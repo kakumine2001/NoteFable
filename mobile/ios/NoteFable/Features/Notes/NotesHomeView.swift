@@ -749,16 +749,24 @@ private struct KindFilterBar: View {
     let active: PageKind?
     let onSelect: (PageKind?) -> Void
 
+    @State private var dragging = false
+
     var body: some View {
         ViewThatFits(in: .horizontal) {
             KindFilterSegments(kinds: kinds, active: active, onSelect: onSelect)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    KindFilterSegments(kinds: kinds, active: active, onSelect: onSelect)
+                    KindFilterSegments(
+                        kinds: kinds,
+                        active: active,
+                        onDragStateChange: { dragging = $0 },
+                        onSelect: onSelect
+                    )
                 }
                 .scrollIndicators(.hidden)
                 .onChange(of: active, initial: true) { _, selected in
-                    proxy.scrollTo(selected)
+                    // 拖动滑选期间由 NFSegmentedControl 边缘自动滚动控制，避免 ScrollViewReader 跳动打断跟手。
+                    if !dragging { proxy.scrollTo(selected) }
                 }
             }
         }
@@ -774,75 +782,63 @@ private struct KindFilterBar: View {
 private struct KindFilterSegments: View {
     let kinds: [PageKind]
     let active: PageKind?
+    var onDragStateChange: ((Bool) -> Void)? = nil
     let onSelect: (PageKind?) -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var thumb
-
-    var body: some View {
-        HStack(spacing: 2) {
-            FilterPill(title: L("search_tab_all"), kind: nil, selected: active == nil, thumb: thumb) {
-                onSelect(nil)
-            }
-            .id(Optional<PageKind>.none)
-            ForEach(kinds, id: \.self) { kind in
-                FilterPill(
-                    title: L(pageKindSectionLabel(kind)),
-                    kind: kind,
-                    selected: active == kind,
-                    thumb: thumb
-                ) {
-                    onSelect(kind)
-                }
-                .id(Optional(kind))
-            }
-        }
-        .padding(4)
-        .animation(NFMotion.unlessReduced(NFMotion.spring(0.28), reduceMotion), value: active)
-    }
-}
-
-private struct FilterPill: View {
-    let title: String
-    let kind: PageKind?
-    let selected: Bool
-    let thumb: Namespace.ID
-    let action: () -> Void
     @Environment(\.nfChromePath) private var chromePath
+
+    private var options: [PageKind?] {
+        [nil] + kinds.map { Optional($0) }
+    }
 
     var body: some View {
         let shape = Capsule()
         let nativeThumb = Color(light: 0x1A0F172A, dark: 0x29FFFFFF)
-        Button {
-            Haptics.selection()
-            action()
-        } label: {
-            HStack(spacing: 5) {
-                if let kind {
-                    LucideIcon(pageKindIcon(kind), size: 13, color: pageKindColor(kind))
-                }
-                Text(title)
-                    .font(.nf(13, weight: selected ? 600 : 520))
-                    .foregroundStyle(selected ? (chromePath == .native ? chromePath.primaryInk : Sm.ink) : chromePath.secondaryInk)
-                    .lineLimit(1)
+        NFSegmentedControl(
+            items: options,
+            selection: active,
+            spacing: 2,
+            padding: 4,
+            thumbShape: shape,
+            pressCornerRadius: 18,
+            pressScale: 0.98,
+            onDragStateChange: onDragStateChange,
+            onSelect: onSelect
+        ) { _, _ in
+            if chromePath == .native {
+                shape.fill(nativeThumb)
+            } else {
+                shape.fill(Sm.surface)
+                    .overlay { shape.strokeBorder(Sm.border, lineWidth: 1).allowsHitTesting(false) }
             }
-            .padding(.horizontal, 10.4)
-            .frame(height: 36)
-            .background {
-                if selected {
-                    if chromePath == .native {
-                        shape.fill(nativeThumb)
-                            .matchedGeometryEffect(id: "kindFilterThumb", in: thumb)
-                    } else {
-                        shape.fill(Sm.surface)
-                            .overlay { shape.strokeBorder(Sm.border, lineWidth: 1).allowsHitTesting(false) }
-                            .matchedGeometryEffect(id: "kindFilterThumb", in: thumb)
-                    }
-                }
-            }
+        } label: { kind, selected in
+            FilterPillLabel(
+                title: kind.map { L(pageKindSectionLabel($0)) } ?? L("search_tab_all"),
+                kind: kind,
+                selected: selected
+            )
         }
-        .buttonStyle(.pressable(pressedBackground: nil, cornerRadius: 18, scale: 0.98))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct FilterPillLabel: View {
+    let title: String
+    let kind: PageKind?
+    let selected: Bool
+    @Environment(\.nfChromePath) private var chromePath
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let kind {
+                LucideIcon(pageKindIcon(kind), size: 13, color: pageKindColor(kind))
+            }
+            Text(title)
+                .font(.nf(13, weight: selected ? 600 : 520))
+                .foregroundStyle(selected ? (chromePath == .native ? chromePath.primaryInk : Sm.ink) : chromePath.secondaryInk)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10.4)
+        .frame(height: 36)
     }
 }
 

@@ -60,8 +60,6 @@ private struct SearchPanel: View {
 
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var searchTabThumb
     @State private var toolbarWidth: CGFloat = 0
 
     var body: some View {
@@ -150,14 +148,8 @@ private struct SearchPanel: View {
     private func toolbar(_ state: SearchUiState, _ view: SearchView) -> some View {
         HStack(spacing: 0) {
             NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                HStack(spacing: 4) {
-                    SearchTab(title: L("search_tab_all"), selected: state.scope == .all, thumb: searchTabThumb) { model.setScope(.all) }
-                    SearchTab(title: L("search_tab_chats"), selected: state.scope == .chats, thumb: searchTabThumb) { model.setScope(.chats) }
-                    SearchTab(title: L("pg_pages"), selected: state.scope == .notes, thumb: searchTabThumb) { model.setScope(.notes) }
-                }
-                .padding(4)
-                .animation(NFMotion.unlessReduced(NFMotion.spring(0.28), reduceMotion), value: state.scope)
-                .nfGlassCapsule()
+                SearchScopeTabs(scope: state.scope) { model.setScope($0) }
+                    .nfGlassCapsule()
             }
             // 窄屏放不下时先省略右边的筛选，不省略标签名。
             .layoutPriority(1)
@@ -318,36 +310,44 @@ private struct GlassSearchField: View {
     }
 }
 
-private struct SearchTab: View {
-    let title: String
-    let selected: Bool
-    let thumb: Namespace.ID
-    let action: () -> Void
+private struct SearchScopeTabs: View {
+    let scope: SearchScope
+    let onSelect: (SearchScope) -> Void
 
     @Environment(\.nfChromePath) private var chromePath
+
+    private static let scopes: [SearchScope] = [.all, .chats, .notes]
 
     var body: some View {
         let shape = Capsule()
         let selectedBg = chromePath == .native ? Color.primary.opacity(0.11) : Sm.active
-        Button {
-            Haptics.selection()
-            action()
-        } label: {
-            Text(title)
+        NFSegmentedControl(
+            items: Self.scopes,
+            selection: scope,
+            spacing: 4,
+            padding: 4,
+            thumbShape: shape,
+            pressCornerRadius: 20,
+            pressScale: 0.98,
+            onSelect: onSelect
+        ) { _, _ in
+            shape.fill(selectedBg)
+        } label: { item, selected in
+            Text(title(for: item))
                 .font(.nf(15, weight: selected ? 600 : 500))
                 .foregroundStyle(selected ? chromePath.primaryInk : chromePath.secondaryInk)
                 .lineLimit(1)
                 .padding(.horizontal, 14.4)
                 .frame(height: 40)
-                .background {
-                    if selected {
-                        shape.fill(selectedBg)
-                            .matchedGeometryEffect(id: "searchTabThumb", in: thumb)
-                    }
-                }
         }
-        .buttonStyle(.pressable(pressedBackground: nil, cornerRadius: 20, scale: 0.98))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func title(for scope: SearchScope) -> String {
+        switch scope {
+        case .all: return L("search_tab_all")
+        case .chats: return L("search_tab_chats")
+        case .notes: return L("pg_pages")
+        }
     }
 }
 

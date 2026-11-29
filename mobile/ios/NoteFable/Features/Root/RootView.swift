@@ -25,6 +25,7 @@ struct RootView: View {
         let editorQuizShown = app.notes.state.reviewQuiz?.shown == true
         let hasFullScreenOverlay = fullScreenWizard != nil || fullScreenAiGenerate != nil || fullScreenPptxImport != nil
         let hideTabBar = hasFullScreenOverlay || (router.selectedTab == .workspace && (app.notes.state.open != nil || app.notes.state.presenting))
+        let isEditorVisible = router.selectedTab == .workspace && app.notes.state.open != nil
         let allowEdgeDrawer = !hasFullScreenOverlay && !editorWizardShown && !editorAiGenerateShown && !editorPptxImportShown && !editorQuizShown && !(router.selectedTab == .workspace && (app.notes.state.editorCapturesEdgeSwipes || app.notes.state.presenting))
 
         ZStack {
@@ -33,6 +34,7 @@ struct RootView: View {
                 dockedVisible: router.dockedSidebarVisible,
                 presenting: app.notes.state.presenting,
                 edgeOpens: allowEdgeDrawer,
+                isEditorVisible: isEditorVisible,
                 onDockedChange: { docked, width in router.setSidebarDocked(docked, width: width) },
                 onCollapseDocked: { router.closeSidebar() }
             ) {
@@ -378,6 +380,7 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
     let dockedVisible: Bool
     let presenting: Bool
     let edgeOpens: Bool
+    let isEditorVisible: Bool
     let onDockedChange: (Bool, Double) -> Void
     let onCollapseDocked: () -> Void
     let panel: Panel
@@ -386,13 +389,14 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nfChromePath) private var chromePath
+    @Environment(NFOverlayCenter.self) private var overlayCenter: NFOverlayCenter?
     /// 窄屏抽屉露出来的比例：0 = 收起，1 = 全开。
     @State private var shown: CGFloat = 0
     /// 宽屏常驻侧栏展开比例：0 = 收起，1 = 展开。
     @State private var dockedShown: CGFloat
     /// 上一次测到的宽/窄模式，供 `onChange(of: dockedVisible / isOpen)` 判断是否需要播放对应动画。
     @State private var lastDocked = false
-    /// 这次手势在做什么（开启与关闭手势各用独立状态，避免打开抽屉后在遮罩上滑动时互相抢占）。
+    /// 这次手势在做什么（开启由 UIKit `DrawerOpenGestureProbe` 驱动，关闭由 SwiftUI `closeGesture` 驱动，互相独立）。
     @State private var openDrag: DragState?
     @State private var closeDrag: DragState?
     @GestureState private var touching = false
@@ -408,8 +412,6 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
     }
 
     private static var maxWidth: CGFloat { 312 }
-    /// 从屏幕边缘多宽以内开始的拖动算“拉出抽屉”。
-    private static var edgeWidth: CGFloat { 24 }
     private static var scrim: Color { Color(light: 0x1F0F172A, dark: 0x52000000) }
     private static var floatingShadow: Color { Color(light: 0x240F172A, dark: 0x73000000) }
 
@@ -418,6 +420,7 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
         dockedVisible: Bool,
         presenting: Bool,
         edgeOpens: Bool = true,
+        isEditorVisible: Bool = false,
         onDockedChange: @escaping (Bool, Double) -> Void,
         onCollapseDocked: @escaping () -> Void,
         @ViewBuilder panel: () -> Panel,
@@ -427,6 +430,7 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
         self.dockedVisible = dockedVisible
         self.presenting = presenting
         self.edgeOpens = edgeOpens
+        self.isEditorVisible = isEditorVisible
         self.onDockedChange = onDockedChange
         self.onCollapseDocked = onCollapseDocked
         self.panel = panel()
@@ -464,6 +468,13 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                 : -(1 - drawerFactor) * (drawerWidth + 24)
             let contentWidth = layoutDocked ? max(0, proxy.size.width - dockFactor * dockedWidth) : proxy.size.width
             let contentOffsetX = layoutDocked ? dockFactor * dockedWidth : 0
+            let openMode = DrawerSwipeLogic.openMode(
+                docked: layoutDocked,
+                isOpen: isOpen,
+                allowEdgeDrawer: edgeOpens,
+                isEditorVisible: isEditorVisible,
+                hasModalOverlay: !(overlayCenter?.ids.isEmpty ?? true)
+            )
 
             ZStack(alignment: .leading) {
                 content
@@ -479,10 +490,32 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                             ))
                     }
                     .offset(x: contentOffsetX)
-                    .simultaneousGesture(
-                        openGesture(width: drawerWidth, containerWidth: proxy.size.width, rtl: rtl),
-                        including: (!layoutDocked && edgeOpens && !isOpen) ? .all : .subviews
-                    )
+                    .background {
+                        DrawerOpenGestureProbe(
+                            mode: openMode,
+                            rtl: rtl,
+                            drawerWidth: drawerWidth,
+                            isIdle: openDrag == nil && !isOpen && shown <= 0.01,
+                            onBegan: {
+                                openDrag = .active
+                                hideKeyboard()
+                            },
+                            onChanged: { progress in
+                                guard openDrag == .active else { return }
+                                shown = progress
+                            },
+                            onEnded: { shouldOpen in
+                                guard openDrag == .active else { return }
+                                openDrag = nil
+                                finish(open: shouldOpen)
+                            },
+                            onCancelled: {
+                                guard openDrag == .active else { return }
+                                openDrag = nil
+                                settle(open: isOpen, animation: NFMotion.iosSpring)
+                            }
+                        )
+                    }
                     .accessibilityHidden(!layoutDocked && shown > 0)
 
                 // 始终保持挂载，以免拖动接近 0 时卸载手势宿主触发系统取消并重新打开抽屉。
@@ -563,8 +596,7 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
         .onChange(of: touching) { _, active in
             guard !active else { return }
             Task { @MainActor in
-                guard !touching, openDrag != nil || closeDrag != nil else { return }
-                openDrag = nil
+                guard !touching, closeDrag != nil else { return }
                 closeDrag = nil
                 settle(open: isOpen, animation: NFMotion.iosSpring)
             }
@@ -581,7 +613,7 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
-    // ---- 手势 ----
+    // ---- 关闭手势（开启手势由 DrawerOpenGestureProbe 的 UIKit 桥接负责）----
 
     private func inward(_ value: DragGesture.Value, rtl: Bool) -> CGFloat {
         rtl ? -value.translation.width : value.translation.width
@@ -593,30 +625,6 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
 
     private func isHorizontal(_ value: DragGesture.Value) -> Bool {
         abs(value.translation.width) > abs(value.translation.height)
-    }
-
-    private func openGesture(width: CGFloat, containerWidth: CGFloat, rtl: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .global)
-            .updating($touching) { _, state, _ in state = true }
-            .onChanged { value in
-                if openDrag == nil {
-                    let fromEdge = rtl ? containerWidth - value.startLocation.x : value.startLocation.x
-                    let begins = edgeOpens && !isOpen && shown == 0 && fromEdge <= Self.edgeWidth
-                        && isHorizontal(value) && inward(value, rtl: rtl) > 0 && !ReorderDragSession.isActive
-                    openDrag = begins ? .active : .ignored
-                    if begins { hideKeyboard() }
-                }
-                guard openDrag == .active else { return }
-                shown = min(1, max(0, inward(value, rtl: rtl) / width))
-            }
-            .onEnded { value in
-                let state = openDrag
-                openDrag = nil
-                guard state == .active else { return }
-                let offset = max(0, inward(value, rtl: rtl))
-                let flicked = inwardVelocity(value, rtl: rtl) > 500 && offset > 24
-                finish(open: offset > width * 0.33 || flicked)
-            }
     }
 
     private func closeGesture(width: CGFloat, rtl: Bool) -> some Gesture {
