@@ -118,7 +118,7 @@ final class NoteEditorPool {
         idleTask = nil
         guard let controller else { return true }
         controller.park()
-        if controller.isLoaded {
+        if controller.isLoaded, !controller.loadFailed {
             scheduleIdle()
         } else {
             destroy()
@@ -370,6 +370,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private(set) var quizVisible = false
     /// 这次加载的网页是否真的回应过（ready / slidesWizard open / openSlidesWizard 成功）：离线或加载失败停在错误页时为 false。
     private(set) var hasEverResponded = false
+    /// 当前这次整页加载失败了（没有网络、服务器错误页）。这样的 WebView 离开编辑页时不留作热缓存。
+    private(set) var loadFailed = false
     var isParked: Bool { activeEditor == nil }
     var isWizardActive: Bool { activeEditor == Self.slidesWizardEditorId }
     var isAiGenerateActive: Bool { activeEditor == Self.aiGenerateEditorId }
@@ -921,6 +923,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                 while !handled, !self.hasEverResponded, waits < 20 {
                     guard !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
                     if await self.embedMounted() {
+                        // 询问期间可能已经离开或换了另一篇（这个等待不随任务取消而结束）：再确认一次才切页。
+                        guard !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
                         // 刚好在两次询问之间挂好了：再切一次；还是不行就是旧版服务端。
                         handled = await self.bridge.openPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
                         break
@@ -981,6 +985,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         quizVisible = false
         app.notes.onSlidesJobs([])
         hasEverResponded = false
+        loadFailed = false
         activeEditor = nil
         currentPageId = nil
         awaitingPageId = nil
@@ -1656,6 +1661,10 @@ extension NoteEditorController: WKNavigationDelegate {
     /// 网页按下载处理的响应（Content-Disposition: attachment，或 WebView 显示不了的类型）：本站的笔记文件由 App 下载，其它交给系统。
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         guard navigationResponse.isForMainFrame, let url = navigationResponse.response.url else { return .allow }
+        // 服务器回了错误页（5xx 等）：和加载失败一样处理（错误页照常显示）。
+        if let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode, status >= 400 {
+            Task { @MainActor [weak self] in self?.mainFrameLoadFailed() }
+        }
         let disposition = (navigationResponse.response as? HTTPURLResponse)?
             .value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let attachment = disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
@@ -1668,20 +1677,24 @@ extension NoteEditorController: WKNavigationDelegate {
         return .cancel
     }
 
-    /// 停着（预热）的时候网页没加载成（没有网络等）：丢掉这个 WKWebView，下次预热或打开页面时重新加载。
-    /// 开着页面或向导时不管（和以前一样留在原地）。
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        loadFailed = false
+    }
+
+    /// 网页没加载成（没有网络等）。
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        discardIfParked(after: error)
+        mainFrameLoadFailed(after: error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        discardIfParked(after: error)
+        mainFrameLoadFailed(after: error)
     }
 
-    /// 被新的加载取代而取消的（NSURLErrorCancelled）不算失败。
-    private func discardIfParked(after error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled { return }
-        if activeEditor == nil { onTerminatedWhileParked() }
+    /// 停着（预热）的时候：丢掉这个 WKWebView，下次预热或打开页面时重新加载。开着页面或向导时留在原地，
+    /// 只记下来，离开时不再留着它（park）。被新的加载取代而取消的（NSURLErrorCancelled）不算失败。
+    private func mainFrameLoadFailed(after error: Error? = nil) {
+        if let error, (error as NSError).code == NSURLErrorCancelled { return }
+        if activeEditor == nil { onTerminatedWhileParked() } else { loadFailed = true }
     }
 
     /// 网页进程被系统杀掉或崩溃：正在看笔记时作废未完成的保存和导出并重载；停在后台热缓存里时直接销毁。

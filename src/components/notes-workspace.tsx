@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { NoteEditorHandle } from "@/components/note-editor";
 import { CanvasPagePlaceholder } from "@/components/canvas-page-placeholder";
-import { CANVAS_EDITORS } from "@/components/canvas-editors";
+import { CANVAS_EDITORS, pageEditor } from "@/components/canvas-editors";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
 import {
   applyExplicitSelection, applyLiveSelection, clearActiveSelection, resolveActiveSelection, type CanvasAiSelectionState,
@@ -31,11 +31,8 @@ import { STORAGE_LIMIT_EVENT, type StorageLimitDetail } from "@/lib/storage-limi
 import { pageSettingsOf } from "@/types/notes";
 import type { PageSelection } from "@/lib/page-ai/types";
 import { normalizeQuote } from "@/lib/chat-quote";
-import { PAGE_EDITOR_LOADERS } from "@/lib/preload-editor";
 
-const NoteEditor = dynamic(PAGE_EDITOR_LOADERS.note, {
-  ssr: false, loading: () => <EditorLoading />,
-});
+const NoteEditor = pageEditor("note", EditorLoading);
 // ノートの一時放映は「放映」を押したときだけ読み込む（通常のノート表示の初回バンドルにスライドのコード・CSS を入れない）。
 const NotePresentPlayer = dynamic(() => import("@/components/slides/note-present-player"), { ssr: false });
 

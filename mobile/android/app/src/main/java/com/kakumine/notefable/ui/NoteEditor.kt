@@ -36,6 +36,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -893,6 +894,18 @@ class NoteEmbedHost(
     /** 这次加载的网页是否真的回应过（ready / slidesWizard / openSlidesWizard 成功）：离线或加载失败停在错误页时为 false。 */
     private var hasEverResponded = false
 
+    /** 当前这次整页加载失败了（没有网络、服务器错误页）。这样的 WebView 离开编辑页时不留作热缓存。 */
+    private var loadFailed = false
+
+    private fun onMainFrameLoadFailed(view: WebView) {
+        if (webView !== view) return
+        if (isParked) {
+            view.post { if (webView === view && isParked) destroy() }
+        } else {
+            loadFailed = true
+        }
+    }
+
     /**
      * 编辑页已经把 WebView 挂上（[attachWebView]）还没离开（[park]）。挂上到 [show] 之间 activeEditor 还是 null，
      * 这时不能当成"停着"被空闲计时、内存紧张或退到后台销毁（否则画面上挂的是已销毁的 WebView，一直空白）。
@@ -957,11 +970,18 @@ class NoteEmbedHost(
                     return true
                 }
 
-                // 停着（预热）的时候网页没加载成（没有网络等）：丢掉这个 WebView，下次预热或打开页面时重新加载。
-                // 开着页面或向导时不管（和以前一样留在原地）。回调里不直接销毁 WebView，排到后面做。
+                override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                    if (webView === view) loadFailed = false
+                }
+
+                // 网页没加载成（没有网络，或服务器回了错误页）。停着（预热）的时候：丢掉这个 WebView，下次预热或打开页面时
+                // 重新加载（回调里不直接销毁 WebView，排到后面做）。开着页面或向导时留在原地，只记下来，离开时不再留着它（park）。
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                    if (!request.isForMainFrame || !isParked) return
-                    view.post { if (webView === view && isParked) destroy() }
+                    if (request.isForMainFrame) onMainFrameLoadFailed(view)
+                }
+
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                    if (request.isForMainFrame) onMainFrameLoadFailed(view)
                 }
 
                 // 渲染进程被系统杀掉或崩溃：不处理的话整个 App 会跟着退出。正在看笔记就换新的重载；停在后台就只销毁。
@@ -1437,7 +1457,7 @@ class NoteEmbedHost(
         bridge.discardExports()
         excludeEdges = false
         webView?.excludeDrawingEdges(false)
-        if (loadedForIdentity && webView != null) {
+        if (loadedForIdentity && !loadFailed && webView != null) {
             bridge.close()
             scheduleIdle()
         } else if (webView != null) {
@@ -1473,6 +1493,7 @@ class NoteEmbedHost(
         presenting = false
         loadedForIdentity = false
         hasEverResponded = false
+        loadFailed = false
         currentPageId = null
         awaitingPageId = null
         openedPageIds.clear()
