@@ -214,53 +214,57 @@ struct NoteEditorScreen: View {
         let locked = page?.locked == true
         let showsSidebarToggle = !router.isSidebarDockedVisible
         // 固定有返回、搜索、历史三项；侧栏未常驻展开时再加行首菜单一项。
-        let buttonCount = (showsSidebarToggle ? 4 : 3) + (locked ? 1 : 0) + (sharePage == nil ? 0 : 1) + (page == nil ? 0 : 1)
+        let buttonCount = (showsSidebarToggle ? 4 : 3) + (locked ? 1 : 0) + (sharePage == nil ? 0 : 1)
+        // “…”是系统原生菜单，自己一个玻璃圆，在玻璃容器外面。
+        let menuSpace = page == nil ? 0 : NFChromeMetrics.control + NFChromeMetrics.gap
         let sideInset = NFChromeMetrics.compactSideInset
         let gap = NFChromeMetrics.gap
 
         return GeometryReader { proxy in
             // 两组各有 4pt 内边距；窄窗口缩按钮宽度，给标题留 44pt，菜单触发器仍是同一个视图。
-            let buttonSpace = proxy.size.width - 2 * sideInset - 2 * gap - 8 - 44
+            let buttonSpace = proxy.size.width - 2 * sideInset - 2 * gap - 8 - 44 - menuSpace
             let buttonWidth = min(NFChromeMetrics.groupItemWidth, max(0, buttonSpace / CGFloat(buttonCount)))
-            NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                HStack(spacing: gap) {
-                    NFGlassGroup {
-                        if showsSidebarToggle {
-                            NFGlassBarButton(Lucide.menu, label: L("open_menu"), width: buttonWidth) {
-                                router.openSidebar()
+            HStack(spacing: gap) {
+                NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                    HStack(spacing: gap) {
+                        NFGlassGroup {
+                            if showsSidebarToggle {
+                                NFGlassBarButton(Lucide.menu, label: L("open_menu"), width: buttonWidth) {
+                                    router.openSidebar()
+                                }
+                            }
+                            NFGlassBarButton(Lucide.chevronLeft, label: L("all_notes"), width: buttonWidth, iconSize: 22) {
+                                notes.closeNote()
                             }
                         }
-                        NFGlassBarButton(Lucide.chevronLeft, label: L("all_notes"), width: buttonWidth, iconSize: 22) {
-                            notes.closeNote()
+                        titleBlock(kind: kind, saveState: state.saveState)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        NFGlassGroup {
+                            NFGlassBarButton(Lucide.search, label: L("search_chats_and_notes"), width: buttonWidth) {
+                                router.openSearch()
+                            }
+                            if locked {
+                                NFGlassBarButton(Lucide.lock, label: L("pg_unlock_page"), width: buttonWidth, iconSize: 14) {
+                                    actions.onSettings(NotePageSettings(locked: false))
+                                }
+                            }
+                            if let sharePage {
+                                let shared = sharePage.isShared()
+                                NFGlassBarButton(
+                                    Lucide.globe, label: L("share_action"), width: buttonWidth, iconSize: 15,
+                                    color: shared ? Sm.blue : nil, activeFill: shared ? Sm.accentSoft : nil
+                                ) {
+                                    dialog = .share(pageId: sharePage.id, kind: sharePage.kind)
+                                }
+                            }
+                            NFGlassBarButton(Lucide.history, label: L("version_history"), width: buttonWidth) {
+                                app.editorBridge?.openHistory()
+                            }
                         }
                     }
-                    titleBlock(kind: kind, saveState: state.saveState)
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    NFGlassGroup {
-                        NFGlassBarButton(Lucide.search, label: L("search_chats_and_notes"), width: buttonWidth) {
-                            router.openSearch()
-                        }
-                        if locked {
-                            NFGlassBarButton(Lucide.lock, label: L("pg_unlock_page"), width: buttonWidth, iconSize: 14) {
-                                actions.onSettings(NotePageSettings(locked: false))
-                            }
-                        }
-                        if let sharePage {
-                            let shared = sharePage.isShared()
-                            NFGlassBarButton(
-                                Lucide.globe, label: L("share_action"), width: buttonWidth, iconSize: 15,
-                                color: shared ? Sm.blue : nil, activeFill: shared ? Sm.accentSoft : nil
-                            ) {
-                                dialog = .share(pageId: sharePage.id, kind: sharePage.kind)
-                            }
-                        }
-                        NFGlassBarButton(Lucide.history, label: L("version_history"), width: buttonWidth) {
-                            app.editorBridge?.openHistory()
-                        }
-                        if let page {
-                            NotePageMenuButton(pageId: page.id, actions: actions, buttonWidth: buttonWidth)
-                        }
-                    }
+                }
+                if let page {
+                    NotePageMenuButton(pageId: page.id, actions: actions)
                 }
             }
             .padding(.horizontal, sideInset)

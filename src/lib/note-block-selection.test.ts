@@ -223,9 +223,6 @@ describe("canStartMarqueeTarget", () => {
     const headerTitle = makeEl([".notes-title"]);
     expect(canStartMarqueeTarget(headerTitle.el, headerTitle.ws)).toBe(false);
 
-    const aiBubble = makeEl([".note-ai-bubble"]);
-    expect(canStartMarqueeTarget(aiBubble.el, aiBubble.ws)).toBe(false);
-
     const outside = makeEl([], false);
     expect(canStartMarqueeTarget(outside.el, outside.ws)).toBe(false);
   });

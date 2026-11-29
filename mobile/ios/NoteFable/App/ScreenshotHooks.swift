@@ -23,7 +23,6 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case editorLocked = "editor-locked"
     case editorWhiteboard = "editor-whiteboard"
     case editorSlides = "editor-slides"
-    case pageMenu = "page-menu"
     case search
     case modelSheet = "model-sheet"
     case attachSheet = "attach-sheet"
