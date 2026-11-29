@@ -62,7 +62,10 @@ export type NativeMessage =
   // 統合「AI で生成」パネル（ノート・ホワイトボード・スライド）が出た・消えた。open の間、アプリは上部バーを隠し、
   // 戻る操作を aiGenerate({ action: "back" }) に渡す。busy は裏で生成が続いている状態。canShowAiGenerate を持つアプリにだけ送る。
   | { type: "aiGenerate"; state: "open" }
-  | { type: "aiGenerate"; state: "closed"; busy: boolean };
+  | { type: "aiGenerate"; state: "closed"; busy: boolean }
+  // ページ内検索（notefableEmbed.find）の結果。query はいま探している語、count は一致の数、index はいまの一致（0 から。無ければ -1）。
+  // 探し直すたび・次や前へ動くたびに送る。アプリは自分の検索欄に「index + 1 / count」を出す。find を呼んだアプリにだけ届く。
+  | { type: "find"; query: string; count: number; index: number };
 
 // appIcon はアプリの設定で選んだアイコン（絵文字 1 つか画像の data URL、既定のロゴは空文字）を返す。古いアプリにはない。
 // canOpenPage は openPage を処理できるアプリだけが持つ（古いアプリは持たない。そのときは送らずに元のリンクの動きにする）。
@@ -111,6 +114,10 @@ export type EmbedApi = {
   pptxImport: (request: unknown) => boolean;
   // 統合「AI で生成」パネル（JSON 文字列でもよい）：{ action: "open", kind?, groupId?, parentId?, prompt?, autoStart?, model?, reasoning? } または { action: "back" }。
   aiGenerate: (request: unknown) => boolean;
+  // ページ内検索（アプリの「…」メニューの Find in page。JSON 文字列でもよい）：{ action: "search", query } で探して最初の一致へ、
+  // { action: "next" } / { action: "previous" } で次・前の一致へ、{ action: "close" } でやめる。結果は find の消息で返す。
+  // ページを開いていない・形が違うときは false。アプリはこの関数があるかで、ウェブが対応しているかを見分ける。
+  find: (request: unknown) => boolean;
 };
 
 type BridgeWindow = { NoteFableNative?: unknown; notefableEmbed?: EmbedApi };
@@ -434,6 +441,22 @@ export function parsePptxImportRequest(value: unknown): PptxImportCommand | null
   return { action: "open", groupId, parentId };
 }
 
+export type FindCommand = { action: "search"; query: string } | { action: "next" | "previous" | "close" };
+// 探す語の長さの上限（アプリの入力欄と同じ）。
+export const FIND_QUERY_MAX = 200;
+
+export function parseFindRequest(value: unknown): FindCommand | null {
+  let raw: unknown = value;
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch { return null; }
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw as { action?: unknown; query?: unknown };
+  if (candidate.action === "next" || candidate.action === "previous" || candidate.action === "close") return { action: candidate.action };
+  if (candidate.action !== "search" || typeof candidate.query !== "string") return null;
+  return { action: "search", query: candidate.query.slice(0, FIND_QUERY_MAX) };
+}
+
 export type QuizCommand =
   | { action: "open"; pageId: string; model: string | null; reasoning: string | null }
   | { action: "back" };
@@ -508,7 +531,7 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateCommand | null
   };
 }
 
-export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, quiz, aiGenerate, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
+export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, quiz, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
   flush: () => Promise<boolean>;
   reveal?: (target: string) => void;
   language?: (locale: Locale) => Promise<boolean>;
@@ -528,6 +551,7 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
   pptxImport?: (command: PptxImportCommand) => boolean;
   quiz?: (command: QuizCommand) => boolean;
   aiGenerate?: (command: AiGenerateCommand) => boolean;
+  find?: (command: FindCommand) => boolean;
   refreshBacklinks?: () => void;
   post: (message: NativeMessage) => void;
 }): EmbedApi {
@@ -622,6 +646,11 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
       if (!aiGenerate) return false;
       const command = parseAiGenerateRequest(value);
       return command ? aiGenerate(command) : false;
+    },
+    find(value) {
+      if (!find) return false;
+      const command = parseFindRequest(value);
+      return command ? find(command) : false;
     },
   };
 }

@@ -506,6 +506,10 @@
 "search" = "بحث";
 "search_chats_and_notes" = "البحث في المحادثات والصفحات";
 "search_close" = "إغلاق البحث";
+"find_in_page" = "البحث في الصفحة";
+"find_previous_match" = "النتيجة السابقة";
+"find_next_match" = "النتيجة التالية";
+"find_no_results" = "لا توجد نتائج";
 "search_tab_all" = "الكل";
 "search_tab_chats" = "المحادثات";
 "search_project" = "المشروع";

@@ -104,7 +104,12 @@ private val MenuDivider: Color get() = Sm.Border
 // 项目按页面类型出（[PageKindFeatures]，网页 PAGE_KIND_FEATURES）：白板、幻灯片没有 Style 到 Full width 这一段和导出 Markdown，
 // 从 Lock page 开始（服务端也拒绝这些操作）。"报告 AI 内容"只给 AI 写过内容的页面（aiUpdatedAt 有值，Google Play 的 AI 生成内容政策）。
 @Composable
-fun NotePageMenuButton(page: NotePageSummary, actions: NotePageMenuActions) {
+fun NotePageMenuButton(
+    page: NotePageSummary,
+    actions: NotePageMenuActions,
+    /** "在页面中查找"（菜单第一项，网页 onFind）：顶栏换成查找栏。只有编辑页传入。 */
+    onFind: (() -> Unit)? = null,
+) {
     var anchor by remember { mutableStateOf<IntRect?>(null) }
     var open by remember { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
@@ -124,6 +129,10 @@ fun NotePageMenuButton(page: NotePageSummary, actions: NotePageMenuActions) {
         // 选了操作先关菜单再执行（和网页 run() 一样，不和对话框、换页叠在一起）；开关留在菜单里。
         fun run(action: () -> Unit): () -> Unit = { close(); action() }
         ActionsMenu(at, label, close, width = 248.dp) {
+            if (onFind != null) {
+                MenuItem(stringResource(R.string.find_in_page), Lucide.Search, onClick = run(onFind))
+                Divider()
+            }
             if (features.typography) {
                 Text(stringResource(R.string.pg_style), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 5.6.dp, bottom = 2.4.dp))

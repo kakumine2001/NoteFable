@@ -218,6 +218,14 @@ class NotesApiTest {
     }
 
     @Test
+    fun parsesFindResults() {
+        assertEquals(EmbedMessage.Find("plan", 12, 2), EmbedMessage.parse("""{"type":"find","query":"plan","count":12,"index":2}"""))
+        assertEquals(EmbedMessage.Find("x", 0, -1), EmbedMessage.parse("""{"type":"find","query":"x","count":0,"index":-1}"""))
+        assertNull(EmbedMessage.parse("""{"type":"find","query":"x","count":2,"index":2}"""))
+        assertNull(EmbedMessage.parse("""{"type":"find","count":2,"index":0}"""))
+    }
+
+    @Test
     fun `parses the whiteboard drawing message and drops malformed ones`() {
         assertEquals(EmbedMessage.Drawing(true), EmbedMessage.parse("""{"type":"drawing","active":true}"""))
         assertEquals(EmbedMessage.Drawing(false), EmbedMessage.parse("""{"type":"drawing","active":false}"""))

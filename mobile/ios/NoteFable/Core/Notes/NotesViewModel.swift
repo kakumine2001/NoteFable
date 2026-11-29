@@ -35,6 +35,8 @@ final class NotesViewModel {
     @ObservationIgnored var revealInEditor: (@MainActor (String) -> Void)?
     /// 幻灯片的放映 / 导出（"…"菜单、放映中的返回）：交给网页编辑器（window.notefableEmbed.slides）。由界面在编辑器打开时设置。
     @ObservationIgnored var sendSlidesCommand: (@MainActor (String) -> Void)?
+    /// 页面内查找的命令交给网页（window.notefableEmbed.find）。由界面在编辑器打开时设置。
+    @ObservationIgnored var sendFindCommand: (@MainActor (NotePageFindCommand) -> Void)?
     /// 别的页面改了名、换了图标或从回收站复原了（服务端写入成功之后）：让网页编辑器重读笔记下方的反向链接
     /// （window.notefableEmbed.refreshBacklinks）。由界面在编辑器打开时设置。
     @ObservationIgnored var refreshBacklinks: (@MainActor () -> Void)?
@@ -99,6 +101,7 @@ final class NotesViewModel {
             next.exportFile = nil
             next.exportFileFailed = false
             next.presenting = false
+            next.find = nil
         }
         // 画面上的编辑器换了：盖在别的编辑器上的向导、有了编辑器时的全屏向导画面都不再算数。
         if let wizard = next.slidesWizard, wizard.editor != nil, wizard.editor != next.visibleEditor {
@@ -456,6 +459,10 @@ final class NotesViewModel {
                 $0.storageLimit = nil
                 $0.usageLimit = UsageLimitInfo(tier: tier, kind: kind)
             }
+        case .find(let query, let count, let index):
+            // 只收开着的编辑器对输入框里这个词的结果（打字快时，前一个词的结果晚到）。
+            guard state.open?.editor == editor, let find = state.find, find.query == query else { break }
+            update { $0.find = NotePageFind(query: query, count: count, index: index) }
         case .drawing:
             // iOS 在白板页一直关着边缘返回和抽屉的边缘拖动（NotesUiState.editorCapturesEdgeSwipes），不用按画没画来切换。
             break
@@ -497,6 +504,33 @@ final class NotesViewModel {
     /// 幻灯片的放映 / 导出（"…"菜单）。命令是网页 `parseSlidesCommand` 认的 JSON。
     func slidesCommand(_ command: String) {
         sendSlidesCommand?(command)
+    }
+
+    /// 打开页面内查找（"…"菜单的 Find in page）：顶栏换成查找栏。
+    func openFind() {
+        guard state.open != nil, state.find == nil else { return }
+        update { $0.find = NotePageFind() }
+    }
+
+    /// 查找栏里的词变了：交给网页找，结果随 find 消息回来。
+    func setFindQuery(_ text: String) {
+        guard let find = state.find else { return }
+        let query = String(text.prefix(NotePageFind.queryMax))
+        if query == find.query { return }
+        update { $0.find = NotePageFind(query: query) }
+        sendFindCommand?(.search(query))
+    }
+
+    /// 下一处 / 上一处（到头绕回去）。
+    func stepFind(forward: Bool) {
+        guard let find = state.find, find.count > 0 else { return }
+        sendFindCommand?(forward ? .next : .previous)
+    }
+
+    func closeFind() {
+        guard state.find != nil else { return }
+        update { $0.find = nil }
+        sendFindCommand?(.close)
     }
 
     func dismissStorageLimit() {

@@ -4,6 +4,10 @@
     <string name="search">Tìm kiếm</string>
     <string name="search_chats_and_notes">Tìm kiếm đoạn chat và trang</string>
     <string name="search_close">Đóng tìm kiếm</string>
+    <string name="find_in_page">Tìm trong trang</string>
+    <string name="find_previous_match">Kết quả trước</string>
+    <string name="find_next_match">Kết quả tiếp theo</string>
+    <string name="find_no_results">Không có kết quả</string>
     <string name="search_tab_all">Tất cả</string>
     <string name="search_tab_chats">Đoạn chat</string>
     <string name="search_project">Dự án</string>

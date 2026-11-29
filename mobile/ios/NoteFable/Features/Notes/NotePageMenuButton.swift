@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 // 笔记顶栏的“…”（网页 note-page-menu.tsx；Android ui/NotePageMenu.kt）：系统原生 Liquid Glass `Menu`，项目和网页相同。
-// “Style”一段（三种字体，当前的打勾）；Small text / Full width / Lock page 三个开关（开着的打勾）；放映和幻灯片导出；
+// 第一项是“在页面中查找”（顶栏换成查找栏，NotePageFindBar）；“Style”一段（三种字体，当前的打勾）；Small text / Full width / Lock page 三个开关（开着的打勾）；放映和幻灯片导出；
 // 收藏、复制、添加子页面、画成图（Workflow，只给笔记）、生成幻灯片、导入 PowerPoint、复习和测验、移动到、导出 Markdown、
 // 报告 AI 内容；移到回收站（红字）。
 // 项目按页面类型出（`PageKindFeatures`，网页 PAGE_KIND_FEATURES）：白板、幻灯片没有 Style 到 Full width 这一段和导出 Markdown，
@@ -61,6 +61,12 @@ private struct NotePageMenuItems: View {
                     NFMenuLabel(title: notesErrorText(error, app.systemText), icon: Lucide.info)
                 }
                 .disabled(true)
+            }
+        }
+        Section {
+            // 查找不改页面，别的操作正在保存（busy）时也能用。
+            Button(action: run(actions.onFind)) {
+                NFMenuLabel(title: L("find_in_page"), icon: Lucide.search)
             }
         }
         if page.kind.features.typography {

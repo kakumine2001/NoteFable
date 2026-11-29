@@ -4,6 +4,10 @@
     <string name="search">खोजें</string>
     <string name="search_chats_and_notes">चैट और पेज खोजें</string>
     <string name="search_close">खोज बंद करें</string>
+    <string name="find_in_page">पेज में खोजें</string>
+    <string name="find_previous_match">पिछला मिलान</string>
+    <string name="find_next_match">अगला मिलान</string>
+    <string name="find_no_results">कोई परिणाम नहीं</string>
     <string name="search_tab_all">सभी</string>
     <string name="search_tab_chats">चैट</string>
     <string name="search_project">प्रोजेक्ट</string>

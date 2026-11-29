@@ -506,6 +506,10 @@
 "search" = "Pesquisar";
 "search_chats_and_notes" = "Pesquisar chats e páginas";
 "search_close" = "Fechar pesquisa";
+"find_in_page" = "Localizar na página";
+"find_previous_match" = "Resultado anterior";
+"find_next_match" = "Próximo resultado";
+"find_no_results" = "Sem resultados";
 "search_tab_all" = "Tudo";
 "search_tab_chats" = "Chats";
 "search_project" = "Projeto";

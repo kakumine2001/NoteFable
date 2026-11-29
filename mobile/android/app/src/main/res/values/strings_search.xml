@@ -4,6 +4,10 @@
     <string name="search">Search</string>
     <string name="search_chats_and_notes">Search chats and pages</string>
     <string name="search_close">Close search</string>
+    <string name="find_in_page">Find in page</string>
+    <string name="find_previous_match">Previous match</string>
+    <string name="find_next_match">Next match</string>
+    <string name="find_no_results">No results</string>
     <string name="search_tab_all">All</string>
     <string name="search_tab_chats">Chats</string>
     <string name="search_project">Project</string>

@@ -4,6 +4,10 @@
     <string name="search">بحث</string>
     <string name="search_chats_and_notes">البحث في المحادثات والصفحات</string>
     <string name="search_close">إغلاق البحث</string>
+    <string name="find_in_page">البحث في الصفحة</string>
+    <string name="find_previous_match">النتيجة السابقة</string>
+    <string name="find_next_match">النتيجة التالية</string>
+    <string name="find_no_results">لا توجد نتائج</string>
     <string name="search_tab_all">الكل</string>
     <string name="search_tab_chats">المحادثات</string>
     <string name="search_project">المشروع</string>

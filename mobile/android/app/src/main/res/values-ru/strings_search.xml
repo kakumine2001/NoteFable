@@ -4,6 +4,10 @@
     <string name="search">Поиск</string>
     <string name="search_chats_and_notes">Поиск по чатам и страницам</string>
     <string name="search_close">Закрыть поиск</string>
+    <string name="find_in_page">Найти на странице</string>
+    <string name="find_previous_match">Предыдущее совпадение</string>
+    <string name="find_next_match">Следующее совпадение</string>
+    <string name="find_no_results">Ничего не найдено</string>
     <string name="search_tab_all">Все</string>
     <string name="search_tab_chats">Чаты</string>
     <string name="search_project">Проект</string>

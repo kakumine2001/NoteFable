@@ -506,6 +506,10 @@
 "search" = "Tìm kiếm";
 "search_chats_and_notes" = "Tìm kiếm đoạn chat và trang";
 "search_close" = "Đóng tìm kiếm";
+"find_in_page" = "Tìm trong trang";
+"find_previous_match" = "Kết quả trước";
+"find_next_match" = "Kết quả tiếp theo";
+"find_no_results" = "Không có kết quả";
 "search_tab_all" = "Tất cả";
 "search_tab_chats" = "Đoạn chat";
 "search_project" = "Dự án";

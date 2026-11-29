@@ -4,6 +4,10 @@
     <string name="search">搜索</string>
     <string name="search_chats_and_notes">搜索聊天和页面</string>
     <string name="search_close">关闭搜索</string>
+    <string name="find_in_page">在页面中查找</string>
+    <string name="find_previous_match">上一个匹配项</string>
+    <string name="find_next_match">下一个匹配项</string>
+    <string name="find_no_results">没有结果</string>
     <string name="search_tab_all">全部</string>
     <string name="search_tab_chats">聊天</string>
     <string name="search_project">项目</string>

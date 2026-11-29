@@ -56,6 +56,7 @@ import { NoteHistoryDialog } from "@/components/note-history-dialog";
 import { NoteShareDialog } from "@/components/note-share-dialog";
 import { ConfirmDialog, ImportTargetDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
 import { NotePageMenu } from "@/components/note-page-menu";
+import { PageFindBar } from "@/components/page-find-bar";
 import { ancestorsOf, descendantIdsOf } from "@/lib/note-tree";
 import { isPageShared, pageSettingsOf, TRASH_RETENTION_DAYS } from "@/types/notes";
 import { NotesSidebar } from "@/components/notes-sidebar";
@@ -205,6 +206,8 @@ export default function Home() {
   }
   // 検索の小窓（Ctrl/Cmd+K）。履歴の小窓は、開いた時点のノート ID を持ち、別のノートに移ったら出さない。
   const [searchOpen, setSearchOpen] = useState(false);
+  // ページ内検索（PageFindBar）を開いたページ。
+  const [findPageId, setFindPageId] = useState<string | null>(null);
   const [historyNoteId, setHistoryNoteId] = useState<string | null>(null);
   const [shareNoteId, setShareNoteId] = useState<string | null>(null);
   // 「Create page」の窓を開いている会話。
@@ -2579,6 +2582,8 @@ export default function Home() {
   // スマホでは、ホーム画面（空の会話・ノート未選択）では見出しを本文側に出すので、上部バーの標題は会話中・ノート編集中だけ出す。
   const showPhoneTitle = workspaceView === "chat" ? !emptyState : Boolean(notes.active) && !notesList;
   // スマホ幅でページを開いている間は、上のバーの左は「<」だけにする（サイドバーと検索は一覧に戻ってから。CSS は .phone-page-hidden）。
+  // ページ内検索の欄は、開いたときのページを見ている間だけ出す（別のページ・一覧・チャットへ移ったら消える）。
+  const findOpen = workspaceView === "pages" && !notesList && !splitActive && findPageId !== null && findPageId === notes.activeId;
   // 開いている途中（openingId）も同じ並びにして、読み込みが終わった瞬間にボタンが入れ替わらないようにする。
   const phonePageOpen = workspaceView === "pages" && !notesList && Boolean(notes.active || notes.openingId);
   const phonePageHidden = phonePageOpen ? " phone-page-hidden" : "";
@@ -2708,6 +2713,7 @@ export default function Home() {
             ) : null}
             {workspaceView === "pages" && !notesList && activeSummary && (
               <NotePageMenu page={activeSummary} busy={notes.busy} error={notes.groupError}
+                onFind={() => setFindPageId(activeSummary.id)}
                 onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
                 onPresent={() => dispatchSlidesCommand({ action: "present" })}
                 onFavorite={(favorite) => void notes.setFavorite(activeSummary.id, favorite)}
@@ -2723,6 +2729,7 @@ export default function Home() {
                 onTrash={() => { notes.clearTrashError(); setTrashingNoteId(activeSummary.id); }} />
             )}
           </div>
+          {findOpen && notes.activeId && <PageFindBar key={notes.activeId} pageId={notes.activeId} onClose={() => setFindPageId(null)} />}
         </header>
 
         <div className={workspaceView === "pages" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>

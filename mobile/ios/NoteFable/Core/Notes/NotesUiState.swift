@@ -165,6 +165,8 @@ struct NotesUiState: Equatable, Sendable {
     /// 导出的文件没能收下（类型不对、太大、缺了块、写不进去）：界面提示一次“Could not save the file.”，
     /// 再调 [NotesViewModel.dismissExportFileFailure]。
     var exportFileFailed: Bool = false
+    /// 页面内查找（"…"菜单的 Find in page）开着时的状态；nil 是没开。换了编辑器就关掉。
+    var find: NotePageFind? = nil
     /// 幻灯片放映中（网页的 presentation start / end）：编辑页收起顶栏，横屏、全屏、屏幕常亮。
     var presenting: Bool = false
     /// 回收站窗口；nil 表示没打开。
@@ -446,5 +448,21 @@ final class UserDefaultsNotesPrefs: NotesPrefs {
     var collapsedSections: Set<String> {
         get { Set(defaults.stringArray(forKey: sectionsKey) ?? []) }
         set { defaults.set(newValue.sorted(), forKey: sectionsKey) }
+    }
+}
+
+/// 页面内查找的状态：[query] 是输入框里的词；[count] / [index] 是网页对这个词报来的匹配数和当前这一处（从 0 起，没有是 -1）。
+struct NotePageFind: Equatable, Sendable {
+    /// 输入框最多收这么多字（网页 FIND_QUERY_MAX）。
+    static let queryMax = 200
+
+    var query: String = ""
+    var count: Int = 0
+    var index: Int = -1
+
+    /// 输入框旁边的 "3/12"；还没输入时是空的，没找到时是 nil（界面显示 "No results"）。
+    var position: String? {
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "" }
+        return count > 0 ? "\(index + 1)/\(count)" : nil
     }
 }

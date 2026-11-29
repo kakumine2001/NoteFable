@@ -506,6 +506,10 @@
 "search" = "검색";
 "search_chats_and_notes" = "채팅 및 페이지 검색";
 "search_close" = "검색 닫기";
+"find_in_page" = "페이지에서 찾기";
+"find_previous_match" = "이전 일치 항목";
+"find_next_match" = "다음 일치 항목";
+"find_no_results" = "검색 결과 없음";
 "search_tab_all" = "전체";
 "search_tab_chats" = "채팅";
 "search_project" = "프로젝트";

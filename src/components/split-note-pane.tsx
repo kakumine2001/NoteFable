@@ -4,6 +4,7 @@ import { ChevronDown, FileText, History, Lock, Maximize2, Plus, Search, X } from
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import { NotePageMenu } from "@/components/note-page-menu";
+import { PageFindBar } from "@/components/page-find-bar";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
@@ -54,6 +55,8 @@ export function SplitNotePane({
 }: SplitNotePaneProps) {
   const { t } = useI18n();
   const [pickerOpen, setPickerOpen] = useState(false);
+  // ページ内検索（PageFindBar）を開いたページ。別のページに替えたら消える。
+  const [findPageId, setFindPageId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const pickerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -201,6 +204,7 @@ export function SplitNotePane({
               page={activeSummary}
               busy={notes.busy}
               error={notes.groupError}
+              onFind={() => setFindPageId(activeSummary.id)}
               onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
               onPresent={() => dispatchSlidesCommand({ action: "present" })}
               onFavorite={(favorite) => void notes.setFavorite(activeSummary.id, favorite)}
@@ -237,6 +241,7 @@ export function SplitNotePane({
             <X size={18} />
           </button>
         </div>
+        {findPageId !== null && findPageId === notes.activeId && <PageFindBar key={findPageId} pageId={findPageId} onClose={() => setFindPageId(null)} />}
       </header>
 
       {notes.active && notes.activeId ? (

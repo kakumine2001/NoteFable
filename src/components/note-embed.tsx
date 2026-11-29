@@ -13,6 +13,7 @@ import { createEmbedApi, installEmbedApi, REVEAL_TARGET, pageMeta, postToNative,
 import { parseThemePreference, saveThemePreference } from "@/lib/theme";
 import { useNotePages } from "@/lib/use-note-pages";
 import { pageKindOf } from "@/lib/page-kinds";
+import { PageFindSession } from "@/lib/page-find";
 import { cancelCanvasReveal, revealNoteBlock } from "@/lib/search-reveal";
 import { cancelWhiteboardReveal, requestWhiteboardReveal } from "@/lib/whiteboard/reveal";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
@@ -35,6 +36,12 @@ function cancelReveals(abortRef: { current: AbortController | null }) {
   cancelCanvasReveal();
   abortRef.current?.abort();
   abortRef.current = null;
+}
+
+type FindRef = { pageId: string; session: PageFindSession } | null;
+function closeFind(ref: { current: FindRef }) {
+  ref.current?.session.close();
+  ref.current = null;
 }
 
 function revealBlock(abortRef: { current: AbortController | null }, target: string) {
@@ -95,6 +102,8 @@ export function NoteEmbed() {
   const urlPageRef = useRef<string | null>(null);
   // 前のページ宛ての検索結果への移動（DOM の監視・預かり）を、切り替え・閉じる時に止める。
   const revealAbortRef = useRef<AbortController | null>(null);
+  // アプリの検索欄から始めたページ内検索（開いているページごとに 1 つ）。
+  const findRef = useRef<FindRef>(null);
 
   useEffect(() => {
     optionsRef.current = options;
@@ -205,6 +214,7 @@ export function NoteEmbed() {
     // 常駐 WebView の中で別ページ（または以前開いたページ）へ即座に切り替える。履歴は積まない（canGoBack を汚さない）。
     openPage: ({ id, reveal, model: nextModel, reasoning: nextReasoning }) => {
       cancelReveals(revealAbortRef);
+      closeFind(findRef);
       cancelNativeExports();
       setHistoryOpen(false);
       // 「画成図」とスライド生成の窓は隠すだけ（要求と結果は残り、同じ入口でもう一度選ぶと開き直す）。
@@ -232,6 +242,7 @@ export function NoteEmbed() {
     // 一覧・チャットへ戻るとき：エディター DOM を外してキャッシュだけ残す。
     close: () => {
       cancelReveals(revealAbortRef);
+      closeFind(findRef);
       cancelNativeExports();
       setHistoryOpen(false);
       closeDiagramDialog();
@@ -258,6 +269,23 @@ export function NoteEmbed() {
     pptxImport: (command) => {
       if (command.action === "back") return pptxImportBack();
       openPptxImport({ groupId: command.groupId, parentId: command.parentId });
+      return true;
+    },
+    // ページ内検索：アプリの検索欄から。結果は find の消息で返す（探し方は各エディターが登録している。page-find.ts）。
+    find: (command) => {
+      if (command.action === "close") { closeFind(findRef); return true; }
+      const id = activeRef.current?.page.id;
+      if (!id) return false;
+      if (command.action === "search") {
+        if (findRef.current?.pageId !== id) {
+          closeFind(findRef);
+          findRef.current = { pageId: id, session: new PageFindSession(id, (state) => postToNative({ type: "find", ...state })) };
+        }
+        findRef.current.session.setQuery(command.query);
+        return true;
+      }
+      if (findRef.current?.pageId !== id) return false;
+      findRef.current.session.step(command.action === "next" ? 1 : -1);
       return true;
     },
     aiGenerate: (command) => {

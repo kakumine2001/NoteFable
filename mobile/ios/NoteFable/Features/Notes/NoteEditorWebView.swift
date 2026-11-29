@@ -1246,6 +1246,10 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         run(NoteEmbedScripts.slides(command))
     }
 
+    func find(_ command: NotePageFindCommand) {
+        run(NoteEmbedScripts.find(command))
+    }
+
     func refreshBacklinks() {
         run(NoteEmbedScripts.refreshBacklinks)
     }

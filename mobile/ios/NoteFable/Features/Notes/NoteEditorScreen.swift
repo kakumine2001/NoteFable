@@ -49,7 +49,19 @@ struct NoteEditorScreen: View {
         let quizShown = editorQuiz?.shown == true
         let modalOverlayShown = wizardShown || aiGenerateShown || pptxImportShown || quizShown
         VStack(spacing: 0) {
-            if !state.presenting && !modalOverlayShown { topBar(state, page: page) }
+            if !state.presenting && !modalOverlayShown {
+                if let find = state.find {
+                    // 页面内查找开着：查找栏盖住顶栏（关掉后回到原来的顶栏）。
+                    NotePageFindBar(
+                        find: find,
+                        onQuery: { notes.setFindQuery($0) },
+                        onStep: { notes.stepFind(forward: $0) },
+                        onClose: { notes.closeFind() }
+                    )
+                } else {
+                    topBar(state, page: page)
+                }
+            }
             if !state.presenting && !modalOverlayShown, let notice = state.notice ?? state.error {
                 // 离开时没能保存等提示：点一下收起。
                 Button {
@@ -327,6 +339,7 @@ struct NoteEditorScreen: View {
         return NotePageMenuActions(
             error: state.groupError,
             busy: state.busy,
+            onFind: { notes.openFind() },
             onSettings: { settings in
                 Task { @MainActor in _ = await notes.updateSettings(id, settings) }
             },

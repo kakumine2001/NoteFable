@@ -506,6 +506,10 @@
 "search" = "Ara";
 "search_chats_and_notes" = "Sohbetlerde ve sayfalarda ara";
 "search_close" = "Aramayı kapat";
+"find_in_page" = "Sayfada bul";
+"find_previous_match" = "Önceki eşleşme";
+"find_next_match" = "Sonraki eşleşme";
+"find_no_results" = "Sonuç yok";
 "search_tab_all" = "Tümü";
 "search_tab_chats" = "Sohbetler";
 "search_project" = "Proje";
