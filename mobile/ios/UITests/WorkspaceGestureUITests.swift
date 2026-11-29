@@ -206,6 +206,101 @@ final class WorkspaceGestureUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 2.0) { all.isSelected }, "Tapping All should select All")
     }
 
+    // MARK: - (g) 翻页保留共享 AI 输入草稿并收起键盘
+
+    /// (g) 在 All 输入 AI 草稿后横滑切到 Notes：草稿保留且不被清空，键盘自动收起。
+    func testGPageSwipePreservesSharedAiDraftAndDismissesKeyboard() throws {
+        let app = launchWorkspace(language: "en", locale: "en_US")
+        let notes = filterButton("note", in: app)
+        let title = app.staticTexts["workspace.title"]
+        let textField = aiPromptField(in: app)
+
+        XCTAssertTrue(textField.waitForExistence(timeout: 5), "Expected Workspace AI prompt field")
+        textField.tap()
+        textField.typeText("Draft stays shared")
+        let keyboardOpened = waitUntil(timeout: 1.5) {
+            app.keyboards.firstMatch.exists && app.keyboards.firstMatch.isHittable
+        }
+
+        // 避开弹出的键盘与可编辑输入框，在顶栏下方的「Workspace」标题行区域向左横滑切页。
+        let swipeY: CGFloat = {
+            if title.exists && title.frame.height > 0 {
+                return title.frame.midY
+            }
+            if keyboardOpened {
+                return max(app.frame.minY + 190, app.keyboards.firstMatch.frame.minY - 36)
+            }
+            return contentSwipeY(in: app)
+        }()
+        swipeHorizontal(in: app, fromXRatio: 0.82, toXRatio: 0.18, y: swipeY)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 3.0) { notes.isSelected },
+            "Swiping left after typing in AI composer should switch to Notes (swipeY=\(swipeY))"
+        )
+        let nextField = aiPromptField(in: app)
+        XCTAssertTrue(nextField.waitForExistence(timeout: 3), "Expected AI prompt field on Notes page")
+        let value = (nextField.value as? String) ?? ""
+        XCTAssertTrue(value.contains("Draft stays shared"), "Expected shared AI draft to survive page swipe (got '\(value)')")
+        if keyboardOpened {
+            XCTAssertTrue(
+                waitUntil(timeout: 2.0) { !app.keyboards.firstMatch.exists || !app.keyboards.firstMatch.isHittable },
+                "Expected keyboard to dismiss on page swipe"
+            )
+        }
+    }
+
+    // MARK: - (h) 各类型保留独立纵向滚动位置
+
+    /// (h) All 向下滚动后切到 Notes（顶部），滑回 All 与跨页跳到 Slides 再跳回 All 均保留先前滚动位置。
+    func testHPerPageVerticalScrollPositionPreserved() throws {
+        let app = launchWorkspace(language: "en", locale: "en_US")
+        let all = filterButton("all", in: app)
+        let notes = filterButton("note", in: app)
+        let slides = filterButton("slides", in: app)
+        let title = app.staticTexts["workspace.title"]
+
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let topMinY = title.frame.minY
+
+        let scrollStart = coordinate(x: app.frame.midX, y: app.frame.minY + app.frame.height * 0.78, in: app)
+        let scrollEnd = coordinate(x: app.frame.midX, y: app.frame.minY + app.frame.height * 0.28, in: app)
+        dragFinger(from: scrollStart, to: scrollEnd, duration: 0.02, velocity: 650)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 2.0) { !title.exists || title.frame.minY < topMinY - 40 },
+            "Expected All page to scroll down"
+        )
+        let scrolledMinY = title.exists ? title.frame.minY : -999
+
+        let y = contentSwipeY(in: app)
+        swipeHorizontal(in: app, fromXRatio: 0.82, toXRatio: 0.18, y: y)
+        XCTAssertTrue(waitUntil(timeout: 3.0) { notes.isSelected }, "Expected swipe left to Notes")
+        XCTAssertTrue(
+            waitUntil(timeout: 2.0) { title.exists && abs(title.frame.minY - topMinY) < 25 },
+            "Expected Notes page to start at top (topMinY=\(topMinY), notesMinY=\(title.exists ? title.frame.minY : -999))"
+        )
+
+        swipeHorizontal(in: app, fromXRatio: 0.18, toXRatio: 0.82, y: y)
+        XCTAssertTrue(waitUntil(timeout: 3.0) { all.isSelected }, "Expected swipe right back to All")
+        XCTAssertTrue(
+            waitUntil(timeout: 2.0) { !title.exists || title.frame.minY < topMinY - 30 },
+            "Expected All page to preserve its scrolled position (topMinY=\(topMinY), scrolledBefore=\(scrolledMinY), afterReturn=\(title.exists ? title.frame.minY : -999))"
+        )
+
+        // 跳到非相邻页 Slides（卸载 All）再点回 All（重建后由 WorkspaceScrollMemory 恢复滚动位置）。
+        slides.tap()
+        XCTAssertTrue(waitUntil(timeout: 3.0) { slides.isSelected }, "Expected tapping Slides to select Slides")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+
+        all.tap()
+        XCTAssertTrue(waitUntil(timeout: 3.0) { all.isSelected }, "Expected tapping All to return to All")
+        XCTAssertTrue(
+            waitUntil(timeout: 2.5) { !title.exists || title.frame.minY < topMinY - 30 },
+            "Expected All page to restore scrolled position after remounting from Slides (topMinY=\(topMinY), afterRemount=\(title.exists ? title.frame.minY : -999))"
+        )
+    }
+
     // MARK: - 辅助方法
 
     private func launchWorkspace(language: String, locale: String) -> XCUIApplication {
@@ -213,7 +308,6 @@ final class WorkspaceGestureUITests: XCTestCase {
         app.launchArguments = [
             "-NFFixtures", "YES",
             "-NFFixtureScene", "workspace",
-            "-NFGestureDebug", "YES",
             "-AppleLanguages", "(\(language))",
             "-AppleLocale", locale,
         ]
@@ -230,6 +324,12 @@ final class WorkspaceGestureUITests: XCTestCase {
 
     private func filterButton(_ key: String, in app: XCUIApplication) -> XCUIElement {
         app.buttons["workspace.filter.\(key)"]
+    }
+
+    private func aiPromptField(in app: XCUIApplication) -> XCUIElement {
+        let tv = app.textViews["workspace.aiPrompt"]
+        if tv.waitForExistence(timeout: 1.5) { return tv }
+        return app.textFields["workspace.aiPrompt"]
     }
 
     private func center(of element: XCUIElement, in app: XCUIApplication) -> XCUICoordinate {

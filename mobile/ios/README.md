@@ -11,7 +11,8 @@ mobile/ios/
   Config/              xcconfig：服务器地址、Google 客户端 ID、签名
   Support/             Info.plist、entitlements
   scripts/             core-check.sh（Linux 容器里编译 / 测试 Core）、ci-core-tests.sh（CI 上跑 Core 测试）、
-                       ci-screenshots.sh（模拟器截图）、ci-store-server.sh / ci-store-compose.sh（App Store 截图）
+                       ci-screenshots.sh（模拟器截图）、ci-ui-tests.sh（模拟器 XCUITest 手势测试）、
+                       ci-store-server.sh / ci-store-compose.sh（App Store 截图）
   app-store/           App Store 截图的网页种子页面（seed/）和外框（frame.html）；确认过的正式截图放 screenshots/{iphone,ipad}/
   NoteFable/
     App/               入口（@main）
@@ -23,6 +24,7 @@ mobile/ios/
     Resources/         Assets.xcassets、<语言>.lproj/Localizable.strings
                        （打包的 JSON 资源和 Android 共用，project.yml 直接引用 mobile/android/app/src/main/assets/，不另存一份）
   Tests/NoteFableCoreTests/   Core 的单元测试（XCTest）
+  UITests/                    模拟器手势与交互自动化测试（XCUITest，CI 带 ios-ui-tests 标签时跑）
 ```
 
 ## 约定

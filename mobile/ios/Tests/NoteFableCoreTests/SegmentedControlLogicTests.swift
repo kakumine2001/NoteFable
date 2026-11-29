@@ -97,6 +97,28 @@ final class SegmentedControlLogicTests: XCTestCase {
         XCTAssertEqual(rtlMid.midX, 182, accuracy: 0.001)
     }
 
+    func testThumbSpanForProgressInterpolatesByLogicalIndexInLTRAndRTL() throws {
+        // LTR：progress = 0.5 位于第 0 项（中心 29、宽 50）与第 1 项（中心 91、宽 70）正中。
+        let ltrHalf = try XCTUnwrap(SegmentedControlLogic.thumbSpan(forProgress: 0.5, slots: ltrSlots))
+        XCTAssertEqual(ltrHalf.midX, 60, accuracy: 0.001)
+        XCTAssertEqual(ltrHalf.width, 60, accuracy: 0.001)
+
+        // LTR 末项越界：向右微弹性。
+        let ltrOver = try XCTUnwrap(SegmentedControlLogic.thumbSpan(forProgress: 2.4, slots: ltrSlots))
+        XCTAssertGreaterThan(ltrOver.minX, 128)
+        XCTAssertLessThan(ltrOver.minX, 128 + SegmentedControlLogic.endRubberBandLimit)
+
+        // RTL：progress = 0.5 位于第 0 项（最右中心 213）与第 1 项（中间中心 151）正中 182。
+        let rtlHalf = try XCTUnwrap(SegmentedControlLogic.thumbSpan(forProgress: 0.5, slots: rtlSlots))
+        XCTAssertEqual(rtlHalf.midX, 182, accuracy: 0.001)
+        XCTAssertEqual(rtlHalf.width, 60, accuracy: 0.001)
+
+        // RTL 首项越界（progress < 0）：向右（视觉行首）微弹性。
+        let rtlBefore = try XCTUnwrap(SegmentedControlLogic.thumbSpan(forProgress: -0.3, slots: rtlSlots))
+        XCTAssertGreaterThan(rtlBefore.minX, 188)
+        XCTAssertLessThan(rtlBefore.minX, 188 + SegmentedControlLogic.endRubberBandLimit)
+    }
+
     // MARK: - autoScrollVelocity
 
     func testAutoScrollVelocityEngagesNearEdgesAndStopsInMiddle() {

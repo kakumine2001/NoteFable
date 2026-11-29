@@ -48,52 +48,28 @@ final class DrawerSwipeExclusionRegistry {
     /// 检查 `touch` 是否命中 `view` 且所有祖先可见、未在裁切框或滚动区遮挡安全区之外，
     /// 并确认 `touch.view` 属于同一 `UIViewController` 子树（防止非激活标签页或遮罩后面的视图误命中）。
     static func isVisiblyHit(_ view: UIView, by touch: UITouch) -> Bool {
-        guard let window = view.window, window === touch.window else {
-            #if DEBUG
-            NFGestureDebugLog.write("isVisiblyHit=false reason=windowMismatch viewWin=\(String(describing: view.window)) touchWin=\(String(describing: touch.window))")
-            #endif
-            return false
-        }
-        guard view.bounds.width > 0, view.bounds.height > 0 else {
-            #if DEBUG
-            NFGestureDebugLog.write("isVisiblyHit=false reason=zeroBounds bounds=\(view.bounds)")
-            #endif
-            return false
-        }
+        guard let window = view.window, window === touch.window else { return false }
+        guard view.bounds.width > 0, view.bounds.height > 0 else { return false }
         let local = touch.location(in: view)
         guard view.bounds.contains(local) else { return false }
 
         if let ownerRoot = nearestViewControllerView(of: view),
            let touchView = touch.view,
            !touchView.isDescendant(of: ownerRoot) {
-            #if DEBUG
-            NFGestureDebugLog.write("isVisiblyHit=false reason=ownerRootMismatch ownerRoot=\(type(of: ownerRoot)) touchView=\(NFGestureDebugLog.chain(of: touchView))")
-            #endif
             return false
         }
 
         var current: UIView? = view
         while let node = current {
-            if node.isHidden || node.alpha <= 0.01 {
-                #if DEBUG
-                NFGestureDebugLog.write("isVisiblyHit=false reason=hiddenOrAlpha node=\(type(of: node))")
-                #endif
-                return false
-            }
+            if node.isHidden || node.alpha <= 0.01 { return false }
             if let scrollView = node as? UIScrollView {
                 // 滚到浮动顶栏 / 底栏安全区后面的内容不算可见命中，避免滚走后的控件挡住顶栏手势。
                 let visible = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
                 if !visible.contains(touch.location(in: scrollView)) {
-                    #if DEBUG
-                    NFGestureDebugLog.write("isVisiblyHit=false reason=scrollInset node=\(type(of: scrollView)) visible=\(visible) pt=\(touch.location(in: scrollView)) inset=\(scrollView.adjustedContentInset)")
-                    #endif
                     return false
                 }
             } else if node.clipsToBounds {
                 if !node.bounds.contains(touch.location(in: node)) {
-                    #if DEBUG
-                    NFGestureDebugLog.write("isVisiblyHit=false reason=clipsToBounds node=\(type(of: node)) bounds=\(node.bounds) pt=\(touch.location(in: node))")
-                    #endif
                     return false
                 }
             }
@@ -153,6 +129,7 @@ final class DrawerOpenPanGestureRecognizer: UIPanGestureRecognizer {
     override func reset() {
         super.reset()
         startInProbe = nil
+        evaluator?.resetCompetingGestures()
     }
 }
 
@@ -205,8 +182,13 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
 
     private weak var host: UIView?
     private var recognizer: DrawerOpenPanGestureRecognizer?
+    private let competingGestures = NFCompetingGestureTracker()
     private var activeDrag = false
     private var beganInwardOffset: Double = 0
+
+    func resetCompetingGestures() {
+        competingGestures.reset()
+    }
 
     func update(
         mode: DrawerOpenSwipeMode,
@@ -302,12 +284,6 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
 
         let point = touch.location(in: self)
         let excluded = DrawerSwipeExclusionRegistry.shared.contains(touch)
-        #if DEBUG
-        let winPt = touch.location(in: nil)
-        if winPt.y < 260 {
-            NFGestureDebugLog.write("DrawerOpen.shouldReceive topTouch winPt=(\(Int(winPt.x)),\(Int(winPt.y))) excluded=\(excluded) touchView=\(NFGestureDebugLog.chain(of: touch.view))")
-        }
-        #endif
         guard DrawerSwipeLogic.canStartTouch(
             mode: mode,
             startX: Double(point.x),
@@ -377,13 +353,23 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === self.recognizer else { return false }
+        guard gestureRecognizer.state == .possible else { return false }
+        return competingGestures.shouldAllowSimultaneous(with: otherGestureRecognizer)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
         shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
         // 推入页的系统边缘返回和笔记编辑页的 UIScreenEdgePanGestureRecognizer 始终优先；
-        // 分段胶囊滑选与系统列表行侧滑操作也始终优先。
+        // 分段胶囊滑选、工作区首页翻页与系统列表行侧滑操作也始终优先。
         if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer { return true }
         if otherGestureRecognizer is NFSegmentSlideGestureRecognizer { return true }
+        if otherGestureRecognizer is WorkspacePagerPanGestureRecognizer { return true }
         if String(describing: type(of: otherGestureRecognizer)).contains("SwipeAction") { return true }
         return false
     }
@@ -422,6 +408,7 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
+            competingGestures.cancelCompetingRecognizers()
             let translation = pan.translation(in: self)
             beganInwardOffset = max(0, DrawerSwipeLogic.inward(Double(translation.x), rtl: rtl))
             activeDrag = true
@@ -521,47 +508,47 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
     }
 }
 
-#if DEBUG
+/// 供 `NFSegmentSlideGestureRecognizer`、`WorkspacePagerPanGestureRecognizer` 与 `DrawerOpenPanGestureRecognizer`
+/// 共用的 SwiftUI 触摸手势协同器：
+/// SwiftUI 按钮的内部 `UIGestureRecognizer` 会在 `touchesBegan` 当帧进入 `.began` 点亮按压态；
+/// 若外层自定义/拖动手势不允许在 `.possible` 期并行，UIKit 会立刻静默判失败并丢弃后续 `touchesMoved`。
+/// 允许并行接收并在我方真正进入 `.began` 时通过 `isEnabled` 开关取消并行手势，既保住零延迟点按，又防止拖动松手误点。
 @MainActor
-enum NFGestureDebugLog {
-    private static let enabled: Bool = UserDefaults.standard.bool(forKey: "NFGestureDebug")
-    private static let logURL: URL = FileManager.default.temporaryDirectory.appendingPathComponent("nf-gesture-debug.log")
+final class NFCompetingGestureTracker {
+    private let recognizers = NSHashTable<UIGestureRecognizer>.weakObjects()
 
-    static func write(_ message: @autoclosure () -> String) {
-        guard enabled else { return }
-        let line = "[NFGesture] \(message())\n"
-        if let data = line.data(using: .utf8) {
-            if FileManager.default.fileExists(atPath: logURL.path),
-               let handle = try? FileHandle(forWritingTo: logURL) {
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: data)
-                try? handle.close()
-            } else {
-                try? data.write(to: logURL, options: .atomic)
+    func shouldAllowSimultaneous(with other: UIGestureRecognizer) -> Bool {
+        if other is UIPanGestureRecognizer
+            || other is UISwipeGestureRecognizer
+            || other is UILongPressGestureRecognizer
+            || other is UIPinchGestureRecognizer
+            || other is UIRotationGestureRecognizer
+            || other is NFSegmentSlideGestureRecognizer {
+            return false
+        }
+        if String(describing: type(of: other)).contains("SwipeAction") {
+            return false
+        }
+        recognizers.add(other)
+        return true
+    }
+
+    func cancelCompetingRecognizers() {
+        let active = recognizers.allObjects
+        recognizers.removeAllObjects()
+        for other in active {
+            guard other.isEnabled else { continue }
+            switch other.state {
+            case .possible, .began, .changed:
+                other.isEnabled = false
+                other.isEnabled = true
+            default:
+                break
             }
         }
     }
 
-    static func chain(of view: UIView?, maxDepth: Int = 12) -> String {
-        var parts: [String] = []
-        var cur = view
-        var depth = 0
-        while let v = cur, depth < maxDepth {
-            let cls = String(describing: type(of: v))
-            var extra = ""
-            if let vc = v.next as? UIViewController { extra += "[VC:\(type(of: vc))]" }
-            if let sv = v as? UIScrollView {
-                extra += "[SV cs=(\(Int(sv.contentSize.width)),\(Int(sv.contentSize.height))) b=(\(Int(sv.bounds.width)),\(Int(sv.bounds.height))) ins=(\(Int(sv.adjustedContentInset.top)),\(Int(sv.adjustedContentInset.left)),\(Int(sv.adjustedContentInset.bottom)),\(Int(sv.adjustedContentInset.right))) en=\(sv.isScrollEnabled) bH=\(sv.alwaysBounceHorizontal)]"
-            }
-            if v.clipsToBounds { extra += "[clip]" }
-            if v.isHidden { extra += "[hidden]" }
-            if !v.isUserInteractionEnabled { extra += "[noHit]" }
-            parts.append("\(cls)(\(Int(v.frame.origin.x)),\(Int(v.frame.origin.y)),\(Int(v.frame.size.width))x\(Int(v.frame.size.height)))\(extra)")
-            if v is UIWindow { break }
-            cur = v.superview
-            depth += 1
-        }
-        return parts.joined(separator: " -> ")
+    func reset() {
+        recognizers.removeAllObjects()
     }
 }
-#endif

@@ -204,14 +204,6 @@ xcodebuild test-without-building \
 test_rc=${PIPESTATUS[0]}
 set -e
 
-# Copy any app-side gesture debug trace written during the test run (Debug only).
-app_data=$(xcrun simctl get_app_container "$udid" com.kakumine.notefable data 2>/dev/null || true)
-if [[ -n "$app_data" && -f "$app_data/tmp/nf-gesture-debug.log" ]]; then
-  cp "$app_data/tmp/nf-gesture-debug.log" "$OUT/gesture-debug.log"
-  echo "=== Gesture debug log ==="
-  cat "$OUT/gesture-debug.log"
-fi
-
 mkdir -p "$OUT/crashes"
 if [[ -d "$HOME/Library/Logs/DiagnosticReports" ]]; then
   find "$HOME/Library/Logs/DiagnosticReports" -name 'NoteFable*' -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
