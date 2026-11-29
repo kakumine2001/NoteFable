@@ -146,6 +146,42 @@ enum SegmentedControlLogic {
         return SegmentSpan(minX: last.minX, width: last.width)
     }
 
+    /// 根据外部连续页码进度（如工作区首页左右横滑 `0.0...Double(count - 1)`，按逻辑项下标而非物理顺序）
+    /// 计算滑块在轨道物理坐标系（左→右）里的连续位置与宽度：兼容 LTR 与 RTL，两端越界时带微弹性。
+    static func thumbSpan(
+        forProgress progress: Double,
+        slots: [SegmentSlot]
+    ) -> SegmentSpan? {
+        guard progress.isFinite else { return nil }
+        let byIndex = slots
+            .filter { $0.minX.isFinite && $0.maxX.isFinite && $0.maxX > $0.minX }
+            .sorted { $0.index < $1.index }
+        guard let first = byIndex.first, let last = byIndex.last else { return nil }
+        if byIndex.count == 1 {
+            return SegmentSpan(minX: first.minX, width: first.width)
+        }
+
+        let dir: Double = byIndex[1].midX >= byIndex[0].midX ? 1 : -1
+        let maxIdx = Double(byIndex.count - 1)
+        if progress <= 0 {
+            let overshoot = rubberBand(-progress * max(first.width, 40), limit: endRubberBandLimit)
+            return SegmentSpan(minX: first.minX - dir * overshoot, width: first.width)
+        }
+        if progress >= maxIdx {
+            let overshoot = rubberBand((progress - maxIdx) * max(last.width, 40), limit: endRubberBandLimit)
+            return SegmentSpan(minX: last.minX + dir * overshoot, width: last.width)
+        }
+
+        let lower = Int(floor(progress))
+        let upper = min(byIndex.count - 1, lower + 1)
+        let t = progress - Double(lower)
+        let a = byIndex[lower]
+        let b = byIndex[upper]
+        let width = a.width + (b.width - a.width) * t
+        let midX = a.midX + (b.midX - a.midX) * t
+        return SegmentSpan(minX: midX - width * 0.5, width: width)
+    }
+
     /// 可横向滚动的胶囊里，手指靠近可视区左右边缘时的自动滚动速度（pt/s；负值向左滚，正值向右滚，0 不滚）。
     static func autoScrollVelocity(viewportX: Double, viewportWidth: Double) -> Double {
         guard viewportX.isFinite, viewportWidth.isFinite, viewportWidth > 0 else { return 0 }

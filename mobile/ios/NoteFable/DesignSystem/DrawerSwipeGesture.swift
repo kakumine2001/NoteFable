@@ -97,6 +97,10 @@ final class DrawerSwipeExclusionRegistry {
 final class DrawerOpenPanGestureRecognizer: UIPanGestureRecognizer {
     weak var evaluator: DrawerOpenProbeView?
     private var startInProbe: CGPoint?
+    /// 从触摸落下起在 `evaluator` 坐标系里的真实累计位移：
+    /// UIKit 的 `UIPanGestureRecognizer` 会在 `gestureRecognizerShouldBegin` 前先扣除约 10pt 滞后阈值，
+    /// 导致 `translation(in:)` 仅剩 1–7pt 而误判未达起拖距离；用真实位移才能在 60Hz / 120Hz 下稳定起拖。
+    private(set) var rawDeltaInProbe: CGPoint?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
@@ -106,15 +110,18 @@ final class DrawerOpenPanGestureRecognizer: UIPanGestureRecognizer {
         }
         if state == .possible, let touch = touches.first, let probe = evaluator {
             startInProbe = touch.location(in: probe)
+            rawDeltaInProbe = .zero
         }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         if state == .possible, let start = startInProbe, let probe = evaluator, let touch = touches.first {
             let current = touch.location(in: probe)
+            let delta = CGPoint(x: current.x - start.x, y: current.y - start.y)
+            rawDeltaInProbe = delta
             let decision = DrawerSwipeLogic.evaluateStart(
-                dx: Double(current.x - start.x),
-                dy: Double(current.y - start.y),
+                dx: Double(delta.x),
+                dy: Double(delta.y),
                 mode: probe.mode,
                 rtl: probe.rtl
             )
@@ -129,6 +136,8 @@ final class DrawerOpenPanGestureRecognizer: UIPanGestureRecognizer {
     override func reset() {
         super.reset()
         startInProbe = nil
+        rawDeltaInProbe = nil
+        evaluator?.resetCompetingGestures()
     }
 }
 
@@ -181,8 +190,13 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
 
     private weak var host: UIView?
     private var recognizer: DrawerOpenPanGestureRecognizer?
+    private let competingGestures = NFCompetingGestureTracker()
     private var activeDrag = false
     private var beganInwardOffset: Double = 0
+
+    func resetCompetingGestures() {
+        competingGestures.reset()
+    }
 
     func update(
         mode: DrawerOpenSwipeMode,
@@ -329,15 +343,15 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
         guard gestureRecognizer === self.recognizer else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+        guard let pan = gestureRecognizer as? DrawerOpenPanGestureRecognizer else { return false }
         guard mode != .disabled, isIdle, !ReorderDragSession.isActive, !DrawerSwipeExclusionRegistry.shared.isSlideActive else {
             return false
         }
-        let translation = pan.translation(in: self)
+        let delta = pan.rawDeltaInProbe ?? pan.translation(in: self)
         let velocity = pan.velocity(in: self)
         return DrawerSwipeLogic.shouldBeginOnPan(
-            dx: Double(translation.x),
-            dy: Double(translation.y),
+            dx: Double(delta.x),
+            dy: Double(delta.y),
             velocityX: Double(velocity.x),
             velocityY: Double(velocity.y),
             mode: mode,
@@ -347,13 +361,28 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === self.recognizer else { return false }
+        if gestureRecognizer.state == .possible {
+            return competingGestures.shouldAllowSimultaneous(with: otherGestureRecognizer)
+        }
+        if gestureRecognizer.state == .began {
+            competingGestures.cancelIfCompeting(otherGestureRecognizer)
+        }
+        return false
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
         shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
         // 推入页的系统边缘返回和笔记编辑页的 UIScreenEdgePanGestureRecognizer 始终优先；
-        // 分段胶囊滑选与系统列表行侧滑操作也始终优先。
+        // 分段胶囊滑选、工作区首页翻页与系统列表行侧滑操作也始终优先。
         if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer { return true }
         if otherGestureRecognizer is NFSegmentSlideGestureRecognizer { return true }
+        if otherGestureRecognizer is WorkspacePagerPanGestureRecognizer { return true }
         if String(describing: type(of: otherGestureRecognizer)).contains("SwipeAction") { return true }
         return false
     }
@@ -392,6 +421,7 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
+            competingGestures.cancelCompetingRecognizers()
             let translation = pan.translation(in: self)
             beganInwardOffset = max(0, DrawerSwipeLogic.inward(Double(translation.x), rtl: rtl))
             activeDrag = true
@@ -488,5 +518,66 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
             if findVisibleTabBarHit(touch, in: child) { return true }
         }
         return false
+    }
+}
+
+/// 供 `NFSegmentSlideGestureRecognizer`、`WorkspacePagerPanGestureRecognizer` 与 `DrawerOpenPanGestureRecognizer`
+/// 共用的 SwiftUI 触摸手势协同器：
+/// SwiftUI 按钮的内部 `UIGestureRecognizer` 会在 `touchesBegan` 当帧进入 `.began` 点亮按压态；
+/// 若外层自定义/拖动手势不允许在 `.possible` 期并行，UIKit 会立刻静默判失败并丢弃后续 `touchesMoved`。
+/// 允许并行接收并在我方真正进入 `.began` 时通过 `isEnabled` 开关取消并行手势，既保住零延迟点按，又防止拖动松手误点。
+@MainActor
+final class NFCompetingGestureTracker {
+    private let recognizers = NSHashTable<UIGestureRecognizer>.weakObjects()
+
+    private static func isCompeting(_ other: UIGestureRecognizer) -> Bool {
+        if other is UIPanGestureRecognizer
+            || other is UISwipeGestureRecognizer
+            || other is UILongPressGestureRecognizer
+            || other is UIPinchGestureRecognizer
+            || other is UIRotationGestureRecognizer
+            || other is NFSegmentSlideGestureRecognizer {
+            return false
+        }
+        if String(describing: type(of: other)).contains("SwipeAction") {
+            return false
+        }
+        return true
+    }
+
+    func shouldAllowSimultaneous(with other: UIGestureRecognizer) -> Bool {
+        guard Self.isCompeting(other) else { return false }
+        recognizers.add(other)
+        return true
+    }
+
+    /// 当我方刚进入 `.began` 时首次遇到尚未登记的按钮/响应者手势（如被 `UIScrollView` 延迟送达的
+    /// `UIKitResponderGestureRecognizer`），顺手取消它，防止松手误点列表行。
+    func cancelIfCompeting(_ other: UIGestureRecognizer) {
+        guard Self.isCompeting(other) else { return }
+        Self.cancelRecognizer(other)
+    }
+
+    func cancelCompetingRecognizers() {
+        let active = recognizers.allObjects
+        recognizers.removeAllObjects()
+        for other in active {
+            Self.cancelRecognizer(other)
+        }
+    }
+
+    private static func cancelRecognizer(_ other: UIGestureRecognizer) {
+        guard other.isEnabled else { return }
+        switch other.state {
+        case .possible, .began, .changed:
+            other.isEnabled = false
+            other.isEnabled = true
+        default:
+            break
+        }
+    }
+
+    func reset() {
+        recognizers.removeAllObjects()
     }
 }

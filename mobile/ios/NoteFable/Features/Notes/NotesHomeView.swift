@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // 工作区首页（网页 NotesHome；Android ui/NotesUi.kt 的 NotesHome）：内容优先 + Liquid Glass 悬浮顶栏
 // （窄宽两行：☰ / + / … 与整宽类型筛选胶囊；宽窗放得下时合成一行）→ 紧凑“Workspace”标题（移出项目投放区）→
@@ -8,14 +9,22 @@ import SwiftUI
 @MainActor
 struct NotesHomeView: View {
     @Binding private var dialog: NotesDialogState?
-    @State private var reorder = ReorderDragController()
     @State private var importing = false
     @State private var kindFilter: PageKind?
+    @State private var pagerPosition: CGFloat = 0
+    @State private var isDraggingPager = false
+    @State private var settlingFromIndex: Int? = nil
+    @State private var settleToken = 0
+    @State private var aiPrompt = ""
+    @State private var aiRememberedKind: PageKind? = nil
+    @State private var scrollMemory = WorkspaceScrollMemory()
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // 网页 .notes-home 的含边距宽度上限。
-    private static let columnMaxWidth: CGFloat = 960
+    fileprivate static let columnMaxWidth: CGFloat = 960
 
     init(dialog: Binding<NotesDialogState?>) {
         self._dialog = dialog
@@ -24,85 +33,164 @@ struct NotesHomeView: View {
     var body: some View {
         let state = app.notes.state
         let selection = kindFilter
-        #if DEBUG
-        let workspaceSelected = router.selectedTab == .workspace
-        let sceneKey = "\(ScreenshotHooks.sceneTick)-\(state.pages.count)-\(workspaceSelected)"
-        #endif
 
-        ScrollViewReader { scrollProxy in
-            GeometryReader { geometry in
-                home(state, selection: selection, gutter: geometry.size.width < 640 ? 20 : 48)
-            }
-            #if DEBUG
-            .task(id: sceneKey) {
-                guard ScreenshotHooks.isActive, ScreenshotHooks.scene == .workspaceScrolled,
-                      workspaceSelected, !state.pages.isEmpty else { return }
-                // 等列表排版后再滚动；FixtureLaunch 会等待画面稳定。
-                try? await Task.sleep(for: .milliseconds(150))
-                guard !Task.isCancelled, ScreenshotHooks.consume(.workspaceScrolled) else { return }
-                scrollProxy.scrollTo(notesHomeFirstSectionID, anchor: .top)
-                ScreenshotHooks.markReady(.workspaceScrolled)
-            }
-            #endif
+        GeometryReader { geometry in
+            home(
+                state,
+                selection: selection,
+                pageWidth: max(1, geometry.size.width),
+                gutter: geometry.size.width < 640 ? 20 : 48
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .noteMarkdownImporter(isPresented: $importing)
-        .onChange(of: app.identityGeneration) { _, _ in kindFilter = nil }
+        .onChange(of: app.identityGeneration) { _, _ in
+            settleToken &+= 1
+            kindFilter = nil
+            pagerPosition = 0
+            isDraggingPager = false
+            settlingFromIndex = nil
+            scrollMemory.clear()
+        }
     }
 
-    private func home(_ state: NotesUiState, selection: PageKind?, gutter: CGFloat) -> some View {
+    private func home(_ state: NotesUiState, selection: PageKind?, pageWidth: CGFloat, gutter: CGFloat) -> some View {
         let notes = app.notes
         let busy = state.busy || state.loading
         let nothing = state.pages.isEmpty && state.groups.isEmpty
         let kinds = state.kinds
         let filterKinds = !nothing && kinds.count > 1 ? kinds : []
         let activeFilter = selection.flatMap { filterKinds.contains($0) ? $0 : nil }
+        let pageOptions: [PageKind?] = filterKinds.isEmpty ? [nil] : ([nil] + filterKinds.map { Optional($0) })
+        let activeIndex = pageOptions.firstIndex(of: activeFilter) ?? 0
+        let renderedIndices = WorkspacePagerLogic.renderedIndices(
+            currentIndex: activeIndex,
+            position: Double(pagerPosition),
+            settlingFromIndex: settlingFromIndex,
+            pageCount: pageOptions.count
+        )
+        let renderedPages = renderedIndices.map { WorkspacePageSlot(index: $0, filter: pageOptions[$0]) }
 
-        return ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                if let error = state.error {
-                    NotesErrorBar(notesErrorText(error, app.systemText), onRetry: { notes.refresh() })
-                        .padding(.top, 12)
-                }
-                if state.loading && nothing {
-                    Text(L("loading_notes"))
-                        .font(.nf(14))
-                        .foregroundStyle(Sm.muted)
-                        .padding(.top, 96)
-                        .padding(.bottom, 16)
-                } else if nothing {
-                    if state.error == nil && state.loaded {
-                        NotesEmptyView(
-                            kinds: kinds,
-                            busy: busy,
-                            onCreate: { notes.createNote(kind: $0) },
-                            onGenerate: { router.openAiGenerate($0) },
-                            onImportPptx: { router.openPptxImport() },
-                            onImport: { importing = true }
-                        )
+        return Group {
+            if filterKinds.isEmpty {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let error = state.error {
+                            NotesErrorBar(notesErrorText(error, app.systemText), onRetry: { notes.refresh() })
+                                .padding(.top, 12)
+                        }
+                        if state.loading && nothing {
+                            Text(L("loading_notes"))
+                                .font(.nf(14))
+                                .foregroundStyle(Sm.muted)
+                                .padding(.top, 96)
+                                .padding(.bottom, 16)
+                        } else if nothing {
+                            if state.error == nil && state.loaded {
+                                NotesEmptyView(
+                                    kinds: kinds,
+                                    busy: busy,
+                                    aiPrompt: $aiPrompt,
+                                    aiRememberedKind: $aiRememberedKind,
+                                    onCreate: { notes.createNote(kind: $0) },
+                                    onGenerate: { router.openAiGenerate($0) },
+                                    onImportPptx: { router.openPptxImport() },
+                                    onImport: { importing = true }
+                                )
+                            }
+                        } else {
+                            WorkspaceSingleKindContent(
+                                busy: busy,
+                                onGenerate: { router.openAiGenerate($0) },
+                                aiPrompt: $aiPrompt,
+                                aiRememberedKind: $aiRememberedKind,
+                                dialog: $dialog
+                            )
+                        }
                     }
-                } else {
-                    NotesHomeList(
-                        busy: busy,
-                        reorder: reorder,
-                        onGenerate: { router.openAiGenerate($0) },
-                        activeFilter: activeFilter,
-                        dialog: $dialog
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, gutter)
+                    .padding(.bottom, 96)
+                    .frame(maxWidth: Self.columnMaxWidth)
+                    .frame(maxWidth: .infinity)
+                }
+            } else {
+                ZStack {
+                    ForEach(renderedPages) { slot in
+                        let isCurrent = slot.index == activeIndex
+                        // SwiftUI 在 RTL 下自动镜像 offset(x:)，不要再乘方向系数。
+                        let offsetX = (CGFloat(slot.index) - pagerPosition) * pageWidth
+                        WorkspaceHomePage(
+                            busy: busy,
+                            gutter: gutter,
+                            activeFilter: slot.filter,
+                            isCurrentPage: isCurrent,
+                            aiPrompt: $aiPrompt,
+                            aiRememberedKind: $aiRememberedKind,
+                            scrollMemory: scrollMemory,
+                            dialog: $dialog
+                        )
+                        .frame(width: pageWidth)
+                        .frame(maxHeight: .infinity)
+                        .offset(x: offsetX)
+                        .allowsHitTesting(isCurrent && !isDraggingPager)
+                        .accessibilityHidden(!isCurrent)
+                    }
+                }
+                .frame(width: pageWidth)
+                .frame(maxHeight: .infinity)
+                .mask {
+                    // 上下外扩 200pt 保留顶部浮动栏（iOS 26 safeAreaBar 滚动边缘效果）与底栏，左右齐边裁切避免相邻页溢出常驻侧栏。
+                    Rectangle()
+                        .padding(EdgeInsets(top: -200, leading: 0, bottom: -200, trailing: 0))
+                }
+                .background {
+                    WorkspacePagerGestureProbe(
+                        isEnabled: router.selectedTab == .workspace && pageOptions.count > 1 && !nothing,
+                        currentIndex: activeIndex,
+                        pageCount: pageOptions.count,
+                        pageWidth: pageWidth,
+                        rtl: layoutDirection == .rightToLeft,
+                        handsOffLeadingToDrawer: !router.sidebarDocked,
+                        onBegan: {
+                            settleToken &+= 1
+                            isDraggingPager = true
+                            settlingFromIndex = nil
+                            hideKeyboard()
+                        },
+                        onChanged: { position in
+                            guard isDraggingPager else { return }
+                            pagerPosition = position
+                        },
+                        onEnded: { targetIndex in
+                            guard isDraggingPager else { return }
+                            isDraggingPager = false
+                            let clamped = max(0, min(pageOptions.count - 1, targetIndex))
+                            let nextFilter = pageOptions[clamped]
+                            let changed = clamped != activeIndex
+                            if changed {
+                                Haptics.selection()
+                                kindFilter = nextFilter
+                            }
+                            withAnimation(NFMotion.unlessReduced(NFMotion.iosSpring, reduceMotion)) {
+                                pagerPosition = CGFloat(clamped)
+                            }
+                        },
+                        onCancelled: {
+                            guard isDraggingPager else { return }
+                            isDraggingPager = false
+                            withAnimation(NFMotion.unlessReduced(NFMotion.iosSpring, reduceMotion)) {
+                                pagerPosition = CGFloat(activeIndex)
+                            }
+                        }
                     )
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, gutter)
-            .padding(.bottom, 96)
-            .frame(maxWidth: Self.columnMaxWidth)
-            .reorderContainer(reorder, onStart: { [reorder] _ in
-                NoteReorderOrigin.shared.surface = .home
-                reorder.rules = { noteDropRules(notes.state) }
-                notes.dismissReorderError()
-            }) { id, target in
-                notes.drop(id, on: target)
+        }
+        .onChange(of: activeIndex) { _, nextIndex in
+            if !isDraggingPager && settlingFromIndex == nil && abs(pagerPosition - CGFloat(nextIndex)) > 0.001 {
+                pagerPosition = CGFloat(nextIndex)
             }
-            .frame(maxWidth: .infinity)
         }
         .nfReportsBottomChrome(.workspace)
         .nfFloatingHeader(edge: .top) {
@@ -111,13 +199,14 @@ struct NotesHomeView: View {
                 kinds: kinds,
                 filterKinds: filterKinds,
                 activeFilter: activeFilter,
+                externalProgress: isDraggingPager ? pagerPosition : nil,
                 showActions: !nothing,
                 busy: busy,
                 quickCreateKind: state.quickCreateKind(for: activeFilter),
                 createKinds: state.createKinds(for: activeFilter),
                 showImportMarkdown: state.showsImportMarkdown(for: activeFilter),
                 showImportPptx: state.showsImportPowerPoint(for: activeFilter),
-                onSelect: { kindFilter = $0 },
+                onSelect: { selectFilter($0, in: pageOptions, currentIndex: activeIndex) },
                 onCreate: { notes.createNote(kind: $0) },
                 onNewProject: { dialog = .newGroup },
                 onImport: { importing = true },
@@ -130,6 +219,157 @@ struct NotesHomeView: View {
             .accessibilitySortPriority(1)
         }
     }
+
+    private func selectFilter(_ next: PageKind?, in options: [PageKind?], currentIndex: Int) {
+        let targetIndex = options.firstIndex(of: next) ?? 0
+        if targetIndex != currentIndex {
+            hideKeyboard()
+        }
+        kindFilter = next
+        if reduceMotion || targetIndex == currentIndex {
+            settlingFromIndex = nil
+            pagerPosition = CGFloat(targetIndex)
+            return
+        }
+        settleToken &+= 1
+        let token = settleToken
+        settlingFromIndex = currentIndex
+        let runSlide = {
+            withAnimation(NFMotion.iosSpring) {
+                pagerPosition = CGFloat(targetIndex)
+            } completion: {
+                if settleToken == token {
+                    settlingFromIndex = nil
+                }
+            }
+        }
+        if abs(targetIndex - currentIndex) > 1 {
+            // 跨多页跳转时先让目标页按当前 pagerPosition 挂载在屏幕外，下一帧再滑入，避免新页原地淡入。
+            DispatchQueue.main.async {
+                guard settleToken == token else { return }
+                runSlide()
+            }
+        } else {
+            runSlide()
+        }
+    }
+
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+private struct WorkspacePageSlot: Identifiable {
+    let index: Int
+    let filter: PageKind?
+    var id: PageKind? { filter }
+}
+
+/// 单个类型的垂直列表页：拥有独立的 `ReorderDragController` 和纵向滚动记忆，互不干扰。
+@MainActor
+private struct WorkspaceHomePage: View {
+    let busy: Bool
+    let gutter: CGFloat
+    let activeFilter: PageKind?
+    let isCurrentPage: Bool
+    @Binding var aiPrompt: String
+    @Binding var aiRememberedKind: PageKind?
+    let scrollMemory: WorkspaceScrollMemory
+    @Binding var dialog: NotesDialogState?
+
+    @State private var reorder = ReorderDragController()
+    @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
+
+    var body: some View {
+        let notes = app.notes
+        let state = notes.state
+        #if DEBUG
+        let workspaceSelected = router.selectedTab == .workspace
+        let sceneKey = "\(ScreenshotHooks.sceneTick)-\(state.pages.count)-\(workspaceSelected)-\(isCurrentPage)"
+        #endif
+
+        ScrollViewReader { scrollProxy in
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let error = state.error {
+                        NotesErrorBar(notesErrorText(error, app.systemText), onRetry: { notes.refresh() })
+                            .padding(.top, 12)
+                    }
+                    NotesHomeList(
+                        busy: busy,
+                        reorder: reorder,
+                        onGenerate: { router.openAiGenerate($0) },
+                        activeFilter: activeFilter,
+                        aiPrompt: $aiPrompt,
+                        aiRememberedKind: $aiRememberedKind,
+                        dialog: $dialog
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, gutter)
+                .padding(.bottom, 96)
+                .frame(maxWidth: NotesHomeView.columnMaxWidth)
+                .reorderContainer(reorder, onStart: { [reorder] _ in
+                    NoteReorderOrigin.shared.surface = .home
+                    reorder.rules = { noteDropRules(notes.state) }
+                    notes.dismissReorderError()
+                }) { id, target in
+                    notes.drop(id, on: target)
+                }
+                .background {
+                    WorkspaceVerticalScrollBridge(pageKey: activeFilter, memory: scrollMemory)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            #if DEBUG
+            .task(id: sceneKey) {
+                guard isCurrentPage, ScreenshotHooks.isActive, ScreenshotHooks.scene == .workspaceScrolled,
+                      workspaceSelected, !state.pages.isEmpty else { return }
+                // 等列表排版后再滚动；FixtureLaunch 会等待画面稳定。
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, ScreenshotHooks.consume(.workspaceScrolled) else { return }
+                scrollProxy.scrollTo(notesHomeFirstSectionID, anchor: .top)
+                ScreenshotHooks.markReady(.workspaceScrolled)
+            }
+            #endif
+        }
+    }
+}
+
+/// 仅开放单一页面类型（无筛选胶囊与分页器）时的列表包装，保留独立的拖动排序控制器。
+@MainActor
+private struct WorkspaceSingleKindContent: View {
+    let busy: Bool
+    let onGenerate: (AiGenerateTarget) -> Void
+    @Binding var aiPrompt: String
+    @Binding var aiRememberedKind: PageKind?
+    @Binding var dialog: NotesDialogState?
+
+    @State private var reorder = ReorderDragController()
+    @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        let notes = app.notes
+        VStack(alignment: .leading, spacing: 0) {
+            NotesHomeList(
+                busy: busy,
+                reorder: reorder,
+                onGenerate: onGenerate,
+                activeFilter: nil,
+                aiPrompt: $aiPrompt,
+                aiRememberedKind: $aiRememberedKind,
+                dialog: $dialog
+            )
+        }
+        .reorderContainer(reorder, onStart: { [reorder] _ in
+            NoteReorderOrigin.shared.surface = .home
+            reorder.rules = { noteDropRules(notes.state) }
+            notes.dismissReorderError()
+        }) { id, target in
+            notes.drop(id, on: target)
+        }
+    }
 }
 
 @MainActor
@@ -137,6 +377,7 @@ private struct WorkspaceHomeBar: View {
     let kinds: [PageKind]
     let filterKinds: [PageKind]
     let activeFilter: PageKind?
+    var externalProgress: CGFloat? = nil
     let showActions: Bool
     let busy: Bool
     let quickCreateKind: PageKind
@@ -171,7 +412,7 @@ private struct WorkspaceHomeBar: View {
                     HStack(spacing: NFChromeMetrics.gap) {
                         if showsSidebarToggle { leadingControl }
                         NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                            KindFilterInlineCapsule(kinds: filterKinds, active: activeFilter, onSelect: onSelect)
+                            KindFilterInlineCapsule(kinds: filterKinds, active: activeFilter, externalProgress: externalProgress, onSelect: onSelect)
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 0)
@@ -187,7 +428,7 @@ private struct WorkspaceHomeBar: View {
                         }
                         .frame(height: NFChromeMetrics.control)
                         NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                            KindFilterBar(kinds: filterKinds, active: activeFilter, onSelect: onSelect)
+                            KindFilterBar(kinds: filterKinds, active: activeFilter, externalProgress: externalProgress, onSelect: onSelect)
                         }
                     }
                     .padding(.top, 6)
@@ -324,6 +565,8 @@ private struct NotesHomeList: View {
     let reorder: ReorderDragController
     let onGenerate: (AiGenerateTarget) -> Void
     let activeFilter: PageKind?
+    @Binding var aiPrompt: String
+    @Binding var aiRememberedKind: PageKind?
     @Binding var dialog: NotesDialogState?
     @Environment(AppEnvironment.self) private var app
     @Environment(\.layoutDirection) private var layoutDirection
@@ -372,12 +615,20 @@ private struct NotesHomeList: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .reorderDropZone("", in: reorder)
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("workspace.title")
             .padding(.top, 8)
             .padding(.bottom, 12)
 
         // 精简 AI 输入卡（网页 WorkspaceAiEntry）：实体卡片（非玻璃），无渐变无分隔线无外发光。
-        WorkspaceAiEntryView(kinds: kinds, activeFilter: activeFilter, busy: busy, onOpen: onGenerate)
-            .padding(.bottom, 18)
+        WorkspaceAiEntryView(
+            kinds: kinds,
+            activeFilter: activeFilter,
+            busy: busy,
+            prompt: $aiPrompt,
+            rememberedKind: $aiRememberedKind,
+            onOpen: onGenerate
+        )
+        .padding(.bottom, 18)
 
         // 最近编辑（网页 notes-recent-list）：仅显示当前筛选类型的页面，没有则隐藏。
         let recent = state.recentPages(for: activeFilter)
@@ -587,11 +838,13 @@ private struct RecentNotesCarousel: View {
                         .clipShape(shape)
                         .shadow(color: Color(argb: 0x0A0F172A), radius: 1, x: 0, y: 1)
                         .disabled(busy)
+                        .accessibilityIdentifier("workspace.recentCard.\(page.id)")
                     }
                 }
                 .padding(.vertical, 2)
             }
             .scrollIndicators(.hidden)
+            .accessibilityIdentifier("workspace.recentCarousel")
         }
     }
 }
@@ -647,12 +900,12 @@ private struct WorkspaceAiEntryView: View {
     let kinds: [PageKind]
     let activeFilter: PageKind?
     let busy: Bool
+    @Binding var prompt: String
+    @Binding var rememberedKind: PageKind?
     let onOpen: (AiGenerateTarget) -> Void
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var rememberedKind: PageKind?
-    @State private var prompt = ""
     @FocusState private var promptFocused: Bool
 
     private var available: [PageKind] {
@@ -727,6 +980,7 @@ private struct WorkspaceAiEntryView: View {
                         .frame(maxWidth: .infinity, minHeight: 26, alignment: .topLeading)
                         .accessibilityLabel(L("slides_generate_with_ai"))
                         .accessibilityHint(placeholder)
+                        .accessibilityIdentifier("workspace.aiPrompt")
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
@@ -911,10 +1165,11 @@ private struct CreateDeckCards: View {
 private struct KindFilterInlineCapsule: View {
     let kinds: [PageKind]
     let active: PageKind?
+    var externalProgress: CGFloat? = nil
     let onSelect: (PageKind?) -> Void
 
     var body: some View {
-        KindFilterSegments(kinds: kinds, active: active, extraHorizontalPadding: 0, onSelect: onSelect)
+        KindFilterSegments(kinds: kinds, active: active, extraHorizontalPadding: 0, externalProgress: externalProgress, onSelect: onSelect)
             .frame(height: NFChromeMetrics.control)
             .clipShape(Capsule())
             .nfGlassCapsule(solidFill: Sm.hover, stroke: Sm.border)
@@ -945,6 +1200,7 @@ private struct KindFilterContainerWidthKey: PreferenceKey {
 private struct KindFilterBar: View {
     let kinds: [PageKind]
     let active: PageKind?
+    var externalProgress: CGFloat? = nil
     let onSelect: (PageKind?) -> Void
 
     @State private var dragging = false
@@ -969,6 +1225,7 @@ private struct KindFilterBar: View {
                 kinds: kinds,
                 active: active,
                 extraHorizontalPadding: extraHorizontalPadding,
+                externalProgress: externalProgress,
                 onSelect: onSelect
             )
             .frame(maxWidth: .infinity)
@@ -978,6 +1235,7 @@ private struct KindFilterBar: View {
                         kinds: kinds,
                         active: active,
                         extraHorizontalPadding: 0,
+                        externalProgress: externalProgress,
                         onDragStateChange: { dragging = $0 },
                         onSelect: onSelect
                     )
@@ -1049,6 +1307,7 @@ private struct KindFilterSegments: View {
     let kinds: [PageKind]
     let active: PageKind?
     var extraHorizontalPadding: CGFloat = 0
+    var externalProgress: CGFloat? = nil
     var onDragStateChange: ((Bool) -> Void)? = nil
     let onSelect: (PageKind?) -> Void
 
@@ -1056,6 +1315,15 @@ private struct KindFilterSegments: View {
 
     private var options: [PageKind?] {
         [nil] + kinds.map { Optional($0) }
+    }
+
+    private static func segmentIdentifier(_ kind: PageKind?) -> String {
+        switch kind {
+        case nil: return "workspace.filter.all"
+        case .note: return "workspace.filter.note"
+        case .whiteboard: return "workspace.filter.whiteboard"
+        case .slides: return "workspace.filter.slides"
+        }
     }
 
     var body: some View {
@@ -1069,6 +1337,8 @@ private struct KindFilterSegments: View {
             thumbShape: shape,
             pressCornerRadius: 18,
             pressScale: 0.98,
+            externalProgress: externalProgress,
+            itemIdentifier: Self.segmentIdentifier,
             onDragStateChange: onDragStateChange,
             onSelect: onSelect
         ) { _, _ in
@@ -1335,6 +1605,7 @@ private struct NotesHomeItem: View {
             }
             .buttonStyle(.pressable(cornerRadius: 0))
             .disabled(busy)
+            .accessibilityIdentifier("workspace.noteRow.\(pageId)")
             .reorderHandle(pageId, in: reorder, locked: busy || flat || state.moveBusy.contains(pageId))
             Button {
                 dialog = .move(pageId: pageId)
@@ -1395,6 +1666,7 @@ private struct NotesHomeFavoriteItem: View {
         }
         .buttonStyle(.pressable(cornerRadius: 0))
         .disabled(busy)
+        .accessibilityIdentifier("workspace.favoriteRow.\(pageId)")
         .overlay(alignment: .top) {
             if showTopDivider { NFDivider() }
         }
@@ -1408,6 +1680,8 @@ private struct NotesHomeFavoriteItem: View {
 private struct NotesEmptyView: View {
     let kinds: [PageKind]
     let busy: Bool
+    @Binding var aiPrompt: String
+    @Binding var aiRememberedKind: PageKind?
     let onCreate: (PageKind) -> Void
     let onGenerate: (AiGenerateTarget) -> Void
     let onImportPptx: () -> Void
@@ -1435,9 +1709,16 @@ private struct NotesEmptyView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
-            WorkspaceAiEntryView(kinds: kinds, activeFilter: nil, busy: busy, onOpen: onGenerate)
-                .frame(maxWidth: 576)
-                .padding(.top, 24)
+            WorkspaceAiEntryView(
+                kinds: kinds,
+                activeFilter: nil,
+                busy: busy,
+                prompt: $aiPrompt,
+                rememberedKind: $aiRememberedKind,
+                onOpen: onGenerate
+            )
+            .frame(maxWidth: 576)
+            .padding(.top, 24)
             CreateDeckCards(kinds: kinds, busy: busy, onCreate: onCreate)
                 .padding(.top, 14)
             ChatFlowLayout(spacing: 8, lineSpacing: 8) {

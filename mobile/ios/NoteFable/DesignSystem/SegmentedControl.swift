@@ -5,10 +5,13 @@ import UIKit.UIGestureRecognizerSubclass
 // 共享的按住滑动分段控件（工作区类型筛选胶囊、搜索标签胶囊、设置外观开关共用）。
 //
 // 行为约定：
-// - 放得下（不横向滚动）：按住胶囊内任意位置横向拖动即可滑选，滑块实时跟随手指并在跨项时触发一次选择触感；松手停在手指所在项。点按与读屏按钮行为不变。
-// - 放不下（处于可横向滚动的 ScrollView 中）：普通拖动照常横向滚动胶囊；从当前选中滑块上起手拖动则滑选，拖到可视区左右边缘时自动滚动并保持选中项可见。
+// - 放得下（不横向滚动）：手指落到胶囊内任意位置横向拖动即可滑选（不需长按），滑块镜片实时跟随手指并在跨项时触发一次选择触感；
+//   拖动中不中途切换页面/选项，松手时提交手指所在项（与系统标签栏、iOS 26 分段控件一致，避免拖动中整屏反复重绘）。点按与读屏按钮行为不变。
+// - 放不下（处于可横向滚动的 ScrollView 中）：普通拖动照常横向滚动胶囊；从当前选中滑块上起手拖动则滑选，拖到可视区左右边缘时自动滚动，松手提交并滚入视野。
+// - 外部联动（`externalProgress`）：工作区首页左右横滑切页时，滑块按连续页码进度同步移动并在松手后弹性落位。
 // - 外观：静止态保持各控件原有样式；拖动中在 iOS 26+ 原生 Liquid Glass 路径下经 `nfSegmentLens` 呈现交互式透明玻璃镜片微微浮起效果，毛玻璃与实色路径维持原貌。
-// - 防冲突：自身登记进 `DrawerSwipeExclusionRegistry`，并要求抽屉手势让路，从分段胶囊起手的拖动绝不会拉出侧栏。
+// - 防冲突：经 `NFCompetingGestureTracker` 在 `.possible` 期允许与 SwiftUI 按钮按压手势并行、确认起滑后取消按钮按压；
+//   同时登记进 `DrawerSwipeExclusionRegistry`，要求抽屉与分页手势让路，从分段胶囊起手的拖动绝不会拉出侧栏。
 
 private struct NFSegmentBoundsKey: PreferenceKey {
     static var defaultValue: [Int: Anchor<CGRect>] { [:] }
@@ -27,6 +30,8 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
     private let thumbShape: ThumbShape
     private let pressCornerRadius: CGFloat
     private let pressScale: CGFloat
+    private let externalProgress: CGFloat?
+    private let itemIdentifier: ((Item) -> String)?
     private let onDragStateChange: ((Bool) -> Void)?
     private let onSelect: (Item) -> Void
     private let thumb: (Item, Bool) -> Thumb
@@ -36,6 +41,7 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
     @Environment(\.isEnabled) private var isEnabled
     @State private var dragX: CGFloat? = nil
     @State private var dragGrabOffset: CGFloat = 0
+    @State private var dragHoverIndex: Int? = nil
     @State private var lastDragEnd: Date? = nil
 
     init(
@@ -46,6 +52,8 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
         thumbShape: ThumbShape,
         pressCornerRadius: CGFloat,
         pressScale: CGFloat = 0.98,
+        externalProgress: CGFloat? = nil,
+        itemIdentifier: ((Item) -> String)? = nil,
         onDragStateChange: ((Bool) -> Void)? = nil,
         onSelect: @escaping (Item) -> Void,
         @ViewBuilder thumb: @escaping (_ item: Item, _ isDragging: Bool) -> Thumb,
@@ -58,6 +66,8 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
         self.thumbShape = thumbShape
         self.pressCornerRadius = pressCornerRadius
         self.pressScale = pressScale
+        self.externalProgress = externalProgress
+        self.itemIdentifier = itemIdentifier
         self.onDragStateChange = onDragStateChange
         self.onSelect = onSelect
         self.thumb = thumb
@@ -68,18 +78,29 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
 
     var body: some View {
         let selectedIndex = items.firstIndex(of: selection)
+        let visualSelectedIndex = dragHoverIndex ?? selectedIndex
+        let displayItem: Item = {
+            if let visualSelectedIndex, items.indices.contains(visualSelectedIndex) {
+                return items[visualSelectedIndex]
+            }
+            return selection
+        }()
+        let tracksContinuously = isDragging || externalProgress != nil
+
         HStack(spacing: spacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                let selected = item == selection
+                let committed = item == selection
+                let highlighted = (visualSelectedIndex == index)
                 Button {
                     guard !swallowsTap() else { return }
                     Haptics.selection()
                     onSelect(item)
                 } label: {
-                    label(item, selected)
+                    label(item, highlighted)
                 }
                 .buttonStyle(.pressable(pressedBackground: nil, cornerRadius: pressCornerRadius, scale: pressScale))
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityAddTraits(committed ? .isSelected : [])
+                .modifier(NFOptionalAccessibilityIdentifier(identifier: itemIdentifier?(item)))
                 .id(item)
                 .anchorPreference(key: NFSegmentBoundsKey.self, value: .bounds) { [index: $0] }
             }
@@ -101,12 +122,12 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
                 // 滑块画布固定为 .leftToRight，保证阿拉伯语 RTL 下 offset(x:) 不会二次镜像。
                 ZStack(alignment: .topLeading) {
                     if let thumbRect {
-                        thumb(selection, isDragging)
+                        thumb(displayItem, isDragging)
                             .nfSegmentLens(active: isDragging, in: thumbShape, reduceMotion: reduceMotion)
                             .frame(width: thumbRect.width, height: thumbRect.height)
                             .offset(x: thumbRect.minX, y: thumbRect.minY)
                             .animation(
-                                isDragging ? nil : NFMotion.unlessReduced(NFMotion.spring(0.28), reduceMotion),
+                                tracksContinuously ? nil : NFMotion.unlessReduced(NFMotion.iosSpring, reduceMotion),
                                 value: thumbRect
                             )
                     }
@@ -121,23 +142,30 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
                         slots: slots,
                         rects: rects,
                         selectedIndex: selectedIndex,
-                        onBegin: { x, grab in
+                        onBegin: { x, grab, hover in
                             dragGrabOffset = grab
                             dragX = x
+                            dragHoverIndex = hover
                             onDragStateChange?(true)
                         },
-                        onMove: { x in
+                        onMove: { x, hover in
                             dragX = x
+                            if dragHoverIndex != hover {
+                                dragHoverIndex = hover
+                            }
                         },
-                        onSelectIndex: { index in
-                            guard index >= 0, index < items.count else { return }
-                            onSelect(items[index])
-                        },
-                        onEnd: {
+                        onEnd: { committedIndex in
                             lastDragEnd = Date()
                             dragX = nil
                             dragGrabOffset = 0
+                            dragHoverIndex = nil
                             onDragStateChange?(false)
+                            if let committedIndex,
+                               committedIndex >= 0,
+                               committedIndex < items.count,
+                               items[committedIndex] != selection {
+                                onSelect(items[committedIndex])
+                            }
                         }
                     )
                 }
@@ -153,21 +181,32 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
         guard let selectedIndex, let selectedRect = rects[selectedIndex], selectedRect.width > 0 else {
             return nil
         }
-        guard let dragX,
-              let span = SegmentedControlLogic.thumbSpan(
-                  at: Double(dragX),
-                  grabOffset: Double(dragGrabOffset),
-                  slots: slots
-              )
-        else {
-            return selectedRect
+        if let dragX,
+           let span = SegmentedControlLogic.thumbSpan(
+               at: Double(dragX),
+               grabOffset: Double(dragGrabOffset),
+               slots: slots
+           ) {
+            return CGRect(
+                x: CGFloat(span.minX),
+                y: selectedRect.minY,
+                width: CGFloat(span.width),
+                height: selectedRect.height
+            )
         }
-        return CGRect(
-            x: CGFloat(span.minX),
-            y: selectedRect.minY,
-            width: CGFloat(span.width),
-            height: selectedRect.height
-        )
+        if let externalProgress,
+           let span = SegmentedControlLogic.thumbSpan(
+               forProgress: Double(externalProgress),
+               slots: slots
+           ) {
+            return CGRect(
+                x: CGFloat(span.minX),
+                y: selectedRect.minY,
+                width: CGFloat(span.width),
+                height: selectedRect.height
+            )
+        }
+        return selectedRect
     }
 
     private func swallowsTap() -> Bool {
@@ -177,9 +216,22 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
     }
 }
 
+private struct NFOptionalAccessibilityIdentifier: ViewModifier {
+    let identifier: String?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let identifier {
+            content.accessibilityIdentifier(identifier)
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - UIKit 滑动手势与可滚动自动跟滚
 
-/// 轻量自定义手势识别器：6pt 横移即刻起滑（比系统 10pt pan 更跟手），纵移占优立即失败让给纵向滚动，
+/// 轻量自定义手势识别器：6pt 横移即刻起滑（不需长按），纵移占优立即失败让给父级纵向滚动，
 /// 未达阈值松手时失败，不阻挡或延迟底层 SwiftUI `Button` 的点按。
 final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
     weak var evaluator: NFSegmentProbeView?
@@ -189,6 +241,7 @@ final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
     private(set) var currentXInProbe: CGFloat = 0
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
         if trackedTouch != nil || touches.count > 1 || (event.allTouches?.count ?? 0) > 1 {
             if state == .possible { state = .failed }
             return
@@ -205,6 +258,7 @@ final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
         guard let touch = trackedTouch, touches.contains(touch), let probe = evaluator else { return }
         currentXInProbe = touch.location(in: probe).x
 
@@ -228,6 +282,7 @@ final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
         guard let touch = trackedTouch, touches.contains(touch) else { return }
         if let probe = evaluator {
             currentXInProbe = touch.location(in: probe).x
@@ -240,6 +295,7 @@ final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
         guard let touch = trackedTouch, touches.contains(touch) else { return }
         if state == .began || state == .changed {
             state = .cancelled
@@ -254,6 +310,7 @@ final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
         startInWindow = nil
         initialXInProbe = 0
         currentXInProbe = 0
+        evaluator?.resetCompetingGestures()
     }
 }
 
@@ -262,10 +319,9 @@ private struct NFSegmentGestureProbe: UIViewRepresentable {
     let slots: [SegmentSlot]
     let rects: [Int: CGRect]
     let selectedIndex: Int?
-    let onBegin: (CGFloat, CGFloat) -> Void
-    let onMove: (CGFloat) -> Void
-    let onSelectIndex: (Int) -> Void
-    let onEnd: () -> Void
+    let onBegin: (CGFloat, CGFloat, Int?) -> Void
+    let onMove: (CGFloat, Int?) -> Void
+    let onEnd: (Int?) -> Void
 
     func makeUIView(context: Context) -> NFSegmentProbeView {
         let view = NFSegmentProbeView()
@@ -282,7 +338,6 @@ private struct NFSegmentGestureProbe: UIViewRepresentable {
             selectedIndex: selectedIndex,
             onBegin: onBegin,
             onMove: onMove,
-            onSelectIndex: onSelectIndex,
             onEnd: onEnd
         )
     }
@@ -309,31 +364,35 @@ private final class NFDisplayLinkProxy: NSObject {
 final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
     private var interactionEnabled = true
     private var slots: [SegmentSlot] = []
+    private var dragSlots: [SegmentSlot] = []
     private var rects: [Int: CGRect] = [:]
     private var selectedIndex: Int? = nil
-    private var onBegin: ((CGFloat, CGFloat) -> Void)?
-    private var onMove: ((CGFloat) -> Void)?
-    private var onSelectIndex: ((Int) -> Void)?
-    private var onEnd: (() -> Void)?
+    private var onBegin: ((CGFloat, CGFloat, Int?) -> Void)?
+    private var onMove: ((CGFloat, Int?) -> Void)?
+    private var onEnd: ((Int?) -> Void)?
 
     private weak var host: UIView?
     private weak var nearestScrollView: UIScrollView?
     private var recognizer: NFSegmentSlideGestureRecognizer?
+    private let competingGestures = NFCompetingGestureTracker()
     private var hasActiveSlide = false
-    private var dragSelectedIndex: Int? = nil
+    private var dragHoveredIndex: Int? = nil
     private var haptics: UISelectionFeedbackGenerator?
     private var displayLink: CADisplayLink?
     private var lastDisplayTimestamp: CFTimeInterval = 0
+
+    func resetCompetingGestures() {
+        competingGestures.reset()
+    }
 
     func update(
         isEnabled: Bool,
         slots: [SegmentSlot],
         rects: [Int: CGRect],
         selectedIndex: Int?,
-        onBegin: @escaping (CGFloat, CGFloat) -> Void,
-        onMove: @escaping (CGFloat) -> Void,
-        onSelectIndex: @escaping (Int) -> Void,
-        onEnd: @escaping () -> Void
+        onBegin: @escaping (CGFloat, CGFloat, Int?) -> Void,
+        onMove: @escaping (CGFloat, Int?) -> Void,
+        onEnd: @escaping (Int?) -> Void
     ) {
         self.interactionEnabled = isEnabled
         self.slots = slots
@@ -341,7 +400,6 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
         self.selectedIndex = selectedIndex
         self.onBegin = onBegin
         self.onMove = onMove
-        self.onSelectIndex = onSelectIndex
         self.onEnd = onEnd
         if window != nil, recognizer == nil {
             attach()
@@ -450,11 +508,21 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === self.recognizer else { return false }
+        guard gestureRecognizer.state == .possible else { return false }
+        return competingGestures.shouldAllowSimultaneous(with: otherGestureRecognizer)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
         shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
-        // 拖选中滑块时压过自身横向滚动与父级纵向滚动；同时也优先于抽屉拉出手势。
+        // 拖选中滑块时压过自身横向滚动、父级纵向滚动、工作区分页手势与抽屉拉出手势。
         if otherGestureRecognizer is DrawerOpenPanGestureRecognizer { return true }
+        if otherGestureRecognizer is WorkspacePagerPanGestureRecognizer { return true }
         if let scrollView = otherGestureRecognizer.view as? UIScrollView,
            otherGestureRecognizer === scrollView.panGestureRecognizer,
            !(scrollView is UITextView) {
@@ -469,27 +537,29 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
         switch gesture.state {
         case .began:
             guard !hasActiveSlide else { return }
+            competingGestures.cancelCompetingRecognizers()
             hasActiveSlide = true
+            dragSlots = slots
             DrawerSwipeExclusionRegistry.shared.activeSlideCount += 1
             let generator = UISelectionFeedbackGenerator()
             generator.prepare()
             haptics = generator
-            dragSelectedIndex = selectedIndex
+            dragHoveredIndex = selectedIndex
 
             let grab = SegmentedControlLogic.grabOffset(
                 startX: Double(gesture.initialXInProbe),
-                slots: slots,
+                slots: dragSlots,
                 selectedIndex: selectedIndex
             )
-            onBegin?(gesture.currentXInProbe, CGFloat(grab))
-            updateSelection(at: gesture.currentXInProbe)
+            updateHover(at: gesture.currentXInProbe)
+            onBegin?(gesture.currentXInProbe, CGFloat(grab), dragHoveredIndex)
             if horizontalScrollView != nil {
                 startAutoScroll()
             }
         case .changed:
             guard hasActiveSlide else { return }
-            onMove?(gesture.currentXInProbe)
-            updateSelection(at: gesture.currentXInProbe)
+            updateHover(at: gesture.currentXInProbe)
+            onMove?(gesture.currentXInProbe, dragHoveredIndex)
         case .ended:
             guard hasActiveSlide else { return }
             endSlideSession(commitFinalX: gesture.currentXInProbe)
@@ -501,36 +571,36 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    private func updateSelection(at x: CGFloat) {
-        guard let hit = SegmentedControlLogic.segmentIndex(at: Double(x), slots: slots),
-              hit != dragSelectedIndex
+    private func updateHover(at x: CGFloat) {
+        let activeSlots = dragSlots.isEmpty ? slots : dragSlots
+        guard let hit = SegmentedControlLogic.segmentIndex(at: Double(x), slots: activeSlots),
+              hit != dragHoveredIndex
         else { return }
-        dragSelectedIndex = hit
+        dragHoveredIndex = hit
         haptics?.selectionChanged()
         haptics?.prepare()
-        onSelectIndex?(hit)
     }
 
     private func endSlideSession(commitFinalX: CGFloat?) {
         stopAutoScroll()
         if let finalX = commitFinalX {
-            updateSelection(at: finalX)
+            updateHover(at: finalX)
         }
-        let finalIndex = dragSelectedIndex
+        let committedIndex = (commitFinalX != nil) ? dragHoveredIndex : nil
         hasActiveSlide = false
-        dragSelectedIndex = nil
+        dragHoveredIndex = nil
+        dragSlots = []
         haptics = nil
         DrawerSwipeExclusionRegistry.shared.activeSlideCount = max(
             0,
             DrawerSwipeExclusionRegistry.shared.activeSlideCount - 1
         )
-        onEnd?()
+        onEnd?(committedIndex)
 
         // 放手后若最终选中项贴在可滚动胶囊边缘外，平缓滚入视野。
-        if commitFinalX != nil,
+        if let committedIndex,
            let sv = horizontalScrollView,
-           let finalIndex,
-           let rect = rects[finalIndex] {
+           let rect = rects[committedIndex] {
             let rectInScroll = convert(rect, to: sv).insetBy(dx: -8, dy: 0)
             sv.scrollRectToVisible(rectInScroll, animated: !UIAccessibility.isReduceMotionEnabled)
         }
@@ -582,7 +652,7 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
 
         sv.setContentOffset(CGPoint(x: nextOffsetX, y: sv.contentOffset.y), animated: false)
         let updatedX = touch.location(in: self).x
-        onMove?(updatedX)
-        updateSelection(at: updatedX)
+        updateHover(at: updatedX)
+        onMove?(updatedX, dragHoveredIndex)
     }
 }
