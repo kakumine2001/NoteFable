@@ -27,6 +27,7 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
     private let thumbShape: ThumbShape
     private let pressCornerRadius: CGFloat
     private let pressScale: CGFloat
+    private let itemIdentifier: ((Item) -> String)?
     private let onDragStateChange: ((Bool) -> Void)?
     private let onSelect: (Item) -> Void
     private let thumb: (Item, Bool) -> Thumb
@@ -46,6 +47,7 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
         thumbShape: ThumbShape,
         pressCornerRadius: CGFloat,
         pressScale: CGFloat = 0.98,
+        itemIdentifier: ((Item) -> String)? = nil,
         onDragStateChange: ((Bool) -> Void)? = nil,
         onSelect: @escaping (Item) -> Void,
         @ViewBuilder thumb: @escaping (_ item: Item, _ isDragging: Bool) -> Thumb,
@@ -58,6 +60,7 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
         self.thumbShape = thumbShape
         self.pressCornerRadius = pressCornerRadius
         self.pressScale = pressScale
+        self.itemIdentifier = itemIdentifier
         self.onDragStateChange = onDragStateChange
         self.onSelect = onSelect
         self.thumb = thumb
@@ -80,6 +83,7 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
                 }
                 .buttonStyle(.pressable(pressedBackground: nil, cornerRadius: pressCornerRadius, scale: pressScale))
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .modifier(NFOptionalAccessibilityIdentifier(identifier: itemIdentifier?(item)))
                 .id(item)
                 .anchorPreference(key: NFSegmentBoundsKey.self, value: .bounds) { [index: $0] }
             }
@@ -177,6 +181,19 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
     }
 }
 
+private struct NFOptionalAccessibilityIdentifier: ViewModifier {
+    let identifier: String?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let identifier {
+            content.accessibilityIdentifier(identifier)
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - UIKit 滑动手势与可滚动自动跟滚
 
 /// 轻量自定义手势识别器：6pt 横移即刻起滑（比系统 10pt pan 更跟手），纵移占优立即失败让给纵向滚动，
@@ -202,6 +219,9 @@ final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
         let x = touch.location(in: probe).x
         initialXInProbe = x
         currentXInProbe = x
+        #if DEBUG
+        NFGestureDebugLog.write("SlideGR.touchesBegan win=(\(Int(startInWindow?.x ?? 0)),\(Int(startInWindow?.y ?? 0))) x=\(Int(x)) state=\(state.rawValue)")
+        #endif
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -211,10 +231,14 @@ final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
         if state == .possible {
             let now = touch.location(in: nil)
             let start = startInWindow ?? now
-            switch SegmentedControlLogic.evaluateSlideStart(
+            let decision = SegmentedControlLogic.evaluateSlideStart(
                 dx: Double(now.x - start.x),
                 dy: Double(now.y - start.y)
-            ) {
+            )
+            #if DEBUG
+            NFGestureDebugLog.write("SlideGR.touchesMoved(possible) dx=\(Int(now.x - start.x)) dy=\(Int(now.y - start.y)) -> \(decision)")
+            #endif
+            switch decision {
             case .begin:
                 state = .began
             case .fail:
@@ -232,6 +256,9 @@ final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
         if let probe = evaluator {
             currentXInProbe = touch.location(in: probe).x
         }
+        #if DEBUG
+        NFGestureDebugLog.write("SlideGR.touchesEnded prevState=\(state.rawValue) x=\(Int(currentXInProbe))")
+        #endif
         if state == .began || state == .changed {
             state = .ended
         } else {
@@ -241,6 +268,9 @@ final class NFSegmentSlideGestureRecognizer: UIGestureRecognizer {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = trackedTouch, touches.contains(touch) else { return }
+        #if DEBUG
+        NFGestureDebugLog.write("SlideGR.touchesCancelled prevState=\(state.rawValue)")
+        #endif
         if state == .began || state == .changed {
             state = .cancelled
         } else {
@@ -398,6 +428,11 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
         host = target
         nearestScrollView = scroll
         recognizer = slide
+        #if DEBUG
+        let targetKind = scroll != nil ? "scroll" : (vcRoot != nil ? "vcRoot" : "top")
+        let grs = (target.gestureRecognizers ?? []).map { String(describing: type(of: $0)) }.joined(separator: ",")
+        NFGestureDebugLog.write("SegmentProbe.attach targetKind=\(targetKind) target=\(type(of: target)) slots=\(slots.count) probeBounds=\(bounds) grs=[\(grs)] chain=\(NFGestureDebugLog.chain(of: self))")
+        #endif
     }
 
     func teardown() {
@@ -428,24 +463,44 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === self.recognizer else { return true }
-        guard interactionEnabled, slots.count > 1, !ReorderDragSession.isActive else { return false }
+        guard interactionEnabled, slots.count > 1, !ReorderDragSession.isActive else {
+            #if DEBUG
+            NFGestureDebugLog.write("SegmentProbe.shouldReceive=false gate en=\(interactionEnabled) slots=\(slots.count) reorder=\(ReorderDragSession.isActive)")
+            #endif
+            return false
+        }
         if let host, let touchView = touch.view, !touchView.isDescendant(of: host) {
+            #if DEBUG
+            NFGestureDebugLog.write("SegmentProbe.shouldReceive=false !isDescendant touchView=\(NFGestureDebugLog.chain(of: touchView))")
+            #endif
             return false
         }
         if let ownerVC = DrawerSwipeExclusionRegistry.nearestViewControllerView(of: self)?.next as? UIViewController,
            let presented = ownerVC.presentedViewController,
            !presented.isBeingDismissed {
+            #if DEBUG
+            NFGestureDebugLog.write("SegmentProbe.shouldReceive=false presentedVC=\(type(of: presented))")
+            #endif
             return false
         }
-        guard DrawerSwipeExclusionRegistry.isVisiblyHit(self, by: touch) else { return false }
+        guard DrawerSwipeExclusionRegistry.isVisiblyHit(self, by: touch) else {
+            #if DEBUG
+            NFGestureDebugLog.write("SegmentProbe.shouldReceive=false !isVisiblyHit winPt=\(touch.location(in: nil)) localPt=\(touch.location(in: self)) bounds=\(bounds)")
+            #endif
+            return false
+        }
         let x = Double(touch.location(in: self).x)
         let isScrollable = horizontalScrollView != nil
-        return SegmentedControlLogic.canBeginSlide(
+        let allowed = SegmentedControlLogic.canBeginSlide(
             touchX: x,
             slots: slots,
             selectedIndex: selectedIndex,
             isScrollable: isScrollable
         )
+        #if DEBUG
+        NFGestureDebugLog.write("SegmentProbe.shouldReceive=\(allowed) x=\(Int(x)) selected=\(String(describing: selectedIndex)) isScrollable=\(isScrollable) slots=\(slots.map { "\($0.index):[\(Int($0.minX))..\(Int($0.maxX))]" }.joined(separator: ","))")
+        #endif
+        return allowed
     }
 
     func gestureRecognizer(
@@ -466,6 +521,9 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
     // MARK: - 拖动生命周期
 
     @objc private func handleSlide(_ gesture: NFSegmentSlideGestureRecognizer) {
+        #if DEBUG
+        NFGestureDebugLog.write("SegmentProbe.handleSlide state=\(gesture.state.rawValue) hasActive=\(hasActiveSlide) x=\(Int(gesture.currentXInProbe))")
+        #endif
         switch gesture.state {
         case .began:
             guard !hasActiveSlide else { return }

@@ -229,6 +229,7 @@ private struct DrawerPanel: View {
             }
             .buttonStyle(.pressable(background: closeBg, pressedBackground: Sm.active, cornerRadius: 17, scale: 0.96))
             .accessibilityLabel(L("sb_close_sidebar"))
+            .accessibilityIdentifier("sidebar.closeButton")
         }
         .padding(.leading, 14)
         .padding(.trailing, 10)

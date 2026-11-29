@@ -48,28 +48,52 @@ final class DrawerSwipeExclusionRegistry {
     /// 检查 `touch` 是否命中 `view` 且所有祖先可见、未在裁切框或滚动区遮挡安全区之外，
     /// 并确认 `touch.view` 属于同一 `UIViewController` 子树（防止非激活标签页或遮罩后面的视图误命中）。
     static func isVisiblyHit(_ view: UIView, by touch: UITouch) -> Bool {
-        guard let window = view.window, window === touch.window else { return false }
-        guard view.bounds.width > 0, view.bounds.height > 0 else { return false }
+        guard let window = view.window, window === touch.window else {
+            #if DEBUG
+            NFGestureDebugLog.write("isVisiblyHit=false reason=windowMismatch viewWin=\(String(describing: view.window)) touchWin=\(String(describing: touch.window))")
+            #endif
+            return false
+        }
+        guard view.bounds.width > 0, view.bounds.height > 0 else {
+            #if DEBUG
+            NFGestureDebugLog.write("isVisiblyHit=false reason=zeroBounds bounds=\(view.bounds)")
+            #endif
+            return false
+        }
         let local = touch.location(in: view)
         guard view.bounds.contains(local) else { return false }
 
         if let ownerRoot = nearestViewControllerView(of: view),
            let touchView = touch.view,
            !touchView.isDescendant(of: ownerRoot) {
+            #if DEBUG
+            NFGestureDebugLog.write("isVisiblyHit=false reason=ownerRootMismatch ownerRoot=\(type(of: ownerRoot)) touchView=\(NFGestureDebugLog.chain(of: touchView))")
+            #endif
             return false
         }
 
         var current: UIView? = view
         while let node = current {
-            if node.isHidden || node.alpha <= 0.01 { return false }
+            if node.isHidden || node.alpha <= 0.01 {
+                #if DEBUG
+                NFGestureDebugLog.write("isVisiblyHit=false reason=hiddenOrAlpha node=\(type(of: node))")
+                #endif
+                return false
+            }
             if let scrollView = node as? UIScrollView {
                 // 滚到浮动顶栏 / 底栏安全区后面的内容不算可见命中，避免滚走后的控件挡住顶栏手势。
                 let visible = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
                 if !visible.contains(touch.location(in: scrollView)) {
+                    #if DEBUG
+                    NFGestureDebugLog.write("isVisiblyHit=false reason=scrollInset node=\(type(of: scrollView)) visible=\(visible) pt=\(touch.location(in: scrollView)) inset=\(scrollView.adjustedContentInset)")
+                    #endif
                     return false
                 }
             } else if node.clipsToBounds {
                 if !node.bounds.contains(touch.location(in: node)) {
+                    #if DEBUG
+                    NFGestureDebugLog.write("isVisiblyHit=false reason=clipsToBounds node=\(type(of: node)) bounds=\(node.bounds) pt=\(touch.location(in: node))")
+                    #endif
                     return false
                 }
             }
@@ -278,6 +302,12 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
 
         let point = touch.location(in: self)
         let excluded = DrawerSwipeExclusionRegistry.shared.contains(touch)
+        #if DEBUG
+        let winPt = touch.location(in: nil)
+        if winPt.y < 260 {
+            NFGestureDebugLog.write("DrawerOpen.shouldReceive topTouch winPt=(\(Int(winPt.x)),\(Int(winPt.y))) excluded=\(excluded) touchView=\(NFGestureDebugLog.chain(of: touch.view))")
+        }
+        #endif
         guard DrawerSwipeLogic.canStartTouch(
             mode: mode,
             startX: Double(point.x),
@@ -490,3 +520,48 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
         return false
     }
 }
+
+#if DEBUG
+@MainActor
+enum NFGestureDebugLog {
+    private static let enabled: Bool = UserDefaults.standard.bool(forKey: "NFGestureDebug")
+    private static let logURL: URL = FileManager.default.temporaryDirectory.appendingPathComponent("nf-gesture-debug.log")
+
+    static func write(_ message: @autoclosure () -> String) {
+        guard enabled else { return }
+        let line = "[NFGesture] \(message())\n"
+        if let data = line.data(using: .utf8) {
+            if FileManager.default.fileExists(atPath: logURL.path),
+               let handle = try? FileHandle(forWritingTo: logURL) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+                try? handle.close()
+            } else {
+                try? data.write(to: logURL, options: .atomic)
+            }
+        }
+    }
+
+    static func chain(of view: UIView?, maxDepth: Int = 12) -> String {
+        var parts: [String] = []
+        var cur = view
+        var depth = 0
+        while let v = cur, depth < maxDepth {
+            let cls = String(describing: type(of: v))
+            var extra = ""
+            if let vc = v.next as? UIViewController { extra += "[VC:\(type(of: vc))]" }
+            if let sv = v as? UIScrollView {
+                extra += "[SV cs=(\(Int(sv.contentSize.width)),\(Int(sv.contentSize.height))) b=(\(Int(sv.bounds.width)),\(Int(sv.bounds.height))) ins=(\(Int(sv.adjustedContentInset.top)),\(Int(sv.adjustedContentInset.left)),\(Int(sv.adjustedContentInset.bottom)),\(Int(sv.adjustedContentInset.right))) en=\(sv.isScrollEnabled) bH=\(sv.alwaysBounceHorizontal)]"
+            }
+            if v.clipsToBounds { extra += "[clip]" }
+            if v.isHidden { extra += "[hidden]" }
+            if !v.isUserInteractionEnabled { extra += "[noHit]" }
+            parts.append("\(cls)(\(Int(v.frame.origin.x)),\(Int(v.frame.origin.y)),\(Int(v.frame.size.width))x\(Int(v.frame.size.height)))\(extra)")
+            if v is UIWindow { break }
+            cur = v.superview
+            depth += 1
+        }
+        return parts.joined(separator: " -> ")
+    }
+}
+#endif

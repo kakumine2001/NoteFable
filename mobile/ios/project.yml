@@ -97,12 +97,35 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_EMIT_LOC_STRINGS: NO
 
+  # 模拟器手势与交互自动化 UI 测试（仅 PR 带 ios-ui-tests 标签时在 CI 运行）。
+  # 版本号沿用顶层 settings.base，不在此重复定义（scripts/release/ios-version.sh）。
+  NoteFableUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: NoteFable
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kakumine.notefable.UITests
+        PRODUCT_NAME: NoteFableUITests
+        TEST_TARGET_NAME: NoteFable
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_EMIT_LOC_STRINGS: NO
+
 schemes:
   NoteFable:
     build:
       targets:
         NoteFable: all
+        NoteFableUITests: testing
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - NoteFableUITests
     archive:
       config: Release

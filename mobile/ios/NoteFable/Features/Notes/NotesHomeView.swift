@@ -372,6 +372,7 @@ private struct NotesHomeList: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .reorderDropZone("", in: reorder)
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("workspace.title")
             .padding(.top, 8)
             .padding(.bottom, 12)
 
@@ -587,11 +588,13 @@ private struct RecentNotesCarousel: View {
                         .clipShape(shape)
                         .shadow(color: Color(argb: 0x0A0F172A), radius: 1, x: 0, y: 1)
                         .disabled(busy)
+                        .accessibilityIdentifier("workspace.recentCard.\(page.id)")
                     }
                 }
                 .padding(.vertical, 2)
             }
             .scrollIndicators(.hidden)
+            .accessibilityIdentifier("workspace.recentCarousel")
         }
     }
 }
@@ -727,6 +730,7 @@ private struct WorkspaceAiEntryView: View {
                         .frame(maxWidth: .infinity, minHeight: 26, alignment: .topLeading)
                         .accessibilityLabel(L("slides_generate_with_ai"))
                         .accessibilityHint(placeholder)
+                        .accessibilityIdentifier("workspace.aiPrompt")
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
@@ -1058,6 +1062,15 @@ private struct KindFilterSegments: View {
         [nil] + kinds.map { Optional($0) }
     }
 
+    private static func segmentIdentifier(_ kind: PageKind?) -> String {
+        switch kind {
+        case nil: return "workspace.filter.all"
+        case .note: return "workspace.filter.note"
+        case .whiteboard: return "workspace.filter.whiteboard"
+        case .slides: return "workspace.filter.slides"
+        }
+    }
+
     var body: some View {
         let shape = Capsule()
         let nativeThumb = Color(light: 0x1A0F172A, dark: 0x29FFFFFF)
@@ -1069,6 +1082,7 @@ private struct KindFilterSegments: View {
             thumbShape: shape,
             pressCornerRadius: 18,
             pressScale: 0.98,
+            itemIdentifier: Self.segmentIdentifier,
             onDragStateChange: onDragStateChange,
             onSelect: onSelect
         ) { _, _ in
