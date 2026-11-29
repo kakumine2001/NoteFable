@@ -241,7 +241,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 页面菜单 “…” 的第一项 **Find in page**（网页工作区顶栏、分屏的页面面板、Android 和 iOS 的编辑页都有）打开查找栏，只找开着的这一页；全局搜索是另一回事（[chat-flow.md](chat-flow.md) 的搜索）。
 
-- **查找栏**（`src/components/page-find-bar.tsx` 的 `PageFindBar`）：盖在顶栏上，输入框 + “3/12”（没找到是 No results）+ 上一处 / 下一处 / 关闭。Enter 下一处，Shift+Enter 上一处，Esc 和手机的返回键关闭（`useBackToClose`）；到头绕回去。输入法确认候选的 Enter 不算（`isImeKeyEvent`）。换到别的页面、回到列表就关掉。
+- **查找栏**（`src/components/page-find-bar.tsx` 的 `PageFindBar`）：盖在顶栏上，输入框 + “3/12”（没找到是 No results）+ 上一处 / 下一处 / 关闭。Enter 下一处，Shift+Enter 上一处，手机的返回键关闭（`useBackToClose`，`escape = false`），焦点在查找栏里时 Esc 也关闭（查找栏开着时仍可编辑页面，编辑器里的 Esc 照常归编辑器）；到头绕回去。输入法确认候选的 Enter 不算（`isImeKeyEvent`）。换到别的页面、回到列表就关掉。
 - **怎么找**（`src/lib/page-find.ts`）：每个编辑器按页面 ID 登记自己的找法（`registerPageFind`），查找栏和 App 经 `PageFindSession` 使用；编辑器晚加载时，登记后按当前的词重找。大小写、全角半角、平假名片假名等写法差异用全局搜索同一套折叠（`src/lib/search-fold.ts` 的 `foldWithMap`）。
   - 笔记：找编辑器 DOM 里的正文（块的 `.bn-inline-content` 和表格单元格；跨粗体等行内样式的词也能找到，换行和提及等不可编辑的部件处断开；代码块的语言下拉、按钮、KaTeX 公式不找；最多 5000 处），用 CSS Custom Highlight API（`::highlight(page-find)` / `::highlight(page-find-current)`）上色，不改文档、不进编辑历史；不支持这个 API 的浏览器（iOS 17.0–17.1 的 WebView）没有颜色，数量和跳转照常。命中在折叠的 toggle 里时先展开。
   - 白板：找文字元素，按从上到下、从左到右的顺序；跳到一处就是把画布移过去并选中（和搜索结果定位同一个 `revealIn`）。

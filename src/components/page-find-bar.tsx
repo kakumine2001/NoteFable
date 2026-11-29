@@ -8,7 +8,7 @@ import { PageFindSession, type PageFindState } from "@/lib/page-find";
 import { useBackToClose } from "@/lib/use-back-to-close";
 
 // ページ内検索の欄（「…」メニューの Find in page で出る）。上部バーに重ねて出し、開いているページの中だけを探す。
-// Enter で次、Shift+Enter で前、Esc・端末の「戻る」で閉じる。数は「いま / 全部」（3/12）。探し方は各エディターが登録している（page-find.ts）。
+// Enter で次、Shift+Enter で前、Esc（欄にフォーカスがあるとき）・端末の「戻る」で閉じる。数は「いま / 全部」（3/12）。探し方は各エディターが登録している（page-find.ts）。
 export function PageFindBar({ pageId, onClose }: { pageId: string; onClose: () => void }) {
   const t = useT();
   const [state, setState] = useState<PageFindState>({ query: "", count: 0, index: -1 });
@@ -20,11 +20,19 @@ export function PageFindBar({ pageId, onClose }: { pageId: string; onClose: () =
     inputRef.current?.focus({ preventScroll: true });
     return () => { sessionRef.current = null; session.close(); };
   }, [pageId]);
-  // Esc と端末の「戻る」で閉じる（履歴を 1 件積む。変換中の Esc では閉じない）。
-  useBackToClose(true, onClose);
+  // 端末の「戻る」で閉じる（履歴を 1 件積む）。Esc はこの欄にフォーカスがあるときだけ閉じる（下の onKeyDown）：
+  // 欄を開いたままページを編集できるので、エディターの中の Esc（メニューを閉じる・選択を外す）は取らない。
+  useBackToClose(true, onClose, false);
   const step = (delta: 1 | -1) => sessionRef.current?.step(delta);
   const searched = state.query.trim().length > 0;
-  return <div className="page-find-bar" role="search" aria-label={t("Find in page")}>
+  return <div className="page-find-bar" role="search" aria-label={t("Find in page")}
+    onKeyDown={(event) => {
+      // 変換中の Esc は変換の取り消し。閉じない。
+      if (event.key !== "Escape" || isImeKeyEvent(event.nativeEvent)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }}>
     <Search size={16} aria-hidden="true" className="page-find-icon" />
     <input ref={inputRef} type="text" inputMode="search" enterKeyHint="search" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
       className="page-find-input" value={state.query} placeholder={t("Find in page")} aria-label={t("Find in page")}

@@ -308,4 +308,25 @@ describe("sheet history cleanup hardening", () => {
     expect(reported).toHaveBeenCalledWith(failure);
     expect(browser.stack).toEqual([{ state: null, href: HOME }, { state: null, href: HOME }, { state: MARKER, href: HOME }]);
   });
+  it("leaves Esc alone for a sheet registered without Esc handling", async () => {
+    const onCloseSheet = vi.fn();
+    const onCloseBar = vi.fn();
+    const history = { state: null as unknown, pushState(state: unknown) { history.state = state; }, back: vi.fn() };
+    const fakeWindow = Object.assign(new EventTarget(), { history });
+    vi.stubGlobal("window", fakeWindow);
+    const { useBackToClose } = await import("./use-back-to-close");
+    useBackToClose(true, onCloseBar, false);
+
+    const passed = keydown({ key: "Escape", keyCode: 27 });
+    fakeWindow.dispatchEvent(passed);
+    expect(onCloseBar).not.toHaveBeenCalled();
+    expect(passed.defaultPrevented).toBe(false);
+
+    // A regular sheet under it still takes Esc.
+    useBackToClose(true, onCloseSheet);
+    useBackToClose(true, onCloseBar, false);
+    fakeWindow.dispatchEvent(keydown({ key: "Escape", keyCode: 27 }));
+    expect(onCloseSheet).toHaveBeenCalledTimes(1);
+    expect(onCloseBar).not.toHaveBeenCalled();
+  });
 });

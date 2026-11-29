@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 import { isImeKeyEvent } from "@/lib/ime";
 
 // close が false を返したら「いまは閉じない」（シートは開いたまま）。
-type Sheet = { close: () => boolean | void; closedByBack: boolean };
+// escape が false のものは Esc では閉じない（「戻る」だけで閉じる。開いたまま下の画面を使い続ける検索欄など）。
+type Sheet = { close: () => boolean | void; closedByBack: boolean; escape: boolean };
 
 // 開いているシートを開いた順に持つ。重なっているときは一番上のシートだけを閉じる。
 const openSheets: Sheet[] = [];
@@ -97,7 +98,8 @@ function onPopState(event: PopStateEvent) {
 function onKeyDown(event: KeyboardEvent) {
   // 変換中の Esc は変換の取り消し（Safari は isComposing を立てず keyCode 229 だけを付ける）。シートは閉じない。
   if (event.key !== "Escape" || isImeKeyEvent(event)) return;
-  const top = openSheets[openSheets.length - 1];
+  // Esc を受けないもの（ページ内検索の欄）は飛ばす：その下の画面（エディター）に Esc をそのまま届ける。
+  const top = openSheets.findLast((sheet) => sheet.escape);
   if (!top) return;
   event.stopPropagation();
   // 既定の動作も止める。<dialog> は Esc を「閉じる要求」（cancel）にもするので、止めないと close が 2 回呼ばれる。
@@ -178,7 +180,8 @@ function listen() {
 // 画面のボタンや Esc で閉じた場合は、自分が積んだ履歴だけを取り除く（別の画面遷移が積んだ履歴は触らない）。
 // シートが重なっていても履歴は 1 件だけで、「戻る」と Esc は一番上の 1 枚だけを閉じる。
 // onClose が false を返すと閉じなかった扱いになり、「戻る」のあとも登録と履歴の目印を保つ（保存中のダイアログなど）。
-export function useBackToClose(open: boolean, onClose: () => boolean | void) {
+// escape: false にすると Esc は受けない（「戻る」だけ）。開いたまま下の画面を操作できるもの用で、Esc は自分で扱う。
+export function useBackToClose(open: boolean, onClose: () => boolean | void, escape = true) {
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -187,7 +190,7 @@ export function useBackToClose(open: boolean, onClose: () => boolean | void) {
   useEffect(() => {
     if (!open) return;
 
-    const sheet: Sheet = { close: () => onCloseRef.current(), closedByBack: false };
+    const sheet: Sheet = { close: () => onCloseRef.current(), closedByBack: false, escape };
     openSheets.push(sheet);
     listen();
     if (pendingBack !== null) {
@@ -216,5 +219,5 @@ export function useBackToClose(open: boolean, onClose: () => boolean | void) {
         }
       });
     };
-  }, [open]);
+  }, [open, escape]);
 }

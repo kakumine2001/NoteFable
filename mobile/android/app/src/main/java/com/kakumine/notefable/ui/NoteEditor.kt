@@ -1554,8 +1554,6 @@ fun NoteEditorScreen(
     BackHandler(enabled = !drawerOpen) {
         val view = bridge.webView
         when {
-            // 查找栏开着：先关它，不离开页面。
-            findQuery != null && !presenting && !modalOverlayShown -> closeFind()
             // 放映中：先结束放映（网页收到后发 presentation end，App 恢复竖屏和顶栏），不离开幻灯片。
             // 网页没有回应（加载失败等）时由这里结束放映，不把人困在横屏全屏里。
             presenting -> bridge.slides("""{"action":"end"}""") { handled -> if (!handled) host.endPresentationLocally() }
@@ -1567,9 +1565,12 @@ fun NoteEditorScreen(
             pptxImport != null && pptxImport.shown -> bridge.pptxImportBack { handled -> if (!handled) onPptxImportDismiss(pptxImport.request) }
             // 复习和测验开着：先关举报弹窗再关测验窗口，不离开笔记。
             reviewQuiz != null && reviewQuiz.shown -> bridge.quizBack { handled -> if (!handled) onReviewQuizDismiss(reviewQuiz.request) }
-            view == null -> onBack()
+            view == null -> if (findQuery != null) closeFind() else onBack()
             view.canGoBack() -> view.goBack()
-            else -> view.evaluateJavascript(CLOSE_TOP_DIALOG) { closed -> if (closed != "true") onBack() }
+            // 网页开着的面板（它在查找栏之后打开、盖在上面）先关；没有可关的再关查找栏；都没有才离开页面。
+            else -> view.evaluateJavascript(CLOSE_TOP_DIALOG) { closed ->
+                if (closed != "true") { if (findQuery != null) closeFind() else onBack() }
+            }
         }
     }
 
