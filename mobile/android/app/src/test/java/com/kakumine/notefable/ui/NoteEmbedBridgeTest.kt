@@ -58,6 +58,17 @@ class NoteEmbedBridgeTest {
     }
 
     @Test
+    fun `prefetchScript lists valid pages with their kind`() {
+        assertEquals(
+            "(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.prefetch!=='function')return 'unsupported';" +
+                "e.prefetch({\"pages\":[{\"id\":\"p1\",\"kind\":\"note\"},{\"id\":\"w_2\",\"kind\":\"whiteboard\"}]});return 'done'})()",
+            NoteEmbedBridge.prefetchScript(listOf("p1" to PageKind.Note, "bad id" to PageKind.Note, "w_2" to PageKind.Whiteboard)),
+        )
+        assertNull(NoteEmbedBridge.prefetchScript(emptyList()))
+        assertNull(NoteEmbedBridge.prefetchScript(listOf("bad/id" to PageKind.Slides)))
+    }
+
+    @Test
     fun `pageTrashedScript filters valid ids and returns null when empty`() {
         assertEquals(
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageTrashed==='function')return e.pageTrashed([\"p1\",\"p_2\"])===true;return false})()",

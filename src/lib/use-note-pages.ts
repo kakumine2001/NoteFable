@@ -13,6 +13,7 @@ import { isCanvasKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib
 import { CANVAS_DRAFT_PREFIX, canvasSaveBody, canvasSavedPage, newPageBody, parseCanvasDraft } from "@/lib/canvas-save";
 import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, type PagesWillTrashDetail } from "@/lib/proposal-sync";
 import { preloadPageEditor } from "@/lib/preload-editor";
+import { takeEarlyPage } from "@/lib/early-page";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import type { NoteContent, NoteGroupSummary, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
@@ -22,6 +23,8 @@ const DRAFT_PREFIX = "notefable:page-draft:v1:";
 const PREFETCH_HOVER_DELAY_MS = 65;
 const PREFETCH_FRESH_MS = 5000;
 const MAX_PREFETCHED = 20;
+// アプリからまとめて頼まれた先読みは、この時間内に取ったものを取り直さない（開くときに裏で最新版と照合する）。
+const BATCH_PREFETCH_FRESH_MS = 30_000;
 const MAX_CONCURRENT_PREFETCHES = 2;
 // ネイティブアプリの埋め込み WebView（/note-embed）でメモリを使いすぎないよう、
 // 常駐再利用時に保持するクリーンな保存キューの件数に上限を設ける（未保存・保存中のキューは捨てない）。
@@ -85,6 +88,12 @@ function syncQueueMeta(queueMap: ReadonlyMap<string, NoteSaveQueue>, page: NoteP
   return true;
 }
 
+async function readPageResponse(response: Response) {
+  const data = await response.json();
+  if (!response.ok) throw new NoteSaveError(data.error || msg("Page request failed. Your draft has been kept."), response.status, data.page);
+  return data;
+}
+
 async function pageRequest(url: string, method = "GET", body?: unknown) {
   const response = await fetch(url, {
     method, cache: "no-store",
@@ -93,6 +102,17 @@ async function pageRequest(url: string, method = "GET", body?: unknown) {
   const data = await response.json();
   if (!response.ok) throw new NoteSaveError(data.error || msg("Page request failed. Your draft has been kept."), response.status, data.page);
   return data;
+}
+
+// /note-embed の HTML が JS より先に始めていた取得（early-page.ts）があればそれを使う。届かなかった・壊れていたら取り直す。
+async function firstPageRequest(id: string) {
+  const early = takeEarlyPage(id);
+  const response = early ? await early : null;
+  if (response) {
+    try { return await readPageResponse(response); }
+    catch (caught) { if (caught instanceof NoteSaveError) throw caught; }
+  }
+  return pageRequest(`/api/pages/${id}`);
 }
 
 
@@ -132,6 +152,7 @@ export function useNotePages(
   const inflightPages = useRef(new Map<string, Promise<{ page: NotePage; startedMeta: number }>>());
   const inflightPrefetches = useRef(new Set<string>());
   const invalidationSeq = useRef(new Map<string, number>());
+  const prefetchBatch = useRef(0);
   const prefetchTimer = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const createdWhileLoading = useRef<NotePageSummary[]>([]);
   const loaded = useRef(false);
@@ -170,13 +191,13 @@ export function useNotePages(
     const inflight = inflightPages.current.get(id);
     if (inflight) return inflight;
     const startedMeta = metaSequence.current;
-    const promise = pageRequest(`/api/pages/${id}`).then((data) => ({ page: data.page as NotePage, startedMeta }));
+    const promise = (embedded ? firstPageRequest(id) : pageRequest(`/api/pages/${id}`)).then((data) => ({ page: data.page as NotePage, startedMeta }));
     const wrapped = promise.finally(() => {
       if (inflightPages.current.get(id) === wrapped) inflightPages.current.delete(id);
     });
     inflightPages.current.set(id, wrapped);
     return wrapped;
-  }, []);
+  }, [embedded]);
 
   const cancelPrefetch = useCallback((id?: string) => {
     const current = prefetchTimer.current;
@@ -212,6 +233,24 @@ export function useNotePages(
     }, PREFETCH_HOVER_DELAY_MS);
     prefetchTimer.current = { id, timer };
   }, [cancelPrefetch, runPrefetch]);
+
+  // アプリが一覧を出したときに渡す「次に開きそうなページ」を、順番に 1 件ずつ先読みする（/note-embed の notefableEmbed.prefetch）。
+  // 種類が分かればそのエディター本体も先に読む。新しい依頼が来たら前の依頼の残りはやめる。
+  const prefetchPages = useCallback(async (entries: { id: string; kind?: PageKind }[]) => {
+    const batch = ++prefetchBatch.current;
+    for (const { id, kind } of entries) {
+      if (batch !== prefetchBatch.current) return;
+      if (kind) preloadPageEditor(kind);
+      if (displayedId.current === id || queues.current.has(id) || inflightPages.current.has(id)) continue;
+      const cached = prefetched.current.get(id);
+      if (cached && Date.now() - cached.fetchedAt < BATCH_PREFETCH_FRESH_MS) continue;
+      const seq = invalidationSeq.current.get(id) ?? 0;
+      try {
+        const { page, startedMeta } = await fetchPage(id);
+        cachePrefetched(id, page, seq, startedMeta);
+      } catch { /* 先読みの失敗は無視し、実際に開いたときに通常どおり扱う。 */ }
+    }
+  }, [cachePrefetched, fetchPage]);
 
   const hasCached = useCallback((id: string) => queues.current.has(id) || prefetched.current.has(id), []);
 
@@ -542,6 +581,9 @@ export function useNotePages(
           }
         }
       }
+      // 同じ取得に相乗りしていた先読みが、キューを作る前にこのページを先読みの置き場へ入れていることがある。
+      // 残すと、キューが LRU で捨てられた後に編集前の内容で開いてしまうので、ここで捨てる。
+      prefetched.current.delete(id);
       setActiveId(id);
       displayedId.current = id;
       setActive(queue);
@@ -687,6 +729,8 @@ export function useNotePages(
         ...entry, favoritedAt: page.favoritedAt ?? null, fullWidth: page.fullWidth, smallText: page.smallText, font: page.font, locked: page.locked,
       } : entry));
       if (queueUpdated) refresh((value) => value + 1);
+      // 先読みしただけのページ（キューがまだ無い）は、古い設定のまま開かないよう先読みを捨てる（開くときに取り直す）。
+      else invalidatePageCache(page.id);
     }
     // AI の提案で作ったページを「元に戻す」前に、そのページ（とサブページ）の入力中の内容を保存する（「ゴミ箱へ移す」と同じ）。
     // 保存できなければ false を返し、元に戻すのを止めてもらう（保存できない下書きを捨てない）。
@@ -1211,5 +1255,5 @@ export function useNotePages(
     if (displayedId.current === queue.page.id) setEditorEpoch((value) => value + 1);
   }
 
-  return { pages, groups, groupError, reorder, createGroup, renameGroup, deleteGroup, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active, loading, listLoading, openingId, busy, error, actionError, dismissActionError: () => setActionError(""), trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
+  return { pages, groups, groupError, reorder, createGroup, renameGroup, deleteGroup, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active, loading, listLoading, openingId, busy, error, actionError, dismissActionError: () => setActionError(""), trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
 }

@@ -12,7 +12,8 @@ import { saveAppIcon } from "@/lib/app-icon";
 import { createEmbedApi, installEmbedApi, REVEAL_TARGET, pageMeta, postToNative, readNativeAppIcon, readNativeLanguage, readNativeTheme, toEmbedSaveState } from "@/lib/native-bridge";
 import { parseThemePreference, saveThemePreference } from "@/lib/theme";
 import { useNotePages } from "@/lib/use-note-pages";
-import { pageKindOf } from "@/lib/page-kinds";
+import { isPageKind, pageKindOf } from "@/lib/page-kinds";
+import { preloadPageEditor } from "@/lib/preload-editor";
 import { cancelCanvasReveal, revealNoteBlock } from "@/lib/search-reveal";
 import { cancelWhiteboardReveal, requestWhiteboardReveal } from "@/lib/whiteboard/reveal";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
@@ -61,7 +62,7 @@ export function NoteEmbed() {
       if (expectedPageRef.current === id) postToNative({ type: "missing", id });
     },
   });
-  const { active, activeId, loading, select, deactivate } = notes;
+  const { active, activeId, loading, select, deactivate, prefetchPages } = notes;
   const [pageId, setPageId] = useState<string | null>(null);
   // /note-embed?proposal=<id>：アプリの提案カードから開くキャンバス提案の改前・改後プレビュー専用モード。
   const [proposalPreviewId, setProposalPreviewId] = useState<string | null>(null);
@@ -136,6 +137,10 @@ export function NoteEmbed() {
       return;
     }
     const id = params.get("page");
+    // エディター本体（JS チャンク）はページ本文の取得と並行して読み始める。種類はアプリが kind= で渡す（古いアプリは渡さない：
+    // いちばん多いノートを読む）。温めただけ（warm=1）のときも、最初にページを開く前にノートのエディターを用意しておく。
+    const kind = params.get("kind");
+    if (id || params.get("warm") === "1") preloadPageEditor(isPageKind(kind) ? kind : "note");
     const restored = resolveModelPreference(readEmbedModelPreference(params), options)
       ?? resolveModelPreference(readModelPreference(), options);
     queueMicrotask(() => {
@@ -229,6 +234,8 @@ export function NoteEmbed() {
         if (!opened && expectedPageRef.current === id) postToNative({ type: "missing", id });
       });
     },
+    // アプリの一覧に出ている、次に開きそうなページの先読み。
+    prefetch: (entries) => { void prefetchPages(entries); },
     // 一覧・チャットへ戻るとき：エディター DOM を外してキャッシュだけ残す。
     close: () => {
       cancelReveals(revealAbortRef);
@@ -291,7 +298,7 @@ export function NoteEmbed() {
       return true;
     },
     post: (message) => { postToNative(message); },
-  })), [applyModel, deactivate, select, setPreference]);
+  })), [applyModel, deactivate, prefetchPages, select, setPreference]);
 
   const title = active?.content.title;
   const icon = active?.content.icon;

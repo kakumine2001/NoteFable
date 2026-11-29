@@ -9,8 +9,11 @@ struct RootView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
-    /// 整个工作区共用的常驻 /note-embed WKWebView 池：按需创建，按身份变化 / 后台 / 内存警告 / 空闲超时释放。
+    @Environment(\.colorScheme) private var colorScheme
+    /// 整个工作区共用的常驻 /note-embed WKWebView 池：列表读到后预热，按身份变化 / 后台 / 内存警告释放，停着太久换新。
     @State private var noteEditorPool = NoteEditorPool()
+    /// 常驻 WebView 停着太久被换掉时加一：再预热一个新的。
+    @State private var rewarmTick = 0
 
     init() {}
 
@@ -26,6 +29,16 @@ struct RootView: View {
         let hasFullScreenOverlay = fullScreenWizard != nil || fullScreenAiGenerate != nil || fullScreenPptxImport != nil
         let hideTabBar = hasFullScreenOverlay || (router.selectedTab == .workspace && (app.notes.state.open != nil || app.notes.state.presenting))
         let isEditorVisible = router.selectedTab == .workspace && app.notes.state.open != nil
+        // 工作区首页显示着时，最近改过的几篇交给网页编辑器先读好（打开时不用再等）。
+        let onWorkspaceHome = router.selectedTab == .workspace && app.notes.state.open == nil && !hasFullScreenOverlay
+        let recentPages = onWorkspaceHome ? app.notes.recentPages(limit: 4) : []
+        let warmKey = WorkspaceWarmKey(
+            active: scenePhase == .active,
+            loaded: app.notes.state.loaded,
+            identity: app.identityGeneration,
+            rewarm: rewarmTick,
+            recent: recentPages.map(\.id)
+        )
         let allowEdgeDrawer = !hasFullScreenOverlay && !editorWizardShown && !editorAiGenerateShown && !editorPptxImportShown && !editorQuizShown && !(router.selectedTab == .workspace && (app.notes.state.editorCapturesEdgeSwipes || app.notes.state.presenting))
 
         ZStack {
@@ -56,6 +69,11 @@ struct RootView: View {
         .environment(noteEditorPool)
         .onAppear {
             noteEditorPool.bind(app: app)
+            noteEditorPool.onIdleDestroyed = { rewarmTick &+= 1 }
+        }
+        // 启动、回到前台、换身份、列表读到、工作区首页的最近页面变了：提前读列表、预热网页编辑器、先读最近的页面。
+        .onChange(of: warmKey, initial: true) { _, _ in
+            warmWorkspace(recent: recentPages)
         }
         .onDisappear {
             noteEditorPool.destroy()
@@ -93,7 +111,7 @@ struct RootView: View {
         }
         // 系统内存紧张且当前停留在列表 / 聊天时，立刻释放热缓存 WebView。
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            noteEditorPool.destroyIfParked()
+            noteEditorPool.releaseForMemoryPressure()
         }
         .accountOverlays()
         // 「画成图」的进度窗口：回答的菜单（聊天）和笔记的菜单（编辑页）都从这里开。
@@ -164,6 +182,22 @@ struct RootView: View {
         }
     }
 
+    /// 让“点工作区”“点开页面”不用等：还没读过列表就先读；列表读到后在后台建好网页编辑器（`/note-embed?warm=1`），
+    /// 并把 [recent] 交给它先读。只在 App 在前台时做；截图和固定数据的启动不做（没有真的服务端）。
+    private func warmWorkspace(recent: [NotePageSummary]) {
+        guard scenePhase == .active, !ScreenshotHooks.isActive else { return }
+        #if DEBUG
+        if FixtureLaunch.current != nil { return }
+        #endif
+        app.notes.preloadList()
+        guard app.notes.state.loaded else { return }
+        noteEditorPool.prewarm(
+            app: app, router: router, appIcon: app.appIcon.icon, language: app.language.uiLocale,
+            theme: (colorScheme == .dark ? ResolvedTheme.dark : ResolvedTheme.light).rawValue
+        )
+        if !recent.isEmpty { noteEditorPool.prefetch(recent.map { (id: $0.id, kind: $0.kind) }) }
+    }
+
     private func refreshDrawerLists() {
         app.chat.refreshSessions()
         app.sidebar.refreshProjects()
@@ -172,6 +206,15 @@ struct RootView: View {
         // 网页的 iconError 是侧栏组件自己的状态，抽屉关掉就没了：重新打开时不再显示上次的失败。
         app.notes.dismissIconError()
     }
+}
+
+/// 什么时候该（再）预热工作区：这些里任何一个变了就再看一次。
+private struct WorkspaceWarmKey: Equatable {
+    var active: Bool
+    var loaded: Bool
+    var identity: Int
+    var rewarm: Int
+    var recent: [String]
 }
 
 // MARK: - 合并抽屉面板

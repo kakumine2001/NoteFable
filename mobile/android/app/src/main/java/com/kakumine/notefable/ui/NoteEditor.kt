@@ -11,6 +11,7 @@ import com.kakumine.notefable.data.isShared
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
@@ -24,6 +25,7 @@ import java.io.File
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.Toast
 import android.webkit.CookieManager
@@ -32,6 +34,7 @@ import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -596,6 +599,19 @@ class NoteEmbedBridge(
             return "(function(){var e=window.notefableEmbed;if(e&&typeof e.openPage==='function')return e.openPage(${JsonObject(fields)})===true;return false})()"
         }
 
+        /**
+         * 让网页先读好接下来可能打开的页面（window.notefableEmbed.prefetch，最多 8 篇）。结果是 `"done"`、`"loading"`（网页还没挂好，
+         * 过一会儿再问）或 `"unsupported"`（旧服务端没有先读）。没有合法的 id 时返回 null。
+         */
+        fun prefetchScript(pages: List<Pair<String, PageKind>>): String? {
+            val entries = pages.filter { REVEAL_TARGET.matches(it.first) }.take(8).map { (id, kind) ->
+                JsonObject(mapOf("id" to JsonPrimitive(id), "kind" to JsonPrimitive(kind.wire)))
+            }
+            if (entries.isEmpty()) return null
+            return "(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.prefetch!=='function')return 'unsupported';" +
+                "e.prefetch(${JsonObject(mapOf("pages" to JsonArray(entries)))});return 'done'})()"
+        }
+
         /** 把移进回收站的页面 id 通知常驻 WebView 清理缓存（window.notefableEmbed.pageTrashed）。 */
         fun pageTrashedScript(ids: Collection<String>): String? {
             val valid = ids.filter { REVEAL_TARGET.matches(it) }
@@ -668,9 +684,11 @@ private fun embedLanguage(): String = stringResource(R.string.ui_locale)
 internal fun loadReveal(open: OpenNote, generation: Int): String? = open.reveal.takeIf { generation == 0 }
 
 /**
- * 整个笔记工作区共用的常驻 /note-embed WebView 宿主：首次打开笔记时按需创建，切页或短暂回到列表 / 聊天时保留
- * 网页壳和缓存（最多 8 篇），离开笔记时调 `window.notefableEmbed.close()` 卸载编辑器 DOM。
- * 换身份、系统内存紧张、App 退到后台、空闲超过 120 秒、渲染进程崩溃或宿主销毁时彻底释放 WebView。
+ * 整个笔记工作区共用的常驻 /note-embed WebView 宿主：列表读到后在后台提前建好并加载空白的 `/note-embed?warm=1`（预热，[prewarm]），
+ * 切页或回到列表 / 聊天时保留网页壳和缓存（最多 8 篇），离开笔记时调 `window.notefableEmbed.close()` 卸载编辑器 DOM；
+ * 工作区首页显示着时把最近的几篇交给网页先读好（[prefetch]）。
+ * 换身份、系统内存紧张、App 退到后台、渲染进程崩溃或宿主销毁时彻底释放 WebView；停着超过 30 分钟换一个新的
+ * （网页发了新版本后不一直用旧的壳）。
  *
  * AI 生成幻灯片的向导（#150）也开在这个 WebView 里：开着页面时盖在编辑器上，没有页面时挂到全屏的 [SlidesWizardScreen]（[showWizard]）。
  * 向导关掉时还有生成没完成的话，空闲时限是 360 秒，退到后台也先不释放（释放了请求就断了）。
@@ -687,6 +705,8 @@ class NoteEmbedHost(
     var onChatLink: (ChatLink) -> Unit = {}
     var onExportFile: (ExportFile?) -> Unit = {}
     var onShowFileChooser: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null
+    /** 停着太久被换掉之后调用：界面据此再预热一个新的。 */
+    var onIdleDestroyed: () -> Unit = {}
     var excludeEdges: Boolean = false
     /**
      * 向导的消息：`slidesWizard`（出现 / 消失），以及全屏向导画面的 `openPage` 和 `usageLimit`。[editor] 是向导盖着的编辑器
@@ -752,6 +772,9 @@ class NoteEmbedHost(
     private var awaitingPageId: String? = null
     private var idleJob: Job? = null
     private var loadJob: Job? = null
+    private var prefetchJob: Job? = null
+    /** 收到内存紧张的通知后，到这个时刻（elapsedRealtime）之前不预热。 */
+    private var prewarmBlockedUntil = 0L
     private var showEpoch = 0
 
     val bridge: NoteEmbedBridge = NoteEmbedBridge(
@@ -933,6 +956,13 @@ class NoteEmbedHost(
                     return true
                 }
 
+                // 停着（预热）的时候网页没加载成（没有网络等）：丢掉这个 WebView，下次预热或打开页面时重新加载。
+                // 开着页面或向导时不管（和以前一样留在原地）。回调里不直接销毁 WebView，排到后面做。
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (!request.isForMainFrame || !isParked) return
+                    view.post { if (webView === view && isParked) destroy() }
+                }
+
                 // 渲染进程被系统杀掉或崩溃：不处理的话整个 App 会跟着退出。正在看笔记就换新的重载；停在后台就只销毁。
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     val wasEditor = bridge.activeEditor
@@ -957,6 +987,72 @@ class NoteEmbedHost(
             bridge.webView = this
             this@NoteEmbedHost.webView = this
         }
+    }
+
+    /**
+     * 预热：还没有 WebView、也没有画面在用时提前建一个，带上 Cookie 在后台加载 [embedUrl]（空白的 `/note-embed?warm=1`：
+     * 网页壳、JS 和笔记编辑器先到位），之后第一次打开页面直接走 `openPage`，不用从头加载。
+     * App 还没有身份 Cookie 时不做（WebView 会被发一个别的匿名身份）。
+     */
+    fun prewarm(
+        context: Context,
+        theme: String,
+        webBackground: Int,
+        embedUrl: String,
+        baseUrl: String,
+        cookieJar: CookieJar,
+    ) {
+        if (webView != null || !isParked) return
+        if (SystemClock.elapsedRealtime() < prewarmBlockedUntil) return
+        // 内存小的设备不提前占一个渲染进程，照旧在第一次打开页面时才创建。
+        if ((context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true) return
+        if (cookieJar.loadForRequest(baseUrl.toHttpUrl()).isEmpty()) return
+        val epoch = ++showEpoch
+        bridge.currentTheme = theme
+        ensureWebView(context, baseUrl, webBackground)
+        loadJob?.cancel()
+        loadJob = hostScope.launch {
+            syncCookies(baseUrl, cookieJar)
+            if (epoch != showEpoch || !isParked) return@launch
+            val target = webView ?: return@launch
+            loadedForIdentity = true
+            target.loadUrl(embedUrl)
+            scheduleIdle()
+        }
+    }
+
+    /**
+     * 停着的时候让网页先读好 [pages]（最多 8 篇）：预热的网页还没挂好、编辑页还没离开时每 500 毫秒再看一次（最多 30 秒）；
+     * 打开了页面（[show] 会取消）、换了 WebView 或旧服务端没有先读就停。
+     */
+    fun prefetch(pages: List<Pair<String, PageKind>>) {
+        prefetchJob?.cancel()
+        prefetchJob = null
+        val script = NoteEmbedBridge.prefetchScript(pages) ?: return
+        val view = webView ?: return
+        prefetchJob = hostScope.launch {
+            repeat(PREFETCH_ATTEMPTS) {
+                if (webView !== view) return@launch
+                if (isParked && loadedForIdentity) {
+                    when (withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) }) {
+                        "\"done\"" -> {
+                            // 先读好的页面在网页的缓存里：别处改了它（聊天提案、侧栏换图标）也要推过去，让缓存作废。
+                            if (webView === view) openedPageIds += pages.map { it.first }
+                            return@launch
+                        }
+                        "\"unsupported\"" -> return@launch
+                        else -> Unit
+                    }
+                }
+                delay(PREFETCH_POLL_MS)
+            }
+        }
+    }
+
+    /** 系统内存紧张：停着的 WebView 立刻释放，并且这之后的一段时间不再预热（要用时照旧按需创建）。 */
+    fun releaseForMemoryPressure() {
+        prewarmBlockedUntil = SystemClock.elapsedRealtime() + MEMORY_PRESSURE_COOLDOWN_MS
+        if (isParked) destroy()
     }
 
     /** 给新挂上的 AndroidView 返回单实例 WebView（若还挂在旧容器上先摘除）。 */
@@ -988,6 +1084,8 @@ class NoteEmbedHost(
         idleJob = null
         loadJob?.cancel()
         loadJob = null
+        prefetchJob?.cancel()
+        prefetchJob = null
         // 挂上之后、这里之前 WebView 被销毁了（换身份等）：画面上的是旧的，换一个新的重新挂上再来（generation 变了会再调 show）。
         if (webView == null && mounted) {
             generation++
@@ -1012,10 +1110,27 @@ class NoteEmbedHost(
             bridge.pushTheme(theme)
             bridge.pushLanguage(lang)
             bridge.pushAppIcon(appIcon)
-            bridge.openPage(open.id, reveal = useReveal, model = model, reasoning = reasoning) { handled ->
-                if (epoch != showEpoch || bridge.activeEditor != open.editor) return@openPage
+            val script = NoteEmbedBridge.openPageScript(open.id, useReveal, model, reasoning)
+            loadJob = hostScope.launch {
+                var handled = script != null && view.evaluate(script) == "true"
+                // 预热的网页壳还在加载（window.notefableEmbed 还没有）：等它挂好再切页（最多 3 秒），不把快加载完的 WebView 扔掉重来。
+                // 已经回应过的网页不等：那是旧版服务端没有 openPage。
+                var waits = 0
+                while (!handled && script != null && !hasEverResponded && waits < WARM_OPEN_ATTEMPTS) {
+                    if (epoch != showEpoch || bridge.activeEditor != open.editor) return@launch
+                    val mounted = view.evaluate(EMBED_MOUNTED_SCRIPT) == "true"
+                    if (!mounted) {
+                        waits++
+                        delay(WARM_OPEN_POLL_MS)
+                        if (epoch != showEpoch || bridge.activeEditor != open.editor) return@launch
+                    }
+                    handled = view.evaluate(script) == "true"
+                    // 挂好了还是不行就是旧版服务端。
+                    if (mounted) break
+                }
+                if (epoch != showEpoch || bridge.activeEditor != open.editor) return@launch
                 if (!handled) {
-                    // 旧版服务端不支持 openPage 或首次加载尚未挂好：销毁旧 WebView 并递增 generation，
+                    // 旧版服务端不支持 openPage 或网页一直没挂好：销毁旧 WebView 并递增 generation，
                     // 用全新 WebView 整页加载，避免上一篇笔记留在 WebView 的后退栈里（canGoBack）。
                     destroy()
                     bridge.activeEditor = open.editor
@@ -1304,7 +1419,7 @@ class NoteEmbedHost(
         if (bridge.activeEditor == AI_GENERATE_EDITOR && !hasEverResponded) destroy()
     }
 
-    /** 离开编辑页但保留热缓存：卸载网页编辑器 DOM，开始 120 秒（向导还在生成时 360 秒）空闲倒计时，到期未重开则销毁。 */
+    /** 离开编辑页但保留热缓存：卸载网页编辑器 DOM，开始 30 分钟（向导还在生成时 360 秒）空闲倒计时，到期未重开则换一个新的。 */
     fun park() {
         loadJob?.cancel()
         loadJob = null
@@ -1340,6 +1455,7 @@ class NoteEmbedHost(
                 scheduleIdle()
             } else {
                 destroy()
+                onIdleDestroyed()
             }
         }
     }
@@ -1350,6 +1466,8 @@ class NoteEmbedHost(
         loadJob = null
         idleJob?.cancel()
         idleJob = null
+        prefetchJob?.cancel()
+        prefetchJob = null
         showEpoch++
         presenting = false
         loadedForIdentity = false
@@ -1397,7 +1515,13 @@ class NoteEmbedHost(
     }
 
     companion object {
-        private const val IDLE_TIMEOUT_MS = 120_000L
+        private const val IDLE_TIMEOUT_MS = 1_800_000L
+        private const val PREFETCH_ATTEMPTS = 60
+        private const val PREFETCH_POLL_MS = 500L
+        private const val MEMORY_PRESSURE_COOLDOWN_MS = 300_000L
+        private const val WARM_OPEN_ATTEMPTS = 20
+        private const val WARM_OPEN_POLL_MS = 150L
+        private const val EMBED_MOUNTED_SCRIPT = "!!window.notefableEmbed"
         private const val BUSY_IDLE_TIMEOUT_MS = 360_000L
         private const val WIZARD_OPEN_TIMEOUT_MS = 20_000L
         private const val WIZARD_ASK_TIMEOUT_MS = 2_000L
