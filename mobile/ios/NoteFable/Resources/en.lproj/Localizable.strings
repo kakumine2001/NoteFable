@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "Could not delete your account. Please try again.";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "Ask AI to create a note, whiteboard, or slide deck…";
+"ai_gen_placeholder_note" = "Create a note with AI…";
+"ai_gen_placeholder_whiteboard" = "Create a whiteboard with AI…";
+"ai_gen_placeholder_slides" = "Create slides with AI…";
 "ai_gen_options" = "Options";
-"ai_gen_generate" = "Generate";
 
 /* strings_answers.xml */
 "activity_thinking" = "Thinking";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "New whiteboard";
 "ws_all_types" = "All types";
 "ws_page_type" = "Page type";
+"more_options" = "More options";
 
 /* strings_pages.xml */
 "pg_favorites" = "Favorites";

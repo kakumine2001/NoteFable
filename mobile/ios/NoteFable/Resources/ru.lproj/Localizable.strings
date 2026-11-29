@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "Не удалось удалить аккаунт. Пожалуйста, попробуйте ещё раз.";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "Попросите ИИ создать заметку, доску или презентацию…";
+"ai_gen_placeholder_note" = "Создать заметку с ИИ…";
+"ai_gen_placeholder_whiteboard" = "Создать доску с ИИ…";
+"ai_gen_placeholder_slides" = "Создать слайды с ИИ…";
 "ai_gen_options" = "Параметры";
-"ai_gen_generate" = "Создать";
 
 /* strings_answers.xml */
 "activity_thinking" = "Размышляет";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "Новая доска";
 "ws_all_types" = "Все типы";
 "ws_page_type" = "Тип страницы";
+"more_options" = "Другие параметры";
 
 /* strings_pages.xml */
 "pg_favorites" = "Избранное";

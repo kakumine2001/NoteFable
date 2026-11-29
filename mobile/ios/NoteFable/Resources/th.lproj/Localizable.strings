@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "ไม่สามารถลบบัญชีของคุณได้ กรุณาลองอีกครั้ง";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "ให้ AI สร้างโน้ต ไวท์บอร์ด หรือชุดสไลด์…";
+"ai_gen_placeholder_note" = "สร้างโน้ตด้วย AI…";
+"ai_gen_placeholder_whiteboard" = "สร้างไวท์บอร์ดด้วย AI…";
+"ai_gen_placeholder_slides" = "สร้างสไลด์ด้วย AI…";
 "ai_gen_options" = "ตัวเลือก";
-"ai_gen_generate" = "สร้าง";
 
 /* strings_answers.xml */
 "activity_thinking" = "กำลังคิด";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "ไวท์บอร์ดใหม่";
 "ws_all_types" = "ทุกประเภท";
 "ws_page_type" = "ประเภทหน้า";
+"more_options" = "ตัวเลือกเพิ่มเติม";
 
 /* strings_pages.xml */
 "pg_favorites" = "รายการโปรด";

@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "アカウントを削除できませんでした。もう一度お試しください。";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "AI にノート・ホワイトボード・スライドを作成してもらう…";
+"ai_gen_placeholder_note" = "AI でノートを作成…";
+"ai_gen_placeholder_whiteboard" = "AI でホワイトボードを作成…";
+"ai_gen_placeholder_slides" = "AI でスライドを作成…";
 "ai_gen_options" = "オプション";
-"ai_gen_generate" = "生成";
 
 /* strings_answers.xml */
 "activity_thinking" = "考え中";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "新しいホワイトボード";
 "ws_all_types" = "すべての種類";
 "ws_page_type" = "ページの種類";
+"more_options" = "その他のオプション";
 
 /* strings_pages.xml */
 "pg_favorites" = "お気に入り";

@@ -1,8 +1,8 @@
 import SwiftUI
 
-// 工作区首页（网页 NotesHome；Android ui/NotesUi.kt 的 NotesHome）：悬浮顶栏放菜单与类型筛选，内容从下方滚过；
-// Studio 头部（"Workspace" 30 / 750 + 胶囊按钮 New project / Import Markdown）→ Studio Quick-Create Deck 卡片 →
-// 最近编辑 → 圆角卡片分组列表（带语义色图标块、Favorites 类型标签）。
+// 工作区首页（网页 NotesHome；Android ui/NotesUi.kt 的 NotesHome）：内容优先 + Liquid Glass 悬浮顶栏
+// （窄宽两行：☰ / + / … 与整宽类型筛选胶囊；宽窗放得下时合成一行）→ 紧凑“Workspace”标题（移出项目投放区）→
+// 精简 AI 输入卡（非玻璃实体卡）→ 最近编辑 → 圆角卡片分组列表（带语义色图标块、Favorites 类型标签）。
 // 笔记行长按后可以拖动排序；标题"Workspace"和分区小标题是"移出项目"的投放区，项目小标题是"移进项目"的。
 
 @MainActor
@@ -86,8 +86,6 @@ struct NotesHomeView: View {
                         busy: busy,
                         reorder: reorder,
                         onGenerate: { router.openAiGenerate($0) },
-                        onImportPptx: { router.openPptxImport() },
-                        onImport: { importing = true },
                         activeFilter: activeFilter,
                         dialog: $dialog
                     )
@@ -109,12 +107,27 @@ struct NotesHomeView: View {
         .nfReportsBottomChrome(.workspace)
         .nfFloatingHeader(edge: .top) {
             // 按钮行跟内容一样收窄，底条（降低透明度 / iOS 17–18）仍铺满窗口宽度。
-            WorkspaceHomeBar(kinds: filterKinds, activeFilter: activeFilter) { kindFilter = $0 }
-                .frame(maxWidth: Self.columnMaxWidth)
-                .frame(maxWidth: .infinity)
-                // 浮动顶栏排在滚动区后面（safeAreaBar）：读屏仍先念菜单和类型筛选，再进列表。
-                .accessibilityElement(children: .contain)
-                .accessibilitySortPriority(1)
+            WorkspaceHomeBar(
+                kinds: kinds,
+                filterKinds: filterKinds,
+                activeFilter: activeFilter,
+                showActions: !nothing,
+                busy: busy,
+                quickCreateKind: state.quickCreateKind(for: activeFilter),
+                createKinds: state.createKinds(for: activeFilter),
+                showImportMarkdown: state.showsImportMarkdown(for: activeFilter),
+                showImportPptx: state.showsImportPowerPoint(for: activeFilter),
+                onSelect: { kindFilter = $0 },
+                onCreate: { notes.createNote(kind: $0) },
+                onNewProject: { dialog = .newGroup },
+                onImport: { importing = true },
+                onImportPptx: { router.openPptxImport() }
+            )
+            .frame(maxWidth: Self.columnMaxWidth)
+            .frame(maxWidth: .infinity)
+            // 浮动顶栏排在滚动区后面（safeAreaBar）：读屏仍先念菜单、操作和类型筛选，再进列表。
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(1)
         }
     }
 }
@@ -122,29 +135,170 @@ struct NotesHomeView: View {
 @MainActor
 private struct WorkspaceHomeBar: View {
     let kinds: [PageKind]
+    let filterKinds: [PageKind]
     let activeFilter: PageKind?
+    let showActions: Bool
+    let busy: Bool
+    let quickCreateKind: PageKind
+    let createKinds: [PageKind]
+    let showImportMarkdown: Bool
+    let showImportPptx: Bool
     let onSelect: (PageKind?) -> Void
+    let onCreate: (PageKind) -> Void
+    let onNewProject: () -> Void
+    let onImport: () -> Void
+    let onImportPptx: () -> Void
+
     @Environment(AppRouter.self) private var router
+    @Environment(\.nfChromePath) private var chromePath
 
     var body: some View {
         let showsSidebarToggle = !router.isSidebarDockedVisible
-        NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-            HStack(spacing: NFChromeMetrics.gap) {
-                if showsSidebarToggle {
-                    NFGlassIconButton(Lucide.menu, label: L("open_menu"), size: NFChromeMetrics.control, iconSize: 20) {
-                        router.openSidebar()
+        Group {
+            if filterKinds.isEmpty {
+                if showsSidebarToggle || showActions {
+                    HStack(spacing: NFChromeMetrics.gap) {
+                        if showsSidebarToggle { leadingControl }
+                        Spacer(minLength: 0)
+                        if showActions { trailingControls }
                     }
+                    .frame(height: NFChromeMetrics.barHeight)
                 }
-                if kinds.isEmpty {
-                    Spacer(minLength: 0)
-                } else {
-                    KindFilterBar(kinds: kinds, active: activeFilter, onSelect: onSelect)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                // 按详情栏可用宽度决定单行或两行：宽屏（iPad 等）整行放得下全部筛选胶囊时不折行，
+                // 紧凑宽（iPhone、窄分屏、带常驻侧栏的展开态 iPhone Duo）走两行，筛选胶囊整宽展开。
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: NFChromeMetrics.gap) {
+                        if showsSidebarToggle { leadingControl }
+                        NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                            KindFilterInlineCapsule(kinds: filterKinds, active: activeFilter, onSelect: onSelect)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
+                        if showActions { trailingControls }
+                    }
+                    .frame(height: NFChromeMetrics.barHeight)
+
+                    VStack(spacing: NFChromeMetrics.gap) {
+                        HStack(spacing: NFChromeMetrics.gap) {
+                            if showsSidebarToggle { leadingControl }
+                            Spacer(minLength: 0)
+                            if showActions { trailingControls }
+                        }
+                        .frame(height: NFChromeMetrics.control)
+                        NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                            KindFilterBar(kinds: filterKinds, active: activeFilter, onSelect: onSelect)
+                        }
+                    }
+                    .padding(.top, 6)
+                    .padding(.bottom, 6)
                 }
             }
         }
         .padding(.horizontal, NFChromeMetrics.sideInset)
-        .frame(height: NFChromeMetrics.barHeight)
+    }
+
+    private var leadingControl: some View {
+        NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+            NFGlassIconButton(Lucide.menu, label: L("open_menu"), size: NFChromeMetrics.control, iconSize: 20) {
+                router.openSidebar()
+            }
+        }
+    }
+
+    /// 行尾「+」与「…」：原生系统 Menu 留在 NFGlassContainer 之外，避免 iOS 26 收起闪烁（FORUM 826863）。
+    private var trailingControls: some View {
+        HStack(spacing: NFChromeMetrics.gap) {
+            plusControl
+            moreControl
+        }
+    }
+
+    @ViewBuilder
+    private var plusControl: some View {
+        let label = L(pageKindNewLabel(quickCreateKind))
+        if kinds.count > 1 {
+            Menu {
+                ForEach(kinds, id: \.self) { kind in
+                    Button {
+                        onCreate(kind)
+                    } label: {
+                        NFMenuLabel(title: L(pageKindNewLabel(kind)), icon: pageKindIcon(kind))
+                    }
+                }
+            } label: {
+                glassCircleMenuLabel(icon: Lucide.plus)
+            } primaryAction: {
+                Haptics.light()
+                onCreate(quickCreateKind)
+            }
+            .disabled(busy)
+            .accessibilityLabel(label)
+            .accessibilityActions {
+                if !busy {
+                    ForEach(kinds, id: \.self) { kind in
+                        Button(L(pageKindNewLabel(kind))) {
+                            onCreate(kind)
+                        }
+                    }
+                }
+            }
+        } else {
+            NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                NFGlassIconButton(Lucide.plus, label: label, size: NFChromeMetrics.control, iconSize: 20) {
+                    Haptics.light()
+                    onCreate(quickCreateKind)
+                }
+                .disabled(busy)
+            }
+        }
+    }
+
+    private var moreControl: some View {
+        Menu {
+            Section {
+                ForEach(createKinds, id: \.self) { kind in
+                    Button {
+                        onCreate(kind)
+                    } label: {
+                        NFMenuLabel(title: L(pageKindNewLabel(kind)), icon: pageKindIcon(kind))
+                    }
+                }
+            }
+            Section {
+                Button(action: onNewProject) {
+                    NFMenuLabel(title: L("new_project"), icon: Lucide.folderPlus)
+                }
+            }
+            if showImportMarkdown || showImportPptx {
+                Section {
+                    if showImportMarkdown {
+                        Button(action: onImport) {
+                            NFMenuLabel(title: L("import_markdown"), icon: Lucide.upload)
+                        }
+                    }
+                    if showImportPptx {
+                        Button(action: onImportPptx) {
+                            NFMenuLabel(title: L("slides_import_pptx"), icon: Lucide.upload)
+                        }
+                    }
+                }
+            }
+        } label: {
+            glassCircleMenuLabel(icon: Lucide.moreHorizontal)
+        }
+        .disabled(busy)
+        .accessibilityLabel(L("more_options"))
+    }
+
+    private func glassCircleMenuLabel(icon: [String]) -> some View {
+        LucideIcon(icon, size: 20, strokeWidth: 2, color: busy ? Sm.faint : chromePath.primaryInk)
+            .frame(width: NFChromeMetrics.control, height: NFChromeMetrics.control)
+            .nfGlassBackground(.interactive, in: Circle(), solidFill: Sm.surface, stroke: Sm.borderStrong)
+            .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
+            .contentShape(Circle())
+            .contentShape(.contextMenuPreview, Circle())
+            .opacity(busy ? 0.6 : 1)
     }
 }
 
@@ -169,8 +323,6 @@ private struct NotesHomeList: View {
     let busy: Bool
     let reorder: ReorderDragController
     let onGenerate: (AiGenerateTarget) -> Void
-    let onImportPptx: () -> Void
-    let onImport: () -> Void
     let activeFilter: PageKind?
     @Binding var dialog: NotesDialogState?
     @Environment(AppEnvironment.self) private var app
@@ -211,37 +363,20 @@ private struct NotesHomeList: View {
         }()
         let filterEmpty = activeFilter != nil && visibleFavorites.isEmpty && visibleGroups.isEmpty && visibleSections.isEmpty
 
-        // Studio 头部：Workspace 标题（移出项目投放区）+ 胶囊按钮 New project / Import Markdown / Import PowerPoint（仅幻灯片）
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L("workspace"))
-                .font(.nf(30, weight: 750))
-                .tracking(layoutDirection == .rightToLeft ? 0 : -1.2)
-                .nfLineHeight(36, fontSize: 30)
-                .foregroundStyle(Sm.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .reorderDropZone("", in: reorder)
-                .accessibilityAddTraits(.isHeader)
-            ChatFlowLayout(spacing: 8, lineSpacing: 8) {
-                NotesHomeUtilPill(icon: Lucide.folderPlus, title: L("new_project"), busy: busy) {
-                    dialog = .newGroup
-                }
-                if state.showsImportMarkdown(for: activeFilter) {
-                    NotesHomeUtilPill(icon: Lucide.upload, title: L("import_markdown"), busy: busy, action: onImport)
-                }
-                if kinds.contains(.slides) && (activeFilter == nil || activeFilter == .slides) {
-                    NotesHomeUtilPill(icon: Lucide.upload, title: L("slides_import_pptx"), busy: busy, action: onImportPptx)
-                }
-            }
-        }
-        .padding(.top, 12)
-        .padding(.bottom, 14)
+        // 紧凑标题（保留拖出项目的投放区）；工具按钮收进顶栏「+」/「…」，移除重复新建卡片让内容进首屏。
+        Text(L("workspace"))
+            .font(.nf(30, weight: 750))
+            .tracking(layoutDirection == .rightToLeft ? 0 : -1.2)
+            .nfLineHeight(36, fontSize: 30)
+            .foregroundStyle(Sm.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .reorderDropZone("", in: reorder)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
 
-        // 统一「用 AI 生成」输入卡（网页 WorkspaceAiEntry）：主输入区 + 角色 + 笔记 → 白板 → 幻灯片切换（与筛选同步）+ 选项 / 生成
+        // 精简 AI 输入卡（网页 WorkspaceAiEntry）：实体卡片（非玻璃），无渐变无分隔线无外发光。
         WorkspaceAiEntryView(kinds: kinds, activeFilter: activeFilter, busy: busy, onOpen: onGenerate)
-            .padding(.bottom, 16)
-
-        // Studio Quick-Create Deck 卡片（All 显示全部类型，选中单类型时仅显示该类型）
-        CreateDeckCards(kinds: state.createKinds(for: activeFilter), busy: busy, onCreate: { notes.createNote(kind: $0) })
             .padding(.bottom, 18)
 
         // 最近编辑（网页 notes-recent-list）：仅显示当前筛选类型的页面，没有则隐藏。
@@ -504,8 +639,9 @@ extension NotesHomeUtilPill where Leading == LucideIcon {
 
 private let aiEntryKindOrder: [PageKind] = [.note, .whiteboard, .slides]
 
-/// 工作区统一「用 AI 生成」输入卡（网页 .ws-ai-studio，适配 iPhone / iPad / iPhone Duo、深色与 RTL）：
-/// 主输入区 + 角色 + 笔记 → 白板 → 幻灯片切换（与工作区筛选同步）+ 选项 / 生成。
+/// 工作区统一「用 AI 生成」输入卡（网页 .ws-ai-studio，#263，内容层实体卡非玻璃，适配 iPhone / iPad / iPhone Duo、深色与 RTL）：
+/// 行 1：24pt 无框吉祥物 + 16pt 1–4 行输入（按类型切换单行占位符）；
+/// 行 2（无分隔线）：All 下中性胶囊类型选择菜单（记上次选择）/ 单类型下纯说明 + 弱强调选项键（窄时退图标）+ 40pt 圆形发送键（空时禁用）。
 @MainActor
 private struct WorkspaceAiEntryView: View {
     let kinds: [PageKind]
@@ -514,8 +650,8 @@ private struct WorkspaceAiEntryView: View {
     let onOpen: (AiGenerateTarget) -> Void
 
     @Environment(AppEnvironment.self) private var app
-    @Environment(\.layoutDirection) private var layoutDirection
-    @State private var selectedKind: PageKind?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var rememberedKind: PageKind?
     @State private var prompt = ""
     @FocusState private var promptFocused: Bool
 
@@ -525,20 +661,27 @@ private struct WorkspaceAiEntryView: View {
     }
 
     private var effectiveKind: PageKind {
-        if let selectedKind, available.contains(selectedKind) { return selectedKind }
-        if let activeFilter, available.contains(activeFilter) { return activeFilter }
-        return available.first ?? .note
+        resolveAiEntryKind(available: available, activeFilter: activeFilter, remembered: rememberedKind)
+    }
+
+    private var kindLocked: Bool {
+        aiEntryKindLocked(available: available, activeFilter: activeFilter)
     }
 
     private var hasPrompt: Bool {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var canSend: Bool {
+        hasPrompt && !busy
+    }
+
     private func launch(autoStart: Bool) {
         guard !busy else { return }
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if autoStart && trimmed.isEmpty { return }
         if !trimmed.isEmpty { prompt = "" }
-        if autoStart && !trimmed.isEmpty {
+        if autoStart {
             onOpen(AiGenerateTarget(kind: effectiveKind, prompt: trimmed, autoStart: true))
         } else {
             onOpen(AiGenerateTarget(kind: effectiveKind, prompt: trimmed.isEmpty ? nil : trimmed, autoStart: false))
@@ -546,160 +689,180 @@ private struct WorkspaceAiEntryView: View {
     }
 
     var body: some View {
-        let cardShape = RoundedRectangle(cornerRadius: 17.6, style: .continuous)
-        let mascotShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        let trackShape = RoundedRectangle(cornerRadius: 10.4, style: .continuous)
-        let pillShape = RoundedRectangle(cornerRadius: 7.7, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let currentKind = effectiveKind
-        let borderColor = promptFocused ? pageKindBorder(currentKind) : Sm.borderStrong
-        let tintCenter: UnitPoint = layoutDirection == .rightToLeft ? .topLeading : .topTrailing
+        let locked = kindLocked
+        let placeholder = L(pageKindAiPlaceholder(currentKind))
+        let borderColor = promptFocused ? Sm.borderStrong : Sm.border
+        let focusAnimation = NFMotion.unlessReduced(NFMotion.cssEase(0.12), reduceMotion)
 
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top, spacing: 11) {
-                AppIconView(icon: app.appIcon.icon, state: hasPrompt ? .typing : .idle, size: 28, animated: true)
-                    .frame(width: 36, height: 36)
-                    .background(Sm.hover, in: mascotShape)
-                    .overlay { mascotShape.strokeBorder(Sm.border, lineWidth: 1) }
-                    .padding(.top, 2)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                AppIconView(icon: app.appIcon.icon, state: hasPrompt ? .typing : .idle, size: 24, animated: true)
+                    .frame(width: 24, height: 24)
                     .accessibilityHidden(true)
 
-                TextField(L("ai_gen_placeholder"), text: $prompt, axis: .vertical)
-                    .font(.nf(15))
-                    .foregroundStyle(Sm.text)
-                    .lineLimit(2...4)
-                    .focused($promptFocused)
-                    .disabled(busy)
-                    .submitLabel(hasPrompt ? .send : .return)
-                    .onSubmit {
-                        if hasPrompt { launch(autoStart: true) }
+                ZStack(alignment: .topLeading) {
+                    if prompt.isEmpty {
+                        Text(placeholder)
+                            .font(.nf(16))
+                            .foregroundStyle(Sm.faint)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .padding(.top, 2)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
-                    .onChange(of: prompt) { _, value in
-                        if value.count > 2000 { prompt = String(value.prefix(2000)) }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .topLeading)
-                    .padding(.vertical, 3)
-                    .accessibilityLabel(L("slides_generate_with_ai"))
+                    TextField("", text: $prompt, axis: .vertical)
+                        .font(.nf(16))
+                        .foregroundStyle(Sm.text)
+                        .tint(Sm.ink)
+                        .lineLimit(1...4)
+                        .focused($promptFocused)
+                        .disabled(busy)
+                        .onChange(of: prompt) { _, value in
+                            if value.count > 2000 { prompt = String(value.prefix(2000)) }
+                        }
+                        .padding(.top, 2)
+                        .frame(maxWidth: .infinity, minHeight: 26, alignment: .topLeading)
+                        .accessibilityLabel(L("slides_generate_with_ai"))
+                        .accessibilityHint(placeholder)
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-
-            NFDivider()
+            .padding(.horizontal, 2)
 
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    kindPills(trackShape: trackShape, pillShape: pillShape, currentKind: currentKind)
-                    Spacer(minLength: 4)
-                    actionButtons
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    ScrollView(.horizontal) {
-                        kindPills(trackShape: trackShape, pillShape: pillShape, currentKind: currentKind)
-                    }
-                    .scrollIndicators(.hidden)
-                    HStack {
-                        Spacer(minLength: 0)
-                        actionButtons
-                    }
-                }
+                composerFooter(currentKind: currentKind, locked: locked, compactOptions: false, allowKindShrink: false)
+                composerFooter(currentKind: currentKind, locked: locked, compactOptions: true, allowKindShrink: true)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 13)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            ZStack {
-                cardShape.fill(Sm.surface)
-                cardShape.fill(
-                    RadialGradient(
-                        colors: [pageKindSoft(currentKind).opacity(0.72), .clear],
-                        center: tintCenter,
-                        startRadius: 4,
-                        endRadius: 240
-                    )
-                )
-            }
+        .background(Sm.surface, in: cardShape)
+        .overlay {
+            cardShape
+                .strokeBorder(borderColor, lineWidth: 1)
+                .animation(focusAnimation, value: promptFocused)
+                .allowsHitTesting(false)
         }
-        .overlay { cardShape.strokeBorder(borderColor, lineWidth: 1).allowsHitTesting(false) }
-        .clipShape(cardShape)
-        .shadow(color: Color(light: 0x120F172A, dark: 0x3D000000), radius: 6, x: 0, y: 2)
-        .onChange(of: activeFilter) { _, next in
-            if let next, available.contains(next) {
-                selectedKind = next
+        .shadow(color: Color(light: 0x0F0F172A, dark: 0x3D000000), radius: 5, x: 0, y: 2)
+    }
+
+    private func composerFooter(
+        currentKind: PageKind,
+        locked: Bool,
+        compactOptions: Bool,
+        allowKindShrink: Bool
+    ) -> some View {
+        HStack(spacing: 6) {
+            if allowKindShrink {
+                kindControl(currentKind: currentKind, locked: locked, fixedText: false)
+            } else {
+                kindControl(currentKind: currentKind, locked: locked, fixedText: true)
+                    .fixedSize(horizontal: true, vertical: false)
             }
+            optionsButton(compact: compactOptions)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 4)
+            sendButton
         }
     }
 
-    private func kindPills(trackShape: RoundedRectangle, pillShape: RoundedRectangle, currentKind: PageKind) -> some View {
-        HStack(spacing: 2) {
-            ForEach(available, id: \.self) { kind in
-                let active = currentKind == kind
-                Button {
+    @ViewBuilder
+    private func kindControl(currentKind: PageKind, locked: Bool, fixedText: Bool) -> some View {
+        if locked {
+            HStack(spacing: 5.5) {
+                LucideIcon(pageKindIcon(currentKind), size: 14, color: pageKindColor(currentKind))
+                Text(L(pageKindLabel(currentKind)))
+                    .font(.nf(13.5, weight: 520))
+                    .foregroundStyle(Sm.muted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: fixedText, vertical: false)
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 36)
+            .accessibilityElement(children: .combine)
+        } else {
+            let selection = Binding<PageKind>(
+                get: { currentKind },
+                set: { next in
                     Haptics.selection()
-                    selectedKind = kind
-                } label: {
-                    HStack(spacing: 5.5) {
-                        LucideIcon(pageKindIcon(kind), size: 13.5, color: active ? pageKindColor(kind) : Sm.muted)
-                        Text(L(pageKindLabel(kind)))
-                            .font(.nf(13, weight: active ? 600 : 540))
-                            .foregroundStyle(active ? pageKindTextColor(kind) : Sm.muted)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 29.6)
-                    .background {
-                        if active {
-                            pillShape.fill(Sm.surface)
-                                .overlay { pillShape.strokeBorder(pageKindBorder(kind), lineWidth: 1).allowsHitTesting(false) }
-                        }
+                    rememberedKind = next
+                }
+            )
+            Menu {
+                Picker(L("ws_page_type"), selection: selection) {
+                    ForEach(available, id: \.self) { kind in
+                        NFMenuLabel(title: L(pageKindLabel(kind)), icon: pageKindIcon(kind))
+                            .tag(kind)
                     }
                 }
-                .buttonStyle(.pressable(pressedBackground: nil, cornerRadius: 7.7, scale: 0.98))
-                .disabled(busy)
-                .accessibilityAddTraits(active ? .isSelected : [])
+                .pickerStyle(.inline)
+            } label: {
+                HStack(spacing: 5) {
+                    LucideIcon(pageKindIcon(currentKind), size: 14, color: pageKindColor(currentKind))
+                    Text(L(pageKindLabel(currentKind)))
+                        .font(.nf(13.5, weight: 550))
+                        .foregroundStyle(Sm.text)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: fixedText, vertical: false)
+                    LucideIcon(Lucide.chevronDown, size: 13, color: Sm.muted)
+                }
+                .padding(.horizontal, 11)
+                .frame(height: 36)
+                .background(Sm.hover, in: Capsule())
+                .contentShape(Capsule())
             }
+            .disabled(busy)
+            .opacity(busy ? 0.5 : 1)
+            .accessibilityLabel(L("ws_page_type"))
+            .accessibilityValue(L(pageKindLabel(currentKind)))
         }
-        .padding(2)
-        .background(Sm.hover, in: trackShape)
-        .overlay { trackShape.strokeBorder(Sm.border, lineWidth: 1).allowsHitTesting(false) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("ws_page_type"))
     }
 
-    private var actionButtons: some View {
-        HStack(spacing: 6.4) {
-            Button {
-                launch(autoStart: false)
-            } label: {
-                HStack(spacing: 5.5) {
-                    LucideIcon(Lucide.slidersHorizontal, size: 13.5, color: Sm.muted)
+    private func optionsButton(compact: Bool) -> some View {
+        Button {
+            launch(autoStart: false)
+        } label: {
+            HStack(spacing: 5) {
+                LucideIcon(Lucide.slidersHorizontal, size: 14, color: Sm.muted)
+                if !compact {
                     Text(L("ai_gen_options"))
-                        .font(.nf(13, weight: 520))
+                        .font(.nf(13.5, weight: 520))
                         .foregroundStyle(Sm.muted)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 10.4)
-                .frame(height: 32)
             }
-            .buttonStyle(.pressable(background: Color.clear, cornerRadius: 16, scale: 0.97, disabledOpacity: 0.5))
-            .overlay { Capsule().strokeBorder(Sm.border, lineWidth: 1).allowsHitTesting(false) }
-            .disabled(busy)
-
-            Button {
-                launch(autoStart: hasPrompt)
-            } label: {
-                HStack(spacing: 5.5) {
-                    Text(L("ai_gen_generate"))
-                        .font(.nf(13, weight: 600))
-                        .foregroundStyle(Sm.onInk)
-                        .lineLimit(1)
-                    LucideIcon(Lucide.arrowUp, size: 14, color: Sm.onInk)
-                }
-                .padding(.horizontal, 13.6)
-                .frame(height: 32)
-            }
-            .buttonStyle(.pressable(background: Sm.ink, pressedBackground: Sm.inkHover, cornerRadius: 16, scale: 0.97, disabledOpacity: 0.5))
-            .disabled(busy)
-            .accessibilityLabel(L("slides_generate_with_ai"))
+            .padding(.horizontal, compact ? 0 : 9)
+            .frame(width: compact ? 36 : nil, height: 36)
         }
+        .buttonStyle(.pressable(background: Color.clear, pressedBackground: Sm.hover, cornerRadius: 18, scale: 0.97, disabledOpacity: 0.5))
+        .disabled(busy)
+        .accessibilityLabel(L("ai_gen_options"))
+    }
+
+    private var sendButton: some View {
+        Button {
+            guard canSend else { return }
+            Haptics.light()
+            launch(autoStart: true)
+        } label: {
+            LucideIcon(Lucide.arrowUp, size: 22, strokeWidth: 2.1, color: canSend ? Sm.onInk : Sm.faint)
+                .frame(width: 40, height: 40)
+        }
+        .buttonStyle(.pressable(
+            background: canSend ? Sm.ink : Sm.hover,
+            pressedBackground: Sm.inkHover,
+            cornerRadius: 20,
+            scale: 0.97
+        ))
+        .disabled(!canSend)
+        .accessibilityLabel(L("slides_generate_with_ai"))
     }
 }
 
@@ -744,33 +907,136 @@ private struct CreateDeckCards: View {
     }
 }
 
+/// 宽屏单行顶栏里的自然宽筛选胶囊（只在整行放得下不滚动时由 ViewThatFits 选用）。
+private struct KindFilterInlineCapsule: View {
+    let kinds: [PageKind]
+    let active: PageKind?
+    let onSelect: (PageKind?) -> Void
+
+    var body: some View {
+        KindFilterSegments(kinds: kinds, active: active, extraHorizontalPadding: 0, onSelect: onSelect)
+            .frame(height: NFChromeMetrics.control)
+            .clipShape(Capsule())
+            .nfGlassCapsule(solidFill: Sm.hover, stroke: Sm.border)
+            .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(L("ws_page_type"))
+    }
+}
+
+private struct KindFilterNaturalWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
+private struct KindFilterContainerWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
+/// 紧凑宽度第二行的整宽筛选胶囊：放得下时把富余宽度均分给每一项左右内边距并铺满胶囊（393pt iPhone 下日语四项全部完整显示，
+/// 全胶囊可按住滑选，且不把多余空间全堆给第一项）；更长语种溢出时退回横向滚动并在行尾加渐隐遮罩提示可滚。
 private struct KindFilterBar: View {
     let kinds: [PageKind]
     let active: PageKind?
     let onSelect: (PageKind?) -> Void
 
     @State private var dragging = false
+    @State private var containerWidth: CGFloat = 0
+    @State private var naturalWidth: CGFloat = 0
+
+    private var options: [PageKind?] {
+        [nil] + kinds.map { Optional($0) }
+    }
+
+    private var extraHorizontalPadding: CGFloat {
+        guard containerWidth > 0, naturalWidth > 0, naturalWidth <= containerWidth else { return 0 }
+        let count = CGFloat(options.count)
+        guard count > 0 else { return 0 }
+        let slack = max(0, containerWidth - naturalWidth - 1)
+        return floor((slack / count / 2) * 4) / 4
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            KindFilterSegments(kinds: kinds, active: active, onSelect: onSelect)
+            KindFilterSegments(
+                kinds: kinds,
+                active: active,
+                extraHorizontalPadding: extraHorizontalPadding,
+                onSelect: onSelect
+            )
+            .frame(maxWidth: .infinity)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     KindFilterSegments(
                         kinds: kinds,
                         active: active,
+                        extraHorizontalPadding: 0,
                         onDragStateChange: { dragging = $0 },
                         onSelect: onSelect
                     )
+                    .padding(.trailing, 12)
                 }
                 .scrollIndicators(.hidden)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black, location: 0.91),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
                 .onChange(of: active, initial: true) { _, selected in
                     // 拖动滑选期间由 NFSegmentedControl 边缘自动滚动控制，避免 ScrollViewReader 跳动打断跟手。
                     if !dragging { proxy.scrollTo(selected) }
                 }
             }
         }
+        .frame(maxWidth: .infinity)
         .frame(height: NFChromeMetrics.control)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: KindFilterContainerWidthKey.self, value: proxy.size.width)
+            }
+        }
+        .background {
+            // 仅测 4 项加粗态的自然总宽（不挂 NFSegmentedControl，避免重复注册抽屉排斥区），切换标签时宽度恒定不抖动。
+            HStack(spacing: 2) {
+                ForEach(Array(options.enumerated()), id: \.offset) { _, kind in
+                    FilterPillLabel(
+                        title: kind.map { L(pageKindSectionLabel($0)) } ?? L("search_tab_all"),
+                        kind: kind,
+                        selected: true,
+                        extraHorizontalPadding: 0
+                    )
+                }
+            }
+            .padding(4)
+            .fixedSize(horizontal: true, vertical: false)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: KindFilterNaturalWidthKey.self, value: proxy.size.width)
+                }
+            }
+            .hidden()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .onPreferenceChange(KindFilterContainerWidthKey.self) { width in
+            if abs(containerWidth - width) > 0.5 { containerWidth = width }
+        }
+        .onPreferenceChange(KindFilterNaturalWidthKey.self) { width in
+            if abs(naturalWidth - width) > 0.5 { naturalWidth = width }
+        }
         .clipShape(Capsule())
         .nfGlassCapsule(solidFill: Sm.hover, stroke: Sm.border)
         .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
@@ -782,6 +1048,7 @@ private struct KindFilterBar: View {
 private struct KindFilterSegments: View {
     let kinds: [PageKind]
     let active: PageKind?
+    var extraHorizontalPadding: CGFloat = 0
     var onDragStateChange: ((Bool) -> Void)? = nil
     let onSelect: (PageKind?) -> Void
 
@@ -815,7 +1082,8 @@ private struct KindFilterSegments: View {
             FilterPillLabel(
                 title: kind.map { L(pageKindSectionLabel($0)) } ?? L("search_tab_all"),
                 kind: kind,
-                selected: selected
+                selected: selected,
+                extraHorizontalPadding: extraHorizontalPadding
             )
         }
     }
@@ -825,20 +1093,23 @@ private struct FilterPillLabel: View {
     let title: String
     let kind: PageKind?
     let selected: Bool
+    var extraHorizontalPadding: CGFloat = 0
     @Environment(\.nfChromePath) private var chromePath
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 3.5) {
             if let kind {
-                LucideIcon(pageKindIcon(kind), size: 13, color: pageKindColor(kind))
+                LucideIcon(pageKindIcon(kind), size: 12.5, color: pageKindColor(kind))
             }
             Text(title)
-                .font(.nf(13, weight: selected ? 600 : 520))
+                .font(.nf(12.5, weight: selected ? 600 : 520))
                 .foregroundStyle(selected ? (chromePath == .native ? chromePath.primaryInk : Sm.ink) : chromePath.secondaryInk)
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 10.4)
+        .padding(.horizontal, 8 + extraHorizontalPadding)
         .frame(height: 36)
+        .contentShape(Capsule())
     }
 }
 

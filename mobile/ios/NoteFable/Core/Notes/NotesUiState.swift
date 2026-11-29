@@ -235,9 +235,21 @@ struct NotesUiState: Equatable, Sendable {
         activeFilter.map { [$0] } ?? kinds
     }
 
+    /// 首页顶栏「+」轻点直接新建的类型（网页 workspaceQuickCreateKind，Android `quickCreateKindFor`）：
+    /// All 时建笔记（首个可建类型），单类型标签下建该类型。
+    func quickCreateKind(for activeFilter: PageKind?) -> PageKind {
+        if let activeFilter, kinds.contains(activeFilter) { return activeFilter }
+        return kinds.first ?? .note
+    }
+
     /// 首页「导入 Markdown」仅对 All 和 Notes 显示（Markdown 仅建笔记，网页 showsImportMarkdownForFilter）。
     func showsImportMarkdown(for activeFilter: PageKind?) -> Bool {
         activeFilter == nil || activeFilter == .note
+    }
+
+    /// 首页「导入 PowerPoint」仅对 All 和 Slides 且开放幻灯片时显示（网页 showsImportPowerPointForFilter，Android `showsImportPowerPointFor`）。
+    func showsImportPowerPoint(for activeFilter: PageKind?) -> Bool {
+        kinds.contains(.slides) && (activeFilter == nil || activeFilter == .slides)
     }
 
     /// 首页「最近编辑」按筛选标签过滤后的列表，按更新时间倒序取前 [limit] 篇。
@@ -363,6 +375,23 @@ func notesStableSorted<T>(_ items: [T], by areInIncreasingOrder: (T, T) -> Bool)
         if areInIncreasingOrder(b.element, a.element) { return false }
         return a.offset < b.offset
     }.map(\.element)
+}
+
+/// 工作区首页 AI 输入卡目标类型（网页 resolveAiEntryKind，Android `resolveAiEntryKind`）：
+/// 单类型标签页下锁定为该类型；All 下沿用用户上次在 All 中选过的类型，否则默认第一个可建类型（笔记）。
+func resolveAiEntryKind(available: [PageKind], activeFilter: PageKind?, remembered: PageKind?) -> PageKind {
+    let fallback = available.first ?? .note
+    if let activeFilter, available.contains(activeFilter) { return activeFilter }
+    if let remembered, available.contains(remembered) { return remembered }
+    return fallback
+}
+
+/// AI 输入卡类型选择是否被当前标签页锁定（网页 aiEntryKindLocked，Android `aiEntryKindLocked`）：
+/// 仅剩单一可建类型，或处于某个具体类型标签页时锁定为纯说明（不可点）。
+func aiEntryKindLocked(available: [PageKind], activeFilter: PageKind?) -> Bool {
+    if available.count <= 1 { return true }
+    if let activeFilter { return available.contains(activeFilter) }
+    return false
 }
 
 /// 一个分区（网页 WorkspaceSection）：类型、最上层的页面（列表顺序）、含子页面的数量。

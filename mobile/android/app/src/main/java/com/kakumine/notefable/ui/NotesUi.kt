@@ -1,12 +1,15 @@
 package com.kakumine.notefable.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -61,16 +64,21 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -948,7 +956,7 @@ fun NotesHome(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun NotesHomeList(
     state: NotesUiState,
@@ -1011,43 +1019,148 @@ private fun NotesHomeList(
         sections.forEach { section -> section.roots.forEach { drag.rowAccepts[it.id] = section.kind.wire } }
     }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val haptic = LocalHapticFeedback.current
+    val quickCreateKind = state.quickCreateKindFor(activeFilter)
+    val createKinds = state.createKindsFor(activeFilter)
+    val showImportMarkdown = state.showsImportMarkdownFor(activeFilter)
+    val showImportPptx = onImportPptx != null && state.showsImportPowerPointFor(activeFilter)
+    var plusAnchor by remember { mutableStateOf<IntRect?>(null) }
+    var plusMenuOpen by remember { mutableStateOf(false) }
+    var moreAnchor by remember { mutableStateOf<IntRect?>(null) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
 
-    // Studio 头部：Workspace 标题 + New project / Import Markdown（仅 All / Notes）/ Import PowerPoint（仅 All / Slides）胶囊按钮
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // 标题行：大标题「工作区」（保留拖出项目投放区）+ 行尾两个 40 圆形图标按钮「＋」「…」。
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Text(
             stringResource(R.string.workspace),
-            modifier = Modifier.fillMaxWidth().zone(""),
-            color = Sm.Ink, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight(750), letterSpacing = if (rtl) 0.sp else (-1.2).sp,
+            modifier = Modifier.weight(1f).zone(""),
+            color = Sm.Ink,
+            fontSize = 28.sp,
+            lineHeight = 34.sp,
+            fontWeight = FontWeight(750),
+            letterSpacing = if (rtl) 0.sp else (-1.1).sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeUtilPill(Lucide.FolderPlus, stringResource(R.string.new_project), enabled = !busy, onClick = onNewGroup)
-            if (state.showsImportMarkdownFor(activeFilter)) {
-                HomeUtilPill(Lucide.Upload, stringResource(R.string.import_markdown), enabled = !busy, onClick = onImport)
-            }
-            if (PageKind.Slides in kinds && onImportPptx != null && (activeFilter == null || activeFilter == PageKind.Slides)) {
-                HomeUtilPill(Lucide.Upload, stringResource(R.string.slides_import_pptx), enabled = !busy, onClick = onImportPptx)
+        val plusLabel = stringResource(newPageLabel(quickCreateKind))
+        val newKindEntries = kinds.map { kind -> kind to stringResource(newPageLabel(kind)) }
+        Box(
+            Modifier
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInWindow()
+                    plusAnchor = IntRect(b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt())
+                }
+                .size(40.dp)
+                .shadow(1.5.dp, CircleShape, ambientColor = Color(0x140F172A), spotColor = Color(0x140F172A))
+                .clip(CircleShape)
+                .background(Sm.Surface)
+                .border(1.dp, Sm.Border, CircleShape)
+                .combinedClickable(
+                    enabled = !busy,
+                    role = Role.Button,
+                    onClick = { onCreate(quickCreateKind) },
+                    onLongClick = if (multiKind) {
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            plusMenuOpen = true
+                        }
+                    } else null,
+                )
+                .alpha(if (busy) 0.45f else 1f)
+                .semantics {
+                    contentDescription = plusLabel
+                    if (multiKind && !busy) {
+                        customActions = newKindEntries.map { (kind, label) ->
+                            CustomAccessibilityAction(label) {
+                                onCreate(kind)
+                                true
+                            }
+                        }
+                    }
+                },
+            Alignment.Center,
+        ) {
+            LucideIcon(Lucide.Plus, 19.dp, Sm.Ink, strokeWidth = 2f)
+        }
+        val moreLabel = stringResource(R.string.more_options)
+        Box(
+            Modifier
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInWindow()
+                    moreAnchor = IntRect(b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt())
+                }
+                .size(40.dp)
+                .shadow(1.5.dp, CircleShape, ambientColor = Color(0x140F172A), spotColor = Color(0x140F172A))
+                .clip(CircleShape)
+                .background(Sm.Surface)
+                .border(1.dp, Sm.Border, CircleShape)
+                .clickable(enabled = !busy, role = Role.Button) { moreMenuOpen = true }
+                .alpha(if (busy) 0.45f else 1f)
+                .semantics { contentDescription = moreLabel },
+            Alignment.Center,
+        ) {
+            LucideIcon(Lucide.MoreHorizontal, 19.dp, Sm.Ink, strokeWidth = 2f)
+        }
+    }
+
+    val plusAt = plusAnchor
+    if (plusMenuOpen && plusAt != null) {
+        val close = { plusMenuOpen = false }
+        ActionsMenu(plusAt, stringResource(R.string.ws_new_page), close, width = 224.dp, animated = true) {
+            kinds.forEach { kind ->
+                MenuItem(
+                    text = stringResource(newPageLabel(kind)),
+                    icon = pageKindIcon(kind),
+                    leading = { LucideIcon(pageKindIcon(kind), 16.dp, pageKindColor(kind)) },
+                ) { close(); onCreate(kind) }
             }
         }
     }
 
-    // 类型筛选栏（All | Notes | Whiteboards | Slides）：放在顶部，统一过滤下方新建卡片、最近编辑与列表，并预选 AI 生成类型。
+    val moreAt = moreAnchor
+    if (moreMenuOpen && moreAt != null) {
+        val close = { moreMenuOpen = false }
+        ActionsMenu(moreAt, stringResource(R.string.more_options), close, width = 232.dp, animated = true) {
+            createKinds.forEach { kind ->
+                MenuItem(
+                    text = stringResource(newPageLabel(kind)),
+                    icon = pageKindIcon(kind),
+                    leading = { LucideIcon(pageKindIcon(kind), 16.dp, pageKindColor(kind)) },
+                ) { close(); onCreate(kind) }
+            }
+            Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
+            MenuItem(stringResource(R.string.new_project), Lucide.FolderPlus) { close(); onNewGroup() }
+            if (showImportMarkdown || showImportPptx) {
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
+                if (showImportMarkdown) {
+                    MenuItem(stringResource(R.string.import_markdown), Lucide.Upload) { close(); onImport() }
+                }
+                if (showImportPptx) {
+                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload) { close(); onImportPptx() }
+                }
+            }
+        }
+    }
+
+    // 类型筛选条（全部 / 笔记 / 白板 / 幻灯片）：整宽胶囊，日语四项完整显示；放不下时横向滚动并在行尾加渐隐。
     if (multiKind) {
         KindFilterBar(kinds, activeFilter, onSelect = { kindFilter = it }, modifier = Modifier.padding(bottom = 14.dp))
     }
 
-    // 统一「用 AI 生成」输入卡（网页 WorkspaceAiEntry）：主输入区 + 角色 + 笔记 → 白板 → 幻灯片切换（与筛选同步）+ 选项 / 生成
+    // AI 输入卡（网页 WorkspaceAiEntry）：吉祥物 24 + 1–4 行输入 + 类型胶囊/纯说明 + 选项 + 圆形发送键。
     if (onGenerate != null) {
         WorkspaceAiEntryCard(
             kinds = kinds,
             activeFilter = activeFilter,
             busy = busy,
             onOpen = onGenerate,
-            modifier = Modifier.padding(bottom = 16.dp),
+            modifier = Modifier.padding(bottom = 18.dp),
         )
     }
-
-    // Studio Quick-Create Deck（移动端纵向堆叠卡片；All 显示全部类型，选中单类型时仅显示该类型）
-    CreateDeckCards(state.createKindsFor(activeFilter), busy, onCreate, Modifier.padding(bottom = 18.dp))
 
     // 最近编辑（网页 notes-recent-list）：仅显示当前筛选类型的页面，没有则隐藏。
     val recent = remember(state.pages, activeFilter, kinds) { state.recentPages(activeFilter) }
@@ -1249,10 +1362,10 @@ private fun HomeUtilPill(icon: List<String>, text: String, enabled: Boolean, onC
 private fun HomeUtilPill(text: String, enabled: Boolean, onClick: () -> Unit, leading: @Composable () -> Unit) {
     val shape = CircleShape
     Row(
-        Modifier.height(34.4.dp).clip(shape).background(Sm.Surface).border(1.dp, Sm.Border, shape)
+        Modifier.heightIn(min = 36.dp).clip(shape).background(Sm.Surface).border(1.dp, Sm.Border, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .alpha(if (enabled) 1f else 0.5f)
-            .padding(horizontal = 11.2.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading()
@@ -1263,9 +1376,17 @@ private fun HomeUtilPill(text: String, enabled: Boolean, onClick: () -> Unit, le
 
 private val AI_ENTRY_KIND_ORDER = listOf(PageKind.Note, PageKind.Whiteboard, PageKind.Slides)
 
+@StringRes
+private fun aiEntryPlaceholder(kind: PageKind): Int = when (kind) {
+    PageKind.Note -> R.string.ai_gen_placeholder_note
+    PageKind.Whiteboard -> R.string.ai_gen_placeholder_whiteboard
+    PageKind.Slides -> R.string.ai_gen_placeholder_slides
+}
+
 /**
- * 工作区统一「用 AI 生成」输入卡（网页 .ws-ai-studio，412x915 实测）：
- * 主输入区 + 角色 + 笔记 → 白板 → 幻灯片切换（与工作区筛选同步）+ 选项 / 生成。
+ * 工作区 AI 输入卡（网页 .ws-ai-studio）：
+ * 实色圆角 18 卡片（无渐变、无发光、无分割线），首行 24 吉祥物 + 1–4 行输入框（16sp），
+ * 底行类型胶囊（单类型标签下为纯说明）+ 选项弱按钮（窄时自动只留图标）+ 40 圆形发送键。
  */
 @Composable
 private fun WorkspaceAiEntryCard(
@@ -1278,19 +1399,19 @@ private fun WorkspaceAiEntryCard(
     val available = remember(kinds) {
         AI_ENTRY_KIND_ORDER.filter { it in kinds }.ifEmpty { listOf(PageKind.Note) }
     }
-    var selectedKind by remember {
-        mutableStateOf(activeFilter?.takeIf { it in available } ?: available.first())
-    }
+    var rememberedKind by remember { mutableStateOf(available.first()) }
     var prompt by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(activeFilter, available) {
-        if (activeFilter != null && activeFilter in available) {
-            selectedKind = activeFilter
-        } else if (selectedKind !in available) {
-            selectedKind = available.first()
-        }
+    var kindAnchor by remember { mutableStateOf<IntRect?>(null) }
+    var kindMenuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(available) {
+        if (rememberedKind !in available) rememberedKind = available.first()
     }
-    val effectiveKind = if (selectedKind in available) selectedKind else available.first()
+    val effectiveKind = resolveAiEntryKind(available, activeFilter, rememberedKind)
+    val kindLocked = aiEntryKindLocked(available, activeFilter)
+    LaunchedEffect(kindLocked) {
+        if (kindLocked) kindMenuOpen = false
+    }
     val hasPrompt = prompt.trim().isNotEmpty()
     val launch: (Boolean) -> Unit = { autoStart ->
         if (!busy) {
@@ -1304,70 +1425,51 @@ private fun WorkspaceAiEntryCard(
         }
     }
 
-    val cardShape = RoundedCornerShape(17.6.dp)
-    val mascotShape = RoundedCornerShape(11.dp)
-    val trackShape = RoundedCornerShape(10.4.dp)
-    val pillShape = RoundedCornerShape(7.7.dp)
-    val borderColor = if (focused) pageKindBorder(effectiveKind) else Sm.BorderStrong
-    val cornerTint = pageKindSoft(effectiveKind)
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val cardShape = RoundedCornerShape(18.dp)
+    val focusBorder = Sm.pick(Color(0x571C202A), Color(0x57FFFFFF))
+    val borderColor = if (focused) focusBorder else Sm.BorderStrong
 
     Column(
         modifier
             .fillMaxWidth()
-            .shadow(2.dp, cardShape, ambientColor = Sm.ComposerShadow, spotColor = Sm.ComposerShadow)
+            .shadow(1.dp, cardShape, ambientColor = Sm.ComposerShadow, spotColor = Sm.ComposerShadow)
             .clip(cardShape)
             .background(Sm.Surface)
-            .drawBehind {
-                val center = Offset(if (rtl) size.width * 0.04f else size.width * 0.96f, 0f)
-                val radius = maxOf(size.width * 0.7f, size.height * 1.1f).coerceAtLeast(1f)
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(cornerTint.copy(alpha = cornerTint.alpha * 0.72f), Color.Transparent),
-                        center = center,
-                        radius = radius,
-                    ),
-                )
-            }
             .border(1.dp, borderColor, cardShape)
-            .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
+            .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                Modifier.padding(top = 2.dp).size(36.dp).clip(mascotShape).background(Sm.Hover).border(1.dp, Sm.Border, mascotShape),
-                Alignment.Center,
-            ) {
-                AppIcon(28.dp, state = if (hasPrompt) CharacterState.Typing else CharacterState.Idle, animated = true)
+            Box(Modifier.padding(top = 1.dp)) {
+                AppIcon(24.dp, state = if (hasPrompt) CharacterState.Typing else CharacterState.Idle, animated = true)
             }
             val genLabel = stringResource(R.string.slides_generate_with_ai)
             BasicTextField(
                 value = prompt,
                 onValueChange = { if (it.length <= 2000) prompt = it },
                 enabled = !busy,
-                textStyle = TextStyle(color = Sm.Text, fontSize = 15.sp, lineHeight = 22.sp),
-                cursorBrush = SolidColor(Sm.Blue),
-                keyboardOptions = KeyboardOptions(imeAction = if (hasPrompt) ImeAction.Send else ImeAction.Default),
-                keyboardActions = KeyboardActions(onSend = { if (hasPrompt) launch(true) }),
+                textStyle = TextStyle(color = Sm.Text, fontSize = 16.sp, lineHeight = 24.sp),
+                cursorBrush = SolidColor(Sm.Ink),
                 maxLines = 4,
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 46.dp)
-                    .padding(vertical = 3.dp)
+                    .heightIn(min = 24.dp)
                     .onFocusChanged { focused = it.isFocused }
                     .semantics { contentDescription = genLabel },
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.TopStart) {
                         if (prompt.isEmpty()) {
                             Text(
-                                stringResource(R.string.ai_gen_placeholder),
+                                stringResource(aiEntryPlaceholder(effectiveKind)),
                                 color = Sm.Faint,
-                                fontSize = 15.sp,
-                                lineHeight = 22.sp,
+                                fontSize = 16.sp,
+                                lineHeight = 24.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         inner()
@@ -1375,82 +1477,140 @@ private fun WorkspaceAiEntryCard(
                 },
             )
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Sm.Border))
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val pageTypeLabel = stringResource(R.string.ws_page_type)
-            Row(
-                Modifier
-                    .clip(trackShape)
-                    .background(Sm.Hover)
-                    .border(1.dp, Sm.Border, trackShape)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(2.dp)
-                    .semantics { contentDescription = pageTypeLabel },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                available.forEach { kind ->
-                    val active = effectiveKind == kind
-                    Row(
-                        Modifier
-                            .height(29.6.dp)
-                            .clip(pillShape)
-                            .then(
-                                if (active) Modifier.background(Sm.Surface).border(1.dp, pageKindBorder(kind), pillShape)
-                                else Modifier,
-                            )
-                            .clickable(enabled = !busy, role = Role.RadioButton) { selectedKind = kind }
-                            .semantics { selected = active }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.5.dp),
-                    ) {
-                        LucideIcon(pageKindIcon(kind), 13.5.dp, if (active) pageKindColor(kind) else Sm.Muted)
-                        Text(
-                            stringResource(pageKindLabel(kind)),
-                            color = if (active) pageKindTextColor(kind) else Sm.Muted,
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight(540),
-                            maxLines = 1,
-                        )
-                    }
+
+        val optionsLabel = stringResource(R.string.ai_gen_options)
+        val sendLabel = stringResource(R.string.slides_generate_with_ai)
+        val pageTypeLabel = stringResource(R.string.ws_page_type)
+        val kindName = stringResource(pageKindLabel(effectiveKind))
+
+        @Composable
+        fun KindControl() {
+            if (kindLocked) {
+                Row(
+                    Modifier.heightIn(min = 36.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    LucideIcon(pageKindIcon(effectiveKind), 14.dp, pageKindColor(effectiveKind))
+                    Text(
+                        kindName,
+                        color = Sm.Muted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight(560),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Row(
+                    Modifier
+                        .onGloballyPositioned { coords ->
+                            val b = coords.boundsInWindow()
+                            kindAnchor = IntRect(b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt())
+                        }
+                        .heightIn(min = 36.dp)
+                        .clip(CircleShape)
+                        .background(Sm.ModelPill)
+                        .clickable(enabled = !busy, role = Role.Button) { kindMenuOpen = true }
+                        .alpha(if (busy) 0.5f else 1f)
+                        .padding(start = 11.dp, end = 9.dp, top = 6.dp, bottom = 6.dp)
+                        .semantics { contentDescription = "$pageTypeLabel: $kindName" },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    LucideIcon(pageKindIcon(effectiveKind), 14.dp, pageKindColor(effectiveKind))
+                    Text(
+                        kindName,
+                        color = Sm.Ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight(600),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    LucideIcon(Lucide.ChevronDown, 13.dp, Sm.Muted)
                 }
             }
+        }
+
+        @Composable
+        fun OptionsButton(compact: Boolean) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .then(if (compact) Modifier.widthIn(min = 36.dp) else Modifier)
+                    .clip(CircleShape)
+                    .clickable(enabled = !busy, role = Role.Button) { launch(false) }
+                    .alpha(if (busy) 0.5f else 1f)
+                    .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 6.dp)
+                    .semantics { contentDescription = optionsLabel },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.4.dp, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
             ) {
-                Row(
-                    Modifier
-                        .height(32.dp)
-                        .clip(CircleShape)
-                        .border(1.dp, Sm.Border, CircleShape)
-                        .clickable(enabled = !busy, role = Role.Button) { launch(false) }
-                        .alpha(if (busy) 0.5f else 1f)
-                        .padding(horizontal = 10.4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.5.dp),
-                ) {
-                    LucideIcon(Lucide.SlidersHorizontal, 13.5.dp, Sm.Muted)
-                    Text(stringResource(R.string.ai_gen_options), color = Sm.Muted, fontSize = 13.sp, fontWeight = FontWeight(520), maxLines = 1)
+                LucideIcon(Lucide.SlidersHorizontal, 14.dp, Sm.Muted)
+                if (!compact) {
+                    Text(optionsLabel, color = Sm.Muted, fontSize = 13.sp, fontWeight = FontWeight(540), maxLines = 1)
                 }
-                Row(
-                    Modifier
-                        .height(32.dp)
-                        .clip(CircleShape)
-                        .background(Sm.Ink)
-                        .clickable(enabled = !busy, role = Role.Button) { launch(hasPrompt) }
-                        .alpha(if (busy) 0.5f else 1f)
-                        .padding(horizontal = 13.6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.5.dp),
+            }
+        }
+
+        @Composable
+        fun SendControl() {
+            val enabled = !busy && hasPrompt
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (enabled) Sm.Ink else Sm.Hover)
+                    .clickable(enabled = enabled, role = Role.Button) { launch(true) }
+                    .semantics { contentDescription = sendLabel },
+                Alignment.Center,
+            ) {
+                LucideIcon(Lucide.ArrowUp, 20.dp, if (enabled) Sm.OnInk else Sm.Faint, strokeWidth = 2.1f)
+            }
+        }
+
+        // 底行自适应布局：优先显示「选项」文字，窄到放不下时自动退为纯图标按钮，不写死文字高度。
+        SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
+            val gap = 6.dp.roundToPx()
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val sendPlaceable = subcompose("send") { SendControl() }.first().measure(loose)
+            val optionsFull = subcompose("optFull") { OptionsButton(compact = false) }.first().measure(loose)
+            val kindNatural = subcompose("kindNatural") { KindControl() }.first().measure(loose)
+            val fitsFull = kindNatural.width + gap + optionsFull.width + gap + sendPlaceable.width <= constraints.maxWidth
+            val optionsPlaceable = if (fitsFull) {
+                optionsFull
+            } else {
+                subcompose("optCompact") { OptionsButton(compact = true) }.first().measure(loose)
+            }
+            val maxKindWidth = (constraints.maxWidth - sendPlaceable.width - optionsPlaceable.width - gap * 2).coerceAtLeast(0)
+            val kindPlaceable = if (kindNatural.width <= maxKindWidth) {
+                kindNatural
+            } else {
+                subcompose("kindClamped") { KindControl() }.first().measure(loose.copy(maxWidth = maxKindWidth))
+            }
+            val height = maxOf(kindPlaceable.height, optionsPlaceable.height, sendPlaceable.height)
+            layout(constraints.maxWidth, height) {
+                kindPlaceable.placeRelative(0, (height - kindPlaceable.height) / 2)
+                optionsPlaceable.placeRelative(kindPlaceable.width + gap, (height - optionsPlaceable.height) / 2)
+                sendPlaceable.placeRelative(constraints.maxWidth - sendPlaceable.width, (height - sendPlaceable.height) / 2)
+            }
+        }
+    }
+
+    val kindAt = kindAnchor
+    if (kindMenuOpen && !kindLocked && kindAt != null) {
+        val close = { kindMenuOpen = false }
+        ActionsMenu(kindAt, stringResource(R.string.ws_page_type), close, width = 196.dp, animated = true, alignStart = true) {
+            available.forEach { kind ->
+                val selected = effectiveKind == kind
+                MenuItem(
+                    text = stringResource(pageKindLabel(kind)),
+                    icon = pageKindIcon(kind),
+                    leading = { LucideIcon(pageKindIcon(kind), 16.dp, pageKindColor(kind)) },
+                    trailing = if (selected) ({ LucideIcon(Lucide.Check, 15.dp, Sm.Ink) }) else null,
                 ) {
-                    Text(stringResource(R.string.ai_gen_generate), color = Sm.OnInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    LucideIcon(Lucide.ArrowUp, 14.dp, Sm.OnInk)
+                    rememberedKind = kind
+                    close()
                 }
             }
         }
@@ -1494,41 +1654,102 @@ private fun CreateDeckCards(kinds: List<PageKind>, busy: Boolean, onCreate: (Pag
 
 @Composable
 private fun KindFilterBar(kinds: List<PageKind>, active: PageKind?, onSelect: (PageKind?) -> Unit, modifier: Modifier = Modifier) {
-    val trackShape = RoundedCornerShape(10.dp)
     val label = stringResource(R.string.ws_page_type)
-    Row(
-        modifier.fillMaxWidth().clip(trackShape).background(Sm.Hover).border(1.dp, Sm.Border, trackShape)
-            .horizontalScroll(rememberScrollState()).padding(3.dp)
+    val scroll = rememberScrollState()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val fadeBase = Sm.pick(Color(0xFFF3F4F6), Color(0xFF23252C))
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(Sm.Hover)
+            .border(1.dp, Sm.Border, CircleShape)
+            .drawWithContent {
+                drawContent()
+                if (scroll.canScrollForward) {
+                    val fadeWidth = 22.dp.toPx().coerceAtMost(size.width * 0.25f)
+                    val startX = if (rtl) 0f else size.width - fadeWidth
+                    val colors = if (rtl) listOf(fadeBase, Color.Transparent) else listOf(Color.Transparent, fadeBase)
+                    drawRect(
+                        brush = Brush.horizontalGradient(colors = colors, startX = startX, endX = startX + fadeWidth),
+                        topLeft = Offset(startX, 0f),
+                        size = Size(fadeWidth, size.height),
+                    )
+                }
+            }
+            .padding(3.dp)
             .semantics { contentDescription = label },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        FilterPill(stringResource(R.string.search_tab_all), icon = null, iconTint = Sm.Muted, selected = active == null) { onSelect(null) }
-        kinds.forEach { kind ->
-            FilterPill(
-                stringResource(sectionLabel(kind)),
-                icon = pageKindIcon(kind),
-                iconTint = if (active == kind) pageKindColor(kind) else Sm.Muted,
-                selected = active == kind,
-            ) { onSelect(kind) }
+        val innerMinWidth = maxWidth
+        Layout(
+            content = {
+                FilterPill(stringResource(R.string.search_tab_all), icon = null, iconTint = Sm.Muted, selected = active == null) { onSelect(null) }
+                kinds.forEach { kind ->
+                    FilterPill(
+                        stringResource(sectionLabel(kind)),
+                        icon = pageKindIcon(kind),
+                        iconTint = pageKindColor(kind),
+                        selected = active == kind,
+                    ) { onSelect(kind) }
+                }
+            },
+            modifier = Modifier.horizontalScroll(scroll),
+        ) { measurables, constraints ->
+            val gap = 2.dp.roundToPx()
+            val minWidthPx = innerMinWidth.roundToPx()
+            val intrinsicWidths = measurables.map { it.maxIntrinsicWidth(constraints.maxHeight) }
+            val naturalTotal = intrinsicWidths.sum() + gap * (intrinsicWidths.size - 1).coerceAtLeast(0)
+            val overflows = naturalTotal > minWidthPx
+            val placeables = if (!overflows && measurables.isNotEmpty()) {
+                val extra = (minWidthPx - naturalTotal).coerceAtLeast(0)
+                val perItem = extra / measurables.size
+                val remainder = extra % measurables.size
+                measurables.mapIndexed { index, measurable ->
+                    val targetW = intrinsicWidths[index] + perItem + if (index < remainder) 1 else 0
+                    measurable.measure(Constraints(minWidth = targetW, maxWidth = targetW, minHeight = 0, maxHeight = constraints.maxHeight))
+                }
+            } else {
+                val loose = constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0)
+                measurables.map { it.measure(loose) }
+            }
+            val trailingPad = if (overflows) 12.dp.roundToPx() else 0
+            val width = maxOf(minWidthPx, placeables.sumOf { it.width } + gap * (placeables.size - 1).coerceAtLeast(0) + trailingPad)
+            val height = placeables.maxOfOrNull { it.height } ?: 0
+            layout(width, height) {
+                var x = 0
+                placeables.forEach { placeable ->
+                    placeable.placeRelative(x, (height - placeable.height) / 2)
+                    x += placeable.width + gap
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun FilterPill(text: String, icon: List<String>?, iconTint: Color, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(7.2.dp)
+    val pillShadow = Sm.pick(Color(0x140F172A), Color(0x4D000000))
     Row(
-        Modifier.height(32.dp).clip(shape)
-            .then(if (selected) Modifier.background(Sm.Surface).border(1.dp, Sm.Border, shape) else Modifier)
+        Modifier
+            .heightIn(min = 36.dp)
+            .then(if (selected) Modifier.shadow(1.dp, CircleShape, ambientColor = pillShadow, spotColor = pillShadow) else Modifier)
+            .clip(CircleShape)
+            .then(if (selected) Modifier.background(Sm.Surface).border(1.dp, Sm.Border, CircleShape) else Modifier)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { this.selected = selected }
-            .padding(horizontal = 10.4.dp),
+            .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
         if (icon != null) LucideIcon(icon, 13.dp, iconTint)
-        Text(text, color = if (selected) Sm.Ink else Sm.Muted, fontSize = 13.sp, fontWeight = FontWeight(540), maxLines = 1)
+        Text(
+            text,
+            color = if (selected) Sm.Ink else Sm.Muted,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight(520),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

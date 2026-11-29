@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "無法刪除賬號，請重試。";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "讓 AI 生成筆記、白板或投影片…";
+"ai_gen_placeholder_note" = "用 AI 建立筆記…";
+"ai_gen_placeholder_whiteboard" = "用 AI 建立白板…";
+"ai_gen_placeholder_slides" = "用 AI 建立投影片…";
 "ai_gen_options" = "選項";
-"ai_gen_generate" = "生成";
 
 /* strings_answers.xml */
 "activity_thinking" = "正在思考";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "新白板";
 "ws_all_types" = "全部類型";
 "ws_page_type" = "頁面類型";
+"more_options" = "更多選項";
 
 /* strings_pages.xml */
 "pg_favorites" = "收藏";

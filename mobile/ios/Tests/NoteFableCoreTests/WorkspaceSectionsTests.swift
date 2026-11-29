@@ -97,6 +97,28 @@ final class WorkspaceSectionsTests: XCTestCase {
         XCTAssertFalse(state.showsImportMarkdown(for: .whiteboard))
         XCTAssertFalse(state.showsImportMarkdown(for: .slides))
 
+        XCTAssertTrue(state.showsImportPowerPoint(for: nil))
+        XCTAssertFalse(state.showsImportPowerPoint(for: .note))
+        XCTAssertFalse(state.showsImportPowerPoint(for: .whiteboard))
+        XCTAssertTrue(state.showsImportPowerPoint(for: .slides))
+
+        XCTAssertEqual(state.quickCreateKind(for: nil), .note)
+        XCTAssertEqual(state.quickCreateKind(for: .note), .note)
+        XCTAssertEqual(state.quickCreateKind(for: .whiteboard), .whiteboard)
+        XCTAssertEqual(state.quickCreateKind(for: .slides), .slides)
+
+        let allKinds: [PageKind] = [.note, .whiteboard, .slides]
+        XCTAssertEqual(resolveAiEntryKind(available: allKinds, activeFilter: nil, remembered: nil), .note)
+        XCTAssertEqual(resolveAiEntryKind(available: allKinds, activeFilter: nil, remembered: .whiteboard), .whiteboard)
+        XCTAssertEqual(resolveAiEntryKind(available: allKinds, activeFilter: .slides, remembered: .whiteboard), .slides)
+        XCTAssertEqual(resolveAiEntryKind(available: allKinds, activeFilter: nil, remembered: .whiteboard), .whiteboard)
+        XCTAssertFalse(aiEntryKindLocked(available: allKinds, activeFilter: nil))
+        XCTAssertTrue(aiEntryKindLocked(available: allKinds, activeFilter: .whiteboard))
+        XCTAssertTrue(aiEntryKindLocked(available: [.note], activeFilter: nil))
+        XCTAssertEqual(pageKindAiPlaceholder(.note), "ai_gen_placeholder_note")
+        XCTAssertEqual(pageKindAiPlaceholder(.whiteboard), "ai_gen_placeholder_whiteboard")
+        XCTAssertEqual(pageKindAiPlaceholder(.slides), "ai_gen_placeholder_slides")
+
         XCTAssertEqual(state.recentPages(for: nil).map(\.id), ["w1", "n2", "n1"])
         XCTAssertEqual(state.recentPages(for: .note).map(\.id), ["n2", "n1"])
         XCTAssertEqual(state.recentPages(for: .whiteboard).map(\.id), ["w1"])

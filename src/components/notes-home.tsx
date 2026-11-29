@@ -1,5 +1,6 @@
-import { ChevronLeft, ChevronRight, Clock3, Folder, FolderInput, FolderPlus, LayoutGrid, Plus, Star, Upload } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Clock3, Ellipsis, Folder, FolderInput, FolderPlus, LayoutGrid, Plus, Star, Upload } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AnswerMenu } from "@/components/answer-actions";
 import { ReorderRowButton } from "@/components/reorder-row-button";
 import type { ReorderRequest } from "@/lib/list-order";
 import { GroupNameDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
@@ -16,7 +17,15 @@ import { WorkspaceAiEntry } from "@/components/ai-generate-panel";
 import type { AiGenerateKind } from "@/lib/ai-generate";
 import { NOTE_COVERS, coverImageUrl, isPresetCover } from "@/lib/note-document";
 import { creatablePageKinds, PAGE_KIND_LABELS, PAGE_KIND_NEW_LABELS, PAGE_KIND_SECTION_LABELS, pageKindOf, type PageKind } from "@/lib/page-kinds";
-import { sectionKindOf, showsImportMarkdownForFilter, workspaceCreateKinds, workspaceSections, type NewPageRequest } from "@/lib/workspace-sections";
+import {
+  sectionKindOf,
+  showsImportMarkdownForFilter,
+  showsImportPowerPointForFilter,
+  workspaceCreateKinds,
+  workspaceQuickCreateKind,
+  workspaceSections,
+  type NewPageRequest,
+} from "@/lib/workspace-sections";
 
 // Notes のホーム: 作成済みのページをプロジェクトごと（種類は混ぜる）と、プロジェクトなしは種類ごとの分区（サイドバーと同じ、#168）に並べて、
 // 押したものを開く。ページが 0 件のときは呼び出し側が空状態を出す。
@@ -43,14 +52,19 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   onCreateGroup: (name: string) => Promise<NoteGroupSummary | null>;
 }) {
   const { t, tag } = useI18n();
+  const moreMenuId = useId();
   const importInputRef = useRef<HTMLInputElement>(null);
   const recentListRef = useRef<HTMLUListElement>(null);
+  const filterBarRef = useRef<HTMLDivElement>(null);
   const [recentScroll, setRecentScroll] = useState({ prev: false, next: false });
+  const [filterFade, setFilterFade] = useState(false);
   const [moving, setMoving] = useState<NotePageSummary | null>(null);
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const [moreMenu, setMoreMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [kindFilter, setKindFilter] = useState<PageKind | null>(null);
   // ホームを開いた時刻。あいさつと相対時刻の基準にする。
   const [openedAt] = useState(() => Date.now());
+  const closeMoreMenu = useCallback(() => setMoreMenu(null), []);
   // サブページの木。最上位のページをプロジェクトごとと種類ごとの分区に並べ、子は開いた親の下に字下げして出す（開閉はサイドバーと共有）。
   const kinds = creatablePageKinds();
   const multiKind = kinds.length > 1;
@@ -58,7 +72,9 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   const matchesFilter = (page: NotePageSummary) => !activeFilter || sectionKindOf(page, kinds) === activeFilter;
   const recent = recentPages(activeFilter ? pages.filter(matchesFilter) : pages);
   const createKinds = workspaceCreateKinds(kinds, activeFilter);
+  const quickCreateKind = workspaceQuickCreateKind(kinds, activeFilter);
   const showImportMarkdown = Boolean(onImport) && showsImportMarkdownForFilter(activeFilter);
+  const showImportPptx = Boolean(onImportPptx) && showsImportPowerPointForFilter(kinds, activeFilter);
   const updateRecentScroll = useCallback(() => {
     const el = recentListRef.current;
     if (!el) { setRecentScroll({ prev: false, next: false }); return; }
@@ -67,6 +83,12 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
     const prev = pos > 2;
     const next = max - pos > 2;
     setRecentScroll((cur) => (cur.prev === prev && cur.next === next ? cur : { prev, next }));
+  }, []);
+  const updateFilterFade = useCallback(() => {
+    const el = filterBarRef.current;
+    if (!el) { setFilterFade(false); return; }
+    const remaining = el.scrollWidth - el.clientWidth - Math.abs(el.scrollLeft);
+    setFilterFade((cur) => (cur === (remaining > 2) ? cur : remaining > 2));
   }, []);
   useEffect(() => {
     const el = recentListRef.current;
@@ -77,6 +99,14 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
     observer?.observe(el);
     return () => { cancelAnimationFrame(raf); observer?.disconnect(); };
   }, [recent.length, activeFilter, updateRecentScroll]);
+  useEffect(() => {
+    const el = filterBarRef.current;
+    if (!el) return;
+    const raf = requestAnimationFrame(updateFilterFade);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateFilterFade) : null;
+    observer?.observe(el);
+    return () => { cancelAnimationFrame(raf); observer?.disconnect(); };
+  }, [kinds.length, tag, updateFilterFade]);
   function scrollRecent(direction: -1 | 1) {
     const el = recentListRef.current;
     if (!el) return;
@@ -181,6 +211,36 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
           <h1 className="notes-home-greeting">{t(greetingFor(new Date(openedAt).getHours()))}</h1>
           <h1 className="notes-home-title" data-note-group-drop="">{t("Workspace")}</h1>
         </div>
+        <div className="ws-home-mobile-actions">
+          <button
+            type="button"
+            className="ws-circle-btn"
+            disabled={busy}
+            aria-label={t(PAGE_KIND_NEW_LABELS[quickCreateKind])}
+            title={t(PAGE_KIND_NEW_LABELS[quickCreateKind])}
+            onClick={() => onCreate({ kind: quickCreateKind })}
+          >
+            <Plus size={19} strokeWidth={2} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="ws-circle-btn"
+            disabled={busy}
+            aria-label={t("More options")}
+            title={t("More options")}
+            aria-haspopup="menu"
+            aria-expanded={Boolean(moreMenu)}
+            aria-controls={moreMenu ? moreMenuId : undefined}
+            onClick={(event) => setMoreMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false })}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+              event.preventDefault();
+              setMoreMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
+            }}
+          >
+            <Ellipsis size={19} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
         <div className="ws-home-utils">
           <button type="button" className="ws-util-pill" disabled={busy} onClick={() => setCreatingGroup(true)}>
             <FolderPlus size={14} aria-hidden="true" /><span>{t("New project")}</span>
@@ -190,7 +250,7 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
               <Upload size={14} aria-hidden="true" /><span>{t("Import Markdown")}</span>
             </button>
           )}
-          {onImportPptx && kinds.includes("slides") && (activeFilter === null || activeFilter === "slides") && (
+          {showImportPptx && (
             <button type="button" className="ws-util-pill" disabled={busy} aria-haspopup="dialog" onClick={onImportPptx}>
               <Upload size={14} aria-hidden="true" /><span>{t("Import PowerPoint")}</span>
             </button>
@@ -198,9 +258,91 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
         </div>
       </header>
 
+      {moreMenu && (
+        <AnswerMenu
+          id={moreMenuId}
+          label={t("More options")}
+          className="ws-home-menu"
+          anchor={moreMenu.anchor}
+          trigger={moreMenu.trigger}
+          focusLast={moreMenu.focusLast}
+          onClose={closeMoreMenu}
+        >
+          {createKinds.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              role="menuitem"
+              className="chat-menu-item ws-menu-item"
+              onClick={() => {
+                closeMoreMenu();
+                onCreate({ kind });
+              }}
+            >
+              <PageKindIcon kind={kind} size={16} aria-hidden="true" />
+              <span className="ws-menu-item-label">{t(PAGE_KIND_NEW_LABELS[kind])}</span>
+            </button>
+          ))}
+          <hr className="chat-menu-divider" />
+          <button
+            type="button"
+            role="menuitem"
+            className="chat-menu-item ws-menu-item"
+            aria-haspopup="dialog"
+            onClick={() => {
+              closeMoreMenu();
+              setCreatingGroup(true);
+            }}
+          >
+            <FolderPlus size={16} aria-hidden="true" />
+            <span className="ws-menu-item-label">{t("New project")}</span>
+          </button>
+          {(showImportMarkdown || showImportPptx) && (
+            <>
+              <hr className="chat-menu-divider" />
+              {showImportMarkdown && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="chat-menu-item ws-menu-item"
+                  onClick={() => {
+                    closeMoreMenu();
+                    importInputRef.current?.click();
+                  }}
+                >
+                  <Upload size={16} aria-hidden="true" />
+                  <span className="ws-menu-item-label">{t("Import Markdown")}</span>
+                </button>
+              )}
+              {showImportPptx && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="chat-menu-item ws-menu-item"
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    closeMoreMenu();
+                    onImportPptx?.();
+                  }}
+                >
+                  <Upload size={16} aria-hidden="true" />
+                  <span className="ws-menu-item-label">{t("Import PowerPoint")}</span>
+                </button>
+              )}
+            </>
+          )}
+        </AnswerMenu>
+      )}
+
       {multiKind && (
         <div className="ws-home-filter">
-          <div className="ws-filter-bar" role="group" aria-label={t("Page type")}>
+          <div
+            ref={filterBarRef}
+            className={`ws-filter-bar${filterFade ? " has-end-fade" : ""}`}
+            role="group"
+            aria-label={t("Page type")}
+            onScroll={updateFilterFade}
+          >
             <button type="button" aria-pressed={activeFilter === null}
               className={`ws-filter-pill${activeFilter === null ? " is-active" : ""}`}
               onClick={() => setKindFilter(null)}>

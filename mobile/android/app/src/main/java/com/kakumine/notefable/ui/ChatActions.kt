@@ -159,7 +159,15 @@ fun ChatActions(
 // [animated]（侧栏行的菜单，网页 .chat-row-menu）：从右上角 140ms 展开（透明度 0→1、上移 4→0、缩放 .96→1，cubic-bezier(.2,.8,.2,1)）；系统关掉动画时不动。
 
 @Composable
-internal fun ActionsMenu(anchor: IntRect, label: String, onClose: () -> Unit, width: Dp = 228.dp, animated: Boolean = false, content: @Composable () -> Unit) {
+internal fun ActionsMenu(
+    anchor: IntRect,
+    label: String,
+    onClose: () -> Unit,
+    width: Dp = 228.dp,
+    animated: Boolean = false,
+    alignStart: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val density = LocalDensity.current
     val context = LocalContext.current
     val still = !animated || remember(context) {
@@ -167,14 +175,24 @@ internal fun ActionsMenu(anchor: IntRect, label: String, onClose: () -> Unit, wi
     }
     val enter = remember { Animatable(if (still) 1f else 0f) }
     LaunchedEffect(Unit) { if (!still) enter.animateTo(1f, tween(140, easing = CubicBezierEasing(.2f, .8f, .2f, 1f))) }
-    val provider = remember(anchor, density) {
+    val provider = remember(anchor, density, width, alignStart) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
                 with(density) {
                     val edge = 8.dp.roundToPx()
-                    val top = minOf(anchor.bottom + 4.dp.roundToPx(), windowSize.height - 250.dp.roundToPx()).coerceAtLeast(edge)
-                    val start = if (layoutDirection == LayoutDirection.Rtl) anchor.left else anchor.right - width.roundToPx()
-                    val left = minOf(start, windowSize.width - (width + 8.dp).roundToPx()).coerceAtLeast(edge)
+                    val gap = 4.dp.roundToPx()
+                    val popupHeight = popupContentSize.height.coerceAtLeast(1)
+                    val below = anchor.bottom + gap
+                    val top = if (below + popupHeight <= windowSize.height - edge) below
+                        else (anchor.top - popupHeight - gap).coerceAtLeast(edge)
+                    val popupW = popupContentSize.width.coerceAtLeast(width.roundToPx())
+                    val rtl = layoutDirection == LayoutDirection.Rtl
+                    val start = if (alignStart) {
+                        if (rtl) anchor.right - popupW else anchor.left
+                    } else {
+                        if (rtl) anchor.left else anchor.right - popupW
+                    }
+                    val left = start.coerceIn(edge, (windowSize.width - popupW - edge).coerceAtLeast(edge))
                     return IntOffset(left, top)
                 }
             }
@@ -190,7 +208,7 @@ internal fun ActionsMenu(anchor: IntRect, label: String, onClose: () -> Unit, wi
                     scaleX = .96f + .04f * progress
                     scaleY = .96f + .04f * progress
                     translationY = -4.dp.toPx() * (1f - progress)
-                    transformOrigin = TransformOrigin(if (rtl) 0f else 1f, 0f)
+                    transformOrigin = TransformOrigin(if (alignStart) (if (rtl) 1f else 0f) else (if (rtl) 0f else 1f), 0f)
                 }
                 .shadow(16.dp, RoundedCornerShape(12.dp), ambientColor = MenuShadow, spotColor = MenuShadow)
                 .border(1.dp, Sm.Border, RoundedCornerShape(12.dp))
@@ -210,8 +228,9 @@ internal fun MenuItem(
     danger: Boolean = false,
     enabled: Boolean = true,
     spinning: Boolean = false,
-    /** 不是 lucide 图标时（「用 AI 生成」的角色图标）：自己画 16 大小的图标，[icon] 不用。 */
+    /** 不是 lucide 图标时（「用 AI 生成」的角色图标、带语义色的类型图标）：自己画 16 大小的图标，[icon] 不用。 */
     leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val color = if (danger) DangerRed else Sm.Text
@@ -223,7 +242,11 @@ internal fun MenuItem(
         // 进行中的操作（网页 aria-busy + 转圈的 LoaderCircle）。
         if (spinning) Spinner(16.dp, color, strokeWidth = 2f) else if (leading != null) leading() else LucideIcon(icon, 16.dp, color)
         Spacer(Modifier.width(12.dp))
-        Text(text, color = color, fontSize = 14.sp, lineHeight = 21.sp)
+        Text(text, color = color, fontSize = 14.sp, lineHeight = 21.sp, modifier = Modifier.weight(1f))
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
     }
 }
 

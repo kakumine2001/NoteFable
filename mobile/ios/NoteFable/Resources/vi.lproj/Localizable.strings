@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "Không thể xóa tài khoản của bạn. Vui lòng thử lại.";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "Nhờ AI tạo ghi chú, bảng trắng hoặc bản trình chiếu…";
+"ai_gen_placeholder_note" = "Tạo ghi chú bằng AI…";
+"ai_gen_placeholder_whiteboard" = "Tạo bảng trắng bằng AI…";
+"ai_gen_placeholder_slides" = "Tạo bản trình chiếu bằng AI…";
 "ai_gen_options" = "Tùy chọn";
-"ai_gen_generate" = "Tạo";
 
 /* strings_answers.xml */
 "activity_thinking" = "Đang suy nghĩ";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "Bảng trắng mới";
 "ws_all_types" = "Tất cả loại";
 "ws_page_type" = "Loại trang";
+"more_options" = "Thêm tùy chọn";
 
 /* strings_pages.xml */
 "pg_favorites" = "Yêu thích";

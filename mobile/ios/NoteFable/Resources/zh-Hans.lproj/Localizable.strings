@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "无法删除账号，请重试。";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "让 AI 生成笔记、白板或幻灯片…";
+"ai_gen_placeholder_note" = "用 AI 创建笔记…";
+"ai_gen_placeholder_whiteboard" = "用 AI 创建白板…";
+"ai_gen_placeholder_slides" = "用 AI 创建幻灯片…";
 "ai_gen_options" = "选项";
-"ai_gen_generate" = "生成";
 
 /* strings_answers.xml */
 "activity_thinking" = "正在思考";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "新白板";
 "ws_all_types" = "全部类型";
 "ws_page_type" = "页面类型";
+"more_options" = "更多选项";
 
 /* strings_pages.xml */
 "pg_favorites" = "收藏";

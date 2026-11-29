@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "No se pudo eliminar tu cuenta. Inténtalo de nuevo.";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "Pide a la IA que cree una nota, pizarra o presentación…";
+"ai_gen_placeholder_note" = "Crear una nota con IA…";
+"ai_gen_placeholder_whiteboard" = "Crear una pizarra con IA…";
+"ai_gen_placeholder_slides" = "Crear diapositivas con IA…";
 "ai_gen_options" = "Opciones";
-"ai_gen_generate" = "Generar";
 
 /* strings_answers.xml */
 "activity_thinking" = "Pensando";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "Nueva pizarra";
 "ws_all_types" = "Todos los tipos";
 "ws_page_type" = "Tipo de página";
+"more_options" = "Más opciones";
 
 /* strings_pages.xml */
 "pg_favorites" = "Favoritos";

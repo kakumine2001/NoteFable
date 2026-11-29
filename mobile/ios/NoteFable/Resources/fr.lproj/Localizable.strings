@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "Impossible de supprimer votre compte. Veuillez réessayer.";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "Demandez à l’IA de créer une note, un tableau blanc ou des diapositives…";
+"ai_gen_placeholder_note" = "Créer une note avec l’IA…";
+"ai_gen_placeholder_whiteboard" = "Créer un tableau blanc avec l’IA…";
+"ai_gen_placeholder_slides" = "Créer des diapositives avec l’IA…";
 "ai_gen_options" = "Options";
-"ai_gen_generate" = "Générer";
 
 /* strings_answers.xml */
 "activity_thinking" = "Réflexion en cours";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "Nouveau tableau blanc";
 "ws_all_types" = "Tous les types";
 "ws_page_type" = "Type de page";
+"more_options" = "Plus d’options";
 
 /* strings_pages.xml */
 "pg_favorites" = "Favoris";

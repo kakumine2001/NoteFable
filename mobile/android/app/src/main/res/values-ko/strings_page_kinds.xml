@@ -12,4 +12,5 @@
     <string name="ws_new_whiteboard">새 화이트보드</string>
     <string name="ws_all_types">모든 유형</string>
     <string name="ws_page_type">페이지 유형</string>
+    <string name="more_options">옵션 더보기</string>
 </resources>

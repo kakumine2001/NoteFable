@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "Tidak dapat menghapus akun Anda. Silakan coba lagi.";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "Minta AI membuat catatan, papan tulis, atau slide…";
+"ai_gen_placeholder_note" = "Buat catatan dengan AI…";
+"ai_gen_placeholder_whiteboard" = "Buat papan tulis dengan AI…";
+"ai_gen_placeholder_slides" = "Buat slide dengan AI…";
 "ai_gen_options" = "Opsi";
-"ai_gen_generate" = "Buat";
 
 /* strings_answers.xml */
 "activity_thinking" = "Sedang berpikir";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "Papan tulis baru";
 "ws_all_types" = "Semua jenis";
 "ws_page_type" = "Jenis halaman";
+"more_options" = "Opsi lainnya";
 
 /* strings_pages.xml */
 "pg_favorites" = "Favorit";

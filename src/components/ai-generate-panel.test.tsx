@@ -216,17 +216,35 @@ describe("AiGenerateHost & ai-generate-jobs", () => {
     }
   });
 
-  it("renders WorkspaceAiEntry with Note -> Whiteboard -> Slides pills and zero Sparkles icons", () => {
+  it("renders WorkspaceAiEntry with static locked indicator on a type tab, interactive kind menu under All, honest disabled send, and zero Sparkles icons", () => {
     const onOpen = vi.fn();
-    const tree = WorkspaceAiEntry({
+    const lockedTree = WorkspaceAiEntry({
       kinds: ["note", "slides", "whiteboard"],
       activeFilter: "whiteboard",
       busy: false,
       onOpen,
     });
-    expect(names(tree)).not.toContain("Sparkles");
-    const radios = elements(tree).filter((el) => el.props?.role === "radio");
+    expect(names(lockedTree)).not.toContain("Sparkles");
+    const lockedEls = elements(lockedTree);
+    expect(lockedEls.find((el) => el.type === "textarea")?.props.placeholder).toBe("Create a whiteboard with AI…");
+    expect(lockedEls.filter((el) => el.props.className?.toString().includes("ws-ai-kind-plain")).map((el) => textOf(el).trim())).toEqual(["Whiteboard"]);
+    expect(lockedEls.filter((el) => el.props.className?.toString().includes("ws-ai-kind-chip"))).toHaveLength(0);
+    expect(lockedEls.find((el) => el.props.className === "ws-ai-send-btn")?.props.disabled).toBe(true);
+
+    // Under All with menu open and text entered: menu lists Note -> Whiteboard -> Slides with current checked, and send is enabled.
+    const anchor = { left: 20, right: 120, top: 200, bottom: 236, width: 100, height: 36 } as DOMRect;
+    hooks.states = ["slides", "Explain mitosis", { anchor, trigger: {} as HTMLButtonElement, focusLast: false }, false];
+    const allTree = WorkspaceAiEntry({
+      kinds: ["note", "slides", "whiteboard"],
+      activeFilter: null,
+      busy: false,
+      onOpen,
+    });
+    const allEls = elements(allTree);
+    expect(allEls.find((el) => el.type === "textarea")?.props.placeholder).toBe("Create slides with AI…");
+    expect(allEls.find((el) => el.props.className === "ws-ai-send-btn")?.props.disabled).toBe(false);
+    const radios = allEls.filter((el) => el.props?.role === "menuitemradio");
     expect(radios.map((el) => textOf(el).trim())).toEqual(["Note", "Whiteboard", "Slides"]);
-    expect(radios[1].props["aria-checked"]).toBe(true);
+    expect(radios[2].props["aria-checked"]).toBe(true);
   });
 });
