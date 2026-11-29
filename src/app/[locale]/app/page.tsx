@@ -690,15 +690,22 @@ export default function Home() {
   // 開く前の入力欄が「開いた要素」に見え、閉じたときにキーボードが出てしまう）。ほかの場所へ移ったフォーカスは奪わない。
   const drawerRootRef = useRef<HTMLDivElement>(null);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
+  const pageBackRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const drawer = drawerRootRef.current;
     if (!sidebarOpen || !drawer || getComputedStyle(drawer).display === "none") return;
     drawer.querySelector<HTMLElement>('.motion-sidebar-panel :is(button, a[href], input, textarea, [tabindex]):not([disabled], [tabindex="-1"])')
       ?.focus({ preventScroll: true });
-    const toggle = menuToggleRef.current;
     return () => {
       const focused = document.activeElement;
-      if (toggle?.isConnected && (!focused || focused === document.body || drawer.contains(focused))) toggle.focus({ preventScroll: true });
+      if (focused && focused !== document.body && !drawer.contains(focused)) return;
+      // スマホ幅でページを開いている間はメニューのボタンが隠れている（.phone-page-hidden）ので、見えている「<」へ戻す。
+      // 閉じた時点のボタンを見る（「<」は引き出しからページを選んだあとに現れる）。
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      const toggle = menuToggleRef.current;
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      const target = toggle?.isConnected && toggle.offsetParent ? toggle : pageBackRef.current;
+      target?.focus({ preventScroll: true });
     };
   }, [sidebarOpen]);
   // デスクトップ表示でサイドバー自体を表示するかどうか。
@@ -2571,6 +2578,10 @@ export default function Home() {
   });
   // スマホでは、ホーム画面（空の会話・ノート未選択）では見出しを本文側に出すので、上部バーの標題は会話中・ノート編集中だけ出す。
   const showPhoneTitle = workspaceView === "chat" ? !emptyState : Boolean(notes.active) && !notesList;
+  // スマホ幅でページを開いている間は、上のバーの左は「<」だけにする（サイドバーと検索は一覧に戻ってから。CSS は .phone-page-hidden）。
+  // 開いている途中（openingId）も同じ並びにして、読み込みが終わった瞬間にボタンが入れ替わらないようにする。
+  const phonePageOpen = workspaceView === "pages" && !notesList && Boolean(notes.active || notes.openingId);
+  const phonePageHidden = phonePageOpen ? " phone-page-hidden" : "";
 
   return (
     <main className="notion-workspace flex h-dvh">
@@ -2602,14 +2613,14 @@ export default function Home() {
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               ref={menuToggleRef}
-              className="notion-icon-button mobile-sidebar-toggle"
+              className={`notion-icon-button mobile-sidebar-toggle${phonePageHidden}`}
               onClick={() => setSidebarOpen(true)}
               aria-label={t("Open sidebar")}
             >
               <Menu size={20} />
             </button>
-            {workspaceView === "pages" && notes.active && !notesList && (
-              <button type="button" className="notion-icon-button grid sm:hidden" onClick={openNotesList}
+            {phonePageOpen && (
+              <button ref={pageBackRef} type="button" className="notion-icon-button grid sm:hidden" onClick={openNotesList}
                 aria-label={t("All pages")} title={t("All pages")}>
                 <ChevronLeft size={22} className="rtl-mirror" />
               </button>
@@ -2653,7 +2664,7 @@ export default function Home() {
 
           <div className="flex shrink-0 items-center gap-1.5">
             {/* サイドバーの Search 行が見えているパソコン幅では出さない（サイドバーを畳んだとき・タブレット・スマホ用）。 */}
-            <button type="button" className={`notion-icon-button grid${sidebarVisible ? " lg:hidden" : ""}`} onClick={() => setSearchOpen(true)}
+            <button type="button" className={`notion-icon-button grid${sidebarVisible ? " lg:hidden" : ""}${phonePageHidden}`} onClick={() => setSearchOpen(true)}
               aria-label={t("Search chats and pages")} title={t("Search (Ctrl+K)")} aria-haspopup="dialog">
               <Search size={18} />
             </button>

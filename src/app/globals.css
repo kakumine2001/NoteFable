@@ -1520,6 +1520,12 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .desktop-sidebar-toggle { display: grid; }
 }
 
+/* スマホ幅でページを開いている間：上のバーのメニューと検索を隠す（「<」で一覧に戻ればどちらもある）。 */
+/* 「<」は Tailwind の sm:hidden で出し分けているので、同じ境目（40rem）を使う。 */
+@media (width < 40rem) {
+  .notion-icon-button.phone-page-hidden { display: none; }
+}
+
 .notion-page-column {
   width: min(100%, 47.5rem);
   margin-inline: auto;
