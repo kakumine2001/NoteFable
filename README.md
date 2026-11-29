@@ -1,5 +1,7 @@
 # NoteFable
 
+**简体中文** · [English](README.en.md) · [日本語](README.ja.md)
+
 > **面向个人的 AI 认知工作台（Personal AI Studio）**——以对话为入口、以可沉淀的作品（笔记 / 白板 / 幻灯片）为画布、以多模型 AI 搭档陪伴你的整个思考闭环。
 
 **快速导航：**
