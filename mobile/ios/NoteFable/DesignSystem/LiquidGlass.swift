@@ -50,6 +50,17 @@ extension View {
         ))
     }
 
+    /// Applies an iOS 26+ refractive clear interactive Liquid Glass lens lift to a segmented control thumb while dragging.
+    /// At rest, on iOS 17–18 (`.material`), and under Reduce Transparency / `nfForceSolidChrome` (`.solid`),
+    /// the resting thumb appearance is preserved unchanged.
+    func nfSegmentLens<S: InsettableShape>(
+        active: Bool,
+        in shape: S,
+        reduceMotion: Bool
+    ) -> some View {
+        modifier(NFSegmentLensModifier(active: active, shape: shape, reduceMotion: reduceMotion))
+    }
+
     /// Floats `content` over this view's `edge`: `safeAreaBar` on iOS 26+ (insets the safe area and extends the scroll
     /// edge effect of scroll views under it), `safeAreaInset` on iOS 17–18. `systemBar: false` keeps `safeAreaInset`
     /// on iOS 26+ too (kill switch: no scroll edge effect). The branch is fixed per process and call site.
@@ -194,6 +205,34 @@ private struct NFGlassBackgroundModifier<S: InsettableShape>: ViewModifier {
             glass = glass.interactive()
         }
         return glass
+    }
+}
+
+private struct NFSegmentLensModifier<S: InsettableShape>: ViewModifier {
+    let active: Bool
+    let shape: S
+    let reduceMotion: Bool
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.nfForceSolidChrome) private var forceSolidChrome
+
+    private var useSolidChrome: Bool {
+        reduceTransparency || forceSolidChrome
+    }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            // Single structural branch so toggling Reduce Transparency or dragging never tears down thumb state.
+            let lensActive = active && !useSolidChrome
+            let glass: Glass = lensActive ? Glass.clear.interactive() : .identity
+            content
+                .opacity(lensActive ? 0.35 : 1)
+                .glassEffect(glass, in: shape)
+                .scaleEffect(lensActive && !reduceMotion ? 1.06 : 1)
+                .animation(NFMotion.unlessReduced(NFMotion.spring(0.24), reduceMotion), value: lensActive)
+        } else {
+            content
+        }
     }
 }
 
