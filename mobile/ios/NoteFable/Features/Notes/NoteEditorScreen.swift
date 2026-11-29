@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // 笔记编辑页（Android ui/NoteEditor.kt 的 NoteEditorScreen）：原生顶栏 + WebView 里的网页编辑器。
-// 原生顶栏高 56：行首玻璃组是菜单和返回，行尾是搜索、解锁（锁定时）、分享、版本历史和“…”。
+// 原生顶栏高 56：行首玻璃组是返回（宽窗口收起常驻侧栏时前面多一个菜单），行尾是检索（只在宽窗口）、解锁（锁定时）、分享、版本历史和“…”。
 // 页面图标和标题在中间，保存状态排在标题下方。顶栏仍占原来的高度，WebView 从顶栏下方开始。
 // 白板和幻灯片都能公开（`PageKindFeatures.publicShare`）。白板是网页的白板编辑器，编辑页不做边缘返回（`PageKind.capturesEdgeSwipes`，
 // 离开用“<”）；幻灯片打开网页的幻灯片编辑器。
@@ -212,9 +212,12 @@ struct NoteEditorScreen: View {
         // 只有有公开视图的类型能公开（按服务端的 kinds 表；现在笔记、白板、幻灯片都能公开），网页同样按这张表显示分享按钮。
         let sharePage = kind.features.publicShare ? page : nil
         let locked = page?.locked == true
-        let showsSidebarToggle = !router.isSidebarDockedVisible
-        // 固定有返回、搜索、历史三项；侧栏未常驻展开时再加行首菜单一项。
-        let buttonCount = (showsSidebarToggle ? 4 : 3) + (locked ? 1 : 0) + (sharePage == nil ? 0 : 1)
+        // 窄窗口（手机）行首只有返回：侧栏和检索回到列表再开。宽窗口把常驻侧栏收起后，留一个菜单键把它展开回来。
+        let showsSidebarToggle = router.sidebarDocked && !router.dockedSidebarVisible
+        // 宽窗口打开页面时标签栏收着、侧栏里也没有检索：顶栏留着检索键（网页 640 以上同样留着）。
+        let showsSearch = router.sidebarDocked
+        // 固定有返回、历史两项；常驻侧栏收起时再加行首菜单一项，宽窗口再加检索一项。
+        let buttonCount = (showsSidebarToggle ? 3 : 2) + (showsSearch ? 1 : 0) + (locked ? 1 : 0) + (sharePage == nil ? 0 : 1)
         // “…”是系统原生菜单，自己一个玻璃圆，在玻璃容器外面。
         let menuSpace = page == nil ? 0 : NFChromeMetrics.control + NFChromeMetrics.gap
         let sideInset = NFChromeMetrics.compactSideInset
@@ -240,8 +243,10 @@ struct NoteEditorScreen: View {
                         titleBlock(kind: kind, saveState: state.saveState)
                             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         NFGlassGroup {
-                            NFGlassBarButton(Lucide.search, label: L("search_chats_and_notes"), width: buttonWidth) {
-                                router.openSearch()
+                            if showsSearch {
+                                NFGlassBarButton(Lucide.search, label: L("search_chats_and_notes"), width: buttonWidth) {
+                                    router.openSearch()
+                                }
                             }
                             if locked {
                                 NFGlassBarButton(Lucide.lock, label: L("pg_unlock_page"), width: buttonWidth, iconSize: 14) {
