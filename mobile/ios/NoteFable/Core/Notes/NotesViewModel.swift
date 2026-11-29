@@ -423,6 +423,8 @@ final class NotesViewModel {
             // 网页（重新）载入后不在放映：WebView 重载时收不到 end，这里把放映状态清掉（否则一直横屏、没有顶栏）。
             if state.open?.editor == editor, state.presenting { update { $0.presenting = false } }
             onEditorReady(editor, pageId: id, title: title, icon: icon, kind: kind, version: version)
+            // 查找栏开着时网页才（重新）载入好：网页那边还没有这次查找（载入前发的命令被丢掉了），把输入框里的词再交给它。
+            if state.open?.editor == editor, let find = state.find, !find.query.isEmpty { sendFindCommand?(.search(find.query)) }
         case .meta(let title, let icon, let version): onEditorMeta(editor, title: title, icon: icon, version: version)
         case .saveState(let state): onEditorSaveState(editor, state)
         case .missing: onEditorMissing(editor)
@@ -515,7 +517,7 @@ final class NotesViewModel {
     /// 查找栏里的词变了：交给网页找，结果随 find 消息回来。
     func setFindQuery(_ text: String) {
         guard let find = state.find else { return }
-        let query = String(text.prefix(NotePageFind.queryMax))
+        let query = NotePageFind.clamp(text)
         if query == find.query { return }
         update { $0.find = NotePageFind(query: query) }
         sendFindCommand?(.search(query))

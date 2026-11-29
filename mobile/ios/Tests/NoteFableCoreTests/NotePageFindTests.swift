@@ -16,6 +16,14 @@ final class NotePageFindTests: XCTestCase {
         XCTAssertNil(NotePageFind(query: "plan").position)
     }
 
+    func testClampCountsUtf16UnitsAndKeepsWholeCharacters() {
+        XCTAssertEqual(NotePageFind.clamp("plan"), "plan")
+        XCTAssertEqual(NotePageFind.clamp(String(repeating: "a", count: 250)).utf16.count, 200)
+        // 每个表情 2 个 UTF-16 单位：199 个字母后面放不下一个完整的表情。
+        let mixed = String(repeating: "a", count: 199) + "😀😀"
+        XCTAssertEqual(NotePageFind.clamp(mixed), String(repeating: "a", count: 199))
+    }
+
     func testFindScripts() {
         XCTAssertTrue(NoteEmbedScripts.find(.search("a\"b")).contains(#"e.find({action:'search',query:"a\"b"})"#))
         XCTAssertTrue(NoteEmbedScripts.find(.next).contains("e.find({action:'next'})"))

@@ -2584,6 +2584,8 @@ export default function Home() {
   // スマホ幅でページを開いている間は、上のバーの左は「<」だけにする（サイドバーと検索は一覧に戻ってから。CSS は .phone-page-hidden）。
   // ページ内検索の欄は、開いたときのページを見ている間だけ出す（別のページ・一覧・チャットへ移ったら消える）。
   const findOpen = workspaceView === "pages" && !notesList && !splitActive && findPageId !== null && findPageId === notes.activeId;
+  // 離れたら閉じたことにする（同じページへ戻ったときに、空の欄がひとりでに出ないように）。
+  if (findPageId !== null && !findOpen) setFindPageId(null);
   // 開いている途中（openingId）も同じ並びにして、読み込みが終わった瞬間にボタンが入れ替わらないようにする。
   const phonePageOpen = workspaceView === "pages" && !notesList && Boolean(notes.active || notes.openingId);
   const phonePageHidden = phonePageOpen ? " phone-page-hidden" : "";

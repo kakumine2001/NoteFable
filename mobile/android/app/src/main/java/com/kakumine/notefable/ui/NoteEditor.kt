@@ -749,6 +749,10 @@ class NoteEmbedHost(
     var findResult by mutableStateOf<EmbedMessage.Find?>(null)
         private set
 
+    /** 网页每（重新）载入好一次（ready）加一：查找栏开着时，把输入框里的词再交给网页（载入前发的命令被丢掉了）。 */
+    var readyCount by mutableIntStateOf(0)
+        private set
+
     /** 渲染进程崩溃后递增，促使正在显示的编辑页重新挂上新的 WebView 并重新加载。 */
     var generation by mutableIntStateOf(0)
         private set
@@ -840,6 +844,7 @@ class NoteEmbedHost(
             presenting = false
             quizVisible = false
             findResult = null
+            readyCount++
         }
         if (message is EmbedMessage.Find) findResult = message
         onMessage(editor, message)
@@ -1487,6 +1492,7 @@ fun NoteEditorScreen(
     // 页面内查找（"…"菜单第一项）：null 是没开，否则是输入框里的词。换了页面就关掉（网页那边切页时自己停）。
     var findQuery by remember(open.editor, open.id) { mutableStateOf<String?>(null) }
     val closeFind = { findQuery = null; bridge.find("close") }
+    LaunchedEffect(host.readyCount) { findQuery?.takeIf { it.isNotEmpty() }?.let { bridge.find("search", it) } }
     val currentEmbedUrl by rememberUpdatedState(embedUrl)
     val currentModel by rememberUpdatedState(model)
     val currentReasoning by rememberUpdatedState(reasoning)

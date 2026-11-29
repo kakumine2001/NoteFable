@@ -49,7 +49,7 @@ import { useSlideCapture } from "@/components/slides/slide-capture";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { announceStorageLimit } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
-import { pageFindMatches, registerPageFind } from "@/lib/page-find";
+import { PAGE_FIND_ELEMENT_CLASS, pageFindMatches, registerPageFind } from "@/lib/page-find";
 import { SLIDES_EVENTS, slidesContextText, slidesSelectionIds, type SlidesSelectionDetail } from "@/lib/slides/ai-context";
 import { captureSlideSelectionPng } from "@/lib/slides/selection-capture";
 import {
@@ -346,9 +346,22 @@ export default function SlidesEditor({ pageId, title, data, version, generation 
     return () => window.removeEventListener(SLIDES_EVENTS.reveal, apply);
   }, [deck.slides, openSlide]);
 
-  // ページ内検索（page-find.ts）：枚の順に、文字を持つ要素（文字枠・図形・表）を探す。一致した枚を開いてその要素を選ぶ。
+  // ページ内検索（page-find.ts）：枚の順に、文字を持つ要素（文字枠・図形・表）を探す。一致した枚を開いて、その要素を枠で目立たせる。
+  // 要素は選ばない（選ぶと、スマホでは設定のシートが開いてスライドを隠す）。
   useEffect(() => {
     let found: { slideId: string; elementId: string }[] = [];
+    let frame = 0;
+    const mark = (elementId: string | null) => {
+      cancelAnimationFrame(frame);
+      const paint = () => {
+        for (const element of document.querySelectorAll(`.slides-editor .${PAGE_FIND_ELEMENT_CLASS}`)) element.classList.remove(PAGE_FIND_ELEMENT_CLASS);
+        if (!elementId) return;
+        for (const element of document.querySelectorAll(`.slides-editor [data-element-id="${CSS.escape(elementId)}"]`)) element.classList.add(PAGE_FIND_ELEMENT_CLASS);
+      };
+      // 枚を開いた直後は、その枚の要素がまだ描かれていない。描かれてから付ける。
+      if (elementId) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(paint); });
+      else paint();
+    };
     return registerPageFind(pageId, {
       search(query) {
         found = deckRef.current.slides.flatMap((slide) => slide.elements
@@ -361,9 +374,9 @@ export default function SlidesEditor({ pageId, title, data, version, generation 
         if (!match) return;
         openSlide(match.slideId);
         setView("slide");
-        setSelection(new Set([match.elementId]));
+        mark(match.elementId);
       },
-      clear() { found = []; },
+      clear() { found = []; mark(null); },
     });
   }, [pageId, openSlide]);
 

@@ -57,6 +57,9 @@ export function SplitNotePane({
   const [pickerOpen, setPickerOpen] = useState(false);
   // ページ内検索（PageFindBar）を開いたページ。別のページに替えたら消える。
   const [findPageId, setFindPageId] = useState<string | null>(null);
+  const findOpen = findPageId !== null && findPageId === notes.activeId;
+  // 離れたら閉じたことにする（同じページへ戻ったときに、空の欄がひとりでに出ないように）。
+  if (findPageId !== null && !findOpen) setFindPageId(null);
   const [query, setQuery] = useState("");
   const pickerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -241,7 +244,7 @@ export function SplitNotePane({
             <X size={18} />
           </button>
         </div>
-        {findPageId !== null && findPageId === notes.activeId && <PageFindBar key={findPageId} pageId={findPageId} onClose={() => setFindPageId(null)} />}
+        {findOpen && findPageId && <PageFindBar key={findPageId} pageId={findPageId} onClose={() => setFindPageId(null)} />}
       </header>
 
       {notes.active && notes.activeId ? (

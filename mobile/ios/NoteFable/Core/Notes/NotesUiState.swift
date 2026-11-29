@@ -453,8 +453,22 @@ final class UserDefaultsNotesPrefs: NotesPrefs {
 
 /// 页面内查找的状态：[query] 是输入框里的词；[count] / [index] 是网页对这个词报来的匹配数和当前这一处（从 0 起，没有是 -1）。
 struct NotePageFind: Equatable, Sendable {
-    /// 输入框最多收这么多字（网页 FIND_QUERY_MAX）。
+    /// 输入框最多收这么多 UTF-16 单位（网页 FIND_QUERY_MAX，网页按 UTF-16 截，回报的词要和这边一字不差）。
     static let queryMax = 200
+
+    /// 截到 [queryMax] 以内，不把一个字（表情、带声调的组合）截成两半。
+    static func clamp(_ text: String) -> String {
+        if text.utf16.count <= queryMax { return text }
+        var out = ""
+        var units = 0
+        for character in text {
+            let size = character.utf16.count
+            if units + size > queryMax { break }
+            out.append(character)
+            units += size
+        }
+        return out
+    }
 
     var query: String = ""
     var count: Int = 0

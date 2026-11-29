@@ -3,10 +3,12 @@
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n-provider";
+import { isImeKeyEvent } from "@/lib/ime";
 import { PageFindSession, type PageFindState } from "@/lib/page-find";
+import { useBackToClose } from "@/lib/use-back-to-close";
 
 // ページ内検索の欄（「…」メニューの Find in page で出る）。上部バーに重ねて出し、開いているページの中だけを探す。
-// Enter で次、Shift+Enter で前、Esc で閉じる。数は「いま / 全部」（3/12）。探し方は各エディターが登録している（page-find.ts）。
+// Enter で次、Shift+Enter で前、Esc・端末の「戻る」で閉じる。数は「いま / 全部」（3/12）。探し方は各エディターが登録している（page-find.ts）。
 export function PageFindBar({ pageId, onClose }: { pageId: string; onClose: () => void }) {
   const t = useT();
   const [state, setState] = useState<PageFindState>({ query: "", count: 0, index: -1 });
@@ -18,6 +20,8 @@ export function PageFindBar({ pageId, onClose }: { pageId: string; onClose: () =
     inputRef.current?.focus({ preventScroll: true });
     return () => { sessionRef.current = null; session.close(); };
   }, [pageId]);
+  // Esc と端末の「戻る」で閉じる（履歴を 1 件積む。変換中の Esc では閉じない）。
+  useBackToClose(true, onClose);
   const step = (delta: 1 | -1) => sessionRef.current?.step(delta);
   const searched = state.query.trim().length > 0;
   return <div className="page-find-bar" role="search" aria-label={t("Find in page")}>
@@ -26,10 +30,8 @@ export function PageFindBar({ pageId, onClose }: { pageId: string; onClose: () =
       className="page-find-input" value={state.query} placeholder={t("Find in page")} aria-label={t("Find in page")}
       onChange={(event) => sessionRef.current?.setQuery(event.target.value)}
       onKeyDown={(event) => {
-        // 日本語などの変換を確定する Enter では動かさない。
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
-        else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
+        // 日本語などの変換を確定する Enter では動かさない（Safari は isComposing を立てないので ime.ts で見る）。
+        if (event.key === "Enter" && !isImeKeyEvent(event.nativeEvent)) { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
       }} />
     <span className="page-find-count" role="status">{searched ? (state.count ? `${state.index + 1}/${state.count}` : t("No results")) : ""}</span>
     <button type="button" className="notion-icon-button grid" disabled={!state.count} onClick={() => step(-1)} aria-label={t("Previous match")} title={t("Previous match")}>

@@ -62,7 +62,11 @@ internal fun NotePageFindBar(
         Box(Modifier.size(40.dp), Alignment.Center) { LucideIcon(Lucide.Search, 18.dp, Sm.Muted) }
         BasicTextField(
             value = query,
-            onValueChange = { onQuery(it.take(FIND_QUERY_MAX)) },
+            // 网页按 UTF-16 截到同样的长度；不把一个代理对（表情）截成两半。
+            onValueChange = { text ->
+                val cut = text.take(FIND_QUERY_MAX)
+                onQuery(if (cut.length < text.length && cut.last().isHighSurrogate()) cut.dropLast(1) else cut)
+            },
             singleLine = true,
             modifier = Modifier.weight(1f).height(40.dp).focusRequester(focus).semantics { contentDescription = label },
             textStyle = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, color = Sm.Text),

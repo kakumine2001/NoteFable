@@ -30,6 +30,9 @@ export function registerPageFind(pageId: string, provider: PageFindProvider) {
   };
 }
 
+// スライドで、いまの一致の要素に付けるクラス（見た目は globals.css）。
+export const PAGE_FIND_ELEMENT_CLASS = "page-find-current-element";
+
 export type PageFindState = { query: string; count: number; index: number };
 
 // 1 つのページに対する検索の状態。index は 0 からで、一致が無いときは -1。
@@ -110,30 +113,56 @@ export function findTextRanges(text: string, query: string): { start: number; en
 
 const HIGHLIGHT_ALL = "page-find";
 const HIGHLIGHT_CURRENT = "page-find-current";
-// ブロックの本文・表のセルを 1 つの文字列として探す（太字などで分かれた文字をまたぐ一致も拾う）。
+// ブロックの本文・表のセルを 1 つの文字列として探す（太字などで分かれた文字をまたぐ一致も拾う）。この外の文字（ボタンの表示など）は本文ではない。
 const TEXT_GROUP = "td, th, .bn-inline-content";
+// 本文の中にあっても探さないもの：コードブロックの言語の選択肢、ボタン、数式（KaTeX は見えない MathML と LaTeX の原文も持つ）。
+const NOT_CONTENT = "select, button, .katex";
+// 一致はここまで（1 文字の語を大きいノートで探しても、生きている Range を持ちすぎて編集が重くならないように）。
+const MAX_MATCHES = 5000;
 
+type HighlightSet = { add: (range: Range) => unknown };
 type HighlightRegistry = { set: (name: string, value: unknown) => void; delete: (name: string) => void };
 function highlightApi(): { registry: HighlightRegistry; create: (ranges: Range[]) => unknown } | null {
   const css = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS;
-  const Constructor = (globalThis as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
+  const Constructor = (globalThis as { Highlight?: new () => HighlightSet }).Highlight;
   if (!css?.highlights || !Constructor) return null;
-  return { registry: css.highlights, create: (ranges) => new Constructor(...ranges) };
+  // 引数に広げず 1 つずつ足す（一致が多いと、引数の数の上限を超えて例外になる）。
+  return { registry: css.highlights, create: (ranges) => { const set = new Constructor(); for (const range of ranges) set.add(range); return set; } };
+}
+
+// 続けて 1 つの文字列として読める文字ノードのまとまりに分ける。
+// 本文のまとまり（TEXT_GROUP）が変わる、改行（<br>）をまたぐ、編集できない部品（メンションなど）に出入りする、で区切る。
+function collectSegments(root: HTMLElement): Text[][] {
+  const segments: Text[][] = [];
+  let group: Element | null = null;
+  let atom: Element | null = null;
+  let cut = true;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => (node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(NOT_CONTENT) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if ((node as Element).tagName === "BR") cut = true;
+      continue;
+    }
+    const text = node as Text;
+    const parent = text.parentElement;
+    const nextGroup = parent?.closest(TEXT_GROUP) ?? null;
+    if (!parent || !nextGroup || !text.data) continue;
+    const nextAtom = parent.closest('[contenteditable="false"]');
+    if (cut || nextGroup !== group || nextAtom !== atom) segments.push([]);
+    segments[segments.length - 1].push(text);
+    group = nextGroup;
+    atom = nextAtom;
+    cut = false;
+  }
+  return segments;
 }
 
 function collectRanges(root: HTMLElement, query: string): Range[] {
-  const groups = new Map<Element, Text[]>();
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (!parent || !(node as Text).data) continue;
-    const group = parent.closest(TEXT_GROUP) ?? parent;
-    const list = groups.get(group);
-    if (list) list.push(node as Text);
-    else groups.set(group, [node as Text]);
-  }
   const ranges: Range[] = [];
-  for (const nodes of groups.values()) {
+  for (const nodes of collectSegments(root)) {
+    if (ranges.length >= MAX_MATCHES) break;
     const text = nodes.map((node) => node.data).join("");
     const found = findTextRanges(text, query);
     if (!found.length) continue;
@@ -148,35 +177,46 @@ function collectRanges(root: HTMLElement, query: string): Range[] {
       }
       return [nodes[nodeIndex], offset - nodeStart];
     };
-    for (const { start, end } of found) {
+    for (const { start, end } of found.slice(0, MAX_MATCHES - ranges.length)) {
       const range = document.createRange();
       range.setStart(...locate(start, false));
       range.setEnd(...locate(end, true));
       ranges.push(range);
     }
   }
-  // グループは文書の順に並ぶとは限らない（入れ子の表など）。画面の順に並べ直す。
-  return ranges.sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
+  return ranges;
+}
+
+// range が見えるところまで、いちばん近いスクロールできる親を動かす（縦・横それぞれ）。動かしたら true。
+function scrollAxis(element: HTMLElement, rect: DOMRect, axis: "x" | "y", behavior: ScrollBehavior) {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    const overflow = axis === "y" ? style.overflowY : style.overflowX;
+    const scrollable = axis === "y" ? parent.scrollHeight > parent.clientHeight : parent.scrollWidth > parent.clientWidth;
+    if ((overflow !== "auto" && overflow !== "scroll") || !scrollable) continue;
+    const box = parent.getBoundingClientRect();
+    const [start, end, boxStart, boxSize] = axis === "y" ? [rect.top, rect.bottom, box.top, box.height] : [rect.left, rect.right, box.left, box.width];
+    // すでに見えている（端から少し余裕がある）なら動かさない。
+    const margin = Math.min(axis === "y" ? 80 : 24, boxSize / 4);
+    if (start >= boxStart + margin && end <= boxStart + boxSize - margin) return true;
+    const delta = (start + end) / 2 - (boxStart + boxSize / 2);
+    parent.scrollBy(axis === "y" ? { top: delta, behavior } : { left: delta, behavior });
+    return true;
+  }
+  return false;
 }
 
 function scrollRangeIntoView(range: Range) {
   const element = range.startContainer.parentElement;
   if (!element) return;
   const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const behavior: ScrollBehavior = reduced ? "auto" : "smooth";
   const rect = range.getBoundingClientRect();
   // 位置が取れない（表示されていない）ときはブロックごと動かす。
   if (!rect.width && !rect.height) { element.scrollIntoView({ block: "center", inline: "nearest" }); return; }
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    const overflow = getComputedStyle(parent).overflowY;
-    if ((overflow !== "auto" && overflow !== "scroll") || parent.scrollHeight <= parent.clientHeight) continue;
-    const box = parent.getBoundingClientRect();
-    // すでに見えている（上下に少し余裕がある）なら動かさない。
-    const margin = Math.min(80, box.height / 4);
-    if (rect.top >= box.top + margin && rect.bottom <= box.bottom - margin) return;
-    parent.scrollBy({ top: rect.top + rect.height / 2 - (box.top + box.height / 2), behavior: reduced ? "auto" : "smooth" });
-    return;
-  }
-  element.scrollIntoView({ block: "center", inline: "nearest", behavior: reduced ? "auto" : "smooth" });
+  // 横に長い表・コードの行の中なら、横にも動かす。
+  scrollAxis(element, rect, "x", behavior);
+  if (!scrollAxis(element, rect, "y", behavior)) element.scrollIntoView({ block: "center", inline: "nearest", behavior });
 }
 
 // ノートのエディター（root の中）を探す。root はエディターを包む要素（まだ無ければ null）。
