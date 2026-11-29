@@ -1,13 +1,14 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import type { ComponentType, ReactNode } from "react";
+import { useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import type { MentionPage } from "@/components/note-mention";
 import { useT } from "@/components/i18n-provider";
 import type { CanvasData } from "@/lib/canvas-document";
 import type { CanvasKind } from "@/lib/page-kinds";
 import type { PageSelection } from "@/lib/page-ai/types";
 import type { NoteSaveStatus } from "@/types/notes";
+import { PAGE_EDITOR_LOADERS, loadedPageEditor, type EditorKind } from "@/lib/preload-editor";
 
 // ホワイトボード・スライドのエディターが受け取るもの（docs/architecture/notes-flow.md の「页面类型」）。
 // 保存は NotesWorkspace が持つ保存キュー（ノートと同じ NoteSaveQueue）がする。エディターは変わった本体を onChange で渡すだけ。
@@ -60,8 +61,25 @@ function EditorLoading() {
   return <p className="notes-loading canvas-editor-loading">{t("Loading editor…")}</p>;
 }
 
+// 先読みが済んでいるエディターは next/dynamic（React.lazy）を通さず直接描画する。lazy は読み込み済みでも一度
+// 「Loading editor…」を出し、React は一度出した fallback を約 300ms は保つので、開くたびにその分だけ待たされる。
+// どちらを使うかはマウント時に一度だけ決める（途中で入れ替えるとエディターが作り直される）。
+type PageEditorProps<K extends EditorKind> = ComponentProps<NonNullable<ReturnType<typeof loadedPageEditor<K>>>>;
+
+export function pageEditor<K extends EditorKind>(kind: K, Loading?: ComponentType): ComponentType<PageEditorProps<K>>;
+export function pageEditor(kind: EditorKind, Loading: ComponentType = EditorLoading): ComponentType<Record<string, unknown>> {
+  type Editor = ComponentType<Record<string, unknown>>;
+  const Lazy = dynamic(PAGE_EDITOR_LOADERS[kind] as unknown as () => Promise<{ default: Editor }>, {
+    ssr: false, loading: () => <Loading />,
+  });
+  return function PageEditor(props) {
+    const [Loaded] = useState<Editor | null>(() => loadedPageEditor(kind) as Editor | null);
+    return Loaded ? <Loaded {...props} /> : <Lazy {...props} />;
+  };
+}
+
 export const CANVAS_EDITORS: Partial<Record<CanvasKind, ComponentType<CanvasEditorProps>>> = {
   // ホワイトボード（#152、Excalidraw をもとにしたもの。約 1 MB なので開いた時だけ読む。SSR しない）。
-  whiteboard: dynamic(() => import("@/components/whiteboard/whiteboard-canvas"), { ssr: false, loading: () => <EditorLoading /> }),
-  slides: dynamic(() => import("@/components/slides/slides-editor"), { ssr: false, loading: () => <EditorLoading /> }),
+  whiteboard: pageEditor("whiteboard"),
+  slides: pageEditor("slides"),
 };

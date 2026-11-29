@@ -186,6 +186,16 @@ enum NoteEmbedScripts {
         return "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageTrashed==='function')return e.pageTrashed([\(valid.map(quote).joined(separator: ","))])===true;return false})()"
     }
 
+    /// 让网页先读好接下来可能打开的页面（`window.notefableEmbed.prefetch`，最多 8 篇）。结果是 `"done"`、`"loading"`（网页还没挂好，
+    /// 过一会儿再问）或 `"unsupported"`（旧服务端没有先读）。没有合法的 id 时返回 nil。
+    static func prefetch(_ pages: [(id: String, kind: PageKind)]) -> String? {
+        let entries = pages.filter { isValidTargetId($0.id) }.prefix(8)
+            .map { "{\"id\":\(quote($0.id)),\"kind\":\(quote($0.kind.wire))}" }
+        guard !entries.isEmpty else { return nil }
+        return "(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.prefetch!=='function')return 'unsupported';"
+            + "e.prefetch({\"pages\":[\(entries.joined(separator: ","))]});return 'done'})()"
+    }
+
     /// 打开 AI 生成幻灯片向导的脚本（`window.notefableEmbed.slidesWizard`）。结果是 `"open"`（出来了）、`"loading"`（网页还没挂好，
     /// 过一会儿再问）、`"unsupported"`（旧服务端没有向导）或 `"rejected"`。[source] 里有网页不认的 id 时返回 nil。
     static func slidesWizardOpen(source: SlidesWizardSource, model: String? = nil, reasoning: String? = nil) -> String? {

@@ -233,7 +233,7 @@ final class FixtureLaunch {
             ToastCenter.shared.hide()
         }
         let overlayScenes: Set<ScreenshotScene> = [
-            .modelSheet, .attachSheet, .emojiPicker, .toast, .settingsPage, .storeModels,
+            .modelSheet, .emojiPicker, .toast, .settingsPage, .storeModels,
         ]
         if overlayScenes.contains(previous) {
             ScreenshotHooks.dismissOverlays()
@@ -442,18 +442,6 @@ final class FixtureLaunch {
                     && app.chat.state.activeSessionId == FixtureCatalog.IDs.kyotoSession
                     && !app.chat.state.messages.isEmpty
                     && ScreenshotHooks.isReady(.modelSheet)
-            }
-
-        case .attachSheet:
-            router.selectTab(.chat)
-            if app.chat.state.activeSessionId != FixtureCatalog.IDs.kyotoSession || app.chat.state.messages.isEmpty {
-                app.chat.openSession(FixtureCatalog.IDs.kyotoSession)
-            }
-            return await poll(until: deadline) {
-                router.selectedTab == .chat
-                    && app.chat.state.activeSessionId == FixtureCatalog.IDs.kyotoSession
-                    && !app.chat.state.messages.isEmpty
-                    && ScreenshotHooks.isReady(.attachSheet)
             }
 
         case .settings, .settingsPlan:

@@ -2,6 +2,7 @@ import { isLocale, type Locale } from "@/lib/i18n/locale";
 import { isImageIcon, parseCharacterIcon, saveAppIcon, toCharacterIcon } from "@/lib/app-icon";
 import { parseThemePreference, saveThemePreference, type ThemePreference } from "@/lib/theme";
 import { pageSettingsOf, type NotePage, type NotePageSummary, type NoteSaveStatus, type PageKind } from "@/types/notes";
+import { isPageKind } from "@/lib/page-kinds";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import type { UsageKind, UsageTier } from "@/lib/usage-plans";
@@ -98,6 +99,9 @@ export type EmbedApi = {
   slides: (command: unknown) => boolean;
   // 常駐再利用している /note-embed WebView 内で、ページ全体を再読み込みせずに別ページへ切り替える。
   openPage: (request: unknown) => boolean;
+  // アプリが一覧を出したとき、次に開きそうなページを先に読ませる（JSON 文字列でもよい）：{ pages: [{ id, kind? }] }（先頭から 8 件まで）。
+  // openPage で開くとすぐ表示し、裏で最新版と照合する。アプリはこの関数があるかで、ウェブが対応しているかを見分ける。
+  prefetch: (request: unknown) => boolean;
   // 一覧・チャットへ戻るときに現在のエディター DOM を閉じてメモリを解放し、WebView とキャッシュだけ残す。
   close: () => boolean;
   // アプリ側でゴミ箱へ移したページ（およびサブページ）の ID を知らせ、常駐 WebView 内のキャッシュを消す（未保存の下書きは復元時のため残す）。
@@ -351,6 +355,29 @@ export type OpenPageRequest = {
   reasoning: string | null;
 };
 
+export type PrefetchEntry = { id: string; kind?: PageKind };
+export const MAX_PREFETCH_ENTRIES = 8;
+
+// 先読みの依頼を確かめる。{ pages: [{ id, kind? }] }（JSON 文字列でもよい）。形の合わない項目は飛ばし、同じ ID は 1 回だけ。
+export function parsePrefetchRequest(value: unknown): PrefetchEntry[] | null {
+  let raw: unknown = value;
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch { return null; }
+  }
+  const pages = (raw as { pages?: unknown } | null)?.pages;
+  if (!Array.isArray(pages)) return null;
+  const seen = new Set<string>();
+  const entries: PrefetchEntry[] = [];
+  for (const item of pages) {
+    if (entries.length >= MAX_PREFETCH_ENTRIES) break;
+    const candidate = item as { id?: unknown; kind?: unknown } | null;
+    if (!candidate || typeof candidate.id !== "string" || !REVEAL_TARGET.test(candidate.id) || seen.has(candidate.id)) continue;
+    seen.add(candidate.id);
+    entries.push(isPageKind(candidate.kind) ? { id: candidate.id, kind: candidate.kind } : { id: candidate.id });
+  }
+  return entries;
+}
+
 // 常駐 WebView のページ切り替え依頼を確かめる。ID 文字列か JSON（{ id, reveal?, model?, reasoning? }）を受け付ける。
 export function parseOpenPageRequest(value: unknown): OpenPageRequest | null {
   let raw: unknown = value;
@@ -531,7 +558,7 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateCommand | null
   };
 }
 
-export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, quiz, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
+export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, prefetch, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, quiz, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
   flush: () => Promise<boolean>;
   reveal?: (target: string) => void;
   language?: (locale: Locale) => Promise<boolean>;
@@ -544,6 +571,7 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
   appIcon?: (icon: string | null) => unknown;
   slides?: (command: SlidesCommand) => void;
   openPage?: (request: OpenPageRequest) => void;
+  prefetch?: (entries: PrefetchEntry[]) => void;
   close?: () => void;
   pageTrashed?: (ids: string[]) => void;
   // 開けた・閉じられたら true。
@@ -610,6 +638,13 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
       const request = parseOpenPageRequest(value);
       if (!request) return false;
       openPage(request);
+      return true;
+    },
+    prefetch(value) {
+      if (!prefetch) return false;
+      const entries = parsePrefetchRequest(value);
+      if (!entries) return false;
+      if (entries.length) prefetch(entries);
       return true;
     },
     close() {

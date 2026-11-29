@@ -196,6 +196,17 @@ final class NotesViewModel {
         }
     }
 
+    /// App 启动、回到前台、换身份之后提前读一次列表（还没读到、也没在读时）：之后点“工作区”直接看到列表，不用再等。
+    func preloadList() {
+        if state.loaded || state.loading { return }
+        refresh()
+    }
+
+    /// 接下来最可能打开的页面（最近改过的在前，最多 [limit] 篇）：工作区首页显示着的时候交给网页编辑器先读好。
+    func recentPages(limit: Int) -> [NotePageSummary] {
+        Array(state.pages.sorted { $0.updatedAt > $1.updatedAt }.prefix(max(0, limit)))
+    }
+
     /// 登录或退出后身份变了：清掉列表和打开的笔记，按新身份重新读。
     func onIdentityChanged() {
         identity += 1

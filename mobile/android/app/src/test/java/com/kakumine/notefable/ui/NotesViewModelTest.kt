@@ -195,6 +195,23 @@ class NotesViewModelTest {
     }
 
     @Test
+    fun `preloading reads the list once before the workspace is opened`() = runTest(dispatcher) {
+        val backend = FakeNotes()
+        val vm = NotesViewModel(backend, MemoryPrefs())
+        vm.preloadList()
+        vm.preloadList()
+        advanceUntilIdle()
+        assertEquals(listOf("notes"), backend.calls)
+        assertTrue(vm.state.value.loaded)
+        assertEquals(Workspace.Chat, vm.state.value.workspace)
+
+        // 已经读到了就不再读。
+        vm.preloadList()
+        advanceUntilIdle()
+        assertEquals(listOf("notes"), backend.calls)
+    }
+
+    @Test
     fun `notes in a group that no longer exists count as loose`() = runTest(dispatcher) {
         val backend = FakeNotes().apply { groups.clear() }
         val vm = notesVm(backend)
