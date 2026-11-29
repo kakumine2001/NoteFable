@@ -78,6 +78,23 @@ struct ChatComposer: View {
                 }
             }
         }
+        // 「＋」的系统菜单叠在占位上、放在 GlassEffectContainer 外面：容器里的 Menu 收起时会闪（FORUM 826863）。
+        // 上传附件期间不能再加；外观不变（Android 同样）。
+        .overlayPreferenceValue(ChatAttachAnchorKey.self) { anchor in
+            GeometryReader { proxy in
+                if let anchor {
+                    let rect = proxy[anchor]
+                    ChatAttachMenu(
+                        enabled: !uploading,
+                        onWillPresent: onWillPresent,
+                        onPickFiles: onPickFiles,
+                        onAttachPages: onAttachPages
+                    )
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+                }
+            }
+        }
     }
 
     /// 存储空间不够（网页 StorageLimitPrompt）优先：总要说明原因；未登录时给登录入口。
@@ -124,13 +141,10 @@ struct ChatComposer: View {
                 }
             )
             HStack(spacing: 0) {
-                // 上传附件期间不能再加；外观不变（Android 同样）。
-                ChatAttachMenu(
-                    enabled: !uploading,
-                    onWillPresent: onWillPresent,
-                    onPickFiles: onPickFiles,
-                    onAttachPages: onAttachPages
-                )
+                // 「＋」的位置：菜单本身画在玻璃容器外面（见 composerCard），这里只占位并报出位置。
+                Color.clear
+                    .frame(width: 40, height: 40)
+                    .anchorPreference(key: ChatAttachAnchorKey.self, value: .bounds) { $0 }
                 if let model = state.selectedModel {
                     ChatModelPill(
                         label: model.label,
@@ -150,6 +164,15 @@ struct ChatComposer: View {
                 }
             }
         }
+    }
+}
+
+/// 输入卡里「＋」占位的位置。
+private struct ChatAttachAnchorKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
     }
 }
 

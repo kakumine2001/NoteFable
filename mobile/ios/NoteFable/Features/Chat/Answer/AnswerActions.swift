@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 // "…"的菜单是系统原生菜单（`NFIconMenu`，iOS 26+ Liquid Glass），点了一项菜单就收起：
 // 重新生成、在新聊天中分支（已经保存到服务端的回答才有；这个聊天在发送或生成时不能点）、存到笔记（保存中不能点、
 // 存好后弹提示条，再打开菜单时这一项变 ✓ 并多出"打开已保存的笔记"）、画成图（Workflow；已经保存到服务端的回答才有）、
-// 下载对话、报告回答。
+// 下载对话（读取期间弹提示条）、报告回答。
 // 错误和网页一样只有一处：任何一个操作开始时清掉上一条，显示在操作行下方。
 // 这一行的状态跟着列表项的 key（对账把 local-N 换成服务端 ID 时不变）；"存到笔记"的状态在 App 级的 `AnswerExportStore`。
 
@@ -224,6 +224,8 @@ struct AnswerActions: View {
         if downloading { return }
         downloading = true
         menuError = nil
+        // 菜单已经收起：读取对话期间用提示条说一声。
+        Toast.show(L("downloading"))
         let exports = app.answerExports
         downloadTask = Task { @MainActor in
             do {

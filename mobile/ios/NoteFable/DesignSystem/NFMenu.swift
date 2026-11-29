@@ -93,18 +93,20 @@ enum NFMenuBuilder<Element> {
 }
 
 /// 系统菜单里的内容。一般用 `NFMenu` / `NFIconMenu`；要和别的原生菜单内容（`Picker` 等）混排时直接放进 `Menu { }`。
+/// 菜单的数据在这个视图自己的 `body` 里才算：数据读到的状态变了只重画菜单内容，不重画放按钮的那个视图。
 @MainActor
 struct NFMenuItems: View {
-    private let sections: [NFMenuSection]
+    private let build: () -> [NFMenuSection]
 
-    init(_ sections: [NFMenuSection]) {
-        // 空的段不显示；按位置重新编号，保证 `ForEach` 的标识不重复。
-        self.sections = sections.filter { !$0.items.isEmpty }.enumerated().map { index, section in
-            NFMenuSection(id: index, title: section.title, items: section.items)
-        }
+    init(@NFMenuBuilder<NFMenuSection> _ sections: @escaping () -> [NFMenuSection]) {
+        self.build = sections
     }
 
     var body: some View {
+        // 空的段不显示；按位置重新编号，保证 `ForEach` 的标识不重复。
+        let sections = build().filter { !$0.items.isEmpty }.enumerated().map { index, section in
+            NFMenuSection(id: index, title: section.title, items: section.items)
+        }
         ForEach(sections) { section in
             if let title = section.title {
                 Section(title) { rows(section.items) }
@@ -171,20 +173,21 @@ private struct NFMenuRow: View {
 }
 
 /// 系统原生菜单（iOS 26+ Liquid Glass）。`label` 是点开它的按钮的样子；项目按写的顺序排，不因为往上弹而倒过来。
-/// 按钮自己带玻璃底时要放在 `NFGlassContainer` 外面（系统 `Menu` 放在 `GlassEffectContainer` 里收起时会闪，FORUM 826863）。
+/// 要放在 `NFGlassContainer` 外面（系统 `Menu` 放在 `GlassEffectContainer` 里收起时会闪，FORUM 826863）；
+/// 按钮在玻璃卡里面时，在卡里占位、把菜单叠在容器外面（`ChatComposer` 的「＋」）。
 @MainActor
 struct NFMenu<MenuLabel: View>: View {
     private let accessibilityLabel: String
-    private let sections: [NFMenuSection]
+    private let sections: () -> [NFMenuSection]
     private let label: MenuLabel
 
     init(
         _ accessibilityLabel: String,
-        @NFMenuBuilder<NFMenuSection> sections: () -> [NFMenuSection],
+        @NFMenuBuilder<NFMenuSection> sections: @escaping () -> [NFMenuSection],
         @ViewBuilder label: () -> MenuLabel
     ) {
         self.accessibilityLabel = accessibilityLabel
-        self.sections = sections()
+        self.sections = sections
         self.label = label()
     }
 
@@ -209,7 +212,7 @@ struct NFIconMenu: View {
     private let strokeWidth: CGFloat
     private let color: Color
     private let disabledColor: Color
-    private let sections: [NFMenuSection]
+    private let sections: () -> [NFMenuSection]
 
     init(
         _ icon: [String],
@@ -219,7 +222,7 @@ struct NFIconMenu: View {
         strokeWidth: CGFloat = 2,
         color: Color = Sm.muted,
         disabledColor: Color = Sm.faint,
-        @NFMenuBuilder<NFMenuSection> sections: () -> [NFMenuSection]
+        @NFMenuBuilder<NFMenuSection> sections: @escaping () -> [NFMenuSection]
     ) {
         self.icon = icon
         self.label = label
@@ -228,11 +231,11 @@ struct NFIconMenu: View {
         self.strokeWidth = strokeWidth
         self.color = color
         self.disabledColor = disabledColor
-        self.sections = sections()
+        self.sections = sections
     }
 
     var body: some View {
-        NFMenu(label, sections: { sections }) {
+        NFMenu(label, sections: sections) {
             NFIconButtonLabel(icon: icon, iconSize: iconSize, strokeWidth: strokeWidth, color: color, disabledColor: disabledColor)
                 .frame(width: size, height: size)
                 .contentShape(Rectangle())
