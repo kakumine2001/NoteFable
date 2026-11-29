@@ -25,6 +25,8 @@ final class NotesViewModel {
     /// 目标页打开后由界面清掉（`linkSwitchShown`）；没打开成（没找到、被别的操作取代）时这里清掉。
     private(set) var linkSwitching = false
     @ObservationIgnored private var linkRun = 0
+    /// 经链接要换到的页面。等刷新的时候用户自己点开了别的页面，就照常做推入。
+    @ObservationIgnored private var linkTarget: String?
 
     /// 编辑器打开时由界面设置：让网页立刻保存，返回是否已经没有未保存的内容。
     /// 离开、切换笔记、切到聊天之前都先调用；没有编辑器（还没加载完）时视为已保存。抛错算没保存。
@@ -309,6 +311,7 @@ final class NotesViewModel {
     /// 已经开着这一篇时不重新加载，交给开着的编辑器就地定位（[revealInEditor]）。
     func openNote(_ id: String, title: String? = nil, icon: String? = nil, kind: PageKind = .note, reveal: String? = nil) {
         let current = state
+        if linkSwitching && id != linkTarget { linkSwitching = false }
         if current.open?.id == id {
             if current.workspace != .notes { update { $0.workspace = .notes } }
             if let reveal, !reveal.isEmpty { revealInEditor?(reveal) }
@@ -353,6 +356,7 @@ final class NotesViewModel {
             linkRun += 1
             let run = linkRun
             linkSwitching = state.workspace == .notes && state.open != nil
+            linkTarget = id
             update {
                 $0.workspace = .notes
                 $0.open = nil
