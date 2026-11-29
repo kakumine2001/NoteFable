@@ -133,9 +133,10 @@ final class NoteEditorPool {
                 backLeaving = true
                 backDrag = nil
             }
-            // 页面没关掉（网页没回应等）：过一会儿把编辑页放回来，不把人留在空白的列表上。
+            // 页面一直没关掉（网页没回应等）：把编辑页放回来，不把人留在点不动的列表上。
+            // 比保存的等待上限（15 秒）长，保存慢的时候不会先弹回来又滑走。
             backDragTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: .seconds(20))
                 if Task.isCancelled { return }
                 self?.backDragCancelled()
             }
@@ -153,23 +154,12 @@ final class NoteEditorPool {
         }
     }
 
-    /// 页面开着 / 关掉的状态变了。关掉：等滑出的动画走完再清（马上清的话，正在退场的编辑页会跳回屏幕里）。
-    /// 打开：马上清，新页面从行尾滑进来。
-    func backDragSettled(pageOpen: Bool) {
+    /// 页面关掉或打开了：拖动的状态清掉（不做动画。拖出去的编辑页是在屏幕外直接摘掉的）。
+    func backDragReset() {
         backDragTask?.cancel()
         backDragTask = nil
-        guard backDrag != nil || backLeaving else { return }
-        if pageOpen {
-            backDrag = nil
-            backLeaving = false
-            return
-        }
-        backDragTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
-            if Task.isCancelled { return }
-            self?.backDrag = nil
-            self?.backLeaving = false
-        }
+        if backDrag != nil { backDrag = nil }
+        if backLeaving { backLeaving = false }
     }
 
     /// 离开编辑页或全屏向导但保留热缓存：卸载编辑器 DOM，开始 30 分钟空闲倒计时，到期未重开则换一个新的。
@@ -1613,7 +1603,9 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private var backLeavesPage: Bool {
         let state = app.notes.state
         if router.drawerOpen || state.presenting || UIAccessibility.isReduceMotionEnabled { return false }
-        if state.slidesWizard?.shown == true || state.aiGenerate?.shown == true || state.pptxImport?.shown == true || state.reviewQuiz?.shown == true { return false }
+        // 向导、AI 生成、导入正要打开或开着，测验开着：返回先处理它们。别的导航正在进行时“返回列表”会被忽略。
+        if state.slidesWizard != nil || state.aiGenerate != nil || state.pptxImport != nil || state.reviewQuiz?.shown == true { return false }
+        if app.notes.isNavigating { return false }
         guard let webView, activeEditor != nil else { return false }
         return !(webView.canGoBack && webView.backForwardList.backList.count > historyFloor)
     }
@@ -1632,17 +1624,30 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             let dragging = edgeDragging
             edgeDragging = false
             let speed = recognizer.velocity(in: view).x * forward
-            let far = dragging ? distance > view.bounds.width * NotePagePush.commitFraction : distance > 48
-            guard far || speed > NotePagePush.commitSpeed else {
-                if dragging { onBackDrag(.cancelled) }
+            guard dragging else {
+                guard distance > 48 || speed > NotePagePush.commitSpeed else { return }
+                // 晚一拍再看：同一次滑动如果打开了抽屉，就不再离开笔记。
+                Task { @MainActor [weak self] in
+                    self?.goBack()
+                }
                 return
             }
-            if dragging { onBackDrag(.committed) }
-            // 晚一拍再看：同一次滑动如果打开了抽屉，就不再离开笔记。
+            // 拖得够远并且松手时没有往回甩，或者往里甩得够快：返回。
+            let far = distance > view.bounds.width * NotePagePush.commitFraction && speed > -NotePagePush.commitSpeed
+            guard far || speed > NotePagePush.commitSpeed, !router.drawerOpen else {
+                onBackDrag(.cancelled)
+                return
+            }
+            onBackDrag(.committed)
+            // 等编辑页滑出屏幕再关页面（保存快的时候页面马上就关，滑到一半就没了）。
             Task { @MainActor [weak self] in
+                try? await Task.sleep(for: NotePagePush.leaveDuration)
                 guard let self else { return }
-                if dragging, self.router.drawerOpen { self.onBackDrag(.cancelled) }
-                self.goBack()
+                if self.backLeavesPage {
+                    self.goBack()
+                } else {
+                    self.onBackDrag(.cancelled)
+                }
             }
         case .cancelled, .failed:
             if edgeDragging {
