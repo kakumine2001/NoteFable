@@ -72,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -1561,8 +1562,12 @@ fun NoteEditorScreen(
             Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 10.4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TopIconButton(Lucide.Menu, stringResource(R.string.open_menu), onMenu)
-            Spacer(Modifier.width(12.dp))
+            // 手机宽度（网页的 640 以下）行首只有 "<"：抽屉和检索回到列表再开。宽窗口和网页一样留着菜单和搜索。
+            val wideBar = LocalConfiguration.current.screenWidthDp >= 640
+            if (wideBar) {
+                TopIconButton(Lucide.Menu, stringResource(R.string.open_menu), onMenu)
+                Spacer(Modifier.width(12.dp))
+            }
             TopIconButton(Lucide.ChevronLeft, stringResource(R.string.all_notes), onBack, iconSize = 22.dp)
             Spacer(Modifier.width(12.dp))
             Box(Modifier.size(20.dp), Alignment.Center) { NoteIcon(open.icon, 15.sp, 15.dp, Sm.Muted, kind) }
@@ -1573,8 +1578,10 @@ fun NoteEditorScreen(
                 color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.width(8.dp))
-            TopIconButton(Lucide.Search, stringResource(R.string.search_chats_and_notes), onSearch)
-            Spacer(Modifier.width(8.dp))
+            if (wideBar) {
+                TopIconButton(Lucide.Search, stringResource(R.string.search_chats_and_notes), onSearch)
+                Spacer(Modifier.width(8.dp))
+            }
             // 锁定中（网页 .notes-locked-button，手机只有锁的图标）：高 32、左右 8、圆角 6、Lock 14 灰；点一下解锁。
             if (page?.locked == true && menu != null) {
                 val unlock = stringResource(R.string.pg_unlock_page)
