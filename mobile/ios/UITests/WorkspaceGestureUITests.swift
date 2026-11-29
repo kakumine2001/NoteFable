@@ -84,6 +84,7 @@ final class WorkspaceGestureUITests: XCTestCase {
             waitUntil(timeout: 3.0) { notes.isSelected },
             "Swiping content left from All should select Notes (all=\(all.isSelected), notes=\(notes.isSelected), whiteboards=\(whiteboards.isSelected))"
         )
+        assertNoteEditorDidNotOpen(in: app)
 
         // 再次手指向左移动：Notes → Whiteboards
         swipeHorizontal(in: app, fromXRatio: 0.82, toXRatio: 0.18, y: y)
@@ -91,6 +92,7 @@ final class WorkspaceGestureUITests: XCTestCase {
             waitUntil(timeout: 3.0) { whiteboards.isSelected },
             "Swiping content left from Notes should select Whiteboards (all=\(all.isSelected), notes=\(notes.isSelected), whiteboards=\(whiteboards.isSelected))"
         )
+        assertNoteEditorDidNotOpen(in: app)
 
         // 手指向右移动：Whiteboards → Notes
         swipeHorizontal(in: app, fromXRatio: 0.18, toXRatio: 0.82, y: y)
@@ -98,11 +100,12 @@ final class WorkspaceGestureUITests: XCTestCase {
             waitUntil(timeout: 3.0) { notes.isSelected },
             "Swiping content right from Whiteboards should return to Notes (all=\(all.isSelected), notes=\(notes.isSelected), whiteboards=\(whiteboards.isSelected))"
         )
+        assertNoteEditorDidNotOpen(in: app)
     }
 
     // MARK: - (c) All 页右滑打开侧栏
 
-    /// (c) 在 All 上内容区向右滑 → 打开侧栏抽屉。
+    /// (c) 在 All 上内容区向右滑 → 打开侧栏抽屉，且不误打开笔记编辑页。
     func testCSwipeRightOnAllOpensSidebar() throws {
         let app = launchWorkspace(language: "en", locale: "en_US")
         let all = filterButton("all", in: app)
@@ -118,6 +121,12 @@ final class WorkspaceGestureUITests: XCTestCase {
             waitUntil(timeout: 3.0) { closeSidebar.exists && closeSidebar.isHittable },
             "Swiping right on All content should open the sidebar drawer"
         )
+        closeSidebar.tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 3.0) { all.exists && all.isSelected },
+            "Closing sidebar after drawer swipe should still show Workspace home on All"
+        )
+        assertNoteEditorDidNotOpen(in: app)
     }
 
     // MARK: - (d) 纵向滚动列表不切类型
@@ -301,6 +310,85 @@ final class WorkspaceGestureUITests: XCTestCase {
         )
     }
 
+    // MARK: - (i) Notes 页右滑回到 All 且不打开侧栏
+
+    /// (i) 在第二页 Notes 上向右滑内容区：回到 All，且不会打开侧栏抽屉或笔记编辑页。
+    func testIRightSwipeOnNotesReturnsToAllWithoutOpeningSidebar() throws {
+        let app = launchWorkspace(language: "en", locale: "en_US")
+        let all = filterButton("all", in: app)
+        let notes = filterButton("note", in: app)
+        let closeSidebar = app.buttons["sidebar.closeButton"]
+
+        XCTAssertTrue(all.isSelected, "Expected All to start selected")
+        let y = contentSwipeY(in: app)
+
+        // 先左滑进入第二页 Notes。
+        swipeHorizontal(in: app, fromXRatio: 0.82, toXRatio: 0.18, y: y)
+        XCTAssertTrue(waitUntil(timeout: 3.0) { notes.isSelected }, "Expected swipe left to select Notes")
+
+        // 在 Notes 上向右滑：应退回 All，绝不拉出侧栏抽屉。
+        swipeHorizontal(in: app, fromXRatio: 0.18, toXRatio: 0.82, y: y)
+        XCTAssertTrue(
+            waitUntil(timeout: 3.0) { all.isSelected },
+            "Swiping right on Notes should return to All (all=\(all.isSelected), notes=\(notes.isSelected))"
+        )
+        XCTAssertFalse(notes.isSelected, "Notes should no longer be selected after returning to All")
+        XCTAssertFalse(
+            closeSidebar.exists && closeSidebar.isHittable,
+            "Swiping right on Notes must not open the sidebar drawer"
+        )
+        assertNoteEditorDidNotOpen(in: app)
+    }
+
+    // MARK: - (j) 从笔记行起手的水平翻页与拉抽屉都不误开编辑页
+
+    /// (j) 明确从可点击的笔记行（带长按排序把手）起手左滑翻页与右滑开抽屉：两次均不得误打开笔记编辑页。
+    func testJHorizontalSwipeOnNoteRowDoesNotOpenEditor() throws {
+        let app = launchWorkspace(language: "en", locale: "en_US")
+        let all = filterButton("all", in: app)
+        let notes = filterButton("note", in: app)
+        let closeSidebar = app.buttons["sidebar.closeButton"]
+        let noteRow = app.buttons["workspace.noteRow.fx-page-trip"]
+
+        XCTAssertTrue(all.isSelected, "Expected All to start selected")
+        XCTAssertTrue(noteRow.waitForExistence(timeout: 5), "Expected Travel note row to exist")
+        let rowFrame = noteRow.frame
+        XCTAssertGreaterThan(rowFrame.width, 80, "Expected note row button to have full row width")
+
+        // 1. 翻页情形：从笔记行内向左横滑 → 切到 Notes，不打开笔记编辑页。
+        let pagerStart = coordinate(x: rowFrame.maxX - 20, y: rowFrame.midY, in: app)
+        let pagerEnd = coordinate(x: app.frame.minX + 24, y: rowFrame.midY, in: app)
+        dragFinger(from: pagerStart, to: pagerEnd, duration: 0.02, velocity: 650)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 3.0) { notes.isSelected },
+            "Swiping left starting on a note row should switch to Notes"
+        )
+        assertNoteEditorDidNotOpen(in: app)
+
+        // 回到 All 并确认笔记行重新可见。
+        all.tap()
+        XCTAssertTrue(waitUntil(timeout: 3.0) { all.isSelected }, "Expected tapping All to return to All")
+        XCTAssertTrue(noteRow.waitForExistence(timeout: 3), "Expected note row back on All")
+        let drawerRowFrame = noteRow.frame
+
+        // 2. 抽屉情形：从笔记行内向右横滑 → 打开侧栏，关闭侧栏后仍停在工作区首页，未打开笔记编辑页。
+        let drawerStart = coordinate(x: drawerRowFrame.minX + 24, y: drawerRowFrame.midY, in: app)
+        let drawerEnd = coordinate(x: app.frame.maxX - 24, y: drawerRowFrame.midY, in: app)
+        dragFinger(from: drawerStart, to: drawerEnd, duration: 0.02, velocity: 650)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 3.0) { closeSidebar.exists && closeSidebar.isHittable },
+            "Swiping right starting on a note row on All should open the sidebar"
+        )
+        closeSidebar.tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 3.0) { all.exists && all.isSelected },
+            "Closing sidebar after swiping right on a note row must return to Workspace home, not the note editor"
+        )
+        assertNoteEditorDidNotOpen(in: app)
+    }
+
     // MARK: - 辅助方法
 
     private func launchWorkspace(language: String, locale: String) -> XCUIApplication {
@@ -308,7 +396,6 @@ final class WorkspaceGestureUITests: XCTestCase {
         app.launchArguments = [
             "-NFFixtures", "YES",
             "-NFFixtureScene", "workspace",
-            "-NFGestureDebug", "YES",
             "-AppleLanguages", "(\(language))",
             "-AppleLocale", locale,
         ]
@@ -328,9 +415,34 @@ final class WorkspaceGestureUITests: XCTestCase {
     }
 
     private func aiPromptField(in app: XCUIApplication) -> XCUIElement {
-        let tv = app.textViews["workspace.aiPrompt"]
-        if tv.waitForExistence(timeout: 1.5) { return tv }
-        return app.textFields["workspace.aiPrompt"]
+        let tf = app.textFields["workspace.aiPrompt"]
+        if tf.exists || tf.waitForExistence(timeout: 1.5) { return tf }
+        return app.textViews["workspace.aiPrompt"]
+    }
+
+    private func assertNoteEditorDidNotOpen(
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertTrue(
+            app.buttons["workspace.filter.all"].exists,
+            "Expected Workspace home filter bar to remain visible (note editor must not open)",
+            file: file,
+            line: line
+        )
+        XCTAssertFalse(
+            app.buttons["Version history"].exists,
+            "Note editor ('Version history') must not open from a horizontal swipe",
+            file: file,
+            line: line
+        )
+        XCTAssertFalse(
+            app.buttons["Page options"].exists,
+            "Note editor ('Page options') must not open from a horizontal swipe",
+            file: file,
+            line: line
+        )
     }
 
     private func center(of element: XCUIElement, in app: XCUIApplication) -> XCUICoordinate {

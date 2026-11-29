@@ -16,7 +16,10 @@ import WebKit
 final class WorkspacePagerPanGestureRecognizer: UIPanGestureRecognizer {
     weak var evaluator: WorkspacePagerProbeView?
     private var startInProbe: CGPoint?
-    private var moveLogCount = 0
+    /// 从触摸落下起在 `evaluator` 坐标系里的真实累计位移：
+    /// UIKit 的 `UIPanGestureRecognizer` 会在 `gestureRecognizerShouldBegin` 前先扣除约 10pt 滞后阈值，
+    /// 导致 `translation(in:)` 仅剩 1–7pt 而误判未达起拖距离；用真实位移才能在 60Hz / 120Hz 下稳定起拖。
+    private(set) var rawDeltaInProbe: CGPoint?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
@@ -26,28 +29,23 @@ final class WorkspacePagerPanGestureRecognizer: UIPanGestureRecognizer {
         }
         if state == .possible, let touch = touches.first, let probe = evaluator {
             startInProbe = touch.location(in: probe)
-            moveLogCount = 0
-            NFGestureDebugLog.log("PAGER touchesBegan state=\(state.rawValue) start=\(startInProbe!) idx=\(probe.currentIndex) handsOff=\(probe.handsOffLeadingToDrawer)")
+            rawDeltaInProbe = .zero
         }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         if state == .possible, let start = startInProbe, let probe = evaluator, let touch = touches.first {
             let current = touch.location(in: probe)
-            let dx = Double(current.x - start.x)
-            let dy = Double(current.y - start.y)
+            let delta = CGPoint(x: current.x - start.x, y: current.y - start.y)
+            rawDeltaInProbe = delta
             let decision = WorkspacePagerLogic.evaluateStart(
-                dx: dx,
-                dy: dy,
+                dx: Double(delta.x),
+                dy: Double(delta.y),
                 currentIndex: probe.currentIndex,
                 pageCount: probe.pageCount,
                 rtl: probe.rtl,
                 handsOffLeadingToDrawer: probe.handsOffLeadingToDrawer
             )
-            if moveLogCount < 5 || decision == .fail {
-                moveLogCount += 1
-                NFGestureDebugLog.log("PAGER touchesMoved#\(moveLogCount) state=\(state.rawValue) dx=\(String(format: "%.1f", dx)) dy=\(String(format: "%.1f", dy)) dec=\(decision) tr=\(translation(in: probe))")
-            }
             if decision == .fail {
                 state = .failed
                 return
@@ -57,10 +55,9 @@ final class WorkspacePagerPanGestureRecognizer: UIPanGestureRecognizer {
     }
 
     override func reset() {
-        NFGestureDebugLog.log("PAGER reset prevState=\(state.rawValue) hadStart=\(startInProbe != nil)")
         super.reset()
         startInProbe = nil
-        moveLogCount = 0
+        rawDeltaInProbe = nil
         evaluator?.resetCompetingGestures()
     }
 }
@@ -199,7 +196,6 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
         target.addGestureRecognizer(pan)
         host = target
         recognizer = pan
-        NFGestureDebugLog.log("PAGER attach target=\(type(of: target)) bounds=\(bounds) safe=\(safeAreaInsets) pageCount=\(pageCount) enabled=\(pan.isEnabled)")
     }
 
     func detach() {
@@ -218,45 +214,30 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === self.recognizer else { return true }
-        guard window != nil, let host else {
-            NFGestureDebugLog.log("PAGER shouldReceive=false reason=noWindowOrHost")
-            return false
-        }
-        guard interactionEnabled, pageCount > 1 else {
-            NFGestureDebugLog.log("PAGER shouldReceive=false reason=disabled enabled=\(interactionEnabled) pageCount=\(pageCount)")
-            return false
-        }
-        guard !ReorderDragSession.isActive, !DrawerSwipeExclusionRegistry.shared.isSlideActive else {
-            NFGestureDebugLog.log("PAGER shouldReceive=false reason=activeOther")
-            return false
-        }
+        guard window != nil, let host else { return false }
+        guard interactionEnabled, pageCount > 1 else { return false }
+        guard !ReorderDragSession.isActive, !DrawerSwipeExclusionRegistry.shared.isSlideActive else { return false }
 
         if let touchView = touch.view, !touchView.isDescendant(of: host) {
-            NFGestureDebugLog.log("PAGER shouldReceive=false reason=notDescendant touchView=\(type(of: touchView)) host=\(type(of: host))")
             return false
         }
         let rootVC = rootViewController(from: host)
         if let rootVC, hasActiveModalPresentation(in: rootVC) {
-            NFGestureDebugLog.log("PAGER shouldReceive=false reason=modal")
             return false
         }
         if hitsVisibleTabBar(touch, from: rootVC) {
-            NFGestureDebugLog.log("PAGER shouldReceive=false reason=tabBar")
             return false
         }
         if DrawerSwipeExclusionRegistry.shared.contains(touch) {
-            NFGestureDebugLog.log("PAGER shouldReceive=false reason=excluded")
             return false
         }
         // `self` 铺在顶栏安全区之下、底栏安全区之上的内容区里：落点必须在扣除安全区后的内容可见范围内。
-        guard DrawerSwipeExclusionRegistry.isVisiblyHit(self, by: touch, debugTag: "PAGER") else {
+        guard DrawerSwipeExclusionRegistry.isVisiblyHit(self, by: touch) else {
             return false
         }
         let contentBounds = bounds.inset(by: safeAreaInsets)
-        let localPt = touch.location(in: self)
         guard contentBounds.width > 0, contentBounds.height > 0,
-              contentBounds.contains(localPt) else {
-            NFGestureDebugLog.log("PAGER shouldReceive=false reason=contentBounds pt=\(localPt) bounds=\(bounds) safe=\(safeAreaInsets) content=\(contentBounds)")
+              contentBounds.contains(touch.location(in: self)) else {
             return false
         }
 
@@ -265,17 +246,14 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
         while let current = node, current !== host {
             if current is UITabBar || current is UITextField || current is UISlider
                 || current is UISwitch || current is UISegmentedControl || current is UIDatePicker {
-                NFGestureDebugLog.log("PAGER shouldReceive=false reason=control(\(type(of: current)))")
                 return false
             }
             if let textView = current as? UITextView {
                 if textView.isEditable || textView.selectedRange.length > 0 {
-                    NFGestureDebugLog.log("PAGER shouldReceive=false reason=textView editable=\(textView.isEditable)")
                     return false
                 }
             } else if let scrollView = current as? UIScrollView {
                 if scrollView.isDecelerating {
-                    NFGestureDebugLog.log("PAGER shouldReceive=false reason=decelerating")
                     return false
                 }
                 let inset = scrollView.adjustedContentInset
@@ -286,14 +264,12 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
                     boundsWidth: Double(scrollView.bounds.width),
                     horizontalInset: Double(inset.left + inset.right)
                 ) {
-                    NFGestureDebugLog.log("PAGER shouldReceive=false reason=hScroll sv=\(type(of: scrollView)) alwaysBounceH=\(scrollView.alwaysBounceHorizontal) contentW=\(scrollView.contentSize.width) boundsW=\(scrollView.bounds.width) hInset=\(inset.left + inset.right)")
                     return false
                 }
             }
             node = current.superview
         }
 
-        NFGestureDebugLog.log("PAGER shouldReceive=TRUE pt=\(localPt) touchView=\(touch.view.map { "\(type(of: $0))" } ?? "nil") idx=\(currentIndex)")
         return true
     }
 
@@ -301,16 +277,15 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
         guard gestureRecognizer === self.recognizer else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+        guard let pan = gestureRecognizer as? WorkspacePagerPanGestureRecognizer else { return false }
         guard interactionEnabled, pageCount > 1, !ReorderDragSession.isActive, !DrawerSwipeExclusionRegistry.shared.isSlideActive else {
-            NFGestureDebugLog.log("PAGER shouldBegin=false reason=guard")
             return false
         }
-        let translation = pan.translation(in: self)
+        let delta = pan.rawDeltaInProbe ?? pan.translation(in: self)
         let velocity = pan.velocity(in: self)
-        let ok = WorkspacePagerLogic.shouldBeginOnPan(
-            dx: Double(translation.x),
-            dy: Double(translation.y),
+        return WorkspacePagerLogic.shouldBeginOnPan(
+            dx: Double(delta.x),
+            dy: Double(delta.y),
             velocityX: Double(velocity.x),
             velocityY: Double(velocity.y),
             currentIndex: currentIndex,
@@ -318,8 +293,6 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
             rtl: rtl,
             handsOffLeadingToDrawer: handsOffLeadingToDrawer
         )
-        NFGestureDebugLog.log("PAGER shouldBegin=\(ok) tr=\(translation) vel=\(velocity) idx=\(currentIndex) handsOff=\(handsOffLeadingToDrawer)")
-        return ok
     }
 
     func gestureRecognizer(
@@ -327,13 +300,13 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
-        guard gestureRecognizer.state == .possible else {
-            NFGestureDebugLog.log("PAGER sim=false(state=\(gestureRecognizer.state.rawValue)) other=\(type(of: otherGestureRecognizer))(\(otherGestureRecognizer.state.rawValue))")
-            return false
+        if gestureRecognizer.state == .possible {
+            return competingGestures.shouldAllowSimultaneous(with: otherGestureRecognizer)
         }
-        let ok = competingGestures.shouldAllowSimultaneous(with: otherGestureRecognizer)
-        NFGestureDebugLog.log("PAGER sim=\(ok) other=\(type(of: otherGestureRecognizer))(state=\(otherGestureRecognizer.state.rawValue),view=\(otherGestureRecognizer.view.map { "\(type(of: $0))" } ?? "nil"))")
-        return ok
+        if gestureRecognizer.state == .began {
+            competingGestures.cancelIfCompeting(otherGestureRecognizer)
+        }
+        return false
     }
 
     func gestureRecognizer(
@@ -353,10 +326,7 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
         // 非首页右滑时由分页器胜出，阻止侧栏抽屉同时拉出；首页紧凑布局下分页器会提前失败交还抽屉。
-        if otherGestureRecognizer is DrawerOpenPanGestureRecognizer {
-            NFGestureDebugLog.log("PAGER beReqFailBy=TRUE other=DrawerOpenPan")
-            return true
-        }
+        if otherGestureRecognizer is DrawerOpenPanGestureRecognizer { return true }
         guard let scrollView = otherGestureRecognizer.view as? UIScrollView,
               otherGestureRecognizer === scrollView.panGestureRecognizer,
               !(scrollView is UITextView)
@@ -376,7 +346,6 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
         if isInsideWebView(scrollView) {
             return false
         }
-        NFGestureDebugLog.log("PAGER beReqFailBy=TRUE other=ScrollPan(\(type(of: scrollView)))")
         return true
     }
 
@@ -385,7 +354,6 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
-            NFGestureDebugLog.log("PAGER handlePan BEGAN tr=\(pan.translation(in: self))")
             competingGestures.cancelCompetingRecognizers()
             let translation = pan.translation(in: self)
             beganDeltaX = Double(translation.x)
@@ -631,6 +599,7 @@ final class WorkspaceScrollTrackerView: UIView {
             sizeObservation = nil
             return
         }
+        guard sv.bounds.height > 0 else { return }
         let inset = sv.adjustedContentInset
         let minY = -inset.top
         let maxY = max(minY, sv.contentSize.height + inset.bottom - sv.bounds.height)

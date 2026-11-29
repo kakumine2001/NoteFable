@@ -146,7 +146,7 @@ struct NotesHomeView: View {
                 }
                 .background {
                     WorkspacePagerGestureProbe(
-                        isEnabled: pageOptions.count > 1 && !nothing,
+                        isEnabled: router.selectedTab == .workspace && pageOptions.count > 1 && !nothing,
                         currentIndex: activeIndex,
                         pageCount: pageOptions.count,
                         pageWidth: pageWidth,
@@ -1605,6 +1605,7 @@ private struct NotesHomeItem: View {
             }
             .buttonStyle(.pressable(cornerRadius: 0))
             .disabled(busy)
+            .accessibilityIdentifier("workspace.noteRow.\(pageId)")
             .reorderHandle(pageId, in: reorder, locked: busy || flat || state.moveBusy.contains(pageId))
             Button {
                 dialog = .move(pageId: pageId)
@@ -1665,6 +1666,7 @@ private struct NotesHomeFavoriteItem: View {
         }
         .buttonStyle(.pressable(cornerRadius: 0))
         .disabled(busy)
+        .accessibilityIdentifier("workspace.favoriteRow.\(pageId)")
         .overlay(alignment: .top) {
             if showTopDivider { NFDivider() }
         }

@@ -47,50 +47,29 @@ final class DrawerSwipeExclusionRegistry {
 
     /// 检查 `touch` 是否命中 `view` 且所有祖先可见、未在裁切框或滚动区遮挡安全区之外，
     /// 并确认 `touch.view` 属于同一 `UIViewController` 子树（防止非激活标签页或遮罩后面的视图误命中）。
-    static func isVisiblyHit(_ view: UIView, by touch: UITouch, debugTag: String? = nil) -> Bool {
-        guard let window = view.window, window === touch.window else {
-            if let debugTag { NFGestureDebugLog.log("\(debugTag) isVisiblyHit=false reason=windowMismatch") }
-            return false
-        }
-        guard view.bounds.width > 0, view.bounds.height > 0 else {
-            if let debugTag { NFGestureDebugLog.log("\(debugTag) isVisiblyHit=false reason=zeroBounds bounds=\(view.bounds)") }
-            return false
-        }
+    static func isVisiblyHit(_ view: UIView, by touch: UITouch) -> Bool {
+        guard let window = view.window, window === touch.window else { return false }
+        guard view.bounds.width > 0, view.bounds.height > 0 else { return false }
         let local = touch.location(in: view)
-        guard view.bounds.contains(local) else {
-            if let debugTag { NFGestureDebugLog.log("\(debugTag) isVisiblyHit=false reason=outsideBounds local=\(local) bounds=\(view.bounds)") }
-            return false
-        }
+        guard view.bounds.contains(local) else { return false }
 
         if let ownerRoot = nearestViewControllerView(of: view),
            let touchView = touch.view,
            !touchView.isDescendant(of: ownerRoot) {
-            if let debugTag {
-                NFGestureDebugLog.log("\(debugTag) isVisiblyHit=false reason=vcMismatch ownerRoot=\(type(of: ownerRoot)) touchView=\(type(of: touchView))")
-            }
             return false
         }
 
         var current: UIView? = view
         while let node = current {
-            if node.isHidden || node.alpha <= 0.01 {
-                if let debugTag { NFGestureDebugLog.log("\(debugTag) isVisiblyHit=false reason=hidden node=\(type(of: node))") }
-                return false
-            }
+            if node.isHidden || node.alpha <= 0.01 { return false }
             if let scrollView = node as? UIScrollView {
                 // 滚到浮动顶栏 / 底栏安全区后面的内容不算可见命中，避免滚走后的控件挡住顶栏手势。
                 let visible = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
                 if !visible.contains(touch.location(in: scrollView)) {
-                    if let debugTag {
-                        NFGestureDebugLog.log("\(debugTag) isVisiblyHit=false reason=scrollInset sv=\(type(of: scrollView)) pt=\(touch.location(in: scrollView)) visible=\(visible)")
-                    }
                     return false
                 }
             } else if node.clipsToBounds {
                 if !node.bounds.contains(touch.location(in: node)) {
-                    if let debugTag {
-                        NFGestureDebugLog.log("\(debugTag) isVisiblyHit=false reason=clips node=\(type(of: node)) pt=\(touch.location(in: node)) bounds=\(node.bounds)")
-                    }
                     return false
                 }
             }
@@ -118,7 +97,10 @@ final class DrawerSwipeExclusionRegistry {
 final class DrawerOpenPanGestureRecognizer: UIPanGestureRecognizer {
     weak var evaluator: DrawerOpenProbeView?
     private var startInProbe: CGPoint?
-    private var moveLogCount = 0
+    /// 从触摸落下起在 `evaluator` 坐标系里的真实累计位移：
+    /// UIKit 的 `UIPanGestureRecognizer` 会在 `gestureRecognizerShouldBegin` 前先扣除约 10pt 滞后阈值，
+    /// 导致 `translation(in:)` 仅剩 1–7pt 而误判未达起拖距离；用真实位移才能在 60Hz / 120Hz 下稳定起拖。
+    private(set) var rawDeltaInProbe: CGPoint?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
@@ -128,26 +110,21 @@ final class DrawerOpenPanGestureRecognizer: UIPanGestureRecognizer {
         }
         if state == .possible, let touch = touches.first, let probe = evaluator {
             startInProbe = touch.location(in: probe)
-            moveLogCount = 0
-            NFGestureDebugLog.log("DRAWER touchesBegan state=\(state.rawValue) start=\(startInProbe!) mode=\(probe.mode)")
+            rawDeltaInProbe = .zero
         }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         if state == .possible, let start = startInProbe, let probe = evaluator, let touch = touches.first {
             let current = touch.location(in: probe)
-            let dx = Double(current.x - start.x)
-            let dy = Double(current.y - start.y)
+            let delta = CGPoint(x: current.x - start.x, y: current.y - start.y)
+            rawDeltaInProbe = delta
             let decision = DrawerSwipeLogic.evaluateStart(
-                dx: dx,
-                dy: dy,
+                dx: Double(delta.x),
+                dy: Double(delta.y),
                 mode: probe.mode,
                 rtl: probe.rtl
             )
-            if moveLogCount < 5 || decision == .fail {
-                moveLogCount += 1
-                NFGestureDebugLog.log("DRAWER touchesMoved#\(moveLogCount) state=\(state.rawValue) dx=\(String(format: "%.1f", dx)) dy=\(String(format: "%.1f", dy)) dec=\(decision) tr=\(translation(in: probe))")
-            }
             if decision == .fail {
                 state = .failed
                 return
@@ -157,10 +134,9 @@ final class DrawerOpenPanGestureRecognizer: UIPanGestureRecognizer {
     }
 
     override func reset() {
-        NFGestureDebugLog.log("DRAWER reset prevState=\(state.rawValue) hadStart=\(startInProbe != nil)")
         super.reset()
         startInProbe = nil
-        moveLogCount = 0
+        rawDeltaInProbe = nil
         evaluator?.resetCompetingGestures()
     }
 }
@@ -283,7 +259,6 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
         target.addGestureRecognizer(pan)
         host = target
         recognizer = pan
-        NFGestureDebugLog.log("DRAWER attach target=\(type(of: target)) bounds=\(bounds) mode=\(mode) isIdle=\(isIdle)")
     }
 
     func detach() {
@@ -302,27 +277,16 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === self.recognizer else { return true }
-        guard window != nil, let host else {
-            NFGestureDebugLog.log("DRAWER shouldReceive=false reason=noWindowOrHost")
-            return false
-        }
-        guard mode != .disabled, isIdle else {
-            NFGestureDebugLog.log("DRAWER shouldReceive=false reason=modeOrIdle mode=\(mode) isIdle=\(isIdle)")
-            return false
-        }
-        guard !ReorderDragSession.isActive, !DrawerSwipeExclusionRegistry.shared.isSlideActive else {
-            NFGestureDebugLog.log("DRAWER shouldReceive=false reason=activeOther")
-            return false
-        }
+        guard window != nil, let host else { return false }
+        guard mode != .disabled, isIdle else { return false }
+        guard !ReorderDragSession.isActive, !DrawerSwipeExclusionRegistry.shared.isSlideActive else { return false }
 
         let rootVC = rootViewController(from: host)
         if let rootVC, hasActiveModalPresentation(in: rootVC) {
-            NFGestureDebugLog.log("DRAWER shouldReceive=false reason=modal")
             return false
         }
         // iOS 26 液态玻璃底栏自带按住滑选标签的手势：落点在可见标签栏内时不抢占。
         if hitsVisibleTabBar(touch, from: rootVC) {
-            NFGestureDebugLog.log("DRAWER shouldReceive=false reason=tabBar")
             return false
         }
 
@@ -337,7 +301,6 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
             reorderActive: ReorderDragSession.isActive,
             excluded: excluded
         ) else {
-            NFGestureDebugLog.log("DRAWER shouldReceive=false reason=canStartTouch pt=\(point) bounds=\(bounds) excluded=\(excluded)")
             return false
         }
 
@@ -346,20 +309,17 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
         while let current = node, current !== host {
             if current is UITabBar || current is UITextField || current is UISlider
                 || current is UISwitch || current is UISegmentedControl || current is UIDatePicker {
-                NFGestureDebugLog.log("DRAWER shouldReceive=false reason=control(\(type(of: current)))")
                 return false
             }
             if let textView = current as? UITextView {
                 // 聊天回答的 SelectableText 是不可编辑的 UITextView：没选字时允许横滑开抽屉，
                 // 有选区（拖选区手柄）或可编辑输入区时全部让路。
                 if textView.isEditable || textView.selectedRange.length > 0 {
-                    NFGestureDebugLog.log("DRAWER shouldReceive=false reason=textView editable=\(textView.isEditable)")
                     return false
                 }
             } else if let scrollView = current as? UIScrollView {
                 // 惯性滚动中被点住时先让列表停下，不误拉抽屉。
                 if scrollView.isDecelerating {
-                    NFGestureDebugLog.log("DRAWER shouldReceive=false reason=decelerating")
                     return false
                 }
                 let inset = scrollView.adjustedContentInset
@@ -370,14 +330,12 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
                     boundsWidth: Double(scrollView.bounds.width),
                     horizontalInset: Double(inset.left + inset.right)
                 ) {
-                    NFGestureDebugLog.log("DRAWER shouldReceive=false reason=hScroll sv=\(type(of: scrollView)) alwaysBounceH=\(scrollView.alwaysBounceHorizontal) contentW=\(scrollView.contentSize.width) boundsW=\(scrollView.bounds.width) hInset=\(inset.left + inset.right)")
                     return false
                 }
             }
             node = current.superview
         }
 
-        NFGestureDebugLog.log("DRAWER shouldReceive=TRUE pt=\(point) touchView=\(touch.view.map { "\(type(of: $0))" } ?? "nil")")
         return true
     }
 
@@ -385,23 +343,20 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
         guard gestureRecognizer === self.recognizer else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+        guard let pan = gestureRecognizer as? DrawerOpenPanGestureRecognizer else { return false }
         guard mode != .disabled, isIdle, !ReorderDragSession.isActive, !DrawerSwipeExclusionRegistry.shared.isSlideActive else {
-            NFGestureDebugLog.log("DRAWER shouldBegin=false reason=guard")
             return false
         }
-        let translation = pan.translation(in: self)
+        let delta = pan.rawDeltaInProbe ?? pan.translation(in: self)
         let velocity = pan.velocity(in: self)
-        let ok = DrawerSwipeLogic.shouldBeginOnPan(
-            dx: Double(translation.x),
-            dy: Double(translation.y),
+        return DrawerSwipeLogic.shouldBeginOnPan(
+            dx: Double(delta.x),
+            dy: Double(delta.y),
             velocityX: Double(velocity.x),
             velocityY: Double(velocity.y),
             mode: mode,
             rtl: rtl
         )
-        NFGestureDebugLog.log("DRAWER shouldBegin=\(ok) tr=\(translation) vel=\(velocity) mode=\(mode)")
-        return ok
     }
 
     func gestureRecognizer(
@@ -409,13 +364,13 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
-        guard gestureRecognizer.state == .possible else {
-            NFGestureDebugLog.log("DRAWER sim=false(state=\(gestureRecognizer.state.rawValue)) other=\(type(of: otherGestureRecognizer))(\(otherGestureRecognizer.state.rawValue))")
-            return false
+        if gestureRecognizer.state == .possible {
+            return competingGestures.shouldAllowSimultaneous(with: otherGestureRecognizer)
         }
-        let ok = competingGestures.shouldAllowSimultaneous(with: otherGestureRecognizer)
-        NFGestureDebugLog.log("DRAWER sim=\(ok) other=\(type(of: otherGestureRecognizer))(state=\(otherGestureRecognizer.state.rawValue),view=\(otherGestureRecognizer.view.map { "\(type(of: $0))" } ?? "nil"))")
-        return ok
+        if gestureRecognizer.state == .began {
+            competingGestures.cancelIfCompeting(otherGestureRecognizer)
+        }
+        return false
     }
 
     func gestureRecognizer(
@@ -425,14 +380,11 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
         guard gestureRecognizer === self.recognizer else { return false }
         // 推入页的系统边缘返回和笔记编辑页的 UIScreenEdgePanGestureRecognizer 始终优先；
         // 分段胶囊滑选、工作区首页翻页与系统列表行侧滑操作也始终优先。
-        let req = (otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
-            || (otherGestureRecognizer is NFSegmentSlideGestureRecognizer)
-            || (otherGestureRecognizer is WorkspacePagerPanGestureRecognizer)
-            || String(describing: type(of: otherGestureRecognizer)).contains("SwipeAction")
-        if req {
-            NFGestureDebugLog.log("DRAWER reqFailOf=TRUE other=\(type(of: otherGestureRecognizer))")
-        }
-        return req
+        if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer { return true }
+        if otherGestureRecognizer is NFSegmentSlideGestureRecognizer { return true }
+        if otherGestureRecognizer is WorkspacePagerPanGestureRecognizer { return true }
+        if String(describing: type(of: otherGestureRecognizer)).contains("SwipeAction") { return true }
+        return false
     }
 
     func gestureRecognizer(
@@ -469,7 +421,6 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
-            NFGestureDebugLog.log("DRAWER handlePan BEGAN tr=\(pan.translation(in: self))")
             competingGestures.cancelCompetingRecognizers()
             let translation = pan.translation(in: self)
             beganInwardOffset = max(0, DrawerSwipeLogic.inward(Double(translation.x), rtl: rtl))
@@ -579,7 +530,7 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
 final class NFCompetingGestureTracker {
     private let recognizers = NSHashTable<UIGestureRecognizer>.weakObjects()
 
-    func shouldAllowSimultaneous(with other: UIGestureRecognizer) -> Bool {
+    private static func isCompeting(_ other: UIGestureRecognizer) -> Bool {
         if other is UIPanGestureRecognizer
             || other is UISwipeGestureRecognizer
             || other is UILongPressGestureRecognizer
@@ -591,22 +542,38 @@ final class NFCompetingGestureTracker {
         if String(describing: type(of: other)).contains("SwipeAction") {
             return false
         }
+        return true
+    }
+
+    func shouldAllowSimultaneous(with other: UIGestureRecognizer) -> Bool {
+        guard Self.isCompeting(other) else { return false }
         recognizers.add(other)
         return true
+    }
+
+    /// 当我方刚进入 `.began` 时首次遇到尚未登记的按钮/响应者手势（如被 `UIScrollView` 延迟送达的
+    /// `UIKitResponderGestureRecognizer`），顺手取消它，防止松手误点列表行。
+    func cancelIfCompeting(_ other: UIGestureRecognizer) {
+        guard Self.isCompeting(other) else { return }
+        Self.cancelRecognizer(other)
     }
 
     func cancelCompetingRecognizers() {
         let active = recognizers.allObjects
         recognizers.removeAllObjects()
         for other in active {
-            guard other.isEnabled else { continue }
-            switch other.state {
-            case .possible, .began, .changed:
-                other.isEnabled = false
-                other.isEnabled = true
-            default:
-                break
-            }
+            Self.cancelRecognizer(other)
+        }
+    }
+
+    private static func cancelRecognizer(_ other: UIGestureRecognizer) {
+        guard other.isEnabled else { return }
+        switch other.state {
+        case .possible, .began, .changed:
+            other.isEnabled = false
+            other.isEnabled = true
+        default:
+            break
         }
     }
 
@@ -614,38 +581,3 @@ final class NFCompetingGestureTracker {
         recognizers.removeAllObjects()
     }
 }
-
-#if DEBUG
-@MainActor
-enum NFGestureDebugLog {
-    private static let enabled: Bool = UserDefaults.standard.bool(forKey: "NFGestureDebug")
-    private static var wroteHeader = false
-    private static let fileURL: URL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("nf-gesture-debug.log")
-
-    static func log(_ message: String) {
-        guard enabled else { return }
-        var prefix = ""
-        if !wroteHeader {
-            wroteHeader = true
-            prefix = "=== PROCESS pid=\(ProcessInfo.processInfo.processIdentifier) ===\n"
-        }
-        let line = "\(prefix)[\(String(format: "%.3f", ProcessInfo.processInfo.systemUptime))] \(message)\n"
-        guard let data = line.data(using: .utf8) else { return }
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            if let fh = try? FileHandle(forWritingTo: fileURL) {
-                defer { try? fh.close() }
-                _ = try? fh.seekToEnd()
-                try? fh.write(contentsOf: data)
-            }
-        } else {
-            try? data.write(to: fileURL)
-        }
-    }
-}
-#else
-@MainActor
-enum NFGestureDebugLog {
-    static func log(_ message: String) {}
-}
-#endif
