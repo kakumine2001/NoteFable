@@ -1,28 +1,28 @@
 # NoteFable
 
-**简体中文** · [English](README.en.md) · [日本語](README.ja.md)
+**English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-> **面向个人的 AI 认知工作台（Personal AI Studio）**——以对话为入口、以可沉淀的作品（笔记 / 白板 / 幻灯片）为画布、以多模型 AI 搭档陪伴你的整个思考闭环。
+> **A personal AI studio for thinking**: conversation is the way in, lasting work (notes / whiteboards / slides) is the canvas, and multi-model AI partners stay with you through the whole thinking loop.
 
-**快速导航：**
-[产品定位](#产品定位) · [架构与文档导航](#架构与文档导航) · [功能概览](#功能概览) · [模型与上传存储](#模型与上传存储) · [用量与边界](#用量与边界) · [部署与技术栈](#部署与技术栈) · [本地启动与配置](#本地启动与配置) · [校验](#校验)
-
----
-
-## 产品定位
-
-单纯的 AI 聊天聊完即沉底、难以长期组织与反复精修；传统笔记软件则往往需要人先搭结构、再手动排版。NoteFable 把两者融进同一个个人空间：
-
-- **对话即创作，成果可沉淀**：从提问、联网查证、看图读文件开始，将想法与回答沉淀为可编辑的**笔记**、自由绘制并支持导入 PDF 批注的**白板**，以及可全屏放映和导出 PPTX / PDF 的**幻灯片**；AI 能针对笔记和白板提出带对比预览的修改或新建建议（由你决定应用，可一键撤销），能读取幻灯片，还能把回答或笔记画成可编辑的白板图、用主题 / 笔记 / 对话生成幻灯片。
-- **作品反哺对话**：沉淀下来的页面不是静态归档——随时附加进对话或挂入项目参考，让 AI 带着你的资料继续推进思考。
-- **有温度、多模型自由**：支持多种主流模型与可调思考深度，搭配自定义指令与 AI 角色形象，不被单一模型厂商绑死。
-- **专注个人闭环，全端原生打磨**：不做重型团队协作，聚焦一个人从输入吸收、沉淀内化到表达输出的完整闭环；无广告，支持单页笔记（Markdown）、白板、幻灯片与对话导出，持续打磨 Web、原生 Android 和原生 iOS 体验。
+**Quick navigation:**
+[Product positioning](#product-positioning) · [Architecture and docs](#architecture-and-docs) · [Features](#features) · [Models, uploads and storage](#models-uploads-and-storage) · [Usage limits and boundaries](#usage-limits-and-boundaries) · [Deployment and tech stack](#deployment-and-tech-stack) · [Local setup and configuration](#local-setup-and-configuration) · [Checks](#checks)
 
 ---
 
-## 架构与文档导航
+## Product positioning
 
-README 作为系统总览入口；更细的流程拆在 `docs/architecture/`。
+A plain AI chat sinks out of sight once it ends and is hard to organize over time or refine again and again; traditional note apps usually make you build the structure first and format by hand. NoteFable merges the two into one personal space:
+
+- **Conversation is creation, and the results last**: start by asking, checking facts on the web, or reading images and files, then turn ideas and answers into editable **notes**, freely drawn **whiteboards** that can import and annotate PDFs, and **slides** that present full screen and export to PPTX / PDF. AI can propose edits or new pages for notes and whiteboards with a before/after preview (you decide whether to apply, with one-click undo), can read slides, can draw an answer or a note as an editable whiteboard diagram, and can generate slides from a topic, notes or a conversation.
+- **Your work feeds the conversation**: saved pages are not a static archive. Attach them to a chat or add them as project references at any time, so the AI keeps thinking with your material.
+- **Warm, and free across models**: several mainstream models with adjustable thinking depth, plus custom instructions and AI characters, so you are not tied to one model vendor.
+- **Focused on the personal loop, polished natively on every platform**: no heavy team collaboration. The focus is one person's full loop from taking in, to internalizing, to expressing. No ads; single-note (Markdown), whiteboard, slide and conversation export; the Web, native Android and native iOS experiences keep being refined.
+
+---
+
+## Architecture and docs
+
+The README is the system overview; detailed flows live in `docs/architecture/` (written in Chinese).
 
 ```mermaid
 flowchart LR
@@ -42,241 +42,241 @@ flowchart LR
     App --> Anthropic
 ```
 
-几个月没维护、需要重新理解项目时，从这里开始：
+If the project has gone unmaintained for a few months and you need to understand it again, start here:
 
-| 主题 | 文档 |
+| Topic | Docs |
 | --- | --- |
-| 快速上手 | [项目全景图（入门版，用大白话讲整体结构、签名、发布和收费）](docs/project-map.md) · [详细架构入口：5 分钟恢复上下文](docs/architecture/README.md) |
-| 核心业务流 | [聊天请求流程](docs/architecture/chat-flow.md) · [上游请求结构示例](docs/architecture/provider-requests.md) · [站内页面与自动保存](docs/architecture/notes-flow.md) · [白板](docs/architecture/whiteboard.md) · [幻灯片](docs/architecture/slides.md) · [图片上传与生成流程](docs/architecture/image-flow.md) |
-| 数据与多语言 | [数据库设计](docs/architecture/database.md) · [界面语言（17 语言与 RTL）](docs/architecture/i18n.md) |
-| 原生客户端 | [Android 应用与发布](docs/architecture/android.md) / [原生 Android 界面](docs/architecture/android-native.md) · [iOS 应用与发布](docs/architecture/ios.md) / [原生 iOS 界面](docs/architecture/ios-native.md) |
-| 运维与商业化 | [部署与运行环境](docs/architecture/deployment.md) · [付费方案与用量上限](docs/architecture/billing.md) |
+| Getting started | [Project map (beginner version: overall structure, signing, releases and billing in plain words)](docs/project-map.md) · [Detailed architecture entry: recover context in 5 minutes](docs/architecture/README.md) |
+| Core flows | [Chat request flow](docs/architecture/chat-flow.md) · [Upstream request examples](docs/architecture/provider-requests.md) · [In-app pages and autosave](docs/architecture/notes-flow.md) · [Whiteboard](docs/architecture/whiteboard.md) · [Slides](docs/architecture/slides.md) · [Image upload and generation flow](docs/architecture/image-flow.md) |
+| Data and languages | [Database design](docs/architecture/database.md) · [Interface languages (17 languages and RTL)](docs/architecture/i18n.md) |
+| Native clients | [Android app and release](docs/architecture/android.md) / [Native Android UI](docs/architecture/android-native.md) · [iOS app and release](docs/architecture/ios.md) / [Native iOS UI](docs/architecture/ios-native.md) |
+| Operations and monetization | [Deployment and runtime environment](docs/architecture/deployment.md) · [Paid plans and usage limits](docs/architecture/billing.md) |
 
 ---
 
-## 功能概览
+## Features
 
-用户可以从聊天开始，把回答和资料整理进工作区（Workspace）的笔记、白板和幻灯片，再让 AI 读取这些页面、对笔记和白板提出修改建议，确认后应用（笔记和白板里的 AI 面板可以打开“自动应用”，改动可撤销）。
+Users can start from a chat, organize answers and material into the Workspace's notes, whiteboards and slides, then let AI read those pages and propose edits to notes and whiteboards, applied after confirmation (the AI panel in notes and whiteboards can turn on "Auto-apply"; changes can be undone).
 
-当前已涵盖：匿名试用、Google / 邮箱验证码登录（iOS 另有 Apple 登录）、流式聊天、文件上下文、图片输入与生成、Web 搜索、系统分享接收（Web / Android / iOS）、发言附加页面（笔记 / 白板 / 幻灯片）、引用回答追问、回答保存 / 整段整理成笔记与整段对话导出、画成图（回答或笔记 → 可编辑白板）、AI 生成幻灯片（主题 / 笔记 / 对话 → 大纲 → 幻灯片）、工作区 AI 生图与白板草图变图片、白板思维导图模式与学习模板、回答与 AI 内容举报、跨 Chats 与工作区页面的搜索（页面另有语义检索）、自定义指令、项目共通指示与参考页面、AI 角色形象、页面的子页面 / 收藏 / 页面设置 / 回收站 / 编辑历史与可选的单向公开只读分享链接、笔记里选中文字或选中块问 AI、笔记的反向链接、笔记的 Markdown 导出 / 导入、笔记一键放映并另存为幻灯片、白板与幻灯片、桌面端聊天与页面分屏、浅色 / 深色外观，以及可选的 Pro 月额订阅与账号删除。以下记录当前实现；当前没有团队协作功能，私人聊天与未公开的页面仅作者可见。
+Currently covered: anonymous trial, Google / email-code sign-in (plus Sign in with Apple on iOS), streaming chat, file context, image input and generation, web search, receiving system shares (Web / Android / iOS), attaching pages to a message (notes / whiteboards / slides), quoting an answer to ask a follow-up, saving an answer / organizing a whole chat into a note and exporting a whole conversation, Draw as diagram (answer or note → editable whiteboard), AI-generated slides (topic / notes / conversation → outline → slides), AI image generation in the Workspace and turning whiteboard sketches into images, whiteboard mind-map mode and study templates, reporting answers and AI content, search across Chats and Workspace pages (pages also have semantic search), custom instructions, project-wide instructions and reference pages, AI characters, subpages / favorites / page settings / trash / edit history and optional one-way public read-only share links for pages, asking AI about selected text or selected blocks in a note, note backlinks, Markdown export / import for notes, presenting a note in one click and saving it as slides, whiteboards and slides, side-by-side chat and page on desktop, light / dark appearance, and an optional monthly Pro subscription and account deletion. The following records the current implementation; there are no team collaboration features, and private chats and unpublished pages are visible only to their author.
 
-### 域名分流与多语言（17 语言与 RTL）
+### Domain split and languages (17 languages and RTL)
 
-- **分域访问**：产品介绍主页在 `notefable.com`，聊天与工作区（Workspace）在 `app.notefable.com`（参照 Notion 的分域；同一份代码按主机分流，见 [deployment.md](docs/architecture/deployment.md)）。旧地址 `notefable.com/app` 和带 `chat`、`message`、`view` 或 `page` 参数的旧链接保留全部查询参数转到工作区。没有设置分域变量的环境（Preview、本地）仍是 `/` 介绍页、`/app` 工作区。
-- **17 种界面语言**：English、简体中文、繁體中文、日本語、한국어、Español、Français、Deutsch、Português (Brasil)、Italiano、Bahasa Indonesia、Tiếng Việt、ไทย、हिन्दी、العربية（支持完整的从右到左 RTL 排版）、Türkçe、Русский，以及“自动检测”选项。
-- **切换与检测规则**：登录用户在“设置”中选择并跨设备同步，未登录访客在侧栏帮助菜单或介绍页页脚选择本机语言；退出登录时清除本机偏好并回到自动检测。自动检测按“浏览器 / 系统语言 → 保守的访问国家回退 → 英文”决定，明确选择的语言优先于环境判断。
-- **静态生成与边界**：首页、`/app` 和 `/note-embed` 按全部 17 种语言预先生成静态页面，由 `src/proxy.ts` 在网址不变的情况下返回对应页面。界面语言不改写聊天、工作区页面或 AI 的输出语言；隐私政策、服务条款正文保持英文，特定商取引法标示保持日文。详见[界面语言](docs/architecture/i18n.md)。
+- **Split domains**: the product landing page is at `notefable.com`, and chat and the Workspace are at `app.notefable.com` (modeled on Notion's split; the same code routes by host, see [deployment.md](docs/architecture/deployment.md)). The old address `notefable.com/app` and old links with `chat`, `message`, `view` or `page` parameters go to the Workspace with every query parameter kept. Environments without the split-domain variables (Preview, local) still serve the landing page at `/` and the Workspace at `/app`.
+- **17 interface languages**: English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português (Brasil), Italiano, Bahasa Indonesia, Tiếng Việt, ไทย, हिन्दी, العربية (with full right-to-left RTL layout), Türkçe, Русский, plus an "Auto detect" option.
+- **Switching and detection rules**: signed-in users choose in Settings and it syncs across devices; signed-out visitors choose a language for this device in the sidebar help menu or the landing page footer; signing out clears the device preference and returns to auto detection. Auto detection decides by "browser / system language → conservative fallback by visitor country → English", and an explicitly chosen language beats environment detection.
+- **Static generation and boundaries**: the home page, `/app` and `/note-embed` are pre-generated as static pages in all 17 languages, and `src/proxy.ts` returns the matching page without changing the URL. The interface language does not rewrite the output language of chats, Workspace pages or AI; the Privacy Policy and Terms of Service stay in English, and the Japanese commercial disclosure (特定商取引法) stays in Japanese. See [Interface languages](docs/architecture/i18n.md).
 
-### 聊天、项目与桌面分屏
+### Chat, projects and desktop split view
 
-- **数学公式（LaTeX）**：回答里的行内和独立公式均会排版显示（网页用 KaTeX，Android 原生 App 用 KaTeX 字体的原生排版库，iOS 原生 App 用 SwiftMath），金额里的 `$` 不会被误当成公式。详见 [chat-flow.md](docs/architecture/chat-flow.md#回答里的数学公式)。
-- **停止、改写、重新生成与分支**：
-  - 回答进行中，发送键变成停止键，停下时已生成部分会保存下来。
-  - 每条回答的“…”菜单提供重新生成（用当前所选模型）与“在新聊天中分支”（复制到这条回答为止的新聊天）；自己的发言可复制或改写后重新回答。
-  - 改写和重新生成不丢弃原内容：同一位置出现 `‹ 2/3 ›`，可切回旧版本及后续对话。
-  - 回答正文里选中文字可点“问 NoteFable”引用追问；发言时可通过“添加页面”或空白聊天页的最近编辑卡片附加最多 5 个页面（笔记、白板、幻灯片均可）。详见 [chat-flow.md](docs/architecture/chat-flow.md#停止编辑重新生成与分支)。
-- **桌面端聊天与页面分屏**：
-  - 视口宽度 1100px 以上时，聊天顶栏提供分屏按钮，在右侧并排打开一个工作区页面（笔记、白板或幻灯片）的正常编辑器（带页面切换、版本历史、页面菜单、“在完整视图中打开”和关闭）。
-  - 中间分隔线可拖动（页面侧占 30%–65%，默认 46%；双击恢复默认，聚焦后用 `←` / `→` 调整）；开关、打开的页面和比例保存在当前浏览器（`localStorage`）。
-  - 宽屏聊天中点页面链接（搜索结果、参考/附加页面标签，以及保存、整理、画成图、生成幻灯片后的打开链接）会在右侧直接打开不离开对话；在右侧选中笔记文字、白板元素或幻灯片内容后点 “Ask NoteFable”，会引用进聊天输入框并附加该页面（白板 / 幻灯片在模型能看图时另附选区截图）；发消息前自动保存右侧未保存编辑。手机宽度和原生 App 无分屏。详见 [chat-flow.md](docs/architecture/chat-flow.md#聊天与页面分屏)。
-- **侧栏项目、图标与拖拽排序**：
-  - 聊天侧栏每行右侧三点菜单支持置顶/取消置顶、重命名、移动到独立聊天项目、删除确认。项目可新建、改名、删除（删除项目保留聊天）；项目菜单中的 Project settings 可设共通指示与参考页面。共享与归档暂不提供。
-  - Chat 和工作区列表无单独拖动柄：直接拖动整行（标题区）调序（触屏长按后拖动；焦点在行上时 `Alt+↑/↓` 也可调整，刷新后保留；在标题区滑动仍正常滚动列表）。Chat 行拖到项目行可移入项目（取消置顶并自动展开项目），拖到 Chats 标题移出项目。
-  - 每个聊天可设置 emoji 图标（与工作区页面共用选择器）：点击标题左侧图标或侧栏行最左图标即可更换（`Remove` 恢复默认聊天气泡）；新聊天在发第一条消息前就能选；手机顶栏也可改。修改图标不改排序，快速连点按序保存最后一次选择，失败回滚。
+- **Math (LaTeX)**: inline and display formulas in answers are typeset (KaTeX on the web, a native typesetting library with KaTeX fonts in the native Android app, SwiftMath in the native iOS app), and a `$` in an amount of money is not mistaken for a formula. See [chat-flow.md](docs/architecture/chat-flow.md#回答里的数学公式).
+- **Stop, edit, regenerate and branch**:
+  - While an answer is in progress the send button becomes a stop button, and the part already generated is saved when you stop.
+  - The "…" menu on each answer offers Regenerate (with the currently selected model) and "Branch in new chat" (a new chat copied up to that answer); your own messages can be copied, or edited and answered again.
+  - Editing and regenerating never discard the original: `‹ 2/3 ›` appears at the same position, and you can switch back to an older version and the conversation that followed it.
+  - Select text in an answer and tap "Ask NoteFable" to quote it in a follow-up; when sending, attach up to 5 pages (notes, whiteboards and slides all work) through "Attach pages" or the recently edited cards on the empty chat screen. See [chat-flow.md](docs/architecture/chat-flow.md#停止编辑重新生成与分支).
+- **Side-by-side chat and page on desktop**:
+  - At viewport widths of 1100px and up, the chat top bar has a split-view button that opens a Workspace page (note, whiteboard or slides) on the right in its normal editor (with page switching, version history, the page menu, "Open in full view" and close).
+  - The divider in the middle can be dragged (the page side takes 30%–65%, 46% by default; double-click restores the default, and `←` / `→` adjust it when focused); the on/off state, the open page and the ratio are saved in the current browser (`localStorage`).
+  - Clicking a page link in a wide-screen chat (search results, reference / attached page chips, and the open links after saving, organizing, drawing a diagram or generating slides) opens it on the right without leaving the conversation; after selecting note text, whiteboard elements or slide content on the right, "Ask NoteFable" quotes it into the chat input and attaches that page (for whiteboards / slides a screenshot of the selection is also attached when the model can see images); unsaved edits on the right are saved automatically before a message is sent. Phone widths and the native apps have no split view. See [chat-flow.md](docs/architecture/chat-flow.md#聊天与页面分屏).
+- **Sidebar projects, icons and drag-to-reorder**:
+  - The three-dot menu on the right of each chat row in the sidebar supports pin / unpin, rename, move to a standalone chat project, and delete with confirmation. Projects can be created, renamed and deleted (deleting a project keeps its chats); Project settings in the project menu sets project-wide instructions and reference pages. Sharing and archiving are not offered yet.
+  - Chat and Workspace lists have no separate drag handle: drag the whole row (the title area) to reorder (long-press then drag on touch screens; with focus on a row, `Alt+↑/↓` also works, and the order survives a refresh; swiping on the title area still scrolls the list normally). Drag a chat row onto a project row to move it into the project (it is unpinned and the project expands), or onto the Chats heading to move it out.
+  - Every chat can have an emoji icon (the same picker as Workspace pages): click the icon to the left of the title or the leftmost icon of the sidebar row to change it (`Remove` restores the default chat bubble); a new chat can pick one before the first message is sent; the phone top bar can change it too. Changing the icon does not change the order; rapid clicks are saved in order with the last choice kept, and a failure rolls back.
 
-### 回答的复制、保存与导出
+### Copying, saving and exporting answers
 
-每条完成的 AI 回答下方保留复制和三个点（More options）图标（多版本时带 `‹ 2/3 ›`），菜单包含：Regenerate、Branch in new chat、Save to page（保存后变为 Open saved page）、Download conversation、Report answer（`POST /api/reports`；AI 提案卡片、AI 写过的页面、幻灯片与白板里的 AI 生成图片、工作区生图的预览也支持举报）。此外，输入栏“＋”菜单提供 **Create page**（`POST /api/sessions/:id/page`，用当前模型将整段对话整理成新笔记，计入 1 次聊天额度）。
+Under each finished AI answer are the copy icon and the three-dot (More options) icon (with `‹ 2/3 ›` when there are several versions). The menu contains: Regenerate, Branch in new chat, Save to page (becomes Open saved page after saving), Download conversation, Report answer (`POST /api/reports`; AI proposal cards, pages AI has written to, AI-generated images in slides and whiteboards, and Workspace image-generation previews can be reported too). In addition, the "+" menu of the input bar offers **Create page** (`POST /api/sessions/:id/page`, which uses the current model to organize the whole conversation into a new note and counts as 1 chat message).
 
-- **Copy**：复制保存的 Markdown 原文。
-- **Save to page**：一键将点选的回答新建为笔记（网页走 `POST /api/pages`，原生端走 `POST /api/pages/from-answer`），取首标题或首行为标题，保留列表、代码块、引用、GFM 表格（存为原生表格块）和 Web 搜索出处链接，末尾附分隔线与回原会话链接；过长在块边界截断并注明（上限 2,000 块、1 MiB）。“已保存”仅当前页记忆，刷新后再点会新建第二篇。
-- **Download conversation**：按顺序导出整段对话的提问与回答为 `.md`（以会话标题命名），保留代码、引用链接和附件名称（图片保留需登录查看的链接，不打包原文件），末尾附原会话链接。
-- **原会话链接**：形如 `/c/<会话 ID>?message=<消息 ID>`（兼容旧版 `/?chat=<会话 ID>&message=<消息 ID>`），打开后直达该消息并滚动定位；并非公开分享链接，仍按设备 Cookie 或登录账号归属。无需新增环境变量或迁移。详见 [chat-flow.md](docs/architecture/chat-flow.md#回答的复制保存为笔记与-markdown-导出)。
+- **Copy**: copies the saved Markdown source.
+- **Save to page**: turns the chosen answer into a new note in one click (the web goes through `POST /api/pages`, the native apps through `POST /api/pages/from-answer`). The first heading or first line becomes the title; lists, code blocks, quotes, GFM tables (stored as native table blocks) and web-search source links are kept, and a divider with a link back to the original chat is appended; overly long answers are cut at a block boundary with a note (limits: 2,000 blocks, 1 MiB). "Saved" is remembered only on the current page; clicking again after a refresh creates a second note.
+- **Download conversation**: exports the questions and answers of the whole conversation in order as `.md` (named after the chat title), keeping code, citation links and attachment names (images keep links that require sign-in to view; original files are not bundled), with a link to the original chat at the end.
+- **Original chat link**: of the form `/c/<session ID>?message=<message ID>` (the old `/?chat=<session ID>&message=<message ID>` still works); opening it goes straight to that message and scrolls to it. It is not a public share link and still follows ownership by device cookie or signed-in account. No new environment variables or migrations are needed. See [chat-flow.md](docs/architecture/chat-flow.md#回答的复制保存为笔记与-markdown-导出).
 
-### 工作区：笔记、白板与幻灯片
+### Workspace: notes, whiteboards and slides
 
-#### 侧栏、主页与页面外观
-- **切换与主页**：侧栏顶部 `Chat / Workspace` 切换聊天与工作区（收起侧栏后需展开切换）。切到 Workspace 且 URL 无 `page=` 时显示工作区主页：标题（640px 以上换成问候语）、New project / Import Markdown、快速新建卡片（笔记 / 幻灯片 / 白板），然后是按 `updatedAt` 取最近 8 个页面的“最近编辑”卡片（各宽度都显示，横向滑动，带封面与类型图标）、类型筛选和页面列表（收藏、各项目，以及不在项目里的页面按类型分区；能建多种类型时 640px 以上的列表标题是 “All pages”）。640px 以上侧栏的“主页”行可返回。打开页面压入带 `page=` 的历史，浏览器“返回”或删除正打开的页面后回到主页。
-- **组织与外观**：支持创建、选择、收藏（Favorites）、单层项目分组（`NoteGroup`）、嵌套子页面（`parentId`）、Import Markdown 与 Trash；编辑页顶栏“…”菜单提供字体（Default / Serif / Mono）、小字号、全宽（这三项只对笔记）、锁定页面、Present（笔记一键放映）、收藏、复制子树、新建子页面、Draw as diagram（画成图，只对笔记）、Generate slides（生成幻灯片，只对笔记）、移动、导出 Markdown（只对笔记）、Report AI content（AI 写过的页面）、移入回收站。悬停标题区可 `Add icon / Add cover`（emoji 图标同步侧栏与顶部；封面支持预设渐变/纯色或上传最大 4 MiB 图片并拖动调位）。页面按保存的拖动顺序排列，同序按创建时间倒序；编辑和自动保存不改变排序。
-- **动效与手势**：Chat / Workspace 切换、手机页面列表进出及列表增删移动使用浏览器 View Transition（不支持时直接切换）；手机抽屉支持左滑关闭，模型/附件/页面 AI 底部面板可拖动手柄下滑关闭（距离不足回弹）；按钮有轻微按压反馈；系统开启“减少动态效果”时关闭过场与回弹动画。
+#### Sidebar, home and page appearance
+- **Switching and home**: `Chat / Workspace` at the top of the sidebar switches between chat and the Workspace (a collapsed sidebar must be expanded to switch). Switching to Workspace with no `page=` in the URL shows the Workspace home: a title (replaced by a greeting at 640px and up), New project / Import Markdown, quick-create cards (note / slides / whiteboard), then "Recently edited" cards for the 8 most recent pages by `updatedAt` (shown at every width, scrolling horizontally, with cover and type icon), a type filter and the page list (favorites, each project, and pages outside projects grouped by type; when several types can be created, the list heading at 640px and up is "All pages"). At 640px and up the "Home" row of the sidebar returns here. Opening a page pushes a history entry with `page=`; the browser's Back, or deleting the open page, returns to home.
+- **Organization and appearance**: create, select, favorite (Favorites), single-level project groups (`NoteGroup`), nested subpages (`parentId`), Import Markdown and Trash are supported; the "…" menu in the editor top bar offers font (Default / Serif / Mono), small text, full width (these three apply to notes only), lock page, Present (present a note in one click), favorite, duplicate subtree, new subpage, Draw as diagram (notes only), Generate slides (notes only), move, export Markdown (notes only), Report AI content (pages AI has written to) and move to trash. Hovering the title area shows `Add icon / Add cover` (the emoji icon syncs to the sidebar and the top; covers support preset gradients / solid colors or an uploaded image of up to 4 MiB that can be dragged to reposition). Pages are ordered by the saved drag order, and by creation time descending within the same order; editing and autosave do not change the order.
+- **Motion and gestures**: switching Chat / Workspace, entering and leaving the page list on phones, and adding, removing or moving list items use the browser's View Transition (a direct switch when unsupported); the phone drawer closes with a left swipe, and the model / attachment / page-AI bottom sheets close by dragging the handle down (springing back when the distance is too short); buttons have light press feedback; when the system's "Reduce motion" is on, transitions and spring-back animations are turned off.
 
-#### 笔记编辑器与自动保存
-- **编辑器能力**：基于 BlockNote 社区版，支持段落、H1–H3（含折叠标题）、项目/编号/待办/折叠列表、引用、Callout、代码块（语法高亮、语言选择、一键复制）、分隔线、表格、行内与块级数学公式（KaTeX）、目录块（另有右侧悬浮大纲）、多栏布局、`@` 提及页面与日期，以及上传的图片和文件块；支持 `/` 菜单、Markdown 快捷输入、行内格式工具栏、块选择（多块一起转换类型、着色、复制、删除或问 AI）与拖动整理。笔记附件单个上限 4 MiB（4,194,304 字节，与聊天附件限制独立），详见 [notes-flow.md](docs/architecture/notes-flow.md#图片与文件)。
-- **快捷操作**：
-  - 标题自动换行，`Enter` 进正文；首块开头按 `↑` 回标题；点正文下方空白继续输入；区块加号默认下方插入，`Alt`＋点击上方插入。
-  - 手柄菜单支持转换类型、颜色、复制、删除；`/turn` 转换当前文字块，`Ctrl/Cmd+D` 复制当前或选中块（含子块）。
-  - 块类型快捷键：Windows `Ctrl+Shift+0/1/2/3/4/5/6/7/8`（Mac `Cmd+Option+0..8`）依次转为文本、H1/H2/H3、待办、项目列表、编号列表、折叠列表、代码；`Ctrl/Cmd+E` 行内代码，`Ctrl/Cmd+Shift+S` 删除线。
-- **自动保存、冲突与边界**：
-  - 停止输入约 1 秒自动保存，顶部显示 `Saving… / Saved`，正文以原生区块 JSON 存 `NotePage` 表。浏览器仅缓存未保存草稿，失败可重试或刷新恢复；多标签冲突由版本号拦截，可另存为新页或载入最新版。
-  - 未登录页面绑定当前浏览器与域名；登录后可跨设备找回（不自动合并另一设备匿名数据）。标题上限 200 字符，单页请求上限 1 MiB、2,000 块、8 层块嵌套。
+#### Note editor and autosave
+- **Editor capabilities**: built on the BlockNote community edition, with paragraphs, H1–H3 (including toggle headings), bullet / numbered / to-do / toggle lists, quotes, callouts, code blocks (syntax highlighting, language selection, one-click copy), dividers, tables, inline and block math (KaTeX), a table-of-contents block (plus a floating outline on the right), multi-column layout, `@` mentions of pages and dates, and uploaded image and file blocks; it supports the `/` menu, Markdown shortcuts, the inline formatting toolbar, block selection (convert the type of, color, duplicate, delete, or ask AI about several blocks at once) and drag-to-arrange. A single note attachment is limited to 4 MiB (4,194,304 bytes, separate from the chat attachment limit); see [notes-flow.md](docs/architecture/notes-flow.md#图片与文件).
+- **Shortcuts**:
+  - The title wraps automatically, and `Enter` moves into the body; `↑` at the start of the first block returns to the title; clicking the blank area below the body continues typing; the block plus button inserts below by default, and `Alt` + click inserts above.
+  - The handle menu supports converting type, color, duplicate and delete; `/turn` converts the current text block, and `Ctrl/Cmd+D` duplicates the current or selected blocks (including child blocks).
+  - Block-type shortcuts: on Windows `Ctrl+Shift+0/1/2/3/4/5/6/7/8` (on Mac `Cmd+Option+0..8`) convert to text, H1 / H2 / H3, to-do, bullet list, numbered list, toggle list and code in that order; `Ctrl/Cmd+E` is inline code, and `Ctrl/Cmd+Shift+S` is strikethrough.
+- **Autosave, conflicts and limits**:
+  - Autosave runs about 1 second after typing stops, the top shows `Saving… / Saved`, and the body is stored as native block JSON in the `NotePage` table. The browser only caches unsaved drafts; a failure can be retried or recovered by refreshing; multi-tab conflicts are caught by the version number, and you can save as a new page or load the latest version.
+  - Pages created while signed out are bound to the current browser and domain; after signing in they can be recovered across devices (anonymous data from another device is not merged automatically). The title is limited to 200 characters, and a single page request to 1 MiB, 2,000 blocks and 8 levels of block nesting.
 
-#### 页面内 AI 助手
-- 页面编辑和自动保存不调用 AI 模型（开启语义搜索时，保存后会更新嵌入索引，见下文“搜索”）；页面内 AI 助手（笔记、白板、幻灯片共用面板，笔记和白板可让 AI 提出修改，幻灯片目前只能问、不能改）仅在发送请求后调用所选模型。
-- 选中文字时格式工具栏最前有 “Ask NoteFable”，选中多个块时浮动栏也有，点击打开助手并引用所选内容，附带快捷操作（改进写作、修正拼写和语法、缩短、解释、翻译）。
-- 助手对话持久化在服务端，首次打开恢复最近一段，标题栏 “New chat” 可另开新段。输入栏“＋”菜单含添加文件或照片、添加页面（桌面聊天输入栏“＋”含添加文件或照片、创建图片，已保存且有消息的聊天另有整理成笔记和生成幻灯片；手机“＋”抽屉合并这些并含添加页面），与聊天共用模型/推理强度选择；可编辑页面的“＋”菜单另有 “Generate an image”（生成后先预览，再插入当前页面）；不提供聊天式的图片模式与联网搜索。Android / iOS 的 `/note-embed` 由 App 传入模型，不显示模型选择器。详见 [notes-flow.md](docs/architecture/notes-flow.md)。
+#### In-page AI assistant
+- Editing and autosaving a page do not call an AI model (when semantic search is on, the embedding index is updated after a save; see "Search" below); the in-page AI assistant (one panel shared by notes, whiteboards and slides; AI can propose edits to notes and whiteboards, while slides can currently only be asked about, not edited) calls the selected model only after a request is sent.
+- When text is selected, "Ask NoteFable" is the first item of the formatting toolbar, and the floating bar shows it too when several blocks are selected; clicking it opens the assistant with the selection quoted, along with quick actions (improve writing, fix spelling and grammar, shorten, explain, translate).
+- The assistant's conversation is stored on the server; opening it for the first time resumes the most recent one, and "New chat" in the title bar starts another. The "+" menu of the input bar has Add files or photos and Attach pages (on desktop, the "+" of the chat input has Add files or photos and Create an image, and a saved chat with messages also has Create page and Generate slides; the phone "+" drawer merges these and includes Attach pages), and it shares the model / reasoning-level picker with chat; on an editable page the "+" menu also has "Generate an image" (previewed after generation, then inserted into the current page); the chat-style image mode and web search are not offered. On Android / iOS, `/note-embed` receives the model from the app and shows no model picker. See [notes-flow.md](docs/architecture/notes-flow.md).
 
-#### Markdown 导入与导出
-- **导出**：页面菜单 “Export Markdown” 下载 `.md`（`# 标题` + 正文，`GET /api/pages/:id/export`）。不打包图片和文件，上传的图片/文件块输出为 `[Image: 名称]` / `[File: 名称]`；无整工作区 ZIP 导出。
-- **导入**：工作区侧栏、主页与空状态的 “Import Markdown” 支持单次选最多 20 个 `.md` / `.markdown` / `.txt` 文件（单文件 ≤ 1 MiB，合计 ≤ 4 MiB），每文件新建一篇笔记（`POST /api/pages/import`，首标题行或文件名作标题）。建过项目时会先询问导入目标项目（或“无项目”）；任一文件不合格整批不创建。详见 [notes-flow.md](docs/architecture/notes-flow.md#markdown-导出与导入)。
+#### Markdown import and export
+- **Export**: "Export Markdown" in the page menu downloads a `.md` (`# title` + body, `GET /api/pages/:id/export`). Images and files are not bundled; uploaded image / file blocks are written as `[Image: name]` / `[File: name]`; there is no whole-Workspace ZIP export.
+- **Import**: "Import Markdown" in the Workspace sidebar, home and empty state accepts up to 20 `.md` / `.markdown` / `.txt` files at once (each file ≤ 1 MiB, ≤ 4 MiB in total), creating one note per file (`POST /api/pages/import`, with the first heading line or the file name as the title). If you have created projects, it first asks which project to import into (or "No project"); if any file is invalid, none of the batch is created. See [notes-flow.md](docs/architecture/notes-flow.md#markdown-导出与导入).
 
-#### 白板（`whiteboard`）
-- 基于 MIT 授权的 Excalidraw（使用 NoteFable 自建工具栏与面板）：支持压感画笔、荧光笔、橡皮、激光笔、形状、线和箭头、文字、便签、图片、框，以及样式面板、小地图、网格、吸附、锁定和指向笔记/白板/幻灯片的页面卡片；检索可定位到白板元素。
-- 支持导入 PDF（每页放入一个框并锁定底图直接批注），导出 PNG、SVG 与 PDF（有内容的框各一页，框外内容放最后一页），并支持发布公开只读链接。Android / iOS 通过 `/note-embed` 使用同一编辑器，导出文件交给系统保存。详见 [whiteboard.md](docs/architecture/whiteboard.md)。
-- **画成图（Draw as diagram）**：聊天回答或笔记的“…”菜单（以及网页笔记 AI 面板的快捷按钮）让 AI 先写 Mermaid，服务端再转成可编辑的白板元素（思维导图用自建的排版引擎），存成新白板（从笔记来的是它的子页面），计入 1 次聊天额度（`POST /api/pages/diagram`）。详见 [chat-flow.md](docs/architecture/chat-flow.md#画成图draw-as-diagram) 与 [whiteboard.md](docs/architecture/whiteboard.md#画成图ai-把回答或笔记画成可编辑的图153)。
-- **思维导图与学习模板**：可插入思维导图、康奈尔笔记、时间线、韦恩图、对比表模板；模板和画成图生成的思维导图可直接编辑（Tab 加子节点、Enter 加同级、折叠、拖动改挂、自动排版）。详见 [whiteboard.md](docs/architecture/whiteboard.md#思维导图模式与学习模板154-we1--we2)。
-- **AI 生图与草图变图片**：可用 AI 生成图片插入白板；选中内容点“变成图片”，以选区为参考生成新图放在右侧，原草图保留。两者都计图片生成次数，AI 生成的图片可举报。详见 [whiteboard.md](docs/architecture/whiteboard.md#保存)。
+#### Whiteboard (`whiteboard`)
+- Built on the MIT-licensed Excalidraw (with NoteFable's own toolbar and panels): pressure-sensitive pen, highlighter, eraser, laser pointer, shapes, lines and arrows, text, sticky notes, images, frames, plus a style panel, minimap, grid, snapping, locking, and page cards that point to notes / whiteboards / slides; search can locate whiteboard elements.
+- Supports importing PDFs (each page goes into a frame with the base image locked, so you annotate directly), exporting PNG, SVG and PDF (one page per frame with content, and content outside frames on the last page), and publishing a public read-only link. Android / iOS use the same editor through `/note-embed`, and exported files are handed to the system to save. See [whiteboard.md](docs/architecture/whiteboard.md).
+- **Draw as diagram**: the "…" menu of a chat answer or a note (and the quick button in the web note AI panel) has AI write Mermaid first, which the server then converts into editable whiteboard elements (mind maps use an in-house layout engine) and saves as a new whiteboard (one created from a note is its subpage), counting as 1 chat message (`POST /api/pages/diagram`). See [chat-flow.md](docs/architecture/chat-flow.md#画成图draw-as-diagram) and [whiteboard.md](docs/architecture/whiteboard.md#画成图ai-把回答或笔记画成可编辑的图153).
+- **Mind maps and study templates**: mind map, Cornell notes, timeline, Venn diagram and comparison table templates can be inserted; templates and mind maps produced by Draw as diagram can be edited directly (Tab adds a child node, Enter adds a sibling, collapse, drag to re-parent, automatic layout). See [whiteboard.md](docs/architecture/whiteboard.md#思维导图模式与学习模板154-we1--we2).
+- **AI images and sketch to image**: AI can generate an image to insert into the whiteboard; select content and tap "Turn into image" to generate a new image with the selection as reference, placed on the right with the original sketch kept. Both count toward image generations, and AI-generated images can be reported. See [whiteboard.md](docs/architecture/whiteboard.md#保存).
 
-#### 幻灯片（`slides`）
-- 仿 Figma Slides：支持总览（一行一章）与单页编辑、8 种版式、8 套浅/深色主题、文字框（格式、列表、链接、代码、KaTeX 公式、CJK 输入法）、图片（上传、粘贴、聊天图片、AI 生成）、形状、线、表格、自由摆放（拖动、缩放、旋转、吸附、对齐、分布、层级、组合）、演讲者备注、翻页转场（淡入 / 滑入）、撤销/重做与快捷键。
-- 支持全屏放映（桌面带演讲者视图、黑屏/白屏与数字跳页）、导出 PDF（可选备注）、PNG 与可编辑 PPTX（不含转场），以及发布公开放映链接（不含隐藏页与备注）。Android / iOS 在 `/note-embed` 中使用同一编辑器，放映时自动横屏、全屏、常亮，导出文件交系统保存。详见 [slides.md](docs/architecture/slides.md)。
-- 普通笔记的“…”菜单有 **Present**：把笔记临时排成幻灯片放映（按分隔线或一级标题分页，不写库），放映中可 “Save as slide deck” 另存为幻灯片。
-- **AI 生成幻灯片**：用一句话主题、最多 5 篇笔记或当前对话生成可改的大纲，再生成整套幻灯片（入口：聊天“＋”的 Generate slides、笔记“…”菜单与 AI 面板、新建处的 “Generate with AI”；Android / iOS 同样提供）。大纲和整套各计 1 次聊天额度。详见 [slides.md](docs/architecture/slides.md#ai-生成幻灯片)。
+#### Slides (`slides`)
+- Modeled on Figma Slides: overview (one section per row) and single-slide editing, 8 layouts, 8 light / dark themes, text boxes (formatting, lists, links, code, KaTeX formulas, CJK input methods), images (upload, paste, chat images, AI-generated), shapes, lines, tables, free placement (drag, resize, rotate, snap, align, distribute, layer order, group), speaker notes, slide transitions (fade / slide in), undo / redo and keyboard shortcuts.
+- Supports full-screen presenting (on desktop with presenter view, black / white screen and jumping to a slide by number), export to PDF (optionally with notes), PNG and editable PPTX (without transitions), and publishing a public presentation link (without hidden slides and notes). Android / iOS use the same editor in `/note-embed`; presenting switches to landscape, full screen and keep-awake automatically, and exported files are handed to the system to save. See [slides.md](docs/architecture/slides.md).
+- The "…" menu of an ordinary note has **Present**: it lays the note out as slides temporarily for presenting (split at dividers or level-1 headings, nothing written to the database), and "Save as slide deck" during the presentation saves it as slides.
+- **AI-generated slides**: generate an editable outline from a one-sentence topic, up to 5 notes or the current conversation, then generate the whole deck (entry points: Generate slides in the chat "+", the note "…" menu and AI panel, and "Generate with AI" where new pages are created; Android / iOS offer the same). The outline and the full deck each count as 1 chat message. See [slides.md](docs/architecture/slides.md#ai-生成幻灯片).
 
-### 搜索、项目上下文与回收站
+### Search, project context and trash
 
-三项功能的数据只新增表与可空列，随 `npm run prisma:migrate` 部署。只有工作区页面的语义检索会调用外部接口（OpenAI 嵌入；共用 `OPENAI_API_KEY`，可选 `NOTEFABLE_SEMANTIC_SEARCH` / `OPENAI_EMBEDDING_MODEL`，见 [deployment.md](docs/architecture/deployment.md)）。
+The data for these three features only adds tables and nullable columns, deployed with `npm run prisma:migrate`. Only semantic search over Workspace pages calls an external API (OpenAI embeddings; it shares `OPENAI_API_KEY`, with optional `NOTEFABLE_SEMANTIC_SEARCH` / `OPENAI_EMBEDDING_MODEL`, see [deployment.md](docs/architecture/deployment.md)).
 
-- **跨 Chats 与工作区页面搜索**（`Ctrl/Cmd+K` 打开；分类 All / Chats / Pages）：
-  - 接口 `GET /api/search?q=…&scope=all|chats|notes[&projectId=…][&kind=note|slides|whiteboard]`：`q` 长 1–100 字符，按空白切最多 8 词且全部命中，每类最多返回 15 条。
-  - 匹配折叠大小写、全角/半角、平假名/片假名（如 `ＡＰＩ` 匹配 `API`，`でーた` 匹配 `データ`）以及弯引号与各类连字符；1–2 个字母数字词仅在词首匹配，其余子串匹配。
-  - Chats 可跨标题、多条消息与附件抽取文本匹配，每会话返回 1 条（排序：全词在标题 → 单条消息含全词 → 分散多条消息），带 `messageId` 与可选 `attachmentName`；支持按 `projectId`（Chats）与 `kind`（Pages）筛选。Trash 里的页面不参与搜索；页面 AI 面板的聊天可被搜到。点结果直达对应会话/页面并滚动短暂高亮。
-  - 页面另有语义检索：配置了 `OPENAI_API_KEY`（且未关闭）时，关键词命中不满 15 条就用 OpenAI 嵌入补上意思相近的页面（换说法、跨语言也能命中），排在关键词结果之后；未配置、超时或超出每日上限时静默退回纯关键词。
-  - 局限：Chats 只做关键词匹配，无同义词、翻译、繁简转换和无空格中文分词；顺序扫描无索引（本地 20,000 消息单词约 50 ms，Neon 生产未实测），数据库需 UTF8。详见 [chat-flow.md](docs/architecture/chat-flow.md#跨-chats--pages-搜索)。
-- **聊天项目共通指示与参考页面**：
-  - 项目菜单 “Project settings” 支持最多 4,000 字符共通指示 + 手动选最多 5 个参考页面（笔记、白板、幻灯片均可；Trash 里的不生效）。
-  - 每次发送实时读取并注入系统指令（共通指示优先于默认语言与格式；参考页面的文字仅作为资料，白板 / 幻灯片取保存时提取的文字，每篇最多 8,000 字符、合计最多 20,000 字符，超出截断，计入模型输入用量）。回答前过程条显示 “Used project …”，可点击标签打开参考页面。详见 [chat-flow.md](docs/architecture/chat-flow.md#项目的共通指示与参考页面)。
-- **Trash 与编辑历史**：
-  - 删除页面先移入 Trash，30 天内可完整复原（保留位置、分组、正文），也可单篇或清空永久删除；超期页面在打开 Trash、删除另一篇或清空时惰性清除（无定时任务），永久删除同时清理编辑历史与项目参考关联，页面 AI 面板的聊天保留在 Chats。
-  - 每篇笔记保留最多 50 份编辑历史（自动保存快照 30 份，间隔 ≥ 10 分钟；AI 提案应用前与每次恢复前的快照 20 份）；白板 / 幻灯片的本体较大，只留 10 份（自动 5 份，间隔 ≥ 30 分钟；AI / 恢复前 5 份）；自动快照 90 天后清除。恢复仅改标题、图标和正文（白板 / 幻灯片为本体），不动封面、分组和位置。详见 [notes-flow.md](docs/architecture/notes-flow.md#trash回收站)。
+- **Search across Chats and Workspace pages** (opened with `Ctrl/Cmd+K`; categories All / Chats / Pages):
+  - API `GET /api/search?q=…&scope=all|chats|notes[&projectId=…][&kind=note|slides|whiteboard]`: `q` is 1–100 characters, split on whitespace into at most 8 terms that must all match, returning at most 15 results per category.
+  - Matching folds case, full-width / half-width, hiragana / katakana (for example `ＡＰＩ` matches `API`, and `でーた` matches `データ`), and curly quotes and the various hyphens; alphanumeric terms of 1–2 characters match only at the start of a word, and everything else matches as a substring.
+  - Chats can match across the title, several messages and text extracted from attachments, returning 1 result per chat (order: all terms in the title → all terms in a single message → spread over several messages), with `messageId` and an optional `attachmentName`; filtering by `projectId` (Chats) and `kind` (Pages) is supported. Pages in Trash are not searched; chats from the page AI panel can be found. Clicking a result goes straight to the chat / page and scrolls to it with a brief highlight.
+  - Pages also have semantic search: when `OPENAI_API_KEY` is configured (and it is not turned off), if keyword hits number fewer than 15, OpenAI embeddings fill in pages with similar meaning (rephrasings and other languages can match too), ranked after the keyword results; when it is not configured, times out or exceeds the daily cap, search silently falls back to keywords only.
+  - Limitations: Chats use keyword matching only, with no synonyms, translation, Traditional / Simplified conversion or word segmentation for unspaced Chinese; it is a sequential scan with no index (about 50 ms for a single term over 20,000 messages locally; not measured on Neon production), and the database must be UTF8. See [chat-flow.md](docs/architecture/chat-flow.md#跨-chats--pages-搜索).
+- **Project-wide instructions and reference pages for chat projects**:
+  - "Project settings" in the project menu supports project-wide instructions of up to 4,000 characters plus up to 5 manually chosen reference pages (notes, whiteboards and slides all work; ones in Trash have no effect).
+  - On every send they are read live and injected into the system instructions (the project-wide instructions take priority over the default language and formatting; reference page text is treated only as material, whiteboards / slides use the text extracted at save time, at most 8,000 characters per page and 20,000 in total, truncated beyond that, and counted toward the model's input usage). The process bar before the answer shows "Used project …", and its chips open the reference pages. See [chat-flow.md](docs/architecture/chat-flow.md#项目的共通指示与参考页面).
+- **Trash and edit history**:
+  - Deleting a page first moves it to Trash, where it can be fully restored within 30 days (position, group and body kept), or permanently deleted one at a time or by emptying the Trash; expired pages are cleared lazily when Trash is opened, another page is deleted or Trash is emptied (no scheduled job). Permanent deletion also removes the edit history and project reference links, while chats from the page AI panel stay in Chats.
+  - Each note keeps up to 50 history entries (30 autosave snapshots, at least 10 minutes apart; 20 snapshots taken before an AI proposal is applied and before each restore); whiteboards / slides are larger, so they keep only 10 (5 automatic, at least 30 minutes apart; 5 before AI / restore); automatic snapshots are cleared after 90 days. A restore changes only the title, icon and body (the document itself for whiteboards / slides), not the cover, group or position. See [notes-flow.md](docs/architecture/notes-flow.md#trash回收站).
 
-### 账号、设置、外观与 AI 角色形象
+### Account, settings, appearance and AI characters
 
-- **入口与布局**：侧栏底部左侧为账号区，右侧为 “?” 帮助菜单（官网、Privacy、Terms、Commercial disclosure 及未登录访客的语言与外观）。未登录点 “Sign in” 按配置提供 Google / 邮箱验证码（均未启用则隐藏）；登录后点击头像/名字/齿轮打开唯一设置入口。电脑端为左导航（通用 / 个性化 / 方案 / 账号）+ 右内容对话框，手机端为全屏两级页面（规则见 `src/lib/settings-navigation.ts`，Android / iOS 一致）。
-- **设置项**：改显示名、上传并裁剪头像、选 emoji、可搜索的 17 语言与自动检测选择器、最多 4,000 字符自定义指令（适用于后续聊天和页面 AI 助手，优先级低于项目共通指示）、查看方案与用量（支持升级/管理 Pro）、退出登录与删除账号（`DELETE /api/account`，公开说明页 `/delete-account`）。资料、语言、图标即时保存；仅自定义指令需点底部“保存 / 放弃”条，未处理前不关闭设置。
-- **AI 角色形象（图标）**：提供 7 个预设角色（Foldie、Piko、Velo、默认 Quill、Sora、Loop、Orbit，带输入/思考/回答/完成/报错轻量动画，开启“减少动态效果”时静止）或上传自定义静态图片，统一替换新对话首页、AI 回答标记、侧栏标志和页面 AI 按钮。本机存 `localStorage`（`src/lib/app-icon.ts`），登录后经 `GET/PUT /api/app-icon` 跨 Web / Android / iOS 同步（上传图存私有 Blob，见 [image-flow.md](docs/architecture/image-flow.md)）；退出登录恢复默认。页面 AI 按钮可自由拖动位置，位置记在当前浏览器（`src/lib/fab-position.ts`）。
-- **外观（跟随系统 / 浅色 / 深色）**：仅存当前设备（网页用 `localStorage` 的 `notefable:theme:v1`，`src/lib/theme.ts`），不随账号同步；登录用户在“设置 → 通用”选，访客在帮助菜单选。根布局内联 `THEME_INIT_SCRIPT`（`src/lib/theme-init.ts`）在首绘前写入 `data-theme` 与 `color-scheme` 防止深色闪白，且不读 Cookie/请求头保持页面静态。深色配色见 `src/app/globals.css` 的 `:root[data-theme="dark"]`（BlockNote 跟随切换，表情选择器保持浅色；分域介绍页 `notefable.com` 跟随系统）。Android / iOS 设置含同一项并同步传给内嵌编辑器。
+- **Entry points and layout**: the bottom of the sidebar has the account area on the left and the "?" help menu on the right (website, Privacy, Terms, Commercial disclosure, and language and appearance for signed-out visitors). When signed out, "Sign in" offers Google / email code as configured (hidden if neither is enabled); when signed in, clicking the avatar / name / gear opens the single settings entry. On desktop it is a dialog with navigation on the left (General / Personalization / Plan / Account) and content on the right; on phones it is a full-screen two-level page (rules in `src/lib/settings-navigation.ts`, the same on Android / iOS).
+- **Settings**: change the display name, upload and crop an avatar, choose an emoji, a searchable picker for the 17 languages and auto detect, custom instructions of up to 4,000 characters (applied to later chats and the page AI assistant, with lower priority than project-wide instructions), view the plan and usage (with upgrade / manage Pro), sign out and delete the account (`DELETE /api/account`, public explanation page `/delete-account`). Profile, language and icon save immediately; only custom instructions need the "Save / Discard" bar at the bottom, and settings do not close until it is handled.
+- **AI characters (icons)**: 7 preset characters (Foldie, Piko, Velo, the default Quill, Sora, Loop, Orbit, with light animations for typing / thinking / answering / done / error, static when "Reduce motion" is on) or an uploaded custom static image, which consistently replaces the new-chat home, the AI answer marker, the sidebar logo and the page AI button. Stored on the device in `localStorage` (`src/lib/app-icon.ts`), and after sign-in synced across Web / Android / iOS through `GET/PUT /api/app-icon` (uploaded images go to private Blob, see [image-flow.md](docs/architecture/image-flow.md)); signing out restores the default. The page AI button can be dragged anywhere, and its position is remembered in the current browser (`src/lib/fab-position.ts`).
+- **Appearance (System / Light / Dark)**: stored only on the current device (the web uses `notefable:theme:v1` in `localStorage`, `src/lib/theme.ts`) and not synced with the account; signed-in users choose it in "Settings → General", and visitors in the help menu. The root layout inlines `THEME_INIT_SCRIPT` (`src/lib/theme-init.ts`) to write `data-theme` and `color-scheme` before first paint, preventing a white flash in dark mode, and reads no cookies / request headers so pages stay static. Dark colors are in `:root[data-theme="dark"]` of `src/app/globals.css` (BlockNote follows the switch, the emoji picker stays light; the split-domain landing page `notefable.com` follows the system). Android / iOS settings include the same item and pass it to the embedded editor.
 
-### 移动应用（Android / iOS）
+### Mobile apps (Android / iOS)
 
-- **Android**（`mobile/android/`，Kotlin / Compose）：聊天、侧栏、搜索、附件、图片生成、工作区首页与页面列表（笔记 / 白板 / 幻灯片）/项目/子页面/收藏/页面菜单、公开只读分享、笔记与幻灯片放映、白板与幻灯片导出、AI 生成幻灯片、回收站、两级设置（含 Google Play Pro 订阅）、Google / 邮箱验证码登录、引用追问、回答举报、发言添加页面、整理成笔记、画成图、系统分享接收、外观切换、Markdown 导入/导出均已实现；笔记、白板和幻灯片的编辑器通过 WebView 加载 `/note-embed`。默认连接 `https://app.notefable.com`（接口仅在该主机提供，`notefable.com/api/*` 返回 421）。详见 [android-native.md](docs/architecture/android-native.md) 与 [android.md](docs/architecture/android.md)。
-- **iOS**（`mobile/ios/`，Swift / SwiftUI）：对照 Android 移植的原生客户端，通过 CI 编译、Core 单元测试和模拟器截图检查；合入调高构建号的 PR 后自动上传 TestFlight，构建已装到真机，界面尚未逐项验收。Sign in with Apple 与 App Store 订阅内购已实现（Apple 登录的生产服务端已配置；内购在服务端与 App Store Connect 配置齐全后开放），仍需真机 / 沙盒验收；通用链接（网站已提供 `apple-app-site-association`，仅匹配分享链接）同样待真机验证。结构与待补项见 [ios-native.md](docs/architecture/ios-native.md)，PR 检查与 TestFlight 自动上传见 [ios.md](docs/architecture/ios.md)。
+- **Android** (`mobile/android/`, Kotlin / Compose): chat, sidebar, search, attachments, image generation, Workspace home and page list (notes / whiteboards / slides) / projects / subpages / favorites / page menu, public read-only sharing, presenting notes and slides, whiteboard and slide export, AI-generated slides, trash, two-level settings (including the Google Play Pro subscription), Google / email-code sign-in, quoting to ask a follow-up, reporting answers, attaching pages to a message, Create page, Draw as diagram, receiving system shares, appearance switching and Markdown import / export are all implemented; the note, whiteboard and slide editors load `/note-embed` in a WebView. It connects to `https://app.notefable.com` by default (the API is served only on that host; `notefable.com/api/*` returns 421). See [android-native.md](docs/architecture/android-native.md) and [android.md](docs/architecture/android.md).
+- **iOS** (`mobile/ios/`, Swift / SwiftUI): a native client ported from the Android one, checked by CI compilation, Core unit tests and simulator screenshots; merging a PR that raises the build number uploads to TestFlight automatically. Builds have been installed on a real device, but the UI has not yet been accepted item by item. Sign in with Apple and App Store in-app subscriptions are implemented (the production server side of Apple sign-in is configured; in-app purchase opens once the server and App Store Connect are fully configured) and still need real-device / sandbox acceptance; universal links (the website already serves `apple-app-site-association`, matching share links only) likewise await real-device verification. Structure and remaining items are in [ios-native.md](docs/architecture/ios-native.md), and the PR check and automatic TestFlight upload in [ios.md](docs/architecture/ios.md).
 
 ---
 
-## 模型与上传存储
+## Models, uploads and storage
 
-### 模型能力与上下文管理
+### Model capabilities and context management
 
-| 模型 | 核心能力 | 推理强度档位 | 备注 |
+| Model | Core capabilities | Reasoning levels | Notes |
 | --- | --- | --- | --- |
-| **GPT-6 Luna** | 图片输入、Web 搜索、Notes 工具 | `none / low / medium / high / xhigh / max` | OpenAI Responses API；原生自动压缩 |
-| **Claude Haiku 5.5** | 图片输入、原生 Web 搜索、Notes 工具 | `low / medium / high / xhigh / max`（默认 `medium`） | Anthropic Messages API；adaptive thinking；推理滑杆暖色（其余蓝色） |
-| **DeepSeek-V4.1-Flash** | 图片输入、内置 Web 搜索（`deepseek_web_search`）、Notes 工具 | `low / high / max`（默认 `high`） | DeepSeek Responses API |
+| **GPT-6 Luna** | Image input, web search, Notes tools | `none / low / medium / high / xhigh / max` | OpenAI Responses API; native automatic compaction |
+| **Claude Haiku 5.5** | Image input, native web search, Notes tools | `low / medium / high / xhigh / max` (default `medium`) | Anthropic Messages API; adaptive thinking; warm-colored reasoning slider (the others are blue) |
+| **DeepSeek-V4.1-Flash** | Image input, built-in web search (`deepseek_web_search`), Notes tools | `low / high / max` (default `high`) | DeepSeek Responses API |
 
-- **图片生成**：独立于当前聊天模型，任何模型下均可打开 Create an image，`/api/images` 固定调用 OpenAI 图片接口，所选聊天模型仅记录在消息上。
-- **Notes 工具与提案系统**：三家模型均可用 `search_notes` / `list_pages` / `read_note` 读当前用户页面（Trash 除外），用 `list_chat_attachments` 查当前聊天附件，用 `propose_note_edit` / `propose_note_create` 提议修改或新建笔记（可将符合条件的聊天图片放进笔记），用 `propose_whiteboard_edit` / `propose_whiteboard_create` 提议修改或新建白板，用 `propose_slides_edit` / `propose_slides_create` 提议修改（含按稳定 `slide.id` 编辑、拆分/合并、重排与不改文字的全套换风格 `restyle_deck`）或新建幻灯片（卡片均看改前 / 改后缩略图与摘要）。提案存 `NoteProposal` 表，默认显示待确认卡片、点 Apply / Create note / Create whiteboard / Create slides 后生效且仅生效一次；笔记、白板和幻灯片的 AI 面板开启“自动应用”时，对所在未锁定页面的修改与新建页面会立即保存（对其他页面仍需确认）。已应用提案可一键撤销（编辑回滚，新建移入 Trash），提案卡片与 AI 写过的页面支持举报。详见 [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158)。
-- **长上下文与原生自动压缩**：
-  - Claude 默认 `max_tokens: 128000`（含思考与回答）、1,000,000 token 上下文；使用 `compact-2026-01-12` Beta 与 `compact_20260112`（官方默认 150,000 输入 token 触发）。GPT-6 Luna 请求 `context_management: [{type: "compaction"}]`（沿用官方默认触发值）。触发摘要会产生额外用量。
-  - 两者均发送上次压缩状态与后续全部文字历史，首次压缩前发送全部文字历史（不再按 30 条或历史附件 120,000 字符截断；DeepSeek 同样发送全部文字历史，历史附件文本合计仍限 120,000 字符），单文件提取与历史图片限制保留。`Message.providerContext` 按 provider 与上游 model 隔离保存服务端压缩状态，不返回浏览器。超上游硬限仍会报错；实时聊天不调用 Batch API。参见 [OpenAI 压缩](https://developers.openai.com/api/docs/guides/compaction) 与 [Claude 压缩](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold)。
-- **服务端原生 Web 搜索**：分别使用 OpenAI `web_search`、DeepSeek `deepseek_web_search`（不可在 `tool_choice` 中强制指定，固定 `"auto"`；该模型忽略 `web_search`）与 Anthropic `web_search_20250305`（省略 `max_uses`，默认 `"auto"`；遇 `pause_turn` 保留原生块继续，与 Notes 工具合计最多 8 次上游续接请求）。三家引用均转可点击链接保存。参见 [DeepSeek 搜索说明](https://api-docs.deepseek.com/guides/web_search) 与 [Claude 搜索说明](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)。
-- **各家接入细项**：Claude 经 `ANTHROPIC_API_KEY` 走 `/v1/messages`（与订阅计费分开），规格见 [Haiku 官方规格](https://platform.claude.com/docs/en/models/haiku-5-5/overview) 与 [effort 说明](https://platform.claude.com/docs/en/build-with-claude/effort)，代码执行/结构化输出未开放，PDF 走统一文本提取，思考块不保存。DeepSeek 对 `response.output_text.delta` 检查 DSML/工具结果标记，命中或流异常/空回答均按失败处理，异常文本不再送入后续上下文但保留原记录。
+- **Image generation**: independent of the current chat model. Create an image can be opened under any model, `/api/images` always calls the OpenAI image API, and the selected chat model is only recorded on the message.
+- **Notes tools and the proposal system**: all three models can read the current user's pages (except Trash) with `search_notes` / `list_pages` / `read_note`, look up the current chat's attachments with `list_chat_attachments`, propose editing or creating a note with `propose_note_edit` / `propose_note_create` (eligible chat images can be placed into the note), propose editing or creating a whiteboard with `propose_whiteboard_edit` / `propose_whiteboard_create`, and propose editing (including edits by stable `slide.id`, split / merge, reorder, and `restyle_deck`, which restyles the whole deck without changing text) or creating slides with `propose_slides_edit` / `propose_slides_create` (every card shows before / after thumbnails and a summary). Proposals are stored in the `NoteProposal` table; by default a card awaiting confirmation is shown, and it takes effect, once only, after Apply / Create note / Create whiteboard / Create slides is clicked; when "Auto-apply" is on in the AI panel of a note, whiteboard or slides, edits to the current unlocked page and newly created pages are saved immediately (other pages still need confirmation). An applied proposal can be undone in one click (an edit is rolled back, a new page moves to Trash), and proposal cards and pages AI has written to can be reported. See [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158).
+- **Long context and native automatic compaction**:
+  - Claude defaults to `max_tokens: 128000` (thinking and answer included) with a 1,000,000-token context; it uses the `compact-2026-01-12` beta with `compact_20260112` (triggered at the official default of 150,000 input tokens). GPT-6 Luna requests `context_management: [{type: "compaction"}]` (keeping the official default trigger). A triggered summary incurs extra usage.
+  - Both send the last compaction state plus all later text history, and the full text history before the first compaction (no longer truncated to 30 messages or 120,000 characters of past attachments; DeepSeek also sends the full text history, with past attachment text still capped at 120,000 characters in total); per-file extraction and past-image limits remain. `Message.providerContext` keeps the server-side compaction state separately per provider and upstream model and is never returned to the browser. Exceeding the upstream hard limit still fails; live chat does not call the Batch API. See [OpenAI compaction](https://developers.openai.com/api/docs/guides/compaction) and [Claude compaction](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold).
+- **Server-side native web search**: uses OpenAI `web_search`, DeepSeek `deepseek_web_search` (it cannot be forced in `tool_choice`, which is fixed to `"auto"`; that model ignores `web_search`) and Anthropic `web_search_20250305` (`max_uses` omitted, default `"auto"`; on `pause_turn` the native blocks are kept and the turn continues, with at most 8 upstream continuation requests combined with Notes tools). Citations from all three are saved as clickable links. See the [DeepSeek search guide](https://api-docs.deepseek.com/guides/web_search) and the [Claude search guide](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool).
+- **Per-provider details**: Claude goes through `/v1/messages` with `ANTHROPIC_API_KEY` (billed separately from subscriptions); specs are in the [official Haiku specs](https://platform.claude.com/docs/en/models/haiku-5-5/overview) and the [effort guide](https://platform.claude.com/docs/en/build-with-claude/effort); code execution / structured output are not enabled, PDFs go through the shared text extraction, and thinking blocks are not saved. For DeepSeek, `response.output_text.delta` is checked for DSML / tool-result markers; a hit, a stream error or an empty answer is treated as a failure, and the abnormal text is no longer sent into later context, though the original record is kept.
 
-### 上传限制与文件存储
+### Upload limits and file storage
 
-聊天输入框选文件与粘贴图片时即时校验数量、类型、单文件及总大小，服务端复用相同校验；超限时整批不加入并保留原附件与文字，发送前再校验。支持文本、Markdown、JSON、CSV、TSV、TXT、PDF 与 PNG/JPEG/WEBP 图片。
+When files are picked or images pasted in the chat input, count, type, per-file size and total size are checked immediately, and the server reuses the same checks; when a limit is exceeded, the whole batch is not added and the existing attachments and text are kept, with another check before sending. Text, Markdown, JSON, CSV, TSV, TXT, PDF and PNG / JPEG / WEBP images are supported.
 
-| 限制项 | 规则 |
+| Limit | Rule |
 | --- | --- |
-| 单次聊天附件数 | 图片和文件合计最多 **10 个**（共用额度） |
-| 单次聊天附件大小 | 单文件 ≤ **20 MiB**，合计 ≤ **100 MiB** |
-| 工作区页面单附件（笔记的图片 / 文件、白板与幻灯片的图片、封面） | 单个 ≤ **4 MiB** |
-| 用户总文件存储空间 | 游客 **100 MB** / 登录免费 **500 MB** / Pro **10 GB**（`src/lib/usage-plans.ts` 的 `STORAGE_LIMITS`） |
+| Attachments per chat message | At most **10** images and files combined (shared quota) |
+| Attachment size per chat message | Each file ≤ **20 MiB**, ≤ **100 MiB** in total |
+| A single Workspace page attachment (note images / files, whiteboard and slide images, covers) | Each ≤ **4 MiB** |
+| Total file storage per user | Guest **100 MB** / signed-in free **500 MB** / Pro **10 GB** (`STORAGE_LIMITS` in `src/lib/usage-plans.ts`) |
 
-- **直传私有 Blob**：浏览器经 `/api/uploads` 拿限路径、限大小、短时效凭证，通过 `@vercel/blob/client` 直传私有 Blob；聊天与生图请求仅传签名附件引用（`uploads`），绕过 Vercel Function 的 4.5 MB 入站请求上限。上传显示进度，失败保留现场可重试；服务端校验签名、归属、数量、大小并限量读取；临时上传读后即删，下次上传顺手清理超 2 小时遗留临时 Blob（每次最多巡查 3,000 个）。历史图片另存原路径，文本/PDF 保留抽取结果。
-- **历史图片访问与本地回退**：经 `/api/attachments/[id]/image` 校验归属后，不缓存重定向到单图 5 分钟私有 Blob 读取链（绕过 4.5 MB 响应上限）；未配 Blob 的本地开发走 `/api/uploads/local` 且直接返回图片（生产禁用二进制回退；旧 multipart 客户端兼容但受 4.5 MB 限制）。
-- **Claude 图片模型副本优化**：保留原图（超 5 MiB 也可传），仅优化发给模型的副本（按需转 JPEG、降质、等比缩小，不裁剪），未编码内部预算为单张 ≤ 5 MiB、当前消息 ≤ 10 MiB、当前与历史合计 ≤ 20 MiB，历史最多恢复最近 3 张，保留上游 32 MB 保护。界面不常驻提示，超限时提醒。
-- **空间超限与回收**：所有聊天图片、生图、工作区页面里的图片和文件（笔记的图片 / 文件、白板与幻灯片的图片）、封面和页面图标、头像、设置里的图标、AI 提案缩略图合计计入配额；超限返回 `413 storage_limit` 并展示用量与登录/升级提示（设置“方案”页可见已用空间）。不再被引用的文件约一周后惰性删除（无 Cron），见 [database.md](docs/architecture/database.md#storedfile)。
+- **Direct upload to private Blob**: the browser gets a path-limited, size-limited, short-lived credential from `/api/uploads` and uploads directly to private Blob through `@vercel/blob/client`; chat and image-generation requests carry only signed attachment references (`uploads`), bypassing the 4.5 MB inbound request limit of Vercel Functions. Uploads show progress, and a failure keeps everything in place for a retry; the server verifies signature, ownership, count and size and reads within limits; temporary uploads are deleted once read, and the next upload also cleans up temporary Blobs left for more than 2 hours (checking at most 3,000 each time). Past images are stored separately at their original path, and text / PDF keep the extracted result.
+- **Past-image access and local fallback**: after `/api/attachments/[id]/image` checks ownership, it redirects without caching to a 5-minute private Blob read link for that single image (bypassing the 4.5 MB response limit); local development without Blob goes through `/api/uploads/local` and returns the image directly (the binary fallback is disabled in production; old multipart clients still work but are subject to the 4.5 MB limit).
+- **Model-copy optimization for Claude images**: the original image is kept (even over 5 MiB), and only the copy sent to the model is optimized (converted to JPEG, lowered in quality and scaled down proportionally as needed, never cropped). The internal unencoded budget is ≤ 5 MiB per image, ≤ 10 MiB for the current message and ≤ 20 MiB for current plus history; at most the 3 most recent past images are restored, and the 32 MB upstream guard is kept. The UI shows no permanent hint, only a notice when a limit is exceeded.
+- **Storage limit and reclamation**: all chat images, generated images, images and files in Workspace pages (note images / files, whiteboard and slide images), covers and page icons, avatars, icons from settings and AI proposal thumbnails count toward the quota; exceeding it returns `413 storage_limit` and shows usage with a sign-in / upgrade prompt (the "Plan" page in settings shows used space). Files no longer referenced are deleted lazily after about a week (no cron), see [database.md](docs/architecture/database.md#storedfile).
 
-### 图片存储（Vercel Blob）
+### Image storage (Vercel Blob)
 
-- 生产环境通过 `src/lib/storage.ts`（`@vercel/blob`）写入私有 Vercel Blob，路径格式：`images/YYYY/MM/DD/<uuid>.<ext>`。
-- 图片二进制不写入 PostgreSQL；数据库仅存 `imageStoragePath` 与 `StoredFile` 登记（持有者、大小、引用状态），读取时经 `/api/attachments/:id/image` 校验归属。
-- 本地未配 `BLOB_READ_WRITE_TOKEN` 时回退到 `NOTEFABLE_STORAGE_DIR`；若本地 `.env.local` 配了 Blob token，文件会写入该 Blob Store，此时未引用文件清理不会运行，避免本地库误删生产文件。
-- Vercel Serverless 除 `/tmp` 外只读且重启清空，因此生产必须配置 `BLOB_READ_WRITE_TOKEN`（未配时明确报错，不静默写临时盘）。
+- Production writes to private Vercel Blob through `src/lib/storage.ts` (`@vercel/blob`), with the path format `images/YYYY/MM/DD/<uuid>.<ext>`.
+- Image binaries are not written to PostgreSQL; the database stores only `imageStoragePath` and the `StoredFile` record (owner, size, reference state), and reads check ownership through `/api/attachments/:id/image`.
+- Locally, without `BLOB_READ_WRITE_TOKEN`, storage falls back to `NOTEFABLE_STORAGE_DIR`; if the local `.env.local` has a Blob token, files are written to that Blob store, and cleanup of unreferenced files does not run then, so a local database cannot delete production files by mistake.
+- Vercel Serverless is read-only except for `/tmp`, which is cleared on restart, so production must configure `BLOB_READ_WRITE_TOKEN` (without it there is an explicit error rather than silently writing to the temporary disk).
 
 ---
 
-## 用量与边界
+## Usage limits and boundaries
 
-### API 保护与使用上限
+### API protection and usage limits
 
-“天”按日本时间 0 点重置；超限返回 `429`，失败且无交付内容的请求不计数。页面保存、搜索等不限次数（语义检索与建索引调用 OpenAI 嵌入的次数每人每天各 200 次，超出时搜索静默退回关键词）；更细限流可在 Vercel 防火墙/网关层配置。数值定义见 `src/lib/usage-plans.ts`，计数表见 [database.md](docs/architecture/database.md#usagecounter)。
+A "day" resets at 0:00 Japan time; exceeding a limit returns `429`, and failed requests that delivered nothing are not counted. Page saves, search and the like have no count limit (calls to OpenAI embeddings for semantic search and for indexing are each capped at 200 per person per day, beyond which search silently falls back to keywords); finer rate limiting can be configured at the Vercel firewall / gateway layer. The values are defined in `src/lib/usage-plans.ts`, and the counter table is in [database.md](docs/architecture/database.md#usagecounter).
 
-| 身份 | 聊天（含页面 AI 助手、Create page、画成图；AI 生成幻灯片的大纲和整套各 1 次） | 图片生成（含工作区笔记 / 白板 / 幻灯片的 AI 生图） | 举报（`REPORT_LIMITS`，回答与 AI 内容共用） |
+| Identity | Chat (including the page AI assistant, Create page and Draw as diagram; the outline and the full deck of AI-generated slides count 1 each) | Image generation (including AI images in Workspace notes / whiteboards / slides) | Reports (`REPORT_LIMITS`, shared by answers and AI content) |
 | --- | --- | --- | --- |
-| 游客（未登录） | 20 条 / 天（另设同网络共享上限防清 Cookie 刷额度） | 10 张 / 月 且 3 张 / 天 | 10 次 / 天（未登录同网络合计 20 次 / 天） |
-| 登录免费 | 40 条 / 天 | 20 张 / 月 且 5 张 / 天 | 10 次 / 天 |
-| Pro 订阅 | 2,000 条 / 账期 | 60 张 / 账期 且 10 张 / 天 | 10 次 / 天 |
+| Guest (signed out) | 20 messages / day (plus a shared per-network cap against clearing cookies to reset the quota) | 10 images / month and 3 / day | 10 / day (20 / day in total for signed-out users on the same network) |
+| Signed-in free | 40 messages / day | 20 images / month and 5 / day | 10 / day |
+| Pro subscription | 2,000 messages / billing period | 60 images / billing period and 10 / day | 10 / day |
 
-游客超限时输入框上方显示带动效的登录提示；已登录免费用户启用订阅时显示升级提示（`UpgradePrompt`）；关闭后保留超限原因，开启“减少动态效果”时停用动画。
+When a guest hits a limit, an animated sign-in prompt appears above the input; a signed-in free user sees an upgrade prompt (`UpgradePrompt`) when subscriptions are enabled; after it is dismissed the reason stays visible, and the animation is disabled when "Reduce motion" is on.
 
-### 当前边界
+### Current boundaries
 
-- 面向 AI 对话与个人知识整理，支持将单篇笔记（及可选子页面）、白板、幻灯片手动发布为公开只读/放映链接；当前无团队协作或评论功能；Pro 订阅按 Stripe / Google Play / App Store 环境变量启用（见 [billing.md](docs/architecture/billing.md)）。
-- 模型及第三方服务凭据由服务端环境变量统一配置，不暴露给浏览器。
-- 签名设备 Cookie 仅用于隔离不同浏览器的会话和附件，不等同于登录或访问控制。
-- Google / 邮箱验证码登录（Auth.js JWT 会话；iOS 另有 Apple 登录，账户独立、不和 Google / 邮箱账户合并）用于跨设备找回数据：首次登录绑定当前设备匿名数据，已有账号登录不自动合并另一设备匿名数据；登出回到新匿名身份，账号数据仍可重新登录找回。关联规则见 [database.md](docs/architecture/database.md#user)。
-- 若部署地址可能被他人获知，每日上限只能控制单人消耗；如需真正访问控制，应在 Vercel、反向代理或应用层增加认证。
-- 聊天、附件和选作上下文的页面会按请求发送给对应 AI 服务；开启语义搜索（配置了 `OPENAI_API_KEY` 且未关闭）时，页面新建、保存、导入等之后还会把页面标题和正文（白板 / 幻灯片为提取出的文字）分块发给 OpenAI 嵌入接口建索引，搜索词也会在当次请求里发给它。使用时须遵守资料所属组织的数据处理规定。
+- Built for AI conversation and personal knowledge organization; a single note (optionally with its subpages), a whiteboard or slides can be published manually as a public read-only / presentation link; there are currently no team collaboration or comment features; the Pro subscription is enabled by Stripe / Google Play / App Store environment variables (see [billing.md](docs/architecture/billing.md)).
+- Credentials for models and third-party services are configured in server-side environment variables and never exposed to the browser.
+- The signed device cookie only separates the chats and attachments of different browsers; it is not sign-in or access control.
+- Google / email-code sign-in (Auth.js JWT sessions; iOS also has Sign in with Apple, whose accounts are separate and not merged with Google / email accounts) is for recovering data across devices: the first sign-in binds the current device's anonymous data, and signing in to an existing account does not automatically merge another device's anonymous data; signing out returns to a new anonymous identity, and the account's data can still be recovered by signing in again. Linking rules are in [database.md](docs/architecture/database.md#user).
+- If the deployment URL may become known to others, daily limits only cap one person's consumption; for real access control, add authentication at Vercel, a reverse proxy or the application layer.
+- Chats, attachments and pages chosen as context are sent per request to the corresponding AI service; when semantic search is on (`OPENAI_API_KEY` configured and not turned off), after a page is created, saved, imported and so on, its title and body (the extracted text for whiteboards / slides) are also sent in chunks to the OpenAI embeddings API for indexing, and search terms are sent to it within that request. Follow the data-handling rules of the organization the material belongs to.
 
 ---
 
-## 部署与技术栈
+## Deployment and tech stack
 
-### 技术栈
+### Tech stack
 
-- **前端与全栈**：Next.js 16 App Router · React 19 · Tailwind CSS v4
-- **数据与存储**：Prisma 7 · Neon PostgreSQL 18 · Private Vercel Blob
-- **模型接口**：OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API
-- **部署与观测**：Vercel（GitHub `main` 联动自动部署）· `@vercel/analytics` · `@vercel/speed-insights`（已在 `src/app/layout.tsx` 启用；公开分享页 `/s/…` 和原生 App 内嵌的编辑页 `/note-embed` 不发送）
+- **Frontend and full stack**: Next.js 16 App Router · React 19 · Tailwind CSS v4
+- **Data and storage**: Prisma 7 · Neon PostgreSQL 18 · Private Vercel Blob
+- **Model APIs**: OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API
+- **Deployment and observability**: Vercel (auto-deploys from GitHub `main`) · `@vercel/analytics` · `@vercel/speed-insights` (enabled in `src/app/layout.tsx`; not sent from public share pages `/s/…` or the editor page `/note-embed` embedded in the native apps)
 
-### 线上部署概览
+### Production deployment overview
 
-> 源码仓库、Vercel 项目名和域名已于 2026-11-15 核对；数据库资源信息沿用此前记录，实际运行状态以线上为准，核对方法见 [deployment.md](docs/architecture/deployment.md)。
+> The source repository, Vercel project name and domains were verified on 2026-11-15; the database resource details carry over from earlier records, the live state is authoritative, and the way to verify is in [deployment.md](docs/architecture/deployment.md).
 
-| 项目 | 配置 |
+| Item | Configuration |
 | --- | --- |
-| 源码仓库 | GitHub `kakumine2001/NoteFable`（主分支 `main`） |
-| 应用托管 | Vercel 项目 `notefable` · Next.js · Node.js 24.x · Region `iad1` |
-| 线上域名 | `https://notefable.com`（介绍页）· `https://app.notefable.com`（工作区）· `www.notefable.com`（跳转主域名）· `notefable-kaku10.vercel.app` |
-| 数据库 | Neon project `neon_db` · Region `aws-us-east-1` · PostgreSQL 18 · Branch `production` · DB `neondb` · Schema `notefable` |
+| Source repository | GitHub `kakumine2001/NoteFable` (main branch `main`) |
+| App hosting | Vercel project `notefable` · Next.js · Node.js 24.x · Region `iad1` |
+| Production domains | `https://notefable.com` (landing page) · `https://app.notefable.com` (Workspace) · `www.notefable.com` (redirects to the main domain) · `notefable-kaku10.vercel.app` |
+| Database | Neon project `neon_db` · Region `aws-us-east-1` · PostgreSQL 18 · Branch `production` · DB `neondb` · Schema `notefable` |
 
-Vercel 的 `iad1` 与 Neon 的 `aws-us-east-1` 同在美国东部，网络延迟合理。
+Vercel's `iad1` and Neon's `aws-us-east-1` are both in the US East, so network latency is reasonable.
 
 ---
 
-## 本地启动与配置
+## Local setup and configuration
 
-### 本地启动
+### Running locally
 
-使用 Node.js 24.x（与 Vercel 一致）。先准备 `.env` 和本地 PostgreSQL，再启动应用。
+Use Node.js 24.x (the same as Vercel). Prepare `.env` and a local PostgreSQL first, then start the app.
 
-当前开发环境使用 Docker Desktop 中的 `notefable-pg18-dev` 容器（PostgreSQL 18.4，端口 5432）。先打开 Docker Desktop，再启动容器：
+The current development environment uses the `notefable-pg18-dev` container in Docker Desktop (PostgreSQL 18.4, port 5432). Open Docker Desktop first, then start the container:
 
 ```bash
 docker start notefable-pg18-dev
 docker exec notefable-pg18-dev pg_isready
 ```
 
-本地使用独立 `notefable` 库，生产使用 Neon `neondb` 库，两边的表都在 `notefable` schema（代码固定）。新机器需自行准备独立库和账户；上述命令仅启动已有容器。
+Local uses a separate `notefable` database and production uses the Neon `neondb` database; on both sides the tables are in the `notefable` schema (fixed in code). A new machine needs its own database and account; the commands above only start an existing container.
 
-本地 `.env` 连接示例：
+Example local `.env` connection:
 
 ```bash
 DATABASE_URL="postgresql://user:password@localhost:5432/notefable"
 ```
 
-确认 `DATABASE_URL` 指向本地数据库后执行：
+After confirming that `DATABASE_URL` points to the local database, run:
 
 ```bash
 npm ci
@@ -285,36 +285,36 @@ npm run prisma:migrate
 npm run dev
 ```
 
-默认访问：`http://localhost:3000`
+Default address: `http://localhost:3000`
 
-> **排查提示**：
-> - 页面可打开但 `/api/sessions` 返回 `503 Database is unavailable.` 时，检查 Docker Desktop、数据库容器与连接地址（页面加载成功不代表数据库已连通）。
-> - 应用优先读取 `.env.local` 同名变量，而 Prisma CLI 通过 `dotenv/config` 读 `.env`；请将 `DATABASE_URL` 统一保留在 `.env` 或进程环境中，勿在 `.env.local` 覆盖成不同数据库。
+> **Troubleshooting**:
+> - If the page opens but `/api/sessions` returns `503 Database is unavailable.`, check Docker Desktop, the database container and the connection URL (a page that loads does not mean the database is connected).
+> - The app prefers same-named variables in `.env.local`, while the Prisma CLI reads `.env` through `dotenv/config`; keep `DATABASE_URL` in `.env` or the process environment only, and do not override it in `.env.local` with a different database.
 
-### 环境变量
+### Environment variables
 
-#### 基础必需
+#### Required
 ```bash
 DATABASE_URL="postgresql://user:password@host:5432/neondb?schema=notefable"
 COOKIE_SECRET="replace-with-a-long-random-secret"
-# 生产环境图片存储必需
+# Required for image storage in production
 BLOB_READ_WRITE_TOKEN="vercel_blob_rw_..."
 ```
 
-#### 登录认证（可选）
+#### Sign-in (optional)
 ```bash
-# Google 登录（三项齐全启用；分域后 OAuth 回调：https://app.notefable.com/api/auth/callback/google）
+# Google sign-in (enabled when all three are set; OAuth callback after the domain split: https://app.notefable.com/api/auth/callback/google)
 AUTH_SECRET="replace-with-a-long-random-secret"
 AUTH_GOOGLE_ID="....apps.googleusercontent.com"
 AUTH_GOOGLE_SECRET="..."
 
-# 邮箱验证码登录及回答举报发信（生产三项齐全启用，共用 AUTH_SECRET；发件域名需在 Resend 验证）
+# Email-code sign-in and answer-report mail (enabled in production when all three are set, sharing AUTH_SECRET; the sender domain must be verified in Resend)
 RESEND_API_KEY="your-resend-sending-key"
 EMAIL_FROM="NoteFable <login@your-verified-domain.example>"
 ```
-非 production 环境未配发信密钥或发件人时，验证码直接打印在开发服务器日志中；详见 [deployment.md](docs/architecture/deployment.md#邮箱验证码登录可选) 与 [database.md](docs/architecture/database.md#user)。
+In non-production environments without a mail key or sender, the code is printed in the dev server log; see [deployment.md](docs/architecture/deployment.md#邮箱验证码登录可选) and [database.md](docs/architecture/database.md#user).
 
-#### AI 模型与可选覆盖
+#### AI models and optional overrides
 ```bash
 OPENAI_API_KEY="sk-..."
 OPENAI_BASE_URL="https://api.openai.com/v1"
@@ -323,53 +323,53 @@ DEEPSEEK_BASE_URL="https://api.deepseek.com"
 ANTHROPIC_API_KEY="sk-ant-..."
 ANTHROPIC_BASE_URL="https://api.anthropic.com"
 
-# 可选模型与存储覆盖
+# Optional model and storage overrides
 OPENAI_IMAGE_MODEL="gpt-image-2.6-sunburst"
 OPENAI_TEXT_MODEL="gpt-6-luna"
 DEEPSEEK_FLASH_MODEL="deepseek-flash"
 ANTHROPIC_HAIKU_MODEL="claude-haiku-5-5"
-# 开放哪些模型（JSON 数组，格式见 docs/architecture/deployment.md）；不设置则使用全部内置模型
+# Which models are offered (JSON array, format in docs/architecture/deployment.md); all built-in models when unset
 NOTEFABLE_MODELS='[{"id":"gpt-6-luna"},{"id":"claude-haiku-5-5"}]'
 NOTEFABLE_STORAGE_DIR="data/storage"
 ```
-内置模型定义在 `src/lib/models.ts`；服务端通过 `NOTEFABLE_MODELS` 控制开放列表、显示名和上游模型名，Web、Android 和 iOS 均从服务端读取。
+Built-in models are defined in `src/lib/models.ts`; the server controls the offered list, display names and upstream model names through `NOTEFABLE_MODELS`, and Web, Android and iOS all read them from the server.
 
-#### 分域与 Pro 订阅（可选）
+#### Domain split and Pro subscription (optional)
 ```bash
-# 官网与工作区分域（同时设置时启用 notefable.com / app.notefable.com 分流）
+# Split the website and the Workspace (setting both enables notefable.com / app.notefable.com routing)
 NEXT_PUBLIC_SITE_ORIGIN="https://notefable.com"
 NEXT_PUBLIC_APP_ORIGIN="https://app.notefable.com"
 
-# Stripe 网页订阅（三项齐全时开放升级）
+# Stripe web subscription (upgrade opens when all three are set)
 STRIPE_SECRET_KEY="sk_..."
 STRIPE_PRICE_ID="price_..."
 STRIPE_WEBHOOK_SECRET="whsec_..."
 
-# Google Play App 内订阅（前两项齐全时开放）
+# Google Play in-app subscription (opens when the first two are set)
 GOOGLE_PLAY_SERVICE_ACCOUNT_JSON="{...}"
 GOOGLE_PLAY_PUSH_SERVICE_ACCOUNT="pubsub-push@..."
 GOOGLE_PLAY_PUSH_AUDIENCE="https://app.notefable.com/api/billing/google/notify"
 GOOGLE_PLAY_PACKAGE_NAME="com.kakumine.notefable"
 GOOGLE_PLAY_PRODUCT_ID="notefable_pro"
 ```
-iOS 的 Apple 登录和 App Store 订阅另需 `AUTH_APPLE_*` / `APP_STORE_*`。完整说明见 [deployment.md](docs/architecture/deployment.md) 与 [billing.md](docs/architecture/billing.md)。
+Apple sign-in and App Store subscriptions on iOS additionally need `AUTH_APPLE_*` / `APP_STORE_*`. Full details are in [deployment.md](docs/architecture/deployment.md) and [billing.md](docs/architecture/billing.md).
 
-### 数据库与 Vercel 部署
+### Database and Vercel deployment
 
 ```bash
-npm run prisma:generate   # 生成 Prisma Client
-npm run prisma:migrate    # 部署迁移（内部仅运行 prisma migrate deploy）
+npm run prisma:generate   # Generate Prisma Client
+npm run prisma:migrate    # Deploy migrations (runs only prisma migrate deploy internally)
 ```
 
-- **固定 schema**：`src/lib/database-url.ts`（`DATABASE_SCHEMA`）、`src/lib/prisma.ts` 与 `prisma.config.ts` 均固定将 `schema` 参数设为 `notefable` 并显式传给 Prisma PostgreSQL adapter。
-- **TLS 与连接池**：生产连接 Neon pooled endpoint，Node 运行时将旧 `sslmode=prefer/require/verify-ca` 明确为 `verify-full` 以保持 pg 8 的证书和主机名校验；显式 `uselibpqcompat=true` 与本地非 TLS 保持不变。
-- **安全边界**：生产只走 `prisma migrate deploy`（含 Neon 冷启动瞬断有限重试，不重试 SQL/认证/Schema 错误），严禁执行 `prisma db push` 或 `prisma migrate reset`。
-- **同库多 schema 提醒**：同一个 Neon database 中另存有 `kaku_log` schema，NoteFable 操作务必限定在 `notefable` schema。
-- **Vercel 构建**：Build Command 会先跑 `npm run prisma:migrate` 再构建应用，部署前需确保 `DATABASE_URL` 等上述环境变量已配置齐全，且 Preview 环境切勿指向生产数据库。
+- **Fixed schema**: `src/lib/database-url.ts` (`DATABASE_SCHEMA`), `src/lib/prisma.ts` and `prisma.config.ts` all fix the `schema` parameter to `notefable` and pass it explicitly to the Prisma PostgreSQL adapter.
+- **TLS and connection pooling**: production connects to the Neon pooled endpoint, and the Node runtime makes the old `sslmode=prefer/require/verify-ca` explicitly `verify-full` to keep pg 8's certificate and host-name verification; an explicit `uselibpqcompat=true` and local non-TLS stay unchanged.
+- **Safety boundary**: production only runs `prisma migrate deploy` (with limited retries for brief Neon cold-start disconnects, never retrying SQL / authentication / schema errors); running `prisma db push` or `prisma migrate reset` is strictly forbidden.
+- **Several schemas in one database**: the same Neon database also holds a `kaku_log` schema, so NoteFable operations must stay within the `notefable` schema.
+- **Vercel build**: the Build Command runs `npm run prisma:migrate` before building the app; make sure `DATABASE_URL` and the other environment variables above are fully configured before deploying, and never point a Preview environment at the production database.
 
 ---
 
-## 校验
+## Checks
 
 ```bash
 npm run typecheck

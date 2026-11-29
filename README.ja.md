@@ -1,6 +1,6 @@
 # NoteFable
 
-[简体中文](README.md) · [English](README.en.md) · **日本語**
+[English](README.md) · [简体中文](README.zh-CN.md) · **日本語**
 
 > **個人のための AI 思考ワークベンチ（Personal AI Studio）**——会話を入口に、残せる成果物（ノート / ホワイトボード / スライド）をキャンバスに、複数モデルの AI パートナーが思考のループ全体に寄り添う。
 
