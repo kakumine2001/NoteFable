@@ -125,7 +125,7 @@ struct NFIconButton: View {
     }
 }
 
-private struct NFIconButtonLabel: View {
+struct NFIconButtonLabel: View {
     let icon: [String]
     let iconSize: CGFloat
     let strokeWidth: CGFloat

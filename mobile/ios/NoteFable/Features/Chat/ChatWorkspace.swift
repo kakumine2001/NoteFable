@@ -21,8 +21,6 @@ struct ChatWorkspace: View {
     @Environment(AppEnvironment.self) private var app
 
     @State private var modelSheetOpen = false
-    @State private var attachSheetOpen = false
-    @State private var pendingAttachAction: (() -> Void)? = nil
     @State private var pagesOpen = false
     @State private var pickingFiles = false
     @State private var composerFocused = false
@@ -57,12 +55,7 @@ struct ChatWorkspace: View {
                         icon: state.activeIcon,
                         session: activeSession,
                         // 网页的空白首页顶栏没有"新建聊天"，因为已经在新聊天里。
-                        showTrailing: !isEmptyChat,
-                        onModelClick: {
-                            // 和输入栏的模型按钮一样：先收起键盘再开抽屉。
-                            hideKeyboard()
-                            modelSheetOpen = true
-                        }
+                        showTrailing: !isEmptyChat
                     )
                 }
                 // 输入卡片自己带一个 GlassEffectContainer（ChatComposer），这里不再套第二层。
@@ -76,10 +69,10 @@ struct ChatWorkspace: View {
                             hideKeyboard()
                             modelSheetOpen = true
                         },
-                        onAddClick: {
-                            hideKeyboard()
-                            attachSheetOpen = true
-                        }
+                        // 键盘开着时选择器和窗口会浮在键盘上面：先收起。
+                        onWillPresent: { hideKeyboard() },
+                        onPickFiles: { pickingFiles = true },
+                        onAttachPages: { pagesOpen = true }
                     )
                 }
         }
@@ -109,38 +102,17 @@ struct ChatWorkspace: View {
         ) {
             ChatModelSheet()
         }
-        .nfSheet(
-            isPresented: $attachSheetOpen,
-            detents: .fitted,
-            showsDragIndicator: true,
-            contentInsets: EdgeInsets(top: 12, leading: 16, bottom: 16, trailing: 16),
-            onDismiss: {
-                guard let action = pendingAttachAction else { return }
-                pendingAttachAction = nil
-                action()
-            }
-        ) {
-            ChatAttachSheetContent(
-                onScheduleAction: { action in pendingAttachAction = action },
-                onPickFiles: { pickingFiles = true },
-                onAttachPages: { pagesOpen = true }
-            )
-        }
         .attachPagesDialog(isPresented: $pagesOpen)
         .createPageDialog()
         .chatAttachmentPicker(isChoosing: $pickingFiles)
         .onChange(of: ScreenshotHooks.dismissTick) { _, _ in
             modelSheetOpen = false
-            attachSheetOpen = false
         }
         .task(id: "\(ScreenshotHooks.sceneTick)-\(!state.messages.isEmpty)-\(!state.models.isEmpty)") {
             guard ScreenshotHooks.isActive, !state.messages.isEmpty, !state.models.isEmpty else { return }
             if ScreenshotHooks.consume(.modelSheet) {
                 modelSheetOpen = true
                 ScreenshotHooks.markReady(.modelSheet)
-            } else if ScreenshotHooks.consume(.attachSheet) {
-                attachSheetOpen = true
-                ScreenshotHooks.markReady(.attachSheet)
             }
         }
     }
@@ -238,46 +210,4 @@ private struct ChatRecentNotesTrigger: Equatable {
     let pages: [NotePageSummary]
     let email: String?
     let identity: Int
-}
-
-/// 「＋」抽屉里的内容：自己读聊天状态，抽屉开着时「生成图片」的勾和「整理成笔记」能不能点跟着变。
-@MainActor
-private struct ChatAttachSheetContent: View {
-    let onScheduleAction: (@escaping () -> Void) -> Void
-    let onPickFiles: () -> Void
-    let onAttachPages: () -> Void
-
-    @Environment(AppEnvironment.self) private var app
-    @Environment(AppRouter.self) private var router
-
-    var body: some View {
-        let state = app.chat.state
-        AttachSheet(
-            imageMode: state.imageMode,
-            onScheduleAction: onScheduleAction,
-            onPickFiles: onPickFiles,
-            onAttachPages: onAttachPages,
-            onToggleImageMode: { app.chat.setImageMode(!app.chat.state.imageMode) },
-            onCreatePage: createPageAction(state),
-            onGenerateSlides: generateSlidesAction(state),
-            // 网页：当前聊天在发送（含上传附件）时不能点，最后的回答还没存下。
-            createPageEnabled: !state.sending && state.upload == nil
-        )
-    }
-
-    /// 「整理成笔记」：有消息的已保存聊天才有（读历史中 / 失败时也算有，和 Android 的 isEmptyChat 一样）。
-    private func createPageAction(_ state: ChatUiState) -> (() -> Void)? {
-        let isEmptyChat = state.messages.isEmpty && !state.messagesLoading && !state.messagesFailed
-        guard let sessionId = state.activeSessionId, !isEmptyChat else { return nil }
-        let router = self.router
-        return { router.createPageSessionId = sessionId }
-    }
-
-    /// 「生成幻灯片」：和「整理成笔记」同样的出现条件，打开以当前对话为材料的向导。
-    private func generateSlidesAction(_ state: ChatUiState) -> (() -> Void)? {
-        let isEmptyChat = state.messages.isEmpty && !state.messagesLoading && !state.messagesFailed
-        guard let sessionId = state.activeSessionId, !isEmptyChat else { return nil }
-        let router = self.router
-        return { router.openSlidesWizard(.chat(sessionId: sessionId)) }
-    }
 }

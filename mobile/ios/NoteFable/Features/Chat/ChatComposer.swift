@@ -11,7 +11,10 @@ struct ChatComposer: View {
     let focusRequest: Int
     let onFocusChange: (Bool) -> Void
     let onModelClick: () -> Void
-    let onAddClick: () -> Void
+    /// 「＋」菜单里要弹出选择器或窗口的项在动作前调用（收起键盘）。
+    let onWillPresent: () -> Void
+    let onPickFiles: () -> Void
+    let onAttachPages: () -> Void
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -122,15 +125,12 @@ struct ChatComposer: View {
             )
             HStack(spacing: 0) {
                 // 上传附件期间不能再加；外观不变（Android 同样）。
-                NFIconButton(
-                    Lucide.plus,
-                    label: L("attach_add"),
-                    iconSize: 18,
-                    strokeWidth: 1.8,
-                    disabledColor: Sm.muted,
-                    action: onAddClick
+                ChatAttachMenu(
+                    enabled: !uploading,
+                    onWillPresent: onWillPresent,
+                    onPickFiles: onPickFiles,
+                    onAttachPages: onAttachPages
                 )
-                .disabled(uploading)
                 if let model = state.selectedModel {
                     ChatModelPill(
                         label: model.label,

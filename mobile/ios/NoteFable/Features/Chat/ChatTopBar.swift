@@ -3,8 +3,8 @@ import SwiftUI
 /// 聊天的浮动顶栏（#195 Phase 2a，iOS 26 Liquid Glass）：由 `ChatWorkspace` 用 `nfFloatingHeader(edge: .top)` 浮在消息上面，
 /// 消息从下面滚过去。高度在任何状态下都是 56（空白、读取中、发送中、有没有标题和“…”都一样），顶部安全区不会变，列表不跳。
 /// - 行首：玻璃圆的菜单（44，图标 20），打开侧栏。
-/// - 正中：有标题时是玻璃胶囊（`ChatSessionCapsule`）：AI 角色（28，回答时跟着动）+ 聊天图标和标题 + 模型 / 推理强度，
-///   点开和输入栏模型按钮同一个模型抽屉。标题放得下时居中对齐；放不下时只让出各自按钮的宽度。
+/// - 正中：有标题时是玻璃胶囊（`ChatSessionCapsule`）：这段聊天的图标（表情，没设时是 MessageSquareText）+ 标题，只显示、不能点
+///   （换模型只在输入栏的模型按钮）。标题放得下时居中对齐；放不下时只让出各自按钮的宽度。
 /// - 行尾：玻璃圆的“新建聊天”与独立圆形系统原生 Liquid Glass `Menu`“…”（放在 `GlassEffectContainer` 外，避免 FORUM 826863 收起闪烁）。
 @MainActor
 struct ChatTopBar: View {
@@ -15,8 +15,6 @@ struct ChatTopBar: View {
     let session: SessionSummary?
     /// 行尾的“新建聊天”（和“…”）：空白首页不显示。
     let showTrailing: Bool
-    /// 点了胶囊：打开模型抽屉（先收起键盘）。
-    let onModelClick: () -> Void
 
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
@@ -65,9 +63,9 @@ struct ChatTopBar: View {
                     // 放得下完整标题时两边让出同样的宽度，胶囊在整条栏的正中；放不下（窄窗口、长标题）时
                     // 两边只让出各自按钮的宽度，标题多占一些再省略。
                     ViewThatFits(in: .horizontal) {
-                        ChatSessionCapsule(title: title, icon: icon, onModelClick: onModelClick)
+                        ChatSessionCapsule(title: title, icon: icon)
                             .padding(.horizontal, max(leadingReserve, trailingReserve))
-                        ChatSessionCapsule(title: title, icon: icon, onModelClick: onModelClick)
+                        ChatSessionCapsule(title: title, icon: icon)
                             .padding(.leading, leadingReserve)
                             .padding(.trailing, trailingReserve)
                     }
@@ -143,90 +141,38 @@ struct ChatTopBar: View {
     }
 }
 
-/// 顶栏正中的玻璃胶囊：AI 角色 28 + 两行字（聊天图标和 14 / 600 标题；12 / 500 的模型名和推理强度）+ ChevronDown 14。
-/// 高 44、左 8 右 12，可交互的玻璃（按下时玻璃自己鼓起，iOS 26 上不再缩放）。字色按渲染路径：玻璃上用系统的
-/// primary / secondary（跟着下面的内容翻转深浅），其他路径用品牌的 `Sm.text` / `Sm.muted`。
+/// 顶栏正中的玻璃胶囊：这段聊天的图标（表情 20；没设表情时是 MessageSquareText 18）+ 15 / 600 的标题，高 44、左右 14。
+/// 只显示、不能点。字色按渲染路径：玻璃上用系统的 primary / secondary（跟着下面的内容翻转深浅），其他路径用品牌色。
 @MainActor
 private struct ChatSessionCapsule: View {
     let title: String
     let icon: String?
-    let onModelClick: () -> Void
 
-    @Environment(AppEnvironment.self) private var app
     @Environment(\.nfChromePath) private var chromePath
 
     var body: some View {
-        let state = app.chat.state
-        // 和输入栏的模型按钮读同样的值。
-        let modelLabel = state.selectedModel?.label
-        let effort = state.selectedReasoning.map { ChatReasoningText.label($0) }
-        let ink = chromePath.primaryInk
-        let subInk = chromePath.secondaryInk
-        Button(action: onModelClick) {
-            HStack(spacing: 8) {
-                ChatTopBarAvatar(size: 28)
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 4) {
-                        if let icon, !icon.isEmpty {
-                            Text(icon)
-                                .font(.system(size: 13))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        Text(title)
-                            .font(.nf(14, weight: 600))
-                            .foregroundStyle(ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    if let modelLabel {
-                        HStack(spacing: 4) {
-                            Text(modelLabel)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            if let effort {
-                                Text(effort)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                        }
-                        .font(.nf(12, weight: 500))
-                        .foregroundStyle(subInk)
-                    }
-                }
-                LucideIcon(Lucide.chevronDown, size: 14, color: subInk)
+        HStack(spacing: 8) {
+            if let icon, !icon.isEmpty {
+                Text(icon)
+                    .font(.system(size: 20))
+                    .lineLimit(1)
+                    .fixedSize()
+            } else {
+                LucideIcon(Lucide.messageSquareText, size: 18, strokeWidth: 1.9, color: chromePath.secondaryInk)
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 12)
-            .frame(height: NFChromeMetrics.control)
-            .nfGlassBackground(.interactive, in: Capsule(), solidFill: Sm.surface, stroke: Sm.borderStrong)
-            .contentShape(Capsule())
+            Text(title)
+                .font(.nf(15, weight: 600))
+                .foregroundStyle(chromePath.primaryInk)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
-        .buttonStyle(.pressable(
-            pressedBackground: nil,
-            cornerRadius: NFChromeMetrics.control / 2,
-            scale: chromePath == .native ? 1 : 0.97
-        ))
+        .padding(.horizontal, 14)
+        .frame(height: NFChromeMetrics.control)
+        .nfGlassBackground(.regular, in: Capsule(), solidFill: Sm.surface, stroke: Sm.borderStrong)
         .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// 胶囊里的 AI 角色：和回答顶部的角色（`AssistantLabelRow`）一样，跟着这段聊天最新回答的生成状态动。
-@MainActor
-private struct ChatTopBarAvatar: View {
-    let size: CGFloat
-
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        let character = app.chat.state.activeReplyCharacterState()
-        AppIconView(
-            icon: app.appIcon.icon,
-            state: character,
-            size: size,
-            animated: character != .idle && character != .hidden
-        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

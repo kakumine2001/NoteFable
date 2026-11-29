@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 底部抽屉里的通用部件（ModelSheet / AttachSheet 已迁到系统的 .nfSheet）和全屏面板（设置、登录、项目设置、添加页面、表情弹出框）。
+// 底部抽屉里的通用部件（ModelSheet 用系统的 .nfSheet）和全屏面板（设置、登录、项目设置、添加页面、表情弹出框）。
 
 // MARK: - 抽屉里的部件
 
@@ -21,55 +21,6 @@ struct SheetSectionTitle: View {
             .padding(.bottom, 5.6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// 一行操作（`.attach-row`）：“＋”抽屉里的“添加文件或照片 / 添加页面 / 生成图片”。
-/// 最小高 60、圆角 11.2、内边距 6.4×13.6、图标 22 + 间距 14.4；标题 17 / 600，说明 14 灰；按下缩到 .97。
-/// `isOn` 时整行灰底、行尾 ✓ 20（已打开「生成图片」）。
-struct SheetActionRow: View {
-    private let title: String
-    private let detail: String?
-    private let icon: [String]
-    private let isOn: Bool
-    private let action: () -> Void
-
-    @Environment(\.nfChromePath) private var chromePath
-
-    init(_ title: String, detail: String? = nil, icon: [String], isOn: Bool = false, action: @escaping () -> Void) {
-        self.title = title
-        self.detail = detail
-        self.icon = icon
-        self.isOn = isOn
-        self.action = action
-    }
-
-    var body: some View {
-        let activeBg = chromePath == .native ? Color.primary.opacity(0.08) : Sm.hover
-        Button(action: action) {
-            HStack(spacing: 14.4) {
-                LucideIcon(icon, size: 22, color: Sm.text)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title)
-                        .font(.nf(17, weight: 600))
-                        .nfLineHeight(25.5, fontSize: 17)
-                        .foregroundStyle(Sm.text)
-                    if let detail {
-                        Text(detail)
-                            .font(.nf(14))
-                            .nfLineHeight(21, fontSize: 14)
-                            .foregroundStyle(Sm.muted)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if isOn { LucideIcon(Lucide.check, size: 20, color: Sm.blue) }
-            }
-            .padding(.horizontal, 13.6)
-            .padding(.vertical, 6.4)
-            .frame(minHeight: 60)
-        }
-        .buttonStyle(.pressable(background: isOn ? activeBg : .clear, cornerRadius: 14, scale: 0.97))
-        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
