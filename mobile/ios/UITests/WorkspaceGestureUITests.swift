@@ -308,6 +308,7 @@ final class WorkspaceGestureUITests: XCTestCase {
         app.launchArguments = [
             "-NFFixtures", "YES",
             "-NFFixtureScene", "workspace",
+            "-NFGestureDebug", "YES",
             "-AppleLanguages", "(\(language))",
             "-AppleLocale", locale,
         ]
