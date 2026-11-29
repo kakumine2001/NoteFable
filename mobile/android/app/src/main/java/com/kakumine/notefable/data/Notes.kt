@@ -418,6 +418,8 @@ sealed interface EmbedMessage {
     data class Presentation(val state: String, val index: Int, val count: Int) : EmbedMessage
     /** 白板正在用画图的工具（手掌 / 平移以外的都算）：这期间 App 让开屏幕两侧的系统返回手势。 */
     data class Drawing(val active: Boolean) : EmbedMessage
+    /** 页面内查找（`window.notefableEmbed.find`）的结果：[query] 是网页正在找的词，[count] 是匹配数，[index] 是当前这一处（从 0 起，没有是 -1）。 */
+    data class Find(val query: String, val count: Int, val index: Int) : EmbedMessage
     /**
      * AI 生成幻灯片的向导（#150，网页 SlidesWizardHost）出现（[open]）或消失。[busy]：消失时还有生成没完成（WebView 多留一会儿）。
      * 只有声明了 `canShowSlidesWizard()` 的 App 才会收到。
@@ -492,6 +494,12 @@ sealed interface EmbedMessage {
                     obj["kept"]?.jsonPrimitive?.booleanOrNull == true,
                 )
                 "drawing" -> Drawing(obj.flag("active") ?: return@runCatching null)
+                "find" -> {
+                    val query = obj.text("query") ?: return@runCatching null
+                    val count = obj["count"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 } ?: return@runCatching null
+                    val index = obj["index"]?.jsonPrimitive?.intOrNull?.takeIf { it >= -1 && it < maxOf(count, 1) } ?: return@runCatching null
+                    Find(query, count, if (count == 0) -1 else index)
+                }
                 "slidesWizard" -> when (obj.text("state")) {
                     "open" -> SlidesWizard(open = true)
                     "closed" -> SlidesWizard(open = false, busy = obj.flag("busy") == true)

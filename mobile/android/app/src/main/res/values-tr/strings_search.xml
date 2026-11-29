@@ -4,6 +4,10 @@
     <string name="search">Ara</string>
     <string name="search_chats_and_notes">Sohbetlerde ve sayfalarda ara</string>
     <string name="search_close">Aramayı kapat</string>
+    <string name="find_in_page">Sayfada bul</string>
+    <string name="find_previous_match">Önceki eşleşme</string>
+    <string name="find_next_match">Sonraki eşleşme</string>
+    <string name="find_no_results">Sonuç yok</string>
     <string name="search_tab_all">Tümü</string>
     <string name="search_tab_chats">Sohbetler</string>
     <string name="search_project">Proje</string>

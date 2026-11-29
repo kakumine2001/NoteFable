@@ -5,6 +5,14 @@ import Foundation
 // `pageUpdated(pageJson)` / `pageSettings(pageJson)` / `appIcon(value)` / `language(code)` / `theme(value)` / `reveal(id)`。
 // WKWebView 本身在界面层，经 [NoteEditorBridge] 和这里说话；这里管消息的分发和"保存后再离开"的等待。
 
+/// 页面内查找交给网页的命令（`window.notefableEmbed.find`）。
+enum NotePageFindCommand: Equatable, Sendable {
+    case search(String)
+    case next
+    case previous
+    case close
+}
+
 /// 界面层的编辑器（WKWebView 的包装）要实现的几个调用，都是对网页执行一段脚本（[NoteEmbedScripts]）。
 @MainActor
 protocol NoteEditorBridge: AnyObject {
@@ -21,6 +29,8 @@ protocol NoteEditorBridge: AnyObject {
     func reveal(_ id: String)
     /// 幻灯片的操作（"…"菜单的放映 / 导出、放映中的返回）：交给网页（`window.notefableEmbed.slides`）。
     func slides(_ command: String)
+    /// 页面内查找（"…"菜单的 Find in page）：交给网页（`window.notefableEmbed.find`），结果随 find 消息回来。
+    func find(_ command: NotePageFindCommand)
     /// 在常驻 WebView 里就地切到另一篇页面（`window.notefableEmbed.openPage`）；返回 false 表示旧版服务端或尚未挂好，由界面回退到整页加载。
     func openPage(id: String, reveal: String?, model: String?, reasoning: String?) async -> Bool
     /// 离开笔记回到列表 / 聊天时卸载编辑器 DOM，保留轻量缓存（`window.notefableEmbed.close`）。
@@ -44,6 +54,7 @@ extension NoteEditorBridge {
     func close() {}
     func pageTrashed(_ ids: [String]) {}
     func refreshBacklinks() {}
+    func find(_ command: NotePageFindCommand) {}
     func slidesWizardBack() async -> Bool { false }
     func aiGenerateBack() async -> Bool { false }
     func pptxImportBack() async -> Bool { false }
@@ -119,6 +130,18 @@ enum NoteEmbedScripts {
 
     /// 让网页重读反向链接（旧版网页没有这个函数时什么都不做）。
     static let refreshBacklinks = "(function(){var e=window.notefableEmbed;if(e&&typeof e.refreshBacklinks==='function')e.refreshBacklinks()})()"
+
+    /// 页面内查找（src/lib/native-bridge.ts 的 find）：找一个词、下一处 / 上一处、关掉。旧版网页没有这个函数时什么都不做。
+    static func find(_ command: NotePageFindCommand) -> String {
+        let request: String
+        switch command {
+        case .search(let query): request = "{action:'search',query:\(quote(query))}"
+        case .next: request = "{action:'next'}"
+        case .previous: request = "{action:'previous'}"
+        case .close: request = "{action:'close'}"
+        }
+        return "(function(){var e=window.notefableEmbed;if(e&&typeof e.find==='function')e.find(\(request))})()"
+    }
 
     /// 幻灯片的操作（JSON：{ action: "present" | "end" | "export", format? }）。
     static func slides(_ command: String) -> String {
@@ -425,6 +448,10 @@ final class NoteEmbedBridge {
         editor?.slides(command)
     }
 
+    func find(_ command: NotePageFindCommand) {
+        editor?.find(command)
+    }
+
     /// 抽屉、回收站里的改动：让开着的笔记重读反向链接。
     func refreshBacklinks() {
         editor?.refreshBacklinks()
@@ -513,6 +540,7 @@ extension NotesViewModel {
             pushPageSettings = nil
             revealInEditor = nil
             sendSlidesCommand = nil
+            sendFindCommand = nil
             refreshBacklinks = nil
             presentationEnded()
             return
@@ -521,6 +549,7 @@ extension NotesViewModel {
         pushPageSettings = { bridge.pageSettings($0) }
         revealInEditor = { bridge.reveal($0) }
         sendSlidesCommand = { bridge.slides($0) }
+        sendFindCommand = { bridge.find($0) }
         refreshBacklinks = { bridge.refreshBacklinks() }
     }
 }

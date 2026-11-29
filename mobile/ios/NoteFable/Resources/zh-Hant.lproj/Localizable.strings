@@ -506,6 +506,10 @@
 "search" = "搜尋";
 "search_chats_and_notes" = "搜尋聊天和頁面";
 "search_close" = "關閉搜尋";
+"find_in_page" = "在頁面中查詢";
+"find_previous_match" = "上一個匹配項";
+"find_next_match" = "下一個匹配項";
+"find_no_results" = "沒有結果";
 "search_tab_all" = "全部";
 "search_tab_chats" = "聊天";
 "search_project" = "專案";

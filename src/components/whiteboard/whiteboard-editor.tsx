@@ -23,6 +23,7 @@ import { getNativeExportEpoch, saveExportFile } from "@/lib/export-file";
 import { formulaDataOf, hitTestFormulaElement, makeFormulaCustomData } from "@/lib/whiteboard/formula";
 import { effectivePageCardOf, MAX_PAGE_CARD_BATCH, pageCardLabel, pageCardOf, pageIdFromLink, pageLinkUrl, whiteboardPageCardIds, type PageCardPreview } from "@/lib/whiteboard/links";
 import { importPdfPages, MAX_PDF_IMPORT_PAGES, type PdfImportResult } from "@/lib/whiteboard/pdf-import";
+import { pageFindMatches, registerPageFind } from "@/lib/page-find";
 import { consumeWhiteboardReveal, WHITEBOARD_REVEAL_EVENT, type WhiteboardRevealDetail } from "@/lib/whiteboard/reveal";
 import { fitStoredWhiteboard, generatedImageDataOf, isStoredFileUrl, sceneToStored, storedToScene, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import { chooseSketchAspectSize, hitTestGeneratedImage, placeSketchGeneratedImage, type SketchBounds } from "@/lib/whiteboard/sketch-to-image";
@@ -926,6 +927,23 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     };
     window.addEventListener(WHITEBOARD_REVEAL_EVENT, onReveal);
     return () => window.removeEventListener(WHITEBOARD_REVEAL_EVENT, onReveal);
+  }, [api, pageId, reveal]);
+
+  // ---- ページ内検索（page-find.ts）：文字を持つ要素を上から下・左から右の順に探し、一致した要素まで動かして選ぶ ----
+  useEffect(() => {
+    if (!api) return;
+    let ids: string[] = [];
+    return registerPageFind(pageId, {
+      search(query) {
+        ids = api.getSceneElements()
+          .filter((element) => element.type === "text" && !element.isDeleted && pageFindMatches(element.originalText || element.text, query))
+          .sort((a, b) => a.y - b.y || a.x - b.x)
+          .map((element) => element.id);
+        return ids.length;
+      },
+      go(index) { if (ids[index]) reveal(ids[index]); },
+      clear() { ids = []; },
+    });
   }, [api, pageId, reveal]);
 
   const buildSelection = useCallback((): PageSelection | null => {

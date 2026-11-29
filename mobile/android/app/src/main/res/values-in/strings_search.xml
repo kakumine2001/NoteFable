@@ -4,6 +4,10 @@
     <string name="search">Cari</string>
     <string name="search_chats_and_notes">Cari chat dan halaman</string>
     <string name="search_close">Tutup pencarian</string>
+    <string name="find_in_page">Cari di halaman</string>
+    <string name="find_previous_match">Hasil sebelumnya</string>
+    <string name="find_next_match">Hasil berikutnya</string>
+    <string name="find_no_results">Tidak ada hasil</string>
     <string name="search_tab_all">Semua</string>
     <string name="search_tab_chats">Chat</string>
     <string name="search_project">Proyek</string>

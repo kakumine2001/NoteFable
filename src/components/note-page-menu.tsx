@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpenCheck, Copy, Download, Ellipsis, FilePlus2, Flag, FolderInput, LoaderCircle, Lock, Presentation, Star, StarOff, Trash2, Upload, Workflow } from "lucide-react";
+import { BookOpenCheck, Copy, Download, Ellipsis, FilePlus2, Flag, FolderInput, LoaderCircle, Lock, Presentation, Search, Star, StarOff, Trash2, Upload, Workflow } from "lucide-react";
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { AnswerMenu, ReportDialog } from "@/components/answer-actions";
 import { useDiagramJob } from "@/components/draw-diagram-dialog";
@@ -27,10 +27,12 @@ function ToggleItem({ icon, label, checked, onToggle }: { icon?: ReactNode; labe
 // AI が内容を書いたページ（aiUpdatedAt あり）には「AI の内容を報告」を出す（Google Play の AI 生成コンテンツのポリシー）。
 // 「画成図」はノートだけ（ホワイトボード・スライドには出さない）。押したらノートを保存してから始める（onDrawDiagram）。
 // 「Generate slides」もノートだけ。このノートを材料にした AI のスライド生成の窓を開く（onGenerateSlides）。
-export function NotePageMenu({ page, busy, error, onSettings, onPresent, onFavorite, onDuplicate, onAddSubpage, onDrawDiagram, onGenerateSlides, onImportPptx, onReviewQuiz, onMove, onExport, onTrash }: {
+export function NotePageMenu({ page, busy, error, onFind, onSettings, onPresent, onFavorite, onDuplicate, onAddSubpage, onDrawDiagram, onGenerateSlides, onImportPptx, onReviewQuiz, onMove, onExport, onTrash }: {
   page: NotePageSummary;
   busy: boolean;
   error: string;
+  // ページ内検索の欄を開く（PageFindBar）。
+  onFind?: () => void;
   onSettings: (settings: Partial<NotePageSettings>) => void;
   onPresent?: () => void;
   onFavorite: (favorite: boolean) => void;
@@ -71,6 +73,10 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onFavor
       <Ellipsis size={20} />
     </button>
     {menu && <AnswerMenu id={id} label={t("Page options")} className="notes-page-menu" anchor={menu.anchor} trigger={menu.trigger} focusLast={menu.focusLast} onClose={close}>
+      {onFind && <>
+        <button type="button" role="menuitem" className="chat-menu-item" onClick={run(onFind)}><Search size={16} aria-hidden="true" />{t("Find in page")}</button>
+        <hr className="chat-menu-divider" />
+      </>}
       {features.typography && <>
         <div className="notes-menu-label">{t("Style")}</div>
         <div className="notes-menu-fonts">

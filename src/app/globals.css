@@ -1512,6 +1512,38 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   backdrop-filter: blur(12px) saturate(140%);
 }
 
+/* ページ内検索の欄（PageFindBar）。上部バーに重ねて出す。 */
+.page-find-bar {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.875rem;
+  background: var(--notion-bg);
+}
+.page-find-icon { flex: none; margin-inline-end: 0.25rem; color: var(--notion-muted); }
+.page-find-input {
+  min-width: 0;
+  flex: 1;
+  height: 2rem;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--notion-text);
+  /* 16px 未満だと iOS Safari が入力時に拡大する。 */
+  font-size: 1rem;
+}
+.page-find-input::placeholder { color: var(--notion-faint); }
+.page-find-count { flex: none; padding: 0 0.375rem; color: var(--notion-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.page-find-bar .notion-icon-button:disabled { opacity: 0.4; }
+/* ページ内検索の一致（ノート。CSS Custom Highlight API）。いまの一致は濃くする。 */
+::highlight(page-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
+::highlight(page-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
+/* スライドのいまの一致（要素を枠で囲む。スライドは 1920 幅を縮めて描くので太めにする）。 */
+.page-find-current-element { outline: 10px solid rgba(255, 138, 0, 0.9); outline-offset: 6px; }
+
 .mobile-sidebar-toggle { display: grid; }
 .desktop-sidebar-toggle { display: none; }
 

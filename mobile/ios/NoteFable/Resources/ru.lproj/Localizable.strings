@@ -506,6 +506,10 @@
 "search" = "Поиск";
 "search_chats_and_notes" = "Поиск по чатам и страницам";
 "search_close" = "Закрыть поиск";
+"find_in_page" = "Найти на странице";
+"find_previous_match" = "Предыдущее совпадение";
+"find_next_match" = "Следующее совпадение";
+"find_no_results" = "Ничего не найдено";
 "search_tab_all" = "Все";
 "search_tab_chats" = "Чаты";
 "search_project" = "Проект";

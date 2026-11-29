@@ -238,6 +238,15 @@ class NoteEmbedBridge(
         }
     }
 
+    /**
+     * 页面内查找（"…"菜单的 Find in page，`window.notefableEmbed.find`）：[query] 不是 null 时找这个词并到第一处，
+     * 否则按 [action]（next / previous / close）走。结果随 find 消息回来。旧版网页没有这个函数时什么都不做。
+     */
+    fun find(action: String, query: String? = null) {
+        val request = if (query != null) "{action:'search',query:${JsonPrimitive(query)}}" else "{action:${JsonPrimitive(action)}}"
+        webView?.evaluateJavascript("(function(){var e=window.notefableEmbed;if(e&&typeof e.find==='function')e.find($request)})()", null)
+    }
+
     /** 向导开着时的「返回」：网页关掉最上面一层（选笔记的面板，其次向导，草稿保留）。没有可关的回 false。 */
     fun slidesWizardBack(onResult: (Boolean) -> Unit) {
         val view = webView ?: return onResult(false)
@@ -757,6 +766,14 @@ class NoteEmbedHost(
     var presenting by mutableStateOf(false)
         private set
 
+    /** 页面内查找最近一次的结果（网页的 find 消息）；查找栏只用和输入框里的词对得上的那一条。网页（重新）载入后清掉。 */
+    var findResult by mutableStateOf<EmbedMessage.Find?>(null)
+        private set
+
+    /** 网页每（重新）载入好一次（ready）加一：查找栏开着时，把输入框里的词再交给网页（载入前发的命令被丢掉了）。 */
+    var readyCount by mutableIntStateOf(0)
+        private set
+
     /** 渲染进程崩溃后递增，促使正在显示的编辑页重新挂上新的 WebView 并重新加载。 */
     var generation by mutableIntStateOf(0)
         private set
@@ -850,7 +867,10 @@ class NoteEmbedHost(
         if (message is EmbedMessage.Ready) {
             presenting = false
             quizVisible = false
+            findResult = null
+            readyCount++
         }
+        if (message is EmbedMessage.Find) findResult = message
         onMessage(editor, message)
     }
 
@@ -1614,6 +1634,10 @@ fun NoteEditorScreen(
     val context = LocalContext.current
     val bridge = host.bridge
     val presenting = host.presenting
+    // 页面内查找（"…"菜单第一项）：null 是没开，否则是输入框里的词。换了页面就关掉（网页那边切页时自己停）。
+    var findQuery by remember(open.editor, open.id) { mutableStateOf<String?>(null) }
+    val closeFind = { findQuery = null; bridge.find("close") }
+    LaunchedEffect(host.readyCount) { findQuery?.takeIf { it.isNotEmpty() }?.let { bridge.find("search", it) } }
     val currentEmbedUrl by rememberUpdatedState(embedUrl)
     val currentModel by rememberUpdatedState(model)
     val currentReasoning by rememberUpdatedState(reasoning)
@@ -1686,9 +1710,12 @@ fun NoteEditorScreen(
             pptxImport != null && pptxImport.shown -> bridge.pptxImportBack { handled -> if (!handled) onPptxImportDismiss(pptxImport.request) }
             // 复习和测验开着：先关举报弹窗再关测验窗口，不离开笔记。
             reviewQuiz != null && reviewQuiz.shown -> bridge.quizBack { handled -> if (!handled) onReviewQuizDismiss(reviewQuiz.request) }
-            view == null -> onBack()
+            view == null -> if (findQuery != null) closeFind() else onBack()
             view.canGoBack() -> view.goBack()
-            else -> view.evaluateJavascript(CLOSE_TOP_DIALOG) { closed -> if (closed != "true") onBack() }
+            // 网页开着的面板（它在查找栏之后打开、盖在上面）先关；没有可关的再关查找栏；都没有才离开页面。
+            else -> view.evaluateJavascript(CLOSE_TOP_DIALOG) { closed ->
+                if (closed != "true") { if (findQuery != null) closeFind() else onBack() }
+            }
         }
     }
 
@@ -1703,7 +1730,19 @@ fun NoteEditorScreen(
         Modifier.fillMaxSize().background(if (presenting) Color.Black else Sm.Background)
             .then(if (modalOverlayShown && !presenting) Modifier.statusBarsPadding() else Modifier),
     ) {
-        if (!presenting && !modalOverlayShown) Row(
+        val finding = findQuery
+        if (!presenting && !modalOverlayShown && finding != null) {
+            // 只用网页对输入框里这个词报来的结果（打字快时，前一个词的结果晚到）。
+            val result = host.findResult?.takeIf { it.query == finding }
+            NotePageFindBar(
+                query = finding,
+                count = result?.count ?: 0,
+                index = result?.index ?: -1,
+                onQuery = { text -> if (text != findQuery) { findQuery = text; bridge.find("search", text) } },
+                onStep = { forward -> if ((result?.count ?: 0) > 0) bridge.find(if (forward) "next" else "previous") },
+                onClose = closeFind,
+            )
+        } else if (!presenting && !modalOverlayShown) Row(
             Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 10.4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1778,7 +1817,7 @@ fun NoteEditorScreen(
             if (page != null && menu != null) {
                 Spacer(Modifier.width(8.dp))
                 // 笔记和幻灯片的"…"菜单多出放映，幻灯片还多出导出（交给网页做，文件再交回 App 保存）。
-                NotePageMenuButton(page, if (supportsPresentation(kind)) menu.withSlides(bridge::slides) else menu)
+                NotePageMenuButton(page, if (supportsPresentation(kind)) menu.withSlides(bridge::slides) else menu, onFind = { findQuery = "" })
             }
         }
         if (notice != null && !presenting) {

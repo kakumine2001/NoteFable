@@ -11,6 +11,7 @@ import "@blocknote/ariakit/style.css";
 import { AppIcon } from "@/components/app-icon";
 import { WorkspaceImageDialog } from "@/components/workspace-image-dialog";
 import type { PageImage } from "@/lib/page-images";
+import { createDomPageFind, registerPageFind } from "@/lib/page-find";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
 import { externalFilesGuard } from "@/components/note-external-files";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
@@ -746,6 +747,8 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
   });
   useEffect(() => { uploadEditorRef.current = editor; }, [editor]);
   const editorWrapRef = useRef<HTMLDivElement>(null);
+  // ページ内検索（page-find.ts）：このエディターの中の文字を探す。
+  useEffect(() => currentPageId ? registerPageFind(currentPageId, createDomPageFind(() => editorWrapRef.current)) : undefined, [currentPageId]);
   const blockSelection = useNoteBlockSelection({
     editor: editor as NoteBlockEditorLike,
     editable,

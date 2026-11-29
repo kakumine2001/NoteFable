@@ -694,6 +694,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                             is EmbedMessage.Drawing -> if (notesViewModel.state.value.open?.editor == editor) {
                                 drawingEditor = editor.takeIf { message.active }
                             }
+                            is EmbedMessage.Find -> Unit // 由 NoteEmbedHost.findResult 处理（查找栏在编辑页里）
                             is EmbedMessage.Quiz -> if (message.open) {
                                 notesViewModel.onReviewQuizOpened(editor)
                             } else {

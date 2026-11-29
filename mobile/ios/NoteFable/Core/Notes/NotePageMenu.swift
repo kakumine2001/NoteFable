@@ -10,6 +10,8 @@ import Foundation
 struct NotePageMenuActions {
     var error: NotesError?
     var busy: Bool
+    /// "在页面中查找"（菜单第一项，网页 onFind）：顶栏换成查找栏。
+    var onFind: () -> Void = {}
     var onSettings: (NotePageSettings) -> Void
     var onFavorite: (Bool) -> Void
     var onDuplicate: () -> Void

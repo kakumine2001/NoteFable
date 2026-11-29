@@ -49,6 +49,7 @@ import { useSlideCapture } from "@/components/slides/slide-capture";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { announceStorageLimit } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
+import { PAGE_FIND_ELEMENT_CLASS, pageFindMatches, registerPageFind } from "@/lib/page-find";
 import { SLIDES_EVENTS, slidesContextText, slidesSelectionIds, type SlidesSelectionDetail } from "@/lib/slides/ai-context";
 import { captureSlideSelectionPng } from "@/lib/slides/selection-capture";
 import {
@@ -113,6 +114,13 @@ function isTypingTarget(target: EventTarget | null) {
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
 // aiSlot: AI の面板（#150）を置く場所。単ページ編集の面の右下（スマホでは縮小図の帯の上）に重ねて出す。
+// ページ内検索で比べる、要素の中の文字（文字枠・図形は本文、表はセルを改行でつなぐ）。
+function slideElementText(element: SlideElement): string {
+  if (element.type === "text" || element.type === "shape") return richDocText(element.doc);
+  if (element.type === "table") return element.rows.map((row) => row.cells.map((cell) => cell.text).join("\n")).join("\n");
+  return "";
+}
+
 export default function SlidesEditor({ pageId, title, data, version, generation = 0, editable, embedded, onChange, onTitleChange, onAskAi, onSelectionChange, aiSlot, generateImageSignal = 0, onConsumeGenerateImage, pages, onOpenPage }: CanvasEditorProps & { aiSlot?: ReactNode }) {
   useEffect(() => {
     ensureWhiteboardSlidesEmbedRegistered();
@@ -337,6 +345,40 @@ export default function SlidesEditor({ pageId, title, data, version, generation 
     window.addEventListener(SLIDES_EVENTS.reveal, apply);
     return () => window.removeEventListener(SLIDES_EVENTS.reveal, apply);
   }, [deck.slides, openSlide]);
+
+  // ページ内検索（page-find.ts）：枚の順に、文字を持つ要素（文字枠・図形・表）を探す。一致した枚を開いて、その要素を枠で目立たせる。
+  // 要素は選ばない（選ぶと、スマホでは設定のシートが開いてスライドを隠す）。
+  useEffect(() => {
+    let found: { slideId: string; elementId: string }[] = [];
+    let frame = 0;
+    const mark = (elementId: string | null) => {
+      cancelAnimationFrame(frame);
+      const paint = () => {
+        for (const element of document.querySelectorAll(`.slides-editor .${PAGE_FIND_ELEMENT_CLASS}`)) element.classList.remove(PAGE_FIND_ELEMENT_CLASS);
+        if (!elementId) return;
+        for (const element of document.querySelectorAll(`.slides-editor [data-element-id="${CSS.escape(elementId)}"]`)) element.classList.add(PAGE_FIND_ELEMENT_CLASS);
+      };
+      // 枚を開いた直後は、その枚の要素がまだ描かれていない。描かれてから付ける。
+      if (elementId) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(paint); });
+      else paint();
+    };
+    return registerPageFind(pageId, {
+      search(query) {
+        found = deckRef.current.slides.flatMap((slide) => slide.elements
+          .filter((element) => pageFindMatches(slideElementText(element), query))
+          .map((element) => ({ slideId: slide.id, elementId: element.id })));
+        return found.length;
+      },
+      go(index) {
+        const match = found[index];
+        if (!match) return;
+        openSlide(match.slideId);
+        setView("slide");
+        mark(match.elementId);
+      },
+      clear() { found = []; mark(null); },
+    });
+  }, [pageId, openSlide]);
 
   // 選んでいる枚・要素を、AI（#150）が文脈として読めるよう知らせる。
   useEffect(() => {

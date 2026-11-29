@@ -4,6 +4,10 @@
     <string name="search">Rechercher</string>
     <string name="search_chats_and_notes">Rechercher dans les discussions et les pages</string>
     <string name="search_close">Fermer la recherche</string>
+    <string name="find_in_page">Rechercher dans la page</string>
+    <string name="find_previous_match">Résultat précédent</string>
+    <string name="find_next_match">Résultat suivant</string>
+    <string name="find_no_results">Aucun résultat</string>
     <string name="search_tab_all">Tout</string>
     <string name="search_tab_chats">Discussions</string>
     <string name="search_project">Projet</string>

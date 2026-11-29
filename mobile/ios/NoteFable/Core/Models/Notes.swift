@@ -669,6 +669,8 @@ enum EmbedMessage: Equatable, Sendable {
     case fileChunk(id: String, index: Int, data: String)
     case fileEnd(id: String)
     case fileAbort(id: String)
+    /// 页面内查找（`window.notefableEmbed.find`）的结果：[query] 是网页正在找的词，[count] 是匹配数，[index] 是当前这一处（从 0 起，没有是 -1）。
+    case find(query: String, count: Int, index: Int)
 
     /// 不认识或格式不对的消息返回 nil（网页先加了新消息类型也不会让 App 出错）。
     static func parse(_ json: String) -> EmbedMessage? {
@@ -763,6 +765,10 @@ enum EmbedMessage: Equatable, Sendable {
             case "drawing":
                 guard let active = fields["active"]?.boolValue else { return nil }
                 return .drawing(active: active)
+            case "find":
+                guard let query = fields["query"]?.stringValue, let count = fields["count"]?.intValue, count >= 0,
+                      let index = fields["index"]?.intValue, index >= -1, index < max(count, 1) else { return nil }
+                return .find(query: query, count: count, index: count == 0 ? -1 : index)
             case "fileStart":
                 // 大小要是不小于 0 的整数；类型、文件名的检查在 ExportFileAssembler（不合格时提示保存失败，不是悄悄丢掉）。
                 guard let id = try fileId(fields), let name = try text(fields["name"]), let mime = try text(fields["mime"]),
