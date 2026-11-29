@@ -263,10 +263,28 @@ class NotesViewModelTest {
         assertEquals(listOf(PageKind.Whiteboard), state.createKindsFor(PageKind.Whiteboard))
         assertEquals(listOf(PageKind.Slides), state.createKindsFor(PageKind.Slides))
 
+        assertEquals(PageKind.Note, state.quickCreateKindFor(null))
+        assertEquals(PageKind.Note, state.quickCreateKindFor(PageKind.Note))
+        assertEquals(PageKind.Whiteboard, state.quickCreateKindFor(PageKind.Whiteboard))
+        assertEquals(PageKind.Slides, state.quickCreateKindFor(PageKind.Slides))
+
         assertTrue(state.showsImportMarkdownFor(null))
         assertTrue(state.showsImportMarkdownFor(PageKind.Note))
         assertFalse(state.showsImportMarkdownFor(PageKind.Whiteboard))
         assertFalse(state.showsImportMarkdownFor(PageKind.Slides))
+
+        assertTrue(state.showsImportPowerPointFor(null))
+        assertFalse(state.showsImportPowerPointFor(PageKind.Note))
+        assertFalse(state.showsImportPowerPointFor(PageKind.Whiteboard))
+        assertTrue(state.showsImportPowerPointFor(PageKind.Slides))
+
+        val allKinds = listOf(PageKind.Note, PageKind.Whiteboard, PageKind.Slides)
+        assertEquals(PageKind.Slides, resolveAiEntryKind(allKinds, null, PageKind.Slides))
+        assertEquals(PageKind.Whiteboard, resolveAiEntryKind(allKinds, PageKind.Whiteboard, PageKind.Slides))
+        assertEquals(PageKind.Slides, resolveAiEntryKind(allKinds, null, PageKind.Slides))
+        assertFalse(aiEntryKindLocked(allKinds, null))
+        assertTrue(aiEntryKindLocked(allKinds, PageKind.Whiteboard))
+        assertTrue(aiEntryKindLocked(listOf(PageKind.Note), null))
 
         assertEquals(listOf("w1", "n2", "n1"), state.recentPages(null).map { it.id })
         assertEquals(listOf("n2", "n1"), state.recentPages(PageKind.Note).map { it.id })

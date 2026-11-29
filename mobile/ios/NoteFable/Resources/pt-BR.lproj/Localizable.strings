@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "Não foi possível excluir sua conta. Tente novamente.";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "Peça à IA para criar uma nota, quadro branco ou apresentação…";
+"ai_gen_placeholder_note" = "Criar nota com IA…";
+"ai_gen_placeholder_whiteboard" = "Criar quadro branco com IA…";
+"ai_gen_placeholder_slides" = "Criar slides com IA…";
 "ai_gen_options" = "Opções";
-"ai_gen_generate" = "Gerar";
 
 /* strings_answers.xml */
 "activity_thinking" = "Pensando";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "Novo quadro branco";
 "ws_all_types" = "Todos os tipos";
 "ws_page_type" = "Tipo de página";
+"more_options" = "Mais opções";
 
 /* strings_pages.xml */
 "pg_favorites" = "Favoritos";

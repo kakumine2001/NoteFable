@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { creatablePageKinds, PAGE_KIND_FEATURES, type PageKind } from "@/lib/page-kinds";
-import { canDropIn, sectionKindOf, showsImportMarkdownForFilter, workspaceCreateKinds, workspaceSections } from "@/lib/workspace-sections";
+import {
+  aiEntryKindLocked,
+  canDropIn,
+  resolveAiEntryKind,
+  sectionKindOf,
+  showsImportMarkdownForFilter,
+  showsImportPowerPointForFilter,
+  workspaceCreateKinds,
+  workspaceQuickCreateKind,
+  workspaceSections,
+} from "@/lib/workspace-sections";
 
 // ワークスペースのサイドバーとホームの分区（#168）：プロジェクトなしの最上位を種類ごとに分ける。
 const page = (id: string, kind: PageKind | undefined, extra: { parentId?: string | null; groupId?: string | null; position?: number } = {}) =>
@@ -58,15 +68,40 @@ describe("workspace sections", () => {
     expect(creatablePageKinds(off)[0]).toBe("note");
   });
 
-  it("narrows home creation cards and Import Markdown visibility to the active filter", () => {
+  it("narrows home creation cards, quick-create kind, and import visibility to the active filter", () => {
     expect(workspaceCreateKinds(all, null)).toEqual(["note", "whiteboard", "slides"]);
     expect(workspaceCreateKinds(all, "note")).toEqual(["note"]);
     expect(workspaceCreateKinds(all, "whiteboard")).toEqual(["whiteboard"]);
     expect(workspaceCreateKinds(all, "slides")).toEqual(["slides"]);
 
+    expect(workspaceQuickCreateKind(all, null)).toBe("note");
+    expect(workspaceQuickCreateKind(all, "note")).toBe("note");
+    expect(workspaceQuickCreateKind(all, "whiteboard")).toBe("whiteboard");
+    expect(workspaceQuickCreateKind(all, "slides")).toBe("slides");
+    expect(workspaceQuickCreateKind(["note"], "slides")).toBe("note");
+
     expect(showsImportMarkdownForFilter(null)).toBe(true);
     expect(showsImportMarkdownForFilter("note")).toBe(true);
     expect(showsImportMarkdownForFilter("whiteboard")).toBe(false);
     expect(showsImportMarkdownForFilter("slides")).toBe(false);
+
+    expect(showsImportPowerPointForFilter(all, null)).toBe(true);
+    expect(showsImportPowerPointForFilter(all, "note")).toBe(false);
+    expect(showsImportPowerPointForFilter(all, "whiteboard")).toBe(false);
+    expect(showsImportPowerPointForFilter(all, "slides")).toBe(true);
+    expect(showsImportPowerPointForFilter(["note", "whiteboard"], null)).toBe(false);
+  });
+
+  it("locks AI entry kind to the active type tab and restores remembered kind under All", () => {
+    expect(resolveAiEntryKind(all, null, "slides")).toBe("slides");
+    expect(resolveAiEntryKind(all, "whiteboard", "slides")).toBe("whiteboard");
+    expect(resolveAiEntryKind(all, null, "slides")).toBe("slides");
+    expect(resolveAiEntryKind(["note"], null, "slides")).toBe("note");
+
+    expect(aiEntryKindLocked(all, null)).toBe(false);
+    expect(aiEntryKindLocked(all, "note")).toBe(true);
+    expect(aiEntryKindLocked(all, "whiteboard")).toBe(true);
+    expect(aiEntryKindLocked(all, "slides")).toBe(true);
+    expect(aiEntryKindLocked(["note"], null)).toBe(true);
   });
 });

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  Check,
   ChevronDown,
   ChevronUp,
   FileText,
@@ -16,14 +17,17 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import "@/components/chat-project-settings.css";
+import { AnswerMenu } from "@/components/answer-actions";
 import { AppIcon } from "@/components/app-icon";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { useAccount } from "@/lib/account-store";
+import { isImeKeyEvent } from "@/lib/ime";
+import { aiEntryKindLocked, resolveAiEntryKind } from "@/lib/workspace-sections";
 import {
   AI_GENERATE_KINDS,
   MAX_AI_PROMPT_CHARS,
@@ -149,6 +153,22 @@ function orderedCreatableKinds(kinds?: readonly PageKind[]): AiGenerateKind[] {
   return ordered.length ? ordered : ["note"];
 }
 
+const ENTRY_PLACEHOLDERS: Record<AiGenerateKind, string> = {
+  note: msg("Create a note with AI…"),
+  whiteboard: msg("Create a whiteboard with AI…"),
+  slides: msg("Create slides with AI…"),
+};
+
+const ENTRY_TEXTAREA_MAX_PX = 96; // 4 lines × 24px
+
+function resizeEntryTextarea(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = "auto";
+  const next = Math.min(el.scrollHeight, ENTRY_TEXTAREA_MAX_PX);
+  el.style.height = `${Math.max(24, next)}px`;
+  el.style.overflowY = el.scrollHeight > ENTRY_TEXTAREA_MAX_PX ? "auto" : "hidden";
+}
+
 // ---- ワークスペースホーム / 空状態の統合エントリー ----
 
 export function WorkspaceAiEntry({
@@ -163,24 +183,60 @@ export function WorkspaceAiEntry({
   onOpen: (opts: { kind: AiGenerateKind; prompt?: string; autoStart?: boolean }) => void;
 }) {
   const t = useT();
+  const kindMenuId = useId();
   const available = orderedCreatableKinds(kinds);
-  const [selectedKind, setSelectedKind] = useState<AiGenerateKind>(() =>
-    activeFilter && available.includes(activeFilter) ? activeFilter : available[0],
-  );
+  const [rememberedKind, setRememberedKind] = useState<AiGenerateKind>(() => available[0]);
   const [prompt, setPrompt] = useState("");
-  const lastFilterRef = useRef<PageKind | null | undefined>(activeFilter);
+  const [kindMenu, setKindMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
+  const [compactOptions, setCompactOptions] = useState(false);
 
-  // ワークスペースの種別フィルタータブが切り替わったら、生成種別も同期する。
-  useEffect(() => {
-    if (lastFilterRef.current === activeFilter) return;
-    lastFilterRef.current = activeFilter;
-    if (activeFilter && available.includes(activeFilter)) {
-      queueMicrotask(() => setSelectedKind(activeFilter));
-    }
-  }, [activeFilter, available]);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const kindRef = useRef<HTMLElement>(null);
+  const optionsRef = useRef<HTMLButtonElement>(null);
+  const optionsLabelRef = useRef<HTMLSpanElement>(null);
+  const sendRef = useRef<HTMLButtonElement>(null);
+  const optionsExpandedWidthRef = useRef(0);
 
-  const effectiveKind = available.includes(selectedKind) ? selectedKind : available[0];
+  const effectiveKind = resolveAiEntryKind(available, activeFilter, rememberedKind);
+  const kindLocked = aiEntryKindLocked(available, activeFilter);
+  const activeKindMenu = kindLocked ? null : kindMenu;
   const hasPrompt = prompt.trim().length > 0;
+  const optionsText = t("Options");
+  const closeKindMenu = useCallback(() => setKindMenu(null), []);
+
+  useEffect(() => {
+    resizeEntryTextarea(textareaRef.current);
+  }, [prompt]);
+
+  // 狭い画面で「オプション」の文字まで入らないときだけアイコンのみに折りたたむ。
+  useEffect(() => {
+    optionsExpandedWidthRef.current = 0;
+  }, [optionsText]);
+
+  useEffect(() => {
+    const footer = footerRef.current;
+    if (!footer) return;
+    const measure = () => {
+      const kindEl = kindRef.current;
+      const optionsEl = optionsRef.current;
+      const sendEl = sendRef.current;
+      if (!kindEl || !optionsEl || !sendEl) return;
+      if (optionsLabelRef.current && optionsEl.offsetWidth > 0) {
+        optionsExpandedWidthRef.current = optionsEl.offsetWidth;
+      }
+      const fullOptionsWidth = optionsExpandedWidthRef.current || optionsEl.offsetWidth;
+      const needed = kindEl.offsetWidth + fullOptionsWidth + sendEl.offsetWidth + 16;
+      const availableWidth = footer.clientWidth;
+      if (availableWidth <= 0) return;
+      setCompactOptions((current) => (current ? needed + 8 > availableWidth : needed > availableWidth));
+    };
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(footer);
+    if (kindRef.current) observer?.observe(kindRef.current);
+    return () => { observer?.disconnect(); };
+  }, [effectiveKind, kindLocked, optionsText]);
 
   function launch(autoStart: boolean) {
     if (busy) return;
@@ -194,75 +250,128 @@ export function WorkspaceAiEntry({
   }
 
   return (
-    <section className={`ws-ai-studio is-${effectiveKind}`} aria-label={t("Generate with AI")}>
+    <section className="ws-ai-studio" aria-label={t("Generate with AI")}>
       <div className="ws-ai-studio-input-row">
         <span className="ws-ai-studio-mascot" aria-hidden="true">
-          <AppIcon size={32} animated state={hasPrompt ? "typing" : "idle"} />
+          <AppIcon size={24} animated state={hasPrompt ? "typing" : "idle"} />
         </span>
         <textarea
+          ref={textareaRef}
           className="ws-ai-studio-textarea"
           dir="auto"
-          rows={2}
+          rows={1}
           maxLength={MAX_AI_PROMPT_CHARS}
           disabled={busy}
           value={prompt}
           aria-label={t("Generate with AI")}
-          placeholder={t("Ask AI to create a note, whiteboard, or slide deck…")}
-          onChange={(event) => setPrompt(event.target.value)}
+          placeholder={t(ENTRY_PLACEHOLDERS[effectiveKind])}
+          onChange={(event) => {
+            setPrompt(event.target.value);
+            resizeEntryTextarea(event.currentTarget);
+          }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              if (!hasPrompt) return;
+            // チャット入力欄と同一ルール：IME 確定は無視、タッチ端末の Enter は改行（Ctrl/Cmd+Enter のみ送信）。
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              (event.ctrlKey || event.metaKey || !window.matchMedia("(hover: none) and (pointer: coarse)").matches) &&
+              !isImeKeyEvent(event.nativeEvent)
+            ) {
               event.preventDefault();
-              launch(true);
+              if (hasPrompt) launch(true);
             }
           }}
         />
       </div>
-      <div className="ws-ai-studio-footer">
-        <div className="ws-ai-studio-kinds" role="radiogroup" aria-label={t("Page type")}>
+      <div ref={footerRef} className="ws-ai-studio-footer">
+        {kindLocked ? (
+          <span
+            ref={(el) => { kindRef.current = el; }}
+            className={`ws-ai-kind-plain is-${effectiveKind}`}
+          >
+            <PageKindIcon kind={effectiveKind} size={14} aria-hidden="true" />
+            <span>{t(PAGE_KIND_LABELS[effectiveKind])}</span>
+          </span>
+        ) : (
+          <button
+            ref={(el) => { kindRef.current = el; }}
+            type="button"
+            className={`ws-ai-kind-chip is-${effectiveKind}`}
+            disabled={busy}
+            aria-haspopup="menu"
+            aria-expanded={Boolean(activeKindMenu)}
+            aria-controls={activeKindMenu ? kindMenuId : undefined}
+            aria-label={`${t("Page type")}: ${t(PAGE_KIND_LABELS[effectiveKind])}`}
+            onClick={(event) => setKindMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false })}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+              event.preventDefault();
+              setKindMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
+            }}
+          >
+            <PageKindIcon kind={effectiveKind} size={14} aria-hidden="true" />
+            <span>{t(PAGE_KIND_LABELS[effectiveKind])}</span>
+            <ChevronDown size={13} className="ws-ai-kind-chevron" aria-hidden="true" />
+          </button>
+        )}
+        <button
+          ref={optionsRef}
+          type="button"
+          className={`ws-ai-options-btn${compactOptions ? " is-icon-only" : ""}`}
+          disabled={busy}
+          aria-haspopup="dialog"
+          aria-label={optionsText}
+          title={optionsText}
+          onClick={() => launch(false)}
+        >
+          <SlidersHorizontal size={14} aria-hidden="true" />
+          {!compactOptions && <span ref={optionsLabelRef}>{optionsText}</span>}
+        </button>
+        <button
+          ref={sendRef}
+          type="button"
+          className="ws-ai-send-btn"
+          disabled={busy || !hasPrompt}
+          aria-haspopup="dialog"
+          aria-label={t("Generate with AI")}
+          title={t("Generate with AI")}
+          onClick={() => launch(true)}
+        >
+          <ArrowUp size={20} strokeWidth={2.1} aria-hidden="true" />
+        </button>
+      </div>
+      {activeKindMenu && (
+        <AnswerMenu
+          id={kindMenuId}
+          label={t("Page type")}
+          className="ws-home-menu ws-ai-kind-menu"
+          anchor={activeKindMenu.anchor}
+          trigger={activeKindMenu.trigger}
+          focusLast={activeKindMenu.focusLast}
+          onClose={closeKindMenu}
+        >
           {available.map((kind) => {
-            const active = effectiveKind === kind;
+            const selected = effectiveKind === kind;
             return (
               <button
                 key={kind}
                 type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={busy}
-                className={`ws-ai-kind-pill is-${kind}${active ? " is-active" : ""}`}
-                onClick={() => setSelectedKind(kind)}
+                role="menuitemradio"
+                aria-checked={selected}
+                className="chat-menu-item ws-menu-item"
+                onClick={() => {
+                  setRememberedKind(kind);
+                  closeKindMenu();
+                }}
               >
-                <PageKindIcon kind={kind} size={13.5} aria-hidden="true" />
-                <span>{t(PAGE_KIND_LABELS[kind])}</span>
+                <PageKindIcon kind={kind} size={16} aria-hidden="true" />
+                <span className="ws-menu-item-label">{t(PAGE_KIND_LABELS[kind])}</span>
+                {selected && <Check size={15} className="ws-menu-check" aria-hidden="true" />}
               </button>
             );
           })}
-        </div>
-        <div className="ws-ai-studio-actions">
-          <button
-            type="button"
-            className="ws-ai-options-btn"
-            disabled={busy}
-            aria-haspopup="dialog"
-            onClick={() => launch(false)}
-          >
-            <SlidersHorizontal size={13.5} aria-hidden="true" />
-            <span>{t("Options")}</span>
-          </button>
-          <button
-            type="button"
-            className={`ws-ai-go-btn is-${effectiveKind}`}
-            disabled={busy}
-            aria-haspopup="dialog"
-            aria-label={t("Generate with AI")}
-            title={t("Generate with AI")}
-            onClick={() => launch(hasPrompt)}
-          >
-            <span>{t("Generate")}</span>
-            <ArrowUp size={15} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
+        </AnswerMenu>
+      )}
     </section>
   );
 }

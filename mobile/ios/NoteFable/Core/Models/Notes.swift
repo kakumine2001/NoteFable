@@ -163,6 +163,15 @@ func pageKindNewLabel(_ kind: PageKind) -> String {
     }
 }
 
+/// 工作区 AI 输入卡按类型切换的单行占位文案键（网页 AI_PLACEHOLDER_KEYS，Android `aiEntryPlaceholder`）。
+func pageKindAiPlaceholder(_ kind: PageKind) -> String {
+    switch kind {
+    case .note: return "ai_gen_placeholder_note"
+    case .whiteboard: return "ai_gen_placeholder_whiteboard"
+    case .slides: return "ai_gen_placeholder_slides"
+    }
+}
+
 /// 笔记图标：表情一个，或者和封面同样形式的上传图片（`upload:page-covers/<所有者>/<UUID>.<扩展名>`，网页 src/lib/note-icon.ts、
 /// Android `NoteIcons`）。图片返回要读的相对路径（带 App 的 Cookie、服务端核对归属），表情返回 nil。
 enum NoteIcons {

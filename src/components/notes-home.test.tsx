@@ -101,12 +101,15 @@ const PAGES: NotePageSummary[] = [
   makePage("s1", "slides", "Review Deck", { updatedAt: "2026-11-28T01:00:00.000Z" }),
 ];
 
-// NotesHome useState order: recentScroll, moving, creatingGroup, kindFilter, openedAt.
-function renderHome(kindFilter: PageKind | null, pages = PAGES, groups = GROUPS) {
+// NotesHome useState order: recentScroll, filterFade, moving, creatingGroup, moreMenu, kindFilter, openedAt.
+function renderHome(kindFilter: PageKind | null, pages = PAGES, groups = GROUPS, extra?: { moreMenuOpen?: boolean }) {
+  const anchor = { left: 340, right: 380, top: 60, bottom: 100, width: 40, height: 40 } as DOMRect;
   hooks.states = [
     { prev: false, next: false },
+    false,
     null,
     false,
+    extra?.moreMenuOpen ? { anchor, trigger: {} as HTMLButtonElement, focusLast: false } : null,
     kindFilter,
     Date.parse("2026-11-28T06:00:00.000Z"),
   ];
@@ -133,10 +136,13 @@ beforeEach(() => {
 });
 
 describe("NotesHome page-type order and exclusive filters", () => {
-  it("lists filter tabs, unified AI entry, create cards, and sections in Notes → Whiteboards → Slides order under All", () => {
+  it("lists filter tabs, composer kind chip, create cards, mobile actions, and sections in Notes → Whiteboards → Slides order under All", () => {
     const tree = renderHome(null);
     expect(byClass(tree, "ws-filter-pill").map((el) => textOf(el).trim())).toEqual(["All", "Notes", "Whiteboards", "Slides"]);
-    expect(byClass(tree, "ws-ai-kind-pill").map((el) => textOf(el).trim())).toEqual(["Note", "Whiteboard", "Slides"]);
+    expect(byClass(tree, "ws-ai-kind-chip").map((el) => textOf(el).trim())).toEqual(["Note"]);
+    expect(byClass(tree, "ws-ai-kind-plain")).toHaveLength(0);
+    expect(byClass(tree, "ws-ai-send-btn")[0]?.props.disabled).toBe(true);
+    expect(byClass(tree, "ws-circle-btn").map((el) => el.props["aria-label"])).toEqual(["New note", "More options"]);
     expect(byClass(tree, "ws-create-card").map((el) => textOf(el).trim())).toEqual(["New note", "New whiteboard", "New slide deck"]);
     expect(byClass(tree, "ws-create-actions")).toHaveLength(0);
     expect(byClass(tree, "ws-home-utils").flatMap((el) => elements(el).filter((c) => c.type === "button").map((c) => textOf(c).trim()))).toEqual([
@@ -156,12 +162,38 @@ describe("NotesHome page-type order and exclusive filters", () => {
     expect(sectionTitles).toEqual(["Favorites 2", "Biology 2", "Empty Project 0", "Notes 1", "Whiteboards 1", "Slides 1"]);
   });
 
-  it("shows only Notes items (plus New project, Import Markdown, and Note preselected in AI entry) under the Notes tab", () => {
+  it("shows three grouped sections inside the mobile More options menu under All and narrows them per tab", () => {
+    const allMenu = renderHome(null, PAGES, GROUPS, { moreMenuOpen: true });
+    expect(byClass(allMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
+      "New note",
+      "New whiteboard",
+      "New slide deck",
+      "New project",
+      "Import Markdown",
+      "Import PowerPoint",
+    ]);
+
+    const wbMenu = renderHome("whiteboard", PAGES, GROUPS, { moreMenuOpen: true });
+    expect(byClass(wbMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
+      "New whiteboard",
+      "New project",
+    ]);
+
+    const slidesMenu = renderHome("slides", PAGES, GROUPS, { moreMenuOpen: true });
+    expect(byClass(slidesMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
+      "New slide deck",
+      "New project",
+      "Import PowerPoint",
+    ]);
+  });
+
+  it("shows only Notes items (plus New project, Import Markdown, and locked Note indicator in AI entry) under the Notes tab", () => {
     const tree = renderHome("note");
     expect(byClass(tree, "ws-create-card").map((el) => textOf(el).trim())).toEqual(["New note"]);
     expect(byClass(tree, "ws-create-actions")).toHaveLength(0);
-    expect(byClass(tree, "ws-ai-kind-pill").find((el) => el.props["aria-checked"] === true)).toBeDefined();
-    expect(textOf(byClass(tree, "ws-ai-kind-pill").find((el) => el.props["aria-checked"] === true)).trim()).toBe("Note");
+    expect(byClass(tree, "ws-ai-kind-chip")).toHaveLength(0);
+    expect(byClass(tree, "ws-ai-kind-plain").map((el) => textOf(el).trim())).toEqual(["Note"]);
+    expect(byClass(tree, "ws-circle-btn")[0]?.props["aria-label"]).toBe("New note");
     expect(byClass(tree, "ws-home-utils").flatMap((el) => elements(el).filter((c) => c.type === "button").map((c) => textOf(c).trim()))).toEqual([
       "New project",
       "Import Markdown",
@@ -171,11 +203,13 @@ describe("NotesHome page-type order and exclusive filters", () => {
     expect(sectionTitles).toEqual(["Favorites 1", "Biology 1", "Notes 1"]);
   });
 
-  it("shows only Whiteboards items (Whiteboard preselected in AI entry, Import Markdown and Import PowerPoint hidden) under Whiteboards", () => {
+  it("shows only Whiteboards items (locked Whiteboard indicator, Import Markdown and Import PowerPoint hidden) under Whiteboards", () => {
     const tree = renderHome("whiteboard");
     expect(byClass(tree, "ws-create-card").map((el) => textOf(el).trim())).toEqual(["New whiteboard"]);
     expect(byClass(tree, "ws-create-actions")).toHaveLength(0);
-    expect(textOf(byClass(tree, "ws-ai-kind-pill").find((el) => el.props["aria-checked"] === true)).trim()).toBe("Whiteboard");
+    expect(byClass(tree, "ws-ai-kind-chip")).toHaveLength(0);
+    expect(byClass(tree, "ws-ai-kind-plain").map((el) => textOf(el).trim())).toEqual(["Whiteboard"]);
+    expect(byClass(tree, "ws-circle-btn")[0]?.props["aria-label"]).toBe("New whiteboard");
     expect(byClass(tree, "ws-home-utils").flatMap((el) => elements(el).filter((c) => c.type === "button").map((c) => textOf(c).trim()))).toEqual([
       "New project",
     ]);
@@ -184,11 +218,13 @@ describe("NotesHome page-type order and exclusive filters", () => {
     expect(sectionTitles).toEqual(["Favorites 1", "Biology 1", "Whiteboards 1"]);
   });
 
-  it("shows only Slides items plus Import PowerPoint (Slides preselected in AI entry, Import Markdown hidden) under Slides", () => {
+  it("shows only Slides items plus Import PowerPoint (locked Slides indicator, Import Markdown hidden) under Slides", () => {
     const tree = renderHome("slides");
     expect(byClass(tree, "ws-create-card").map((el) => textOf(el).trim())).toEqual(["New slide deck"]);
     expect(byClass(tree, "ws-create-actions")).toHaveLength(0);
-    expect(textOf(byClass(tree, "ws-ai-kind-pill").find((el) => el.props["aria-checked"] === true)).trim()).toBe("Slides");
+    expect(byClass(tree, "ws-ai-kind-chip")).toHaveLength(0);
+    expect(byClass(tree, "ws-ai-kind-plain").map((el) => textOf(el).trim())).toEqual(["Slides"]);
+    expect(byClass(tree, "ws-circle-btn")[0]?.props["aria-label"]).toBe("New slide deck");
     expect(byClass(tree, "ws-home-utils").flatMap((el) => elements(el).filter((c) => c.type === "button").map((c) => textOf(c).trim()))).toEqual([
       "New project",
       "Import PowerPoint",

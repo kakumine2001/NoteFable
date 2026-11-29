@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "Hesabınız silinemedi. Lütfen tekrar deneyin.";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "Yapay zekâdan bir not, beyaz tahta veya slayt destesi oluşturmasını isteyin…";
+"ai_gen_placeholder_note" = "Yapay zekâyla not oluştur…";
+"ai_gen_placeholder_whiteboard" = "Yapay zekâyla beyaz tahta oluştur…";
+"ai_gen_placeholder_slides" = "Yapay zekâyla slayt oluştur…";
 "ai_gen_options" = "Seçenekler";
-"ai_gen_generate" = "Oluştur";
 
 /* strings_answers.xml */
 "activity_thinking" = "Düşünüyor";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "Yeni beyaz tahta";
 "ws_all_types" = "Tüm türler";
 "ws_page_type" = "Sayfa türü";
+"more_options" = "Diğer seçenekler";
 
 /* strings_pages.xml */
 "pg_favorites" = "Favoriler";

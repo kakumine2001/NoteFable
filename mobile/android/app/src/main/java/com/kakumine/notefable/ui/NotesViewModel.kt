@@ -192,11 +192,19 @@ data class NotesUiState(
             }
         }
 
-    /** 首页按筛选标签显示的新建卡片类型（网页 workspaceCreateKinds）：All 显示全部可建类型，选中单类型时只显示该类型。 */
+    /** 首页按筛选标签显示的新建卡片/菜单类型（网页 workspaceCreateKinds）：All 显示全部可建类型，选中单类型时只显示该类型。 */
     fun createKindsFor(activeFilter: PageKind?): List<PageKind> = activeFilter?.let { listOf(it) } ?: kinds
+
+    /** 首页「＋」点一下直接新建的类型（网页 workspaceQuickCreateKind）：All 下建笔记，类型标签下建该类型。 */
+    fun quickCreateKindFor(activeFilter: PageKind?): PageKind =
+        activeFilter?.takeIf { it in kinds } ?: kinds.firstOrNull() ?: PageKind.Note
 
     /** 首页「导入 Markdown」只对 All 和 Notes 显示（Markdown 仅建笔记，网页 showsImportMarkdownForFilter）。 */
     fun showsImportMarkdownFor(activeFilter: PageKind?): Boolean = activeFilter == null || activeFilter == PageKind.Note
+
+    /** 首页「导入 PowerPoint」只对能建幻灯片且处于 All 或 Slides 时显示（网页 showsImportPowerPointForFilter）。 */
+    fun showsImportPowerPointFor(activeFilter: PageKind?): Boolean =
+        PageKind.Slides in kinds && (activeFilter == null || activeFilter == PageKind.Slides)
 
     /** 首页「最近编辑」按筛选标签过滤后的列表，按更新时间倒序取前 [limit] 篇。 */
     fun recentPages(activeFilter: PageKind? = null, limit: Int = 8): List<NotePageSummary> =
@@ -260,6 +268,23 @@ data class NotesUiState(
 
 /** 一个分区（网页 WorkspaceSection）：类型、最上层的页面（列表顺序）、含子页面的数量。 */
 data class WorkspaceSection(val kind: PageKind, val roots: List<NotePageSummary>, val count: Int)
+
+/** 首页 AI 输入卡当前使用的生成类型（网页 resolveAiEntryKind）：类型标签下锁定为该类型，All 下记住上次的选择。 */
+internal fun resolveAiEntryKind(
+    available: List<PageKind>,
+    activeFilter: PageKind?,
+    remembered: PageKind,
+): PageKind {
+    if (activeFilter != null && activeFilter in available) return activeFilter
+    if (remembered in available) return remembered
+    return available.firstOrNull() ?: PageKind.Note
+}
+
+/** 首页 AI 输入卡的类型是否为只读说明（网页 aiEntryKindLocked）：在具体类型标签下或仅有一种类型时不可点。 */
+internal fun aiEntryKindLocked(
+    available: List<PageKind>,
+    activeFilter: PageKind?,
+): Boolean = available.size <= 1 || (activeFilter != null && activeFilter in available)
 
 /**
  * 拖动失败：[id] 是被拖的笔记。[detail] 是服务端原句（经词典翻译后显示）；没有时 [wait] 为真显示

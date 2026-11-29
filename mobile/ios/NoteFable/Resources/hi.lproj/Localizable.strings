@@ -202,9 +202,10 @@
 "acct_err_delete_account" = "आपका खाता हटाया नहीं जा सका। कृपया फिर से प्रयास करें।";
 
 /* strings_ai_generate.xml */
-"ai_gen_placeholder" = "AI से नोट, व्हाइटबोर्ड या स्लाइड डेक बनवाएं…";
+"ai_gen_placeholder_note" = "AI से नोट बनाएं…";
+"ai_gen_placeholder_whiteboard" = "AI से व्हाइटबोर्ड बनाएं…";
+"ai_gen_placeholder_slides" = "AI से स्लाइड बनाएं…";
 "ai_gen_options" = "विकल्प";
-"ai_gen_generate" = "बनाएं";
 
 /* strings_answers.xml */
 "activity_thinking" = "सोच रहा है";
@@ -405,6 +406,7 @@
 "ws_new_whiteboard" = "नया व्हाइटबोर्ड";
 "ws_all_types" = "सभी प्रकार";
 "ws_page_type" = "पेज का प्रकार";
+"more_options" = "अन्य विकल्प";
 
 /* strings_pages.xml */
 "pg_favorites" = "पसंदीदा";

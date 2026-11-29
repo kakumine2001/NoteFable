@@ -1,3 +1,4 @@
+import type { AiGenerateKind } from "@/lib/ai-generate";
 import { childrenByParent } from "@/lib/note-tree";
 import { pageKindOf, type PageKind } from "@/lib/page-kinds";
 
@@ -47,12 +48,42 @@ export function canDropIn(dragKind: string | undefined, dropKind: string | undef
   return !dropKind || dropKind === dragKind;
 }
 
-// ホームの種別フィルターで出す新規作成カードの種類。All（null）のときは作れる全種類、特定の種類を選んでいるときはその種類だけ。
+// ホームの種別フィルターで出す新規作成カード・メニューの種類。All（null）のときは作れる全種類、特定の種類を選んでいるときはその種類だけ。
 export function workspaceCreateKinds(kinds: readonly PageKind[], activeFilter: PageKind | null): PageKind[] {
   return activeFilter ? [activeFilter] : [...kinds];
+}
+
+// ホームの「＋」をタップしたときにすぐ作成する種類。All（null）のときはノート、種類タブの下ではその種類。
+export function workspaceQuickCreateKind(kinds: readonly PageKind[], activeFilter: PageKind | null): PageKind {
+  if (activeFilter && kinds.includes(activeFilter)) return activeFilter;
+  return kinds[0] ?? "note";
 }
 
 // Markdown 取り込みはノート専用のため、All（null）と Notes のときだけ出す。
 export function showsImportMarkdownForFilter(activeFilter: PageKind | null): boolean {
   return activeFilter === null || activeFilter === "note";
+}
+
+// PowerPoint 取り込みはスライド専用のため、スライドが作成可能かつ All（null）または Slides のときだけ出す。
+export function showsImportPowerPointForFilter(kinds: readonly PageKind[], activeFilter: PageKind | null): boolean {
+  return kinds.includes("slides") && (activeFilter === null || activeFilter === "slides");
+}
+
+// ホームの AI 入力カードで使う生成種別。種類タブの下ではその種類に固定し、All の下では最後に選んだ種類を保つ。
+export function resolveAiEntryKind(
+  available: readonly AiGenerateKind[],
+  activeFilter: PageKind | null | undefined,
+  remembered: AiGenerateKind,
+): AiGenerateKind {
+  if (activeFilter && available.includes(activeFilter)) return activeFilter;
+  if (available.includes(remembered)) return remembered;
+  return available[0] ?? "note";
+}
+
+// 種類タブで絞り込んでいるとき（または作れる種類が 1 つだけのとき）は、AI 入力カードの種別表示を固定の説明行にする。
+export function aiEntryKindLocked(
+  available: readonly AiGenerateKind[],
+  activeFilter: PageKind | null | undefined,
+): boolean {
+  return available.length <= 1 || Boolean(activeFilter && available.includes(activeFilter));
 }
