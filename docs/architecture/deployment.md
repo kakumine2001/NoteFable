@@ -168,7 +168,7 @@ NoteFable 的表固定放在 `notefable` schema：`src/lib/database-url.ts` 的 
 kaku_log
 ```
 
-本地使用独立数据库 `notefable`（schema 同样是 `notefable`），不共享生产库。启动与迁移步骤见 [README](../../README.md#本地启动)。
+本地使用独立数据库 `notefable`（schema 同样是 `notefable`），不共享生产库。启动与迁移步骤见 [README](../../README.zh-CN.md#本地启动)。
 
 生产 `DATABASE_URL` 当前使用 Neon pooled endpoint。Node 运行时会将旧的 SSL 别名明确为 `verify-full`，保持证书与主机名验证；详见 [数据库连接说明](database.md#runtime-connection)。
 
