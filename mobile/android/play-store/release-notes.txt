@@ -1,4 +1,4 @@
-Ask AI to create a note, whiteboard or slide deck from the Workspace.
-Page types are now ordered Notes, Whiteboards, Slides; each tab shows only its own type.
-Empty whiteboards open empty; templates are in More tools.
+Redesigned Workspace home: your recent pages come first.
+Create with the + button; less-used actions moved into the ... menu.
+A simpler AI box for creating notes, whiteboards and slide decks.
 Fixes and polish.
