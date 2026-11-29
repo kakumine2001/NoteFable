@@ -8,6 +8,7 @@ import type { CanvasData } from "@/lib/canvas-document";
 import type { CanvasKind } from "@/lib/page-kinds";
 import type { PageSelection } from "@/lib/page-ai/types";
 import type { NoteSaveStatus } from "@/types/notes";
+import { PAGE_EDITOR_LOADERS } from "@/lib/preload-editor";
 
 // ホワイトボード・スライドのエディターが受け取るもの（docs/architecture/notes-flow.md の「页面类型」）。
 // 保存は NotesWorkspace が持つ保存キュー（ノートと同じ NoteSaveQueue）がする。エディターは変わった本体を onChange で渡すだけ。
@@ -62,6 +63,6 @@ function EditorLoading() {
 
 export const CANVAS_EDITORS: Partial<Record<CanvasKind, ComponentType<CanvasEditorProps>>> = {
   // ホワイトボード（#152、Excalidraw をもとにしたもの。約 1 MB なので開いた時だけ読む。SSR しない）。
-  whiteboard: dynamic(() => import("@/components/whiteboard/whiteboard-canvas"), { ssr: false, loading: () => <EditorLoading /> }),
-  slides: dynamic(() => import("@/components/slides/slides-editor"), { ssr: false, loading: () => <EditorLoading /> }),
+  whiteboard: dynamic(PAGE_EDITOR_LOADERS.whiteboard, { ssr: false, loading: () => <EditorLoading /> }),
+  slides: dynamic(PAGE_EDITOR_LOADERS.slides, { ssr: false, loading: () => <EditorLoading /> }),
 };

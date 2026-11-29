@@ -13,6 +13,7 @@ import { createEmbedApi, installEmbedApi, REVEAL_TARGET, pageMeta, postToNative,
 import { parseThemePreference, saveThemePreference } from "@/lib/theme";
 import { useNotePages } from "@/lib/use-note-pages";
 import { isPageKind, pageKindOf } from "@/lib/page-kinds";
+import { loadBlockNoteDictionary } from "@/lib/i18n/blocknote-locales";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { cancelCanvasReveal, revealNoteBlock } from "@/lib/search-reveal";
 import { cancelWhiteboardReveal, requestWhiteboardReveal } from "@/lib/whiteboard/reveal";
@@ -127,6 +128,11 @@ export function NoteEmbed() {
   }, []);
 
   // ページは静的に配るので、初回に開くノート（または提案プレビュー）は表示後に URL から読む（2 ページ目以降は openPage で切り替える）。
+  // ノートのエディターは表示言語の BlockNote 辞書が届くまで描画を待つ。開いてから取りに行かないよう、ここで先に読む。
+  useEffect(() => {
+    void loadBlockNoteDictionary(locale).catch(() => {});
+  }, [locale]);
+
   useEffect(() => {
     if (initialLoadedRef.current) return;
     initialLoadedRef.current = true;
