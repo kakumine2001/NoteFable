@@ -256,7 +256,6 @@ const MARQUEE_BLOCKED_SELECTOR = [
   ".notes-block-bar",
   ".note-ai-fab",
   ".note-ai-panel",
-  ".note-ai-bubble",
   ".notes-storage-limit",
   ".notes-action-error",
   ".notion-warning",

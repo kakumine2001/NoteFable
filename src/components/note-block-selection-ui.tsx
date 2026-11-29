@@ -572,7 +572,7 @@ export function useNoteBlockSelection({
       if (!target) return;
 
       // フローティングバーや AI パネル・メニュー操作では選択を解除しない。
-      if (target.closest(".notes-block-bar, .bn-menu-dropdown, .bn-popover-content, .bn-side-menu, .note-ai-fab, .note-ai-panel, .note-ai-bubble, .notes-math-popover, [role='menu'], [role='dialog']")) {
+      if (target.closest(".notes-block-bar, .bn-menu-dropdown, .bn-popover-content, .bn-side-menu, .note-ai-fab, .note-ai-panel, .notes-math-popover, [role='menu'], [role='dialog']")) {
         return;
       }
 
@@ -753,7 +753,7 @@ export function useNoteBlockSelection({
   useEffect(() => {
     const isBlockedElement = (el: Element | null) => {
       if (!el) return false;
-      if (el.closest(".note-ai-panel, .note-ai-bubble, .note-ai-fab, .notes-header, .notes-math-popover, dialog, [role='dialog'], [role='menu'], [role='listbox'], #bn-suggestion-menu")) return true;
+      if (el.closest(".note-ai-panel, .note-ai-fab, .notes-header, .notes-math-popover, dialog, [role='dialog'], [role='menu'], [role='listbox'], #bn-suggestion-menu")) return true;
       if (el.closest("input, textarea, select")) return true;
       if (el instanceof HTMLElement && el.isContentEditable && !el.closest(".bn-editor")) return true;
       return false;

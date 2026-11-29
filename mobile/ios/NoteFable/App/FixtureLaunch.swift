@@ -8,7 +8,7 @@ import UIKit
 final class FixtureLaunch {
     private static let suiteName = "com.kakumine.notefable.fixtures"
     private static let editorScenes: Set<ScreenshotScene> = [
-        .editor, .pageMenu, .editorScrolled, .editorLocked, .editorWhiteboard, .editorSlides, .storeMindmap, .storeSlides,
+        .editor, .editorScrolled, .editorLocked, .editorWhiteboard, .editorSlides, .storeMindmap, .storeSlides,
     ]
     /// 应用商店截图里打开真实网页编辑器的场景（-NFEditorServer）：冷的 WebView 要读网页和画布，给更长的时限。
     private static let webEditorScenes: Set<ScreenshotScene> = [.storeMindmap, .storeSlides]
@@ -219,7 +219,7 @@ final class FixtureLaunch {
                 !KeyboardObserver.shared.top.isFinite
             }
         }
-        if previous == .editorScrolled && (target == .editor || target == .pageMenu) {
+        if previous == .editorScrolled && target == .editor {
             app.notes.closeNote()
             _ = await poll(until: Date().addingTimeInterval(5)) { app.notes.state.open == nil }
         }
@@ -233,7 +233,7 @@ final class FixtureLaunch {
             ToastCenter.shared.hide()
         }
         let overlayScenes: Set<ScreenshotScene> = [
-            .modelSheet, .attachSheet, .pageMenu, .emojiPicker, .toast, .settingsPage, .storeModels,
+            .modelSheet, .attachSheet, .emojiPicker, .toast, .settingsPage, .storeModels,
         ]
         if overlayScenes.contains(previous) {
             ScreenshotHooks.dismissOverlays()
@@ -411,7 +411,7 @@ final class FixtureLaunch {
             }
             return await poll(until: deadline, condition: shown)
 
-        case .editor, .pageMenu:
+        case .editor:
             return await openEditor(FixtureCatalog.IDs.tripPage, scene: target, app: app, router: router, deadline: deadline)
 
         case .editorScrolled:
@@ -562,7 +562,6 @@ final class FixtureLaunch {
                 && app.notes.state.open?.id == id
                 && app.notes.state.open?.kind == page.kind
                 && app.notes.state.saveState == "saved"
-                && (scene != .pageMenu || ScreenshotHooks.isReady(.pageMenu))
         }
         // loadHTMLString 的 base URL 不一定出现在 location.search；就绪后再就地定位一次。
         if ready, let reveal { app.editorBridge?.reveal(reveal) }

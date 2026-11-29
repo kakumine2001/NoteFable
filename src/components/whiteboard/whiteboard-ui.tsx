@@ -125,14 +125,26 @@ export type WhiteboardChromeProps = {
 export function WhiteboardChrome(props: WhiteboardChromeProps) {
   const { ui, editable, compact } = props;
   const t = useT();
-  const showEditablePanel = editable && (ui.selectedCount > 0 || isDrawingTool(ui.tool)) && !ui.editingText;
+  // 描く道具を選んだまま同じボタンをもう一度押すと、見た目のパネルを畳む（もう一度で戻す）。道具を替えたら元に戻す。
+  const activeTool = activeToolOf(ui, props.drawMode);
+  const [panelHiddenFor, setPanelHiddenFor] = useState<WhiteboardTool | null>(null);
+  if (panelHiddenFor && panelHiddenFor !== activeTool) setPanelHiddenFor(null);
+  const onToolButton = (tool: WhiteboardTool) => {
+    if (tool === activeTool && isDrawingTool(ui.tool) && ui.selectedCount === 0 && !ui.editingText) {
+      setPanelHiddenFor((current) => (current === tool ? null : tool));
+      return;
+    }
+    props.onSelectTool(tool);
+  };
+  const toolPanel = isDrawingTool(ui.tool) && !(panelHiddenFor && panelHiddenFor === activeTool);
+  const showEditablePanel = editable && (ui.selectedCount > 0 || toolPanel) && !ui.editingText;
   const reportOnlyImageId = !showEditablePanel && !ui.editingText
     ? (ui.reportableImageId ?? (!editable ? props.readonlyReportImageId ?? null : null))
     : null;
   return <>
     <WhiteboardTitle {...props} />
     <WhiteboardMenu {...props} />
-    {editable && <WhiteboardToolbar {...props} />}
+    {editable && <WhiteboardToolbar {...props} onToolButton={onToolButton} />}
     {showEditablePanel && <WhiteboardStylePanel ui={ui} drawMode={props.drawMode} compact={compact} theme={props.theme}
       actions={props.actions} onLink={props.onLink} onOpenLink={props.onOpenLink} onAskAi={props.onAskAi}
       onTurnIntoImage={props.onTurnIntoImage} reportImageId={ui.reportableImageId} onReportImage={props.onReportImage}
@@ -182,7 +194,10 @@ function ToolButton({ tool, active, onSelect, label }: { tool: WhiteboardTool; a
   </button>;
 }
 
-function WhiteboardToolbar({ ui, drawMode, compact, onSelectTool, onLink, onInsertPageCard, onInsertFormula, onGenerateImage, onImportPdf, onInsertTemplate }: WhiteboardChromeProps) {
+function WhiteboardToolbar({ ui, drawMode, compact, onSelectTool, onToolButton, onLink, onInsertPageCard, onInsertFormula, onGenerateImage, onImportPdf, onInsertTemplate }: WhiteboardChromeProps & {
+  // ツールバーの道具のボタンを押したとき（選択中の描く道具をもう一度押すと、見た目のパネルを畳む）。メニューから選ぶときは onSelectTool。
+  onToolButton: (tool: WhiteboardTool) => void;
+}) {
   const t = useT();
   const active = activeToolOf(ui, drawMode);
   const [shape, setShape] = useState<WhiteboardTool>("rectangle");
@@ -202,7 +217,7 @@ function WhiteboardToolbar({ ui, drawMode, compact, onSelectTool, onLink, onInse
     ? ["lasso", "line", "arrow", "image", "frame", "laser"]
     : ["lasso"];
   return <div className="whiteboard-toolbar" role="toolbar" aria-label={t("Whiteboard tools")} data-viewport-ui="bottom">
-    {primary.slice(0, compact ? 5 : 6).map((tool) => <ToolButton key={tool} tool={tool} active={active === tool} onSelect={onSelectTool} />)}
+    {primary.slice(0, compact ? 5 : 6).map((tool) => <ToolButton key={tool} tool={tool} active={active === tool} onSelect={onToolButton} />)}
     <span className="whiteboard-toolbar-divider" aria-hidden="true" />
     <button type="button" className={`whiteboard-tool has-caret${active && SHAPES.includes(active) ? " is-active" : ""}`} aria-haspopup="menu" aria-expanded={menu?.kind === "shapes"}
       aria-label={t("Shapes")} title={t("Shapes")} onClick={(event) => { if (active && SHAPES.includes(active)) open("shapes")(event); else onSelectTool(shown); }}
@@ -215,7 +230,7 @@ function WhiteboardToolbar({ ui, drawMode, compact, onSelectTool, onLink, onInse
         onClick={open("image")}>
         {TOOL_ICONS.image}<span className="whiteboard-caret" aria-hidden="true" />
       </button>
-    ) : <ToolButton key={tool} tool={tool} active={active === tool} onSelect={onSelectTool} />)}
+    ) : <ToolButton key={tool} tool={tool} active={active === tool} onSelect={onToolButton} />)}
     {!compact && <button type="button" className="whiteboard-tool" aria-label={t("Equation")} title={t("Equation")} data-tool="formula" onClick={onInsertFormula}>
       <Sigma size={18} />
     </button>}

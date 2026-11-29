@@ -29,7 +29,7 @@ import { msg } from "@/lib/i18n/translate";
 import { failureText } from "@/lib/failure-text";
 import { relativeTime } from "@/lib/notes-home-text";
 import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
-import { bubblePlacement, anchorAncestors, anchorFabPosition, clampFabPosition, FAB_DRAG_THRESHOLD, loadFabPosition, panelPlacement, saveFabPosition, type FabPosition } from "@/lib/fab-position";
+import { anchorAncestors, anchorFabPosition, clampFabPosition, FAB_DRAG_THRESHOLD, loadFabPosition, panelPlacement, saveFabPosition, type FabPosition } from "@/lib/fab-position";
 import { selectionKey } from "@/lib/canvas-selection-state";
 import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom } from "@/lib/usage-plans";
 import { nativeCanOpenPage, nativeCanShowSlidesWizard, nativeCanShowStorageLimit, nativeCanShowUsageLimit, postToNative } from "@/lib/native-bridge";
@@ -270,7 +270,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   // 「＋」メニューからページの画像生成ダイアログを開く（編集できるときだけ渡す）。
   onGenerateImage?: () => void;
 }) {
-  const { t, tag, dir } = useI18n();
+  const { t, tag } = useI18n();
   // 提案カードに、このパネルのページを伝える（そのページへの「開く」は出さない）。
   // アプリ（/note-embed）の中のカードの「開く」は、アプリにページを開いてもらう。開けない古いアプリでは出さない（ブラウザに飛ばさない）。
   const proposalHost = useMemo<ProposalHost>(() => embedded
@@ -509,23 +509,18 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     window.setTimeout(() => { skipClick.current = false; });
   }
 
-  const [dismissedBubbleKey, setDismissedBubbleKey] = useState<string | null>(null);
   const [perked, setPerked] = useState(false);
-  const lastBubbleSelectionKeyRef = useRef("");
+  const lastPerkSelectionKeyRef = useRef("");
   const perkTimerRef = useRef(0);
   const activeSelectionKey = selectionKey(selection);
   useEffect(() => {
     if (!activeSelectionKey) {
-      lastBubbleSelectionKeyRef.current = "";
-      queueMicrotask(() => {
-        setDismissedBubbleKey(null);
-        setPerked(false);
-      });
+      lastPerkSelectionKeyRef.current = "";
+      queueMicrotask(() => setPerked(false));
       return;
     }
-    if (activeSelectionKey !== lastBubbleSelectionKeyRef.current) {
-      lastBubbleSelectionKeyRef.current = activeSelectionKey;
-      queueMicrotask(() => setDismissedBubbleKey(null));
+    if (activeSelectionKey !== lastPerkSelectionKeyRef.current) {
+      lastPerkSelectionKeyRef.current = activeSelectionKey;
       if (!open && !hidden && hasSelection) {
         window.clearTimeout(perkTimerRef.current);
         queueMicrotask(() => setPerked(true));
@@ -537,15 +532,6 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
 
   // PC では、動かしたボタンのそばにパネルを開く。動かしていなければ CSS の既定位置（右下）のまま。
   const panelStyle = fab && !phone ? panelPlacement(fab, fabSize, Math.min(26 * viewport.rem, viewport.width - 2.5 * viewport.rem), viewport.width, viewport.height) : undefined;
-  const showBubble = !open && !hidden && hasSelection && !dragging && dismissedBubbleKey !== activeSelectionKey;
-  const bubble = showBubble && viewport.width > 0
-    ? bubblePlacement(fab, fabSize, viewport.width, viewport.height, dir, phone)
-    : null;
-  const selectionSummary = pageKind === "note" && selectionIds.length > 0
-    ? (selectionIds.length === 1 ? t("1 block") : t("{count} blocks", { count: selectionIds.length }))
-    : selectionIds.length > 0
-      ? t("Selected items: {count}", { count: selectionIds.length })
-      : "";
 
   // スマホではシートとして開き、端末の「戻る」で閉じられるようにする。
   useBackToClose(open && phone, close);
@@ -1181,37 +1167,6 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
 
   return (
     <>
-      {bubble && (
-        <div
-          className={`note-ai-bubble is-side-${bubble.side} ${anchored ? "is-anchored" : ""}`}
-          style={bubble.style}
-          role="region"
-          aria-label={t("Ask NoteFable")}
-        >
-          <button
-            type="button"
-            className="note-ai-bubble-action"
-            onClick={() => {
-              setOpen(true);
-              setHistoryOpen(false);
-              if (!phone) queueMicrotask(() => inputRef.current?.focus());
-            }}
-          >
-            <span className="note-ai-bubble-dot" aria-hidden="true" />
-            <span className="note-ai-bubble-label">{t("Ask NoteFable")}</span>
-            {selectionSummary && <span className="note-ai-bubble-meta">{selectionSummary}</span>}
-          </button>
-          <button
-            type="button"
-            className="note-ai-bubble-close"
-            aria-label={t("Close")}
-            title={t("Close")}
-            onClick={() => setDismissedBubbleKey(activeSelectionKey)}
-          >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </div>
-      )}
       <button ref={fabRef} type="button" className={`note-ai-fab ${open ? "is-open" : ""} ${!open && hasSelection ? "has-selection" : ""} ${perked && !open ? "is-perked" : ""} ${dragging ? "is-dragging" : ""} ${anchored ? "is-anchored" : ""}`}
         style={fab ? { right: fab.right, bottom: fab.bottom } : undefined}
         onPointerDown={onFabPointerDown} onPointerMove={onFabPointerMove} onPointerUp={onFabPointerEnd} onPointerCancel={onFabPointerEnd}

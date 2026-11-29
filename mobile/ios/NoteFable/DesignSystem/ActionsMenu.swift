@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 弹出菜单已迁移到系统原生 `Menu` 或原生 `.nfPopover(...)`；这里保留 `.nfPopover` 内部使用的行与开关组件。
+// 弹出菜单已迁移到系统原生 `Menu` 或原生 `.nfPopover(...)`；这里保留 `.nfPopover` 内部使用的行组件。
 
 // MARK: - 菜单里的部件
 
@@ -110,45 +110,6 @@ struct ActionsMenuItem: View {
     }
 }
 
-/// 开关项（`.chat-menu-item` + `.notes-menu-switch`）：和 `ActionsMenuItem` 同样的行，行尾是系统原生 `Toggle`。点一下调 `action`，不关面板。
-struct ActionsMenuToggle: View {
-    private let title: String
-    private let icon: [String]?
-    private let isOn: Bool
-    private let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.nfChromePath) private var chromePath
-
-    init(_ title: String, icon: [String]? = nil, isOn: Bool, action: @escaping () -> Void) {
-        self.title = title
-        self.icon = icon
-        self.isOn = isOn
-        self.action = action
-    }
-
-    var body: some View {
-        let base = chromePath == .native ? chromePath.primaryInk : Sm.text
-        let color = isEnabled ? base : Sm.muted
-        let binding = Binding<Bool>(
-            get: { isOn },
-            set: { _ in
-                Haptics.selection()
-                action()
-            }
-        )
-        Toggle(isOn: binding) {
-            HStack(spacing: 12) {
-                if let icon { LucideIcon(icon, size: 16, color: color) }
-                ActionsMenuText(title, color: color)
-            }
-        }
-        .tint(Sm.blue)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(minHeight: 44)
-    }
-}
-
 /// 菜单项的文字：14 / 行高 21，占满剩下的宽度、左对齐、可以折行。
 private struct ActionsMenuText: View {
     let title: String
@@ -165,35 +126,6 @@ private struct ActionsMenuText: View {
             .nfLineHeight(21, fontSize: 14)
             .foregroundStyle(color)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// 分隔线（`.chat-menu-divider`）：1px 细线，上下 4、左右 10。
-struct ActionsMenuDivider: View {
-    var body: some View {
-        NFDivider()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-    }
-}
-
-/// 小标题（`.notes-menu-label`）：12 / 500 灰字，内边距 5.6 / 12 / 2.4。笔记页面菜单的“样式”。
-struct ActionsMenuLabel: View {
-    private let text: String
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(text)
-            .font(.nf(12, weight: 500))
-            .nfLineHeight(16, fontSize: 12)
-            .foregroundStyle(Sm.muted)
-            .padding(.horizontal, 12)
-            .padding(.top, 5.6)
-            .padding(.bottom, 2.4)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
