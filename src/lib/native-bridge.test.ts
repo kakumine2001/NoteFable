@@ -70,6 +70,18 @@ describe("embed api", () => {
     return { api, messages, openHistory, pageUpdated };
   }
 
+  it("passes the pages the app wants prefetched, dropping malformed and repeated entries", () => {
+    const prefetch = vi.fn();
+    const api = createEmbedApi({ flush: async () => true, openHistory: () => {}, prefetch, post: () => {} });
+    expect(api.prefetch(JSON.stringify({ pages: [{ id: "a", kind: "whiteboard" }, { id: "a" }, { id: "b", kind: "nope" }, { id: "bad id" }, null] }))).toBe(true);
+    expect(prefetch).toHaveBeenCalledWith([{ id: "a", kind: "whiteboard" }, { id: "b" }]);
+    expect(api.prefetch({ pages: Array.from({ length: 20 }, (_, index) => ({ id: `p${index}` })) })).toBe(true);
+    expect(prefetch.mock.calls[1][0]).toHaveLength(8);
+    expect(api.prefetch("not json")).toBe(false);
+    expect(api.prefetch({ pages: "a" })).toBe(false);
+    expect(createEmbedApi({ flush: async () => true, openHistory: () => {}, post: () => {} }).prefetch({ pages: [] })).toBe(false);
+  });
+
   it("replies with flushed and the request id when everything is saved", async () => {
     const { api, messages } = setup(async () => true);
     await expect(api.flush("r1")).resolves.toBe(true);

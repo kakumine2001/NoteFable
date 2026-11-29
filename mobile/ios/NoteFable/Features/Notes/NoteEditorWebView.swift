@@ -7,10 +7,11 @@ import WebKit
 // （从检索结果打开时第一次加载还带 `&reveal=<命中的块 / 元素>`；已经开着的页面改用 `notefableEmbed.reveal(id)` 就地定位），
 // 白板、幻灯片也是同一个页面。
 // 和原生之间走 JS 桥（Core 的 NoteEmbedBridge / NoteEmbedScripts，约定见 src/lib/native-bridge.ts）。规则见 docs/architecture/ios-native.md：
-// - 整个工作区复用单个常驻 WKWebView（[NoteEditorPool]）：首次打开笔记时按需创建，切页优先走 `notefableEmbed.openPage` 就地切换
-//   （保留网页壳和最多 8 篇缓存），旧版服务端或尚未挂好时自动回退到 Cookie 同步 + 整页加载；离开笔记时调 `close()` 卸载编辑器 DOM。
-// - 换身份、退到后台（停留在列表 / 聊天时）、收到内存警告（停留在列表 / 聊天时）、空闲超过 120 秒、渲染进程崩溃（停留在后台时）
-//   或根视图销毁时彻底释放 WKWebView。
+// - 整个工作区复用单个常驻 WKWebView（[NoteEditorPool]）：列表读到后在后台提前建好并加载空白的 `/note-embed?warm=1`（预热，
+//   `prewarm`），切页优先走 `notefableEmbed.openPage` 就地切换（保留网页壳和最多 8 篇缓存），旧版服务端或尚未挂好时自动回退到
+//   Cookie 同步 + 整页加载；离开笔记时调 `close()` 卸载编辑器 DOM。工作区首页显示着时把最近的几篇交给网页先读好（`prefetch`）。
+// - 换身份、退到后台（停留在列表 / 聊天时）、收到内存警告（停留在列表 / 聊天时）、渲染进程崩溃（停留在后台时）
+//   或根视图销毁时彻底释放 WKWebView；停着超过 30 分钟换一个新的（网页发了新版本后不一直用旧的壳）。
 // - 加载前先清空 WebView 的 Cookie，再把 App 的 Cookie 拷进去：身份和 API 相同，退出登录后网页也不会沿用旧会话。
 // - 只有本站的 /note-embed 在 WebView 里打开；本站的聊天链接在 App 里打开；笔记文件由 App 带着 Cookie 下载；其它链接交给系统浏览器。
 // - 图片 / 文件块的“上传”（<input type="file">）WKWebView 自己会弹系统的选择器，不用另接。
@@ -18,12 +19,12 @@ import WebKit
 //   开着的时候变了再用 `notefableEmbed.theme(value)` 推一次。WebView 自己不画底（透明），深色下不会先白一下。
 
 /// 整个笔记工作区共用的常驻 WKWebView 池（Android 的 `NoteEmbedHost`）：
-/// 首次打开笔记时按需创建，离开笔记时卸载编辑器 DOM 并保留轻量缓存，按身份变化 / 后台 / 内存警告 / 120 秒空闲超时释放。
+/// 列表读到后提前建好（预热），离开笔记时卸载编辑器 DOM 并保留轻量缓存，按身份变化 / 后台 / 内存警告释放，停着 30 分钟换新。
 @MainActor
 @Observable
 final class NoteEditorPool {
-    private static let idleTimeout: Duration = .seconds(120)
-    /// 关掉向导时还有 AI 生成在后台跑：多留一会儿，完成时 `pagesChanged` 能刷新列表。
+    private static let idleTimeout: Duration = .seconds(1800)
+    /// 关掉向导时还有 AI 生成在后台跑：每隔这么久看一次，做完了就释放（退到后台时不会马上释放，靠它收尾）。
     private static let busyIdleTimeout: Duration = .seconds(360)
 
     /// 每次新建或崩溃重建 WKWebView 加一，让等待打开向导的 `.task` 重新触发。
@@ -33,6 +34,11 @@ final class NoteEditorPool {
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     @ObservationIgnored private var mountToken = 0
     @ObservationIgnored private weak var boundApp: AppEnvironment?
+    /// 收到内存警告后，到这个时刻之前不预热。
+    @ObservationIgnored private var prewarmBlockedUntil: ContinuousClock.Instant?
+    private static let memoryPressureCooldown: Duration = .seconds(300)
+    /// 停着太久被换掉之后调用：根视图据此再预热一个新的。
+    @ObservationIgnored var onIdleDestroyed: (@MainActor () -> Void)?
 
     init() {}
 
@@ -64,20 +70,46 @@ final class NoteEditorPool {
             existing.updateRouter(router)
             active = existing
         } else {
-            let created = NoteEditorController(
-                app: app,
-                router: router,
-                onTerminatedWhileParked: { [weak self] in self?.destroy() },
-                onProcessRestarted: { [weak self] in self?.generation += 1 },
-                onWizardBusyChanged: { [weak self] in self?.rescheduleIdleIfParked() }
-            )
-            controller = created
-            active = created
+            active = makeController(app: app, router: router)
         }
         return (active, mountToken)
     }
 
-    /// 离开编辑页或全屏向导但保留热缓存：卸载编辑器 DOM，开始 120 秒（向导还在生成时 360 秒）空闲倒计时，到期未重开则销毁。
+    private func makeController(app: AppEnvironment, router: AppRouter) -> NoteEditorController {
+        let created = NoteEditorController(
+            app: app,
+            router: router,
+            onTerminatedWhileParked: { [weak self] in self?.destroy() },
+            onProcessRestarted: { [weak self] in self?.generation += 1 },
+            onWizardBusyChanged: { [weak self] in self?.rescheduleIdleIfParked() }
+        )
+        controller = created
+        return created
+    }
+
+    /// 预热：还没有 WKWebView 时提前建一个，在后台加载空白的 `/note-embed?warm=1`（网页壳、JS 和笔记编辑器先到位），
+    /// 之后第一次打开页面直接走 `openPage`，不用从头加载。App 还没有身份 Cookie 时不做（WebView 会被发一个别的匿名身份）。
+    func prewarm(app: AppEnvironment, router: AppRouter, appIcon: String?, language: String, theme: String) {
+        guard controller == nil else { return }
+        if let blocked = prewarmBlockedUntil, ContinuousClock.now < blocked { return }
+        guard let base = URL(string: app.config.baseURL), !app.cookies(for: base).isEmpty else { return }
+        bind(app: app)
+        makeController(app: app, router: router).prewarm(appIcon: appIcon, language: language, theme: theme)
+        scheduleIdle()
+    }
+
+    /// 把接下来可能打开的页面交给停着的网页先读好（最多 8 篇）。预热还没加载完、编辑页还没摘下来时由 controller 等一等再问。
+    func prefetch(_ pages: [(id: String, kind: PageKind)]) {
+        controller?.prefetch(pages)
+    }
+
+    /// 系统内存紧张：停着的 WKWebView 立刻释放，并且这之后的一段时间不再预热（要用时照旧按需创建）。
+    func releaseForMemoryPressure() {
+        prewarmBlockedUntil = ContinuousClock.now + Self.memoryPressureCooldown
+        destroyIfParked()
+    }
+
+    /// 离开编辑页或全屏向导但保留热缓存：卸载编辑器 DOM，开始 30 分钟空闲倒计时，到期未重开则换一个新的。
     /// 已经有更新的编辑页挂上了同一个 WebView（token 不对）时什么都不做，返回 false。
     @discardableResult
     func park(ifTokenMatches token: Int) -> Bool {
@@ -86,7 +118,7 @@ final class NoteEditorPool {
         idleTask = nil
         guard let controller else { return true }
         controller.park()
-        if controller.isLoaded {
+        if controller.isLoaded, !controller.loadFailed {
             scheduleIdle()
         } else {
             destroy()
@@ -209,6 +241,7 @@ final class NoteEditorPool {
                 self.scheduleIdle()
             } else {
                 self.destroy()
+                self.onIdleDestroyed?()
             }
         }
     }
@@ -337,6 +370,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private(set) var quizVisible = false
     /// 这次加载的网页是否真的回应过（ready / slidesWizard open / openSlidesWizard 成功）：离线或加载失败停在错误页时为 false。
     private(set) var hasEverResponded = false
+    /// 当前这次整页加载失败了（没有网络、服务器错误页）。这样的 WebView 离开编辑页时不留作热缓存。
+    private(set) var loadFailed = false
     var isParked: Bool { activeEditor == nil }
     var isWizardActive: Bool { activeEditor == Self.slidesWizardEditorId }
     var isAiGenerateActive: Bool { activeEditor == Self.aiGenerateEditorId }
@@ -348,6 +383,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     /// 每次切换或停靠加一：过滤掉异步 `openPage` 返回前的旧回调。
     private var showEpoch = 0
     private var openTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
     /// 网页进程崩溃时打开着的编辑器：之后这一篇再经 `show` 打开时不跳到检索命中的位置。只用一次，离开编辑页时清掉。
     private var crashedEditor: String?
     /// 这次加载以来在这个 WebView 里打开过的页面：只有它们可能在网页的缓存里。
@@ -535,6 +571,16 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         webView.removeFromSuperview()
         show(open: open, appIcon: appIcon, language: language, theme: theme, edgeBack: edgeBack)
         return webView
+    }
+
+    /// 预热：没人用的时候提前建好 WKWebView 并加载空白的 `/note-embed?warm=1`，停在“只留热缓存”的状态。
+    func prewarm(appIcon: String?, language: String, theme: String) {
+        guard webView == nil, activeEditor == nil else { return }
+        _ = ensureWebView(edgeBack: true)
+        pushedIcon = appIcon
+        pushedLanguage = language
+        pushedTheme = theme
+        loadWarm()
     }
 
     /// 全屏向导挂上常驻 WKWebView（没有打开任何页面时）。
@@ -837,6 +883,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private func show(open: OpenNote, appIcon: String?, language: String, theme: String, edgeBack: Bool) {
         openTask?.cancel()
         openTask = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
         showEpoch += 1
         let epoch = showEpoch
         dismissOpenDialog()
@@ -868,16 +916,37 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             openTask = Task { @MainActor [weak self] in
                 // 还没轮到执行就已经离开、换了另一篇或网页进程没了：不再发 openPage（否则会在 close 之后把编辑器重新挂上）。
                 guard let self, !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
-                let handled = await self.bridge.openPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
+                var handled = await self.bridge.openPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
+                // 预热的网页壳还在加载（`window.notefableEmbed` 还没有）：等它挂好再切页（最多 3 秒），不把快加载完的页面丢掉重来。
+                // 已经回应过的网页不等：那是旧版服务端没有 openPage。
+                var waits = 0
+                while !handled, !self.hasEverResponded, waits < 20 {
+                    guard !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
+                    if await self.embedMounted() {
+                        // 询问期间可能已经离开或换了另一篇（这个等待不随任务取消而结束）：再确认一次才切页。
+                        guard !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
+                        // 刚好在两次询问之间挂好了：再切一次；还是不行就是旧版服务端。
+                        handled = await self.bridge.openPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
+                        break
+                    }
+                    waits += 1
+                    do {
+                        try await Task.sleep(for: .milliseconds(150))
+                    } catch {
+                        return
+                    }
+                    guard self.showEpoch == epoch, self.activeEditor == open.editor else { return }
+                    handled = await self.bridge.openPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
+                }
                 guard !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
                 if !handled {
                     // 旧版服务端不支持 openPage：整页加载。同站时用 location.replace 换掉当前历史项（不多压一项），
                     // 更早的历史项（上一篇）仍在 backForwardList 里，边缘返回由 historyFloor 挡住。
-                    self.loadPage(pageId: open.id, reveal: useReveal, replaceHistory: true)
+                    self.loadPage(pageId: open.id, reveal: useReveal, kind: open.kind, replaceHistory: true)
                 }
             }
         } else {
-            loadPage(pageId: open.id, reveal: useReveal)
+            loadPage(pageId: open.id, reveal: useReveal, kind: open.kind)
         }
     }
 
@@ -903,6 +972,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     func teardown() {
         openTask?.cancel()
         openTask = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
         showEpoch += 1
         loadRun += 1
         isLoaded = false
@@ -914,6 +985,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         quizVisible = false
         app.notes.onSlidesJobs([])
         hasEverResponded = false
+        loadFailed = false
         activeEditor = nil
         currentPageId = nil
         awaitingPageId = nil
@@ -948,12 +1020,14 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
     /// 现在该打开的地址。model / reasoning 是聊天里选的模型和推理强度，编辑器里的 AI 助手用它们。
     /// 从检索结果打开的，第一次加载带上命中的块 / 元素（`reveal=`），网页读好后定位过去。
-    private func embedURL(pageId: String, reveal: String?) -> URL? {
+    /// [kind] 是 App 已知的页面类型：网页据此在读页面的同时就开始读那种编辑器（白板、幻灯片的编辑器不小）。
+    private func embedURL(pageId: String, reveal: String?, kind: PageKind? = nil) -> URL? {
         let chat = app.chat.state
-        let address = app.api.noteEmbedUrl(
+        var address = app.api.noteEmbedUrl(
             pageId: pageId, lang: app.language.uiLocale, model: chat.selectedModel?.id, reasoning: chat.selectedReasoning,
             theme: pushedTheme.isEmpty ? nil : pushedTheme, reveal: reveal
         )
+        if let kind { address += "&kind=\(kind.wire)" }
         return URL(string: address)
     }
 
@@ -964,6 +1038,80 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             theme: pushedTheme.isEmpty ? nil : pushedTheme
         )
         return URL(string: address)
+    }
+
+    /// 预热用的加载：和 [loadWizard] 一样打开空白的 `/note-embed?warm=1`，但只在还停着（没有页面、没有向导）时进行。
+    private func loadWarm() {
+        guard let webView, let url = wizardURL() else { return }
+        loadRun += 1
+        let current = loadRun
+
+        let content = webView.configuration.userContentController
+        content.removeAllUserScripts()
+        content.addUserScript(WKUserScript(
+            source: NoteEmbedScripts.bootstrap(
+                handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
+                theme: pushedTheme.isEmpty ? nil : pushedTheme
+            ),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+
+        let previous = Self.cookieChain
+        Self.cookieChain = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, self.loadRun == current, self.activeEditor == nil, self.webView != nil else { return }
+            let identity = self.app.identityGeneration
+            let cookies = URL(string: self.app.config.baseURL).map { self.app.cookies(for: $0) } ?? []
+            // 没有身份 Cookie 就不预热：留着没加载的 WebView，第一次打开页面时照常带 Cookie 整页加载。
+            guard !cookies.isEmpty else { return }
+            await NoteEditorController.replaceCookies(cookies)
+            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == nil, let webView = self.webView else { return }
+            self.isLoaded = true
+            self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+            webView.load(URLRequest(url: url))
+        }
+    }
+
+    /// 停着的时候让网页先读好 [pages]：预热的网页还没挂好、编辑页还没摘下来时每 500 毫秒再看一次（最多 30 秒）；
+    /// 打开了页面（[show] 会取消）、WKWebView 换了或旧服务端没有先读就停。
+    func prefetch(_ pages: [(id: String, kind: PageKind)]) {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        guard let script = NoteEmbedScripts.prefetch(pages), let target = webView else { return }
+        prefetchTask = Task { @MainActor [weak self] in
+            for _ in 0..<60 {
+                guard let self, !Task.isCancelled, let webView = self.webView, webView === target else { return }
+                if self.activeEditor == nil, self.isLoaded {
+                    let answer: String? = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+                        webView.evaluateJavaScript(script) { result, _ in
+                            done.resume(returning: result as? String)
+                        }
+                    }
+                    if answer == "done" {
+                        // 先读好的页面在网页的缓存里：别处改了它（聊天提案、侧栏换图标）也要推过去，让缓存作废。
+                        if self.webView === target { for page in pages { self.openedPageIds.insert(page.id) } }
+                        return
+                    }
+                    if answer == "unsupported" { return }
+                }
+                do {
+                    try await Task.sleep(for: .milliseconds(500))
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    /// 网页壳已经挂好（`window.notefableEmbed` 在了）。
+    private func embedMounted() async -> Bool {
+        guard let webView else { return false }
+        return await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
+            webView.evaluateJavaScript("!!window.notefableEmbed") { result, _ in
+                answer.resume(returning: (result as? Bool) == true)
+            }
+        }
     }
 
     private func loadWizard() {
@@ -1059,8 +1207,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     /// 换 Cookie、装好 `window.NoteFableNative`，再打开网页。
     /// `replaceHistory` 为 true（旧版服务端回退整页加载）且当前已在同站页时，用 `location.replace` 替换当前历史项（不多压一项）。
     /// 之前的历史项仍在 backForwardList 里，所以记下 `historyFloor`，边缘返回不会退到上一篇。
-    private func loadPage(pageId: String, reveal: String?, replaceHistory: Bool = false) {
-        guard let webView, let url = embedURL(pageId: pageId, reveal: reveal) else { return }
+    private func loadPage(pageId: String, reveal: String?, kind: PageKind? = nil, replaceHistory: Bool = false) {
+        guard let webView, let url = embedURL(pageId: pageId, reveal: reveal, kind: kind) else { return }
         loadRun += 1
         let current = loadRun
 
@@ -1513,6 +1661,10 @@ extension NoteEditorController: WKNavigationDelegate {
     /// 网页按下载处理的响应（Content-Disposition: attachment，或 WebView 显示不了的类型）：本站的笔记文件由 App 下载，其它交给系统。
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         guard navigationResponse.isForMainFrame, let url = navigationResponse.response.url else { return .allow }
+        // 服务器回了错误页（5xx 等）：和加载失败一样处理（错误页照常显示）。
+        if let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode, status >= 400 {
+            Task { @MainActor [weak self] in self?.mainFrameLoadFailed() }
+        }
         let disposition = (navigationResponse.response as? HTTPURLResponse)?
             .value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let attachment = disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
@@ -1523,6 +1675,26 @@ extension NoteEditorController: WKNavigationDelegate {
             openExternally(url)
         }
         return .cancel
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        loadFailed = false
+    }
+
+    /// 网页没加载成（没有网络等）。
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        mainFrameLoadFailed(after: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        mainFrameLoadFailed(after: error)
+    }
+
+    /// 停着（预热）的时候：丢掉这个 WKWebView，下次预热或打开页面时重新加载。开着页面或向导时留在原地，
+    /// 只记下来，离开时不再留着它（park）。被新的加载取代而取消的（NSURLErrorCancelled）不算失败。
+    private func mainFrameLoadFailed(after error: Error? = nil) {
+        if let error, (error as NSError).code == NSURLErrorCancelled { return }
+        if activeEditor == nil { onTerminatedWhileParked() } else { loadFailed = true }
     }
 
     /// 网页进程被系统杀掉或崩溃：正在看笔记时作废未完成的保存和导出并重载；停在后台热缓存里时直接销毁。

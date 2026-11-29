@@ -340,6 +340,15 @@ final class NoteEditorTests: XCTestCase {
         XCTAssertNil(NoteEmbedScripts.pageTrashed(["bad/id"]))
     }
 
+    func testThePrefetchScriptListsValidPagesWithTheirKind() {
+        XCTAssertEqual(
+            NoteEmbedScripts.prefetch([(id: "p1", kind: .note), (id: "bad id", kind: .note), (id: "w_2", kind: .whiteboard)]),
+            #"(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.prefetch!=='function')return 'unsupported';e.prefetch({"pages":[{"id":"p1","kind":"note"},{"id":"w_2","kind":"whiteboard"}]});return 'done'})()"#
+        )
+        XCTAssertNil(NoteEmbedScripts.prefetch([]))
+        XCTAssertNil(NoteEmbedScripts.prefetch([(id: "bad/id", kind: .slides)]))
+    }
+
     func testTheRevealScriptPassesTheQuotedTargetToTheEmbedApi() {
         XCTAssertEqual(
             NoteEmbedScripts.reveal("block-3_x"),

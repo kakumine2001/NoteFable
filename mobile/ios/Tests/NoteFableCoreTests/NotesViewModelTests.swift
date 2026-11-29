@@ -13,6 +13,23 @@ final class NotesViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testPreloadingReadsTheListOnceBeforeTheWorkspaceIsOpened() async {
+        let backend = NotesTestBackend()
+        let vm = NotesViewModel(backend: backend, prefs: MemoryNotesPrefs())
+        vm.preloadList()
+        vm.preloadList()
+        await notesSettle()
+        XCTAssertEqual(backend.calls, ["notes"])
+        XCTAssertTrue(vm.state.loaded)
+        XCTAssertEqual(vm.state.workspace, .chat)
+
+        // 已经读到了就不再读。
+        vm.preloadList()
+        await notesSettle()
+        XCTAssertEqual(backend.calls, ["notes"])
+    }
+
+    @MainActor
     private func page(_ vm: NotesViewModel, _ id: String) -> NotePageSummary? {
         vm.state.pages.first { $0.id == id }
     }

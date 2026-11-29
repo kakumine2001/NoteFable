@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +50,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -166,8 +168,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         searchOpen = true
         if (!notes.loaded && !notes.loading) notesViewModel.refresh()
     }
-    // 整个工作区共用的常驻 /note-embed WebView 宿主：首次打开笔记时创建，切页与短暂返回列表/聊天时保留热缓存，
-    // 在换身份、系统内存紧张、退到后台、空闲超过 120 秒或界面销毁时释放。
+    // 整个工作区共用的常驻 /note-embed WebView 宿主：列表读到后在后台预热，切页与返回列表/聊天时保留热缓存，
+    // 在换身份、系统内存紧张、退到后台或界面销毁时释放，停着超过 30 分钟换一个新的。
     val iconStore = appIconStore()
     val noteEmbedHost = remember(app, activity) {
         NoteEmbedHost(cacheDir = activity.cacheDir, hostScope = scope, currentIcon = { iconStore?.icon?.value })
@@ -250,26 +252,56 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             @Suppress("DEPRECATION")
             override fun onTrimMemory(level: Int) {
                 if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-                    activity.runOnUiThread { if (noteEmbedHost.isParked) noteEmbedHost.destroy() }
+                    activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure() }
                 }
             }
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
             @Deprecated("Deprecated in Java")
             override fun onLowMemory() {
-                activity.runOnUiThread { if (noteEmbedHost.isParked) noteEmbedHost.destroy() }
+                activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure() }
             }
         }
         app.registerComponentCallbacks(callbacks)
         onDispose { app.unregisterComponentCallbacks(callbacks) }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
+    // App 在前台（ON_START 到 ON_STOP 之间）：只在这期间预热网页编辑器。
+    var appStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
     DisposableEffect(lifecycleOwner, noteEmbedHost) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) appStarted = true
+            if (event == Lifecycle.Event.ON_STOP) appStarted = false
             // 关掉的向导 / 统一 AI 生成还在生成时先不释放（释放了请求就断了），由 360 秒的空闲时限释放。
             if (event == Lifecycle.Event.ON_STOP && noteEmbedHost.isParked && !noteEmbedHost.anyAiBusy) noteEmbedHost.destroy()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // 让"进工作区""点开页面"不用等：还没读过列表就先读；列表读到后在后台建好网页编辑器（/note-embed?warm=1），
+    // 工作区首页显示着时把最近改过的几篇交给它先读。启动、回到前台、换身份（identityTick）、停着太久换掉（rewarmTick）、
+    // 列表读到、最近的页面变了的时候各看一次。
+    var rewarmTick by remember(noteEmbedHost) { mutableIntStateOf(0) }
+    var identityTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(noteEmbedHost) {
+        noteEmbedHost.onIdleDestroyed = { rewarmTick++ }
+        onDispose { noteEmbedHost.onIdleDestroyed = {} }
+    }
+    val onNotesHome = notes.workspace == Workspace.Notes && notes.open == null
+    val recentPages = remember(notes.pages, onNotesHome) {
+        if (onNotesHome) notes.pages.sortedByDescending { it.updatedAt }.take(4).map { it.id to it.kind } else emptyList()
+    }
+    val warmTheme = NoteEmbedBridge.themeValue(Sm.isDark)
+    val warmBackground = Sm.Background.toArgb()
+    val warmLang = stringResource(R.string.ui_locale)
+    val warmUrl by rememberUpdatedState(app.api.slidesWizardUrl(warmLang, state.selectedModel?.id, state.selectedReasoning, warmTheme))
+    LaunchedEffect(noteEmbedHost, appStarted, notes.loaded, identityTick, rewarmTick, recentPages) {
+        if (!appStarted) return@LaunchedEffect
+        notesViewModel.preloadList()
+        if (!notes.loaded) return@LaunchedEffect
+        noteEmbedHost.prewarm(activity, warmTheme, warmBackground, warmUrl, BuildConfig.BASE_URL, app.cookieJar)
+        if (recentPages.isNotEmpty()) noteEmbedHost.prefetch(recentPages)
     }
     val downloadNoteFile = rememberNoteFileDownloader(app.api)
     // 回答"…"的"下载对话"的保存位置选择器：在根上注册，选择器开着时进程被杀后结果也有人接。
@@ -302,6 +334,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
     }
     val onIdentityChanged = {
+        identityTick++
         noteEmbedHost.destroy()
         viewModel.onIdentityChanged()
         notesViewModel.onIdentityChanged()
@@ -621,7 +654,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     notice = (notes.notice ?: notes.error)?.let { notesErrorText(it) },
                     // 编辑器里的 AI 助手用 App 里选的模型和推理强度（网页按服务端的模型列表核对）。
                     embedUrl = { lang, theme, reveal ->
-                        app.api.noteEmbedUrl(open.id, lang, state.selectedModel?.id, state.selectedReasoning, theme, reveal)
+                        // kind：网页据此在读页面的同时就开始读那种编辑器（白板、幻灯片的编辑器不小）。
+                        app.api.noteEmbedUrl(open.id, lang, state.selectedModel?.id, state.selectedReasoning, theme, reveal) + "&kind=" + open.kind.wire
                     },
                     model = state.selectedModel?.id,
                     reasoning = state.selectedReasoning,

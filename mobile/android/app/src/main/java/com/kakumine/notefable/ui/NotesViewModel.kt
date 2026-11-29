@@ -416,6 +416,13 @@ class NotesViewModel(
         }
     }
 
+    /** App 启动、回到前台、换身份之后提前读一次列表（还没读到、也没在读时）：之后进"工作区"直接看到列表，不用再等。 */
+    fun preloadList() {
+        val current = _state.value
+        if (current.loaded || current.loading || loadJob?.isActive == true) return
+        refresh()
+    }
+
     /** 登录或退出后身份变了：清掉列表和打开的笔记，按新身份重新读。 */
     fun onIdentityChanged() {
         identity++

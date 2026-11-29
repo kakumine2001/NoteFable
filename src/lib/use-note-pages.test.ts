@@ -850,6 +850,124 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.hasCached("p10")).toBe(true);
   });
 
+  it("prefetches the pages the app lists, one at a time, and opens them without waiting", async () => {
+    createFakeBrowser();
+    const pages = ["a", "b"].map((id) => makePage(id, `Page ${id}`, 1));
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      calls.push(url);
+      const page = pages.find((entry) => url === `/api/pages/${entry.id}`);
+      return page ? Promise.resolve(jsonResponse({ page })) : Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(false, { embedded: true }));
+    await flushMicrotasks();
+    await hook.current.prefetchPages([{ id: "a", kind: "note" }, { id: "b" }]);
+    expect(calls).toEqual(["/api/pages/a", "/api/pages/b"]);
+    expect(hook.current.hasCached("a")).toBe(true);
+
+    // Asking again right away does not fetch again.
+    await hook.current.prefetchPages([{ id: "a" }, { id: "b" }]);
+    expect(calls).toHaveLength(2);
+
+    // Opening a prefetched page shows it straight away (a fresh prefetch needs no second request).
+    const opening = hook.current.select("a", "none", { keepCurrent: false });
+    expect(hook.current.loading).toBe(false);
+    await opening;
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("a");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("drops a prefetched page when the app changes its settings, so it opens with the new ones", async () => {
+    createFakeBrowser();
+    let locked = false;
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      calls.push(url);
+      return Promise.resolve(jsonResponse({ page: { ...makePage("a", "Alpha", 1), locked } }));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(false, { embedded: true }));
+    await flushMicrotasks();
+    await hook.current.prefetchPages([{ id: "a" }]);
+    expect(hook.current.hasCached("a")).toBe(true);
+
+    locked = true;
+    window.dispatchEvent(new CustomEvent("notefable:page-meta", { detail: { ...makeSummary(makePage("a", "Alpha", 1)), locked: true } }));
+    expect(hook.current.hasCached("a")).toBe(false);
+
+    await hook.current.select("a", "none", { keepCurrent: false });
+    await flushMicrotasks();
+    expect(calls).toHaveLength(2);
+    expect(hook.current.active?.page.locked).toBe(true);
+  });
+
+  it("does not keep a prefetched copy of a page that was opened while its prefetch was in flight", async () => {
+    createFakeBrowser();
+    const first = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages/a") return first.promise;
+      return Promise.resolve(jsonResponse({ page: makePage(url.split("/").pop()!, "Other", 1) }));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(false, { embedded: true }));
+    await flushMicrotasks();
+    const prefetching = hook.current.prefetchPages([{ id: "a" }]);
+    const opening = hook.current.select("a", "none", { keepCurrent: false });
+    first.resolve(jsonResponse({ page: makePage("a", "Alpha", 1) }));
+    await prefetching;
+    await opening;
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("a");
+
+    // Open enough other pages to evict a's queue (cap 8): nothing stale may be left to open it from.
+    for (let i = 1; i <= 9; i++) {
+      await hook.current.select(`p${i}`, "none", { keepCurrent: false });
+      await flushMicrotasks();
+    }
+    expect(hook.current.hasCached("a")).toBe(false);
+  });
+
+  it("uses the page request the embed HTML started early, once, and only for that page", async () => {
+    const browser = createFakeBrowser().fakeWindow;
+    const page = makePage("a", "Early", 3);
+    const other = makePage("b", "Other", 1);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      calls.push(url);
+      return Promise.resolve(jsonResponse({ page: url.endsWith("/a") ? { ...page, version: 4 } : other }));
+    }));
+    (browser as unknown as { __nfEarlyPage?: unknown }).__nfEarlyPage = { id: "a", at: Date.now(), response: Promise.resolve(jsonResponse({ page })) };
+
+    const hook = hookRuntime.mount(() => useNotePages(false, { embedded: true }));
+    await flushMicrotasks();
+    await hook.current.select("a", "none", { keepCurrent: false });
+    await flushMicrotasks();
+    expect(hook.current.active?.version).toBe(3);
+    expect(calls).toEqual([]);
+    expect((browser as unknown as { __nfEarlyPage?: unknown }).__nfEarlyPage).toBeNull();
+
+    await hook.current.select("b", "none", { keepCurrent: false });
+    await flushMicrotasks();
+    expect(calls).toEqual(["/api/pages/b"]);
+  });
+
+  it("falls back to a normal request when the early page request failed", async () => {
+    const browser = createFakeBrowser().fakeWindow;
+    const page = makePage("a", "Late", 2);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => { calls.push(url); return Promise.resolve(jsonResponse({ page })); }));
+    (browser as unknown as { __nfEarlyPage?: unknown }).__nfEarlyPage = { id: "a", at: Date.now(), response: Promise.resolve(null) };
+
+    const hook = hookRuntime.mount(() => useNotePages(false, { embedded: true }));
+    await flushMicrotasks();
+    await hook.current.select("a", "none", { keepCurrent: false });
+    await flushMicrotasks();
+    expect(hook.current.active?.version).toBe(2);
+    expect(calls).toEqual(["/api/pages/a"]);
+  });
+
   it("notifies onMissing when a clean cached note revalidates as 404 and retries failed cached drafts on reopen", async () => {
     createFakeBrowser();
     const pageA = makePage("a", "Alpha", 1);
