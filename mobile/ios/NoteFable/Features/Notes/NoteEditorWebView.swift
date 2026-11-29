@@ -630,7 +630,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         #endif
 
         // 从行首的屏幕边缘往里滑 = Android 的返回键（手势导航的边缘返回）：先交给网页关面板，再保存并回列表。
-        // 在别的画面这个手势是拉出抽屉；编辑页里它是返回（见下面的 UIGestureRecognizerDelegate），抽屉用顶栏的菜单键开。
+        // 在别的画面这个手势是拉出抽屉；编辑页里它是返回（见下面的 UIGestureRecognizerDelegate），抽屉回到列表再开。
         // 白板页关着（停用的手势不收触摸，网页的手势也不用等它失败）：单指画、拖从边缘开始也留在画布上，离开用顶栏的“<”。
         let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(onEdgePan(_:)))
         edgePan.edges = app.language.isRightToLeft ? .right : .left

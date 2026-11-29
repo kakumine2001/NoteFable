@@ -115,7 +115,7 @@ enum PageKind: String, CaseIterable, Sendable {
     var isCanvas: Bool { self != .note }
 
     /// 编辑器自己要用单指拖动，从屏幕边缘开始的也是（白板：画笔、图形、框选）。iOS 在这类页面上关掉编辑页的边缘返回，
-    /// 抽屉也不从屏幕边缘拉出，离开只用顶栏的“<”和菜单键；Android 只在网页报来正在用画画的工具（drawing）时让开边缘。
+    /// 抽屉也不从屏幕边缘拉出，离开只用顶栏的“<”；Android 只在网页报来正在用画画的工具（drawing）时让开边缘。
     var capturesEdgeSwipes: Bool { self == .whiteboard }
 
     /// 没有或不认识的值按笔记。

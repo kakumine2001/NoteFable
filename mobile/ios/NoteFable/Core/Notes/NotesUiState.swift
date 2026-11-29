@@ -355,7 +355,7 @@ struct NotesUiState: Equatable, Sendable {
     }
 
     /// 打开着的编辑器自己要用从屏幕边缘开始的单指拖动（白板，[PageKind.capturesEdgeSwipes]）：编辑页不做边缘返回，
-    /// 抽屉也不从屏幕边缘拉出（顶栏的菜单键照常能开，拉出来以后照常能推回去）。
+    /// 抽屉也不从屏幕边缘拉出（回到列表再开）。
     var editorCapturesEdgeSwipes: Bool {
         workspace == .notes && openKind?.capturesEdgeSwipes == true
     }

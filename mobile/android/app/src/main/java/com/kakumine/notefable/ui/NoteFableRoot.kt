@@ -157,7 +157,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         pptxImportStorageLimit = null
     }
     // 白板开着（类型和编辑页顶栏一样：列表里有这一篇就用列表的，否则用打开时知道的）：横向拖动是在画布上画 / 平移，
-    // 不从边上拉出抽屉（菜单按钮照常打开）；抽屉开着时照常能拖回去、点遮罩关上。
+    // 不从边上拉出抽屉（手机上回到列表再开，宽窗口有菜单按钮）；抽屉开着时照常能拖回去、点遮罩关上。
     val whiteboardOpen = notes.workspace == Workspace.Notes && notes.open?.let { open ->
         (notes.pages.firstOrNull { it.id == open.id }?.kind ?: open.kind) == PageKind.Whiteboard
     } == true
