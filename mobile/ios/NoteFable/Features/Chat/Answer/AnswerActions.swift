@@ -5,13 +5,14 @@ import UniformTypeIdentifiers
 // 回答下面的操作行（网页 answer-actions.tsx，Android `AssistantTurn.kt` 的 AnswerActions + `AnswerActions.kt`，手机 412 宽实测）：
 // 36×36 的按钮（圆角 4.8、图标 16、线宽 1.9、Muted 色、间距 2），整体往行首挪 10.4 让图标和正文的行首对齐，距正文 6.4。
 // 从行首起：版本切换「‹ 2/3 ›」（重新生成过的回答）、复制（复制后图标换成 ✓ 停 2 秒）、"…"（Ellipsis 18）。
-// "…"的菜单使用原生 `.nfPopover`（带加载状态与行内错误）：
-// 重新生成、在新聊天中分支（已经保存到服务端的回答才有；这个聊天在发送或生成时不能点）、存到笔记（保存中转圈、
-// 保存后变 ✓ 并多出"打开已保存的笔记"）、画成图（Workflow；已经保存到服务端的回答才有）、下载对话、报告回答。
-// 错误和网页一样只有一处：任何一个操作开始时清掉上一条；菜单开着时显示在菜单里，关着时显示在操作行下方。
+// "…"的菜单是系统原生菜单（`NFIconMenu`，iOS 26+ Liquid Glass），点了一项菜单就收起：
+// 重新生成、在新聊天中分支（已经保存到服务端的回答才有；这个聊天在发送或生成时不能点）、存到笔记（保存中不能点、
+// 存好后弹提示条，再打开菜单时这一项变 ✓ 并多出"打开已保存的笔记"）、画成图（Workflow；已经保存到服务端的回答才有）、
+// 下载对话（读取期间弹提示条）、报告回答。
+// 错误和网页一样只有一处：任何一个操作开始时清掉上一条，显示在操作行下方。
 // 这一行的状态跟着列表项的 key（对账把 local-N 换成服务端 ID 时不变）；"存到笔记"的状态在 App 级的 `AnswerExportStore`。
 
-/// 菜单里或操作行下方的错误（网页 error：保存、下载共用这一处；iOS 的剪贴板写入不会失败，没有复制的错误）。
+/// 操作行下方的错误（网页 error：保存、下载共用这一处；iOS 的剪贴板写入不会失败，没有复制的错误）。
 private enum AnswerMenuError: Equatable {
     case save(AnswerSaveError)
     case download
@@ -26,9 +27,6 @@ struct AnswerActions: View {
     @Environment(AppRouter.self) private var router
     /// 每次复制加一，2 秒后归零；连续点时重新计时。
     @State private var copiedTick = 0
-    @State private var menuOpen = false
-    /// Popover 是否仍处于呈现或收起动画中（点击外部关闭期间 `menuOpen` 可能先变 false）。
-    @State private var popoverActive = false
     @State private var downloading = false
     @State private var reporting = false
     @State private var menuError: AnswerMenuError? = nil
@@ -37,8 +35,6 @@ struct AnswerActions: View {
     @State private var exportDocument: MarkdownExportDocument? = nil
     @State private var exportName = ""
     @State private var exporting = false
-    /// `.popover` 收起完成后立刻拉起 `.fileExporter` 的待导出载荷。
-    @State private var pendingExport: (document: MarkdownExportDocument, name: String)? = nil
 
     var body: some View {
         let copied = copiedTick > 0
@@ -59,32 +55,13 @@ struct AnswerActions: View {
                     copiedTick += 1
                 }
                 if let sessionId {
-                    NFIconButton(Lucide.ellipsis, label: L("answer_more_options"), size: 36, iconSize: 18, strokeWidth: 1.9) {
-                        popoverActive = true
-                        menuOpen = true
-                    }
-                    .nfPopover(
-                        isPresented: $menuOpen,
-                        width: 256,
-                        adaptCompactToSheet: false,
-                        onDismiss: {
-                            popoverActive = false
-                            guard let pending = pendingExport else { return }
-                            pendingExport = nil
-                            exportDocument = pending.document
-                            exportName = pending.name
-                            exporting = true
-                        }
-                    ) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            menu(sessionId: sessionId)
-                        }
-                        .onAppear { popoverActive = true }
+                    NFIconMenu(Lucide.ellipsis, label: L("answer_more_options"), size: 36, iconSize: 18, strokeWidth: 1.9) {
+                        menu(sessionId: sessionId)
                     }
                 }
             }
-            // 菜单关着时的错误（例如保存文件失败）：左 8、上 2.4、13 / 1.4、#933b34。
-            if !menuOpen, let menuError {
+            // 操作的错误（例如保存文件失败）：左 8、上 2.4、13 / 1.4、#933b34。
+            if let menuError {
                 Text(errorText(menuError))
                     .font(.nf(13))
                     .nfLineHeight(18.2, fontSize: 13)
@@ -103,8 +80,6 @@ struct AnswerActions: View {
         // 读取对话时离开这条回答（滚出屏幕）就不再弹出保存位置的选择。
         .onDisappear {
             downloadTask?.cancel()
-            pendingExport = nil
-            popoverActive = false
         }
         .reportDialog(.answer(messageId: message.id), isPresented: $reporting)
         .fileExporter(
@@ -128,69 +103,68 @@ struct AnswerActions: View {
 
     // MARK: 菜单
 
-    @ViewBuilder
-    private func menu(sessionId: String) -> some View {
+    @NFMenuBuilder<NFMenuSection>
+    private func menu(sessionId: String) -> [NFMenuSection] {
         let state = app.chat.state
+        let chat = app.chat
+        let router = self.router
+        let message = self.message
         // 这个聊天在发送、上传或读取时不能重新生成、分支（Android TurnActions.busy）。
         let busy = answerTurnBusy(state)
         // 还没换成服务端 ID 的回答（local-N）不能重新生成、分支、报告（网页 isSavedMessageId）。
         let stored = !message.id.hasPrefix(ChatViewModel.LOCAL_ID_PREFIX)
         let save = app.answerExports.saves[AnswerExportStore.key(sessionId, message.id)]
         let savedPageId = Self.savedPageId(save)
+        let branchTitle = L("branch_title", state.activeTitle ?? L("new_chat"))
+        // 「画成图」：马上开始并打开进度窗口（窗口挂在根上，状态在 `app.diagrams`）；同一条回答已有任务时只是重新打开窗口。
+        let drawing = app.diagrams.job(.answer(sessionId: sessionId, messageId: message.id)) == .working
 
         if stored {
-            ActionsMenuItem(L("regenerate"), icon: Lucide.refreshCw) {
-                menuOpen = false
-                app.chat.regenerate(message.id)
-            }
-            .disabled(busy)
-            ActionsMenuItem(L("branch_in_new_chat"), icon: Lucide.gitBranch) {
-                menuOpen = false
+            NFMenuSection {
+                NFMenuItem(L("regenerate"), icon: Lucide.refreshCw, isEnabled: !busy) {
+                    chat.regenerate(message.id)
+                }
                 // 分支出的新聊天叫「分支 · 原标题」（网页 branchChat）。
-                app.chat.branch(message.id, title: L("branch_title", state.activeTitle ?? L("new_chat")))
+                NFMenuItem(L("branch_in_new_chat"), icon: Lucide.gitBranch, isEnabled: !busy) {
+                    chat.branch(message.id, title: branchTitle)
+                }
             }
-            .disabled(busy)
         }
-        // 保存中也保持菜单打开，在同一项里显示进度和结果。
-        ActionsMenuItem(
-            saveTitle(save),
-            icon: savedPageId != nil ? Lucide.check : Lucide.filePlus2,
-            isBusy: save == .saving
-        ) {
-            saveToNotes(sessionId: sessionId)
-        }
-        .disabled(save != nil)
-        if let savedPageId {
-            ActionsMenuItem(L("answer_open_saved_page"), icon: Lucide.arrowUpRight) {
-                menuOpen = false
-                router.openNote(savedPageId)
+        NFMenuSection {
+            NFMenuItem(
+                saveTitle(save),
+                id: "save",
+                icon: savedPageId != nil ? Lucide.check : Lucide.filePlus2,
+                isEnabled: save == nil
+            ) {
+                saveToNotes(sessionId: sessionId)
+            }
+            if let savedPageId {
+                NFMenuItem(L("answer_open_saved_page"), icon: Lucide.arrowUpRight) {
+                    router.openNote(savedPageId)
+                }
+            }
+            if stored {
+                NFMenuItem(L(drawing ? "diagram_working" : "diagram_draw"), id: "diagram", icon: Lucide.workflow) {
+                    menuError = nil
+                    router.drawDiagram(.answer(sessionId: sessionId, messageId: message.id))
+                }
+            }
+            NFMenuItem(
+                downloading ? L("downloading") : L("answer_download_conversation"),
+                id: "download",
+                icon: Lucide.download,
+                isEnabled: !downloading
+            ) {
+                download(sessionId: sessionId)
             }
         }
         if stored {
-            // 「画成图」：马上开始并打开进度窗口（窗口挂在根上，状态在 `app.diagrams`）；同一条回答已有任务时只是重新打开窗口。
-            let drawing = app.diagrams.job(.answer(sessionId: sessionId, messageId: message.id)) == .working
-            ActionsMenuItem(L(drawing ? "diagram_working" : "diagram_draw"), icon: Lucide.workflow, isBusy: drawing) {
-                menuOpen = false
-                menuError = nil
-                router.drawDiagram(.answer(sessionId: sessionId, messageId: message.id))
+            NFMenuSection {
+                NFMenuItem(L("report_answer"), icon: Lucide.flag) {
+                    reporting = true
+                }
             }
-        }
-        ActionsMenuItem(
-            downloading ? L("downloading") : L("answer_download_conversation"),
-            icon: Lucide.download,
-            isBusy: downloading
-        ) {
-            download(sessionId: sessionId)
-        }
-        .disabled(downloading)
-        if stored {
-            ActionsMenuItem(L("report_answer"), icon: Lucide.flag) {
-                menuOpen = false
-                reporting = true
-            }
-        }
-        if let menuError {
-            ActionsMenuError(errorText(menuError), tone: .answer)
         }
     }
 
@@ -233,7 +207,15 @@ struct AnswerActions: View {
         menuError = nil
         let saving = exports.save(sessionId: sessionId, messageId: message.id, markdown: message.content, savedOn: answerLocalDate())
         Task { @MainActor in
-            if case .failed(let failure) = await saving.value { menuError = .save(failure) }
+            switch await saving.value {
+            case .failed(let failure):
+                menuError = .save(failure)
+            case .ok:
+                // 菜单已经收起：存好了用提示条说一声（再打开菜单能"打开已保存的笔记"）。
+                Toast.show(L("answer_saved_to_page"))
+            case .pending:
+                break
+            }
         }
     }
 
@@ -242,6 +224,8 @@ struct AnswerActions: View {
         if downloading { return }
         downloading = true
         menuError = nil
+        // 菜单已经收起：读取对话期间用提示条说一声。
+        Toast.show(L("downloading"))
         let exports = app.answerExports
         downloadTask = Task { @MainActor in
             do {
@@ -250,15 +234,9 @@ struct AnswerActions: View {
                 if !Task.isCancelled {
                     let document = MarkdownExportDocument(text: export.markdown)
                     let name = MarkdownExportDocument.baseName(export.fileName)
-                    if menuOpen || popoverActive {
-                        // 等 `.popover` 的 UIKit 收起完成回调再拉起 `.fileExporter`，即使下载途中用户点外部关闭也不冲突。
-                        pendingExport = (document, name)
-                        menuOpen = false
-                    } else {
-                        exportDocument = document
-                        exportName = name
-                        exporting = true
-                    }
+                    exportDocument = document
+                    exportName = name
+                    exporting = true
                 }
             } catch is CancellationError {
                 // 离开了这条回答：不算失败。

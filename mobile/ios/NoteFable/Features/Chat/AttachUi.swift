@@ -356,57 +356,78 @@ struct ImageModeChip: View {
     }
 }
 
-// MARK: - 「＋」抽屉
+// MARK: - 「＋」菜单
 
-/// 点「＋」后从底部出来的抽屉里的几行（网页 attach-sheet.tsx）：添加文件或照片、添加页面、切换「生成图片」，
-/// 已保存且有消息的聊天还有最后一行「整理成笔记」（FilePlus，副标题 create_page_title）。
-/// 选了一项先关抽屉，等它滑下去再做事（网页：先关抽屉，再开选笔记的窗口）。行多了放不下时抽屉自己在里面滚动。
-struct AttachSheet: View {
-    let imageMode: Bool
-    let onScheduleAction: (@escaping () -> Void) -> Void
+/// 输入栏的「＋」和它点开的系统原生菜单（iOS 26+ Liquid Glass；项目和网页 attach-sheet.tsx 的抽屉相同）：
+/// 添加文件或照片、添加页面、切换「生成图片」（开着的打勾），已保存且有消息的聊天还有「整理成笔记」和「生成幻灯片」
+/// （当前聊天在发送或上传附件时不能点：最后的回答还没存下）。自己读聊天状态，菜单开着时也跟着变。
+/// `enabled` 为 false 时（上传附件期间）整个按钮不能点。
+@MainActor
+struct ChatAttachMenu: View {
+    let enabled: Bool
+    /// 要弹出选择器或窗口的项在动作前调用（收起键盘）；切换「生成图片」不调用，可以接着打字。
+    let onWillPresent: () -> Void
     let onPickFiles: () -> Void
     let onAttachPages: () -> Void
-    let onToggleImageMode: () -> Void
-    /// 「整理成笔记」；nil 时没有这一行（空白的新聊天）。
-    let onCreatePage: (() -> Void)?
-    /// 「生成幻灯片」（以这段对话为材料）；和「整理成笔记」同样的出现条件和禁用条件。
-    let onGenerateSlides: (() -> Void)?
-    /// 当前聊天在发送（含上传附件）时这一行变淡（.45）不能点：最后的回答还没存下。
-    let createPageEnabled: Bool
 
-    @Environment(\.nfDismiss) private var dismiss
+    @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SheetActionRow(L("attach_files"), icon: Lucide.paperclip) { closeThen(onPickFiles) }
-            SheetActionRow(L("attach_pages"), detail: L("attach_pages_desc"), icon: Lucide.fileText) { closeThen(onAttachPages) }
-            SheetActionRow(
-                L("create_image"),
-                detail: L(imageMode ? "create_image_on" : "create_image_desc"),
-                icon: Lucide.imagePlus,
-                isOn: imageMode
-            ) {
-                closeThen(onToggleImageMode)
-            }
-            if let onCreatePage {
-                SheetActionRow(L("create_page"), detail: L("create_page_title"), icon: Lucide.filePlus) {
-                    closeThen(onCreatePage)
+        let state = app.chat.state
+        let chat = app.chat
+        let router = self.router
+        let imageMode = state.imageMode
+        // 「整理成笔记」「生成幻灯片」：有消息的已保存聊天才有（读历史中 / 失败时也算有，和 Android 的 isEmptyChat 一样）。
+        let isEmptyChat = state.messages.isEmpty && !state.messagesLoading && !state.messagesFailed
+        let sessionId = isEmptyChat ? nil : state.activeSessionId
+        let createPageEnabled = !state.sending && state.upload == nil
+        NFIconMenu(
+            Lucide.plus,
+            label: L("attach_add"),
+            iconSize: 18,
+            strokeWidth: 1.8,
+            disabledColor: Sm.muted
+        ) {
+            NFMenuSection {
+                NFMenuItem(L("attach_files"), icon: Lucide.paperclip, action: present(onPickFiles))
+                NFMenuItem(L("attach_pages"), subtitle: L("attach_pages_desc"), icon: Lucide.fileText, action: present(onAttachPages))
+                NFMenuItem(
+                    L("create_image"),
+                    subtitle: L(imageMode ? "create_image_on" : "create_image_desc"),
+                    icon: Lucide.imagePlus,
+                    isOn: imageMode
+                ) {
+                    chat.setImageMode(!chat.state.imageMode)
                 }
-                .disabled(!createPageEnabled)
-                .opacity(createPageEnabled ? 1 : 0.45)
             }
-            if let onGenerateSlides {
-                SheetActionRow(L("slides_generate"), detail: L("slides_generate_from_chat"), icon: Lucide.presentation) {
-                    closeThen(onGenerateSlides)
+            if let sessionId {
+                NFMenuSection {
+                    NFMenuItem(
+                        L("create_page"),
+                        subtitle: L("create_page_title"),
+                        icon: Lucide.filePlus,
+                        isEnabled: createPageEnabled,
+                        action: present { router.createPageSessionId = sessionId }
+                    )
+                    NFMenuItem(
+                        L("slides_generate"),
+                        subtitle: L("slides_generate_from_chat"),
+                        icon: Lucide.presentation,
+                        isEnabled: createPageEnabled,
+                        action: present { router.openSlidesWizard(.chat(sessionId: sessionId)) }
+                    )
                 }
-                .disabled(!createPageEnabled)
-                .opacity(createPageEnabled ? 1 : 0.45)
             }
         }
+        .disabled(!enabled)
     }
 
-    private func closeThen(_ action: @escaping () -> Void) {
-        onScheduleAction(action)
-        dismiss()
+    private func present(_ action: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+        let onWillPresent = self.onWillPresent
+        return {
+            onWillPresent()
+            action()
+        }
     }
 }
