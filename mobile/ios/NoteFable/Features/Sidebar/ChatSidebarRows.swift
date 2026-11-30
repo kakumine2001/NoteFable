@@ -150,13 +150,7 @@ struct ChatSessionRow: View {
         .sidebarActiveRow(active: active, accent: Sm.blue, cornerRadius: 12)
         .contentShape(.contextMenuPreview, shape)
         .contentShape(.dragPreview, shape)
-        // 菜单和预览由系统单独托管：环境对象显式传进去。
-        .contextMenu {
-            ChatSessionMenuItems(session: session, onAction: onAction)
-                .environment(app)
-        } preview: {
-            ChatSessionPreview(session: session, load: loadPreview)
-        }
+        .modifier(ChatRowContextMenu(session: session, app: app, onAction: onAction, loadPreview: loadPreview))
         .reorderSystemDrag(session.id, in: reorder, locked: moveBusy) {
             dragPreview
         }
@@ -231,6 +225,39 @@ struct ChatSessionRow: View {
         }
         .accessibilityLabel(label)
         .padding(.trailing, 3.2)
+    }
+}
+
+/// 聊天行的长按菜单。菜单和预览由系统单独托管：环境对象显式传进去。
+private struct ChatRowContextMenu: ViewModifier {
+    let session: SessionSummary
+    let app: AppEnvironment
+    let onAction: (ChatAction) -> Void
+    let loadPreview: @MainActor (String) async -> [MessageDto]?
+
+    func body(content: Content) -> some View {
+        #if DEBUG
+        // TEMP（诊断用，合并前删）：不带自定义预览的菜单。
+        if UserDefaults.standard.bool(forKey: "NFChatRowPlainMenu") {
+            content.contextMenu {
+                ChatSessionMenuItems(session: session, onAction: onAction)
+                    .environment(app)
+            }
+        } else {
+            full(content)
+        }
+        #else
+        full(content)
+        #endif
+    }
+
+    private func full(_ content: Content) -> some View {
+        content.contextMenu {
+            ChatSessionMenuItems(session: session, onAction: onAction)
+                .environment(app)
+        } preview: {
+            ChatSessionPreview(session: session, load: loadPreview)
+        }
     }
 }
 

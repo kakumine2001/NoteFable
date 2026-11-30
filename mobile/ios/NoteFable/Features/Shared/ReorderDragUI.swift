@@ -50,7 +50,7 @@ import UniformTypeIdentifiers
 //
 // 行上有系统的长按菜单（`.contextMenu`）时，长按归系统：按住不动出菜单和预览，按住后一动菜单收起、行被提起来开始拖
 // （和“文件”“备忘录”的列表一样）。这种行用 `.reorderSystemDrag(id, in:)` 代替 `.reorderHandle`：
-// 拖动由系统的拖放会话驱动，`reorderContainer` 里的投放代理把手指位置交给同一个控制器，找目标、插入线、投放区、
+// 拖动由系统的拖放会话驱动，`reorderContainer(_:systemDrag: true)` 里的投放代理把手指位置交给同一个控制器，找目标、插入线、投放区、
 // 自动滚动、松手后的 `onDrop` 都和上面一样。拖的东西只在本 App 内有效（私有类型、`.ownProcess`），拖到别处不会放下任何内容。
 
 /// 插入线和投放区的蓝色（#2383e2）。
@@ -294,18 +294,13 @@ extension View {
     /// `onStart` 在长按生效时调用（参数是被拖的行；用来关掉上一次的失败提示）。
     func reorderContainer(
         _ controller: ReorderDragController,
+        systemDrag: Bool = false,
         onStart: @escaping (String) -> Void = { _ in },
         onDrop: @escaping (String, DropTarget?) -> Void
     ) -> some View {
         self
             .background { ReorderProbe(controller: controller, onStart: onStart, onDrop: onDrop) }
-            // 行与行之间、标签旁边的空白也算在投放范围里（投放按形状命中）。
-            .contentShape(Rectangle())
-            // 系统拖放的行（`reorderSystemDrag`）：位置是这一层自己的坐标，和上面登记的行、投放区同一个坐标系。
-            .onDrop(
-                of: [ReorderSystemDrag.type],
-                delegate: ReorderSystemDropDelegate(controller: controller, onStart: onStart, onDrop: onDrop)
-            )
+            .modifier(ReorderSystemDropTarget(enabled: systemDrag, controller: controller, onStart: onStart, onDrop: onDrop))
             .coordinateSpace(NamedCoordinateSpace.named(controller.space))
     }
 
@@ -366,6 +361,29 @@ private enum ReorderSystemDrag {
             return nil
         }
         return provider
+    }
+}
+
+/// 列表里有系统拖放的行（`reorderSystemDrag`）时，整个列表内容是投放范围；别的列表不加。
+private struct ReorderSystemDropTarget: ViewModifier {
+    let enabled: Bool
+    let controller: ReorderDragController
+    let onStart: (String) -> Void
+    let onDrop: (String, DropTarget?) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                // 行与行之间、标签旁边的空白也算在投放范围里（投放按形状命中）。
+                .contentShape(Rectangle())
+                // 位置是这一层自己的坐标，和登记的行、投放区同一个坐标系。
+                .onDrop(
+                    of: [ReorderSystemDrag.type],
+                    delegate: ReorderSystemDropDelegate(controller: controller, onStart: onStart, onDrop: onDrop)
+                )
+        } else {
+            content
+        }
     }
 }
 

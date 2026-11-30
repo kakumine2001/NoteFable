@@ -50,6 +50,37 @@ final class ChatRowLongPressUITests: XCTestCase {
         attachScreenshot(named: "chat-row-reordered")
     }
 
+    // TEMP（诊断用，合并前删）：换几种按法，看系统拖放什么时候起得来。
+    func testDiagFarFastDrag() throws {
+        try dragDiag(press: 1.0, velocity: 400, hold: 1.0, plainMenu: false)
+    }
+
+    func testDiagShortPressDrag() throws {
+        try dragDiag(press: 0.6, velocity: 200, hold: 1.0, plainMenu: false)
+    }
+
+    func testDiagPlainMenuDrag() throws {
+        try dragDiag(press: 1.0, velocity: 200, hold: 1.0, plainMenu: true)
+    }
+
+    func testDiagPlainMenuShortPressDrag() throws {
+        try dragDiag(press: 0.6, velocity: 200, hold: 1.0, plainMenu: true)
+    }
+
+    private func dragDiag(press: TimeInterval, velocity: CGFloat, hold: TimeInterval, plainMenu: Bool) throws {
+        let app = launchDrawer(extra: plainMenu ? ["-NFChatRowPlainMenu", "YES"] : [])
+        let ramenRow = chatRow(ramen, in: app)
+        let meetingRow = chatRow(meeting, in: app)
+        let start = meetingRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = ramenRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        start.press(forDuration: press, thenDragTo: end, withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: hold)
+        attachScreenshot(named: "diag-after-drag")
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { meetingRow.exists && ramenRow.exists && meetingRow.frame.minY < ramenRow.frame.minY },
+            "diag press=\(press) velocity=\(velocity) plain=\(plainMenu): not reordered, menuShown=\(app.buttons["Rename"].exists)"
+        )
+    }
+
     /// 点按照常打开聊天（抽屉关上）。
     func testTapStillOpensChat() throws {
         let app = launchDrawer()
@@ -67,14 +98,14 @@ final class ChatRowLongPressUITests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func launchDrawer() -> XCUIApplication {
+    private func launchDrawer(extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
             "-NFFixtures", "YES",
             "-NFFixtureScene", "drawer",
             "-AppleLanguages", "(en)",
             "-AppleLocale", "en_US",
-        ]
+        ] + extra
         app.launch()
         XCTAssertTrue(chatRow(ramen, in: app).waitForExistence(timeout: 30), "Chat drawer rows did not appear in time")
         XCTAssertTrue(waitUntil(timeout: 10) { self.chatRow(self.ramen, in: app).isHittable }, "Chat drawer did not finish opening")

@@ -125,7 +125,7 @@ private struct ChatDrawerList: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
-        .reorderContainer(reorder, onStart: { _ in app.sidebar.dismissReorderError() }) { id, target in
+        .reorderContainer(reorder, systemDrag: true, onStart: { _ in app.sidebar.dismissReorderError() }) { id, target in
             // 行 → 排序；项目行 / CHATS 标签 → 移进去并取消置顶。
             app.sidebar.drop(id, on: target)
         }
