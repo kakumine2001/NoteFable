@@ -236,22 +236,6 @@ private struct ChatRowContextMenu: ViewModifier {
     let loadPreview: @MainActor (String) async -> [MessageDto]?
 
     func body(content: Content) -> some View {
-        #if DEBUG
-        // TEMP（诊断用，合并前删）：不带自定义预览的菜单。
-        if UserDefaults.standard.bool(forKey: "NFChatRowPlainMenu") {
-            content.contextMenu {
-                ChatSessionMenuItems(session: session, onAction: onAction)
-                    .environment(app)
-            }
-        } else {
-            full(content)
-        }
-        #else
-        full(content)
-        #endif
-    }
-
-    private func full(_ content: Content) -> some View {
         content.contextMenu {
             ChatSessionMenuItems(session: session, onAction: onAction)
                 .environment(app)
