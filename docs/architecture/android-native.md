@@ -134,7 +134,7 @@ mobile/android/
 - **阿拉伯语 RTL**：`AndroidManifest.xml` 开启 `android:supportsRtl="true"`；切到 `ar` 时 Compose `LocalLayoutDirection` 变为 `Rtl`，`ModalNavigationDrawer` 从右侧抽入；`Lucide.kt` 自动水平镜像方向性图标（返回、前进、外链箭头、折叠箭头、收起侧栏、移入文件夹、退出登录），过程面板与提案卡片展开箭头按方向旋转，侧栏激活蓝条、子页面竖线及浮动菜单位置随 `LayoutDirection` 镜像；阿拉伯脚本标题和标签设 `letterSpacing = 0.sp` 保护连写，代码块、独立数学公式和 6 位验证码输入框固定 `LayoutDirection.Ltr`。
 - `AccountLocaleSync` 只随账号状态变化；账号 `null` 是权威 Auto，缺字段（`LOCALE_UNKNOWN`）保持不动，未登录保留本机选择。退出 / 删除账号后清空本机偏好。
 - 资源生成：繁体由 `npx tsx scripts/gen-native-zh-hant.ts` 从 `values-zh` 生成；新增的 13 种语言由 `npx tsx scripts/gen-native-strings.ts` 从 `res/values` 与 Web 字典生成（印尼语使用 Android 标准资源目录 `values-in`，巴西葡语使用 `values-pt-rBR`）；服务端系统文由 `npx tsx scripts/gen-native-system-text.ts` 生成。
-- 验证：`native-language.test.ts`（374 份 XML（17 种语言 × 22 个文件）的格式、键集合、占位符与 `locales_config.xml` 校验）及资源一致性测试；Android 的 JUnit 由 PR 检查（`android-pr.yml`）运行；真机 RTL 手感待验证。
+- 验证：`native-language.test.ts`（391 份 XML（17 种语言 × 23 个文件）的格式、键集合、占位符与 `locales_config.xml` 校验）及资源一致性测试；Android 的 JUnit 由 PR 检查（`android-pr.yml`）运行；真机 RTL 手感待验证。
 
 ## 侧栏：置顶、聊天项目与整理
 
@@ -316,6 +316,15 @@ cd mobile/android
 ./gradlew testDebugUnitTest assembleDebug          # 产物 app/build/outputs/apk/debug/app-debug.apk
 ```
 
+- **原生编辑栏**（约定见 [notes-flow.md](notes-flow.md) 的“原生编辑栏”；iOS 是 Liquid Glass 胶囊，Android 是 Material 3 工具栏）：
+  - 桥（`ui/NoteEditor.kt`）：`NoteEmbedBridge.canShowEditBar()` 声明后网页不再显示自己的浮动格式工具栏和块选择栏；`editState` / `editMenus` 解析成 `EmbedMessage.EditState` / `EditMenus`，只由 `NoteEmbedHost` 收下（`editState`、`editMenusFor(lang)`），不往外转；操作走 `bridge.edit(EditCommand)`（`editScript`，网页没有 `edit` 函数时什么都不做）。换页、离开（`park`）、WebView 重新载入 / 销毁 / 崩溃、全屏向导类画面接走 WebView 时状态回到 none；放映、盖着的向导 / AI 生成 / PPTX 导入 / 测验期间只是不显示（网页的状态只在变化时发，清掉了回来就不显示了）。
+  - 纯逻辑（`data/NoteEditBar.kt`，测试 `NoteEditBarTest`）：`EditBarState` / `EditBarMenus` 的容错解析（不认识的 context 按 none，不认识的格式、颜色丢掉，key 不合规或重复的菜单项丢掉）、`EditCommand.toJson()`（和网页 `parseEditCommand` 一一对应，key 不合规、颜色不认识、链接超过 2000 字符的不发）、`editBarLayout(state)`（各 context 下的分组、置灰 / 高亮、行尾按钮，即 notes-flow 的那张表）。
+  - 界面（`ui/NoteEditBar.kt`）：只有笔记有。整宽色面（`Sm.Sidebar`，上边 1dp 细线），高 48；横向滚动的图标按钮（触摸区 48×48、图标 20，生效的是 40×40 圆角 8 的 `Sm.AccentSoft` 底 + 蓝色图标，做不了的 38% 透明度），组之间 1×24 分隔线；行尾固定“收起键盘”（`KeyboardOff`），块选择时是文字按钮 Done；滚动区还有内容时行尾渐隐。宽窗口里内容最宽 840 居中。AI 入口用角色图标（`AppIcon`），选中文字 / 块时带 “Ask NoteFable”。缩进、撤销 / 重做的图标在 RTL 下镜像。
+  - 位置：排在 WebView 下面（WebView 本来就随键盘变矮），键盘 / 导航栏的留白由编辑栏自己让出、底色铺到屏幕底，不盖正文，所以 `editBar(0)`。按钮不能获得焦点（`focusProperties { canFocus = false }`），点了不抢 WebView 的焦点。“收起键盘”发 `{action:"blur"}` 并让输入法收起。
+  - 菜单：“类型”“颜色”用 `ActionsMenu`（`focusable = false`、`above = true`、限高，开在按钮上方，不拿焦点，光标和键盘留着；返回键由编辑栏里的 `BackHandler` 关），当前项打勾，颜色分“文字色 / 背景色”两段，色样用 BlockNote 的 `COLORS_DEFAULT`。“＋”是和 `AttachSheet` 同款的底部面板（`EditInsertSheet`：搜索框 + 按 `group` 分组的列表，没有匹配显示 No results）；“链接”是 `NotesDialog` 外框的 `EditLinkDialog`（预填、取消 / Apply、已有链接时 Remove link）。这两个窗口会拿走 WebView 的焦点（网页报 none、编辑栏暂时消失），状态放在编辑页里；关掉后若网页里聚焦的仍是可输入处就把键盘请回来。
+  - 菜单内容：编辑栏第一次显示、界面语言变了、网页重新载入后各取一次（`requestEditMenus(lang)`，按语言缓存）；每次点“＋”/类型 / 颜色时也再取一次（网页换语言是异步的，晚到的译文靠这次跟上）。
+  - 返回键：原有顺序不变；最后一步在关查找栏之后、离开页面之前，选中了块就先取消选择（`{action:"blocks", op:"clear"}`）。
+  - **待验证（编译和单元测试通过，没在模拟器或真机上跑过）**：点编辑栏时 WebView 的光标和键盘是否留着；不拿焦点的菜单在键盘上方的位置、点外面关闭和 TalkBack；“＋”面板和链接对话框关掉后键盘是否回来、链接是否落在原来的选区；编辑栏出现 / 消失和键盘动画同时发生时有没有跳动；用系统手势收起键盘后编辑栏仍停在底部（网页仍报 `caret`）；深色外观和 RTL 的样子。
 - 需要发布时，通过合入 main 的 PR 提高 versionCode，CI 会构建 AAB 并同时发布到 Play 的内部测试和 alpha 封闭测试轨道。本机的 `assembleRelease` / `assembleDebug` 包只用于本机检查，没有 Google 登录（用邮箱验证码登录）。流程和 Drive 规则见 [android.md](android.md#安装包交付)。
 - 默认连线上 `https://app.notefable.com`（`mobile/android/gradle.properties`）。连电脑上的开发服务器：`./gradlew assembleDebug -Pnotefable.baseUrl=http://10.0.2.2:3000 -Pnotefable.siteUrl=http://10.0.2.2:3000`（页面编辑器要用上面"笔记"一节的 `adb reverse` + `localhost`）。明文 HTTP 只在 debug 包允许，且只限 `10.0.2.2` / `localhost`（`src/debug/res/xml/network_security_config.xml`）。
 - 模拟器里要先 `adb install -r app-debug.apk`。Windows 上用 `emulator -avd <名字>` 启动前设置 `ANDROID_AVD_HOME=C:\Users\<用户>\.android\avd`。
