@@ -152,6 +152,7 @@ internal fun Modifier.dropLine(before: Boolean, after: Boolean): Modifier = if (
 
 /**
  * 整行拖动（网页 ReorderRowButton 包住行的主体按钮，触屏长按后拖）：长按后拖，松手时调 [onDrop]（目标在 [DragState.target]）。
+ * 给了 [onHold] 时，长按后没有拖动就松手不算排序，改为调用它（聊天行用来打开“更多”菜单）。
  * 点按仍交给同一行的 clickable；普通滑动照常滚动列表。[locked] 时不能拖（这一行正在移动）。
  * 要放在 clickable 的里层（链上更靠后）：长按开始后的抬起由这里吃掉，原地松手也不会再打开这一行（网页 suppressClick）。
  * 手势协程被取消（行离开组合、key 变了）时由 finally 收尾。
@@ -162,12 +163,14 @@ internal fun Modifier.reorderDrag(
     locked: Boolean,
     onStart: () -> Unit,
     onDrop: () -> Unit,
+    onHold: (() -> Unit)? = null,
 ): Modifier = composed {
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val start by rememberUpdatedState(onStart)
     val drop by rememberUpdatedState(onDrop)
+    val hold by rememberUpdatedState(onHold)
     onGloballyPositioned { coords = it }
         .pointerInput(id, locked) {
             if (locked) return@pointerInput
@@ -181,12 +184,26 @@ internal fun Modifier.reorderDrag(
                     start()
                     drag.dragging = id
                     drag.update(origin)
+                    // 长按后手指有没有真的拖动过（走出过触摸容差）。
+                    var travel = Offset.Zero
+                    var moved = false
                     val released = this.drag(press.id) { change ->
+                        travel += change.positionChange()
+                        if (!moved && travel.getDistance() > viewConfiguration.touchSlop) moved = true
                         drag.move(drag.pointer + change.positionChange(), density)
                         change.consume()
                     }
                     currentEvent.changes.forEach { if (it.changedToUp()) it.consume() }
-                    if (released) drop() else drag.clear()
+                    val menu = hold
+                    when {
+                        !released -> drag.clear()
+                        // 长按后没拖就松手：不是排序，打开这一行的菜单。
+                        !moved && menu != null -> {
+                            drag.clear()
+                            menu()
+                        }
+                        else -> drop()
+                    }
                 }
             } finally {
                 if (drag.dragging == id) drag.clear()
