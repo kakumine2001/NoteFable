@@ -112,6 +112,8 @@ internal sealed interface EditBarPanel {
 internal val EditBarHeight = 48.dp
 private val EditBarMaxWidth = 840.dp
 private const val DisabledAlpha = 0.38f
+/** 点菜单外面关掉菜单的那一下如果落在它自己的按钮上，这么久之内不再打开（按下到抬起的时间）。 */
+private const val MENU_REOPEN_GUARD_MS = 500L
 
 // BlockNote 的默认色板（@blocknote/core 的 COLORS_DEFAULT；网页的颜色菜单用同一份画色样）：文字色 to 背景色。
 private val BlockNoteColors = mapOf(
@@ -141,11 +143,18 @@ internal fun NoteEditBar(
     val layout = editBarLayout(state) ?: return
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    // 开着的菜单（类型 / 颜色）。菜单窗口不拿焦点，点外面时那一下也会落到下面的按钮上：刚关掉的菜单不马上被同一下再打开。
+    // 开着的菜单（类型 / 颜色）。菜单窗口不拿焦点，点外面时那一下也会落到下面的按钮上：点自己的按钮关掉的菜单，不被同一下再打开。
     var menu by remember { mutableStateOf<EditBarAction?>(null) }
+    var closedMenu by remember { mutableStateOf<EditBarAction?>(null) }
     var menuClosedAt by remember { mutableLongStateOf(0L) }
     val anchors = remember { mutableStateMapOf<EditBarAction, IntRect>() }
-    val closeMenu = { menu = null; menuClosedAt = SystemClock.uptimeMillis() }
+    val closeMenu = {
+        if (menu != null) {
+            closedMenu = menu
+            menuClosedAt = SystemClock.uptimeMillis()
+        }
+        menu = null
+    }
     LaunchedEffect(state.context) { menu = null }
 
     fun click(item: EditBarItem) {
@@ -153,7 +162,7 @@ internal fun NoteEditBar(
             EditBarAction.Insert -> { onMenusNeeded(); onPanel(EditBarPanel.Insert) }
             EditBarAction.Link -> onPanel(EditBarPanel.Link(state.link))
             EditBarAction.TurnInto, EditBarAction.Color -> {
-                val reopening = menu == null && SystemClock.uptimeMillis() - menuClosedAt < 300
+                val reopening = menu == null && closedMenu == item.action && SystemClock.uptimeMillis() - menuClosedAt < MENU_REOPEN_GUARD_MS
                 if (menu == item.action) closeMenu() else if (!reopening) { onMenusNeeded(); menu = item.action }
             }
             else -> item.action.command()?.let(onCommand)
