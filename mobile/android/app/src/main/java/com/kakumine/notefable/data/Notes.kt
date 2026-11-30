@@ -436,6 +436,12 @@ sealed interface EmbedMessage {
     data class Quiz(val open: Boolean) : EmbedMessage
     /** 统一「用 AI 生成」面板（笔记 / 白板 / 幻灯片，网页 AiGenerateHost）出现（[open]）或消失。[busy]：关闭时后台仍在生成。 */
     data class AiGenerate(val open: Boolean, val busy: Boolean = false) : EmbedMessage
+    /**
+     * 笔记编辑器现在的编辑状态（原生编辑栏据此显示，见 [EditBarState]）。变了就发。只有声明了 `canShowEditBar()` 的 App 才会收到。
+     */
+    data class EditState(val state: EditBarState) : EmbedMessage
+    /** `edit({action:"menus"})` 的回复：编辑栏各菜单的内容（当前显示语言）。 */
+    data class EditMenus(val menus: EditBarMenus) : EmbedMessage
 
     // 网页导出的文件（白板的 PNG / SVG / PDF，幻灯片的 PDF / PNG / PPTX）分块交给 App 保存（src/lib/export-file.ts）：
     // fileStart → fileChunk（[FileChunk.data] 是 base64，原始字节最多 512 KiB，[FileChunk.index] 从 0 起按顺序）×n → fileEnd；
@@ -525,6 +531,8 @@ sealed interface EmbedMessage {
                     "closed" -> AiGenerate(open = false, busy = obj.flag("busy") == true)
                     else -> null
                 }
+                "editState" -> EditState(EditBarState.parse(obj))
+                "editMenus" -> EditMenus(EditBarMenus.parse(obj))
                 "fileStart" -> FileStart(
                     obj.fileId() ?: return@runCatching null,
                     obj.text("name") ?: return@runCatching null,

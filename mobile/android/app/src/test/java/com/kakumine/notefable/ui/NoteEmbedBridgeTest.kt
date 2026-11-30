@@ -1,5 +1,7 @@
 package com.kakumine.notefable.ui
 
+import com.kakumine.notefable.data.EditCommand
+import com.kakumine.notefable.data.EditMark
 import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PptxImportTarget
@@ -271,5 +273,34 @@ class NoteEmbedBridgeTest {
         assertEquals(EmbedRoute.AiGenerate, embedRoute(usage, AI_GENERATE_EDITOR))
         assertEquals(EmbedRoute.AiGenerate, embedRoute(storage, AI_GENERATE_EDITOR))
         assertEquals(EmbedRoute.Drop, embedRoute(EmbedMessage.SaveState("saved"), AI_GENERATE_EDITOR))
+    }
+
+    @Test
+    fun `edit sends the command only to a web that has the function`() {
+        assertEquals(
+            "(function(){var e=window.notefableEmbed;if(e&&typeof e.edit==='function')return e.edit({\"action\":\"mark\",\"mark\":\"bold\"})===true;return false})()",
+            NoteEmbedBridge.editScript(EditCommand.Mark(EditMark.Bold)),
+        )
+        assertEquals(
+            "(function(){var e=window.notefableEmbed;if(e&&typeof e.edit==='function')return e.edit({\"action\":\"menus\"})===true;return false})()",
+            NoteEmbedBridge.editScript(EditCommand.Menus),
+        )
+        // 网页不会收的值不拼脚本；地址里的引号、换行是 JSON 转义过的，不会拼出别的脚本。
+        assertNull(NoteEmbedBridge.editScript(EditCommand.Insert("\");alert(1);(\"")))
+        assertEquals(
+            "(function(){var e=window.notefableEmbed;if(e&&typeof e.edit==='function')return e.edit({\"action\":\"link\",\"url\":\"a\\\"});alert(1);({\\\"b\\nc\"})===true;return false})()",
+            NoteEmbedBridge.editScript(EditCommand.Link("a\"});alert(1);({\"b\nc")),
+        )
+    }
+
+    @Test
+    fun `editBar reports a height the web accepts`() {
+        assertEquals(
+            "(function(){var e=window.notefableEmbed;if(e&&typeof e.editBar==='function')e.editBar(0)})()",
+            NoteEmbedBridge.editBarScript(0),
+        )
+        assertTrue(NoteEmbedBridge.editBarScript(48).contains("e.editBar(48)"))
+        assertTrue(NoteEmbedBridge.editBarScript(-5).contains("e.editBar(0)"))
+        assertTrue(NoteEmbedBridge.editBarScript(9000).contains("e.editBar(400)"))
     }
 }
