@@ -336,6 +336,58 @@ enum Lucide {
         "m16 12 2 2 4-4",
         "M22 6V4a1 1 0 0 0-1-1h-5a4 4 0 0 0-4 4 4 4 0 0 0-4-4H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h6a3 3 0 0 1 3 3 3 3 0 0 1 3-3h6a1 1 0 0 0 1-1v-1.3",
     ]
+    // 原生编辑栏（Features/Notes/NoteEditBar.swift；Android 的编辑栏用同一批），lucide-react 1.16.0。
+    // line / circle 换成等价的 path；keyboardOff 的绝对命令写成等价的紧凑写法。
+    static let type: [String] = ["M12 4v16", "M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2", "M9 20h6"]
+    static let bold: [String] = ["M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"]
+    static let italic: [String] = ["M19 4h-9", "M14 20H5", "M15 4 9 20"]
+    static let underline: [String] = ["M6 4v6a6 6 0 0 0 12 0V4", "M4 20h16"]
+    static let strikethrough: [String] = ["M16 4H9a3 3 0 0 0-2.83 4", "M14 12a4 4 0 0 1 0 8H6", "M4 12h16"]
+    static let code: [String] = ["m16 18 6-6-6-6", "m8 6-6 6 6 6"]
+    static let link: [String] = [
+        "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
+        "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+    ]
+    static let palette: [String] = [
+        "M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z",
+        "M13 6.5a.5.5 0 1 0 1 0a.5.5 0 1 0 -1 0",
+        "M17 10.5a.5.5 0 1 0 1 0a.5.5 0 1 0 -1 0",
+        "M6 12.5a.5.5 0 1 0 1 0a.5.5 0 1 0 -1 0",
+        "M8 7.5a.5.5 0 1 0 1 0a.5.5 0 1 0 -1 0",
+    ]
+    static let radical: [String] = [
+        "M3 12h3.28a1 1 0 0 1 .948.684l2.298 7.934a.5.5 0 0 0 .96-.044L13.82 4.771A1 1 0 0 1 14.792 4H21",
+    ]
+    static let listIndentDecrease: [String] = ["M21 5H11", "M21 12H11", "M21 19H11", "m7 8-4 4 4 4"]
+    static let listIndentIncrease: [String] = ["M21 5H11", "M21 12H11", "M21 19H11", "m3 8 4 4-4 4"]
+    static let squareDashedMousePointer: [String] = [
+        "M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z",
+        "M5 3a2 2 0 0 0-2 2",
+        "M19 3a2 2 0 0 1 2 2",
+        "M5 21a2 2 0 0 1-2-2",
+        "M9 3h1",
+        "M9 21h2",
+        "M14 3h1",
+        "M3 9v1",
+        "M21 9v2",
+        "M3 14v1",
+    ]
+    static let redo2: [String] = [
+        "m15 14 5-5-5-5",
+        "M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13",
+    ]
+    static let keyboardOff: [String] = [
+        "M20 4a2 2 0 0 1 2 2",
+        "M22 6v10.41",
+        "M7 16h9",
+        "M9.69 4H20",
+        "M14 8h.01",
+        "M18 8h.01",
+        "m2 2 20 20",
+        "M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2",
+        "M6 8h.01",
+        "M8 12h.01",
+    ]
     static let moreHorizontal: [String] = ellipsis
     static let loader2: [String] = loaderCircle
 

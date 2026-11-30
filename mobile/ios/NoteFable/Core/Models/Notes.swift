@@ -671,6 +671,10 @@ enum EmbedMessage: Equatable, Sendable {
     case fileAbort(id: String)
     /// 页面内查找（`window.notefableEmbed.find`）的结果：[query] 是网页正在找的词，[count] 是匹配数，[index] 是当前这一处（从 0 起，没有是 -1）。
     case find(query: String, count: Int, index: Int)
+    /// 笔记编辑器现在的编辑状态（原生编辑栏按它显示，Core/Notes/NoteEditBarLogic.swift）。只有 bootstrap 里声明了 `canShowEditBar()` 的 App 才会收到。
+    case editState(EditBarState)
+    /// `edit({action:"menus"})` 的回复：编辑栏各菜单的内容（网页当前显示语言）。
+    case editMenus(EditBarMenus)
 
     /// 不认识或格式不对的消息返回 nil（网页先加了新消息类型也不会让 App 出错）。
     static func parse(_ json: String) -> EmbedMessage? {
@@ -769,6 +773,11 @@ enum EmbedMessage: Equatable, Sendable {
                 guard let query = fields["query"]?.stringValue, let count = fields["count"]?.intValue, count >= 0,
                       let index = fields["index"]?.intValue, index >= -1, index < max(count, 1) else { return nil }
                 return .find(query: query, count: count, index: count == 0 ? -1 : index)
+            case "editState":
+                // 字段不对的按默认值读（不认识的 context 当作 none），不整条丢掉：丢掉的话编辑栏会停在上一个状态。
+                return .editState(EditBarState.parse(fields))
+            case "editMenus":
+                return .editMenus(EditBarMenus.parse(fields))
             case "fileStart":
                 // 大小要是不小于 0 的整数；类型、文件名的检查在 ExportFileAssembler（不合格时提示保存失败，不是悄悄丢掉）。
                 guard let id = try fileId(fields), let name = try text(fields["name"]), let mime = try text(fields["mime"]),

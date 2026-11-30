@@ -48,6 +48,8 @@ struct NoteEditorScreen: View {
         let editorQuiz = state.reviewQuiz?.editor == open.editor ? state.reviewQuiz : nil
         let quizShown = editorQuiz?.shown == true
         let modalOverlayShown = wizardShown || aiGenerateShown || pptxImportShown || quizShown
+        // 原生编辑栏：只有笔记有；放映中、盖着向导 / 生成 / 导入 / 测验时不显示（网页报来的状态留着，回来后照旧）。
+        let editBar: EditBarState = (kind == .note && !state.presenting && !modalOverlayShown) ? state.editBar : .none
         VStack(spacing: 0) {
             if !state.presenting && !modalOverlayShown {
                 if let find = state.find {
@@ -132,6 +134,10 @@ struct NoteEditorScreen: View {
                         onFailed: { notes.dismissReviewQuiz($0) }
                     )
                 }
+            }
+            // 键盘上方（没有键盘时贴着底部安全区）的原生编辑栏，以及它的“＋”列表和链接对话框。
+            .overlay {
+                NoteEditBarHost(state: editBar, menus: state.editMenus, language: app.language.uiLocale)
             }
         }
         // 幻灯片放映中：横屏、隐藏状态栏和主屏幕指示条、屏幕常亮（Android 的 PresentationMode）。

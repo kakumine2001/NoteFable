@@ -47,6 +47,10 @@ protocol NoteEditorBridge: AnyObject {
     func pptxImportBack() async -> Bool
     /// 复习和测验开着时的「返回」：先关举报弹窗，再关测验窗口；没有可关的返回 false。
     func quizBack() async -> Bool
+    /// 原生编辑栏的操作（`window.notefableEmbed.edit`）。
+    func edit(_ command: EditBarCommand)
+    /// 原生编辑栏挡住正文的高度（pt，没显示时是 0；`window.notefableEmbed.editBar`）。
+    func editBar(height: Int)
 }
 
 extension NoteEditorBridge {
@@ -59,6 +63,8 @@ extension NoteEditorBridge {
     func aiGenerateBack() async -> Bool { false }
     func pptxImportBack() async -> Bool { false }
     func quizBack() async -> Bool { false }
+    func edit(_ command: EditBarCommand) {}
+    func editBar(height: Int) {}
 }
 
 /// 对网页执行的脚本。和 Android 端逐字相同，网页那边没有对应函数时什么都不做。
@@ -343,12 +349,13 @@ enum NoteEmbedScripts {
     /// `canSaveFile()` 告诉网页这个 App 会收导出的文件（`fileStart` … `fileEnd`；旧版没有，网页提示先更新 App）；
     /// `canOpenChat()` 告诉网页这个 App 会处理 `openChat`（笔记下方反向链接里的聊天；旧版没有，网页不列聊天）；
     /// `canShowSlidesWizard()` 告诉网页这个 App 会处理 AI 生成幻灯片的向导（`slidesWizard`；旧版没有，AI 面板不显示「生成幻灯片」）。
+    /// `canShowEditBar()` 告诉网页这个 App 自己画编辑栏（`editState` / `editMenus`；网页不再显示浮动格式工具栏和块选择的浮动栏）。
     static func bootstrap(handler: String, appIcon: String?, language: String, theme: String? = nil) -> String {
         "(function(){var icon=\(quote(appIcon ?? "")),lang=\(quote(language));window.NoteFableNative={" +
             "postMessage:function(json){window.webkit.messageHandlers[\(quote(handler))].postMessage(String(json))}," +
             "appIcon:function(){return icon},language:function(){return lang},canOpenPage:function(){return true}," +
             "canShowStorageLimit:function(){return true},canShowUsageLimit:function(){return true},canPresent:function(){return true},canSaveFile:function(){return true}," +
-            "canOpenChat:function(){return true},canShowSlidesWizard:function(){return true},canShowAiGenerate:function(){return true},canShowPptxImport:function(){return true},canShowQuiz:function(){return true}" +
+            "canOpenChat:function(){return true},canShowSlidesWizard:function(){return true},canShowAiGenerate:function(){return true},canShowPptxImport:function(){return true},canShowQuiz:function(){return true},canShowEditBar:function(){return true}" +
             (theme.map { ",theme:function(){return \(quote($0))}" } ?? "") +
             "}})()"
     }
@@ -452,6 +459,16 @@ final class NoteEmbedBridge {
         editor?.find(command)
     }
 
+    /// 原生编辑栏的操作：交给网页（网页还没挂上编辑器、旧版网页没有这个函数时什么也不做）。
+    func edit(_ command: EditBarCommand) {
+        editor?.edit(command)
+    }
+
+    /// 原生编辑栏挡住正文的高度变了（显示 / 隐藏）：网页据此在正文下面留白。
+    func editBar(height: Int) {
+        editor?.editBar(height: height)
+    }
+
     /// 抽屉、回收站里的改动：让开着的笔记重读反向链接。
     func refreshBacklinks() {
         editor?.refreshBacklinks()
@@ -541,6 +558,7 @@ extension NotesViewModel {
             revealInEditor = nil
             sendSlidesCommand = nil
             sendFindCommand = nil
+            sendEditCommand = nil
             refreshBacklinks = nil
             presentationEnded()
             return
@@ -550,6 +568,7 @@ extension NotesViewModel {
         revealInEditor = { bridge.reveal($0) }
         sendSlidesCommand = { bridge.slides($0) }
         sendFindCommand = { bridge.find($0) }
+        sendEditCommand = { bridge.edit($0) }
         refreshBacklinks = { bridge.refreshBacklinks() }
     }
 }

@@ -19,6 +19,8 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case workspace
     case workspaceScrolled = "workspace-scrolled"
     case editor
+    /// 京都行程的笔记，正文里有光标：原生编辑栏（加粗、斜体生效）贴着底部安全区（替身页不弹键盘）。
+    case editorEditBar = "editor-editbar"
     case editorScrolled = "editor-scrolled"
     case editorLocked = "editor-locked"
     case editorWhiteboard = "editor-whiteboard"

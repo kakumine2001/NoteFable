@@ -43,6 +43,10 @@ final class NotesViewModel {
     @ObservationIgnored var sendSlidesCommand: (@MainActor (String) -> Void)?
     /// 页面内查找的命令交给网页（window.notefableEmbed.find）。由界面在编辑器打开时设置。
     @ObservationIgnored var sendFindCommand: (@MainActor (NotePageFindCommand) -> Void)?
+    /// 原生编辑栏的操作交给网页（window.notefableEmbed.edit）。由界面在编辑器打开时设置。
+    @ObservationIgnored var sendEditCommand: (@MainActor (EditBarCommand) -> Void)?
+    /// 已经为现在这个编辑器要过编辑栏的菜单内容（`edit({action:"menus"})`）：编辑栏第一次出现时要一次。
+    @ObservationIgnored private var editMenusRequested = false
     /// 别的页面改了名、换了图标或从回收站复原了（服务端写入成功之后）：让网页编辑器重读笔记下方的反向链接
     /// （window.notefableEmbed.refreshBacklinks）。由界面在编辑器打开时设置。
     @ObservationIgnored var refreshBacklinks: (@MainActor () -> Void)?
@@ -108,6 +112,9 @@ final class NotesViewModel {
             next.exportFileFailed = false
             next.presenting = false
             next.find = nil
+            next.editBar = .none
+            next.editMenus = nil
+            editMenusRequested = false
         }
         // 画面上的编辑器换了：盖在别的编辑器上的向导、有了编辑器时的全屏向导画面都不再算数。
         if let wizard = next.slidesWizard, wizard.editor != nil, wizard.editor != next.visibleEditor {
@@ -463,6 +470,8 @@ final class NotesViewModel {
             if state.open?.editor == editor, state.presenting { update { $0.presenting = false } }
             onEditorReady(editor, pageId: id, title: title, icon: icon, kind: kind, version: version)
             // 查找栏开着时网页才（重新）载入好：网页那边还没有这次查找（载入前发的命令被丢掉了），把输入框里的词再交给它。
+            // 网页（重新）读好了页面：编辑器是新挂上的，它只在状态不是 none 时才报，所以这里先回到 none。
+            if state.open?.editor == editor { resetEditBar() }
             if state.open?.editor == editor, let find = state.find, !find.query.isEmpty { sendFindCommand?(.search(find.query)) }
         case .meta(let title, let icon, let version): onEditorMeta(editor, title: title, icon: icon, version: version)
         case .saveState(let state): onEditorSaveState(editor, state)
@@ -504,6 +513,15 @@ final class NotesViewModel {
             // 只收开着的编辑器对输入框里这个词的结果（打字快时，前一个词的结果晚到）。
             guard state.open?.editor == editor, let find = state.find, find.query == query else { break }
             update { $0.find = NotePageFind(query: query, count: count, index: index) }
+        case .editState(let next):
+            // 只收开着的笔记编辑器的（白板、幻灯片没有编辑栏；已经关掉或换走的编辑器晚到的不收）。
+            guard let open = state.open, open.editor == editor, open.kind == .note else { break }
+            if next != state.editBar { update { $0.editBar = next } }
+            // 编辑栏第一次出现：要一次菜单内容（＋、类型、颜色）。
+            if next.isShown, !editMenusRequested { requestEditMenus() }
+        case .editMenus(let menus):
+            guard let open = state.open, open.editor == editor, open.kind == .note else { break }
+            if menus != state.editMenus { update { $0.editMenus = menus } }
         case .drawing:
             // iOS 在白板页一直关着边缘返回和抽屉的边缘拖动（NotesUiState.editorCapturesEdgeSwipes），不用按画没画来切换。
             break
@@ -545,6 +563,26 @@ final class NotesViewModel {
     /// 幻灯片的放映 / 导出（"…"菜单）。命令是网页 `parseSlidesCommand` 认的 JSON。
     func slidesCommand(_ command: String) {
         sendSlidesCommand?(command)
+    }
+
+    /// 原生编辑栏的操作：交给开着的笔记编辑器（没有编辑器时什么也不做）。
+    func editCommand(_ command: EditBarCommand) {
+        guard state.open != nil else { return }
+        sendEditCommand?(command)
+    }
+
+    /// 向网页要编辑栏的菜单内容，回复是 `editMenus`。编辑栏第一次出现时自动要一次；界面语言换了以后由界面再要一次
+    /// （旧的内容留着用到新的到为止）。没有开着的笔记编辑器时什么也不做。
+    func requestEditMenus() {
+        guard let open = state.open, open.kind == .note, let send = sendEditCommand else { return }
+        editMenusRequested = true
+        send(.menus)
+    }
+
+    /// 编辑栏回到“不显示”（网页重新读好页面、网页进程重启）：新挂上的编辑器会重新报状态，菜单内容也到时再要。
+    func resetEditBar() {
+        editMenusRequested = false
+        if state.editBar != .none { update { $0.editBar = .none } }
     }
 
     /// 打开页面内查找（"…"菜单的 Find in page）：顶栏换成查找栏。

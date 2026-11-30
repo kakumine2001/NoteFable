@@ -167,6 +167,10 @@ struct NotesUiState: Equatable, Sendable {
     var exportFileFailed: Bool = false
     /// 页面内查找（"…"菜单的 Find in page）开着时的状态；nil 是没开。换了编辑器就关掉。
     var find: NotePageFind? = nil
+    /// 笔记编辑器报来的编辑状态（`editState`）：原生编辑栏按它显示；`context` 是 none 时不显示。换了编辑器、网页重新读好就回到 none。
+    var editBar: EditBarState = .none
+    /// 原生编辑栏各菜单的内容（`editMenus`，网页当前显示语言）；还没到是 nil。换了编辑器就清掉。
+    var editMenus: EditBarMenus? = nil
     /// 幻灯片放映中（网页的 presentation start / end）：编辑页收起顶栏，横屏、全屏、屏幕常亮。
     var presenting: Bool = false
     /// 回收站窗口；nil 表示没打开。

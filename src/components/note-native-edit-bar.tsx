@@ -180,7 +180,8 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
         }
         case "link": {
           const url = command.url ? normalizeEditLink(command.url) : null;
-          if (url) { editor.createLink(url); break; }
+          // 選択がないとき（カーソルだけ）は、URL をそのまま文字として入れてリンクにする。
+          if (url) { editor.createLink(url, editor.prosemirrorState.selection.empty ? url : undefined); break; }
           if (command.url) break;
           editor.transact((tr) => {
             const { from, to } = tr.selection;
