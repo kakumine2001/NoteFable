@@ -137,7 +137,6 @@ struct NotesHomeView: View {
                         .frame(maxHeight: .infinity)
                         .offset(x: offsetX)
                         .allowsHitTesting(isCurrent && !isDraggingPager)
-                        .accessibilityHidden(!isCurrent)
                     }
                 }
                 .frame(width: pageWidth)
@@ -313,6 +312,9 @@ private struct WorkspaceHomePage: View {
                 .padding(.horizontal, gutter)
                 .padding(.bottom, 96)
                 .frame(maxWidth: NotesHomeView.columnMaxWidth)
+                // 相邻页只为跟手翻页而挂载：对 VoiceOver 与 XCUITest 隐藏。必须加在 ScrollView 的内容上，
+                // 加在 ScrollView 外层时 UIKit 滚动容器里的元素仍会暴露（同一标识符出现两次）。
+                .accessibilityHidden(!isCurrentPage)
                 .reorderContainer(reorder, onStart: { [reorder] _ in
                     NoteReorderOrigin.shared.surface = .home
                     reorder.rules = { noteDropRules(notes.state) }
