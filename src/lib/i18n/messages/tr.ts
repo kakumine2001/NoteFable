@@ -1453,4 +1453,9 @@ export const tr: Record<string, string> = {
   "Output type": "Çıktı türü",
   "Output language": "Çıktı dili",
   "Structure": "Yapı",
+  "Insert block": "Blok ekle",
+  "Indent": "Girintiyi artır",
+  "Outdent": "Girintiyi azalt",
+  "Hide keyboard": "Klavyeyi gizle",
+  "Select block": "Bloğu seç",
 };

@@ -336,6 +336,33 @@
 "diagram_partial" = "เนื้อหายาวเกินไป จึงวาดเฉพาะส่วนแรก";
 "diagram_copy_source" = "คัดลอกซอร์สของไดอะแกรม";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "แทรกบล็อก";
+"edit_bar_turn_into" = "เปลี่ยนเป็น";
+"edit_bar_bold" = "ตัวหนา";
+"edit_bar_italic" = "ตัวเอียง";
+"edit_bar_underline" = "ขีดเส้นใต้";
+"edit_bar_strike" = "ขีดฆ่า";
+"edit_bar_code" = "โค้ด";
+"edit_bar_link" = "ลิงก์";
+"edit_bar_remove_link" = "นำลิงก์ออก";
+"edit_bar_math" = "สมการในบรรทัด";
+"edit_bar_color" = "สี";
+"edit_bar_text_color" = "สีตัวอักษร";
+"edit_bar_background_color" = "สีพื้นหลัง";
+"edit_bar_indent" = "เพิ่มการเยื้อง";
+"edit_bar_outdent" = "ลดการเยื้อง";
+"edit_bar_undo" = "เลิกทำ";
+"edit_bar_redo" = "ทำซ้ำ";
+"edit_bar_hide_keyboard" = "ซ่อนแป้นพิมพ์";
+"edit_bar_select_block" = "เลือกบล็อก";
+"edit_bar_move_up" = "เลื่อนขึ้น";
+"edit_bar_move_down" = "เลื่อนลง";
+"edit_bar_duplicate" = "ทำสำเนา";
+"edit_bar_delete" = "ลบ";
+"edit_bar_no_results" = "ไม่พบผลลัพธ์";
+"edit_bar_apply" = "นำไปใช้";
+
 /* strings_emoji.xml */
 "em_emoji" = "อิโมจิ";
 "em_random" = "สุ่ม";

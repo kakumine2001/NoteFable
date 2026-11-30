@@ -336,6 +336,33 @@
 "diagram_partial" = "Part of the material was too long, so only the first part was drawn.";
 "diagram_copy_source" = "Copy diagram source";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "Insert block";
+"edit_bar_turn_into" = "Turn into";
+"edit_bar_bold" = "Bold";
+"edit_bar_italic" = "Italic";
+"edit_bar_underline" = "Underline";
+"edit_bar_strike" = "Strikethrough";
+"edit_bar_code" = "Code";
+"edit_bar_link" = "Link";
+"edit_bar_remove_link" = "Remove link";
+"edit_bar_math" = "Inline equation";
+"edit_bar_color" = "Color";
+"edit_bar_text_color" = "Text color";
+"edit_bar_background_color" = "Background color";
+"edit_bar_indent" = "Indent";
+"edit_bar_outdent" = "Outdent";
+"edit_bar_undo" = "Undo";
+"edit_bar_redo" = "Redo";
+"edit_bar_hide_keyboard" = "Hide keyboard";
+"edit_bar_select_block" = "Select block";
+"edit_bar_move_up" = "Move up";
+"edit_bar_move_down" = "Move down";
+"edit_bar_duplicate" = "Duplicate";
+"edit_bar_delete" = "Delete";
+"edit_bar_no_results" = "No results";
+"edit_bar_apply" = "Apply";
+
 /* strings_emoji.xml */
 "em_emoji" = "Emoji";
 "em_random" = "Random";

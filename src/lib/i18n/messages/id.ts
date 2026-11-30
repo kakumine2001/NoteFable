@@ -1453,4 +1453,9 @@ export const id: Record<string, string> = {
   "Output type": "Jenis hasil",
   "Output language": "Bahasa hasil",
   "Structure": "Struktur",
+  "Insert block": "Sisipkan blok",
+  "Indent": "Tambah indentasi",
+  "Outdent": "Kurangi indentasi",
+  "Hide keyboard": "Sembunyikan keyboard",
+  "Select block": "Pilih blok",
 };

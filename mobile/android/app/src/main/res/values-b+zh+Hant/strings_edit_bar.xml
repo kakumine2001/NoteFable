@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 这个文件由 scripts/gen-native-zh-hant.ts 从 values-zh 的同名文件生成，不要直接修改。 -->
+<!-- 笔记编辑栏（键盘上方的原生格式 / 插入 / 块操作栏）的文案：网页字典里的原句，译文取自 src/lib/i18n/messages/{zh,ja}.ts。values / values-zh / values-ja 三份的键一一对应。 -->
+<resources>
+    <string name="edit_bar_insert">插入塊</string>
+    <string name="edit_bar_turn_into">轉換為</string>
+    <string name="edit_bar_bold">粗體</string>
+    <string name="edit_bar_italic">斜體</string>
+    <string name="edit_bar_underline">下劃線</string>
+    <string name="edit_bar_strike">刪除線</string>
+    <string name="edit_bar_code">程式碼</string>
+    <string name="edit_bar_link">連結</string>
+    <string name="edit_bar_remove_link">移除連結</string>
+    <string name="edit_bar_math">行內公式</string>
+    <string name="edit_bar_color">顏色</string>
+    <string name="edit_bar_text_color">文字顏色</string>
+    <string name="edit_bar_background_color">背景色</string>
+    <string name="edit_bar_indent">增加縮排</string>
+    <string name="edit_bar_outdent">減少縮排</string>
+    <string name="edit_bar_undo">撤銷</string>
+    <string name="edit_bar_redo">重做</string>
+    <string name="edit_bar_hide_keyboard">收起鍵盤</string>
+    <string name="edit_bar_select_block">選擇塊</string>
+    <string name="edit_bar_move_up">上移</string>
+    <string name="edit_bar_move_down">下移</string>
+    <string name="edit_bar_duplicate">建立副本</string>
+    <string name="edit_bar_delete">刪除</string>
+    <string name="edit_bar_no_results">沒有結果</string>
+    <string name="edit_bar_apply">應用</string>
+</resources>

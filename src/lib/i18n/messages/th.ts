@@ -1453,4 +1453,9 @@ export const th: Record<string, string> = {
   "Output type": "ประเภทที่สร้าง",
   "Output language": "ภาษาที่สร้าง",
   "Structure": "โครงสร้าง",
+  "Insert block": "แทรกบล็อก",
+  "Indent": "เพิ่มการเยื้อง",
+  "Outdent": "ลดการเยื้อง",
+  "Hide keyboard": "ซ่อนแป้นพิมพ์",
+  "Select block": "เลือกบล็อก",
 };

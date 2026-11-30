@@ -56,7 +56,8 @@ describe("parseEditBarInset", () => {
 });
 
 describe("siblingMoveTarget", () => {
-  const block = (id: string, children: ReturnType<typeof block>[] = []): { id: string; children: { id: string; children: never[] }[] } => ({ id, children: children as never });
+  type Node = { id: string; children: Node[] };
+  const block = (id: string, children: Node[] = []): Node => ({ id, children });
   const doc = [block("a"), block("b", [block("b1"), block("b2")]), block("c"), block("d")];
   it("moves a run among its siblings", () => {
     expect(siblingMoveTarget(doc, ["b"], "up")).toEqual({ referenceId: "a", placement: "before" });

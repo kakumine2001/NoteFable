@@ -336,6 +336,33 @@
 "diagram_partial" = "Материал слишком длинный, поэтому нарисована только первая часть.";
 "diagram_copy_source" = "Скопировать исходный код схемы";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "Вставить блок";
+"edit_bar_turn_into" = "Преобразовать в";
+"edit_bar_bold" = "Жирный";
+"edit_bar_italic" = "Курсив";
+"edit_bar_underline" = "Подчёркнутый";
+"edit_bar_strike" = "Зачёркнутый";
+"edit_bar_code" = "Код";
+"edit_bar_link" = "Ссылка";
+"edit_bar_remove_link" = "Удалить ссылку";
+"edit_bar_math" = "Строчная формула";
+"edit_bar_color" = "Цвет";
+"edit_bar_text_color" = "Цвет текста";
+"edit_bar_background_color" = "Цвет фона";
+"edit_bar_indent" = "Увеличить отступ";
+"edit_bar_outdent" = "Уменьшить отступ";
+"edit_bar_undo" = "Отменить";
+"edit_bar_redo" = "Повторить";
+"edit_bar_hide_keyboard" = "Скрыть клавиатуру";
+"edit_bar_select_block" = "Выбрать блок";
+"edit_bar_move_up" = "Переместить вверх";
+"edit_bar_move_down" = "Переместить вниз";
+"edit_bar_duplicate" = "Дублировать";
+"edit_bar_delete" = "Удалить";
+"edit_bar_no_results" = "Ничего не найдено";
+"edit_bar_apply" = "Применить";
+
 /* strings_emoji.xml */
 "em_emoji" = "Эмодзи";
 "em_random" = "Случайно";

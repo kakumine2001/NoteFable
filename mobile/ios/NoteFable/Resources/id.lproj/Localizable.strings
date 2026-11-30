@@ -336,6 +336,33 @@
 "diagram_partial" = "Materinya terlalu panjang, jadi hanya bagian awal yang digambar.";
 "diagram_copy_source" = "Salin kode diagram";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "Sisipkan blok";
+"edit_bar_turn_into" = "Ubah menjadi";
+"edit_bar_bold" = "Tebal";
+"edit_bar_italic" = "Miring";
+"edit_bar_underline" = "Garis bawah";
+"edit_bar_strike" = "Coret";
+"edit_bar_code" = "Kode";
+"edit_bar_link" = "Tautan";
+"edit_bar_remove_link" = "Hapus tautan";
+"edit_bar_math" = "Persamaan sebaris";
+"edit_bar_color" = "Warna";
+"edit_bar_text_color" = "Warna teks";
+"edit_bar_background_color" = "Warna latar belakang";
+"edit_bar_indent" = "Tambah indentasi";
+"edit_bar_outdent" = "Kurangi indentasi";
+"edit_bar_undo" = "Urungkan";
+"edit_bar_redo" = "Ulangi";
+"edit_bar_hide_keyboard" = "Sembunyikan keyboard";
+"edit_bar_select_block" = "Pilih blok";
+"edit_bar_move_up" = "Pindah ke atas";
+"edit_bar_move_down" = "Pindah ke bawah";
+"edit_bar_duplicate" = "Duplikat";
+"edit_bar_delete" = "Hapus";
+"edit_bar_no_results" = "Tidak ada hasil";
+"edit_bar_apply" = "Terapkan";
+
 /* strings_emoji.xml */
 "em_emoji" = "Emoji";
 "em_random" = "Acak";

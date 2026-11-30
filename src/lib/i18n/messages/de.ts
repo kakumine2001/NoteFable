@@ -1453,4 +1453,9 @@ export const de: Record<string, string> = {
   "Output type": "Ausgabetyp",
   "Output language": "Ausgabesprache",
   "Structure": "Struktur",
+  "Insert block": "Block einfügen",
+  "Indent": "Einzug vergrößern",
+  "Outdent": "Einzug verkleinern",
+  "Hide keyboard": "Tastatur ausblenden",
+  "Select block": "Block auswählen",
 };

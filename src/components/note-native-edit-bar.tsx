@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { NOTE_TEXT_BLOCKS, blockMatchesTarget } from "@/lib/note-block-actions";
-import { convertBlocks, duplicateBlocks, paintBlocksColor, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
+import { BLOCK_COLORS, convertBlocks, duplicateBlocks, paintBlocksColor, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
 import { removeBlocksSafely } from "@/components/note-columns";
 import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock } from "@/lib/note-block-selection";
 import { normalizeQuote } from "@/lib/chat-quote";
@@ -13,6 +13,7 @@ import {
   type EditColor, type EditCommand, type EditState, type InsertMenuItem,
 } from "@/lib/note-edit-bridge";
 import type { PageSelection } from "@/lib/page-ai/types";
+import { useT } from "@/components/i18n-provider";
 
 // ネイティブアプリの編集バー（canShowEditBar を持つアプリ）とノートのエディターをつなぐ。
 // 編集状態を editState で送り、アプリからの操作（window.notefableEmbed.edit）をエディターに適用する。
@@ -86,9 +87,10 @@ function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlock
 
 export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath }: Options) {
   // 操作の処理は登録を 1 回で済ませ、最新の値は参照で読む。
-  const latest = useRef({ editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath });
+  const t = useT();
+  const latest = useRef({ editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath, t });
   useEffect(() => {
-    latest.current = { editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath };
+    latest.current = { editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath, t };
   });
   const sent = useRef<EditState>(EMPTY_EDIT_STATE);
   const publishRef = useRef<() => void>(() => {});
@@ -136,6 +138,15 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
     const run = (command: EditCommand) => {
       const now = latest.current;
       if (command.action === "blur") { (document.activeElement as HTMLElement | null)?.blur?.(); return; }
+      if (command.action === "menus") {
+        postToNative({
+          type: "editMenus",
+          insert: now.insertItems().map(({ key, title, group }) => ({ key, title, group })),
+          turnInto: NOTE_TEXT_BLOCKS.map((target) => ({ key: target.key, title: now.t(target.title) })),
+          colors: BLOCK_COLORS.map((color) => ({ key: color.key, title: now.t(color.title) })),
+        });
+        return;
+      }
       if (command.action === "askAi") {
         const selected = roots();
         const payload = selected.length
@@ -160,9 +171,6 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
         case "undo": editor.undo(); break;
         case "redo": editor.redo(); break;
         case "math": now.insertMath(); break;
-        case "insertMenu":
-          postToNative({ type: "insertMenu", items: now.insertItems().map(({ key, title, group }) => ({ key, title, group })) });
-          break;
         case "insert": {
           const item = now.insertItems().find((entry) => entry.key === command.key);
           if (!item) break;

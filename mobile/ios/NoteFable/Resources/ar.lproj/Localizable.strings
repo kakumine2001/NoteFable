@@ -336,6 +336,33 @@
 "diagram_partial" = "كان المحتوى طويلًا جدًا، لذلك رُسم الجزء الأول فقط.";
 "diagram_copy_source" = "نسخ مصدر المخطط";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "إدراج كتلة";
+"edit_bar_turn_into" = "تحويل إلى";
+"edit_bar_bold" = "غامق";
+"edit_bar_italic" = "مائل";
+"edit_bar_underline" = "تسطير";
+"edit_bar_strike" = "يتوسطه خط";
+"edit_bar_code" = "كود";
+"edit_bar_link" = "رابط";
+"edit_bar_remove_link" = "إزالة الرابط";
+"edit_bar_math" = "معادلة مضمّنة";
+"edit_bar_color" = "اللون";
+"edit_bar_text_color" = "لون النص";
+"edit_bar_background_color" = "لون الخلفية";
+"edit_bar_indent" = "زيادة المسافة البادئة";
+"edit_bar_outdent" = "إنقاص المسافة البادئة";
+"edit_bar_undo" = "تراجع";
+"edit_bar_redo" = "إعادة";
+"edit_bar_hide_keyboard" = "إخفاء لوحة المفاتيح";
+"edit_bar_select_block" = "تحديد الكتلة";
+"edit_bar_move_up" = "نقل لأعلى";
+"edit_bar_move_down" = "نقل لأسفل";
+"edit_bar_duplicate" = "تكرار";
+"edit_bar_delete" = "حذف";
+"edit_bar_no_results" = "لا توجد نتائج";
+"edit_bar_apply" = "تطبيق";
+
 /* strings_emoji.xml */
 "em_emoji" = "رموز تعبيرية";
 "em_random" = "عشوائي";

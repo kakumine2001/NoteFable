@@ -6,7 +6,7 @@ import { isPageKind } from "@/lib/page-kinds";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import type { UsageKind, UsageTier } from "@/lib/usage-plans";
-import { dispatchEditCommand, EDIT_BAR_INSET_VAR, parseEditBarInset, parseEditCommand, type EditCommand, type EditState, type InsertMenuItem } from "@/lib/note-edit-bridge";
+import { dispatchEditCommand, EDIT_BAR_INSET_VAR, parseEditBarInset, parseEditCommand, type EditCommand, type EditMenus, type EditState } from "@/lib/note-edit-bridge";
 
 // Android アプリ（mobile/android）の WebView にノートのエディターだけを載せる /note-embed と、アプリ側とのやり取り。
 // 取り決めは docs/architecture/notes-flow.md の「Android アプリへの埋め込み」。ここを変えたらアプリ側も合わせる。
@@ -71,8 +71,8 @@ export type NativeMessage =
   // ノートのエディターの今の編集状態（カーソル・選択の種類、有効な書式、ブロックの種類など。src/lib/note-edit-bridge.ts）。
   // アプリはこれを見て自分の編集バーを出し分ける。変わるたびに送る。canShowEditBar を持つアプリにだけ送る。
   | ({ type: "editState" } & EditState)
-  // edit({ action: "insertMenu" }) への返事：「＋」で挿入できるブロックの一覧（表示中の言語）。アプリは自分の画面に並べ、選ばれた key を edit({ action: "insert", key }) で返す。
-  | { type: "insertMenu"; items: InsertMenuItem[] };
+  // edit({ action: "menus" }) への返事：アプリの編集バーのメニューの中身（「＋」の一覧・種類の変更先・色の名前。表示中の言語）。
+  | ({ type: "editMenus" } & EditMenus);
 
 // appIcon はアプリの設定で選んだアイコン（絵文字 1 つか画像の data URL、既定のロゴは空文字）を返す。古いアプリにはない。
 // canOpenPage は openPage を処理できるアプリだけが持つ（古いアプリは持たない。そのときは送らずに元のリンクの動きにする）。

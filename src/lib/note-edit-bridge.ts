@@ -49,18 +49,21 @@ export function sameEditState(a: EditState, b: EditState): boolean {
 
 // 「＋」で開く挿入の一覧の 1 項目。title と group は表示中の言語に訳したもの。
 export type InsertMenuItem = { key: string; title: string; group: string };
+// アプリの編集バーが出すメニューの中身（表示中の言語）。insert は「＋」の一覧、turnInto は種類の変更先、colors は文字色・背景色の名前。
+// アプリは edit({ action: "menus" }) で取り寄せ、選ばれた key を insert / turnInto / color の操作で返す。
+export type EditMenus = { insert: InsertMenuItem[]; turnInto: { key: string; title: string }[]; colors: { key: EditColor; title: string }[] };
 
 export type EditCommand =
   | { action: "mark"; mark: EditMark }
   | { action: "turnInto"; key: string }
-  | { action: "indent" | "outdent" | "undo" | "redo" | "math" | "askAi" | "selectBlock" | "blur" | "insertMenu" }
+  | { action: "indent" | "outdent" | "undo" | "redo" | "math" | "askAi" | "selectBlock" | "blur" | "menus" }
   | { action: "insert"; key: string }
   // url が空ならリンクを外す。
   | { action: "link"; url: string }
   | { action: "color"; kind: "text" | "background"; color: EditColor }
   | { action: "blocks"; op: "delete" | "duplicate" | "moveUp" | "moveDown" | "clear" };
 
-const SIMPLE_ACTIONS = new Set(["indent", "outdent", "undo", "redo", "math", "askAi", "selectBlock", "blur", "insertMenu"]);
+const SIMPLE_ACTIONS = new Set(["indent", "outdent", "undo", "redo", "math", "askAi", "selectBlock", "blur", "menus"]);
 const BLOCK_OPS = new Set(["delete", "duplicate", "moveUp", "moveDown", "clear"]);
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
 export const EDIT_LINK_MAX = 2000;

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 笔记编辑栏（键盘上方的原生格式 / 插入 / 块操作栏）的文案：网页字典里的原句，译文取自 src/lib/i18n/messages/{zh,ja}.ts。values / values-zh / values-ja 三份的键一一对应。 -->
+<resources>
+    <string name="edit_bar_insert">插入块</string>
+    <string name="edit_bar_turn_into">转换为</string>
+    <string name="edit_bar_bold">粗体</string>
+    <string name="edit_bar_italic">斜体</string>
+    <string name="edit_bar_underline">下划线</string>
+    <string name="edit_bar_strike">删除线</string>
+    <string name="edit_bar_code">代码</string>
+    <string name="edit_bar_link">链接</string>
+    <string name="edit_bar_remove_link">移除链接</string>
+    <string name="edit_bar_math">行内公式</string>
+    <string name="edit_bar_color">颜色</string>
+    <string name="edit_bar_text_color">文字颜色</string>
+    <string name="edit_bar_background_color">背景色</string>
+    <string name="edit_bar_indent">增加缩进</string>
+    <string name="edit_bar_outdent">减少缩进</string>
+    <string name="edit_bar_undo">撤销</string>
+    <string name="edit_bar_redo">重做</string>
+    <string name="edit_bar_hide_keyboard">收起键盘</string>
+    <string name="edit_bar_select_block">选择块</string>
+    <string name="edit_bar_move_up">上移</string>
+    <string name="edit_bar_move_down">下移</string>
+    <string name="edit_bar_duplicate">创建副本</string>
+    <string name="edit_bar_delete">删除</string>
+    <string name="edit_bar_no_results">没有结果</string>
+    <string name="edit_bar_apply">应用</string>
+</resources>

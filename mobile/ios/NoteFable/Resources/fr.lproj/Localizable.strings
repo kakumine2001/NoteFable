@@ -336,6 +336,33 @@
 "diagram_partial" = "Le contenu était trop long : seule la première partie a été dessinée.";
 "diagram_copy_source" = "Copier le code du diagramme";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "Insérer un bloc";
+"edit_bar_turn_into" = "Transformer en";
+"edit_bar_bold" = "Gras";
+"edit_bar_italic" = "Italique";
+"edit_bar_underline" = "Souligné";
+"edit_bar_strike" = "Barré";
+"edit_bar_code" = "Code";
+"edit_bar_link" = "Lien";
+"edit_bar_remove_link" = "Supprimer le lien";
+"edit_bar_math" = "Équation en ligne";
+"edit_bar_color" = "Couleur";
+"edit_bar_text_color" = "Couleur du texte";
+"edit_bar_background_color" = "Couleur d’arrière-plan";
+"edit_bar_indent" = "Augmenter le retrait";
+"edit_bar_outdent" = "Diminuer le retrait";
+"edit_bar_undo" = "Annuler";
+"edit_bar_redo" = "Rétablir";
+"edit_bar_hide_keyboard" = "Masquer le clavier";
+"edit_bar_select_block" = "Sélectionner le bloc";
+"edit_bar_move_up" = "Monter";
+"edit_bar_move_down" = "Descendre";
+"edit_bar_duplicate" = "Dupliquer";
+"edit_bar_delete" = "Supprimer";
+"edit_bar_no_results" = "Aucun résultat";
+"edit_bar_apply" = "Appliquer";
+
 /* strings_emoji.xml */
 "em_emoji" = "Émoji";
 "em_random" = "Aléatoire";

@@ -336,6 +336,33 @@
 "diagram_partial" = "सामग्री बहुत लंबी थी, इसलिए केवल पहला हिस्सा बनाया गया।";
 "diagram_copy_source" = "डायग्राम का सोर्स कॉपी करें";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "ब्लॉक डालें";
+"edit_bar_turn_into" = "इसमें बदलें";
+"edit_bar_bold" = "बोल्ड";
+"edit_bar_italic" = "इटैलिक";
+"edit_bar_underline" = "रेखांकित";
+"edit_bar_strike" = "स्ट्राइकथ्रू";
+"edit_bar_code" = "कोड";
+"edit_bar_link" = "लिंक";
+"edit_bar_remove_link" = "लिंक हटाएं";
+"edit_bar_math" = "इनलाइन समीकरण";
+"edit_bar_color" = "रंग";
+"edit_bar_text_color" = "टेक्स्ट का रंग";
+"edit_bar_background_color" = "बैकग्राउंड रंग";
+"edit_bar_indent" = "इंडेंट बढ़ाएँ";
+"edit_bar_outdent" = "इंडेंट घटाएँ";
+"edit_bar_undo" = "पूर्ववत करें";
+"edit_bar_redo" = "फिर से करें";
+"edit_bar_hide_keyboard" = "कीबोर्ड छिपाएँ";
+"edit_bar_select_block" = "ब्लॉक चुनें";
+"edit_bar_move_up" = "ऊपर ले जाएं";
+"edit_bar_move_down" = "नीचे ले जाएं";
+"edit_bar_duplicate" = "प्रतिलिपि बनाएँ";
+"edit_bar_delete" = "हटाएँ";
+"edit_bar_no_results" = "कोई परिणाम नहीं";
+"edit_bar_apply" = "लागू करें";
+
 /* strings_emoji.xml */
 "em_emoji" = "इमोजी";
 "em_random" = "रैंडम";
