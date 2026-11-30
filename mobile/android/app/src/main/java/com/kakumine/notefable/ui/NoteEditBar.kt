@@ -378,6 +378,7 @@ private fun IconBarButton(
 internal fun EditInsertSheet(menus: EditBarMenus?, onInsert: (String) -> Unit, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    var picked by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val groups = remember(menus, query) { filterInsertItems(menus?.insert.orEmpty(), query) }
     val searchLabel = stringResource(R.string.search)
@@ -436,6 +437,9 @@ internal fun EditInsertSheet(menus: EditBarMenus?, onInsert: (String) -> Unit, o
                         Box(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.4.dp))
                                 .clickable(role = Role.Button) {
+                                    // 收起动画期间行还点得到：只认第一次，免得连点插入两块。
+                                    if (picked) return@clickable
+                                    picked = true
                                     scope.launch { sheetState.hide() }.invokeOnCompletion {
                                         onDismiss()
                                         onInsert(entry.key)

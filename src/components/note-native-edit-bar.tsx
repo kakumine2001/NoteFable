@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { getMarkRange } from "@tiptap/core";
 import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { NOTE_TEXT_BLOCKS, blockMatchesTarget } from "@/lib/note-block-actions";
 import { BLOCK_COLORS, convertBlocks, duplicateBlocks, paintBlocksColor, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
@@ -100,6 +101,12 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
     let frame = 0;
     const publishNow = () => {
       frame = 0;
+      // タッチでは「ほかの場所を押すと選択を外す」処理が働かないので、本文の編集に戻ったらブロックの選択を外す
+      // （外さないと、バーがブロックの操作のまま残り、Backspace がブロックごと消してしまう）。
+      if (latest.current.selectedBlockIds.length && editor.isFocused()) {
+        latest.current.clearBlockSelection();
+        return;
+      }
       const next = readState(editor, latest.current.editable, latest.current.selectedBlockIds);
       document.documentElement.classList.toggle(BAR_CLASS, next.context !== "none");
       if (sameEditState(sent.current, next)) return;
@@ -180,13 +187,20 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
         }
         case "link": {
           const url = command.url ? normalizeEditLink(command.url) : null;
-          // 選択がないとき（カーソルだけ）は、URL をそのまま文字として入れてリンクにする。
-          if (url) { editor.createLink(url, editor.prosemirrorState.selection.empty ? url : undefined); break; }
-          if (command.url) break;
+          if (command.url && !url) break;
+          const collapsed = editor.prosemirrorState.selection.empty;
+          const inLink = collapsed && editor.getSelectedLinkUrl() !== undefined;
+          // 選択もリンクもないカーソルだけのときは、URL をそのまま文字として入れてリンクにする。
+          if (url && collapsed && !inLink) { editor.createLink(url, url); break; }
+          if (url && !collapsed) { editor.createLink(url); break; }
+          // リンクを外す、またはカーソルのあるリンク全体の URL を替える。
           editor.transact((tr) => {
-            const { from, to } = tr.selection;
             const mark = tr.doc.type.schema.marks.link;
-            if (mark && from !== to) tr.removeMark(from, to, mark);
+            if (!mark) return;
+            const range = collapsed ? getMarkRange(tr.selection.$from, mark) : { from: tr.selection.from, to: tr.selection.to };
+            if (!range || range.from === range.to) return;
+            tr.removeMark(range.from, range.to, mark);
+            if (url) tr.addMark(range.from, range.to, mark.create({ href: url }));
           });
           break;
         }

@@ -74,6 +74,10 @@ struct NoteEditBarHost: View {
         .onChange(of: EditBarMetrics.coveredHeight(shown: shown), initial: true) { _, height in
             app.editorBridge?.editBar(height: height)
         }
+        // 编辑栏每次重新出现都再要一次菜单内容：换过界面语言、网页的字典晚到时，靠这次跟上。
+        .onChange(of: shown) { _, now in
+            if now { app.notes.requestEditMenus() }
+        }
         // 换了界面语言：等网页换好字典再要一次菜单内容（旧的先留着用）。
         .task(id: language) {
             let previous = menusLanguage
@@ -119,6 +123,8 @@ struct NoteEditBarHost: View {
     private func perform(_ action: EditBarAction) {
         switch action {
         case .insert:
+            // 能插入什么随光标位置变（分栏里不能再分栏），每次打开都重新要一份。
+            app.notes.requestEditMenus()
             insertQuery = ""
             pendingInsert = nil
             insertOpen = true

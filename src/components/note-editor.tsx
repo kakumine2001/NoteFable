@@ -588,7 +588,10 @@ function NativeMediaToolbar() {
   const editor = useBlockNoteEditor(schema);
   const selected = useEditorState({ editor, selector: () => editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block] });
   const media = selected.length === 1 && (selected[0].type === "image" || selected[0].type === "file");
-  return media ? <NoteFormattingToolbar /> : null;
+  // 表で複数のセルを選んだとき（CellSelection）は、セルの結合だけを出す。
+  const cells = useEditorState({ editor, selector: () => "$anchorCell" in editor.prosemirrorState.selection });
+  if (media) return <NoteFormattingToolbar />;
+  return cells ? <FormattingToolbar><TableCellMergeButton /></FormattingToolbar> : null;
 }
 
 type NoteEditorProps = {
@@ -1036,6 +1039,8 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     selectedBlockIds, selectBlocks: selectNoteBlocks, clearBlockSelection, onAskAi,
     insertItems: () => slashItems("").flatMap((item) => item.key ? [{ key: item.key, title: item.title, group: item.group ?? "", run: () => item.onItemClick() }] : []),
     insertMath: () => {
+      // コードブロックの中など、インライン数式を置けない場所では何もしない。
+      if (!canInsertInlineMath(editor)) return;
       if (!editor.prosemirrorState.selection.empty) { convertSelectionToInlineMath(editor); return; }
       markNextMathInlineAutoOpen();
       editor.insertInlineContent([{ type: "mathInline", props: { latex: "" } }, " "]);
@@ -1074,7 +1079,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
       {copiedId === codeHover.id ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={1.8} />}
     </button>}
     <button type="button" className="notes-editor-tail" tabIndex={-1} aria-label={t("Continue writing at end of note")} disabled={!editable} onClick={() => { if (!blockSelection.didMarqueeDragRef.current) focusEnd(); }} />
-    <NoteBlockSelectionOverlay {...blockSelection.overlayProps} nativeBar={nativeEditBar} />
+    <NoteBlockSelectionOverlay {...blockSelection.overlayProps} nativeBar={nativeEditBar && editable} />
     {activeImageGenTarget && editable && (
       <WorkspaceImageDialog
         pageId={currentPageId ?? "note"}

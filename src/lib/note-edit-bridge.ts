@@ -102,7 +102,8 @@ export function parseEditCommand(value: unknown): EditCommand | null {
 export function normalizeEditLink(input: string): string | null {
   const text = input.trim();
   if (!text) return null;
-  const candidate = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
+  // 「example.com:8080/a」「localhost:3000」はスキームではなくポートなので、http(s):// と mailto: 以外で「://」のないものには https:// を補う。
+  const candidate = /^(https?:\/\/|mailto:)/i.test(text) || /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
   try {
     const url = new URL(candidate);
     return url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:" ? url.toString() : null;

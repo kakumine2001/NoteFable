@@ -27,6 +27,9 @@ describe("normalizeEditLink", () => {
     expect(normalizeEditLink("example.com/a")).toBe("https://example.com/a");
     expect(normalizeEditLink("http://example.com")).toBe("http://example.com/");
     expect(normalizeEditLink("mailto:a@example.com")).toBe("mailto:a@example.com");
+    expect(normalizeEditLink("example.com:8080/docs")).toBe("https://example.com:8080/docs");
+    expect(normalizeEditLink("localhost:3000")).toBe("https://localhost:3000/");
+    expect(normalizeEditLink("ftp://example.com")).toBeNull();
   });
   it("rejects scripts and empty input", () => {
     expect(normalizeEditLink("javascript:alert(1)")).toBeNull();
