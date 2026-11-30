@@ -343,8 +343,6 @@ private struct WorkspaceHomePage: View {
     }
 }
 
-/// 仅开放单一页面类型（无筛选胶囊与分页器）时的列表包装，保留独立的拖动排序控制器。
-@MainActor
 private struct WorkspacePageHiddenFromAccessibilityKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -357,6 +355,8 @@ private extension EnvironmentValues {
     }
 }
 
+/// 仅开放单一页面类型（无筛选胶囊与分页器）时的列表包装，保留独立的拖动排序控制器。
+@MainActor
 private struct WorkspaceSingleKindContent: View {
     let busy: Bool
     let onGenerate: (AiGenerateTarget) -> Void
