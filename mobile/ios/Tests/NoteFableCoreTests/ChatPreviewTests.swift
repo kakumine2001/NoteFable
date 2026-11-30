@@ -30,6 +30,14 @@ final class ChatPreviewTests: XCTestCase {
         XCTAssertEqual(lines.first?.text, String(repeating: "x", count: 10) + "…")
     }
 
+    func testAnswersDropBlockMarkers() {
+        let answer = "## Summary\n> quoted **bold**\n```swift\nlet x = 1 # not a heading\n```\n#hashtag stays"
+        XCTAssertEqual(chatPreviewPlain(answer), "Summary\nquoted **bold**\nlet x = 1 # not a heading\n#hashtag stays")
+        // 提问照原样。
+        let lines = chatPreviewLines([message("q", "USER", "# my question"), message("a", "ASSISTANT", "# Title")])
+        XCTAssertEqual(lines.map(\.text), ["# my question", "Title"])
+    }
+
     func testEmptyHistory() {
         XCTAssertEqual(chatPreviewLines([]), [])
     }

@@ -26,10 +26,32 @@ func chatPreviewLines(
         if lines.count >= limit { break }
         let role = message.role.uppercased()
         guard role == "USER" || role == "ASSISTANT" else { continue }
-        let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fromUser = role == "USER"
+        let source = fromUser ? message.content : chatPreviewPlain(message.content)
+        let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { continue }
         let shown = text.count > maxChars ? String(text.prefix(maxChars)) + "…" : text
-        lines.append(ChatPreviewLine(id: message.id, fromUser: role == "USER", text: shown))
+        lines.append(ChatPreviewLine(id: message.id, fromUser: fromUser, text: shown))
     }
     return lines.reversed()
+}
+
+/// 回答的 Markdown 去掉块级记号（标题的 #、引用的 >、代码围栏那一行），留下文字；行内的粗体、代码、链接留给界面按样式显示。
+func chatPreviewPlain(_ markdown: String) -> String {
+    var out: [String] = []
+    for raw in markdown.components(separatedBy: "\n") {
+        let indent = raw.prefix { $0 == " " || $0 == "\t" }
+        var line = raw.dropFirst(indent.count)
+        if line.hasPrefix("```") || line.hasPrefix("~~~") { continue }
+        while line.hasPrefix(">") {
+            line = line.dropFirst()
+            if line.hasPrefix(" ") { line = line.dropFirst() }
+        }
+        let hashes = line.prefix { $0 == "#" }
+        if (1...6).contains(hashes.count), line.dropFirst(hashes.count).hasPrefix(" ") {
+            line = line.dropFirst(hashes.count + 1)
+        }
+        out.append(String(indent) + String(line))
+    }
+    return out.joined(separator: "\n")
 }
