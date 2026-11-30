@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // 列表拖动排序的界面部分（Android ui/ReorderDrag.kt；网页 reorder-row-button.tsx + globals.css 的 .list-reorder-*、[data-order-*]）。
 // 聊天侧栏和笔记侧栏 / 首页共用。找目标的规则在 Core（`DragState`、`DropTarget`、`dropTargetAt`、`reorderScrollDelta`）。
@@ -44,6 +45,13 @@ import UIKit
 // - 要自己画插入线时：`.reorderRow(id, in: reorder, showsDropLine: false)`，再读 `reorder.dropLine(id)`。
 // - 读 `reorder.dragging` / `reorder.target` / `reorder.isDropZoneActive(key)` 会跟着拖动重绘。
 // - `ReorderDragSession.isActive`：有列表正在拖（抽屉的横滑手势用它让路）。
+//
+// ## 系统拖放的行（聊天行）
+//
+// 行上有系统的长按菜单（`.contextMenu`）时，长按归系统：按住不动出菜单和预览，按住后一动菜单收起、行被提起来开始拖
+// （和“文件”“备忘录”的列表一样）。这种行用 `.reorderSystemDrag(id, in:)` 代替 `.reorderHandle`：
+// 拖动由系统的拖放会话驱动，`reorderContainer(_:systemDrag: true)` 里的投放代理把手指位置交给同一个控制器，找目标、插入线、投放区、
+// 自动滚动、松手后的 `onDrop` 都和上面一样。拖的东西只在本 App 内有效（私有类型、`.ownProcess`），拖到别处不会放下任何内容。
 
 /// 插入线和投放区的蓝色（#2383e2）。
 let ReorderDropBlue = Sm.blue
@@ -90,6 +98,14 @@ final class ReorderDragController {
     /// 投放规则（工作区的分区，Core 的 `noteDropRules`）：拖动开始时问一次，拖完之前一直用这一份。
     @ObservationIgnored var rules: () -> ReorderDropRules = { ReorderDropRules() }
     @ObservationIgnored private var activeRules = ReorderDropRules()
+    /// 列表的探针：系统拖放时用它算可见区域、做自动滚动。
+    @ObservationIgnored fileprivate weak var probe: ReorderProbeView?
+    /// 系统拖放刚提起来的行（`reorderSystemDrag`）；手指进到列表里才真正开始拖。
+    @ObservationIgnored private var systemCandidate: String?
+    /// 现在这次拖动是系统拖放驱动的。
+    @ObservationIgnored private var systemActive = false
+    /// 系统拖放上一次报告位置的时间。
+    @ObservationIgnored private var systemTouched: Date?
 
     init() {}
 
@@ -109,6 +125,11 @@ final class ReorderDragController {
     /// 刚拖完（或正在拖）：这时到的点按不算数（网页 suppressClick）。行的点按动作里先问一下。
     /// 一般用不到（长按生效时系统已经取消了行上的按下），留作保险。
     func swallowsTap() -> Bool {
+        if systemActive {
+            // 系统拖放期间拖着的那根手指点不了行：能点到，说明上一次拖放已经结束而没收到通知，这里收尾，点按照常算数。
+            abandonSystemDrag()
+            return false
+        }
         if dragging != nil { return true }
         guard let lastEnded else { return false }
         return Date().timeIntervalSince(lastEnded) < 0.25
@@ -147,13 +168,73 @@ final class ReorderDragController {
         }
     }
 
-    fileprivate func begin(_ id: String, at point: CGPoint, visible: CGRect) {
+    // ---- 系统拖放（reorderSystemDrag + ReorderSystemDropDelegate 调用）----
+
+    /// 系统把这一行提起来了（还不一定会拖：可能只是出了长按菜单）。`id` 为 nil = 这一行现在不能拖。
+    fileprivate func prepareSystemDrag(_ id: String?) {
+        // 另一根手指在别的行上长按：正在拖的那一行不换。
+        if systemActive, let systemTouched, Date().timeIntervalSince(systemTouched) < 1 { return }
         if drag.dragging != nil { _ = end() }
-        Haptics.dragStart()
+        systemCandidate = id
+    }
+
+    fileprivate var acceptsSystemDrop: Bool { systemCandidate != nil }
+
+    /// 手指带着行进到列表里（或在里面移动）。第一次时开始拖，返回 true。
+    fileprivate func systemMove(to point: CGPoint) -> Bool {
+        guard let id = systemCandidate else { return false }
+        let visible = systemVisibleRect()
+        systemTouched = Date()
+        if drag.dragging == nil {
+            begin(id, at: point, visible: visible, system: true)
+            return true
+        }
+        let delta = move(to: point, visible: visible)
+        if delta != 0, let probe {
+            // 列表滚了多少，手指下的内容就换了多少。
+            let scrolled = probe.scroll(by: delta)
+            if scrolled != 0 { update(at: CGPoint(x: point.x, y: point.y + scrolled), visible: probe.visibleRect()) }
+        }
+        return false
+    }
+
+    /// 手指离开了列表（或系统取消了拖放）：先不拖了；再进来时接着拖同一行。
+    fileprivate func systemExit() {
+        _ = end()
+    }
+
+    /// 在列表里松手（`point`）。返回被拖的行和松手处的目标；这一步不再自动滚动。
+    fileprivate func systemDrop(at point: CGPoint) -> (id: String, target: DropTarget?)? {
+        guard systemCandidate != nil else { return nil }
+        systemCandidate = nil
+        if systemActive { update(at: point, visible: systemVisibleRect()) }
+        return end()
+    }
+
+    /// 系统拖放没有正常结束（App 退到后台等）：收尾，什么都不放下。
+    fileprivate func abandonSystemDrag() {
+        systemCandidate = nil
+        if systemActive {
+            _ = end()
+            lastEnded = nil
+        }
+    }
+
+    private func systemVisibleRect() -> CGRect {
+        probe?.visibleRect() ?? CGRect(origin: .zero, size: CGSize(width: 1e6, height: 1e6))
+    }
+
+    /// `system`：系统拖放驱动的拖动。系统自己占着那根手指（别的手势本来就收不到），所以不记进 `ReorderDragSession`，也不另给触感。
+    fileprivate func begin(_ id: String, at point: CGPoint, visible: CGRect, system: Bool = false) {
+        if drag.dragging != nil { _ = end() }
+        systemActive = system
+        if !system {
+            Haptics.dragStart()
+            ReorderDragSession.count += 1
+        }
         activeRules = rules()
         sync(visible)
         drag.start(id, at: point, tag: activeRules.tag(id))
-        ReorderDragSession.count += 1
         publish()
     }
 
@@ -179,7 +260,11 @@ final class ReorderDragController {
         guard let id = drag.dragging else { return nil }
         let result = (id: id, target: drag.target)
         drag.clear()
-        ReorderDragSession.count = max(0, ReorderDragSession.count - 1)
+        if systemActive {
+            systemActive = false
+        } else {
+            ReorderDragSession.count = max(0, ReorderDragSession.count - 1)
+        }
         lastEnded = Date()
         publish()
         return result
@@ -209,12 +294,30 @@ extension View {
     /// `onStart` 在长按生效时调用（参数是被拖的行；用来关掉上一次的失败提示）。
     func reorderContainer(
         _ controller: ReorderDragController,
+        systemDrag: Bool = false,
         onStart: @escaping (String) -> Void = { _ in },
         onDrop: @escaping (String, DropTarget?) -> Void
     ) -> some View {
         self
             .background { ReorderProbe(controller: controller, onStart: onStart, onDrop: onDrop) }
+            .modifier(ReorderSystemDropTarget(enabled: systemDrag, controller: controller, onStart: onStart, onDrop: onDrop))
             .coordinateSpace(NamedCoordinateSpace.named(controller.space))
+    }
+
+    /// 带系统长按菜单的行：长按后拖动由系统的拖放会话驱动（见文件头“系统拖放的行”）。放在 `.contextMenu` 的同一个视图上。
+    /// `locked` 时提得起来但放不下（这一行正在移动）。`preview` 是跟着手指走的那一块，一般就是这一行的样子。
+    func reorderSystemDrag<Preview: View>(
+        _ id: String,
+        in controller: ReorderDragController,
+        locked: Bool = false,
+        @ViewBuilder preview: @escaping () -> Preview
+    ) -> some View {
+        onDrag {
+            controller.prepareSystemDrag(locked ? nil : id)
+            return ReorderSystemDrag.provider()
+        } preview: {
+            preview()
+        }
     }
 
     /// 一整行：登记成落点（别的行可以放到它前 / 后），被拖时半透明 .5，是目标时上边或下边画 2px 蓝线。
@@ -243,6 +346,86 @@ extension View {
             }
             // 盖在下面几行之上（网页 z-index: 5）。
             .zIndex(text == nil ? 0 : 5)
+    }
+}
+
+/// 系统拖放带的东西：一个只有本 App 认的空数据（类型在 Info.plist 的 UTExportedTypeDeclarations 里声明，不继承任何公共类型，
+/// 输入框、网页编辑器和别的 App 都不会接）。拖的是哪一行记在控制器里。
+private enum ReorderSystemDrag {
+    static let type = UTType(exportedAs: "com.kakumine.notefable.reorder-row")
+
+    static func provider() -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .ownProcess) { completion in
+            completion(Data(), nil)
+            return nil
+        }
+        return provider
+    }
+}
+
+/// 列表里有系统拖放的行（`reorderSystemDrag`）时，整个列表内容是投放范围；别的列表不加。
+private struct ReorderSystemDropTarget: ViewModifier {
+    let enabled: Bool
+    let controller: ReorderDragController
+    let onStart: (String) -> Void
+    let onDrop: (String, DropTarget?) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                // 行与行之间、标签旁边的空白也算在投放范围里（投放按形状命中）。
+                .contentShape(Rectangle())
+                // 位置是这一层自己的坐标，和登记的行、投放区同一个坐标系。
+                .onDrop(
+                    of: [ReorderSystemDrag.type],
+                    delegate: ReorderSystemDropDelegate(controller: controller, onStart: onStart, onDrop: onDrop)
+                )
+        } else {
+            content
+        }
+    }
+}
+
+/// 把系统拖放会话接到控制器上。SwiftUI 在主线程调用这些方法。
+private struct ReorderSystemDropDelegate: DropDelegate {
+    let controller: ReorderDragController
+    let onStart: (String) -> Void
+    let onDrop: (String, DropTarget?) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        guard info.hasItemsConforming(to: [ReorderSystemDrag.type]) else { return false }
+        return MainActor.assumeIsolated { controller.acceptsSystemDrop }
+    }
+
+    func dropEntered(info: DropInfo) {
+        track(info.location)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        track(info.location)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        MainActor.assumeIsolated { controller.systemExit() }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let location = info.location
+        return MainActor.assumeIsolated {
+            guard let result = controller.systemDrop(at: location) else { return false }
+            onDrop(result.id, result.target)
+            return true
+        }
+    }
+
+    private func track(_ location: CGPoint) {
+        MainActor.assumeIsolated {
+            if controller.systemMove(to: location), let id = controller.dragging {
+                onStart(id)
+            }
+        }
     }
 }
 
@@ -391,6 +574,7 @@ private struct ReorderProbe: UIViewRepresentable {
 
     func updateUIView(_ uiView: ReorderProbeView, context: Context) {
         uiView.controller = controller
+        controller.probe = uiView
         uiView.onStart = onStart
         uiView.onDrop = onDrop
     }
@@ -400,7 +584,7 @@ private struct ReorderProbe: UIViewRepresentable {
     }
 }
 
-private final class ReorderProbeView: UIView, UIGestureRecognizerDelegate {
+fileprivate final class ReorderProbeView: UIView, UIGestureRecognizerDelegate {
     weak var controller: ReorderDragController?
     var onStart: ((String) -> Void)?
     var onDrop: ((String, DropTarget?) -> Void)?
@@ -411,9 +595,26 @@ private final class ReorderProbeView: UIView, UIGestureRecognizerDelegate {
     /// 拖动期间关掉了列表自己的滚动手势，结束时恢复。
     private var panDisabled = false
 
+    private var resignObserver: NSObjectProtocol?
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { detach() } else { attach() }
+        watchResignActive(window != nil)
+    }
+
+    /// App 退到后台时系统会取消拖放，投放代理不一定收得到：这里收尾。
+    private func watchResignActive(_ on: Bool) {
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+            self.resignObserver = nil
+        }
+        guard on else { return }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.controller?.abandonSystemDrag() }
+        }
     }
 
     /// 顺着父视图找最近的 UIScrollView；没有就装在最外层的视图上（能拖，不会自动滚）。
@@ -477,7 +678,7 @@ private final class ReorderProbeView: UIView, UIGestureRecognizerDelegate {
             controller.begin(id, at: point, visible: visibleRect())
         case .changed:
             let delta = controller.move(to: point, visible: visibleRect())
-            if delta != 0, scroll(by: delta) {
+            if delta != 0, scroll(by: delta) != 0 {
                 controller.update(at: press.location(in: self), visible: visibleRect())
             }
         case .ended:
@@ -499,7 +700,7 @@ private final class ReorderProbeView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// 列表的可见区域，换算到内容坐标（自动滚动的上下边）。
-    private func visibleRect() -> CGRect {
+    fileprivate func visibleRect() -> CGRect {
         if let scrollView {
             return scrollView.convert(scrollView.bounds.inset(by: scrollView.adjustedContentInset), to: self)
         }
@@ -507,16 +708,16 @@ private final class ReorderProbeView: UIView, UIGestureRecognizerDelegate {
         return bounds
     }
 
-    /// 滚 `delta`（到头就不滚）。滚了返回 true。
-    private func scroll(by delta: CGFloat) -> Bool {
-        guard let scrollView else { return false }
+    /// 滚 `delta`（到头就不滚）。返回实际滚了多少。
+    fileprivate func scroll(by delta: CGFloat) -> CGFloat {
+        guard let scrollView else { return 0 }
         let inset = scrollView.adjustedContentInset
         let top = -inset.top
         let bottom = max(top, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
         let offset = scrollView.contentOffset
         let next = min(max(offset.y + delta, top), bottom)
-        guard next != offset.y else { return false }
+        guard next != offset.y else { return 0 }
         scrollView.setContentOffset(CGPoint(x: offset.x, y: next), animated: false)
-        return true
+        return next - offset.y
     }
 }

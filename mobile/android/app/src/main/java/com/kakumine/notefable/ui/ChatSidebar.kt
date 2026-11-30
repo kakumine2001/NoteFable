@@ -417,12 +417,18 @@ private fun SessionRow(session: SessionSummary, props: RowProps) {
             ) {
                 if (session.icon != null) Text(session.icon, fontSize = 15.sp, lineHeight = 15.sp) else LucideIcon(Lucide.MessageSquareText, 15.dp, Sm.Muted)
             }
+            // “更多”按钮在窗口里的位置：按钮自己和标题区的长按都把菜单开在这里。
+            var anchor by remember { mutableStateOf(IntRect.Zero) }
             Row(
                 // 标题区就是拖动处：长按后拖（网页整行拖动）。和网页一样只锁正在移动的这一行；别的行照常能拖（排序还没完时由 reorder() 提示等待）。
+                // 长按后没拖就松手：打开“更多”菜单（Android 上长按列表项出它的菜单）。
                 Modifier.weight(1f).height(42.dp)
                     // reorderDrag 放在 clickable 里层：先收到抬起并吃掉它，长按后原地松手不会再打开这一行。
                     .clickable { props.onOpen(session.id) }
-                    .reorderDrag(session.id, drag, locked = moveBusy, onStart = props.onDismissError, onDrop = { props.onDrop(session.id) }),
+                    .reorderDrag(
+                        session.id, drag, locked = moveBusy, onStart = props.onDismissError, onDrop = { props.onDrop(session.id) },
+                        onHold = { props.onMenu(session, anchor) },
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -437,7 +443,6 @@ private fun SessionRow(session: SessionSummary, props: RowProps) {
                 )
             }
 
-            var anchor by remember { mutableStateOf(IntRect.Zero) }
             RowAction(Lucide.MoreHorizontal, 16.dp, stringResource(R.string.sb_actions_for_title, session.title), onAnchor = { anchor = it }) {
                 props.onMenu(session, anchor)
             }

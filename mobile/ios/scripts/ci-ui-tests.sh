@@ -204,6 +204,11 @@ xcodebuild test-without-building \
 test_rc=${PIPESTATUS[0]}
 set -e
 
+# Screenshots the tests attached (XCTAttachment), as plain image files next to the result bundle.
+if [[ -d "$result_bundle" ]]; then
+  xcrun xcresulttool export attachments --path "$result_bundle" --output-path "$OUT/attachments" >/dev/null 2>&1 || true
+fi
+
 mkdir -p "$OUT/crashes"
 if [[ -d "$HOME/Library/Logs/DiagnosticReports" ]]; then
   find "$HOME/Library/Logs/DiagnosticReports" -name 'NoteFable*' -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
