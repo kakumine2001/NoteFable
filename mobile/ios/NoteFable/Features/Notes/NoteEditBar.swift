@@ -15,6 +15,25 @@ private enum NoteEditBarMetrics {
     static let maxWidth: CGFloat = 560
     /// 组与组之间分隔线的高度。
     static let separatorHeight: CGFloat = 20
+    /// 栏后面的渐变比栏挡住的高度再往上多出这么多。
+    static let backdropExtra: CGFloat = 20
+    /// 放不下而横向滚动时，行尾渐隐的宽度（提示后面还有按钮）。
+    static let trailingFade: CGFloat = 24
+}
+
+/// 编辑栏后面的渐变：上面透明，到栏的位置接近页面底色。
+private struct NoteEditBarBackdrop: View {
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: Sm.background.opacity(0), location: 0),
+                .init(color: Sm.background.opacity(0.78), location: 0.38),
+                .init(color: Sm.background.opacity(0.94), location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
 }
 
 /// 盖在网页编辑器上的一层：编辑栏本身（`state.context` 不是 none 时），以及“＋”的列表和“链接”的对话框。
@@ -57,6 +76,15 @@ struct NoteEditBarHost: View {
             // 一般系统已经把编辑区让到键盘上面（差是 0）；没让的时候（WebView 伸到键盘下面）自己躲开键盘。
             let keyboard = KeyboardObserver.shared.inset(below: proxy.frame(in: .global).maxY)
             if let layout {
+                // 栏后面从透明渐变到页面底色（iOS 26 系统栏的“滚动边缘效果”那样）：正文滚到栏下面时字不和按钮叠在一起。
+                // 只是一层颜色，不接收触摸。
+                NoteEditBarBackdrop()
+                    .frame(height: CGFloat(EditBarMetrics.coveredHeight(shown: true)) + NoteEditBarMetrics.backdropExtra)
+                    .padding(.bottom, keyboard)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
                 NoteEditBar(
                     layout: layout,
                     state: state,
@@ -179,6 +207,7 @@ private struct NoteEditBar: View {
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.nfChromePath) private var chromePath
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         HStack(spacing: NFChromeMetrics.gap) {
@@ -201,13 +230,32 @@ private struct NoteEditBar: View {
         ViewThatFits(in: .horizontal) {
             row
             ScrollView(.horizontal, showsIndicators: false) {
-                row
+                // 行尾多留一点，滚到底时最后一个按钮不落在渐隐里。
+                row.padding(.trailing, NoteEditBarMetrics.trailingFade - 4)
             }
+            .mask(trailingFadeMask)
         }
         .frame(height: NFChromeMetrics.control)
         .clipShape(Capsule())
         .nfGlassBackground(.regular, in: Capsule(), solidFill: Sm.surface, stroke: Sm.borderStrong)
         .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
+    }
+
+    /// 行尾渐隐（从右到左的界面里在左边）。遮罩里按屏幕上的左右摆（固定从左到右排），哪边渐隐自己选。
+    private var trailingFadeMask: some View {
+        let rtl = layoutDirection == .rightToLeft
+        let fade = LinearGradient(
+            colors: [.black, .black.opacity(0)],
+            startPoint: rtl ? .trailing : .leading,
+            endPoint: rtl ? .leading : .trailing
+        )
+        .frame(width: NoteEditBarMetrics.trailingFade)
+        return HStack(spacing: 0) {
+            if rtl { fade }
+            Rectangle()
+            if !rtl { fade }
+        }
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private var row: some View {
