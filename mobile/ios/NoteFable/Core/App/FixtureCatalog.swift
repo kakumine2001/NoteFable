@@ -139,7 +139,7 @@ struct FixtureCatalog: Sendable {
             return jsonReply(["session": session], status: 201)
 
         case ("POST", "/api/sessions/reorder"):
-            return jsonReply(["items": []])
+            return sessionsReorderReply(JSONValue.parse(bodyData(request.body)))
 
         case ("POST", "/api/chat"):
             return chatStreamReply(for: request)
@@ -409,6 +409,27 @@ struct FixtureCatalog: Sendable {
                 ],
             ],
         ]
+    }
+
+    /// 排序的结果：被移动的聊天排到目标的前 / 后，别的聊天保持原来的先后（位置都放大一倍，中间留出空位）。
+    /// 只改位置，不改置顶和所在的项目，够界面自动化测试看到行换了顺序。
+    private func sessionsReorderReply(_ body: JSONValue?) -> FixtureTransport.Reply {
+        let moved = body?["id"]?.stringValue
+        let target = body?["targetId"]?.stringValue
+        let after = body?["after"]?.boolValue ?? false
+        var positions: [(id: String, position: Int)] = []
+        for session in sessionsPayload()["sessions"]?.arrayValue ?? [] {
+            guard let id = session["id"]?.stringValue, let position = session["position"]?.intValue else { continue }
+            positions.append((id, position * 2))
+        }
+        guard let moved, let targetPosition = positions.first(where: { $0.id == target })?.position else {
+            return jsonReply(["items": []])
+        }
+        let items: [JSONValue] = positions.map { entry in
+            let position = entry.id == moved ? targetPosition + (after ? 1 : -1) : entry.position
+            return ["id": .string(entry.id), "position": .number(Double(position))]
+        }
+        return jsonReply(["items": .array(items)])
     }
 
     private func messagesReply(sessionId: String) -> FixtureTransport.Reply {

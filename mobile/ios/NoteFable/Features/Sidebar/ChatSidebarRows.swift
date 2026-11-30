@@ -113,8 +113,9 @@ struct SidebarSmallNote: View {
 // MARK: - 聊天行
 
 /// 聊天行（高 44、圆角 6.4）：图标区 40（左距 2，表情或 MessageSquareText 15，点开表情选择器）、标题 14 / 20（右距 8，
-/// 长按后拖动排序，点按打开）、“更多” 40（图标 16，右距 3.2）。当前行浅蓝底、字重 550、左侧 3px 蓝条（上下各缩 7.2）。
+/// 点按打开）、“更多” 40（图标 16，右距 3.2）。当前行浅蓝底、字重 550、左侧 3px 蓝条（上下各缩 7.2）。
 /// 行上没有单独的置顶按钮，置顶收在“更多”菜单里。
+/// 长按整行（系统的做法）：按住不动出系统菜单（和“更多”同一组项目）和聊天的预览；按住后拖动是排序 / 移进项目。
 struct ChatSessionRow: View {
     let session: SessionSummary
     let active: Bool
@@ -147,8 +148,42 @@ struct ChatSessionRow: View {
         }
         .clipShape(shape)
         .sidebarActiveRow(active: active, accent: Sm.blue, cornerRadius: 12)
+        .contentShape(.contextMenuPreview, shape)
+        .contentShape(.dragPreview, shape)
+        // 菜单和预览由系统单独托管：环境对象显式传进去。
+        .contextMenu {
+            ChatSessionMenuItems(session: session, onAction: onAction)
+                .environment(app)
+        } preview: {
+            ChatSessionPreview(session: session, load: loadPreview)
+        }
+        .reorderSystemDrag(session.id, in: reorder, locked: moveBusy) {
+            dragPreview
+        }
         .reorderRow(session.id, in: reorder, showsDropLine: false)
         .reorderError(errorText) { app.sidebar.dismissReorderError() }
+    }
+
+    /// 预览里的历史：读不到（离线、聊天刚被删）时只显示标题。
+    private var loadPreview: @MainActor (String) async -> [MessageDto]? {
+        let api = app.api
+        return { id in try? await api.messages(sessionId: id) }
+    }
+
+    /// 拖动时跟着手指走的那一块：图标 + 标题，和行一样高。
+    private var dragPreview: some View {
+        HStack(spacing: 0) {
+            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 40, glyph: 15)
+            Text(session.title)
+                .font(.nf(14, weight: 600))
+                .foregroundStyle(Sm.ink)
+                .lineLimit(1)
+                .padding(.trailing, 16)
+        }
+        .padding(.leading, 6)
+        .frame(height: 42)
+        .frame(maxWidth: 280, alignment: .leading)
+        .background(Sm.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     /// 图标按钮 40×40（左距 2、圆角 8）：表情 15 或 MessageSquareText 15 灰，点开表情选择器。
@@ -166,7 +201,7 @@ struct ChatSessionRow: View {
         .padding(.leading, 2)
     }
 
-    /// 标题区就是拖动处：长按后拖，点按打开。长按生效后原地松手不会再打开这一行（网页 suppressClick）。
+    /// 标题区：点按打开。拖完那一下到的点按不算数（网页 suppressClick）。
     private var titleButton: some View {
         Button {
             if !reorder.swallowsTap() { onOpen() }
@@ -182,7 +217,7 @@ struct ChatSessionRow: View {
         }
         .buttonStyle(.pressable(cornerRadius: 0))
         .accessibilityAddTraits(active ? .isSelected : [])
-        .reorderHandle(session.id, in: reorder, locked: moveBusy)
+        .accessibilityIdentifier("sidebar.chatRow.\(session.id)")
     }
 
     private var moreButton: some View {
