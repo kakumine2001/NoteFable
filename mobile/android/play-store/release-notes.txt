@@ -1,4 +1,2 @@
-Find in page: search inside the open note, whiteboard or slide deck from the ... menu.
-A simpler page top bar: just Back.
-Pages and Workspace open faster.
+Long-press a chat in the sidebar to open its actions menu (or drag to reorder).
 Fixes and polish.
