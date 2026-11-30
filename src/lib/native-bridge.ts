@@ -6,6 +6,7 @@ import { isPageKind } from "@/lib/page-kinds";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import type { UsageKind, UsageTier } from "@/lib/usage-plans";
+import { dispatchEditCommand, EDIT_BAR_INSET_VAR, parseEditBarInset, parseEditCommand, type EditCommand, type EditState, type InsertMenuItem } from "@/lib/note-edit-bridge";
 
 // Android アプリ（mobile/android）の WebView にノートのエディターだけを載せる /note-embed と、アプリ側とのやり取り。
 // 取り決めは docs/architecture/notes-flow.md の「Android アプリへの埋め込み」。ここを変えたらアプリ側も合わせる。
@@ -66,7 +67,12 @@ export type NativeMessage =
   | { type: "aiGenerate"; state: "closed"; busy: boolean }
   // ページ内検索（notefableEmbed.find）の結果。query はいま探している語、count は一致の数、index はいまの一致（0 から。無ければ -1）。
   // 探し直すたび・次や前へ動くたびに送る。アプリは自分の検索欄に「index + 1 / count」を出す。find を呼んだアプリにだけ届く。
-  | { type: "find"; query: string; count: number; index: number };
+  | { type: "find"; query: string; count: number; index: number }
+  // ノートのエディターの今の編集状態（カーソル・選択の種類、有効な書式、ブロックの種類など。src/lib/note-edit-bridge.ts）。
+  // アプリはこれを見て自分の編集バーを出し分ける。変わるたびに送る。canShowEditBar を持つアプリにだけ送る。
+  | ({ type: "editState" } & EditState)
+  // edit({ action: "insertMenu" }) への返事：「＋」で挿入できるブロックの一覧（表示中の言語）。アプリは自分の画面に並べ、選ばれた key を edit({ action: "insert", key }) で返す。
+  | { type: "insertMenu"; items: InsertMenuItem[] };
 
 // appIcon はアプリの設定で選んだアイコン（絵文字 1 つか画像の data URL、既定のロゴは空文字）を返す。古いアプリにはない。
 // canOpenPage は openPage を処理できるアプリだけが持つ（古いアプリは持たない。そのときは送らずに元のリンクの動きにする）。
@@ -76,9 +82,11 @@ export type NativeMessage =
 // canShowSlidesWizard は slidesWizard の消息を処理して、スライド生成の窓を出し入れできるアプリだけが持つ
 // （持たない古いアプリの AI パネルには「Generate slides」を出さない）。
 // canOpenChat は openChat を処理できるアプリだけが持つ（古いアプリにはバックリンクの会話を出さない）。
+// canShowEditBar は自分の編集バー（キーボードの上の書式・挿入・ブロック操作）を描くアプリだけが持つ。
+// 持つアプリでは web の書式ツールバーとブロック選択のバーを出さず、編集中は AI ボタンも隠す（editState を送る）。
 export type NativeHost = {
   postMessage: (json: string) => void; appIcon?: () => string; language?: () => string; theme?: () => string; canOpenPage?: () => boolean; canShowStorageLimit?: () => boolean;
-  canShowUsageLimit?: () => boolean; canPresent?: () => boolean; canSaveFile?: () => boolean; canShowSlidesWizard?: () => boolean; canOpenChat?: () => boolean; canShowPptxImport?: () => boolean; canShowQuiz?: () => boolean; canShowAiGenerate?: () => boolean;
+  canShowUsageLimit?: () => boolean; canPresent?: () => boolean; canSaveFile?: () => boolean; canShowSlidesWizard?: () => boolean; canOpenChat?: () => boolean; canShowPptxImport?: () => boolean; canShowQuiz?: () => boolean; canShowAiGenerate?: () => boolean; canShowEditBar?: () => boolean;
 };
 // アプリ → web。アプリは evaluateJavascript で window.notefableEmbed.flush("<requestId>") などを呼ぶ。
 // pageUpdated はアプリのチャットで編集案を適用したときに、サーバーが返した新しいページ（JSON 文字列かオブジェクト）を渡す。
@@ -122,6 +130,11 @@ export type EmbedApi = {
   // { action: "next" } / { action: "previous" } で次・前の一致へ、{ action: "close" } でやめる。結果は find の消息で返す。
   // ページを開いていない・形が違うときは false。アプリはこの関数があるかで、ウェブが対応しているかを見分ける。
   find: (request: unknown) => boolean;
+  // アプリの編集バーからの操作（JSON 文字列でもよい。形は src/lib/note-edit-bridge.ts の EditCommand）。
+  // ノートのエディターが開いていない・形が違うときは false。アプリはこの関数があるかで、ウェブが対応しているかを見分ける。
+  edit: (command: unknown) => boolean;
+  // アプリの編集バーが本文を隠す高さ（CSS ピクセル。出ていないときは 0）。本文の下の余白にして、カーソルがバーの下に隠れないようにする。
+  editBar: (height: unknown) => boolean;
 };
 
 type BridgeWindow = { NoteFableNative?: unknown; notefableEmbed?: EmbedApi };
@@ -234,6 +247,20 @@ export function nativeCanShowAiGenerate(target: BridgeWindow | undefined = brows
 }
 
 // アプリの中（WebView）で開いているか。
+// アプリが自分の編集バーを描くか（canShowEditBar）。
+export function nativeCanShowEditBar(target: BridgeWindow | undefined = browserWindow()): boolean {
+  const native = host(target);
+  if (!native || typeof native.canShowEditBar !== "function") return false;
+  try { return native.canShowEditBar() === true; } catch { return false; }
+}
+
+// 編集バーの高さを CSS 変数に置く（本文の下の余白・スクロールの余白に使う）。
+export function applyEditBarInset(height: number) {
+  if (typeof document === "undefined") return;
+  if (height > 0) document.documentElement.style.setProperty(EDIT_BAR_INSET_VAR, `${height}px`);
+  else document.documentElement.style.removeProperty(EDIT_BAR_INSET_VAR);
+}
+
 export function inNativeApp(target: BridgeWindow | undefined = browserWindow()): boolean {
   return host(target) !== null;
 }
@@ -558,7 +585,7 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateCommand | null
   };
 }
 
-export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, prefetch, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, quiz, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
+export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, prefetch, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, edit = dispatchEditCommand, editBar = applyEditBarInset, quiz, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
   flush: () => Promise<boolean>;
   reveal?: (target: string) => void;
   language?: (locale: Locale) => Promise<boolean>;
@@ -580,6 +607,9 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
   quiz?: (command: QuizCommand) => boolean;
   aiGenerate?: (command: AiGenerateCommand) => boolean;
   find?: (command: FindCommand) => boolean;
+  // 渡せたら true（ノートのエディターが開いていないときは false）。
+  edit?: (command: EditCommand) => boolean;
+  editBar?: (height: number) => void;
   refreshBacklinks?: () => void;
   post: (message: NativeMessage) => void;
 }): EmbedApi {
@@ -686,6 +716,16 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
       if (!find) return false;
       const command = parseFindRequest(value);
       return command ? find(command) : false;
+    },
+    edit(value) {
+      const command = parseEditCommand(value);
+      return command ? edit(command) : false;
+    },
+    editBar(value) {
+      const height = parseEditBarInset(value);
+      if (height === null) return false;
+      editBar(height);
+      return true;
     },
   };
 }

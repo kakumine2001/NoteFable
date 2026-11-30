@@ -1,0 +1,226 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { redoDepth, undoDepth } from "@tiptap/pm/history";
+import { NOTE_TEXT_BLOCKS, blockMatchesTarget } from "@/lib/note-block-actions";
+import { convertBlocks, duplicateBlocks, paintBlocksColor, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
+import { removeBlocksSafely } from "@/components/note-columns";
+import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock } from "@/lib/note-block-selection";
+import { normalizeQuote } from "@/lib/chat-quote";
+import { postToNative } from "@/lib/native-bridge";
+import {
+  EDIT_COLORS, EDIT_MARKS, EMPTY_EDIT_STATE, normalizeEditLink, registerEditTarget, sameEditState, siblingMoveTarget,
+  type EditColor, type EditCommand, type EditState, type InsertMenuItem,
+} from "@/lib/note-edit-bridge";
+import type { PageSelection } from "@/lib/page-ai/types";
+
+// ネイティブアプリの編集バー（canShowEditBar を持つアプリ）とノートのエディターをつなぐ。
+// 編集状態を editState で送り、アプリからの操作（window.notefableEmbed.edit）をエディターに適用する。
+// アプリがバーを出している間は <html> に nf-edit-bar-on を付け、右下の AI ボタンを隠す（バーに AI の入口がある）。
+
+type InsertItem = InsertMenuItem & { run: () => void };
+
+type Options = {
+  enabled: boolean;
+  editor: NoteBlockEditorLike;
+  editable: boolean;
+  selectedBlockIds: string[];
+  selectBlocks: (ids: string[], anchor?: string | null) => void;
+  clearBlockSelection: () => void;
+  onAskAi?: (selection: PageSelection) => void;
+  // 「＋」の一覧（スラッシュメニューと同じ項目）。
+  insertItems: () => InsertItem[];
+  // カーソル位置にインライン数式を入れる（選択があれば数式に変える）。
+  insertMath: () => void;
+};
+
+const BAR_CLASS = "nf-edit-bar-on";
+
+function colorOf(value: unknown): EditColor {
+  return EDIT_COLORS.includes(value as EditColor) ? value as EditColor : "default";
+}
+
+function blockKey(block: { type: string; props?: Record<string, unknown> } | undefined): string | null {
+  if (!block) return null;
+  return NOTE_TEXT_BLOCKS.find((target) => blockMatchesTarget(block, target))?.key ?? null;
+}
+
+function titleFocused(): boolean {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  return active instanceof HTMLTextAreaElement && active.classList.contains("notes-title");
+}
+
+function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlockIds: string[]): EditState {
+  if (!editable) return EMPTY_EDIT_STATE;
+  if (selectedBlockIds.length) {
+    const roots = normalizeBlockSelection(editor.document as unknown as SelectableBlock[], selectedBlockIds);
+    if (roots.length) {
+      const props = (roots[0].props ?? {}) as Record<string, unknown>;
+      const schemaOf = (type: string) => (editor.schema.blockSchema[type]?.propSchema ?? {}) as Record<string, unknown>;
+      return {
+        ...EMPTY_EDIT_STATE, context: "blocks", count: roots.length, block: blockKey(roots[0]),
+        canTurnInto: roots.some((block) => Array.isArray(block.content)),
+        canColor: roots.some((block) => "textColor" in schemaOf(block.type) || "backgroundColor" in schemaOf(block.type)),
+        textColor: colorOf(props.textColor), backgroundColor: colorOf(props.backgroundColor),
+        canUndo: undoDepth(editor.prosemirrorState) > 0, canRedo: redoDepth(editor.prosemirrorState) > 0,
+      };
+    }
+  }
+  if (titleFocused()) return { ...EMPTY_EDIT_STATE, context: "title" };
+  if (!editor.isFocused()) return EMPTY_EDIT_STATE;
+  let blocks: { type: string; props?: Record<string, unknown> }[] = [];
+  try { blocks = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block]; } catch { blocks = []; }
+  const history = { canUndo: undoDepth(editor.prosemirrorState) > 0, canRedo: redoDepth(editor.prosemirrorState) > 0 };
+  if (blocks.length === 1 && (blocks[0].type === "image" || blocks[0].type === "file")) return { ...EMPTY_EDIT_STATE, context: "media", ...history };
+  const styles = editor.getActiveStyles() as Record<string, unknown>;
+  return {
+    ...EMPTY_EDIT_STATE, ...history,
+    context: editor.prosemirrorState.selection.empty ? "caret" : "text",
+    marks: EDIT_MARKS.filter((mark) => styles[mark] === true),
+    block: blockKey(blocks[0]),
+    canIndent: editor.canNestBlock(), canOutdent: editor.canUnnestBlock(),
+    link: editor.getSelectedLinkUrl() ?? null,
+    textColor: colorOf(styles.textColor), backgroundColor: colorOf(styles.backgroundColor),
+  };
+}
+
+export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath }: Options) {
+  // 操作の処理は登録を 1 回で済ませ、最新の値は参照で読む。
+  const latest = useRef({ editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath });
+  useEffect(() => {
+    latest.current = { editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath };
+  });
+  const sent = useRef<EditState>(EMPTY_EDIT_STATE);
+  const publishRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (!enabled) return;
+    let frame = 0;
+    const publishNow = () => {
+      frame = 0;
+      const next = readState(editor, latest.current.editable, latest.current.selectedBlockIds);
+      document.documentElement.classList.toggle(BAR_CLASS, next.context !== "none");
+      if (sameEditState(sent.current, next)) return;
+      sent.current = next;
+      postToNative({ type: "editState", ...next });
+    };
+    // 入力・選択のたびに何度も呼ばれるので、1 フレームにまとめる（focusout の直後に次の要素へ焦点が移るのも待てる）。
+    const publish = () => { if (!frame) frame = requestAnimationFrame(publishNow); };
+    publishRef.current = publish;
+    const offSelection = editor.onSelectionChange(publish);
+    const offChange = editor.onChange(publish);
+    document.addEventListener("focusin", publish);
+    document.addEventListener("focusout", publish);
+    publish();
+    return () => {
+      publishRef.current = () => {};
+      if (frame) cancelAnimationFrame(frame);
+      if (typeof offSelection === "function") offSelection();
+      if (typeof offChange === "function") offChange();
+      document.removeEventListener("focusin", publish);
+      document.removeEventListener("focusout", publish);
+      document.documentElement.classList.remove(BAR_CLASS);
+      if (sent.current.context !== "none") {
+        sent.current = EMPTY_EDIT_STATE;
+        postToNative({ type: "editState", ...EMPTY_EDIT_STATE });
+      }
+    };
+  }, [enabled, editor]);
+
+  // ブロックの選択・編集可否が変わったら送り直す。
+  useEffect(() => { publishRef.current(); }, [selectedBlockIds, editable]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const roots = () => normalizeBlockSelection(editor.document as unknown as SelectableBlock[], latest.current.selectedBlockIds);
+    const run = (command: EditCommand) => {
+      const now = latest.current;
+      if (command.action === "blur") { (document.activeElement as HTMLElement | null)?.blur?.(); return; }
+      if (command.action === "askAi") {
+        const selected = roots();
+        const payload = selected.length
+          ? buildNoteBlockSelection(editor.document as unknown as SelectableBlock[], selected.map((block) => block.id))
+          : { text: normalizeQuote(editor.getSelectedText() || "") };
+        if (payload) now.onAskAi?.(payload);
+        return;
+      }
+      if (!now.editable) return;
+      const selected = roots();
+      switch (command.action) {
+        case "mark": editor.toggleStyles({ [command.mark]: true } as never); break;
+        case "turnInto": {
+          const target = NOTE_TEXT_BLOCKS.find((item) => item.key === command.key);
+          if (!target) break;
+          if (selected.length) convertBlocks(editor, target, selected as never[], true);
+          else convertBlocks(editor, target);
+          break;
+        }
+        case "indent": if (editor.canNestBlock()) editor.nestBlock(); break;
+        case "outdent": if (editor.canUnnestBlock()) editor.unnestBlock(); break;
+        case "undo": editor.undo(); break;
+        case "redo": editor.redo(); break;
+        case "math": now.insertMath(); break;
+        case "insertMenu":
+          postToNative({ type: "insertMenu", items: now.insertItems().map(({ key, title, group }) => ({ key, title, group })) });
+          break;
+        case "insert": {
+          const item = now.insertItems().find((entry) => entry.key === command.key);
+          if (!item) break;
+          editor.focus();
+          item.run();
+          break;
+        }
+        case "link": {
+          const url = command.url ? normalizeEditLink(command.url) : null;
+          if (url) { editor.createLink(url); break; }
+          if (command.url) break;
+          editor.transact((tr) => {
+            const { from, to } = tr.selection;
+            const mark = tr.doc.type.schema.marks.link;
+            if (mark && from !== to) tr.removeMark(from, to, mark);
+          });
+          break;
+        }
+        case "color": {
+          const prop = command.kind === "text" ? "textColor" : "backgroundColor";
+          if (selected.length) { paintBlocksColor(editor, selected, prop, command.color); break; }
+          if (command.color === "default") editor.removeStyles({ [prop]: "default" } as never);
+          else editor.addStyles({ [prop]: command.color } as never);
+          break;
+        }
+        case "selectBlock": {
+          let id: string | null = null;
+          try { id = editor.getTextCursorPosition().block.id; } catch { id = null; }
+          if (!id) break;
+          // キーボードを閉じて、ブロックの操作（移動・複製・削除など）に切り替える。
+          (document.activeElement as HTMLElement | null)?.blur?.();
+          now.selectBlocks([id], id);
+          break;
+        }
+        case "blocks": {
+          if (command.op === "clear") { now.clearBlockSelection(); break; }
+          if (!selected.length) break;
+          const ids = selected.map((block) => block.id);
+          if (command.op === "delete") {
+            editor.transact(() => { removeBlocksSafely(editor, ids); });
+            now.clearBlockSelection();
+          } else if (command.op === "duplicate") {
+            duplicateBlocks(editor, selected as never[], (newIds) => now.selectBlocks(newIds, newIds[0]));
+          } else {
+            const move = siblingMoveTarget(editor.document as unknown as SelectableBlock[], ids, command.op === "moveUp" ? "up" : "down");
+            if (!move) break;
+            const moving = ids.map((id) => editor.getBlock(id)).filter(Boolean);
+            editor.transact(() => {
+              editor.removeBlocks(ids);
+              editor.insertBlocks(moving as never[], move.referenceId, move.placement);
+            });
+            now.selectBlocks(ids, ids[0]);
+          }
+          break;
+        }
+      }
+      publishRef.current();
+    };
+    return registerEditTarget(run);
+  }, [enabled, editor]);
+}

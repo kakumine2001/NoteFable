@@ -31,6 +31,8 @@ import { BLOCK_COLORS, NoteBlockSelectionOverlay, blockSelectionExtension, conve
 import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock } from "@/lib/note-block-selection";
 import { COLORS_DEFAULT } from "@blocknote/core";
 import type { PageSelection } from "@/lib/page-ai/types";
+import { nativeCanShowEditBar } from "@/lib/native-bridge";
+import { useNativeEditBar } from "@/components/note-native-edit-bar";
 import type { NoteContent } from "@/types/notes";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { cachedBlockNoteDictionary, fallbackBlockNoteDictionary, loadBlockNoteDictionary } from "@/lib/i18n/blocknote-locales";
@@ -581,6 +583,14 @@ function NoteFormattingToolbar() {
   </FormattingToolbar>;
 }
 
+// ネイティブアプリが編集バーを描くとき：文字の書式はアプリのバーに任せ、画像・ファイルの操作だけをここに出す。
+function NativeMediaToolbar() {
+  const editor = useBlockNoteEditor(schema);
+  const selected = useEditorState({ editor, selector: () => editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block] });
+  const media = selected.length === 1 && (selected[0].type === "image" || selected[0].type === "file");
+  return media ? <NoteFormattingToolbar /> : null;
+}
+
 type NoteEditorProps = {
   blocks: NoteContent["blocks"]; onChange: (blocks: NoteContent["blocks"]) => void; editable: boolean;
   embedded?: boolean;
@@ -946,28 +956,8 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     event.stopPropagation();
   }
 
-  const imageGenBlock = activeImageGenTarget?.kind === "block" ? editor.getBlock(activeImageGenTarget.blockId) : undefined;
-  const imageGenMode: "insert" | "replace" = imageGenBlock?.type === "image" && Boolean(imageGenBlock.props.url) ? "replace" : "insert";
-
-  return <NoteMentionContext.Provider value={mentionContext}><NoteAskAiContext.Provider value={onAskAi ?? null}><NoteImageGenContext.Provider value={editable ? openImageGenForBlock : null}><BlockSelectionContext.Provider value={blockSelectionCtx}><div ref={editorWrapRef} className="notes-block-editor" onClickCapture={onClickCapture} onKeyDownCapture={onKeyDown} onMouseMove={trackCodeHover} onFocus={trackCodeHover} onMouseLeave={() => setCodeHover(null)}>
-    <MathEditorProvider editor={editor} editable={editable}>
-    <NoteWhiteboardProvider editor={editor} editable={editable} pages={pages} openPage={openPage}>
-    <BlockNoteView editor={editor} theme={resolvedTheme} editable={editable} slashMenu={false} sideMenu={false} formattingToolbar={false} filePanel={false} onChange={() => {
-      // 入力ルールで未知の言語が入った場合も、保存前に Plain Text へ直す。
-      const unknown: string[] = [];
-      const visit = (list: typeof editor.document) => list.forEach((block) => {
-        if (block.type === "codeBlock" && !isKnownLanguage(block.props.language)) unknown.push(block.id);
-        visit(block.children);
-      });
-      visit(editor.document);
-      if (unknown.length) { editor.transact(() => unknown.forEach((id) => editor.updateBlock(id, { props: { language: "text" } }))); return; }
-      // 型の上の Block は BlockNote 既定のスキーマ。コールアウトを含むこのエディターの文書も、保存する JSON としては同じ形。
-      onChange(editor.document as unknown as NoteContent["blocks"]);
-    }}>
-      <FormattingToolbarController formattingToolbar={NoteFormattingToolbar} />
-      <FilePanelController filePanel={NoteFilePanel} />
-      <SideMenuController sideMenu={NoteSideMenu} floatingUIOptions={sideMenuFloatingOptions} />
-      <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu} getItems={async (query): Promise<SlashItem[]> => {
+  // スラッシュメニューの項目（ネイティブアプリの編集バーの「＋」も同じ一覧を使う）。
+  const slashItems = (query: string): SlashItem[] => {
         // BlockNote 既定の「Others > Emoji」（絵文字ピッカーの呼び出し）は使わないので外す。
         const defaults = (getDefaultReactSlashMenuItems(editor) as (DefaultReactSuggestionItem & { key: string })[]).filter((item) => item.key !== "emoji");
         const turning = /^turn(?:\s|$)/i.test(query);
@@ -1039,7 +1029,41 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
         const blockItems = [...textItems, tocItem, ...mathItems, ...columnItems, ...mediaAndRest];
         // 一覧が長くなるので、色と操作のコマンド（Notion の /red、/blue background、/duplicate、/delete）は文字を打った時だけ候補に出す。
         return filterSuggestionItems(query.trim() ? [...blockItems, ...commandItems(editor, t)] : blockItems, query);
-      }} />
+  };
+  const nativeEditBar = embedded && nativeCanShowEditBar();
+  useNativeEditBar({
+    enabled: nativeEditBar, editor: editor as NoteBlockEditorLike, editable,
+    selectedBlockIds, selectBlocks: selectNoteBlocks, clearBlockSelection, onAskAi,
+    insertItems: () => slashItems("").flatMap((item) => item.key ? [{ key: item.key, title: item.title, group: item.group ?? "", run: () => item.onItemClick() }] : []),
+    insertMath: () => {
+      if (!editor.prosemirrorState.selection.empty) { convertSelectionToInlineMath(editor); return; }
+      markNextMathInlineAutoOpen();
+      editor.insertInlineContent([{ type: "mathInline", props: { latex: "" } }, " "]);
+    },
+  });
+
+  const imageGenBlock = activeImageGenTarget?.kind === "block" ? editor.getBlock(activeImageGenTarget.blockId) : undefined;
+  const imageGenMode: "insert" | "replace" = imageGenBlock?.type === "image" && Boolean(imageGenBlock.props.url) ? "replace" : "insert";
+
+  return <NoteMentionContext.Provider value={mentionContext}><NoteAskAiContext.Provider value={onAskAi ?? null}><NoteImageGenContext.Provider value={editable ? openImageGenForBlock : null}><BlockSelectionContext.Provider value={blockSelectionCtx}><div ref={editorWrapRef} className="notes-block-editor" onClickCapture={onClickCapture} onKeyDownCapture={onKeyDown} onMouseMove={trackCodeHover} onFocus={trackCodeHover} onMouseLeave={() => setCodeHover(null)}>
+    <MathEditorProvider editor={editor} editable={editable}>
+    <NoteWhiteboardProvider editor={editor} editable={editable} pages={pages} openPage={openPage}>
+    <BlockNoteView editor={editor} theme={resolvedTheme} editable={editable} slashMenu={false} sideMenu={false} formattingToolbar={false} filePanel={false} onChange={() => {
+      // 入力ルールで未知の言語が入った場合も、保存前に Plain Text へ直す。
+      const unknown: string[] = [];
+      const visit = (list: typeof editor.document) => list.forEach((block) => {
+        if (block.type === "codeBlock" && !isKnownLanguage(block.props.language)) unknown.push(block.id);
+        visit(block.children);
+      });
+      visit(editor.document);
+      if (unknown.length) { editor.transact(() => unknown.forEach((id) => editor.updateBlock(id, { props: { language: "text" } }))); return; }
+      // 型の上の Block は BlockNote 既定のスキーマ。コールアウトを含むこのエディターの文書も、保存する JSON としては同じ形。
+      onChange(editor.document as unknown as NoteContent["blocks"]);
+    }}>
+      <FormattingToolbarController formattingToolbar={nativeEditBar ? NativeMediaToolbar : NoteFormattingToolbar} />
+      <FilePanelController filePanel={NoteFilePanel} />
+      <SideMenuController sideMenu={NoteSideMenu} floatingUIOptions={sideMenuFloatingOptions} />
+      <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu} getItems={async (query): Promise<SlashItem[]> => slashItems(query)} />
       <SuggestionMenuController triggerCharacter="@" suggestionMenuComponent={MentionMenu} getItems={async (query) => mentionItems(query)} />
     </BlockNoteView>
     </NoteWhiteboardProvider>
@@ -1050,7 +1074,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
       {copiedId === codeHover.id ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={1.8} />}
     </button>}
     <button type="button" className="notes-editor-tail" tabIndex={-1} aria-label={t("Continue writing at end of note")} disabled={!editable} onClick={() => { if (!blockSelection.didMarqueeDragRef.current) focusEnd(); }} />
-    <NoteBlockSelectionOverlay {...blockSelection.overlayProps} />
+    <NoteBlockSelectionOverlay {...blockSelection.overlayProps} nativeBar={nativeEditBar} />
     {activeImageGenTarget && editable && (
       <WorkspaceImageDialog
         pageId={currentPageId ?? "note"}
