@@ -21,6 +21,12 @@ final class NotesViewModel {
     private(set) var state: NotesUiState
     /// 离开未保存的笔记被拒绝的次数（包括连续多次失败，供导航层切回工作区展示错误提示）。
     private(set) var leaveBlockedCount = 0
+    /// 正从开着的页面经链接换到另一页（先关掉、刷新列表、再打开）：界面这时不做返回 / 推入的动画。
+    /// 目标页打开后由界面清掉（`linkSwitchShown`）；没打开成（没找到、被别的操作取代）时这里清掉。
+    private(set) var linkSwitching = false
+    @ObservationIgnored private var linkRun = 0
+    /// 经链接要换到的页面。等刷新的时候用户自己点开了别的页面，就照常做推入。
+    @ObservationIgnored private var linkTarget: String?
 
     /// 编辑器打开时由界面设置：让网页立刻保存，返回是否已经没有未保存的内容。
     /// 离开、切换笔记、切到聊天之前都先调用；没有编辑器（还没加载完）时视为已保存。抛错算没保存。
@@ -220,6 +226,8 @@ final class NotesViewModel {
         navigationRun += 1
         navigating = false
         linkTask?.cancel()
+        linkRun += 1
+        linkSwitching = false
         trashTask?.cancel()
         for task in trashActionTasks.values { task.cancel() }
         // 旧身份的编辑器导出的文件不留。
@@ -303,6 +311,7 @@ final class NotesViewModel {
     /// 已经开着这一篇时不重新加载，交给开着的编辑器就地定位（[revealInEditor]）。
     func openNote(_ id: String, title: String? = nil, icon: String? = nil, kind: PageKind = .note, reveal: String? = nil) {
         let current = state
+        if linkSwitching && id != linkTarget { linkSwitching = false }
         if current.open?.id == id {
             if current.workspace != .notes { update { $0.workspace = .notes } }
             if let reveal, !reveal.isEmpty { revealInEditor?(reveal) }
@@ -344,6 +353,10 @@ final class NotesViewModel {
         let current = state
         if current.workspace == .notes && current.open?.id == id { return }
         leaveThen { [self] in
+            linkRun += 1
+            let run = linkRun
+            linkSwitching = state.workspace == .notes && state.open != nil
+            linkTarget = id
             update {
                 $0.workspace = .notes
                 $0.open = nil
@@ -352,6 +365,10 @@ final class NotesViewModel {
             }
             refresh()
             linkTask = Task {
+                var opening = false
+                defer {
+                    if !opening && linkRun == run { linkSwitching = false }
+                }
                 // 等最新的一次刷新结束（中途被新的刷新取代时等新的那次）。
                 while let task = loadTask {
                     await task.value
@@ -360,10 +377,21 @@ final class NotesViewModel {
                 if Task.isCancelled { return }
                 let now = state
                 // 等待期间用户去了别处（回到聊天、打开了别的笔记）就不再打开。
-                if now.workspace == .notes && now.open == nil && now.pages.contains(where: { $0.id == id }) { openNote(id) }
+                if now.workspace == .notes && now.open == nil && now.pages.contains(where: { $0.id == id }) {
+                    opening = true
+                    openNote(id)
+                }
             }
         }
     }
+
+    /// 界面已经显示了（没有动画地）经链接换到的页面。
+    func linkSwitchShown() {
+        if linkSwitching { linkSwitching = false }
+    }
+
+    /// 现在“返回列表”会不会被当作重复操作忽略（另一个打开 / 新建 / 离开正在进行）。
+    var isNavigating: Bool { navigating }
 
     /// 回到笔记列表（顶栏的"<"、返回手势）。
     func closeNote() {

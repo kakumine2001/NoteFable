@@ -9,6 +9,8 @@ import UIKit
 @MainActor
 struct NotesHomeView: View {
     @Binding private var dialog: NotesDialogState?
+    /// 编辑页正盖在上面：横滑切页、分段胶囊的滑选这些 UIKit 手势都停掉（`allowsHitTesting` 挡不住它们）。
+    private let covered: Bool
     @State private var importing = false
     @State private var kindFilter: PageKind?
     @State private var pagerPosition: CGFloat = 0
@@ -26,8 +28,9 @@ struct NotesHomeView: View {
     // 网页 .notes-home 的含边距宽度上限。
     fileprivate static let columnMaxWidth: CGFloat = 960
 
-    init(dialog: Binding<NotesDialogState?>) {
+    init(dialog: Binding<NotesDialogState?>, covered: Bool = false) {
         self._dialog = dialog
+        self.covered = covered
     }
 
     var body: some View {
@@ -146,7 +149,7 @@ struct NotesHomeView: View {
                 }
                 .background {
                     WorkspacePagerGestureProbe(
-                        isEnabled: router.selectedTab == .workspace && pageOptions.count > 1 && !nothing,
+                        isEnabled: router.selectedTab == .workspace && !covered && pageOptions.count > 1 && !nothing,
                         currentIndex: activeIndex,
                         pageCount: pageOptions.count,
                         pageWidth: pageWidth,
@@ -1312,6 +1315,7 @@ private struct KindFilterSegments: View {
     let onSelect: (PageKind?) -> Void
 
     @Environment(\.nfChromePath) private var chromePath
+    @Environment(AppEnvironment.self) private var app
 
     private var options: [PageKind?] {
         [nil] + kinds.map { Optional($0) }
@@ -1356,6 +1360,8 @@ private struct KindFilterSegments: View {
                 extraHorizontalPadding: extraHorizontalPadding
             )
         }
+        // 编辑页盖在上面时不接滑选（它的 UIKit 手势不看 `allowsHitTesting`）。
+        .disabled(app.notes.state.open != nil)
     }
 }
 

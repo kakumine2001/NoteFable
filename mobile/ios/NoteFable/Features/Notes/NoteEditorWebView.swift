@@ -30,6 +30,12 @@ final class NoteEditorPool {
     /// 每次新建或崩溃重建 WKWebView 加一，让等待打开向导的 `.task` 重新触发。
     private(set) var generation = 0
 
+    /// 边缘返回手势跟手的位移（pt，往行尾为正）；没在拖是 nil。`NotesWorkspace` 按它摆编辑页和下面的列表。
+    private(set) var backDrag: CGFloat?
+    /// 边缘返回松手、决定返回了：编辑页滑到屏幕外，等保存完关掉页面。
+    private(set) var backLeaving = false
+    @ObservationIgnored private var backDragTask: Task<Void, Never>?
+
     @ObservationIgnored private(set) var controller: NoteEditorController?
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     @ObservationIgnored private var mountToken = 0
@@ -81,7 +87,8 @@ final class NoteEditorPool {
             router: router,
             onTerminatedWhileParked: { [weak self] in self?.destroy() },
             onProcessRestarted: { [weak self] in self?.generation += 1 },
-            onWizardBusyChanged: { [weak self] in self?.rescheduleIdleIfParked() }
+            onWizardBusyChanged: { [weak self] in self?.rescheduleIdleIfParked() },
+            onBackDrag: { [weak self] event in self?.handleBackDrag(event) }
         )
         controller = created
         return created
@@ -107,6 +114,52 @@ final class NoteEditorPool {
     func releaseForMemoryPressure() {
         prewarmBlockedUntil = ContinuousClock.now + Self.memoryPressureCooldown
         destroyIfParked()
+    }
+
+    // MARK: 边缘返回的跟手拖动
+
+    private func handleBackDrag(_ event: NoteEditorBackDrag) {
+        switch event {
+        case .changed(let distance):
+            if backLeaving { return }
+            backDragTask?.cancel()
+            backDragTask = nil
+            backDrag = distance
+        case .cancelled:
+            backDragCancelled()
+        case .committed:
+            backDragTask?.cancel()
+            withAnimation(NotePagePush.animation) {
+                backLeaving = true
+                backDrag = nil
+            }
+            // 页面一直没关掉（网页没回应等）：把编辑页放回来，不把人留在点不动的列表上。
+            // 比保存的等待上限（15 秒）长，保存慢的时候不会先弹回来又滑走。
+            backDragTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(20))
+                if Task.isCancelled { return }
+                self?.backDragCancelled()
+            }
+        }
+    }
+
+    /// 松手没到返回的程度，或者返回没成（关掉的是网页的面板、保存失败）：编辑页滑回原位。
+    func backDragCancelled() {
+        backDragTask?.cancel()
+        backDragTask = nil
+        guard backDrag != nil || backLeaving else { return }
+        withAnimation(NotePagePush.animation) {
+            backDrag = nil
+            backLeaving = false
+        }
+    }
+
+    /// 页面关掉或打开了：拖动的状态清掉（不做动画。拖出去的编辑页是在屏幕外直接摘掉的）。
+    func backDragReset() {
+        backDragTask?.cancel()
+        backDragTask = nil
+        if backDrag != nil { backDrag = nil }
+        if backLeaving { backLeaving = false }
     }
 
     /// 离开编辑页或全屏向导但保留热缓存：卸载编辑器 DOM，开始 30 分钟空闲倒计时，到期未重开则换一个新的。
@@ -319,6 +372,16 @@ struct NoteEditorWebView: UIViewRepresentable {
     }
 }
 
+/// 边缘返回手势跟手拖动的进展（`NoteEditorController` 报给 `NoteEditorPool`）。
+enum NoteEditorBackDrag {
+    /// 拖到了离边缘这么远（pt，往里为正）。
+    case changed(CGFloat)
+    /// 松手没到返回的程度，或者返回没成：弹回。
+    case cancelled
+    /// 松手、决定返回。
+    case committed
+}
+
 /// 常驻编辑器的 WKWebView 和它的桥。首次打开笔记时建 WebView、`bridge.attach`；切页时复用并登记到 `AppEnvironment.registerEditor`；
 /// 离开编辑页时 `park()` 卸载编辑器 DOM 并注销活跃桥；释放池时 `teardown()` 彻底销毁。
 @MainActor
@@ -345,6 +408,9 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private let onTerminatedWhileParked: @MainActor () -> Void
     private let onProcessRestarted: @MainActor () -> Void
     private let onWizardBusyChanged: @MainActor () -> Void
+    private let onBackDrag: @MainActor (NoteEditorBackDrag) -> Void
+    /// 这一次边缘滑动在跟手拖编辑页（松手后要么返回、要么弹回）。
+    private var edgeDragging = false
     private var bridge: NoteEmbedBridge!
 
     private var webView: WKWebView?
@@ -408,13 +474,15 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         router: AppRouter,
         onTerminatedWhileParked: @escaping @MainActor () -> Void,
         onProcessRestarted: @escaping @MainActor () -> Void,
-        onWizardBusyChanged: @escaping @MainActor () -> Void
+        onWizardBusyChanged: @escaping @MainActor () -> Void,
+        onBackDrag: @escaping @MainActor (NoteEditorBackDrag) -> Void
     ) {
         self.app = app
         self.router = router
         self.onTerminatedWhileParked = onTerminatedWhileParked
         self.onProcessRestarted = onProcessRestarted
         self.onWizardBusyChanged = onWizardBusyChanged
+        self.onBackDrag = onBackDrag
         super.init()
         // 消息按当前活跃编辑器转发，不按页面 id：换到副本后由 ViewModel 跟过去。
         self.bridge = NoteEmbedBridge(onMessage: { [weak self] message in
@@ -1519,20 +1587,75 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             webView.goBack()
             return
         }
+        let onBackDrag = onBackDrag
         webView.evaluateJavaScript(NoteEmbedScripts.closeTopDialog) { result, _ in
-            if (result as? Bool) != true { notes.closeNote() }
+            if (result as? Bool) == true {
+                // 关掉的是网页的面板，页面还开着：跟手拖出去的编辑页放回来。
+                onBackDrag(.cancelled)
+            } else {
+                notes.closeNote()
+            }
         }
     }
 
+    /// 现在“返回”是不是直接离开页面（`goBack` 走到最后一步）：是的话边缘滑动跟手拖编辑页，
+    /// 不是（放映中、向导等窗口开着、网页里有可后退的历史）就和以前一样松手后才处理。网页的 <dialog> 这里看不出来，松手后由 `goBack` 处理。
+    private var backLeavesPage: Bool {
+        let state = app.notes.state
+        if router.drawerOpen || state.presenting || UIAccessibility.isReduceMotionEnabled { return false }
+        // 向导、AI 生成、导入正要打开或开着，测验开着：返回先处理它们。别的导航正在进行时“返回列表”会被忽略。
+        if state.slidesWizard != nil || state.aiGenerate != nil || state.pptxImport != nil || state.reviewQuiz?.shown == true { return false }
+        if app.notes.isNavigating { return false }
+        guard let webView, activeEditor != nil else { return false }
+        return !(webView.canGoBack && webView.backForwardList.backList.count > historyFloor)
+    }
+
     @objc private func onEdgePan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
-        guard recognizer.state == .ended, let view = recognizer.view else { return }
+        guard let view = recognizer.view else { return }
         let forward: CGFloat = recognizer.edges == .right ? -1 : 1
-        let distance = recognizer.translation(in: view).x * forward
-        let speed = recognizer.velocity(in: view).x * forward
-        guard distance > 48 || speed > 500 else { return }
-        // 晚一拍再看：同一次滑动如果打开了抽屉，就不再离开笔记。
-        Task { @MainActor [weak self] in
-            self?.goBack()
+        let distance = max(0, recognizer.translation(in: view).x * forward)
+        switch recognizer.state {
+        case .began:
+            edgeDragging = backLeavesPage
+            if edgeDragging { onBackDrag(.changed(distance)) }
+        case .changed:
+            if edgeDragging { onBackDrag(.changed(distance)) }
+        case .ended:
+            let dragging = edgeDragging
+            edgeDragging = false
+            let speed = recognizer.velocity(in: view).x * forward
+            guard dragging else {
+                guard distance > 48 || speed > NotePagePush.commitSpeed else { return }
+                // 晚一拍再看：同一次滑动如果打开了抽屉，就不再离开笔记。
+                Task { @MainActor [weak self] in
+                    self?.goBack()
+                }
+                return
+            }
+            // 拖得够远并且松手时没有往回甩，或者往里甩得够快：返回。
+            let far = distance > view.bounds.width * NotePagePush.commitFraction && speed > -NotePagePush.commitSpeed
+            guard far || speed > NotePagePush.commitSpeed, !router.drawerOpen else {
+                onBackDrag(.cancelled)
+                return
+            }
+            onBackDrag(.committed)
+            // 等编辑页滑出屏幕再关页面（保存快的时候页面马上就关，滑到一半就没了）。
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: NotePagePush.leaveDuration)
+                guard let self else { return }
+                if self.backLeavesPage {
+                    self.goBack()
+                } else {
+                    self.onBackDrag(.cancelled)
+                }
+            }
+        case .cancelled, .failed:
+            if edgeDragging {
+                edgeDragging = false
+                onBackDrag(.cancelled)
+            }
+        default:
+            break
         }
     }
 
