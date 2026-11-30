@@ -137,7 +137,6 @@ struct NotesHomeView: View {
                         .frame(maxHeight: .infinity)
                         .offset(x: offsetX)
                         .allowsHitTesting(isCurrent && !isDraggingPager)
-                        .accessibilityHidden(!isCurrent)
                     }
                 }
                 .frame(width: pageWidth)
@@ -313,6 +312,10 @@ private struct WorkspaceHomePage: View {
                 .padding(.horizontal, gutter)
                 .padding(.bottom, 96)
                 .frame(maxWidth: NotesHomeView.columnMaxWidth)
+                // 相邻页只为跟手翻页而挂载：对 VoiceOver 与 XCUITest 隐藏。必须加在 ScrollView 的内容上，
+                // 加在 ScrollView 外层时 UIKit 滚动容器里的元素仍会暴露（同一标识符出现两次）。
+                .accessibilityHidden(!isCurrentPage)
+                .environment(\.workspacePageHiddenFromAccessibility, !isCurrentPage)
                 .reorderContainer(reorder, onStart: { [reorder] _ in
                     NoteReorderOrigin.shared.surface = .home
                     reorder.rules = { noteDropRules(notes.state) }
@@ -337,6 +340,18 @@ private struct WorkspaceHomePage: View {
             }
             #endif
         }
+    }
+}
+
+private struct WorkspacePageHiddenFromAccessibilityKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    /// 分页器里不是当前页的工作区页面：页内嵌套的 ScrollView 要在自己的内容上再隐藏一次。
+    var workspacePageHiddenFromAccessibility: Bool {
+        get { self[WorkspacePageHiddenFromAccessibilityKey.self] }
+        set { self[WorkspacePageHiddenFromAccessibilityKey.self] = newValue }
     }
 }
 
@@ -774,6 +789,7 @@ private struct RecentNotesCarousel: View {
     let multiKind: Bool
     let onOpen: (String) -> Void
     @Environment(\.nfChromePath) private var chromePath
+    @Environment(\.workspacePageHiddenFromAccessibility) private var pageHiddenFromAccessibility
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -845,6 +861,7 @@ private struct RecentNotesCarousel: View {
                     }
                 }
                 .padding(.vertical, 2)
+                .accessibilityHidden(pageHiddenFromAccessibility)
             }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("workspace.recentCarousel")
