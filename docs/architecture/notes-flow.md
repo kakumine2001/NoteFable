@@ -349,10 +349,11 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 手机上编辑笔记时，书写格式、插入块、块操作都由 App 自己画的编辑栏负责（iOS 是键盘上方的 Liquid Glass 胶囊，Android 是键盘上方的 Material 3 工具栏），网页只负责正文。声明了 `window.NoteFableNative.canShowEditBar()` 的 App 里：
 
 - 网页不显示文字的浮动格式工具栏（`NoteFormattingToolbar`；选中图片 / 文件块时照旧显示那一组文件操作）和块选择的浮动栏（`NoteBlockSelectionOverlay` 的 `nativeBar`）。
-- 编辑栏显示着的时候（`context` 不是 `none`）`<html>` 带 `nf-edit-bar-on`，右下角的 AI 按钮隐藏（编辑栏里有 AI 入口；AI 面板开着时不受影响）。
+- 编辑栏显示着的时候（`context` 不是 `none`）`<html>` 带 `nf-edit-bar-on`（网页留在键盘上方的图片 / 文件工具栏、合并单元格按钮往上让出编辑栏的高度）；编辑栏里有 AI 入口的时候（`caret` / `text` / `blocks`）另带 `nf-edit-bar-ai`，右下角的 AI 按钮隐藏（标题、图片时照旧显示；AI 面板开着时不受影响）。
+- App 报来的编辑栏高度（`editBar(height)`）除了做正文末尾的留白，还设成 ProseMirror 的 `scrollThreshold` / `scrollMargin` 的下边：打字、回车时光标停在编辑栏上面，不钻到栏下面（CSS 的 `scroll-padding` 管不到 ProseMirror 自己的滚动）。
 - 没声明的旧版 App 和浏览器一切照旧。网页的浮动格式工具栏在窄屏上横向滚动、不压缩（iOS WebKit 里以前会挤在一起重叠）。
 
-**状态（网页 → App，`editState`）。** `context`：`none`（编辑器里没有光标也没有选区，不显示编辑栏；AI 面板的输入框聚焦时也是它）、`title`（在编辑标题）、`caret`（正文里只有光标）、`text`（选中了文字）、`blocks`（选中了块，键盘不在）、`media`（选中了图片 / 文件块）。`marks` 是光标处生效的 `bold` / `italic` / `underline` / `strike` / `code`；`block` 是第一个块的类型（`NOTE_TEXT_BLOCKS` 的 key，表格、图片等没有对应类型时是 `null`）；`link` 是选区里链接的地址；`textColor` / `backgroundColor` 是 BlockNote 的颜色名；`count`、`canTurnInto`、`canColor` 只在 `blocks` 下有意义。
+**状态（网页 → App，`editState`）。** `context`：`none`（编辑器里没有光标也没有选区，不显示编辑栏；焦点在正文以外的输入框——AI 面板、公式或表情的搜索框等——时也是它，即使还选着块）、`title`（在编辑标题）、`caret`（正文里只有光标）、`text`（选中了文字）、`blocks`（选中了块，键盘不在）、`media`（选中了图片 / 文件块）。`marks` 是光标处生效的 `bold` / `italic` / `underline` / `strike` / `code`；`block` 是第一个块的类型（`NOTE_TEXT_BLOCKS` 的 key，表格、图片等没有对应类型时是 `null`）；`link` 是选区里链接的地址；`textColor` / `backgroundColor` 是 BlockNote 的颜色名；`count`、`canTurnInto`、`canColor` 只在 `blocks` 下有意义。
 
 **操作（App → 网页，`edit(command)`）。**
 

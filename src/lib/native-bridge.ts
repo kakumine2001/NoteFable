@@ -6,7 +6,7 @@ import { isPageKind } from "@/lib/page-kinds";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import type { UsageKind, UsageTier } from "@/lib/usage-plans";
-import { dispatchEditCommand, EDIT_BAR_INSET_VAR, parseEditBarInset, parseEditCommand, type EditCommand, type EditMenus, type EditState } from "@/lib/note-edit-bridge";
+import { dispatchEditCommand, EDIT_BAR_INSET_VAR, parseEditBarInset, parseEditCommand, setEditBarInset, type EditCommand, type EditMenus, type EditState } from "@/lib/note-edit-bridge";
 
 // Android アプリ（mobile/android）の WebView にノートのエディターだけを載せる /note-embed と、アプリ側とのやり取り。
 // 取り決めは docs/architecture/notes-flow.md の「Android アプリへの埋め込み」。ここを変えたらアプリ側も合わせる。
@@ -256,6 +256,7 @@ export function nativeCanShowEditBar(target: BridgeWindow | undefined = browserW
 
 // 編集バーの高さを CSS 変数に置く（本文の下の余白・スクロールの余白に使う）。
 export function applyEditBarInset(height: number) {
+  setEditBarInset(height);
   if (typeof document === "undefined") return;
   if (height > 0) document.documentElement.style.setProperty(EDIT_BAR_INSET_VAR, `${height}px`);
   else document.documentElement.style.removeProperty(EDIT_BAR_INSET_VAR);

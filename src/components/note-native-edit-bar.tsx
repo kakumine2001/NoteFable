@@ -10,7 +10,7 @@ import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock 
 import { normalizeQuote } from "@/lib/chat-quote";
 import { postToNative } from "@/lib/native-bridge";
 import {
-  EDIT_COLORS, EDIT_MARKS, EMPTY_EDIT_STATE, normalizeEditLink, registerEditTarget, sameEditState, siblingMoveTarget,
+  EDIT_COLORS, EDIT_MARKS, EMPTY_EDIT_STATE, currentEditBarInset, normalizeEditLink, subscribeEditBarInset, registerEditTarget, sameEditState, siblingMoveTarget,
   type EditColor, type EditCommand, type EditState, type InsertMenuItem,
 } from "@/lib/note-edit-bridge";
 import type { PageSelection } from "@/lib/page-ai/types";
@@ -37,6 +37,7 @@ type Options = {
 };
 
 const BAR_CLASS = "nf-edit-bar-on";
+const BAR_AI_CLASS = "nf-edit-bar-ai";
 
 function colorOf(value: unknown): EditColor {
   return EDIT_COLORS.includes(value as EditColor) ? value as EditColor : "default";
@@ -52,8 +53,19 @@ function titleFocused(): boolean {
   return active instanceof HTMLTextAreaElement && active.classList.contains("notes-title");
 }
 
+// 本文の外の入力欄（AI パネルの入力、数式・絵文字の検索など）に焦点があるか。そこではアプリのバーを出さない
+// （ブロックを選んだまま AI パネルに打ち込むと、ブロックの操作のバーが入力欄に重なり、削除がブロックに効いてしまう）。
+function otherInputFocused(editor: NoteBlockEditorLike): boolean {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  if (!(active instanceof HTMLElement)) return false;
+  const typing = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement || active.isContentEditable;
+  return typing && !editor.domElement?.contains(active);
+}
+
 function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlockIds: string[]): EditState {
   if (!editable) return EMPTY_EDIT_STATE;
+  if (titleFocused()) return { ...EMPTY_EDIT_STATE, context: "title" };
+  if (otherInputFocused(editor)) return EMPTY_EDIT_STATE;
   if (selectedBlockIds.length) {
     const roots = normalizeBlockSelection(editor.document as unknown as SelectableBlock[], selectedBlockIds);
     if (roots.length) {
@@ -68,7 +80,6 @@ function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlock
       };
     }
   }
-  if (titleFocused()) return { ...EMPTY_EDIT_STATE, context: "title" };
   if (!editor.isFocused()) return EMPTY_EDIT_STATE;
   let blocks: { type: string; props?: Record<string, unknown> }[] = [];
   try { blocks = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block]; } catch { blocks = []; }
@@ -109,6 +120,8 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
       }
       const next = readState(editor, latest.current.editable, latest.current.selectedBlockIds);
       document.documentElement.classList.toggle(BAR_CLASS, next.context !== "none");
+      // AI の入口があるのはカーソル・文字の選択・ブロックの選択のバーだけ。題名・画像のときは右下の AI ボタンを残す。
+      document.documentElement.classList.toggle(BAR_AI_CLASS, next.context === "caret" || next.context === "text" || next.context === "blocks");
       if (sameEditState(sent.current, next)) return;
       sent.current = next;
       postToNative({ type: "editState", ...next });
@@ -128,12 +141,28 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
       if (typeof offChange === "function") offChange();
       document.removeEventListener("focusin", publish);
       document.removeEventListener("focusout", publish);
-      document.documentElement.classList.remove(BAR_CLASS);
+      document.documentElement.classList.remove(BAR_CLASS, BAR_AI_CLASS);
       if (sent.current.context !== "none") {
         sent.current = EMPTY_EDIT_STATE;
         postToNative({ type: "editState", ...EMPTY_EDIT_STATE });
       }
     };
+  }, [enabled, editor]);
+
+  // アプリのバーが本文の下を覆う高さだけ、ProseMirror がカーソルを見える所へ動かす時の余白を広げる
+  // （CSS の scroll-padding は ProseMirror のスクロールには効かない）。
+  useEffect(() => {
+    if (!enabled) return;
+    const apply = (inset: number) => {
+      const view = editor.prosemirrorView;
+      if (!view) return;
+      view.setProps({
+        scrollThreshold: { top: 0, left: 0, right: 0, bottom: inset },
+        scrollMargin: { top: 5, left: 5, right: 5, bottom: inset ? inset + 8 : 5 },
+      });
+    };
+    apply(currentEditBarInset());
+    return subscribeEditBarInset(apply);
   }, [enabled, editor]);
 
   // ブロックの選択・編集可否が変わったら送り直す。

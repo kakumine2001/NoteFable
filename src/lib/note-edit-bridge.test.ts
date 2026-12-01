@@ -88,3 +88,19 @@ describe("edit target registry", () => {
     expect(seen).toEqual(["redo"]);
   });
 });
+
+describe("edit bar inset store", () => {
+  it("notifies subscribers only on change", async () => {
+    const { currentEditBarInset, setEditBarInset, subscribeEditBarInset } = await import("@/lib/note-edit-bridge");
+    const seen: number[] = [];
+    const off = subscribeEditBarInset((inset) => seen.push(inset));
+    setEditBarInset(60);
+    setEditBarInset(60);
+    setEditBarInset(0);
+    off();
+    setEditBarInset(30);
+    expect(seen).toEqual([60, 0]);
+    expect(currentEditBarInset()).toBe(30);
+    setEditBarInset(0);
+  });
+});

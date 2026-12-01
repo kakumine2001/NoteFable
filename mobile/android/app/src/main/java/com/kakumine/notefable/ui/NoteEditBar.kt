@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -111,6 +112,8 @@ internal sealed interface EditBarPanel {
 /** 编辑栏的高度（不含下面让给键盘 / 导航栏的部分）。 */
 internal val EditBarHeight = 48.dp
 private val EditBarMaxWidth = 840.dp
+/** 滚动区两头渐隐的宽度。 */
+private val EditBarFade = 32.dp
 private const val DisabledAlpha = 0.38f
 /** 点菜单外面关掉菜单的那一下如果落在它自己的按钮上，这么久之内不再打开（按下到抬起的时间）。 */
 private const val MENU_REOPEN_GUARD_MS = 500L
@@ -183,7 +186,8 @@ internal fun NoteEditBar(
                                     if (index > 0) GroupDivider()
                                     group.forEach { item ->
                                         BarButton(
-                                            item,
+                                            // 菜单开着时，开它的按钮也显示成"开着"。
+                                            if (menu == item.action) item.copy(active = true) else item,
                                             Modifier.onGloballyPositioned { coords ->
                                                 if (item.action == EditBarAction.TurnInto || item.action == EditBarAction.Color) {
                                                     val b = coords.boundsInWindow()
@@ -194,12 +198,27 @@ internal fun NoteEditBar(
                                     }
                                 }
                             }
-                            if (scroll.canScrollForward) {
-                                val clear = Sm.Sidebar.copy(alpha = 0f)
+                            // 两头还能滚时渐隐；行尾另有一个小箭头：按钮宽度和屏幕宽度凑巧时，渐隐下面可能只是空白，看不出后面还有按钮。
+                            // 点箭头往后滚一屏。
+                            val clear = Sm.Sidebar.copy(alpha = 0f)
+                            if (scroll.canScrollBackward) {
                                 Box(
-                                    Modifier.align(Alignment.CenterEnd).width(20.dp).fillMaxHeight()
-                                        .background(Brush.horizontalGradient(if (rtl) listOf(Sm.Sidebar, clear) else listOf(clear, Sm.Sidebar))),
+                                    Modifier.align(Alignment.CenterStart).width(EditBarFade).fillMaxHeight()
+                                        .background(Brush.horizontalGradient(if (rtl) listOf(clear, Sm.Sidebar) else listOf(Sm.Sidebar, clear))),
                                 )
+                            }
+                            if (scroll.canScrollForward) {
+                                val scope = rememberCoroutineScope()
+                                Box(
+                                    Modifier.align(Alignment.CenterEnd).width(EditBarFade).fillMaxHeight()
+                                        .background(Brush.horizontalGradient(if (rtl) listOf(Sm.Sidebar, Sm.Sidebar.copy(alpha = 0.85f), clear) else listOf(clear, Sm.Sidebar.copy(alpha = 0.85f), Sm.Sidebar)))
+                                        .focusProperties { canFocus = false }
+                                        .clickable(interactionSource = null, indication = null) {
+                                            scope.launch { scroll.animateScrollTo(scroll.value + scroll.viewportSize * 2 / 3) }
+                                        }
+                                        .clearAndSetSemantics {},
+                                    Alignment.CenterEnd,
+                                ) { LucideIcon(Lucide.ChevronRight, 16.dp, Sm.Muted, mirrorInRtl = true) }
                             }
                         }
                     }
@@ -207,7 +226,8 @@ internal fun NoteEditBar(
                     when (layout.trailing) {
                         EditBarTrailing.HideKeyboard -> IconBarButton(Lucide.KeyboardOff, stringResource(R.string.edit_bar_hide_keyboard), onClick = onHideKeyboard)
                         EditBarTrailing.Done -> Box(
-                            Modifier.heightIn(min = EditBarHeight).focusProperties { canFocus = false }
+                            // 短的语言（阿拉伯语的 "تم"）也不小于触摸区。
+                            Modifier.heightIn(min = EditBarHeight).widthIn(min = 64.dp).focusProperties { canFocus = false }
                                 .clickable(role = Role.Button) { onCommand(EditCommand.Blocks(EditBlocksOp.Clear)) }.padding(horizontal = 16.dp),
                             Alignment.Center,
                         ) { Text(stringResource(R.string.done), color = Sm.Blue, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }

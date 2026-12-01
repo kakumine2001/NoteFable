@@ -1481,6 +1481,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
     func editBar(height: Int) {
         run(NoteEmbedScripts.editBar(height: height))
+        // 编辑栏显示着才藏系统的表单辅助栏；别的输入框（AI 面板、白板、幻灯片）照旧有它的 ✓。
+        if let webView { NoteEditorInputAccessory.setHidden(height > 0, in: webView) }
     }
 
     /// 编辑栏的“收起键盘”：让 WebView 里的输入结束（网页那边再由 `edit({action:"blur"})` 失焦）。

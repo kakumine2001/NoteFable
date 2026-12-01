@@ -132,6 +132,25 @@ export function dispatchEditCommand(command: EditCommand): boolean {
 export const EDIT_BAR_INSET_VAR = "--nf-edit-bar-inset";
 export const EDIT_BAR_INSET_MAX = 400;
 
+// 今のバーの高さと、変わった時に知らせる先（エディターがカーソルをバーの上に保つのに使う）。
+let barInset = 0;
+const insetListeners = new Set<(inset: number) => void>();
+
+export function currentEditBarInset(): number {
+  return barInset;
+}
+
+export function setEditBarInset(inset: number) {
+  if (inset === barInset) return;
+  barInset = inset;
+  insetListeners.forEach((listener) => listener(inset));
+}
+
+export function subscribeEditBarInset(listener: (inset: number) => void): () => void {
+  insetListeners.add(listener);
+  return () => { insetListeners.delete(listener); };
+}
+
 export function parseEditBarInset(value: unknown): number | null {
   const height = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   if (!Number.isFinite(height) || height < 0) return null;

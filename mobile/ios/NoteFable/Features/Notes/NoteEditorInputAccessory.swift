@@ -8,14 +8,16 @@ import WebKit
 // 1. [NoteEditorWKWebView]：WKWebView 的子类，自己的 `inputAccessoryView` 返回 nil（公开 API）。
 // 2. [NoteEditorInputAccessory.suppress]：真正当第一响应者的是 WebView 里面的内容视图（私有类）。在 `scrollView.subviews` 里
 //    按类名前缀 "WKContent" 找到它，类从实例上取（不写死、不拼私有类名），把这个类的 `inputAccessoryView` 读取方法换成：
-//    带着我们标记的实例返回 nil，其它实例（别处的 WKWebView）照旧调原来的实现。
+//    标记为“藏起来”的实例（编辑器的 WebView、而且编辑栏正显示着）返回 nil，其它情况照旧调原来的实现。
 //    - 每个类只换一次；不换实例的 isa（不用 `object_setClass`），不动别的方法。
-//    - 标记是挂在内容视图上的关联对象，只有编辑器的 WebView 会被标上，随视图一起释放。
+//    - 标记是挂在内容视图上的关联对象，只有编辑器的 WebView 会被标上（[setHidden]），随视图一起释放。
 //    - 找不到内容视图或这个方法（系统改了内部结构）时直接返回：辅助栏照旧出现，其它不受影响。
 
-/// 笔记编辑器用的 WKWebView：不要键盘上方的表单辅助栏。
+/// 笔记编辑器用的 WKWebView：编辑栏显示着的时候不要键盘上方的表单辅助栏。
+/// 编辑栏只管笔记正文：AI 面板的输入框、白板的文字、幻灯片的文本框等地方没有编辑栏，这时照旧用系统的辅助栏（✓ 收起键盘）。
 final class NoteEditorWKWebView: WKWebView {
-    override var inputAccessoryView: UIView? { nil }
+    var hidesInputAccessory = false
+    override var inputAccessoryView: UIView? { hidesInputAccessory ? nil : super.inputAccessoryView }
 }
 
 @MainActor
@@ -28,13 +30,25 @@ enum NoteEditorInputAccessory {
         unsafeBitCast(NSSelectorFromString("nf_editorHidesInputAccessory"), to: UnsafeRawPointer.self)
     }
 
-    /// 让 [webView] 的内容视图不再提供表单辅助栏。可以重复调用。
-    static func suppress(in webView: WKWebView) {
-        guard let content = webView.scrollView.subviews.first(where: {
-            NSStringFromClass(type(of: $0)).hasPrefix("WKContent")
-        }) else { return }
+    /// 编辑栏显示 / 隐藏时调：显示着就不要系统的辅助栏，隐藏了就还给系统。键盘开着时让它马上换。
+    static func setHidden(_ hidden: Bool, in webView: WKWebView) {
+        (webView as? NoteEditorWKWebView)?.hidesInputAccessory = hidden
+        guard let content = contentView(of: webView) else { return }
         let key = flagKey()
-        objc_setAssociatedObject(content, key, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        let current = (objc_getAssociatedObject(content, key) as? NSNumber)?.boolValue ?? false
+        guard current != hidden else { return }
+        objc_setAssociatedObject(content, key, NSNumber(value: hidden), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        if content.isFirstResponder { content.reloadInputViews() }
+    }
+
+    private static func contentView(of webView: WKWebView) -> UIView? {
+        webView.scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).hasPrefix("WKContent") })
+    }
+
+    /// 换掉 [webView] 的内容视图那个类的 `inputAccessoryView` 读取方法（每个类一次），之后由 [setHidden] 控制。可以重复调用。
+    static func suppress(in webView: WKWebView) {
+        guard let content = contentView(of: webView) else { return }
+        let key = flagKey()
 
         let contentClass: AnyClass = type(of: content)
         guard !patched.contains(ObjectIdentifier(contentClass)) else { return }
@@ -46,7 +60,7 @@ enum NoteEditorInputAccessory {
         // 原来的实现：这个类自己的，或从父类（最终是 UIResponder）继承来的。
         let original = unsafeBitCast(method_getImplementation(method), to: Getter.self)
         let replacement: @convention(block) (AnyObject) -> UIView? = { object in
-            if objc_getAssociatedObject(object, key) != nil { return nil }
+            if (objc_getAssociatedObject(object, key) as? NSNumber)?.boolValue == true { return nil }
             return original(object, selector)
         }
         let implementation = imp_implementationWithBlock(unsafeBitCast(replacement, to: AnyObject.self))
