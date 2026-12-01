@@ -259,24 +259,17 @@ Vercel's `iad1` and Neon's `aws-us-east-1` are both in the US East, so network l
 
 ### Running locally
 
-Use Node.js 24.x (the same as Vercel). Prepare `.env` and a local PostgreSQL first, then start the app.
+Use Node.js 24.x (the same as Vercel). Prepare `.env` first, then start the app.
 
-The current development environment uses the `notefable-pg18-dev` container in Docker Desktop (PostgreSQL 18.4, port 5432). Open Docker Desktop first, then start the container:
+The current development environment connects to a dedicated Neon branch `local/notefable` (PostgreSQL 18, database `neondb`, schema `notefable`), isolated from the `production` branch. No local Docker PostgreSQL container is required.
 
-```bash
-docker start notefable-pg18-dev
-docker exec notefable-pg18-dev pg_isready
-```
-
-Local uses a separate `notefable` database and production uses the Neon `neondb` database; on both sides the tables are in the `notefable` schema (fixed in code). A new machine needs its own database and account; the commands above only start an existing container.
-
-Example local `.env` connection:
+Example `.env` connection:
 
 ```bash
-DATABASE_URL="postgresql://user:password@localhost:5432/notefable"
+DATABASE_URL="postgresql://user:password@ep-...-pooler.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require"
 ```
 
-After confirming that `DATABASE_URL` points to the local database, run:
+After confirming that `DATABASE_URL` points to the development branch, run:
 
 ```bash
 npm ci
@@ -288,7 +281,7 @@ npm run dev
 Default address: `http://localhost:3000`
 
 > **Troubleshooting**:
-> - If the page opens but `/api/sessions` returns `503 Database is unavailable.`, check Docker Desktop, the database container and the connection URL (a page that loads does not mean the database is connected).
+> - If the page opens but `/api/sessions` returns `503 Database is unavailable.`, check your network connection, the Neon branch status and the connection URL (a page that loads does not mean the database is connected).
 > - The app prefers same-named variables in `.env.local`, while the Prisma CLI reads `.env` through `dotenv/config`; keep `DATABASE_URL` in `.env` or the process environment only, and do not override it in `.env.local` with a different database.
 
 ### Environment variables

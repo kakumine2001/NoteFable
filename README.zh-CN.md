@@ -259,24 +259,17 @@ Vercel 的 `iad1` 与 Neon 的 `aws-us-east-1` 同在美国东部，网络延迟
 
 ### 本地启动
 
-使用 Node.js 24.x（与 Vercel 一致）。先准备 `.env` 和本地 PostgreSQL，再启动应用。
+使用 Node.js 24.x（与 Vercel 一致）。先准备 `.env`，再启动应用。
 
-当前开发环境使用 Docker Desktop 中的 `notefable-pg18-dev` 容器（PostgreSQL 18.4，端口 5432）。先打开 Docker Desktop，再启动容器：
+当前开发环境连接 Neon 的独立分支 `local/notefable`（PostgreSQL 18，数据库 `neondb`，schema `notefable`），与生产分支 `production` 隔离，无需启动本地 Docker PostgreSQL 容器。
 
-```bash
-docker start notefable-pg18-dev
-docker exec notefable-pg18-dev pg_isready
-```
-
-本地使用独立 `notefable` 库，生产使用 Neon `neondb` 库，两边的表都在 `notefable` schema（代码固定）。新机器需自行准备独立库和账户；上述命令仅启动已有容器。
-
-本地 `.env` 连接示例：
+`.env` 连接示例：
 
 ```bash
-DATABASE_URL="postgresql://user:password@localhost:5432/notefable"
+DATABASE_URL="postgresql://user:password@ep-...-pooler.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require"
 ```
 
-确认 `DATABASE_URL` 指向本地数据库后执行：
+确认 `DATABASE_URL` 指向开发分支后执行：
 
 ```bash
 npm ci
@@ -288,7 +281,7 @@ npm run dev
 默认访问：`http://localhost:3000`
 
 > **排查提示**：
-> - 页面可打开但 `/api/sessions` 返回 `503 Database is unavailable.` 时，检查 Docker Desktop、数据库容器与连接地址（页面加载成功不代表数据库已连通）。
+> - 页面可打开但 `/api/sessions` 返回 `503 Database is unavailable.` 时，检查网络连接、Neon 分支状态与连接地址（页面加载成功不代表数据库已连通）。
 > - 应用优先读取 `.env.local` 同名变量，而 Prisma CLI 通过 `dotenv/config` 读 `.env`；请将 `DATABASE_URL` 统一保留在 `.env` 或进程环境中，勿在 `.env.local` 覆盖成不同数据库。
 
 ### 环境变量
