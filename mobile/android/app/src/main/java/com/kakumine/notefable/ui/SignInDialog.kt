@@ -96,18 +96,17 @@ fun SignInButton(
     subtle: Boolean = false,
 ) {
     if (subtle) {
-        val cardShape = if (shape == RoundedCornerShape(6.dp)) RoundedCornerShape(9.dp) else shape
-        val cardShadow = Sm.pick(Color(0x0D0F172A), Color(0x40000000))
+        val cardShape = if (shape == RoundedCornerShape(6.dp)) RoundedCornerShape(10.dp) else shape
+        val cardBg = Sm.pick(Sm.Hover, Color(0x12FFFFFF))
         Row(
             modifier.fillMaxWidth().height(42.dp)
-                .shadow(1.dp, cardShape, ambientColor = cardShadow, spotColor = cardShadow)
-                .clip(cardShape).background(Sm.Surface).border(1.dp, Sm.BorderStrong, cardShape)
+                .clip(cardShape).background(cardBg).border(1.dp, Sm.Border, cardShape)
                 .clickable(onClick = onClick).semantics { role = Role.Button }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
             LucideIcon(Lucide.CircleUser, 16.dp, Sm.Muted)
-            Text(stringResource(R.string.sign_in), color = Sm.Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(stringResource(R.string.sign_in), color = Sm.Ink, fontSize = 15.sp, fontWeight = FontWeight(560), maxLines = 1)
         }
     } else {
         Box(

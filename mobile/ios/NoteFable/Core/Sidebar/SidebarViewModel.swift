@@ -32,6 +32,8 @@ struct SidebarUiState: Equatable, Sendable {
     var projectsFailed = false
     /// 折叠着的项目。和网页一样只记在内存里。
     var collapsed: Set<String> = []
+    /// 折叠着的聊天分区（"pinned" / "projects" / "chats"）。
+    var collapsedSections: Set<String> = []
     /// 有一次 POST /api/sessions/reorder 还没完（网页 reorderChatBusy）：这时再排序会提示等上一次完成。
     var reorderBusy = false
     /// 正在移动的聊天：这些行不能拖（网页每个 ReorderRowButton 自己的 busy）。
@@ -229,8 +231,21 @@ final class SidebarViewModel {
         if state.collapsed.contains(id) { state.collapsed.remove(id) } else { state.collapsed.insert(id) }
     }
 
+    func toggleSection(_ key: String) {
+        if state.collapsedSections.contains(key) {
+            state.collapsedSections.remove(key)
+        } else {
+            state.collapsedSections.insert(key)
+        }
+    }
+
+    func expandSection(_ key: String) {
+        state.collapsedSections.remove(key)
+    }
+
     private func expand(_ id: String) {
         if state.collapsed.contains(id) { state.collapsed.remove(id) }
+        state.collapsedSections.remove("projects")
     }
 
     func dismissCreateError() {
@@ -291,7 +306,11 @@ final class SidebarViewModel {
                     return next
                 }
             }
-            if let projectId, unpin { self.expand(projectId) }
+            if let projectId, unpin {
+                self.expand(projectId)
+            } else if projectId == nil, unpin {
+                self.expandSection("chats")
+            }
         }
     }
 
@@ -418,6 +437,7 @@ final class SidebarViewModel {
                 patchProjects { state in
                     state.projects.append(project)
                     state.projectsFailed = false
+                    state.collapsedSections.remove("projects")
                 }
             }
             return (project, nil)

@@ -1,11 +1,12 @@
 import SwiftUI
 
-// 侧栏的笔记部分（网页 NotesSidebar，手机尺寸；Android ui/NotesUi.kt 的 NotesDrawerBody）。头部、Chat / Note 切换和底部的账号由 Root 放。
-// 从上到下：“新建”、Search 行、可滚动的列表（FAVORITES → PROJECTS 和各项目 → 分区：笔记 / 白板 / 幻灯片）、最下面的“导入 Markdown”和回收站两行。
-// 笔记行长按标题后可以拖动排序（Features/Shared/ReorderDragUI.swift）：放到别的笔记前 / 后是排序，放到项目行上移进项目，
-// 放到分区标题上移出项目（只接受同一分区的页面，Core 的 noteDropRules）。
+// 侧栏的工作区部分（网页 NotesSidebar，#287 现代极简重设计）：
+// - Favorites / Projects / Notes / Whiteboards / Slides 全部支持轻点标题折叠/展开；无彩色徽章、无计数胶囊、无水平分割线。
+// - 页面行与收藏行：静谧单色类型图标（自定义表情/图片照常显示）+ 15pt 标题，无行尾常驻 "+" / "..." / 铅笔 / 星星，
+//   全部收进原生 .contextMenu（长按菜单），页面行同时支持系统拖放排序（.reorderSystemDrag）与无障碍操作。
+// - 项目行：右侧仅保留单个安静系统菜单 "..."（含新建页面 / 用 AI 生成 / 导入 PPTX / 重命名 / 删除），并支持长按菜单。
 
-/// 抽屉里的工作区部分（嵌入统一抽屉的共享 ScrollView）。
+/// 抽屉里的工作区部分。
 @MainActor
 struct NotesDrawerBody: View {
     @Environment(AppEnvironment.self) private var app
@@ -23,15 +24,18 @@ struct NotesDrawerBody: View {
         VStack(alignment: .leading, spacing: 0) {
             NotesDrawerList(busy: busy, reorder: reorder, dialog: $dialog)
                 .padding(.horizontal, 10)
-                .reorderContainer(reorder, onStart: { [reorder] _ in
+                .reorderContainer(reorder, systemDrag: true, onStart: { [reorder] _ in
                     NoteReorderOrigin.shared.surface = .drawer
                     reorder.rules = { noteDropRules(notes.state) }
                     notes.dismissReorderError()
                 }) { id, target in
                     notes.drop(id, on: target)
                 }
+                .onAppear {
+                    reorder.rules = { noteDropRules(notes.state) }
+                }
 
-            // 工具区（导入 Markdown、回收站）。
+            // 工具区（导入 Markdown、回收站），靠留白自然区隔。
             VStack(spacing: 1) {
                 NotesSidebarActionRow(icon: Lucide.upload, title: L("import_markdown")) { importing = true }
                     .disabled(busy)
@@ -41,13 +45,11 @@ struct NotesDrawerBody: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.top, 8)
+            .padding(.top, 14)
             .padding(.bottom, 12)
         }
-        // 选好文件就切到工作区并收起抽屉，导入完打开第一篇。
         .noteMarkdownImporter(isPresented: $importing) { router.selectTab(.workspace) }
         .notesDialogs($dialog)
-        // 登录 / 退出后：旧身份的笔记对话框关掉（网页换身份会重新加载页面）。
         .onChange(of: app.identityGeneration) { _, _ in dialog = nil }
     }
 }
@@ -61,55 +63,52 @@ private struct NotesDrawerList: View {
     @Binding var dialog: NotesDialogState?
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
+    @State private var favoritesCollapsed = false
+    @State private var projectsCollapsed = false
 
     var body: some View {
         let state = app.notes.state
         let favorites = state.favorites
         VStack(alignment: .leading, spacing: 0) {
-            // Favorites（在 Projects 上面，带琥珀星标徽章 + 数量胶囊）：收藏的页面，平铺、不能拖，右侧“从收藏中移除”。
             if !favorites.isEmpty {
-                HStack(spacing: 6) {
-                    SidebarSectionBadge(icon: Lucide.star, background: Sm.kindFavSoft, iconColor: Sm.kindFav)
-                    NotesSectionLabel(L("pg_favorites"))
-                    NotesCountPill(count: favorites.count)
-                    Spacer(minLength: 0)
+                SidebarSectionHeading(
+                    title: L("pg_favorites"),
+                    isOpen: !favoritesCollapsed,
+                    isFirst: true,
+                    onToggle: { favoritesCollapsed.toggle() }
+                )
+                if !favoritesCollapsed {
+                    ForEach(favorites) { page in
+                        NotesDrawerFavoriteRow(page: page, busy: busy, dialog: $dialog)
+                    }
                 }
-                .padding(.horizontal, 6)
-                .padding(.top, 12)
-                .padding(.bottom, 6)
-                ForEach(favorites) { page in
-                    NotesDrawerFavoriteRow(page: page, busy: busy, dialog: $dialog)
+            }
+
+            SidebarSectionHeading(
+                title: L("projects"),
+                isOpen: !projectsCollapsed,
+                isFirst: favorites.isEmpty,
+                onToggle: { projectsCollapsed.toggle() }
+            ) {
+                NFIconButton(Lucide.plus, label: L("new_project"), size: 36, iconSize: 15, color: Sm.muted, cornerRadius: 8) {
+                    projectsCollapsed = false
+                    dialog = .newGroup
                 }
             }
-            if !favorites.isEmpty {
-                SidebarSectionDivider()
-            }
-            // “Projects”分区标题（文件夹徽章 + 高对比标题 + 数量胶囊 + 右侧 40 的“新项目”按钮）。
-            HStack(spacing: 6) {
-                SidebarSectionBadge(icon: Lucide.folder, background: Sm.countBg, iconColor: Sm.sectionTitle)
-                NotesSectionLabel(L("projects"))
-                if !state.groups.isEmpty {
-                    NotesCountPill(count: state.groups.count)
+            if !projectsCollapsed {
+                ForEach(state.groups) { group in
+                    groupSection(group, state)
                 }
-                Spacer(minLength: 0)
-                NFIconButton(Lucide.plus, label: L("new_project"), iconSize: 15, color: Sm.tabMuted) { dialog = .newGroup }
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 2)
-            .padding(.top, favorites.isEmpty ? 12 : 0)
-            .padding(.bottom, 4)
-            ForEach(state.groups) { group in
-                groupSection(group, state)
-            }
-            // 改图标失败的提示在 NOTES 标签上方，左右 8、12 红字。
+
             if state.iconError {
                 Text(L("em_note_icon_failed"))
                     .font(.nf(12))
                     .nfLineHeight(16, fontSize: 12)
                     .foregroundStyle(Sm.danger)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 12)
             }
-            // 分区（网页 notes-sidebar 的分区）：不在项目里的最上层页面按类型分开。标题是“移出项目”的投放区，只接受同一分区的页面。
+
             ForEach(state.sections, id: \.kind) { section in
                 sectionView(section, state)
             }
@@ -117,15 +116,12 @@ private struct NotesDrawerList: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 一个分区：标题（折叠箭头、“+”），展开时下面是它最上层的页面。
     @ViewBuilder
     private func sectionView(_ section: WorkspaceSection, _ state: NotesUiState) -> some View {
         let notes = app.notes
         let isOpen = !state.collapsedSections.contains(section.kind)
-        SidebarSectionDivider()
         NotesSectionHeading(
             kind: section.kind,
-            count: section.count,
             isOpen: isOpen,
             busy: busy,
             onToggle: { notes.toggleSection(section.kind) },
@@ -140,21 +136,20 @@ private struct NotesDrawerList: View {
             }
             if section.kind == .note && state.pages.isEmpty && state.loaded {
                 Text(L("notes_list_empty"))
-                    .font(.nf(12))
-                    .nfLineHeight(20, fontSize: 12)
-                    .foregroundStyle(Sm.muted)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 12)
+                    .font(.nf(13))
+                    .nfLineHeight(20, fontSize: 13)
+                    .foregroundStyle(Sm.faint)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
             }
         }
     }
 
-    /// 一个项目：项目行（同时是“移进这个项目”的投放区），展开时下面是它最上层的笔记。
     @ViewBuilder
     private func groupSection(_ group: NoteGroupSummary, _ state: NotesUiState) -> some View {
         let members = state.members(group.id)
         let isOpen = !state.collapsed.contains(group.id)
-        groupRow(group, count: state.memberCount(group.id), isOpen: isOpen)
+        groupRow(group, state: state, isOpen: isOpen)
             .reorderDropZone(group.id, in: reorder)
         if isOpen {
             VStack(alignment: .leading, spacing: 0) {
@@ -163,7 +158,7 @@ private struct NotesDrawerList: View {
                         .font(.nf(12))
                         .nfLineHeight(16, fontSize: 12)
                         .foregroundStyle(Sm.faint)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                 }
                 ForEach(members) { page in
@@ -174,63 +169,91 @@ private struct NotesDrawerList: View {
         }
     }
 
-    /// 项目行（.notion-session-row + .chat-project-toggle）：高 44；展开箭头 14、文件夹 15、名称 14 / 500、数量 12 浅灰；
-    /// 右侧重命名（铅笔 13）和删除（垃圾桶 14）两个 25.6 的小按钮，触屏上常显。
-    private func groupRow(_ group: NoteGroupSummary, count: Int, isOpen: Bool) -> some View {
+    /// 项目行：折叠箭头 + 文件夹 + 名称 15/500，右侧收进单个安静系统菜单 "..."，并支持长按菜单。
+    private func groupRow(_ group: NoteGroupSummary, state: NotesUiState, isOpen: Bool) -> some View {
         let notes = app.notes
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return HStack(spacing: 0) {
             Button {
                 notes.toggleGroup(group.id)
             } label: {
-                HStack(spacing: 6) {
-                    LucideIcon(isOpen ? Lucide.chevronDown : Lucide.chevronRight, size: 13.5, color: Sm.faint)
-                    LucideIcon(Lucide.folder, size: 14.5, color: Sm.text)
+                HStack(spacing: 7) {
+                    LucideIcon(isOpen ? Lucide.chevronDown : Lucide.chevronRight, size: 13, color: Sm.faint)
+                    LucideIcon(Lucide.folder, size: 15, color: Sm.muted)
                     Text(group.name)
-                        .font(.nf(14, weight: 500))
-                        .nfLineHeight(20, fontSize: 14)
+                        .font(.nf(15, weight: 500))
+                        .nfLineHeight(21, fontSize: 15)
                         .foregroundStyle(Sm.text)
                         .lineLimit(1)
-                    NotesCountPill(count: count)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.pressable(cornerRadius: 8))
-            // 项目的“+”（网页项目行的 NewPageButton）：在这个项目的最上层新建，能建几种类型时先选类型。
-            let newLabel = L("ws_new_page_in", group.name)
-            NewPageMenuAnchor(
-                kinds: notes.state.kinds,
-                label: newLabel,
-                onCreate: { kind in
-                    router.createNote(kind: kind, groupId: group.id)
-                },
-                onGenerate: {
-                    router.openAiGenerate(AiGenerateTarget(groupId: group.id))
-                },
-                onImportPptx: {
-                    router.openPptxImport(PptxImportTarget(groupId: group.id))
-                }
-            ) {
-                NoteRowActionLabel(icon: Lucide.plus, iconSize: 14)
+            .buttonStyle(.pressable(cornerRadius: 0))
+
+            Menu {
+                groupMenuItems(group, kinds: state.kinds)
+            } label: {
+                LucideIcon(Lucide.moreHorizontal, size: 16, strokeWidth: 2, color: Sm.faint)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
-            .disabled(busy)
-            NoteRowAction(icon: Lucide.pencil, iconSize: 13, label: L("rename_name", group.name)) {
-                dialog = .renameGroup(group)
-            }
-            NoteRowAction(icon: Lucide.trash2, iconSize: 14, label: L("delete_project_name", group.name)) {
-                dialog = .deleteGroup(group)
-            }
+            .accessibilityLabel(L("sb_actions_for_project", group.name))
+            .padding(.trailing, 2)
         }
         .frame(minHeight: 44)
+        .clipShape(shape)
+        .contentShape(.contextMenuPreview, shape)
+        .contextMenu {
+            groupMenuItems(group, kinds: state.kinds)
+                .environment(app)
+                .environment(router)
+        }
+    }
+
+    @ViewBuilder
+    private func groupMenuItems(_ group: NoteGroupSummary, kinds: [PageKind]) -> some View {
+        ForEach(kinds, id: \.self) { kind in
+            Button {
+                router.createNote(kind: kind, groupId: group.id)
+            } label: {
+                NFMenuLabel(title: L(kinds.count > 1 ? pageKindLabel(kind) : pageKindNewLabel(kind)), icon: pageKindIcon(kind))
+            }
+            .disabled(busy)
+        }
+        Button {
+            router.openAiGenerate(AiGenerateTarget(groupId: group.id))
+        } label: {
+            NFMascotMenuLabel(title: L("slides_generate_with_ai"), icon: app.appIcon.icon)
+        }
+        .disabled(busy)
+        if kinds.contains(.slides) {
+            Button {
+                router.openPptxImport(PptxImportTarget(groupId: group.id))
+            } label: {
+                NFMenuLabel(title: L("slides_import_pptx"), icon: Lucide.upload)
+            }
+            .disabled(busy)
+        }
+        Divider()
+        Button {
+            dialog = .renameGroup(group)
+        } label: {
+            NFMenuLabel(title: L("rename_project"), icon: Lucide.pencil)
+        }
+        Button(role: .destructive) {
+            dialog = .deleteGroup(group)
+        } label: {
+            NFMenuLabel(title: L("delete_project"), icon: Lucide.trash2)
+        }
     }
 }
 
 // MARK: - 子页面的树
 
-/// 一篇笔记和它展开的子页面（网页 .notes-subpages = .notes-group-members）：展开时子页面在父页面下，左距 12、1px 竖线、内左距 4；
-/// 没有子页面时是“No pages inside”（13 浅灰，内边距 6×8）。打开着的笔记的祖先总是展开（`NotesUiState.isExpanded`）。
 @MainActor
 private struct NotesDrawerTree: View {
     let page: NotePageSummary
@@ -251,7 +274,7 @@ private struct NotesDrawerTree: View {
                         .font(.nf(13))
                         .nfLineHeight(19.5, fontSize: 13)
                         .foregroundStyle(Sm.faint)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                 }
                 ForEach(kids) { child in
@@ -265,9 +288,8 @@ private struct NotesDrawerTree: View {
 
 // MARK: - 笔记行
 
-/// 笔记行：高 44、圆角 6.4；展开箭头（20×28、左距 2、Chevron 14 浅灰）；图标按钮 40（表情 15 或页面类型图标 15 灰，点开表情选择器）；
-/// 标题 14（长按它拖动排序）；右侧“在里面新建”“移到项目”“移到回收站”三个 25.6 的小按钮。当前打开的行浅蓝底加行首的蓝条。
-/// 拖动中被拖的行半透明，目标行上 / 下 2px 蓝线（这时不画蓝条）。
+/// 页面行（高 44、圆角 10）：展开箭头 + 静谧单色图标（自定义表情/图片照常显示）+ 15pt 标题，无行尾常驻按钮。
+/// 长按弹出原生 Liquid Glass 菜单（含新建子页面 / 重命名 / 收藏 / 移动 / 回收站），按住拖动排序 / 移入项目。
 @MainActor
 private struct NotesDrawerRow: View {
     let page: NotePageSummary
@@ -284,52 +306,28 @@ private struct NotesDrawerRow: View {
         let state = notes.state
         let active = state.open?.id == page.id
         let line = reorder.dropLine(page.id)
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let iconTint = pageKindColor(page.kind)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let iconTint = active ? Sm.ink : Sm.muted
+        let dragLocked = busy || state.moveBusy.contains(page.id)
         HStack(spacing: 0) {
             toggle
             if active || page.locked {
-                // 打开着的笔记：图标由编辑器保存，这里只显示，点它和点行一样。锁定的页面也不能在这里改图标。
                 Button {
                     openNote()
                 } label: {
-                    NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 30, glyph: 15, color: iconTint)
+                    NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 28, glyph: 15, color: iconTint, strokeWidth: 1.8)
                 }
                 .buttonStyle(.pressable(pressedBackground: nil))
                 .disabled(busy)
                 .accessibilityHidden(true)
             } else {
-                iconButton
+                iconButton(tint: iconTint)
             }
-            title(active: active, locked: busy || state.moveBusy.contains(page.id))
-            NewPageMenuAnchor(
-                kinds: state.kinds,
-                label: L("pg_add_page_inside_title", page.title),
-                onCreate: { kind in
-                    router.createNote(parentId: page.id, kind: kind)
-                },
-                onGenerate: {
-                    router.openAiGenerate(AiGenerateTarget(parentId: page.id))
-                },
-                onImportPptx: {
-                    router.openPptxImport(PptxImportTarget(parentId: page.id))
-                }
-            ) {
-                NoteRowActionLabel(icon: Lucide.plus, iconSize: 14)
-            }
-            .disabled(busy)
-            let menuLabel = L("sb_actions_for_title", page.title)
-            Menu {
-                NoteRowMenuItems(page: page, dialog: $dialog)
-            } label: {
-                NoteRowActionLabel(icon: Lucide.ellipsis, iconSize: 14)
-            }
-            .disabled(busy)
-            .accessibilityLabel(menuLabel)
+            title(active: active, kinds: state.kinds)
         }
         .padding(.leading, 4)
-        .frame(minHeight: 42)
-        // 插入线自己画在圆角里面（和聊天行一样）。
+        .padding(.trailing, 10)
+        .frame(minHeight: 44)
         .overlay(alignment: .top) {
             if line.before { ReorderDropLine() }
         }
@@ -337,7 +335,17 @@ private struct NotesDrawerRow: View {
             if line.after { ReorderDropLine() }
         }
         .clipShape(shape)
-        .sidebarActiveRow(active: active, accent: iconTint, cornerRadius: 12)
+        .sidebarActiveRow(active: active, cornerRadius: 10)
+        .contentShape(.contextMenuPreview, shape)
+        .contentShape(.dragPreview, shape)
+        .contextMenu {
+            NoteRowMenuItems(page: page, kinds: state.kinds, busy: busy, dialog: $dialog)
+                .environment(app)
+                .environment(router)
+        }
+        .reorderSystemDrag(page.id, in: reorder, locked: dragLocked) {
+            dragPreview(tint: iconTint)
+        }
         .reorderRow(page.id, in: reorder, showsDropLine: false)
         .reorderError(errorText(state)) { notes.dismissReorderError() }
     }
@@ -346,31 +354,41 @@ private struct NotesDrawerRow: View {
         router.openNote(page.id, title: page.title, icon: page.icon, kind: page.kind)
     }
 
-    /// 展开箭头（.notes-row-toggle）。
+    private func dragPreview(tint: Color) -> some View {
+        HStack(spacing: 6) {
+            NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 24, glyph: 15, color: tint, strokeWidth: 1.8)
+            Text(page.title)
+                .font(.nf(15, weight: 560))
+                .foregroundStyle(Sm.ink)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .frame(maxWidth: 280, alignment: .leading)
+        .background(Sm.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
     private var toggle: some View {
         let notes = app.notes
         return Button {
             notes.toggleExpanded(page.id)
         } label: {
-            LucideIcon(expanded ? Lucide.chevronDown : Lucide.chevronRight, size: 13.5, color: Sm.faint)
-                .frame(width: 18, height: 28)
+            LucideIcon(expanded ? Lucide.chevronDown : Lucide.chevronRight, size: 13, color: Sm.faint)
+                .frame(width: 20, height: 30)
         }
-        .buttonStyle(.pressable(cornerRadius: 4))
-        .padding(.leading, 1)
+        .buttonStyle(.pressable(cornerRadius: 5))
         .accessibilityLabel(expanded ? L("pg_collapse_title", page.title) : L("pg_expand_title", page.title))
     }
 
-    /// 图标按钮 30×36（圆角 4），点开表情选择器（aria-label "Change icon of {title}"）；忙时禁用。
-    /// 只用于没打开的笔记（`NotesViewModel.changeIcon`，PUT /api/pages/:id/icon）。
-    private var iconButton: some View {
+    private func iconButton(tint: Color) -> some View {
         let notes = app.notes
         let pageId = page.id
         return Button {
             picking.toggle()
         } label: {
-            NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 30, glyph: 15, color: pageKindColor(page.kind))
+            NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 28, glyph: 15, color: tint, strokeWidth: 1.8)
         }
-        .buttonStyle(.pressable(background: picking ? Sm.hover : Color.clear, cornerRadius: 4))
+        .buttonStyle(.pressable(background: picking ? Sm.hover : Color.clear, cornerRadius: 5))
         .disabled(busy)
         .accessibilityLabel(L("em_change_icon_of", page.title))
         .emojiPicker(isPresented: $picking, current: page.icon) { icon in
@@ -378,28 +396,45 @@ private struct NotesDrawerRow: View {
         }
     }
 
-    /// 标题：点一下打开，长按后拖动排序（网页的拖动元是标题按钮，图标按钮在它外面）。
-    private func title(active: Bool, locked: Bool) -> some View {
-        Button {
+    private func title(active: Bool, kinds: [PageKind]) -> some View {
+        let fav = page.favoritedAt != nil
+        return Button {
             if !reorder.swallowsTap() { openNote() }
         } label: {
             Text(page.title)
-                .font(.nf(14, weight: active ? 600 : 400))
-                .nfLineHeight(20, fontSize: 14)
+                .font(.nf(15, weight: active ? 560 : 420))
+                .nfLineHeight(21, fontSize: 15)
                 .foregroundStyle(active ? Sm.ink : Sm.text)
                 .lineLimit(1)
-                .padding(.leading, 4)
-                .padding(.trailing, 6)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                .padding(.leading, 5)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.pressable(cornerRadius: 0))
         .disabled(busy)
         .accessibilityAddTraits(active ? .isSelected : [])
-        .reorderHandle(page.id, in: reorder, locked: locked)
+        .accessibilityActions {
+            if !busy {
+                ForEach(kinds, id: \.self) { kind in
+                    Button(L(kinds.count > 1 ? pageKindLabel(kind) : pageKindNewLabel(kind))) {
+                        router.createNote(parentId: page.id, kind: kind)
+                    }
+                }
+                if !page.locked {
+                    Button(L("sb_rename")) { dialog = .renamePage(page) }
+                }
+                Button(L(fav ? "pg_remove_from_favorites" : "pg_add_to_favorites")) {
+                    let notes = app.notes
+                    let id = page.id
+                    Task { @MainActor in _ = await notes.setFavorite(id, !fav) }
+                }
+                Button(L("pg_move_to")) { dialog = .move(pageId: page.id) }
+                Button(L("move_to_trash")) { dialog = .trashNote(page) }
+            }
+        }
     }
 
-    /// 这一篇的拖动失败提示（只在发起拖动的列表里显示）。
     private func errorText(_ state: NotesUiState) -> String? {
         guard let failure = state.reorderError, failure.id == page.id,
               NoteReorderOrigin.shared.surface == .drawer else { return nil }
@@ -409,15 +444,46 @@ private struct NotesDrawerRow: View {
 
 // MARK: - 收藏的行
 
-/// 笔记行的“...”操作菜单（系统原生 Liquid Glass 菜单）：改名、收藏/取消收藏、移到项目、移到回收站。
+/// 页面行的原生 Liquid Glass 长按菜单：在里面新建、改名、收藏/取消收藏、移到项目、移到回收站。
 @MainActor
 private struct NoteRowMenuItems: View {
     let page: NotePageSummary
+    let kinds: [PageKind]
+    let busy: Bool
     @Binding var dialog: NotesDialogState?
     @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
 
     var body: some View {
         let fav = page.favoritedAt != nil
+        Menu {
+            ForEach(kinds, id: \.self) { kind in
+                Button {
+                    router.createNote(parentId: page.id, kind: kind)
+                } label: {
+                    NFMenuLabel(title: L(kinds.count > 1 ? pageKindLabel(kind) : pageKindNewLabel(kind)), icon: pageKindIcon(kind))
+                }
+                .disabled(busy)
+            }
+            Divider()
+            Button {
+                router.openAiGenerate(AiGenerateTarget(parentId: page.id))
+            } label: {
+                NFMascotMenuLabel(title: L("slides_generate_with_ai"), icon: app.appIcon.icon)
+            }
+            .disabled(busy)
+            if kinds.contains(.slides) {
+                Button {
+                    router.openPptxImport(PptxImportTarget(parentId: page.id))
+                } label: {
+                    NFMenuLabel(title: L("slides_import_pptx"), icon: Lucide.upload)
+                }
+                .disabled(busy)
+            }
+        } label: {
+            NFMenuLabel(title: L("pg_add_page_inside"), icon: Lucide.plus)
+        }
+        Divider()
         if !page.locked {
             Button {
                 dialog = .renamePage(page)
@@ -446,7 +512,7 @@ private struct NoteRowMenuItems: View {
     }
 }
 
-/// 右侧重命名（非锁定时）与“从收藏中移除”小按钮（Pencil 13 + StarOff 14）。当前打开的行浮起圆角卡。
+/// 收藏行（高 44、圆角 10）：静谧单色图标 + 15pt 标题，无行尾常驻小图标，长按弹出原生菜单。
 @MainActor
 private struct NotesDrawerFavoriteRow: View {
     let page: NotePageSummary
@@ -459,41 +525,53 @@ private struct NotesDrawerFavoriteRow: View {
         let notes = app.notes
         let active = notes.state.open?.id == page.id
         let pageId = page.id
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        HStack(spacing: 0) {
-            Button {
-                router.openNote(pageId, title: page.title, icon: page.icon, kind: page.kind)
-            } label: {
-                HStack(spacing: 0) {
-                    NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 28, glyph: 15, color: pageKindColor(page.kind))
-                        .padding(.leading, 4)
-                    Text(page.title)
-                        .font(.nf(14, weight: active ? 600 : 400))
-                        .nfLineHeight(20, fontSize: 14)
-                        .foregroundStyle(active ? Sm.ink : Sm.text)
-                        .lineLimit(1)
-                        .padding(.leading, 4)
-                        .padding(.trailing, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+        let iconTint = active ? Sm.ink : Sm.muted
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Button {
+            router.openNote(pageId, title: page.title, icon: page.icon, kind: page.kind)
+        } label: {
+            HStack(spacing: 6) {
+                NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 26, glyph: 15, color: iconTint, strokeWidth: 1.8)
+                Text(page.title)
+                    .font(.nf(15, weight: active ? 560 : 420))
+                    .nfLineHeight(21, fontSize: 15)
+                    .foregroundStyle(active ? Sm.ink : Sm.text)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.pressable(cornerRadius: 0))
-            .disabled(busy)
-            if !page.locked {
-                NoteRowAction(icon: Lucide.pencil, iconSize: 13, label: L("rename_name", page.title)) {
-                    dialog = .renamePage(page)
-                }
-                .disabled(busy)
-            }
-            NoteRowAction(icon: Lucide.starOff, iconSize: 14, label: L("pg_remove_title_from_favorites", page.title)) {
-                Task { @MainActor in _ = await notes.setFavorite(pageId, false) }
-            }
-            .disabled(busy)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .padding(.leading, 4)
-        .frame(minHeight: 42)
+        .buttonStyle(.pressable(cornerRadius: 0))
+        .disabled(busy)
         .clipShape(shape)
-        .sidebarActiveRow(active: active, accent: pageKindColor(page.kind), cornerRadius: 12)
+        .sidebarActiveRow(active: active, cornerRadius: 10)
+        .contentShape(.contextMenuPreview, shape)
+        .contextMenu {
+            if !page.locked {
+                Button {
+                    dialog = .renamePage(page)
+                } label: {
+                    NFMenuLabel(title: L("sb_rename"), icon: Lucide.pencil)
+                }
+            }
+            Button {
+                Task { @MainActor in _ = await notes.setFavorite(pageId, false) }
+            } label: {
+                NFMenuLabel(title: L("pg_remove_from_favorites"), icon: Lucide.starOff)
+            }
+        }
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityActions {
+            if !busy {
+                if !page.locked {
+                    Button(L("sb_rename")) { dialog = .renamePage(page) }
+                }
+                Button(L("pg_remove_from_favorites")) {
+                    Task { @MainActor in _ = await notes.setFavorite(pageId, false) }
+                }
+            }
+        }
     }
 }

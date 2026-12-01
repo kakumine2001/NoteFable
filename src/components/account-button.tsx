@@ -94,9 +94,9 @@ export function AccountButton() {
       <button type="button" className="notion-sidebar-action profile-row" title={user.email ?? undefined}
         aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label={`${name} · ${t("Settings")}`}
         onClick={() => { clearSaveError(); setSettingsOpen(true); }}>
-        <UserAvatar user={user} size={22} />
+        <UserAvatar user={user} size={24} />
         <span className="truncate">{name}</span>
-        <Settings size={15} className="ml-auto shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
+        <Settings size={15} strokeWidth={1.75} className="ms-auto shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
       </button>
       {settingsOpen && <SettingsDialog user={user} onClose={() => setSettingsOpen(false)} onSignOut={handleSignOut} />}
     </>

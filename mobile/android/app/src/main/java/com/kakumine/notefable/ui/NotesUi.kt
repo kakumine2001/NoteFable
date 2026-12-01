@@ -46,6 +46,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
@@ -97,6 +98,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -163,13 +165,13 @@ fun WorkspaceSwitch(workspace: Workspace, onChange: (Workspace) -> Unit, modifie
     val label = stringResource(R.string.workspace_mode)
     val fontSize = if (inDrawer) 13.5.sp else 15.sp
     val trackShape = RoundedCornerShape(10.dp)
-    val trackBg = Sm.pick(Color(0x111C202A), Color(0x0FFFFFFF))
+    val trackBg = Sm.pick(Color(0x0E181A20), Color(0x0FFFFFFF))
     Layout(
         content = {
             Segment(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat, fontSize) { onChange(Workspace.Chat) }
             Segment(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes, fontSize) { onChange(Workspace.Notes) }
         },
-        modifier = modifier.fillMaxWidth().height(46.dp).clip(trackShape).background(trackBg).border(1.dp, Sm.Border, trackShape).padding(3.dp)
+        modifier = modifier.fillMaxWidth().height(if (inDrawer) 42.dp else 46.dp).clip(trackShape).background(trackBg).padding(3.dp)
             .semantics { contentDescription = label },
     ) { measurables, constraints ->
         val gap = 2.dp.roundToPx()
@@ -190,24 +192,25 @@ fun WorkspaceSwitch(workspace: Workspace, onChange: (Workspace) -> Unit, modifie
 
 @Composable
 private fun Segment(text: String, icon: List<String>, active: Boolean, fontSize: TextUnit, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(7.2.dp)
-    val segShadow = Sm.pick(Color(0x170F172A), Color(0x59000000))
+    val shape = RoundedCornerShape(7.5.dp)
+    val activeBg = Sm.pick(Sm.Surface, Color(0x1CFFFFFF))
+    val segShadow = Sm.pick(Color(0x100F172A), Color.Transparent)
     Row(
         Modifier.height(40.dp)
-            .then(if (active) Modifier.shadow(1.5.dp, shape, ambientColor = segShadow, spotColor = segShadow) else Modifier)
+            .then(if (active && !Sm.isDark) Modifier.shadow(1.dp, shape, ambientColor = segShadow, spotColor = segShadow) else Modifier)
             .clip(shape)
-            .then(if (active) Modifier.background(Sm.Surface).border(1.dp, Sm.Border, shape) else Modifier)
+            .then(if (active) Modifier.background(activeBg) else Modifier)
             .clickable(onClick = onClick)
             .semantics { role = Role.Button }
-            .padding(horizontal = 5.dp),
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        LucideIcon(icon, 15.dp, if (active) Sm.Blue else Sm.TabMuted)
+        LucideIcon(icon, 14.5.dp, if (active) Sm.Ink else Sm.TabMuted)
         Spacer(Modifier.width(6.dp))
         Text(
             text, color = if (active) Sm.Ink else Sm.TabMuted, fontSize = fontSize,
-            fontWeight = if (active) FontWeight(620) else FontWeight(560),
+            fontWeight = if (active) FontWeight(580) else FontWeight(520),
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -361,38 +364,40 @@ fun NotesDrawerBody(
     val tree = NoteTreeActions(state, onOpen, onMove, onTrash, onChangeIcon, onToggleExpanded, onCreateInside, onRenamePage, onToggleFavorite, onGenerate, onImportPptx)
     val kinds = state.kinds
     val sections = state.sections
+    var favoritesCollapsed by rememberSaveable { mutableStateOf(false) }
+    var projectsCollapsed by rememberSaveable { mutableStateOf(false) }
     // 分区里最上层的行只接受同一分区的页面放在前后（网页 data-drop-kind）；别处的行什么都接受。
     SideEffect {
         drag.rowAccepts.clear()
         sections.forEach { section -> section.roots.forEach { drag.rowAccepts[it.id] = section.kind.wire } }
     }
     Column(modifier) {
-        // 顶部固定操作区（.sidebar-top-actions）：新建 + 搜索，下方 1dp 细线分隔可滚动列表。
-        Column(
-            Modifier.fillMaxWidth()
-                .drawBehind { drawRect(Sm.Border, topLeft = Offset(0f, size.height - 1.dp.toPx()), size = Size(size.width, 1.dp.toPx())) }
-                .padding(bottom = 10.dp),
-        ) {
-            // "新建"（.sidebar-primary-action，手机）：上距 10、高 42、圆角 9、墨色底，左对齐图标 16 + 间距 8 + 15/560 字；多种类型时右侧下拉箭头。
+        // 顶部极简扁平操作区：新建 + 搜索，无重色块、无分隔线。
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
             NewPageMenuAnchor(kinds, stringResource(R.string.ws_new_page), { kind -> onCreate(kind, null) },
-                Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp).fillMaxWidth(),
+                Modifier.padding(horizontal = 10.dp).fillMaxWidth(),
                 onGenerate = onGenerate?.let { { it(AiGenerateTarget()) } },
                 onImportPptx = onImportPptx?.let { { it(null, null) } }) { open ->
                 Row(
-                    Modifier.fillMaxWidth().height(42.dp)
-                        .shadow(1.dp, RoundedCornerShape(9.dp), ambientColor = Color(0x1F0F172A), spotColor = Color(0x1F0F172A))
-                        .clip(RoundedCornerShape(9.dp)).background(if (busy) Sm.Ink.copy(alpha = 0.6f) else Sm.Ink)
+                    Modifier.fillMaxWidth().height(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = !busy, onClick = open)
-                        .padding(horizontal = 11.2.dp),
+                        .semantics { role = Role.Button }
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LucideIcon(Lucide.Plus, 16.dp, Sm.OnInk)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(if (kinds.size > 1) R.string.ws_new else R.string.new_note), color = Sm.OnInk, fontSize = 15.sp, fontWeight = FontWeight(560), modifier = Modifier.weight(1f))
-                    if (kinds.size > 1) LucideIcon(Lucide.ChevronDown, 14.dp, Sm.OnInk.copy(alpha = 0.65f))
+                    LucideIcon(Lucide.Plus, 17.dp, Sm.Ink.copy(alpha = if (busy) 0.4f else 0.88f))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        stringResource(if (kinds.size > 1) R.string.ws_new else R.string.new_note),
+                        color = Sm.Ink.copy(alpha = if (busy) 0.45f else 1f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight(540),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (kinds.size > 1) LucideIcon(Lucide.ChevronDown, 14.dp, Sm.Faint)
                 }
             }
-            // Search 行（Batch 4）：网页侧栏里在"新建"按钮正下方。
             SidebarSearchRow(onSearch)
         }
 
@@ -401,70 +406,73 @@ fun NotesDrawerBody(
                 .onGloballyPositioned { drag.listBounds = it.boundsInWindow() }
                 .verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 16.dp),
         ) {
-            // Favorites（高对比标题 + 琥珀星标徽章 + 数量胶囊）：收藏的页面，平铺、不能拖，右侧"从收藏中移除"。
             val favorites = state.favorites
             if (favorites.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SidebarSectionBadge(Lucide.Star, Sm.KindFavSoft, Sm.KindFav)
-                    Spacer(Modifier.width(7.dp))
-                    Text(stringResource(R.string.pg_favorites), color = Sm.SectionTitle, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight(650), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Spacer(Modifier.width(6.dp))
-                    CountPill(favorites.size)
-                }
-                favorites.forEach { page -> key("fav-" + page.id) { FavoriteRow(page, state.open?.id == page.id, busy, onOpen, onUnfavorite, onRenamePage) } }
-            }
-            // "Projects" 分区标题（徽章 + 高对比标题 + 数量胶囊 + 右侧 40 的"新项目"按钮）。
-            Column(Modifier.fillMaxWidth().sidebarSectionTopDivider(favorites.isNotEmpty())) {
-                Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        SidebarSectionBadge(Lucide.Folder, Sm.CountBg, Sm.SectionTitle)
-                        Spacer(Modifier.width(7.dp))
-                        Text(stringResource(R.string.projects), color = Sm.SectionTitle, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight(650), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (state.groups.isNotEmpty()) {
-                            Spacer(Modifier.width(6.dp))
-                            CountPill(state.groups.size)
-                        }
-                    }
-                    IconSquare(Lucide.Plus, 15.dp, 40.dp, stringResource(R.string.new_project), Sm.TabMuted, onClick = onNewGroup)
-                }
-            }
-            state.groups.forEach { group ->
-                val members = state.members(group.id)
-                val open = group.id !in state.collapsed
-                // 项目行同时是"移进这个项目"的投放区（网页 data-note-group-drop={group.id}）。
-                DisposableEffect(group.id) { onDispose { drag.zones.remove(group.id) } }
-                GroupRow(
-                    group, state.memberCount(group.id), open, onToggle = { onToggleGroup(group.id) }, onRename = { onRenameGroup(group) }, onDelete = { onDeleteGroup(group) },
-                    modifier = Modifier.dropZone(drag.target == DropTarget.Into(group.id)).onGloballyPositioned { drag.zones[group.id] = it.boundsInWindow() },
-                    kinds = kinds, busy = busy, onCreate = { kind -> onCreate(kind, group.id) },
-                    onGenerate = onGenerate?.let { { it(AiGenerateTarget(groupId = group.id)) } },
-                    onImportPptx = onImportPptx?.let { { it(group.id, null) } },
+                SidebarSectionHeading(
+                    title = stringResource(R.string.pg_favorites),
+                    open = !favoritesCollapsed,
+                    isFirst = true,
+                    onToggle = { favoritesCollapsed = !favoritesCollapsed },
                 )
-                if (open) {
-                    // .notes-group-members：左距 10、1px 竖线、内左距 4。
-                    Column(
-                        Modifier.padding(start = 10.dp).fillMaxWidth()
-                            .drawBehind {
-                                val lineW = 1.dp.toPx()
-                                val lineX = if (layoutDirection == LayoutDirection.Rtl) size.width - lineW else 0f
-                                drawRect(Sm.Border, topLeft = Offset(lineX, 0f), size = Size(lineW, size.height))
+                if (!favoritesCollapsed) {
+                    favorites.forEach { page -> key("fav-" + page.id) { FavoriteRow(page, state.open?.id == page.id, busy, onOpen, onUnfavorite, onRenamePage) } }
+                }
+            }
+            SidebarSectionHeading(
+                title = stringResource(R.string.projects),
+                open = !projectsCollapsed,
+                isFirst = favorites.isEmpty(),
+                onToggle = { projectsCollapsed = !projectsCollapsed },
+                trailing = {
+                    val newProject = stringResource(R.string.new_project)
+                    Box(
+                        Modifier.size(36.dp).clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                projectsCollapsed = false
+                                onNewGroup()
                             }
-                            .padding(start = 4.dp),
-                    ) {
-                        if (members.isEmpty()) {
-                            Text(stringResource(R.string.no_notes_in_project), color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+                            .semantics { contentDescription = newProject; role = Role.Button },
+                        Alignment.Center,
+                    ) { LucideIcon(Lucide.Plus, 15.dp, Sm.Muted) }
+                },
+            )
+            if (!projectsCollapsed) {
+                state.groups.forEach { group ->
+                    val members = state.members(group.id)
+                    val open = group.id !in state.collapsed
+                    // 项目行同时是"移进这个项目"的投放区（网页 data-note-group-drop={group.id}）。
+                    DisposableEffect(group.id) { onDispose { drag.zones.remove(group.id) } }
+                    GroupRow(
+                        group, open, onToggle = { onToggleGroup(group.id) }, onRename = { onRenameGroup(group) }, onDelete = { onDeleteGroup(group) },
+                        modifier = Modifier.dropZone(drag.target == DropTarget.Into(group.id)).onGloballyPositioned { drag.zones[group.id] = it.boundsInWindow() },
+                        kinds = kinds, busy = busy, onCreate = { kind -> onCreate(kind, group.id) },
+                        onGenerate = onGenerate?.let { { it(AiGenerateTarget(groupId = group.id)) } },
+                        onImportPptx = onImportPptx?.let { { it(group.id, null) } },
+                    )
+                    if (open) {
+                        Column(
+                            Modifier.padding(start = 12.dp).fillMaxWidth()
+                                .drawBehind {
+                                    val lineW = 1.dp.toPx()
+                                    val lineX = if (layoutDirection == LayoutDirection.Rtl) size.width - lineW else 0f
+                                    drawRect(Sm.Border, topLeft = Offset(lineX, 0f), size = Size(lineW, size.height))
+                                }
+                                .padding(start = 4.dp),
+                        ) {
+                            if (members.isEmpty()) {
+                                Text(stringResource(R.string.no_notes_in_project), color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                            }
+                            members.forEach { page -> key(page.id) { NoteTree(page, busy, rowDrag, tree) } }
                         }
-                        members.forEach { page -> key(page.id) { NoteTree(page, busy, rowDrag, tree) } }
                     }
                 }
             }
-            // 网页：改图标失败的提示在 Notes 标签上方，px-2、12 红字。
             if (state.iconError) {
                 Text(stringResource(R.string.em_note_icon_failed), color = Sm.Danger, fontSize = 12.sp, lineHeight = 16.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Assertive })
+                    modifier = Modifier.padding(horizontal = 10.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Assertive })
             }
-            // 分区（网页 notes-sidebar 的分区）：不在项目里的最上层页面按类型分开。语义色点 + 分区名 + 数量 + 折叠箭头 + "+"。
+            // 分区（笔记 / 白板 / 幻灯片）：静谧可折叠小标题 + 拖放区 + "+"。
             sections.forEach { section ->
                 val zone = sectionZone(section.kind)
                 val open = section.kind !in state.collapsedSections
@@ -475,7 +483,7 @@ fun NotesDrawerBody(
                         onDispose { drag.zones.remove(zone); drag.zoneContainers.remove(zone); drag.zoneAccepts.remove(zone) }
                     }
                     SectionHeading(
-                        section.kind, section.count, open, busy, onToggle = { onToggleSection(section.kind) }, onCreate = { onCreate(section.kind, null) },
+                        section.kind, open, busy, onToggle = { onToggleSection(section.kind) }, onCreate = { onCreate(section.kind, null) },
                         modifier = Modifier.dropZone(drag.targetZone == zone).onGloballyPositioned { drag.zones[zone] = it.boundsInWindow() },
                         onGenerate = onGenerate?.let { { it(AiGenerateTarget(kind = section.kind)) } },
                         onImportPptx = onImportPptx?.takeIf { section.kind == PageKind.Slides }?.let { { it(null, null) } },
@@ -484,19 +492,15 @@ fun NotesDrawerBody(
                 if (open) {
                     section.roots.forEach { page -> key(page.id) { NoteTree(page, busy, rowDrag, tree) } }
                     if (section.kind == PageKind.Note && state.pages.isEmpty() && state.loaded) {
-                        Text(stringResource(R.string.notes_list_empty), color = Sm.Muted, fontSize = 12.sp, lineHeight = 20.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp))
+                        Text(stringResource(R.string.notes_list_empty), color = Faint, fontSize = 13.sp, lineHeight = 20.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
                     }
                 }
             }
         }
 
-        // 工具区（.sidebar-utility-footer）：上方 1dp 细线，静谧灰字（Import Markdown / Trash）。
-        Column(
-            Modifier.fillMaxWidth()
-                .drawBehind { drawRect(Sm.Border, size = Size(size.width, 1.dp.toPx())) }
-                .padding(vertical = 4.dp),
-        ) {
+        // 工具区（.sidebar-utility-footer）：静谧灰字（Import Markdown / Trash），靠留白自然区隔。
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             SidebarAction(Lucide.Upload, stringResource(R.string.import_markdown), enabled = !busy, onClick = onImport)
             SidebarAction(Lucide.Trash2, stringResource(R.string.trash), onClick = onOpenTrash)
         }
@@ -506,87 +510,138 @@ fun NotesDrawerBody(
 @Composable
 private fun SidebarAction(icon: List<String>, text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Row(
-        modifier.padding(horizontal = 10.dp).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
+        modifier.padding(horizontal = 10.dp).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LucideIcon(icon, 15.dp, Sm.TabMuted)
-        Spacer(Modifier.width(8.8.dp))
-        Text(text, color = Sm.TabMuted, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        LucideIcon(icon, 15.dp, Sm.Muted)
+        Spacer(Modifier.width(10.dp))
+        Text(text, color = Sm.Muted, fontSize = 14.sp, fontWeight = FontWeight(480), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-// 项目行（.notion-session-row + .chat-project-toggle）：高 42；展开箭头 14、文件夹 15、名称 14/500、胶囊数量；
-// 右侧新建、重命名、删除三个小按钮。
+// 项目行：折叠箭头 + 文件夹 + 名称 15sp/500，右侧收进单个安静 "..." 菜单（含新建 / 用 AI 生成 / 导入 PPTX / 重命名 / 删除）。
 @Composable
 private fun GroupRow(
-    group: NoteGroupSummary, count: Int, open: Boolean, onToggle: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
+    group: NoteGroupSummary, open: Boolean, onToggle: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
     modifier: Modifier = Modifier,
-    /** 项目的"+"（网页项目行的 NewPageButton）：在这个项目的最上层新建，能建几种类型时先选类型。 */
     kinds: List<PageKind> = listOf(PageKind.Note), busy: Boolean = false, onCreate: (PageKind) -> Unit = {},
     onGenerate: (() -> Unit)? = null,
     onImportPptx: (() -> Unit)? = null,
 ) {
-    Row(modifier.fillMaxWidth().heightIn(min = 42.dp).clip(RoundedCornerShape(8.dp)), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).clickable(onClick = onToggle).padding(horizontal = 4.dp, vertical = 6.dp)
-                .semantics { role = Role.Button },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            LucideIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 13.5.dp, Sm.Faint)
-            LucideIcon(Lucide.Folder, 14.5.dp, Sm.Text)
-            Text(group.name, color = Sm.Text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            CountPill(count)
+    var moreBounds by remember { mutableStateOf<IntRect?>(null) }
+    var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
+    val importPptx = onImportPptx?.takeIf { PageKind.Slides in kinds }
+    Box {
+        Row(modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onToggle).padding(start = 10.dp, end = 6.dp)
+                    .semantics { role = Role.Button },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LucideIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 13.dp, Sm.Faint)
+                Spacer(Modifier.width(7.dp))
+                LucideIcon(Lucide.Folder, 15.dp, Sm.Muted)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    group.name,
+                    color = Sm.Text,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight(500),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+            val menuLabel = stringResource(R.string.sb_actions_for_project, group.name)
+            Box(
+                Modifier.padding(end = 2.dp).size(36.dp).clip(RoundedCornerShape(8.dp))
+                    .onGloballyPositioned { moreBounds = it.boundsInWindow().roundToIntRect() }
+                    .clickable(enabled = !busy) { menuAnchor = moreBounds }
+                    .semantics { contentDescription = menuLabel; role = Role.Button },
+                Alignment.Center,
+            ) { LucideIcon(Lucide.Ellipsis, 16.dp, Sm.Faint) }
         }
-        val newLabel = stringResource(R.string.ws_new_page_in, group.name)
-        NewPageMenuAnchor(kinds, newLabel, onCreate, onGenerate = onGenerate, onImportPptx = onImportPptx) { open -> RowAction(Lucide.Plus, 14.dp, newLabel, enabled = !busy, onClick = open) }
-        RowAction(Lucide.Pencil, 13.dp, stringResource(R.string.rename_name, group.name), onRename)
-        RowAction(Lucide.Trash2, 14.dp, stringResource(R.string.delete_project_name, group.name), onDelete)
+        menuAnchor?.let { anchor ->
+            ActionsMenu(anchor, stringResource(R.string.sb_actions_for_project, group.name), { menuAnchor = null }, animated = true) {
+                kinds.forEach { kind ->
+                    val name = if (kinds.size > 1) pageKindLabel(kind) else newPageLabel(kind)
+                    MenuItem(stringResource(name), pageKindIcon(kind), enabled = !busy) {
+                        menuAnchor = null
+                        onCreate(kind)
+                    }
+                }
+                if (onGenerate != null) {
+                    MenuItem(stringResource(R.string.slides_generate_with_ai), Lucide.FileText, enabled = !busy, leading = { AppIcon(16.dp) }) {
+                        menuAnchor = null
+                        onGenerate()
+                    }
+                }
+                if (importPptx != null) {
+                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, enabled = !busy) {
+                        menuAnchor = null
+                        importPptx()
+                    }
+                }
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
+                MenuItem(stringResource(R.string.rename_project), Lucide.Pencil) {
+                    menuAnchor = null
+                    onRename()
+                }
+                MenuItem(stringResource(R.string.delete_project), Lucide.Trash2, danger = true) {
+                    menuAnchor = null
+                    onDelete()
+                }
+            }
+        }
     }
 }
 
-/** 侧栏分区标题左侧的 20×20 圆角语义图标徽章（网页 .sidebar-section-badge）。 */
+/** 侧栏统一可折叠小标题（无彩色徽章、无计数胶囊、无水平分割线，靠留白区隔）。 */
 @Composable
-internal fun SidebarSectionBadge(icon: List<String>, background: Color, iconTint: Color, border: Color? = null) {
-    val shape = RoundedCornerShape(6.dp)
-    Box(
-        Modifier.size(20.dp).clip(shape).background(background)
-            .then(if (border != null) Modifier.border(1.dp, border, shape) else Modifier),
-        Alignment.Center,
+internal fun SidebarSectionHeading(
+    title: String,
+    open: Boolean,
+    isFirst: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val toggleLabel = if (open) collapseLabel(title) else expandLabel(title)
+    Row(
+        modifier.fillMaxWidth().padding(top = if (isFirst) 10.dp else 20.dp, bottom = 4.dp, start = 4.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        LucideIcon(icon, 12.dp, iconTint)
+        Row(
+            Modifier.weight(1f).heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggle)
+                .semantics { contentDescription = toggleLabel; role = Role.Button }
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                color = Sm.SectionTitle,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight(520),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Spacer(Modifier.width(5.dp))
+            LucideIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 12.dp, Sm.Faint)
+        }
+        trailing?.invoke()
     }
 }
 
-/** 侧栏分区之间的顶部分隔线（网页 .sidebar-group + .sidebar-group）。第一个分区传 false 只留上边距。 */
-internal fun Modifier.sidebarSectionTopDivider(show: Boolean): Modifier =
-    if (!show) padding(top = 12.dp)
-    else padding(top = 8.dp)
-        .drawBehind { drawRect(Sm.Border, size = Size(size.width, 1.dp.toPx())) }
-        .padding(top = 10.dp)
-
-/** 侧栏选中行的卡片质感与行头 3dp 语义指示条（网页 .notion-session-row.is-active + ::before）。 */
+/** 侧栏选中行的柔和无边框圆角底色（#287：移除描边、投影与 3dp 竖条）。 */
 @Composable
-internal fun Modifier.sidebarActiveRow(active: Boolean, accentColor: Color, shape: RoundedCornerShape): Modifier {
+internal fun Modifier.sidebarActiveRow(active: Boolean, shape: RoundedCornerShape): Modifier {
     if (!active) return clip(shape)
-    val rowShadow = Sm.pick(Color(0x160F172A), Color(0x59000000))
-    val activeBg = Sm.ActiveRow
-    val activeBorder = Sm.BorderStrong
-    return shadow(1.5.dp, shape, ambientColor = rowShadow, spotColor = rowShadow)
-        .clip(shape)
-        .background(activeBg)
-        .border(1.dp, activeBorder, shape)
-        .drawWithContent {
-            drawContent()
-            val pillW = 3.dp.toPx()
-            val pillH = 18.dp.toPx().coerceAtMost((size.height - 8.dp.toPx()).coerceAtLeast(8.dp.toPx()))
-            val inset = 2.dp.toPx()
-            val x = if (layoutDirection == LayoutDirection.Rtl) size.width - inset - pillW else inset
-            val y = (size.height - pillH) / 2f
-            drawRoundRect(accentColor, topLeft = Offset(x, y), size = Size(pillW, pillH), cornerRadius = CornerRadius(pillW / 2f))
-        }
+    return clip(shape).background(Sm.ActiveRow)
 }
 
 @Composable
@@ -606,39 +661,32 @@ internal fun CountPill(count: Int) {
     }
 }
 
-// 分区标题（网页 .notes-section-heading）：顶部分隔线 + 语义图标徽章 + 高对比标题 + 数量胶囊 + 折叠箭头 + "+"。
-// "+" 一点就建这个类型；幻灯片分区给了 onGenerate 时开菜单（新建幻灯片 / 用 AI 生成）。
+// 分区标题（Notes / Whiteboards / Slides）：静谧可折叠小标题 + 右侧轻量 "+"。
 @Composable
 private fun SectionHeading(
-    kind: PageKind, count: Int, open: Boolean, busy: Boolean, onToggle: () -> Unit, onCreate: () -> Unit, modifier: Modifier = Modifier,
+    kind: PageKind, open: Boolean, busy: Boolean, onToggle: () -> Unit, onCreate: () -> Unit, modifier: Modifier = Modifier,
     onGenerate: (() -> Unit)? = null,
     onImportPptx: (() -> Unit)? = null,
 ) {
     val name = stringResource(sectionLabel(kind))
-    val toggleLabel = if (open) collapseLabel(name) else expandLabel(name)
-    Column(Modifier.fillMaxWidth().sidebarSectionTopDivider(true)) {
-        Row(modifier.fillMaxWidth().padding(start = 6.dp, end = 2.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).heightIn(min = 38.dp).clip(RoundedCornerShape(7.dp)).clickable(onClick = onToggle)
-                    .semantics { contentDescription = toggleLabel; role = Role.Button },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SidebarSectionBadge(pageKindIcon(kind), pageKindSoft(kind), pageKindColor(kind), border = pageKindBorder(kind))
-                Spacer(Modifier.width(7.dp))
-                Text(name, color = Sm.SectionTitle, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight(650), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (count > 0) {
-                    Spacer(Modifier.width(6.dp))
-                    CountPill(count)
-                }
-                Spacer(Modifier.width(5.dp))
-                LucideIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 13.dp, Sm.Muted)
-            }
-            val createLabel = stringResource(newPageLabel(kind))
+    val createLabel = stringResource(newPageLabel(kind))
+    SidebarSectionHeading(
+        title = name,
+        open = open,
+        isFirst = false,
+        onToggle = onToggle,
+        modifier = modifier,
+        trailing = {
             NewPageMenuAnchor(listOf(kind), createLabel, { onCreate() }, onGenerate = onGenerate, onImportPptx = onImportPptx) { openMenu ->
-                IconSquare(Lucide.Plus, 15.dp, 40.dp, createLabel, Sm.TabMuted) { if (!busy) openMenu() }
+                Box(
+                    Modifier.size(36.dp).clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !busy, onClick = openMenu)
+                        .semantics { contentDescription = createLabel; role = Role.Button },
+                    Alignment.Center,
+                ) { LucideIcon(Lucide.Plus, 15.dp, Sm.Muted) }
             }
-        }
-    }
+        },
+    )
 }
 
 // 笔记行：高 44、圆角 6.4；没有拖动把手，长按行主体后拖；图标按钮区 40（左距 2，内含 20 的图标：表情 15 或文件图标 15 灰）；标题 14；
@@ -692,8 +740,8 @@ private fun NoteTree(page: NotePageSummary, busy: Boolean, rowDrag: NoteRowDrag,
     }
 }
 
-// Favorites 的行（网页 notes-sidebar 的收藏行）：高 42；图标区 28（左距 4，语义色页面类型图标 15）；标题 14；
-// 非锁定时右侧重命名按钮（Pencil 13），最右"从收藏中移除"小按钮（StarOff 14）。当前打开的行浮起圆角卡。
+// Favorites 的行：静谧单色图标（自定义表情/图片照常显示）+ 15sp 标题；长按弹出更多菜单（重命名 / 从收藏中移除），无行尾常驻小图标。
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavoriteRow(
     page: NotePageSummary,
@@ -703,21 +751,60 @@ private fun FavoriteRow(
     onUnfavorite: (NotePageSummary) -> Unit,
     onRename: (NotePageSummary) -> Unit,
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 42.dp)
-            .sidebarActiveRow(active, pageKindColor(page.kind), shape)
-            .clickable(enabled = !busy) { onOpen(page.id) }
-            .padding(start = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.padding(start = 4.dp).size(28.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, pageKindColor(page.kind), page.kind) }
-        Text(page.title, modifier = Modifier.weight(1f).padding(start = 4.dp, end = 8.dp), color = if (active) Sm.Ink else Sm.Text,
-            fontSize = 14.sp, lineHeight = 20.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (!page.locked) {
-            RowAction(Lucide.Pencil, 13.dp, stringResource(R.string.rename_name, page.title), enabled = !busy) { onRename(page) }
+    val shape = RoundedCornerShape(10.dp)
+    val iconTint = if (active) Sm.Ink else Sm.Muted
+    val actionsLabel = stringResource(R.string.sb_actions_for_title, page.title)
+    var rowBounds by remember { mutableStateOf(IntRect.Zero) }
+    var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                .onGloballyPositioned { rowBounds = it.boundsInWindow().roundToIntRect() }
+                .sidebarActiveRow(active, shape)
+                .combinedClickable(
+                    enabled = !busy,
+                    onClick = { onOpen(page.id) },
+                    onLongClick = { menuAnchor = rowBounds },
+                )
+                .semantics {
+                    if (active) selected = true
+                    customActions = listOf(
+                        CustomAccessibilityAction(actionsLabel) {
+                            menuAnchor = rowBounds
+                            true
+                        },
+                    )
+                }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(26.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                page.title,
+                modifier = Modifier.weight(1f),
+                color = if (active) Sm.Ink else Sm.Text,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                fontWeight = if (active) FontWeight(560) else FontWeight(420),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        RowAction(Lucide.StarOff, 14.dp, stringResource(R.string.pg_remove_title_from_favorites, page.title), enabled = !busy) { onUnfavorite(page) }
+        menuAnchor?.let { anchor ->
+            ActionsMenu(anchor, actionsLabel, { menuAnchor = null }, animated = true) {
+                if (!page.locked) {
+                    MenuItem(stringResource(R.string.sb_rename), Lucide.Pencil) {
+                        menuAnchor = null
+                        onRename(page)
+                    }
+                }
+                MenuItem(stringResource(R.string.pg_remove_from_favorites), Lucide.StarOff) {
+                    menuAnchor = null
+                    onUnfavorite(page)
+                }
+            }
+        }
     }
 }
 
@@ -744,71 +831,97 @@ private fun NoteRow(
     val lineBefore = target?.id == page.id && !target.after
     val lineAfter = target?.id == page.id && target.after
     val reorderError = rowDrag.errorFor(page.id)
-    val rowShape = RoundedCornerShape(8.dp)
-    val iconTint = pageKindColor(page.kind)
-    var moreBounds by remember { mutableStateOf<IntRect?>(null) }
+    val rowShape = RoundedCornerShape(10.dp)
+    val iconTint = if (active) Sm.Ink else Sm.Muted
+    val actionsLabel = stringResource(R.string.sb_actions_for_title, page.title)
+    var rowBounds by remember { mutableStateOf(IntRect.Zero) }
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
     DisposableEffect(page.id) { onDispose { drag.rows.remove(page.id) } }
     Box {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 42.dp)
+            Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 .alpha(if (drag.dragging == page.id) 0.5f else 1f)
-                .onGloballyPositioned { drag.rows[page.id] = it.boundsInWindow() }
-                .sidebarActiveRow(active, iconTint, rowShape)
+                .onGloballyPositioned { coords ->
+                    val bounds = coords.boundsInWindow()
+                    drag.rows[page.id] = bounds
+                    rowBounds = bounds.roundToIntRect()
+                }
+                .sidebarActiveRow(active, rowShape)
                 .dropLine(lineBefore, lineAfter)
-                .padding(start = 4.dp),
+                .padding(start = 4.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 展开箭头（.notes-row-toggle）：18×28、圆角 4，Chevron 13.5 浅灰。
             val toggleLabel = if (open) collapseLabel(page.title) else expandLabel(page.title)
             Box(
-                Modifier.padding(start = 1.dp).size(18.dp, 28.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onToggle)
+                Modifier.padding(start = 2.dp).size(20.dp, 30.dp).clip(RoundedCornerShape(5.dp)).clickable(onClick = onToggle)
                     .semantics { contentDescription = toggleLabel; role = Role.Button },
                 Alignment.Center,
-            ) { LucideIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 13.5.dp, Faint) }
+            ) { LucideIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 13.dp, Faint) }
             Row(
-                Modifier.weight(1f).heightIn(min = 42.dp).clickable(enabled = !busy) { onOpen(page.id) },
+                Modifier.weight(1f).heightIn(min = 44.dp).clickable(enabled = !busy) { onOpen(page.id) }
+                    .semantics {
+                        if (active) selected = true
+                        customActions = listOf(
+                            CustomAccessibilityAction(actionsLabel) {
+                                if (!busy) menuAnchor = rowBounds
+                                true
+                            },
+                        )
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (active || page.locked) {
-                    Box(Modifier.size(30.dp, 36.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
+                    Box(Modifier.size(28.dp, 36.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
                 } else {
                     EmojiTriggerButton(
                         current = page.icon,
                         onChange = { icon -> onChangeIcon(page, icon) },
                         description = stringResource(R.string.em_change_icon_of, page.title),
-                        modifier = Modifier.size(30.dp, 36.dp),
+                        modifier = Modifier.size(28.dp, 36.dp),
                         enabled = !busy,
                     ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
                 }
                 Text(
                     page.title,
-                    // 拖动处只是标题区（网页的拖动元是标题按钮，图标按钮在它外面），撑满行高；放在行的 clickable 里层，长按后原地松手不会打开。
-                    modifier = Modifier.weight(1f).heightIn(min = 42.dp).noteReorderDrag(page, rowDrag).wrapContentHeight()
-                        .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    // 标题区长按不拖就松手打开页面菜单，长按后拖动排序 / 移入项目。
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                        .noteReorderDrag(page, rowDrag, onHold = { if (!busy) menuAnchor = rowBounds })
+                        .wrapContentHeight()
+                        .padding(start = 5.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
                     color = if (active) Sm.Ink else Sm.Text,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = if (active) FontWeight(560) else FontWeight(420),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val insideLabel = stringResource(R.string.pg_add_page_inside_title, page.title)
-                NewPageMenuAnchor(rowDrag.state.kinds, insideLabel, onCreateInside, onGenerate = onGenerateInside, onImportPptx = onImportPptxInside) { open ->
-                    RowAction(Lucide.Plus, 14.dp, insideLabel, enabled = !busy, onClick = open)
-                }
-                RowAction(
-                    Lucide.Ellipsis, 14.dp, stringResource(R.string.sb_actions_for_title, page.title), enabled = !busy,
-                    modifier = Modifier.onGloballyPositioned {
-                        val b = it.boundsInWindow()
-                        moreBounds = IntRect(b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt())
-                    },
-                ) { menuAnchor = moreBounds }
             }
         }
         menuAnchor?.let { anchor ->
             val fav = page.favoritedAt != null
-            ActionsMenu(anchor, stringResource(R.string.sb_actions_for_title, page.title), { menuAnchor = null }, animated = true) {
+            val kinds = rowDrag.state.kinds
+            ActionsMenu(anchor, actionsLabel, { menuAnchor = null }, animated = true) {
+                kinds.forEach { kind ->
+                    val name = if (kinds.size > 1) pageKindLabel(kind) else newPageLabel(kind)
+                    MenuItem(stringResource(name), pageKindIcon(kind), enabled = !busy) {
+                        menuAnchor = null
+                        onCreateInside(kind)
+                    }
+                }
+                if (onGenerateInside != null) {
+                    MenuItem(stringResource(R.string.slides_generate_with_ai), Lucide.FileText, enabled = !busy, leading = { AppIcon(16.dp) }) {
+                        menuAnchor = null
+                        onGenerateInside()
+                    }
+                }
+                val importPptxInside = onImportPptxInside?.takeIf { PageKind.Slides in kinds }
+                if (importPptxInside != null) {
+                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, enabled = !busy) {
+                        menuAnchor = null
+                        importPptxInside()
+                    }
+                }
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
                 if (!page.locked) {
                     MenuItem(stringResource(R.string.sb_rename), Lucide.Pencil) {
                         menuAnchor = null
@@ -841,7 +954,12 @@ private fun collapseLabel(title: String) = stringResource(R.string.pg_collapse_t
 private fun expandLabel(title: String) = stringResource(R.string.pg_expand_title, title)
 
 /** 笔记行主体的长按拖动（网页 ReorderRowButton，disabled={busy}；正在移动的这一篇、以及类型筛选平铺态也不能拖）。 */
-private fun Modifier.noteReorderDrag(page: NotePageSummary, rowDrag: NoteRowDrag, extraLocked: Boolean = false): Modifier = reorderDrag(
+private fun Modifier.noteReorderDrag(
+    page: NotePageSummary,
+    rowDrag: NoteRowDrag,
+    extraLocked: Boolean = false,
+    onHold: (() -> Unit)? = null,
+): Modifier = reorderDrag(
     id = page.id,
     drag = rowDrag.drag,
     locked = extraLocked || rowDrag.busy || page.id in rowDrag.state.moveBusy,
@@ -852,6 +970,7 @@ private fun Modifier.noteReorderDrag(page: NotePageSummary, rowDrag: NoteRowDrag
         rowDrag.drag.draggingTag = rowDrag.state.sectionKindOf(page).wire
     },
     onDrop = { rowDrag.drag.drop(page.id, rowDrag.reorder) },
+    onHold = onHold,
 )
 
 @Composable

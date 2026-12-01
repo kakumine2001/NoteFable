@@ -11,12 +11,11 @@ const TITLE_TIMEOUT_MS = 6000;
 const MAX_INPUT_CHARS = 2000;
 const MAX_TITLE_CHARS = 60;
 
-// 同じ 1 回の呼び出しで、一覧のアイコンにする絵文字も選ばせる（追加のリクエストはしない）。
+// 会話の最初のメッセージから簡潔なタイトルだけを生成する（絵文字は自動付与しない）。
 const TITLE_INSTRUCTIONS = [
   "Write a short title for a chat, based only on the user's first message.",
   "Use the same language as the message. Keep it under 6 words, or about 20 characters for Japanese and Chinese.",
-  "Start with one emoji that fits the topic, then a space, then the title.",
-  "Output only the emoji and the title: no quotes, no trailing punctuation, no explanation.",
+  "Output only the title: no emoji, no quotes, no trailing punctuation, no explanation.",
   "Do not answer the message.",
 ].join(" ");
 
@@ -66,8 +65,7 @@ function leadingEmoji(text: string) {
   return isEmojiIcon(first) && !/^[©®™]/.test(first) ? first : null;
 }
 
-// 「🍳 パスタの作り方」を絵文字とタイトルに分ける。先頭が絵文字でなければアイコンなし（タイトルだけ使う）。
-// 絵文字だけの行の次にタイトルが来た場合はその行を、絵文字が続いた場合は 2 つ目以降を捨てる。
+// モデルが先頭に絵文字を付けてしまった場合も取り除き、タイトルだけを返す（自動絵文字アイコンは付与しない）。
 export function parseTitleOutput(raw: string): ChatTitle {
   const lines = raw.split(/\r?\n/).map((line) => line.replace(LEADING_NOISE, "").trim()).filter(Boolean);
   const line = lines[0] ?? "";
@@ -75,7 +73,7 @@ export function parseTitleOutput(raw: string): ChatTitle {
   if (!icon) return { title: cleanTitle(line), icon: null };
   let rest = line.slice(icon.length).replace(SEPARATOR, "");
   for (let more = leadingEmoji(rest); more; more = leadingEmoji(rest)) rest = rest.slice(more.length).replace(SEPARATOR, "");
-  return { title: cleanTitle(rest || (lines[1] ?? "")), icon };
+  return { title: cleanTitle(rest || (lines[1] ?? "")), icon: null };
 }
 
 // 最初のメッセージから AI でタイトルとアイコンを作る。リクエスト失敗は例外、途中で打ち切られた応答は null。

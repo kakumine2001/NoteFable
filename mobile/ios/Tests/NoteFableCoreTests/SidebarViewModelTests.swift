@@ -591,4 +591,31 @@ final class SidebarViewModelTests: XCTestCase {
         XCTAssertEqual(reorderScrollDelta(pointerY: 300, listTop: 100, listBottom: 600), 0)
         XCTAssertEqual(reorderScrollDelta(pointerY: 580, listTop: 100, listBottom: 600), 12)
     }
+
+    @MainActor
+    func testSectionsCollapseToggleAndAutoExpandOnCreateOrDrop() async {
+        let (_, sidebar, _) = await setup([SessionSummary(id: "a", title: "A", projectId: "p1"), SessionSummary(id: "b", title: "B")])
+        sidebar.toggleSection("chats")
+        XCTAssertTrue(sidebar.state.collapsedSections.contains("chats"))
+        sidebar.toggleSection("chats")
+        XCTAssertFalse(sidebar.state.collapsedSections.contains("chats"))
+
+        sidebar.toggleSection("projects")
+        XCTAssertTrue(sidebar.state.collapsedSections.contains("projects"))
+        let created = await sidebar.createProject("Three")
+        XCTAssertNil(created.error)
+        XCTAssertFalse(sidebar.state.collapsedSections.contains("projects"))
+
+        sidebar.toggleSection("chats")
+        sidebar.dropIntoProject("a", nil)
+        await sidebar.idle()
+        XCTAssertFalse(sidebar.state.collapsedSections.contains("chats"))
+
+        sidebar.toggleSection("projects")
+        sidebar.toggleProject("p1")
+        sidebar.dropIntoProject("b", "p1")
+        await sidebar.idle()
+        XCTAssertFalse(sidebar.state.collapsedSections.contains("projects"))
+        XCTAssertFalse(sidebar.state.collapsed.contains("p1"))
+    }
 }

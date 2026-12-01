@@ -21,64 +21,71 @@ final class NoteReorderOrigin {
     init() {}
 }
 
-/// 侧栏分区标题左侧的 20×20 圆角语义图标徽章（网页 .sidebar-section-badge，Android SidebarSectionBadge）。
-struct SidebarSectionBadge: View {
-    let icon: [String]
-    let background: Color
-    let iconColor: Color
-    var border: Color? = nil
+/// 侧栏统一可折叠小标题（无彩色徽章、无计数胶囊、无水平分割线，靠留白区隔）。
+@MainActor
+struct SidebarSectionHeading<Trailing: View>: View {
+    private let title: String
+    private let isOpen: Bool
+    private let isFirst: Bool
+    private let onToggle: () -> Void
+    private let trailing: Trailing
+
+    init(
+        title: String,
+        isOpen: Bool,
+        isFirst: Bool = false,
+        onToggle: @escaping () -> Void,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.title = title
+        self.isOpen = isOpen
+        self.isFirst = isFirst
+        self.onToggle = onToggle
+        self.trailing = trailing()
+    }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6)
-        LucideIcon(icon, size: 12, color: iconColor)
-            .frame(width: 20, height: 20)
-            .background(background, in: shape)
-            .overlay {
-                if let border {
-                    shape.strokeBorder(border, lineWidth: 1)
+        HStack(spacing: 4) {
+            Button(action: onToggle) {
+                HStack(spacing: 5) {
+                    Text(title)
+                        .font(.nf(12.5, weight: 520))
+                        .nfLineHeight(16, fontSize: 12.5)
+                        .foregroundStyle(Sm.sectionTitle)
+                        .lineLimit(1)
+                    LucideIcon(isOpen ? Lucide.chevronDown : Lucide.chevronRight, size: 12, strokeWidth: 2, color: Sm.faint)
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .accessibilityHidden(true)
-    }
-}
-
-/// 侧栏分区之间的顶部分隔线（网页 .sidebar-group + .sidebar-group，Android sidebarSectionTopDivider）。
-struct SidebarSectionDivider: View {
-    var body: some View {
-        NFDivider()
-            .padding(.top, 8)
-            .padding(.bottom, 10)
-    }
-}
-
-/// 侧栏的小标题（网页 .chat-section-label，Android NotesUi.kt）：高对比 UI 字体 13 / 620。
-struct NotesSectionLabel: View {
-    private let text: String
-    private let icon: [String]?
-    private let iconColor: Color
-
-    init(_ text: String, icon: [String]? = nil, iconColor: Color = Sm.sectionTitle) {
-        self.text = text
-        self.icon = icon
-        self.iconColor = iconColor
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let icon {
-                LucideIcon(icon, size: 12.5, color: iconColor)
-            }
-            Text(text)
-                .font(.nf(13, weight: 620))
-                .nfLineHeight(18, fontSize: 13)
-                .foregroundStyle(Sm.sectionTitle)
-                .lineLimit(1)
+            .buttonStyle(.pressable(cornerRadius: 8))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityLabel(isOpen ? L("pg_collapse_title", title) : L("pg_expand_title", title))
+            trailing
         }
-        .accessibilityAddTraits(.isHeader)
+        .padding(.top, isFirst ? 8 : 18)
+        .padding(.bottom, 4)
+        .padding(.leading, 4)
+        .padding(.trailing, 2)
     }
 }
 
-/// 数量胶囊（侧栏分区标题、项目行和首页分组标题共用）。
+extension SidebarSectionHeading where Trailing == EmptyView {
+    init(
+        title: String,
+        isOpen: Bool,
+        isFirst: Bool = false,
+        onToggle: @escaping () -> Void
+    ) {
+        self.init(title: title, isOpen: isOpen, isFirst: isFirst, onToggle: onToggle) {
+            EmptyView()
+        }
+    }
+}
+
+/// 数量胶囊（工作区首页分组标题使用）。
 struct NotesCountPill: View {
     let count: Int
 
@@ -166,11 +173,10 @@ struct NewPageMenuAnchor<LabelContent: View>: View {
     }
 }
 
-/// 侧栏的分区标题（网页 .notes-section-heading，Android `SectionHeading`）：语义图标徽章 + 高对比标题 + 数量胶囊 + 折叠箭头 + "+"。
+/// 侧栏的页面类型分区标题（Notes / Whiteboards / Slides）：静谧可折叠小标题 + 右侧轻量 "+"。
 @MainActor
 struct NotesSectionHeading: View {
     let kind: PageKind
-    let count: Int
     let isOpen: Bool
     let busy: Bool
     let onToggle: () -> Void
@@ -182,27 +188,7 @@ struct NotesSectionHeading: View {
     var body: some View {
         let name = L(pageKindSectionLabel(kind))
         let showImportPptx = kind == .slides && onImportPptx != nil
-        HStack(spacing: 0) {
-            Button(action: onToggle) {
-                HStack(spacing: 6) {
-                    SidebarSectionBadge(
-                        icon: pageKindIcon(kind),
-                        background: pageKindSoft(kind),
-                        iconColor: pageKindColor(kind),
-                        border: pageKindBorder(kind)
-                    )
-                    NotesSectionLabel(name)
-                    if count > 0 {
-                        NotesCountPill(count: count)
-                    }
-                    LucideIcon(isOpen ? Lucide.chevronDown : Lucide.chevronRight, size: 13, color: Sm.muted)
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.pressable(cornerRadius: 7))
-            .accessibilityLabel(isOpen ? L("pg_collapse_title", name) : L("pg_expand_title", name))
+        SidebarSectionHeading(title: name, isOpen: isOpen, isFirst: false, onToggle: onToggle) {
             if onGenerate != nil || showImportPptx {
                 let label = L(pageKindNewLabel(kind))
                 Menu {
@@ -221,20 +207,17 @@ struct NotesSectionHeading: View {
                         }
                     }
                 } label: {
-                    LucideIcon(Lucide.plus, size: 15, strokeWidth: 2, color: Sm.tabMuted)
-                        .frame(width: 40, height: 40)
+                    LucideIcon(Lucide.plus, size: 15, strokeWidth: 2, color: Sm.muted)
+                        .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
                 .disabled(busy)
                 .accessibilityLabel(label)
             } else {
-                NFIconButton(Lucide.plus, label: L(pageKindNewLabel(kind)), iconSize: 15, color: Sm.tabMuted, action: onCreate)
+                NFIconButton(Lucide.plus, label: L(pageKindNewLabel(kind)), size: 36, iconSize: 15, color: Sm.muted, cornerRadius: 8, action: onCreate)
                     .disabled(busy)
             }
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 2)
-        .padding(.bottom, 3)
     }
 }
 
@@ -284,19 +267,19 @@ struct NotesSidebarActionRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8.8) {
-                LucideIcon(icon, size: 15, color: Sm.tabMuted)
+            HStack(spacing: 10) {
+                LucideIcon(icon, size: 15, color: Sm.muted)
                 Text(title)
-                    .font(.nf(14, weight: 500))
-                    .foregroundStyle(Sm.tabMuted)
+                    .font(.nf(14, weight: 480))
+                    .foregroundStyle(Sm.muted)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
             .frame(height: 40)
         }
-        .buttonStyle(.pressable(cornerRadius: 8, scale: 0.98))
+        .buttonStyle(.pressable(cornerRadius: 10, scale: 0.98))
     }
 }
 
@@ -394,12 +377,12 @@ struct NoteIconGlyph: View {
 }
 
 extension View {
-    /// 侧栏选中行的浮起卡片样式与行头 3pt 语义指示条（Liquid Glass 下用无边框高亮柔光块；降低透明度 / 毛玻璃下沿用实体卡配细边框）。
-    func sidebarActiveRow(active: Bool, accent: Color, cornerRadius: CGFloat = 12) -> some View {
-        modifier(SidebarActiveRowModifier(active: active, accent: accent, cornerRadius: cornerRadius))
+    /// 侧栏选中行的柔和无边框圆角高亮（#287：移除描边、投影与 3pt 竖条）。
+    func sidebarActiveRow(active: Bool, cornerRadius: CGFloat = 10) -> some View {
+        modifier(SidebarActiveRowModifier(active: active, cornerRadius: cornerRadius))
     }
 
-    /// `.notes-group-members` / `.notes-subpages`：项目里的笔记、展开的子页面。左距 10、1px 竖线、内左距 4。
+    /// `.notes-group-members` / `.notes-subpages`：项目里的笔记、展开的子页面。左距 12、1px 竖线、内左距 4。
     func notesIndentedMembers() -> some View {
         self
             .padding(.leading, 4)
@@ -410,44 +393,20 @@ extension View {
                     .frame(width: 1)
                     .accessibilityHidden(true)
             }
-            .padding(.leading, 10)
+            .padding(.leading, 12)
     }
 }
 
 private struct SidebarActiveRowModifier: ViewModifier {
     let active: Bool
-    let accent: Color
     let cornerRadius: CGFloat
-    @Environment(\.nfChromePath) private var chromePath
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let nativeHighlight = Color(light: 0xB8FFFFFF, dark: 0x22FFFFFF)
         content
             .background {
                 if active {
-                    if chromePath == .native {
-                        shape.fill(nativeHighlight)
-                    } else {
-                        shape
-                            .fill(Sm.activeRow)
-                            .shadow(color: Color(light: 0x160F172A, dark: 0x59000000), radius: 1.5, x: 0, y: 1)
-                    }
-                }
-            }
-            .overlay {
-                if active && chromePath != .native {
-                    shape.strokeBorder(Sm.borderStrong, lineWidth: 1).allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment: .leading) {
-                if active {
-                    Capsule()
-                        .fill(accent)
-                        .frame(width: 3, height: 18)
-                        .padding(.leading, 2)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    shape.fill(Sm.activeRow)
                 }
             }
     }

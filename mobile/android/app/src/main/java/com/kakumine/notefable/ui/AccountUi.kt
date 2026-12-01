@@ -115,9 +115,9 @@ fun SidebarFooter(
     }
 
     Row(
-        Modifier.fillMaxWidth().drawBehind { drawRect(Sm.Border, size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx())) }.padding(8.dp),
+        Modifier.fillMaxWidth().drawBehind { drawRect(Sm.Border.copy(alpha = 0.65f), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx())) }.padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(Modifier.weight(1f)) {
             if (account.configured) {
@@ -247,16 +247,16 @@ private fun ProfileRow(user: AccountUser, onClick: () -> Unit) {
     val name = user.name ?: user.email ?: stringResource(R.string.account)
     val label = name + " · " + stringResource(R.string.acct_settings)
     Row(
-        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(4.8.dp))
+        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = label }
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        UserAvatar(user, 22.dp)
-        Text(name, modifier = Modifier.weight(1f), color = Sm.Text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        LucideIcon(Lucide.Settings, 15.dp, Sm.Faint)
+        UserAvatar(user, 24.dp)
+        Text(name, modifier = Modifier.weight(1f), color = Sm.Text, fontSize = 15.sp, fontWeight = FontWeight(500), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        LucideIcon(Lucide.Settings, 16.dp, Sm.Faint)
     }
 }
 

@@ -48,6 +48,8 @@ data class SidebarUiState(
     val projectsFailed: Boolean = false,
     /** 折叠着的项目。和网页一样只记在内存里。 */
     val collapsed: Set<String> = emptySet(),
+    /** 折叠着的聊天分区（"pinned" / "projects" / "chats"）。 */
+    val collapsedSections: Set<String> = emptySet(),
     /** 有一次 POST /api/sessions/reorder 还没完（网页 reorderChatBusy）：这时再排序会提示等上一次完成。 */
     val reorderBusy: Boolean = false,
     /** 正在移动的聊天：这些行不能拖（网页每个 ReorderRowButton 自己的 busy）。 */
@@ -167,7 +169,17 @@ class SidebarViewModel(
         it.copy(collapsed = if (id in it.collapsed) it.collapsed - id else it.collapsed + id)
     }
 
-    private fun expand(id: String) = _state.update { it.copy(collapsed = it.collapsed - id) }
+    fun toggleSection(key: String) = _state.update {
+        it.copy(collapsedSections = if (key in it.collapsedSections) it.collapsedSections - key else it.collapsedSections + key)
+    }
+
+    fun expandSection(key: String) = _state.update {
+        it.copy(collapsedSections = it.collapsedSections - key)
+    }
+
+    private fun expand(id: String) = _state.update {
+        it.copy(collapsed = it.collapsed - id, collapsedSections = it.collapsedSections - "projects")
+    }
 
     fun dismissCreateError() = _state.update { it.copy(createError = null) }
 
@@ -192,6 +204,7 @@ class SidebarViewModel(
             list.map { if (it.id == id) it.copy(projectId = projectId, pinned = if (unpin) false else it.pinned) else it }
         }
         if (projectId != null && unpin) expand(projectId)
+        else if (projectId == null && unpin) expandSection("chats")
     }
 
     suspend fun delete(id: String): SidebarError? {
@@ -296,7 +309,9 @@ class SidebarViewModel(
         val gen = generation
         return try {
             val project = projectsApi.createProject(name.trim())
-            if (gen == generation) patchProjects { it.copy(projects = it.projects + project, projectsFailed = false) }
+            if (gen == generation) patchProjects {
+                it.copy(projects = it.projects + project, projectsFailed = false, collapsedSections = it.collapsedSections - "projects")
+            }
             project to null
         } catch (cancelled: CancellationException) {
             throw cancelled

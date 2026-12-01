@@ -19,7 +19,7 @@ export function WorkspaceSwitch({ view, onChange }: { view: WorkspaceView; onCha
       {WORKSPACE_ITEMS.map(({ id, label, Icon }) => (
         <button key={id} type="button" className={`notion-segment ${view === id ? "is-active" : ""}`}
           aria-pressed={view === id} onClick={() => onChange(id)}>
-          <Icon size={15} strokeWidth={1.9} /><span>{t(label)}</span>
+          <Icon size={14.5} strokeWidth={1.8} /><span>{t(label)}</span>
         </button>
       ))}
     </div>

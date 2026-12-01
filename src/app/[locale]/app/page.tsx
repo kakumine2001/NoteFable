@@ -2509,7 +2509,6 @@ export default function Home() {
       projectError={t(chatProjectError)}
       onProject={changeChatProject}
       onProjectSaved={saveProject}
-      onChangeIcon={changeSessionIcon}
       onClose={closeSidebar}
       onWorkspaceChange={changeWorkspace}
     />

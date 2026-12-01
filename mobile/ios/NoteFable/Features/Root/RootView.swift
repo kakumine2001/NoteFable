@@ -216,99 +216,163 @@ private struct WorkspaceWarmKey: Equatable {
     var recent: [String]
 }
 
-// MARK: - 合并抽屉面板
+// MARK: - 侧边栏面板（全高贴边干净表面 + 浮动控件克制使用 Liquid Glass）
 
-/// 合并侧边栏抽屉：外层为 `AdaptiveSidebarShell` 的圆角 Liquid Glass 浮层（窄屏悬浮折射主画面、宽屏常驻浮岛），
-/// 内层是顶部品牌栏、共享滚动区（聊天 + 工作区）和底部操作栏（账号［未登录时含设置齿轮］ / 新建），顶底栏通过 `nfFloatingHeader` 浮在列表上。
+private enum DrawerSection: Hashable, CaseIterable {
+    case chat
+    case workspace
+}
+
+/// 现代极简侧边栏：全高贴边实色表面（不透出背后 Tab Bar），顶/底浮动交互控件克制使用 Liquid Glass；
+/// 顶部提供轻盈的 Chat / Workspace 切换（随底部标签同步，也可在侧栏内独立浏览），彻底消除双份 Projects 重复。
 private struct DrawerPanel: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
-    @Environment(\.nfChromePath) private var chromePath
+    @State private var section: DrawerSection = .chat
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                ChatDrawerBody()
-                SidebarSectionDivider()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                workspaceSectionHeader
-                NotesDrawerBody()
+            Group {
+                if section == .chat {
+                    ChatDrawerBody()
+                } else {
+                    NotesDrawerBody()
+                }
             }
             .padding(.bottom, 12)
         }
         .nfFloatingHeader(edge: .top, solidFill: Sm.sidebar, divider: false, topFade: false) {
-            header
+            VStack(spacing: 0) {
+                header
+                sectionSwitcher
+            }
         }
-        .nfFloatingHeader(edge: .bottom, solidFill: Sm.sidebar, divider: true) {
+        .nfFloatingHeader(edge: .bottom, solidFill: Sm.sidebar, divider: false) {
             DrawerFooter()
+        }
+        .onChange(of: router.selectedTab, initial: true) { _, tab in
+            switch tab {
+            case .chat: section = .chat
+            case .workspace: section = .workspace
+            case .search: break
+            }
         }
     }
 
     private var header: some View {
-        let closeBg = chromePath == .native ? Color.primary.opacity(0.075) : Sm.surface
-        let closeInk = chromePath == .native ? chromePath.secondaryInk : Sm.muted
-        return HStack(spacing: 0) {
-            AppIconView(icon: app.appIcon.icon, size: 20)
+        HStack(spacing: 0) {
+            AppIconView(icon: app.appIcon.icon, size: 22)
             Text(L("app_title"))
-                .font(.nf(15, weight: 680))
-                .tracking(-0.35)
-                .foregroundStyle(chromePath == .native ? chromePath.primaryInk : Sm.ink)
+                .font(.nf(18, weight: 680))
+                .tracking(-0.4)
+                .foregroundStyle(Sm.ink)
                 .lineLimit(1)
-                .padding(.leading, 8)
+                .padding(.leading, 9)
             Spacer(minLength: 0)
-            // 侧栏本身是 Liquid Glass 浮层，内部关闭按钮不再套第二层 .glassEffect（避免 glass-on-glass）。
-            Button {
-                router.closeSidebar()
-            } label: {
-                LucideIcon(Lucide.panelLeftClose, size: 16, strokeWidth: 2, color: closeInk)
-                    .frame(width: 34, height: 34)
-                    .overlay {
-                        if chromePath == .solid {
-                            Circle().strokeBorder(Sm.border, lineWidth: 1)
-                        }
+            NFGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    NFGlassIconButton(
+                        Lucide.search,
+                        label: L("search"),
+                        size: 36,
+                        iconSize: 16,
+                        strokeWidth: 1.9,
+                        solidFill: Sm.surface,
+                        stroke: Sm.border
+                    ) {
+                        router.dismissDrawer()
+                        router.selectTab(.search)
                     }
+                    NFGlassIconButton(
+                        Lucide.panelLeftClose,
+                        label: L("sb_close_sidebar"),
+                        size: 36,
+                        iconSize: 16,
+                        strokeWidth: 1.9,
+                        solidFill: Sm.surface,
+                        stroke: Sm.border
+                    ) {
+                        router.closeSidebar()
+                    }
+                    .accessibilityIdentifier("sidebar.closeButton")
+                }
             }
-            .buttonStyle(.pressable(background: closeBg, pressedBackground: Sm.active, cornerRadius: 17, scale: 0.96))
-            .accessibilityLabel(L("sb_close_sidebar"))
-            .accessibilityIdentifier("sidebar.closeButton")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 10)
-        .frame(height: 48)
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .frame(height: 54)
     }
 
-    private var workspaceSectionHeader: some View {
-        HStack(spacing: 6) {
-            SidebarSectionBadge(
-                icon: Lucide.layoutGrid,
-                background: Sm.accentSoft,
-                iconColor: Sm.blue,
-                border: Sm.kindNoteBorder
-            )
-            NotesSectionLabel(L("workspace"))
-            Spacer(minLength: 0)
+    private var sectionSwitcher: some View {
+        let trackShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let thumbShape = RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+        let trackBg = Color(light: 0x0E181A20, dark: 0x10FFFFFF)
+        let thumbBg = Color(light: 0xFFFFFFFF, dark: 0x22FFFFFF)
+        return NFSegmentedControl(
+            items: DrawerSection.allCases,
+            selection: section,
+            spacing: 2,
+            padding: 3,
+            thumbShape: thumbShape,
+            pressCornerRadius: 7.5,
+            pressScale: 0.98,
+            onSelect: { section = $0 }
+        ) { _, _ in
+            thumbShape
+                .fill(thumbBg)
+                .shadow(color: Color(light: 0x100F172A, dark: 0x00000000), radius: 2, y: 1)
+        } label: { item, selected in
+            HStack(spacing: 5) {
+                LucideIcon(
+                    item == .chat ? Lucide.messageSquareText : Lucide.layoutGrid,
+                    size: 14,
+                    strokeWidth: 1.85,
+                    color: selected ? Sm.ink : Sm.tabMuted
+                )
+                Text(item == .chat ? L("chat_mode") : L("note_mode"))
+                    .font(.nf(13.5, weight: selected ? 600 : 500))
+                    .foregroundStyle(selected ? Sm.ink : Sm.tabMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 4)
+        .background(trackBg, in: trackShape)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("workspace_mode"))
     }
 }
 
-/// 抽屉底部操作栏：左边账号胶囊（登录或设置），未登录时加小号设置齿轮，右边“＋”按钮（点一下新建聊天，长按或右键打开系统原生新建菜单）。
+/// 抽屉底部操作栏：左边 Liquid Glass 账号胶囊（登录或设置），未登录时加玻璃设置齿轮，右边高对比新建聊天按钮（点一下新建聊天，长按或右键打开完整新建菜单）。
 private struct DrawerFooter: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
-    @Environment(\.nfChromePath) private var chromePath
 
     var body: some View {
         let account = app.account.state
         let showGuestSettings = !account.configured || account.user == nil
         HStack(spacing: NFChromeMetrics.gap) {
-            AccountRow(glassStyle: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if showGuestSettings {
-                guestSettingsButton
+            NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                HStack(spacing: NFChromeMetrics.gap) {
+                    AccountRow(glassStyle: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if showGuestSettings {
+                        NFGlassIconButton(
+                            Lucide.settings,
+                            label: L("acct_settings"),
+                            size: 42,
+                            iconSize: 17,
+                            solidFill: Sm.surface,
+                            stroke: Sm.border
+                        ) {
+                            router.openSettings()
+                        }
+                    }
+                }
             }
             newActionButton
         }
@@ -318,29 +382,6 @@ private struct DrawerFooter: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var guestSettingsButton: some View {
-        let fill = chromePath == .native ? Color.primary.opacity(0.075) : Sm.surface
-        let ink = chromePath == .native ? chromePath.secondaryInk : Sm.muted
-        return Button {
-            router.openSettings()
-        } label: {
-            LucideIcon(Lucide.settings, size: 17, color: ink)
-                .frame(width: 40, height: 40)
-                .overlay {
-                    if chromePath == .solid {
-                        Circle().strokeBorder(Sm.borderStrong, lineWidth: 1)
-                    }
-                }
-        }
-        .buttonStyle(.pressable(
-            background: fill,
-            pressedBackground: Sm.hover,
-            cornerRadius: 20,
-            scale: 0.96
-        ))
-        .accessibilityLabel(L("acct_settings"))
-    }
-
     private var newActionButton: some View {
         let kinds = app.notes.state.kinds
         let notesBusy = app.notes.state.busy || app.notes.state.loading
@@ -348,7 +389,7 @@ private struct DrawerFooter: View {
             Button {
                 router.openNewChat()
             } label: {
-                NFMenuLabel(title: L("new_chat"), icon: Lucide.messageSquareText)
+                NFMenuLabel(title: L("new_chat"), icon: Lucide.penLine)
             }
             Divider()
             ForEach(kinds, id: \.self) { kind in
@@ -375,8 +416,8 @@ private struct DrawerFooter: View {
                 .disabled(notesBusy)
             }
         } label: {
-            LucideIcon(Lucide.plus, size: 18, strokeWidth: 2.1, color: Sm.onInk)
-                .frame(width: 40, height: 40)
+            LucideIcon(Lucide.penLine, size: 18, strokeWidth: 2, color: Sm.onInk)
+                .frame(width: 42, height: 42)
                 .background(Sm.ink, in: Circle())
                 .contentShape(Circle())
                 .contentShape(.contextMenuPreview, Circle())
@@ -410,13 +451,13 @@ private struct DrawerFooter: View {
     }
 }
 
-// MARK: - 自适应侧栏壳层（悬浮 Liquid Glass 常驻双栏 / 窄屏悬浮 Liquid Glass 覆盖抽屉）
+// MARK: - 自适应侧栏壳层（全高贴边常驻双栏 / 窄屏全高贴边覆盖抽屉）
 
 /// 单一结构身份的自适应侧栏容器（RTL 自动镜像）：
 /// - 宽且足够高的窗口（`AdaptiveLayout.supportsDockedSidebar`：可用宽 >= 640pt、窗口总高 >= 560pt 且未在幻灯片放映）：
-///   260–280pt 悬浮圆角 Liquid Glass 侧栏常驻在详情栏行首、支持顶部按钮收起/展开，收起时详情区平滑占满窗口；
-/// - 窄或低矮窗口（手机竖/横屏、折叠态 iPhone Duo、较窄分屏）：交互式行首滑出的悬浮圆角 Liquid Glass 抽屉，
-///   浮在主视图与半透明遮罩之上，真实折射背后的聊天与工作区内容；白板与放映中禁用边缘拉出；
+///   260–280pt 全高贴边侧栏常驻在详情栏行首、带 1px 细分隔边，支持顶部按钮收起/展开，收起时详情区平滑占满窗口；
+/// - 窄或低矮窗口（手机竖/横屏、折叠态 iPhone Duo、较窄分屏）：全高贴边交互式推入抽屉，完整覆盖主视图与底部 Tab Bar，
+///   消除浮卡缝隙与底栏透出；白板与放映中禁用边缘拉出；
 /// - 两种布局共享同一组 `panel` 与 `content` 视图节点，横竖屏旋转、分屏缩放、iPhone Duo 折展时保持选中项、WebView 与未保存草稿。
 private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
     @Binding var isOpen: Bool
@@ -431,7 +472,7 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
 
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.nfChromePath) private var chromePath
+    @Environment(\.displayScale) private var displayScale
     @Environment(NFOverlayCenter.self) private var overlayCenter: NFOverlayCenter?
     /// 窄屏抽屉露出来的比例：0 = 收起，1 = 全开。
     @State private var shown: CGFloat = 0
@@ -454,9 +495,9 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
         let width: Double
     }
 
-    private static var maxWidth: CGFloat { 312 }
-    private static var scrim: Color { Color(light: 0x1F0F172A, dark: 0x52000000) }
-    private static var floatingShadow: Color { Color(light: 0x240F172A, dark: 0x73000000) }
+    private static var maxWidth: CGFloat { 308 }
+    private static var scrim: Color { Color(light: 0x2E0F172A, dark: 0x66000000) }
+    private static var drawerShadow: Color { Color(light: 0x220F172A, dark: 0x80000000) }
 
     init(
         isOpen: Binding<Bool>,
@@ -494,17 +535,14 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
             let resolvedDockedWidth = AdaptiveLayout.sidebarWidth(forWindowWidth: availableWidth)
             let dockedWidth = CGFloat(resolvedDockedWidth)
             let dockState = DockLayoutState(docked: layoutDocked, width: resolvedDockedWidth)
-            let drawerWidth = min(Self.maxWidth, proxy.size.width * 0.84)
+            let drawerWidth = min(Self.maxWidth, proxy.size.width * 0.85)
             let dockFactor: CGFloat = layoutDocked ? dockedShown : 0
             let drawerFactor: CGFloat = layoutDocked ? 0 : shown
             let rtl = layoutDirection == .rightToLeft
             let panelVisible = layoutDocked ? dockFactor > 0.01 : drawerFactor > 0.01
             let panelInteractive = layoutDocked ? dockFactor > 0.5 : drawerFactor > 0.5
-            let leadingPad: CGFloat = layoutDocked ? 10 : 8
-            let verticalPad: CGFloat = layoutDocked ? 8 : 6
-            let cornerRadius: CGFloat = layoutDocked ? 26 : 30
-            let panelShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            let innerPanelWidth = max(0, (layoutDocked ? dockedWidth : drawerWidth) - leadingPad)
+            let panelWidth = layoutDocked ? dockedWidth : drawerWidth
+            let hairline = 1 / max(1, displayScale)
             // SwiftUI 在 RTL 下自动镜像 offset(x:)，不要再乘方向系数。
             let panelOffsetX = layoutDocked
                 ? -(1 - dockFactor) * (dockedWidth + 24)
@@ -572,13 +610,20 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                     .accessibilityHidden(true)
 
                 panel
-                    .frame(width: innerPanelWidth)
+                    .frame(width: panelWidth)
                     .frame(maxHeight: .infinity)
-                    .clipShape(panelShape)
-                    .nfGlassBackground(.regular, in: panelShape, solidFill: Sm.sidebar, stroke: Sm.border)
-                    .nfChromeShadow(Self.floatingShadow, radius: 22, y: 8)
-                    .padding(.leading, leadingPad)
-                    .padding(.vertical, verticalPad)
+                    .background {
+                        Sm.sidebar.ignoresSafeArea()
+                    }
+                    .overlay(alignment: .trailing) {
+                        Rectangle()
+                            .fill(Sm.border)
+                            .frame(width: hairline)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    .shadow(color: layoutDocked ? .clear : Self.drawerShadow, radius: 24, x: 0, y: 0)
                     .offset(x: panelOffsetX)
                     .opacity(panelVisible ? 1 : 0)
                     .simultaneousGesture(
@@ -597,7 +642,7 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                     }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
-            .background { (chromePath == .solid ? Sm.sidebar : Sm.background).ignoresSafeArea() }
+            .background { Sm.background.ignoresSafeArea() }
             .onChange(of: dockState, initial: true) { old, next in
                 let modeChanged = old.docked != next.docked || lastDocked != next.docked
                 lastDocked = next.docked
@@ -675,11 +720,15 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
             .updating($touching) { _, state, _ in state = true }
             .onChanged { value in
                 if closeDrag == nil {
-                    let begins = isOpen && isHorizontal(value) && inward(value, rtl: rtl) < 0 && !ReorderDragSession.isActive
+                    let begins = isOpen
+                        && isHorizontal(value)
+                        && inward(value, rtl: rtl) < 0
+                        && !ReorderDragSession.isActive
+                        && DrawerSwipeExclusionRegistry.shared.activeSlideCount == 0
                     closeDrag = begins ? .active : .ignored
                 }
                 guard closeDrag == .active else { return }
-                if ReorderDragSession.isActive {
+                if ReorderDragSession.isActive || DrawerSwipeExclusionRegistry.shared.activeSlideCount > 0 {
                     closeDrag = .ignored
                     shown = 1
                     return

@@ -98,6 +98,7 @@ fun ChatActions(
     projects: List<ChatProjectSummary>,
     onAction: (ChatAction) -> Unit,
     onClose: () -> Unit,
+    onNewChatInProject: ((String) -> Unit)? = null,
 ) {
     when (action) {
         is ChatAction.Menu -> {
@@ -122,6 +123,13 @@ fun ChatActions(
             }
         }
         is ChatAction.ProjectMenu -> ActionsMenu(action.anchor, stringResource(R.string.sb_actions_for_name, action.project.name), onClose, animated = true) {
+            if (onNewChatInProject != null) {
+                MenuItem(stringResource(R.string.new_chat), Lucide.PenLine) {
+                    onClose()
+                    onNewChatInProject(action.project.id)
+                }
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
+            }
             MenuItem(stringResource(R.string.sb_project_settings), Lucide.Settings2) { onAction(ChatAction.ProjectSettings(action.project)) }
             MenuItem(stringResource(R.string.rename_project), Lucide.Pencil) { onAction(ChatAction.RenameProject(action.project)) }
             MenuItem(stringResource(R.string.delete_project), Lucide.Trash2, danger = true) { onAction(ChatAction.DeleteProject(action.project)) }
