@@ -45,10 +45,8 @@ struct NoteEditorScreen: View {
         let aiGenerateShown = editorAiGenerate?.shown == true
         let editorPptxImport = state.pptxImport?.editor == open.editor ? state.pptxImport : nil
         let pptxImportShown = editorPptxImport?.shown == true
-        let editorQuiz = state.reviewQuiz?.editor == open.editor ? state.reviewQuiz : nil
-        let quizShown = editorQuiz?.shown == true
-        let modalOverlayShown = wizardShown || aiGenerateShown || pptxImportShown || quizShown
-        // 原生编辑栏：只有笔记有；放映中、盖着向导 / 生成 / 导入 / 测验时不显示（网页报来的状态留着，回来后照旧）。
+        let modalOverlayShown = wizardShown || aiGenerateShown || pptxImportShown
+        // 原生编辑栏：只有笔记有；放映中、盖着向导 / 生成 / 导入时不显示（网页报来的状态留着，回来后照旧）。
         // 打开页面内查找时网页的正文先失焦（NotesViewModel.openFind），查找框打字时这里是 none；查找开着时点回正文接着改，编辑栏照常出现。
         let editBar: EditBarState = (kind == .note && !state.presenting && !modalOverlayShown) ? state.editBar : .none
         // 系统的表单辅助栏（∧ ∨ ✓）：笔记页面上默认藏起来（键盘上方是编辑栏），网页说焦点在正文以外的输入框（AI 面板等）时才给。
@@ -126,16 +124,6 @@ struct NoteEditorScreen: View {
                         pool: editorPool,
                         onShown: { notes.onPptxImportShown($0) },
                         onFailed: { notes.dismissPptxImport($0) }
-                    )
-                }
-                if let editorQuiz {
-                    ReviewQuizOverlayLauncher(
-                        quiz: editorQuiz,
-                        pool: editorPool,
-                        model: app.chat.state.selectedModel?.id,
-                        reasoning: app.chat.state.selectedReasoning,
-                        onShown: { notes.onReviewQuizShown($0) },
-                        onFailed: { notes.dismissReviewQuiz($0) }
                     )
                 }
             }
@@ -381,50 +369,8 @@ struct NoteEditorScreen: View {
             onImportPptx: {
                 let groupId = notes.state.pages.first(where: { $0.id == id })?.groupId
                 router.openPptxImport(PptxImportTarget(groupId: groupId))
-            },
-            // 「复习和测验」：盖在当前编辑器上打开测验，读这篇之前由网页自己保存。
-            onReviewQuiz: { notes.openReviewQuiz(id, editor: open.editor) }
-        )
-    }
-}
-
-/// 网页 msg("Could not generate a quiz. Try again.")：英文原句，经系统文词典翻译。
-private let reviewQuizFailedText = "Could not generate a quiz. Try again."
-
-/// 让常驻 WKWebView 里的网页打开复习和测验窗口（对应 Android NoteEditor.kt 的 LaunchReviewQuiz）。
-@MainActor
-private struct ReviewQuizOverlayLauncher: View {
-    let quiz: ReviewQuizUi
-    let pool: NoteEditorPool
-    let model: String?
-    let reasoning: String?
-    let onShown: (Int) -> Void
-    let onFailed: (Int) -> Void
-
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        let taskKey = "\(quiz.request)-\(pool.generation)"
-        Color.clear
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .task(id: taskKey) {
-                if quiz.shown && pool.controller?.quizVisible == true { return }
-                guard let script = NoteEmbedScripts.quizOpen(pageId: quiz.pageId, model: model, reasoning: reasoning) else {
-                    Toast.show(app.systemText.localize(reviewQuizFailedText), long: true)
-                    onFailed(quiz.request)
-                    return
-                }
-                let opened = await pool.openQuiz(script: script)
-                if Task.isCancelled { return }
-                if opened {
-                    onShown(quiz.request)
-                } else {
-                    Toast.show(app.systemText.localize(reviewQuizFailedText), long: true)
-                    onFailed(quiz.request)
-                }
             }
+        )
     }
 }
 

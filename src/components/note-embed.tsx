@@ -27,8 +27,6 @@ import { AiGenerateHost } from "@/components/ai-generate-panel";
 import { hideAiGenerate, openAiGenerate, aiGenerateBack } from "@/lib/ai-generate-jobs";
 import { PptxImportHost } from "@/components/pptx-import-dialog";
 import { hidePptxImport, openPptxImport, pptxImportBack } from "@/lib/pptx-import-jobs";
-import { ReviewQuizHost } from "@/components/review-quiz-dialog";
-import { closeReviewQuiz, openReviewQuiz, reviewQuizBack, syncQuizTarget } from "@/lib/quiz-session";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
 
 const noop = () => {};
@@ -233,7 +231,6 @@ export function NoteEmbed() {
       hideSlidesWizard();
       hideAiGenerate();
       hidePptxImport();
-      closeReviewQuiz();
       sent.current = { readyId: "", meta: "", state: "", goneId: "" };
       expectedPageRef.current = id;
       urlPageRef.current = id;
@@ -262,7 +259,6 @@ export function NoteEmbed() {
       hideSlidesWizard();
       hideAiGenerate();
       hidePptxImport();
-      closeReviewQuiz();
       revealRef.current = null;
       pendingOutgoingRevealRef.current = null;
       expectedPageRef.current = null;
@@ -314,23 +310,6 @@ export function NoteEmbed() {
       });
       return true;
     },
-    // 復習・クイズの窓（開いているノート・スライドの「…」メニューから）。
-    quiz: (command) => {
-      if (command.action === "back") return reviewQuizBack();
-      applyModel(command.model, command.reasoning);
-      const current = activeRef.current;
-      const matched = current && current.page.id === command.pageId ? current : null;
-      const pageKind = matched ? pageKindOf(matched.page) : "note";
-      if (pageKind === "whiteboard") return false;
-      openReviewQuiz({
-        pageId: command.pageId,
-        title: matched?.content.title.trim() || "",
-        icon: matched?.content.icon ?? null,
-        kind: pageKind === "slides" ? "slides" : "note",
-        model: modelRef.current,
-      });
-      return true;
-    },
     post: (message) => { postToNative(message); },
   })), [applyModel, deactivate, prefetchPages, select, setPreference]);
 
@@ -353,9 +332,6 @@ export function NoteEmbed() {
     } else if (sent.current.meta !== metaKey) {
       sent.current.meta = metaKey;
       postToNative({ type: "meta", ...meta, version });
-    }
-    if (kind === "note" || kind === "slides") {
-      syncQuizTarget(activeId, { title: title.trim(), icon: icon ?? null, kind });
     }
     const state = status ? toEmbedSaveState(status) : "saved";
     if (sent.current.state !== state) {
@@ -433,6 +409,5 @@ export function NoteEmbed() {
     <SlidesWizardHost embedded flush={flushSlidesSource} />
     <AiGenerateHost embedded flush={flushSlidesSource} />
     <PptxImportHost embedded />
-    <ReviewQuizHost embedded flush={(id) => flushSlidesSource([id])} />
   </>;
 }

@@ -28,7 +28,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import android.widget.Toast
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
@@ -230,10 +229,6 @@ class NoteEmbedBridge(
     @JavascriptInterface
     fun canShowPptxImport(): Boolean = true
 
-    /** 网页据此发 `quiz` 的 open / closed（复习和测验，#154 PR 13）。旧版 App 没有这个方法。 */
-    @JavascriptInterface
-    fun canShowQuiz(): Boolean = true
-
     /** 网页据此发 `aiGenerate` 的 open / closed（统一 AI 生成面板：笔记 / 白板 / 幻灯片）。旧版 App 没有这个方法。 */
     @JavascriptInterface
     fun canShowAiGenerate(): Boolean = true
@@ -289,12 +284,6 @@ class NoteEmbedBridge(
     fun pptxImportBack(onResult: (Boolean) -> Unit) {
         val view = webView ?: return onResult(false)
         view.evaluateJavascript(PPTX_IMPORT_BACK_SCRIPT) { result -> onResult(result == "true") }
-    }
-
-    /** 复习和测验开着时的「返回」：先关举报弹窗，再关测验窗口；没有可关的回 false。 */
-    fun quizBack(onResult: (Boolean) -> Unit) {
-        val view = webView ?: return onResult(false)
-        view.evaluateJavascript(QUIZ_BACK_SCRIPT) { result -> onResult(result == "true") }
     }
 
     /** 统一 AI 生成面板开着时的「返回」：关闭最上面一层（选笔记、大纲或面板）；没有可关的回 false。 */
@@ -583,25 +572,6 @@ class NoteEmbedBridge(
         const val PPTX_IMPORT_BACK_SCRIPT =
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.pptxImport==='function')return e.pptxImport({\"action\":\"back\"})===true;return false})()"
 
-        /** 打开复习和测验窗口的脚本（`window.notefableEmbed.quiz`）。id 不合法时返回 null。 */
-        fun quizOpenScript(pageId: String, model: String? = null, reasoning: String? = null): String? {
-            if (!REVEAL_TARGET.matches(pageId)) return null
-            val request = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
-                "action" to JsonPrimitive("open"),
-                "pageId" to JsonPrimitive(pageId),
-            )
-            model?.trim()?.takeIf { it.isNotEmpty() }?.let { request["model"] = JsonPrimitive(it) }
-            reasoning?.trim()?.takeIf { it.isNotEmpty() }?.let { request["reasoning"] = JsonPrimitive(it) }
-            return "(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.quiz!=='function')return 'unsupported';" +
-                "return e.quiz(${JsonObject(request)})===true?'open':'rejected'})()"
-        }
-
-        /** [quizOpenScript] 的结果：true 打开了，false 打不开，null 还要再问。 */
-        fun quizAnswer(result: String?): Boolean? = slidesWizardAnswer(result)
-
-        const val QUIZ_BACK_SCRIPT =
-            "(function(){var e=window.notefableEmbed;if(e&&typeof e.quiz==='function')return e.quiz({\"action\":\"back\"})===true;return false})()"
-
         /** 打开统一「用 AI 生成」面板的脚本（`window.notefableEmbed.aiGenerate`）。id 不合法时返回 null。 */
         fun aiGenerateOpenScript(
             target: AiGenerateTarget = AiGenerateTarget(),
@@ -784,10 +754,6 @@ class NoteEmbedHost(
     var pptxImportVisible = false
         private set
 
-    /** 网页现在显示着复习和测验窗口；WebView 换掉后是 false。 */
-    var quizVisible = false
-        private set
-
     /** 向导关掉时还有生成没完成。 */
     var slidesWizardBusy = false
         private set
@@ -929,14 +895,9 @@ class NoteEmbedHost(
             bridge.acceptingFiles = true
         }
         if (message is EmbedMessage.Presentation) presenting = message.state != "end"
-        if (message is EmbedMessage.Quiz) {
-            if (message.open) hasEverResponded = true
-            quizVisible = message.open
-        }
-        // 网页（重新）载入后不在放映也不在测验：渲染进程崩溃后重载时收不到 end / closed，这里清掉。
+        // 网页（重新）载入后不在放映：渲染进程崩溃后重载时收不到 end，这里清掉（否则一直横屏、没有顶栏，返回键也离不开）。
         if (message is EmbedMessage.Ready) {
             presenting = false
-            quizVisible = false
             findResult = null
             readyCount++
         }
@@ -1221,7 +1182,6 @@ class NoteEmbedHost(
         crashedEditor = null
         val useReveal = if (crashed) null else open.reveal
         presenting = false
-        quizVisible = false
         resetEditBar()
         bridge.discardExports()
         currentPageId = open.id
@@ -1356,24 +1316,6 @@ class NoteEmbedHost(
         if (opened) {
             hasEverResponded = true
             slidesWizardVisible = true
-        }
-        return opened
-    }
-
-    /** 用 [script]（[NoteEmbedBridge.quizOpenScript]）在开着的编辑器上打开复习和测验窗口。 */
-    suspend fun openQuiz(script: String): Boolean {
-        val opened = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
-            var answer: Boolean? = null
-            while (answer == null) {
-                val result = webView?.let { view -> withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) } }
-                answer = NoteEmbedBridge.quizAnswer(result)
-                if (answer == null) delay(WIZARD_POLL_MS)
-            }
-            answer
-        } ?: false
-        if (opened) {
-            hasEverResponded = true
-            quizVisible = true
         }
         return opened
     }
@@ -1557,7 +1499,6 @@ class NoteEmbedHost(
         mounted = false
         crashedEditor = null
         presenting = false
-        quizVisible = false
         resetEditBar()
         currentPageId = null
         awaitingPageId = null
@@ -1612,7 +1553,6 @@ class NoteEmbedHost(
         aiGenerateVisible = false
         aiGenerateBusy = false
         pptxImportVisible = false
-        quizVisible = false
         generatingSlides = emptySet()
         bridge.activeEditor = null
         val view = webView
@@ -1721,10 +1661,6 @@ fun NoteEditorScreen(
     pptxImport: PptxImportUi? = null,
     onPptxImportShown: (Int) -> Unit = {},
     onPptxImportDismiss: (Int) -> Unit = {},
-    /** 复习和测验窗口盖在这个编辑器上（null 是没有）。网页里出来之后原生顶栏收起，返回键交给它。 */
-    reviewQuiz: ReviewQuizUi? = null,
-    onReviewQuizShown: (Int) -> Unit = {},
-    onReviewQuizDismiss: (Int) -> Unit = {},
 ) {
     val context = LocalContext.current
     val bridge = host.bridge
@@ -1773,8 +1709,7 @@ fun NoteEditorScreen(
     val wizardShown = slidesWizard?.shown == true
     val aiGenerateShown = aiGenerate?.shown == true
     val pptxImportShown = pptxImport?.shown == true
-    val quizShown = reviewQuiz?.shown == true
-    val modalOverlayShown = wizardShown || aiGenerateShown || pptxImportShown || quizShown
+    val modalOverlayShown = wizardShown || aiGenerateShown || pptxImportShown
     if (slidesWizard != null) {
         LaunchSlidesWizard(host, slidesWizard, model, reasoning, onSlidesWizardShown, onSlidesWizardDismiss)
     }
@@ -1783,9 +1718,6 @@ fun NoteEditorScreen(
     }
     if (pptxImport != null) {
         LaunchPptxImport(host, pptxImport, onPptxImportShown, onPptxImportDismiss)
-    }
-    if (reviewQuiz != null) {
-        LaunchReviewQuiz(host, reviewQuiz, model, reasoning, onReviewQuizShown, onReviewQuizDismiss)
     }
 
     // 网页里打开的面板（版本历史、图标选择器）会往历史里推一条记录，返回键先交给网页关面板；没有了才离开笔记。
@@ -1803,8 +1735,6 @@ fun NoteEditorScreen(
             aiGenerate != null && aiGenerate.shown -> bridge.aiGenerateBack { handled -> if (!handled) onAiGenerateDismiss(aiGenerate.request) }
             // PPTX 导入窗口开着：关掉窗口（导入中时中止并清理），不离开笔记。
             pptxImport != null && pptxImport.shown -> bridge.pptxImportBack { handled -> if (!handled) onPptxImportDismiss(pptxImport.request) }
-            // 复习和测验开着：先关举报弹窗再关测验窗口，不离开笔记。
-            reviewQuiz != null && reviewQuiz.shown -> bridge.quizBack { handled -> if (!handled) onReviewQuizDismiss(reviewQuiz.request) }
             view == null -> if (findQuery != null) closeFind() else onBack()
             view.canGoBack() -> view.goBack()
             // 网页开着的面板（它在查找栏之后打开、盖在上面）先关；没有可关的再关查找栏；都没有才离开页面。
@@ -1827,7 +1757,7 @@ fun NoteEditorScreen(
     // 用手掌平移时、不是白板时都照常能返回。WebView 尺寸变了（键盘、旋转）就重算，关掉编辑器时清掉。
     val excludeEdges = drawing && kind == PageKind.Whiteboard
     host.excludeEdges = excludeEdges
-    // 向导、PPTX 导入或测验开着时没有原生顶栏：状态栏的留白改由外层让出。
+    // 向导或 PPTX 导入开着时没有原生顶栏：状态栏的留白改由外层让出。
     Column(
         Modifier.fillMaxSize().background(if (presenting) Color.Black else Sm.Background)
             .then(if (modalOverlayShown && !presenting) Modifier.statusBarsPadding() else Modifier),
@@ -1932,7 +1862,7 @@ fun NoteEditorScreen(
         if (prompt != null && !presenting) Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) { prompt() }
 
         val lang = embedLanguage()
-        // 原生编辑栏（[NoteEditBar]）：只有笔记有；网页报的状态不是 none、不在放映、没有盖着的向导 / 导入 / 测验时显示。
+        // 原生编辑栏（[NoteEditBar]）：只有笔记有；网页报的状态不是 none、不在放映、没有盖着的向导 / 生成 / 导入时显示。
         // 它排在 WebView 下面（WebView 本来就随键盘变矮），自己让出键盘 / 导航栏的位置，所以不盖正文，告诉网页挡住的高度是 0。
         val editState = host.editState
         // 打开页面内查找时网页的正文先失焦（onFind），查找框打字时这里是 None；查找开着时点回正文接着改，编辑栏照常出现。
@@ -2154,31 +2084,6 @@ internal fun RememberWebFileChooser(host: NoteEmbedHost, resetKey: Any = Unit) {
         onDispose {
             fileCallback[0]?.onReceiveValue(null)
             fileCallback[0] = null
-        }
-    }
-}
-
-private const val QUIZ_FAILED = "Could not generate a quiz. Try again."
-
-@Composable
-private fun LaunchReviewQuiz(
-    host: NoteEmbedHost,
-    quiz: ReviewQuizUi,
-    model: String?,
-    reasoning: String?,
-    onShown: (Int) -> Unit,
-    onFailed: (Int) -> Unit,
-) {
-    val context = LocalContext.current
-    val systemText = rememberSystemText()
-    LaunchedEffect(host, quiz.request, host.generation) {
-        if (quiz.shown && host.quizVisible) return@LaunchedEffect
-        val script = NoteEmbedBridge.quizOpenScript(quiz.pageId, model, reasoning)
-        if (script != null && host.openQuiz(script)) {
-            onShown(quiz.request)
-        } else {
-            Toast.makeText(context, systemText.localize(QUIZ_FAILED), Toast.LENGTH_LONG).show()
-            onFailed(quiz.request)
         }
     }
 }

@@ -317,7 +317,7 @@ cd mobile/android
 ```
 
 - **原生编辑栏**（约定见 [notes-flow.md](notes-flow.md) 的“原生编辑栏”；iOS 是 Liquid Glass 胶囊，Android 是 Material 3 工具栏）：
-  - 桥（`ui/NoteEditor.kt`）：`NoteEmbedBridge.canShowEditBar()` 声明后网页不再显示自己的浮动格式工具栏和块选择栏；`editState` / `editMenus` 解析成 `EmbedMessage.EditState` / `EditMenus`，只由 `NoteEmbedHost` 收下（`editState`、`editMenusFor(lang)`），不往外转；操作走 `bridge.edit(EditCommand)`（`editScript`，网页没有 `edit` 函数时什么都不做）。换页、离开（`park`）、WebView 重新载入 / 销毁 / 崩溃、全屏向导类画面接走 WebView 时状态回到 none；放映、盖着的向导 / AI 生成 / PPTX 导入 / 测验期间只是不显示（网页的状态只在变化时发，清掉了回来就不显示了）。
+  - 桥（`ui/NoteEditor.kt`）：`NoteEmbedBridge.canShowEditBar()` 声明后网页不再显示自己的浮动格式工具栏和块选择栏；`editState` / `editMenus` 解析成 `EmbedMessage.EditState` / `EditMenus`，只由 `NoteEmbedHost` 收下（`editState`、`editMenusFor(lang)`），不往外转；操作走 `bridge.edit(EditCommand)`（`editScript`，网页没有 `edit` 函数时什么都不做）。换页、离开（`park`）、WebView 重新载入 / 销毁 / 崩溃、全屏向导类画面接走 WebView 时状态回到 none；放映、盖着的向导 / AI 生成 / PPTX 导入期间只是不显示（网页的状态只在变化时发，清掉了回来就不显示了）。
   - 纯逻辑（`data/NoteEditBar.kt`，测试 `NoteEditBarTest`）：`EditBarState` / `EditBarMenus` 的容错解析（不认识的 context 按 none，不认识的格式、颜色丢掉，key 不合规或重复的菜单项丢掉）、`EditCommand.toJson()`（和网页 `parseEditCommand` 一一对应，key 不合规、颜色不认识、链接超过 2000 字符的不发）、`editBarLayout(state)`（各 context 下的分组、置灰 / 高亮、行尾按钮，即 notes-flow 的那张表）。
   - 界面（`ui/NoteEditBar.kt`）：只有笔记有。整宽色面（`Sm.Sidebar`，上边 1dp 细线），高 48；横向滚动的图标按钮（触摸区 48×48、图标 20，生效的是 40×40 圆角 8 的 `Sm.AccentSoft` 底 + 蓝色图标，做不了的 38% 透明度），组之间 1×24 分隔线；行尾固定“收起键盘”（`KeyboardOff`），块选择时是文字按钮 Done（最窄 64）；滚动区两头还能滚时各有 32 的渐隐，行尾的渐隐上另有一个小箭头（按钮宽度凑巧时渐隐下面可能只是空白，靠它提示后面还有按钮）；渐隐和箭头只是提示、不接收点击，点到下面露着的按钮照样生效。类型 / 颜色菜单开着时，开它的按钮显示成“开着”。宽窗口里内容最宽 840 居中。AI 入口用角色图标（`AppIcon`），选中文字 / 块时带 “Ask NoteFable”。缩进、撤销 / 重做的图标在 RTL 下镜像。
   - 位置：排在 WebView 下面（WebView 本来就随键盘变矮），键盘 / 导航栏下边的留白由编辑栏自己让出、底色铺到屏幕底，不盖正文，所以 `editBar(0)`；左右的导航栏（横屏三键导航）照旧由 WebView 让出。打开页面内查找时先让正文失焦（查找框打字时状态是 None、编辑栏不出现，点回正文接着改时照常出现）。按钮不能获得焦点（`focusProperties { canFocus = false }`），点了不抢 WebView 的焦点。“收起键盘”发 `{action:"blur"}` 并让输入法收起。
@@ -338,7 +338,3 @@ cd mobile/android
 4. 账号：已有统一登录弹窗、Credential Manager Google 登录、邮箱验证码登录、退出，以及设置（显示名和头像（照片 / 表情）、存到账号的界面语言、自定义指令）。Google 沿用 `/api/native-auth/*`（受众仍是 Web 客户端 ID），邮箱用 `/api/auth/email/*`；仍需完成真实账号流程验证。Google Cloud 只登记 `NoteFable-Android`（包名 + Play 应用签名），本机签名的包没有 Google 登录。
 5. ✅ 替换 Capacitor 外壳：外壳代码已删除。
 6. 原生界面升级（材质、导航容器、手势、动效、弹层呈现，按“三端一致与原生分界”）：所有者决定等 Play 封闭测试结束后单开 Issue，不打扰进行中的付费封测；在那之前 Android 的界面外壳不动，只修 bug、同步三端必须一致的改动（iOS 的同类升级是 #195，不搬到 Android）。
-
-## 复习和测验（Review & quiz）
-
-笔记与幻灯片的原生“…”菜单（`NotePageMenu.kt`）增加 **Review & quiz**（`R.string.pg_review_quiz`，图标 `Lucide.BookOpenCheck`，白板不显示；锁定页面可用）。点击后通过常驻 `/note-embed` WebView 打开与网页共用的答题界面（`NoteEmbedBridge.canShowQuiz()`、`notefableEmbed.quiz({action:"open",...})`、`EmbedMessage.Quiz(open)`）：展开期间隐藏原生顶栏并添加状态栏内边距，系统返回键先交由 `notefableEmbed.quiz({action:"back"})` 关闭答题层或举报框；429 额度上限沿用现有 `usageLimit` 桥接展示原生登录/升级提示，保存复习笔记后经 `pagesChanged` / `openPage` 同步列表并打开新笔记。规则见 [notes-flow.md](notes-flow.md#复习和测验模式review--quiz)。
