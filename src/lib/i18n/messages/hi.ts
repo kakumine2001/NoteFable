@@ -1453,4 +1453,9 @@ export const hi: Record<string, string> = {
   "Output type": "आउटपुट प्रकार",
   "Output language": "आउटपुट भाषा",
   "Structure": "संरचना",
+  "Insert block": "ब्लॉक डालें",
+  "Indent": "इंडेंट बढ़ाएँ",
+  "Outdent": "इंडेंट घटाएँ",
+  "Hide keyboard": "कीबोर्ड छिपाएँ",
+  "Select block": "ब्लॉक चुनें",
 };

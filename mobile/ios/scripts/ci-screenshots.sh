@@ -28,7 +28,7 @@ read -r -a MAJORS   <<<"${NF_IOS_MAJORS:-26 18}"
 read -r -a VARIANTS <<<"${NF_VARIANTS:-light dark ar rt}"
 # chat-streaming stays last in the signed-in batch because its stream never ends. chat-regenerate also leaves a stream
 # open; the app stops it before the next scene of the batch (FixtureLaunch.resetBefore).
-DEFAULT_SCENES="chat-empty chat chat-scrolled emoji-picker chat-composer chat-keyboard toast model-sheet drawer search search-scrolled settings settings-page settings-plan workspace workspace-scrolled editor editor-scrolled editor-locked editor-whiteboard editor-slides chat-streamed chat-regenerate chat-streaming sign-in"
+DEFAULT_SCENES="chat-empty chat chat-scrolled emoji-picker chat-composer chat-keyboard toast model-sheet drawer search search-scrolled settings settings-page settings-plan workspace workspace-scrolled editor editor-editbar editor-scrolled editor-locked editor-whiteboard editor-slides chat-streamed chat-regenerate chat-streaming sign-in"
 read -r -a SCENES   <<<"${NF_SCENES:-$DEFAULT_SCENES}"
 
 DEVICE_FAMILY="${NF_DEVICE_FAMILY:-iPhone}"
@@ -350,10 +350,10 @@ variant_scenes() {
     return 0
   fi
   case "$1" in
-    dark)   echo "chat chat-scrolled emoji-picker chat-composer chat-keyboard model-sheet drawer search-scrolled settings settings-page workspace workspace-scrolled editor editor-scrolled editor-whiteboard" ;;
-    ar)     echo "chat chat-scrolled chat-composer drawer search-scrolled settings workspace workspace-scrolled editor-locked" ;;
+    dark)   echo "chat chat-scrolled emoji-picker chat-composer chat-keyboard model-sheet drawer search-scrolled settings settings-page workspace workspace-scrolled editor editor-editbar editor-scrolled editor-whiteboard" ;;
+    ar)     echo "chat chat-scrolled chat-composer drawer search-scrolled settings workspace workspace-scrolled editor-editbar editor-locked" ;;
     ar-app) echo "chat model-sheet drawer workspace-scrolled" ;;
-    rt)     echo "chat chat-scrolled chat-keyboard toast model-sheet drawer search-scrolled settings-page workspace-scrolled editor-locked chat-streaming" ;;
+    rt)     echo "chat chat-scrolled chat-keyboard toast model-sheet drawer search-scrolled settings-page workspace-scrolled editor-editbar editor-locked chat-streaming" ;;
     hc)     echo "chat-scrolled drawer workspace-scrolled" ;;
   esac
 }

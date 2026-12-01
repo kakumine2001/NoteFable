@@ -27,6 +27,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -50,6 +51,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -87,6 +90,11 @@ import com.kakumine.notefable.BuildConfig
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.AppLanguage
 import com.kakumine.notefable.data.ChatLink
+import com.kakumine.notefable.data.EditBarMenus
+import com.kakumine.notefable.data.EditBarState
+import com.kakumine.notefable.data.EditBlocksOp
+import com.kakumine.notefable.data.EditCommand
+import com.kakumine.notefable.data.EditContext
 import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.ExportFile
 import com.kakumine.notefable.data.ExportFileAssembler
@@ -229,6 +237,30 @@ class NoteEmbedBridge(
     /** 网页据此发 `aiGenerate` 的 open / closed（统一 AI 生成面板：笔记 / 白板 / 幻灯片）。旧版 App 没有这个方法。 */
     @JavascriptInterface
     fun canShowAiGenerate(): Boolean = true
+
+    /**
+     * 网页据此知道这个 App 自己画笔记的编辑栏（键盘上方的格式 / 插入 / 块操作，[NoteEditBar]）：发 `editState` / `editMenus`，
+     * 不再显示自己的浮动格式工具栏和块选择栏。旧版 App 没有这个方法，网页一切照旧。
+     */
+    @JavascriptInterface
+    fun canShowEditBar(): Boolean = true
+
+    /** 编辑栏的操作（`window.notefableEmbed.edit`）。网页不会收的值不发；旧版网页没有这个函数时什么都不做。 */
+    fun edit(command: EditCommand) {
+        val script = editScript(command) ?: return
+        webView?.evaluateJavascript(script, null)
+    }
+
+    /** 网页里现在聚焦的是不是能打字的地方（正文、标题、输入框）：编辑栏的列表 / 对话框关掉后，据此决定要不要把键盘请回来。 */
+    fun editableFocused(onResult: (Boolean) -> Unit) {
+        val view = webView ?: return onResult(false)
+        view.evaluateJavascript(EDITABLE_FOCUSED_SCRIPT) { result -> onResult(result == "true") }
+    }
+
+    /** 编辑栏挡住正文的高度（CSS 像素 = dp，`window.notefableEmbed.editBar`）：编辑栏排在 WebView 下面、不盖着正文，所以传 0。 */
+    fun editBar(height: Int) {
+        webView?.evaluateJavascript(editBarScript(height), null)
+    }
 
     /** 幻灯片的操作（"…"菜单的放映 / 导出、放映中的返回键）：交给网页（`window.notefableEmbed.slides`）。 */
     fun slides(command: String, onResult: ((Boolean) -> Unit)? = null) {
@@ -448,6 +480,15 @@ class NoteEmbedBridge(
 
     companion object {
         /** 页面 JSON 作为字符串字面量传过去，网页里再 JSON.parse。 */
+        /** [edit] 的脚本；[EditCommand.toJson] 不给（网页不会收的值）时是 null。 */
+        fun editScript(command: EditCommand): String? = command.toJson()?.let { json ->
+            "(function(){var e=window.notefableEmbed;if(e&&typeof e.edit==='function')return e.edit($json)===true;return false})()"
+        }
+
+        /** [editBar] 的脚本：高度限制在网页收的范围里（0–400，EDIT_BAR_INSET_MAX）。 */
+        fun editBarScript(height: Int) =
+            "(function(){var e=window.notefableEmbed;if(e&&typeof e.editBar==='function')e.editBar(${height.coerceIn(0, 400)})})()"
+
         fun pageUpdatedScript(pageJson: String) =
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageUpdated==='function')e.pageUpdated(${JSONObject.quote(pageJson)})})()"
 
@@ -770,6 +811,35 @@ class NoteEmbedHost(
     var findResult by mutableStateOf<EmbedMessage.Find?>(null)
         private set
 
+    /**
+     * 笔记编辑器现在的编辑状态（网页的 editState 消息）：原生编辑栏（[NoteEditBar]）据此显示。换页、离开、WebView 重新载入或换掉时回到
+     * [EditBarState.None]（上一篇晚到的消息在新的一篇 ready 之前本来就不收）。
+     */
+    var editState by mutableStateOf(EditBarState.None)
+        private set
+
+    /** 编辑栏各菜单的内容（网页的 editMenus 消息）和要它时的界面语言；WebView 重新载入或换掉后清空。 */
+    private var editMenus by mutableStateOf<EditBarMenus?>(null)
+    private var editMenusLang: String? = null
+
+    /** [lang] 这个界面语言下取到的菜单内容；还没取到，或取到的是换语言之前的，是 null。 */
+    fun editMenusFor(lang: String): EditBarMenus? = editMenus.takeIf { editMenusLang == lang }
+
+    /** 向网页要编辑栏的菜单内容（回复是 editMenus 消息）。 */
+    fun requestEditMenus(lang: String) {
+        if (editMenusLang != lang) editMenus = null
+        editMenusLang = lang
+        bridge.edit(EditCommand.Menus)
+    }
+
+    private fun resetEditBar(menus: Boolean = false) {
+        editState = EditBarState.None
+        if (menus) {
+            editMenus = null
+            editMenusLang = null
+        }
+    }
+
     /** 网页每（重新）载入好一次（ready）加一：查找栏开着时，把输入框里的词再交给网页（载入前发的命令被丢掉了）。 */
     var readyCount by mutableIntStateOf(0)
         private set
@@ -871,6 +941,15 @@ class NoteEmbedHost(
             readyCount++
         }
         if (message is EmbedMessage.Find) findResult = message
+        // 编辑栏的状态和菜单只在这里收下，不往外转。
+        if (message is EmbedMessage.EditState) {
+            editState = message.state
+            return@NoteEmbedBridge
+        }
+        if (message is EmbedMessage.EditMenus) {
+            editMenus = message.menus
+            return@NoteEmbedBridge
+        }
         onMessage(editor, message)
     }
 
@@ -991,7 +1070,11 @@ class NoteEmbedHost(
                 }
 
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                    if (webView === view) loadFailed = false
+                    if (webView === view) {
+                        loadFailed = false
+                        // 网页重新载入：编辑器没了，菜单内容也要重新取。
+                        resetEditBar(menus = true)
+                    }
                 }
 
                 // 网页没加载成（没有网络，或服务器回了错误页）。停着（预热）的时候：丢掉这个 WebView，下次预热或打开页面时
@@ -1139,6 +1222,7 @@ class NoteEmbedHost(
         val useReveal = if (crashed) null else open.reveal
         presenting = false
         quizVisible = false
+        resetEditBar()
         bridge.discardExports()
         currentPageId = open.id
         awaitingPageId = open.id
@@ -1231,6 +1315,7 @@ class NoteEmbedHost(
         val epoch = ++showEpoch
         crashedEditor = null
         presenting = false
+        resetEditBar()
         bridge.discardExports()
         currentPageId = null
         awaitingPageId = null
@@ -1333,6 +1418,7 @@ class NoteEmbedHost(
         val epoch = ++showEpoch
         crashedEditor = null
         presenting = false
+        resetEditBar()
         bridge.discardExports()
         currentPageId = null
         awaitingPageId = null
@@ -1409,6 +1495,7 @@ class NoteEmbedHost(
         val epoch = ++showEpoch
         crashedEditor = null
         presenting = false
+        resetEditBar()
         bridge.discardExports()
         currentPageId = null
         awaitingPageId = null
@@ -1471,6 +1558,7 @@ class NoteEmbedHost(
         crashedEditor = null
         presenting = false
         quizVisible = false
+        resetEditBar()
         currentPageId = null
         awaitingPageId = null
         bridge.activeEditor = null
@@ -1511,6 +1599,7 @@ class NoteEmbedHost(
         prefetchJob = null
         showEpoch++
         presenting = false
+        resetEditBar(menus = true)
         loadedForIdentity = false
         hasEverResponded = false
         loadFailed = false
@@ -1570,6 +1659,12 @@ class NoteEmbedHost(
         private const val WIZARD_POLL_MS = 250L
     }
 }
+
+private const val EDITABLE_FOCUSED_SCRIPT =
+    "(function(){var a=document.activeElement;return !!a&&document.hasFocus()&&(a.isContentEditable===true||a.tagName==='TEXTAREA'||a.tagName==='INPUT')})()"
+
+/** 编辑栏的列表 / 对话框关掉后，等窗口焦点回到 WebView 再请键盘出来。 */
+private const val EDIT_PANEL_REFOCUS_MS = 250L
 
 // 笔记编辑页：原生顶栏 + 复用的 WebView 里的网页编辑器。
 // 顶栏与网页手机版笔记页一致（高 56、左右 10.4）：菜单 40（图标 20）、间距 12、"<"返回列表 40（图标 22）、间距 12、
@@ -1714,7 +1809,14 @@ fun NoteEditorScreen(
             view.canGoBack() -> view.goBack()
             // 网页开着的面板（它在查找栏之后打开、盖在上面）先关；没有可关的再关查找栏；都没有才离开页面。
             else -> view.evaluateJavascript(CLOSE_TOP_DIALOG) { closed ->
-                if (closed != "true") { if (findQuery != null) closeFind() else onBack() }
+                if (closed != "true") {
+                    when {
+                        findQuery != null -> closeFind()
+                        // 选中了块（编辑栏是块操作那一组）：返回键先取消选择，和编辑栏的 Done 一样。
+                        host.editState.context == EditContext.Blocks -> bridge.edit(EditCommand.Blocks(EditBlocksOp.Clear))
+                        else -> onBack()
+                    }
+                }
             }
         }
     }
@@ -1817,7 +1919,11 @@ fun NoteEditorScreen(
             if (page != null && menu != null) {
                 Spacer(Modifier.width(8.dp))
                 // 笔记和幻灯片的"…"菜单多出放映，幻灯片还多出导出（交给网页做，文件再交回 App 保存）。
-                NotePageMenuButton(page, if (supportsPresentation(kind)) menu.withSlides(bridge::slides) else menu, onFind = { findQuery = "" })
+                NotePageMenuButton(page, if (supportsPresentation(kind)) menu.withSlides(bridge::slides) else menu, onFind = {
+                    // 笔记正文先失焦：查找时编辑栏不出现，网页也不再按"正在编辑"藏右下角的 AI 按钮。
+                    if (kind == PageKind.Note) bridge.edit(EditCommand.Blur)
+                    findQuery = ""
+                })
             }
         }
         if (notice != null && !presenting) {
@@ -1826,8 +1932,43 @@ fun NoteEditorScreen(
         if (prompt != null && !presenting) Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) { prompt() }
 
         val lang = embedLanguage()
+        // 原生编辑栏（[NoteEditBar]）：只有笔记有；网页报的状态不是 none、不在放映、没有盖着的向导 / 导入 / 测验时显示。
+        // 它排在 WebView 下面（WebView 本来就随键盘变矮），自己让出键盘 / 导航栏的位置，所以不盖正文，告诉网页挡住的高度是 0。
+        val editState = host.editState
+        // 打开页面内查找时网页的正文先失焦（onFind），查找框打字时这里是 None；查找开着时点回正文接着改，编辑栏照常出现。
+        val editBarShown = kind == PageKind.Note && !presenting && !modalOverlayShown && editState.context != EditContext.None
+        val editMenus = host.editMenusFor(lang)
+        // 菜单内容：这个编辑器第一次显示编辑栏时取一次，换了界面语言（或网页重新载入）后再取。
+        LaunchedEffect(host, editBarShown, lang, editMenus == null) { if (editBarShown && editMenus == null) host.requestEditMenus(lang) }
+        LaunchedEffect(bridge, host.readyCount) { if (host.readyCount > 0) bridge.editBar(0) }
+        // 收起键盘 / 列表和对话框关掉后把键盘叫回来：键盘是 WebView 的，直接找输入法管理器。
+        val inputMethod = remember(context) { context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager }
+        val editScope = rememberCoroutineScope()
+        // 插入列表 / 链接对话框开着时 WebView 没有焦点（网页报 none、编辑栏不在），所以状态放在这里；换了页面就关掉。
+        var editPanel by remember(open.editor, open.id) { mutableStateOf<EditBarPanel?>(null) }
+        val closeEditPanel = {
+            editPanel = null
+            // 窗口关掉、焦点回到 WebView 之后（网页里的光标和选区还在）再请键盘出来，接着打字。
+            editScope.launch {
+                delay(EDIT_PANEL_REFOCUS_MS)
+                // 只在网页里聚焦的是能打字的地方时请（插入图片等之后焦点不在正文里，不弹键盘）。
+                bridge.editableFocused { editable ->
+                    val view = bridge.webView
+                    if (editable && view != null && view.isAttachedToWindow && view.hasFocus()) inputMethod?.showSoftInput(view, 0)
+                }
+            }
+            Unit
+        }
         androidx.compose.runtime.key(host.generation) { AndroidView(
-            modifier = Modifier.weight(1f).fillMaxWidth().then(if (presenting) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))),
+            // 编辑栏在的时候键盘 / 导航栏的位置由它让出（它的底色一直铺到屏幕底），不在时由 WebView 自己让。
+            // 编辑栏在的时候只让出左右（横屏时三键导航栏在侧边），下面由编辑栏让。
+            modifier = Modifier.weight(1f).fillMaxWidth().then(
+                when {
+                    presenting -> Modifier
+                    editBarShown -> Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Horizontal))
+                    else -> Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                },
+            ),
             factory = { ctx -> host.attachWebView(ctx, baseUrl, webBackground) },
             // 读的是 State：drawing 或页面类型变了就再跑一次。
             update = { view -> view.excludeDrawingEdges(excludeEdges) },
@@ -1837,6 +1978,24 @@ fun NoteEditorScreen(
                 (view.parent as? ViewGroup)?.removeView(view)
             },
         ) }
+        if (editBarShown) {
+            NoteEditBar(
+                state = editState,
+                menus = editMenus,
+                onCommand = bridge::edit,
+                onHideKeyboard = {
+                    bridge.edit(EditCommand.Blur)
+                    bridge.webView?.let { view -> inputMethod?.hideSoftInputFromWindow(view.windowToken, 0) }
+                },
+                onPanel = { editPanel = it },
+                onMenusNeeded = { host.requestEditMenus(lang) },
+            )
+        }
+        when (val panel = editPanel) {
+            EditBarPanel.Insert -> EditInsertSheet(editMenus, onInsert = { key -> bridge.edit(EditCommand.Insert(key)) }, onDismiss = closeEditPanel)
+            is EditBarPanel.Link -> EditLinkDialog(panel.url, onApply = { url -> bridge.edit(EditCommand.Link(url)) }, onDismiss = closeEditPanel)
+            null -> Unit
+        }
         LaunchedEffect(bridge, lang) { bridge.pushLanguage(lang) }
         LaunchedEffect(host, open.editor, host.generation) {
             host.show(

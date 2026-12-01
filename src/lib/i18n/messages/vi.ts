@@ -1453,4 +1453,9 @@ export const vi: Record<string, string> = {
   "Output type": "Loại nội dung",
   "Output language": "Ngôn ngữ đầu ra",
   "Structure": "Cấu trúc",
+  "Insert block": "Chèn khối",
+  "Indent": "Tăng thụt lề",
+  "Outdent": "Giảm thụt lề",
+  "Hide keyboard": "Ẩn bàn phím",
+  "Select block": "Chọn khối",
 };

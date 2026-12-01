@@ -1453,4 +1453,9 @@ export const ptBR: Record<string, string> = {
   "Output type": "Tipo de saída",
   "Output language": "Idioma de saída",
   "Structure": "Estrutura",
+  "Insert block": "Inserir bloco",
+  "Indent": "Aumentar recuo",
+  "Outdent": "Diminuir recuo",
+  "Hide keyboard": "Ocultar teclado",
+  "Select block": "Selecionar bloco",
 };

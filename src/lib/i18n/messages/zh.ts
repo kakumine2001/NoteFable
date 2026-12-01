@@ -1463,4 +1463,9 @@ export const zh: Record<string, string> = {
   "Output type": "生成类型",
   "Output language": "输出语言",
   "Structure": "结构",
+  "Insert block": "插入块",
+  "Indent": "增加缩进",
+  "Outdent": "减少缩进",
+  "Hide keyboard": "收起键盘",
+  "Select block": "选择块",
 };

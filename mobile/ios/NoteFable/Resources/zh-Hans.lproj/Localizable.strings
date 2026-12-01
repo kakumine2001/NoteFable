@@ -336,6 +336,33 @@
 "diagram_partial" = "材料太长，只画了前面的部分。";
 "diagram_copy_source" = "复制图的源码";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "插入块";
+"edit_bar_turn_into" = "转换为";
+"edit_bar_bold" = "粗体";
+"edit_bar_italic" = "斜体";
+"edit_bar_underline" = "下划线";
+"edit_bar_strike" = "删除线";
+"edit_bar_code" = "代码";
+"edit_bar_link" = "链接";
+"edit_bar_remove_link" = "移除链接";
+"edit_bar_math" = "行内公式";
+"edit_bar_color" = "颜色";
+"edit_bar_text_color" = "文字颜色";
+"edit_bar_background_color" = "背景色";
+"edit_bar_indent" = "增加缩进";
+"edit_bar_outdent" = "减少缩进";
+"edit_bar_undo" = "撤销";
+"edit_bar_redo" = "重做";
+"edit_bar_hide_keyboard" = "收起键盘";
+"edit_bar_select_block" = "选择块";
+"edit_bar_move_up" = "上移";
+"edit_bar_move_down" = "下移";
+"edit_bar_duplicate" = "创建副本";
+"edit_bar_delete" = "删除";
+"edit_bar_no_results" = "没有结果";
+"edit_bar_apply" = "应用";
+
 /* strings_emoji.xml */
 "em_emoji" = "表情";
 "em_random" = "随机";

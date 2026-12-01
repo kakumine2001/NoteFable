@@ -258,7 +258,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 面板标题栏有三个按钮：这个页面的聊天（时钟图标，列出 `GET /api/sessions?noteId=` 返回的会话，按最近更新排序，点一条就读取 `GET /api/sessions/:id/messages` 接着聊）、新聊天（清空面板，下一次发送新建会话；旧会话仍在列表里）和关闭。第一次打开面板时自动接着这个页面最近的一段聊天；标题栏显示当前会话的标题。常用按钮发出的长指令在重新读取时显示回按钮的名称（`restoreNoteChatMessages`）。`/note-embed`（Android / iOS 的页面编辑页）用的是同一个面板。
 
-**选中文字 / 选区与吉祥物互动。** 编辑器的格式工具栏最前面有 **Ask NoteFable**（`note-editor.tsx` 的 `NoteAskAiContext`；选中的是图片 / 文件块时没有），块选择浮动栏与 `⋮⋮` 菜单也有 **Ask NoteFable**。只要笔记（块选区）或白板 / 幻灯片（画布选区）存在实时选区且面板尚未展开，右下角 AI 吉祥物按钮即触发一次轻弹与光圈脉冲（`.note-ai-fab.is-perked`，尊重减少动态效果设置），按钮上亮起选区数量的角标（`.note-ai-fab-badge`）；不另外弹出横条或气泡。点击按钮或 **Ask NoteFable** 后打开面板并聚焦输入框，所选内容作为引用条显示在输入框上方（× 移除），下面是针对这段文字的按钮：Improve writing、Fix spelling & grammar、Make it shorter、Explain、Translate（后两个要求模型只回答、不改笔记）；面板还没有消息时，原来针对整篇笔记的常用按钮在有引用期间收起。发送时用聊天引用追问同一个 `composeQuotedMessage` 把引用写成 Markdown 引用块放在发言前面，并多带一个表单字段 `noteSelection=1`；服务端在 `buildInstructions()` 里“用户正在这篇笔记里提问”那一句后面再加一句，要求回答和 `propose_note_edit` 只针对与这段摘录对应的块，除非用户明确要求改别处（原文见 [provider-requests.md](provider-requests.md#笔记助手会话多出的指令)）。`noteSelection` 只在带 `noteId` 时生效。服务端接受这次发送后引用条自动清掉。引用按 Markdown 摘录传给模型，不依附块位置。桌面分屏的页面面板里没有助手面板，Ask NoteFable 改为把引用交给左边的聊天输入框（[chat-flow.md](chat-flow.md#聊天与页面分屏)）。两项在 `/note-embed` 里同样可用，所以 Android 和 iOS 的编辑器也有。
+**选中文字 / 选区与吉祥物互动。** 编辑器的格式工具栏最前面有 **Ask NoteFable**（`note-editor.tsx` 的 `NoteAskAiContext`；选中的是图片 / 文件块时没有），块选择浮动栏与 `⋮⋮` 菜单也有 **Ask NoteFable**。只要笔记（块选区）或白板 / 幻灯片（画布选区）存在实时选区且面板尚未展开，右下角 AI 吉祥物按钮即触发一次轻弹与光圈脉冲（`.note-ai-fab.is-perked`，尊重减少动态效果设置），按钮上亮起选区数量的角标（`.note-ai-fab-badge`）；不另外弹出横条或气泡。点击按钮或 **Ask NoteFable** 后打开面板并聚焦输入框，所选内容作为引用条显示在输入框上方（× 移除），下面是针对这段文字的按钮：Improve writing、Fix spelling & grammar、Make it shorter、Explain、Translate（后两个要求模型只回答、不改笔记）；面板还没有消息时，原来针对整篇笔记的常用按钮在有引用期间收起。发送时用聊天引用追问同一个 `composeQuotedMessage` 把引用写成 Markdown 引用块放在发言前面，并多带一个表单字段 `noteSelection=1`；服务端在 `buildInstructions()` 里“用户正在这篇笔记里提问”那一句后面再加一句，要求回答和 `propose_note_edit` 只针对与这段摘录对应的块，除非用户明确要求改别处（原文见 [provider-requests.md](provider-requests.md#笔记助手会话多出的指令)）。`noteSelection` 只在带 `noteId` 时生效。服务端接受这次发送后引用条自动清掉。引用按 Markdown 摘录传给模型，不依附块位置。桌面分屏的页面面板里没有助手面板，Ask NoteFable 改为把引用交给左边的聊天输入框（[chat-flow.md](chat-flow.md#聊天与页面分屏)）。两项在 `/note-embed` 里同样可用；声明了 `canShowEditBar()` 的 Android / iOS 应用里，Ask NoteFable 在原生编辑栏上（见下面“原生编辑栏”），编辑栏显示着时右下角按钮隐藏，所以没有轻弹和角标。
 
 AI 的修改默认仍然只是“编辑案”：面板里显示同样的提案卡片，点 Apply 才会写入，写入走 `/api/proposals/:id/apply`，打开的编辑器通过 `notefable:page-updated` 事件更新到最新内容；AI 在读完之后页面又被改过（或页面已进 Trash），则应用时返回 409（或 404），需要重新要求。打开“自动应用”时，对这篇（没有锁定的）页面的编辑案和新建的页面立即写入（同样经过版本检查、同样写历史）；对别的页面的编辑案仍要用户点 Apply。适用前会把被覆盖的状态存成一份 `AI_EDIT` 历史，卡片上的 Undo 一键回到适用之前（页面之后被改过时改用“编辑历史”）。AI 写过的页面（`aiUpdatedAt`）在“…”菜单里多一项 “Report AI content”。
 
@@ -311,6 +311,8 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 | `{type:"pptxImport", state:"open" \| "closed"}` | PowerPoint（`.pptx`）导入窗口打开 / 关闭。打开期间 App 隐藏原生顶栏并把返回键交给 `notefableEmbed.pptxImport({action:"back"})`。只在 App 声明了 `window.NoteFableNative.canShowPptxImport()` 时发 |
 | `{type:"flushed", requestId, ok, kept?}` | 对 `flush(requestId)` 的回复；`ok` 为 false 时带 `kept` |
 | `{type:"find", query, count, index}` | 页面内查找的结果：`query` 是正在找的词，`count` 是匹配数，`index` 是当前这一处（从 0 起，没有是 -1）。每次重找、每次到下一处 / 上一处都发 |
+| `{type:"editState", context, marks, block, canIndent, canOutdent, canUndo, canRedo, link, textColor, backgroundColor, count, canTurnInto, canColor, focusedInput}` | 笔记编辑器现在的编辑状态（见下面“原生编辑栏”）。变了就发（一帧里合并成一次）。只在 App 声明了 `window.NoteFableNative.canShowEditBar()` 时发 |
+| `{type:"editMenus", insert, turnInto, colors}` | `edit({action:"menus"})` 的回复：原生编辑栏各菜单的内容（当前显示语言）。`insert` 是“＋”能插入的块 `[{key, title, group, aliases}]`（和斜杠菜单同一份，`aliases` 是斜杠菜单的检索词，每项最多 16 个、每个最长 40 字符；能插入什么随光标位置变，比如分栏里没有“分栏”，所以 App 每次打开“＋”都重新要），`turnInto` 是能转换成的类型 `[{key, title}]`，`colors` 是颜色名 `[{key, title}]` |
 | `{type:"storageLimit", tier, used, limit}` | 编辑器里的图片、文件、封面、图标、AI 面板的附件或 AI 幻灯片逐页配图因存储空间不够被拒绝（`used` / `limit` 是字节）。只在 App 声明了 `window.NoteFableNative.canShowStorageLimit()` 时发；App 在编辑器上方显示与聊天相同的存储提示（登录 / 升级）。没有这个方法的旧版 App 不收到，网页在编辑器里只说明原因 |
 | `{type:"usageLimit", tier, kind, pageId?}` | 编辑器里的 AI 面板（`kind = "chat"`）、工作区 AI 生图对话框或幻灯片编辑器里的逐页配图（`kind = "image"`）撞到 429 `usage_limit`（附带源页面 `pageId` 以便原生过滤切页后晚到的旧响应；AI 生成幻灯片的向导也发（大纲 / 整套是 `kind = "chat"`，逐页配图是 `kind = "image"`），不带 `pageId`）。只在 App 声明了 `window.NoteFableNative.canShowUsageLimit()` 时发；App 在编辑器上方显示原生登录（游客）或升级/只读上限提示（免费会员）。被拒草稿在 `/note-embed` 下经 `pending-draft` 写入带 2 小时有效期的 `localStorage`，原生登录后重建 WebView 再打开同一页面时仍能恢复。没有这个方法的旧版 App 不收到，网页在 WebView 内只展示原因并保留草稿，不弹网页登录 |
 | `{type:"drawing", active}` | 白板正在用绘图工具（抓手以外）。App 据此避开系统的边缘返回手势（Android 每条边 200dp），旧版 App 忽略 |
@@ -335,9 +337,55 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 - `find({ action: "search", query } | { action: "next" | "previous" | "close" })`：页面内查找（App “…” 菜单的 Find in page）。`search` 找这个词并到第一处，`next` / `previous` 到下一处 / 上一处，`close` 停止并去掉高亮；切页（`openPage`）和 `close()` 时网页自己停。结果随 `find` 消息回来。
 - `pptxImport(request)`：PowerPoint 导入窗口（对象或 JSON 字符串）。`{action:"open", groupId?, parentId?}` 打开导入窗口（ID 校验同 `slidesWizard`）；`{action:"back"}` 关闭窗口（解析/上传中会中止并触发已上传图片的清理，最终建页提交阶段则等待提交完成）。配套清理接口 `DELETE /api/pages/files`（body `{ keys: string[] }`）仅删除属于当前用户且未被任何页面引用的 `NOTE_FILE`（与保存时的 `claimStoredFiles` 共用用户级事务锁），供客户端导入中途取消或失败时释放已上传图片。
 
+- `edit(command)`：原生编辑栏的操作（对象或 JSON 字符串，见下面“原生编辑栏”）。笔记编辑器没开着、形状不对、不认识的操作返回 `false`。App 用有没有这个函数判断网页是否支持。
+- `editBar(height)`：原生编辑栏挡住正文的高度（CSS 像素，没显示时传 0）。网页把它放进 `--nf-edit-bar-inset`，作为正文末尾的留白和滚动的留白，光标不会藏在编辑栏下面。
+
 消息的组装与 flush 的回复在 `src/lib/native-bridge.ts`（有单元测试）；更改约定时同时修改 Android / iOS 应用端以及 [android-native.md](android-native.md) / [ios-native.md](ios-native.md)。
 
 语言切换也通过桥就地更新：`window.NoteFableNative.language()` 返回原生当前生效的内部语言代码，`window.notefableEmbed.language(code)` 返回 `Promise<boolean>`。网页校验已启用的代码，复用 `I18nProvider` 的取消、回滚与错误重试。原生端仅在首次加载或渲染进程重建时调用加载 URL，语言变化只推送 `language`；网页刚加载完时再读取/推送当前语言，覆盖加载过程中发生的变化。此操作不 flush、不重载、不替换页面正文或编辑器，未保存编辑与页面 AI 流保持原状。
+
+### 原生编辑栏（Android / iOS）
+
+手机上编辑笔记时，书写格式、插入块、块操作都由 App 自己画的编辑栏负责（iOS 是键盘上方的 Liquid Glass 胶囊，Android 是键盘上方的 Material 3 工具栏），网页只负责正文。声明了 `window.NoteFableNative.canShowEditBar()` 的 App 里：
+
+- 网页不显示文字的浮动格式工具栏（`NoteFormattingToolbar`）和块选择的浮动栏（`NoteBlockSelectionOverlay` 的 `nativeBar`，只读的页面照旧显示，那时编辑栏不出现）。两种情况网页的工具栏照旧出现在键盘上方：选中图片 / 文件块时那一组文件操作，表格里选中了多个单元格时的“合并单元格”（`NativeMediaToolbar`），编辑栏都没有对应的按钮。
+- 编辑栏显示着的时候（`context` 不是 `none`）`<html>` 带 `nf-edit-bar-on`：右下角的 AI 按钮隐藏（每种状态的编辑栏都有 AI 入口；AI 面板开着时不受影响），网页留在键盘上方的图片 / 文件工具栏、合并单元格按钮往上让出编辑栏的高度。
+- App 报来的编辑栏高度（`editBar(height)`）除了做正文末尾的留白和滚动容器（`html`、`.notes-workspace`）的 `scroll-padding-bottom`，还加到 ProseMirror 的 `scrollThreshold` / `scrollMargin` 的下边（在 BlockNote 原来的值上加，去掉时还原）：打字、回车时光标停在编辑栏上面，不钻到栏下面（CSS 的 `scroll-padding` 管不到 ProseMirror 自己的滚动）。高度变大时（编辑栏出现、键盘升起）编辑器有焦点就马上把光标滚出来。
+- 没声明的旧版 App 和浏览器一切照旧。网页的浮动格式工具栏在窄屏上横向滚动、不压缩（iOS WebKit 里以前会挤在一起重叠）。
+
+**状态（网页 → App，`editState`）。** `context`：`none`（编辑器里没有光标也没有选区，不显示编辑栏；焦点在正文以外的输入框——AI 面板、公式或表情的搜索框等——时也是它，即使还选着块）、`title`（在编辑标题）、`caret`（正文里只有光标）、`text`（选中了文字）、`blocks`（选中了块，键盘不在）、`media`（选中了图片 / 文件块）。`marks` 是光标处生效的 `bold` / `italic` / `underline` / `strike` / `code`；`block` 是第一个块的类型（`NOTE_TEXT_BLOCKS` 的 key，表格、图片等没有对应类型时是 `null`）；`link` 是选区里链接的地址；`textColor` / `backgroundColor` 是 BlockNote 的颜色名；`count`、`canTurnInto`、`canColor` 只在 `blocks` 下有意义。`focusedInput` 只在 `none` 下可能为真：焦点在正文、标题以外的输入框（AI 面板、公式或表情的搜索等），iOS 只在这时给系统的表单辅助栏（∧ ∨ ✓）。页面的 AI 面板开着时（`PageAssistant` 经 `setAiPanelOpen` 通知）总是 `none`：手机上面板盖住屏幕下半，编辑栏会压在它的输入框上；这时只要页面里有东西有焦点（包括正文、标题）`focusedInput` 就为真，iOS 给出系统的 ✓，键盘总能收起。
+
+**操作（App → 网页，`edit(command)`）。**
+
+| `action` | 作用 |
+| --- | --- |
+| `mark`（`mark`） | 切换粗体 / 斜体 / 下划线 / 删除线 / 行内代码 |
+| `turnInto`（`key`） | 把光标所在的块（或选中的块）转换成该类型 |
+| `indent` / `outdent` | 增加 / 减少缩进（不能时什么都不做） |
+| `undo` / `redo` | 撤销 / 重做 |
+| `menus` | 要菜单内容，网页回复 `editMenus` |
+| `insert`（`key`） | 插入“＋”列表里的一项（和斜杠菜单选中它相同） |
+| `link`（`url`） | 给选中的文字加链接（没写协议时补 `https://`，只收 http / https / mailto）；只有光标时：不在链接里就把地址当文字插入并加链接，在链接里就换掉整条链接的地址；`url` 为空时去掉选区（或光标所在的整条）链接 |
+| `color`（`kind`: `text` / `background`，`color`） | 给选中的文字（或选中的块）设文字色 / 背景色，`default` 是去掉 |
+| `math` | 把选中的文字变成行内公式；没有选区时插入一个空的行内公式并打开编辑 |
+| `askAi` | 先让正文失焦（手机上面板盖住正文，免得键盘的输入进到看不见的正文里），再把选中的文字 / 块交给页面的 AI 面板并打开它；没有选区时只打开面板 |
+| `selectBlock` | 收起键盘，选中光标所在的块（进入 `blocks`） |
+| `blocks`（`op`: `moveUp` / `moveDown` / `duplicate` / `delete` / `clear`） | 对选中的块：在同级里上移 / 下移（到头或选的块不连续时不动）、复制、删除、取消选择 |
+| `blur` | 让当前聚焦的元素失焦（收起键盘），并取消块的选择 |
+
+类型、校验和“上移 / 下移”的落点在 `src/lib/note-edit-bridge.ts`（有单元测试），编辑器一侧在 `src/components/note-native-edit-bar.tsx`（`useNativeEditBar`）。
+
+**编辑栏的内容（两个平台相同，材质和呈现方式各用平台原生的）。** 一行横向滚动的图标按钮，行尾固定一个不随着滚动的按钮：
+
+| `context` | 滚动区（从行首起） | 行尾固定 |
+| --- | --- | --- |
+| `title` | Ask NoteFable | 收起键盘 |
+| `caret` | ＋（插入块）· 类型（Turn into）· AI ｜ 粗体 · 斜体 · 下划线 · 删除线 · 行内代码 ｜ 链接 · 颜色 · 行内公式 ｜ 减少缩进 · 增加缩进 ｜ 选择块 ｜ 撤销 · 重做 | 收起键盘 |
+| `text` | Ask NoteFable（图标 + 文字）｜ 粗体 … 行内代码 ｜ 链接 · 颜色 · 行内公式 ｜ 类型 ｜ 撤销 · 重做 | 收起键盘 |
+| `blocks` | Ask NoteFable ｜ 上移 · 下移 ｜ 类型 · 颜色 ｜ 复制 · 删除 ｜ 撤销 · 重做 | Done（取消选择） |
+| `media` | 选择块 · AI ｜ 撤销 · 重做 | 收起键盘 |
+
+生效的格式高亮，做不了的操作（`canIndent` 为 false 等）置灰。App 打开页面内查找时先让笔记正文失焦并取消块的选择（`edit({action:"blur"})`）：查找框打字时状态是 `none`，编辑栏不出现；查找开着时点回正文接着改，编辑栏照常出现。“类型”和“颜色”是菜单（当前类型 / 颜色打勾），“＋”是带搜索的列表（按 `group` 分组；标题、组名和 `aliases` 都能搜，不分大小写和音调符号），“链接”是输入地址的对话框（已有链接时预填，并有“Remove link”）。菜单内容来自 `editMenus`（第一次显示编辑栏时取一次，换语言后重取），所以和网页的斜杠菜单、Turn into、颜色名总是一致。
 
 ## 复习和测验模式（Review & quiz）
 

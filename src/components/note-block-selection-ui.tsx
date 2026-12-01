@@ -1053,7 +1053,8 @@ export function NoteBlockSelectionOverlay({
   onAskAi,
   onSelectIds,
   onClearSelection,
-}: OverlayData) {
+  nativeBar = false,
+}: OverlayData & { nativeBar?: boolean }) {
   const { t } = useI18n();
   const [openMenu, setOpenMenu] = useState<"turn" | "color" | null>(null);
   const [barPos, setBarPos] = useState<{ left: number; top: number } | null>(null);
@@ -1067,7 +1068,8 @@ export function NoteBlockSelectionOverlay({
     [editor, selectedIds, docVersion],
   );
 
-  const showBar = roots.length > 0 && !marquee && !moveDrag?.active;
+  // ネイティブアプリの編集バーがブロックの操作を受け持つときは、web のバーを出さない。
+  const showBar = roots.length > 0 && !marquee && !moveDrag?.active && !nativeBar;
   const activeMenu = showBar ? openMenu : null;
 
   useEffect(() => {

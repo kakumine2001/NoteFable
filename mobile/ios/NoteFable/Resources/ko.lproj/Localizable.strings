@@ -336,6 +336,33 @@
 "diagram_partial" = "자료가 너무 길어 앞부분만 그렸습니다.";
 "diagram_copy_source" = "다이어그램 소스 복사";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "블록 삽입";
+"edit_bar_turn_into" = "전환";
+"edit_bar_bold" = "굵게";
+"edit_bar_italic" = "기울임꼴";
+"edit_bar_underline" = "밑줄";
+"edit_bar_strike" = "취소선";
+"edit_bar_code" = "코드";
+"edit_bar_link" = "링크";
+"edit_bar_remove_link" = "링크 제거";
+"edit_bar_math" = "인라인 수식";
+"edit_bar_color" = "색상";
+"edit_bar_text_color" = "글자 색";
+"edit_bar_background_color" = "배경색";
+"edit_bar_indent" = "들여쓰기";
+"edit_bar_outdent" = "내어쓰기";
+"edit_bar_undo" = "실행 취소";
+"edit_bar_redo" = "다시 실행";
+"edit_bar_hide_keyboard" = "키보드 숨기기";
+"edit_bar_select_block" = "블록 선택";
+"edit_bar_move_up" = "위로 이동";
+"edit_bar_move_down" = "아래로 이동";
+"edit_bar_duplicate" = "복제";
+"edit_bar_delete" = "삭제";
+"edit_bar_no_results" = "검색 결과 없음";
+"edit_bar_apply" = "적용";
+
 /* strings_emoji.xml */
 "em_emoji" = "이모지";
 "em_random" = "무작위";

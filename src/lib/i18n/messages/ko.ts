@@ -1453,4 +1453,9 @@ export const ko: Record<string, string> = {
   "Output type": "생성 유형",
   "Output language": "출력 언어",
   "Structure": "구조",
+  "Insert block": "블록 삽입",
+  "Indent": "들여쓰기",
+  "Outdent": "내어쓰기",
+  "Hide keyboard": "키보드 숨기기",
+  "Select block": "블록 선택",
 };

@@ -1453,4 +1453,9 @@ export const ru: Record<string, string> = {
   "Output type": "Тип результата",
   "Output language": "Язык вывода",
   "Structure": "Структура",
+  "Insert block": "Вставить блок",
+  "Indent": "Увеличить отступ",
+  "Outdent": "Уменьшить отступ",
+  "Hide keyboard": "Скрыть клавиатуру",
+  "Select block": "Выбрать блок",
 };

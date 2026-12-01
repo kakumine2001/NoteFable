@@ -336,6 +336,33 @@
 "diagram_partial" = "İçerik çok uzun olduğu için yalnızca ilk bölüm çizildi.";
 "diagram_copy_source" = "Diyagram kaynağını kopyala";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "Blok ekle";
+"edit_bar_turn_into" = "Dönüştür";
+"edit_bar_bold" = "Kalın";
+"edit_bar_italic" = "İtalik";
+"edit_bar_underline" = "Altı çizili";
+"edit_bar_strike" = "Üstü çizili";
+"edit_bar_code" = "Kod";
+"edit_bar_link" = "Bağlantı";
+"edit_bar_remove_link" = "Bağlantıyı kaldır";
+"edit_bar_math" = "Satır içi denklem";
+"edit_bar_color" = "Renk";
+"edit_bar_text_color" = "Metin rengi";
+"edit_bar_background_color" = "Arka plan rengi";
+"edit_bar_indent" = "Girintiyi artır";
+"edit_bar_outdent" = "Girintiyi azalt";
+"edit_bar_undo" = "Geri al";
+"edit_bar_redo" = "Yinele";
+"edit_bar_hide_keyboard" = "Klavyeyi gizle";
+"edit_bar_select_block" = "Bloğu seç";
+"edit_bar_move_up" = "Yukarı taşı";
+"edit_bar_move_down" = "Aşağı taşı";
+"edit_bar_duplicate" = "Çoğalt";
+"edit_bar_delete" = "Sil";
+"edit_bar_no_results" = "Sonuç yok";
+"edit_bar_apply" = "Uygula";
+
 /* strings_emoji.xml */
 "em_emoji" = "Emoji";
 "em_random" = "Rastgele";

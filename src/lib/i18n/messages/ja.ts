@@ -1454,4 +1454,9 @@ export const ja: Record<string, string> = {
   "Output type": "作成タイプ",
   "Output language": "出力言語",
   "Structure": "構成",
+  "Insert block": "ブロックを挿入",
+  "Indent": "インデント",
+  "Outdent": "インデントを戻す",
+  "Hide keyboard": "キーボードを閉じる",
+  "Select block": "ブロックを選択",
 };

@@ -336,6 +336,33 @@
 "diagram_partial" = "材料が長いため、前半だけを図にしました。";
 "diagram_copy_source" = "図のソースをコピー";
 
+/* strings_edit_bar.xml */
+"edit_bar_insert" = "ブロックを挿入";
+"edit_bar_turn_into" = "変換";
+"edit_bar_bold" = "太字";
+"edit_bar_italic" = "斜体";
+"edit_bar_underline" = "下線";
+"edit_bar_strike" = "取り消し線";
+"edit_bar_code" = "コード";
+"edit_bar_link" = "リンク";
+"edit_bar_remove_link" = "リンクを解除";
+"edit_bar_math" = "インライン数式";
+"edit_bar_color" = "色";
+"edit_bar_text_color" = "文字の色";
+"edit_bar_background_color" = "背景色";
+"edit_bar_indent" = "インデント";
+"edit_bar_outdent" = "インデントを戻す";
+"edit_bar_undo" = "元に戻す";
+"edit_bar_redo" = "やり直す";
+"edit_bar_hide_keyboard" = "キーボードを閉じる";
+"edit_bar_select_block" = "ブロックを選択";
+"edit_bar_move_up" = "上へ移動";
+"edit_bar_move_down" = "下へ移動";
+"edit_bar_duplicate" = "複製";
+"edit_bar_delete" = "削除";
+"edit_bar_no_results" = "結果がありません";
+"edit_bar_apply" = "適用";
+
 /* strings_emoji.xml */
 "em_emoji" = "絵文字";
 "em_random" = "ランダム";

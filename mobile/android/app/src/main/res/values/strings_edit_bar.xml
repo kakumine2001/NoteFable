@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 笔记编辑栏（键盘上方的原生格式 / 插入 / 块操作栏）的文案：网页字典里的原句，译文取自 src/lib/i18n/messages/{zh,ja}.ts。values / values-zh / values-ja 三份的键一一对应。 -->
+<resources>
+    <string name="edit_bar_insert">Insert block</string>
+    <string name="edit_bar_turn_into">Turn into</string>
+    <string name="edit_bar_bold">Bold</string>
+    <string name="edit_bar_italic">Italic</string>
+    <string name="edit_bar_underline">Underline</string>
+    <string name="edit_bar_strike">Strikethrough</string>
+    <string name="edit_bar_code">Code</string>
+    <string name="edit_bar_link">Link</string>
+    <string name="edit_bar_remove_link">Remove link</string>
+    <string name="edit_bar_math">Inline equation</string>
+    <string name="edit_bar_color">Color</string>
+    <string name="edit_bar_text_color">Text color</string>
+    <string name="edit_bar_background_color">Background color</string>
+    <string name="edit_bar_indent">Indent</string>
+    <string name="edit_bar_outdent">Outdent</string>
+    <string name="edit_bar_undo">Undo</string>
+    <string name="edit_bar_redo">Redo</string>
+    <string name="edit_bar_hide_keyboard">Hide keyboard</string>
+    <string name="edit_bar_select_block">Select block</string>
+    <string name="edit_bar_move_up">Move up</string>
+    <string name="edit_bar_move_down">Move down</string>
+    <string name="edit_bar_duplicate">Duplicate</string>
+    <string name="edit_bar_delete">Delete</string>
+    <string name="edit_bar_no_results">No results</string>
+    <string name="edit_bar_apply">Apply</string>
+</resources>

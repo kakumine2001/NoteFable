@@ -3,6 +3,10 @@ import Foundation
 
 /// Debug fixture 模式下的离线编辑器替身页，按页面类型渲染并响应原生桥契约。
 enum FixtureEditorPage {
+    /// `editor-editbar` 场景：让替身页报一个“正文里有光标、加粗和斜体生效”的编辑状态；替身页挂好了返回 true。
+    static let editBarProbe =
+        "(function(){var e=window.notefableEmbed;return !!(e&&typeof e.fixtureEditState==='function'&&e.fixtureEditState())})()"
+
     static func html(pageId: String, theme: String, language: String) -> String {
         let resolvedTheme = (theme == "dark") ? "dark" : "light"
         let dir = (language == "ar") ? "rtl" : "ltr"
@@ -168,7 +172,46 @@ enum FixtureEditorPage {
             pageTrashed:function(){},
             reveal:reveal,
             slides:function(){},
-            openHistory:function(){}
+            openHistory:function(){},
+            // 原生编辑栏：只回答菜单内容（和网页 editMenus 同样的形状），别的操作收下不做。
+            edit:function(c){
+              if(typeof c==="string"){try{c=JSON.parse(c);}catch(err){return false;}}
+              if(!c||typeof c.action!=="string"){return false;}
+              if(c.action==="menus"){
+                post({type:"editMenus",
+                  insert:[
+                    {key:"paragraph",title:"Text",group:"Basic blocks"},
+                    {key:"heading",title:"Heading 1",group:"Basic blocks"},
+                    {key:"check_list",title:"To-do list",group:"Basic blocks"},
+                    {key:"table",title:"Table",group:"Advanced"},
+                    {key:"image",title:"Image",group:"Media"}
+                  ],
+                  turnInto:[
+                    {key:"paragraph",title:"Text"},
+                    {key:"heading",title:"Heading 1"},
+                    {key:"heading_2",title:"Heading 2"},
+                    {key:"bullet_list",title:"Bulleted list"}
+                  ],
+                  colors:[
+                    {key:"default",title:"Default"},
+                    {key:"gray",title:"Gray"},
+                    {key:"blue",title:"Blue"},
+                    {key:"red",title:"Red"}
+                  ]});
+              }
+              return true;
+            },
+            editBar:function(h){
+              var inset=Math.max(0,Math.min(400,Math.round(Number(h)||0)));
+              document.body.style.paddingBottom=(64+inset)+"px";
+              return true;
+            },
+            fixtureEditState:function(){
+              post({type:"editState",context:"caret",marks:["bold","italic"],block:"paragraph",
+                canIndent:true,canOutdent:false,canUndo:true,canRedo:false,link:null,
+                textColor:"default",backgroundColor:"default",count:0,canTurnInto:false,canColor:false});
+              return true;
+            }
           };
           var id=\(quotedId);
           if(Object.prototype.hasOwnProperty.call(pages,id)){

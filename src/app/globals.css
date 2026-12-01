@@ -3336,6 +3336,16 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 .notes-toolbar-ask-ai:hover { background: var(--nf-accent-soft); }
 .notes-toolbar-sep { width: 1px; height: 20px; margin: 0 2px; flex-shrink: 0; background: var(--notion-border); }
+/* 書式ツールバーは 1 行に収まらない幅（スマホ）では横にスクロールする。iOS の WebKit では中身が縮んで重なるので、縮ませない。 */
+.bn-ariakit .bn-formatting-toolbar { max-width: calc(100vw - 16px); flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.bn-ariakit .bn-formatting-toolbar::-webkit-scrollbar { display: none; }
+.bn-ariakit .bn-formatting-toolbar > * { flex-shrink: 0; }
+/* ネイティブアプリが編集バーを出している間（src/components/note-native-edit-bar.tsx）：本文の最後の行がバーの下に隠れないよう、
+   バーの高さ（--nf-edit-bar-inset）だけ下に余白を足す。右下の AI ボタンを隠すのは note-assistant.css。 */
+html, .notes-workspace { scroll-padding-bottom: var(--nf-edit-bar-inset, 0px); }
+/* 画像・ファイルの操作とセルの結合は web のツールバー（キーボードのすぐ上に固定）に残るので、アプリの編集バーの分だけ上へずらす。 */
+html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--nf-edit-bar-inset, 0px)); }
+.notes-workspace .notes-editor-tail { margin-bottom: var(--nf-edit-bar-inset, 0px); }
 .bn-ariakit .bn-ak-menu-item > span[aria-hidden="true"]:last-child { margin-inline-start: auto; color: rgba(var(--notion-ink-rgb), 0.45); }
 
 /* コードブロック: 明るい配色のハイライト、言語ラベル、Copy ボタン */

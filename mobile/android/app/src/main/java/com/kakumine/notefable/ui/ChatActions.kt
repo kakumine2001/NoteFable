@@ -48,10 +48,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -166,6 +168,13 @@ internal fun ActionsMenu(
     width: Dp = 228.dp,
     animated: Boolean = false,
     alignStart: Boolean = false,
+    /**
+     * 笔记编辑栏的菜单（[NoteEditBar]）用：[focusable] 为 false 时菜单窗口不拿走焦点（WebView 里的光标、选区和键盘都留着；
+     * 这时返回键不到菜单这里，由调用处自己接）；[above] 固定开在按钮上方（下面是键盘）；[maxHeight] 限住高度（超出时菜单内滚动）。
+     */
+    focusable: Boolean = true,
+    above: Boolean = false,
+    maxHeight: Dp = Dp.Unspecified,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -175,7 +184,7 @@ internal fun ActionsMenu(
     }
     val enter = remember { Animatable(if (still) 1f else 0f) }
     LaunchedEffect(Unit) { if (!still) enter.animateTo(1f, tween(140, easing = CubicBezierEasing(.2f, .8f, .2f, 1f))) }
-    val provider = remember(anchor, density, width, alignStart) {
+    val provider = remember(anchor, density, width, alignStart, above) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
                 with(density) {
@@ -183,7 +192,7 @@ internal fun ActionsMenu(
                     val gap = 4.dp.roundToPx()
                     val popupHeight = popupContentSize.height.coerceAtLeast(1)
                     val below = anchor.bottom + gap
-                    val top = if (below + popupHeight <= windowSize.height - edge) below
+                    val top = if (!above && below + popupHeight <= windowSize.height - edge) below
                         else (anchor.top - popupHeight - gap).coerceAtLeast(edge)
                     val popupW = popupContentSize.width.coerceAtLeast(width.roundToPx())
                     val rtl = layoutDirection == LayoutDirection.Rtl
@@ -199,9 +208,9 @@ internal fun ActionsMenu(
         }
     }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    Popup(popupPositionProvider = provider, onDismissRequest = onClose, properties = PopupProperties(focusable = true)) {
+    Popup(popupPositionProvider = provider, onDismissRequest = onClose, properties = PopupProperties(focusable = focusable)) {
         Column(
-            Modifier.width(width)
+            Modifier.width(width).heightIn(max = maxHeight)
                 .graphicsLayer {
                     val progress = enter.value
                     alpha = progress
@@ -231,12 +240,14 @@ internal fun MenuItem(
     /** 不是 lucide 图标时（「用 AI 生成」的角色图标、带语义色的类型图标）：自己画 16 大小的图标，[icon] 不用。 */
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    /** 单选的一项（编辑栏的类型 / 颜色菜单）：是不是当前选中的那一项，读屏据此报"已选中"。null 是普通的菜单项。 */
+    selected: Boolean? = null,
     onClick: () -> Unit,
 ) {
     val color = if (danger) DangerRed else Sm.Text
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(6.4.dp)).clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.6.dp).semantics { role = Role.Button },
+            .padding(horizontal = 12.dp, vertical = 9.6.dp).semantics { role = Role.Button; if (selected != null) this.selected = selected },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 进行中的操作（网页 aria-busy + 转圈的 LoaderCircle）。
@@ -292,7 +303,11 @@ private fun rememberRunner(onClose: () -> Unit): Pair<Runner, (suspend () -> Sid
 
 // .notes-dialog-input：上距 12、1px 深描边、圆角 6、内边距 8.8×11.2、16 字；聚焦时 2px 蓝框。超出 maxLength 的输入截掉（网页 maxLength）。
 @Composable
-internal fun SidebarInput(value: String, onChange: (String) -> Unit, maxLength: Int, label: String, placeholder: String?, onDone: () -> Unit) {
+internal fun SidebarInput(
+    value: String, onChange: (String) -> Unit, maxLength: Int, label: String, placeholder: String?, onDone: () -> Unit,
+    /** 键盘的种类（编辑栏的链接对话框用网址键盘）。 */
+    keyboardType: KeyboardType = KeyboardType.Unspecified,
+) {
     var focused by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -302,7 +317,7 @@ internal fun SidebarInput(value: String, onChange: (String) -> Unit, maxLength: 
         singleLine = true,
         textStyle = TextStyle(color = Sm.Text, fontSize = 16.sp, lineHeight = 24.sp),
         cursorBrush = SolidColor(Sm.Text),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
         modifier = Modifier.padding(top = 12.dp).fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = label },

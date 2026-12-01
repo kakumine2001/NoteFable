@@ -1453,4 +1453,9 @@ export const ar: Record<string, string> = {
   "Output type": "نوع المحتوى",
   "Output language": "لغة الإخراج",
   "Structure": "الهيكل",
+  "Insert block": "إدراج كتلة",
+  "Indent": "زيادة المسافة البادئة",
+  "Outdent": "إنقاص المسافة البادئة",
+  "Hide keyboard": "إخفاء لوحة المفاتيح",
+  "Select block": "تحديد الكتلة",
 };
