@@ -613,8 +613,8 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                         including: layoutDocked ? .subviews : .all
                     )
                     .allowsHitTesting(panelInteractive)
-                    .accessibilityHidden(!panelInteractive)
-                    .accessibilityAddTraits(layoutDocked ? [] : .isModal)
+                    .accessibilityAddTraits(!layoutDocked && panelInteractive ? .isModal : [])
+                    .accessibilityRemoveTraits(!layoutDocked && panelInteractive ? [] : .isModal)
                     .accessibilityAction(.escape) {
                         if layoutDocked {
                             onCollapseDocked()
@@ -622,6 +622,8 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                             isOpen = false
                         }
                     }
+                    // 放在 traits / action 之后：推开式抽屉收起时仍停在屏内视差位（x = -77），必须把整个子树从无障碍树与命中测试里彻底隐藏。
+                    .accessibilityHidden(!panelInteractive)
 
                 content
                     .frame(width: contentWidth, height: proxy.size.height)
