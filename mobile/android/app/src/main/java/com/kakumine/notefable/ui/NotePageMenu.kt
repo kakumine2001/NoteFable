@@ -50,6 +50,7 @@ import com.kakumine.notefable.R
 import com.kakumine.notefable.data.NotePageSettings
 import com.kakumine.notefable.data.NotePageSummary
 import com.kakumine.notefable.data.PageKind
+import com.kakumine.notefable.data.isShared
 import com.kakumine.notefable.data.ReportTarget
 import kotlin.math.roundToInt
 
@@ -91,18 +92,17 @@ class NotePageMenuActions(
 private val MenuDivider: Color get() = Sm.Border
 
 // 网页上部栏的"…"（.notes-page-menu = .chat-actions-menu 宽 248）：
-// "Style" 小标题（12/500 灰，内边距 5.6/12/2.4）；三个字体按钮（三等分、长单词放不下时换行、间距 4、外边距 4/8/5.6；每个上下 6.4、圆角 6.4；
-// "Ag" 22、标签 12 灰，选中的蓝色）；分隔线（上下 4.8、左右 8）；Small text / Full width / Lock page 三个开关（右侧 26×14 的开关）；
-// 分隔线；收藏、复制、添加子页面、画成图（Workflow 16，只有笔记）、生成幻灯片（Presentation 16，只有笔记）、移动到、导出 Markdown（Download 16）、报告 AI 内容（Flag 16）；
-// 分隔线；移到回收站（红字）。
-// 项目按页面类型出（[PageKindFeatures]，网页 PAGE_KIND_FEATURES）：白板、幻灯片没有 Style 到 Full width 这一段和导出 Markdown，
-// 从 Lock page 开始（服务端也拒绝这些操作）。"报告 AI 内容"只给 AI 写过内容的页面（aiUpdatedAt 有值，Google Play 的 AI 生成内容政策）。
+// 分组顺序与网页一致：收藏・锁定 → 样式（三种字体 + 小号字体 / 全宽，仅笔记）→ 放映・分享 →
+// 版本历史・复制・添加子页面・移动到 → AI 工具（画成图・生成幻灯片，仅笔记）→ 导入与导出 → 报告 AI 内容・移到回收站。
+// 项目按页面类型出（[PageKindFeatures]，网页 PAGE_KIND_FEATURES）。
 @Composable
 fun NotePageMenuButton(
     page: NotePageSummary,
     actions: NotePageMenuActions,
-    /** "在页面中查找"（菜单第一项，网页 onFind）：顶栏换成查找栏。只有编辑页传入。 */
-    onFind: (() -> Unit)? = null,
+    /** 公开分享对话框（网页 onShare）。 */
+    onShare: (() -> Unit)? = null,
+    /** 版本历史对话框（网页 onHistory）。 */
+    onHistory: (() -> Unit)? = null,
 ) {
     var anchor by remember { mutableStateOf<IntRect?>(null) }
     var open by remember { mutableStateOf(false) }
@@ -122,12 +122,22 @@ fun NotePageMenuButton(
         val close = { open = false }
         // 选了操作先关菜单再执行（和网页 run() 一样，不和对话框、换页叠在一起）；开关留在菜单里。
         fun run(action: () -> Unit): () -> Unit = { close(); action() }
+        val slides = actions.onSlides
+        val canPresent = slides != null && supportsPresentation(page.kind)
+        val canShare = onShare != null && features.publicShare
+        val isShared = canShare && page.isShared()
+        val drawDiagram = actions.onDrawDiagram?.takeIf { page.kind == PageKind.Note }
+        val generateSlides = actions.onGenerateSlides?.takeIf { page.kind == PageKind.Note }
+        val importPptx = actions.onImportPptx?.takeIf { page.kind == PageKind.Slides }
+        val canSlidesExport = slides != null && page.kind == PageKind.Slides
+        val canImportOrExport = importPptx != null || canSlidesExport || features.markdownExport
         ActionsMenu(at, label, close, width = 248.dp) {
-            if (onFind != null) {
-                MenuItem(stringResource(R.string.find_in_page), Lucide.Search, onClick = run(onFind))
-                Divider()
-            }
+            val favorite = page.favoritedAt != null
+            MenuItem(stringResource(if (favorite) R.string.pg_remove_from_favorites else R.string.pg_add_to_favorites), if (favorite) Lucide.StarOff else Lucide.Star,
+                onClick = run { actions.onFavorite(!favorite) })
+            ToggleItem(stringResource(R.string.pg_lock_page), Lucide.Lock, page.locked) { actions.onSettings(NotePageSettings(locked = !page.locked)) }
             if (features.typography) {
+                Divider()
                 Text(stringResource(R.string.pg_style), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 5.6.dp, bottom = 2.4.dp))
                 FontChoices(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 5.6.dp)) {
@@ -148,16 +158,51 @@ fun NotePageMenuButton(
                         }
                     }
                 }
-                Divider()
                 ToggleItem(stringResource(R.string.pg_small_text), null, page.smallText) { actions.onSettings(NotePageSettings(smallText = !page.smallText)) }
                 ToggleItem(stringResource(R.string.pg_full_width), null, page.fullWidth) { actions.onSettings(NotePageSettings(fullWidth = !page.fullWidth)) }
             }
-            ToggleItem(stringResource(R.string.pg_lock_page), Lucide.Lock, page.locked) { actions.onSettings(NotePageSettings(locked = !page.locked)) }
+            if (canPresent || canShare) {
+                Divider()
+                if (canPresent) {
+                    MenuItem(stringResource(R.string.slides_present), Lucide.Presentation, onClick = run { slides("""{"action":"present"}""") })
+                }
+                if (canShare) {
+                    MenuItem(
+                        text = stringResource(R.string.share_action),
+                        icon = Lucide.Globe,
+                        leading = if (isShared) ({ LucideIcon(Lucide.Globe, 16.dp, Sm.Blue) }) else null,
+                        onClick = run(onShare),
+                    )
+                }
+            }
             Divider()
-            val slides = actions.onSlides
-            if (slides != null && supportsPresentation(page.kind)) {
-                MenuItem(stringResource(R.string.slides_present), Lucide.Presentation, onClick = run { slides("""{"action":"present"}""") })
-                if (page.kind == PageKind.Slides) {
+            if (onHistory != null) {
+                MenuItem(stringResource(R.string.version_history), Lucide.History, onClick = run(onHistory))
+            }
+            MenuItem(stringResource(R.string.pg_duplicate), Lucide.Copy, onClick = run(actions.onDuplicate))
+            MenuItem(stringResource(R.string.pg_add_page_inside), Lucide.FilePlus2, onClick = run(actions.onAddInside))
+            MenuItem(stringResource(R.string.pg_move_to), Lucide.FolderInput, onClick = run(actions.onMove))
+            if (drawDiagram != null || generateSlides != null) {
+                Divider()
+                if (drawDiagram != null) {
+                    MenuItem(
+                        stringResource(if (actions.drawingDiagram) R.string.diagram_working else R.string.diagram_draw),
+                        Lucide.Workflow, spinning = actions.drawingDiagram, onClick = run(drawDiagram),
+                    )
+                }
+                if (generateSlides != null) {
+                    MenuItem(
+                        stringResource(if (actions.generatingSlides) R.string.slides_generating else R.string.slides_generate),
+                        Lucide.Presentation, spinning = actions.generatingSlides, onClick = run(generateSlides),
+                    )
+                }
+            }
+            if (canImportOrExport) {
+                Divider()
+                if (importPptx != null) {
+                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, onClick = run(importPptx))
+                }
+                if (canSlidesExport) {
                     MenuItem(stringResource(R.string.slides_export_pdf), Lucide.Download, onClick = run { slides("""{"action":"export","format":"pdf"}""") })
                     MenuItem(stringResource(R.string.slides_export_pdf_notes), Lucide.Download, onClick = run { slides("""{"action":"export","format":"pdf-notes"}""") })
                     MenuItem(stringResource(R.string.slides_export_png), Lucide.Download, onClick = run { slides("""{"action":"export","format":"png"}""") })
@@ -169,36 +214,11 @@ fun NotePageMenuButton(
                         lineHeight = 16.sp,
                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
                     )
-                    Divider()
                 }
+                if (features.markdownExport) MenuItem(stringResource(R.string.export_markdown), Lucide.Download, onClick = run(actions.onExport))
             }
-            val favorite = page.favoritedAt != null
-            MenuItem(stringResource(if (favorite) R.string.pg_remove_from_favorites else R.string.pg_add_to_favorites), if (favorite) Lucide.StarOff else Lucide.Star,
-                onClick = run { actions.onFavorite(!favorite) })
-            MenuItem(stringResource(R.string.pg_duplicate), Lucide.Copy, onClick = run(actions.onDuplicate))
-            MenuItem(stringResource(R.string.pg_add_page_inside), Lucide.FilePlus2, onClick = run(actions.onAddInside))
-            val drawDiagram = actions.onDrawDiagram
-            if (drawDiagram != null && page.kind == com.kakumine.notefable.data.PageKind.Note) {
-                MenuItem(
-                    stringResource(if (actions.drawingDiagram) R.string.diagram_working else R.string.diagram_draw),
-                    Lucide.Workflow, spinning = actions.drawingDiagram, onClick = run(drawDiagram),
-                )
-            }
-            val generateSlides = actions.onGenerateSlides
-            if (generateSlides != null && page.kind == PageKind.Note) {
-                MenuItem(
-                    stringResource(if (actions.generatingSlides) R.string.slides_generating else R.string.slides_generate),
-                    Lucide.Presentation, spinning = actions.generatingSlides, onClick = run(generateSlides),
-                )
-            }
-            val importPptx = actions.onImportPptx
-            if (importPptx != null && page.kind == PageKind.Slides) {
-                MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, onClick = run(importPptx))
-            }
-            MenuItem(stringResource(R.string.pg_move_to), Lucide.FolderInput, onClick = run(actions.onMove))
-            if (features.markdownExport) MenuItem(stringResource(R.string.export_markdown), Lucide.Download, onClick = run(actions.onExport))
-            if (page.aiUpdatedAt != null) MenuItem(stringResource(R.string.report_ai_content), FlagIcon, onClick = run { reporting = true })
             Divider()
+            if (page.aiUpdatedAt != null) MenuItem(stringResource(R.string.report_ai_content), FlagIcon, onClick = run { reporting = true })
             MenuItem(stringResource(R.string.move_to_trash), Lucide.Trash2, danger = true, onClick = run(actions.onTrash))
             actions.error?.let {
                 // .answer-menu-error：上下 5.6、左右 12、13/18.2、#933b34。

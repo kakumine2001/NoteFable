@@ -635,6 +635,7 @@
 
 /* strings_slides.xml */
 "slides_present" = "Показать";
+"slides_export" = "Экспорт";
 "slides_export_pdf" = "Экспорт в PDF";
 "slides_export_pdf_notes" = "Экспорт в PDF с заметками докладчика";
 "slides_export_png" = "Экспорт в изображения PNG";

@@ -635,6 +635,7 @@
 
 /* strings_slides.xml */
 "slides_present" = "放映";
+"slides_export" = "匯出";
 "slides_export_pdf" = "匯出 PDF";
 "slides_export_pdf_notes" = "匯出帶演講備註的 PDF";
 "slides_export_png" = "匯出 PNG 圖片";

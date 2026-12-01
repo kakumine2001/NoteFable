@@ -6,8 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
-  Globe,
-  History,
   ImagePlus,
   LayoutGrid,
   Lock,
@@ -56,7 +54,7 @@ import { ConfirmDialog, ImportTargetDialog, MoveNoteDialog } from "@/components/
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
 import { ancestorsOf, descendantIdsOf } from "@/lib/note-tree";
-import { isPageShared, pageSettingsOf, TRASH_RETENTION_DAYS } from "@/types/notes";
+import { pageSettingsOf, TRASH_RETENTION_DAYS } from "@/types/notes";
 import { NotesSidebar } from "@/components/notes-sidebar";
 import { SearchDialog, useSearchShortcut } from "@/components/search-dialog";
 import type { WorkspaceView } from "@/components/workspace-nav";
@@ -2661,11 +2659,13 @@ export default function Home() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {/* サイドバーの Search 行が見えているパソコン幅では出さない（サイドバーを畳んだとき・タブレット・スマホ用）。 */}
-            <button type="button" className={`notion-icon-button grid${sidebarVisible ? " lg:hidden" : ""}${phonePageHidden}`} onClick={() => setSearchOpen(true)}
-              aria-label={t("Search chats and pages")} title={t("Search (Ctrl+K)")} aria-haspopup="dialog">
-              <Search size={18} />
-            </button>
+            {/* サイドバーの Search 行が見えているパソコン幅では出さない（サイドバーを畳んだとき・タブレット・スマホ用）。ページ編集時はページ内検索を代わりに出す。 */}
+            {!(workspaceView === "pages" && !notesList) && (
+              <button type="button" className={`notion-icon-button grid${sidebarVisible ? " lg:hidden" : ""}${phonePageHidden}`} onClick={() => setSearchOpen(true)}
+                aria-label={t("Search chats and pages")} title={t("Search (Ctrl+K)")} aria-haspopup="dialog">
+                <Search size={18} />
+              </button>
+            )}
             {workspaceView === "chat" && isSplitViewport && (
               <button type="button" className={`notion-icon-button grid${splitOpen ? " is-active" : ""}`} onClick={toggleSplitView}
                 aria-pressed={splitOpen} aria-label={splitOpen ? t("Close split view") : t("Split view")} title={splitOpen ? t("Close split view") : t("Split view")}>
@@ -2684,18 +2684,10 @@ export default function Home() {
                 <Lock size={13.5} /><span className="hidden sm:inline">{t("Locked")}</span>
               </button>
             )}
-            {/* 公開できるのは公開用のビューがある種類だけ（いまはノート。ホワイトボード・スライドは #152・#149）。 */}
-            {workspaceView === "pages" && !notesList && activeSummary && pageKindFeatures(pageKindOf(activeSummary)).publicShare && (
-              <button type="button" className={`notes-share-button${isPageShared(activeSummary) ? " is-shared" : ""}`} disabled={notes.busy}
-                onClick={() => setShareNoteId(activeSummary.id)}
-                aria-label={t("Share")} title={t("Share")} aria-haspopup="dialog">
-                <Globe size={14} aria-hidden="true" /><span className="hidden sm:inline">{t("Share")}</span>
-              </button>
-            )}
-            {workspaceView === "pages" && !notesList && notes.active && notes.activeId && (
-              <button type="button" className="notion-icon-button grid" disabled={notes.busy} onClick={() => setHistoryNoteId(notes.activeId)}
-                aria-label={t("Version history")} title={t("Version history")} aria-haspopup="dialog">
-                <History size={18} />
+            {workspaceView === "pages" && !notesList && activeSummary && (
+              <button type="button" className="notion-icon-button grid" onClick={() => setFindPageId(activeSummary.id)}
+                aria-label={t("Find in page")} title={t("Find in page")}>
+                <Search size={18} />
               </button>
             )}
             {workspaceView === "pages" && !notesList && notes.active ? (
@@ -2706,9 +2698,10 @@ export default function Home() {
             ) : null}
             {workspaceView === "pages" && !notesList && activeSummary && (
               <NotePageMenu page={activeSummary} busy={notes.busy} error={notes.groupError}
-                onFind={() => setFindPageId(activeSummary.id)}
                 onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
                 onPresent={() => dispatchSlidesCommand({ action: "present" })}
+                onShare={pageKindFeatures(pageKindOf(activeSummary)).publicShare ? () => setShareNoteId(activeSummary.id) : undefined}
+                onHistory={notes.active && notes.activeId ? () => setHistoryNoteId(notes.activeId) : undefined}
                 onFavorite={(favorite) => void notes.setFavorite(activeSummary.id, favorite)}
                 onDuplicate={() => void notes.duplicate(activeSummary.id)}
                 onAddSubpage={() => createNote({ parentId: activeSummary.id })}
@@ -3109,6 +3102,7 @@ export default function Home() {
             onCreateNote={createNoteInSplit}
             onOpenFullView={(id) => openNoteFullView(id)}
             onOpenHistory={(id) => setHistoryNoteId(id)}
+            onShareNote={(id) => setShareNoteId(id)}
             onMoveNote={(id) => setMovingNoteId(id)}
             onExportNote={(id) => void notes.exportPage(id)}
             onTrashNote={(id) => { notes.clearTrashError(); setTrashingNoteId(id); }}

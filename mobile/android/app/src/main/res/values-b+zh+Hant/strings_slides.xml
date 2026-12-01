@@ -3,6 +3,7 @@
 <!-- 幻灯片编辑页的"…"菜单和导出文件的保存提示（src/lib/i18n/messages/zh.ts）。 -->
 <resources>
     <string name="slides_present">放映</string>
+    <string name="slides_export">匯出</string>
     <string name="slides_export_pdf">匯出 PDF</string>
     <string name="slides_export_pdf_notes">匯出帶演講備註的 PDF</string>
     <string name="slides_export_png">匯出 PNG 圖片</string>

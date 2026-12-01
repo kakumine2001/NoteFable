@@ -223,15 +223,11 @@ struct NoteEditorScreen: View {
         let actions = menuActions(state)
         // 页面类型：列表里有这一篇就用列表的，否则用打开时知道的（检索结果、网页的 ready 消息）。
         let kind = page?.kind ?? open.kind
-        // 只有有公开视图的类型能公开（按服务端的 kinds 表；现在笔记、白板、幻灯片都能公开），网页同样按这张表显示分享按钮。
-        let sharePage = kind.features.publicShare ? page : nil
         let locked = page?.locked == true
         // 窄窗口（手机）行首只有返回：侧栏和检索回到列表再开。宽窗口把常驻侧栏收起后，留一个菜单键把它展开回来。
         let showsSidebarToggle = router.sidebarDocked && !router.dockedSidebarVisible
-        // 宽窗口打开页面时标签栏收着、侧栏里也没有检索：顶栏留着检索键（网页 640 以上同样留着）。
-        let showsSearch = router.sidebarDocked
-        // 固定有返回、历史两项；常驻侧栏收起时再加行首菜单一项，宽窗口再加检索一项。
-        let buttonCount = (showsSidebarToggle ? 3 : 2) + (showsSearch ? 1 : 0) + (locked ? 1 : 0) + (sharePage == nil ? 0 : 1)
+        // 固定有返回、页内查找两项；常驻侧栏收起时再加行首菜单一项，锁定时再加解锁一项。分享与版本历史收进“…”菜单。
+        let buttonCount = (showsSidebarToggle ? 2 : 1) + (locked ? 1 : 0) + 1
         // “…”是系统原生菜单，自己一个玻璃圆，在玻璃容器外面。
         let menuSpace = page == nil ? 0 : NFChromeMetrics.control + NFChromeMetrics.gap
         let sideInset = NFChromeMetrics.compactSideInset
@@ -257,27 +253,13 @@ struct NoteEditorScreen: View {
                         titleBlock(kind: kind, saveState: state.saveState)
                             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         NFGlassGroup {
-                            if showsSearch {
-                                NFGlassBarButton(Lucide.search, label: L("search_chats_and_notes"), width: buttonWidth) {
-                                    router.openSearch()
-                                }
-                            }
                             if locked {
                                 NFGlassBarButton(Lucide.lock, label: L("pg_unlock_page"), width: buttonWidth, iconSize: 14) {
                                     actions.onSettings(NotePageSettings(locked: false))
                                 }
                             }
-                            if let sharePage {
-                                let shared = sharePage.isShared()
-                                NFGlassBarButton(
-                                    Lucide.globe, label: L("share_action"), width: buttonWidth, iconSize: 15,
-                                    color: shared ? Sm.blue : nil, activeFill: shared ? Sm.accentSoft : nil
-                                ) {
-                                    dialog = .share(pageId: sharePage.id, kind: sharePage.kind)
-                                }
-                            }
-                            NFGlassBarButton(Lucide.history, label: L("version_history"), width: buttonWidth) {
-                                app.editorBridge?.openHistory()
+                            NFGlassBarButton(Lucide.search, label: L("find_in_page"), width: buttonWidth) {
+                                notes.openFind()
                             }
                         }
                     }
@@ -334,17 +316,22 @@ struct NoteEditorScreen: View {
 
     /// “…”菜单各项的动作（Android NoteFableRoot.kt 里传给 NoteEditorScreen 的 NotePageMenuActions）。
     private func menuActions(_ state: NotesUiState) -> NotePageMenuActions {
+        let app = self.app
         let notes = app.notes
         let router = self.router
         let id = open.id
+        let kind = state.pages.first(where: { $0.id == id })?.kind ?? open.kind
         let dialogBinding = $dialog
         return NotePageMenuActions(
             error: state.groupError,
             busy: state.busy,
-            onFind: { notes.openFind() },
             onSettings: { settings in
                 Task { @MainActor in _ = await notes.updateSettings(id, settings) }
             },
+            onShare: kind.features.publicShare ? {
+                dialogBinding.wrappedValue = .share(pageId: id, kind: kind)
+            } : nil,
+            onHistory: { app.editorBridge?.openHistory() },
             onFavorite: { favorite in
                 Task { @MainActor in _ = await notes.setFavorite(id, favorite) }
             },

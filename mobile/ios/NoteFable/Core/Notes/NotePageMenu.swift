@@ -2,6 +2,8 @@ import Foundation
 
 /// 笔记顶栏"…"菜单的操作（网页 note-page-menu.tsx；Android ui/NotePageMenu.kt）。菜单本身在界面层。
 /// 选了操作先关菜单再执行（和网页 run() 一样，不和对话框、换页叠在一起）；字体和开关留在菜单里。
+/// 分组顺序与网页一致：收藏・锁定・样式（子菜单，仅笔记）→ 放映・分享 → 版本历史・复制・添加子页面・移动到 →
+/// AI 工具（画成图・生成幻灯片，仅笔记）→ 导入与导出 → 报告 AI 内容・移到回收站。
 /// 出哪些项按页面类型（[PageKindFeatures]）：字体、小字号、全宽（typography）和导出 Markdown（markdownExport）只给笔记，
 /// 锁定、收藏、复制、添加子页面、移动到、移到回收站所有类型都有；「画成图」只给笔记（[notePageDrawable]）；
 /// "报告 AI 内容"只给 AI 写过的页面（[notePageReportable]），
@@ -10,9 +12,11 @@ import Foundation
 struct NotePageMenuActions {
     var error: NotesError?
     var busy: Bool
-    /// "在页面中查找"（菜单第一项，网页 onFind）：顶栏换成查找栏。
-    var onFind: () -> Void = {}
     var onSettings: (NotePageSettings) -> Void
+    /// 公开分享对话框（从顶栏收进"…"菜单，网页 onShare）。nil 时不显示。
+    var onShare: (() -> Void)? = nil
+    /// 版本历史对话框（从顶栏收进"…"菜单，网页 onHistory）。nil 时不显示。
+    var onHistory: (() -> Void)? = nil
     var onFavorite: (Bool) -> Void
     var onDuplicate: () -> Void
     var onAddInside: () -> Void
@@ -73,6 +77,9 @@ enum NotePageToggle: CaseIterable, Sendable {
         case .locked: return NotePageSettings(locked: !page.locked)
         }
     }
+
+    /// 排版相关的开关（归在"样式"子菜单里，只给笔记）。
+    static let typography: [NotePageToggle] = [.smallText, .fullWidth]
 
     /// 这一类页面的菜单里有哪些开关：小字号、全宽只给能调排版的类型（网页 features.typography），锁定所有类型都有。
     static func visible(for kind: PageKind) -> [NotePageToggle] {

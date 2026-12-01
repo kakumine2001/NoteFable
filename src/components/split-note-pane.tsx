@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, FileText, History, Lock, Maximize2, Plus, Search, X } from "lucide-react";
+import { ChevronDown, FileText, Lock, Maximize2, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import { NotePageMenu } from "@/components/note-page-menu";
@@ -13,6 +13,7 @@ import { openPptxImport } from "@/lib/pptx-import-jobs";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
 import { recentPages } from "@/lib/notes-home-text";
 import type { useNotePages } from "@/lib/use-note-pages";
+import { pageKindFeatures, pageKindOf } from "@/lib/page-kinds";
 import { pageSettingsOf, type NotePageSummary } from "@/types/notes";
 import type { PageSelection } from "@/lib/page-ai/types";
 import { NoteIcon } from "@/components/note-icon";
@@ -28,6 +29,7 @@ type SplitNotePaneProps = {
   onCreateNote: (parentId?: string) => void;
   onOpenFullView: (id: string) => void;
   onOpenHistory: (id: string) => void;
+  onShareNote?: (id: string) => void;
   onMoveNote: (id: string) => void;
   onExportNote: (id: string) => void;
   onTrashNote: (id: string) => void;
@@ -46,6 +48,7 @@ export function SplitNotePane({
   onCreateNote,
   onOpenFullView,
   onOpenHistory,
+  onShareNote,
   onMoveNote,
   onExportNote,
   onTrashNote,
@@ -178,17 +181,15 @@ export function SplitNotePane({
               <Lock size={14} />
             </button>
           )}
-          {notes.active && notes.activeId && (
+          {activeSummary && (
             <button
               type="button"
               className="notion-icon-button grid"
-              disabled={notes.busy}
-              onClick={() => onOpenHistory(notes.activeId!)}
-              aria-label={t("Version history")}
-              title={t("Version history")}
-              aria-haspopup="dialog"
+              onClick={() => setFindPageId(activeSummary.id)}
+              aria-label={t("Find in page")}
+              title={t("Find in page")}
             >
-              <History size={18} />
+              <Search size={18} />
             </button>
           )}
           {notes.active && (
@@ -206,9 +207,10 @@ export function SplitNotePane({
               page={activeSummary}
               busy={notes.busy}
               error={notes.groupError}
-              onFind={() => setFindPageId(activeSummary.id)}
               onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
               onPresent={() => dispatchSlidesCommand({ action: "present" })}
+              onShare={onShareNote && pageKindFeatures(pageKindOf(activeSummary)).publicShare ? () => onShareNote(activeSummary.id) : undefined}
+              onHistory={notes.active && notes.activeId ? () => onOpenHistory(notes.activeId!) : undefined}
               onFavorite={(favorite) => void notes.setFavorite(activeSummary.id, favorite)}
               onDuplicate={() => void notes.duplicate(activeSummary.id)}
               onAddSubpage={() => onCreateNote(activeSummary.id)}

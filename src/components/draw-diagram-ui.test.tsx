@@ -144,11 +144,11 @@ describe("Draw as diagram in the answer menu", () => {
 });
 
 describe("Draw as diagram in the note menu", () => {
-  it("comes right after Add a page inside, only for notes", () => {
+  it("comes right after Move to in the AI section, only for notes", () => {
     const onDrawDiagram = vi.fn();
     const tree = noteMenu(PAGE, onDrawDiagram);
     const items = labels(tree);
-    expect(items.indexOf("Draw as diagram")).toBe(items.indexOf("Add a page inside") + 1);
+    expect(items.indexOf("Draw as diagram")).toBe(items.indexOf("Move to") + 1);
     click(byLabel(tree, "Draw as diagram"));
     expect(onDrawDiagram).toHaveBeenCalledTimes(1);
     // メニューは閉じてから始める。

@@ -52,6 +52,7 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   onCreateGroup: (name: string) => Promise<NoteGroupSummary | null>;
 }) {
   const { t, tag } = useI18n();
+  const plusMenuId = useId();
   const moreMenuId = useId();
   const importInputRef = useRef<HTMLInputElement>(null);
   const recentListRef = useRef<HTMLUListElement>(null);
@@ -60,10 +61,12 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   const [filterFade, setFilterFade] = useState(false);
   const [moving, setMoving] = useState<NotePageSummary | null>(null);
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const [plusMenu, setPlusMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [moreMenu, setMoreMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [kindFilter, setKindFilter] = useState<PageKind | null>(null);
   // ホームを開いた時刻。あいさつと相対時刻の基準にする。
   const [openedAt] = useState(() => Date.now());
+  const closePlusMenu = useCallback(() => setPlusMenu(null), []);
   const closeMoreMenu = useCallback(() => setMoreMenu(null), []);
   // サブページの木。最上位のページをプロジェクトごとと種類ごとの分区に並べ、子は開いた親の下に字下げして出す（開閉はサイドバーと共有）。
   const kinds = creatablePageKinds();
@@ -73,6 +76,7 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   const recent = recentPages(activeFilter ? pages.filter(matchesFilter) : pages);
   const createKinds = workspaceCreateKinds(kinds, activeFilter);
   const quickCreateKind = workspaceQuickCreateKind(kinds, activeFilter);
+  const plusOpensMenu = activeFilter === null && multiKind;
   const showImportMarkdown = Boolean(onImport) && showsImportMarkdownForFilter(activeFilter);
   const showImportPptx = Boolean(onImportPptx) && showsImportPowerPointForFilter(kinds, activeFilter);
   const updateRecentScroll = useCallback(() => {
@@ -216,9 +220,23 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
             type="button"
             className="ws-circle-btn"
             disabled={busy}
-            aria-label={t(PAGE_KIND_NEW_LABELS[quickCreateKind])}
-            title={t(PAGE_KIND_NEW_LABELS[quickCreateKind])}
-            onClick={() => onCreate({ kind: quickCreateKind })}
+            aria-label={plusOpensMenu ? t("New page") : t(PAGE_KIND_NEW_LABELS[quickCreateKind])}
+            title={plusOpensMenu ? t("New page") : t(PAGE_KIND_NEW_LABELS[quickCreateKind])}
+            aria-haspopup={plusOpensMenu ? "menu" : undefined}
+            aria-expanded={plusOpensMenu ? Boolean(plusMenu) : undefined}
+            aria-controls={plusOpensMenu && plusMenu ? plusMenuId : undefined}
+            onClick={(event) => {
+              if (plusOpensMenu) {
+                setPlusMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false });
+              } else {
+                onCreate({ kind: quickCreateKind });
+              }
+            }}
+            onKeyDown={(event) => {
+              if (!plusOpensMenu || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+              event.preventDefault();
+              setPlusMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
+            }}
           >
             <Plus size={19} strokeWidth={2} aria-hidden="true" />
           </button>
@@ -258,6 +276,34 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
         </div>
       </header>
 
+      {plusMenu && plusOpensMenu && (
+        <AnswerMenu
+          id={plusMenuId}
+          label={t("New page")}
+          className="ws-home-menu"
+          anchor={plusMenu.anchor}
+          trigger={plusMenu.trigger}
+          focusLast={plusMenu.focusLast}
+          onClose={closePlusMenu}
+        >
+          {kinds.map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              role="menuitem"
+              className="chat-menu-item ws-menu-item"
+              onClick={() => {
+                closePlusMenu();
+                onCreate({ kind });
+              }}
+            >
+              <PageKindIcon kind={kind} size={16} aria-hidden="true" />
+              <span className="ws-menu-item-label">{t(PAGE_KIND_NEW_LABELS[kind])}</span>
+            </button>
+          ))}
+        </AnswerMenu>
+      )}
+
       {moreMenu && (
         <AnswerMenu
           id={moreMenuId}
@@ -268,22 +314,6 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
           focusLast={moreMenu.focusLast}
           onClose={closeMoreMenu}
         >
-          {createKinds.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              role="menuitem"
-              className="chat-menu-item ws-menu-item"
-              onClick={() => {
-                closeMoreMenu();
-                onCreate({ kind });
-              }}
-            >
-              <PageKindIcon kind={kind} size={16} aria-hidden="true" />
-              <span className="ws-menu-item-label">{t(PAGE_KIND_NEW_LABELS[kind])}</span>
-            </button>
-          ))}
-          <hr className="chat-menu-divider" />
           <button
             type="button"
             role="menuitem"

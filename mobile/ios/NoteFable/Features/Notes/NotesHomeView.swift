@@ -205,7 +205,6 @@ struct NotesHomeView: View {
                 showActions: !nothing,
                 busy: busy,
                 quickCreateKind: state.quickCreateKind(for: activeFilter),
-                createKinds: state.createKinds(for: activeFilter),
                 showImportMarkdown: state.showsImportMarkdown(for: activeFilter),
                 showImportPptx: state.showsImportPowerPoint(for: activeFilter),
                 onSelect: { selectFilter($0, in: pageOptions, currentIndex: activeIndex) },
@@ -399,7 +398,6 @@ private struct WorkspaceHomeBar: View {
     let showActions: Bool
     let busy: Bool
     let quickCreateKind: PageKind
-    let createKinds: [PageKind]
     let showImportMarkdown: Bool
     let showImportPptx: Bool
     let onSelect: (PageKind?) -> Void
@@ -475,8 +473,23 @@ private struct WorkspaceHomeBar: View {
 
     @ViewBuilder
     private var plusControl: some View {
-        let label = L(pageKindNewLabel(quickCreateKind))
-        if kinds.count > 1 {
+        let plusOpensMenu = activeFilter == nil && kinds.count > 1
+        let label = plusOpensMenu ? L("ws_new_page") : L(pageKindNewLabel(quickCreateKind))
+        if plusOpensMenu {
+            Menu {
+                ForEach(kinds, id: \.self) { kind in
+                    Button {
+                        onCreate(kind)
+                    } label: {
+                        NFMenuLabel(title: L(pageKindNewLabel(kind)), icon: pageKindIcon(kind))
+                    }
+                }
+            } label: {
+                glassCircleMenuLabel(icon: Lucide.plus)
+            }
+            .disabled(busy)
+            .accessibilityLabel(label)
+        } else if kinds.count > 1 {
             Menu {
                 ForEach(kinds, id: \.self) { kind in
                     Button {
@@ -515,15 +528,6 @@ private struct WorkspaceHomeBar: View {
 
     private var moreControl: some View {
         Menu {
-            Section {
-                ForEach(createKinds, id: \.self) { kind in
-                    Button {
-                        onCreate(kind)
-                    } label: {
-                        NFMenuLabel(title: L(pageKindNewLabel(kind)), icon: pageKindIcon(kind))
-                    }
-                }
-            }
             Section {
                 Button(action: onNewProject) {
                     NFMenuLabel(title: L("new_project"), icon: Lucide.folderPlus)

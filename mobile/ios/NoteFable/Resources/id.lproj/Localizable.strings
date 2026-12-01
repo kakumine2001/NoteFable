@@ -635,6 +635,7 @@
 
 /* strings_slides.xml */
 "slides_present" = "Presentasikan";
+"slides_export" = "Ekspor";
 "slides_export_pdf" = "Ekspor PDF";
 "slides_export_pdf_notes" = "Ekspor PDF dengan catatan pembicara";
 "slides_export_png" = "Ekspor gambar PNG";

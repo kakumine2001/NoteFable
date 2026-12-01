@@ -635,6 +635,7 @@
 
 /* strings_slides.xml */
 "slides_present" = "प्रस्तुत करें";
+"slides_export" = "एक्सपोर्ट करें";
 "slides_export_pdf" = "PDF एक्सपोर्ट करें";
 "slides_export_pdf_notes" = "वक्ता नोट्स के साथ PDF एक्सपोर्ट करें";
 "slides_export_png" = "PNG इमेज एक्सपोर्ट करें";

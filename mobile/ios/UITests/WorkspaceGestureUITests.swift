@@ -432,8 +432,8 @@ final class WorkspaceGestureUITests: XCTestCase {
             line: line
         )
         XCTAssertFalse(
-            app.buttons["Version history"].exists,
-            "Note editor ('Version history') must not open from a horizontal swipe",
+            app.buttons["Find in page"].exists,
+            "Note editor ('Find in page') must not open from a horizontal swipe",
             file: file,
             line: line
         )

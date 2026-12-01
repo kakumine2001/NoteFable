@@ -635,6 +635,7 @@
 
 /* strings_slides.xml */
 "slides_present" = "プレゼンテーション";
+"slides_export" = "書き出し";
 "slides_export_pdf" = "PDF に書き出す";
 "slides_export_pdf_notes" = "発表者ノート付きの PDF に書き出す";
 "slides_export_png" = "PNG 画像に書き出す";
