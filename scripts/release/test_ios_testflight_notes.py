@@ -94,6 +94,14 @@ class ExtractWhatsNewTests(unittest.TestCase):
         body = "## TestFlight\n- 🚀 Fast <sync> fixed!\n"
         self.assertEqual(notes_mod.extract_whats_new(body), "- Fast sync fixed!")
 
+    def test_sanitizes_bmp_pictographic_symbols(self) -> None:
+        # App Store Connect refused build 20's notes for "✓" (HTTP 409 INVALID_TEXT).
+        body = "## TestFlight\n- The old ∧ ∨ ✓ bar is gone ★ ⚠ ⌘K\n- © 2026 NoteFable™ at 20°\n"
+        self.assertEqual(
+            notes_mod.extract_whats_new(body),
+            "- The old ∧ ∨ bar is gone K\n- © 2026 NoteFable™ at 20°",
+        )
+
     def test_ignores_headings_inside_fenced_code_blocks(self) -> None:
         body = (
             "## Summary\n"

@@ -8,7 +8,8 @@ custom user-facing notes are present (or the section is a placeholder like
 
 Strips HTML comments outside fenced code blocks before heading detection so
 commented-out template sections are never published, and strips characters
-rejected by App Store Connect `whatsNew` (such as `<`, `>`, and non-BMP emoji).
+rejected by App Store Connect `whatsNew` (such as `<`, `>`, non-BMP emoji, and
+BMP pictographic symbols like `✓`).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import unicodedata
 
 DEFAULT_WHATS_NEW = (
     "Bug fixes and improvements in this beta build. "
@@ -108,6 +110,9 @@ def _strip_html_comments_outside_fences(text: str) -> str:
     return "\n".join(out_parts)
 
 
+_ALLOWED_SYMBOLS = frozenset("©®™°")
+
+
 def _sanitize_asc_text(text: str) -> str:
     """Remove characters rejected by App Store Connect TestFlight `whatsNew`."""
     cleaned_chars: list[str] = []
@@ -115,6 +120,10 @@ def _sanitize_asc_text(text: str) -> str:
         code = ord(ch)
         # App Store Connect rejects 4-byte UTF-8 (non-BMP emoji) and angle brackets.
         if code > 0xFFFF or ch in ("<", ">", "\u200d", "\ufe0e", "\ufe0f"):
+            continue
+        # It also rejects BMP pictographic symbols such as ✓ (U+2713, build 20 was refused for it).
+        # Drop "other symbol" characters except the common marks that are plain text.
+        if unicodedata.category(ch) == "So" and ch not in _ALLOWED_SYMBOLS:
             continue
         cleaned_chars.append(ch)
     cleaned = "".join(cleaned_chars)
