@@ -1935,8 +1935,8 @@ fun NoteEditorScreen(
         // 原生编辑栏（[NoteEditBar]）：只有笔记有；网页报的状态不是 none、不在放映、没有盖着的向导 / 导入 / 测验时显示。
         // 它排在 WebView 下面（WebView 本来就随键盘变矮），自己让出键盘 / 导航栏的位置，所以不盖正文，告诉网页挡住的高度是 0。
         val editState = host.editState
-        // 页面内查找开着时不显示：键盘归查找框，编辑栏的按钮会作用到后面的笔记上。
-        val editBarShown = kind == PageKind.Note && !presenting && !modalOverlayShown && findQuery == null && editState.context != EditContext.None
+        // 打开页面内查找时网页的正文先失焦（onFind），查找框打字时这里是 None；查找开着时点回正文接着改，编辑栏照常出现。
+        val editBarShown = kind == PageKind.Note && !presenting && !modalOverlayShown && editState.context != EditContext.None
         val editMenus = host.editMenusFor(lang)
         // 菜单内容：这个编辑器第一次显示编辑栏时取一次，换了界面语言（或网页重新载入）后再取。
         LaunchedEffect(host, editBarShown, lang, editMenus == null) { if (editBarShown && editMenus == null) host.requestEditMenus(lang) }

@@ -36,6 +36,15 @@ type Options = {
   insertMath: () => void;
 };
 
+type ScrollSides = { top: number; bottom: number; left: number; right: number };
+// ビューごとの元の余白（BlockNote の既定）。
+const scrollBases = new WeakMap<object, { margin: ScrollSides; threshold: ScrollSides }>();
+function scrollSides(value: unknown): ScrollSides {
+  return typeof value === "number"
+    ? { top: value, bottom: value, left: value, right: value }
+    : { top: 0, bottom: 0, left: 0, right: 0, ...(value as Partial<ScrollSides> | undefined) };
+}
+
 const BAR_CLASS = "nf-edit-bar-on";
 const BAR_AI_CLASS = "nf-edit-bar-ai";
 
@@ -155,29 +164,31 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
 
   // アプリのバーが本文の下を覆う高さだけ、ProseMirror がカーソルを見える所へ動かす時の余白を広げる
   // （CSS の scroll-padding は ProseMirror のスクロールには効かない）。
+  // BlockNote は編集の可否が変わるたびに ProseMirror のビューを作り直すので、マウントのたびに（onMount）その時のビューに付け直す。
   useEffect(() => {
     if (!enabled) return;
-    const view = editor.prosemirrorView;
-    if (!view) return;
-    // BlockNote 既定の余白（上下 72px）を基準に、バーの分だけ下を足す。外す時は元に戻す。
-    type Sides = { top: number; bottom: number; left: number; right: number };
-    const sides = (value: unknown): Sides => typeof value === "number"
-      ? { top: value, bottom: value, left: value, right: value }
-      : { top: 0, bottom: 0, left: 0, right: 0, ...(value as Partial<Sides> | undefined) };
-    const baseMargin = sides(view.props.scrollMargin ?? 5);
-    const baseThreshold = sides(view.props.scrollThreshold ?? 0);
     const apply = (inset: number) => {
-      if (view.isDestroyed) return;
+      // マウント前・作り直しの途中は TipTap のビューが読めない（読むと例外になる）ので何もしない。
+      let view: typeof editor.prosemirrorView | undefined;
+      try { view = editor.prosemirrorView; void view?.props; } catch { return; }
+      if (!view || view.isDestroyed) return;
+      // BlockNote 既定の余白（上下 72px）を基準に、バーの分だけ下を足す（基準はビューごとに、書き換える前に一度だけ読む）。
+      let base = scrollBases.get(view);
+      if (!base) {
+        base = { margin: scrollSides(view.props.scrollMargin ?? 5), threshold: scrollSides(view.props.scrollThreshold ?? 0) };
+        scrollBases.set(view, base);
+      }
       view.setProps({
-        scrollThreshold: { ...baseThreshold, bottom: baseThreshold.bottom + inset },
-        scrollMargin: { ...baseMargin, bottom: baseMargin.bottom + inset },
+        scrollThreshold: { ...base.threshold, bottom: base.threshold.bottom + inset },
+        scrollMargin: { ...base.margin, bottom: base.margin.bottom + inset },
       });
       // バーが出た・キーボードが上がった直後は ProseMirror がスクロールしないので、ここでカーソルをバーの上へ出す。
       if (inset > 0 && view.hasFocus()) view.dispatch(view.state.tr.scrollIntoView());
     };
     apply(currentEditBarInset());
     const off = subscribeEditBarInset(apply);
-    return () => { off(); apply(0); };
+    const offMount = editor.onMount(() => apply(currentEditBarInset()));
+    return () => { off(); offMount(); apply(0); };
   }, [enabled, editor]);
 
   // ブロックの選択・編集可否が変わったら送り直す。
