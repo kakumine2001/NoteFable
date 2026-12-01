@@ -180,7 +180,9 @@ extension URLSessionTransport: URLSessionDataDelegate {
         totalBytesSent: Int64,
         totalBytesExpectedToSend: Int64
     ) {
-        exchange(for: task)?.onProgress?(totalBytesSent, totalBytesExpectedToSend)
+        guard let exchange = exchange(for: task), let onProgress = exchange.onProgress else { return }
+        exchange.reportedSent = totalBytesSent
+        onProgress(totalBytesSent, totalBytesExpectedToSend)
     }
 
     func urlSession(
@@ -214,6 +216,12 @@ extension URLSessionTransport: URLSessionDataDelegate {
 
         if let completion = exchange.completion {
             exchange.completion = nil
+            // URLSession 不保证最后一次 didSendBodyData（本机回环上传快时可能一次都不报）：上传成功时补报一次，
+            // 进度总是停在“全部发完”，不会卡在半截。
+            if failure == nil, let onProgress = exchange.onProgress, task.countOfBytesSent > exchange.reportedSent {
+                exchange.reportedSent = task.countOfBytesSent
+                onProgress(task.countOfBytesSent, max(task.countOfBytesExpectedToSend, task.countOfBytesSent))
+            }
             if let failure {
                 completion.resume(throwing: failure)
             } else if let response {
@@ -253,6 +261,8 @@ private final class Exchange {
     var timedOut = false
     var watchdog: DispatchWorkItem?
     var onProgress: (@Sendable (Int64, Int64) -> Void)?
+    /// 上传时最后一次报出的已发送字节数。
+    var reportedSent: Int64 = 0
     /// 普通请求和上传：读完后一次交回。
     var completion: CheckedContinuation<(Data, HTTPURLResponse), Error>?
     /// 流式请求：响应头到了就交回，正文之后进 [body]。
