@@ -30,7 +30,9 @@ const validId = (value: unknown, max: number): value is string => typeof value =
 // reportToken を添えるとワークスペースで生成した画像）と、任意の理由。
 export function parseReport(body: unknown): { ok: true; data: ReportInput } | { ok: false } {
   if (!body || typeof body !== "object") return { ok: false };
-  const { messageId, proposalId, pageId, elementId, reportToken, reason } = body as Record<string, unknown>;
+  const { messageId, proposalId, pageId, elementId, reportToken, quizReportToken, quiz, reason } = body as Record<string, unknown>;
+  // 廃止した復習・クイズ画面の旧リクエストを、通常のページ通報として誤受理しない。
+  if (quizReportToken !== undefined || quiz !== undefined) return { ok: false };
   const targets = ([["answer", messageId], ["proposal", proposalId], ["page", pageId]] as const).filter(([, id]) => id !== undefined);
   if (targets.length !== 1) return { ok: false };
   const [kind, id] = targets[0];

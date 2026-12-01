@@ -366,7 +366,7 @@ Politique de confidentialité : https://notefable.com/privacy
 
 **Vollständige Beschreibung**:
 
-NoteFable bringt KI-Chat und deinen Arbeitsbereich an einen Ort. Halte Antworten als Notizen fest, erstelle Präsentationen und denk auf Whiteboards weiter, damit dein Wissen nicht im Chatverlauf verloren geht.
+NoteFable vereint KI-Chat und Arbeitsbereich. Halte Antworten als Notizen fest, erstelle Folien und denk auf Whiteboards weiter, ohne Wissen im Chat zu verlieren.
 
 FRAG, WAS DU WILLST
 • Chatte mit mehreren KI-Modellen (OpenAI GPT, Anthropic Claude und DeepSeek) und wähle, wie gründlich jedes nachdenkt.
@@ -384,7 +384,7 @@ ALLES IN DEINEM ARBEITSBEREICH
 • Verlinke Seiten mit @, sieh Rückverweise und veröffentliche Notizen per schreibgeschütztem Link.
 • Bearbeitungsverlauf und Papierkorb, damit nichts versehentlich verloren geht.
 • Importiere Markdown-Dateien als Notizen und exportiere jede Notiz als Markdown.
-• Bette Live-Whiteboards oder Rahmen direkt in Notizen ein und füge Whiteboard-Rahmen mit manueller Aktualisierung in Folien ein.
+• Live-Whiteboards oder Rahmen direkt in Notizen einbetten und Whiteboard-Rahmen in Folien einfügen.
 
 LASS DIR VON DER KI HELFEN
 • Hänge Notizen, Präsentationen oder Whiteboards an einen Chat an, und die KI nutzt sie als Kontext.

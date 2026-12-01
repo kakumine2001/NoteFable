@@ -107,6 +107,18 @@ describe("POST /api/reports", () => {
     expect((await POST(post({ pageId: "p1", messageId: "m2" }))).status).toBe(400);
   });
 
+  it("rejects legacy review-quiz report payloads instead of reporting the source page", async () => {
+    mocks.findPage.mockResolvedValue({
+      id: "p1", kind: "note", title: "Biology", aiUpdatedAt: new Date("2026-11-20T00:00:00Z"), text: "Cells", proposals: [],
+    });
+    expect((await POST(post({ pageId: "p1", quizReportToken: "legacy-token", quiz: { title: "Quiz", questions: [] }, reason: "Wrong" }))).status).toBe(400);
+    expect((await POST(post({ pageId: "p1", quizReportToken: "legacy-token" }))).status).toBe(400);
+    expect((await POST(post({ pageId: "p1", quiz: { title: "Quiz" } }))).status).toBe(400);
+    expect(mocks.findPage).not.toHaveBeenCalled();
+    expect(mocks.consume).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
   it("reports an AI image on the user's own slide deck with its prompt and storage path", async () => {
     const path = "note-files/u1/00000000-0000-4000-8000-000000000000.png";
     const src = `/api/pages/files?key=${encodeURIComponent(path)}&name=sky.png`;

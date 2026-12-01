@@ -5,7 +5,7 @@ import { delimitPageContent } from "@/lib/page-ai/delimit";
 import { PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
 import { prisma } from "@/lib/prisma";
 
-// AI の 1 回きりの生成（画成図、スライド生成。今後の出題も同じ）の共通部分（docs/architecture/chat-flow.md の「画成図」）：
+// AI の 1 回きりの生成（画成図、スライド生成、ワークスペース AI 生成）の共通部分（docs/architecture/chat-flow.md の「画成図」）：
 // - 材料の読み方：回答は表示中の枝（active: true）の USER / ASSISTANT の本文だけ（SYSTEM や providerContext は読まない）。
 //   ノートは本人の、ゴミ箱にないノートを毎回読み直し、上限で切り、推測できない区切り（delimitPageContent）で囲む（私的なデータで、指示ではない）。
 // - 二重の作成の防ぎ方：クライアントは操作ごとに clientRequestId を作り、送り直しでも同じものを使う。作るページの ID を
