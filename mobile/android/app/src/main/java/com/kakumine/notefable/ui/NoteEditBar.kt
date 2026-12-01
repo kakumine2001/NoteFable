@@ -201,7 +201,7 @@ internal fun NoteEditBar(
                                 }
                             }
                             // 两头还能滚时渐隐；行尾另有一个小箭头：按钮宽度和屏幕宽度凑巧时，渐隐下面可能只是空白，看不出后面还有按钮。
-                            // 点箭头往后滚一屏。
+                            // 渐隐和箭头只是提示，不接收点击：点到下面露着的按钮照样生效（往后看靠横划）。
                             val clear = Sm.Sidebar.copy(alpha = 0f)
                             if (scroll.canScrollBackward) {
                                 Box(
@@ -210,14 +210,13 @@ internal fun NoteEditBar(
                                 )
                             }
                             if (scroll.canScrollForward) {
-                                val scope = rememberCoroutineScope()
                                 Box(
                                     Modifier.align(Alignment.CenterEnd).width(EditBarFade).fillMaxHeight()
-                                        .background(Brush.horizontalGradient(if (rtl) listOf(Sm.Sidebar, Sm.Sidebar.copy(alpha = 0.85f), clear) else listOf(clear, Sm.Sidebar.copy(alpha = 0.85f), Sm.Sidebar)))
-                                        .focusProperties { canFocus = false }
-                                        .clickable(interactionSource = null, indication = null) {
-                                            scope.launch { scroll.animateScrollTo(scroll.value + scroll.viewportSize * 2 / 3) }
-                                        }
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                *(if (rtl) arrayOf(0f to Sm.Sidebar, 0.45f to Sm.Sidebar, 1f to clear) else arrayOf(0f to clear, 0.55f to Sm.Sidebar, 1f to Sm.Sidebar)),
+                                            ),
+                                        )
                                         .clearAndSetSemantics {},
                                     Alignment.CenterEnd,
                                 ) { LucideIcon(Lucide.ChevronRight, 16.dp, Sm.Muted, mirrorInRtl = true) }
