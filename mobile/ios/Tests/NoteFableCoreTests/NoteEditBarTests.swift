@@ -112,6 +112,18 @@ final class NoteEditBarTests: XCTestCase {
         XCTAssertTrue(menus.insertGroups(matching: "zzz").isEmpty)
     }
 
+    func testInsertItemsCarryTheSlashMenuAliasesForSearch() {
+        let message = EmbedMessage.parse(#"""
+        {"type":"editMenus","insert":[{"key":"check_list","title":"To-do list","group":"Basic blocks","aliases":["todo","チェック",3]},
+        {"key":"math_block","title":"Équation en bloc","group":"Blocs de base"}]}
+        """#)
+        guard case .editMenus(let menus)? = message else { return XCTFail("editMenus was not parsed") }
+        // 不是字符串的检索词丢掉；没有 aliases 时是空的。
+        XCTAssertEqual(menus.insert.map(\.aliases), [["todo", "チェック"], []])
+        XCTAssertEqual(menus.insertGroups(matching: "TODO").flatMap(\.items).map(\.key), ["check_list"])
+        XCTAssertEqual(menus.insertGroups(matching: "equation").flatMap(\.items).map(\.key), ["math_block"])
+    }
+
     // ---- 操作 ----
 
     func testCommandsEncodeToTheShapesTheWebParses() {

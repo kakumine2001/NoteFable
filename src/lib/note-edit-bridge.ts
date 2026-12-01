@@ -47,8 +47,10 @@ export function sameEditState(a: EditState, b: EditState): boolean {
     && a.marks.length === b.marks.length && a.marks.every((mark, index) => mark === b.marks[index]);
 }
 
-// 「＋」で開く挿入の一覧の 1 項目。title と group は表示中の言語に訳したもの。
-export type InsertMenuItem = { key: string; title: string; group: string };
+// 「＋」で開く挿入の一覧の 1 項目。title と group は表示中の言語に訳したもの。aliases はスラッシュメニューと同じ検索語（「todo」「toc」など）。
+export type InsertMenuItem = { key: string; title: string; group: string; aliases?: string[] };
+export const INSERT_ALIASES_MAX = 16;
+export const INSERT_ALIAS_LENGTH_MAX = 40;
 // アプリの編集バーが出すメニューの中身（表示中の言語）。insert は「＋」の一覧、turnInto は種類の変更先、colors は文字色・背景色の名前。
 // アプリは edit({ action: "menus" }) で取り寄せ、選ばれた key を insert / turnInto / color の操作で返す。
 export type EditMenus = { insert: InsertMenuItem[]; turnInto: { key: string; title: string }[]; colors: { key: EditColor; title: string }[] };

@@ -51,6 +51,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1929,7 +1931,8 @@ fun NoteEditorScreen(
         // 原生编辑栏（[NoteEditBar]）：只有笔记有；网页报的状态不是 none、不在放映、没有盖着的向导 / 导入 / 测验时显示。
         // 它排在 WebView 下面（WebView 本来就随键盘变矮），自己让出键盘 / 导航栏的位置，所以不盖正文，告诉网页挡住的高度是 0。
         val editState = host.editState
-        val editBarShown = kind == PageKind.Note && !presenting && !modalOverlayShown && editState.context != EditContext.None
+        // 页面内查找开着时不显示：键盘归查找框，编辑栏的按钮会作用到后面的笔记上。
+        val editBarShown = kind == PageKind.Note && !presenting && !modalOverlayShown && findQuery == null && editState.context != EditContext.None
         val editMenus = host.editMenusFor(lang)
         // 菜单内容：这个编辑器第一次显示编辑栏时取一次，换了界面语言（或网页重新载入）后再取。
         LaunchedEffect(host, editBarShown, lang, editMenus == null) { if (editBarShown && editMenus == null) host.requestEditMenus(lang) }
@@ -1954,7 +1957,14 @@ fun NoteEditorScreen(
         }
         androidx.compose.runtime.key(host.generation) { AndroidView(
             // 编辑栏在的时候键盘 / 导航栏的位置由它让出（它的底色一直铺到屏幕底），不在时由 WebView 自己让。
-            modifier = Modifier.weight(1f).fillMaxWidth().then(if (presenting || editBarShown) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))),
+            // 编辑栏在的时候只让出左右（横屏时三键导航栏在侧边），下面由编辑栏让。
+            modifier = Modifier.weight(1f).fillMaxWidth().then(
+                when {
+                    presenting -> Modifier
+                    editBarShown -> Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Horizontal))
+                    else -> Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                },
+            ),
             factory = { ctx -> host.attachWebView(ctx, baseUrl, webBackground) },
             // 读的是 State：drawing 或页面类型变了就再跑一次。
             update = { view -> view.excludeDrawingEdges(excludeEdges) },

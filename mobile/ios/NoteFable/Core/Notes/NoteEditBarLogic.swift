@@ -77,6 +77,8 @@ struct EditBarMenus: Equatable, Sendable {
         var key: String
         var title: String
         var group: String
+        /// 网页斜杠菜单的检索词（“todo”“toc”等），搜索时和标题一起看。
+        var aliases: [String] = []
         var id: String { key }
     }
 
@@ -112,7 +114,8 @@ struct EditBarMenus: Equatable, Sendable {
         for item in fields["insert"]?.arrayValue ?? [] {
             guard let key = item["key"]?.stringValue, EditBarCommand.isValidKey(key),
                   let title = item["title"]?.stringValue, !title.isEmpty, seen.insert(key).inserted else { continue }
-            menus.insert.append(InsertItem(key: key, title: title, group: item["group"]?.stringValue ?? ""))
+            let aliases = (item["aliases"]?.arrayValue ?? []).compactMap(\.stringValue)
+            menus.insert.append(InsertItem(key: key, title: title, group: item["group"]?.stringValue ?? "", aliases: aliases))
         }
         seen = []
         for item in fields["turnInto"]?.arrayValue ?? [] {
@@ -129,12 +132,13 @@ struct EditBarMenus: Equatable, Sendable {
         return menus
     }
 
-    /// “＋”列表：按 `group` 分组；[query] 不是空白时只留标题或组名里有它的项（不分大小写和音调符号），没有项的组不出现。
+    /// “＋”列表：按 `group` 分组；[query] 不是空白时只留标题、组名或检索词里有它的项（不分大小写和音调符号），没有项的组不出现。
     func insertGroups(matching query: String = "") -> [InsertGroup] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var groups: [InsertGroup] = []
         for item in insert {
-            if !needle.isEmpty, !Self.contains(item.title, needle), !Self.contains(item.group, needle) { continue }
+            if !needle.isEmpty, !Self.contains(item.title, needle), !Self.contains(item.group, needle),
+               !item.aliases.contains(where: { Self.contains($0, needle) }) { continue }
             if let index = groups.firstIndex(where: { $0.title == item.group }) {
                 groups[index].items.append(item)
             } else {

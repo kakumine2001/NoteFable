@@ -210,4 +210,17 @@ class NoteEditBarTest {
         assertEquals(listOf("Media" to listOf(items[3])), filterInsertItems(items, "media"))
         assertEquals(emptyList<Pair<String, List<EditMenuItem>>>(), filterInsertItems(items, "zzz"))
     }
+
+    @Test
+    fun `the insert list searches the slash menu aliases and ignores accents`() {
+        val menus = (
+            EmbedMessage.parse(
+                """{"type":"editMenus","insert":[{"key":"check_list","title":"To-do list","group":"Basic blocks","aliases":["todo","チェック",3]},""" +
+                    """{"key":"math_block","title":"Équation en bloc","group":"Blocs de base"}]}""",
+            ) as EmbedMessage.EditMenus
+            ).menus
+        assertEquals(listOf(listOf("todo", "チェック"), emptyList()), menus.insert.map { it.aliases })
+        assertEquals(listOf("check_list"), filterInsertItems(menus.insert, "TODO").flatMap { it.second }.map { it.key })
+        assertEquals(listOf("math_block"), filterInsertItems(menus.insert, "equation").flatMap { it.second }.map { it.key })
+    }
 }

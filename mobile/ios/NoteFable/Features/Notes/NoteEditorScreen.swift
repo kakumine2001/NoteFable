@@ -49,7 +49,8 @@ struct NoteEditorScreen: View {
         let quizShown = editorQuiz?.shown == true
         let modalOverlayShown = wizardShown || aiGenerateShown || pptxImportShown || quizShown
         // 原生编辑栏：只有笔记有；放映中、盖着向导 / 生成 / 导入 / 测验时不显示（网页报来的状态留着，回来后照旧）。
-        let editBar: EditBarState = (kind == .note && !state.presenting && !modalOverlayShown) ? state.editBar : .none
+        // 页面内查找开着时不显示：键盘归查找框，编辑栏的按钮会作用到后面的笔记上。
+        let editBar: EditBarState = (kind == .note && !state.presenting && !modalOverlayShown && state.find == nil) ? state.editBar : .none
         VStack(spacing: 0) {
             if !state.presenting && !modalOverlayShown {
                 if let find = state.find {

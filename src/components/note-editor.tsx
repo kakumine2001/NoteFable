@@ -1037,7 +1037,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
   useNativeEditBar({
     enabled: nativeEditBar, editor: editor as NoteBlockEditorLike, editable,
     selectedBlockIds, selectBlocks: selectNoteBlocks, clearBlockSelection, onAskAi,
-    insertItems: () => slashItems("").flatMap((item) => item.key ? [{ key: item.key, title: item.title, group: item.group ?? "", run: () => item.onItemClick() }] : []),
+    insertItems: () => slashItems("").flatMap((item) => item.key ? [{ key: item.key, title: item.title, group: item.group ?? "", aliases: item.aliases ?? [], run: () => item.onItemClick() }] : []),
     insertMath: () => {
       // コードブロックの中など、インライン数式を置けない場所では何もしない。
       if (!canInsertInlineMath(editor)) return;

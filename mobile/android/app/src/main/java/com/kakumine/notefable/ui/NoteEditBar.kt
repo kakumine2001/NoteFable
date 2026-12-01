@@ -165,6 +165,8 @@ internal fun NoteEditBar(
             EditBarAction.Insert -> { onMenusNeeded(); onPanel(EditBarPanel.Insert) }
             EditBarAction.Link -> onPanel(EditBarPanel.Link(state.link))
             EditBarAction.TurnInto, EditBarAction.Color -> {
+                // 菜单内容还没到（刚载入、刚换语言）：先去要，这一下不开；免得过一会儿菜单自己弹出来。
+                if (menus == null) { onMenusNeeded(); return }
                 val reopening = menu == null && closedMenu == item.action && SystemClock.uptimeMillis() - menuClosedAt < MENU_REOPEN_GUARD_MS
                 if (menu == item.action) closeMenu() else if (!reopening) { onMenusNeeded(); menu = item.action }
             }

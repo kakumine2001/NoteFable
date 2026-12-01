@@ -127,6 +127,10 @@ struct NoteEditBarHost: View {
                 insertOpen = false
             }
         }
+        // 链接对话框关掉（取消、点外面）后同样把第一响应者还给 WebView。
+        .onChange(of: linkOpen) { wasOpen, isOpen in
+            if wasOpen, !isOpen { editorPool.controller?.focusWebView() }
+        }
         .nfDialog(isPresented: $linkOpen) {
             NFDialogTitle(L("edit_bar_link"))
             NFDialogTextField(
@@ -174,9 +178,10 @@ struct NoteEditBarHost: View {
     /// “＋”的列表收起了：选了一项就插入（网页在光标所在的位置插入，和斜杠菜单选中它一样）。
     private func finishInsert() {
         insertQuery = ""
+        // 没选就关掉（划走、点外面）也把第一响应者还给 WebView：光标和键盘回到原来的地方，接着打字。
+        editorPool.controller?.focusWebView()
         guard let key = pendingInsert else { return }
         pendingInsert = nil
-        editorPool.controller?.focusWebView()
         app.notes.editCommand(.insert(key: key))
     }
 

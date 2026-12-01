@@ -85,7 +85,8 @@ data class EditBarState(
 }
 
 /** 菜单里的一项。[title]（和 [group]）是网页按当前显示语言译好的。[group] 只有"＋"列表用。 */
-data class EditMenuItem(val key: String, val title: String, val group: String = "")
+/** [aliases] 是网页斜杠菜单的检索词（"todo""toc" 等），"＋"列表搜索时和标题一起看。 */
+data class EditMenuItem(val key: String, val title: String, val group: String = "", val aliases: List<String> = emptyList())
 
 /** 编辑栏各菜单的内容（网页的 editMenus 消息）：[insert] 是"＋"能插入的块，[turnInto] 是能转换成的类型，[colors] 是颜色名。 */
 data class EditBarMenus(
@@ -105,17 +106,26 @@ data class EditBarMenus(
             val item = element as? JsonObject ?: return@mapNotNull null
             val key = item.string("key")?.takeIf { EDIT_KEY.matches(it) } ?: return@mapNotNull null
             val title = item.string("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            EditMenuItem(key, title, item.string("group").orEmpty())
+            val aliases = (item["aliases"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            EditMenuItem(key, title, item.string("group").orEmpty(), aliases)
         }.distinctBy { it.key }
     }
 }
 
-/** "＋"列表按 [query] 筛选（标题或分组里有这个词，不分大小写），再按分组归拢；分组和项都保持网页给的顺序。 */
+/** "＋"列表按 [query] 筛选（标题、分组或检索词里有这个词，不分大小写和音调符号，和 iOS 相同），再按分组归拢；分组和项都保持网页给的顺序。 */
 fun filterInsertItems(items: List<EditMenuItem>, query: String): List<Pair<String, List<EditMenuItem>>> {
-    val needle = query.trim()
-    val shown = if (needle.isEmpty()) items else items.filter { it.title.contains(needle, ignoreCase = true) || it.group.contains(needle, ignoreCase = true) }
+    val needle = foldForSearch(query.trim())
+    val shown = if (needle.isEmpty()) items else items.filter { item ->
+        (listOf(item.title, item.group) + item.aliases).any { foldForSearch(it).contains(needle) }
+    }
     return shown.groupBy { it.group }.toList()
 }
+
+private val COMBINING_MARKS = Regex("\\p{Mn}+")
+
+/** 去掉音调符号并转小写（"Équation" → "equation"）。 */
+internal fun foldForSearch(text: String): String =
+    COMBINING_MARKS.replace(java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD), "").lowercase()
 
 /** 选中的块的操作（`blocks` 的 op）。 */
 enum class EditBlocksOp(val key: String) { MoveUp("moveUp"), MoveDown("moveDown"), Duplicate("duplicate"), Delete("delete"), Clear("clear") }

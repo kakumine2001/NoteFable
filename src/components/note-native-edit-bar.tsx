@@ -10,7 +10,7 @@ import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock 
 import { normalizeQuote } from "@/lib/chat-quote";
 import { postToNative } from "@/lib/native-bridge";
 import {
-  EDIT_COLORS, EDIT_MARKS, EMPTY_EDIT_STATE, currentEditBarInset, normalizeEditLink, subscribeEditBarInset, registerEditTarget, sameEditState, siblingMoveTarget,
+  EDIT_COLORS, EDIT_MARKS, EMPTY_EDIT_STATE, INSERT_ALIASES_MAX, INSERT_ALIAS_LENGTH_MAX, currentEditBarInset, normalizeEditLink, subscribeEditBarInset, registerEditTarget, sameEditState, siblingMoveTarget,
   type EditColor, type EditCommand, type EditState, type InsertMenuItem,
 } from "@/lib/note-edit-bridge";
 import type { PageSelection } from "@/lib/page-ai/types";
@@ -177,7 +177,10 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
       if (command.action === "menus") {
         postToNative({
           type: "editMenus",
-          insert: now.insertItems().map(({ key, title, group }) => ({ key, title, group })),
+          insert: now.insertItems().map(({ key, title, group, aliases }) => ({
+            key, title, group,
+            aliases: (aliases ?? []).filter((alias) => alias.length <= INSERT_ALIAS_LENGTH_MAX).slice(0, INSERT_ALIASES_MAX),
+          })),
           turnInto: NOTE_TEXT_BLOCKS.map((target) => ({ key: target.key, title: now.t(target.title) })),
           colors: BLOCK_COLORS.map((color) => ({ key: color.key, title: now.t(color.title) })),
         });

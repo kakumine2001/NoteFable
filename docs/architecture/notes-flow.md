@@ -312,7 +312,7 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 | `{type:"flushed", requestId, ok, kept?}` | 对 `flush(requestId)` 的回复；`ok` 为 false 时带 `kept` |
 | `{type:"find", query, count, index}` | 页面内查找的结果：`query` 是正在找的词，`count` 是匹配数，`index` 是当前这一处（从 0 起，没有是 -1）。每次重找、每次到下一处 / 上一处都发 |
 | `{type:"editState", context, marks, block, canIndent, canOutdent, canUndo, canRedo, link, textColor, backgroundColor, count, canTurnInto, canColor}` | 笔记编辑器现在的编辑状态（见下面“原生编辑栏”）。变了就发（一帧里合并成一次）。只在 App 声明了 `window.NoteFableNative.canShowEditBar()` 时发 |
-| `{type:"editMenus", insert, turnInto, colors}` | `edit({action:"menus"})` 的回复：原生编辑栏各菜单的内容（当前显示语言）。`insert` 是“＋”能插入的块 `[{key, title, group}]`（和斜杠菜单同一份），`turnInto` 是能转换成的类型 `[{key, title}]`，`colors` 是颜色名 `[{key, title}]` |
+| `{type:"editMenus", insert, turnInto, colors}` | `edit({action:"menus"})` 的回复：原生编辑栏各菜单的内容（当前显示语言）。`insert` 是“＋”能插入的块 `[{key, title, group, aliases}]`（和斜杠菜单同一份，`aliases` 是斜杠菜单的检索词，每项最多 16 个、每个最长 40 字符；能插入什么随光标位置变，比如分栏里没有“分栏”，所以 App 每次打开“＋”都重新要），`turnInto` 是能转换成的类型 `[{key, title}]`，`colors` 是颜色名 `[{key, title}]` |
 | `{type:"storageLimit", tier, used, limit}` | 编辑器里的图片、文件、封面、图标、AI 面板的附件或 AI 幻灯片逐页配图因存储空间不够被拒绝（`used` / `limit` 是字节）。只在 App 声明了 `window.NoteFableNative.canShowStorageLimit()` 时发；App 在编辑器上方显示与聊天相同的存储提示（登录 / 升级）。没有这个方法的旧版 App 不收到，网页在编辑器里只说明原因 |
 | `{type:"usageLimit", tier, kind, pageId?}` | 编辑器里的 AI 面板（`kind = "chat"`）、工作区 AI 生图对话框或幻灯片编辑器里的逐页配图（`kind = "image"`）撞到 429 `usage_limit`（附带源页面 `pageId` 以便原生过滤切页后晚到的旧响应；AI 生成幻灯片的向导也发（大纲 / 整套是 `kind = "chat"`，逐页配图是 `kind = "image"`），不带 `pageId`）。只在 App 声明了 `window.NoteFableNative.canShowUsageLimit()` 时发；App 在编辑器上方显示原生登录（游客）或升级/只读上限提示（免费会员）。被拒草稿在 `/note-embed` 下经 `pending-draft` 写入带 2 小时有效期的 `localStorage`，原生登录后重建 WebView 再打开同一页面时仍能恢复。没有这个方法的旧版 App 不收到，网页在 WebView 内只展示原因并保留草稿，不弹网页登录 |
 | `{type:"drawing", active}` | 白板正在用绘图工具（抓手以外）。App 据此避开系统的边缘返回手势（Android 每条边 200dp），旧版 App 忽略 |
@@ -348,7 +348,7 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 
 手机上编辑笔记时，书写格式、插入块、块操作都由 App 自己画的编辑栏负责（iOS 是键盘上方的 Liquid Glass 胶囊，Android 是键盘上方的 Material 3 工具栏），网页只负责正文。声明了 `window.NoteFableNative.canShowEditBar()` 的 App 里：
 
-- 网页不显示文字的浮动格式工具栏（`NoteFormattingToolbar`；选中图片 / 文件块时照旧显示那一组文件操作）和块选择的浮动栏（`NoteBlockSelectionOverlay` 的 `nativeBar`）。
+- 网页不显示文字的浮动格式工具栏（`NoteFormattingToolbar`）和块选择的浮动栏（`NoteBlockSelectionOverlay` 的 `nativeBar`，只读的页面照旧显示，那时编辑栏不出现）。两种情况网页的工具栏照旧出现在键盘上方：选中图片 / 文件块时那一组文件操作，表格里选中了多个单元格时的“合并单元格”（`NativeMediaToolbar`），编辑栏都没有对应的按钮。
 - 编辑栏显示着的时候（`context` 不是 `none`）`<html>` 带 `nf-edit-bar-on`（网页留在键盘上方的图片 / 文件工具栏、合并单元格按钮往上让出编辑栏的高度）；编辑栏里有 AI 入口的时候（`caret` / `text` / `blocks`）另带 `nf-edit-bar-ai`，右下角的 AI 按钮隐藏（标题、图片时照旧显示；AI 面板开着时不受影响）。
 - App 报来的编辑栏高度（`editBar(height)`）除了做正文末尾的留白，还设成 ProseMirror 的 `scrollThreshold` / `scrollMargin` 的下边：打字、回车时光标停在编辑栏上面，不钻到栏下面（CSS 的 `scroll-padding` 管不到 ProseMirror 自己的滚动）。
 - 没声明的旧版 App 和浏览器一切照旧。网页的浮动格式工具栏在窄屏上横向滚动、不压缩（iOS WebKit 里以前会挤在一起重叠）。
@@ -385,7 +385,7 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 | `blocks` | Ask NoteFable ｜ 上移 · 下移 ｜ 类型 · 颜色 ｜ 复制 · 删除 ｜ 撤销 · 重做 | Done（取消选择） |
 | `media` | 选择块 ｜ 撤销 · 重做 | 收起键盘 |
 
-生效的格式高亮，做不了的操作（`canIndent` 为 false 等）置灰。“类型”和“颜色”是菜单（当前类型 / 颜色打勾），“＋”是带搜索的列表（按 `group` 分组），“链接”是输入地址的对话框（已有链接时预填，并有“Remove link”）。菜单内容来自 `editMenus`（第一次显示编辑栏时取一次，换语言后重取），所以和网页的斜杠菜单、Turn into、颜色名总是一致。
+生效的格式高亮，做不了的操作（`canIndent` 为 false 等）置灰。App 的页面内查找开着时不显示编辑栏（键盘归查找框）。“类型”和“颜色”是菜单（当前类型 / 颜色打勾），“＋”是带搜索的列表（按 `group` 分组；标题、组名和 `aliases` 都能搜，不分大小写和音调符号），“链接”是输入地址的对话框（已有链接时预填，并有“Remove link”）。菜单内容来自 `editMenus`（第一次显示编辑栏时取一次，换语言后重取），所以和网页的斜杠菜单、Turn into、颜色名总是一致。
 
 ## 复习和测验模式（Review & quiz）
 
