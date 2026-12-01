@@ -21,8 +21,10 @@ const EMPTY_SECTIONS: ChatCollapsedMap = {};
 const sectionListeners = new Set<() => void>();
 let cachedSectionsRaw: string | null = null;
 let cachedSectionsValue: ChatCollapsedMap = EMPTY_SECTIONS;
+let storageWriteFailed = false;
 
 function readCollapsedSectionsSnapshot(): ChatCollapsedMap {
+  if (storageWriteFailed) return cachedSectionsValue;
   try {
     const raw = localStorage.getItem(CHAT_SECTIONS_COLLAPSED_KEY);
     if (raw === cachedSectionsRaw) return cachedSectionsValue;
@@ -55,7 +57,13 @@ function writeCollapsedSection(key: ChatSectionKey, open: boolean) {
   const raw = JSON.stringify(next);
   cachedSectionsRaw = raw;
   cachedSectionsValue = next;
-  try { localStorage.setItem(CHAT_SECTIONS_COLLAPSED_KEY, raw); } catch { /* Keep working without storage. */ }
+  try {
+    localStorage.setItem(CHAT_SECTIONS_COLLAPSED_KEY, raw);
+    storageWriteFailed = false;
+  } catch {
+    // Keep working in memory when storage quota is full or blocked.
+    storageWriteFailed = true;
+  }
   sectionListeners.forEach((listener) => listener());
 }
 

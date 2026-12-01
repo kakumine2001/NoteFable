@@ -241,6 +241,7 @@ private struct DrawerPanel: View {
             }
             .padding(.bottom, 12)
         }
+        .id(section)
         .nfFloatingHeader(edge: .top, solidFill: Sm.sidebar, divider: false, topFade: false) {
             VStack(spacing: 0) {
                 header
@@ -251,11 +252,18 @@ private struct DrawerPanel: View {
             DrawerFooter()
         }
         .onChange(of: router.selectedTab, initial: true) { _, tab in
-            switch tab {
-            case .chat: section = .chat
-            case .workspace: section = .workspace
-            case .search: break
-            }
+            syncSection(with: tab)
+        }
+        .onChange(of: router.isSidebarVisible) { _, visible in
+            if visible { syncSection(with: router.selectedTab) }
+        }
+    }
+
+    private func syncSection(with tab: AppTab) {
+        switch tab {
+        case .chat: section = .chat
+        case .workspace: section = .workspace
+        case .search: break
         }
     }
 
@@ -316,7 +324,10 @@ private struct DrawerPanel: View {
             thumbShape: thumbShape,
             pressCornerRadius: 7.5,
             pressScale: 0.98,
-            onSelect: { section = $0 }
+            onSelect: { next in
+                section = next
+                router.selectTab(next == .chat ? .chat : .workspace)
+            }
         ) { _, _ in
             thumbShape
                 .fill(thumbBg)

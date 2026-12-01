@@ -140,6 +140,9 @@ struct NotesUiState: Equatable, Sendable {
     var expanded: Set<String> = []
     /// 折叠了哪些分区（笔记 / 白板 / 幻灯片），重开 App 后保留（网页 notefable:workspace-sections-collapsed:v1）。
     var collapsedSections: Set<PageKind> = []
+    /// 侧栏 Favorites / Projects 分区折叠状态（切换模式时保留，移入或新建项目时自动展开 Projects）。
+    var favoritesCollapsed: Bool = false
+    var projectsCollapsed: Bool = false
     /// 各类型能用的功能表（服务端的 kinds，[PageKindTable]）。分区和新建菜单按它画。
     var kindFeatures: [PageKind: PageKindFeatures] = PageKindTable.shared.snapshot
     var open: OpenNote? = nil

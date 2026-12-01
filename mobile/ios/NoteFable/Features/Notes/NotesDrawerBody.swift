@@ -63,21 +63,20 @@ private struct NotesDrawerList: View {
     @Binding var dialog: NotesDialogState?
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
-    @State private var favoritesCollapsed = false
-    @State private var projectsCollapsed = false
 
     var body: some View {
-        let state = app.notes.state
+        let notes = app.notes
+        let state = notes.state
         let favorites = state.favorites
         VStack(alignment: .leading, spacing: 0) {
             if !favorites.isEmpty {
                 SidebarSectionHeading(
                     title: L("pg_favorites"),
-                    isOpen: !favoritesCollapsed,
+                    isOpen: !state.favoritesCollapsed,
                     isFirst: true,
-                    onToggle: { favoritesCollapsed.toggle() }
+                    onToggle: { notes.toggleFavoritesSection() }
                 )
-                if !favoritesCollapsed {
+                if !state.favoritesCollapsed {
                     ForEach(favorites) { page in
                         NotesDrawerFavoriteRow(page: page, busy: busy, dialog: $dialog)
                     }
@@ -86,16 +85,16 @@ private struct NotesDrawerList: View {
 
             SidebarSectionHeading(
                 title: L("projects"),
-                isOpen: !projectsCollapsed,
+                isOpen: !state.projectsCollapsed,
                 isFirst: favorites.isEmpty,
-                onToggle: { projectsCollapsed.toggle() }
+                onToggle: { notes.toggleProjectsSection() }
             ) {
                 NFIconButton(Lucide.plus, label: L("new_project"), size: 36, iconSize: 15, color: Sm.muted, cornerRadius: 8) {
-                    projectsCollapsed = false
+                    notes.expandProjectsSection()
                     dialog = .newGroup
                 }
             }
-            if !projectsCollapsed {
+            if !state.projectsCollapsed {
                 ForEach(state.groups) { group in
                     groupSection(group, state)
                 }
@@ -490,6 +489,7 @@ private struct NoteRowMenuItems: View {
             } label: {
                 NFMenuLabel(title: L("sb_rename"), icon: Lucide.pencil)
             }
+            .disabled(busy)
         }
         Button {
             let notes = app.notes
@@ -498,17 +498,20 @@ private struct NoteRowMenuItems: View {
         } label: {
             NFMenuLabel(title: L(fav ? "pg_remove_from_favorites" : "pg_add_to_favorites"), icon: fav ? Lucide.starOff : Lucide.star)
         }
+        .disabled(busy)
         Button {
             dialog = .move(pageId: page.id)
         } label: {
             NFMenuLabel(title: L("pg_move_to"), icon: Lucide.folderInput)
         }
+        .disabled(busy)
         Divider()
         Button(role: .destructive) {
             dialog = .trashNote(page)
         } label: {
             NFMenuLabel(title: L("move_to_trash"), icon: Lucide.trash2)
         }
+        .disabled(busy)
     }
 }
 
@@ -555,12 +558,14 @@ private struct NotesDrawerFavoriteRow: View {
                 } label: {
                     NFMenuLabel(title: L("sb_rename"), icon: Lucide.pencil)
                 }
+                .disabled(busy)
             }
             Button {
                 Task { @MainActor in _ = await notes.setFavorite(pageId, false) }
             } label: {
                 NFMenuLabel(title: L("pg_remove_from_favorites"), icon: Lucide.starOff)
             }
+            .disabled(busy)
         }
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityActions {

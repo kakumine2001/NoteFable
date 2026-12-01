@@ -127,6 +127,9 @@ data class NotesUiState(
     val expanded: Set<String> = emptySet(),
     /** 折叠了哪些分区（笔记 / 白板 / 幻灯片），重开 App 后保留（网页 notefable:workspace-sections-collapsed:v1）。 */
     val collapsedSections: Set<PageKind> = emptySet(),
+    /** 侧栏 Favorites / Projects 分区折叠状态（切换 Chat / Workspace 时保留，移入或新建项目时自动展开 Projects）。 */
+    val favoritesCollapsed: Boolean = false,
+    val projectsCollapsed: Boolean = false,
     val open: OpenNote? = null,
     /** 网页编辑器报来的保存状态：saved / saving / unsaved / error / conflict。 */
     val saveState: String? = null,
@@ -570,7 +573,7 @@ class NotesViewModel(
                 // 换身份会取消这个任务，走到这里一定还是同一个身份。
                 mutations++
                 if (parentId != null) expand(parentId)
-                else if (groupId != null) { if (groupId in _state.value.collapsed) toggleGroup(groupId) }
+                else if (groupId != null) openGroup(groupId)
                 else openSection(_state.value.sectionKindOf(page))
                 _state.update {
                     it.copy(
@@ -746,7 +749,7 @@ class NotesViewModel(
 
     suspend fun createGroup(name: String): NoteGroupSummary? = groupAction {
         val group = backend.createGroup(name)
-        Pair({ _state.update { it.copy(groups = it.groups.filter { g -> g.id != group.id } + group) } }, group)
+        Pair({ _state.update { it.copy(groups = it.groups.filter { g -> g.id != group.id } + group, projectsCollapsed = false) } }, group)
     }
 
     suspend fun renameGroup(id: String, name: String): Boolean = groupAction {
@@ -808,7 +811,10 @@ class NotesViewModel(
     /** 移进项目（null 是移出）。子页面会脱离父页面，成为项目的最上层，子孙一起移过去。 */
     suspend fun moveNote(pageId: String, groupId: String?): Boolean = groupAction {
         val moved = backend.moveNote(pageId, groupId).toSet() + pageId
-        Pair({ _state.update { s -> s.copy(pages = movedToGroup(s.pages, pageId, moved, groupId)) } }, true)
+        Pair({
+            _state.update { s -> s.copy(pages = movedToGroup(s.pages, pageId, moved, groupId)) }
+            if (groupId != null) openGroup(groupId)
+        }, true)
     } ?: false
 
     /** 移到另一页面之下（网页 Move to 的页面）；子孙一起移动，项目跟随新的父页面。成功后展开新的父页面。 */
@@ -1344,7 +1350,7 @@ class NotesViewModel(
             if (owner != identity) return@launch
             if (error == null) {
                 commit(owner) { _state.update { s -> s.copy(pages = movedToGroup(s.pages, id, moved, groupId)) } }
-                if (groupId != null && groupId in _state.value.collapsed) toggleGroup(groupId)
+                if (groupId != null) openGroup(groupId)
                 // 移出项目的页面回到自己类型的分区：分区折叠着就展开（网页 setSectionOpen）。
                 if (groupId == null) _state.value.pages.firstOrNull { it.id == id }?.let { openSection(_state.value.sectionKindOf(it)) }
             }
@@ -1361,6 +1367,17 @@ class NotesViewModel(
         prefs.collapsedGroups = next
         _state.update { it.copy(collapsed = next) }
     }
+
+    private fun openGroup(id: String) {
+        if (id in _state.value.collapsed) toggleGroup(id)
+        expandProjectsSection()
+    }
+
+    fun toggleFavoritesSection() = _state.update { it.copy(favoritesCollapsed = !it.favoritesCollapsed) }
+
+    fun toggleProjectsSection() = _state.update { it.copy(projectsCollapsed = !it.projectsCollapsed) }
+
+    fun expandProjectsSection() = _state.update { if (it.projectsCollapsed) it.copy(projectsCollapsed = false) else it }
 
     /** 折叠 / 展开分区（网页 notes-sidebar 的分区标题）。 */
     fun toggleSection(kind: PageKind) = setSectionCollapsed(kind, kind !in _state.value.collapsedSections)

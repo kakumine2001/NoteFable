@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
@@ -523,6 +524,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         onToggleExpanded = notesViewModel::toggleExpanded,
                         onCreateInside = { page, kind -> closeDrawer(); notesViewModel.createNote(page.id, kind) },
                         onToggleSection = notesViewModel::toggleSection,
+                        onToggleFavoritesSection = notesViewModel::toggleFavoritesSection,
+                        onToggleProjectsSection = notesViewModel::toggleProjectsSection,
                         onUnfavorite = { page -> scope.launch { notesViewModel.setFavorite(page.id, false) } },
                         onRenamePage = { dialog = NotesDialogState.RenamePage(it) },
                         onToggleFavorite = { page -> scope.launch { notesViewModel.setFavorite(page.id, page.favoritedAt == null) } },
@@ -993,8 +996,10 @@ private fun AppDrawer(
     footer: @Composable () -> Unit,
     body: @Composable ColumnScope.() -> Unit,
 ) {
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    val drawerWidth = minOf(280.dp, screenWidthDp * 0.85f)
     ModalDrawerSheet(
-        modifier = Modifier.width(292.dp),
+        modifier = Modifier.width(drawerWidth),
         drawerShape = RectangleShape,
         drawerContainerColor = Sm.Sidebar,
         drawerTonalElevation = 0.dp,

@@ -344,6 +344,9 @@ fun NotesDrawerBody(
     onCreateInside: (NotePageSummary, PageKind) -> Unit = { _, _ -> },
     /** 折叠 / 展开分区（笔记 / 白板 / 幻灯片）。 */
     onToggleSection: (PageKind) -> Unit = {},
+    /** 折叠 / 展开 Favorites / Projects 分区（存在 NotesViewModel 状态中，切换模式时保留）。 */
+    onToggleFavoritesSection: () -> Unit = {},
+    onToggleProjectsSection: () -> Unit = {},
     /** Favorites 行右侧的"从收藏中移除"。 */
     onUnfavorite: (NotePageSummary) -> Unit = {},
     /** 侧栏 / 收藏行改页面标题。 */
@@ -364,8 +367,6 @@ fun NotesDrawerBody(
     val tree = NoteTreeActions(state, onOpen, onMove, onTrash, onChangeIcon, onToggleExpanded, onCreateInside, onRenamePage, onToggleFavorite, onGenerate, onImportPptx)
     val kinds = state.kinds
     val sections = state.sections
-    var favoritesCollapsed by rememberSaveable { mutableStateOf(false) }
-    var projectsCollapsed by rememberSaveable { mutableStateOf(false) }
     // 分区里最上层的行只接受同一分区的页面放在前后（网页 data-drop-kind）；别处的行什么都接受。
     SideEffect {
         drag.rowAccepts.clear()
@@ -410,33 +411,30 @@ fun NotesDrawerBody(
             if (favorites.isNotEmpty()) {
                 SidebarSectionHeading(
                     title = stringResource(R.string.pg_favorites),
-                    open = !favoritesCollapsed,
+                    open = !state.favoritesCollapsed,
                     isFirst = true,
-                    onToggle = { favoritesCollapsed = !favoritesCollapsed },
+                    onToggle = onToggleFavoritesSection,
                 )
-                if (!favoritesCollapsed) {
+                if (!state.favoritesCollapsed) {
                     favorites.forEach { page -> key("fav-" + page.id) { FavoriteRow(page, state.open?.id == page.id, busy, onOpen, onUnfavorite, onRenamePage) } }
                 }
             }
             SidebarSectionHeading(
                 title = stringResource(R.string.projects),
-                open = !projectsCollapsed,
+                open = !state.projectsCollapsed,
                 isFirst = favorites.isEmpty(),
-                onToggle = { projectsCollapsed = !projectsCollapsed },
+                onToggle = onToggleProjectsSection,
                 trailing = {
                     val newProject = stringResource(R.string.new_project)
                     Box(
                         Modifier.size(36.dp).clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                projectsCollapsed = false
-                                onNewGroup()
-                            }
+                            .clickable(onClick = onNewGroup)
                             .semantics { contentDescription = newProject; role = Role.Button },
                         Alignment.Center,
                     ) { LucideIcon(Lucide.Plus, 15.dp, Sm.Muted) }
                 },
             )
-            if (!projectsCollapsed) {
+            if (!state.projectsCollapsed) {
                 state.groups.forEach { group ->
                     val members = state.members(group.id)
                     val open = group.id !in state.collapsed

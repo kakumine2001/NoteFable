@@ -4518,10 +4518,10 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 /* BlockNote エディターのダークモード上書き（BlockNote CSS より詳細度を高く保つ） */
 :root[data-theme="dark"] .notes-block-editor .bn-container[data-color-scheme="dark"],
 :root[data-theme="dark"] .notes-block-editor .bn-editor {
-  --bn-colors-editor-background: #17181c;
-  --bn-colors-editor-text: #ecedf0;
-  --bn-colors-menu-background: #202228;
-  --bn-colors-menu-text: #ecedf0;
+  --bn-colors-editor-background: #15161a;
+  --bn-colors-editor-text: #f0f1f4;
+  --bn-colors-menu-background: #1e2026;
+  --bn-colors-menu-text: #f0f1f4;
   --bn-colors-hovered-background: rgba(255, 255, 255, 0.06);
   --bn-colors-selected-background: rgba(255, 255, 255, 0.11);
   --bn-colors-border: rgba(255, 255, 255, 0.1);
