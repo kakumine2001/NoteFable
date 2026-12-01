@@ -209,6 +209,7 @@ export function SplitNotePane({
               error={notes.groupError}
               onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
               onPresent={() => dispatchSlidesCommand({ action: "present" })}
+              onExportSlides={(format) => dispatchSlidesCommand({ action: "export", format })}
               onShare={onShareNote && pageKindFeatures(pageKindOf(activeSummary)).publicShare ? () => onShareNote(activeSummary.id) : undefined}
               onHistory={notes.active && notes.activeId ? () => onOpenHistory(notes.activeId!) : undefined}
               onFavorite={(favorite) => void notes.setFavorite(activeSummary.id, favorite)}

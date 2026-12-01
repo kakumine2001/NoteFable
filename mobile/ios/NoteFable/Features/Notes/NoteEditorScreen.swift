@@ -228,8 +228,8 @@ struct NoteEditorScreen: View {
         let showsSidebarToggle = router.sidebarDocked && !router.dockedSidebarVisible
         // 固定有返回、页内查找两项；常驻侧栏收起时再加行首菜单一项，锁定时再加解锁一项。分享与版本历史收进“…”菜单。
         let buttonCount = (showsSidebarToggle ? 2 : 1) + (locked ? 1 : 0) + 1
-        // “…”是系统原生菜单，自己一个玻璃圆，在玻璃容器外面。
-        let menuSpace = page == nil ? 0 : NFChromeMetrics.control + NFChromeMetrics.gap
+        // “…”是系统原生菜单，自己一个玻璃圆，在玻璃容器外面（列表未就绪时也保留版本历史入口）。
+        let menuSpace = NFChromeMetrics.control + NFChromeMetrics.gap
         let sideInset = NFChromeMetrics.compactSideInset
         let gap = NFChromeMetrics.gap
 
@@ -264,9 +264,7 @@ struct NoteEditorScreen: View {
                         }
                     }
                 }
-                if let page {
-                    NotePageMenuButton(pageId: page.id, actions: actions)
-                }
+                NotePageMenuButton(pageId: open.id, actions: actions)
             }
             .padding(.horizontal, sideInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

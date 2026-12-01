@@ -516,7 +516,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 视口宽度 1100px 以上（`SPLIT_VIEW_MEDIA_QUERY`，`src/lib/split-view.ts`）时，Chat 视图的顶栏在搜索按钮旁多一个分屏按钮（`aria-pressed`）。打开后工作区（`.workspace-split-shell`）分成左边的聊天、一条分隔线和右边的页面面板 `SplitNotePane`（`src/components/split-note-pane.tsx`，笔记、白板、幻灯片都能打开）。窄于 1100px 时按钮和面板都不出现（保存的开关不变，变宽后恢复）；手机宽度和原生 App 没有这个功能。
 
 - **同一份页面状态。** `page.tsx` 的 `useNotePages` 在工作区视图或分屏打开时启用，右侧面板和工作区视图共用它和 `NotesWorkspace`（`split`）：自动保存、冲突处理、编辑历史、页面设置都与工作区视图相同；左边聊天里 Apply 提案后，右边的编辑器经 `notefable:page-updated` 立即更新。分屏里打开页面或新建笔记不改 URL（`view` 不是 `pages` 时，`useNotePages` 不读也不写 `page=`）。
-- **面板顶栏。** 页面切换（Switch page，按标题筛选 “Filter pages…”，最多列 60 个，带 New note）、锁定时的解锁按钮、版本历史、保存状态、“…”页面菜单（与工作区顶栏相同，含 Export Markdown）、“Open in full view”（切到工作区视图打开这一篇）和关闭。还没有打开页面时显示说明、New note 和最近编辑的 8 个页面。刚打开分屏时自动打开上次在这里开着的页面，没有或已不存在就打开最近编辑的一个（每次打开分屏只试一次）。
+- **面板顶栏。** 页面切换（Switch page，按标题筛选 “Filter pages…”，最多列 60 个，带 New note）、锁定时的解锁按钮、页面内查找、保存状态、“…”页面菜单（与工作区顶栏相同，含分享、版本历史与导入/导出）、“Open in full view”（切到工作区视图打开这一篇）和关闭。还没有打开页面时显示说明、New note 和最近编辑的 8 个页面。刚打开分屏时自动打开上次在这里开着的页面，没有或已不存在就打开最近编辑的一个（每次打开分屏只试一次）。
 - **分隔线。** `role="separator"`：拖动改变比例，比例是页面面板占工作区的份额，限制在 0.3–0.65（`clampSplitRatio`），默认 0.46，面板最窄 320px；双击恢复默认；聚焦后 ←/→ 每次 0.03；RTL 下方向相反。
 - **本机保存。** `localStorage` 的 `notefable:split-view:v1` 存 `{ open, pageId, ratio }`（`loadSplitPreference` / `saveSplitPreference`），只按浏览器保存，不随账号同步。`/app` 是静态页面，所以在页面显示后才读取。
 - **页面链接在右侧打开。** Chat 视图且宽度够时，`openNoteFromLink` 不切到工作区，而是在分屏里打开（分屏关着就顺便打开）：搜索结果（带 `blockId` 时照常滚到命中的块并高亮）、空对话页最近页面卡片的 ↗，以及所有派发 `notefable:open-note` 的地方（项目参考页面和发言附加页面的标签、Save to page 的 “Open saved page”、Create page 的 “Open page”、画成图的 “Open whiteboard”、AI 生成幻灯片的 “Open slides”）。其他情况仍切到工作区视图。

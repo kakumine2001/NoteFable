@@ -89,6 +89,7 @@ function renderMenu(page: NotePageSummary) {
     error: "",
     onSettings: vi.fn(),
     onPresent: vi.fn(),
+    onExportSlides: vi.fn(),
     onShare: vi.fn(),
     onHistory: vi.fn(),
     onFavorite: vi.fn(),
@@ -157,12 +158,13 @@ describe("NotePageMenu reorganized grouping", () => {
     ]);
   });
 
-  it("shows Import PowerPoint in the Import/Export section for slides without typography or AI note tools", () => {
+  it("shows Present, Import PowerPoint, and slide exports for slides without typography or AI note tools", () => {
     const tokens = menuTokens(renderMenu(makePage("slides")));
     expect(tokens).toEqual([
       "Add to Favorites",
       "Lock page",
       "---",
+      "Present",
       "Share",
       "---",
       "Version history",
@@ -171,6 +173,10 @@ describe("NotePageMenu reorganized grouping", () => {
       "Move to",
       "---",
       "Import PowerPoint",
+      "Export PDF",
+      "Export PDF with speaker notes",
+      "Export PNG images",
+      "Export PowerPoint (PPTX)",
       "---",
       "Move to Trash",
     ]);

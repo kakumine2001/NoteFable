@@ -31,6 +31,15 @@ struct NotePageMenuButton: View {
         Menu {
             if let page {
                 NotePageMenuItems(page: page, actions: actions, report: { reporting = true })
+            } else if let onHistory = actions.onHistory {
+                Section {
+                    Button {
+                        _ = Task { @MainActor in onHistory() }
+                    } label: {
+                        NFMenuLabel(title: L("version_history"), icon: Lucide.history)
+                    }
+                    .disabled(actions.busy)
+                }
             }
         } label: {
             LucideIcon(Lucide.ellipsis, size: 20, strokeWidth: 2, color: chromePath.primaryInk)
@@ -164,12 +173,10 @@ private struct NotePageMenuItems: View {
                 }
             }
         }
-        if notePageReportable(page) {
-            Section {
+        Section {
+            if notePageReportable(page) {
                 item("report_ai_content", Lucide.flag, report)
             }
-        }
-        Section {
             Button(role: .destructive, action: run(actions.onTrash)) {
                 NFMenuLabel(title: L("move_to_trash"), icon: Lucide.trash2)
             }

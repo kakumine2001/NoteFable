@@ -2700,6 +2700,7 @@ export default function Home() {
               <NotePageMenu page={activeSummary} busy={notes.busy} error={notes.groupError}
                 onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
                 onPresent={() => dispatchSlidesCommand({ action: "present" })}
+                onExportSlides={(format) => dispatchSlidesCommand({ action: "export", format })}
                 onShare={pageKindFeatures(pageKindOf(activeSummary)).publicShare ? () => setShareNoteId(activeSummary.id) : undefined}
                 onHistory={notes.active && notes.activeId ? () => setHistoryNoteId(notes.activeId) : undefined}
                 onFavorite={(favorite) => void notes.setFavorite(activeSummary.id, favorite)}
@@ -3139,7 +3140,7 @@ export default function Home() {
         <NoteHistoryDialog key={historyNoteId} noteId={historyNoteId} getVersion={() => historyQueue.version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
           onRestored={() => setHistoryNoteId(null)} onClose={() => setHistoryNoteId(null)} />
       )}
-      {workspaceView === "pages" && shareNoteId && (
+      {shareNoteId && (
         <NoteShareDialog key={shareNoteId} pageId={shareNoteId} kind={pageKindOf(notes.pages.find((page) => page.id === shareNoteId))}
           beforePublish={(includeSubpages) => notes.flushSubtree(shareNoteId, includeSubpages)}
           onUpdated={notes.applyShareMeta} onClose={() => setShareNoteId(null)} />

@@ -476,19 +476,18 @@ private struct WorkspaceHomeBar: View {
         let plusOpensMenu = activeFilter == nil && kinds.count > 1
         let label = plusOpensMenu ? L("ws_new_page") : L(pageKindNewLabel(quickCreateKind))
         if plusOpensMenu {
-            Menu {
-                ForEach(kinds, id: \.self) { kind in
-                    Button {
-                        onCreate(kind)
-                    } label: {
-                        NFMenuLabel(title: L(pageKindNewLabel(kind)), icon: pageKindIcon(kind))
+            NFMenu(label) {
+                NFMenuSection {
+                    for kind in kinds {
+                        NFMenuItem(L(pageKindNewLabel(kind)), icon: pageKindIcon(kind)) {
+                            onCreate(kind)
+                        }
                     }
                 }
             } label: {
                 glassCircleMenuLabel(icon: Lucide.plus)
             }
             .disabled(busy)
-            .accessibilityLabel(label)
         } else if kinds.count > 1 {
             Menu {
                 ForEach(kinds, id: \.self) { kind in

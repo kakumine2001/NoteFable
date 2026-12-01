@@ -1834,16 +1834,15 @@ fun NoteEditorScreen(
                     Text(status, color = pillText, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight(520), maxLines = 1)
                 }
             }
-            if (page != null && menu != null) {
-                Spacer(Modifier.width(8.dp))
-                // 笔记和幻灯片的"…"菜单多出放映，幻灯片还多出导出（交给网页做，文件再交回 App 保存）。
-                NotePageMenuButton(
-                    page = page,
-                    actions = if (supportsPresentation(kind)) menu.withSlides(bridge::slides) else menu,
-                    onShare = onShare?.takeIf { kind.features.publicShare },
-                    onHistory = bridge::openHistory,
-                )
-            }
+            Spacer(Modifier.width(8.dp))
+            // 笔记和幻灯片的"…"菜单多出放映，幻灯片还多出导出（交给网页做，文件再交回 App 保存）；
+            // 列表尚未就绪时仍保留"…"里的版本历史入口。
+            NotePageMenuButton(
+                page = page,
+                actions = menu?.let { if (supportsPresentation(kind)) it.withSlides(bridge::slides) else it },
+                onShare = onShare?.takeIf { kind.features.publicShare },
+                onHistory = bridge::openHistory,
+            )
         }
         if (notice != null && !presenting) {
             ErrorBar(notice, null, Modifier.padding(horizontal = 24.dp, vertical = 8.dp).clickable(onClick = onDismissNotice))

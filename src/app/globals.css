@@ -1125,6 +1125,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 /* ページメニュー（「…」）: 字体の 3 つのボタンと、切り替えのスイッチ。 */
 .notes-page-menu { width: 248px; }
 .notes-menu-label { padding: 0.35rem 0.75rem 0.15rem; font-size: 0.75rem; font-weight: 500; color: var(--notion-muted); }
+.notes-menu-note { margin: 0; padding: 0.15rem 0.75rem 0.35rem; font-size: 0.72rem; line-height: 1.4; color: var(--notion-muted); }
 .notes-menu-fonts { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.25rem 0.5rem 0.35rem; }
 /* 3 等分。長い単語の名前は広めに取り、単語が切れずに並ばないとき（ロシア語）は次の行へ送る。Android・iOS は同じ規則（fontChoiceRows）。 */
 .notes-menu-font { display: grid; flex: 1 1 0; min-width: min-content; align-content: start; justify-items: center; gap: 0.15rem; border-radius: 0.4rem; padding: 0.4rem 0.25rem; font-size: 0.75rem; color: var(--notion-muted); }

@@ -97,137 +97,146 @@ private val MenuDivider: Color get() = Sm.Border
 // 项目按页面类型出（[PageKindFeatures]，网页 PAGE_KIND_FEATURES）。
 @Composable
 fun NotePageMenuButton(
-    page: NotePageSummary,
-    actions: NotePageMenuActions,
+    page: NotePageSummary?,
+    actions: NotePageMenuActions?,
     /** 公开分享对话框（网页 onShare）。 */
     onShare: (() -> Unit)? = null,
     /** 版本历史对话框（网页 onHistory）。 */
     onHistory: (() -> Unit)? = null,
 ) {
+    if ((page == null || actions == null) && onHistory == null) return
     var anchor by remember { mutableStateOf<IntRect?>(null) }
     var open by remember { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
     val label = stringResource(R.string.pg_page_options)
-    val features = page.kind.features
     Box(
         Modifier.onGloballyPositioned { coords ->
             val b = coords.boundsInWindow()
             anchor = IntRect(b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt())
         },
     ) {
-        TopIconButton(Lucide.Ellipsis, label, { if (!actions.busy) open = true })
+        TopIconButton(Lucide.Ellipsis, label, { if (actions?.busy != true) open = true })
     }
     val at = anchor
     if (open && at != null) {
         val close = { open = false }
         // 选了操作先关菜单再执行（和网页 run() 一样，不和对话框、换页叠在一起）；开关留在菜单里。
         fun run(action: () -> Unit): () -> Unit = { close(); action() }
-        val slides = actions.onSlides
-        val canPresent = slides != null && supportsPresentation(page.kind)
-        val canShare = onShare != null && features.publicShare
-        val isShared = canShare && page.isShared()
-        val drawDiagram = actions.onDrawDiagram?.takeIf { page.kind == PageKind.Note }
-        val generateSlides = actions.onGenerateSlides?.takeIf { page.kind == PageKind.Note }
-        val importPptx = actions.onImportPptx?.takeIf { page.kind == PageKind.Slides }
-        val canSlidesExport = slides != null && page.kind == PageKind.Slides
-        val canImportOrExport = importPptx != null || canSlidesExport || features.markdownExport
-        ActionsMenu(at, label, close, width = 248.dp) {
-            val favorite = page.favoritedAt != null
-            MenuItem(stringResource(if (favorite) R.string.pg_remove_from_favorites else R.string.pg_add_to_favorites), if (favorite) Lucide.StarOff else Lucide.Star,
-                onClick = run { actions.onFavorite(!favorite) })
-            ToggleItem(stringResource(R.string.pg_lock_page), Lucide.Lock, page.locked) { actions.onSettings(NotePageSettings(locked = !page.locked)) }
-            if (features.typography) {
-                Divider()
-                Text(stringResource(R.string.pg_style), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 5.6.dp, bottom = 2.4.dp))
-                FontChoices(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 5.6.dp)) {
-                    listOf(
-                        Triple("default", R.string.pg_font_default, FontFamily.Default),
-                        Triple("serif", R.string.pg_font_serif, FontFamily.Serif),
-                        Triple("mono", R.string.pg_font_mono, FontFamily.Monospace),
-                    ).forEach { (key, name, family) ->
-                        val checked = page.font == key
-                        val color = if (checked) Sm.Blue else Sm.Muted
-                        Column(
-                            Modifier.clip(RoundedCornerShape(6.4.dp)).clickable { actions.onSettings(NotePageSettings(font = key)) }
-                                .padding(vertical = 6.4.dp, horizontal = 4.dp).semantics { role = Role.RadioButton; selected = checked },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text("Ag", color = if (checked) Sm.Blue else Sm.Text, fontSize = 22.sp, lineHeight = 26.4.sp, fontFamily = family)
-                            Text(stringResource(name), color = color, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
+        if (page == null || actions == null) {
+            ActionsMenu(at, label, close, width = 248.dp) {
+                if (onHistory != null) {
+                    MenuItem(stringResource(R.string.version_history), Lucide.History, onClick = run(onHistory))
+                }
+            }
+        } else {
+            val features = page.kind.features
+            val slides = actions.onSlides
+            val canPresent = slides != null && supportsPresentation(page.kind)
+            val canShare = onShare != null && features.publicShare
+            val isShared = canShare && page.isShared()
+            val drawDiagram = actions.onDrawDiagram?.takeIf { page.kind == PageKind.Note }
+            val generateSlides = actions.onGenerateSlides?.takeIf { page.kind == PageKind.Note }
+            val importPptx = actions.onImportPptx?.takeIf { page.kind == PageKind.Slides }
+            val canSlidesExport = slides != null && page.kind == PageKind.Slides
+            val canImportOrExport = importPptx != null || canSlidesExport || features.markdownExport
+            ActionsMenu(at, label, close, width = 248.dp) {
+                val favorite = page.favoritedAt != null
+                MenuItem(stringResource(if (favorite) R.string.pg_remove_from_favorites else R.string.pg_add_to_favorites), if (favorite) Lucide.StarOff else Lucide.Star,
+                    onClick = run { actions.onFavorite(!favorite) })
+                ToggleItem(stringResource(R.string.pg_lock_page), Lucide.Lock, page.locked) { actions.onSettings(NotePageSettings(locked = !page.locked)) }
+                if (features.typography) {
+                    Divider()
+                    Text(stringResource(R.string.pg_style), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 5.6.dp, bottom = 2.4.dp))
+                    FontChoices(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 5.6.dp)) {
+                        listOf(
+                            Triple("default", R.string.pg_font_default, FontFamily.Default),
+                            Triple("serif", R.string.pg_font_serif, FontFamily.Serif),
+                            Triple("mono", R.string.pg_font_mono, FontFamily.Monospace),
+                        ).forEach { (key, name, family) ->
+                            val checked = page.font == key
+                            val color = if (checked) Sm.Blue else Sm.Muted
+                            Column(
+                                Modifier.clip(RoundedCornerShape(6.4.dp)).clickable { actions.onSettings(NotePageSettings(font = key)) }
+                                    .padding(vertical = 6.4.dp, horizontal = 4.dp).semantics { role = Role.RadioButton; selected = checked },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text("Ag", color = if (checked) Sm.Blue else Sm.Text, fontSize = 22.sp, lineHeight = 26.4.sp, fontFamily = family)
+                                Text(stringResource(name), color = color, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
+                            }
                         }
                     }
+                    ToggleItem(stringResource(R.string.pg_small_text), null, page.smallText) { actions.onSettings(NotePageSettings(smallText = !page.smallText)) }
+                    ToggleItem(stringResource(R.string.pg_full_width), null, page.fullWidth) { actions.onSettings(NotePageSettings(fullWidth = !page.fullWidth)) }
                 }
-                ToggleItem(stringResource(R.string.pg_small_text), null, page.smallText) { actions.onSettings(NotePageSettings(smallText = !page.smallText)) }
-                ToggleItem(stringResource(R.string.pg_full_width), null, page.fullWidth) { actions.onSettings(NotePageSettings(fullWidth = !page.fullWidth)) }
-            }
-            if (canPresent || canShare) {
+                if (canPresent || canShare) {
+                    Divider()
+                    if (canPresent) {
+                        MenuItem(stringResource(R.string.slides_present), Lucide.Presentation, onClick = run { slides("""{"action":"present"}""") })
+                    }
+                    if (canShare) {
+                        MenuItem(
+                            text = stringResource(R.string.share_action),
+                            icon = Lucide.Globe,
+                            leading = if (isShared) ({ LucideIcon(Lucide.Globe, 16.dp, Sm.Blue) }) else null,
+                            onClick = run(onShare),
+                        )
+                    }
+                }
                 Divider()
-                if (canPresent) {
-                    MenuItem(stringResource(R.string.slides_present), Lucide.Presentation, onClick = run { slides("""{"action":"present"}""") })
+                if (onHistory != null) {
+                    MenuItem(stringResource(R.string.version_history), Lucide.History, onClick = run(onHistory))
                 }
-                if (canShare) {
-                    MenuItem(
-                        text = stringResource(R.string.share_action),
-                        icon = Lucide.Globe,
-                        leading = if (isShared) ({ LucideIcon(Lucide.Globe, 16.dp, Sm.Blue) }) else null,
-                        onClick = run(onShare),
-                    )
+                MenuItem(stringResource(R.string.pg_duplicate), Lucide.Copy, onClick = run(actions.onDuplicate))
+                MenuItem(stringResource(R.string.pg_add_page_inside), Lucide.FilePlus2, onClick = run(actions.onAddInside))
+                MenuItem(stringResource(R.string.pg_move_to), Lucide.FolderInput, onClick = run(actions.onMove))
+                if (drawDiagram != null || generateSlides != null) {
+                    Divider()
+                    if (drawDiagram != null) {
+                        MenuItem(
+                            stringResource(if (actions.drawingDiagram) R.string.diagram_working else R.string.diagram_draw),
+                            Lucide.Workflow, spinning = actions.drawingDiagram, onClick = run(drawDiagram),
+                        )
+                    }
+                    if (generateSlides != null) {
+                        MenuItem(
+                            stringResource(if (actions.generatingSlides) R.string.slides_generating else R.string.slides_generate),
+                            Lucide.Presentation, spinning = actions.generatingSlides, onClick = run(generateSlides),
+                        )
+                    }
                 }
-            }
-            Divider()
-            if (onHistory != null) {
-                MenuItem(stringResource(R.string.version_history), Lucide.History, onClick = run(onHistory))
-            }
-            MenuItem(stringResource(R.string.pg_duplicate), Lucide.Copy, onClick = run(actions.onDuplicate))
-            MenuItem(stringResource(R.string.pg_add_page_inside), Lucide.FilePlus2, onClick = run(actions.onAddInside))
-            MenuItem(stringResource(R.string.pg_move_to), Lucide.FolderInput, onClick = run(actions.onMove))
-            if (drawDiagram != null || generateSlides != null) {
+                if (canImportOrExport) {
+                    Divider()
+                    if (importPptx != null) {
+                        MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, onClick = run(importPptx))
+                    }
+                    if (canSlidesExport) {
+                        MenuItem(stringResource(R.string.slides_export_pdf), Lucide.Download, onClick = run { slides("""{"action":"export","format":"pdf"}""") })
+                        MenuItem(stringResource(R.string.slides_export_pdf_notes), Lucide.Download, onClick = run { slides("""{"action":"export","format":"pdf-notes"}""") })
+                        MenuItem(stringResource(R.string.slides_export_png), Lucide.Download, onClick = run { slides("""{"action":"export","format":"png"}""") })
+                        MenuItem(stringResource(R.string.slides_export_pptx), Lucide.Download, onClick = run { slides("""{"action":"export","format":"pptx"}""") })
+                        Text(
+                            stringResource(R.string.slides_export_pptx_transition_note),
+                            color = Sm.Muted,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
+                        )
+                    }
+                    if (features.markdownExport) MenuItem(stringResource(R.string.export_markdown), Lucide.Download, onClick = run(actions.onExport))
+                }
                 Divider()
-                if (drawDiagram != null) {
-                    MenuItem(
-                        stringResource(if (actions.drawingDiagram) R.string.diagram_working else R.string.diagram_draw),
-                        Lucide.Workflow, spinning = actions.drawingDiagram, onClick = run(drawDiagram),
-                    )
+                if (page.aiUpdatedAt != null) MenuItem(stringResource(R.string.report_ai_content), FlagIcon, onClick = run { reporting = true })
+                MenuItem(stringResource(R.string.move_to_trash), Lucide.Trash2, danger = true, onClick = run(actions.onTrash))
+                actions.error?.let {
+                    // .answer-menu-error：上下 5.6、左右 12、13/18.2、#933b34。
+                    Text(notesErrorText(it), color = Sm.ErrorText, fontSize = 13.sp, lineHeight = 18.2.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.6.dp))
                 }
-                if (generateSlides != null) {
-                    MenuItem(
-                        stringResource(if (actions.generatingSlides) R.string.slides_generating else R.string.slides_generate),
-                        Lucide.Presentation, spinning = actions.generatingSlides, onClick = run(generateSlides),
-                    )
-                }
-            }
-            if (canImportOrExport) {
-                Divider()
-                if (importPptx != null) {
-                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, onClick = run(importPptx))
-                }
-                if (canSlidesExport) {
-                    MenuItem(stringResource(R.string.slides_export_pdf), Lucide.Download, onClick = run { slides("""{"action":"export","format":"pdf"}""") })
-                    MenuItem(stringResource(R.string.slides_export_pdf_notes), Lucide.Download, onClick = run { slides("""{"action":"export","format":"pdf-notes"}""") })
-                    MenuItem(stringResource(R.string.slides_export_png), Lucide.Download, onClick = run { slides("""{"action":"export","format":"png"}""") })
-                    MenuItem(stringResource(R.string.slides_export_pptx), Lucide.Download, onClick = run { slides("""{"action":"export","format":"pptx"}""") })
-                    Text(
-                        stringResource(R.string.slides_export_pptx_transition_note),
-                        color = Sm.Muted,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
-                    )
-                }
-                if (features.markdownExport) MenuItem(stringResource(R.string.export_markdown), Lucide.Download, onClick = run(actions.onExport))
-            }
-            Divider()
-            if (page.aiUpdatedAt != null) MenuItem(stringResource(R.string.report_ai_content), FlagIcon, onClick = run { reporting = true })
-            MenuItem(stringResource(R.string.move_to_trash), Lucide.Trash2, danger = true, onClick = run(actions.onTrash))
-            actions.error?.let {
-                // .answer-menu-error：上下 5.6、左右 12、13/18.2、#933b34。
-                Text(notesErrorText(it), color = Sm.ErrorText, fontSize = 13.sp, lineHeight = 18.2.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.6.dp))
             }
         }
     }
-    if (reporting) ReportDialog(ReportTarget.Page(page.id), onClose = { reporting = false })
+    if (reporting && page != null) ReportDialog(ReportTarget.Page(page.id), onClose = { reporting = false })
 }
 
 // 三个字体按钮：间距 4，按 [fontChoiceRows] 分行（长单词放不下时换行，不从单词中间断开）。
