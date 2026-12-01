@@ -128,7 +128,7 @@ export function AnswerMenu({ id, anchor, trigger, focusLast, onClose, children, 
     position();
     const observer = new ResizeObserver(position);
     observer.observe(dialog);
-    const items = dialog.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])');
+    const items = dialog.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"]):not(:disabled)');
     items[focusLast ? items.length - 1 : 0]?.focus({ preventScroll: true });
     // 外側のスクロールと幅の変化で閉じる。高さだけの変化（キーボードが下がったときなど）では閉じずに位置を合わせ直す。
     const stopWatching = watchMenuDismiss({
@@ -147,7 +147,7 @@ export function AnswerMenu({ id, anchor, trigger, focusLast, onClose, children, 
   function keyboard(event: KeyboardEvent<HTMLDivElement>) {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])'));
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"]):not(:disabled)'));
     if (!items.length) return;
     const current = items.indexOf(document.activeElement as HTMLElement);
     const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
