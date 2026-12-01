@@ -81,10 +81,22 @@ final class URLSessionTransport: NSObject, HTTPTransport, @unchecked Sendable {
                 let exchange = Exchange(handle: handle)
                 exchange.completion = continuation
                 exchange.onProgress = onProgress
+                if onProgress != nil { exchange.bodyLength = Self.bodyLength(of: request.body) }
                 start(request, uploadTask: uploadTask, exchange: exchange)
             }
         } onCancel: {
             handle.cancel()
+        }
+    }
+
+    /// 请求体的字节数（上传成功时用来补报最后一次进度）；读不到文件大小时是 nil。
+    private static func bodyLength(of body: HTTPBody?) -> Int64? {
+        switch body {
+        case .data(let data): return Int64(data.count)
+        case .file(let url):
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
+            return size?.int64Value
+        case nil: return nil
         }
     }
 
@@ -180,7 +192,9 @@ extension URLSessionTransport: URLSessionDataDelegate {
         totalBytesSent: Int64,
         totalBytesExpectedToSend: Int64
     ) {
-        exchange(for: task)?.onProgress?(totalBytesSent, totalBytesExpectedToSend)
+        guard let exchange = exchange(for: task), let onProgress = exchange.onProgress else { return }
+        exchange.reportedSent = totalBytesSent
+        onProgress(totalBytesSent, totalBytesExpectedToSend)
     }
 
     func urlSession(
@@ -214,6 +228,15 @@ extension URLSessionTransport: URLSessionDataDelegate {
 
         if let completion = exchange.completion {
             exchange.completion = nil
+            // URLSession 不保证最后一次 didSendBodyData（本机回环上传快时可能一次都不报，countOfBytesSent 这时也不一定更新）：
+            // 上传成功（2xx）时按请求体本身的大小补报一次，进度总是停在“全部发完”，不会卡在半截。
+            if failure == nil, let onProgress = exchange.onProgress, let status = response?.statusCode, (200..<300).contains(status) {
+                let sent = max(exchange.bodyLength ?? 0, task.countOfBytesSent)
+                if sent > exchange.reportedSent {
+                    exchange.reportedSent = sent
+                    onProgress(sent, max(task.countOfBytesExpectedToSend, sent))
+                }
+            }
             if let failure {
                 completion.resume(throwing: failure)
             } else if let response {
@@ -253,6 +276,10 @@ private final class Exchange {
     var timedOut = false
     var watchdog: DispatchWorkItem?
     var onProgress: (@Sendable (Int64, Int64) -> Void)?
+    /// 上传时最后一次报出的已发送字节数。
+    var reportedSent: Int64 = 0
+    /// 上传的请求体大小（成功时补报最后一次进度用）。
+    var bodyLength: Int64?
     /// 普通请求和上传：读完后一次交回。
     var completion: CheckedContinuation<(Data, HTTPURLResponse), Error>?
     /// 流式请求：响应头到了就交回，正文之后进 [body]。
