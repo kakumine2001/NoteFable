@@ -7,7 +7,7 @@ import UIKit
 /// 笔记首页或编辑页（含各自的顶栏）。
 ///
 /// 打开页面是系统导航的“推入”：编辑页从行尾滑进来盖住列表，列表同时往行首让开一点、稍微压暗；
-/// 返回时反过来。笔记（56pt）与幻灯片（40pt）编辑页在容器自身行首边缘内往里滑即可跟手拖回列表（含顶栏、正文与下半屏，
+/// 返回时反过来。笔记（56pt）与幻灯片（28pt）编辑页在容器自身行首边缘内往里滑即可跟手拖回列表（含顶栏、正文与下半屏，
 /// iPad / 展开态 iPhone Duo 常驻侧栏分屏时同样按编辑栏自身行首生效；白板关闭以保护画布边缘落笔）。
 /// 列表一直挂在下面（滚动位置、展开状态不丢），被盖住时不接收触摸、读屏也不念。
 /// 在页面之间切换（子页面、链接）不做推入。系统开着“减弱动态效果”时直接切换、不跟手。
@@ -47,7 +47,9 @@ struct NotesWorkspace: View {
                 kind: kind,
                 presenting: state.presenting,
                 hasModalWebOverlay: modalOverlayShown,
-                hasTextSelection: state.editBar.context == .text,
+                hasTextSelection: state.editBar.context == .text
+                    || state.editBar.context == .title
+                    || state.editBar.focusedInput,
                 leadingSafeAreaInset: touchesLeadingScreenEdge ? Double(leadingSafeInset) : 0
             )
         }()
@@ -129,6 +131,7 @@ struct NotesWorkspace: View {
                         leaveTask = Task { @MainActor in
                             try? await Task.sleep(for: NotePagePush.leaveDuration)
                             guard !Task.isCancelled else { return }
+                            leaveTask = nil
                             if editorPool.canInteractiveBackLeave {
                                 editorPool.performBack()
                             } else {
@@ -210,9 +213,6 @@ enum NotePagePush {
     static let parallax: CGFloat = 0.3
     /// 被盖住的列表压暗的程度。
     static let dim: Double = 0.08
-    /// 边缘返回：拖过这一栏宽度的这个比例（并且松手时没有往回甩），或者松手时往里够快，就返回。
-    static let commitFraction: CGFloat = CGFloat(SwipeBackLogic.interactiveCommitFraction)
-    static let commitSpeed: CGFloat = CGFloat(SwipeBackLogic.interactiveCommitVelocity)
     /// 松手决定返回后，编辑页滑出屏幕要的时间：滑完再关页面。
     static let leaveDuration: Duration = .milliseconds(360)
 }

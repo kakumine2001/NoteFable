@@ -75,7 +75,7 @@ private enum SettingsSwipeKind {
 }
 
 struct SettingsScreen: View {
-    private static let swipeLeaveDuration: Duration = .milliseconds(260)
+    private static let swipeLeaveDuration: Duration = NotePagePush.leaveDuration
     private static let swipeSettleDuration: Duration = .milliseconds(380)
 
     let model: SettingsDialogModel
@@ -123,6 +123,8 @@ struct SettingsScreen: View {
                 presenting: false
             )
             let panelWidth = bounds.size.width
+            // 含左右安全区的整窗宽度：背景铺满安全区外，横屏刘海屏滑出时必须移出整窗宽度以免行尾残留边条。
+            let fullWidth = bounds.size.width + bounds.safeAreaInsets.leading + bounds.safeAreaInsets.trailing
             let swipeMode: SwipeBackMode = hasChildOverlay
                 ? .disabled
                 : SwipeBackLogic.settingsMode(
@@ -132,12 +134,12 @@ struct SettingsScreen: View {
                     leadingSafeAreaInset: Double(bounds.safeAreaInsets.leading)
                 )
             let blocked = model.isLocked || model.photoBusy || dirty
-            let activePageDrag: CGFloat = reduceMotion ? 0 : min(max(pageBackDrag ?? 0, 0), panelWidth)
+            let activePageDrag: CGFloat = reduceMotion ? 0 : min(max(pageBackDrag ?? 0, 0), fullWidth)
             let pageDragging = !reduceMotion && !split && page != nil && (pageBackDrag != nil || pageBackLeaving || pageBackSettling)
-            let pageReveal: CGFloat = pageBackLeaving ? 1 : (panelWidth > 0 ? activePageDrag / panelWidth : 0)
-            let activeCloseDrag: CGFloat = reduceMotion ? 0 : min(max(closeDrag ?? 0, 0), panelWidth)
+            let pageReveal: CGFloat = pageBackLeaving ? 1 : (fullWidth > 0 ? activePageDrag / fullWidth : 0)
+            let activeCloseDrag: CGFloat = reduceMotion ? 0 : min(max(closeDrag ?? 0, 0), fullWidth)
             let closeDragging = !reduceMotion && (closeDrag != nil || closeLeaving || closeSettling)
-            let closeReveal: CGFloat = closeLeaving ? 1 : (panelWidth > 0 ? activeCloseDrag / panelWidth : 0)
+            let closeReveal: CGFloat = closeLeaving ? 1 : (fullWidth > 0 ? activeCloseDrag / fullWidth : 0)
 
             ZStack {
                 if closeDragging {
@@ -191,7 +193,7 @@ struct SettingsScreen: View {
                                     x: rtl ? 4 : -4,
                                     y: 0
                                 )
-                                .offset(x: pageBackLeaving ? panelWidth : activePageDrag)
+                                .offset(x: pageBackLeaving ? fullWidth : activePageDrag)
                             } else if split {
                                 scrollBody(account: account, dirty: dirty) { pageContent(.general, state) }
                             } else {
@@ -243,7 +245,7 @@ struct SettingsScreen: View {
                     x: rtl ? 4 : -4,
                     y: 0
                 )
-                .offset(x: closeLeaving ? panelWidth : activeCloseDrag)
+                .offset(x: closeLeaving ? fullWidth : activeCloseDrag)
                 .onChange(of: split) { _, _ in
                     resetSwipeState()
                 }
@@ -328,6 +330,7 @@ struct SettingsScreen: View {
                                 leaveTask = Task { @MainActor in
                                     try? await Task.sleep(for: Self.swipeLeaveDuration)
                                     guard !Task.isCancelled else { return }
+                                    leaveTask = nil
                                     suppressNextHomeEntrance = true
                                     model.backHome()
                                     if model.state.page != nil {
@@ -377,6 +380,7 @@ struct SettingsScreen: View {
                                 leaveTask = Task { @MainActor in
                                     try? await Task.sleep(for: Self.swipeLeaveDuration)
                                     guard !Task.isCancelled else { return }
+                                    leaveTask = nil
                                     model.closeAll()
                                     // closeAll 同步更新 router.settingsOpen：关闭成功时保持滑出态让面板安静淡出，
                                     // 只有被异步出现的未保存改动 / 锁状态拦住时才滑回原位。
@@ -446,6 +450,7 @@ struct SettingsScreen: View {
         settleTask = Task { @MainActor in
             try? await Task.sleep(for: Self.swipeSettleDuration)
             guard !Task.isCancelled else { return }
+            settleTask = nil
             pageBackSettling = false
             closeSettling = false
         }
@@ -547,11 +552,10 @@ struct SettingsScreen: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
-    /// 新画面出场的起点（网页 settings-page-forward / settings-page-back 的 16px）：进一栏从行尾一侧来，回列表从行首一侧来。
-    /// offset 不随布局方向镜像，所以自己分左右。
+    /// 新画面的出场（网页 settings-page-forward / settings-page-back 的 16px）：进一栏从行尾一侧来，回列表从行首一侧来。
+    /// SwiftUI 在 RTL 下自动镜像 offset(x:)，不要再乘方向系数，与右滑返回保持一致。
     private func entranceOffset(forward: Bool) -> CGFloat {
-        let towardTrailing: CGFloat = layoutDirection == .rightToLeft ? -16 : 16
-        return forward ? towardTrailing : -towardTrailing
+        forward ? 16 : -16
     }
 
     // MARK: 入口列表

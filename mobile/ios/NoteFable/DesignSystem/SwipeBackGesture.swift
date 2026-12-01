@@ -257,11 +257,15 @@ final class SwipeBackProbeView: UIView, UIGestureRecognizerDelegate {
             return false
         }
 
-        // 检查命中视图的祖先链：保护系统控件、输入框选区与横向滚动区。
+        // 检查命中视图的祖先链：保护系统控件、文本选区手柄、输入框选区与横向滚动区。
         var node: UIView? = touch.view
         while let current = node, current !== host {
             if current is UITabBar || current is UISlider
                 || current is UISwitch || current is UISegmentedControl || current is UIDatePicker {
+                return false
+            }
+            let viewType = String(describing: type(of: current))
+            if viewType.contains("SelectionHandle") || viewType.contains("Grabber") {
                 return false
             }
             if ignoreTextInputs {

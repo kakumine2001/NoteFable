@@ -202,6 +202,7 @@ struct NotesHomeView: View {
                 filterKinds: filterKinds,
                 activeFilter: activeFilter,
                 externalProgress: isDraggingPager ? pagerPosition : nil,
+                covered: covered,
                 showActions: !nothing,
                 busy: busy,
                 quickCreateKind: state.quickCreateKind(for: activeFilter),
@@ -395,6 +396,7 @@ private struct WorkspaceHomeBar: View {
     let filterKinds: [PageKind]
     let activeFilter: PageKind?
     var externalProgress: CGFloat? = nil
+    var covered: Bool = false
     let showActions: Bool
     let busy: Bool
     let quickCreateKind: PageKind
@@ -428,7 +430,7 @@ private struct WorkspaceHomeBar: View {
                     HStack(spacing: NFChromeMetrics.gap) {
                         if showsSidebarToggle { leadingControl }
                         NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                            KindFilterInlineCapsule(kinds: filterKinds, active: activeFilter, externalProgress: externalProgress, onSelect: onSelect)
+                            KindFilterInlineCapsule(kinds: filterKinds, active: activeFilter, externalProgress: externalProgress, slideEnabled: !covered, onSelect: onSelect)
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 0)
@@ -444,7 +446,7 @@ private struct WorkspaceHomeBar: View {
                         }
                         .frame(height: NFChromeMetrics.control)
                         NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                            KindFilterBar(kinds: filterKinds, active: activeFilter, externalProgress: externalProgress, onSelect: onSelect)
+                            KindFilterBar(kinds: filterKinds, active: activeFilter, externalProgress: externalProgress, slideEnabled: !covered, onSelect: onSelect)
                         }
                     }
                     .padding(.top, 6)
@@ -1189,10 +1191,11 @@ private struct KindFilterInlineCapsule: View {
     let kinds: [PageKind]
     let active: PageKind?
     var externalProgress: CGFloat? = nil
+    var slideEnabled: Bool = true
     let onSelect: (PageKind?) -> Void
 
     var body: some View {
-        KindFilterSegments(kinds: kinds, active: active, extraHorizontalPadding: 0, externalProgress: externalProgress, onSelect: onSelect)
+        KindFilterSegments(kinds: kinds, active: active, extraHorizontalPadding: 0, externalProgress: externalProgress, slideEnabled: slideEnabled, onSelect: onSelect)
             .frame(height: NFChromeMetrics.control)
             .clipShape(Capsule())
             .nfGlassCapsule(solidFill: Sm.hover, stroke: Sm.border)
@@ -1224,6 +1227,7 @@ private struct KindFilterBar: View {
     let kinds: [PageKind]
     let active: PageKind?
     var externalProgress: CGFloat? = nil
+    var slideEnabled: Bool = true
     let onSelect: (PageKind?) -> Void
 
     @State private var dragging = false
@@ -1249,6 +1253,7 @@ private struct KindFilterBar: View {
                 active: active,
                 extraHorizontalPadding: extraHorizontalPadding,
                 externalProgress: externalProgress,
+                slideEnabled: slideEnabled,
                 onSelect: onSelect
             )
             .frame(maxWidth: .infinity)
@@ -1259,6 +1264,7 @@ private struct KindFilterBar: View {
                         active: active,
                         extraHorizontalPadding: 0,
                         externalProgress: externalProgress,
+                        slideEnabled: slideEnabled,
                         onDragStateChange: { dragging = $0 },
                         onSelect: onSelect
                     )
@@ -1331,6 +1337,7 @@ private struct KindFilterSegments: View {
     let active: PageKind?
     var extraHorizontalPadding: CGFloat = 0
     var externalProgress: CGFloat? = nil
+    var slideEnabled: Bool = true
     var onDragStateChange: ((Bool) -> Void)? = nil
     let onSelect: (PageKind?) -> Void
 
@@ -1362,6 +1369,7 @@ private struct KindFilterSegments: View {
             pressCornerRadius: 18,
             pressScale: 0.98,
             externalProgress: externalProgress,
+            slideEnabled: slideEnabled,
             itemIdentifier: Self.segmentIdentifier,
             onDragStateChange: onDragStateChange,
             onSelect: onSelect

@@ -25,8 +25,8 @@ enum SwipeBackLogic {
     static let noteEdgeWidth: Double = 56
     /// 笔记正文存在激活文本选区时收紧到贴边 16pt，防止拖动行首文字选区手柄时误触发返回。
     static let noteSelectionEdgeWidth: Double = 16
-    /// 幻灯片编辑页行首触发带宽度：比系统边缘宽约 3 倍，同时避免误抢画布元素拖动。
-    static let slidesEdgeWidth: Double = 40
+    /// 幻灯片编辑页行首触发带宽度：收在画布 32pt 舞台外边距以内，比系统边缘宽 2 倍多，同时避免误抢贴边元素或左侧缩放手柄拖动。
+    static let slidesEdgeWidth: Double = 28
     /// 幻灯片全屏放映中的行首触发带宽度：只保留贴边退放映，不干扰放映时的左右翻页。
     static let presentationEdgeWidth: Double = 24
     /// 全屏网页向导（AI 生成 / 幻灯片向导 / PowerPoint 导入）的行首触发带宽度。
@@ -69,7 +69,7 @@ enum SwipeBackLogic {
     /// - 盖着 AI 生成 / 幻灯片向导 / PowerPoint 导入时允许行首 44pt 退一步或关闭；
     /// - 放映中保留物理贴边 24pt 退出放映；
     /// - 白板页彻底禁用（防止画布边缘落笔或拖画布误退出）；
-    /// - 笔记存在激活文本选区时收紧到 16pt 保护行首选区手柄；否则幻灯片 40pt、笔记 56pt（横屏带刘海安全区时自动覆盖安全区外缘）。
+    /// - 笔记存在激活文本选区或标题 / AI 面板聚焦输入时收紧到 16pt 保护选区手柄；否则幻灯片 28pt、笔记 56pt（横屏带刘海安全区时自动覆盖安全区外缘）。
     static func editorMode(
         kind: PageKind,
         presenting: Bool,

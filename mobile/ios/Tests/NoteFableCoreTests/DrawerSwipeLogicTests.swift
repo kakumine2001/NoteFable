@@ -38,25 +38,12 @@ final class DrawerSwipeLogicTests: XCTestCase {
     // MARK: - canStartTouch
 
     func testCanStartTouchFullWidthAllowsMiddleOfScreenAndRespectsExclusions() {
-        // 屏幕正中起手：fullWidth 允许，edgeOnly 拒绝。
+        // 屏幕正中起手：fullWidth 允许，disabled 拒绝。
         XCTAssertTrue(DrawerSwipeLogic.canStartTouch(
             mode: .fullWidth, startX: 200, containerWidth: 412, rtl: false, shown: 0, reorderActive: false, excluded: false
         ))
         XCTAssertFalse(DrawerSwipeLogic.canStartTouch(
-            mode: .edgeOnly, startX: 200, containerWidth: 412, rtl: false, shown: 0, reorderActive: false, excluded: false
-        ))
-        // 边缘 24pt 内：edgeOnly 允许（LTR 左侧、RTL 右侧）。
-        XCTAssertTrue(DrawerSwipeLogic.canStartTouch(
-            mode: .edgeOnly, startX: 24, containerWidth: 412, rtl: false, shown: 0, reorderActive: false, excluded: false
-        ))
-        XCTAssertFalse(DrawerSwipeLogic.canStartTouch(
-            mode: .edgeOnly, startX: 24.5, containerWidth: 412, rtl: false, shown: 0, reorderActive: false, excluded: false
-        ))
-        XCTAssertTrue(DrawerSwipeLogic.canStartTouch(
-            mode: .edgeOnly, startX: 388, containerWidth: 412, rtl: true, shown: 0, reorderActive: false, excluded: false
-        ))
-        XCTAssertFalse(DrawerSwipeLogic.canStartTouch(
-            mode: .edgeOnly, startX: 387, containerWidth: 412, rtl: true, shown: 0, reorderActive: false, excluded: false
+            mode: .disabled, startX: 20, containerWidth: 412, rtl: false, shown: 0, reorderActive: false, excluded: false
         ))
         // 列表拖动排序中、位于排除区（如分段胶囊）、或抽屉尚未完全收起时拒绝。
         XCTAssertFalse(DrawerSwipeLogic.canStartTouch(
@@ -86,13 +73,6 @@ final class DrawerSwipeLogicTests: XCTestCase {
         XCTAssertEqual(DrawerSwipeLogic.evaluateStart(dx: 2, dy: 7, mode: .fullWidth, rtl: false), .fail)
         XCTAssertEqual(DrawerSwipeLogic.evaluateStart(dx: 8, dy: 8, mode: .fullWidth, rtl: false), .fail)
         XCTAssertEqual(DrawerSwipeLogic.evaluateStart(dx: 10, dy: -8, mode: .fullWidth, rtl: false), .fail)
-    }
-
-    func testEdgeOnlyKeepsOriginalFortyFiveDegreeTolerance() {
-        // 边缘拖只需 |dx| > |dy| 且往内。
-        XCTAssertEqual(DrawerSwipeLogic.evaluateStart(dx: 12, dy: 10, mode: .edgeOnly, rtl: false), .begin)
-        XCTAssertEqual(DrawerSwipeLogic.evaluateStart(dx: -12, dy: 10, mode: .edgeOnly, rtl: true), .begin)
-        XCTAssertEqual(DrawerSwipeLogic.evaluateStart(dx: 6, dy: 7, mode: .edgeOnly, rtl: false), .fail)
     }
 
     func testShouldBeginOnPanEnforcesDominanceAndDirection() {
