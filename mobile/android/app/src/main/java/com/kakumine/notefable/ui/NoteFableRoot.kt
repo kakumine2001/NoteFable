@@ -54,6 +54,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1020,7 +1025,12 @@ private fun AppDrawer(
                 TopIconButton(Lucide.PanelLeftClose, stringResource(R.string.sb_close_sidebar), onClose, iconSize = 18.dp)
             }
             // 无边框一级导航行（Claude / ChatGPT 风格，去掉笨重的框状分段条）。
-            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val navLabel = stringResource(R.string.workspace_mode)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
+                    .semantics { contentDescription = navLabel },
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 DrawerNavRow(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat) { onSwitch(Workspace.Chat) }
                 DrawerNavRow(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes) { onSwitch(Workspace.Notes) }
             }
@@ -1038,6 +1048,10 @@ private fun DrawerNavRow(label: String, icon: List<String>, active: Boolean, onC
             .clip(shape)
             .then(if (active) Modifier.background(Sm.ActiveRow) else Modifier)
             .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                selected = active
+            }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

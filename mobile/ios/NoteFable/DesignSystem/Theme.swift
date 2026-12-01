@@ -11,8 +11,8 @@ enum Sm {
     static let inkHover = Color(light: 0xFF27272A, dark: 0xFFE4E4E7)       // --nf-ink-hover
     static let onInk = Color(light: 0xFFFFFFFF, dark: 0xFF09090B)          // --nf-on-ink：墨色底上的字和图标
     static let text = Color(uiColor: SmUI.text)                            // --notion-text：正文
-    static let muted = Color(uiColor: SmUI.muted)                          // --notion-muted .52 / 深色 .50
-    static let faint = Color(light: 0x5C141417, dark: 0x57F5F5F7)          // --notion-faint .36 / .34：占位符、禁用
+    static let muted = Color(uiColor: SmUI.muted)                          // --notion-muted .62 / 深色 .62
+    static let faint = Color(light: 0x70141417, dark: 0x70F5F5F7)          // --notion-faint .44 / .44：占位符、禁用
     static let hover = Color(light: 0x0C141417, dark: 0x0FFFFFFF)          // --notion-hover .048 / 白 .06
     static let active = Color(light: 0x16141417, dark: 0x1CFFFFFF)         // --notion-active .088 / 白 .11
     static let border = Color(light: 0x14141417, dark: 0x14FFFFFF)         // --notion-border .08 / 白 .08
@@ -31,8 +31,8 @@ enum Sm {
 
     // 侧栏选中行的柔和底色、静谧小标题/次级标签与页面类型语义色（与网页 globals.css / Android Theme.kt 同名同值）。
     static let activeRow = Color(light: 0xFFEBEAE6, dark: 0xFF25252A)
-    static let sectionTitle = Color(light: 0x7A141417, dark: 0x75F5F5F7)    // --sidebar-section-ink .48 / .46
-    static let tabMuted = Color(light: 0x94141417, dark: 0x9EF5F5F7)        // --sidebar-tab-muted .58 / .62
+    static let sectionTitle = Color(light: 0x9E141417, dark: 0x94F5F5F7)    // --sidebar-section-ink .62 / .58
+    static let tabMuted = Color(light: 0xA3141417, dark: 0xA8F5F5F7)        // --sidebar-tab-muted .64 / .66
     static let countBg = Color(light: 0x13141417, dark: 0x17FFFFFF)         // --sidebar-count-bg .075 / .09
     static let countText = Color(light: 0xBD141417, dark: 0xC7F5F5F7)       // --sidebar-count-text .74 / .78
     static let kindNote = Color(light: 0xFF2563EB, dark: 0xFF60A5FA)
@@ -67,7 +67,7 @@ enum Sm {
 enum SmUI {
     static let ink = UIColor(light: 0xFF141417, dark: 0xFFF5F5F7)
     static let text = UIColor(light: 0xFF1E1E22, dark: 0xFFE8E8EC)
-    static let muted = UIColor(light: 0x85141417, dark: 0x80F5F5F7)
+    static let muted = UIColor(light: 0x9E141417, dark: 0x9EF5F5F7)
     static let blue = UIColor(light: 0xFF2563EB, dark: 0xFF60A5FA)
     static let background = UIColor(light: 0xFFFFFFFF, dark: 0xFF141417)
 }

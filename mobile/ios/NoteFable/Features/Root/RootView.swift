@@ -257,6 +257,9 @@ private struct DrawerPanel: View {
         .onChange(of: router.isSidebarVisible) { _, visible in
             if visible { syncSection(with: router.selectedTab) }
         }
+        .onChange(of: app.notes.leaveBlockedCount) { _, _ in
+            syncSection(with: router.selectedTab)
+        }
     }
 
     private func syncSection(with tab: AppTab) {
@@ -316,7 +319,6 @@ private struct DrawerPanel: View {
             ForEach(DrawerSection.allCases, id: \.self) { item in
                 let selected = section == item
                 Button {
-                    section = item
                     router.selectTab(item == .chat ? .chat : .workspace)
                 } label: {
                     HStack(spacing: 11) {
@@ -617,7 +619,6 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
 
                 content
                     .frame(width: contentWidth, height: proxy.size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
                     .overlay {
                         if !layoutDocked && drawerFactor > 0.01 {
                             RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous)
@@ -626,8 +627,8 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                         }
                     }
                     .mask {
-                        // 上下与行尾外扩 120pt 保留底部 TabView 与悬浮栏玻璃边缘效果；常驻分栏或推开抽屉时行首裁齐 0。
-                        Rectangle()
+                        // 关闭或宽屏常驻时四边外扩 120pt 保留状态栏、底部 TabView 与悬浮栏玻璃边缘；仅在窄屏推开抽屉期间裁出 28pt 圆角。
+                        RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous)
                             .padding(EdgeInsets(
                                 top: (!layoutDocked && drawerFactor > 0.01) ? 0 : -120,
                                 leading: ((layoutDocked && dockFactor > 0.01) || (!layoutDocked && drawerFactor > 0.01)) ? 0 : -120,
@@ -677,7 +678,7 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                     .accessibilityHidden(!layoutDocked && shown > 0)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
-            .background { Sm.sidebar.ignoresSafeArea() }
+            .background { (layoutDocked || drawerFactor > 0.01 ? Sm.sidebar : Sm.background).ignoresSafeArea() }
             .onChange(of: dockState, initial: true) { old, next in
                 let modeChanged = old.docked != next.docked || lastDocked != next.docked
                 lastDocked = next.docked
