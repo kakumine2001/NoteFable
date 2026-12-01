@@ -587,7 +587,9 @@ final class NotesViewModel {
 
     /// 打开页面内查找（"…"菜单的 Find in page）：顶栏换成查找栏。
     func openFind() {
-        guard state.open != nil, state.find == nil else { return }
+        guard let open = state.open, state.find == nil else { return }
+        // 笔记正文先失焦：查找时编辑栏不出现，网页也就不再按“正在编辑”藏右下角的 AI 按钮；关掉查找后不会留下没有键盘的编辑栏。
+        if open.kind == .note { sendEditCommand?(.blur) }
         update { $0.find = NotePageFind() }
     }
 

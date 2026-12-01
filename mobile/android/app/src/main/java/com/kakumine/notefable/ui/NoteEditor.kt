@@ -1919,7 +1919,11 @@ fun NoteEditorScreen(
             if (page != null && menu != null) {
                 Spacer(Modifier.width(8.dp))
                 // 笔记和幻灯片的"…"菜单多出放映，幻灯片还多出导出（交给网页做，文件再交回 App 保存）。
-                NotePageMenuButton(page, if (supportsPresentation(kind)) menu.withSlides(bridge::slides) else menu, onFind = { findQuery = "" })
+                NotePageMenuButton(page, if (supportsPresentation(kind)) menu.withSlides(bridge::slides) else menu, onFind = {
+                    // 笔记正文先失焦：查找时编辑栏不出现，网页也不再按"正在编辑"藏右下角的 AI 按钮。
+                    if (kind == PageKind.Note) bridge.edit(EditCommand.Blur)
+                    findQuery = ""
+                })
             }
         }
         if (notice != null && !presenting) {
