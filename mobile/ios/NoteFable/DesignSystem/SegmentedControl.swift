@@ -31,6 +31,7 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
     private let pressCornerRadius: CGFloat
     private let pressScale: CGFloat
     private let externalProgress: CGFloat?
+    private let slideEnabled: Bool
     private let itemIdentifier: ((Item) -> String)?
     private let onDragStateChange: ((Bool) -> Void)?
     private let onSelect: (Item) -> Void
@@ -53,6 +54,7 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
         pressCornerRadius: CGFloat,
         pressScale: CGFloat = 0.98,
         externalProgress: CGFloat? = nil,
+        slideEnabled: Bool = true,
         itemIdentifier: ((Item) -> String)? = nil,
         onDragStateChange: ((Bool) -> Void)? = nil,
         onSelect: @escaping (Item) -> Void,
@@ -67,6 +69,7 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
         self.pressCornerRadius = pressCornerRadius
         self.pressScale = pressScale
         self.externalProgress = externalProgress
+        self.slideEnabled = slideEnabled
         self.itemIdentifier = itemIdentifier
         self.onDragStateChange = onDragStateChange
         self.onSelect = onSelect
@@ -138,7 +141,7 @@ struct NFSegmentedControl<Item: Hashable, ThumbShape: InsettableShape, SegmentLa
                 .accessibilityHidden(true)
                 .background {
                     NFSegmentGestureProbe(
-                        isEnabled: isEnabled && items.count > 1,
+                        isEnabled: isEnabled && slideEnabled && items.count > 1,
                         slots: slots,
                         rects: rects,
                         selectedIndex: selectedIndex,
@@ -401,8 +404,15 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
         self.onBegin = onBegin
         self.onMove = onMove
         self.onEnd = onEnd
-        if window != nil, recognizer == nil {
-            attach()
+        if window != nil {
+            if isEnabled {
+                DrawerSwipeExclusionRegistry.shared.register(self)
+            } else {
+                DrawerSwipeExclusionRegistry.shared.unregister(self)
+            }
+            if recognizer == nil {
+                attach()
+            }
         }
         recognizer?.isEnabled = isEnabled
     }
@@ -412,7 +422,11 @@ final class NFSegmentProbeView: UIView, UIGestureRecognizerDelegate {
         if window == nil {
             teardown()
         } else {
-            DrawerSwipeExclusionRegistry.shared.register(self)
+            if interactionEnabled {
+                DrawerSwipeExclusionRegistry.shared.register(self)
+            } else {
+                DrawerSwipeExclusionRegistry.shared.unregister(self)
+            }
             attach()
             Task { @MainActor [weak self] in
                 self?.attach()

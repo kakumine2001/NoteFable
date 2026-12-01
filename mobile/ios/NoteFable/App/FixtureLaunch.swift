@@ -159,6 +159,11 @@ final class FixtureLaunch {
                 && !app.chat.state.models.isEmpty
                 && (!router.isSidebarVisible || app.notes.state.loaded)
         }
+        if baseReady {
+            // 让 SwiftUI 先把初始账号加载触发的 `.onChange(of: signedIn)` 冲刷完，
+            // 避免冷启动单场景 `settings` / `settings-plan` 刚打开就被 `AccountOverlaysModifier` 立刻关掉。
+            try? await Task.sleep(for: .milliseconds(150))
+        }
 
         for (idx, target) in scenes.enumerated() {
             if idx > 0 {

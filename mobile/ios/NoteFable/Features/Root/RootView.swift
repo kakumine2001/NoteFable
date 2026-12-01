@@ -613,8 +613,8 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                         including: layoutDocked ? .subviews : .all
                     )
                     .allowsHitTesting(panelInteractive)
-                    .accessibilityHidden(!panelInteractive)
-                    .accessibilityAddTraits(layoutDocked ? [] : .isModal)
+                    .accessibilityAddTraits(!layoutDocked && panelInteractive ? .isModal : [])
+                    .accessibilityRemoveTraits(!layoutDocked && panelInteractive ? [] : .isModal)
                     .accessibilityAction(.escape) {
                         if layoutDocked {
                             onCollapseDocked()
@@ -622,6 +622,8 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                             isOpen = false
                         }
                     }
+                    // 放在 traits / action 之后：推开式抽屉收起时仍停在屏内视差位（x = -77），必须把整个子树从无障碍树与命中测试里彻底隐藏。
+                    .accessibilityHidden(!panelInteractive)
 
                 content
                     .frame(width: contentWidth, height: proxy.size.height)
@@ -644,16 +646,18 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                             ))
                     }
                     .overlay {
-                        // 推开后在主界面边缘提供清爽轻蒙层与点击/滑动关闭；命中区域须先于负 padding 铺满安全区外全屏高度。
-                        Self.scrim
-                            .opacity(layoutDocked ? 0 : drawerFactor)
-                            .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
-                            .contentShape(Rectangle())
-                            .onTapGesture { isOpen = false }
-                            .gesture(closeGesture(width: drawerWidth, rtl: rtl))
-                            .padding(EdgeInsets(top: -proxy.safeAreaInsets.top, leading: 0, bottom: -proxy.safeAreaInsets.bottom, trailing: 0))
-                            .allowsHitTesting(!layoutDocked && (isOpen || shown > 0 || closeDrag == .active))
-                            .accessibilityHidden(true)
+                        // 推开后在主界面边缘提供清爽轻蒙层与点击/滑动关闭；收起时不挂载，避免空蒙层留在主界面上方拦住 XCUITest 命中测试。
+                        if !layoutDocked && (isOpen || shown > 0 || closeDrag == .active) {
+                            Self.scrim
+                                .opacity(drawerFactor)
+                                .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
+                                .contentShape(Rectangle())
+                                .onTapGesture { isOpen = false }
+                                .gesture(closeGesture(width: drawerWidth, rtl: rtl))
+                                .padding(EdgeInsets(top: -proxy.safeAreaInsets.top, leading: 0, bottom: -proxy.safeAreaInsets.bottom, trailing: 0))
+                                .accessibilityHidden(true)
+                                .transition(.opacity)
+                        }
                     }
                     .shadow(color: pushed ? Self.drawerShadow : .clear, radius: 24, x: -4, y: 0)
                     .offset(x: contentOffsetX)

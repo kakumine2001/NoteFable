@@ -291,6 +291,7 @@ final class SettingsDialogModel {
     }
 
     /// 保存中、删除中：关闭和返回什么都不做（网页 locked）。
+    var isLocked: Bool { locked }
     private var locked: Bool { state.busy || state.deleting }
 
     /// 照规则（`settingsDismissStep` / `settingsButtonStep`）的结果去做（网页 apply）。

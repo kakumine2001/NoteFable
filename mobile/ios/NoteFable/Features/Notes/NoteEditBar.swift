@@ -92,6 +92,7 @@ struct NoteEditBarHost: View {
                     onAction: { perform($0) },
                     onCommand: { app.notes.editCommand($0) }
                 )
+                .nfExcludeFromHorizontalSwipe()
                 .padding(.bottom, CGFloat(EditBarMetrics.gap) + keyboard)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
                 .transition(.opacity)
