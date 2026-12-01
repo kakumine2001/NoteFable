@@ -3,7 +3,7 @@ import UIKit
 
 // 笔记顶栏的“…”（网页 note-page-menu.tsx；Android ui/NotePageMenu.kt）：系统原生 Liquid Glass `Menu`，项目和网页相同。
 // 第一项是“在页面中查找”（顶栏换成查找栏，NotePageFindBar）；“Style”一段（三种字体，当前的打勾）；Small text / Full width / Lock page 三个开关（开着的打勾）；放映和幻灯片导出；
-// 收藏、复制、添加子页面、画成图（Workflow，只给笔记）、生成幻灯片、导入 PowerPoint、复习和测验、移动到、导出 Markdown、
+// 收藏、复制、添加子页面、画成图（Workflow，只给笔记）、生成幻灯片、导入 PowerPoint、移动到、导出 Markdown、
 // 报告 AI 内容；移到回收站（红字）。
 // 项目按页面类型出（`PageKindFeatures`，网页 PAGE_KIND_FEATURES）：白板、幻灯片没有 Style 到 Full width 这一段和导出 Markdown，
 // 从 Lock page 开始（服务端也拒绝这些操作）。"报告 AI 内容"（Flag）只给 AI 写过的页面（`aiUpdatedAt`，`notePageReportable`），
@@ -130,9 +130,6 @@ private struct NotePageMenuItems: View {
             }
             if page.kind == .slides, let onImportPptx = actions.onImportPptx {
                 item("slides_import_pptx", Lucide.upload, onImportPptx)
-            }
-            if notePageSupportsQuiz(page.kind), let onReviewQuiz = actions.onReviewQuiz {
-                item("pg_review_quiz", Lucide.bookOpenCheck, onReviewQuiz)
             }
             item("pg_move_to", Lucide.folderInput, actions.onMove)
             if page.kind.features.markdownExport {

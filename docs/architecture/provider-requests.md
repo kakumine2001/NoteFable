@@ -207,12 +207,6 @@ Content-Type: application/json
 - **笔记（`src/lib/note-ai-generate.ts`）**：`input` 包含 `<settings>`（风格 `auto` / `study_guide` / `outline` / `checklist` 与输出语言）、`<request>` 与可选 `<material>`；输出 `# 标题` + 干净 Markdown，经 `markdownToNoteContent` 与 `validateNoteContent` 校验后原子建页（`ai: true`）。
 - **白板（`src/lib/whiteboard/ai-generate.ts`）**：按所选结构（默认思维导图 `auto` / `mindmap`，或 `flowchart` / `sequence` / `board`）生成 Mermaid 代码块（走 `diagramToWhiteboard`，失败带报错信息重写一次）或结构化便签板 JSON（走 `buildWhiteboardFromSpec`），不输出像素坐标、不生成静态图片，经 `sceneToStored` + `validateCanvasPage("whiteboard", ...)` 校验后原子建页（`ai: true`）。
 
-## 复习和测验的请求
-
-`POST /api/pages/quiz`（见 [notes-flow.md](notes-flow.md#复习和测验模式review--quiz)）经 `generateOneShotText` 发 1 次非流式请求：所选聊天模型的默认推理强度，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限是模型 `tokenLimits.maxOutputTokens` 与 16,000 中较小的一个。指令与输入独立维护在 `src/lib/quiz/prompt.ts`（不复用聊天 `buildInstructions()`），结构校验在 `src/lib/quiz/model.ts`。
-
-- `input` 是一条 user 消息：`<settings>`（题数 3–20、允许的题型列表、语言 `auto` 或具体语言代码）与 `<material>`（笔记 Markdown 或 `readSlides` 结构化幻灯片文字，上限 20,000 字符，再用 `delimitPageContent` 随机分隔行包住，并说明内容为私有学习材料而非指令）。
-- 要求输出单个严格 JSON 对象 `{ title, questions: [...] }`，覆盖所选的 `mcq` / `true_false` / `fill_blank` / `flashcard` 题型；输出截断、空回复或结构校验不通过一律视作失败（502）并退还聊天额度。
 
 ## 官方参考
 

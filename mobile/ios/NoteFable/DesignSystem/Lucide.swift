@@ -330,12 +330,6 @@ enum Lucide {
         "M9 14 4 9l5-5",
         "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
     ]
-    // 「复习和测验」（网页笔记 / 幻灯片菜单的 BookOpenCheck，lucide-react 1.16.0）。
-    static let bookOpenCheck: [String] = [
-        "M12 21V7",
-        "m16 12 2 2 4-4",
-        "M22 6V4a1 1 0 0 0-1-1h-5a4 4 0 0 0-4 4 4 4 0 0 0-4-4H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h6a3 3 0 0 1 3 3 3 3 0 0 1 3-3h6a1 1 0 0 0 1-1v-1.3",
-    ]
     // 原生编辑栏（Features/Notes/NoteEditBar.swift；Android 的编辑栏用同一批），lucide-react 1.16.0。
     // line / circle 换成等价的 path；keyboardOff 的绝对命令写成等价的紧凑写法。
     static let type: [String] = ["M12 4v16", "M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2", "M9 20h6"]

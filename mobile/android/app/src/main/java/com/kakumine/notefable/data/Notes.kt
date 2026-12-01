@@ -432,8 +432,6 @@ sealed interface EmbedMessage {
     data class PptxImport(val open: Boolean) : EmbedMessage
     /** 网页现在正在做幻灯片的笔记（页面加载时和每次变化时发）：这些笔记的"…"里「生成幻灯片」显示生成中（网页菜单同）。 */
     data class SlidesJobs(val pageIds: Set<String>) : EmbedMessage
-    /** 复习和测验窗口（#154 PR 13，网页 ReviewQuizHost）出现（[open]）或消失。只有声明了 `canShowQuiz()` 的 App 才会收到。 */
-    data class Quiz(val open: Boolean) : EmbedMessage
     /** 统一「用 AI 生成」面板（笔记 / 白板 / 幻灯片，网页 AiGenerateHost）出现（[open]）或消失。[busy]：关闭时后台仍在生成。 */
     data class AiGenerate(val open: Boolean, val busy: Boolean = false) : EmbedMessage
     /**
@@ -521,11 +519,6 @@ sealed interface EmbedMessage {
                         .mapNotNull { item -> (item as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } }
                         .toSet(),
                 )
-                "quiz" -> when (obj.text("state")) {
-                    "open" -> Quiz(open = true)
-                    "closed" -> Quiz(open = false)
-                    else -> null
-                }
                 "aiGenerate" -> when (obj.text("state")) {
                     "open" -> AiGenerate(open = true)
                     "closed" -> AiGenerate(open = false, busy = obj.flag("busy") == true)
