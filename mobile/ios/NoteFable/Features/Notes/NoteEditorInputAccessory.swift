@@ -13,8 +13,9 @@ import WebKit
 //    - 标记是挂在内容视图上的关联对象，只有编辑器的 WebView 会被标上（[setHidden]），随视图一起释放。
 //    - 找不到内容视图或这个方法（系统改了内部结构）时直接返回：辅助栏照旧出现，其它不受影响。
 
-/// 笔记编辑器用的 WKWebView：编辑栏显示着的时候不要键盘上方的表单辅助栏。
+/// 笔记编辑器用的 WKWebView：在笔记页面上不要键盘上方的表单辅助栏（那里是编辑栏）。
 /// 编辑栏只管笔记正文：AI 面板的输入框、白板的文字、幻灯片的文本框等地方没有编辑栏，这时照旧用系统的辅助栏（✓ 收起键盘）。
+/// `hidesInputAccessory` 是要的状态；内容视图（私有类）上的标记由 [NoteEditorInputAccessory] 跟着它同步。
 final class NoteEditorWKWebView: WKWebView {
     var hidesInputAccessory = false
     override var inputAccessoryView: UIView? { hidesInputAccessory ? nil : super.inputAccessoryView }
@@ -30,10 +31,16 @@ enum NoteEditorInputAccessory {
         unsafeBitCast(NSSelectorFromString("nf_editorHidesInputAccessory"), to: UnsafeRawPointer.self)
     }
 
-    /// 编辑栏显示 / 隐藏时调：显示着就不要系统的辅助栏，隐藏了就还给系统。键盘开着时让它马上换。
+    /// 藏 / 还系统的辅助栏。键盘开着时让它马上换。内容视图还没有时只记下来，装上读取方法时（[suppress]）再同步。
     static func setHidden(_ hidden: Bool, in webView: WKWebView) {
         (webView as? NoteEditorWKWebView)?.hidesInputAccessory = hidden
+        sync(webView)
+    }
+
+    /// 把 WebView 上记着的状态同步到内容视图的标记上。
+    private static func sync(_ webView: WKWebView) {
         guard let content = contentView(of: webView) else { return }
+        let hidden = (webView as? NoteEditorWKWebView)?.hidesInputAccessory ?? false
         let key = flagKey()
         let current = (objc_getAssociatedObject(content, key) as? NSNumber)?.boolValue ?? false
         guard current != hidden else { return }
@@ -49,6 +56,8 @@ enum NoteEditorInputAccessory {
     static func suppress(in webView: WKWebView) {
         guard let content = contentView(of: webView) else { return }
         let key = flagKey()
+        // 内容视图可能比要的状态晚出现：每次都先同步一次标记。
+        sync(webView)
 
         let contentClass: AnyClass = type(of: content)
         guard !patched.contains(ObjectIdentifier(contentClass)) else { return }

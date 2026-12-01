@@ -414,6 +414,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private var bridge: NoteEmbedBridge!
 
     private var webView: WKWebView?
+    /// 编辑页要不要藏系统的表单辅助栏（[setInputAccessoryHidden]）；WebView 后建好时用。
+    private var wantsInputAccessoryHidden = false
     /// 当前活跃的编辑器标识（`OpenNote.editor` 或 [slidesWizardEditorId]）；停留在列表 / 聊天里只保留热缓存时为 nil。
     private(set) var activeEditor: String?
     /// 当前活跃笔记的页面 id（用于渲染进程崩溃后重载）。
@@ -637,7 +639,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     func attachView(open: OpenNote, appIcon: String?, language: String, theme: String, edgeBack: Bool) -> WKWebView {
         let webView = ensureWebView(edgeBack: edgeBack)
         webView.removeFromSuperview()
-        // 建 WebView 时内容视图还没找到的话，这里再试一次（做过了就什么也不做）。
+        NoteEditorInputAccessory.setHidden(wantsInputAccessoryHidden, in: webView)
+        // 建 WebView 时内容视图还没找到的话，这里再试一次（做过了就什么也不做；标记照样同步）。
         NoteEditorInputAccessory.suppress(in: webView)
         show(open: open, appIcon: appIcon, language: language, theme: theme, edgeBack: edgeBack)
         return webView
@@ -656,6 +659,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     /// 全屏向导挂上常驻 WKWebView（没有打开任何页面时）。
     func attachWizardView(appIcon: String?, language: String, theme: String) -> WKWebView {
         let webView = ensureWebView(edgeBack: true)
+        wantsInputAccessoryHidden = false
+        NoteEditorInputAccessory.setHidden(false, in: webView)
         webView.removeFromSuperview()
         showWizard(appIcon: appIcon, language: language, theme: theme)
         return webView
@@ -664,6 +669,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     /// 全屏统一 AI 生成挂上常驻 WKWebView（没有打开任何页面时）。
     func attachAiGenerateView(appIcon: String?, language: String, theme: String) -> WKWebView {
         let webView = ensureWebView(edgeBack: true)
+        wantsInputAccessoryHidden = false
+        NoteEditorInputAccessory.setHidden(false, in: webView)
         webView.removeFromSuperview()
         showAiGenerate(appIcon: appIcon, language: language, theme: theme)
         return webView
@@ -672,6 +679,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     /// 全屏 PowerPoint 导入挂上常驻 WKWebView（没有打开任何页面时）。
     func attachPptxImportView(appIcon: String?, language: String, theme: String) -> WKWebView {
         let webView = ensureWebView(edgeBack: true)
+        wantsInputAccessoryHidden = false
+        NoteEditorInputAccessory.setHidden(false, in: webView)
         webView.removeFromSuperview()
         showPptxImport(appIcon: appIcon, language: language, theme: theme)
         return webView
@@ -1024,6 +1033,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
     /// 离开编辑页但保留热缓存：卸载网页编辑器 DOM、注销当前活跃桥，不销毁 WKWebView。
     func park() {
+        restoreInputAccessory()
         openTask?.cancel()
         openTask = nil
         showEpoch += 1
@@ -1479,10 +1489,22 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         run(script)
     }
 
+    /// 编辑栏的状态清掉了（换了要显示的东西、停靠、网页进程重启）：把系统的表单辅助栏还回来，
+    /// 免得常驻 WebView 之后用在白板、向导、AI 生成上时还没有 ✓。
+    private func restoreInputAccessory() {
+        wantsInputAccessoryHidden = false
+        if let webView { NoteEditorInputAccessory.setHidden(false, in: webView) }
+    }
+
     func editBar(height: Int) {
         run(NoteEmbedScripts.editBar(height: height))
-        // 编辑栏显示着才藏系统的表单辅助栏；别的输入框（AI 面板、白板、幻灯片）照旧有它的 ✓。
-        if let webView { NoteEditorInputAccessory.setHidden(height > 0, in: webView) }
+    }
+
+    /// 笔记页面上藏不藏系统的表单辅助栏（由编辑页按页面类型和网页报的 `focusedInput` 决定）。
+    /// WebView 还没建好时记下来，`attachView` 时再用。
+    func setInputAccessoryHidden(_ hidden: Bool) {
+        wantsInputAccessoryHidden = hidden
+        if let webView { NoteEditorInputAccessory.setHidden(hidden, in: webView) }
     }
 
     /// 编辑栏的“收起键盘”：让 WebView 里的输入结束（网页那边再由 `edit({action:"blur"})` 失焦）。

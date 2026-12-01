@@ -33,17 +33,21 @@ export type EditState = {
   // ブロックの選択で、種類を変えられる・色を付けられるブロックがあるか。
   canTurnInto: boolean;
   canColor: boolean;
+  // 本文・題名以外の入力欄（AI パネル、数式・絵文字の検索など）に焦点がある（context は none）。
+  // iOS はこの時だけシステムのフォーム補助バー（∧ ∨ ✓）を出す。
+  focusedInput: boolean;
 };
 
 export const EMPTY_EDIT_STATE: EditState = {
   context: "none", marks: [], block: null, canIndent: false, canOutdent: false, canUndo: false, canRedo: false,
-  link: null, textColor: "default", backgroundColor: "default", count: 0, canTurnInto: false, canColor: false,
+  link: null, textColor: "default", backgroundColor: "default", count: 0, canTurnInto: false, canColor: false, focusedInput: false,
 };
 
 export function sameEditState(a: EditState, b: EditState): boolean {
   return a.context === b.context && a.block === b.block && a.canIndent === b.canIndent && a.canOutdent === b.canOutdent
     && a.canUndo === b.canUndo && a.canRedo === b.canRedo && a.link === b.link && a.textColor === b.textColor
     && a.backgroundColor === b.backgroundColor && a.count === b.count && a.canTurnInto === b.canTurnInto && a.canColor === b.canColor
+    && a.focusedInput === b.focusedInput
     && a.marks.length === b.marks.length && a.marks.every((mark, index) => mark === b.marks[index]);
 }
 
@@ -133,6 +137,21 @@ export function dispatchEditCommand(command: EditCommand): boolean {
 // アプリの編集バーが本文を隠す高さ（CSS ピクセル）。本文の下の余白とスクロールの余白に使う。
 export const EDIT_BAR_INSET_VAR = "--nf-edit-bar-inset";
 export const EDIT_BAR_INSET_MAX = 400;
+
+// ページの AI パネルが開いている間は、アプリの編集バーを出さない（スマホではパネルが画面の下を覆い、バーがその入力欄に重なる）。
+// PageAssistant が開閉を知らせ、編集バーのフックが聞く。
+export const AI_PANEL_EVENT = "notefable:ai-panel";
+let aiPanelOpen = false;
+
+export function setAiPanelOpen(open: boolean) {
+  if (open === aiPanelOpen) return;
+  aiPanelOpen = open;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(AI_PANEL_EVENT));
+}
+
+export function isAiPanelOpen(): boolean {
+  return aiPanelOpen;
+}
 
 // 今のバーの高さと、変わった時に知らせる先（エディターがカーソルをバーの上に保つのに使う）。
 let barInset = 0;

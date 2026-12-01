@@ -10,7 +10,7 @@ import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock 
 import { normalizeQuote } from "@/lib/chat-quote";
 import { postToNative } from "@/lib/native-bridge";
 import {
-  EDIT_COLORS, EDIT_MARKS, EMPTY_EDIT_STATE, INSERT_ALIASES_MAX, INSERT_ALIAS_LENGTH_MAX, currentEditBarInset, normalizeEditLink, subscribeEditBarInset, registerEditTarget, sameEditState, siblingMoveTarget,
+  AI_PANEL_EVENT, EDIT_COLORS, EDIT_MARKS, EMPTY_EDIT_STATE, INSERT_ALIASES_MAX, isAiPanelOpen, INSERT_ALIAS_LENGTH_MAX, currentEditBarInset, normalizeEditLink, subscribeEditBarInset, registerEditTarget, sameEditState, siblingMoveTarget,
   type EditColor, type EditCommand, type EditState, type InsertMenuItem,
 } from "@/lib/note-edit-bridge";
 import type { PageSelection } from "@/lib/page-ai/types";
@@ -63,9 +63,11 @@ function otherInputFocused(editor: NoteBlockEditorLike): boolean {
 }
 
 function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlockIds: string[]): EditState {
-  if (!editable) return EMPTY_EDIT_STATE;
-  if (titleFocused()) return { ...EMPTY_EDIT_STATE, context: "title" };
-  if (otherInputFocused(editor)) return EMPTY_EDIT_STATE;
+  const title = titleFocused();
+  const other = !title && otherInputFocused(editor);
+  const none = other ? { ...EMPTY_EDIT_STATE, focusedInput: true } : EMPTY_EDIT_STATE;
+  if (!editable || isAiPanelOpen() || other) return none;
+  if (title) return { ...EMPTY_EDIT_STATE, context: "title" };
   if (selectedBlockIds.length) {
     const roots = normalizeBlockSelection(editor.document as unknown as SelectableBlock[], selectedBlockIds);
     if (roots.length) {
@@ -133,6 +135,7 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
     const offChange = editor.onChange(publish);
     document.addEventListener("focusin", publish);
     document.addEventListener("focusout", publish);
+    window.addEventListener(AI_PANEL_EVENT, publish);
     publish();
     return () => {
       publishRef.current = () => {};
@@ -141,6 +144,7 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
       if (typeof offChange === "function") offChange();
       document.removeEventListener("focusin", publish);
       document.removeEventListener("focusout", publish);
+      window.removeEventListener(AI_PANEL_EVENT, publish);
       document.documentElement.classList.remove(BAR_CLASS, BAR_AI_CLASS);
       if (sent.current.context !== "none") {
         sent.current = EMPTY_EDIT_STATE;
@@ -153,16 +157,27 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
   // （CSS の scroll-padding は ProseMirror のスクロールには効かない）。
   useEffect(() => {
     if (!enabled) return;
+    const view = editor.prosemirrorView;
+    if (!view) return;
+    // BlockNote 既定の余白（上下 72px）を基準に、バーの分だけ下を足す。外す時は元に戻す。
+    type Sides = { top: number; bottom: number; left: number; right: number };
+    const sides = (value: unknown): Sides => typeof value === "number"
+      ? { top: value, bottom: value, left: value, right: value }
+      : { top: 0, bottom: 0, left: 0, right: 0, ...(value as Partial<Sides> | undefined) };
+    const baseMargin = sides(view.props.scrollMargin ?? 5);
+    const baseThreshold = sides(view.props.scrollThreshold ?? 0);
     const apply = (inset: number) => {
-      const view = editor.prosemirrorView;
-      if (!view) return;
+      if (view.isDestroyed) return;
       view.setProps({
-        scrollThreshold: { top: 0, left: 0, right: 0, bottom: inset },
-        scrollMargin: { top: 5, left: 5, right: 5, bottom: inset ? inset + 8 : 5 },
+        scrollThreshold: { ...baseThreshold, bottom: baseThreshold.bottom + inset },
+        scrollMargin: { ...baseMargin, bottom: baseMargin.bottom + inset },
       });
+      // バーが出た・キーボードが上がった直後は ProseMirror がスクロールしないので、ここでカーソルをバーの上へ出す。
+      if (inset > 0 && view.hasFocus()) view.dispatch(view.state.tr.scrollIntoView());
     };
     apply(currentEditBarInset());
-    return subscribeEditBarInset(apply);
+    const off = subscribeEditBarInset(apply);
+    return () => { off(); apply(0); };
   }, [enabled, editor]);
 
   // ブロックの選択・編集可否が変わったら送り直す。

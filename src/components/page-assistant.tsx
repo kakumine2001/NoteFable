@@ -23,6 +23,7 @@ import { useBackToClose } from "@/lib/use-back-to-close";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
 import { useMediaQuery } from "@/lib/use-media-query";
+import { setAiPanelOpen } from "@/lib/note-edit-bridge";
 import { MAX_MESSAGE_NOTES, type AttachedPage, type Message, type UploadFile } from "@/types/chat";
 import { useI18n } from "@/components/i18n-provider";
 import { msg } from "@/lib/i18n/translate";
@@ -303,6 +304,11 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const selectionIds = liveSelectionIds.length ? liveSelectionIds : restoredSelectionIds;
   const hasSelection = Boolean(selectionText || selectionIds.length);
   const [open, setOpen] = useState(false);
+  // アプリの編集バーに、パネルが開いている間は出ないよう知らせる（src/lib/note-edit-bridge.ts）。
+  useEffect(() => {
+    setAiPanelOpen(open);
+    return () => setAiPanelOpen(false);
+  }, [open]);
   const [messages, setMessages] = useState<Message[]>([]);
   // このノートで始めた会話の一覧（新しい順）と、いま開いている会話。会話はサーバーに保存され、Chats の一覧にも出る。
   const [chats, setChats] = useState<NoteChat[] | null>(null);

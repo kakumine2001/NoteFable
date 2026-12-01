@@ -51,6 +51,9 @@ struct NoteEditorScreen: View {
         // 原生编辑栏：只有笔记有；放映中、盖着向导 / 生成 / 导入 / 测验时不显示（网页报来的状态留着，回来后照旧）。
         // 页面内查找开着时不显示：键盘归查找框，编辑栏的按钮会作用到后面的笔记上。
         let editBar: EditBarState = (kind == .note && !state.presenting && !modalOverlayShown && state.find == nil) ? state.editBar : .none
+        // 系统的表单辅助栏（∧ ∨ ✓）：笔记页面上默认藏起来（键盘上方是编辑栏），网页说焦点在正文以外的输入框（AI 面板等）时才给。
+        // 一开始就藏，第一次点进正文时不会先闪一下系统的那条。白板、幻灯片、放映和盖着的向导里照旧有。
+        let hidesInputAccessory = kind == .note && !state.presenting && !modalOverlayShown && !state.editBar.focusedInput
         VStack(spacing: 0) {
             if !state.presenting && !modalOverlayShown {
                 if let find = state.find {
@@ -150,9 +153,13 @@ struct NoteEditorScreen: View {
             OrientationLock.set(landscape: presenting)
             UIApplication.shared.isIdleTimerDisabled = presenting
         }
+        .onChange(of: hidesInputAccessory, initial: true) { _, hide in
+            editorPool.controller?.setInputAccessoryHidden(hide)
+        }
         .onDisappear {
             if OrientationLock.presenting { OrientationLock.set(landscape: false) }
             UIApplication.shared.isIdleTimerDisabled = false
+            editorPool.controller?.setInputAccessoryHidden(false)
         }
         .background(Sm.background)
         .fileExporter(

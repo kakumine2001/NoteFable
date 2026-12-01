@@ -41,6 +41,8 @@ struct EditBarState: Equatable, Sendable {
     var count = 0
     var canTurnInto = false
     var canColor = false
+    /// 焦点在正文、标题以外的输入框（AI 面板、公式或表情的搜索等；`context` 是 none）：这时用系统的表单辅助栏（∧ ∨ ✓）。
+    var focusedInput = false
 
     /// 没有编辑栏。
     static let none = EditBarState()
@@ -51,7 +53,11 @@ struct EditBarState: Equatable, Sendable {
     /// 从 `editState` 消息的字段读。字段缺了、类型不对都按默认值，不会失败。
     static func parse(_ fields: [String: JSONValue]) -> EditBarState {
         let context = fields["context"]?.stringValue.flatMap(EditBarContext.init(rawValue:)) ?? .none
-        if context == .none { return .none }
+        if context == .none {
+            var state = EditBarState()
+            state.focusedInput = fields["focusedInput"]?.boolValue ?? false
+            return state
+        }
         var state = EditBarState()
         state.context = context
         state.marks = Set((fields["marks"]?.arrayValue ?? []).compactMap { $0.stringValue.flatMap(EditBarMark.init(rawValue:)) })

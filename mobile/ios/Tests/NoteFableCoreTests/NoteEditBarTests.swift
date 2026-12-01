@@ -112,6 +112,19 @@ final class NoteEditBarTests: XCTestCase {
         XCTAssertTrue(menus.insertGroups(matching: "zzz").isEmpty)
     }
 
+    func testNoneStateKeepsTheFocusedInputFlagOnly() {
+        guard case .editState(let state)? = EmbedMessage.parse(#"{"type":"editState","context":"none","focusedInput":true,"marks":["bold"],"count":3}"#)
+        else { return XCTFail("editState was not parsed") }
+        XCTAssertFalse(state.isShown)
+        XCTAssertTrue(state.focusedInput)
+        // 其余字段在 none 下不用。
+        XCTAssertEqual(state.marks, [])
+        XCTAssertEqual(state.count, 0)
+        guard case .editState(let plain)? = EmbedMessage.parse(#"{"type":"editState","context":"none"}"#)
+        else { return XCTFail("editState was not parsed") }
+        XCTAssertEqual(plain, .none)
+    }
+
     func testInsertItemsCarryTheSlashMenuAliasesForSearch() {
         let message = EmbedMessage.parse(#"""
         {"type":"editMenus","insert":[{"key":"check_list","title":"To-do list","group":"Basic blocks","aliases":["todo","チェック",3]},
