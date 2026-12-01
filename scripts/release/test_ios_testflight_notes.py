@@ -99,8 +99,19 @@ class ExtractWhatsNewTests(unittest.TestCase):
         body = "## TestFlight\n- The old ∧ ∨ ✓ bar is gone ★ ⚠ ⌘K\n- © 2026 NoteFable™ at 20°\n"
         self.assertEqual(
             notes_mod.extract_whats_new(body),
-            "- The old ∧ ∨ bar is gone K\n- © 2026 NoteFable™ at 20°",
+            "- The old ∧ ∨ bar is gone Cmd+K\n- © 2026 NoteFable™ at 20°",
         )
+
+    def test_meaningful_symbols_become_words(self) -> None:
+        body = "## TestFlight\n- Press ⇧⌘N for a new note.\n- Settings ▸ Account ➜ Sign out\n- Works at 25℃\n"
+        self.assertEqual(
+            notes_mod.extract_whats_new(body),
+            "- Press Shift+Cmd+N for a new note.\n- Settings / Account / Sign out\n- Works at 25°C",
+        )
+
+    def test_a_dropped_leading_symbol_leaves_no_leading_space(self) -> None:
+        body = "## TestFlight\n- First\n✓ Fixed sync\n  - nested item\n"
+        self.assertEqual(notes_mod.extract_whats_new(body), "- First\nFixed sync\n  - nested item")
 
     def test_ignores_headings_inside_fenced_code_blocks(self) -> None:
         body = (

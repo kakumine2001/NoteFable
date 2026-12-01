@@ -19,6 +19,7 @@ import contextlib
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -384,6 +385,62 @@ def wait_for_valid_build(
         sleep_fn(min(poll_interval, max(1, remaining)))
 
 
+# What to Test used when App Store Connect keeps rejecting the PR's notes (same text as ios-testflight-notes.py).
+FALLBACK_WHATS_NEW = (
+    "Bug fixes and improvements in this beta build. "
+    "Please report any issues via TestFlight feedback."
+)
+
+_INVALID_TEXT_CODE = "ENTITY_ERROR.ATTRIBUTE.INVALID.INVALID_TEXT"
+_INVALID_CHARS_RE = re.compile(r"invalid characters:\s*'\[(.*?)\]'", re.DOTALL)
+
+
+def invalid_whats_new_characters(exc: AscError) -> set[str] | None:
+    """For a 409 INVALID_TEXT on whatsNew, the characters App Store Connect named (maybe none); else None."""
+    if exc.status != 409:
+        return None
+    errors = exc.body.get("errors") if isinstance(exc.body, dict) else None
+    details = [
+        str(item.get("detail", ""))
+        for item in errors or []
+        if isinstance(item, dict) and item.get("code") == _INVALID_TEXT_CODE
+    ]
+    if not details:
+        return None
+    chars: set[str] = set()
+    for detail in details:
+        for match in _INVALID_CHARS_RE.finditer(detail):
+            chars.update(ch for ch in match.group(1) if not ch.isspace() and ch != ",")
+    return chars
+
+
+def _without_characters(text: str, chars: set[str]) -> str:
+    cleaned = "".join(ch for ch in text if ch not in chars)
+    lines = [re.sub(r"[ \t]{2,}", " ", line).rstrip() for line in cleaned.split("\n")]
+    return "\n".join(lines).strip()
+
+
+def write_whats_new_with_fallback(
+    client: AscClient, build_id: str, locale: str, whats_new: str, sleep_fn=time.sleep
+) -> str:
+    """Write What to Test. If App Store Connect rejects characters in it (HTTP 409 INVALID_TEXT), try again once
+    without the characters it names, then with the generic text, so the build still reaches the testers.
+    Returns the text that was written."""
+    text = whats_new
+    for attempt in (1, 2, 3):
+        try:
+            upsert_whats_new(client, build_id=build_id, locale=locale, whats_new=text, sleep_fn=sleep_fn)
+            return text
+        except AscError as exc:
+            rejected = invalid_whats_new_characters(exc)
+            if rejected is None or attempt == 3 or text == FALLBACK_WHATS_NEW:
+                raise
+            cleaned = _without_characters(text, rejected) if attempt == 1 and rejected else ""
+            text = cleaned if cleaned and cleaned != text else FALLBACK_WHATS_NEW
+            print(f"::warning::App Store Connect rejected the What to Test text ({exc}); retrying with adjusted text.")
+    raise AssertionError("unreachable")
+
+
 def upsert_whats_new(
     client: AscClient, build_id: str, locale: str, whats_new: str, sleep_fn=time.sleep
 ) -> None:
@@ -579,7 +636,7 @@ def distribute_external(
         sleep_fn=sleep_fn,
         time_fn=time_fn,
     )
-    upsert_whats_new(
+    write_whats_new_with_fallback(
         client, build_id=build_id, locale=locale, whats_new=whats_new, sleep_fn=sleep_fn
     )
     add_build_to_group(client, group_id=group_id, build_id=build_id)
