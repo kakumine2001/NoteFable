@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, FileText, Lock, Maximize2, Plus, Search, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
@@ -11,6 +11,7 @@ import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
 import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
 import { openPptxImport } from "@/lib/pptx-import-jobs";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
+import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
 import { recentPages } from "@/lib/notes-home-text";
 import type { useNotePages } from "@/lib/use-note-pages";
 import { pageKindFeatures, pageKindOf } from "@/lib/page-kinds";
@@ -70,6 +71,17 @@ export function SplitNotePane({
   const activeSummary: NotePageSummary | undefined = notes.activeId
     ? notes.pages.find((page) => page.id === notes.activeId)
     : undefined;
+  const activeSlidesId = activeSummary && pageKindOf(activeSummary) === "slides" ? activeSummary.id : null;
+  const slidesEditorReady = useSyncExternalStore(
+    subscribeSlidesCommandHost,
+    () => isSlidesCommandHostReady(activeSlidesId),
+    () => false,
+  );
+  const activeSlidesReady = Boolean(
+    activeSummary &&
+    notes.active?.page.id === activeSummary.id &&
+    (pageKindOf(activeSummary) !== "slides" || slidesEditorReady),
+  );
   const activeSettings = pageSettingsOf(activeSummary);
   const recent = useMemo(() => recentPages(notes.pages, 8), [notes.pages]);
 
@@ -210,6 +222,7 @@ export function SplitNotePane({
               onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
               onPresent={() => dispatchSlidesCommand({ action: "present" })}
               onExportSlides={(format) => dispatchSlidesCommand({ action: "export", format })}
+              slidesReady={activeSlidesReady}
               onShare={onShareNote && pageKindFeatures(pageKindOf(activeSummary)).publicShare ? () => onShareNote(activeSummary.id) : undefined}
               onHistory={notes.active && notes.activeId ? () => onOpenHistory(notes.activeId!) : undefined}
               onFavorite={(favorite) => void notes.setFavorite(activeSummary.id, favorite)}

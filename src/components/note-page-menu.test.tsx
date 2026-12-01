@@ -81,7 +81,7 @@ const makePage = (kind: NotePageSummary["kind"], extra: Partial<NotePageSummary>
   ...extra,
 });
 
-function renderMenu(page: NotePageSummary) {
+function renderMenu(page: NotePageSummary, extra?: { slidesReady?: boolean }) {
   hooks.menuOpen = true;
   return NotePageMenu({
     page,
@@ -90,6 +90,7 @@ function renderMenu(page: NotePageSummary) {
     onSettings: vi.fn(),
     onPresent: vi.fn(),
     onExportSlides: vi.fn(),
+    slidesReady: extra?.slidesReady,
     onShare: vi.fn(),
     onHistory: vi.fn(),
     onFavorite: vi.fn(),
@@ -102,6 +103,26 @@ function renderMenu(page: NotePageSummary) {
     onExport: vi.fn(),
     onTrash: vi.fn(),
   });
+}
+
+function menuButtons(node: ReactNode): AnyElement[] {
+  const buttons: AnyElement[] = [];
+  const visit = (item: ReactNode) => {
+    if (!item || typeof item !== "object") return;
+    if (Array.isArray(item)) { item.forEach(visit); return; }
+    const el = item as AnyElement;
+    if (el.type === "button" && typeof el.props?.role === "string" && el.props.role.startsWith("menuitem")) {
+      buttons.push(el);
+      return;
+    }
+    if (typeof el.type === "function" && el.type.name === "ToggleItem") {
+      visit((el.type as (props: unknown) => ReactNode)(el.props));
+      return;
+    }
+    visit(el.props?.children as ReactNode);
+  };
+  visit(node);
+  return buttons;
 }
 
 describe("NotePageMenu reorganized grouping", () => {
@@ -180,5 +201,19 @@ describe("NotePageMenu reorganized grouping", () => {
       "---",
       "Move to Trash",
     ]);
+  });
+
+  it("disables Present and slide export actions until the Slides editor is ready", () => {
+    const buttons = menuButtons(renderMenu(makePage("slides"), { slidesReady: false }));
+    const disabledByLabel = Object.fromEntries(
+      buttons.map((button) => [textOf(button).replace(/\s+/g, " ").trim(), Boolean(button.props.disabled)]),
+    );
+    expect(disabledByLabel["Present"]).toBe(true);
+    expect(disabledByLabel["Export PDF"]).toBe(true);
+    expect(disabledByLabel["Export PDF with speaker notes"]).toBe(true);
+    expect(disabledByLabel["Export PNG images"]).toBe(true);
+    expect(disabledByLabel["Export PowerPoint (PPTX)"]).toBe(true);
+    expect(disabledByLabel["Share"]).toBe(false);
+    expect(disabledByLabel["Import PowerPoint"]).toBe(false);
   });
 });

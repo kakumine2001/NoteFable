@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import type { ChatProject } from "@/components/chat-actions";
 import { ChatSidebar } from "@/components/chat-sidebar";
@@ -99,6 +99,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { creatablePageKinds, isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
+import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
 import type { NewPageRequest } from "@/lib/workspace-sections";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
@@ -2516,6 +2517,17 @@ export default function Home() {
 
   // 開いているノートの一覧の 1 件（お気に入り・表示設定・親）と、パンくずに出す祖先。
   const activeSummary = workspaceView === "pages" && notes.activeId ? notes.pages.find((page) => page.id === notes.activeId) : undefined;
+  const activeSlidesId = activeSummary && pageKindOf(activeSummary) === "slides" ? activeSummary.id : null;
+  const slidesEditorReady = useSyncExternalStore(
+    subscribeSlidesCommandHost,
+    () => isSlidesCommandHostReady(activeSlidesId),
+    () => false,
+  );
+  const activeSlidesReady = Boolean(
+    activeSummary &&
+    notes.active?.page.id === activeSummary.id &&
+    (pageKindOf(activeSummary) !== "slides" || slidesEditorReady),
+  );
   const activeAncestors = activeSummary ? ancestorsOf(notes.pages, activeSummary.id) : [];
   const movingNote = movingNoteId ? notes.pages.find((page) => page.id === movingNoteId) : undefined;
   const trashingNote = trashingNoteId ? notes.pages.find((page) => page.id === trashingNoteId) : undefined;
@@ -2701,6 +2713,7 @@ export default function Home() {
                 onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
                 onPresent={() => dispatchSlidesCommand({ action: "present" })}
                 onExportSlides={(format) => dispatchSlidesCommand({ action: "export", format })}
+                slidesReady={activeSlidesReady}
                 onShare={pageKindFeatures(pageKindOf(activeSummary)).publicShare ? () => setShareNoteId(activeSummary.id) : undefined}
                 onHistory={notes.active && notes.activeId ? () => setHistoryNoteId(notes.activeId) : undefined}
                 onFavorite={(favorite) => void notes.setFavorite(activeSummary.id, favorite)}

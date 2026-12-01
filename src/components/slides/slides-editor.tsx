@@ -50,7 +50,7 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { announceStorageLimit } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { PAGE_FIND_ELEMENT_CLASS, pageFindMatches, registerPageFind } from "@/lib/page-find";
-import { SLIDES_EVENTS, slidesContextText, slidesSelectionIds, type SlidesSelectionDetail } from "@/lib/slides/ai-context";
+import { registerSlidesCommandHost, SLIDES_EVENTS, slidesContextText, slidesSelectionIds, type SlidesSelectionDetail } from "@/lib/slides/ai-context";
 import { captureSlideSelectionPng } from "@/lib/slides/selection-capture";
 import {
   dismissSlideImageJob, getSlideImageJob, registerSlideImageEditor, resumeSlideImageJob, stopSlideImageJob, subscribeSlideImageJobs,
@@ -1030,6 +1030,8 @@ export default function SlidesEditor({ pageId, title, data, version, generation 
     return () => { if (nativeCanPresent()) postToNative({ type: "presentation", state: "end", index: 0, count: deck.slides.length }); };
     // 始めと終わりだけ知らせる（枚ごとの番号は onChange で）。
   }, [embedded, presenting]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ページメニューの「放映 / 書き出し」はエディターがマウントされてから押せるようにする。
+  useEffect(() => registerSlidesCommandHost(pageId), [pageId]);
   // アプリ（…メニュー・戻るボタン）から放映と書き出しを操作する（native-bridge.ts の slides）。
   useEffect(() => {
     const onCommand = (event: Event) => {

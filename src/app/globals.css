@@ -1425,7 +1425,8 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 @media (prefers-reduced-motion: reduce) { .chat-row-menu[open] { animation: none; } }
 .chat-menu-error { margin: .3rem .75rem .4rem; color: #b91c1c; font-size: .8125rem; line-height: 1.4; }
 .chat-menu-item { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 36px; padding: .45rem .65rem; border-radius: .45rem; text-align: start; font-size: .84375rem; }
-.chat-menu-item:hover, .chat-menu-item:focus-visible { background: var(--notion-hover); outline: none; }
+.chat-menu-item:hover:not(:disabled), .chat-menu-item:focus-visible { background: var(--notion-hover); outline: none; }
+.chat-menu-item:disabled { opacity: .45; cursor: default; }
 .chat-menu-item.is-danger { color: var(--nf-danger); }
 .chat-menu-item.is-active { color: var(--notion-blue); }
 .chat-menu-divider { margin: .3rem .5rem; border: 0; border-top: 1px solid var(--notion-border); }

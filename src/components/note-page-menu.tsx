@@ -27,13 +27,14 @@ function ToggleItem({ icon, label, checked, onToggle }: { icon?: ReactNode; labe
 // 変更履歴・複製・サブページ・移動 → AI 変換（画成図・スライド生成、ノートだけ）→ 取り込み・書き出し → AI 報告・ゴミ箱。
 // ページの種類で出す項目を変える（PAGE_KIND_FEATURES）。
 // AI が内容を書いたページ（aiUpdatedAt あり）には「AI の内容を報告」を出す（Google Play の AI 生成コンテンツのポリシー）。
-export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExportSlides, onShare, onHistory, onFavorite, onDuplicate, onAddSubpage, onDrawDiagram, onGenerateSlides, onImportPptx, onMove, onExport, onTrash }: {
+export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExportSlides, slidesReady = true, onShare, onHistory, onFavorite, onDuplicate, onAddSubpage, onDrawDiagram, onGenerateSlides, onImportPptx, onMove, onExport, onTrash }: {
   page: NotePageSummary;
   busy: boolean;
   error: string;
   onSettings: (settings: Partial<NotePageSettings>) => void;
   onPresent?: () => void;
   onExportSlides?: (format: "pdf" | "pdf-notes" | "png" | "pptx") => void;
+  slidesReady?: boolean;
   onShare?: () => void;
   onHistory?: () => void;
   onFavorite: (favorite: boolean) => void;
@@ -98,7 +99,7 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
       {(canPresent || canShare) && <>
         <hr className="chat-menu-divider" />
         {canPresent && onPresent && (
-          <button type="button" role="menuitem" className="chat-menu-item" onClick={run(onPresent)}>
+          <button type="button" role="menuitem" className="chat-menu-item" disabled={!slidesReady} onClick={run(onPresent)}>
             <Presentation size={16} aria-hidden="true" />{t("Present")}
           </button>
         )}
@@ -134,10 +135,10 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
           <Upload size={16} aria-hidden="true" />{t("Import PowerPoint")}
         </button>}
         {canSlidesExport && onExportSlides && <>
-          <button type="button" role="menuitem" className="chat-menu-item" onClick={run(() => onExportSlides("pdf"))}><Download size={16} aria-hidden="true" />{t("Export PDF")}</button>
-          <button type="button" role="menuitem" className="chat-menu-item" onClick={run(() => onExportSlides("pdf-notes"))}><Download size={16} aria-hidden="true" />{t("Export PDF with speaker notes")}</button>
-          <button type="button" role="menuitem" className="chat-menu-item" onClick={run(() => onExportSlides("png"))}><Download size={16} aria-hidden="true" />{t("Export PNG images")}</button>
-          <button type="button" role="menuitem" className="chat-menu-item" onClick={run(() => onExportSlides("pptx"))}><Download size={16} aria-hidden="true" />{t("Export PowerPoint (PPTX)")}</button>
+          <button type="button" role="menuitem" className="chat-menu-item" disabled={!slidesReady} onClick={run(() => onExportSlides("pdf"))}><Download size={16} aria-hidden="true" />{t("Export PDF")}</button>
+          <button type="button" role="menuitem" className="chat-menu-item" disabled={!slidesReady} onClick={run(() => onExportSlides("pdf-notes"))}><Download size={16} aria-hidden="true" />{t("Export PDF with speaker notes")}</button>
+          <button type="button" role="menuitem" className="chat-menu-item" disabled={!slidesReady} onClick={run(() => onExportSlides("png"))}><Download size={16} aria-hidden="true" />{t("Export PNG images")}</button>
+          <button type="button" role="menuitem" className="chat-menu-item" disabled={!slidesReady} onClick={run(() => onExportSlides("pptx"))}><Download size={16} aria-hidden="true" />{t("Export PowerPoint (PPTX)")}</button>
           <p className="notes-menu-note">{t("Slide transitions aren’t included in PPTX export.")}</p>
         </>}
         {canExport && onExport && <button type="button" role="menuitem" className="chat-menu-item" onClick={run(onExport)}><Download size={16} aria-hidden="true" />{t("Export Markdown")}</button>}
