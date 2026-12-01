@@ -312,53 +312,44 @@ private struct DrawerPanel: View {
     }
 
     private var sectionSwitcher: some View {
-        let trackShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        let thumbShape = RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-        let trackBg = Color(light: 0x0E181A20, dark: 0x10FFFFFF)
-        let thumbBg = Color(light: 0xFFFFFFFF, dark: 0x22FFFFFF)
-        return NFSegmentedControl(
-            items: DrawerSection.allCases,
-            selection: section,
-            spacing: 2,
-            padding: 3,
-            thumbShape: thumbShape,
-            pressCornerRadius: 7.5,
-            pressScale: 0.98,
-            onSelect: { next in
-                section = next
-                router.selectTab(next == .chat ? .chat : .workspace)
+        VStack(spacing: 2) {
+            ForEach(DrawerSection.allCases, id: \.self) { item in
+                let selected = section == item
+                Button {
+                    section = item
+                    router.selectTab(item == .chat ? .chat : .workspace)
+                } label: {
+                    HStack(spacing: 11) {
+                        LucideIcon(
+                            item == .chat ? Lucide.messageSquareText : Lucide.layoutGrid,
+                            size: 17,
+                            strokeWidth: 1.9,
+                            color: selected ? Sm.ink : Sm.muted
+                        )
+                        Text(item == .chat ? L("chat_mode") : L("note_mode"))
+                            .font(.nf(15.5, weight: selected ? 600 : 480))
+                            .foregroundStyle(selected ? Sm.ink : Sm.text)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 44)
+                    .background(selected ? Sm.activeRow : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable(cornerRadius: 11, scale: 0.99))
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-        ) { _, _ in
-            thumbShape
-                .fill(thumbBg)
-                .shadow(color: Color(light: 0x100F172A, dark: 0x00000000), radius: 2, y: 1)
-        } label: { item, selected in
-            HStack(spacing: 5) {
-                LucideIcon(
-                    item == .chat ? Lucide.messageSquareText : Lucide.layoutGrid,
-                    size: 14,
-                    strokeWidth: 1.85,
-                    color: selected ? Sm.ink : Sm.tabMuted
-                )
-                Text(item == .chat ? L("chat_mode") : L("note_mode"))
-                    .font(.nf(13.5, weight: selected ? 600 : 500))
-                    .foregroundStyle(selected ? Sm.ink : Sm.tabMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity)
-            .frame(height: 32)
         }
-        .background(trackBg, in: trackShape)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L("workspace_mode"))
     }
 }
 
-/// 抽屉底部操作栏：左边 Liquid Glass 账号胶囊（登录或设置），未登录时加玻璃设置齿轮，右边高对比新建聊天按钮（点一下新建聊天，长按或右键打开完整新建菜单）。
+/// 抽屉底部悬浮操作栏（Claude / ChatGPT 风格）：列表经平滑渐隐没入底部，左侧 Liquid Glass 账号胶囊，右侧高对比新建聊天胶囊（点按新建聊天，长按打开完整新建菜单）。
 private struct DrawerFooter: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
@@ -388,9 +379,22 @@ private struct DrawerFooter: View {
             newActionButton
         }
         .padding(.horizontal, 12)
-        .padding(.top, 6)
+        .padding(.top, 18)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            LinearGradient(
+                stops: [
+                    .init(color: Sm.sidebar.opacity(0), location: 0),
+                    .init(color: Sm.sidebar.opacity(0.88), location: 0.38),
+                    .init(color: Sm.sidebar, location: 0.65),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+        }
     }
 
     private var newActionButton: some View {
@@ -427,11 +431,18 @@ private struct DrawerFooter: View {
                 .disabled(notesBusy)
             }
         } label: {
-            LucideIcon(Lucide.penLine, size: 18, strokeWidth: 2, color: Sm.onInk)
-                .frame(width: 42, height: 42)
-                .background(Sm.ink, in: Circle())
-                .contentShape(Circle())
-                .contentShape(.contextMenuPreview, Circle())
+            HStack(spacing: 6) {
+                LucideIcon(Lucide.plus, size: 16, strokeWidth: 2.2, color: Sm.onInk)
+                Text(L("new_chat"))
+                    .font(.nf(14.5, weight: 620))
+                    .foregroundStyle(Sm.onInk)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .background(Sm.ink, in: Capsule())
+            .contentShape(Capsule())
+            .contentShape(.contextMenuPreview, Capsule())
         } primaryAction: {
             router.openNewChat()
         }
@@ -557,9 +568,11 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
             // SwiftUI 在 RTL 下自动镜像 offset(x:)，不要再乘方向系数。
             let panelOffsetX = layoutDocked
                 ? -(1 - dockFactor) * (dockedWidth + 24)
-                : -(1 - drawerFactor) * (drawerWidth + 24)
+                : -(1 - drawerFactor) * (drawerWidth * 0.25)
             let contentWidth = layoutDocked ? max(0, proxy.size.width - dockFactor * dockedWidth) : proxy.size.width
-            let contentOffsetX = layoutDocked ? dockFactor * dockedWidth : 0
+            // 窄屏推开式抽屉（Claude / ChatGPT 风格）：主界面随抽屉平滑向右推开并带 28pt 圆角，底栏随主界面移出，绝不透出。
+            let contentOffsetX = layoutDocked ? dockFactor * dockedWidth : drawerFactor * drawerWidth
+            let pushCornerRadius: CGFloat = layoutDocked ? 0 : drawerFactor * 28
             let openMode = DrawerSwipeLogic.openMode(
                 docked: layoutDocked,
                 isOpen: isOpen,
@@ -569,18 +582,71 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
             )
 
             ZStack(alignment: .leading) {
+                panel
+                    .frame(width: panelWidth)
+                    .frame(maxHeight: .infinity)
+                    .background {
+                        Sm.sidebar.ignoresSafeArea()
+                    }
+                    .overlay(alignment: .trailing) {
+                        if layoutDocked {
+                            Rectangle()
+                                .fill(Sm.border)
+                                .frame(width: hairline)
+                                .ignoresSafeArea()
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .offset(x: panelOffsetX)
+                    .opacity(panelVisible ? 1 : 0)
+                    .simultaneousGesture(
+                        closeGesture(width: drawerWidth, rtl: rtl),
+                        including: layoutDocked ? .subviews : .all
+                    )
+                    .allowsHitTesting(panelInteractive)
+                    .accessibilityHidden(!panelInteractive)
+                    .accessibilityAddTraits(layoutDocked ? [] : .isModal)
+                    .accessibilityAction(.escape) {
+                        if layoutDocked {
+                            onCollapseDocked()
+                        } else {
+                            isOpen = false
+                        }
+                    }
+
                 content
                     .frame(width: contentWidth, height: proxy.size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
+                    .overlay {
+                        if !layoutDocked && drawerFactor > 0.01 {
+                            RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous)
+                                .strokeBorder(Sm.border, lineWidth: hairline)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .mask {
-                        // 上下与行尾外扩 120pt 保留底部 TabView 与悬浮栏玻璃边缘效果；常驻分栏时行首裁齐 0，不跨到侧栏列上。
+                        // 上下与行尾外扩 120pt 保留底部 TabView 与悬浮栏玻璃边缘效果；常驻分栏或推开抽屉时行首裁齐 0。
                         Rectangle()
                             .padding(EdgeInsets(
-                                top: -120,
-                                leading: (layoutDocked && dockFactor > 0.01) ? 0 : -120,
-                                bottom: -120,
+                                top: (!layoutDocked && drawerFactor > 0.01) ? 0 : -120,
+                                leading: ((layoutDocked && dockFactor > 0.01) || (!layoutDocked && drawerFactor > 0.01)) ? 0 : -120,
+                                bottom: (!layoutDocked && drawerFactor > 0.01) ? 0 : -120,
                                 trailing: -120
                             ))
                     }
+                    .overlay {
+                        // 推开后在主界面边缘提供点击/滑动关闭遮罩。
+                        Self.scrim
+                            .opacity(layoutDocked ? 0 : drawerFactor * 0.65)
+                            .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
+                            .contentShape(Rectangle())
+                            .onTapGesture { isOpen = false }
+                            .gesture(closeGesture(width: drawerWidth, rtl: rtl))
+                            .allowsHitTesting(!layoutDocked && (isOpen || shown > 0 || closeDrag == .active))
+                            .accessibilityHidden(true)
+                    }
+                    .shadow(color: (!layoutDocked && drawerFactor > 0.01) ? Self.drawerShadow : .clear, radius: 22, x: -4, y: 0)
                     .offset(x: contentOffsetX)
                     .background {
                         DrawerOpenGestureProbe(
@@ -609,51 +675,9 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                         )
                     }
                     .accessibilityHidden(!layoutDocked && shown > 0)
-
-                // 始终保持挂载，以免拖动接近 0 时卸载手势宿主触发系统取消并重新打开抽屉。
-                Self.scrim
-                    .opacity(layoutDocked ? 0 : drawerFactor)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { isOpen = false }
-                    .gesture(closeGesture(width: drawerWidth, rtl: rtl))
-                    .allowsHitTesting(!layoutDocked && (isOpen || shown > 0 || closeDrag == .active))
-                    .accessibilityHidden(true)
-
-                panel
-                    .frame(width: panelWidth)
-                    .frame(maxHeight: .infinity)
-                    .background {
-                        Sm.sidebar.ignoresSafeArea()
-                    }
-                    .overlay(alignment: .trailing) {
-                        Rectangle()
-                            .fill(Sm.border)
-                            .frame(width: hairline)
-                            .ignoresSafeArea()
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                    .shadow(color: layoutDocked ? .clear : Self.drawerShadow, radius: 24, x: 0, y: 0)
-                    .offset(x: panelOffsetX)
-                    .opacity(panelVisible ? 1 : 0)
-                    .simultaneousGesture(
-                        closeGesture(width: drawerWidth, rtl: rtl),
-                        including: layoutDocked ? .subviews : .all
-                    )
-                    .allowsHitTesting(panelInteractive)
-                    .accessibilityHidden(!panelInteractive)
-                    .accessibilityAddTraits(layoutDocked ? [] : .isModal)
-                    .accessibilityAction(.escape) {
-                        if layoutDocked {
-                            onCollapseDocked()
-                        } else {
-                            isOpen = false
-                        }
-                    }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
-            .background { Sm.background.ignoresSafeArea() }
+            .background { Sm.sidebar.ignoresSafeArea() }
             .onChange(of: dockState, initial: true) { old, next in
                 let modeChanged = old.docked != next.docked || lastDocked != next.docked
                 lastDocked = next.docked

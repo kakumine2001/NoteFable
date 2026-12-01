@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -1014,9 +1015,37 @@ private fun AppDrawer(
                 // 头部右侧的"关闭侧栏"（.notion-icon-button 40，PanelLeftClose 18 灰）；聊天和笔记两边的网页侧栏都有。
                 TopIconButton(Lucide.PanelLeftClose, stringResource(R.string.sb_close_sidebar), onClose, iconSize = 18.dp)
             }
-            WorkspaceSwitch(workspace, onSwitch, Modifier.padding(start = 10.dp, end = 10.dp, top = 2.dp), inDrawer = true)
+            // 无边框一级导航行（Claude / ChatGPT 风格，去掉笨重的框状分段条）。
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                DrawerNavRow(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat) { onSwitch(Workspace.Chat) }
+                DrawerNavRow(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes) { onSwitch(Workspace.Notes) }
+            }
             body()
             footer()
         }
+    }
+}
+
+@Composable
+private fun DrawerNavRow(label: String, icon: List<String>, active: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(11.dp)
+    Row(
+        Modifier.fillMaxWidth().height(44.dp)
+            .clip(shape)
+            .then(if (active) Modifier.background(Sm.ActiveRow) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        LucideIcon(icon, 17.dp, if (active) Sm.Ink else Sm.Muted)
+        Text(
+            label,
+            color = if (active) Sm.Ink else Sm.Text,
+            fontSize = 15.sp,
+            fontWeight = if (active) FontWeight(600) else FontWeight(480),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

@@ -3,13 +3,13 @@
 :root {
   /* アプリ全体の基本色。Tailwind の theme 変数にも渡している。 */
   --background: #ffffff;
-  --foreground: #0f172a;
+  --foreground: #141417;
   --notion-bg: #ffffff;
   --notion-surface: #ffffff;
-  --notion-ink-rgb: 24, 26, 32;
-  --notion-sidebar: #f9f9fb;
-  --notion-text: rgb(var(--notion-ink-rgb));
-  --notion-muted: rgba(var(--notion-ink-rgb), 0.56);
+  --notion-ink-rgb: 20, 20, 23;
+  --notion-sidebar: #f7f6f3;
+  --notion-text: #1e1e22;
+  --notion-muted: rgba(var(--notion-ink-rgb), 0.52);
   --notion-faint: rgba(var(--notion-ink-rgb), 0.36);
   --notion-hover: rgba(var(--notion-ink-rgb), 0.048);
   --notion-active: rgba(var(--notion-ink-rgb), 0.088);
@@ -20,8 +20,8 @@
   --notion-shadow: 0 4px 16px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(15, 23, 42, 0.06);
   /* ブランド色の唯一の定義。紹介ページ（landing.css の --tl-*）もここを参照する。
      見出し・主ボタンは墨、選択中の目印は青、黄は強調だけに使う。 */
-  --nf-ink: #0f172a;
-  --nf-ink-hover: #1e293b;
+  --nf-ink: #141417;
+  --nf-ink-hover: #27272a;
   --nf-on-ink: #ffffff;
   --nf-accent: #2563eb;
   --nf-accent-soft: rgba(37, 99, 235, 0.09);
@@ -47,9 +47,9 @@
   --kind-fav: #eab308;
   --kind-fav-soft: rgba(234, 179, 8, 0.12);
   /* サイドバーの見出し・非アクティブタブ・選択行の控えめな面色。 */
-  --sidebar-section-ink: rgba(var(--notion-ink-rgb), 0.50);
-  --sidebar-tab-muted: rgba(var(--notion-ink-rgb), 0.60);
-  --sidebar-active-bg: #eceef2;
+  --sidebar-section-ink: rgba(var(--notion-ink-rgb), 0.48);
+  --sidebar-tab-muted: rgba(var(--notion-ink-rgb), 0.58);
+  --sidebar-active-bg: #ebeae6;
   --sidebar-count-bg: rgba(var(--notion-ink-rgb), 0.075);
   --sidebar-count-text: rgba(var(--notion-ink-rgb), 0.74);
   /* UI テキスト用フォント。日本語/中国語環境でも崩れにくい CJK フォントを優先する。
@@ -845,8 +845,44 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 
 .sidebar-header { flex: none; }
+.sidebar-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sidebar-nav-item {
+  display: flex;
+  width: 100%;
+  min-height: 2.35rem;
+  align-items: center;
+  gap: 0.65rem;
+  border-radius: 0.65rem;
+  padding: 0 0.7rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--notion-text);
+  transition: background 120ms ease, color 120ms ease;
+}
+.sidebar-nav-item svg { flex: none; color: var(--notion-muted); transition: color 120ms ease; }
+@media (hover: hover) {
+  .sidebar-nav-item:not(.is-active):hover {
+    background: var(--notion-hover);
+    color: var(--nf-ink);
+  }
+  .sidebar-nav-item:not(.is-active):hover svg { color: var(--nf-ink); }
+}
+.sidebar-nav-item.is-active {
+  background: var(--sidebar-active-bg);
+  color: var(--nf-ink);
+  font-weight: 600;
+}
+.sidebar-nav-item.is-active svg { color: var(--nf-ink); }
+@media (pointer: coarse) {
+  .sidebar-nav-item { min-height: 2.75rem; font-size: 0.96rem; border-radius: 0.72rem; }
+}
+
 .sidebar-top-actions {
-  padding-bottom: 0.45rem;
+  padding-bottom: 0.55rem;
 }
 .sidebar-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .sidebar-scroll:hover { scrollbar-color: var(--notion-border-strong) transparent; }
@@ -1221,12 +1257,13 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   --row-bg: var(--notion-sidebar);
   position: relative;
   display: flex;
-  min-height: 2.25rem;
-  margin-block: 1px;
+  min-height: 2.35rem;
+  margin-block: 1.5px;
   align-items: center;
-  border-radius: 0.625rem;
+  border-radius: 0.68rem;
   color: var(--notion-text);
-  font-weight: 420;
+  font-size: 0.9rem;
+  font-weight: 430;
   transition: background 120ms ease, color 120ms ease;
 }
 
@@ -4318,35 +4355,35 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 
 /* ===== Dark Mode ([data-theme="dark"]) ===== */
 :root[data-theme="dark"] {
-  --background: #0d0e11;
-  --foreground: #f4f4f6;
-  --notion-bg: #15161a;
-  --notion-surface: #1e2026;
-  --notion-ink-rgb: 240, 241, 244;
-  --notion-sidebar: #0d0e11;
-  --notion-text: #f0f1f4;
-  --notion-muted: rgba(240, 241, 244, 0.56);
-  --notion-faint: rgba(240, 241, 244, 0.36);
-  --notion-hover: rgba(255, 255, 255, 0.055);
-  --notion-active: rgba(255, 255, 255, 0.1);
+  --background: #09090b;
+  --foreground: #f5f5f7;
+  --notion-bg: #141417;
+  --notion-surface: #1c1c20;
+  --notion-ink-rgb: 245, 245, 247;
+  --notion-sidebar: #09090b;
+  --notion-text: #e8e8ec;
+  --notion-muted: rgba(245, 245, 247, 0.50);
+  --notion-faint: rgba(245, 245, 247, 0.34);
+  --notion-hover: rgba(255, 255, 255, 0.06);
+  --notion-active: rgba(255, 255, 255, 0.11);
   --notion-border: rgba(255, 255, 255, 0.08);
   --notion-border-strong: rgba(255, 255, 255, 0.15);
   --notion-blue: #60a5fa;
   --notion-blue-hover: #93c5fd;
-  --notion-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --nf-ink: #f4f4f6;
-  --nf-ink-hover: #dfe3eb;
-  --nf-on-ink: #0f172a;
+  --notion-shadow: 0 8px 24px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --nf-ink: #f5f5f7;
+  --nf-ink-hover: #e4e4e7;
+  --nf-on-ink: #09090b;
   --nf-accent: #60a5fa;
   --nf-accent-soft: rgba(96, 165, 250, 0.14);
   --nf-accent-line: rgba(96, 165, 250, 0.52);
   --nf-marker: rgba(255, 226, 122, 0.28);
-  --nf-user-bubble: #23262e;
-  --nf-model-pill: #25272f;
+  --nf-user-bubble: #232329;
+  --nf-model-pill: #232329;
   --nf-error-bg: rgba(239, 68, 68, 0.16);
   --nf-error-text: #fca5a5;
   --nf-danger: #f87171;
-  --nf-composer-shadow: 0 2px 8px rgba(0, 0, 0, 0.36), 0 10px 30px rgba(0, 0, 0, 0.44);
+  --nf-composer-shadow: 0 2px 8px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.48);
   --kind-note: #60a5fa;
   --kind-note-soft: rgba(96, 165, 250, 0.14);
   --kind-note-border: rgba(96, 165, 250, 0.28);
@@ -4359,21 +4396,21 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   --kind-whiteboard-border: rgba(167, 139, 250, 0.28);
   --kind-fav: #facc15;
   --kind-fav-soft: rgba(250, 204, 21, 0.16);
-  --sidebar-section-ink: rgba(240, 241, 244, 0.46);
-  --sidebar-tab-muted: rgba(240, 241, 244, 0.64);
-  --sidebar-active-bg: #1e2026;
+  --sidebar-section-ink: rgba(245, 245, 247, 0.46);
+  --sidebar-tab-muted: rgba(245, 245, 247, 0.62);
+  --sidebar-active-bg: #25252a;
   --sidebar-count-bg: rgba(255, 255, 255, 0.09);
-  --sidebar-count-text: rgba(240, 241, 244, 0.78);
+  --sidebar-count-text: rgba(245, 245, 247, 0.78);
 }
 
 :root[data-theme="dark"] .notes-workspace {
-  --notes-text: #f0f1f4;
-  --notes-muted: rgba(240, 241, 244, 0.56);
-  --notes-faint: rgba(240, 241, 244, 0.38);
+  --notes-text: #e8e8ec;
+  --notes-muted: rgba(245, 245, 247, 0.52);
+  --notes-faint: rgba(245, 245, 247, 0.36);
   --notes-hover: rgba(255, 255, 255, 0.06);
-  --notes-divider: rgba(255, 255, 255, 0.13);
-  --notes-code-bg: #1c1e24;
-  --notes-menu-shadow: rgba(0, 0, 0, 0.48) 0 8px 28px, rgba(255, 255, 255, 0.08) 0 0 0 1px;
+  --notes-divider: rgba(255, 255, 255, 0.12);
+  --notes-code-bg: #1c1c20;
+  --notes-menu-shadow: rgba(0, 0, 0, 0.52) 0 8px 28px, rgba(255, 255, 255, 0.08) 0 0 0 1px;
 }
 
 /* 主ボタン・塗りボタンの文字色をダーク時の墨文字（--nf-on-ink）へそろえる */
@@ -4518,10 +4555,10 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 /* BlockNote エディターのダークモード上書き（BlockNote CSS より詳細度を高く保つ） */
 :root[data-theme="dark"] .notes-block-editor .bn-container[data-color-scheme="dark"],
 :root[data-theme="dark"] .notes-block-editor .bn-editor {
-  --bn-colors-editor-background: #15161a;
-  --bn-colors-editor-text: #f0f1f4;
-  --bn-colors-menu-background: #1e2026;
-  --bn-colors-menu-text: #f0f1f4;
+  --bn-colors-editor-background: #141417;
+  --bn-colors-editor-text: #e8e8ec;
+  --bn-colors-menu-background: #1c1c20;
+  --bn-colors-menu-text: #e8e8ec;
   --bn-colors-hovered-background: rgba(255, 255, 255, 0.06);
   --bn-colors-selected-background: rgba(255, 255, 255, 0.11);
   --bn-colors-border: rgba(255, 255, 255, 0.1);

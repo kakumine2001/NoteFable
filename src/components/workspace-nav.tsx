@@ -29,8 +29,22 @@ export function WorkspaceSwitch({ view, onChange }: { view: WorkspaceView; onCha
 export function WorkspaceNav({ view, onChange }: { view: WorkspaceView; onChange: (view: WorkspaceView) => void }) {
   const t = useT();
   return (
-    <nav className="px-2.5 pt-1" aria-label={t("Main navigation")}>
-      <WorkspaceSwitch view={view} onChange={onChange} />
+    <nav className="sidebar-nav-list px-2.5 pt-0.5" aria-label={t("Main navigation")}>
+      {WORKSPACE_ITEMS.map(({ id, label, Icon }) => {
+        const active = view === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            className={`sidebar-nav-item${active ? " is-active" : ""}`}
+            aria-current={active ? "page" : undefined}
+            onClick={() => onChange(id)}
+          >
+            <Icon size={16} strokeWidth={1.85} />
+            <span>{t(label)}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }
