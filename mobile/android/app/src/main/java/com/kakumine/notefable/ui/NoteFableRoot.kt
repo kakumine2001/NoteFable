@@ -714,7 +714,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     onExportFile = saveExportFile,
                     // 抽屉、检索、向导、统一 AI 生成或导入窗口盖在白板上时不在画图，两侧照常能返回（关掉它们）。
                     drawing = drawingEditor == open.editor && !drawerState.isOpen && !searchOpen && notes.slidesWizard == null && notes.aiGenerate == null && notes.pptxImport == null,
-                    onSearch = openSearch,
                     onChatLink = { link -> openChatLink(link, viewModel, notesViewModel) },
                     page = notes.pages.firstOrNull { it.id == open.id },
                     menu = NotePageMenuActions(

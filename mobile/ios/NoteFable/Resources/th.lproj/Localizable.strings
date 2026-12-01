@@ -635,6 +635,7 @@
 
 /* strings_slides.xml */
 "slides_present" = "นำเสนอ";
+"slides_export" = "ส่งออก";
 "slides_export_pdf" = "ส่งออก PDF";
 "slides_export_pdf_notes" = "ส่งออก PDF พร้อมบันทึกผู้บรรยาย";
 "slides_export_png" = "ส่งออกรูปภาพ PNG";

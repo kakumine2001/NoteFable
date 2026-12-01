@@ -101,14 +101,15 @@ const PAGES: NotePageSummary[] = [
   makePage("s1", "slides", "Review Deck", { updatedAt: "2026-11-28T01:00:00.000Z" }),
 ];
 
-// NotesHome useState order: recentScroll, filterFade, moving, creatingGroup, moreMenu, kindFilter, openedAt.
-function renderHome(kindFilter: PageKind | null, pages = PAGES, groups = GROUPS, extra?: { moreMenuOpen?: boolean }) {
+// NotesHome useState order: recentScroll, filterFade, moving, creatingGroup, plusMenu, moreMenu, kindFilter, openedAt.
+function renderHome(kindFilter: PageKind | null, pages = PAGES, groups = GROUPS, extra?: { plusMenuOpen?: boolean; moreMenuOpen?: boolean }) {
   const anchor = { left: 340, right: 380, top: 60, bottom: 100, width: 40, height: 40 } as DOMRect;
   hooks.states = [
     { prev: false, next: false },
     false,
     null,
     false,
+    extra?.plusMenuOpen ? { anchor, trigger: {} as HTMLButtonElement, focusLast: false } : null,
     extra?.moreMenuOpen ? { anchor, trigger: {} as HTMLButtonElement, focusLast: false } : null,
     kindFilter,
     Date.parse("2026-11-28T06:00:00.000Z"),
@@ -142,7 +143,7 @@ describe("NotesHome page-type order and exclusive filters", () => {
     expect(byClass(tree, "ws-ai-kind-chip").map((el) => textOf(el).trim())).toEqual(["Note"]);
     expect(byClass(tree, "ws-ai-kind-plain")).toHaveLength(0);
     expect(byClass(tree, "ws-ai-send-btn")[0]?.props.disabled).toBe(true);
-    expect(byClass(tree, "ws-circle-btn").map((el) => el.props["aria-label"])).toEqual(["New note", "More options"]);
+    expect(byClass(tree, "ws-circle-btn").map((el) => el.props["aria-label"])).toEqual(["New page", "More options"]);
     expect(byClass(tree, "ws-create-card").map((el) => textOf(el).trim())).toEqual(["New note", "New whiteboard", "New slide deck"]);
     expect(byClass(tree, "ws-create-actions")).toHaveLength(0);
     expect(byClass(tree, "ws-home-utils").flatMap((el) => elements(el).filter((c) => c.type === "button").map((c) => textOf(c).trim()))).toEqual([
@@ -162,26 +163,34 @@ describe("NotesHome page-type order and exclusive filters", () => {
     expect(sectionTitles).toEqual(["Favorites 2", "Biology 2", "Empty Project 0", "Notes 1", "Whiteboards 1", "Slides 1"]);
   });
 
-  it("shows three grouped sections inside the mobile More options menu under All and narrows them per tab", () => {
-    const allMenu = renderHome(null, PAGES, GROUPS, { moreMenuOpen: true });
-    expect(byClass(allMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
+  it("opens a page-kind menu from + under All and omits duplicate create entries from More options on every tab", () => {
+    const plusMenu = renderHome(null, PAGES, GROUPS, { plusMenuOpen: true });
+    expect(byClass(plusMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
       "New note",
       "New whiteboard",
       "New slide deck",
+    ]);
+
+    const allMenu = renderHome(null, PAGES, GROUPS, { moreMenuOpen: true });
+    expect(byClass(allMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
       "New project",
       "Import Markdown",
       "Import PowerPoint",
     ]);
 
+    const noteMenu = renderHome("note", PAGES, GROUPS, { moreMenuOpen: true });
+    expect(byClass(noteMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
+      "New project",
+      "Import Markdown",
+    ]);
+
     const wbMenu = renderHome("whiteboard", PAGES, GROUPS, { moreMenuOpen: true });
     expect(byClass(wbMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
-      "New whiteboard",
       "New project",
     ]);
 
     const slidesMenu = renderHome("slides", PAGES, GROUPS, { moreMenuOpen: true });
     expect(byClass(slidesMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
-      "New slide deck",
       "New project",
       "Import PowerPoint",
     ]);

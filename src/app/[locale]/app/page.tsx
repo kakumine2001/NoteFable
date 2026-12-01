@@ -6,8 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
-  Globe,
-  History,
   ImagePlus,
   LayoutGrid,
   Lock,
@@ -22,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import type { ChatProject } from "@/components/chat-actions";
 import { ChatSidebar } from "@/components/chat-sidebar";
@@ -56,7 +54,7 @@ import { ConfirmDialog, ImportTargetDialog, MoveNoteDialog } from "@/components/
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
 import { ancestorsOf, descendantIdsOf } from "@/lib/note-tree";
-import { isPageShared, pageSettingsOf, TRASH_RETENTION_DAYS } from "@/types/notes";
+import { pageSettingsOf, TRASH_RETENTION_DAYS } from "@/types/notes";
 import { NotesSidebar } from "@/components/notes-sidebar";
 import { SearchDialog, useSearchShortcut } from "@/components/search-dialog";
 import type { WorkspaceView } from "@/components/workspace-nav";
@@ -101,6 +99,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { creatablePageKinds, isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
+import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
 import type { NewPageRequest } from "@/lib/workspace-sections";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
@@ -2518,6 +2517,17 @@ export default function Home() {
 
   // 開いているノートの一覧の 1 件（お気に入り・表示設定・親）と、パンくずに出す祖先。
   const activeSummary = workspaceView === "pages" && notes.activeId ? notes.pages.find((page) => page.id === notes.activeId) : undefined;
+  const activeSlidesId = activeSummary && pageKindOf(activeSummary) === "slides" ? activeSummary.id : null;
+  const slidesEditorReady = useSyncExternalStore(
+    subscribeSlidesCommandHost,
+    () => isSlidesCommandHostReady(activeSlidesId),
+    () => false,
+  );
+  const activeSlidesReady = Boolean(
+    activeSummary &&
+    notes.active?.page.id === activeSummary.id &&
+    (pageKindOf(activeSummary) !== "slides" || slidesEditorReady),
+  );
   const activeAncestors = activeSummary ? ancestorsOf(notes.pages, activeSummary.id) : [];
   const movingNote = movingNoteId ? notes.pages.find((page) => page.id === movingNoteId) : undefined;
   const trashingNote = trashingNoteId ? notes.pages.find((page) => page.id === trashingNoteId) : undefined;
@@ -2661,11 +2671,13 @@ export default function Home() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {/* サイドバーの Search 行が見えているパソコン幅では出さない（サイドバーを畳んだとき・タブレット・スマホ用）。 */}
-            <button type="button" className={`notion-icon-button grid${sidebarVisible ? " lg:hidden" : ""}${phonePageHidden}`} onClick={() => setSearchOpen(true)}
-              aria-label={t("Search chats and pages")} title={t("Search (Ctrl+K)")} aria-haspopup="dialog">
-              <Search size={18} />
-            </button>
+            {/* サイドバーの Search 行が見えているパソコン幅では出さない（サイドバーを畳んだとき・タブレット・スマホ用）。ページ編集時はページ内検索を代わりに出す。 */}
+            {!(workspaceView === "pages" && !notesList) && (
+              <button type="button" className={`notion-icon-button grid${sidebarVisible ? " lg:hidden" : ""}${phonePageHidden}`} onClick={() => setSearchOpen(true)}
+                aria-label={t("Search chats and pages")} title={t("Search (Ctrl+K)")} aria-haspopup="dialog">
+                <Search size={18} />
+              </button>
+            )}
             {workspaceView === "chat" && isSplitViewport && (
               <button type="button" className={`notion-icon-button grid${splitOpen ? " is-active" : ""}`} onClick={toggleSplitView}
                 aria-pressed={splitOpen} aria-label={splitOpen ? t("Close split view") : t("Split view")} title={splitOpen ? t("Close split view") : t("Split view")}>
@@ -2684,18 +2696,10 @@ export default function Home() {
                 <Lock size={13.5} /><span className="hidden sm:inline">{t("Locked")}</span>
               </button>
             )}
-            {/* 公開できるのは公開用のビューがある種類だけ（いまはノート。ホワイトボード・スライドは #152・#149）。 */}
-            {workspaceView === "pages" && !notesList && activeSummary && pageKindFeatures(pageKindOf(activeSummary)).publicShare && (
-              <button type="button" className={`notes-share-button${isPageShared(activeSummary) ? " is-shared" : ""}`} disabled={notes.busy}
-                onClick={() => setShareNoteId(activeSummary.id)}
-                aria-label={t("Share")} title={t("Share")} aria-haspopup="dialog">
-                <Globe size={14} aria-hidden="true" /><span className="hidden sm:inline">{t("Share")}</span>
-              </button>
-            )}
-            {workspaceView === "pages" && !notesList && notes.active && notes.activeId && (
-              <button type="button" className="notion-icon-button grid" disabled={notes.busy} onClick={() => setHistoryNoteId(notes.activeId)}
-                aria-label={t("Version history")} title={t("Version history")} aria-haspopup="dialog">
-                <History size={18} />
+            {workspaceView === "pages" && !notesList && activeSummary && (
+              <button type="button" className="notion-icon-button grid" onClick={() => setFindPageId(activeSummary.id)}
+                aria-label={t("Find in page")} title={t("Find in page")}>
+                <Search size={18} />
               </button>
             )}
             {workspaceView === "pages" && !notesList && notes.active ? (
@@ -2706,9 +2710,12 @@ export default function Home() {
             ) : null}
             {workspaceView === "pages" && !notesList && activeSummary && (
               <NotePageMenu page={activeSummary} busy={notes.busy} error={notes.groupError}
-                onFind={() => setFindPageId(activeSummary.id)}
                 onSettings={(settings) => void notes.updateSettings(activeSummary.id, settings)}
                 onPresent={() => dispatchSlidesCommand({ action: "present" })}
+                onExportSlides={(format) => dispatchSlidesCommand({ action: "export", format })}
+                slidesReady={activeSlidesReady}
+                onShare={pageKindFeatures(pageKindOf(activeSummary)).publicShare ? () => setShareNoteId(activeSummary.id) : undefined}
+                onHistory={notes.active && notes.activeId ? () => setHistoryNoteId(notes.activeId) : undefined}
                 onFavorite={(favorite) => void notes.setFavorite(activeSummary.id, favorite)}
                 onDuplicate={() => void notes.duplicate(activeSummary.id)}
                 onAddSubpage={() => createNote({ parentId: activeSummary.id })}
@@ -3109,6 +3116,7 @@ export default function Home() {
             onCreateNote={createNoteInSplit}
             onOpenFullView={(id) => openNoteFullView(id)}
             onOpenHistory={(id) => setHistoryNoteId(id)}
+            onShareNote={(id) => setShareNoteId(id)}
             onMoveNote={(id) => setMovingNoteId(id)}
             onExportNote={(id) => void notes.exportPage(id)}
             onTrashNote={(id) => { notes.clearTrashError(); setTrashingNoteId(id); }}
@@ -3145,7 +3153,7 @@ export default function Home() {
         <NoteHistoryDialog key={historyNoteId} noteId={historyNoteId} getVersion={() => historyQueue.version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
           onRestored={() => setHistoryNoteId(null)} onClose={() => setHistoryNoteId(null)} />
       )}
-      {workspaceView === "pages" && shareNoteId && (
+      {shareNoteId && (
         <NoteShareDialog key={shareNoteId} pageId={shareNoteId} kind={pageKindOf(notes.pages.find((page) => page.id === shareNoteId))}
           beforePublish={(includeSubpages) => notes.flushSubtree(shareNoteId, includeSubpages)}
           onUpdated={notes.applyShareMeta} onClose={() => setShareNoteId(null)} />

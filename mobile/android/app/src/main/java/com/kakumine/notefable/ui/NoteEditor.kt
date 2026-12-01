@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
-import com.kakumine.notefable.data.isShared
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -1638,7 +1637,6 @@ fun NoteEditorScreen(
     onExportFile: (ExportFile?) -> Unit,
     /** 这个编辑器发来的最后一条 drawing 是 true（白板正在用画图工具）：白板时让开屏幕两侧的系统返回手势。 */
     drawing: Boolean = false,
-    onSearch: () -> Unit = {},
     /** 笔记里指向本站聊天的链接（?chat=&message=）：在 App 里打开聊天。 */
     onChatLink: (ChatLink) -> Unit = {},
     /** 列表里这一篇（收藏、显示设置、锁定）；不在列表里时没有"…"菜单。 */
@@ -1778,7 +1776,7 @@ fun NoteEditorScreen(
             Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 10.4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 手机宽度（网页的 640 以下）行首只有 "<"：抽屉和检索回到列表再开。宽窗口和网页一样留着菜单和搜索。
+            // 手机宽度（网页的 640 以下）行首只有 "<"：抽屉回到列表再开。宽窗口和网页一样留着菜单。
             val wideBar = LocalConfiguration.current.screenWidthDp >= 640
             if (wideBar) {
                 TopIconButton(Lucide.Menu, stringResource(R.string.open_menu), onMenu)
@@ -1794,10 +1792,6 @@ fun NoteEditorScreen(
                 color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.width(8.dp))
-            if (wideBar) {
-                TopIconButton(Lucide.Search, stringResource(R.string.search_chats_and_notes), onSearch)
-                Spacer(Modifier.width(8.dp))
-            }
             // 锁定中（网页 .notes-locked-button，手机只有锁的图标）：高 32、左右 8、圆角 6、Lock 14 灰；点一下解锁。
             if (page?.locked == true && menu != null) {
                 val unlock = stringResource(R.string.pg_unlock_page)
@@ -1808,18 +1802,12 @@ fun NoteEditorScreen(
                 ) { LucideIcon(Lucide.Lock, 14.dp, Sm.Muted) }
                 Spacer(Modifier.width(8.dp))
             }
-            // 只有有公开视图的类型能公开（按服务端的 kinds 表；现在笔记、白板、幻灯片都能公开），网页同样按这张表显示分享按钮。
-            if (page != null && onShare != null && kind.features.publicShare) {
-                val shareLabel = stringResource(R.string.share_action)
-                val isShared = page.isShared()
-                Box(
-                    Modifier.height(32.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onShare)
-                        .padding(horizontal = 8.dp).semantics { contentDescription = shareLabel; role = Role.Button },
-                    Alignment.Center,
-                ) { LucideIcon(Lucide.Globe, 15.dp, if (isShared) Sm.Blue else Sm.Muted) }
-                Spacer(Modifier.width(8.dp))
-            }
-            TopIconButton(Lucide.History, stringResource(R.string.version_history), bridge::openHistory)
+            // 页面内查找（从"…"移到顶栏，高频使用；分享与版本历史收进"…"菜单）。
+            TopIconButton(Lucide.Search, stringResource(R.string.find_in_page), onClick = {
+                // 笔记正文先失焦：查找时编辑栏不出现，网页也不再按"正在编辑"藏右下角的 AI 按钮。
+                if (kind == PageKind.Note) bridge.edit(EditCommand.Blur)
+                findQuery = ""
+            })
             Spacer(Modifier.width(8.dp))
             val status = when (saveState) {
                 "saved" -> stringResource(R.string.save_saved)
@@ -1846,15 +1834,15 @@ fun NoteEditorScreen(
                     Text(status, color = pillText, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight(520), maxLines = 1)
                 }
             }
-            if (page != null && menu != null) {
-                Spacer(Modifier.width(8.dp))
-                // 笔记和幻灯片的"…"菜单多出放映，幻灯片还多出导出（交给网页做，文件再交回 App 保存）。
-                NotePageMenuButton(page, if (supportsPresentation(kind)) menu.withSlides(bridge::slides) else menu, onFind = {
-                    // 笔记正文先失焦：查找时编辑栏不出现，网页也不再按"正在编辑"藏右下角的 AI 按钮。
-                    if (kind == PageKind.Note) bridge.edit(EditCommand.Blur)
-                    findQuery = ""
-                })
-            }
+            Spacer(Modifier.width(8.dp))
+            // 笔记和幻灯片的"…"菜单多出放映，幻灯片还多出导出（交给网页做，文件再交回 App 保存）；
+            // 列表尚未就绪时仍保留"…"里的版本历史入口。
+            NotePageMenuButton(
+                page = page,
+                actions = menu?.let { if (supportsPresentation(kind)) it.withSlides(bridge::slides) else it },
+                onShare = onShare?.takeIf { kind.features.publicShare },
+                onHistory = bridge::openHistory,
+            )
         }
         if (notice != null && !presenting) {
             ErrorBar(notice, null, Modifier.padding(horizontal = 24.dp, vertical = 8.dp).clickable(onClick = onDismissNotice))

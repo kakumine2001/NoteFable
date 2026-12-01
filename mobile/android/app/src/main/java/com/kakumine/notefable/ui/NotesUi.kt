@@ -1021,7 +1021,7 @@ private fun NotesHomeList(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val haptic = LocalHapticFeedback.current
     val quickCreateKind = state.quickCreateKindFor(activeFilter)
-    val createKinds = state.createKindsFor(activeFilter)
+    val plusOpensMenu = activeFilter == null && multiKind
     val showImportMarkdown = state.showsImportMarkdownFor(activeFilter)
     val showImportPptx = onImportPptx != null && state.showsImportPowerPointFor(activeFilter)
     var plusAnchor by remember { mutableStateOf<IntRect?>(null) }
@@ -1046,7 +1046,7 @@ private fun NotesHomeList(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        val plusLabel = stringResource(newPageLabel(quickCreateKind))
+        val plusLabel = stringResource(if (plusOpensMenu) R.string.ws_new_page else newPageLabel(quickCreateKind))
         val newKindEntries = kinds.map { kind -> kind to stringResource(newPageLabel(kind)) }
         Box(
             Modifier
@@ -1062,8 +1062,8 @@ private fun NotesHomeList(
                 .combinedClickable(
                     enabled = !busy,
                     role = Role.Button,
-                    onClick = { onCreate(quickCreateKind) },
-                    onLongClick = if (multiKind) {
+                    onClick = { if (plusOpensMenu) plusMenuOpen = true else onCreate(quickCreateKind) },
+                    onLongClick = if (multiKind && !plusOpensMenu) {
                         {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             plusMenuOpen = true
@@ -1125,14 +1125,6 @@ private fun NotesHomeList(
     if (moreMenuOpen && moreAt != null) {
         val close = { moreMenuOpen = false }
         ActionsMenu(moreAt, stringResource(R.string.more_options), close, width = 232.dp, animated = true) {
-            createKinds.forEach { kind ->
-                MenuItem(
-                    text = stringResource(newPageLabel(kind)),
-                    icon = pageKindIcon(kind),
-                    leading = { LucideIcon(pageKindIcon(kind), 16.dp, pageKindColor(kind)) },
-                ) { close(); onCreate(kind) }
-            }
-            Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
             MenuItem(stringResource(R.string.new_project), Lucide.FolderPlus) { close(); onNewGroup() }
             if (showImportMarkdown || showImportPptx) {
                 Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))

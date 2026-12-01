@@ -189,6 +189,7 @@ final class PageKindTests: XCTestCase {
 
     func testThePageMenuOffersOnlyTheLockToggleForWhiteboardsAndSlides() {
         // 网页 note-page-menu.tsx：Style、Small text、Full width 只给笔记（features.typography），Lock page 所有类型都有。
+        XCTAssertEqual(NotePageToggle.typography, [.smallText, .fullWidth])
         XCTAssertEqual(NotePageToggle.visible(for: .note), [.smallText, .fullWidth, .locked])
         XCTAssertEqual(NotePageToggle.visible(for: .whiteboard), [.locked])
         XCTAssertEqual(NotePageToggle.visible(for: .slides), [.locked])

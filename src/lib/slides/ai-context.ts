@@ -14,6 +14,31 @@ export const SLIDES_EVENTS = {
   command: "notefable:slides-command",
 } as const;
 
+// 放映・書き出しコマンド（SLIDES_EVENTS.command）を受け取れるスライドエディターがマウント済みかを追跡する（参照カウント）。
+// 遅延ロード（Loading editor…）中にページメニューから送って取りこぼすのを防ぐ。
+const slidesCommandHosts = new Map<string, number>();
+const slidesCommandListeners = new Set<() => void>();
+
+export function registerSlidesCommandHost(pageId: string): () => void {
+  slidesCommandHosts.set(pageId, (slidesCommandHosts.get(pageId) ?? 0) + 1);
+  slidesCommandListeners.forEach((fn) => fn());
+  return () => {
+    const next = (slidesCommandHosts.get(pageId) ?? 1) - 1;
+    if (next <= 0) slidesCommandHosts.delete(pageId);
+    else slidesCommandHosts.set(pageId, next);
+    slidesCommandListeners.forEach((fn) => fn());
+  };
+}
+
+export function isSlidesCommandHostReady(pageId: string | null | undefined): boolean {
+  return Boolean(pageId && (slidesCommandHosts.get(pageId) ?? 0) > 0);
+}
+
+export function subscribeSlidesCommandHost(listener: () => void): () => void {
+  slidesCommandListeners.add(listener);
+  return () => { slidesCommandListeners.delete(listener); };
+}
+
 export type SlidesSelectionDetail = { pageId: string; slideIds: string[]; elementIds: string[] };
 
 export type SlidesContextTranslate = (key: string, vars?: Record<string, string | number>) => string;
