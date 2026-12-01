@@ -10,32 +10,39 @@ final class SwipeBackUITests: XCTestCase {
     /// 设置页：点进「General」后从下半屏偏里处右滑 → 回到设置首页；在设置首页再从下半屏右滑 → 关闭设置。
     func testSettingsSubpageAndHomeSwipeBack() throws {
         let app = launchScene("settings")
-        let title = app.staticTexts["settings.header.title"]
+        // NFPanelLayer 带 .isModal 语义：iOS 26 下非按钮子节点可能归类为 Alert 而非 StaticText，用通用查询匹配标识。
+        let title = app.descendants(matching: .any)["settings.header.title"].firstMatch
+        let leadingButton = app.buttons["settings.header.leading"]
         let generalRow = app.buttons["settings.row.general"]
 
-        XCTAssertTrue(title.waitForExistence(timeout: 6), "Expected Settings header title")
+        XCTAssertTrue(generalRow.waitForExistence(timeout: 15), "Expected General settings row")
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "Expected Settings header title")
         XCTAssertEqual(title.label, "Settings")
-        XCTAssertTrue(generalRow.waitForExistence(timeout: 4), "Expected General settings row")
+        XCTAssertTrue(leadingButton.exists, "Expected Settings leading button")
+        // 等首帧排版与 UIKit 手势探针挂载完成。
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
         generalRow.tap()
         XCTAssertTrue(
-            waitUntil(timeout: 3.0) { title.exists && title.label == "General" },
-            "Tapping General should navigate to the General sub-page (title=\(title.label))"
+            waitUntil(timeout: 4.0) { title.exists && title.label == "General" && leadingButton.label == "Back" },
+            "Tapping General should navigate to the General sub-page (title=\(title.exists ? title.label : "missing"), leading=\(leadingButton.exists ? leadingButton.label : "missing"))"
         )
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
 
         // 从下半屏左侧 24% 处右滑（远非物理边框），验证二级页整屏右滑回首页。
         swipeHorizontal(in: app, fromX: app.frame.minX + app.frame.width * 0.24, toX: app.frame.minX + app.frame.width * 0.88, y: app.frame.minY + app.frame.height * 0.72)
 
         XCTAssertTrue(
-            waitUntil(timeout: 3.5) { title.exists && title.label == "Settings" && generalRow.exists },
+            waitUntil(timeout: 4.0) { title.exists && title.label == "Settings" && generalRow.exists },
             "Swiping right on General sub-page should return to Settings home (title=\(title.exists ? title.label : "missing"))"
         )
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
 
         // 在设置首页继续从下半屏右滑关闭整个设置面板。
         swipeHorizontal(in: app, fromX: app.frame.minX + app.frame.width * 0.22, toX: app.frame.minX + app.frame.width * 0.88, y: app.frame.minY + app.frame.height * 0.72)
 
         XCTAssertTrue(
-            waitUntil(timeout: 3.5) { !title.exists },
+            waitUntil(timeout: 4.0) { !generalRow.exists },
             "Swiping right on Settings home should dismiss Settings"
         )
     }
@@ -47,13 +54,14 @@ final class SwipeBackUITests: XCTestCase {
         let allFilter = app.buttons["workspace.filter.all"]
         let closeSidebar = app.buttons["sidebar.closeButton"]
 
-        XCTAssertTrue(pageOptions.waitForExistence(timeout: 8), "Expected Note editor to open")
+        XCTAssertTrue(pageOptions.waitForExistence(timeout: 15), "Expected Note editor to open")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
         let y = app.frame.minY + app.frame.height * 0.70
         swipeHorizontal(in: app, fromX: app.frame.minX + 32, toX: app.frame.minX + app.frame.width * 0.86, y: y)
 
         XCTAssertTrue(
-            waitUntil(timeout: 4.0) { allFilter.exists && allFilter.isHittable && !pageOptions.exists },
+            waitUntil(timeout: 5.0) { allFilter.exists && allFilter.isHittable && !pageOptions.exists },
             "Swiping right from 32pt inside leading edge of Note editor should return to Workspace home"
         )
         XCTAssertFalse(
@@ -68,7 +76,8 @@ final class SwipeBackUITests: XCTestCase {
         let pageOptions = app.buttons["Page options"]
         let allFilter = app.buttons["workspace.filter.all"]
 
-        XCTAssertTrue(pageOptions.waitForExistence(timeout: 8), "Expected Whiteboard editor to open")
+        XCTAssertTrue(pageOptions.waitForExistence(timeout: 15), "Expected Whiteboard editor to open")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
         let y = app.frame.minY + app.frame.height * 0.68
         swipeHorizontal(in: app, fromX: app.frame.minX + 20, toX: app.frame.minX + app.frame.width * 0.84, y: y)

@@ -353,13 +353,9 @@ final class SwipeBackProbeView: UIView, UIGestureRecognizerDelegate {
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
         if otherGestureRecognizer is NFSegmentSlideGestureRecognizer { return true }
-        let typeName = String(describing: type(of: otherGestureRecognizer))
-        if typeName.contains("SwipeAction")
-            || typeName.contains("Selection")
-            || typeName.contains("RangeAdjustment")
-            || typeName.contains("Loupe") {
-            return true
-        }
+        // 注意：不要对 WKContentView 的 Selection / Loupe 等常驻手势返回 true，它们在拖动期间不会提前失败，
+        // 会把右滑返回死锁掉；笔记选中文本时的选区手柄保护已由 SwipeBackLogic.editorMode(hasTextSelection:) 收紧到 16pt 负责。
+        if String(describing: type(of: otherGestureRecognizer)).contains("SwipeAction") { return true }
         return false
     }
 
