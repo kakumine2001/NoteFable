@@ -8,7 +8,8 @@ custom user-facing notes are present (or the section is a placeholder like
 
 Strips HTML comments outside fenced code blocks before heading detection so
 commented-out template sections are never published, and strips characters
-rejected by App Store Connect `whatsNew` (such as `<`, `>`, and non-BMP emoji).
+rejected by App Store Connect `whatsNew` (such as `<`, `>`, non-BMP emoji, and
+BMP pictographic symbols like `✓`).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import unicodedata
 
 DEFAULT_WHATS_NEW = (
     "Bug fixes and improvements in this beta build. "
@@ -108,18 +110,52 @@ def _strip_html_comments_outside_fences(text: str) -> str:
     return "\n".join(out_parts)
 
 
-def _sanitize_asc_text(text: str) -> str:
-    """Remove characters rejected by App Store Connect TestFlight `whatsNew`."""
+_ALLOWED_SYMBOLS = frozenset("©®™°")
+
+# Symbols that carry meaning become words instead of being dropped ("⌘K" must not turn into "K").
+_SYMBOL_WORDS = {
+    "⌘": "Cmd+",
+    "⇧": "Shift+",
+    "⌥": "Option+",
+    "⌃": "Ctrl+",
+    "⏎": "Return",
+    "↩": "Return",
+    "⌫": "Delete",
+    "⇥": "Tab",
+    "℃": "°C",
+    "℉": "°F",
+    "№": "No.",
+    "▸": "/",
+    "▶": "/",
+    "➜": "/",
+    "➡": "/",
+}
+
+
+def _sanitize_line(line: str) -> str:
     cleaned_chars: list[str] = []
-    for ch in text:
+    for ch in line:
         code = ord(ch)
         # App Store Connect rejects 4-byte UTF-8 (non-BMP emoji) and angle brackets.
         if code > 0xFFFF or ch in ("<", ">", "\u200d", "\ufe0e", "\ufe0f"):
             continue
+        # It also rejects BMP pictographic symbols such as ✓ (U+2713, build 20 was refused for it).
+        # Drop "other symbol" characters except the common marks that are plain text.
+        if ch in _SYMBOL_WORDS:
+            cleaned_chars.append(_SYMBOL_WORDS[ch])
+            continue
+        if unicodedata.category(ch) == "So" and ch not in _ALLOWED_SYMBOLS:
+            continue
         cleaned_chars.append(ch)
-    cleaned = "".join(cleaned_chars)
-    cleaned_lines = [re.sub(r"[ \t]{2,}", " ", ln).rstrip() for ln in cleaned.split("\n")]
-    cleaned = "\n".join(cleaned_lines)
+    cleaned = re.sub(r"[ \t]{2,}", " ", "".join(cleaned_chars)).rstrip()
+    # A dropped symbol at the start of a line must not leave a leading space behind; keep the original indent.
+    indent = line[: len(line) - len(line.lstrip(" \t"))]
+    return indent + cleaned.lstrip(" \t") if cleaned.strip() else ""
+
+
+def _sanitize_asc_text(text: str) -> str:
+    """Remove characters rejected by App Store Connect TestFlight `whatsNew`."""
+    cleaned = "\n".join(_sanitize_line(ln) for ln in text.split("\n"))
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     return cleaned
 
