@@ -1,2 +1,2 @@
-Long-press a chat in the sidebar to open its actions menu (or drag to reorder).
+New editing bar above the keyboard: format text, insert blocks, add links and colors, and move, duplicate or delete blocks with one tap.
 Fixes and polish.
