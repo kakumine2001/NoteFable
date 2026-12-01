@@ -207,7 +207,8 @@ fun editBarLayout(state: EditBarState): EditBarLayout? {
     val askLabeled = EditBarItem(EditBarAction.AskAi, labeled = true)
     return when (state.context) {
         EditContext.None -> null
-        EditContext.Title -> EditBarLayout(emptyList(), EditBarTrailing.HideKeyboard)
+        // 标题、图片时编辑栏也有 AI 入口：网页右下角的 AI 按钮在编辑栏显示着时总是藏起来。
+        EditContext.Title -> EditBarLayout(listOf(listOf(askLabeled)), EditBarTrailing.HideKeyboard)
         EditContext.Caret -> EditBarLayout(
             listOf(
                 listOf(item(EditBarAction.Insert), item(EditBarAction.TurnInto), item(EditBarAction.AskAi)),
@@ -230,7 +231,7 @@ fun editBarLayout(state: EditBarState): EditBarLayout? {
             ),
             EditBarTrailing.Done,
         )
-        EditContext.Media -> EditBarLayout(listOf(listOf(item(EditBarAction.SelectBlock)), history), EditBarTrailing.HideKeyboard)
+        EditContext.Media -> EditBarLayout(listOf(listOf(item(EditBarAction.SelectBlock), item(EditBarAction.AskAi)), history), EditBarTrailing.HideKeyboard)
     }
 }
 

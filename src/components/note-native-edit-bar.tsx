@@ -46,7 +46,6 @@ function scrollSides(value: unknown): ScrollSides {
 }
 
 const BAR_CLASS = "nf-edit-bar-on";
-const BAR_AI_CLASS = "nf-edit-bar-ai";
 
 function colorOf(value: unknown): EditColor {
   return EDIT_COLORS.includes(value as EditColor) ? value as EditColor : "default";
@@ -75,7 +74,10 @@ function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlock
   const title = titleFocused();
   const other = !title && otherInputFocused(editor);
   const none = other ? { ...EMPTY_EDIT_STATE, focusedInput: true } : EMPTY_EDIT_STATE;
-  if (!editable || isAiPanelOpen() || other) return none;
+  // AI パネルが開いている間はバーを出さない。本文・題名に焦点が残っていても（iPad で本文を押した時など）、
+  // キーボードを閉じる手段がなくならないよう focusedInput にして、iOS にシステムの ✓ を出させる。
+  if (isAiPanelOpen()) return title || other || editor.isFocused() ? { ...EMPTY_EDIT_STATE, focusedInput: true } : EMPTY_EDIT_STATE;
+  if (!editable || other) return none;
   if (title) return { ...EMPTY_EDIT_STATE, context: "title" };
   if (selectedBlockIds.length) {
     const roots = normalizeBlockSelection(editor.document as unknown as SelectableBlock[], selectedBlockIds);
@@ -131,8 +133,6 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
       }
       const next = readState(editor, latest.current.editable, latest.current.selectedBlockIds);
       document.documentElement.classList.toggle(BAR_CLASS, next.context !== "none");
-      // AI の入口があるのはカーソル・文字の選択・ブロックの選択のバーだけ。題名・画像のときは右下の AI ボタンを残す。
-      document.documentElement.classList.toggle(BAR_AI_CLASS, next.context === "caret" || next.context === "text" || next.context === "blocks");
       if (sameEditState(sent.current, next)) return;
       sent.current = next;
       postToNative({ type: "editState", ...next });
@@ -154,7 +154,7 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
       document.removeEventListener("focusin", publish);
       document.removeEventListener("focusout", publish);
       window.removeEventListener(AI_PANEL_EVENT, publish);
-      document.documentElement.classList.remove(BAR_CLASS, BAR_AI_CLASS);
+      document.documentElement.classList.remove(BAR_CLASS);
       if (sent.current.context !== "none") {
         sent.current = EMPTY_EDIT_STATE;
         postToNative({ type: "editState", ...EMPTY_EDIT_STATE });
@@ -199,7 +199,12 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
     const roots = () => normalizeBlockSelection(editor.document as unknown as SelectableBlock[], latest.current.selectedBlockIds);
     const run = (command: EditCommand) => {
       const now = latest.current;
-      if (command.action === "blur") { (document.activeElement as HTMLElement | null)?.blur?.(); return; }
+      if (command.action === "blur") {
+        // 焦点を外し、ブロックの選択も外す（ページ内検索を開いた時など、後ろのブロックにバーの操作が効かないように）。
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        latest.current.clearBlockSelection();
+        return;
+      }
       if (command.action === "menus") {
         postToNative({
           type: "editMenus",
@@ -217,6 +222,8 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
         const payload = selected.length
           ? buildNoteBlockSelection(editor.document as unknown as SelectableBlock[], selected.map((block) => block.id))
           : { text: normalizeQuote(editor.getSelectedText() || "") };
+        // 本文の焦点を外してから開く（スマホではパネルが本文を覆い、隠れた本文にキーボードの入力が入ってしまう）。
+        (document.activeElement as HTMLElement | null)?.blur?.();
         if (payload) now.onAskAi?.(payload);
         return;
       }

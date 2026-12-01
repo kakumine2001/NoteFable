@@ -102,7 +102,7 @@ class NoteEditBarTest {
         assertNull(editBarLayout(EditBarState.None))
 
         val title = editBarLayout(EditBarState(context = EditContext.Title))!!
-        assertEquals(emptyList<List<EditBarItem>>(), title.groups)
+        assertEquals(listOf(listOf(EditBarItem(EditBarAction.AskAi, labeled = true))), title.groups)
         assertEquals(EditBarTrailing.HideKeyboard, title.trailing)
 
         assertEquals(
@@ -143,7 +143,7 @@ class NoteEditBarTest {
         assertEquals(EditBarTrailing.Done, editBarLayout(EditBarState(context = EditContext.Blocks))!!.trailing)
 
         assertEquals(
-            listOf(listOf(EditBarAction.SelectBlock), listOf(EditBarAction.Undo, EditBarAction.Redo)),
+            listOf(listOf(EditBarAction.SelectBlock, EditBarAction.AskAi), listOf(EditBarAction.Undo, EditBarAction.Redo)),
             actions(EditBarState(context = EditContext.Media)),
         )
         assertEquals(EditBarTrailing.HideKeyboard, editBarLayout(EditBarState(context = EditContext.Media))!!.trailing)

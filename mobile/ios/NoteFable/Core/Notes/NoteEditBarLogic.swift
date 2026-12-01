@@ -372,7 +372,8 @@ struct EditBarLayout: Equatable, Sendable {
         case .none:
             return nil
         case .title:
-            groups = []
+            // 标题、图片时编辑栏也有 AI 入口：网页右下角的 AI 按钮在编辑栏显示着时总是藏起来。
+            groups = [[EditBarItem(action: .askAi, showsTitle: true)]]
             trailing = hideKeyboard
         case .caret:
             groups = [
@@ -398,7 +399,7 @@ struct EditBarLayout: Equatable, Sendable {
             ]
             trailing = EditBarItem(action: .done)
         case .media:
-            groups = [[selectBlock], history]
+            groups = [[selectBlock, EditBarItem(action: .askAi)], history]
             trailing = hideKeyboard
         }
         return EditBarLayout(

@@ -159,7 +159,7 @@ struct NoteEditorScreen: View {
         .onDisappear {
             if OrientationLock.presenting { OrientationLock.set(landscape: false) }
             UIApplication.shared.isIdleTimerDisabled = false
-            editorPool.controller?.setInputAccessoryHidden(false)
+            // 系统的辅助栏不在这里还回去：离开编辑页时 park() 会还（带着切页的令牌检查），这里还会和刚打开的下一篇抢。
         }
         .background(Sm.background)
         .fileExporter(

@@ -7,11 +7,8 @@
 }
 /* 好きな場所へドラッグできる。指で動かしてもページがスクロールしないようにする。 */
 .note-ai-fab { touch-action: none; user-select: none; -webkit-user-select: none; }
-/* ネイティブアプリの編集バーに AI の入口がある間（カーソル・文字の選択・ブロックの選択）は右下のボタンを隠す（nf-edit-bar-ai は note-native-edit-bar.tsx が付ける）。 */
-html.nf-edit-bar-ai .note-ai-fab:not(.is-open) { display: none; }
-/* 題名・画像のときはボタンを残すが、iOS のバーはページの下に重なる（高さは --nf-edit-bar-inset。Android は 0）ので、その分上げる。
-   ドラッグや押下で使う transform とは別の translate で動かす。 */
-html.nf-edit-bar-on .note-ai-fab:not(.is-open) { translate: 0 calc(-1 * var(--nf-edit-bar-inset, 0px)); }
+/* ネイティブアプリが編集バーを出している間は、バーに AI の入口があるので右下のボタンを隠す（nf-edit-bar-on は note-native-edit-bar.tsx が付ける）。 */
+html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 .note-ai-fab.is-dragging { cursor: grabbing; transition: none; }
 .note-ai-fab.is-dragging:active { transform: none; }
 .note-ai-fab:hover { background: var(--notion-hover); }

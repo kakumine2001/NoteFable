@@ -204,11 +204,12 @@ final class NoteEditBarTests: XCTestCase {
         XCTAssertEqual(EditBarMetrics.coveredHeight(shown: true), 60)
     }
 
-    func testTitleHasOnlyHideKeyboard() {
+    func testTitleHasAiAndHideKeyboard() {
         var state = EditBarState()
         state.context = .title
         let layout = EditBarLayout.make(state, menus: menus)
-        XCTAssertEqual(layout?.groups, [])
+        XCTAssertEqual(actions(layout), [[.askAi]])
+        XCTAssertEqual(item(layout, .askAi)?.showsTitle, true)
         XCTAssertEqual(layout?.trailing.action, .hideKeyboard)
     }
 
@@ -293,7 +294,7 @@ final class NoteEditBarTests: XCTestCase {
         var state = EditBarState()
         state.context = .media
         let layout = EditBarLayout.make(state, menus: menus)
-        XCTAssertEqual(actions(layout), [[.selectBlock], [.undo, .redo]])
+        XCTAssertEqual(actions(layout), [[.selectBlock, .askAi], [.undo, .redo]])
         XCTAssertEqual(layout?.trailing.action, .hideKeyboard)
     }
 
