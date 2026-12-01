@@ -23,6 +23,8 @@ enum SwipeBackAxisDecision: Equatable, Sendable {
 enum SwipeBackLogic {
     /// 笔记编辑页行首触发带宽度：相对编辑区自身行首（含顶栏、正文与下半屏），容错手机壳与单手握持，同时保护正文中央的表格 / 代码块 / 选区手柄。
     static let noteEdgeWidth: Double = 56
+    /// 笔记正文存在激活文本选区时收紧到贴边 16pt，防止拖动行首文字选区手柄时误触发返回。
+    static let noteSelectionEdgeWidth: Double = 16
     /// 幻灯片编辑页行首触发带宽度：比系统边缘宽约 3 倍，同时避免误抢画布元素拖动。
     static let slidesEdgeWidth: Double = 40
     /// 幻灯片全屏放映中的行首触发带宽度：只保留贴边退放映，不干扰放映时的左右翻页。
@@ -31,6 +33,8 @@ enum SwipeBackLogic {
     static let overlayEdgeWidth: Double = 44
     /// 宽屏双栏设置（iPad / 展开态 iPhone Duo）的行首触发带宽度：沿左边缘右滑关闭设置。
     static let splitSettingsEdgeWidth: Double = 44
+    /// 横屏刘海 / 灵动岛安全区内侧额外保留的触发带宽度。
+    static let safeAreaEdgeMargin: Double = 20
 
     /// 纵向或反方向移动超过该位移即刻判失败，确保纵向 `UIScrollView` 零延迟起滚。
     static let earlyFailDistance: Double = 6
@@ -63,16 +67,22 @@ enum SwipeBackLogic {
 
     /// 编辑页的右滑返回模式：
     /// - 盖着 AI 生成 / 幻灯片向导 / PowerPoint 导入时允许行首 44pt 退一步或关闭；
-    /// - 放映中保留贴边 24pt 退出放映；
+    /// - 放映中保留物理贴边 24pt 退出放映；
     /// - 白板页彻底禁用（防止画布边缘落笔或拖画布误退出）；
-    /// - 幻灯片 40pt、笔记 56pt。
+    /// - 笔记存在激活文本选区时收紧到 16pt 保护行首选区手柄；否则幻灯片 40pt、笔记 56pt（横屏带刘海安全区时自动覆盖安全区外缘）。
     static func editorMode(
         kind: PageKind,
         presenting: Bool,
-        hasModalWebOverlay: Bool
+        hasModalWebOverlay: Bool,
+        hasTextSelection: Bool = false,
+        leadingSafeAreaInset: Double = 0
     ) -> SwipeBackMode {
+        let safeInset = leadingSafeAreaInset.isFinite ? max(0, leadingSafeAreaInset) : 0
+        let safeExtended: (Double) -> Double = { base in
+            safeInset > 0 ? max(base, safeInset + safeAreaEdgeMargin) : base
+        }
         if hasModalWebOverlay {
-            return .leadingEdge(overlayEdgeWidth)
+            return .leadingEdge(safeExtended(overlayEdgeWidth))
         }
         if presenting {
             return .leadingEdge(presentationEdgeWidth)
@@ -81,9 +91,12 @@ enum SwipeBackLogic {
             return .disabled
         }
         if kind == .slides {
-            return .leadingEdge(slidesEdgeWidth)
+            return .leadingEdge(safeExtended(slidesEdgeWidth))
         }
-        return .leadingEdge(noteEdgeWidth)
+        if hasTextSelection {
+            return .leadingEdge(noteSelectionEdgeWidth)
+        }
+        return .leadingEdge(safeExtended(noteEdgeWidth))
     }
 
     /// 设置页的右滑返回模式：
@@ -93,12 +106,18 @@ enum SwipeBackLogic {
     static func settingsMode(
         split: Bool,
         photoCropping: Bool,
-        pickerOpen: Bool
+        pickerOpen: Bool,
+        leadingSafeAreaInset: Double = 0
     ) -> SwipeBackMode {
         if photoCropping || pickerOpen {
             return .disabled
         }
-        return split ? .leadingEdge(splitSettingsEdgeWidth) : .fullWidth
+        if split {
+            let safeInset = leadingSafeAreaInset.isFinite ? max(0, leadingSafeAreaInset) : 0
+            let width = safeInset > 0 ? max(splitSettingsEdgeWidth, safeInset + safeAreaEdgeMargin) : splitSettingsEdgeWidth
+            return .leadingEdge(width)
+        }
+        return .fullWidth
     }
 
     /// 触点在物理坐标系下距离容器行首边缘的距离（LTR 看左边，RTL 看右边）。

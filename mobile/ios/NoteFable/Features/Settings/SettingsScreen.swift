@@ -76,13 +76,16 @@ private enum SettingsSwipeKind {
 
 struct SettingsScreen: View {
     private static let swipeLeaveDuration: Duration = .milliseconds(260)
+    private static let swipeSettleDuration: Duration = .milliseconds(380)
 
     let model: SettingsDialogModel
     let plan: PlanSettingsModel?
     let user: AccountUser?
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
     @Environment(NFOverlayCenter.self) private var overlayCenter: NFOverlayCenter?
+    @Environment(\.nfPanelKeyboardInset) private var panelKeyboardInset
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.openURL) private var openURL
@@ -90,13 +93,17 @@ struct SettingsScreen: View {
     /// 窄屏二级页跟手滑回入口列表的位移（pt，往行尾为正）。
     @State private var pageBackDrag: CGFloat? = nil
     @State private var pageBackLeaving = false
+    /// 取消或阻尼回弹期间保持底层列表与不透明背景挂载，直到弹簧动画收尾，避免卡片缝隙透底闪烁。
+    @State private var pageBackSettling = false
     /// 整个设置面板跟手滑出关闭的位移（pt，往行尾为正）。
     @State private var closeDrag: CGFloat? = nil
     @State private var closeLeaving = false
+    @State private var closeSettling = false
     /// 由跟手右滑回到入口列表时跳过下一次淡入横移动画，避免已就位的列表闪烁。
     @State private var suppressNextHomeEntrance = false
     @State private var activeSwipe: SettingsSwipeKind? = nil
     @State private var leaveTask: Task<Void, Never>?
+    @State private var settleTask: Task<Void, Never>?
 
     var body: some View {
         let account = app.account.state
@@ -121,14 +128,15 @@ struct SettingsScreen: View {
                 : SwipeBackLogic.settingsMode(
                     split: split,
                     photoCropping: state.picked,
-                    pickerOpen: state.pickerOpen
+                    pickerOpen: state.pickerOpen,
+                    leadingSafeAreaInset: Double(bounds.safeAreaInsets.leading)
                 )
             let blocked = model.isLocked || model.photoBusy || dirty
             let activePageDrag: CGFloat = reduceMotion ? 0 : min(max(pageBackDrag ?? 0, 0), panelWidth)
-            let pageDragging = !reduceMotion && !split && page != nil && (pageBackDrag != nil || pageBackLeaving)
+            let pageDragging = !reduceMotion && !split && page != nil && (pageBackDrag != nil || pageBackLeaving || pageBackSettling)
             let pageReveal: CGFloat = pageBackLeaving ? 1 : (panelWidth > 0 ? activePageDrag / panelWidth : 0)
             let activeCloseDrag: CGFloat = reduceMotion ? 0 : min(max(closeDrag ?? 0, 0), panelWidth)
-            let closeDragging = !reduceMotion && (closeDrag != nil || closeLeaving)
+            let closeDragging = !reduceMotion && (closeDrag != nil || closeLeaving || closeSettling)
             let closeReveal: CGFloat = closeLeaving ? 1 : (panelWidth > 0 ? activeCloseDrag / panelWidth : 0)
 
             ZStack {
@@ -226,6 +234,8 @@ struct SettingsScreen: View {
                     .padding(16)
                     .animation(reduceMotion ? nil : NFMotion.emphasized(0.2), value: dirty)
                 }
+                // 软键盘避让只缩内容区，底色继续铺满键盘背后，避免 iOS 26 半透明键盘后透出主界面。
+                .padding(.bottom, panelKeyboardInset)
                 .background(Sm.sidebar.ignoresSafeArea())
                 .shadow(
                     color: activeCloseDrag > 0 ? Color.black.opacity(0.12 * (1 - closeReveal)) : .clear,
@@ -239,7 +249,7 @@ struct SettingsScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // 挂在静止外层（不在 .offset(x:) 内），纵向铺满安全区以兼容单手下半屏右滑返回。
+            // 挂在静止外层（不在 .offset(x:) 内），铺满全部安全区以兼容横屏刘海物理边缘与单手下半屏右滑返回。
             .background {
                 SwipeBackGestureProbe(
                     mode: swipeMode,
@@ -248,6 +258,10 @@ struct SettingsScreen: View {
                     ignoreTextInputs: true,
                     isIdle: !pageBackLeaving && !closeLeaving,
                     onBegan: {
+                        settleTask?.cancel()
+                        settleTask = nil
+                        pageBackSettling = false
+                        closeSettling = false
                         if !split && page != nil {
                             activeSwipe = .pageBack(blocked: blocked)
                         } else {
@@ -281,9 +295,7 @@ struct SettingsScreen: View {
                         switch kind {
                         case .pageBack(let isBlocked):
                             if isBlocked {
-                                withAnimation(NFMotion.unlessReduced(NotePagePush.animation, reduceMotion)) {
-                                    pageBackDrag = nil
-                                }
+                                snapPageBack()
                                 if SwipeBackLogic.shouldTriggerBlockedFeedback(
                                     inwardTranslation: Double(inward),
                                     inwardVelocity: Double(velocity)
@@ -304,9 +316,7 @@ struct SettingsScreen: View {
                                     inwardVelocity: Double(velocity),
                                     containerWidth: Double(containerWidth)
                                 ) else {
-                                    withAnimation(NotePagePush.animation) {
-                                        pageBackDrag = nil
-                                    }
+                                    snapPageBack()
                                     return
                                 }
                                 dismissKeyboard()
@@ -322,9 +332,11 @@ struct SettingsScreen: View {
                                     model.backHome()
                                     if model.state.page != nil {
                                         suppressNextHomeEntrance = false
+                                        pageBackSettling = true
                                         withAnimation(NotePagePush.animation) {
                                             pageBackLeaving = false
                                         }
+                                        scheduleSettleReset()
                                     } else {
                                         pageBackLeaving = false
                                     }
@@ -332,9 +344,7 @@ struct SettingsScreen: View {
                             }
                         case .close(let isBlocked):
                             if isBlocked {
-                                withAnimation(NFMotion.unlessReduced(NotePagePush.animation, reduceMotion)) {
-                                    closeDrag = nil
-                                }
+                                snapCloseBack()
                                 if SwipeBackLogic.shouldTriggerBlockedFeedback(
                                     inwardTranslation: Double(inward),
                                     inwardVelocity: Double(velocity)
@@ -355,9 +365,7 @@ struct SettingsScreen: View {
                                     inwardVelocity: Double(velocity),
                                     containerWidth: Double(containerWidth)
                                 ) else {
-                                    withAnimation(NotePagePush.animation) {
-                                        closeDrag = nil
-                                    }
+                                    snapCloseBack()
                                     return
                                 }
                                 dismissKeyboard()
@@ -370,11 +378,14 @@ struct SettingsScreen: View {
                                     try? await Task.sleep(for: Self.swipeLeaveDuration)
                                     guard !Task.isCancelled else { return }
                                     model.closeAll()
-                                    // 若关闭被异步产生的脏状态 / 锁状态拦住，滑回原位。
-                                    try? await Task.sleep(for: .milliseconds(60))
-                                    guard !Task.isCancelled else { return }
-                                    withAnimation(NotePagePush.animation) {
-                                        closeLeaving = false
+                                    // closeAll 同步更新 router.settingsOpen：关闭成功时保持滑出态让面板安静淡出，
+                                    // 只有被异步出现的未保存改动 / 锁状态拦住时才滑回原位。
+                                    if router.settingsOpen {
+                                        closeSettling = true
+                                        withAnimation(NotePagePush.animation) {
+                                            closeLeaving = false
+                                        }
+                                        scheduleSettleReset()
                                     }
                                 }
                             }
@@ -382,24 +393,18 @@ struct SettingsScreen: View {
                     },
                     onCancelled: {
                         activeSwipe = nil
-                        withAnimation(NFMotion.unlessReduced(NotePagePush.animation, reduceMotion)) {
-                            pageBackDrag = nil
-                            closeDrag = nil
-                        }
+                        if pageBackDrag != nil { snapPageBack() }
+                        if closeDrag != nil { snapCloseBack() }
                     }
                 )
-                .ignoresSafeArea(.container, edges: .vertical)
+                .ignoresSafeArea()
             }
         }
         // 账号的资料变了（保存成功、失败回滚）：没在编辑时名字输入框跟着走。
         .onChange(of: user) { _, _ in model.userChanged() }
         // 换了画面：读屏从新画面的开头（顶栏的按钮）接着念（网页把焦点移到"返回"上），并清理未完成的拖动状态。
         .onChange(of: page) { _, nextPage in
-            leaveTask?.cancel()
-            leaveTask = nil
-            pageBackDrag = nil
-            pageBackLeaving = false
-            activeSwipe = nil
+            resetSwipeState()
             if nextPage != nil {
                 suppressNextHomeEntrance = false
             }
@@ -412,14 +417,52 @@ struct SettingsScreen: View {
         .accessibilityAction(.escape) { model.requestClose() }
     }
 
+    private func snapPageBack() {
+        if !reduceMotion {
+            pageBackSettling = true
+        }
+        withAnimation(NFMotion.unlessReduced(NotePagePush.animation, reduceMotion)) {
+            pageBackDrag = nil
+        }
+        if !reduceMotion {
+            scheduleSettleReset()
+        }
+    }
+
+    private func snapCloseBack() {
+        if !reduceMotion {
+            closeSettling = true
+        }
+        withAnimation(NFMotion.unlessReduced(NotePagePush.animation, reduceMotion)) {
+            closeDrag = nil
+        }
+        if !reduceMotion {
+            scheduleSettleReset()
+        }
+    }
+
+    private func scheduleSettleReset() {
+        settleTask?.cancel()
+        settleTask = Task { @MainActor in
+            try? await Task.sleep(for: Self.swipeSettleDuration)
+            guard !Task.isCancelled else { return }
+            pageBackSettling = false
+            closeSettling = false
+        }
+    }
+
     private func resetSwipeState() {
         leaveTask?.cancel()
         leaveTask = nil
+        settleTask?.cancel()
+        settleTask = nil
         activeSwipe = nil
         pageBackDrag = nil
         pageBackLeaving = false
+        pageBackSettling = false
         closeDrag = nil
         closeLeaving = false
+        closeSettling = false
     }
 
     private func dismissKeyboard() {

@@ -32,6 +32,20 @@ final class SwipeBackLogicTests: XCTestCase {
             SwipeBackLogic.editorMode(kind: .note, presenting: true, hasModalWebOverlay: false),
             .leadingEdge(SwipeBackLogic.presentationEdgeWidth)
         )
+        // 正文存在激活文本选区时收紧到 16pt，避免拖动行首文字选区手柄误退页面。
+        XCTAssertEqual(
+            SwipeBackLogic.editorMode(kind: .note, presenting: false, hasModalWebOverlay: false, hasTextSelection: true),
+            .leadingEdge(SwipeBackLogic.noteSelectionEdgeWidth)
+        )
+        // 横屏带刘海安全区时，笔记 / 幻灯片自动覆盖安全区外缘，放映仍保持贴边 24pt。
+        XCTAssertEqual(
+            SwipeBackLogic.editorMode(kind: .note, presenting: false, hasModalWebOverlay: false, leadingSafeAreaInset: 59),
+            .leadingEdge(79)
+        )
+        XCTAssertEqual(
+            SwipeBackLogic.editorMode(kind: .slides, presenting: true, hasModalWebOverlay: false, leadingSafeAreaInset: 59),
+            .leadingEdge(SwipeBackLogic.presentationEdgeWidth)
+        )
     }
 
     func testSettingsModeDistinguishesCompactSplitAndBlockingStates() {

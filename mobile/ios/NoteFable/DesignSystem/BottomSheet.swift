@@ -56,13 +56,32 @@ struct NFPanelStyle {
     /// 从下方多远处淡入上移。
     var rise: CGFloat = 32
     var animation: Animation = NFMotion.cssEaseOut(0.2)
+    /// 为 true 时由面板内容自己通过 `nfPanelKeyboardInset` 避让键盘，使内容底色铺满键盘背后区域（如可跟手右滑关闭的设置页）。
+    var managesKeyboardInset: Bool = false
 
     /// 搜索 / 通用全屏：页面底 `--notion-bg`，从下方 32。
     static let search = NFPanelStyle(background: Sm.background)
 
-    /// 设置（`dialog.settings-dialog` 手机宽度）：透明面板层由 `SettingsScreen` 自己画 `--notion-sidebar` 底色，
+    /// 设置（`dialog.settings-dialog` 手机宽度）：透明面板层由 `SettingsScreen` 自己画 `--notion-sidebar` 底色并铺满键盘背后，
     /// 便于跟手右滑关闭设置时实时露出下方主界面；`settings-slide` 220ms，从下方 16。
-    static let settings = NFPanelStyle(background: .clear, rise: 16, animation: NFMotion.emphasized(0.22))
+    static let settings = NFPanelStyle(
+        background: .clear,
+        rise: 16,
+        animation: NFMotion.emphasized(0.22),
+        managesKeyboardInset: true
+    )
+}
+
+private struct NFPanelKeyboardInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// 面板层下方的软键盘占位高度（仅 `NFPanelStyle.managesKeyboardInset == true` 的全屏面板读取）。
+    var nfPanelKeyboardInset: CGFloat {
+        get { self[NFPanelKeyboardInsetKey.self] }
+        set { self[NFPanelKeyboardInsetKey.self] = newValue }
+    }
 }
 
 extension View {
@@ -94,7 +113,8 @@ struct NFPanelLayer: View {
         item.content()
             .nfOverlayContentDefaults()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.bottom, metrics.keyboardInset)
+            .padding(.bottom, style.managesKeyboardInset ? 0 : metrics.keyboardInset)
+            .environment(\.nfPanelKeyboardInset, style.managesKeyboardInset ? metrics.keyboardInset : 0)
             .background {
                 // 不透明的底：盖住下面的画面，触摸也不会穿过去。
                 style.background

@@ -22,6 +22,8 @@ struct NotesWorkspace: View {
     @State private var dialog: NotesDialogState?
     /// 这一栏的宽度：推入的位移按它算。
     @State private var width: CGFloat = 0
+    /// 行首安全区宽度（横屏带刘海 iPhone 约 59pt）：未常驻侧栏时让返回探针覆盖物理屏幕边缘。
+    @State private var leadingSafeInset: CGFloat = 0
     /// 当前这次右滑返回是否进入跟手推移编辑页模式。
     @State private var interactiveDragActive = false
     @State private var leaveTask: Task<Void, Never>?
@@ -32,6 +34,8 @@ struct NotesWorkspace: View {
         let state = app.notes.state
         let pageOpen = state.open != nil
         let hasOverlay = !(overlayCenter?.ids.isEmpty ?? true)
+        // 无常驻侧栏或全屏放映时，详情栏贴着窗口物理行首：探针需覆盖全部安全区，确保横屏刘海手机从物理边缘 x=0 就能滑回 / 退放映。
+        let touchesLeadingScreenEdge = !router.isSidebarDockedVisible || state.presenting
         let swipeBackMode: SwipeBackMode = {
             guard let open = state.open, !router.drawerOpen, !hasOverlay else { return .disabled }
             let page = state.pages.first(where: { $0.id == open.id })
@@ -42,7 +46,9 @@ struct NotesWorkspace: View {
             return SwipeBackLogic.editorMode(
                 kind: kind,
                 presenting: state.presenting,
-                hasModalWebOverlay: modalOverlayShown
+                hasModalWebOverlay: modalOverlayShown,
+                hasTextSelection: state.editBar.context == .text,
+                leadingSafeAreaInset: touchesLeadingScreenEdge ? Double(leadingSafeInset) : 0
             )
         }()
         // 边缘返回松手后正在滑出去：列表已经回到原位，编辑页停在屏幕外等保存完关掉。
@@ -143,12 +149,17 @@ struct NotesWorkspace: View {
                     }
                 }
             )
-            .ignoresSafeArea(.container, edges: .vertical)
+            .ignoresSafeArea(.container, edges: touchesLeadingScreenEdge ? .all : .vertical)
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { newWidth in
             width = newWidth
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.safeAreaInsets.leading
+        } action: { newInset in
+            leadingSafeInset = newInset
         }
         // 经链接从一页换到另一页（中间会先回到列表一下）不做动画。
         .animation(app.notes.linkSwitching ? nil : NFMotion.unlessReduced(NotePagePush.animation, reduceMotion), value: pageOpen)
@@ -165,9 +176,19 @@ struct NotesWorkspace: View {
             }
         }
         .onDisappear {
+            // 离开标签页时若刚提交了右滑返回但还在等 360ms 滑出动画，立刻完成返回并清理状态，避免编辑页半卡在屏幕外。
+            let pendingLeave = leaveTask != nil
             leaveTask?.cancel()
             leaveTask = nil
             interactiveDragActive = false
+            if pendingLeave {
+                if editorPool.canInteractiveBackLeave {
+                    editorPool.performBack()
+                }
+                editorPool.backDragReset()
+            } else {
+                editorPool.backDragCancelled()
+            }
         }
         // 没能离开（保存失败）：把编辑页放回来，露出它的提示。
         .onChange(of: app.notes.leaveBlockedCount) { _, _ in

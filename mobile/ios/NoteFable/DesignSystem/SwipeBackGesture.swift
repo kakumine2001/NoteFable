@@ -276,17 +276,18 @@ final class SwipeBackProbeView: UIView, UIGestureRecognizerDelegate {
                 }
             }
             if let scrollView = current as? UIScrollView, !(current is UITextView) {
-                if scrollView.isDecelerating {
-                    return false
-                }
                 let inset = scrollView.adjustedContentInset
-                if DrawerSwipeLogic.isHorizontalScrollView(
+                let isHorizontal = DrawerSwipeLogic.isHorizontalScrollView(
                     scrollEnabled: scrollView.isScrollEnabled,
                     alwaysBounceHorizontal: scrollView.alwaysBounceHorizontal,
                     contentWidth: Double(scrollView.contentSize.width),
                     boundsWidth: Double(scrollView.bounds.width),
                     horizontalInset: Double(inset.left + inset.right)
-                ) {
+                )
+                if isHorizontal {
+                    if scrollView.isDecelerating {
+                        return false
+                    }
                     if case .leadingEdge = mode, isInsideWebView(scrollView) {
                         let minOffset = -Double(inset.left)
                         let maxOffset = max(minOffset, Double(scrollView.contentSize.width) - Double(scrollView.bounds.width) + Double(inset.right))
@@ -301,6 +302,9 @@ final class SwipeBackProbeView: UIView, UIGestureRecognizerDelegate {
                     } else {
                         return false
                     }
+                } else if case .fullWidth = mode, scrollView.isDecelerating {
+                    // 整屏返回模式下尊重纵向惯性滚动停顿；行首边缘返回不因长文惯性滚动被挡掉。
+                    return false
                 }
             }
             node = current.superview
@@ -349,7 +353,13 @@ final class SwipeBackProbeView: UIView, UIGestureRecognizerDelegate {
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
         if otherGestureRecognizer is NFSegmentSlideGestureRecognizer { return true }
-        if String(describing: type(of: otherGestureRecognizer)).contains("SwipeAction") { return true }
+        let typeName = String(describing: type(of: otherGestureRecognizer))
+        if typeName.contains("SwipeAction")
+            || typeName.contains("Selection")
+            || typeName.contains("RangeAdjustment")
+            || typeName.contains("Loupe") {
+            return true
+        }
         return false
     }
 
