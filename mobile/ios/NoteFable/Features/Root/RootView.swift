@@ -646,16 +646,18 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                             ))
                     }
                     .overlay {
-                        // 推开后在主界面边缘提供清爽轻蒙层与点击/滑动关闭；命中区域须先于负 padding 铺满安全区外全屏高度。
-                        Self.scrim
-                            .opacity(layoutDocked ? 0 : drawerFactor)
-                            .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
-                            .contentShape(Rectangle())
-                            .onTapGesture { isOpen = false }
-                            .gesture(closeGesture(width: drawerWidth, rtl: rtl))
-                            .padding(EdgeInsets(top: -proxy.safeAreaInsets.top, leading: 0, bottom: -proxy.safeAreaInsets.bottom, trailing: 0))
-                            .allowsHitTesting(!layoutDocked && (isOpen || shown > 0 || closeDrag == .active))
-                            .accessibilityHidden(true)
+                        // 推开后在主界面边缘提供清爽轻蒙层与点击/滑动关闭；收起时不挂载，避免空蒙层留在主界面上方拦住 XCUITest 命中测试。
+                        if !layoutDocked && (isOpen || shown > 0 || closeDrag == .active) {
+                            Self.scrim
+                                .opacity(drawerFactor)
+                                .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
+                                .contentShape(Rectangle())
+                                .onTapGesture { isOpen = false }
+                                .gesture(closeGesture(width: drawerWidth, rtl: rtl))
+                                .padding(EdgeInsets(top: -proxy.safeAreaInsets.top, leading: 0, bottom: -proxy.safeAreaInsets.bottom, trailing: 0))
+                                .accessibilityHidden(true)
+                                .transition(.opacity)
+                        }
                     }
                     .shadow(color: pushed ? Self.drawerShadow : .clear, radius: 24, x: -4, y: 0)
                     .offset(x: contentOffsetX)
