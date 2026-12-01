@@ -489,3 +489,50 @@ class DistributeExternalFlowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InvalidTextFallbackTests(unittest.TestCase):
+    """App Store Connect refused build 20's What to Test for '✓' (HTTP 409 INVALID_TEXT); the build must still ship."""
+
+    @staticmethod
+    def invalid_text(chars: str) -> "dist_mod.AscError":
+        detail = f"Text for whatsNew contains invalid characters:'[{chars}]'." if chars else "An attribute value has invalid text."
+        body = {"errors": [{"code": "ENTITY_ERROR.ATTRIBUTE.INVALID.INVALID_TEXT", "detail": detail}]}
+        return dist_mod.AscError("HTTP 409", status=409, body=body)
+
+    def run_writes(self, outcomes: list) -> tuple[list[str], Any]:
+        written: list[str] = []
+
+        def fake_upsert(client, build_id, locale, whats_new, sleep_fn=None):
+            written.append(whats_new)
+            outcome = outcomes[len(written) - 1]
+            if isinstance(outcome, Exception):
+                raise outcome
+
+        with mock.patch.object(dist_mod, "upsert_whats_new", side_effect=fake_upsert):
+            try:
+                result = dist_mod.write_whats_new_with_fallback(None, "bld", "en-US", "- New bar ✓ here ★")
+            except dist_mod.AscError as exc:
+                result = exc
+        return written, result
+
+    def test_retries_without_the_named_characters(self) -> None:
+        written, result = self.run_writes([self.invalid_text("✓, ★"), None])
+        self.assertEqual(written, ["- New bar ✓ here ★", "- New bar here"])
+        self.assertEqual(result, "- New bar here")
+
+    def test_falls_back_to_the_generic_text_when_still_rejected(self) -> None:
+        written, result = self.run_writes([self.invalid_text("✓"), self.invalid_text("★"), None])
+        self.assertEqual(written[-1], dist_mod.FALLBACK_WHATS_NEW)
+        self.assertEqual(result, dist_mod.FALLBACK_WHATS_NEW)
+
+    def test_without_named_characters_goes_straight_to_the_generic_text(self) -> None:
+        written, result = self.run_writes([self.invalid_text(""), None])
+        self.assertEqual(written, ["- New bar ✓ here ★", dist_mod.FALLBACK_WHATS_NEW])
+        self.assertEqual(result, dist_mod.FALLBACK_WHATS_NEW)
+
+    def test_other_errors_are_not_retried(self) -> None:
+        other = dist_mod.AscError("HTTP 409", status=409, body={"errors": [{"code": "ENTITY_ERROR.RELATIONSHIP.INVALID"}]})
+        written, result = self.run_writes([other])
+        self.assertEqual(len(written), 1)
+        self.assertIs(result, other)
