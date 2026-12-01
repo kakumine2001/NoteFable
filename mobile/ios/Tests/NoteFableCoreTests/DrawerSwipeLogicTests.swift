@@ -11,10 +11,10 @@ final class DrawerSwipeLogicTests: XCTestCase {
             DrawerSwipeLogic.openMode(docked: false, isOpen: false, allowEdgeDrawer: true, isEditorVisible: false, hasModalOverlay: false),
             .fullWidth
         )
-        // 笔记 / 幻灯片编辑页保持仅边缘拉出，把内容区手势留给 WKWebView。
+        // 编辑页（笔记 / 幻灯片 / 白板）禁用抽屉拉出，把左侧横滑完整留给返回手势（白板留给画布），抽屉回到列表再开。
         XCTAssertEqual(
             DrawerSwipeLogic.openMode(docked: false, isOpen: false, allowEdgeDrawer: true, isEditorVisible: true, hasModalOverlay: false),
-            .edgeOnly
+            .disabled
         )
         // 常驻侧栏（iPad / 展开态 iPhone Duo）、抽屉已打开、白板或放映中、或有根叠加层（设置 / 登录 / 对话框）时禁用。
         XCTAssertEqual(

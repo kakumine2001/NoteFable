@@ -315,6 +315,7 @@ final class WorkspacePagerProbeView: UIView, UIGestureRecognizerDelegate {
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
         if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer { return true }
+        if otherGestureRecognizer is SwipeBackPanGestureRecognizer { return true }
         if otherGestureRecognizer is NFSegmentSlideGestureRecognizer { return true }
         if String(describing: type(of: otherGestureRecognizer)).contains("SwipeAction") { return true }
         return false

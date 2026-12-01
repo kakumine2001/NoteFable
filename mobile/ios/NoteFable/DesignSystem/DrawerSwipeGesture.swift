@@ -378,9 +378,9 @@ final class DrawerOpenProbeView: UIView, UIGestureRecognizerDelegate {
         shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         guard gestureRecognizer === self.recognizer else { return false }
-        // 推入页的系统边缘返回和笔记编辑页的 UIScreenEdgePanGestureRecognizer 始终优先；
-        // 分段胶囊滑选、工作区首页翻页与系统列表行侧滑操作也始终优先。
+        // 推入页与编辑页的右滑返回、分段胶囊滑选、工作区首页翻页与系统列表行侧滑操作始终优先。
         if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer { return true }
+        if otherGestureRecognizer is SwipeBackPanGestureRecognizer { return true }
         if otherGestureRecognizer is NFSegmentSlideGestureRecognizer { return true }
         if otherGestureRecognizer is WorkspacePagerPanGestureRecognizer { return true }
         if String(describing: type(of: otherGestureRecognizer)).contains("SwipeAction") { return true }

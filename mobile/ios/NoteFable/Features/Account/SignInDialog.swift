@@ -136,6 +136,22 @@ private struct SignInDialogCard: View {
         .clipShape(shape)
         .nfGlassBackground(.regular, in: shape, solidFill: Sm.surface, stroke: Sm.panelRing)
         .nfChromeShadow(Sm.panelShadow, radius: 10, y: 4)
+        .background {
+            SwipeBackGestureProbe(
+                mode: (state.step == .code && model.canGoBack) ? .fullWidth : .disabled,
+                rtl: layoutDirection == .rightToLeft,
+                allowWebViewScrollWait: false,
+                ignoreTextInputs: true,
+                onEnded: { inward, velocity, _ in
+                    guard state.step == .code, model.canGoBack else { return }
+                    guard SwipeBackLogic.shouldCommitNonInteractive(
+                        inwardTranslation: Double(inward),
+                        inwardVelocity: Double(velocity)
+                    ) else { return }
+                    model.back()
+                }
+            )
+        }
         .accessibilityAddTraits(.isModal)
         .task(id: model.showApple) {
             if model.showApple { model.prepareAppleSignIn() }

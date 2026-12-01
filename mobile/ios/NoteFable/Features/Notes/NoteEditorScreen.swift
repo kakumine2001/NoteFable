@@ -93,8 +93,7 @@ struct NoteEditorScreen: View {
             NoteEditorWebView(
                 open: open, pool: editorPool, app: app, router: router,
                 appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: (colorScheme == .dark ? ResolvedTheme.dark : ResolvedTheme.light).rawValue,
-                edgeBack: !kind.capturesEdgeSwipes || modalOverlayShown
+                theme: (colorScheme == .dark ? ResolvedTheme.dark : ResolvedTheme.light).rawValue
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {

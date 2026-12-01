@@ -118,6 +118,27 @@ final class NoteEditorPool {
 
     // MARK: 边缘返回的跟手拖动
 
+    /// 当前右滑返回是否会直接离开页面（走跟手推移列表动画），还是先收起查找栏 / 网页向导 / 放映 / 网页历史。
+    var canInteractiveBackLeave: Bool {
+        controller?.backLeavesPage ?? false
+    }
+
+    func updateBackDrag(_ distance: CGFloat) {
+        handleBackDrag(.changed(distance))
+    }
+
+    func commitBackDrag() {
+        handleBackDrag(.committed)
+    }
+
+    func performBack() {
+        if let controller {
+            controller.goBack()
+        } else {
+            boundApp?.notes.closeNote()
+        }
+    }
+
     private func handleBackDrag(_ event: NoteEditorBackDrag) {
         switch event {
         case .changed(let distance):
@@ -325,7 +346,6 @@ struct NoteEditorWebView: UIViewRepresentable {
     let appIcon: String?
     let language: String
     let theme: String
-    let edgeBack: Bool
 
     final class Coordinator {
         let pool: NoteEditorPool
@@ -343,11 +363,11 @@ struct NoteEditorWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let (controller, token) = pool.obtainController(app: app, router: router)
         context.coordinator.mountToken = token
-        return controller.attachView(open: open, appIcon: appIcon, language: language, theme: theme, edgeBack: edgeBack)
+        return controller.attachView(open: open, appIcon: appIcon, language: language, theme: theme)
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        pool.controller?.sync(open: open, appIcon: appIcon, language: language, theme: theme, edgeBack: edgeBack)
+        pool.controller?.sync(open: open, appIcon: appIcon, language: language, theme: theme)
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -393,8 +413,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private let onProcessRestarted: @MainActor () -> Void
     private let onWizardBusyChanged: @MainActor () -> Void
     private let onBackDrag: @MainActor (NoteEditorBackDrag) -> Void
-    /// 这一次边缘滑动在跟手拖编辑页（松手后要么返回、要么弹回）。
-    private var edgeDragging = false
     private var bridge: NoteEmbedBridge!
 
     private var webView: WKWebView?
@@ -445,7 +463,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private var pushedLanguage = ""
     /// 交给网页的外观（light / dark）；重新加载时地址和 `NoteFableNative.theme()` 用它。
     private var pushedTheme = ""
-    private var edgePan: UIScreenEdgePanGestureRecognizer?
     /// 正在显示的网页提示框（alert / confirm / prompt）和按“取消”回答它的办法：切页或离开编辑页时关掉，网页不会一直等着。
     private var openDialog: (alert: UIAlertController, cancel: () -> Void)?
     #if DEBUG
@@ -614,20 +631,20 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
     // MARK: - 建立、切页、停靠和销毁
 
-    func attachView(open: OpenNote, appIcon: String?, language: String, theme: String, edgeBack: Bool) -> WKWebView {
-        let webView = ensureWebView(edgeBack: edgeBack)
+    func attachView(open: OpenNote, appIcon: String?, language: String, theme: String) -> WKWebView {
+        let webView = ensureWebView()
         webView.removeFromSuperview()
         NoteEditorInputAccessory.setHidden(wantsInputAccessoryHidden, in: webView)
         // 建 WebView 时内容视图还没找到的话，这里再试一次（做过了就什么也不做；标记照样同步）。
         NoteEditorInputAccessory.suppress(in: webView)
-        show(open: open, appIcon: appIcon, language: language, theme: theme, edgeBack: edgeBack)
+        show(open: open, appIcon: appIcon, language: language, theme: theme)
         return webView
     }
 
     /// 预热：没人用的时候提前建好 WKWebView 并加载空白的 `/note-embed?warm=1`，停在“只留热缓存”的状态。
     func prewarm(appIcon: String?, language: String, theme: String) {
         guard webView == nil, activeEditor == nil else { return }
-        _ = ensureWebView(edgeBack: true)
+        _ = ensureWebView()
         pushedIcon = appIcon
         pushedLanguage = language
         pushedTheme = theme
@@ -636,7 +653,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
     /// 全屏向导挂上常驻 WKWebView（没有打开任何页面时）。
     func attachWizardView(appIcon: String?, language: String, theme: String) -> WKWebView {
-        let webView = ensureWebView(edgeBack: true)
+        let webView = ensureWebView()
         wantsInputAccessoryHidden = false
         NoteEditorInputAccessory.setHidden(false, in: webView)
         webView.removeFromSuperview()
@@ -646,7 +663,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
     /// 全屏统一 AI 生成挂上常驻 WKWebView（没有打开任何页面时）。
     func attachAiGenerateView(appIcon: String?, language: String, theme: String) -> WKWebView {
-        let webView = ensureWebView(edgeBack: true)
+        let webView = ensureWebView()
         wantsInputAccessoryHidden = false
         NoteEditorInputAccessory.setHidden(false, in: webView)
         webView.removeFromSuperview()
@@ -656,7 +673,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
     /// 全屏 PowerPoint 导入挂上常驻 WKWebView（没有打开任何页面时）。
     func attachPptxImportView(appIcon: String?, language: String, theme: String) -> WKWebView {
-        let webView = ensureWebView(edgeBack: true)
+        let webView = ensureWebView()
         wantsInputAccessoryHidden = false
         NoteEditorInputAccessory.setHidden(false, in: webView)
         webView.removeFromSuperview()
@@ -664,7 +681,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         return webView
     }
 
-    private func ensureWebView(edgeBack: Bool) -> WKWebView {
+    private func ensureWebView() -> WKWebView {
         if let existing = webView { return existing }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = ScreenshotHooks.isActive ? .nonPersistent() : Self.dataStore
@@ -690,17 +707,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         webView.isInspectable = true
         #endif
 
-        // 从行首的屏幕边缘往里滑 = Android 的返回键（手势导航的边缘返回）：先交给网页关面板，再保存并回列表。
-        // 在别的画面这个手势是拉出抽屉；编辑页里它是返回（见下面的 UIGestureRecognizerDelegate），抽屉回到列表再开。
-        // 白板页关着（停用的手势不收触摸，网页的手势也不用等它失败）：单指画、拖从边缘开始也留在画布上，离开用顶栏的“<”。
-        let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(onEdgePan(_:)))
-        edgePan.edges = app.language.isRightToLeft ? .right : .left
-        edgePan.delegate = self
-        edgePan.isEnabled = edgeBack
-        webView.addGestureRecognizer(edgePan)
-        webView.scrollView.panGestureRecognizer.require(toFail: edgePan)
-        self.edgePan = edgePan
-
         self.webView = webView
         bridge.attach(self)
         #if DEBUG
@@ -725,7 +731,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         if language != pushedLanguage {
             pushedLanguage = language
             bridge.pushLanguage(language)
-            edgePan?.edges = app.language.isRightToLeft ? .right : .left
         }
     }
 
@@ -742,8 +747,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         pushedIcon = appIcon
         pushedLanguage = language
         pushedTheme = theme
-        edgePan?.isEnabled = true
-        edgePan?.edges = app.language.isRightToLeft ? .right : .left
         bridge.pushTheme(theme)
         if app.editorBridge === bridge { app.registerEditor(nil) }
 
@@ -788,7 +791,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         if language != pushedLanguage {
             pushedLanguage = language
             bridge.pushLanguage(language)
-            edgePan?.edges = app.language.isRightToLeft ? .right : .left
         }
     }
 
@@ -805,8 +807,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         pushedIcon = appIcon
         pushedLanguage = language
         pushedTheme = theme
-        edgePan?.isEnabled = true
-        edgePan?.edges = app.language.isRightToLeft ? .right : .left
         bridge.pushTheme(theme)
         if app.editorBridge === bridge { app.registerEditor(nil) }
 
@@ -849,7 +849,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         if language != pushedLanguage {
             pushedLanguage = language
             bridge.pushLanguage(language)
-            edgePan?.edges = app.language.isRightToLeft ? .right : .left
         }
     }
 
@@ -866,8 +865,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         pushedIcon = appIcon
         pushedLanguage = language
         pushedTheme = theme
-        edgePan?.isEnabled = true
-        edgePan?.edges = app.language.isRightToLeft ? .right : .left
         bridge.pushTheme(theme)
         if app.editorBridge === bridge { app.registerEditor(nil) }
 
@@ -895,16 +892,14 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     }
 
     /// 设置里换了图标 / 界面语言 / 外观（或跟随系统时系统切了深浅）：推给网页（就地换，不重新加载笔记）。
-    /// 页面类型变了（网页的 ready 改正了检索结果带来的类型）：边缘返回跟着开关。
     /// 直接从一篇笔记切到另一篇时（`open.editor` 变化）：就地切换页面，不重建 WKWebView。
-    func sync(open: OpenNote, appIcon: String?, language: String, theme: String, edgeBack: Bool) {
+    func sync(open: OpenNote, appIcon: String?, language: String, theme: String) {
         if open.editor != activeEditor {
-            show(open: open, appIcon: appIcon, language: language, theme: theme, edgeBack: edgeBack)
+            show(open: open, appIcon: appIcon, language: language, theme: theme)
             return
         }
         currentPageId = open.id
         openedPageIds.insert(open.id)
-        if let edgePan, edgePan.isEnabled != edgeBack { edgePan.isEnabled = edgeBack }
         if theme != pushedTheme {
             pushedTheme = theme
             bridge.pushTheme(theme)
@@ -916,13 +911,11 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         if language != pushedLanguage {
             pushedLanguage = language
             bridge.pushLanguage(language)
-            // 换成 / 换掉阿拉伯语时，返回手势也换到新的行首那一边。
-            edgePan?.edges = app.language.isRightToLeft ? .right : .left
         }
     }
 
     /// 在常驻 WKWebView 里打开或切到 `open`：已加载过同一身份的 `/note-embed` 时优先走 `openPage`，失败再回退整页加载。
-    private func show(open: OpenNote, appIcon: String?, language: String, theme: String, edgeBack: Bool) {
+    private func show(open: OpenNote, appIcon: String?, language: String, theme: String) {
         openTask?.cancel()
         openTask = nil
         prefetchTask?.cancel()
@@ -943,8 +936,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         pushedIcon = appIcon
         pushedLanguage = language
         pushedTheme = theme
-        edgePan?.isEnabled = edgeBack
-        edgePan?.edges = app.language.isRightToLeft ? .right : .left
         bridge.pushTheme(theme)
         app.registerEditor(bridge)
 
@@ -1038,10 +1029,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
-        if let edgePan {
-            webView.removeGestureRecognizer(edgePan)
-            self.edgePan = nil
-        }
         let content = webView.configuration.userContentController
         content.removeScriptMessageHandler(forName: Self.handlerName)
         content.removeAllUserScripts()
@@ -1566,6 +1553,11 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             }
             return
         }
+        // 页面内查找开着：先关掉查找栏，不直接离开笔记。
+        if notes.state.find != nil {
+            notes.closeFind()
+            return
+        }
         guard let webView else {
             notes.closeNote()
             return
@@ -1586,64 +1578,15 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     }
 
     /// 现在“返回”是不是直接离开页面（`goBack` 走到最后一步）：是的话边缘滑动跟手拖编辑页，
-    /// 不是（放映中、向导等窗口开着、网页里有可后退的历史）就和以前一样松手后才处理。网页的 <dialog> 这里看不出来，松手后由 `goBack` 处理。
-    private var backLeavesPage: Bool {
+    /// 不是（放映中、向导等窗口开着、页面内查找开着、网页里有可后退的历史）就松手后直接处理。网页的 <dialog> 这里看不出来，松手后由 `goBack` 处理。
+    var backLeavesPage: Bool {
         let state = app.notes.state
         if router.drawerOpen || state.presenting || UIAccessibility.isReduceMotionEnabled { return false }
-        // 向导、AI 生成、导入正要打开或开着：返回先处理它们。别的导航正在进行时“返回列表”会被忽略。
-        if state.slidesWizard != nil || state.aiGenerate != nil || state.pptxImport != nil { return false }
+        // 查找栏、向导、AI 生成、导入正要打开或开着：返回先处理它们。别的导航正在进行时“返回列表”会被忽略。
+        if state.find != nil || state.slidesWizard != nil || state.aiGenerate != nil || state.pptxImport != nil { return false }
         if app.notes.isNavigating { return false }
         guard let webView, activeEditor != nil else { return false }
         return !(webView.canGoBack && webView.backForwardList.backList.count > historyFloor)
-    }
-
-    @objc private func onEdgePan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
-        guard let view = recognizer.view else { return }
-        let forward: CGFloat = recognizer.edges == .right ? -1 : 1
-        let distance = max(0, recognizer.translation(in: view).x * forward)
-        switch recognizer.state {
-        case .began:
-            edgeDragging = backLeavesPage
-            if edgeDragging { onBackDrag(.changed(distance)) }
-        case .changed:
-            if edgeDragging { onBackDrag(.changed(distance)) }
-        case .ended:
-            let dragging = edgeDragging
-            edgeDragging = false
-            let speed = recognizer.velocity(in: view).x * forward
-            guard dragging else {
-                guard distance > 48 || speed > NotePagePush.commitSpeed else { return }
-                // 晚一拍再看：同一次滑动如果打开了抽屉，就不再离开笔记。
-                Task { @MainActor [weak self] in
-                    self?.goBack()
-                }
-                return
-            }
-            // 拖得够远并且松手时没有往回甩，或者往里甩得够快：返回。
-            let far = distance > view.bounds.width * NotePagePush.commitFraction && speed > -NotePagePush.commitSpeed
-            guard far || speed > NotePagePush.commitSpeed, !router.drawerOpen else {
-                onBackDrag(.cancelled)
-                return
-            }
-            onBackDrag(.committed)
-            // 等编辑页滑出屏幕再关页面（保存快的时候页面马上就关，滑到一半就没了）。
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: NotePagePush.leaveDuration)
-                guard let self else { return }
-                if self.backLeavesPage {
-                    self.goBack()
-                } else {
-                    self.onBackDrag(.cancelled)
-                }
-            }
-        case .cancelled, .failed:
-            if edgeDragging {
-                edgeDragging = false
-                onBackDrag(.cancelled)
-            }
-        default:
-            break
-        }
     }
 
     // MARK: - 链接
@@ -1746,19 +1689,6 @@ extension NoteEditorController {
     fileprivate func receive(_ message: WKScriptMessage) {
         guard message.name == Self.handlerName, message.frameInfo.isMainFrame, let json = message.body as? String else { return }
         bridge.postMessage(json)
-    }
-}
-
-// MARK: - UIGestureRecognizerDelegate
-
-extension NoteEditorController: UIGestureRecognizerDelegate {
-    /// 只有边缘返回手势用这个代理。别的手势（抽屉的横滑、网页自己的滚动和点按）等它失败了再开始：
-    /// 触摸不是从屏幕边缘开始时它马上失败，所以平时没有影响；从边缘滑进来时只触发返回，不会同时把抽屉拉出来。
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        true
     }
 }
 

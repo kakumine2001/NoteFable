@@ -17,7 +17,9 @@ import UIKit
 // 资料、语言和图标改了就存。只有自定义指令要按"保存"：改了以后下方浮出"未保存的更改"条（放弃 / 保存），
 // 保存或放弃之前不关、也不回列表（只让那条晃一下）。保存后留在设置里，标题右边显示"已保存"。
 // 什么时候能关、能回列表、被拦下来时切到哪一栏，规则都在 Core 的 `SettingsDialogModel`。
-// iOS 没有返回键，设置面板也没有边缘滑动的手势：回列表只有顶栏的"返回"（读屏的"返回"手势走 `requestClose`，一次退一步）。
+// 右滑返回（RTL 为左滑）：窄屏下二级页整屏跟手滑回入口列表（列表 30% 视差与 8% 压暗），入口列表整屏跟手滑出关闭设置；
+// 宽屏双栏（iPad / 展开态 iPhone Duo）沿行首 44pt 滑出关闭设置；有未保存自定义指令 / 头像上传 / 保存删除中时呈阻尼橡皮筋并触发拦截提示。
+// 读屏的"返回"手势走 `requestClose`，一次退一步。
 
 /// 设置面板的内容：每次打开建一份新的状态（上一次的错误、没存的指令不带进来）。由 `accountOverlays()` 放进 `.nfPanel(style: .settings)`。
 struct SettingsScreenHost: View {
@@ -33,7 +35,7 @@ struct SettingsScreenHost: View {
             if let model {
                 SettingsScreen(model: model, plan: plan, user: app.account.state.user)
             } else {
-                Color.clear
+                Sm.sidebar.ignoresSafeArea()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,15 +69,34 @@ struct SettingsScreenHost: View {
     }
 }
 
+private enum SettingsSwipeKind {
+    case pageBack(blocked: Bool)
+    case close(blocked: Bool)
+}
+
 struct SettingsScreen: View {
+    private static let swipeLeaveDuration: Duration = .milliseconds(260)
+
     let model: SettingsDialogModel
     let plan: PlanSettingsModel?
     let user: AccountUser?
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(NFOverlayCenter.self) private var overlayCenter: NFOverlayCenter?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.openURL) private var openURL
+
+    /// 窄屏二级页跟手滑回入口列表的位移（pt，往行尾为正）。
+    @State private var pageBackDrag: CGFloat? = nil
+    @State private var pageBackLeaving = false
+    /// 整个设置面板跟手滑出关闭的位移（pt，往行尾为正）。
+    @State private var closeDrag: CGFloat? = nil
+    @State private var closeLeaving = false
+    /// 由跟手右滑回到入口列表时跳过下一次淡入横移动画，避免已就位的列表闪烁。
+    @State private var suppressNextHomeEntrance = false
+    @State private var activeSwipe: SettingsSwipeKind? = nil
+    @State private var leaveTask: Task<Void, Never>?
 
     var body: some View {
         let account = app.account.state
@@ -83,6 +104,8 @@ struct SettingsScreen: View {
         let dirty = model.dirty
         let signedIn = user != nil
         let page = state.page.flatMap { (signedIn || $0 == .general || $0 == .help) ? $0 : nil }
+        let rtl = layoutDirection == .rightToLeft
+        let hasChildOverlay = !(overlayCenter?.ids.isEmpty ?? true)
         GeometryReader { bounds in
             // 宽且足够高的窗口（iPad、展开态 iPhone Duo 竖/横屏）：左边常驻入口列表（260–280pt），右边是选中的一栏；窄屏或横屏手机维持两级切换。
             let windowHeight = Double(bounds.size.height + bounds.safeAreaInsets.top + bounds.safeAreaInsets.bottom)
@@ -92,72 +115,315 @@ struct SettingsScreen: View {
                 windowHeight: windowHeight,
                 presenting: false
             )
-            ScrollViewReader { proxy in
-                HStack(spacing: 0) {
-                    if split {
-                        scrollBody(account: account, dirty: dirty) { homeContent }
-                            .frame(width: CGFloat(AdaptiveLayout.sidebarWidth(forWindowWidth: availableWidth)))
-                        Divider()
-                    }
-                    // 入口列表和一栏的画面各是一个滚动区：换画面就是换一个新的，所以总是从最上面开始（网页 scrollTop = 0）。
-                    // 这里不用 transition：旧画面要马上没有（网页 display: none），新画面出现时自己从起点动到位（SettingsEntrance）。
-                    // 只有在列表和一栏之间换才重新出场（网页：animation-name 变了才重新播放）；从一栏直接换到另一栏时不动。
-                    let animated = state.navigated && !reduceMotion
-                    ZStack(alignment: .top) {
-                        if let page {
-                            SettingsEntrance(offset: entranceOffset(forward: true), animated: animated) {
-                                scrollBody(account: account, dirty: dirty) {
-                                    pageContent(page, state)
+            let panelWidth = bounds.size.width
+            let swipeMode: SwipeBackMode = hasChildOverlay
+                ? .disabled
+                : SwipeBackLogic.settingsMode(
+                    split: split,
+                    photoCropping: state.picked,
+                    pickerOpen: state.pickerOpen
+                )
+            let blocked = model.isLocked || model.photoBusy || dirty
+            let activePageDrag: CGFloat = reduceMotion ? 0 : min(max(pageBackDrag ?? 0, 0), panelWidth)
+            let pageDragging = !reduceMotion && !split && page != nil && (pageBackDrag != nil || pageBackLeaving)
+            let pageReveal: CGFloat = pageBackLeaving ? 1 : (panelWidth > 0 ? activePageDrag / panelWidth : 0)
+            let activeCloseDrag: CGFloat = reduceMotion ? 0 : min(max(closeDrag ?? 0, 0), panelWidth)
+            let closeDragging = !reduceMotion && (closeDrag != nil || closeLeaving)
+            let closeReveal: CGFloat = closeLeaving ? 1 : (panelWidth > 0 ? activeCloseDrag / panelWidth : 0)
+
+            ZStack {
+                if closeDragging {
+                    Color.black.opacity((1 - closeReveal) * 0.14)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+
+                ScrollViewReader { proxy in
+                    HStack(spacing: 0) {
+                        if split {
+                            scrollBody(account: account, dirty: dirty) { homeContent }
+                                .frame(width: CGFloat(AdaptiveLayout.sidebarWidth(forWindowWidth: availableWidth)))
+                            Divider()
+                        }
+                        // 入口列表和一栏的画面各是一个滚动区：换画面就是换一个新的，所以总是从最上面开始（网页 scrollTop = 0）。
+                        // 这里不用 transition：旧画面要马上没有（网页 display: none），新画面出现时自己从起点动到位（SettingsEntrance）。
+                        // 只有在列表和一栏之间换才重新出场（网页：animation-name 变了才重新播放）；从一栏直接换到另一栏时不动。
+                        let animated = state.navigated && !reduceMotion
+                        ZStack(alignment: .top) {
+                            if let page {
+                                if pageDragging {
+                                    scrollBody(account: account, dirty: dirty) {
+                                        homeContent
+                                    }
+                                    .offset(x: -(1 - pageReveal) * panelWidth * NotePagePush.parallax)
+                                    .overlay {
+                                        Color.black.opacity((1 - pageReveal) * NotePagePush.dim)
+                                            .ignoresSafeArea()
+                                            .allowsHitTesting(false)
+                                    }
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
                                 }
-                                // 被拦下来、从一栏直接换到另一栏时（保存失败等）也换一个新的滚动区。
-                                .id(page)
-                            }
-                        } else if split {
-                            scrollBody(account: account, dirty: dirty) { pageContent(.general, state) }
-                        } else {
-                            SettingsEntrance(offset: entranceOffset(forward: false), animated: animated) {
-                                scrollBody(account: account, dirty: dirty) {
-                                    homeContent
+                                SettingsEntrance(offset: entranceOffset(forward: true), animated: animated) {
+                                    scrollBody(account: account, dirty: dirty) {
+                                        pageContent(page, state)
+                                    }
+                                    // 被拦下来、从一栏直接换到另一栏时（保存失败等）也换一个新的滚动区。
+                                    .id(page)
+                                }
+                                .background {
+                                    if pageDragging {
+                                        Sm.sidebar.ignoresSafeArea()
+                                    }
+                                }
+                                .shadow(
+                                    color: activePageDrag > 0 ? Color.black.opacity(0.10 * (1 - pageReveal)) : .clear,
+                                    radius: 16,
+                                    x: rtl ? 4 : -4,
+                                    y: 0
+                                )
+                                .offset(x: pageBackLeaving ? panelWidth : activePageDrag)
+                            } else if split {
+                                scrollBody(account: account, dirty: dirty) { pageContent(.general, state) }
+                            } else {
+                                SettingsEntrance(
+                                    offset: entranceOffset(forward: false),
+                                    animated: animated && !suppressNextHomeEntrance
+                                ) {
+                                    scrollBody(account: account, dirty: dirty) {
+                                        homeContent
+                                    }
                                 }
                             }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .task(id: ScreenshotHooks.sceneTick) {
+                        await showScreenshotPage(proxy)
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .task(id: ScreenshotHooks.sceneTick) {
-                    await showScreenshotPage(proxy)
+                // 顶栏浮在滚动区上面，放在 SettingsEntrance 外面：换画面时只有内容横移，顶栏不动。
+                .nfFloatingHeader(edge: .top, solidFill: Sm.sidebar, divider: false) {
+                    topBar(pageBackLeaving ? nil : page, split: split)
+                        .padding(.horizontal, NFChromeMetrics.sideInset)
+                        .frame(height: 64)
+                        // 浮动顶栏排在滚动区后面（safeAreaBar）：读屏仍然先念顶栏，换画面后从"返回"/"关闭"接着念。
+                        .accessibilityElement(children: .contain)
+                        .accessibilitySortPriority(1)
+                }
+                .overlay(alignment: .bottom) {
+                    ZStack {
+                        if dirty {
+                            SettingsUnsavedBar(
+                                attention: state.attention, busy: state.busy,
+                                onDiscard: { model.discard() }, onSave: { model.save() }
+                            )
+                            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.nfRise(offsetY: 16))
+                        }
+                    }
+                    .padding(16)
+                    .animation(reduceMotion ? nil : NFMotion.emphasized(0.2), value: dirty)
+                }
+                .background(Sm.sidebar.ignoresSafeArea())
+                .shadow(
+                    color: activeCloseDrag > 0 ? Color.black.opacity(0.12 * (1 - closeReveal)) : .clear,
+                    radius: 18,
+                    x: rtl ? 4 : -4,
+                    y: 0
+                )
+                .offset(x: closeLeaving ? panelWidth : activeCloseDrag)
+                .onChange(of: split) { _, _ in
+                    resetSwipeState()
                 }
             }
-            // 顶栏浮在滚动区上面，放在 SettingsEntrance 外面：换画面时只有内容横移，顶栏不动。
-            .nfFloatingHeader(edge: .top, solidFill: Sm.sidebar, divider: false) {
-                topBar(page, split: split)
-                    .padding(.horizontal, NFChromeMetrics.sideInset)
-                    .frame(height: 64)
-                    // 浮动顶栏排在滚动区后面（safeAreaBar）：读屏仍然先念顶栏，换画面后从"返回"/"关闭"接着念。
-                    .accessibilityElement(children: .contain)
-                    .accessibilitySortPriority(1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // 挂在静止外层（不在 .offset(x:) 内），纵向铺满安全区以兼容单手下半屏右滑返回。
+            .background {
+                SwipeBackGestureProbe(
+                    mode: swipeMode,
+                    rtl: rtl,
+                    allowWebViewScrollWait: false,
+                    ignoreTextInputs: true,
+                    isIdle: !pageBackLeaving && !closeLeaving,
+                    onBegan: {
+                        if !split && page != nil {
+                            activeSwipe = .pageBack(blocked: blocked)
+                        } else {
+                            activeSwipe = .close(blocked: blocked)
+                        }
+                    },
+                    onChanged: { inward, began, containerWidth in
+                        guard let kind = activeSwipe, !reduceMotion else { return }
+                        switch kind {
+                        case .pageBack(let isBlocked):
+                            let d = SwipeBackLogic.dragDistance(
+                                inwardTranslation: Double(inward),
+                                beganInwardOffset: Double(began),
+                                containerWidth: Double(containerWidth),
+                                blocked: isBlocked
+                            )
+                            pageBackDrag = CGFloat(d)
+                        case .close(let isBlocked):
+                            let d = SwipeBackLogic.dragDistance(
+                                inwardTranslation: Double(inward),
+                                beganInwardOffset: Double(began),
+                                containerWidth: Double(containerWidth),
+                                blocked: isBlocked
+                            )
+                            closeDrag = CGFloat(d)
+                        }
+                    },
+                    onEnded: { inward, velocity, containerWidth in
+                        guard let kind = activeSwipe else { return }
+                        activeSwipe = nil
+                        switch kind {
+                        case .pageBack(let isBlocked):
+                            if isBlocked {
+                                withAnimation(NFMotion.unlessReduced(NotePagePush.animation, reduceMotion)) {
+                                    pageBackDrag = nil
+                                }
+                                if SwipeBackLogic.shouldTriggerBlockedFeedback(
+                                    inwardTranslation: Double(inward),
+                                    inwardVelocity: Double(velocity)
+                                ) {
+                                    model.backHome()
+                                }
+                            } else if reduceMotion {
+                                if SwipeBackLogic.shouldCommitNonInteractive(
+                                    inwardTranslation: Double(inward),
+                                    inwardVelocity: Double(velocity)
+                                ) {
+                                    dismissKeyboard()
+                                    model.backHome()
+                                }
+                            } else {
+                                guard SwipeBackLogic.shouldCommitInteractive(
+                                    inwardTranslation: Double(inward),
+                                    inwardVelocity: Double(velocity),
+                                    containerWidth: Double(containerWidth)
+                                ) else {
+                                    withAnimation(NotePagePush.animation) {
+                                        pageBackDrag = nil
+                                    }
+                                    return
+                                }
+                                dismissKeyboard()
+                                withAnimation(NotePagePush.animation) {
+                                    pageBackLeaving = true
+                                    pageBackDrag = nil
+                                }
+                                leaveTask?.cancel()
+                                leaveTask = Task { @MainActor in
+                                    try? await Task.sleep(for: Self.swipeLeaveDuration)
+                                    guard !Task.isCancelled else { return }
+                                    suppressNextHomeEntrance = true
+                                    model.backHome()
+                                    if model.state.page != nil {
+                                        suppressNextHomeEntrance = false
+                                        withAnimation(NotePagePush.animation) {
+                                            pageBackLeaving = false
+                                        }
+                                    } else {
+                                        pageBackLeaving = false
+                                    }
+                                }
+                            }
+                        case .close(let isBlocked):
+                            if isBlocked {
+                                withAnimation(NFMotion.unlessReduced(NotePagePush.animation, reduceMotion)) {
+                                    closeDrag = nil
+                                }
+                                if SwipeBackLogic.shouldTriggerBlockedFeedback(
+                                    inwardTranslation: Double(inward),
+                                    inwardVelocity: Double(velocity)
+                                ) {
+                                    model.closeAll()
+                                }
+                            } else if reduceMotion {
+                                if SwipeBackLogic.shouldCommitNonInteractive(
+                                    inwardTranslation: Double(inward),
+                                    inwardVelocity: Double(velocity)
+                                ) {
+                                    dismissKeyboard()
+                                    model.closeAll()
+                                }
+                            } else {
+                                guard SwipeBackLogic.shouldCommitInteractive(
+                                    inwardTranslation: Double(inward),
+                                    inwardVelocity: Double(velocity),
+                                    containerWidth: Double(containerWidth)
+                                ) else {
+                                    withAnimation(NotePagePush.animation) {
+                                        closeDrag = nil
+                                    }
+                                    return
+                                }
+                                dismissKeyboard()
+                                withAnimation(NotePagePush.animation) {
+                                    closeLeaving = true
+                                    closeDrag = nil
+                                }
+                                leaveTask?.cancel()
+                                leaveTask = Task { @MainActor in
+                                    try? await Task.sleep(for: Self.swipeLeaveDuration)
+                                    guard !Task.isCancelled else { return }
+                                    model.closeAll()
+                                    // 若关闭被异步产生的脏状态 / 锁状态拦住，滑回原位。
+                                    try? await Task.sleep(for: .milliseconds(60))
+                                    guard !Task.isCancelled else { return }
+                                    withAnimation(NotePagePush.animation) {
+                                        closeLeaving = false
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onCancelled: {
+                        activeSwipe = nil
+                        withAnimation(NFMotion.unlessReduced(NotePagePush.animation, reduceMotion)) {
+                            pageBackDrag = nil
+                            closeDrag = nil
+                        }
+                    }
+                )
+                .ignoresSafeArea(.container, edges: .vertical)
             }
-        }
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if dirty {
-                    SettingsUnsavedBar(
-                        attention: state.attention, busy: state.busy,
-                        onDiscard: { model.discard() }, onSave: { model.save() }
-                    )
-                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.nfRise(offsetY: 16))
-                }
-            }
-            .padding(16)
-            .animation(reduceMotion ? nil : NFMotion.emphasized(0.2), value: dirty)
         }
         // 账号的资料变了（保存成功、失败回滚）：没在编辑时名字输入框跟着走。
         .onChange(of: user) { _, _ in model.userChanged() }
-        // 换了画面：读屏从新画面的开头（顶栏的按钮）接着念（网页把焦点移到"返回"上）。
-        .onChange(of: page) { _, _ in UIAccessibility.post(notification: .screenChanged, argument: nil) }
+        // 换了画面：读屏从新画面的开头（顶栏的按钮）接着念（网页把焦点移到"返回"上），并清理未完成的拖动状态。
+        .onChange(of: page) { _, nextPage in
+            leaveTask?.cancel()
+            leaveTask = nil
+            pageBackDrag = nil
+            pageBackLeaving = false
+            activeSwipe = nil
+            if nextPage != nil {
+                suppressNextHomeEntrance = false
+            }
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
+        }
+        .onDisappear {
+            resetSwipeState()
+        }
         // 读屏的"返回"手势（两指搓擦）= 网页的 Esc：一次退一步。
         .accessibilityAction(.escape) { model.requestClose() }
+    }
+
+    private func resetSwipeState() {
+        leaveTask?.cancel()
+        leaveTask = nil
+        activeSwipe = nil
+        pageBackDrag = nil
+        pageBackLeaving = false
+        closeDrag = nil
+        closeLeaving = false
+    }
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     // MARK: 顶栏
@@ -183,6 +449,7 @@ struct SettingsScreen: View {
                         model.backHome()
                     }
                 }
+                .accessibilityIdentifier("settings.header.leading")
                 Text(L(page?.titleKey ?? (split ? "settings_general" : "acct_settings")))
                     .font(.nf(17, weight: 650))
                     .foregroundStyle(Sm.ink)
@@ -190,6 +457,7 @@ struct SettingsScreen: View {
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("settings.header.title")
                 // 行尾那一列空着，只为让标题居中。
                 Color.clear
                     .frame(width: NFChromeMetrics.control, height: NFChromeMetrics.control)
@@ -257,6 +525,7 @@ struct SettingsScreen: View {
                     SettingsHomeRow(L(page.titleKey), icon: page.icon, divided: page != pages.first) {
                         model.show(page)
                     }
+                    .accessibilityIdentifier("settings.row.\(page.rawValue)")
                 }
             }
         }

@@ -1,8 +1,8 @@
 import Foundation
 
 /// 紧凑布局下从内容区滑动拉出侧栏抽屉的模式：
-/// - `disabled`：宽屏常驻侧栏、抽屉已开、白板 / 放映 / 全屏或编辑页弹层 / 根叠加层遮挡时禁用。
-/// - `edgeOnly`：笔记与幻灯片编辑页保持仅行首 24pt 边缘触发，内容区手势留给 WKWebView。
+/// - `disabled`：宽屏常驻侧栏、抽屉已开、打开着页面编辑器（笔记 / 幻灯片左侧滑用于返回、白板留给画布）、放映或全屏 / 根叠加层遮挡时禁用。
+/// - `edgeOnly`：仅行首 24pt 边缘触发（保留给需要的场景与纯逻辑复用）。
 /// - `fullWidth`：列表类页面（聊天、工作区首页、搜索）允许在内容区任意位置明显横向往里滑拉出抽屉。
 enum DrawerOpenSwipeMode: Equatable, Sendable {
     case disabled
@@ -43,6 +43,7 @@ enum DrawerSwipeLogic {
     static let horizontalOverflowTolerance: Double = 1
 
     /// 根据当前布局和页面状态决定抽屉拉出手势的模式。
+    /// 打开编辑页（笔记 / 幻灯片 / 白板）时禁用抽屉拉出，避免左侧偏里一点的返回手势误拉出侧栏。
     static func openMode(
         docked: Bool,
         isOpen: Bool,
@@ -50,8 +51,8 @@ enum DrawerSwipeLogic {
         isEditorVisible: Bool,
         hasModalOverlay: Bool
     ) -> DrawerOpenSwipeMode {
-        guard !docked, !isOpen, allowEdgeDrawer, !hasModalOverlay else { return .disabled }
-        return isEditorVisible ? .edgeOnly : .fullWidth
+        guard !docked, !isOpen, allowEdgeDrawer, !isEditorVisible, !hasModalOverlay else { return .disabled }
+        return .fullWidth
     }
 
     /// 触点在物理坐标系下距离行首边缘的距离（LTR 看左边，RTL 看右边）。

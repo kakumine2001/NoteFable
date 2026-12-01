@@ -60,8 +60,9 @@ struct NFPanelStyle {
     /// 搜索 / 通用全屏：页面底 `--notion-bg`，从下方 32。
     static let search = NFPanelStyle(background: Sm.background)
 
-    /// 设置（`dialog.settings-dialog` 手机宽度）：灰底 `--notion-sidebar`，`settings-slide` 220ms，从下方 16。
-    static let settings = NFPanelStyle(background: Sm.sidebar, rise: 16, animation: NFMotion.emphasized(0.22))
+    /// 设置（`dialog.settings-dialog` 手机宽度）：透明面板层由 `SettingsScreen` 自己画 `--notion-sidebar` 底色，
+    /// 便于跟手右滑关闭设置时实时露出下方主界面；`settings-slide` 220ms，从下方 16。
+    static let settings = NFPanelStyle(background: .clear, rise: 16, animation: NFMotion.emphasized(0.22))
 }
 
 extension View {

@@ -54,7 +54,9 @@ struct PptxImportScreen: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
     @Environment(NoteEditorPool.self) private var editorPool
+    @Environment(NFOverlayCenter.self) private var overlayCenter: NFOverlayCenter?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         let notes = app.notes
@@ -118,6 +120,27 @@ struct PptxImportScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Sm.background.ignoresSafeArea())
+        .background {
+            SwipeBackGestureProbe(
+                mode: (overlayCenter?.ids.isEmpty ?? true) ? .leadingEdge(SwipeBackLogic.overlayEdgeWidth) : .disabled,
+                rtl: layoutDirection == .rightToLeft,
+                allowWebViewScrollWait: true,
+                ignoreTextInputs: false,
+                onEnded: { inward, velocity, _ in
+                    guard SwipeBackLogic.shouldCommitNonInteractive(
+                        inwardTranslation: Double(inward),
+                        inwardVelocity: Double(velocity)
+                    ) else { return }
+                    if pptxImport.shown {
+                        editorPool.performBack()
+                    } else {
+                        editorPool.discardPptxImportIfUnready()
+                        notes.dismissPptxImport(pptxImport.request)
+                    }
+                }
+            )
+            .ignoresSafeArea(.container, edges: .vertical)
+        }
         .onAppear {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
