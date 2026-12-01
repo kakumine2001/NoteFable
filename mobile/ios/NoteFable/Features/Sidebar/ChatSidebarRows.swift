@@ -30,7 +30,7 @@ struct SidebarSmallNote: View {
 
 // MARK: - 聊天行
 
-/// 聊天行（高 44、圆角 10）：纯文字标题 15pt，无左侧自动 Emoji，无行尾常驻 "..."。
+/// 聊天行（高 44、圆角 10）：图标按钮（自动 / 手动 Emoji 或单色气泡，点开表情选择器）+ 15pt 标题，无行尾常驻 "..."。
 /// 当前行柔和无边框圆角底色；长按弹出系统原生 Liquid Glass 菜单与实时预览，按住拖动排序 / 移入项目。
 struct ChatSessionRow: View {
     let session: SessionSummary
@@ -44,27 +44,31 @@ struct ChatSessionRow: View {
     let onAction: (ChatAction) -> Void
 
     @Environment(AppEnvironment.self) private var app
+    @State private var pickerOpen = false
 
     var body: some View {
         let line = reorder.dropLine(session.id)
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        titleButton
-            .overlay(alignment: .top) {
-                if line.before { ReorderDropLine() }
-            }
-            .overlay(alignment: .bottom) {
-                if line.after { ReorderDropLine() }
-            }
-            .clipShape(shape)
-            .sidebarActiveRow(active: active, cornerRadius: 10)
-            .contentShape(.contextMenuPreview, shape)
-            .contentShape(.dragPreview, shape)
-            .modifier(ChatRowContextMenu(session: session, app: app, onAction: onAction, loadPreview: loadPreview))
-            .reorderSystemDrag(session.id, in: reorder, locked: moveBusy) {
-                dragPreview
-            }
-            .reorderRow(session.id, in: reorder, showsDropLine: false)
-            .reorderError(errorText) { app.sidebar.dismissReorderError() }
+        HStack(spacing: 0) {
+            iconButton
+            titleButton
+        }
+        .overlay(alignment: .top) {
+            if line.before { ReorderDropLine() }
+        }
+        .overlay(alignment: .bottom) {
+            if line.after { ReorderDropLine() }
+        }
+        .clipShape(shape)
+        .sidebarActiveRow(active: active, cornerRadius: 10)
+        .contentShape(.contextMenuPreview, shape)
+        .contentShape(.dragPreview, shape)
+        .modifier(ChatRowContextMenu(session: session, app: app, onAction: onAction, loadPreview: loadPreview))
+        .reorderSystemDrag(session.id, in: reorder, locked: moveBusy) {
+            dragPreview
+        }
+        .reorderRow(session.id, in: reorder, showsDropLine: false)
+        .reorderError(errorText) { app.sidebar.dismissReorderError() }
     }
 
     /// 预览里的历史：读不到（离线、聊天刚被删）时只显示标题。
@@ -73,16 +77,34 @@ struct ChatSessionRow: View {
         return { id in try? await api.messages(sessionId: id) }
     }
 
-    /// 拖动时跟着手指走的那一块：纯文字标题，和行一样高。
+    /// 拖动时跟着手指走的那一块：图标 + 标题，和行一样高。
     private var dragPreview: some View {
-        Text(session.title)
-            .font(.nf(15, weight: 560))
-            .foregroundStyle(Sm.ink)
-            .lineLimit(1)
-            .padding(.horizontal, 14)
-            .frame(height: 44)
-            .frame(maxWidth: 280, alignment: .leading)
-            .background(Sm.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        HStack(spacing: 4) {
+            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 28, glyph: 15, color: Sm.muted)
+            Text(session.title)
+                .font(.nf(15, weight: 560))
+                .foregroundStyle(Sm.ink)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 44)
+        .frame(maxWidth: 280, alignment: .leading)
+        .background(Sm.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// 图标按钮（左距 4、34×36）：显示会话 Emoji 或单色气泡，点开表情选择器。
+    private var iconButton: some View {
+        Button {
+            pickerOpen.toggle()
+        } label: {
+            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 34, glyph: 15, color: active ? Sm.ink : Sm.muted)
+        }
+        .buttonStyle(.pressable(background: pickerOpen ? Sm.hover : Color.clear, cornerRadius: 8))
+        .accessibilityLabel(L("em_change_icon_of", session.title))
+        .emojiPicker(isPresented: $pickerOpen, current: session.icon) { icon in
+            app.chat.changeSessionIcon(session.id, icon)
+        }
+        .padding(.leading, 4)
     }
 
     /// 标题区：点按打开，VoiceOver 提供全部行操作。
@@ -95,7 +117,8 @@ struct ChatSessionRow: View {
                 .font(.nf(15, weight: active ? 560 : 420))
                 .foregroundStyle(active ? Sm.ink : Sm.text)
                 .lineLimit(1)
-                .padding(.horizontal, 12)
+                .padding(.leading, 4)
+                .padding(.trailing, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 44)
                 .contentShape(Rectangle())

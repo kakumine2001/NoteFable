@@ -480,6 +480,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             AppDrawer(
                 workspace = notes.workspace,
                 onSwitch = switchWorkspace,
+                onSearch = openSearch,
                 onClose = closeDrawer,
                 footer = {
                     SidebarFooter(
@@ -548,8 +549,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         onOpen = { id -> viewModel.openSession(id); closeDrawer() },
                         onRetry = viewModel::refreshSessions,
                         closeDrawer = closeDrawer,
+                        onChangeIcon = viewModel::changeSessionIcon,
                         modifier = Modifier.weight(1f),
-                        onSearch = openSearch,
                     )
                 }
             }
@@ -993,6 +994,7 @@ private fun NotesDialogs(dialog: NotesDialogState?, notes: NotesUiState, vm: Not
 private fun AppDrawer(
     workspace: Workspace,
     onSwitch: (Workspace) -> Unit,
+    onSearch: () -> Unit,
     onClose: () -> Unit,
     footer: @Composable () -> Unit,
     body: @Composable ColumnScope.() -> Unit,
@@ -1012,6 +1014,8 @@ private fun AppDrawer(
                 Spacer(Modifier.width(9.dp))
                 Text(stringResource(R.string.app_title), color = Sm.Ink, fontSize = 17.sp, fontWeight = FontWeight(680), letterSpacing = (-0.3).sp)
                 Spacer(Modifier.weight(1f))
+                TopIconButton(Lucide.Search, stringResource(R.string.search), onSearch, iconSize = 17.dp)
+                Spacer(Modifier.width(2.dp))
                 // 头部右侧的"关闭侧栏"（.notion-icon-button 40，PanelLeftClose 18 灰）；聊天和笔记两边的网页侧栏都有。
                 TopIconButton(Lucide.PanelLeftClose, stringResource(R.string.sb_close_sidebar), onClose, iconSize = 18.dp)
             }

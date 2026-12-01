@@ -1,7 +1,8 @@
 "use client";
 
-import { ChevronRight, Folder, MoreHorizontal, PanelLeftClose, PenLine, Plus, ScrollText, Search } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { ChevronRight, Folder, MessageSquareText, MoreHorizontal, PanelLeftClose, Plus, ScrollText, Search } from "lucide-react";
+import { useRef, useState, useSyncExternalStore } from "react";
+import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { ReorderRowButton } from "@/components/reorder-row-button";
 import type { ReorderRequest } from "@/lib/list-order";
 import { ChatActions, type ChatAction, type ChatProject } from "@/components/chat-actions";
@@ -86,6 +87,7 @@ type ChatSidebarProps = {
   onProjectSaved: (project: ChatProject) => void;
   onReorder: (move: ReorderRequest) => Promise<unknown>;
   onUpdate: (id: string, changes: Partial<Pick<Session, "title" | "pinned" | "projectId">>) => Promise<boolean>;
+  onChangeIcon: (sessionId: string, icon: string | null) => void;
 };
 
 export function ChatSidebar({
@@ -103,9 +105,15 @@ export function ChatSidebar({
   projectError,
   onProject,
   onProjectSaved,
+  onChangeIcon,
   onWorkspaceChange,
 }: ChatSidebarProps) {
   const t = useT();
+  const [picker, setPicker] = useState<{ id: string; position: FloatingPosition } | null>(null);
+  const closePicker = () => setPicker(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  usePickerBackToClose(picker !== null, closePicker);
+  const pickerSession = picker ? sessions.find((session) => session.id === picker.id) : undefined;
   const [action, setAction] = useState<ChatAction | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // SSR（静的出力）と初期描画を一致させつつ、端末に保存したセクション折りたたみを購読する。
@@ -137,6 +145,23 @@ export function ChatSidebar({
         data-order-id={session.id}
         data-order-scope="chat"
       >
+        <button
+          type="button"
+          className="chat-row-icon-button"
+          aria-label={t("Change icon of {title}", { title: session.title })}
+          title={t("Change icon")}
+          aria-haspopup="dialog"
+          aria-expanded={picker?.id === session.id}
+          onClick={(event) => {
+            triggerRef.current = event.currentTarget;
+            const position = floatingPositionFor(event.currentTarget.getBoundingClientRect());
+            setPicker(picker?.id === session.id ? null : { id: session.id, position });
+          }}
+        >
+          {session.icon
+            ? <span className="notes-row-icon" aria-hidden="true">{session.icon}</span>
+            : <MessageSquareText size={15} strokeWidth={1.75} className="chat-row-default-icon" aria-hidden="true" />}
+        </button>
         <ReorderRowButton
           id={session.id}
           title={session.title}
@@ -144,7 +169,7 @@ export function ChatSidebar({
           ids={ordered.filter((item) => (session.pinned ? item.pinned : !item.pinned && item.projectId === session.projectId)).map((item) => item.id)}
           onMove={onReorder}
           onOpen={() => onLoad(session.id)}
-          className="flex min-w-0 flex-1 items-center px-2.5 py-2 text-start"
+          className="flex min-w-0 flex-1 items-center py-2 ps-1 pe-2.5 text-start"
           onMoveProject={async (projectId) => {
             const ok = await onUpdate(session.id, { projectId, pinned: false });
             if (ok && projectId) {
@@ -165,6 +190,7 @@ export function ChatSidebar({
             aria-label={t("Actions for {title}", { title: session.title })}
             aria-haspopup="dialog"
             onClick={(event) => {
+              setPicker(null);
               setAction({ kind: "menu", session, anchor: event.currentTarget.getBoundingClientRect() });
             }}
           >
@@ -186,26 +212,19 @@ export function ChatSidebar({
     <aside className="notion-sidebar" data-reorder-list>
       <div className="sidebar-header flex h-14 items-center justify-between px-4">
         <NoteFableLogo />
-        <button type="button" className="notion-icon-button grid" onClick={onClose} aria-label={t("Close sidebar")} title={t("Toggle sidebar (Ctrl+B)")}>
-          <PanelLeftClose size={18} strokeWidth={1.75} className="rtl-mirror" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button type="button" className="sidebar-header-pill-btn" onClick={onSearch} aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} aria-keyshortcuts="Control+K Meta+K">
+            <Search size={15.5} strokeWidth={1.9} />
+          </button>
+          <button type="button" className="sidebar-header-pill-btn" onClick={onClose} aria-label={t("Close sidebar")} title={t("Toggle sidebar (Ctrl+B)")}>
+            <PanelLeftClose size={16} strokeWidth={1.85} className="rtl-mirror" />
+          </button>
+        </div>
       </div>
 
       <WorkspaceNav view="chat" onChange={onWorkspaceChange} />
 
-      <div className="sidebar-top-actions mt-2 flex flex-col gap-0.5 px-2.5">
-        <button type="button" onClick={onCreate} className="notion-sidebar-action sidebar-primary-action">
-          <PenLine size={16.5} strokeWidth={1.8} />
-          <span>{t("New chat")}</span>
-        </button>
-        <button type="button" onClick={onSearch} className="notion-sidebar-action sidebar-search-trigger" aria-keyshortcuts="Control+K Meta+K">
-          <Search size={16} strokeWidth={1.8} />
-          <span>{t("Search")}</span>
-          <kbd className="sidebar-search-hint" aria-hidden="true">{t("Ctrl K")}</kbd>
-        </button>
-      </div>
-
-      <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">
+      <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2.5 pt-2 pb-16">
         {pinnedSessions.length > 0 && (
           <div className="sidebar-group">
             <div className="chat-project-heading">
@@ -330,7 +349,14 @@ export function ChatSidebar({
         </div>
       </div>
 
-      <SidebarFooter />
+      <SidebarFooter
+        primaryAction={(
+          <button type="button" onClick={onCreate} className="sidebar-footer-cta">
+            <Plus size={15.5} strokeWidth={2.2} aria-hidden="true" />
+            <span>{t("New chat")}</span>
+          </button>
+        )}
+      />
       {action && (
         <ChatActions
           key={action.kind + ("session" in action ? action.session.id : "project" in action ? action.project.id : "")}
@@ -342,6 +368,15 @@ export function ChatSidebar({
           onDelete={onDelete}
           onProject={onProject}
           onProjectSaved={onProjectSaved}
+        />
+      )}
+      {picker && pickerSession && (
+        <FloatingEmojiPopover
+          position={picker.position}
+          trigger={triggerRef}
+          current={pickerSession.icon ?? null}
+          onChange={(icon) => onChangeIcon(pickerSession.id, icon)}
+          onClose={closePicker}
         />
       )}
     </aside>

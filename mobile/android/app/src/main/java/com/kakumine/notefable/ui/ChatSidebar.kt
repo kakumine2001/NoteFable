@@ -81,8 +81,9 @@ internal fun ChatDrawerBody(
     onOpen: (String) -> Unit,
     onRetry: () -> Unit,
     closeDrawer: () -> Unit,
+    /** 行首图标改表情（网页 chat-sidebar.tsx 的 .chat-row-icon-button）。 */
+    onChangeIcon: (sessionId: String, icon: String?) -> Unit,
     modifier: Modifier = Modifier,
-    onSearch: () -> Unit = {},
 ) {
     val side by sidebar.state.collectAsStateWithLifecycle()
     var action by remember { mutableStateOf<ChatAction?>(null) }
@@ -93,20 +94,19 @@ internal fun ChatDrawerBody(
     BackHandler(enabled = action != null) { action = null }
 
     Column(modifier) {
-        // 顶部极简扁平操作区：新聊天 + 搜索，留白过渡到列表。
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
+        // 顶部紧凑「新聊天」行（搜索已收进抽屉顶栏右上角圆钮，与 iOS / Web 一致）。
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
             Row(
-                Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(44.dp)
+                Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(42.dp)
                     .clip(RoundedCornerShape(10.dp)).clickable(onClick = onNewChat)
                     .semantics { role = Role.Button }
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                LucideIcon(Lucide.PenLine, 17.dp, Sm.Ink.copy(alpha = 0.88f))
+                LucideIcon(Lucide.PenLine, 16.5.dp, Sm.Ink.copy(alpha = 0.88f))
                 Text(stringResource(R.string.new_chat), color = Sm.Ink, fontSize = 15.sp, fontWeight = FontWeight(540))
             }
-            SidebarSearchRow(onSearch)
         }
 
         Column(
@@ -121,6 +121,7 @@ internal fun ChatDrawerBody(
                 side = side,
                 drag = drag,
                 onOpen = onOpen,
+                onChangeIcon = onChangeIcon,
                 onMenu = { session, anchor -> action = ChatAction.Menu(session, anchor) },
                 onDrop = { id ->
                     when (val target = drag.target) {
@@ -252,6 +253,7 @@ private class RowProps(
     val side: SidebarUiState,
     val drag: DragState,
     val onOpen: (String) -> Unit,
+    val onChangeIcon: (String, String?) -> Unit,
     val onMenu: (SessionSummary, IntRect) -> Unit,
     val onDrop: (String) -> Unit,
     val onDismissError: () -> Unit,
@@ -386,12 +388,22 @@ private fun SessionRow(session: SessionSummary, props: RowProps) {
                         },
                     )
                 }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 4.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            EmojiTriggerButton(
+                current = session.icon,
+                onChange = { icon -> props.onChangeIcon(session.id, icon) },
+                description = stringResource(R.string.em_change_icon_of, session.title),
+                modifier = Modifier.size(36.dp),
+            ) {
+                if (session.icon != null) Text(session.icon, fontSize = 15.sp, lineHeight = 15.sp)
+                else LucideIcon(Lucide.MessageSquareText, 15.dp, if (active) Sm.Ink else Sm.Muted)
+            }
+            Spacer(Modifier.width(4.dp))
             Text(
                 session.title,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(vertical = 10.dp),
                 color = if (active) Sm.Ink else Sm.Text,
                 fontSize = 15.sp,
                 lineHeight = 21.sp,

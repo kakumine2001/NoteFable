@@ -208,20 +208,19 @@ export function NotesSidebar({ pages, activeId, busy, home, onHome, onCreate, on
     <aside className="notion-sidebar" data-reorder-list>
       <div className="sidebar-header flex h-14 items-center justify-between px-4">
         <NoteFableLogo />
-        <button type="button" className="notion-icon-button grid" onClick={onClose} aria-label={t("Close sidebar")} title={t("Toggle sidebar (Ctrl+B)")}><PanelLeftClose size={18} strokeWidth={1.75} className="rtl-mirror" /></button>
+        <div className="flex items-center gap-1.5">
+          <button type="button" className="sidebar-header-pill-btn" onClick={onSearch} aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} aria-keyshortcuts="Control+K Meta+K">
+            <Search size={15.5} strokeWidth={1.9} />
+          </button>
+          <button type="button" className="sidebar-header-pill-btn" onClick={onClose} aria-label={t("Close sidebar")} title={t("Toggle sidebar (Ctrl+B)")}>
+            <PanelLeftClose size={16} strokeWidth={1.85} className="rtl-mirror" />
+          </button>
+        </div>
       </div>
       <WorkspaceNav view="pages" onChange={onWorkspaceChange} />
-      <div className="sidebar-top-actions mt-2 flex flex-col gap-0.5 px-2.5">
-        {/* 作れる種類がノートだけなら「New note」（押すとすぐノート）、2 つ以上なら「New」で種類を選ぶ。 */}
-        <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind })} onGenerate={generate()} onImportPptx={importPptx()} className="notion-sidebar-action sidebar-primary-action" menuLabel={t("New page")}>
-          <Plus size={16.5} strokeWidth={1.9} /><span>{kinds.length > 1 ? t("New") : t("New note")}</span>
-          {kinds.length > 1 && <ChevronDown size={14} className="sidebar-primary-chevron" aria-hidden="true" />}
-        </NewPageButton>
+      <div className="sidebar-top-actions mt-0.5 flex flex-col gap-0.5 px-2.5">
         <button type="button" className={`notion-sidebar-action notes-sidebar-home ${home ? "is-active" : ""}`} aria-current={home ? "page" : undefined} onClick={onHome}>
           <House size={16} strokeWidth={1.8} /><span>{t("Home")}</span>
-        </button>
-        <button type="button" className="notion-sidebar-action sidebar-search-trigger" onClick={onSearch} aria-keyshortcuts="Control+K Meta+K">
-          <Search size={16} strokeWidth={1.8} /><span>{t("Search")}</span><kbd className="sidebar-search-hint" aria-hidden="true">{t("Ctrl K")}</kbd>
         </button>
       </div>
       <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">
@@ -363,7 +362,15 @@ export function NotesSidebar({ pages, activeId, busy, home, onHome, onCreate, on
       {deletingGroup && <ConfirmDialog title={t("Delete project?")} confirmLabel={t("Delete project")} error={groupError} onClose={() => setDeletingGroup(null)}
         body={t("“{name}” will be deleted. Its pages are kept and move out of the project.", { name: deletingGroup.name })}
         onConfirm={async () => Boolean(await onDeleteGroup(deletingGroup.id))} />}
-      <SidebarFooter />
+      <SidebarFooter
+        primaryAction={(
+          <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind })} onGenerate={generate()} onImportPptx={importPptx()} className="sidebar-footer-cta" menuLabel={t("New page")}>
+            <Plus size={15.5} strokeWidth={2.2} aria-hidden="true" />
+            <span>{kinds.length > 1 ? t("New") : t("New note")}</span>
+            {kinds.length > 1 && <ChevronDown size={13.5} aria-hidden="true" />}
+          </NewPageButton>
+        )}
+      />
       {picker && pickerPage && (
         <FloatingEmojiPopover position={picker.position} trigger={triggerRef} current={pickerPage.icon} allowUpload
           onChange={async (icon) => { setIconError(""); if (!(await onChangeIcon(pickerPage.id, icon))) setIconError(msg("Could not change the icon. Try again.")); }} onClose={closePicker} />

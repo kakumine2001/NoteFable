@@ -373,14 +373,14 @@ fun NotesDrawerBody(
         sections.forEach { section -> section.roots.forEach { drag.rowAccepts[it.id] = section.kind.wire } }
     }
     Column(modifier) {
-        // 顶部极简扁平操作区：新建 + 搜索，无重色块、无分隔线。
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
+        // 顶部紧凑「新建」行（搜索已收进抽屉顶栏右上角圆钮，与 iOS / Web 一致）。
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
             NewPageMenuAnchor(kinds, stringResource(R.string.ws_new_page), { kind -> onCreate(kind, null) },
                 Modifier.padding(horizontal = 10.dp).fillMaxWidth(),
                 onGenerate = onGenerate?.let { { it(AiGenerateTarget()) } },
                 onImportPptx = onImportPptx?.let { { it(null, null) } }) { open ->
                 Row(
-                    Modifier.fillMaxWidth().height(44.dp)
+                    Modifier.fillMaxWidth().height(42.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = !busy, onClick = open)
                         .semantics { role = Role.Button }
@@ -399,7 +399,6 @@ fun NotesDrawerBody(
                     if (kinds.size > 1) LucideIcon(Lucide.ChevronDown, 14.dp, Sm.Faint)
                 }
             }
-            SidebarSearchRow(onSearch)
         }
 
         Column(

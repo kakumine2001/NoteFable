@@ -3,23 +3,23 @@ import { cleanTitle, extractResponseText, parseTitleOutput } from "./chat-title"
 
 describe("parseTitleOutput", () => {
   it.each([
-    ["🍳 パスタの作り方", "パスタの作り方"],
-    ["📚Rust lifetimes explained.", "Rust lifetimes explained"],
-    ["Title: 🇯🇵 日本旅行のプラン", "日本旅行のプラン"],
-    ["\"❤️ 情人节礼物\"", "情人节礼物"],
-    ["👩‍💻 Prisma の migrate 手順\n補足", "Prisma の migrate 手順"],
-    ["🍳\nパスタの作り方", "パスタの作り方"],
-    ["\"Title: 🍳 パスタ\"", "パスタ"],
-    ["🍳 - パスタ", "パスタ"],
-    ["🍳: パスタ", "パスタ"],
-    ["**🍳 パスタ**", "パスタ"],
-    ["- 🍳 パスタ", "パスタ"],
-    ["🍳🍝 パスタ", "パスタ"],
-    ["⛩ 京都旅行", "京都旅行"],
-    ["#️⃣ Math basics", "Math basics"],
-    ["**#️⃣ Math basics**", "Math basics"],
-  ])("strips stray leading emoji from %j and keeps title without auto icon", (raw, title) => {
-    expect(parseTitleOutput(raw)).toEqual({ icon: null, title });
+    ["🍳 パスタの作り方", "🍳", "パスタの作り方"],
+    ["📚Rust lifetimes explained.", "📚", "Rust lifetimes explained"],
+    ["Title: 🇯🇵 日本旅行のプラン", "🇯🇵", "日本旅行のプラン"],
+    ["\"❤️ 情人节礼物\"", "❤️", "情人节礼物"],
+    ["👩‍💻 Prisma の migrate 手順\n補足", "👩‍💻", "Prisma の migrate 手順"],
+    ["🍳\nパスタの作り方", "🍳", "パスタの作り方"],
+    ["\"Title: 🍳 パスタ\"", "🍳", "パスタ"],
+    ["🍳 - パスタ", "🍳", "パスタ"],
+    ["🍳: パスタ", "🍳", "パスタ"],
+    ["**🍳 パスタ**", "🍳", "パスタ"],
+    ["- 🍳 パスタ", "🍳", "パスタ"],
+    ["🍳🍝 パスタ", "🍳", "パスタ"],
+    ["⛩ 京都旅行", "⛩", "京都旅行"],
+    ["#️⃣ Math basics", "#️⃣", "Math basics"],
+    ["**#️⃣ Math basics**", "#️⃣", "Math basics"],
+  ])("splits %j into icon and title", (raw, icon, title) => {
+    expect(parseTitleOutput(raw)).toEqual({ icon, title });
   });
 
   it("keeps the title without an icon when the output has no leading emoji", () => {
@@ -28,8 +28,8 @@ describe("parseTitleOutput", () => {
     expect(parseTitleOutput("© 2024 plan")).toEqual({ icon: null, title: "© 2024 plan" });
   });
 
-  it("returns null title and no icon when only an emoji or empty string came back", () => {
-    expect(parseTitleOutput("🍳")).toEqual({ icon: null, title: null });
+  it("keeps the icon when only an emoji came back", () => {
+    expect(parseTitleOutput("🍳")).toEqual({ icon: "🍳", title: null });
     expect(parseTitleOutput("")).toEqual({ icon: null, title: null });
   });
 });

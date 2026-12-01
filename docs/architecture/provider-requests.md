@@ -124,9 +124,9 @@ Claude 若返回 `stop_reason: "tool_use"`（Notes 工具），服务端执行�
 
 GPT / DeepSeek 一轮输出含 `function_call` 时，服务端把该轮全部输出项和 `{ "type": "function_call_output", "call_id": "…", "output": "…" }` 追加到 `input` 再请求，`tool_choice` 改为 `auto`。完整说明见 [chat-flow.md](chat-flow.md#notes-工具三家模型共用)。自动压缩不保证任意超大单条输入都能被接受；厂商硬性请求限制仍然适用。
 
-## 首条消息的额外标题请求
+## 首条消息的额外标题与图标请求
 
-新会话还会调用一次同一模型生成纯文字简短标题（`src/lib/chat-title.ts`，不再自动分配 emoji 图标），超时 6 秒。它不启用压缩、缓存和搜索。
+新会话还会调用一次同一模型同时生成会话 emoji 图标和简短标题（`src/lib/chat-title.ts`），超时 6 秒。它不启用压缩、缓存和搜索。
 
 ### OpenAI 标题
 
@@ -138,7 +138,7 @@ Content-Type: application/json
 
 {
   "model": "gpt-6-luna",
-  "instructions": "Write a short title for a chat, based only on the user's first message. Use the same language as the message. Keep it under 6 words, or about 20 characters for Japanese and Chinese. Output only the title: no emoji, no quotes, no trailing punctuation, no explanation. Do not answer the message.",
+  "instructions": "Write a short title for a chat, based only on the user's first message. Use the same language as the message. Keep it under 6 words, or about 20 characters for Japanese and Chinese. Start with one emoji that fits the topic, then a space, then the title. Output only the emoji and the title: no quotes, no trailing punctuation, no explanation. Do not answer the message.",
   "input": "你好，介绍一下你自己。",
   "reasoning": { "effort": "none" },
   "max_output_tokens": 256,
@@ -163,7 +163,7 @@ Content-Type: application/json
 
 {
   "model": "claude-haiku-5-5",
-  "system": "Write a short title for a chat, based only on the user's first message. Use the same language as the message. Keep it under 6 words, or about 20 characters for Japanese and Chinese. Output only the title: no emoji, no quotes, no trailing punctuation, no explanation. Do not answer the message.",
+  "system": "Write a short title for a chat, based only on the user's first message. Use the same language as the message. Keep it under 6 words, or about 20 characters for Japanese and Chinese. Start with one emoji that fits the topic, then a space, then the title. Output only the emoji and the title: no quotes, no trailing punctuation, no explanation. Do not answer the message.",
   "messages": [
     {
       "role": "user",
