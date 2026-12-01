@@ -351,24 +351,24 @@ private struct DrawerPanel: View {
     }
 }
 
-/// 抽屉底部悬浮操作栏（Claude / ChatGPT 风格）：列表经平滑渐隐没入底部，左侧 Liquid Glass 账号胶囊，右侧高对比新建聊天胶囊（点按新建聊天，长按打开完整新建菜单）。
+/// 抽屉底部悬浮操作栏（Claude 风格）：列表经平滑渐隐没入底部；登录后左侧为圆形玻璃头像按钮，右侧为舒展的高对比「+ 新聊天」胶囊（点按新建聊天，长按打开完整新建菜单）。
 private struct DrawerFooter: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
 
     var body: some View {
         let account = app.account.state
-        let showGuestSettings = !account.configured || account.user == nil
-        HStack(spacing: NFChromeMetrics.gap) {
+        let signedIn = account.configured && account.user != nil
+        let showGuestSettings = !signedIn
+        HStack(spacing: 12) {
             NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
                 HStack(spacing: NFChromeMetrics.gap) {
-                    AccountRow(glassStyle: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    AccountRow(glassStyle: true, compactAvatar: true)
                     if showGuestSettings {
                         NFGlassIconButton(
                             Lucide.settings,
                             label: L("acct_settings"),
-                            size: 42,
+                            size: 44,
                             iconSize: 17,
                             solidFill: Sm.surface,
                             stroke: Sm.border
@@ -378,9 +378,13 @@ private struct DrawerFooter: View {
                     }
                 }
             }
+            if signedIn {
+                Spacer(minLength: 4)
+            }
             newActionButton
+                .layoutPriority(1)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.top, 18)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -436,12 +440,13 @@ private struct DrawerFooter: View {
             HStack(spacing: 6) {
                 LucideIcon(Lucide.plus, size: 16, strokeWidth: 2.2, color: Sm.onInk)
                 Text(L("new_chat"))
-                    .font(.nf(14.5, weight: 620))
+                    .font(.nf(15, weight: 620))
                     .foregroundStyle(Sm.onInk)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 42)
+            .padding(.horizontal, 18)
+            .frame(height: 44)
             .background(Sm.ink, in: Capsule())
             .contentShape(Capsule())
             .contentShape(.contextMenuPreview, Capsule())
@@ -520,8 +525,8 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
     }
 
     private static var maxWidth: CGFloat { 308 }
-    private static var scrim: Color { Color(light: 0x2E0F172A, dark: 0x66000000) }
-    private static var drawerShadow: Color { Color(light: 0x220F172A, dark: 0x80000000) }
+    private static var scrim: Color { Color(light: 0x0A0F172A, dark: 0x40000000) }
+    private static var drawerShadow: Color { Color(light: 0x160F172A, dark: 0x70000000) }
 
     init(
         isOpen: Binding<Bool>,
@@ -572,9 +577,10 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                 ? -(1 - dockFactor) * (dockedWidth + 24)
                 : -(1 - drawerFactor) * (drawerWidth * 0.25)
             let contentWidth = layoutDocked ? max(0, proxy.size.width - dockFactor * dockedWidth) : proxy.size.width
-            // 窄屏推开式抽屉（Claude / ChatGPT 风格）：主界面随抽屉平滑向右推开并带 28pt 圆角，底栏随主界面移出，绝不透出。
+            // 窄屏推开式抽屉（Claude / ChatGPT 风格）：主界面上下顶满全屏高度并平滑向右推开、带 38pt 大圆角，底栏随主界面移出，绝不透出。
             let contentOffsetX = layoutDocked ? dockFactor * dockedWidth : drawerFactor * drawerWidth
-            let pushCornerRadius: CGFloat = layoutDocked ? 0 : drawerFactor * 28
+            let pushCornerRadius: CGFloat = layoutDocked ? 0 : drawerFactor * 38
+            let pushed = !layoutDocked && drawerFactor > 0.01
             let openMode = DrawerSwipeLogic.openMode(
                 docked: layoutDocked,
                 isOpen: isOpen,
@@ -620,34 +626,36 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                 content
                     .frame(width: contentWidth, height: proxy.size.height)
                     .overlay {
-                        if !layoutDocked && drawerFactor > 0.01 {
+                        if pushed {
                             RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous)
                                 .strokeBorder(Sm.border, lineWidth: hairline)
+                                .padding(EdgeInsets(top: -proxy.safeAreaInsets.top, leading: 0, bottom: -proxy.safeAreaInsets.bottom, trailing: 0))
                                 .allowsHitTesting(false)
                         }
                     }
                     .mask {
-                        // 关闭或宽屏常驻时四边外扩 120pt 保留状态栏、底部 TabView 与悬浮栏玻璃边缘；仅在窄屏推开抽屉期间裁出 28pt 圆角。
+                        // 关闭或宽屏常驻时四边外扩 120pt 保留状态栏、底部 TabView 与悬浮栏玻璃边缘；窄屏推开抽屉时上下顶满安全区外全屏高度并裁出 38pt 圆角。
                         RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous)
                             .padding(EdgeInsets(
-                                top: (!layoutDocked && drawerFactor > 0.01) ? 0 : -120,
-                                leading: ((layoutDocked && dockFactor > 0.01) || (!layoutDocked && drawerFactor > 0.01)) ? 0 : -120,
-                                bottom: (!layoutDocked && drawerFactor > 0.01) ? 0 : -120,
+                                top: pushed ? -proxy.safeAreaInsets.top : -120,
+                                leading: ((layoutDocked && dockFactor > 0.01) || pushed) ? 0 : -120,
+                                bottom: pushed ? -proxy.safeAreaInsets.bottom : -120,
                                 trailing: -120
                             ))
                     }
                     .overlay {
-                        // 推开后在主界面边缘提供点击/滑动关闭遮罩。
+                        // 推开后在主界面边缘提供清爽轻蒙层与点击/滑动关闭。
                         Self.scrim
-                            .opacity(layoutDocked ? 0 : drawerFactor * 0.65)
+                            .opacity(layoutDocked ? 0 : drawerFactor)
                             .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
+                            .padding(EdgeInsets(top: -proxy.safeAreaInsets.top, leading: 0, bottom: -proxy.safeAreaInsets.bottom, trailing: 0))
                             .contentShape(Rectangle())
                             .onTapGesture { isOpen = false }
                             .gesture(closeGesture(width: drawerWidth, rtl: rtl))
                             .allowsHitTesting(!layoutDocked && (isOpen || shown > 0 || closeDrag == .active))
                             .accessibilityHidden(true)
                     }
-                    .shadow(color: (!layoutDocked && drawerFactor > 0.01) ? Self.drawerShadow : .clear, radius: 22, x: -4, y: 0)
+                    .shadow(color: pushed ? Self.drawerShadow : .clear, radius: 24, x: -4, y: 0)
                     .offset(x: contentOffsetX)
                     .background {
                         DrawerOpenGestureProbe(

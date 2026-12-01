@@ -39,7 +39,7 @@ function LanguageSettings({ user }: { user: AccountUser | null }) {
   // Guest: follow the local device preference (or in-flight target).
   const checked = user ? (saved ?? null) : (target ?? preference);
   const valueText = checked === "auto"
-    ? t("Auto (current: {language})", { language: LOCALE_NAMES[locale] })
+    ? t("Auto detect")
     : LOCALE_NAMES[checked ?? locale];
   const retryTarget = user ? saved : (failedTarget ?? checked);
 

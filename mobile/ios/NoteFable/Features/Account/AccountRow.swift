@@ -2,15 +2,16 @@ import SwiftUI
 
 // 侧栏最下面账号的那一块（网页 SidebarFooter 的左半边，Android AccountUi.kt 的 SignInButton / ProfileRow）。
 
-/// 侧栏底部的账号：服务端开了登录才显示。未登录是"登录"按钮（点了打开登录窗口），登录后是账号行（点了打开设置）。
-/// 占满给它的宽度，没有内容时也占着。
+/// 侧栏底部的账号：服务端开了登录才显示。未登录是"登录"按钮（点了打开登录窗口），登录后是账号行（或 Claude 风格圆形头像按钮，点了打开设置）。
 struct AccountRow: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
     private let glassStyle: Bool
+    private let compactAvatar: Bool
 
-    init(glassStyle: Bool = false) {
+    init(glassStyle: Bool = false, compactAvatar: Bool = false) {
         self.glassStyle = glassStyle
+        self.compactAvatar = compactAvatar
     }
 
     var body: some View {
@@ -18,14 +19,55 @@ struct AccountRow: View {
         Group {
             if account.configured {
                 if let user = account.user {
-                    AccountProfileRow(user: user, glassStyle: glassStyle) { router.openSettings() }
+                    if compactAvatar {
+                        AccountAvatarButton(user: user, glassStyle: glassStyle) { router.openSettings() }
+                    } else {
+                        AccountProfileRow(user: user, glassStyle: glassStyle) { router.openSettings() }
+                    }
                 } else {
                     // 网页 SignInButton：只放"登录"，点了打开登录窗口（SignInDialog）。
                     SignInButton(subtle: true, glassStyle: glassStyle) { router.openSignIn() }
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: compactAvatar && account.user != nil ? nil : .infinity, alignment: .leading)
+    }
+}
+
+/// 登录后侧栏底部的圆形玻璃头像按钮（Claude 风格）：仅显示头像，点按打开设置，把横向空间留给旁边的「+ 新聊天」胶囊。
+private struct AccountAvatarButton: View {
+    let user: AccountUser
+    let glassStyle: Bool
+    let action: () -> Void
+    @Environment(\.nfChromePath) private var chromePath
+
+    var body: some View {
+        let name = user.rowName ?? L("account")
+        Button(action: action) {
+            UserAvatar(user: user, size: 34)
+                .frame(width: 44, height: 44)
+                .modifier(AccountCircleGlassModifier(enabled: glassStyle))
+        }
+        .buttonStyle(.pressable(
+            pressedBackground: glassStyle ? nil : Sm.hover,
+            cornerRadius: 22,
+            scale: (glassStyle && chromePath != .native) ? 0.96 : 1
+        ))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name + " · " + L("acct_settings"))
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+private struct AccountCircleGlassModifier: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.nfGlassBackground(.interactive, in: Circle(), solidFill: Sm.surface, stroke: Sm.border)
+        } else {
+            content
+        }
     }
 }
 

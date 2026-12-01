@@ -244,7 +244,7 @@ private fun LanguageName(option: AppLanguage.Preference, modifier: Modifier, fon
 
 @Composable
 internal fun languageLabel(option: AppLanguage.Preference): String =
-    if (option == AppLanguage.Preference.Auto) stringResource(R.string.language_auto_current, AppLanguage.nativeName(showingLanguage()).orEmpty())
+    if (option == AppLanguage.Preference.Auto) stringResource(R.string.language_auto)
     else AppLanguage.nativeName(option).orEmpty()
 
 /** 未登录时在设置里选了语言：马上换 App 的语言（只改本机）。按系统语言显示中选了同一种语言，也当作选择存下来，和网页一样。 */

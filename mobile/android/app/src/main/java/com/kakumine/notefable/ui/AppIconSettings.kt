@@ -47,6 +47,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -274,13 +275,14 @@ internal fun AppIconSettings(editor: AppIconEditor, onPickImage: () -> Unit) {
                 AppIcon(24.dp, Sm.Ink, icon, animated = true)
             }
         }
-        FlowRow(
+        Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SettingsChip(Lucide.Smile, stringResource(R.string.app_icon_choose_character)) { editor.picking = !editor.picking }
-            SettingsChip(Lucide.ImagePlus, stringResource(R.string.app_icon_upload_image), onClick = onPickImage)
+            AppIconActionButton(Lucide.Smile, stringResource(R.string.app_icon_choose_character), Modifier.weight(1f)) {
+                editor.picking = !editor.picking
+            }
+            AppIconActionButton(Lucide.ImagePlus, stringResource(R.string.app_icon_upload_image), Modifier.weight(1f), onClick = onPickImage)
         }
         editor.error?.let {
             val text = when (it) {
@@ -297,6 +299,26 @@ internal fun AppIconSettings(editor: AppIconEditor, onPickImage: () -> Unit) {
                 onClose = { editor.picking = false },
             )
         }
+    }
+}
+
+@Composable
+private fun AppIconActionButton(icon: List<String>, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp)).background(Sm.Hover)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        LucideIcon(icon, 15.dp, Sm.Muted)
+        Text(
+            label,
+            color = Sm.Text,
+            fontSize = 14.sp,
+            fontWeight = FontWeight(520),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

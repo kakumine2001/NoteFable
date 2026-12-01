@@ -20,7 +20,7 @@ struct LanguageSettingsRowView: View {
         let showing = app.language.active
         let row = user.map { LanguageSettingsRow(user: $0, showing: showing) }
         let shown = row?.shown ?? app.language.preference
-        let label = languageLabel(shown, showing: showing)
+        let label = shown == .auto ? L("language_auto") : languageLabel(shown, showing: showing)
         let fill = chromePath == .solid ? Sm.surface : Sm.hover
         let stroke: Color = menuOpen ? Sm.blue : (chromePath == .solid ? Sm.borderStrong : .clear)
         VStack(alignment: .leading, spacing: 0) {
@@ -38,8 +38,8 @@ struct LanguageSettingsRowView: View {
                         Text(label)
                             .font(.nf(15))
                             .foregroundStyle(Sm.text)
-                            .lineLimit(3)
-                            .multilineTextAlignment(.leading)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             // 语言名按它自己的语言排版（网页 lang=）。
                             .environment(\.locale, Locale(identifier: shown.tag ?? showing.tag ?? "en"))
                         LucideIcon(Lucide.chevronsUpDown, size: 14, color: Sm.faint)

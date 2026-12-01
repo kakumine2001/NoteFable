@@ -54,12 +54,16 @@ struct AppIconSettings: View {
             .padding(.vertical, 10)
             .frame(minHeight: 56)
 
-            // 一行放得下就并排，放不下就各占一行（网页 flex-wrap）。
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { chips(picking: picking) }
-                VStack(alignment: .leading, spacing: 8) { chips(picking: picking) }
+            // 等宽双栏对称操作按钮（铺满卡片宽度，不留右侧空白；超宽字号时自动折成等宽两行）。
+            HStack(spacing: 8) {
+                iconActionButton(L("app_icon_choose_character"), icon: Lucide.smile) {
+                    model.setAppIconPicking(!picking)
+                }
+                iconActionButton(L("app_icon_upload_image"), icon: Lucide.imagePlus) {
+                    model.pickPhoto()
+                    pickerShown = true
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.bottom, 14)
 
@@ -94,13 +98,22 @@ struct AppIconSettings: View {
         }
     }
 
-    @ViewBuilder
-    private func chips(picking: Bool) -> some View {
-        SettingsChip(L("app_icon_choose_character"), icon: Lucide.smile) { model.setAppIconPicking(!picking) }
-        SettingsChip(L("app_icon_upload_image"), icon: Lucide.imagePlus) {
-            model.pickPhoto()
-            pickerShown = true
+    private func iconActionButton(_ title: String, icon: [String], action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                LucideIcon(icon, size: 15, color: Sm.muted)
+                Text(title)
+                    .font(.nf(14, weight: 520))
+                    .foregroundStyle(Sm.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(Sm.hover, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+        .buttonStyle(.pressable(pressedBackground: Sm.active, cornerRadius: 12, scale: 0.98))
     }
 
     /// 现在选着的预设角色；用的是上传的图片时没有。
