@@ -260,24 +260,17 @@ Vercel の `iad1` と Neon の `aws-us-east-1` はどちらも米国東部にあ
 
 ### ローカルでの起動
 
-Node.js 24.x を使う（Vercel と同じ）。先に `.env` とローカルの PostgreSQL を用意してから、アプリを起動する。
+Node.js 24.x を使う（Vercel と同じ）。先に `.env` を用意してから、アプリを起動する。
 
-現在の開発環境は Docker Desktop 内の `notefable-pg18-dev` コンテナ（PostgreSQL 18.4、ポート 5432）を使っている。先に Docker Desktop を開いてから、コンテナを起動する：
+現在の開発環境は Neon の独立ブランチ `local/notefable`（PostgreSQL 18、データベース `neondb`、スキーマ `notefable`）に接続しており、本番ブランチ `production` とは分離されている。ローカルの Docker PostgreSQL コンテナを起動する必要はない。
 
-```bash
-docker start notefable-pg18-dev
-docker exec notefable-pg18-dev pg_isready
-```
-
-ローカルは独立した `notefable` データベース、本番は Neon の `neondb` データベースを使い、どちらもテーブルは `notefable` スキーマにある（コードで固定）。新しいマシンでは独立したデータベースとアカウントを自分で用意する必要がある。上のコマンドは既存のコンテナを起動するだけである。
-
-ローカルの `.env` の接続例：
+`.env` の接続例：
 
 ```bash
-DATABASE_URL="postgresql://user:password@localhost:5432/notefable"
+DATABASE_URL="postgresql://user:password@ep-...-pooler.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require"
 ```
 
-`DATABASE_URL` がローカルのデータベースを指していることを確認してから実行する：
+`DATABASE_URL` が開発ブランチを指していることを確認してから実行する：
 
 ```bash
 npm ci
@@ -289,7 +282,7 @@ npm run dev
 既定のアクセス先：`http://localhost:3000`
 
 > **トラブルシューティングのヒント**：
-> - ページは開けるのに `/api/sessions` が `503 Database is unavailable.` を返すときは、Docker Desktop、データベースのコンテナ、接続先を確認する（ページが読み込めてもデータベースに接続できているとは限らない）。
+> - ページは開けるのに `/api/sessions` が `503 Database is unavailable.` を返すときは、ネットワーク接続、Neon ブランチの状態、接続先を確認する（ページが読み込めてもデータベースに接続できているとは限らない）。
 > - アプリは `.env.local` の同名の変数を優先して読み、Prisma CLI は `dotenv/config` を通じて `.env` を読む。`DATABASE_URL` は `.env` またはプロセスの環境変数にまとめて置き、`.env.local` で別のデータベースに上書きしないこと。
 
 ### 環境変数
