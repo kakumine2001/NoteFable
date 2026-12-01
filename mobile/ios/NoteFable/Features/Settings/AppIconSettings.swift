@@ -54,14 +54,25 @@ struct AppIconSettings: View {
             .padding(.vertical, 10)
             .frame(minHeight: 56)
 
-            // 等宽双栏对称操作按钮（铺满卡片宽度，不留右侧空白；超宽字号时自动折成等宽两行）。
-            HStack(spacing: 8) {
-                iconActionButton(L("app_icon_choose_character"), icon: Lucide.smile) {
-                    model.setAppIconPicking(!picking)
+            // 对称铺满卡片宽度的操作按钮：单行放得下时双栏并排，长语种或大字号下自动折成等宽满行两列。
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    iconActionButton(L("app_icon_choose_character"), icon: Lucide.smile, singleLine: true) {
+                        model.setAppIconPicking(!picking)
+                    }
+                    iconActionButton(L("app_icon_upload_image"), icon: Lucide.imagePlus, singleLine: true) {
+                        model.pickPhoto()
+                        pickerShown = true
+                    }
                 }
-                iconActionButton(L("app_icon_upload_image"), icon: Lucide.imagePlus) {
-                    model.pickPhoto()
-                    pickerShown = true
+                VStack(spacing: 8) {
+                    iconActionButton(L("app_icon_choose_character"), icon: Lucide.smile, singleLine: false) {
+                        model.setAppIconPicking(!picking)
+                    }
+                    iconActionButton(L("app_icon_upload_image"), icon: Lucide.imagePlus, singleLine: false) {
+                        model.pickPhoto()
+                        pickerShown = true
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -98,19 +109,21 @@ struct AppIconSettings: View {
         }
     }
 
-    private func iconActionButton(_ title: String, icon: [String], action: @escaping () -> Void) -> some View {
+    private func iconActionButton(_ title: String, icon: [String], singleLine: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 LucideIcon(icon, size: 15, color: Sm.muted)
                 Text(title)
                     .font(.nf(14, weight: 520))
                     .foregroundStyle(Sm.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(singleLine ? 1 : 2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: singleLine, vertical: !singleLine)
             }
             .padding(.horizontal, 12)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
-            .frame(height: 40)
+            .frame(minHeight: 40)
             .background(Sm.hover, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.pressable(pressedBackground: Sm.active, cornerRadius: 12, scale: 0.98))

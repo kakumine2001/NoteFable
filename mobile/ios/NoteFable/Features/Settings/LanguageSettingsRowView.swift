@@ -38,7 +38,8 @@ struct LanguageSettingsRowView: View {
                         Text(label)
                             .font(.nf(15))
                             .foregroundStyle(Sm.text)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.trailing)
                             .minimumScaleFactor(0.85)
                             // 语言名按它自己的语言排版（网页 lang=）。
                             .environment(\.locale, Locale(identifier: shown.tag ?? showing.tag ?? "en"))
@@ -60,7 +61,7 @@ struct LanguageSettingsRowView: View {
                 }
                 .accessibilityLabel(L("language_current", label))
                 .languageMenu(isPresented: $menuOpen)
-                .frame(maxWidth: 200, alignment: .trailing)
+                .frame(maxWidth: 220, alignment: .trailing)
                 .layoutPriority(1)
             }
             .padding(.horizontal, 16)

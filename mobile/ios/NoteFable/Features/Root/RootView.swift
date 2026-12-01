@@ -360,7 +360,7 @@ private struct DrawerFooter: View {
         let account = app.account.state
         let signedIn = account.configured && account.user != nil
         let showGuestSettings = !signedIn
-        HStack(spacing: 12) {
+        HStack(spacing: signedIn ? 12 : NFChromeMetrics.gap) {
             NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
                 HStack(spacing: NFChromeMetrics.gap) {
                     AccountRow(glassStyle: true, compactAvatar: true)
@@ -368,7 +368,7 @@ private struct DrawerFooter: View {
                         NFGlassIconButton(
                             Lucide.settings,
                             label: L("acct_settings"),
-                            size: 44,
+                            size: 42,
                             iconSize: 17,
                             solidFill: Sm.surface,
                             stroke: Sm.border
@@ -381,8 +381,8 @@ private struct DrawerFooter: View {
             if signedIn {
                 Spacer(minLength: 4)
             }
-            newActionButton
-                .layoutPriority(1)
+            newActionButton(compact: !signedIn)
+                .layoutPriority(signedIn ? 1 : 0)
         }
         .padding(.horizontal, 14)
         .padding(.top, 18)
@@ -403,7 +403,7 @@ private struct DrawerFooter: View {
         }
     }
 
-    private var newActionButton: some View {
+    private func newActionButton(compact: Bool) -> some View {
         let kinds = app.notes.state.kinds
         let notesBusy = app.notes.state.busy || app.notes.state.loading
         return Menu {
@@ -438,15 +438,15 @@ private struct DrawerFooter: View {
             }
         } label: {
             HStack(spacing: 6) {
-                LucideIcon(Lucide.plus, size: 16, strokeWidth: 2.2, color: Sm.onInk)
+                LucideIcon(Lucide.plus, size: compact ? 15 : 16, strokeWidth: 2.2, color: Sm.onInk)
                 Text(L("new_chat"))
-                    .font(.nf(15, weight: 620))
+                    .font(.nf(compact ? 14 : 15, weight: 620))
                     .foregroundStyle(Sm.onInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .padding(.horizontal, 18)
-            .frame(height: 44)
+            .padding(.horizontal, compact ? 12 : 18)
+            .frame(height: compact ? 42 : 44)
             .background(Sm.ink, in: Capsule())
             .contentShape(Capsule())
             .contentShape(.contextMenuPreview, Capsule())
@@ -644,14 +644,14 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                             ))
                     }
                     .overlay {
-                        // 推开后在主界面边缘提供清爽轻蒙层与点击/滑动关闭。
+                        // 推开后在主界面边缘提供清爽轻蒙层与点击/滑动关闭；命中区域须先于负 padding 铺满安全区外全屏高度。
                         Self.scrim
                             .opacity(layoutDocked ? 0 : drawerFactor)
                             .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
-                            .padding(EdgeInsets(top: -proxy.safeAreaInsets.top, leading: 0, bottom: -proxy.safeAreaInsets.bottom, trailing: 0))
                             .contentShape(Rectangle())
                             .onTapGesture { isOpen = false }
                             .gesture(closeGesture(width: drawerWidth, rtl: rtl))
+                            .padding(EdgeInsets(top: -proxy.safeAreaInsets.top, leading: 0, bottom: -proxy.safeAreaInsets.bottom, trailing: 0))
                             .allowsHitTesting(!layoutDocked && (isOpen || shown > 0 || closeDrag == .active))
                             .accessibilityHidden(true)
                     }
