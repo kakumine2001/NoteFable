@@ -325,4 +325,30 @@ class SidebarViewModelTest {
         assertFalse(sidebar.state.value.reorderBusy)
         assertEquals("p1", chat.state.value.sessions.first { it.id == "b" }.projectId)
     }
+
+    @Test
+    fun `sections collapse, toggle, and auto-expand on project creation or drop`() = runTest(dispatcher) {
+        val (_, sidebar, _) = setup(listOf(SessionSummary("a", "A", projectId = "p1"), SessionSummary("b", "B")))
+        sidebar.toggleSection("chats")
+        assertTrue("chats" in sidebar.state.value.collapsedSections)
+        sidebar.toggleSection("chats")
+        assertFalse("chats" in sidebar.state.value.collapsedSections)
+
+        sidebar.toggleSection("projects")
+        assertTrue("projects" in sidebar.state.value.collapsedSections)
+        assertNull(sidebar.createProject("Three").second)
+        assertFalse("projects" in sidebar.state.value.collapsedSections)
+
+        sidebar.toggleSection("chats")
+        sidebar.dropIntoProject("a", null)
+        advanceUntilIdle()
+        assertFalse("chats" in sidebar.state.value.collapsedSections)
+
+        sidebar.toggleSection("projects")
+        sidebar.toggleProject("p1")
+        sidebar.dropIntoProject("b", "p1")
+        advanceUntilIdle()
+        assertFalse("projects" in sidebar.state.value.collapsedSections)
+        assertFalse("p1" in sidebar.state.value.collapsed)
+    }
 }

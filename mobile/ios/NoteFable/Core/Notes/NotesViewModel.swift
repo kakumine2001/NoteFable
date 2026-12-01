@@ -428,7 +428,7 @@ final class NotesViewModel {
                 if let parentId {
                     expand(parentId)
                 } else if let groupId {
-                    if state.collapsed.contains(groupId) { toggleGroup(groupId) }
+                    openGroup(groupId)
                 } else {
                     openSection(state.sectionKind(of: page))
                 }
@@ -1087,7 +1087,12 @@ final class NotesViewModel {
     func createGroup(_ name: String) async -> NoteGroupSummary? {
         await groupAction { [self] in
             let group = try await backend.createGroup(name: name)
-            return Applied(apply: { self.update { $0.groups = $0.groups.filter { $0.id != group.id } + [group] } }, value: group)
+            return Applied(apply: {
+                self.update {
+                    $0.groups = $0.groups.filter { $0.id != group.id } + [group]
+                    $0.projectsCollapsed = false
+                }
+            }, value: group)
         }
     }
 
@@ -1164,7 +1169,10 @@ final class NotesViewModel {
     func moveNote(_ pageId: String, groupId: String?) async -> Bool {
         await groupAction { [self] in
             let moved = Set(try await backend.moveNote(id: pageId, groupId: groupId)).union([pageId])
-            return Applied(apply: { self.update { $0.pages = Self.movedToGroup($0.pages, pageId, moved, groupId) } }, value: true)
+            return Applied(apply: {
+                self.update { $0.pages = Self.movedToGroup($0.pages, pageId, moved, groupId) }
+                if let groupId { self.openGroup(groupId) }
+            }, value: true)
         } ?? false
     }
 
@@ -1343,7 +1351,7 @@ final class NotesViewModel {
         if let parentId = page.parentId {
             expand(parentId)
         } else if let groupId = page.groupId {
-            if state.collapsed.contains(groupId) { toggleGroup(groupId) }
+            openGroup(groupId)
         } else {
             openSection(state.sectionKind(of: page))
         }
@@ -1595,7 +1603,7 @@ final class NotesViewModel {
             if owner != identity { return }
             if failure == nil {
                 commit(owner) { update { $0.pages = Self.movedToGroup($0.pages, id, moved, groupId) } }
-                if let groupId, state.collapsed.contains(groupId) { toggleGroup(groupId) }
+                if let groupId { openGroup(groupId) }
                 // 移出项目的页面回到自己类型的分区：分区折叠着就展开（网页 setSectionOpen）。
                 if groupId == nil, let page = state.pages.first(where: { $0.id == id }) { openSection(state.sectionKind(of: page)) }
             }
@@ -1615,6 +1623,23 @@ final class NotesViewModel {
         if next.contains(id) { next.remove(id) } else { next.insert(id) }
         prefs.collapsedGroups = next
         update { $0.collapsed = next }
+    }
+
+    private func openGroup(_ id: String) {
+        if state.collapsed.contains(id) { toggleGroup(id) }
+        expandProjectsSection()
+    }
+
+    func toggleFavoritesSection() {
+        update { $0.favoritesCollapsed.toggle() }
+    }
+
+    func toggleProjectsSection() {
+        update { $0.projectsCollapsed.toggle() }
+    }
+
+    func expandProjectsSection() {
+        if state.projectsCollapsed { update { $0.projectsCollapsed = false } }
     }
 
     /// 折叠 / 展开分区（网页 notes-sidebar 的分区标题）。

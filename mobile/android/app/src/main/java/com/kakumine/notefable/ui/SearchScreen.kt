@@ -613,21 +613,19 @@ internal fun Modifier.revealFlash(flash: RevealFlash?): Modifier {
 
 /**
  * 侧栏的 Search 行（网页 .notion-sidebar-action.sidebar-search-trigger，手机）：紧接在"新建"按钮下面，
- * 左右 10、高 42、圆角 8.5、白面（深色浅透底）+ 1dp 强细框、搜索图标 15 + 间距 8.8 + 15sp/500 高对比次级字。右侧的 Ctrl K 提示在触屏上不显示。
+ * 与主操作同款无边框扁平行（高 44、圆角 10、搜索图标 16 + 间距 10 + 15sp/480 字）。
  */
 @Composable
 internal fun SidebarSearchRow(onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.5.dp)
-    val bg = Sm.pick(Sm.Surface, Color(0x0EFFFFFF))
+    val shape = RoundedCornerShape(10.dp)
     Row(
-        Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(42.dp).clip(shape)
-            .background(bg).border(1.dp, Sm.BorderStrong, shape)
-            .clickable(onClick = onClick).semantics { role = Role.Button }.padding(horizontal = 10.dp),
+        Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(44.dp).clip(shape)
+            .clickable(onClick = onClick).semantics { role = Role.Button }.padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        LucideIcon(Lucide.Search, 15.dp, Sm.TabMuted)
-        Text(stringResource(R.string.search), color = Sm.TabMuted, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+        LucideIcon(Lucide.Search, 16.dp, Sm.Muted)
+        Text(stringResource(R.string.search), color = Sm.Text, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight(480))
     }
 }
 

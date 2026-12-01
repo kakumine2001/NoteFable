@@ -1,92 +1,10 @@
 import SwiftUI
 
-// 侧栏聊天部分的行和小部件（Android ui/ChatSidebar.kt 的 SessionRow / ProjectRow / SectionLabel / ProjectsHeading / RowAction）。
+// 侧栏聊天部分的行和小部件（#287 极简纯文字聊天行 + 单一安静项目菜单）。
 
-// MARK: - 小标题和说明
+// MARK: - 小字说明
 
-/// 分区小标题的字（网页 `.chat-section-label`：高对比 UI 字体 13 / 620）。
-private struct SectionLabelText: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(.nf(13, weight: 620))
-            .nfLineHeight(18, fontSize: 13)
-            .foregroundStyle(Sm.sectionTitle)
-            .lineLimit(1)
-    }
-}
-
-/// `.chat-section-label`：徽章 + 高对比标题 + 数量胶囊，整行宽。"Pinned"、"Chats"。
-struct ChatSectionLabel: View {
-    private let text: String
-    private let badgeIcon: [String]
-    private let badgeBackground: Color
-    private let badgeIconColor: Color
-    private let badgeBorder: Color?
-    private let count: Int
-
-    init(
-        _ text: String,
-        badgeIcon: [String],
-        badgeBackground: Color,
-        badgeIconColor: Color,
-        badgeBorder: Color? = nil,
-        count: Int = 0
-    ) {
-        self.text = text
-        self.badgeIcon = badgeIcon
-        self.badgeBackground = badgeBackground
-        self.badgeIconColor = badgeIconColor
-        self.badgeBorder = badgeBorder
-        self.count = count
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            SidebarSectionBadge(icon: badgeIcon, background: badgeBackground, iconColor: badgeIconColor, border: badgeBorder)
-            SectionLabelText(text: text)
-            if count > 0 {
-                NotesCountPill(count: count)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 6)
-        .padding(.bottom, 6)
-        .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// `.chat-project-heading`：与小标题同款，带文件夹徽章与数量胶囊，右侧“新项目”＋（40 的按钮，图标 15）。
-struct ChatProjectsHeading: View {
-    private let count: Int
-    private let onCreate: () -> Void
-
-    init(count: Int = 0, onCreate: @escaping () -> Void) {
-        self.count = count
-        self.onCreate = onCreate
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            SidebarSectionBadge(icon: Lucide.folder, background: Sm.countBg, iconColor: Sm.sectionTitle)
-            SectionLabelText(text: L("projects"))
-                .accessibilityAddTraits(.isHeader)
-            if count > 0 {
-                NotesCountPill(count: count)
-            }
-            Spacer(minLength: 0)
-            NFIconButton(Lucide.plus, label: L("new_project"), iconSize: 15, color: Sm.tabMuted, action: onCreate)
-                .padding(.vertical, -4.8)
-        }
-        .padding(.leading, 6)
-        .padding(.trailing, 2)
-        .padding(.bottom, 4)
-    }
-}
-
-/// 列表里的小字说明（12 / 行高 16，左右 8）：项目读取失败、"No chats"。
+/// 列表里的小字说明（12 / 行高 16，左右 12）：项目读取失败、"No chats"。
 struct SidebarSmallNote: View {
     private let text: String
     private let color: Color
@@ -105,17 +23,15 @@ struct SidebarSmallNote: View {
             .foregroundStyle(color)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 12)
             .padding(.vertical, vertical)
     }
 }
 
 // MARK: - 聊天行
 
-/// 聊天行（高 44、圆角 6.4）：图标区 40（左距 2，表情或 MessageSquareText 15，点开表情选择器）、标题 14 / 20（右距 8，
-/// 点按打开）、“更多” 40（图标 16，右距 3.2）。当前行浅蓝底、字重 550、左侧 3px 蓝条（上下各缩 7.2）。
-/// 行上没有单独的置顶按钮，置顶收在“更多”菜单里。
-/// 长按整行（系统的做法）：按住不动出系统菜单（和“更多”同一组项目）和聊天的预览；按住后拖动是排序 / 移进项目。
+/// 聊天行（高 44、圆角 10）：图标按钮（自动 / 手动 Emoji 或单色气泡，点开表情选择器）+ 15pt 标题，无行尾常驻 "..."。
+/// 当前行柔和无边框圆角底色；长按弹出系统原生 Liquid Glass 菜单与实时预览，按住拖动排序 / 移入项目。
 struct ChatSessionRow: View {
     let session: SessionSummary
     let active: Bool
@@ -132,14 +48,11 @@ struct ChatSessionRow: View {
 
     var body: some View {
         let line = reorder.dropLine(session.id)
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(spacing: 0) {
             iconButton
             titleButton
-            moreButton
         }
-        .padding(.leading, 4)
-        .frame(height: 42)
         .overlay(alignment: .top) {
             if line.before { ReorderDropLine() }
         }
@@ -147,7 +60,7 @@ struct ChatSessionRow: View {
             if line.after { ReorderDropLine() }
         }
         .clipShape(shape)
-        .sidebarActiveRow(active: active, accent: Sm.blue, cornerRadius: 12)
+        .sidebarActiveRow(active: active, cornerRadius: 10)
         .contentShape(.contextMenuPreview, shape)
         .contentShape(.dragPreview, shape)
         .modifier(ChatRowContextMenu(session: session, app: app, onAction: onAction, loadPreview: loadPreview))
@@ -166,65 +79,68 @@ struct ChatSessionRow: View {
 
     /// 拖动时跟着手指走的那一块：图标 + 标题，和行一样高。
     private var dragPreview: some View {
-        HStack(spacing: 0) {
-            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 40, glyph: 15)
+        HStack(spacing: 4) {
+            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 28, glyph: 15, color: Sm.muted)
             Text(session.title)
-                .font(.nf(14, weight: 600))
+                .font(.nf(15, weight: 560))
                 .foregroundStyle(Sm.ink)
                 .lineLimit(1)
-                .padding(.trailing, 16)
         }
-        .padding(.leading, 6)
-        .frame(height: 42)
+        .padding(.horizontal, 12)
+        .frame(height: 44)
         .frame(maxWidth: 280, alignment: .leading)
-        .background(Sm.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Sm.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    /// 图标按钮 40×40（左距 2、圆角 8）：表情 15 或 MessageSquareText 15 灰，点开表情选择器。
+    /// 图标按钮（左距 4、34×36）：显示会话 Emoji 或单色气泡，点开表情选择器。
     private var iconButton: some View {
         Button {
             pickerOpen.toggle()
         } label: {
-            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 40, glyph: 15)
+            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 34, glyph: 15, color: active ? Sm.ink : Sm.muted)
         }
         .buttonStyle(.pressable(background: pickerOpen ? Sm.hover : Color.clear, cornerRadius: 8))
         .accessibilityLabel(L("em_change_icon_of", session.title))
         .emojiPicker(isPresented: $pickerOpen, current: session.icon) { icon in
             app.chat.changeSessionIcon(session.id, icon)
         }
-        .padding(.leading, 2)
+        .padding(.leading, 4)
     }
 
-    /// 标题区：点按打开。拖完那一下到的点按不算数（网页 suppressClick）。
+    /// 标题区：点按打开，VoiceOver 提供全部行操作。
     private var titleButton: some View {
-        Button {
+        let pinned = session.pinned
+        return Button {
             if !reorder.swallowsTap() { onOpen() }
         } label: {
             Text(session.title)
-                .font(.nf(14, weight: active ? 600 : 400))
+                .font(.nf(15, weight: active ? 560 : 420))
                 .foregroundStyle(active ? Sm.ink : Sm.text)
                 .lineLimit(1)
-                .padding(.trailing, 8)
+                .padding(.leading, 4)
+                .padding(.trailing, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 42)
+                .frame(height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.pressable(cornerRadius: 0))
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier("sidebar.chatRow.\(session.id)")
-    }
-
-    private var moreButton: some View {
-        let label = L("sb_actions_for_title", session.title)
-        return Menu {
-            ChatSessionMenuItems(session: session, onAction: onAction)
-        } label: {
-            LucideIcon(Lucide.moreHorizontal, size: 16, strokeWidth: 2, color: Sm.muted)
-                .frame(width: 40, height: 40)
-                .contentShape(Rectangle())
+        .accessibilityActions {
+            Button(L(pinned ? "sb_unpin" : "sb_pin")) {
+                let sidebar = app.sidebar
+                let systemText = app.systemText
+                let id = session.id
+                Task { @MainActor in
+                    if let error = await sidebar.setPinned(id, !pinned) {
+                        Toast.show(sidebarErrorText(error, systemText), long: true)
+                    }
+                }
+            }
+            Button(L("sb_rename")) { onAction(.rename(session)) }
+            Button(L("move_to_project")) { onAction(.move(session)) }
+            Button(L("sb_delete_")) { onAction(.delete(session)) }
         }
-        .accessibilityLabel(label)
-        .padding(.trailing, 3.2)
     }
 }
 
@@ -297,8 +213,8 @@ struct ChatSessionMenuItems: View {
 
 // MARK: - 项目行
 
-/// 项目行（高 44、圆角 10）：折叠箭头 13 + 文件夹 15 + 名称 14（间距 6.4，左右 3.2），有共通指示 / 参考笔记时名称后加 ScrollText 12 浅灰；
-/// 右侧“在项目里新建聊天”＋ 和系统原生菜单“更多”。整行是投放区：把聊天拖到上面就移进这个项目。
+/// 项目行（高 44、圆角 10）：折叠箭头 + 文件夹 + 名称 15/500，右侧收进单个安静系统菜单（含新聊天 / 项目设置 / 重命名 / 删除），
+/// 同样支持长按菜单。整行是投放区：把聊天拖到上面就移进这个项目。
 struct ChatProjectRow: View {
     let project: ChatProjectSummary
     let collapsed: Bool
@@ -309,13 +225,14 @@ struct ChatProjectRow: View {
 
     var body: some View {
         let hint = projectHint(project)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(spacing: 0) {
             Button(action: onToggle) {
-                HStack(spacing: 6.4) {
-                    LucideIcon(collapsed ? Lucide.chevronRight : Lucide.chevronDown, size: 13, color: Sm.text)
-                    LucideIcon(Lucide.folder, size: 15, color: Sm.text)
+                HStack(spacing: 7) {
+                    LucideIcon(collapsed ? Lucide.chevronRight : Lucide.chevronDown, size: 13, color: Sm.faint)
+                    LucideIcon(Lucide.folder, size: 15, color: Sm.muted)
                     Text(project.name)
-                        .font(.nf(14))
+                        .font(.nf(15, weight: 500))
                         .foregroundStyle(Sm.text)
                         .lineLimit(1)
                     if !hint.isEmpty {
@@ -323,7 +240,8 @@ struct ChatProjectRow: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 3.2)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 44)
                 .contentShape(Rectangle())
@@ -331,36 +249,44 @@ struct ChatProjectRow: View {
             .buttonStyle(.pressable(cornerRadius: 0))
             .accessibilityLabel(hint.isEmpty ? project.name : "\(project.name) (\(hint))")
 
-            NFIconButton(Lucide.plus, label: L("sb_new_chat_in_name", project.name), iconSize: 16, cornerRadius: 8, action: onNewChat)
-                .padding(.trailing, 3.2)
-
             Menu {
-                Button {
-                    onAction(.projectSettings(project))
-                } label: {
-                    NFMenuLabel(title: L("sb_project_settings"), icon: Lucide.settings2)
-                }
-                Button {
-                    onAction(.renameProject(project))
-                } label: {
-                    NFMenuLabel(title: L("rename_project"), icon: Lucide.pencil)
-                }
-                Divider()
-                Button(role: .destructive) {
-                    onAction(.deleteProject(project))
-                } label: {
-                    NFMenuLabel(title: L("delete_project"), icon: Lucide.trash2)
-                }
+                projectMenuItems
             } label: {
-                LucideIcon(Lucide.moreHorizontal, size: 16, strokeWidth: 2, color: Sm.muted)
-                    .frame(width: 40, height: 40)
+                LucideIcon(Lucide.moreHorizontal, size: 16, strokeWidth: 2, color: Sm.faint)
+                    .frame(width: 36, height: 36)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(L("sb_actions_for_project", project.name))
-            .padding(.trailing, 3.2)
+            .padding(.trailing, 2)
         }
         .frame(height: 44)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(shape)
+        .contentShape(.contextMenuPreview, shape)
+        .contextMenu { projectMenuItems }
         .reorderDropZone(project.id, in: reorder)
+    }
+
+    @ViewBuilder
+    private var projectMenuItems: some View {
+        Button(action: onNewChat) {
+            NFMenuLabel(title: L("new_chat"), icon: Lucide.penLine)
+        }
+        Divider()
+        Button {
+            onAction(.projectSettings(project))
+        } label: {
+            NFMenuLabel(title: L("sb_project_settings"), icon: Lucide.settings2)
+        }
+        Button {
+            onAction(.renameProject(project))
+        } label: {
+            NFMenuLabel(title: L("rename_project"), icon: Lucide.pencil)
+        }
+        Divider()
+        Button(role: .destructive) {
+            onAction(.deleteProject(project))
+        } label: {
+            NFMenuLabel(title: L("delete_project"), icon: Lucide.trash2)
+        }
     }
 }

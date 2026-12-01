@@ -216,129 +216,187 @@ private struct WorkspaceWarmKey: Equatable {
     var recent: [String]
 }
 
-// MARK: - 合并抽屉面板
+// MARK: - 侧边栏面板（全高贴边干净表面 + 浮动控件克制使用 Liquid Glass）
 
-/// 合并侧边栏抽屉：外层为 `AdaptiveSidebarShell` 的圆角 Liquid Glass 浮层（窄屏悬浮折射主画面、宽屏常驻浮岛），
-/// 内层是顶部品牌栏、共享滚动区（聊天 + 工作区）和底部操作栏（账号［未登录时含设置齿轮］ / 新建），顶底栏通过 `nfFloatingHeader` 浮在列表上。
+private enum DrawerSection: Hashable, CaseIterable {
+    case chat
+    case workspace
+}
+
+/// 现代极简侧边栏：全高贴边实色表面（不透出背后 Tab Bar），顶/底浮动交互控件克制使用 Liquid Glass；
+/// 顶部提供轻盈的 Chat / Workspace 切换（随底部标签同步，也可在侧栏内独立浏览），彻底消除双份 Projects 重复。
 private struct DrawerPanel: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
-    @Environment(\.nfChromePath) private var chromePath
+    @State private var section: DrawerSection = .chat
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                ChatDrawerBody()
-                SidebarSectionDivider()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                workspaceSectionHeader
-                NotesDrawerBody()
+            Group {
+                if section == .chat {
+                    ChatDrawerBody()
+                } else {
+                    NotesDrawerBody()
+                }
             }
             .padding(.bottom, 12)
         }
+        .id(section)
         .nfFloatingHeader(edge: .top, solidFill: Sm.sidebar, divider: false, topFade: false) {
-            header
+            VStack(spacing: 0) {
+                header
+                sectionSwitcher
+            }
         }
-        .nfFloatingHeader(edge: .bottom, solidFill: Sm.sidebar, divider: true) {
+        .nfFloatingHeader(edge: .bottom, solidFill: Sm.sidebar, divider: false) {
             DrawerFooter()
+        }
+        .onChange(of: router.selectedTab, initial: true) { _, tab in
+            syncSection(with: tab)
+        }
+        .onChange(of: router.isSidebarVisible) { _, visible in
+            if visible { syncSection(with: router.selectedTab) }
+        }
+        .onChange(of: app.notes.leaveBlockedCount) { _, _ in
+            syncSection(with: router.selectedTab)
+        }
+    }
+
+    private func syncSection(with tab: AppTab) {
+        switch tab {
+        case .chat: section = .chat
+        case .workspace: section = .workspace
+        case .search: break
         }
     }
 
     private var header: some View {
-        let closeBg = chromePath == .native ? Color.primary.opacity(0.075) : Sm.surface
-        let closeInk = chromePath == .native ? chromePath.secondaryInk : Sm.muted
-        return HStack(spacing: 0) {
-            AppIconView(icon: app.appIcon.icon, size: 20)
+        HStack(spacing: 0) {
+            AppIconView(icon: app.appIcon.icon, size: 22)
             Text(L("app_title"))
-                .font(.nf(15, weight: 680))
-                .tracking(-0.35)
-                .foregroundStyle(chromePath == .native ? chromePath.primaryInk : Sm.ink)
+                .font(.nf(18, weight: 680))
+                .tracking(-0.4)
+                .foregroundStyle(Sm.ink)
                 .lineLimit(1)
-                .padding(.leading, 8)
+                .padding(.leading, 9)
             Spacer(minLength: 0)
-            // 侧栏本身是 Liquid Glass 浮层，内部关闭按钮不再套第二层 .glassEffect（避免 glass-on-glass）。
-            Button {
-                router.closeSidebar()
-            } label: {
-                LucideIcon(Lucide.panelLeftClose, size: 16, strokeWidth: 2, color: closeInk)
-                    .frame(width: 34, height: 34)
-                    .overlay {
-                        if chromePath == .solid {
-                            Circle().strokeBorder(Sm.border, lineWidth: 1)
-                        }
+            NFGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    NFGlassIconButton(
+                        Lucide.search,
+                        label: L("search"),
+                        size: 36,
+                        iconSize: 16,
+                        strokeWidth: 1.9,
+                        solidFill: Sm.surface,
+                        stroke: Sm.border
+                    ) {
+                        router.dismissDrawer()
+                        router.selectTab(.search)
                     }
+                    NFGlassIconButton(
+                        Lucide.panelLeftClose,
+                        label: L("sb_close_sidebar"),
+                        size: 36,
+                        iconSize: 16,
+                        strokeWidth: 1.9,
+                        solidFill: Sm.surface,
+                        stroke: Sm.border
+                    ) {
+                        router.closeSidebar()
+                    }
+                    .accessibilityIdentifier("sidebar.closeButton")
+                }
             }
-            .buttonStyle(.pressable(background: closeBg, pressedBackground: Sm.active, cornerRadius: 17, scale: 0.96))
-            .accessibilityLabel(L("sb_close_sidebar"))
-            .accessibilityIdentifier("sidebar.closeButton")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 10)
-        .frame(height: 48)
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .frame(height: 54)
     }
 
-    private var workspaceSectionHeader: some View {
-        HStack(spacing: 6) {
-            SidebarSectionBadge(
-                icon: Lucide.layoutGrid,
-                background: Sm.accentSoft,
-                iconColor: Sm.blue,
-                border: Sm.kindNoteBorder
-            )
-            NotesSectionLabel(L("workspace"))
-            Spacer(minLength: 0)
+    private var sectionSwitcher: some View {
+        VStack(spacing: 2) {
+            ForEach(DrawerSection.allCases, id: \.self) { item in
+                let selected = section == item
+                Button {
+                    router.selectTab(item == .chat ? .chat : .workspace)
+                } label: {
+                    HStack(spacing: 11) {
+                        LucideIcon(
+                            item == .chat ? Lucide.messageSquareText : Lucide.layoutGrid,
+                            size: 17,
+                            strokeWidth: 1.9,
+                            color: selected ? Sm.ink : Sm.muted
+                        )
+                        Text(item == .chat ? L("chat_mode") : L("note_mode"))
+                            .font(.nf(15.5, weight: selected ? 600 : 480))
+                            .foregroundStyle(selected ? Sm.ink : Sm.text)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 44)
+                    .background(selected ? Sm.activeRow : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable(cornerRadius: 11, scale: 0.99))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 4)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("workspace_mode"))
     }
 }
 
-/// 抽屉底部操作栏：左边账号胶囊（登录或设置），未登录时加小号设置齿轮，右边“＋”按钮（点一下新建聊天，长按或右键打开系统原生新建菜单）。
+/// 抽屉底部悬浮操作栏（Claude / ChatGPT 风格）：列表经平滑渐隐没入底部，左侧 Liquid Glass 账号胶囊，右侧高对比新建聊天胶囊（点按新建聊天，长按打开完整新建菜单）。
 private struct DrawerFooter: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
-    @Environment(\.nfChromePath) private var chromePath
 
     var body: some View {
         let account = app.account.state
         let showGuestSettings = !account.configured || account.user == nil
         HStack(spacing: NFChromeMetrics.gap) {
-            AccountRow(glassStyle: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if showGuestSettings {
-                guestSettingsButton
+            NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                HStack(spacing: NFChromeMetrics.gap) {
+                    AccountRow(glassStyle: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if showGuestSettings {
+                        NFGlassIconButton(
+                            Lucide.settings,
+                            label: L("acct_settings"),
+                            size: 42,
+                            iconSize: 17,
+                            solidFill: Sm.surface,
+                            stroke: Sm.border
+                        ) {
+                            router.openSettings()
+                        }
+                    }
+                }
             }
             newActionButton
         }
         .padding(.horizontal, 12)
-        .padding(.top, 6)
+        .padding(.top, 18)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var guestSettingsButton: some View {
-        let fill = chromePath == .native ? Color.primary.opacity(0.075) : Sm.surface
-        let ink = chromePath == .native ? chromePath.secondaryInk : Sm.muted
-        return Button {
-            router.openSettings()
-        } label: {
-            LucideIcon(Lucide.settings, size: 17, color: ink)
-                .frame(width: 40, height: 40)
-                .overlay {
-                    if chromePath == .solid {
-                        Circle().strokeBorder(Sm.borderStrong, lineWidth: 1)
-                    }
-                }
+        .background {
+            LinearGradient(
+                stops: [
+                    .init(color: Sm.sidebar.opacity(0), location: 0),
+                    .init(color: Sm.sidebar.opacity(0.88), location: 0.38),
+                    .init(color: Sm.sidebar, location: 0.65),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
         }
-        .buttonStyle(.pressable(
-            background: fill,
-            pressedBackground: Sm.hover,
-            cornerRadius: 20,
-            scale: 0.96
-        ))
-        .accessibilityLabel(L("acct_settings"))
     }
 
     private var newActionButton: some View {
@@ -348,7 +406,7 @@ private struct DrawerFooter: View {
             Button {
                 router.openNewChat()
             } label: {
-                NFMenuLabel(title: L("new_chat"), icon: Lucide.messageSquareText)
+                NFMenuLabel(title: L("new_chat"), icon: Lucide.penLine)
             }
             Divider()
             ForEach(kinds, id: \.self) { kind in
@@ -375,11 +433,18 @@ private struct DrawerFooter: View {
                 .disabled(notesBusy)
             }
         } label: {
-            LucideIcon(Lucide.plus, size: 18, strokeWidth: 2.1, color: Sm.onInk)
-                .frame(width: 40, height: 40)
-                .background(Sm.ink, in: Circle())
-                .contentShape(Circle())
-                .contentShape(.contextMenuPreview, Circle())
+            HStack(spacing: 6) {
+                LucideIcon(Lucide.plus, size: 16, strokeWidth: 2.2, color: Sm.onInk)
+                Text(L("new_chat"))
+                    .font(.nf(14.5, weight: 620))
+                    .foregroundStyle(Sm.onInk)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .background(Sm.ink, in: Capsule())
+            .contentShape(Capsule())
+            .contentShape(.contextMenuPreview, Capsule())
         } primaryAction: {
             router.openNewChat()
         }
@@ -410,13 +475,13 @@ private struct DrawerFooter: View {
     }
 }
 
-// MARK: - 自适应侧栏壳层（悬浮 Liquid Glass 常驻双栏 / 窄屏悬浮 Liquid Glass 覆盖抽屉）
+// MARK: - 自适应侧栏壳层（全高贴边常驻双栏 / 窄屏全高贴边覆盖抽屉）
 
 /// 单一结构身份的自适应侧栏容器（RTL 自动镜像）：
 /// - 宽且足够高的窗口（`AdaptiveLayout.supportsDockedSidebar`：可用宽 >= 640pt、窗口总高 >= 560pt 且未在幻灯片放映）：
-///   260–280pt 悬浮圆角 Liquid Glass 侧栏常驻在详情栏行首、支持顶部按钮收起/展开，收起时详情区平滑占满窗口；
-/// - 窄或低矮窗口（手机竖/横屏、折叠态 iPhone Duo、较窄分屏）：交互式行首滑出的悬浮圆角 Liquid Glass 抽屉，
-///   浮在主视图与半透明遮罩之上，真实折射背后的聊天与工作区内容；白板与放映中禁用边缘拉出；
+///   260–280pt 全高贴边侧栏常驻在详情栏行首、带 1px 细分隔边，支持顶部按钮收起/展开，收起时详情区平滑占满窗口；
+/// - 窄或低矮窗口（手机竖/横屏、折叠态 iPhone Duo、较窄分屏）：全高贴边交互式推入抽屉，完整覆盖主视图与底部 Tab Bar，
+///   消除浮卡缝隙与底栏透出；白板与放映中禁用边缘拉出；
 /// - 两种布局共享同一组 `panel` 与 `content` 视图节点，横竖屏旋转、分屏缩放、iPhone Duo 折展时保持选中项、WebView 与未保存草稿。
 private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
     @Binding var isOpen: Bool
@@ -431,7 +496,7 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
 
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.nfChromePath) private var chromePath
+    @Environment(\.displayScale) private var displayScale
     @Environment(NFOverlayCenter.self) private var overlayCenter: NFOverlayCenter?
     /// 窄屏抽屉露出来的比例：0 = 收起，1 = 全开。
     @State private var shown: CGFloat = 0
@@ -454,9 +519,9 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
         let width: Double
     }
 
-    private static var maxWidth: CGFloat { 312 }
-    private static var scrim: Color { Color(light: 0x1F0F172A, dark: 0x52000000) }
-    private static var floatingShadow: Color { Color(light: 0x240F172A, dark: 0x73000000) }
+    private static var maxWidth: CGFloat { 308 }
+    private static var scrim: Color { Color(light: 0x2E0F172A, dark: 0x66000000) }
+    private static var drawerShadow: Color { Color(light: 0x220F172A, dark: 0x80000000) }
 
     init(
         isOpen: Binding<Bool>,
@@ -494,23 +559,22 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
             let resolvedDockedWidth = AdaptiveLayout.sidebarWidth(forWindowWidth: availableWidth)
             let dockedWidth = CGFloat(resolvedDockedWidth)
             let dockState = DockLayoutState(docked: layoutDocked, width: resolvedDockedWidth)
-            let drawerWidth = min(Self.maxWidth, proxy.size.width * 0.84)
+            let drawerWidth = min(Self.maxWidth, proxy.size.width * 0.85)
             let dockFactor: CGFloat = layoutDocked ? dockedShown : 0
             let drawerFactor: CGFloat = layoutDocked ? 0 : shown
             let rtl = layoutDirection == .rightToLeft
             let panelVisible = layoutDocked ? dockFactor > 0.01 : drawerFactor > 0.01
             let panelInteractive = layoutDocked ? dockFactor > 0.5 : drawerFactor > 0.5
-            let leadingPad: CGFloat = layoutDocked ? 10 : 8
-            let verticalPad: CGFloat = layoutDocked ? 8 : 6
-            let cornerRadius: CGFloat = layoutDocked ? 26 : 30
-            let panelShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            let innerPanelWidth = max(0, (layoutDocked ? dockedWidth : drawerWidth) - leadingPad)
+            let panelWidth = layoutDocked ? dockedWidth : drawerWidth
+            let hairline = 1 / max(1, displayScale)
             // SwiftUI 在 RTL 下自动镜像 offset(x:)，不要再乘方向系数。
             let panelOffsetX = layoutDocked
                 ? -(1 - dockFactor) * (dockedWidth + 24)
-                : -(1 - drawerFactor) * (drawerWidth + 24)
+                : -(1 - drawerFactor) * (drawerWidth * 0.25)
             let contentWidth = layoutDocked ? max(0, proxy.size.width - dockFactor * dockedWidth) : proxy.size.width
-            let contentOffsetX = layoutDocked ? dockFactor * dockedWidth : 0
+            // 窄屏推开式抽屉（Claude / ChatGPT 风格）：主界面随抽屉平滑向右推开并带 28pt 圆角，底栏随主界面移出，绝不透出。
+            let contentOffsetX = layoutDocked ? dockFactor * dockedWidth : drawerFactor * drawerWidth
+            let pushCornerRadius: CGFloat = layoutDocked ? 0 : drawerFactor * 28
             let openMode = DrawerSwipeLogic.openMode(
                 docked: layoutDocked,
                 isOpen: isOpen,
@@ -520,18 +584,70 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
             )
 
             ZStack(alignment: .leading) {
+                panel
+                    .frame(width: panelWidth)
+                    .frame(maxHeight: .infinity)
+                    .background {
+                        Sm.sidebar.ignoresSafeArea()
+                    }
+                    .overlay(alignment: .trailing) {
+                        if layoutDocked {
+                            Rectangle()
+                                .fill(Sm.border)
+                                .frame(width: hairline)
+                                .ignoresSafeArea()
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .offset(x: panelOffsetX)
+                    .opacity(panelVisible ? 1 : 0)
+                    .simultaneousGesture(
+                        closeGesture(width: drawerWidth, rtl: rtl),
+                        including: layoutDocked ? .subviews : .all
+                    )
+                    .allowsHitTesting(panelInteractive)
+                    .accessibilityHidden(!panelInteractive)
+                    .accessibilityAddTraits(layoutDocked ? [] : .isModal)
+                    .accessibilityAction(.escape) {
+                        if layoutDocked {
+                            onCollapseDocked()
+                        } else {
+                            isOpen = false
+                        }
+                    }
+
                 content
                     .frame(width: contentWidth, height: proxy.size.height)
+                    .overlay {
+                        if !layoutDocked && drawerFactor > 0.01 {
+                            RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous)
+                                .strokeBorder(Sm.border, lineWidth: hairline)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .mask {
-                        // 上下与行尾外扩 120pt 保留底部 TabView 与悬浮栏玻璃边缘效果；常驻分栏时行首裁齐 0，不跨到侧栏列上。
-                        Rectangle()
+                        // 关闭或宽屏常驻时四边外扩 120pt 保留状态栏、底部 TabView 与悬浮栏玻璃边缘；仅在窄屏推开抽屉期间裁出 28pt 圆角。
+                        RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous)
                             .padding(EdgeInsets(
-                                top: -120,
-                                leading: (layoutDocked && dockFactor > 0.01) ? 0 : -120,
-                                bottom: -120,
+                                top: (!layoutDocked && drawerFactor > 0.01) ? 0 : -120,
+                                leading: ((layoutDocked && dockFactor > 0.01) || (!layoutDocked && drawerFactor > 0.01)) ? 0 : -120,
+                                bottom: (!layoutDocked && drawerFactor > 0.01) ? 0 : -120,
                                 trailing: -120
                             ))
                     }
+                    .overlay {
+                        // 推开后在主界面边缘提供点击/滑动关闭遮罩。
+                        Self.scrim
+                            .opacity(layoutDocked ? 0 : drawerFactor * 0.65)
+                            .clipShape(RoundedRectangle(cornerRadius: pushCornerRadius, style: .continuous))
+                            .contentShape(Rectangle())
+                            .onTapGesture { isOpen = false }
+                            .gesture(closeGesture(width: drawerWidth, rtl: rtl))
+                            .allowsHitTesting(!layoutDocked && (isOpen || shown > 0 || closeDrag == .active))
+                            .accessibilityHidden(true)
+                    }
+                    .shadow(color: (!layoutDocked && drawerFactor > 0.01) ? Self.drawerShadow : .clear, radius: 22, x: -4, y: 0)
                     .offset(x: contentOffsetX)
                     .background {
                         DrawerOpenGestureProbe(
@@ -560,44 +676,9 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
                         )
                     }
                     .accessibilityHidden(!layoutDocked && shown > 0)
-
-                // 始终保持挂载，以免拖动接近 0 时卸载手势宿主触发系统取消并重新打开抽屉。
-                Self.scrim
-                    .opacity(layoutDocked ? 0 : drawerFactor)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { isOpen = false }
-                    .gesture(closeGesture(width: drawerWidth, rtl: rtl))
-                    .allowsHitTesting(!layoutDocked && (isOpen || shown > 0 || closeDrag == .active))
-                    .accessibilityHidden(true)
-
-                panel
-                    .frame(width: innerPanelWidth)
-                    .frame(maxHeight: .infinity)
-                    .clipShape(panelShape)
-                    .nfGlassBackground(.regular, in: panelShape, solidFill: Sm.sidebar, stroke: Sm.border)
-                    .nfChromeShadow(Self.floatingShadow, radius: 22, y: 8)
-                    .padding(.leading, leadingPad)
-                    .padding(.vertical, verticalPad)
-                    .offset(x: panelOffsetX)
-                    .opacity(panelVisible ? 1 : 0)
-                    .simultaneousGesture(
-                        closeGesture(width: drawerWidth, rtl: rtl),
-                        including: layoutDocked ? .subviews : .all
-                    )
-                    .allowsHitTesting(panelInteractive)
-                    .accessibilityHidden(!panelInteractive)
-                    .accessibilityAddTraits(layoutDocked ? [] : .isModal)
-                    .accessibilityAction(.escape) {
-                        if layoutDocked {
-                            onCollapseDocked()
-                        } else {
-                            isOpen = false
-                        }
-                    }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
-            .background { (chromePath == .solid ? Sm.sidebar : Sm.background).ignoresSafeArea() }
+            .background { (layoutDocked || drawerFactor > 0.01 ? Sm.sidebar : Sm.background).ignoresSafeArea() }
             .onChange(of: dockState, initial: true) { old, next in
                 let modeChanged = old.docked != next.docked || lastDocked != next.docked
                 lastDocked = next.docked
@@ -675,11 +756,15 @@ private struct AdaptiveSidebarShell<Panel: View, Content: View>: View {
             .updating($touching) { _, state, _ in state = true }
             .onChanged { value in
                 if closeDrag == nil {
-                    let begins = isOpen && isHorizontal(value) && inward(value, rtl: rtl) < 0 && !ReorderDragSession.isActive
+                    let begins = isOpen
+                        && isHorizontal(value)
+                        && inward(value, rtl: rtl) < 0
+                        && !ReorderDragSession.isActive
+                        && DrawerSwipeExclusionRegistry.shared.activeSlideCount == 0
                     closeDrag = begins ? .active : .ignored
                 }
                 guard closeDrag == .active else { return }
-                if ReorderDragSession.isActive {
+                if ReorderDragSession.isActive || DrawerSwipeExclusionRegistry.shared.activeSlideCount > 0 {
                     closeDrag = .ignored
                     shown = 1
                     return

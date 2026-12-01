@@ -46,31 +46,25 @@ struct SignInButton: View {
 
     var body: some View {
         if glassStyle {
-            let fill = chromePath == .native ? Color.primary.opacity(0.075) : Sm.surface
             let ink = chromePath == .native ? chromePath.primaryInk : Sm.ink
             let iconInk = chromePath == .native ? chromePath.secondaryInk : Sm.muted
             Button(action: action) {
                 HStack(spacing: 7) {
                     LucideIcon(Lucide.circleUser, size: 16, color: iconInk)
                     Text(L("sign_in"))
-                        .font(.nf(15, weight: 600))
+                        .font(.nf(15, weight: 560))
                         .foregroundStyle(ink)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .overlay {
-                    if chromePath == .solid {
-                        Capsule().strokeBorder(Sm.borderStrong, lineWidth: 1)
-                    }
-                }
+                .frame(height: 42)
+                .nfGlassBackground(.interactive, in: Capsule(), solidFill: Sm.surface, stroke: Sm.border)
             }
             .buttonStyle(.pressable(
-                background: fill,
-                pressedBackground: Sm.hover,
-                cornerRadius: 20,
-                scale: 0.97
+                pressedBackground: nil,
+                cornerRadius: 21,
+                scale: chromePath == .native ? 1 : 0.97
             ))
         } else if subtle {
             let shape = RoundedRectangle(cornerRadius: cornerRadius)
@@ -115,12 +109,11 @@ private struct AccountProfileRow: View {
         let name = user.rowName ?? L("account")
         let ink = (glassStyle && chromePath == .native) ? chromePath.primaryInk : Sm.text
         let gearInk = (glassStyle && chromePath == .native) ? chromePath.secondaryInk : Sm.faint
-        let fill: Color = glassStyle ? (chromePath == .native ? Color.primary.opacity(0.075) : Sm.surface) : .clear
         Button(action: action) {
-            HStack(spacing: 8.8) {
-                UserAvatar(user: user, size: 22)
+            HStack(spacing: 10) {
+                UserAvatar(user: user, size: 24)
                 Text(name)
-                    .font(.nf(15, weight: glassStyle ? 550 : 400))
+                    .font(.nf(15, weight: glassStyle ? 520 : 480))
                     .foregroundStyle(ink)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -128,21 +121,28 @@ private struct AccountProfileRow: View {
                 LucideIcon(Lucide.settings, size: 15, color: gearInk)
             }
             .padding(.horizontal, glassStyle ? 12 : 8)
-            .frame(height: glassStyle ? 40 : 44)
-            .overlay {
-                if glassStyle && chromePath == .solid {
-                    Capsule().strokeBorder(Sm.borderStrong, lineWidth: 1)
-                }
-            }
+            .frame(height: glassStyle ? 42 : 44)
+            .modifier(AccountProfileGlassModifier(enabled: glassStyle))
         }
         .buttonStyle(.pressable(
-            background: fill,
-            pressedBackground: Sm.hover,
-            cornerRadius: glassStyle ? 20 : 4.8,
-            scale: glassStyle ? 0.97 : 1
+            pressedBackground: glassStyle ? nil : Sm.hover,
+            cornerRadius: glassStyle ? 21 : 10,
+            scale: (glassStyle && chromePath != .native) ? 0.97 : 1
         ))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name + " · " + L("acct_settings"))
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+private struct AccountProfileGlassModifier: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.nfGlassBackground(.interactive, in: Capsule(), solidFill: Sm.surface, stroke: Sm.border)
+        } else {
+            content
+        }
     }
 }

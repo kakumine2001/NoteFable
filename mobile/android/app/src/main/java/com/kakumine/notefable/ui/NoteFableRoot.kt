@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -49,9 +50,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -478,6 +485,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             AppDrawer(
                 workspace = notes.workspace,
                 onSwitch = switchWorkspace,
+                onSearch = openSearch,
                 onClose = closeDrawer,
                 footer = {
                     SidebarFooter(
@@ -523,6 +531,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         onToggleExpanded = notesViewModel::toggleExpanded,
                         onCreateInside = { page, kind -> closeDrawer(); notesViewModel.createNote(page.id, kind) },
                         onToggleSection = notesViewModel::toggleSection,
+                        onToggleFavoritesSection = notesViewModel::toggleFavoritesSection,
+                        onToggleProjectsSection = notesViewModel::toggleProjectsSection,
                         onUnfavorite = { page -> scope.launch { notesViewModel.setFavorite(page.id, false) } },
                         onRenamePage = { dialog = NotesDialogState.RenamePage(it) },
                         onToggleFavorite = { page -> scope.launch { notesViewModel.setFavorite(page.id, page.favoritedAt == null) } },
@@ -546,7 +556,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         closeDrawer = closeDrawer,
                         onChangeIcon = viewModel::changeSessionIcon,
                         modifier = Modifier.weight(1f),
-                        onSearch = openSearch,
                     )
                 }
             }
@@ -984,35 +993,77 @@ private fun NotesDialogs(dialog: NotesDialogState?, notes: NotesUiState, vm: Not
     }
 }
 
-// 侧边栏（网页 .notion-sidebar，手机抽屉）：宽 280（最多 85% 屏宽）、底色 #F5F6F8 / 深色 #111215；头部高 48（品牌）；
-// 下面是 Chat / Workspace 切换（左右 10、上距 4），再下面是当前模式的内容，最底部是账号区。
+// 侧边栏（网页 .notion-sidebar，手机抽屉）：宽 292（最多 85% 屏宽）、底色 #F9F9FB / 深色 #0D0E11；头部高 56（品牌）；
+// 下面是 Chat / Workspace 切换（左右 10、上距 2），再下面是当前模式的内容，最底部是账号区。
 @Composable
 private fun AppDrawer(
     workspace: Workspace,
     onSwitch: (Workspace) -> Unit,
+    onSearch: () -> Unit,
     onClose: () -> Unit,
     footer: @Composable () -> Unit,
     body: @Composable ColumnScope.() -> Unit,
 ) {
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    val drawerWidth = minOf(280.dp, screenWidthDp * 0.85f)
     ModalDrawerSheet(
-        modifier = Modifier.width(280.dp),
+        modifier = Modifier.width(drawerWidth),
         drawerShape = RectangleShape,
         drawerContainerColor = Sm.Sidebar,
         drawerTonalElevation = 0.dp,
     ) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 // 网页 NoteFableLogo：设置里换过图标就画那个表情 / 图片。
-                AppIcon(20.dp, Sm.Ink)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.app_title), color = Sm.Ink, fontSize = 15.sp, fontWeight = FontWeight(680))
+                AppIcon(22.dp, Sm.Ink)
+                Spacer(Modifier.width(9.dp))
+                Text(stringResource(R.string.app_title), color = Sm.Ink, fontSize = 17.sp, fontWeight = FontWeight(680), letterSpacing = (-0.3).sp)
                 Spacer(Modifier.weight(1f))
-                // 头部右侧的"关闭侧栏"（.notion-icon-button 40，PanelLeftClose 17 灰）；聊天和笔记两边的网页侧栏都有。
-                TopIconButton(Lucide.PanelLeftClose, stringResource(R.string.sb_close_sidebar), onClose, iconSize = 17.dp)
+                TopIconButton(Lucide.Search, stringResource(R.string.search), onSearch, iconSize = 17.dp)
+                Spacer(Modifier.width(2.dp))
+                // 头部右侧的"关闭侧栏"（.notion-icon-button 40，PanelLeftClose 18 灰）；聊天和笔记两边的网页侧栏都有。
+                TopIconButton(Lucide.PanelLeftClose, stringResource(R.string.sb_close_sidebar), onClose, iconSize = 18.dp)
             }
-            WorkspaceSwitch(workspace, onSwitch, Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp), inDrawer = true)
+            // 无边框一级导航行（Claude / ChatGPT 风格，去掉笨重的框状分段条）。
+            val navLabel = stringResource(R.string.workspace_mode)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
+                    .semantics { contentDescription = navLabel },
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                DrawerNavRow(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat) { onSwitch(Workspace.Chat) }
+                DrawerNavRow(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes) { onSwitch(Workspace.Notes) }
+            }
             body()
             footer()
         }
+    }
+}
+
+@Composable
+private fun DrawerNavRow(label: String, icon: List<String>, active: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(11.dp)
+    Row(
+        Modifier.fillMaxWidth().height(44.dp)
+            .clip(shape)
+            .then(if (active) Modifier.background(Sm.ActiveRow) else Modifier)
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                selected = active
+            }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        LucideIcon(icon, 17.dp, if (active) Sm.Ink else Sm.Muted)
+        Text(
+            label,
+            color = if (active) Sm.Ink else Sm.Text,
+            fontSize = 15.sp,
+            fontWeight = if (active) FontWeight(600) else FontWeight(480),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

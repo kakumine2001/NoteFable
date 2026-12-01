@@ -35,7 +35,7 @@ export function AppIcon({
 export function NoteFableLogo({ compact = false }: { compact?: boolean }) {
   return (
     <div className="nf-logo" role="img" aria-label="NoteFable">
-      <AppIcon size={20} />
+      <AppIcon size={22} />
       {!compact && <span aria-hidden="true">NoteFable</span>}
     </div>
   );
