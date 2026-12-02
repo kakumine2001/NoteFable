@@ -667,3 +667,10 @@
 "attach_source_camera" = "拍照";
 "attach_source_files" = "选取文件";
 "photos_access_denied" = "请在“设置”中允许 NoteFable 向照片图库添加照片，然后重试。";
+"ios_ai_consent_title" = "允许向第三方 AI 发送内容？";
+"ios_ai_consent_body" = "为了生成回答、图片和页面编辑建议，以及提供按意思搜索功能，NoteFable 会根据你使用的功能和选择的模型，将你的消息、附件、自定义指令以及引用或保存的工作区内容发送给 OpenAI、Anthropic 或 DeepSeek。";
+"ios_ai_consent_revoke_hint" = "你可以随时在“设置 → 通用”中更改此选项。";
+"ios_ai_consent_allow" = "同意并继续";
+"ios_ai_consent_decline" = "暂不使用";
+"ios_ai_consent_setting_title" = "向第三方 AI 发送数据";
+"ios_ai_consent_setting_help" = "允许为 AI 功能和按意思搜索将消息、附件和工作区内容发送给 OpenAI、Anthropic 或 DeepSeek。";

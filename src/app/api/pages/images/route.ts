@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
+import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { AttachmentValidationError, validateMultipartRequestSize } from "@/lib/files";
 import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, type GenerationSize, type ImageEditInput } from "@/lib/image-generation";
@@ -110,6 +111,7 @@ async function fitGeneratedImage(buffer: Buffer): Promise<{ buffer: Buffer; mime
 }
 
 export async function POST(request: Request) {
+  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   let ticket: UsageTicket | null = null;
   try {
     const parsed = await parsePageImageRequest(request);

@@ -526,6 +526,9 @@ final class NotesViewModel {
         case .drawing:
             // iOS 在白板页一直关着边缘返回和抽屉的边缘拖动（NotesUiState.editorCapturesEdgeSwipes），不用按画没画来切换。
             break
+        case .requestAiConsent:
+            // 由 NoteEditorController 交给 AppEnvironment.aiConsent 处理，这里兜底保持穷举。
+            break
         case .presentation(let presentation, _, _):
             // 放映中：顶栏收起、横屏、屏幕常亮（界面看 state.presenting）。已经关掉或换走的编辑器晚到的消息不收。
             guard state.open?.editor == editor else { break }

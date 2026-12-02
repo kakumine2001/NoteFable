@@ -64,6 +64,9 @@ final class NoteEditorPool {
         app.notes.notifyPageSettings = { [weak self] page in
             self?.pageSettings(NoteFableJson.encodeToString(page))
         }
+        app.aiConsent.onChange = { [weak self] granted in
+            self?.controller?.syncAiConsent(granted)
+        }
     }
 
     func obtainController(app: AppEnvironment, router: AppRouter) -> (controller: NoteEditorController, token: Int) {
@@ -498,6 +501,14 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             if case .slidesJobs(let pageIds) = message {
                 // 离开编辑页（停靠中）时生成还在跑、做完了也要收到。
                 if self.webView != nil { self.app.notes.onSlidesJobs(pageIds) }
+                return
+            }
+            if case .requestAiConsent = message {
+                guard self.webView != nil else { return }
+                self.app.aiConsent.require(
+                    { [weak self] in self?.syncAiConsent(true) },
+                    onDecline: { [weak self] in self?.syncAiConsent(false) }
+                )
                 return
             }
             if case .slidesWizard(let open, let busy) = message {
@@ -1078,7 +1089,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         content.addUserScript(WKUserScript(
             source: NoteEmbedScripts.bootstrap(
                 handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme
+                theme: pushedTheme.isEmpty ? nil : pushedTheme,
+                aiConsent: app.aiConsent.granted
             ),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
@@ -1089,10 +1101,10 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             await previous?.value
             guard let self, self.loadRun == current, self.activeEditor == nil, self.webView != nil else { return }
             let identity = self.app.identityGeneration
-            let cookies = URL(string: self.app.config.baseURL).map { self.app.cookies(for: $0) } ?? []
+            let identityCookies = URL(string: self.app.config.baseURL).map { self.app.cookies(for: $0) } ?? []
             // 没有身份 Cookie 就不预热：留着没加载的 WebView，第一次打开页面时照常带 Cookie 整页加载。
-            guard !cookies.isEmpty else { return }
-            await NoteEditorController.replaceCookies(cookies)
+            guard !identityCookies.isEmpty else { return }
+            await NoteEditorController.replaceCookies(self.webViewCookies())
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == nil, let webView = self.webView else { return }
             self.isLoaded = true
             self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
@@ -1151,7 +1163,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         content.addUserScript(WKUserScript(
             source: NoteEmbedScripts.bootstrap(
                 handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme
+                theme: pushedTheme.isEmpty ? nil : pushedTheme,
+                aiConsent: app.aiConsent.granted
             ),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
@@ -1162,8 +1175,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             await previous?.value
             guard let self, self.loadRun == current, self.activeEditor == Self.slidesWizardEditorId, self.webView != nil else { return }
             let identity = self.app.identityGeneration
-            let cookies = URL(string: self.app.config.baseURL).map { self.app.cookies(for: $0) } ?? []
-            await NoteEditorController.replaceCookies(cookies)
+            await NoteEditorController.replaceCookies(self.webViewCookies())
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.slidesWizardEditorId, let webView = self.webView else { return }
             self.isLoaded = true
             self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
@@ -1181,7 +1193,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         content.addUserScript(WKUserScript(
             source: NoteEmbedScripts.bootstrap(
                 handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme
+                theme: pushedTheme.isEmpty ? nil : pushedTheme,
+                aiConsent: app.aiConsent.granted
             ),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
@@ -1192,8 +1205,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             await previous?.value
             guard let self, self.loadRun == current, self.activeEditor == Self.aiGenerateEditorId, self.webView != nil else { return }
             let identity = self.app.identityGeneration
-            let cookies = URL(string: self.app.config.baseURL).map { self.app.cookies(for: $0) } ?? []
-            await NoteEditorController.replaceCookies(cookies)
+            await NoteEditorController.replaceCookies(self.webViewCookies())
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.aiGenerateEditorId, let webView = self.webView else { return }
             self.isLoaded = true
             self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
@@ -1211,7 +1223,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         content.addUserScript(WKUserScript(
             source: NoteEmbedScripts.bootstrap(
                 handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme
+                theme: pushedTheme.isEmpty ? nil : pushedTheme,
+                aiConsent: app.aiConsent.granted
             ),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
@@ -1222,8 +1235,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             await previous?.value
             guard let self, self.loadRun == current, self.activeEditor == Self.pptxImportEditorId, self.webView != nil else { return }
             let identity = self.app.identityGeneration
-            let cookies = URL(string: self.app.config.baseURL).map { self.app.cookies(for: $0) } ?? []
-            await NoteEditorController.replaceCookies(cookies)
+            await NoteEditorController.replaceCookies(self.webViewCookies())
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.pptxImportEditorId, let webView = self.webView else { return }
             self.isLoaded = true
             self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
@@ -1245,7 +1257,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         content.addUserScript(WKUserScript(
             source: NoteEmbedScripts.bootstrap(
                 handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme
+                theme: pushedTheme.isEmpty ? nil : pushedTheme,
+                aiConsent: app.aiConsent.granted
             ),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
@@ -1277,8 +1290,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             await previous?.value
             guard let self, self.loadRun == current, self.activeEditor != nil, self.webView != nil else { return }
             let identity = self.app.identityGeneration
-            let cookies = URL(string: self.app.config.baseURL).map { self.app.cookies(for: $0) } ?? []
-            await NoteEditorController.replaceCookies(cookies)
+            await NoteEditorController.replaceCookies(self.webViewCookies())
             // 换 Cookie 的途中换了身份或已离开笔记：不再带着旧 Cookie 去加载。
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor != nil, let webView = self.webView else { return }
             self.isLoaded = true
@@ -1333,6 +1345,41 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         }
     }
     #endif
+
+    /// 组装交给 WebView 的 Cookie：在 App 身份 Cookie 之外，未同意第三方 AI 时附带 `notefable_ai_consent=denied`。
+    private func webViewCookies() -> [HTTPCookie] {
+        guard let base = URL(string: app.config.baseURL) else { return [] }
+        var cookies = app.cookies(for: base)
+        if !app.aiConsent.granted, let denied = AiConsentCookie.denied(for: base) {
+            cookies.append(denied)
+        }
+        return cookies
+    }
+
+    /// 第三方 AI 同意状态变化时（弹层同意 / 拒绝、或设置里切换），先更新 WebView 的 Cookie，再通知网页解冻挂起的 AI 请求。
+    func syncAiConsent(_ granted: Bool) {
+        let previous = Self.cookieChain
+        Self.cookieChain = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            let cookieStore = Self.dataStore.httpCookieStore
+            if granted {
+                let all: [HTTPCookie] = await withCheckedContinuation { done in
+                    cookieStore.getAllCookies { done.resume(returning: $0) }
+                }
+                for cookie in all where cookie.name == AiConsentDefaults.cookieName {
+                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                        cookieStore.delete(cookie) { done.resume() }
+                    }
+                }
+            } else if let base = URL(string: self.app.config.baseURL), let denied = AiConsentCookie.denied(for: base) {
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    cookieStore.setCookie(denied) { done.resume() }
+                }
+            }
+            self.webView?.evaluateJavaScript(NoteEmbedScripts.aiConsent(granted))
+        }
+    }
 
     /// WebView 的 Cookie 换成 App 的（匿名设备 Cookie、登录会话）：先清掉旧的，避免退出登录后网页还用旧身份。
     private static func replaceCookies(_ cookies: [HTTPCookie]) async {

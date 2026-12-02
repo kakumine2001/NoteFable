@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { splitQuotedMessage } from "@/lib/chat-quote";
 import { getOrCreateUser } from "@/lib/auth";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
@@ -176,6 +177,7 @@ function isSupportedImageGenerationInput(file: File) {
 }
 
 export async function POST(request: Request) {
+  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   // 画像生成専用 API。
   // 入力検証と権限確認をしたうえで、完了画像だけを保存・履歴化して返す。
   // リクエスト本文の解析結果。各フィールドは後で個別に型チェックする。

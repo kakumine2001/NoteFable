@@ -10,6 +10,18 @@ const mocks = vi.hoisted(() => ({
   noteEmbeddingUpdateMany: vi.fn(),
   noteEmbeddingCreateMany: vi.fn(),
   transaction: vi.fn(),
+  isThirdPartyAiOptedOut: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
+  afterTasks: [] as Array<() => Promise<unknown> | unknown>,
+}));
+
+vi.mock("next/server", () => ({
+  after: (task: () => Promise<unknown> | unknown) => {
+    mocks.afterTasks.push(task);
+  },
+}));
+
+vi.mock("@/lib/ai-consent", () => ({
+  isThirdPartyAiOptedOut: () => mocks.isThirdPartyAiOptedOut(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -42,6 +54,8 @@ import {
   isSemanticSearchEnabled,
   normalizeVector,
   resetEmbeddingStateForTest,
+  scheduleNoteEmbeddingBackfill,
+  scheduleNoteEmbeddingSync,
   semanticSearchNotes,
   syncNoteEmbeddingsForIds,
 } from "./note-embeddings";
@@ -299,5 +313,26 @@ describe("note-embeddings", () => {
       .mockResolvedValueOnce([]);
     globalThis.fetch = vi.fn().mockRejectedValue(new Error("network down")) as unknown as typeof fetch;
     expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 0 })).toEqual({ hits: [], hasMoreBackfill: false });
+  });
+
+  it("skips semantic search and background embedding sync when third-party AI is opted out", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    mocks.isThirdPartyAiOptedOut.mockResolvedValue(true);
+    mocks.afterTasks.length = 0;
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34 })).toEqual({ hits: [], hasMoreBackfill: false });
+      scheduleNoteEmbeddingSync("u1", ["n1"]);
+      scheduleNoteEmbeddingBackfill("u1");
+      for (const task of mocks.afterTasks) await task();
+
+      expect(mocks.queryRaw).not.toHaveBeenCalled();
+      expect(mocks.notePageFindMany).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      mocks.isThirdPartyAiOptedOut.mockResolvedValue(false);
+    }
   });
 });

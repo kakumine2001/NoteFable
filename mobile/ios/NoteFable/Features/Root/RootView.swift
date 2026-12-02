@@ -120,6 +120,17 @@ struct RootView: View {
         .sheet(item: $router.previewProposal) { proposal in
             ProposalPreviewSheet(proposal: proposal)
         }
+        // 首次使用第三方 AI 前的明确告知与同意弹窗（App Store 审核指南 5.1.2(i)）。
+        .sheet(
+            isPresented: Binding(
+                get: { app.aiConsent.isPromptPresented },
+                set: { presented in
+                    if !presented { app.aiConsent.decline() }
+                }
+            )
+        ) {
+            AiConsentSheet()
+        }
         .nfOverlayHost()
         // 提示条按当前标签页量到的底部遮挡（标签栏 + 悬浮底栏）摆放，宽屏常驻侧栏展开时在详情栏中水平居中；全屏向导盖住整窗时不偏移。
         .toastHost(

@@ -180,6 +180,7 @@ final class SlidesBridgeTests: XCTestCase {
     @MainActor
     func testRouterSwitchesToWorkspaceWhenOpeningWizardWithOpenNoteFromSearchTab() async {
         let env = AppEnvironment(config: AppConfig(baseURL: "https://example.test", siteURL: "https://example.test"))
+        env.aiConsent.setGranted(true)
         let router = AppRouter(app: env)
         env.notes.openNote("n1", title: "Note 1", icon: nil)
         await notesSettle()
@@ -217,6 +218,7 @@ final class SlidesBridgeTests: XCTestCase {
     @MainActor
     func testViewModelAndRouterPptxImportLifecycle() async {
         let env = AppEnvironment(config: AppConfig(baseURL: "https://example.test", siteURL: "https://example.test"))
+        env.aiConsent.setGranted(true)
         let router = AppRouter(app: env)
         let vm = env.notes
         vm.setWorkspace(.notes)
@@ -284,6 +286,7 @@ final class SlidesBridgeTests: XCTestCase {
         XCTAssertTrue(NoteEmbedScripts.aiGenerateBack.contains(#""action":"back""#))
 
         let env = AppEnvironment(config: AppConfig(baseURL: "https://example.test", siteURL: "https://example.test"))
+        env.aiConsent.setGranted(true)
         let router = AppRouter(app: env)
         let vm = env.notes
         vm.setWorkspace(.notes)

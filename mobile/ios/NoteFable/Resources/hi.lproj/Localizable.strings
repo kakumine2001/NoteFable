@@ -667,3 +667,10 @@
 "attach_source_camera" = "फ़ोटो लें";
 "attach_source_files" = "फ़ाइलें चुनें";
 "photos_access_denied" = "सेटिंग्स में NoteFable को फ़ोटो जोड़ने की अनुमति दें, फिर दोबारा कोशिश करें।";
+"ios_ai_consent_title" = "तृतीय-पक्ष AI के साथ डेटा साझा करें?";
+"ios_ai_consent_body" = "उत्तर, चित्र और पृष्ठ संपादन तैयार करने तथा अर्थ-आधारित खोज चलाने के लिए, NoteFable आपके चुने गए फ़ीचर और मॉडल के आधार पर आपके संदेश, अटैचमेंट, कस्टम निर्देश और संदर्भित या सहेजी गई Workspace सामग्री को OpenAI, Anthropic या DeepSeek को भेजता है।";
+"ios_ai_consent_revoke_hint" = "आप इसे कभी भी सेटिंग्स → सामान्य में बदल सकते हैं।";
+"ios_ai_consent_allow" = "सहमत हों और जारी रखें";
+"ios_ai_consent_decline" = "अभी नहीं";
+"ios_ai_consent_setting_title" = "तृतीय-पक्ष AI डेटा साझाकरण";
+"ios_ai_consent_setting_help" = "AI सुविधाओं और अर्थ-आधारित खोज के लिए संदेश, अटैचमेंट और Workspace सामग्री को OpenAI, Anthropic या DeepSeek को भेजने की अनुमति देता है।";
