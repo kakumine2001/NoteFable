@@ -5,7 +5,7 @@ import { uploadChatFiles, uploadChatFilesWithSelection } from "./client-chat-upl
 import { StorageLimitError } from "./usage-plans";
 
 describe("direct client attachment uploads", () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
   it("keeps binaries out of the ticket request and uses private Blob for files over 4.5MB", async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ mode: "blob", uploads: [{ path: "private/path", ticket: "signed" }] }));
     vi.stubGlobal("fetch", fetchMock);
@@ -16,7 +16,85 @@ describe("direct client attachment uploads", () => {
     const init = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(init).toEqual({ files: [{ name: "photo.png", type: "image/png", size: file.size }] });
     expect(fetchMock.mock.calls[0][1].body.length).toBeLessThan(200);
-    expect(sdk.upload).toHaveBeenCalledWith("private/path", file, expect.objectContaining({ access: "private", clientPayload: "signed", multipart: true }));
+    expect(sdk.upload).toHaveBeenCalledWith(
+      "private/path",
+      file,
+      expect.objectContaining({
+        access: "private",
+        clientPayload: "signed",
+        multipart: true,
+        abortSignal: expect.any(AbortSignal),
+        onUploadProgress: expect.any(Function),
+      }),
+    );
+  });
+  it("uploads small pasted images with a single non-streaming PUT instead of multipart/duplex streaming", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ mode: "blob", uploads: [{ path: "private/small", ticket: "signed-small" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File([new Uint8Array(12 * 1024)], "image.png", { type: "image/png" });
+    sdk.upload.mockResolvedValue({});
+    const progress = vi.fn();
+    const result = await uploadChatFiles([file], progress);
+    expect(result).toEqual(["signed-small"]);
+    expect(sdk.upload).toHaveBeenCalledTimes(1);
+    const options = sdk.upload.mock.calls[0][2];
+    expect(options).toEqual(expect.objectContaining({
+      access: "private",
+      clientPayload: "signed-small",
+      contentType: "image/png",
+      multipart: false,
+      abortSignal: expect.any(AbortSignal),
+    }));
+    expect(options.onUploadProgress).toBeUndefined();
+    expect(progress.mock.calls).toEqual([
+      ["image.png", 1, 1, 0],
+      ["image.png", 1, 1, 100],
+    ]);
+  });
+  it("falls back to non-streaming upload when a larger streaming upload stalls at 0%", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ mode: "blob", uploads: [{ path: "private/large", ticket: "signed-large" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File([new Uint8Array(1024 * 1024)], "screen.png", { type: "image/png" });
+    sdk.upload
+      .mockImplementationOnce((_path: string, _body: File, opts: { abortSignal?: AbortSignal }) => new Promise((_resolve, reject) => {
+        opts.abortSignal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }))
+      .mockResolvedValueOnce({});
+
+    const promise = uploadChatFiles([file], vi.fn());
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(promise).resolves.toEqual(["signed-large"]);
+    expect(sdk.upload).toHaveBeenCalledTimes(2);
+    expect(sdk.upload.mock.calls[0][2].onUploadProgress).toEqual(expect.any(Function));
+    expect(sdk.upload.mock.calls[0][2].multipart).toBe(false);
+    expect(sdk.upload.mock.calls[1][2].onUploadProgress).toBeUndefined();
+  });
+  it("does not fall back on non-network server errors and cleans up temporary uploads", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/path", ticket: "signed" }] }))
+      .mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File([new Uint8Array(1024 * 1024)], "screen.png", { type: "image/png" });
+    sdk.upload.mockRejectedValue(new Error("Vercel Blob: Access denied"));
+    await expect(uploadChatFiles([file], vi.fn())).rejects.toThrow("try sending again");
+    expect(sdk.upload).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/uploads", expect.objectContaining({ method: "DELETE", body: JSON.stringify({ uploads: ["signed"] }) }));
+  });
+  it("times out a hanging upload even if the underlying SDK ignores abortSignal", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/hang", ticket: "signed-hang" }] }))
+      .mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File([new Uint8Array(12 * 1024)], "image.png", { type: "image/png" });
+    sdk.upload.mockReturnValue(new Promise(() => {}));
+
+    const promise = uploadChatFiles([file], vi.fn());
+    const handled = expect(promise).rejects.toThrow("try sending again");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await handled;
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/uploads", expect.objectContaining({ method: "DELETE", body: JSON.stringify({ uploads: ["signed-hang"] }) }));
   });
   it("cleans temporary uploads and reports failure without submitting a chat", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/path", ticket: "signed" }] })).mockResolvedValue(Response.json({ ok: true }));

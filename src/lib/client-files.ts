@@ -63,14 +63,53 @@ export function isImageMimeType(mimeType: string) {
 
 type ClipboardFileItem = Pick<DataTransferItem, "kind" | "type" | "getAsFile">;
 
-export function getClipboardImageFiles(items: ArrayLike<ClipboardFileItem>) {
-  // クリップボード内の対応画像だけを通常の添付 File として取り出す。
-  return Array.from(items).flatMap((item) => {
-    if (item.kind !== "file" || !isImageMimeType(item.type)) return [];
+function defaultClipboardImageName(mimeType: string) {
+  if (mimeType === "image/jpeg") return "image.jpg";
+  if (mimeType === "image/webp") return "image.webp";
+  return "image.png";
+}
 
+function normalizeClipboardImageFile(file: File, fallbackMimeType = ""): File {
+  const mimeType = file.type || fallbackMimeType;
+  const trimmedName = typeof file.name === "string" ? file.name.trim() : "";
+  const name = trimmedName || defaultClipboardImageName(mimeType);
+  if (file.name === name && file.type === mimeType) return file;
+  return new File([file], name, { type: mimeType, lastModified: file.lastModified || Date.now() });
+}
+
+export function getClipboardImageFiles(items: ArrayLike<ClipboardFileItem>, fallbackFiles?: ArrayLike<File>) {
+  // クリップボード内の対応画像だけを通常の添付 File として取り出す。
+  // ブラウザによっては DataTransferItem.type が空で File.type にだけ入る（または逆）ことがあるため両方を見る。
+  const fromItems = Array.from(items).flatMap((item) => {
+    if (item.kind !== "file") return [];
     const file = item.getAsFile();
-    return file ? [file] : [];
+    if (!file) return [];
+    const mimeType = file.type || item.type;
+    if (!isImageMimeType(mimeType)) return [];
+    return [normalizeClipboardImageFile(file, mimeType)];
   });
+  if (fromItems.length || !fallbackFiles) return fromItems;
+  return Array.from(fallbackFiles)
+    .filter((file) => isImageMimeType(file.type))
+    .map((file) => normalizeClipboardImageFile(file, file.type));
+}
+
+export function snapshotClipboardImageFiles(files: File[]): Promise<File[]> {
+  // 貼り付けイベント中に各 File のバイト列をメモリへ読み出し、OS のクリップボード更新や
+  // 一時ファイル失効で送信時の読み取りが失敗・停滞するのを防ぐ。
+  return Promise.all(
+    files.map((file) => {
+      const mimeType = file.type || "image/png";
+      const name = file.name.trim() || defaultClipboardImageName(mimeType);
+      if (file.size <= 0 || file.size > MAX_UPLOAD_FILE_BYTES || typeof file.arrayBuffer !== "function") {
+        return Promise.resolve(normalizeClipboardImageFile(file, mimeType));
+      }
+      return file
+        .arrayBuffer()
+        .then((buffer) => new File([buffer], name, { type: mimeType, lastModified: file.lastModified || Date.now() }))
+        .catch(() => normalizeClipboardImageFile(file, mimeType));
+    }),
+  );
 }
 
 export function createUploadFile(file: File): UploadFile {

@@ -67,7 +67,7 @@ import { clampSplitRatio, DEFAULT_SPLIT_RATIO, loadSplitPreference, saveSplitPre
 import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
 import { useNotePages } from "@/lib/use-note-pages";
 import { applyActivityEvent } from "@/lib/chat-activity";
-import { createUploadFile, formatUploadSize, getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews } from "@/lib/client-files";
+import { createUploadFile, formatUploadSize, getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardImageFiles } from "@/lib/client-files";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
@@ -730,6 +730,7 @@ export default function Home() {
   const streamingSessionsRef = useRef<Record<string, number>>({});
   // アンマウント時のクリーンアップで最新の添付一覧を参照するための ref。
   const filesRef = useRef<UploadFile[]>([]);
+  const mountedRef = useRef(true);
   // 送信直後の古い入力イベントで本文が戻らないよう、DOM 側も直接空にする。
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // state 更新前に連続 submit が入っても、同じ会話へ二重送信しない。
@@ -1112,13 +1113,14 @@ export default function Home() {
   function addUploadFiles(incoming: File[]) {
     if (uploadProgress) return;
     if (!incoming.length) return;
-    const current = files;
+    const current = filesRef.current;
     const fileList = current.map(({ file }) => file);
     const error = getUploadSelectionError(fileList, incoming, uploadOptions);
     setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, incoming, uploadOptions, translate) : "");
     if (error) return;
     // Validate before allocating preview URLs.
     const next = [...current, ...incoming.map(createUploadFile)];
+    filesRef.current = next;
     setFiles(next);
   }
 
@@ -1410,9 +1412,10 @@ export default function Home() {
   function removeUploadFile(fileId: string) {
     if (uploadProgress) return;
     setSendError("");
-    const current = files;
+    const current = filesRef.current;
     revokeUploadPreviews(current.filter((item) => item.id === fileId));
     const next = current.filter((item) => item.id !== fileId);
+    filesRef.current = next;
     setFiles(next);
   }
 
@@ -2113,9 +2116,11 @@ export default function Home() {
   }, [input]);
 
   useEffect(() => {
+    mountedRef.current = true;
     // files は state のためクリーンアップ関数内だと古い値になりやすい。
     // ref に最新値を持たせ、ページ破棄時に未送信ファイルの previewUrl をまとめて解放する。
     return () => {
+      mountedRef.current = false;
       sessionLoadAbortRef.current?.abort();
       revokeUploadPreviews(filesRef.current);
     };
@@ -2979,12 +2984,15 @@ export default function Home() {
                   onBlur={() => setComposerFocused(false)}
                   onChange={(event) => changeInput(event.target.value, event.currentTarget)}
                   onPaste={(event) => {
-                    const pastedImages = getClipboardImageFiles(event.clipboardData.items);
+                    const pastedImages = getClipboardImageFiles(event.clipboardData.items, event.clipboardData.files);
                     if (!pastedImages.length) return;
 
                     // 画像がある時だけ既定の貼り付けを止め、既存の添付フローへ渡す。
+                    // クリップボード由来の File は貼り付け直後にメモリへ複製し、送信時の読み取り失敗を防ぐ。
                     event.preventDefault();
-                    addUploadFiles(pastedImages);
+                    void snapshotClipboardImageFiles(pastedImages).then((ready) => {
+                      if (mountedRef.current) addUploadFilesRef.current(ready);
+                    });
                   }}
                   onKeyDown={(event) => {
                     // IMEの確定Enter（keyCode 229）は送信せず、通常のEnterだけ送信する。

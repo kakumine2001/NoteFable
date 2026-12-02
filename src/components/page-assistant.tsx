@@ -12,7 +12,7 @@ import { ModelSelect } from "@/components/model-controls";
 import { useModels } from "@/components/models-provider";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
-import { createUploadFile, getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews } from "@/lib/client-files";
+import { createUploadFile, getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardImageFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, useKeepDraftOnLeave } from "@/lib/pending-draft";
 import "@/components/note-assistant.css";
@@ -350,6 +350,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const [storageLimit, setStorageLimit] = useState<StorageLimitError | null>(null);
   // 次の発言に添付するファイルとノート。送信が受け付けられたら空にする。
   const [files, setFiles] = useState<UploadFile[]>([]);
+  const filesRef = useRef<UploadFile[]>([]);
+  useEffect(() => { filesRef.current = files; }, [files]);
   const [attachedPages, setAttachedPages] = useState<AttachedPage[]>([]);
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ key: string; vars?: Record<string, string | number> } | null>(null);
@@ -739,23 +741,30 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
 
   function addFiles(incoming: File[]) {
     if (busy || !incoming.length) return;
-    const current = files.map(({ file }) => file);
+    const current = filesRef.current.map(({ file }) => file);
     const problem = getUploadSelectionError(current, incoming, uploadOptions, t);
     setError(problem);
     if (problem) return;
     // 検証を通ってからプレビュー用の URL を作る。
     const added = incoming.map(createUploadFile);
     for (const { previewUrl } of added) if (previewUrl) previewUrlsRef.current.add(previewUrl);
-    setFiles((list) => [...list, ...added]);
+    const next = [...filesRef.current, ...added];
+    filesRef.current = next;
+    setFiles(next);
   }
+  const addFilesRef = useRef(addFiles);
+  useEffect(() => { addFilesRef.current = addFiles; });
 
   function removeFile(id: string) {
     if (busy) return;
     setError("");
-    const removed = files.filter((item) => item.id === id);
+    const current = filesRef.current;
+    const removed = current.filter((item) => item.id === id);
     for (const { previewUrl } of removed) if (previewUrl) previewUrlsRef.current.delete(previewUrl);
     revokeUploadPreviews(removed);
-    setFiles((list) => list.filter((item) => item.id !== id));
+    const next = current.filter((item) => item.id !== id);
+    filesRef.current = next;
+    setFiles(next);
   }
 
   // display は画面に出す発言（ボタンの短い名前など）。AI へは text をそのまま送る。添付は入力欄から送ったときだけ付ける。
@@ -1132,11 +1141,13 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
             onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)}
             onChange={(event) => { setInput(event.target.value); if (outcome === "error") flashOutcome(null); }} onKeyDown={onKeyDown}
             onPaste={(event) => {
-              const pasted = getClipboardImageFiles(event.clipboardData.items);
+              const pasted = getClipboardImageFiles(event.clipboardData.items, event.clipboardData.files);
               if (!pasted.length) return;
-              // 画像がある時だけ既定の貼り付けを止め、添付に回す。
+              // 画像がある時だけ既定の貼り付けを止め、クリップボード由来の File をメモリへ複製してから添付に回す。
               event.preventDefault();
-              addFiles(pasted);
+              void snapshotClipboardImageFiles(pasted).then((ready) => {
+                if (composerMountedRef.current) addFilesRef.current(ready);
+              });
             }}
             placeholder={t(kindText.placeholder)} aria-label={t("Instruction for the AI")} className="note-ai-input" />
           <div className="note-ai-tools">

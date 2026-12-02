@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError } from "@/lib/client-files";
+import { describe, expect, it, vi } from "vitest";
+import { getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, snapshotClipboardImageFiles } from "@/lib/client-files";
 import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES } from "@/lib/upload-limits";
 import { createTranslator } from "@/lib/i18n/translate";
 import { messagesFor } from "@/lib/i18n/messages";
@@ -90,5 +90,43 @@ describe("clipboard image files", () => {
         clipboardItem({ type: "image/png", file: null }),
       ]),
     ).toEqual([]);
+  });
+
+  it("recovers clipboard images with missing item.type, empty filename, or fallback files list", () => {
+    const fromFileType = new File([new Uint8Array([1, 2, 3])], "", { type: "image/jpeg" });
+    const fromItemType = new File([new Uint8Array([4, 5, 6])], "", { type: "" });
+    const extracted = getClipboardImageFiles([
+      clipboardItem({ type: "", file: fromFileType }),
+      clipboardItem({ type: "image/webp", file: fromItemType }),
+    ]);
+    expect(extracted.map((file) => ({ name: file.name, type: file.type, size: file.size }))).toEqual([
+      { name: "image.jpg", type: "image/jpeg", size: 3 },
+      { name: "image.webp", type: "image/webp", size: 3 },
+    ]);
+
+    const fallbackPng = new File([new Uint8Array([7, 8])], "clip.png", { type: "image/png" });
+    const fallbackPdf = new File([new Uint8Array([9])], "doc.pdf", { type: "application/pdf" });
+    expect(getClipboardImageFiles([], [fallbackPng, fallbackPdf])).toEqual([fallbackPng]);
+  });
+
+  it("snapshots pasted image bytes into an independent File and skips buffering oversized files", async () => {
+    const source = new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" });
+    const [copy] = await snapshotClipboardImageFiles([source]);
+    expect(copy).not.toBe(source);
+    expect(copy.name).toBe("image.png");
+    expect(copy.type).toBe("image/png");
+    expect(Array.from(new Uint8Array(await copy.arrayBuffer()))).toEqual([137, 80, 78, 71]);
+
+    const oversizedRead = vi.fn();
+    const oversized = {
+      name: "huge.png",
+      type: "image/png",
+      size: MAX_UPLOAD_FILE_BYTES + 1,
+      lastModified: 1,
+      arrayBuffer: oversizedRead,
+    } as unknown as File;
+    const [untouched] = await snapshotClipboardImageFiles([oversized]);
+    expect(oversizedRead).not.toHaveBeenCalled();
+    expect(untouched).toBe(oversized);
   });
 });
