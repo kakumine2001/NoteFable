@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">Не удалось изменить значок. Попробуйте ещё раз.</string>
     <string name="em_loading">Загрузка эмодзи…</string>
     <string name="em_load_failed">Не удалось загрузить эмодзи.</string>
+    <string name="em_upload">Загрузить</string>
+    <string name="em_uploading">Загрузка…</string>
+    <string name="em_upload_hint">Лучше всего подходят квадратные изображения от 280 × 280 пикселей. JPEG, PNG, WebP или GIF, до 4 МБ.</string>
+    <string name="em_upload_too_large">Размер изображения не должен превышать 4 МБ.</string>
+    <string name="em_upload_failed">Ошибка загрузки. Попробуйте ещё раз.</string>
+    <string name="em_change_icon">Изменить значок</string>
 </resources>

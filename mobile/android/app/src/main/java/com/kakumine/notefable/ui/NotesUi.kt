@@ -334,8 +334,10 @@ fun NotesDrawerBody(
     onRenameGroup: (NoteGroupSummary) -> Unit,
     onDeleteGroup: (NoteGroupSummary) -> Unit,
     onOpenTrash: () -> Unit,
-    /** 行首图标改表情（网页 notes-sidebar.tsx 的 .chat-row-icon-button；打开着的笔记在编辑器里改）。 */
+    /** 行首图标改表情或上传图片（网页 notes-sidebar.tsx 的 .chat-row-icon-button）。 */
     onChangeIcon: (NotePageSummary, String?) -> Unit,
+    onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     modifier: Modifier = Modifier,
     onSearch: () -> Unit = {},
     reorder: NoteReorder = NoteReorder.None,
@@ -364,7 +366,7 @@ fun NotesDrawerBody(
     val scroll = rememberScrollState()
     val drag = remember(scroll) { DragState(scroll) }
     val rowDrag = NoteRowDrag(drag, state, busy, reorder, NoteListSurface.Drawer)
-    val tree = NoteTreeActions(state, onOpen, onMove, onTrash, onChangeIcon, onToggleExpanded, onCreateInside, onRenamePage, onToggleFavorite, onGenerate, onImportPptx)
+    val tree = NoteTreeActions(state, onOpen, onMove, onTrash, onChangeIcon, onUploadIcon, onIconStorageLimit, onToggleExpanded, onCreateInside, onRenamePage, onToggleFavorite, onGenerate, onImportPptx)
     val kinds = state.kinds
     val sections = state.sections
     // 分区里最上层的行只接受同一分区的页面放在前后（网页 data-drop-kind）；别处的行什么都接受。
@@ -415,7 +417,7 @@ fun NotesDrawerBody(
                     onToggle = onToggleFavoritesSection,
                 )
                 if (!state.favoritesCollapsed) {
-                    favorites.forEach { page -> key("fav-" + page.id) { FavoriteRow(page, state.open?.id == page.id, busy, onOpen, onUnfavorite, onRenamePage) } }
+                    favorites.forEach { page -> key("fav-" + page.id) { FavoriteRow(page, state.open?.id == page.id, busy, onOpen, onUnfavorite, onRenamePage, onChangeIcon, onUploadIcon, onIconStorageLimit) } }
                 }
             }
             SidebarSectionHeading(
@@ -696,6 +698,8 @@ private class NoteTreeActions(
     val onMove: (NotePageSummary) -> Unit,
     val onTrash: (NotePageSummary) -> Unit,
     val onChangeIcon: (NotePageSummary, String?) -> Unit,
+    val onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    val onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     val onToggle: (String) -> Unit,
     val onCreateInside: (NotePageSummary, PageKind) -> Unit,
     val onRename: (NotePageSummary) -> Unit,
@@ -714,6 +718,7 @@ private fun NoteTree(page: NotePageSummary, busy: Boolean, rowDrag: NoteRowDrag,
     val kids = tree.state.children(page.id)
     val open = tree.isOpen(page.id, kids.isNotEmpty())
     NoteRow(page, tree.state.open?.id == page.id, busy, rowDrag, tree.onOpen, tree.onMove, tree.onTrash, tree.onChangeIcon,
+        onUploadIcon = tree.onUploadIcon, onIconStorageLimit = tree.onIconStorageLimit,
         open = open, onToggle = { tree.onToggle(page.id) }, onCreateInside = { kind -> tree.onCreateInside(page, kind) },
         onRename = tree.onRename, onToggleFavorite = tree.onToggleFavorite,
         onGenerateInside = tree.onGenerate?.let { { it(AiGenerateTarget(parentId = page.id)) } },
@@ -747,6 +752,9 @@ private fun FavoriteRow(
     onOpen: (String) -> Unit,
     onUnfavorite: (NotePageSummary) -> Unit,
     onRename: (NotePageSummary) -> Unit,
+    onChangeIcon: (NotePageSummary, String?) -> Unit,
+    onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(10.dp)
     val iconTint = if (active) Sm.Ink else Sm.Muted
@@ -775,7 +783,20 @@ private fun FavoriteRow(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(26.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
+            if (page.locked) {
+                Box(Modifier.size(26.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
+            } else {
+                EmojiTriggerButton(
+                    current = page.icon,
+                    onChange = { icon -> onChangeIcon(page, icon) },
+                    description = stringResource(R.string.em_change_icon_of, page.title),
+                    modifier = Modifier.size(26.dp),
+                    enabled = !busy,
+                    allowUpload = onUploadIcon != null,
+                    onUploadImage = onUploadIcon,
+                    onStorageLimit = onIconStorageLimit,
+                ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
+            }
             Spacer(Modifier.width(6.dp))
             Text(
                 page.title,
@@ -815,6 +836,8 @@ private fun NoteRow(
     onMove: (NotePageSummary) -> Unit,
     onTrash: (NotePageSummary) -> Unit,
     onChangeIcon: (NotePageSummary, String?) -> Unit,
+    onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     open: Boolean = false,
     onToggle: () -> Unit = {},
     onCreateInside: (PageKind) -> Unit = {},
@@ -867,7 +890,7 @@ private fun NoteRow(
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (active || page.locked) {
+                if (page.locked) {
                     Box(Modifier.size(28.dp, 36.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
                 } else {
                     EmojiTriggerButton(
@@ -876,6 +899,9 @@ private fun NoteRow(
                         description = stringResource(R.string.em_change_icon_of, page.title),
                         modifier = Modifier.size(28.dp, 36.dp),
                         enabled = !busy,
+                        allowUpload = onUploadIcon != null,
+                        onUploadImage = onUploadIcon,
+                        onStorageLimit = onIconStorageLimit,
                     ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
                 }
                 Text(

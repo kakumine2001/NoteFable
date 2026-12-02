@@ -255,7 +255,15 @@ export function NotesSidebar({ pages, activeId, busy, onCreate, onGenerate, onIm
             const isRenaming = inlineRename?.scope === "favorite" && inlineRename.id === page.id && page.locked !== true;
             return (
             <div key={page.id} className={`notion-session-row group${activeId === page.id ? " is-active" : ""}${isRenaming ? " is-renaming" : ""}`} data-page-kind={page.kind}>
-              <span className="chat-row-icon-button" aria-hidden="true"><span className="notes-row-icon"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={15} strokeWidth={1.75} />} /></span></span>
+              <button type="button" disabled={busy || page.locked === true} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title: page.title })} title={t("Change icon")}
+                aria-haspopup="dialog" aria-expanded={picker?.id === page.id}
+                onClick={(event) => {
+                  triggerRef.current = event.currentTarget;
+                  const position = floatingPositionFor(event.currentTarget.getBoundingClientRect());
+                  setPicker(picker?.id === page.id ? null : { id: page.id, position });
+                }}>
+                <span className="notes-row-icon" aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={15} strokeWidth={1.75} />} /></span>
+              </button>
               {isRenaming ? (
                 <SidebarInlineRename
                   key={`fav:${page.id}`}

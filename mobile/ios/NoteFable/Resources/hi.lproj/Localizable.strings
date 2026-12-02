@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "आइकन बदला नहीं जा सका। फिर से प्रयास करें।";
 "em_loading" = "इमोजी लोड हो रहे हैं…";
 "em_load_failed" = "इमोजी लोड नहीं हो सके।";
+"em_upload" = "अपलोड करें";
+"em_uploading" = "अपलोड हो रहा है…";
+"em_upload_hint" = "कम से कम 280 × 280 पिक्सेल की वर्गाकार इमेज सबसे अच्छी रहती है। JPEG, PNG, WebP या GIF, 4 MB तक।";
+"em_upload_too_large" = "इमेज 4 MB या उससे छोटी होनी चाहिए।";
+"em_upload_failed" = "अपलोड विफल रहा। फिर से प्रयास करें।";
+"em_change_icon" = "आइकन बदलें";
 
 /* strings_export.xml */
 "answer_options" = "जवाब के विकल्प";

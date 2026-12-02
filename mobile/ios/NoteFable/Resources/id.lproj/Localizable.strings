@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Tidak dapat mengubah ikon. Coba lagi.";
 "em_loading" = "Memuat emoji…";
 "em_load_failed" = "Tidak dapat memuat emoji.";
+"em_upload" = "Unggah";
+"em_uploading" = "Mengunggah…";
+"em_upload_hint" = "Gambar persegi minimal 280 × 280 piksel paling cocok. JPEG, PNG, WebP, atau GIF, hingga 4 MB.";
+"em_upload_too_large" = "Gambar harus berukuran 4 MB atau kurang.";
+"em_upload_failed" = "Gagal mengunggah. Coba lagi.";
+"em_change_icon" = "Ubah ikon";
 
 /* strings_export.xml */
 "answer_options" = "Opsi jawaban";
