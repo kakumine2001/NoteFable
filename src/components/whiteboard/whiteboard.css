@@ -639,7 +639,7 @@ button.whiteboard-mindmap-badge:hover { background: var(--notion-hover); color: 
 .whiteboard.is-compact .whiteboard-ai-slot { bottom: var(--wb-bottom); inset-inline-end: 8px; }
 
 /* ---- 古いネイティブアプリ互換（canEditPageMeta 未対応時のみキャンバス内に題名バーを出す） ---- */
-.whiteboard.has-title .whiteboard-panel { top: 64px; max-height: calc(100% - 136px); }
+.whiteboard.has-title:not(.is-compact) .whiteboard-panel { top: 64px; max-height: calc(100% - 136px); }
 .whiteboard.is-compact.has-title .whiteboard-zoombar { top: 54px; inset-inline-start: 8px; padding: 0; max-width: none; overflow-x: visible; }
 .whiteboard.is-compact.has-title .whiteboard-zoombar .whiteboard-group { height: auto; }
 .whiteboard.is-compact.has-title .whiteboard-zoombar .whiteboard-tool { width: 36px; height: 36px; }

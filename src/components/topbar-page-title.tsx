@@ -64,7 +64,7 @@ export function TopbarPageTitle({
           aria-label={ariaLabel ?? t("Whiteboard title")}
           maxLength={200}
           onFocus={() => { editing.current = true; }}
-          onBlur={() => { editing.current = false; }}
+          onBlur={() => { editing.current = false; setDraft(title === "Untitled" ? "" : title); }}
           onChange={(event) => {
             const next = event.target.value.replace(/\r?\n/g, " ");
             setDraft(next);
