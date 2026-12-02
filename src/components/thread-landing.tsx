@@ -157,7 +157,7 @@ function useStations(): Station[] {
     id: "revise",
     label: t("Revise"),
     title: t("Let the AI edit your pages with you."),
-    body: t("Ask in chat, inside the page, or side by side on desktop — or select text, shapes or a slide and click Ask NoteFable. The AI proposes edits to notes, whiteboards and slides with a preview, or applies them automatically with one-click undo."),
+    body: t("Ask in chat, inside the page, or side by side on desktop — or select text, shapes or a slide and click Ask NoteFable. The AI proposes edits to notes, whiteboards and slides for your approval, and inside an open page you can turn on auto-apply with one-click undo."),
     card: (
       <div className="tl-card tl-card-edit">
         <p className="tl-bubble">{t("Add a one-line summary at the top.")}</p>
@@ -252,7 +252,7 @@ function useStations(): Station[] {
     id: "find",
     label: t("Find"),
     title: t("Find it again, however you typed it."),
-    body: t("Search runs across chats, notes, whiteboards, slides and attached files. Capitals, full-width letters, hiragana or katakana: it matches them all — and semantic search finds Workspace pages by meaning, even in different words or another language."),
+    body: t("Search runs across chats, notes, whiteboards, slides and attached files. Capitals, full-width letters, hiragana or katakana: it matches them all — and when semantic search is enabled, it can also find Workspace pages by meaning, even in different words or another language."),
     card: (
       <div className="tl-card tl-card-search">
         <div className="tl-search-box"><Search size={15} /><span>ｒａｙｌｅｉｇｈ</span><kbd>{t("full-width, lower-case")}</kbd></div>
