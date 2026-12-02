@@ -283,7 +283,7 @@ ANTHROPIC_HAIKU_MODEL
 
 ### 可用模型（`NOTEFABLE_MODELS`，可选）
 
-`src/lib/models.ts` 定义内置模型和每个模型的能力；服务器用 `NOTEFABLE_MODELS` 决定现在开放哪些，网页、Android 和 iOS 都从服务器拿这份结果（`src/lib/model-registry.ts`、`GET /api/models`）。不设置时使用全部内置模型。
+`src/lib/models.ts` 定义内置模型和每个模型的能力；服务器用 `NOTEFABLE_MODELS` 决定现在开放哪些，网页、Android 和 iOS 都从服务器拿这份结果（`src/lib/model-registry.ts`、`GET /api/models`）。修改 `src/lib/models.ts` 后，运行 `npx tsx scripts/gen-native-models.ts` 重新生成两端原生共用的兜底清单 `mobile/android/app/src/main/assets/models.json`。不设置时使用全部内置模型。
 
 值是一个 JSON 数组。只有写在里面的模型可用，顺序就是选择器里的顺序，第一个是默认模型：
 
