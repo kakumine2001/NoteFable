@@ -177,7 +177,7 @@ private final class FakeProjects: ProjectsBackend {
         return ChatProjectFileUploadResponse(file: file, project: updated)
     }
 
-    func deleteProjectFile(projectId: String, fileId: String) async throws -> ChatProjectDeleteFileResponse {
+    func deleteProjectFile(projectId: String, fileId: String) async throws -> ChatProjectSummary? {
         let existing = list.first { $0.id == projectId } ?? ChatProjectSummary(id: projectId, name: "P")
         let updated = ChatProjectSummary(
             id: existing.id,
@@ -191,7 +191,7 @@ private final class FakeProjects: ProjectsBackend {
             hasInstructions: existing.hasInstructions
         )
         list = list.map { $0.id == projectId ? updated : $0 }
-        return ChatProjectDeleteFileResponse(project: updated)
+        return updated
     }
 
     func notesForPicker() async throws -> [NotePageSummary] {

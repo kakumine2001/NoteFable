@@ -500,7 +500,13 @@ extension ChatProjectNote: Decodable {
 extension ChatProjectNote {
     /// 笔记列表里的一篇（添加到消息、选作项目的参考笔记时）：ID、标题、图标、类型和更新时间。
     init(page: NotePageSummary) {
-        self.init(id: page.id, title: page.title, icon: page.icon, kind: page.kind, updatedAt: page.updatedAt)
+        self.init(
+            id: page.id,
+            title: page.title,
+            icon: page.icon,
+            kind: page.kind,
+            updatedAt: page.updatedAt.isEmpty ? nil : page.updatedAt
+        )
     }
 }
 
