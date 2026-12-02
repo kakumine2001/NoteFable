@@ -1111,6 +1111,32 @@ final class NotesViewModelTests: XCTestCase {
         XCTAssertEqual(backlinkRefreshes, 1)
     }
 
+    @MainActor
+    func testChangingAnOpenPageIconFlushesFirstAndUpdatesOpenIcon() async {
+        let backend = NotesTestBackend()
+        let icons = NotesTestIcons { id, icon in
+            NotePageSummary(id: id, title: "A", icon: icon, version: 4)
+        }
+        let vm = NotesViewModel(backend: backend, prefs: MemoryNotesPrefs(), noteIcons: icons)
+        vm.setWorkspace(.notes)
+        await notesSettle()
+        vm.openNote("a")
+        await notesSettle()
+        let originalIcon = vm.state.open?.icon
+
+        vm.flushEditor = { FlushResult(false) }
+        let blocked = await vm.changeIcon("a", "🎨")
+        XCTAssertFalse(blocked)
+        XCTAssertEqual(vm.state.notice?.kind, .unsavedDraft)
+        XCTAssertEqual(vm.state.open?.icon, originalIcon)
+
+        vm.flushEditor = { FlushResult(true) }
+        let ok = await vm.changeIcon("a", "🎨")
+        XCTAssertTrue(ok)
+        XCTAssertEqual(vm.state.open?.icon, "🎨")
+        XCTAssertEqual(page(vm, "a")?.icon, "🎨")
+    }
+
     func testRecentHomePagesSortsByUpdatedAtAndLimitsCount() {
         let pages = [
             NotePageSummary(id: "1", title: "Old", updatedAt: "2026-11-01T00:00:00Z"),

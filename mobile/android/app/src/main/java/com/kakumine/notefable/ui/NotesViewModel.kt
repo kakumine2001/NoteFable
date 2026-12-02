@@ -1278,10 +1278,22 @@ class NotesViewModel(
         try {
             while (write.dirty) {
                 write.dirty = false
+                if (_state.value.open?.id == pageId) {
+                    if (!flushOpen().ok) {
+                        if (owner == identity) _state.update { it.copy(iconError = true, notice = NotesError(NotesError.Kind.UnsavedDraft)) }
+                        return false
+                    }
+                    if (owner != identity) return false
+                }
                 val written = noteIcons.setNoteIconWithPage(pageId, write.desired)
                 val page = written.page
                 val applied = commit(owner) {
-                    _state.update { s -> s.copy(pages = s.pages.map { if (it.id == pageId) it.copy(icon = page.icon, version = page.version) else it }) }
+                    _state.update { s ->
+                        s.copy(
+                            pages = s.pages.map { if (it.id == pageId) it.copy(icon = page.icon, version = page.version) else it },
+                            open = s.open?.let { if (it.id == pageId) it.copy(icon = page.icon) else it },
+                        )
+                    }
                 }
                 if (!applied) return false
                 written.json?.let { json -> notifyPageUpdated?.invoke(pageId, json) }
@@ -1292,7 +1304,14 @@ class NotesViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (owner == identity) _state.update { it.copy(iconError = true) }
+            if (owner == identity) {
+                _state.update { s ->
+                    s.copy(
+                        iconError = true,
+                        notice = if (s.open?.id == pageId) errorOf(NotesError.Kind.Group, e) else s.notice,
+                    )
+                }
+            }
             return false
         } finally {
             if (iconWrites[pageId] === write) iconWrites.remove(pageId)

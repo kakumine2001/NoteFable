@@ -726,6 +726,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     drawing = drawingEditor == open.editor && !drawerState.isOpen && !searchOpen && notes.slidesWizard == null && notes.aiGenerate == null && notes.pptxImport == null,
                     onChatLink = { link -> openChatLink(link, viewModel, notesViewModel) },
                     page = notes.pages.firstOrNull { it.id == open.id },
+                    onRenamePage = notes.pages.firstOrNull { it.id == open.id }?.let { target -> { dialog = NotesDialogState.RenamePage(target.copy(title = open.title.ifEmpty { target.title })) } },
+                    onChangeIcon = { icon -> scope.launch { notesViewModel.changeIcon(open.id, icon) } },
                     menu = NotePageMenuActions(
                         error = notes.groupError,
                         busy = notes.busy,

@@ -84,6 +84,7 @@ export type WhiteboardChromeProps = {
   editable: boolean;
   embedded: boolean;
   compact: boolean;
+  showTitle: boolean;
   theme: "light" | "dark";
   actions: WhiteboardActions | null;
   title: string;
@@ -142,7 +143,7 @@ export function WhiteboardChrome(props: WhiteboardChromeProps) {
     ? (ui.reportableImageId ?? (!editable ? props.readonlyReportImageId ?? null : null))
     : null;
   return <>
-    <WhiteboardTitle {...props} />
+    {props.showTitle && <WhiteboardTitle {...props} />}
     <WhiteboardMenu {...props} />
     {editable && <WhiteboardToolbar {...props} onToolButton={onToolButton} />}
     {showEditablePanel && <WhiteboardStylePanel ui={ui} drawMode={props.drawMode} compact={compact} theme={props.theme}

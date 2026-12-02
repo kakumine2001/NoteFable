@@ -25,6 +25,7 @@ import type { FormEvent } from "react";
 import type { ChatProject } from "@/components/chat-actions";
 import { ChatSidebar } from "@/components/chat-sidebar";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
+import { TopbarPageTitle } from "@/components/topbar-page-title";
 import { ChatMessage } from "@/components/chat-message";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
@@ -2721,15 +2722,29 @@ export default function Home() {
                   </button>
                   <ChevronRight size={13} aria-hidden="true" className="rtl-mirror shrink-0 text-[var(--notion-faint)]" />
                 </span>)}
-                {workspaceView === "pages" && (notesList
-                  ? <LayoutGrid size={15} className="shrink-0 text-[var(--notion-muted)]" aria-hidden="true" />
-                  : notes.active?.content.icon
-                    ? <span className="shrink-0 text-[15px] leading-none"><NoteIcon icon={notes.active.content.icon} /></span>
-                    : <PageKindIcon kind={activeSummary?.kind} size={15} className="shrink-0 topbar-kind-icon" />)}
-                {workspaceView === "chat" && activeSession && (
-                  <ChatTopbarIcon key={activeSession.id} icon={activeSession.icon} onChange={(icon) => changeSessionIcon(activeSession.id, icon)} />
+                {workspaceView === "pages" && !notesList && notes.active && pageKindOf(activeSummary?.kind ? activeSummary : notes.active.page) === "whiteboard" ? (
+                  <TopbarPageTitle
+                    key={notes.active.page.id}
+                    kind="whiteboard"
+                    title={notes.active.content.title}
+                    icon={notes.active.content.icon}
+                    editable={!notes.busy && !(activeSummary ? pageSettingsOf(activeSummary).locked : Boolean(notes.active.page.locked))}
+                    onTitleChange={(title) => { if (notes.active && title !== notes.active.content.title) notes.active.edit({ ...notes.active.content, title }); }}
+                    onIconChange={(icon) => { if (notes.active && icon !== notes.active.content.icon) notes.active.edit({ ...notes.active.content, icon }); }}
+                  />
+                ) : (
+                  <>
+                    {workspaceView === "pages" && (notesList
+                      ? <LayoutGrid size={15} className="shrink-0 text-[var(--notion-muted)]" aria-hidden="true" />
+                      : notes.active?.content.icon
+                        ? <span className="shrink-0 text-[15px] leading-none"><NoteIcon icon={notes.active.content.icon} /></span>
+                        : <PageKindIcon kind={activeSummary?.kind} size={15} className="shrink-0 topbar-kind-icon" />)}
+                    {workspaceView === "chat" && activeSession && (
+                      <ChatTopbarIcon key={activeSession.id} icon={activeSession.icon} onChange={(icon) => changeSessionIcon(activeSession.id, icon)} />
+                    )}
+                    <span className="topbar-current-title truncate">{workspaceView === "pages" ? (!notesList && notes.active?.content.title) || t("Workspace") : activeTitle}</span>
+                  </>
                 )}
-                <span className="topbar-current-title truncate">{workspaceView === "pages" ? (!notesList && notes.active?.content.title) || t("Workspace") : activeTitle}</span>
               </div>
             </div>
           </div>

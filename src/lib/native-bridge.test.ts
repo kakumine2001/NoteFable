@@ -423,3 +423,15 @@ describe("pptx import bridge", () => {
     expect(JSON.parse(postMessage.mock.calls[0][0])).toEqual({ type: "pptxImport", state: "open" });
   });
 });
+
+describe("nativeCanEditPageMeta", () => {
+  it("reports true only when the native host declares canEditPageMeta", async () => {
+    const { nativeCanEditPageMeta } = await import("./native-bridge");
+    const postMessage = vi.fn();
+    expect(nativeCanEditPageMeta({ NoteFableNative: { postMessage, canEditPageMeta: () => true } })).toBe(true);
+    expect(nativeCanEditPageMeta({ NoteFableNative: { postMessage, canEditPageMeta: () => false } })).toBe(false);
+    expect(nativeCanEditPageMeta({ NoteFableNative: { postMessage } })).toBe(false);
+    expect(nativeCanEditPageMeta({ NoteFableNative: { postMessage, canEditPageMeta: () => { throw new Error("boom"); } } })).toBe(false);
+    expect(nativeCanEditPageMeta({})).toBe(false);
+  });
+});

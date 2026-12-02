@@ -11,7 +11,7 @@ import "./whiteboard.css";
 import { useI18n } from "@/components/i18n-provider";
 import { localizeSystemText, msg, type TranslateVars } from "@/lib/i18n/translate";
 import { useTheme } from "@/lib/theme";
-import { postToNative } from "@/lib/native-bridge";
+import { nativeCanEditPageMeta, postToNative } from "@/lib/native-bridge";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -1598,10 +1598,14 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
     });
   }, []);
 
+  // Web・新しいネイティブアプリは上部バーで題名・アイコンを編集するため、キャンバス上の重複バーを出さない。
+  // canEditPageMeta を持たない古いアプリだけ互換のため残す。
+  const showTitle = embedded && !nativeCanEditPageMeta();
+
   return (
     // ツールバー・パネル・ズームのボタンを押してもフォーカスを画布から移さない。Excalidraw はキー（Delete・Ctrl+Z・矢印など）と貼り付けを
     // 自分の入れ物にフォーカスがある時だけ受けるので、ボタンがフォーカスを取ると、画布を押し直すまで効かなくなる。入力欄は除く。
-    <div ref={containerRef} className={`whiteboard${embedded ? " is-embedded" : ""}${editable ? "" : " is-readonly"}${compact ? " is-compact" : narrow ? " is-narrow" : ""}${tight ? " is-tight" : ""}`} data-theme={theme}
+    <div ref={containerRef} className={`whiteboard${embedded ? " is-embedded" : ""}${showTitle ? " has-title" : ""}${editable ? "" : " is-readonly"}${compact ? " is-compact" : narrow ? " is-narrow" : ""}${tight ? " is-tight" : ""}`} data-theme={theme}
       onPointerDown={(event) => {
         if (editable) return;
         const target = event.target as HTMLElement;
@@ -1665,7 +1669,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       {api && <MindmapOverlay api={api} model={mindmap} editable={editable} hidden={gestureActive || Boolean(ui?.editingText)}
         onAddChild={mindmapAddChild} onAddSibling={mindmapAddSibling} onToggle={mindmapToggle} />}
       {api && <PageCardOverlay api={api} previews={cardPreviews} sceneVersion={sceneVersion} hidden={gestureActive || Boolean(ui?.editingText)} />}
-      {ui && api && <WhiteboardChrome ui={ui} drawMode={drawMode} editable={editable} embedded={embedded} compact={compact} theme={theme} actions={panelActions}
+      {ui && api && <WhiteboardChrome ui={ui} drawMode={drawMode} editable={editable} embedded={embedded} compact={compact} showTitle={showTitle} theme={theme} actions={panelActions}
         title={props.title} icon={props.icon} onTitleChange={props.onTitleChange} onIconChange={props.onIconChange}
         onSelectTool={selectTool} onLink={openLinkDialog} onOpenLink={openLink} onUnlock={unlockTarget} onInsertPageCard={() => setLinkDialog({ mode: "card" })}
         onInsertFormula={() => setFormulaDialog({ mode: "insert" })}

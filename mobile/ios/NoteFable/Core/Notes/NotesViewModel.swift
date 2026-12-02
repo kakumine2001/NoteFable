@@ -1516,6 +1516,18 @@ final class NotesViewModel {
         do {
             while write.dirty {
                 write.dirty = false
+                if state.open?.id == pageId {
+                    guard (await flushOpen()).ok else {
+                        if owner == identity {
+                            update {
+                                $0.iconError = true
+                                $0.notice = NotesError(.unsavedDraft)
+                            }
+                        }
+                        return false
+                    }
+                    guard owner == identity else { return false }
+                }
                 let written = try await noteIcons.setNoteIconWithPage(id: pageId, icon: write.desired)
                 let page = written.page
                 let applied = commit(owner) {
@@ -1527,6 +1539,7 @@ final class NotesViewModel {
                             next.version = page.version
                             return next
                         }
+                        if state.open?.id == pageId { state.open?.icon = page.icon }
                     }
                 }
                 if !applied { return false }
@@ -1536,7 +1549,12 @@ final class NotesViewModel {
             ok = true
             return true
         } catch {
-            if !isCancellation(error), owner == identity { update { $0.iconError = true } }
+            if !isCancellation(error), owner == identity {
+                update {
+                    $0.iconError = true
+                    if $0.open?.id == pageId { $0.notice = errorOf(.group, error) }
+                }
+            }
             return false
         }
     }
