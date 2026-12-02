@@ -12,7 +12,7 @@ import { ModelSelect } from "@/components/model-controls";
 import { useModels } from "@/components/models-provider";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
-import { createUploadFile, getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardImageFiles } from "@/lib/client-files";
+import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, useKeepDraftOnLeave } from "@/lib/pending-draft";
 import "@/components/note-assistant.css";
@@ -764,7 +764,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     const problem = getUploadSelectionError(current, pasted, uploadOptions, t);
     setError(problem);
     if (problem) return;
-    const task = snapshotClipboardImageFiles(pasted)
+    const task = snapshotClipboardFiles(pasted)
       .then((ready) => {
         if (composerMountedRef.current) addFilesRef.current(ready);
       })
@@ -1171,9 +1171,9 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
             onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)}
             onChange={(event) => { setInput(event.target.value); if (outcome === "error") flashOutcome(null); }} onKeyDown={onKeyDown}
             onPaste={(event) => {
-              const pasted = getClipboardImageFiles(event.clipboardData.items, event.clipboardData.files);
+              const pasted = getClipboardFiles(event.clipboardData.items, event.clipboardData.files);
               if (!pasted.length) return;
-              // 画像がある時だけ既定の貼り付けを止め、クリップボード由来の File をメモリへ複製してから添付に回す。
+              // 添付ファイルがある時だけ既定の貼り付けを止め、クリップボード由来の File をメモリへ複製してから添付に回す。
               event.preventDefault();
               handlePasteFiles(pasted);
             }}

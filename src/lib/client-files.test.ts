@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, snapshotClipboardImageFiles } from "@/lib/client-files";
+import { getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, snapshotClipboardFiles } from "@/lib/client-files";
 import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES } from "@/lib/upload-limits";
 import { createTranslator } from "@/lib/i18n/translate";
 import { messagesFor } from "@/lib/i18n/messages";
@@ -69,53 +69,68 @@ function clipboardItem({
   } as DataTransferItem;
 }
 
-describe("clipboard image files", () => {
-  it("returns supported clipboard images", () => {
+describe("clipboard attachment files", () => {
+  it("returns supported clipboard images and documents", () => {
     const png = { name: "image.png", type: "image/png" } as File;
     const webp = { name: "image.webp", type: "image/webp" } as File;
+    const pdf = { name: "report.pdf", type: "application/pdf" } as File;
+    const md = { name: "notes.md", type: "" } as File;
 
     expect(
-      getClipboardImageFiles([
+      getClipboardFiles([
         clipboardItem({ type: "image/png", file: png }),
         clipboardItem({ type: "image/webp", file: webp }),
+        clipboardItem({ type: "application/pdf", file: pdf }),
+        clipboardItem({ type: "", file: md }),
       ]),
-    ).toEqual([png, webp]);
+    ).toEqual([png, webp, pdf, md]);
   });
 
-  it("ignores text, unsupported images, and empty file items", () => {
+  it("ignores unsupported files when text is also on the clipboard, and surfaces unsupported file-only pastes for validation", () => {
     expect(
-      getClipboardImageFiles([
+      getClipboardFiles([
         clipboardItem({ kind: "string", type: "text/plain", file: null }),
-        clipboardItem({ type: "image/gif", file: {} as File }),
+        clipboardItem({ type: "image/gif", file: { name: "anim.gif", type: "image/gif" } as File }),
         clipboardItem({ type: "image/png", file: null }),
       ]),
     ).toEqual([]);
+
+    const zip = new File([new Uint8Array([80, 75])], "archive.zip", { type: "application/zip" });
+    expect(getClipboardFiles([clipboardItem({ type: "application/zip", file: zip })])).toEqual([zip]);
   });
 
-  it("recovers clipboard images with missing item.type, empty filename, or fallback files list", () => {
+  it("recovers clipboard files with missing item.type, empty filename, or fallback files list", () => {
     const fromFileType = new File([new Uint8Array([1, 2, 3])], "", { type: "image/jpeg" });
     const fromItemType = new File([new Uint8Array([4, 5, 6])], "", { type: "" });
-    const extracted = getClipboardImageFiles([
+    const pngByName = new File([new Uint8Array([7, 8])], "shot.png", { type: "" });
+    const extracted = getClipboardFiles([
       clipboardItem({ type: "", file: fromFileType }),
       clipboardItem({ type: "image/webp", file: fromItemType }),
+      clipboardItem({ type: "", file: pngByName }),
     ]);
     expect(extracted.map((file) => ({ name: file.name, type: file.type, size: file.size }))).toEqual([
       { name: "image.jpg", type: "image/jpeg", size: 3 },
       { name: "image.webp", type: "image/webp", size: 3 },
+      { name: "shot.png", type: "image/png", size: 2 },
     ]);
 
     const fallbackPng = new File([new Uint8Array([7, 8])], "clip.png", { type: "image/png" });
     const fallbackPdf = new File([new Uint8Array([9])], "doc.pdf", { type: "application/pdf" });
-    expect(getClipboardImageFiles([], [fallbackPng, fallbackPdf])).toEqual([fallbackPng]);
+    expect(getClipboardFiles([], [fallbackPng, fallbackPdf])).toEqual([fallbackPng, fallbackPdf]);
   });
 
-  it("snapshots pasted image bytes into an independent File and skips buffering oversized files", async () => {
-    const source = new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" });
-    const [copy] = await snapshotClipboardImageFiles([source]);
-    expect(copy).not.toBe(source);
-    expect(copy.name).toBe("image.png");
-    expect(copy.type).toBe("image/png");
-    expect(Array.from(new Uint8Array(await copy.arrayBuffer()))).toEqual([137, 80, 78, 71]);
+  it("snapshots pasted files into independent Files while preserving MIME types and skipping oversized files", async () => {
+    const sourceImage = new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" });
+    const sourceMarkdown = new File(["# hi"], "notes.md", { type: "" });
+    const [imageCopy, markdownCopy] = await snapshotClipboardFiles([sourceImage, sourceMarkdown]);
+    expect(imageCopy).not.toBe(sourceImage);
+    expect(imageCopy.name).toBe("image.png");
+    expect(imageCopy.type).toBe("image/png");
+    expect(Array.from(new Uint8Array(await imageCopy.arrayBuffer()))).toEqual([137, 80, 78, 71]);
+    expect(markdownCopy).not.toBe(sourceMarkdown);
+    expect(markdownCopy.name).toBe("notes.md");
+    expect(markdownCopy.type).toBe("");
+    expect(new TextDecoder().decode(await markdownCopy.arrayBuffer())).toBe("# hi");
 
     const oversizedRead = vi.fn();
     const oversized = {
@@ -125,7 +140,7 @@ describe("clipboard image files", () => {
       lastModified: 1,
       arrayBuffer: oversizedRead,
     } as unknown as File;
-    const [untouched] = await snapshotClipboardImageFiles([oversized]);
+    const [untouched] = await snapshotClipboardFiles([oversized]);
     expect(oversizedRead).not.toHaveBeenCalled();
     expect(untouched).toBe(oversized);
   });

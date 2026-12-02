@@ -41,11 +41,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.TransferableContent
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
-import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyListState
@@ -183,12 +181,12 @@ fun ChatScreen(
     val composerFocus = remember { FocusRequester() }
     val pickFiles = rememberFilePicker(onImportFiles)
     val context = LocalContext.current
-    val pasteImages: (List<android.net.Uri>, TransferableContent) -> Unit = { uris, content ->
+    val pasteFiles: (List<android.net.Uri>, TransferableContent) -> Unit = { uris, content ->
         onImportFiles {
-            // 键盘插入的图片，临时读取权限挂在 content 里的 InputContentInfo 上：拷贝期间一直引用着 content，
+            // 键盘或剪贴板插入的文件，临时读取权限挂在 content 里的 InputContentInfo 上：拷贝期间一直引用着 content，
             // 免得它被回收、权限跟着失效；拷完再主动释放。
             try {
-                withContext(Dispatchers.IO) { uris.mapNotNull { copyPastedImage(context, it) } }
+                withContext(Dispatchers.IO) { uris.mapNotNull { copyPastedFile(context, it) } }
             } finally {
                 releaseKeyboardContentPermission(content)
             }
@@ -320,7 +318,7 @@ fun ChatScreen(
                 onRemoveFile = onRemoveFile,
                 onRemovePage = onRemovePage,
                 onImageModeOff = { onImageMode(false) },
-                onPasteImages = pasteImages,
+                onPasteFiles = pasteFiles,
                 onFocusChange = { composerFocused = it },
                 focus = composerFocus,
             )
@@ -812,7 +810,7 @@ private fun Composer(
     onRemoveFile: (String) -> Unit,
     onRemovePage: (String) -> Unit,
     onImageModeOff: () -> Unit,
-    onPasteImages: (List<android.net.Uri>, TransferableContent) -> Unit,
+    onPasteFiles: (List<android.net.Uri>, TransferableContent) -> Unit,
     onFocusChange: (Boolean) -> Unit = {},
     focus: FocusRequester,
 ) {
@@ -883,16 +881,14 @@ private fun Composer(
                     focused = it.isFocused
                     onFocusChange(it.isFocused)
                 }
-                    // 粘贴图片：只把 PNG / JPEG / WEBP 交给附件流程（网页 onPaste），其它内容照常粘贴成文字。
+                    // 粘贴图片或文件：把支持的图片（PNG / JPEG / WEBP）和文档（PDF / 文本等）交给附件流程（网页 onPaste），其它内容照常粘贴成文字。
                     .contentReceiver { content ->
-                        if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
-                        val images = mutableListOf<android.net.Uri>()
+                        val files = mutableListOf<android.net.Uri>()
                         val rest = content.consume { item ->
                             val uri = item.uri
-                            val type = uri?.let { runCatching { context.contentResolver.getType(it) }.getOrNull()?.lowercase() }
-                            (uri != null && type in PASTE_IMAGE_TYPES).also { if (it) images += uri!! }
+                            (uri != null && isSupportedPastedUri(context, uri)).also { if (it) files += uri!! }
                         }
-                        if (images.isNotEmpty() && upload == null) onPasteImages(images, content)
+                        if (files.isNotEmpty() && upload == null) onPasteFiles(files, content)
                         rest
                     },
                 textStyle = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, color = Sm.Text),

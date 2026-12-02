@@ -19,11 +19,11 @@ enum ChatAttachmentFiles {
     /// 文件选择器里能选的类型（网页 ATTACHMENT_ACCEPT：PNG / JPEG / WEBP、PDF、text/*、JSON；Markdown、CSV、TSV 都属于文本）。
     static let pickerTypes: [UTType] = [.png, .jpeg, .webP, .pdf, .text, .json]
 
-    /// 粘贴进输入框的图片（网页粘贴的图片叫 image.png）。
-    static func savePasted(_ images: [ChatPastedImage]) async -> [LocalFile] {
+    /// 粘贴进输入框的图片或文件（图片默认 image.png，文档保留原名）。
+    static func savePasted(_ files: [ChatPastedFile]) async -> [LocalFile] {
         await Task.detached(priority: .userInitiated) { () -> [LocalFile] in
-            images.compactMap { image in
-                write(image.data, name: "image.\(image.fileExtension)", mimeType: image.mimeType)
+            files.compactMap { file in
+                write(file.data, name: file.name, mimeType: file.mimeType)
             }
         }.value
     }

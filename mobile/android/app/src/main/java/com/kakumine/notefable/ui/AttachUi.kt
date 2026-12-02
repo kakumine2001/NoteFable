@@ -89,6 +89,7 @@ import com.kakumine.notefable.data.LocalFile
 import com.kakumine.notefable.data.MAX_UPLOAD_FILES
 import com.kakumine.notefable.data.MAX_UPLOAD_FILE_BYTES
 import com.kakumine.notefable.data.formatUploadSize
+import com.kakumine.notefable.data.isSupportedAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -187,24 +188,66 @@ internal fun newAttachmentCacheUri(context: Context, extension: String, baseName
     return FileProvider.getUriForFile(context, attachmentAuthority(context), file)
 }
 
+private fun pastedUriInfo(context: Context, uri: Uri): Pair<String, String> {
+    val resolver = context.contentResolver
+    var name = ""
+    runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) name = cursor.getString(0).orEmpty()
+        }
+    }
+    if (name.isEmpty()) name = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
+    val rawType = runCatching { resolver.getType(uri) }.getOrNull().orEmpty().lowercase()
+    val inferred = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()).orEmpty().lowercase()
+    val type = rawType.ifEmpty { inferred }
+    return name to type
+}
+
+/** 粘贴进输入框的 URI 是不是网页也支持的图片或文档附件。 */
+fun isSupportedPastedUri(context: Context, uri: Uri): Boolean {
+    val (name, type) = pastedUriInfo(context, uri)
+    return isSupportedAttachment(name, type)
+}
+
 /**
- * 粘贴进输入框的图片（网页 onPaste 的 getClipboardImageFiles）：只收网页也收的图片类型，
+ * 粘贴进输入框的图片或文件（网页 onPaste 的 getClipboardFiles）：支持网页也收的图片与文档类型，
  * 先把字节拷进缓存（剪贴板换了内容后原地址可能就读不到了），再按普通附件处理。
  */
-fun copyPastedImage(context: Context, uri: Uri): LocalFile? = runCatching {
+fun copyPastedFile(context: Context, uri: Uri): LocalFile? = runCatching {
     val resolver = context.contentResolver
-    val type = resolver.getType(uri)?.lowercase() ?: return null
-    if (type !in PASTE_IMAGE_TYPES) return null
-    val extension = when (type) {
-        "image/jpeg" -> "jpg"
-        "image/webp" -> "webp"
-        else -> "png"
+    val (rawName, resolvedType) = pastedUriInfo(context, uri)
+    if (!isSupportedAttachment(rawName, resolvedType)) return null
+    val type = resolvedType.ifEmpty { "application/octet-stream" }
+    val extension = when {
+        type == "image/jpeg" -> "jpg"
+        type == "image/webp" -> "webp"
+        type == "image/png" -> "png"
+        type == "application/pdf" -> "pdf"
+        type == "text/markdown" -> "md"
+        type == "text/csv" -> "csv"
+        type == "text/tab-separated-values" -> "tsv"
+        type == "application/json" -> "json"
+        type.startsWith("text/") -> "txt"
+        else -> rawName.substringAfterLast('.', "").lowercase().ifEmpty { "bin" }
     }
-    val target = newAttachmentCacheUri(context, extension, "image.$extension")
-    resolver.openInputStream(uri)?.use { input ->
-        resolver.openOutputStream(target)?.use { output -> input.copyTo(output) }
+    val safeDisplayName = rawName.trim().takeIf { it.isNotEmpty() && !it.contains('/') }
+    val fileName = safeDisplayName ?: if (type in PASTE_IMAGE_TYPES) "image.$extension" else "clipboard.$extension"
+    val target = newAttachmentCacheUri(context, extension, fileName)
+    val copiedBytes = resolver.openInputStream(uri)?.use { input ->
+        resolver.openOutputStream(target)?.use { output ->
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (total <= MAX_UPLOAD_FILE_BYTES) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                val toWrite = minOf(read.toLong(), (MAX_UPLOAD_FILE_BYTES + 1) - total).toInt()
+                if (toWrite > 0) output.write(buffer, 0, toWrite)
+                total += toWrite
+            }
+            total
+        }
     } ?: return null
-    LocalFile(target.toString(), "image.$extension", type, cachedSize(context, target))
+    LocalFile(target.toString(), fileName, type, copiedBytes)
 }.getOrNull()
 
 internal fun cachedSize(context: Context, uri: Uri): Long =

@@ -67,7 +67,7 @@ import { clampSplitRatio, DEFAULT_SPLIT_RATIO, loadSplitPreference, saveSplitPre
 import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
 import { useNotePages } from "@/lib/use-note-pages";
 import { applyActivityEvent } from "@/lib/chat-activity";
-import { createUploadFile, formatUploadSize, getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardImageFiles } from "@/lib/client-files";
+import { createUploadFile, formatUploadSize, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
@@ -1126,14 +1126,14 @@ export default function Home() {
     setFiles(next);
   }
 
-  function handlePasteFiles(pastedImages: File[]) {
-    if (uploadProgress || !pastedImages.length) return;
+  function handlePasteFiles(pastedFiles: File[]) {
+    if (uploadProgress || !pastedFiles.length) return;
     // メモリへ複製する前に枚数・容量・形式の上限を確認し、拒否される大きな貼り付けを読み込まない。
     const fileList = filesRef.current.map(({ file }) => file);
-    const error = getUploadSelectionError(fileList, pastedImages, uploadOptions);
-    setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, pastedImages, uploadOptions, translate) : "");
+    const error = getUploadSelectionError(fileList, pastedFiles, uploadOptions);
+    setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, pastedFiles, uploadOptions, translate) : "");
     if (error) return;
-    const task = snapshotClipboardImageFiles(pastedImages)
+    const task = snapshotClipboardFiles(pastedFiles)
       .then((ready) => {
         if (mountedRef.current) addUploadFilesRef.current(ready);
       })
@@ -3022,13 +3022,13 @@ export default function Home() {
                   onBlur={() => setComposerFocused(false)}
                   onChange={(event) => changeInput(event.target.value, event.currentTarget)}
                   onPaste={(event) => {
-                    const pastedImages = getClipboardImageFiles(event.clipboardData.items, event.clipboardData.files);
-                    if (!pastedImages.length) return;
+                    const pastedFiles = getClipboardFiles(event.clipboardData.items, event.clipboardData.files);
+                    if (!pastedFiles.length) return;
 
-                    // 画像がある時だけ既定の貼り付けを止め、既存の添付フローへ渡す。
+                    // 添付ファイルがある時だけ既定の貼り付けを止め、既存の添付フローへ渡す。
                     // クリップボード由来の File は貼り付け直後にメモリへ複製し、送信時の読み取り失敗を防ぐ。
                     event.preventDefault();
-                    handlePasteFiles(pastedImages);
+                    handlePasteFiles(pastedFiles);
                   }}
                   onKeyDown={(event) => {
                     // IMEの確定Enter（keyCode 229）は送信せず、通常のEnterだけ送信する。
