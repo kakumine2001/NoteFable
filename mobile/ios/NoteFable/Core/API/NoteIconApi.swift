@@ -59,8 +59,11 @@ final class NoteIconApi: NoteIconBackend, @unchecked Sendable {
 
     func uploadNoteIcon(bytes: Data, fileName: String, mimeType: String) async throws -> String {
         var form = MultipartBody()
-        form.addFile(name: "file", fileName: fileName.isEmpty ? "icon.png" : fileName, mimeType: mimeType.isEmpty ? "image/png" : mimeType, data: bytes)
-        let response: CoverUploadResponse = try await http.send(try http.request("POST", "/api/pages/covers", multipart: form))
+        form.addFormDataPart("file", filename: fileName.isEmpty ? "icon.png" : fileName, contentType: mimeType.isEmpty ? "image/png" : mimeType, data: bytes)
+        var request = try http.request("POST", "/api/pages/covers", timeout: .upload)
+        request.body = .data(form.encoded())
+        request.setHeader("Content-Type", form.contentType)
+        let response = try await http.send(request, as: CoverUploadResponse.self)
         return response.cover
     }
 }
