@@ -73,7 +73,7 @@ Content-Type: application/json
 }
 ```
 
-顶层 `cache_control` 开启自动提示缓存：API 把缓存点放在最后一个可缓存块上，工具循环的下一轮和同一会话的下一条消息复用此前的前缀（5 分钟 TTL，每次命中重新计时；Haiku 5.5 最小可缓存前缀 512 token，更短时不缓存也不报错）。只用于聊天请求，标题生成这类一次性请求不加。可在响应 `usage.cache_read_input_tokens` / `cache_creation_input_tokens` 确认命中。省略压缩 `trigger` 和 `instructions`，使用官方默认 150000 输入 tokens 阈值及摘要规则。`max_tokens` 是单次生成上限，不是上下文窗口。搜索不发送 `max_uses`、位置或域名限制。
+顶层 `cache_control` 开启自动提示缓存：API 把缓存点放在最后一个可缓存块上，工具循环的下一轮和同一会话的下一条消息复用此前的前缀（5 分钟 TTL，每次命中重新计时；Haiku 5.5 最小可缓存前缀 512 token，更短时不缓存也不报错）。只用于聊天请求，标题生成这类一次性请求不加。可在响应 `usage.cache_read_input_tokens` / `cache_creation_input_tokens` 确认命中。Haiku 使用自适应思考（`thinking.type: "adaptive"` + `output_config.effort`），不传采样参数（如 `temperature` / `top_p`）或思考预算（`budget_tokens`）。省略压缩 `trigger` 和 `instructions`，使用官方默认 150000 输入 tokens 阈值及摘要规则。`max_tokens` 是单次生成上限，不是上下文窗口。搜索不发送 `max_uses`、位置或域名限制。
 
 ## 笔记助手会话多出的指令
 
