@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Không thể đổi biểu tượng. Hãy thử lại.";
 "em_loading" = "Đang tải biểu tượng cảm xúc…";
 "em_load_failed" = "Không thể tải biểu tượng cảm xúc.";
+"em_upload" = "Tải lên";
+"em_uploading" = "Đang tải lên…";
+"em_upload_hint" = "Nên dùng ảnh vuông tối thiểu 280 × 280 pixel. JPEG, PNG, WebP hoặc GIF, tối đa 4 MB.";
+"em_upload_too_large" = "Ảnh phải từ 4 MB trở xuống.";
+"em_upload_failed" = "Tải lên thất bại. Hãy thử lại.";
+"em_change_icon" = "Đổi biểu tượng";
 
 /* strings_export.xml */
 "answer_options" = "Tùy chọn câu trả lời";

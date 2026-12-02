@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Das Icon konnte nicht geändert werden. Versuche es erneut.";
 "em_loading" = "Emojis werden geladen…";
 "em_load_failed" = "Emojis konnten nicht geladen werden.";
+"em_upload" = "Hochladen";
+"em_uploading" = "Wird hochgeladen…";
+"em_upload_hint" = "Am besten eignen sich quadratische Bilder ab 280 × 280 Pixel. JPEG, PNG, WebP oder GIF, bis 4 MB.";
+"em_upload_too_large" = "Bilder dürfen höchstens 4 MB groß sein.";
+"em_upload_failed" = "Hochladen fehlgeschlagen. Versuche es erneut.";
+"em_change_icon" = "Icon ändern";
 
 /* strings_export.xml */
 "answer_options" = "Antwortoptionen";

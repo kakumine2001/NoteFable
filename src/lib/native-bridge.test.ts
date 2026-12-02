@@ -424,6 +424,39 @@ describe("pptx import bridge", () => {
   });
 });
 
+describe("pageIcon bridge", () => {
+  it("parses valid emojis, uploaded icon keys, and null/empty removals", async () => {
+    const { parsePageIcon } = await import("./native-bridge");
+    expect(parsePageIcon(null)).toBeNull();
+    expect(parsePageIcon("")).toBeNull();
+    expect(parsePageIcon("🔥")).toBe("🔥");
+    expect(parsePageIcon("upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png")).toBe("upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png");
+    for (const bad of ["hello", "🔥🔥", "https://example.com/a.png", "upload:../etc/passwd", 123, {}]) {
+      expect(parsePageIcon(bad)).toBeUndefined();
+    }
+  });
+
+  it("forwards valid pageIcon values and returns false when absent or rejected", () => {
+    const pageIcon = vi.fn((icon: string | null, pageId?: string) => icon !== "🚫" && (!pageId || pageId === "pg_1"));
+    const api = createEmbedApi({ flush: async () => true, openHistory: () => {}, pageIcon, post: () => {} });
+    expect(api.pageIcon("📘", "pg_1")).toBe(true);
+    expect(api.pageIcon("📘", "pg_other")).toBe(false);
+    expect(api.pageIcon("📘", "bad id")).toBe(false);
+    expect(api.pageIcon(null)).toBe(true);
+    expect(api.pageIcon("")).toBe(true);
+    expect(api.pageIcon("🚫")).toBe(false);
+    expect(api.pageIcon("not-an-emoji")).toBe(false);
+    expect(pageIcon).toHaveBeenCalledTimes(5);
+    expect(pageIcon).toHaveBeenNthCalledWith(1, "📘", "pg_1");
+    expect(pageIcon).toHaveBeenNthCalledWith(2, "📘", "pg_other");
+    expect(pageIcon).toHaveBeenNthCalledWith(3, null);
+    expect(pageIcon).toHaveBeenNthCalledWith(4, null);
+
+    const noHandler = createEmbedApi({ flush: async () => true, openHistory: () => {}, post: () => {} });
+    expect(noHandler.pageIcon("📘")).toBe(false);
+  });
+});
+
 describe("nativeCanEditPageMeta", () => {
   it("reports true only when the native host declares canEditPageMeta", async () => {
     const { nativeCanEditPageMeta } = await import("./native-bridge");

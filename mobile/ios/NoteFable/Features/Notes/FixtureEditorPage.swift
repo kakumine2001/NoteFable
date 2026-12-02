@@ -169,6 +169,7 @@ enum FixtureEditorPage {
             appIcon:function(){},
             pageUpdated:function(){},
             pageSettings:function(){},
+            pageIcon:function(){return true},
             pageTrashed:function(){},
             reveal:reveal,
             slides:function(){},

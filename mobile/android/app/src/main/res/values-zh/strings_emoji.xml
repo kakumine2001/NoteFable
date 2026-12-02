@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">无法更换图标，请重试。</string>
     <string name="em_loading">正在加载表情…</string>
     <string name="em_load_failed">无法加载表情。</string>
+    <string name="em_upload">上传</string>
+    <string name="em_uploading">正在上传…</string>
+    <string name="em_upload_hint">建议使用不小于 280 × 280 像素的正方形图片。支持 JPEG、PNG、WebP 或 GIF，最大 4 MB。</string>
+    <string name="em_upload_too_large">图片需不超过 4 MB。</string>
+    <string name="em_upload_failed">上传失败，请重试。</string>
+    <string name="em_change_icon">更换图标</string>
 </resources>

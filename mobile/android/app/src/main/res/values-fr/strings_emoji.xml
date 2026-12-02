@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">Impossible de changer l’icône. Réessayez.</string>
     <string name="em_loading">Chargement des émojis…</string>
     <string name="em_load_failed">Impossible de charger les émojis.</string>
+    <string name="em_upload">Importer</string>
+    <string name="em_uploading">Importation…</string>
+    <string name="em_upload_hint">Les images carrées d’au moins 280 × 280 pixels conviennent le mieux. JPEG, PNG, WebP ou GIF, jusqu’à 4 Mo.</string>
+    <string name="em_upload_too_large">Les images doivent faire 4 Mo ou moins.</string>
+    <string name="em_upload_failed">Échec de l’importation. Réessayez.</string>
+    <string name="em_change_icon">Changer d’icône</string>
 </resources>

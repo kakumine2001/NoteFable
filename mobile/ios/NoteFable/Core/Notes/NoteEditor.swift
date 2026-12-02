@@ -22,6 +22,8 @@ protocol NoteEditorBridge: AnyObject {
     func openHistory()
     func pageUpdated(_ pageJson: String)
     func pageSettings(_ pageJson: String)
+    /// 原生顶栏或侧栏改了当前打开页面的图标：交给网页编辑器自动保存（`window.notefableEmbed.pageIcon`）。
+    func pageIcon(_ icon: String?, pageId: String?) async -> Bool
     func appIcon(_ value: String?)
     func language(_ code: String)
     func theme(_ value: String)
@@ -52,6 +54,7 @@ protocol NoteEditorBridge: AnyObject {
 }
 
 extension NoteEditorBridge {
+    func pageIcon(_ icon: String?, pageId: String?) async -> Bool { false }
     func openPage(id: String, reveal: String?, model: String?, reasoning: String?) async -> Bool { false }
     func close() {}
     func pageTrashed(_ ids: [String]) {}
@@ -108,6 +111,13 @@ enum NoteEmbedScripts {
 
     static func pageSettings(_ pageJson: String) -> String {
         "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageSettings==='function')e.pageSettings(\(quote(pageJson)))})()"
+    }
+
+    /// 页面图标作为字符串字面量传过去（nil 为移除），带 pageId 校验当前打开页；返回网页是否接下。
+    static func pageIcon(_ icon: String?, pageId: String? = nil) -> String {
+        let iconArg = icon.map(quote) ?? "null"
+        let idArg = pageId.map { ",\(quote($0))" } ?? ""
+        return "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageIcon==='function')return e.pageIcon(\(iconArg)\(idArg))===true;return false})()"
     }
 
     /// 图标作为字符串字面量传过去；默认标志传 null。

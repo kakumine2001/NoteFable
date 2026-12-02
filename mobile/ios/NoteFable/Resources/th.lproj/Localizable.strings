@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "ไม่สามารถเปลี่ยนไอคอนได้ กรุณาลองอีกครั้ง";
 "em_loading" = "กำลังโหลดอิโมจิ…";
 "em_load_failed" = "ไม่สามารถโหลดอิโมจิได้";
+"em_upload" = "อัปโหลด";
+"em_uploading" = "กำลังอัปโหลด…";
+"em_upload_hint" = "แนะนำรูปสี่เหลี่ยมจัตุรัสขนาดอย่างน้อย 280 × 280 พิกเซล รองรับ JPEG, PNG, WebP หรือ GIF ไม่เกิน 4 MB";
+"em_upload_too_large" = "รูปภาพต้องมีขนาดไม่เกิน 4 MB";
+"em_upload_failed" = "อัปโหลดไม่สำเร็จ กรุณาลองอีกครั้ง";
+"em_change_icon" = "เปลี่ยนไอคอน";
 
 /* strings_export.xml */
 "answer_options" = "ตัวเลือกคำตอบ";

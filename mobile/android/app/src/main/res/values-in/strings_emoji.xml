@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">Tidak dapat mengubah ikon. Coba lagi.</string>
     <string name="em_loading">Memuat emoji…</string>
     <string name="em_load_failed">Tidak dapat memuat emoji.</string>
+    <string name="em_upload">Unggah</string>
+    <string name="em_uploading">Mengunggah…</string>
+    <string name="em_upload_hint">Gambar persegi minimal 280 × 280 piksel paling cocok. JPEG, PNG, WebP, atau GIF, hingga 4 MB.</string>
+    <string name="em_upload_too_large">Gambar harus berukuran 4 MB atau kurang.</string>
+    <string name="em_upload_failed">Gagal mengunggah. Coba lagi.</string>
+    <string name="em_change_icon">Ubah ikon</string>
 </resources>

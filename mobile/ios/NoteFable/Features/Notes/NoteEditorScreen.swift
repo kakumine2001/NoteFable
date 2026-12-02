@@ -25,7 +25,7 @@ struct NoteEditorScreen: View {
     /// 网页编辑器导出、正交给“存储到文件”的文件（ViewModel 拼好的临时文件），和是否正显示着保存位置的选择。
     @State private var savingFile: ExportedFile? = nil
     @State private var savingFileOpen = false
-    /// 白板顶栏点击图标时弹出的表情选择器。
+    /// 顶栏点击页面图标时弹出的图标选择器（支持 Emoji 与上传图片）。
     @State private var pickingIcon = false
 
     /// `dialog` 是笔记页的对话框状态：“…”菜单的“移动到”“移到回收站”经它打开窗口。
@@ -278,26 +278,34 @@ struct NoteEditorScreen: View {
     }
 
     private func titleBlock(kind: PageKind, saveState: String?, page: NotePageSummary?, busy: Bool) -> some View {
+        let notes = app.notes
+        let locked = page?.locked == true
         let statusText = noteSaveStateText(saveState)
         let displayTitle = open.title.isEmpty ? L("workspace") : open.title
-        let editablePage = kind == .whiteboard && page?.locked != true ? page : nil
+        let editablePage = kind == .whiteboard && !locked ? page : nil
         return VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: editablePage != nil ? 4 : 6) {
-                if editablePage != nil {
-                    Button {
-                        pickingIcon.toggle()
-                    } label: {
-                        NFIconTile(emoji: open.icon, fallback: pageKindIcon(kind), box: 22, glyph: 13)
+            HStack(spacing: 4) {
+                Button {
+                    pickingIcon.toggle()
+                } label: {
+                    NFIconTile(emoji: open.icon, fallback: pageKindIcon(kind), box: 26, glyph: 14)
+                }
+                .buttonStyle(.pressable(background: pickingIcon ? Sm.hover : Color.clear, cornerRadius: 6))
+                .disabled(locked || saveState == nil || busy)
+                .accessibilityLabel(L("em_change_icon_of", displayTitle))
+                .emojiPicker(
+                    isPresented: $pickingIcon,
+                    current: open.icon,
+                    allowUpload: true,
+                    onUploadImage: { bytes, fileName, mimeType in
+                        try await notes.uploadNoteIcon(bytes: bytes, fileName: fileName, mimeType: mimeType)
+                    },
+                    onStorageLimit: { limit in
+                        notes.showStorageLimit(limit)
                     }
-                    .buttonStyle(.pressable(background: pickingIcon ? Sm.hover : Color.clear, cornerRadius: 5))
-                    .disabled(busy)
-                    .accessibilityLabel(L("em_change_icon_of", displayTitle))
-                    .emojiPicker(isPresented: $pickingIcon, current: open.icon) { picked in
-                        let pageId = open.id
-                        Task { @MainActor in _ = await app.notes.changeIcon(pageId, picked) }
-                    }
-                } else {
-                    NFIconTile(emoji: open.icon, fallback: pageKindIcon(kind), box: 16, glyph: 13)
+                ) { icon in
+                    let pageId = open.id
+                    Task { @MainActor in _ = await notes.changeIcon(pageId, icon) }
                 }
                 if let editablePage {
                     Button {

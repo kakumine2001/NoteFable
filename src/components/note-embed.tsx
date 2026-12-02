@@ -26,7 +26,8 @@ import {
 } from "@/lib/native-bridge";
 import { parseThemePreference, saveThemePreference } from "@/lib/theme";
 import { useNotePages } from "@/lib/use-note-pages";
-import { isPageKind, pageKindOf } from "@/lib/page-kinds";
+import { isPageKind, isCanvasKind, pageKindFeatures, pageKindOf } from "@/lib/page-kinds";
+import { pageSettingsOf } from "@/types/notes";
 import { loadBlockNoteDictionary } from "@/lib/i18n/blocknote-locales";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { PageFindSession } from "@/lib/page-find";
@@ -273,6 +274,16 @@ export function NoteEmbed() {
     // ホワイトボードの画像がまだアップロード中（下書きにも入っていない）なら、離れると失うので「残っている」とは言わない。
     draftKept: () => canvasHanded.current && activeRef.current?.status === "error" && !backupErrorRef.current,
     openHistory: () => { if (activeRef.current) setHistoryOpen(true); },
+    // アプリの頂欄・サイドバーから開いているページのアイコンを変える（自動保存キューに乗せる）。
+    pageIcon: (icon, expectedId) => {
+      const queue = activeRef.current;
+      if (!queue || queue.gone || pageSettingsOf(queue.page).locked) return false;
+      if (expectedId && queue.page.id !== expectedId) return false;
+      const activeKind = pageKindOf(queue.page);
+      if (isCanvasKind(activeKind) && !pageKindFeatures(activeKind).editor) return false;
+      if (icon !== queue.content.icon) queue.edit({ ...queue.content, icon });
+      return true;
+    },
     // すでに開いているページの検索結果：開き直さずに一致した場所まで動かす。
     reveal: (target) => {
       const queue = activeRef.current;

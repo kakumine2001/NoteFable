@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "無法更換圖示，請重試。";
 "em_loading" = "正在載入表情…";
 "em_load_failed" = "無法載入表情。";
+"em_upload" = "上傳";
+"em_uploading" = "正在上傳…";
+"em_upload_hint" = "建議使用不小於 280 × 280 畫素的正方形圖片。支援 JPEG、PNG、WebP 或 GIF，最大 4 MB。";
+"em_upload_too_large" = "圖片需不超過 4 MB。";
+"em_upload_failed" = "上傳失敗，請重試。";
+"em_change_icon" = "更換圖示";
 
 /* strings_export.xml */
 "answer_options" = "回答選項";

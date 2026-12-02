@@ -469,6 +469,16 @@ class NoteEmbedBridge(
         webView?.evaluateJavascript(pageSettingsScript(pageJson), null)
     }
 
+    /** 原生顶栏或侧栏改了当前打开页面的图标：交给网页编辑器自动保存（window.notefableEmbed.pageIcon）。 */
+    suspend fun pageIcon(icon: String?, pageId: String? = null): Boolean {
+        val view = webView ?: return false
+        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            view.evaluateJavascript(pageIconScript(icon, pageId)) { result ->
+                if (cont.isActive) cont.resumeWith(Result.success(result == "true"))
+            }
+        }
+    }
+
     /** 抽屉或回收站里改了别的页面（改名、换图标、复原）：让开着的笔记重读下方的反向链接。 */
     fun refreshBacklinks() {
         webView?.evaluateJavascript(REFRESH_BACKLINKS_SCRIPT, null)
@@ -490,6 +500,13 @@ class NoteEmbedBridge(
 
         fun pageSettingsScript(pageJson: String) =
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageSettings==='function')e.pageSettings(${JSONObject.quote(pageJson)})})()"
+
+        /** 页面图标作为 JSON 字符串字面量传过去（null 为移除），带 pageId 校验当前打开页；返回网页是否接下。 */
+        fun pageIconScript(icon: String?, pageId: String? = null): String {
+            val iconArg = icon?.let { JsonPrimitive(it).toString() } ?: "null"
+            val idArg = pageId?.let { ",${JsonPrimitive(it)}" } ?: ""
+            return "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageIcon==='function')return e.pageIcon($iconArg$idArg)===true;return false})()"
+        }
 
         /** 图标作为字符串字面量传过去；默认标志传 null。 */
         fun appIconScript(icon: String?) =
@@ -1652,6 +1669,8 @@ fun NoteEditorScreen(
     menu: NotePageMenuActions? = null,
     onRenamePage: (() -> Unit)? = null,
     onChangeIcon: ((String?) -> Unit)? = null,
+    onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     /** 编辑器上方的提示（上传因存储空间不够被拒绝时的 [StorageLimitPrompt]）。 */
     prompt: (@Composable () -> Unit)? = null,
@@ -1793,22 +1812,27 @@ fun NoteEditorScreen(
                 Spacer(Modifier.width(12.dp))
             }
             TopIconButton(Lucide.ChevronLeft, stringResource(R.string.all_notes), onBack, iconSize = 22.dp)
-            Spacer(Modifier.width(12.dp))
-            val canEditTopbarMeta = kind == PageKind.Whiteboard && page != null && !page.locked
+            Spacer(Modifier.width(8.dp))
             val displayTitle = open.title.ifEmpty { stringResource(R.string.workspace) }
-            if (canEditTopbarMeta && onChangeIcon != null) {
+            val canChangeIcon = onChangeIcon != null && page?.locked != true && saveState != null
+            val canEditTopbarTitle = kind == PageKind.Whiteboard && page != null && !page.locked
+            if (canChangeIcon) {
                 EmojiTriggerButton(
                     current = open.icon,
                     onChange = onChangeIcon,
                     description = stringResource(R.string.em_change_icon_of, displayTitle),
                     modifier = Modifier.size(32.dp),
+                    shape = RoundedCornerShape(6.dp),
                     enabled = menu?.busy != true,
-                ) { NoteIcon(open.icon, 15.sp, 15.dp, Sm.Muted, kind) }
+                    allowUpload = onUploadIcon != null,
+                    onUploadImage = onUploadIcon,
+                    onStorageLimit = onIconStorageLimit,
+                ) { NoteIcon(open.icon, 16.sp, 15.dp, Sm.Muted, kind) }
             } else {
-                Box(Modifier.size(20.dp), Alignment.Center) { NoteIcon(open.icon, 15.sp, 15.dp, Sm.Muted, kind) }
+                Box(Modifier.size(28.dp), Alignment.Center) { NoteIcon(open.icon, 15.sp, 15.dp, Sm.Muted, kind) }
             }
-            Spacer(Modifier.width(if (canEditTopbarMeta && onChangeIcon != null) 2.dp else 6.dp))
-            if (canEditTopbarMeta && onRenamePage != null) {
+            Spacer(Modifier.width(if (canChangeIcon) 2.dp else 4.dp))
+            if (canEditTopbarTitle && onRenamePage != null) {
                 Box(
                     Modifier
                         .weight(1f)
