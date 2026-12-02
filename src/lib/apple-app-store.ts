@@ -18,9 +18,7 @@ function config() {
   const key = optionalEnv("APP_STORE_IAP_KEY_P8_B64");
   const root = optionalEnv("APP_STORE_ROOT_CA_G3_B64");
   if (!product || !Number.isSafeInteger(appleId) || appleId <= 0 || !issuerId || !keyId || !key || !root) return null;
-  const sandbox = optionalEnv("APP_STORE_IAP_SANDBOX") === "1";
-  if (sandbox && process.env.VERCEL_ENV === "production") return null;
-  return { product, appleId, issuerId, keyId, key, root, sandbox };
+  return { product, appleId, issuerId, keyId, key, root };
 }
 
 export function appleStoreProduct() {
@@ -29,9 +27,17 @@ export function appleStoreProduct() {
 
 type StoreEnvironment = Environment.PRODUCTION | Environment.SANDBOX;
 
-export function appleStoreEnvironment(userId: string): StoreEnvironment {
-  const reviewUsers = optionalEnv("APP_STORE_SANDBOX_REVIEW_USER_IDS")?.split(",").map((id) => id.trim()) ?? [];
-  return config()?.sandbox || reviewUsers.includes(userId) ? Environment.SANDBOX : Environment.PRODUCTION;
+const SANDBOX_TRANSACTION_PREFIX = "sandbox:";
+
+export function encodeAppleTransactionId(originalId: string, environment: StoreEnvironment): string {
+  return environment === Environment.SANDBOX ? `${SANDBOX_TRANSACTION_PREFIX}${originalId}` : originalId;
+}
+
+export function decodeAppleTransactionId(storedId: string): { originalId: string; environment: StoreEnvironment } {
+  if (storedId.startsWith(SANDBOX_TRANSACTION_PREFIX)) {
+    return { originalId: storedId.slice(SANDBOX_TRANSACTION_PREFIX.length), environment: Environment.SANDBOX };
+  }
+  return { originalId: storedId, environment: Environment.PRODUCTION };
 }
 
 const cache = new Map<StoreEnvironment, { configKey: string; client: AppStoreServerAPIClient; verifier: SignedDataVerifier }>();
@@ -48,7 +54,13 @@ function store(environment: StoreEnvironment) {
         Buffer.from(settings.key, "base64").toString("utf8"),
         settings.keyId, settings.issuerId, IOS_BUNDLE_ID, environment,
       ),
-      verifier: new SignedDataVerifier([Buffer.from(settings.root, "base64")], true, environment, IOS_BUNDLE_ID, settings.appleId),
+      verifier: new SignedDataVerifier(
+        [Buffer.from(settings.root, "base64")],
+        true,
+        environment,
+        IOS_BUNDLE_ID,
+        environment === Environment.PRODUCTION ? settings.appleId : undefined,
+      ),
     };
     cache.set(environment, cached);
   }
@@ -118,7 +130,7 @@ async function currentSubscription(originalId: string, token: string, environmen
   const status = transaction.revocationDate ? "canceled" : applePlanStatus(item.status, periodEnd);
   return {
     provider: "apple" as const,
-    appleOriginalTransactionId: originalId,
+    appleOriginalTransactionId: encodeAppleTransactionId(originalId, environment),
     status: status === "active" && transaction.offerDiscountType === "FREE_TRIAL" ? "trialing" : status,
     periodStart: new Date(transaction.purchaseDate),
     periodEnd,
@@ -128,21 +140,20 @@ async function currentSubscription(originalId: string, token: string, environmen
 
 type ApplePurchaseResult = "subscribed" | "inactive" | "conflict" | "not-yours";
 
-async function sync(userId: string, token: string, originalId: string): Promise<ApplePurchaseResult> {
-  return withAppleBillingLocks(originalId, userId, async (tx, previousUserId) => {
+async function sync(userId: string, token: string, originalId: string, environment: StoreEnvironment): Promise<ApplePurchaseResult> {
+  const storedId = encodeAppleTransactionId(originalId, environment);
+  return withAppleBillingLocks(storedId, userId, async (tx, previousUserId) => {
     const row = await tx.user.findUnique({ where: { id: userId }, select: { appleAppAccountToken: true } });
     if (token !== row?.appleAppAccountToken) return "not-yours";
     const owner = await readOwner(tx, { id: userId });
     if (!owner) return "not-yours";
-    const environment = appleStoreEnvironment(userId);
-    const update = await currentSubscription(originalId, token, environment, owner.appleOriginalTransactionId === originalId);
+    const update = await currentSubscription(originalId, token, environment, owner.appleOriginalTransactionId === storedId);
     if (!update || update === "different-account") return "not-yours";
     const action = subscriptionAction(owner, update);
     const canRecordBinding = action === "write" || (action === "duplicate" && !owner.appleOriginalTransactionId && owner.subscriptionProvider !== "apple");
     if (previousUserId && canRecordBinding && isProStatus(update.status)) {
-      if (appleStoreEnvironment(previousUserId) !== environment) return "not-yours";
       const previous = await readOwner(tx, { id: previousUserId });
-      if (previous?.appleOriginalTransactionId === originalId) {
+      if (previous?.appleOriginalTransactionId === storedId) {
         await tx.user.update({
           where: { id: previousUserId },
           data: {
@@ -161,7 +172,7 @@ async function sync(userId: string, token: string, originalId: string): Promise<
     if (action === "duplicate") {
       // Apple charges cannot be cancelled from the server. Keep the verified purchase visible so users can manage it.
       if (owner.subscriptionProvider !== "apple" && !owner.appleOriginalTransactionId) {
-        await tx.user.update({ where: { id: userId }, data: { appleOriginalTransactionId: originalId } });
+        await tx.user.update({ where: { id: userId }, data: { appleOriginalTransactionId: storedId } });
       }
       return "conflict";
     }
@@ -173,18 +184,36 @@ async function sync(userId: string, token: string, originalId: string): Promise<
 async function syncTransaction(transaction: JWSTransactionDecodedPayload, environment: StoreEnvironment, userId?: string) {
   const token = transaction.appAccountToken?.toLowerCase();
   const originalId = transaction.originalTransactionId;
-  if (!originalId || transaction.productId !== appleStoreProduct()) return "not-yours";
+  if (!originalId || originalId.startsWith(SANDBOX_TRANSACTION_PREFIX) || transaction.productId !== appleStoreProduct()) return "not-yours";
+  const storedId = encodeAppleTransactionId(originalId, environment);
   const owner = await prisma.user.findUnique({
-    where: token ? { appleAppAccountToken: token } : { appleOriginalTransactionId: originalId },
+    where: token ? { appleAppAccountToken: token } : { appleOriginalTransactionId: storedId },
     select: { id: true, appleAppAccountToken: true },
   });
-  if (!owner?.appleAppAccountToken || appleStoreEnvironment(owner.id) !== environment || (userId && userId !== owner.id)) return "not-yours";
-  return sync(owner.id, owner.appleAppAccountToken, originalId);
+  if (!owner?.appleAppAccountToken || (userId && userId !== owner.id)) return "not-yours";
+  return sync(owner.id, owner.appleAppAccountToken, originalId, environment);
+}
+
+async function verifyTransaction(jws: string): Promise<{ transaction: JWSTransactionDecodedPayload; environment: StoreEnvironment }> {
+  try {
+    return {
+      transaction: await store(Environment.PRODUCTION).verifier.verifyAndDecodeTransaction(jws),
+      environment: Environment.PRODUCTION,
+    };
+  } catch (error) {
+    if (error instanceof VerificationException && error.status === VerificationStatus.INVALID_ENVIRONMENT) {
+      return {
+        transaction: await store(Environment.SANDBOX).verifier.verifyAndDecodeTransaction(jws),
+        environment: Environment.SANDBOX,
+      };
+    }
+    throw error;
+  }
 }
 
 export async function claimApplePurchase(userId: string, jws: string) {
-  const environment = appleStoreEnvironment(userId);
-  return syncTransaction(await store(environment).verifier.verifyAndDecodeTransaction(jws), environment, userId);
+  const { transaction, environment } = await verifyTransaction(jws);
+  return syncTransaction(transaction, environment, userId);
 }
 
 export async function syncAppleNotification(signedPayload: string, sandbox: boolean) {
@@ -205,7 +234,8 @@ export async function refreshAppleBillingOwner(tx: BillingTx, owner: Subscriptio
   if (!owner.appleOriginalTransactionId || !appleStatusNeedsRefresh({ ...owner, appleOriginalTransactionId: owner.appleOriginalTransactionId })) return owner;
   const row = await tx.user.findUnique({ where: { id: owner.id }, select: { appleAppAccountToken: true } });
   if (!row?.appleAppAccountToken) return owner;
-  const update = await currentSubscription(owner.appleOriginalTransactionId, row.appleAppAccountToken, appleStoreEnvironment(owner.id), true);
+  const { originalId, environment } = decodeAppleTransactionId(owner.appleOriginalTransactionId);
+  const update = await currentSubscription(originalId, row.appleAppAccountToken, environment, true);
   if (!update) throw new Error("Could not reconcile the App Store subscription.");
   const resolved = update === "different-account"
     ? { provider: "apple" as const, appleOriginalTransactionId: owner.appleOriginalTransactionId, status: "canceled", periodStart: null, periodEnd: null, cancelAt: null }
@@ -222,7 +252,8 @@ export async function syncApplePurchase(user: AppleBillingOwner) {
         if (owner) await refreshAppleBillingOwner(tx, owner);
       });
     } else {
-      await sync(user.id, user.appleAppAccountToken, user.appleOriginalTransactionId);
+      const { originalId, environment } = decodeAppleTransactionId(user.appleOriginalTransactionId);
+      await sync(user.id, user.appleAppAccountToken, originalId, environment);
     }
   }
 }
