@@ -134,6 +134,22 @@ final class AppRouter {
         }
     }
 
+    /// 从侧栏点工作区：已在工作区且打开着页面时先保存再回到工作区首页；否则切到工作区。
+    func selectWorkspaceFromSidebar() {
+        navigationEpoch &+= 1
+        dismissOverlays()
+        if app.notes.state.workspace == .notes {
+            selectedTab = .workspace
+            if app.notes.state.open != nil {
+                app.notes.closeNote()
+            }
+        } else {
+            app.notes.setWorkspace(.notes) { [weak self] in
+                self?.selectedTab = .workspace
+            }
+        }
+    }
+
     func openSearch() {
         navigationEpoch &+= 1
         dismissOverlays()

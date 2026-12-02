@@ -417,6 +417,35 @@ class NotesViewModelTest {
     }
 
     @Test
+    fun `openWorkspaceFromSidebar switches from chat and returns to home from an open note`() = runTest(dispatcher) {
+        val vm = notesVm()
+        vm.setWorkspace(Workspace.Chat)
+        advanceUntilIdle()
+        assertEquals(Workspace.Chat, vm.state.value.workspace)
+
+        vm.openWorkspaceFromSidebar()
+        advanceUntilIdle()
+        assertEquals(Workspace.Notes, vm.state.value.workspace)
+        assertNull(vm.state.value.open)
+
+        vm.openNote("a")
+        advanceUntilIdle()
+        assertEquals("a", vm.state.value.open?.id)
+
+        vm.flushEditor = { FlushResult(false) }
+        vm.openWorkspaceFromSidebar()
+        advanceUntilIdle()
+        assertEquals("a", vm.state.value.open?.id)
+        assertEquals(NotesError.Kind.UnsavedDraft, vm.state.value.notice?.kind)
+
+        vm.flushEditor = { FlushResult(true) }
+        vm.openWorkspaceFromSidebar()
+        advanceUntilIdle()
+        assertEquals(Workspace.Notes, vm.state.value.workspace)
+        assertNull(vm.state.value.open)
+    }
+
+    @Test
     fun `editor meta updates the open note and the list live`() = runTest(dispatcher) {
         val vm = notesVm()
         vm.openNote("b")
