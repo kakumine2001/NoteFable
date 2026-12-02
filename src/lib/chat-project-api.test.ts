@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { PROJECT_COLOR_KEYS, PROJECT_ICON_KEYS } from "./chat-project-meta";
 import {
   listProjectSummaries,
   MAX_PROJECT_DESCRIPTION,
@@ -125,5 +128,23 @@ describe("project summaries", () => {
     });
     expect((client as unknown as { chatProject: { findFirst: { mock: { calls: [{ where: unknown }][] } } } }).chatProject.findFirst.mock.calls[0][0].where).toEqual({ id: "a", userId: "mine" });
     expect(await readProjectSummary(db([], [], null), "mine", "a")).toBeNull();
+  });
+});
+
+describe("cross-platform project badge keys", () => {
+  const root = path.resolve(import.meta.dirname, "../..");
+  const extractList = (source: string, pattern: RegExp) => {
+    const match = source.match(pattern);
+    expect(match).not.toBeNull();
+    return [...(match?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  };
+
+  it("keeps Android and iOS icon and color keys identical to chat-project-meta.ts", () => {
+    const kt = readFileSync(path.join(root, "mobile/android/app/src/main/java/com/kakumine/notefable/ui/ProjectBadge.kt"), "utf8");
+    const swift = readFileSync(path.join(root, "mobile/ios/NoteFable/Features/Sidebar/ProjectBadge.swift"), "utf8");
+    expect(extractList(kt, /PROJECT_ICON_KEYS\s*=\s*listOf\(([\s\S]*?)\)/)).toEqual([...PROJECT_ICON_KEYS]);
+    expect(extractList(kt, /PROJECT_COLOR_KEYS\s*=\s*listOf\(([\s\S]*?)\)/)).toEqual([...PROJECT_COLOR_KEYS]);
+    expect(extractList(swift, /projectIconKeys:\s*\[String\]\s*=\s*\[([\s\S]*?)\]/)).toEqual([...PROJECT_ICON_KEYS]);
+    expect(extractList(swift, /projectColorKeys:\s*\[String\]\s*=\s*\[([\s\S]*?)\]/)).toEqual([...PROJECT_COLOR_KEYS]);
   });
 });

@@ -671,6 +671,7 @@
 "sb_n_project_files" = "%1$s proje dosyası";
 "sb_err_upload_project_file" = "Dosya yüklenemedi. Lütfen tekrar deneyin.";
 "sb_err_delete_project_file" = "Dosya kaldırılamadı.";
+"sb_download_name" = "%1$s dosyasını indir";
 
 /* strings_slides.xml */
 "slides_present" = "Sun";

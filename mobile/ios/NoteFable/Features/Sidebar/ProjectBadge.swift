@@ -19,13 +19,13 @@ let projectIconKeys: [String] = [
 /// 精选项目语义色键（与 `src/lib/chat-project-meta.ts` 和 Android `ProjectBadge.kt` 一致）。
 let projectColorKeys: [String] = [
     "blue",
-    "violet",
-    "emerald",
+    "orange",
+    "green",
+    "purple",
+    "pink",
     "amber",
-    "rose",
-    "cyan",
-    "indigo",
-    "slate",
+    "teal",
+    "gray",
 ]
 
 func projectIconPaths(_ key: String?) -> [String] {
@@ -47,27 +47,27 @@ func projectIconPaths(_ key: String?) -> [String] {
 
 func projectColorForeground(_ key: String?) -> Color {
     switch key {
-    case "violet": return Color(light: 0xFF7C3AED, dark: 0xFFA78BFA)
-    case "emerald": return Color(light: 0xFF059669, dark: 0xFF34D399)
+    case "orange": return Color(light: 0xFFEA580C, dark: 0xFFFB923C)
+    case "green": return Color(light: 0xFF059669, dark: 0xFF34D399)
+    case "purple": return Color(light: 0xFF7C3AED, dark: 0xFFC084FC)
+    case "pink": return Color(light: 0xFFDB2777, dark: 0xFFF472B6)
     case "amber": return Color(light: 0xFFD97706, dark: 0xFFFBBF24)
-    case "rose": return Color(light: 0xFFE11D48, dark: 0xFFFB7185)
-    case "cyan": return Color(light: 0xFF0891B2, dark: 0xFF22D3EE)
-    case "indigo": return Color(light: 0xFF4F46E5, dark: 0xFF818CF8)
-    case "slate": return Color(light: 0xFF475569, dark: 0xFFCBD5E1)
+    case "teal": return Color(light: 0xFF0D9488, dark: 0xFF2DD4BF)
+    case "gray": return Color(light: 0xFF52525B, dark: 0xFFA1A1AA)
     default: return Color(light: 0xFF2563EB, dark: 0xFF60A5FA)
     }
 }
 
 func projectColorBackground(_ key: String?) -> Color {
     switch key {
-    case "violet": return Color(light: 0x1F7C3AED, dark: 0x2E8B5CF6)
-    case "emerald": return Color(light: 0x1F059669, dark: 0x2E10B981)
-    case "amber": return Color(light: 0x24D97706, dark: 0x2EF59E0B)
-    case "rose": return Color(light: 0x1FE11D48, dark: 0x2EF43F5E)
-    case "cyan": return Color(light: 0x1F0891B2, dark: 0x2E06B6D4)
-    case "indigo": return Color(light: 0x1F4F46E5, dark: 0x2E6366F1)
-    case "slate": return Color(light: 0x1F475569, dark: 0x2994A3B8)
-    default: return Color(light: 0x1F2563EB, dark: 0x2E3B82F6)
+    case "orange": return Color(light: 0x1FEA580C, dark: 0x2EFB923C)
+    case "green": return Color(light: 0x1F059669, dark: 0x2E34D399)
+    case "purple": return Color(light: 0x1F7C3AED, dark: 0x2EC084FC)
+    case "pink": return Color(light: 0x1FDB2777, dark: 0x2EF472B6)
+    case "amber": return Color(light: 0x21D97706, dark: 0x2EFBBF24)
+    case "teal": return Color(light: 0x1F0D9488, dark: 0x2E2DD4BF)
+    case "gray": return Color(light: 0x1C52525B, dark: 0x2EA1A1AA)
+    default: return Color(light: 0x1F2563EB, dark: 0x2E60A5FA)
     }
 }
 

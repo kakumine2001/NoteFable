@@ -271,32 +271,54 @@ struct ProjectKnowledgeSheet: View {
         let tagColor: Color = file.isImage
             ? Color(light: 0xFF059669, dark: 0xFF34D399)
             : isPdf ? Color(light: 0xFFDC2626, dark: 0xFFF87171) : Color(light: 0xFF2563EB, dark: 0xFF60A5FA)
+        let downloadUrl = "/api/chat-projects/\(ApiUrl.encode(project.id))/files/\(ApiUrl.encode(file.id))?name=\(ApiUrl.encode(file.filename))"
         return HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(tagColor.opacity(0.14))
-                if file.isImage {
-                    LucideIcon(Lucide.image, size: 15, color: tagColor)
-                } else {
-                    Text(isPdf ? "PDF" : "TXT")
-                        .font(.nf(10, weight: 700))
-                        .foregroundStyle(tagColor)
-                }
-            }
-            .frame(width: 32, height: 32)
+            Button {
+                NoteFileDownloader.download(downloadUrl, app: app, anchor: nil)
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(tagColor.opacity(0.14))
+                        if file.isImage {
+                            LucideIcon(Lucide.image, size: 15, color: tagColor)
+                        } else {
+                            Text(isPdf ? "PDF" : "TXT")
+                                .font(.nf(10, weight: 700))
+                                .foregroundStyle(tagColor)
+                        }
+                    }
+                    .frame(width: 32, height: 32)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(file.filename)
-                    .font(.nf(14, weight: 500))
-                    .foregroundStyle(Sm.ink)
-                    .lineLimit(1)
-                let sizeText = formatBytesCompact(file.size)
-                Text(file.isImage ? "\(sizeText) · \(L("sb_image_label"))" : sizeText)
-                    .font(.nf(12))
-                    .foregroundStyle(Sm.muted)
-                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(file.filename)
+                            .font(.nf(14, weight: 500))
+                            .foregroundStyle(Sm.ink)
+                            .lineLimit(1)
+                        let sizeText = formatBytesCompact(file.size)
+                        Text(file.isImage ? "\(sizeText) · \(L("sb_image_label"))" : sizeText)
+                            .font(.nf(12))
+                            .foregroundStyle(Sm.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
+            .disabled(deletingFileId != nil)
+            .accessibilityLabel(L("sb_download_name", file.filename))
+
+            Button {
+                NoteFileDownloader.download(downloadUrl, app: app, anchor: nil)
+            } label: {
+                LucideIcon(Lucide.download, size: 15, color: Sm.muted)
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .disabled(deletingFileId != nil)
+            .accessibilityLabel(L("sb_download_name", file.filename))
+
             Button {
                 removeFile(file.id)
             } label: {

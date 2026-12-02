@@ -298,7 +298,6 @@ export function ChatSidebar({
   }
 
   const pinnedOpen = !sectionsCollapsed.pinned;
-  const projectsOpen = !sectionsCollapsed.projects;
   const chatsOpen = !sectionsCollapsed.chats;
   const pinnedLabel = t("Pinned");
   const projectsLabel = t("Projects");
@@ -365,9 +364,9 @@ export function ChatSidebar({
               <Plus size={15.5} strokeWidth={2} />
             </button>
           </div>
-          {projectsOpen && projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{projectError}</p>}
-          {projectsOpen && visibleRegularProjects.map(renderProjectRow)}
-          {projectsOpen && hasMoreProjects && (
+          {projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{projectError}</p>}
+          {visibleRegularProjects.map(renderProjectRow)}
+          {hasMoreProjects && (
             <button type="button" className="sidebar-show-all-btn" onClick={onOpenProjectsOverview}>
               <span>{t("Show all ({count})", { count: projects.length })}</span>
             </button>

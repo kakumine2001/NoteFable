@@ -671,6 +671,7 @@
 "sb_n_project_files" = "%1$s archivos del proyecto";
 "sb_err_upload_project_file" = "No se pudo subir el archivo. Inténtalo de nuevo.";
 "sb_err_delete_project_file" = "No se pudo eliminar el archivo.";
+"sb_download_name" = "Descargar %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "Presentar";

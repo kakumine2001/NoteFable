@@ -85,4 +85,5 @@
     <string name="sb_n_project_files">%1$s file proyek</string>
     <string name="sb_err_upload_project_file">Tidak dapat mengunggah file. Silakan coba lagi.</string>
     <string name="sb_err_delete_project_file">Tidak dapat menghapus file.</string>
+    <string name="sb_download_name">Unduh %1$s</string>
 </resources>

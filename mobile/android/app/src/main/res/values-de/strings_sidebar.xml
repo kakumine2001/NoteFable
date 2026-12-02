@@ -85,4 +85,5 @@
     <string name="sb_n_project_files">%1$s Projektdateien</string>
     <string name="sb_err_upload_project_file">Die Datei konnte nicht hochgeladen werden. Bitte versuche es erneut.</string>
     <string name="sb_err_delete_project_file">Die Datei konnte nicht entfernt werden.</string>
+    <string name="sb_download_name">%1$s herunterladen</string>
 </resources>

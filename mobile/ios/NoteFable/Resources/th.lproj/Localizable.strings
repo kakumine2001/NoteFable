@@ -671,6 +671,7 @@
 "sb_n_project_files" = "ไฟล์โปรเจกต์ %1$s ไฟล์";
 "sb_err_upload_project_file" = "ไม่สามารถอัปโหลดไฟล์ได้ โปรดลองอีกครั้ง";
 "sb_err_delete_project_file" = "ไม่สามารถลบไฟล์ได้";
+"sb_download_name" = "ดาวน์โหลด %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "นำเสนอ";

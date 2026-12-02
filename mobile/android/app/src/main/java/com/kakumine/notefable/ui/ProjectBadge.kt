@@ -31,13 +31,13 @@ internal val PROJECT_ICON_KEYS = listOf(
 /** Curated semantic color keys matching `src/lib/chat-project-meta.ts`. */
 internal val PROJECT_COLOR_KEYS = listOf(
     "blue",
-    "violet",
-    "emerald",
+    "orange",
+    "green",
+    "purple",
+    "pink",
     "amber",
-    "rose",
-    "cyan",
-    "indigo",
-    "slate",
+    "teal",
+    "gray",
 )
 
 internal data class ProjectColorTokens(
@@ -48,14 +48,14 @@ internal data class ProjectColorTokens(
 )
 
 private val PROJECT_COLORS: Map<String, ProjectColorTokens> = mapOf(
-    "blue" to ProjectColorTokens(Color(0xFF2563EB), Color(0x1F2563EB), Color(0xFF60A5FA), Color(0x2E3B82F6)),
-    "violet" to ProjectColorTokens(Color(0xFF7C3AED), Color(0x1F7C3AED), Color(0xFFA78BFA), Color(0x2E8B5CF6)),
-    "emerald" to ProjectColorTokens(Color(0xFF059669), Color(0x1F059669), Color(0xFF34D399), Color(0x2E10B981)),
-    "amber" to ProjectColorTokens(Color(0xFFD97706), Color(0x24D97706), Color(0xFFFBBF24), Color(0x2EF59E0B)),
-    "rose" to ProjectColorTokens(Color(0xFFE11D48), Color(0x1FE11D48), Color(0xFFFB7185), Color(0x2EF43F5E)),
-    "cyan" to ProjectColorTokens(Color(0xFF0891B2), Color(0x1F0891B2), Color(0xFF22D3EE), Color(0x2E06B6D4)),
-    "indigo" to ProjectColorTokens(Color(0xFF4F46E5), Color(0x1F4F46E5), Color(0xFF818CF8), Color(0x2E6366F1)),
-    "slate" to ProjectColorTokens(Color(0xFF475569), Color(0x1F475569), Color(0xFFCBD5E1), Color(0x2994A3B8)),
+    "blue" to ProjectColorTokens(Color(0xFF2563EB), Color(0x1F2563EB), Color(0xFF60A5FA), Color(0x2E60A5FA)),
+    "orange" to ProjectColorTokens(Color(0xFFEA580C), Color(0x1FEA580C), Color(0xFFFB923C), Color(0x2EFB923C)),
+    "green" to ProjectColorTokens(Color(0xFF059669), Color(0x1F059669), Color(0xFF34D399), Color(0x2E34D399)),
+    "purple" to ProjectColorTokens(Color(0xFF7C3AED), Color(0x1F7C3AED), Color(0xFFC084FC), Color(0x2EC084FC)),
+    "pink" to ProjectColorTokens(Color(0xFFDB2777), Color(0x1FDB2777), Color(0xFFF472B6), Color(0x2EF472B6)),
+    "amber" to ProjectColorTokens(Color(0xFFD97706), Color(0x21D97706), Color(0xFFFBBF24), Color(0x2EFBBF24)),
+    "teal" to ProjectColorTokens(Color(0xFF0D9488), Color(0x1F0D9488), Color(0xFF2DD4BF), Color(0x2E2DD4BF)),
+    "gray" to ProjectColorTokens(Color(0xFF52525B), Color(0x1C52525B), Color(0xFFA1A1AA), Color(0x2EA1A1AA)),
 )
 
 internal fun projectIconPaths(key: String?): List<String> = when (key) {

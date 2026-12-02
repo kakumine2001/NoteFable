@@ -85,4 +85,5 @@
     <string name="sb_n_project_files">%1$s fichiers de projet</string>
     <string name="sb_err_upload_project_file">Impossible d’importer le fichier. Veuillez réessayer.</string>
     <string name="sb_err_delete_project_file">Impossible de supprimer le fichier.</string>
+    <string name="sb_download_name">Télécharger %1$s</string>
 </resources>

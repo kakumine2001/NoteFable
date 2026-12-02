@@ -690,11 +690,11 @@ final class SidebarViewModelTests: XCTestCase {
         XCTAssertEqual(openedId, "p1")
         XCTAssertGreaterThan(tick1, 0)
 
-        let updated = await sidebar.updateProject("p1", name: "  Study  ", description: "  Notes  ", icon: "book", color: "violet")
+        let updated = await sidebar.updateProject("p1", name: "  Study  ", description: "  Notes  ", icon: "notebook", color: "purple")
         XCTAssertNil(updated.error)
         XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.name, "Study")
         XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.description, "Notes")
-        XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.color, "violet")
+        XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.color, "purple")
 
         let pinErr = await sidebar.toggleProjectPin(sidebar.state.projects.first { $0.id == "p1" }!)
         XCTAssertNil(pinErr)

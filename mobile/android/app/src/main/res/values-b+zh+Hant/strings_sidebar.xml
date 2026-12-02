@@ -86,4 +86,5 @@
     <string name="sb_n_project_files">%1$s 個專案檔案</string>
     <string name="sb_err_upload_project_file">無法上傳檔案，請重試。</string>
     <string name="sb_err_delete_project_file">無法移除此檔案。</string>
+    <string name="sb_download_name">下載 %1$s</string>
 </resources>

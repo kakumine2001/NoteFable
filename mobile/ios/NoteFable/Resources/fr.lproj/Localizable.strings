@@ -671,6 +671,7 @@
 "sb_n_project_files" = "%1$s fichiers de projet";
 "sb_err_upload_project_file" = "Impossible d’importer le fichier. Veuillez réessayer.";
 "sb_err_delete_project_file" = "Impossible de supprimer le fichier.";
+"sb_download_name" = "Télécharger %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "Présenter";

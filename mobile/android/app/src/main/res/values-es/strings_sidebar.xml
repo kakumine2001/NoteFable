@@ -85,4 +85,5 @@
     <string name="sb_n_project_files">%1$s archivos del proyecto</string>
     <string name="sb_err_upload_project_file">No se pudo subir el archivo. Inténtalo de nuevo.</string>
     <string name="sb_err_delete_project_file">No se pudo eliminar el archivo.</string>
+    <string name="sb_download_name">Descargar %1$s</string>
 </resources>

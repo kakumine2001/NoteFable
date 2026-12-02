@@ -671,6 +671,7 @@
 "sb_n_project_files" = "Файлов проекта: %1$s";
 "sb_err_upload_project_file" = "Не удалось загрузить файл. Попробуйте ещё раз.";
 "sb_err_delete_project_file" = "Не удалось удалить файл.";
+"sb_download_name" = "Скачать %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "Показать";

@@ -85,4 +85,5 @@
     <string name="sb_n_project_files">ไฟล์โปรเจกต์ %1$s ไฟล์</string>
     <string name="sb_err_upload_project_file">ไม่สามารถอัปโหลดไฟล์ได้ โปรดลองอีกครั้ง</string>
     <string name="sb_err_delete_project_file">ไม่สามารถลบไฟล์ได้</string>
+    <string name="sb_download_name">ดาวน์โหลด %1$s</string>
 </resources>

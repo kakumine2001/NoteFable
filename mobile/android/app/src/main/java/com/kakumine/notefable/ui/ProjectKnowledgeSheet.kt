@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.ChatProjectDetail
 import com.kakumine.notefable.data.ChatProjectFileSummary
@@ -68,6 +69,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -97,6 +99,7 @@ internal fun ProjectKnowledgeSheet(
     onOpenNote: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
     val scope = rememberCoroutineScope()
     val untitled = stringResource(R.string.sb_untitled)
 
@@ -380,6 +383,12 @@ internal fun ProjectKnowledgeSheet(
                             ProjectFileRow(
                                 file = file,
                                 deleting = deletingFileId == file.id,
+                                onDownload = {
+                                    val pid = URLEncoder.encode(project.id, "UTF-8")
+                                    val fid = URLEncoder.encode(file.id, "UTF-8")
+                                    val fname = URLEncoder.encode(file.filename, "UTF-8")
+                                    downloadFile("/api/chat-projects/$pid/files/$fid?name=$fname")
+                                },
                                 onDelete = { removeFile(file.id) },
                             )
                         }
@@ -484,6 +493,7 @@ private fun AddSourceCard(
 private fun ProjectFileRow(
     file: ChatProjectFileSummary,
     deleting: Boolean,
+    onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val isPdf = file.mimeType == "application/pdf" || file.filename.endsWith(".pdf", ignoreCase = true)
@@ -499,6 +509,7 @@ private fun ProjectFileRow(
             .clip(RoundedCornerShape(10.dp))
             .background(Sm.Sidebar)
             .border(1.dp, Sm.Border, RoundedCornerShape(10.dp))
+            .clickable(enabled = !deleting, onClick = onDownload)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -517,6 +528,17 @@ private fun ProjectFileRow(
                 if (file.isImage) append(" · ").append(stringResource(R.string.sb_image_label))
             }
             Text(meta, color = Sm.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        val downloadLabel = stringResource(R.string.sb_download_name, file.filename)
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = !deleting, onClick = onDownload)
+                .semantics { contentDescription = downloadLabel; role = Role.Button },
+            contentAlignment = Alignment.Center,
+        ) {
+            LucideIcon(Lucide.Download, 14.dp, Sm.Muted)
         }
         val removeLabel = stringResource(R.string.sb_remove_title, file.filename)
         Box(

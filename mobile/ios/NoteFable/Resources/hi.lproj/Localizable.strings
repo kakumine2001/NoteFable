@@ -671,6 +671,7 @@
 "sb_n_project_files" = "%1$s प्रोजेक्ट फ़ाइलें";
 "sb_err_upload_project_file" = "फ़ाइल अपलोड नहीं हो सकी। कृपया फिर से प्रयास करें।";
 "sb_err_delete_project_file" = "फ़ाइल हटाई नहीं जा सकी।";
+"sb_download_name" = "%1$s डाउनलोड करें";
 
 /* strings_slides.xml */
 "slides_present" = "प्रस्तुत करें";

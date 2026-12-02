@@ -671,6 +671,7 @@
 "sb_n_project_files" = "%1$s file di progetto";
 "sb_err_upload_project_file" = "Impossibile caricare il file. Riprova.";
 "sb_err_delete_project_file" = "Impossibile rimuovere il file.";
+"sb_download_name" = "Scarica %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "Presenta";
