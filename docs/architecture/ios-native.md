@@ -83,7 +83,7 @@ Google 登录：Google Cloud 里给 `com.kakumine.notefable` 登记的 iOS OAuth
 mobile/ios/
   project.yml            XcodeGen 工程定义（版本号在这里；.xcodeproj 不进仓库）
   Package.swift          只用来单独编译、测试 Core
-  Config/  Support/      xcconfig、Info.plist、entitlements
+  Config/  Support/      xcconfig、Info.plist、entitlements、PrivacyInfo.xcprivacy
   scripts/               core-check.sh（Linux 容器里编译 / 测试 Core）、ci-core-tests.sh（CI 上跑 Core 测试）
   NoteFable/
     App/                 @main 入口
