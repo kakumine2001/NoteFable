@@ -51,24 +51,56 @@ describe("direct client attachment uploads", () => {
       ["image.png", 1, 1, 100],
     ]);
   });
-  it("falls back to non-streaming upload when a larger streaming upload stalls at 0%", async () => {
+  it("ignores late throttled onUploadProgress callbacks after uploadChatFiles resolves", async () => {
     vi.useFakeTimers();
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({ mode: "blob", uploads: [{ path: "private/large", ticket: "signed-large" }] }));
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ mode: "blob", uploads: [{ path: "private/mid", ticket: "signed-mid" }] }));
     vi.stubGlobal("fetch", fetchMock);
     const file = new File([new Uint8Array(1024 * 1024)], "screen.png", { type: "image/png" });
+    sdk.upload.mockImplementationOnce((_path: string, _body: File, opts: { onUploadProgress?: (e: { loaded: number; total: number; percentage: number }) => void }) => {
+      setTimeout(() => opts.onUploadProgress?.({ loaded: file.size, total: file.size, percentage: 100 }), 100);
+      return Promise.resolve({});
+    });
+    const progress = vi.fn();
+    await expect(uploadChatFiles([file], progress)).resolves.toEqual(["signed-mid"]);
+    const callsAtResolve = progress.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(progress.mock.calls.length).toBe(callsAtResolve);
+  });
+  it("falls back with a fresh upload destination when streaming stalls, cleans up superseded tickets, and gives large uploads enough time", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/large-1", ticket: "signed-large-1" }] }))
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/large-2", ticket: "signed-large-2" }] }))
+      .mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File([new Uint8Array(20 * 1024 * 1024)], "large.png", { type: "image/png" });
+    let resolveFallback!: () => void;
+    let fallbackSignal!: AbortSignal;
     sdk.upload
       .mockImplementationOnce((_path: string, _body: File, opts: { abortSignal?: AbortSignal }) => new Promise((_resolve, reject) => {
         opts.abortSignal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
       }))
-      .mockResolvedValueOnce({});
+      .mockImplementationOnce((_path: string, _body: File, opts: { abortSignal?: AbortSignal }) => new Promise<void>((resolve, reject) => {
+        fallbackSignal = opts.abortSignal!;
+        resolveFallback = resolve;
+        opts.abortSignal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }));
 
     const promise = uploadChatFiles([file], vi.fn());
     await vi.advanceTimersByTimeAsync(15_000);
-    await expect(promise).resolves.toEqual(["signed-large"]);
+    // 20 MiB on a 2 Mbps uplink (~84s) must not be aborted by a 60s cap.
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(fallbackSignal.aborted).toBe(false);
+    resolveFallback();
+
+    await expect(promise).resolves.toEqual(["signed-large-2"]);
     expect(sdk.upload).toHaveBeenCalledTimes(2);
+    expect(sdk.upload.mock.calls[0][0]).toBe("private/large-1");
     expect(sdk.upload.mock.calls[0][2].onUploadProgress).toEqual(expect.any(Function));
-    expect(sdk.upload.mock.calls[0][2].multipart).toBe(false);
+    expect(sdk.upload.mock.calls[1][0]).toBe("private/large-2");
+    expect(sdk.upload.mock.calls[1][2].clientPayload).toBe("signed-large-2");
     expect(sdk.upload.mock.calls[1][2].onUploadProgress).toBeUndefined();
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/uploads", expect.objectContaining({ method: "DELETE", body: JSON.stringify({ uploads: ["signed-large-1"] }) }));
   });
   it("does not fall back on non-network server errors and cleans up temporary uploads", async () => {
     const fetchMock = vi.fn()

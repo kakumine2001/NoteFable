@@ -352,6 +352,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const [files, setFiles] = useState<UploadFile[]>([]);
   const filesRef = useRef<UploadFile[]>([]);
   useEffect(() => { filesRef.current = files; }, [files]);
+  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、完了を待ってから添付一覧を確定する。
+  const pendingPastesRef = useRef<Set<Promise<void>>>(new Set());
   const [attachedPages, setAttachedPages] = useState<AttachedPage[]>([]);
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ key: string; vars?: Record<string, string | number> } | null>(null);
@@ -755,6 +757,23 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const addFilesRef = useRef(addFiles);
   useEffect(() => { addFilesRef.current = addFiles; });
 
+  function handlePasteFiles(pasted: File[]) {
+    if (busy || !pasted.length) return;
+    // メモリへ複製する前に枚数・容量・形式の上限を確認し、拒否される大きな貼り付けを読み込まない。
+    const current = filesRef.current.map(({ file }) => file);
+    const problem = getUploadSelectionError(current, pasted, uploadOptions, t);
+    setError(problem);
+    if (problem) return;
+    const task = snapshotClipboardImageFiles(pasted)
+      .then((ready) => {
+        if (composerMountedRef.current) addFilesRef.current(ready);
+      })
+      .finally(() => {
+        pendingPastesRef.current.delete(task);
+      });
+    pendingPastesRef.current.add(task);
+  }
+
   function removeFile(id: string) {
     if (busy) return;
     setError("");
@@ -771,6 +790,17 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   async function send(text: string, display?: string) {
     const content = text.trim();
     if (!content || sending.current || loadingRef.current) return;
+    if (display === undefined && pendingPastesRef.current.size) {
+      sending.current = true;
+      try {
+        while (pendingPastesRef.current.size) {
+          await Promise.all([...pendingPastesRef.current]);
+        }
+      } finally {
+        sending.current = false;
+      }
+      if (!composerMountedRef.current || sending.current || loadingRef.current) return;
+    }
     // 選んだ範囲があれば、引用として発言の先頭に付けて送る。要素・スライドの ID は別の欄で送る。
     const submittedSelection = selection;
     const activeSelection = selectionText;
@@ -778,7 +808,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     const activeCapture = selection?.captureImage;
     const payloadText = activeSelection ? composeQuotedMessage(activeSelection, content) : content;
     const displayText = activeSelection ? composeQuotedMessage(activeSelection, display ?? content) : (display ?? content);
-    const sentFiles = display === undefined ? files : [];
+    const sentFiles = display === undefined ? filesRef.current : [];
     const sentPages = display === undefined ? attachedPages : [];
     const rawFiles = sentFiles.map(({ file }) => file);
     const problem = getUploadValidationError(rawFiles, uploadOptions, t) || getUploadRequestError(rawFiles, payloadText, t)
@@ -1145,9 +1175,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
               if (!pasted.length) return;
               // 画像がある時だけ既定の貼り付けを止め、クリップボード由来の File をメモリへ複製してから添付に回す。
               event.preventDefault();
-              void snapshotClipboardImageFiles(pasted).then((ready) => {
-                if (composerMountedRef.current) addFilesRef.current(ready);
-              });
+              handlePasteFiles(pasted);
             }}
             placeholder={t(kindText.placeholder)} aria-label={t("Instruction for the AI")} className="note-ai-input" />
           <div className="note-ai-tools">

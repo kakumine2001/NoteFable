@@ -5,7 +5,8 @@ import { storageLimitErrorFrom } from "@/lib/usage-plans";
 const PREPARE_TIMEOUT_MS = 30_000;
 const LOCAL_UPLOAD_TIMEOUT_MS = 60_000;
 const SMALL_PLAIN_UPLOAD_TIMEOUT_MS = 30_000;
-const LARGE_PLAIN_UPLOAD_TIMEOUT_MS = 60_000;
+// 低速回線（約 100 KiB/s ≈ 0.8 Mbps）でも 20 MiB の通常 PUT が完走できるよう、サイズ比例で上限を伸ばす。
+const PLAIN_UPLOAD_MIN_BYTES_PER_SECOND = 100 * 1024;
 const STREAM_INITIAL_TIMEOUT_MS = 15_000;
 const STREAM_STALL_TIMEOUT_MS = 45_000;
 // 小さいファイルまで multipart にすると 3 往復（create / upload / complete）とストリーム分割が余計に走るため、5 MiB 超だけ分ける。
@@ -13,6 +14,15 @@ const MULTIPART_THRESHOLD_BYTES = 5 * 1024 * 1024;
 // @vercel/blob の onUploadProgress は Chrome で ReadableStream + duplex: "half" を使う。
 // HTTP/1.1 プロキシ配下ではそれが失敗して 10 回リトライ（最大数十分）で 0% のまま止まるため、小さいファイルは通常 PUT にし、大きいファイルも 0% 停滞時にフォールバックする。
 const PROGRESS_THRESHOLD_BYTES = 512 * 1024;
+
+type PreparedUploadSlot = { path: string; ticket: string };
+
+function plainUploadTimeoutMs(size: number) {
+  return Math.max(
+    SMALL_PLAIN_UPLOAD_TIMEOUT_MS,
+    Math.ceil((size / PLAIN_UPLOAD_MIN_BYTES_PER_SECOND) * 1000) + SMALL_PLAIN_UPLOAD_TIMEOUT_MS,
+  );
+}
 
 function isRetryableStreamUploadError(error: unknown, timedOut: boolean) {
   if (timedOut) return true;
@@ -47,24 +57,39 @@ function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> 
   });
 }
 
+async function prepareUploadSlots(files: File[]): Promise<{ mode: string; uploads: PreparedUploadSlot[] }> {
+  const response = await fetch("/api/uploads", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ files: files.map((file) => ({ name: file.name, type: file.type, size: file.size })) }),
+    signal: AbortSignal.timeout(PREPARE_TIMEOUT_MS),
+  }).catch(() => { throw new Error(msg("Unable to upload attachments. Check your connection and try sending again.")); });
+  const body = await response.json().catch(() => ({ error: msg("Unable to prepare attachments. Try sending again.") }));
+  // 容量が足りないときは StorageLimitError（画面がログインやアップグレードを勧める）。
+  if (!response.ok) throw storageLimitErrorFrom(response.status, body) ?? new Error(body.error ?? msg("Unable to start attachment upload."));
+  const uploads = body.uploads as PreparedUploadSlot[];
+  if (!Array.isArray(uploads) || uploads.length !== files.length) throw new Error(msg("Invalid upload response."));
+  return { mode: body.mode, uploads };
+}
+
 async function uploadToVercelBlob(
-  pathname: string,
+  slot: PreparedUploadSlot,
   file: File,
-  ticket: string,
   onPercentage: (percentage: number) => void,
+  onReplacementSlot: (replacement: PreparedUploadSlot) => void,
 ) {
   const contentType = file.type || "application/octet-stream";
   const multipart = file.size > MULTIPART_THRESHOLD_BYTES;
 
-  const runPlainUpload = async (timeoutMs: number) => {
+  const runPlainUpload = async (target: PreparedUploadSlot, timeoutMs: number) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       await raceWithAbort(
-        upload(pathname, file, {
+        upload(target.path, file, {
           access: "private",
           handleUploadUrl: "/api/uploads",
-          clientPayload: ticket,
+          clientPayload: target.ticket,
           contentType,
           multipart,
           abortSignal: controller.signal,
@@ -77,11 +102,12 @@ async function uploadToVercelBlob(
   };
 
   if (file.size <= PROGRESS_THRESHOLD_BYTES) {
-    await runPlainUpload(SMALL_PLAIN_UPLOAD_TIMEOUT_MS);
+    await runPlainUpload(slot, SMALL_PLAIN_UPLOAD_TIMEOUT_MS);
     return;
   }
 
   const controller = new AbortController();
+  let active = true;
   let timedOut = false;
   let maxLoaded = 0;
   let timer = setTimeout(() => {
@@ -98,14 +124,17 @@ async function uploadToVercelBlob(
 
   try {
     await raceWithAbort(
-      upload(pathname, file, {
+      upload(slot.path, file, {
         access: "private",
         handleUploadUrl: "/api/uploads",
-        clientPayload: ticket,
+        clientPayload: slot.ticket,
         contentType,
         multipart,
         abortSignal: controller.signal,
         onUploadProgress: ({ loaded, percentage }) => {
+          // @vercel/blob の single-PUT は throttle の遅延コールバックを完了後に発火することがある。
+          // 完了後・中断後の通知は無視し、入力欄のアップロード表示が再点灯してロックされないようにする。
+          if (!active) return;
           if (loaded > maxLoaded) {
             maxLoaded = loaded;
             resetTimer(STREAM_STALL_TIMEOUT_MS);
@@ -116,40 +145,43 @@ async function uploadToVercelBlob(
       controller.signal,
     );
   } catch (error) {
+    active = false;
     clearTimeout(timer);
     if (!isRetryableStreamUploadError(error, timedOut)) throw error;
     if (maxLoaded > 0) onPercentage(0);
-    await runPlainUpload(LARGE_PLAIN_UPLOAD_TIMEOUT_MS);
+    // 1 回目が Blob 側で遅れて完了していても allowOverwrite: false に衝突しないよう、新しいアップロード先を取り直す。
+    const prepared = await prepareUploadSlots([file]);
+    const replacement = prepared.uploads[0];
+    onReplacementSlot(replacement);
+    await runPlainUpload(replacement, plainUploadTimeoutMs(file.size));
     return;
   } finally {
+    active = false;
     clearTimeout(timer);
   }
 }
 
 export async function cleanupClientUploads(tickets: string[]) {
-  if (!tickets.length) return;
-  await fetch("/api/uploads", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uploads: tickets }), keepalive: true, signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
+  const unique = Array.from(new Set(tickets.filter(Boolean)));
+  if (!unique.length) return;
+  await fetch("/api/uploads", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uploads: unique }), keepalive: true, signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
 }
 
 export async function uploadChatFiles(files: File[], onProgress: (name: string, index: number, total: number, percentage: number) => void): Promise<string[]> {
   if (!files.length) return [];
-  const response = await fetch("/api/uploads", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ files: files.map((file) => ({ name: file.name, type: file.type, size: file.size })) }),
-    signal: AbortSignal.timeout(PREPARE_TIMEOUT_MS),
-  }).catch(() => { throw new Error(msg("Unable to upload attachments. Check your connection and try sending again.")); });
-  const body = await response.json().catch(() => ({ error: msg("Unable to prepare attachments. Try sending again.") }));
-  // 容量が足りないときは StorageLimitError（画面がログインやアップグレードを勧める）。
-  if (!response.ok) throw storageLimitErrorFrom(response.status, body) ?? new Error(body.error ?? msg("Unable to start attachment upload."));
-  const uploads = body.uploads as { path: string; ticket: string }[];
-  if (!Array.isArray(uploads) || uploads.length !== files.length) throw new Error(msg("Invalid upload response."));
+  const { mode, uploads } = await prepareUploadSlots(files);
   const tickets = uploads.map((item) => item.ticket);
+  const supersededTickets: string[] = [];
+  let settled = false;
+  const reportProgress = (name: string, index: number, total: number, percentage: number) => {
+    if (settled) return;
+    onProgress(name, index, total, percentage);
+  };
   try {
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
-      onProgress(file.name, index + 1, files.length, 0);
-      if (body.mode === "local") {
+      reportProgress(file.name, index + 1, files.length, 0);
+      if (mode === "local") {
         const result = await fetch(`/api/uploads/local?ticket=${encodeURIComponent(uploads[index].ticket)}`, {
           method: "PUT",
           body: file,
@@ -157,15 +189,26 @@ export async function uploadChatFiles(files: File[], onProgress: (name: string, 
         });
         if (!result.ok) throw new Error(fmt("Upload failed: {name}. Please try again.", { name: file.name }));
       } else {
-        await uploadToVercelBlob(uploads[index].path, file, uploads[index].ticket, (percentage) => {
-          onProgress(file.name, index + 1, files.length, percentage);
-        });
+        await uploadToVercelBlob(
+          uploads[index],
+          file,
+          (percentage) => {
+            reportProgress(file.name, index + 1, files.length, percentage);
+          },
+          (replacement) => {
+            supersededTickets.push(tickets[index]);
+            tickets[index] = replacement.ticket;
+          },
+        );
       }
-      onProgress(file.name, index + 1, files.length, 100);
+      reportProgress(file.name, index + 1, files.length, 100);
     }
+    settled = true;
+    if (supersededTickets.length) void cleanupClientUploads(supersededTickets);
     return tickets;
   } catch {
-    await cleanupClientUploads(tickets);
+    settled = true;
+    await cleanupClientUploads([...tickets, ...supersededTickets]);
     throw new Error(msg("Unable to upload attachments. Check your connection and try sending again."));
   }
 }
