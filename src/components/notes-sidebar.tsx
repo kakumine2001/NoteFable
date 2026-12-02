@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, House, PanelLeftClose, Pencil, Plus, Search, Star, StarOff, Trash2, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, PanelLeftClose, Pencil, Plus, Search, Star, StarOff, Trash2, Upload } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnswerMenu } from "@/components/answer-actions";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
@@ -51,10 +51,8 @@ type GroupActions = {
   onFavorite: (pageId: string, favorite: boolean) => Promise<unknown>;
 };
 
-export function NotesSidebar({ pages, activeId, busy, home, onHome, onCreate, onGenerate, onImportPptx, onImport, onSearch, onSelect, onPrefetch, onCancelPrefetch, onDelete, deleteError, onClose, onWorkspaceChange, groups, groupError, onMoveNote, onChangeIcon, onRenamePage, onCreateGroup, onRenameGroup, onDeleteGroup, onReorder, onMoveToPage, onFavorite }: {
+export function NotesSidebar({ pages, activeId, busy, onCreate, onGenerate, onImportPptx, onImport, onSearch, onSelect, onPrefetch, onCancelPrefetch, onDelete, deleteError, onClose, onWorkspaceChange, groups, groupError, onMoveNote, onChangeIcon, onRenamePage, onCreateGroup, onRenameGroup, onDeleteGroup, onReorder, onMoveToPage, onFavorite }: {
   pages: NotePageSummary[]; activeId: string | null; busy: boolean;
-  // Notes のホーム（最近のノートと一覧）を出しているか、とホームへ戻る操作。
-  home: boolean; onHome: () => void;
   // 作り先（種類・親ページ・プロジェクト）を渡して新しいページを作る。省略はプロジェクトなしのノート。
   onWorkspaceChange: (view: WorkspaceView) => void; onCreate: (request?: NewPageRequest) => void;
   // 統合「AI で生成」とスライド専用の PowerPoint 取り込みを開く。作り先（種類・プロジェクト・親ページ）はそのまま渡す。
@@ -243,12 +241,7 @@ export function NotesSidebar({ pages, activeId, busy, home, onHome, onCreate, on
         </div>
       </div>
       <WorkspaceNav view="pages" onChange={onWorkspaceChange} />
-      <div className="sidebar-top-actions mt-0.5 flex flex-col gap-0.5 px-2.5">
-        <button type="button" className={`notion-sidebar-action notes-sidebar-home ${home ? "is-active" : ""}`} aria-current={home ? "page" : undefined} onClick={onHome}>
-          <House size={16} strokeWidth={1.8} /><span>{t("Home")}</span>
-        </button>
-      </div>
-      <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">
+      <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2.5 pt-2 pb-4">
         {favorites.length > 0 && <div className="sidebar-group">
           <div className="chat-project-heading">
             <button type="button" className="sidebar-section-toggle" aria-expanded={favoritesOpen}

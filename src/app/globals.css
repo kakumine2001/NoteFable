@@ -904,9 +904,6 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .sidebar-nav-item { min-height: 2.75rem; font-size: 0.96rem; border-radius: 0.72rem; }
 }
 
-.sidebar-top-actions {
-  padding-bottom: 0.55rem;
-}
 .sidebar-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .sidebar-scroll:hover { scrollbar-color: var(--notion-border-strong) transparent; }
 .sidebar-group { padding-top: 0.2rem; padding-bottom: 0.1rem; }
@@ -3899,7 +3896,6 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 
 /* ===== Workspace ホーム: スタジオヘッダー・作成デッキ・最近編集したページ・フィルター付きライブラリ ===== */
 .notes-home-hero { display: block; margin-bottom: 0.25rem; }
-.notes-sidebar-home { display: none; }
 .notes-home-greeting { display: none; }
 .ws-home-header {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -4091,7 +4087,6 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 .notes-recent-list li { flex: none; scroll-snap-align: start; }
 
 @media (min-width: 640px) {
-  .notes-sidebar-home { display: flex; }
   .notes-home .notes-home-title { display: none; }
   .notes-home-greeting {
     display: block; margin: 0; font-size: clamp(1.6rem, 2.4vw, 1.95rem);

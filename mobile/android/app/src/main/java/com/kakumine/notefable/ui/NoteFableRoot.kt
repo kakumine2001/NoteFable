@@ -473,7 +473,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     val switchWorkspace: (Workspace) -> Unit = { target ->
         // 网页从抽屉里切换时先关抽屉。
         closeDrawer()
-        notesViewModel.setWorkspace(target)
+        if (target == Workspace.Notes) notesViewModel.openWorkspaceFromSidebar()
+        else notesViewModel.setWorkspace(target)
     }
 
     ModalNavigationDrawer(
