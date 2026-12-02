@@ -215,7 +215,7 @@ function HeroShowcase({
         })}
       </div>
 
-      <div className="nf-window" aria-label={t("Live canvas preview")}>
+      <div className="nf-window" role="region" aria-label={t("Live canvas preview")}>
         <div className="nf-window-bar">
           <div className="nf-window-dots" aria-hidden="true">
             <span />
@@ -349,7 +349,7 @@ function HeroShowcase({
                     </span>
                     <span className="nf-demo-composer-bar" aria-hidden="true">
                       <span className="nf-mini-plus"><Plus size={14} /></span>
-                      <span className="nf-demo-model-tag">{defaultModelLabel}</span>
+                      {defaultModelLabel && <span className="nf-demo-model-tag">{defaultModelLabel}</span>}
                       <span className="nf-mini-send"><ArrowUp size={14} /></span>
                     </span>
                   </Link>
@@ -515,7 +515,7 @@ function HeroShowcase({
                       <Play size={11} aria-hidden="true" />
                       {t("Present")}
                     </span>
-                    <span dir="ltr">{t("Export")} · PDF / PPTX</span>
+                    <span>{t("Export PDF / PPTX")}</span>
                   </div>
                 </div>
 
@@ -591,7 +591,7 @@ export function ThreadLanding() {
   useEffect(() => { document.title = landingTitle(); }, [t]);
 
   const { options: modelOptions, defaultModel } = useModels();
-  const defaultModelLabel = modelOptions.find((model) => model.id === defaultModel)?.label ?? modelOptions[0]?.label ?? "GPT-6 Luna";
+  const defaultModelLabel = modelOptions.find((model) => model.id === defaultModel)?.label ?? modelOptions[0]?.label ?? "";
 
   const [showcaseMode, setShowcaseMode] = useState<ShowcaseMode>("split");
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>(DEFAULT_CHARACTER_ID);
@@ -603,6 +603,19 @@ export function ThreadLanding() {
   const guestStorage = formatStorageSize(STORAGE_LIMITS.guest, tag);
   const memberStorage = formatStorageSize(STORAGE_LIMITS.member, tag);
   const proStorage = formatStorageSize(STORAGE_LIMITS.pro, tag);
+
+  const formatImageQuota = (monthly: number, daily: number | undefined) =>
+    daily !== undefined
+      ? t("{image} images/month (up to {daily}/day)", { image: fmtNum(monthly), daily: fmtNum(daily) })
+      : t("{image} images/month", { image: fmtNum(monthly) });
+
+  const guestImageQuota = formatImageQuota(USAGE_LIMITS.guest.image, USAGE_DAILY_LIMITS.guest.image);
+  const memberImageQuota = formatImageQuota(USAGE_LIMITS.member.image, USAGE_DAILY_LIMITS.member.image);
+  const proDailyImage = USAGE_DAILY_LIMITS.pro.image;
+  const proImageLine =
+    proDailyImage !== undefined
+      ? t("{image} AI images/month (up to {daily}/day)", { image: fmtNum(USAGE_LIMITS.pro.image), daily: fmtNum(proDailyImage) })
+      : t("{image} AI images/month", { image: fmtNum(USAGE_LIMITS.pro.image) });
 
   const poseLabels: Record<CompanionPose, string> = {
     idle: t("Idle"),
@@ -647,8 +660,8 @@ export function ThreadLanding() {
     },
     {
       icon: Smartphone,
-      title: t("Web, Android & iOS"),
-      body: t("Start instantly on the web, or sign in to keep your chats and Workspace in sync across devices."),
+      title: t("Works across devices"),
+      body: t("Start right away in your browser, or sign in to keep your chats and Workspace in sync wherever you work."),
     },
   ];
 
@@ -703,7 +716,7 @@ export function ThreadLanding() {
                 {t("Open NoteFable")}{" "}
                 <ArrowRight size={17} aria-hidden="true" />
               </Link>
-              <p className="tl-hero-note">{t("No account needed · Free to start · Web, Android & iOS")}</p>
+              <p className="tl-hero-note">{t("No account needed · Free to start · Sync across devices")}</p>
             </div>
 
             <ul className="nf-hero-models" aria-label={t("Available models")}>
@@ -749,7 +762,7 @@ export function ThreadLanding() {
                 <li>{t("Import PDF")}</li>
                 <li>{t("Draw as diagram")}</li>
                 <li>{t("Turn sketch into image")}</li>
-                <li>{t("Export as PNG")} / SVG / PDF</li>
+                <li>{t("Export PNG / SVG / PDF")}</li>
               </ul>
             </div>
 
@@ -1028,9 +1041,9 @@ export function ThreadLanding() {
                 <span className="nf-eyebrow">{t("Choose a character")}</span>
                 <h3>{t("Pick an AI companion — or upload your own")}</h3>
                 <p>
-                  {t("Seven animated characters that react as you type, think and finish — synced across Web, Android and iOS, or replaced with your own icon.")}
+                  {t("Seven animated characters that react as you type, think and finish — synced across your devices, or replaced with your own icon.")}
                 </p>
-                <div className="nf-pose-pills" role="group" aria-label={activeCharacter.name}>
+                <div className="nf-pose-pills" role="group" aria-label={t("Preview character reaction")}>
                   {COMPANION_POSES.map((pose) => (
                     <button
                       key={pose}
@@ -1090,7 +1103,7 @@ export function ThreadLanding() {
             <p>{t("Try NoteFable right away without an account. Private by default, and no ads — ever.")}</p>
           </div>
 
-          <div className="nf-pricing-grid" aria-label={t("Plan comparison")}>
+          <div className="nf-pricing-grid" role="region" aria-label={t("Plan comparison")}>
             <article className="nf-plan-card">
               <div className="nf-plan-head">
                 <h3>{t("Free")}</h3>
@@ -1098,7 +1111,7 @@ export function ThreadLanding() {
               </div>
               <p className="nf-plan-price">{t("Free forever")}</p>
               <p className="nf-plan-desc">
-                {t("Explore without an account, or sign in free with Google, email code or Apple to sync everywhere.")}
+                {t("Explore without an account, or sign in free with Google or an email code to sync across devices.")}
               </p>
               <ul className="nf-plan-list">
                 <li>
@@ -1107,14 +1120,20 @@ export function ThreadLanding() {
                 </li>
                 <li>
                   <Check size={15} aria-hidden="true" />
-                  <span>{t("Guest: {chat} chats/day · {storage} storage", { chat: fmtNum(USAGE_LIMITS.guest.chat), storage: guestStorage })}</span>
+                  <span>
+                    {t("Guest: {chat} messages/day · {images} · {storage} storage", {
+                      chat: fmtNum(USAGE_LIMITS.guest.chat),
+                      images: guestImageQuota,
+                      storage: guestStorage,
+                    })}
+                  </span>
                 </li>
                 <li>
                   <Check size={15} aria-hidden="true" />
                   <span>
-                    {t("Signed in: {chat} chats/day · {image} images/month · {storage} storage", {
+                    {t("Signed in: {chat} messages/day · {images} · {storage} storage", {
                       chat: fmtNum(USAGE_LIMITS.member.chat),
-                      image: fmtNum(USAGE_LIMITS.member.image),
+                      images: memberImageQuota,
                       storage: memberStorage,
                     })}
                   </span>
@@ -1133,7 +1152,7 @@ export function ThreadLanding() {
             <article className="nf-plan-card is-pro">
               <div className="nf-plan-head">
                 <h3>NoteFable {t("Pro")}</h3>
-                <span className="nf-plan-badge is-pro">{t("{days}-day free trial", { days: PRO_TRIAL_DAYS })}</span>
+                <span className="nf-plan-badge is-pro">{t("First {days} days free (new subscribers)", { days: PRO_TRIAL_DAYS })}</span>
               </div>
               <p className="nf-plan-price">{t("¥{price} / month", { price: fmtNum(PRO_PRICE_JPY) })}</p>
               <p className="nf-plan-desc">
@@ -1146,12 +1165,7 @@ export function ThreadLanding() {
                 </li>
                 <li>
                   <Check size={15} aria-hidden="true" />
-                  <span>
-                    {t("{image} AI images/month (up to {daily}/day)", {
-                      image: fmtNum(USAGE_LIMITS.pro.image),
-                      daily: fmtNum(USAGE_DAILY_LIMITS.pro.image ?? 10),
-                    })}
-                  </span>
+                  <span>{proImageLine}</span>
                 </li>
                 <li>
                   <Check size={15} aria-hidden="true" />
@@ -1159,17 +1173,17 @@ export function ThreadLanding() {
                 </li>
                 <li>
                   <Check size={15} aria-hidden="true" />
-                  <span>{t("First {days} days free — cancel before it ends with no charge", { days: PRO_TRIAL_DAYS })}</span>
+                  <span>{t("First {days} days free on your first subscription (payment method required; cancel before it ends with no charge)", { days: PRO_TRIAL_DAYS })}</span>
                 </li>
               </ul>
               <Link className="nf-plan-cta is-primary" href="/app" prefetch={false}>
-                {t("Start {days}-day free trial", { days: PRO_TRIAL_DAYS })}{" "}
+                {t("Open NoteFable")}{" "}
                 <ArrowRight size={15} aria-hidden="true" />
               </Link>
             </article>
           </div>
 
-          <div className="nf-trust-grid" aria-label={t("Platform highlights")}>
+          <div className="nf-trust-grid" role="region" aria-label={t("Platform highlights")}>
             {trustItems.map((item) => {
               const Icon = item.icon;
               return (

@@ -725,11 +725,11 @@ a.tl-brand { min-height: 44px; }
   width: 24px;
   height: 24px;
   place-items: center;
+  margin-inline-end: auto;
   border-radius: 50%;
   background: var(--notion-hover);
 }
 .nf-demo-model-tag {
-  margin-inline-start: auto;
   font-size: 11.5px;
   font-weight: 500;
 }

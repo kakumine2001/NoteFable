@@ -47,7 +47,7 @@ describe("ThreadLanding", () => {
 
       // Interactive hero tabs, Workspace deep-dive, AI Bento, Pricing, Finale and Footer localize properly.
       expect(html, `${locale}: nav CTA`).toContain(escapeHtmlText(t("Open NoteFable")));
-      expect(html, `${locale}: hero note`).toContain(escapeHtmlText(t("No account needed · Free to start · Web, Android & iOS")));
+      expect(html, `${locale}: hero note`).toContain(escapeHtmlText(t("No account needed · Free to start · Sync across devices")));
       expect(html, `${locale}: split tab`).toContain(escapeHtmlText(t("Split view")));
       expect(html, `${locale}: whiteboard tab`).toContain(escapeHtmlText(t("Whiteboard")));
       expect(html, `${locale}: slides tab`).toContain(escapeHtmlText(t("Slides")));
@@ -57,7 +57,9 @@ describe("ThreadLanding", () => {
       expect(html, `${locale}: semantic search`).toContain(escapeHtmlText(t("Find it by keyword or meaning")));
       expect(html, `${locale}: pricing headline`).toContain(escapeHtmlText(t("Start free, upgrade only when you need more.")));
       expect(html, `${locale}: pro price`).toContain(escapeHtmlText(t("¥{price} / month", { price: fmtNum(PRO_PRICE_JPY) })));
-      expect(html, `${locale}: pro trial`).toContain(escapeHtmlText(t("Start {days}-day free trial", { days: PRO_TRIAL_DAYS })));
+      expect(html, `${locale}: pro trial badge`).toContain(
+        escapeHtmlText(t("First {days} days free (new subscribers)", { days: PRO_TRIAL_DAYS })),
+      );
       expect(html, `${locale}: pro messages`).toContain(
         escapeHtmlText(t("{chat} messages/month across all models", { chat: fmtNum(USAGE_LIMITS.pro.chat) })),
       );
