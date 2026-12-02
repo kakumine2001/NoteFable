@@ -214,15 +214,17 @@ final class NoteFableHttp: @unchecked Sendable {
         var first = original
         first.setHeader("User-Agent", Self.USER_AGENT)
         first.setHeader("Accept-Language", acceptLanguage())
-        if !aiConsentGranted(), let base = URL(string: baseUrl), Self.isSameOrigin(first.url, base) {
-            first.setHeader(AiConsentDefaults.headerName, AiConsentDefaults.deniedValue)
-        }
         let prepared = first
         return try await identityGate.run(for: prepared.url) {
             var current = prepared
             var redirects = 0
             while true {
                 current.setHeader("Cookie", cookieStore.cookieHeader(for: current.url))
+                if !aiConsentGranted(), let base = URL(string: baseUrl), Self.isSameOrigin(current.url, base) {
+                    current.setHeader(AiConsentDefaults.headerName, AiConsentDefaults.deniedValue)
+                } else {
+                    current.setHeader(AiConsentDefaults.headerName, nil)
+                }
                 let result = try await call(current)
                 let head = response(result)
                 cookieStore.saveFromResponse(head, for: current.url)

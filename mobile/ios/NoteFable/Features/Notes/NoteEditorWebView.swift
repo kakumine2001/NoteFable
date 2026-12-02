@@ -611,6 +611,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                     self.awaitingPageId = nil
                     self.currentPageId = id
                     self.openedPageIds.insert(id)
+                    // 预热 / 加载期间在设置里切换过同意状态时，等编辑器就绪后立即对账。
+                    self.syncAiConsent(self.app.aiConsent.granted)
                 case .missing(let id):
                     if let id, id != expected { return }
                     self.awaitingPageId = nil
@@ -623,6 +625,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                     // 冲突后“另存为新笔记”：开着的换成了副本，它也在网页的缓存里。
                     self.currentPageId = id
                     self.openedPageIds.insert(id)
+                    // 预热 / 加载期间在设置里切换过同意状态时，等编辑器就绪后立即对账。
+                    self.syncAiConsent(self.app.aiConsent.granted)
                 case .missing(let id):
                     if let id, let current = self.currentPageId, id != current { return }
                 case .usageLimit(_, _, let pageId):
@@ -1381,7 +1385,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                     cookieStore.setCookie(denied) { done.resume() }
                 }
             }
-            self.webView?.evaluateJavaScript(NoteEmbedScripts.aiConsent(granted))
+            _ = try? await self.webView?.evaluateJavaScript(NoteEmbedScripts.aiConsent(granted))
         }
     }
 
@@ -1784,6 +1788,11 @@ extension NoteEditorController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         loadFailed = false
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // 预热或导航途中可能刚切换过第三方 AI 同意状态，加载完成后重新同步 Cookie 与桥状态。
+        syncAiConsent(app.aiConsent.granted)
     }
 
     /// 网页没加载成（没有网络等）。

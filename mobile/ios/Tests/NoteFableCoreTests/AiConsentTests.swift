@@ -97,7 +97,7 @@ final class AiConsentTests: XCTestCase {
         let http = NoteFableHttp(
             baseUrl: "https://app.notefable.com",
             transport: transport,
-            cookieStore: InMemoryCookieStore(),
+            cookieStore: MemoryCookieStore(),
             acceptLanguage: { "en" },
             aiConsentGranted: { flag.granted }
         )
