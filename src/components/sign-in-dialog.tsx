@@ -187,7 +187,6 @@ export function SignInDialog({ onClose, onBeforeSignIn, initialError = "" }: { o
           {showApple && (
             <button type="button" className="apple-signin-button signin-option" disabled={busy}
               onClick={() => {
-                setBusy(true);
                 onBeforeSignIn?.();
                 const returnTo = `${window.location.pathname}${window.location.search}`;
                 window.location.assign(`/api/auth/apple/start?returnTo=${encodeURIComponent(returnTo)}`);
