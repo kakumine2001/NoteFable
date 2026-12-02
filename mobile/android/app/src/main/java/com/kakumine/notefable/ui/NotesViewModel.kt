@@ -487,6 +487,13 @@ class NotesViewModel(
         }
     }
 
+    /** 从侧栏点工作区：已在工作区且打开着页面时先保存再回到工作区首页；否则切到工作区。 */
+    fun openWorkspaceFromSidebar() {
+        linkJob?.cancel()
+        if (_state.value.workspace == Workspace.Notes && _state.value.open != null) closeNote()
+        else setWorkspace(Workspace.Notes)
+    }
+
     /**
      * 打开笔记。[title] / [icon] / [kind] 给不在已读列表里的笔记用（检索结果：列表可能还没读过）；
      * 笔记已不存在时编辑器会报 missing，和网页一样回到列表。

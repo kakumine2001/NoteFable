@@ -904,9 +904,6 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .sidebar-nav-item { min-height: 2.75rem; font-size: 0.96rem; border-radius: 0.72rem; }
 }
 
-.sidebar-top-actions {
-  padding-bottom: 0.55rem;
-}
 .sidebar-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .sidebar-scroll:hover { scrollbar-color: var(--notion-border-strong) transparent; }
 .sidebar-group { padding-top: 0.2rem; padding-bottom: 0.1rem; }
@@ -1463,6 +1460,64 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .sidebar-heading-add:focus-visible { opacity: 1; }
 }
 .chat-project-toggle { display: flex; min-width: 0; flex: 1; align-items: center; gap: 0.45rem; padding: 0.4rem 0.5rem; text-align: start; font-size: 0.875rem; }
+/* サイドバー行のインライン改名（ChatGPT / Claude と同じく行の中でそのまま編集）。 */
+.notion-session-row.is-renaming,
+.notion-session-row.is-renaming:hover {
+  --row-bg: var(--notion-surface);
+  background: var(--notion-surface);
+  box-shadow: inset 0 0 0 1.5px var(--nf-accent-line);
+}
+.chat-project-toggle.is-renaming-project {
+  padding-block: 0.25rem;
+  padding-inline-end: 0.45rem;
+}
+.sidebar-inline-rename {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  padding: 0.25rem 0.45rem 0.25rem 0.25rem;
+}
+.chat-project-toggle.is-renaming-project .sidebar-inline-rename {
+  padding: 0;
+}
+.sidebar-inline-rename-input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 0.35rem;
+  background: transparent;
+  padding: 0.125rem 0.25rem;
+  color: var(--notion-text);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: inherit;
+  outline: none;
+}
+.sidebar-inline-rename-input:disabled,
+.sidebar-inline-rename-input[readonly] {
+  opacity: 0.65;
+}
+.sidebar-inline-rename-error {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 2px);
+  inset-inline-start: 0.25rem;
+  max-width: calc(100% - 0.5rem);
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--notion-border);
+  border-radius: 0.5rem;
+  background: var(--notion-surface);
+  color: var(--nf-danger);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+@media (max-width: 639px) {
+  .sidebar-inline-rename-input {
+    font-size: 1rem;
+  }
+}
 /* 全セクション共通の折りたたみ見出しボタン（Pinned / Projects / Chats / Favorites / Notes / Whiteboards / Slides）。 */
 .sidebar-section-toggle,
 .notes-section-toggle { display: inline-flex; min-width: 0; align-items: center; gap: 0.3rem; margin-block: -0.15rem; padding: 0.25rem 0.4rem; margin-inline-start: -0.4rem; border-radius: 0.45rem; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; text-align: start; transition: background 120ms ease, color 120ms ease; }
@@ -3903,7 +3958,6 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 
 /* ===== Workspace ホーム: スタジオヘッダー・作成デッキ・最近編集したページ・フィルター付きライブラリ ===== */
 .notes-home-hero { display: block; margin-bottom: 0.25rem; }
-.notes-sidebar-home { display: none; }
 .notes-home-greeting { display: none; }
 .ws-home-header {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -4095,7 +4149,6 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 .notes-recent-list li { flex: none; scroll-snap-align: start; }
 
 @media (min-width: 640px) {
-  .notes-sidebar-home { display: flex; }
   .notes-home .notes-home-title { display: none; }
   .notes-home-greeting {
     display: block; margin: 0; font-size: clamp(1.6rem, 2.4vw, 1.95rem);
