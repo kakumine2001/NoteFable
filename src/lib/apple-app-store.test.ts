@@ -380,6 +380,67 @@ describe("App Store entitlement", () => {
     }));
   });
 
+  it("clears applePurchaseHoldUntil when claimApplePurchase returns not-yours", async () => {
+    stubAppleEnv();
+    mockAppleLib.byEnv.Production.verifyAndDecodeTransaction.mockResolvedValueOnce({
+      productId: PRODUCT_ID,
+      originalTransactionId: "20000009",
+      appAccountToken: ACCOUNT_TOKEN,
+    });
+    mockUsers.findUnique.mockResolvedValueOnce({ id: "other-user", appleAppAccountToken: ACCOUNT_TOKEN });
+
+    expect(await claimApplePurchase("requesting-user", "jws-other")).toBe("not-yours");
+    expect(mockUsers.updateMany).toHaveBeenCalledWith({
+      where: { id: "requesting-user", applePurchaseHoldUntil: { not: null } },
+      data: { applePurchaseHoldUntil: null },
+    });
+  });
+
+  it("clears applePurchaseHoldUntil when claimApplePurchase returns inactive", async () => {
+    stubAppleEnv();
+    const expiredTx = {
+      productId: PRODUCT_ID,
+      originalTransactionId: "20000010",
+      appAccountToken: ACCOUNT_TOKEN,
+      purchaseDate: pastStart - 60_000,
+      expiresDate: pastStart,
+    };
+    mockAppleLib.byEnv.Production.verifyAndDecodeTransaction.mockResolvedValue(expiredTx);
+    mockAppleLib.byEnv.Production.getAllSubscriptionStatuses.mockResolvedValueOnce({
+      data: [{
+        lastTransactions: [{
+          originalTransactionId: "20000010",
+          status: Status.EXPIRED,
+          signedTransactionInfo: "signed-tx-expired",
+          signedRenewalInfo: "signed-renewal-expired",
+        }],
+      }],
+    });
+    mockAppleLib.byEnv.Production.verifyAndDecodeRenewalInfo.mockResolvedValueOnce({
+      originalTransactionId: "20000010",
+      autoRenewStatus: AutoRenewStatus.OFF,
+    });
+    mockUsers.findUnique
+      .mockResolvedValueOnce({ id: "user-7", appleAppAccountToken: ACCOUNT_TOKEN })
+      .mockResolvedValueOnce({ appleAppAccountToken: ACCOUNT_TOKEN })
+      .mockResolvedValueOnce({
+        id: "user-7",
+        subscriptionProvider: null,
+        subscriptionStatus: null,
+        stripeSubscriptionId: null,
+        googlePurchaseToken: null,
+        appleOriginalTransactionId: null,
+        appleSandboxOriginalTransactionId: null,
+        applePurchaseHoldUntil: new Date(futureEnd),
+      });
+
+    expect(await claimApplePurchase("user-7", "jws-expired")).toBe("inactive");
+    expect(mockUsers.updateMany).toHaveBeenCalledWith({
+      where: { id: "user-7", applePurchaseHoldUntil: { not: null } },
+      data: { applePurchaseHoldUntil: null },
+    });
+  });
+
   it("reserves one Apple checkout and only releases the matching reservation", async () => {
     mockUsers.findUnique.mockResolvedValueOnce({ plan: "FREE", appleAppAccountToken: ACCOUNT_TOKEN });
     const prepared = await prepareApplePurchase("owner", async () => false);
