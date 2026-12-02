@@ -1435,7 +1435,8 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   font-weight: inherit;
   outline: none;
 }
-.sidebar-inline-rename-input:disabled {
+.sidebar-inline-rename-input:disabled,
+.sidebar-inline-rename-input[readonly] {
   opacity: 0.65;
 }
 .sidebar-inline-rename-error {

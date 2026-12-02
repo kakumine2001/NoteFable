@@ -24,6 +24,12 @@ describe("sidebar inline rename helpers", () => {
     expect(resolveInlineRenameAction("Work   A", "Work A", "group")).toEqual({ kind: "close" });
   });
 
+  it("closes without committing when untouched even if the item title changed externally", () => {
+    expect(resolveInlineRenameAction("Old title", "Auto-generated title", "title", false)).toEqual({
+      kind: "close",
+    });
+  });
+
   it("commits normalized value when changed", () => {
     expect(resolveInlineRenameAction("  新タイトル  ", "バグ", "title")).toEqual({
       kind: "commit",

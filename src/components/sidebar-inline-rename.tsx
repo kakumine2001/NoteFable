@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n-provider";
 import { isImeKeyEvent } from "@/lib/ime";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
+import { useBackToClose } from "@/lib/use-back-to-close";
 
 export type InlineRenameNormalizeMode = "title" | "group";
 
@@ -17,7 +18,11 @@ export function resolveInlineRenameAction(
   raw: string,
   initialValue: string,
   mode: InlineRenameNormalizeMode = "title",
+  dirty = true,
 ): { kind: "close" } | { kind: "commit"; value: string } {
+  if (!dirty) {
+    return { kind: "close" };
+  }
   const normalized = normalizeInlineRenameValue(raw, mode);
   const initialNormalized = normalizeInlineRenameValue(initialValue, mode);
   if (!normalized || normalized === initialNormalized) {
@@ -54,7 +59,14 @@ export function SidebarInlineRename({
   const doneRef = useRef(false);
   const savingRef = useRef(false);
   const composingRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const openedInitialRef = useRef(initialValue);
   const lastFailedValueRef = useRef<string | null>(null);
+
+  useBackToClose(true, () => {
+    if (savingRef.current) return false;
+    cancel(true);
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -93,7 +105,7 @@ export function SidebarInlineRename({
 
   async function commit(source: "enter" | "blur") {
     if (savingRef.current || doneRef.current) return;
-    const action = resolveInlineRenameAction(value, initialValue, normalize);
+    const action = resolveInlineRenameAction(value, openedInitialRef.current, normalize, dirtyRef.current);
     if (action.kind === "close") {
       doneRef.current = true;
       finishClose(source === "enter");
@@ -113,14 +125,14 @@ export function SidebarInlineRename({
       lastFailedValueRef.current = action.value;
       if (mountedRef.current) {
         setFailed(true);
-        queueMicrotask(() => inputRef.current?.focus({ preventScroll: true }));
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
       }
     } catch (caught) {
       lastFailedValueRef.current = action.value;
       if (mountedRef.current) {
         setLocalError(caught instanceof Error ? caught.message : "");
         setFailed(true);
-        queueMicrotask(() => inputRef.current?.focus({ preventScroll: true }));
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
       }
     } finally {
       savingRef.current = false;
@@ -146,10 +158,12 @@ export function SidebarInlineRename({
         className="sidebar-inline-rename-input"
         value={value}
         maxLength={maxLength}
-        disabled={saving}
+        readOnly={saving}
+        aria-busy={saving || undefined}
         aria-label={label}
         aria-invalid={failed || undefined}
         onChange={(event) => {
+          dirtyRef.current = true;
           setValue(event.target.value);
           if (failed) setFailed(false);
           if (localError) setLocalError("");
