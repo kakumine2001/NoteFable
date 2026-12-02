@@ -139,9 +139,9 @@ struct ChatComposer: View {
                     focused = value
                     onFocusChange(value)
                 },
-                // 粘贴的图片先拷进缓存再走附件的校验；拷贝期间不能发送（ChatViewModel.importFiles）。
-                onPasteImages: { images in
-                    app.chat.importFiles { await ChatAttachmentFiles.savePasted(images) }
+                // 粘贴的图片或文件先拷进缓存再走附件的校验；拷贝期间不能发送（ChatViewModel.importFiles）。
+                onPasteFiles: { files in
+                    app.chat.importFiles { await ChatAttachmentFiles.savePasted(files) }
                 }
             )
             HStack(spacing: 0) {

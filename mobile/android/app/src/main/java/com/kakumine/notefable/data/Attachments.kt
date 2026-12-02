@@ -67,15 +67,22 @@ fun formatStorageSize(bytes: Long, locale: java.util.Locale = java.util.Locale.E
     return "${format.format(shown)} $unit"
 }
 
+// 网页 isSupportedAttachmentFile 的同一套判定：支持的图片、PDF、text/* 或常见文本扩展名。
+fun isSupportedAttachment(name: String, mimeType: String): Boolean {
+    val normalizedType = mimeType.lowercase()
+    return normalizedType in IMAGE_TYPES ||
+        normalizedType.startsWith("text/") ||
+        normalizedType == "application/pdf" ||
+        SUPPORTED_EXTENSION.containsMatchIn(name)
+}
+
 /** 当前这组附件能不能发送；可以时返回 null。 */
 fun attachmentError(files: List<LocalFile>, supportsImages: Boolean): AttachError? {
     if (files.size > MAX_UPLOAD_FILES) return AttachError.TooMany(MAX_UPLOAD_FILES, files.size - MAX_UPLOAD_FILES)
     for (file in files) {
         if (file.size <= 0) return AttachError.Empty(file.name)
         if (file.name.isEmpty() || file.name.length > 255) return AttachError.NameTooLong
-        val supported = file.isImage || file.mimeType.startsWith("text/") || file.mimeType == "application/pdf" ||
-            SUPPORTED_EXTENSION.containsMatchIn(file.name)
-        if (!supported) return AttachError.Unsupported(file.name)
+        if (!isSupportedAttachment(file.name, file.mimeType)) return AttachError.Unsupported(file.name)
         if (file.isImage && !supportsImages) return AttachError.ModelCannotReadImages
         if (file.size > MAX_UPLOAD_FILE_BYTES) return AttachError.FileTooLarge(file.name, MAX_UPLOAD_FILE_BYTES)
     }

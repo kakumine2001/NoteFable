@@ -12,7 +12,7 @@ import { ModelSelect } from "@/components/model-controls";
 import { useModels } from "@/components/models-provider";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
-import { createUploadFile, getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews } from "@/lib/client-files";
+import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, useKeepDraftOnLeave } from "@/lib/pending-draft";
 import "@/components/note-assistant.css";
@@ -350,6 +350,10 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const [storageLimit, setStorageLimit] = useState<StorageLimitError | null>(null);
   // 次の発言に添付するファイルとノート。送信が受け付けられたら空にする。
   const [files, setFiles] = useState<UploadFile[]>([]);
+  const filesRef = useRef<UploadFile[]>([]);
+  useEffect(() => { filesRef.current = files; }, [files]);
+  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、送信時点のタスクだけ完了を待ってから添付一覧を確定する。
+  const pendingPastesRef = useRef<Set<Promise<UploadFile[]>>>(new Set());
   const [attachedPages, setAttachedPages] = useState<AttachedPage[]>([]);
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ key: string; vars?: Record<string, string | number> } | null>(null);
@@ -737,31 +741,66 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     return () => observer.disconnect();
   }, []);
 
-  function addFiles(incoming: File[]) {
-    if (busy || !incoming.length) return;
-    const current = files.map(({ file }) => file);
+  function addFiles(incoming: File[]): UploadFile[] {
+    if (busy || !incoming.length) return [];
+    const current = filesRef.current.map(({ file }) => file);
     const problem = getUploadSelectionError(current, incoming, uploadOptions, t);
     setError(problem);
-    if (problem) return;
+    if (problem) return [];
     // 検証を通ってからプレビュー用の URL を作る。
     const added = incoming.map(createUploadFile);
     for (const { previewUrl } of added) if (previewUrl) previewUrlsRef.current.add(previewUrl);
-    setFiles((list) => [...list, ...added]);
+    const next = [...filesRef.current, ...added];
+    filesRef.current = next;
+    setFiles(next);
+    return added;
+  }
+  const addFilesRef = useRef(addFiles);
+  useEffect(() => { addFilesRef.current = addFiles; });
+
+  function handlePasteFiles(pasted: File[]) {
+    if (busy || !pasted.length) return;
+    // メモリへ複製する前に枚数・容量・形式の上限を確認し、拒否される大きな貼り付けを読み込まない。
+    const current = filesRef.current.map(({ file }) => file);
+    const problem = getUploadSelectionError(current, pasted, uploadOptions, t);
+    setError(problem);
+    if (problem) return;
+    const task: Promise<UploadFile[]> = snapshotClipboardFiles(pasted)
+      .then((ready) => (composerMountedRef.current ? addFilesRef.current(ready) : []))
+      .finally(() => {
+        pendingPastesRef.current.delete(task);
+      });
+    pendingPastesRef.current.add(task);
   }
 
   function removeFile(id: string) {
     if (busy) return;
     setError("");
-    const removed = files.filter((item) => item.id === id);
+    const current = filesRef.current;
+    const removed = current.filter((item) => item.id === id);
     for (const { previewUrl } of removed) if (previewUrl) previewUrlsRef.current.delete(previewUrl);
     revokeUploadPreviews(removed);
-    setFiles((list) => list.filter((item) => item.id !== id));
+    const next = current.filter((item) => item.id !== id);
+    filesRef.current = next;
+    setFiles(next);
   }
 
   // display は画面に出す発言（ボタンの短い名前など）。AI へは text をそのまま送る。添付は入力欄から送ったときだけ付ける。
   async function send(text: string, display?: string) {
     const content = text.trim();
     if (!content || sending.current || loadingRef.current) return;
+    const baseFilesAtSubmit = display === undefined ? filesRef.current : [];
+    const pendingAtSubmit = display === undefined ? [...pendingPastesRef.current] : [];
+    let addedByPending: UploadFile[] = [];
+    if (pendingAtSubmit.length) {
+      sending.current = true;
+      try {
+        addedByPending = (await Promise.all(pendingAtSubmit)).flat();
+      } finally {
+        sending.current = false;
+      }
+      if (!composerMountedRef.current || sending.current || loadingRef.current) return;
+    }
     // 選んだ範囲があれば、引用として発言の先頭に付けて送る。要素・スライドの ID は別の欄で送る。
     const submittedSelection = selection;
     const activeSelection = selectionText;
@@ -769,7 +808,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     const activeCapture = selection?.captureImage;
     const payloadText = activeSelection ? composeQuotedMessage(activeSelection, content) : content;
     const displayText = activeSelection ? composeQuotedMessage(activeSelection, display ?? content) : (display ?? content);
-    const sentFiles = display === undefined ? files : [];
+    const sentIds = new Set([...baseFilesAtSubmit, ...addedByPending].map((item) => item.id));
+    const sentFiles = display === undefined ? filesRef.current.filter((item) => sentIds.has(item.id)) : [];
     const sentPages = display === undefined ? attachedPages : [];
     const rawFiles = sentFiles.map(({ file }) => file);
     const problem = getUploadValidationError(rawFiles, uploadOptions, t) || getUploadRequestError(rawFiles, payloadText, t)
@@ -1132,11 +1172,11 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
             onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)}
             onChange={(event) => { setInput(event.target.value); if (outcome === "error") flashOutcome(null); }} onKeyDown={onKeyDown}
             onPaste={(event) => {
-              const pasted = getClipboardImageFiles(event.clipboardData.items);
+              const pasted = getClipboardFiles(event.clipboardData.items, event.clipboardData.files);
               if (!pasted.length) return;
-              // 画像がある時だけ既定の貼り付けを止め、添付に回す。
+              // 添付ファイルがある時だけ既定の貼り付けを止め、クリップボード由来の File をメモリへ複製してから添付に回す。
               event.preventDefault();
-              addFiles(pasted);
+              handlePasteFiles(pasted);
             }}
             placeholder={t(kindText.placeholder)} aria-label={t("Instruction for the AI")} className="note-ai-input" />
           <div className="note-ai-tools">
