@@ -594,6 +594,10 @@ struct SettingsScreen: View {
             }
             // 截图场景 settings-page 滚到这里（固定的 id，不影响视图的身份）。
             .id(SettingsScreenshotAnchor.generalCard)
+            SettingsCard(padded: true) {
+                AiConsentSettingsSection { openSite("/privacy") }
+            }
+            .padding(.top, 24)
         case .personalization:
             if user != nil {
                 SettingsCard(padded: true) {
@@ -653,6 +657,44 @@ struct SettingsScreen: View {
 /// 截图场景里 `ScrollViewReader` 滚动的目标。
 private enum SettingsScreenshotAnchor {
     static let generalCard = "settings-general-card"
+}
+
+// MARK: - 第三方 AI 数据共享（App Store 审核指南 5.1.2(i)）
+
+private struct AiConsentSettingsSection: View {
+    let onOpenPrivacy: () -> Void
+
+    @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        let binding = Binding<Bool>(
+            get: { app.aiConsent.granted },
+            set: { app.aiConsent.setGranted($0) }
+        )
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: binding) {
+                Text(L("ios_ai_consent_setting_title"))
+                    .font(.nf(15, weight: 500))
+                    .foregroundStyle(Sm.ink)
+            }
+            .tint(Sm.blue)
+            .accessibilityIdentifier("settings.aiConsentToggle")
+
+            SettingsHelpLine(L("ios_ai_consent_setting_help"))
+
+            Button(action: onOpenPrivacy) {
+                HStack(spacing: 4) {
+                    Text(L("privacy"))
+                        .font(.nf(13, weight: 500))
+                    LucideIcon(Lucide.externalLink, size: 13, color: Sm.blue)
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(Sm.blue)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+        }
+    }
 }
 
 // MARK: - 自定义指令

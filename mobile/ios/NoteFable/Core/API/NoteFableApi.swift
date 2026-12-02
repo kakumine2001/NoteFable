@@ -59,12 +59,19 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         cookieStore: CookieStore,
         transport: HTTPTransport = URLSessionTransport(),
         acceptLanguage: @escaping @Sendable () -> String,
+        aiConsentGranted: @escaping @Sendable () -> Bool = { true },
         openFile: @escaping @Sendable (String) throws -> HTTPBody = { _ in throw URLError(.fileDoesNotExist) }
     ) {
         self.baseUrl = baseUrl
         self.cookieStore = cookieStore
         self.openFile = openFile
-        http = NoteFableHttp(baseUrl: baseUrl, transport: transport, cookieStore: cookieStore, acceptLanguage: acceptLanguage)
+        http = NoteFableHttp(
+            baseUrl: baseUrl,
+            transport: transport,
+            cookieStore: cookieStore,
+            acceptLanguage: acceptLanguage,
+            aiConsentGranted: aiConsentGranted
+        )
     }
 
     func absoluteUrl(_ path: String) -> String {

@@ -256,4 +256,32 @@ describe("WorkspaceImageDialog", () => {
     expect(onInsert).toHaveBeenCalledWith(generated);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("stays idle without showing an error when third-party AI consent is declined", async () => {
+    hooks.generatePageImage.mockRejectedValueOnce(new DOMException("AI consent declined", "AbortError"));
+    const render = () => {
+      hooks.index = 0;
+      return WorkspaceImageDialog({
+        pageId: "n1",
+        pageKind: "note",
+        defaultSize: "1024x1024",
+        embedded: true,
+        onInsert: vi.fn(),
+        onClose: vi.fn(),
+      });
+    };
+
+    const initialTree = render();
+    const textarea = findNode(initialTree, (el) => el.type === "textarea");
+    (textarea?.props?.onChange as (e: { target: { value: string } }) => void)({ target: { value: "Solar system diagram" } });
+
+    const readyTree = render();
+    const form = findNode(readyTree, (el) => el.type === "form");
+    await (form?.props?.onSubmit as (e: { preventDefault: () => void }) => Promise<void>)({ preventDefault: vi.fn() });
+
+    const afterTree = render();
+    expect(findNode(afterTree, (el) => el.type === "textarea")?.props?.value).toBe("Solar system diagram");
+    expect(collectText(afterTree)).not.toContain("AI consent declined");
+    expect(collectText(afterTree)).not.toContain("Could not create the image");
+  });
 });

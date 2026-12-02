@@ -354,6 +354,7 @@ final class DiagramRouterTests: XCTestCase {
     private func makeEnvironment() throws -> AppEnvironment {
         let resources = directory.appendingPathComponent("resources", isDirectory: true)
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defaults.set(true, forKey: AiConsentDefaults.defaultsKey)
         return AppEnvironment(
             config: AppConfig(info: ["NoteFableBaseURL": testBaseUrl]),
             resources: try XCTUnwrap(Bundle(path: resources.path)),

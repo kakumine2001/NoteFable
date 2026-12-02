@@ -163,7 +163,9 @@ struct ChatComposer: View {
                     if state.sending {
                         app.chat.stop()
                     } else {
-                        app.chat.send(app.chat.draft)
+                        app.aiConsent.require {
+                            app.chat.send(app.chat.draft)
+                        }
                     }
                 }
             }

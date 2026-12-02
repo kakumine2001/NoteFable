@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { after } from "next/server";
 import { Prisma } from "@/generated/prisma/client";
+import { isThirdPartyAiOptedOut } from "@/lib/ai-consent";
 import { searchableBlocks } from "@/lib/canvas-document";
 import { optionalEnv } from "@/lib/env";
 import { pageKindOf, type PageKind } from "@/lib/page-kinds";
@@ -321,13 +322,19 @@ function runAfterResponse(task: () => Promise<unknown>) {
 // ノートを書いた応答のあとで、そのノートの索引を作り直す。失敗しても保存には影響しない。
 export function scheduleNoteEmbeddingSync(userId: string, pageIds: string[]) {
   if (!isSemanticSearchEnabled() || !pageIds.length) return;
-  runAfterResponse(() => syncNoteEmbeddingsForIds(userId, pageIds));
+  const optedOut = isThirdPartyAiOptedOut();
+  runAfterResponse(async () => {
+    if (await optedOut) return;
+    await syncNoteEmbeddingsForIds(userId, pageIds);
+  });
 }
 
 // 索引が足りない古いノートを、検索の応答のあとで少しずつ作る。
 export function scheduleNoteEmbeddingBackfill(userId: string) {
   if (!isSemanticSearchEnabled()) return;
+  const optedOut = isThirdPartyAiOptedOut();
   runAfterResponse(async () => {
+    if (await optedOut) return;
     for (let round = 0; round < BACKGROUND_BACKFILL_ROUNDS; round++) {
       const { synced, hasMore } = await backfillStaleNoteEmbeddings(userId, BACKGROUND_BACKFILL_NOTES);
       if (!hasMore || !synced) break;
@@ -438,6 +445,7 @@ export async function semanticSearchNotes(userId: string, query: string, options
   const config = embeddingConfig();
   const none = { hits: [], hasMoreBackfill: false };
   if (!config || query.replace(/\s+/g, "").length < MIN_QUERY_CHARS) return none;
+  if (await isThirdPartyAiOptedOut()) return none;
   const deadline = options.timeoutMs ?? 2500;
   try {
     return await withDeadline(runSemanticSearch(userId, query, config, options), deadline, none);

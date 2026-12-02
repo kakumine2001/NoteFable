@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { validateCanvasPage } from "@/lib/canvas-document";
 import { readCanvasData } from "@/lib/canvas-store";
@@ -42,6 +43,7 @@ function placement(value: unknown): string | null | undefined {
 // 作る場所は parentId、なければノート 1 つから作るときはそのノートの下、なければ groupId のプロジェクト、どれもなければ最上位。
 // 送信 1 回分（chat）として数え、作れなかったときは戻す。
 export async function POST(request: Request) {
+  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   const parsed = await readSlidesRequest(request);
   if (parsed instanceof Response) return parsed;
   const { body, source, options, clientRequestId } = parsed;

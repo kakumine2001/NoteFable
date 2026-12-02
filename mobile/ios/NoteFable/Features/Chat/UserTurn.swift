@@ -42,8 +42,10 @@ struct UserTurn: View {
                         if editDraft != nil { app.chat.dismissRejectedEdit() }
                     },
                     onSubmit: { text in
-                        editing = false
-                        app.chat.editMessage(message.id, text: text)
+                        app.aiConsent.require {
+                            editing = false
+                            app.chat.editMessage(message.id, text: text)
+                        }
                     }
                 )
                 .padding(.horizontal, 16)

@@ -468,3 +468,45 @@ describe("nativeCanEditPageMeta", () => {
     expect(nativeCanEditPageMeta({})).toBe(false);
   });
 });
+
+describe("native third-party AI consent bridge", () => {
+  it("reads capability, initial state, embed updates, handler registration, and AI API path matching", async () => {
+    const {
+      ensureNativeAiConsent,
+      isThirdPartyAiApiPath,
+      nativeCanRequestAiConsent,
+      readNativeAiConsent,
+      registerNativeAiConsentHandler,
+    } = await import("./native-bridge");
+    const postMessage = vi.fn();
+    expect(nativeCanRequestAiConsent({ NoteFableNative: { postMessage, canRequestAiConsent: () => true } })).toBe(true);
+    expect(nativeCanRequestAiConsent({ NoteFableNative: { postMessage } })).toBe(false);
+    expect(readNativeAiConsent({ NoteFableNative: { postMessage, aiConsent: () => false } })).toBe(false);
+    expect(readNativeAiConsent({ NoteFableNative: { postMessage, aiConsent: () => true } })).toBe(true);
+    expect(readNativeAiConsent({ NoteFableNative: { postMessage } })).toBeUndefined();
+
+    const aiConsent = vi.fn();
+    const api = createEmbedApi({ flush: async () => true, openHistory: () => {}, aiConsent, post: () => {} });
+    expect(api.aiConsent(true)).toBe(true);
+    expect(api.aiConsent(false)).toBe(true);
+    expect(api.aiConsent("yes")).toBe(false);
+    expect(aiConsent).toHaveBeenCalledTimes(2);
+
+    expect(await ensureNativeAiConsent()).toBe(true);
+    const unregister = registerNativeAiConsentHandler(async () => false);
+    expect(await ensureNativeAiConsent()).toBe(false);
+    unregister();
+    expect(await ensureNativeAiConsent()).toBe(true);
+
+    expect(isThirdPartyAiApiPath("/api/chat")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/images")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/pages/generate")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/pages/diagram")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/pages/images")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/pages/slides/outline")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/pages/slides/deck")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/sessions/abc123/page")).toBe(true);
+    expect(isThirdPartyAiApiPath("/api/pages")).toBe(false);
+    expect(isThirdPartyAiApiPath("/api/search")).toBe(false);
+  });
+});

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { answerConversationUrl, answerToNoteContent } from "@/lib/answer-export";
 import { isSessionId, savedAtFrom } from "@/lib/answer-export-server";
@@ -27,6 +28,7 @@ const FAILED = msg("Could not create a page from this chat. Try again.");
 // SYSTEM メッセージや providerContext は読まない。モデルは選択中のチャットモデル（推論強度はそのモデルの既定値）。
 // 送信 1 回分（chat）として数え、ページを作れなかったときは戻す。
 export async function POST(request: Request, context: RouteContext) {
+  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   const { sessionId } = await context.params;
   if (!isSessionId(sessionId)) return NextResponse.json({ error: msg("Session not found.") }, { status: 404 });
   let body: Record<string, unknown> = {};

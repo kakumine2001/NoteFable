@@ -71,7 +71,9 @@ export type NativeMessage =
   // アプリはこれを見て自分の編集バーを出し分ける。変わるたびに送る。canShowEditBar を持つアプリにだけ送る。
   | ({ type: "editState" } & EditState)
   // edit({ action: "menus" }) への返事：アプリの編集バーのメニューの中身（「＋」の一覧・種類の変更先・色の名前。表示中の言語）。
-  | ({ type: "editMenus" } & EditMenus);
+  | ({ type: "editMenus" } & EditMenus)
+  // iOS App Store 5.1.2(i)：ページ内の AI 機能を使う前に、アプリ側で第三者 AI へのデータ送信同意シートを出してもらう。
+  | { type: "requestAiConsent" };
 
 // appIcon はアプリの設定で選んだアイコン（絵文字 1 つか画像の data URL、既定のロゴは空文字）を返す。古いアプリにはない。
 // canOpenPage は openPage を処理できるアプリだけが持つ（古いアプリは持たない。そのときは送らずに元のリンクの動きにする）。
@@ -88,6 +90,7 @@ export type NativeMessage =
 export type NativeHost = {
   postMessage: (json: string) => void; appIcon?: () => string; language?: () => string; theme?: () => string; canOpenPage?: () => boolean; canShowStorageLimit?: () => boolean;
   canShowUsageLimit?: () => boolean; canPresent?: () => boolean; canSaveFile?: () => boolean; canShowSlidesWizard?: () => boolean; canOpenChat?: () => boolean; canShowPptxImport?: () => boolean; canShowAiGenerate?: () => boolean; canShowEditBar?: () => boolean; canEditPageMeta?: () => boolean;
+  canRequestAiConsent?: () => boolean; aiConsent?: () => boolean;
 };
 // アプリ → web。アプリは evaluateJavascript で window.notefableEmbed.flush("<requestId>") などを呼ぶ。
 // pageUpdated はアプリのチャットで編集案を適用したときに、サーバーが返した新しいページ（JSON 文字列かオブジェクト）を渡す。
@@ -137,6 +140,8 @@ export type EmbedApi = {
   edit: (command: unknown) => boolean;
   // アプリの編集バーが本文を隠す高さ（CSS ピクセル。出ていないときは 0）。本文の下の余白にして、カーソルがバーの下に隠れないようにする。
   editBar: (height: unknown) => boolean;
+  // iOS の第三者 AI データ送信同意状態が更新された（同意 / 拒否 / 設定での切替）。
+  aiConsent: (granted: unknown) => boolean;
 };
 
 type BridgeWindow = { NoteFableNative?: unknown; notefableEmbed?: EmbedApi };
@@ -254,6 +259,56 @@ export function nativeCanEditPageMeta(target: BridgeWindow | undefined = browser
   const native = host(target);
   if (!native || typeof native.canEditPageMeta !== "function") return false;
   try { return native.canEditPageMeta() === true; } catch { return false; }
+}
+
+// iOS アプリが第三者 AI 同意シート（requestAiConsent / aiConsent）を扱えるか。
+export function nativeCanRequestAiConsent(target: BridgeWindow | undefined = browserWindow()): boolean {
+  const native = host(target);
+  if (!native || typeof native.canRequestAiConsent !== "function") return false;
+  try { return native.canRequestAiConsent() === true; } catch { return false; }
+}
+
+// アプリ起動時に注入された第三者 AI 同意状態。未対応のアプリや普通のブラウザでは undefined。
+export function readNativeAiConsent(target: BridgeWindow | undefined = browserWindow()): boolean | undefined {
+  const native = host(target);
+  if (!native || typeof native.aiConsent !== "function") return undefined;
+  try {
+    const value = native.aiConsent();
+    return typeof value === "boolean" ? value : undefined;
+  } catch { return undefined; }
+}
+
+const SESSION_PAGE_PATH = /^\/api\/sessions\/[^/]+\/page$/;
+const THIRD_PARTY_AI_PATHS = new Set([
+  "/api/chat",
+  "/api/images",
+  "/api/pages/generate",
+  "/api/pages/diagram",
+  "/api/pages/images",
+  "/api/pages/slides/outline",
+  "/api/pages/slides/deck",
+]);
+
+export function isThirdPartyAiApiPath(pathname: string): boolean {
+  return THIRD_PARTY_AI_PATHS.has(pathname) || SESSION_PAGE_PATH.test(pathname);
+}
+
+let aiConsentRequester: (() => Promise<boolean>) | null = null;
+
+export function registerNativeAiConsentHandler(handler: (() => Promise<boolean>) | null): () => void {
+  aiConsentRequester = handler;
+  return () => {
+    if (aiConsentRequester === handler) aiConsentRequester = null;
+  };
+}
+
+/**
+ * Resolves to true when third-party AI requests may proceed.
+ * Outside an iOS WebView with native AI consent gating, resolves immediately to true.
+ */
+export function ensureNativeAiConsent(): Promise<boolean> {
+  if (!aiConsentRequester) return Promise.resolve(true);
+  return aiConsentRequester();
 }
 
 // 編集バーの高さを CSS 変数に置く（本文の下の余白・スクロールの余白に使う）。
@@ -577,7 +632,7 @@ export function parsePageIcon(value: unknown): string | null | undefined {
   return undefined;
 }
 
-export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, pageIcon, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, prefetch, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, edit = dispatchEditCommand, editBar = applyEditBarInset, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
+export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, pageIcon, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, prefetch, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, edit = dispatchEditCommand, editBar = applyEditBarInset, aiConsent, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
   flush: () => Promise<boolean>;
   reveal?: (target: string) => void;
   language?: (locale: Locale) => Promise<boolean>;
@@ -602,6 +657,7 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
   // 渡せたら true（ノートのエディターが開いていないときは false）。
   edit?: (command: EditCommand) => boolean;
   editBar?: (height: number) => void;
+  aiConsent?: (granted: boolean) => void;
   refreshBacklinks?: () => void;
   post: (message: NativeMessage) => void;
 }): EmbedApi {
@@ -722,6 +778,11 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
       const height = parseEditBarInset(value);
       if (height === null) return false;
       editBar(height);
+      return true;
+    },
+    aiConsent(value) {
+      if (typeof value !== "boolean" || !aiConsent) return false;
+      aiConsent(value);
       return true;
     },
   };

@@ -9,7 +9,21 @@ import { ProposalEmbedPreview } from "@/components/proposal-embed-preview";
 import { useModels } from "@/components/models-provider";
 import { readEmbedModelPreference, readModelPreference, resolveModelPreference } from "@/lib/model-preference";
 import { saveAppIcon } from "@/lib/app-icon";
-import { createEmbedApi, installEmbedApi, REVEAL_TARGET, pageMeta, postToNative, readNativeAppIcon, readNativeLanguage, readNativeTheme, toEmbedSaveState } from "@/lib/native-bridge";
+import {
+  createEmbedApi,
+  installEmbedApi,
+  isThirdPartyAiApiPath,
+  nativeCanRequestAiConsent,
+  pageMeta,
+  postToNative,
+  readNativeAiConsent,
+  readNativeAppIcon,
+  readNativeLanguage,
+  readNativeTheme,
+  registerNativeAiConsentHandler,
+  REVEAL_TARGET,
+  toEmbedSaveState,
+} from "@/lib/native-bridge";
 import { parseThemePreference, saveThemePreference } from "@/lib/theme";
 import { useNotePages } from "@/lib/use-note-pages";
 import { isPageKind, isCanvasKind, pageKindFeatures, pageKindOf } from "@/lib/page-kinds";
@@ -105,6 +119,53 @@ export function NoteEmbed() {
   const revealAbortRef = useRef<AbortController | null>(null);
   // アプリの検索欄から始めたページ内検索（開いているページごとに 1 つ）。
   const findRef = useRef<FindRef>(null);
+  // iOS App Store 5.1.2(i)：ページ内の AI 機能呼び出し前にネイティブの同意シートへ接続する状態。
+  const aiConsentRef = useRef<boolean>(false);
+  const aiConsentWaitersRef = useRef<Array<(granted: boolean) => void>>([]);
+
+  useEffect(() => {
+    if (!nativeCanRequestAiConsent()) return;
+    aiConsentRef.current = readNativeAiConsent() ?? false;
+    const waitersList = aiConsentWaitersRef.current;
+    const requestConsent = (): Promise<boolean> => {
+      if (aiConsentRef.current) return Promise.resolve(true);
+      return new Promise<boolean>((resolve) => {
+        const shouldPost = waitersList.length === 0;
+        waitersList.push(resolve);
+        if (shouldPost && !postToNative({ type: "requestAiConsent" })) {
+          const waiters = waitersList.splice(0);
+          for (const done of waiters) done(false);
+        }
+      });
+    };
+    const unregister = registerNativeAiConsentHandler(requestConsent);
+    const originalFetch = window.fetch.bind(window);
+    const guardedFetch: typeof window.fetch = async (input, init) => {
+      const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      let shouldGate = false;
+      try {
+        const resolved = new URL(rawUrl, window.location.href);
+        if (resolved.origin === window.location.origin && isThirdPartyAiApiPath(resolved.pathname)) {
+          const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+          shouldGate = method === "POST";
+        }
+      } catch {
+        shouldGate = false;
+      }
+      if (shouldGate && !aiConsentRef.current) {
+        const allowed = await requestConsent();
+        if (!allowed) throw new DOMException("AI consent declined", "AbortError");
+      }
+      return originalFetch(input, init);
+    };
+    window.fetch = guardedFetch;
+    return () => {
+      unregister();
+      if (window.fetch === guardedFetch) window.fetch = originalFetch;
+      const waiters = waitersList.splice(0);
+      for (const done of waiters) done(false);
+    };
+  }, []);
 
   useEffect(() => {
     optionsRef.current = options;
@@ -320,6 +381,11 @@ export function NoteEmbed() {
         model: modelRef.current,
       });
       return true;
+    },
+    aiConsent: (granted) => {
+      aiConsentRef.current = granted;
+      const waiters = aiConsentWaitersRef.current.splice(0);
+      for (const done of waiters) done(granted);
     },
     post: (message) => { postToNative(message); },
   })), [applyModel, deactivate, prefetchPages, select, setPreference]);
