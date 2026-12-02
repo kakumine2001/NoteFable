@@ -326,4 +326,15 @@ export const jaServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "ホワイトボードを生成できませんでした。もう一度お試しください。",
   "There is nothing to generate from yet.": "生成元の内容がまだありません。",
   "This whiteboard was moved to the trash.": "このホワイトボードはゴミ箱に移動されました。",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "プロジェクトに追加できるファイルは最大 {max} 件です。",
+  "Description must be text.": "説明はテキストで入力してください。",
+  "Description can have at most {max} characters.": "説明は最大 {max} 文字までです。",
+  "Description cannot contain control characters.": "説明に制御文字は使えません。",
+  "Choose a valid project icon.": "有効なプロジェクトアイコンを選択してください。",
+  "Choose a valid project color.": "有効なプロジェクトの色を選択してください。",
+  "Pinned must be true or false.": "ピン留めは true または false で指定してください。",
+  "Choose a non-empty file to upload.": "空ではないファイルを選択してアップロードしてください。",
+  "This PDF file could not be read.": "この PDF ファイルを読み込めませんでした。",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "このファイル形式はサポートされていません。PDF、テキストやコードファイル、または画像（JPEG、PNG、WebP、GIF）を使用してください。",
 };

@@ -326,4 +326,15 @@ export const zhServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "没能生成白板，请重试。",
   "There is nothing to generate from yet.": "当前没有可供生成的内容。",
   "This whiteboard was moved to the trash.": "这块白板已移入回收站。",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "每个项目最多可上传 {max} 个文件。",
+  "Description must be text.": "简介必须是文字。",
+  "Description can have at most {max} characters.": "简介最多 {max} 个字符。",
+  "Description cannot contain control characters.": "简介不能包含控制字符。",
+  "Choose a valid project icon.": "请选择有效的项目图标。",
+  "Choose a valid project color.": "请选择有效的项目颜色。",
+  "Pinned must be true or false.": "置顶状态必须是 true 或 false。",
+  "Choose a non-empty file to upload.": "请选择非空文件上传。",
+  "This PDF file could not be read.": "无法读取此 PDF 文件。",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "不支持此文件类型。请使用 PDF、文本或代码文件，或图片（JPEG、PNG、WebP、GIF）。",
 };

@@ -8,9 +8,10 @@ export type WebAction =
   | { kind: "open_page"; url: string }
   | { kind: "find_in_page"; url: string; pattern: string };
 
-// 回答に使ったプロジェクトの共通指示・参照ノート。ノートの本文は含めず、画面に出す出典だけを持つ。
+// 回答に使ったプロジェクトの共通指示・参照ノート・資料ファイル。本文は含めず、画面に出す出典だけを持つ。
 export type ContextNote = { id: string; title: string; truncated?: boolean };
-export type ContextInfo = { projectName: string; hasInstructions: boolean; notes: ContextNote[] };
+export type ContextFile = { id: string; filename: string; truncated?: boolean };
+export type ContextInfo = { projectName: string; hasInstructions: boolean; notes: ContextNote[]; files?: ContextFile[] };
 
 export type ActivityStep =
   | { id: string; kind: "thought"; text: string }
@@ -96,8 +97,19 @@ function parseContextInfo(value: unknown): ContextInfo | null {
     notes.push({ id, title: text(note.title) || "Untitled", ...(note.truncated === true ? { truncated: true } : {}) });
     if (notes.length >= MAX_CONTEXT_NOTES) break;
   }
+  const files: ContextFile[] = [];
+  for (const item of Array.isArray(data.files) ? data.files : []) {
+    const file = item as Record<string, unknown> | null;
+    const id = typeof file?.id === "string" ? file.id.trim() : "";
+    if (!file || !id || id.length > MAX_CONTEXT_ID || typeof file.filename !== "string" || files.some((existing) => existing.id === id)) continue;
+    files.push({ id, filename: text(file.filename) || "file", ...(file.truncated === true ? { truncated: true } : {}) });
+    if (files.length >= MAX_CONTEXT_NOTES) break;
+  }
   const hasInstructions = data.hasInstructions === true;
-  return hasInstructions || notes.length ? { projectName, hasInstructions, notes } : null;
+  if (!hasInstructions && !notes.length && !files.length) return null;
+  return files.length
+    ? { projectName, hasInstructions, notes, files }
+    : { projectName, hasInstructions, notes };
 }
 
 // サーバーが回答の最初に流す「このプロジェクトの文脈を使った」イベントを作る。

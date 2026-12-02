@@ -936,6 +936,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
               projectName: projectContext.projectName,
               hasInstructions: !!projectContext.instructions,
               notes: projectContext.notes.map((item) => ({ id: item.id, title: item.title, ...(item.truncated ? { truncated: true } : {}) })),
+              ...(projectContext.files?.length
+                ? { files: projectContext.files.map((item) => ({ id: item.id, filename: item.filename, ...(item.truncated ? { truncated: true } : {}) })) }
+                : {}),
             })
           : null;
         if (contextEvent) {

@@ -326,4 +326,15 @@ export const deServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "Das Whiteboard konnte nicht erstellt werden. Versuche es erneut.",
   "There is nothing to generate from yet.": "Es gibt noch keinen Inhalt, aus dem etwas erstellt werden kann.",
   "This whiteboard was moved to the trash.": "Dieses Whiteboard wurde in den Papierkorb verschoben.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "Projekte dürfen höchstens {max} Dateien enthalten.",
+  "Description must be text.": "Die Beschreibung muss Text sein.",
+  "Description can have at most {max} characters.": "Die Beschreibung darf höchstens {max} Zeichen lang sein.",
+  "Description cannot contain control characters.": "Die Beschreibung darf keine Steuerzeichen enthalten.",
+  "Choose a valid project icon.": "Wähle ein gültiges Projektsymbol aus.",
+  "Choose a valid project color.": "Wähle eine gültige Projektfarbe aus.",
+  "Pinned must be true or false.": "Angeheftet muss wahr oder falsch sein.",
+  "Choose a non-empty file to upload.": "Wähle zum Hochladen eine nicht leere Datei aus.",
+  "This PDF file could not be read.": "Diese PDF-Datei konnte nicht gelesen werden.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "Dieser Dateityp wird nicht unterstützt. Verwende eine PDF-, Text- oder Codedatei oder ein Bild (JPEG, PNG, WebP, GIF).",
 };

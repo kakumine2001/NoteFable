@@ -3,6 +3,8 @@ package com.kakumine.notefable.ui
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.ChatBackend
 import com.kakumine.notefable.data.ChatProjectDetail
+import com.kakumine.notefable.data.ChatProjectFileSummary
+import com.kakumine.notefable.data.ChatProjectFileUploadResponse
 import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.ChatRequest
@@ -96,12 +98,47 @@ class SidebarViewModelTest {
             return snapshot
         }
         override suspend fun createProject(name: String) = ChatProjectSummary("new", name).also { list = list + it }
+        override suspend fun createProject(name: String, description: String?, icon: String?, color: String?) =
+            ChatProjectSummary("new", name, description = description, icon = icon, color = color).also { list = list + it }
         override suspend fun renameProject(id: String, name: String) = ChatProjectSummary(id, name)
+        override suspend fun updateProject(
+            id: String,
+            name: String?,
+            description: String?,
+            clearDescription: Boolean,
+            icon: String?,
+            color: String?,
+            pinned: Boolean?,
+        ): ChatProjectSummary {
+            val prev = list.firstOrNull { it.id == id } ?: ChatProjectSummary(id, name ?: "P")
+            val next = prev.copy(
+                name = name ?: prev.name,
+                description = if (clearDescription) null else (description ?: prev.description),
+                icon = icon ?: prev.icon,
+                color = color ?: prev.color,
+                pinned = pinned ?: prev.pinned,
+            )
+            list = list.map { if (it.id == id) next else it }
+            return next
+        }
         override suspend fun deleteProject(id: String) = Unit
         override suspend fun projectDetail(id: String) = ChatProjectDetail(id, "P")
         override suspend fun updateProjectSettings(id: String, instructions: String?, noteIds: List<String>?) =
             ChatProjectSummary(id, "P", noteCount = noteIds?.size ?: 0, hasInstructions = !instructions.isNullOrEmpty())
         override suspend fun notesForPicker(): List<NotePageSummary> = if (notesFail) throw IOException("offline") else emptyList()
+        override suspend fun uploadProjectFile(projectId: String, filename: String, mimeType: String, bytes: ByteArray): ChatProjectFileUploadResponse {
+            val file = ChatProjectFileSummary("f1", filename, mimeType, bytes.size.toLong(), hasText = true, isImage = false)
+            val prev = list.firstOrNull { it.id == projectId } ?: ChatProjectSummary(projectId, "P")
+            val updated = prev.copy(fileCount = prev.fileCount + 1)
+            list = list.map { if (it.id == projectId) updated else it }
+            return ChatProjectFileUploadResponse(file, updated)
+        }
+        override suspend fun deleteProjectFile(projectId: String, fileId: String): ChatProjectSummary? {
+            val prev = list.firstOrNull { it.id == projectId } ?: return null
+            val updated = prev.copy(fileCount = (prev.fileCount - 1).coerceAtLeast(0))
+            list = list.map { if (it.id == projectId) updated else it }
+            return updated
+        }
     }
 
     private class MemorySettings : SettingsStore {
@@ -350,5 +387,28 @@ class SidebarViewModelTest {
         advanceUntilIdle()
         assertFalse("projects" in sidebar.state.value.collapsedSections)
         assertFalse("p1" in sidebar.state.value.collapsed)
+    }
+
+    @Test
+    fun `project hub surface, pin metadata updates, file uploads, and delete fallback work`() = runTest(dispatcher) {
+        val (_, sidebar, _) = setup(listOf(SessionSummary("a", "A", projectId = "p1")))
+        sidebar.openProjectHub("p1", focusComposer = true)
+        val hub = sidebar.state.value.surface as ProjectSurface.Hub
+        assertEquals("p1", hub.projectId)
+        assertTrue(hub.focusTick > 0L)
+
+        assertNull(sidebar.toggleProjectPin(p1))
+        assertTrue(sidebar.state.value.projects.first { it.id == "p1" }.pinned)
+
+        val (uploaded, uploadErr) = sidebar.uploadProjectFile("p1", "spec.md", "text/markdown", "hello".toByteArray())
+        assertNull(uploadErr)
+        assertEquals("spec.md", uploaded?.filename)
+        assertEquals(1, sidebar.state.value.projects.first { it.id == "p1" }.fileCount)
+
+        assertNull(sidebar.deleteProjectFile("p1", "f1"))
+        assertEquals(0, sidebar.state.value.projects.first { it.id == "p1" }.fileCount)
+
+        assertNull(sidebar.deleteProject("p1"))
+        assertEquals(ProjectSurface.Overview, sidebar.state.value.surface)
     }
 }

@@ -1,7 +1,6 @@
 package com.kakumine.notefable.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,13 +24,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -53,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.sp
@@ -61,63 +56,57 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.SessionSummary
-import kotlinx.coroutines.launch
 
 /*
- * 侧栏的聊天部分（网页 chat-sidebar.tsx，#287 现代极简重设计）：
- * - 顶部操作区：无边框扁平「新聊天」（PenLine）与「搜索」（Search），无粗硬底部分隔线。
- * - 分区（Pinned / Projects / Chats）：全部支持轻点标题折叠/展开；无彩色徽章、无数量胶囊、无分割线，仅靠留白与静谧 12.5sp 小标题层级区分。
- * - 聊天行：纯文字 15sp、高 44dp、圆角 10dp；选中态柔和无边框圆角底色（无竖条与描边）；无左侧自动 Emoji，无行尾常驻 "..."，
- *   长按原地打开更多菜单（含无障碍 customActions），长按拖动排序 / 移入项目或移出到 Chats。
+ * 侧栏聊天列表（与网页 chat-sidebar.tsx 对齐）：
+ * - 分区标题加大加粗高对比度（Pinned / Projects › / Chats）；
+ * - Pinned 同时容纳置顶项目（彩色图标徽章 + 右侧直达新建 ✎）与置顶聊天；
+ * - Projects › 点击进入项目总览，每个项目为彩色图标行（点击进 Project Hub，右侧 ✎ 直接在该项目开聊），
+ *   超过 4 个时显示 Show all (N)；支持将聊天拖放到项目行移入项目；
+ * - Chats 保留 Emoji 图标，采用更清晰饱满的字号与字重。
  */
 
 private val ErrorRed: Color get() = Sm.Danger
+private const val MAX_SIDEBAR_PROJECTS = 4
 
 @Composable
 internal fun ChatDrawerBody(
     state: ChatUiState,
     sidebar: SidebarViewModel,
-    onNewChat: () -> Unit,
     onOpen: (String) -> Unit,
+    onOpenProject: (String) -> Unit,
+    onOpenProjectsOverview: () -> Unit,
+    onQuickChatInProject: (String) -> Unit,
     onRetry: () -> Unit,
     closeDrawer: () -> Unit,
-    /** 行首图标改表情（网页 chat-sidebar.tsx 的 .chat-row-icon-button）。 */
     onChangeIcon: (sessionId: String, icon: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val side by sidebar.state.collectAsStateWithLifecycle()
     var action by remember { mutableStateOf<ChatAction?>(null) }
-    val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     val drag = remember(scroll) { DragState(scroll) }
-    // 菜单 / 对话框开着时返回键先关它（网页 useBackToClose）。对话框自己的 onDismissRequest 也会处理返回键。
     BackHandler(enabled = action != null) { action = null }
 
-    Column(modifier) {
-        // 顶部紧凑「新聊天」行（搜索已收进抽屉顶栏右上角圆钮，与 iOS / Web 一致）。
-        Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
-            Row(
-                Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(42.dp)
-                    .clip(RoundedCornerShape(10.dp)).clickable(onClick = onNewChat)
-                    .semantics { role = Role.Button }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                LucideIcon(Lucide.PenLine, 16.5.dp, Sm.Ink.copy(alpha = 0.88f))
-                Text(stringResource(R.string.new_chat), color = Sm.Ink, fontSize = 15.sp, fontWeight = FontWeight(540))
-            }
-        }
+    val activeProjectId = (side.surface as? ProjectSurface.Hub)?.projectId
+    val overviewActive = side.surface is ProjectSurface.Overview
 
+    Column(modifier) {
         Column(
             Modifier.weight(1f).fillMaxWidth()
                 .onGloballyPositioned { drag.listBounds = it.boundsInWindow() }
                 .verticalScroll(scroll)
-                .padding(start = 10.dp, end = 10.dp, bottom = 16.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 14.dp),
         ) {
             val groups = SidebarGroups.of(state.sessions, side.projects)
+            val pinnedProjects = side.projects.filter { it.pinned }
+            val regularProjects = side.projects.filterNot { it.pinned }
+            val visibleRegularProjects = regularProjects.take(MAX_SIDEBAR_PROJECTS)
+            val hasMoreProjects = regularProjects.size > MAX_SIDEBAR_PROJECTS
+            val hasPinned = pinnedProjects.isNotEmpty() || groups.pinned.isNotEmpty()
+
             val rowProps = RowProps(
-                activeId = state.activeSessionId,
+                activeId = if (side.surface == null) state.activeSessionId else null,
                 side = side,
                 drag = drag,
                 onOpen = onOpen,
@@ -135,10 +124,9 @@ internal fun ChatDrawerBody(
             )
 
             val pinnedOpen = "pinned" !in side.collapsedSections
-            val projectsOpen = "projects" !in side.collapsedSections
             val chatsOpen = "chats" !in side.collapsedSections
 
-            if (groups.pinned.isNotEmpty()) {
+            if (hasPinned) {
                 SidebarSectionHeading(
                     title = stringResource(R.string.sb_pinned),
                     open = pinnedOpen,
@@ -146,15 +134,31 @@ internal fun ChatDrawerBody(
                     onToggle = { sidebar.toggleSection("pinned") },
                 )
                 if (pinnedOpen) {
+                    pinnedProjects.forEach { project ->
+                        key("pin-proj-${project.id}") {
+                            DisposableEffect(project.id) { onDispose { drag.zones.remove(project.id) } }
+                            ProjectRow(
+                                project = project,
+                                active = activeProjectId == project.id,
+                                dropActive = drag.target == DropTarget.Into(project.id),
+                                onPositioned = { drag.zones[project.id] = it },
+                                onOpen = { onOpenProject(project.id) },
+                                onQuickChat = { onQuickChatInProject(project.id) },
+                                onMenu = { anchor -> action = ChatAction.ProjectMenu(project, anchor) },
+                            )
+                        }
+                    }
                     groups.pinned.forEach { key(it.id) { SessionRow(it, rowProps) } }
                 }
             }
 
             SidebarSectionHeading(
                 title = stringResource(R.string.projects),
-                open = projectsOpen,
-                isFirst = groups.pinned.isEmpty(),
-                onToggle = { sidebar.toggleSection("projects") },
+                open = true,
+                isFirst = !hasPinned,
+                asNavigationLink = true,
+                active = overviewActive,
+                onToggle = onOpenProjectsOverview,
                 trailing = {
                     val newProject = stringResource(R.string.new_project)
                     Box(
@@ -165,43 +169,41 @@ internal fun ChatDrawerBody(
                             }
                             .semantics { contentDescription = newProject; role = Role.Button },
                         Alignment.Center,
-                    ) { LucideIcon(Lucide.Plus, 15.dp, Sm.Muted) }
+                    ) { LucideIcon(Lucide.Plus, 16.dp, Sm.Muted) }
                 },
             )
-            if (projectsOpen) {
-                if (side.projectsFailed) SmallNote(stringResource(R.string.sb_err_load_projects), ErrorRed)
-                side.createError?.let { SmallNote(sidebarErrorText(it), ErrorRed) }
-                side.projects.forEach { project ->
-                    key(project.id) {
-                        val collapsed = project.id in side.collapsed
-                        DisposableEffect(project.id) { onDispose { drag.zones.remove(project.id) } }
-                        ProjectRow(
-                            project = project,
-                            collapsed = collapsed,
-                            dropActive = drag.target == DropTarget.Into(project.id),
-                            onPositioned = { drag.zones[project.id] = it },
-                            onToggle = { sidebar.toggleProject(project.id) },
-                            onMenu = { anchor -> action = ChatAction.ProjectMenu(project, anchor) },
-                        )
-                        if (!collapsed) Column(
-                            Modifier.padding(start = 12.dp).fillMaxWidth()
-                                .drawBehind {
-                                    val lineW = 1.dp.toPx()
-                                    val lineX = if (layoutDirection == LayoutDirection.Rtl) size.width - lineW else 0f
-                                    drawRect(Sm.Border, topLeft = Offset(lineX, 0f), size = Size(lineW, size.height))
-                                }
-                                .padding(start = 4.dp),
-                        ) {
-                            val rows = groups.byProject[project.id].orEmpty()
-                            rows.forEach { key(it.id) { SessionRow(it, rowProps) } }
-                            if (rows.isEmpty()) {
-                                SmallNote(
-                                    stringResource(if (project.id in groups.allPinned) R.string.sb_all_chats_pinned else R.string.sb_no_chats),
-                                    Sm.Faint, vertical = 4.dp,
-                                )
-                            }
-                        }
-                    }
+            if (side.projectsFailed) SmallNote(stringResource(R.string.sb_err_load_projects), ErrorRed)
+            side.createError?.let { SmallNote(sidebarErrorText(it), ErrorRed) }
+            visibleRegularProjects.forEach { project ->
+                key(project.id) {
+                    DisposableEffect(project.id) { onDispose { drag.zones.remove(project.id) } }
+                    ProjectRow(
+                        project = project,
+                        active = activeProjectId == project.id,
+                        dropActive = drag.target == DropTarget.Into(project.id),
+                        onPositioned = { drag.zones[project.id] = it },
+                        onOpen = { onOpenProject(project.id) },
+                        onQuickChat = { onQuickChatInProject(project.id) },
+                        onMenu = { anchor -> action = ChatAction.ProjectMenu(project, anchor) },
+                    )
+                }
+            }
+            if (hasMoreProjects) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onOpenProjectsOverview)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.sb_show_all_count, side.projects.size),
+                        color = Sm.Muted,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
 
@@ -241,13 +243,17 @@ internal fun ChatDrawerBody(
             onAction = { action = it },
             onClose = { action = null },
             onNewChatInProject = { projectId ->
-                scope.launch { if (sidebar.newChatInProject(projectId)) closeDrawer() }
+                closeDrawer()
+                onQuickChatInProject(projectId)
+            },
+            onProjectCreated = { created ->
+                closeDrawer()
+                onOpenProject(created.id)
             },
         )
     }
 }
 
-/** 一行聊天需要的共享参数（避免每层都传十几个参数）。 */
 private class RowProps(
     val activeId: String?,
     val side: SidebarUiState,
@@ -271,7 +277,7 @@ private fun QuietRowMore(
 ) {
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(
-        Modifier.padding(end = 2.dp).size(36.dp).clip(RoundedCornerShape(8.dp))
+        Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
             .onGloballyPositioned { coords = it }
             .clickable {
                 coords?.let { onAnchor(it.boundsInWindow().roundToIntRect()) }
@@ -285,58 +291,64 @@ private fun QuietRowMore(
 @Composable
 private fun ProjectRow(
     project: ChatProjectSummary,
-    collapsed: Boolean,
+    active: Boolean,
     dropActive: Boolean,
     onPositioned: (Rect) -> Unit,
-    onToggle: () -> Unit,
+    onOpen: () -> Unit,
+    onQuickChat: () -> Unit,
     onMenu: (IntRect) -> Unit,
 ) {
-    val hint = projectHint(project)
     var anchor by remember { mutableStateOf(IntRect.Zero) }
+    val rowShape = RoundedCornerShape(10.dp)
+    val quickLabel = stringResource(R.string.sb_new_chat_in_name, project.name)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).dropZone(dropActive)
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .sidebarActiveRow(active, rowShape)
+            .dropZone(dropActive)
             .onGloballyPositioned { onPositioned(it.boundsInWindow()) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onToggle).padding(start = 10.dp, end = 6.dp)
-                .semantics { contentDescription = if (hint.isEmpty()) project.name else "${project.name} ($hint)" },
+            Modifier
+                .weight(1f)
+                .heightIn(min = 44.dp)
+                .clickable(onClick = onOpen)
+                .padding(start = 8.dp, end = 4.dp)
+                .semantics {
+                    if (active) selected = true
+                    contentDescription = project.name
+                },
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LucideIcon(if (collapsed) Lucide.ChevronRight else Lucide.ChevronDown, 13.dp, Sm.Faint)
-            Spacer(Modifier.width(7.dp))
-            LucideIcon(Lucide.Folder, 15.dp, Sm.Muted)
-            Spacer(Modifier.width(8.dp))
+            ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Sm)
             Text(
                 project.name,
-                Modifier.weight(1f, fill = false),
-                color = Sm.Text,
-                fontSize = 15.sp,
+                Modifier.weight(1f),
+                color = if (active) Sm.Ink else Sm.Ink.copy(alpha = 0.92f),
+                fontSize = 15.5.sp,
                 lineHeight = 21.sp,
-                fontWeight = FontWeight(500),
+                fontWeight = if (active) FontWeight(620) else FontWeight(520),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (hint.isNotEmpty()) {
-                Spacer(Modifier.width(6.dp))
-                LucideIcon(Lucide.ScrollText, 12.dp, Sm.Faint)
-            }
+        }
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onQuickChat)
+                .semantics { contentDescription = quickLabel; role = Role.Button },
+            Alignment.Center,
+        ) {
+            LucideIcon(Lucide.PenLine, 15.dp, Sm.Muted, strokeWidth = 1.9f)
         }
         QuietRowMore(stringResource(R.string.sb_actions_for_project, project.name), onAnchor = { anchor = it }) {
             onMenu(anchor)
         }
     }
-}
-
-/** 项目行的简短说明（网页 projectHint）：有共通指示和 / 或参考笔记时才有。 */
-@Composable
-private fun projectHint(project: ChatProjectSummary): String {
-    val parts = buildList {
-        if (project.hasInstructions) add(stringResource(R.string.sb_hint_instructions))
-        if (project.noteCount == 1) add(stringResource(R.string.sb_one_reference_note))
-        else if (project.noteCount > 1) add(stringResource(R.string.sb_n_reference_notes, project.noteCount))
-    }
-    return parts.joinToString(" + ")
 }
 
 @Composable
@@ -388,7 +400,7 @@ private fun SessionRow(session: SessionSummary, props: RowProps) {
                         },
                     )
                 }
-                .padding(start = 4.dp, end = 12.dp),
+                .padding(start = 4.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             EmojiTriggerButton(
@@ -397,17 +409,17 @@ private fun SessionRow(session: SessionSummary, props: RowProps) {
                 description = stringResource(R.string.em_change_icon_of, session.title),
                 modifier = Modifier.size(36.dp),
             ) {
-                if (session.icon != null) Text(session.icon, fontSize = 15.sp, lineHeight = 15.sp)
-                else LucideIcon(Lucide.MessageSquareText, 15.dp, if (active) Sm.Ink else Sm.Muted)
+                if (session.icon != null) Text(session.icon, fontSize = 16.sp, lineHeight = 16.sp)
+                else LucideIcon(Lucide.MessageSquareText, 15.5.dp, if (active) Sm.Ink else Sm.Muted)
             }
             Spacer(Modifier.width(4.dp))
             Text(
                 session.title,
                 modifier = Modifier.weight(1f).padding(vertical = 10.dp),
-                color = if (active) Sm.Ink else Sm.Text,
-                fontSize = 15.sp,
+                color = if (active) Sm.Ink else Sm.Ink.copy(alpha = 0.9f),
+                fontSize = 15.5.sp,
                 lineHeight = 21.sp,
-                fontWeight = if (active) FontWeight(560) else FontWeight(420),
+                fontWeight = if (active) FontWeight(600) else FontWeight(460),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

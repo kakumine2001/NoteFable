@@ -29,7 +29,7 @@ export function WorkspaceSwitch({ view, onChange }: { view: WorkspaceView; onCha
 export function WorkspaceNav({ view, onChange }: { view: WorkspaceView; onChange: (view: WorkspaceView) => void }) {
   const t = useT();
   return (
-    <nav className="sidebar-nav-list px-2.5 pt-0.5" aria-label={t("Main navigation")}>
+    <nav className="sidebar-nav-list px-2.5 pt-0.5 pb-1" aria-label={t("Main navigation")}>
       {WORKSPACE_ITEMS.map(({ id, label, Icon }) => {
         const active = view === id;
         return (
@@ -40,8 +40,8 @@ export function WorkspaceNav({ view, onChange }: { view: WorkspaceView; onChange
             aria-current={active ? "page" : undefined}
             onClick={() => onChange(id)}
           >
-            <Icon size={16} strokeWidth={1.85} />
-            <span>{t(label)}</span>
+            <Icon size={15.5} strokeWidth={1.9} />
+            <span className="truncate">{t(label)}</span>
           </button>
         );
       })}

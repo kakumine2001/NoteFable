@@ -326,4 +326,15 @@ export const frServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "Impossible de générer le tableau blanc. Réessayez.",
   "There is nothing to generate from yet.": "Il n’y a encore rien à partir de quoi générer.",
   "This whiteboard was moved to the trash.": "Ce tableau blanc a été déplacé dans la corbeille.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "Un projet peut contenir au maximum {max} fichiers.",
+  "Description must be text.": "La description doit être du texte.",
+  "Description can have at most {max} characters.": "La description peut contenir au maximum {max} caractères.",
+  "Description cannot contain control characters.": "La description ne peut pas contenir de caractères de contrôle.",
+  "Choose a valid project icon.": "Choisissez une icône de projet valide.",
+  "Choose a valid project color.": "Choisissez une couleur de projet valide.",
+  "Pinned must be true or false.": "L’état épinglé doit être vrai ou faux.",
+  "Choose a non-empty file to upload.": "Choisissez un fichier non vide à importer.",
+  "This PDF file could not be read.": "Impossible de lire ce fichier PDF.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "Ce type de fichier n’est pas pris en charge. Utilisez un PDF, un fichier texte ou de code, ou une image (JPEG, PNG, WebP, GIF).",
 };

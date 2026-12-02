@@ -80,9 +80,9 @@ struct ChatSessionRow: View {
     /// 拖动时跟着手指走的那一块：图标 + 标题，和行一样高。
     private var dragPreview: some View {
         HStack(spacing: 4) {
-            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 28, glyph: 15, color: Sm.muted)
+            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 28, glyph: 16, color: Sm.muted)
             Text(session.title)
-                .font(.nf(15, weight: 560))
+                .font(.nf(15.5, weight: 580))
                 .foregroundStyle(Sm.ink)
                 .lineLimit(1)
         }
@@ -97,7 +97,7 @@ struct ChatSessionRow: View {
         Button {
             pickerOpen.toggle()
         } label: {
-            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 34, glyph: 15, color: active ? Sm.ink : Sm.muted)
+            NFIconTile(emoji: session.icon, fallback: Lucide.messageSquareText, box: 34, glyph: 16, color: active ? Sm.ink : Sm.muted)
         }
         .buttonStyle(.pressable(background: pickerOpen ? Sm.hover : Color.clear, cornerRadius: 8))
         .accessibilityLabel(L("em_change_icon_of", session.title))
@@ -114,8 +114,8 @@ struct ChatSessionRow: View {
             if !reorder.swallowsTap() { onOpen() }
         } label: {
             Text(session.title)
-                .font(.nf(15, weight: active ? 560 : 420))
-                .foregroundStyle(active ? Sm.ink : Sm.text)
+                .font(.nf(15.5, weight: active ? 600 : 460))
+                .foregroundStyle(active ? Sm.ink : Sm.ink.opacity(0.92))
                 .lineLimit(1)
                 .padding(.leading, 4)
                 .padding(.trailing, 12)
@@ -213,47 +213,53 @@ struct ChatSessionMenuItems: View {
 
 // MARK: - 项目行
 
-/// 项目行（高 44、圆角 10）：折叠箭头 + 文件夹 + 名称 15/500，右侧收进单个安静系统菜单（含新聊天 / 项目设置 / 重命名 / 删除），
+/// 项目行（高 44、圆角 10）：彩色自定义图标徽章 + 名称 15.5pt，点按直达项目主页；
+/// 右侧常驻快捷新聊天按钮（✎）与安静系统菜单（新聊天 / 置顶 / 编辑项目 / 项目设置 / 删除），
 /// 同样支持长按菜单。整行是投放区：把聊天拖到上面就移进这个项目。
 struct ChatProjectRow: View {
     let project: ChatProjectSummary
-    let collapsed: Bool
+    let active: Bool
     let reorder: ReorderDragController
-    let onToggle: () -> Void
-    let onNewChat: () -> Void
+    let onOpen: () -> Void
+    let onQuickChat: () -> Void
+    let onTogglePin: () -> Void
     let onAction: (ChatAction) -> Void
 
     var body: some View {
-        let hint = projectHint(project)
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(spacing: 0) {
-            Button(action: onToggle) {
-                HStack(spacing: 7) {
-                    LucideIcon(collapsed ? Lucide.chevronRight : Lucide.chevronDown, size: 13, color: Sm.faint)
-                    LucideIcon(Lucide.folder, size: 15, color: Sm.muted)
+            Button(action: onOpen) {
+                HStack(spacing: 10) {
+                    ProjectBadge(icon: project.icon, color: project.color, size: .sm)
                     Text(project.name)
-                        .font(.nf(15, weight: 500))
-                        .foregroundStyle(Sm.text)
+                        .font(.nf(15.5, weight: active ? 620 : 520))
+                        .foregroundStyle(Sm.ink)
                         .lineLimit(1)
-                    if !hint.isEmpty {
-                        LucideIcon(Lucide.scrollText, size: 12, color: Sm.faint)
-                    }
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 10)
+                .padding(.leading, 8)
                 .padding(.trailing, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable(cornerRadius: 0))
-            .accessibilityLabel(hint.isEmpty ? project.name : "\(project.name) (\(hint))")
+            .accessibilityLabel(project.description.flatMap { $0.isEmpty ? nil : "\(project.name), \($0)" } ?? project.name)
+            .accessibilityAddTraits(active ? .isSelected : [])
+
+            Button(action: onQuickChat) {
+                LucideIcon(Lucide.penLine, size: 15, strokeWidth: 1.9, color: Sm.muted)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable(cornerRadius: 8))
+            .accessibilityLabel(L("sb_new_chat_in_name", project.name))
 
             Menu {
                 projectMenuItems
             } label: {
                 LucideIcon(Lucide.moreHorizontal, size: 16, strokeWidth: 2, color: Sm.faint)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 30, height: 34)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(L("sb_actions_for_project", project.name))
@@ -261,6 +267,7 @@ struct ChatProjectRow: View {
         }
         .frame(height: 44)
         .clipShape(shape)
+        .sidebarActiveRow(active: active, cornerRadius: 10)
         .contentShape(.contextMenuPreview, shape)
         .contextMenu { projectMenuItems }
         .reorderDropZone(project.id, in: reorder)
@@ -268,19 +275,22 @@ struct ChatProjectRow: View {
 
     @ViewBuilder
     private var projectMenuItems: some View {
-        Button(action: onNewChat) {
+        Button(action: onQuickChat) {
             NFMenuLabel(title: L("new_chat"), icon: Lucide.penLine)
         }
+        Button(action: onTogglePin) {
+            NFMenuLabel(title: L(project.pinned ? "sb_unpin" : "sb_pin"), icon: project.pinned ? Lucide.pinOff : Lucide.pin)
+        }
         Divider()
+        Button {
+            onAction(.editProject(project))
+        } label: {
+            NFMenuLabel(title: L("sb_edit_project"), icon: Lucide.pencil)
+        }
         Button {
             onAction(.projectSettings(project))
         } label: {
             NFMenuLabel(title: L("sb_project_settings"), icon: Lucide.settings2)
-        }
-        Button {
-            onAction(.renameProject(project))
-        } label: {
-            NFMenuLabel(title: L("rename_project"), icon: Lucide.pencil)
         }
         Divider()
         Button(role: .destructive) {

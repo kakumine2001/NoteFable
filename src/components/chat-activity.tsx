@@ -60,12 +60,14 @@ function summarize(steps: ProgressStep[], t: Translate) {
   let searches = 0;
   let notes = 0;
   let projectNotes = 0;
+  let projectFiles = 0;
   let projectInstructions = false;
   const pages = new Set<string>();
   for (const step of steps) {
     if (step.kind === "tool") notes++;
     if (step.kind === "context") {
       projectNotes = step.notes.length;
+      projectFiles = step.files?.length ?? 0;
       projectInstructions = step.hasInstructions;
     }
     if (step.kind !== "web" || !step.action) continue;
@@ -76,11 +78,16 @@ function summarize(steps: ProgressStep[], t: Translate) {
       pages.add(step.action.url);
     }
   }
+  const projectSources = projectNotes + projectFiles;
   return [
     searches ? (searches === 1 ? t("1 search") : t("{count} searches", { count: searches })) : "",
     pages.size ? (pages.size === 1 ? t("1 source") : t("{count} sources", { count: pages.size })) : "",
     notes ? (notes === 1 ? t("1 page lookup") : t("{count} page lookups", { count: notes })) : "",
-    projectNotes ? (projectNotes === 1 ? t("1 project page") : t("{count} project pages", { count: projectNotes })) : projectInstructions ? t("project instructions") : "",
+    projectSources
+      ? (projectFiles > 0 && projectNotes === 0
+        ? (projectFiles === 1 ? t("1 project file") : t("{count} project files", { count: projectFiles }))
+        : (projectSources === 1 ? t("1 project page") : t("{count} project pages", { count: projectSources })))
+      : projectInstructions ? t("project instructions") : "",
   ].filter(Boolean);
 }
 
@@ -122,14 +129,30 @@ function StepRow({ step }: { step: ProgressStep }) {
   }
 
   if (step.kind === "context") {
-    const used = [step.hasInstructions ? t("instructions") : "", step.notes.length ? (step.notes.length === 1 ? t("1 reference page") : t("{count} reference pages", { count: step.notes.length })) : ""].filter(Boolean);
+    const files = step.files ?? [];
+    const used = [
+      step.hasInstructions ? t("instructions") : "",
+      files.length ? (files.length === 1 ? t("1 file") : t("{count} files", { count: files.length })) : "",
+      step.notes.length ? (step.notes.length === 1 ? t("1 reference page") : t("{count} reference pages", { count: step.notes.length })) : "",
+    ].filter(Boolean);
     return (
       <li className="chat-activity-step">
         <span className="chat-activity-icon"><FolderOpen size={13} strokeWidth={1.9} /></span>
         <div className="min-w-0 flex-1">
           <div className="chat-activity-title">{t("Used project “{name}”: {items}", { name: step.projectName, items: used.join(" + ") })}</div>
-          {step.notes.length > 0 && (
+          {(step.notes.length > 0 || files.length > 0) && (
             <div className="chat-activity-sources">
+              {files.map((file) => (
+                <span
+                  key={file.id}
+                  className="chat-activity-chip"
+                  title={file.truncated ? t("{title} (only the beginning was shared)", { title: file.filename }) : file.filename}
+                >
+                  <FileText size={11} strokeWidth={2} aria-hidden="true" />
+                  <span>{file.filename}</span>
+                  {file.truncated && <span className="chat-context-partial">{t("partial")}</span>}
+                </span>
+              ))}
               {step.notes.map((note) => (
                 <button
                   key={note.id}

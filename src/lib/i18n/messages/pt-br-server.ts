@@ -326,4 +326,15 @@ export const ptBRServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "Não foi possível gerar o quadro branco. Tente novamente.",
   "There is nothing to generate from yet.": "Ainda não há conteúdo para gerar a partir dele.",
   "This whiteboard was moved to the trash.": "Este quadro branco foi movido para a lixeira.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "Os projetos podem ter no máximo {max} arquivos.",
+  "Description must be text.": "A descrição precisa ser um texto.",
+  "Description can have at most {max} characters.": "A descrição pode ter no máximo {max} caracteres.",
+  "Description cannot contain control characters.": "A descrição não pode conter caracteres de controle.",
+  "Choose a valid project icon.": "Escolha um ícone de projeto válido.",
+  "Choose a valid project color.": "Escolha uma cor de projeto válida.",
+  "Pinned must be true or false.": "Fixado precisa ser verdadeiro ou falso.",
+  "Choose a non-empty file to upload.": "Escolha um arquivo não vazio para enviar.",
+  "This PDF file could not be read.": "Não foi possível ler este arquivo PDF.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "Este tipo de arquivo não é compatível. Use um PDF, arquivo de texto ou código, ou uma imagem (JPEG, PNG, WebP, GIF).",
 };

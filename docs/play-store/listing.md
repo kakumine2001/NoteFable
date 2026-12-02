@@ -42,7 +42,7 @@ LET AI HELP
 • Let the AI draw an answer or a note as an editable diagram on a whiteboard.
 • Ask AI to create a note, editable whiteboard or slide deck from a topic or your notes (and slide decks from a chat, editing the outline first).
 • Turn a whiteboard sketch into a polished image with AI.
-• Projects keep related chats together with shared instructions and reference pages.
+• Projects keep related chats together with shared instructions, uploaded files and reference pages.
 • Custom instructions tell NoteFable about you and how you like your answers.
 • Pick an AI character companion—or upload your own icon—for chat and your Workspace.
 
@@ -92,7 +92,7 @@ NoteFable 把 AI 对话和你的工作区放在一起：把回答存成笔记，
 • 让 AI 把回答或笔记画成白板上可编辑的图。
 • 让 AI 根据主题或笔记生成笔记、可编辑白板或幻灯片（也可根据对话生成幻灯片，生成前可先修改大纲）。
 • 用 AI 把白板草图变成图片。
-• 项目把相关的对话放在一起，共用指示和参考页面。
+• 项目把相关的对话放在一起，共用指示、上传的文件和参考页面。
 • 自定义指令：告诉 NoteFable 你是谁、希望它怎样回答。
 • 选择喜欢的 AI 角色形象（或上传自己的图标），陪伴你聊天和使用工作区。
 
@@ -142,7 +142,7 @@ NoteFable 把 AI 對話和你的工作區放在一起：把回答存成筆記，
 • 讓 AI 把回答或筆記畫成白板上可編輯的圖。
 • 讓 AI 根據主題或筆記生成筆記、可編輯白板或投影片（也可根據對話生成投影片，生成前可先修改大綱）。
 • 用 AI 把白板草圖變成圖片。
-• 專案把相關的對話放在一起，共用指示和參考頁面。
+• 專案把相關的對話放在一起，共用指示、上傳的檔案和參考頁面。
 • 自訂指示：告訴 NoteFable 你是誰、希望它怎麼回答。
 • 選擇喜歡的 AI 角色形象（或上傳自己的圖示），陪伴你聊天與使用工作區。
 
@@ -192,7 +192,7 @@ AI が手伝う
 • 回答やノートを、AI がホワイトボード上の編集できる図として描きます。
 • テーマやノートから AI がノート・編集できるホワイトボード・スライドを作成（チャットからもスライドを作れ、作成前に構成を直せます）。
 • ホワイトボードのスケッチを AI で画像にできます。
-• プロジェクトで関連するチャットをまとめ、共通の指示と参考ページを設定できます。
+• プロジェクトで関連するチャットをまとめ、共通の指示・ファイル・参考ページを設定できます。
 • カスタム指示で、自分のことや回答の好みを伝えられます。
 • 好みの AI キャラクターを選ぶか自分のアイコンをアップロードして、チャットやワークスペースで使えます。
 
@@ -242,7 +242,7 @@ AI가 도와줘요
 • 답변이나 노트를 AI가 화이트보드 위에 편집할 수 있는 다이어그램으로 그려 줘요.
 • 주제나 노트로 AI가 노트, 편집 가능한 화이트보드, 슬라이드를 만들어 줘요(채팅으로도 슬라이드를 만들고 생성 전에 개요를 고칠 수 있어요).
 • 화이트보드에 그린 스케치를 AI가 이미지로 바꿔 줘요.
-• 프로젝트로 관련 채팅을 모으고 공통 지침과 참고 페이지를 설정할 수 있어요.
+• 프로젝트로 관련 채팅을 모으고 공통 지침, 업로드한 파일, 참고 페이지를 설정할 수 있어요.
 • 맞춤 지침으로 나에 대한 정보와 원하는 답변 방식을 알려 주세요.
 • 마음에 드는 AI 캐릭터를 고르거나 직접 아이콘을 올려 채팅과 워크스페이스에서 쓸 수 있어요.
 
@@ -292,7 +292,7 @@ DEJA QUE LA IA TE AYUDE
 • Deja que la IA dibuje una respuesta o una nota como un diagrama editable en una pizarra.
 • Pide a la IA que cree notas, pizarras editables o presentaciones a partir de un tema o tus notas (y presentaciones desde un chat, revisando antes el esquema).
 • Convierte un boceto de la pizarra en una imagen con IA.
-• Los proyectos agrupan chats relacionados con instrucciones y páginas de referencia compartidas.
+• Los proyectos agrupan chats relacionados con instrucciones, archivos y páginas de referencia compartidas.
 • Las instrucciones personalizadas le cuentan a NoteFable quién eres y cómo prefieres las respuestas.
 • Elige un personaje de IA, o sube tu propio icono, para el chat y tu Espacio.
 
@@ -342,7 +342,7 @@ L'IA VOUS AIDE
 • Laissez l'IA dessiner une réponse ou une note sous forme de schéma modifiable sur un tableau blanc.
 • Demandez à l'IA de créer des notes, des tableaux blancs modifiables ou des présentations depuis un sujet ou vos notes (et des présentations depuis un chat, plan modifiable).
 • Transformez un croquis du tableau en image avec l'IA.
-• Les projets regroupent les conversations liées avec des instructions et des pages de référence communes.
+• Les projets regroupent les conversations liées avec des instructions, fichiers et pages de référence communes.
 • Les instructions personnalisées indiquent à NoteFable qui vous êtes et comment vous aimez les réponses.
 • Choisissez un personnage IA, ou importez votre propre icône, pour le chat et votre Espace.
 
@@ -392,7 +392,7 @@ LASS DIR VON DER KI HELFEN
 • Lass die KI eine Antwort oder Notiz als bearbeitbares Diagramm auf ein Whiteboard zeichnen.
 • Lass die KI aus einem Thema oder Notizen eine Notiz, ein bearbeitbares Whiteboard oder Folien erstellen (Folien auch aus einem Chat, mit bearbeitbarer Gliederung).
 • Verwandle eine Whiteboard-Skizze mit KI in ein Bild.
-• Projekte bündeln zusammengehörige Chats mit gemeinsamen Anweisungen und Referenzseiten.
+• Projekte bündeln zusammengehörige Chats mit gemeinsamen Anweisungen, Dateien und Referenzseiten.
 • Mit eigenen Anweisungen erzählst du NoteFable, wer du bist und wie du Antworten magst.
 • Wähle eine KI-Figur als Begleiter – oder lade dein eigenes Symbol hoch – für Chat und Arbeitsbereich.
 
@@ -442,7 +442,7 @@ DEIXE A IA AJUDAR
 • Deixe a IA desenhar uma resposta ou uma nota como um diagrama editável em um quadro branco.
 • Peça à IA para criar notas, quadros brancos editáveis ou slides a partir de um tema ou das suas notas (e slides de uma conversa, ajustando o roteiro antes).
 • Transforme um esboço do quadro branco em imagem com IA.
-• Projetos reúnem conversas relacionadas com instruções e páginas de referência em comum.
+• Projetos reúnem conversas relacionadas com instruções, arquivos e páginas de referência em comum.
 • Instruções personalizadas contam ao NoteFable quem você é e como prefere as respostas.
 • Escolha um personagem de IA, ou envie seu próprio ícone, para o chat e o seu Espaço.
 
@@ -492,7 +492,7 @@ LASCIATI AIUTARE DALL'IA
 • Lascia che l'IA disegni una risposta o una nota come diagramma modificabile su una lavagna.
 • Chiedi all'IA di creare note, lavagne modificabili o presentazioni da un argomento o dalle note (e presentazioni da una chat, rivedendo prima la scaletta).
 • Trasforma uno schizzo della lavagna in un'immagine con l'IA.
-• I progetti raccolgono le chat correlate con istruzioni e pagine di riferimento condivise.
+• I progetti raccolgono le chat correlate con istruzioni, file e pagine di riferimento condivise.
 • Le istruzioni personalizzate dicono a NoteFable chi sei e come preferisci le risposte.
 • Scegli un personaggio IA, o carica la tua icona, per la chat e il tuo Spazio.
 
@@ -542,7 +542,7 @@ BIARKAN AI MEMBANTU
 • Biarkan AI menggambar jawaban atau catatan sebagai diagram yang bisa diedit di papan tulis.
 • Minta AI membuat catatan, papan tulis yang bisa diedit, atau presentasi dari topik atau catatan (serta presentasi dari chat, dengan kerangka yang bisa diedit dulu).
 • Ubah sketsa di papan tulis menjadi gambar dengan AI.
-• Proyek mengelompokkan chat terkait dengan instruksi dan halaman referensi bersama.
+• Proyek mengelompokkan chat terkait dengan instruksi, file, dan halaman referensi bersama.
 • Instruksi khusus memberi tahu NoteFable tentang Anda dan gaya jawaban yang Anda sukai.
 • Pilih karakter AI, atau unggah ikon Anda sendiri, untuk chat dan Ruang kerja.
 
@@ -592,7 +592,7 @@ LƯU VÀO KHÔNG GIAN
 • Để AI vẽ câu trả lời hoặc ghi chú thành sơ đồ có thể chỉnh sửa trên bảng trắng.
 • Nhờ AI tạo ghi chú, bảng trắng chỉnh sửa được hoặc bản trình chiếu từ chủ đề hay ghi chú (cũng tạo bản trình chiếu từ cuộc trò chuyện và sửa dàn ý trước).
 • Biến phác thảo trên bảng trắng thành hình ảnh bằng AI.
-• Dự án gom các cuộc trò chuyện liên quan với chỉ dẫn và trang tham khảo chung.
+• Dự án gom các cuộc trò chuyện liên quan với chỉ dẫn, tệp và trang tham khảo chung.
 • Chỉ dẫn tùy chỉnh cho NoteFable biết về bạn và cách bạn muốn được trả lời.
 • Chọn một nhân vật AI, hoặc tải lên biểu tượng của riêng bạn, cho chat và Không gian.
 
@@ -642,7 +642,7 @@ NoteFable รวมแชท AI และพื้นที่ทำงานข
 • ให้ AI วาดคำตอบหรือโน้ตออกมาเป็นแผนภาพที่แก้ไขได้บนไวท์บอร์ด
 • ให้ AI สร้างโน้ต ไวท์บอร์ดที่แก้ไขได้ หรือชุดสไลด์จากหัวข้อหรือโน้ต (รวมถึงสร้างชุดสไลด์จากแชทและแก้โครงร่างก่อนได้)
 • เปลี่ยนภาพร่างบนไวท์บอร์ดเป็นรูปภาพด้วย AI
-• โปรเจกต์รวมแชทที่เกี่ยวข้องกันไว้ พร้อมคำสั่งและหน้าอ้างอิงที่ใช้ร่วมกัน
+• โปรเจกต์รวมแชทที่เกี่ยวข้องกันไว้ พร้อมคำสั่ง ไฟล์ และหน้าอ้างอิงที่ใช้ร่วมกัน
 • คำสั่งที่กำหนดเองช่วยบอก NoteFable ว่าคุณเป็นใครและชอบคำตอบแบบไหน
 • เลือกตัวละคร AI หรืออัปโหลดไอคอนของคุณเองสำหรับแชทและพื้นที่ทำงาน
 
@@ -692,7 +692,7 @@ AI से मदद लें
 • AI से किसी जवाब या नोट को व्हाइटबोर्ड पर एडिट करने लायक डायग्राम के रूप में बनवाएँ।
 • AI से किसी विषय या नोट्स पर नोट, एडिट करने लायक व्हाइटबोर्ड या स्लाइड डेक बनवाएँ (चैट से भी स्लाइड बनती हैं, रूपरेखा पहले आप ठीक करें)।
 • व्हाइटबोर्ड के स्केच को AI से इमेज में बदलें।
-• प्रोजेक्ट मिलती-जुलती चैट को साझा निर्देशों और संदर्भ पेज के साथ एक जगह रखते हैं।
+• प्रोजेक्ट मिलती-जुलती चैट को साझा निर्देशों, फ़ाइलों और संदर्भ पेज के साथ एक जगह रखते हैं।
 • कस्टम निर्देशों से NoteFable को बताएं कि आप कौन हैं और कैसे जवाब पसंद करते हैं।
 • चैट और वर्कस्पेस के लिए कोई AI किरदार चुनें या अपना आइकन अपलोड करें।
 
@@ -742,7 +742,7 @@ AI संदेशों और इमेज की दैनिक और म�
 • دع الذكاء الاصطناعي يرسم إجابة أو ملاحظة كمخطط قابل للتعديل على سبورة.
 • اطلب من الذكاء الاصطناعي إنشاء ملاحظة أو سبورة قابلة للتعديل أو شرائح من موضوع أو ملاحظاتك (وشرائح من محادثة مع تعديل المخطط التفصيلي أولًا).
 • حوّل رسمًا على السبورة إلى صورة بالذكاء الاصطناعي.
-• تجمع المشاريع المحادثات المترابطة مع تعليمات وصفحات مرجعية مشتركة.
+• تجمع المشاريع المحادثات المترابطة مع تعليمات وملفات وصفحات مرجعية مشتركة.
 • تخبر التعليمات المخصصة NoteFable بمن تكون وكيف تفضّل الإجابات.
 • اختر شخصية ذكاء اصطناعي، أو ارفع أيقونتك الخاصة، للدردشة ومساحة العمل.
 
@@ -792,7 +792,7 @@ YAPAY ZEKÂ YARDIM ETSİN
 • Bir yanıtı veya notu yapay zekâya beyaz tahtada düzenlenebilir bir diyagram olarak çizdir.
 • Yapay zekâ bir konudan veya notlarından not, düzenlenebilir beyaz tahta ya da slayt destesi oluştursun (sohbetten de slayt oluşturup ana hattı önce düzenleyebilirsin).
 • Beyaz tahtadaki bir çizimi yapay zekâyla görsele dönüştür.
-• Projeler, ilgili sohbetleri ortak talimatlar ve referans sayfalarıyla bir arada tutar.
+• Projeler, ilgili sohbetleri ortak talimatlar, dosyalar ve referans sayfalarıyla bir arada tutar.
 • Özel talimatlarla NoteFable'a kim olduğunu ve nasıl yanıtlar istediğini anlat.
 • Sohbet ve Çalışma alanı için bir yapay zekâ karakteri seç ya da kendi simgeni yükle.
 
@@ -842,7 +842,7 @@ NoteFable объединяет ИИ-чат и ваше «Пространств�
 • Попросите ИИ нарисовать ответ или заметку в виде редактируемой схемы на доске.
 • Попросите ИИ создать заметку, редактируемую доску или презентацию по теме или заметкам (а презентацию — ещё и по чату, заранее поправив план).
 • Превращайте набросок на доске в изображение с помощью ИИ.
-• Проекты объединяют связанные чаты с общими инструкциями и справочными страницами.
+• Проекты объединяют связанные чаты с общими инструкциями, файлами и справочными страницами.
 • Пользовательские инструкции расскажут NoteFable о вас и о том, какие ответы вам нравятся.
 • Выберите ИИ-персонажа или загрузите свой значок для чата и «Пространства».
 

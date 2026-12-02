@@ -24,6 +24,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import type { FormEvent } from "react";
 import type { ChatProject } from "@/components/chat-actions";
 import { ChatSidebar } from "@/components/chat-sidebar";
+import { ProjectBadge } from "@/components/project-badge";
+import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
+import { ProjectHub } from "@/components/project-hub";
+import { ProjectsOverview } from "@/components/projects-overview";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { TopbarPageTitle } from "@/components/topbar-page-title";
 import { ChatMessage } from "@/components/chat-message";
@@ -92,7 +96,7 @@ import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitEr
 import { readModelPreference, resolveModelPreference, saveModelPreference } from "@/lib/model-preference";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, useKeepDraftOnLeave } from "@/lib/pending-draft";
 import { consumeWebShare, mergeDraftWithShare, pruneExpiredWebShares, saveShareDraft, takeShareDraft } from "@/lib/share-target";
-import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ImageGenerationResult, type Message, type Session, type UploadFile } from "@/types/chat";
+import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ChatProjectSummary, type ImageGenerationResult, type Message, type Session, type UploadFile } from "@/types/chat";
 import { useI18n } from "@/components/i18n-provider";
 import { localizeSystemText, msg, type Translate, type TranslateVars } from "@/lib/i18n/translate";
 import { failureText } from "@/lib/failure-text";
@@ -265,6 +269,7 @@ export default function Home() {
     cancelReveal();
     notes.cancelPending();
     if (view === "pages") {
+      updateProjectSurface(null);
       // Notes はいつもホームから始める（前に開いていたノートへ勝手に飛ばない）。
       url.searchParams.set("view", "pages");
       url.searchParams.delete("page");
@@ -559,6 +564,15 @@ export default function Home() {
   useEffect(() => { dispatchBacklinksStale(); }, [sessions]);
   const [chatProjects, setChatProjects] = useState<ChatProject[]>([]);
   const [chatProjectError, setChatProjectError] = useState("");
+  const [projectSurface, setProjectSurface] = useState<{ kind: "hub"; projectId: string } | { kind: "overview" } | null>(null);
+  const projectSurfaceRef = useRef<{ kind: "hub"; projectId: string } | { kind: "overview" } | null>(null);
+  function updateProjectSurface(next: { kind: "hub"; projectId: string } | { kind: "overview" } | null) {
+    projectSurfaceRef.current = next;
+    setProjectSurface(next);
+  }
+  const activeHubProject = projectSurface?.kind === "hub"
+    ? (chatProjects.find((project) => project.id === projectSurface.projectId) as ChatProjectSummary | undefined) ?? null
+    : null;
   useEffect(() => {
     const controller = new AbortController();
     const started=projectSync.current.mark();
@@ -794,9 +808,11 @@ export default function Home() {
   const isNarrowScreen = useMediaQuery("(max-width: 639px)");
   const inputPlaceholder = imageGenerationMode
     ? t("Describe an image to create...")
-    : isNarrowScreen
-      ? t("Ask anything...")
-      : t("Ask anything — NoteFable searches when needed...");
+    : activeHubProject
+      ? t("Ask in “{name}”…", { name: activeHubProject.name })
+      : isNarrowScreen
+        ? t("Ask anything...")
+        : t("Ask anything — NoteFable searches when needed...");
 
   function replaceCachedMessages(sessionKey: string, nextMessages: Message[]) {
     sessionMessagesRef.current = {
@@ -1238,6 +1254,7 @@ export default function Home() {
 
   async function loadMessages(sessionId: string) {
     cancelReveal();
+    updateProjectSurface(null);
     draftEpochRef.current += 1;
     changeDraftIcon(null);
     const intent = sessionNavigationIntentRef.current + 1;
@@ -1307,6 +1324,7 @@ export default function Home() {
   // projectId を渡すと、そのプロジェクトの中に新しいチャットを作る（プロジェクト行の「＋」）。
   async function createSession(projectId: string | null = null) {
     cancelReveal();
+    updateProjectSurface(null);
     // 空の新規チャットがすでに表示されている場合は、DB 上に同じ空セッションを増やさない。
     // 実際にユーザーが送信した時点で、その会話にタイトルが付き履歴として意味を持つ。
     const activeSession = sessions.find((session) => session.id === activeSessionId);
@@ -1377,22 +1395,92 @@ export default function Home() {
     } finally {reorderChatBusy.current=false;}
   }
 
-  async function changeChatProject(method: "POST" | "PATCH" | "DELETE", name?: string, id?: string) {
+  function openProjectHub(projectId: string, focusComposer = false) {
+    cancelReveal();
+    sessionNavigationIntentRef.current += 1;
+    sessionLoadAbortRef.current?.abort();
+    draftEpochRef.current += 1;
+    changeDraftIcon(null);
+    activeSessionIdRef.current = null;
+    setActiveSessionId(null);
+    setMessages([]);
+    setHistoryPendingId(null);
+    setHistoryFailedId(null);
+    setSendError("");
+    updateProjectSurface({ kind: "hub", projectId });
+    setSidebarOpen(false);
+    if (focusComposer) {
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }
+
+  function openProjectsOverview() {
+    cancelReveal();
+    sessionNavigationIntentRef.current += 1;
+    sessionLoadAbortRef.current?.abort();
+    activeSessionIdRef.current = null;
+    setActiveSessionId(null);
+    setMessages([]);
+    setHistoryPendingId(null);
+    setHistoryFailedId(null);
+    setSendError("");
+    updateProjectSurface({ kind: "overview" });
+    setSidebarOpen(false);
+  }
+
+  async function changeChatProject(
+    method: "POST" | "PATCH" | "DELETE",
+    name?: string,
+    id?: string,
+    extra?: Partial<ProjectEditorPayload>,
+  ) {
     try {
-      const response=await fetch(id ? `/api/chat-projects/${id}` : "/api/chat-projects", {method,headers:{"Content-Type":"application/json"},...(method==="DELETE" ? {} : {body:JSON.stringify({name})})});
-      if(!response.ok) {const data=await readJsonObject(response);throw new Error(typeof data.error==="string" ? data.error : msg("Could not save the project. Please try again."));}
-      const data=await response.json();
-      if(method==="DELETE") {
+      const bodyPayload: Record<string, unknown> = {};
+      if (name !== undefined) bodyPayload.name = name;
+      if (extra) {
+        if (extra.name !== undefined) bodyPayload.name = extra.name;
+        if (extra.description !== undefined) bodyPayload.description = extra.description;
+        if (extra.icon !== undefined) bodyPayload.icon = extra.icon;
+        if (extra.color !== undefined) bodyPayload.color = extra.color;
+        if (extra.pinned !== undefined) bodyPayload.pinned = extra.pinned;
+      }
+      const response = await fetch(id ? `/api/chat-projects/${id}` : "/api/chat-projects", {
+        method,
+        headers: { "Content-Type": "application/json" },
+        ...(method === "DELETE" ? {} : { body: JSON.stringify(bodyPayload) }),
+      });
+      if (!response.ok) {
+        const data = await readJsonObject(response);
+        throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project. Please try again."));
+      }
+      const data = await response.json();
+      if (method === "DELETE") {
         projectSync.current.removed(id!);
-        setChatProjects(list=>list.filter(project=>project.id!==id));
-        for (const session of sessions) if(session.projectId===id) organizationSync.current.saved(session.id,{projectId:null});
-        setSessions(list=>list.map(session=>session.projectId===id ? {...session,projectId:null} : session));
+        setChatProjects((list) => list.filter((project) => project.id !== id));
+        for (const session of sessions) if (session.projectId === id) organizationSync.current.saved(session.id, { projectId: null });
+        setSessions((list) => list.map((session) => (session.projectId === id ? { ...session, projectId: null } : session)));
+        if (projectSurfaceRef.current?.kind === "hub" && projectSurfaceRef.current.projectId === id) {
+          updateProjectSurface({ kind: "overview" });
+        }
         return true;
       }
-      projectSync.current.saved(data.project);
-      setChatProjects(list=>method==="POST" ? [...list,data.project] : list.map(project=>project.id===id ? data.project : project));
-      return data.project as ChatProject;
-    } catch (error) { throw error instanceof Error ? error : new Error(msg("Could not save the project. Please try again.")); }
+      const saved = data.project as ChatProjectSummary;
+      projectSync.current.saved(saved);
+      setChatProjects((list) => (method === "POST" ? [...list, saved] : list.map((project) => (project.id === id ? saved : project))));
+      return saved;
+    } catch (error) {
+      throw error instanceof Error ? error : new Error(msg("Could not save the project. Please try again."));
+    }
+  }
+
+  async function patchChatProject(id: string, patch: Partial<ProjectEditorPayload>): Promise<ChatProjectSummary | null> {
+    const result = await changeChatProject("PATCH", patch.name, id, patch);
+    return result && typeof result === "object" ? (result as ChatProjectSummary) : null;
+  }
+
+  async function createChatProjectFromEditor(payload: ProjectEditorPayload): Promise<ChatProjectSummary | null> {
+    const result = await changeChatProject("POST", payload.name, undefined, payload);
+    return result && typeof result === "object" ? (result as ChatProjectSummary) : null;
   }
 
   // プロジェクトの設定画面で保存した内容（共通指示の有無・参照ノート数）を一覧へ反映する。
@@ -1668,7 +1756,8 @@ export default function Home() {
       // 画像生成も完了待ちにならず、他セッションと同じ単位で並行管理できる。
       const sentIcon = draftIconRef.current;
       const draftEpoch = draftEpochRef.current;
-      const { error, session } = await createEmptySession(sentIcon);
+      const hubProjectId = projectSurfaceRef.current?.kind === "hub" ? projectSurfaceRef.current.projectId : null;
+      const { error, session } = await createEmptySession(sentIcon, hubProjectId);
       navigatedAway = navigationIntent !== sessionNavigationIntentRef.current;
       if (!session) {
         releaseSelectionPreview();
@@ -1703,6 +1792,7 @@ export default function Home() {
       }
       // 別の会話へ移っていたら、作った会話は一覧に足すだけで開かない（返答は裏で届き、一覧から開ける）。
       if (!navigatedAway) {
+        updateProjectSurface(null);
         activeSessionIdRef.current = session.id;
         setActiveSessionId(session.id);
       }
@@ -2445,6 +2535,7 @@ export default function Home() {
       window.history.replaceState(window.history.state, "", url);
       setWorkspaceView("chat");
       setNotesList(false);
+      updateProjectSurface(null);
       // ID は URL から来る値なので、API のパスに入れる前に形を確かめる。形が違えば、存在しない会話と同じ扱いにする。
       if (!LINK_ID.test(chatId)) {
         setSendError(msg("Failed to load conversation."));
@@ -2489,6 +2580,7 @@ export default function Home() {
       window.history.replaceState(window.history.state, "", url);
       setWorkspaceView("chat");
       setNotesList(false);
+      updateProjectSurface(null);
       // 何も開いていない新しいチャットから始める。読み込み中にユーザーが別の会話へ移ったら、そちらへは入れない。
       const shareIntent = sessionNavigationIntentRef.current + 1;
       sessionNavigationIntentRef.current = shareIntent;
@@ -2554,9 +2646,13 @@ export default function Home() {
     <ChatSidebar
       sessions={sessions}
       activeSessionId={activeSessionId}
+      activeProjectId={activeHubProject?.id ?? null}
+      projectsOverviewActive={projectSurface?.kind === "overview"}
       onCreate={() => void createSession()}
       onSearch={() => setSearchOpen(true)}
-      onCreateInProject={(projectId) => void createSession(projectId)}
+      onOpenProject={(projectId) => openProjectHub(projectId)}
+      onOpenProjectsOverview={openProjectsOverview}
+      onCreateInProject={(projectId) => openProjectHub(projectId, true)}
       onLoad={loadMessages}
       onDelete={deleteSession}
       onUpdate={updateSession}
@@ -2564,6 +2660,7 @@ export default function Home() {
       projects={chatProjects}
       projectError={t(chatProjectError)}
       onProject={changeChatProject}
+      onProjectPatch={patchChatProject}
       onProjectSaved={saveProject}
       onChangeIcon={changeSessionIcon}
       onClose={closeSidebar}
@@ -2591,8 +2688,14 @@ export default function Home() {
   // 履歴の小窓は、開いたノートが今も表示中のときだけ出す。復元は、このノートの保存キュー（版を持つ）を通して行う。
   const historyQueue = (workspaceView === "pages" || splitActive) && historyNoteId === notes.activeId ? notes.active : undefined;
 
+  const onProjectsOverview = workspaceView === "chat" && projectSurface?.kind === "overview";
+  const onProjectHub = workspaceView === "chat" && Boolean(activeHubProject);
+  const onProjectSurface = onProjectsOverview || onProjectHub;
+  const activeSessionProject = !projectSurface && activeSession?.projectId
+    ? (chatProjects.find((project) => project.id === activeSession.projectId) as ChatProjectSummary | undefined) ?? null
+    : null;
   // メッセージがない時は中央を空け、入力フォームを下部に大きく見せる。
-  const emptyState = messages.length === 0;
+  const emptyState = messages.length === 0 && !onProjectSurface;
   // チャットの「＋」：Create page と同じく、発言がある会話のときだけ。
   const generateSlidesFromChat = !emptyState && activeSession
     ? () => openSlidesWizard({ entry: { type: "chat", sessionId: activeSession.id, title: activeSession.title }, model })
@@ -2741,10 +2844,38 @@ export default function Home() {
                           disabled={notes.busy || (activeSummary ? pageSettingsOf(activeSummary).locked : Boolean(notes.active.page.locked))}
                           onChange={(icon) => void notes.changeIcon(notes.active!.page.id, icon)} />
                         : <PageKindIcon kind={activeSummary?.kind} size={15} className="shrink-0 topbar-kind-icon" />)}
-                    {workspaceView === "chat" && activeSession && (
+                    {workspaceView === "chat" && onProjectHub && activeHubProject && (
+                      <>
+                        <span className="notes-breadcrumb hidden min-w-0 items-center gap-1 sm:flex">
+                          <button type="button" className="notes-breadcrumb-link" onClick={openProjectsOverview}>
+                            <span className="truncate">{t("Projects")}</span>
+                          </button>
+                          <ChevronRight size={13} aria-hidden="true" className="rtl-mirror shrink-0 text-[var(--notion-faint)]" />
+                        </span>
+                        <ProjectBadge icon={activeHubProject.icon} color={activeHubProject.color} size="sm" />
+                      </>
+                    )}
+                    {workspaceView === "chat" && activeSessionProject && (
+                      <span className="notes-breadcrumb hidden min-w-0 items-center gap-1 sm:flex">
+                        <button type="button" className="notes-breadcrumb-link" onClick={() => openProjectHub(activeSessionProject.id)} title={activeSessionProject.name}>
+                          <ProjectBadge icon={activeSessionProject.icon} color={activeSessionProject.color} size="sm" />
+                          <span className="truncate">{activeSessionProject.name}</span>
+                        </button>
+                        <ChevronRight size={13} aria-hidden="true" className="rtl-mirror shrink-0 text-[var(--notion-faint)]" />
+                      </span>
+                    )}
+                    {workspaceView === "chat" && !onProjectSurface && activeSession && (
                       <ChatTopbarIcon key={activeSession.id} icon={activeSession.icon} onChange={(icon) => changeSessionIcon(activeSession.id, icon)} />
                     )}
-                    <span className="topbar-current-title truncate">{workspaceView === "pages" ? (!notesList && notes.active?.content.title) || t("Workspace") : activeTitle}</span>
+                    <span className="topbar-current-title truncate">
+                      {workspaceView === "pages"
+                        ? (!notesList && notes.active?.content.title) || t("Workspace")
+                        : onProjectsOverview
+                          ? t("Projects")
+                          : activeHubProject
+                            ? activeHubProject.name
+                            : activeTitle}
+                    </span>
                   </>
                 )}
               </div>
@@ -2825,7 +2956,27 @@ export default function Home() {
           <div
             className="notion-page-column flex min-h-full flex-col px-6 pb-12 sm:px-12"
           >
-            {emptyState ? (
+            {onProjectsOverview ? (
+              <ProjectsOverview
+                projects={chatProjects as ChatProjectSummary[]}
+                sessions={sessions}
+                onOpenProject={(projectId) => openProjectHub(projectId)}
+                onQuickChatInProject={(projectId) => openProjectHub(projectId, true)}
+                onCreateProject={createChatProjectFromEditor}
+              />
+            ) : activeHubProject ? (
+              <ProjectHub
+                key={activeHubProject.id}
+                project={activeHubProject}
+                sessions={sessions}
+                onOpenChat={(sessionId) => void loadMessages(sessionId)}
+                onOpenNote={(noteId) => openNoteFromLink(noteId)}
+                onProjectSaved={saveProject}
+                onUpdateProject={patchChatProject}
+                onDeleteProject={async (projectId) => Boolean(await changeChatProject("DELETE", undefined, projectId))}
+                onOpenOverview={openProjectsOverview}
+              />
+            ) : emptyState ? (
               <>
                 <EmptyConversation
                   title={activeTitle}
@@ -2884,10 +3035,10 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="notion-composer-wrap">
+        {!onProjectsOverview && <div className="notion-composer-wrap">
           <div
             className={`notion-scroll-bottom mx-auto mb-2 flex max-w-4xl justify-center transition-[opacity,transform] duration-150 ease-out ${
-              !emptyState && !isAtChatBottom
+              !emptyState && !onProjectSurface && !isAtChatBottom
                 ? "scale-100 opacity-100"
                 : "pointer-events-none scale-95 opacity-0"
             }`}
@@ -3166,7 +3317,7 @@ export default function Home() {
             <AttachPageDialog initial={attachedPages} onClose={() => setPageDialogOpen(false)}
               onAttach={(pages) => { setSendError(""); setAttachedPages(pages); }} />
           )}
-        </div>
+        </div>}
         </div>
       </section>
       {splitActive && (

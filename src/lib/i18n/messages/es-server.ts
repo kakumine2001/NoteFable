@@ -326,4 +326,15 @@ export const esServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "No se pudo generar la pizarra. Inténtalo de nuevo.",
   "There is nothing to generate from yet.": "Todavía no hay contenido a partir del cual generar.",
   "This whiteboard was moved to the trash.": "Esta pizarra se movió a la papelera.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "Los proyectos pueden tener como máximo {max} archivos.",
+  "Description must be text.": "La descripción debe ser texto.",
+  "Description can have at most {max} characters.": "La descripción puede tener como máximo {max} caracteres.",
+  "Description cannot contain control characters.": "La descripción no puede contener caracteres de control.",
+  "Choose a valid project icon.": "Elige un icono de proyecto válido.",
+  "Choose a valid project color.": "Elige un color de proyecto válido.",
+  "Pinned must be true or false.": "El valor de fijado debe ser verdadero o falso.",
+  "Choose a non-empty file to upload.": "Elige un archivo que no esté vacío para subirlo.",
+  "This PDF file could not be read.": "No se pudo leer este archivo PDF.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "Este tipo de archivo no es compatible. Usa un PDF, un archivo de texto o código, o una imagen (JPEG, PNG, WebP, GIF).",
 };

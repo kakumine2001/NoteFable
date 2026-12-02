@@ -597,7 +597,7 @@ private fun GroupRow(
     }
 }
 
-/** 侧栏统一可折叠小标题（无彩色徽章、无计数胶囊、无水平分割线，靠留白区隔）。 */
+/** 侧栏统一分区标题：加大加粗、高对比度层级，支持折叠或直接进入总览（如 Projects ›）。 */
 @Composable
 internal fun SidebarSectionHeading(
     title: String,
@@ -605,15 +605,17 @@ internal fun SidebarSectionHeading(
     isFirst: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    asNavigationLink: Boolean = false,
+    active: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val toggleLabel = if (open) collapseLabel(title) else expandLabel(title)
+    val toggleLabel = if (asNavigationLink) title else if (open) collapseLabel(title) else expandLabel(title)
     Row(
-        modifier.fillMaxWidth().padding(top = if (isFirst) 10.dp else 20.dp, bottom = 4.dp, start = 4.dp, end = 2.dp),
+        modifier.fillMaxWidth().padding(top = if (isFirst) 12.dp else 22.dp, bottom = 5.dp, start = 4.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.weight(1f).heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onToggle)
                 .semantics { contentDescription = toggleLabel; role = Role.Button }
                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -621,16 +623,21 @@ internal fun SidebarSectionHeading(
         ) {
             Text(
                 title,
-                color = Sm.SectionTitle,
-                fontSize = 12.5.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight(520),
+                color = if (active) Sm.Ink else Sm.Ink.copy(alpha = 0.78f),
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight(680),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
             Spacer(Modifier.width(5.dp))
-            LucideIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 12.dp, Sm.Faint)
+            LucideIcon(
+                if (asNavigationLink || !open) Lucide.ChevronRight else Lucide.ChevronDown,
+                13.dp,
+                if (active) Sm.Ink else Sm.Muted,
+                strokeWidth = 2.2f,
+            )
         }
         trailing?.invoke()
     }

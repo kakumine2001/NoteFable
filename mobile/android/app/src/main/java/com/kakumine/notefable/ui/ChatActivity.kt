@@ -221,6 +221,8 @@ private fun summaryParts(summary: ActivitySummary): List<String> = listOfNotNull
     when {
         summary.projectNotes == 1 -> stringResource(R.string.activity_one_project_note)
         summary.projectNotes > 1 -> stringResource(R.string.activity_project_notes, summary.projectNotes.toString())
+        summary.projectFiles == 1 -> stringResource(R.string.sb_one_project_file)
+        summary.projectFiles > 1 -> stringResource(R.string.sb_n_project_files, summary.projectFiles.toString())
         summary.projectInstructions -> stringResource(R.string.activity_project_instructions)
         else -> null
     },
@@ -242,6 +244,11 @@ private fun StepRow(step: ActivityStep, systemText: SystemTextTranslator, onOpen
             val info = step.info
             val used = listOfNotNull(
                 if (info.hasInstructions) stringResource(R.string.activity_instructions) else null,
+                when (info.files.size) {
+                    0 -> null
+                    1 -> stringResource(R.string.sb_one_project_file)
+                    else -> stringResource(R.string.sb_n_project_files, info.files.size.toString())
+                },
                 when (info.notes.size) {
                     0 -> null
                     1 -> stringResource(R.string.activity_one_reference_note)
@@ -250,8 +257,15 @@ private fun StepRow(step: ActivityStep, systemText: SystemTextTranslator, onOpen
             )
             StepShell(Lucide.FolderOpen) {
                 StepTitle(stringResource(R.string.activity_used_project, info.projectName, used.joinToString(" + ")))
-                if (info.notes.isNotEmpty()) {
+                if (info.files.isNotEmpty() || info.notes.isNotEmpty()) {
                     Chips {
+                        info.files.forEach { file ->
+                            Chip(Lucide.FileText, file.filename, onClick = {}) {
+                                if (file.truncated) {
+                                    Text(stringResource(R.string.activity_partial), style = ChipText.copy(fontSize = 11.sp, color = Sm.Faint), maxLines = 1)
+                                }
+                            }
+                        }
                         info.notes.forEach { note ->
                             Chip(Lucide.NotebookText, note.title, onClick = { onOpenNote(note.id) }) {
                                 if (note.truncated) {

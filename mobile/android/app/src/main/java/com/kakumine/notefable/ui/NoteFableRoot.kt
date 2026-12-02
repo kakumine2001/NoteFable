@@ -104,6 +104,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     }
     // 侧栏的置顶、项目、整理（Batch 3）；会话列表本身仍在 ChatViewModel。
     val sidebarViewModel: SidebarViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = SidebarViewModel.factory(viewModel))
+    val side by sidebarViewModel.state.collectAsStateWithLifecycle()
+    var creatingHubChat by remember { mutableStateOf(false) }
     val activity = LocalActivity.current ?: return
     val app = LocalContext.current.applicationContext as NoteFableApp
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -373,8 +375,11 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         notesViewModel.openPptxImport(target)
     }
 
-    // 返回键：先关抽屉；笔记编辑页自己处理（先交给网页关面板，再保存后回列表）；笔记列表回到聊天；最后退出 App。
+    // 返回键：先关抽屉；项目主页 / 总览回到聊天；笔记编辑页自己处理；笔记列表回到聊天；最后退出 App。
     BackHandler(enabled = drawerState.isOpen) { closeDrawer() }
+    BackHandler(enabled = !drawerState.isOpen && notes.workspace == Workspace.Chat && side.surface != null) {
+        sidebarViewModel.closeProjectSurface()
+    }
     BackHandler(enabled = !drawerState.isOpen && notes.workspace == Workspace.Notes && notes.open == null) {
         notesViewModel.setWorkspace(Workspace.Chat)
     }
@@ -404,6 +409,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     LaunchedEffect(viewModel) {
         viewModel.linkRequests.collect { link ->
             searchOpen = false
+            sidebarViewModel.closeProjectSurface()
             notesViewModel.dismissFullScreenSlidesWizard()
             notesViewModel.dismissFullScreenAiGenerate()
             notesViewModel.dismissFullScreenPptxImport()
@@ -418,6 +424,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     LaunchedEffect(viewModel) {
         viewModel.shareRequests.collect { share ->
             searchOpen = false
+            sidebarViewModel.closeProjectSurface()
             notesViewModel.dismissFullScreenSlidesWizard()
             notesViewModel.dismissFullScreenAiGenerate()
             notesViewModel.dismissFullScreenPptxImport()
@@ -473,8 +480,12 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     val switchWorkspace: (Workspace) -> Unit = { target ->
         // 网页从抽屉里切换时先关抽屉。
         closeDrawer()
-        if (target == Workspace.Notes) notesViewModel.openWorkspaceFromSidebar()
-        else notesViewModel.setWorkspace(target)
+        if (target == Workspace.Notes) {
+            sidebarViewModel.closeProjectSurface()
+            notesViewModel.openWorkspaceFromSidebar()
+        } else {
+            notesViewModel.setWorkspace(target)
+        }
     }
 
     ModalNavigationDrawer(
@@ -510,6 +521,37 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                             accountViewModel.deleteAccount(clearDeviceChoice = { clearGoogleCredentialState(activity) })
                                 .also { if (it == null) { forgetLanguageChoice(); app.appIconSync.forgetAccount(); onIdentityChanged() } }
                         },
+                        primaryAction = if (notes.workspace == Workspace.Chat) {
+                            {
+                                val ctaBg = if (Sm.isDark) Color(0xFF3B82F6) else Color(0xFF2563EB)
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(ctaBg)
+                                        .clickable {
+                                            sidebarViewModel.closeProjectSurface()
+                                            viewModel.newChat()
+                                            closeDrawer()
+                                        }
+                                        .semantics { role = Role.Button }
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                ) {
+                                    LucideIcon(Lucide.PenLine, 15.dp, Color.White, strokeWidth = 2.1f)
+                                    Text(
+                                        stringResource(R.string.new_chat),
+                                        color = Color.White,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else null,
                     )
                 },
             ) {
@@ -558,8 +600,25 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     ChatDrawerBody(
                         state = state,
                         sidebar = sidebarViewModel,
-                        onNewChat = { viewModel.newChat(); closeDrawer() },
-                        onOpen = { id -> viewModel.openSession(id); closeDrawer() },
+                        onOpen = { id ->
+                            sidebarViewModel.closeProjectSurface()
+                            viewModel.openSession(id)
+                            closeDrawer()
+                        },
+                        onOpenProject = { projectId ->
+                            viewModel.newChat()
+                            sidebarViewModel.openProjectHub(projectId, focusComposer = false)
+                            closeDrawer()
+                        },
+                        onOpenProjectsOverview = {
+                            sidebarViewModel.openProjectsOverview()
+                            closeDrawer()
+                        },
+                        onQuickChatInProject = { projectId ->
+                            viewModel.newChat()
+                            sidebarViewModel.openProjectHub(projectId, focusComposer = true)
+                            closeDrawer()
+                        },
                         onRetry = viewModel::refreshSessions,
                         closeDrawer = closeDrawer,
                         onChangeIcon = viewModel::changeSessionIcon,
@@ -619,6 +678,14 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             }
             recent
         } else emptyList()
+        val activeHubProject = (side.surface as? ProjectSurface.Hub)?.let { hub ->
+            side.projects.firstOrNull { it.id == hub.projectId }
+        }
+        val activeSessionProject = if (side.surface == null) {
+            state.sessions.firstOrNull { it.id == state.activeSessionId }?.projectId?.let { pid ->
+                side.projects.firstOrNull { it.id == pid }
+            }
+        } else null
         when {
             notes.workspace == Workspace.Chat -> androidx.compose.runtime.CompositionLocalProvider(
                 LocalOpenNote provides notesViewModel::openNoteFromLink,
@@ -632,8 +699,26 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 input = viewModel.draft,
                 onInputChange = viewModel::updateDraft,
                 onMenu = { scope.launch { drawerState.open() } },
-                onNewChat = viewModel::newChat,
-                onSend = viewModel::send,
+                onNewChat = {
+                    sidebarViewModel.closeProjectSurface()
+                    viewModel.newChat()
+                },
+                onSend = { text ->
+                    val hub = activeHubProject
+                    if (hub == null) {
+                        viewModel.send(text)
+                    } else if (!creatingHubChat && text.trim().isNotEmpty()) {
+                        creatingHubChat = true
+                        scope.launch {
+                            val ok = sidebarViewModel.newChatInProject(hub.id)
+                            creatingHubChat = false
+                            if (ok) {
+                                sidebarViewModel.closeProjectSurface()
+                                viewModel.send(text)
+                            }
+                        }
+                    }
+                },
                 onStop = viewModel::stop,
                 onSelectModel = viewModel::selectModel,
                 onSelectReasoning = viewModel::selectReasoning,
@@ -650,7 +735,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 onDismissGuestLimit = viewModel::dismissGuestLimit,
                 onDismissUpgradeLimit = viewModel::dismissUpgradeLimit,
                 onDismissStorageLimit = viewModel::dismissStorageLimit,
-                loadNotes = { app.api.notes().pages.map { com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind) } },
+                loadNotes = { app.api.notes().pages.map { com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) } },
                 recentNotes = recentNotes,
                 onToggleRecentNote = viewModel::toggleRecentNote,
                 onAttachPages = viewModel::setAttachedPages,
@@ -660,6 +745,48 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 onCreatePage = { id -> createPageSessionId = id },
                 onGenerateSlides = { id -> openSlidesWizard(SlidesWizardSource.Chat(id)) },
                 turnActions = turnActions,
+                projectSurface = side.surface,
+                hubProject = activeHubProject,
+                activeSessionProject = activeSessionProject,
+                onOpenProject = { projectId ->
+                    viewModel.newChat()
+                    sidebarViewModel.openProjectHub(projectId)
+                },
+                onOpenProjectsOverview = { sidebarViewModel.openProjectsOverview() },
+                hubBody = activeHubProject?.let { project ->
+                    {
+                        ProjectHubBody(
+                            project = project,
+                            sessions = state.sessions,
+                            sidebar = sidebarViewModel,
+                            onOpenChat = { id ->
+                                sidebarViewModel.closeProjectSurface()
+                                viewModel.openSession(id)
+                            },
+                            onOpenNote = { id ->
+                                sidebarViewModel.closeProjectSurface()
+                                notesViewModel.openNoteFromLink(id)
+                            },
+                        )
+                    }
+                },
+                overviewBody = if (side.surface is ProjectSurface.Overview) {
+                    {
+                        ProjectsOverviewBody(
+                            projects = side.projects,
+                            sessions = state.sessions,
+                            sidebar = sidebarViewModel,
+                            onOpenProject = { projectId ->
+                                viewModel.newChat()
+                                sidebarViewModel.openProjectHub(projectId)
+                            },
+                            onQuickChatInProject = { projectId ->
+                                viewModel.newChat()
+                                sidebarViewModel.openProjectHub(projectId, focusComposer = true)
+                            },
+                        )
+                    }
+                } else null,
             ) }
             // 复用同一个 NoteEditorScreen 和常驻 WebView：切页走 window.notefableEmbed.openPage，不再整页重建；
             // 冲突后"另存为新笔记"只改 open.id 不改 open.editor，也不会触发重新切页。
@@ -914,19 +1041,21 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     }
 
     if (searchOpen) {
-        val side by sidebarViewModel.state.collectAsStateWithLifecycle()
         val searchBackend = remember { com.kakumine.notefable.data.SearchApi(app.api.http) }
         SearchScreen(
             backend = searchBackend,
             projects = side.projects,
-            currentProjectId = state.sessions.firstOrNull { it.id == state.activeSessionId }?.projectId,
+            currentProjectId = (side.surface as? ProjectSurface.Hub)?.projectId
+                ?: state.sessions.firstOrNull { it.id == state.activeSessionId }?.projectId,
             chatFirst = notes.workspace == Workspace.Chat,
             onClose = { searchOpen = false },
             onOpenChat = { id, messageId ->
+                sidebarViewModel.closeProjectSurface()
                 closeDrawer()
                 openChatLink(com.kakumine.notefable.data.ChatLink.Open(id, messageId), viewModel, notesViewModel)
             },
             onOpenNote = { id, title, icon, kind, reveal ->
+                sidebarViewModel.closeProjectSurface()
                 closeDrawer()
                 notesViewModel.openNote(id, title, icon, kind, reveal)
             },
@@ -1040,15 +1169,20 @@ private fun AppDrawer(
                 // 头部右侧的"关闭侧栏"（.notion-icon-button 40，PanelLeftClose 18 灰）；聊天和笔记两边的网页侧栏都有。
                 TopIconButton(Lucide.PanelLeftClose, stringResource(R.string.sb_close_sidebar), onClose, iconSize = 18.dp)
             }
-            // 无边框一级导航行（Claude / ChatGPT 风格，去掉笨重的框状分段条）。
+            // 紧凑双胶囊水平切换栏（Chat | Workspace），释放更多首屏列表空间。
             val navLabel = stringResource(R.string.workspace_mode)
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Sm.Hover)
+                    .padding(3.dp)
                     .semantics { contentDescription = navLabel },
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                DrawerNavRow(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat) { onSwitch(Workspace.Chat) }
-                DrawerNavRow(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes) { onSwitch(Workspace.Notes) }
+                DrawerNavPill(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat, Modifier.weight(1f)) { onSwitch(Workspace.Chat) }
+                DrawerNavPill(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes, Modifier.weight(1f)) { onSwitch(Workspace.Notes) }
             }
             body()
             footer()
@@ -1057,10 +1191,11 @@ private fun AppDrawer(
 }
 
 @Composable
-private fun DrawerNavRow(label: String, icon: List<String>, active: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(11.dp)
+private fun DrawerNavPill(label: String, icon: List<String>, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(9.dp)
     Row(
-        Modifier.fillMaxWidth().height(44.dp)
+        modifier
+            .height(36.dp)
             .clip(shape)
             .then(if (active) Modifier.background(Sm.ActiveRow) else Modifier)
             .clickable(onClick = onClick)
@@ -1068,16 +1203,16 @@ private fun DrawerNavRow(label: String, icon: List<String>, active: Boolean, onC
                 role = Role.Button
                 selected = active
             }
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        LucideIcon(icon, 17.dp, if (active) Sm.Ink else Sm.Muted)
+        LucideIcon(icon, 15.dp, if (active) Sm.Ink else Sm.Muted)
         Text(
             label,
-            color = if (active) Sm.Ink else Sm.Text,
-            fontSize = 15.sp,
-            fontWeight = if (active) FontWeight(600) else FontWeight(480),
+            color = if (active) Sm.Ink else Sm.Muted,
+            fontSize = 13.5.sp,
+            fontWeight = if (active) FontWeight(620) else FontWeight(500),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

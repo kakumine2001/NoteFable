@@ -9,6 +9,7 @@ import com.kakumine.notefable.R
 import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.ChatProjectDetail
+import com.kakumine.notefable.data.ChatProjectFileSummary
 import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.ProjectChange
@@ -42,6 +43,12 @@ data class SidebarError(val detail: String?, @StringRes val fallback: Int) {
 /** 拖动排序：把 [id] 放到 [targetId] 的前 / 后（网页 ReorderRequest）。 */
 data class ReorderMove(val id: String, val targetId: String, val after: Boolean)
 
+/** 聊天主画面当前显示的项目页面（独立项目主页或全部项目总览）。null 表示显示普通聊天。 */
+sealed interface ProjectSurface {
+    data class Hub(val projectId: String, val focusTick: Long = 0L) : ProjectSurface
+    data object Overview : ProjectSurface
+}
+
 data class SidebarUiState(
     val projects: List<ChatProjectSummary> = emptyList(),
     /** 项目列表读不到（网页 "Could not load projects. Refresh to retry."）。 */
@@ -50,6 +57,8 @@ data class SidebarUiState(
     val collapsed: Set<String> = emptySet(),
     /** 折叠着的聊天分区（"pinned" / "projects" / "chats"）。 */
     val collapsedSections: Set<String> = emptySet(),
+    /** 当前打开的项目主页或全部项目总览。 */
+    val surface: ProjectSurface? = null,
     /** 有一次 POST /api/sessions/reorder 还没完（网页 reorderChatBusy）：这时再排序会提示等上一次完成。 */
     val reorderBusy: Boolean = false,
     /** 正在移动的聊天：这些行不能拖（网页每个 ReorderRowButton 自己的 busy）。 */
@@ -181,6 +190,23 @@ class SidebarViewModel(
         it.copy(collapsed = it.collapsed - id, collapsedSections = it.collapsedSections - "projects")
     }
 
+    private var focusCounter = 0L
+
+    fun openProjectHub(projectId: String, focusComposer: Boolean = false) {
+        val tick = if (focusComposer) ++focusCounter else 0L
+        _state.update { it.copy(surface = ProjectSurface.Hub(projectId, tick)) }
+    }
+
+    fun openProjectsOverview() {
+        _state.update { it.copy(surface = ProjectSurface.Overview) }
+    }
+
+    fun closeProjectSurface() {
+        if (_state.value.surface != null) {
+            _state.update { it.copy(surface = null) }
+        }
+    }
+
     fun dismissCreateError() = _state.update { it.copy(createError = null) }
 
     // ---- 聊天 ----
@@ -305,10 +331,15 @@ class SidebarViewModel(
 
     // ---- 项目 ----
 
-    suspend fun createProject(name: String): Pair<ChatProjectSummary?, SidebarError?> {
+    suspend fun createProject(
+        name: String,
+        description: String? = null,
+        icon: String? = null,
+        color: String? = null,
+    ): Pair<ChatProjectSummary?, SidebarError?> {
         val gen = generation
         return try {
-            val project = projectsApi.createProject(name.trim())
+            val project = projectsApi.createProject(name.trim(), description?.trim()?.ifEmpty { null }, icon, color)
             if (gen == generation) patchProjects {
                 it.copy(projects = it.projects + project, projectsFailed = false, collapsedSections = it.collapsedSections - "projects")
             }
@@ -325,15 +356,84 @@ class SidebarViewModel(
         projectSaved(project)
     }
 
+    suspend fun updateProject(
+        id: String,
+        name: String? = null,
+        description: String? = null,
+        clearDescription: Boolean = false,
+        icon: String? = null,
+        color: String? = null,
+        pinned: Boolean? = null,
+    ): Pair<ChatProjectSummary?, SidebarError?> {
+        val gen = generation
+        return try {
+            val saved = projectsApi.updateProject(
+                id = id,
+                name = name?.trim(),
+                description = description?.trim(),
+                clearDescription = clearDescription,
+                icon = icon,
+                color = color,
+                pinned = pinned,
+            )
+            if (gen == generation) projectSaved(saved)
+            saved to null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            null to SidebarError.of(error, R.string.sb_err_save_project)
+        }
+    }
+
+    suspend fun toggleProjectPin(project: ChatProjectSummary): SidebarError? =
+        updateProject(project.id, pinned = !project.pinned).second
+
     /** 删除项目：里面的聊天留着，移到 Chats（服务端把 projectId 置空）。 */
     suspend fun deleteProject(id: String): SidebarError? = guarded(R.string.sb_err_save_project) {
         projectsApi.deleteProject(id)
-        patchProjects { it.copy(projects = it.projects.filterNot { p -> p.id == id }, collapsed = it.collapsed - id) }
+        patchProjects { current ->
+            val nextSurface = if ((current.surface as? ProjectSurface.Hub)?.projectId == id) ProjectSurface.Overview else current.surface
+            current.copy(
+                projects = current.projects.filterNot { p -> p.id == id },
+                collapsed = current.collapsed - id,
+                surface = nextSurface,
+            )
+        }
         chat.patchSessions { list -> list.map { if (it.projectId == id) it.copy(projectId = null) else it } }
     }
 
     fun projectSaved(project: ChatProjectSummary) = patchProjects {
         it.copy(projects = it.projects.map { p -> if (p.id == project.id) project else p })
+    }
+
+    suspend fun loadProjectDetail(id: String): Result<ChatProjectDetail> =
+        runCatching { projectsApi.projectDetail(id) }.onFailure { if (it is CancellationException) throw it }
+
+    suspend fun loadNotesForPicker(): Result<List<ChatProjectNote>> = runCatching {
+        projectsApi.notesForPicker().map { ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
+    }.onFailure { if (it is CancellationException) throw it }
+
+    suspend fun uploadProjectFile(
+        projectId: String,
+        filename: String,
+        mimeType: String,
+        bytes: ByteArray,
+    ): Pair<ChatProjectFileSummary?, SidebarError?> {
+        val gen = generation
+        return try {
+            val res = projectsApi.uploadProjectFile(projectId, filename, mimeType, bytes)
+            if (gen == generation && res.project != null) projectSaved(res.project)
+            res.file to null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            null to SidebarError.of(error, R.string.sb_err_upload_project_file)
+        }
+    }
+
+    suspend fun deleteProjectFile(projectId: String, fileId: String): SidebarError? = guarded(R.string.sb_err_delete_project_file) {
+        val summary = projectsApi.deleteProjectFile(projectId, fileId)
+        if (summary != null) projectSaved(summary)
     }
 
     /**
@@ -350,7 +450,7 @@ class SidebarViewModel(
                 if (error is CancellationException) throw error
                 throw ProjectSettingsLoadError(SidebarError.of(error, R.string.sb_err_load_your_notes))
             }.getOrThrow()
-            loaded to notes.map { ChatProjectNote(it.id, it.title, it.icon, it.kind) }
+            loaded to notes.map { ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
         }
     }.onFailure { if (it is CancellationException) throw it }
 

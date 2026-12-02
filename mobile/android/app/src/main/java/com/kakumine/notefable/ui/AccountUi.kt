@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.scale
@@ -75,8 +76,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// 侧栏最下面（网页 SidebarFooter）：上方 1px 分隔线，四周 8；登录后整行是账号（点了打开设置），
-// 未登录时左边是登录按钮、右边是设置齿轮（语言、外观、图标与帮助链接）。
+// 侧栏底部悬浮区（无生硬分割线，顶部平滑渐变过渡）：已登录时圆形头像 + 主动作胶囊（钴蓝「新建聊天」），
+// 未登录时保留登录按钮与设置齿轮，确保 17 种语言下不截断。
 @Composable
 fun SidebarFooter(
     account: AccountUiState,
@@ -84,6 +85,7 @@ fun SidebarFooter(
     onSignOut: () -> Unit,
     profile: AccountViewModel,
     deleteAccount: suspend () -> Throwable?,
+    primaryAction: (@Composable () -> Unit)? = null,
 ) {
     // 未登录时（含账号加载中或加载失败）都放设置齿轮，保证语言、外观与帮助链接始终可达。
     val showGuestSettings = !account.configured || account.user == null
@@ -114,21 +116,58 @@ fun SidebarFooter(
         settingsOpen = true
     }
 
-    Row(
-        Modifier.fillMaxWidth().drawBehind { drawRect(Sm.Border.copy(alpha = 0.65f), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx())) }.padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(Modifier.weight(1f)) {
-            if (account.configured) {
-                val user = account.user
-                // 网页 SignInButton：只放"登录"，点了打开登录窗口（SignInDialog）。侧栏底部使用柔和卡片样式。
-                if (user == null) SignInButton(onClick = onSignIn, subtle = true)
-                else ProfileRow(user, onClick = openSettings)
+    Column(Modifier.fillMaxWidth()) {
+        // 无边框平滑渐隐，替代突兀的底部横线。
+        Box(
+            Modifier.fillMaxWidth().height(14.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Sm.Sidebar))),
+        )
+        Column(
+            Modifier.fillMaxWidth().background(Sm.Sidebar).padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val signedInUser = if (account.configured) account.user else null
+            if (primaryAction != null && signedInUser != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val name = signedInUser.name ?: signedInUser.email ?: stringResource(R.string.account)
+                    val label = name + " · " + stringResource(R.string.acct_settings)
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Sm.ActiveRow)
+                            .clickable(onClick = openSettings)
+                            .semantics { role = Role.Button; contentDescription = label },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        UserAvatar(signedInUser, 34.dp)
+                    }
+                    Box(Modifier.weight(1f)) { primaryAction() }
+                }
+            } else {
+                if (primaryAction != null) {
+                    Box(Modifier.fillMaxWidth()) { primaryAction() }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        if (account.configured) {
+                            if (signedInUser == null) SignInButton(onClick = onSignIn, subtle = true)
+                            else ProfileRow(signedInUser, onClick = openSettings)
+                        }
+                    }
+                    if (showGuestSettings) {
+                        GuestSettingsButton(onClick = openSettings)
+                    }
+                }
             }
-        }
-        if (showGuestSettings) {
-            GuestSettingsButton(onClick = openSettings)
         }
     }
 

@@ -24,7 +24,15 @@ sealed interface WebAction {
 /** 回答用到的项目参考笔记（只有出处，没有正文）。 */
 data class ContextNote(val id: String, val title: String, val truncated: Boolean = false)
 
-data class ContextInfo(val projectName: String, val hasInstructions: Boolean, val notes: List<ContextNote>)
+/** 回答用到的项目知识文件（只有文件名与截断标记，没有正文）。 */
+data class ContextFile(val id: String, val filename: String, val truncated: Boolean = false)
+
+data class ContextInfo(
+    val projectName: String,
+    val hasInstructions: Boolean,
+    val notes: List<ContextNote>,
+    val files: List<ContextFile> = emptyList(),
+)
 
 /** 改动的对象（网页 src/lib/page-ai/types.ts 的 ProposalTarget）：笔记用块编号 [ProposalChange.block]，没有这个。 */
 sealed interface ProposalTarget {
@@ -249,8 +257,19 @@ object Activity {
             notes += ContextNote(id, text(title).ifEmpty { "Untitled" }, note.bool("truncated") == true)
             if (notes.size >= MAX_CONTEXT_NOTES) break
         }
+        val files = mutableListOf<ContextFile>()
+        for (item in (data["files"] as? JsonArray).orEmpty()) {
+            val file = item as? JsonObject ?: continue
+            val id = file.string("id")?.trim().orEmpty()
+            val filename = file["filename"] as? JsonPrimitive
+            if (id.isEmpty() || id.length > MAX_CONTEXT_ID || filename == null || !filename.isString || files.any { it.id == id }) continue
+            val name = text(filename)
+            if (name.isEmpty()) continue
+            files += ContextFile(id, name, file.bool("truncated") == true)
+            if (files.size >= MAX_CONTEXT_NOTES) break
+        }
         val hasInstructions = data.bool("hasInstructions") == true
-        return if (hasInstructions || notes.isNotEmpty()) ContextInfo(projectName, hasInstructions, notes) else null
+        return if (hasInstructions || notes.isNotEmpty() || files.isNotEmpty()) ContextInfo(projectName, hasInstructions, notes, files) else null
     }
 
     // 流里的 action 是服务端整理过的形状，与保存的一样。
@@ -369,12 +388,14 @@ data class ActivitySummary(
     val noteLookups: Int,
     val projectNotes: Int,
     val projectInstructions: Boolean,
+    val projectFiles: Int = 0,
 ) {
     companion object {
         fun of(steps: List<ActivityStep>): ActivitySummary {
             var searches = 0
             var notes = 0
             var projectNotes = 0
+            var projectFiles = 0
             var projectInstructions = false
             val pages = linkedSetOf<String>()
             for (step in steps) {
@@ -382,6 +403,7 @@ data class ActivitySummary(
                     is ActivityStep.Tool -> notes++
                     is ActivityStep.Context -> {
                         projectNotes = step.info.notes.size
+                        projectFiles = step.info.files.size
                         projectInstructions = step.info.hasInstructions
                     }
                     is ActivityStep.Web -> when (val action = step.action) {
@@ -396,7 +418,7 @@ data class ActivitySummary(
                     else -> Unit
                 }
             }
-            return ActivitySummary(searches, pages.size, notes, projectNotes, projectInstructions)
+            return ActivitySummary(searches, pages.size, notes, projectNotes, projectInstructions, projectFiles)
         }
     }
 }

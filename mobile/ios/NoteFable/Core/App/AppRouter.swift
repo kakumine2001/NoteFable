@@ -124,6 +124,7 @@ final class AppRouter {
                 }
             }
         case .workspace:
+            app.sidebar.closeProjectSurface()
             if app.notes.state.workspace == .notes {
                 selectedTab = .workspace
             } else {
@@ -138,6 +139,7 @@ final class AppRouter {
     func selectWorkspaceFromSidebar() {
         navigationEpoch &+= 1
         dismissOverlays()
+        app.sidebar.closeProjectSurface()
         app.notes.cancelPendingLink()
         if app.notes.state.workspace == .notes {
             selectedTab = .workspace
@@ -168,6 +170,7 @@ final class AppRouter {
         navigationEpoch &+= 1
         dismissOverlays()
         let startNew: @MainActor () -> Void = { [weak self, app] in
+            app.sidebar.closeProjectSurface()
             app.chat.newChat()
             self?.selectedTab = .chat
         }
@@ -175,6 +178,37 @@ final class AppRouter {
             startNew()
         } else {
             app.notes.setWorkspace(.chat, then: startNew)
+        }
+    }
+
+    /// 打开项目主页（可选立即聚焦输入框以开始新聊天）。
+    func openProjectHub(_ projectId: String, focusComposer: Bool = false) {
+        navigationEpoch &+= 1
+        dismissOverlays()
+        let openHub: @MainActor () -> Void = { [weak self, app] in
+            app.chat.newChat()
+            app.sidebar.openProjectHub(projectId, focusComposer: focusComposer)
+            self?.selectedTab = .chat
+        }
+        if app.notes.state.workspace == .chat {
+            openHub()
+        } else {
+            app.notes.setWorkspace(.chat, then: openHub)
+        }
+    }
+
+    /// 打开全部项目总览页。
+    func openProjectsOverview() {
+        navigationEpoch &+= 1
+        dismissOverlays()
+        let openOverview: @MainActor () -> Void = { [weak self, app] in
+            app.sidebar.openProjectsOverview()
+            self?.selectedTab = .chat
+        }
+        if app.notes.state.workspace == .chat {
+            openOverview()
+        } else {
+            app.notes.setWorkspace(.chat, then: openOverview)
         }
     }
 
@@ -187,6 +221,7 @@ final class AppRouter {
                 guard let self, self.navigationEpoch == epoch else { return }
                 guard await app.sidebar.newChatInProject(projectId) else { return }
                 guard self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
+                app.sidebar.closeProjectSurface()
                 self.selectedTab = .chat
                 self.drawerOpen = false
             }
@@ -212,6 +247,7 @@ final class AppRouter {
     func openNote(_ id: String) {
         navigationEpoch &+= 1
         dismissOverlays()
+        app.sidebar.closeProjectSurface()
         selectedTab = .workspace
         app.notes.openNoteFromLink(id)
     }
@@ -220,6 +256,7 @@ final class AppRouter {
     func openNote(_ id: String, title: String?, icon: String?, kind: PageKind = .note, reveal: String? = nil) {
         navigationEpoch &+= 1
         dismissOverlays()
+        app.sidebar.closeProjectSurface()
         selectedTab = .workspace
         app.notes.openNote(id, title: title, icon: icon, kind: kind, reveal: reveal)
     }
@@ -234,6 +271,7 @@ final class AppRouter {
         navigationEpoch &+= 1
         dismissOverlays()
         app.notes.setWorkspace(.chat) { [weak self, app] in
+            app.sidebar.closeProjectSurface()
             self?.selectedTab = .chat
             switch link {
             case .open(let chatId, let messageId):
@@ -278,6 +316,7 @@ final class AppRouter {
             guard !payloads.isEmpty else { return }
             dismissOverlays()
             settingsOpen = false
+            app.sidebar.closeProjectSurface()
             selectedTab = .chat
             for payload in payloads {
                 let files = payload.files

@@ -134,6 +134,66 @@ private final class FakeProjects: ProjectsBackend {
         return ChatProjectSummary(id: id, name: "P", noteCount: noteIds?.count ?? 0, hasInstructions: !(instructions ?? "").isEmpty)
     }
 
+    func updateProject(
+        id: String,
+        name: String?,
+        description: String?,
+        clearDescription: Bool,
+        icon: String?,
+        color: String?,
+        pinned: Bool?
+    ) async throws -> ChatProjectSummary {
+        let existing = list.first { $0.id == id } ?? ChatProjectSummary(id: id, name: "P")
+        let next = ChatProjectSummary(
+            id: id,
+            name: name ?? existing.name,
+            description: clearDescription ? nil : (description ?? existing.description),
+            icon: icon ?? existing.icon,
+            color: color ?? existing.color,
+            pinned: pinned ?? existing.pinned,
+            noteCount: existing.noteCount,
+            fileCount: existing.fileCount,
+            hasInstructions: existing.hasInstructions
+        )
+        list = list.map { $0.id == id ? next : $0 }
+        return next
+    }
+
+    func uploadProjectFile(projectId: String, filename: String, mimeType: String, data: Data) async throws -> ChatProjectFileUploadResponse {
+        let existing = list.first { $0.id == projectId } ?? ChatProjectSummary(id: projectId, name: "P")
+        let file = ChatProjectFileSummary(id: "f1", filename: filename, mimeType: mimeType, size: data.count, isImage: mimeType.hasPrefix("image/"))
+        let updated = ChatProjectSummary(
+            id: existing.id,
+            name: existing.name,
+            description: existing.description,
+            icon: existing.icon,
+            color: existing.color,
+            pinned: existing.pinned,
+            noteCount: existing.noteCount,
+            fileCount: existing.fileCount + 1,
+            hasInstructions: existing.hasInstructions
+        )
+        list = list.map { $0.id == projectId ? updated : $0 }
+        return ChatProjectFileUploadResponse(file: file, project: updated)
+    }
+
+    func deleteProjectFile(projectId: String, fileId: String) async throws -> ChatProjectDeleteFileResponse {
+        let existing = list.first { $0.id == projectId } ?? ChatProjectSummary(id: projectId, name: "P")
+        let updated = ChatProjectSummary(
+            id: existing.id,
+            name: existing.name,
+            description: existing.description,
+            icon: existing.icon,
+            color: existing.color,
+            pinned: existing.pinned,
+            noteCount: existing.noteCount,
+            fileCount: max(0, existing.fileCount - 1),
+            hasInstructions: existing.hasInstructions
+        )
+        list = list.map { $0.id == projectId ? updated : $0 }
+        return ChatProjectDeleteFileResponse(project: updated)
+    }
+
     func notesForPicker() async throws -> [NotePageSummary] {
         if notesFail { throw TestIOError() }
         return []
@@ -617,5 +677,43 @@ final class SidebarViewModelTests: XCTestCase {
         await sidebar.idle()
         XCTAssertFalse(sidebar.state.collapsedSections.contains("projects"))
         XCTAssertFalse(sidebar.state.collapsed.contains("p1"))
+    }
+
+    @MainActor
+    func testProjectSurfaceMetadataPinFilesAndDeleteFallback() async {
+        let (_, sidebar, _) = await setup([])
+
+        sidebar.openProjectHub("p1", focusComposer: true)
+        guard case .hub(let openedId, let tick1) = sidebar.state.surface else {
+            return XCTFail("expected hub surface")
+        }
+        XCTAssertEqual(openedId, "p1")
+        XCTAssertGreaterThan(tick1, 0)
+
+        let updated = await sidebar.updateProject("p1", name: "  Study  ", description: "  Notes  ", icon: "book", color: "violet")
+        XCTAssertNil(updated.error)
+        XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.name, "Study")
+        XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.description, "Notes")
+        XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.color, "violet")
+
+        let pinErr = await sidebar.toggleProjectPin(sidebar.state.projects.first { $0.id == "p1" }!)
+        XCTAssertNil(pinErr)
+        XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.pinned, true)
+
+        let upload = await sidebar.uploadProjectFile(projectId: "p1", filename: "guide.pdf", mimeType: "application/pdf", data: Data("hi".utf8))
+        XCTAssertNil(upload.error)
+        XCTAssertEqual(upload.file?.filename, "guide.pdf")
+        XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.fileCount, 1)
+
+        let delFileErr = await sidebar.deleteProjectFile(projectId: "p1", fileId: "f1")
+        XCTAssertNil(delFileErr)
+        XCTAssertEqual(sidebar.state.projects.first { $0.id == "p1" }?.fileCount, 0)
+
+        let delProjErr = await sidebar.deleteProject("p1")
+        XCTAssertNil(delProjErr)
+        XCTAssertEqual(sidebar.state.surface, .overview)
+
+        sidebar.closeProjectSurface()
+        XCTAssertNil(sidebar.state.surface)
     }
 }

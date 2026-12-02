@@ -326,7 +326,7 @@ private struct DrawerPanel: View {
     }
 
     private var sectionSwitcher: some View {
-        VStack(spacing: 2) {
+        HStack(spacing: 4) {
             ForEach(DrawerSection.allCases, id: \.self) { item in
                 let selected = section == item
                 Button {
@@ -336,30 +336,38 @@ private struct DrawerPanel: View {
                         router.selectWorkspaceFromSidebar()
                     }
                 } label: {
-                    HStack(spacing: 11) {
+                    HStack(spacing: 6) {
                         LucideIcon(
                             item == .chat ? Lucide.messageSquareText : Lucide.layoutGrid,
-                            size: 17,
+                            size: 15,
                             strokeWidth: 1.9,
                             color: selected ? Sm.ink : Sm.muted
                         )
                         Text(item == .chat ? L("chat_mode") : L("note_mode"))
-                            .font(.nf(15.5, weight: selected ? 600 : 480))
-                            .foregroundStyle(selected ? Sm.ink : Sm.text)
+                            .font(.nf(13.5, weight: selected ? 620 : 500))
+                            .foregroundStyle(selected ? Sm.ink : Sm.muted)
                             .lineLimit(1)
-                        Spacer(minLength: 0)
+                            .minimumScaleFactor(0.8)
                     }
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 44)
-                    .background(selected ? Sm.activeRow : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34)
+                    .background(selected ? Sm.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                    .overlay {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .strokeBorder(Sm.border, lineWidth: 0.75)
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.pressable(cornerRadius: 11, scale: 0.99))
+                .buttonStyle(.pressable(cornerRadius: 8.5, scale: 0.98))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 10)
+        .padding(3)
+        .background(Sm.hover.opacity(0.85), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .padding(.horizontal, 12)
         .padding(.bottom, 6)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L("workspace_mode"))
@@ -452,17 +460,19 @@ private struct DrawerFooter: View {
                 .disabled(notesBusy)
             }
         } label: {
+            let composeBlue = Color(light: 0xFF2563EB, dark: 0xFF3B82F6)
             HStack(spacing: 6) {
-                LucideIcon(Lucide.plus, size: compact ? 15 : 16, strokeWidth: 2.2, color: Sm.onInk)
+                LucideIcon(Lucide.penLine, size: compact ? 14.5 : 15.5, strokeWidth: 2.1, color: .white)
                 Text(L("new_chat"))
                     .font(.nf(compact ? 14 : 15, weight: 620))
-                    .foregroundStyle(Sm.onInk)
+                    .foregroundStyle(Color.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.8)
             }
             .padding(.horizontal, compact ? 12 : 18)
             .frame(height: compact ? 42 : 44)
-            .background(Sm.ink, in: Capsule())
+            .background(composeBlue, in: Capsule())
+            .shadow(color: Color(light: 0x382563EB, dark: 0x451D4ED8), radius: 8, y: 3)
             .contentShape(Capsule())
             .contentShape(.contextMenuPreview, Capsule())
         } primaryAction: {

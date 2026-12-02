@@ -18,10 +18,18 @@ struct ContextNote: Equatable, Sendable {
     var truncated: Bool = false
 }
 
+/// 回答用到的项目知识文件（只有文件名与截断标记，没有正文）。
+struct ContextFile: Equatable, Sendable {
+    let id: String
+    let filename: String
+    var truncated: Bool = false
+}
+
 struct ContextInfo: Equatable, Sendable {
     let projectName: String
     let hasInstructions: Bool
     let notes: [ContextNote]
+    var files: [ContextFile] = []
 }
 
 /// 提案里一处改动的操作（网页 src/lib/page-ai/types.ts 的 ProposalOp）。笔记只用前三种，白板、幻灯片还用后四种。
@@ -358,8 +366,21 @@ enum Activity {
             notes.append(ContextNote(id: id, title: title.isEmpty ? "Untitled" : title, truncated: note["truncated"]?.boolValue == true))
             if notes.count >= maxContextNotes { break }
         }
+        var files: [ContextFile] = []
+        for file in data["files"]?.arrayValue ?? [] {
+            guard file.objectValue != nil else { continue }
+            let id = ChatText.trim(string(file, "id") ?? "")
+            guard !id.isEmpty, id.utf16.count <= maxContextId, file["filename"]?.stringValue != nil,
+                  !files.contains(where: { $0.id == id }) else { continue }
+            let name = text(file["filename"])
+            if name.isEmpty { continue }
+            files.append(ContextFile(id: id, filename: name, truncated: file["truncated"]?.boolValue == true))
+            if files.count >= maxContextNotes { break }
+        }
         let hasInstructions = data["hasInstructions"]?.boolValue == true
-        return hasInstructions || !notes.isEmpty ? ContextInfo(projectName: projectName, hasInstructions: hasInstructions, notes: notes) : nil
+        return hasInstructions || !notes.isEmpty || !files.isEmpty
+            ? ContextInfo(projectName: projectName, hasInstructions: hasInstructions, notes: notes, files: files)
+            : nil
     }
 
     // 流里的 action 是服务端整理过的形状，与保存的一样。
@@ -497,11 +518,13 @@ struct ActivitySummary: Equatable, Sendable {
     let noteLookups: Int
     let projectNotes: Int
     let projectInstructions: Bool
+    var projectFiles: Int = 0
 
     static func of(_ steps: [ActivityStep]) -> ActivitySummary {
         var searches = 0
         var notes = 0
         var projectNotes = 0
+        var projectFiles = 0
         var projectInstructions = false
         var pages = Set<String>()
         for step in steps {
@@ -510,6 +533,7 @@ struct ActivitySummary: Equatable, Sendable {
                 notes += 1
             case .context(_, let info):
                 projectNotes = info.notes.count
+                projectFiles = info.files.count
                 projectInstructions = info.hasInstructions
             case .web(_, _, let action):
                 switch action {
@@ -527,7 +551,7 @@ struct ActivitySummary: Equatable, Sendable {
         }
         return ActivitySummary(
             searches: searches, sources: pages.count, noteLookups: notes, projectNotes: projectNotes,
-            projectInstructions: projectInstructions
+            projectInstructions: projectInstructions, projectFiles: projectFiles
         )
     }
 }

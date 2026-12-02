@@ -326,4 +326,15 @@ export const koServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "화이트보드를 생성하지 못했습니다. 다시 시도하세요.",
   "There is nothing to generate from yet.": "아직 생성할 내용이 없습니다.",
   "This whiteboard was moved to the trash.": "이 화이트보드는 휴지통으로 이동되었습니다.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "프로젝트에는 파일을 최대 {max}개까지 추가할 수 있습니다.",
+  "Description must be text.": "설명은 텍스트여야 합니다.",
+  "Description can have at most {max} characters.": "설명은 최대 {max}자까지 입력할 수 있습니다.",
+  "Description cannot contain control characters.": "설명에는 제어 문자를 포함할 수 없습니다.",
+  "Choose a valid project icon.": "올바른 프로젝트 아이콘을 선택하세요.",
+  "Choose a valid project color.": "올바른 프로젝트 색상을 선택하세요.",
+  "Pinned must be true or false.": "고정 여부는 true 또는 false여야 합니다.",
+  "Choose a non-empty file to upload.": "비어 있지 않은 파일을 선택해 업로드하세요.",
+  "This PDF file could not be read.": "이 PDF 파일을 읽을 수 없습니다.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "지원하지 않는 파일 형식입니다. PDF, 텍스트 또는 코드 파일이나 이미지(JPEG, PNG, WebP, GIF)를 사용하세요.",
 };
