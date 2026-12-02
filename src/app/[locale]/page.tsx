@@ -7,7 +7,7 @@ import { landingPath } from "@/lib/i18n/routing";
 import { createTranslator, msg } from "@/lib/i18n/translate";
 import "./landing.css";
 
-const DESCRIPTION = msg("AI chat with notes, slides and whiteboards in one place: ask a question, keep the answer as a note in your Workspace, and find it all again later.");
+const DESCRIPTION = msg("A personal AI studio for thinking: chat with multiple models, write structured notes, sketch on infinite whiteboards, and build slide decks in one Workspace.");
 
 // 検索エンジンに言語ごとの版を知らせる（hreflang と canonical）。/ は proxy が言語を選んで /{locale} の中身を出すので、
 // その版の canonical（/{locale}）を指す重複として扱われる。x-default は付けない（canonical が別の URL を指す URL は無視されるため）。
