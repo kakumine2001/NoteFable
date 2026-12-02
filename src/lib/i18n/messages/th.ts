@@ -121,6 +121,7 @@ export const th: Record<string, string> = {
   "Conflict": "ข้อมูลขัดแย้ง",
   "Connect": "เชื่อมโยง",
   "Continue with Google": "ดำเนินการต่อด้วย Google",
+  "Continue with Apple": "ดำเนินการต่อด้วย Apple",
   "Continue with email": "ดำเนินการต่อด้วยอีเมล",
   "Continue writing": "เขียนต่อ",
   "Continue writing at end of note": "เขียนต่อที่ท้ายโน้ต",

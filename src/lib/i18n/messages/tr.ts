@@ -121,6 +121,7 @@ export const tr: Record<string, string> = {
   "Conflict": "Çakışma",
   "Connect": "Bağla",
   "Continue with Google": "Google ile devam et",
+  "Continue with Apple": "Apple ile devam et",
   "Continue with email": "E-posta ile devam et",
   "Continue writing": "Yazmaya devam et",
   "Continue writing at end of note": "Notun sonundan yazmaya devam et",

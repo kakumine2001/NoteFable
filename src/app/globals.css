@@ -374,6 +374,19 @@ button:disabled {
 .google-signin-button:focus-visible { outline: 2px solid rgba(35, 131, 226, 0.45); outline-offset: 2px; }
 @media (max-width: 639px) { .google-signin-button { height: 44px; font-size: 15px; } }
 
+/* 「Sign in with Apple」ボタン（Apple HIG: ライト時は黒地白文字、ダーク時は白地黒文字）。 */
+.apple-signin-button {
+  display: flex; width: 100%; height: 44px; align-items: center; justify-content: center; gap: 10px; padding: 0 12px;
+  border: 1px solid transparent; border-radius: 8px; background: #000; color: #fff;
+  font-family: -apple-system, BlinkMacSystemFont, var(--font-ui), sans-serif; font-size: 15px; font-weight: 500;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+.google-signin-button + .apple-signin-button { margin-top: 8px; }
+.apple-signin-button:hover:not(:disabled) { background: #1a1a1a; }
+.apple-signin-button:active:not(:disabled) { background: #262626; }
+.apple-signin-button:disabled { opacity: 0.6; }
+.apple-signin-button:focus-visible { outline: 2px solid rgba(35, 131, 226, 0.45); outline-offset: 2px; }
+
 /* ログイン。サイドバーと上限の案内には「Sign in」ボタンだけを置き、押すと方法を選ぶ窓が開く（主流のサービスと同じ形）。 */
 .signin-open-button {
   display: flex; width: 100%; height: 40px; align-items: center; justify-content: center; padding: 0 12px;
@@ -4654,6 +4667,16 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
     background: rgba(255, 255, 255, 0.11);
     border-color: var(--notion-border-strong);
   }
+}
+:root[data-theme="dark"] .apple-signin-button {
+  background: #fff;
+  color: #000;
+}
+:root[data-theme="dark"] .apple-signin-button:hover:not(:disabled) {
+  background: #eaeaea;
+}
+:root[data-theme="dark"] .apple-signin-button:active:not(:disabled) {
+  background: #dcdcdc;
 }
 :root[data-theme="dark"] .ws-filter-pill.is-active {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.09);

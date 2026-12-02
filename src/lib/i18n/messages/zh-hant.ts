@@ -301,6 +301,7 @@ export const zhHant: Record<string, string> = {
   "Compatibility notes": "相容說明",
   "Conflict": "儲存衝突",
   "Connect": "關聯",
+  "Continue with Apple": "使用 Apple 繼續",
   "Continue with Google": "使用 Google 繼續",
   "Continue with email": "使用郵箱繼續",
   "Continue writing": "繼續寫作",

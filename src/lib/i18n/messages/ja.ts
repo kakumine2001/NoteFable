@@ -607,6 +607,7 @@ export const ja: Record<string, string> = {
   "Sign in to NoteFable": "NoteFable にログイン",
   "Keep your chats and Workspace, and open them on any device.": "チャットとワークスペースを保存して、どの端末からでも開けます。",
   "Continue with Google": "Google で続ける",
+  "Continue with Apple": "Apple で続ける",
   "or": "または",
   "Continue with email": "メールで続ける",
   "Back": "戻る",

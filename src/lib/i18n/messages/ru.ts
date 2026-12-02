@@ -121,6 +121,7 @@ export const ru: Record<string, string> = {
   "Conflict": "Конфликт версий",
   "Connect": "Связать",
   "Continue with Google": "Продолжить через Google",
+  "Continue with Apple": "Продолжить через Apple",
   "Continue with email": "Продолжить с почтой",
   "Continue writing": "Продолжить текст",
   "Continue writing at end of note": "Продолжить текст в конце заметки",

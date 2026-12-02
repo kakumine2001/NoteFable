@@ -121,6 +121,7 @@ export const vi: Record<string, string> = {
   "Conflict": "Xung đột lưu",
   "Connect": "Kết nối",
   "Continue with Google": "Tiếp tục với Google",
+  "Continue with Apple": "Tiếp tục với Apple",
   "Continue with email": "Tiếp tục bằng email",
   "Continue writing": "Viết tiếp",
   "Continue writing at end of note": "Viết tiếp ở cuối ghi chú",
