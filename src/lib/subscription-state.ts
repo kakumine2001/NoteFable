@@ -11,6 +11,10 @@ export function isProStatus(status: string | null | undefined) {
   return Boolean(status && PRO_STATUSES.has(status));
 }
 
+export function isAppleSubscriptionProvider(provider: string | null | undefined) {
+  return provider === "apple" || provider === "apple_sandbox";
+}
+
 export type BillingTx = Prisma.TransactionClient;
 
 // 1 人の利用者の課金に関わる処理（申し込み、購読の取り直しと書き込み、購入の報告、アカウント削除）を 1 つずつ順に行う。
@@ -30,10 +34,20 @@ export async function withUserBillingLock<T>(userId: string, work: (tx: BillingT
 
 // An App Store original transaction can be assigned to a different account on a verified resubscribe.
 // Serialize transfers by original ID and always acquire affected user locks in the same order.
-export async function withAppleBillingLocks<T>(originalId: string, userId: string, work: (tx: BillingTx, previousUserId: string | null) => Promise<T>): Promise<T> {
+export async function withAppleBillingLocks<T>(
+  originalId: string,
+  environment: "Production" | "Sandbox",
+  userId: string,
+  work: (tx: BillingTx, previousUserId: string | null) => Promise<T>,
+): Promise<T> {
   return prisma.$transaction(async (tx) => {
-    await lockBillingKey(tx, `notefable-billing:apple:${originalId}`);
-    const previous = await tx.user.findUnique({ where: { appleOriginalTransactionId: originalId }, select: { id: true } });
+    await lockBillingKey(tx, `notefable-billing:apple:${environment}:${originalId}`);
+    const previous = await tx.user.findUnique({
+      where: environment === "Sandbox"
+        ? { appleSandboxOriginalTransactionId: originalId }
+        : { appleOriginalTransactionId: originalId },
+      select: { id: true },
+    });
     const userIds = [...new Set([userId, ...(previous ? [previous.id] : [])])].sort();
     for (const id of userIds) await lockBillingKey(tx, `notefable-billing:user:${id}`);
     return work(tx, previous && previous.id !== userId ? previous.id : null);
@@ -47,6 +61,7 @@ export type SubscriptionOwner = {
   stripeSubscriptionId: string | null;
   googlePurchaseToken: string | null;
   appleOriginalTransactionId?: string | null;
+  appleSandboxOriginalTransactionId?: string | null;
   subscriptionPeriodStart?: Date | null;
   subscriptionPeriodEnd?: Date | null;
   applePurchaseHoldUntil?: Date | null;
@@ -58,7 +73,7 @@ export function applePurchasePending(owner: { applePurchaseHoldUntil?: Date | nu
 
 export const SUBSCRIPTION_OWNER_SELECT = {
   id: true, subscriptionProvider: true, subscriptionStatus: true, stripeSubscriptionId: true, googlePurchaseToken: true,
-  appleOriginalTransactionId: true, applePurchaseHoldUntil: true, subscriptionPeriodStart: true, subscriptionPeriodEnd: true,
+  appleOriginalTransactionId: true, appleSandboxOriginalTransactionId: true, applePurchaseHoldUntil: true, subscriptionPeriodStart: true, subscriptionPeriodEnd: true,
 } as const;
 
 export type SubscriptionUpdate = {
@@ -66,15 +81,20 @@ export type SubscriptionUpdate = {
   periodStart: Date | null;
   periodEnd: Date | null;
   cancelAt: Date | null;
-} & ({ provider: "stripe"; stripeSubscriptionId: string } | { provider: "google"; googlePurchaseToken: string }
-  | { provider: "apple"; appleOriginalTransactionId: string });
+} & (
+  | { provider: "stripe"; stripeSubscriptionId: string }
+  | { provider: "google"; googlePurchaseToken: string }
+  | { provider: "apple"; appleOriginalTransactionId: string }
+  | { provider: "apple_sandbox"; appleSandboxOriginalTransactionId: string }
+);
 
 function isCurrent(owner: SubscriptionOwner, update: SubscriptionUpdate) {
   if (!owner.subscriptionProvider) return true;
   if (owner.subscriptionProvider !== update.provider) return false;
   if (update.provider === "stripe") return owner.stripeSubscriptionId === update.stripeSubscriptionId;
   if (update.provider === "google") return owner.googlePurchaseToken === update.googlePurchaseToken;
-  return owner.appleOriginalTransactionId === update.appleOriginalTransactionId;
+  if (update.provider === "apple") return owner.appleOriginalTransactionId === update.appleOriginalTransactionId;
+  return owner.appleSandboxOriginalTransactionId === update.appleSandboxOriginalTransactionId;
 }
 
 // 行の購読とこの知らせの関係。
@@ -85,7 +105,11 @@ function isCurrent(owner: SubscriptionOwner, update: SubscriptionUpdate) {
 export function subscriptionAction(owner: SubscriptionOwner, update: SubscriptionUpdate): "write" | "stale" | "duplicate" {
   if (isCurrent(owner, update)) return "write";
   if (!isProStatus(update.status)) return "stale";
-  return isProStatus(owner.subscriptionStatus) ? "duplicate" : "write";
+  if (isProStatus(owner.subscriptionStatus)) {
+    if (owner.subscriptionProvider === "apple_sandbox" && update.provider !== "apple_sandbox") return "write";
+    return "duplicate";
+  }
+  return "write";
 }
 
 // 購読の状態を行に写す。必ず withUserBillingLock の中で、その tx と、ロックの中で読み直した owner を渡す。
@@ -97,6 +121,7 @@ export async function writeSubscription(tx: BillingTx, owner: SubscriptionOwner,
       ...(update.provider === "stripe" ? { stripeSubscriptionId: update.stripeSubscriptionId } : {}),
       ...(update.provider === "google" ? { googlePurchaseToken: update.googlePurchaseToken } : {}),
       ...(update.provider === "apple" ? { appleOriginalTransactionId: update.appleOriginalTransactionId } : {}),
+      ...(update.provider === "apple_sandbox" ? { appleSandboxOriginalTransactionId: update.appleSandboxOriginalTransactionId } : {}),
       subscriptionStatus: update.status,
       subscriptionPeriodStart: update.periodStart,
       subscriptionPeriodEnd: update.periodEnd,

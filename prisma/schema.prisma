@@ -99,7 +99,8 @@ model User {
   stripeSubscriptionId          String?   @unique
   // Google Play の購読の購入トークン（src/lib/google-play-billing.ts）。状態はアプリからの報告と RTDN で Google から写す。
   googlePurchaseToken           String?   @unique
-  appleOriginalTransactionId    String?   @unique
+  appleOriginalTransactionId        String?   @unique
+  appleSandboxOriginalTransactionId String?   @unique
   appleAppAccountToken          String?   @unique @db.Uuid
   applePurchaseHoldUntil        DateTime?
   // Stripe の購読の状態（active / past_due / canceled など）。null は購読したことがない。
