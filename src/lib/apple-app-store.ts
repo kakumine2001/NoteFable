@@ -241,9 +241,20 @@ async function verifyTransaction(jws: string): Promise<{ transaction: JWSTransac
   }
 }
 
+async function clearApplePurchaseHold(userId: string) {
+  await withUserBillingLock(userId, async (tx) => {
+    await tx.user.updateMany({
+      where: { id: userId, applePurchaseHoldUntil: { not: null } },
+      data: { applePurchaseHoldUntil: null },
+    });
+  });
+}
+
 export async function claimApplePurchase(userId: string, jws: string) {
   const { transaction, environment } = await verifyTransaction(jws);
-  return syncTransaction(transaction, environment, userId);
+  const result = await syncTransaction(transaction, environment, userId);
+  if (result !== "subscribed") await clearApplePurchaseHold(userId);
+  return result;
 }
 
 export async function syncAppleNotification(signedPayload: string, sandbox: boolean) {
