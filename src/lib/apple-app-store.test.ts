@@ -350,6 +350,36 @@ describe("App Store entitlement", () => {
     expect(mockAppleLib.byEnv.Production.getAllSubscriptionStatuses).not.toHaveBeenCalled();
   });
 
+  it("cancels an expired Sandbox subscription instead of blocking paid billing when Sandbox lookup fails", async () => {
+    stubAppleEnv();
+    mockAppleLib.byEnv.Sandbox.getAllSubscriptionStatuses.mockRejectedValueOnce(
+      new APIException(404, APIError.TRANSACTION_ID_NOT_FOUND, "cleared sandbox history"),
+    );
+    mockUsers.findUnique.mockResolvedValueOnce({ appleAppAccountToken: ACCOUNT_TOKEN });
+
+    const expiredSandbox = {
+      id: "user-6",
+      subscriptionProvider: "apple_sandbox",
+      subscriptionStatus: "active",
+      stripeSubscriptionId: null,
+      googlePurchaseToken: null,
+      appleOriginalTransactionId: null,
+      appleSandboxOriginalTransactionId: "20000006",
+      subscriptionPeriodEnd: new Date(Date.now() - 10_000),
+    };
+    const refreshed = await refreshAppleBillingOwner({ user: mockUsers } as never, expiredSandbox);
+    expect(refreshed.subscriptionStatus).toBe("canceled");
+    expect(mockUsers.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "user-6" },
+      data: expect.objectContaining({
+        subscriptionProvider: "apple_sandbox",
+        appleSandboxOriginalTransactionId: "20000006",
+        subscriptionStatus: "canceled",
+        plan: "FREE",
+      }),
+    }));
+  });
+
   it("reserves one Apple checkout and only releases the matching reservation", async () => {
     mockUsers.findUnique.mockResolvedValueOnce({ plan: "FREE", appleAppAccountToken: ACCOUNT_TOKEN });
     const prepared = await prepareApplePurchase("owner", async () => false);

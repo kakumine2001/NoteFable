@@ -8,7 +8,7 @@ import { optionalEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
 import {
   applePurchasePending, isAppleSubscriptionProvider, isProStatus, readOwner, subscriptionAction,
-  withAppleBillingLocks, withUserBillingLock, writeSubscription, type BillingTx, type SubscriptionOwner,
+  withAppleBillingLocks, withUserBillingLock, writeSubscription, type BillingTx, type SubscriptionOwner, type SubscriptionUpdate,
 } from "@/lib/subscription-state";
 
 export const APPLE_MANAGE_URL = "https://apps.apple.com/account/subscriptions";
@@ -152,7 +152,14 @@ async function sync(userId: string, token: string, originalId: string, environme
       : owner.appleOriginalTransactionId === originalId;
     const update = await currentSubscription(originalId, token, environment, knownBinding);
     if (!update || update === "different-account") return "not-yours";
-    const action = subscriptionAction(owner, update);
+    const isLegacySandbox = isSandbox
+      && owner.subscriptionProvider === "apple"
+      && owner.appleOriginalTransactionId === originalId
+      && !owner.appleSandboxOriginalTransactionId;
+    const arbitrationOwner = isLegacySandbox
+      ? { ...owner, subscriptionProvider: "apple_sandbox", appleSandboxOriginalTransactionId: originalId }
+      : owner;
+    const action = subscriptionAction(arbitrationOwner, update);
     const canRecordBinding = action === "write" || (action === "duplicate" && !isSandbox && !owner.appleOriginalTransactionId && owner.subscriptionProvider !== "apple");
     if (previousUserId && canRecordBinding && isProStatus(update.status)) {
       const previous = await readOwner(tx, { id: previousUserId });
@@ -299,18 +306,31 @@ export async function refreshAppleBillingOwner(tx: BillingTx, owner: Subscriptio
   const row = await tx.user.findUnique({ where: { id: owner.id }, select: { appleAppAccountToken: true } });
   if (!row?.appleAppAccountToken) return owner;
 
-  let update: Awaited<ReturnType<typeof currentSubscription>>;
+  let update: SubscriptionUpdate | "different-account" | null;
   let migratedLegacySandbox = false;
   try {
     update = await currentSubscription(binding.originalId, row.appleAppAccountToken, binding.environment, true);
   } catch (error) {
-    if (binding.environment !== Environment.PRODUCTION || !isAppleNotFound(error)) throw error;
-    const legacy = await currentSubscription(binding.originalId, row.appleAppAccountToken, Environment.SANDBOX, false);
-    if (!legacy || legacy === "different-account") throw error;
-    const clash = await tx.user.findUnique({ where: { appleSandboxOriginalTransactionId: binding.originalId }, select: { id: true } });
-    if (clash && clash.id !== owner.id) throw error;
-    update = legacy;
-    migratedLegacySandbox = true;
+    if (binding.environment === Environment.SANDBOX) {
+      // Never block real paid billing (Stripe / Google Play) when an expired Sandbox lookup fails.
+      update = {
+        provider: "apple_sandbox" as const,
+        appleSandboxOriginalTransactionId: binding.originalId,
+        status: "canceled",
+        periodStart: null,
+        periodEnd: null,
+        cancelAt: null,
+      };
+    } else if (isAppleNotFound(error)) {
+      const legacy = await currentSubscription(binding.originalId, row.appleAppAccountToken, Environment.SANDBOX, false);
+      if (!legacy || legacy === "different-account") throw error;
+      const clash = await tx.user.findUnique({ where: { appleSandboxOriginalTransactionId: binding.originalId }, select: { id: true } });
+      if (clash && clash.id !== owner.id) throw error;
+      update = legacy;
+      migratedLegacySandbox = true;
+    } else {
+      throw error;
+    }
   }
   if (!update) throw new Error("Could not reconcile the App Store subscription.");
   const resolved = update === "different-account"
@@ -339,6 +359,9 @@ export async function syncApplePurchase(user: AppleBillingOwner) {
       const owner = await readOwner(tx, { id: user.id });
       if (owner) await refreshAppleBillingOwner(tx, owner);
     });
+    if (user.subscriptionProvider === "apple_sandbox" && user.appleOriginalTransactionId) {
+      await sync(user.id, user.appleAppAccountToken, user.appleOriginalTransactionId, Environment.PRODUCTION);
+    }
     return;
   }
   if (user.appleOriginalTransactionId) {
