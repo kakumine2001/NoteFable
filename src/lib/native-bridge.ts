@@ -81,9 +81,11 @@ export type NativeMessage =
 // canOpenChat は openChat を処理できるアプリだけが持つ（古いアプリにはバックリンクの会話を出さない）。
 // canShowEditBar は自分の編集バー（キーボードの上の書式・挿入・ブロック操作）を描くアプリだけが持つ。
 // 持つアプリでは web の書式ツールバーとブロック選択のバーを出さず、編集中は AI ボタンも隠す（editState を送る）。
+// canEditPageMeta は自分の上部バーでページの題名・アイコンを編集できるアプリだけが持つ。
+// 持つアプリではホワイトボードのキャンバス上に重複する題名バーを出さない。
 export type NativeHost = {
   postMessage: (json: string) => void; appIcon?: () => string; language?: () => string; theme?: () => string; canOpenPage?: () => boolean; canShowStorageLimit?: () => boolean;
-  canShowUsageLimit?: () => boolean; canPresent?: () => boolean; canSaveFile?: () => boolean; canShowSlidesWizard?: () => boolean; canOpenChat?: () => boolean; canShowPptxImport?: () => boolean; canShowAiGenerate?: () => boolean; canShowEditBar?: () => boolean;
+  canShowUsageLimit?: () => boolean; canPresent?: () => boolean; canSaveFile?: () => boolean; canShowSlidesWizard?: () => boolean; canOpenChat?: () => boolean; canShowPptxImport?: () => boolean; canShowAiGenerate?: () => boolean; canShowEditBar?: () => boolean; canEditPageMeta?: () => boolean;
 };
 // アプリ → web。アプリは evaluateJavascript で window.notefableEmbed.flush("<requestId>") などを呼ぶ。
 // pageUpdated はアプリのチャットで編集案を適用したときに、サーバーが返した新しいページ（JSON 文字列かオブジェクト）を渡す。
@@ -240,6 +242,13 @@ export function nativeCanShowEditBar(target: BridgeWindow | undefined = browserW
   const native = host(target);
   if (!native || typeof native.canShowEditBar !== "function") return false;
   try { return native.canShowEditBar() === true; } catch { return false; }
+}
+
+// アプリが上部バーでページの題名・アイコンを編集できるか（canEditPageMeta）。古いアプリや普通のブラウザでは false。
+export function nativeCanEditPageMeta(target: BridgeWindow | undefined = browserWindow()): boolean {
+  const native = host(target);
+  if (!native || typeof native.canEditPageMeta !== "function") return false;
+  try { return native.canEditPageMeta() === true; } catch { return false; }
 }
 
 // 編集バーの高さを CSS 変数に置く（本文の下の余白・スクロールの余白に使う）。

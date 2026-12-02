@@ -170,4 +170,33 @@ class NoteIconTest {
         assertEquals(OpenNote("a", "Bio", "🧬"), vm.state.value.open)
         assertEquals(4, vm.state.value.pages.single().version)
     }
+
+    @Test
+    fun `changing an open page's icon flushes first and updates open icon`() = runTest(dispatcher) {
+        var flushed = 0
+        var flushOk = true
+        val calls = mutableListOf<String?>()
+        val vm = NotesViewModel(Notes(), Prefs(), NoteIconBackend { id, icon ->
+            calls += icon
+            NotePageSummary(id, "Bio", icon, version = 4)
+        })
+        vm.flushEditor = { flushed++; FlushResult(flushOk) }
+        vm.setWorkspace(Workspace.Notes)
+        advanceUntilIdle()
+        vm.openNote("a")
+        advanceUntilIdle()
+
+        assertTrue(vm.changeIcon("a", "🎨"))
+        assertEquals(1, flushed)
+        assertEquals(listOf<String?>("🎨"), calls)
+        assertEquals("🎨", vm.state.value.open?.icon)
+        assertEquals("🎨", vm.state.value.pages.single().icon)
+
+        flushOk = false
+        assertFalse(vm.changeIcon("a", "🔥"))
+        assertEquals(2, flushed)
+        assertEquals(listOf<String?>("🎨"), calls)
+        assertEquals("🎨", vm.state.value.open?.icon)
+        assertEquals(NotesError.Kind.UnsavedDraft, vm.state.value.notice?.kind)
+    }
 }
