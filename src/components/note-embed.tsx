@@ -126,13 +126,14 @@ export function NoteEmbed() {
   useEffect(() => {
     if (!nativeCanRequestAiConsent()) return;
     aiConsentRef.current = readNativeAiConsent() ?? false;
+    const waitersList = aiConsentWaitersRef.current;
     const requestConsent = (): Promise<boolean> => {
       if (aiConsentRef.current) return Promise.resolve(true);
       return new Promise<boolean>((resolve) => {
-        const shouldPost = aiConsentWaitersRef.current.length === 0;
-        aiConsentWaitersRef.current.push(resolve);
+        const shouldPost = waitersList.length === 0;
+        waitersList.push(resolve);
         if (shouldPost && !postToNative({ type: "requestAiConsent" })) {
-          const waiters = aiConsentWaitersRef.current.splice(0);
+          const waiters = waitersList.splice(0);
           for (const done of waiters) done(false);
         }
       });
@@ -161,7 +162,7 @@ export function NoteEmbed() {
     return () => {
       unregister();
       if (window.fetch === guardedFetch) window.fetch = originalFetch;
-      const waiters = aiConsentWaitersRef.current.splice(0);
+      const waiters = waitersList.splice(0);
       for (const done of waiters) done(false);
     };
   }, []);
