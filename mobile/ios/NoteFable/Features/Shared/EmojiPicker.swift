@@ -155,6 +155,7 @@ private struct PreparedIconUpload: Sendable {
 }
 
 private func prepareNoteIconUpload(_ data: Data) -> PreparedIconUpload? {
+    guard data.count <= NoteIconUploadLimits.maxBytes else { return nil }
     // GIF 保留原图（不破坏动图）。
     let isGif = data.count >= 6 && (data.starts(with: Data("GIF87a".utf8)) || data.starts(with: Data("GIF89a".utf8)))
     if isGif {

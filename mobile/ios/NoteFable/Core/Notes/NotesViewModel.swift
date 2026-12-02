@@ -1518,6 +1518,10 @@ final class NotesViewModel {
         let owner = identity
         if state.open?.id == pageId {
             if state.pages.first(where: { $0.id == pageId })?.locked == true { return false }
+            if let pending = iconWrites[pageId] {
+                _ = await pending.done.wait()
+                if owner != identity || state.open?.id != pageId { return false }
+            }
             if let bridge = pushOpenPageIcon {
                 let handled = await bridge(pageId, icon)
                 if owner != identity { return false }

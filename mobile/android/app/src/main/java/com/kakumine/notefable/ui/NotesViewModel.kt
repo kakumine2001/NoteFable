@@ -1276,6 +1276,8 @@ class NotesViewModel(
         val owner = identity
         if (_state.value.open?.id == pageId) {
             if (_state.value.pages.firstOrNull { it.id == pageId }?.locked == true) return false
+            iconWrites[pageId]?.done?.await()
+            if (owner != identity || _state.value.open?.id != pageId) return false
             val bridge = pushOpenPageIcon
             if (bridge != null) {
                 val handled = try {

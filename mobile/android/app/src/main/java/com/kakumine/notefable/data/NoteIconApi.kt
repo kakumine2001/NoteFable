@@ -41,7 +41,13 @@ fun shrinkNoteIconImage(bytes: ByteArray, mimeType: String, fileName: String = "
         return PreparedIconImage(bytes, name, "image/gif")
     }
     return try {
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return PreparedIconImage(bytes, fileName, normalizedMime)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val rawLongest = max(bounds.outWidth, bounds.outHeight)
+        var sample = 1
+        while (rawLongest / (sample * 2) >= NOTE_ICON_MAX_SIDE) sample *= 2
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return PreparedIconImage(bytes, fileName, normalizedMime)
         val oriented = applyExifOrientation(decoded, bytes)
         val longest = max(oriented.width, oriented.height)
         val bitmap = if (longest > NOTE_ICON_MAX_SIDE) {
