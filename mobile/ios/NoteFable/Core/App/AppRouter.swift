@@ -138,6 +138,7 @@ final class AppRouter {
     func selectWorkspaceFromSidebar() {
         navigationEpoch &+= 1
         dismissOverlays()
+        app.notes.cancelPendingLink()
         if app.notes.state.workspace == .notes {
             selectedTab = .workspace
             if app.notes.state.open != nil {

@@ -289,6 +289,12 @@ final class NotesViewModel {
         }
     }
 
+    /// 取消等待列表刷新后打开链接页面的任务（从侧栏点工作区回首页时与网页 cancelPending 一致）。
+    func cancelPendingLink() {
+        linkTask?.cancel()
+        linkTask = nil
+    }
+
     /// 切换工作区。[then] 只在真的切过去之后执行（已在目标工作区时立即执行）；
     /// 笔记存不上、留在笔记里，或另一个导航正在进行时不执行。
     func setWorkspace(_ workspace: Workspace, then: (@MainActor () -> Void)? = nil) {

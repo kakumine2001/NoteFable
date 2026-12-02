@@ -489,6 +489,7 @@ class NotesViewModel(
 
     /** 从侧栏点工作区：已在工作区且打开着页面时先保存再回到工作区首页；否则切到工作区。 */
     fun openWorkspaceFromSidebar() {
+        linkJob?.cancel()
         if (_state.value.workspace == Workspace.Notes && _state.value.open != null) closeNote()
         else setWorkspace(Workspace.Notes)
     }
