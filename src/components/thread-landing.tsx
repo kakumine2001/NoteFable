@@ -102,11 +102,14 @@ function useStations(): Station[] {
     id: "ask",
     label: t("Ask"),
     title: t("Start with whatever you have."),
-    body: t("A question, a PDF, a screenshot, half a sentence. Choose the model that suits it and how hard it should think."),
+    body: t("A question, a PDF, a screenshot, or pages from your Workspace. Choose the model that suits it and how hard it should think."),
     card: (
       <div className="tl-card tl-card-ask">
         <p className="tl-bubble">{t("Why is the sunset red if the sky is blue?")}</p>
-        <span className="tl-file"><Paperclip size={13} />{" "}optics-ch3.pdf</span>
+        <div className="tl-files">
+          <span className="tl-file"><Paperclip size={13} />{" "}optics-ch3.pdf</span>
+          <span className="tl-file"><BookOpen size={13} />{" "}{t("Optics notes")}</span>
+        </div>
         <ul className="tl-models" aria-label={t("Available models")}>
           {modelOptions.map((model) => <li key={model.id} data-current={model.id === defaultModel || undefined}>{model.label}</li>)}
         </ul>
@@ -117,7 +120,7 @@ function useStations(): Station[] {
     id: "understand",
     label: t("Understand"),
     title: t("Get an answer you can push on."),
-    body: t("Follow up, ask for another angle, or let it search the web and show its sources. Switch to image mode when a picture explains it better."),
+    body: t("Follow up, quote any passage, edit or regenerate without losing earlier versions, or branch into a new chat. Search the web with sources, or switch to image mode when a picture explains it better."),
     card: (
       <div className="tl-card tl-card-answer">
         <span className="tl-card-meta"><Globe size={13} />{" "}{t("Searched the web · 3 sources")}</span>
@@ -134,7 +137,7 @@ function useStations(): Station[] {
     id: "keep",
     label: t("Keep"),
     title: t("Save the part worth keeping."),
-    body: t("One click turns an answer into a note you can edit. Every note keeps its edit history, and deleted notes wait in Trash for 30 days."),
+    body: t("Turn an answer or a whole chat into a structured note with math, tables, subpages, backlinks and Markdown import/export. Every page keeps its edit history, and deleted pages wait in Trash for 30 days."),
     card: (
       <div className="tl-card tl-card-note">
         <span className="tl-note-emoji" aria-hidden="true">🌅</span>
@@ -153,8 +156,8 @@ function useStations(): Station[] {
   {
     id: "revise",
     label: t("Revise"),
-    title: t("Let the AI edit the note itself."),
-    body: t("Ask in chat or inside the note: tidy it up, rewrite a section, add what is missing. The AI reads your notes and proposes the change. Nothing is written until you approve it, and the earlier version stays in history."),
+    title: t("Let the AI edit your pages with you."),
+    body: t("Ask in chat, inside the page, or side by side on desktop — or select text, shapes or a slide and click Ask NoteFable. The AI proposes edits to notes, whiteboards and slides for your approval, and inside an open page you can turn on auto-apply with one-click undo."),
     card: (
       <div className="tl-card tl-card-edit">
         <p className="tl-bubble">{t("Add a one-line summary at the top.")}</p>
@@ -174,18 +177,13 @@ function useStations(): Station[] {
     ),
   },
   {
-    id: "make",
-    label: t("Make"),
-    title: t("Turn notes into slides and diagrams."),
-    body: t("Present a note as slides, or build a deck with layouts and themes and export it to PDF or PowerPoint. Sketch on a whiteboard, or let the AI draw an answer or a note as a diagram."),
+    id: "whiteboard",
+    label: t("Sketch"),
+    title: t("Map ideas out on a whiteboard."),
+    body: t("Draw with pen, highlighter, mind maps and study templates, or import a PDF to annotate on the page. Let the AI draw an answer or note as an editable diagram, or turn a sketch into an image, then export to PNG, SVG or PDF."),
     card: (
-      <div className="tl-card tl-card-make">
-        {/* 実物と同じ種類アイコン（page-kind-icon.tsx：スライドは Presentation、ホワイトボードは Shapes）。 */}
-        <div className="tl-slide">
-          <span className="tl-card-meta"><Presentation size={13} />{" "}{t("Slides")}</span>
-          <h4>{t("Why sunsets are red")}</h4>
-          <p>{t("Rayleigh scattering")}</p>
-        </div>
+      <div className="tl-card tl-card-make tl-card-board">
+        {/* 実物と同じ種類アイコン（page-kind-icon.tsx：ホワイトボードは Shapes）。 */}
         <div className="tl-diagram">
           <span className="tl-card-meta"><Shapes size={13} />{" "}{t("Whiteboard")}</span>
           <ol>
@@ -196,6 +194,34 @@ function useStations(): Station[] {
             <li>{t("Red remains")}</li>
           </ol>
         </div>
+        <ul className="tl-chips" aria-label={t("Whiteboard")}>
+          <li>{t("Mind map")}</li>
+          <li>{t("Import PDF")}</li>
+          <li>{t("Draw as diagram")}</li>
+          <li>{t("Turn into image")}</li>
+        </ul>
+      </div>
+    ),
+  },
+  {
+    id: "slides",
+    label: t("Present"),
+    title: t("Turn notes into slides ready to present."),
+    body: t("Present a note in one click, or generate a deck with AI from a topic, notes or a chat — outline first, then every slide. Refine layouts, themes and speaker notes, ask AI to restyle the deck, and export to PDF, PNG or PowerPoint."),
+    card: (
+      <div className="tl-card tl-card-make tl-card-slides">
+        {/* 実物と同じ種類アイコン（page-kind-icon.tsx：スライドは Presentation）。 */}
+        <div className="tl-slide">
+          <span className="tl-card-meta"><Presentation size={13} />{" "}{t("Slides")}</span>
+          <h4>{t("Why sunsets are red")}</h4>
+          <p>{t("Rayleigh scattering")}</p>
+        </div>
+        <ul className="tl-chips" aria-label={t("Slides")}>
+          <li>{t("Generate slides")}</li>
+          <li>{t("Restyle deck")}</li>
+          <li>{t("Speaker notes")}</li>
+          <li dir="ltr">PDF · PNG · PPTX</li>
+        </ul>
       </div>
     ),
   },
@@ -203,7 +229,7 @@ function useStations(): Station[] {
     id: "connect",
     label: t("Connect"),
     title: t("Give related chats one home."),
-    body: t("Group chats into a project, give it standing instructions, and attach the pages it should always have in mind."),
+    body: t("Group chats into a project with standing instructions and attach the notes, whiteboards or slides it should always keep in mind. On desktop, open chat and any page side by side."),
     card: (
       <div className="tl-card tl-card-project">
         <h4><Folder size={16} />{" "}{t("Physics 101")}</h4>
@@ -211,7 +237,11 @@ function useStations(): Station[] {
           <dt>{t("Instructions")}</dt>
           <dd className="tl-project-quote">{t("Explain with everyday examples. Quiz me at the end.")}</dd>
           <dt>{t("Reference pages")}</dt>
-          <dd><span><BookOpen size={13} />{" "}{t("Why sunsets are red")}</span><span><BookOpen size={13} />{" "}{t("Lens formula cheatsheet")}</span></dd>
+          <dd>
+            <span><BookOpen size={13} />{" "}{t("Why sunsets are red")}</span>
+            <span><Shapes size={13} />{" "}{t("Scattering diagram")}</span>
+            <span><Presentation size={13} />{" "}{t("Optics slides")}</span>
+          </dd>
           <dt>{t("Chats")}</dt>
           <dd><span><MessageSquareText size={13} />{" "}{t("Sunset colours")}</span><span><MessageSquareText size={13} />{" "}{t("Why is the ocean blue?")}</span><span><MessageSquareText size={13} />{" "}{t("Polarised sunglasses")}</span></dd>
         </dl>
@@ -222,7 +252,7 @@ function useStations(): Station[] {
     id: "find",
     label: t("Find"),
     title: t("Find it again, however you typed it."),
-    body: t("Search runs across chats, Workspace pages and attached files. Capitals, full-width letters, hiragana or katakana: it matches them all."),
+    body: t("Search runs across chats, notes, whiteboards, slides and attached files. Capitals, full-width letters, hiragana or katakana: it matches them all — and when semantic search is enabled, it can also find Workspace pages by meaning, even in different words or another language."),
     card: (
       <div className="tl-card tl-card-search">
         <div className="tl-search-box"><Search size={15} /><span>ｒａｙｌｅｉｇｈ</span><kbd>{t("full-width, lower-case")}</kbd></div>
@@ -242,7 +272,10 @@ function useFacts() {
   return [
   { title: t("No account needed"), body: t("Open it and start. Your chats and Workspace are tied to this browser.") },
   { title: t("Google or email sign-in, if you want it"), body: t("Sign in to carry the same chats and Workspace to another device.") },
-  { title: t("An assistant inside every page"), body: t("Ask about the page you are working on without leaving it.") },
+  { title: t("An assistant inside every page"), body: t("Ask about the note, whiteboard or slide deck you are working on — or keep chat and page open side by side on desktop.") },
+  { title: t("Share any page with a link"), body: t("Publish a one-way read-only link for a note and its subpages, a whiteboard or a presentation whenever you want to share it.") },
+  { title: t("AI characters and your own style"), body: t("Choose from 7 animated AI characters or upload your own icon, set custom instructions, switch light or dark mode, and use 17 languages.") },
+  { title: t("Free to start, with optional Pro"), body: t("Free chat and image allowances come built in, with an optional Pro plan for higher limits and more storage. Export your work anytime.") },
   ];
 }
 

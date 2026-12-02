@@ -30,6 +30,7 @@
 :root[data-theme="dark"] .tl-page .tl-card,
 :root[data-theme="dark"] .tl-page .tl-composer,
 :root[data-theme="dark"] .tl-page .tl-models li,
+:root[data-theme="dark"] .tl-page .tl-chips li,
 :root[data-theme="dark"] .tl-page .tl-proposal {
   background: var(--notion-surface);
 }
@@ -147,10 +148,12 @@ a.tl-brand { min-height: 44px; }
 
 .tl-card-ask, .tl-card-edit { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; background: var(--tl-soft); }
 .tl-bubble { max-width: 88%; padding: 10px 15px; border-radius: 18px 18px 4px 18px; background: var(--tl-ink); color: #fff; font-size: 15px; transform-origin: 100% 100%; }
+.tl-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .tl-file { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--tl-line); border-radius: 8px; background: #fff; font-size: 12px; }
 .tl-models { display: flex; flex-wrap: wrap; gap: 6px; align-self: stretch; margin-top: 8px !important; padding-top: 14px !important; border-top: 1px dashed var(--tl-line); }
-.tl-models li { padding: 3px 10px; border: 1px solid var(--tl-line); border-radius: 999px; background: #fff; color: var(--tl-muted); font-size: 12px; }
+.tl-models li, .tl-chips li { padding: 3px 10px; border: 1px solid var(--tl-line); border-radius: 999px; background: #fff; color: var(--tl-muted); font-size: 12px; }
 .tl-models li[data-current] { border-color: var(--tl-blue); color: var(--tl-blue-deep); }
+.tl-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .tl-card-answer p { margin-top: 10px; color: var(--tl-text); }
 .tl-card-answer strong { color: var(--tl-ink); font-weight: 650; }
@@ -210,12 +213,15 @@ a.tl-brand { min-height: 44px; }
 .tl-live .tl-station:not(.is-on) .tl-node::after { transform: scale(0); }
 .tl-live .tl-station:not(.is-on) .tl-card { opacity: 0; transform: translateY(22px) scale(0.98); }
 .tl-live .tl-card { transition: opacity 520ms ease, transform 520ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 300ms ease; }
-.tl-live .tl-station:not(.is-on) :is(.tl-bubble, .tl-file, .tl-models li, .tl-word, .tl-actions, .tl-proposal, .tl-card-note li, .tl-note-own, .tl-card-project dd span, .tl-card-search li, .tl-search-box > span, .tl-slide, .tl-diagram li) { animation: none; opacity: 0; }
+.tl-live .tl-station:not(.is-on) :is(.tl-bubble, .tl-file, .tl-models li, .tl-chips li, .tl-word, .tl-actions, .tl-proposal, .tl-card-note li, .tl-note-own, .tl-card-project dd span, .tl-card-search li, .tl-search-box > span, .tl-slide, .tl-diagram li) { animation: none; opacity: 0; }
 .tl-live .tl-station:not(.is-on) .tl-card-search mark { animation: none; background-size: 0 100%; }
 .tl-live .is-on .tl-bubble { animation: tl-pop 460ms 200ms cubic-bezier(0.3, 1.5, 0.5, 1) both; }
-.tl-live .is-on .tl-file { animation: tl-drop 420ms 560ms cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+.tl-live .is-on .tl-file { animation: tl-drop 420ms calc(560ms + var(--n, 0) * 120ms) cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+.tl-file:nth-child(2) { --n: 1; }
 .tl-live .is-on .tl-models li { animation: tl-rise-s 380ms calc(800ms + var(--n, 0) * 80ms) both; }
 .tl-models li:nth-child(2) { --n: 1; } .tl-models li:nth-child(3) { --n: 2; } .tl-models li:nth-child(4) { --n: 3; } .tl-models li:nth-child(5) { --n: 4; } .tl-models li:nth-child(6) { --n: 5; }
+.tl-live .is-on .tl-chips li { animation: tl-rise-s 380ms calc(750ms + var(--n, 0) * 80ms) both; }
+.tl-chips li:nth-child(2) { --n: 1; } .tl-chips li:nth-child(3) { --n: 2; } .tl-chips li:nth-child(4) { --n: 3; }
 .tl-live .is-on .tl-word { animation: tl-fade 260ms calc(350ms + var(--i) * 42ms) both; }
 .tl-live .is-on .tl-actions { animation: tl-rise-s 420ms 2400ms both; }
 .tl-live .is-on .tl-action-save { animation: tl-nudge 1.6s 3000ms ease-in-out 2; }
@@ -226,10 +232,10 @@ a.tl-brand { min-height: 44px; }
 .tl-card-note li:nth-child(2) { --n: 1; } .tl-card-note li:nth-child(3) { --n: 2; }
 .tl-live .is-on .tl-note-own { animation: tl-write 520ms 1150ms both; }
 .tl-live .is-on .tl-card-project dd span { animation: tl-fly 520ms calc(300ms + var(--n, 0) * 110ms) cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
-.tl-card-project dd:nth-of-type(2) span:nth-child(1) { --n: 1; } .tl-card-project dd:nth-of-type(2) span:nth-child(2) { --n: 2; }
-.tl-card-project dd:nth-of-type(3) span:nth-child(1) { --n: 3; } .tl-card-project dd:nth-of-type(3) span:nth-child(2) { --n: 4; } .tl-card-project dd:nth-of-type(3) span:nth-child(3) { --n: 5; }
+.tl-card-project dd:nth-of-type(2) span:nth-child(1) { --n: 1; } .tl-card-project dd:nth-of-type(2) span:nth-child(2) { --n: 2; } .tl-card-project dd:nth-of-type(2) span:nth-child(3) { --n: 3; }
+.tl-card-project dd:nth-of-type(3) span:nth-child(1) { --n: 4; } .tl-card-project dd:nth-of-type(3) span:nth-child(2) { --n: 5; } .tl-card-project dd:nth-of-type(3) span:nth-child(3) { --n: 6; }
 .tl-live .is-on .tl-slide { animation: tl-rise-s 460ms 300ms both; }
-.tl-live .is-on .tl-diagram li { animation: tl-fly 520ms calc(800ms + var(--n, 0) * 110ms) cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
+.tl-live .is-on .tl-diagram li { animation: tl-fly 520ms calc(300ms + var(--n, 0) * 110ms) cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
 .tl-diagram li:nth-child(2) { --n: 1; } .tl-diagram li:nth-child(3) { --n: 2; } .tl-diagram li:nth-child(4) { --n: 3; } .tl-diagram li:nth-child(5) { --n: 4; }
 .tl-live .is-on .tl-search-box > span { animation: tl-type 900ms 350ms steps(8) both; }
 .tl-live .is-on .tl-card-search li { animation: tl-rise-s 380ms calc(1350ms + var(--n, 0) * 130ms) both; }
@@ -238,7 +244,7 @@ a.tl-brand { min-height: 44px; }
 .tl-card-search li:nth-child(2) mark { --n: 1; } .tl-card-search li:nth-child(3) mark { --n: 2; }
 
 /* 補足と締め */
-.tl-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; padding-block: 56px; border-top: 1px solid var(--tl-line); }
+.tl-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 32px; padding-block: 56px; border-top: 1px solid var(--tl-line); }
 .tl-facts h3 { color: var(--tl-ink); font-size: 17px; font-weight: 650; letter-spacing: -0.015em; }
 .tl-facts p { margin-top: 6px; color: var(--tl-muted); font-size: 15px; }
 .tl-finale { position: relative; overflow: hidden; padding: clamp(56px, 9vw, 104px) 24px; border-radius: 28px; background: var(--tl-ink); color: #fff; text-align: center; }
