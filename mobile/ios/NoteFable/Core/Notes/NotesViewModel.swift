@@ -291,6 +291,12 @@ final class NotesViewModel {
         }
     }
 
+    /// 取消等待列表刷新后打开链接页面的任务（从侧栏点工作区回首页时与网页 cancelPending 一致）。
+    func cancelPendingLink() {
+        linkTask?.cancel()
+        linkTask = nil
+    }
+
     /// 切换工作区。[then] 只在真的切过去之后执行（已在目标工作区时立即执行）；
     /// 笔记存不上、留在笔记里，或另一个导航正在进行时不执行。
     func setWorkspace(_ workspace: Workspace, then: (@MainActor () -> Void)? = nil) {
@@ -1512,26 +1518,26 @@ final class NotesViewModel {
         let owner = identity
         if state.open?.id == pageId {
             if state.pages.first(where: { $0.id == pageId })?.locked == true { return false }
-            let handled = await pushOpenPageIcon?(pageId, icon) ?? false
-            if owner != identity { return false }
-            if !handled {
-                update { $0.iconError = true }
-                return false
-            }
-            update { state in
-                if var open = state.open, open.id == pageId {
-                    open.icon = icon
-                    state.open = open
+            if let bridge = pushOpenPageIcon {
+                let handled = await bridge(pageId, icon)
+                if owner != identity { return false }
+                if handled {
+                    update { state in
+                        if var open = state.open, open.id == pageId {
+                            open.icon = icon
+                            state.open = open
+                        }
+                        state.pages = state.pages.map { current in
+                            guard current.id == pageId else { return current }
+                            var next = current
+                            next.icon = icon
+                            return next
+                        }
+                    }
+                    refreshBacklinks?()
+                    return true
                 }
-                state.pages = state.pages.map { current in
-                    guard current.id == pageId else { return current }
-                    var next = current
-                    next.icon = icon
-                    return next
-                }
             }
-            refreshBacklinks?()
-            return true
         }
         if let pending = iconWrites[pageId] {
             pending.desired = icon
@@ -1548,6 +1554,18 @@ final class NotesViewModel {
         do {
             while write.dirty {
                 write.dirty = false
+                if state.open?.id == pageId {
+                    guard (await flushOpen()).ok else {
+                        if owner == identity {
+                            update {
+                                $0.iconError = true
+                                $0.notice = NotesError(.unsavedDraft)
+                            }
+                        }
+                        return false
+                    }
+                    guard owner == identity else { return false }
+                }
                 let written = try await noteIcons.setNoteIconWithPage(id: pageId, icon: write.desired)
                 let page = written.page
                 let applied = commit(owner) {
@@ -1559,6 +1577,7 @@ final class NotesViewModel {
                             next.version = page.version
                             return next
                         }
+                        if state.open?.id == pageId { state.open?.icon = page.icon }
                     }
                 }
                 if !applied { return false }
@@ -1568,7 +1587,12 @@ final class NotesViewModel {
             ok = true
             return true
         } catch {
-            if !isCancellation(error), owner == identity { update { $0.iconError = true } }
+            if !isCancellation(error), owner == identity {
+                update {
+                    $0.iconError = true
+                    if $0.open?.id == pageId { $0.notice = errorOf(.group, error) }
+                }
+            }
             return false
         }
     }

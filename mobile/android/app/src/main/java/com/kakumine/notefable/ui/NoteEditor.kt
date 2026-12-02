@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -238,6 +239,13 @@ class NoteEmbedBridge(
      */
     @JavascriptInterface
     fun canShowEditBar(): Boolean = true
+
+    /**
+     * 网页据此知道这个 App 可以在原生顶栏直接修改页面标题和图标（白板）：不再在画布左上角重复显示浮动标题条。
+     * 旧版 App 没有这个方法，网页保留浮动标题条兼容。
+     */
+    @JavascriptInterface
+    fun canEditPageMeta(): Boolean = true
 
     /** 编辑栏的操作（`window.notefableEmbed.edit`）。网页不会收的值不发；旧版网页没有这个函数时什么都不做。 */
     fun edit(command: EditCommand) {
@@ -1659,13 +1667,13 @@ fun NoteEditorScreen(
     /** 列表里这一篇（收藏、显示设置、锁定）；不在列表里时没有"…"菜单。 */
     page: NotePageSummary? = null,
     menu: NotePageMenuActions? = null,
-    onShare: (() -> Unit)? = null,
-    /** 编辑器上方的提示（上传因存储空间不够被拒绝时的 [StorageLimitPrompt]）。 */
-    prompt: (@Composable () -> Unit)? = null,
-    /** 原生顶栏点击页面图标修改（Emoji / 上传图片 / 移除）：通过桥路由到编辑器自动保存。 */
+    onRenamePage: (() -> Unit)? = null,
     onChangeIcon: ((String?) -> Unit)? = null,
     onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
     onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
+    /** 编辑器上方的提示（上传因存储空间不够被拒绝时的 [StorageLimitPrompt]）。 */
+    prompt: (@Composable () -> Unit)? = null,
     /** 幻灯片放映的开始 / 结束（放映中侧栏的滑动打开要关掉）。 */
     onPresentingChange: (Boolean) -> Unit = {},
     /** AI 生成幻灯片的向导盖在这个编辑器上（null 是没有）。网页里出来之后原生顶栏收起，返回键交给它。 */
@@ -1805,14 +1813,17 @@ fun NoteEditorScreen(
             }
             TopIconButton(Lucide.ChevronLeft, stringResource(R.string.all_notes), onBack, iconSize = 22.dp)
             Spacer(Modifier.width(8.dp))
+            val displayTitle = open.title.ifEmpty { stringResource(R.string.workspace) }
             val canChangeIcon = onChangeIcon != null && page?.locked != true && saveState != null
+            val canEditTopbarTitle = kind == PageKind.Whiteboard && page != null && !page.locked
             if (canChangeIcon) {
                 EmojiTriggerButton(
                     current = open.icon,
-                    onChange = { icon -> onChangeIcon(icon) },
-                    description = stringResource(R.string.em_change_icon),
+                    onChange = onChangeIcon,
+                    description = stringResource(R.string.em_change_icon_of, displayTitle),
                     modifier = Modifier.size(32.dp),
                     shape = RoundedCornerShape(6.dp),
+                    enabled = menu?.busy != true,
                     allowUpload = onUploadIcon != null,
                     onUploadImage = onUploadIcon,
                     onStorageLimit = onIconStorageLimit,
@@ -1820,12 +1831,33 @@ fun NoteEditorScreen(
             } else {
                 Box(Modifier.size(28.dp), Alignment.Center) { NoteIcon(open.icon, 15.sp, 15.dp, Sm.Muted, kind) }
             }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                open.title.ifEmpty { stringResource(R.string.workspace) },
-                modifier = Modifier.weight(1f),
-                color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Spacer(Modifier.width(if (canChangeIcon) 2.dp else 4.dp))
+            if (canEditTopbarTitle && onRenamePage != null) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(
+                            enabled = menu?.busy != true,
+                            onClickLabel = stringResource(R.string.pg_rename_page),
+                            onClick = onRenamePage,
+                        )
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        displayTitle,
+                        color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Text(
+                    displayTitle,
+                    modifier = Modifier.weight(1f),
+                    color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.width(8.dp))
             // 锁定中（网页 .notes-locked-button，手机只有锁的图标）：高 32、左右 8、圆角 6、Lock 14 灰；点一下解锁。
             if (page?.locked == true && menu != null) {

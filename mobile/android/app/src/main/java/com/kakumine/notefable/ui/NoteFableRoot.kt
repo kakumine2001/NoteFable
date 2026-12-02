@@ -473,7 +473,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     val switchWorkspace: (Workspace) -> Unit = { target ->
         // 网页从抽屉里切换时先关抽屉。
         closeDrawer()
-        notesViewModel.setWorkspace(target)
+        if (target == Workspace.Notes) notesViewModel.openWorkspaceFromSidebar()
+        else notesViewModel.setWorkspace(target)
     }
 
     ModalNavigationDrawer(
@@ -739,6 +740,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         noteStorageLimit = open.editor to limit
                     },
                     page = notes.pages.firstOrNull { it.id == open.id },
+                    onRenamePage = notes.pages.firstOrNull { it.id == open.id }?.let { target -> { dialog = NotesDialogState.RenamePage(target.copy(title = open.title.ifEmpty { target.title })) } },
                     menu = NotePageMenuActions(
                         error = notes.groupError,
                         busy = notes.busy,

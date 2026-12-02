@@ -184,11 +184,11 @@ button.whiteboard-zoom-value:hover { background: var(--notion-hover); }
 /* ---- 見た目のパネル（開始側、上から） ---- */
 .whiteboard-panel {
   position: absolute;
-  top: 64px;
+  top: 12px;
   inset-inline-start: 12px;
   z-index: 5;
   width: 244px;
-  max-height: calc(100% - 136px);
+  max-height: calc(100% - 84px);
   padding: 10px 10px 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -600,9 +600,20 @@ button.whiteboard-mindmap-badge:hover { background: var(--notion-hover); color: 
 .whiteboard.is-compact .whiteboard-toolbar { left: 8px; right: 72px; max-width: none; transform: none; justify-content: flex-start; }
 [dir="rtl"] .whiteboard.is-compact .whiteboard-toolbar { left: 72px; right: 8px; }
 .whiteboard.is-compact .whiteboard-toolbar .whiteboard-tool { width: 40px; height: 40px; }
-.whiteboard.is-compact .whiteboard-zoombar { top: 54px; inset-inline-start: 8px; inset-inline-end: auto; }
-.whiteboard.is-compact .whiteboard-zoombar .whiteboard-group { height: auto; }
-.whiteboard.is-compact .whiteboard-zoombar .whiteboard-tool { width: 36px; height: 36px; }
+.whiteboard.is-compact .whiteboard-zoombar {
+  top: 0;
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+  align-items: center;
+  padding: 8px;
+  max-width: calc(100% - 46px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.whiteboard.is-compact .whiteboard-zoombar::-webkit-scrollbar { display: none; }
+.whiteboard.is-compact .whiteboard-zoombar .whiteboard-group { height: 38px; }
+.whiteboard.is-compact .whiteboard-zoombar .whiteboard-tool { width: 34px; height: 34px; }
+.whiteboard.is-compact .whiteboard-zoombar .whiteboard-zoom-value { height: 34px; min-width: 46px; }
 .whiteboard.is-compact .whiteboard-panel {
   top: auto;
   bottom: calc(var(--wb-bottom) + 56px);
@@ -620,11 +631,23 @@ button.whiteboard-mindmap-badge:hover { background: var(--notion-hover); color: 
 }
 .whiteboard.is-compact .whiteboard-panel.is-collapsed .whiteboard-section { display: inline-block; vertical-align: top; margin: 0 10px 4px 0; }
 [dir="rtl"] .whiteboard.is-compact .whiteboard-panel.is-collapsed .whiteboard-section { margin: 0 0 4px 10px; }
-.whiteboard.is-compact .whiteboard-minimap { bottom: auto; top: 100px; width: 160px; height: 112px; inset-inline-start: 8px; }
+.whiteboard.is-compact .whiteboard-minimap { bottom: auto; top: 54px; width: 160px; height: 112px; inset-inline-start: 8px; }
 .whiteboard.is-compact .whiteboard-back-to-content,
+.whiteboard.is-compact .whiteboard-unlock,
 .whiteboard.is-compact .whiteboard-busy,
-.whiteboard.is-compact .whiteboard-notice { top: 100px; }
+.whiteboard.is-compact .whiteboard-notice { top: 54px; }
 .whiteboard.is-compact .whiteboard-ai-slot { bottom: var(--wb-bottom); inset-inline-end: 8px; }
+
+/* ---- 古いネイティブアプリ互換（canEditPageMeta 未対応時のみキャンバス内に題名バーを出す） ---- */
+.whiteboard.has-title:not(.is-compact) .whiteboard-panel { top: 64px; max-height: calc(100% - 136px); }
+.whiteboard.is-compact.has-title .whiteboard-zoombar { top: 54px; inset-inline-start: 8px; padding: 0; max-width: none; overflow-x: visible; }
+.whiteboard.is-compact.has-title .whiteboard-zoombar .whiteboard-group { height: auto; }
+.whiteboard.is-compact.has-title .whiteboard-zoombar .whiteboard-tool { width: 36px; height: 36px; }
+.whiteboard.is-compact.has-title .whiteboard-minimap { top: 100px; }
+.whiteboard.is-compact.has-title .whiteboard-back-to-content,
+.whiteboard.is-compact.has-title .whiteboard-unlock,
+.whiteboard.is-compact.has-title .whiteboard-busy,
+.whiteboard.is-compact.has-title .whiteboard-notice { top: 100px; }
 
 /* 文字を編集しているときの Excalidraw のテキスト入力は、自前のパネルより下に置く */
 .whiteboard .excalidraw-textEditorContainer { z-index: 3; }

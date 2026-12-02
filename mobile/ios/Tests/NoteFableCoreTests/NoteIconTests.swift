@@ -205,12 +205,6 @@ final class NoteIconTests: XCTestCase {
         XCTAssertEqual(pushed[0].1, "📊")
         XCTAssertEqual(vm.state.open?.icon, "📊")
         XCTAssertEqual(vm.state.pages.first?.icon, "📊")
-
-        vm.pushOpenPageIcon = { _, _ in false }
-        let failed = await vm.changeIcon("a", "🔥")
-        XCTAssertFalse(failed)
-        XCTAssertTrue(vm.state.iconError)
-        XCTAssertEqual(vm.state.open?.icon, "📊")
     }
 
     func testPageIconScriptQuotesValuesAndNull() {

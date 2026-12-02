@@ -490,6 +490,13 @@ class NotesViewModel(
         }
     }
 
+    /** 从侧栏点工作区：已在工作区且打开着页面时先保存再回到工作区首页；否则切到工作区。 */
+    fun openWorkspaceFromSidebar() {
+        linkJob?.cancel()
+        if (_state.value.workspace == Workspace.Notes && _state.value.open != null) closeNote()
+        else setWorkspace(Workspace.Notes)
+    }
+
     /**
      * 打开笔记。[title] / [icon] / [kind] 给不在已读列表里的笔记用（检索结果：列表可能还没读过）；
      * 笔记已不存在时编辑器会报 missing，和网页一样回到列表。
@@ -1269,26 +1276,27 @@ class NotesViewModel(
         val owner = identity
         if (_state.value.open?.id == pageId) {
             if (_state.value.pages.firstOrNull { it.id == pageId }?.locked == true) return false
-            val handled = try {
-                pushOpenPageIcon?.invoke(pageId, icon) == true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                false
+            val bridge = pushOpenPageIcon
+            if (bridge != null) {
+                val handled = try {
+                    bridge.invoke(pageId, icon)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    false
+                }
+                if (owner != identity) return false
+                if (handled) {
+                    _state.update { s ->
+                        s.copy(
+                            open = s.open?.let { if (it.id == pageId) it.copy(icon = icon) else it },
+                            pages = s.pages.map { if (it.id == pageId) it.copy(icon = icon) else it },
+                        )
+                    }
+                    refreshBacklinks?.invoke()
+                    return true
+                }
             }
-            if (owner != identity) return false
-            if (!handled) {
-                _state.update { it.copy(iconError = true) }
-                return false
-            }
-            _state.update { s ->
-                s.copy(
-                    open = s.open?.let { if (it.id == pageId) it.copy(icon = icon) else it },
-                    pages = s.pages.map { if (it.id == pageId) it.copy(icon = icon) else it },
-                )
-            }
-            refreshBacklinks?.invoke()
-            return true
         }
         iconWrites[pageId]?.let { pending ->
             pending.desired = icon
@@ -1301,10 +1309,22 @@ class NotesViewModel(
         try {
             while (write.dirty) {
                 write.dirty = false
+                if (_state.value.open?.id == pageId) {
+                    if (!flushOpen().ok) {
+                        if (owner == identity) _state.update { it.copy(iconError = true, notice = NotesError(NotesError.Kind.UnsavedDraft)) }
+                        return false
+                    }
+                    if (owner != identity) return false
+                }
                 val written = noteIcons.setNoteIconWithPage(pageId, write.desired)
                 val page = written.page
                 val applied = commit(owner) {
-                    _state.update { s -> s.copy(pages = s.pages.map { if (it.id == pageId) it.copy(icon = page.icon, version = page.version) else it }) }
+                    _state.update { s ->
+                        s.copy(
+                            pages = s.pages.map { if (it.id == pageId) it.copy(icon = page.icon, version = page.version) else it },
+                            open = s.open?.let { if (it.id == pageId) it.copy(icon = page.icon) else it },
+                        )
+                    }
                 }
                 if (!applied) return false
                 written.json?.let { json -> notifyPageUpdated?.invoke(pageId, json) }
@@ -1315,7 +1335,14 @@ class NotesViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (owner == identity) _state.update { it.copy(iconError = true) }
+            if (owner == identity) {
+                _state.update { s ->
+                    s.copy(
+                        iconError = true,
+                        notice = if (s.open?.id == pageId) errorOf(NotesError.Kind.Group, e) else s.notice,
+                    )
+                }
+            }
             return false
         } finally {
             if (iconWrites[pageId] === write) iconWrites.remove(pageId)

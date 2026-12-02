@@ -331,12 +331,13 @@ enum NoteEmbedScripts {
     /// `canOpenChat()` 告诉网页这个 App 会处理 `openChat`（笔记下方反向链接里的聊天；旧版没有，网页不列聊天）；
     /// `canShowSlidesWizard()` 告诉网页这个 App 会处理 AI 生成幻灯片的向导（`slidesWizard`；旧版没有，AI 面板不显示「生成幻灯片」）。
     /// `canShowEditBar()` 告诉网页这个 App 自己画编辑栏（`editState` / `editMenus`；网页不再显示浮动格式工具栏和块选择的浮动栏）。
+    /// `canEditPageMeta()` 告诉网页这个 App 可以在原生顶栏直接修改页面标题和图标（白板不再在画布左上角重复显示浮动标题条）。
     static func bootstrap(handler: String, appIcon: String?, language: String, theme: String? = nil) -> String {
         "(function(){var icon=\(quote(appIcon ?? "")),lang=\(quote(language));window.NoteFableNative={" +
             "postMessage:function(json){window.webkit.messageHandlers[\(quote(handler))].postMessage(String(json))}," +
             "appIcon:function(){return icon},language:function(){return lang},canOpenPage:function(){return true}," +
             "canShowStorageLimit:function(){return true},canShowUsageLimit:function(){return true},canPresent:function(){return true},canSaveFile:function(){return true}," +
-            "canOpenChat:function(){return true},canShowSlidesWizard:function(){return true},canShowAiGenerate:function(){return true},canShowPptxImport:function(){return true},canShowEditBar:function(){return true}" +
+            "canOpenChat:function(){return true},canShowSlidesWizard:function(){return true},canShowAiGenerate:function(){return true},canShowPptxImport:function(){return true},canShowEditBar:function(){return true},canEditPageMeta:function(){return true}" +
             (theme.map { ",theme:function(){return \(quote($0))}" } ?? "") +
             "}})()"
     }

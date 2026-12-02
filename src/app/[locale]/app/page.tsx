@@ -25,6 +25,7 @@ import type { FormEvent } from "react";
 import type { ChatProject } from "@/components/chat-actions";
 import { ChatSidebar } from "@/components/chat-sidebar";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
+import { TopbarPageTitle } from "@/components/topbar-page-title";
 import { ChatMessage } from "@/components/chat-message";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
@@ -251,7 +252,16 @@ export default function Home() {
 
   function changeWorkspace(view: WorkspaceView) {
     const url = new URL(window.location.href);
-    if (view === (url.searchParams.get("view") === "pages" ? "pages" : "chat")) return;
+    const currentView: WorkspaceView = url.searchParams.get("view") === "pages" ? "pages" : "chat";
+    if (view === currentView) {
+      if (view === "pages") {
+        setSidebarOpen(false);
+        if (!notesList || Boolean(notes.openingId) || Boolean(url.searchParams.get("page"))) {
+          openNotesList();
+        }
+      }
+      return;
+    }
     cancelReveal();
     notes.cancelPending();
     if (view === "pages") {
@@ -525,6 +535,7 @@ export default function Home() {
   }
 
   function openNotesList() {
+    cancelReveal();
     notes.cancelPending();
     const url = new URL(window.location.href);
     // すでに URL がホームを指しているなら、履歴は積まずに表示だけ合わせる。
@@ -2532,7 +2543,6 @@ export default function Home() {
   };
   const sidebar = workspaceView === "pages" ? (
     <NotesSidebar pages={notes.pages} activeId={notes.openingId ?? (notesList ? null : notes.activeId)} busy={notes.busy}
-      home={notesList && !notes.openingId} onHome={() => { setSidebarOpen(false); openNotesList(); }}
       onCreate={(request) => { setSidebarOpen(false); createNote(request); }}
       onGenerate={(opts) => { setSidebarOpen(false); generatePage(opts); }}
       onImportPptx={(placement) => { setSidebarOpen(false); importPptx(placement); }} onImport={(files) => void importMarkdownFiles(files)} onSearch={() => setSearchOpen(true)} onSelect={(id) => { setSidebarOpen(false); openNote(id); }}
@@ -2693,6 +2703,15 @@ export default function Home() {
             <div className={`min-w-0 sm:block ${showPhoneTitle ? "" : "hidden"}`}>
               <div className="topbar-crumbs flex items-center gap-1.5 text-[13.5px] text-[var(--notion-muted)]">
                 {/* パンくず（Notion と同じく祖先のページを左から）。スマホは幅がないので今のページだけ。 */}
+                {workspaceView === "pages" && !notesList && (
+                  <span className="notes-breadcrumb hidden min-w-0 items-center gap-1 sm:flex">
+                    <button type="button" className="notes-breadcrumb-link" onClick={openNotesList} title={t("Workspace")}>
+                      <LayoutGrid size={14} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">{t("Workspace")}</span>
+                    </button>
+                    <ChevronRight size={13} aria-hidden="true" className="rtl-mirror shrink-0 text-[var(--notion-faint)]" />
+                  </span>
+                )}
                 {workspaceView === "pages" && !notesList && activeAncestors.map((page) => <span key={page.id} className="notes-breadcrumb hidden min-w-0 items-center gap-1 sm:flex">
                   <button type="button" className="notes-breadcrumb-link" onClick={() => openNote(page.id)}
                     onPointerEnter={(event) => { if (event.pointerType !== "touch") notes.prefetch(page.id, false); }}
@@ -2703,17 +2722,31 @@ export default function Home() {
                   </button>
                   <ChevronRight size={13} aria-hidden="true" className="rtl-mirror shrink-0 text-[var(--notion-faint)]" />
                 </span>)}
-                {workspaceView === "pages" && (notesList
-                  ? <LayoutGrid size={15} className="shrink-0 text-[var(--notion-muted)]" aria-hidden="true" />
-                  : notes.active
-                    ? <PageTopbarIcon key={notes.active.page.id} icon={notes.active.content.icon} kind={activeSummary?.kind}
-                      disabled={notes.busy || activeSummary?.locked === true}
-                      onChange={(icon) => void notes.changeIcon(notes.active!.page.id, icon)} />
-                    : <PageKindIcon kind={activeSummary?.kind} size={15} className="shrink-0 topbar-kind-icon" />)}
-                {workspaceView === "chat" && activeSession && (
-                  <ChatTopbarIcon key={activeSession.id} icon={activeSession.icon} onChange={(icon) => changeSessionIcon(activeSession.id, icon)} />
+                {workspaceView === "pages" && !notesList && notes.active && pageKindOf(activeSummary?.kind ? activeSummary : notes.active.page) === "whiteboard" ? (
+                  <TopbarPageTitle
+                    key={notes.active.page.id}
+                    kind="whiteboard"
+                    title={notes.active.content.title}
+                    icon={notes.active.content.icon}
+                    editable={!notes.busy && !(activeSummary ? pageSettingsOf(activeSummary).locked : Boolean(notes.active.page.locked))}
+                    onTitleChange={(title) => { if (notes.active && title !== notes.active.content.title) notes.active.edit({ ...notes.active.content, title }); }}
+                    onIconChange={(icon) => { if (notes.active && icon !== notes.active.content.icon) notes.active.edit({ ...notes.active.content, icon }); }}
+                  />
+                ) : (
+                  <>
+                    {workspaceView === "pages" && (notesList
+                      ? <LayoutGrid size={15} className="shrink-0 text-[var(--notion-muted)]" aria-hidden="true" />
+                      : notes.active
+                        ? <PageTopbarIcon key={notes.active.page.id} icon={notes.active.content.icon} kind={activeSummary?.kind}
+                          disabled={notes.busy || (activeSummary ? pageSettingsOf(activeSummary).locked : Boolean(notes.active.page.locked))}
+                          onChange={(icon) => void notes.changeIcon(notes.active!.page.id, icon)} />
+                        : <PageKindIcon kind={activeSummary?.kind} size={15} className="shrink-0 topbar-kind-icon" />)}
+                    {workspaceView === "chat" && activeSession && (
+                      <ChatTopbarIcon key={activeSession.id} icon={activeSession.icon} onChange={(icon) => changeSessionIcon(activeSession.id, icon)} />
+                    )}
+                    <span className="topbar-current-title truncate">{workspaceView === "pages" ? (!notesList && notes.active?.content.title) || t("Workspace") : activeTitle}</span>
+                  </>
                 )}
-                <span className="topbar-current-title truncate">{workspaceView === "pages" ? (!notesList && notes.active?.content.title) || t("Workspace") : activeTitle}</span>
               </div>
             </div>
           </div>

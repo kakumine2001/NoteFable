@@ -319,7 +319,11 @@ private struct DrawerPanel: View {
             ForEach(DrawerSection.allCases, id: \.self) { item in
                 let selected = section == item
                 Button {
-                    router.selectTab(item == .chat ? .chat : .workspace)
+                    if item == .chat {
+                        router.selectTab(.chat)
+                    } else {
+                        router.selectWorkspaceFromSidebar()
+                    }
                 } label: {
                     HStack(spacing: 11) {
                         LucideIcon(
