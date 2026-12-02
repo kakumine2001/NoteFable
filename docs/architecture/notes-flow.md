@@ -38,7 +38,7 @@
 
 ## 编辑器与数据
 
-Notes、聊天与头像共用 `emoji-picker-react` 的完整 Unicode 表情选择器，打开时才加载，支持英文搜索、分类、最近使用和肤色。表情以单个 Unicode 字素保存，包含旗帜、键帽和组合表情；原生显示受设备字体支持范围限制。头像照片与封面的现有上传流程保留，不提供独立的图标素材库。
+Notes、聊天与头像共用 `emoji-picker-react` 的完整 Unicode 表情选择器，打开时才加载，支持 14 种语言本地化搜索（印尼语、阿拉伯语、土耳其语使用英文关键词搜索并保留本地化界面）、分类、最近使用和肤色。表情以单个 Unicode 字素保存，包含旗帜、键帽和组合表情；原生显示受设备字体支持范围限制。头像照片与封面的现有上传流程保留，不提供独立的图标素材库。
 
 **页面图标也可以是上传的图片**（仿 Notion 的 Emoji / Upload 两个标签页）：页面标题上方和侧栏行首的图标选择器（`EmojiPopover` / `FloatingEmojiPopover` 传 `allowUpload`）多一个“上传”标签页，选的图片经封面同一个接口 `POST /api/pages/covers`（JPEG/PNG/WebP/GIF、按文件头判断、最大 4 MiB）保存，`icon` 存同样形式的键 `upload:page-covers/<用户ID>/<uuid>.<ext>`。`validateNoteContent` 接受“单个 emoji 或这种键”；新建、自动保存（PATCH 带 `icon`）、`PUT /api/pages/:id/icon`、复制和历史恢复都像封面一样先 `assertCoverOwner`（只能用自己目录下的键）再在事务里 `claimCover`（把 `StoredFile` 的行设为使用中）。显示统一走 `NoteIcon`（`src/components/note-icon.tsx`）：emoji 原样，图片是 `/api/pages/covers?key=` 的 `<img>`（1em 四方、圆角 3）；公开分享页走 `/s/:token/cover?page=<id>&kind=icon`（只返回该公开页面自己的图标图片）。只能放文字的地方（AI 新建提案的标题前缀等）用 `noteIconText`，图片图标不显示。AI 的 `propose_note_create` 只接受 emoji 图标。聊天会话图标和 Callout 的 emoji 不变，仍只能是 emoji。
 
@@ -123,7 +123,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 - **侧栏与手机首页。** 每个项目和各类型分区只列最上位的页面，子页面缩进在父页面下（与项目内的缩进和细线相同）。每行都有展开箭头，没有子页面时展开显示 “No pages inside”；展开状态存在本机（`notefable:note-pages-expanded:v1`，侧栏与手机首页共用），打开的页面的祖先总会展开。侧栏页面行右侧提供 “+”（Add a page inside，在该页面里新建子页面并打开）和 “…” 菜单（Rename（未锁定时）、Add to / Remove from Favorites、Move to、Move to Trash）；Favorites 行在未锁定时同样提供快捷重命名图标和取消收藏按钮。未打开或已冲洗草稿的页面重命名走 `PUT /api/pages/:id/title`（并使 `version` 递增、同步向量索引），打开且可编辑时由 `useNotePages.renamePage` 直接走当前页编辑保存。拖动重排时，放下的页面成为目标页面的兄弟（同一父页面、同一项目）。
 - **收藏。** `favoritedAt` 非空即为收藏，侧栏和手机首页最上方的 Favorites 按收藏时间列出；从页面菜单或 Favorites 行的按钮移除。
 - **页面菜单（上部栏的 “…”）。** 按功能分组排列：① 收藏（Add to / Remove from Favorites）、锁定（Lock page）；② 样式（Style：Default / Serif / Mono 字体、Small text、Full width 合并在一组，仅笔记，iOS 收在“样式”子菜单里）；③ 放映与分享（Present 仅笔记/幻灯片，见 [slides.md](slides.md#放映)；Share 公开分享，从顶栏收进菜单，支持公开的类型都有）；④ 历史与页面管理（Version history 版本历史，从顶栏收进菜单；Duplicate；Add a page inside；Move to）；⑤ AI 转换（Draw as diagram、Generate slides，仅笔记，见 [chat-flow.md](chat-flow.md#画成图draw-as-diagram) 与 [slides.md](slides.md#ai-生成幻灯片)）；⑥ 导入与导出（Export Markdown 仅笔记；Import PowerPoint 与幻灯片导出仅幻灯片，iOS 导出收在“导出”子菜单）；⑦ 报告与删除（Report AI content 仅 AI 写过的页面 `aiUpdatedAt` 非空；Move to Trash）。设置存在 `fullWidth`、`smallText`、`font`、`locked` 列，由 `PUT /api/pages/:id/settings` 单独保存，不增加 `version`，不会和自动保存冲突；`NotesWorkspace` 根据一览里这篇的设置给 `.notes-workspace` 加 `is-full-width`、`is-small-text`、`notes-font-serif`/`notes-font-mono` 和 `is-locked`，`/note-embed` 同样生效。
-- **锁定。** 锁定后编辑器、标题、图标和封面在界面上不可编辑，上部栏显示 “Locked” 按钮，点击即解锁。这是防止误改的界面保护，不是权限：服务端的保存接口、AI 编辑案的适用都不检查它。
+- **锁定。** 锁定后编辑器、标题、图标和封面在界面上不可编辑，上部栏显示 “Locked” 按钮，点击即解锁。这是防止误改的保护，不是权限：普通笔记的保存接口与手动应用 AI 编辑案不检查锁定；白板和幻灯片的保存会检查锁定并在冲突时返回 423 `PAGE_LOCKED`（相同内容的重试可无写入成功）；AI 面板开启“自动应用”时也会在服务端检查锁定，对锁定页面的编辑返回 409 并保持提案待确认。
 - **移动（Move to）。** 移动对话框列出项目（移到该项目的最上层，并脱离父页面）和页面树（移到该页面之下；自己和自己的子孙不列出，可按标题筛选）。
 - **复制（Duplicate）。** 先保存这篇及其子页面未保存的编辑，再由 `POST /api/pages/:id/duplicate` 在一个事务里复制整棵子树（最多 100 篇，超过返回 400）：标题、图标、封面、正文、页面设置和项目照抄，最上位的标题加 “ (1)”，收藏、历史和 AI 对话不复制；复制件排在原页面的后面，响应带回全部页面的新 `position`。
 - **Trash。** 移入 Trash 时整棵子树用同一个 `deletedAt` 一起移入（响应的 `ids` 是全部被移入的页面）。Trash 列表只显示每批的最上位页面；复原时把同一时刻一起移入的子孙一起复原（中间隔着另一时刻移入的页面时，那之下的不复原），父页面仍在 Trash 或已被删除时复原到最上位，父页面还在时跟随父页面当前的项目。永久删除一篇时，Trash 里它的子孙一起删除。

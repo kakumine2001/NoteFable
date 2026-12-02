@@ -30,7 +30,7 @@
 10. [ios.md](ios.md) — iOS PR 检查、App Store Connect / TestFlight 自动打包上传与云端签名
     - [ios-native.md](ios-native.md) — Swift / SwiftUI 客户端的结构、与 Android 的对应、现状与上线前还缺的部分
 11. [i18n.md](i18n.md) — 17 种界面语言（含阿拉伯语 RTL）、自动检测、语言 Cookie、账号同步与原生多语言生成
-12. [billing.md](billing.md) — 月额 Pro（Stripe 与 Google Play 订阅、30 天免费试用）、各档位用量上限和定价依据
+12. [billing.md](billing.md) — 月额 Pro（Stripe、Google Play 与 App Store 订阅、30 天免费试用）、各档位用量上限和定价依据
 
 ## 一张图先记住整个项目
 
