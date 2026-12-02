@@ -7,6 +7,7 @@ import { ReorderRowButton } from "@/components/reorder-row-button";
 import type { ReorderRequest } from "@/lib/list-order";
 import { ChatActions, type ChatAction, type ChatProject } from "@/components/chat-actions";
 import { SidebarFooter } from "@/components/sidebar-footer";
+import { SidebarInlineRename } from "@/components/sidebar-inline-rename";
 import { NoteFableLogo } from "@/components/app-icon";
 import { WorkspaceNav, type WorkspaceView } from "@/components/workspace-nav";
 import { rowName } from "@/lib/view-transition";
@@ -115,7 +116,13 @@ export function ChatSidebar({
   usePickerBackToClose(picker !== null, closePicker);
   const pickerSession = picker ? sessions.find((session) => session.id === picker.id) : undefined;
   const [action, setAction] = useState<ChatAction | null>(null);
+  const [inlineRename, setInlineRename] = useState<{ scope: "session" | "project"; id: string } | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  function startInlineRename(target: { scope: "session" | "project"; id: string }) {
+    setPicker(null);
+    setAction(null);
+    setInlineRename(target);
+  }
   // SSR（静的出力）と初期描画を一致させつつ、端末に保存したセクション折りたたみを購読する。
   const sectionsCollapsed = useSyncExternalStore(
     subscribeCollapsedSections,
@@ -137,10 +144,11 @@ export function ChatSidebar({
   function renderRow(session: Session) {
     const active = activeSessionId === session.id;
     const menuOpen = action?.kind === "menu" && action.session.id === session.id;
+    const isRenaming = inlineRename?.scope === "session" && inlineRename.id === session.id;
     return (
       <div
         key={session.id}
-        className={`notion-session-row chat-session-row vt-row group${active ? " is-active" : ""}${menuOpen ? " is-menu-open" : ""}`}
+        className={`notion-session-row chat-session-row vt-row group${active ? " is-active" : ""}${menuOpen ? " is-menu-open" : ""}${isRenaming ? " is-renaming" : ""}`}
         style={rowName(`crow-${session.id}`)}
         data-order-id={session.id}
         data-order-scope="chat"
@@ -162,41 +170,55 @@ export function ChatSidebar({
             ? <span className="notes-row-icon" aria-hidden="true">{session.icon}</span>
             : <MessageSquareText size={15} strokeWidth={1.75} className="chat-row-default-icon" aria-hidden="true" />}
         </button>
-        <ReorderRowButton
-          id={session.id}
-          title={session.title}
-          scope="chat"
-          ids={ordered.filter((item) => (session.pinned ? item.pinned : !item.pinned && item.projectId === session.projectId)).map((item) => item.id)}
-          onMove={onReorder}
-          onOpen={() => onLoad(session.id)}
-          className="flex min-w-0 flex-1 items-center py-2 ps-1 pe-2.5 text-start"
-          onMoveProject={async (projectId) => {
-            const ok = await onUpdate(session.id, { projectId, pinned: false });
-            if (ok && projectId) {
-              setSectionOpen("projects", true);
-              setCollapsed((state) => ({ ...state, [projectId]: false }));
-            } else if (ok) {
-              setSectionOpen("chats", true);
-            }
-            return ok;
-          }}
-        >
-          <span className="truncate text-[14px] leading-5">{session.title}</span>
-        </ReorderRowButton>
-        <span className="sidebar-row-actions">
-          <button
-            type="button"
-            className="notion-row-action chat-more-button"
-            aria-label={t("Actions for {title}", { title: session.title })}
-            aria-haspopup="dialog"
-            onClick={(event) => {
-              setPicker(null);
-              setAction({ kind: "menu", session, anchor: event.currentTarget.getBoundingClientRect() });
+        {isRenaming ? (
+          <SidebarInlineRename
+            key={`session:${session.id}`}
+            initialValue={session.title}
+            label={t("Chat name")}
+            maxLength={120}
+            onCommit={(title) => onUpdate(session.id, { title })}
+            onClose={() => setInlineRename(null)}
+          />
+        ) : (
+          <ReorderRowButton
+            id={session.id}
+            title={session.title}
+            scope="chat"
+            ids={ordered.filter((item) => (session.pinned ? item.pinned : !item.pinned && item.projectId === session.projectId)).map((item) => item.id)}
+            onMove={onReorder}
+            onOpen={() => onLoad(session.id)}
+            onDoubleClick={() => startInlineRename({ scope: "session", id: session.id })}
+            className="flex min-w-0 flex-1 items-center py-2 ps-1 pe-2.5 text-start"
+            onMoveProject={async (projectId) => {
+              const ok = await onUpdate(session.id, { projectId, pinned: false });
+              if (ok && projectId) {
+                setSectionOpen("projects", true);
+                setCollapsed((state) => ({ ...state, [projectId]: false }));
+              } else if (ok) {
+                setSectionOpen("chats", true);
+              }
+              return ok;
             }}
           >
-            <MoreHorizontal size={15} strokeWidth={1.8} />
-          </button>
-        </span>
+            <span className="truncate text-[14px] leading-5">{session.title}</span>
+          </ReorderRowButton>
+        )}
+        {!isRenaming && (
+          <span className="sidebar-row-actions">
+            <button
+              type="button"
+              className="notion-row-action chat-more-button"
+              aria-label={t("Actions for {title}", { title: session.title })}
+              aria-haspopup="dialog"
+              onClick={(event) => {
+                setPicker(null);
+                setAction({ kind: "menu", session, anchor: event.currentTarget.getBoundingClientRect() });
+              }}
+            >
+              <MoreHorizontal size={15} strokeWidth={1.8} />
+            </button>
+          </span>
+        )}
       </div>
     );
   }
@@ -271,48 +293,71 @@ export function ChatSidebar({
           {projectsOpen && projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{projectError}</p>}
           {projectsOpen && projects.map((project) => {
             const projectMenuOpen = action?.kind === "projectMenu" && action.project.id === project.id;
+            const isRenaming = inlineRename?.scope === "project" && inlineRename.id === project.id;
             return (
               <div key={project.id}>
-                <div className={`notion-session-row chat-project-row sidebar-project-row group${projectMenuOpen ? " is-menu-open" : ""}`} data-chat-project-drop={project.id}>
-                  <button
-                    type="button"
-                    className="chat-project-toggle"
-                    aria-expanded={!collapsed[project.id]}
-                    title={projectHint(project, t) ? `${project.name} · ${projectHint(project, t)}` : project.name}
-                    onClick={() => setCollapsed((state) => ({ ...state, [project.id]: !state[project.id] }))}
-                  >
-                    <ChevronRight size={12.5} strokeWidth={1.9} className={`sidebar-chevron rtl-mirror${!collapsed[project.id] ? " is-open" : ""}`} />
-                    <Folder size={15} strokeWidth={1.75} className="shrink-0 text-[var(--notion-muted)]" />
-                    <span className="truncate text-[14px] font-medium">{project.name}</span>
-                    {projectHint(project, t) && (
-                      <>
-                        <ScrollText size={12} className="chat-project-hint" aria-hidden="true" />
-                        <span className="sr-only">({projectHint(project, t)})</span>
-                      </>
-                    )}
-                  </button>
-                  <span className="sidebar-row-actions">
+                <div className={`notion-session-row chat-project-row sidebar-project-row group${projectMenuOpen ? " is-menu-open" : ""}${isRenaming ? " is-renaming" : ""}`} data-chat-project-drop={project.id}>
+                  {isRenaming ? (
+                    <div className="chat-project-toggle is-renaming-project">
+                      <ChevronRight size={12.5} strokeWidth={1.9} className={`sidebar-chevron rtl-mirror${!collapsed[project.id] ? " is-open" : ""}`} />
+                      <Folder size={15} strokeWidth={1.75} className="shrink-0 text-[var(--notion-muted)]" />
+                      <SidebarInlineRename
+                        key={`project:${project.id}`}
+                        initialValue={project.name}
+                        label={t("Project name")}
+                        maxLength={60}
+                        normalize="group"
+                        onCommit={(name) => onProject("PATCH", name, project.id)}
+                        onClose={() => setInlineRename(null)}
+                      />
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      className="notion-row-action chat-more-button"
-                      aria-label={t("New chat in {name}", { name: project.name })}
-                      title={t("New chat in this project")}
-                      onClick={() => {
-                        setCollapsed((state) => ({ ...state, [project.id]: false }));
-                        onCreateInProject(project.id);
+                      className="chat-project-toggle"
+                      aria-expanded={!collapsed[project.id]}
+                      title={projectHint(project, t) ? `${project.name} · ${projectHint(project, t)}` : project.name}
+                      onClick={() => setCollapsed((state) => ({ ...state, [project.id]: !state[project.id] }))}
+                      onDoubleClick={(event) => {
+                        event.preventDefault();
+                        startInlineRename({ scope: "project", id: project.id });
                       }}
                     >
-                      <Plus size={14.5} strokeWidth={1.9} />
+                      <ChevronRight size={12.5} strokeWidth={1.9} className={`sidebar-chevron rtl-mirror${!collapsed[project.id] ? " is-open" : ""}`} />
+                      <Folder size={15} strokeWidth={1.75} className="shrink-0 text-[var(--notion-muted)]" />
+                      <span className="truncate text-[14px] font-medium">{project.name}</span>
+                      {projectHint(project, t) && (
+                        <>
+                          <ScrollText size={12} className="chat-project-hint" aria-hidden="true" />
+                          <span className="sr-only">({projectHint(project, t)})</span>
+                        </>
+                      )}
                     </button>
-                    <button
-                      type="button"
-                      className="notion-row-action chat-more-button"
-                      aria-label={t("Actions for project {name}", { name: project.name })}
-                      onClick={(event) => setAction({ kind: "projectMenu", project, anchor: event.currentTarget.getBoundingClientRect() })}
-                    >
-                      <MoreHorizontal size={15} strokeWidth={1.8} />
-                    </button>
-                  </span>
+                  )}
+                  {!isRenaming && (
+                    <span className="sidebar-row-actions">
+                      <button
+                        type="button"
+                        className="notion-row-action chat-more-button"
+                        aria-label={t("New chat in {name}", { name: project.name })}
+                        title={t("New chat in this project")}
+                        onClick={() => {
+                          setCollapsed((state) => ({ ...state, [project.id]: false }));
+                          onCreateInProject(project.id);
+                        }}
+                      >
+                        <Plus size={14.5} strokeWidth={1.9} />
+                      </button>
+                      <button
+                        type="button"
+                        className="notion-row-action chat-more-button"
+                        aria-label={t("Actions for project {name}", { name: project.name })}
+                        onClick={(event) => setAction({ kind: "projectMenu", project, anchor: event.currentTarget.getBoundingClientRect() })}
+                      >
+                        <MoreHorizontal size={15} strokeWidth={1.8} />
+                      </button>
+                    </span>
+                  )}
                 </div>
                 {!collapsed[project.id] && (
                   <div className="notes-group-members">
@@ -363,7 +408,17 @@ export function ChatSidebar({
           action={action}
           projects={projects}
           onClose={() => setAction(null)}
-          onAction={setAction}
+          onAction={(next) => {
+            if (next.kind === "rename") {
+              startInlineRename({ scope: "session", id: next.session.id });
+              return;
+            }
+            if (next.kind === "renameProject") {
+              startInlineRename({ scope: "project", id: next.project.id });
+              return;
+            }
+            setAction(next);
+          }}
           onUpdate={onUpdate}
           onDelete={onDelete}
           onProject={onProject}
