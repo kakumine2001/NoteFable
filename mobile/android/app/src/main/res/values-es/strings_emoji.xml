@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">No se pudo cambiar el icono. Inténtalo de nuevo.</string>
     <string name="em_loading">Cargando emojis…</string>
     <string name="em_load_failed">No se pudieron cargar los emojis.</string>
+    <string name="em_upload">Subir</string>
+    <string name="em_uploading">Subiendo…</string>
+    <string name="em_upload_hint">Funcionan mejor las imágenes cuadradas de al menos 280 × 280 píxeles. JPEG, PNG, WebP o GIF, hasta 4 MB.</string>
+    <string name="em_upload_too_large">Las imágenes deben pesar 4 MB o menos.</string>
+    <string name="em_upload_failed">Error al subir el archivo. Inténtalo de nuevo.</string>
+    <string name="em_change_icon">Cambiar icono</string>
 </resources>

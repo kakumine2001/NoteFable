@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">Das Icon konnte nicht geändert werden. Versuche es erneut.</string>
     <string name="em_loading">Emojis werden geladen…</string>
     <string name="em_load_failed">Emojis konnten nicht geladen werden.</string>
+    <string name="em_upload">Hochladen</string>
+    <string name="em_uploading">Wird hochgeladen…</string>
+    <string name="em_upload_hint">Am besten eignen sich quadratische Bilder ab 280 × 280 Pixel. JPEG, PNG, WebP oder GIF, bis 4 MB.</string>
+    <string name="em_upload_too_large">Bilder dürfen höchstens 4 MB groß sein.</string>
+    <string name="em_upload_failed">Hochladen fehlgeschlagen. Versuche es erneut.</string>
+    <string name="em_change_icon">Icon ändern</string>
 </resources>

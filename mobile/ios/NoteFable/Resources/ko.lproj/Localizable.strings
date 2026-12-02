@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "아이콘을 변경하지 못했어요. 다시 시도해 주세요.";
 "em_loading" = "이모지 불러오는 중…";
 "em_load_failed" = "이모지를 불러오지 못했어요.";
+"em_upload" = "업로드";
+"em_uploading" = "업로드 중…";
+"em_upload_hint" = "280 × 280픽셀 이상의 정사각형 이미지가 가장 좋습니다. JPEG, PNG, WebP 또는 GIF, 최대 4MB.";
+"em_upload_too_large" = "이미지는 4MB 이하여야 합니다.";
+"em_upload_failed" = "업로드하지 못했어요. 다시 시도해 주세요.";
+"em_change_icon" = "아이콘 변경";
 
 /* strings_export.xml */
 "answer_options" = "답변 옵션";

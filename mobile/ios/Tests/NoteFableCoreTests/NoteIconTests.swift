@@ -181,4 +181,42 @@ final class NoteIconTests: XCTestCase {
         XCTAssertTrue(freshResult)
         XCTAssertEqual(vm.state.pages.map(\.icon), ["🎲"])
     }
+
+    @MainActor
+    func testOpenPageIconChangeRoutesThroughEditorBridge() async {
+        let putCalls = NotesTestBox(0)
+        var pushed: [(String, String?)] = []
+        let vm = await notesVm(NotesTestIcons { _, _ in
+            putCalls.value += 1
+            throw ApiException(status: 500, message: "should not call PUT for open page")
+        })
+        vm.openNote("a")
+        await notesSettle()
+
+        vm.pushOpenPageIcon = { id, icon in
+            pushed.append((id, icon))
+            return true
+        }
+        let ok = await vm.changeIcon("a", "📊")
+        XCTAssertTrue(ok)
+        XCTAssertEqual(putCalls.value, 0)
+        XCTAssertEqual(pushed.count, 1)
+        XCTAssertEqual(pushed[0].0, "a")
+        XCTAssertEqual(pushed[0].1, "📊")
+        XCTAssertEqual(vm.state.open?.icon, "📊")
+        XCTAssertEqual(vm.state.pages.first?.icon, "📊")
+
+        vm.pushOpenPageIcon = { _, _ in false }
+        let failed = await vm.changeIcon("a", "🔥")
+        XCTAssertFalse(failed)
+        XCTAssertTrue(vm.state.iconError)
+        XCTAssertEqual(vm.state.open?.icon, "📊")
+    }
+
+    func testPageIconScriptQuotesValuesAndNull() {
+        XCTAssertTrue(NoteEmbedScripts.pageIcon("🔥").contains("e.pageIcon(\"🔥\")===true"))
+        XCTAssertTrue(NoteEmbedScripts.pageIcon(nil).contains("e.pageIcon(null)===true"))
+        let upload = "upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"
+        XCTAssertTrue(NoteEmbedScripts.pageIcon(upload).contains(upload))
+    }
 }

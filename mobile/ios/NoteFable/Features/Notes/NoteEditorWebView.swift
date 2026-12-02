@@ -64,6 +64,10 @@ final class NoteEditorPool {
         app.notes.notifyPageSettings = { [weak self] page in
             self?.pageSettings(NoteFableJson.encodeToString(page))
         }
+        app.notes.pushOpenPageIcon = { [weak self] _, icon in
+            guard let controller = self?.controller, controller.isLoaded else { return false }
+            return await controller.pageIcon(icon)
+        }
     }
 
     func obtainController(app: AppEnvironment, router: AppRouter) -> (controller: NoteEditorController, token: Int) {
@@ -1399,6 +1403,16 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
     func pageSettings(_ pageJson: String) {
         run(NoteEmbedScripts.pageSettings(pageJson))
+    }
+
+    func pageIcon(_ icon: String?) async -> Bool {
+        guard isLoaded, let webView else { return false }
+        do {
+            let result = try await webView.evaluateJavaScript(NoteEmbedScripts.pageIcon(icon))
+            return (result as? Bool) == true || (result as? NSNumber)?.boolValue == true
+        } catch {
+            return false
+        }
     }
 
     func appIcon(_ value: String?) {

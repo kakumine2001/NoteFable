@@ -461,6 +461,16 @@ class NoteEmbedBridge(
         webView?.evaluateJavascript(pageSettingsScript(pageJson), null)
     }
 
+    /** 原生顶栏或侧栏改了当前打开页面的图标：交给网页编辑器自动保存（window.notefableEmbed.pageIcon）。 */
+    suspend fun pageIcon(icon: String?): Boolean {
+        val view = webView ?: return false
+        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            view.evaluateJavascript(pageIconScript(icon)) { result ->
+                if (cont.isActive) cont.resumeWith(Result.success(result == "true"))
+            }
+        }
+    }
+
     /** 抽屉或回收站里改了别的页面（改名、换图标、复原）：让开着的笔记重读下方的反向链接。 */
     fun refreshBacklinks() {
         webView?.evaluateJavascript(REFRESH_BACKLINKS_SCRIPT, null)
@@ -482,6 +492,10 @@ class NoteEmbedBridge(
 
         fun pageSettingsScript(pageJson: String) =
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageSettings==='function')e.pageSettings(${JSONObject.quote(pageJson)})})()"
+
+        /** 页面图标作为 JSON 字符串字面量传过去（null 为移除）；返回网页是否接下。 */
+        fun pageIconScript(icon: String?) =
+            "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageIcon==='function')return e.pageIcon(${icon?.let { JsonPrimitive(it).toString() } ?: "null"})===true;return false})()"
 
         /** 图标作为字符串字面量传过去；默认标志传 null。 */
         fun appIconScript(icon: String?) =
@@ -1645,6 +1659,10 @@ fun NoteEditorScreen(
     onShare: (() -> Unit)? = null,
     /** 编辑器上方的提示（上传因存储空间不够被拒绝时的 [StorageLimitPrompt]）。 */
     prompt: (@Composable () -> Unit)? = null,
+    /** 原生顶栏点击页面图标修改（Emoji / 上传图片 / 移除）：通过桥路由到编辑器自动保存。 */
+    onChangeIcon: ((String?) -> Unit)? = null,
+    onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     /** 幻灯片放映的开始 / 结束（放映中侧栏的滑动打开要关掉）。 */
     onPresentingChange: (Boolean) -> Unit = {},
     /** AI 生成幻灯片的向导盖在这个编辑器上（null 是没有）。网页里出来之后原生顶栏收起，返回键交给它。 */
@@ -1783,9 +1801,23 @@ fun NoteEditorScreen(
                 Spacer(Modifier.width(12.dp))
             }
             TopIconButton(Lucide.ChevronLeft, stringResource(R.string.all_notes), onBack, iconSize = 22.dp)
-            Spacer(Modifier.width(12.dp))
-            Box(Modifier.size(20.dp), Alignment.Center) { NoteIcon(open.icon, 15.sp, 15.dp, Sm.Muted, kind) }
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
+            val canChangeIcon = onChangeIcon != null && page?.locked != true && host.readyCount > 0
+            if (canChangeIcon) {
+                EmojiTriggerButton(
+                    current = open.icon,
+                    onChange = { icon -> onChangeIcon(icon) },
+                    description = stringResource(R.string.em_change_icon),
+                    modifier = Modifier.size(32.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    allowUpload = onUploadIcon != null,
+                    onUploadImage = onUploadIcon,
+                    onStorageLimit = onIconStorageLimit,
+                ) { NoteIcon(open.icon, 16.sp, 15.dp, Sm.Muted, kind) }
+            } else {
+                Box(Modifier.size(28.dp), Alignment.Center) { NoteIcon(open.icon, 15.sp, 15.dp, Sm.Muted, kind) }
+            }
+            Spacer(Modifier.width(4.dp))
             Text(
                 open.title.ifEmpty { stringResource(R.string.workspace) },
                 modifier = Modifier.weight(1f),

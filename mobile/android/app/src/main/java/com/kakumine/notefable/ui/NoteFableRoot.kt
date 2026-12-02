@@ -525,6 +525,13 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         onDeleteGroup = { dialog = NotesDialogState.DeleteGroup(it) },
                         onOpenTrash = notesViewModel::openTrash,
                         onChangeIcon = { page, icon -> scope.launch { notesViewModel.changeIcon(page.id, icon) } },
+                        onUploadIcon = notesViewModel::uploadNoteIcon,
+                        onIconStorageLimit = { limit ->
+                            notes.open?.let { open ->
+                                noteUsageLimit = null
+                                noteStorageLimit = open.editor to limit
+                            }
+                        },
                         modifier = Modifier.weight(1f),
                         onSearch = openSearch,
                         reorder = noteReorder,
@@ -719,11 +726,18 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         }
                         notesViewModel.revealInEditor = bridge?.let { b -> { target -> b.reveal(target) } }
                         notesViewModel.refreshBacklinks = bridge?.let { b -> { b.refreshBacklinks() } }
+                        notesViewModel.pushOpenPageIcon = bridge?.let { b -> { _, icon -> b.pageIcon(icon) } }
                     },
                     onExportFile = saveExportFile,
                     // 抽屉、检索、向导、统一 AI 生成或导入窗口盖在白板上时不在画图，两侧照常能返回（关掉它们）。
                     drawing = drawingEditor == open.editor && !drawerState.isOpen && !searchOpen && notes.slidesWizard == null && notes.aiGenerate == null && notes.pptxImport == null,
                     onChatLink = { link -> openChatLink(link, viewModel, notesViewModel) },
+                    onChangeIcon = { icon -> scope.launch { notesViewModel.changeIcon(open.id, icon) } },
+                    onUploadIcon = notesViewModel::uploadNoteIcon,
+                    onIconStorageLimit = { limit ->
+                        noteUsageLimit = null
+                        noteStorageLimit = open.editor to limit
+                    },
                     page = notes.pages.firstOrNull { it.id == open.id },
                     menu = NotePageMenuActions(
                         error = notes.groupError,

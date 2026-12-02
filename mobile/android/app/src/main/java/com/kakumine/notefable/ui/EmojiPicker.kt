@@ -93,14 +93,23 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.kakumine.notefable.R
+import com.kakumine.notefable.data.ApiException
 import com.kakumine.notefable.data.EmojiCatalog
 import com.kakumine.notefable.data.EmojiIcon
 import com.kakumine.notefable.data.EmojiItem
 import com.kakumine.notefable.data.EmojiShape
+import com.kakumine.notefable.data.MAX_NOTE_ICON_BYTES
+import com.kakumine.notefable.data.NoteIcons
 import com.kakumine.notefable.data.PrefsRecentEmojiStore
 import com.kakumine.notefable.data.SkinTone
 import com.kakumine.notefable.data.pushRecentEmoji
+import com.kakumine.notefable.data.shrinkNoteIconImage
 import com.kakumine.notefable.data.unifiedToEmoji
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
+import android.content.Intent
+import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -178,12 +187,23 @@ private class FloatingPosition(private val margin: Int, private val gap: Int) : 
  * 点外面或按返回键关闭（网页：外侧点击、Esc、手机的"返回"）。
  */
 @Composable
-fun EmojiPopover(current: String?, onChange: (String?) -> Unit, onClose: () -> Unit, removeLabel: String? = null) {
+fun EmojiPopover(
+    current: String?,
+    onChange: (String?) -> Unit,
+    onClose: () -> Unit,
+    removeLabel: String? = null,
+    allowUpload: Boolean = false,
+    onUploadImage: (suspend (ByteArray, String, String) -> String)? = null,
+    onStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
+) {
     val configuration = LocalConfiguration.current
     val size = EmojiPopoverSize.of(configuration.screenWidthDp.dp, configuration.screenHeightDp.dp)
     val density = LocalDensity.current
     val provider = remember(density) { with(density) { FloatingPosition(12.dp.roundToPx(), 6.dp.roundToPx()) } }
     val label = stringResource(R.string.em_choose)
+    val showUpload = allowUpload && onUploadImage != null
+    var tab by remember { mutableStateOf(0) } // 0 = Emoji, 1 = Upload
+    val emojiCurrent = if (NoteIcons.imagePath(current) != null) null else current
     // .notes-popover 的 motion-menu-enter：120ms ease-out，从透明、下移 4、缩小到 .98 开始（和 LanguageSelect 相同）。
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) { enter.animateTo(1f, tween(120, easing = CssEaseOut)) }
@@ -203,7 +223,169 @@ fun EmojiPopover(current: String?, onChange: (String?) -> Unit, onClose: () -> U
                 .background(Sm.Surface)
                 .semantics { contentDescription = label },
         ) {
-            EmojiPickerBody(current, onChange, onClose, pickerHeight = size.pickerHeight, removeLabel = removeLabel)
+            Column(Modifier.fillMaxWidth()) {
+                if (showUpload) {
+                    IconPickerTabs(tab = tab, onSelect = { tab = it })
+                }
+                if (showUpload && tab == 1) {
+                    IconUploadBody(
+                        hasImage = NoteIcons.imagePath(current) != null,
+                        onUploadImage = onUploadImage,
+                        onStorageLimit = onStorageLimit,
+                        onChange = onChange,
+                        onClose = onClose,
+                    )
+                } else {
+                    EmojiPickerBody(emojiCurrent, onChange, onClose, pickerHeight = size.pickerHeight, removeLabel = removeLabel)
+                }
+            }
+        }
+    }
+}
+
+private class PickPageIconImage : ActivityResultContracts.GetContent() {
+    override fun createIntent(context: Context, input: String): Intent =
+        super.createIntent(context, input).putExtra(
+            Intent.EXTRA_MIME_TYPES,
+            arrayOf("image/jpeg", "image/png", "image/webp", "image/gif"),
+        )
+}
+
+@Composable
+private fun IconPickerTabs(tab: Int, onSelect: (Int) -> Unit) {
+    val borderColor = Sm.Border
+    Row(
+        Modifier.fillMaxWidth().height(36.dp)
+            .drawBehind { drawLine(borderColor, Offset(0f, size.height - 1.dp.toPx()), Offset(size.width, size.height - 1.dp.toPx()), 1.dp.toPx()) }
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(stringResource(R.string.em_emoji), stringResource(R.string.em_upload)).forEachIndexed { index, title ->
+            val selected = tab == index
+            Box(
+                Modifier.height(28.dp).clip(RoundedCornerShape(5.dp))
+                    .background(if (selected) Sm.Hover else Color.Transparent)
+                    .clickable { onSelect(index) }
+                    .padding(horizontal = 10.dp)
+                    .semantics { this.selected = selected; role = Role.Tab },
+                Alignment.Center,
+            ) {
+                Text(title, color = if (selected) Sm.Ink else Sm.Muted, fontSize = 13.sp, fontWeight = if (selected) FontWeight(600) else FontWeight(500))
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconUploadBody(
+    hasImage: Boolean,
+    onUploadImage: suspend (ByteArray, String, String) -> String,
+    onStorageLimit: ((StorageLimitInfo) -> Unit)?,
+    onChange: (String?) -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val systemText = rememberSystemText()
+    val tooLargeText = stringResource(R.string.em_upload_too_large)
+    val failedText = stringResource(R.string.em_upload_failed)
+    var uploading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(PickPageIconImage()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        error = null
+        uploading = true
+        scope.launch {
+            try {
+                val read = withContext(Dispatchers.IO) {
+                    val mime = context.contentResolver.getType(uri) ?: "image/png"
+                    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    } ?: "icon.png"
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = stream.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_NOTE_ICON_BYTES) return@use null
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    }
+                    if (bytes == null) null else shrinkNoteIconImage(bytes, mime, name)
+                }
+                if (read == null) {
+                    error = tooLargeText
+                    return@launch
+                }
+                if (read.bytes.size > MAX_NOTE_ICON_BYTES) {
+                    error = tooLargeText
+                    return@launch
+                }
+                val cover = onUploadImage(read.bytes, read.fileName, read.mimeType)
+                onChange(cover)
+                onClose()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (e.isStorageLimit && e.used != null && e.limit != null) {
+                    onStorageLimit?.invoke(StorageLimitInfo(e.tier ?: "guest", e.used, e.limit))
+                }
+                error = e.message?.takeIf { it.isNotBlank() }?.let { systemText.localize(it) } ?: failedText
+            } catch (_: Throwable) {
+                error = failedText
+            } finally {
+                uploading = false
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxWidth().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(6.dp))
+                .border(1.dp, Sm.BorderStrong, RoundedCornerShape(6.dp))
+                .background(Sm.Surface)
+                .clickable(enabled = !uploading) { picker.launch("image/*") }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            LucideIcon(Lucide.Upload, 14.dp, if (uploading) Sm.Muted else Sm.Text)
+            Text(
+                stringResource(if (uploading) R.string.em_uploading else R.string.app_icon_upload_image),
+                color = if (uploading) Sm.Muted else Sm.Text,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight(500),
+            )
+        }
+        Text(
+            stringResource(R.string.em_upload_hint),
+            color = Sm.Muted,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            textAlign = TextAlign.Center,
+        )
+        if (hasImage) {
+            Box(
+                Modifier.height(30.dp).clip(RoundedCornerShape(5.dp))
+                    .clickable(enabled = !uploading) { onChange(null); onClose() }
+                    .padding(horizontal = 10.dp),
+                Alignment.Center,
+            ) {
+                Text(stringResource(R.string.em_remove), color = Sm.Muted, fontSize = 13.sp, fontWeight = FontWeight(500))
+            }
+        }
+        error?.let { message ->
+            Text(message, color = Color(0xFFB91C1C), fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
         }
     }
 }
@@ -667,6 +849,9 @@ fun EmojiTriggerButton(
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(4.dp),
     enabled: Boolean = true,
     removeLabel: String? = null,
+    allowUpload: Boolean = false,
+    onUploadImage: (suspend (ByteArray, String, String) -> String)? = null,
+    onStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -679,7 +864,17 @@ fun EmojiTriggerButton(
         Alignment.Center,
     ) {
         content()
-        if (open) EmojiPopover(current, onChange = onChange, onClose = { open = false }, removeLabel = removeLabel)
+        if (open) {
+            EmojiPopover(
+                current = current,
+                onChange = onChange,
+                onClose = { open = false },
+                removeLabel = removeLabel,
+                allowUpload = allowUpload,
+                onUploadImage = onUploadImage,
+                onStorageLimit = onStorageLimit,
+            )
+        }
     }
 }
 

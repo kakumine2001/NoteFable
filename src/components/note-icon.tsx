@@ -1,7 +1,11 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
+import { useT } from "@/components/i18n-provider";
+import { PageKindIcon } from "@/components/page-kind-icon";
 import { noteIconImageUrl } from "@/lib/note-icon";
+import type { PageKind } from "@/types/notes";
 
 // ノートのアイコン。絵文字はそのまま、アップロード画像は所有者確認付きの API から読む <img> にする。
 // アイコンがないときは fallback（ファイルのアイコンなど）を出す。imageUrl を渡すと、その URL の画像にする（公開ページ用）。
@@ -12,4 +16,30 @@ export function NoteIcon({ icon, fallback = null, imageUrl }: { icon: string | n
   if (src) return <img src={src} alt="" draggable={false} loading="lazy" decoding="async" className="note-icon-image" />;
   if (!icon) return <>{fallback}</>;
   return <>{icon}</>;
+}
+
+// 上部バーのページ題名横のアイコン。ノート・ホワイトボード・スライドのどれでもここから絵文字 / 画像アイコンを替えられる。
+export function PageTopbarIcon({ icon, kind, disabled = false, onChange }: {
+  icon: string | null | undefined;
+  kind?: PageKind;
+  disabled?: boolean;
+  onChange: (icon: string | null) => void;
+}) {
+  const t = useT();
+  const [position, setPosition] = useState<FloatingPosition | null>(null);
+  const open = position !== null && !disabled;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  usePickerBackToClose(open, () => setPosition(null));
+  return (
+    <span className="chat-icon-wrap">
+      <button type="button" className="chat-icon-button" disabled={disabled} aria-label={t("Change icon")} title={t("Change icon")}
+        aria-haspopup="dialog" aria-expanded={open} ref={triggerRef}
+        onClick={(event) => setPosition(open ? null : floatingPositionFor(event.currentTarget.getBoundingClientRect()))}>
+        <NoteIcon icon={icon} fallback={<PageKindIcon kind={kind} size={15} className="shrink-0 topbar-kind-icon" />} />
+      </button>
+      {open && position && (
+        <FloatingEmojiPopover position={position} trigger={triggerRef} current={icon ?? null} allowUpload onChange={onChange} onClose={() => setPosition(null)} />
+      )}
+    </span>
+  );
 }

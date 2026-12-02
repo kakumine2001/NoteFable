@@ -357,6 +357,9 @@ class NotesViewModel(
     /** 没打开着的一篇的收藏、显示设置、锁定变了：交给常驻 WebView 缓存里的一览（window.notefableEmbed.pageSettings）。由界面在根上设置。 */
     var notifyPageSettings: ((NotePageSummary) -> Unit)? = null
 
+    /** 原生顶栏或侧栏改了当前打开页面的图标：交给网页编辑器自动保存（window.notefableEmbed.pageIcon）。由界面在编辑器挂上时设置。 */
+    var pushOpenPageIcon: (suspend (pageId: String, icon: String?) -> Boolean)? = null
+
     private var loadJob: Job? = null
     private var navigationJob: Job? = null
     private var trashJob: Job? = null
@@ -1251,20 +1254,47 @@ class NotesViewModel(
     /** 每篇笔记同一时刻只有一个 PUT：中途再选的图标合并成下一次请求，响应按顺序写进列表，版本号不会倒退。 */
     private val iconWrites = HashMap<String, IconWrite>()
 
+    /** 上传自定义页面图标图片（`POST /api/pages/covers`），返回 `upload:page-covers/...` 键。 */
+    suspend fun uploadNoteIcon(bytes: ByteArray, fileName: String, mimeType: String): String =
+        noteIcons.uploadNoteIcon(bytes, fileName, mimeType)
+
     /**
-     * 侧栏里改笔记图标（网页 use-note-pages.ts 的 changeIcon，只用于没打开的笔记）。成功后列表换成服务端的图标和版本号；
-     * 失败返回 false 并在侧栏显示"Could not change the icon. Try again."。
-     * 同一篇的请求串行：前一个还没回来时只记下最新的选择，等它回来再发（中间的选择不发）；所有调用者拿到整串的结果。
+     * 改页面图标（网页 use-note-pages.ts 的 changeIcon）：
+     * - 当前正打开的页面走编辑器桥（window.notefableEmbed.pageIcon）进入自动保存，避免与编辑器的版本号冲突；
+     * - 未打开的页面走 `PUT /api/pages/:id/icon`，同一篇串行合并。
      * 只在主线程调用。
      */
     suspend fun changeIcon(pageId: String, icon: String?): Boolean {
         _state.update { it.copy(iconError = false) }
+        val owner = identity
+        if (_state.value.open?.id == pageId) {
+            if (_state.value.pages.firstOrNull { it.id == pageId }?.locked == true) return false
+            val handled = try {
+                pushOpenPageIcon?.invoke(pageId, icon) == true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                false
+            }
+            if (owner != identity) return false
+            if (!handled) {
+                _state.update { it.copy(iconError = true) }
+                return false
+            }
+            _state.update { s ->
+                s.copy(
+                    open = s.open?.let { if (it.id == pageId) it.copy(icon = icon) else it },
+                    pages = s.pages.map { if (it.id == pageId) it.copy(icon = icon) else it },
+                )
+            }
+            refreshBacklinks?.invoke()
+            return true
+        }
         iconWrites[pageId]?.let { pending ->
             pending.desired = icon
             pending.dirty = true
             return pending.done.await()
         }
-        val owner = identity
         val write = IconWrite(icon)
         iconWrites[pageId] = write
         var ok = false

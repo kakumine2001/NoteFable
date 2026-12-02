@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Impossible de changer l’icône. Réessayez.";
 "em_loading" = "Chargement des émojis…";
 "em_load_failed" = "Impossible de charger les émojis.";
+"em_upload" = "Importer";
+"em_uploading" = "Importation…";
+"em_upload_hint" = "Les images carrées d’au moins 280 × 280 pixels conviennent le mieux. JPEG, PNG, WebP ou GIF, jusqu’à 4 Mo.";
+"em_upload_too_large" = "Les images doivent faire 4 Mo ou moins.";
+"em_upload_failed" = "Échec de l’importation. Réessayez.";
+"em_change_icon" = "Changer d’icône";
 
 /* strings_export.xml */
 "answer_options" = "Options de la réponse";

@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">ไม่สามารถเปลี่ยนไอคอนได้ กรุณาลองอีกครั้ง</string>
     <string name="em_loading">กำลังโหลดอิโมจิ…</string>
     <string name="em_load_failed">ไม่สามารถโหลดอิโมจิได้</string>
+    <string name="em_upload">อัปโหลด</string>
+    <string name="em_uploading">กำลังอัปโหลด…</string>
+    <string name="em_upload_hint">แนะนำรูปสี่เหลี่ยมจัตุรัสขนาดอย่างน้อย 280 × 280 พิกเซล รองรับ JPEG, PNG, WebP หรือ GIF ไม่เกิน 4 MB</string>
+    <string name="em_upload_too_large">รูปภาพต้องมีขนาดไม่เกิน 4 MB</string>
+    <string name="em_upload_failed">อัปโหลดไม่สำเร็จ กรุณาลองอีกครั้ง</string>
+    <string name="em_change_icon">เปลี่ยนไอคอน</string>
 </resources>

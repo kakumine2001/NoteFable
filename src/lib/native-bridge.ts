@@ -1,5 +1,7 @@
 import { isLocale, type Locale } from "@/lib/i18n/locale";
 import { isImageIcon, parseCharacterIcon, saveAppIcon, toCharacterIcon } from "@/lib/app-icon";
+import { isEmojiIcon } from "@/lib/emoji-icon";
+import { uploadedCoverPath } from "@/lib/note-document";
 import { parseThemePreference, saveThemePreference, type ThemePreference } from "@/lib/theme";
 import { pageSettingsOf, type NotePage, type NotePageSummary, type NoteSaveStatus, type PageKind } from "@/types/notes";
 import { isPageKind } from "@/lib/page-kinds";
@@ -97,6 +99,8 @@ export type EmbedApi = {
   pageSettings: (page: unknown) => boolean;
   // アプリの設定でアイコンを替えたとき、その値（絵文字 1 つか画像の data URL。null か空文字は既定のロゴ）を渡す。
   appIcon: (icon: unknown) => boolean;
+  // アプリの頂欄・サイドバーから開いているページのアイコンを替える（絵文字 1 つ、アップロード画像のキー、または null / 空文字で解除）。
+  pageIcon: (icon: unknown) => boolean;
   // 開いているページの中で、検索で一致したブロック（ノート）・要素（ホワイトボード）まで動かす（URL の reveal と同じ）。
   // 開き直さずに済むよう、すでに開いているページの検索結果を選んだときにアプリが呼ぶ。ID の形でなければ false。
   reveal: (target: unknown) => boolean;
@@ -555,7 +559,15 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateCommand | null
   };
 }
 
-export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, prefetch, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, edit = dispatchEditCommand, editBar = applyEditBarInset, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
+// アプリから渡されたページアイコンを確かめる。null・空文字は解除（null）、絵文字 1 つまたはアップロード画像のキーはそのまま、それ以外は undefined。
+export function parsePageIcon(value: unknown): string | null | undefined {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string") return undefined;
+  if (isEmojiIcon(value) || uploadedCoverPath(value)) return value;
+  return undefined;
+}
+
+export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, pageIcon, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, prefetch, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, edit = dispatchEditCommand, editBar = applyEditBarInset, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
   flush: () => Promise<boolean>;
   reveal?: (target: string) => void;
   language?: (locale: Locale) => Promise<boolean>;
@@ -564,6 +576,7 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
   openHistory: () => void;
   pageUpdated?: (page: NotePage) => void;
   pageSettings?: (page: PageMetaUpdate) => void;
+  pageIcon?: (icon: string | null) => boolean;
   // 既定では web の設定と同じ場所（この WebView の localStorage）に書き、表示中のアイコンをその場で替える。
   appIcon?: (icon: string | null) => unknown;
   slides?: (command: SlidesCommand) => void;
@@ -625,6 +638,12 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
       if (icon === undefined) return false;
       appIcon(icon);
       return true;
+    },
+    pageIcon(value) {
+      if (!pageIcon) return false;
+      const icon = parsePageIcon(value);
+      if (icon === undefined) return false;
+      return pageIcon(icon);
     },
     slides(value) {
       const command = parseSlidesCommand(value);

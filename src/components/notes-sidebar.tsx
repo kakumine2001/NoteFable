@@ -234,7 +234,15 @@ export function NotesSidebar({ pages, activeId, busy, home, onHome, onCreate, on
             </button>
           </div>
           {favoritesOpen && favorites.map((page) => <div key={page.id} className={`notion-session-row group ${activeId === page.id ? "is-active" : ""}`} data-page-kind={page.kind}>
-            <span className="chat-row-icon-button" aria-hidden="true"><span className="notes-row-icon"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={15} strokeWidth={1.75} />} /></span></span>
+            <button type="button" disabled={busy || page.locked === true} className="chat-row-icon-button" aria-label={t("Change icon of {title}", { title: page.title })} title={t("Change icon")}
+              aria-haspopup="dialog" aria-expanded={picker?.id === page.id}
+              onClick={(event) => {
+                triggerRef.current = event.currentTarget;
+                const position = floatingPositionFor(event.currentTarget.getBoundingClientRect());
+                setPicker(picker?.id === page.id ? null : { id: page.id, position });
+              }}>
+              <span className="notes-row-icon" aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={15} strokeWidth={1.75} />} /></span>
+            </button>
             <button type="button" disabled={busy} onClick={() => onSelect(page.id)}
               onPointerEnter={(event) => { if (event.pointerType !== "touch") onPrefetch?.(page.id, false); }}
               onPointerLeave={() => onCancelPrefetch?.(page.id)}

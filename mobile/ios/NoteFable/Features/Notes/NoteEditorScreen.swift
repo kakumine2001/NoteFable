@@ -25,6 +25,7 @@ struct NoteEditorScreen: View {
     /// 网页编辑器导出、正交给“存储到文件”的文件（ViewModel 拼好的临时文件），和是否正显示着保存位置的选择。
     @State private var savingFile: ExportedFile? = nil
     @State private var savingFileOpen = false
+    @State private var pickingIcon = false
 
     /// `dialog` 是笔记页的对话框状态：“…”菜单的“移动到”“移到回收站”经它打开窗口。
     init(open: OpenNote, dialog: Binding<NotesDialogState?>) {
@@ -273,10 +274,33 @@ struct NoteEditorScreen: View {
     }
 
     private func titleBlock(kind: PageKind, saveState: String?) -> some View {
+        let notes = app.notes
+        let locked = notes.state.pages.first(where: { $0.id == open.id })?.locked == true
         let statusText = noteSaveStateText(saveState)
         return VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 6) {
-                NFIconTile(emoji: open.icon, fallback: pageKindIcon(kind), box: 16, glyph: 13)
+            HStack(spacing: 4) {
+                Button {
+                    pickingIcon.toggle()
+                } label: {
+                    NFIconTile(emoji: open.icon, fallback: pageKindIcon(kind), box: 26, glyph: 14)
+                }
+                .buttonStyle(.pressable(background: pickingIcon ? Sm.hover : Color.clear, cornerRadius: 6))
+                .disabled(locked)
+                .accessibilityLabel(L("em_change_icon"))
+                .emojiPicker(
+                    isPresented: $pickingIcon,
+                    current: open.icon,
+                    allowUpload: true,
+                    onUploadImage: { bytes, fileName, mimeType in
+                        try await notes.uploadNoteIcon(bytes: bytes, fileName: fileName, mimeType: mimeType)
+                    },
+                    onStorageLimit: { limit in
+                        notes.showStorageLimit(limit)
+                    }
+                ) { icon in
+                    let pageId = open.id
+                    Task { @MainActor in _ = await notes.changeIcon(pageId, icon) }
+                }
                 Text(open.title.isEmpty ? L("workspace") : open.title)
                     .font(.nf(14.5, weight: 560))
                     .nfLineHeight(20, fontSize: 14.5)

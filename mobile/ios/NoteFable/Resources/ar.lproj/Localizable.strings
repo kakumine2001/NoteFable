@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "تعذّر تغيير الأيقونة. حاول مرة أخرى.";
 "em_loading" = "جارٍ تحميل الرموز التعبيرية…";
 "em_load_failed" = "تعذّر تحميل الرموز التعبيرية.";
+"em_upload" = "رفع";
+"em_uploading" = "جارٍ الرفع…";
+"em_upload_hint" = "تعمل الصور المربعة بحجم 280 × 280 بكسل على الأقل بشكل أفضل. JPEG أو PNG أو WebP أو GIF، حتى 4 ميغابايت.";
+"em_upload_too_large" = "يجب ألا يتجاوز حجم الصور 4 ميغابايت.";
+"em_upload_failed" = "فشل الرفع. حاول مرة أخرى.";
+"em_change_icon" = "تغيير الأيقونة";
 
 /* strings_export.xml */
 "answer_options" = "خيارات الإجابة";

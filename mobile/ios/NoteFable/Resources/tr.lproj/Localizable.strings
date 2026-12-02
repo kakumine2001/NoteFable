@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Simge değiştirilemedi. Tekrar deneyin.";
 "em_loading" = "Emojiler yükleniyor…";
 "em_load_failed" = "Emojiler yüklenemedi.";
+"em_upload" = "Yükle";
+"em_uploading" = "Yükleniyor…";
+"em_upload_hint" = "En az 280 × 280 piksel kare görseller en iyi sonucu verir. JPEG, PNG, WebP veya GIF, en fazla 4 MB.";
+"em_upload_too_large" = "Görseller en fazla 4 MB olmalıdır.";
+"em_upload_failed" = "Yükleme başarısız oldu. Tekrar deneyin.";
+"em_change_icon" = "Simgeyi değiştir";
 
 /* strings_export.xml */
 "answer_options" = "Yanıt seçenekleri";

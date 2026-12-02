@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Could not change the icon. Try again.";
 "em_loading" = "Loading emoji…";
 "em_load_failed" = "Could not load emoji.";
+"em_upload" = "Upload";
+"em_uploading" = "Uploading…";
+"em_upload_hint" = "Square images of at least 280 × 280 pixels work best. JPEG, PNG, WebP or GIF, up to 4 MB.";
+"em_upload_too_large" = "Images must be 4 MB or smaller.";
+"em_upload_failed" = "Upload failed. Try again.";
+"em_change_icon" = "Change icon";
 
 /* strings_export.xml */
 "answer_options" = "Answer options";

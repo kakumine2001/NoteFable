@@ -40,7 +40,12 @@
 .slides-editor { position: relative; display: flex; min-height: 0; flex: 1; flex-direction: column; background: var(--notion-bg); color: var(--notion-text); }
 .slides-editor:focus { outline: none; }
 .slides-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--notion-border); background: var(--notion-bg); }
-.slides-title { width: 220px; min-width: 120px; flex: 0 1 220px; height: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--notion-text); font-size: 15px; font-weight: 600; }
+.slides-title-group { display: inline-flex; min-width: 0; flex: 0 1 254px; align-items: center; gap: 2px; }
+.slides-title-icon { display: inline-grid; width: 32px; height: 32px; flex: none; place-items: center; border-radius: 6px; color: var(--notion-muted); font-size: 16px; line-height: 1; }
+.slides-title-icon:hover:not(:disabled) { background: var(--notion-hover); }
+.slides-title-icon:disabled { cursor: default; opacity: 0.55; }
+.slides-title-icon:focus-visible { outline: 2px solid var(--nf-accent-line); outline-offset: 1px; }
+.slides-title { width: 220px; min-width: 100px; flex: 1 1 220px; height: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--notion-text); font-size: 15px; font-weight: 600; }
 .slides-title:hover:not(:disabled), .slides-title:focus { border-color: var(--notion-border); background: var(--notion-surface); outline: none; }
 .slides-toolbar-group { display: flex; align-items: center; gap: 2px; padding-inline: 4px; border-inline-start: 1px solid var(--notion-border); }
 .slides-toolbar-group:first-of-type { border-inline-start: 0; }

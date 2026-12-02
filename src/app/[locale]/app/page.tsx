@@ -95,7 +95,7 @@ import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ImageGen
 import { useI18n } from "@/components/i18n-provider";
 import { localizeSystemText, msg, type Translate, type TranslateVars } from "@/lib/i18n/translate";
 import { failureText } from "@/lib/failure-text";
-import { NoteIcon } from "@/components/note-icon";
+import { NoteIcon, PageTopbarIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { creatablePageKinds, isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
@@ -2705,8 +2705,10 @@ export default function Home() {
                 </span>)}
                 {workspaceView === "pages" && (notesList
                   ? <LayoutGrid size={15} className="shrink-0 text-[var(--notion-muted)]" aria-hidden="true" />
-                  : notes.active?.content.icon
-                    ? <span className="shrink-0 text-[15px] leading-none"><NoteIcon icon={notes.active.content.icon} /></span>
+                  : notes.active
+                    ? <PageTopbarIcon key={notes.active.page.id} icon={notes.active.content.icon} kind={activeSummary?.kind}
+                      disabled={notes.busy || activeSummary?.locked === true}
+                      onChange={(icon) => void notes.changeIcon(notes.active!.page.id, icon)} />
                     : <PageKindIcon kind={activeSummary?.kind} size={15} className="shrink-0 topbar-kind-icon" />)}
                 {workspaceView === "chat" && activeSession && (
                   <ChatTopbarIcon key={activeSession.id} icon={activeSession.icon} onChange={(icon) => changeSessionIcon(activeSession.id, icon)} />
