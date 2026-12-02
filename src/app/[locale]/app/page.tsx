@@ -67,7 +67,7 @@ import { clampSplitRatio, DEFAULT_SPLIT_RATIO, loadSplitPreference, saveSplitPre
 import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
 import { useNotePages } from "@/lib/use-note-pages";
 import { applyActivityEvent } from "@/lib/chat-activity";
-import { createUploadFile, formatUploadSize, getClipboardImageFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews } from "@/lib/client-files";
+import { createUploadFile, formatUploadSize, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
@@ -730,6 +730,9 @@ export default function Home() {
   const streamingSessionsRef = useRef<Record<string, number>>({});
   // アンマウント時のクリーンアップで最新の添付一覧を参照するための ref。
   const filesRef = useRef<UploadFile[]>([]);
+  const mountedRef = useRef(true);
+  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、送信時点のタスクだけ完了を待ってから添付一覧を確定する。
+  const pendingPastesRef = useRef<Set<Promise<UploadFile[]>>>(new Set());
   // 送信直後の古い入力イベントで本文が戻らないよう、DOM 側も直接空にする。
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // state 更新前に連続 submit が入っても、同じ会話へ二重送信しない。
@@ -1109,17 +1112,35 @@ export default function Home() {
     },
   };
 
-  function addUploadFiles(incoming: File[]) {
-    if (uploadProgress) return;
-    if (!incoming.length) return;
-    const current = files;
+  function addUploadFiles(incoming: File[]): UploadFile[] {
+    if (uploadProgress) return [];
+    if (!incoming.length) return [];
+    const current = filesRef.current;
     const fileList = current.map(({ file }) => file);
     const error = getUploadSelectionError(fileList, incoming, uploadOptions);
     setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, incoming, uploadOptions, translate) : "");
-    if (error) return;
+    if (error) return [];
     // Validate before allocating preview URLs.
-    const next = [...current, ...incoming.map(createUploadFile)];
+    const added = incoming.map(createUploadFile);
+    const next = [...current, ...added];
+    filesRef.current = next;
     setFiles(next);
+    return added;
+  }
+
+  function handlePasteFiles(pastedFiles: File[]) {
+    if (uploadProgress || !pastedFiles.length) return;
+    // メモリへ複製する前に枚数・容量・形式の上限を確認し、拒否される大きな貼り付けを読み込まない。
+    const fileList = filesRef.current.map(({ file }) => file);
+    const error = getUploadSelectionError(fileList, pastedFiles, uploadOptions);
+    setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, pastedFiles, uploadOptions, translate) : "");
+    if (error) return;
+    const task: Promise<UploadFile[]> = snapshotClipboardFiles(pastedFiles)
+      .then((ready) => (mountedRef.current ? addUploadFilesRef.current(ready) : []))
+      .finally(() => {
+        pendingPastesRef.current.delete(task);
+      });
+    pendingPastesRef.current.add(task);
   }
 
   function handleFileSelect(event: React.ChangeEvent<HTMLInputElement>) {
@@ -1410,9 +1431,10 @@ export default function Home() {
   function removeUploadFile(fileId: string) {
     if (uploadProgress) return;
     setSendError("");
-    const current = files;
+    const current = filesRef.current;
     revokeUploadPreviews(current.filter((item) => item.id === fileId));
     const next = current.filter((item) => item.id !== fileId);
+    filesRef.current = next;
     setFiles(next);
   }
 
@@ -1478,7 +1500,6 @@ export default function Home() {
     const submittedInputValue = inputRef.current?.value ?? input;
     const submittedQuote = submittedInputValue.trim() ? quoteRef.current : null;
     const userContent = composeQuotedMessage(submittedQuote, submittedInputValue);
-    const submittedFiles = files;
     const submittedPages = attachedPages;
     let requestSessionId = activeSessionIdRef.current;
     let requestSessionKey = getMessagesKey(requestSessionId);
@@ -1498,6 +1519,29 @@ export default function Home() {
       setSendError(msg("Wait for the current reply to finish."));
       return;
     }
+    // 送信を押した時点の添付一覧と進行中の貼り付けだけを確定し、送信後に貼られたファイルは次の下書きへ残す。
+    const baseFilesAtSubmit = filesRef.current;
+    const pendingAtSubmit = [...pendingPastesRef.current];
+    let addedByPending: UploadFile[] = [];
+    if (pendingAtSubmit.length) {
+      submittingSessionKeysRef.current.add(initialRequestSessionKey);
+      const pasteNavigationIntent = sessionNavigationIntentRef.current;
+      try {
+        addedByPending = (await Promise.all(pendingAtSubmit)).flat();
+      } finally {
+        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+      }
+      if (
+        !mountedRef.current ||
+        pasteNavigationIntent !== sessionNavigationIntentRef.current ||
+        streamingSessionsRef.current[requestSessionKey] ||
+        submittingSessionKeysRef.current.has(requestSessionKey)
+      ) {
+        return;
+      }
+    }
+    const submittedIds = new Set([...baseFilesAtSubmit, ...addedByPending].map((item) => item.id));
+    const submittedFiles = filesRef.current.filter((item) => submittedIds.has(item.id));
 
     const validationError = getUploadValidationError(submittedFiles.map(({ file }) => file), uploadOptions) || getUploadRequestError(submittedFiles.map(({ file }) => file), userContent) || getSubmissionValidationError({
       imageGenerationMode,
@@ -2113,9 +2157,11 @@ export default function Home() {
   }, [input]);
 
   useEffect(() => {
+    mountedRef.current = true;
     // files は state のためクリーンアップ関数内だと古い値になりやすい。
     // ref に最新値を持たせ、ページ破棄時に未送信ファイルの previewUrl をまとめて解放する。
     return () => {
+      mountedRef.current = false;
       sessionLoadAbortRef.current?.abort();
       revokeUploadPreviews(filesRef.current);
     };
@@ -2979,12 +3025,13 @@ export default function Home() {
                   onBlur={() => setComposerFocused(false)}
                   onChange={(event) => changeInput(event.target.value, event.currentTarget)}
                   onPaste={(event) => {
-                    const pastedImages = getClipboardImageFiles(event.clipboardData.items);
-                    if (!pastedImages.length) return;
+                    const pastedFiles = getClipboardFiles(event.clipboardData.items, event.clipboardData.files);
+                    if (!pastedFiles.length) return;
 
-                    // 画像がある時だけ既定の貼り付けを止め、既存の添付フローへ渡す。
+                    // 添付ファイルがある時だけ既定の貼り付けを止め、既存の添付フローへ渡す。
+                    // クリップボード由来の File は貼り付け直後にメモリへ複製し、送信時の読み取り失敗を防ぐ。
                     event.preventDefault();
-                    addUploadFiles(pastedImages);
+                    handlePasteFiles(pastedFiles);
                   }}
                   onKeyDown={(event) => {
                     // IMEの確定Enter（keyCode 229）は送信せず、通常のEnterだけ送信する。

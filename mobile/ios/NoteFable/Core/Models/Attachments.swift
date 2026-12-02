@@ -89,6 +89,13 @@ private func hasSupportedExtension(_ name: String) -> Bool {
     return SUPPORTED_EXTENSIONS.contains(name[name.index(after: dot)...].lowercased())
 }
 
+/// 网页 `isSupportedAttachmentFile` 的同一套判定：支持的图片、PDF、text/* 或常见文本扩展名。
+func isSupportedAttachment(name: String, mimeType: String) -> Bool {
+    let normalized = mimeType.lowercased()
+    return IMAGE_TYPES.contains(normalized) || normalized.hasPrefix("text/") || normalized == "application/pdf"
+        || hasSupportedExtension(name)
+}
+
 /// 当前这组附件能不能发送；可以时返回 nil。
 func attachmentError(_ files: [LocalFile], supportsImages: Bool) -> AttachError? {
     if files.count > MAX_UPLOAD_FILES { return .tooMany(max: MAX_UPLOAD_FILES, extra: files.count - MAX_UPLOAD_FILES) }
@@ -96,9 +103,7 @@ func attachmentError(_ files: [LocalFile], supportsImages: Bool) -> AttachError?
         if file.size <= 0 { return .empty(name: file.name) }
         // 长度按 UTF-16 数，和 JS 的 name.length、Kotlin 的 String.length 相同。
         if file.name.isEmpty || file.name.utf16.count > 255 { return .nameTooLong }
-        let supported = file.isImage || file.mimeType.hasPrefix("text/") || file.mimeType == "application/pdf"
-            || hasSupportedExtension(file.name)
-        if !supported { return .unsupported(name: file.name) }
+        if !isSupportedAttachment(name: file.name, mimeType: file.mimeType) { return .unsupported(name: file.name) }
         if file.isImage && !supportsImages { return .modelCannotReadImages }
         if file.size > MAX_UPLOAD_FILE_BYTES { return .fileTooLarge(name: file.name, limitBytes: MAX_UPLOAD_FILE_BYTES) }
     }

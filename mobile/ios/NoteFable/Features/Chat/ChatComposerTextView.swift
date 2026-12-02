@@ -3,14 +3,14 @@ import UIKit
 import UniformTypeIdentifiers
 
 // 输入栏的输入框（Android ChatScreen.kt 的 BasicTextField + contentReceiver）。
-// 用 UITextView：SwiftUI 的 TextField 接不到粘贴的图片。文字 16 / 行高 24、光标墨色，最小高 40，随内容长高到 6 行，再多就在里面滚动。
-// 粘贴：PNG / JPEG / WEBP 交给附件流程（网页 onPaste 的 getClipboardImageFiles），其它内容照常粘贴成文字。
+// 用 UITextView：SwiftUI 的 TextField 接不到粘贴的图片或文件。文字 16 / 行高 24、光标墨色，最小高 40，随内容长高到 6 行，再多就在里面滚动。
+// 粘贴：PNG / JPEG / WEBP 与 PDF / 文本文件交给附件流程（网页 onPaste 的 getClipboardFiles），其它内容照常粘贴成文字。
 
-/// 粘贴进来的一张图片。
-struct ChatPastedImage {
-    let data: Data
-    let mimeType: String
-    let fileExtension: String
+/// 粘贴进来的一个图片或文件。文件 URL 只带引用，真正拷贝放到后台线程做，不卡主线程。
+enum ChatPastedItem: Sendable {
+    case data(Data, name: String, mimeType: String)
+    case fileURL(URL, name: String, mimeType: String)
+    case oversized(name: String, mimeType: String, size: Int)
 }
 
 enum ChatComposerMetrics {
@@ -36,7 +36,7 @@ struct ChatComposerInput: View {
     let focusRequest: Int
     let onTextChange: (String) -> Void
     let onFocusChange: (Bool) -> Void
-    let onPasteImages: ([ChatPastedImage]) -> Void
+    let onPasteFiles: ([ChatPastedItem]) -> Void
 
     @State private var contentHeight: CGFloat = ChatComposerMetrics.minHeight
 
@@ -48,7 +48,7 @@ struct ChatComposerInput: View {
             label: placeholder,
             onTextChange: onTextChange,
             onFocusChange: onFocusChange,
-            onPasteImages: onPasteImages,
+            onPasteFiles: onPasteFiles,
             onHeightChange: { height in
                 if abs(height - contentHeight) > 0.5 { contentHeight = height }
             }
@@ -78,7 +78,7 @@ struct ChatComposerTextView: UIViewRepresentable {
     let label: String
     let onTextChange: (String) -> Void
     let onFocusChange: (Bool) -> Void
-    let onPasteImages: ([ChatPastedImage]) -> Void
+    let onPasteFiles: ([ChatPastedItem]) -> Void
     let onHeightChange: (CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -106,8 +106,8 @@ struct ChatComposerTextView: UIViewRepresentable {
         view.text = text
         view.accessibilityLabel = label
         coordinator.lastFocusRequest = focusRequest
-        view.acceptsImagePaste = { [weak coordinator] in !(coordinator?.parent.readOnly ?? true) }
-        view.onPasteImages = { [weak coordinator] images in coordinator?.parent.onPasteImages(images) }
+        view.acceptsFilePaste = { [weak coordinator] in !(coordinator?.parent.readOnly ?? true) }
+        view.onPasteFiles = { [weak coordinator] files in coordinator?.parent.onPasteFiles(files) }
         view.onWidthChange = { [weak coordinator, weak view] in
             guard let coordinator, let view else { return }
             coordinator.reportHeight(view)
@@ -213,9 +213,9 @@ struct ChatComposerTextView: UIViewRepresentable {
 
 /// 能接住粘贴图片的 UITextView。
 final class ChatComposerUITextView: UITextView {
-    /// 现在收不收图片（上传附件期间不收）。
-    var acceptsImagePaste: () -> Bool = { true }
-    var onPasteImages: (([ChatPastedImage]) -> Void)?
+    /// 现在收不收粘贴的图片或文件（上传附件期间不收）。
+    var acceptsFilePaste: () -> Bool = { true }
+    var onPasteFiles: (([ChatPastedItem]) -> Void)?
     /// 宽度变了（第一次排版、转屏）：行数可能变了，要重新量高度。
     var onWidthChange: (() -> Void)?
     private var lastWidth: CGFloat = 0
@@ -228,48 +228,88 @@ final class ChatComposerUITextView: UITextView {
         }
     }
 
-    /// 剪贴板里只有图片时系统不给"粘贴"：自己打开。
+    /// 剪贴板里只有图片或文件时系统不给"粘贴"：自己打开。
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(UIResponderStandardEditActions.paste(_:)), acceptsImagePaste(), UIPasteboard.general.hasImages {
+        if action == #selector(UIResponderStandardEditActions.paste(_:)),
+           acceptsFilePaste(),
+           UIPasteboard.general.hasImages || ChatPasteboardReader.hasPastableFile(UIPasteboard.general) {
             return true
         }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func paste(_ sender: Any?) {
-        guard acceptsImagePaste() else {
+        guard acceptsFilePaste() else {
             super.paste(sender)
             return
         }
         let content = ChatPasteboardReader.read(UIPasteboard.general)
-        guard !content.images.isEmpty else {
+        guard !content.files.isEmpty else {
             super.paste(sender)
             return
         }
-        onPasteImages?(content.images)
-        // 和图片一起拷来的文字照常贴进输入框。
+        onPasteFiles?(content.files)
+        // 和附件一起拷来的文字照常贴进输入框。
         let text = content.text.joined(separator: "\n")
         if !text.isEmpty { insertText(text) }
     }
 }
 
-/// 把剪贴板的内容分成图片和文字：每一项有图片就当图片，否则取它的文字。
+/// 把剪贴板的内容分成附件（图片或文件）和文字：
+/// 图片、显式文件 URL 和 PDF 直接当附件；同时带普通文本的富剪贴板项（如表格 TSV + 纯文本）优先按文字粘贴，
+/// 只有不含纯文本的 JSON / CSV / TSV / Markdown 项才作为文件附件。
 enum ChatPasteboardReader {
-    static func read(_ pasteboard: UIPasteboard) -> (images: [ChatPastedImage], text: [String]) {
-        var images: [ChatPastedImage] = []
-        var text: [String] = []
-        for index in 0..<pasteboard.numberOfItems {
-            let item = IndexSet(integer: index)
-            if let image = image(pasteboard, item: item, index: index) {
-                images.append(image)
-            } else if let string = string(pasteboard, item: item) {
-                text.append(string)
-            }
+    private static let textDocumentTypes: [(identifier: String, mimeType: String, defaultName: String)] = {
+        var entries: [(identifier: String, mimeType: String, defaultName: String)] = [
+            (UTType.json.identifier, "application/json", "clipboard.json"),
+            (UTType.commaSeparatedText.identifier, "text/csv", "clipboard.csv"),
+            (UTType.tabSeparatedText.identifier, "text/tab-separated-values", "clipboard.tsv"),
+            ("net.daringfireball.markdown", "text/markdown", "clipboard.md"),
+        ]
+        if let markdown = UTType(filenameExtension: "md")?.identifier,
+           !entries.contains(where: { $0.identifier == markdown }) {
+            entries.append((markdown, "text/markdown", "clipboard.md"))
         }
-        return (images, text)
+        return entries
+    }()
+
+    static func hasPastableFile(_ pasteboard: UIPasteboard) -> Bool {
+        let types = [UTType.fileURL.identifier, UTType.pdf.identifier] + textDocumentTypes.map(\.identifier)
+        return pasteboard.contains(pasteboardTypes: types)
     }
 
-    private static func image(_ pasteboard: UIPasteboard, item: IndexSet, index: Int) -> ChatPastedImage? {
+    static func read(_ pasteboard: UIPasteboard) -> (files: [ChatPastedItem], text: [String]) {
+        var files: [ChatPastedItem] = []
+        var text: [String] = []
+        var bufferedBytes = 0
+        // 超过上限时最多再多记 1 项让校验报「数量超限」，避免把大批量剪贴板内容全部读进内存。
+        let maxItems = MAX_UPLOAD_FILES + 1
+        for index in 0..<pasteboard.numberOfItems {
+            let item = IndexSet(integer: index)
+            if files.count < maxItems, let image = image(pasteboard, item: item, index: index, bufferedBytes: &bufferedBytes) {
+                files.append(image)
+            } else if files.count < maxItems, let file = fileURLDocument(pasteboard, item: item) {
+                files.append(file)
+            } else if files.count < maxItems, let pdf = pdfDocument(pasteboard, item: item, bufferedBytes: &bufferedBytes) {
+                files.append(pdf)
+            } else if let string = string(pasteboard, item: item) {
+                text.append(string)
+            } else if files.count < maxItems, let doc = textDocument(pasteboard, item: item, bufferedBytes: &bufferedBytes) {
+                files.append(doc)
+            }
+        }
+        return (files, text)
+    }
+
+    private static func makeBoundedDataItem(_ data: Data, name: String, mimeType: String, bufferedBytes: inout Int) -> ChatPastedItem {
+        if data.count > MAX_UPLOAD_FILE_BYTES || bufferedBytes + data.count > MAX_UPLOAD_TOTAL_BYTES {
+            return .oversized(name: name, mimeType: mimeType, size: data.count)
+        }
+        bufferedBytes += data.count
+        return .data(data, name: name, mimeType: mimeType)
+    }
+
+    private static func image(_ pasteboard: UIPasteboard, item: IndexSet, index: Int, bufferedBytes: inout Int) -> ChatPastedItem? {
         // 网页也收的三种类型（PASTE_IMAGE_TYPES）原样用。
         let accepted: [(type: UTType, mimeType: String, fileExtension: String)] = [
             (UTType.png, "image/png", "png"),
@@ -278,7 +318,7 @@ enum ChatPasteboardReader {
         ]
         for entry in accepted where PASTE_IMAGE_TYPES.contains(entry.mimeType) {
             if let data = pasteboard.data(forPasteboardType: entry.type.identifier, inItemSet: item)?.first, !data.isEmpty {
-                return ChatPastedImage(data: data, mimeType: entry.mimeType, fileExtension: entry.fileExtension)
+                return makeBoundedDataItem(data, name: "image.\(entry.fileExtension)", mimeType: entry.mimeType, bufferedBytes: &bufferedBytes)
             }
         }
         // 别的图片格式（照片 App 拷的 HEIC 等，浏览器里粘贴时系统会先转好）：转成 JPEG 再收。
@@ -290,7 +330,43 @@ enum ChatPasteboardReader {
                   let decoded = UIImage(data: data),
                   let jpeg = decoded.jpegData(compressionQuality: 0.9)
             else { continue }
-            return ChatPastedImage(data: jpeg, mimeType: "image/jpeg", fileExtension: "jpg")
+            return makeBoundedDataItem(jpeg, name: "image.jpg", mimeType: "image/jpeg", bufferedBytes: &bufferedBytes)
+        }
+        return nil
+    }
+
+    private static func fileURLDocument(_ pasteboard: UIPasteboard, item: IndexSet) -> ChatPastedItem? {
+        guard let url = fileURL(pasteboard, item: item), url.isFileURL else { return nil }
+        let name = url.lastPathComponent
+        let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        guard isSupportedAttachment(name: name, mimeType: mimeType) else { return nil }
+        // 主线程不读文件内容，只传递 URL 给后台线程校验与拷贝。
+        return .fileURL(url, name: name, mimeType: mimeType)
+    }
+
+    private static func pdfDocument(_ pasteboard: UIPasteboard, item: IndexSet, bufferedBytes: inout Int) -> ChatPastedItem? {
+        guard let data = pasteboard.data(forPasteboardType: UTType.pdf.identifier, inItemSet: item)?.first, !data.isEmpty else { return nil }
+        return makeBoundedDataItem(data, name: "document.pdf", mimeType: "application/pdf", bufferedBytes: &bufferedBytes)
+    }
+
+    private static func textDocument(_ pasteboard: UIPasteboard, item: IndexSet, bufferedBytes: inout Int) -> ChatPastedItem? {
+        for entry in textDocumentTypes {
+            if let data = pasteboard.data(forPasteboardType: entry.identifier, inItemSet: item)?.first, !data.isEmpty {
+                return makeBoundedDataItem(data, name: entry.defaultName, mimeType: entry.mimeType, bufferedBytes: &bufferedBytes)
+            }
+        }
+        return nil
+    }
+
+    private static func fileURL(_ pasteboard: UIPasteboard, item: IndexSet) -> URL? {
+        if let value = pasteboard.values(forPasteboardType: UTType.fileURL.identifier, inItemSet: item)?.first {
+            if let url = value as? URL { return url }
+            if let string = value as? String, let url = URL(string: string) { return url }
+        }
+        if let data = pasteboard.data(forPasteboardType: UTType.fileURL.identifier, inItemSet: item)?.first,
+           let string = String(data: data, encoding: .utf8),
+           let url = URL(string: string) {
+            return url
         }
         return nil
     }

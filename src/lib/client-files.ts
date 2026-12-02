@@ -15,6 +15,15 @@ export function formatUploadSize(bytes: number) {
   return `${Number((bytes / (1024 * 1024)).toFixed(1))} MiB`;
 }
 
+export function isSupportedAttachmentFile(file: Pick<File, "name" | "type">) {
+  return (
+    isImageMimeType(file.type) ||
+    file.type.startsWith("text/") ||
+    file.type === "application/pdf" ||
+    /\.(md|markdown|json|csv|tsv|txt|pdf)$/i.test(file.name)
+  );
+}
+
 // 値（特にファイル名）から文の区切りを推測せず、キーと値を現在の翻訳関数に直接渡す。
 // 既定は英語なので、送信前の判定やサーバーでの利用には翻訳関数を渡す必要がない。
 export function getUploadValidationError(files: UploadCandidate[], options: UploadOptions, t: Translate = english) {
@@ -23,7 +32,7 @@ export function getUploadValidationError(files: UploadCandidate[], options: Uplo
     if (!file.size) return t("“{name}” is empty. Choose a file with content.", { name: file.name });
     if (!file.name || file.name.length > 255) return t("The attachment filename is too long. Rename the file and try again.");
     const image = isImageMimeType(file.type);
-    const supported = image || file.type.startsWith("text/") || file.type === "application/pdf" || /\.(md|markdown|json|csv|tsv|txt|pdf)$/i.test(file.name);
+    const supported = isSupportedAttachmentFile(file);
     if (!supported) return t("“{name}” is not supported. Choose PNG, JPEG, WEBP, PDF or a text file.", { name: file.name });
     if (image && !options.supportsImages) return t("This model cannot read images. Choose an image-capable model or turn on Create an image.");
     const limit = MAX_UPLOAD_FILE_BYTES;
@@ -63,14 +72,69 @@ export function isImageMimeType(mimeType: string) {
 
 type ClipboardFileItem = Pick<DataTransferItem, "kind" | "type" | "getAsFile">;
 
-export function getClipboardImageFiles(items: ArrayLike<ClipboardFileItem>) {
-  // クリップボード内の対応画像だけを通常の添付 File として取り出す。
-  return Array.from(items).flatMap((item) => {
-    if (item.kind !== "file" || !isImageMimeType(item.type)) return [];
+function inferImageMimeType(name: string) {
+  if (/\.png$/i.test(name)) return "image/png";
+  if (/\.jpe?g$/i.test(name)) return "image/jpeg";
+  if (/\.webp$/i.test(name)) return "image/webp";
+  return "";
+}
 
+function defaultClipboardFileName(mimeType: string) {
+  if (mimeType === "image/jpeg") return "image.jpg";
+  if (mimeType === "image/webp") return "image.webp";
+  if (mimeType === "image/png") return "image.png";
+  if (mimeType === "application/pdf") return "document.pdf";
+  if (mimeType === "text/markdown") return "clipboard.md";
+  if (mimeType === "text/csv") return "clipboard.csv";
+  if (mimeType === "text/tab-separated-values") return "clipboard.tsv";
+  if (mimeType === "application/json") return "clipboard.json";
+  if (mimeType.startsWith("text/")) return "clipboard.txt";
+  return "file";
+}
+
+function normalizeClipboardFile(file: File, fallbackMimeType = ""): File {
+  const trimmedName = typeof file.name === "string" ? file.name.trim() : "";
+  const mimeType = file.type || fallbackMimeType || inferImageMimeType(trimmedName);
+  const name = trimmedName || defaultClipboardFileName(mimeType);
+  if (file.name === name && file.type === mimeType) return file;
+  return new File([file], name, { type: mimeType, lastModified: file.lastModified || Date.now() });
+}
+
+export function getClipboardFiles(items: ArrayLike<ClipboardFileItem>, fallbackFiles?: ArrayLike<File>) {
+  // クリップボード内の画像や対応ファイル（PDF・テキスト等）を通常の添付 File として取り出す。
+  // テキストも一緒に入っている場合は対応ファイルだけを拾い、非対応ファイルだけの貼り付けは検証エラーを出せるようそのまま返す。
+  const itemList = Array.from(items);
+  const hasStringItem = itemList.some((item) => item.kind === "string");
+  const fromItems = itemList.flatMap((item) => {
+    if (item.kind !== "file") return [];
     const file = item.getAsFile();
-    return file ? [file] : [];
+    return file ? [normalizeClipboardFile(file, item.type)] : [];
   });
+  const candidates = fromItems.length
+    ? fromItems
+    : fallbackFiles
+      ? Array.from(fallbackFiles).map((file) => normalizeClipboardFile(file))
+      : [];
+  if (!candidates.length) return [];
+  if (!hasStringItem) return candidates;
+  return candidates.filter((file) => isSupportedAttachmentFile(file));
+}
+
+export function snapshotClipboardFiles(files: File[]): Promise<File[]> {
+  // 貼り付けイベント中に各 File のバイト列をメモリへ読み出し、OS のクリップボード更新や
+  // 一時ファイル失効で送信時の読み取りが失敗・停滞するのを防ぐ。
+  return Promise.all(
+    files.map((file) => {
+      const normalized = normalizeClipboardFile(file);
+      if (normalized.size <= 0 || normalized.size > MAX_UPLOAD_FILE_BYTES || typeof normalized.arrayBuffer !== "function") {
+        return Promise.resolve(normalized);
+      }
+      return normalized
+        .arrayBuffer()
+        .then((buffer) => new File([buffer], normalized.name, { type: normalized.type, lastModified: normalized.lastModified || Date.now() }))
+        .catch(() => normalized);
+    }),
+  );
 }
 
 export function createUploadFile(file: File): UploadFile {

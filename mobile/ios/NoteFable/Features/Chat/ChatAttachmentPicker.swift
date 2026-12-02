@@ -19,13 +19,66 @@ enum ChatAttachmentFiles {
     /// 文件选择器里能选的类型（网页 ATTACHMENT_ACCEPT：PNG / JPEG / WEBP、PDF、text/*、JSON；Markdown、CSV、TSV 都属于文本）。
     static let pickerTypes: [UTType] = [.png, .jpeg, .webP, .pdf, .text, .json]
 
-    /// 粘贴进输入框的图片（网页粘贴的图片叫 image.png）。
-    static func savePasted(_ images: [ChatPastedImage]) async -> [LocalFile] {
+    /// 粘贴进输入框的图片或文件（图片默认 image.png，文档保留原名；在后台线程做大小限制检查与拷贝）。
+    static func savePasted(_ items: [ChatPastedItem]) async -> [LocalFile] {
         await Task.detached(priority: .userInitiated) { () -> [LocalFile] in
-            images.compactMap { image in
-                write(image.data, name: "image.\(image.fileExtension)", mimeType: image.mimeType)
+            var saved: [LocalFile] = []
+            var totalBytes = 0
+            for item in items {
+                switch item {
+                case .oversized(let name, let mimeType, let size):
+                    saved.append(LocalFile(uri: "", name: name, mimeType: mimeType, size: size))
+                case .data(let data, let name, let mimeType):
+                    if saved.count >= MAX_UPLOAD_FILES || data.count > MAX_UPLOAD_FILE_BYTES || totalBytes + data.count > MAX_UPLOAD_TOTAL_BYTES {
+                        saved.append(LocalFile(uri: "", name: name, mimeType: mimeType, size: data.count))
+                    } else if let file = write(data, name: name, mimeType: mimeType) {
+                        totalBytes += file.size
+                        saved.append(file)
+                    }
+                case .fileURL(let url, let name, let mimeType):
+                    if saved.count >= MAX_UPLOAD_FILES {
+                        saved.append(LocalFile(uri: "", name: name, mimeType: mimeType, size: 1))
+                        continue
+                    }
+                    if let file = copyPastedFileURL(url, name: name, mimeType: mimeType, remainingBudget: MAX_UPLOAD_TOTAL_BYTES - totalBytes) {
+                        totalBytes += file.size
+                        saved.append(file)
+                    }
+                }
             }
+            return saved
         }.value
+    }
+
+    private static func copyPastedFileURL(_ source: URL, name: String, mimeType: String, remainingBudget: Int) -> LocalFile? {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        var knownSize: Int?
+        var coordinationError: NSError?
+        var copiedFile: LocalFile?
+        NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
+            let size = (try? readable.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+            knownSize = size
+            if let size, size > MAX_UPLOAD_FILE_BYTES || size > remainingBudget {
+                copiedFile = LocalFile(uri: "", name: name, mimeType: mimeType, size: size)
+                return
+            }
+            guard let target = try? newCacheURL(name: name) else { return }
+            if (try? FileManager.default.copyItem(at: readable, to: target)) != nil {
+                let finalSize = (try? target.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? size ?? 0
+                if finalSize > MAX_UPLOAD_FILE_BYTES || finalSize > remainingBudget {
+                    try? FileManager.default.removeItem(at: target)
+                    copiedFile = LocalFile(uri: "", name: name, mimeType: mimeType, size: finalSize)
+                } else {
+                    copiedFile = LocalFile(uri: target.absoluteString, name: name, mimeType: mimeType, size: finalSize)
+                }
+            }
+        }
+        if let copiedFile { return copiedFile }
+        if let knownSize, knownSize > MAX_UPLOAD_FILE_BYTES {
+            return LocalFile(uri: "", name: name, mimeType: mimeType, size: knownSize)
+        }
+        return nil
     }
 
     /// 相机拍的照片：存成 JPEG，文件名 IMG_日期_时间.jpg。
