@@ -8,7 +8,7 @@ iOS Apple 登录把稳定的 Apple subject 存在 `User.appleSub`，授权撤销
 
 ## 实际生产数据库
 
-截至 2026-09-05 已通过 Neon 实际资源确认：
+截至 2026-12-02 已通过 Neon 实际资源确认：
 
 | 项目 | 当前值 |
 | --- | --- |
@@ -18,18 +18,6 @@ iOS Apple 登录把稳定的 Apple subject 存在 `User.appleSub`，授权撤销
 | Branch | `production` |
 | Database | `neondb` |
 | NoteFable schema | `notefable` |
-
-### 非常重要
-
-同一个 `neondb` 中还存在另一个 schema：
-
-```text
-kaku_log
-```
-
-它不是 NoteFable 的表。
-
-数据库排查或手工 SQL 时，优先明确写 `notefable.<Table>`，不要因为都在同一个 Neon project 里就把两个应用混在一起。
 
 ## Runtime Connection
 

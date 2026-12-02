@@ -358,7 +358,6 @@ npm run prisma:migrate    # マイグレーションをデプロイ（内部で�
 - **固定スキーマ**：`src/lib/database-url.ts`（`DATABASE_SCHEMA`）、`src/lib/prisma.ts`、`prisma.config.ts` はいずれも `schema` パラメータを `notefable` に固定し、Prisma の PostgreSQL adapter に明示的に渡す。
 - **TLS とコネクションプール**：本番は Neon の pooled endpoint に接続する。Node ランタイムは旧来の `sslmode=prefer/require/verify-ca` を明示的に `verify-full` にして、pg 8 の証明書とホスト名の検証を保つ。明示的な `uselibpqcompat=true` とローカルの非 TLS はそのまま変えない。
 - **安全上の境界**：本番では `prisma migrate deploy` だけを使う（Neon のコールドスタートによる瞬断には回数を限って再試行し、SQL / 認証 / スキーマのエラーは再試行しない）。`prisma db push` と `prisma migrate reset` の実行は厳禁。
-- **同じデータベース内の複数スキーマへの注意**：同じ Neon database には `kaku_log` スキーマもあるため、NoteFable の操作は必ず `notefable` スキーマに限定すること。
 - **Vercel のビルド**：Build Command は先に `npm run prisma:migrate` を実行してからアプリをビルドする。デプロイ前に `DATABASE_URL` など上記の環境変数がそろっていることを確認し、Preview 環境を本番データベースに向けないこと。
 
 ---
