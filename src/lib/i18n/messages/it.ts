@@ -121,6 +121,7 @@ export const it: Record<string, string> = {
   "Conflict": "Conflitto",
   "Connect": "Collega",
   "Continue with Google": "Continua con Google",
+  "Continue with Apple": "Continua con Apple",
   "Continue with email": "Continua con l’email",
   "Continue writing": "Continua a scrivere",
   "Continue writing at end of note": "Continua a scrivere alla fine della nota",

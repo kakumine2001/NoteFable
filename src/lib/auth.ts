@@ -67,10 +67,14 @@ async function issueDeviceId() {
   return deviceId;
 }
 
+export async function readAnonymousDeviceId() {
+  const cookieStore = await cookies();
+  return unpack(cookieStore.get(COOKIE_NAME)?.value);
+}
+
 export async function ensureAnonymousDeviceId() {
   // 既存 Cookie が有効ならその ID を使い、なければ新しい匿名 ID を発行する。
-  const cookieStore = await cookies();
-  const existingDeviceId = unpack(cookieStore.get(COOKIE_NAME)?.value);
+  const existingDeviceId = await readAnonymousDeviceId();
 
   return existingDeviceId ?? issueDeviceId();
 }

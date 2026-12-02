@@ -121,6 +121,7 @@ export const ar: Record<string, string> = {
   "Conflict": "تعارض",
   "Connect": "اربط",
   "Continue with Google": "المتابعة باستخدام Google",
+  "Continue with Apple": "المتابعة باستخدام Apple",
   "Continue with email": "المتابعة باستخدام البريد الإلكتروني",
   "Continue writing": "مواصلة الكتابة",
   "Continue writing at end of note": "مواصلة الكتابة في نهاية الملاحظة",

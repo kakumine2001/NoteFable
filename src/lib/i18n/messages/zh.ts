@@ -615,6 +615,7 @@ export const zh: Record<string, string> = {
   "Sign in to NoteFable": "登录 NoteFable",
   "Keep your chats and Workspace, and open them on any device.": "保存你的聊天和工作区，换设备也能打开。",
   "Continue with Google": "使用 Google 继续",
+  "Continue with Apple": "使用 Apple 继续",
   "or": "或",
   "Continue with email": "使用邮箱继续",
   "Back": "返回",
