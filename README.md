@@ -358,7 +358,6 @@ npm run prisma:migrate    # Deploy migrations (runs only prisma migrate deploy i
 - **Fixed schema**: `src/lib/database-url.ts` (`DATABASE_SCHEMA`), `src/lib/prisma.ts` and `prisma.config.ts` all fix the `schema` parameter to `notefable` and pass it explicitly to the Prisma PostgreSQL adapter.
 - **TLS and connection pooling**: production connects to the Neon pooled endpoint, and the Node runtime makes the old `sslmode=prefer/require/verify-ca` explicitly `verify-full` to keep pg 8's certificate and host-name verification; an explicit `uselibpqcompat=true` and local non-TLS stay unchanged.
 - **Safety boundary**: production only runs `prisma migrate deploy` (with limited retries for brief Neon cold-start disconnects, never retrying SQL / authentication / schema errors); running `prisma db push` or `prisma migrate reset` is strictly forbidden.
-- **Several schemas in one database**: the same Neon database also holds a `kaku_log` schema, so NoteFable operations must stay within the `notefable` schema.
 - **Vercel build**: the Build Command runs `npm run prisma:migrate` before building the app; make sure `DATABASE_URL` and the other environment variables above are fully configured before deploying, and never point a Preview environment at the production database.
 
 ---

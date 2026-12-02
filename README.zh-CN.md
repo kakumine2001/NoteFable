@@ -358,7 +358,6 @@ npm run prisma:migrate    # 部署迁移（内部仅运行 prisma migrate deploy
 - **固定 schema**：`src/lib/database-url.ts`（`DATABASE_SCHEMA`）、`src/lib/prisma.ts` 与 `prisma.config.ts` 均固定将 `schema` 参数设为 `notefable` 并显式传给 Prisma PostgreSQL adapter。
 - **TLS 与连接池**：生产连接 Neon pooled endpoint，Node 运行时将旧 `sslmode=prefer/require/verify-ca` 明确为 `verify-full` 以保持 pg 8 的证书和主机名校验；显式 `uselibpqcompat=true` 与本地非 TLS 保持不变。
 - **安全边界**：生产只走 `prisma migrate deploy`（含 Neon 冷启动瞬断有限重试，不重试 SQL/认证/Schema 错误），严禁执行 `prisma db push` 或 `prisma migrate reset`。
-- **同库多 schema 提醒**：同一个 Neon database 中另存有 `kaku_log` schema，NoteFable 操作务必限定在 `notefable` schema。
 - **Vercel 构建**：Build Command 会先跑 `npm run prisma:migrate` 再构建应用，部署前需确保 `DATABASE_URL` 等上述环境变量已配置齐全，且 Preview 环境切勿指向生产数据库。
 
 ---
