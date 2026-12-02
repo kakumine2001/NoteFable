@@ -121,6 +121,7 @@ export const id: Record<string, string> = {
   "Conflict": "Konflik penyimpanan",
   "Connect": "Hubungkan",
   "Continue with Google": "Lanjutkan dengan Google",
+  "Continue with Apple": "Lanjutkan dengan Apple",
   "Continue with email": "Lanjutkan dengan email",
   "Continue writing": "Lanjutkan menulis",
   "Continue writing at end of note": "Lanjutkan menulis di akhir catatan",

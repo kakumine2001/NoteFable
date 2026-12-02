@@ -44,4 +44,29 @@ describe("Apple sign-in and deletion", () => {
       data: identity,
     });
   });
+
+  it("claims the explicit anonymous deviceId on web callback without calling currentDeviceUser", async () => {
+    mocks.tx.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "web-anon-row" });
+    expect(await saveAppleAccount(identity, 100_600, "web-device-1")).toBe(true);
+    expect(mocks.device).not.toHaveBeenCalled();
+    expect(mocks.tx.user.findUnique).toHaveBeenNthCalledWith(2, {
+      where: { deviceId: "web-device-1" },
+      select: { id: true },
+    });
+    expect(mocks.tx.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "web-anon-row", appleSub: null, googleSub: null, verifiedEmail: null },
+      data: identity,
+    });
+  });
+
+  it("creates a fresh user row on web callback when deviceId is null", async () => {
+    mocks.tx.user.findUnique.mockResolvedValueOnce(null);
+    expect(await saveAppleAccount(identity, 100_600, null)).toBe(true);
+    expect(mocks.device).not.toHaveBeenCalled();
+    expect(mocks.tx.user.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ appleSub: "apple-user" }),
+    });
+  });
 });

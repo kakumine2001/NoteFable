@@ -121,6 +121,7 @@ export const ptBR: Record<string, string> = {
   "Conflict": "Conflito",
   "Connect": "Conecte",
   "Continue with Google": "Continuar com o Google",
+  "Continue with Apple": "Continuar com a Apple",
   "Continue with email": "Continuar com e-mail",
   "Continue writing": "Continuar escrevendo",
   "Continue writing at end of note": "Continuar escrevendo no final da nota",

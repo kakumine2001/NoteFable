@@ -121,6 +121,7 @@ export const ko: Record<string, string> = {
   "Conflict": "저장 충돌",
   "Connect": "연결하기",
   "Continue with Google": "Google로 계속하기",
+  "Continue with Apple": "Apple로 계속하기",
   "Continue with email": "이메일로 계속하기",
   "Continue writing": "이어서 쓰기",
   "Continue writing at end of note": "노트 끝에 이어서 쓰기",
