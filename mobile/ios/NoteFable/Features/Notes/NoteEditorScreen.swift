@@ -285,7 +285,7 @@ struct NoteEditorScreen: View {
                     NFIconTile(emoji: open.icon, fallback: pageKindIcon(kind), box: 26, glyph: 14)
                 }
                 .buttonStyle(.pressable(background: pickingIcon ? Sm.hover : Color.clear, cornerRadius: 6))
-                .disabled(locked)
+                .disabled(locked || saveState == nil)
                 .accessibilityLabel(L("em_change_icon"))
                 .emojiPicker(
                     isPresented: $pickingIcon,

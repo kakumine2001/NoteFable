@@ -100,7 +100,8 @@ export type EmbedApi = {
   // アプリの設定でアイコンを替えたとき、その値（絵文字 1 つか画像の data URL。null か空文字は既定のロゴ）を渡す。
   appIcon: (icon: unknown) => boolean;
   // アプリの頂欄・サイドバーから開いているページのアイコンを替える（絵文字 1 つ、アップロード画像のキー、または null / 空文字で解除）。
-  pageIcon: (icon: unknown) => boolean;
+  // pageId を渡したときは、いま開いているページと一致するときだけ反映する。
+  pageIcon: (icon: unknown, pageId?: unknown) => boolean;
   // 開いているページの中で、検索で一致したブロック（ノート）・要素（ホワイトボード）まで動かす（URL の reveal と同じ）。
   // 開き直さずに済むよう、すでに開いているページの検索結果を選んだときにアプリが呼ぶ。ID の形でなければ false。
   reveal: (target: unknown) => boolean;
@@ -576,7 +577,7 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
   openHistory: () => void;
   pageUpdated?: (page: NotePage) => void;
   pageSettings?: (page: PageMetaUpdate) => void;
-  pageIcon?: (icon: string | null) => boolean;
+  pageIcon?: (icon: string | null, pageId?: string) => boolean;
   // 既定では web の設定と同じ場所（この WebView の localStorage）に書き、表示中のアイコンをその場で替える。
   appIcon?: (icon: string | null) => unknown;
   slides?: (command: SlidesCommand) => void;
@@ -639,10 +640,14 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
       appIcon(icon);
       return true;
     },
-    pageIcon(value) {
+    pageIcon(value, expectedPageId) {
       if (!pageIcon) return false;
       const icon = parsePageIcon(value);
       if (icon === undefined) return false;
+      if (expectedPageId !== undefined && expectedPageId !== null) {
+        if (typeof expectedPageId !== "string" || !REVEAL_TARGET.test(expectedPageId)) return false;
+        return pageIcon(icon, expectedPageId);
+      }
       return pageIcon(icon);
     },
     slides(value) {

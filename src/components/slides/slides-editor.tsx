@@ -1056,7 +1056,8 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
 
   // ---- キーボード ----
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (presenting) return;
+    if (presenting || iconPicker !== null) return;
+    if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     if (event.key === "F5") { event.preventDefault(); present(event.shiftKey ? "current" : "start"); return; }

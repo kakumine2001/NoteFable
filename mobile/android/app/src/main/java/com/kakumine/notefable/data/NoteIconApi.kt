@@ -2,6 +2,9 @@ package com.kakumine.notefable.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
@@ -39,14 +42,15 @@ fun shrinkNoteIconImage(bytes: ByteArray, mimeType: String, fileName: String = "
     }
     return try {
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return PreparedIconImage(bytes, fileName, normalizedMime)
-        val longest = max(decoded.width, decoded.height)
+        val oriented = applyExifOrientation(decoded, bytes)
+        val longest = max(oriented.width, oriented.height)
         val bitmap = if (longest > NOTE_ICON_MAX_SIDE) {
             val scale = NOTE_ICON_MAX_SIDE.toFloat() / longest.toFloat()
-            val w = max(1, (decoded.width * scale).roundToInt())
-            val h = max(1, (decoded.height * scale).roundToInt())
-            Bitmap.createScaledBitmap(decoded, w, h, true).also { if (it !== decoded) decoded.recycle() }
+            val w = max(1, (oriented.width * scale).roundToInt())
+            val h = max(1, (oriented.height * scale).roundToInt())
+            Bitmap.createScaledBitmap(oriented, w, h, true).also { if (it !== oriented) oriented.recycle() }
         } else {
-            decoded
+            oriented
         }
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
@@ -61,6 +65,28 @@ fun shrinkNoteIconImage(bytes: ByteArray, mimeType: String, fileName: String = "
     } catch (_: Throwable) {
         PreparedIconImage(bytes, fileName, normalizedMime)
     }
+}
+
+private fun applyExifOrientation(bitmap: Bitmap, bytes: ByteArray): Bitmap {
+    val orientation = try {
+        ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (_: Throwable) {
+        ExifInterface.ORIENTATION_NORMAL
+    }
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+        else -> return bitmap
+    }
+    val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (rotated !== bitmap) bitmap.recycle()
+    return rotated
 }
 
 /**

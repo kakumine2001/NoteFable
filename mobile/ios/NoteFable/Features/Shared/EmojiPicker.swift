@@ -167,30 +167,34 @@ private func prepareNoteIconUpload(_ data: Data) -> PreparedIconUpload? {
     let isWebp = data.count >= 12 && data.starts(with: Data("RIFF".utf8)) && data[8..<12] == Data("WEBP".utf8)
     let originalMime: String? = isPng ? "image/png" : isJpeg ? "image/jpeg" : isWebp ? "image/webp" : nil
 
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
         if let originalMime, data.count <= NoteIconUploadLimits.maxBytes {
             return PreparedIconUpload(bytes: data, fileName: "icon", mimeType: originalMime)
         }
         return nil
     }
 
-    let maxSide = max(cgImage.width, cgImage.height)
-    let targetImage: UIImage
-    if maxSide > NoteIconUploadLimits.maxDimension {
-        let scale = CGFloat(NoteIconUploadLimits.maxDimension) / CGFloat(maxSide)
-        let size = CGSize(width: max(1, round(CGFloat(cgImage.width) * scale)), height: max(1, round(CGFloat(cgImage.height) * scale)))
-        let renderer = UIGraphicsImageRenderer(size: size)
-        targetImage = renderer.image { _ in
-            UIImage(cgImage: cgImage).draw(in: CGRect(origin: .zero, size: size))
+    // 用 ImageIO 直接按 280 物理像素缩图解码并自动应用 EXIF 方向（避免高像素原图内存峰值及 3x scale 放大）。
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: NoteIconUploadLimits.maxDimension,
+    ]
+    guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        if let originalMime, data.count <= NoteIconUploadLimits.maxBytes {
+            return PreparedIconUpload(bytes: data, fileName: "icon", mimeType: originalMime)
         }
-    } else {
-        targetImage = UIImage(cgImage: cgImage)
+        return nil
     }
 
-    if let png = targetImage.pngData() {
-        if originalMime == nil || maxSide > NoteIconUploadLimits.maxDimension || png.count < data.count {
+    if let png = UIImage(cgImage: thumb).pngData() {
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let origW = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
+        let origH = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+        let orientation = (props?[kCGImagePropertyOrientation] as? Int) ?? 1
+        let needsTransform = orientation != 1 || max(origW, origH) > NoteIconUploadLimits.maxDimension
+        if originalMime == nil || needsTransform || png.count < data.count {
             return png.count <= NoteIconUploadLimits.maxBytes
                 ? PreparedIconUpload(bytes: png, fileName: "icon.png", mimeType: "image/png")
                 : nil

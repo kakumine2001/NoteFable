@@ -201,6 +201,7 @@ class NoteIconTest {
     @Test
     fun `pageIconScript quotes emojis, upload keys, and null`() {
         assertTrue(NoteEmbedBridge.pageIconScript("🔥").contains("e.pageIcon(\"🔥\")===true"))
+        assertTrue(NoteEmbedBridge.pageIconScript("🔥", "pg_1").contains("e.pageIcon(\"🔥\",\"pg_1\")===true"))
         assertTrue(NoteEmbedBridge.pageIconScript(null).contains("e.pageIcon(null)===true"))
         val upload = "upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"
         assertTrue(NoteEmbedBridge.pageIconScript(upload).contains(upload))

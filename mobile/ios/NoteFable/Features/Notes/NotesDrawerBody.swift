@@ -561,7 +561,7 @@ private struct NotesDrawerFavoriteRow: View {
                         try await notes.uploadNoteIcon(bytes: bytes, fileName: fileName, mimeType: mimeType)
                     },
                     onStorageLimit: { limit in
-                        notes.onStorageLimit(tier: limit.tier, used: limit.used, limit: limit.limit)
+                        notes.showStorageLimit(limit)
                     }
                 ) { icon in
                     Task { @MainActor in _ = await notes.changeIcon(pageId, icon) }

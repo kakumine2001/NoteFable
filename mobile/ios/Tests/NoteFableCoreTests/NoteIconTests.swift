@@ -215,6 +215,7 @@ final class NoteIconTests: XCTestCase {
 
     func testPageIconScriptQuotesValuesAndNull() {
         XCTAssertTrue(NoteEmbedScripts.pageIcon("🔥").contains("e.pageIcon(\"🔥\")===true"))
+        XCTAssertTrue(NoteEmbedScripts.pageIcon("🔥", pageId: "pg_1").contains("e.pageIcon(\"🔥\",\"pg_1\")===true"))
         XCTAssertTrue(NoteEmbedScripts.pageIcon(nil).contains("e.pageIcon(null)===true"))
         let upload = "upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"
         XCTAssertTrue(NoteEmbedScripts.pageIcon(upload).contains(upload))

@@ -462,10 +462,10 @@ class NoteEmbedBridge(
     }
 
     /** 原生顶栏或侧栏改了当前打开页面的图标：交给网页编辑器自动保存（window.notefableEmbed.pageIcon）。 */
-    suspend fun pageIcon(icon: String?): Boolean {
+    suspend fun pageIcon(icon: String?, pageId: String? = null): Boolean {
         val view = webView ?: return false
         return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-            view.evaluateJavascript(pageIconScript(icon)) { result ->
+            view.evaluateJavascript(pageIconScript(icon, pageId)) { result ->
                 if (cont.isActive) cont.resumeWith(Result.success(result == "true"))
             }
         }
@@ -493,9 +493,12 @@ class NoteEmbedBridge(
         fun pageSettingsScript(pageJson: String) =
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageSettings==='function')e.pageSettings(${JSONObject.quote(pageJson)})})()"
 
-        /** 页面图标作为 JSON 字符串字面量传过去（null 为移除）；返回网页是否接下。 */
-        fun pageIconScript(icon: String?) =
-            "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageIcon==='function')return e.pageIcon(${icon?.let { JsonPrimitive(it).toString() } ?: "null"})===true;return false})()"
+        /** 页面图标作为 JSON 字符串字面量传过去（null 为移除），带 pageId 校验当前打开页；返回网页是否接下。 */
+        fun pageIconScript(icon: String?, pageId: String? = null): String {
+            val iconArg = icon?.let { JsonPrimitive(it).toString() } ?: "null"
+            val idArg = pageId?.let { ",${JsonPrimitive(it)}" } ?: ""
+            return "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageIcon==='function')return e.pageIcon($iconArg$idArg)===true;return false})()"
+        }
 
         /** 图标作为字符串字面量传过去；默认标志传 null。 */
         fun appIconScript(icon: String?) =
@@ -1802,7 +1805,7 @@ fun NoteEditorScreen(
             }
             TopIconButton(Lucide.ChevronLeft, stringResource(R.string.all_notes), onBack, iconSize = 22.dp)
             Spacer(Modifier.width(8.dp))
-            val canChangeIcon = onChangeIcon != null && page?.locked != true && host.readyCount > 0
+            val canChangeIcon = onChangeIcon != null && page?.locked != true && saveState != null
             if (canChangeIcon) {
                 EmojiTriggerButton(
                     current = open.icon,

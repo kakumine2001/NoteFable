@@ -215,9 +215,10 @@ export function NoteEmbed() {
     draftKept: () => canvasHanded.current && activeRef.current?.status === "error" && !backupErrorRef.current,
     openHistory: () => { if (activeRef.current) setHistoryOpen(true); },
     // アプリの頂欄・サイドバーから開いているページのアイコンを変える（自動保存キューに乗せる）。
-    pageIcon: (icon) => {
+    pageIcon: (icon, expectedId) => {
       const queue = activeRef.current;
       if (!queue || queue.gone || pageSettingsOf(queue.page).locked) return false;
+      if (expectedId && queue.page.id !== expectedId) return false;
       const activeKind = pageKindOf(queue.page);
       if (isCanvasKind(activeKind) && !pageKindFeatures(activeKind).editor) return false;
       if (icon !== queue.content.icon) queue.edit({ ...queue.content, icon });
