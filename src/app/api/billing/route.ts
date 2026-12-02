@@ -4,7 +4,7 @@ import { signedInUser } from "@/app/api/billing/account";
 import { isBillingConfigured, isTrialEligible, isWebhookConfigured, refreshCustomer } from "@/lib/billing";
 import { googlePlayManageUrl, googlePlayProduct, isGooglePlayConfigured, syncPlayPurchase } from "@/lib/google-play-billing";
 import { msg } from "@/lib/i18n/translate";
-import { applePurchasePending } from "@/lib/subscription-state";
+import { applePurchasePending, isAppleSubscriptionProvider } from "@/lib/subscription-state";
 import { prisma } from "@/lib/prisma";
 import { scheduleStorageMaintenance, storageSummary } from "@/lib/stored-files";
 import { usageSummary, usageTier } from "@/lib/usage-limits";
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
   const refreshStripe = refresh && configured && Boolean(user.stripeCustomerId);
   const refreshPlayToken = refresh && googlePlay ? user.googlePurchaseToken : null;
   const appStoreProduct = appleStoreProduct();
-  const refreshApple = Boolean(appStoreProduct && user.appleOriginalTransactionId && (refresh || appleStatusNeedsRefresh(user)));
+  const refreshApple = Boolean(appStoreProduct && (user.appleOriginalTransactionId || user.appleSandboxOriginalTransactionId) && (refresh || appleStatusNeedsRefresh(user)));
   if (refreshStripe || refreshPlayToken || refreshApple) {
     const refreshers = [
       refreshStripe ? () => refreshCustomer(user) : null,
@@ -42,7 +42,8 @@ export async function GET(request: Request) {
   const [summary, storage] = await Promise.all([usageSummary(row), storageSummary(row)]);
   // 設定を開いたついでに、ファイルの後片付けの時間が来ていれば進める（応答の後）。
   scheduleStorageMaintenance();
-  const provider = row.subscriptionProvider === "google" ? "google" : row.subscriptionProvider === "stripe" ? "stripe" : row.subscriptionProvider === "apple" ? "apple" : null;
+  const provider = row.subscriptionProvider === "google" ? "google" : row.subscriptionProvider === "stripe" ? "stripe" : isAppleSubscriptionProvider(row.subscriptionProvider) ? "apple" : null;
+  const hasApplePurchase = Boolean(row.appleOriginalTransactionId || row.appleSandboxOriginalTransactionId);
   return NextResponse.json({
     billing: configured && !applePurchasePending(row),
     // Android アプリの Play Billing（GOOGLE_PLAY_*）。アプリは購入に accountId を付け、productId の商品を買う。
@@ -51,7 +52,7 @@ export async function GET(request: Request) {
     accountId: row.id,
     appStoreProduct,
     appStorePending: applePurchasePending(row),
-    appStorePurchase: Boolean(row.appleOriginalTransactionId),
+    appStorePurchase: hasApplePurchase,
     provider,
     priceJpy: PRO_PRICE_JPY,
     // 無料の試用を出せる日数（初めての申し込みだけ。出せなければ 0）。
@@ -67,7 +68,7 @@ export async function GET(request: Request) {
     // 新規の申し込みを止めている（価格を外した）間も、続いている購読は解約できるようにする。
     canManage: isWebhookConfigured() && Boolean(row.stripeCustomerId) && provider !== "google" && provider !== "apple",
     manageUrl: provider === "google" ? googlePlayManageUrl() : null,
-    appStoreManageUrl: row.appleOriginalTransactionId ? APPLE_MANAGE_URL : null,
+    appStoreManageUrl: hasApplePurchase ? APPLE_MANAGE_URL : null,
     usage: summary.usage,
     // ファイル置き場の使用量と上限（バイト）。
     storage,

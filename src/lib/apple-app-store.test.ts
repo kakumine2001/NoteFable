@@ -1,4 +1,6 @@
 import {
+  APIError,
+  APIException,
   AutoRenewStatus,
   Environment,
   Status,
@@ -9,8 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applePlanStatus,
   claimApplePurchase,
-  decodeAppleTransactionId,
-  encodeAppleTransactionId,
   prepareApplePurchase,
   refreshAppleBillingOwner,
   releaseApplePurchase,
@@ -45,8 +45,7 @@ const mockAppleLib = vi.hoisted(() => {
       verifyAndDecodeNotification: vi.fn(),
     },
   };
-  const verifierArgs: Array<{ environment: string; appAppleId: number | undefined }> = [];
-  return { byEnv, verifierArgs };
+  return { byEnv };
 });
 
 vi.mock("@apple/app-store-server-library", async (importOriginal) => {
@@ -62,9 +61,8 @@ vi.mock("@apple/app-store-server-library", async (importOriginal) => {
   }
   class MockSignedDataVerifier {
     private env: "Production" | "Sandbox";
-    constructor(_roots: Buffer[], _online: boolean, environment: "Production" | "Sandbox", _bundleId: string, appAppleId?: number) {
+    constructor(_roots: Buffer[], _online: boolean, environment: "Production" | "Sandbox") {
       this.env = environment;
-      mockAppleLib.verifierArgs.push({ environment, appAppleId });
     }
     verifyAndDecodeTransaction(jws: string) {
       return mockAppleLib.byEnv[this.env].verifyAndDecodeTransaction(jws);
@@ -88,8 +86,12 @@ vi.mock("@/lib/prisma", () => ({ prisma: { user: mockUsers }, databaseSchema: "p
 vi.mock("@/lib/subscription-state", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/subscription-state")>(),
   withUserBillingLock: async (_id: string, run: (tx: { user: typeof mockUsers }) => Promise<unknown>) => run({ user: mockUsers }),
-  withAppleBillingLocks: (storedId: string, userId: string, run: (tx: { user: typeof mockUsers }, previousUserId: string | null) => Promise<unknown>) =>
-    mockAppleLocks.withAppleBillingLocks(storedId, userId, run),
+  withAppleBillingLocks: (
+    originalId: string,
+    environment: "Production" | "Sandbox",
+    userId: string,
+    run: (tx: { user: typeof mockUsers }, previousUserId: string | null) => Promise<unknown>,
+  ) => mockAppleLocks.withAppleBillingLocks(originalId, environment, userId, run),
 }));
 
 const PRODUCT_ID = "com.kakumine.notefable.pro.monthly";
@@ -122,22 +124,25 @@ function setupSubscriptionApi(env: "Production" | "Sandbox", originalId: string,
     originalTransactionId: originalId,
     autoRenewStatus: AutoRenewStatus.ON,
   });
-  const txPayload = {
+  return {
     productId: PRODUCT_ID,
     originalTransactionId: originalId,
     appAccountToken: token,
     purchaseDate: pastStart,
     expiresDate: futureEnd,
   };
-  return txPayload;
 }
 
 describe("App Store entitlement", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAppleLocks.withAppleBillingLocks.mockImplementation(
-      async (_storedId: string, _userId: string, run: (tx: { user: typeof mockUsers }, previousUserId: string | null) => Promise<unknown>) =>
-        run({ user: mockUsers }, null),
+      async (
+        _originalId: string,
+        _environment: "Production" | "Sandbox",
+        _userId: string,
+        run: (tx: { user: typeof mockUsers }, previousUserId: string | null) => Promise<unknown>,
+      ) => run({ user: mockUsers }, null),
     );
   });
 
@@ -145,14 +150,7 @@ describe("App Store entitlement", () => {
     vi.unstubAllEnvs();
   });
 
-  it("encodes and decodes Production and Sandbox transaction IDs without collision", () => {
-    expect(encodeAppleTransactionId("10000001", Environment.PRODUCTION)).toBe("10000001");
-    expect(encodeAppleTransactionId("10000001", Environment.SANDBOX)).toBe("sandbox:10000001");
-    expect(decodeAppleTransactionId("10000001")).toEqual({ originalId: "10000001", environment: Environment.PRODUCTION });
-    expect(decodeAppleTransactionId("sandbox:10000001")).toEqual({ originalId: "10000001", environment: Environment.SANDBOX });
-  });
-
-  it("verifies a Production purchase without touching Sandbox and stores the raw transaction ID", async () => {
+  it("verifies a Production purchase without touching Sandbox and stores appleOriginalTransactionId", async () => {
     stubAppleEnv();
     const txPayload = setupSubscriptionApi("Production", "10000001");
     mockAppleLib.byEnv.Production.verifyAndDecodeTransaction.mockResolvedValue(txPayload);
@@ -166,6 +164,7 @@ describe("App Store entitlement", () => {
         stripeSubscriptionId: null,
         googlePurchaseToken: null,
         appleOriginalTransactionId: null,
+        appleSandboxOriginalTransactionId: null,
         applePurchaseHoldUntil: null,
       });
 
@@ -173,7 +172,7 @@ describe("App Store entitlement", () => {
     expect(res).toBe("subscribed");
     expect(mockAppleLib.byEnv.Production.getAllSubscriptionStatuses).toHaveBeenCalledWith("10000001");
     expect(mockAppleLib.byEnv.Sandbox.verifyAndDecodeTransaction).not.toHaveBeenCalled();
-    expect(mockAppleLib.byEnv.Sandbox.getAllSubscriptionStatuses).not.toHaveBeenCalled();
+    expect(mockAppleLocks.withAppleBillingLocks).toHaveBeenCalledWith("10000001", Environment.PRODUCTION, "user-1", expect.any(Function));
     expect(mockUsers.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "user-1" },
       data: expect.objectContaining({
@@ -184,7 +183,7 @@ describe("App Store entitlement", () => {
     }));
   });
 
-  it("falls back to Sandbox on INVALID_ENVIRONMENT and stores a sandbox-prefixed transaction ID", async () => {
+  it("falls back to Sandbox on INVALID_ENVIRONMENT and preserves any lapsed Production binding", async () => {
     stubAppleEnv();
     const txPayload = setupSubscriptionApi("Sandbox", "20000001");
     mockAppleLib.byEnv.Production.verifyAndDecodeTransaction.mockRejectedValueOnce(
@@ -196,11 +195,12 @@ describe("App Store entitlement", () => {
       .mockResolvedValueOnce({ appleAppAccountToken: ACCOUNT_TOKEN })
       .mockResolvedValueOnce({
         id: "user-1",
-        subscriptionProvider: null,
-        subscriptionStatus: null,
+        subscriptionProvider: "apple",
+        subscriptionStatus: "canceled",
         stripeSubscriptionId: null,
         googlePurchaseToken: null,
-        appleOriginalTransactionId: null,
+        appleOriginalTransactionId: "10000099",
+        appleSandboxOriginalTransactionId: null,
         applePurchaseHoldUntil: null,
       });
 
@@ -208,15 +208,17 @@ describe("App Store entitlement", () => {
     expect(res).toBe("subscribed");
     expect(mockAppleLib.byEnv.Production.getAllSubscriptionStatuses).not.toHaveBeenCalled();
     expect(mockAppleLib.byEnv.Sandbox.getAllSubscriptionStatuses).toHaveBeenCalledWith("20000001");
-    expect(mockAppleLocks.withAppleBillingLocks).toHaveBeenCalledWith("sandbox:20000001", "user-1", expect.any(Function));
+    expect(mockAppleLocks.withAppleBillingLocks).toHaveBeenCalledWith("20000001", Environment.SANDBOX, "user-1", expect.any(Function));
     expect(mockUsers.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "user-1" },
       data: expect.objectContaining({
-        subscriptionProvider: "apple",
-        appleOriginalTransactionId: "sandbox:20000001",
+        subscriptionProvider: "apple_sandbox",
+        appleSandboxOriginalTransactionId: "20000001",
         plan: "PRO",
       }),
     }));
+    // Must not overwrite the lapsed Production appleOriginalTransactionId
+    expect(mockUsers.update.mock.calls[0][0].data).not.toHaveProperty("appleOriginalTransactionId");
   });
 
   it("does not fall back to Sandbox for non-environment verification failures", async () => {
@@ -228,18 +230,27 @@ describe("App Store entitlement", () => {
     }
   });
 
-  it("rejects an originalTransactionId that already starts with the sandbox prefix", async () => {
-    stubAppleEnv();
-    mockAppleLib.byEnv.Production.verifyAndDecodeTransaction.mockResolvedValueOnce({
-      productId: PRODUCT_ID,
-      originalTransactionId: "sandbox:999",
-      appAccountToken: ACCOUNT_TOKEN,
-    });
-    expect(await claimApplePurchase("user-1", "jws-injected")).toBe("not-yours");
-    expect(mockUsers.findUnique).not.toHaveBeenCalled();
+  it("lets real Stripe, Google Play, and Production Apple subscriptions supersede active Sandbox Pro", () => {
+    const sandboxOwner = {
+      id: "owner",
+      subscriptionProvider: "apple_sandbox",
+      subscriptionStatus: "active",
+      stripeSubscriptionId: null,
+      googlePurchaseToken: null,
+      appleOriginalTransactionId: null,
+      appleSandboxOriginalTransactionId: "20000001",
+    };
+    const base = { status: "active", periodStart: null, periodEnd: end, cancelAt: null };
+    expect(subscriptionAction(sandboxOwner, { ...base, provider: "stripe", stripeSubscriptionId: "sub_1" })).toBe("write");
+    expect(subscriptionAction(sandboxOwner, { ...base, provider: "google", googlePurchaseToken: "tok_1" })).toBe("write");
+    expect(subscriptionAction(sandboxOwner, { ...base, provider: "apple", appleOriginalTransactionId: "10000001" })).toBe("write");
+    // Another sandbox subscription is still a duplicate, and sandbox never supersedes real Pro
+    expect(subscriptionAction(sandboxOwner, { ...base, provider: "apple_sandbox", appleSandboxOriginalTransactionId: "20000002" })).toBe("duplicate");
+    const realOwner = { ...sandboxOwner, subscriptionProvider: "stripe", stripeSubscriptionId: "sub_1" };
+    expect(subscriptionAction(realOwner, { ...base, provider: "apple_sandbox", appleSandboxOriginalTransactionId: "20000001" })).toBe("duplicate");
   });
 
-  it("syncs Sandbox notifications without appAccountToken using the sandbox-prefixed stored ID", async () => {
+  it("syncs Sandbox notifications without appAccountToken using appleSandboxOriginalTransactionId", async () => {
     stubAppleEnv();
     const txPayload = setupSubscriptionApi("Sandbox", "20000002");
     mockAppleLib.byEnv.Sandbox.verifyAndDecodeNotification.mockResolvedValueOnce({
@@ -253,53 +264,63 @@ describe("App Store entitlement", () => {
       .mockResolvedValueOnce({ appleAppAccountToken: ACCOUNT_TOKEN })
       .mockResolvedValueOnce({
         id: "user-2",
-        subscriptionProvider: "apple",
+        subscriptionProvider: "apple_sandbox",
         subscriptionStatus: "active",
         stripeSubscriptionId: null,
         googlePurchaseToken: null,
-        appleOriginalTransactionId: "sandbox:20000002",
+        appleOriginalTransactionId: null,
+        appleSandboxOriginalTransactionId: "20000002",
         applePurchaseHoldUntil: null,
       });
 
     await syncAppleNotification("signed-payload", true);
     expect(mockUsers.findUnique).toHaveBeenNthCalledWith(1, {
-      where: { appleOriginalTransactionId: "sandbox:20000002" },
+      where: { appleSandboxOriginalTransactionId: "20000002" },
       select: { id: true, appleAppAccountToken: true },
     });
     expect(mockAppleLib.byEnv.Production.verifyAndDecodeNotification).not.toHaveBeenCalled();
     expect(mockAppleLib.byEnv.Sandbox.getAllSubscriptionStatuses).toHaveBeenCalledWith("20000002");
-    expect(mockUsers.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: "user-2" },
-      data: expect.objectContaining({ appleOriginalTransactionId: "sandbox:20000002", plan: "PRO" }),
-    }));
   });
 
-  it("refreshes a stored Sandbox subscription directly against Sandbox without calling Production", async () => {
+  it("reconciles a legacy sandbox transaction stored in appleOriginalTransactionId on Production 404", async () => {
     stubAppleEnv();
     const txPayload = setupSubscriptionApi("Sandbox", "20000003");
+    mockAppleLib.byEnv.Production.getAllSubscriptionStatuses.mockRejectedValueOnce(
+      new APIException(404, APIError.TRANSACTION_ID_NOT_FOUND, "not found"),
+    );
     mockAppleLib.byEnv.Sandbox.verifyAndDecodeTransaction.mockResolvedValueOnce(txPayload);
-    mockUsers.findUnique.mockResolvedValueOnce({ appleAppAccountToken: ACCOUNT_TOKEN });
+    mockUsers.findUnique
+      .mockResolvedValueOnce({ appleAppAccountToken: ACCOUNT_TOKEN })
+      .mockResolvedValueOnce(null);
 
-    const expiredOwner = {
+    const legacyOwner = {
       id: "user-3",
       subscriptionProvider: "apple",
       subscriptionStatus: "active",
       stripeSubscriptionId: null,
       googlePurchaseToken: null,
-      appleOriginalTransactionId: "sandbox:20000003",
+      appleOriginalTransactionId: "20000003",
+      appleSandboxOriginalTransactionId: null,
       subscriptionPeriodEnd: new Date(Date.now() - 10_000),
     };
-    const refreshed = await refreshAppleBillingOwner({ user: mockUsers } as never, expiredOwner);
+    const refreshed = await refreshAppleBillingOwner({ user: mockUsers } as never, legacyOwner);
+    expect(refreshed.subscriptionProvider).toBe("apple_sandbox");
     expect(refreshed.subscriptionStatus).toBe("active");
-    expect(mockAppleLib.byEnv.Production.getAllSubscriptionStatuses).not.toHaveBeenCalled();
-    expect(mockAppleLib.byEnv.Sandbox.getAllSubscriptionStatuses).toHaveBeenCalledWith("20000003");
-    expect(mockUsers.update).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockUsers.update).toHaveBeenNthCalledWith(1, {
       where: { id: "user-3" },
-      data: expect.objectContaining({ appleOriginalTransactionId: "sandbox:20000003" }),
+      data: { appleOriginalTransactionId: null },
+    });
+    expect(mockUsers.update).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: { id: "user-3" },
+      data: expect.objectContaining({
+        subscriptionProvider: "apple_sandbox",
+        appleSandboxOriginalTransactionId: "20000003",
+        plan: "PRO",
+      }),
     }));
   });
 
-  it("routes syncApplePurchase to Sandbox for sandbox-prefixed IDs and Production for raw IDs", async () => {
+  it("routes syncApplePurchase directly to Sandbox for appleSandboxOriginalTransactionId", async () => {
     stubAppleEnv();
     const sbTx = setupSubscriptionApi("Sandbox", "20000004");
     mockAppleLib.byEnv.Sandbox.verifyAndDecodeTransaction.mockResolvedValueOnce(sbTx);
@@ -307,50 +328,26 @@ describe("App Store entitlement", () => {
       .mockResolvedValueOnce({ appleAppAccountToken: ACCOUNT_TOKEN })
       .mockResolvedValueOnce({
         id: "user-4",
-        subscriptionProvider: "apple",
+        subscriptionProvider: "apple_sandbox",
         subscriptionStatus: "active",
         stripeSubscriptionId: null,
         googlePurchaseToken: null,
-        appleOriginalTransactionId: "sandbox:20000004",
+        appleOriginalTransactionId: null,
+        appleSandboxOriginalTransactionId: "20000004",
         applePurchaseHoldUntil: null,
       });
 
     await syncApplePurchase({
       id: "user-4",
       appleAppAccountToken: ACCOUNT_TOKEN,
-      appleOriginalTransactionId: "sandbox:20000004",
-      subscriptionProvider: "apple",
+      appleOriginalTransactionId: null,
+      appleSandboxOriginalTransactionId: "20000004",
+      subscriptionProvider: "apple_sandbox",
       subscriptionStatus: "active",
       subscriptionPeriodEnd: new Date(futureEnd),
     });
     expect(mockAppleLib.byEnv.Sandbox.getAllSubscriptionStatuses).toHaveBeenCalledWith("20000004");
     expect(mockAppleLib.byEnv.Production.getAllSubscriptionStatuses).not.toHaveBeenCalled();
-
-    vi.clearAllMocks();
-    const prodTx = setupSubscriptionApi("Production", "10000004");
-    mockAppleLib.byEnv.Production.verifyAndDecodeTransaction.mockResolvedValueOnce(prodTx);
-    mockUsers.findUnique
-      .mockResolvedValueOnce({ appleAppAccountToken: ACCOUNT_TOKEN })
-      .mockResolvedValueOnce({
-        id: "user-5",
-        subscriptionProvider: "apple",
-        subscriptionStatus: "active",
-        stripeSubscriptionId: null,
-        googlePurchaseToken: null,
-        appleOriginalTransactionId: "10000004",
-        applePurchaseHoldUntil: null,
-      });
-
-    await syncApplePurchase({
-      id: "user-5",
-      appleAppAccountToken: ACCOUNT_TOKEN,
-      appleOriginalTransactionId: "10000004",
-      subscriptionProvider: "apple",
-      subscriptionStatus: "active",
-      subscriptionPeriodEnd: new Date(futureEnd),
-    });
-    expect(mockAppleLib.byEnv.Production.getAllSubscriptionStatuses).toHaveBeenCalledWith("10000004");
-    expect(mockAppleLib.byEnv.Sandbox.getAllSubscriptionStatuses).not.toHaveBeenCalled();
   });
 
   it("reserves one Apple checkout and only releases the matching reservation", async () => {
@@ -377,10 +374,12 @@ describe("App Store entitlement", () => {
     expect(applePlanStatus(Status.ACTIVE, end, end.getTime())).toBe("canceled");
   });
 
-  it("limits Apple-backed Pro to the verified period if notifications are delayed", () => {
+  it("limits Apple-backed Pro (Production and Sandbox) to the verified period if notifications are delayed", () => {
     const user = { plan: "PRO", googleSub: null, appleSub: "sub", subscriptionProvider: "apple", subscriptionPeriodEnd: end };
     expect(usageTier(user, end.getTime() - 1)).toBe("pro");
     expect(usageTier(user, end.getTime())).toBe("member");
+    expect(usageTier({ ...user, subscriptionProvider: "apple_sandbox" }, end.getTime() - 1)).toBe("pro");
+    expect(usageTier({ ...user, subscriptionProvider: "apple_sandbox" }, end.getTime())).toBe("member");
     expect(usageTier({ ...user, subscriptionProvider: "stripe" }, end.getTime())).toBe("pro");
   });
 

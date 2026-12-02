@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import {
-  AppStoreServerAPIClient, AutoRenewStatus, Environment, SignedDataVerifier, Status,
+  APIError, APIException, AppStoreServerAPIClient, AutoRenewStatus, Environment, SignedDataVerifier, Status,
   VerificationException, VerificationStatus, type JWSTransactionDecodedPayload,
 } from "@apple/app-store-server-library";
 import { IOS_BUNDLE_ID } from "@/lib/apple-identity-config";
 import { optionalEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
-import { applePurchasePending, isProStatus, readOwner, subscriptionAction, withAppleBillingLocks, withUserBillingLock, writeSubscription, type BillingTx, type SubscriptionOwner } from "@/lib/subscription-state";
+import {
+  applePurchasePending, isAppleSubscriptionProvider, isProStatus, readOwner, subscriptionAction,
+  withAppleBillingLocks, withUserBillingLock, writeSubscription, type BillingTx, type SubscriptionOwner,
+} from "@/lib/subscription-state";
 
 export const APPLE_MANAGE_URL = "https://apps.apple.com/account/subscriptions";
 
@@ -27,17 +30,12 @@ export function appleStoreProduct() {
 
 type StoreEnvironment = Environment.PRODUCTION | Environment.SANDBOX;
 
-const SANDBOX_TRANSACTION_PREFIX = "sandbox:";
-
-export function encodeAppleTransactionId(originalId: string, environment: StoreEnvironment): string {
-  return environment === Environment.SANDBOX ? `${SANDBOX_TRANSACTION_PREFIX}${originalId}` : originalId;
-}
-
-export function decodeAppleTransactionId(storedId: string): { originalId: string; environment: StoreEnvironment } {
-  if (storedId.startsWith(SANDBOX_TRANSACTION_PREFIX)) {
-    return { originalId: storedId.slice(SANDBOX_TRANSACTION_PREFIX.length), environment: Environment.SANDBOX };
-  }
-  return { originalId: storedId, environment: Environment.PRODUCTION };
+function isAppleNotFound(error: unknown) {
+  return error instanceof APIException && (
+    error.apiError === APIError.ORIGINAL_TRANSACTION_ID_NOT_FOUND
+    || error.apiError === APIError.TRANSACTION_ID_NOT_FOUND
+    || error.apiError === APIError.APP_NOT_FOUND
+  );
 }
 
 const cache = new Map<StoreEnvironment, { configKey: string; client: AppStoreServerAPIClient; verifier: SignedDataVerifier }>();
@@ -128,32 +126,48 @@ async function currentSubscription(originalId: string, token: string, environmen
   const graceEnd = item.status === Status.BILLING_GRACE_PERIOD ? renewal.gracePeriodExpiresDate : undefined;
   const periodEnd = new Date(graceEnd ?? transaction.expiresDate);
   const status = transaction.revocationDate ? "canceled" : applePlanStatus(item.status, periodEnd);
-  return {
-    provider: "apple" as const,
-    appleOriginalTransactionId: encodeAppleTransactionId(originalId, environment),
-    status: status === "active" && transaction.offerDiscountType === "FREE_TRIAL" ? "trialing" : status,
+  const resolvedStatus = status === "active" && transaction.offerDiscountType === "FREE_TRIAL" ? "trialing" : status;
+  const base = {
+    status: resolvedStatus,
     periodStart: new Date(transaction.purchaseDate),
     periodEnd,
     cancelAt: renewal.autoRenewStatus === AutoRenewStatus.OFF ? periodEnd : null,
   };
+  return environment === Environment.SANDBOX
+    ? { ...base, provider: "apple_sandbox" as const, appleSandboxOriginalTransactionId: originalId }
+    : { ...base, provider: "apple" as const, appleOriginalTransactionId: originalId };
 }
 
 type ApplePurchaseResult = "subscribed" | "inactive" | "conflict" | "not-yours";
 
 async function sync(userId: string, token: string, originalId: string, environment: StoreEnvironment): Promise<ApplePurchaseResult> {
-  const storedId = encodeAppleTransactionId(originalId, environment);
-  return withAppleBillingLocks(storedId, userId, async (tx, previousUserId) => {
+  return withAppleBillingLocks(originalId, environment, userId, async (tx, previousUserId) => {
     const row = await tx.user.findUnique({ where: { id: userId }, select: { appleAppAccountToken: true } });
     if (token !== row?.appleAppAccountToken) return "not-yours";
     const owner = await readOwner(tx, { id: userId });
     if (!owner) return "not-yours";
-    const update = await currentSubscription(originalId, token, environment, owner.appleOriginalTransactionId === storedId);
+    const isSandbox = environment === Environment.SANDBOX;
+    const knownBinding = isSandbox
+      ? owner.appleSandboxOriginalTransactionId === originalId
+      : owner.appleOriginalTransactionId === originalId;
+    const update = await currentSubscription(originalId, token, environment, knownBinding);
     if (!update || update === "different-account") return "not-yours";
     const action = subscriptionAction(owner, update);
-    const canRecordBinding = action === "write" || (action === "duplicate" && !owner.appleOriginalTransactionId && owner.subscriptionProvider !== "apple");
+    const canRecordBinding = action === "write" || (action === "duplicate" && !isSandbox && !owner.appleOriginalTransactionId && owner.subscriptionProvider !== "apple");
     if (previousUserId && canRecordBinding && isProStatus(update.status)) {
       const previous = await readOwner(tx, { id: previousUserId });
-      if (previous?.appleOriginalTransactionId === storedId) {
+      if (isSandbox && previous?.appleSandboxOriginalTransactionId === originalId) {
+        await tx.user.update({
+          where: { id: previousUserId },
+          data: {
+            appleSandboxOriginalTransactionId: null,
+            ...(previous.subscriptionProvider === "apple_sandbox" ? {
+              plan: "FREE", subscriptionStatus: "canceled", subscriptionPeriodStart: null,
+              subscriptionPeriodEnd: null, subscriptionCancelAt: null,
+            } : {}),
+          },
+        });
+      } else if (!isSandbox && previous?.appleOriginalTransactionId === originalId) {
         await tx.user.update({
           where: { id: previousUserId },
           data: {
@@ -170,13 +184,18 @@ async function sync(userId: string, token: string, originalId: string, environme
       await tx.user.update({ where: { id: userId }, data: { applePurchaseHoldUntil: null } });
     }
     if (action === "duplicate") {
-      // Apple charges cannot be cancelled from the server. Keep the verified purchase visible so users can manage it.
-      if (owner.subscriptionProvider !== "apple" && !owner.appleOriginalTransactionId) {
-        await tx.user.update({ where: { id: userId }, data: { appleOriginalTransactionId: storedId } });
+      // Apple charges cannot be cancelled from the server. Keep verified Production purchases visible so users can manage them.
+      if (!isSandbox && owner.subscriptionProvider !== "apple" && !owner.appleOriginalTransactionId) {
+        await tx.user.update({ where: { id: userId }, data: { appleOriginalTransactionId: originalId } });
       }
       return "conflict";
     }
-    if (action === "write") await writeSubscription(tx, owner, update);
+    if (action === "write") {
+      await writeSubscription(tx, owner, update);
+      if (isSandbox && owner.appleOriginalTransactionId === originalId) {
+        await tx.user.update({ where: { id: userId }, data: { appleOriginalTransactionId: null } });
+      }
+    }
     return isProStatus(update.status) ? "subscribed" : "inactive";
   });
 }
@@ -184,12 +203,16 @@ async function sync(userId: string, token: string, originalId: string, environme
 async function syncTransaction(transaction: JWSTransactionDecodedPayload, environment: StoreEnvironment, userId?: string) {
   const token = transaction.appAccountToken?.toLowerCase();
   const originalId = transaction.originalTransactionId;
-  if (!originalId || originalId.startsWith(SANDBOX_TRANSACTION_PREFIX) || transaction.productId !== appleStoreProduct()) return "not-yours";
-  const storedId = encodeAppleTransactionId(originalId, environment);
-  const owner = await prisma.user.findUnique({
-    where: token ? { appleAppAccountToken: token } : { appleOriginalTransactionId: storedId },
-    select: { id: true, appleAppAccountToken: true },
-  });
+  if (!originalId || transaction.productId !== appleStoreProduct()) return "not-yours";
+  let owner: { id: string; appleAppAccountToken: string | null } | null = null;
+  if (token) {
+    owner = await prisma.user.findUnique({ where: { appleAppAccountToken: token }, select: { id: true, appleAppAccountToken: true } });
+  } else if (environment === Environment.SANDBOX) {
+    owner = await prisma.user.findUnique({ where: { appleSandboxOriginalTransactionId: originalId }, select: { id: true, appleAppAccountToken: true } })
+      ?? await prisma.user.findUnique({ where: { appleOriginalTransactionId: originalId }, select: { id: true, appleAppAccountToken: true } });
+  } else {
+    owner = await prisma.user.findUnique({ where: { appleOriginalTransactionId: originalId }, select: { id: true, appleAppAccountToken: true } });
+  }
   if (!owner?.appleAppAccountToken || (userId && userId !== owner.id)) return "not-yours";
   return sync(owner.id, owner.appleAppAccountToken, originalId, environment);
 }
@@ -224,36 +247,112 @@ export async function syncAppleNotification(signedPayload: string, sandbox: bool
   await syncTransaction(await verifier.verifyAndDecodeTransaction(notification.data.signedTransactionInfo), environment);
 }
 
-export type AppleBillingOwner = { id: string; appleAppAccountToken: string | null; appleOriginalTransactionId: string | null; subscriptionProvider?: string | null; subscriptionStatus?: string | null; subscriptionPeriodEnd?: Date | null };
+export type AppleBillingOwner = {
+  id: string;
+  appleAppAccountToken: string | null;
+  appleOriginalTransactionId: string | null;
+  appleSandboxOriginalTransactionId?: string | null;
+  subscriptionProvider?: string | null;
+  subscriptionStatus?: string | null;
+  subscriptionPeriodEnd?: Date | null;
+};
 
-export function appleStatusNeedsRefresh(user: Pick<AppleBillingOwner, "appleOriginalTransactionId" | "subscriptionProvider" | "subscriptionStatus" | "subscriptionPeriodEnd">) {
-  return Boolean(user.appleOriginalTransactionId && user.subscriptionProvider === "apple" && isProStatus(user.subscriptionStatus) && (user.subscriptionPeriodEnd?.getTime() ?? 0) <= Date.now());
+function activeAppleBinding(
+  user: Pick<AppleBillingOwner, "appleOriginalTransactionId" | "appleSandboxOriginalTransactionId" | "subscriptionProvider">,
+): { originalId: string; environment: StoreEnvironment } | null {
+  if (user.subscriptionProvider === "apple_sandbox" && user.appleSandboxOriginalTransactionId) {
+    return { originalId: user.appleSandboxOriginalTransactionId, environment: Environment.SANDBOX };
+  }
+  if (user.appleOriginalTransactionId) {
+    return { originalId: user.appleOriginalTransactionId, environment: Environment.PRODUCTION };
+  }
+  if (user.appleSandboxOriginalTransactionId) {
+    return { originalId: user.appleSandboxOriginalTransactionId, environment: Environment.SANDBOX };
+  }
+  return null;
+}
+
+export function appleStatusNeedsRefresh(
+  user: Pick<AppleBillingOwner, "appleOriginalTransactionId" | "appleSandboxOriginalTransactionId" | "subscriptionProvider" | "subscriptionStatus" | "subscriptionPeriodEnd">,
+) {
+  return Boolean(
+    activeAppleBinding(user)
+    && isAppleSubscriptionProvider(user.subscriptionProvider)
+    && isProStatus(user.subscriptionStatus)
+    && (user.subscriptionPeriodEnd?.getTime() ?? 0) <= Date.now(),
+  );
 }
 
 export async function refreshAppleBillingOwner(tx: BillingTx, owner: SubscriptionOwner) {
-  if (!owner.appleOriginalTransactionId || !appleStatusNeedsRefresh({ ...owner, appleOriginalTransactionId: owner.appleOriginalTransactionId })) return owner;
+  const binding = activeAppleBinding({
+    appleOriginalTransactionId: owner.appleOriginalTransactionId ?? null,
+    appleSandboxOriginalTransactionId: owner.appleSandboxOriginalTransactionId ?? null,
+    subscriptionProvider: owner.subscriptionProvider,
+  });
+  if (!binding || !appleStatusNeedsRefresh({
+    appleOriginalTransactionId: owner.appleOriginalTransactionId ?? null,
+    appleSandboxOriginalTransactionId: owner.appleSandboxOriginalTransactionId ?? null,
+    subscriptionProvider: owner.subscriptionProvider,
+    subscriptionStatus: owner.subscriptionStatus,
+    subscriptionPeriodEnd: owner.subscriptionPeriodEnd,
+  })) return owner;
   const row = await tx.user.findUnique({ where: { id: owner.id }, select: { appleAppAccountToken: true } });
   if (!row?.appleAppAccountToken) return owner;
-  const { originalId, environment } = decodeAppleTransactionId(owner.appleOriginalTransactionId);
-  const update = await currentSubscription(originalId, row.appleAppAccountToken, environment, true);
+
+  let update: Awaited<ReturnType<typeof currentSubscription>>;
+  let migratedLegacySandbox = false;
+  try {
+    update = await currentSubscription(binding.originalId, row.appleAppAccountToken, binding.environment, true);
+  } catch (error) {
+    if (binding.environment !== Environment.PRODUCTION || !isAppleNotFound(error)) throw error;
+    const legacy = await currentSubscription(binding.originalId, row.appleAppAccountToken, Environment.SANDBOX, false);
+    if (!legacy || legacy === "different-account") throw error;
+    const clash = await tx.user.findUnique({ where: { appleSandboxOriginalTransactionId: binding.originalId }, select: { id: true } });
+    if (clash && clash.id !== owner.id) throw error;
+    update = legacy;
+    migratedLegacySandbox = true;
+  }
   if (!update) throw new Error("Could not reconcile the App Store subscription.");
   const resolved = update === "different-account"
-    ? { provider: "apple" as const, appleOriginalTransactionId: owner.appleOriginalTransactionId, status: "canceled", periodStart: null, periodEnd: null, cancelAt: null }
+    ? (binding.environment === Environment.SANDBOX
+      ? { provider: "apple_sandbox" as const, appleSandboxOriginalTransactionId: binding.originalId, status: "canceled", periodStart: null, periodEnd: null, cancelAt: null }
+      : { provider: "apple" as const, appleOriginalTransactionId: binding.originalId, status: "canceled", periodStart: null, periodEnd: null, cancelAt: null })
     : update;
+  if (migratedLegacySandbox) {
+    await tx.user.update({ where: { id: owner.id }, data: { appleOriginalTransactionId: null } });
+  }
   await writeSubscription(tx, owner, resolved);
-  return { ...owner, subscriptionStatus: resolved.status, subscriptionPeriodStart: resolved.periodStart, subscriptionPeriodEnd: resolved.periodEnd };
+  return {
+    ...owner,
+    subscriptionProvider: resolved.provider,
+    subscriptionStatus: resolved.status,
+    subscriptionPeriodStart: resolved.periodStart,
+    subscriptionPeriodEnd: resolved.periodEnd,
+    ...(migratedLegacySandbox ? { appleOriginalTransactionId: null, appleSandboxOriginalTransactionId: binding.originalId } : {}),
+  };
 }
 
 export async function syncApplePurchase(user: AppleBillingOwner) {
-  if (user.appleAppAccountToken && user.appleOriginalTransactionId) {
-    if (appleStatusNeedsRefresh(user)) {
-      await withUserBillingLock(user.id, async (tx) => {
-        const owner = await readOwner(tx, { id: user.id });
-        if (owner) await refreshAppleBillingOwner(tx, owner);
-      });
-    } else {
-      const { originalId, environment } = decodeAppleTransactionId(user.appleOriginalTransactionId);
-      await sync(user.id, user.appleAppAccountToken, originalId, environment);
+  if (!user.appleAppAccountToken) return;
+  if (appleStatusNeedsRefresh(user)) {
+    await withUserBillingLock(user.id, async (tx) => {
+      const owner = await readOwner(tx, { id: user.id });
+      if (owner) await refreshAppleBillingOwner(tx, owner);
+    });
+    return;
+  }
+  if (user.appleOriginalTransactionId) {
+    try {
+      await sync(user.id, user.appleAppAccountToken, user.appleOriginalTransactionId, Environment.PRODUCTION);
+    } catch (error) {
+      if (!user.appleSandboxOriginalTransactionId && isAppleNotFound(error)) {
+        await sync(user.id, user.appleAppAccountToken, user.appleOriginalTransactionId, Environment.SANDBOX);
+      } else {
+        throw error;
+      }
     }
+  }
+  if (user.appleSandboxOriginalTransactionId) {
+    await sync(user.id, user.appleAppAccountToken, user.appleSandboxOriginalTransactionId, Environment.SANDBOX);
   }
 }

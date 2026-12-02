@@ -3,6 +3,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { getCookieSecret } from "@/lib/env";
 import { msg } from "@/lib/i18n/translate";
 import { databaseSchema, prisma } from "@/lib/prisma";
+import { isAppleSubscriptionProvider } from "@/lib/subscription-state";
 import { GUEST_NETWORK_LIMITS, REPORT_LIMITS, USAGE_DAILY_LIMITS, USAGE_LIMIT_CODE, USAGE_LIMITS, USAGE_PERIODS, type UsageKind, type UsagePeriod, type UsageTier } from "@/lib/usage-plans";
 
 export { GUEST_NETWORK_LIMITS, USAGE_DAILY_LIMITS, USAGE_LIMITS, USAGE_PERIODS, type UsageKind, type UsageTier };
@@ -33,7 +34,7 @@ export function usageDay(now = new Date()) {
 type UsagePlanOwner = Omit<UsageUser, "id" | "subscriptionPeriodStart">;
 
 export function usageTier(user: UsagePlanOwner, now = Date.now()): UsageTier {
-  const appleExpired = user.subscriptionProvider === "apple" && (user.subscriptionPeriodEnd?.getTime() ?? 0) <= now;
+  const appleExpired = isAppleSubscriptionProvider(user.subscriptionProvider) && (user.subscriptionPeriodEnd?.getTime() ?? 0) <= now;
   if (user.plan === "PRO" && !appleExpired) return "pro";
   // Google でもメールでも、ログインしていれば会員。
   return user.googleSub || user.verifiedEmail || user.appleSub ? "member" : "guest";
