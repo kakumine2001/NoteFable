@@ -51,7 +51,7 @@ struct ProjectKnowledgeSheet: View {
         let untitled = L("sb_untitled")
         let total = files.count + selectedNotes.count
         let selectedIds = Set(selectedNotes.map(\.id))
-        let listed = filterProjectNotes(allPages ?? [], filter, untitled: untitled)
+        let listed = filterProjectNotes(allPages ?? [], filter, untitled)
 
         NavigationStack {
             ScrollView(.vertical) {
