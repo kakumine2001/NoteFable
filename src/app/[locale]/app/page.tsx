@@ -731,8 +731,8 @@ export default function Home() {
   // アンマウント時のクリーンアップで最新の添付一覧を参照するための ref。
   const filesRef = useRef<UploadFile[]>([]);
   const mountedRef = useRef(true);
-  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、完了を待ってから添付一覧を確定する。
-  const pendingPastesRef = useRef<Set<Promise<void>>>(new Set());
+  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、送信時点のタスクだけ完了を待ってから添付一覧を確定する。
+  const pendingPastesRef = useRef<Set<Promise<UploadFile[]>>>(new Set());
   // 送信直後の古い入力イベントで本文が戻らないよう、DOM 側も直接空にする。
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // state 更新前に連続 submit が入っても、同じ会話へ二重送信しない。
@@ -1112,18 +1112,20 @@ export default function Home() {
     },
   };
 
-  function addUploadFiles(incoming: File[]) {
-    if (uploadProgress) return;
-    if (!incoming.length) return;
+  function addUploadFiles(incoming: File[]): UploadFile[] {
+    if (uploadProgress) return [];
+    if (!incoming.length) return [];
     const current = filesRef.current;
     const fileList = current.map(({ file }) => file);
     const error = getUploadSelectionError(fileList, incoming, uploadOptions);
     setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, incoming, uploadOptions, translate) : "");
-    if (error) return;
+    if (error) return [];
     // Validate before allocating preview URLs.
-    const next = [...current, ...incoming.map(createUploadFile)];
+    const added = incoming.map(createUploadFile);
+    const next = [...current, ...added];
     filesRef.current = next;
     setFiles(next);
+    return added;
   }
 
   function handlePasteFiles(pastedFiles: File[]) {
@@ -1133,10 +1135,8 @@ export default function Home() {
     const error = getUploadSelectionError(fileList, pastedFiles, uploadOptions);
     setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, pastedFiles, uploadOptions, translate) : "");
     if (error) return;
-    const task = snapshotClipboardFiles(pastedFiles)
-      .then((ready) => {
-        if (mountedRef.current) addUploadFilesRef.current(ready);
-      })
+    const task: Promise<UploadFile[]> = snapshotClipboardFiles(pastedFiles)
+      .then((ready) => (mountedRef.current ? addUploadFilesRef.current(ready) : []))
       .finally(() => {
         pendingPastesRef.current.delete(task);
       });
@@ -1519,13 +1519,15 @@ export default function Home() {
       setSendError(msg("Wait for the current reply to finish."));
       return;
     }
-    if (pendingPastesRef.current.size) {
+    // 送信を押した時点の添付一覧と進行中の貼り付けだけを確定し、送信後に貼られたファイルは次の下書きへ残す。
+    const baseFilesAtSubmit = filesRef.current;
+    const pendingAtSubmit = [...pendingPastesRef.current];
+    let addedByPending: UploadFile[] = [];
+    if (pendingAtSubmit.length) {
       submittingSessionKeysRef.current.add(initialRequestSessionKey);
       const pasteNavigationIntent = sessionNavigationIntentRef.current;
       try {
-        while (pendingPastesRef.current.size) {
-          await Promise.all([...pendingPastesRef.current]);
-        }
+        addedByPending = (await Promise.all(pendingAtSubmit)).flat();
       } finally {
         submittingSessionKeysRef.current.delete(initialRequestSessionKey);
       }
@@ -1538,7 +1540,8 @@ export default function Home() {
         return;
       }
     }
-    const submittedFiles = filesRef.current;
+    const submittedIds = new Set([...baseFilesAtSubmit, ...addedByPending].map((item) => item.id));
+    const submittedFiles = filesRef.current.filter((item) => submittedIds.has(item.id));
 
     const validationError = getUploadValidationError(submittedFiles.map(({ file }) => file), uploadOptions) || getUploadRequestError(submittedFiles.map(({ file }) => file), userContent) || getSubmissionValidationError({
       imageGenerationMode,

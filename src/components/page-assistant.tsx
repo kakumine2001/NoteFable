@@ -352,8 +352,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const [files, setFiles] = useState<UploadFile[]>([]);
   const filesRef = useRef<UploadFile[]>([]);
   useEffect(() => { filesRef.current = files; }, [files]);
-  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、完了を待ってから添付一覧を確定する。
-  const pendingPastesRef = useRef<Set<Promise<void>>>(new Set());
+  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、送信時点のタスクだけ完了を待ってから添付一覧を確定する。
+  const pendingPastesRef = useRef<Set<Promise<UploadFile[]>>>(new Set());
   const [attachedPages, setAttachedPages] = useState<AttachedPage[]>([]);
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ key: string; vars?: Record<string, string | number> } | null>(null);
@@ -741,18 +741,19 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     return () => observer.disconnect();
   }, []);
 
-  function addFiles(incoming: File[]) {
-    if (busy || !incoming.length) return;
+  function addFiles(incoming: File[]): UploadFile[] {
+    if (busy || !incoming.length) return [];
     const current = filesRef.current.map(({ file }) => file);
     const problem = getUploadSelectionError(current, incoming, uploadOptions, t);
     setError(problem);
-    if (problem) return;
+    if (problem) return [];
     // 検証を通ってからプレビュー用の URL を作る。
     const added = incoming.map(createUploadFile);
     for (const { previewUrl } of added) if (previewUrl) previewUrlsRef.current.add(previewUrl);
     const next = [...filesRef.current, ...added];
     filesRef.current = next;
     setFiles(next);
+    return added;
   }
   const addFilesRef = useRef(addFiles);
   useEffect(() => { addFilesRef.current = addFiles; });
@@ -764,10 +765,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     const problem = getUploadSelectionError(current, pasted, uploadOptions, t);
     setError(problem);
     if (problem) return;
-    const task = snapshotClipboardFiles(pasted)
-      .then((ready) => {
-        if (composerMountedRef.current) addFilesRef.current(ready);
-      })
+    const task: Promise<UploadFile[]> = snapshotClipboardFiles(pasted)
+      .then((ready) => (composerMountedRef.current ? addFilesRef.current(ready) : []))
       .finally(() => {
         pendingPastesRef.current.delete(task);
       });
@@ -790,12 +789,13 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   async function send(text: string, display?: string) {
     const content = text.trim();
     if (!content || sending.current || loadingRef.current) return;
-    if (display === undefined && pendingPastesRef.current.size) {
+    const baseFilesAtSubmit = display === undefined ? filesRef.current : [];
+    const pendingAtSubmit = display === undefined ? [...pendingPastesRef.current] : [];
+    let addedByPending: UploadFile[] = [];
+    if (pendingAtSubmit.length) {
       sending.current = true;
       try {
-        while (pendingPastesRef.current.size) {
-          await Promise.all([...pendingPastesRef.current]);
-        }
+        addedByPending = (await Promise.all(pendingAtSubmit)).flat();
       } finally {
         sending.current = false;
       }
@@ -808,7 +808,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     const activeCapture = selection?.captureImage;
     const payloadText = activeSelection ? composeQuotedMessage(activeSelection, content) : content;
     const displayText = activeSelection ? composeQuotedMessage(activeSelection, display ?? content) : (display ?? content);
-    const sentFiles = display === undefined ? filesRef.current : [];
+    const sentIds = new Set([...baseFilesAtSubmit, ...addedByPending].map((item) => item.id));
+    const sentFiles = display === undefined ? filesRef.current.filter((item) => sentIds.has(item.id)) : [];
     const sentPages = display === undefined ? attachedPages : [];
     const rawFiles = sentFiles.map(({ file }) => file);
     const problem = getUploadValidationError(rawFiles, uploadOptions, t) || getUploadRequestError(rawFiles, payloadText, t)

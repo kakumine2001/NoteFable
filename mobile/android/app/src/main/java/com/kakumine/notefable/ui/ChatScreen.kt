@@ -881,12 +881,13 @@ private fun Composer(
                     focused = it.isFocused
                     onFocusChange(it.isFocused)
                 }
-                    // 粘贴图片或文件：把支持的图片（PNG / JPEG / WEBP）和文档（PDF / 文本等）交给附件流程（网页 onPaste），其它内容照常粘贴成文字。
+                    // 粘贴图片或文件：把 content:// / file:// 项交给后台按支持的类型校验与拷贝（避免在 UI 线程查询文件提供方），其它内容照常粘贴成文字。
                     .contentReceiver { content ->
                         val files = mutableListOf<android.net.Uri>()
                         val rest = content.consume { item ->
                             val uri = item.uri
-                            (uri != null && isSupportedPastedUri(context, uri)).also { if (it) files += uri!! }
+                            val isFileUri = uri != null && (uri.scheme == "content" || uri.scheme == "file")
+                            isFileUri.also { if (it) files += uri!! }
                         }
                         if (files.isNotEmpty() && upload == null) onPasteFiles(files, content)
                         rest

@@ -203,15 +203,9 @@ private fun pastedUriInfo(context: Context, uri: Uri): Pair<String, String> {
     return name to type
 }
 
-/** 粘贴进输入框的 URI 是不是网页也支持的图片或文档附件。 */
-fun isSupportedPastedUri(context: Context, uri: Uri): Boolean {
-    val (name, type) = pastedUriInfo(context, uri)
-    return isSupportedAttachment(name, type)
-}
-
 /**
  * 粘贴进输入框的图片或文件（网页 onPaste 的 getClipboardFiles）：支持网页也收的图片与文档类型，
- * 先把字节拷进缓存（剪贴板换了内容后原地址可能就读不到了），再按普通附件处理。
+ * 在后台线程读取元数据并把字节拷进缓存（剪贴板换了内容后原地址可能就读不到了），再按普通附件处理。
  */
 fun copyPastedFile(context: Context, uri: Uri): LocalFile? = runCatching {
     val resolver = context.contentResolver

@@ -1,6 +1,7 @@
 import { upload } from "@vercel/blob/client";
 import { msg, fmt } from "@/lib/i18n/translate";
-import { storageLimitErrorFrom } from "@/lib/usage-plans";
+import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
+import { StorageLimitError, storageLimitErrorFrom } from "@/lib/usage-plans";
 
 const PREPARE_TIMEOUT_MS = 30_000;
 const LOCAL_UPLOAD_TIMEOUT_MS = 60_000;
@@ -164,7 +165,21 @@ async function uploadToVercelBlob(
 export async function cleanupClientUploads(tickets: string[]) {
   const unique = Array.from(new Set(tickets.filter(Boolean)));
   if (!unique.length) return;
-  await fetch("/api/uploads", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uploads: unique }), keepalive: true, signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
+  const batches: string[][] = [];
+  for (let offset = 0; offset < unique.length; offset += MAX_UPLOAD_FILES) {
+    batches.push(unique.slice(offset, offset + MAX_UPLOAD_FILES));
+  }
+  await Promise.all(
+    batches.map((batch) =>
+      fetch("/api/uploads", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploads: batch }),
+        keepalive: true,
+        signal: AbortSignal.timeout(5_000),
+      }).catch(() => undefined),
+    ),
+  );
 }
 
 export async function uploadChatFiles(files: File[], onProgress: (name: string, index: number, total: number, percentage: number) => void): Promise<string[]> {
@@ -206,9 +221,10 @@ export async function uploadChatFiles(files: File[], onProgress: (name: string, 
     settled = true;
     if (supersededTickets.length) void cleanupClientUploads(supersededTickets);
     return tickets;
-  } catch {
+  } catch (error) {
     settled = true;
     await cleanupClientUploads([...tickets, ...supersededTickets]);
+    if (error instanceof StorageLimitError) throw error;
     throw new Error(msg("Unable to upload attachments. Check your connection and try sending again."));
   }
 }

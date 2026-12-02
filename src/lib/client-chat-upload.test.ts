@@ -102,6 +102,39 @@ describe("direct client attachment uploads", () => {
     expect(sdk.upload.mock.calls[1][2].onUploadProgress).toBeUndefined();
     expect(fetchMock).toHaveBeenLastCalledWith("/api/uploads", expect.objectContaining({ method: "DELETE", body: JSON.stringify({ uploads: ["signed-large-1"] }) }));
   });
+  it("preserves StorageLimitError when a fallback ticket request hits the storage limit", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/large-1", ticket: "signed-large-1" }] }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Storage full", code: "storage_limit", tier: "member", used: 100, limit: 100 }), { status: 413, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File([new Uint8Array(1024 * 1024)], "screen.png", { type: "image/png" });
+    sdk.upload.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    await expect(uploadChatFiles([file], vi.fn())).rejects.toBeInstanceOf(StorageLimitError);
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/uploads", expect.objectContaining({ method: "DELETE", body: JSON.stringify({ uploads: ["signed-large-1"] }) }));
+  });
+  it("chunks cleanup requests to stay within MAX_UPLOAD_FILES when a 10-file upload fails after a retry replacement", async () => {
+    const initialSlots = Array.from({ length: 10 }, (_, idx) => ({ path: `private/p${idx}`, ticket: `t${idx}` }));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: initialSlots }))
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/p0-retry", ticket: "t0-retry" }] }))
+      .mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const files = Array.from({ length: 10 }, (_, idx) => new File([new Uint8Array(1024 * 1024)], `f${idx}.png`, { type: "image/png" }));
+    sdk.upload
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new Error("fallback failed"));
+
+    await expect(uploadChatFiles(files, vi.fn())).rejects.toThrow("try sending again");
+    const deleteBodies = fetchMock.mock.calls
+      .filter((call) => call[0] === "/api/uploads" && call[1]?.method === "DELETE")
+      .map((call) => JSON.parse(String(call[1].body)).uploads as string[]);
+    expect(deleteBodies.length).toBe(2);
+    expect(deleteBodies.every((batch) => batch.length <= 10)).toBe(true);
+    expect(deleteBodies.flat().sort()).toEqual([...initialSlots.map((slot) => slot.ticket), "t0-retry"].sort());
+  });
   it("does not fall back on non-network server errors and cleans up temporary uploads", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/path", ticket: "signed" }] }))
