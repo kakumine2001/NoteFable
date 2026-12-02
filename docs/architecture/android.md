@@ -53,7 +53,7 @@ Drive 规则：
 - 不改仓库不管理的内容：其他语言（例如 es-US）和其他图片类型（平板、电视截图等）原样保留，宣传视频不动；其他语言在 Play 上有自己的图标、置顶大图或手机截图时只警告（它们显示自己的图，不显示 en-US 的）。不碰轨道、版本、测试人员、价格、订阅、联系方式、数据安全声明和账号权限（脚本只放行商店信息用到的接口）。上传图片时带“不是 AI 生成”（和 [console-answers.md](../play-store/console-answers.md#ai-生成内容) 的素材申告一致），换成生成式 AI 做的图时要改脚本里的 `AI_GENERATED_STATE`。
 - 重传图片时，该类型先清空再按顺序上传（Play 没有排序接口），传完核对列表顺序。图片是否有变化按 Play 返回的 sha256 判断；如果 Play 返回的是处理后文件的哈希，脚本会警告，之后每次运行都会把图片当作有变化。
 - 和发布任务同一个并发组（`android-play-alpha`），不会同时跑：同一个账号开新的编辑会让上一个失效。运行期间不要在 Play Console 里改东西（会让编辑失效）；在本机用同一把密钥运行脚本同样会打断正在进行的发布。
-- **同步与送审节奏**：改动用户可见功能、界面或品牌（Logo、角色、名称、配色）的 PR，在同一次 PR 内同步更新受影响的商店文字与 Console 表单答案（`docs/play-store/`）以及全部所列语言的图片素材（图标、置顶大图、截图，`mobile/android/play-store/`）。不要每个 PR 后都立刻更新 Play Console：等进行中的功能都随 Play 版本发完、或所有者要求时，再一次性把 Console 同步到 `docs/play-store/listing.md` 与 `mobile/android/play-store/`。合规声明（数据安全、内容分级）和订阅商品/价格不攒批，随需要的版本即时更新。任何内容送审前先告知所有者将要改动什么；若任务不影响商店资料，在最终汇报中注明。
+- **同步与送审节奏**：改动用户可见功能、界面或品牌（Logo、角色、名称、配色）的 PR，在同一次 PR 内只更新受其影响而过时的商店资料——覆盖全部所列语言的文字与 Console 表单答案（`docs/play-store/`）以及对应图片素材（图标、置顶大图、截图，`mobile/android/play-store/`）。不要每个 PR 后都立刻更新 Play Console：等进行中的功能都随 Play 版本发完、或所有者要求时，再一次性把 Console 同步到 `docs/play-store/listing.md` 与 `mobile/android/play-store/`。合规声明（数据安全、内容分级）和订阅商品/价格不攒批，随需要的版本即时更新。任何内容送审前先告知所有者将要改动什么；若任务不影响商店资料，在最终汇报中注明。
 - 本机检查（不联网、不需要密钥）：`python3 scripts/release/play-store-listing.py --check`（字数上限和图片尺寸；文档里除“其他字段”外的 `## ` 标题必须带语言代码，描述正文里不能有以 `## ` 开头的行）。改到商店文档、`mobile/android/play-store/**`、脚本、工作流，或测试所对照的 `android-release.yml`（并发组）和 `ios-store-listing.py`（文档解析）的 PR 由 [`store-listing-pr.yml`](../../.github/workflows/store-listing-pr.yml) 运行这项检查和单元测试。
 
 ## 手机网页界面约定
