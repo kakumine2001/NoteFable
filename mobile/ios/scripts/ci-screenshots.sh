@@ -25,10 +25,10 @@ fi
 
 read -r -a MAJORS   <<<"${NF_IOS_MAJORS:-26 18}"
 # ar-app and hc run only on request (NF_VARIANTS), to keep the default run short.
-read -r -a VARIANTS <<<"${NF_VARIANTS:-light dark ar rt}"
+read -r -a VARIANTS <<<"${NF_VARIANTS:-light dark ja ar rt}"
 # chat-streaming stays last in the signed-in batch because its stream never ends. chat-regenerate also leaves a stream
 # open; the app stops it before the next scene of the batch (FixtureLaunch.resetBefore).
-DEFAULT_SCENES="chat-empty chat chat-scrolled emoji-picker chat-composer chat-keyboard toast model-sheet drawer search search-scrolled settings settings-page settings-plan workspace workspace-scrolled editor editor-editbar editor-scrolled editor-locked editor-whiteboard editor-slides chat-streamed chat-regenerate chat-streaming sign-in"
+DEFAULT_SCENES="chat-empty chat chat-scrolled emoji-picker chat-composer chat-keyboard toast model-sheet drawer drawer-guest search search-scrolled settings settings-page settings-plan workspace workspace-scrolled editor editor-editbar editor-scrolled editor-locked editor-whiteboard editor-slides chat-streamed chat-regenerate chat-streaming sign-in"
 read -r -a SCENES   <<<"${NF_SCENES:-$DEFAULT_SCENES}"
 
 DEVICE_FAMILY="${NF_DEVICE_FAMILY:-iPhone}"
@@ -251,6 +251,9 @@ run_batch() {
     ar-app)
       args+=(-AppleLanguages "(en)" -AppleLocale en_US -NFFixtureAppLanguage ar)
       ;;
+    ja)
+      args+=(-AppleLanguages "(ja)" -AppleLocale ja_JP)
+      ;;
     *)
       args+=(-AppleLanguages "(en)" -AppleLocale en_US)
       ;;
@@ -333,7 +336,7 @@ run_batch() {
 declare -a SIGNED_IN_BATCH=()
 declare -a GUEST_BATCH=()
 for s in "${SCENES[@]}"; do
-  if [[ "$s" == "sign-in" ]]; then
+  if [[ "$s" == "sign-in" || "$s" == "drawer-guest" ]]; then
     GUEST_BATCH+=("$s")
   else
     SIGNED_IN_BATCH+=("$s")
@@ -350,10 +353,11 @@ variant_scenes() {
     return 0
   fi
   case "$1" in
-    dark)   echo "chat chat-scrolled emoji-picker chat-composer chat-keyboard model-sheet drawer search-scrolled settings settings-page workspace workspace-scrolled editor editor-editbar editor-scrolled editor-whiteboard" ;;
-    ar)     echo "chat chat-scrolled chat-composer drawer search-scrolled settings workspace workspace-scrolled editor-editbar editor-locked" ;;
+    dark)   echo "chat chat-scrolled emoji-picker chat-composer chat-keyboard model-sheet drawer drawer-guest search-scrolled settings settings-page workspace workspace-scrolled editor editor-editbar editor-scrolled editor-whiteboard" ;;
+    ja)     echo "drawer drawer-guest" ;;
+    ar)     echo "chat chat-scrolled chat-composer drawer drawer-guest search-scrolled settings workspace workspace-scrolled editor-editbar editor-locked" ;;
     ar-app) echo "chat model-sheet drawer workspace-scrolled" ;;
-    rt)     echo "chat chat-scrolled chat-keyboard toast model-sheet drawer search-scrolled settings-page workspace-scrolled editor-editbar editor-locked chat-streaming" ;;
+    rt)     echo "chat chat-scrolled chat-keyboard toast model-sheet drawer drawer-guest search-scrolled settings-page workspace-scrolled editor-editbar editor-locked chat-streaming" ;;
     hc)     echo "chat-scrolled drawer workspace-scrolled" ;;
   esac
 }
@@ -530,7 +534,7 @@ if os.path.exists(ready_file):
                 ready_rows.append(parts)
 
 majors = sorted([d for d in os.listdir(out_dir) if d.startswith('ios') and os.path.isdir(os.path.join(out_dir, d))])
-variants_order = ['light', 'dark', 'ar', 'ar-app', 'hc', 'rt']
+variants_order = ['light', 'dark', 'ja', 'ar', 'ar-app', 'hc', 'rt']
 scenes_order = default_scenes.split()
 
 def scene_rows(major):
