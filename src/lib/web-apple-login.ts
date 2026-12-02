@@ -20,9 +20,14 @@ function sign(encoded: string) {
 }
 
 export function sanitizeReturnTo(value: string | null | undefined): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return "/";
+  if (!value || value.length > 1024 || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return "/";
   if (/[\u0000-\u001f\u007f]/.test(value)) return "/";
-  return value;
+  try {
+    const parsed = new URL(value, "https://notefable.local");
+    return parsed.origin === "https://notefable.local" ? value : "/";
+  } catch {
+    return "/";
+  }
 }
 
 export function createWebAppleChallenge(options: { returnTo: string; deviceId: string | null; now?: number }) {

@@ -2,7 +2,7 @@
 
 import { ArrowLeft, X } from "lucide-react";
 import { signIn } from "next-auth/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppleLogo } from "@/components/apple-logo";
 import { GoogleLogo } from "@/components/google-logo";
 import { useI18n, useT } from "@/components/i18n-provider";
@@ -27,33 +27,76 @@ export function useGoogleSignIn() {
   return { start, failed };
 }
 
-let consumedAppleError = false;
+let appleAuthErrorPending = false;
+let appleAuthErrorChecked = false;
+let appleAuthErrorOwner: string | null = null;
+const appleAuthErrorListeners = new Set<() => void>();
 
-function takeAppleAuthError(): string {
-  if (consumedAppleError || typeof window === "undefined") return "";
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has("apple_auth_error")) return "";
-  consumedAppleError = true;
-  return msg("Sign-in failed. Try again");
+function subscribeAppleAuthError(listener: () => void) {
+  appleAuthErrorListeners.add(listener);
+  return () => { appleAuthErrorListeners.delete(listener); };
+}
+
+function notifyAppleAuthError() {
+  appleAuthErrorListeners.forEach((listener) => listener());
+}
+
+function claimAppleAuthError(owner: string) {
+  if (typeof window === "undefined") return;
+  if (!appleAuthErrorChecked) {
+    appleAuthErrorChecked = true;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("apple_auth_error")) {
+      url.searchParams.delete("apple_auth_error");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      appleAuthErrorPending = true;
+    }
+  }
+  if (appleAuthErrorPending && appleAuthErrorOwner === null) {
+    appleAuthErrorOwner = owner;
+    notifyAppleAuthError();
+  }
+}
+
+function releaseAppleAuthErrorOwner(owner: string) {
+  if (appleAuthErrorOwner === owner) {
+    appleAuthErrorOwner = null;
+  }
+}
+
+function dismissAppleAuthError() {
+  if (!appleAuthErrorPending && appleAuthErrorOwner === null) return;
+  appleAuthErrorPending = false;
+  appleAuthErrorOwner = null;
+  notifyAppleAuthError();
 }
 
 // 「ログイン」ボタン。押すとログイン方法を選ぶ窓が開く（主流のサービスと同じ: Google で続ける / Apple で続ける / メールで続ける）。
 // onBeforeSignIn: ログインのためにページを離れる・読み直す直前に呼ぶ（送れなかった本文を預けるなど）。
 export function SignInButton({ className = "", onBeforeSignIn, icon }: { className?: string; onBeforeSignIn?: () => void; icon?: ReactNode }) {
   const t = useT();
-  const [initialError, setInitialError] = useState(takeAppleAuthError);
-  const [open, setOpen] = useState(() => Boolean(initialError));
+  const ownerId = useId();
+  const [open, setOpen] = useState(false);
+  const showAppleError = useSyncExternalStore(
+    subscribeAppleAuthError,
+    () => appleAuthErrorPending && appleAuthErrorOwner === ownerId,
+    () => false,
+  );
   useEffect(() => {
-    if (!initialError || typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    if (!url.searchParams.has("apple_auth_error")) return;
-    url.searchParams.delete("apple_auth_error");
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-  }, [initialError]);
+    claimAppleAuthError(ownerId);
+    return () => releaseAppleAuthErrorOwner(ownerId);
+  }, [ownerId]);
+  const dialogOpen = open || showAppleError;
   return (
     <>
-      <button type="button" className={`signin-open-button ${className}`} onClick={() => { setInitialError(""); setOpen(true); }}>{icon}<span>{t("Sign in")}</span></button>
-      {open && <SignInDialog onClose={() => { setOpen(false); setInitialError(""); }} onBeforeSignIn={onBeforeSignIn} initialError={initialError} />}
+      <button type="button" className={`signin-open-button ${className}`} onClick={() => { dismissAppleAuthError(); setOpen(true); }}>{icon}<span>{t("Sign in")}</span></button>
+      {dialogOpen && (
+        <SignInDialog
+          onClose={() => { setOpen(false); dismissAppleAuthError(); }}
+          onBeforeSignIn={onBeforeSignIn}
+          initialError={showAppleError ? msg("Sign-in failed. Try again") : ""}
+        />
+      )}
     </>
   );
 }

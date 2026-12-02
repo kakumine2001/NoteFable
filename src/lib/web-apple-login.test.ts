@@ -28,6 +28,7 @@ describe("web-apple-login helpers", () => {
     expect(sanitizeReturnTo("//evil.com/path")).toBe("/");
     expect(sanitizeReturnTo("/\\evil.com")).toBe("/");
     expect(sanitizeReturnTo("/app\r\nSet-Cookie: a=b")).toBe("/");
+    expect(sanitizeReturnTo(`/${"a".repeat(1025)}`)).toBe("/");
   });
 
   it("creates, reads, and expires signed web Apple challenges", () => {
