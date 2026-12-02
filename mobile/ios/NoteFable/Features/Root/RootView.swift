@@ -351,7 +351,9 @@ private struct DrawerPanel: View {
     }
 }
 
-/// 抽屉底部悬浮操作栏（Claude 风格）：列表经平滑渐隐没入底部；登录后左侧为圆形玻璃头像按钮，右侧为舒展的高对比「+ 新聊天」胶囊（点按新建聊天，长按打开完整新建菜单）。
+/// 抽屉底部悬浮操作栏（Claude 风格）：列表经平滑渐隐没入底部；
+/// - 已登录 / 服务端未开启登录时单行排布：左侧圆形玻璃头像（或设置齿轮），右侧高对比「+ 新聊天」胶囊；
+/// - 访客未登录且服务端已开启登录时改为两行（与网页端一致）：上行全宽「+ 新聊天」胶囊，下行登录胶囊 + 设置齿轮，避免多语言下登录文案被挤成单字省略。
 private struct DrawerFooter: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
@@ -359,51 +361,65 @@ private struct DrawerFooter: View {
     var body: some View {
         let account = app.account.state
         let signedIn = account.configured && account.user != nil
-        let showGuestSettings = !signedIn
-        HStack(spacing: signedIn ? 12 : NFChromeMetrics.gap) {
-            NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                HStack(spacing: NFChromeMetrics.gap) {
-                    AccountRow(glassStyle: true, compactAvatar: true)
-                    if showGuestSettings {
-                        NFGlassIconButton(
-                            Lucide.settings,
-                            label: L("acct_settings"),
-                            size: 42,
-                            iconSize: 17,
-                            solidFill: Sm.surface,
-                            stroke: Sm.border
-                        ) {
-                            router.openSettings()
+        let showSignInPill = account.configured && account.user == nil
+        Group {
+            if showSignInPill {
+                VStack(spacing: NFChromeMetrics.gap) {
+                    newActionButton(fullWidth: true)
+                    NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                        HStack(spacing: NFChromeMetrics.gap) {
+                            AccountRow(glassStyle: true, compactAvatar: true)
+                            settingsButton
                         }
                     }
                 }
+            } else {
+                HStack(spacing: 12) {
+                    NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                        if signedIn {
+                            AccountRow(glassStyle: true, compactAvatar: true)
+                        } else {
+                            settingsButton
+                        }
+                    }
+                    newActionButton(fullWidth: false)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
-            if signedIn {
-                Spacer(minLength: 4)
-            }
-            newActionButton(compact: !signedIn)
-                .layoutPriority(signedIn ? 1 : 0)
         }
         .padding(.horizontal, 14)
         .padding(.top, 18)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            LinearGradient(
-                stops: [
-                    .init(color: Sm.sidebar.opacity(0), location: 0),
-                    .init(color: Sm.sidebar.opacity(0.88), location: 0.38),
-                    .init(color: Sm.sidebar, location: 0.65),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Sm.sidebar.opacity(0), Sm.sidebar],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 24)
+                Sm.sidebar
+            }
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
         }
     }
 
-    private func newActionButton(compact: Bool) -> some View {
+    private var settingsButton: some View {
+        NFGlassIconButton(
+            Lucide.settings,
+            label: L("acct_settings"),
+            size: NFChromeMetrics.control,
+            iconSize: 17,
+            solidFill: Sm.surface,
+            stroke: Sm.border
+        ) {
+            router.openSettings()
+        }
+    }
+
+    private func newActionButton(fullWidth: Bool) -> some View {
         let kinds = app.notes.state.kinds
         let notesBusy = app.notes.state.busy || app.notes.state.loading
         return Menu {
@@ -438,15 +454,16 @@ private struct DrawerFooter: View {
             }
         } label: {
             HStack(spacing: 6) {
-                LucideIcon(Lucide.plus, size: compact ? 15 : 16, strokeWidth: 2.2, color: Sm.onInk)
+                LucideIcon(Lucide.plus, size: 16, strokeWidth: 2.2, color: Sm.onInk)
                 Text(L("new_chat"))
-                    .font(.nf(compact ? 14 : 15, weight: 620))
+                    .font(.nf(15, weight: 620))
                     .foregroundStyle(Sm.onInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .padding(.horizontal, compact ? 12 : 18)
-            .frame(height: compact ? 42 : 44)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .frame(height: NFChromeMetrics.control)
             .background(Sm.ink, in: Capsule())
             .contentShape(Capsule())
             .contentShape(.contextMenuPreview, Capsule())
