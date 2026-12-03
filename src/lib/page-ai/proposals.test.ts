@@ -7,6 +7,7 @@ const db = vi.hoisted(() => ({
   beforePageWrite: undefined as (() => void) | undefined,
   // 子ページの再帰問い合わせ（descendantIds）で、この ID の子を返す。
   childrenOf: undefined as string | undefined,
+  rawQueries: [] as { sql: string; values: unknown[] }[],
 }));
 
 // 条件に合う行だけを更新する、最小限のインメモリ DB。$transaction は例外が出たら変更を巻き戻す。
@@ -55,9 +56,48 @@ vi.mock("@/lib/prisma", () => {
       },
     },
     storedFile: { updateMany: async () => ({ count: 0 }) },
-    // lockNoteOrder（アドバイザリーロック）と descendantIds（子ページの再帰問い合わせ）。
+    // lockNoteOrder（アドバイザリーロック）、descendantIds（子ページの再帰問い合わせ）、proposalsByMessage（縮小 SELECT）。
     $executeRaw: async () => 0,
-    $queryRaw: async () => db.pages.filter((row) => row.parentId === db.childrenOf).map((row) => ({ id: row.id })),
+    $queryRaw: async (query: { sql: string; values: unknown[] }) => {
+      db.rawQueries.push({ sql: query.sql, values: [...query.values] });
+      if (query.sql.includes('"NoteProposal"')) {
+        const [sessionId, userId] = query.values as [string, string];
+        return db.proposals
+          .filter((row) => row.sessionId === sessionId && row.userId === userId && row.messageId !== null)
+          .map((row) => {
+            const full = (row.payload && typeof row.payload === "object" && !Array.isArray(row.payload)
+              ? row.payload
+              : {}) as Record<string, unknown>;
+            const { proposed, focusIds, images, ...rest } = full;
+            void focusIds;
+            const proposedObj = (proposed && typeof proposed === "object" && !Array.isArray(proposed)
+              ? proposed
+              : null) as { title?: unknown; icon?: unknown } | null;
+            const slimImages = Array.isArray(images)
+              ? images.map((img) => {
+                  const entry = img as { change?: unknown; side?: unknown } | null;
+                  return { change: entry?.change ?? null, side: entry?.side ?? null };
+                })
+              : null;
+            return {
+              id: row.id,
+              messageId: row.messageId,
+              kind: row.kind,
+              status: row.status,
+              pageKind: row.pageKind,
+              appliedPageId: row.appliedPageId,
+              autoApplied: row.autoApplied,
+              appliedVersion: row.appliedVersion,
+              revisionId: row.revisionId,
+              payload: rest,
+              proposedTitle: typeof proposedObj?.title === "string" ? proposedObj.title : null,
+              proposedIcon: typeof proposedObj?.icon === "string" ? proposedObj.icon : null,
+              images: slimImages,
+            };
+          });
+      }
+      return db.pages.filter((row) => row.parentId === db.childrenOf).map((row) => ({ id: row.id }));
+    },
     // 履歴: createdAt の新しい順は、作った順（seq）の新しい順で代用する。
     noteRevision: {
       create: async ({ data }: { data: Record<string, unknown> }) => { const row = { id: `rev${db.next++}`, seq: db.next, ...data }; db.revisions.push(row); return row; },
@@ -111,6 +151,7 @@ const create = (): Extract<SaveInput, { kind: "CREATE" }> => ({
 const reset = () => {
   db.proposals.length = 0; db.pages.length = 0; db.revisions.length = 0; db.canvases.length = 0; db.next = 1;
   db.beforeClaim = undefined; db.beforePageWrite = undefined; db.childrenOf = undefined;
+  db.rawQueries.length = 0;
 };
 
 describe("note proposals", () => {
@@ -241,6 +282,66 @@ describe("note proposals", () => {
     const grouped = await proposalsByMessage("u1", "s1");
     expect([...grouped.keys()]).toEqual(["m1"]);
     expect(grouped.get("m1")!.map((view) => [view.kind, view.status])).toEqual([["create_proposal", "applied"], ["proposal", "pending"]]);
+  });
+
+  it("projects slim proposal payloads in SQL and preserves exact ProposalView shapes for edit and create proposals", async () => {
+    seedPage();
+    db.pages.push({ kind: "note", id: "parent1", userId: "u1", title: "Parent", blocks: [], version: 0, deletedAt: null });
+    const savedEdit = await saveProposal("u1", "s1", {
+      kind: "EDIT",
+      pageKind: "note",
+      page: { id: "pg", title: "Notes", version: 3 },
+      draft: {
+        title: { before: "Notes", after: "Renamed" },
+        changes: [{ op: "replace", block: 1, before: "a", after: "b" }],
+        proposed: { title: "Renamed", blocks: [para("large-body-only-in-db")] },
+        images: [{ change: 0, side: "after", mimeType: "image/png", base64: FAKE_PNG_BASE64 }],
+        focusIds: ["secret-focus-id"],
+      },
+    });
+    const savedCreate = await saveProposal("u1", "s1", {
+      kind: "CREATE",
+      pageKind: "note",
+      parentTitle: "Parent",
+      draft: {
+        title: "Fresh",
+        icon: "📚",
+        content: "hello",
+        parentId: "parent1",
+        proposed: { title: "Fresh", icon: "📚", blocks: [para("large-create-body")] },
+      },
+    });
+    const savedCreateNullIcon = await saveProposal("u1", "s1", {
+      kind: "CREATE",
+      pageKind: "note",
+      draft: {
+        title: "Plain",
+        icon: null,
+        content: "plain",
+        proposed: { title: "Plain", icon: null, blocks: [para("plain-body")] },
+      },
+    });
+    await attachProposals("u1", [savedEdit.id, savedCreate.id, savedCreateNullIcon.id], "m1");
+
+    db.rawQueries.length = 0;
+    const grouped = await proposalsByMessage("u1", "s1");
+    expect(db.rawQueries).toHaveLength(1);
+    const query = db.rawQueries[0];
+    expect(query.sql).toContain('FROM "notefable"."NoteProposal"');
+    expect(query.sql).toContain("ARRAY['proposed', 'focusIds', 'images']");
+    expect(query.sql).toContain(`"payload"->'proposed'->>'title'`);
+    expect(query.sql).toContain(`"payload"->'proposed'->>'icon'`);
+    expect(query.sql).toContain(`jsonb_build_object('change', img->'change', 'side', img->'side')`);
+    expect(query.sql).toContain('"messageId" IS NOT NULL');
+    expect(query.sql).toContain('ORDER BY "createdAt" ASC');
+    expect(query.values).toEqual(["s1", "u1"]);
+
+    const views = grouped.get("m1")!;
+    expect(views).toEqual([savedEdit, savedCreate, savedCreateNullIcon]);
+    expect(JSON.stringify(views)).not.toContain("large-body-only-in-db");
+    expect(JSON.stringify(views)).not.toContain("large-create-body");
+    expect(JSON.stringify(views)).not.toContain("secret-focus-id");
+    expect(JSON.stringify(views)).not.toContain("proposal-images/u1/");
   });
 });
 

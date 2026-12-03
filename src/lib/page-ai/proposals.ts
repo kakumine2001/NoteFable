@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { emptyCanvasData, type CanvasData } from "@/lib/canvas-document";
 import { readCanvasData } from "@/lib/canvas-store";
 import { NoteValidationError } from "@/lib/note-document";
 import { createRevision } from "@/lib/note-revisions";
 import { descendantIds, lockNoteOrder } from "@/lib/note-tree-server";
 import { isCanvasKind, NOT_A_NOTE_ERRORS, pageKindOf, type CanvasKind, type PageKind } from "@/lib/page-kinds";
-import { prisma } from "@/lib/prisma";
+import { databaseSchema, prisma } from "@/lib/prisma";
 import { getImageExtension } from "@/lib/storage";
 import { discardStoredFiles, storeFile } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
@@ -23,6 +23,9 @@ import type { PageCreateProposal, PageEditProposal, ProposalChange, ProposalStat
 
 // 提案の縮小画像。本体はファイル置き場（StoredFile の PROPOSAL_IMAGE）に置き、提案にはその場所だけを残す（画像を DB に入れない）。
 type StoredImage = { change: number; side: "before" | "after"; mimeType: ProposalImage["mimeType"]; path: string };
+type ImageRef = Pick<StoredImage, "change" | "side">;
+
+const proposalTable = () => Prisma.raw(`"${databaseSchema}"."NoteProposal"`);
 
 // NoteProposal.payload に保存する形。proposed は適用で書く内容（画面には返さない）、images は縮小画像の置き場所（画面には URL で返す）、
 // focusIds は影響した要素・スライド ID（content API のプレビュー専用で、SSE やメッセージ履歴には流さない）。
@@ -67,10 +70,10 @@ function imageUrl(id: string, change: number, side: "before" | "after") {
 }
 
 // 保存した縮小画像は、本体ではなく URL（持ち主を確かめて返すエンドポイント）にして画面へ渡す。
-function withImages(id: string, changes: ProposalChange[] | undefined, images: StoredImage[] | undefined): ProposalChange[] | undefined {
+function withImages(id: string, changes: ProposalChange[] | undefined, images: ImageRef[] | null | undefined): ProposalChange[] | undefined {
   if (!changes) return undefined;
   return changes.map((change, index) => {
-    const has = (side: "before" | "after") => images?.some((image) => image.change === index && image.side === side);
+    const has = (side: "before" | "after") => images?.some((image) => image?.change === index && image?.side === side);
     return { ...change, ...(has("before") ? { beforeImage: imageUrl(id, index, "before") } : {}), ...(has("after") ? { afterImage: imageUrl(id, index, "after") } : {}) };
   });
 }
@@ -548,14 +551,81 @@ export async function proposalContent(userId: string, id: string, side: "before"
   return { ok: true, content: { ...base, title: edit.pageTitle, unavailable: true, reason: "discarded" } };
 }
 
+type SlimProposalRow = {
+  id: string;
+  messageId: string;
+  kind: Row["kind"];
+  status: Row["status"];
+  pageKind: PageKind;
+  appliedPageId: string | null;
+  autoApplied: boolean;
+  appliedVersion: number | null;
+  revisionId: string | null;
+  payload: Record<string, unknown> | null;
+  proposedTitle: string | null;
+  proposedIcon: string | null;
+  images: ImageRef[] | null;
+};
+
 // 履歴の表示用に、セッションの提案を回答ごとにまとめる。回答に紐付いていない提案は出さない。
+// payload の大きな本体（proposed.blocks / proposed.data・focusIds・画像の保存先）は DB で除き、カード表示に必要な項目だけを読む。
 export async function proposalsByMessage(userId: string, sessionId: string) {
-  const rows = await prisma.noteProposal.findMany({
-    where: { sessionId, userId, messageId: { not: null } },
-    orderBy: { createdAt: "asc" },
-    select: { ...ROW_SELECT, messageId: true },
-  });
+  const rows = await prisma.$queryRaw<SlimProposalRow[]>(Prisma.sql`
+    SELECT
+      "id",
+      "messageId",
+      "kind"::text AS "kind",
+      "status"::text AS "status",
+      "pageKind"::text AS "pageKind",
+      "appliedPageId",
+      "autoApplied",
+      "appliedVersion",
+      "revisionId",
+      CASE
+        WHEN jsonb_typeof("payload") = 'object' THEN "payload" - ARRAY['proposed', 'focusIds', 'images']
+        ELSE '{}'::jsonb
+      END AS "payload",
+      "payload"->'proposed'->>'title' AS "proposedTitle",
+      "payload"->'proposed'->>'icon' AS "proposedIcon",
+      CASE
+        WHEN jsonb_typeof("payload"->'images') = 'array' THEN (
+          SELECT COALESCE(
+            jsonb_agg(jsonb_build_object('change', img->'change', 'side', img->'side')),
+            '[]'::jsonb
+          )
+          FROM jsonb_array_elements("payload"->'images') AS img
+        )
+        ELSE NULL
+      END AS "images"
+    FROM ${proposalTable()}
+    WHERE "sessionId" = ${sessionId}
+      AND "userId" = ${userId}
+      AND "messageId" IS NOT NULL
+    ORDER BY "createdAt" ASC
+  `);
   const grouped = new Map<string, ProposalView[]>();
-  for (const { messageId, ...row } of rows) grouped.set(messageId!, [...(grouped.get(messageId!) ?? []), toProposalView(row as Row)]);
+  for (const row of rows) {
+    const view = toProposalView({
+      id: row.id,
+      kind: row.kind,
+      status: row.status,
+      pageKind: row.pageKind,
+      appliedPageId: row.appliedPageId,
+      autoApplied: row.autoApplied,
+      appliedVersion: row.appliedVersion,
+      revisionId: row.revisionId,
+      payload: {
+        ...(row.payload && typeof row.payload === "object" && !Array.isArray(row.payload) ? row.payload : {}),
+        proposed: {
+          title: row.proposedTitle ?? "",
+          ...(row.kind === "CREATE" ? { icon: row.proposedIcon ?? null } : {}),
+        },
+        ...(row.images ? { images: row.images } : {}),
+      },
+    });
+    const list = grouped.get(row.messageId);
+    if (list) list.push(view);
+    else grouped.set(row.messageId, [view]);
+  }
   return grouped;
 }

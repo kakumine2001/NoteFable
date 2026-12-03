@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@/generated/prisma/client";
 import { getOrCreateUser } from "@/lib/auth";
-import { assertCanvasFilesOwner, CANVAS_TOO_LARGE, emptyCanvasData, MAX_CANVAS_REQUEST_BYTES, validateCanvasPage } from "@/lib/canvas-document";
-import { prepareCanvas, readCanvasData, writeCanvas } from "@/lib/canvas-store";
+import { assertCanvasFilesOwner, CANVAS_TOO_LARGE, MAX_CANVAS_REQUEST_BYTES, validateCanvasPage } from "@/lib/canvas-document";
+import { prepareCanvas, readOwnedPage, writeCanvas } from "@/lib/canvas-store";
 import { noteApiError } from "@/lib/note-api";
 import { assertCoverOwner, claimCover } from "@/lib/note-covers";
 import { assertNoteFilesOwner } from "@/lib/note-files";
@@ -23,20 +23,13 @@ import { msg } from "@/lib/i18n/translate";
 type Context = { params: Promise<{ pageId: string }> };
 
 // ゴミ箱のノートは、この API からは読めず、保存もできない（ゴミ箱の API だけが扱う）。
-// ホワイトボード・スライドは、ページの行に本体（data、NoteCanvas）を足して返す。
+// ホワイトボード・スライドは、ページの行と本体（NoteCanvas.data）を 1 本の SQL（LEFT JOIN）で同一スナップショットから原子的に読む。
 export async function GET(_request: Request, context: Context) {
   try {
     const user = await getOrCreateUser();
     const { pageId } = await context.params;
-    const page = await prisma.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null } });
+    const page = await readOwnedPage(user.id, pageId);
     if (!page) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
-    const kind = pageKindOf(page);
-    if (isCanvasKind(kind)) {
-      // 版（ページの行）を先に、本体を後に読む。間に別のタブが保存しても、返す版は本体より古くなるだけで、次の保存は 409 になる
-      // （逆の順だと、新しい版と古い本体を組み合わせて返し、別のタブの保存を黙って上書きさせてしまう）。
-      const data = await readCanvasData(user.id, page.id) ?? emptyCanvasData(kind);
-      return NextResponse.json({ page: { ...page, data } }, { headers: { "Cache-Control": "no-store" } });
-    }
     return NextResponse.json({ page }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return noteApiError(error); }
 }

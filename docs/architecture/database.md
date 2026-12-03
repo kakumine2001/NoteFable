@@ -650,7 +650,7 @@ StoredFileKind
 | 发言附加的页面（`MessageNote`） | 每条发言最多 5 篇；Trash 里的页面保留关联但不使用、不显示 | 随消息（会话）、随页面的永久删除级联删除 |
 | 存储中的文件（`StoredFile`） | 被引用期间保留（页面、Trash、编辑历史、待确认提案、聊天附件、头像 / 图标）；不再被引用 7 天后删除文件和行 | 删除用户时行保留（`userId` 置空、标为删除中），文件删掉后删行 |
 
-**没有定时任务清理 Trash。** 超期页面在三个时机被永久删除：用户打开 Trash 列表（`GET /api/pages/trash`，先清理再列出，清理失败也不会把超期页面列出来）、把某个页面放进 Trash（`DELETE /api/pages/:id`，尽力清理，失败只记日志）、清空 Trash（`DELETE /api/pages/trash`，删除 Trash 页面，不论是否超期；界面带 `before` 只删到用户确认时看到的最新一条）。长期不操作的用户，其超期页面会一直留在库里直到下一次这样的操作，但任何接口都看不到它们。若将来要定时清理，复用 `purgeExpiredNotes()`（`src/lib/note-trash.ts`）即可。页面的图片和文件由 `StoredFile` 的清理任务回收，它的引用统计包括 Trash 里的页面、`NoteRevision.blocks`、白板 / 幻灯片的本体 `NoteCanvas.data` 和它们的历史 `NoteRevision.data`，所以历史恢复后不会出现指向已删除文件的块。
+**没有定时任务清理 Trash。** 超期页面在三个时机被永久删除：用户打开 Trash 列表（`GET /api/pages/trash`，列表查询本身只返回保留期内的页面，并在响应之后经 `after()` 异步清理超期页面，不阻塞打开回收站，清理失败也不会把超期页面列出来）、把某个页面放进 Trash（`DELETE /api/pages/:id`，尽力清理，失败只记日志）、清空 Trash（`DELETE /api/pages/trash`，删除 Trash 页面，不论是否超期；界面带 `before` 只删到用户确认时看到的最新一条）。长期不操作的用户，其超期页面会一直留在库里直到下一次这样的操作，但任何接口都看不到它们。若将来要定时清理，复用 `purgeExpiredNotes()`（`src/lib/note-trash.ts`）即可。页面的图片和文件由 `StoredFile` 的清理任务回收，它的引用统计包括 Trash 里的页面、`NoteRevision.blocks`、白板 / 幻灯片的本体 `NoteCanvas.data` 和它们的历史 `NoteRevision.data`，所以历史恢复后不会出现指向已删除文件的块。
 
 ## 为什么 Attachment 不直接存图片
 
