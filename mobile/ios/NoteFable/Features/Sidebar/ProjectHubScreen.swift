@@ -686,9 +686,14 @@ private struct ProjectContextCardLayout: Layout {
     var spacing: CGFloat = 10
     var twoColumnMinWidth: CGFloat = 440
 
+    private func usesTwoColumns(for width: CGFloat?, count: Int) -> Bool {
+        guard count == 2, let width, width.isFinite else { return false }
+        return width >= twoColumnMinWidth
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard !subviews.isEmpty else { return .zero }
-        if subviews.count == 2, let width = proposal.width, width >= twoColumnMinWidth {
+        if usesTwoColumns(for: proposal.width, count: subviews.count), let width = proposal.width {
             let colWidth = max(0, (width - spacing) / 2)
             let colProposal = ProposedViewSize(width: colWidth, height: nil)
             let h0 = subviews[0].sizeThatFits(colProposal).height
@@ -709,7 +714,7 @@ private struct ProjectContextCardLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard !subviews.isEmpty else { return }
-        if subviews.count == 2 && bounds.width >= twoColumnMinWidth {
+        if usesTwoColumns(for: proposal.width, count: subviews.count) {
             let colWidth = max(0, (bounds.width - spacing) / 2)
             let cellProposal = ProposedViewSize(width: colWidth, height: bounds.height)
             subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: cellProposal)
