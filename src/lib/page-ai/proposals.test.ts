@@ -88,6 +88,7 @@ vi.mock("@/lib/prisma", () => {
               appliedPageId: row.appliedPageId,
               autoApplied: row.autoApplied,
               appliedVersion: row.appliedVersion,
+              revisionId: row.revisionId,
               payload: rest,
               proposedTitle: typeof proposedObj?.title === "string" ? proposedObj.title : null,
               proposedIcon: typeof proposedObj?.icon === "string" ? proposedObj.icon : null,

@@ -560,6 +560,7 @@ type SlimProposalRow = {
   appliedPageId: string | null;
   autoApplied: boolean;
   appliedVersion: number | null;
+  revisionId: string | null;
   payload: Record<string, unknown> | null;
   proposedTitle: string | null;
   proposedIcon: string | null;
@@ -579,6 +580,7 @@ export async function proposalsByMessage(userId: string, sessionId: string) {
       "appliedPageId",
       "autoApplied",
       "appliedVersion",
+      "revisionId",
       CASE
         WHEN jsonb_typeof("payload") = 'object' THEN "payload" - ARRAY['proposed', 'focusIds', 'images']
         ELSE '{}'::jsonb
@@ -611,7 +613,7 @@ export async function proposalsByMessage(userId: string, sessionId: string) {
       appliedPageId: row.appliedPageId,
       autoApplied: row.autoApplied,
       appliedVersion: row.appliedVersion,
-      revisionId: null,
+      revisionId: row.revisionId,
       payload: {
         ...(row.payload && typeof row.payload === "object" && !Array.isArray(row.payload) ? row.payload : {}),
         proposed: {

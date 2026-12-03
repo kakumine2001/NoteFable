@@ -31,7 +31,8 @@ export async function tryPurgeExpiredNotes(userId: string) {
 export function schedulePurgeExpiredNotes(userId: string) {
   try {
     after(() => tryPurgeExpiredNotes(userId));
-  } catch {
-    // リクエストの外（テストなど）では応答後に回せない。次の機会に掃除される。
+  } catch (error) {
+    // リクエストの外（テストなど）では応答後に回せない。次の機会に掃除される。黙って止まり続けないよう記録は残す。
+    console.error("Could not schedule the purge of expired trashed notes", error);
   }
 }

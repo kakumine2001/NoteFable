@@ -13,6 +13,7 @@ const pageTable = () => Prisma.raw(`"${databaseSchema}"."NotePage"`);
 const canvasTable = () => Prisma.raw(`"${databaseSchema}"."NoteCanvas"`);
 
 // NotePage の全スカラー列。スキーマに列を足したときはコンパイルエラーで検知し、GET /api/pages/:id の応答形を崩さない。
+// ここの名前はそのまま SQL の列名に使う：検査できるのは Prisma の項目名だけなので、@map で列名を変えた項目を足すときは SQL 側も直す。
 const NOTE_PAGE_COLUMNS = {
   id: true,
   userId: true,
