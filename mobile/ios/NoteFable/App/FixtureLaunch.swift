@@ -431,7 +431,7 @@ final class FixtureLaunch {
             }
             guard hasProject else { return false }
             router.openProjectHub(FixtureCatalog.IDs.appProject)
-            return await poll(until: deadline) {
+            return await awaitHook(.projectHub, deadline: deadline) {
                 router.selectedTab == .chat
                     && app.sidebar.state.surface == .hub(projectId: FixtureCatalog.IDs.appProject, focusTick: 0)
             }

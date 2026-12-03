@@ -59,6 +59,7 @@ struct ProjectHubView: View {
                             .font(.nf(22, weight: 740))
                             .foregroundStyle(Sm.ink)
                             .lineLimit(2)
+                            .accessibilityAddTraits(.isHeader)
                         if let desc = project.description, !desc.isEmpty {
                             Button {
                                 sheet = .edit
@@ -303,6 +304,12 @@ struct ProjectHubView: View {
             }
             loading = false
         }
+        .task(id: "\(ScreenshotHooks.sceneTick)-\(project.id)-\(loading)") {
+            guard ScreenshotHooks.isActive, !loading else { return }
+            if ScreenshotHooks.consume(.projectHub) {
+                ScreenshotHooks.markReady(.projectHub)
+            }
+        }
         .sheet(item: $sheet) { active in
             switch active {
             case .instructions:
@@ -471,6 +478,7 @@ struct ProjectsOverviewView: View {
                         Text(L("projects"))
                             .font(.nf(24, weight: 750))
                             .foregroundStyle(Sm.ink)
+                            .accessibilityAddTraits(.isHeader)
                         Text(L("sb_projects_subtitle"))
                             .font(.nf(13.5))
                             .foregroundStyle(Sm.muted)
