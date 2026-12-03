@@ -523,13 +523,12 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         },
                         primaryAction = if (notes.workspace == Workspace.Chat) {
                             {
-                                val ctaBg = if (Sm.isDark) Color(0xFF3B82F6) else Color(0xFF2563EB)
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
                                         .height(42.dp)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(ctaBg)
+                                        .background(Sm.Ink)
                                         .clickable {
                                             sidebarViewModel.closeProjectSurface()
                                             viewModel.newChat()
@@ -540,10 +539,10 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 ) {
-                                    LucideIcon(Lucide.PenLine, 15.dp, Color.White, strokeWidth = 2.1f)
+                                    LucideIcon(Lucide.PenLine, 15.dp, Sm.OnInk, strokeWidth = 2.1f)
                                     Text(
                                         stringResource(R.string.new_chat),
-                                        color = Color.White,
+                                        color = Sm.OnInk,
                                         fontSize = 14.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,

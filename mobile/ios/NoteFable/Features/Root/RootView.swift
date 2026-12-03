@@ -460,19 +460,17 @@ private struct DrawerFooter: View {
                 .disabled(notesBusy)
             }
         } label: {
-            let composeBlue = Color(light: 0xFF2563EB, dark: 0xFF3B82F6)
             HStack(spacing: 6) {
-                LucideIcon(Lucide.penLine, size: compact ? 14.5 : 15.5, strokeWidth: 2.1, color: .white)
+                LucideIcon(Lucide.penLine, size: compact ? 14.5 : 15.5, strokeWidth: 2.1, color: Sm.onInk)
                 Text(L("new_chat"))
                     .font(.nf(compact ? 14 : 15, weight: 620))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(Sm.onInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
             .padding(.horizontal, compact ? 12 : 18)
             .frame(height: compact ? 42 : 44)
-            .background(composeBlue, in: Capsule())
-            .shadow(color: Color(light: 0x382563EB, dark: 0x451D4ED8), radius: 8, y: 3)
+            .background(Sm.ink, in: Capsule())
             .contentShape(Capsule())
             .contentShape(.contextMenuPreview, Capsule())
         } primaryAction: {
