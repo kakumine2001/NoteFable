@@ -95,9 +95,8 @@ PLACEHOLDER_VALUES = frozenset(
 
 _ATX_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _BULLET_PREFIX_RE = re.compile(r"^[-*]\s+")
-_COLON_SPLIT_RE = re.compile(r"[:：]", re.ASCII)
+_COLON_SPLIT_RE = re.compile(r"[:：]")
 _TOKEN_SPLIT_RE = re.compile(r"[\s,，]+")
 
 
@@ -119,93 +118,94 @@ def _is_placeholder(text: str) -> bool:
     return normalized in PLACEHOLDER_VALUES
 
 
-def _strip_html_comments_outside_fences(text: str) -> str:
-    """Remove HTML comments while preserving fenced code blocks intact."""
-    lines = text.split("\n")
-    segments: list[tuple[bool, list[str]]] = []
-    in_fence = False
-    fence_char = ""
-    fence_len = 0
+def _extract_section_lines(pr_body: str) -> tuple[list[str], bool] | None:
+    """Extract lines of the screenshot section in a single pass.
 
-    for line in lines:
-        fence_match = _FENCE_RE.match(line)
-        is_fence_line = False
-        if fence_match:
-            marker = fence_match.group(1)
-            if not in_fence:
-                in_fence = True
-                fence_char = marker[0]
-                fence_len = len(marker)
-                is_fence_line = True
-            elif marker[0] == fence_char and len(marker) >= fence_len:
-                in_fence = False
-                fence_char = ""
-                fence_len = 0
-                is_fence_line = True
-
-        in_code = in_fence or is_fence_line
-        if segments and segments[-1][0] == in_code:
-            segments[-1][1].append(line)
-        else:
-            segments.append((in_code, [line]))
-
-    out_parts: list[str] = []
-    for is_code, seg_lines in segments:
-        chunk = "\n".join(seg_lines)
-        if not is_code:
-            chunk = _HTML_COMMENT_RE.sub("", chunk)
-        out_parts.append(chunk)
-    return "\n".join(out_parts)
-
-
-def _extract_section_lines(pr_body: str) -> list[str] | None:
+    Tracks HTML comments and fenced code blocks simultaneously so fence markers
+    inside HTML comments cannot split a comment and leak hidden headings. Returns
+    `(captured_lines, had_comment_in_section)` or `None` if no active heading matched.
+    """
     normalized = pr_body.replace("\r\n", "\n").replace("\r", "\n")
-    without_comments = _strip_html_comments_outside_fences(normalized)
-    lines = without_comments.split("\n")
-
     in_fence = False
     fence_char = ""
     fence_len = 0
-
+    in_comment = False
     capturing = False
     capture_level = 0
     captured_lines: list[str] = []
+    had_comment_in_section = False
 
-    for line in lines:
-        fence_match = _FENCE_RE.match(line)
-        if fence_match:
-            marker = fence_match.group(1)
-            if not in_fence:
+    for line in normalized.split("\n"):
+        if in_fence:
+            if capturing:
+                captured_lines.append(line)
+            fence_match = _FENCE_RE.match(line)
+            if fence_match:
+                marker = fence_match.group(1)
+                if marker[0] == fence_char and len(marker) >= fence_len:
+                    in_fence = False
+                    fence_char = ""
+                    fence_len = 0
+            continue
+
+        if not in_comment:
+            fence_match = _FENCE_RE.match(line)
+            if fence_match:
+                marker = fence_match.group(1)
                 in_fence = True
                 fence_char = marker[0]
                 fence_len = len(marker)
-            elif marker[0] == fence_char and len(marker) >= fence_len:
-                in_fence = False
-                fence_char = ""
-                fence_len = 0
-            if capturing:
-                captured_lines.append(line)
-            continue
-
-        if not in_fence:
-            heading_match = _ATX_HEADING_RE.match(line)
-            if heading_match:
-                level = len(heading_match.group(1))
-                title = _normalize_heading(heading_match.group(2))
                 if capturing:
-                    if level <= capture_level:
-                        break
                     captured_lines.append(line)
-                    continue
-                if level <= 4 and title in ACCEPTED_HEADINGS:
-                    capturing = True
-                    capture_level = level
-                    continue
+                continue
+
+        saw_comment = in_comment
+        pos = 0
+        kept: list[str] = []
+        n = len(line)
+        while pos < n:
+            if in_comment:
+                end_idx = line.find("-->", pos)
+                if end_idx == -1:
+                    pos = n
+                else:
+                    in_comment = False
+                    pos = end_idx + 3
+            else:
+                start_idx = line.find("<!--", pos)
+                if start_idx == -1:
+                    kept.append(line[pos:])
+                    pos = n
+                else:
+                    saw_comment = True
+                    kept.append(line[pos:start_idx])
+                    in_comment = True
+                    pos = start_idx + 4
+
+        stripped_line = "".join(kept)
+        heading_match = _ATX_HEADING_RE.match(stripped_line)
+        if heading_match:
+            level = len(heading_match.group(1))
+            title = _normalize_heading(heading_match.group(2))
+            if capturing:
+                if level <= capture_level:
+                    break
+                if saw_comment:
+                    had_comment_in_section = True
+                captured_lines.append(stripped_line)
+                continue
+            if level <= 4 and title in ACCEPTED_HEADINGS:
+                capturing = True
+                capture_level = level
+                continue
 
         if capturing:
-            captured_lines.append(line)
+            if saw_comment:
+                had_comment_in_section = True
+            if kept or not in_comment:
+                captured_lines.append(stripped_line)
 
-    return captured_lines if capturing else None
+    return (captured_lines, had_comment_in_section) if capturing else None
 
 
 def _dedupe_tokens(
@@ -247,12 +247,18 @@ def parse_quick_screenshot_config(
         devices=(),
     )
 
-    section_lines = _extract_section_lines(pr_body) if pr_body else None
-    if section_lines is None:
+    extracted = _extract_section_lines(pr_body) if pr_body else None
+    if extracted is None:
         return defaults if force else disabled
 
-    non_empty = [ln.strip() for ln in section_lines if ln.strip()]
-    if not non_empty or (len(non_empty) == 1 and _is_placeholder(non_empty[0])):
+    stripped_lines, had_comment_in_section = extracted
+    non_empty = [ln.strip() for ln in stripped_lines if ln.strip()]
+    if not non_empty:
+        # An HTML-commented-out section stays disabled unless forced by label; a bare heading enables defaults.
+        if had_comment_in_section:
+            return defaults if force else disabled
+        return defaults
+    if len(non_empty) == 1 and _is_placeholder(non_empty[0]):
         return defaults if force else disabled
 
     scenes: tuple[str, ...] | None = None
@@ -275,7 +281,7 @@ def parse_quick_screenshot_config(
                 "Expected 'key: value' (keys: scenes, variants, devices) or 'default'."
             )
 
-        raw_key, raw_val = re.split(r"[:：]", cleaned, maxsplit=1)
+        raw_key, raw_val = _COLON_SPLIT_RE.split(cleaned, maxsplit=1)
         key = raw_key.strip(" *").lower()
         tokens = [
             tok.strip(" *").lower()
@@ -292,6 +298,13 @@ def parse_quick_screenshot_config(
                 deduped = list(
                     _dedupe_tokens(tokens, _VALID_SCENES_SET, "scene", VALID_SCENES)
                 )
+                # SearchScreen only fires onChange(of: state.loaded) on initial load, so search must run before search-scrolled.
+                if "search" in deduped and "search-scrolled" in deduped:
+                    search_idx = deduped.index("search")
+                    scrolled_idx = deduped.index("search-scrolled")
+                    if search_idx > scrolled_idx:
+                        deduped.pop(search_idx)
+                        deduped.insert(scrolled_idx, "search")
                 # chat-streaming holds a stream open, so ci-screenshots.sh expects it last.
                 if "chat-streaming" in deduped:
                     deduped = [s for s in deduped if s != "chat-streaming"] + [

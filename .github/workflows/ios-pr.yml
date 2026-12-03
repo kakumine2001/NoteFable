@@ -44,6 +44,7 @@ jobs:
       has_project: ${{ steps.detect.outputs.has_project }}
       screenshots: ${{ steps.detect.outputs.screenshots }}
       quick_screenshots: ${{ steps.detect.outputs.quick_screenshots }}
+      quick_invalid: ${{ steps.detect.outputs.quick_invalid }}
       quick_scenes: ${{ steps.detect.outputs.quick_scenes }}
       quick_variants: ${{ steps.detect.outputs.quick_variants }}
       quick_devices: ${{ steps.detect.outputs.quick_devices }}
@@ -82,6 +83,7 @@ jobs:
             {
               echo 'screenshots=true'
               echo 'quick_screenshots=false'
+              echo 'quick_invalid=false'
               echo 'quick_scenes='
               echo 'quick_variants='
               echo 'quick_devices='
@@ -95,16 +97,27 @@ jobs:
             if grep -qxF 'ios-screenshots-quick' <<<"$labels"; then
               force_flag=(--force)
             fi
-            cfg=$(python3 scripts/release/ios-screenshot-config.py --pr-body-file "$RUNNER_TEMP/pr-body.md" ${force_flag[@]+"${force_flag[@]}"} --format github-output)
-            printf '%s\n' "$cfg" >> "$GITHUB_OUTPUT"
-            quick_enabled=$(awk -F= '$1 == "quick_screenshots" { print $2; exit }' <<<"$cfg")
-            if [[ "$quick_enabled" == "true" ]]; then
-              q_devices=$(awk -F= '$1 == "quick_devices" { print $2; exit }' <<<"$cfg")
-              q_variants=$(awk -F= '$1 == "quick_variants" { print $2; exit }' <<<"$cfg")
-              q_scenes=$(awk -F= '$1 == "quick_scenes" { print $2; exit }' <<<"$cfg")
-              echo "Quick iOS 26 preview screenshots enabled: devices=\`${q_devices}\`, variants=\`${q_variants}\`, scenes=\`${q_scenes}\`." >> "$GITHUB_STEP_SUMMARY"
+            if cfg=$(python3 scripts/release/ios-screenshot-config.py --pr-body-file "$RUNNER_TEMP/pr-body.md" ${force_flag[@]+"${force_flag[@]}"} --format github-output); then
+              printf '%s\n' "$cfg" >> "$GITHUB_OUTPUT"
+              echo 'quick_invalid=false' >> "$GITHUB_OUTPUT"
+              quick_enabled=$(awk -F= '$1 == "quick_screenshots" { print $2; exit }' <<<"$cfg")
+              if [[ "$quick_enabled" == "true" ]]; then
+                q_devices=$(awk -F= '$1 == "quick_devices" { print $2; exit }' <<<"$cfg")
+                q_variants=$(awk -F= '$1 == "quick_variants" { print $2; exit }' <<<"$cfg")
+                q_scenes=$(awk -F= '$1 == "quick_scenes" { print $2; exit }' <<<"$cfg")
+                echo "Quick iOS 26 preview screenshots enabled: devices=\`${q_devices}\`, variants=\`${q_variants}\`, scenes=\`${q_scenes}\`." >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo 'Simulator screenshots skipped: add an `## iOS Screenshots` section to the PR body or add `ios-screenshots-quick` (small UI) / `ios-screenshots` (full regression), then push or rerun this check.' >> "$GITHUB_STEP_SUMMARY"
+              fi
             else
-              echo 'Simulator screenshots skipped: add an `## iOS Screenshots` section to the PR body or add `ios-screenshots-quick` (small UI) / `ios-screenshots` (full regression), then push or rerun this check.' >> "$GITHUB_STEP_SUMMARY"
+              {
+                echo 'quick_screenshots=false'
+                echo 'quick_invalid=true'
+                echo 'quick_scenes='
+                echo 'quick_variants='
+                echo 'quick_devices='
+              } >> "$GITHUB_OUTPUT"
+              echo 'Invalid `## iOS Screenshots` config in PR body; see `Validate iOS quick screenshot config`.' >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
           if grep -qxF 'ios-store-screenshots' <<<"$labels"; then
@@ -283,6 +296,30 @@ jobs:
             mobile/ios/build-uitests.log
           if-no-files-found: ignore
           retention-days: 7
+
+  ios-screenshots-config:
+    name: Validate iOS quick screenshot config
+    needs: version
+    if: needs.version.outputs.has_project == 'true' && needs.version.outputs.quick_invalid == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/release
+          persist-credentials: false
+      - name: Report invalid iOS Screenshots config
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
+          python3 scripts/release/ios-screenshot-config.py --pr-body-file "$RUNNER_TEMP/pr-body.md" --format github-output
+          echo "::error::The PR body was edited after config detection; rerun this workflow so quick screenshots can run."
+          exit 1
 
   ios-screenshots-quick:
     name: iOS quick screenshots (iOS 26)

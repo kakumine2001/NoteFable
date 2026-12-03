@@ -45,14 +45,25 @@ class ParseQuickScreenshotConfigTests(unittest.TestCase):
             self.assertEqual(cfg.devices, cfg_mod.DEFAULT_DEVICES)
 
     def test_placeholders_and_html_comments_disable_without_force(self) -> None:
-        commented = (
+        commented_heading = (
+            "## Summary\n- Internal\n\n"
+            "<!--\n"
+            "## iOS Screenshots\n"
+            "```\n"
+            "scenes: drawer\n"
+            "```\n"
+            "-->\n"
+        )
+        self.assertFalse(cfg_mod.parse_quick_screenshot_config(commented_heading).enabled)
+
+        commented_body = (
             "## Summary\n- Internal\n\n"
             "## iOS Screenshots\n"
             "<!--\nscenes: drawer\n-->\n"
         )
-        self.assertFalse(cfg_mod.parse_quick_screenshot_config(commented).enabled)
+        self.assertFalse(cfg_mod.parse_quick_screenshot_config(commented_body).enabled)
         self.assertTrue(
-            cfg_mod.parse_quick_screenshot_config(commented, force=True).enabled
+            cfg_mod.parse_quick_screenshot_config(commented_body, force=True).enabled
         )
 
         for placeholder in ("none", "N/A", "skip", "无", "暂无", "-"):
@@ -62,6 +73,18 @@ class ParseQuickScreenshotConfigTests(unittest.TestCase):
             forced = cfg_mod.parse_quick_screenshot_config(body, force=True)
             self.assertTrue(forced.enabled)
             self.assertEqual(forced.scenes, cfg_mod.DEFAULT_SCENES)
+
+    def test_bare_heading_without_fields_enables_defaults(self) -> None:
+        for body in (
+            "## iOS Screenshots\n",
+            "## Summary\n- Small tweak\n\n## iOS Screenshots\n\n## Verification\n- ok\n",
+            "<!--\n## iOS Screenshots\nscenes: drawer\n-->\n\n## iOS Screenshots\n",
+        ):
+            cfg = cfg_mod.parse_quick_screenshot_config(body, force=False)
+            self.assertTrue(cfg.enabled)
+            self.assertEqual(cfg.scenes, cfg_mod.DEFAULT_SCENES)
+            self.assertEqual(cfg.variants, cfg_mod.DEFAULT_VARIANTS)
+            self.assertEqual(cfg.devices, cfg_mod.DEFAULT_DEVICES)
 
     def test_custom_fields_and_formatting_variations(self) -> None:
         body = (
@@ -101,15 +124,18 @@ class ParseQuickScreenshotConfigTests(unittest.TestCase):
         self.assertEqual(cfg_kw.variants, ("rt",))
         self.assertEqual(cfg_kw.devices, cfg_mod.DEFAULT_DEVICES)
 
-    def test_dedupes_and_moves_chat_streaming_last(self) -> None:
+    def test_dedupes_and_orders_dependent_scenes(self) -> None:
         body = (
             "## iOS Screenshots\n"
-            "scenes: chat-streaming drawer chat drawer chat-streamed\n"
+            "scenes: chat-streaming search-scrolled drawer search chat drawer chat-streamed\n"
             "variants: dark light dark\n"
             "devices: ipad iphone ipad\n"
         )
         cfg = cfg_mod.parse_quick_screenshot_config(body)
-        self.assertEqual(cfg.scenes, ("drawer", "chat", "chat-streamed", "chat-streaming"))
+        self.assertEqual(
+            cfg.scenes,
+            ("search", "search-scrolled", "drawer", "chat", "chat-streamed", "chat-streaming"),
+        )
         self.assertEqual(cfg.variants, ("dark", "light"))
         self.assertEqual(cfg.devices, ("ipad", "iphone"))
 
