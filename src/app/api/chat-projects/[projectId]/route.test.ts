@@ -29,11 +29,33 @@ beforeEach(() => {
 });
 
 describe("reading a project's settings", () => {
-  it("returns the instructions and only the live notes in the order they were chosen", async () => {
-    mocks.findProject.mockResolvedValue({ id: "p", name: "Work", instructions: "Be brief", notes: [{ note: { id: "n2", title: "B", icon: "📚" } }, { note: { id: "n1", title: "A", icon: null } }] });
+  it("returns the instructions, live notes, and uploaded files in the order they were chosen", async () => {
+    mocks.findProject.mockResolvedValue({
+      id: "p",
+      name: "Work",
+      description: "Notes",
+      icon: "flask",
+      color: "orange",
+      pinned: true,
+      instructions: "Be brief",
+      notes: [{ note: { id: "n2", title: "B", icon: "📚" } }, { note: { id: "n1", title: "A", icon: null } }],
+      files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, extractedText: "hello", createdAt: new Date("2026-12-01T00:00:00.000Z") }],
+    });
     const response = await GET(new Request("http://localhost/api/chat-projects/p"), context);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ project: { id: "p", name: "Work", instructions: "Be brief", notes: [{ id: "n2", title: "B", icon: "📚" }, { id: "n1", title: "A", icon: null }] } });
+    expect(await response.json()).toEqual({
+      project: {
+        id: "p",
+        name: "Work",
+        description: "Notes",
+        icon: "flask",
+        color: "orange",
+        pinned: true,
+        instructions: "Be brief",
+        notes: [{ id: "n2", title: "B", icon: "📚" }, { id: "n1", title: "A", icon: null }],
+        files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, hasText: true, isImage: false, createdAt: "2026-12-01T00:00:00.000Z" }],
+      },
+    });
     const query = mocks.findProject.mock.calls[0][0];
     expect(query.where).toEqual({ id: "p", userId: "mine" });
     expect(query.select.notes.where).toEqual({ note: { userId: "mine", deletedAt: null } });
@@ -50,7 +72,9 @@ describe("saving a project's instructions and reference notes", () => {
   it("saves trimmed instructions and returns the summary", async () => {
     const response = await patch({ instructions: "  Answer in Japanese.\n" });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ project: { id: "p", name: "Work", noteCount: 2, hasInstructions: true } });
+    expect(await response.json()).toEqual({
+      project: { id: "p", name: "Work", description: null, icon: null, color: null, pinned: false, noteCount: 2, fileCount: 0, hasInstructions: true },
+    });
     expect(mocks.updateProject).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" }, data: { instructions: "Answer in Japanese." } });
     expect(mocks.deleteLinks).not.toHaveBeenCalled();
   });

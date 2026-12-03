@@ -79,6 +79,7 @@ sealed interface ChatAction {
     data object CreateProject : ChatAction
     data class ProjectMenu(val project: ChatProjectSummary, val anchor: IntRect) : ChatAction
     data class ProjectSettings(val project: ChatProjectSummary) : ChatAction
+    data class EditProject(val project: ChatProjectSummary) : ChatAction
     data class RenameProject(val project: ChatProjectSummary) : ChatAction
     data class DeleteProject(val project: ChatProjectSummary) : ChatAction
 }
@@ -99,6 +100,7 @@ fun ChatActions(
     onAction: (ChatAction) -> Unit,
     onClose: () -> Unit,
     onNewChatInProject: ((String) -> Unit)? = null,
+    onProjectCreated: ((ChatProjectSummary) -> Unit)? = null,
 ) {
     when (action) {
         is ChatAction.Menu -> {
@@ -122,17 +124,29 @@ fun ChatActions(
             }
             }
         }
-        is ChatAction.ProjectMenu -> ActionsMenu(action.anchor, stringResource(R.string.sb_actions_for_name, action.project.name), onClose, animated = true) {
-            if (onNewChatInProject != null) {
-                MenuItem(stringResource(R.string.new_chat), Lucide.PenLine) {
-                    onClose()
-                    onNewChatInProject(action.project.id)
+        is ChatAction.ProjectMenu -> {
+            val (runner, run) = rememberRunner(onClose)
+            val pinned = action.project.pinned
+            ActionsMenu(action.anchor, stringResource(R.string.sb_actions_for_name, action.project.name), { if (!runner.busy) onClose() }, animated = true) {
+                val idle = !runner.busy
+                if (onNewChatInProject != null) {
+                    MenuItem(stringResource(R.string.new_chat), Lucide.PenLine, enabled = idle) {
+                        onClose()
+                        onNewChatInProject(action.project.id)
+                    }
+                    Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
                 }
+                MenuItem(stringResource(if (pinned) R.string.sb_unpin else R.string.sb_pin), if (pinned) Lucide.PinOff else Lucide.Pin, enabled = idle) {
+                    run { sidebar.toggleProjectPin(action.project) }
+                }
+                MenuItem(stringResource(R.string.sb_edit_project), Lucide.Pencil, enabled = idle) { onAction(ChatAction.EditProject(action.project)) }
+                MenuItem(stringResource(R.string.sb_project_settings), Lucide.Settings2, enabled = idle) { onAction(ChatAction.ProjectSettings(action.project)) }
                 Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
+                MenuItem(stringResource(R.string.delete_project), Lucide.Trash2, danger = true, enabled = idle) { onAction(ChatAction.DeleteProject(action.project)) }
+                runner.error?.let {
+                    Text(sidebarErrorText(it), color = DangerRed, fontSize = 13.sp, lineHeight = 18.2.sp, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.8.dp, bottom = 6.4.dp))
+                }
             }
-            MenuItem(stringResource(R.string.sb_project_settings), Lucide.Settings2) { onAction(ChatAction.ProjectSettings(action.project)) }
-            MenuItem(stringResource(R.string.rename_project), Lucide.Pencil) { onAction(ChatAction.RenameProject(action.project)) }
-            MenuItem(stringResource(R.string.delete_project), Lucide.Trash2, danger = true) { onAction(ChatAction.DeleteProject(action.project)) }
         }
         is ChatAction.Rename -> NameDialog(
             title = stringResource(R.string.sb_rename_chat), initial = action.session.title, maxLength = 120,
@@ -142,10 +156,28 @@ fun ChatActions(
             title = stringResource(R.string.rename_project), initial = action.project.name, maxLength = 60,
             label = stringResource(R.string.project_name), submit = stringResource(R.string.save), onClose = onClose,
         ) { sidebar.renameProject(action.project.id, it) }
-        ChatAction.CreateProject -> NameDialog(
-            title = stringResource(R.string.new_project), initial = "", maxLength = 60,
-            label = stringResource(R.string.project_name), submit = stringResource(R.string.create), onClose = onClose,
-        ) { sidebar.createProject(it).second }
+        is ChatAction.EditProject -> ProjectEditorDialog(
+            project = action.project,
+            onClose = onClose,
+            onSave = { name, description, icon, color ->
+                sidebar.updateProject(
+                    id = action.project.id,
+                    name = name,
+                    description = description,
+                    clearDescription = description == null,
+                    icon = icon,
+                    color = color,
+                ).second
+            },
+        )
+        ChatAction.CreateProject -> ProjectEditorDialog(
+            onClose = onClose,
+            onSave = { name, description, icon, color ->
+                val (created, err) = sidebar.createProject(name, description, icon, color)
+                if (created != null) onProjectCreated?.invoke(created)
+                err
+            },
+        )
         is ChatAction.Delete -> DeleteDialog(
             title = stringResource(R.string.sb_delete_chat),
             name = action.session.title,
@@ -374,7 +406,7 @@ private fun NameDialog(
 
 /** 删除聊天 / 项目：标题"删除“名称”？" + 说明 + 取消 / 删除（红字）。 */
 @Composable
-private fun DeleteDialog(title: String, name: String, body: String, onClose: () -> Unit, work: suspend () -> SidebarError?) {
+internal fun DeleteDialog(title: String, name: String, body: String, onClose: () -> Unit, work: suspend () -> SidebarError?) {
     val (runner, run) = rememberRunner(onClose)
     NotesDialog({ if (!runner.busy) onClose() }) {
         Box(Modifier.semantics { contentDescription = title })

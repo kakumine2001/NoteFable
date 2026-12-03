@@ -15,19 +15,22 @@ describe("private chat projects",()=>{
     mocks.find.mockResolvedValue([]);expect((await GET()).status).toBe(200);
     expect(mocks.find.mock.calls[0][0].where).toEqual({userId:"mine"});
   });
-  it("lists how many live notes each project references and whether it has instructions",async()=>{
-    mocks.find.mockResolvedValueOnce([{id:"a",name:"A",_count:{notes:2}},{id:"b",name:"B",_count:{notes:0}}]).mockResolvedValueOnce([{id:"a"}]);
+  it("lists how many live notes and files each project references and whether it has instructions",async()=>{
+    mocks.find.mockResolvedValueOnce([{id:"a",name:"A",_count:{notes:2,files:1}},{id:"b",name:"B",_count:{notes:0,files:0}}]).mockResolvedValueOnce([{id:"a"}]);
     const response=await GET();
-    expect(await response.json()).toEqual({projects:[{id:"a",name:"A",noteCount:2,hasInstructions:true},{id:"b",name:"B",noteCount:0,hasInstructions:false}]});
+    expect(await response.json()).toEqual({projects:[
+      {id:"a",name:"A",description:null,icon:null,color:null,pinned:false,noteCount:2,fileCount:1,hasInstructions:true},
+      {id:"b",name:"B",description:null,icon:null,color:null,pinned:false,noteCount:0,fileCount:0,hasInstructions:false},
+    ]});
     // ゴミ箱のノートは数えず、指示の本文は一覧のために読み込まない。
-    expect(mocks.find.mock.calls[0][0].select._count).toEqual({select:{notes:{where:{note:{deletedAt:null}}}}});
+    expect(mocks.find.mock.calls[0][0].select._count).toEqual({select:{notes:{where:{note:{deletedAt:null}}},files:true}});
     expect(mocks.find.mock.calls[1][0]).toEqual({where:{userId:"mine",instructions:{not:null}},select:{id:true}});
   });
   it("creates a project for the current owner",async()=>{
-    const response=await POST(request({name:" Study "}));
+    const response=await POST(request({name:" Study ",icon:"flask",color:"orange",description:"My notes",pinned:true}));
     expect(response.status).toBe(201);
-    expect(await response.json()).toEqual({project:{id:"p",name:"Study",noteCount:0,hasInstructions:false}});
-    expect(mocks.create.mock.calls[0][0].data).toEqual({name:"Study",userId:"mine"});
+    expect(await response.json()).toEqual({project:{id:"p",name:"Study",description:null,icon:null,color:null,pinned:false,noteCount:0,fileCount:0,hasInstructions:false}});
+    expect(mocks.create.mock.calls[0][0].data).toEqual({name:"Study",userId:"mine",description:"My notes",icon:"flask",color:"orange",pinned:true});
     expect(mocks.lock).toHaveBeenCalledOnce();
   });
   it("enforces the project limit inside the locked transaction",async()=>{
@@ -37,7 +40,7 @@ describe("private chat projects",()=>{
   it("renames only owned projects",async()=>{
     const response=await PATCH(request({name:"Work"}),context);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({project:{id:"p",name:"Work",noteCount:0,hasInstructions:false}});
+    expect(await response.json()).toEqual({project:{id:"p",name:"Work",description:null,icon:null,color:null,pinned:false,noteCount:0,fileCount:0,hasInstructions:false}});
     expect(mocks.update).toHaveBeenCalledWith({where:{id:"p",userId:"mine"},data:{name:"Work"}});
     // 名前だけの変更では参照ノートに触らない（ロックも取らない）。
     expect(mocks.lock).not.toHaveBeenCalled();

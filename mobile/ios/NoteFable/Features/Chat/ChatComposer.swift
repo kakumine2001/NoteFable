@@ -7,8 +7,11 @@ import SwiftUI
 struct ChatComposer: View {
     /// 卡片下方的留白，由 ChatWorkspace 按键盘和安全区决定。
     let bottomPadding: CGFloat
-    /// 每加一就聚焦输入框一次（引用回答、点了最近的笔记）。
+    /// 每加一就聚焦输入框一次（引用回答、点了最近的笔记、项目快捷新聊天）。
     let focusRequest: Int
+    var placeholderOverride: String? = nil
+    var sendingOverride: Bool = false
+    var onSendOverride: (() -> Void)? = nil
     let onFocusChange: (Bool) -> Void
     let onModelClick: () -> Void
     /// 「＋」菜单里要弹出选择器或窗口的项在动作前调用（收起键盘）。
@@ -124,15 +127,16 @@ struct ChatComposer: View {
         let canSend = !state.messagesLoading && !state.messagesFailed && state.filesError == nil
             && state.upload == nil && state.importing == 0
         // 已经按了停止、在等回答结束时不能再点。
-        let sendEnabled = state.sending ? !state.stopping : (canSend && !ApiText.isBlank(draft))
+        let sendEnabled = state.sending ? !state.stopping : (canSend && !sendingOverride && !ApiText.isBlank(draft))
+        let placeholder = state.imageMode ? L("image_hint") : (placeholderOverride ?? L("message_hint"))
         return VStack(alignment: .leading, spacing: 4) {
             if state.imageMode {
                 ImageModeChip { app.chat.setImageMode(false) }
             }
             ChatComposerInput(
                 text: draft,
-                placeholder: L(state.imageMode ? "image_hint" : "message_hint"),
-                readOnly: uploading,
+                placeholder: placeholder,
+                readOnly: uploading || sendingOverride,
                 focusRequest: focusRequest,
                 onTextChange: { text in app.chat.updateDraft(text) },
                 onFocusChange: { value in
@@ -162,6 +166,10 @@ struct ChatComposer: View {
                     Haptics.light()
                     if state.sending {
                         app.chat.stop()
+                    } else if let onSendOverride {
+                        app.aiConsent.require {
+                            onSendOverride()
+                        }
                     } else {
                         app.aiConsent.require {
                             app.chat.send(app.chat.draft)

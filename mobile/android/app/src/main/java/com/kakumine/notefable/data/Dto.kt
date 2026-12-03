@@ -155,13 +155,19 @@ data class CsrfResponse(val csrfToken: String)
 
 // ---- 聊天项目（侧栏的 Projects，src/app/api/chat-projects；类型见 src/types/chat.ts） ----
 
-/** 侧栏列表、新建和保存的返回值。noteCount 只数没进回收站的参考笔记。 */
+/** 侧栏列表、新建和保存的返回值。noteCount 只数没进回收站的参考笔记；fileCount 是项目上传的知识文件数。 */
 @Serializable
 data class ChatProjectSummary(
     val id: String,
     val name: String,
+    val description: String? = null,
+    val icon: String? = null,
+    val color: String? = null,
+    val pinned: Boolean = false,
     val noteCount: Int = 0,
+    val fileCount: Int = 0,
     val hasInstructions: Boolean = false,
+    val updatedAt: String = "",
 )
 
 @Serializable
@@ -170,27 +176,64 @@ data class ChatProjectsResponse(val projects: List<ChatProjectSummary> = emptyLi
 @Serializable
 data class ChatProjectResponse(val project: ChatProjectSummary)
 
+@Serializable
+data class ChatProjectFileSummary(
+    val id: String,
+    val filename: String = "",
+    val mimeType: String = "",
+    val size: Long = 0,
+    val hasText: Boolean = false,
+    val isImage: Boolean = false,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class ChatProjectFileUploadResponse(
+    val file: ChatProjectFileSummary,
+    val project: ChatProjectSummary? = null,
+)
+
+@Serializable
+data class ChatProjectDeleteFileResponse(
+    val ok: Boolean = true,
+    val project: ChatProjectSummary? = null,
+)
+
 /**
  * 设置窗口用的详情：notes 按选的顺序，不含回收站里的笔记。发言添加的笔记（[MessageDto.pages]）和输入栏上方待发送的也用它。
  * [kind] 是页面类型（旧服务端不返回，按笔记）。
  */
 @Serializable
-data class ChatProjectNote(val id: String, val title: String = "", val icon: String? = null, val kind: PageKind = PageKind.Note)
+data class ChatProjectNote(
+    val id: String,
+    val title: String = "",
+    val icon: String? = null,
+    val kind: PageKind = PageKind.Note,
+    val updatedAt: String? = null,
+)
 
 @Serializable
 data class ChatProjectDetail(
     val id: String,
     val name: String,
+    val description: String? = null,
+    val icon: String? = null,
+    val color: String? = null,
+    val pinned: Boolean = false,
     val instructions: String? = null,
     val notes: List<ChatProjectNote> = emptyList(),
+    val files: List<ChatProjectFileSummary> = emptyList(),
 )
 
 @Serializable
 data class ChatProjectDetailResponse(val project: ChatProjectDetail)
 
-/** 与 src/types/chat.ts 相同的上限。 */
+/** 与 src/types/chat.ts / src/lib/chat-project-meta.ts 相同的上限。 */
 const val MAX_PROJECT_INSTRUCTIONS = 4000
 const val MAX_PROJECT_NOTES = 5
+const val MAX_PROJECT_DESCRIPTION = 200
+const val MAX_PROJECT_FILES = 10
+const val MAX_PROJECT_FILE_BYTES = 4L * 1024L * 1024L
 
 /** 一条消息最多能添加的笔记数（网页 MAX_MESSAGE_NOTES，服务端同一个值）。 */
 const val MAX_MESSAGE_NOTES = 5

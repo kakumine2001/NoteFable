@@ -326,4 +326,15 @@ export const idServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "Tidak dapat membuat papan tulis. Coba lagi.",
   "There is nothing to generate from yet.": "Belum ada konten untuk dibuatkan hasil.",
   "This whiteboard was moved to the trash.": "Papan tulis ini telah dipindahkan ke sampah.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "Proyek maksimal dapat memiliki {max} file.",
+  "Description must be text.": "Deskripsi harus berupa teks.",
+  "Description can have at most {max} characters.": "Deskripsi maksimal {max} karakter.",
+  "Description cannot contain control characters.": "Deskripsi tidak boleh berisi karakter kontrol.",
+  "Choose a valid project icon.": "Pilih ikon proyek yang valid.",
+  "Choose a valid project color.": "Pilih warna proyek yang valid.",
+  "Pinned must be true or false.": "Status sematan harus benar atau salah.",
+  "Choose a non-empty file to upload.": "Pilih file yang tidak kosong untuk diunggah.",
+  "This PDF file could not be read.": "File PDF ini tidak dapat dibaca.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "Jenis file ini tidak didukung. Gunakan PDF, file teks atau kode, atau gambar (JPEG, PNG, WebP, GIF).",
 };

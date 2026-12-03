@@ -12,6 +12,7 @@ enum ChatAction: Equatable, Sendable {
     case createProject
     case projectMenu(ChatProjectSummary)
     case projectSettings(ChatProjectSummary)
+    case editProject(ChatProjectSummary)
     case renameProject(ChatProjectSummary)
     case deleteProject(ChatProjectSummary)
 }

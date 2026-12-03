@@ -326,4 +326,15 @@ export const hiServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "व्हाइटबोर्ड नहीं बनाया जा सका। फिर से कोशिश करें।",
   "There is nothing to generate from yet.": "अभी बनाने के लिए कोई सामग्री नहीं है।",
   "This whiteboard was moved to the trash.": "यह व्हाइटबोर्ड ट्रैश में भेज दिया गया है।",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "प्रोजेक्ट में अधिकतम {max} फ़ाइलें हो सकती हैं।",
+  "Description must be text.": "विवरण टेक्स्ट होना चाहिए।",
+  "Description can have at most {max} characters.": "विवरण में अधिकतम {max} वर्ण हो सकते हैं।",
+  "Description cannot contain control characters.": "विवरण में कंट्रोल कैरेक्टर नहीं हो सकते।",
+  "Choose a valid project icon.": "कोई मान्य प्रोजेक्ट आइकन चुनें।",
+  "Choose a valid project color.": "कोई मान्य प्रोजेक्ट रंग चुनें।",
+  "Pinned must be true or false.": "पिन स्थिति सही या गलत होनी चाहिए।",
+  "Choose a non-empty file to upload.": "अपलोड करने के लिए कोई गैर-खाली फ़ाइल चुनें।",
+  "This PDF file could not be read.": "यह PDF फ़ाइल पढ़ी नहीं जा सकी।",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "यह फ़ाइल प्रकार समर्थित नहीं है। PDF, टेक्स्ट या कोड फ़ाइल, या इमेज (JPEG, PNG, WebP, GIF) का उपयोग करें।",
 };

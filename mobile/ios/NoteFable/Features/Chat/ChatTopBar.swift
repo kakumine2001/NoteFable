@@ -13,8 +13,14 @@ struct ChatTopBar: View {
     let icon: String?
     /// 当前会话（“…”菜单的对象）；空白首页和还没保存的新聊天是 nil，这时没有“…”。
     let session: SessionSummary?
-    /// 行尾的“新建聊天”（和“…”）：空白首页不显示。
+    /// 行尾的“新建聊天”（和“…”）：空白首页或项目页不显示。
     let showTrailing: Bool
+    /// 当前项目主页或项目总览状态。
+    var projectSurface: ProjectSurface? = nil
+    /// 项目主页对应的项目（仅在 `.hub` 时非 nil）。
+    var hubProject: ChatProjectSummary? = nil
+    /// 当前会话所属的项目（仅在普通聊天页非 nil，用于顶栏一键回到项目主页）。
+    var sessionProject: ChatProjectSummary? = nil
 
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
@@ -28,18 +34,39 @@ struct ChatTopBar: View {
         let chat = app.chat.state
         // 截图钩子只在这段聊天的消息读完后动手。
         let messagesReady = !chat.messagesLoading && !chat.messages.isEmpty
-        let capsuleAvailable = title != nil
+        let capsuleAvailable = title != nil && projectSurface == nil
         let showsSidebarToggle = !router.isSidebarDockedVisible
-        let leadingReserve: CGFloat = showsSidebarToggle ? (NFChromeMetrics.control + NFChromeMetrics.gap) : 0
+        let showsProjectBackChip = projectSurface == nil && sessionProject != nil
+        let leadingButtonsCount = (showsSidebarToggle ? 1 : 0) + (showsProjectBackChip ? 1 : 0)
+        let leadingReserve: CGFloat = leadingButtonsCount > 0
+            ? CGFloat(leadingButtonsCount) * NFChromeMetrics.control + CGFloat(leadingButtonsCount) * NFChromeMetrics.gap
+            : 0
         let trailingReserve: CGFloat = showTrailing
             ? (NFChromeMetrics.control + (session != nil ? NFChromeMetrics.gap + NFChromeMetrics.control : 0) + NFChromeMetrics.gap)
             : 0
         ZStack {
             HStack(spacing: NFChromeMetrics.gap) {
-                if showsSidebarToggle {
+                if showsSidebarToggle || showsProjectBackChip {
                     NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                        NFGlassIconButton(Lucide.menu, label: L("open_menu"), size: NFChromeMetrics.control, iconSize: 20) {
-                            router.openSidebar()
+                        HStack(spacing: NFChromeMetrics.gap) {
+                            if showsSidebarToggle {
+                                NFGlassIconButton(Lucide.menu, label: L("open_menu"), size: NFChromeMetrics.control, iconSize: 20) {
+                                    router.openSidebar()
+                                }
+                            }
+                            if let sessionProject, showsProjectBackChip {
+                                Button {
+                                    router.openProjectHub(sessionProject.id)
+                                } label: {
+                                    ProjectBadge(icon: sessionProject.icon, color: sessionProject.color, size: .sm)
+                                        .frame(width: NFChromeMetrics.control, height: NFChromeMetrics.control)
+                                        .nfGlassBackground(.interactive, in: Circle(), solidFill: Sm.surface, stroke: Sm.borderStrong)
+                                        .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(sessionProject.name)
+                            }
                         }
                     }
                     .accessibilitySortPriority(2)
@@ -59,7 +86,44 @@ struct ChatTopBar: View {
                 }
             }
             ZStack {
-                if let title {
+                if let hubProject {
+                    Button {
+                        router.openProjectsOverview()
+                    } label: {
+                        HStack(spacing: 7) {
+                            LucideIcon(Lucide.chevronLeft, size: 15, strokeWidth: 2, color: chromePath.secondaryInk)
+                            ProjectBadge(icon: hubProject.icon, color: hubProject.color, size: .sm)
+                            Text(hubProject.name)
+                                .font(.nf(15, weight: 600))
+                                .foregroundStyle(chromePath.primaryInk)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .padding(.leading, 10)
+                        .padding(.trailing, 14)
+                        .frame(height: NFChromeMetrics.control)
+                        .nfGlassBackground(.interactive, in: Capsule(), solidFill: Sm.surface, stroke: Sm.borderStrong)
+                        .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, leadingReserve)
+                    .padding(.trailing, max(trailingReserve, NFChromeMetrics.gap))
+                    .accessibilityLabel("\(L("projects")) · \(hubProject.name)")
+                } else if projectSurface != nil {
+                    HStack(spacing: 8) {
+                        LucideIcon(Lucide.folder, size: 17, strokeWidth: 1.9, color: chromePath.secondaryInk)
+                        Text(L("projects"))
+                            .font(.nf(15, weight: 600))
+                            .foregroundStyle(chromePath.primaryInk)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: NFChromeMetrics.control)
+                    .nfGlassBackground(.regular, in: Capsule(), solidFill: Sm.surface, stroke: Sm.borderStrong)
+                    .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
+                    .padding(.horizontal, leadingReserve)
+                    .accessibilityAddTraits(.isHeader)
+                } else if let title {
                     // 放得下完整标题时两边让出同样的宽度，胶囊在整条栏的正中；放不下（窄窗口、长标题）时
                     // 两边只让出各自按钮的宽度，标题多占一些再省略。
                     ViewThatFits(in: .horizontal) {

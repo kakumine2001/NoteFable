@@ -385,20 +385,29 @@ extension CsrfResponse: Decodable {
 
 // ---- 聊天项目（侧栏的 Projects，src/app/api/chat-projects；类型见 src/types/chat.ts） ----
 
-/// 侧栏列表、新建和保存的返回值。noteCount 只数没进回收站的参考笔记。
+/// 侧栏列表、新建和保存的返回值。noteCount 只数没进回收站的参考笔记；fileCount 是项目上传的知识文件数。
 struct ChatProjectSummary: Encodable, Equatable, Sendable, Identifiable {
     var id: String
     var name: String
+    var description: String? = nil
+    var icon: String? = nil
+    var color: String? = nil
+    var pinned: Bool = false
     var noteCount: Int = 0
+    var fileCount: Int = 0
     var hasInstructions: Bool = false
+    var updatedAt: String = ""
 }
 
 extension ChatProjectSummary: Decodable {
     init(from decoder: Decoder) throws {
         let f = try DtoFields(decoder)
         self.init(
-            id: try f.req("id"), name: try f.req("name"), noteCount: try f.or("noteCount", 0),
-            hasInstructions: try f.or("hasInstructions", false)
+            id: try f.req("id"), name: try f.req("name"),
+            description: try f.opt("description"), icon: try f.opt("icon"), color: try f.opt("color"),
+            pinned: try f.or("pinned", false), noteCount: try f.or("noteCount", 0),
+            fileCount: try f.or("fileCount", 0), hasInstructions: try f.or("hasInstructions", false),
+            updatedAt: try f.or("updatedAt", "")
         )
     }
 }
@@ -423,6 +432,51 @@ extension ChatProjectResponse: Decodable {
     }
 }
 
+struct ChatProjectFileSummary: Encodable, Equatable, Sendable, Identifiable {
+    var id: String
+    var filename: String = ""
+    var mimeType: String = ""
+    var size: Int = 0
+    var hasText: Bool = false
+    var isImage: Bool = false
+    var createdAt: String = ""
+}
+
+extension ChatProjectFileSummary: Decodable {
+    init(from decoder: Decoder) throws {
+        let f = try DtoFields(decoder)
+        self.init(
+            id: try f.req("id"), filename: try f.or("filename", ""), mimeType: try f.or("mimeType", ""),
+            size: try f.or("size", 0), hasText: try f.or("hasText", false), isImage: try f.or("isImage", false),
+            createdAt: try f.or("createdAt", "")
+        )
+    }
+}
+
+struct ChatProjectFileUploadResponse: Encodable, Equatable, Sendable {
+    var file: ChatProjectFileSummary
+    var project: ChatProjectSummary? = nil
+}
+
+extension ChatProjectFileUploadResponse: Decodable {
+    init(from decoder: Decoder) throws {
+        let f = try DtoFields(decoder)
+        self.init(file: try f.req("file"), project: try f.opt("project"))
+    }
+}
+
+struct ChatProjectDeleteFileResponse: Encodable, Equatable, Sendable {
+    var ok: Bool = true
+    var project: ChatProjectSummary? = nil
+}
+
+extension ChatProjectDeleteFileResponse: Decodable {
+    init(from decoder: Decoder) throws {
+        let f = try DtoFields(decoder)
+        self.init(ok: try f.or("ok", true), project: try f.opt("project"))
+    }
+}
+
 /// 设置窗口用的详情：notes 按选的顺序，不含回收站里的笔记。发言添加的笔记（[MessageDto.pages]）和输入栏上方待发送的也用它。
 /// [kind] 是页面类型（旧服务端不返回，按笔记）。
 struct ChatProjectNote: Encodable, Equatable, Sendable, Identifiable {
@@ -430,34 +484,52 @@ struct ChatProjectNote: Encodable, Equatable, Sendable, Identifiable {
     var title: String = ""
     var icon: String? = nil
     var kind: PageKind = .note
+    var updatedAt: String? = nil
 }
 
 extension ChatProjectNote: Decodable {
     init(from decoder: Decoder) throws {
         let f = try DtoFields(decoder)
-        self.init(id: try f.req("id"), title: try f.or("title", ""), icon: try f.opt("icon"), kind: try f.or("kind", .note))
+        self.init(
+            id: try f.req("id"), title: try f.or("title", ""), icon: try f.opt("icon"),
+            kind: try f.or("kind", .note), updatedAt: try f.opt("updatedAt")
+        )
     }
 }
 
 extension ChatProjectNote {
-    /// 笔记列表里的一篇（添加到消息、选作项目的参考笔记时）：ID、标题、图标和类型。
+    /// 笔记列表里的一篇（添加到消息、选作项目的参考笔记时）：ID、标题、图标、类型和更新时间。
     init(page: NotePageSummary) {
-        self.init(id: page.id, title: page.title, icon: page.icon, kind: page.kind)
+        self.init(
+            id: page.id,
+            title: page.title,
+            icon: page.icon,
+            kind: page.kind,
+            updatedAt: page.updatedAt.isEmpty ? nil : page.updatedAt
+        )
     }
 }
 
 struct ChatProjectDetail: Encodable, Equatable, Sendable, Identifiable {
     var id: String
     var name: String
+    var description: String? = nil
+    var icon: String? = nil
+    var color: String? = nil
+    var pinned: Bool = false
     var instructions: String? = nil
     var notes: [ChatProjectNote] = []
+    var files: [ChatProjectFileSummary] = []
 }
 
 extension ChatProjectDetail: Decodable {
     init(from decoder: Decoder) throws {
         let f = try DtoFields(decoder)
         self.init(
-            id: try f.req("id"), name: try f.req("name"), instructions: try f.opt("instructions"), notes: try f.or("notes", [])
+            id: try f.req("id"), name: try f.req("name"),
+            description: try f.opt("description"), icon: try f.opt("icon"), color: try f.opt("color"),
+            pinned: try f.or("pinned", false), instructions: try f.opt("instructions"),
+            notes: try f.or("notes", []), files: try f.or("files", [])
         )
     }
 }
@@ -472,9 +544,12 @@ extension ChatProjectDetailResponse: Decodable {
     }
 }
 
-/// 与 src/types/chat.ts 相同的上限。
+/// 与 src/types/chat.ts / src/lib/chat-project-meta.ts 相同的上限。
 let MAX_PROJECT_INSTRUCTIONS = 4000
 let MAX_PROJECT_NOTES = 5
+let MAX_PROJECT_DESCRIPTION = 200
+let MAX_PROJECT_FILES = 10
+let MAX_PROJECT_FILE_BYTES = 4 * 1024 * 1024
 
 /// 一条消息最多能添加的笔记数（网页 MAX_MESSAGE_NOTES，服务端同一个值）。
 let MAX_MESSAGE_NOTES = 5

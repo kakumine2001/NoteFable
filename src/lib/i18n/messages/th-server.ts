@@ -326,4 +326,15 @@ export const thServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "สร้างไวท์บอร์ดไม่สำเร็จ โปรดลองอีกครั้ง",
   "There is nothing to generate from yet.": "ยังไม่มีเนื้อหาสำหรับใช้สร้าง",
   "This whiteboard was moved to the trash.": "ไวท์บอร์ดนี้ถูกย้ายไปที่ถังขยะแล้ว",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "โปรเจกต์สามารถมีไฟล์ได้สูงสุด {max} ไฟล์",
+  "Description must be text.": "คำอธิบายต้องเป็นข้อความ",
+  "Description can have at most {max} characters.": "คำอธิบายต้องมีความยาวไม่เกิน {max} อักขระ",
+  "Description cannot contain control characters.": "คำอธิบายไม่สามารถมีอักขระควบคุมได้",
+  "Choose a valid project icon.": "โปรดเลือกไอคอนโปรเจกต์ที่ถูกต้อง",
+  "Choose a valid project color.": "โปรดเลือกสีโปรเจกต์ที่ถูกต้อง",
+  "Pinned must be true or false.": "ค่าการปักหมุดต้องเป็นจริงหรือเท็จ",
+  "Choose a non-empty file to upload.": "โปรดเลือกไฟล์ที่ไม่ว่างเปล่าเพื่ออัปโหลด",
+  "This PDF file could not be read.": "ไม่สามารถอ่านไฟล์ PDF นี้ได้",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "ไม่รองรับประเภทไฟล์นี้ โปรดใช้ไฟล์ PDF ข้อความ โค้ด หรือรูปภาพ (JPEG, PNG, WebP, GIF)",
 };
