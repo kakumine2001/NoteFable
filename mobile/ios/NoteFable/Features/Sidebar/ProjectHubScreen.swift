@@ -125,8 +125,15 @@ struct ProjectHubView: View {
                     }
                 }
 
-                // Side-by-side Context Cards
-                HStack(alignment: .top, spacing: 10) {
+                // Responsive Context Cards (single column < 440pt, equal-height 2 columns >= 440pt)
+                let chips: [String] = detail == nil ? [] : (
+                    files.prefix(2).map(\.filename)
+                    + notes.prefix(max(0, 2 - files.count)).map { $0.title.isEmpty ? untitled : $0.title }
+                )
+                ProjectContextCardLayout(
+                    spacing: 10,
+                    twoColumnMinWidth: 440
+                ) {
                     contextCard(
                         icon: Lucide.slidersHorizontal,
                         title: L("sb_instructions"),
@@ -140,10 +147,6 @@ struct ProjectHubView: View {
                         sheet = .instructions
                     }
 
-                    let chips: [String] = detail == nil ? [] : (
-                        files.prefix(2).map(\.filename)
-                        + notes.prefix(max(0, 2 - files.count)).map { $0.title.isEmpty ? untitled : $0.title }
-                    )
                     contextCard(
                         icon: Lucide.bookOpen,
                         title: L("sb_project_knowledge"),
@@ -408,6 +411,7 @@ struct ProjectHubView: View {
                     .foregroundStyle(Sm.muted)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !chips.isEmpty {
                     HStack(spacing: 4) {
                         ForEach(Array(chips.enumerated()), id: \.offset) { _, label in
@@ -415,6 +419,7 @@ struct ProjectHubView: View {
                                 .font(.nf(11))
                                 .foregroundStyle(Sm.text)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Sm.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -423,10 +428,11 @@ struct ProjectHubView: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Sm.sidebar, in: shape)
             .overlay(shape.strokeBorder(Sm.border, lineWidth: 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
     }
@@ -672,5 +678,54 @@ private struct ProjectInstructionsSheet: View {
             }
         }
         .interactiveDismissDisabled(busy)
+    }
+}
+
+/// 窄宽（< 440pt）下纵向单列排布上下文卡片避免截断；宽屏并排双列并强制两张卡片等高（SwiftUI Layout 在 RTL 下自动镜像）。
+private struct ProjectContextCardLayout: Layout {
+    var spacing: CGFloat = 10
+    var twoColumnMinWidth: CGFloat = 440
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        if subviews.count == 2, let width = proposal.width, width >= twoColumnMinWidth {
+            let colWidth = max(0, (width - spacing) / 2)
+            let colProposal = ProposedViewSize(width: colWidth, height: nil)
+            let h0 = subviews[0].sizeThatFits(colProposal).height
+            let h1 = subviews[1].sizeThatFits(colProposal).height
+            return CGSize(width: width, height: max(h0, h1))
+        }
+        let itemProposal = ProposedViewSize(width: proposal.width, height: nil)
+        var totalHeight: CGFloat = 0
+        var maxWidth: CGFloat = proposal.width ?? 0
+        for (idx, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(itemProposal)
+            totalHeight += size.height
+            if idx > 0 { totalHeight += spacing }
+            if proposal.width == nil { maxWidth = max(maxWidth, size.width) }
+        }
+        return CGSize(width: maxWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        if subviews.count == 2 && bounds.width >= twoColumnMinWidth {
+            let colWidth = max(0, (bounds.width - spacing) / 2)
+            let cellProposal = ProposedViewSize(width: colWidth, height: bounds.height)
+            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: cellProposal)
+            subviews[1].place(at: CGPoint(x: bounds.minX + colWidth + spacing, y: bounds.minY), anchor: .topLeading, proposal: cellProposal)
+            return
+        }
+        let itemProposal = ProposedViewSize(width: bounds.width, height: nil)
+        var y = bounds.minY
+        for subview in subviews {
+            let measuredHeight = subview.sizeThatFits(itemProposal).height
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: measuredHeight)
+            )
+            y += measuredHeight + spacing
+        }
     }
 }

@@ -5,11 +5,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -188,42 +191,66 @@ internal fun ProjectHubBody(
 
         Spacer(Modifier.height(16.dp))
 
-        // Side-by-side Context cards (Instructions + Project knowledge)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val instructionsPreview = when {
+            loading && detail == null -> stringResource(R.string.sb_loading)
+            !detail?.instructions.isNullOrBlank() -> detail!!.instructions!!
+            else -> stringResource(R.string.sb_instructions_empty)
+        }
+        val knowledgePreview = if (knowledgeCount > 0) {
+            stringResource(
+                R.string.sb_files_and_pages,
+                if (detail != null) files.size else project.fileCount,
+                if (detail != null) notes.size else project.noteCount,
+            )
+        } else {
+            stringResource(R.string.sb_knowledge_empty)
+        }
+        val topChips = remember(detail, untitled) {
+            if (detail == null) emptyList()
+            else (files.take(2).map { it.filename } + notes.take((2 - files.size).coerceAtLeast(0)).map { it.title.ifBlank { untitled } })
+        }
+        val instructionsCard: @Composable (Modifier) -> Unit = { cardModifier ->
             ContextCard(
                 icon = Lucide.SlidersHorizontal,
                 title = stringResource(R.string.sb_instructions),
                 trailing = { LucideIcon(Lucide.ChevronRight, 14.dp, Sm.Faint) },
-                preview = when {
-                    loading && detail == null -> stringResource(R.string.sb_loading)
-                    !detail?.instructions.isNullOrBlank() -> detail!!.instructions!!
-                    else -> stringResource(R.string.sb_instructions_empty)
-                },
+                preview = instructionsPreview,
                 chips = emptyList(),
-                modifier = Modifier.weight(1f),
+                modifier = cardModifier,
                 onClick = { sheet = HubSheet.Instructions },
             )
-            val topChips = remember(detail, untitled) {
-                if (detail == null) emptyList()
-                else (files.take(2).map { it.filename } + notes.take((2 - files.size).coerceAtLeast(0)).map { it.title.ifBlank { untitled } })
-            }
+        }
+        val knowledgeCard: @Composable (Modifier) -> Unit = { cardModifier ->
             ContextCard(
                 icon = Lucide.BookOpen,
                 title = stringResource(R.string.sb_project_knowledge),
                 trailing = { CountPill(knowledgeCount) },
-                preview = if (knowledgeCount > 0) {
-                    stringResource(
-                        R.string.sb_files_and_pages,
-                        if (detail != null) files.size else project.fileCount,
-                        if (detail != null) notes.size else project.noteCount,
-                    )
-                } else {
-                    stringResource(R.string.sb_knowledge_empty)
-                },
+                preview = knowledgePreview,
                 chips = topChips,
-                modifier = Modifier.weight(1f),
+                modifier = cardModifier,
                 onClick = { sheet = HubSheet.Knowledge },
             )
+        }
+
+        // Responsive Context cards (single column < 440dp, equal-height 2 columns >= 440dp)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 440.dp) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    instructionsCard(Modifier.weight(1f).fillMaxHeight())
+                    knowledgeCard(Modifier.weight(1f).fillMaxHeight())
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    instructionsCard(Modifier.fillMaxWidth())
+                    knowledgeCard(Modifier.fillMaxWidth())
+                }
+            }
         }
 
         loadError?.let {
@@ -624,6 +651,7 @@ private fun ContextCard(
                 LucideIcon(icon, 14.dp, Sm.Ink)
                 Text(title, color = Sm.Ink, fontSize = 13.5.sp, fontWeight = FontWeight(650), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            Spacer(Modifier.width(6.dp))
             trailing()
         }
         Text(preview, color = Sm.Muted, fontSize = 12.5.sp, lineHeight = 17.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
