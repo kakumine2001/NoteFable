@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearSaveError, getAccountSnapshot, loadAccount, resetAccountStore, saveLocaleIfSignedIn, saveProfile, settled, uploadPhoto } from "./account-store";
 import { applyProfileEdit, profileEditChanges, type AccountUser } from "./user-profile";
+import {
+  hasEstablishedIdentity,
+  IDENTITY_CHANGE_STORAGE_KEY,
+  markAuthRedirectPending,
+  resetWebIdentityForTests,
+  subscribeIdentityChange,
+} from "./web-identity";
 
 const base: AccountUser = {
   name: "Mine Kaku", googleName: "Mine Kaku", email: "a@example.com", image: "https://example.com/p.png",
@@ -209,6 +216,44 @@ describe("account store", () => {
     saveLocaleIfSignedIn("zh");
     await tick();
     expect(fake.calls).toEqual([{ method: "PATCH", body: { locale: "zh" } }]);
+  });
+
+  it("marks identity established only for signed-in accounts and notifies other tabs after an OAuth redirect", async () => {
+    resetWebIdentityForTests();
+    const localMap = new Map<string, string>();
+    const sessionMap = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => localMap.get(k) ?? null,
+      setItem: (k: string, v: string) => { localMap.set(k, v); },
+      removeItem: (k: string) => { localMap.delete(k); },
+    });
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => sessionMap.get(k) ?? null,
+      setItem: (k: string, v: string) => { sessionMap.set(k, v); },
+      removeItem: (k: string) => { sessionMap.delete(k); },
+    });
+
+    // Anonymous /api/account does NOT mark identity established.
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ configured: true, user: null })));
+    loadAccount();
+    await tick();
+    expect(hasEstablishedIdentity()).toBe(false);
+
+    // Returning from OAuth redirect with a signed-in user establishes identity and notifies OTHER tabs only.
+    resetAccountStore();
+    resetWebIdentityForTests();
+    markAuthRedirectPending();
+    const sameTabSpy = vi.fn();
+    const unsub = subscribeIdentityChange(sameTabSpy);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ configured: true, user: base })));
+    loadAccount();
+    await tick();
+
+    expect(hasEstablishedIdentity()).toBe(true);
+    expect(sameTabSpy).not.toHaveBeenCalled();
+    expect(localMap.has(IDENTITY_CHANGE_STORAGE_KEY)).toBe(true);
+    unsub();
+    resetWebIdentityForTests();
   });
 });
 

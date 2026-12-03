@@ -157,6 +157,7 @@ import { DECK_FORMAT, normalizeDeck } from "@/lib/slides/model";
 import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
 import { applyCanvasEditorChange, useNotePages } from "./use-note-pages";
+import { IDENTITY_CHANGE_STORAGE_KEY, IDENTITY_READY_COOKIE, notifyIdentityChanged, resetWebIdentityForTests } from "./web-identity";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
 function deferred<T>(): Deferred<T> {
@@ -221,16 +222,24 @@ async function flushMicrotasks(turns = 12) {
   for (let i = 0; i < turns; i++) await Promise.resolve();
 }
 
-function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pages") {
+function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pages", initialCookie = "") {
   const listeners = new Map<string, Set<(event: Event) => void>>();
   const docListeners = new Map<string, Set<(event: Event) => void>>();
   const storage = new Map<string, string>();
+  const cookies = new Map<string, string>();
+  if (initialCookie) {
+    for (const part of initialCookie.split("; ")) {
+      const idx = part.indexOf("=");
+      if (idx > 0) cookies.set(part.slice(0, idx), part.slice(idx + 1));
+    }
+  }
   const historyStack: { state: unknown; href: string }[] = [{ state: null, href: initialHref }];
   let historyIndex = 0;
 
   const location = {
     get href() { return historyStack[historyIndex].href; },
     set href(v: string) { historyStack[historyIndex].href = v; },
+    get protocol() { return new URL(historyStack[historyIndex].href).protocol; },
   };
 
   const history = {
@@ -265,6 +274,18 @@ function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pag
 
   const fakeDocument = {
     visibilityState: "visible",
+    get cookie() {
+      return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+    },
+    set cookie(raw: string) {
+      const [pair, ...attrs] = raw.split("; ");
+      const idx = pair.indexOf("=");
+      if (idx <= 0) return;
+      const name = pair.slice(0, idx);
+      const value = pair.slice(idx + 1);
+      if (attrs.some((a) => a.toLowerCase() === "max-age=0")) cookies.delete(name);
+      else cookies.set(name, value);
+    },
     addEventListener: (type: string, cb: (event: Event) => void) => {
       if (!docListeners.has(type)) docListeners.set(type, new Set());
       docListeners.get(type)!.add(cb);
@@ -291,11 +312,13 @@ describe("useNotePages instant switching & prefetch", () => {
     vi.useFakeTimers();
     preloadPageEditor.mockClear();
     sheetCleanupMock.isCleanup = false;
+    resetWebIdentityForTests();
     hookRuntime.reset();
   });
 
   afterEach(() => {
     hookRuntime.reset();
+    resetWebIdentityForTests();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -1585,5 +1608,403 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.pages.map((p) => p.id).sort()).toEqual(["kept", "old"]);
     expect(hook.current.pages.find((p) => p.id === "kept")?.favoritedAt).toBe("2026-11-26T00:00:00.000Z");
     expect(hook.current.activeId).toBe("kept");
+  });
+
+  it("gates idle workspace list prefetch on established identity, opens instantly when fresh, deduplicates mid-flight, and recovers from silent error", async () => {
+    createFakeBrowser("https://app.notefable.com/app");
+    const pageA = makePage("a", "Alpha", 1);
+    let listCalls = 0;
+    const inflight = deferred<Response>();
+
+    const fetchMock = vi.fn((url: string) => {
+      if (url === "/api/pages") {
+        listCalls += 1;
+        if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+        if (listCalls === 2) return inflight.promise;
+        if (listCalls === 3) return Promise.reject(new Error("Offline during idle"));
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. Brand-new visitor (identityReady: false, no cookie): prefetchList() is a no-op.
+    let enabled = false;
+    let identityReady = false;
+    const hook = hookRuntime.mount(() => useNotePages(enabled, { identityReady }));
+    await hook.current.prefetchList();
+    await flushMicrotasks();
+    expect(listCalls).toBe(0);
+
+    // 2. Once identity is established, prefetchList() loads silently; entering Workspace within 5s shows pages immediately with zero duplicate fetch.
+    identityReady = true;
+    hook.rerender();
+    await hook.current.prefetchList();
+    await flushMicrotasks();
+    expect(listCalls).toBe(1);
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["a"]);
+    expect(hook.current.listLoading).toBe(false);
+
+    enabled = true;
+    hook.rerender();
+    await flushMicrotasks();
+    expect(listCalls).toBe(1);
+    expect(hook.current.listLoading).toBe(false);
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["a"]);
+
+    // 3. Switching to Workspace while prefetchList() is still in flight deduplicates onto the single GET /api/pages.
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    enabled = false;
+    identityReady = true;
+    const hook2 = hookRuntime.mount(() => useNotePages(enabled, { identityReady }));
+    const prefetchPromise = hook2.current.prefetchList();
+    await flushMicrotasks();
+    expect(listCalls).toBe(2);
+
+    enabled = true;
+    hook2.rerender();
+    await flushMicrotasks();
+    expect(listCalls).toBe(2);
+    expect(hook2.current.listLoading).toBe(true);
+
+    inflight.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+    await prefetchPromise;
+    await flushMicrotasks();
+    expect(hook2.current.listLoading).toBe(false);
+    expect(hook2.current.pages.map((p) => p.id)).toEqual(["a"]);
+
+    // 4. Silent failure during prefetchList() leaves no error banner and lets entering Workspace load normally.
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    enabled = false;
+    identityReady = true;
+    const hook3 = hookRuntime.mount(() => useNotePages(enabled, { identityReady }));
+    await hook3.current.prefetchList();
+    await flushMicrotasks();
+    expect(listCalls).toBe(3);
+    expect(hook3.current.error).toBe("");
+
+    enabled = true;
+    hook3.rerender();
+    await flushMicrotasks();
+    expect(listCalls).toBe(4);
+    expect(hook3.current.pages.map((p) => p.id)).toEqual(["a"]);
+  });
+
+  it("revalidates stale idle-prefetched lists in background, prunes deleted/stale page caches, and resolves deep links created in another tab", async () => {
+    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app");
+    const pageA = makePage("a", "Alpha v1", 1);
+    const pageAv2 = makePage("a", "Alpha v2", 2);
+    const pageDeleted = makePage("del", "Deleted", 1);
+    const pageNew = makePage("new1", "Created Elsewhere", 1);
+    let listCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") {
+        listCalls += 1;
+        if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA), makeSummary(pageDeleted)], groups: [] }));
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(pageAv2), makeSummary(pageNew)], groups: [] }));
+      }
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: pageA }));
+      if (url === "/api/pages/del") return Promise.resolve(jsonResponse({ page: pageDeleted }));
+      if (url === "/api/pages/new1") return Promise.resolve(jsonResponse({ page: pageNew }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    let enabled = false;
+    const hook = hookRuntime.mount(() => useNotePages(enabled, { identityReady: true }));
+    await hook.current.prefetchList();
+    await flushMicrotasks();
+    // Seed prefetched bodies for "a" (v1) and "del" (v1).
+    hook.current.prefetch("a", true);
+    hook.current.prefetch("del", true);
+    await flushMicrotasks();
+    expect(hook.current.hasCached("a")).toBe(true);
+    expect(hook.current.hasCached("del")).toBe(true);
+
+    // Wait > 5s so the idle-prefetched list is stale, then navigate to a deep link created in another tab.
+    vi.advanceTimersByTime(6000);
+    fakeWindow.location.href = "https://app.notefable.com/app?view=pages&page=new1";
+    enabled = true;
+    hook.rerender();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(listCalls).toBe(2);
+    expect(hook.current.pages.map((p) => p.id).sort()).toEqual(["a", "new1"]);
+    // Deleted page and stale v1 cached body were evicted by revalidation.
+    expect(hook.current.hasCached("del")).toBe(false);
+    expect(hook.current.hasCached("a")).toBe(false);
+    // Deep link to "new1" was NOT stripped prematurely and opened cleanly once revalidation returned it.
+    expect(hook.current.activeId).toBe("new1");
+    expect(fakeWindow.location.href).toBe("https://app.notefable.com/app?view=pages&page=new1");
+  });
+
+  it("serializes cold deep link for brand-new anonymous visitors so only one request establishes identity", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=a");
+    const pageA = makePage("a", "Alpha", 1);
+    const listFetch = deferred<Response>();
+    const onEstablished = vi.fn();
+    const callOrder: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      callOrder.push(url);
+      if (url === "/api/pages") return listFetch.promise;
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: pageA }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() =>
+      useNotePages(true, { identityReady: false, locale: "ja", onIdentityEstablished: onEstablished }),
+    );
+    await flushMicrotasks();
+
+    // Brand-new visitor: MUST NOT fire /api/pages/a in parallel with /api/pages.
+    expect(callOrder).toEqual(["/api/pages"]);
+    expect(onEstablished).not.toHaveBeenCalled();
+
+    listFetch.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(onEstablished).toHaveBeenCalledTimes(1);
+    expect(callOrder).toEqual(["/api/pages", "/api/pages/a"]);
+    expect(preloadPageEditor).toHaveBeenCalledWith("note", "ja");
+    expect(hook.current.activeId).toBe("a");
+    expect(document.cookie).toContain(`${IDENTITY_READY_COOKIE}=1`);
+  });
+
+  it("runs cold deep-link list and page body in parallel for established identities (both body-first with draft recovery and list-first)", async () => {
+    // Case A: body resolves BEFORE list, with a localStorage draft waiting on top of v1.
+    const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=a", `${IDENTITY_READY_COOKIE}=1`);
+    const pageA = makePage("a", "Alpha", 1);
+    storage.set("notefable:page-draft:v1:a", JSON.stringify({
+      title: "Recovered local draft",
+      icon: null,
+      cover: null,
+      coverPosition: null,
+      blocks: [],
+      version: 1,
+    }));
+    const listFetchA = deferred<Response>();
+    const bodyFetchA = deferred<Response>();
+    const callsA: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      callsA.push(url);
+      if (url === "/api/pages") return listFetchA.promise;
+      if (url === "/api/pages/a") return bodyFetchA.promise;
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hookA = hookRuntime.mount(() => useNotePages(true, { locale: "ja" }));
+    await flushMicrotasks();
+    // Both requests started in parallel immediately (1-RTT).
+    expect(callsA).toEqual(["/api/pages/a", "/api/pages"]);
+
+    // Body finishes first -> preloads note editor + locale dictionary immediately.
+    bodyFetchA.resolve(jsonResponse({ page: pageA }));
+    await flushMicrotasks();
+    expect(preloadPageEditor).toHaveBeenCalledWith("note", "ja");
+    // Must not display page before list confirms it is live.
+    expect(hookA.current.activeId).toBeNull();
+
+    // List arrives -> opens immediately with NO second GET /api/pages/a, and recovers local draft.
+    listFetchA.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+    await flushMicrotasks();
+    expect(hookA.current.activeId).toBe("a");
+    expect(hookA.current.active?.content.title).toBe("Recovered local draft");
+    expect(hookA.current.active?.dirty).toBe(true);
+    expect(callsA.filter((u) => u === "/api/pages/a")).toHaveLength(1);
+
+    // Case B: list resolves BEFORE body -> joins the in-flight body fetch with 1 GET /api/pages/a total.
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    preloadPageEditor.mockClear();
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=a", `${IDENTITY_READY_COOKIE}=1`);
+    const listFetchB = deferred<Response>();
+    const bodyFetchB = deferred<Response>();
+    const callsB: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      callsB.push(url);
+      if (url === "/api/pages") return listFetchB.promise;
+      if (url === "/api/pages/a") return bodyFetchB.promise;
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hookB = hookRuntime.mount(() => useNotePages(true, { locale: "zh-Hant" }));
+    await flushMicrotasks();
+    expect(callsB).toEqual(["/api/pages/a", "/api/pages"]);
+
+    listFetchB.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+    await flushMicrotasks();
+    expect(preloadPageEditor).toHaveBeenCalledWith("note", "zh-Hant");
+    expect(callsB.filter((u) => u === "/api/pages/a")).toHaveLength(1);
+
+    bodyFetchB.resolve(jsonResponse({ page: pageA }));
+    await flushMicrotasks();
+    expect(hookB.current.activeId).toBe("a");
+    expect(callsB.filter((u) => u === "/api/pages/a")).toHaveLength(1);
+  });
+
+  it("never shows deleted or stale-version page bodies from cold parallel deep links", async () => {
+    // 1. Deleted page: parallel body raced and returned v1, while list omits "a".
+    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=a", `${IDENTITY_READY_COOKIE}=1`);
+    const pageA1 = makePage("a", "Alpha v1", 1);
+    const pageB = makePage("b", "Beta", 1);
+    const listDel = deferred<Response>();
+    const bodyDel = deferred<Response>();
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return listDel.promise;
+      if (url === "/api/pages/a") return bodyDel.promise;
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hookDel = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    bodyDel.resolve(jsonResponse({ page: pageA1 }));
+    await flushMicrotasks();
+    listDel.resolve(jsonResponse({ pages: [makeSummary(pageB)], groups: [] }));
+    await flushMicrotasks();
+
+    expect(hookDel.current.activeId).toBeNull();
+    expect(hookDel.current.hasCached("a")).toBe(false);
+    expect(fakeWindow.location.href).toBe("https://app.notefable.com/app?view=pages");
+
+    // 2. Stale body (body finishes BEFORE list): parallel body returned v1, list has v2 -> discards v1 and refetches v2.
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=a", `${IDENTITY_READY_COOKIE}=1`);
+    const pageA2 = makePage("a", "Alpha v2", 2);
+    const listStale1 = deferred<Response>();
+    const bodyStale1 = deferred<Response>();
+    let bodyCalls1 = 0;
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return listStale1.promise;
+      if (url === "/api/pages/a") {
+        bodyCalls1 += 1;
+        return bodyCalls1 === 1 ? bodyStale1.promise : Promise.resolve(jsonResponse({ page: pageA2 }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hookStale1 = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    bodyStale1.resolve(jsonResponse({ page: pageA1 }));
+    await flushMicrotasks();
+    listStale1.resolve(jsonResponse({ pages: [makeSummary(pageA2)], groups: [] }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(bodyCalls1).toBe(2);
+    expect(hookStale1.current.activeId).toBe("a");
+    expect(hookStale1.current.active?.version).toBe(2);
+    expect(hookStale1.current.active?.content.title).toBe("Alpha v2");
+
+    // 3. Stale body (list finishes BEFORE body): joined body returns v1 while list has v2 -> select() refetches v2.
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=a", `${IDENTITY_READY_COOKIE}=1`);
+    const listStale2 = deferred<Response>();
+    const bodyStale2 = deferred<Response>();
+    let bodyCalls2 = 0;
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return listStale2.promise;
+      if (url === "/api/pages/a") {
+        bodyCalls2 += 1;
+        return bodyCalls2 === 1 ? bodyStale2.promise : Promise.resolve(jsonResponse({ page: pageA2 }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hookStale2 = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    listStale2.resolve(jsonResponse({ pages: [makeSummary(pageA2)], groups: [] }));
+    await flushMicrotasks();
+    bodyStale2.resolve(jsonResponse({ page: pageA1 }));
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(bodyCalls2).toBe(2);
+    expect(hookStale2.current.activeId).toBe("a");
+    expect(hookStale2.current.active?.version).toBe(2);
+    expect(hookStale2.current.active?.content.title).toBe("Alpha v2");
+  });
+
+  it("isolates prefetched and loaded data per identity and drops caches on account switch, reloading sign-out, and cross-tab auth changes", async () => {
+    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app");
+    const anonPage = makePage("anon1", "Anon Note", 1);
+    const userAPage = makePage("uA1", "Alice Note", 1);
+    const lateAnonList = deferred<Response>();
+    let currentOwner: "anon" | "alice" = "anon";
+    let listCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") {
+        listCalls += 1;
+        if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(anonPage)], groups: [] }));
+        if (listCalls === 2) return lateAnonList.promise;
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(currentOwner === "alice" ? userAPage : anonPage)], groups: [] }));
+      }
+      if (url === "/api/pages/anon1") return Promise.resolve(jsonResponse({ page: anonPage }));
+      if (url === "/api/pages/uA1") return Promise.resolve(jsonResponse({ page: userAPage }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    // 1. Start in Chat view as anonymous: prefetch list and page body.
+    let enabled = false;
+    let identityKey: string | null = "anonymous";
+    const hook = hookRuntime.mount(() => useNotePages(enabled, { identityReady: true, identityKey }));
+    await hook.current.prefetchList();
+    await flushMicrotasks();
+    hook.current.prefetch("anon1", true);
+    await flushMicrotasks();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["anon1"]);
+    expect(hook.current.hasCached("anon1")).toBe(true);
+
+    // 2. Account switches to Alice while still in Chat view -> drops all anonymous caches immediately without fetching.
+    currentOwner = "alice";
+    identityKey = "user:account:alice@example.com";
+    hook.rerender();
+    await flushMicrotasks();
+    expect(hook.current.pages).toEqual([]);
+    expect(hook.current.hasCached("anon1")).toBe(false);
+    expect(listCalls).toBe(1);
+
+    // 3. Start an idle prefetch (request #2), then cross-tab auth change arrives BEFORE it finishes -> late response must be discarded!
+    const latePrefetch = hook.current.prefetchList();
+    await flushMicrotasks();
+    expect(listCalls).toBe(2);
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await flushMicrotasks();
+    lateAnonList.resolve(jsonResponse({ pages: [makeSummary(anonPage)], groups: [] }));
+    await latePrefetch;
+    await flushMicrotasks();
+    expect(hook.current.pages).toEqual([]);
+
+    // 4. Open Workspace as Alice -> loads Alice's page.
+    enabled = true;
+    hook.rerender();
+    await flushMicrotasks();
+    expect(listCalls).toBe(3);
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["uA1"]);
+
+    // 5. Same-tab sign-out/delete with reloading: true -> clears memory cache immediately WITHOUT firing another GET /api/pages.
+    notifyIdentityChanged({ reloading: true });
+    await flushMicrotasks();
+    expect(hook.current.pages).toEqual([]);
+    expect(listCalls).toBe(3);
+
+    // 6. Cross-tab auth change while Workspace is open -> drops cache AND reloads for the new identity.
+    currentOwner = "anon";
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await flushMicrotasks();
+    expect(listCalls).toBe(4);
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["anon1"]);
   });
 });

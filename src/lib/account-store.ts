@@ -3,6 +3,7 @@ import { applyProfileEdit, profileEditChanges, type AccountUser, type ProfileEdi
 import { onSiteHost } from "@/lib/hosts";
 import type { LocalePreference } from "@/lib/i18n/locale";
 import { msg } from "@/lib/i18n/translate";
+import { consumeAuthRedirectPending, markIdentityEstablished, notifyIdentityChanged } from "@/lib/web-identity";
 
 export type Account = {
   configured: boolean;
@@ -66,6 +67,10 @@ export function loadAccount(attempt = 0) {
     .then((data: Account | null) => {
       if (!data) return retry();
       confirmed = data;
+      // ログイン済みの応答なら Auth.js セッションが確定しているため、並列・先読みを有効にできる。
+      // 未ログインの GET /api/account は匿名 Cookie を発行しないため、ここでは立てない。
+      if (data.user) markIdentityEstablished();
+      if (consumeAuthRedirectPending() && data.user) notifyIdentityChanged({ crossTabOnly: true });
       publish();
     })
     .catch(retry);

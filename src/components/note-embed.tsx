@@ -79,6 +79,7 @@ export function NoteEmbed() {
   const expectedPageRef = useRef<string | null>(null);
   const notes = useNotePages(false, {
     embedded: true,
+    locale,
     onMissing: (id) => {
       if (expectedPageRef.current === id) postToNative({ type: "missing", id });
     },
@@ -215,7 +216,7 @@ export function NoteEmbed() {
     // エディター本体（JS チャンク）はページ本文の取得と並行して読み始める。種類はアプリが kind= で渡す（古いアプリは渡さない：
     // いちばん多いノートを読む）。温めただけ（warm=1）のときも、最初にページを開く前にノートのエディターを用意しておく。
     const kind = params.get("kind");
-    if (id || params.get("warm") === "1") preloadPageEditor(isPageKind(kind) ? kind : "note");
+    if (id || params.get("warm") === "1") preloadPageEditor(isPageKind(kind) ? kind : "note", locale);
     const restored = resolveModelPreference(readEmbedModelPreference(params), options)
       ?? resolveModelPreference(readModelPreference(), options);
     queueMicrotask(() => {
@@ -235,7 +236,7 @@ export function NoteEmbed() {
     void select(id, "none", { keepCurrent: false }).then((opened) => {
       if (!opened && expectedPageRef.current === id) postToNative({ type: "missing", id });
     });
-  }, [select, options]);
+  }, [select, options, locale]);
 
   // AI ボタンのアイコンは、アプリの設定で選んだものに合わせる（アプリが渡さないときは変えない）。開いている間の変更は
   // window.notefableEmbed.appIcon で届く。
