@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "ไม่สามารถเชื่อมต่อฐานข้อมูลได้ กรุณาเปิด PostgreSQL ในเครื่องแล้วลองอีกครั้ง";
 "sb_show_all_count" = "ดูทั้งหมด (%1$d)";
 "sb_edit_project" = "แก้ไขโปรเจกต์";
+"sb_knowledge" = "คลังข้อมูล";
 "sb_project_knowledge" = "คลังข้อมูลโปรเจกต์";
 "sb_add_description" = "เพิ่มคำอธิบาย…";
 "sb_description_optional" = "คำอธิบาย";

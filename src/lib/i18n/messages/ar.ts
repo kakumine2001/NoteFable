@@ -1437,6 +1437,7 @@ export const ar: Record<string, string> = {
   "Description": "الوصف",
   "What is this project about? (optional)": "ما موضوع هذا المشروع؟ (اختياري)",
   "Add a description…": "أضف وصفاً…",
+  "Knowledge": "المعرفة",
   "Project knowledge": "معرفة المشروع",
   "Add standing instructions for every chat in this project…": "أضف تعليمات دائمة لكل محادثة في هذا المشروع…",
   "{files} files · {pages} pages": "{files} ملفات · {pages} صفحات",

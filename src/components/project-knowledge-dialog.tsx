@@ -20,7 +20,7 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   return data && typeof data === "object" ? data as Record<string, unknown> : {};
 }
 
-function fileTag(file: ChatProjectFileSummary) {
+export function projectFileTag(file: ChatProjectFileSummary) {
   if (file.isImage) return { label: "IMG", kind: "image" as const };
   if (file.mimeType === "application/pdf" || file.filename.toLowerCase().endsWith(".pdf")) return { label: "PDF", kind: "pdf" as const };
   return { label: "TXT", kind: "text" as const };
@@ -311,7 +311,7 @@ export function ProjectKnowledgeDialog({
           {(files.length > 0 || selectedNotes.length > 0) ? (
             <div className="project-source-list">
               {files.map((file) => {
-                const tag = fileTag(file);
+                const tag = projectFileTag(file);
                 return (
                   <div key={file.id} className="project-source-row">
                     <span className={`project-source-tag is-${tag.kind}`}>

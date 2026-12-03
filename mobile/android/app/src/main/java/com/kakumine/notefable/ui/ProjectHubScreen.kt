@@ -5,14 +5,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +38,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -52,6 +48,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
@@ -60,17 +57,18 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.ChatProjectDetail
 import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.MAX_PROJECT_INSTRUCTIONS
 import com.kakumine.notefable.data.SessionSummary
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 
-private enum class HubTab { Chats, Pages }
-private enum class HubSheet { Instructions, Knowledge, KnowledgePicker, Edit, Delete }
+private enum class HubTab { Chats, Knowledge }
+private enum class HubSheet { Instructions, Knowledge, Edit, Delete }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProjectHubBody(
     project: ChatProjectSummary,
@@ -80,6 +78,8 @@ internal fun ProjectHubBody(
     onOpenNote: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
     val scope = rememberCoroutineScope()
     val untitled = stringResource(R.string.sb_untitled)
     var detail by remember(project.id) { mutableStateOf<ChatProjectDetail?>(null) }
@@ -196,62 +196,10 @@ internal fun ProjectHubBody(
             !detail?.instructions.isNullOrBlank() -> detail!!.instructions!!
             else -> stringResource(R.string.sb_instructions_empty)
         }
-        val knowledgePreview = if (knowledgeCount > 0) {
-            stringResource(
-                R.string.sb_files_and_pages,
-                if (detail != null) files.size else project.fileCount,
-                if (detail != null) notes.size else project.noteCount,
-            )
-        } else {
-            stringResource(R.string.sb_knowledge_empty)
-        }
-        val topChips = remember(detail, untitled) {
-            if (detail == null) emptyList()
-            else (files.take(2).map { it.filename } + notes.take((2 - files.size).coerceAtLeast(0)).map { it.title.ifBlank { untitled } })
-        }
-        val instructionsCard: @Composable (Modifier) -> Unit = { cardModifier ->
-            ContextCard(
-                icon = Lucide.SlidersHorizontal,
-                title = stringResource(R.string.sb_instructions),
-                trailing = { LucideIcon(Lucide.ChevronRight, 14.dp, Sm.Faint) },
-                preview = instructionsPreview,
-                chips = emptyList(),
-                modifier = cardModifier,
-                onClick = { sheet = HubSheet.Instructions },
-            )
-        }
-        val knowledgeCard: @Composable (Modifier) -> Unit = { cardModifier ->
-            ContextCard(
-                icon = Lucide.BookOpen,
-                title = stringResource(R.string.sb_project_knowledge),
-                trailing = { CountPill(knowledgeCount) },
-                preview = knowledgePreview,
-                chips = topChips,
-                modifier = cardModifier,
-                onClick = { sheet = HubSheet.Knowledge },
-            )
-        }
-
-        // Responsive Context cards (single column < 440dp, equal-height 2 columns >= 440dp)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= 440.dp) {
-                Row(
-                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    instructionsCard(Modifier.weight(1f).fillMaxHeight())
-                    knowledgeCard(Modifier.weight(1f).fillMaxHeight())
-                }
-            } else {
-                Column(
-                    Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    instructionsCard(Modifier.fillMaxWidth())
-                    knowledgeCard(Modifier.fillMaxWidth())
-                }
-            }
-        }
+        InstructionsCard(
+            preview = instructionsPreview,
+            onClick = { sheet = HubSheet.Instructions },
+        )
 
         loadError?.let {
             Text(sidebarErrorText(it), color = Sm.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
@@ -259,7 +207,7 @@ internal fun ProjectHubBody(
 
         Spacer(Modifier.height(18.dp))
 
-        // Segmented Tabs: Chats (N) | Pages (N)
+        // Segmented Tabs: Chats (N) | Knowledge (N)
         Row(
             Modifier.fillMaxWidth().padding(bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -272,23 +220,23 @@ internal fun ProjectHubBody(
                 onClick = { tab = HubTab.Chats },
             )
             HubTabPill(
-                label = stringResource(R.string.pg_pages),
-                count = if (detail != null) notes.size else project.noteCount,
-                active = tab == HubTab.Pages,
-                onClick = { tab = HubTab.Pages },
+                label = stringResource(R.string.sb_knowledge),
+                count = knowledgeCount,
+                active = tab == HubTab.Knowledge,
+                onClick = { tab = HubTab.Knowledge },
             )
             Spacer(Modifier.weight(1f))
-            if (tab == HubTab.Pages) {
+            if (tab == HubTab.Knowledge) {
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { sheet = HubSheet.KnowledgePicker }
+                        .clickable { sheet = HubSheet.Knowledge }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     LucideIcon(Lucide.Plus, 14.dp, Sm.Muted)
-                    Text(stringResource(R.string.sb_add_from_workspace), color = Sm.Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.attach_add), color = Sm.Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -337,20 +285,65 @@ internal fun ProjectHubBody(
                     }
                 }
             }
-            HubTab.Pages -> {
+            HubTab.Knowledge -> {
                 when {
                     loading && detail == null -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
                         Spinner(18.dp, Sm.Muted)
                     }
-                    notes.isEmpty() -> Column(
+                    files.isEmpty() && notes.isEmpty() -> Column(
                         Modifier.fillMaxWidth().padding(vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(stringResource(R.string.sb_no_linked_pages), color = Sm.Muted, fontSize = 14.sp)
-                        NotionButton(stringResource(R.string.sb_add_from_workspace), onClick = { sheet = HubSheet.KnowledgePicker })
+                        Text(
+                            stringResource(R.string.sb_knowledge_empty_hint),
+                            color = Sm.Muted,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        NotionButton(stringResource(R.string.attach_add), onClick = { sheet = HubSheet.Knowledge })
                     }
                     else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        files.forEach { file ->
+                            val sizeText = formatBytesCompact(file.size)
+                            val meta = if (file.isImage) "$sizeText · ${stringResource(R.string.sb_image_label)}" else sizeText
+                            val downloadLabel = stringResource(R.string.sb_download_name, file.filename)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .clickable {
+                                        val pid = URLEncoder.encode(project.id, "UTF-8")
+                                        val fid = URLEncoder.encode(file.id, "UTF-8")
+                                        val fname = URLEncoder.encode(file.filename, "UTF-8")
+                                        downloadFile("/api/chat-projects/$pid/files/$fid?name=$fname")
+                                    }
+                                    .semantics { contentDescription = downloadLabel }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                FileKindTag(file)
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        file.filename,
+                                        color = Sm.Ink,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        meta,
+                                        color = Sm.Muted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                LucideIcon(Lucide.Download, 14.dp, Sm.Faint)
+                            }
+                        }
                         notes.forEach { note ->
                             val kindLabel = stringResource(pageKindLabel(note.kind))
                             val ago = formatShortRelativeTime(note.updatedAt)
@@ -422,11 +415,11 @@ internal fun ProjectHubBody(
                 err
             },
         )
-        HubSheet.Knowledge, HubSheet.KnowledgePicker -> ProjectKnowledgeSheet(
+        HubSheet.Knowledge -> ProjectKnowledgeSheet(
             project = project,
             detail = effectiveDetail,
             sidebar = sidebar,
-            initialShowPicker = sheet == HubSheet.KnowledgePicker,
+            initialShowPicker = false,
             onClose = { sheet = null },
             onDetailUpdated = { detail = it },
             onOpenNote = onOpenNote,
@@ -621,20 +614,15 @@ internal fun ProjectsOverviewBody(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ContextCard(
-    icon: List<String>,
-    title: String,
-    trailing: @Composable () -> Unit,
+private fun InstructionsCard(
     preview: String,
-    chips: List<String>,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier
+        Modifier
+            .fillMaxWidth()
             .clip(shape)
             .background(Sm.Sidebar)
             .border(1.dp, Sm.Border, shape)
@@ -642,34 +630,30 @@ private fun ContextCard(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Row(
                 Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                LucideIcon(icon, 14.dp, Sm.Ink)
-                Text(title, color = Sm.Ink, fontSize = 13.5.sp, fontWeight = FontWeight(650), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                LucideIcon(Lucide.SlidersHorizontal, 14.dp, Sm.Ink)
+                Text(
+                    stringResource(R.string.sb_instructions),
+                    color = Sm.Ink,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight(650),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Spacer(Modifier.width(6.dp))
-            trailing()
+            LucideIcon(Lucide.ChevronRight, 14.dp, Sm.Faint)
         }
         Text(preview, color = Sm.Muted, fontSize = 12.5.sp, lineHeight = 17.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (chips.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                chips.forEach { label ->
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Sm.Surface)
-                            .border(1.dp, Sm.Border, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(label, color = Sm.Text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
     }
 }
 

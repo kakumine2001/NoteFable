@@ -1437,6 +1437,7 @@ export const tr: Record<string, string> = {
   "Description": "Açıklama",
   "What is this project about? (optional)": "Bu proje ne hakkında? (isteğe bağlı)",
   "Add a description…": "Açıklama ekle…",
+  "Knowledge": "Bilgi",
   "Project knowledge": "Proje bilgisi",
   "Add standing instructions for every chat in this project…": "Bu projedeki her sohbet için kalıcı talimatlar ekleyin…",
   "{files} files · {pages} pages": "{files} dosya · {pages} sayfa",

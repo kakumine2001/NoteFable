@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "데이터베이스에 연결할 수 없어요. 로컬 PostgreSQL을 시작한 후 다시 시도해 주세요.";
 "sb_show_all_count" = "모두 보기 (%1$d)";
 "sb_edit_project" = "프로젝트 편집";
+"sb_knowledge" = "지식";
 "sb_project_knowledge" = "프로젝트 지식";
 "sb_add_description" = "설명 추가…";
 "sb_description_optional" = "설명";

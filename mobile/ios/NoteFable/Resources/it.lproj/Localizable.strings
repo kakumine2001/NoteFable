@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "Il database non è disponibile. Avvia PostgreSQL in locale e riprova.";
 "sb_show_all_count" = "Mostra tutti (%1$d)";
 "sb_edit_project" = "Modifica progetto";
+"sb_knowledge" = "Conoscenza";
 "sb_project_knowledge" = "Conoscenza del progetto";
 "sb_add_description" = "Aggiungi una descrizione…";
 "sb_description_optional" = "Descrizione";

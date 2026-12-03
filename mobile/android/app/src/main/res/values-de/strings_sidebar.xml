@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">Datenbank nicht erreichbar. Starte dein lokales PostgreSQL und versuche es erneut.</string>
     <string name="sb_show_all_count">Alle anzeigen (%1$d)</string>
     <string name="sb_edit_project">Projekt bearbeiten</string>
+    <string name="sb_knowledge">Wissen</string>
     <string name="sb_project_knowledge">Projektwissen</string>
     <string name="sb_add_description">Beschreibung hinzufügen…</string>
     <string name="sb_description_optional">Beschreibung</string>

@@ -3,6 +3,8 @@
 import {
   BookOpen,
   ChevronRight,
+  Download,
+  Image as ImageIcon,
   LoaderCircle,
   MessageSquareText,
   MoreHorizontal,
@@ -19,7 +21,8 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
-import { ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
+import { projectFileTag, ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
+import { formatUploadSize } from "@/lib/client-files";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { MAX_PROJECT_INSTRUCTIONS, type ChatProjectDetail, type ChatProjectSummary, type Session } from "@/types/chat";
@@ -187,8 +190,8 @@ export function ProjectHub({
   const { t, tag } = useI18n();
   const [loadedDetail, setLoadedDetail] = useState<ChatProjectDetail | null>(null);
   const [loadFailure, setLoadFailure] = useState<{ projectId: string; message: string } | null>(null);
-  const [tab, setTab] = useState<"chats" | "pages">("chats");
-  const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "knowledge-picker" | "edit" | "delete">(null);
+  const [tab, setTab] = useState<"chats" | "knowledge">("chats");
+  const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "edit" | "delete">(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -332,47 +335,20 @@ export function ProjectHub({
         </div>
       </div>
 
-      <div className="project-ctx-grid">
-        <button type="button" className="project-ctx-card" onClick={() => setSheet("instructions")}>
-          <div className="project-ctx-card-top">
-            <span className="project-ctx-card-title">
-              <SlidersHorizontal size={14} strokeWidth={2} />
-              <span>{t("Instructions")}</span>
-            </span>
-            <ChevronRight size={14} className="rtl-mirror text-[var(--notion-faint)]" />
-          </div>
-          <p className="project-ctx-preview">
-            {loading && !detail
-              ? t("Loading…")
-              : instructionsText || t("Add standing instructions for every chat in this project…")}
-          </p>
-        </button>
-
-        <button type="button" className="project-ctx-card" onClick={() => setSheet("knowledge")}>
-          <div className="project-ctx-card-top">
-            <span className="project-ctx-card-title">
-              <BookOpen size={14} strokeWidth={2} />
-              <span>{t("Project knowledge")}</span>
-            </span>
-            <span className="project-ctx-badge">{knowledgeCount}</span>
-          </div>
-          <p className="project-ctx-preview">
-            {knowledgeCount > 0
-              ? t("{files} files · {pages} pages", { files: detail ? files.length : (project.fileCount ?? 0), pages: detail ? notes.length : project.noteCount })
-              : t("Upload files or link Workspace pages…")}
-          </p>
-          {detail && (files.length > 0 || notes.length > 0) && (
-            <div className="project-ctx-tags">
-              {files.slice(0, 2).map((file) => (
-                <span key={file.id} className="project-mini-tag">{file.filename}</span>
-              ))}
-              {notes.slice(0, Math.max(0, 2 - files.length)).map((note) => (
-                <span key={note.id} className="project-mini-tag">{note.title || t("Untitled")}</span>
-              ))}
-            </div>
-          )}
-        </button>
-      </div>
+      <button type="button" className="project-ctx-card" onClick={() => setSheet("instructions")}>
+        <div className="project-ctx-card-top">
+          <span className="project-ctx-card-title">
+            <SlidersHorizontal size={14} strokeWidth={2} />
+            <span>{t("Instructions")}</span>
+          </span>
+          <ChevronRight size={14} className="rtl-mirror text-[var(--notion-faint)]" />
+        </div>
+        <p className="project-ctx-preview">
+          {loading && !detail
+            ? t("Loading…")
+            : instructionsText || t("Add standing instructions for every chat in this project…")}
+        </p>
+      </button>
 
       {loadError && <p role="alert" className="mb-3 text-sm text-[#b91c1c]">{localizeSystemText(loadError, t)}</p>}
 
@@ -390,21 +366,21 @@ export function ProjectHub({
         <button
           type="button"
           role="tab"
-          aria-selected={tab === "pages"}
-          className={`project-hub-tab${tab === "pages" ? " is-active" : ""}`}
-          onClick={() => setTab("pages")}
+          aria-selected={tab === "knowledge"}
+          className={`project-hub-tab${tab === "knowledge" ? " is-active" : ""}`}
+          onClick={() => setTab("knowledge")}
         >
-          <span>{t("Pages")}</span>
-          <span className="project-hub-tab-count">{detail ? notes.length : project.noteCount}</span>
+          <span>{t("Knowledge")}</span>
+          <span className="project-hub-tab-count">{knowledgeCount}</span>
         </button>
-        {tab === "pages" && (
+        {tab === "knowledge" && (
           <button
             type="button"
             className="project-hub-tab-add"
-            onClick={() => setSheet("knowledge-picker")}
+            onClick={() => setSheet("knowledge")}
           >
             <Plus size={14} />
-            <span>{t("Add from Workspace")}</span>
+            <span>{t("Add")}</span>
           </button>
         )}
       </div>
@@ -436,8 +412,33 @@ export function ProjectHub({
         <div className="project-hub-empty">
           <LoaderCircle size={16} className="inline animate-spin" />
         </div>
-      ) : notes.length > 0 ? (
+      ) : files.length > 0 || notes.length > 0 ? (
         <ul className="project-hub-list">
+          {files.map((file) => {
+            const fileTagInfo = projectFileTag(file);
+            return (
+              <li key={`file-${file.id}`}>
+                <a
+                  href={`/api/chat-projects/${project.id}/files/${file.id}`}
+                  target={file.isImage ? "_blank" : undefined}
+                  rel="noopener noreferrer"
+                  className="project-hub-item"
+                  aria-label={t("Download {name}", { name: file.filename })}
+                >
+                  <span className={`project-source-tag is-${fileTagInfo.kind}`}>
+                    {fileTagInfo.kind === "image" ? <ImageIcon size={14} /> : fileTagInfo.label}
+                  </span>
+                  <span className="min-w-0 flex-1 text-start">
+                    <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{file.filename}</span>
+                    <span className="block truncate text-xs text-[var(--notion-muted)]">
+                      {formatUploadSize(file.size)}{file.isImage ? ` · ${t("Image")}` : ""}
+                    </span>
+                  </span>
+                  <Download size={14} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
+                </a>
+              </li>
+            );
+          })}
           {notes.map((note) => {
             const kindLabel = note.kind === "whiteboard" ? t("Whiteboard") : note.kind === "slides" ? t("Slides") : t("Note");
             return (
@@ -459,9 +460,9 @@ export function ProjectHub({
         </ul>
       ) : (
         <div className="project-hub-empty">
-          <p>{t("No linked pages yet.")}</p>
-          <button type="button" className="notion-button mt-2.5" onClick={() => setSheet("knowledge-picker")}>
-            <Plus size={14} className="mr-1 inline" />{t("Add from Workspace")}
+          <p>{t("Upload files or link Workspace pages so every chat in this project can reference them.")}</p>
+          <button type="button" className="notion-button mt-2.5" onClick={() => setSheet("knowledge")}>
+            <Plus size={14} className="mr-1 inline" />{t("Add")}
           </button>
         </div>
       )}
@@ -478,11 +479,11 @@ export function ProjectHub({
         />
       )}
 
-      {(sheet === "knowledge" || sheet === "knowledge-picker") && (
+      {sheet === "knowledge" && (
         <ProjectKnowledgeDialog
           project={project}
           detail={effectiveDetail}
-          initialShowPicker={sheet === "knowledge-picker"}
+          initialShowPicker={false}
           onClose={() => setSheet(null)}
           onDetailUpdated={(next) => setDetail(next)}
           onProjectSaved={onProjectSaved}

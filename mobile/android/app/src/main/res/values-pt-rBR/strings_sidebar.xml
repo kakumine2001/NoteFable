@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">O banco de dados está indisponível. Inicie o PostgreSQL local e tente novamente.</string>
     <string name="sb_show_all_count">Ver todos (%1$d)</string>
     <string name="sb_edit_project">Editar projeto</string>
+    <string name="sb_knowledge">Conhecimento</string>
     <string name="sb_project_knowledge">Conhecimento do projeto</string>
     <string name="sb_add_description">Adicionar uma descrição…</string>
     <string name="sb_description_optional">Descrição</string>

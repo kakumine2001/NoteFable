@@ -2,24 +2,24 @@ import SwiftUI
 
 private enum HubTab: Equatable {
     case chats
-    case pages
+    case knowledge
 }
 
 private enum HubSheet: Identifiable {
     case instructions
-    case knowledge(showPicker: Bool)
+    case knowledge
     case edit
 
     var id: String {
         switch self {
         case .instructions: return "instructions"
-        case .knowledge(let picker): return picker ? "knowledge-picker" : "knowledge"
+        case .knowledge: return "knowledge"
         case .edit: return "edit"
         }
     }
 }
 
-/// 独立项目主页（英雄头 + 长期指令 / 项目知识库双卡片 + Chats / Pages 标签页）。
+/// 独立项目主页（英雄头 + 长期指令卡 + Chats / 知识库标签页）。
 @MainActor
 struct ProjectHubView: View {
     let project: ChatProjectSummary
@@ -108,7 +108,7 @@ struct ProjectHubView: View {
                             Button { sheet = .instructions } label: {
                                 NFMenuLabel(title: L("sb_instructions"), icon: Lucide.slidersHorizontal)
                             }
-                            Button { sheet = .knowledge(showPicker: false) } label: {
+                            Button { sheet = .knowledge } label: {
                                 NFMenuLabel(title: L("sb_project_knowledge"), icon: Lucide.bookOpen)
                             }
                             Divider()
@@ -125,40 +125,13 @@ struct ProjectHubView: View {
                     }
                 }
 
-                // Responsive Context Cards (single column < 440pt, equal-height 2 columns >= 440pt)
-                let chips: [String] = detail == nil ? [] : (
-                    files.prefix(2).map(\.filename)
-                    + notes.prefix(max(0, 2 - files.count)).map { $0.title.isEmpty ? untitled : $0.title }
-                )
-                ProjectContextCardLayout(
-                    spacing: 10,
-                    twoColumnMinWidth: 440
+                // Full-width Instructions card
+                instructionsCard(
+                    preview: (loading && detail == nil)
+                        ? L("sb_loading")
+                        : ((detail?.instructions).flatMap { $0.isEmpty ? nil : $0 } ?? L("sb_instructions_empty"))
                 ) {
-                    contextCard(
-                        icon: Lucide.slidersHorizontal,
-                        title: L("sb_instructions"),
-                        preview: (loading && detail == nil)
-                            ? L("sb_loading")
-                            : ((detail?.instructions).flatMap { $0.isEmpty ? nil : $0 } ?? L("sb_instructions_empty")),
-                        chips: []
-                    ) {
-                        LucideIcon(Lucide.chevronRight, size: 14, color: Sm.faint)
-                    } action: {
-                        sheet = .instructions
-                    }
-
-                    contextCard(
-                        icon: Lucide.bookOpen,
-                        title: L("sb_project_knowledge"),
-                        preview: knowledgeCount > 0
-                            ? L("sb_files_and_pages", detail != nil ? files.count : project.fileCount, detail != nil ? notes.count : project.noteCount)
-                            : L("sb_knowledge_empty"),
-                        chips: chips
-                    ) {
-                        NotesCountPill(count: knowledgeCount)
-                    } action: {
-                        sheet = .knowledge(showPicker: false)
-                    }
+                    sheet = .instructions
                 }
 
                 if let loadError {
@@ -173,17 +146,17 @@ struct ProjectHubView: View {
                         tabPill(title: L("chats"), count: projectSessions.count, active: tab == .chats) {
                             tab = .chats
                         }
-                        tabPill(title: L("pg_pages"), count: detail != nil ? notes.count : project.noteCount, active: tab == .pages) {
-                            tab = .pages
+                        tabPill(title: L("sb_knowledge"), count: knowledgeCount, active: tab == .knowledge) {
+                            tab = .knowledge
                         }
                         Spacer(minLength: 0)
-                        if tab == .pages {
+                        if tab == .knowledge {
                             Button {
-                                sheet = .knowledge(showPicker: true)
+                                sheet = .knowledge
                             } label: {
                                 HStack(spacing: 4) {
                                     LucideIcon(Lucide.plus, size: 14, color: Sm.muted)
-                                    Text(L("sb_add_from_workspace"))
+                                    Text(L("attach_add"))
                                         .font(.nf(12.5, weight: 550))
                                         .foregroundStyle(Sm.muted)
                                 }
@@ -249,19 +222,48 @@ struct ProjectHubView: View {
                         Spinner(size: 18)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
-                    } else if notes.isEmpty {
+                    } else if files.isEmpty && notes.isEmpty {
                         VStack(spacing: 10) {
-                            Text(L("sb_no_linked_pages"))
+                            Text(L("sb_knowledge_empty_hint"))
                                 .font(.nf(14))
                                 .foregroundStyle(Sm.muted)
-                            NotionButton(L("sb_add_from_workspace")) {
-                                sheet = .knowledge(showPicker: true)
+                                .multilineTextAlignment(.center)
+                            NotionButton(L("attach_add")) {
+                                sheet = .knowledge
                             }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                     } else {
                         VStack(spacing: 2) {
+                            ForEach(files) { file in
+                                let sizeText = formatBytesCompact(file.size)
+                                let downloadUrl = "/api/chat-projects/\(ApiUrl.encode(project.id))/files/\(ApiUrl.encode(file.id))?name=\(ApiUrl.encode(file.filename))"
+                                Button {
+                                    NoteFileDownloader.download(downloadUrl, app: app, anchor: nil)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        projectFileKindBadge(file)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(file.filename)
+                                                .font(.nf(15, weight: 500))
+                                                .foregroundStyle(Sm.ink)
+                                                .lineLimit(1)
+                                            Text(file.isImage ? "\(sizeText) · \(L("sb_image_label"))" : sizeText)
+                                                .font(.nf(12))
+                                                .foregroundStyle(Sm.muted)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                        LucideIcon(Lucide.download, size: 14, color: Sm.faint)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 10)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.pressable(cornerRadius: 11))
+                                .accessibilityLabel(L("sb_download_name", file.filename))
+                            }
                             ForEach(notes) { note in
                                 let kindLabel = L(pageKindLabel(note.kind))
                                 let ago = formatShortRelativeTime(note.updatedAt)
@@ -334,11 +336,11 @@ struct ProjectHubView: View {
                         return err
                     }
                 )
-            case .knowledge(let showPicker):
+            case .knowledge:
                 ProjectKnowledgeSheet(
                     project: project,
                     detail: effectiveDetail,
-                    initialShowPicker: showPicker,
+                    initialShowPicker: false,
                     onClose: { sheet = nil },
                     onDetailUpdated: { detail = $0 },
                     onOpenNote: { id in router.openNote(id) }
@@ -386,25 +388,18 @@ struct ProjectHubView: View {
         }
     }
 
-    private func contextCard<Trailing: View>(
-        icon: [String],
-        title: String,
-        preview: String,
-        chips: [String],
-        @ViewBuilder trailing: () -> Trailing,
-        action: @escaping () -> Void
-    ) -> some View {
+    private func instructionsCard(preview: String, action: @escaping () -> Void) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    LucideIcon(icon, size: 14, strokeWidth: 2, color: Sm.ink)
-                    Text(title)
+                    LucideIcon(Lucide.slidersHorizontal, size: 14, strokeWidth: 2, color: Sm.ink)
+                    Text(L("sb_instructions"))
                         .font(.nf(13.5, weight: 650))
                         .foregroundStyle(Sm.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    trailing()
+                    LucideIcon(Lucide.chevronRight, size: 14, color: Sm.faint)
                 }
                 Text(preview)
                     .font(.nf(12.5))
@@ -412,24 +407,9 @@ struct ProjectHubView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                if !chips.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(Array(chips.enumerated()), id: \.offset) { _, label in
-                            Text(label)
-                                .font(.nf(11))
-                                .foregroundStyle(Sm.text)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Sm.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
-                        }
-                    }
-                }
             }
             .padding(12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(Sm.sidebar, in: shape)
             .overlay(shape.strokeBorder(Sm.border, lineWidth: 1))
             .contentShape(shape)
@@ -678,59 +658,5 @@ private struct ProjectInstructionsSheet: View {
             }
         }
         .interactiveDismissDisabled(busy)
-    }
-}
-
-/// 窄宽（< 440pt）下纵向单列排布上下文卡片避免截断；宽屏并排双列并强制两张卡片等高（SwiftUI Layout 在 RTL 下自动镜像）。
-private struct ProjectContextCardLayout: Layout {
-    var spacing: CGFloat = 10
-    var twoColumnMinWidth: CGFloat = 440
-
-    private func usesTwoColumns(for width: CGFloat?, count: Int) -> Bool {
-        guard count == 2, let width, width.isFinite else { return false }
-        return width >= twoColumnMinWidth
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard !subviews.isEmpty else { return .zero }
-        if usesTwoColumns(for: proposal.width, count: subviews.count), let width = proposal.width {
-            let colWidth = max(0, (width - spacing) / 2)
-            let colProposal = ProposedViewSize(width: colWidth, height: nil)
-            let h0 = subviews[0].sizeThatFits(colProposal).height
-            let h1 = subviews[1].sizeThatFits(colProposal).height
-            return CGSize(width: width, height: max(h0, h1))
-        }
-        let itemProposal = ProposedViewSize(width: proposal.width, height: nil)
-        var totalHeight: CGFloat = 0
-        var maxWidth: CGFloat = proposal.width ?? 0
-        for (idx, subview) in subviews.enumerated() {
-            let size = subview.sizeThatFits(itemProposal)
-            totalHeight += size.height
-            if idx > 0 { totalHeight += spacing }
-            if proposal.width == nil { maxWidth = max(maxWidth, size.width) }
-        }
-        return CGSize(width: maxWidth, height: totalHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard !subviews.isEmpty else { return }
-        if usesTwoColumns(for: proposal.width, count: subviews.count) {
-            let colWidth = max(0, (bounds.width - spacing) / 2)
-            let cellProposal = ProposedViewSize(width: colWidth, height: bounds.height)
-            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: cellProposal)
-            subviews[1].place(at: CGPoint(x: bounds.minX + colWidth + spacing, y: bounds.minY), anchor: .topLeading, proposal: cellProposal)
-            return
-        }
-        let itemProposal = ProposedViewSize(width: bounds.width, height: nil)
-        var y = bounds.minY
-        for subview in subviews {
-            let measuredHeight = subview.sizeThatFits(itemProposal).height
-            subview.place(
-                at: CGPoint(x: bounds.minX, y: y),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: bounds.width, height: measuredHeight)
-            )
-            y += measuredHeight + spacing
-        }
     }
 }

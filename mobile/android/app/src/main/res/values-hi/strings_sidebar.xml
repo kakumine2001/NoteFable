@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">डेटाबेस उपलब्ध नहीं है। लोकल PostgreSQL शुरू करें और फिर से प्रयास करें।</string>
     <string name="sb_show_all_count">सभी देखें (%1$d)</string>
     <string name="sb_edit_project">प्रोजेक्ट संपादित करें</string>
+    <string name="sb_knowledge">जानकारी</string>
     <string name="sb_project_knowledge">प्रोजेक्ट जानकारी</string>
     <string name="sb_add_description">विवरण जोड़ें…</string>
     <string name="sb_description_optional">विवरण</string>

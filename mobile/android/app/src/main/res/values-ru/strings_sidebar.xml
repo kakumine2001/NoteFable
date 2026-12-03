@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">База данных недоступна. Запустите локальный PostgreSQL и попробуйте ещё раз.</string>
     <string name="sb_show_all_count">Показать все (%1$d)</string>
     <string name="sb_edit_project">Редактировать проект</string>
+    <string name="sb_knowledge">База знаний</string>
     <string name="sb_project_knowledge">База знаний проекта</string>
     <string name="sb_add_description">Добавить описание…</string>
     <string name="sb_description_optional">Описание</string>

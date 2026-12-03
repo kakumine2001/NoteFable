@@ -496,13 +496,6 @@ private fun ProjectFileRow(
     onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val isPdf = file.mimeType == "application/pdf" || file.filename.endsWith(".pdf", ignoreCase = true)
-    val tagFg = when {
-        file.isImage -> if (Sm.isDark) Color(0xFF34D399) else Color(0xFF059669)
-        isPdf -> if (Sm.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
-        else -> if (Sm.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
-    }
-    val tagBg = tagFg.copy(alpha = 0.14f)
     Row(
         Modifier
             .fillMaxWidth()
@@ -514,13 +507,7 @@ private fun ProjectFileRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(tagBg),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (file.isImage) LucideIcon(Lucide.Image, 15.dp, tagFg)
-            else Text(if (isPdf) "PDF" else "TXT", color = tagFg, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        }
+        FileKindTag(file)
         Column(Modifier.weight(1f)) {
             Text(file.filename, color = Sm.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val meta = buildString {
@@ -551,6 +538,23 @@ private fun ProjectFileRow(
         ) {
             if (deleting) Spinner(14.dp, Sm.Muted) else LucideIcon(Lucide.Trash2, 14.dp, Sm.Muted)
         }
+    }
+}
+
+@Composable
+internal fun FileKindTag(file: ChatProjectFileSummary) {
+    val isPdf = file.mimeType == "application/pdf" || file.filename.endsWith(".pdf", ignoreCase = true)
+    val tagFg = when {
+        file.isImage -> if (Sm.isDark) Color(0xFF34D399) else Color(0xFF059669)
+        isPdf -> if (Sm.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+        else -> if (Sm.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+    }
+    Box(
+        Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(tagFg.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (file.isImage) LucideIcon(Lucide.Image, 15.dp, tagFg)
+        else Text(if (isPdf) "PDF" else "TXT", color = tagFg, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
 }
 

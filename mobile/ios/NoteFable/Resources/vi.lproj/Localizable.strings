@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "Không thể kết nối cơ sở dữ liệu. Hãy khởi động PostgreSQL cục bộ và thử lại.";
 "sb_show_all_count" = "Xem tất cả (%1$d)";
 "sb_edit_project" = "Chỉnh sửa dự án";
+"sb_knowledge" = "Kiến thức";
 "sb_project_knowledge" = "Kiến thức dự án";
 "sb_add_description" = "Thêm mô tả…";
 "sb_description_optional" = "Mô tả";

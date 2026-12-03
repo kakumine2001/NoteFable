@@ -1437,6 +1437,7 @@ export const ko: Record<string, string> = {
   "Description": "설명",
   "What is this project about? (optional)": "이 프로젝트에 대한 설명 (선택)",
   "Add a description…": "설명 추가…",
+  "Knowledge": "지식",
   "Project knowledge": "프로젝트 지식",
   "Add standing instructions for every chat in this project…": "이 프로젝트의 모든 채팅에 적용할 지침을 추가하세요…",
   "{files} files · {pages} pages": "파일 {files}개 · 페이지 {pages}개",
