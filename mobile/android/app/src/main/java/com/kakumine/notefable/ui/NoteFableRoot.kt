@@ -1168,20 +1168,15 @@ private fun AppDrawer(
                 // 头部右侧的"关闭侧栏"（.notion-icon-button 40，PanelLeftClose 18 灰）；聊天和笔记两边的网页侧栏都有。
                 TopIconButton(Lucide.PanelLeftClose, stringResource(R.string.sb_close_sidebar), onClose, iconSize = 18.dp)
             }
-            // 紧凑双胶囊水平切换栏（Chat | Workspace），释放更多首屏列表空间。
+            // 无边框两行一级导航（Chat / Workspace），避免窄抽屉下日语/长语种挤压，字号与新版侧栏对齐。
             val navLabel = stringResource(R.string.workspace_mode)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Sm.Hover)
-                    .padding(3.dp)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
                     .semantics { contentDescription = navLabel },
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                DrawerNavPill(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat, Modifier.weight(1f)) { onSwitch(Workspace.Chat) }
-                DrawerNavPill(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes, Modifier.weight(1f)) { onSwitch(Workspace.Notes) }
+                DrawerNavRow(stringResource(R.string.chat_mode), Lucide.MessageSquareText, workspace == Workspace.Chat) { onSwitch(Workspace.Chat) }
+                DrawerNavRow(stringResource(R.string.note_mode), Lucide.LayoutGrid, workspace == Workspace.Notes) { onSwitch(Workspace.Notes) }
             }
             body()
             footer()
@@ -1190,11 +1185,10 @@ private fun AppDrawer(
 }
 
 @Composable
-private fun DrawerNavPill(label: String, icon: List<String>, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(9.dp)
+private fun DrawerNavRow(label: String, icon: List<String>, active: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(11.dp)
     Row(
-        modifier
-            .height(36.dp)
+        Modifier.fillMaxWidth().height(44.dp)
             .clip(shape)
             .then(if (active) Modifier.background(Sm.ActiveRow) else Modifier)
             .clickable(onClick = onClick)
@@ -1202,15 +1196,15 @@ private fun DrawerNavPill(label: String, icon: List<String>, active: Boolean, mo
                 role = Role.Button
                 selected = active
             }
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        LucideIcon(icon, 15.dp, if (active) Sm.Ink else Sm.Muted)
+        LucideIcon(icon, 17.dp, if (active) Sm.Ink else Sm.Muted)
         Text(
             label,
-            color = if (active) Sm.Ink else Sm.Muted,
-            fontSize = 13.5.sp,
+            color = if (active) Sm.Ink else Sm.Text,
+            fontSize = 15.5.sp,
             fontWeight = if (active) FontWeight(620) else FontWeight(500),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

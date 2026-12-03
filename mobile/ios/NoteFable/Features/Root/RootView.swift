@@ -326,7 +326,7 @@ private struct DrawerPanel: View {
     }
 
     private var sectionSwitcher: some View {
-        HStack(spacing: 4) {
+        VStack(spacing: 2) {
             ForEach(DrawerSection.allCases, id: \.self) { item in
                 let selected = section == item
                 Button {
@@ -336,38 +336,30 @@ private struct DrawerPanel: View {
                         router.selectWorkspaceFromSidebar()
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 11) {
                         LucideIcon(
                             item == .chat ? Lucide.messageSquareText : Lucide.layoutGrid,
-                            size: 15,
+                            size: 17,
                             strokeWidth: 1.9,
                             color: selected ? Sm.ink : Sm.muted
                         )
                         Text(item == .chat ? L("chat_mode") : L("note_mode"))
-                            .font(.nf(13.5, weight: selected ? 620 : 500))
-                            .foregroundStyle(selected ? Sm.ink : Sm.muted)
+                            .font(.nf(15.5, weight: selected ? 620 : 500))
+                            .foregroundStyle(selected ? Sm.ink : Sm.text)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 34)
-                    .background(selected ? Sm.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
-                    .overlay {
-                        if selected {
-                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                .strokeBorder(Sm.border, lineWidth: 0.75)
-                        }
-                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 44)
+                    .background(selected ? Sm.activeRow : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.pressable(cornerRadius: 8.5, scale: 0.98))
+                .buttonStyle(.pressable(cornerRadius: 11, scale: 0.99))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(3)
-        .background(Sm.hover.opacity(0.85), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.bottom, 6)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L("workspace_mode"))
