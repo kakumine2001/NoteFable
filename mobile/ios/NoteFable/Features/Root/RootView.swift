@@ -413,7 +413,7 @@ private struct DrawerFooter: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 24)
+                .frame(height: 18)
                 Sm.sidebar
             }
             .ignoresSafeArea(edges: .bottom)

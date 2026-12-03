@@ -301,6 +301,10 @@ run_batch() {
       echo "::error::ios${major} ${variant} ${s}: expected glass=${expected_glass} (${ready_line})"
       failed=1
     fi
+    if [[ "$variant" == "ja" && "$ready_line" != *" locale=ja "* ]]; then
+      echo "::error::ios${major} ${variant} ${s}: expected locale=ja (${ready_line})"
+      failed=1
+    fi
 
     if [[ "$variant" == "hc" && "$ready_line" != *" increaseContrast=true "* ]]; then
       echo "::error::ios${major} ${variant} ${s}: Increase Contrast did not reach the app (${ready_line})"
