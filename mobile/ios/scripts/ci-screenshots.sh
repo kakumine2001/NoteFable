@@ -524,10 +524,10 @@ if [[ -d "$HOME/Library/Logs/DiagnosticReports" ]]; then
 fi
 
 # Generate contact sheet HTML + GitHub step summary.
-python3 - "$OUT" "$ready_summary_file" "${GITHUB_STEP_SUMMARY:-}" "$DEFAULT_SCENES" <<'PY'
+python3 - "$OUT" "$ready_summary_file" "${GITHUB_STEP_SUMMARY:-}" "$DEFAULT_SCENES" "${SCENES[*]}" <<'PY'
 import glob, html, os, sys
 
-out_dir, ready_file, summary_path, default_scenes = sys.argv[1:]
+out_dir, ready_file, summary_path, default_scenes, requested_scenes = sys.argv[1:]
 
 ready_rows = []
 if os.path.exists(ready_file):
@@ -542,17 +542,18 @@ variants_order = ['light', 'dark', 'ja', 'ar', 'ar-app', 'hc', 'rt']
 scenes_order = default_scenes.split()
 
 def scene_rows(major):
-    # Known scenes in a fixed order, then any other scene captured for this runtime (never drop a PNG silently).
-    known = set(scenes_order)
-    extra = set()
+    # Only include requested or captured scenes so targeted runs do not render dozens of empty rows.
+    captured = set()
     for path in glob.glob(os.path.join(out_dir, major, '*', '*.png')):
         name = os.path.basename(path)[:-len('.png')]
         for suffix in ('-TIMEOUT', '-MISSING'):
             if name.endswith(suffix):
                 name = name[:-len(suffix)]
-        if name not in known:
-            extra.add(name)
-    return scenes_order + sorted(extra)
+        captured.add(name)
+    keep = set(requested_scenes.split()) | captured
+    ordered = [s for s in scenes_order if s in keep]
+    extra = sorted(keep - set(scenes_order))
+    return ordered + extra
 
 parts = [
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
