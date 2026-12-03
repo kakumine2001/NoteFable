@@ -66,7 +66,7 @@ iOS 客户端是 Android 客户端（[android-native.md](android-native.md)）�
 | 部分 | 验证方式 | 状态 |
 | --- | --- | --- |
 | `Core/`（网络、接口、解析、ViewModel） | Linux 容器里 `swift test`，以及 CI 的 macOS `swift test` | 867 项单元测试（70 个测试文件，大部分移植自 Android 的单元测试） |
-| `DesignSystem/`、`Features/`、`App/`（SwiftUI / UIKit） | CI 的模拟器无签名构建，以及 PR 带 `ios-screenshots` 标签时的模拟器截图（`ios-pr.yml`：iOS 26 / iOS 18 / iOS 27：浅色拍全部场景，深色、阿拉伯语 RTL 与“降低透明度”各拍关键场景） | 能编译，截图供人工验收；手势、键盘、WebView 交互需在真机（TestFlight）上验 |
+| `DesignSystem/`、`Features/`、`App/`（SwiftUI / UIKit） | CI 的模拟器无签名构建，以及 PR 带 `ios-screenshots-quick` / `## iOS Screenshots` 轻量预览或 `ios-screenshots` 全量标签时的模拟器截图（轻量模式用 1 台 `macos-15` 在 iOS 26 拍指定场景；全量模式覆盖 iOS 26 / iOS 18 / iOS 27 与 iPad 的浅色、深色、阿拉伯语 RTL 与“降低透明度”） | 能编译，截图供人工验收；手势、键盘、WebView 交互需在真机（TestFlight）上验 |
 
 Google 登录：Google Cloud 里给 `com.kakumine.notefable` 登记的 iOS OAuth 客户端是 `NoteFable-iOS`，客户端 ID 写在 `Config/NoteFable.xcconfig` 的 `GOOGLE_IOS_CLIENT_ID` / `GOOGLE_IOS_REVERSED_CLIENT_ID`（不是密钥，会打进安装包；留空时登录窗口只有邮箱验证码）。服务端校验的 audience 仍是 Web 客户端 ID（`serverClientID`）。
 
@@ -219,7 +219,7 @@ mobile/ios/
 
 有 Mac 时：`brew install xcodegen && cd mobile/ios && xcodegen generate && open NoteFable.xcodeproj`。
 
-界面截图：PR 带 `ios-screenshots` 标签时 CI 在模拟器上以 fixture 模式截图（变体和张数见 [ios.md](ios.md)，场景和启动参数见 [README](../../mobile/ios/README.md)）。玻璃外壳有专门的场景：`chat-scrolled`（消息滚到两条浮动栏下面，出现“滚动到底部”）、`emoji-picker`（改聊天图标，自适应原生选择器）、`chat-composer`（输入卡片里有附上的页面、一张图片和两行草稿）、`chat-keyboard`（引用后输入框聚焦、键盘弹出）、`toast`（输入栏上方的提示条）、`chat-streamed`（新聊天里答完的回答）、`search-scrolled`、`settings-page`（“通用”页打开图标的角色选择、滚到卡片底）、`workspace-scrolled`、`editor-scrolled`（定位到行程的 Day 2）、`editor-locked`（锁定且公开的笔记）、`editor-whiteboard`、`editor-slides`。每个场景的 `NF_FIXTURE_READY` 行带 `glass=`（`NFChromePath`：iOS 26+ 应为 `native`，更早的系统为 `material`，“降低透明度”变体为 `solid`，不符时截图任务失败）、`keyboard=up|down`（`chat-keyboard` 没弹出软键盘时只记警告）和 `increaseContrast=`（`hc` 变体必须是 `true`）。
+界面截图：PR 启用轻量预览（`ios-screenshots-quick` 标签或 PR 描述 `## iOS Screenshots`，在单台 `macos-15` 上按指定场景拍 iOS 26 iPhone / iPad）或全量回归（`ios-screenshots` 标签）时，CI 在模拟器上以 fixture 模式截图（两档规则、变体和张数见 [ios.md](ios.md)，场景和启动参数见 [README](../../mobile/ios/README.md)）。玻璃外壳有专门的场景：`chat-scrolled`（消息滚到两条浮动栏下面，出现“滚动到底部”）、`emoji-picker`（改聊天图标，自适应原生选择器）、`chat-composer`（输入卡片里有附上的页面、一张图片和两行草稿）、`chat-keyboard`（引用后输入框聚焦、键盘弹出）、`toast`（输入栏上方的提示条）、`chat-streamed`（新聊天里答完的回答）、`search-scrolled`、`settings-page`（“通用”页打开图标的角色选择、滚到卡片底）、`workspace-scrolled`、`editor-scrolled`（定位到行程的 Day 2）、`editor-locked`（锁定且公开的笔记）、`editor-whiteboard`、`editor-slides`。每个场景的 `NF_FIXTURE_READY` 行带 `glass=`（`NFChromePath`：iOS 26+ 应为 `native`，更早的系统为 `material`，“降低透明度”变体为 `solid`，不符时截图任务失败）、`keyboard=up|down`（`chat-keyboard` 没弹出软键盘时只记警告）和 `increaseContrast=`（`hc` 变体必须是 `true`）。
 
 截图看不出、要在 TestFlight 真机上看的：输入栏走 `safeAreaBar` 时是否跟着键盘升降（包括拖动列表收起键盘；不跟时把 `ChatChrome.composerUsesSystemBar` 改成 `false`）、聊天里标签栏随滚动收起和展开（不对时把 `ChatChrome.tabBarMinimize` 改成 `.never`）、可交互玻璃（顶栏圆钮、按钮组）的按压反馈、回答“…”和输入栏“＋”的系统菜单（“＋”叠在玻璃输入卡上，收起时有没有闪、位置对不对）。App 同时面向 iPhone 和 iPad（`TARGETED_DEVICE_FAMILY` 为 `1,2`）。浮动外壳按当前窗口排版：聊天列、输入卡片与搜索列收到 760、工作区收到 960，弹层和对话框列表按窗口高度封顶；宽且足够高的窗口（`AdaptiveLayout.supportsDockedSidebar`：可用宽 `>= 640pt` 且窗口总高 `>= 560pt`，覆盖 iPad 与展开态 iPhone Duo 竖/横屏）默认常驻侧栏并可手动收起，窄屏或低矮横屏手机保持推入式抽屉。PR 检查的 iPad 截图覆盖浅色 / 深色 / 阿拉伯语 RTL / 降低透明度下的聊天（常驻展开与 `sidebar-collapsed` 收起）、表情选择器（常规宽 `.popover`）、检索、工作区、编辑页与页面菜单（`.popover`）、设置与登录；iPad 横竖屏切换、调整过大小的多任务窗口、分屏和 iPhone Duo 双屏及折叠 / 展开也还待真机或本地 Mac 模拟器逐项验证。
 
