@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { TRASH_RETENTION_DAYS, type NoteTrashItem, type PageKind } from "@/types/notes";
 
@@ -24,4 +25,13 @@ export async function purgeExpiredNotes(userId: string, now = Date.now()) {
 export async function tryPurgeExpiredNotes(userId: string) {
   try { return await purgeExpiredNotes(userId); }
   catch (error) { console.error("Could not purge expired trashed notes", error); return 0; }
+}
+
+// 応答を返したあとで、期限切れのゴミ箱の掃除を行う。リクエストの外（テストなど）で after() が呼べないときは何もしない。
+export function schedulePurgeExpiredNotes(userId: string) {
+  try {
+    after(() => tryPurgeExpiredNotes(userId));
+  } catch {
+    // リクエストの外（テストなど）では応答後に回せない。次の機会に掃除される。
+  }
 }

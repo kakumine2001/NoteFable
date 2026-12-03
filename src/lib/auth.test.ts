@@ -1,3 +1,4 @@
+import { createHmac } from "crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const prismaMock = vi.hoisted(() => ({
@@ -20,7 +21,7 @@ const prismaMock = vi.hoisted(() => ({
   },
 }));
 const cookieStore = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
-const session = vi.hoisted(() => ({ value: null as unknown, configured: true, emailConfigured: true }));
+const session = vi.hoisted(() => ({ value: null as unknown, configured: true, emailConfigured: true, authCalls: vi.fn() }));
 vi.mock("@/lib/apple-identity-config", () => ({ isAppleLoginConfigured: () => true }));
 const deleted = vi.hoisted(() => ({ isDeletedLogin: vi.fn() }));
 
@@ -31,12 +32,26 @@ vi.mock("@/lib/google-auth", () => ({
   isGoogleLoginConfigured: () => session.configured,
   isEmailLoginConfigured: () => session.emailConfigured,
   isAccountLoginConfigured: () => session.configured || session.emailConfigured,
-  auth: async () => session.value,
+  auth: async () => {
+    session.authCalls();
+    return session.value;
+  },
 }));
 
-import { getOrCreateUser } from "@/lib/auth";
+import { getOrCreateUser, resolveAccountSession } from "@/lib/auth";
 
 const google = { user: { id: "g-1", email: "a@example.com", name: "A", image: null } };
+
+function signedCookie(deviceId: string) {
+  const sig = createHmac("sha256", "test-secret").update(deviceId).digest("base64url");
+  return { value: `${deviceId}.${sig}` };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
 
 describe("getOrCreateUser", () => {
   beforeEach(() => {
@@ -47,12 +62,16 @@ describe("getOrCreateUser", () => {
     session.configured = true;
     session.emailConfigured = true;
     prismaMock.user.upsert.mockResolvedValue({ id: "device-user", googleSub: null });
+    prismaMock.user.create.mockResolvedValue({ id: "device-user", googleSub: null, verifiedEmail: null, appleSub: null });
     deleted.isDeletedLogin.mockResolvedValue(false);
   });
 
   it("does not re-create a deleted Google account from a session issued before the deletion", async () => {
+    cookieStore.get.mockReturnValue(signedCookie("dev-1"));
     session.value = { ...google, signedInAt: 100 };
-    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "device-user", googleSub: null, verifiedEmail: null, appleSub: null });
     deleted.isDeletedLogin.mockResolvedValue(true);
     const user = await getOrCreateUser();
     expect(deleted.isDeletedLogin).toHaveBeenCalledWith({ kind: "google", sub: "g-1" }, 100);
@@ -62,8 +81,11 @@ describe("getOrCreateUser", () => {
   });
 
   it("does not re-create a deleted email account from an old session", async () => {
+    cookieStore.get.mockReturnValue(signedCookie("dev-1"));
     session.value = { loginEmail: "B@Example.com" };
-    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "device-user", googleSub: null, verifiedEmail: null, appleSub: null });
     deleted.isDeletedLogin.mockResolvedValue(true);
     const user = await getOrCreateUser();
     expect(deleted.isDeletedLogin).toHaveBeenCalledWith({ kind: "email", email: "b@example.com" }, null);
@@ -72,46 +94,122 @@ describe("getOrCreateUser", () => {
   });
 
   it("does not let a pre-deletion session into an account that was re-created later", async () => {
+    cookieStore.get.mockReturnValue(signedCookie("dev-1"));
     session.value = { ...google, signedInAt: 100 };
-    prismaMock.user.findUnique.mockResolvedValue({ id: "recreated", email: "a@example.com", name: "A", image: null });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ id: "recreated", email: "a@example.com", name: "A", image: null })
+      .mockResolvedValueOnce({ id: "device-user", googleSub: null, verifiedEmail: null, appleSub: null });
     deleted.isDeletedLogin.mockResolvedValue(true);
     const user = await getOrCreateUser();
     expect(user.id).toBe("device-user");
   });
 
   it("does not let a pre-deletion email session into a re-created account", async () => {
+    cookieStore.get.mockReturnValue(signedCookie("dev-1"));
     session.value = { loginEmail: "b@example.com" };
-    prismaMock.user.findUnique.mockResolvedValue({ id: "recreated", verifiedEmail: "b@example.com" });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ id: "recreated", verifiedEmail: "b@example.com" })
+      .mockResolvedValueOnce({ id: "device-user", googleSub: null, verifiedEmail: null, appleSub: null });
     deleted.isDeletedLogin.mockResolvedValue(true);
     const user = await getOrCreateUser();
     expect(user.id).toBe("device-user");
   });
 
-  it("resolves an Apple session against its stable subject", async () => {
+  it("resolves an Apple session against its stable subject with parallel deletion check", async () => {
     session.value = { appleSub: "apple-user", signedInAt: 100 };
-    prismaMock.user.findUnique.mockResolvedValue({ id: "apple-owner", appleSub: "apple-user" });
-    expect((await getOrCreateUser()).id).toBe("apple-owner");
-    expect(prismaMock.user.findUnique).toHaveBeenCalledWith({ where: { appleSub: "apple-user" } });
+    const userDeferred = deferred<unknown>();
+    const deletedDeferred = deferred<boolean>();
+    prismaMock.user.findUnique.mockReturnValueOnce(userDeferred.promise);
+    deleted.isDeletedLogin.mockReturnValueOnce(deletedDeferred.promise);
+
+    const pending = getOrCreateUser();
+    // Both queries must be dispatched in parallel before either deferred resolves.
+    await vi.waitFor(() => {
+      expect(prismaMock.user.findUnique).toHaveBeenCalledWith({ where: { appleSub: "apple-user" } });
+      expect(deleted.isDeletedLogin).toHaveBeenCalledWith({ kind: "apple", sub: "apple-user" }, 100);
+    });
+
+    userDeferred.resolve({ id: "apple-owner", appleSub: "apple-user" });
+    deletedDeferred.resolve(false);
+    expect((await pending).id).toBe("apple-owner");
   });
 
   it("does not expose an Apple-linked device row after sign-out", async () => {
-    prismaMock.user.upsert.mockResolvedValue({ id: "apple-owner", appleSub: "apple-user" });
-    prismaMock.user.create.mockResolvedValue({ id: "new-device" });
+    cookieStore.get.mockReturnValue(signedCookie("dev-apple"));
+    prismaMock.user.findUnique.mockResolvedValue({ id: "apple-owner", googleSub: null, appleSub: "apple-user" });
+    prismaMock.user.create.mockResolvedValue({ id: "new-device", googleSub: null, verifiedEmail: null, appleSub: null });
     expect((await getOrCreateUser()).id).toBe("new-device");
+    expect(prismaMock.user.upsert).not.toHaveBeenCalled();
+    expect(cookieStore.set).toHaveBeenCalled();
   });
 
-  it("does not re-create a deleted Apple account from a session cookie", async () => {
+  it("does not re-create or enter a deleted Apple account from a session cookie, even if re-created later", async () => {
+    cookieStore.get.mockReturnValue(signedCookie("dev-1"));
     session.value = { appleSub: "apple-user", signedInAt: 100 };
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ id: "recreated-apple", appleSub: "apple-user" })
+      .mockResolvedValueOnce({ id: "device-user", googleSub: null, verifiedEmail: null, appleSub: null });
     deleted.isDeletedLogin.mockResolvedValue(true);
     expect((await getOrCreateUser()).id).toBe("device-user");
     expect(deleted.isDeletedLogin).toHaveBeenCalledWith({ kind: "apple", sub: "apple-user" }, 100);
-    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 
-  it("uses the device user when not logged in", async () => {
+  it("rejects an Apple session cookie issued at or before appleRevokedAt", async () => {
+    cookieStore.get.mockReturnValue(signedCookie("dev-1"));
+    session.value = { appleSub: "apple-user", signedInAt: 100 };
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce({ id: "apple-owner", appleSub: "apple-user", appleRevokedAt: new Date(100_000) })
+      .mockResolvedValueOnce({ id: "device-user", googleSub: null, verifiedEmail: null, appleSub: null });
+    expect((await getOrCreateUser()).id).toBe("device-user");
+  });
+
+  it("uses findUnique fast path without upsert for an existing anonymous device cookie", async () => {
+    cookieStore.get.mockReturnValue(signedCookie("dev-1"));
+    prismaMock.user.findUnique.mockResolvedValue({ id: "device-user", googleSub: null, verifiedEmail: null, appleSub: null });
     const user = await getOrCreateUser();
     expect(user.id).toBe("device-user");
+    expect(prismaMock.user.findUnique).toHaveBeenCalledExactlyOnceWith({ where: { deviceId: "dev-1" } });
+    expect(prismaMock.user.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+  });
+
+  it("creates a fresh anonymous row directly when no device cookie exists", async () => {
+    const user = await getOrCreateUser();
+    expect(user.id).toBe("device-user");
+    expect(cookieStore.set).toHaveBeenCalledTimes(1);
+    expect(prismaMock.user.create).toHaveBeenCalledExactlyOnceWith({ data: { deviceId: expect.any(String) } });
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.user.upsert).not.toHaveBeenCalled();
+  });
+
+  it("handles concurrent first creation for an existing device cookie via P2002 fallback", async () => {
+    cookieStore.get.mockReturnValue(signedCookie("dev-race"));
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "winner-anon", googleSub: null, verifiedEmail: null, appleSub: null });
+    prismaMock.user.create.mockRejectedValueOnce(Object.assign(new Error("unique"), { code: "P2002" }));
+
+    const user = await getOrCreateUser();
+    expect(user.id).toBe("winner-anon");
+    expect(prismaMock.user.create).toHaveBeenCalledExactlyOnceWith({ data: { deviceId: "dev-race" } });
+    expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(2);
+    expect(prismaMock.user.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rotates to a fresh anonymous user if the concurrent P2002 winner is already linked to an account", async () => {
+    cookieStore.get.mockReturnValue(signedCookie("dev-race"));
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "linked-winner", googleSub: "g-1", verifiedEmail: null, appleSub: null });
+    prismaMock.user.create
+      .mockRejectedValueOnce(Object.assign(new Error("unique"), { code: "P2002" }))
+      .mockResolvedValueOnce({ id: "fresh-anon", googleSub: null, verifiedEmail: null, appleSub: null });
+
+    const user = await getOrCreateUser();
+    expect(user.id).toBe("fresh-anon");
+    expect(cookieStore.set).toHaveBeenCalledTimes(1);
+    expect(prismaMock.user.create).toHaveBeenCalledTimes(2);
   });
 
   it("uses the device user when Google login is not configured", async () => {
@@ -158,8 +256,9 @@ describe("getOrCreateUser", () => {
   });
 
   it("does not expose a Google-linked device row after sign-out", async () => {
-    prismaMock.user.upsert.mockResolvedValue({ id: "linked-user", googleSub: "g-1" });
-    prismaMock.user.create.mockResolvedValue({ id: "fresh-anonymous" });
+    cookieStore.get.mockReturnValue(signedCookie("dev-google"));
+    prismaMock.user.findUnique.mockResolvedValue({ id: "linked-user", googleSub: "g-1", verifiedEmail: null, appleSub: null });
+    prismaMock.user.create.mockResolvedValue({ id: "fresh-anonymous", googleSub: null, verifiedEmail: null, appleSub: null });
     const user = await getOrCreateUser();
     expect(user.id).toBe("fresh-anonymous");
     expect(cookieStore.set).toHaveBeenCalled();
@@ -259,8 +358,9 @@ describe("getOrCreateUser", () => {
   });
 
   it("does not expose an email-linked device row after sign-out", async () => {
-    prismaMock.user.upsert.mockResolvedValue({ id: "linked-user", googleSub: null, verifiedEmail: "a@example.com" });
-    prismaMock.user.create.mockResolvedValue({ id: "fresh-anonymous" });
+    cookieStore.get.mockReturnValue(signedCookie("dev-email"));
+    prismaMock.user.findUnique.mockResolvedValue({ id: "linked-user", googleSub: null, verifiedEmail: "a@example.com", appleSub: null });
+    prismaMock.user.create.mockResolvedValue({ id: "fresh-anonymous", googleSub: null, verifiedEmail: null, appleSub: null });
     const user = await getOrCreateUser();
     expect(user.id).toBe("fresh-anonymous");
   });
@@ -293,5 +393,67 @@ describe("getOrCreateUser", () => {
       where: { id: "google-user" },
       data: { email: "a@example.com", name: "A", image: null },
     });
+  });
+});
+
+describe("resolveAccountSession", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.COOKIE_SECRET = "test-secret";
+    cookieStore.get.mockReturnValue(undefined);
+    session.value = null;
+    session.configured = true;
+    session.emailConfigured = true;
+    deleted.isDeletedLogin.mockResolvedValue(false);
+  });
+
+  it("parses Auth.js JWT once and resolves an Apple session with a single parallel DB check", async () => {
+    session.value = { appleSub: "apple-1", signedInAt: 200 };
+    const appleRow = { id: "u-apple", appleSub: "apple-1", googleSub: null, verifiedEmail: null, name: "Taro", email: "taro@privaterelay.appleid.com", appleRevokedAt: null };
+    prismaMock.user.findUnique.mockResolvedValue(appleRow);
+
+    const resolved = await resolveAccountSession();
+    expect(resolved).toEqual({
+      status: "signed_in",
+      profile: { name: "Taro", email: "taro@privaterelay.appleid.com", image: null, appleProfile: true },
+      user: appleRow,
+    });
+    expect(session.authCalls).toHaveBeenCalledTimes(1);
+    expect(prismaMock.user.findUnique).toHaveBeenCalledExactlyOnceWith({ where: { appleSub: "apple-1" } });
+    expect(deleted.isDeletedLogin).toHaveBeenCalledExactlyOnceWith({ kind: "apple", sub: "apple-1" }, 200);
+  });
+
+  it("returns signed_out for a deleted or revoked Apple session without touching anonymousUser", async () => {
+    session.value = { appleSub: "apple-1", signedInAt: 100 };
+    prismaMock.user.findUnique.mockResolvedValue({ id: "u-apple", appleSub: "apple-1", name: "Taro", email: null });
+    deleted.isDeletedLogin.mockResolvedValueOnce(true);
+    expect(await resolveAccountSession()).toEqual({ status: "signed_out" });
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+
+    prismaMock.user.findUnique.mockResolvedValueOnce({ id: "u-apple", appleSub: "apple-1", appleRevokedAt: new Date(150_000) });
+    expect(await resolveAccountSession()).toEqual({ status: "signed_out" });
+  });
+
+  it("parses Auth.js JWT once for Google and returns deleted without creating an anonymous user", async () => {
+    session.value = { ...google, signedInAt: 100 };
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    deleted.isDeletedLogin.mockResolvedValue(true);
+
+    expect(await resolveAccountSession()).toEqual({ status: "deleted" });
+    expect(session.authCalls).toHaveBeenCalledTimes(1);
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    expect(prismaMock.user.upsert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Google JWT profile with user: null when the database read fails", async () => {
+    session.value = { ...google, signedInAt: 100 };
+    prismaMock.user.findUnique.mockRejectedValue(new Error("db down"));
+
+    expect(await resolveAccountSession()).toEqual({
+      status: "signed_in",
+      profile: { name: "A", email: "a@example.com", image: null },
+      user: null,
+    });
+    expect(session.authCalls).toHaveBeenCalledTimes(1);
   });
 });

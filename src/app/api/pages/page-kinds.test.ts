@@ -138,12 +138,35 @@ describe("creating a page at the top of a project", () => {
 });
 
 describe("reading and saving a whiteboard", () => {
-  it("reads the content from its own row", async () => {
-    mocks.findFirst.mockResolvedValue(row());
-    mocks.canvasFindFirst.mockResolvedValue({ data: board() });
+  it("reads the page row and canvas content atomically in a single LEFT JOIN query", async () => {
+    mocks.queryRaw.mockResolvedValue([{ ...row(), canvasData: board() }]);
     const response = await read(new Request("http://localhost/api/pages/w1"), context);
-    expect((await response.json()).page).toMatchObject({ id: "w1", kind: "whiteboard", data: board() });
-    expect(mocks.canvasFindFirst).toHaveBeenCalledWith({ where: { noteId: "w1", note: { userId: "mine", deletedAt: null } }, select: { data: true } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const body = await response.json();
+    expect(body.page).toEqual({ ...row(), data: board() });
+    expect("canvasData" in body.page).toBe(false);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+    const query = mocks.queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(query.sql).toContain('FROM "notefable"."NotePage" p');
+    expect(query.sql).toContain('LEFT JOIN "notefable"."NoteCanvas" c ON c."noteId" = p."id" AND p."kind" <> \'note\'');
+    expect(query.sql).toContain('p."userId" =');
+    expect(query.sql).toContain('p."deletedAt" IS NULL');
+    expect(query.values).toEqual(["w1", "mine"]);
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+    expect(mocks.canvasFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("falls back to empty canvas data when a whiteboard or slide deck has no NoteCanvas row", async () => {
+    mocks.queryRaw.mockResolvedValueOnce([{ ...row({ kind: "whiteboard" }), canvasData: null }]);
+    const wb = await (await read(new Request("http://localhost/api/pages/w1"), context)).json();
+    expect(wb.page).toEqual({ ...row({ kind: "whiteboard" }), data: { elements: [] } });
+
+    mocks.queryRaw.mockResolvedValueOnce([{ ...row({ kind: "slides" }), canvasData: null }]);
+    const slides = await (await read(new Request("http://localhost/api/pages/w1"), context)).json();
+    expect(slides.page.kind).toBe("slides");
+    expect(slides.page.data).toMatchObject({ slides: [] });
+    expect("canvasData" in slides.page).toBe(false);
   });
 
   it("saves the content, snapshots first, and answers with the new version only (no content sent back)", async () => {

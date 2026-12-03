@@ -1,20 +1,20 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { noteApiError } from "@/lib/note-api";
-import { toTrashItem, trashCutoff, tryPurgeExpiredNotes } from "@/lib/note-trash";
+import { schedulePurgeExpiredNotes, toTrashItem, trashCutoff } from "@/lib/note-trash";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
 
-// ゴミ箱の一覧（捨てた新しい順）。期限切れは先に完全削除し、掃除に失敗しても一覧には出さない。
+// ゴミ箱の一覧（捨てた新しい順）。一覧の条件自体が期限内の行だけに絞っているため、期限切れの完全削除は応答後（after）に回す。
 export async function GET() {
   try {
     const user = await getOrCreateUser();
-    await tryPurgeExpiredNotes(user.id);
     const rows = await prisma.notePage.findMany({
       where: { userId: user.id, deletedAt: { gte: trashCutoff() } },
       orderBy: [{ deletedAt: "desc" }, { id: "desc" }],
       select: { id: true, kind: true, title: true, icon: true, deletedAt: true, parent: { select: { deletedAt: true } } },
     });
+    schedulePurgeExpiredNotes(user.id);
     // 親と一緒にゴミ箱へ入ったサブページは出さない（親を戻すと一緒に戻る）。
     const roots = rows.filter((row) => row.parent?.deletedAt?.getTime() !== row.deletedAt!.getTime());
     return NextResponse.json({ pages: roots.map((row) => toTrashItem({ id: row.id, kind: row.kind, title: row.title, icon: row.icon, deletedAt: row.deletedAt! })) }, { headers: { "Cache-Control": "no-store" } });
