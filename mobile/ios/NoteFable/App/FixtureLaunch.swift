@@ -285,6 +285,9 @@ final class FixtureLaunch {
         let targetUsesNotes = target == .workspace || target == .workspaceScrolled || target == .storeWorkspace
             || Self.editorScenes.contains(target)
         let targetUsesSearch = (target == .search || target == .searchScrolled)
+        if app.sidebar.state.surface != nil && target != .projectsOverview && target != .projectHub {
+            app.sidebar.closeProjectSurface()
+        }
         if !targetUsesNotes && !targetUsesSearch && router.selectedTab != .chat {
             router.selectTab(.chat)
             let leaveDeadline = Date().addingTimeInterval(5)
@@ -407,6 +410,31 @@ final class FixtureLaunch {
             router.closeSidebar()
             try? await Task.sleep(for: .milliseconds(350))
             return shown && !router.isSidebarVisible
+
+        case .projectsOverview:
+            if app.sidebar.state.projects.isEmpty {
+                app.sidebar.refreshProjects()
+            }
+            router.openProjectsOverview()
+            return await poll(until: deadline) {
+                router.selectedTab == .chat
+                    && app.sidebar.state.surface == .overview
+                    && !app.sidebar.state.projects.isEmpty
+            }
+
+        case .projectHub:
+            if app.sidebar.state.projects.isEmpty {
+                app.sidebar.refreshProjects()
+            }
+            let hasProject = await poll(until: deadline) {
+                app.sidebar.state.projects.contains { $0.id == FixtureCatalog.IDs.appProject }
+            }
+            guard hasProject else { return false }
+            router.openProjectHub(FixtureCatalog.IDs.appProject)
+            return await poll(until: deadline) {
+                router.selectedTab == .chat
+                    && app.sidebar.state.surface == .hub(projectId: FixtureCatalog.IDs.appProject, focusTick: 0)
+            }
 
         case .workspace, .workspaceScrolled, .storeWorkspace:
             router.selectTab(.workspace)

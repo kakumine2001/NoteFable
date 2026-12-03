@@ -81,8 +81,6 @@ struct ChatWorkspace: View {
                         session: activeSession,
                         // 网页的空白首页和项目页顶栏没有"新建聊天"。
                         showTrailing: surface == nil && !isEmptyChat,
-                        projectSurface: surface,
-                        hubProject: hubProject,
                         sessionProject: sessionProject
                     )
                 }

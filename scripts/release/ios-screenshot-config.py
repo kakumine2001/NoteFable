@@ -43,6 +43,8 @@ VALID_SCENES: tuple[str, ...] = (
     "drawer",
     "drawer-guest",
     "sidebar-collapsed",
+    "projects-overview",
+    "project-hub",
     "search",
     "search-scrolled",
     "settings",
