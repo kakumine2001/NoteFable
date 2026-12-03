@@ -93,7 +93,6 @@ internal fun ProjectKnowledgeSheet(
     project: ChatProjectSummary,
     detail: ChatProjectDetail,
     sidebar: SidebarViewModel,
-    initialShowPicker: Boolean = false,
     onClose: () -> Unit,
     onDetailUpdated: (ChatProjectDetail) -> Unit,
     onOpenNote: (String) -> Unit,
@@ -107,7 +106,7 @@ internal fun ProjectKnowledgeSheet(
     var selectedNotes by remember(detail.id) { mutableStateOf(detail.notes) }
     var allPages by remember { mutableStateOf<List<ChatProjectNote>?>(null) }
     var pagesLoading by remember { mutableStateOf(false) }
-    var showPicker by remember { mutableStateOf(initialShowPicker) }
+    var showPicker by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
     var uploading by remember { mutableStateOf(false) }
     var deletingFileId by remember { mutableStateOf<String?>(null) }

@@ -52,7 +52,6 @@ export function ProjectKnowledgeDialog({
   onDetailUpdated,
   onProjectSaved,
   onOpenNote,
-  initialShowPicker = false,
 }: {
   project: ChatProjectSummary;
   detail: ChatProjectDetail;
@@ -60,7 +59,6 @@ export function ProjectKnowledgeDialog({
   onDetailUpdated: (next: ChatProjectDetail) => void;
   onProjectSaved: (summary: ChatProjectSummary) => void;
   onOpenNote?: (noteId: string) => void;
-  initialShowPicker?: boolean;
 }) {
   const { t, tag: localeTag } = useI18n();
   const titleId = useId();
@@ -70,7 +68,7 @@ export function ProjectKnowledgeDialog({
   const [selectedNotes, setSelectedNotes] = useState<NoteRef[]>(detail.notes);
   const [allPages, setAllPages] = useState<NoteRef[] | null>(null);
   const [pagesFailed, setPagesFailed] = useState(false);
-  const [showPagePicker, setShowPagePicker] = useState(initialShowPicker);
+  const [showPagePicker, setShowPagePicker] = useState(false);
   const [filter, setFilter] = useState("");
   const [uploading, setUploading] = useState(false);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);

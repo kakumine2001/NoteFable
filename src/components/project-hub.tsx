@@ -265,18 +265,6 @@ export function ProjectHub({
     }
   }
 
-  const effectiveDetail: ChatProjectDetail = detail ?? {
-    id: project.id,
-    name: project.name,
-    description: project.description ?? null,
-    icon: project.icon ?? null,
-    color: project.color ?? null,
-    pinned: Boolean(project.pinned),
-    instructions: null,
-    notes: [],
-    files: [],
-  };
-
   return (
     <div className="project-hub">
       <div className="project-hub-hero">
@@ -319,10 +307,10 @@ export function ProjectHub({
                 <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { setMenuOpen(false); setSheet("edit"); }}>
                   <Pencil size={15} />{t("Edit project")}
                 </button>
-                <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { setMenuOpen(false); setSheet("instructions"); }}>
+                <button type="button" role="menuitem" className="chat-menu-item" disabled={!detail} onClick={() => { if (detail) { setMenuOpen(false); setSheet("instructions"); } }}>
                   <SlidersHorizontal size={15} />{t("Instructions")}
                 </button>
-                <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { setMenuOpen(false); setSheet("knowledge"); }}>
+                <button type="button" role="menuitem" className="chat-menu-item" disabled={!detail} onClick={() => { if (detail) { setMenuOpen(false); setSheet("knowledge"); } }}>
                   <BookOpen size={15} />{t("Project knowledge")}
                 </button>
                 <hr className="chat-menu-divider" />
@@ -335,7 +323,7 @@ export function ProjectHub({
         </div>
       </div>
 
-      <button type="button" className="project-ctx-card" onClick={() => setSheet("instructions")}>
+      <button type="button" className="project-ctx-card" disabled={!detail} onClick={() => { if (detail) setSheet("instructions"); }}>
         <div className="project-ctx-card-top">
           <span className="project-ctx-card-title">
             <SlidersHorizontal size={14} strokeWidth={2} />
@@ -373,7 +361,7 @@ export function ProjectHub({
           <span>{t("Knowledge")}</span>
           <span className="project-hub-tab-count">{knowledgeCount}</span>
         </button>
-        {tab === "knowledge" && (
+        {tab === "knowledge" && detail && (
           <button
             type="button"
             className="project-hub-tab-add"
@@ -412,7 +400,7 @@ export function ProjectHub({
         <div className="project-hub-empty">
           <LoaderCircle size={16} className="inline animate-spin" />
         </div>
-      ) : files.length > 0 || notes.length > 0 ? (
+      ) : !detail ? null : files.length > 0 || notes.length > 0 ? (
         <ul className="project-hub-list">
           {files.map((file) => {
             const fileTagInfo = projectFileTag(file);
@@ -420,6 +408,7 @@ export function ProjectHub({
               <li key={`file-${file.id}`}>
                 <a
                   href={`/api/chat-projects/${project.id}/files/${file.id}`}
+                  download={file.isImage ? undefined : file.filename}
                   target={file.isImage ? "_blank" : undefined}
                   rel="noopener noreferrer"
                   className="project-hub-item"
@@ -467,23 +456,22 @@ export function ProjectHub({
         </div>
       )}
 
-      {sheet === "instructions" && (
+      {sheet === "instructions" && detail && (
         <InstructionsDialog
           project={project}
-          initial={effectiveDetail.instructions ?? ""}
+          initial={detail.instructions ?? ""}
           onClose={() => setSheet(null)}
           onSaved={(nextInstructions, summary) => {
-            setDetail({ ...effectiveDetail, instructions: nextInstructions });
+            setDetail({ ...detail, instructions: nextInstructions });
             onProjectSaved(summary);
           }}
         />
       )}
 
-      {sheet === "knowledge" && (
+      {sheet === "knowledge" && detail && (
         <ProjectKnowledgeDialog
           project={project}
-          detail={effectiveDetail}
-          initialShowPicker={false}
+          detail={detail}
           onClose={() => setSheet(null)}
           onDetailUpdated={(next) => setDetail(next)}
           onProjectSaved={onProjectSaved}

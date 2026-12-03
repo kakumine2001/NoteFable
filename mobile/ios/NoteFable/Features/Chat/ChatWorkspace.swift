@@ -171,6 +171,7 @@ struct ChatWorkspace: View {
     ) -> some View {
         if let hubProject {
             ProjectHubView(project: hubProject)
+                .id(hubProject.id)
         } else if showOverview {
             ProjectsOverviewView()
         } else if state.messagesLoading {

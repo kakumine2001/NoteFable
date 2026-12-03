@@ -105,14 +105,6 @@ internal fun ProjectHubBody(
     val files = detail?.files.orEmpty()
     val notes = detail?.notes.orEmpty()
     val knowledgeCount = if (detail != null) files.size + notes.size else project.fileCount + project.noteCount
-    val effectiveDetail = detail ?: ChatProjectDetail(
-        id = project.id,
-        name = project.name,
-        description = project.description,
-        icon = project.icon,
-        color = project.color,
-        pinned = project.pinned,
-    )
 
     Column(
         modifier
@@ -198,7 +190,8 @@ internal fun ProjectHubBody(
         }
         InstructionsCard(
             preview = instructionsPreview,
-            onClick = { sheet = HubSheet.Instructions },
+            enabled = detail != null,
+            onClick = { if (detail != null) sheet = HubSheet.Instructions },
         )
 
         loadError?.let {
@@ -226,7 +219,7 @@ internal fun ProjectHubBody(
                 onClick = { tab = HubTab.Knowledge },
             )
             Spacer(Modifier.weight(1f))
-            if (tab == HubTab.Knowledge) {
+            if (tab == HubTab.Knowledge && detail != null) {
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -290,6 +283,7 @@ internal fun ProjectHubBody(
                     loading && detail == null -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
                         Spinner(18.dp, Sm.Muted)
                     }
+                    detail == null -> Unit
                     files.isEmpty() && notes.isEmpty() -> Column(
                         Modifier.fillMaxWidth().padding(vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -388,13 +382,13 @@ internal fun ProjectHubBody(
                 menuAnchor = null
                 sheet = HubSheet.Edit
             }
-            MenuItem(stringResource(R.string.sb_instructions), Lucide.SlidersHorizontal) {
+            MenuItem(stringResource(R.string.sb_instructions), Lucide.SlidersHorizontal, enabled = detail != null) {
                 menuAnchor = null
-                sheet = HubSheet.Instructions
+                if (detail != null) sheet = HubSheet.Instructions
             }
-            MenuItem(stringResource(R.string.sb_project_knowledge), Lucide.BookOpen) {
+            MenuItem(stringResource(R.string.sb_project_knowledge), Lucide.BookOpen, enabled = detail != null) {
                 menuAnchor = null
-                sheet = HubSheet.Knowledge
+                if (detail != null) sheet = HubSheet.Knowledge
             }
             Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
             MenuItem(stringResource(R.string.delete_project), Lucide.Trash2, danger = true) {
@@ -405,25 +399,28 @@ internal fun ProjectHubBody(
     }
 
     when (sheet) {
-        HubSheet.Instructions -> ProjectInstructionsDialog(
-            project = project,
-            initial = effectiveDetail.instructions ?: "",
-            onClose = { sheet = null },
-            onSave = { nextText ->
-                val err = sidebar.saveProjectSettings(project.id, ProjectSettingsChanges(instructions = nextText, noteIds = null))
-                if (err == null) detail = effectiveDetail.copy(instructions = nextText.trim().ifEmpty { null })
-                err
-            },
-        )
-        HubSheet.Knowledge -> ProjectKnowledgeSheet(
-            project = project,
-            detail = effectiveDetail,
-            sidebar = sidebar,
-            initialShowPicker = false,
-            onClose = { sheet = null },
-            onDetailUpdated = { detail = it },
-            onOpenNote = onOpenNote,
-        )
+        HubSheet.Instructions -> detail?.let { currentDetail ->
+            ProjectInstructionsDialog(
+                project = project,
+                initial = currentDetail.instructions ?: "",
+                onClose = { sheet = null },
+                onSave = { nextText ->
+                    val err = sidebar.saveProjectSettings(project.id, ProjectSettingsChanges(instructions = nextText, noteIds = null))
+                    if (err == null) detail = (detail ?: currentDetail).copy(instructions = nextText.trim().ifEmpty { null })
+                    err
+                },
+            )
+        }
+        HubSheet.Knowledge -> detail?.let { currentDetail ->
+            ProjectKnowledgeSheet(
+                project = project,
+                detail = currentDetail,
+                sidebar = sidebar,
+                onClose = { sheet = null },
+                onDetailUpdated = { detail = it },
+                onOpenNote = onOpenNote,
+            )
+        }
         HubSheet.Edit -> ProjectEditorDialog(
             project = project,
             onClose = { sheet = null },
@@ -617,6 +614,7 @@ internal fun ProjectsOverviewBody(
 @Composable
 private fun InstructionsCard(
     preview: String,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
@@ -626,7 +624,7 @@ private fun InstructionsCard(
             .clip(shape)
             .background(Sm.Sidebar)
             .border(1.dp, Sm.Border, shape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

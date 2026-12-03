@@ -40,14 +40,6 @@ struct ProjectHubView: View {
         let files = detail?.files ?? []
         let notes = detail?.notes ?? []
         let knowledgeCount = detail != nil ? (files.count + notes.count) : (project.fileCount + project.noteCount)
-        let effectiveDetail = detail ?? ChatProjectDetail(
-            id: project.id,
-            name: project.name,
-            description: project.description,
-            icon: project.icon,
-            color: project.color,
-            pinned: project.pinned
-        )
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 16) {
@@ -105,12 +97,18 @@ struct ProjectHubView: View {
                             Button { sheet = .edit } label: {
                                 NFMenuLabel(title: L("sb_edit_project"), icon: Lucide.pencil)
                             }
-                            Button { sheet = .instructions } label: {
+                            Button {
+                                if detail != nil { sheet = .instructions }
+                            } label: {
                                 NFMenuLabel(title: L("sb_instructions"), icon: Lucide.slidersHorizontal)
                             }
-                            Button { sheet = .knowledge } label: {
+                            .disabled(detail == nil)
+                            Button {
+                                if detail != nil { sheet = .knowledge }
+                            } label: {
                                 NFMenuLabel(title: L("sb_project_knowledge"), icon: Lucide.bookOpen)
                             }
+                            .disabled(detail == nil)
                             Divider()
                             Button(role: .destructive) { confirmDelete = true } label: {
                                 NFMenuLabel(title: L("delete_project"), icon: Lucide.trash2)
@@ -129,9 +127,10 @@ struct ProjectHubView: View {
                 instructionsCard(
                     preview: (loading && detail == nil)
                         ? L("sb_loading")
-                        : ((detail?.instructions).flatMap { $0.isEmpty ? nil : $0 } ?? L("sb_instructions_empty"))
+                        : ((detail?.instructions).flatMap { $0.isEmpty ? nil : $0 } ?? L("sb_instructions_empty")),
+                    enabled: detail != nil
                 ) {
-                    sheet = .instructions
+                    if detail != nil { sheet = .instructions }
                 }
 
                 if let loadError {
@@ -150,7 +149,7 @@ struct ProjectHubView: View {
                             tab = .knowledge
                         }
                         Spacer(minLength: 0)
-                        if tab == .knowledge {
+                        if tab == .knowledge, detail != nil {
                             Button {
                                 sheet = .knowledge
                             } label: {
@@ -222,6 +221,8 @@ struct ProjectHubView: View {
                         Spinner(size: 18)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
+                    } else if detail == nil {
+                        EmptyView()
                     } else if files.isEmpty && notes.isEmpty {
                         VStack(spacing: 10) {
                             Text(L("sb_knowledge_empty_hint"))
@@ -301,9 +302,15 @@ struct ProjectHubView: View {
             .frame(maxWidth: .infinity)
         }
         .task(id: project.id) {
+            detail = nil
+            tab = .chats
+            sheet = nil
+            confirmDelete = false
             loading = true
             loadError = nil
-            switch await app.sidebar.loadProjectDetail(project.id) {
+            let result = await app.sidebar.loadProjectDetail(project.id)
+            guard !Task.isCancelled else { return }
+            switch result {
             case .success(let loaded): detail = loaded
             case .failure(let error): loadError = SidebarError.of(error, "sb_err_load_project_settings")
             }
@@ -318,33 +325,36 @@ struct ProjectHubView: View {
         .sheet(item: $sheet) { active in
             switch active {
             case .instructions:
-                ProjectInstructionsSheet(
-                    project: project,
-                    initial: effectiveDetail.instructions ?? "",
-                    onClose: { sheet = nil },
-                    onSave: { nextText in
-                        let err = await app.sidebar.saveProjectSettings(
-                            project.id,
-                            ProjectSettingsChanges(instructions: nextText, noteIds: nil)
-                        )
-                        if err == nil {
-                            var updated = effectiveDetail
-                            let trimmed = ApiText.trim(nextText)
-                            updated.instructions = trimmed.isEmpty ? nil : trimmed
-                            detail = updated
+                if let current = detail {
+                    ProjectInstructionsSheet(
+                        project: project,
+                        initial: current.instructions ?? "",
+                        onClose: { sheet = nil },
+                        onSave: { nextText in
+                            let err = await app.sidebar.saveProjectSettings(
+                                project.id,
+                                ProjectSettingsChanges(instructions: nextText, noteIds: nil)
+                            )
+                            if err == nil {
+                                var updated = detail ?? current
+                                let trimmed = ApiText.trim(nextText)
+                                updated.instructions = trimmed.isEmpty ? nil : trimmed
+                                detail = updated
+                            }
+                            return err
                         }
-                        return err
-                    }
-                )
+                    )
+                }
             case .knowledge:
-                ProjectKnowledgeSheet(
-                    project: project,
-                    detail: effectiveDetail,
-                    initialShowPicker: false,
-                    onClose: { sheet = nil },
-                    onDetailUpdated: { detail = $0 },
-                    onOpenNote: { id in router.openNote(id) }
-                )
+                if let current = detail {
+                    ProjectKnowledgeSheet(
+                        project: project,
+                        detail: current,
+                        onClose: { sheet = nil },
+                        onDetailUpdated: { detail = $0 },
+                        onOpenNote: { id in router.openNote(id) }
+                    )
+                }
             case .edit:
                 ProjectEditorDialog(
                     project: project,
@@ -388,7 +398,7 @@ struct ProjectHubView: View {
         }
     }
 
-    private func instructionsCard(preview: String, action: @escaping () -> Void) -> some View {
+    private func instructionsCard(preview: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
@@ -415,6 +425,7 @@ struct ProjectHubView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
     private func tabPill(title: String, count: Int, active: Bool, action: @escaping () -> Void) -> some View {

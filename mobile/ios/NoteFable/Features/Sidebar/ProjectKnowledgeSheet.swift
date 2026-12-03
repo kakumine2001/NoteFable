@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 struct ProjectKnowledgeSheet: View {
     let project: ChatProjectSummary
     let detail: ChatProjectDetail
-    let initialShowPicker: Bool
     let onClose: () -> Void
     let onDetailUpdated: (ChatProjectDetail) -> Void
     let onOpenNote: (String) -> Void
@@ -16,7 +15,7 @@ struct ProjectKnowledgeSheet: View {
     @State private var selectedNotes: [ChatProjectNote]
     @State private var allPages: [ChatProjectNote]? = nil
     @State private var pagesLoading = false
-    @State private var showPicker: Bool
+    @State private var showPicker = false
     @State private var filter = ""
     @State private var fileImporterOpen = false
     @State private var uploading = false
@@ -27,20 +26,17 @@ struct ProjectKnowledgeSheet: View {
     init(
         project: ChatProjectSummary,
         detail: ChatProjectDetail,
-        initialShowPicker: Bool = false,
         onClose: @escaping () -> Void,
         onDetailUpdated: @escaping (ChatProjectDetail) -> Void,
         onOpenNote: @escaping (String) -> Void
     ) {
         self.project = project
         self.detail = detail
-        self.initialShowPicker = initialShowPicker
         self.onClose = onClose
         self.onDetailUpdated = onDetailUpdated
         self.onOpenNote = onOpenNote
         self._files = State(initialValue: detail.files)
         self._selectedNotes = State(initialValue: detail.notes)
-        self._showPicker = State(initialValue: initialShowPicker)
     }
 
     private static let allowedTypes: [UTType] = [
