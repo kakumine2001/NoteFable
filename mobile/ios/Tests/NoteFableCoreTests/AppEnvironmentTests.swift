@@ -297,7 +297,8 @@ final class AppEnvironmentTests: XCTestCase {
 
     func testSwitchingBackToTheChatTabKeepsTheOpenChat() async throws {
         let environment = try makeEnvironment()
-        let router = AppRouter(app: environment)
+        var clock: TimeInterval = 100
+        let router = AppRouter(app: environment, uptime: { clock })
         environment.chat.openSession("s1")
 
         router.tabBarTapped(.search)
@@ -314,8 +315,13 @@ final class AppEnvironmentTests: XCTestCase {
         router.tabBarTapped(.chat)
         XCTAssertEqual(environment.chat.state.activeSessionId, "s1")
 
+        clock += AppRouter.reselectGrace - 0.01
+        router.tabBarTapped(.chat)
+        XCTAssertEqual(environment.chat.state.activeSessionId, "s1")
+
         // 停了一会儿再点：开新聊天。
-        router.tabBarTapped(.chat, now: Date().addingTimeInterval(AppRouter.reselectGrace + 0.1))
+        clock += 0.02
+        router.tabBarTapped(.chat)
         XCTAssertNil(environment.chat.state.activeSessionId)
     }
 

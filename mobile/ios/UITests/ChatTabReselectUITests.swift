@@ -17,7 +17,11 @@ final class ChatTabReselectUITests: XCTestCase {
             emptyTitle(in: app).waitForExistence(timeout: 5),
             "Tapping the selected Chat tab again should start a new chat"
         )
-        XCTAssertFalse(newChatButton(in: app).exists, "The empty new chat has no New chat button in the top bar")
+        // 顶栏的“新建聊天”带着淡出动画拿掉。
+        XCTAssertTrue(
+            waitUntil(timeout: 3) { !self.newChatButton(in: app).exists },
+            "The empty new chat has no New chat button in the top bar"
+        )
         attachScreenshot(named: "chat-tab-reselect-new-chat")
 
         // 已经是空白的新聊天：再点不变。
@@ -64,9 +68,15 @@ final class ChatTabReselectUITests: XCTestCase {
         attachScreenshot(named: "chat-tab-minimized")
         try XCTSkipIf(workspaceTab.exists && workspaceTab.isHittable, "The tab bar did not minimize on this simulator")
 
+        // 收起的标签栏只剩当前标签（和独立的搜索键）：点「Chat」；读不到这个名字时点栏里不是搜索的那个键。
         let chat = chatTab(in: app)
-        try XCTSkipUnless(chat.exists && chat.isHittable, "The minimized tab bar exposes no Chat button on this simulator")
-        chat.tap()
+        if chat.exists && chat.isHittable {
+            chat.tap()
+        } else {
+            let others = app.tabBars.buttons.allElementsBoundByIndex.filter { $0.isHittable && $0.label != "Search" }
+            let collapsed = try XCTUnwrap(others.first, "The minimized tab bar exposes no button to tap: \(app.tabBars.debugDescription)")
+            collapsed.tap()
+        }
         RunLoop.current.run(until: Date().addingTimeInterval(1.2))
 
         attachScreenshot(named: "chat-tab-minimized-tapped")
@@ -112,6 +122,15 @@ final class ChatTabReselectUITests: XCTestCase {
         let appFrame = app.frame
         return app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: x - appFrame.minX, dy: y - appFrame.minY))
+    }
+
+    private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        return condition()
     }
 
     private func attachScreenshot(named name: String) {
