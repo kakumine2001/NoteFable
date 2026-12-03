@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { msg } from "@/lib/i18n/translate";
 import { outlineInput, outlineInstructions, parseOutlineReply } from "@/lib/slides/ai-prompt";
@@ -29,6 +30,7 @@ export async function GET() {
 // body: { source, options, model?, clientRequestId } → 200 { outline, partial? }（partial: 材料を上限で切った）
 // 送信 1 回分（chat）として数え、返せなかったときは戻す。同じ clientRequestId と同じ入力の送り直しは数え直さない（usage-requests.ts）。
 export async function POST(request: Request) {
+  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   const parsed = await readSlidesRequest(request);
   if (parsed instanceof Response) return parsed;
   const { body, source, options, clientRequestId } = parsed;

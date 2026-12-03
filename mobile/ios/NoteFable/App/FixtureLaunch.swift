@@ -100,6 +100,8 @@ final class FixtureLaunch {
 
         let defaults = UserDefaults(suiteName: Self.suiteName) ?? .standard
         defaults.removePersistentDomain(forName: Self.suiteName)
+        // 截图与 UI 测试场景不阻塞在首次第三方 AI 同意弹窗上。
+        defaults.set(true, forKey: AiConsentDefaults.defaultsKey)
         if let appLanguage {
             // 必须在构造 AppEnvironment（及其 LanguageController）之前写入，保持首帧即目标语言。
             defaults.set(appLanguage, forKey: "notefable.language")

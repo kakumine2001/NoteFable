@@ -326,4 +326,15 @@ export const arServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "تعذّر إنشاء السبورة. حاول مرة أخرى.",
   "There is nothing to generate from yet.": "لا يوجد محتوى للإنشاء منه بعد.",
   "This whiteboard was moved to the trash.": "نُقلت هذه السبورة إلى سلة المهملات.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "يمكن أن يحتوي المشروع على {max} ملفات كحد أقصى.",
+  "Description must be text.": "يجب أن يكون الوصف نصاً.",
+  "Description can have at most {max} characters.": "يمكن أن يحتوي الوصف على {max} حرفاً كحد أقصى.",
+  "Description cannot contain control characters.": "لا يمكن أن يحتوي الوصف على أحرف تحكم.",
+  "Choose a valid project icon.": "اختر أيقونة مشروع صالحة.",
+  "Choose a valid project color.": "اختر لون مشروع صالحاً.",
+  "Pinned must be true or false.": "يجب أن تكون قيمة التثبيت صحيحة أو خاطئة.",
+  "Choose a non-empty file to upload.": "اختر ملفاً غير فارغ لرفعه.",
+  "This PDF file could not be read.": "تعذرت قراءة ملف PDF هذا.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "نوع الملف هذا غير مدعوم. استخدم ملف PDF أو ملف نص أو شيفرة أو صورة (JPEG، PNG، WebP، GIF).",
 };

@@ -1,6 +1,6 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { appleStoreProduct } from "@/lib/apple-app-store";
-import { isAppleLoginConfigured } from "@/lib/apple-identity-config";
+import { isAppleLoginConfigured, isWebAppleLoginConfigured } from "@/lib/apple-identity-config";
 import { lockAppleIdentity, revokeAppleLogin } from "@/lib/native-apple-login";
 import { deleteAccount } from "@/lib/account-deletion";
 import { cancelCustomerBilling, isBillingConfigured, isTrialEligible } from "@/lib/billing";
@@ -22,8 +22,14 @@ export async function GET() {
   if (!isAccountLoginConfigured()) {
     return NextResponse.json({ configured: false, user: null });
   }
-  const methods = { google: isGoogleLoginConfigured(), email: isEmailLoginConfigured(), apple: isAppleLoginConfigured(), appStoreBilling: Boolean(appleStoreProduct()) };
-  const configured = methods.google || methods.email;
+  const methods = {
+    google: isGoogleLoginConfigured(),
+    email: isEmailLoginConfigured(),
+    apple: isAppleLoginConfigured(),
+    appleWeb: isWebAppleLoginConfigured(),
+    appStoreBilling: Boolean(appleStoreProduct()),
+  };
+  const configured = methods.google || methods.email || methods.appleWeb;
 
   try {
     const google = await currentAccountProfile();

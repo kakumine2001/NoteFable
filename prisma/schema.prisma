@@ -99,7 +99,8 @@ model User {
   stripeSubscriptionId          String?   @unique
   // Google Play の購読の購入トークン（src/lib/google-play-billing.ts）。状態はアプリからの報告と RTDN で Google から写す。
   googlePurchaseToken           String?   @unique
-  appleOriginalTransactionId    String?   @unique
+  appleOriginalTransactionId        String?   @unique
+  appleSandboxOriginalTransactionId String?   @unique
   appleAppAccountToken          String?   @unique @db.Uuid
   applePurchaseHoldUntil        DateTime?
   // Stripe の購読の状態（active / past_due / canceled など）。null は購読したことがない。
@@ -316,12 +317,22 @@ model ChatProject {
   id           String            @id @default(cuid())
   userId       String
   name         String
+  // プロジェクトの短い説明。null は未設定。
+  description  String?
+  // プロジェクトのアイコンキー（許可リスト）。null は既定の folder。
+  icon         String?
+  // プロジェクトの色キー（許可リスト）。null は既定の blue。
+  color        String?
+  // サイドバーのピン留め欄に表示するか。
+  pinned       Boolean           @default(false)
   // プロジェクト内のすべての会話に渡す共通の指示（目的・回答の言語や形式など）。null は指示なし。
   instructions String?
   createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @default(now()) @updatedAt
   user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   sessions     Session[]
   notes        ChatProjectNote[]
+  files        ChatProjectFile[]
 
   @@index([userId, createdAt])
 }
@@ -338,6 +349,25 @@ model ChatProjectNote {
 
   @@id([projectId, noteId])
   @@index([noteId])
+}
+
+// プロジェクトにアップロードした資料ファイル（PDF・テキスト・コード・画像など）。
+// テキスト抽出済みの本文は extractedText に入れ、原本は Private Vercel Blob（project-files/<利用者 ID>/...）に置く。
+model ChatProjectFile {
+  id            String   @id @default(cuid())
+  projectId     String
+  filename      String
+  mimeType      String
+  size          Int
+  extractedText String?
+  storagePath   String?
+  position      Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  project ChatProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, position])
+  @@index([storagePath])
 }
 
 model Message {
@@ -417,6 +447,8 @@ enum StoredFileKind {
   APP_ICON
   // proposal-images/<利用者 ID>/: AI の提案カードの縮小画像（改前・改後。NoteProposal.payload の images[].path）
   PROPOSAL_IMAGE
+  // project-files/<利用者 ID>/: チャットプロジェクトにアップロードしたナレッジファイル（ChatProjectFile.storagePath）
+  PROJECT_FILE
 }
 
 // ファイル置き場のファイル 1 つ。容量の上限はこの行の size を利用者ごとに足して数え、どこからも参照されなくなった

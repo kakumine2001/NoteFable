@@ -8,8 +8,11 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppIcon } from "@/components/app-icon";
 import type { CanvasEditorProps } from "@/components/canvas-editors";
+import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { GuestLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { useT } from "@/components/i18n-provider";
+import { NoteIcon } from "@/components/note-icon";
+import { PageKindIcon } from "@/components/page-kind-icon";
 import { ChatImagesDialog, GenerateImageDialog, ReportImageDialog } from "@/components/slides/slide-dialogs";
 import { ELEMENT_LABELS, LayoutPreview, SlideInspector, TextFormatBar, type WhiteboardElementStatus } from "@/components/slides/slide-inspector";
 import { SlideFilmstrip, SlideGrid, type SelectMode } from "@/components/slides/slide-lists";
@@ -121,11 +124,14 @@ function slideElementText(element: SlideElement): string {
   return "";
 }
 
-export default function SlidesEditor({ pageId, title, data, version, generation = 0, editable, embedded, onChange, onTitleChange, onAskAi, onSelectionChange, aiSlot, generateImageSignal = 0, onConsumeGenerateImage, pages, onOpenPage }: CanvasEditorProps & { aiSlot?: ReactNode }) {
+export default function SlidesEditor({ pageId, title, icon, data, version, generation = 0, editable, embedded, onChange, onTitleChange, onIconChange, onAskAi, onSelectionChange, aiSlot, generateImageSignal = 0, onConsumeGenerateImage, pages, onOpenPage }: CanvasEditorProps & { aiSlot?: ReactNode }) {
   useEffect(() => {
     ensureWhiteboardSlidesEmbedRegistered();
   }, []);
   const t = useT();
+  const [iconPicker, setIconPicker] = useState<FloatingPosition | null>(null);
+  const iconTriggerRef = useRef<HTMLButtonElement>(null);
+  usePickerBackToClose(iconPicker !== null, () => setIconPicker(null));
   const phone = useMediaQuery("(max-width: 640px)");
   const liveKey = `${pageId}:${generation}`;
   // 作ったばかりで中身の無いスライドは、最初の 1 枚（標題）を入れて始める（作成の続き。開いただけで書き換えるのはこの時だけ）。
@@ -1050,7 +1056,8 @@ export default function SlidesEditor({ pageId, title, data, version, generation 
 
   // ---- キーボード ----
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (presenting) return;
+    if (presenting || iconPicker !== null) return;
+    if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     if (event.key === "F5") { event.preventDefault(); present(event.shiftKey ? "current" : "start"); return; }
@@ -1133,8 +1140,16 @@ export default function SlidesEditor({ pageId, title, data, version, generation 
   }
 
   const toolbar = <div className="slides-toolbar" role="toolbar" aria-label={t("Slide tools")}>
-    {!embedded || !phone ? <input className="slides-title" value={title === "Untitled" ? "" : title} placeholder={t("Untitled")} disabled={!editable} maxLength={200} aria-label={t("Title")}
-      onChange={(event) => onTitleChange(event.target.value || "Untitled")} /> : null}
+    {!embedded || !phone ? <div className="slides-title-group">
+      <button ref={iconTriggerRef} type="button" className="slides-title-icon" disabled={!editable} aria-label={t("Change icon")} title={t("Change icon")}
+        aria-haspopup="dialog" aria-expanded={iconPicker !== null}
+        onClick={(event) => setIconPicker(iconPicker ? null : floatingPositionFor(event.currentTarget.getBoundingClientRect()))}>
+        <NoteIcon icon={icon} fallback={<PageKindIcon kind="slides" size={16} />} />
+      </button>
+      <input className="slides-title" value={title === "Untitled" ? "" : title} placeholder={t("Untitled")} disabled={!editable} maxLength={200} aria-label={t("Title")}
+        onChange={(event) => onTitleChange(event.target.value || "Untitled")} />
+      {iconPicker && <FloatingEmojiPopover position={iconPicker} trigger={iconTriggerRef} current={icon} allowUpload onChange={(next) => { onIconChange?.(next); setIconPicker(null); }} onClose={() => setIconPicker(null)} />}
+    </div> : null}
     <div className="slides-toolbar-group" role="group" aria-label={t("View")}>
       <button type="button" className={`slides-tool${view === "slide" ? " is-active" : ""}`} aria-pressed={view === "slide"} onClick={() => setView("slide")} aria-label={t("Slide view")} title={t("Slide view")}><Presentation size={18} /></button>
       <button type="button" className={`slides-tool${view === "grid" ? " is-active" : ""}`} aria-pressed={view === "grid"} onClick={showGrid} aria-label={t("Grid view")} title={t("Grid view")}><LayoutGrid size={18} /></button>

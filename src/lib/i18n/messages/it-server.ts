@@ -326,4 +326,15 @@ export const itServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "Impossibile generare la lavagna. Riprova.",
   "There is nothing to generate from yet.": "Non c'è ancora alcun contenuto da cui generare.",
   "This whiteboard was moved to the trash.": "Questa lavagna è stata spostata nel cestino.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "I progetti possono contenere al massimo {max} file.",
+  "Description must be text.": "La descrizione deve essere testo.",
+  "Description can have at most {max} characters.": "La descrizione può contenere al massimo {max} caratteri.",
+  "Description cannot contain control characters.": "La descrizione non può contenere caratteri di controllo.",
+  "Choose a valid project icon.": "Scegli un’icona di progetto valida.",
+  "Choose a valid project color.": "Scegli un colore di progetto valido.",
+  "Pinned must be true or false.": "Il valore di fissato deve essere vero o falso.",
+  "Choose a non-empty file to upload.": "Scegli un file non vuoto da caricare.",
+  "This PDF file could not be read.": "Impossibile leggere questo file PDF.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "Questo tipo di file non è supportato. Usa un PDF, un file di testo o codice, oppure un’immagine (JPEG, PNG, WebP, GIF).",
 };

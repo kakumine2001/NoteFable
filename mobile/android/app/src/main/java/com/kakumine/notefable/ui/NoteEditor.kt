@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -238,6 +239,13 @@ class NoteEmbedBridge(
      */
     @JavascriptInterface
     fun canShowEditBar(): Boolean = true
+
+    /**
+     * 网页据此知道这个 App 可以在原生顶栏直接修改页面标题和图标（白板）：不再在画布左上角重复显示浮动标题条。
+     * 旧版 App 没有这个方法，网页保留浮动标题条兼容。
+     */
+    @JavascriptInterface
+    fun canEditPageMeta(): Boolean = true
 
     /** 编辑栏的操作（`window.notefableEmbed.edit`）。网页不会收的值不发；旧版网页没有这个函数时什么都不做。 */
     fun edit(command: EditCommand) {
@@ -461,6 +469,16 @@ class NoteEmbedBridge(
         webView?.evaluateJavascript(pageSettingsScript(pageJson), null)
     }
 
+    /** 原生顶栏或侧栏改了当前打开页面的图标：交给网页编辑器自动保存（window.notefableEmbed.pageIcon）。 */
+    suspend fun pageIcon(icon: String?, pageId: String? = null): Boolean {
+        val view = webView ?: return false
+        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            view.evaluateJavascript(pageIconScript(icon, pageId)) { result ->
+                if (cont.isActive) cont.resumeWith(Result.success(result == "true"))
+            }
+        }
+    }
+
     /** 抽屉或回收站里改了别的页面（改名、换图标、复原）：让开着的笔记重读下方的反向链接。 */
     fun refreshBacklinks() {
         webView?.evaluateJavascript(REFRESH_BACKLINKS_SCRIPT, null)
@@ -482,6 +500,13 @@ class NoteEmbedBridge(
 
         fun pageSettingsScript(pageJson: String) =
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageSettings==='function')e.pageSettings(${JSONObject.quote(pageJson)})})()"
+
+        /** 页面图标作为 JSON 字符串字面量传过去（null 为移除），带 pageId 校验当前打开页；返回网页是否接下。 */
+        fun pageIconScript(icon: String?, pageId: String? = null): String {
+            val iconArg = icon?.let { JsonPrimitive(it).toString() } ?: "null"
+            val idArg = pageId?.let { ",${JsonPrimitive(it)}" } ?: ""
+            return "(function(){var e=window.notefableEmbed;if(e&&typeof e.pageIcon==='function')return e.pageIcon($iconArg$idArg)===true;return false})()"
+        }
 
         /** 图标作为字符串字面量传过去；默认标志传 null。 */
         fun appIconScript(icon: String?) =
@@ -1642,6 +1667,10 @@ fun NoteEditorScreen(
     /** 列表里这一篇（收藏、显示设置、锁定）；不在列表里时没有"…"菜单。 */
     page: NotePageSummary? = null,
     menu: NotePageMenuActions? = null,
+    onRenamePage: (() -> Unit)? = null,
+    onChangeIcon: ((String?) -> Unit)? = null,
+    onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     /** 编辑器上方的提示（上传因存储空间不够被拒绝时的 [StorageLimitPrompt]）。 */
     prompt: (@Composable () -> Unit)? = null,
@@ -1783,14 +1812,52 @@ fun NoteEditorScreen(
                 Spacer(Modifier.width(12.dp))
             }
             TopIconButton(Lucide.ChevronLeft, stringResource(R.string.all_notes), onBack, iconSize = 22.dp)
-            Spacer(Modifier.width(12.dp))
-            Box(Modifier.size(20.dp), Alignment.Center) { NoteIcon(open.icon, 15.sp, 15.dp, Sm.Muted, kind) }
-            Spacer(Modifier.width(6.dp))
-            Text(
-                open.title.ifEmpty { stringResource(R.string.workspace) },
-                modifier = Modifier.weight(1f),
-                color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Spacer(Modifier.width(8.dp))
+            val displayTitle = open.title.ifEmpty { stringResource(R.string.workspace) }
+            val canChangeIcon = onChangeIcon != null && page?.locked != true && saveState != null
+            val canEditTopbarTitle = kind == PageKind.Whiteboard && page != null && !page.locked
+            if (canChangeIcon) {
+                EmojiTriggerButton(
+                    current = open.icon,
+                    onChange = onChangeIcon,
+                    description = stringResource(R.string.em_change_icon_of, displayTitle),
+                    modifier = Modifier.size(32.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    enabled = menu?.busy != true,
+                    allowUpload = onUploadIcon != null,
+                    onUploadImage = onUploadIcon,
+                    onStorageLimit = onIconStorageLimit,
+                ) { NoteIcon(open.icon, 16.sp, 15.dp, Sm.Muted, kind) }
+            } else {
+                Box(Modifier.size(28.dp), Alignment.Center) { NoteIcon(open.icon, 15.sp, 15.dp, Sm.Muted, kind) }
+            }
+            Spacer(Modifier.width(if (canChangeIcon) 2.dp else 4.dp))
+            if (canEditTopbarTitle && onRenamePage != null) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(
+                            enabled = menu?.busy != true,
+                            onClickLabel = stringResource(R.string.pg_rename_page),
+                            onClick = onRenamePage,
+                        )
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        displayTitle,
+                        color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Text(
+                    displayTitle,
+                    modifier = Modifier.weight(1f),
+                    color = Sm.Muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.width(8.dp))
             // 锁定中（网页 .notes-locked-button，手机只有锁的图标）：高 32、左右 8、圆角 6、Lock 14 灰；点一下解锁。
             if (page?.locked == true && menu != null) {

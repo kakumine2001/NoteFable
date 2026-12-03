@@ -25,6 +25,8 @@ struct NoteEditorScreen: View {
     /// 网页编辑器导出、正交给“存储到文件”的文件（ViewModel 拼好的临时文件），和是否正显示着保存位置的选择。
     @State private var savingFile: ExportedFile? = nil
     @State private var savingFileOpen = false
+    /// 顶栏点击页面图标时弹出的图标选择器（支持 Emoji 与上传图片）。
+    @State private var pickingIcon = false
 
     /// `dialog` 是笔记页的对话框状态：“…”菜单的“移动到”“移到回收站”经它打开窗口。
     init(open: OpenNote, dialog: Binding<NotesDialogState?>) {
@@ -143,6 +145,9 @@ struct NoteEditorScreen: View {
         .onChange(of: hidesInputAccessory, initial: true) { _, hide in
             editorPool.controller?.setInputAccessoryHidden(hide)
         }
+        .onChange(of: open.id) { _, _ in
+            pickingIcon = false
+        }
         .onDisappear {
             if OrientationLock.presenting { OrientationLock.set(landscape: false) }
             UIApplication.shared.isIdleTimerDisabled = false
@@ -249,7 +254,7 @@ struct NoteEditorScreen: View {
                                 notes.closeNote()
                             }
                         }
-                        titleBlock(kind: kind, saveState: state.saveState)
+                        titleBlock(kind: kind, saveState: state.saveState, page: page, busy: state.busy)
                             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         NFGlassGroup {
                             if locked {
@@ -272,17 +277,58 @@ struct NoteEditorScreen: View {
         .nfBarBackdrop(.top)
     }
 
-    private func titleBlock(kind: PageKind, saveState: String?) -> some View {
+    private func titleBlock(kind: PageKind, saveState: String?, page: NotePageSummary?, busy: Bool) -> some View {
+        let notes = app.notes
+        let locked = page?.locked == true
         let statusText = noteSaveStateText(saveState)
+        let displayTitle = open.title.isEmpty ? L("workspace") : open.title
+        let editablePage = kind == .whiteboard && !locked ? page : nil
         return VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 6) {
-                NFIconTile(emoji: open.icon, fallback: pageKindIcon(kind), box: 16, glyph: 13)
-                Text(open.title.isEmpty ? L("workspace") : open.title)
-                    .font(.nf(14.5, weight: 560))
-                    .nfLineHeight(20, fontSize: 14.5)
-                    .foregroundStyle(Sm.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            HStack(spacing: 4) {
+                Button {
+                    pickingIcon.toggle()
+                } label: {
+                    NFIconTile(emoji: open.icon, fallback: pageKindIcon(kind), box: 26, glyph: 14)
+                }
+                .buttonStyle(.pressable(background: pickingIcon ? Sm.hover : Color.clear, cornerRadius: 6))
+                .disabled(locked || saveState == nil || busy)
+                .accessibilityLabel(L("em_change_icon_of", displayTitle))
+                .emojiPicker(
+                    isPresented: $pickingIcon,
+                    current: open.icon,
+                    allowUpload: true,
+                    onUploadImage: { bytes, fileName, mimeType in
+                        try await notes.uploadNoteIcon(bytes: bytes, fileName: fileName, mimeType: mimeType)
+                    },
+                    onStorageLimit: { limit in
+                        notes.showStorageLimit(limit)
+                    }
+                ) { icon in
+                    let pageId = open.id
+                    Task { @MainActor in _ = await notes.changeIcon(pageId, icon) }
+                }
+                if let editablePage {
+                    Button {
+                        dialog = .renamePage(editablePage)
+                    } label: {
+                        Text(displayTitle)
+                            .font(.nf(14.5, weight: 560))
+                            .nfLineHeight(20, fontSize: 14.5)
+                            .foregroundStyle(Sm.text)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .buttonStyle(.pressable(cornerRadius: 5))
+                    .disabled(busy)
+                    .accessibilityHint(L("pg_rename_page"))
+                } else {
+                    Text(displayTitle)
+                        .font(.nf(14.5, weight: 560))
+                        .nfLineHeight(20, fontSize: 14.5)
+                        .foregroundStyle(Sm.text)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             if !statusText.isEmpty {
                 let isWarning = noteSaveStateIsWarning(saveState)

@@ -19,6 +19,7 @@ import { pageSettingsOf, type NotePageSummary } from "@/types/notes";
 import type { PageSelection } from "@/lib/page-ai/types";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { TopbarPageTitle } from "@/components/topbar-page-title";
 
 type SplitNotePaneProps = {
   notes: ReturnType<typeof useNotePages>;
@@ -116,20 +117,46 @@ export function SplitNotePane({
     <aside className="workspace-split-note" aria-label={t("Workspace")}>
       <header className="notion-topbar workspace-split-header">
         <div className="relative min-w-0 flex-1" ref={pickerRef}>
-          <button
-            type="button"
-            className="workspace-split-picker-trigger"
-            aria-haspopup="listbox"
-            aria-expanded={pickerOpen}
-            aria-controls={pickerId}
-            onClick={() => { setQuery(""); setPickerOpen((open) => !open); }}
-          >
-            <span className="shrink-0 text-[15px] leading-none" aria-hidden="true">
-              <NoteIcon icon={currentIcon} fallback={<PageKindIcon kind={currentKind} size={15} />} />
-            </span>
-            <span className="truncate">{currentTitle}</span>
-            <ChevronDown size={14} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
-          </button>
+          {notes.active && pageKindOf(activeSummary?.kind ? activeSummary : notes.active.page) === "whiteboard" ? (
+            <div className="workspace-split-title-row">
+              <TopbarPageTitle
+                key={notes.active.page.id}
+                kind="whiteboard"
+                title={notes.active.content.title}
+                icon={notes.active.content.icon}
+                editable={!notes.busy && !activeSettings.locked}
+                onTitleChange={(title) => { if (notes.active && title !== notes.active.content.title) notes.active.edit({ ...notes.active.content, title }); }}
+                onIconChange={(icon) => { if (notes.active && icon !== notes.active.content.icon) notes.active.edit({ ...notes.active.content, icon }); }}
+              />
+              <button
+                type="button"
+                className="workspace-split-picker-chevron"
+                aria-haspopup="listbox"
+                aria-expanded={pickerOpen}
+                aria-controls={pickerId}
+                aria-label={t("Switch page")}
+                title={t("Switch page")}
+                onClick={() => { setQuery(""); setPickerOpen((open) => !open); }}
+              >
+                <ChevronDown size={14} aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="workspace-split-picker-trigger"
+              aria-haspopup="listbox"
+              aria-expanded={pickerOpen}
+              aria-controls={pickerId}
+              onClick={() => { setQuery(""); setPickerOpen((open) => !open); }}
+            >
+              <span className="shrink-0 text-[15px] leading-none" aria-hidden="true">
+                <NoteIcon icon={currentIcon} fallback={<PageKindIcon kind={currentKind} size={15} />} />
+              </span>
+              <span className="truncate">{currentTitle}</span>
+              <ChevronDown size={14} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
+            </button>
+          )}
           {pickerOpen && (
             <div id={pickerId} className="workspace-split-picker" role="dialog" aria-label={t("Switch page")}>
               <div className="workspace-split-picker-search">

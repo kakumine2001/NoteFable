@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { validateCanvasPage } from "@/lib/canvas-document";
 import { PAGE_TIMEOUT_MS } from "@/lib/chat-page";
@@ -45,6 +46,7 @@ function readSource(body: Record<string, unknown>): Source | null {
 // 送信 1 回分（chat）として数え、作れなかったときは戻す。変換できない図を作り直しても失敗したときは 422 で Mermaid の原文（source）を返す。
 // docs/architecture/chat-flow.md の「画成図」。
 export async function POST(request: Request) {
+  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   let body: Record<string, unknown>;
   try {
     const parsed: unknown = await readNoteRequest(request);

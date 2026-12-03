@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "ไม่สามารถเปลี่ยนไอคอนได้ กรุณาลองอีกครั้ง";
 "em_loading" = "กำลังโหลดอิโมจิ…";
 "em_load_failed" = "ไม่สามารถโหลดอิโมจิได้";
+"em_upload" = "อัปโหลด";
+"em_uploading" = "กำลังอัปโหลด…";
+"em_upload_hint" = "แนะนำรูปสี่เหลี่ยมจัตุรัสขนาดอย่างน้อย 280 × 280 พิกเซล รองรับ JPEG, PNG, WebP หรือ GIF ไม่เกิน 4 MB";
+"em_upload_too_large" = "รูปภาพต้องมีขนาดไม่เกิน 4 MB";
+"em_upload_failed" = "อัปโหลดไม่สำเร็จ กรุณาลองอีกครั้ง";
+"em_change_icon" = "เปลี่ยนไอคอน";
 
 /* strings_export.xml */
 "answer_options" = "ตัวเลือกคำตอบ";
@@ -632,6 +638,40 @@
 "sb_err_wait_move" = "กรุณารอให้การย้ายก่อนหน้าเสร็จสิ้นก่อน";
 "sb_err_move_chat" = "ไม่สามารถย้ายแชทได้";
 "sb_err_create_chat" = "ไม่สามารถเชื่อมต่อฐานข้อมูลได้ กรุณาเปิด PostgreSQL ในเครื่องแล้วลองอีกครั้ง";
+"sb_show_all_count" = "ดูทั้งหมด (%1$d)";
+"sb_edit_project" = "แก้ไขโปรเจกต์";
+"sb_project_knowledge" = "คลังข้อมูลโปรเจกต์";
+"sb_add_description" = "เพิ่มคำอธิบาย…";
+"sb_description_optional" = "คำอธิบาย";
+"sb_description_placeholder" = "โปรเจกต์นี้เกี่ยวกับอะไร? (ไม่บังคับ)";
+"sb_color" = "สี";
+"sb_icon" = "ไอคอน";
+"sb_project_name_placeholder" = "ชื่อโปรเจกต์";
+"sb_instructions_empty" = "เพิ่มคำสั่งประจำสำหรับทุกแชทในโปรเจกต์นี้…";
+"sb_knowledge_empty" = "อัปโหลดไฟล์หรือเชื่อมโยงหน้าจากพื้นที่ทำงาน…";
+"sb_files_and_pages" = "%1$d ไฟล์ · %2$d หน้า";
+"sb_add_from_workspace" = "เพิ่มจากพื้นที่ทำงาน";
+"sb_no_project_chats" = "ยังไม่มีแชทในโปรเจกต์นี้ พิมพ์ด้านล่างเพื่อเริ่มต้น";
+"sb_no_linked_pages" = "ยังไม่มีหน้าที่เชื่อมโยง";
+"sb_projects_subtitle" = "รวมแชท คำสั่งประจำ ไฟล์ และหน้าพื้นที่ทำงานไว้ในศูนย์รวมโปรเจกต์เฉพาะ";
+"sb_search_projects" = "ค้นหาโปรเจกต์…";
+"sb_chats_and_knowledge" = "%1$d แชท · %2$d คลังข้อมูล";
+"sb_no_matching_projects" = "ไม่พบโปรเจกต์ที่ตรงกัน";
+"sb_projects_empty" = "สร้างโปรเจกต์เพื่อจัดระเบียบแชท คำสั่ง และไฟล์";
+"sb_ask_in_project" = "ถามใน “%1$s”…";
+"sb_upload_file" = "อัปโหลดไฟล์";
+"sb_uploading" = "กำลังอัปโหลด…";
+"sb_upload_file_sub" = "PDF, ข้อความ, โค้ด หรือรูปภาพ";
+"sb_workspace_pages_sub" = "โน้ต, ไวต์บอร์ด หรือสไลด์";
+"sb_knowledge_empty_hint" = "อัปโหลดไฟล์หรือเชื่อมโยงหน้าจากพื้นที่ทำงาน เพื่อให้ทุกแชทในโปรเจกต์นี้อ้างอิงได้";
+"sb_file_too_large" = "ไฟล์ต้องมีขนาดไม่เกิน 4 MB";
+"sb_project_files_limit" = "โปรเจกต์สามารถมีไฟล์ได้สูงสุด %1$d ไฟล์";
+"sb_image_label" = "รูปภาพ";
+"sb_one_project_file" = "ไฟล์โปรเจกต์ 1 ไฟล์";
+"sb_n_project_files" = "ไฟล์โปรเจกต์ %1$s ไฟล์";
+"sb_err_upload_project_file" = "ไม่สามารถอัปโหลดไฟล์ได้ โปรดลองอีกครั้ง";
+"sb_err_delete_project_file" = "ไม่สามารถลบไฟล์ได้";
+"sb_download_name" = "ดาวน์โหลด %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "นำเสนอ";
@@ -667,3 +707,10 @@
 "attach_source_camera" = "ถ่ายรูป";
 "attach_source_files" = "เลือกไฟล์";
 "photos_access_denied" = "อนุญาตให้ NoteFable เพิ่มรูปภาพในการตั้งค่า แล้วลองอีกครั้ง";
+"ios_ai_consent_title" = "แชร์ข้อมูลกับ AI ของบุคคลที่สามหรือไม่?";
+"ios_ai_consent_body" = "เพื่อสร้างคำตอบ รูปภาพ การแก้ไขหน้า และรองรับการค้นหาตามความหมาย NoteFable จะส่งข้อความ ไฟล์แนบ คำสั่งกำหนดเอง และเนื้อหาใน Workspace ที่อ้างอิงหรือบันทึกไว้ไปยัง OpenAI, Anthropic หรือ DeepSeek ตามฟีเจอร์และโมเดลที่คุณเลือก";
+"ios_ai_consent_revoke_hint" = "คุณสามารถเปลี่ยนการตั้งค่านี้ได้ทุกเมื่อที่ การตั้งค่า → ทั่วไป";
+"ios_ai_consent_allow" = "ยอมรับและดำเนินการต่อ";
+"ios_ai_consent_decline" = "ยังไม่ใช่ตอนนี้";
+"ios_ai_consent_setting_title" = "การแชร์ข้อมูลกับ AI ของบุคคลที่สาม";
+"ios_ai_consent_setting_help" = "อนุญาตให้ส่งข้อความ ไฟล์แนบ และเนื้อหา Workspace ไปยัง OpenAI, Anthropic หรือ DeepSeek สำหรับฟีเจอร์ AI และการค้นหาตามความหมาย";

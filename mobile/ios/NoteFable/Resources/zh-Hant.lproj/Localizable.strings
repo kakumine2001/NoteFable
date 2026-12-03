@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "無法更換圖示，請重試。";
 "em_loading" = "正在載入表情…";
 "em_load_failed" = "無法載入表情。";
+"em_upload" = "上傳";
+"em_uploading" = "正在上傳…";
+"em_upload_hint" = "建議使用不小於 280 × 280 畫素的正方形圖片。支援 JPEG、PNG、WebP 或 GIF，最大 4 MB。";
+"em_upload_too_large" = "圖片需不超過 4 MB。";
+"em_upload_failed" = "上傳失敗，請重試。";
+"em_change_icon" = "更換圖示";
 
 /* strings_export.xml */
 "answer_options" = "回答選項";
@@ -632,6 +638,40 @@
 "sb_err_wait_move" = "請等待上一次移動完成。";
 "sb_err_move_chat" = "無法移動聊天。";
 "sb_err_create_chat" = "資料庫不可用，請啟動本地 PostgreSQL 後重試。";
+"sb_show_all_count" = "檢視全部 (%1$d)";
+"sb_edit_project" = "編輯專案";
+"sb_project_knowledge" = "專案知識庫";
+"sb_add_description" = "新增專案簡介…";
+"sb_description_optional" = "簡介";
+"sb_description_placeholder" = "這個專案是關於什麼的？（可選）";
+"sb_color" = "顏色";
+"sb_icon" = "圖示";
+"sb_project_name_placeholder" = "專案名稱";
+"sb_instructions_empty" = "為此專案中的所有聊天新增長期指令…";
+"sb_knowledge_empty" = "上傳檔案或關聯工作區頁面…";
+"sb_files_and_pages" = "%1$d 個檔案 · %2$d 個頁面";
+"sb_add_from_workspace" = "從工作區新增";
+"sb_no_project_chats" = "此專案中還沒有聊天，直接在下方輸入即可開始。";
+"sb_no_linked_pages" = "尚未關聯工作區頁面。";
+"sb_projects_subtitle" = "將聊天、長期指令、檔案與工作區頁面整理到專屬專案中心。";
+"sb_search_projects" = "搜尋專案…";
+"sb_chats_and_knowledge" = "%1$d 個聊天 · %2$d 項資料";
+"sb_no_matching_projects" = "沒有匹配的專案。";
+"sb_projects_empty" = "建立專案以整理聊天、長期指令和參考檔案。";
+"sb_ask_in_project" = "在“%1$s”中提問…";
+"sb_upload_file" = "上傳檔案";
+"sb_uploading" = "正在上傳…";
+"sb_upload_file_sub" = "PDF、文本、程式碼或圖片";
+"sb_workspace_pages_sub" = "筆記、白板或投影片";
+"sb_knowledge_empty_hint" = "上傳檔案或關聯工作區頁面，此專案中的每次聊天都能自動參考它們。";
+"sb_file_too_large" = "單個檔案不能超過 4 MB。";
+"sb_project_files_limit" = "每個專案最多可上傳 %1$d 個檔案。";
+"sb_image_label" = "圖片";
+"sb_one_project_file" = "1 個專案檔案";
+"sb_n_project_files" = "%1$s 個專案檔案";
+"sb_err_upload_project_file" = "無法上傳檔案，請重試。";
+"sb_err_delete_project_file" = "無法移除此檔案。";
+"sb_download_name" = "下載 %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "放映";
@@ -667,3 +707,10 @@
 "attach_source_camera" = "拍照";
 "attach_source_files" = "選擇檔案";
 "photos_access_denied" = "請在「設定」中允許 NoteFable 將照片加入照片圖庫，然後再試一次。";
+"ios_ai_consent_title" = "允許向第三方 AI 傳送內容？";
+"ios_ai_consent_body" = "為了產生回答、圖片與頁面編輯建議，以及提供語意搜尋功能，NoteFable 會根據你使用的功能與選擇的模型，將你的訊息、附件、自訂指令以及引用或儲存的工作區內容傳送給 OpenAI、Anthropic 或 DeepSeek。";
+"ios_ai_consent_revoke_hint" = "你可以隨時在「設定 → 一般」中變更此選項。";
+"ios_ai_consent_allow" = "同意並繼續";
+"ios_ai_consent_decline" = "暫不使用";
+"ios_ai_consent_setting_title" = "向第三方 AI 傳送資料";
+"ios_ai_consent_setting_help" = "允許為 AI 功能與語意搜尋將訊息、附件與工作區內容傳送給 OpenAI、Anthropic 或 DeepSeek。";

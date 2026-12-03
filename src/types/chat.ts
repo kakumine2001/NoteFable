@@ -21,13 +21,40 @@ export function toggleAttachedPage(list: AttachedPage[], page: AttachedPage): At
 }
 
 // サイドバー用の一覧と PATCH / POST の応答。noteCount はゴミ箱に入っていないノートだけを数える。
-export type ChatProjectSummary = { id: string; name: string; noteCount: number; hasInstructions: boolean };
-// 設定画面用の詳細。notes は選んだ順（position の昇順）で、ゴミ箱のノートは含まない。
+export type ChatProjectSummary = {
+  id: string;
+  name: string;
+  description?: string | null;
+  icon?: string | null;
+  color?: string | null;
+  pinned?: boolean;
+  noteCount: number;
+  fileCount?: number;
+  hasInstructions: boolean;
+  updatedAt?: string;
+};
+
+export type ChatProjectFileSummary = {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  hasText: boolean;
+  isImage: boolean;
+  createdAt: string;
+};
+
+// プロジェクトホーム / 設定画面用の詳細。notes は選んだ順（position の昇順）で、ゴミ箱のノートは含まない。
 export type ChatProjectDetail = {
   id: string;
   name: string;
+  description?: string | null;
+  icon?: string | null;
+  color?: string | null;
+  pinned?: boolean;
   instructions: string | null;
-  notes: { id: string; kind?: PageKind; title: string; icon: string | null }[];
+  notes: { id: string; kind?: PageKind; title: string; icon: string | null; updatedAt?: string }[];
+  files?: ChatProjectFileSummary[];
 };
 
 export type Session = {

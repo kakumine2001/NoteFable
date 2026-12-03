@@ -9,6 +9,7 @@ export type Account = {
   // それぞれのログイン方法が使えるか。古いサーバーの返事には無いので、無いときは Google だけとみなす。
   google?: boolean;
   email?: boolean;
+  appleWeb?: boolean;
   user: AccountUser | null;
   googleClientId?: string | null;
   // 有料プランの申し込みが使えるか（サーバーで Stripe が設定済み）。古いサーバーの返事には無い。

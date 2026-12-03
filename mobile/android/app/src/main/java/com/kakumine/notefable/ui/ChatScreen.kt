@@ -115,6 +115,7 @@ import com.kakumine.notefable.R
 import com.kakumine.notefable.data.ChatQuote
 import com.kakumine.notefable.data.CharacterState
 import com.kakumine.notefable.data.ChatProjectNote
+import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.NotePageSummary
 import com.kakumine.notefable.data.LocalFile
 import com.mikepenz.markdown.m3.Markdown
@@ -169,6 +170,14 @@ fun ChatScreen(
     onGenerateSlides: (String) -> Unit = {},
     /** 消息上的编辑、重新生成、版本切换、分支；为空时不显示。 */
     turnActions: TurnActions? = null,
+    /** 项目主页 / 项目总览支持（与网页端对齐）。 */
+    projectSurface: ProjectSurface? = null,
+    hubProject: ChatProjectSummary? = null,
+    activeSessionProject: ChatProjectSummary? = null,
+    onOpenProject: (String) -> Unit = {},
+    onOpenProjectsOverview: () -> Unit = {},
+    hubBody: (@Composable () -> Unit)? = null,
+    overviewBody: (@Composable () -> Unit)? = null,
 ) {
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
     var attachOpen by rememberSaveable { mutableStateOf(false) }
@@ -179,6 +188,10 @@ fun ChatScreen(
     val heroCharacterState = state.heroCharacterState(isTyping = composerFocused || input.isNotBlank())
     val activeReplyCharacterState = state.activeReplyCharacterState()
     val composerFocus = remember { FocusRequester() }
+    val hubFocusTick = (projectSurface as? ProjectSurface.Hub)?.focusTick ?: 0L
+    LaunchedEffect(hubFocusTick) {
+        if (hubFocusTick > 0L) runCatching { composerFocus.requestFocus() }
+    }
     val pickFiles = rememberFilePicker(onImportFiles)
     val context = LocalContext.current
     val pasteFiles: (List<android.net.Uri>, TransferableContent) -> Unit = { uris, content ->
@@ -192,8 +205,11 @@ fun ChatScreen(
             }
         }
     }
+    val onProjectsOverview = projectSurface is ProjectSurface.Overview && overviewBody != null
+    val onProjectHub = projectSurface is ProjectSurface.Hub && hubProject != null && hubBody != null
+    val onProjectSurface = onProjectsOverview || onProjectHub
     // 空白页（网页 emptyState：没有消息）：标题在页面中间，顶栏不放标题和"新建聊天"。读历史中 / 失败时不算。
-    val isEmptyChat = state.messages.isEmpty() && !state.messagesLoading && !state.messagesFailed
+    val isEmptyChat = !onProjectSurface && state.messages.isEmpty() && !state.messagesLoading && !state.messagesFailed
 
     Scaffold(
         containerColor = Sm.Background,
@@ -201,8 +217,13 @@ fun ChatScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopBar(
-                title = state.activeTitle.takeIf { !isEmptyChat },
+                title = state.activeTitle.takeIf { !isEmptyChat && !onProjectSurface },
                 icon = state.activeIcon,
+                onProjectsOverview = onProjectsOverview,
+                hubProject = hubProject.takeIf { onProjectHub },
+                activeSessionProject = activeSessionProject.takeIf { !onProjectSurface },
+                onOpenProject = onOpenProject,
+                onOpenProjectsOverview = onOpenProjectsOverview,
                 // 网页的空白首页顶栏没有"新建聊天"，因为已经在新聊天里。
                 showNewChat = !isEmptyChat,
                 onMenu = onMenu,
@@ -214,45 +235,49 @@ fun ChatScreen(
     ) { inner ->
         Column(Modifier.padding(inner).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                androidx.compose.runtime.CompositionLocalProvider(
-                    LocalTurnActions provides turnActions,
-                    // 上传附件时引用不能改（ViewModel 不收），菜单里只去掉「问 NoteFable」，复制和全选照常（网页同样不显示）。
-                    LocalQuoteSelection provides remember(quoteCount, onQuote) {
-                        QuoteSelection(
-                            onQuote = { text ->
-                                onQuote(text)
-                                quoteCount++
-                                // 接着打提问：聚焦输入栏，弹出键盘。
-                                composerFocus.requestFocus()
+                when {
+                    onProjectsOverview -> overviewBody?.invoke()
+                    onProjectHub -> hubBody?.invoke()
+                    else -> androidx.compose.runtime.CompositionLocalProvider(
+                        LocalTurnActions provides turnActions,
+                        // 上传附件时引用不能改（ViewModel 不收），菜单里只去掉「问 NoteFable」，复制和全选照常（网页同样不显示）。
+                        LocalQuoteSelection provides remember(quoteCount, onQuote) {
+                            QuoteSelection(
+                                onQuote = { text ->
+                                    onQuote(text)
+                                    quoteCount++
+                                    // 接着打提问：聚焦输入栏，弹出键盘。
+                                    composerFocus.requestFocus()
+                                },
+                                resetKey = quoteCount,
+                            )
+                        }.takeIf { state.upload == null },
+                    ) {
+                        MessageList(
+                            state = state,
+                            hasDraft = input.isNotBlank(),
+                            heroCharacterState = heroCharacterState,
+                            activeReplyCharacterState = activeReplyCharacterState,
+                            onRetry = onRetryMessages,
+                            onSwitchWorkspace = onSwitchWorkspace,
+                            onChangeIcon = onChangeIcon,
+                            onRevealDone = onRevealDone,
+                            recentNotes = if (recentNotes.isEmpty()) null else {
+                                {
+                                    ChatRecentNotes(
+                                        pages = recentNotes, selected = state.attachedPages, enabled = state.upload == null,
+                                        onToggle = { onToggleRecentNote(it); composerFocus.requestFocus() },
+                                        onOpen = LocalOpenNote.current, onViewAll = { onSwitchWorkspace(Workspace.Notes) },
+                                    )
+                                }
                             },
-                            resetKey = quoteCount,
                         )
-                    }.takeIf { state.upload == null },
-                ) {
-                    MessageList(
-                        state = state,
-                        hasDraft = input.isNotBlank(),
-                        heroCharacterState = heroCharacterState,
-                        activeReplyCharacterState = activeReplyCharacterState,
-                        onRetry = onRetryMessages,
-                        onSwitchWorkspace = onSwitchWorkspace,
-                        onChangeIcon = onChangeIcon,
-                        onRevealDone = onRevealDone,
-                        recentNotes = if (recentNotes.isEmpty()) null else {
-                            {
-                                ChatRecentNotes(
-                                    pages = recentNotes, selected = state.attachedPages, enabled = state.upload == null,
-                                    onToggle = { onToggleRecentNote(it); composerFocus.requestFocus() },
-                                    onOpen = LocalOpenNote.current, onViewAll = { onSwitchWorkspace(Workspace.Notes) },
-                                )
-                            }
-                        },
-                    )
+                    }
                 }
             }
             val guestLimit = state.guestLimit
             val storageLimit = state.storageLimit
-            Composer(
+            if (!onProjectsOverview) Composer(
                 // 存储空间不够（网页 StorageLimitPrompt）优先：总要说明原因。
                 prompt = if (storageLimit != null) {
                     {
@@ -297,6 +322,9 @@ fun ChatScreen(
                 onRemoveQuote = onRemoveQuote,
                 upload = state.upload,
                 imageMode = state.imageMode,
+                placeholderOverride = hubProject?.takeIf { onProjectHub && !state.imageMode }?.let {
+                    stringResource(R.string.sb_ask_in_project, it.name)
+                },
                 error = state.filesError?.let { attachErrorText(it) } ?: when (val notice = state.notice) {
                     is ComposerNotice.Rejected -> attachErrorText(notice.error)
                     ComposerNotice.UploadFailed -> stringResource(R.string.upload_failed)
@@ -361,6 +389,11 @@ private const val TOO_MANY_PAGES = "You can attach up to 5 pages to a message."
 private fun TopBar(
     title: String?,
     icon: String?,
+    onProjectsOverview: Boolean,
+    hubProject: ChatProjectSummary?,
+    activeSessionProject: ChatProjectSummary?,
+    onOpenProject: (String) -> Unit,
+    onOpenProjectsOverview: () -> Unit,
     showNewChat: Boolean,
     onMenu: () -> Unit,
     onNewChat: () -> Unit,
@@ -372,23 +405,73 @@ private fun TopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TopIconButton(Lucide.Menu, stringResource(R.string.open_menu), onMenu)
-        if (title != null) {
-            Spacer(Modifier.width(12.dp))
-            // 网页 ChatTopbarIcon（手机）：40×40、圆角 4，表情 18 / MessageSquareText 15 灰；点开表情选择器。
-            ChatIconButton(icon, onChangeIcon, Modifier.size(40.dp), RoundedCornerShape(4.dp)) {
-                if (icon != null) Text(icon, fontSize = 18.sp, lineHeight = 18.sp)
-                else LucideIcon(Lucide.MessageSquareText, 15.dp, Sm.Muted)
+        when {
+            onProjectsOverview -> {
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    stringResource(R.string.projects),
+                    modifier = Modifier.weight(1f),
+                    color = Sm.Ink,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                title,
-                modifier = Modifier.weight(1f).padding(start = 6.dp, end = 6.dp),
-                color = Sm.Muted,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-            Spacer(Modifier.weight(1f))
+            hubProject != null -> {
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenProjectsOverview)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LucideIcon(Lucide.ChevronLeft, 15.dp, Sm.Muted)
+                    ProjectBadge(icon = hubProject.icon, color = hubProject.color, size = ProjectBadgeSize.Sm)
+                    Text(
+                        hubProject.name,
+                        color = Sm.Ink,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            title != null -> {
+                Spacer(Modifier.width(8.dp))
+                if (activeSessionProject != null) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onOpenProject(activeSessionProject.id) }
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        ProjectBadge(icon = activeSessionProject.icon, color = activeSessionProject.color, size = ProjectBadgeSize.Sm)
+                        LucideIcon(Lucide.ChevronRight, 13.dp, Sm.Faint)
+                    }
+                }
+                ChatIconButton(icon, onChangeIcon, Modifier.size(38.dp), RoundedCornerShape(4.dp)) {
+                    if (icon != null) Text(icon, fontSize = 18.sp, lineHeight = 18.sp)
+                    else LucideIcon(Lucide.MessageSquareText, 15.dp, Sm.Muted)
+                }
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f).padding(start = 4.dp, end = 6.dp),
+                    color = Sm.Muted,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            else -> {
+                Spacer(Modifier.weight(1f))
+            }
         }
         // 右侧按钮组（gap 8）：搜索在"新建聊天"前面，空白首页只有搜索（Batch 4）。
         TopIconButton(Lucide.Search, stringResource(R.string.search_chats_and_notes), onSearch)
@@ -802,6 +885,7 @@ private fun Composer(
     onRemoveQuote: () -> Unit,
     upload: UploadProgress?,
     imageMode: Boolean,
+    placeholderOverride: String? = null,
     error: String?,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -899,7 +983,7 @@ private fun Composer(
                     Box(Modifier.padding(start = 6.dp, top = 4.dp)) {
                         if (input.isEmpty()) {
                             Text(
-                                stringResource(if (imageMode) R.string.image_hint else R.string.message_hint),
+                                placeholderOverride ?: stringResource(if (imageMode) R.string.image_hint else R.string.message_hint),
                                 color = Sm.Faint, fontSize = 16.sp, lineHeight = 24.sp,
                             )
                         }

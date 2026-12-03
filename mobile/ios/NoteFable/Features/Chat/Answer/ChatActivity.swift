@@ -74,6 +74,10 @@ enum ChatActivityText {
             parts.append(L("activity_one_project_note"))
         } else if summary.projectNotes > 1 {
             parts.append(L("activity_project_notes", String(summary.projectNotes)))
+        } else if summary.projectFiles == 1 {
+            parts.append(L("sb_one_project_file"))
+        } else if summary.projectFiles > 1 {
+            parts.append(L("sb_n_project_files", String(summary.projectFiles)))
         } else if summary.projectInstructions {
             parts.append(L("activity_project_instructions"))
         }
@@ -254,8 +258,11 @@ private struct ActivityStepRow: View {
         case .context(_, let info):
             ActivityStepShell(icon: Lucide.folderOpen) {
                 ActivityStepTitle(L("activity_used_project", info.projectName, usedText(info)))
-                if !info.notes.isEmpty {
+                if !info.files.isEmpty || !info.notes.isEmpty {
                     ActivityChips {
+                        ForEach(info.files, id: \.id) { file in
+                            ActivityChip(icon: Lucide.fileText, text: file.filename, badge: file.truncated ? L("activity_partial") : nil) {}
+                        }
                         ForEach(info.notes, id: \.id) { note in
                             ActivityChip(icon: Lucide.notebookText, text: note.title, badge: note.truncated ? L("activity_partial") : nil) {
                                 onOpenNote(note.id)
@@ -289,6 +296,11 @@ private struct ActivityStepRow: View {
     private func usedText(_ info: ContextInfo) -> String {
         var used: [String] = []
         if info.hasInstructions { used.append(L("activity_instructions")) }
+        if info.files.count == 1 {
+            used.append(L("sb_one_project_file"))
+        } else if info.files.count > 1 {
+            used.append(L("sb_n_project_files", String(info.files.count)))
+        }
         if info.notes.count == 1 {
             used.append(L("activity_one_reference_note"))
         } else if info.notes.count > 1 {

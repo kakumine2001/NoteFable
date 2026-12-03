@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { parseAiGenerateRequest } from "@/lib/ai-generate";
 import { getOrCreateUser } from "@/lib/auth";
 import { validateCanvasPage } from "@/lib/canvas-document";
@@ -56,6 +57,7 @@ export async function GET() {
 // 送信 1 回分（chat）として数え、生成・検証・保存のいずれかが失敗したら回数を戻し、途中のページは残さない。
 // 同じ clientRequestId の再送は作成済みのページを 200 で返し、二重作成・二重カウントを防ぐ。
 export async function POST(request: Request) {
+  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   let rawBody: unknown;
   try {
     rawBody = await readNoteRequest(request);

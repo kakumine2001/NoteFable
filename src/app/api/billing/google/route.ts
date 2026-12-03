@@ -3,6 +3,7 @@ import { signedInUser } from "@/app/api/billing/account";
 import { appleStatusNeedsRefresh, syncApplePurchase } from "@/lib/apple-app-store";
 import { claimPlayPurchase, isGooglePlayConfigured } from "@/lib/google-play-billing";
 import { msg } from "@/lib/i18n/translate";
+import { isAppleSubscriptionProvider } from "@/lib/subscription-state";
 
 // Android アプリの Play Billing で買った購読を報告する。{ purchaseToken }。
 // サーバーが Google に確かめて承認し、PRO にする。アプリは購入直後と、起動時に承認待ちの購入が残っていたときに送る。
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
     switch (result) {
       case "subscribed": return NextResponse.json({ plan: "pro" });
       case "pending": return NextResponse.json({ plan: "free", pending: true }, { status: 202 });
-      case "already-subscribed": return NextResponse.json({ error: user.subscriptionProvider === "apple" ? msg("You're already subscribed to Pro.") : msg("You're already subscribed to Pro on the web, so this Google Play purchase was stopped.") }, { status: 409 });
+      case "already-subscribed": return NextResponse.json({ error: isAppleSubscriptionProvider(user.subscriptionProvider) ? msg("You're already subscribed to Pro.") : msg("You're already subscribed to Pro on the web, so this Google Play purchase was stopped.") }, { status: 409 });
       case "not-yours": return NextResponse.json({ error: msg("This purchase belongs to another account.") }, { status: 403 });
       case "not-active": return NextResponse.json({ error: msg("This purchase is no longer active.") }, { status: 409 });
     }

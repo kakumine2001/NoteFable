@@ -17,7 +17,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "28"
+    CURRENT_PROJECT_VERSION: "33"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 packages:
@@ -37,6 +37,9 @@ targets:
     platform: iOS
     sources:
       - path: NoteFable
+      - path: Support/PrivacyInfo.xcprivacy
+        group: Support
+        buildPhase: resources
       # 和 Android 共用的打包资源（由 scripts/gen-native-*.ts 从网页源码生成），不另存一份。
       - path: ../android/app/src/main/assets/models.json
         group: SharedAssets

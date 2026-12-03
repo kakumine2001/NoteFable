@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Không thể đổi biểu tượng. Hãy thử lại.";
 "em_loading" = "Đang tải biểu tượng cảm xúc…";
 "em_load_failed" = "Không thể tải biểu tượng cảm xúc.";
+"em_upload" = "Tải lên";
+"em_uploading" = "Đang tải lên…";
+"em_upload_hint" = "Nên dùng ảnh vuông tối thiểu 280 × 280 pixel. JPEG, PNG, WebP hoặc GIF, tối đa 4 MB.";
+"em_upload_too_large" = "Ảnh phải từ 4 MB trở xuống.";
+"em_upload_failed" = "Tải lên thất bại. Hãy thử lại.";
+"em_change_icon" = "Đổi biểu tượng";
 
 /* strings_export.xml */
 "answer_options" = "Tùy chọn câu trả lời";
@@ -632,6 +638,40 @@
 "sb_err_wait_move" = "Hãy đợi thao tác di chuyển trước đó hoàn tất.";
 "sb_err_move_chat" = "Không thể di chuyển đoạn chat.";
 "sb_err_create_chat" = "Không thể kết nối cơ sở dữ liệu. Hãy khởi động PostgreSQL cục bộ và thử lại.";
+"sb_show_all_count" = "Xem tất cả (%1$d)";
+"sb_edit_project" = "Chỉnh sửa dự án";
+"sb_project_knowledge" = "Kiến thức dự án";
+"sb_add_description" = "Thêm mô tả…";
+"sb_description_optional" = "Mô tả";
+"sb_description_placeholder" = "Dự án này về nội dung gì? (tùy chọn)";
+"sb_color" = "Màu sắc";
+"sb_icon" = "Biểu tượng";
+"sb_project_name_placeholder" = "Tên dự án";
+"sb_instructions_empty" = "Thêm hướng dẫn cố định cho mọi cuộc trò chuyện trong dự án này…";
+"sb_knowledge_empty" = "Tải tệp lên hoặc liên kết trang từ Không gian…";
+"sb_files_and_pages" = "%1$d tệp · %2$d trang";
+"sb_add_from_workspace" = "Thêm từ Không gian";
+"sb_no_project_chats" = "Chưa có cuộc trò chuyện nào trong dự án này. Nhập bên dưới để bắt đầu.";
+"sb_no_linked_pages" = "Chưa có trang nào được liên kết.";
+"sb_projects_subtitle" = "Gom cuộc trò chuyện, hướng dẫn cố định, tệp và trang Không gian vào các trung tâm dự án riêng.";
+"sb_search_projects" = "Tìm dự án…";
+"sb_chats_and_knowledge" = "%1$d trò chuyện · %2$d tài liệu";
+"sb_no_matching_projects" = "Không có dự án phù hợp.";
+"sb_projects_empty" = "Tạo dự án để sắp xếp cuộc trò chuyện, hướng dẫn và tệp.";
+"sb_ask_in_project" = "Hỏi trong “%1$s”…";
+"sb_upload_file" = "Tải tệp lên";
+"sb_uploading" = "Đang tải lên…";
+"sb_upload_file_sub" = "PDF, văn bản, mã nguồn hoặc hình ảnh";
+"sb_workspace_pages_sub" = "Ghi chú, bảng trắng hoặc trang trình chiếu";
+"sb_knowledge_empty_hint" = "Tải tệp lên hoặc liên kết trang trong Không gian để mọi cuộc trò chuyện trong dự án này đều có thể tham chiếu.";
+"sb_file_too_large" = "Tệp phải từ 4 MB trở xuống.";
+"sb_project_files_limit" = "Mỗi dự án chỉ có tối đa %1$d tệp.";
+"sb_image_label" = "Hình ảnh";
+"sb_one_project_file" = "1 tệp dự án";
+"sb_n_project_files" = "%1$s tệp dự án";
+"sb_err_upload_project_file" = "Không thể tải tệp lên. Vui lòng thử lại.";
+"sb_err_delete_project_file" = "Không thể xóa tệp.";
+"sb_download_name" = "Tải xuống %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "Trình chiếu";
@@ -667,3 +707,10 @@
 "attach_source_camera" = "Chụp ảnh";
 "attach_source_files" = "Chọn tệp";
 "photos_access_denied" = "Hãy cho phép NoteFable thêm ảnh trong Cài đặt, rồi thử lại.";
+"ios_ai_consent_title" = "Chia sẻ dữ liệu với AI bên thứ ba?";
+"ios_ai_consent_body" = "Để tạo câu trả lời, hình ảnh, đề xuất chỉnh sửa trang và hỗ trợ tìm kiếm theo ngữ nghĩa, NoteFable sẽ gửi tin nhắn, tệp đính kèm, hướng dẫn tùy chỉnh và nội dung Workspace được tham chiếu hoặc đã lưu tới OpenAI, Anthropic hoặc DeepSeek tùy theo tính năng và mô hình bạn chọn.";
+"ios_ai_consent_revoke_hint" = "Bạn có thể thay đổi lựa chọn này bất cứ lúc nào trong Cài đặt → Chung.";
+"ios_ai_consent_allow" = "Đồng ý và tiếp tục";
+"ios_ai_consent_decline" = "Để sau";
+"ios_ai_consent_setting_title" = "Chia sẻ dữ liệu với AI bên thứ ba";
+"ios_ai_consent_setting_help" = "Cho phép gửi tin nhắn, tệp đính kèm và nội dung Workspace tới OpenAI, Anthropic hoặc DeepSeek cho các tính năng AI và tìm kiếm theo ngữ nghĩa.";

@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">تعذّر تغيير الأيقونة. حاول مرة أخرى.</string>
     <string name="em_loading">جارٍ تحميل الرموز التعبيرية…</string>
     <string name="em_load_failed">تعذّر تحميل الرموز التعبيرية.</string>
+    <string name="em_upload">رفع</string>
+    <string name="em_uploading">جارٍ الرفع…</string>
+    <string name="em_upload_hint">تعمل الصور المربعة بحجم 280 × 280 بكسل على الأقل بشكل أفضل. JPEG أو PNG أو WebP أو GIF، حتى 4 ميغابايت.</string>
+    <string name="em_upload_too_large">يجب ألا يتجاوز حجم الصور 4 ميغابايت.</string>
+    <string name="em_upload_failed">فشل الرفع. حاول مرة أخرى.</string>
+    <string name="em_change_icon">تغيير الأيقونة</string>
 </resources>

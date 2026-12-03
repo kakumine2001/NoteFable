@@ -124,12 +124,31 @@ final class AppRouter {
                 }
             }
         case .workspace:
+            app.sidebar.closeProjectSurface()
             if app.notes.state.workspace == .notes {
                 selectedTab = .workspace
             } else {
                 app.notes.setWorkspace(.notes) { [weak self] in
                     self?.selectedTab = .workspace
                 }
+            }
+        }
+    }
+
+    /// 从侧栏点工作区：已在工作区且打开着页面时先保存再回到工作区首页；否则切到工作区。
+    func selectWorkspaceFromSidebar() {
+        navigationEpoch &+= 1
+        dismissOverlays()
+        app.sidebar.closeProjectSurface()
+        app.notes.cancelPendingLink()
+        if app.notes.state.workspace == .notes {
+            selectedTab = .workspace
+            if app.notes.state.open != nil {
+                app.notes.closeNote()
+            }
+        } else {
+            app.notes.setWorkspace(.notes) { [weak self] in
+                self?.selectedTab = .workspace
             }
         }
     }
@@ -151,6 +170,7 @@ final class AppRouter {
         navigationEpoch &+= 1
         dismissOverlays()
         let startNew: @MainActor () -> Void = { [weak self, app] in
+            app.sidebar.closeProjectSurface()
             app.chat.newChat()
             self?.selectedTab = .chat
         }
@@ -158,6 +178,37 @@ final class AppRouter {
             startNew()
         } else {
             app.notes.setWorkspace(.chat, then: startNew)
+        }
+    }
+
+    /// 打开项目主页（可选立即聚焦输入框以开始新聊天）。
+    func openProjectHub(_ projectId: String, focusComposer: Bool = false) {
+        navigationEpoch &+= 1
+        dismissOverlays()
+        let openHub: @MainActor () -> Void = { [weak self, app] in
+            app.chat.newChat()
+            app.sidebar.openProjectHub(projectId, focusComposer: focusComposer)
+            self?.selectedTab = .chat
+        }
+        if app.notes.state.workspace == .chat {
+            openHub()
+        } else {
+            app.notes.setWorkspace(.chat, then: openHub)
+        }
+    }
+
+    /// 打开全部项目总览页。
+    func openProjectsOverview() {
+        navigationEpoch &+= 1
+        dismissOverlays()
+        let openOverview: @MainActor () -> Void = { [weak self, app] in
+            app.sidebar.openProjectsOverview()
+            self?.selectedTab = .chat
+        }
+        if app.notes.state.workspace == .chat {
+            openOverview()
+        } else {
+            app.notes.setWorkspace(.chat, then: openOverview)
         }
     }
 
@@ -170,6 +221,7 @@ final class AppRouter {
                 guard let self, self.navigationEpoch == epoch else { return }
                 guard await app.sidebar.newChatInProject(projectId) else { return }
                 guard self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
+                app.sidebar.closeProjectSurface()
                 self.selectedTab = .chat
                 self.drawerOpen = false
             }
@@ -195,6 +247,7 @@ final class AppRouter {
     func openNote(_ id: String) {
         navigationEpoch &+= 1
         dismissOverlays()
+        app.sidebar.closeProjectSurface()
         selectedTab = .workspace
         app.notes.openNoteFromLink(id)
     }
@@ -203,6 +256,7 @@ final class AppRouter {
     func openNote(_ id: String, title: String?, icon: String?, kind: PageKind = .note, reveal: String? = nil) {
         navigationEpoch &+= 1
         dismissOverlays()
+        app.sidebar.closeProjectSurface()
         selectedTab = .workspace
         app.notes.openNote(id, title: title, icon: icon, kind: kind, reveal: reveal)
     }
@@ -217,6 +271,7 @@ final class AppRouter {
         navigationEpoch &+= 1
         dismissOverlays()
         app.notes.setWorkspace(.chat) { [weak self, app] in
+            app.sidebar.closeProjectSurface()
             self?.selectedTab = .chat
             switch link {
             case .open(let chatId, let messageId):
@@ -261,6 +316,7 @@ final class AppRouter {
             guard !payloads.isEmpty else { return }
             dismissOverlays()
             settingsOpen = false
+            app.sidebar.closeProjectSurface()
             selectedTab = .chat
             for payload in payloads {
                 let files = payload.files
@@ -288,6 +344,16 @@ final class AppRouter {
     /// 模型用聊天里选着的（和「整理成笔记」相同）。返回开始的任务（已有任务时是 nil）。
     @discardableResult
     func drawDiagram(_ source: DiagramSource) -> Task<Void, Never>? {
+        if app.diagrams.job(source) != nil {
+            diagramSource = source
+            return nil
+        }
+        guard app.aiConsent.granted else {
+            app.aiConsent.require { [weak self] in
+                _ = self?.drawDiagram(source)
+            }
+            return nil
+        }
         let task = app.diagrams.start(source, model: app.chat.state.selectedModel?.id)
         diagramSource = source
         return task
@@ -300,6 +366,12 @@ final class AppRouter {
         let source = DiagramSource.note(pageId: pageId)
         if app.diagrams.job(source) != nil {
             diagramSource = source
+            return Task {}
+        }
+        guard app.aiConsent.granted else {
+            app.aiConsent.require { [weak self] in
+                _ = self?.drawDiagramFromNote(pageId)
+            }
             return Task {}
         }
         guard flushingDiagramPages.insert(pageId).inserted else { return Task {} }
@@ -320,7 +392,13 @@ final class AppRouter {
     /// 失败后的"重试"：同一个 clientRequestId。
     @discardableResult
     func retryDiagram(_ source: DiagramSource) -> Task<Void, Never>? {
-        app.diagrams.retry(source, model: app.chat.state.selectedModel?.id)
+        guard app.aiConsent.granted else {
+            app.aiConsent.require { [weak self] in
+                _ = self?.retryDiagram(source)
+            }
+            return nil
+        }
+        return app.diagrams.retry(source, model: app.chat.state.selectedModel?.id)
     }
 
     /// 关窗口（"关闭"、点遮罩、打开白板之后）：已结束的任务忘掉，之后再点是新的任务；进行中的留着。
@@ -339,23 +417,29 @@ final class AppRouter {
     /// 打开 AI 生成幻灯片向导（#150）。工作区里已经打开着编辑器时（即便当前停在搜索标签页）切回工作区并盖在编辑器上，
     /// 避免全屏向导和隐藏的编辑页争抢同一个常驻 WKWebView；没有打开任何页面时开全屏向导画面。
     func openSlidesWizard(_ source: SlidesWizardSource) {
-        drawerOpen = false
-        if let editor = app.notes.state.visibleEditor {
-            selectedTab = .workspace
-            app.notes.openSlidesWizard(source, editor: editor)
-        } else {
-            app.notes.openSlidesWizard(source, editor: nil)
+        app.aiConsent.require { [weak self] in
+            guard let self else { return }
+            self.drawerOpen = false
+            if let editor = self.app.notes.state.visibleEditor {
+                self.selectedTab = .workspace
+                self.app.notes.openSlidesWizard(source, editor: editor)
+            } else {
+                self.app.notes.openSlidesWizard(source, editor: nil)
+            }
         }
     }
 
     /// 打开工作区统一「用 AI 生成」面板（#254）。工作区里已经打开着编辑器时切回工作区并盖在编辑器上，否则开全屏画面。
     func openAiGenerate(_ target: AiGenerateTarget = AiGenerateTarget()) {
-        drawerOpen = false
-        if let editor = app.notes.state.visibleEditor {
-            selectedTab = .workspace
-            app.notes.openAiGenerate(target, editor: editor)
-        } else {
-            app.notes.openAiGenerate(target, editor: nil)
+        app.aiConsent.require { [weak self] in
+            guard let self else { return }
+            self.drawerOpen = false
+            if let editor = self.app.notes.state.visibleEditor {
+                self.selectedTab = .workspace
+                self.app.notes.openAiGenerate(target, editor: editor)
+            } else {
+                self.app.notes.openAiGenerate(target, editor: nil)
+            }
         }
     }
 

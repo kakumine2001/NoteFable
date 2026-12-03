@@ -124,6 +124,8 @@ export function WorkspaceImageDialog({
         } else {
           setUsageLimit(caught);
         }
+      } else if (typeof caught === "object" && caught !== null && "name" in caught && (caught as { name?: unknown }).name === "AbortError") {
+        // Explicit user cancellation (e.g. declining third-party AI consent): stay idle with prompt intact.
       } else {
         setError(caught instanceof Error ? caught.message : t("Could not create the image. Try again."));
       }

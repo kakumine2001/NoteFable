@@ -120,6 +120,17 @@ struct RootView: View {
         .sheet(item: $router.previewProposal) { proposal in
             ProposalPreviewSheet(proposal: proposal)
         }
+        // 首次使用第三方 AI 前的明确告知与同意弹窗（App Store 审核指南 5.1.2(i)）。
+        .sheet(
+            isPresented: Binding(
+                get: { app.aiConsent.isPromptPresented },
+                set: { presented in
+                    if !presented { app.aiConsent.decline() }
+                }
+            )
+        ) {
+            AiConsentSheet()
+        }
         .nfOverlayHost()
         // 提示条按当前标签页量到的底部遮挡（标签栏 + 悬浮底栏）摆放，宽屏常驻侧栏展开时在详情栏中水平居中；全屏向导盖住整窗时不偏移。
         .toastHost(
@@ -319,7 +330,11 @@ private struct DrawerPanel: View {
             ForEach(DrawerSection.allCases, id: \.self) { item in
                 let selected = section == item
                 Button {
-                    router.selectTab(item == .chat ? .chat : .workspace)
+                    if item == .chat {
+                        router.selectTab(.chat)
+                    } else {
+                        router.selectWorkspaceFromSidebar()
+                    }
                 } label: {
                     HStack(spacing: 11) {
                         LucideIcon(
@@ -329,7 +344,7 @@ private struct DrawerPanel: View {
                             color: selected ? Sm.ink : Sm.muted
                         )
                         Text(item == .chat ? L("chat_mode") : L("note_mode"))
-                            .font(.nf(15.5, weight: selected ? 600 : 480))
+                            .font(.nf(15.5, weight: selected ? 620 : 500))
                             .foregroundStyle(selected ? Sm.ink : Sm.text)
                             .lineLimit(1)
                         Spacer(minLength: 0)
@@ -352,8 +367,8 @@ private struct DrawerPanel: View {
 }
 
 /// 抽屉底部悬浮操作栏（Claude 风格）：列表经平滑渐隐没入底部；
-/// - 已登录 / 服务端未开启登录时单行排布：左侧圆形玻璃头像（或设置齿轮），右侧高对比「+ 新聊天」胶囊；
-/// - 访客未登录且服务端已开启登录时改为两行（与网页端一致）：上行全宽「+ 新聊天」胶囊，下行登录胶囊 + 设置齿轮，避免多语言下登录文案被挤成单字省略。
+/// - 已登录 / 服务端未开启登录时单行排布：左侧圆形玻璃头像（或设置齿轮），右侧高对比「✎ 新聊天」胶囊；
+/// - 访客未登录且服务端已开启登录时改为两行（与网页端一致）：上行全宽「✎ 新聊天」胶囊，下行登录胶囊 + 设置齿轮，避免多语言下登录文案被挤成单字省略。
 private struct DrawerFooter: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
@@ -454,12 +469,12 @@ private struct DrawerFooter: View {
             }
         } label: {
             HStack(spacing: 6) {
-                LucideIcon(Lucide.plus, size: 16, strokeWidth: 2.2, color: Sm.onInk)
+                LucideIcon(Lucide.penLine, size: 15.5, strokeWidth: 2.1, color: Sm.onInk)
                 Text(L("new_chat"))
                     .font(.nf(15, weight: 620))
                     .foregroundStyle(Sm.onInk)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 18)
             .frame(maxWidth: fullWidth ? .infinity : nil)

@@ -59,12 +59,19 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         cookieStore: CookieStore,
         transport: HTTPTransport = URLSessionTransport(),
         acceptLanguage: @escaping @Sendable () -> String,
+        aiConsentGranted: @escaping @Sendable () -> Bool = { true },
         openFile: @escaping @Sendable (String) throws -> HTTPBody = { _ in throw URLError(.fileDoesNotExist) }
     ) {
         self.baseUrl = baseUrl
         self.cookieStore = cookieStore
         self.openFile = openFile
-        http = NoteFableHttp(baseUrl: baseUrl, transport: transport, cookieStore: cookieStore, acceptLanguage: acceptLanguage)
+        http = NoteFableHttp(
+            baseUrl: baseUrl,
+            transport: transport,
+            cookieStore: cookieStore,
+            acceptLanguage: acceptLanguage,
+            aiConsentGranted: aiConsentGranted
+        )
     }
 
     func absoluteUrl(_ path: String) -> String {
@@ -436,9 +443,13 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         guard stream.response.isSuccessful else {
             throw ApiException.from(status: stream.response.statusCode, body: try await Self.collect(stream.body))
         }
-        let name = NoteFileLinks.fileName(
-            contentDisposition: stream.response.header("Content-Disposition"), url: stream.response.url ?? request.url
+        let disposition = stream.response.header("Content-Disposition")
+        let fromResponse = NoteFileLinks.fileName(
+            contentDisposition: disposition, url: stream.response.url ?? request.url
         )
+        let name = (disposition == nil && fromResponse == "file")
+            ? NoteFileLinks.fileName(contentDisposition: nil, url: request.url)
+            : fromResponse
         let mimeType = Self.mediaType(stream.response.header("Content-Type")) ?? "application/octet-stream"
         let destination = try target(name, mimeType)
         guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {

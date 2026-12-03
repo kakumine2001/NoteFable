@@ -377,10 +377,13 @@ class NoteFableApi(
      * 拿到响应头后用文件名和类型调用 [target] 要一个输出流，再把内容写进去。服务端出错时抛 [ApiException]。
      */
     suspend fun downloadNoteFile(url: String, target: (name: String, mimeType: String) -> OutputStream): NoteFileDownload {
-        val response = client.newCall(Request.Builder().url(absoluteUrl(url)).get().build()).await()
+        val requestUrl = absoluteUrl(url)
+        val response = client.newCall(Request.Builder().url(requestUrl).get().build()).await()
         return response.use {
             if (!it.isSuccessful) throw it.toApiException()
-            val name = NoteFileLinks.fileName(it.header("Content-Disposition"), it.request.url)
+            val header = it.header("Content-Disposition")
+            val fromResponse = NoteFileLinks.fileName(header, it.request.url)
+            val name = if (header.isNullOrBlank() && fromResponse == "file") NoteFileLinks.fileName(requestUrl) else fromResponse
             val mimeType = it.body.contentType()?.let { type -> "${type.type}/${type.subtype}" } ?: "application/octet-stream"
             withContext(Dispatchers.IO) {
                 target(name, mimeType).use { out -> it.body.byteStream().copyTo(out) }

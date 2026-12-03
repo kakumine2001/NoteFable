@@ -2,7 +2,8 @@
 
 import { ArrowLeft, X } from "lucide-react";
 import { signIn } from "next-auth/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AppleLogo } from "@/components/apple-logo";
 import { GoogleLogo } from "@/components/google-logo";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
@@ -26,15 +27,76 @@ export function useGoogleSignIn() {
   return { start, failed };
 }
 
-// 「ログイン」ボタン。押すとログイン方法を選ぶ窓が開く（主流のサービスと同じ: Google で続ける / メールで続ける）。
+let appleAuthErrorPending = false;
+let appleAuthErrorChecked = false;
+let appleAuthErrorOwner: string | null = null;
+const appleAuthErrorListeners = new Set<() => void>();
+
+function subscribeAppleAuthError(listener: () => void) {
+  appleAuthErrorListeners.add(listener);
+  return () => { appleAuthErrorListeners.delete(listener); };
+}
+
+function notifyAppleAuthError() {
+  appleAuthErrorListeners.forEach((listener) => listener());
+}
+
+function claimAppleAuthError(owner: string) {
+  if (typeof window === "undefined") return;
+  if (!appleAuthErrorChecked) {
+    appleAuthErrorChecked = true;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("apple_auth_error")) {
+      url.searchParams.delete("apple_auth_error");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      appleAuthErrorPending = true;
+    }
+  }
+  if (appleAuthErrorPending && appleAuthErrorOwner === null) {
+    appleAuthErrorOwner = owner;
+    notifyAppleAuthError();
+  }
+}
+
+function releaseAppleAuthErrorOwner(owner: string) {
+  if (appleAuthErrorOwner === owner) {
+    appleAuthErrorOwner = null;
+  }
+}
+
+function dismissAppleAuthError() {
+  if (!appleAuthErrorPending && appleAuthErrorOwner === null) return;
+  appleAuthErrorPending = false;
+  appleAuthErrorOwner = null;
+  notifyAppleAuthError();
+}
+
+// 「ログイン」ボタン。押すとログイン方法を選ぶ窓が開く（主流のサービスと同じ: Google で続ける / Apple で続ける / メールで続ける）。
 // onBeforeSignIn: ログインのためにページを離れる・読み直す直前に呼ぶ（送れなかった本文を預けるなど）。
 export function SignInButton({ className = "", onBeforeSignIn, icon }: { className?: string; onBeforeSignIn?: () => void; icon?: ReactNode }) {
   const t = useT();
+  const ownerId = useId();
   const [open, setOpen] = useState(false);
+  const showAppleError = useSyncExternalStore(
+    subscribeAppleAuthError,
+    () => appleAuthErrorPending && appleAuthErrorOwner === ownerId,
+    () => false,
+  );
+  useEffect(() => {
+    claimAppleAuthError(ownerId);
+    return () => releaseAppleAuthErrorOwner(ownerId);
+  }, [ownerId]);
+  const dialogOpen = open || showAppleError;
   return (
     <>
-      <button type="button" className={`signin-open-button ${className}`} onClick={() => setOpen(true)}>{icon}<span>{t("Sign in")}</span></button>
-      {open && <SignInDialog onClose={() => setOpen(false)} onBeforeSignIn={onBeforeSignIn} />}
+      <button type="button" className={`signin-open-button ${className}`} onClick={() => { dismissAppleAuthError(); setOpen(true); }}>{icon}<span>{t("Sign in")}</span></button>
+      {dialogOpen && (
+        <SignInDialog
+          onClose={() => { setOpen(false); dismissAppleAuthError(); }}
+          onBeforeSignIn={onBeforeSignIn}
+          initialError={showAppleError ? msg("Sign-in failed. Try again") : ""}
+        />
+      )}
     </>
   );
 }
@@ -50,9 +112,9 @@ async function post(url: string, body: unknown): Promise<string | null> {
   }
 }
 
-// ログインの窓。1 画面目: Google で続ける / （区切り「または」）/ メールアドレス → メールで続ける。
+// ログインの窓。1 画面目: Google で続ける / Apple で続ける / （区切り「または」）/ メールアドレス → メールで続ける。
 // 2 画面目: メールに届いた 6 桁のコードを入れる。使えない方法（未設定）は出さない。
-export function SignInDialog({ onClose, onBeforeSignIn }: { onClose: () => void; onBeforeSignIn?: () => void }) {
+export function SignInDialog({ onClose, onBeforeSignIn, initialError = "" }: { onClose: () => void; onBeforeSignIn?: () => void; initialError?: string }) {
   const t = useT();
   const { locale } = useI18n();
   const { account } = useAccount();
@@ -64,13 +126,14 @@ export function SignInDialog({ onClose, onBeforeSignIn }: { onClose: () => void;
   const [sentTo, setSentTo] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
   const [notice, setNotice] = useState("");
   const close = () => { if (!busy) onClose(); };
   useBackToClose(true, close);
   useEffect(() => { ref.current?.showModal(); }, []);
 
   const showGoogle = account?.google !== false;
+  const showApple = Boolean(account?.appleWeb);
   const showEmail = Boolean(account?.email);
 
   async function sendCode(again = false) {
@@ -121,19 +184,29 @@ export function SignInDialog({ onClose, onBeforeSignIn }: { onClose: () => void;
               <GoogleLogo size={18} /><span>{google.failed ? t("Sign-in failed. Try again") : t("Continue with Google")}</span>
             </button>
           )}
-          {showGoogle && showEmail && <div className="signin-divider" role="separator"><span>{t("or")}</span></div>}
-          {showEmail && (
+          {showApple && (
+            <button type="button" className="apple-signin-button signin-option" disabled={busy}
+              onClick={() => {
+                onBeforeSignIn?.();
+                const returnTo = `${window.location.pathname}${window.location.search}`;
+                window.location.assign(`/api/auth/apple/start?returnTo=${encodeURIComponent(returnTo)}`);
+              }}>
+              <AppleLogo size={18} /><span>{t("Continue with Apple")}</span>
+            </button>
+          )}
+          {(showGoogle || showApple) && showEmail && <div className="signin-divider" role="separator"><span>{t("or")}</span></div>}
+          {showEmail ? (
             <form onSubmit={(event) => { event.preventDefault(); void sendCode(); }}>
               <input type="email" inputMode="email" autoComplete="email" value={email} maxLength={254} readOnly={busy}
                 onChange={(event) => setEmail(event.target.value)} placeholder={t("Email address")}
-                className="notes-dialog-input signin-input" aria-label={t("Email address")} autoFocus={!showGoogle} />
+                className="notes-dialog-input signin-input" aria-label={t("Email address")} autoFocus={!showGoogle && !showApple} />
               {feedback}
               <button type="submit" disabled={busy || !email.trim()} className="notion-button notion-button-primary signin-submit">
                 {busy ? t("Sending…") : t("Continue with email")}
               </button>
               <p className="signin-hint">{t("We'll email you a 6-digit code. No password needed.")}</p>
             </form>
-          )}
+          ) : feedback}
         </>
       ) : (
         <form onSubmit={(event) => { event.preventDefault(); void verify(); }}>

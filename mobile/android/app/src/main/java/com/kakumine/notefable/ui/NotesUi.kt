@@ -334,8 +334,10 @@ fun NotesDrawerBody(
     onRenameGroup: (NoteGroupSummary) -> Unit,
     onDeleteGroup: (NoteGroupSummary) -> Unit,
     onOpenTrash: () -> Unit,
-    /** 行首图标改表情（网页 notes-sidebar.tsx 的 .chat-row-icon-button；打开着的笔记在编辑器里改）。 */
+    /** 行首图标改表情或上传图片（网页 notes-sidebar.tsx 的 .chat-row-icon-button）。 */
     onChangeIcon: (NotePageSummary, String?) -> Unit,
+    onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     modifier: Modifier = Modifier,
     onSearch: () -> Unit = {},
     reorder: NoteReorder = NoteReorder.None,
@@ -364,7 +366,7 @@ fun NotesDrawerBody(
     val scroll = rememberScrollState()
     val drag = remember(scroll) { DragState(scroll) }
     val rowDrag = NoteRowDrag(drag, state, busy, reorder, NoteListSurface.Drawer)
-    val tree = NoteTreeActions(state, onOpen, onMove, onTrash, onChangeIcon, onToggleExpanded, onCreateInside, onRenamePage, onToggleFavorite, onGenerate, onImportPptx)
+    val tree = NoteTreeActions(state, onOpen, onMove, onTrash, onChangeIcon, onUploadIcon, onIconStorageLimit, onToggleExpanded, onCreateInside, onRenamePage, onToggleFavorite, onGenerate, onImportPptx)
     val kinds = state.kinds
     val sections = state.sections
     // 分区里最上层的行只接受同一分区的页面放在前后（网页 data-drop-kind）；别处的行什么都接受。
@@ -415,7 +417,7 @@ fun NotesDrawerBody(
                     onToggle = onToggleFavoritesSection,
                 )
                 if (!state.favoritesCollapsed) {
-                    favorites.forEach { page -> key("fav-" + page.id) { FavoriteRow(page, state.open?.id == page.id, busy, onOpen, onUnfavorite, onRenamePage) } }
+                    favorites.forEach { page -> key("fav-" + page.id) { FavoriteRow(page, state.open?.id == page.id, busy, onOpen, onUnfavorite, onRenamePage, onChangeIcon, onUploadIcon, onIconStorageLimit) } }
                 }
             }
             SidebarSectionHeading(
@@ -595,7 +597,7 @@ private fun GroupRow(
     }
 }
 
-/** 侧栏统一可折叠小标题（无彩色徽章、无计数胶囊、无水平分割线，靠留白区隔）。 */
+/** 侧栏统一分区标题：加大加粗、高对比度层级，支持折叠或直接进入总览（如 Projects ›）。 */
 @Composable
 internal fun SidebarSectionHeading(
     title: String,
@@ -603,15 +605,17 @@ internal fun SidebarSectionHeading(
     isFirst: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    asNavigationLink: Boolean = false,
+    active: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val toggleLabel = if (open) collapseLabel(title) else expandLabel(title)
+    val toggleLabel = if (asNavigationLink) title else if (open) collapseLabel(title) else expandLabel(title)
     Row(
-        modifier.fillMaxWidth().padding(top = if (isFirst) 10.dp else 20.dp, bottom = 4.dp, start = 4.dp, end = 2.dp),
+        modifier.fillMaxWidth().padding(top = if (isFirst) 12.dp else 22.dp, bottom = 5.dp, start = 4.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.weight(1f).heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onToggle)
                 .semantics { contentDescription = toggleLabel; role = Role.Button }
                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -619,16 +623,21 @@ internal fun SidebarSectionHeading(
         ) {
             Text(
                 title,
-                color = Sm.SectionTitle,
-                fontSize = 12.5.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight(520),
+                color = if (active) Sm.Ink else Sm.Ink.copy(alpha = 0.78f),
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight(680),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
             Spacer(Modifier.width(5.dp))
-            LucideIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 12.dp, Sm.Faint)
+            LucideIcon(
+                if (asNavigationLink || !open) Lucide.ChevronRight else Lucide.ChevronDown,
+                13.dp,
+                if (active) Sm.Ink else Sm.Muted,
+                strokeWidth = 2.2f,
+            )
         }
         trailing?.invoke()
     }
@@ -696,6 +705,8 @@ private class NoteTreeActions(
     val onMove: (NotePageSummary) -> Unit,
     val onTrash: (NotePageSummary) -> Unit,
     val onChangeIcon: (NotePageSummary, String?) -> Unit,
+    val onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    val onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     val onToggle: (String) -> Unit,
     val onCreateInside: (NotePageSummary, PageKind) -> Unit,
     val onRename: (NotePageSummary) -> Unit,
@@ -714,6 +725,7 @@ private fun NoteTree(page: NotePageSummary, busy: Boolean, rowDrag: NoteRowDrag,
     val kids = tree.state.children(page.id)
     val open = tree.isOpen(page.id, kids.isNotEmpty())
     NoteRow(page, tree.state.open?.id == page.id, busy, rowDrag, tree.onOpen, tree.onMove, tree.onTrash, tree.onChangeIcon,
+        onUploadIcon = tree.onUploadIcon, onIconStorageLimit = tree.onIconStorageLimit,
         open = open, onToggle = { tree.onToggle(page.id) }, onCreateInside = { kind -> tree.onCreateInside(page, kind) },
         onRename = tree.onRename, onToggleFavorite = tree.onToggleFavorite,
         onGenerateInside = tree.onGenerate?.let { { it(AiGenerateTarget(parentId = page.id)) } },
@@ -747,6 +759,9 @@ private fun FavoriteRow(
     onOpen: (String) -> Unit,
     onUnfavorite: (NotePageSummary) -> Unit,
     onRename: (NotePageSummary) -> Unit,
+    onChangeIcon: (NotePageSummary, String?) -> Unit,
+    onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(10.dp)
     val iconTint = if (active) Sm.Ink else Sm.Muted
@@ -775,7 +790,20 @@ private fun FavoriteRow(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(26.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
+            if (page.locked) {
+                Box(Modifier.size(26.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
+            } else {
+                EmojiTriggerButton(
+                    current = page.icon,
+                    onChange = { icon -> onChangeIcon(page, icon) },
+                    description = stringResource(R.string.em_change_icon_of, page.title),
+                    modifier = Modifier.size(26.dp),
+                    enabled = !busy,
+                    allowUpload = onUploadIcon != null,
+                    onUploadImage = onUploadIcon,
+                    onStorageLimit = onIconStorageLimit,
+                ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
+            }
             Spacer(Modifier.width(6.dp))
             Text(
                 page.title,
@@ -815,6 +843,8 @@ private fun NoteRow(
     onMove: (NotePageSummary) -> Unit,
     onTrash: (NotePageSummary) -> Unit,
     onChangeIcon: (NotePageSummary, String?) -> Unit,
+    onUploadIcon: (suspend (ByteArray, String, String) -> String)? = null,
+    onIconStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
     open: Boolean = false,
     onToggle: () -> Unit = {},
     onCreateInside: (PageKind) -> Unit = {},
@@ -867,7 +897,7 @@ private fun NoteRow(
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (active || page.locked) {
+                if (page.locked) {
                     Box(Modifier.size(28.dp, 36.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
                 } else {
                     EmojiTriggerButton(
@@ -876,6 +906,9 @@ private fun NoteRow(
                         description = stringResource(R.string.em_change_icon_of, page.title),
                         modifier = Modifier.size(28.dp, 36.dp),
                         enabled = !busy,
+                        allowUpload = onUploadIcon != null,
+                        onUploadImage = onUploadIcon,
+                        onStorageLimit = onIconStorageLimit,
                     ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
                 }
                 Text(

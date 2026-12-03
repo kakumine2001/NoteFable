@@ -118,6 +118,7 @@ final class NoteFableHttp: @unchecked Sendable {
     let identityGate: IdentityGate
     private let transport: HTTPTransport
     private let acceptLanguage: @Sendable () -> String
+    private let aiConsentGranted: @Sendable () -> Bool
 
     /// [acceptLanguage]：每次请求时取 `Accept-Language` 的值，和界面语言一致（Android 的 AppLanguage.acceptLanguage），
     /// 服务端按它决定语言的地方与网页相同。
@@ -125,12 +126,14 @@ final class NoteFableHttp: @unchecked Sendable {
         baseUrl: String,
         transport: HTTPTransport,
         cookieStore: CookieStore,
-        acceptLanguage: @escaping @Sendable () -> String
+        acceptLanguage: @escaping @Sendable () -> String,
+        aiConsentGranted: @escaping @Sendable () -> Bool = { true }
     ) {
         self.baseUrl = baseUrl
         self.transport = transport
         self.cookieStore = cookieStore
         self.acceptLanguage = acceptLanguage
+        self.aiConsentGranted = aiConsentGranted
         identityGate = IdentityGate(host: URL(string: baseUrl)?.host ?? "")
     }
 
@@ -217,6 +220,11 @@ final class NoteFableHttp: @unchecked Sendable {
             var redirects = 0
             while true {
                 current.setHeader("Cookie", cookieStore.cookieHeader(for: current.url))
+                if !aiConsentGranted(), let base = URL(string: baseUrl), Self.isSameOrigin(current.url, base) {
+                    current.setHeader(AiConsentDefaults.headerName, AiConsentDefaults.deniedValue)
+                } else {
+                    current.setHeader(AiConsentDefaults.headerName, nil)
+                }
                 let result = try await call(current)
                 let head = response(result)
                 cookieStore.saveFromResponse(head, for: current.url)
@@ -246,10 +254,17 @@ final class NoteFableHttp: @unchecked Sendable {
             next.setHeader("Content-Length", nil)
             next.setHeader("Transfer-Encoding", nil)
         }
-        let sameSite = target.scheme?.lowercased() == request.url.scheme?.lowercased()
-            && target.host?.lowercased() == request.url.host?.lowercased()
-            && target.port == request.url.port
-        if !sameSite { next.setHeader("Authorization", nil) }
+        let sameSite = Self.isSameOrigin(target, request.url)
+        if !sameSite {
+            next.setHeader("Authorization", nil)
+            next.setHeader(AiConsentDefaults.headerName, nil)
+        }
         return next
+    }
+
+    private static func isSameOrigin(_ a: URL, _ b: URL) -> Bool {
+        a.scheme?.lowercased() == b.scheme?.lowercased()
+            && a.host?.lowercased() == b.host?.lowercased()
+            && a.port == b.port
     }
 }

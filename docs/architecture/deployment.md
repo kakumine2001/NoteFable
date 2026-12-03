@@ -206,25 +206,24 @@ GOOGLE_PLAY_PRODUCT_ID     # 可选
 
 Android App 内购买 Pro。前两项都设置时才开放；Play Console 的订阅商品、服务账号权限和 Pub/Sub（RTDN）设置见 [billing.md](billing.md#配置google-play)。
 
-### iOS Apple 登录和 App Store 结算（可选）
+### Apple 登录和 App Store 结算（可选）
 
 ```text
 AUTH_APPLE_TEAM_ID
 AUTH_APPLE_KEY_ID
 AUTH_APPLE_KEY_P8_B64
+AUTH_APPLE_WEB_ID           # 可选，网页端 Sign in with Apple 的 Services ID（如 com.kakumine.notefable.web）
 APP_STORE_APP_ID
 APP_STORE_PRODUCT_ID
 APP_STORE_IAP_ISSUER_ID
 APP_STORE_IAP_KEY_ID
 APP_STORE_IAP_KEY_P8_B64
 APP_STORE_ROOT_CA_G3_B64
-APP_STORE_IAP_SANDBOX        # 仅隔离的本地 / Preview 测试环境设为 1
-APP_STORE_SANDBOX_REVIEW_USER_IDS # 可选，生产中的专用评审账号 ID，逗号分隔
 ```
 
-Apple 登录还使用已有的 `AUTH_SECRET`。在 Apple Developer 的 App ID 启用 Sign in with Apple（Primary App ID），创建该用途的专用签名密钥，并配置 Apple 账号变更通知 URL `https://app.notefable.com/api/native-auth/apple/notify`。内购在 App Store Connect 的 Users and Access → Integrations → In-App Purchase 创建内购专用密钥。两个私钥分别用 Base64 编码保存；TestFlight 上传使用的 App Store Connect 团队 API 密钥是第三套凭据。
+Apple 登录还使用已有的 `AUTH_SECRET`。在 Apple Developer 的 App ID 启用 Sign in with Apple（Primary App ID），创建该用途的专用签名密钥，并配置 Apple 账号变更通知 URL `https://app.notefable.com/api/native-auth/apple/notify`。若同时开放网页端 Apple 登录，在 Apple Developer 新建关联同一 Primary App ID 的 Services ID（填入 `AUTH_APPLE_WEB_ID`），配置域名 `app.notefable.com` 与回调 URL `https://app.notefable.com/api/auth/apple/callback`。内购在 App Store Connect 的 Users and Access → Integrations → In-App Purchase 创建内购专用密钥。两个私钥分别用 Base64 编码保存；TestFlight 上传使用的 App Store Connect 团队 API 密钥是第三套凭据。
 
-`APP_STORE_ROOT_CA_G3_B64` 为 [Apple PKI](https://www.apple.com/certificateauthority/) 的 Apple Root CA – G3 DER 证书的 Base64。启用内购前在 App Store Connect 配好订阅的价格、可用地区、元数据及 v2 通知。生产通知 URL 为 `https://app.notefable.com/api/billing/apple/notify`。常规沙盒测试指向数据库隔离的测试站点（测试构建使用其 `NOTEFABLE_BASE_URL`）。提交原版 App 审核前，另建专用评审账号，把账号 ID 加入 `APP_STORE_SANDBOX_REVIEW_USER_IDS`，并在 ASC 的沙盒通知 URL 后加 `?environment=sandbox`。生产只给明确列出的独立评审账号接收沙盒权益，正常账号只接受生产交易。评审账号不要复用于正式用户。
+`APP_STORE_ROOT_CA_G3_B64` 为 [Apple PKI](https://www.apple.com/certificateauthority/) 的 Apple Root CA – G3 DER 证书的 Base64。启用内购前在 App Store Connect 配好订阅的价格、可用地区、元数据及 v2 通知。生产通知 URL 为 `https://app.notefable.com/api/billing/apple/notify`，沙盒通知 URL 为 `https://app.notefable.com/api/billing/apple/notify?environment=sandbox`。服务端校验 Apple 签名的购买凭证时先按生产环境核验，遇到环境不匹配时自动回退到沙盒环境核验，因此 App Review 与 TestFlight 的沙盒订阅会直接按正常购买处理，无需白名单。
 
 ### Google 登录（可选）
 

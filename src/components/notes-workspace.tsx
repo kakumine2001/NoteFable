@@ -218,7 +218,9 @@ export function NotesWorkspace({ notes, listMode, model, reasoning, onModelChang
     titleRef.current.style.height = `${titleRef.current.scrollHeight}px`;
   }, [active?.content.title, activeId, loading]);
   useLayoutEffect(() => {
-    if (!loading && emptyPage && !settings.locked) titleRef.current?.focus();
+    if (!loading && emptyPage && !settings.locked && !document.activeElement?.closest(".sidebar-inline-rename")) {
+      titleRef.current?.focus();
+    }
   }, [activeId, loading, emptyPage, settings.locked]);
 
   const hasItems = notes.pages.length > 0 || notes.groups.length > 0;

@@ -4,7 +4,7 @@ import WebKit
 
 /// 画布提案（白板 / 幻灯片）的改前・改后可视化预览弹层（`/note-embed?proposal=<id>&lang=…&theme=…`）。
 /// 以系统 `.sheet` 呈现，在 iPhone、iPad（竖屏 / 横屏 / 多任务缩放）与 iPhone Duo（双屏 / 折展 / Split View）下均按当前窗口尺寸自适应；
-/// 使用独立的 `WKWebView` 与共享 `WKWebsiteDataStore.default()` Cookie，不干扰常驻笔记编辑器池。
+/// 使用独立的 `WKWebView` 与 `.nonPersistent()` 临时 Cookie 存储，不干扰常驻笔记编辑器池。
 @MainActor
 struct ProposalPreviewSheet: View {
     let proposal: Proposal
@@ -25,6 +25,14 @@ struct ProposalPreviewSheet: View {
             theme: resolvedTheme
         )
         return URL(string: raw)
+    }
+
+    private func previewCookies(for url: URL) -> [HTTPCookie] {
+        var cookies = app.cookies(for: url)
+        if !app.aiConsent.granted, let denied = AiConsentCookie.denied(for: url) {
+            cookies.append(denied)
+        }
+        return cookies
     }
 
     var body: some View {
@@ -53,7 +61,7 @@ struct ProposalPreviewSheet: View {
                 if let url = previewUrl {
                     ProposalPreviewWebView(
                         url: url,
-                        cookies: app.cookies(for: url),
+                        cookies: previewCookies(for: url),
                         loaded: $loaded
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -128,7 +136,8 @@ private struct ProposalPreviewWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        // 独立临时存储，避免清理共享 WKWebsiteDataStore 时把编辑器的 AI 拒绝 Cookie 或会话清掉。
+        config.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear

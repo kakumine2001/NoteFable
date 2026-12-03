@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser, isAccountUser } from "@/lib/auth";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
 import {
@@ -400,6 +401,7 @@ async function requestDeepSeekResponses(body: object, signal: AbortSignal) {
 }
 
 export async function POST(request: Request) {
+  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   // 回数を数えたあと、ストリームを返す前に例外で失敗したときも回数を戻す（ストリーム中の失敗は中で戻す）。
   const usage: { ticket?: UsageTicket } = {};
   try {
@@ -934,6 +936,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
               projectName: projectContext.projectName,
               hasInstructions: !!projectContext.instructions,
               notes: projectContext.notes.map((item) => ({ id: item.id, title: item.title, ...(item.truncated ? { truncated: true } : {}) })),
+              ...(projectContext.files?.length
+                ? { files: projectContext.files.map((item) => ({ id: item.id, filename: item.filename, ...(item.truncated ? { truncated: true } : {}) })) }
+                : {}),
             })
           : null;
         if (contextEvent) {

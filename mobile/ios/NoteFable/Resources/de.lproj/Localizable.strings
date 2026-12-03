@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Das Icon konnte nicht geändert werden. Versuche es erneut.";
 "em_loading" = "Emojis werden geladen…";
 "em_load_failed" = "Emojis konnten nicht geladen werden.";
+"em_upload" = "Hochladen";
+"em_uploading" = "Wird hochgeladen…";
+"em_upload_hint" = "Am besten eignen sich quadratische Bilder ab 280 × 280 Pixel. JPEG, PNG, WebP oder GIF, bis 4 MB.";
+"em_upload_too_large" = "Bilder dürfen höchstens 4 MB groß sein.";
+"em_upload_failed" = "Hochladen fehlgeschlagen. Versuche es erneut.";
+"em_change_icon" = "Icon ändern";
 
 /* strings_export.xml */
 "answer_options" = "Antwortoptionen";
@@ -632,6 +638,40 @@
 "sb_err_wait_move" = "Warte, bis der vorherige Verschiebevorgang abgeschlossen ist.";
 "sb_err_move_chat" = "Der Chat konnte nicht verschoben werden.";
 "sb_err_create_chat" = "Datenbank nicht erreichbar. Starte dein lokales PostgreSQL und versuche es erneut.";
+"sb_show_all_count" = "Alle anzeigen (%1$d)";
+"sb_edit_project" = "Projekt bearbeiten";
+"sb_project_knowledge" = "Projektwissen";
+"sb_add_description" = "Beschreibung hinzufügen…";
+"sb_description_optional" = "Beschreibung";
+"sb_description_placeholder" = "Worum geht es in diesem Projekt? (optional)";
+"sb_color" = "Farbe";
+"sb_icon" = "Icon";
+"sb_project_name_placeholder" = "Projektname";
+"sb_instructions_empty" = "Füge feste Anweisungen für jeden Chat in diesem Projekt hinzu…";
+"sb_knowledge_empty" = "Dateien hochladen oder Seiten aus dem Arbeitsbereich verknüpfen…";
+"sb_files_and_pages" = "%1$d Dateien · %2$d Seiten";
+"sb_add_from_workspace" = "Aus Arbeitsbereich hinzufügen";
+"sb_no_project_chats" = "Noch keine Chats in diesem Projekt. Schreib unten, um einen zu starten.";
+"sb_no_linked_pages" = "Noch keine verknüpften Seiten.";
+"sb_projects_subtitle" = "Bündle Chats, feste Anweisungen, Dateien und Seiten aus dem Arbeitsbereich in eigenen Projekt-Hubs.";
+"sb_search_projects" = "Projekte durchsuchen…";
+"sb_chats_and_knowledge" = "%1$d Chats · %2$d Quellen";
+"sb_no_matching_projects" = "Keine passenden Projekte.";
+"sb_projects_empty" = "Erstelle ein Projekt, um Chats, Anweisungen und Dateien zu ordnen.";
+"sb_ask_in_project" = "In „%1$s“ fragen…";
+"sb_upload_file" = "Datei hochladen";
+"sb_uploading" = "Wird hochgeladen…";
+"sb_upload_file_sub" = "PDF, Text, Code oder Bild";
+"sb_workspace_pages_sub" = "Notizen, Whiteboards oder Folien";
+"sb_knowledge_empty_hint" = "Lade Dateien hoch oder verknüpfe Seiten aus dem Arbeitsbereich, damit jeder Chat in diesem Projekt darauf zugreifen kann.";
+"sb_file_too_large" = "Dateien dürfen maximal 4 MB groß sein.";
+"sb_project_files_limit" = "Projekte dürfen höchstens %1$d Dateien enthalten.";
+"sb_image_label" = "Bild";
+"sb_one_project_file" = "1 Projektdatei";
+"sb_n_project_files" = "%1$s Projektdateien";
+"sb_err_upload_project_file" = "Die Datei konnte nicht hochgeladen werden. Bitte versuche es erneut.";
+"sb_err_delete_project_file" = "Die Datei konnte nicht entfernt werden.";
+"sb_download_name" = "%1$s herunterladen";
 
 /* strings_slides.xml */
 "slides_present" = "Präsentieren";
@@ -667,3 +707,10 @@
 "attach_source_camera" = "Foto aufnehmen";
 "attach_source_files" = "Dateien auswählen";
 "photos_access_denied" = "Erlaube NoteFable in den Einstellungen, Fotos hinzuzufügen, und versuche es erneut.";
+"ios_ai_consent_title" = "Daten an Drittanbieter-KI senden?";
+"ios_ai_consent_body" = "Um Antworten, Bilder und Seitenbearbeitungen zu erzeugen sowie die semantische Suche bereitzustellen, sendet NoteFable je nach Funktion und gewähltem Modell deine Nachrichten, Anhänge, benutzerdefinierten Anweisungen sowie verknüpfte oder gespeicherte Workspace-Inhalte an OpenAI, Anthropic oder DeepSeek.";
+"ios_ai_consent_revoke_hint" = "Du kannst dies jederzeit unter Einstellungen → Allgemein ändern.";
+"ios_ai_consent_allow" = "Zustimmen & fortfahren";
+"ios_ai_consent_decline" = "Nicht jetzt";
+"ios_ai_consent_setting_title" = "Datenfreigabe für Drittanbieter-KI";
+"ios_ai_consent_setting_help" = "Erlaubt das Senden von Nachrichten, Anhängen und Workspace-Inhalten an OpenAI, Anthropic oder DeepSeek für KI-Funktionen und semantische Suche.";

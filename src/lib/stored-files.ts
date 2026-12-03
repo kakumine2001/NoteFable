@@ -30,10 +30,11 @@ export const STORED_FILE_PREFIXES: Record<StoredFileKind, string> = {
   AVATAR: `${AVATAR_ROOT}/`,
   APP_ICON: `${APP_ICON_ROOT}/`,
   PROPOSAL_IMAGE: "proposal-images/",
+  PROJECT_FILE: "project-files/",
 };
 const KINDS = Object.keys(STORED_FILE_PREFIXES) as StoredFileKind[];
 // 保存先のパスに持ち主の ID が入っている種類（"<フォルダ>/<利用者 ID>/..."）。チャットの画像だけは日付のフォルダ。
-const USER_FOLDER_KINDS = new Set<StoredFileKind>(["NOTE_FILE", "NOTE_COVER", "AVATAR", "APP_ICON", "PROPOSAL_IMAGE"]);
+const USER_FOLDER_KINDS = new Set<StoredFileKind>(["NOTE_FILE", "NOTE_COVER", "AVATAR", "APP_ICON", "PROPOSAL_IMAGE", "PROJECT_FILE"]);
 
 // 参照されなくなってから消すまでの猶予。別のタブの下書きや、競合時の「新しいページとして保存」が、
 // 置き換える前のファイルをまだ使えるようにする。
@@ -332,6 +333,15 @@ async function proposalImageReferences(candidates: Candidate[], db: Db = prisma)
   return found;
 }
 
+async function projectFileReferences(candidates: Candidate[], db: Db = prisma) {
+  const rows = await db.chatProjectFile.findMany({
+    where: { storagePath: { in: candidates.map((candidate) => candidate.path) } },
+    select: { storagePath: true },
+    distinct: ["storagePath"],
+  });
+  return new Set(rows.map((row) => row.storagePath).filter((path): path is string => Boolean(path)));
+}
+
 const REFERENCE_CHECKS: Record<StoredFileKind, (candidates: Candidate[], db: Db) => Promise<Set<string>>> = {
   NOTE_FILE: noteFileReferences,
   NOTE_COVER: coverReferences,
@@ -339,6 +349,7 @@ const REFERENCE_CHECKS: Record<StoredFileKind, (candidates: Candidate[], db: Db)
   AVATAR: userColumnReferences("avatarImage"),
   APP_ICON: userColumnReferences("appIconImage"),
   PROPOSAL_IMAGE: proposalImageReferences,
+  PROJECT_FILE: projectFileReferences,
 };
 
 // 候補のうち、どこかから参照されているもののパス。持ち主のいない（アカウントを消した）ファイルは参照なし。

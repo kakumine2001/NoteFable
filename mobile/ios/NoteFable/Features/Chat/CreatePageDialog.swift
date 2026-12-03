@@ -91,11 +91,13 @@ private struct CreatePageDialogBody: View {
                 }
             } else {
                 NotionButton(L(isFailed(job) ? "try_again" : "create_page"), kind: .primary) {
-                    app.answerExports.createPage(
-                        sessionId: sessionId,
-                        model: app.chat.state.selectedModel?.id,
-                        savedOn: createPageLocalDate()
-                    )
+                    app.aiConsent.require {
+                        app.answerExports.createPage(
+                            sessionId: sessionId,
+                            model: app.chat.state.selectedModel?.id,
+                            savedOn: createPageLocalDate()
+                        )
+                    }
                 }
                 .disabled(job == CreatePageJob.working || busy)
             }

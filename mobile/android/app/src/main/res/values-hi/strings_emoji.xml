@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">आइकन बदला नहीं जा सका। फिर से प्रयास करें।</string>
     <string name="em_loading">इमोजी लोड हो रहे हैं…</string>
     <string name="em_load_failed">इमोजी लोड नहीं हो सके।</string>
+    <string name="em_upload">अपलोड करें</string>
+    <string name="em_uploading">अपलोड हो रहा है…</string>
+    <string name="em_upload_hint">कम से कम 280 × 280 पिक्सेल की वर्गाकार इमेज सबसे अच्छी रहती है। JPEG, PNG, WebP या GIF, 4 MB तक।</string>
+    <string name="em_upload_too_large">इमेज 4 MB या उससे छोटी होनी चाहिए।</string>
+    <string name="em_upload_failed">अपलोड विफल रहा। फिर से प्रयास करें।</string>
+    <string name="em_change_icon">आइकन बदलें</string>
 </resources>
