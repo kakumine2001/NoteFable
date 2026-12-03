@@ -229,13 +229,13 @@ private struct WorkspaceWarmKey: Equatable {
 
 // MARK: - 侧边栏面板（全高贴边干净表面 + 浮动控件克制使用 Liquid Glass）
 
-private enum DrawerSection: Hashable, CaseIterable {
+private enum DrawerSection: Hashable {
     case chat
     case workspace
 }
 
 /// 现代极简侧边栏：全高贴边实色表面（不透出背后 Tab Bar），顶/底浮动交互控件克制使用 Liquid Glass；
-/// 顶部提供轻盈的 Chat / Workspace 切换（随底部标签同步，也可在侧栏内独立浏览），彻底消除双份 Projects 重复。
+/// 目录内容自动跟随原生 Liquid Glass 标签栏切换（iPhone 底部 / iPad 顶部），侧栏内不再重复放置 Chat / Workspace 切换。
 private struct DrawerPanel: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
@@ -254,10 +254,7 @@ private struct DrawerPanel: View {
         }
         .id(section)
         .nfFloatingHeader(edge: .top, solidFill: Sm.sidebar, divider: false, topFade: false) {
-            VStack(spacing: 0) {
-                header
-                sectionSwitcher
-            }
+            header
         }
         .nfFloatingHeader(edge: .bottom, solidFill: Sm.sidebar, divider: false) {
             DrawerFooter()
@@ -323,46 +320,6 @@ private struct DrawerPanel: View {
         .padding(.leading, 16)
         .padding(.trailing, 12)
         .frame(height: 54)
-    }
-
-    private var sectionSwitcher: some View {
-        VStack(spacing: 2) {
-            ForEach(DrawerSection.allCases, id: \.self) { item in
-                let selected = section == item
-                Button {
-                    if item == .chat {
-                        router.selectTab(.chat)
-                    } else {
-                        router.selectWorkspaceFromSidebar()
-                    }
-                } label: {
-                    HStack(spacing: 11) {
-                        LucideIcon(
-                            item == .chat ? Lucide.messageSquareText : Lucide.layoutGrid,
-                            size: 17,
-                            strokeWidth: 1.9,
-                            color: selected ? Sm.ink : Sm.muted
-                        )
-                        Text(item == .chat ? L("chat_mode") : L("note_mode"))
-                            .font(.nf(15.5, weight: selected ? 620 : 500))
-                            .foregroundStyle(selected ? Sm.ink : Sm.text)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 44)
-                    .background(selected ? Sm.activeRow : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.pressable(cornerRadius: 11, scale: 0.99))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("workspace_mode"))
     }
 }
 

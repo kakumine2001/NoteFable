@@ -275,36 +275,6 @@ final class AppEnvironmentTests: XCTestCase {
         await eventually { environment.notes.state.workspace == .chat && router.selectedTab == .chat }
     }
 
-    func testSidebarWorkspaceButtonClosesOpenNoteAfterSaving() async throws {
-        let environment = try makeEnvironment()
-        let router = AppRouter(app: environment)
-        XCTAssertEqual(environment.notes.state.workspace, .chat)
-
-        router.openDrawer()
-        router.selectWorkspaceFromSidebar()
-        XCTAssertFalse(router.drawerOpen)
-        await eventually { environment.notes.state.workspace == .notes && router.selectedTab == .workspace }
-
-        environment.notes.openNote("n1", title: "Draft", icon: nil, kind: .note)
-        await eventually { environment.notes.state.open?.id == "n1" }
-        environment.notes.flushEditor = { FlushResult(false, draftKept: true) }
-
-        router.openDrawer()
-        router.selectWorkspaceFromSidebar()
-        XCTAssertFalse(router.drawerOpen)
-        await eventually { environment.notes.state.notice?.kind == .unsavedDraft }
-        XCTAssertEqual(environment.notes.state.open?.id, "n1")
-        XCTAssertGreaterThan(environment.notes.leaveBlockedCount, 0)
-
-        environment.notes.flushEditor = { FlushResult(true) }
-        router.openDrawer()
-        router.selectWorkspaceFromSidebar()
-        XCTAssertFalse(router.drawerOpen)
-        await eventually { environment.notes.state.open == nil }
-        XCTAssertEqual(environment.notes.state.workspace, .notes)
-        XCTAssertEqual(router.selectedTab, .workspace)
-    }
-
     func testProjectNewChatFromOpenNoteSavesBeforeCreatingChat() async throws {
         let environment = try makeEnvironment()
         let router = AppRouter(app: environment)
