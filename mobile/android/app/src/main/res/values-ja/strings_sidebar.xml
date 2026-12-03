@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">データベースに接続できません。ローカルのPostgreSQLを起動して、もう一度お試しください。</string>
     <string name="sb_show_all_count">すべて表示 (%1$d)</string>
     <string name="sb_edit_project">プロジェクトを編集</string>
+    <string name="sb_knowledge">知識</string>
     <string name="sb_project_knowledge">プロジェクト知識</string>
     <string name="sb_add_description">説明を追加…</string>
     <string name="sb_description_optional">説明</string>

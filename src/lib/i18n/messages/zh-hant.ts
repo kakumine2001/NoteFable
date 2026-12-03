@@ -798,6 +798,7 @@ export const zhHant: Record<string, string> = {
   "Keep it.": "隨手存。",
   "Keep the original wording": "保留原文措辭",
   "Keep your chats and Workspace, and open them on any device.": "儲存你的聊天和工作區，換裝置也能開啟。",
+  "Knowledge": "知識庫",
   "Landscape": "橫向",
   "Language": "語言",
   "Language: {language}": "語言：{language}",

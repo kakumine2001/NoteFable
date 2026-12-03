@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "Database is unavailable. Start local PostgreSQL and try again.";
 "sb_show_all_count" = "Show all (%1$d)";
 "sb_edit_project" = "Edit project";
+"sb_knowledge" = "Knowledge";
 "sb_project_knowledge" = "Project knowledge";
 "sb_add_description" = "Add a description…";
 "sb_description_optional" = "Description";

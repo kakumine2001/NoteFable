@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "O banco de dados está indisponível. Inicie o PostgreSQL local e tente novamente.";
 "sb_show_all_count" = "Ver todos (%1$d)";
 "sb_edit_project" = "Editar projeto";
+"sb_knowledge" = "Conhecimento";
 "sb_project_knowledge" = "Conhecimento do projeto";
 "sb_add_description" = "Adicionar uma descrição…";
 "sb_description_optional" = "Descrição";

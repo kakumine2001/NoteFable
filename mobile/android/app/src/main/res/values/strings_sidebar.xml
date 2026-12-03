@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">Database is unavailable. Start local PostgreSQL and try again.</string>
     <string name="sb_show_all_count">Show all (%1$d)</string>
     <string name="sb_edit_project">Edit project</string>
+    <string name="sb_knowledge">Knowledge</string>
     <string name="sb_project_knowledge">Project knowledge</string>
     <string name="sb_add_description">Add a description…</string>
     <string name="sb_description_optional">Description</string>

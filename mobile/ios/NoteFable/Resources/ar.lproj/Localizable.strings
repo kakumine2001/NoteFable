@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "قاعدة البيانات غير متاحة. شغّل PostgreSQL المحلي وحاول مرة أخرى.";
 "sb_show_all_count" = "عرض الكل (%1$d)";
 "sb_edit_project" = "تعديل المشروع";
+"sb_knowledge" = "المعرفة";
 "sb_project_knowledge" = "معرفة المشروع";
 "sb_add_description" = "أضف وصفاً…";
 "sb_description_optional" = "الوصف";

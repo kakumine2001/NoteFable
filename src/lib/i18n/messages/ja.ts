@@ -1438,6 +1438,7 @@ export const ja: Record<string, string> = {
   "Description": "説明",
   "What is this project about? (optional)": "このプロジェクトについて（任意）",
   "Add a description…": "説明を追加…",
+  "Knowledge": "知識",
   "Project knowledge": "プロジェクト知識",
   "Add standing instructions for every chat in this project…": "このプロジェクトのチャット共通の指示を追加…",
   "{files} files · {pages} pages": "ファイル{files}件 · ページ{pages}件",

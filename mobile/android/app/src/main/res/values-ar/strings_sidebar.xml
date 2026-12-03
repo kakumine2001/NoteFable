@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">قاعدة البيانات غير متاحة. شغّل PostgreSQL المحلي وحاول مرة أخرى.</string>
     <string name="sb_show_all_count">عرض الكل (%1$d)</string>
     <string name="sb_edit_project">تعديل المشروع</string>
+    <string name="sb_knowledge">المعرفة</string>
     <string name="sb_project_knowledge">معرفة المشروع</string>
     <string name="sb_add_description">أضف وصفاً…</string>
     <string name="sb_description_optional">الوصف</string>

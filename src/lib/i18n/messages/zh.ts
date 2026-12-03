@@ -1447,6 +1447,7 @@ export const zh: Record<string, string> = {
   "Description": "简介",
   "What is this project about? (optional)": "这个项目是关于什么的？（可选）",
   "Add a description…": "添加项目简介…",
+  "Knowledge": "知识库",
   "Project knowledge": "项目知识库",
   "Add standing instructions for every chat in this project…": "为此项目中的所有聊天添加长期指令…",
   "{files} files · {pages} pages": "{files} 个文件 · {pages} 个页面",

@@ -2,9 +2,9 @@ import SwiftUI
 
 /// 聊天的浮动顶栏（#195 Phase 2a，iOS 26 Liquid Glass）：由 `ChatWorkspace` 用 `nfFloatingHeader(edge: .top)` 浮在消息上面，
 /// 消息从下面滚过去。高度在任何状态下都是 56（空白、读取中、发送中、有没有标题和“…”都一样），顶部安全区不会变，列表不跳。
-/// - 行首：玻璃圆的菜单（44，图标 20），打开侧栏。
+/// - 行首：玻璃圆的菜单（44，图标 20），打开侧栏；属于项目的普通聊天页旁边另带一颗圆形项目徽章键一键回到项目主页。
 /// - 正中：有标题时是玻璃胶囊（`ChatSessionCapsule`）：这段聊天的图标（表情，没设时是 MessageSquareText）+ 标题，只显示、不能点
-///   （换模型只在输入栏的模型按钮）。标题放得下时居中对齐；放不下时只让出各自按钮的宽度。
+///   （换模型只在输入栏的模型按钮）。标题放得下时居中对齐；放不下时只让出各自按钮的宽度。空白首页、项目总览和项目主页居中留空。
 /// - 行尾：玻璃圆的“新建聊天”与独立圆形系统原生 Liquid Glass `Menu`“…”（放在 `GlassEffectContainer` 外，避免 FORUM 826863 收起闪烁）。
 @MainActor
 struct ChatTopBar: View {
@@ -15,10 +15,6 @@ struct ChatTopBar: View {
     let session: SessionSummary?
     /// 行尾的“新建聊天”（和“…”）：空白首页或项目页不显示。
     let showTrailing: Bool
-    /// 当前项目主页或项目总览状态。
-    var projectSurface: ProjectSurface? = nil
-    /// 项目主页对应的项目（仅在 `.hub` 时非 nil）。
-    var hubProject: ChatProjectSummary? = nil
     /// 当前会话所属的项目（仅在普通聊天页非 nil，用于顶栏一键回到项目主页）。
     var sessionProject: ChatProjectSummary? = nil
 
@@ -34,9 +30,9 @@ struct ChatTopBar: View {
         let chat = app.chat.state
         // 截图钩子只在这段聊天的消息读完后动手。
         let messagesReady = !chat.messagesLoading && !chat.messages.isEmpty
-        let capsuleAvailable = title != nil && projectSurface == nil
+        let capsuleAvailable = title != nil
         let showsSidebarToggle = !router.isSidebarDockedVisible
-        let showsProjectBackChip = projectSurface == nil && sessionProject != nil
+        let showsProjectBackChip = sessionProject != nil
         let leadingButtonsCount = (showsSidebarToggle ? 1 : 0) + (showsProjectBackChip ? 1 : 0)
         let leadingReserve: CGFloat = leadingButtonsCount > 0
             ? CGFloat(leadingButtonsCount) * NFChromeMetrics.control + CGFloat(leadingButtonsCount) * NFChromeMetrics.gap
@@ -86,44 +82,7 @@ struct ChatTopBar: View {
                 }
             }
             ZStack {
-                if let hubProject {
-                    Button {
-                        router.openProjectsOverview()
-                    } label: {
-                        HStack(spacing: 7) {
-                            LucideIcon(Lucide.chevronLeft, size: 15, strokeWidth: 2, color: chromePath.secondaryInk)
-                            ProjectBadge(icon: hubProject.icon, color: hubProject.color, size: .sm)
-                            Text(hubProject.name)
-                                .font(.nf(15, weight: 600))
-                                .foregroundStyle(chromePath.primaryInk)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .padding(.leading, 10)
-                        .padding(.trailing, 14)
-                        .frame(height: NFChromeMetrics.control)
-                        .nfGlassBackground(.interactive, in: Capsule(), solidFill: Sm.surface, stroke: Sm.borderStrong)
-                        .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.leading, leadingReserve)
-                    .padding(.trailing, max(trailingReserve, NFChromeMetrics.gap))
-                    .accessibilityLabel("\(L("projects")) · \(hubProject.name)")
-                } else if projectSurface != nil {
-                    HStack(spacing: 8) {
-                        LucideIcon(Lucide.folder, size: 17, strokeWidth: 1.9, color: chromePath.secondaryInk)
-                        Text(L("projects"))
-                            .font(.nf(15, weight: 600))
-                            .foregroundStyle(chromePath.primaryInk)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: NFChromeMetrics.control)
-                    .nfGlassBackground(.regular, in: Capsule(), solidFill: Sm.surface, stroke: Sm.borderStrong)
-                    .nfChromeShadow(NFChromeMetrics.controlShadow, radius: 6, y: 2)
-                    .padding(.horizontal, leadingReserve)
-                    .accessibilityAddTraits(.isHeader)
-                } else if let title {
+                if let title {
                     // 放得下完整标题时两边让出同样的宽度，胶囊在整条栏的正中；放不下（窄窗口、长标题）时
                     // 两边只让出各自按钮的宽度，标题多占一些再省略。
                     ViewThatFits(in: .horizontal) {

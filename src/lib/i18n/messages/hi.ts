@@ -1437,6 +1437,7 @@ export const hi: Record<string, string> = {
   "Description": "विवरण",
   "What is this project about? (optional)": "यह प्रोजेक्ट किस बारे में है? (वैकल्पिक)",
   "Add a description…": "विवरण जोड़ें…",
+  "Knowledge": "जानकारी",
   "Project knowledge": "प्रोजेक्ट जानकारी",
   "Add standing instructions for every chat in this project…": "इस प्रोजेक्ट की हर चैट के लिए स्थायी निर्देश जोड़ें…",
   "{files} files · {pages} pages": "{files} फ़ाइलें · {pages} पेज",

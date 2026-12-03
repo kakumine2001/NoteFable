@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "База данных недоступна. Запустите локальный PostgreSQL и попробуйте ещё раз.";
 "sb_show_all_count" = "Показать все (%1$d)";
 "sb_edit_project" = "Редактировать проект";
+"sb_knowledge" = "База знаний";
 "sb_project_knowledge" = "База знаний проекта";
 "sb_add_description" = "Добавить описание…";
 "sb_description_optional" = "Описание";
