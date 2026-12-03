@@ -3,6 +3,7 @@ package com.kakumine.notefable.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -66,6 +67,26 @@ class EmojiCatalogTest {
         recent = pushRecentEmoji(recent, "e10")
         assertEquals("e10", recent.first())
         assertEquals(1, recent.count { it == "e10" })
+    }
+
+    @Test
+    fun `cachedFor returns parsed catalog synchronously for the active locale and misses after locale switch`() {
+        var reads = 0
+        val read = {
+            reads++
+            json
+        }
+        val first = EmojiCatalog.load("zh-Hant", read)
+        assertSame(first, EmojiCatalog.cachedFor("zh-Hant"))
+        assertNull(EmojiCatalog.cachedFor("ja"))
+        val again = EmojiCatalog.load("zh-Hant", read)
+        assertSame(first, again)
+        assertEquals(1, reads)
+
+        val ja = EmojiCatalog.load("ja", read)
+        assertSame(ja, EmojiCatalog.cachedFor("ja"))
+        assertNull(EmojiCatalog.cachedFor("zh-Hant"))
+        assertEquals(2, reads)
     }
 
     @Test

@@ -105,12 +105,17 @@ final class EmojiCatalogTests: XCTestCase {
         }
         // 缓存是全局的，用别的测试不会用的语言。
         let first = try EmojiCatalog.load(locale: "zh-Hant", read: read, supported: { _ in true })
+        XCTAssertEqual(EmojiCatalog.cached(for: "zh-Hant")?.emojis, first.emojis)
+        XCTAssertNil(EmojiCatalog.cached(for: "ja"))
         let again = try EmojiCatalog.load(locale: "zh-Hant", read: read, supported: { _ in true })
         XCTAssertEqual(reads, 1)
         XCTAssertEqual(first.emojis, again.emojis)
         XCTAssertEqual(first.find("1f408")?.names, ["貓"])
         // 换了语言：重新解析，换掉缓存。
-        XCTAssertEqual(try EmojiCatalog.load(locale: "ja", read: read, supported: { _ in true }).find("1f408")?.names, ["ねこ"])
+        let ja = try EmojiCatalog.load(locale: "ja", read: read, supported: { _ in true })
+        XCTAssertEqual(ja.find("1f408")?.names, ["ねこ"])
+        XCTAssertEqual(EmojiCatalog.cached(for: "ja")?.emojis, ja.emojis)
+        XCTAssertNil(EmojiCatalog.cached(for: "zh-Hant"))
         XCTAssertEqual(reads, 2)
     }
 
