@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "資料庫不可用，請啟動本地 PostgreSQL 後重試。";
 "sb_show_all_count" = "檢視全部 (%1$d)";
 "sb_edit_project" = "編輯專案";
+"sb_knowledge" = "知識庫";
 "sb_project_knowledge" = "專案知識庫";
 "sb_add_description" = "新增專案簡介…";
 "sb_description_optional" = "簡介";

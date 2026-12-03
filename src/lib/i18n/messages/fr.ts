@@ -1437,6 +1437,7 @@ export const fr: Record<string, string> = {
   "Description": "Description",
   "What is this project about? (optional)": "Quel est l’objet de ce projet ? (facultatif)",
   "Add a description…": "Ajouter une description…",
+  "Knowledge": "Connaissances",
   "Project knowledge": "Connaissances du projet",
   "Add standing instructions for every chat in this project…": "Ajoutez des instructions permanentes pour chaque discussion de ce projet…",
   "{files} files · {pages} pages": "{files} fichiers · {pages} pages",

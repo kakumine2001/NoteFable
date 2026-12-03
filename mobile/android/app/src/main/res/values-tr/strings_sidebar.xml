@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">Veritabanına ulaşılamıyor. Yerel PostgreSQL hizmetini başlatıp tekrar deneyin.</string>
     <string name="sb_show_all_count">Tümünü göster (%1$d)</string>
     <string name="sb_edit_project">Projeyi düzenle</string>
+    <string name="sb_knowledge">Bilgi</string>
     <string name="sb_project_knowledge">Proje bilgisi</string>
     <string name="sb_add_description">Açıklama ekle…</string>
     <string name="sb_description_optional">Açıklama</string>

@@ -1437,6 +1437,7 @@ export const ru: Record<string, string> = {
   "Description": "Описание",
   "What is this project about? (optional)": "О чём этот проект? (необязательно)",
   "Add a description…": "Добавить описание…",
+  "Knowledge": "База знаний",
   "Project knowledge": "База знаний проекта",
   "Add standing instructions for every chat in this project…": "Добавьте постоянные инструкции для всех чатов в этом проекте…",
   "{files} files · {pages} pages": "Файлов: {files} · Страниц: {pages}",

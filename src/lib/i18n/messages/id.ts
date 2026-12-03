@@ -1437,6 +1437,7 @@ export const id: Record<string, string> = {
   "Description": "Deskripsi",
   "What is this project about? (optional)": "Proyek ini tentang apa? (opsional)",
   "Add a description…": "Tambahkan deskripsi…",
+  "Knowledge": "Pengetahuan",
   "Project knowledge": "Pengetahuan proyek",
   "Add standing instructions for every chat in this project…": "Tambahkan instruksi tetap untuk setiap chat di proyek ini…",
   "{files} files · {pages} pages": "{files} file · {pages} halaman",

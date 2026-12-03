@@ -1437,6 +1437,7 @@ export const ptBR: Record<string, string> = {
   "Description": "Descrição",
   "What is this project about? (optional)": "Sobre o que é este projeto? (opcional)",
   "Add a description…": "Adicionar uma descrição…",
+  "Knowledge": "Conhecimento",
   "Project knowledge": "Conhecimento do projeto",
   "Add standing instructions for every chat in this project…": "Adicione instruções fixas para todos os chats deste projeto…",
   "{files} files · {pages} pages": "{files} arquivos · {pages} páginas",

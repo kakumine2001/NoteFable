@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 struct ProjectKnowledgeSheet: View {
     let project: ChatProjectSummary
     let detail: ChatProjectDetail
-    let initialShowPicker: Bool
     let onClose: () -> Void
     let onDetailUpdated: (ChatProjectDetail) -> Void
     let onOpenNote: (String) -> Void
@@ -16,7 +15,7 @@ struct ProjectKnowledgeSheet: View {
     @State private var selectedNotes: [ChatProjectNote]
     @State private var allPages: [ChatProjectNote]? = nil
     @State private var pagesLoading = false
-    @State private var showPicker: Bool
+    @State private var showPicker = false
     @State private var filter = ""
     @State private var fileImporterOpen = false
     @State private var uploading = false
@@ -27,20 +26,17 @@ struct ProjectKnowledgeSheet: View {
     init(
         project: ChatProjectSummary,
         detail: ChatProjectDetail,
-        initialShowPicker: Bool = false,
         onClose: @escaping () -> Void,
         onDetailUpdated: @escaping (ChatProjectDetail) -> Void,
         onOpenNote: @escaping (String) -> Void
     ) {
         self.project = project
         self.detail = detail
-        self.initialShowPicker = initialShowPicker
         self.onClose = onClose
         self.onDetailUpdated = onDetailUpdated
         self.onOpenNote = onOpenNote
         self._files = State(initialValue: detail.files)
         self._selectedNotes = State(initialValue: detail.notes)
-        self._showPicker = State(initialValue: initialShowPicker)
     }
 
     private static let allowedTypes: [UTType] = [
@@ -267,28 +263,13 @@ struct ProjectKnowledgeSheet: View {
     }
 
     private func fileRow(_ file: ChatProjectFileSummary) -> some View {
-        let isPdf = file.mimeType == "application/pdf" || file.filename.lowercased().hasSuffix(".pdf")
-        let tagColor: Color = file.isImage
-            ? Color(light: 0xFF059669, dark: 0xFF34D399)
-            : isPdf ? Color(light: 0xFFDC2626, dark: 0xFFF87171) : Color(light: 0xFF2563EB, dark: 0xFF60A5FA)
         let downloadUrl = "/api/chat-projects/\(ApiUrl.encode(project.id))/files/\(ApiUrl.encode(file.id))?name=\(ApiUrl.encode(file.filename))"
         return HStack(spacing: 10) {
             Button {
                 NoteFileDownloader.download(downloadUrl, app: app, anchor: nil)
             } label: {
                 HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(tagColor.opacity(0.14))
-                        if file.isImage {
-                            LucideIcon(Lucide.image, size: 15, color: tagColor)
-                        } else {
-                            Text(isPdf ? "PDF" : "TXT")
-                                .font(.nf(10, weight: 700))
-                                .foregroundStyle(tagColor)
-                        }
-                    }
-                    .frame(width: 32, height: 32)
+                    projectFileKindBadge(file)
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(file.filename)
@@ -473,6 +454,25 @@ struct ProjectKnowledgeSheet: View {
             }
         }
     }
+}
+
+func projectFileKindBadge(_ file: ChatProjectFileSummary) -> some View {
+    let isPdf = file.mimeType == "application/pdf" || file.filename.lowercased().hasSuffix(".pdf")
+    let tagColor: Color = file.isImage
+        ? Color(light: 0xFF059669, dark: 0xFF34D399)
+        : isPdf ? Color(light: 0xFFDC2626, dark: 0xFFF87171) : Color(light: 0xFF2563EB, dark: 0xFF60A5FA)
+    return ZStack {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(tagColor.opacity(0.14))
+        if file.isImage {
+            LucideIcon(Lucide.image, size: 15, color: tagColor)
+        } else {
+            Text(isPdf ? "PDF" : "TXT")
+                .font(.nf(10, weight: 700))
+                .foregroundStyle(tagColor)
+        }
+    }
+    .frame(width: 32, height: 32)
 }
 
 @ViewBuilder

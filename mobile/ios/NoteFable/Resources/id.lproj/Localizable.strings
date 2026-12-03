@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "Database tidak tersedia. Jalankan PostgreSQL lokal lalu coba lagi.";
 "sb_show_all_count" = "Lihat semua (%1$d)";
 "sb_edit_project" = "Edit proyek";
+"sb_knowledge" = "Pengetahuan";
 "sb_project_knowledge" = "Pengetahuan proyek";
 "sb_add_description" = "Tambahkan deskripsi…";
 "sb_description_optional" = "Deskripsi";

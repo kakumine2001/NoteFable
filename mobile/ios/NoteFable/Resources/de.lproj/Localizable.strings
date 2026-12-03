@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "Datenbank nicht erreichbar. Starte dein lokales PostgreSQL und versuche es erneut.";
 "sb_show_all_count" = "Alle anzeigen (%1$d)";
 "sb_edit_project" = "Projekt bearbeiten";
+"sb_knowledge" = "Wissen";
 "sb_project_knowledge" = "Projektwissen";
 "sb_add_description" = "Beschreibung hinzufügen…";
 "sb_description_optional" = "Beschreibung";

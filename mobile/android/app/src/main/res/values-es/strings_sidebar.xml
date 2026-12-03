@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">La base de datos no está disponible. Inicia PostgreSQL local e inténtalo de nuevo.</string>
     <string name="sb_show_all_count">Ver todos (%1$d)</string>
     <string name="sb_edit_project">Editar proyecto</string>
+    <string name="sb_knowledge">Conocimiento</string>
     <string name="sb_project_knowledge">Conocimiento del proyecto</string>
     <string name="sb_add_description">Añadir una descripción…</string>
     <string name="sb_description_optional">Descripción</string>

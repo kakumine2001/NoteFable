@@ -1437,6 +1437,7 @@ export const vi: Record<string, string> = {
   "Description": "Mô tả",
   "What is this project about? (optional)": "Dự án này về nội dung gì? (tùy chọn)",
   "Add a description…": "Thêm mô tả…",
+  "Knowledge": "Kiến thức",
   "Project knowledge": "Kiến thức dự án",
   "Add standing instructions for every chat in this project…": "Thêm hướng dẫn cố định cho mọi cuộc trò chuyện trong dự án này…",
   "{files} files · {pages} pages": "{files} tệp · {pages} trang",

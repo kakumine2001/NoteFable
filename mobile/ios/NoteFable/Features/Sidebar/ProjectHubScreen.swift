@@ -2,24 +2,24 @@ import SwiftUI
 
 private enum HubTab: Equatable {
     case chats
-    case pages
+    case knowledge
 }
 
 private enum HubSheet: Identifiable {
     case instructions
-    case knowledge(showPicker: Bool)
+    case knowledge
     case edit
 
     var id: String {
         switch self {
         case .instructions: return "instructions"
-        case .knowledge(let picker): return picker ? "knowledge-picker" : "knowledge"
+        case .knowledge: return "knowledge"
         case .edit: return "edit"
         }
     }
 }
 
-/// 独立项目主页（英雄头 + 长期指令 / 项目知识库双卡片 + Chats / Pages 标签页）。
+/// 独立项目主页（英雄头 + 长期指令卡 + Chats / 知识库标签页）。
 @MainActor
 struct ProjectHubView: View {
     let project: ChatProjectSummary
@@ -40,14 +40,6 @@ struct ProjectHubView: View {
         let files = detail?.files ?? []
         let notes = detail?.notes ?? []
         let knowledgeCount = detail != nil ? (files.count + notes.count) : (project.fileCount + project.noteCount)
-        let effectiveDetail = detail ?? ChatProjectDetail(
-            id: project.id,
-            name: project.name,
-            description: project.description,
-            icon: project.icon,
-            color: project.color,
-            pinned: project.pinned
-        )
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 16) {
@@ -59,6 +51,7 @@ struct ProjectHubView: View {
                             .font(.nf(22, weight: 740))
                             .foregroundStyle(Sm.ink)
                             .lineLimit(2)
+                            .accessibilityAddTraits(.isHeader)
                         if let desc = project.description, !desc.isEmpty {
                             Button {
                                 sheet = .edit
@@ -104,12 +97,18 @@ struct ProjectHubView: View {
                             Button { sheet = .edit } label: {
                                 NFMenuLabel(title: L("sb_edit_project"), icon: Lucide.pencil)
                             }
-                            Button { sheet = .instructions } label: {
+                            Button {
+                                if detail != nil { sheet = .instructions }
+                            } label: {
                                 NFMenuLabel(title: L("sb_instructions"), icon: Lucide.slidersHorizontal)
                             }
-                            Button { sheet = .knowledge(showPicker: false) } label: {
+                            .disabled(detail == nil)
+                            Button {
+                                if detail != nil { sheet = .knowledge }
+                            } label: {
                                 NFMenuLabel(title: L("sb_project_knowledge"), icon: Lucide.bookOpen)
                             }
+                            .disabled(detail == nil)
                             Divider()
                             Button(role: .destructive) { confirmDelete = true } label: {
                                 NFMenuLabel(title: L("delete_project"), icon: Lucide.trash2)
@@ -124,37 +123,14 @@ struct ProjectHubView: View {
                     }
                 }
 
-                // Side-by-side Context Cards
-                HStack(alignment: .top, spacing: 10) {
-                    contextCard(
-                        icon: Lucide.slidersHorizontal,
-                        title: L("sb_instructions"),
-                        preview: (loading && detail == nil)
-                            ? L("sb_loading")
-                            : ((detail?.instructions).flatMap { $0.isEmpty ? nil : $0 } ?? L("sb_instructions_empty")),
-                        chips: []
-                    ) {
-                        LucideIcon(Lucide.chevronRight, size: 14, color: Sm.faint)
-                    } action: {
-                        sheet = .instructions
-                    }
-
-                    let chips: [String] = detail == nil ? [] : (
-                        files.prefix(2).map(\.filename)
-                        + notes.prefix(max(0, 2 - files.count)).map { $0.title.isEmpty ? untitled : $0.title }
-                    )
-                    contextCard(
-                        icon: Lucide.bookOpen,
-                        title: L("sb_project_knowledge"),
-                        preview: knowledgeCount > 0
-                            ? L("sb_files_and_pages", detail != nil ? files.count : project.fileCount, detail != nil ? notes.count : project.noteCount)
-                            : L("sb_knowledge_empty"),
-                        chips: chips
-                    ) {
-                        NotesCountPill(count: knowledgeCount)
-                    } action: {
-                        sheet = .knowledge(showPicker: false)
-                    }
+                // Full-width Instructions card
+                instructionsCard(
+                    preview: (loading && detail == nil)
+                        ? L("sb_loading")
+                        : ((detail?.instructions).flatMap { $0.isEmpty ? nil : $0 } ?? L("sb_instructions_empty")),
+                    enabled: detail != nil
+                ) {
+                    if detail != nil { sheet = .instructions }
                 }
 
                 if let loadError {
@@ -169,17 +145,17 @@ struct ProjectHubView: View {
                         tabPill(title: L("chats"), count: projectSessions.count, active: tab == .chats) {
                             tab = .chats
                         }
-                        tabPill(title: L("pg_pages"), count: detail != nil ? notes.count : project.noteCount, active: tab == .pages) {
-                            tab = .pages
+                        tabPill(title: L("sb_knowledge"), count: knowledgeCount, active: tab == .knowledge) {
+                            tab = .knowledge
                         }
                         Spacer(minLength: 0)
-                        if tab == .pages {
+                        if tab == .knowledge, detail != nil {
                             Button {
-                                sheet = .knowledge(showPicker: true)
+                                sheet = .knowledge
                             } label: {
                                 HStack(spacing: 4) {
                                     LucideIcon(Lucide.plus, size: 14, color: Sm.muted)
-                                    Text(L("sb_add_from_workspace"))
+                                    Text(L("attach_add"))
                                         .font(.nf(12.5, weight: 550))
                                         .foregroundStyle(Sm.muted)
                                 }
@@ -245,19 +221,50 @@ struct ProjectHubView: View {
                         Spinner(size: 18)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
-                    } else if notes.isEmpty {
+                    } else if detail == nil {
+                        EmptyView()
+                    } else if files.isEmpty && notes.isEmpty {
                         VStack(spacing: 10) {
-                            Text(L("sb_no_linked_pages"))
+                            Text(L("sb_knowledge_empty_hint"))
                                 .font(.nf(14))
                                 .foregroundStyle(Sm.muted)
-                            NotionButton(L("sb_add_from_workspace")) {
-                                sheet = .knowledge(showPicker: true)
+                                .multilineTextAlignment(.center)
+                            NotionButton(L("attach_add")) {
+                                sheet = .knowledge
                             }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                     } else {
                         VStack(spacing: 2) {
+                            ForEach(files) { file in
+                                let sizeText = formatBytesCompact(file.size)
+                                let downloadUrl = "/api/chat-projects/\(ApiUrl.encode(project.id))/files/\(ApiUrl.encode(file.id))?name=\(ApiUrl.encode(file.filename))"
+                                Button {
+                                    NoteFileDownloader.download(downloadUrl, app: app, anchor: nil)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        projectFileKindBadge(file)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(file.filename)
+                                                .font(.nf(15, weight: 500))
+                                                .foregroundStyle(Sm.ink)
+                                                .lineLimit(1)
+                                            Text(file.isImage ? "\(sizeText) · \(L("sb_image_label"))" : sizeText)
+                                                .font(.nf(12))
+                                                .foregroundStyle(Sm.muted)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                        LucideIcon(Lucide.download, size: 14, color: Sm.faint)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 10)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.pressable(cornerRadius: 11))
+                                .accessibilityLabel(L("sb_download_name", file.filename))
+                            }
                             ForEach(notes) { note in
                                 let kindLabel = L(pageKindLabel(note.kind))
                                 let ago = formatShortRelativeTime(note.updatedAt)
@@ -295,44 +302,59 @@ struct ProjectHubView: View {
             .frame(maxWidth: .infinity)
         }
         .task(id: project.id) {
+            detail = nil
+            tab = .chats
+            sheet = nil
+            confirmDelete = false
             loading = true
             loadError = nil
-            switch await app.sidebar.loadProjectDetail(project.id) {
+            let result = await app.sidebar.loadProjectDetail(project.id)
+            guard !Task.isCancelled else { return }
+            switch result {
             case .success(let loaded): detail = loaded
             case .failure(let error): loadError = SidebarError.of(error, "sb_err_load_project_settings")
             }
             loading = false
         }
+        .task(id: "\(ScreenshotHooks.sceneTick)-\(project.id)-\(loading)") {
+            guard ScreenshotHooks.isActive, !loading else { return }
+            if ScreenshotHooks.consume(.projectHub) {
+                ScreenshotHooks.markReady(.projectHub)
+            }
+        }
         .sheet(item: $sheet) { active in
             switch active {
             case .instructions:
-                ProjectInstructionsSheet(
-                    project: project,
-                    initial: effectiveDetail.instructions ?? "",
-                    onClose: { sheet = nil },
-                    onSave: { nextText in
-                        let err = await app.sidebar.saveProjectSettings(
-                            project.id,
-                            ProjectSettingsChanges(instructions: nextText, noteIds: nil)
-                        )
-                        if err == nil {
-                            var updated = effectiveDetail
-                            let trimmed = ApiText.trim(nextText)
-                            updated.instructions = trimmed.isEmpty ? nil : trimmed
-                            detail = updated
+                if let current = detail {
+                    ProjectInstructionsSheet(
+                        project: project,
+                        initial: current.instructions ?? "",
+                        onClose: { sheet = nil },
+                        onSave: { nextText in
+                            let err = await app.sidebar.saveProjectSettings(
+                                project.id,
+                                ProjectSettingsChanges(instructions: nextText, noteIds: nil)
+                            )
+                            if err == nil {
+                                var updated = detail ?? current
+                                let trimmed = ApiText.trim(nextText)
+                                updated.instructions = trimmed.isEmpty ? nil : trimmed
+                                detail = updated
+                            }
+                            return err
                         }
-                        return err
-                    }
-                )
-            case .knowledge(let showPicker):
-                ProjectKnowledgeSheet(
-                    project: project,
-                    detail: effectiveDetail,
-                    initialShowPicker: showPicker,
-                    onClose: { sheet = nil },
-                    onDetailUpdated: { detail = $0 },
-                    onOpenNote: { id in router.openNote(id) }
-                )
+                    )
+                }
+            case .knowledge:
+                if let current = detail {
+                    ProjectKnowledgeSheet(
+                        project: project,
+                        detail: current,
+                        onClose: { sheet = nil },
+                        onDetailUpdated: { detail = $0 },
+                        onOpenNote: { id in router.openNote(id) }
+                    )
+                }
             case .edit:
                 ProjectEditorDialog(
                     project: project,
@@ -376,52 +398,34 @@ struct ProjectHubView: View {
         }
     }
 
-    private func contextCard<Trailing: View>(
-        icon: [String],
-        title: String,
-        preview: String,
-        chips: [String],
-        @ViewBuilder trailing: () -> Trailing,
-        action: @escaping () -> Void
-    ) -> some View {
+    private func instructionsCard(preview: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    LucideIcon(icon, size: 14, strokeWidth: 2, color: Sm.ink)
-                    Text(title)
+                    LucideIcon(Lucide.slidersHorizontal, size: 14, strokeWidth: 2, color: Sm.ink)
+                    Text(L("sb_instructions"))
                         .font(.nf(13.5, weight: 650))
                         .foregroundStyle(Sm.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    trailing()
+                    LucideIcon(Lucide.chevronRight, size: 14, color: Sm.faint)
                 }
                 Text(preview)
                     .font(.nf(12.5))
                     .foregroundStyle(Sm.muted)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                if !chips.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(Array(chips.enumerated()), id: \.offset) { _, label in
-                            Text(label)
-                                .font(.nf(11))
-                                .foregroundStyle(Sm.text)
-                                .lineLimit(1)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Sm.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
-                        }
-                    }
-                }
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(Sm.sidebar, in: shape)
             .overlay(shape.strokeBorder(Sm.border, lineWidth: 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
     private func tabPill(title: String, count: Int, active: Bool, action: @escaping () -> Void) -> some View {
@@ -471,6 +475,7 @@ struct ProjectsOverviewView: View {
                         Text(L("projects"))
                             .font(.nf(24, weight: 750))
                             .foregroundStyle(Sm.ink)
+                            .accessibilityAddTraits(.isHeader)
                         Text(L("sb_projects_subtitle"))
                             .font(.nf(13.5))
                             .foregroundStyle(Sm.muted)

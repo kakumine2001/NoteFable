@@ -640,6 +640,7 @@
 "sb_err_create_chat" = "डेटाबेस उपलब्ध नहीं है। लोकल PostgreSQL शुरू करें और फिर से प्रयास करें।";
 "sb_show_all_count" = "सभी देखें (%1$d)";
 "sb_edit_project" = "प्रोजेक्ट संपादित करें";
+"sb_knowledge" = "जानकारी";
 "sb_project_knowledge" = "प्रोजेक्ट जानकारी";
 "sb_add_description" = "विवरण जोड़ें…";
 "sb_description_optional" = "विवरण";

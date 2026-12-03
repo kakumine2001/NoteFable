@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">Không thể kết nối cơ sở dữ liệu. Hãy khởi động PostgreSQL cục bộ và thử lại.</string>
     <string name="sb_show_all_count">Xem tất cả (%1$d)</string>
     <string name="sb_edit_project">Chỉnh sửa dự án</string>
+    <string name="sb_knowledge">Kiến thức</string>
     <string name="sb_project_knowledge">Kiến thức dự án</string>
     <string name="sb_add_description">Thêm mô tả…</string>
     <string name="sb_description_optional">Mô tả</string>

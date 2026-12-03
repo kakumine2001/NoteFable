@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">Database tidak tersedia. Jalankan PostgreSQL lokal lalu coba lagi.</string>
     <string name="sb_show_all_count">Lihat semua (%1$d)</string>
     <string name="sb_edit_project">Edit proyek</string>
+    <string name="sb_knowledge">Pengetahuan</string>
     <string name="sb_project_knowledge">Pengetahuan proyek</string>
     <string name="sb_add_description">Tambahkan deskripsi…</string>
     <string name="sb_description_optional">Deskripsi</string>

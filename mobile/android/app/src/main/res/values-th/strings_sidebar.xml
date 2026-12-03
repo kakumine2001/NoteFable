@@ -54,6 +54,7 @@
     <string name="sb_err_create_chat">ไม่สามารถเชื่อมต่อฐานข้อมูลได้ กรุณาเปิด PostgreSQL ในเครื่องแล้วลองอีกครั้ง</string>
     <string name="sb_show_all_count">ดูทั้งหมด (%1$d)</string>
     <string name="sb_edit_project">แก้ไขโปรเจกต์</string>
+    <string name="sb_knowledge">คลังข้อมูล</string>
     <string name="sb_project_knowledge">คลังข้อมูลโปรเจกต์</string>
     <string name="sb_add_description">เพิ่มคำอธิบาย…</string>
     <string name="sb_description_optional">คำอธิบาย</string>

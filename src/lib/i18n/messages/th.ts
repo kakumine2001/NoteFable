@@ -1437,6 +1437,7 @@ export const th: Record<string, string> = {
   "Description": "คำอธิบาย",
   "What is this project about? (optional)": "โปรเจกต์นี้เกี่ยวกับอะไร? (ไม่บังคับ)",
   "Add a description…": "เพิ่มคำอธิบาย…",
+  "Knowledge": "คลังข้อมูล",
   "Project knowledge": "คลังข้อมูลโปรเจกต์",
   "Add standing instructions for every chat in this project…": "เพิ่มคำสั่งประจำสำหรับทุกแชทในโปรเจกต์นี้…",
   "{files} files · {pages} pages": "{files} ไฟล์ · {pages} หน้า",
