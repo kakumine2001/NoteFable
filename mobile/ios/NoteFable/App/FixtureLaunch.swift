@@ -62,7 +62,8 @@ final class FixtureLaunch {
         let scenes = rawBatch.isEmpty ? [singleScene] : rawBatch
         let rawAckDir = args.string(forKey: "NFFixtureAckDir")?.trimmingCharacters(in: .whitespacesAndNewlines)
         let ackDirectory = (rawAckDir?.isEmpty == false) ? URL(fileURLWithPath: rawAckDir!, isDirectory: true) : nil
-        let defaultAccount: FixtureCatalog.Account = (scenes == [.signIn]) ? .guest : .signedIn
+        let guestScenes: Set<ScreenshotScene> = [.signIn, .drawerGuest]
+        let defaultAccount: FixtureCatalog.Account = (!scenes.isEmpty && scenes.allSatisfy(guestScenes.contains)) ? .guest : .signedIn
         let account = args.string(forKey: "NFFixtureAccount").flatMap(FixtureCatalog.Account.init(rawValue:)) ?? defaultAccount
         let rawLang = args.string(forKey: "NFFixtureAppLanguage")?.trimmingCharacters(in: .whitespacesAndNewlines)
         let appLanguage = (rawLang?.isEmpty == false) ? rawLang : nil
@@ -386,7 +387,7 @@ final class FixtureLaunch {
             try? await Task.sleep(for: .milliseconds(1000))
             return replaced && app.chat.state.sending
 
-        case .drawer:
+        case .drawer, .drawerGuest:
             router.selectTab(.chat)
             if app.chat.state.activeSessionId != FixtureCatalog.IDs.kyotoSession || app.chat.state.messages.isEmpty {
                 app.chat.openSession(FixtureCatalog.IDs.kyotoSession)
@@ -396,6 +397,7 @@ final class FixtureLaunch {
                     && app.chat.state.activeSessionId == FixtureCatalog.IDs.kyotoSession
                     && !app.chat.state.messagesLoading
                     && !app.chat.state.messages.isEmpty
+                    && (target != .drawerGuest || (app.account.state.configured && app.account.state.user == nil))
             }
             router.openSidebar()
             return chatLoaded && router.isSidebarVisible

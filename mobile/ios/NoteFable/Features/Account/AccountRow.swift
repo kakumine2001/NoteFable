@@ -97,15 +97,16 @@ struct SignInButton: View {
                         .font(.nf(15, weight: 560))
                         .foregroundStyle(ink)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity)
-                .frame(height: 42)
+                .frame(height: NFChromeMetrics.control)
                 .nfGlassBackground(.interactive, in: Capsule(), solidFill: Sm.surface, stroke: Sm.border)
             }
             .buttonStyle(.pressable(
                 pressedBackground: nil,
-                cornerRadius: 21,
+                cornerRadius: NFChromeMetrics.control / 2,
                 scale: chromePath == .native ? 1 : 0.97
             ))
         } else if subtle {
