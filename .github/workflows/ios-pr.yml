@@ -144,6 +144,9 @@ jobs:
           set -e
           (( xcode_rc == 0 ))
           grep -Eq '^\*\* BUILD SUCCEEDED \*\*$' build.log
+          privacy_manifest=build/DerivedData/Build/Products/Debug-iphonesimulator/NoteFable.app/PrivacyInfo.xcprivacy
+          test -f "$privacy_manifest"
+          plutil -lint "$privacy_manifest"
       - name: Package the simulator app for screenshots
         if: needs.version.outputs.screenshots == 'true' || needs.version.outputs.store_screenshots == 'true'
         working-directory: mobile/ios
