@@ -1,5 +1,8 @@
+import ImageIO
 import Observation
+import PhotosUI
 import SwiftUI
+import UIKit
 
 // 表情选择器（网页 src/components/emoji-picker.tsx + full-emoji-picker.tsx，基于 emoji-picker-react；Android ui/EmojiPicker.kt）。
 // 412×915 手机视口下量的值（1pt = 1 CSS px）：
@@ -26,10 +29,26 @@ extension View {
         isPresented: Binding<Bool>,
         current: String?,
         removeLabel: String? = nil,
+        allowUpload: Bool = false,
+        onUploadImage: ((Data, String, String) async throws -> String)? = nil,
+        onStorageLimit: ((StorageLimitInfo) -> Void)? = nil,
         onPick: @escaping (String?) -> Void
     ) -> some View {
-        modifier(EmojiPickerModifier(isPresented: isPresented, current: current, removeLabel: removeLabel, onPick: onPick))
+        modifier(EmojiPickerModifier(
+            isPresented: isPresented,
+            current: current,
+            removeLabel: removeLabel,
+            allowUpload: allowUpload,
+            onUploadImage: onUploadImage,
+            onStorageLimit: onStorageLimit,
+            onPick: onPick
+        ))
     }
+}
+
+enum IconPickerTab: Hashable {
+    case emoji
+    case upload
 }
 
 /// 跨系统 `.popover` / `.sheet` 呈现边界保留表情搜索词与肤色选择，窗口尺寸类切换时不丢输入。
@@ -38,6 +57,7 @@ extension View {
 final class EmojiPickerDraft {
     var query = ""
     var tone: SkinTone = .neutral
+    var tab: IconPickerTab = .emoji
 
     init() {}
 }
@@ -46,28 +66,254 @@ private struct EmojiPickerModifier: ViewModifier {
     @Binding var isPresented: Bool
     let current: String?
     let removeLabel: String?
+    let allowUpload: Bool
+    let onUploadImage: ((Data, String, String) async throws -> String)?
+    let onStorageLimit: ((StorageLimitInfo) -> Void)?
     let onPick: (String?) -> Void
     @State private var draft = EmojiPickerDraft()
 
     func body(content: Content) -> some View {
+        let showUpload = allowUpload && onUploadImage != nil
+        let emojiCurrent = NoteIcons.imagePath(current) != nil ? nil : current
         content
             .nfPopover(
                 isPresented: $isPresented,
                 width: 380,
                 adaptCompactToSheet: true,
                 contentInsets: EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0),
-                onDismiss: { draft.query = "" }
+                onDismiss: {
+                    draft.query = ""
+                    draft.tab = .emoji
+                }
             ) {
-                EmojiPickerBody(
-                    current: current,
-                    removeLabel: removeLabel,
-                    draft: draft,
-                    onClose: { isPresented = false },
-                    onPick: onPick
-                )
+                VStack(spacing: 0) {
+                    if showUpload {
+                        IconPickerTabBar(tab: $draft.tab)
+                    }
+                    if showUpload, draft.tab == .upload, let onUploadImage {
+                        IconUploadBody(
+                            hasImage: NoteIcons.imagePath(current) != nil,
+                            onUploadImage: onUploadImage,
+                            onStorageLimit: onStorageLimit,
+                            onPick: onPick,
+                            onClose: { isPresented = false }
+                        )
+                    } else {
+                        EmojiPickerBody(
+                            current: emojiCurrent,
+                            removeLabel: removeLabel,
+                            draft: draft,
+                            onClose: { isPresented = false },
+                            onPick: onPick
+                        )
+                    }
+                }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(L("em_choose"))
             }
+    }
+}
+
+private struct IconPickerTabBar: View {
+    @Binding var tab: IconPickerTab
+
+    var body: some View {
+        HStack(spacing: 4) {
+            tabButton(.emoji, title: L("em_emoji"))
+            tabButton(.upload, title: L("em_upload"))
+            Spacer()
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 36)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Sm.border).frame(height: 1)
+        }
+    }
+
+    private func tabButton(_ value: IconPickerTab, title: String) -> some View {
+        let selected = tab == value
+        return Button {
+            Haptics.selection()
+            tab = value
+        } label: {
+            Text(title)
+                .font(.nf(13, weight: selected ? 600 : 500))
+                .foregroundStyle(selected ? Sm.ink : Sm.muted)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(selected ? Sm.hover : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct PreparedIconUpload: Sendable {
+    let bytes: Data
+    let fileName: String
+    let mimeType: String
+}
+
+private func prepareNoteIconUpload(_ data: Data) -> PreparedIconUpload? {
+    guard data.count <= NoteIconUploadLimits.maxBytes else { return nil }
+    // GIF 保留原图（不破坏动图）。
+    let isGif = data.count >= 6 && (data.starts(with: Data("GIF87a".utf8)) || data.starts(with: Data("GIF89a".utf8)))
+    if isGif {
+        return data.count <= NoteIconUploadLimits.maxBytes
+            ? PreparedIconUpload(bytes: data, fileName: "icon.gif", mimeType: "image/gif")
+            : nil
+    }
+    let isPng = data.count >= 8 && data.starts(with: Data([0x89, 0x50, 0x4E, 0x47]))
+    let isJpeg = data.count >= 3 && data.starts(with: Data([0xFF, 0xD8, 0xFF]))
+    let isWebp = data.count >= 12 && data.starts(with: Data("RIFF".utf8)) && data[8..<12] == Data("WEBP".utf8)
+    let originalMime: String? = isPng ? "image/png" : isJpeg ? "image/jpeg" : isWebp ? "image/webp" : nil
+
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+        if let originalMime, data.count <= NoteIconUploadLimits.maxBytes {
+            return PreparedIconUpload(bytes: data, fileName: "icon", mimeType: originalMime)
+        }
+        return nil
+    }
+
+    // 用 ImageIO 直接按 280 物理像素缩图解码并自动应用 EXIF 方向（避免高像素原图内存峰值及 3x scale 放大）。
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: NoteIconUploadLimits.maxDimension,
+    ]
+    guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        if let originalMime, data.count <= NoteIconUploadLimits.maxBytes {
+            return PreparedIconUpload(bytes: data, fileName: "icon", mimeType: originalMime)
+        }
+        return nil
+    }
+
+    if let png = UIImage(cgImage: thumb).pngData() {
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let origW = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
+        let origH = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+        let orientation = (props?[kCGImagePropertyOrientation] as? Int) ?? 1
+        let needsTransform = orientation != 1 || max(origW, origH) > NoteIconUploadLimits.maxDimension
+        if originalMime == nil || needsTransform || png.count < data.count {
+            return png.count <= NoteIconUploadLimits.maxBytes
+                ? PreparedIconUpload(bytes: png, fileName: "icon.png", mimeType: "image/png")
+                : nil
+        }
+    }
+    if let originalMime, data.count <= NoteIconUploadLimits.maxBytes {
+        return PreparedIconUpload(bytes: data, fileName: "icon", mimeType: originalMime)
+    }
+    return nil
+}
+
+private struct IconUploadBody: View {
+    let hasImage: Bool
+    let onUploadImage: (Data, String, String) async throws -> String
+    let onStorageLimit: ((StorageLimitInfo) -> Void)?
+    let onPick: (String?) -> Void
+    let onClose: () -> Void
+
+    @Environment(AppEnvironment.self) private var app
+    @State private var pickedItem: PhotosPickerItem?
+    @State private var uploading = false
+    @State private var error: String?
+    @State private var uploadTask: Task<Void, Never>?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            PhotosPicker(selection: $pickedItem, matching: .images) {
+                HStack(spacing: 6) {
+                    LucideIcon(Lucide.upload, size: 14, color: uploading ? Sm.muted : Sm.text)
+                    Text(L(uploading ? "em_uploading" : "app_icon_upload_image"))
+                        .font(.nf(13.5, weight: 500))
+                        .foregroundStyle(uploading ? Sm.muted : Sm.text)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .background(Sm.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Sm.borderStrong, lineWidth: 1)
+                }
+            }
+            .disabled(uploading)
+            .buttonStyle(.plain)
+
+            Text(L("em_upload_hint"))
+                .font(.nf(12))
+                .nfLineHeight(17, fontSize: 12)
+                .foregroundStyle(Sm.muted)
+                .multilineTextAlignment(.center)
+
+            if hasImage {
+                Button {
+                    Haptics.light()
+                    onPick(nil)
+                    onClose()
+                } label: {
+                    Text(L("em_remove"))
+                        .font(.nf(13, weight: 500))
+                        .foregroundStyle(Sm.muted)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                }
+                .disabled(uploading)
+                .buttonStyle(.pressable(cornerRadius: 5))
+            }
+
+            if let error {
+                Text(error)
+                    .font(.nf(12))
+                    .foregroundStyle(Sm.danger)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity)
+        .onChange(of: pickedItem) { _, item in
+            guard let item else { return }
+            pickedItem = nil
+            uploadTask?.cancel()
+            error = nil
+            uploading = true
+            uploadTask = Task {
+                defer { uploading = false }
+                do {
+                    guard let raw = try await item.loadTransferable(type: Data.self) else {
+                        if !Task.isCancelled { error = L("em_upload_failed") }
+                        return
+                    }
+                    let prepared = await Task.detached(priority: .userInitiated) {
+                        prepareNoteIconUpload(raw)
+                    }.value
+                    if Task.isCancelled { return }
+                    guard let prepared else {
+                        error = L("em_upload_too_large")
+                        return
+                    }
+                    let cover = try await onUploadImage(prepared.bytes, prepared.fileName, prepared.mimeType)
+                    if Task.isCancelled { return }
+                    Haptics.selection()
+                    onPick(cover)
+                    onClose()
+                } catch is CancellationError {
+                    return
+                } catch let apiError as ApiException {
+                    if Task.isCancelled { return }
+                    if let info = apiError.storageLimitInfo {
+                        onStorageLimit?(info)
+                    }
+                    error = app.systemText.localize(apiError.message)
+                } catch {
+                    if !Task.isCancelled { self.error = L("em_upload_failed") }
+                }
+            }
+        }
+        .onDisappear {
+            uploadTask?.cancel()
+            uploadTask = nil
+        }
     }
 }
 

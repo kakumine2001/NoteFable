@@ -15,7 +15,8 @@ vi.mock("@/components/i18n-provider", () => ({
   useT: () => (key: string) => key,
 }));
 vi.mock("@/lib/use-back-to-close", () => ({ useBackToClose: vi.fn() }));
-vi.mock("@/lib/account-store", () => ({ useAccount: () => ({ account: { google: true, email: true } }) }));
+const mockAccount = vi.hoisted(() => ({ current: { google: true, email: true, appleWeb: false } as { google?: boolean; email?: boolean; appleWeb?: boolean } }));
+vi.mock("@/lib/account-store", () => ({ useAccount: () => ({ account: mockAccount.current }) }));
 
 type ElementLike = { type?: unknown; props?: Record<string, unknown> };
 
@@ -106,5 +107,29 @@ describe("SignInDialog 6-digit code input", () => {
       method: "POST",
       body: JSON.stringify({ email: "user@example.com", code: "482910" }),
     }));
+  });
+
+  it("renders the Continue with Apple button only when account.appleWeb is enabled", () => {
+    const renderChoose = () => {
+      let slot = 0;
+      const states: [unknown, (next: unknown) => void][] = [
+        [false, vi.fn()],
+        ["choose", vi.fn()],
+        ["", vi.fn()],
+        ["", vi.fn()],
+        ["", vi.fn()],
+        [false, vi.fn()],
+        ["", vi.fn()],
+        ["", vi.fn()],
+      ];
+      vi.mocked(useState).mockImplementation(() => states[slot++] as unknown as ReturnType<typeof useState>);
+      return SignInDialog({ onClose: vi.fn() });
+    };
+
+    mockAccount.current = { google: true, email: true, appleWeb: false };
+    expect(findElement(renderChoose(), (el) => el.type === "button" && String(el.props?.className ?? "").includes("apple-signin-button"))).toBeNull();
+
+    mockAccount.current = { google: true, email: true, appleWeb: true };
+    expect(findElement(renderChoose(), (el) => el.type === "button" && String(el.props?.className ?? "").includes("apple-signin-button"))).not.toBeNull();
   });
 });

@@ -58,6 +58,8 @@ final class AppEnvironment {
     let diagrams: DiagramStore
     /// 最近使用的表情。
     let recentEmoji: RecentEmojiStore
+    /// 第三方 AI 数据共享同意状态（App Store 审核指南 5.1.2(i)）。
+    let aiConsent: AiConsentStore
 
     // MARK: - ViewModel
 
@@ -149,11 +151,15 @@ final class AppEnvironment {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let cookieJar = PersistentCookieJar(fileURL: directory.appendingPathComponent("cookies.json"))
         self.cookieJar = cookieJar
+        let aiConsent = AiConsentStore(defaults: defaults)
+        self.aiConsent = aiConsent
+        let aiConsentFlag = aiConsent.flag
         let api = NoteFableApi(
             baseUrl: config.baseURL,
             cookieStore: cookieJar,
             transport: transport,
             acceptLanguage: { AppLanguage.acceptLanguage(AppLanguage.uiLocale) },
+            aiConsentGranted: { aiConsentFlag.granted },
             // LocalFile.uri 在 iOS 上是文件地址（选好的附件先拷进 App 的临时目录）：上传时边读边传。
             openFile: { uri in
                 guard let url = URL(string: uri), url.isFileURL else { throw URLError(.fileDoesNotExist) }

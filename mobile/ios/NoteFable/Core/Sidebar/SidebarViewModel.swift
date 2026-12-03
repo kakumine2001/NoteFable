@@ -26,6 +26,12 @@ struct SidebarReorderError: Equatable, Sendable {
     var error: SidebarError
 }
 
+/// 聊天主画面当前显示的项目页面（独立项目主页或全部项目总览）。nil 表示普通聊天。
+enum ProjectSurface: Equatable, Sendable {
+    case hub(projectId: String, focusTick: Int = 0)
+    case overview
+}
+
 struct SidebarUiState: Equatable, Sendable {
     var projects: [ChatProjectSummary] = []
     /// 项目列表读不到（网页 "Could not load projects. Refresh to retry."）。
@@ -34,6 +40,8 @@ struct SidebarUiState: Equatable, Sendable {
     var collapsed: Set<String> = []
     /// 折叠着的聊天分区（"pinned" / "projects" / "chats"）。
     var collapsedSections: Set<String> = []
+    /// 当前打开的项目主页或项目总览。
+    var surface: ProjectSurface? = nil
     /// 有一次 POST /api/sessions/reorder 还没完（网页 reorderChatBusy）：这时再排序会提示等上一次完成。
     var reorderBusy = false
     /// 正在移动的聊天：这些行不能拖（网页每个 ReorderRowButton 自己的 busy）。
@@ -248,6 +256,27 @@ final class SidebarViewModel {
         state.collapsedSections.remove("projects")
     }
 
+    @ObservationIgnored private var focusCounter = 0
+
+    func openProjectHub(_ projectId: String, focusComposer: Bool = false) {
+        let tick: Int
+        if focusComposer {
+            focusCounter &+= 1
+            tick = focusCounter
+        } else {
+            tick = 0
+        }
+        state.surface = .hub(projectId: projectId, focusTick: tick)
+    }
+
+    func openProjectsOverview() {
+        state.surface = .overview
+    }
+
+    func closeProjectSurface() {
+        if state.surface != nil { state.surface = nil }
+    }
+
     func dismissCreateError() {
         state.createError = nil
     }
@@ -429,10 +458,21 @@ final class SidebarViewModel {
 
     // ---- 项目 ----
 
-    func createProject(_ name: String) async -> (project: ChatProjectSummary?, error: SidebarError?) {
+    func createProject(
+        _ name: String,
+        description: String? = nil,
+        icon: String? = nil,
+        color: String? = nil
+    ) async -> (project: ChatProjectSummary?, error: SidebarError?) {
         let gen = generation
         do {
-            let project = try await projectsApi.createProject(name: ApiText.trim(name))
+            let trimmedDesc = description.map { ApiText.trim($0) }.flatMap { $0.isEmpty ? nil : $0 }
+            let project = try await projectsApi.createProject(
+                name: ApiText.trim(name),
+                description: trimmedDesc,
+                icon: icon,
+                color: color
+            )
             if gen == generation {
                 patchProjects { state in
                     state.projects.append(project)
@@ -455,6 +495,39 @@ final class SidebarViewModel {
         }
     }
 
+    func updateProject(
+        _ id: String,
+        name: String? = nil,
+        description: String? = nil,
+        clearDescription: Bool = false,
+        icon: String? = nil,
+        color: String? = nil,
+        pinned: Bool? = nil
+    ) async -> (project: ChatProjectSummary?, error: SidebarError?) {
+        let gen = generation
+        do {
+            let saved = try await projectsApi.updateProject(
+                id: id,
+                name: name.map { ApiText.trim($0) },
+                description: description.map { ApiText.trim($0) },
+                clearDescription: clearDescription,
+                icon: icon,
+                color: color,
+                pinned: pinned
+            )
+            if gen == generation { projectSaved(saved) }
+            return (saved, nil)
+        } catch is CancellationError {
+            return (nil, nil)
+        } catch {
+            return (nil, gen != generation ? nil : SidebarError.of(error, "sb_err_save_project"))
+        }
+    }
+
+    func toggleProjectPin(_ project: ChatProjectSummary) async -> SidebarError? {
+        await updateProject(project.id, pinned: !project.pinned).error
+    }
+
     /// 删除项目：里面的聊天留着，移到 Chats（服务端把 projectId 置空）。
     func deleteProject(_ id: String) async -> SidebarError? {
         await guarded("sb_err_save_project") {
@@ -462,6 +535,9 @@ final class SidebarViewModel {
             self.patchProjects { state in
                 state.projects.removeAll { $0.id == id }
                 state.collapsed.remove(id)
+                if case .hub(let activeId, _) = state.surface, activeId == id {
+                    state.surface = .overview
+                }
             }
             self.chat.patchSessions { list in
                 list.map { session in
@@ -476,6 +552,49 @@ final class SidebarViewModel {
     func projectSaved(_ project: ChatProjectSummary) {
         patchProjects { state in
             state.projects = state.projects.map { $0.id == project.id ? project : $0 }
+        }
+    }
+
+    func loadProjectDetail(_ id: String) async -> Result<ChatProjectDetail, Error> {
+        let api = projectsApi
+        return await Self.attempt { try await api.projectDetail(id: id) }
+    }
+
+    func loadNotesForPicker() async -> Result<[ChatProjectNote], Error> {
+        let api = projectsApi
+        return await Self.attempt { try await api.notesForPicker().map { ChatProjectNote(page: $0) } }
+    }
+
+    func uploadProjectFile(
+        projectId: String,
+        filename: String,
+        mimeType: String,
+        data: Data
+    ) async -> (file: ChatProjectFileSummary?, error: SidebarError?) {
+        let gen = generation
+        do {
+            let res = try await projectsApi.uploadProjectFile(
+                projectId: projectId,
+                filename: filename,
+                mimeType: mimeType,
+                data: data
+            )
+            if gen == generation, let project = res.project {
+                projectSaved(project)
+            }
+            return (res.file, nil)
+        } catch is CancellationError {
+            return (nil, nil)
+        } catch {
+            return (nil, gen != generation ? nil : SidebarError.of(error, "sb_err_upload_project_file"))
+        }
+    }
+
+    func deleteProjectFile(projectId: String, fileId: String) async -> SidebarError? {
+        await guarded("sb_err_delete_project_file") {
+            if let summary = try await self.projectsApi.deleteProjectFile(projectId: projectId, fileId: fileId) {
+                self.projectSaved(summary)
+            }
         }
     }
 

@@ -13,3 +13,11 @@ export function appleIdentityConfig() {
 export function isAppleLoginConfigured() {
   return Boolean(appleIdentityConfig());
 }
+
+export function appleWebClientId() {
+  return appleIdentityConfig() ? (optionalEnv("AUTH_APPLE_WEB_ID") ?? null) : null;
+}
+
+export function isWebAppleLoginConfigured() {
+  return Boolean(appleWebClientId());
+}

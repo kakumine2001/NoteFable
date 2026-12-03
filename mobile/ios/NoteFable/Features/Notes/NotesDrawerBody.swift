@@ -310,7 +310,7 @@ private struct NotesDrawerRow: View {
         let dragLocked = busy || state.moveBusy.contains(page.id)
         HStack(spacing: 0) {
             toggle
-            if active || page.locked {
+            if page.locked {
                 Button {
                     openNote()
                 } label: {
@@ -390,7 +390,17 @@ private struct NotesDrawerRow: View {
         .buttonStyle(.pressable(background: picking ? Sm.hover : Color.clear, cornerRadius: 5))
         .disabled(busy)
         .accessibilityLabel(L("em_change_icon_of", page.title))
-        .emojiPicker(isPresented: $picking, current: page.icon) { icon in
+        .emojiPicker(
+            isPresented: $picking,
+            current: page.icon,
+            allowUpload: true,
+            onUploadImage: { bytes, fileName, mimeType in
+                try await notes.uploadNoteIcon(bytes: bytes, fileName: fileName, mimeType: mimeType)
+            },
+            onStorageLimit: { limit in
+                notes.showStorageLimit(limit)
+            }
+        ) { icon in
             Task { @MainActor in _ = await notes.changeIcon(pageId, icon) }
         }
     }
@@ -521,6 +531,7 @@ private struct NotesDrawerFavoriteRow: View {
     let page: NotePageSummary
     let busy: Bool
     @Binding var dialog: NotesDialogState?
+    @State private var picking = false
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
 
@@ -530,24 +541,48 @@ private struct NotesDrawerFavoriteRow: View {
         let pageId = page.id
         let iconTint = active ? Sm.ink : Sm.muted
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        Button {
-            router.openNote(pageId, title: page.title, icon: page.icon, kind: page.kind)
-        } label: {
-            HStack(spacing: 6) {
+        HStack(spacing: 4) {
+            if page.locked {
                 NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 26, glyph: 15, color: iconTint, strokeWidth: 1.8)
+            } else {
+                Button {
+                    picking.toggle()
+                } label: {
+                    NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 26, glyph: 15, color: iconTint, strokeWidth: 1.8)
+                }
+                .buttonStyle(.pressable(background: picking ? Sm.hover : Color.clear, cornerRadius: 5))
+                .disabled(busy)
+                .accessibilityLabel(L("em_change_icon_of", page.title))
+                .emojiPicker(
+                    isPresented: $picking,
+                    current: page.icon,
+                    allowUpload: true,
+                    onUploadImage: { bytes, fileName, mimeType in
+                        try await notes.uploadNoteIcon(bytes: bytes, fileName: fileName, mimeType: mimeType)
+                    },
+                    onStorageLimit: { limit in
+                        notes.showStorageLimit(limit)
+                    }
+                ) { icon in
+                    Task { @MainActor in _ = await notes.changeIcon(pageId, icon) }
+                }
+            }
+            Button {
+                router.openNote(pageId, title: page.title, icon: page.icon, kind: page.kind)
+            } label: {
                 Text(page.title)
                     .font(.nf(15, weight: active ? 560 : 420))
                     .nfLineHeight(21, fontSize: 15)
                     .foregroundStyle(active ? Sm.ink : Sm.text)
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.pressable(cornerRadius: 0))
+            .disabled(busy)
         }
-        .buttonStyle(.pressable(cornerRadius: 0))
-        .disabled(busy)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .clipShape(shape)
         .sidebarActiveRow(active: active, cornerRadius: 10)
         .contentShape(.contextMenuPreview, shape)

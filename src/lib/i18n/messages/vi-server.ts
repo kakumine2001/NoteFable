@@ -326,4 +326,15 @@ export const viServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "Không thể tạo bảng trắng. Hãy thử lại.",
   "There is nothing to generate from yet.": "Chưa có nội dung để tạo từ đó.",
   "This whiteboard was moved to the trash.": "Bảng trắng này đã được chuyển vào thùng rác.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "Mỗi dự án chỉ có tối đa {max} tệp.",
+  "Description must be text.": "Mô tả phải là văn bản.",
+  "Description can have at most {max} characters.": "Mô tả tối đa {max} ký tự.",
+  "Description cannot contain control characters.": "Mô tả không được chứa ký tự điều khiển.",
+  "Choose a valid project icon.": "Hãy chọn biểu tượng dự án hợp lệ.",
+  "Choose a valid project color.": "Hãy chọn màu dự án hợp lệ.",
+  "Pinned must be true or false.": "Trạng thái ghim phải là đúng hoặc sai.",
+  "Choose a non-empty file to upload.": "Hãy chọn tệp không trống để tải lên.",
+  "This PDF file could not be read.": "Không thể đọc tệp PDF này.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "Loại tệp này không được hỗ trợ. Hãy dùng tệp PDF, văn bản, mã nguồn hoặc hình ảnh (JPEG, PNG, WebP, GIF).",
 };

@@ -1,0 +1,747 @@
+package com.kakumine.notefable.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntRect
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import com.kakumine.notefable.R
+import com.kakumine.notefable.data.ChatProjectDetail
+import com.kakumine.notefable.data.ChatProjectSummary
+import com.kakumine.notefable.data.MAX_PROJECT_INSTRUCTIONS
+import com.kakumine.notefable.data.SessionSummary
+import kotlinx.coroutines.launch
+
+private enum class HubTab { Chats, Pages }
+private enum class HubSheet { Instructions, Knowledge, KnowledgePicker, Edit, Delete }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ProjectHubBody(
+    project: ChatProjectSummary,
+    sessions: List<SessionSummary>,
+    sidebar: SidebarViewModel,
+    onOpenChat: (String) -> Unit,
+    onOpenNote: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val untitled = stringResource(R.string.sb_untitled)
+    var detail by remember(project.id) { mutableStateOf<ChatProjectDetail?>(null) }
+    var loading by remember(project.id) { mutableStateOf(true) }
+    var loadError by remember(project.id) { mutableStateOf<SidebarError?>(null) }
+    var tab by remember(project.id) { mutableStateOf(HubTab.Chats) }
+    var sheet by remember(project.id) { mutableStateOf<HubSheet?>(null) }
+    var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
+    var pinBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(project.id) {
+        loading = true
+        loadError = null
+        sidebar.loadProjectDetail(project.id)
+            .onSuccess { detail = it }
+            .onFailure { loadError = SidebarError.of(it, R.string.sb_err_load_project_settings) }
+        loading = false
+    }
+
+    val projectSessions = remember(sessions, project.id) {
+        orderedSessions(sessions.filter { it.projectId == project.id })
+    }
+    val files = detail?.files.orEmpty()
+    val notes = detail?.notes.orEmpty()
+    val knowledgeCount = if (detail != null) files.size + notes.size else project.fileCount + project.noteCount
+    val effectiveDetail = detail ?: ChatProjectDetail(
+        id = project.id,
+        name = project.name,
+        description = project.description,
+        icon = project.icon,
+        color = project.color,
+        pinned = project.pinned,
+    )
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+    ) {
+        // Hero header
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Lg)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    project.name,
+                    color = Sm.Ink,
+                    fontSize = 22.sp,
+                    lineHeight = 27.sp,
+                    fontWeight = FontWeight(740),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!project.description.isNullOrBlank()) {
+                    Text(
+                        project.description,
+                        color = Sm.Muted,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        modifier = Modifier.padding(top = 3.dp).clickable { sheet = HubSheet.Edit },
+                    )
+                } else {
+                    Text(
+                        stringResource(R.string.sb_add_description),
+                        color = Sm.Faint,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 3.dp).clickable { sheet = HubSheet.Edit },
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val pinLabel = stringResource(if (project.pinned) R.string.sb_unpin else R.string.sb_pin)
+                val pinFg = if (project.pinned) (if (Sm.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)) else Sm.Muted
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Sm.Surface)
+                        .border(1.dp, if (project.pinned) pinFg.copy(alpha = 0.4f) else Sm.Border, CircleShape)
+                        .clickable(enabled = !pinBusy) {
+                            pinBusy = true
+                            scope.launch {
+                                sidebar.toggleProjectPin(project)
+                                pinBusy = false
+                            }
+                        }
+                        .semantics { contentDescription = pinLabel; role = Role.Button },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LucideIcon(if (project.pinned) Lucide.PinOff else Lucide.Pin, 16.dp, pinFg)
+                }
+                var moreBounds by remember { mutableStateOf(IntRect.Zero) }
+                val moreLabel = stringResource(R.string.sb_actions_for_project, project.name)
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Sm.Surface)
+                        .border(1.dp, Sm.Border, CircleShape)
+                        .onGloballyPositioned { moreBounds = it.boundsInWindow().roundToIntRect() }
+                        .clickable { menuAnchor = moreBounds }
+                        .semantics { contentDescription = moreLabel; role = Role.Button },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LucideIcon(Lucide.MoreHorizontal, 16.dp, Sm.Muted)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // Side-by-side Context cards (Instructions + Project knowledge)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ContextCard(
+                icon = Lucide.SlidersHorizontal,
+                title = stringResource(R.string.sb_instructions),
+                trailing = { LucideIcon(Lucide.ChevronRight, 14.dp, Sm.Faint) },
+                preview = when {
+                    loading && detail == null -> stringResource(R.string.sb_loading)
+                    !detail?.instructions.isNullOrBlank() -> detail!!.instructions!!
+                    else -> stringResource(R.string.sb_instructions_empty)
+                },
+                chips = emptyList(),
+                modifier = Modifier.weight(1f),
+                onClick = { sheet = HubSheet.Instructions },
+            )
+            val topChips = remember(detail, untitled) {
+                if (detail == null) emptyList()
+                else (files.take(2).map { it.filename } + notes.take((2 - files.size).coerceAtLeast(0)).map { it.title.ifBlank { untitled } })
+            }
+            ContextCard(
+                icon = Lucide.BookOpen,
+                title = stringResource(R.string.sb_project_knowledge),
+                trailing = { CountPill(knowledgeCount) },
+                preview = if (knowledgeCount > 0) {
+                    stringResource(
+                        R.string.sb_files_and_pages,
+                        if (detail != null) files.size else project.fileCount,
+                        if (detail != null) notes.size else project.noteCount,
+                    )
+                } else {
+                    stringResource(R.string.sb_knowledge_empty)
+                },
+                chips = topChips,
+                modifier = Modifier.weight(1f),
+                onClick = { sheet = HubSheet.Knowledge },
+            )
+        }
+
+        loadError?.let {
+            Text(sidebarErrorText(it), color = Sm.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        // Segmented Tabs: Chats (N) | Pages (N)
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            HubTabPill(
+                label = stringResource(R.string.chats),
+                count = projectSessions.size,
+                active = tab == HubTab.Chats,
+                onClick = { tab = HubTab.Chats },
+            )
+            HubTabPill(
+                label = stringResource(R.string.pg_pages),
+                count = if (detail != null) notes.size else project.noteCount,
+                active = tab == HubTab.Pages,
+                onClick = { tab = HubTab.Pages },
+            )
+            Spacer(Modifier.weight(1f))
+            if (tab == HubTab.Pages) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { sheet = HubSheet.KnowledgePicker }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LucideIcon(Lucide.Plus, 14.dp, Sm.Muted)
+                    Text(stringResource(R.string.sb_add_from_workspace), color = Sm.Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Sm.Border))
+        Spacer(Modifier.height(8.dp))
+
+        when (tab) {
+            HubTab.Chats -> {
+                if (projectSessions.isEmpty()) {
+                    Text(
+                        stringResource(R.string.sb_no_project_chats),
+                        color = Sm.Muted,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp),
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        projectSessions.forEach { session ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .clickable { onOpenChat(session.id) }
+                                    .padding(horizontal = 10.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+                                    if (!session.icon.isNullOrBlank()) Text(session.icon, fontSize = 17.sp)
+                                    else LucideIcon(Lucide.MessageSquareText, 16.dp, Sm.Muted)
+                                }
+                                Text(
+                                    session.title,
+                                    color = Sm.Ink,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (session.pinned) LucideIcon(Lucide.Pin, 12.dp, Sm.Faint)
+                                val ago = formatShortRelativeTime(session.updatedAt)
+                                if (ago.isNotEmpty()) Text(ago, color = Sm.Faint, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            HubTab.Pages -> {
+                when {
+                    loading && detail == null -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
+                        Spinner(18.dp, Sm.Muted)
+                    }
+                    notes.isEmpty() -> Column(
+                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(stringResource(R.string.sb_no_linked_pages), color = Sm.Muted, fontSize = 14.sp)
+                        NotionButton(stringResource(R.string.sb_add_from_workspace), onClick = { sheet = HubSheet.KnowledgePicker })
+                    }
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        notes.forEach { note ->
+                            val kindLabel = stringResource(pageKindLabel(note.kind))
+                            val ago = formatShortRelativeTime(note.updatedAt)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .clickable { onOpenNote(note.id) }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                PageKindTag(note.kind, note.icon)
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        note.title.ifBlank { untitled },
+                                        color = Sm.Ink,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        if (ago.isNotEmpty()) "$kindLabel · $ago" else kindLabel,
+                                        color = Sm.Muted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    menuAnchor?.let { anchor ->
+        ActionsMenu(anchor, stringResource(R.string.sb_actions_for_project, project.name), { menuAnchor = null }, animated = true) {
+            MenuItem(stringResource(R.string.sb_edit_project), Lucide.Pencil) {
+                menuAnchor = null
+                sheet = HubSheet.Edit
+            }
+            MenuItem(stringResource(R.string.sb_instructions), Lucide.SlidersHorizontal) {
+                menuAnchor = null
+                sheet = HubSheet.Instructions
+            }
+            MenuItem(stringResource(R.string.sb_project_knowledge), Lucide.BookOpen) {
+                menuAnchor = null
+                sheet = HubSheet.Knowledge
+            }
+            Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
+            MenuItem(stringResource(R.string.delete_project), Lucide.Trash2, danger = true) {
+                menuAnchor = null
+                sheet = HubSheet.Delete
+            }
+        }
+    }
+
+    when (sheet) {
+        HubSheet.Instructions -> ProjectInstructionsDialog(
+            project = project,
+            initial = effectiveDetail.instructions ?: "",
+            onClose = { sheet = null },
+            onSave = { nextText ->
+                val err = sidebar.saveProjectSettings(project.id, ProjectSettingsChanges(instructions = nextText, noteIds = null))
+                if (err == null) detail = effectiveDetail.copy(instructions = nextText.trim().ifEmpty { null })
+                err
+            },
+        )
+        HubSheet.Knowledge, HubSheet.KnowledgePicker -> ProjectKnowledgeSheet(
+            project = project,
+            detail = effectiveDetail,
+            sidebar = sidebar,
+            initialShowPicker = sheet == HubSheet.KnowledgePicker,
+            onClose = { sheet = null },
+            onDetailUpdated = { detail = it },
+            onOpenNote = onOpenNote,
+        )
+        HubSheet.Edit -> ProjectEditorDialog(
+            project = project,
+            onClose = { sheet = null },
+            onSave = { name, desc, iconKey, colorKey ->
+                val (saved, err) = sidebar.updateProject(
+                    id = project.id,
+                    name = name,
+                    description = desc,
+                    clearDescription = desc == null,
+                    icon = iconKey,
+                    color = colorKey,
+                )
+                if (saved != null && detail != null) {
+                    detail = detail!!.copy(name = saved.name, description = saved.description, icon = saved.icon, color = saved.color)
+                }
+                err
+            },
+        )
+        HubSheet.Delete -> DeleteDialog(
+            title = stringResource(R.string.delete_project),
+            name = project.name,
+            body = stringResource(R.string.sb_project_delete_body),
+            onClose = { sheet = null },
+        ) { sidebar.deleteProject(project.id) }
+        null -> Unit
+    }
+}
+
+@Composable
+internal fun ProjectsOverviewBody(
+    projects: List<ChatProjectSummary>,
+    sessions: List<SessionSummary>,
+    sidebar: SidebarViewModel,
+    onOpenProject: (String) -> Unit,
+    onQuickChatInProject: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var query by remember { mutableStateOf("") }
+    var creating by remember { mutableStateOf(false) }
+
+    val chatCounts = remember(sessions) {
+        buildMap<String, Int> {
+            sessions.forEach { s -> s.projectId?.let { put(it, (get(it) ?: 0) + 1) } }
+        }
+    }
+    val filtered = remember(projects, query) {
+        val sorted = projects.sortedByDescending { it.pinned }
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) sorted
+        else sorted.filter { it.name.lowercase().contains(q) || (it.description ?: "").lowercase().contains(q) }
+    }
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(stringResource(R.string.projects), color = Sm.Ink, fontSize = 24.sp, fontWeight = FontWeight(750))
+                Text(
+                    stringResource(R.string.sb_projects_subtitle),
+                    color = Sm.Muted,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+            NotionButton(stringResource(R.string.new_project), primary = true, onClick = { creating = true })
+        }
+
+        // Search input
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Sm.Sidebar)
+                .border(1.dp, Sm.Border, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LucideIcon(Lucide.Search, 15.dp, Sm.Muted)
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text(stringResource(R.string.sb_search_projects), color = Sm.Faint, fontSize = 14.5.sp)
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Sm.Ink, fontSize = 14.5.sp),
+                    cursorBrush = SolidColor(Sm.Blue),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    stringResource(if (projects.isNotEmpty()) R.string.sb_no_matching_projects else R.string.sb_projects_empty),
+                    color = Sm.Muted,
+                    fontSize = 14.sp,
+                )
+                if (projects.isEmpty()) {
+                    NotionButton(stringResource(R.string.new_project), primary = true, onClick = { creating = true })
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                filtered.forEach { project ->
+                    val chatsCount = chatCounts[project.id] ?: 0
+                    val knowledgeCount = project.fileCount + project.noteCount
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Sm.Sidebar)
+                            .border(1.dp, Sm.Border, RoundedCornerShape(14.dp))
+                            .clickable { onOpenProject(project.id) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Md)
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    project.name,
+                                    color = Sm.Ink,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (project.pinned) LucideIcon(Lucide.Pin, 12.dp, Sm.Faint)
+                            }
+                            if (!project.description.isNullOrBlank()) {
+                                Text(
+                                    project.description,
+                                    color = Sm.Muted,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                            Text(
+                                stringResource(R.string.sb_chats_and_knowledge, chatsCount, knowledgeCount),
+                                color = Sm.Faint,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                        val quickLabel = stringResource(R.string.sb_new_chat_in_name, project.name)
+                        Box(
+                            Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable { onQuickChatInProject(project.id) }
+                                .semantics { contentDescription = quickLabel; role = Role.Button },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LucideIcon(Lucide.PenLine, 16.dp, Sm.Muted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (creating) {
+        ProjectEditorDialog(
+            onClose = { creating = false },
+            onSave = { name, desc, iconKey, colorKey ->
+                val (created, err) = sidebar.createProject(name, desc, iconKey, colorKey)
+                if (created != null) onOpenProject(created.id)
+                err
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContextCard(
+    icon: List<String>,
+    title: String,
+    trailing: @Composable () -> Unit,
+    preview: String,
+    chips: List<String>,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .background(Sm.Sidebar)
+            .border(1.dp, Sm.Border, shape)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LucideIcon(icon, 14.dp, Sm.Ink)
+                Text(title, color = Sm.Ink, fontSize = 13.5.sp, fontWeight = FontWeight(650), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            trailing()
+        }
+        Text(preview, color = Sm.Muted, fontSize = 12.5.sp, lineHeight = 17.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (chips.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                chips.forEach { label ->
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Sm.Surface)
+                            .border(1.dp, Sm.Border, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(label, color = Sm.Text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubTabPill(label: String, count: Int, active: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(9.dp)
+    Row(
+        Modifier
+            .clip(shape)
+            .then(if (active) Modifier.background(Sm.ActiveRow) else Modifier)
+            .clickable(onClick = onClick)
+            .semantics { role = Role.Tab; selected = active }
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(label, color = if (active) Sm.Ink else Sm.Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(count.toString(), color = if (active) Sm.Ink.copy(alpha = 0.72f) else Sm.Faint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun ProjectInstructionsDialog(
+    project: ChatProjectSummary,
+    initial: String,
+    onClose: () -> Unit,
+    onSave: suspend (String) -> SidebarError?,
+) {
+    var text by remember(project.id) { mutableStateOf(initial) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<SidebarError?>(null) }
+    val scope = rememberCoroutineScope()
+
+    Dialog(
+        onDismissRequest = { if (!busy) onClose() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        LaunchedEffect(window, Sm.isDark) { window?.setDimAmount(dialogDim()) }
+
+        Column(
+            Modifier
+                .padding(horizontal = 19.dp)
+                .widthIn(max = 500.dp)
+                .fillMaxWidth()
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp - 48).coerceAtLeast(240).dp)
+                .shadow(16.dp, RoundedCornerShape(14.dp))
+                .border(1.dp, Sm.Ring, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(Sm.Surface)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.sb_instructions), color = Sm.Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("${text.length}/$MAX_PROJECT_INSTRUCTIONS", color = Sm.Faint, fontSize = 12.sp)
+            }
+            Text(project.name, color = Sm.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp, max = 260.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Sm.Sidebar)
+                    .border(1.dp, Sm.Border, RoundedCornerShape(10.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+            ) {
+                if (text.isEmpty()) {
+                    Text(stringResource(R.string.sb_instructions_placeholder), color = Sm.Faint, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = clipInstructions(it, MAX_PROJECT_INSTRUCTIONS) },
+                    enabled = !busy,
+                    textStyle = TextStyle(color = Sm.Ink, fontSize = 14.sp, lineHeight = 20.sp),
+                    cursorBrush = SolidColor(Sm.Blue),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            error?.let { Text(sidebarErrorText(it), color = Sm.Danger, fontSize = 13.sp) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                NotionButton(stringResource(R.string.cancel), enabled = !busy, onClick = onClose)
+                Spacer(Modifier.width(8.dp))
+                NotionButton(
+                    text = stringResource(if (busy) R.string.sb_saving else R.string.save),
+                    primary = true,
+                    enabled = !busy,
+                    onClick = {
+                        if (busy) return@NotionButton
+                        busy = true
+                        error = null
+                        scope.launch {
+                            val err = onSave(text)
+                            busy = false
+                            if (err == null) onClose() else error = err
+                        }
+                    },
+                )
+            }
+        }
+    }
+}

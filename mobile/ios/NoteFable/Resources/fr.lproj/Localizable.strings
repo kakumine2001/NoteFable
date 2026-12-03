@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Impossible de changer l’icône. Réessayez.";
 "em_loading" = "Chargement des émojis…";
 "em_load_failed" = "Impossible de charger les émojis.";
+"em_upload" = "Importer";
+"em_uploading" = "Importation…";
+"em_upload_hint" = "Les images carrées d’au moins 280 × 280 pixels conviennent le mieux. JPEG, PNG, WebP ou GIF, jusqu’à 4 Mo.";
+"em_upload_too_large" = "Les images doivent faire 4 Mo ou moins.";
+"em_upload_failed" = "Échec de l’importation. Réessayez.";
+"em_change_icon" = "Changer d’icône";
 
 /* strings_export.xml */
 "answer_options" = "Options de la réponse";
@@ -632,6 +638,40 @@
 "sb_err_wait_move" = "Attendez la fin du déplacement précédent.";
 "sb_err_move_chat" = "Impossible de déplacer la discussion.";
 "sb_err_create_chat" = "La base de données est indisponible. Démarrez PostgreSQL en local et réessayez.";
+"sb_show_all_count" = "Tout afficher (%1$d)";
+"sb_edit_project" = "Modifier le projet";
+"sb_project_knowledge" = "Connaissances du projet";
+"sb_add_description" = "Ajouter une description…";
+"sb_description_optional" = "Description";
+"sb_description_placeholder" = "Quel est l’objet de ce projet ? (facultatif)";
+"sb_color" = "Couleur";
+"sb_icon" = "Icône";
+"sb_project_name_placeholder" = "Nom du projet";
+"sb_instructions_empty" = "Ajoutez des instructions permanentes pour chaque discussion de ce projet…";
+"sb_knowledge_empty" = "Importez des fichiers ou liez des pages de l’Espace…";
+"sb_files_and_pages" = "%1$d fichiers · %2$d pages";
+"sb_add_from_workspace" = "Ajouter depuis l’Espace";
+"sb_no_project_chats" = "Aucune discussion dans ce projet pour l’instant. Écrivez ci-dessous pour en démarrer une.";
+"sb_no_linked_pages" = "Aucune page liée pour l’instant.";
+"sb_projects_subtitle" = "Regroupez discussions, instructions permanentes, fichiers et pages de l’Espace dans des hubs dédiés.";
+"sb_search_projects" = "Rechercher des projets…";
+"sb_chats_and_knowledge" = "%1$d discussions · %2$d ressources";
+"sb_no_matching_projects" = "Aucun projet correspondant.";
+"sb_projects_empty" = "Créez un projet pour organiser vos discussions, instructions et fichiers.";
+"sb_ask_in_project" = "Demander dans « %1$s »…";
+"sb_upload_file" = "Importer un fichier";
+"sb_uploading" = "Importation…";
+"sb_upload_file_sub" = "PDF, texte, code ou image";
+"sb_workspace_pages_sub" = "Notes, tableaux blancs ou diapositives";
+"sb_knowledge_empty_hint" = "Importez des fichiers ou liez des pages de l’Espace afin que chaque discussion de ce projet puisse s’y référer.";
+"sb_file_too_large" = "Les fichiers ne doivent pas dépasser 4 MB.";
+"sb_project_files_limit" = "Un projet peut contenir au maximum %1$d fichiers.";
+"sb_image_label" = "Image";
+"sb_one_project_file" = "1 fichier de projet";
+"sb_n_project_files" = "%1$s fichiers de projet";
+"sb_err_upload_project_file" = "Impossible d’importer le fichier. Veuillez réessayer.";
+"sb_err_delete_project_file" = "Impossible de supprimer le fichier.";
+"sb_download_name" = "Télécharger %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "Présenter";
@@ -667,3 +707,10 @@
 "attach_source_camera" = "Prendre une photo";
 "attach_source_files" = "Choisir des fichiers";
 "photos_access_denied" = "Autorisez NoteFable à ajouter des photos dans Réglages, puis réessayez.";
+"ios_ai_consent_title" = "Partager des données avec des IA tierces ?";
+"ios_ai_consent_body" = "Pour générer des réponses, des images et des modifications de page, ainsi que pour la recherche sémantique, NoteFable envoie vos messages, pièces jointes, instructions personnalisées et contenus référencés ou enregistrés de votre Workspace à OpenAI, Anthropic ou DeepSeek selon la fonctionnalité et le modèle choisis.";
+"ios_ai_consent_revoke_hint" = "Vous pouvez modifier ce choix à tout moment dans Réglages → Général.";
+"ios_ai_consent_allow" = "Accepter et continuer";
+"ios_ai_consent_decline" = "Pas maintenant";
+"ios_ai_consent_setting_title" = "Partage de données avec des IA tierces";
+"ios_ai_consent_setting_help" = "Autorise l’envoi de messages, pièces jointes et contenus du Workspace à OpenAI, Anthropic ou DeepSeek pour les fonctions IA et la recherche sémantique.";

@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">Simge değiştirilemedi. Tekrar deneyin.</string>
     <string name="em_loading">Emojiler yükleniyor…</string>
     <string name="em_load_failed">Emojiler yüklenemedi.</string>
+    <string name="em_upload">Yükle</string>
+    <string name="em_uploading">Yükleniyor…</string>
+    <string name="em_upload_hint">En az 280 × 280 piksel kare görseller en iyi sonucu verir. JPEG, PNG, WebP veya GIF, en fazla 4 MB.</string>
+    <string name="em_upload_too_large">Görseller en fazla 4 MB olmalıdır.</string>
+    <string name="em_upload_failed">Yükleme başarısız oldu. Tekrar deneyin.</string>
+    <string name="em_change_icon">Simgeyi değiştir</string>
 </resources>

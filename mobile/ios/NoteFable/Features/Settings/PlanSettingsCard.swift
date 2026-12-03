@@ -74,8 +74,8 @@ struct PlanSettingsCard: View {
                 NotionButton(L("plan_upgrade")) { runPurchase { try await buy(product) } }
                     .disabled(buying)
                 HStack(spacing: 12) {
-                    Button(L("terms")) { openExternal("https://www.apple.com/legal/internet-services/itunes/dev/stdeula/") }
-                    Button(L("privacy")) { openExternal("https://notefable.com/privacy") }
+                    Button(L("terms")) { openExternal(app.siteUrl + "/terms") }
+                    Button(L("privacy")) { openExternal(app.siteUrl + "/privacy") }
                 }
                 .font(.nf(13))
             }
@@ -144,7 +144,14 @@ struct PlanSettingsCard: View {
         guard identity == app.identityGeneration else { throw CancellationError() }
         if prepared.pending == true { feedbackKey = "plan_pending"; return }
         guard let token = prepared.token, let reservation = prepared.reservation else { throw URLError(.cannotParseResponse) }
-        switch try await product.purchase(options: [.appAccountToken(token)]) {
+        let purchaseResult: Product.PurchaseResult
+        do {
+            purchaseResult = try await product.purchase(options: [.appAccountToken(token)])
+        } catch {
+            if identity == app.identityGeneration { try? await app.accountApi.releaseApplePurchase(reservation) }
+            throw error
+        }
+        switch purchaseResult {
         case .success(let transaction):
             guard identity == app.identityGeneration else { throw CancellationError() }
             apply(try await AppleSubscription.confirm(transaction, api: app.accountApi))

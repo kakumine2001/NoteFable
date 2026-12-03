@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Simge değiştirilemedi. Tekrar deneyin.";
 "em_loading" = "Emojiler yükleniyor…";
 "em_load_failed" = "Emojiler yüklenemedi.";
+"em_upload" = "Yükle";
+"em_uploading" = "Yükleniyor…";
+"em_upload_hint" = "En az 280 × 280 piksel kare görseller en iyi sonucu verir. JPEG, PNG, WebP veya GIF, en fazla 4 MB.";
+"em_upload_too_large" = "Görseller en fazla 4 MB olmalıdır.";
+"em_upload_failed" = "Yükleme başarısız oldu. Tekrar deneyin.";
+"em_change_icon" = "Simgeyi değiştir";
 
 /* strings_export.xml */
 "answer_options" = "Yanıt seçenekleri";
@@ -632,6 +638,40 @@
 "sb_err_wait_move" = "Önceki taşıma işleminin tamamlanmasını bekleyin.";
 "sb_err_move_chat" = "Sohbet taşınamadı.";
 "sb_err_create_chat" = "Veritabanına ulaşılamıyor. Yerel PostgreSQL hizmetini başlatıp tekrar deneyin.";
+"sb_show_all_count" = "Tümünü göster (%1$d)";
+"sb_edit_project" = "Projeyi düzenle";
+"sb_project_knowledge" = "Proje bilgisi";
+"sb_add_description" = "Açıklama ekle…";
+"sb_description_optional" = "Açıklama";
+"sb_description_placeholder" = "Bu proje ne hakkında? (isteğe bağlı)";
+"sb_color" = "Renk";
+"sb_icon" = "Simge";
+"sb_project_name_placeholder" = "Proje adı";
+"sb_instructions_empty" = "Bu projedeki her sohbet için kalıcı talimatlar ekleyin…";
+"sb_knowledge_empty" = "Dosya yükleyin veya Çalışma alanı sayfalarını bağlayın…";
+"sb_files_and_pages" = "%1$d dosya · %2$d sayfa";
+"sb_add_from_workspace" = "Çalışma alanından ekle";
+"sb_no_project_chats" = "Bu projede henüz sohbet yok. Başlatmak için aşağıya yazın.";
+"sb_no_linked_pages" = "Henüz bağlı sayfa yok.";
+"sb_projects_subtitle" = "Sohbetleri, kalıcı talimatları, dosyaları ve Çalışma alanı sayfalarını özel proje merkezlerinde toplayın.";
+"sb_search_projects" = "Projelerde ara…";
+"sb_chats_and_knowledge" = "%1$d sohbet · %2$d kaynak";
+"sb_no_matching_projects" = "Eşleşen proje yok.";
+"sb_projects_empty" = "Sohbetleri, talimatları ve dosyaları düzenlemek için bir proje oluşturun.";
+"sb_ask_in_project" = "“%1$s” içinde sor…";
+"sb_upload_file" = "Dosya yükle";
+"sb_uploading" = "Yükleniyor…";
+"sb_upload_file_sub" = "PDF, metin, kod veya görsel";
+"sb_workspace_pages_sub" = "Notlar, beyaz tahtalar veya slaytlar";
+"sb_knowledge_empty_hint" = "Bu projedeki her sohbetin başvurabilmesi için dosya yükleyin veya Çalışma alanı sayfalarını bağlayın.";
+"sb_file_too_large" = "Dosyalar en fazla 4 MB olmalıdır.";
+"sb_project_files_limit" = "Projelerde en fazla %1$d dosya bulunabilir.";
+"sb_image_label" = "Görsel";
+"sb_one_project_file" = "1 proje dosyası";
+"sb_n_project_files" = "%1$s proje dosyası";
+"sb_err_upload_project_file" = "Dosya yüklenemedi. Lütfen tekrar deneyin.";
+"sb_err_delete_project_file" = "Dosya kaldırılamadı.";
+"sb_download_name" = "%1$s dosyasını indir";
 
 /* strings_slides.xml */
 "slides_present" = "Sun";
@@ -667,3 +707,10 @@
 "attach_source_camera" = "Fotoğraf Çek";
 "attach_source_files" = "Dosya Seç";
 "photos_access_denied" = "Ayarlar’dan NoteFable’ın fotoğraf eklemesine izin verin, sonra yeniden deneyin.";
+"ios_ai_consent_title" = "Üçüncü taraf yapay zeka ile veri paylaşılsın mı?";
+"ios_ai_consent_body" = "Yanıtlar, görseller ve sayfa düzenlemeleri oluşturmak ile anlam tabanlı aramayı çalıştırmak için NoteFable; seçtiğiniz özellik ve modele göre mesajlarınızı, eklerinizi, özel talimatlarınızı ve referans verilen ya da kaydedilen Workspace içeriklerinizi OpenAI, Anthropic veya DeepSeek’e gönderir.";
+"ios_ai_consent_revoke_hint" = "Bunu dilediğiniz zaman Ayarlar → Genel bölümünden değiştirebilirsiniz.";
+"ios_ai_consent_allow" = "Kabul et ve devam et";
+"ios_ai_consent_decline" = "Şimdi değil";
+"ios_ai_consent_setting_title" = "Üçüncü taraf yapay zeka veri paylaşımı";
+"ios_ai_consent_setting_help" = "Yapay zeka özellikleri ve anlam tabanlı arama için mesajların, eklerin ve Workspace içeriklerinin OpenAI, Anthropic veya DeepSeek’e gönderilmesine izin verir.";

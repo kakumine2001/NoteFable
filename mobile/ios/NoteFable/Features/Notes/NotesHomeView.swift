@@ -958,11 +958,12 @@ private struct WorkspaceAiEntryView: View {
         guard !busy else { return }
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if autoStart && trimmed.isEmpty { return }
-        if !trimmed.isEmpty { prompt = "" }
-        if autoStart {
-            onOpen(AiGenerateTarget(kind: effectiveKind, prompt: trimmed, autoStart: true))
-        } else {
-            onOpen(AiGenerateTarget(kind: effectiveKind, prompt: trimmed.isEmpty ? nil : trimmed, autoStart: false))
+        let target = autoStart
+            ? AiGenerateTarget(kind: effectiveKind, prompt: trimmed, autoStart: true)
+            : AiGenerateTarget(kind: effectiveKind, prompt: trimmed.isEmpty ? nil : trimmed, autoStart: false)
+        app.aiConsent.require {
+            if !trimmed.isEmpty { prompt = "" }
+            onOpen(target)
         }
     }
 

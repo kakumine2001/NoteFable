@@ -52,8 +52,8 @@ struct ChatActionDialog: View {
             }
         case .move(let session):
             ChatMoveDialog(session: session, runner: runner)
-        case .menu, .projectMenu, .projectSettings:
-            // 菜单贴着行上的按钮开；项目设置是另一个窗口（ProjectSettingsDialog）。
+        case .menu, .projectMenu, .projectSettings, .editProject:
+            // 菜单贴着行上的按钮开；项目设置是 ProjectSettingsDialog；项目创建/编辑是 ProjectEditorDialog。
             EmptyView()
         }
     }

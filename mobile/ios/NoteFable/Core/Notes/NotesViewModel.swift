@@ -56,6 +56,8 @@ final class NotesViewModel {
     @ObservationIgnored var notifyPageUpdated: (@MainActor (_ pageId: String, _ pageJson: String) -> Void)?
     /// 没打开着的一篇的收藏、显示设置、锁定变了：交给常驻 WebView 缓存里的一览（window.notefableEmbed.pageSettings）。
     @ObservationIgnored var notifyPageSettings: (@MainActor (NotePageSummary) -> Void)?
+    /// 原生顶栏或侧栏改了当前打开页面的图标：交给网页编辑器自动保存（window.notefableEmbed.pageIcon）。
+    @ObservationIgnored var pushOpenPageIcon: (@MainActor (_ pageId: String, _ icon: String?) async -> Bool)?
 
     @ObservationIgnored private let backend: NotesBackend
     @ObservationIgnored private let prefs: NotesPrefs
@@ -525,6 +527,9 @@ final class NotesViewModel {
             if menus != state.editMenus { update { $0.editMenus = menus } }
         case .drawing:
             // iOS 在白板页一直关着边缘返回和抽屉的边缘拖动（NotesUiState.editorCapturesEdgeSwipes），不用按画没画来切换。
+            break
+        case .requestAiConsent:
+            // 由 NoteEditorController 交给 AppEnvironment.aiConsent 处理，这里兜底保持穷举。
             break
         case .presentation(let presentation, _, _):
             // 放映中：顶栏收起、横屏、屏幕常亮（界面看 state.presenting）。已经关掉或换走的编辑器晚到的消息不收。
@@ -1495,17 +1500,57 @@ final class NotesViewModel {
     /// 每篇笔记同一时刻只有一个 PUT：中途再选的图标合并成下一次请求，响应按顺序写进列表，版本号不会倒退。
     @ObservationIgnored private var iconWrites: [String: IconWrite] = [:]
 
-    /// 侧栏里改笔记图标（网页 use-note-pages.ts 的 changeIcon，只用于没打开的笔记）。成功后列表换成服务端的图标和版本号；
-    /// 失败返回 false 并在侧栏显示"Could not change the icon. Try again."。
-    /// 同一篇的请求串行：前一个还没回来时只记下最新的选择，等它回来再发（中间的选择不发）；所有调用者拿到整串的结果。
+    /// 上传自定义页面图标图片（`POST /api/pages/covers`），返回 `upload:page-covers/...` 键。
+    func uploadNoteIcon(bytes: Data, fileName: String, mimeType: String) async throws -> String {
+        try await noteIcons.uploadNoteIcon(bytes: bytes, fileName: fileName, mimeType: mimeType)
+    }
+
+    /// 原生上传图标遇到 413 存储空间上限时，交给当前编辑页或提示条显示。
+    func showStorageLimit(_ info: StorageLimitInfo) {
+        update {
+            $0.usageLimit = nil
+            $0.storageLimit = info
+        }
+    }
+
+    /// 改页面图标（网页 use-note-pages.ts 的 changeIcon）：
+    /// - 当前正打开的页面走编辑器桥（window.notefableEmbed.pageIcon）进入自动保存，避免与编辑器的版本号冲突；
+    /// - 未打开的页面走 `PUT /api/pages/:id/icon`，同一篇串行合并。
     func changeIcon(_ pageId: String, _ icon: String?) async -> Bool {
         update { $0.iconError = false }
+        let owner = identity
+        if state.open?.id == pageId {
+            if state.pages.first(where: { $0.id == pageId })?.locked == true { return false }
+            if let pending = iconWrites[pageId] {
+                _ = await pending.done.wait()
+                if owner != identity || state.open?.id != pageId { return false }
+            }
+            if let bridge = pushOpenPageIcon {
+                let handled = await bridge(pageId, icon)
+                if owner != identity { return false }
+                if handled {
+                    update { state in
+                        if var open = state.open, open.id == pageId {
+                            open.icon = icon
+                            state.open = open
+                        }
+                        state.pages = state.pages.map { current in
+                            guard current.id == pageId else { return current }
+                            var next = current
+                            next.icon = icon
+                            return next
+                        }
+                    }
+                    refreshBacklinks?()
+                    return true
+                }
+            }
+        }
         if let pending = iconWrites[pageId] {
             pending.desired = icon
             pending.dirty = true
             return await pending.done.wait()
         }
-        let owner = identity
         let write = IconWrite(icon)
         iconWrites[pageId] = write
         var ok = false

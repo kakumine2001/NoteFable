@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "Não foi possível alterar o ícone. Tente novamente.";
 "em_loading" = "Carregando emojis…";
 "em_load_failed" = "Não foi possível carregar os emojis.";
+"em_upload" = "Enviar";
+"em_uploading" = "Enviando…";
+"em_upload_hint" = "Imagens quadradas de pelo menos 280 × 280 pixels funcionam melhor. JPEG, PNG, WebP ou GIF, até 4 MB.";
+"em_upload_too_large" = "As imagens devem ter 4 MB ou menos.";
+"em_upload_failed" = "Falha no envio. Tente novamente.";
+"em_change_icon" = "Alterar ícone";
 
 /* strings_export.xml */
 "answer_options" = "Opções da resposta";
@@ -632,6 +638,40 @@
 "sb_err_wait_move" = "Aguarde a conclusão da movimentação anterior.";
 "sb_err_move_chat" = "Não foi possível mover o chat.";
 "sb_err_create_chat" = "O banco de dados está indisponível. Inicie o PostgreSQL local e tente novamente.";
+"sb_show_all_count" = "Ver todos (%1$d)";
+"sb_edit_project" = "Editar projeto";
+"sb_project_knowledge" = "Conhecimento do projeto";
+"sb_add_description" = "Adicionar uma descrição…";
+"sb_description_optional" = "Descrição";
+"sb_description_placeholder" = "Sobre o que é este projeto? (opcional)";
+"sb_color" = "Cor";
+"sb_icon" = "Ícone";
+"sb_project_name_placeholder" = "Nome do projeto";
+"sb_instructions_empty" = "Adicione instruções fixas para todos os chats deste projeto…";
+"sb_knowledge_empty" = "Envie arquivos ou vincule páginas do Espaço…";
+"sb_files_and_pages" = "%1$d arquivos · %2$d páginas";
+"sb_add_from_workspace" = "Adicionar do Espaço";
+"sb_no_project_chats" = "Ainda não há chats neste projeto. Digite abaixo para iniciar um.";
+"sb_no_linked_pages" = "Nenhuma página vinculada ainda.";
+"sb_projects_subtitle" = "Reúna chats, instruções fixas, arquivos e páginas do Espaço em centrais dedicadas.";
+"sb_search_projects" = "Pesquisar projetos…";
+"sb_chats_and_knowledge" = "%1$d chats · %2$d itens de conhecimento";
+"sb_no_matching_projects" = "Nenhum projeto correspondente.";
+"sb_projects_empty" = "Crie um projeto para organizar chats, instruções e arquivos.";
+"sb_ask_in_project" = "Perguntar em “%1$s”…";
+"sb_upload_file" = "Enviar arquivo";
+"sb_uploading" = "Enviando…";
+"sb_upload_file_sub" = "PDF, texto, código ou imagem";
+"sb_workspace_pages_sub" = "Notas, quadros brancos ou slides";
+"sb_knowledge_empty_hint" = "Envie arquivos ou vincule páginas do Espaço para que todos os chats deste projeto possam consultá-los.";
+"sb_file_too_large" = "Os arquivos devem ter no máximo 4 MB.";
+"sb_project_files_limit" = "Os projetos podem ter no máximo %1$d arquivos.";
+"sb_image_label" = "Imagem";
+"sb_one_project_file" = "1 arquivo do projeto";
+"sb_n_project_files" = "%1$s arquivos do projeto";
+"sb_err_upload_project_file" = "Não foi possível enviar o arquivo. Tente novamente.";
+"sb_err_delete_project_file" = "Não foi possível remover o arquivo.";
+"sb_download_name" = "Baixar %1$s";
 
 /* strings_slides.xml */
 "slides_present" = "Apresentar";
@@ -667,3 +707,10 @@
 "attach_source_camera" = "Tirar Foto";
 "attach_source_files" = "Escolher Arquivos";
 "photos_access_denied" = "Permita que o NoteFable adicione fotos nos Ajustes e tente novamente.";
+"ios_ai_consent_title" = "Compartilhar dados com IA de terceiros?";
+"ios_ai_consent_body" = "Para gerar respostas, imagens e edições de páginas, além de oferecer busca semântica, o NoteFable envia suas mensagens, anexos, instruções personalizadas e conteúdos referenciados ou salvos do Workspace para a OpenAI, Anthropic ou DeepSeek, conforme o recurso e o modelo escolhidos.";
+"ios_ai_consent_revoke_hint" = "Você pode alterar isso a qualquer momento em Configurações → Geral.";
+"ios_ai_consent_allow" = "Concordar e continuar";
+"ios_ai_consent_decline" = "Agora não";
+"ios_ai_consent_setting_title" = "Compartilhamento com IA de terceiros";
+"ios_ai_consent_setting_help" = "Permite enviar mensagens, anexos e conteúdo do Workspace para a OpenAI, Anthropic ou DeepSeek para recursos de IA e busca semântica.";

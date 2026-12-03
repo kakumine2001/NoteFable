@@ -1,4 +1,4 @@
-import type { Session } from "@/types/chat";
+import type { ChatProjectSummary, Session } from "@/types/chat";
 type Changes = Partial<Pick<Session, "title" | "pinned" | "projectId" | "position">>;
 // A refresh started before a confirmed edit must not restore old metadata or deleted rows.
 export class SessionOrganizationSync {
@@ -22,8 +22,8 @@ export class SessionOrganizationSync {
   }
 }
 
-// チャットプロジェクトの一覧に載せる情報。件数と指示の有無は、サーバーが返したものを丸ごと保持する。
-type Project = { id: string; name: string; noteCount?: number; hasInstructions?: boolean };
+// チャットプロジェクトの一覧に載せる情報。件数・指示の有無・アイコン・色・ピン留めなどサーバーが返したものを丸ごと保持する。
+type Project = Partial<ChatProjectSummary> & { id: string; name: string };
 export class ChatProjectSync {
   private sequence=0;
   private edits=new Map<string,{project: Project | null; sequence: number}>();

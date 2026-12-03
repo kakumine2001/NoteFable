@@ -673,6 +673,8 @@ enum EmbedMessage: Equatable, Sendable {
     case editState(EditBarState)
     /// `edit({action:"menus"})` 的回复：编辑栏各菜单的内容（网页当前显示语言）。
     case editMenus(EditBarMenus)
+    /// 网页编辑器内触发第三方 AI 功能前请求原生弹出同意窗口（App Store 审核指南 5.1.2(i)）。
+    case requestAiConsent
 
     /// 不认识或格式不对的消息返回 nil（网页先加了新消息类型也不会让 App 出错）。
     static func parse(_ json: String) -> EmbedMessage? {
@@ -780,6 +782,8 @@ enum EmbedMessage: Equatable, Sendable {
                 return try fileId(fields).map { EmbedMessage.fileEnd(id: $0) }
             case "fileAbort":
                 return try fileId(fields).map { EmbedMessage.fileAbort(id: $0) }
+            case "requestAiConsent":
+                return .requestAiConsent
             default:
                 return nil
             }

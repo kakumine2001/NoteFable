@@ -32,4 +32,10 @@
     <string name="em_note_icon_failed">Không thể đổi biểu tượng. Hãy thử lại.</string>
     <string name="em_loading">Đang tải biểu tượng cảm xúc…</string>
     <string name="em_load_failed">Không thể tải biểu tượng cảm xúc.</string>
+    <string name="em_upload">Tải lên</string>
+    <string name="em_uploading">Đang tải lên…</string>
+    <string name="em_upload_hint">Nên dùng ảnh vuông tối thiểu 280 × 280 pixel. JPEG, PNG, WebP hoặc GIF, tối đa 4 MB.</string>
+    <string name="em_upload_too_large">Ảnh phải từ 4 MB trở xuống.</string>
+    <string name="em_upload_failed">Tải lên thất bại. Hãy thử lại.</string>
+    <string name="em_change_icon">Đổi biểu tượng</string>
 </resources>

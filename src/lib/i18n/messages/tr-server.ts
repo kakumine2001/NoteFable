@@ -326,4 +326,15 @@ export const trServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "Beyaz tahta oluşturulamadı. Tekrar deneyin.",
   "There is nothing to generate from yet.": "Henüz oluşturmak için içerik yok.",
   "This whiteboard was moved to the trash.": "Bu beyaz tahta çöp kutusuna taşındı.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "Projelerde en fazla {max} dosya bulunabilir.",
+  "Description must be text.": "Açıklama metin olmalıdır.",
+  "Description can have at most {max} characters.": "Açıklama en fazla {max} karakter olabilir.",
+  "Description cannot contain control characters.": "Açıklama kontrol karakterleri içeremez.",
+  "Choose a valid project icon.": "Geçerli bir proje simgesi seçin.",
+  "Choose a valid project color.": "Geçerli bir proje rengi seçin.",
+  "Pinned must be true or false.": "Sabitleme değeri doğru veya yanlış olmalıdır.",
+  "Choose a non-empty file to upload.": "Yüklemek için boş olmayan bir dosya seçin.",
+  "This PDF file could not be read.": "Bu PDF dosyası okunamadı.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "Bu dosya türü desteklenmiyor. PDF, metin veya kod dosyası ya da görsel (JPEG, PNG, WebP, GIF) kullanın.",
 };

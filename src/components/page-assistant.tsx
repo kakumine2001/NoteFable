@@ -33,7 +33,7 @@ import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
 import { anchorAncestors, anchorFabPosition, clampFabPosition, FAB_DRAG_THRESHOLD, loadFabPosition, panelPlacement, saveFabPosition, type FabPosition } from "@/lib/fab-position";
 import { selectionKey } from "@/lib/canvas-selection-state";
 import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom } from "@/lib/usage-plans";
-import { nativeCanOpenPage, nativeCanShowSlidesWizard, nativeCanShowStorageLimit, nativeCanShowUsageLimit, postToNative } from "@/lib/native-bridge";
+import { ensureNativeAiConsent, nativeCanOpenPage, nativeCanShowSlidesWizard, nativeCanShowStorageLimit, nativeCanShowUsageLimit, postToNative } from "@/lib/native-bridge";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { ProposalHostContext, type ProposalHost } from "@/components/page-proposal";
@@ -817,6 +817,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     if (problem) { setError(problem); flashOutcome("error"); return; }
     // この会話が Chats で回答を待っている間は、ここからは送らない（2 つの発言が同じ枝で重なる）。
     if (sessionId.current && chatsTurns.has(sessionId.current)) { setError(msg("Wait for the current reply to finish.")); flashOutcome("error"); return; }
+    if (!(await ensureNativeAiConsent())) return;
+    if (!composerMountedRef.current || sending.current || loadingRef.current) return;
     const assistantId = crypto.randomUUID();
     const continued = sessionId.current;
     if (continued) notePanelTurns.add(continued);

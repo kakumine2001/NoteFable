@@ -24,8 +24,10 @@ struct ChatWorkspace: View {
     @State private var pagesOpen = false
     @State private var pickingFiles = false
     @State private var composerFocused = false
-    /// 每加一就聚焦输入框一次（引用了回答、点了最近的笔记：接着打提问）。
+    /// 每加一就聚焦输入框一次（引用了回答、点了最近的笔记、项目快捷开聊）。
     @State private var focusRequest = 0
+    @State private var lastConsumedHubFocusTick = 0
+    @State private var hubSending = false
     /// 空白页输入栏上方的「最近编辑」（GET /api/pages?recent=1）。
     @State private var recentNotes: [NotePageSummary] = []
 
@@ -33,50 +35,92 @@ struct ChatWorkspace: View {
 
     var body: some View {
         let state = app.chat.state
+        let side = app.sidebar.state
+        let surface = side.surface
+        let hubProject: ChatProjectSummary? = {
+            guard case .hub(let projectId, _) = surface else { return nil }
+            return side.projects.first { $0.id == projectId }
+        }()
+        let hubFocusTick: Int = {
+            guard case .hub(_, let tick) = surface else { return 0 }
+            return tick
+        }()
+        let showOverview = surface == .overview || (surface != nil && hubProject == nil)
         let hasDraft = !ApiText.isBlank(app.chat.draft)
         // 空白页（网页 emptyState：没有消息）：标题在页面中间，顶栏不放标题和"新建聊天"。读历史中 / 失败时不算。
         let isEmptyChat = state.messages.isEmpty && !state.messagesLoading && !state.messagesFailed
         let heroState = state.heroCharacterState(isTyping: composerFocused || hasDraft)
         let keyboardUp = KeyboardObserver.shared.top.isFinite
         // 「最近编辑」：会话列表读到之后才显示（Android showRecentNotes）。
-        let showRecent = isEmptyChat && !state.sessionsLoading
-        // 顶栏“…”菜单的对象：空白首页没有。
-        let activeSession: SessionSummary? = isEmptyChat ? nil : state.sessions.first(where: { $0.id == state.activeSessionId })
+        let showRecent = surface == nil && isEmptyChat && !state.sessionsLoading
+        // 顶栏“…”菜单的对象：空白首页或项目页没有。
+        let activeSession: SessionSummary? = (isEmptyChat || surface != nil) ? nil : state.sessions.first(where: { $0.id == state.activeSessionId })
+        let sessionProject: ChatProjectSummary? = {
+            guard surface == nil, let projectId = activeSession?.projectId else { return nil }
+            return side.projects.first { $0.id == projectId }
+        }()
         GeometryReader { proxy in
             // 键盘算在底部安全区里：用当前窗口的可用高度加上下安全区，键盘升降时编辑框的高度上限不变。
             let windowHeight = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
-            content(state, heroState: heroState, hasDraft: hasDraft, showRecent: showRecent, maxEditorHeight: windowHeight * 0.4)
+            content(
+                state,
+                hubProject: hubProject,
+                showOverview: showOverview,
+                heroState: heroState,
+                hasDraft: hasDraft,
+                showRecent: showRecent,
+                maxEditorHeight: windowHeight * 0.4
+            )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // 在两条浮动栏里面量，让 toast 按输入栏和标签栏合计的遮挡高度摆放。
                 .nfReportsBottomChrome(.chat)
                 .nfFloatingHeader(edge: .top) {
                     ChatTopBar(
-                        title: isEmptyChat ? nil : state.activeTitle,
+                        title: (surface != nil || isEmptyChat) ? nil : state.activeTitle,
                         icon: state.activeIcon,
                         session: activeSession,
-                        // 网页的空白首页顶栏没有"新建聊天"，因为已经在新聊天里。
-                        showTrailing: !isEmptyChat
+                        // 网页的空白首页和项目页顶栏没有"新建聊天"。
+                        showTrailing: surface == nil && !isEmptyChat,
+                        projectSurface: surface,
+                        hubProject: hubProject,
+                        sessionProject: sessionProject
                     )
                 }
                 // 输入卡片自己带一个 GlassEffectContainer（ChatComposer），这里不再套第二层。
-                .nfFloatingHeader(edge: .bottom, divider: true, systemBar: ChatChrome.composerUsesSystemBar) {
-                    ChatComposer(
-                        bottomPadding: keyboardUp ? 16 : 8,
-                        focusRequest: focusRequest,
-                        onFocusChange: { value in composerFocused = value },
-                        onModelClick: {
-                            // 键盘开着时抽屉会浮在键盘上面：先收起（网页 openSheet 的 blur）。
-                            hideKeyboard()
-                            modelSheetOpen = true
-                        },
-                        // 键盘开着时选择器和窗口会浮在键盘上面：先收起。
-                        onWillPresent: { hideKeyboard() },
-                        onPickFiles: { pickingFiles = true },
-                        onAttachPages: { pagesOpen = true }
-                    )
+                .nfFloatingHeader(edge: .bottom, divider: !showOverview, systemBar: ChatChrome.composerUsesSystemBar) {
+                    if !showOverview {
+                        ChatComposer(
+                            bottomPadding: keyboardUp ? 16 : 8,
+                            focusRequest: focusRequest,
+                            placeholderOverride: hubProject.map { L("sb_ask_in_project", $0.name) },
+                            sendingOverride: hubSending,
+                            onSendOverride: hubProject.map { project in
+                                { sendInProject(project.id) }
+                            },
+                            onFocusChange: { value in composerFocused = value },
+                            onModelClick: {
+                                // 键盘开着时抽屉会浮在键盘上面：先收起（网页 openSheet 的 blur）。
+                                hideKeyboard()
+                                modelSheetOpen = true
+                            },
+                            // 键盘开着时选择器和窗口会浮在键盘上面：先收起。
+                            onWillPresent: { hideKeyboard() },
+                            onPickFiles: { pickingFiles = true },
+                            onAttachPages: { pagesOpen = true }
+                        )
+                    }
                 }
         }
         .background(Sm.background)
+        .onChange(of: hubFocusTick, initial: true) { _, newTick in
+            if newTick > 0, newTick != lastConsumedHubFocusTick {
+                lastConsumedHubFocusTick = newTick
+                focusRequest += 1
+            }
+        }
+        .onChange(of: app.identityGeneration) { _, _ in
+            hubSending = false
+        }
         // 回答里选中文字点了「问 NoteFable」：引用放到输入栏上方后聚焦输入框，接着打提问（Android composerFocus.requestFocus()）。
         .onChange(of: state.quote) { old, new in
             if let new, new != old, state.upload == nil { focusRequest += 1 }
@@ -120,12 +164,18 @@ struct ChatWorkspace: View {
     @ViewBuilder
     private func content(
         _ state: ChatUiState,
+        hubProject: ChatProjectSummary?,
+        showOverview: Bool,
         heroState: CharacterState,
         hasDraft: Bool,
         showRecent: Bool,
         maxEditorHeight: CGFloat
     ) -> some View {
-        if state.messagesLoading {
+        if let hubProject {
+            ProjectHubView(project: hubProject)
+        } else if showOverview {
+            ProjectsOverviewView()
+        } else if state.messagesLoading {
             // Android：24 的转圈、灰色、线宽 2。
             Spinner(size: 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -146,6 +196,26 @@ struct ChatWorkspace: View {
             )
             // iOS 27 起每段对话一个新的消息列表（ChatListRepair）。
             .chatListIdentity(state.conversationId)
+        }
+    }
+
+    /// 在项目主页底部输入栏直接发送：先在项目内新建会话，再切入实时聊天流发送。
+    private func sendInProject(_ projectId: String) {
+        guard !hubSending else { return }
+        let draft = app.chat.draft
+        guard !ApiText.isBlank(draft) else { return }
+        hubSending = true
+        let identity = app.identityGeneration
+        Task { @MainActor in
+            let ok = await app.sidebar.newChatInProject(projectId)
+            guard app.identityGeneration == identity else { return }
+            hubSending = false
+            if ok {
+                app.sidebar.closeProjectSurface()
+                app.chat.send(draft)
+            } else if let error = app.sidebar.state.createError {
+                Toast.show(sidebarErrorText(error, app.systemText), long: true)
+            }
         }
     }
 

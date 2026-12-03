@@ -21,12 +21,14 @@ final class NoteReorderOrigin {
     init() {}
 }
 
-/// 侧栏统一可折叠小标题（无彩色徽章、无计数胶囊、无水平分割线，靠留白区隔）。
+/// 侧栏分区小标题（大号清晰层级：14pt/680；支持折叠或跳转至总览页）。
 @MainActor
 struct SidebarSectionHeading<Trailing: View>: View {
     private let title: String
     private let isOpen: Bool
     private let isFirst: Bool
+    private let asNavigationLink: Bool
+    private let active: Bool
     private let onToggle: () -> Void
     private let trailing: Trailing
 
@@ -34,12 +36,16 @@ struct SidebarSectionHeading<Trailing: View>: View {
         title: String,
         isOpen: Bool,
         isFirst: Bool = false,
+        asNavigationLink: Bool = false,
+        active: Bool = false,
         onToggle: @escaping () -> Void,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.title = title
         self.isOpen = isOpen
         self.isFirst = isFirst
+        self.asNavigationLink = asNavigationLink
+        self.active = active
         self.onToggle = onToggle
         self.trailing = trailing()
     }
@@ -49,23 +55,29 @@ struct SidebarSectionHeading<Trailing: View>: View {
             Button(action: onToggle) {
                 HStack(spacing: 5) {
                     Text(title)
-                        .font(.nf(12.5, weight: 520))
-                        .nfLineHeight(16, fontSize: 12.5)
-                        .foregroundStyle(Sm.sectionTitle)
+                        .font(.nf(14, weight: 680))
+                        .nfLineHeight(18, fontSize: 14)
+                        .foregroundStyle(active ? Sm.ink : Sm.ink.opacity(0.80))
                         .lineLimit(1)
-                    LucideIcon(isOpen ? Lucide.chevronDown : Lucide.chevronRight, size: 12, strokeWidth: 2, color: Sm.faint)
+                    LucideIcon(
+                        asNavigationLink ? Lucide.chevronRight : (isOpen ? Lucide.chevronDown : Lucide.chevronRight),
+                        size: 13,
+                        strokeWidth: 2.1,
+                        color: active ? Sm.ink : Sm.muted
+                    )
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .background(active ? Sm.activeRow : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable(cornerRadius: 8))
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityLabel(isOpen ? L("pg_collapse_title", title) : L("pg_expand_title", title))
+            .accessibilityAddTraits(active ? [.isHeader, .isSelected] : .isHeader)
+            .accessibilityLabel(asNavigationLink ? title : (isOpen ? L("pg_collapse_title", title) : L("pg_expand_title", title)))
             trailing
         }
-        .padding(.top, isFirst ? 8 : 18)
+        .padding(.top, isFirst ? 10 : 18)
         .padding(.bottom, 4)
         .padding(.leading, 4)
         .padding(.trailing, 2)
@@ -77,9 +89,18 @@ extension SidebarSectionHeading where Trailing == EmptyView {
         title: String,
         isOpen: Bool,
         isFirst: Bool = false,
+        asNavigationLink: Bool = false,
+        active: Bool = false,
         onToggle: @escaping () -> Void
     ) {
-        self.init(title: title, isOpen: isOpen, isFirst: isFirst, onToggle: onToggle) {
+        self.init(
+            title: title,
+            isOpen: isOpen,
+            isFirst: isFirst,
+            asNavigationLink: asNavigationLink,
+            active: active,
+            onToggle: onToggle
+        ) {
             EmptyView()
         }
     }

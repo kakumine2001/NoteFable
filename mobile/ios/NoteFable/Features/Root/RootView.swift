@@ -120,6 +120,17 @@ struct RootView: View {
         .sheet(item: $router.previewProposal) { proposal in
             ProposalPreviewSheet(proposal: proposal)
         }
+        // 首次使用第三方 AI 前的明确告知与同意弹窗（App Store 审核指南 5.1.2(i)）。
+        .sheet(
+            isPresented: Binding(
+                get: { app.aiConsent.isPromptPresented },
+                set: { presented in
+                    if !presented { app.aiConsent.decline() }
+                }
+            )
+        ) {
+            AiConsentSheet()
+        }
         .nfOverlayHost()
         // 提示条按当前标签页量到的底部遮挡（标签栏 + 悬浮底栏）摆放，宽屏常驻侧栏展开时在详情栏中水平居中；全屏向导盖住整窗时不偏移。
         .toastHost(
@@ -333,7 +344,7 @@ private struct DrawerPanel: View {
                             color: selected ? Sm.ink : Sm.muted
                         )
                         Text(item == .chat ? L("chat_mode") : L("note_mode"))
-                            .font(.nf(15.5, weight: selected ? 600 : 480))
+                            .font(.nf(15.5, weight: selected ? 620 : 500))
                             .foregroundStyle(selected ? Sm.ink : Sm.text)
                             .lineLimit(1)
                         Spacer(minLength: 0)
@@ -442,12 +453,12 @@ private struct DrawerFooter: View {
             }
         } label: {
             HStack(spacing: 6) {
-                LucideIcon(Lucide.plus, size: compact ? 15 : 16, strokeWidth: 2.2, color: Sm.onInk)
+                LucideIcon(Lucide.penLine, size: compact ? 14.5 : 15.5, strokeWidth: 2.1, color: Sm.onInk)
                 Text(L("new_chat"))
                     .font(.nf(compact ? 14 : 15, weight: 620))
                     .foregroundStyle(Sm.onInk)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.8)
             }
             .padding(.horizontal, compact ? 12 : 18)
             .frame(height: compact ? 42 : 44)

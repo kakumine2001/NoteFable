@@ -172,6 +172,28 @@ class NoteIconTest {
     }
 
     @Test
+    fun `open page icon change routes through editor bridge instead of PUT`() = runTest(dispatcher) {
+        var putCalls = 0
+        val pushed = mutableListOf<Pair<String, String?>>()
+        val vm = NotesViewModel(
+            Notes(),
+            Prefs(),
+            noteIcons = NoteIconBackend { _, _ -> putCalls++; error("should not call PUT for open page") },
+        )
+        vm.setWorkspace(Workspace.Notes)
+        advanceUntilIdle()
+        vm.openNote("a")
+        advanceUntilIdle()
+
+        vm.pushOpenPageIcon = { id, icon -> pushed += id to icon; true }
+        assertTrue(vm.changeIcon("a", "📊"))
+        assertEquals(0, putCalls)
+        assertEquals(listOf("a" to "📊"), pushed)
+        assertEquals("📊", vm.state.value.open?.icon)
+        assertEquals("📊", vm.state.value.pages.single().icon)
+    }
+
+    @Test
     fun `changing an open page's icon flushes first and updates open icon`() = runTest(dispatcher) {
         var flushed = 0
         var flushOk = true
@@ -198,5 +220,14 @@ class NoteIconTest {
         assertEquals(listOf<String?>("🎨"), calls)
         assertEquals("🎨", vm.state.value.open?.icon)
         assertEquals(NotesError.Kind.UnsavedDraft, vm.state.value.notice?.kind)
+    }
+
+    @Test
+    fun `pageIconScript quotes emojis, upload keys, and null`() {
+        assertTrue(NoteEmbedBridge.pageIconScript("🔥").contains("e.pageIcon(\"🔥\")===true"))
+        assertTrue(NoteEmbedBridge.pageIconScript("🔥", "pg_1").contains("e.pageIcon(\"🔥\",\"pg_1\")===true"))
+        assertTrue(NoteEmbedBridge.pageIconScript(null).contains("e.pageIcon(null)===true"))
+        val upload = "upload:page-covers/user1/00000000-0000-0000-0000-000000000001.png"
+        assertTrue(NoteEmbedBridge.pageIconScript(upload).contains(upload))
     }
 }

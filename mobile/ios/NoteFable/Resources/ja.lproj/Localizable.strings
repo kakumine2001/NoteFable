@@ -395,6 +395,12 @@
 "em_note_icon_failed" = "アイコンを変更できませんでした。もう一度お試しください。";
 "em_loading" = "絵文字を読み込み中…";
 "em_load_failed" = "絵文字を読み込めませんでした。";
+"em_upload" = "アップロード";
+"em_uploading" = "アップロード中…";
+"em_upload_hint" = "280 × 280 ピクセル以上の正方形の画像がおすすめ。JPEG・PNG・WebP・GIF、4 MB まで。";
+"em_upload_too_large" = "画像は4 MB以下にしてください。";
+"em_upload_failed" = "アップロードできませんでした。もう一度お試しください。";
+"em_change_icon" = "アイコンを変更";
 
 /* strings_export.xml */
 "answer_options" = "回答のオプション";
@@ -632,6 +638,40 @@
 "sb_err_wait_move" = "前の移動が終わるまでお待ちください。";
 "sb_err_move_chat" = "チャットを移動できませんでした。";
 "sb_err_create_chat" = "データベースに接続できません。ローカルのPostgreSQLを起動して、もう一度お試しください。";
+"sb_show_all_count" = "すべて表示 (%1$d)";
+"sb_edit_project" = "プロジェクトを編集";
+"sb_project_knowledge" = "プロジェクト知識";
+"sb_add_description" = "説明を追加…";
+"sb_description_optional" = "説明";
+"sb_description_placeholder" = "このプロジェクトについて（任意）";
+"sb_color" = "色";
+"sb_icon" = "アイコン";
+"sb_project_name_placeholder" = "プロジェクト名";
+"sb_instructions_empty" = "このプロジェクトのチャット共通の指示を追加…";
+"sb_knowledge_empty" = "ファイルをアップロード、またはワークスペースのページを追加…";
+"sb_files_and_pages" = "ファイル%1$d件 · ページ%2$d件";
+"sb_add_from_workspace" = "ワークスペースから追加";
+"sb_no_project_chats" = "このプロジェクトにチャットはまだありません。下から入力して始められます。";
+"sb_no_linked_pages" = "追加されたページはまだありません。";
+"sb_projects_subtitle" = "チャット、共通の指示、ファイル、ワークスペースのページをプロジェクトごとに整理できます。";
+"sb_search_projects" = "プロジェクトを検索…";
+"sb_chats_and_knowledge" = "チャット%1$d件 · 資料%2$d件";
+"sb_no_matching_projects" = "一致するプロジェクトはありません。";
+"sb_projects_empty" = "プロジェクトを作成して、チャット・指示・ファイルを整理しましょう。";
+"sb_ask_in_project" = "「%1$s」で質問…";
+"sb_upload_file" = "ファイルをアップロード";
+"sb_uploading" = "アップロード中…";
+"sb_upload_file_sub" = "PDF・テキスト・コード・画像";
+"sb_workspace_pages_sub" = "ノート・ホワイトボード・スライド";
+"sb_knowledge_empty_hint" = "ファイルをアップロードするかワークスペースのページを追加すると、このプロジェクト内のすべてのチャットで参照できます。";
+"sb_file_too_large" = "ファイルは 4 MB 以下にしてください。";
+"sb_project_files_limit" = "プロジェクトに追加できるファイルは最大 %1$d 件です。";
+"sb_image_label" = "画像";
+"sb_one_project_file" = "プロジェクトファイル1件";
+"sb_n_project_files" = "プロジェクトファイル%1$s件";
+"sb_err_upload_project_file" = "ファイルをアップロードできませんでした。もう一度お試しください。";
+"sb_err_delete_project_file" = "ファイルを削除できませんでした。";
+"sb_download_name" = "%1$s をダウンロード";
 
 /* strings_slides.xml */
 "slides_present" = "プレゼンテーション";
@@ -667,3 +707,10 @@
 "attach_source_camera" = "写真を撮る";
 "attach_source_files" = "ファイルを選択";
 "photos_access_denied" = "「設定」で NoteFable に写真の追加を許可してから、もう一度お試しください。";
+"ios_ai_consent_title" = "サードパーティ AI にデータを送信しますか？";
+"ios_ai_consent_body" = "回答や画像の生成、ページの編集提案、意味検索を行うため、NoteFable は利用する機能や選択したモデルに応じて、メッセージ、添付ファイル、カスタム指示、参照・保存したワークスペースの内容を OpenAI、Anthropic、または DeepSeek に送信します。";
+"ios_ai_consent_revoke_hint" = "この設定は「設定 → 一般」からいつでも変更できます。";
+"ios_ai_consent_allow" = "同意して続ける";
+"ios_ai_consent_decline" = "今はしない";
+"ios_ai_consent_setting_title" = "サードパーティ AI へのデータ送信";
+"ios_ai_consent_setting_help" = "AI 機能と意味検索のために、メッセージ・添付ファイル・ワークスペースの内容を OpenAI、Anthropic、または DeepSeek に送信することを許可します。";

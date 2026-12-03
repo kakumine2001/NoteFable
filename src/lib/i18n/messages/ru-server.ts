@@ -326,4 +326,15 @@ export const ruServer: Record<string, string> = {
   "Could not generate the whiteboard. Try again.": "Не удалось создать доску. Попробуйте ещё раз.",
   "There is nothing to generate from yet.": "Пока нет содержимого для создания.",
   "This whiteboard was moved to the trash.": "Эта доска была перемещена в корзину.",
+  // Project Hub & files
+  "Projects can have at most {max} files.": "В проекте может быть не более {max} файлов.",
+  "Description must be text.": "Описание должно быть текстом.",
+  "Description can have at most {max} characters.": "Описание может содержать не более {max} символов.",
+  "Description cannot contain control characters.": "Описание не может содержать управляющие символы.",
+  "Choose a valid project icon.": "Выберите допустимый значок проекта.",
+  "Choose a valid project color.": "Выберите допустимый цвет проекта.",
+  "Pinned must be true or false.": "Значение закрепления должно быть истинным или ложным.",
+  "Choose a non-empty file to upload.": "Выберите непустой файл для загрузки.",
+  "This PDF file could not be read.": "Не удалось прочитать этот PDF-файл.",
+  "This file type is not supported. Use a PDF, text or code file, or an image (JPEG, PNG, WebP, GIF).": "Этот тип файла не поддерживается. Используйте PDF, текстовый файл, файл кода или изображение (JPEG, PNG, WebP, GIF).",
 };

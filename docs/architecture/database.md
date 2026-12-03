@@ -4,7 +4,7 @@
 
 `Message.activity` 为可空 TEXT，保存回答前的途中经过（推理摘要、Web 搜索、Pages 工具步骤的 `ActivityStep[]` JSON，不含已另存于 `NoteProposal` 的提案）；`Message.thinkingMs` 为可空 INTEGER，保存从请求开始到首个正文增量的毫秒数。两者仅用于显示，浏览器消息接口返回（经 `parseStoredActivity` 校验），聊天历史查询不 select、不回传给模型。新增字段通过 `20261014180000_message_activity` migration 部署。
 
-iOS Apple 登录把稳定的 Apple subject 存在 `User.appleSub`，授权撤销所需的 refresh token 加密后存在 `appleRefreshToken`。App Store 购买使用独立 UUID `appleAppAccountToken` 关联用户，`appleOriginalTransactionId` 记录 Apple 的原始交易。授权时间和撤销时间保护旧会话失效，待处理购买的保留期限用于防止重复订阅。新增列均可空，已有用户不需要回填。
+iOS 与网页端 Apple 登录共用 `User.appleSub`（稳定的 Apple subject），授权撤销所需的 refresh token 连同签发它的 `clientId` 一起加密存在 `appleRefreshToken`。App Store 购买使用独立 UUID `appleAppAccountToken` 关联用户，`appleOriginalTransactionId` 记录生产环境的 Apple 原始交易，`appleSandboxOriginalTransactionId`（通过 `20261202000000_apple_sandbox_transaction_id` migration 部署）单独记录沙盒环境的原始交易，两者分列存储互不覆盖；`subscriptionProvider` 对应写作 `apple` 与 `apple_sandbox`（对外接口均返回 `apple`）。授权时间和撤销时间保护旧会话失效，待处理购买的保留期限用于防止重复订阅。新增列均可空，已有用户不需要回填。
 
 ## 实际生产数据库
 
@@ -66,6 +66,7 @@ erDiagram
     NotePage ||--o| NoteCanvas : "whiteboard / slides content (cascade)"
     NotePage ||--o{ Session : "started in note (set null)"
     ChatProject ||--o{ ChatProjectNote : "references (cascade)"
+    ChatProject ||--o{ ChatProjectFile : "knowledge files (cascade)"
     NotePage ||--o{ ChatProjectNote : "referenced by (cascade)"
     Message ||--o{ MessageNote : "attaches (cascade)"
     NotePage ||--o{ MessageNote : "attached to (cascade)"
@@ -121,7 +122,7 @@ erDiagram
     StoredFile {
         string path PK
         string userId FK "nullable, null after account deletion"
-        enum kind "NOTE_FILE, NOTE_COVER, CHAT_IMAGE, AVATAR, APP_ICON, PROPOSAL_IMAGE"
+        enum kind "NOTE_FILE, NOTE_COVER, CHAT_IMAGE, AVATAR, APP_ICON, PROPOSAL_IMAGE, PROJECT_FILE"
         int size "bytes, nullable for files found by the inventory"
         datetime releasedAt "nullable, unreferenced since"
         datetime deletingAt "nullable"
@@ -207,13 +208,30 @@ erDiagram
         string id PK
         string userId FK
         string name
+        string description "nullable, at most 200 chars"
+        string icon "default folder"
+        string color "default blue"
+        boolean pinned "default false"
         string instructions "nullable"
         datetime createdAt
+        datetime updatedAt
     }
 
     ChatProjectNote {
         string projectId PK, FK
         string noteId PK, FK
+        int position
+        datetime createdAt
+    }
+
+    ChatProjectFile {
+        string id PK
+        string projectId FK
+        string filename
+        string mimeType
+        int size
+        string extractedText "nullable"
+        string storagePath "nullable, StoredFile PROJECT_FILE"
         int position
         datetime createdAt
     }
@@ -466,15 +484,19 @@ AI 提出的页面修改或新建提案（AI 操控底座，[chat-flow.md](chat-
 
 ### ChatProject
 
-聊天的独立项目，与工作区的项目（`NoteGroup`）互不影响。字段为 `id`、`userId`、`name`、`instructions`、`createdAt`，所有 API 按当前用户限定所有者。项目最多 50 个，名字最多 60 字符；删除项目时会话外键设为 null，聊天和消息保留，参考页面的关联行（`ChatProjectNote`）级联删除但页面本身保留。
+聊天的独立项目，与工作区的项目（`NoteGroup`）互不影响。字段为 `id`、`userId`、`name`、`description`（可空，最多 200 字符）、`icon`（精选 Lucide 图标白名单，默认 `folder`）、`color`（精选语义色白名单，默认 `blue`）、`pinned`（默认 `false`）、`instructions`、`createdAt`、`updatedAt`（`20261203000000_project_hub_and_files` 追加元信息与文件支持），所有 API 按当前用户限定所有者。项目最多 50 个，名字最多 60 字符；删除项目时会话外键设为 null，聊天和消息保留，参考页面关联行（`ChatProjectNote`）与上传文件记录（`ChatProjectFile`）级联删除（页面本身保留，关联的 `StoredFile` 标记释放进入宽限期清理）。
 
-`instructions`（可空 TEXT，`20261015110000_chat_project_context` 追加）是项目的共通指示，作用于项目内所有会话。服务端保存前去掉首尾空白、统一为 `\n` 换行，最多 4,000 字符（`MAX_PROJECT_INSTRUCTIONS`，定义在 `src/types/chat.ts`），除换行、回车、制表符外的控制字符被拒绝；空字符串和 `null` 都存成 `NULL`，所以“有没有指示”只看是不是 `NULL`（`hasInstructions`）。内容是用户自己的指示，原样进入聊天的系统指令（见 [chat-flow.md](chat-flow.md)），列表接口不返回正文，只有设置对话框用的详情接口返回。
+`instructions`（可空 TEXT，`20261015110000_chat_project_context` 追加）是项目的共通指示，作用于项目内所有会话。服务端保存前去掉首尾空白、统一为 `\n` 换行，最多 4,000 字符（`MAX_PROJECT_INSTRUCTIONS`，定义在 `src/types/chat.ts`），除换行、回车、制表符外的控制字符被拒绝；空字符串和 `null` 都存成 `NULL`，所以“有没有指示”只看是不是 `NULL`（`hasInstructions`）。内容是用户自己的指示，原样进入聊天的系统指令（见 [chat-flow.md](chat-flow.md)），列表接口不返回正文，只有详情接口返回。
 
 ### ChatProjectNote
 
-项目选定的参考页面（`20261015110000_chat_project_context` 新增）。主键 `(projectId, noteId)`，`position` 是选择顺序（保存时等于数组下标，也是传给模型的顺序），索引 `(noteId)`。两个外键都是 `ON DELETE CASCADE`：项目被删除，关联行消失；页面被**永久**删除，关联行消失；页面放进 Trash 时关联行保留，但所有读取（设置对话框、侧栏的 `noteCount`、聊天时的上下文加载、保存时的校验）都带 `note.deletedAt: null`，所以 Trash 里的页面不计数、不发给模型，复原后自动回到项目里。
+项目选定的参考页面（`20261015110000_chat_project_context` 新增）。主键 `(projectId, noteId)`，`position` 是选择顺序（保存时等于数组下标，也是传给模型的顺序），索引 `(noteId)`。两个外键都是 `ON DELETE CASCADE`：项目被删除，关联行消失；页面被**永久**删除，关联行消失；页面放进 Trash 时关联行保留，但所有读取（项目主页/知识库、侧栏的 `noteCount`、聊天时的上下文加载、保存时的校验）都带 `note.deletedAt: null`，所以 Trash 里的页面不计数、不发给模型，复原后自动回到项目里。
 
 每个项目最多 5 篇（`MAX_PROJECT_NOTES`），`PATCH /api/chat-projects/:id` 的 `noteIds` 是**整体替换**：同一事务里先持有 `pg_advisory_xact_lock(hashtext(projectId))`，校验每个 ID 都是自己的活页面，再删除全部旧行并按数组顺序重建；任何一个 ID 无效则什么都不写。页面正文**不复制**到这张表，聊天时每次都从 `NotePage` 重新读取。
+
+### ChatProjectFile
+
+项目知识库中用户上传的文件（`20261203000000_project_hub_and_files` 新增）。每个项目最多 10 个文件（`MAX_PROJECT_FILES`），单个文件最大 4 MiB（`MAX_PROJECT_FILE_BYTES`），支持 PDF、文本/代码文件与常见图片（JPEG / PNG / WebP / GIF）。外键 `projectId` 为 `ON DELETE CASCADE`，索引 `(projectId, position)` 与 `(storagePath)`。文本与 PDF 经既有提取管线抽取为 `extractedText`（截断至上限），图片及原始文件写入私有存储（`project-files/<userId>/...`，登记 `StoredFile` 的 `PROJECT_FILE` 计入用户存储配额，经 `GET /api/chat-projects/:id/files/:fileId` 按本人归属签发短期单文件重定向，绝不发放通配读令牌）。删除文件、删除项目或删除账号时同步释放 `StoredFile` 引用，由统一存储维护流程在宽限期后清理。
 
 ### Session
 

@@ -122,7 +122,9 @@ struct AnswerActions: View {
         if stored {
             NFMenuSection {
                 NFMenuItem(L("regenerate"), icon: Lucide.refreshCw, isEnabled: !busy) {
-                    chat.regenerate(message.id)
+                    app.aiConsent.require {
+                        chat.regenerate(message.id)
+                    }
                 }
                 // 分支出的新聊天叫「分支 · 原标题」（网页 branchChat）。
                 NFMenuItem(L("branch_in_new_chat"), icon: Lucide.gitBranch, isEnabled: !busy) {
