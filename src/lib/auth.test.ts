@@ -5,7 +5,6 @@ const prismaMock = vi.hoisted(() => ({
   $transaction: vi.fn(),
   session: { updateMany: vi.fn() },
   chatProject: { updateMany: vi.fn() },
-  noteGroup: { updateMany: vi.fn() },
   notePage: { updateMany: vi.fn() },
   noteRevision: { updateMany: vi.fn() },
   noteProposal: { updateMany: vi.fn() },

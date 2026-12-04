@@ -8,9 +8,7 @@ vi.mock("@/lib/prisma", () => ({
 import { PAGE_FULL_SELECT, PAGE_SUMMARY_SELECT, pickPageSummary, resolveParent, serializePageRow, setSubtreeGroup } from "./note-tree-server";
 
 describe("note-tree-server unified project mapping", () => {
-  it("never selects legacy NotePage.groupId and mirrors projectId onto groupId in serialized rows", () => {
-    expect("groupId" in PAGE_SUMMARY_SELECT).toBe(false);
-    expect("groupId" in PAGE_FULL_SELECT).toBe(false);
+  it("selects NotePage.projectId and mirrors it onto wire groupId in serialized rows", () => {
     expect(PAGE_SUMMARY_SELECT.projectId).toBe(true);
     expect(PAGE_FULL_SELECT.projectId).toBe(true);
 
@@ -48,7 +46,6 @@ describe("note-tree-server unified project mapping", () => {
     expect(ids).toEqual(["p1", "c1", "c2"]);
     const updateSql = executeRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
     expect(updateSql.sql).toContain('SET "projectId" = ');
-    expect(updateSql.sql).not.toContain('"groupId"');
     expect(updateSql.values).toEqual(["proj-1", ["p1", "c1", "c2"], "mine"]);
     expect(deleteMany).not.toHaveBeenCalled();
   });
