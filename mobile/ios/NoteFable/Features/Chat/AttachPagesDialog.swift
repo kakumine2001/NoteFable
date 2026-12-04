@@ -95,9 +95,8 @@ private struct AttachPagesDialogBody: View {
         } catch is CancellationError {
             return
         } catch {
-            if pages == nil {
-                loadError = SidebarError.of(error, "sb_err_load_your_notes")
-            }
+            pages = nil
+            loadError = SidebarError.of(error, "sb_err_load_your_notes")
         }
     }
 

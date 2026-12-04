@@ -5,7 +5,7 @@ private enum HubTab: Equatable {
     case knowledge
 }
 
-private enum HubSheet: Identifiable {
+private enum HubSheet: Identifiable, Equatable {
     case instructions
     case knowledge
     case edit
@@ -321,7 +321,9 @@ struct ProjectHubView: View {
             case .failure(let error):
                 detail = nil
                 detailVerified = false
-                sheet = nil
+                if sheet == .instructions || sheet == .knowledge {
+                    sheet = nil
+                }
                 loadError = SidebarError.of(error, "sb_err_load_project_settings")
             }
             loading = false
@@ -372,7 +374,6 @@ struct ProjectHubView: View {
                         },
                         onOpenNote: { id in router.openNote(id) }
                     )
-                    .id(detailVerified)
                 }
             case .edit:
                 ProjectEditorDialog(

@@ -15,7 +15,7 @@ import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, t
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { takeEarlyPage } from "@/lib/early-page";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
-import { invalidateAllPageShares, onCachedPagesTrashed, setCachedWorkspacePages } from "@/lib/dialog-cache";
+import { getDialogCacheEpoch, invalidateAllPageShares, onCachedPagesTrashed, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import type { Locale } from "@/lib/i18n/locale";
@@ -135,9 +135,19 @@ export function useNotePages(
   const reorderBusy=useRef(false);
   const [pages, setPages] = useState<NotePageSummary[]>([]);
   const pagesRef = useRef<NotePageSummary[]>([]);
+  const listIdentityRev = useRef<number | null>(null);
+  const listCacheEpoch = useRef<number | null>(null);
   useEffect(() => {
     pagesRef.current = pages;
-    if (!embedded && loaded.current) setCachedWorkspacePages(pages);
+    if (
+      !embedded &&
+      loaded.current &&
+      listIdentityRev.current !== null &&
+      listIdentityRev.current === getIdentityRevision() &&
+      listCacheEpoch.current !== null
+    ) {
+      setCachedWorkspacePages(pages, listCacheEpoch.current);
+    }
   }, [pages, embedded]);
   const [groups, setGroups] = useState<NoteGroupSummary[]>([]);
   const [groupError, setGroupError] = useState("");
@@ -643,6 +653,7 @@ export function useNotePages(
       const orderMark = orderSync.current.mark();
       const startedMeta = metaSequence.current;
       const identityRev = getIdentityRevision();
+      const cacheEpoch = getDialogCacheEpoch();
       const initialUrl = new URL(window.location.href);
       const initialInPagesView = initialUrl.searchParams.get("view") === "pages";
       const rawRequested = initialInPagesView ? initialUrl.searchParams.get("page") : null;
@@ -671,6 +682,8 @@ export function useNotePages(
       if (requestEpoch !== preloadEpoch.current) return;
       markIdentityEstablished(identityRev);
       data.pages = orderSync.current.reconcile(data.pages as NotePageSummary[], orderMark).sort(byPosition);
+      listIdentityRev.current = identityRev;
+      listCacheEpoch.current = cacheEpoch;
       loaded.current = true;
       listLoadedAt.current = Date.now();
       const known = new Set<string>(data.pages.map((page: NotePageSummary) => page.id));
@@ -749,6 +762,8 @@ export function useNotePages(
       preloadEpoch.current += 1;
       preloadInflight.current = false;
       loaded.current = false;
+      listIdentityRev.current = null;
+      listCacheEpoch.current = null;
       started.current = false;
       prefetched.current.clear();
       inflightPages.current.clear();

@@ -93,9 +93,8 @@ fun AttachPagesDialog(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            if (pages == null) {
-                loadError = SidebarError.of(error, R.string.sb_err_load_your_notes)
-            }
+            pages = null
+            loadError = SidebarError.of(error, R.string.sb_err_load_your_notes)
         }
     }
 

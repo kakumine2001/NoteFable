@@ -157,6 +157,7 @@ import { DECK_FORMAT, normalizeDeck } from "@/lib/slides/model";
 import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
 import { applyCanvasEditorChange, useNotePages } from "./use-note-pages";
+import { getCachedWorkspacePages, resetDialogCaches } from "./dialog-cache";
 import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
@@ -293,11 +294,13 @@ describe("useNotePages instant switching & prefetch", () => {
     preloadPageEditor.mockClear();
     sheetCleanupMock.isCleanup = false;
     resetWebIdentityForTests();
+    resetDialogCaches();
     hookRuntime.reset();
   });
 
   afterEach(() => {
     hookRuntime.reset();
+    resetDialogCaches();
     resetWebIdentityForTests();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -1912,5 +1915,40 @@ describe("useNotePages instant switching & prefetch", () => {
     const unloadEvent = new Event("beforeunload", { cancelable: true });
     fakeWindow.dispatchEvent(unloadEvent);
     expect(unloadEvent.defaultPrevented).toBe(true);
+  });
+
+  it("does not write old-account workspace pages back into dialog cache after a cross-tab identity change", async () => {
+    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const userXPage = makePage("x1", "User X Note", 1);
+    const createdPage = makePage("y1", "Created Under Y", 1);
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(userXPage)], groups: [] }));
+      }
+      if (url === "/api/pages" && init?.method === "POST") {
+        return Promise.resolve(jsonResponse({ page: createdPage }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["x1"]);
+    expect(getCachedWorkspacePages()?.map((p) => p.id)).toEqual(["x1"]);
+
+    // Another tab switches accounts -> dialog caches clear, while the active used workspace keeps X's list.
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await flushMicrotasks();
+    expect(getCachedWorkspacePages()).toBeNull();
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["x1"]);
+
+    // Creating a page in this tab mutates hook.pages (which still contains X's page),
+    // but must NOT write the mixed/old-identity list back into the dialog cache.
+    await hook.current.create();
+    await flushMicrotasks();
+    expect(hook.current.pages.map((p) => p.id)).toContain("x1");
+    expect(hook.current.pages.map((p) => p.id)).toContain("y1");
+    expect(getCachedWorkspacePages()).toBeNull();
   });
 });

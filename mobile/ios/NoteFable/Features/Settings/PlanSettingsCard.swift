@@ -43,11 +43,6 @@ struct PlanSettingsCard: View {
             }
             Spacer(minLength: 0)
         }
-        .onChange(of: app.appleBillingGeneration) { _, _ in
-            if feedbackKey == "plan_pending" { feedbackKey = nil }
-            app.account.invalidateCachedPlan()
-            model.retry()
-        }
         if let loadError = state.loadError {
             SettingsErrorLine(loadError.text("plan_load_failed", app.systemText))
                 .padding(.top, 12)
@@ -115,6 +110,10 @@ struct PlanSettingsCard: View {
             guard !Task.isCancelled else { return }
             product = found
             productUnavailable = found == nil
+        }
+        .onChange(of: app.appleBillingGeneration) { _, _ in
+            if feedbackKey == "plan_pending" { feedbackKey = nil }
+            model.retry()
         }
     }
 

@@ -103,7 +103,7 @@ internal fun rememberPlanSettingsState(
             }
     }
     // 免费且能在 App 里买：先把之前没报告成的购买补报（开通了就重读方案），再读 Play 的商品和价格。
-    val plan = state.plan
+    val plan = state.plan?.takeIf { state.verified }
     val productId = plan?.takeIf { it.plan != "pro" && it.googlePlay && it.accountId != null }?.productId
     val allowTrial = (plan?.trialDays ?: 0) > 0
     LaunchedEffect(productId, allowTrial) {
@@ -240,7 +240,7 @@ internal fun PlanSettings(state: PlanSettingsState) {
             val offer = product
             val accountId = current.accountId
             if (!pro && offer != null && accountId != null) {
-                PlanOffer(offer, purchasing || !state.verified) {
+                PlanOffer(offer, busy = purchasing, enabled = state.verified) {
                     if (activity != null && !state.purchasing && state.verified) {
                         state.outcome = null
                         state.purchasing = billing.launch(activity, offer, accountId)
@@ -288,9 +288,10 @@ private fun PlanMeterRow(label: String, count: String, ratio: Float, full: Boole
 // .settings-plan-offer（手机）：上距 16、内边距 14/16、1px 蓝描边、圆角 12、和上限提示一样的浅蓝到浅黄渐变；
 // 标题 15/600 墨色、前面 17 的产品角色图标（间距 7）；说明 13 灰；按钮上距 12、高 44、全圆角、墨色底白字 15/600、占满一行。
 @Composable
-private fun PlanOffer(product: PlayProduct, busy: Boolean, onUpgrade: () -> Unit) {
+private fun PlanOffer(product: PlayProduct, busy: Boolean, enabled: Boolean = true, onUpgrade: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     val limits = rememberProLimits()
+    val clickable = enabled && !busy
     Column(
         Modifier.padding(top = 16.dp).fillMaxWidth().clip(shape).background(Sm.Surface)
             .drawBehind {
@@ -310,12 +311,12 @@ private fun PlanOffer(product: PlayProduct, busy: Boolean, onUpgrade: () -> Unit
         if (product.trialDays > 0) SettingsHelpText(stringResource(R.string.plan_trial_note, product.trialDays, product.formattedPrice))
         Box(
             Modifier.padding(top = 12.dp).fillMaxWidth().height(44.dp).clip(CircleShape).background(Sm.Ink)
-                .clickable(enabled = !busy, onClick = onUpgrade).semantics { role = Role.Button },
+                .clickable(enabled = clickable, onClick = onUpgrade).semantics { role = Role.Button },
             Alignment.Center,
         ) {
             Text(
                 upgradeLabel(busy, product),
-                color = Sm.OnInk.copy(alpha = if (busy) 0.6f else 1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                color = Sm.OnInk.copy(alpha = if (clickable) 1f else 0.6f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             )
         }
     }

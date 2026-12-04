@@ -35,6 +35,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
 }) {
   const t = useT();
   const ref = useRef<HTMLDialogElement>(null);
+  const instructionsRef = useRef<HTMLTextAreaElement>(null);
   const locked = useRef(false);
   const titleId = useId();
   const [attempt, setAttempt] = useState(0);
@@ -74,6 +75,12 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
   };
   useBackToClose(true, dismiss);
   useEffect(() => { ref.current?.showModal(); }, []);
+  useEffect(() => {
+    if (!verified) return;
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
+    instructionsRef.current?.focus();
+  }, [verified]);
   // 「キャンセル」を押して確認に替わると、押したボタンが消えてフォーカスが外れる。そのときは確認の「保存」に置く。
   useEffect(() => {
     if (!attention) return;
@@ -175,7 +182,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
               {t("Instructions")}
               <span className="project-settings-count" aria-live="polite">{instructions.length}/{MAX_PROJECT_INSTRUCTIONS}</span>
             </label>
-            <textarea key={verified ? "verified" : "cached"} id={`${titleId}-instructions`} autoFocus className="project-settings-textarea" value={instructions} disabled={busy || !verified}
+            <textarea ref={instructionsRef} id={`${titleId}-instructions`} autoFocus className="project-settings-textarea" value={instructions} disabled={busy || !verified}
               maxLength={MAX_PROJECT_INSTRUCTIONS}
               placeholder={t("Example: Help me write Japanese business emails. Keep a polite tone and answer with a short draft first.")}
               onChange={(event) => setInstructions(event.target.value)} />

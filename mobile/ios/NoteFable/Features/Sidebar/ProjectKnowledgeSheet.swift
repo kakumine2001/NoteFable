@@ -127,6 +127,14 @@ struct ProjectKnowledgeSheet: View {
             }
         }
         .interactiveDismissDisabled(uploading || savingNotes)
+        .onChange(of: detailVerified) { _, _ in
+            files = detail.files
+            selectedNotes = detail.notes
+        }
+        .onChange(of: detail.id) { _, _ in
+            files = detail.files
+            selectedNotes = detail.notes
+        }
         .task(id: showPicker) {
             guard showPicker, !pagesVerified else { return }
             if allPages == nil, let cached = app.sidebar.cachedPickerPages() {

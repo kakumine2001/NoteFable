@@ -86,6 +86,45 @@ internal fun resolveProjectSettingsLoadError(detailFailure: Throwable?, pagesFai
     else -> null
 }
 
+internal data class ProjectSettingsLoadOutcome(
+    val loaded: Pair<ChatProjectDetail, List<ChatProjectNote>>? = null,
+    val error: SidebarError? = null,
+)
+
+/** 并行加载项目详情与页面列表；详情失败时立即取消页面请求并返回错误（与 main 的 loadProjectSettings 一致）。 */
+internal suspend fun loadProjectSettingsData(
+    loadDetail: suspend () -> Result<ChatProjectDetail>,
+    loadPages: suspend () -> Result<List<ChatProjectNote>>,
+): ProjectSettingsLoadOutcome {
+    var detail: ChatProjectDetail? = null
+    var pages: List<ChatProjectNote>? = null
+    var detailFailure: Throwable? = null
+    var pagesFailure: Throwable? = null
+
+    coroutineScope {
+        val detailTask = async { loadDetail() }
+        val pagesTask = async { loadPages() }
+        detailTask.await()
+            .onSuccess { detail = it }
+            .onFailure { detailFailure = it }
+        if (detailFailure != null) {
+            pagesTask.cancel()
+        } else {
+            pagesTask.await()
+                .onSuccess { pages = it }
+                .onFailure { pagesFailure = it }
+        }
+    }
+
+    val loadedDetail = detail
+    val loadedPages = pages
+    return if (loadedDetail != null && loadedPages != null) {
+        ProjectSettingsLoadOutcome(loaded = loadedDetail to loadedPages)
+    } else {
+        ProjectSettingsLoadOutcome(error = resolveProjectSettingsLoadError(detailFailure, pagesFailure))
+    }
+}
+
 /** 一次最多列出的笔记数（网页 MAX_LISTED）；多了用筛选找。 */
 internal const val MAX_LISTED_NOTES = 100
 
@@ -139,29 +178,12 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
     val untitled = stringResource(R.string.sb_untitled)
 
     LaunchedEffect(project.id, attempt) {
-        var freshDetail: ChatProjectDetail? = null
-        var freshPages: List<ChatProjectNote>? = null
-        var detailFailure: Throwable? = null
-        var pagesFailure: Throwable? = null
-
-        coroutineScope {
-            val detailTask = async {
-                sidebar.loadProjectDetail(project.id)
-                    .onSuccess { freshDetail = it }
-                    .onFailure { detailFailure = it }
-            }
-            val pagesTask = async {
-                sidebar.loadNotesForPicker()
-                    .onSuccess { freshPages = it }
-                    .onFailure { pagesFailure = it }
-            }
-            detailTask.await()
-            pagesTask.await()
-        }
-
-        val detail = freshDetail
-        val pages = freshPages
-        if (detail != null && pages != null) {
+        val outcome = loadProjectSettingsData(
+            loadDetail = { sidebar.loadProjectDetail(project.id) },
+            loadPages = { sidebar.loadNotesForPicker() },
+        )
+        if (outcome.loaded != null) {
+            val (detail, pages) = outcome.loaded
             loaded = detail to pages
             instructions = detail.instructions ?: ""
             selected = detail.notes
@@ -170,7 +192,7 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
         } else {
             loaded = null
             verified = false
-            loadError = resolveProjectSettingsLoadError(detailFailure, pagesFailure)
+            loadError = outcome.error
         }
     }
 

@@ -30,8 +30,6 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
     const cached = getCachedWorkspacePages();
     return cached ? cached.map(({ id, kind, title, icon }) => ({ id, kind, title, icon: icon ?? null })) : null;
   });
-  const pagesRef = useRef<AttachedPage[] | null>(pages);
-  useEffect(() => { pagesRef.current = pages; }, [pages]);
   const [loadError, setLoadError] = useState("");
   const [selected, setSelected] = useState<AttachedPage[]>(initial);
   const [filter, setFilter] = useState("");
@@ -52,13 +50,13 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
       const raw = list as (AttachedPage & { updatedAt?: string })[];
       setCachedWorkspacePages(raw, epoch);
       const live = raw.map(({ id, kind, title, icon }) => ({ id, kind, title, icon: icon ?? null }));
-      pagesRef.current = live;
       setPages(live);
       setLoadError("");
       // 前に選んだノートは今のタイトルに揃える。その後ゴミ箱に入ったノートは外す（送っても断られるため）。
       setSelected((current) => mergeAttachPagesRefresh(current, live));
     }).catch((reason: unknown) => {
-      if (!controller.signal.aborted && !pagesRef.current) {
+      if (!controller.signal.aborted) {
+        setPages(null);
         setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
       }
     });

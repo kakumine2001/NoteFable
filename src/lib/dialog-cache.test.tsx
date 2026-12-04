@@ -5,7 +5,7 @@ import { NoteHistoryDialog } from "@/components/note-history-dialog";
 import { NoteShareDialog } from "@/components/note-share-dialog";
 import { NoteTrashDialog } from "@/components/note-trash-dialog";
 import { PlanSettings } from "@/components/plan-settings";
-import { ProjectHub } from "@/components/project-hub";
+import { applyProjectDetailUpdate, ProjectHub } from "@/components/project-hub";
 import { ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
 import { resetAccountStore } from "@/lib/account-store";
 import type { PlanInfo } from "@/lib/billing-client";
@@ -397,6 +397,32 @@ describe("dialog-cache mutation invalidations", () => {
     onCachedPageCreated({ id: "t1", kind: "note", title: "Old Draft", icon: "📝" });
     expect(getCachedTrash()).toEqual([]);
     expect(getCachedWorkspacePages()?.some((p) => p.id === "t1")).toBe(true);
+  });
+
+  it("skips writing ProjectHub updateDetail to cache when identity changes mid-mutation", () => {
+    const epochBefore = getDialogCacheEpoch();
+    setCachedProjectDetail(sampleProjectDetail, epochBefore);
+
+    // Same epoch writes through.
+    applyProjectDetailUpdate(
+      sampleProjectDetail,
+      "proj-1",
+      (prev) => ({ ...prev, instructions: "Updated under Alice" }),
+      epochBefore,
+    );
+    expect(getCachedProjectDetail("proj-1")?.instructions).toBe("Updated under Alice");
+
+    // Identity changes while a mutation is in flight -> cache clears and stale epoch write is skipped.
+    clearDialogCaches();
+    expect(getCachedProjectDetail("proj-1")).toBeNull();
+
+    applyProjectDetailUpdate(
+      sampleProjectDetail,
+      "proj-1",
+      (prev) => ({ ...prev, instructions: "Stale Alice mutation" }),
+      epochBefore,
+    );
+    expect(getCachedProjectDetail("proj-1")).toBeNull();
   });
 });
 

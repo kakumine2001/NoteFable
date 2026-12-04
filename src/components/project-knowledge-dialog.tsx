@@ -59,7 +59,7 @@ export function ProjectKnowledgeDialog({
   detail: ChatProjectDetail;
   detailVerified?: boolean;
   onClose: () => void;
-  onDetailUpdated: (updater: (prev: ChatProjectDetail) => ChatProjectDetail) => void;
+  onDetailUpdated: (updater: (prev: ChatProjectDetail) => ChatProjectDetail, epoch: number) => void;
   onProjectSaved: (summary: ChatProjectSummary) => void;
   onOpenNote?: (noteId: string) => void;
 }) {
@@ -67,8 +67,15 @@ export function ProjectKnowledgeDialog({
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const syncKey = `${detail.id}:${detailVerified ? "1" : "0"}`;
+  const [syncedKey, setSyncedKey] = useState(syncKey);
   const [files, setFiles] = useState<ChatProjectFileSummary[]>(detail.files ?? []);
   const [selectedNotes, setSelectedNotes] = useState<NoteRef[]>(detail.notes);
+  if (syncedKey !== syncKey) {
+    setSyncedKey(syncKey);
+    setFiles(detail.files ?? []);
+    setSelectedNotes(detail.notes);
+  }
   const [allPages, setAllPages] = useState<NoteRef[] | null>(() => getCachedWorkspacePages());
   const [pagesVerified, setPagesVerified] = useState(false);
   const [pagesFailed, setPagesFailed] = useState(false);
@@ -134,6 +141,7 @@ export function ProjectKnowledgeDialog({
       setError(t("Projects can have at most {max} files.", { max: MAX_PROJECT_FILES }));
       return;
     }
+    const epoch = getDialogCacheEpoch();
     setUploading(true);
     setError("");
     try {
@@ -144,7 +152,7 @@ export function ProjectKnowledgeDialog({
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not upload the file. Please try again."));
       const created = data.file as ChatProjectFileSummary;
       setFiles((prev) => [...prev, created]);
-      onDetailUpdated((prev) => ({ ...prev, files: [...(prev.files ?? []), created] }));
+      onDetailUpdated((prev) => ({ ...prev, files: [...(prev.files ?? []), created] }), epoch);
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not upload the file. Please try again."));
@@ -155,6 +163,7 @@ export function ProjectKnowledgeDialog({
 
   async function handleRemoveFile(fileId: string) {
     if (!detailVerified || deletingFileId) return;
+    const epoch = getDialogCacheEpoch();
     setDeletingFileId(fileId);
     setError("");
     try {
@@ -162,7 +171,7 @@ export function ProjectKnowledgeDialog({
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not remove the file."));
       setFiles((prev) => prev.filter((item) => item.id !== fileId));
-      onDetailUpdated((prev) => ({ ...prev, files: (prev.files ?? []).filter((item) => item.id !== fileId) }));
+      onDetailUpdated((prev) => ({ ...prev, files: (prev.files ?? []).filter((item) => item.id !== fileId) }), epoch);
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not remove the file."));
@@ -173,6 +182,7 @@ export function ProjectKnowledgeDialog({
 
   async function persistNotes(nextNotes: NoteRef[]) {
     if (!detailVerified) return;
+    const epoch = getDialogCacheEpoch();
     setSavingNotes(true);
     setError("");
     try {
@@ -184,7 +194,7 @@ export function ProjectKnowledgeDialog({
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project settings. Please try again."));
       setSelectedNotes(nextNotes);
-      onDetailUpdated((prev) => ({ ...prev, notes: nextNotes }));
+      onDetailUpdated((prev) => ({ ...prev, notes: nextNotes }), epoch);
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not save the project settings. Please try again."));

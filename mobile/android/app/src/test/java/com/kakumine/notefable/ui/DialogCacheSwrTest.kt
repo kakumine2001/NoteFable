@@ -492,4 +492,24 @@ class DialogCacheSwrTest {
         assertNull(vm.cachedShare("n2"))
         assertNull(vm.cachedTrash())
     }
+
+    @Test
+    fun `project settings cancels pending pages request immediately when detail fails`() = runTest {
+        val pagesNeverCompletes = CompletableDeferred<List<ChatProjectNote>>()
+        var pagesCancelled = false
+        val outcome = loadProjectSettingsData(
+            loadDetail = { Result.failure(IOException("404")) },
+            loadPages = {
+                try {
+                    Result.success(pagesNeverCompletes.await())
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    pagesCancelled = true
+                    throw cancelled
+                }
+            },
+        )
+        assertNull(outcome.loaded)
+        assertNotNull(outcome.error)
+        assertTrue(pagesCancelled)
+    }
 }

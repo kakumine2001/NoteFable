@@ -105,7 +105,9 @@ internal fun ProjectHubBody(
             .onFailure {
                 detail = null
                 detailVerified = false
-                sheet = null
+                if (sheet == HubSheet.Instructions || sheet == HubSheet.Knowledge) {
+                    sheet = null
+                }
                 loadError = SidebarError.of(it, R.string.sb_err_load_project_settings)
             }
         loading = false
