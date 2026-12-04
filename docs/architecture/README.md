@@ -104,7 +104,7 @@ flowchart LR
 | `src/lib/note-save-queue.ts` | 自动保存队列、重试和冲突状态 |
 | `src/lib/custom-instructions.ts`、`src/app/api/custom-instructions/route.ts`、`src/components/settings-dialog.tsx`、`src/lib/settings-navigation.ts` | 设置界面（已登录：通用 / 个性化 / 方案 / 账号 / 帮助；访客：通用 / 帮助；手机两级导航且入口列表不重复列“账号”行），整合个人资料（`profile-settings.tsx`）、语言、外观（`theme-settings.tsx`）、AI 角色图标（`app-icon-settings.tsx`）、自定义指令、方案（`plan-settings.tsx`）、退出/删号与网站/法律链接 |
 | `src/lib/characters.ts`、`src/lib/app-icon.ts` | 7 个预设 AI 角色与本机图标配置 |
-| `src/lib/chat-project-context.ts`、`src/lib/chat-project-api.ts`、`src/app/api/chat-projects/*`、`src/components/chat-project-settings.tsx` | 聊天与工作区统一的项目的元数据、排序、共通指示、上传文件、项目内页面与外部参考页面：读取、截断、写入系统指令，及设置界面 |
+| `src/lib/chat-project-context.ts`、`src/lib/chat-project-api.ts`、`src/app/api/chat-projects/*`、`src/components/chat-project-settings.tsx` | 聊天与工作区统一的项目的元数据、排序、共通指示、上传文件、优先参考页面与项目内页面：读取、截断、写入系统指令，及设置界面 |
 | `src/app/api/search/route.ts`、`src/lib/search.ts`、`src/lib/search-fold.ts`、`src/lib/note-embeddings.ts`、`src/components/search-dialog.tsx`、`src/lib/search-reveal.ts` | 跨 Chats / Pages 搜索（表记折叠的关键词、附件文本、项目和页面类型过滤，页面另用 OpenAI 嵌入做语义检索）、搜索面板、跳到命中的消息、块或元素 |
 | `src/components/answer-actions.tsx`、`src/lib/answer-export.ts`、`src/lib/answer-export-server.ts`、`src/lib/clipboard.ts`、`src/app/api/reports/route.ts`、`src/lib/answer-report.ts` | 回答操作行与菜单（Regenerate / Branch / Copy / Save to page / Download conversation / Report answer）及 `/c/<会话>?message=` 会话链接 |
 | `src/app/api/attachments/[attachmentId]/image/route.ts` | 保存图片的受控读取入口 |
