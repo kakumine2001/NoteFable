@@ -105,7 +105,7 @@ class NotesViewModelTest {
             return ids
         }
         override suspend fun moveNote(id: String, groupId: String?): List<String> {
-            calls += "move:$id:$groupId"; maybeFail()
+            calls += "move:$id:$groupId"; maybeFail(); hold("move")
             return listOf(id) + pages.filter { it.parentId == id }.map { it.id }
         }
         override suspend fun moveToPage(id: String, parentId: String?): List<NotePageSummary> {
@@ -212,10 +212,10 @@ class NotesViewModelTest {
     }
 
     @Test
-    fun `notes in a group that no longer exists count as loose`() = runTest(dispatcher) {
-        val backend = FakeNotes().apply { groups.clear() }
+    fun `notes in a project that no longer exists count as loose`() = runTest(dispatcher) {
+        val backend = FakeNotes()
         val vm = notesVm(backend)
-        assertEquals(listOf("a", "b"), vm.state.value.loosePages.map { it.id })
+        assertEquals(listOf("a", "b"), vm.state.value.loosePages(emptySet()).map { it.id })
     }
 
     @Test
@@ -650,23 +650,20 @@ class NotesViewModelTest {
     }
 
     @Test
-    fun `group actions update the list and report failures without changing it`() = runTest(dispatcher) {
+    fun `moving notes and detaching a deleted project update the list and report failures`() = runTest(dispatcher) {
         val backend = FakeNotes()
         val vm = notesVm(backend)
 
-        assertEquals("g2", vm.createGroup("Language")?.id)
         assertTrue(vm.moveNote("b", "g2"))
         assertEquals(listOf("b"), vm.state.value.members("g2").map { it.id })
-        assertTrue(vm.renameGroup("g2", "Japanese"))
-        assertEquals("Japanese", vm.state.value.groups.last().name)
 
-        backend.failNext = ApiException(400, "You can have at most 30 groups.")
-        assertNull(vm.createGroup("Too many"))
-        assertEquals("You can have at most 30 groups.", vm.state.value.groupError?.detail)
-        assertEquals(2, vm.state.value.groups.size)
+        backend.failNext = ApiException(400, "Could not move page.")
+        assertFalse(vm.moveNote("b", "g1"))
+        assertEquals("Could not move page.", vm.state.value.groupError?.detail)
+        assertEquals(listOf("b"), vm.state.value.members("g2").map { it.id })
 
-        assertTrue(vm.deleteGroup("g1"))
-        assertNull(vm.state.value.groupError)
+        vm.onProjectDeleted("g1")
+        assertNull(vm.state.value.pages.first { it.id == "a" }.resolvedProjectId)
         assertNull(vm.state.value.pages.first { it.id == "a" }.groupId)
     }
 
@@ -845,12 +842,12 @@ class NotesViewModelTest {
     }
 
     @Test
-    fun `a project created under the old identity is not added to the new one`() = runTest(dispatcher) {
+    fun `a page move under the old identity is not applied to the new one`() = runTest(dispatcher) {
         val backend = FakeNotes()
         val vm = notesVm(backend)
         val gate = CompletableDeferred<Unit>()
-        backend.holds["group"] = gate
-        val created = async { vm.createGroup("Physics") }
+        backend.holds["move"] = gate
+        val moved = async { vm.moveNote("b", "g1") }
         runCurrent()
 
         vm.onIdentityChanged()
@@ -858,8 +855,7 @@ class NotesViewModelTest {
         gate.complete(Unit)
         advanceUntilIdle()
 
-        assertNull(created.await())
-        assertEquals(listOf("g1"), vm.state.value.groups.map { it.id })
+        assertFalse(moved.await())
         assertNull(vm.state.value.groupError)
     }
 
@@ -1282,9 +1278,9 @@ class NotesViewModelTest {
 
     @Test
     fun `without any project the picked files are imported directly with no groupId`() = runTest(dispatcher) {
-        val backend = FakeNotes().apply { groups.clear() }
+        val backend = FakeNotes()
         val vm = notesVm(backend)
-        vm.pickedForImport(listOf(markdownFile("Plan.md")))
+        vm.pickedForImport(listOf(markdownFile("Plan.md")), hasProjects = false)
         assertFalse(vm.state.value.importTarget)
         advanceUntilIdle()
         assertEquals(listOf("import:Plan.md"), backend.calls.filter { it.startsWith("import") })
@@ -1296,7 +1292,7 @@ class NotesViewModelTest {
     fun `with a project the picked files wait for a destination and the chosen project is sent`() = runTest(dispatcher) {
         val backend = FakeNotes()
         val vm = notesVm(backend)
-        vm.pickedForImport(listOf(markdownFile("Plan.md"), markdownFile("ideas.txt")))
+        vm.pickedForImport(listOf(markdownFile("Plan.md"), markdownFile("ideas.txt")), hasProjects = true)
         advanceUntilIdle()
         // 窗口开着，还没读、没发。
         assertTrue(vm.state.value.importTarget)
@@ -1316,7 +1312,7 @@ class NotesViewModelTest {
     fun `choosing No project imports without a groupId and Cancel imports nothing`() = runTest(dispatcher) {
         val backend = FakeNotes()
         val vm = notesVm(backend)
-        vm.pickedForImport(listOf(markdownFile("a.md")))
+        vm.pickedForImport(listOf(markdownFile("a.md")), hasProjects = true)
         vm.cancelImportTarget()
         assertFalse(vm.state.value.importTarget)
         // 取消后文件不留着：再"选"也不会导入上一次的。
@@ -1324,7 +1320,7 @@ class NotesViewModelTest {
         advanceUntilIdle()
         assertTrue(backend.calls.none { it.startsWith("import") })
 
-        vm.pickedForImport(listOf(markdownFile("b.md")))
+        vm.pickedForImport(listOf(markdownFile("b.md")), hasProjects = true)
         vm.chooseImportTarget(null)
         advanceUntilIdle()
         assertEquals(listOf("import:b.md"), backend.calls.filter { it.startsWith("import") })
@@ -1338,22 +1334,22 @@ class NotesViewModelTest {
         val vm = notesVm(backend)
         fun unread(name: String, size: Long?) = ImportCandidate(name, size) { error("must not read") }
 
-        vm.pickedForImport(List(NoteImport.MAX_FILES + 1) { unread("n$it.md", 1) })
+        vm.pickedForImport(List(NoteImport.MAX_FILES + 1) { unread("n$it.md", 1) }, hasProjects = true)
         assertEquals(NotesError(NotesError.Kind.ImportTooMany), vm.state.value.error)
         assertFalse(vm.state.value.importTarget)
-        vm.pickedForImport(listOf(unread("photo.png", 1)))
+        vm.pickedForImport(listOf(unread("photo.png", 1)), hasProjects = true)
         assertEquals(NotesError(NotesError.Kind.ImportBadType), vm.state.value.error)
         assertFalse(vm.state.value.importTarget)
-        vm.pickedForImport(listOf(unread("big.md", NoteImport.MAX_FILE_BYTES + 1)))
+        vm.pickedForImport(listOf(unread("big.md", NoteImport.MAX_FILE_BYTES + 1)), hasProjects = true)
         assertEquals(NotesError(NotesError.Kind.ImportFileTooLarge), vm.state.value.error)
         assertFalse(vm.state.value.importTarget)
         // 什么都没选：不出窗口。
-        vm.pickedForImport(emptyList())
+        vm.pickedForImport(emptyList(), hasProjects = true)
         assertFalse(vm.state.value.importTarget)
         advanceUntilIdle()
         assertTrue(backend.calls.none { it.startsWith("import") })
         // 合规定的一选，之前的提示清掉、窗口打开（网页 checkImportFiles）。
-        vm.pickedForImport(listOf(unread("ok.md", 1)))
+        vm.pickedForImport(listOf(unread("ok.md", 1)), hasProjects = true)
         assertNull(vm.state.value.error)
         assertTrue(vm.state.value.importTarget)
     }
@@ -1362,7 +1358,7 @@ class NotesViewModelTest {
     fun `files waiting for a destination are dropped when the identity changes`() = runTest(dispatcher) {
         val backend = FakeNotes()
         val vm = notesVm(backend)
-        vm.pickedForImport(listOf(markdownFile("a.md")))
+        vm.pickedForImport(listOf(markdownFile("a.md")), hasProjects = true)
         assertTrue(vm.state.value.importTarget)
         vm.onIdentityChanged()
         assertFalse(vm.state.value.importTarget)

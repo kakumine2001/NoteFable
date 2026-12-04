@@ -15,6 +15,8 @@ data class NoteSearchResult(
     /** 命中的块（笔记是块、白板是元素、幻灯片是页）；只命中标题时为 null。打开时作为编辑器地址的 `reveal` 传给网页。 */
     val blockId: String? = null,
     val updatedAt: String = "",
+    /** 页面所属的统一项目 ID（用于搜索结果行显示项目名）。 */
+    val projectId: String? = null,
     /** 页面类型（笔记 / 白板 / 幻灯片）。JSON 里的 `kind` 是结果的种类（note / chat），所以叫这个名字；旧服务端不返回，按笔记。 */
     val pageKind: PageKind = PageKind.Note,
 )

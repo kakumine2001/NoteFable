@@ -117,12 +117,15 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun `the project filter applies only on the Chats tab and only to existing projects`() = runTest {
+    fun `the unified project filter applies across All, Chats, and Pages scopes and only to existing projects`() = runTest {
         val calls = mutableListOf<Call>()
         val vm = SearchViewModel(backgroundScope, { q, s, p, _ -> calls += Call(q, s, p); response(q) })
         vm.setProjects(projects)
         vm.setInput("x")
         vm.setProject("p1")
+        advanceTimeBy(300)
+        runCurrent()
+        vm.setScope(SearchScope.Notes)
         advanceTimeBy(300)
         runCurrent()
         vm.setScope(SearchScope.Chats)
@@ -132,7 +135,12 @@ class SearchViewModelTest {
         advanceTimeBy(300)
         runCurrent()
         assertEquals(
-            listOf(Call("x", SearchScope.All, null), Call("x", SearchScope.Chats, "p1"), Call("x", SearchScope.Chats, null)),
+            listOf(
+                Call("x", SearchScope.All, "p1"),
+                Call("x", SearchScope.Notes, "p1"),
+                Call("x", SearchScope.Chats, "p1"),
+                Call("x", SearchScope.Chats, null),
+            ),
             calls,
         )
         val view = vm.state.value.view(projects, "p2", true)

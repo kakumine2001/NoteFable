@@ -57,7 +57,11 @@ data class SidebarUiState(
     val collapsedSections: Set<String> = emptySet(),
     /** 当前打开的项目主页或全部项目总览。 */
     val surface: ProjectSurface? = null,
-    /** 有一次 POST /api/sessions/reorder 还没完（网页 reorderChatBusy）：这时再排序会提示等上一次完成。 */
+    /** 项目列表是否已至少成功读过一次（用于区分未加载与空列表）。 */
+    val projectsLoaded: Boolean = false,
+    /** 工作区页面变动序号（增删改移动页面时自增，通知开着的 Project Hub 刷新详情）。 */
+    val detailRevision: Int = 0,
+    /** 有一次 POST /api/sessions/reorder 或 /api/chat-projects/reorder 还没完：这时再排序会提示等上一次完成。 */
     val reorderBusy: Boolean = false,
     /** 正在移动的聊天：这些行不能拖（网页每个 ReorderRowButton 自己的 busy）。 */
     val moveBusy: Set<String> = emptySet(),
@@ -66,6 +70,13 @@ data class SidebarUiState(
     /** 在项目里新建聊天失败（网页把它显示在输入栏上方；原生显示在侧栏 Projects 下面）。 */
     val createError: SidebarError? = null,
 )
+
+/** 项目列表排序（与网页 sortProjects / 服务端 PROJECT_ORDER_BY 一致）：置顶在前，再按 position 升序，同值保持服务端返回/创建顺序。 */
+fun orderedProjects(projects: List<ChatProjectSummary>): List<ChatProjectSummary> =
+    projects.sortedWith(
+        compareByDescending<ChatProjectSummary> { it.pinned }
+            .thenBy { it.position },
+    )
 
 /** 侧栏里每个分组按网页的顺序：置顶在前，然后 position 升序，再按更新时间新的在前。 */
 fun orderedSessions(sessions: List<SessionSummary>): List<SessionSummary> =
@@ -145,6 +156,9 @@ class SidebarViewModel(
     /** 身份代数：登录 / 退出后，旧身份下发出的请求结果直接丢弃。 */
     private var generation = 0
 
+    /** 项目被删除时通知工作区把该项目的页面移出项目（不需手动刷新）。 */
+    var onProjectDeletedNotes: ((String) -> Unit)? = null
+
     // 仅内存 SWR 缓存：按项目 ID 缓存项目详情，以及未加载工作区时的页面列表兜底缓存。换身份立即清空。
     private val projectDetailCache = LinkedHashMap<String, ChatProjectDetail>()
     private var pickerPagesCache: List<ChatProjectNote>? = null
@@ -188,10 +202,25 @@ class SidebarViewModel(
         val keys = projectDetailCache.keys.toList()
         for (key in keys) {
             val detail = projectDetailCache[key] ?: continue
-            if (detail.notes.any { it.id in removed }) {
-                projectDetailCache[key] = detail.copy(notes = detail.notes.filterNot { it.id in removed })
+            val notesChanged = detail.notes.any { it.id in removed }
+            val pagesChanged = detail.pages.any { it.id in removed }
+            if (notesChanged || pagesChanged) {
+                projectDetailCache[key] = detail.copy(
+                    notes = detail.notes.filterNot { it.id in removed },
+                    pages = detail.pages.filterNot { it.id in removed },
+                )
             }
         }
+        _state.update { it.copy(detailRevision = it.detailRevision + 1) }
+        refreshProjects()
+    }
+
+    /** 工作区页面增删改或移动项目时调用：清详情缓存、递增修订号，并在数量可能变化时静默刷新项目计数。 */
+    fun onWorkspacePagesChanged(refreshSummary: Boolean = true) {
+        projectDetailCache.clear()
+        pickerPagesCache = null
+        _state.update { it.copy(detailRevision = it.detailRevision + 1) }
+        if (refreshSummary) refreshProjects()
     }
 
     /** 本地改过项目列表后，正在进行的刷新可能是改之前读的：重新刷一次（和 ChatViewModel.patchSessions 一样）。 */
@@ -209,7 +238,7 @@ class SidebarViewModel(
             ensureActive()
             if (gen != generation) return@launch
             result
-                .onSuccess { list -> _state.update { it.copy(projects = list, projectsFailed = false) } }
+                .onSuccess { list -> _state.update { it.copy(projects = orderedProjects(list), projectsFailed = false, projectsLoaded = true) } }
                 .onFailure { error -> if (error !is CancellationException) _state.update { it.copy(projectsFailed = true) } }
         }
     }
@@ -377,6 +406,38 @@ class SidebarViewModel(
 
     fun dismissReorderError() = _state.update { it.copy(reorderError = null) }
 
+    /** 拖动排序项目（POST /api/chat-projects/reorder），Chat 与 Workspace 侧栏共用同一顺序。 */
+    fun reorderProject(move: ReorderMove) {
+        if (_state.value.reorderBusy) {
+            _state.update { it.copy(reorderError = move.id to SidebarError(null, R.string.sb_err_wait_move)) }
+            return
+        }
+        if (move.id == move.targetId || move.id in _state.value.moveBusy) return
+        val gen = generation
+        _state.update { it.copy(reorderBusy = true, moveBusy = it.moveBusy + move.id, reorderError = null) }
+        viewModelScope.launch {
+            val result = runCatching { projectsApi.reorderProjects(move.id, move.targetId, move.after) }
+            if (gen != generation) return@launch
+            result.onSuccess { updates ->
+                val byId = updates.associateBy { it.id }
+                patchProjects { current ->
+                    val updated = current.projects.map { p ->
+                        val u = byId[p.id] ?: return@map p
+                        p.copy(position = u.position, pinned = u.pinned ?: p.pinned)
+                    }
+                    current.copy(projects = orderedProjects(updated))
+                }
+            }
+            _state.update {
+                it.copy(
+                    reorderBusy = false,
+                    moveBusy = it.moveBusy - move.id,
+                    reorderError = result.exceptionOrNull()?.let { e -> move.id to SidebarError.of(e, R.string.sb_err_move_item) },
+                )
+            }
+        }
+    }
+
     // ---- 项目 ----
 
     suspend fun createProject(
@@ -389,7 +450,12 @@ class SidebarViewModel(
         return try {
             val project = projectsApi.createProject(name.trim(), description?.trim()?.ifEmpty { null }, icon, color)
             if (gen == generation) patchProjects {
-                it.copy(projects = it.projects + project, projectsFailed = false, collapsedSections = it.collapsedSections - "projects")
+                it.copy(
+                    projects = orderedProjects(it.projects.filterNot { p -> p.id == project.id } + project),
+                    projectsFailed = false,
+                    projectsLoaded = true,
+                    collapsedSections = it.collapsedSections - "projects",
+                )
             }
             project to null
         } catch (cancelled: CancellationException) {
@@ -443,7 +509,7 @@ class SidebarViewModel(
     suspend fun toggleProjectPin(project: ChatProjectSummary): SidebarError? =
         updateProject(project.id, pinned = !project.pinned).second
 
-    /** 删除项目：里面的聊天留着，移到 Chats（服务端把 projectId 置空）。 */
+    /** 统一删除项目：聊天和工作区页面都留着并移出项目，指令和上传文件一起删掉。 */
     suspend fun deleteProject(id: String): SidebarError? = guarded(R.string.sb_err_save_project) {
         projectsApi.deleteProject(id)
         projectDetailCache.remove(id)
@@ -456,10 +522,11 @@ class SidebarViewModel(
             )
         }
         chat.patchSessions { list -> list.map { if (it.projectId == id) it.copy(projectId = null) else it } }
+        onProjectDeletedNotes?.invoke(id)
     }
 
     fun projectSaved(project: ChatProjectSummary) = patchProjects {
-        it.copy(projects = it.projects.map { p -> if (p.id == project.id) project else p })
+        it.copy(projects = orderedProjects(it.projects.map { p -> if (p.id == project.id) project else p }))
     }
 
     suspend fun loadProjectDetail(id: String): Result<ChatProjectDetail> {
@@ -472,7 +539,9 @@ class SidebarViewModel(
     suspend fun loadNotesForPicker(): Result<List<ChatProjectNote>> {
         val gen = generation
         return runCatching {
-            projectsApi.notesForPicker().map { ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
+            projectsApi.notesForPicker().map {
+                ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt, projectId = it.resolvedProjectId)
+            }
         }.onSuccess { notes ->
             if (gen == generation) pickerPagesCache = notes
         }.onFailure { if (it is CancellationException) throw it }
@@ -520,8 +589,11 @@ class SidebarViewModel(
                 if (cached != null) {
                     val nextInstructions = if (changes.instructions != null) changes.instructions.trim().ifEmpty { null } else cached.instructions
                     val nextNotes = if (changes.noteIds != null) {
-                        val known = (cachedPickerPages().orEmpty() + cached.notes).associateBy { it.id }
-                        val resolved = changes.noteIds.mapNotNull { known[it] }
+                        val pageIds = cached.pages.mapTo(HashSet()) { it.id }
+                        val known = (cachedPickerPages().orEmpty() + cached.pages + cached.notes).associateBy { it.id }
+                        val resolved = changes.noteIds.mapNotNull { noteId ->
+                            known[noteId]?.let { n -> n.copy(inProject = n.inProject || n.projectId == id || n.id in pageIds) }
+                        }
                         if (resolved.size == changes.noteIds.size) resolved else null
                     } else cached.notes
                     if (nextNotes != null) {

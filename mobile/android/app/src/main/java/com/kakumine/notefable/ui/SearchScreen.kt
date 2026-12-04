@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -117,6 +119,7 @@ private val MarkColor = Color(0x66FFCF00)
 // CSS 的 ease-out / ease。
 private val CssEase = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     backend: SearchBackend,
@@ -211,29 +214,35 @@ fun SearchScreen(
             }
         }
 
-        // 工具行：标签 + 项目筛选
+        // 工具行：标签 + 统一项目筛选（All / Chats / Pages 均可按项目筛选）+ 页面类型筛选
         BoxWithConstraints(Modifier.fillMaxWidth().bottomLine().padding(horizontal = 12.dp, vertical = 6.4.dp)) {
             val toolbarWidth = maxWidth
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     SearchTab(stringResource(R.string.search_tab_all), state.scope == SearchScope.All) { vm.setScope(SearchScope.All) }
                     SearchTab(stringResource(R.string.search_tab_chats), state.scope == SearchScope.Chats) { vm.setScope(SearchScope.Chats) }
                     SearchTab(stringResource(R.string.pg_pages), state.scope == SearchScope.Notes) { vm.setScope(SearchScope.Notes) }
                 }
-                if (state.scope == SearchScope.Chats && view.projectOptions.isNotEmpty()) {
-                    Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
-                    FilterSelect(
-                        listOf("" to stringResource(R.string.search_all_projects)) + view.projectOptions.map { it.id to it.name }, view.projectId,
-                        stringResource(R.string.search_project), Modifier.widthIn(max = toolbarWidth * 0.48f), vm::setProject,
-                    )
-                }
-                // Notes 的类型筛选（网页 search-dialog 的「Page type」，#168）：能新建的类型有两种以上时才出现。
-                if (state.scope == SearchScope.Notes && view.kindOptions.isNotEmpty()) {
-                    Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
-                    FilterSelect(
-                        listOf("" to stringResource(R.string.ws_all_types)) + view.kindOptions.map { it.wire to stringResource(searchKindLabel(it)) }, view.kind,
-                        stringResource(R.string.ws_page_type), Modifier.widthIn(max = toolbarWidth * 0.48f), vm::setKind,
-                    )
+                if (view.projectOptions.isNotEmpty() || (state.scope == SearchScope.Notes && view.kindOptions.isNotEmpty())) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Notes 的类型筛选（网页 search-dialog 的「Page type」，#168）：能新建的类型有两种以上时才出现。
+                        if (state.scope == SearchScope.Notes && view.kindOptions.isNotEmpty()) {
+                            FilterSelect(
+                                listOf("" to stringResource(R.string.ws_all_types)) + view.kindOptions.map { it.wire to stringResource(searchKindLabel(it)) }, view.kind,
+                                stringResource(R.string.ws_page_type), Modifier.widthIn(max = toolbarWidth * 0.48f), vm::setKind,
+                            )
+                        }
+                        if (view.projectOptions.isNotEmpty()) {
+                            FilterSelect(
+                                listOf("" to stringResource(R.string.search_all_projects)) + view.projectOptions.map { it.id to it.name }, view.projectId,
+                                stringResource(R.string.search_project), Modifier.widthIn(max = toolbarWidth * 0.48f), vm::setProject,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -381,7 +390,11 @@ private fun ResultList(view: SearchView, active: Int, onSelect: (Int, SearchHit)
             }
             itemsIndexed(group.results, key = { _, hit -> (if (hit is SearchHit.Note) "note:" else "chat:") + hit.id }) { index, hit ->
                 val rowIndex = offset + index
-                val projectName = (hit as? SearchHit.Chat)?.result?.projectId?.let { names[it] }
+                val projectId = when (hit) {
+                    is SearchHit.Chat -> hit.result.projectId
+                    is SearchHit.Note -> hit.result.projectId
+                }
+                val projectName = projectId?.let { names[it] }
                 ResultRow(hit, view.terms, projectName, rowIndex == activeIndex) { onSelect(rowIndex, hit) }
             }
             base += group.results.size

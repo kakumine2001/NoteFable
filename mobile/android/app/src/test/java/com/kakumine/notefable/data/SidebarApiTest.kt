@@ -72,4 +72,21 @@ class SidebarApiTest {
             assertEquals("Project name is required.", error.message)
         }
     }
+
+    @Test
+    fun `project reorder sends move payload and parses updated positions and pin`() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"items":[{"id":"p2","position":1,"pinned":true},{"id":"p1","position":2}]}"""))
+            val api = ProjectsApi(server.http())
+            val items = api.reorderProjects("p2", "p1", after = false)
+            val request = server.next()
+            assertEquals("POST", request.method)
+            assertEquals("/api/chat-projects/reorder", request.path)
+            val payload = body(request)
+            assertEquals(JsonPrimitive("p2"), payload["id"])
+            assertEquals(JsonPrimitive("p1"), payload["targetId"])
+            assertEquals(JsonPrimitive(false), payload["after"])
+            assertEquals(listOf(ProjectOrderUpdate("p2", 1, pinned = true), ProjectOrderUpdate("p1", 2)), items)
+        }
+    }
 }

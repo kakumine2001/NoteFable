@@ -191,7 +191,8 @@ internal fun ProjectKnowledgeSheet(
         val exists = selectedNotes.any { it.id == note.id }
         if (!exists && selectedNotes.size >= MAX_PROJECT_NOTES) return
         val prev = selectedNotes
-        val next = if (exists) selectedNotes.filterNot { it.id == note.id } else selectedNotes + note
+        val normalized = note.copy(inProject = note.inProject || note.projectId == project.id || detail.pages.any { it.id == note.id })
+        val next = if (exists) selectedNotes.filterNot { it.id == note.id } else selectedNotes + normalized
         selectedNotes = next
         savingNotes = true
         error = null
@@ -207,7 +208,8 @@ internal fun ProjectKnowledgeSheet(
         }
     }
 
-    val totalCount = files.size + selectedNotes.size
+    val projectPageIds = remember(detail.pages) { detail.pages.mapTo(HashSet()) { it.id } }
+    val totalCount = files.size + detail.pages.size + selectedNotes.count { !it.inProject && it.id !in projectPageIds }
     val selectedIds = selectedNotes.mapTo(HashSet()) { it.id }
     val listedPages = remember(allPages, filter, untitled) {
         filterProjectNotes(allPages.orEmpty(), filter, untitled)
@@ -295,6 +297,30 @@ internal fun ProjectKnowledgeSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                stringResource(R.string.sb_always_included),
+                                color = Sm.Ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "${selectedNotes.size}/$MAX_PROJECT_NOTES",
+                                color = if (selectedNotes.size >= MAX_PROJECT_NOTES) Color(0xFFB45309) else Sm.Muted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.sb_knowledge_picker_hint, MAX_PROJECT_NOTES),
+                            color = Sm.Muted,
+                            fontSize = 12.sp,
+                            lineHeight = 16.5.sp,
+                        )
+                        Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(9.dp))
@@ -363,6 +389,7 @@ internal fun ProjectKnowledgeSheet(
                                         } else {
                                             LucideIcon(pageKindIcon(page.kind), 14.dp, Sm.Muted)
                                         }
+                                        val inThisProject = page.inProject || page.projectId == project.id || page.id in projectPageIds
                                         Column(Modifier.weight(1f)) {
                                             Text(
                                                 page.title.ifBlank { untitled },
@@ -379,6 +406,9 @@ internal fun ProjectKnowledgeSheet(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                        }
+                                        if (inThisProject) {
+                                            KnowledgePill(stringResource(R.string.sb_in_this_project))
                                         }
                                     }
                                 }
@@ -430,8 +460,13 @@ internal fun ProjectKnowledgeSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val metaParts = buildList {
+                                        add(kindLabel)
+                                        if (ago.isNotEmpty()) add(ago)
+                                        add(stringResource(R.string.sb_always_included))
+                                    }
                                     Text(
-                                        if (ago.isNotEmpty()) "$kindLabel · $ago" else kindLabel,
+                                        metaParts.joinToString(" · "),
                                         color = Sm.Muted,
                                         fontSize = 12.sp,
                                         maxLines = 1,

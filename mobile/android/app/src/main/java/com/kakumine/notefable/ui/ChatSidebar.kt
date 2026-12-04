@@ -86,6 +86,7 @@ internal fun ChatDrawerBody(
     var action by remember { mutableStateOf<ChatAction?>(null) }
     val scroll = rememberScrollState()
     val drag = remember(scroll) { DragState(scroll) }
+    val projectDrag = remember(scroll) { DragState(scroll) }
     BackHandler(enabled = action != null) { action = null }
 
     val activeProjectId = (side.surface as? ProjectSurface.Hub)?.projectId
@@ -94,7 +95,11 @@ internal fun ChatDrawerBody(
     Column(modifier) {
         Column(
             Modifier.weight(1f).fillMaxWidth()
-                .onGloballyPositioned { drag.listBounds = it.boundsInWindow() }
+                .onGloballyPositioned {
+                    val bounds = it.boundsInWindow()
+                    drag.listBounds = bounds
+                    projectDrag.listBounds = bounds
+                }
                 .verticalScroll(scroll)
                 .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 14.dp),
         ) {
@@ -136,12 +141,30 @@ internal fun ChatDrawerBody(
                 if (pinnedOpen) {
                     pinnedProjects.forEach { project ->
                         key("pin-proj-${project.id}") {
-                            DisposableEffect(project.id) { onDispose { drag.zones.remove(project.id) } }
+                            DisposableEffect(project.id) {
+                                onDispose {
+                                    drag.zones.remove(project.id)
+                                    projectDrag.rows.remove(project.id)
+                                }
+                            }
                             ProjectRow(
                                 project = project,
                                 active = activeProjectId == project.id,
                                 dropActive = drag.target == DropTarget.Into(project.id),
-                                onPositioned = { drag.zones[project.id] = it },
+                                projectDrag = projectDrag,
+                                moveBusy = project.id in side.moveBusy,
+                                reorderError = side.reorderError?.takeIf { it.first == project.id }?.second,
+                                onDismissError = sidebar::dismissReorderError,
+                                onPositioned = {
+                                    drag.zones[project.id] = it
+                                    projectDrag.rows[project.id] = it
+                                },
+                                onReorderDrop = {
+                                    (projectDrag.target as? DropTarget.Row)?.let { target ->
+                                        sidebar.reorderProject(ReorderMove(project.id, target.id, target.after))
+                                    }
+                                    projectDrag.clear()
+                                },
                                 onOpen = { onOpenProject(project.id) },
                                 onQuickChat = { onQuickChatInProject(project.id) },
                                 onMenu = { anchor -> action = ChatAction.ProjectMenu(project, anchor) },
@@ -176,12 +199,30 @@ internal fun ChatDrawerBody(
             side.createError?.let { SmallNote(sidebarErrorText(it), ErrorRed) }
             visibleRegularProjects.forEach { project ->
                 key(project.id) {
-                    DisposableEffect(project.id) { onDispose { drag.zones.remove(project.id) } }
+                    DisposableEffect(project.id) {
+                        onDispose {
+                            drag.zones.remove(project.id)
+                            projectDrag.rows.remove(project.id)
+                        }
+                    }
                     ProjectRow(
                         project = project,
                         active = activeProjectId == project.id,
                         dropActive = drag.target == DropTarget.Into(project.id),
-                        onPositioned = { drag.zones[project.id] = it },
+                        projectDrag = projectDrag,
+                        moveBusy = project.id in side.moveBusy,
+                        reorderError = side.reorderError?.takeIf { it.first == project.id }?.second,
+                        onDismissError = sidebar::dismissReorderError,
+                        onPositioned = {
+                            drag.zones[project.id] = it
+                            projectDrag.rows[project.id] = it
+                        },
+                        onReorderDrop = {
+                            (projectDrag.target as? DropTarget.Row)?.let { target ->
+                                sidebar.reorderProject(ReorderMove(project.id, target.id, target.after))
+                            }
+                            projectDrag.clear()
+                        },
                         onOpen = { onOpenProject(project.id) },
                         onQuickChat = { onQuickChatInProject(project.id) },
                         onMenu = { anchor -> action = ChatAction.ProjectMenu(project, anchor) },
@@ -293,61 +334,87 @@ private fun ProjectRow(
     project: ChatProjectSummary,
     active: Boolean,
     dropActive: Boolean,
+    projectDrag: DragState,
+    moveBusy: Boolean,
+    reorderError: SidebarError?,
+    onDismissError: () -> Unit,
     onPositioned: (Rect) -> Unit,
+    onReorderDrop: () -> Unit,
     onOpen: () -> Unit,
     onQuickChat: () -> Unit,
     onMenu: (IntRect) -> Unit,
 ) {
     var anchor by remember { mutableStateOf(IntRect.Zero) }
+    var rowAnchor by remember { mutableStateOf(IntRect.Zero) }
     val rowShape = RoundedCornerShape(10.dp)
     val quickLabel = stringResource(R.string.sb_new_chat_in_name, project.name)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .sidebarActiveRow(active, rowShape)
-            .dropZone(dropActive)
-            .onGloballyPositioned { onPositioned(it.boundsInWindow()) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val target = projectDrag.target as? DropTarget.Row
+    val lineBefore = target?.id == project.id && !target.after
+    val lineAfter = target?.id == project.id && target.after
+    Box {
         Row(
             Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .heightIn(min = 44.dp)
-                .clickable(onClick = onOpen)
-                .padding(start = 8.dp, end = 4.dp)
-                .semantics {
-                    if (active) selected = true
-                    contentDescription = project.name
+                .alpha(if (projectDrag.dragging == project.id) 0.5f else 1f)
+                .sidebarActiveRow(active, rowShape)
+                .dropZone(dropActive)
+                .dropLine(lineBefore, lineAfter)
+                .onGloballyPositioned {
+                    val bounds = it.boundsInWindow()
+                    onPositioned(bounds)
+                    rowAnchor = bounds.roundToIntRect()
                 },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Sm)
-            Text(
-                project.name,
-                Modifier.weight(1f),
-                color = if (active) Sm.Ink else Sm.Ink.copy(alpha = 0.92f),
-                fontSize = 15.5.sp,
-                lineHeight = 21.sp,
-                fontWeight = if (active) FontWeight(620) else FontWeight(520),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clickable(onClick = onOpen)
+                    .reorderDrag(
+                        id = project.id,
+                        drag = projectDrag,
+                        locked = moveBusy,
+                        onStart = onDismissError,
+                        onDrop = onReorderDrop,
+                        onHold = { onMenu(rowAnchor) },
+                    )
+                    .padding(start = 8.dp, end = 4.dp)
+                    .semantics {
+                        if (active) selected = true
+                        contentDescription = project.name
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Sm)
+                Text(
+                    project.name,
+                    Modifier.weight(1f),
+                    color = if (active) Sm.Ink else Sm.Ink.copy(alpha = 0.92f),
+                    fontSize = 15.5.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = if (active) FontWeight(620) else FontWeight(520),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onQuickChat)
+                    .semantics { contentDescription = quickLabel; role = Role.Button },
+                Alignment.Center,
+            ) {
+                LucideIcon(Lucide.PenLine, 15.dp, Sm.Muted, strokeWidth = 1.9f)
+            }
+            QuietRowMore(stringResource(R.string.sb_actions_for_project, project.name), onAnchor = { anchor = it }) {
+                onMenu(anchor)
+            }
         }
-        Box(
-            Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onQuickChat)
-                .semantics { contentDescription = quickLabel; role = Role.Button },
-            Alignment.Center,
-        ) {
-            LucideIcon(Lucide.PenLine, 15.dp, Sm.Muted, strokeWidth = 1.9f)
-        }
-        QuietRowMore(stringResource(R.string.sb_actions_for_project, project.name), onAnchor = { anchor = it }) {
-            onMenu(anchor)
-        }
+        if (reorderError != null) ReorderErrorPopup(sidebarErrorText(reorderError), onDismissError)
     }
 }
 

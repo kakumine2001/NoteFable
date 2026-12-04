@@ -107,7 +107,7 @@ import com.kakumine.notefable.R
 import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.AppLanguage
 import com.kakumine.notefable.data.CharacterState
-import com.kakumine.notefable.data.NoteGroupSummary
+import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.NoteImport
 import com.kakumine.notefable.data.NotePageSummary
 import com.kakumine.notefable.data.NoteTrashItem
@@ -284,7 +284,7 @@ private fun newPageLabel(kind: PageKind): Int = when (kind) {
  * [label] 是菜单的读屏名字。
  */
 @Composable
-private fun NewPageMenuAnchor(
+internal fun NewPageMenuAnchor(
     kinds: List<PageKind>, label: String, onCreate: (PageKind) -> Unit, modifier: Modifier = Modifier,
     onGenerate: (() -> Unit)? = null,
     onImportPptx: (() -> Unit)? = null,
@@ -324,15 +324,19 @@ private fun NewPageMenuAnchor(
 @Composable
 fun NotesDrawerBody(
     state: NotesUiState,
+    projects: List<ChatProjectSummary>,
+    projectsLoaded: Boolean = true,
     /** 新建 [kind] 的页面：[groupId] 是项目的"+"（null 是那个类型的分区）。 */
     onCreate: (kind: PageKind, groupId: String?) -> Unit,
     onOpen: (String) -> Unit,
     onToggleGroup: (String) -> Unit,
     onMove: (NotePageSummary) -> Unit,
     onTrash: (NotePageSummary) -> Unit,
-    onNewGroup: () -> Unit,
-    onRenameGroup: (NoteGroupSummary) -> Unit,
-    onDeleteGroup: (NoteGroupSummary) -> Unit,
+    onOpenProject: (String) -> Unit,
+    onNewProject: () -> Unit,
+    onEditProject: (ChatProjectSummary) -> Unit,
+    onTogglePinProject: (ChatProjectSummary) -> Unit,
+    onDeleteProject: (ChatProjectSummary) -> Unit,
     onOpenTrash: () -> Unit,
     /** 行首图标改表情或上传图片（网页 notes-sidebar.tsx 的 .chat-row-icon-button）。 */
     onChangeIcon: (NotePageSummary, String?) -> Unit,
@@ -341,6 +345,10 @@ fun NotesDrawerBody(
     modifier: Modifier = Modifier,
     onSearch: () -> Unit = {},
     reorder: NoteReorder = NoteReorder.None,
+    onReorderProject: (ReorderMove) -> Unit = {},
+    projectMoveBusy: Set<String> = emptySet(),
+    projectReorderError: Pair<String, SidebarError>? = null,
+    onDismissProjectReorderError: () -> Unit = {},
     /** 子页面的树：展开 / 收起、在这一篇里新建（网页 notes-sidebar 的箭头和"+"，能建几种类型时先选类型）。 */
     onToggleExpanded: (String) -> Unit = {},
     onCreateInside: (NotePageSummary, PageKind) -> Unit = { _, _ -> },
@@ -365,10 +373,12 @@ fun NotesDrawerBody(
     val busy = state.busy || state.loading
     val scroll = rememberScrollState()
     val drag = remember(scroll) { DragState(scroll) }
+    val projectDrag = remember(scroll) { DragState(scroll) }
     val rowDrag = NoteRowDrag(drag, state, busy, reorder, NoteListSurface.Drawer)
     val tree = NoteTreeActions(state, onOpen, onMove, onTrash, onChangeIcon, onUploadIcon, onIconStorageLimit, onToggleExpanded, onCreateInside, onRenamePage, onToggleFavorite, onGenerate, onImportPptx)
     val kinds = state.kinds
-    val sections = state.sections
+    val knownProjectIds = remember(projects, projectsLoaded) { if (projectsLoaded) projects.mapTo(HashSet()) { it.id } else null }
+    val sections = state.sections(knownProjectIds)
     // 分区里最上层的行只接受同一分区的页面放在前后（网页 data-drop-kind）；别处的行什么都接受。
     SideEffect {
         drag.rowAccepts.clear()
@@ -405,7 +415,11 @@ fun NotesDrawerBody(
 
         Column(
             Modifier.weight(1f).fillMaxWidth()
-                .onGloballyPositioned { drag.listBounds = it.boundsInWindow() }
+                .onGloballyPositioned {
+                    val bounds = it.boundsInWindow()
+                    drag.listBounds = bounds
+                    projectDrag.listBounds = bounds
+                }
                 .verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 16.dp),
         ) {
             val favorites = state.favorites
@@ -429,40 +443,69 @@ fun NotesDrawerBody(
                     val newProject = stringResource(R.string.new_project)
                     Box(
                         Modifier.size(36.dp).clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onNewGroup)
+                            .clickable(onClick = onNewProject)
                             .semantics { contentDescription = newProject; role = Role.Button },
                         Alignment.Center,
                     ) { LucideIcon(Lucide.Plus, 15.dp, Sm.Muted) }
                 },
             )
             if (!state.projectsCollapsed) {
-                state.groups.forEach { group ->
-                    val members = state.members(group.id)
-                    val open = group.id !in state.collapsed
-                    // 项目行同时是"移进这个项目"的投放区（网页 data-note-group-drop={group.id}）。
-                    DisposableEffect(group.id) { onDispose { drag.zones.remove(group.id) } }
-                    GroupRow(
-                        group, open, onToggle = { onToggleGroup(group.id) }, onRename = { onRenameGroup(group) }, onDelete = { onDeleteGroup(group) },
-                        modifier = Modifier.dropZone(drag.target == DropTarget.Into(group.id)).onGloballyPositioned { drag.zones[group.id] = it.boundsInWindow() },
-                        kinds = kinds, busy = busy, onCreate = { kind -> onCreate(kind, group.id) },
-                        onGenerate = onGenerate?.let { { it(AiGenerateTarget(groupId = group.id)) } },
-                        onImportPptx = onImportPptx?.let { { it(group.id, null) } },
-                    )
-                    if (open) {
-                        Column(
-                            Modifier.padding(start = 12.dp).fillMaxWidth()
-                                .drawBehind {
-                                    val lineW = 1.dp.toPx()
-                                    val lineX = if (layoutDirection == LayoutDirection.Rtl) size.width - lineW else 0f
-                                    drawRect(Sm.Border, topLeft = Offset(lineX, 0f), size = Size(lineW, size.height))
-                                }
-                                .padding(start = 4.dp),
-                        ) {
-                            if (members.isEmpty()) {
-                                Text(stringResource(R.string.no_notes_in_project), color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                projects.forEach { project ->
+                    key("ws-proj-${project.id}") {
+                        val members = state.members(project.id)
+                        val open = project.id !in state.collapsed
+                        // 项目行同时是"移进这个项目"的投放区（drag.zones）以及项目拖动排序的行（projectDrag.rows）。
+                        DisposableEffect(project.id) {
+                            onDispose {
+                                drag.zones.remove(project.id)
+                                projectDrag.rows.remove(project.id)
                             }
-                            members.forEach { page -> key(page.id) { NoteTree(page, busy, rowDrag, tree) } }
+                        }
+                        WorkspaceProjectRow(
+                            project = project,
+                            open = open,
+                            dropActive = drag.target == DropTarget.Into(project.id),
+                            projectDrag = projectDrag,
+                            moveBusy = project.id in projectMoveBusy,
+                            reorderError = projectReorderError?.takeIf { it.first == project.id }?.second,
+                            onDismissError = onDismissProjectReorderError,
+                            onPositioned = { bounds ->
+                                drag.zones[project.id] = bounds
+                                projectDrag.rows[project.id] = bounds
+                            },
+                            onReorderDrop = {
+                                (projectDrag.target as? DropTarget.Row)?.let { target ->
+                                    onReorderProject(ReorderMove(project.id, target.id, target.after))
+                                }
+                                projectDrag.clear()
+                            },
+                            onToggle = { onToggleGroup(project.id) },
+                            onOpenProject = { onOpenProject(project.id) },
+                            onEdit = { onEditProject(project) },
+                            onTogglePin = { onTogglePinProject(project) },
+                            onDelete = { onDeleteProject(project) },
+                            kinds = kinds,
+                            busy = busy,
+                            onCreate = { kind -> onCreate(kind, project.id) },
+                            onGenerate = onGenerate?.let { { it(AiGenerateTarget(groupId = project.id)) } },
+                            onImportPptx = onImportPptx?.let { { it(project.id, null) } },
+                        )
+                        if (open) {
+                            Column(
+                                Modifier.padding(start = 12.dp).fillMaxWidth()
+                                    .drawBehind {
+                                        val lineW = 1.dp.toPx()
+                                        val lineX = if (layoutDirection == LayoutDirection.Rtl) size.width - lineW else 0f
+                                        drawRect(Sm.Border, topLeft = Offset(lineX, 0f), size = Size(lineW, size.height))
+                                    }
+                                    .padding(start = 4.dp),
+                            ) {
+                                if (members.isEmpty()) {
+                                    Text(stringResource(R.string.no_notes_in_project), color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                }
+                                members.forEach { page -> key(page.id) { NoteTree(page, busy, rowDrag, tree) } }
+                            }
                         }
                     }
                 }
@@ -519,41 +562,89 @@ private fun SidebarAction(icon: List<String>, text: String, onClick: () -> Unit,
     }
 }
 
-// 项目行：折叠箭头 + 文件夹 + 名称 15sp/500，右侧收进单个安静 "..." 菜单（含新建 / 用 AI 生成 / 导入 PPTX / 重命名 / 删除）。
+// 统一项目行：折叠箭头 + 彩色项目徽章 + 名称 15sp/500（置顶带图钉）+ 右侧 "..." 菜单（新建页面 / 打开项目 / 编辑项目 / 置顶 / 删除）；长按拖动排序。
 @Composable
-private fun GroupRow(
-    group: NoteGroupSummary, open: Boolean, onToggle: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-    kinds: List<PageKind> = listOf(PageKind.Note), busy: Boolean = false, onCreate: (PageKind) -> Unit = {},
+private fun WorkspaceProjectRow(
+    project: ChatProjectSummary,
+    open: Boolean,
+    dropActive: Boolean,
+    projectDrag: DragState,
+    moveBusy: Boolean,
+    reorderError: SidebarError?,
+    onDismissError: () -> Unit,
+    onPositioned: (androidx.compose.ui.geometry.Rect) -> Unit,
+    onReorderDrop: () -> Unit,
+    onToggle: () -> Unit,
+    onOpenProject: () -> Unit,
+    onEdit: () -> Unit,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit,
+    kinds: List<PageKind> = listOf(PageKind.Note),
+    busy: Boolean = false,
+    onCreate: (PageKind) -> Unit = {},
     onGenerate: (() -> Unit)? = null,
     onImportPptx: (() -> Unit)? = null,
 ) {
     var moreBounds by remember { mutableStateOf<IntRect?>(null) }
+    var rowAnchor by remember { mutableStateOf(IntRect.Zero) }
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
     val importPptx = onImportPptx?.takeIf { PageKind.Slides in kinds }
+    val target = projectDrag.target as? DropTarget.Row
+    val lineBefore = target?.id == project.id && !target.after
+    val lineAfter = target?.id == project.id && target.after
     Box {
-        Row(modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .alpha(if (projectDrag.dragging == project.id) 0.5f else 1f)
+                .clip(RoundedCornerShape(10.dp))
+                .dropZone(dropActive)
+                .dropLine(lineBefore, lineAfter)
+                .onGloballyPositioned {
+                    val bounds = it.boundsInWindow()
+                    onPositioned(bounds)
+                    rowAnchor = bounds.roundToIntRect()
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(
-                Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onToggle).padding(start = 10.dp, end = 6.dp)
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clickable(onClick = onToggle)
+                    .reorderDrag(
+                        id = project.id,
+                        drag = projectDrag,
+                        locked = moveBusy,
+                        onStart = onDismissError,
+                        onDrop = onReorderDrop,
+                        onHold = { menuAnchor = rowAnchor },
+                    )
+                    .padding(start = 8.dp, end = 6.dp)
                     .semantics { role = Role.Button },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LucideIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 13.dp, Sm.Faint)
-                Spacer(Modifier.width(7.dp))
-                LucideIcon(Lucide.Folder, 15.dp, Sm.Muted)
+                Spacer(Modifier.width(6.dp))
+                ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Sm)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    group.name,
+                    project.name,
                     color = Sm.Text,
                     fontSize = 15.sp,
                     lineHeight = 21.sp,
-                    fontWeight = FontWeight(500),
+                    fontWeight = FontWeight(520),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                if (project.pinned) {
+                    Spacer(Modifier.width(5.dp))
+                    LucideIcon(Lucide.Pin, 12.dp, Sm.Faint)
+                }
             }
-            val menuLabel = stringResource(R.string.sb_actions_for_project, group.name)
+            val menuLabel = stringResource(R.string.sb_actions_for_project, project.name)
             Box(
                 Modifier.padding(end = 2.dp).size(36.dp).clip(RoundedCornerShape(8.dp))
                     .onGloballyPositioned { moreBounds = it.boundsInWindow().roundToIntRect() }
@@ -563,7 +654,7 @@ private fun GroupRow(
             ) { LucideIcon(Lucide.Ellipsis, 16.dp, Sm.Faint) }
         }
         menuAnchor?.let { anchor ->
-            ActionsMenu(anchor, stringResource(R.string.sb_actions_for_project, group.name), { menuAnchor = null }, animated = true) {
+            ActionsMenu(anchor, stringResource(R.string.sb_actions_for_project, project.name), { menuAnchor = null }, animated = true) {
                 kinds.forEach { kind ->
                     val name = if (kinds.size > 1) pageKindLabel(kind) else newPageLabel(kind)
                     MenuItem(stringResource(name), pageKindIcon(kind), enabled = !busy) {
@@ -584,16 +675,29 @@ private fun GroupRow(
                     }
                 }
                 Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
-                MenuItem(stringResource(R.string.rename_project), Lucide.Pencil) {
+                MenuItem(stringResource(R.string.sb_open_project), Lucide.ExternalLink) {
                     menuAnchor = null
-                    onRename()
+                    onOpenProject()
                 }
+                MenuItem(stringResource(R.string.sb_edit_project), Lucide.Pencil) {
+                    menuAnchor = null
+                    onEdit()
+                }
+                MenuItem(
+                    stringResource(if (project.pinned) R.string.sb_unpin else R.string.sb_pin),
+                    if (project.pinned) Lucide.PinOff else Lucide.Pin,
+                ) {
+                    menuAnchor = null
+                    onTogglePin()
+                }
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
                 MenuItem(stringResource(R.string.delete_project), Lucide.Trash2, danger = true) {
                     menuAnchor = null
                     onDelete()
                 }
             }
         }
+        if (reorderError != null) ReorderErrorPopup(sidebarErrorText(reorderError), onDismissError)
     }
 }
 
@@ -1069,12 +1173,15 @@ fun pageKindLabel(kind: PageKind): Int = when (kind) {
 @Composable
 fun NotesHome(
     state: NotesUiState,
+    projects: List<ChatProjectSummary>,
+    projectsLoaded: Boolean = true,
     onSwitch: (Workspace) -> Unit,
     onOpen: (String) -> Unit,
     /** 新建这个类型的页面（首页和空状态的新建按钮，能建的类型各一个）。 */
     onCreate: (PageKind) -> Unit,
     onMove: (NotePageSummary) -> Unit,
-    onNewGroup: () -> Unit,
+    onOpenProject: (String) -> Unit,
+    onNewProject: () -> Unit,
     onRetry: () -> Unit,
     reorder: NoteReorder = NoteReorder.None,
     onToggleExpanded: (String) -> Unit = {},
@@ -1096,11 +1203,11 @@ fun NotesHome(
         WorkspaceSwitch(Workspace.Notes, onSwitch, Modifier.padding(top = 4.dp))
         state.error?.let { ErrorBar(notesErrorText(it), onRetry, Modifier.padding(top = 20.dp)) }
         when {
-            state.loading && state.pages.isEmpty() && state.groups.isEmpty() ->
+            state.loading && state.pages.isEmpty() && projects.isEmpty() ->
                 Text(stringResource(R.string.loading_notes), color = Sm.Muted, fontSize = 14.sp,
                     modifier = Modifier.padding(top = 96.dp, bottom = 16.dp))
-            state.pages.isEmpty() && state.groups.isEmpty() -> if (state.error == null && state.loaded) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, onImportPptx)
-            else -> NotesHomeList(state, busy, rowDrag, onOpen, onCreate, onMove, onNewGroup, onToggleExpanded, onImport, onGenerate, onImportPptx)
+            state.pages.isEmpty() && projects.isEmpty() -> if (state.error == null && state.loaded) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, onImportPptx)
+            else -> NotesHomeList(state, projects, projectsLoaded, busy, rowDrag, onOpen, onCreate, onMove, onOpenProject, onNewProject, onToggleExpanded, onImport, onGenerate, onImportPptx)
         }
     }
 }
@@ -1109,12 +1216,15 @@ fun NotesHome(
 @Composable
 private fun NotesHomeList(
     state: NotesUiState,
+    projects: List<ChatProjectSummary>,
+    projectsLoaded: Boolean,
     busy: Boolean,
     rowDrag: NoteRowDrag,
     onOpen: (String) -> Unit,
     onCreate: (PageKind) -> Unit,
     onMove: (NotePageSummary) -> Unit,
-    onNewGroup: () -> Unit,
+    onOpenProject: (String) -> Unit,
+    onNewProject: () -> Unit,
     onToggleExpanded: (String) -> Unit,
     onImport: () -> Unit,
     onGenerate: ((AiGenerateTarget) -> Unit)?,
@@ -1125,7 +1235,7 @@ private fun NotesHomeList(
     val multiKind = kinds.size > 1
     var kindFilter by remember { mutableStateOf<PageKind?>(null) }
     val activeFilter = kindFilter?.takeIf { multiKind && it in kinds }
-    val groupIds = remember(state.groups) { state.groups.mapTo(HashSet()) { it.id } }
+    val knownProjectIds = remember(projects, projectsLoaded) { if (projectsLoaded) projects.mapTo(HashSet()) { it.id } else null }
     fun matchesFilter(page: NotePageSummary): Boolean = activeFilter == null || state.sectionKindOf(page) == activeFilter
 
     // 子页面的树（网页 notes-home）：最上层的页面按项目分组，子页面在展开的父页面下缩进并带竖线；筛选时平铺显示。
@@ -1162,7 +1272,7 @@ private fun NotesHomeList(
     fun Modifier.zone(key: String): Modifier =
         dropZone(drag.target is DropTarget.Into && drag.targetZone == key).onGloballyPositioned { drag.zones[key] = it.boundsInWindow() }
     DisposableEffect(Unit) { onDispose { drag.zones.clear(); drag.zoneContainers.clear(); drag.zoneAccepts.clear() } }
-    val sections = state.sections
+    val sections = state.sections(knownProjectIds)
     SideEffect {
         drag.rowAccepts.clear()
         sections.forEach { section -> section.roots.forEach { drag.rowAccepts[it.id] = section.kind.wire } }
@@ -1274,7 +1384,7 @@ private fun NotesHomeList(
     if (moreMenuOpen && moreAt != null) {
         val close = { moreMenuOpen = false }
         ActionsMenu(moreAt, stringResource(R.string.more_options), close, width = 232.dp, animated = true) {
-            MenuItem(stringResource(R.string.new_project), Lucide.FolderPlus) { close(); onNewGroup() }
+            MenuItem(stringResource(R.string.new_project), Lucide.FolderPlus) { close(); onNewProject() }
             if (showImportMarkdown || showImportPptx) {
                 Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
                 if (showImportMarkdown) {
@@ -1320,19 +1430,24 @@ private fun NotesHomeList(
         }
     }
 
-    // Projects
-    val visibleGroups = if (activeFilter != null) {
-        state.groups.mapNotNull { group ->
-            val members = state.pages.filter { it.groupId == group.id && matchesFilter(it) }
-            if (members.isEmpty()) null else Triple(group, members, members.size)
+    // Projects（使用与 Chat 一致的彩色项目徽章与顺序，点击项目标题直达 Project Hub）
+    val visibleProjects = if (activeFilter != null) {
+        projects.mapNotNull { project ->
+            val members = state.pages.filter { it.resolvedProjectId == project.id && matchesFilter(it) }
+            if (members.isEmpty()) null else Triple(project, members, members.size)
         }
     } else {
-        state.groups.map { group -> Triple(group, state.members(group.id), state.memberCount(group.id)) }
+        projects.map { project -> Triple(project, state.members(project.id), state.memberCount(project.id)) }
     }
-    visibleGroups.forEach { (group, members, total) ->
-        key(group.id) {
-            DisposableEffect(group.id) { onDispose { drag.zones.remove(group.id) } }
-            GroupHeading(group.name, total, icon = Lucide.Folder, iconTint = Sm.Muted, modifier = Modifier.zone(group.id))
+    visibleProjects.forEach { (project, members, total) ->
+        key(project.id) {
+            DisposableEffect(project.id) { onDispose { drag.zones.remove(project.id) } }
+            ProjectSectionHeading(
+                project = project,
+                count = total,
+                onClick = { onOpenProject(project.id) },
+                modifier = Modifier.zone(project.id),
+            )
         }
         if (members.isEmpty()) {
             HomeEmptyCard(stringResource(R.string.no_notes_in_project))
@@ -1347,7 +1462,10 @@ private fun NotesHomeList(
 
     // 不在项目里的页面分区（Notes / Whiteboards / Slides）
     val ungroupedFiltered = if (activeFilter != null) {
-        state.pages.filter { (it.groupId == null || it.groupId !in groupIds) && matchesFilter(it) }
+        state.pages.filter {
+            val pid = it.resolvedProjectId
+            (pid == null || (knownProjectIds != null && pid !in knownProjectIds)) && matchesFilter(it)
+        }
     } else emptyList()
     val visibleSections = if (activeFilter != null) {
         if (ungroupedFiltered.isNotEmpty()) listOf(Triple(activeFilter, ungroupedFiltered, ungroupedFiltered.size)) else emptyList()
@@ -1356,7 +1474,7 @@ private fun NotesHomeList(
     }
     visibleSections.forEach { (kind, roots, count) ->
         val zone = sectionZone(kind)
-        val heading = if (multiKind) stringResource(sectionLabel(kind)) else if (state.groups.isNotEmpty()) stringResource(R.string.no_project) else null
+        val heading = if (multiKind) stringResource(sectionLabel(kind)) else if (projects.isNotEmpty()) stringResource(R.string.no_project) else null
         key(zone) {
             DisposableEffect(zone, heading != null) {
                 drag.zoneContainers[zone] = null
@@ -1379,7 +1497,7 @@ private fun NotesHomeList(
         }
     }
 
-    if (activeFilter != null && visibleFavorites.isEmpty() && visibleGroups.isEmpty() && visibleSections.isEmpty()) {
+    if (activeFilter != null && visibleFavorites.isEmpty() && visibleProjects.isEmpty() && visibleSections.isEmpty()) {
         HomeEmptyCard(stringResource(R.string.sb_no_notes_match))
     }
 }
@@ -1927,6 +2045,39 @@ private fun HomeKindBadge(kind: PageKind) {
 }
 
 @Composable
+private fun ProjectSectionHeading(
+    project: ChatProjectSummary,
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        Modifier
+            .padding(start = 2.dp, end = 4.dp, top = 4.dp, bottom = 8.dp)
+            .then(modifier)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Xs)
+        Text(
+            project.name,
+            color = Sm.Ink,
+            fontSize = 13.5.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (project.pinned) LucideIcon(Lucide.Pin, 12.dp, Sm.Faint)
+        CountPill(count)
+    }
+}
+
+@Composable
 private fun GroupHeading(name: String, count: Int, modifier: Modifier = Modifier, icon: List<String>? = null, iconTint: Color = Sm.Muted) {
     Row(
         Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 8.dp).then(modifier),
@@ -2103,7 +2254,7 @@ fun notesErrorText(error: NotesError): String = error.detail?.let { rememberSyst
         NotesError.Kind.Create -> R.string.err_create_note
         NotesError.Kind.Trash -> R.string.err_trash_note
         NotesError.Kind.TrashUnsaved -> R.string.err_trash_unsaved
-        NotesError.Kind.Group -> R.string.err_group
+        NotesError.Kind.Group -> R.string.sb_err_save_change
         NotesError.Kind.TrashLoad -> R.string.err_trash_load
         NotesError.Kind.TrashAction -> R.string.err_trash_request
         NotesError.Kind.UnsavedDraft -> R.string.err_save_draft
@@ -2301,7 +2452,7 @@ fun ConfirmDialog(
  * 点一项就开始导入，"Cancel" 关掉不导入。样子和 [MoveNoteDialog] 的项目列表一样，没有打勾的当前项。
  */
 @Composable
-fun ImportTargetDialog(groups: List<NoteGroupSummary>, onChoose: (String?) -> Unit, onClose: () -> Unit) {
+fun ImportTargetDialog(projects: List<ChatProjectSummary>, onChoose: (String?) -> Unit, onClose: () -> Unit) {
     NotesDialog(onClose) {
         DialogTitle(stringResource(R.string.import_to))
         // .notes-import-targets：最高 50dvh，项目多时列表自己滚动。
@@ -2309,8 +2460,18 @@ fun ImportTargetDialog(groups: List<NoteGroupSummary>, onChoose: (String?) -> Un
             Modifier.padding(top = 12.dp).heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.5f).dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            val options = listOf<Pair<String?, String>>(null to stringResource(R.string.no_project)) + groups.map { it.id to it.name }
-            options.forEach { (id, label) -> key(id) { DialogOption(label, checked = false, enabled = true, role = Role.Button) { onChoose(id) } } }
+            DialogOption(stringResource(R.string.no_project), checked = false, enabled = true, role = Role.Button) { onChoose(null) }
+            projects.forEach { project ->
+                key(project.id) {
+                    DialogOption(
+                        label = project.name,
+                        checked = false,
+                        enabled = true,
+                        role = Role.Button,
+                        leading = { ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Xs) },
+                    ) { onChoose(project.id) }
+                }
+            }
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
             NotionButton(stringResource(R.string.cancel), onClick = onClose)
@@ -2318,14 +2479,14 @@ fun ImportTargetDialog(groups: List<NoteGroupSummary>, onChoose: (String?) -> Un
     }
 }
 
-/** 选择移到哪个项目（网页 MoveNoteDialog）：未分组、已有项目，或当场新建一个再移进去。 */
+/** 选择移到哪个项目（网页 MoveNoteDialog）：无项目、已有项目（带项目徽章与顺序），或当场新建一个再移进去。 */
 @Composable
 fun MoveNoteDialog(
     page: NotePageSummary,
-    groups: List<NoteGroupSummary>,
+    projects: List<ChatProjectSummary>,
     error: NotesError?,
     onMove: suspend (String, String?) -> Boolean,
-    onCreateGroup: suspend (String) -> NoteGroupSummary?,
+    onCreateProject: suspend (String) -> Pair<ChatProjectSummary?, SidebarError?>,
     onClose: () -> Unit,
     /** 页面树（网页 Move to 的 Pages）：移到另一页面之下。自己和自己的子孙不列出。 */
     state: NotesUiState? = null,
@@ -2336,10 +2497,12 @@ fun MoveNoteDialog(
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var tried by remember { mutableStateOf(false) }
+    var createError by remember { mutableStateOf<SidebarError?>(null) }
     val scope = rememberCoroutineScope()
     fun move(groupId: String?) {
         busy = true
         tried = true
+        createError = null
         scope.launch {
             val ok = onMove(page.id, groupId)
             busy = false
@@ -2350,18 +2513,26 @@ fun MoveNoteDialog(
         if (busy || name.isBlank()) return
         busy = true
         tried = true
+        createError = null
         scope.launch {
-            val group = onCreateGroup(name)
+            val (created, err) = onCreateProject(name)
             busy = false
-            if (group != null) move(group.id)
+            if (created != null) move(created.id) else createError = err
         }
     }
     NotesDialog(onClose) {
         DialogTitle(stringResource(R.string.move_note_to, page.title))
         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val options = listOf<Pair<String?, String>>(null to stringResource(R.string.no_project)) + groups.map { it.id to it.name }
             // 子页面不在任何项目的最上层，所以项目都不打勾（网页 !page.parentId）。
-            options.forEach { (id, label) -> DialogOption(label, checked = page.parentId == null && page.groupId == id, enabled = !busy) { move(id) } }
+            DialogOption(stringResource(R.string.no_project), checked = page.parentId == null && page.resolvedProjectId == null, enabled = !busy) { move(null) }
+            projects.forEach { project ->
+                DialogOption(
+                    label = project.name,
+                    checked = page.parentId == null && page.resolvedProjectId == project.id,
+                    enabled = !busy,
+                    leading = { ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Xs) },
+                ) { move(project.id) }
+            }
         }
         if (creating) {
             DialogInput(name, { name = it }, stringResource(R.string.new_project_name), ::createAndMove)
@@ -2431,7 +2602,11 @@ fun MoveNoteDialog(
                 }
             }
         }
-        if (tried) DialogError(error)
+        if (tried) {
+            createError?.let {
+                Text(sidebarErrorText(it), color = DangerText, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 8.dp))
+            } ?: DialogError(error)
+        }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
             NotionButton(stringResource(R.string.close), onClick = onClose)
         }
@@ -2440,7 +2615,14 @@ fun MoveNoteDialog(
 
 // .notes-dialog-option：最小高 40、圆角 6、左右 9.6、15 字；当前所在项目灰底、600、右边 ✓ 16。
 @Composable
-private fun DialogOption(label: String, checked: Boolean, enabled: Boolean, role: Role = Role.RadioButton, onClick: () -> Unit) {
+private fun DialogOption(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    role: Role = Role.RadioButton,
+    leading: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(6.dp))
             .background(if (checked) Sm.Hover else Color.Transparent)
@@ -2448,6 +2630,10 @@ private fun DialogOption(label: String, checked: Boolean, enabled: Boolean, role
             .semantics { this.role = role },
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(8.dp))
+        }
         Text(label, modifier = Modifier.weight(1f), color = Sm.Text, fontSize = 15.sp,
             fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (checked) LucideIcon(Lucide.Check, 16.dp, Sm.Text)

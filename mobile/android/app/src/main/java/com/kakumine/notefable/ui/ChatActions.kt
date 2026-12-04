@@ -187,7 +187,7 @@ fun ChatActions(
         is ChatAction.DeleteProject -> DeleteDialog(
             title = stringResource(R.string.delete_project),
             name = action.project.name,
-            body = stringResource(R.string.sb_project_delete_body),
+            body = stringResource(R.string.sb_project_delete_body, action.project.name),
             onClose = onClose,
         ) { sidebar.deleteProject(action.project.id) }
         is ChatAction.Move -> MoveDialog(action.session, projects, sidebar, onClose)
@@ -443,10 +443,17 @@ private fun MoveDialog(session: SessionSummary, projects: List<ChatProjectSummar
         DialogHeading(stringResource(R.string.move_note_to, session.title))
         // .chat-project-options：上距 12。
         Column(Modifier.padding(top = 12.dp)) {
-            val options = listOf<Pair<String?, String>>(null to stringResource(R.string.no_project)) + projects.map { it.id to it.name }
-            options.forEach { (id, label) ->
-                OptionRow(label, enabled = !runner.busy, checked = session.projectId == id) {
-                    run { sidebar.moveToProject(session.id, id) }
+            OptionRow(stringResource(R.string.no_project), enabled = !runner.busy, checked = session.projectId == null) {
+                run { sidebar.moveToProject(session.id, null) }
+            }
+            projects.forEach { project ->
+                OptionRow(
+                    label = project.name,
+                    enabled = !runner.busy,
+                    checked = session.projectId == project.id,
+                    leading = { ProjectBadge(icon = project.icon, color = project.color, size = ProjectBadgeSize.Xs) },
+                ) {
+                    run { sidebar.moveToProject(session.id, project.id) }
                 }
             }
         }
@@ -471,12 +478,22 @@ private fun MoveDialog(session: SessionSummary, projects: List<ChatProjectSummar
 
 // .notes-dialog-option：最小高 40、圆角 6、左右 9.6、15 字；当前所在的项目右边 ✓ 16（聊天的移动窗口不加灰底）。
 @Composable
-private fun OptionRow(label: String, enabled: Boolean, checked: Boolean, onClick: () -> Unit) {
+private fun OptionRow(
+    label: String,
+    enabled: Boolean,
+    checked: Boolean,
+    leading: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 9.6.dp).semantics { role = Role.Button },
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(8.dp))
+        }
         Text(label, modifier = Modifier.weight(1f), color = Sm.Text.copy(alpha = if (enabled) 1f else 0.6f), fontSize = 15.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (checked) LucideIcon(Lucide.Check, 16.dp, Sm.Text)

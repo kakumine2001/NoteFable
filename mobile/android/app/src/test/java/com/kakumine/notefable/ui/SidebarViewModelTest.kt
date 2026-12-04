@@ -15,6 +15,7 @@ import com.kakumine.notefable.data.MessageDto
 import com.kakumine.notefable.data.ModelsResponse
 import com.kakumine.notefable.data.NotePageSummary
 import com.kakumine.notefable.data.ProjectChange
+import com.kakumine.notefable.data.ProjectOrderUpdate
 import com.kakumine.notefable.data.ProjectsBackend
 import com.kakumine.notefable.data.SessionOrderUpdate
 import com.kakumine.notefable.data.SessionSummary
@@ -92,6 +93,8 @@ class SidebarViewModelTest {
         /** 设了以后 GET 先读好列表再等它：模拟改动之前就读到的旧结果。 */
         var gate: CompletableDeferred<Unit>? = null
         var notesFail = false
+        var reorderResult = listOf<ProjectOrderUpdate>()
+        override suspend fun reorderProjects(id: String, targetId: String, after: Boolean): List<ProjectOrderUpdate> = reorderResult
         override suspend fun projects(): List<ChatProjectSummary> {
             val snapshot = list
             gate?.await()
@@ -413,5 +416,36 @@ class SidebarViewModelTest {
 
         assertNull(sidebar.deleteProject("p1"))
         assertEquals(ProjectSurface.Overview, sidebar.state.value.surface)
+    }
+
+    @Test
+    fun `reordering projects updates position and pin state and deleting notifies workspace notes`() = runTest(dispatcher) {
+        val (_, sidebar, _) = setup(emptyList())
+        val deletedNotes = mutableListOf<String>()
+        sidebar.onProjectDeletedNotes = { deletedNotes += it }
+        projectsApi.reorderResult = listOf(
+            ProjectOrderUpdate("p2", 1, pinned = true),
+            ProjectOrderUpdate("p1", 2),
+        )
+        sidebar.reorderProject(ReorderMove("p2", "p1", after = false))
+        advanceUntilIdle()
+        assertEquals(listOf("p2", "p1"), sidebar.state.value.projects.map { it.id })
+        assertTrue(sidebar.state.value.projects.first().pinned)
+
+        val detail = ChatProjectDetail(
+            id = "p2",
+            name = "Two",
+            pages = listOf(ChatProjectNote("n1", "Spec"), ChatProjectNote("n2", "Plan")),
+            notes = listOf(
+                ChatProjectNote("n1", "Spec", inProject = true),
+                ChatProjectNote("n3", "External", inProject = false),
+            ),
+            files = listOf(ChatProjectFileSummary("f1", "brief.pdf")),
+        )
+        assertEquals(listOf("n3"), detail.externalNotes.map { it.id })
+        assertEquals(4, detail.knowledgeCount)
+
+        assertNull(sidebar.deleteProject("p2"))
+        assertEquals(listOf("p2"), deletedNotes)
     }
 }

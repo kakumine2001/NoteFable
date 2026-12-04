@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ 新建项目</string>
     <string name="sb_delete_chat">删除聊天</string>
     <string name="sb_delete_name_q">删除“%1$s”？</string>
-    <string name="sb_project_delete_body">聊天将保留，并移到聊天列表。</string>
+    <string name="sb_project_delete_body">将删除“%1$s”。其中的聊天和页面会保留，并移出此项目。它的指示和上传的文件将被删除。</string>
     <string name="sb_chat_delete_body">这将永久删除此聊天。</string>
     <string name="sb_rename_chat">重命名聊天</string>
     <string name="sb_chat_name">聊天名称</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">正在上传…</string>
     <string name="sb_upload_file_sub">PDF、文本、代码或图片</string>
     <string name="sb_workspace_pages_sub">笔记、白板或幻灯片</string>
-    <string name="sb_knowledge_empty_hint">上传文件或关联工作区页面，此项目中的每次聊天都能自动参考它们。</string>
+    <string name="sb_knowledge_empty_hint">上传文件、在此项目中新建页面，或关联工作区页面，此项目中的每次聊天都能参考它们。</string>
     <string name="sb_file_too_large">单个文件不能超过 4 MB。</string>
     <string name="sb_project_files_limit">每个项目最多可上传 %1$d 个文件。</string>
     <string name="sb_image_label">图片</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">无法上传文件，请重试。</string>
     <string name="sb_err_delete_project_file">无法移除此文件。</string>
     <string name="sb_download_name">下载 %1$s</string>
+    <string name="sb_open_project">打开项目</string>
+    <string name="sb_uploaded_files">已上传文件</string>
+    <string name="sb_pages_in_project">此项目中的页面</string>
+    <string name="sb_included_automatically">自动纳入</string>
+    <string name="sb_linked_from_workspace">从工作区关联</string>
+    <string name="sb_always_included">始终优先</string>
+    <string name="sb_in_this_project">在此项目中</string>
+    <string name="sb_knowledge_picker_hint">此项目中的页面已自动纳入知识库。最多可选择 %1$d 个页面始终优先带入。</string>
 </resources>

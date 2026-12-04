@@ -105,7 +105,7 @@
     <string name="rename_name">重命名 %1$s</string>
     <string name="delete_project_name">删除项目 %1$s</string>
     <string name="project_name">项目名称</string>
-    <string name="no_project">未分组</string>
+    <string name="no_project">无项目</string>
     <string name="move_note_to">将“%1$s”移到</string>
     <string name="project">项目</string>
     <string name="new_project_name">新项目名称</string>

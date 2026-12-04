@@ -12,7 +12,6 @@ import com.kakumine.notefable.data.ExportedNote
 import com.kakumine.notefable.data.ImportCandidate
 import com.kakumine.notefable.data.ImportMarkdownFile
 import com.kakumine.notefable.data.NoteImport
-import com.kakumine.notefable.data.NoteGroupSummary
 import com.kakumine.notefable.data.NotePageSettings
 import com.kakumine.notefable.data.NotePageSummary
 import com.kakumine.notefable.data.NoteTrashItem
@@ -115,7 +114,6 @@ data class PptxImportUi(
 data class NotesUiState(
     val workspace: Workspace = Workspace.Chat,
     val pages: List<NotePageSummary> = emptyList(),
-    val groups: List<NoteGroupSummary> = emptyList(),
     /** 还没读到过列表（首次加载中）。 */
     val loading: Boolean = false,
     val loaded: Boolean = false,
@@ -158,9 +156,15 @@ data class NotesUiState(
     /** 画面上的编辑器（[OpenNote.editor]）；停在聊天或笔记列表时是 null。 */
     val visibleEditor: String? get() = open?.editor?.takeIf { workspace == Workspace.Notes }
 
-    /** 项目被删后残留的 groupId 也算未分组（网页 notes-sidebar.tsx 的 loose）。只列最上层的页面，子页面缩进在父页面下。 */
+    /** 项目被删后残留的 projectId 也算无项目（网页 notes-sidebar.tsx 的 loose）。只列最上层的页面，子页面缩进在父页面下。 */
+    fun loosePages(knownProjectIds: Set<String>? = null): List<NotePageSummary> =
+        roots.filter { page ->
+            val pid = page.resolvedProjectId
+            pid == null || (knownProjectIds != null && pid !in knownProjectIds)
+        }
+
     val loosePages: List<NotePageSummary>
-        get() = roots.filter { page -> page.groupId == null || groups.none { it.id == page.groupId } }
+        get() = loosePages(null)
 
     /** 能新建的类型（网页 creatablePageKinds，服务端的表 [PageKindTable]）：分区、新建菜单、首页的新建按钮只出这些。 */
     val kinds: List<PageKind> get() = PageKindTable.creatable
@@ -172,16 +176,18 @@ data class NotesUiState(
      * 工作区的分区（网页 workspaceSections，#168）：不在项目里的最上层页面按类型分成笔记、白板、幻灯片（[kinds] 的顺序），
      * 子页面跟着父页面。[WorkspaceSection.count] 含子页面（首页小标题后的数字）。
      */
-    val sections: List<WorkspaceSection>
-        get() {
-            val loose = loosePages
-            val types = kinds
-            fun size(page: NotePageSummary): Int = 1 + children(page.id).sumOf { size(it) }
-            return types.map { kind ->
-                val members = loose.filter { (if (it.kind in types) it.kind else PageKind.Note) == kind }
-                WorkspaceSection(kind, members, members.sumOf { size(it) })
-            }
+    fun sections(knownProjectIds: Set<String>? = null): List<WorkspaceSection> {
+        val loose = loosePages(knownProjectIds)
+        val types = kinds
+        fun size(page: NotePageSummary): Int = 1 + children(page.id).sumOf { size(it) }
+        return types.map { kind ->
+            val members = loose.filter { (if (it.kind in types) it.kind else PageKind.Note) == kind }
+            WorkspaceSection(kind, members, members.sumOf { size(it) })
         }
+    }
+
+    val sections: List<WorkspaceSection>
+        get() = sections(null)
 
     /** 首页按筛选标签显示的新建卡片/菜单类型（网页 workspaceCreateKinds）：All 显示全部可建类型，选中单类型时只显示该类型。 */
     fun createKindsFor(activeFilter: PageKind?): List<PageKind> = activeFilter?.let { listOf(it) } ?: kinds
@@ -204,10 +210,10 @@ data class NotesUiState(
             .take(limit)
 
     /** 项目里最上层的页面（列表用）。 */
-    fun members(groupId: String) = roots.filter { it.groupId == groupId }
+    fun members(projectId: String) = roots.filter { it.resolvedProjectId == projectId }
 
     /** 项目里的页面数（含子页面），项目标题后的数字。 */
-    fun memberCount(groupId: String) = pages.count { it.groupId == groupId }
+    fun memberCount(projectId: String) = pages.count { it.resolvedProjectId == projectId }
 
     /**
      * 父页面 → 子页面（列表顺序）。父页面不在列表里（回收站等）的子页面当最上层，键是 null（网页 note-tree.ts 的 childrenByParent）。
@@ -352,6 +358,9 @@ class NotesViewModel(
     /** 有页面移进回收站时通知侧栏清理项目详情缓存中的已删页面。 */
     var onPagesTrashedSidebar: ((Collection<String>) -> Unit)? = null
 
+    /** 页面创建、移动、改名、恢复等变更时通知侧栏刷新项目详情与计数。 */
+    var onWorkspacePagesChanged: ((refreshSummary: Boolean) -> Unit)? = null
+
     /**
      * 侧栏改了一篇的图标（服务端版本号加一）：把服务端返回的整篇页面 JSON 交给常驻 WebView 的缓存（window.notefableEmbed.pageUpdated），
      * 下次从缓存打开时就是新版本，编辑也不会 409。由界面在根上设置。
@@ -392,7 +401,9 @@ class NotesViewModel(
     fun cachedPickerPages(): List<com.kakumine.notefable.data.ChatProjectNote>? {
         val current = _state.value
         if (current.loaded) {
-            return current.pages.map { com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
+            return current.pages.map {
+                com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt, projectId = it.resolvedProjectId)
+            }
         }
         return pickerPagesCache
     }
@@ -453,7 +464,7 @@ class NotesViewModel(
                 .onSuccess { list ->
                     // 页面类型的功能表（分区、新建菜单的开关）：服务端发来就用服务端的（网页 PAGE_KIND_FEATURES）。
                     PageKindTable.update(list.kinds)
-                    _state.update { it.copy(pages = list.pages, groups = list.groups, loading = false, loaded = true, error = null) }
+                    _state.update { it.copy(pages = list.pages, loading = false, loaded = true, error = null) }
                 }
                 .onFailure { e -> _state.update { it.copy(loading = false, error = errorOf(NotesError.Kind.Load, e)) } }
         }
@@ -647,6 +658,7 @@ class NotesViewModel(
                         saveState = null, notice = null, busy = false,
                     )
                 }
+                onWorkspacePagesChanged?.invoke(true)
             } catch (e: CancellationException) {
                 _state.update { it.copy(busy = false) }
                 throw e
@@ -814,15 +826,15 @@ class NotesViewModel(
 
     fun clearGroupError() = _state.update { it.copy(groupError = null) }
 
-    suspend fun createGroup(name: String): NoteGroupSummary? = groupAction {
-        val group = backend.createGroup(name)
-        Pair({ _state.update { it.copy(groups = it.groups.filter { g -> g.id != group.id } + group, projectsCollapsed = false) } }, group)
+    /** 统一项目删除后立刻把该项目下的页面脱离出来（SidebarViewModel 是项目的唯一数据源）。 */
+    fun onProjectDeleted(projectId: String) {
+        mutations++
+        clearShareCache()
+        pickerPagesCache = pickerPagesCache?.map { if (it.projectId == projectId) it.copy(projectId = null, inProject = false) else it }
+        _state.update { s ->
+            s.copy(pages = s.pages.map { if (it.resolvedProjectId == projectId) it.withProject(null) else it })
+        }
     }
-
-    suspend fun renameGroup(id: String, name: String): Boolean = groupAction {
-        val group = backend.renameGroup(id, name)
-        Pair({ _state.update { s -> s.copy(groups = s.groups.map { if (it.id == id) it.copy(name = group.name) else it }) } }, true)
-    } ?: false
 
     /** 从侧栏或收藏栏直接重命名页面；当前正打开它时先冲洗未保存草稿，再通知常驻 WebView 同步标题和版本号。 */
     suspend fun renamePage(pageId: String, title: String): Boolean {
@@ -858,22 +870,10 @@ class NotesViewModel(
                 }
                 written.json?.let { json -> notifyPageUpdated?.invoke(pageId, json) }
                 refreshBacklinks?.invoke()
+                onWorkspacePagesChanged?.invoke(false)
             }, true)
         } ?: false
     }
-
-    /** 项目删掉后，里面的笔记保留，变成未分组。 */
-    suspend fun deleteGroup(id: String): Boolean = groupAction {
-        backend.deleteGroup(id)
-        Pair({
-            _state.update { s ->
-                s.copy(
-                    groups = s.groups.filterNot { it.id == id },
-                    pages = s.pages.map { if (it.groupId == id) it.copy(groupId = null) else it },
-                )
-            }
-        }, true)
-    } ?: false
 
     /** 移进项目（null 是移出）。子页面会脱离父页面，成为项目的最上层，子孙一起移过去。 */
     suspend fun moveNote(pageId: String, groupId: String?): Boolean = groupAction {
@@ -882,6 +882,7 @@ class NotesViewModel(
             clearShareCache()
             _state.update { s -> s.copy(pages = movedToGroup(s.pages, pageId, moved, groupId)) }
             if (groupId != null) openGroup(groupId)
+            onWorkspacePagesChanged?.invoke(true)
         }, true)
     } ?: false
 
@@ -891,9 +892,10 @@ class NotesViewModel(
         Pair({
             clearShareCache()
             _state.update { s ->
-                s.copy(pages = s.pages.map { page -> moved[page.id]?.let { page.copy(parentId = it.parentId, groupId = it.groupId) } ?: page })
+                s.copy(pages = s.pages.map { page -> moved[page.id]?.let { page.copy(parentId = it.parentId).withProject(it.resolvedProjectId) } ?: page })
             }
             expand(parentId)
+            onWorkspacePagesChanged?.invoke(true)
         }, true)
     } ?: false
 
@@ -992,6 +994,7 @@ class NotesViewModel(
                 }
                 if (applied) {
                     _state.update { it.copy(busy = false) }
+                    onWorkspacePagesChanged?.invoke(true)
                     openNote(result.page.id, result.page.title, result.page.icon, result.page.kind)
                 }
             } catch (e: CancellationException) {
@@ -1033,6 +1036,7 @@ class NotesViewModel(
         mutations++
         _state.update { it.copy(pages = upsert(it.pages, page)) }
         page.parentId?.let(::expand)
+        onWorkspacePagesChanged?.invoke(true)
         openNote(page.id, page.title, page.icon, page.kind)
     }
 
@@ -1151,7 +1155,7 @@ class NotesViewModel(
             return
         }
         val open = state.open?.takeIf { editor != null && state.visibleEditor == editor } ?: return
-        val groupId = state.pages.firstOrNull { it.id == open.id }?.groupId
+        val groupId = state.pages.firstOrNull { it.id == open.id }?.resolvedProjectId
         val request = ++pptxImportRequests
         _state.update { it.copy(pptxImport = PptxImportUi(PptxImportTarget(groupId = groupId), request, editor = editor, shown = true)) }
     }
@@ -1227,13 +1231,8 @@ class NotesViewModel(
      * 文件选择器选好了文件（网页 page.tsx 的 importMarkdownFiles）。一个项目都没有时和以前一样直接导入（不进项目）；
      * 有项目时先在本机查个数、扩展名和大小，不合规定只显示原因、不出窗口，通过了才打开 "Import to" 窗口让用户选放哪里。
      */
-    fun pickedForImport(files: List<ImportCandidate>) {
-        // 列表（含项目）还没读到时不知道有没有项目：不直接导入到"无项目"，先重新读列表（读不到会显示加载失败），读到后再导入。
-        if (!_state.value.loaded) {
-            refresh()
-            return
-        }
-        if (_state.value.groups.isEmpty()) {
+    fun pickedForImport(files: List<ImportCandidate>, hasProjects: Boolean = false) {
+        if (!hasProjects) {
             importMarkdown(files)
             return
         }
@@ -1289,7 +1288,10 @@ class NotesViewModel(
                 val applied = commit(owner) {
                     _state.update { s -> s.copy(busy = false, pages = created.fold(s.pages) { pages, page -> upsert(pages, page) }) }
                 }
-                if (applied) created.firstOrNull()?.let { openNote(it.id, it.title, it.icon, it.kind) }
+                if (applied) {
+                    onWorkspacePagesChanged?.invoke(true)
+                    created.firstOrNull()?.let { openNote(it.id, it.title, it.icon, it.kind) }
+                }
             } catch (e: CancellationException) {
                 if (owner == identity) _state.update { it.copy(busy = false) }
                 throw e
@@ -1366,6 +1368,7 @@ class NotesViewModel(
                         )
                     }
                     refreshBacklinks?.invoke()
+                    onWorkspacePagesChanged?.invoke(false)
                     return true
                 }
             }
@@ -1401,6 +1404,7 @@ class NotesViewModel(
                 if (!applied) return false
                 written.json?.let { json -> notifyPageUpdated?.invoke(pageId, json) }
                 refreshBacklinks?.invoke()
+                onWorkspacePagesChanged?.invoke(false)
             }
             ok = true
             return true
@@ -1449,6 +1453,7 @@ class NotesViewModel(
                 commit(owner) {
                     if (updates.any { it.movedParent }) clearShareCache()
                     _state.update { it.copy(pages = applyOrder(it.pages, updates)) }
+                    if (updates.any { it.movedGroup }) onWorkspacePagesChanged?.invoke(true)
                 }
             }
             _state.update {
@@ -1468,7 +1473,7 @@ class NotesViewModel(
     fun dropIntoGroup(id: String, groupId: String?) {
         if (id in _state.value.moveBusy) return
         val current = _state.value.pages.firstOrNull { it.id == id }
-        if (current != null && current.groupId == groupId && current.parentId == null) return
+        if (current != null && current.resolvedProjectId == groupId && current.parentId == null) return
         val owner = identity
         _state.update { it.copy(moveBusy = it.moveBusy + id, reorderError = null) }
         viewModelScope.launch {
@@ -1487,6 +1492,7 @@ class NotesViewModel(
                     clearShareCache()
                     _state.update { s -> s.copy(pages = movedToGroup(s.pages, id, moved, groupId)) }
                 }
+                onWorkspacePagesChanged?.invoke(true)
                 if (groupId != null) openGroup(groupId)
                 // 移出项目的页面回到自己类型的分区：分区折叠着就展开（网页 setSectionOpen）。
                 if (groupId == null) _state.value.pages.firstOrNull { it.id == id }?.let { openSection(_state.value.sectionKindOf(it)) }
@@ -1587,6 +1593,7 @@ class NotesViewModel(
                 )
             }
             refreshBacklinks?.invoke()
+            onWorkspacePagesChanged?.invoke(true)
         }
         apply
     }
@@ -1659,7 +1666,7 @@ class NotesViewModel(
             return pages.map { page ->
                 val update = byId[page.id] ?: return@map page
                 var next = page.copy(position = update.position)
-                if (update.movedGroup) next = next.copy(groupId = update.groupId)
+                if (update.movedGroup) next = next.withProject(update.groupId)
                 if (update.movedParent) next = next.copy(parentId = update.parentId)
                 next
             }.sortedWith(compareBy<NotePageSummary> { it.position }.thenByDescending { it.createdAt }.thenByDescending { it.id })
@@ -1669,8 +1676,8 @@ class NotesViewModel(
         internal fun movedToGroup(pages: List<NotePageSummary>, id: String, moved: Set<String>, groupId: String?): List<NotePageSummary> =
             pages.map { page ->
                 when {
-                    page.id == id -> page.copy(groupId = groupId, parentId = null)
-                    page.id in moved -> page.copy(groupId = groupId)
+                    page.id == id -> page.withProject(groupId).copy(parentId = null)
+                    page.id in moved -> page.withProject(groupId)
                     else -> page
                 }
             }
