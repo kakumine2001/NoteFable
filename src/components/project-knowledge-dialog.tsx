@@ -50,6 +50,8 @@ export function ProjectKnowledgeDialog({
   project,
   detail,
   detailVerified = true,
+  detailError = "",
+  onRetryDetail,
   onClose,
   onDetailUpdated,
   onProjectSaved,
@@ -58,6 +60,8 @@ export function ProjectKnowledgeDialog({
   project: ChatProjectSummary;
   detail: ChatProjectDetail;
   detailVerified?: boolean;
+  detailError?: string;
+  onRetryDetail?: () => void;
   onClose: () => void;
   onDetailUpdated: (next: ChatProjectDetail) => void;
   onProjectSaved: (summary: ChatProjectSummary) => void;
@@ -73,9 +77,9 @@ export function ProjectKnowledgeDialog({
   const detailNotesRef = useRef<NoteRef[]>(detail.notes);
   useEffect(() => { detailNotesRef.current = detail.notes; }, [detail.notes]);
   const [allPages, setAllPages] = useState<NoteRef[] | null>(() => getCachedWorkspacePages());
-  const allPagesRef = useRef<NoteRef[] | null>(allPages);
-  useEffect(() => { allPagesRef.current = allPages; }, [allPages]);
-  const [pagesFailed, setPagesFailed] = useState(false);
+  const [pagesVerified, setPagesVerified] = useState(false);
+  const [pagesError, setPagesError] = useState("");
+  const [pagesAttempt, setPagesAttempt] = useState(0);
   const [showPagePicker, setShowPagePicker] = useState(false);
   const [filter, setFilter] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -84,7 +88,7 @@ export function ProjectKnowledgeDialog({
   const savingNotesRef = useRef(false);
   useEffect(() => { savingNotesRef.current = savingNotes; }, [savingNotes]);
   const [error, setError] = useState("");
-  const pagesLoading = showPagePicker && allPages === null && !pagesFailed;
+  const pagesLoading = showPagePicker && allPages === null && !pagesError;
 
   useBackToClose(true, () => {
     if (uploading || savingNotes) return false;
@@ -99,13 +103,13 @@ export function ProjectKnowledgeDialog({
     void fetch("/api/pages", { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
         const data = await readJson(res);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
         if (!res.ok || !Array.isArray(data.pages)) throw new Error(typeof data.error === "string" ? data.error : msg("Could not load your pages."));
         const live = (data.pages as NoteRef[]).map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt }));
         setCachedWorkspacePages(live, epoch);
-        allPagesRef.current = live;
         setAllPages(live);
-        setPagesFailed(false);
+        setPagesVerified(true);
+        setPagesError("");
         if (!savingNotesRef.current) {
           const byId = new Map(live.map((page) => [page.id, page]));
           setNoteOverride((current) => {
@@ -116,13 +120,13 @@ export function ProjectKnowledgeDialog({
         }
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted && !allPagesRef.current) {
-          setPagesFailed(true);
-          setError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
+        if (!controller.signal.aborted && epoch === getDialogCacheEpoch()) {
+          setPagesVerified(false);
+          setPagesError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
         }
       });
     return () => controller.abort();
-  }, [showPagePicker]);
+  }, [showPagePicker, pagesAttempt]);
 
   const selectedIds = useMemo(() => new Set(selectedNotes.map((n) => n.id)), [selectedNotes]);
   const notesFull = selectedNotes.length >= MAX_PROJECT_NOTES;
@@ -208,8 +212,8 @@ export function ProjectKnowledgeDialog({
     }
   }
 
-  function togglePage(page: NoteRef) {
-    if (!detailVerified || savingNotes) return;
+  function togglePage(page: NoteRef, requirePagesVerified = false) {
+    if (!detailVerified || savingNotes || (requirePagesVerified && !pagesVerified)) return;
     const exists = selectedIds.has(page.id);
     if (!exists && notesFull) return;
     const nextNotes = exists ? selectedNotes.filter((item) => item.id !== page.id) : [...selectedNotes, page];
@@ -268,7 +272,14 @@ export function ProjectKnowledgeDialog({
               type="button"
               className={`project-add-source-card${showPagePicker ? " is-active" : ""}`}
               disabled={savingNotes}
-              onClick={() => setShowPagePicker((v) => !v)}
+              onClick={() => {
+                const next = !showPagePicker;
+                if (next) {
+                  setPagesVerified(false);
+                  setPagesError("");
+                }
+                setShowPagePicker(next);
+              }}
             >
               <span className="project-add-source-icon is-pages">
                 <FileText size={17} />
@@ -277,6 +288,15 @@ export function ProjectKnowledgeDialog({
               <span className="project-add-source-sub">{t("Notes, whiteboards, or slides")}</span>
             </button>
           </div>
+
+          {!detailVerified && detailError && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(detailError, t)}</p>
+              {onRetryDetail && (
+                <button type="button" className="notion-button" onClick={onRetryDetail}>{t("Try again")}</button>
+              )}
+            </div>
+          )}
 
           {error && <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>}
 
@@ -292,6 +312,21 @@ export function ProjectKnowledgeDialog({
                   onChange={(event) => setFilter(event.target.value)}
                 />
               </label>
+              {pagesError && (
+                <div className="flex flex-wrap items-center gap-2 py-2">
+                  <p role="alert" className="text-xs text-[#b91c1c]">{localizeSystemText(pagesError, t)}</p>
+                  <button
+                    type="button"
+                    className="notion-button"
+                    onClick={() => {
+                      setPagesError("");
+                      setPagesAttempt((count) => count + 1);
+                    }}
+                  >
+                    {t("Try again")}
+                  </button>
+                </div>
+              )}
               {pagesLoading && (
                 <p className="py-3 text-xs text-[var(--notion-muted)]">
                   <LoaderCircle size={13} className="mr-1.5 inline animate-spin" />{t("Loading…")}
@@ -307,7 +342,7 @@ export function ProjectKnowledgeDialog({
                     return (
                       <li key={page.id}>
                         <label className={`project-settings-option${checked ? " is-selected" : ""}${blocked ? " is-disabled" : ""}`}>
-                          <input type="checkbox" checked={checked} disabled={!detailVerified || savingNotes || blocked} onChange={() => togglePage(page)} />
+                          <input type="checkbox" checked={checked} disabled={!detailVerified || !pagesVerified || savingNotes || blocked} onChange={() => togglePage(page, true)} />
                           <span className="project-settings-note-icon" aria-hidden="true">
                             <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
                           </span>
@@ -323,7 +358,7 @@ export function ProjectKnowledgeDialog({
                   })}
                 </ul>
               )}
-              {!pagesLoading && !listedPages.length && (
+              {!pagesLoading && !pagesError && !listedPages.length && (
                 <p className="py-2 text-xs text-[var(--notion-muted)]">
                   {allPages?.length ? t("No matching pages.") : t("You don’t have any pages yet.")}
                 </p>

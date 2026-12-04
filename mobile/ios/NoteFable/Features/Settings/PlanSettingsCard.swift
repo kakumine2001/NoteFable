@@ -73,11 +73,12 @@ struct PlanSettingsCard: View {
     }
 
     private func purchaseActions(_ plan: PlanInfo) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let verified = model.state.verified
+        return VStack(alignment: .leading, spacing: 8) {
             if !plan.isPro, !plan.appStorePending, let product, product.id == plan.appStoreProduct {
                 SettingsHelpLine(L("plan_offer_title", product.displayPrice))
                 NotionButton(L("plan_upgrade")) { runPurchase { try await buy(product) } }
-                    .disabled(buying)
+                    .disabled(buying || !verified)
                 HStack(spacing: 12) {
                     Button(L("terms")) { openExternal(app.siteUrl + "/terms") }
                     Button(L("privacy")) { openExternal(app.siteUrl + "/privacy") }
@@ -86,7 +87,7 @@ struct PlanSettingsCard: View {
             }
             if plan.appStoreProduct != nil {
                 NotionButton(L("ios_restore_purchases")) { runPurchase { try await restore(productId: plan.appStoreProduct) } }
-                    .disabled(buying)
+                    .disabled(buying || !verified)
             }
             if plan.provider == "apple" || plan.appStorePurchase {
                 NotionButton(L("plan_manage_app_store")) {
@@ -122,7 +123,7 @@ struct PlanSettingsCard: View {
     }
 
     private func runPurchase(_ operation: @escaping @MainActor () async throws -> Bool) {
-        guard !buying else { return }
+        guard !buying, model.state.verified else { return }
         buying = true
         feedbackKey = nil
         purchaseError = nil

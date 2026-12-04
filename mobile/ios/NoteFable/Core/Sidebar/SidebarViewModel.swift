@@ -124,38 +124,6 @@ func projectSettingsAttention(_ attention: Int, dirty: Bool) -> Int {
     dirty ? attention : 0
 }
 
-/// 后台静默刷新项目设置回来时的合并结果：保留未保存的指令与勾选，同时去掉已被删除的页面。
-struct ProjectSettingsMerged: Equatable, Sendable {
-    var instructions: String
-    var selected: [ChatProjectNote]
-}
-
-func mergeProjectSettingsRefresh(
-    prevInitial: ChatProjectDetail?,
-    currentInstructions: String,
-    currentSelected: [ChatProjectNote],
-    freshDetail: ChatProjectDetail,
-    freshPages: [ChatProjectNote],
-    pagesAreLive: Bool
-) -> ProjectSettingsMerged {
-    let byId = Dictionary(freshPages.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-    let freshInstructions = freshDetail.instructions ?? ""
-    guard let prevInitial else {
-        return ProjectSettingsMerged(instructions: freshInstructions, selected: freshDetail.notes)
-    }
-    let instructionsDirty = currentInstructions != (prevInitial.instructions ?? "")
-    let nextInstructions = instructionsDirty ? currentInstructions : freshInstructions
-    let selectedDirty = currentSelected.map(\.id) != prevInitial.notes.map(\.id)
-    let baseSelected = selectedDirty ? currentSelected : freshDetail.notes
-    let nextSelected: [ChatProjectNote]
-    if pagesAreLive {
-        nextSelected = baseSelected.compactMap { byId[$0.id] }
-    } else {
-        nextSelected = baseSelected.map { byId[$0.id] ?? $0 }
-    }
-    return ProjectSettingsMerged(instructions: nextInstructions, selected: nextSelected)
-}
-
 /// 侧栏要用到的聊天状态（Android 里直接读 ChatViewModel.state.value 的那几个字段）。
 struct SidebarChatSnapshot: Equatable, Sendable {
     var sessions: [SessionSummary] = []

@@ -72,6 +72,7 @@ data class FlushResult(val ok: Boolean, val draftKept: Boolean = false)
 data class TrashUiState(
     /** null 表示还在读。 */
     val items: List<NoteTrashItem>? = null,
+    val verified: Boolean = false,
     val loadError: NotesError? = null,
     val error: NotesError? = null,
     val busy: Boolean = false,
@@ -937,9 +938,13 @@ class NotesViewModel(
 
     suspend fun loadShare(pageId: String): com.kakumine.notefable.data.NoteShareState {
         val owner = identity
-        val seqAtStart = shareMutationSeq
-        val loaded = backend.getShare(pageId)
-        if (seqAtStart == shareMutationSeq) putShareCache(pageId, loaded, owner)
+        var seqAtStart = shareMutationSeq
+        var loaded = backend.getShare(pageId)
+        if (owner == identity && seqAtStart != shareMutationSeq) {
+            seqAtStart = shareMutationSeq
+            loaded = backend.getShare(pageId)
+        }
+        if (owner == identity && seqAtStart == shareMutationSeq) putShareCache(pageId, loaded, owner)
         return loaded
     }
 
@@ -1543,22 +1548,32 @@ class NotesViewModel(
     fun loadTrash(preserveExisting: Boolean = false) {
         trashJob?.cancel()
         val owner = identity
-        val seq = trashMutationSeq
         trashJob = viewModelScope.launch {
-            updateTrash { it.copy(items = if (preserveExisting) it.items else null, loadError = null) }
-            val result = runCatching { backend.trash() }
+            updateTrash { it.copy(items = if (preserveExisting) it.items else null, verified = false, loadError = null) }
+            var seq = trashMutationSeq
+            var result = runCatching { backend.trash() }
             ensureActive()
             if (owner != identity) return@launch
+            if (result.isSuccess && seq != trashMutationSeq) {
+                seq = trashMutationSeq
+                result = runCatching { backend.trash() }
+                ensureActive()
+                if (owner != identity) return@launch
+            }
             result
                 .onSuccess { items ->
-                    if (seq == trashMutationSeq) {
-                        trashCache = items
-                        updateTrash { it.copy(items = items, loadError = null) }
-                    }
+                    if (seq == trashMutationSeq) trashCache = items
+                    updateTrash { it.copy(items = items, verified = true, loadError = null) }
                 }
                 .onFailure { e ->
-                    if (_state.value.trash?.items == null) {
-                        updateTrash { it.copy(loadError = errorOf(NotesError.Kind.TrashLoad, e)) }
+                    updateTrash {
+                        it.copy(
+                            items = null,
+                            verified = false,
+                            confirmAll = false,
+                            confirmId = null,
+                            loadError = errorOf(NotesError.Kind.TrashLoad, e),
+                        )
                     }
                 }
         }
@@ -1616,7 +1631,7 @@ class NotesViewModel(
      */
     private fun trashAction(work: suspend () -> (() -> Unit)?) {
         val trash = _state.value.trash ?: return
-        if (trash.busy) return
+        if (trash.busy || !trash.verified) return
         val owner = identity
         val job = viewModelScope.launch {
             updateTrash { it.copy(busy = true, error = null) }

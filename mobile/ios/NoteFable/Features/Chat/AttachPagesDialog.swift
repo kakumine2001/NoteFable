@@ -87,7 +87,7 @@ private struct AttachPagesDialogBody: View {
         let owner = app.notes.identityGeneration
         do {
             let live = try await app.api.notes().pages.map { ChatProjectNote(page: $0) }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, owner == app.notes.identityGeneration else { return }
             app.notes.cachePickerPages(live, owner: owner)
             pages = live
             selected = refreshAttachedPages(selected, live)
@@ -95,7 +95,7 @@ private struct AttachPagesDialogBody: View {
         } catch is CancellationError {
             return
         } catch {
-            if pages == nil {
+            if owner == app.notes.identityGeneration, pages == nil {
                 loadError = SidebarError.of(error, "sb_err_load_your_notes")
             }
         }

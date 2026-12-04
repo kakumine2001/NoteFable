@@ -69,6 +69,7 @@ struct FlushResult: Equatable, Sendable {
 struct TrashUiState: Equatable, Sendable {
     /// nil 表示还在读。
     var items: [NoteTrashItem]? = nil
+    var verified: Bool = false
     var loadError: NotesError? = nil
     var error: NotesError? = nil
     var busy: Bool = false

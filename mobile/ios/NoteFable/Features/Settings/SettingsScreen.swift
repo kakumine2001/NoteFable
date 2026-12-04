@@ -743,7 +743,7 @@ private struct CustomInstructionsSection: View {
                 label: L("acct_custom_instructions"),
                 placeholder: L("acct_custom_instructions_placeholder")
             )
-            .disabled(state.busy)
+            .disabled(state.busy || !state.verified)
         }
     }
 }

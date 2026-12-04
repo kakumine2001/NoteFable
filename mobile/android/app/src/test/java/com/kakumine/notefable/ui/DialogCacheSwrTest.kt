@@ -53,6 +53,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -150,14 +151,23 @@ class DialogCacheSwrTest {
         var instructions: String? = "Be concise."
         var gate: CompletableDeferred<Unit>? = null
 
+        var planCalls = 0
+        var instructionsCalls = 0
+
         override suspend fun updateProfile(edit: ProfileEdit) = AccountUser(name = "Alice")
         override suspend fun uploadAvatar(bytes: ByteArray, mimeType: String) = AccountUser(name = "Alice")
         override suspend fun plan(): PlanInfo {
-            gate?.await()
+            planCalls += 1
+            val currentGate = gate
+            gate = null
+            currentGate?.await()
             return plan
         }
         override suspend fun customInstructions(): String? {
-            gate?.await()
+            instructionsCalls += 1
+            val currentGate = gate
+            gate = null
+            currentGate?.await()
             return instructions
         }
         override suspend fun saveCustomInstructions(instructions: String): String {
@@ -186,11 +196,15 @@ class DialogCacheSwrTest {
         var trashGate: CompletableDeferred<Unit>? = null
         var failTrash = false
 
+        var shareCalls = 0
+        var trashCalls = 0
+
         override suspend fun notes() = NotesList(pages.toList(), emptyList<NoteGroupSummary>())
         override suspend fun createNote(parentId: String?, kind: PageKind, groupId: String?) = NotePageSummary("new", "Untitled")
         override suspend fun renameNote(id: String, title: String, version: Int) = NoteIconWrite(NotePageSummary(id, title, version = version + 1), null)
         override suspend fun trashNote(id: String): List<String> {
             pages.removeAll { it.id == id }
+            trashed.add(0, NoteTrashItem(id, "Trashed $id", null, "2026-12-02T00:00:00Z", "2027-01-01T00:00:00Z"))
             return listOf(id)
         }
         override suspend fun moveNote(id: String, groupId: String?) = listOf(id)
@@ -203,9 +217,13 @@ class DialogCacheSwrTest {
         override suspend fun renameGroup(id: String, name: String) = NoteGroupSummary(id, name)
         override suspend fun deleteGroup(id: String) = Unit
         override suspend fun trash(): List<NoteTrashItem> {
-            trashGate?.await()
+            trashCalls += 1
+            val snapshot = trashed.toList()
+            val currentGate = trashGate
+            trashGate = null
+            currentGate?.await()
             if (failTrash) throw IOException("offline")
-            return trashed.toList()
+            return snapshot
         }
         override suspend fun restoreNote(id: String): List<NotePageSummary> {
             trashed.removeAll { it.id == id }
@@ -220,8 +238,12 @@ class DialogCacheSwrTest {
         override suspend fun importMarkdown(files: List<ImportMarkdownFile>, groupId: String?) = emptyList<NotePageSummary>()
         override fun noteEmbedUrl(pageId: String, lang: String?, model: String?, reasoning: String?, theme: String?, reveal: String?) = "https://example.test/note-embed?page=$pageId"
         override suspend fun getShare(id: String): NoteShareState {
-            shareGate?.await()
-            return share
+            shareCalls += 1
+            val snapshot = share
+            val currentGate = shareGate
+            shareGate = null
+            currentGate?.await()
+            return snapshot
         }
         override suspend fun updateShare(id: String, patch: NoteSharePatch): ShareUpdateResult {
             val updated = share.copy(
@@ -253,18 +275,37 @@ class DialogCacheSwrTest {
         assertNull(vm.saveCustomInstructions("  Use bullet points. "))
         assertEquals("Use bullet points.", vm.cachedCustomInstructions())
 
-        // Invalidating cached plan clears it and blocks a pre-invalidation in-flight loadPlan().
+        // Case (d): invalidating cached plan while loadPlan() is in flight triggers one refetch and caches fresh post-mutation plan.
         val planGate = CompletableDeferred<Unit>()
         profileApi.gate = planGate
         profileApi.plan = PlanInfo(plan = "free")
-        val stalePlanLoad = async { vm.loadPlan() }
+        val callsBeforePlan = profileApi.planCalls
+        val planLoad = async { vm.loadPlan() }
         runCurrent()
         vm.invalidateCachedPlan()
         assertNull(vm.cachedPlan())
+        profileApi.plan = PlanInfo(plan = "pro")
         planGate.complete(Unit)
-        stalePlanLoad.await()
-        assertNull(vm.cachedPlan())
-        profileApi.gate = null
+        val freshPlan = planLoad.await()
+        assertTrue(freshPlan.isSuccess)
+        assertEquals("pro", freshPlan.getOrNull()?.plan)
+        assertEquals("pro", vm.cachedPlan()?.plan)
+        assertEquals(callsBeforePlan + 2, profileApi.planCalls)
+
+        // Case (d): saving custom instructions while loadCustomInstructions() is in flight refetches once and returns the new text.
+        val instrGate = CompletableDeferred<Unit>()
+        profileApi.gate = instrGate
+        profileApi.instructions = "Stale server text."
+        val callsBeforeInstr = profileApi.instructionsCalls
+        val instrLoad = async { vm.loadCustomInstructions() }
+        runCurrent()
+        assertNull(vm.saveCustomInstructions("Saved mid-flight."))
+        instrGate.complete(Unit)
+        val freshInstr = instrLoad.await()
+        assertTrue(freshInstr.isSuccess)
+        assertEquals("Saved mid-flight.", freshInstr.getOrNull())
+        assertEquals("Saved mid-flight.", vm.cachedCustomInstructions())
+        assertEquals(callsBeforeInstr + 2, profileApi.instructionsCalls)
 
         // In-flight load from old identity must not write into cache after sign-out.
         val gate = CompletableDeferred<Unit>()
@@ -283,14 +324,7 @@ class DialogCacheSwrTest {
     }
 
     @Test
-    fun `mergeCustomInstructionsRefresh preserves in-progress edits`() {
-        assertEquals("Fresh" to "Fresh", mergeCustomInstructionsRefresh("Old", "Old", "Fresh"))
-        assertEquals("Fresh" to "User typing", mergeCustomInstructionsRefresh("Old", "User typing", "Fresh"))
-        assertEquals("Loaded" to "Loaded", mergeCustomInstructionsRefresh(null, "", "Loaded"))
-    }
-
-    @Test
-    fun `project settings cache reuses workspace pages, survives edits on refresh, mutates and clears on identity change`() = runTest {
+    fun `project settings cache reuses workspace pages, mutates and clears on identity change`() = runTest {
         val workspacePages = mutableListOf(ChatProjectNote("n1", "Spec", "📄", PageKind.Note))
         val chat = ChatViewModel(FakeChat(), MemorySettings(), flushIntervalMs = 10)
         val projects = FakeProjects()
@@ -306,21 +340,6 @@ class DialogCacheSwrTest {
         assertNotNull(cached)
         assertEquals("Stay brief.", cached?.first?.instructions)
         assertEquals(1, cached?.second?.size)
-
-        // Merge preserves user's edited instructions & selections while dropping deleted pages.
-        val p1Renamed = ChatProjectNote("n1", "Spec v2", "📘", PageKind.Note)
-        val deleted = ChatProjectNote("gone", "Deleted", null, PageKind.Note)
-        val p2 = ChatProjectNote("n2", "Notes", null, PageKind.Note)
-        val merged = mergeProjectSettingsRefresh(
-            prevInitial = projects.detail,
-            currentInstructions = "Unsaved user draft",
-            currentSelected = listOf(projects.detail.notes.first(), deleted, p2),
-            freshDetail = projects.detail.copy(instructions = "Server updated"),
-            freshPages = listOf(p1Renamed, p2),
-            pagesAreLive = true,
-        )
-        assertEquals("Unsaved user draft", merged.instructions)
-        assertEquals(listOf(p1Renamed, p2), merged.selected)
 
         // Save updates cached project detail immediately.
         assertNull(sidebar.saveProjectSettings("p1", ProjectSettingsChanges(instructions = "Saved instructions", noteIds = null)))
@@ -351,41 +370,78 @@ class DialogCacheSwrTest {
     }
 
     @Test
-    fun `trash and share caches show data immediately without loading, keep cache on error, invalidate on mutations and identity change`() = runTest {
+    fun `trash and share caches handle refresh failure retry, mid-flight mutation refetch, invalidation and identity clear`() = runTest {
         val backend = FakeNotes()
         val vm = NotesViewModel(backend, MemoryPrefs())
         vm.refresh()
         advanceUntilIdle()
 
-        // First open of trash loads from server and populates cache.
+        // First open of trash loads from server, verifies, and populates cache.
         vm.openTrash()
         advanceUntilIdle()
         assertEquals(1, vm.state.value.trash?.items?.size)
+        assertEquals(true, vm.state.value.trash?.verified)
         assertEquals(1, vm.cachedTrash()?.size)
         vm.closeTrash()
 
-        // Second open shows cached items immediately (no loading state) and keeps them if refresh fails.
+        // Case (c): second open shows cached items immediately (unverified), surfaces error on refresh failure, and retry recovers.
         backend.failTrash = true
         vm.openTrash()
         assertEquals(1, vm.state.value.trash?.items?.size)
+        assertEquals(false, vm.state.value.trash?.verified)
+        advanceUntilIdle()
+        assertNull(vm.state.value.trash?.items)
+        assertEquals(false, vm.state.value.trash?.verified)
+        assertNotNull(vm.state.value.trash?.loadError)
+
+        backend.failTrash = false
+        vm.loadTrash()
         advanceUntilIdle()
         assertEquals(1, vm.state.value.trash?.items?.size)
+        assertEquals(true, vm.state.value.trash?.verified)
         assertNull(vm.state.value.trash?.loadError)
 
-        // Restore updates cache immediately and prevents pre-mutation GET from resurrecting item.
-        backend.failTrash = false
-        val gate = CompletableDeferred<Unit>()
-        backend.trashGate = gate
+        // Case (d): page trashed elsewhere while trash GET is in flight -> refetches once and applies fresh list (never hangs).
+        val trashGate = CompletableDeferred<Unit>()
+        backend.trashGate = trashGate
+        val callsBeforeTrash = backend.trashCalls
         vm.loadTrash(preserveExisting = true)
         runCurrent()
+        vm.trashNote("n1")
+        runCurrent()
+        trashGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(callsBeforeTrash + 2, backend.trashCalls)
+        assertEquals(true, vm.state.value.trash?.verified)
+        assertTrue(vm.state.value.trash?.items?.any { it.id == "n1" } == true)
+        assertTrue(vm.cachedTrash()?.any { it.id == "n1" } == true)
+
+        // Rule 2: restore is blocked while refresh is unverified, then succeeds once verified.
+        val restoreGate = CompletableDeferred<Unit>()
+        backend.trashGate = restoreGate
+        vm.loadTrash(preserveExisting = true)
+        runCurrent()
+        assertEquals(false, vm.state.value.trash?.verified)
+        vm.restore("t1")
+        runCurrent()
+        assertTrue(backend.trashed.any { it.id == "t1" })
+        restoreGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(true, vm.state.value.trash?.verified)
         vm.restore("t1")
         advanceUntilIdle()
-        assertEquals(emptyList<NoteTrashItem>(), vm.cachedTrash())
-        gate.complete(Unit)
-        advanceUntilIdle()
-        assertEquals(emptyList<NoteTrashItem>(), vm.cachedTrash())
+        assertFalse(vm.state.value.trash?.items?.any { it.id == "t1" } == true)
+        assertFalse(vm.cachedTrash()?.any { it.id == "t1" } == true)
 
-        // Share cache hit, update invalidating siblings, excludeFromParent, move/reorder/restore, and trash invalidation.
+        // Nit #8: restore when trashCache was invalidated (null) does not repopulate an incomplete cache.
+        vm.trashNote("n1")
+        advanceUntilIdle()
+        assertNull(vm.cachedTrash())
+        vm.restore("n1")
+        advanceUntilIdle()
+        assertNull(vm.cachedTrash())
+
+        // Share cache hit, update invalidating siblings, excludeFromParent mid-flight refetch, move/reorder/restore, and trash invalidation.
         vm.loadShare("n1")
         vm.loadShare("child")
         assertNotNull(vm.cachedShare("n1"))
@@ -394,19 +450,21 @@ class DialogCacheSwrTest {
         assertEquals(false, vm.cachedShare("n1")?.active)
         assertNull(vm.cachedShare("child"))
 
-        // excludeFromParent clears descendant shares and blocks pre-mutation GET.
+        // Case (d): excludeFromParent lands while getShare("grandchild") is in flight -> refetches once and applies/caches fresh state.
         vm.loadShare("child")
         vm.loadShare("grandchild")
         val excludeGate = CompletableDeferred<Unit>()
         backend.shareGate = excludeGate
-        val staleShare = async { vm.loadShare("grandchild") }
+        val callsBeforeShare = backend.shareCalls
+        val shareLoad = async { vm.loadShare("grandchild") }
         runCurrent()
-        backend.shareGate = null
         vm.updateShare("child", NoteSharePatch(excludeFromParent = true))
         assertNull(vm.cachedShare("grandchild"))
         excludeGate.complete(Unit)
-        staleShare.await()
-        assertNull(vm.cachedShare("grandchild"))
+        val freshShare = shareLoad.await()
+        assertEquals(callsBeforeShare + 2, backend.shareCalls)
+        assertEquals(true, freshShare.excludeFromParent)
+        assertEquals(true, vm.cachedShare("grandchild")?.excludeFromParent)
 
         // Parent/group moves and reorder with movedParent clear all cached shares.
         vm.loadShare("n1")

@@ -73,32 +73,34 @@ export function NoteShareDialog({
 
   useEffect(() => {
     let cancelled = false;
-    const epoch = getDialogCacheEpoch();
-    const mutationSeq = getPageShareMutationSeq();
     const localSaveSeq = saveSeqRef.current;
-    fetch(`/api/pages/${encodeURIComponent(pageId)}/share`, { cache: "no-store" })
-      .then(async (response) => {
+    async function loadShare(allowRefetch: boolean): Promise<void> {
+      const epoch = getDialogCacheEpoch();
+      const mutationSeq = getPageShareMutationSeq();
+      try {
+        const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/share`, { cache: "no-store" });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.share) throw new Error(data?.error || msg("Failed to load share settings."));
-        if (!cancelled) {
-          const loaded = data.share as NoteShareState;
-          if (!setCachedPageShare(pageId, loaded, epoch, mutationSeq) || saveSeqRef.current !== localSaveSeq) return;
-          setShare(loaded);
-          setVerified(true);
-          if (!draftTouchedRef.current) setDraftIncludeSubpages(loaded.includeSubpages);
-          setError("");
+        if (cancelled || epoch !== getDialogCacheEpoch() || saveSeqRef.current !== localSaveSeq) return;
+        const loaded = data.share as NoteShareState;
+        const cachedOk = setCachedPageShare(pageId, loaded, epoch, mutationSeq);
+        if (!cachedOk && allowRefetch) {
+          return loadShare(false);
         }
-      })
-      .catch((caught) => {
-        if (!cancelled) {
-          setShare(null);
-          setVerified(false);
-          setError(caught instanceof Error ? caught.message : msg("Failed to load share settings."));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+        setShare(loaded);
+        setVerified(true);
+        if (!draftTouchedRef.current) setDraftIncludeSubpages(loaded.includeSubpages);
+        setError("");
+        setLoading(false);
+      } catch (caught) {
+        if (cancelled || epoch !== getDialogCacheEpoch() || saveSeqRef.current !== localSaveSeq) return;
+        setShare(null);
+        setVerified(false);
+        setError(caught instanceof Error ? caught.message : msg("Failed to load share settings."));
+        setLoading(false);
+      }
+    }
+    void loadShare(true);
     return () => {
       cancelled = true;
     };

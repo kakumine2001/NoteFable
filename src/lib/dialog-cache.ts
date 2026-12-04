@@ -496,61 +496,9 @@ export function deleteCachedSessionMessages(sessionId: string) {
   }
 }
 
-// ---- Pure SWR merge helpers (preserve user edits/selections during silent background refresh) ----
-
-export function mergeCustomInstructionsRefresh(
-  prevInitial: string | null,
-  currentDraft: string,
-  fresh: string,
-): { initial: string; draft: string } {
-  if (prevInitial === null || currentDraft === prevInitial) {
-    return { initial: fresh, draft: fresh };
-  }
-  return { initial: fresh, draft: currentDraft };
-}
+// ---- Pure SWR merge helper for attach-pages picker ----
 
 export function mergeAttachPagesRefresh(currentSelected: AttachedPage[], livePages: readonly AttachedPage[]): AttachedPage[] {
   const byId = new Map(livePages.map((page) => [page.id, page]));
   return currentSelected.flatMap((page) => byId.get(page.id) ?? []);
-}
-
-export function mergeProjectSettingsRefresh<T extends { id: string }>(params: {
-  prevInitial: ChatProjectDetail | null;
-  currentInstructions: string;
-  currentSelected: readonly T[];
-  freshDetail: ChatProjectDetail;
-  freshPages: readonly T[];
-  pagesAreLive?: boolean;
-}): {
-  initial: ChatProjectDetail;
-  pages: T[];
-  instructions: string;
-  selected: T[];
-} {
-  const { prevInitial, currentInstructions, currentSelected, freshDetail, freshPages, pagesAreLive = true } = params;
-  const liveById = new Map(freshPages.map((page) => [page.id, page]));
-  const instructionsEdited = prevInitial !== null && currentInstructions !== (prevInitial.instructions ?? "");
-  const prevNoteIds = prevInitial ? prevInitial.notes.map((n) => n.id) : null;
-  const selectedEdited = prevNoteIds !== null && (
-    currentSelected.length !== prevNoteIds.length ||
-    currentSelected.some((note, index) => note.id !== prevNoteIds[index])
-  );
-
-  const instructions = instructionsEdited ? currentInstructions : (freshDetail.instructions ?? "");
-  let selected: T[];
-  if (selectedEdited) {
-    // Keep the user's in-progress selections, refresh metadata, and drop pages deleted since the cached copy.
-    selected = pagesAreLive ? currentSelected.flatMap((note) => liveById.get(note.id) ?? []) : [...currentSelected];
-  } else {
-    selected = pagesAreLive
-      ? freshDetail.notes.flatMap((note) => liveById.get(note.id) ?? [])
-      : (freshDetail.notes as unknown as T[]);
-  }
-
-  return {
-    initial: freshDetail,
-    pages: [...freshPages],
-    instructions,
-    selected,
-  };
 }

@@ -4,6 +4,7 @@ import { ChatProjectSettings } from "@/components/chat-project-settings";
 import { NoteHistoryDialog } from "@/components/note-history-dialog";
 import { NoteShareDialog } from "@/components/note-share-dialog";
 import { NoteTrashDialog } from "@/components/note-trash-dialog";
+import { PlanSettings } from "@/components/plan-settings";
 import { ProjectHub } from "@/components/project-hub";
 import { ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
 import { resetAccountStore } from "@/lib/account-store";
@@ -22,6 +23,7 @@ import {
   getCachedSessionMessages,
   getCachedTrash,
   getCachedWorkspacePages,
+  getCustomInstructionsMutationSeq,
   getDialogCacheEpoch,
   getPageShareMutationSeq,
   getPlanMutationSeq,
@@ -31,14 +33,13 @@ import {
   invalidateCachedPlan,
   invalidateCachedProjectDetail,
   mergeAttachPagesRefresh,
-  mergeCustomInstructionsRefresh,
-  mergeProjectSettingsRefresh,
   mutateCachedTrash,
   onCachedPageCreated,
   onCachedPageUpdated,
   onCachedPagesTrashed,
   patchCachedProjectDetail,
   resetDialogCaches,
+  saveCachedCustomInstructions,
   setCachedCustomInstructions,
   setCachedNoteChats,
   setCachedNoteRevisionDetail,
@@ -216,64 +217,6 @@ describe("dialog-cache identity scoping and clearing", () => {
 });
 
 describe("dialog-cache SWR merge helpers", () => {
-  it("preserves in-progress custom instructions edits while updating untouched state", () => {
-    // Untouched -> adopts server value.
-    expect(mergeCustomInstructionsRefresh("Old", "Old", "New server")).toEqual({
-      initial: "New server",
-      draft: "New server",
-    });
-    // User already typed -> keeps user's draft while updating baseline.
-    expect(mergeCustomInstructionsRefresh("Old", "Old + user typing", "New server")).toEqual({
-      initial: "New server",
-      draft: "Old + user typing",
-    });
-    // First load (no cached baseline) -> adopts server value.
-    expect(mergeCustomInstructionsRefresh(null, "", "Loaded")).toEqual({
-      initial: "Loaded",
-      draft: "Loaded",
-    });
-  });
-
-  it("preserves in-progress project settings edits and drops deleted pages on refresh", () => {
-    const p1 = { id: "p1", kind: "note" as const, title: "Spec Doc", icon: "📄" };
-    const p2 = { id: "p2", kind: "note" as const, title: "Deleted Page", icon: null };
-    const p3 = { id: "p3", kind: "whiteboard" as const, title: "Roadmap", icon: null };
-    const p1Renamed = { id: "p1", kind: "note" as const, title: "Spec Doc (Updated)", icon: "📘" };
-
-    const freshDetail: ChatProjectDetail = {
-      ...sampleProjectDetail,
-      instructions: "Server updated instructions",
-      notes: [p1Renamed],
-    };
-
-    // User edited instructions and selected p1, p2 (deleted), and p3 (still live).
-    const merged = mergeProjectSettingsRefresh({
-      prevInitial: sampleProjectDetail,
-      currentInstructions: "User's unsaved draft",
-      currentSelected: [p1, p2, p3],
-      freshDetail,
-      freshPages: [p1Renamed, p3],
-      pagesAreLive: true,
-    });
-
-    expect(merged.instructions).toBe("User's unsaved draft");
-    expect(merged.selected).toEqual([p1Renamed, p3]);
-    expect(merged.initial).toBe(freshDetail);
-
-    // If user didn't edit instructions or selections, adopts fresh server values.
-    const untouched = mergeProjectSettingsRefresh({
-      prevInitial: sampleProjectDetail,
-      currentInstructions: sampleProjectDetail.instructions ?? "",
-      currentSelected: sampleProjectDetail.notes,
-      freshDetail,
-      freshPages: [p1Renamed, p3],
-      pagesAreLive: true,
-    });
-
-    expect(untouched.instructions).toBe("Server updated instructions");
-    expect(untouched.selected).toEqual([p1Renamed]);
-  });
-
   it("refreshes attach-pages titles and drops deleted pages while keeping user selections", () => {
     const selected = [
       { id: "p1", kind: "note" as const, title: "Old Title", icon: null },
@@ -373,6 +316,24 @@ describe("dialog-cache mutation invalidations", () => {
     expect(getCachedPlan()?.plan).toBe("pro");
   });
 
+  it("rejects pre-save custom instructions GET cache writes while allowing post-save refetch writes", () => {
+    const epoch = getDialogCacheEpoch();
+    setCachedCustomInstructions("Old instructions", epoch);
+    const seqBeforeSave = getCustomInstructionsMutationSeq();
+
+    saveCachedCustomInstructions("New saved instructions", epoch);
+    expect(getCachedCustomInstructions()).toBe("New saved instructions");
+
+    // Pre-save GET cannot overwrite the cache with the older text (signaling caller to refetch once).
+    expect(setCachedCustomInstructions("Old instructions", epoch, seqBeforeSave)).toBe(false);
+    expect(getCachedCustomInstructions()).toBe("New saved instructions");
+
+    // Refetch started with the current seq writes through.
+    const seqAfterSave = getCustomInstructionsMutationSeq();
+    expect(setCachedCustomInstructions("New saved instructions", epoch, seqAfterSave)).toBe(true);
+    expect(getCachedCustomInstructions()).toBe("New saved instructions");
+  });
+
   it("enforces character size budgets on revision details and assistant message caches", () => {
     const bigText = "x".repeat(1_200_000);
     const makeRev = (id: string): NoteRevisionDetail => ({
@@ -441,11 +402,22 @@ describe("Web dialogs render cached data immediately without a loading state", (
     vi.unstubAllGlobals();
   });
 
-  it("renders NoteTrashDialog with cached trash items and no loading indicator", () => {
+  it("renders NoteTrashDialog with cached trash items disabled until verified and no loading indicator", () => {
     setCachedTrash(sampleTrash);
     const html = renderToStaticMarkup(<NoteTrashDialog onClose={() => {}} />);
     expect(html).toContain("Old Draft");
     expect(html).not.toContain("Loading trash");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Empty trash<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Restore<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Delete forever<\/button>/);
+  });
+
+  it("renders PlanSettings with cached plan and disables billing actions until verified", () => {
+    setCachedPlan(samplePlan);
+    const html = renderToStaticMarkup(<PlanSettings />);
+    expect(html).toContain("Pro");
+    expect(html).not.toContain("Loading…");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Manage subscription<\/button>/);
   });
 
   it("renders NoteHistoryDialog with cached revisions and wide-layout newest revision detail without loading", () => {
@@ -480,7 +452,7 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Unpublish<\/button>/);
   });
 
-  it("disables ProjectKnowledgeDialog mutations until detail is verified", () => {
+  it("disables ProjectKnowledgeDialog mutations until detail is verified and shows inline error + retry on refresh failure", () => {
     const detailWithFile: ChatProjectDetail = {
       ...sampleProjectDetail,
       files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, hasText: true, isImage: false, createdAt: "2026-12-03T10:00:00Z" }],
@@ -501,9 +473,27 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(unverifiedHtml).toMatch(/<button[^>]*class="project-add-source-card"[^>]*disabled=""/);
     expect(unverifiedHtml).toMatch(/disabled=""[^>]*aria-label="Remove spec\.pdf"/);
     expect(unverifiedHtml).toMatch(/disabled=""[^>]*aria-label="Remove Spec Doc"/);
+
+    // Case (c): when Hub refresh fails while sheet is open on cached data, error + Try again appear inline.
+    const failedHtml = renderToStaticMarkup(
+      <ProjectKnowledgeDialog
+        project={sampleProjectSummary}
+        detail={detailWithFile}
+        detailVerified={false}
+        detailError="Could not load the project."
+        onRetryDetail={() => {}}
+        onClose={() => {}}
+        onDetailUpdated={() => {}}
+        onProjectSaved={() => {}}
+        onOpenNote={() => {}}
+      />,
+    );
+    expect(failedHtml).toContain("Could not load the project.");
+    expect(failedHtml).toContain("Try again");
+    expect(failedHtml).toMatch(/<button[^>]*class="project-add-source-card"[^>]*disabled=""/);
   });
 
-  it("renders ChatProjectSettings and ProjectHub with cached detail and pages without loading", () => {
+  it("renders ChatProjectSettings and ProjectHub with cached detail and pages disabled until verified", () => {
     setCachedProjectDetail(sampleProjectDetail);
     setCachedWorkspacePages([{ id: "p1", kind: "note", title: "Spec Doc", icon: "📄" }]);
 
@@ -513,6 +503,10 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(settingsHtml).toContain("Be concise and cite page names.");
     expect(settingsHtml).toContain("Spec Doc");
     expect(settingsHtml).not.toContain("Loading…");
+    expect(settingsHtml).toMatch(/<textarea[^>]*disabled=""/);
+    expect(settingsHtml).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Remove Spec Doc"/);
+    expect(settingsHtml).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""/);
+    expect(settingsHtml).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>Save<\/button>/);
 
     const hubHtml = renderToStaticMarkup(
       <ProjectHub

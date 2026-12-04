@@ -48,7 +48,7 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
         const error = data && typeof data === "object" ? (data as { error?: unknown }).error : undefined;
         throw new Error(typeof error === "string" && error ? error : msg("Could not load your pages."));
       }
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
       const raw = list as (AttachedPage & { updatedAt?: string })[];
       setCachedWorkspacePages(raw, epoch);
       const live = raw.map(({ id, kind, title, icon }) => ({ id, kind, title, icon: icon ?? null }));
@@ -58,7 +58,7 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
       // 前に選んだノートは今のタイトルに揃える。その後ゴミ箱に入ったノートは外す（送っても断られるため）。
       setSelected((current) => mergeAttachPagesRefresh(current, live));
     }).catch((reason: unknown) => {
-      if (!controller.signal.aborted && !pagesRef.current) {
+      if (!controller.signal.aborted && epoch === getDialogCacheEpoch() && !pagesRef.current) {
         setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
       }
     });

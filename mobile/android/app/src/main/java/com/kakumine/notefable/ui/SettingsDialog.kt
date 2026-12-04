@@ -81,10 +81,6 @@ private val SavedGreen = Color(0xFF15803D) // .settings-saved
 /** 有没有没保存的改动：和读到的一样（去掉首尾空白后）就没有（网页 SettingsDialog 的 dirty）。 */
 fun customInstructionsChanged(initial: String, draft: String): Boolean = draft.trim() != initial
 
-/** 后台刷新自定义指令后合并状态：用户未改动时采用最新值，正在输入时保留用户输入并更新基准值。 */
-fun mergeCustomInstructionsRefresh(prevInitial: String?, currentDraft: String, fresh: String): Pair<String, String> =
-    if (prevInitial == null || currentDraft == prevInitial) fresh to fresh else fresh to currentDraft
-
 // 设置现在在哪一页：旋转屏幕等重建以后留在那一页（navigated 不存，重建后的第一个画面不带切换动画）。
 private val SettingsNavSaver = Saver<SettingsNav, String>(
     save = { it.page?.name.orEmpty() },
@@ -151,9 +147,10 @@ internal fun SettingsDialog(
     val signedIn = user != null
     // 读到的指令；null 是还没读到。命中内存缓存时直接展示并后台静默刷新。
     val cachedInstructions = remember(signedIn) { if (signedIn) profile.cachedCustomInstructions() else null }
-    var initial by remember { mutableStateOf(cachedInstructions) }
-    var loadError by remember { mutableStateOf<Throwable?>(null) }
-    var instructions by remember { mutableStateOf(cachedInstructions ?: "") }
+    var initial by remember(signedIn) { mutableStateOf(cachedInstructions) }
+    var verified by remember(signedIn) { mutableStateOf(false) }
+    var loadError by remember(signedIn) { mutableStateOf<Throwable?>(null) }
+    var instructions by remember(signedIn) { mutableStateOf(cachedInstructions ?: "") }
     var busy by remember { mutableStateOf(false) }
     var saveSeq by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<Throwable?>(null) }
@@ -178,7 +175,7 @@ internal fun SettingsDialog(
 
     // 选了照片还没存、或正在上传：网页 photoBusy。
     val photoBusy = signedIn && (picked != null || account.uploading)
-    val dirty = signedIn && initial?.let { customInstructionsChanged(it, instructions) } == true
+    val dirty = signedIn && verified && initial?.let { customInstructionsChanged(it, instructions) } == true
     val activePage = nav.page?.takeIf { signedIn || it == SettingsPage.General || it == SettingsPage.Help }
     val isHome = activePage == null
     // 网页 locked：保存中、删除中什么都不动。
@@ -231,18 +228,21 @@ internal fun SettingsDialog(
         profile.loadCustomInstructions()
             .onSuccess { fresh ->
                 if (seqAtStart != saveSeq) return@onSuccess
-                val (nextInitial, nextDraft) = mergeCustomInstructionsRefresh(initial, instructions, fresh)
-                initial = nextInitial
-                instructions = nextDraft
+                initial = fresh
+                instructions = fresh
+                verified = true
                 loadError = null
             }
             .onFailure {
-                if (initial == null) loadError = it
+                if (seqAtStart != saveSeq) return@onFailure
+                initial = null
+                verified = false
+                loadError = it
             }
     }
 
     val save: () -> Unit = save@{
-        if (locked || !dirty) return@save
+        if (locked || !verified || !dirty) return@save
         val text = instructions.trim()
         busy = true
         error = null
@@ -399,6 +399,7 @@ internal fun SettingsDialog(
                                     justSaved = false
                                 },
                                 busy = busy,
+                                verified = verified,
                                 saved = justSaved && !dirty,
                                 onRetry = { loadError = null; attempt++ },
                             )
@@ -495,6 +496,7 @@ private fun CustomInstructionsSection(
     instructions: String,
     onInstructions: (String) -> Unit,
     busy: Boolean,
+    verified: Boolean,
     saved: Boolean,
     onRetry: () -> Unit,
 ) {
@@ -524,7 +526,7 @@ private fun CustomInstructionsSection(
             Spacer(Modifier.width(4.dp))
             Text(stringResource(R.string.sb_loading), color = Sm.Muted, fontSize = 13.sp)
         }
-        else -> SettingsInstructionsField(instructions, onInstructions, enabled = !busy,
+        else -> SettingsInstructionsField(instructions, onInstructions, enabled = !busy && verified,
             label = stringResource(R.string.acct_custom_instructions), placeholder = stringResource(R.string.acct_custom_instructions_placeholder))
     }
 }

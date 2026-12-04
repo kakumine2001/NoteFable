@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,6 +98,8 @@ internal fun ProjectKnowledgeSheet(
     onDetailUpdated: (ChatProjectDetail) -> Unit,
     onOpenNote: (String) -> Unit,
     detailVerified: Boolean = true,
+    detailError: SidebarError? = null,
+    onRetryDetail: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
@@ -106,6 +109,9 @@ internal fun ProjectKnowledgeSheet(
     var files by remember(detail.id) { mutableStateOf(detail.files) }
     var selectedNotes by remember(detail.id) { mutableStateOf(detail.notes) }
     var allPages by remember { mutableStateOf(sidebar.cachedPickerPages()) }
+    var pagesVerified by remember { mutableStateOf(false) }
+    var pagesError by remember { mutableStateOf<SidebarError?>(null) }
+    var pagesAttempt by remember { mutableIntStateOf(0) }
     var pagesLoading by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
@@ -125,19 +131,24 @@ internal fun ProjectKnowledgeSheet(
         }
     }
 
-    LaunchedEffect(showPicker) {
+    LaunchedEffect(showPicker, pagesAttempt) {
         if (!showPicker) return@LaunchedEffect
         if (allPages == null) pagesLoading = true
+        pagesVerified = false
+        pagesError = null
         sidebar.loadNotesForPicker()
             .onSuccess { live ->
                 allPages = live
+                pagesVerified = true
+                pagesError = null
                 if (!savingNotes) {
                     val refreshed = refreshAttachedPages(selectedNotes, live)
                     if (refreshed != selectedNotes) selectedNotes = refreshed
                 }
             }
             .onFailure {
-                if (allPages == null) error = context.getString(R.string.sb_err_load_your_notes)
+                pagesVerified = false
+                pagesError = SidebarError.of(it, R.string.sb_err_load_your_notes)
             }
         pagesLoading = false
     }
@@ -195,8 +206,8 @@ internal fun ProjectKnowledgeSheet(
         }
     }
 
-    fun toggleNote(note: ChatProjectNote) {
-        if (!detailVerified || savingNotes) return
+    fun toggleNote(note: ChatProjectNote, requirePagesVerified: Boolean = false) {
+        if (!detailVerified || savingNotes || (requirePagesVerified && !pagesVerified)) return
         val exists = selectedNotes.any { it.id == note.id }
         if (!exists && selectedNotes.size >= MAX_PROJECT_NOTES) return
         val prev = selectedNotes
@@ -289,6 +300,15 @@ internal fun ProjectKnowledgeSheet(
                     )
                 }
 
+                if (!detailVerified && detailError != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(sidebarErrorText(detailError), color = Sm.Danger, fontSize = 13.sp, lineHeight = 18.sp)
+                        if (onRetryDetail != null) {
+                            NotionButton(stringResource(R.string.try_again), onClick = onRetryDetail)
+                        }
+                    }
+                }
+
                 error?.let {
                     Text(it, color = Sm.Danger, fontSize = 13.sp, lineHeight = 18.sp)
                 }
@@ -326,12 +346,18 @@ internal fun ProjectKnowledgeSheet(
                                 )
                             }
                         }
+                        pagesError?.let { pErr ->
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(sidebarErrorText(pErr), color = Sm.Danger, fontSize = 12.5.sp)
+                                NotionButton(stringResource(R.string.try_again), onClick = { pagesError = null; pagesAttempt++ })
+                            }
+                        }
                         when {
                             pagesLoading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Spinner(14.dp, Sm.Muted)
                                 Text(stringResource(R.string.sb_loading), color = Sm.Muted, fontSize = 12.5.sp)
                             }
-                            listedPages.isEmpty() -> Text(
+                            listedPages.isEmpty() -> if (pagesError == null) Text(
                                 stringResource(if (allPages.orEmpty().isNotEmpty()) R.string.sb_no_notes_match else R.string.sb_no_notes_yet),
                                 color = Sm.Muted,
                                 fontSize = 12.5.sp,
@@ -352,7 +378,7 @@ internal fun ProjectKnowledgeSheet(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .then(if (checked) Modifier.background(Sm.AccentSoft) else Modifier)
-                                            .clickable(enabled = detailVerified && !savingNotes && !blocked) { toggleNote(page) }
+                                            .clickable(enabled = detailVerified && pagesVerified && !savingNotes && !blocked) { toggleNote(page, requirePagesVerified = true) }
                                             .padding(horizontal = 8.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -19,7 +19,6 @@ import {
   getCachedCustomInstructions,
   getCustomInstructionsMutationSeq,
   getDialogCacheEpoch,
-  mergeCustomInstructionsRefresh,
   saveCachedCustomInstructions,
   setCachedCustomInstructions,
   syncDialogCacheIdentity,
@@ -211,12 +210,10 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   const goHome = () => { settleInput(); moved.current = true; setNavigated(true); setHome(true); };
   const [attempt, setAttempt] = useState(0);
   // 読み込んだ時点の指示（null は読み込み前）。変えていなければ保存を送らない。
-  const cachedInstructions = signedIn ? getCachedCustomInstructions() : null;
-  const [initial, setInitial] = useState<string | null>(cachedInstructions);
+  const [initial, setInitial] = useState<string | null>(() => (signedIn ? getCachedCustomInstructions() : null));
+  const [verified, setVerified] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [instructions, setInstructions] = useState(cachedInstructions ?? "");
-  const instructionsStateRef = useRef({ initial, instructions });
-  useEffect(() => { instructionsStateRef.current = { initial, instructions }; }, [initial, instructions]);
+  const [instructions, setInstructions] = useState(() => (signedIn ? getCachedCustomInstructions() ?? "" : ""));
   const saveSeqRef = useRef(0);
   useEffect(() => { syncDialogCacheIdentity(accountIdentityKey(user)); }, [user]);
   const [busy, setBusy] = useState(false);
@@ -229,7 +226,7 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   const [signOutError, setSignOutError] = useState("");
   // 写真を切り抜き中・送信中。その間は閉じない（切り抜いた写真や失敗の知らせが消えないように）。
   const [photoBusy, setPhotoBusy] = useState(false);
-  const dirty = initial !== null && instructions.trim() !== initial;
+  const dirty = verified && initial !== null && instructions.trim() !== initial;
   // スマホ幅で欄の画面を見ているか（Esc・戻るは、まず一覧に戻す）。
   const onPage = () => !home && isPhone();
   // settings-navigation.ts の決まりで決めたことを行う。設定を閉じたとき以外は false を返す（useBackToClose は「戻る」の登録を保つ）。
@@ -293,34 +290,37 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
-    const epoch = getDialogCacheEpoch();
-    const mutationSeq = getCustomInstructionsMutationSeq();
     const localSaveSeq = saveSeqRef.current;
-    void fetch("/api/custom-instructions", { signal: controller.signal, cache: "no-store" }).then(async (response) => {
-      const data = await readJson(response);
-      if (!response.ok) throw new Error(errorOf(data, msg("Could not load your custom instructions.")));
-      if (controller.signal.aborted) return;
-      const text = typeof data.instructions === "string" ? data.instructions : "";
-      if (!setCachedCustomInstructions(text, epoch, mutationSeq) || saveSeqRef.current !== localSaveSeq) return;
-      const merged = mergeCustomInstructionsRefresh(
-        instructionsStateRef.current.initial,
-        instructionsStateRef.current.instructions,
-        text,
-      );
-      instructionsStateRef.current = { initial: merged.initial, instructions: merged.draft };
-      setInitial(merged.initial);
-      setInstructions(merged.draft);
-      setLoadError("");
-    }).catch((reason: unknown) => {
-      if (!controller.signal.aborted && instructionsStateRef.current.initial === null) {
+    async function loadInstructions(allowRefetch: boolean): Promise<void> {
+      const epoch = getDialogCacheEpoch();
+      const mutationSeq = getCustomInstructionsMutationSeq();
+      try {
+        const response = await fetch("/api/custom-instructions", { signal: controller.signal, cache: "no-store" });
+        const data = await readJson(response);
+        if (!response.ok) throw new Error(errorOf(data, msg("Could not load your custom instructions.")));
+        if (controller.signal.aborted || epoch !== getDialogCacheEpoch() || saveSeqRef.current !== localSaveSeq) return;
+        const text = typeof data.instructions === "string" ? data.instructions : "";
+        const cachedOk = setCachedCustomInstructions(text, epoch, mutationSeq);
+        if (!cachedOk && allowRefetch) {
+          return loadInstructions(false);
+        }
+        setInitial(text);
+        setInstructions(text);
+        setVerified(true);
+        setLoadError("");
+      } catch (reason: unknown) {
+        if (controller.signal.aborted || epoch !== getDialogCacheEpoch() || saveSeqRef.current !== localSaveSeq) return;
+        setInitial(null);
+        setVerified(false);
         setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your custom instructions."));
       }
-    });
+    }
+    void loadInstructions(true);
     return () => controller.abort();
   }, [attempt, signedIn]);
 
   async function save() {
-    if (locked.current || !dirty) return;
+    if (locked.current || !verified || !dirty) return;
     const text = instructions.trim();
     const epoch = getDialogCacheEpoch();
     locked.current = true; setBusy(true); setError("");
@@ -330,7 +330,6 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
       if (!response.ok) throw new Error(errorOf(data, msg("Could not save your custom instructions. Please try again.")));
       saveSeqRef.current += 1;
       saveCachedCustomInstructions(text, epoch);
-      instructionsStateRef.current = { initial: text, instructions: text };
       setInitial(text);
       setJustSaved(true);
       setAttention(0);
@@ -436,7 +435,7 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
                   <p role="alert" className="project-settings-error">{localizeSystemText(loadError, t)}</p>
                   <button type="button" className="notion-button mt-2" onClick={() => { setLoadError(""); setAttempt((count) => count + 1); }}>{t("Try again")}</button>
                 </>}
-                {initial !== null && <textarea id={fieldId} className="settings-textarea" value={instructions} disabled={busy}
+                {initial !== null && <textarea id={fieldId} className="settings-textarea" value={instructions} disabled={busy || !verified}
                   maxLength={MAX_CUSTOM_INSTRUCTIONS} aria-describedby={helpId}
                   placeholder={t("For example:\n- Answer in plain, casual language\n- Lead with the conclusion and keep it short\n- If you’re not sure, say so instead of guessing")}
                   onChange={(event) => { setInstructions(event.target.value); setJustSaved(false); }} />}

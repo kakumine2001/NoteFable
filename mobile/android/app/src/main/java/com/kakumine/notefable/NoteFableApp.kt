@@ -77,9 +77,11 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
     /** Pro 的 Google Play 订阅（data/PlayBilling.kt）。购买结果回来时打开它的界面可能已经关了，所以放在 App 里。 */
     val playBilling: PlayBilling by lazy {
         PlayBilling(this, scope) { token ->
-            val claim = AccountApi(api.http).claimPlayPurchase(token)
-            onPlanInvalidated?.invoke()
-            claim
+            try {
+                AccountApi(api.http).claimPlayPurchase(token)
+            } finally {
+                onPlanInvalidated?.invoke()
+            }
         }
     }
 

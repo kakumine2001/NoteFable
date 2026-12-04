@@ -8,19 +8,6 @@ func customInstructionsChanged(_ initial: String, _ draft: String) -> Bool {
     ApiText.trim(draft) != initial
 }
 
-/// 后台静默刷新自定义指令回来时：若用户已经开始编辑，只更新基线不覆盖输入框。
-func mergeCustomInstructionsRefresh(
-    _ prevInitial: String?,
-    _ currentDraft: String,
-    _ fresh: String
-) -> (initial: String, draft: String) {
-    guard let prevInitial else { return (fresh, fresh) }
-    if currentDraft != prevInitial {
-        return (fresh, currentDraft)
-    }
-    return (fresh, fresh)
-}
-
 /// 网页 MAX_DISPLAY_NAME（按 UTF-16 计）。
 let MAX_DISPLAY_NAME = 40
 
@@ -154,6 +141,7 @@ struct SettingsDialogState: Equatable, Sendable {
     // ---- 自定义指令 ----
     /// 读到的指令；nil 是还没读到。
     var initial: String? = nil
+    var verified = false
     var loadError: RequestFailure? = nil
     var instructions = ""
     /// 正在保存自定义指令。
@@ -234,7 +222,7 @@ final class SettingsDialogModel {
 
     // ---- 界面要显示的 ----
 
-    var dirty: Bool { state.initial.map { customInstructionsChanged($0, state.instructions) } ?? false }
+    var dirty: Bool { state.verified && (state.initial.map { customInstructionsChanged($0, state.instructions) } ?? false) }
     /// 标题右边显示"已保存"（save_saved）；否则读到后显示计数。
     var saved: Bool { state.justSaved && !dirty }
     /// 自定义指令的计数（读到后才有；按 UTF-16 计）。
@@ -253,6 +241,7 @@ final class SettingsDialogModel {
     // ---- 自定义指令 ----
 
     func setInstructions(_ text: String) {
+        guard state.verified else { return }
         state.instructions = clipInstructions(text, MAX_CUSTOM_INSTRUCTIONS)
         state.justSaved = false
     }
@@ -263,7 +252,7 @@ final class SettingsDialogModel {
     }
 
     func save() {
-        if state.busy || !dirty { return }
+        if state.busy || !state.verified || !dirty { return }
         let text = ApiText.trim(state.instructions)
         state.busy = true
         state.error = nil
@@ -534,12 +523,14 @@ final class SettingsDialogModel {
             guard current == self.attempt, seqAtStart == self.saveSeq else { return }
             switch result {
             case .success(let text):
-                let merged = mergeCustomInstructionsRefresh(self.state.initial, self.state.instructions, text)
-                self.state.initial = merged.initial
-                self.state.instructions = merged.draft
+                self.state.initial = text
+                self.state.instructions = text
+                self.state.verified = true
                 self.state.loadError = nil
             case .failure(let error):
-                if !(error is CancellationError), self.state.initial == nil {
+                if !(error is CancellationError) {
+                    self.state.initial = nil
+                    self.state.verified = false
                     self.state.loadError = RequestFailure(error)
                 }
             }

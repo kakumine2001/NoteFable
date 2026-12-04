@@ -44,40 +44,46 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const locked = useRef(false);
   const [items, setItems] = useState<NoteTrashItem[] | null>(() => getCachedTrash());
-  const itemsRef = useRef<NoteTrashItem[] | null>(items);
-  useEffect(() => { itemsRef.current = items; }, [items]);
+  const [verified, setVerified] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const controlsDisabled = busy || !verified;
   useBackToClose(true, onClose);
 
   useEffect(() => { ref.current?.showModal(); }, []);
   useEffect(() => {
     let cancelled = false;
-    const epoch = getDialogCacheEpoch();
-    const seq = getTrashMutationSeq();
-    trashRequest("/api/pages/trash")
-      .then((data) => {
-        if (cancelled) return;
+    async function loadTrash(allowRefetch: boolean): Promise<void> {
+      const epoch = getDialogCacheEpoch();
+      const seq = getTrashMutationSeq();
+      try {
+        const data = await trashRequest("/api/pages/trash");
+        if (cancelled || epoch !== getDialogCacheEpoch()) return;
         const fresh = data.pages as NoteTrashItem[];
-        if (setCachedTrash(fresh, epoch, seq)) {
-          itemsRef.current = fresh;
-          setItems(fresh);
-          setLoadError("");
+        const cachedOk = setCachedTrash(fresh, epoch, seq);
+        if (!cachedOk && allowRefetch) {
+          return loadTrash(false);
         }
-      })
-      .catch((caught) => {
-        if (!cancelled && itemsRef.current === null) {
-          setLoadError(caught instanceof Error ? caught.message : msg("Could not load the trash."));
-        }
-      });
+        setItems(fresh);
+        setVerified(true);
+        setLoadError("");
+      } catch (caught) {
+        if (cancelled || epoch !== getDialogCacheEpoch()) return;
+        setItems(null);
+        setVerified(false);
+        setConfirm(null);
+        setLoadError(caught instanceof Error ? caught.message : msg("Could not load the trash."));
+      }
+    }
+    void loadTrash(true);
     return () => { cancelled = true; };
   }, [attempt]);
 
   async function run(work: () => Promise<void>) {
-    if (locked.current) return;
+    if (locked.current || !verified) return;
     locked.current = true;
     setBusy(true);
     setError("");
@@ -95,11 +101,7 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
     for (const page of restored) window.dispatchEvent(new CustomEvent<NotePageSummary>("notefable:page-created", { detail: page }));
     const restoredIds = new Set<string>([item.id, ...restored.map((page) => page.id)]);
     mutateCachedTrash((current) => current?.filter((entry) => !restoredIds.has(entry.id)) ?? current, epoch);
-    setItems((current) => {
-      const next = current?.filter((entry) => !restoredIds.has(entry.id)) ?? current;
-      itemsRef.current = next;
-      return next;
-    });
+    setItems((current) => current?.filter((entry) => !restoredIds.has(entry.id)) ?? current);
   });
 
   const deleteForever = (item: NoteTrashItem) => run(async () => {
@@ -109,11 +111,7 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
     // ゴミ箱にあったサブページも一緒に消える（別の時刻に捨てた子は一覧に別に出ている）。
     const removed = new Set<string>([item.id, ...(Array.isArray(data?.ids) ? data.ids as string[] : [])]);
     mutateCachedTrash((current) => current?.filter((entry) => !removed.has(entry.id)) ?? current, epoch);
-    setItems((current) => {
-      const next = current?.filter((entry) => !removed.has(entry.id)) ?? current;
-      itemsRef.current = next;
-      return next;
-    });
+    setItems((current) => current?.filter((entry) => !removed.has(entry.id)) ?? current);
   });
 
   const emptyTrash = () => run(async () => {
@@ -124,7 +122,6 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
     await trashRequest(`/api/pages/trash?before=${encodeURIComponent(newest)}`, "DELETE");
     setConfirm(null);
     mutateCachedTrash(() => [], epoch);
-    itemsRef.current = [];
     setItems([]);
   });
 
@@ -139,7 +136,7 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
     }}>
     <div className="note-th-header">
       <h2 id="note-trash-title" className="note-th-title"><Trash2 size={16} aria-hidden="true" />{t("Trash")}</h2>
-      <button type="button" className="notion-button notes-delete" disabled={busy || !items?.length} onClick={() => setConfirm({ kind: "all" })}>{t("Empty trash")}</button>
+      <button type="button" className="notion-button notes-delete" disabled={controlsDisabled || !items?.length} onClick={() => setConfirm({ kind: "all" })}>{t("Empty trash")}</button>
       <button type="button" className="notion-icon-button" aria-label={t("Close trash")} title={t("Close")} onClick={onClose}><X size={16} /></button>
     </div>
     <p className="note-th-hint">{t("Pages in the trash can be restored for {count} days. After that they are deleted for good.", { count: TRASH_RETENTION_DAYS })}</p>
@@ -147,7 +144,7 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
       <span className="note-th-confirm-text">{items?.length === 1 ? t("Permanently delete this page in the trash? This cannot be undone.") : t("Permanently delete all {count} pages in the trash? This cannot be undone.", { count: items?.length ?? 0 })}</span>
       <span className="note-th-confirm-actions">
         <button autoFocus type="button" className="notion-button" disabled={busy} onClick={() => setConfirm(null)}>{t("Cancel")}</button>
-        <button type="button" className="notion-button notes-delete" disabled={busy} onClick={() => void emptyTrash()}>{t("Empty trash")}</button>
+        <button type="button" className="notion-button notes-delete" disabled={controlsDisabled} onClick={() => void emptyTrash()}>{t("Empty trash")}</button>
       </span>
     </div>}
     {error && <p role="alert" className="note-th-error">{t(error)}</p>}
@@ -166,11 +163,11 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
             ? <span className="note-trash-confirm" role="group" aria-label={t("Delete “{title}” forever?", { title: item.title })}>
               <span className="note-trash-confirm-text">{t("Delete forever?")}</span>
               <button autoFocus type="button" className="notion-button" disabled={busy} onClick={() => setConfirm(null)}>{t("Cancel")}</button>
-              <button type="button" className="notion-button notes-delete" disabled={busy} onClick={() => void deleteForever(item)}>{t("Delete forever")}</button>
+              <button type="button" className="notion-button notes-delete" disabled={controlsDisabled} onClick={() => void deleteForever(item)}>{t("Delete forever")}</button>
             </span>
             : <span className="note-trash-actions">
-              <button type="button" className="notion-button" disabled={busy} aria-label={t("Restore “{title}”", { title: item.title })} onClick={() => void restore(item)}>{t("Restore")}</button>
-              <button type="button" className="notion-button notes-delete" disabled={busy} aria-label={t("Delete “{title}” forever", { title: item.title })} onClick={() => setConfirm({ kind: "one", id: item.id })}>{t("Delete forever")}</button>
+              <button type="button" className="notion-button" disabled={controlsDisabled} aria-label={t("Restore “{title}”", { title: item.title })} onClick={() => void restore(item)}>{t("Restore")}</button>
+              <button type="button" className="notion-button notes-delete" disabled={controlsDisabled} aria-label={t("Delete “{title}” forever", { title: item.title })} onClick={() => setConfirm({ kind: "one", id: item.id })}>{t("Delete forever")}</button>
             </span>}
         </li>)}
       </ul>}

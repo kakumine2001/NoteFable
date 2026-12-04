@@ -97,6 +97,7 @@ func planStatusText(_ line: PlanStatusLine, uiLocale: String = AppLanguage.uiLoc
 struct PlanSettingsState: Equatable, Sendable {
     /// 读到的方案；nil 是还没读到（显示"正在加载"）。
     var plan: PlanInfo? = nil
+    var verified = false
     /// 读不到：服务端原句，否则 plan_load_failed；下面是"重试"。
     var loadError: RequestFailure? = nil
 }
@@ -128,6 +129,7 @@ final class PlanSettingsModel {
     /// 购买、恢复或收到账单变化通知后清空旧方案再重读，避免刷新失败时继续展示旧的 Free 方案。
     func invalidateAndReload() {
         state.plan = nil
+        state.verified = false
         state.loadError = nil
         reload()
     }
@@ -146,9 +148,12 @@ final class PlanSettingsModel {
             switch result {
             case .success(let plan):
                 self.state.plan = plan
+                self.state.verified = true
                 self.state.loadError = nil
             case .failure(let error):
-                if !(error is CancellationError), self.state.plan == nil {
+                if !(error is CancellationError) {
+                    self.state.plan = nil
+                    self.state.verified = false
                     self.state.loadError = RequestFailure(error)
                 }
             }

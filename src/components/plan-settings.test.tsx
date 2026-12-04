@@ -8,8 +8,9 @@ vi.mock("react", async (original) => ({
   useEffect: vi.fn(),
   useId: () => "plan-title",
   useState: (initial: unknown) => {
-    if (initial === null) return [state.plan, vi.fn()];
-    return [initial, vi.fn()];
+    const value = typeof initial === "function" ? (initial as () => unknown)() : initial;
+    if (value === null) return [state.plan, vi.fn()];
+    return [value, vi.fn()];
   },
 }));
 vi.mock("@/components/i18n-provider", () => ({

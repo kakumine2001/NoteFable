@@ -7,6 +7,8 @@ struct ProjectKnowledgeSheet: View {
     let project: ChatProjectSummary
     let detail: ChatProjectDetail
     let detailVerified: Bool
+    let detailError: SidebarError?
+    let onRetryDetail: (() -> Void)?
     let onClose: () -> Void
     let onDetailUpdated: (ChatProjectDetail) -> Void
     let onOpenNote: (String) -> Void
@@ -15,6 +17,9 @@ struct ProjectKnowledgeSheet: View {
     @State private var files: [ChatProjectFileSummary]
     @State private var selectedNotes: [ChatProjectNote]
     @State private var allPages: [ChatProjectNote]? = nil
+    @State private var pagesVerified = false
+    @State private var pagesError: SidebarError? = nil
+    @State private var pagesAttempt = 0
     @State private var pagesLoading = false
     @State private var showPicker = false
     @State private var filter = ""
@@ -28,6 +33,8 @@ struct ProjectKnowledgeSheet: View {
         project: ChatProjectSummary,
         detail: ChatProjectDetail,
         detailVerified: Bool = true,
+        detailError: SidebarError? = nil,
+        onRetryDetail: (() -> Void)? = nil,
         onClose: @escaping () -> Void,
         onDetailUpdated: @escaping (ChatProjectDetail) -> Void,
         onOpenNote: @escaping (String) -> Void
@@ -35,6 +42,8 @@ struct ProjectKnowledgeSheet: View {
         self.project = project
         self.detail = detail
         self.detailVerified = detailVerified
+        self.detailError = detailError
+        self.onRetryDetail = onRetryDetail
         self.onClose = onClose
         self.onDetailUpdated = onDetailUpdated
         self.onOpenNote = onOpenNote
@@ -80,6 +89,17 @@ struct ProjectKnowledgeSheet: View {
                             disabled: savingNotes
                         ) {
                             showPicker.toggle()
+                        }
+                    }
+
+                    if !detailVerified, let detailError {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(sidebarErrorText(detailError, app.systemText))
+                                .font(.nf(13))
+                                .foregroundStyle(Sm.danger)
+                            if let onRetryDetail {
+                                NotionButton(L("try_again")) { onRetryDetail() }
+                            }
                         }
                     }
 
@@ -132,21 +152,26 @@ struct ProjectKnowledgeSheet: View {
         .onChange(of: detail.notes) { _, next in
             if !savingNotes { selectedNotes = next }
         }
-        .task(id: showPicker) {
+        .task(id: "\(showPicker):\(pagesAttempt)") {
             guard showPicker else { return }
             if allPages == nil, let cached = app.sidebar.cachedPickerPages() {
                 allPages = cached
             }
             let hadCached = allPages != nil
             if !hadCached { pagesLoading = true }
+            pagesVerified = false
+            pagesError = nil
             switch await app.sidebar.loadNotesForPicker() {
             case .success(let pages):
                 allPages = pages
+                pagesVerified = true
+                pagesError = nil
                 if !savingNotes {
                     selectedNotes = refreshAttachedPages(selectedNotes, pages)
                 }
-            case .failure:
-                if allPages == nil { errorMessage = L("sb_err_load_your_notes") }
+            case .failure(let error):
+                pagesVerified = false
+                pagesError = SidebarError.of(error, "sb_err_load_your_notes")
             }
             pagesLoading = false
         }
@@ -212,6 +237,18 @@ struct ProjectKnowledgeSheet: View {
             .background(Sm.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
 
+            if let pagesError {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(sidebarErrorText(pagesError, app.systemText))
+                        .font(.nf(12.5))
+                        .foregroundStyle(Sm.danger)
+                    NotionButton(L("try_again")) {
+                        self.pagesError = nil
+                        pagesAttempt += 1
+                    }
+                }
+            }
+
             if pagesLoading {
                 HStack(spacing: 6) {
                     Spinner(size: 14)
@@ -219,10 +256,12 @@ struct ProjectKnowledgeSheet: View {
                 }
                 .padding(.vertical, 6)
             } else if listed.isEmpty {
-                Text(L((allPages ?? []).isEmpty ? "sb_no_notes_yet" : "sb_no_notes_match"))
-                    .font(.nf(12.5))
-                    .foregroundStyle(Sm.muted)
-                    .padding(.vertical, 4)
+                if pagesError == nil {
+                    Text(L((allPages ?? []).isEmpty ? "sb_no_notes_yet" : "sb_no_notes_match"))
+                        .font(.nf(12.5))
+                        .foregroundStyle(Sm.muted)
+                        .padding(.vertical, 4)
+                }
             } else {
                 VStack(spacing: 2) {
                     ForEach(listed.prefix(100)) { page in
@@ -231,7 +270,7 @@ struct ProjectKnowledgeSheet: View {
                         let kindLabel = L(pageKindLabel(page.kind))
                         let ago = formatShortRelativeTime(page.updatedAt)
                         Button {
-                            toggleNote(page)
+                            toggleNote(page, requirePagesVerified: true)
                         } label: {
                             HStack(spacing: 8) {
                                 ZStack {
@@ -270,7 +309,7 @@ struct ProjectKnowledgeSheet: View {
                             .background(checked ? Sm.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .disabled(!detailVerified || savingNotes || blocked)
+                        .disabled(!detailVerified || !pagesVerified || savingNotes || blocked)
                     }
                 }
             }
@@ -446,8 +485,8 @@ struct ProjectKnowledgeSheet: View {
         }
     }
 
-    private func toggleNote(_ note: ChatProjectNote) {
-        guard detailVerified, !savingNotes else { return }
+    private func toggleNote(_ note: ChatProjectNote, requirePagesVerified: Bool = false) {
+        guard detailVerified, !savingNotes, !requirePagesVerified || pagesVerified else { return }
         let exists = selectedNotes.contains { $0.id == note.id }
         if !exists && selectedNotes.count >= MAX_PROJECT_NOTES { return }
         let prev = selectedNotes

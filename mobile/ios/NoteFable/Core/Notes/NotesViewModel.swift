@@ -1334,9 +1334,13 @@ final class NotesViewModel {
 
     func loadShare(_ pageId: String) async throws -> NoteShareState {
         let owner = identity
-        let seqAtStart = shareMutationSeq
-        let loaded = try await backend.getShare(id: pageId)
-        if seqAtStart == shareMutationSeq { putShareCache(pageId, loaded, owner: owner) }
+        var seqAtStart = shareMutationSeq
+        var loaded = try await backend.getShare(id: pageId)
+        if owner == identity && seqAtStart != shareMutationSeq {
+            seqAtStart = shareMutationSeq
+            loaded = try await backend.getShare(id: pageId)
+        }
+        if owner == identity && seqAtStart == shareMutationSeq { putShareCache(pageId, loaded, owner: owner) }
         return loaded
     }
 
@@ -1828,12 +1832,13 @@ final class NotesViewModel {
     func loadTrash(preserveExisting: Bool = false) {
         trashTask?.cancel()
         let owner = identity
-        let seqAtStart = trashMutationSeq
         updateTrash {
             if !preserveExisting { $0.items = nil }
+            $0.verified = false
             $0.loadError = nil
         }
         trashTask = Task {
+            var seqAtStart = trashMutationSeq
             var result: Result<[NoteTrashItem], Error>
             do {
                 result = .success(try await backend.trash())
@@ -1841,18 +1846,31 @@ final class NotesViewModel {
                 result = .failure(error)
             }
             if Task.isCancelled || owner != identity { return }
+            if case .success = result, seqAtStart != trashMutationSeq {
+                seqAtStart = trashMutationSeq
+                do {
+                    result = .success(try await backend.trash())
+                } catch {
+                    result = .failure(error)
+                }
+                if Task.isCancelled || owner != identity { return }
+            }
             switch result {
             case .success(let items):
-                // 请求在途期间如果有复原/永久删除/清空完成，不再用旧列表覆盖。
-                guard seqAtStart == trashMutationSeq else { return }
-                trashCache = items
+                // 仅在无并发变更时回写缓存；界面始终应用最新服务端结果，不丢弃或卡在加载中。
+                if seqAtStart == trashMutationSeq { trashCache = items }
                 updateTrash {
                     $0.items = items
+                    $0.verified = true
                     $0.loadError = nil
                 }
             case .failure(let error):
                 updateTrash {
-                    if $0.items == nil { $0.loadError = errorOf(.trashLoad, error) }
+                    $0.items = nil
+                    $0.verified = false
+                    $0.confirmAll = false
+                    $0.confirmId = nil
+                    $0.loadError = errorOf(.trashLoad, error)
                 }
             }
         }
@@ -1870,14 +1888,14 @@ final class NotesViewModel {
         trashAction { [self] in
             // 一起移进回收站的子页面也回来。
             let restored = try await backend.restoreNote(id: id)
+            let restoredIds = Set(restored.map(\.id)).union([id])
             return {
                 self.trashMutationSeq += 1
                 self.clearShareCache()
-                let nextItems = (self.state.trash?.items ?? self.trashCache)?.filter { $0.id != id }
-                self.trashCache = nextItems
+                self.trashCache = self.trashCache?.filter { !restoredIds.contains($0.id) }
                 self.update { state in
                     state.pages = restored.reduce(state.pages) { Self.upsert($0, $1) }
-                    state.trash?.items = nextItems
+                    state.trash?.items = state.trash?.items?.filter { !restoredIds.contains($0.id) }
                 }
                 self.refreshBacklinks?()
             }
@@ -1889,11 +1907,10 @@ final class NotesViewModel {
             let removed = Set(try await backend.deleteForever(id: id)).union([id])
             return {
                 self.trashMutationSeq += 1
-                let nextItems = (self.state.trash?.items ?? self.trashCache)?.filter { !removed.contains($0.id) }
-                self.trashCache = nextItems
+                self.trashCache = self.trashCache?.filter { !removed.contains($0.id) }
                 self.updateTrash { trash in
                     trash.confirmId = nil
-                    trash.items = nextItems
+                    trash.items = trash.items?.filter { !removed.contains($0.id) }
                 }
             }
         }
@@ -1918,7 +1935,7 @@ final class NotesViewModel {
     /// 回收站的一次操作。[work] 发请求，返回要写进界面的改动（nil 表示什么都没做）；
     /// 身份在请求期间换了（登录、退出）就丢掉结果。
     private func trashAction(_ work: @escaping @MainActor () async throws -> (@MainActor () -> Void)?) {
-        guard let trash = state.trash, !trash.busy else { return }
+        guard let trash = state.trash, !trash.busy, trash.verified else { return }
         let owner = identity
         updateTrash {
             $0.busy = true

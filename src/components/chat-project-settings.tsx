@@ -9,7 +9,6 @@ import {
   getCachedProjectDetail,
   getCachedWorkspacePages,
   getDialogCacheEpoch,
-  mergeProjectSettingsRefresh,
   setCachedProjectDetail,
   setCachedWorkspacePages,
 } from "@/lib/dialog-cache";
@@ -39,18 +38,15 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
   const locked = useRef(false);
   const titleId = useId();
   const [attempt, setAttempt] = useState(0);
-  const initialCachedDetail = getCachedProjectDetail(project.id);
-  const initialCachedPages = getCachedWorkspacePages();
-  const [loaded, setLoaded] = useState<{ initial: ChatProjectDetail; pages: NoteRef[] } | null>(() => (
-    initialCachedDetail && initialCachedPages
-      ? { initial: initialCachedDetail, pages: initialCachedPages }
-      : null
-  ));
+  const [loaded, setLoaded] = useState<{ initial: ChatProjectDetail; pages: NoteRef[] } | null>(() => {
+    const detail = getCachedProjectDetail(project.id);
+    const pages = getCachedWorkspacePages();
+    return detail && pages ? { initial: detail, pages } : null;
+  });
+  const [verified, setVerified] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [instructions, setInstructions] = useState(() => initialCachedDetail?.instructions ?? "");
-  const [selected, setSelected] = useState<NoteRef[]>(() => initialCachedDetail?.notes ?? []);
-  const stateRef = useRef({ loaded, instructions, selected });
-  useEffect(() => { stateRef.current = { loaded, instructions, selected }; }, [loaded, instructions, selected]);
+  const [instructions, setInstructions] = useState(() => loaded?.initial.instructions ?? "");
+  const [selected, setSelected] = useState<NoteRef[]>(() => loaded?.initial.notes ?? []);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -63,7 +59,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const changes = loaded ? projectSettingsChanges(loaded.initial, instructions, selected.map((note) => note.id)) : {};
+  const changes = verified && loaded ? projectSettingsChanges(loaded.initial, instructions, selected.map((note) => note.id)) : {};
   const dirty = Object.keys(changes).length > 0;
   // 変更を元に戻したら確認をやめる（描画中に合わせる。effect を待つと、次の 1 文字で確認が一瞬出てしまう）。
   const settledAttention = projectSettingsAttention(attention, dirty);
@@ -94,33 +90,12 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
     let detailError: Error | null = null;
     let pagesError: Error | null = null;
 
-    const applyIfReady = () => {
-      if (controller.signal.aborted) return;
-      const detail = freshDetail ?? stateRef.current.loaded?.initial ?? getCachedProjectDetail(project.id);
-      const pages = freshPages ?? stateRef.current.loaded?.pages ?? getCachedWorkspacePages();
-      if (!detail || !pages) return;
-      const merged = mergeProjectSettingsRefresh({
-        prevInitial: stateRef.current.loaded?.initial ?? null,
-        currentInstructions: stateRef.current.instructions,
-        currentSelected: stateRef.current.selected,
-        freshDetail: detail,
-        freshPages: pages,
-        pagesAreLive: freshPages !== null,
-      });
-      stateRef.current = { loaded: { initial: merged.initial, pages: merged.pages }, instructions: merged.instructions, selected: merged.selected };
-      setLoaded({ initial: merged.initial, pages: merged.pages });
-      setInstructions(merged.instructions);
-      setSelected(merged.selected);
-      setLoadError("");
-    };
-
     const detailPromise = get(`/api/chat-projects/${project.id}`).then(async (detailResponse) => {
       const detailData = await readJson(detailResponse);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
       if (!detailResponse.ok || !detailData.project) throw new Error(errorOf(detailData, msg("Could not load the project settings.")));
       freshDetail = detailData.project as ChatProjectDetail;
       setCachedProjectDetail(freshDetail, epoch);
-      applyIfReady();
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted) {
         detailError = reason instanceof Error && reason.message ? reason : new Error(msg("Could not load the project settings."));
@@ -129,12 +104,11 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
 
     const pagesPromise = get("/api/pages").then(async (pagesResponse) => {
       const pagesData = await readJson(pagesResponse);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
       if (!pagesResponse.ok || !Array.isArray(pagesData.pages)) throw new Error(errorOf(pagesData, msg("Could not load your pages.")));
       const raw = pagesData.pages as NoteRef[];
       setCachedWorkspacePages(raw, epoch);
       freshPages = raw.map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt }));
-      applyIfReady();
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted) {
         pagesError = reason instanceof Error && reason.message ? reason : new Error(msg("Could not load your pages."));
@@ -142,10 +116,20 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
     });
 
     void Promise.all([detailPromise, pagesPromise]).then(() => {
-      if (controller.signal.aborted) return;
-      if (!stateRef.current.loaded) {
-        const failure = detailError ?? pagesError;
-        if (failure) setLoadError(failure.message);
+      if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
+      if (freshDetail && freshPages) {
+        const liveById = new Map(freshPages.map((page) => [page.id, page]));
+        setLoaded({ initial: freshDetail, pages: freshPages });
+        setInstructions(freshDetail.instructions ?? "");
+        setSelected(freshDetail.notes.flatMap((note) => liveById.get(note.id) ?? []));
+        setVerified(true);
+        setLoadError("");
+        return;
+      }
+      const failure = detailError ?? pagesError;
+      if (failure) {
+        setVerified(false);
+        setLoadError(failure.message);
       }
     });
     return () => controller.abort();
@@ -160,12 +144,13 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
   }, [loaded, filter, t]);
 
   function toggle(note: NoteRef) {
+    if (!verified || busy) return;
     setSelected((list) => list.some((item) => item.id === note.id) ? list.filter((item) => item.id !== note.id)
       : list.length >= MAX_PROJECT_NOTES ? list : [...list, note]);
   }
 
   async function save() {
-    if (!loaded || locked.current) return;
+    if (!loaded || !verified || locked.current) return;
     // 変えた項目だけ送る。参照ノートは全置き換えなので、触っていなければ送らない。
     const body = changes;
     if (!dirty) { onClose(); return; }
@@ -216,7 +201,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
               {t("Instructions")}
               <span className="project-settings-count" aria-live="polite">{instructions.length}/{MAX_PROJECT_INSTRUCTIONS}</span>
             </label>
-            <textarea id={`${titleId}-instructions`} autoFocus className="project-settings-textarea" value={instructions} disabled={busy}
+            <textarea id={`${titleId}-instructions`} autoFocus className="project-settings-textarea" value={instructions} disabled={busy || !verified}
               maxLength={MAX_PROJECT_INSTRUCTIONS}
               placeholder={t("Example: Help me write Japanese business emails. Keep a polite tone and answer with a short draft first.")}
               onChange={(event) => setInstructions(event.target.value)} />
@@ -230,7 +215,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
               {selected.map((note) => <li key={note.id} className="project-settings-chip">
                 <PageKindIcon kind={note.kind} size={13} aria-hidden="true" className="flex-none" />
                 <span className="project-settings-chip-title">{note.title || t("Untitled")}</span>
-                <button type="button" disabled={busy} aria-label={t("Remove {title}", { title: note.title || t("Untitled") })} onClick={() => toggle(note)}><X size={12} aria-hidden="true" /></button>
+                <button type="button" disabled={busy || !verified} aria-label={t("Remove {title}", { title: note.title || t("Untitled") })} onClick={() => toggle(note)}><X size={12} aria-hidden="true" /></button>
               </li>)}
             </ul>}
             <label className="project-settings-search">
@@ -245,7 +230,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
                 const blocked = !checked && full;
                 return <li key={page.id}>
                   <label className={`project-settings-option${checked ? " is-selected" : ""}${blocked ? " is-disabled" : ""}`}>
-                    <input type="checkbox" checked={checked} disabled={busy || blocked} onChange={() => toggle(page)} />
+                    <input type="checkbox" checked={checked} disabled={busy || !verified || blocked} onChange={() => toggle(page)} />
                     <span className="project-settings-note-icon" aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} /></span>
                     <span className="project-settings-note-title">{page.title || t("Untitled")}</span>
                   </label>
@@ -266,7 +251,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
         <button ref={saveRef} type="submit" disabled={busy} className="notion-button notion-button-primary">{busy ? t("Saving…") : t("Save")}</button>
       </div> : <div className="project-settings-footer">
         <button type="button" disabled={busy} className="notion-button" onClick={dismiss}>{t("Cancel")}</button>
-        <button type="submit" disabled={busy || !loaded} className="notion-button notion-button-primary">{busy ? t("Saving…") : t("Save")}</button>
+        <button type="submit" disabled={busy || !loaded || !verified} className="notion-button notion-button-primary">{busy ? t("Saving…") : t("Save")}</button>
       </div>}
     </form>
   </dialog>;

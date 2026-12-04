@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,12 +88,17 @@ internal fun ProjectHubBody(
     var detailVerified by remember(project.id) { mutableStateOf(false) }
     var loading by remember(project.id) { mutableStateOf(initialDetail == null) }
     var loadError by remember(project.id) { mutableStateOf<SidebarError?>(null) }
+    var attempt by remember(project.id) { mutableIntStateOf(0) }
     var tab by remember(project.id) { mutableStateOf(HubTab.Chats) }
     var sheet by remember(project.id) { mutableStateOf<HubSheet?>(null) }
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
     var pinBusy by remember { mutableStateOf(false) }
+    val retryDetail: () -> Unit = {
+        loadError = null
+        attempt++
+    }
 
-    LaunchedEffect(project.id) {
+    LaunchedEffect(project.id, attempt) {
         if (detail == null) loading = true
         detailVerified = false
         loadError = null
@@ -204,7 +210,10 @@ internal fun ProjectHubBody(
         )
 
         loadError?.let {
-            Text(sidebarErrorText(it), color = Sm.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(sidebarErrorText(it), color = Sm.Danger, fontSize = 13.sp)
+                NotionButton(stringResource(R.string.try_again), onClick = retryDetail)
+            }
         }
 
         Spacer(Modifier.height(18.dp))
@@ -413,6 +422,8 @@ internal fun ProjectHubBody(
                 project = project,
                 initial = currentDetail.instructions ?: "",
                 detailVerified = detailVerified,
+                detailError = loadError,
+                onRetryDetail = retryDetail,
                 onClose = { sheet = null },
                 onSave = { nextText ->
                     val err = sidebar.saveProjectSettings(project.id, ProjectSettingsChanges(instructions = nextText, noteIds = null))
@@ -426,6 +437,8 @@ internal fun ProjectHubBody(
                 project = project,
                 detail = currentDetail,
                 detailVerified = detailVerified,
+                detailError = loadError,
+                onRetryDetail = retryDetail,
                 sidebar = sidebar,
                 onClose = { sheet = null },
                 onDetailUpdated = { updated ->
@@ -692,6 +705,8 @@ private fun ProjectInstructionsDialog(
     project: ChatProjectSummary,
     initial: String,
     detailVerified: Boolean = true,
+    detailError: SidebarError? = null,
+    onRetryDetail: (() -> Unit)? = null,
     onClose: () -> Unit,
     onSave: suspend (String) -> SidebarError?,
 ) {
@@ -747,11 +762,19 @@ private fun ProjectInstructionsDialog(
                 BasicTextField(
                     value = text,
                     onValueChange = { text = clipInstructions(it, MAX_PROJECT_INSTRUCTIONS) },
-                    enabled = !busy,
+                    enabled = !busy && detailVerified,
                     textStyle = TextStyle(color = Sm.Ink, fontSize = 14.sp, lineHeight = 20.sp),
                     cursorBrush = SolidColor(Sm.Blue),
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            if (!detailVerified && detailError != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(sidebarErrorText(detailError), color = Sm.Danger, fontSize = 13.sp)
+                    if (onRetryDetail != null) {
+                        NotionButton(stringResource(R.string.try_again), onClick = onRetryDetail)
+                    }
+                }
             }
             error?.let { Text(sidebarErrorText(it), color = Sm.Danger, fontSize = 13.sp) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

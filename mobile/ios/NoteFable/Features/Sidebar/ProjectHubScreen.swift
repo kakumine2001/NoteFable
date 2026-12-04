@@ -28,6 +28,8 @@ struct ProjectHubView: View {
     @Environment(AppRouter.self) private var router
     @State private var detail: ChatProjectDetail? = nil
     @State private var detailVerified = false
+    @State private var loadedProjectId: String? = nil
+    @State private var attempt = 0
     @State private var loading = true
     @State private var loadError: SidebarError? = nil
     @State private var tab: HubTab = .chats
@@ -135,9 +137,15 @@ struct ProjectHubView: View {
                 }
 
                 if let loadError {
-                    Text(sidebarErrorText(loadError, app.systemText))
-                        .font(.nf(13))
-                        .foregroundStyle(Sm.danger)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(sidebarErrorText(loadError, app.systemText))
+                            .font(.nf(13))
+                            .foregroundStyle(Sm.danger)
+                        NotionButton(L("try_again")) {
+                            self.loadError = nil
+                            attempt += 1
+                        }
+                    }
                 }
 
                 // Segmented Tabs
@@ -302,14 +310,20 @@ struct ProjectHubView: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
-        .task(id: project.id) {
-            let cached = app.sidebar.cachedProjectDetail(project.id)
-            detail = cached
+        .task(id: "\(project.id):\(attempt)") {
+            let isProjectSwitch = loadedProjectId != project.id
+            if isProjectSwitch {
+                loadedProjectId = project.id
+                let cached = app.sidebar.cachedProjectDetail(project.id)
+                detail = cached
+                tab = .chats
+                sheet = nil
+                confirmDelete = false
+                loading = cached == nil
+            } else if detail == nil {
+                loading = true
+            }
             detailVerified = false
-            tab = .chats
-            sheet = nil
-            confirmDelete = false
-            loading = cached == nil
             loadError = nil
             let result = await app.sidebar.loadProjectDetail(project.id)
             guard !Task.isCancelled else { return }
@@ -337,6 +351,11 @@ struct ProjectHubView: View {
                         project: project,
                         initial: current.instructions ?? "",
                         detailVerified: detailVerified,
+                        detailError: loadError,
+                        onRetryDetail: {
+                            loadError = nil
+                            attempt += 1
+                        },
                         onClose: { sheet = nil },
                         onSave: { nextText in
                             let err = await app.sidebar.saveProjectSettings(
@@ -360,6 +379,11 @@ struct ProjectHubView: View {
                         project: project,
                         detail: current,
                         detailVerified: detailVerified,
+                        detailError: loadError,
+                        onRetryDetail: {
+                            loadError = nil
+                            attempt += 1
+                        },
                         onClose: { sheet = nil },
                         onDetailUpdated: { updated in
                             detail = updated
@@ -604,6 +628,8 @@ private struct ProjectInstructionsSheet: View {
     let project: ChatProjectSummary
     let initial: String
     let detailVerified: Bool
+    let detailError: SidebarError?
+    let onRetryDetail: (() -> Void)?
     let onClose: () -> Void
     let onSave: @MainActor (String) async -> SidebarError?
 
@@ -617,12 +643,16 @@ private struct ProjectInstructionsSheet: View {
         project: ChatProjectSummary,
         initial: String,
         detailVerified: Bool = true,
+        detailError: SidebarError? = nil,
+        onRetryDetail: (() -> Void)? = nil,
         onClose: @escaping () -> Void,
         onSave: @escaping @MainActor (String) async -> SidebarError?
     ) {
         self.project = project
         self.initial = initial
         self.detailVerified = detailVerified
+        self.detailError = detailError
+        self.onRetryDetail = onRetryDetail
         self.onClose = onClose
         self.onSave = onSave
         self._text = State(initialValue: initial)
@@ -649,12 +679,22 @@ private struct ProjectInstructionsSheet: View {
                     .background(Sm.sidebar, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
                     .frame(minHeight: 180)
-                    .disabled(busy)
+                    .disabled(busy || !detailVerified)
                     .onChange(of: text) { _, value in
                         if value.count > MAX_PROJECT_INSTRUCTIONS {
                             text = String(value.prefix(MAX_PROJECT_INSTRUCTIONS))
                         }
                     }
+                if !detailVerified, let detailError {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(sidebarErrorText(detailError, app.systemText))
+                            .font(.nf(13))
+                            .foregroundStyle(Sm.danger)
+                        if let onRetryDetail {
+                            NotionButton(L("try_again")) { onRetryDetail() }
+                        }
+                    }
+                }
                 if let error {
                     Text(sidebarErrorText(error, app.systemText))
                         .font(.nf(13))

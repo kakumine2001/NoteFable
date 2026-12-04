@@ -69,6 +69,7 @@ private val MeterFull = Color(0xFFB45309) // .settings-plan-bar.is-full
 internal class PlanSettingsState {
     var attempt by mutableIntStateOf(0)
     var plan by mutableStateOf<PlanInfo?>(null)
+    var verified by mutableStateOf(false)
     var loadError by mutableStateOf<Throwable?>(null)
     var product by mutableStateOf<PlayProduct?>(null)
     var purchasing by mutableStateOf(false)
@@ -92,10 +93,13 @@ internal fun rememberPlanSettingsState(
         load()
             .onSuccess {
                 state.plan = it
+                state.verified = true
                 state.loadError = null
             }
             .onFailure {
-                if (state.plan == null) state.loadError = it
+                state.plan = null
+                state.verified = false
+                state.loadError = it
             }
     }
     // 免费且能在 App 里买：先把之前没报告成的购买补报（开通了就重读方案），再读 Play 的商品和价格。
@@ -107,6 +111,7 @@ internal fun rememberPlanSettingsState(
         if (billing.recover(productId)) {
             onInvalidatePlan()
             state.plan = null
+            state.verified = false
             state.loadError = null
             state.attempt++
             return@LaunchedEffect
@@ -116,10 +121,11 @@ internal fun rememberPlanSettingsState(
     LaunchedEffect(billing) {
         billing.events.collect { event ->
             state.purchasing = false
-            if (event != PlayPurchaseEvent.Cancelled) state.outcome = event
-            if (event == PlayPurchaseEvent.Subscribed) {
+            if (event != PlayPurchaseEvent.Cancelled) {
+                state.outcome = event
                 onInvalidatePlan()
                 state.plan = null
+                state.verified = false
                 state.loadError = null
                 state.attempt++
             }
@@ -240,8 +246,8 @@ internal fun PlanSettings(state: PlanSettingsState) {
             val offer = product
             val accountId = current.accountId
             if (!pro && offer != null && accountId != null) {
-                PlanOffer(offer, purchasing) {
-                    if (activity != null && !state.purchasing) {
+                PlanOffer(offer, purchasing || !state.verified) {
+                    if (activity != null && !state.purchasing && state.verified) {
                         state.outcome = null
                         state.purchasing = billing.launch(activity, offer, accountId)
                         if (!state.purchasing) state.outcome = PlayPurchaseEvent.Failed(null)

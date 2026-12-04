@@ -27,6 +27,8 @@ private final class SwrProfileBackend: AccountProfileBackend {
     var instructions: String? = "Be concise."
     var gate: TestGate?
     var failLoad = false
+    var planCalls = 0
+    var instructionsCalls = 0
 
     func updateProfile(_ edit: ProfileEdit) async throws -> AccountUser {
         AccountUser(name: "Alice", googleName: "Alice", email: "alice@example.test")
@@ -37,13 +39,19 @@ private final class SwrProfileBackend: AccountProfileBackend {
     }
 
     func plan() async throws -> PlanInfo {
-        await gate?.pass()
+        planCalls += 1
+        let currentGate = gate
+        gate = nil
+        await currentGate?.pass()
         if failLoad { throw TestIOError() }
         return planValue
     }
 
     func customInstructions() async throws -> String? {
-        await gate?.pass()
+        instructionsCalls += 1
+        let currentGate = gate
+        gate = nil
+        await currentGate?.pass()
         if failLoad { throw TestIOError() }
         return instructions
     }
@@ -147,6 +155,8 @@ private final class SwrNotesBackend: NotesBackend {
     var reorderResult: [NoteOrderUpdate] = []
     var trashGate: TestGate?
     var failTrash = false
+    var shareCalls = 0
+    var trashCalls = 0
 
     func notes() async throws -> NotesList { NotesList(pages: pages, groups: []) }
     func createNote(parentId: String?, kind: PageKind, groupId: String?) async throws -> NotePageSummary {
@@ -154,6 +164,7 @@ private final class SwrNotesBackend: NotesBackend {
     }
     func trashNote(id: String) async throws -> [String] {
         pages.removeAll { $0.id == id }
+        trashed.insert(NoteTrashItem(id: id, title: "Trashed \(id)", icon: nil, deletedAt: "2026-12-02T00:00:00Z", purgeAt: "2027-01-01T00:00:00Z"), at: 0)
         return [id]
     }
     func moveNote(id: String, groupId: String?) async throws -> [String] { [id] }
@@ -172,8 +183,11 @@ private final class SwrNotesBackend: NotesBackend {
     func renameGroup(id: String, name: String) async throws -> NoteGroupSummary { NoteGroupSummary(id: id, name: name) }
     func deleteGroup(id: String) async throws {}
     func trash() async throws -> [NoteTrashItem] {
+        trashCalls += 1
         let snapshot = trashed
-        await trashGate?.pass()
+        let currentGate = trashGate
+        trashGate = nil
+        await currentGate?.pass()
         if failTrash { throw TestIOError() }
         return snapshot
     }
@@ -189,8 +203,12 @@ private final class SwrNotesBackend: NotesBackend {
     func exportNote(id: String) async throws -> ExportedNote { ExportedNote(fileName: "n.md", markdown: "") }
     func importMarkdown(files: [ImportMarkdownFile], groupId: String?) async throws -> [NotePageSummary] { [] }
     func getShare(id: String) async throws -> NoteShareState {
-        await shareGate?.pass()
-        return share
+        shareCalls += 1
+        let snapshot = share
+        let currentGate = shareGate
+        shareGate = nil
+        await currentGate?.pass()
+        return snapshot
     }
     func updateShare(id: String, patch: NoteSharePatch) async throws -> ShareUpdateResult {
         var updated = share
@@ -228,54 +246,91 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertEqual(vm.cachedPlan()?.plan, "pro")
         XCTAssertEqual(vm.cachedCustomInstructions(), "Be concise.")
 
-        // PlanSettingsModel opens with cached plan immediately and keeps it if refresh fails.
+        // Case (c): PlanSettingsModel opens with cached plan (unverified), surfaces error on refresh failure, and recovers on retry.
         profileApi.failLoad = true
         let planModel = PlanSettingsModel(initialPlan: vm.cachedPlan(), load: { await vm.loadPlan() })
         XCTAssertEqual(planModel.state.plan?.plan, "pro")
+        XCTAssertFalse(planModel.state.verified)
+        await planModel.idle()
+        XCTAssertNil(planModel.state.plan)
+        XCTAssertFalse(planModel.state.verified)
+        XCTAssertNotNil(planModel.state.loadError)
+
+        profileApi.failLoad = false
+        planModel.retry()
         await planModel.idle()
         XCTAssertEqual(planModel.state.plan?.plan, "pro")
+        XCTAssertTrue(planModel.state.verified)
         XCTAssertNil(planModel.state.loadError)
 
-        // Billing invalidation clears cached plan, blocks pre-invalidation in-flight GETs, and surfaces load errors instead of stale Free.
-        profileApi.failLoad = false
+        // Case (d): billing invalidation while loadPlan() is in flight triggers one refetch and caches fresh post-mutation plan.
         let planGate = TestGate()
         profileApi.gate = planGate
         profileApi.planValue = PlanInfo(plan: "free", usage: [:])
-        let stalePlanLoad = Task { await vm.loadPlan() }
+        let planCallsBefore = profileApi.planCalls
+        let planLoad = Task { await vm.loadPlan() }
         await planGate.entered()
         vm.invalidateCachedPlan()
         XCTAssertNil(vm.cachedPlan())
+        profileApi.planValue = PlanInfo(plan: "pro", usage: [:])
         planGate.open()
-        _ = await stalePlanLoad.value
-        XCTAssertNil(vm.cachedPlan())
-        profileApi.gate = nil
+        let freshPlanResult = await planLoad.value
+        XCTAssertEqual(try? freshPlanResult.get().plan, "pro")
+        XCTAssertEqual(vm.cachedPlan()?.plan, "pro")
+        XCTAssertEqual(profileApi.planCalls, planCallsBefore + 2)
+
         profileApi.failLoad = true
         planModel.invalidateAndReload()
         XCTAssertNil(planModel.state.plan)
+        XCTAssertFalse(planModel.state.verified)
         await planModel.idle()
         XCTAssertNil(planModel.state.plan)
+        XCTAssertFalse(planModel.state.verified)
         XCTAssertNotNil(planModel.state.loadError)
 
-        // SettingsDialogModel shows cached instructions immediately and keeps user typing across refresh.
-        profileApi.failLoad = false
-        let gate = TestGate()
-        profileApi.gate = gate
-        profileApi.instructions = "Server updated."
+        // Case (c): SettingsDialogModel shows cached instructions (unverified, edits ignored), surfaces error on failure, and recovers on retry.
+        let instrGate = TestGate()
+        profileApi.gate = instrGate
+        profileApi.failLoad = true
         let settings = SettingsDialogModel(account: vm, onSignOut: {}, deleteAccount: { nil }, onClose: {})
         XCTAssertEqual(settings.state.initial, "Be concise.")
         XCTAssertEqual(settings.state.instructions, "Be concise.")
-        await gate.entered()
-        settings.setInstructions("User typing draft")
-        gate.open()
+        XCTAssertFalse(settings.state.verified)
+        await instrGate.entered()
+        settings.setInstructions("Blocked before verified")
+        XCTAssertEqual(settings.state.instructions, "Be concise.")
+        instrGate.open()
+        await settings.idle()
+        XCTAssertNil(settings.state.initial)
+        XCTAssertFalse(settings.state.verified)
+        XCTAssertNotNil(settings.state.loadError)
+
+        profileApi.failLoad = false
+        profileApi.instructions = "Server updated."
+        settings.retryLoad()
         await settings.idle()
         XCTAssertEqual(settings.state.initial, "Server updated.")
-        XCTAssertEqual(settings.state.instructions, "User typing draft")
+        XCTAssertEqual(settings.state.instructions, "Server updated.")
+        XCTAssertTrue(settings.state.verified)
+        XCTAssertNil(settings.state.loadError)
+        settings.setInstructions("User edit after verified")
+        XCTAssertEqual(settings.state.instructions, "User edit after verified")
 
-        // Saving updates cache immediately.
-        profileApi.gate = nil
+        // Case (d): save mid-flight during loadCustomInstructions() triggers one refetch and returns fresh text.
+        let midSaveGate = TestGate()
+        profileApi.gate = midSaveGate
+        profileApi.instructions = "Stale text"
+        let instrCallsBefore = profileApi.instructionsCalls
+        let instrLoad = Task { await vm.loadCustomInstructions() }
+        await midSaveGate.entered()
         let saveErr = await vm.saveCustomInstructions("  Use bullet points.  ")
         XCTAssertNil(saveErr)
         XCTAssertEqual(vm.cachedCustomInstructions(), "Use bullet points.")
+        midSaveGate.open()
+        let freshInstrResult = await instrLoad.value
+        XCTAssertEqual(try? freshInstrResult.get(), "Use bullet points.")
+        XCTAssertEqual(vm.cachedCustomInstructions(), "Use bullet points.")
+        XCTAssertEqual(profileApi.instructionsCalls, instrCallsBefore + 2)
 
         // In-flight load from previous identity must not repopulate cache after sign-out.
         let signOutGate = TestGate()
@@ -291,7 +346,7 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertNil(vm.cachedCustomInstructions())
     }
 
-    func testProjectSettingsCacheReusesWorkspacePagesPreservesEditsMutatesAndClears() async {
+    func testProjectSettingsCacheReusesWorkspacePagesDisablesUntilVerifiedMutatesAndClears() async {
         let workspacePages = [ChatProjectNote(id: "n1", title: "Spec", icon: "📄", kind: .note)]
         let projects = SwrProjectsBackend()
         let sidebar = SidebarViewModel(
@@ -308,16 +363,12 @@ final class DialogCacheSwrTests: XCTestCase {
         _ = await sidebar.loadProjectDetail("p1")
         XCTAssertEqual(sidebar.cachedProjectSettings("p1")?.detail.instructions, "Stay brief.")
 
-        // ProjectSettingsModel opens immediately with cached data and preserves edits across background refresh.
+        // Case (c): ProjectSettingsModel opens with cached data (unverified, writes blocked), surfaces error on failure, and recovers on retry.
         let detailGate = TestGate()
         let pagesGate = TestGate()
         projects.detailGate = detailGate
         projects.pagesGate = pagesGate
-        projects.detail.instructions = "Server updated"
-        projects.pages = [
-            NotePageSummary(id: "n1", title: "Spec v2", icon: "📘"),
-            NotePageSummary(id: "n2", title: "Notes", icon: nil),
-        ]
+        projects.failLoad = true
         let model = ProjectSettingsModel(
             project: ChatProjectSummary(id: "p1", name: "Launch"),
             sidebar: sidebar,
@@ -325,36 +376,43 @@ final class DialogCacheSwrTests: XCTestCase {
         )
         XCTAssertNotNil(model.state.loaded)
         XCTAssertEqual(model.state.instructions, "Stay brief.")
+        XCTAssertFalse(model.state.verified)
+        XCTAssertFalse(model.canEdit)
+        XCTAssertFalse(model.canSave)
         await detailGate.entered()
         await pagesGate.entered()
-        model.setInstructions("Unsaved user draft")
-        model.toggle(ChatProjectNote(id: "gone", title: "Deleted", icon: nil, kind: .note))
+        model.setInstructions("Blocked before verified")
+        model.toggle(ChatProjectNote(id: "n2", title: "Notes", icon: nil, kind: .note))
+        XCTAssertEqual(model.state.instructions, "Stay brief.")
+        XCTAssertEqual(model.state.selected.map(\.id), ["n1"])
         detailGate.open()
         pagesGate.open()
         await model.idle()
 
-        XCTAssertEqual(model.state.instructions, "Unsaved user draft")
+        XCTAssertFalse(model.state.verified)
+        XCTAssertNotNil(model.state.loadError)
+
+        // Retry succeeds -> adopts fresh server detail/pages and enables editing.
+        projects.detailGate = nil
+        projects.pagesGate = nil
+        projects.failLoad = false
+        projects.detail.instructions = "Server updated"
+        projects.pages = [
+            NotePageSummary(id: "n1", title: "Spec v2", icon: "📘"),
+            NotePageSummary(id: "n2", title: "Notes", icon: nil),
+        ]
+        model.retry()
+        await model.idle()
+
+        XCTAssertTrue(model.state.verified)
+        XCTAssertTrue(model.canEdit)
+        XCTAssertTrue(model.canSave)
+        XCTAssertNil(model.state.loadError)
+        XCTAssertEqual(model.state.instructions, "Server updated")
         XCTAssertEqual(model.state.selected.map(\.id), ["n1"])
         XCTAssertEqual(model.state.selected.first?.title, "Spec v2")
 
-        // mergeProjectSettingsRefresh compares instructions untrimmed (preserving trailing spaces) and handles duplicate page IDs safely.
-        let dupMerged = mergeProjectSettingsRefresh(
-            prevInitial: ChatProjectDetail(id: "p1", name: "Launch", instructions: "Stay brief.", notes: []),
-            currentInstructions: "Stay brief. ",
-            currentSelected: [ChatProjectNote(id: "n1", title: "Old", icon: nil, kind: .note)],
-            freshDetail: ChatProjectDetail(id: "p1", name: "Launch", instructions: "Server changed", notes: []),
-            freshPages: [
-                ChatProjectNote(id: "n1", title: "First", icon: nil, kind: .note),
-                ChatProjectNote(id: "n1", title: "Latest", icon: nil, kind: .note),
-            ],
-            pagesAreLive: true
-        )
-        XCTAssertEqual(dupMerged.instructions, "Stay brief. ")
-        XCTAssertEqual(dupMerged.selected.map(\.title), ["Latest"])
-
         // Mutations update cached project detail immediately.
-        projects.detailGate = nil
-        projects.pagesGate = nil
         let saveErr = await sidebar.saveProjectSettings("p1", ProjectSettingsChanges(instructions: "Saved instructions", noteIds: nil))
         XCTAssertNil(saveErr)
         XCTAssertEqual(sidebar.cachedProjectDetail("p1")?.instructions, "Saved instructions")
@@ -382,41 +440,75 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertNil(sidebar.cachedProjectDetail("p1"))
     }
 
-    func testTrashAndShareCacheHitErrorSuppressionMutationInvalidationAndIdentityClear() async throws {
+    func testTrashAndShareCacheFailureRetryMidFlightMutationRefetchAndIdentityClear() async throws {
         let backend = SwrNotesBackend()
         let vm = NotesViewModel(backend: backend)
         vm.refresh()
         await notesSettle()
 
-        // First open of trash loads and populates cache.
+        // First open of trash loads, verifies, and populates cache.
         vm.openTrash()
         await notesSettle()
         XCTAssertEqual(vm.state.trash?.items?.count, 1)
+        XCTAssertEqual(vm.state.trash?.verified, true)
         XCTAssertEqual(vm.cachedTrash()?.count, 1)
         vm.closeTrash()
 
-        // Second open shows cached items immediately and keeps them if refresh fails.
+        // Case (c): second open shows cached items immediately (unverified), surfaces error on failure, and recovers on retry.
         backend.failTrash = true
         vm.openTrash()
         XCTAssertEqual(vm.state.trash?.items?.count, 1)
+        XCTAssertEqual(vm.state.trash?.verified, false)
+        await notesSettle()
+        XCTAssertNil(vm.state.trash?.items)
+        XCTAssertEqual(vm.state.trash?.verified, false)
+        XCTAssertNotNil(vm.state.trash?.loadError)
+
+        backend.failTrash = false
+        vm.loadTrash()
         await notesSettle()
         XCTAssertEqual(vm.state.trash?.items?.count, 1)
+        XCTAssertEqual(vm.state.trash?.verified, true)
         XCTAssertNil(vm.state.trash?.loadError)
 
-        // Pre-mutation GET must not resurrect restored item.
-        backend.failTrash = false
-        let gate = TestGate()
-        backend.trashGate = gate
+        // Case (d): page trashed elsewhere while trash GET is in flight -> refetches once and applies fresh list.
+        let trashGate = TestGate()
+        backend.trashGate = trashGate
+        let callsBeforeTrash = backend.trashCalls
         vm.loadTrash(preserveExisting: true)
-        await gate.entered()
+        await trashGate.entered()
+        _ = await vm.trashNote("n1")
+        trashGate.open()
+        await notesSettle()
+        XCTAssertEqual(backend.trashCalls, callsBeforeTrash + 2)
+        XCTAssertEqual(vm.state.trash?.verified, true)
+        XCTAssertTrue(vm.state.trash?.items?.contains(where: { $0.id == "n1" }) == true)
+        XCTAssertTrue(vm.cachedTrash()?.contains(where: { $0.id == "n1" }) == true)
+
+        // Rule 2: restore is blocked while refresh is unverified, then succeeds once verified.
+        let restoreGate = TestGate()
+        backend.trashGate = restoreGate
+        vm.loadTrash(preserveExisting: true)
+        await restoreGate.entered()
+        XCTAssertEqual(vm.state.trash?.verified, false)
+        vm.restore("t1")
+        XCTAssertTrue(backend.trashed.contains(where: { $0.id == "t1" }))
+        restoreGate.open()
+        await notesSettle()
+        XCTAssertEqual(vm.state.trash?.verified, true)
         vm.restore("t1")
         await notesSettle()
-        XCTAssertEqual(vm.cachedTrash(), [])
-        gate.open()
-        await notesSettle()
-        XCTAssertEqual(vm.cachedTrash(), [])
+        XCTAssertFalse(vm.state.trash?.items?.contains(where: { $0.id == "t1" }) == true)
+        XCTAssertFalse(vm.cachedTrash()?.contains(where: { $0.id == "t1" }) == true)
 
-        // Share cache hit, sibling invalidation on enabled / excludeFromParent, move/reorder/drop, and trash invalidation.
+        // Nit #8: restore when trashCache was invalidated (nil) does not repopulate an incomplete cache.
+        _ = await vm.trashNote("n1")
+        XCTAssertNil(vm.cachedTrash())
+        vm.restore("n1")
+        await notesSettle()
+        XCTAssertNil(vm.cachedTrash())
+
+        // Share cache hit, sibling invalidation on enabled / excludeFromParent mid-flight refetch, move/reorder/drop, and trash invalidation.
         _ = try await vm.loadShare("n1")
         _ = try await vm.loadShare("child")
         XCTAssertNotNil(vm.cachedShare("n1"))
@@ -425,18 +517,21 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertEqual(vm.cachedShare("n1")?.active, false)
         XCTAssertNil(vm.cachedShare("child"))
 
+        // Case (d): excludeFromParent lands while getShare("grandchild") is in flight -> refetches once and applies/caches fresh share.
         _ = try await vm.loadShare("child")
         _ = try await vm.loadShare("grandchild")
         let excludeGate = TestGate()
         backend.shareGate = excludeGate
-        let staleShare = Task { try await vm.loadShare("grandchild") }
+        let callsBeforeShare = backend.shareCalls
+        let shareLoad = Task { try await vm.loadShare("grandchild") }
         await excludeGate.entered()
-        backend.shareGate = nil
         _ = try await vm.updateShare("child", NoteSharePatch(excludeFromParent: true))
         XCTAssertNil(vm.cachedShare("grandchild"))
         excludeGate.open()
-        _ = try await staleShare.value
-        XCTAssertNil(vm.cachedShare("grandchild"))
+        let freshShare = try await shareLoad.value
+        XCTAssertEqual(backend.shareCalls, callsBeforeShare + 2)
+        XCTAssertTrue(freshShare.excludeFromParent)
+        XCTAssertEqual(vm.cachedShare("grandchild")?.excludeFromParent, true)
 
         _ = try await vm.loadShare("n1")
         _ = await vm.moveToPage("n1", parentId: "p2")

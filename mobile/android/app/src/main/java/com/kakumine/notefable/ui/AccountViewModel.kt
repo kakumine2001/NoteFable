@@ -382,9 +382,13 @@ class AccountViewModel(
     /** 设置窗口打开时读方案和本期用量（网页 PlanSettings 的 loadPlan）。 */
     suspend fun loadPlan(): Result<PlanInfo> {
         val gen = settingsCacheGen
-        val seqAtStart = planMutationSeq
+        var seqAtStart = planMutationSeq
         return try {
-            val plan = profile.plan()
+            var plan = profile.plan()
+            if (gen == settingsCacheGen && seqAtStart != planMutationSeq) {
+                seqAtStart = planMutationSeq
+                plan = profile.plan()
+            }
             if (gen == settingsCacheGen && seqAtStart == planMutationSeq && _state.value.user != null) {
                 cachedPlan = plan
             }
@@ -399,9 +403,13 @@ class AccountViewModel(
     /** 设置窗口打开时读自定义指令（没有设置时是空字符串）。失败时把原因交给界面显示。 */
     suspend fun loadCustomInstructions(): Result<String> {
         val gen = settingsCacheGen
-        val seqAtStart = instructionsMutationSeq
+        var seqAtStart = instructionsMutationSeq
         return try {
-            val text = profile.customInstructions() ?: ""
+            var text = profile.customInstructions() ?: ""
+            if (gen == settingsCacheGen && seqAtStart != instructionsMutationSeq) {
+                seqAtStart = instructionsMutationSeq
+                text = profile.customInstructions() ?: ""
+            }
             if (gen == settingsCacheGen && seqAtStart == instructionsMutationSeq && _state.value.user != null) {
                 cachedCustomInstructions = text
             }

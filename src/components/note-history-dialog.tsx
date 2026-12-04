@@ -222,7 +222,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
     setDetail({ status: "loading" });
     jsonRequest(`/api/pages/${noteId}/revisions/${id}`)
       .then(({ response, data }) => {
-        if (request !== requested.current) return;
+        if (request !== requested.current || epoch !== getDialogCacheEpoch()) return;
         if (!response.ok) { setDetail({ status: "error", message: failure(data, msg("Could not load this version.")) }); return; }
         const loaded = data.revision as NoteRevisionDetail;
         details.current.set(id, loaded);
@@ -239,7 +239,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
     const epoch = getDialogCacheEpoch();
     jsonRequest(`/api/pages/${noteId}/revisions/${initialSelectedId}`)
       .then(({ response, data }) => {
-        if (request !== requested.current) return;
+        if (request !== requested.current || epoch !== getDialogCacheEpoch()) return;
         if (!response.ok) { setDetail({ status: "error", message: failure(data, msg("Could not load this version.")) }); return; }
         const loaded = data.revision as NoteRevisionDetail;
         details.current.set(initialSelectedId, loaded);
@@ -255,7 +255,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
     const epoch = getDialogCacheEpoch();
     jsonRequest(`/api/pages/${noteId}/revisions`)
       .then(({ response, data }) => {
-        if (cancelled) return;
+        if (cancelled || epoch !== getDialogCacheEpoch()) return;
         if (!response.ok) {
           if (listRef.current.status !== "ready") setList({ status: "error", message: failure(data, msg("Could not load the history.")) });
           return;

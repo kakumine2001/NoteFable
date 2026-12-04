@@ -125,34 +125,6 @@ fun projectSettingsDismissStep(busy: Boolean, dirty: Boolean): ProjectSettingsDi
 /** 想关的次数（底栏确认的晃动）。改动全撤回后归零，免得再改一个字时没想关也出确认（网页 projectSettingsAttention）。 */
 fun projectSettingsAttention(attention: Int, dirty: Boolean): Int = if (dirty) attention else 0
 
-/** 后台刷新项目设置与页面列表后的合并结果：保留用户未保存的编辑与勾选，并剔除已被删除的页面。 */
-data class ProjectSettingsMerged(
-    val detail: ChatProjectDetail,
-    val pages: List<ChatProjectNote>,
-    val instructions: String,
-    val selected: List<ChatProjectNote>,
-)
-
-fun mergeProjectSettingsRefresh(
-    prevInitial: ChatProjectDetail?,
-    currentInstructions: String,
-    currentSelected: List<ChatProjectNote>,
-    freshDetail: ChatProjectDetail,
-    freshPages: List<ChatProjectNote>,
-    pagesAreLive: Boolean = true,
-): ProjectSettingsMerged {
-    val liveById = freshPages.associateBy { it.id }
-    val instructionsEdited = prevInitial != null && currentInstructions != (prevInitial.instructions ?: "")
-    val selectedEdited = prevInitial != null && currentSelected.map { it.id } != prevInitial.notes.map { it.id }
-    val instructions = if (instructionsEdited) currentInstructions else (freshDetail.instructions ?: "")
-    val selected = when {
-        selectedEdited -> if (pagesAreLive) currentSelected.mapNotNull { liveById[it.id] } else currentSelected
-        pagesAreLive -> freshDetail.notes.mapNotNull { liveById[it.id] }
-        else -> freshDetail.notes
-    }
-    return ProjectSettingsMerged(freshDetail, freshPages, instructions, selected)
-}
-
 private const val MAX_CACHED_PROJECT_DETAILS = 40
 
 /**
