@@ -23,7 +23,7 @@ describe("owned list reordering", () => {
     expect(mocks.sql).toHaveBeenCalledTimes(1); // Only the advisory lock, no update.
     expect(mocks.find.mock.calls[0][0].where).toEqual({ userId: "mine", deletedAt: null }); // ゴミ箱のノートは並べ替えの対象にしない。
   });
-  it("moves a note and its subtree into the target's unified project and prunes redundant ChatProjectNote links", async () => {
+  it("moves a note and its subtree into the target's unified project without deleting explicit ChatProjectNote links", async () => {
     mocks.find.mockResolvedValue([
       { id: "a", position: 1, projectId: null, parentId: null },
       { id: "c1", position: 2, projectId: null, parentId: "a" },
@@ -37,7 +37,7 @@ describe("owned list reordering", () => {
       { id: "b", position: 2 },
       { id: "a", position: 3, groupId: "proj-1", projectId: "proj-1", parentId: null },
     ]);
-    expect(mocks.deleteLinks).toHaveBeenCalledWith({ where: { projectId: "proj-1", noteId: { in: ["a", "c1"] } } });
+    expect(mocks.deleteLinks).not.toHaveBeenCalled();
   });
   it("pinning by drag retains project membership and keeps every owned row", async () => {
     mocks.find.mockResolvedValue([{ id: "a", position: 1, pinned: false, projectId: null }, { id: "b", position: 2, pinned: true, projectId: "p" }]);

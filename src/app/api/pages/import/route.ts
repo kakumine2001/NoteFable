@@ -76,7 +76,7 @@ export async function POST(request: Request) {
     });
 
     const pages = await prisma.$transaction(async (tx) => {
-      if (resolvedGroupId && typeof tx.$queryRaw === "function") {
+      if (resolvedGroupId) {
         await lockOwnedProject(tx, user.id, resolvedGroupId);
       }
       const created = [];

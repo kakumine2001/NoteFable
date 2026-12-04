@@ -136,7 +136,7 @@ describe("loading a project's context", () => {
     expect(query.select.pages.select).toEqual({ id: true, kind: true, title: true });
     expect(mocks.findPages).toHaveBeenCalledTimes(1);
     expect(mocks.findPages).toHaveBeenCalledWith({
-      where: { id: { in: ["own1", "own2"] }, userId: "mine", deletedAt: null },
+      where: { id: { in: ["own1", "own2"] }, userId: "mine", projectId: "p1", deletedAt: null },
       select: { id: true, kind: true, title: true, blocks: true, canvas: { select: { segments: true } } },
     });
     expect(context).toEqual({

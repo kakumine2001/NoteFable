@@ -4,7 +4,7 @@ import { blocksToMarkdown } from "@/lib/note-markdown";
 import { loadEmbeddedWhiteboardMeta } from "@/lib/note-whiteboards";
 import { isCanvasKind, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
-import { extractNoteWhiteboardPageIds, type WhiteboardMetaMap } from "@/lib/whiteboard/frames";
+import { extractNoteWhiteboardPageIds, type WhiteboardEmbedMeta, type WhiteboardMetaMap } from "@/lib/whiteboard/frames";
 import { MAX_PROJECT_NOTES } from "@/types/chat";
 
 // プロジェクトの共通指示・参照ページ（手動リンク＋プロジェクト内ページ）・アップロード済み資料を、チャットのシステム指示に渡す形にする。
@@ -70,7 +70,7 @@ type RawContextPage = RawContextPageMeta & {
 async function collectWhiteboardMeta(
   userId: string,
   pages: RawContextPage[],
-  target: Map<string, ReturnType<WhiteboardMetaMap["get"]> extends infer V ? Exclude<V, undefined> : never>,
+  target: Map<string, WhiteboardEmbedMeta>,
 ) {
   const blocksToLoad = pages
     .filter((page) => pageKindOf(page) === "note" && extractNoteWhiteboardPageIds(page.blocks).some((wbId) => !target.has(wbId)))
@@ -120,7 +120,7 @@ export async function loadProjectContext(userId: string, projectId: string): Pro
   let hasMorePages = rawOwnPages.length > MAX_CONTEXT_PROJECT_PAGES;
   const ownPageMetas = rawOwnPages.slice(0, MAX_CONTEXT_PROJECT_PAGES).filter((page) => !seenIds.has(page.id));
 
-  const whiteboards: WhiteboardMetaMap = new Map();
+  const whiteboards = new Map<string, WhiteboardEmbedMeta>();
   await collectWhiteboardMeta(userId, linkedPages, whiteboards);
 
   let remaining = MAX_CONTEXT_TOTAL_CHARS;
@@ -139,7 +139,7 @@ export async function loadProjectContext(userId: string, projectId: string): Pro
     const batch = ownPageMetas.slice(ownIndex, ownIndex + CONTEXT_PAGE_BODY_BATCH_SIZE);
     ownIndex += batch.length;
     const rows = await prisma.notePage.findMany({
-      where: { id: { in: batch.map((page) => page.id) }, userId, deletedAt: null },
+      where: { id: { in: batch.map((page) => page.id) }, userId, projectId, deletedAt: null },
       select: { id: true, kind: true, title: true, blocks: true, canvas: { select: { segments: true } } },
     });
     const byId = new Map<string, RawContextPage>(rows.map((row) => [row.id, row]));

@@ -1,4 +1,5 @@
 import type { PlanInfo } from "@/lib/billing-client";
+import { pageProjectId } from "@/lib/list-order";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import type { AccountUser } from "@/lib/user-profile";
 import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
@@ -75,13 +76,13 @@ function toPickerPage(page: {
   updatedAt?: string;
 }): CachedPickerPage {
   const hasProject = page.projectId !== undefined || page.groupId !== undefined;
-  const projectId = page.projectId !== undefined ? page.projectId : page.groupId;
+  const projectId = pageProjectId(page);
   return {
     id: page.id,
     kind: page.kind ?? "note",
     title: page.title,
     icon: page.icon ?? null,
-    ...(hasProject ? { groupId: projectId ?? null, projectId: projectId ?? null } : {}),
+    ...(hasProject ? { groupId: projectId, projectId } : {}),
     ...(page.updatedAt !== undefined ? { updatedAt: page.updatedAt } : {}),
   };
 }
@@ -208,7 +209,7 @@ export function onCachedPageCreated(page: Pick<NotePageSummary, "id" | "kind" | 
       ? workspacePages.map((entry, i) => (i === index ? next : entry))
       : [next, ...workspacePages];
   }
-  const projectId = page.projectId ?? page.groupId ?? null;
+  const projectId = pageProjectId(page);
   if (projectId) projectDetails.delete(projectId);
   if (trashItems) {
     const filtered = trashItems.filter((item) => item.id !== page.id);
@@ -225,15 +226,14 @@ export function onCachedPageUpdated(page: Pick<NotePageSummary, "id" | "kind" | 
     if (index >= 0) {
       const current = workspacePages[index];
       const hasProject = page.projectId !== undefined || page.groupId !== undefined;
-      const projectId = page.projectId !== undefined ? page.projectId : page.groupId;
-      const next: CachedPickerPage = {
+      const next: CachedPickerPage = toPickerPage({
         ...current,
         kind: page.kind ?? current.kind,
         title: page.title,
         icon: page.icon ?? null,
-        ...(hasProject ? { groupId: projectId ?? null, projectId: projectId ?? null } : {}),
+        ...(hasProject ? { groupId: pageProjectId(page), projectId: pageProjectId(page) } : {}),
         ...(page.updatedAt !== undefined ? { updatedAt: page.updatedAt } : {}),
-      };
+      });
       workspacePages = workspacePages.map((entry, i) => (i === index ? next : entry));
     }
   }
@@ -301,7 +301,7 @@ export function onCachedProjectChanged(detail: ProjectsChangedDetail) {
     projectDetails.delete(detail.projectId);
     if (workspacePages) {
       workspacePages = workspacePages.map((entry) => {
-        const currentProjectId = entry.projectId ?? entry.groupId ?? null;
+        const currentProjectId = pageProjectId(entry);
         return currentProjectId === detail.projectId ? { ...entry, groupId: null, projectId: null } : entry;
       });
     }

@@ -698,7 +698,7 @@ export function useNotePages(
       const currentById = new Map(pagesRef.current.map((page) => [page.id, page]));
       const extra = createdWhileLoading.current
         .filter((page) => !known.has(page.id))
-        .map((page) => currentById.get(page.id) ?? page);
+        .map((page) => withPageProject(currentById.get(page.id) ?? page));
       createdWhileLoading.current = [];
       const merged = extra.length ? [...extra, ...data.pages].sort(byPosition) : data.pages;
       pagesRef.current = merged;
@@ -1107,7 +1107,8 @@ export function useNotePages(
       if (!loaded.current) createdWhileLoading.current.push(page);
       const queue = install(page);
       runTransition(() => upsertSummary(page), "list");
-      if (page.groupId || page.projectId) dispatchProjectsChanged({ source: "workspace", action: "pages-moved", projectId: page.projectId ?? page.groupId ?? undefined });
+      const createdProjectId = pageProjectId(page);
+      if (createdProjectId) dispatchProjectsChanged({ source: "workspace", action: "pages-moved", projectId: createdProjectId });
       ++navigation.current;
       pendingId.current = null;
       setOpeningId(null);
@@ -1314,7 +1315,7 @@ export function useNotePages(
       const positions = new Map(items.map((item) => [item.id, item.position]));
       runTransition(() => setPages((current) => [...current.filter((page) => !copies.some((copy) => copy.id === page.id)), ...copies]
         .map((page) => positions.has(page.id) ? { ...page, position: positions.get(page.id) } : page).sort(byPosition)), "list");
-      if (copies.some((copy) => copy.groupId || copy.projectId)) dispatchProjectsChanged({ source: "workspace", action: "pages-moved" });
+      if (copies.some((copy) => pageProjectId(copy))) dispatchProjectsChanged({ source: "workspace", action: "pages-moved" });
       actionBusy.current = false;
       await select(data.page.id);
       return true;

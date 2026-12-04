@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   findGroup: vi.fn(),
+  queryRaw: vi.fn(),
   createPage: vi.fn(),
   schedule: vi.fn(),
 }));
@@ -12,6 +13,7 @@ vi.mock("@/lib/prisma", () => {
   const prisma: Record<string, unknown> = {
     chatProject: { findFirst: mocks.findGroup },
     notePage: { create: mocks.createPage },
+    $queryRaw: mocks.queryRaw,
   };
   prisma.$transaction = async (fn: (tx: unknown) => unknown) => fn(prisma);
   return { databaseSchema: "notefable", prisma };
@@ -31,6 +33,7 @@ describe("POST /api/pages/import", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.findGroup.mockResolvedValue({ id: "g1" });
+    mocks.queryRaw.mockResolvedValue([{ id: "g1" }]);
     mocks.createPage.mockImplementation(async ({ data }: { data: { title: string; projectId: string | null } }) => ({
       id: `page-${data.title}`,
       title: data.title,
@@ -94,11 +97,16 @@ describe("POST /api/pages/import", () => {
     expect(mocks.createPage).not.toHaveBeenCalled();
 
     mocks.findGroup.mockResolvedValueOnce({ id: "g1" });
+    mocks.queryRaw.mockResolvedValueOnce([{ id: "g1" }]);
     const ok = await POST(jsonRequest({
       groupId: "g1",
       files: [{ name: "a.md", markdown: "hello" }],
     }));
     expect(ok.status).toBe(201);
+    const lockSql = mocks.queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(lockSql.sql).toContain('"notefable"."ChatProject"');
+    expect(lockSql.sql).toContain("FOR KEY SHARE");
+    expect(lockSql.values).toEqual(["g1", "user-1"]);
     expect(mocks.createPage.mock.calls[0][0].data.projectId).toBe("g1");
     expect((await ok.json()).pages[0]).toMatchObject({ groupId: "g1", projectId: "g1" });
   });
