@@ -74,6 +74,7 @@ struct ChatTopBar: View {
                             NFGlassIconButton(Lucide.plus, label: L("new_chat"), size: NFChromeMetrics.control, iconSize: 20) {
                                 app.chat.newChat()
                             }
+                            .accessibilityIdentifier("chat.newChatButton")
                         }
                         if let session {
                             moreButton(session)

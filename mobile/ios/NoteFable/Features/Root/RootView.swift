@@ -147,9 +147,10 @@ struct RootView: View {
 
     @ViewBuilder
     private func mainTabs(hideTabBar: Bool) -> some View {
+        // 系统标签栏点已选中的标签时也会写这个绑定：聊天标签再点一下开新聊天（`AppRouter.tabBarTapped`）。
         let tabSelection = Binding<AppTab>(
             get: { router.selectedTab },
-            set: { router.selectTab($0) }
+            set: { router.tabBarTapped($0) }
         )
         if #available(iOS 18.0, *) {
             let searchRole: TabRole = {

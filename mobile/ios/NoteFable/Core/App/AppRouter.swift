@@ -29,7 +29,15 @@ final class AppRouter {
     /// 侧栏当前是否可见（宽屏常驻展开，或窄屏抽屉打开）。
     var isSidebarVisible: Bool { sidebarDocked ? dockedSidebarVisible : drawerOpen }
     /// 当前底部标签页。
-    var selectedTab: AppTab = .chat
+    var selectedTab: AppTab = .chat {
+        didSet { if oldValue != selectedTab { tabChangedAt = uptime() } }
+    }
+    /// 上一次换标签页的时刻（`uptime` 的读数；`tabBarTapped` 用来分辨“再点一下”和同一次点按的重复回调）。
+    @ObservationIgnored private var tabChangedAt: TimeInterval = -.infinity
+    /// 只往前走的时钟（秒），不跟着系统时间的调整变；测试里换成自己的。
+    @ObservationIgnored private let uptime: () -> TimeInterval
+    /// 刚切到聊天标签后的这段时间里，再来的“选中聊天”不算再点一下。
+    static let reselectGrace: TimeInterval = 0.5
     /// 设置（登录后点侧栏的账号行）。
     var settingsOpen = false
     private(set) var settingsInitialPage: SettingsPage?
@@ -47,8 +55,9 @@ final class AppRouter {
     /// 每次导航动作递增，确保延迟完成的异步新建项目聊天不会覆盖用户后续的新切换（如打开笔记）。
     private var navigationEpoch = 0
 
-    init(app: AppEnvironment) {
+    init(app: AppEnvironment, uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.app = app
+        self.uptime = uptime
     }
 
     /// 开始接收外部链接（`ChatViewModel.linkRequests`）。重复调用无效。
@@ -132,6 +141,21 @@ final class AppRouter {
                     self?.selectedTab = .workspace
                 }
             }
+        }
+    }
+
+    /// 标签栏上点了一下（系统 `TabView` 的选中回调；点已经选中的标签也会来）。
+    /// 聊天标签显示着时再点一下 = 开新聊天（iOS 惯例：再点当前标签回到起点；和侧栏的“新聊天”同一个动作），
+    /// 其余和 `selectTab` 一样。刚切过来的 `reselectGrace` 内不算：一次点按被系统报两次时，不能把刚切回来的聊天换掉。
+    func tabBarTapped(_ tab: AppTab) {
+        let reselectedChat = tab == .chat
+            && selectedTab == .chat
+            && app.notes.state.workspace == .chat
+            && uptime() - tabChangedAt >= Self.reselectGrace
+        if reselectedChat {
+            openNewChat()
+        } else {
+            selectTab(tab)
         }
     }
 

@@ -275,6 +275,56 @@ final class AppEnvironmentTests: XCTestCase {
         await eventually { environment.notes.state.workspace == .chat && router.selectedTab == .chat }
     }
 
+    func testTappingTheShownChatTabAgainStartsANewChat() async throws {
+        let environment = try makeEnvironment()
+        let router = AppRouter(app: environment)
+        environment.chat.openSession("s1")
+        XCTAssertEqual(environment.chat.state.activeSessionId, "s1")
+        router.openDrawer()
+
+        router.tabBarTapped(.chat)
+        XCTAssertEqual(router.selectedTab, .chat)
+        XCTAssertNil(environment.chat.state.activeSessionId)
+        XCTAssertFalse(router.drawerOpen)
+
+        // 项目页开着时再点一下：回到空白的新聊天。
+        router.openProjectsOverview()
+        XCTAssertEqual(environment.sidebar.state.surface, .overview)
+        router.tabBarTapped(.chat)
+        XCTAssertNil(environment.sidebar.state.surface)
+        XCTAssertNil(environment.chat.state.activeSessionId)
+    }
+
+    func testSwitchingBackToTheChatTabKeepsTheOpenChat() async throws {
+        let environment = try makeEnvironment()
+        var clock: TimeInterval = 100
+        let router = AppRouter(app: environment, uptime: { clock })
+        environment.chat.openSession("s1")
+
+        router.tabBarTapped(.search)
+        XCTAssertEqual(router.selectedTab, .search)
+        router.tabBarTapped(.chat)
+        XCTAssertEqual(router.selectedTab, .chat)
+        XCTAssertEqual(environment.chat.state.activeSessionId, "s1")
+
+        router.tabBarTapped(.workspace)
+        await eventually { environment.notes.state.workspace == .notes && router.selectedTab == .workspace }
+        router.tabBarTapped(.chat)
+        await eventually { environment.notes.state.workspace == .chat && router.selectedTab == .chat }
+        // 同一次点按被报了两次（刚切过来）：不算再点一下，聊天还在。
+        router.tabBarTapped(.chat)
+        XCTAssertEqual(environment.chat.state.activeSessionId, "s1")
+
+        clock += AppRouter.reselectGrace - 0.01
+        router.tabBarTapped(.chat)
+        XCTAssertEqual(environment.chat.state.activeSessionId, "s1")
+
+        // 停了一会儿再点：开新聊天。
+        clock += 0.02
+        router.tabBarTapped(.chat)
+        XCTAssertNil(environment.chat.state.activeSessionId)
+    }
+
     func testProjectNewChatFromOpenNoteSavesBeforeCreatingChat() async throws {
         let environment = try makeEnvironment()
         let router = AppRouter(app: environment)

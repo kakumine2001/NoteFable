@@ -91,6 +91,7 @@ private struct ChatHero: View {
                     .foregroundStyle(Sm.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("chat.emptyTitle")
             }
             Text(L("empty_hint"))
                 .font(.nf(17))
