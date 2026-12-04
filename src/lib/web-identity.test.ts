@@ -1,16 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  accountIdentityKey,
-  clearIdentityEstablished,
   consumeAuthRedirectPending,
   getIdentityRevision,
   hasEstablishedIdentity,
   IDENTITY_CHANGE_STORAGE_KEY,
   markAuthRedirectPending,
   markIdentityEstablished,
-  notifyIdentityChanged,
+  notifyOtherTabsIdentityChanged,
   resetWebIdentityForTests,
-  subscribeIdentityChange,
+  subscribeCrossTabIdentityChange,
   subscribeIdentityReady,
 } from "./web-identity";
 
@@ -78,82 +76,48 @@ describe("web-identity", () => {
     expect(readySpy).toHaveBeenCalledTimes(1);
     expect(cookieWrites).toEqual([]);
 
-    // Repeated call is idempotent and does not re-notify.
+    // Repeated call is idempotent.
     markIdentityEstablished(rev);
     expect(readySpy).toHaveBeenCalledTimes(1);
-
-    clearIdentityEstablished();
-    expect(hasEstablishedIdentity()).toBe(false);
-    expect(readySpy).toHaveBeenCalledTimes(2);
-    expect(cookieWrites).toEqual([]);
-
-    // A stale response started before clearIdentityEstablished() cannot re-mark identity established.
-    markIdentityEstablished(rev);
-    expect(hasEstablishedIdentity()).toBe(false);
-    expect(readySpy).toHaveBeenCalledTimes(2);
     unsub();
   });
 
-  it("rejects stale markIdentityEstablished after a cross-tab storage auth event and notifies ready/change subscribers", () => {
+  it("broadcasts cross-tab auth changes via localStorage, clears established state on storage events, and rejects stale revisions", () => {
     const { fakeWindow, localMap } = installFakeDom();
-    const onChange = vi.fn();
+    const onCrossTab = vi.fn();
     const onReady = vi.fn();
-    const unsubChange = subscribeIdentityChange(onChange);
+    const unsubChange = subscribeCrossTabIdentityChange(onCrossTab);
     const unsubReady = subscribeIdentityReady(onReady);
 
     const revBefore = getIdentityRevision();
     markIdentityEstablished(revBefore);
     onReady.mockClear();
 
-    notifyIdentityChanged();
-    expect(onChange).toHaveBeenLastCalledWith({ reloading: false });
-    expect(onChange).toHaveBeenCalledTimes(1);
+    // notifyOtherTabsIdentityChanged writes localStorage without invoking same-tab listeners.
+    notifyOtherTabsIdentityChanged();
+    expect(onCrossTab).not.toHaveBeenCalled();
     expect(localMap.has(IDENTITY_CHANGE_STORAGE_KEY)).toBe(true);
-
-    notifyIdentityChanged({ reloading: true });
-    expect(onChange).toHaveBeenLastCalledWith({ reloading: true });
-    expect(onChange).toHaveBeenCalledTimes(2);
-
-    const prevToken = localMap.get(IDENTITY_CHANGE_STORAGE_KEY);
-    notifyIdentityChanged({ crossTabOnly: true });
-    expect(onChange).toHaveBeenCalledTimes(2);
-    expect(localMap.get(IDENTITY_CHANGE_STORAGE_KEY)).not.toBe(prevToken);
 
     // Unrelated storage key does nothing.
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: "other-key" }));
-    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onCrossTab).not.toHaveBeenCalled();
 
-    // Cross-tab auth change synchronously clears in-memory flag, bumps revision, and notifies subscribers.
+    // Cross-tab storage event clears in-memory flag, bumps revision, and notifies listeners.
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    expect(onChange).toHaveBeenCalledTimes(3);
-    expect(onChange).toHaveBeenLastCalledWith({ reloading: false });
+    expect(onCrossTab).toHaveBeenCalledTimes(1);
     expect(hasEstablishedIdentity()).toBe(false);
     expect(onReady).toHaveBeenCalledTimes(1);
 
-    // A slow in-flight /api/sessions started before the cross-tab sign-out cannot write established back.
+    // A stale response started before the cross-tab auth change cannot write established back.
     markIdentityEstablished(revBefore);
     expect(hasEstablishedIdentity()).toBe(false);
 
-    // A new request started after the reset succeeds and establishes identity again.
+    // A fresh request started after the event can establish identity again.
     markIdentityEstablished(getIdentityRevision());
     expect(hasEstablishedIdentity()).toBe(true);
 
     unsubChange();
     unsubReady();
-  });
-
-  it("binds cross-tab storage listener even when only subscribeIdentityReady is used", () => {
-    const { fakeWindow } = installFakeDom();
-    const onReady = vi.fn();
-    const unsub = subscribeIdentityReady(onReady);
-
-    markIdentityEstablished(getIdentityRevision());
-    onReady.mockClear();
-
-    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    expect(hasEstablishedIdentity()).toBe(false);
-    expect(onReady).toHaveBeenCalledTimes(1);
-    unsub();
   });
 
   it("tracks one-shot OAuth redirect pending flag in sessionStorage", () => {
@@ -162,16 +126,5 @@ describe("web-identity", () => {
     markAuthRedirectPending();
     expect(consumeAuthRedirectPending()).toBe(true);
     expect(consumeAuthRedirectPending()).toBe(false);
-  });
-
-  it("derives stable account identity keys across profile edits and distinct keys across accounts", () => {
-    expect(accountIdentityKey(null)).toBeNull();
-    expect(accountIdentityKey({ user: null })).toBe("anonymous");
-    expect(accountIdentityKey({ user: { email: "a@example.com", googleName: "Alice" } }))
-      .toBe("user:account:a@example.com");
-    expect(accountIdentityKey({ user: { email: "b@example.com", googleName: "Bob" } }))
-      .not.toBe(accountIdentityKey({ user: { email: "a@example.com", googleName: "Alice" } }));
-    expect(accountIdentityKey({ user: { appleProfile: true, email: null, googleName: null } }))
-      .toBe("user:apple:");
   });
 });

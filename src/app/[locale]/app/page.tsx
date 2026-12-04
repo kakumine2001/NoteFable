@@ -72,10 +72,9 @@ import { recentPages } from "@/lib/notes-home-text";
 import { clampSplitRatio, DEFAULT_SPLIT_RATIO, loadSplitPreference, saveSplitPreference, SPLIT_VIEW_MEDIA_QUERY } from "@/lib/split-view";
 import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
 import { useNotePages } from "@/lib/use-note-pages";
-import { useAccount } from "@/lib/account-store";
 import { isTouchPrimaryDevice, planTouchEditorWarmupKinds, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
-import { accountIdentityKey, getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeIdentityReady } from "@/lib/web-identity";
+import { getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeIdentityReady } from "@/lib/web-identity";
 import { applyActivityEvent } from "@/lib/chat-activity";
 import { createUploadFile, formatUploadSize, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
@@ -188,8 +187,6 @@ function computeNotesList() {
 
 export default function Home() {
   const { t, dir, locale } = useI18n();
-  const { account } = useAccount();
-  const identityKey = accountIdentityKey(account);
   const [identityReady, setIdentityReady] = useState(false);
   useEffect(() => {
     const sync = () => setIdentityReady(hasEstablishedIdentity());
@@ -206,36 +203,29 @@ export default function Home() {
   const splitPageIdRef = useRef<string | null>(null);
   const splitShellRef = useRef<HTMLDivElement>(null);
   const splitActive = workspaceView === "chat" && isSplitViewport && splitOpen;
-  const notes = useNotePages(workspaceView === "pages" || (splitActive && identityReady), {
-    identityReady,
-    identityKey,
-    locale,
-  });
-  const { prefetchList } = notes;
-  // チャット表示のまま初回描画と識別子確立が終わった空き時間に、ワークスペースのページ一覧を裏で先読みする（省データ回線はスキップ）。
+  const notes = useNotePages(workspaceView === "pages" || splitActive, { locale });
+  const { preloadList } = notes;
+  // チャット表示のまま最初の API 応答で識別子が確立した後の空き時間に、ワークスペースのページ一覧を裏で先読みする（省データ回線はスキップ）。
   useEffect(() => {
     if (workspaceView === "pages" || splitActive || !identityReady) return;
     return scheduleIdleTask(() => {
-      void prefetchList();
+      void preloadList();
     }, { delayMs: 400, timeoutMs: 4000, fallbackDelayMs: 1200 });
-  }, [workspaceView, splitActive, identityReady, prefetchList]);
-  // 絵文字ピッカー本体（+ 選択中の言語キーワード）は初回描画と識別子確立が終わった空き時間に先読みする（省データ回線はスキップ）。
-  useEffect(() => {
-    if (!identityReady) return;
-    return scheduleIdleTask(() => {
-      void preloadEmojiPicker(locale);
-    }, { delayMs: 800, timeoutMs: 5000, fallbackDelayMs: 1800 });
-  }, [identityReady, locale]);
+  }, [workspaceView, splitActive, identityReady, preloadList]);
+  // 絵文字ピッカー本体（+ 選択中の言語キーワード）は初回描画のあとの空き時間に先読みする（省データ回線はスキップ）。
+  useEffect(() => scheduleIdleTask(() => {
+    void preloadEmojiPicker(locale);
+  }, { delayMs: 800, timeoutMs: 5000, fallbackDelayMs: 1800 }), [locale]);
   // ノートエディター先読み後に言語を切り替えた場合も、新しい言語の BlockNote 辞書を先に読んでおく。
   useEffect(() => {
     if (isPageEditorPreloaded("note")) preloadPageEditor("note", locale);
   }, [locale]);
-  // タッチ端末（スマホ・タブレット）は行のホバー先読みが走らないため、識別子確立後のワークスペース表示中の空き時間に
+  // タッチ端末（スマホ・タブレット）は行のホバー先読みが走らないため、ワークスペース表示中の空き時間に
   // 実際に持っている種類（ホワイトボード・スライド・ノート）のエディターを 1 つずつ時間差で温める。
   const touchWarmupKey = useMemo(() => {
-    if (!identityReady || (workspaceView !== "pages" && !splitActive) || notes.listLoading) return "";
+    if ((workspaceView !== "pages" && !splitActive) || notes.listLoading) return "";
     return planTouchEditorWarmupKinds(notes.pages).join(",");
-  }, [identityReady, workspaceView, splitActive, notes.listLoading, notes.pages]);
+  }, [workspaceView, splitActive, notes.listLoading, notes.pages]);
   useEffect(() => {
     if (!touchWarmupKey || !isTouchPrimaryDevice()) return;
     const kinds = touchWarmupKey.split(",") as PageKind[];
@@ -623,19 +613,15 @@ export default function Home() {
   const activeHubProject = projectSurface?.kind === "hub"
     ? (chatProjects.find((project) => project.id === projectSurface.projectId) as ChatProjectSummary | undefined) ?? null
     : null;
-  const chatProjectsLoadedRef = useRef(false);
   useEffect(() => {
-    if (chatProjectsLoadedRef.current || !identityReady) return;
     const controller = new AbortController();
     const started=projectSync.current.mark();
     void fetch("/api/chat-projects", {signal:controller.signal,cache:"no-store"}).then(async response=>{
       if (!response.ok) throw new Error();
-      const data=await response.json();
-      chatProjectsLoadedRef.current = true;
-      setChatProjects(projectSync.current.reconcile(data.projects,started));
+      const data=await response.json(); setChatProjects(projectSync.current.reconcile(data.projects,started));
     }).catch(()=>{if(!controller.signal.aborted) setChatProjectError(msg("Could not load projects. Refresh to retry."));});
     return ()=>controller.abort();
-  }, [identityReady]);
+  }, []);
   // 一覧の件数だけを取り直す（ノートをゴミ箱へ入れた・戻したあと用）。失敗しても今の表示は変えない。
   function refreshChatProjects() {
     const started = projectSync.current.mark();
@@ -2293,29 +2279,13 @@ export default function Home() {
     });
   }, []);
 
-  const loadSessionsRef = useRef(loadSessions);
   useEffect(() => {
-    loadSessionsRef.current = loadSessions;
-  });
-  const sessionsInitialStartedRef = useRef(false);
-  useEffect(() => {
-    if (sessionsInitialStartedRef.current) return;
-    const inPagesUrl = new URL(window.location.href).searchParams.get("view") === "pages";
-    // 新規匿名訪問者が ?view=pages で直開きしたときは、まず GET /api/pages の 1 リクエストだけで匿名 Cookie を確立し、
-    // その後にセッション一覧を読む（二重のデバイス ID 発行を防ぐ）。チャット表示へ移った場合はすぐ読む。
-    if (!identityReady && !hasEstablishedIdentity() && inPagesUrl) return;
     // 初回表示時は会話本文を読み込まず、サイドバーのセッション一覧だけ取得する。
     // 本文はユーザーがセッションを選んだ時に遅延取得する。
-    let cancelled = false;
     queueMicrotask(() => {
-      if (cancelled || sessionsInitialStartedRef.current) return;
-      sessionsInitialStartedRef.current = true;
-      void loadSessionsRef.current();
+      void loadSessions();
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [identityReady, workspaceView]);
+  }, []);
 
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
@@ -2775,7 +2745,7 @@ export default function Home() {
   // 空の会話の絵と書き出しの候補は、履歴を読んでいるあいだは出さない。
   const historyPending = historyPendingId !== null && historyPendingId === activeSessionId;
   const historyReady = !historyPending && (!activeSessionId || activeSessionId !== historyFailedId);
-  const recentNoteCards = workspaceView === "chat" && emptyState && historyReady && sessionsReady && identityReady && (
+  const recentNoteCards = workspaceView === "chat" && emptyState && historyReady && sessionsReady && (
     <ChatRecentNotes selected={attachedPages} disabled={Boolean(uploadProgress)} lastEditor={notes.active}
       onToggle={(page) => {
         setAttachedPages((list) => toggleAttachedPage(list, page));

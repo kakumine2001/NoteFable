@@ -6,7 +6,7 @@ import {
   IDENTITY_CHANGE_STORAGE_KEY,
   markAuthRedirectPending,
   resetWebIdentityForTests,
-  subscribeIdentityChange,
+  subscribeCrossTabIdentityChange,
 } from "./web-identity";
 
 const base: AccountUser = {
@@ -244,7 +244,7 @@ describe("account store", () => {
     resetWebIdentityForTests();
     markAuthRedirectPending();
     const sameTabSpy = vi.fn();
-    const unsub = subscribeIdentityChange(sameTabSpy);
+    const unsub = subscribeCrossTabIdentityChange(sameTabSpy);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ configured: true, user: base })));
     loadAccount();
     await tick();

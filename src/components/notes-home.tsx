@@ -12,7 +12,6 @@ import type { NoteGroupSummary, NotePageSummary } from "@/types/notes";
 import { useI18n } from "@/components/i18n-provider";
 import { isDataSaverConnection, isTouchPrimaryDevice, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
 import { preloadPageEditor } from "@/lib/preload-editor";
-import { hasEstablishedIdentity } from "@/lib/web-identity";
 import { greetingFor, recentPages, relativeTime } from "@/lib/notes-home-text";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -83,16 +82,16 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   const showImportMarkdown = Boolean(onImport) && showsImportMarkdownForFilter(activeFilter);
   const showImportPptx = Boolean(onImportPptx) && showsImportPowerPointForFilter(kinds, activeFilter);
   const creatableKindsKey = kinds.join(",");
-  // タッチ端末で「Whiteboards / Slides / Notes」タブを切り替えたとき、識別子確立後ならその種類のエディターを空き時間に軽く温める。
+  // タッチ端末で「Whiteboards / Slides / Notes」タブを切り替えたとき、その種類のエディターを空き時間に軽く温める。
   useEffect(() => {
-    if (!activeFilter || !isTouchPrimaryDevice() || !hasEstablishedIdentity()) return;
+    if (!activeFilter || !isTouchPrimaryDevice()) return;
     return scheduleIdleTask(() => {
       preloadPageEditor(activeFilter, locale);
     }, { delayMs: 150, timeoutMs: 3000, fallbackDelayMs: 600 });
   }, [activeFilter, locale]);
-  // モバイルの「+」作成メニューが開いたとき、識別子確立後なら一覧に出ている種類のエディターを空き時間に時間差で温める。
+  // モバイルの「+」作成メニューが開いたとき、一覧に出ている種類のエディターを空き時間に時間差で温める。
   useEffect(() => {
-    if (!plusMenu || !plusOpensMenu || !isTouchPrimaryDevice() || !hasEstablishedIdentity()) return;
+    if (!plusMenu || !plusOpensMenu || !isTouchPrimaryDevice()) return;
     const targets = creatableKindsKey ? creatableKindsKey.split(",") as PageKind[] : [];
     return scheduleStaggeredIdleTasks(
       targets.map((kind) => () => preloadPageEditor(kind, locale)),

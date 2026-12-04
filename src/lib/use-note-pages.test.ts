@@ -157,7 +157,7 @@ import { DECK_FORMAT, normalizeDeck } from "@/lib/slides/model";
 import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
 import { applyCanvasEditorChange, useNotePages } from "./use-note-pages";
-import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, notifyIdentityChanged, resetWebIdentityForTests } from "./web-identity";
+import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
 function deferred<T>(): Deferred<T> {
@@ -222,24 +222,16 @@ async function flushMicrotasks(turns = 12) {
   for (let i = 0; i < turns; i++) await Promise.resolve();
 }
 
-function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pages", initialCookie = "") {
+function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pages") {
   const listeners = new Map<string, Set<(event: Event) => void>>();
   const docListeners = new Map<string, Set<(event: Event) => void>>();
   const storage = new Map<string, string>();
-  const cookies = new Map<string, string>();
-  if (initialCookie) {
-    for (const part of initialCookie.split("; ")) {
-      const idx = part.indexOf("=");
-      if (idx > 0) cookies.set(part.slice(0, idx), part.slice(idx + 1));
-    }
-  }
   const historyStack: { state: unknown; href: string }[] = [{ state: null, href: initialHref }];
   let historyIndex = 0;
 
   const location = {
     get href() { return historyStack[historyIndex].href; },
     set href(v: string) { historyStack[historyIndex].href = v; },
-    get protocol() { return new URL(historyStack[historyIndex].href).protocol; },
   };
 
   const history = {
@@ -274,18 +266,6 @@ function createFakeBrowser(initialHref = "https://app.notefable.com/app?view=pag
 
   const fakeDocument = {
     visibilityState: "visible",
-    get cookie() {
-      return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
-    },
-    set cookie(raw: string) {
-      const [pair, ...attrs] = raw.split("; ");
-      const idx = pair.indexOf("=");
-      if (idx <= 0) return;
-      const name = pair.slice(0, idx);
-      const value = pair.slice(idx + 1);
-      if (attrs.some((a) => a.toLowerCase() === "max-age=0")) cookies.delete(name);
-      else cookies.set(name, value);
-    },
     addEventListener: (type: string, cb: (event: Event) => void) => {
       if (!docListeners.has(type)) docListeners.set(type, new Set());
       docListeners.get(type)!.add(cb);
@@ -1610,13 +1590,13 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.activeId).toBe("kept");
   });
 
-  it("gates idle workspace list prefetch on established identity, opens instantly when fresh, deduplicates mid-flight, and recovers from silent error", async () => {
+  it("gates idle preloadList on in-memory identity, opens Workspace immediately once loaded, shares an in-flight preload, and recovers from silent error", async () => {
     createFakeBrowser("https://app.notefable.com/app");
     const pageA = makePage("a", "Alpha", 1);
     let listCalls = 0;
     const inflight = deferred<Response>();
 
-    const fetchMock = vi.fn((url: string) => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (url === "/api/pages") {
         listCalls += 1;
         if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
@@ -1625,21 +1605,19 @@ describe("useNotePages instant switching & prefetch", () => {
         return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
       }
       return Promise.reject(new Error(`unexpected ${url}`));
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    }));
 
-    // 1. Brand-new visitor (identityReady: false, no cookie): prefetchList() is a no-op.
+    // 1. Before any API response succeeds in this page load: preloadList() is a no-op.
     let enabled = false;
-    let identityReady = false;
-    const hook = hookRuntime.mount(() => useNotePages(enabled, { identityReady }));
-    await hook.current.prefetchList();
+    const hook = hookRuntime.mount(() => useNotePages(enabled));
+    await hook.current.preloadList();
     await flushMicrotasks();
     expect(listCalls).toBe(0);
 
-    // 2. Once identity is established, prefetchList() loads silently; entering Workspace within 5s shows pages immediately with zero duplicate fetch.
-    identityReady = true;
-    hook.rerender();
-    await hook.current.prefetchList();
+    // 2. Once identity is established, preloadList() runs the existing one-time load silently;
+    // entering Workspace renders immediately with listLoading=false and zero extra GET /api/pages.
+    markIdentityEstablished();
+    await hook.current.preloadList();
     await flushMicrotasks();
     expect(listCalls).toBe(1);
     expect(hook.current.pages.map((p) => p.id)).toEqual(["a"]);
@@ -1652,15 +1630,16 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.listLoading).toBe(false);
     expect(hook.current.pages.map((p) => p.id)).toEqual(["a"]);
 
-    // 3. Switching to Workspace while prefetchList() is still in flight deduplicates onto the single GET /api/pages.
+    // 3. Entering Workspace while preloadList() is still in flight shows listLoading and finishes without a duplicate GET.
     hookRuntime.reset();
     resetWebIdentityForTests();
+    markIdentityEstablished();
     enabled = false;
-    identityReady = true;
-    const hook2 = hookRuntime.mount(() => useNotePages(enabled, { identityReady }));
-    const prefetchPromise = hook2.current.prefetchList();
+    const hook2 = hookRuntime.mount(() => useNotePages(enabled));
+    const preloadPromise = hook2.current.preloadList();
     await flushMicrotasks();
     expect(listCalls).toBe(2);
+    expect(hook2.current.listLoading).toBe(false);
 
     enabled = true;
     hook2.rerender();
@@ -1669,18 +1648,18 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook2.current.listLoading).toBe(true);
 
     inflight.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
-    await prefetchPromise;
+    await preloadPromise;
     await flushMicrotasks();
     expect(hook2.current.listLoading).toBe(false);
     expect(hook2.current.pages.map((p) => p.id)).toEqual(["a"]);
 
-    // 4. Silent failure during prefetchList() leaves no error banner and lets entering Workspace load normally.
+    // 4. Silent failure during preloadList() leaves error empty and lets entering Workspace run a normal load().
     hookRuntime.reset();
     resetWebIdentityForTests();
+    markIdentityEstablished();
     enabled = false;
-    identityReady = true;
-    const hook3 = hookRuntime.mount(() => useNotePages(enabled, { identityReady }));
-    await hook3.current.prefetchList();
+    const hook3 = hookRuntime.mount(() => useNotePages(enabled));
+    await hook3.current.preloadList();
     await flushMicrotasks();
     expect(listCalls).toBe(3);
     expect(hook3.current.error).toBe("");
@@ -1692,141 +1671,8 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook3.current.pages.map((p) => p.id)).toEqual(["a"]);
   });
 
-  it("revalidates stale idle-prefetched lists without undoing local trash, parent moves, group edits, or newer saved versions, and preserves failed deep links", async () => {
-    createFakeBrowser("https://app.notefable.com/app");
-    const pageA1 = makePage("a", "Alpha v1", 1);
-    const pageA2 = makePage("a", "Alpha v2", 2);
-    const pageB1 = makePage("b", "Beta", 1);
-    const pageTrash = makePage("del", "Will Trash", 1);
-    const pageNew = makePage("new1", "Created Elsewhere", 1);
-    const staleReval = deferred<Response>();
-    const deepLinkReval = deferred<Response>();
-    let listCalls = 0;
-
-    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
-      if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
-        listCalls += 1;
-        if (listCalls === 1) {
-          return Promise.resolve(jsonResponse({
-            pages: [makeSummary(pageA1), makeSummary(pageB1), makeSummary(pageTrash)],
-            groups: [{ id: "g1", name: "Old Group", position: 0 }],
-          }));
-        }
-        return staleReval.promise;
-      }
-      if (url === "/api/pages?include=new1") {
-        listCalls += 1;
-        return deepLinkReval.promise;
-      }
-      if (url === "/api/pages/del" && init?.method === "DELETE") {
-        return Promise.resolve(jsonResponse({ ids: [] }));
-      }
-      if (url === "/api/pages/b/parent" && init?.method === "PUT") {
-        return Promise.resolve(jsonResponse({ pages: [{ ...makeSummary(pageB1), parentId: "a", groupId: null }] }));
-      }
-      if (url === "/api/pages/a/title" && init?.method === "PUT") {
-        return Promise.resolve(jsonResponse({ page: pageA2 }));
-      }
-      if (url === "/api/pages/groups" && init?.method === "POST") {
-        return Promise.resolve(jsonResponse({ group: { id: "g2", name: "Local Group", position: 1 } }));
-      }
-      if (url === "/api/pages/groups/g1" && init?.method === "DELETE") {
-        return Promise.resolve(jsonResponse({ ok: true }));
-      }
-      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: pageA1 }));
-      return Promise.reject(new Error(`unexpected ${init?.method ?? "GET"} ${url}`));
-    }));
-
-    // 1. Idle prefetch list, then wait >5s and open Workspace Home so stale background revalidation starts.
-    let enabled = false;
-    const hook = hookRuntime.mount(() => useNotePages(enabled, { identityReady: true }));
-    await hook.current.prefetchList();
-    await flushMicrotasks();
-    hook.current.prefetch("a", true);
-    await flushMicrotasks();
-    expect(hook.current.hasCached("a")).toBe(true);
-
-    vi.advanceTimersByTime(6000);
-    enabled = true;
-    hook.rerender();
-    await flushMicrotasks();
-    expect(listCalls).toBe(2);
-
-    // While background revalidation is in flight: trash "del", move "b" under "a", rename "a" to v2, delete "g1", create "g2".
-    expect(await hook.current.remove("del")).toBe(true);
-    expect(await hook.current.moveToPage("b", "a")).toBe(true);
-    expect(await hook.current.renamePage("a", "Alpha v2")).toBe(true);
-    expect(await hook.current.deleteGroup("g1")).toBe(true);
-    expect(await hook.current.createGroup("Local Group")).toEqual({ id: "g2", name: "Local Group", position: 1 });
-    await flushMicrotasks();
-
-    // Now the older snapshot (pre-trash, pre-move, v1, with g1) arrives -> none of those local changes may be undone!
-    staleReval.resolve(jsonResponse({
-      pages: [makeSummary(pageA1), makeSummary(pageB1), makeSummary(pageTrash)],
-      groups: [{ id: "g1", name: "Old Group", position: 0 }],
-    }));
-    await flushMicrotasks();
-
-    expect(hook.current.pages.map((p) => p.id).sort()).toEqual(["a", "b"]);
-    expect(hook.current.pages.find((p) => p.id === "b")?.parentId).toBe("a");
-    expect(hook.current.pages.find((p) => p.id === "a")?.version).toBe(2);
-    expect(hook.current.pages.find((p) => p.id === "a")?.title).toBe("Alpha v2");
-    expect(hook.current.groups.map((g) => g.id)).toEqual(["g2"]);
-
-    // 2. Failed revalidation for a deep link missing from a prefetched list keeps ?page= and surfaces error + Retry.
-    hookRuntime.reset();
-    resetWebIdentityForTests();
-    listCalls = 0;
-    const { fakeWindow: win2 } = createFakeBrowser("https://app.notefable.com/app");
-    let enabled2 = false;
-    const hook2 = hookRuntime.mount(() => useNotePages(enabled2, { identityReady: true }));
-    await hook2.current.prefetchList();
-    await flushMicrotasks();
-
-    vi.advanceTimersByTime(6000);
-    win2.location.href = "https://app.notefable.com/app?view=pages&page=new1";
-    enabled2 = true;
-    hook2.rerender();
-    await flushMicrotasks();
-
-    deepLinkReval.reject(new Error("Network down"));
-    await flushMicrotasks();
-    await flushMicrotasks();
-
-    expect(win2.location.href).toBe("https://app.notefable.com/app?view=pages&page=new1");
-    expect(hook2.current.error).toBe("Network down");
-
-    // 3. Successful revalidation with ?include=new1 opens "new1" in 1 RTT without stripping ?page=.
-    hookRuntime.reset();
-    resetWebIdentityForTests();
-    const { fakeWindow: win3 } = createFakeBrowser("https://app.notefable.com/app");
-    const calls3: string[] = [];
-    vi.stubGlobal("fetch", vi.fn((url: string) => {
-      calls3.push(url);
-      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA1)], groups: [] }));
-      if (url === "/api/pages?include=new1") {
-        return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA1), makeSummary(pageNew)], groups: [], page: pageNew }));
-      }
-      return Promise.reject(new Error(`unexpected ${url}`));
-    }));
-    let enabled3 = false;
-    const hook3 = hookRuntime.mount(() => useNotePages(enabled3, { identityReady: true, locale: "ja" }));
-    await hook3.current.prefetchList();
-    await flushMicrotasks();
-    win3.location.href = "https://app.notefable.com/app?view=pages&page=new1";
-    enabled3 = true;
-    hook3.rerender();
-    await flushMicrotasks();
-    await flushMicrotasks();
-
-    expect(calls3).toEqual(["/api/pages", "/api/pages?include=new1"]);
-    expect(hook3.current.activeId).toBe("new1");
-    expect(win3.location.href).toBe("https://app.notefable.com/app?view=pages&page=new1");
-    expect(preloadPageEditor).toHaveBeenCalledWith("note", "ja");
-  });
-
-  it("loads cold deep links via one combined GET /api/pages?include=<id> without writing any cookie, recovers drafts, and guards against deleted/stale bodies", async () => {
-    // 1. Brand-new visitor cold deep link: ONE single request GET /api/pages?include=a opens immediately with draft recovery.
+  it("loads cold deep links via one combined GET /api/pages?include=<id>, recovers drafts, guards against deleted/stale bodies, and keeps main error+Retry on failure", async () => {
+    // 1. Cold deep link: ONE combined request opens immediately with draft recovery and locale-aware editor preload.
     const { storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=a");
     const pageA1 = makePage("a", "Alpha v1", 1);
     const pageA2 = makePage("a", "Alpha v2", 2);
@@ -1839,7 +1685,6 @@ describe("useNotePages instant switching & prefetch", () => {
       blocks: [],
       version: 1,
     }));
-    const onEstablished = vi.fn();
     const calls1: string[] = [];
 
     vi.stubGlobal("fetch", vi.fn((url: string) => {
@@ -1850,16 +1695,12 @@ describe("useNotePages instant switching & prefetch", () => {
       return Promise.reject(new Error(`unexpected ${url}`));
     }));
 
-    const hook1 = hookRuntime.mount(() =>
-      useNotePages(true, { identityReady: false, locale: "ja", onIdentityEstablished: onEstablished }),
-    );
+    const hook1 = hookRuntime.mount(() => useNotePages(true, { locale: "ja" }));
     await flushMicrotasks();
     await flushMicrotasks();
 
     expect(calls1).toEqual(["/api/pages?include=a"]);
-    expect(onEstablished).toHaveBeenCalledTimes(1);
     expect(hasEstablishedIdentity()).toBe(true);
-    expect(document.cookie).toBe("");
     expect(preloadPageEditor).toHaveBeenCalledWith("note", "ja");
     expect(hook1.current.activeId).toBe("a");
     expect(hook1.current.active?.content.title).toBe("Recovered local draft");
@@ -1904,184 +1745,96 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hookStale.current.activeId).toBe("a");
     expect(hookStale.current.active?.version).toBe(2);
     expect(hookStale.current.active?.content.title).toBe("Alpha v2");
-  });
 
-  it("preserves unsaved edits, pending canvas strokes, and beforeunload across identity changes, and drops in-flight writes from old identities", async () => {
-    const { fakeWindow, storage } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=w1");
-    const wbPage: NotePage = { ...makePage("w1", "Board", 1), kind: "whiteboard", data: { elements: [] } };
-    const anonPage = makePage("anon1", "Anon Note", 1);
-    const createdOld = makePage("old-new", "Old Identity Note", 1);
-    const duplicatedOld = makePage("old-dup", "Old Dup", 1);
-    const importedOld = makePage("old-imp", "Old Import", 1);
-    const pendingCreate = deferred<Response>();
-    const pendingDuplicate = deferred<Response>();
-    const pendingImport = deferred<Response>();
-    const pendingGroup = deferred<Response>();
-    const listUrls: string[] = [];
-    const requestLog: string[] = [];
-    let patchAttempts = 0;
-
-    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
-      if (url.startsWith("/api/pages") && (!init?.method || init.method === "GET")) {
-        listUrls.push(url);
-        requestLog.push(`GET ${url}`);
-        if (listUrls.length === 1) {
-          return Promise.resolve(jsonResponse({ pages: [makeSummary(wbPage)], groups: [], page: wbPage }));
-        }
-        return Promise.resolve(jsonResponse({ pages: [makeSummary(anonPage)], groups: [], page: null }));
+    // 4. Failed cold deep link keeps ?page= in the URL and surfaces error so Retry (load()) recovers.
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    const { fakeWindow: winFail } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=a");
+    let attempts = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages?include=a") {
+        attempts += 1;
+        return attempts === 1
+          ? Promise.reject(new Error("Network down"))
+          : Promise.resolve(jsonResponse({ pages: [makeSummary(pageA1)], groups: [], page: pageA1 }));
       }
-      if (url === "/api/pages/w1" && init?.method === "PATCH") {
-        patchAttempts += 1;
-        requestLog.push("PATCH /api/pages/w1");
-        // Simulate server rejecting the old account's edit after cross-tab sign-out (404).
-        return Promise.resolve(jsonResponse({ error: "Page not found." }, 404));
-      }
-      if (url === "/api/pages" && init?.method === "POST") return pendingCreate.promise;
-      if (url === "/api/pages/anon1/duplicate" && init?.method === "POST") return pendingDuplicate.promise;
-      if (url === "/api/pages/import" && init?.method === "POST") return pendingImport.promise;
-      if (url === "/api/pages/groups" && init?.method === "POST") return pendingGroup.promise;
-      return Promise.reject(new Error(`unexpected ${init?.method ?? "GET"} ${url}`));
+      return Promise.reject(new Error(`unexpected ${url}`));
     }));
+    const hookFail = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(winFail.location.href).toBe("https://app.notefable.com/app?view=pages&page=a");
+    expect(hookFail.current.error).toBe("Network down");
 
-    const hook = hookRuntime.mount(() => useNotePages(true, { identityReady: true, identityKey: "user:account:alice@example.com" }));
+    await hookFail.current.load();
     await flushMicrotasks();
-    await flushMicrotasks();
-    expect(hook.current.activeId).toBe("w1");
-
-    // 1. Same-tab reloading: true (e.g. email sign-in / sign-out / delete) skips reset so dirty edits & beforeunload stay intact!
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "Unsaved Title" });
-    await flushMicrotasks();
-    notifyIdentityChanged({ reloading: true });
-    await flushMicrotasks();
-    expect(hook.current.activeId).toBe("w1");
-    expect(hook.current.pages.map((p) => p.id)).toEqual(["w1"]);
-    const unloadDuringReload = new Event("beforeunload", { cancelable: true });
-    fakeWindow.dispatchEvent(unloadDuringReload);
-    expect(unloadDuringReload.defaultPrevented).toBe(true);
-
-    // 2. Register a pending 400ms whiteboard stroke that hasn't been handed to queue yet, then fire cross-tab sign-out!
-    const offCanvas = registerCanvasFlusher(
-      () => true,
-      () => {
-        hook.current.active?.edit({
-          ...hook.current.active.content,
-          data: { elements: [{ id: "stroke-1", type: "freedraw" }] },
-        });
-        return false;
-      },
-      "w1",
-    );
-    try {
-      fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-      // Synchronously after storage event (before React re-renders), identityReadyRef was cleared so prefetchList is blocked.
-      expect(hasEstablishedIdentity()).toBe(false);
-      await flushMicrotasks();
-      await flushMicrotasks();
-    } finally {
-      offCanvas();
-    }
-
-    // Pending stroke was flushed into the live queue, PATCH was attempted, draft stayed preserved in localStorage,
-    // beforeunload still warns, and the new identity's list was NOT polluted by w1!
-    expect(patchAttempts).toBe(1);
-    expect(storage.get("notefable:canvas-draft:v1:w1")).toContain("stroke-1");
-    const unloadAfterCrossTab = new Event("beforeunload", { cancelable: true });
-    fakeWindow.dispatchEvent(unloadAfterCrossTab);
-    expect(unloadAfterCrossTab.defaultPrevented).toBe(true);
-    expect(hook.current.pages.map((p) => p.id)).toEqual(["anon1"]);
-    // Cross-tab reload serialized the dirty PATCH before issuing ONE combined GET (never concurrent on rotation).
-    expect(listUrls).toEqual(["/api/pages?include=w1", "/api/pages?include=w1"]);
-    expect(requestLog).toEqual(["GET /api/pages?include=w1", "PATCH /api/pages/w1", "GET /api/pages?include=w1"]);
-
-    // 3. In-flight writes (create, createGroup, importMarkdown, duplicate) started before an identity change are dropped!
-    const createRun = hook.current.create(false, null, "note", null);
-    const groupRun = hook.current.createGroup("Old Group");
-    await flushMicrotasks();
-    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    await flushMicrotasks();
-
-    pendingCreate.resolve(jsonResponse({ page: createdOld }, 201));
-    pendingGroup.resolve(jsonResponse({ group: { id: "g-old", name: "Old Group", position: 0 } }, 201));
-    await createRun;
-    await groupRun;
-    await flushMicrotasks();
-
-    expect(hook.current.pages.map((p) => p.id)).toEqual(["anon1"]);
-    expect(hook.current.groups).toEqual([]);
-    expect(hook.current.activeId).toBeNull();
-    expect(hook.current.busy).toBe(false);
-
-    // Same for duplicate and importMarkdown:
-    const dupRun = hook.current.duplicate("anon1");
-    await flushMicrotasks();
-    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    await flushMicrotasks();
-    pendingDuplicate.resolve(jsonResponse({ page: duplicatedOld, pages: [makeSummary(duplicatedOld)], items: [] }));
-    expect(await dupRun).toBe(false);
-    await flushMicrotasks();
-    expect(hook.current.pages.map((p) => p.id)).toEqual(["anon1"]);
-
-    const fakeFile = { name: "note.md", size: 5, text: async () => "hello" } as unknown as File;
-    const impRun = hook.current.importMarkdown([fakeFile]);
-    await flushMicrotasks();
-    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    await flushMicrotasks();
-    pendingImport.resolve(jsonResponse({ pages: [makeSummary(importedOld)] }));
-    expect(await impRun).toEqual([]);
-    await flushMicrotasks();
-    expect(hook.current.pages.map((p) => p.id)).toEqual(["anon1"]);
+    expect(hookFail.current.error).toBe("");
+    expect(hookFail.current.activeId).toBe("a");
   });
 
-  it("drops prefetched caches on account switch in Chat view and discards late prefetch responses across identity changes", async () => {
+  it("drops only an unused idle-preloaded list on cross-tab auth change and leaves a used workspace untouched", async () => {
     const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app");
     const anonPage = makePage("anon1", "Anon Note", 1);
-    const lateList = deferred<Response>();
+    const alicePage = makePage("alice1", "Alice Note", 1);
+    const inflightPreload = deferred<Response>();
     let listCalls = 0;
 
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (url === "/api/pages") {
         listCalls += 1;
-        return listCalls === 1
-          ? Promise.resolve(jsonResponse({ pages: [makeSummary(anonPage)], groups: [] }))
-          : lateList.promise;
+        if (listCalls === 1) return Promise.resolve(jsonResponse({ pages: [makeSummary(anonPage)], groups: [] }));
+        if (listCalls === 2) return inflightPreload.promise;
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(alicePage)], groups: [] }));
       }
-      if (url === "/api/pages/anon1") return Promise.resolve(jsonResponse({ page: anonPage }));
+      if (url === "/api/pages/alice1") return Promise.resolve(jsonResponse({ page: alicePage }));
       return Promise.reject(new Error(`unexpected ${url}`));
     }));
 
-    let identityKey: string | null = "anonymous";
-    const hook = hookRuntime.mount(() => useNotePages(false, { identityReady: true, identityKey }));
-    await hook.current.prefetchList();
-    await flushMicrotasks();
-    hook.current.prefetch("anon1", true);
+    // 1. Unused idle preload in Chat view -> cross-tab auth change drops it so next Workspace entry loads fresh.
+    markIdentityEstablished();
+    let enabled = false;
+    const hook = hookRuntime.mount(() => useNotePages(enabled));
+    await hook.current.preloadList();
     await flushMicrotasks();
     expect(hook.current.pages.map((p) => p.id)).toEqual(["anon1"]);
-    expect(hook.current.hasCached("anon1")).toBe(true);
-
-    // Account switch drops clean prefetched caches immediately without fetching while in Chat view.
-    identityKey = "user:account:alice@example.com";
-    hook.rerender();
-    await flushMicrotasks();
-    expect(hook.current.pages).toEqual([]);
-    expect(hook.current.hasCached("anon1")).toBe(false);
-    expect(listCalls).toBe(1);
-
-    // Start an idle prefetch, then interrupt it with a cross-tab storage auth event:
-    // both hasEstablishedIdentity() and identityReadyRef are cleared synchronously before React rerenders,
-    // blocking any immediate prefetchList() and discarding the late response.
-    const lateRun = hook.current.prefetchList();
-    await flushMicrotasks();
-    expect(listCalls).toBe(2);
 
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
-    expect(hasEstablishedIdentity()).toBe(false);
-    // Still blocked synchronously even though the React prop identityReady is still true until rerender!
-    await hook.current.prefetchList();
-    expect(listCalls).toBe(2);
-
-    lateList.resolve(jsonResponse({ pages: [makeSummary(anonPage)], groups: [] }));
-    await lateRun;
     await flushMicrotasks();
     expect(hook.current.pages).toEqual([]);
+    expect(hasEstablishedIdentity()).toBe(false);
+
+    // 2. An unused idle preload still in flight when cross-tab auth changes is ignored when it resolves.
+    markIdentityEstablished();
+    const latePreload = hook.current.preloadList();
+    await flushMicrotasks();
+    expect(listCalls).toBe(2);
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    inflightPreload.resolve(jsonResponse({ pages: [makeSummary(anonPage)], groups: [] }));
+    await latePreload;
+    await flushMicrotasks();
+    expect(hook.current.pages).toEqual([]);
+
+    // 3. Entering Workspace now loads fresh for the new identity.
+    enabled = true;
+    hook.rerender();
+    await flushMicrotasks();
+    expect(listCalls).toBe(3);
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["alice1"]);
+
+    // 4. Once Workspace has been used, cross-tab auth change does nothing (main behavior: edits & active page stay intact).
+    await hook.current.select("alice1", "push");
+    await flushMicrotasks();
+    hook.current.active!.edit({ ...hook.current.active!.content, title: "Unsaved Alice Edit" });
+    await flushMicrotasks();
+
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    await flushMicrotasks();
+    expect(listCalls).toBe(3);
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["alice1"]);
+    expect(hook.current.activeId).toBe("alice1");
+    expect(hook.current.active?.content.title).toBe("Unsaved Alice Edit");
+    const unloadEvent = new Event("beforeunload", { cancelable: true });
+    fakeWindow.dispatchEvent(unloadEvent);
+    expect(unloadEvent.defaultPrevented).toBe(true);
   });
 });

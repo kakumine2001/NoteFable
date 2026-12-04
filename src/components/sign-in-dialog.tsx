@@ -10,7 +10,7 @@ import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { cleanLoginCode } from "@/lib/login-code";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useAccount } from "@/lib/account-store";
-import { clearIdentityEstablished, markAuthRedirectPending, notifyIdentityChanged } from "@/lib/web-identity";
+import { markAuthRedirectPending, notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
 
 // Google ログインを始める。登録窓の Google ボタンで使う。
 export function useGoogleSignIn() {
@@ -157,8 +157,7 @@ export function SignInDialog({ onClose, onBeforeSignIn, initialError = "" }: { o
       return setError(failed);
     }
     // Google ログインと同じく、ログイン後はページを読み直して新しいアカウントのデータで表示し直す。
-    clearIdentityEstablished();
-    notifyIdentityChanged({ reloading: true });
+    notifyOtherTabsIdentityChanged();
     onBeforeSignIn?.();
     window.location.reload();
   }
