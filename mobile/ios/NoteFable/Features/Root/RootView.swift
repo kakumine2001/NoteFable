@@ -10,8 +10,7 @@ struct RootView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
-    /// 整个工作区共用的常驻 /note-embed WKWebView 池：已有持久化身份 Cookie 时与页面列表并行预热，
-    /// 退到后台保留约 5 分钟宽限期，按身份变化 / 宽限期到期 / 内存警告释放，前台停着太久换新。
+    /// 整个工作区共用的常驻 /note-embed WKWebView 池：列表读到后预热，按身份变化 / 后台 / 内存警告释放，停着太久换新。
     @State private var noteEditorPool = NoteEditorPool()
     /// 常驻 WebView 停着太久被换掉时加一：再预热一个新的。
     @State private var rewarmTick = 0
@@ -71,21 +70,7 @@ struct RootView: View {
             noteEditorPool.bind(app: app)
             noteEditorPool.onIdleDestroyed = { rewarmTick &+= 1 }
         }
-        // 登录 / 退出后：先于 warmKey 销毁旧身份常驻 WebView 与已同步 Cookie 缓存；宽屏常驻侧栏可见时顺带刷新工作区笔记列表。
-        .onChange(of: app.identityGeneration) { _, generation in
-            noteEditorPool.syncIdentity(generation)
-            router.onIdentityChanged()
-            if router.isSidebarVisible { app.notes.refresh() }
-        }
-        // App 退到后台保留约 5 分钟宽限期；回到前台先对账（超期释放并由下面的 warmKey 重新预热，未超期直接复用并探活）。
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                noteEditorPool.onBackground()
-            } else if phase == .active {
-                noteEditorPool.onForeground()
-            }
-        }
-        // 启动、回到前台、换身份、列表读到、工作区首页的最近页面变了：提前读列表、并行预热网页编辑器、先读最近的页面。
+        // 启动、回到前台、换身份、列表读到、工作区首页的最近页面变了：提前读列表、预热网页编辑器、先读最近的页面。
         .onChange(of: warmKey, initial: true) { _, _ in
             warmWorkspace(recent: recentPages)
         }
@@ -111,6 +96,20 @@ struct RootView: View {
             if router.drawerOpen { router.dismissDrawer() }
             if router.selectedTab != .workspace {
                 router.selectedTab = .workspace
+            }
+        }
+        // 登录 / 退出后：旧身份的窗口关掉，常驻 WebView 与其缓存一并销毁；宽屏常驻侧栏可见时顺带刷新工作区笔记列表。
+        .onChange(of: app.identityGeneration) { _, _ in
+            noteEditorPool.destroy()
+            router.onIdentityChanged()
+            if router.isSidebarVisible { app.notes.refresh() }
+        }
+        // App 退到后台保留约 5 分钟宽限期；回到前台对账（超期释放并重新预热，未超期直接复用并探活）。
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                noteEditorPool.onBackground()
+            } else if phase == .active {
+                noteEditorPool.onForeground()
             }
         }
         // 系统内存紧张且当前停留在列表 / 聊天时，立刻释放热缓存 WebView。
@@ -198,36 +197,22 @@ struct RootView: View {
         }
     }
 
-    /// 让“点工作区”“点开页面”不用等：还没读过列表就先读；已有持久化有效身份 Cookie 时与列表并行建好网页编辑器
-    /// （`/note-embed?warm=1`），首次安装无身份 Cookie 或刚退出登录时仍等列表拿到身份后再预热，列表读到后把 [recent] 交给它先读。
-    /// 只在 App 在前台时做；截图和固定数据的启动不做（没有真的服务端）。
+    /// 让“点工作区”“点开页面”不用等：还没读过列表就先读；列表读到后在后台建好网页编辑器（`/note-embed?warm=1`），
+    /// 并把 [recent] 交给它先读。只在 App 在前台时做；截图和固定数据的启动不做（没有真的服务端）。
     private func warmWorkspace(recent: [NotePageSummary]) {
         guard scenePhase == .active, !ScreenshotHooks.isActive else { return }
         #if DEBUG
         if FixtureLaunch.current != nil { return }
         #endif
-        // 不依赖兄弟 `.onChange(of: scenePhase)` 与 `.onChange(of: warmKey)` 的执行顺序：先做一次幂等的前台对账，
-        // 若后台宽限期已过先销毁旧壳，再进入下面的预热逻辑。
+        // 不依赖兄弟 `.onChange(of: scenePhase)` 与 `.onChange(of: warmKey)` 的执行顺序：先做一次幂等的前台对账。
         noteEditorPool.onForeground()
         app.notes.preloadList()
-        if app.notes.state.loaded {
-            noteEditorPool.invalidateParkedIfIdentityCookiesChanged(app: app)
-        }
-        let hasIdentityCookie = URL(string: app.config.baseURL)
-            .map { NoteEmbedIdentityCookies.hasIdentityCookie(app.cookieJar.loadForRequest($0)) } ?? false
-        guard NoteEmbedWarmupPolicy.canPrewarm(
-            notesLoaded: app.notes.state.loaded,
-            hasIdentityCookie: hasIdentityCookie,
-            identitySettled: app.api.identityGate.isSettled,
-            awaitingNewIdentity: app.api.identityGate.isAwaitingNewIdentity
-        ) else { return }
+        guard app.notes.state.loaded else { return }
         noteEditorPool.prewarm(
             app: app, router: router, appIcon: app.appIcon.icon, language: app.language.uiLocale,
             theme: (colorScheme == .dark ? ResolvedTheme.dark : ResolvedTheme.light).rawValue
         )
-        if app.notes.state.loaded, !recent.isEmpty {
-            noteEditorPool.prefetch(recent.map { (id: $0.id, kind: $0.kind) })
-        }
+        if !recent.isEmpty { noteEditorPool.prefetch(recent.map { (id: $0.id, kind: $0.kind) }) }
     }
 
     private func refreshDrawerLists() {

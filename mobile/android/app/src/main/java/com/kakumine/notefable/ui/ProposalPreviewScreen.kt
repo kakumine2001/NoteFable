@@ -1,12 +1,10 @@
 package com.kakumine.notefable.ui
 
 import android.annotation.SuppressLint
-import android.view.ViewGroup
-import android.webkit.RenderProcessGoneDetail
+import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -27,10 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,15 +48,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kakumine.notefable.R
-import com.kakumine.notefable.data.EmbedCookieSync
 import com.kakumine.notefable.data.Proposal
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import kotlin.coroutines.resume
 
 /**
  * 画布提案（白板 / 幻灯片）的改前・改后可视化预览页（`/note-embed?proposal=<id>&lang=…&theme=…`）。
- * 使用独立的轻量 WebView（不打断常驻笔记编辑器及其 8 篇热缓存或后台 AI 生成），经 [EmbedCookieSync] 复用已同步的
- * Cookie 状态与 Chromium 共享 HTTP 缓存，已同步时首帧直接创建并加载，不清空全局 `CookieManager`。
+ * 使用独立的轻量 WebView（不干扰常驻笔记编辑器），同步 App Cookie 并限定同源导航。
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -75,24 +72,30 @@ internal fun ProposalPreviewScreen(
     val lang = stringResource(R.string.ui_locale)
     val url = remember(proposal.id, lang, theme) { previewUrl(lang, theme) }
     val allowedHost = remember(baseUrl) { runCatching { baseUrl.toHttpUrl().host }.getOrNull() }
-    var cookiesReady by remember(proposal.id, baseUrl) { mutableStateOf(EmbedCookieSync.isSynced(baseUrl, cookieJar)) }
+    var cookiesReady by remember(proposal.id, baseUrl) { mutableStateOf(false) }
     var loaded by remember(url) { mutableStateOf(false) }
-    var generation by remember(proposal.id) { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     val focus = LocalFocusManager.current
     LaunchedEffect(Unit) { focus.clearFocus() }
 
-    LaunchedEffect(proposal.id, baseUrl, cookieJar, generation) {
-        if (!EmbedCookieSync.isSynced(baseUrl, cookieJar)) {
-            cookiesReady = false
-            EmbedCookieSync.syncIfNeeded(baseUrl, cookieJar)
-        }
+    LaunchedEffect(proposal.id, baseUrl, cookieJar) {
+        syncPreviewCookies(baseUrl, cookieJar)
         cookiesReady = true
     }
 
     LaunchedEffect(webViewRef, webBackground) {
         webViewRef?.setBackgroundColor(webBackground)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.apply {
+                stopLoading()
+                destroy()
+            }
+            webViewRef = null
+        }
     }
 
     BackHandler(onBack = onClose)
@@ -134,68 +137,49 @@ internal fun ProposalPreviewScreen(
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (cookiesReady) {
-                key(generation) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                setBackgroundColor(webBackground)
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                settings.allowFileAccess = false
-                                settings.allowContentAccess = false
-                                settings.setSupportMultipleWindows(false)
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                        val target = request.url ?: return true
-                                        val scheme = target.scheme?.lowercase()
-                                        if (scheme != "http" && scheme != "https") return true
-                                        if (allowedHost != null && target.host != allowedHost) return true
-                                        val path = target.path ?: ""
-                                        return !(path == "/note-embed" || path.endsWith("/note-embed"))
-                                    }
-
-                                    override fun onPageFinished(view: WebView, finishedUrl: String) {
-                                        if (webViewRef === view) loaded = true
-                                    }
-
-                                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                        if (request.isForMainFrame && webViewRef === view) loaded = true
-                                    }
-
-                                    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                                        if (request.isForMainFrame && webViewRef === view) loaded = true
-                                    }
-
-                                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                                        if (webViewRef !== view) return true
-                                        webViewRef = null
-                                        loaded = false
-                                        // 交给 key(generation) 的 onRelease 统一摘除并销毁，避免对仍附着的视图重复 destroy。
-                                        generation++
-                                        return true
-                                    }
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            setBackgroundColor(webBackground)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val target = request.url ?: return true
+                                    val scheme = target.scheme?.lowercase()
+                                    if (scheme != "http" && scheme != "https") return true
+                                    if (allowedHost != null && target.host != allowedHost) return true
+                                    val path = target.path ?: ""
+                                    return !(path == "/note-embed" || path.endsWith("/note-embed"))
                                 }
-                                webViewRef = this
-                                loadUrl(url)
+
+                                override fun onPageFinished(view: WebView, finishedUrl: String) {
+                                    loaded = true
+                                }
+
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                    if (request.isForMainFrame) loaded = true
+                                }
+
+                                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                                    if (request.isForMainFrame) loaded = true
+                                }
                             }
-                        },
-                        update = { view ->
-                            view.setBackgroundColor(webBackground)
-                            if (view.url != url) {
-                                loaded = false
-                                view.loadUrl(url)
-                            }
-                        },
-                        onRelease = { view ->
-                            if (webViewRef === view) webViewRef = null
-                            (view.parent as? ViewGroup)?.removeView(view)
-                            view.stopLoading()
-                            view.destroy()
-                        },
-                    )
-                }
+                            webViewRef = this
+                            loadUrl(url)
+                        }
+                    },
+                    update = { view ->
+                        view.setBackgroundColor(webBackground)
+                        if (view.url != url) {
+                            loaded = false
+                            view.loadUrl(url)
+                        }
+                    },
+                )
             }
 
             if (!loaded) {
@@ -213,4 +197,13 @@ internal fun ProposalPreviewScreen(
             }
         }
     }
+}
+
+private suspend fun syncPreviewCookies(baseUrl: String, jar: CookieJar) {
+    val manager = CookieManager.getInstance()
+    manager.setAcceptCookie(true)
+    suspendCancellableCoroutine { cont -> manager.removeAllCookies { if (cont.isActive) cont.resume(Unit) } }
+    val url = baseUrl.toHttpUrl()
+    jar.loadForRequest(url).forEach { manager.setCookie(baseUrl, it.toString()) }
+    manager.flush()
 }

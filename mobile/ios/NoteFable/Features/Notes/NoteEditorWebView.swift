@@ -7,21 +7,19 @@ import WebKit
 // （从检索结果打开时第一次加载还带 `&reveal=<命中的块 / 元素>`；已经开着的页面改用 `notefableEmbed.reveal(id)` 就地定位），
 // 白板、幻灯片也是同一个页面。
 // 和原生之间走 JS 桥（Core 的 NoteEmbedBridge / NoteEmbedScripts，约定见 src/lib/native-bridge.ts）。规则见 docs/architecture/ios-native.md：
-// - 整个工作区复用单个常驻 WKWebView（[NoteEditorPool]）：已有持久化有效身份 Cookie 时启动即与页面列表并行预热 `/note-embed?warm=1`
-//   （首次安装无身份 Cookie 或刚退出登录时仍等列表读到后再预热，`prewarm`），切页优先走 `notefableEmbed.openPage` 就地切换
-//   （保留网页壳和最多 8 篇缓存），旧版服务端或尚未挂好时自动回退到 Cookie 同步 + 整页加载；离开笔记时调 `close()` 卸载编辑器 DOM。
-//   工作区首页显示着时把最近的几篇交给网页先读好（`prefetch`）。
-// - 退到后台且停留在列表 / 聊天时保留约 5 分钟宽限期（超时、回到前台对账发现已过期或收到系统内存警告才释放，回到前台且未超时时直接复用并探活）；
-//   换身份、网页进程在停靠期间终止或根视图销毁时彻底释放 WKWebView（前台期间停靠壳因过期、进程终止或探活失败被销毁后立即再预热）；
-//   前台停靠超过 30 分钟换一个新的（网页发了新版本后不一直用旧的壳）。
-// - 加载前串行同步 App 的 Cookie（先核对 WebView 实际 Cookie 存储再决定跳过，避免退出登录后网页沿用旧会话，且不与提案预览共用存储）。
+// - 整个工作区复用单个常驻 WKWebView（[NoteEditorPool]）：列表读到后在后台提前建好并加载空白的 `/note-embed?warm=1`（预热，
+//   `prewarm`），切页优先走 `notefableEmbed.openPage` 就地切换（保留网页壳和最多 8 篇缓存），旧版服务端或尚未挂好时自动回退到
+//   Cookie 同步 + 整页加载；离开笔记时调 `close()` 卸载编辑器 DOM。工作区首页显示着时把最近的几篇交给网页先读好（`prefetch`）。
+// - 退到后台且停留在列表 / 聊天时保留约 5 分钟宽限期（超时、回前台对账超期或收到系统内存警告才释放，宽限期内回前台直接复用并探活）；
+//   换身份、网页进程在停靠期间终止（带 5 分钟防崩溃循环保护）或根视图销毁时彻底释放 WKWebView；前台停靠超过 30 分钟换一个新的（网页发了新版本后不一直用旧的壳）。
+// - 加载前先清空 WebView 的 Cookie，再把 App 的 Cookie 拷进去：身份和 API 相同，退出登录后网页也不会沿用旧会话。
 // - 只有本站的 /note-embed 在 WebView 里打开；本站的聊天链接在 App 里打开；笔记文件由 App 带着 Cookie 下载；其它链接交给系统浏览器。
 // - 图片 / 文件块的“上传”（<input type="file">）WKWebView 自己会弹系统的选择器，不用另接。
 // - 外观：把 App 现在显示的外观（light / dark，已经按“跟随系统”算好）经地址的 theme=、`NoteFableNative.theme()` 交给网页，
 //   开着的时候变了再用 `notefableEmbed.theme(value)` 推一次。WebView 自己不画底（透明），深色下不会先白一下。
 
 /// 整个笔记工作区共用的常驻 WKWebView 池（Android 的 `NoteEmbedHost`）：
-/// 已有持久化身份 Cookie 时启动即并行预热，离开笔记时卸载编辑器 DOM 并保留轻量缓存，退到后台保留约 5 分钟宽限期，
+/// 列表读到后提前建好（预热），离开笔记时卸载编辑器 DOM 并保留轻量缓存，退到后台保留约 5 分钟宽限期，
 /// 按身份变化 / 宽限期到期 / 内存警告释放，前台停靠 30 分钟换新。
 @MainActor
 @Observable
@@ -36,14 +34,13 @@ final class NoteEditorPool {
     @ObservationIgnored private var backDragTask: Task<Void, Never>?
 
     @ObservationIgnored private(set) var controller: NoteEditorController?
-    @ObservationIgnored private var cleanupTask: Task<Void, Never>?
+    @ObservationIgnored private var idleTask: Task<Void, Never>?
     @ObservationIgnored private var livenessTask: Task<Void, Never>?
     @ObservationIgnored private var mountToken = 0
     @ObservationIgnored private weak var boundApp: AppEnvironment?
-    @ObservationIgnored private var lastIdentityGeneration: Int?
     @ObservationIgnored private let clockOrigin = ContinuousClock.now
     @ObservationIgnored private var policy = NoteEditorPoolPolicy()
-    /// 停着太久被换掉之后调用：根视图据此再预热一个新的。
+    /// 停着太久被换掉、回前台超期销毁或停靠进程终止后调用：根视图据此再预热一个新的。
     @ObservationIgnored var onIdleDestroyed: (@MainActor () -> Void)?
 
     init() {}
@@ -54,22 +51,10 @@ final class NoteEditorPool {
         return components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000
     }
 
-    /// 同步最新身份代数：身份变化时立即作废已同步 Cookie 缓存并销毁旧身份的常驻 WKWebView。
-    func syncIdentity(_ identityGeneration: Int) {
-        guard lastIdentityGeneration != identityGeneration else { return }
-        let hadPrevious = lastIdentityGeneration != nil
-        lastIdentityGeneration = identityGeneration
-        if hadPrevious {
-            NoteEditorController.invalidateSyncedCookies()
-            destroy()
-        }
-    }
-
     /// 绑定到 AppEnvironment，确保停在列表或聊天里时也能收到聊天提案更新和回收站清理事件。
     func bind(app: AppEnvironment) {
         if boundApp === app { return }
         boundApp = app
-        if lastIdentityGeneration == nil { lastIdentityGeneration = app.identityGeneration }
         app.warmPageUpdated = { [weak self] pageJson in
             self?.pageUpdated(pageJson)
         }
@@ -93,9 +78,8 @@ final class NoteEditorPool {
 
     func obtainController(app: AppEnvironment, router: AppRouter) -> (controller: NoteEditorController, token: Int) {
         bind(app: app)
-        syncIdentity(app.identityGeneration)
-        cleanupTask?.cancel()
-        cleanupTask = nil
+        idleTask?.cancel()
+        idleTask = nil
         livenessTask?.cancel()
         livenessTask = nil
         policy.onActivated()
@@ -115,22 +99,7 @@ final class NoteEditorPool {
             app: app,
             router: router,
             onLoadFailedWhileParked: { [weak self] in self?.destroy() },
-            onParkedProcessTerminated: { [weak self] in
-                guard let self else { return }
-                let notifyRewarm = !self.policy.inBackground
-                self.destroy()
-                if notifyRewarm { self.onIdleDestroyed?() }
-            },
-            onStaleIdentityWhileParked: { [weak self] in
-                guard let self else { return }
-                let notifyRewarm = !self.policy.inBackground
-                NoteEditorController.invalidateSyncedCookies()
-                self.destroy()
-                if notifyRewarm { self.onIdleDestroyed?() }
-            },
-            onIdentityMismatchWhileBusy: { [weak self] in
-                self?.policy.onIdentityMismatchWhileBusy()
-            },
+            onParkedProcessTerminated: { [weak self] in self?.handleParkedProcessTerminated() },
             onProcessRestarted: { [weak self] in self?.generation += 1 },
             onWizardBusyChanged: { [weak self] in self?.rescheduleIdleIfParked() },
             onBackDrag: { [weak self] event in self?.handleBackDrag(event) }
@@ -139,29 +108,20 @@ final class NoteEditorPool {
         return created
     }
 
-    /// 并行预热期间服务端如果轮换了 `notefable_device` 或登录 Cookie，列表回来后立刻作废带着旧 Cookie 预热的停靠 WebView，
-    /// 紧接着由预热逻辑按新 Cookie 重建；若有后台 AI 生成正在进行，则记下待重建标记等任务结束后再重建。
-    func invalidateParkedIfIdentityCookiesChanged(app: AppEnvironment) {
-        guard let controller, controller.isParked else { return }
-        guard controller.hasIdentityCookieChanged() else { return }
-        if controller.anyAiBusy {
-            policy.onIdentityMismatchWhileBusy()
-            return
-        }
-        NoteEditorController.invalidateSyncedCookies()
+    private func handleParkedProcessTerminated() {
+        let shouldRewarm = policy.onParkedProcessTerminated(nowMs: nowMs())
         destroy()
+        if shouldRewarm { onIdleDestroyed?() }
     }
 
     /// 预热：还没有 WKWebView 时提前建一个，在后台加载空白的 `/note-embed?warm=1`（网页壳、JS 和笔记编辑器先到位），
-    /// 之后第一次打开页面直接走 `openPage`，不用从头加载。App 还没有有效身份 Cookie 时不做（WebView 会被发一个别的匿名身份）。
+    /// 之后第一次打开页面直接走 `openPage`，不用从头加载。App 还没有身份 Cookie 时不做（WebView 会被发一个别的匿名身份）。
     func prewarm(app: AppEnvironment, router: AppRouter, appIcon: String?, language: String, theme: String) {
-        bind(app: app)
-        syncIdentity(app.identityGeneration)
         guard controller == nil else { return }
         let now = nowMs()
         guard policy.canPrewarm(at: now) else { return }
-        guard let base = URL(string: app.config.baseURL),
-              NoteEmbedIdentityCookies.hasIdentityCookie(app.cookieJar.loadForRequest(base)) else { return }
+        guard let base = URL(string: app.config.baseURL), !app.cookies(for: base).isEmpty else { return }
+        bind(app: app)
         policy.onParked(nowMs: now)
         makeController(app: app, router: router).prewarm(appIcon: appIcon, language: language, theme: theme)
         scheduleParkedCleanup()
@@ -183,36 +143,29 @@ final class NoteEditorPool {
         }
     }
 
-    /// App 回到前台（`scenePhase == .active`）：取消后台宽限倒计时；若在后台已超过宽限期、停靠累计超 30 分钟（含挂起期间）
-    /// 或此前延迟的身份重建已满足条件，立即释放并触发前台重新预热；仍在宽限期内则保留热壳，
-    /// 只要仍处于停靠态就重设前台空闲定时器，并对已加载的热壳做一次轻量探活。
-    /// 可从 `scenePhase` 与 `warmWorkspace` 两处按任意顺序幂等调用。
+    /// App 回到前台（`scenePhase == .active`）：取消后台宽限倒计时；若在后台已超过宽限期或停靠累计超 30 分钟（含挂起期间），
+    /// 立即释放并触发重新预热；仍在宽限期内则保留热壳、重设前台空闲定时器，并对已加载的停靠壳做一次轻量探活。
+    /// 可从 `scenePhase` 与 `warmWorkspace` 按任意顺序幂等调用。
     func onForeground() {
         let wasInBackground = policy.inBackground
         if wasInBackground {
-            cleanupTask?.cancel()
-            cleanupTask = nil
+            idleTask?.cancel()
+            idleTask = nil
             livenessTask?.cancel()
             livenessTask = nil
         }
-        let isParked = controller?.isParked == true
-        let anyAiBusy = controller?.anyAiBusy == true
-        let shouldInvalidateCookies = policy.pendingIdentityRebuild
         if policy.onForeground(
             nowMs: nowMs(),
-            isParked: isParked,
+            isParked: controller?.isParked == true,
             hasWebView: controller != nil,
-            anyAiBusy: anyAiBusy
+            anyAiBusy: controller?.anyAiBusy == true
         ) {
-            if shouldInvalidateCookies {
-                NoteEditorController.invalidateSyncedCookies()
-            }
             destroy()
             onIdleDestroyed?()
             return
         }
         guard let controller, controller.isParked else { return }
-        if wasInBackground || cleanupTask == nil {
+        if wasInBackground || idleTask == nil {
             scheduleParkedCleanup()
         }
         if wasInBackground, controller.isLoaded {
@@ -220,22 +173,18 @@ final class NoteEditorPool {
             livenessTask = Task { @MainActor [weak self] in
                 let alive = await probed.probeLivenessIfParked()
                 guard !Task.isCancelled, !alive, let self, self.controller === probed, probed.isParked else { return }
-                let notifyRewarm = !self.policy.inBackground
-                self.destroy()
-                if notifyRewarm { self.onIdleDestroyed?() }
+                self.handleParkedProcessTerminated()
             }
         }
     }
 
     /// 系统内存紧张：停着的 WKWebView 立刻释放（有后台 AI 生成时等结束后立刻释放），并且这之后的一段时间不再预热（要用时照旧按需创建）。
     func releaseForMemoryPressure() {
-        let isParked = controller?.isParked == true
-        let anyAiBusy = controller?.anyAiBusy == true
         if policy.onMemoryPressure(
             nowMs: nowMs(),
-            isParked: isParked,
+            isParked: controller?.isParked == true,
             hasWebView: controller != nil,
-            anyAiBusy: anyAiBusy
+            anyAiBusy: controller?.anyAiBusy == true
         ) {
             destroy()
         }
@@ -313,18 +262,13 @@ final class NoteEditorPool {
     @discardableResult
     func park(ifTokenMatches token: Int) -> Bool {
         guard token == mountToken else { return false }
-        cleanupTask?.cancel()
-        cleanupTask = nil
+        idleTask?.cancel()
+        idleTask = nil
         livenessTask?.cancel()
         livenessTask = nil
         guard let controller else { return true }
         controller.park()
-        if policy.shouldDestroyOnPark(anyAiBusy: controller.anyAiBusy) {
-            let notifyRewarm = !policy.inBackground
-            NoteEditorController.invalidateSyncedCookies()
-            destroy()
-            if notifyRewarm { onIdleDestroyed?() }
-        } else if controller.isLoaded, !controller.loadFailed {
+        if controller.isLoaded, !controller.loadFailed {
             policy.onParked(nowMs: nowMs())
             scheduleParkedCleanup()
         } else {
@@ -418,20 +362,19 @@ final class NoteEditorPool {
     }
 
     private func scheduleParkedCleanup() {
-        cleanupTask?.cancel()
-        cleanupTask = nil
+        idleTask?.cancel()
+        idleTask = nil
         let now = nowMs()
         let isParked = controller?.isParked == true
         let anyAiBusy = controller?.anyAiBusy == true
         if policy.shouldDestroyOnTimer(nowMs: now, isParked: isParked, hasWebView: controller != nil, anyAiBusy: anyAiBusy) {
             let notifyRewarm = !policy.inBackground
-            if policy.pendingIdentityRebuild { NoteEditorController.invalidateSyncedCookies() }
             destroy()
             if notifyRewarm { onIdleDestroyed?() }
             return
         }
         let timeoutMs = policy.nextParkedTimeoutMs(nowMs: now, anyAiBusy: anyAiBusy)
-        cleanupTask = Task { @MainActor [weak self] in
+        idleTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(for: .milliseconds(timeoutMs))
             } catch {
@@ -447,7 +390,6 @@ final class NoteEditorPool {
                 anyAiBusy: controller.anyAiBusy
             ) {
                 let notifyRewarm = !self.policy.inBackground
-                if self.policy.pendingIdentityRebuild { NoteEditorController.invalidateSyncedCookies() }
                 self.destroy()
                 if notifyRewarm { self.onIdleDestroyed?() }
             } else {
@@ -458,8 +400,8 @@ final class NoteEditorPool {
 
     /// 彻底销毁常驻 WKWebView（换身份、空闲超时、内存压力、后台宽限期到期、根视图销毁）。
     func destroy() {
-        cleanupTask?.cancel()
-        cleanupTask = nil
+        idleTask?.cancel()
+        idleTask = nil
         livenessTask?.cancel()
         livenessTask = nil
         policy.onDestroyed()
@@ -551,107 +493,11 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     static let wizardOpenTimeout: Duration = .seconds(20)
     static let wizardPollInterval: Duration = .milliseconds(250)
 
-    /// 常驻编辑器使用 App 的默认（落盘的）数据存储：Cookie 按快照与实时存储核对后串行同步；
-    /// 网页的本地草稿（localStorage）与静态资源 HTTP 缓存跨重启保留，离开笔记再回来、网页进程崩溃、App 被系统杀掉后重新打开都还能恢复。
-    /// 提案预览使用独立的 `.nonPersistent()` 存储，避免跨 WebView 并发请求与 Cookie 替换互相干扰。
+    /// 所有编辑器共用 App 的默认（落盘的）数据存储：Cookie 每次加载前换成 App 的；网页的本地草稿（localStorage）
+    /// 和 Android 的 WebView 一样跨 App 重启保留，离开笔记再回来、网页进程崩溃、App 被系统杀掉后重新打开都还能恢复。
     private static let dataStore = WKWebsiteDataStore.default()
-    /// 常驻编辑器的换 Cookie 排成一条链，一次只换一个：旧的加载既不会清掉新加载刚放进去的 Cookie，也不会把上一个身份的 Cookie 放回去。
+    /// 所有编辑器的换 Cookie 排成一条链，一次只换一个：旧的加载既不会清掉新加载刚放进去的 Cookie，也不会把上一个身份的 Cookie 放回去。
     private static var cookieChain: Task<Void, Never>?
-    private static var cookieSyncTracker = EmbedCookieSyncTracker()
-
-    static func invalidateSyncedCookies() {
-        cookieSyncTracker.invalidate()
-    }
-
-    private static func cookieMatchesURL(_ cookie: HTTPCookie, _ url: URL, now: Date = Date()) -> Bool {
-        if let expires = cookie.expiresDate, expires <= now { return false }
-        if cookie.isSecure, url.scheme?.lowercased() != "https" { return false }
-        guard let host = url.host?.lowercased(), !host.isEmpty else { return false }
-        let cookieDomain = cookie.domain.lowercased()
-        let matchesHost: Bool
-        if cookieDomain.hasPrefix(".") {
-            let bare = String(cookieDomain.dropFirst())
-            matchesHost = host == bare || host.hasSuffix(cookieDomain)
-        } else {
-            matchesHost = host == cookieDomain
-        }
-        guard matchesHost else { return false }
-        let cookiePath = cookie.path.isEmpty ? "/" : cookie.path
-        let reqPath = url.path.isEmpty ? "/" : url.path
-        if reqPath == cookiePath { return true }
-        if cookiePath.hasSuffix("/") { return reqPath.hasPrefix(cookiePath) }
-        return reqPath.hasPrefix(cookiePath + "/")
-    }
-
-    private static func liveCookies(for base: URL) async -> [(name: String, value: String)] {
-        let all: [HTTPCookie] = await withCheckedContinuation { done in
-            dataStore.httpCookieStore.getAllCookies { done.resume(returning: $0) }
-        }
-        let now = Date()
-        return all
-            .filter { cookieMatchesURL($0, base, now: now) }
-            .map { (name: $0.name, value: $0.value) }
-    }
-
-    /// 在 `cookieChain` 上串行同步 Cookie（跳过前必须同时核对快照与实时 `WKHTTPCookieStore`）并在同一主线程轮次触发加载。
-    private static func runSerializedCookieLoad(
-        for app: AppEnvironment,
-        force: Bool = false,
-        requireIdentityCookie: Bool = false,
-        shouldProceed: @escaping @MainActor () -> Bool,
-        onMissingIdentityCookie: (@MainActor () -> Void)? = nil,
-        onSynced: @escaping @MainActor (_ identityFingerprint: String?) -> Void
-    ) {
-        let previous = cookieChain
-        cookieChain = Task { @MainActor in
-            await previous?.value
-            guard shouldProceed() else { return }
-            let identity = app.identityGeneration
-            guard let base = URL(string: app.config.baseURL) else { return }
-            let stored = app.cookieJar.loadForRequest(base)
-            if requireIdentityCookie && !NoteEmbedIdentityCookies.hasIdentityCookie(stored) {
-                onMissingIdentityCookie?()
-                return
-            }
-            let fingerprint = await syncCookiesNow(for: app, base: base, stored: stored, force: force)
-            guard app.identityGeneration == identity, shouldProceed() else { return }
-            onSynced(fingerprint)
-        }
-    }
-
-    private static func syncCookiesNow(
-        for app: AppEnvironment,
-        base: URL,
-        stored: [StoredCookie],
-        force: Bool
-    ) async -> String? {
-        let snapshot = NoteEmbedIdentityCookies.allCookiesSnapshot(
-            baseURL: app.config.baseURL,
-            cookies: stored,
-            aiConsentGranted: app.aiConsent.granted
-        )
-        let fingerprint = NoteEmbedIdentityCookies.identityFingerprint(stored)
-        if !force && cookieSyncTracker.syncedSnapshot == snapshot {
-            let storePairs = await liveCookies(for: base)
-            let storeMatches = NoteEmbedIdentityCookies.storeMatchesExpected(
-                storeCookies: storePairs,
-                expectedIdentityFingerprint: fingerprint,
-                aiConsentCookieName: AiConsentDefaults.cookieName,
-                aiConsentGranted: app.aiConsent.granted
-            )
-            if cookieSyncTracker.isSynced(snapshot, storeMatchesExpected: storeMatches) {
-                return fingerprint
-            }
-        }
-        cookieSyncTracker.invalidate()
-        var cookies = stored.compactMap(\.httpCookie)
-        if !app.aiConsent.granted, let denied = AiConsentCookie.denied(for: base) {
-            cookies.append(denied)
-        }
-        await replaceCookies(cookies)
-        cookieSyncTracker.markSynced(snapshot)
-        return fingerprint
-    }
 
     private static func isWebContentProcessTerminated(_ error: Error?) -> Bool {
         guard let error = error as NSError? else { return false }
@@ -662,8 +508,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private var router: AppRouter
     private let onLoadFailedWhileParked: @MainActor () -> Void
     private let onParkedProcessTerminated: @MainActor () -> Void
-    private let onStaleIdentityWhileParked: @MainActor () -> Void
-    private let onIdentityMismatchWhileBusy: @MainActor () -> Void
     private let onProcessRestarted: @MainActor () -> Void
     private let onWizardBusyChanged: @MainActor () -> Void
     private let onBackDrag: @MainActor (NoteEditorBackDrag) -> Void
@@ -680,8 +524,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private var awaitingPageId: String?
     /// 是否已经为当前身份加载过 `/note-embed`（加载过后切页优先走 `openPage`）。
     private(set) var isLoaded = false
-    /// 上一次同步给这个 WKWebView 的身份 Cookie 指纹：与当前 CookieJar 不一致时不得继续复用热壳。
-    private var syncedIdentityFingerprint: String?
     /// 网页里的 AI 幻灯片向导现在是否可见。
     private(set) var slidesWizardVisible = false
     /// 关掉向导时还有 AI 生成在后台跑。
@@ -708,9 +550,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private var showEpoch = 0
     private var openTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
-    /// 这次加载的网页进程终止是否已经处理过：防止 JS 提前探到 `webContentProcessTerminated` 后，
-    /// WebKit 紧接着又发来 `webViewWebContentProcessDidTerminate` 触发二次重载。在 `didStartProvisionalNavigation` 和 `teardown` 清零。
-    private var terminationHandledForCurrentLoad = false
     /// 网页进程崩溃时打开着的编辑器：之后这一篇再经 `show` 打开时不跳到检索命中的位置。只用一次，离开编辑页时清掉。
     private var crashedEditor: String?
     /// 这次加载以来在这个 WebView 里打开过的页面：只有它们可能在网页的缓存里。
@@ -734,8 +573,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         router: AppRouter,
         onLoadFailedWhileParked: @escaping @MainActor () -> Void,
         onParkedProcessTerminated: @escaping @MainActor () -> Void,
-        onStaleIdentityWhileParked: @escaping @MainActor () -> Void,
-        onIdentityMismatchWhileBusy: @escaping @MainActor () -> Void,
         onProcessRestarted: @escaping @MainActor () -> Void,
         onWizardBusyChanged: @escaping @MainActor () -> Void,
         onBackDrag: @escaping @MainActor (NoteEditorBackDrag) -> Void
@@ -744,8 +581,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         self.router = router
         self.onLoadFailedWhileParked = onLoadFailedWhileParked
         self.onParkedProcessTerminated = onParkedProcessTerminated
-        self.onStaleIdentityWhileParked = onStaleIdentityWhileParked
-        self.onIdentityMismatchWhileBusy = onIdentityMismatchWhileBusy
         self.onProcessRestarted = onProcessRestarted
         self.onWizardBusyChanged = onWizardBusyChanged
         self.onBackDrag = onBackDrag
@@ -1011,60 +846,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         }
     }
 
-    private func currentIdentityFingerprint() -> String? {
-        guard let base = URL(string: app.config.baseURL) else { return nil }
-        return NoteEmbedIdentityCookies.identityFingerprint(app.cookieJar.loadForRequest(base))
-    }
-
-    func hasIdentityCookieChanged() -> Bool {
-        #if DEBUG
-        if ScreenshotHooks.isActive { return false }
-        #endif
-        guard isLoaded, let synced = syncedIdentityFingerprint else { return false }
-        return currentIdentityFingerprint() != synced
-    }
-
-    private func canReuseLoadedShell() -> Bool {
-        #if DEBUG
-        if ScreenshotHooks.isActive { return isLoaded && webView != nil }
-        #endif
-        guard isLoaded, webView != nil, let synced = syncedIdentityFingerprint else { return false }
-        return currentIdentityFingerprint() == synced
-    }
-
-    /// 已有热壳时判断是否可以直接复用；若仅因身份 Cookie 指纹变化而不一致且正有后台 AI 生成任务，
-    /// 绝不打断生成，继续复用当前壳并通知池在任务结束停靠后再销毁重建。
-    private func shouldReuseLoadedShellOrDeferRebuild() -> Bool {
-        if canReuseLoadedShell() { return true }
-        if isLoaded, webView != nil, anyAiBusy {
-            onIdentityMismatchWhileBusy()
-            return true
-        }
-        return false
-    }
-
-    private func resetShellForIdentityRefresh() {
-        isLoaded = false
-        syncedIdentityFingerprint = nil
-        hasEverResponded = false
-        openedPageIds = []
-        Self.invalidateSyncedCookies()
-    }
-
-    /// 停靠在后台期间被摘离窗口的 WKWebView 若被 Jetsam 静默终止，回前台后通过一次轻量 JS 探活及时发现并重建。
-    func probeLivenessIfParked() async -> Bool {
-        guard isParked, isLoaded, let target = webView else { return true }
-        return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-            target.evaluateJavaScript("1") { [weak self, weak target] _, error in
-                guard let self, let target, self.webView === target, self.isParked else {
-                    done.resume(returning: true)
-                    return
-                }
-                done.resume(returning: !Self.isWebContentProcessTerminated(error))
-            }
-        }
-    }
-
     private func showWizard(appIcon: String?, language: String, theme: String) {
         openTask?.cancel()
         openTask = nil
@@ -1081,31 +862,24 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         bridge.pushTheme(theme)
         if app.editorBridge === bridge { app.registerEditor(nil) }
 
-        if shouldReuseLoadedShellOrDeferRebuild() {
+        if isLoaded, webView != nil {
             bridge.pushLanguage(language)
             bridge.pushAppIcon(appIcon)
         } else {
-            if isLoaded { resetShellForIdentityRefresh() }
             loadWizard()
         }
     }
 
     /// 尝试执行一次 `NoteEmbedScripts.slidesWizardOpen`：网页未就绪或 `webView == nil` 返回 `nil` 供外层继续轮询；
-    /// 网页明确接受或拒绝返回 `true` / `false`。若发现网页进程已被系统杀掉则立刻触发重载。
+    /// 网页明确接受或拒绝返回 `true` / `false`。
     func tryOpenSlidesWizard(script: String) async -> Bool? {
         guard let webView else { return nil }
-        let outcome: (raw: String?, terminated: Bool) = await withCheckedContinuation { done in
-            webView.evaluateJavaScript(script) { result, error in
-                done.resume(returning: (result as? String, Self.isWebContentProcessTerminated(error)))
+        let raw: String? = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+            webView.evaluateJavaScript(script) { result, _ in
+                done.resume(returning: result as? String)
             }
         }
-        if outcome.terminated {
-            if isLoaded, self.webView === webView, !terminationHandledForCurrentLoad {
-                webViewWebContentProcessDidTerminate(webView)
-            }
-            return nil
-        }
-        guard let answer = NoteEmbedScripts.slidesWizardAnswer(outcome.raw) else { return nil }
+        guard let answer = NoteEmbedScripts.slidesWizardAnswer(raw) else { return nil }
         if answer {
             slidesWizardVisible = true
             hasEverResponded = true
@@ -1148,29 +922,22 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         bridge.pushTheme(theme)
         if app.editorBridge === bridge { app.registerEditor(nil) }
 
-        if shouldReuseLoadedShellOrDeferRebuild() {
+        if isLoaded, webView != nil {
             bridge.pushLanguage(language)
             bridge.pushAppIcon(appIcon)
         } else {
-            if isLoaded { resetShellForIdentityRefresh() }
             loadAiGenerate()
         }
     }
 
     func tryOpenAiGenerate(script: String) async -> Bool? {
         guard let webView else { return nil }
-        let outcome: (raw: String?, terminated: Bool) = await withCheckedContinuation { done in
-            webView.evaluateJavaScript(script) { result, error in
-                done.resume(returning: (result as? String, Self.isWebContentProcessTerminated(error)))
+        let raw: String? = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+            webView.evaluateJavaScript(script) { result, _ in
+                done.resume(returning: result as? String)
             }
         }
-        if outcome.terminated {
-            if isLoaded, self.webView === webView, !terminationHandledForCurrentLoad {
-                webViewWebContentProcessDidTerminate(webView)
-            }
-            return nil
-        }
-        guard let answer = NoteEmbedScripts.slidesWizardAnswer(outcome.raw) else { return nil }
+        guard let answer = NoteEmbedScripts.slidesWizardAnswer(raw) else { return nil }
         if answer {
             aiGenerateVisible = true
             hasEverResponded = true
@@ -1213,29 +980,22 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         bridge.pushTheme(theme)
         if app.editorBridge === bridge { app.registerEditor(nil) }
 
-        if shouldReuseLoadedShellOrDeferRebuild() {
+        if isLoaded, webView != nil {
             bridge.pushLanguage(language)
             bridge.pushAppIcon(appIcon)
         } else {
-            if isLoaded { resetShellForIdentityRefresh() }
             loadPptxImport()
         }
     }
 
     func tryOpenPptxImport(script: String) async -> Bool? {
         guard let webView else { return nil }
-        let outcome: (raw: String?, terminated: Bool) = await withCheckedContinuation { done in
-            webView.evaluateJavaScript(script) { result, error in
-                done.resume(returning: (result as? String, Self.isWebContentProcessTerminated(error)))
+        let raw: String? = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+            webView.evaluateJavaScript(script) { result, _ in
+                done.resume(returning: result as? String)
             }
         }
-        if outcome.terminated {
-            if isLoaded, self.webView === webView, !terminationHandledForCurrentLoad {
-                webViewWebContentProcessDidTerminate(webView)
-            }
-            return nil
-        }
-        guard let answer = NoteEmbedScripts.slidesWizardAnswer(outcome.raw) else { return nil }
+        guard let answer = NoteEmbedScripts.slidesWizardAnswer(raw) else { return nil }
         if answer {
             pptxImportVisible = true
             hasEverResponded = true
@@ -1291,7 +1051,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         bridge.pushTheme(theme)
         app.registerEditor(bridge)
 
-        if shouldReuseLoadedShellOrDeferRebuild() {
+        if isLoaded, webView != nil {
             bridge.pushLanguage(language)
             bridge.pushAppIcon(appIcon)
             let chat = app.chat.state
@@ -1300,22 +1060,17 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             openTask = Task { @MainActor [weak self] in
                 // 还没轮到执行就已经离开、换了另一篇或网页进程没了：不再发 openPage（否则会在 close 之后把编辑器重新挂上）。
                 guard let self, !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
-                var attempt = await self.evaluateOpenPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
+                var handled = await self.bridge.openPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
                 // 预热的网页壳还在加载（`window.notefableEmbed` 还没有）：等它挂好再切页（最多 3 秒），不把快加载完的页面丢掉重来。
-                // 已经回应过的网页不等：那是旧版服务端没有 openPage；进程已终止也立刻回退整页加载。
+                // 已经回应过的网页不等：那是旧版服务端没有 openPage。
                 var waits = 0
-                while attempt == .notHandled, !self.hasEverResponded, waits < 20 {
+                while !handled, !self.hasEverResponded, waits < 20 {
                     guard !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
-                    let mounted = await self.embedMountedState()
-                    if mounted == .processTerminated {
-                        attempt = .processTerminated
-                        break
-                    }
-                    if mounted == .mounted {
+                    if await self.embedMounted() {
                         // 询问期间可能已经离开或换了另一篇（这个等待不随任务取消而结束）：再确认一次才切页。
                         guard !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
                         // 刚好在两次询问之间挂好了：再切一次；还是不行就是旧版服务端。
-                        attempt = await self.evaluateOpenPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
+                        handled = await self.bridge.openPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
                         break
                     }
                     waits += 1
@@ -1325,25 +1080,16 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                         return
                     }
                     guard self.showEpoch == epoch, self.activeEditor == open.editor else { return }
-                    attempt = await self.evaluateOpenPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
+                    handled = await self.bridge.openPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
                 }
                 guard !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
-                if attempt != .handled {
-                    if attempt == .processTerminated {
-                        if self.terminationHandledForCurrentLoad { return }
-                        self.terminationHandledForCurrentLoad = true
-                        self.isLoaded = false
-                        self.syncedIdentityFingerprint = nil
-                        self.hasEverResponded = false
-                        self.openedPageIds = [open.id]
-                    }
-                    // 旧版服务端不支持 openPage 或网页进程已终止：整页加载。同站时用 location.replace 换掉当前历史项（不多压一项），
+                if !handled {
+                    // 旧版服务端不支持 openPage：整页加载。同站时用 location.replace 换掉当前历史项（不多压一项），
                     // 更早的历史项（上一篇）仍在 backForwardList 里，边缘返回由 historyFloor 挡住。
-                    self.loadPage(pageId: open.id, reveal: useReveal, kind: open.kind, replaceHistory: attempt != .processTerminated)
+                    self.loadPage(pageId: open.id, reveal: useReveal, kind: open.kind, replaceHistory: true)
                 }
             }
         } else {
-            if isLoaded { resetShellForIdentityRefresh() }
             loadPage(pageId: open.id, reveal: useReveal, kind: open.kind)
         }
     }
@@ -1375,7 +1121,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         showEpoch += 1
         loadRun += 1
         isLoaded = false
-        syncedIdentityFingerprint = nil
         slidesWizardVisible = false
         slidesWizardBusy = false
         aiGenerateVisible = false
@@ -1384,7 +1129,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         app.notes.onSlidesJobs([])
         hasEverResponded = false
         loadFailed = false
-        terminationHandledForCurrentLoad = false
         activeEditor = nil
         currentPageId = nil
         awaitingPageId = nil
@@ -1453,33 +1197,24 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             forMainFrameOnly: true
         ))
 
-        Self.runSerializedCookieLoad(
-            for: app,
-            requireIdentityCookie: true,
-            shouldProceed: { [weak self] in
-                guard let self else { return false }
-                return self.loadRun == current && self.activeEditor == nil && self.webView != nil
-            },
-            onMissingIdentityCookie: { [weak self] in
-                guard let self, self.loadRun == current, self.activeEditor == nil else { return }
-                self.onLoadFailedWhileParked()
-            },
-            onSynced: { [weak self] fingerprint in
-                guard let self, let webView = self.webView else { return }
-                guard let fingerprint, fingerprint == self.currentIdentityFingerprint() else {
-                    self.onStaleIdentityWhileParked()
-                    return
-                }
-                self.syncedIdentityFingerprint = fingerprint
-                self.isLoaded = true
-                self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
-                webView.load(URLRequest(url: url))
-            }
-        )
+        let previous = Self.cookieChain
+        Self.cookieChain = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, self.loadRun == current, self.activeEditor == nil, self.webView != nil else { return }
+            let identity = self.app.identityGeneration
+            let identityCookies = URL(string: self.app.config.baseURL).map { self.app.cookies(for: $0) } ?? []
+            // 没有身份 Cookie 就不预热：留着没加载的 WebView，第一次打开页面时照常带 Cookie 整页加载。
+            guard !identityCookies.isEmpty else { return }
+            await NoteEditorController.replaceCookies(self.webViewCookies())
+            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == nil, let webView = self.webView else { return }
+            self.isLoaded = true
+            self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+            webView.load(URLRequest(url: url))
+        }
     }
 
     /// 停着的时候让网页先读好 [pages]：预热的网页还没挂好、编辑页还没摘下来时每 500 毫秒再看一次（最多 30 秒）；
-    /// 打开了页面（[show] 会取消）、WKWebView 换了或旧服务端没有先读就停。身份指纹不一致时绝不在旧壳上预取。
+    /// 打开了页面（[show] 会取消）、WKWebView 换了或旧服务端没有先读就停。
     func prefetch(_ pages: [(id: String, kind: PageKind)]) {
         prefetchTask?.cancel()
         prefetchTask = nil
@@ -1488,14 +1223,6 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             for _ in 0..<60 {
                 guard let self, !Task.isCancelled, let webView = self.webView, webView === target else { return }
                 if self.activeEditor == nil, self.isLoaded {
-                    if self.hasIdentityCookieChanged() {
-                        if self.anyAiBusy {
-                            self.onIdentityMismatchWhileBusy()
-                        } else {
-                            self.onStaleIdentityWhileParked()
-                        }
-                        return
-                    }
                     let answer: String? = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
                         webView.evaluateJavaScript(script) { result, _ in
                             done.resume(returning: result as? String)
@@ -1517,47 +1244,12 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         }
     }
 
-    private enum EmbedMountedState {
-        case mounted
-        case notMounted
-        case processTerminated
-    }
-
-    private enum OpenPageAttempt {
-        case handled
-        case notHandled
-        case processTerminated
-    }
-
-    /// 网页壳是否已经挂好（`window.notefableEmbed` 在了），同时识别 WebContent 进程已终止。
-    private func embedMountedState() async -> EmbedMountedState {
-        guard let webView else { return .notMounted }
-        return await withCheckedContinuation { (answer: CheckedContinuation<EmbedMountedState, Never>) in
-            webView.evaluateJavaScript("!!window.notefableEmbed") { result, error in
-                if Self.isWebContentProcessTerminated(error) {
-                    answer.resume(returning: .processTerminated)
-                } else if (result as? Bool) == true {
-                    answer.resume(returning: .mounted)
-                } else {
-                    answer.resume(returning: .notMounted)
-                }
-            }
-        }
-    }
-
-    private func evaluateOpenPage(id: String, reveal: String?, model: String?, reasoning: String?) async -> OpenPageAttempt {
-        guard let webView, let script = NoteEmbedScripts.openPage(id: id, reveal: reveal, model: model, reasoning: reasoning) else {
-            return .notHandled
-        }
-        return await withCheckedContinuation { (answer: CheckedContinuation<OpenPageAttempt, Never>) in
-            webView.evaluateJavaScript(script) { result, error in
-                if Self.isWebContentProcessTerminated(error) {
-                    answer.resume(returning: .processTerminated)
-                } else if (result as? Bool) == true {
-                    answer.resume(returning: .handled)
-                } else {
-                    answer.resume(returning: .notHandled)
-                }
+    /// 网页壳已经挂好（`window.notefableEmbed` 在了）。
+    private func embedMounted() async -> Bool {
+        guard let webView else { return false }
+        return await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
+            webView.evaluateJavaScript("!!window.notefableEmbed") { result, _ in
+                answer.resume(returning: (result as? Bool) == true)
             }
         }
     }
@@ -1579,20 +1271,17 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             forMainFrameOnly: true
         ))
 
-        Self.runSerializedCookieLoad(
-            for: app,
-            shouldProceed: { [weak self] in
-                guard let self else { return false }
-                return self.loadRun == current && self.activeEditor == Self.slidesWizardEditorId && self.webView != nil
-            },
-            onSynced: { [weak self] fingerprint in
-                guard let self, let webView = self.webView else { return }
-                self.syncedIdentityFingerprint = fingerprint
-                self.isLoaded = true
-                self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
-                webView.load(URLRequest(url: url))
-            }
-        )
+        let previous = Self.cookieChain
+        Self.cookieChain = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, self.loadRun == current, self.activeEditor == Self.slidesWizardEditorId, self.webView != nil else { return }
+            let identity = self.app.identityGeneration
+            await NoteEditorController.replaceCookies(self.webViewCookies())
+            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.slidesWizardEditorId, let webView = self.webView else { return }
+            self.isLoaded = true
+            self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+            webView.load(URLRequest(url: url))
+        }
     }
 
     private func loadAiGenerate() {
@@ -1612,20 +1301,17 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             forMainFrameOnly: true
         ))
 
-        Self.runSerializedCookieLoad(
-            for: app,
-            shouldProceed: { [weak self] in
-                guard let self else { return false }
-                return self.loadRun == current && self.activeEditor == Self.aiGenerateEditorId && self.webView != nil
-            },
-            onSynced: { [weak self] fingerprint in
-                guard let self, let webView = self.webView else { return }
-                self.syncedIdentityFingerprint = fingerprint
-                self.isLoaded = true
-                self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
-                webView.load(URLRequest(url: url))
-            }
-        )
+        let previous = Self.cookieChain
+        Self.cookieChain = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, self.loadRun == current, self.activeEditor == Self.aiGenerateEditorId, self.webView != nil else { return }
+            let identity = self.app.identityGeneration
+            await NoteEditorController.replaceCookies(self.webViewCookies())
+            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.aiGenerateEditorId, let webView = self.webView else { return }
+            self.isLoaded = true
+            self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+            webView.load(URLRequest(url: url))
+        }
     }
 
     private func loadPptxImport() {
@@ -1645,20 +1331,17 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             forMainFrameOnly: true
         ))
 
-        Self.runSerializedCookieLoad(
-            for: app,
-            shouldProceed: { [weak self] in
-                guard let self else { return false }
-                return self.loadRun == current && self.activeEditor == Self.pptxImportEditorId && self.webView != nil
-            },
-            onSynced: { [weak self] fingerprint in
-                guard let self, let webView = self.webView else { return }
-                self.syncedIdentityFingerprint = fingerprint
-                self.isLoaded = true
-                self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
-                webView.load(URLRequest(url: url))
-            }
-        )
+        let previous = Self.cookieChain
+        Self.cookieChain = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, self.loadRun == current, self.activeEditor == Self.pptxImportEditorId, self.webView != nil else { return }
+            let identity = self.app.identityGeneration
+            await NoteEditorController.replaceCookies(self.webViewCookies())
+            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.pptxImportEditorId, let webView = self.webView else { return }
+            self.isLoaded = true
+            self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+            webView.load(URLRequest(url: url))
+        }
     }
 
     /// 换 Cookie、装好 `window.NoteFableNative`，再打开网页。
@@ -1703,30 +1386,28 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
         // 排在前面的换 Cookie 做完再轮到这次；轮到时这次已经被新的加载或离开页面取代就什么都不做。
         // App 的 Cookie 在真正换的那一刻读，不用开始加载时的旧值（中间可能登录 / 退出了）。
-        Self.runSerializedCookieLoad(
-            for: app,
-            shouldProceed: { [weak self] in
-                guard let self else { return false }
-                return self.loadRun == current && self.activeEditor != nil && self.webView != nil
-            },
-            onSynced: { [weak self] fingerprint in
-                guard let self, let webView = self.webView else { return }
-                self.syncedIdentityFingerprint = fingerprint
-                self.isLoaded = true
-                if replaceHistory, let currentUrl = webView.url, self.isSameSite(currentUrl) {
-                    // replace 换掉的是现在这一项，前面的历史项（上一篇）还在：记下来，返回不退到那里。
-                    self.historyFloor = webView.backForwardList.backList.count
-                    webView.evaluateJavaScript("window.location.replace(\(NoteEmbedScripts.quote(url.absoluteString)))") { [weak self, weak webView] _, error in
-                        guard error != nil, let self, self.loadRun == current, let webView else { return }
-                        self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
-                        webView.load(URLRequest(url: url))
-                    }
-                } else {
+        let previous = Self.cookieChain
+        Self.cookieChain = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, self.loadRun == current, self.activeEditor != nil, self.webView != nil else { return }
+            let identity = self.app.identityGeneration
+            await NoteEditorController.replaceCookies(self.webViewCookies())
+            // 换 Cookie 的途中换了身份或已离开笔记：不再带着旧 Cookie 去加载。
+            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor != nil, let webView = self.webView else { return }
+            self.isLoaded = true
+            if replaceHistory, let currentUrl = webView.url, self.isSameSite(currentUrl) {
+                // replace 换掉的是现在这一项，前面的历史项（上一篇）还在：记下来，返回不退到那里。
+                self.historyFloor = webView.backForwardList.backList.count
+                webView.evaluateJavaScript("window.location.replace(\(NoteEmbedScripts.quote(url.absoluteString)))") { [weak self, weak webView] _, error in
+                    guard error != nil, let self, self.loadRun == current, let webView else { return }
                     self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
                     webView.load(URLRequest(url: url))
                 }
+            } else {
+                self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+                webView.load(URLRequest(url: url))
             }
-        )
+        }
     }
 
     #if DEBUG
@@ -1766,39 +1447,35 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     }
     #endif
 
-    /// 第三方 AI 同意状态变化时（弹层同意 / 拒绝、或设置里切换），先核对实时 `WKHTTPCookieStore` 并在确需变更时更新 Cookie，
-    /// 再通知网页解冻挂起的 AI 请求。实时存储已与目标状态一致时（例如预热完成后的 `didFinish` 对账）不改存储也不作废同步快照。
+    /// 组装交给 WebView 的 Cookie：在 App 身份 Cookie 之外，未同意第三方 AI 时附带 `notefable_ai_consent=denied`。
+    private func webViewCookies() -> [HTTPCookie] {
+        guard let base = URL(string: app.config.baseURL) else { return [] }
+        var cookies = app.cookies(for: base)
+        if !app.aiConsent.granted, let denied = AiConsentCookie.denied(for: base) {
+            cookies.append(denied)
+        }
+        return cookies
+    }
+
+    /// 第三方 AI 同意状态变化时（弹层同意 / 拒绝、或设置里切换），先更新 WebView 的 Cookie，再通知网页解冻挂起的 AI 请求。
     func syncAiConsent(_ granted: Bool) {
         let previous = Self.cookieChain
         Self.cookieChain = Task { @MainActor [weak self] in
             await previous?.value
             guard let self else { return }
             let cookieStore = Self.dataStore.httpCookieStore
-            let all: [HTTPCookie] = await withCheckedContinuation { done in
-                cookieStore.getAllCookies { done.resume(returning: $0) }
-            }
             if granted {
-                let toDelete = all.filter { $0.name == AiConsentDefaults.cookieName }
-                if !toDelete.isEmpty {
-                    Self.invalidateSyncedCookies()
-                    for cookie in toDelete {
-                        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                            cookieStore.delete(cookie) { done.resume() }
-                        }
+                let all: [HTTPCookie] = await withCheckedContinuation { done in
+                    cookieStore.getAllCookies { done.resume(returning: $0) }
+                }
+                for cookie in all where cookie.name == AiConsentDefaults.cookieName {
+                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                        cookieStore.delete(cookie) { done.resume() }
                     }
                 }
             } else if let base = URL(string: self.app.config.baseURL), let denied = AiConsentCookie.denied(for: base) {
-                let now = Date()
-                let alreadyDenied = all.contains {
-                    $0.name == AiConsentDefaults.cookieName
-                        && $0.value == "denied"
-                        && Self.cookieMatchesURL($0, base, now: now)
-                }
-                if !alreadyDenied {
-                    Self.invalidateSyncedCookies()
-                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                        cookieStore.setCookie(denied) { done.resume() }
-                    }
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    cookieStore.setCookie(denied) { done.resume() }
                 }
             }
             _ = try? await self.webView?.evaluateJavaScript(NoteEmbedScripts.aiConsent(granted))
@@ -2203,14 +1880,26 @@ extension NoteEditorController: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        guard self.webView === webView else { return }
         loadFailed = false
-        terminationHandledForCurrentLoad = false
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // 预热或导航途中可能刚切换过第三方 AI 同意状态，加载完成后重新同步 Cookie 与桥状态。
         syncAiConsent(app.aiConsent.granted)
+    }
+
+    /// 停靠在后台期间被摘离窗口的 WKWebView 若被 Jetsam 静默终止，回前台后通过一次轻量 JS 探活及时发现并走统一销毁/防循环再预热路径。
+    func probeLivenessIfParked() async -> Bool {
+        guard isParked, isLoaded, let target = webView else { return true }
+        return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            target.evaluateJavaScript("1") { [weak self, weak target] _, error in
+                guard let self, let target, self.webView === target, self.isParked else {
+                    done.resume(returning: true)
+                    return
+                }
+                done.resume(returning: !Self.isWebContentProcessTerminated(error))
+            }
+        }
     }
 
     /// 网页没加载成（没有网络等）。
@@ -2222,19 +1911,16 @@ extension NoteEditorController: WKNavigationDelegate {
         mainFrameLoadFailed(after: error)
     }
 
-    /// 停着（预热）的时候：丢掉这个 WKWebView（不触发前台再预热，避免离线死循环），下次预热或打开页面时重新加载。
+    /// 停着（预热）的时候：丢掉这个 WKWebView（不触发自动再预热，避免离线死循环），下次预热或打开页面时重新加载。
     /// 开着页面或向导时留在原地，只记下来，离开时不再留着它（park）。被新的加载取代而取消的（NSURLErrorCancelled）不算失败。
     private func mainFrameLoadFailed(after error: Error? = nil) {
         if let error, (error as NSError).code == NSURLErrorCancelled { return }
         if activeEditor == nil { onLoadFailedWhileParked() } else { loadFailed = true }
     }
 
-    /// 网页进程被系统杀掉或崩溃：每次加载只处理一次；正在看笔记时作废未完成的保存和导出并重载；
-    /// 停在热缓存里时销毁并在前台立即再预热。
+    /// 网页进程被系统杀掉或崩溃：正在看笔记时作废未完成的保存和导出并重载；停靠中时销毁并按 5 分钟防崩溃循环保护决定是否自动再预热。
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard self.webView === webView, !terminationHandledForCurrentLoad else { return }
-        terminationHandledForCurrentLoad = true
-        syncedIdentityFingerprint = nil
+        guard self.webView === webView else { return }
         guard let editor = activeEditor else {
             onParkedProcessTerminated()
             return
@@ -2296,11 +1982,10 @@ extension NoteEditorController: WKNavigationDelegate {
         bridge.release(self)
         bridge.attach(self)
         let pageId = (app.notes.state.open?.editor == editor ? app.notes.state.open?.id : nil) ?? currentPageId ?? editor
-        let pageKind = app.notes.state.open?.editor == editor ? app.notes.state.open?.kind : nil
         awaitingPageId = pageId
         // 新的网页进程从头加载：之前缓存的页面都没了，只剩这一篇。
         openedPageIds = [pageId]
-        loadPage(pageId: pageId, reveal: nil, kind: pageKind)
+        loadPage(pageId: pageId, reveal: nil)
         onProcessRestarted()
     }
 }

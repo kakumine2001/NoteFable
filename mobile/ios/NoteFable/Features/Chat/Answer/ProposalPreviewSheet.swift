@@ -4,8 +4,7 @@ import WebKit
 
 /// 画布提案（白板 / 幻灯片）的改前・改后可视化预览弹层（`/note-embed?proposal=<id>&lang=…&theme=…`）。
 /// 以系统 `.sheet` 呈现，在 iPhone、iPad（竖屏 / 横屏 / 多任务缩放）与 iPhone Duo（双屏 / 折展 / Split View）下均按当前窗口尺寸自适应；
-/// 使用独立 `WKWebView` 与独立的 `.nonPersistent()` 数据存储，避免与常驻笔记编辑器的 Cookie 同步和后台请求互相干扰；
-/// 首次打开跳过空存储的 `removeData` 并并发写入 Cookie 以降低首开延迟。
+/// 使用独立的 `WKWebView` 与 `.nonPersistent()` 临时 Cookie 存储，不干扰常驻笔记编辑器池。
 @MainActor
 struct ProposalPreviewSheet: View {
     let proposal: Proposal
@@ -26,6 +25,14 @@ struct ProposalPreviewSheet: View {
             theme: resolvedTheme
         )
         return URL(string: raw)
+    }
+
+    private func previewCookies(for url: URL) -> [HTTPCookie] {
+        var cookies = app.cookies(for: url)
+        if !app.aiConsent.granted, let denied = AiConsentCookie.denied(for: url) {
+            cookies.append(denied)
+        }
+        return cookies
     }
 
     var body: some View {
@@ -53,8 +60,8 @@ struct ProposalPreviewSheet: View {
             ZStack {
                 if let url = previewUrl {
                     ProposalPreviewWebView(
-                        app: app,
                         url: url,
+                        cookies: previewCookies(for: url),
                         loaded: $loaded
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -75,9 +82,6 @@ struct ProposalPreviewSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onChange(of: previewUrl) { _, _ in
-                loaded = false
-            }
         }
         .background(Sm.background.ignoresSafeArea())
         .presentationDetents([.large])
@@ -87,82 +91,18 @@ struct ProposalPreviewSheet: View {
 
 @MainActor
 private struct ProposalPreviewWebView: UIViewRepresentable {
-    let app: AppEnvironment
     let url: URL
+    let cookies: [HTTPCookie]
     @Binding var loaded: Bool
 
-    @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
-        let app: AppEnvironment
         let allowedHost: String?
         var currentUrl: URL?
-        var loadRun = 0
-        var loadTask: Task<Void, Never>?
-        /// 新建 `.nonPersistent()` 存储首次加载时为空，跳过 `removeData`；同实例切地址或进程重启后再清空重写。
-        var needsCookieReset = false
         var onFinished: () -> Void
-        var onStartLoading: () -> Void
 
-        init(
-            app: AppEnvironment,
-            allowedHost: String?,
-            onFinished: @escaping () -> Void,
-            onStartLoading: @escaping () -> Void
-        ) {
-            self.app = app
+        init(allowedHost: String?, onFinished: @escaping () -> Void) {
             self.allowedHost = allowedHost
             self.onFinished = onFinished
-            self.onStartLoading = onStartLoading
-        }
-
-        func load(_ url: URL, into webView: WKWebView, forceResetCookies: Bool = false) {
-            loadTask?.cancel()
-            loadTask = nil
-            loadRun += 1
-            let current = loadRun
-            currentUrl = url
-            let shouldResetCookies = forceResetCookies || needsCookieReset
-            needsCookieReset = true
-
-            let cookies = previewCookies(for: url)
-            loadTask = Task { @MainActor [weak self, weak webView] in
-                guard let webView else { return }
-                let store = webView.configuration.websiteDataStore
-                if shouldResetCookies {
-                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                        store.removeData(ofTypes: [WKWebsiteDataTypeCookies], modifiedSince: Date.distantPast) {
-                            done.resume()
-                        }
-                    }
-                }
-                await Self.setCookies(cookies, in: store.httpCookieStore)
-                guard let self, !Task.isCancelled, self.loadRun == current else { return }
-                webView.load(URLRequest(url: url))
-            }
-        }
-
-        private func previewCookies(for url: URL) -> [HTTPCookie] {
-            var cookies = app.cookies(for: url)
-            if !app.aiConsent.granted, let denied = AiConsentCookie.denied(for: url) {
-                cookies.append(denied)
-            }
-            return cookies
-        }
-
-        private static func setCookies(_ cookies: [HTTPCookie], in cookieStore: WKHTTPCookieStore) async {
-            guard !cookies.isEmpty else { return }
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                let group = DispatchGroup()
-                for cookie in cookies {
-                    group.enter()
-                    cookieStore.setCookie(cookie) {
-                        group.leave()
-                    }
-                }
-                group.notify(queue: .main) {
-                    done.resume()
-                }
-            }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -180,58 +120,60 @@ private struct ProposalPreviewWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            if (error as NSError).code == NSURLErrorCancelled { return }
             onFinished()
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            if (error as NSError).code == NSURLErrorCancelled { return }
             onFinished()
-        }
-
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            guard let url = currentUrl else { return }
-            onStartLoading()
-            load(url, into: webView, forceResetCookies: true)
         }
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(
-            app: app,
-            allowedHost: url.host,
-            onFinished: { loaded = true },
-            onStartLoading: { loaded = false }
-        )
+        Coordinator(allowedHost: url.host) {
+            loaded = true
+        }
     }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        // 独立临时存储，避免清理共享 WKWebsiteDataStore 时把编辑器的 AI 拒绝 Cookie 或会话清掉。
         config.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
-        webView.underPageBackgroundColor = SmUI.background
-        webView.allowsLinkPreview = false
         webView.navigationDelegate = context.coordinator
-        context.coordinator.load(url, into: webView)
+        context.coordinator.currentUrl = url
+        loadWithCookies(into: webView, url: url, cookies: cookies)
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onFinished = { loaded = true }
-        context.coordinator.onStartLoading = { loaded = false }
         if context.coordinator.currentUrl != url {
-            context.coordinator.load(url, into: webView)
+            context.coordinator.currentUrl = url
+            loaded = false
+            loadWithCookies(into: webView, url: url, cookies: cookies)
         }
     }
 
-    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
-        coordinator.loadRun += 1
-        coordinator.loadTask?.cancel()
-        coordinator.loadTask = nil
-        webView.stopLoading()
-        webView.navigationDelegate = nil
+    private func loadWithCookies(into webView: WKWebView, url: URL, cookies: [HTTPCookie]) {
+        Task { @MainActor in
+            let store = webView.configuration.websiteDataStore
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                store.removeData(ofTypes: [WKWebsiteDataTypeCookies], modifiedSince: Date.distantPast) {
+                    done.resume()
+                }
+            }
+            let cookieStore = store.httpCookieStore
+            for cookie in cookies {
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    cookieStore.setCookie(cookie) {
+                        done.resume()
+                    }
+                }
+            }
+            webView.load(URLRequest(url: url))
+        }
     }
 }

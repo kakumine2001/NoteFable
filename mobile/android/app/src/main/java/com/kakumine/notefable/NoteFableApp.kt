@@ -13,7 +13,6 @@ import com.kakumine.notefable.data.AppThemeStore
 import com.kakumine.notefable.data.AppIconSync
 import com.kakumine.notefable.data.AppIconSyncMemory
 import com.kakumine.notefable.data.PersistentCookieJar
-import com.kakumine.notefable.data.PrefsPendingIdentityStore
 import com.kakumine.notefable.data.ProposalApi
 import com.kakumine.notefable.data.ProposalStore
 import com.kakumine.notefable.data.PlayBilling
@@ -30,9 +29,8 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
     }
 
     val cookieJar: PersistentCookieJar by lazy { PersistentCookieJar(this) }
-    val pendingIdentity: PrefsPendingIdentityStore by lazy { PrefsPendingIdentityStore(this) }
     val api: NoteFableApi by lazy {
-        NoteFableApi(BuildConfig.BASE_URL, cookieJar, pendingIdentity = pendingIdentity, openFile = { uri ->
+        NoteFableApi(BuildConfig.BASE_URL, cookieJar, openFile = { uri ->
             contentResolver.openInputStream(Uri.parse(uri)) ?: throw IOException("cannot open $uri")
         })
     }

@@ -142,17 +142,9 @@ func makeApi(
     cookies: CookieStore = MemoryCookieStore(),
     baseUrl: String = testBaseUrl,
     acceptLanguage: @escaping @Sendable () -> String = { "en" },
-    pendingIdentity: PendingIdentityStore = InMemoryPendingIdentityStore(),
     openFile: @escaping @Sendable (String) throws -> HTTPBody = { _ in throw URLError(.fileDoesNotExist) }
 ) -> NoteFableApi {
-    NoteFableApi(
-        baseUrl: baseUrl,
-        cookieStore: cookies,
-        transport: transport,
-        acceptLanguage: acceptLanguage,
-        pendingIdentity: pendingIdentity,
-        openFile: openFile
-    )
+    NoteFableApi(baseUrl: baseUrl, cookieStore: cookies, transport: transport, acceptLanguage: acceptLanguage, openFile: openFile)
 }
 
 /// 一次性的信号：`wait()` 等到有人 `signal()`（Kotlin 测试里的 CompletableDeferred<Unit> / CountDownLatch）。

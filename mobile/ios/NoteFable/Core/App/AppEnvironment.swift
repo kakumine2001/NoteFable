@@ -154,14 +154,12 @@ final class AppEnvironment {
         let aiConsent = AiConsentStore(defaults: defaults)
         self.aiConsent = aiConsent
         let aiConsentFlag = aiConsent.flag
-        let pendingIdentity = UserDefaultsPendingIdentityStore(defaults: defaults)
         let api = NoteFableApi(
             baseUrl: config.baseURL,
             cookieStore: cookieJar,
             transport: transport,
             acceptLanguage: { AppLanguage.acceptLanguage(AppLanguage.uiLocale) },
             aiConsentGranted: { aiConsentFlag.granted },
-            pendingIdentity: pendingIdentity,
             // LocalFile.uri 在 iOS 上是文件地址（选好的附件先拷进 App 的临时目录）：上传时边读边传。
             openFile: { uri in
                 guard let url = URL(string: uri), url.isFileURL else { throw URLError(.fileDoesNotExist) }

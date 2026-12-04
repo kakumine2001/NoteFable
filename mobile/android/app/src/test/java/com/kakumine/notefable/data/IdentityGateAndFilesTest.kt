@@ -95,54 +95,12 @@ class IdentityGateAndFilesTest {
             server.enqueue(MockResponse().setBody("""{"sessions":[]}"""))
             server.enqueue(MockResponse().setBody("""{"csrfToken":"t"}"""))
             server.enqueue(MockResponse())
-            val pending = InMemoryPendingIdentityStore()
-            val api = NoteFableApi(server.url("/").toString().trimEnd('/'), CookieJar.NO_COOKIES, pendingIdentity = pending)
+            val api = NoteFableApi(server.url("/").toString().trimEnd('/'), CookieJar.NO_COOKIES)
             assertFalse(api.identityGate.isSettled)
-            assertFalse(api.identityGate.isAwaitingNewIdentity)
             api.sessions()
             assertTrue(api.identityGate.isSettled)
             api.signOut()
             assertFalse(api.identityGate.isSettled)
-            assertTrue(api.identityGate.isAwaitingNewIdentity)
-            assertTrue(pending.awaitingNewIdentity)
-        }
-    }
-
-    @Test
-    fun `awaiting new identity flag persists across restart after offline sign-out or account deletion until gate settles`() = runBlocking {
-        val persisted = InMemoryPendingIdentityStore()
-        // 离线退出登录：虽然网络失败，finally 仍记录等待新身份标记。
-        MockWebServer().use { offlineServer ->
-            val base = offlineServer.url("/").toString().trimEnd('/')
-            offlineServer.shutdown()
-            val beforeRestart = NoteFableApi(base, CookieJar.NO_COOKIES, pendingIdentity = persisted)
-            runCatching { beforeRestart.signOut() }
-            assertTrue(persisted.awaitingNewIdentity)
-        }
-        // 模拟杀进程重启：用同一持久化存储建新的 NoteFableApi，重启后标记仍为 true，直到首个请求回来才清除。
-        MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"sessions":[]}"""))
-            server.enqueue(MockResponse().setBody("""{}"""))
-            val base = server.url("/").toString().trimEnd('/')
-            val afterRestart = NoteFableApi(base, CookieJar.NO_COOKIES, pendingIdentity = persisted)
-            assertTrue(afterRestart.identityGate.isAwaitingNewIdentity)
-            assertFalse(afterRestart.identityGate.isSettled)
-
-            afterRestart.sessions()
-            assertTrue(afterRestart.identityGate.isSettled)
-            assertFalse(afterRestart.identityGate.isAwaitingNewIdentity)
-            assertFalse(persisted.awaitingNewIdentity)
-
-            // 删除账号同样设置持久化标记。
-            afterRestart.deleteAccount()
-            assertFalse(afterRestart.identityGate.isSettled)
-            assertTrue(afterRestart.identityGate.isAwaitingNewIdentity)
-            assertTrue(persisted.awaitingNewIdentity)
-
-            // 登录重置（awaitingNewIdentity = false）清除持久化等待标记。
-            afterRestart.identityGate.reset()
-            assertFalse(afterRestart.identityGate.isAwaitingNewIdentity)
-            assertFalse(persisted.awaitingNewIdentity)
         }
     }
 

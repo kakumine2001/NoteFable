@@ -127,15 +127,14 @@ final class NoteFableHttp: @unchecked Sendable {
         transport: HTTPTransport,
         cookieStore: CookieStore,
         acceptLanguage: @escaping @Sendable () -> String,
-        aiConsentGranted: @escaping @Sendable () -> Bool = { true },
-        pendingIdentity: PendingIdentityStore = InMemoryPendingIdentityStore()
+        aiConsentGranted: @escaping @Sendable () -> Bool = { true }
     ) {
         self.baseUrl = baseUrl
         self.transport = transport
         self.cookieStore = cookieStore
         self.acceptLanguage = acceptLanguage
         self.aiConsentGranted = aiConsentGranted
-        identityGate = IdentityGate(host: URL(string: baseUrl)?.host ?? "", pendingStore: pendingIdentity)
+        identityGate = IdentityGate(host: URL(string: baseUrl)?.host ?? "")
     }
 
     func absoluteUrl(_ path: String) -> String {

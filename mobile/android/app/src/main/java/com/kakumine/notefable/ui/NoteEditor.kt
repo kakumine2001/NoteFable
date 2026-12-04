@@ -28,6 +28,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
@@ -94,11 +95,9 @@ import com.kakumine.notefable.data.EditBarState
 import com.kakumine.notefable.data.EditBlocksOp
 import com.kakumine.notefable.data.EditCommand
 import com.kakumine.notefable.data.EditContext
-import com.kakumine.notefable.data.EmbedCookieSync
 import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.ExportFile
 import com.kakumine.notefable.data.ExportFileAssembler
-import com.kakumine.notefable.data.NoteEmbedIdentityCookies
 import com.kakumine.notefable.data.NoteEmbedPoolPolicy
 import com.kakumine.notefable.data.NoteFileLinks
 import com.kakumine.notefable.data.NotePageSummary
@@ -712,9 +711,15 @@ private const val CLOSE_TOP_DIALOG =
     "(function(){var d=document.querySelectorAll('dialog[open]');if(!d.length)return false;" +
         "d[d.length-1].dispatchEvent(new Event('cancel',{cancelable:true}));return true})()"
 
-/** WebView 的 Cookie 换成 App 的（匿名设备 Cookie、登录会话），串行同步且内容未变时复用已有结果。 */
-private suspend fun syncCookies(baseUrl: String, jar: CookieJar): String? =
-    EmbedCookieSync.syncIfNeeded(baseUrl, jar)
+/** WebView 的 Cookie 换成 App 的（匿名设备 Cookie、登录会话），先清掉旧的，避免退出登录后网页还用旧身份。 */
+private suspend fun syncCookies(baseUrl: String, jar: CookieJar) {
+    val manager = CookieManager.getInstance()
+    manager.setAcceptCookie(true)
+    suspendCancellableCoroutine { cont -> manager.removeAllCookies { if (cont.isActive) cont.resume(Unit) } }
+    val url = baseUrl.toHttpUrl()
+    jar.loadForRequest(url).forEach { manager.setCookie(baseUrl, it.toString()) }
+    manager.flush()
+}
 
 /** 网页的语言代码（en / zh / zh-Hant / ja）：和 App 界面实际用的语言（资源里的 ui_locale）一致。 */
 @Composable
@@ -727,9 +732,9 @@ private fun embedLanguage(): String = stringResource(R.string.ui_locale)
 internal fun loadReveal(open: OpenNote, generation: Int): String? = open.reveal.takeIf { generation == 0 }
 
 /**
- * 整个笔记工作区共用的常驻 /note-embed WebView 宿主：已有持久化身份 Cookie 时启动即与页面列表并行预热 `/note-embed?warm=1`
- * （首次安装无身份 Cookie 时仍等列表读到后再预热，见 [prewarm]），切页或回到列表 / 聊天时保留网页壳和缓存（最多 8 篇），
- * 离开笔记时调 `window.notefableEmbed.close()` 卸载编辑器 DOM；工作区首页显示着时把最近的几篇交给网页先读好（[prefetch]）。
+ * 整个笔记工作区共用的常驻 /note-embed WebView 宿主：列表读到后在后台提前建好并加载空白的 `/note-embed?warm=1`（预热，[prewarm]），
+ * 切页或回到列表 / 聊天时保留网页壳和缓存（最多 8 篇），离开笔记时调 `window.notefableEmbed.close()` 卸载编辑器 DOM；
+ * 工作区首页显示着时把最近的几篇交给网页先读好（[prefetch]）。
  * 退到后台时保留约 5 分钟宽限期（超时或系统内存压力才释放）；换身份、渲染进程崩溃或宿主销毁时彻底释放 WebView；
  * 前台停靠超过 30 分钟换一个新的（网页发了新版本后不一直用旧的壳）。
  *
@@ -839,8 +844,6 @@ class NoteEmbedHost(
         private set
 
     private var loadedForIdentity = false
-    /** 上一次同步给这个 WebView 的身份 Cookie 指纹：与当前 CookieJar 不一致时不得继续复用热壳。 */
-    private var syncedIdentityFingerprint: String? = null
     private var crashedEditor: String? = null
     /** 当前活跃笔记的页面 id（用于过滤已切走旧页面的晚到 missing 消息）。 */
     private var currentPageId: String? = null
@@ -1070,20 +1073,21 @@ class NoteEmbedHost(
                     if (request.isForMainFrame) onMainFrameLoadFailed(view)
                 }
 
-                // 渲染进程被系统杀掉或崩溃：不处理的话整个 App 会跟着退出。正在看笔记就换新的重载；停在后台就只销毁，停在前台则触发重新预热。
+                // 渲染进程被系统杀掉或崩溃：不处理的话整个 App 会跟着退出。正在看笔记就换新的重载；
+                // 停靠中则销毁，并按 5 分钟崩溃循环保护决定是否自动再预热一次。
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     if (webView !== view) return true
                     val wasEditor = bridge.activeEditor
                     val wasParked = isParked
-                    val notifyRewarm = wasParked && !poolPolicy.inBackground
-                    debugLog("onRenderProcessGone didCrash=${detail.didCrash()} wasEditor=$wasEditor wasParked=$wasParked notifyRewarm=$notifyRewarm")
+                    val shouldRewarm = wasParked && poolPolicy.onParkedProcessTerminated(SystemClock.elapsedRealtime())
+                    debugLog("onRenderProcessGone didCrash=${detail.didCrash()} wasEditor=$wasEditor wasParked=$wasParked shouldRewarm=$shouldRewarm")
                     destroy()
                     if (wasEditor != null) {
                         crashedEditor = wasEditor
                         if (wasEditor != SLIDES_WIZARD_EDITOR && wasEditor != PPTX_IMPORT_EDITOR && wasEditor != AI_GENERATE_EDITOR) onMessage(wasEditor, EmbedMessage.Drawing(false))
                         // 编辑页和全屏向导 / 导入画面都按它重新挂上、重新加载。
                         generation++
-                    } else if (notifyRewarm) {
+                    } else if (shouldRewarm) {
                         onIdleDestroyed()
                     }
                     return true
@@ -1106,40 +1110,10 @@ class NoteEmbedHost(
         if (BuildConfig.DEBUG) Log.d(LOG_TAG, message)
     }
 
-    private fun currentIdentityFingerprint(baseUrl: String, cookieJar: CookieJar): String? {
-        val url = runCatching { baseUrl.toHttpUrl() }.getOrNull() ?: return null
-        return NoteEmbedIdentityCookies.identityFingerprint(cookieJar.loadForRequest(url))
-    }
-
-    private fun hasMatchingIdentityCookies(baseUrl: String, cookieJar: CookieJar): Boolean {
-        if (!loadedForIdentity) return false
-        val synced = syncedIdentityFingerprint ?: return false
-        return synced == currentIdentityFingerprint(baseUrl, cookieJar)
-    }
-
-    /**
-     * 并行预热期间服务端如果轮换了 `notefable_device` 或登录 Cookie，列表回来后立刻作废带着旧 Cookie 预热的停靠 WebView，
-     * 紧接着由预热逻辑按新 Cookie 重建；正有后台 AI 生成时延迟到任务结束后重建。
-     */
-    fun invalidateParkedIfIdentityCookiesChanged(baseUrl: String, cookieJar: CookieJar) {
-        if (!isParked || webView == null) return
-        val synced = syncedIdentityFingerprint ?: return
-        val current = currentIdentityFingerprint(baseUrl, cookieJar)
-        if (current != synced) {
-            if (anyAiBusy) {
-                poolPolicy.onIdentityMismatchWhileBusy()
-                return
-            }
-            debugLog("invalidateParkedIfIdentityCookiesChanged mismatch -> destroy")
-            EmbedCookieSync.invalidate()
-            destroy()
-        }
-    }
-
     /**
      * 预热：还没有 WebView、也没有画面在用时提前建一个，带上 Cookie 在后台加载 [embedUrl]（空白的 `/note-embed?warm=1`：
      * 网页壳、JS 和笔记编辑器先到位），之后第一次打开页面直接走 `openPage`，不用从头加载。
-     * App 还没有有效身份 Cookie（`notefable_device` 或 Auth.js 会话）时不做（WebView 会被发一个别的匿名身份）。
+     * App 还没有身份 Cookie 时不做（WebView 会被发一个别的匿名身份）。
      */
     fun prewarm(
         context: Context,
@@ -1157,8 +1131,7 @@ class NoteEmbedHost(
         }
         // 内存小的设备不提前占一个渲染进程，照旧在第一次打开页面时才创建。
         if ((context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true) return
-        val url = runCatching { baseUrl.toHttpUrl() }.getOrNull() ?: return
-        if (!NoteEmbedIdentityCookies.hasIdentityCookie(cookieJar.loadForRequest(url))) return
+        if (cookieJar.loadForRequest(baseUrl.toHttpUrl()).isEmpty()) return
         val epoch = ++showEpoch
         bridge.currentTheme = theme
         ensureWebView(context, baseUrl, webBackground)
@@ -1166,19 +1139,9 @@ class NoteEmbedHost(
         debugLog("prewarm start")
         loadJob?.cancel()
         loadJob = hostScope.launch {
-            val fingerprint = syncCookies(baseUrl, cookieJar)
+            syncCookies(baseUrl, cookieJar)
             if (epoch != showEpoch || !isParked) return@launch
             val target = webView ?: return@launch
-            val latest = currentIdentityFingerprint(baseUrl, cookieJar)
-            if (fingerprint == null || fingerprint != latest) {
-                val notifyRewarm = !poolPolicy.inBackground
-                debugLog("prewarm cookie rotated during sync -> destroy notifyRewarm=$notifyRewarm")
-                EmbedCookieSync.invalidate()
-                destroy()
-                if (notifyRewarm) onIdleDestroyed()
-                return@launch
-            }
-            syncedIdentityFingerprint = fingerprint
             loadedForIdentity = true
             debugLog("prewarm loadUrl warm=1")
             target.loadUrl(embedUrl)
@@ -1188,9 +1151,9 @@ class NoteEmbedHost(
 
     /**
      * 停着的时候让网页先读好 [pages]（最多 8 篇）：预热的网页还没挂好、编辑页还没离开时每 500 毫秒再看一次（最多 30 秒）；
-     * 打开了页面（[show] 会取消）、换了 WebView、身份 Cookie 已轮换或旧服务端没有先读就停。
+     * 打开了页面（[show] 会取消）、换了 WebView 或旧服务端没有先读就停。
      */
-    fun prefetch(pages: List<Pair<String, PageKind>>, baseUrl: String, cookieJar: CookieJar) {
+    fun prefetch(pages: List<Pair<String, PageKind>>) {
         prefetchJob?.cancel()
         prefetchJob = null
         val script = NoteEmbedBridge.prefetchScript(pages) ?: return
@@ -1199,18 +1162,6 @@ class NoteEmbedHost(
             repeat(PREFETCH_ATTEMPTS) {
                 if (webView !== view) return@launch
                 if (isParked && loadedForIdentity) {
-                    if (!hasMatchingIdentityCookies(baseUrl, cookieJar)) {
-                        if (anyAiBusy) {
-                            poolPolicy.onIdentityMismatchWhileBusy()
-                        } else {
-                            val notifyRewarm = !poolPolicy.inBackground
-                            debugLog("prefetch skipped due to identity mismatch -> destroy notifyRewarm=$notifyRewarm")
-                            EmbedCookieSync.invalidate()
-                            destroy()
-                            if (notifyRewarm) onIdleDestroyed()
-                        }
-                        return@launch
-                    }
                     when (withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) }) {
                         "\"done\"" -> {
                             // 先读好的页面在网页的缓存里：别处改了它（聊天提案、侧栏换图标）也要推过去，让缓存作废。
@@ -1241,21 +1192,19 @@ class NoteEmbedHost(
         val now = SystemClock.elapsedRealtime()
         idleJob?.cancel()
         idleJob = null
-        val invalidateCookies = poolPolicy.pendingIdentityRebuild
         if (poolPolicy.onForeground(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
             debugLog("onForeground expired -> destroy + rewarm")
-            if (invalidateCookies) EmbedCookieSync.invalidate()
             destroy()
             onIdleDestroyed()
             return
         }
-        debugLog("onForeground kept parked=$isParked loaded=$loadedForIdentity hasWebView=${webView != null}")
+        debugLog("onForeground kept parked=$isParked loaded=$loadedForIdentity hasWebView=${webView != null} anyAiBusy=$anyAiBusy")
         if (isParked && webView != null) {
             scheduleIdle()
         }
     }
 
-    /** 系统内存紧张：停着的 WebView 立刻释放（有后台 AI 生成时等结束后立刻释放），并且这之后的一段时间不再预热（要用时照旧按需创建）。 */
+    /** 系统内存压力：停着的 WebView 立刻释放（有后台 AI 生成时等结束后立刻释放），并且这之后的一段时间不再预热（要用时照旧按需创建）。 */
     fun releaseForMemoryPressure(reason: String = "pressure") {
         val now = SystemClock.elapsedRealtime()
         val shouldDestroy = poolPolicy.onMemoryPressure(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)
@@ -1317,19 +1266,6 @@ class NoteEmbedHost(
         bridge.currentTheme = theme
         val view = ensureWebView(context, baseUrl, webBackground)
         view.setBackgroundColor(webBackground)
-        if (loadedForIdentity && !hasMatchingIdentityCookies(baseUrl, cookieJar)) {
-            if (anyAiBusy) {
-                poolPolicy.onIdentityMismatchWhileBusy()
-            } else {
-                EmbedCookieSync.invalidate()
-                destroy()
-                bridge.activeEditor = open.editor
-                currentPageId = open.id
-                awaitingPageId = open.id
-                generation++
-                return
-            }
-        }
         if (loadedForIdentity) {
             debugLog("show openPage (warm reuse) page=${open.id}")
             bridge.pushTheme(theme)
@@ -1382,10 +1318,9 @@ class NoteEmbedHost(
     ) {
         loadJob?.cancel()
         loadJob = hostScope.launch {
-            val fingerprint = syncCookies(baseUrl, cookieJar)
+            syncCookies(baseUrl, cookieJar)
             if (epoch != showEpoch || bridge.activeEditor != open.editor) return@launch
             val view = webView ?: return@launch
-            syncedIdentityFingerprint = fingerprint
             loadedForIdentity = true
             view.loadUrl(embedUrl(lang, theme, reveal))
         }
@@ -1425,17 +1360,6 @@ class NoteEmbedHost(
         bridge.currentTheme = theme
         val view = ensureWebView(context, baseUrl, webBackground)
         view.setBackgroundColor(webBackground)
-        if (loadedForIdentity && !hasMatchingIdentityCookies(baseUrl, cookieJar)) {
-            if (anyAiBusy) {
-                poolPolicy.onIdentityMismatchWhileBusy()
-            } else {
-                EmbedCookieSync.invalidate()
-                destroy()
-                bridge.activeEditor = SLIDES_WIZARD_EDITOR
-                generation++
-                return
-            }
-        }
         if (loadedForIdentity) {
             bridge.pushTheme(theme)
             bridge.pushLanguage(lang)
@@ -1443,10 +1367,9 @@ class NoteEmbedHost(
             return
         }
         loadJob = hostScope.launch {
-            val fingerprint = syncCookies(baseUrl, cookieJar)
+            syncCookies(baseUrl, cookieJar)
             if (epoch != showEpoch || bridge.activeEditor != SLIDES_WIZARD_EDITOR) return@launch
             val target = webView ?: return@launch
-            syncedIdentityFingerprint = fingerprint
             loadedForIdentity = true
             target.loadUrl(embedUrl)
         }
@@ -1522,17 +1445,6 @@ class NoteEmbedHost(
         bridge.currentTheme = theme
         val view = ensureWebView(context, baseUrl, webBackground)
         view.setBackgroundColor(webBackground)
-        if (loadedForIdentity && !hasMatchingIdentityCookies(baseUrl, cookieJar)) {
-            if (anyAiBusy) {
-                poolPolicy.onIdentityMismatchWhileBusy()
-            } else {
-                EmbedCookieSync.invalidate()
-                destroy()
-                bridge.activeEditor = PPTX_IMPORT_EDITOR
-                generation++
-                return
-            }
-        }
         if (loadedForIdentity) {
             bridge.pushTheme(theme)
             bridge.pushLanguage(lang)
@@ -1540,10 +1452,9 @@ class NoteEmbedHost(
             return
         }
         loadJob = hostScope.launch {
-            val fingerprint = syncCookies(baseUrl, cookieJar)
+            syncCookies(baseUrl, cookieJar)
             if (epoch != showEpoch || bridge.activeEditor != PPTX_IMPORT_EDITOR) return@launch
             val target = webView ?: return@launch
-            syncedIdentityFingerprint = fingerprint
             loadedForIdentity = true
             target.loadUrl(embedUrl)
         }
@@ -1611,17 +1522,6 @@ class NoteEmbedHost(
         bridge.currentTheme = theme
         val view = ensureWebView(context, baseUrl, webBackground)
         view.setBackgroundColor(webBackground)
-        if (loadedForIdentity && !hasMatchingIdentityCookies(baseUrl, cookieJar)) {
-            if (anyAiBusy) {
-                poolPolicy.onIdentityMismatchWhileBusy()
-            } else {
-                EmbedCookieSync.invalidate()
-                destroy()
-                bridge.activeEditor = AI_GENERATE_EDITOR
-                generation++
-                return
-            }
-        }
         if (loadedForIdentity) {
             bridge.pushTheme(theme)
             bridge.pushLanguage(lang)
@@ -1629,10 +1529,9 @@ class NoteEmbedHost(
             return
         }
         loadJob = hostScope.launch {
-            val fingerprint = syncCookies(baseUrl, cookieJar)
+            syncCookies(baseUrl, cookieJar)
             if (epoch != showEpoch || bridge.activeEditor != AI_GENERATE_EDITOR) return@launch
             val target = webView ?: return@launch
-            syncedIdentityFingerprint = fingerprint
             loadedForIdentity = true
             target.loadUrl(embedUrl)
         }
@@ -1685,13 +1584,6 @@ class NoteEmbedHost(
         excludeEdges = false
         webView?.excludeDrawingEdges(false)
         if (loadedForIdentity && !loadFailed && webView != null) {
-            if (poolPolicy.shouldDestroyOnPark(anyAiBusy)) {
-                val notifyRewarm = !poolPolicy.inBackground
-                EmbedCookieSync.invalidate()
-                destroy()
-                if (notifyRewarm) onIdleDestroyed()
-                return
-            }
             bridge.close()
             poolPolicy.onParked(SystemClock.elapsedRealtime())
             scheduleIdle()
@@ -1706,7 +1598,7 @@ class NoteEmbedHost(
         val now = SystemClock.elapsedRealtime()
         if (poolPolicy.shouldDestroyOnTimer(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
             val notifyRewarm = !poolPolicy.inBackground
-            if (poolPolicy.pendingIdentityRebuild) EmbedCookieSync.invalidate()
+            debugLog("scheduleIdle expired immediately -> destroy notifyRewarm=$notifyRewarm")
             destroy()
             if (notifyRewarm) onIdleDestroyed()
             return
@@ -1719,7 +1611,7 @@ class NoteEmbedHost(
             // 逐页配图等长时间后台任务仍在进行时续期，避免中途销毁 WebView 导致已扣费的图片丢失。
             if (poolPolicy.shouldDestroyOnTimer(wakeNow, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
                 val notifyRewarm = !poolPolicy.inBackground
-                if (poolPolicy.pendingIdentityRebuild) EmbedCookieSync.invalidate()
+                debugLog("scheduleIdle timer expired -> destroy notifyRewarm=$notifyRewarm")
                 destroy()
                 if (notifyRewarm) onIdleDestroyed()
             } else {
@@ -1741,7 +1633,6 @@ class NoteEmbedHost(
         presenting = false
         resetEditBar(menus = true)
         loadedForIdentity = false
-        syncedIdentityFingerprint = null
         hasEverResponded = false
         loadFailed = false
         currentPageId = null
