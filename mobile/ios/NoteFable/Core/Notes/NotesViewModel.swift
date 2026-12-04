@@ -56,6 +56,8 @@ final class NotesViewModel {
     @ObservationIgnored var onPagesTrashedSidebar: (@MainActor ([String]) -> Void)?
     /// 工作区页面列表变动（新建 / 移动 / 排序 / 改名 / 换图标 / 复原）时通知侧栏刷新项目详情与数量。
     @ObservationIgnored var onWorkspacePagesChanged: (@MainActor (_ refreshSummary: Bool) -> Void)?
+    /// 工作区刷新 / 重试时回调，通知侧栏在项目未加载或失败时一并重载项目列表。
+    @ObservationIgnored var onEnsureWorkspaceProjects: (@MainActor () -> Void)?
     /// 侧栏改了一篇的图标（服务端版本号加一）：把服务端返回的整篇页面 JSON 交给常驻 WebView 的缓存，下次从缓存打开时就是新版本。
     @ObservationIgnored var notifyPageUpdated: (@MainActor (_ pageId: String, _ pageJson: String) -> Void)?
     /// 没打开着的一篇的收藏、显示设置、锁定变了：交给常驻 WebView 缓存里的一览（window.notefableEmbed.pageSettings）。
@@ -229,6 +231,7 @@ final class NotesViewModel {
     /// 同时只保留最新一次刷新，旧请求的结果丢弃。
     /// 请求期间有改动完成的话，读到的列表可能比本地的旧（少了刚建的、多了刚删的），重读一次再用。
     func refresh() {
+        onEnsureWorkspaceProjects?()
         loadTask?.cancel()
         update {
             $0.loading = !$0.loaded
@@ -1453,16 +1456,44 @@ final class NotesViewModel {
         }
     }
 
-    /// 选好文件以后（网页 page.tsx 的 importMarkdownFiles 没带 groupId 的那一支）：一个项目都没有就直接导入（"无项目"）；
-    /// 有项目就先查文件（[checkImportFiles]，不合格的先拒绝，不让人选完去处再被拒），合格返回 true，
-    /// 由界面问"导入到"哪里，选好后再调 [importMarkdown]。返回 false 表示不用问（已经导入、已经提示，或什么也没选）。
-    func beginImport(_ sources: [NoteImportSource], hasProjects: Bool = false) async -> Bool {
-        if !hasProjects {
+    /// 选好文件以后（网页 page.tsx 的 importMarkdownFiles 没带 groupId 的那一支）：
+    /// 项目列表尚未加载完时先等加载（失败则报错，不静默导入到“无项目”）；
+    /// 一个项目都没有就直接导入；有项目就先查文件，合格返回 true 由界面问"导入到"哪里。
+    func beginImport(
+        _ sources: [NoteImportSource],
+        hasProjects: Bool = false,
+        projectsLoaded: Bool = true,
+        loadProjects: (@MainActor () async -> [ChatProjectSummary]?)? = nil
+    ) async -> Bool {
+        if state.busy || sources.isEmpty { return false }
+        guard checkImportFiles(sources) else { return false }
+        let resolvedHasProjects: Bool
+        if projectsLoaded {
+            resolvedHasProjects = hasProjects
+        } else {
+            guard let loadProjects else {
+                update { $0.error = NotesError(.loadProjects) }
+                return false
+            }
+            let owner = identity
+            update {
+                $0.busy = true
+                $0.error = nil
+            }
+            let loaded = await loadProjects()
+            guard owner == identity else { return false }
+            update { $0.busy = false }
+            guard let loaded else {
+                update { $0.error = NotesError(.loadProjects) }
+                return false
+            }
+            resolvedHasProjects = !loaded.isEmpty
+        }
+        if !resolvedHasProjects {
             await importMarkdown(sources)
             return false
         }
-        // 别的操作还在进行时不问（[importMarkdown] 那时也不导入）：不让人选完去处以后什么都没发生。
-        return !state.busy && !sources.isEmpty && checkImportFiles(sources)
+        return true
     }
 
     /// 发请求之前在本机查数量、扩展名和大小（网页 use-note-pages.ts 的 checkImportFiles）：

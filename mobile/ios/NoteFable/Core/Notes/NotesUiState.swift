@@ -1,5 +1,13 @@
 import Foundation
 
+/// 工作区列表的渲染阶段（页面与共享项目列表共同决定）。
+enum WorkspaceLoadPhase: Equatable, Sendable {
+    case loading
+    case error
+    case empty
+    case ready
+}
+
 /// 抽屉和首页在看聊天还是笔记（网页的 Chat / Note 切换）。
 enum Workspace: Equatable, Sendable {
     case chat
@@ -10,7 +18,7 @@ enum Workspace: Equatable, Sendable {
 /// 网络错误这类没有原句的，用 [kind] 对应的网页文案（[notesErrorText]）。
 struct NotesError: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
-        case load, create, trash, trashUnsaved, group, trashLoad, trashAction, unsavedDraft
+        case load, loadProjects, create, trash, trashUnsaved, group, trashLoad, trashAction, unsavedDraft
         /// 导出失败；打开着的这一篇有存不上的草稿，所以不导出（网页 exportPage）。
         case export, exportUnsaved
         /// 导入失败（请求）；选的文件太多 / 不是 Markdown / 单个太大 / 总共太大（网页 importMarkdown 发请求前的检查）。
@@ -207,6 +215,22 @@ struct NotesUiState: Equatable, Sendable {
     /// 画面上的编辑器（[OpenNote.editor]）；停在聊天或笔记列表时是 nil。
     var visibleEditor: String? {
         workspace == .notes ? open?.editor : nil
+    }
+
+    /// 工作区首页与侧栏的加载阶段：页面与共享项目列表都就绪后才展示完整列表或空态，
+    /// 避免项目未加载或失败时项目内页面静默消失。
+    func workspaceLoadPhase(
+        projects: [ChatProjectSummary],
+        projectsLoaded: Bool,
+        projectsFailed: Bool
+    ) -> WorkspaceLoadPhase {
+        if !projectsLoaded {
+            return (projectsFailed || (!loaded && error != nil)) ? .error : .loading
+        }
+        if !loaded {
+            return error != nil ? .error : .loading
+        }
+        return (pages.isEmpty && projects.isEmpty) ? .empty : .ready
     }
 
     /// 能新建的类型（网页 creatablePageKinds）：分区、新建菜单、首页的新建按钮只出这些。

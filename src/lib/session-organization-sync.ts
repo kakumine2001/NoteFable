@@ -37,7 +37,7 @@ export function projectKnowledgeCount(project: {
   knowledgeCount?: number;
 }): number {
   if (typeof project.knowledgeCount === "number") return project.knowledgeCount;
-  return (project.fileCount ?? 0) + (project.pageCount ?? 0) + (project.noteCount ?? 0);
+  return (project.fileCount ?? 0) + Math.max(project.pageCount ?? 0, project.noteCount ?? 0);
 }
 
 // プロジェクト詳細の知識タブ用：ファイル・プロジェクト内ページ・外部リンクページを重複排除して分類する。
@@ -61,9 +61,20 @@ type Project = Partial<ChatProjectSummary> & { id: string; name: string };
 type ProjectOrderEdit = { position: number; pinned?: boolean; sequence: number };
 export class ChatProjectSync {
   private sequence=0;
+  private refreshSeq=0;
   private edits=new Map<string,{project: Project | null; sequence: number}>();
   private orderEdits=new Map<string, ProjectOrderEdit>();
   mark() { return this.sequence; }
+  beginRefresh() {
+    return { seq: ++this.refreshSeq, started: this.sequence };
+  }
+  isLatestRefresh(seq: number) {
+    return seq === this.refreshSeq;
+  }
+  applyRefresh(projects: Project[], ticket: { seq: number; started: number }) {
+    if (ticket.seq !== this.refreshSeq) return null;
+    return this.reconcile(projects, ticket.started);
+  }
   saved(project: Project) {
     const sequence = ++this.sequence;
     this.edits.set(project.id,{project,sequence});

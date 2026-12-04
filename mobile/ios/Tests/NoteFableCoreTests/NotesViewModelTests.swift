@@ -59,6 +59,29 @@ final class NotesViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testWorkspaceLoadPhaseWaitsForProjectsAndRefreshNotifiesProjects() async {
+        let vm = await notesVm()
+        // 页面已加载但项目尚未加载：保持 loading，避免项目内页面静默消失。
+        XCTAssertEqual(vm.state.workspaceLoadPhase(projects: [], projectsLoaded: false, projectsFailed: false), .loading)
+        // 项目加载失败：进入 error，显示带重试的错误栏。
+        XCTAssertEqual(vm.state.workspaceLoadPhase(projects: [], projectsLoaded: false, projectsFailed: true), .error)
+        // 两者都加载完成后才展示列表或空态。
+        XCTAssertEqual(vm.state.workspaceLoadPhase(projects: [], projectsLoaded: true, projectsFailed: false), .ready)
+
+        var emptyState = NotesUiState(workspace: .notes)
+        emptyState.loaded = true
+        XCTAssertEqual(emptyState.workspaceLoadPhase(projects: [], projectsLoaded: true, projectsFailed: false), .empty)
+        XCTAssertEqual(emptyState.workspaceLoadPhase(projects: [], projectsLoaded: false, projectsFailed: false), .loading)
+
+        // notes.refresh() 也触发侧栏补载未就绪或失败的项目列表。
+        var ensureCount = 0
+        vm.onEnsureWorkspaceProjects = { ensureCount += 1 }
+        vm.refresh()
+        await notesSettle()
+        XCTAssertEqual(ensureCount, 1)
+    }
+
+    @MainActor
     func testLoadFailureKeepsTheServerMessage() async {
         let backend = NotesTestBackend()
         backend.failNext = ApiException(status: 503, message: "Database is unavailable.")

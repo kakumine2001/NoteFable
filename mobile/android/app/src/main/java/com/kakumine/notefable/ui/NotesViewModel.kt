@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.ApiException
+import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.ExportedNote
 import com.kakumine.notefable.data.ImportCandidate
 import com.kakumine.notefable.data.ImportMarkdownFile
@@ -41,7 +42,7 @@ enum class Workspace { Chat, Notes }
  */
 data class NotesError(val kind: Kind, val detail: String? = null) {
     enum class Kind {
-        Load, Create, Trash, TrashUnsaved, Group, TrashLoad, TrashAction, UnsavedDraft,
+        Load, LoadProjects, Create, Trash, TrashUnsaved, Group, TrashLoad, TrashAction, UnsavedDraft,
         /** 导出 Markdown：读不到 / 写不进文件；打开着的笔记还有存不上的草稿。 */
         Export, ExportUnsaved,
         /** 导入 Markdown：请求失败（或文件读不出来）；选的文件超过个数、类型不对、单个太大、合计太大。 */
@@ -156,6 +157,25 @@ data class NotesUiState(
     /** 画面上的编辑器（[OpenNote.editor]）；停在聊天或笔记列表时是 null。 */
     val visibleEditor: String? get() = open?.editor?.takeIf { workspace == Workspace.Notes }
 
+    /**
+     * 工作区首页与侧栏的加载阶段：页面与共享项目列表都就绪后才展示完整列表或空态，
+     * 避免项目未加载或失败时项目内页面静默消失。
+     */
+    fun workspaceLoadPhase(
+        projects: List<ChatProjectSummary>,
+        projectsLoaded: Boolean,
+        projectsFailed: Boolean,
+    ): WorkspaceLoadPhase {
+        if (!projectsLoaded) {
+            return if (projectsFailed || (!loaded && error != null)) WorkspaceLoadPhase.Error
+            else WorkspaceLoadPhase.Loading
+        }
+        if (!loaded) {
+            return if (error != null) WorkspaceLoadPhase.Error else WorkspaceLoadPhase.Loading
+        }
+        return if (pages.isEmpty() && projects.isEmpty()) WorkspaceLoadPhase.Empty else WorkspaceLoadPhase.Ready
+    }
+
     /** 项目被删后残留的 projectId 也算无项目（网页 notes-sidebar.tsx 的 loose）。只列最上层的页面，子页面缩进在父页面下。 */
     fun loosePages(knownProjectIds: Set<String>? = null): List<NotePageSummary> =
         roots.filter { page ->
@@ -262,6 +282,9 @@ data class NotesUiState(
     /** 展开着：自己展开了，或者是打开着的笔记的祖先（网页侧栏同样会展开）。 */
     fun isExpanded(id: String): Boolean = id in expanded || (open != null && children(id).isNotEmpty() && ancestors(open.id).any { it.id == id })
 }
+
+/** 工作区列表的渲染阶段（页面与共享项目列表共同决定）。 */
+enum class WorkspaceLoadPhase { Loading, Error, Empty, Ready }
 
 /** 一个分区（网页 WorkspaceSection）：类型、最上层的页面（列表顺序）、含子页面的数量。 */
 data class WorkspaceSection(val kind: PageKind, val roots: List<NotePageSummary>, val count: Int)
@@ -443,6 +466,9 @@ class NotesViewModel(
         return true
     }
 
+    /** 工作区刷新 / 重试时回调，通知侧栏在项目未加载或失败时一并重载项目列表。 */
+    var onEnsureWorkspaceProjects: (() -> Unit)? = null
+
     // ---- 列表 ----
 
     /**
@@ -450,6 +476,7 @@ class NotesViewModel(
      * 请求期间有改动完成的话，读到的列表可能比本地的旧（少了刚建的、多了刚删的），重读一次再用。
      */
     fun refresh() {
+        onEnsureWorkspaceProjects?.invoke()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = !it.loaded, error = null) }
@@ -1228,17 +1255,53 @@ class NotesViewModel(
     private var pendingImport: List<ImportCandidate>? = null
 
     /**
-     * 文件选择器选好了文件（网页 page.tsx 的 importMarkdownFiles）。一个项目都没有时和以前一样直接导入（不进项目）；
-     * 有项目时先在本机查个数、扩展名和大小，不合规定只显示原因、不出窗口，通过了才打开 "Import to" 窗口让用户选放哪里。
+     * 文件选择器选好了文件（网页 page.tsx 的 importMarkdownFiles）。
+     * 项目列表尚未加载完时先等加载（失败则报错，不静默导入到“无项目”）；
+     * 一个项目都没有时直接导入；有项目时打开 "Import to" 窗口让用户选放哪里。
      */
-    fun pickedForImport(files: List<ImportCandidate>, hasProjects: Boolean = false) {
-        if (!hasProjects) {
-            importMarkdown(files)
+    fun pickedForImport(
+        files: List<ImportCandidate>,
+        hasProjects: Boolean = false,
+        projectsLoaded: Boolean = true,
+        loadProjects: (suspend () -> List<ChatProjectSummary>?)? = null,
+    ) {
+        if (files.isEmpty() || _state.value.busy) return
+        if (!checkImport(files)) return
+        if (projectsLoaded) {
+            if (!hasProjects) {
+                importMarkdown(files)
+                return
+            }
+            pendingImport = files
+            _state.update { it.copy(importTarget = true) }
             return
         }
-        if (files.isEmpty() || _state.value.busy || !checkImport(files)) return
-        pendingImport = files
-        _state.update { it.copy(importTarget = true) }
+        if (loadProjects == null) {
+            _state.update { it.copy(error = NotesError(NotesError.Kind.LoadProjects)) }
+            return
+        }
+        val owner = identity
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            val loaded = try {
+                loadProjects()
+            } catch (e: CancellationException) {
+                if (owner == identity) _state.update { it.copy(busy = false) }
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (owner != identity) return@launch
+            _state.update { it.copy(busy = false) }
+            when {
+                loaded == null -> _state.update { it.copy(error = NotesError(NotesError.Kind.LoadProjects)) }
+                loaded.isNotEmpty() -> {
+                    pendingImport = files
+                    _state.update { it.copy(importTarget = true) }
+                }
+                else -> importMarkdown(files)
+            }
+        }
     }
 
     /** "Import to" 窗口里选了一项：[groupId] 是项目，null 是 "No project"。选的那一刻开始导入。 */

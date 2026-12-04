@@ -98,6 +98,7 @@ private final class FakeProjects: ProjectsBackend {
     var list: [ChatProjectSummary]
     /// 设了以后 GET 先读好列表再等它：模拟改动之前就读到的旧结果。
     var gate: TestGate?
+    var projectsFail = false
     var notesFail = false
     var detailFail: Error?
     var settingsSaves: [ProjectSettingsChanges] = []
@@ -114,6 +115,7 @@ private final class FakeProjects: ProjectsBackend {
     func projects() async throws -> [ChatProjectSummary] {
         let snapshot = list
         await gate?.pass()
+        if projectsFail { throw TestIOError() }
         return snapshot
     }
 
@@ -759,5 +761,45 @@ final class SidebarViewModelTests: XCTestCase {
         let err = await sidebar.deleteProject("p2")
         XCTAssertNil(err)
         XCTAssertEqual(deletedNotes, ["p2"])
+    }
+
+    @MainActor
+    func testEnsureProjectsLoadedIdentityResetAndFallbackKnowledgeCount() async {
+        // Fallback knowledgeCount never double-counts overlapping in-project and linked pages.
+        XCTAssertEqual(ChatProjectSummary(id: "p", name: "P", noteCount: 2, pageCount: 2, fileCount: 1).resolvedKnowledgeCount, 3)
+        XCTAssertEqual(ChatProjectSummary(id: "p", name: "P", noteCount: 3, pageCount: 1, fileCount: 2).resolvedKnowledgeCount, 5)
+        XCTAssertEqual(ChatProjectSummary(id: "p", name: "P", noteCount: 2, pageCount: 2, fileCount: 1, knowledgeCount: 4).resolvedKnowledgeCount, 4)
+
+        let (_, sidebar, _) = await setup([])
+        XCTAssertTrue(sidebar.state.projectsLoaded)
+        XCTAssertFalse(sidebar.state.projectsLoading)
+
+        // Identity change resets projectsLoaded and enters loading state.
+        let gate = TestGate()
+        projectsApi.gate = gate
+        sidebar.onIdentityChanged()
+        XCTAssertFalse(sidebar.state.projectsLoaded)
+        XCTAssertTrue(sidebar.state.projectsLoading)
+        XCTAssertFalse(sidebar.state.projectsFailed)
+
+        // Failure leaves projectsLoaded = false and projectsFailed = true; ensureProjectsLoaded returns nil.
+        await gate.entered()
+        projectsApi.projectsFail = true
+        gate.open()
+        await sidebar.idle()
+        XCTAssertFalse(sidebar.state.projectsLoaded)
+        XCTAssertTrue(sidebar.state.projectsFailed)
+        projectsApi.gate = nil
+        let failed = await sidebar.ensureProjectsLoaded()
+        XCTAssertNil(failed)
+
+        // refreshProjectsIfNeeded retries when failed, and ensureProjectsLoaded returns loaded projects.
+        projectsApi.projectsFail = false
+        sidebar.refreshProjectsIfNeeded()
+        await sidebar.idle()
+        XCTAssertTrue(sidebar.state.projectsLoaded)
+        XCTAssertFalse(sidebar.state.projectsFailed)
+        let loaded = await sidebar.ensureProjectsLoaded()
+        XCTAssertEqual(loaded?.map(\.id), ["p1", "p2"])
     }
 }

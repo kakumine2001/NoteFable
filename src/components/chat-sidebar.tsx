@@ -191,6 +191,7 @@ export function ChatSidebar({
             title={project.description ? `${project.name} — ${project.description}` : project.name}
             scope="project"
             ids={projectIds}
+            ariaCurrent={active ? "page" : undefined}
             onMove={onReorderProject}
             onOpen={() => onOpenProject(project.id)}
             onDoubleClick={() => startInlineRename({ scope: "project", id: project.id })}

@@ -7,6 +7,7 @@ func notesErrorText(_ error: NotesError, _ system: SystemTextTranslator) -> Stri
     if let detail = error.detail { return system.localize(detail) }
     switch error.kind {
     case .load: return L("err_load_notes")
+    case .loadProjects: return L("sb_err_load_projects")
     case .create: return L("err_create_note")
     case .trash: return L("err_trash_note")
     case .trashUnsaved: return L("err_trash_unsaved")

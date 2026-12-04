@@ -28,7 +28,7 @@ import { nativeCanOpenChat, nativeCanOpenPage, nativeCanShowStorageLimit, postTo
 import { NoteBacklinksSection } from "@/components/note-backlinks";
 import { SLIDES_EVENTS } from "@/lib/slides/ai-context";
 import { creatablePageKinds, isCanvasKind, pageKindFeatures, pageKindOf } from "@/lib/page-kinds";
-import type { NewPageRequest } from "@/lib/workspace-sections";
+import { resolveWorkspaceLoadPhase, type NewPageRequest } from "@/lib/workspace-sections";
 import { STORAGE_LIMIT_EVENT, type StorageLimitDetail } from "@/lib/storage-limit-client";
 import { pageSettingsOf } from "@/types/notes";
 import type { PageSelection } from "@/lib/page-ai/types";
@@ -136,9 +136,13 @@ function NoteSaveWarnings({ notes }: { notes: ReturnType<typeof useNotePages> })
   </>;
 }
 
-export function NotesWorkspace({ notes, projects = [], onCreateProject, onOpenProject, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, onAskSelectionInChat, onNativeOpenReveal }: {
+export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, projectsLoading = false, projectError = "", onRetryProjects, onCreateProject, onOpenProject, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, onAskSelectionInChat, onNativeOpenReveal }: {
   notes: ReturnType<typeof useNotePages>;
   projects?: ChatProjectSummary[];
+  projectsLoaded?: boolean;
+  projectsLoading?: boolean;
+  projectError?: string;
+  onRetryProjects?: () => void;
   onCreateProject?: (payload: ProjectEditorPayload) => Promise<ChatProjectSummary | null>;
   onOpenProject?: (projectId: string) => void;
   listMode: boolean;
@@ -228,7 +232,23 @@ export function NotesWorkspace({ notes, projects = [], onCreateProject, onOpenPr
     }
   }, [activeId, loading, emptyPage, settings.locked]);
 
-  const hasItems = notes.pages.length > 0 || projects.length > 0;
+  const listPhase = resolveWorkspaceLoadPhase({
+    pagesLoaded: notes.listLoaded,
+    pagesLoading: listLoading,
+    pagesError: error,
+    pagesCount: notes.pages.length,
+    projectsLoaded,
+    projectsLoading,
+    projectsError: projectError,
+    projectsCount: projects.length,
+  });
+  const showHome = listMode && listPhase === "ready";
+  const showHomeLoading = listMode && listPhase === "loading";
+  const workspaceError = listMode ? (error || projectError) : error;
+  const retryWorkspace = () => {
+    if (!notes.listLoaded || error) void notes.load();
+    if (!projectsLoaded || projectError) onRetryProjects?.();
+  };
   // 一覧が中身なしのあいだ（読み込み中・失敗・空）は、スマホの「聊天 / 笔记」切り替えを 1 つだけ出し続ける（消えない・作り直さない）。
   // 中身が届いて NotesHome の切り替えに替わるときは、切り替えにあったキーボードのフォーカスを新しい方の同じボタン（聊天 / 笔记）へ移す。
   // フォーカスしていたボタンの位置。切り替えの外なら null。
@@ -242,7 +262,7 @@ export function NotesWorkspace({ notes, projects = [], onCreateProject, onOpenPr
     const focused = document.activeElement;
     if (switchFocused.current === null || (focused && focused !== document.body)) return;
     rootRef.current?.querySelectorAll<HTMLElement>(".notion-home-switch button")[switchFocused.current]?.focus({ preventScroll: true });
-  }, [hasItems, loading, error]);
+  }, [showHome, loading, showHomeLoading, workspaceError]);
 
   return <div ref={rootRef} className={`notes-workspace flex-1 overflow-y-auto${pageClass}${canvasEditorOpen ? " is-canvas-editor" : ""}`}
     onFocus={(event) => {
@@ -252,16 +272,16 @@ export function NotesWorkspace({ notes, projects = [], onCreateProject, onOpenPr
     // 要素が消えて外れたフォーカス（relatedTarget なし）は覚えたままにして、上で付け直す。
     onBlur={(event) => { if (event.relatedTarget) switchFocused.current = null; }}>
     {openingId && (listMode || active) && <div className="notes-switch-progress" role="progressbar" aria-label={t("Loading page…")} />}
-    {listMode && !hasItems && <div className="notes-column"><div className="notion-home-switch lg:hidden"><WorkspaceSwitch view="pages" onChange={onWorkspaceChange} /></div></div>}
-    {error && <div className="notes-column pt-6"><div className="notion-error" role="alert">{localizeSystemText(error, t)}<button type="button" className="notion-button ml-3" onClick={() => void notes.load()}>{t("Retry")}</button></div></div>}
+    {listMode && !showHome && <div className="notes-column"><div className="notion-home-switch lg:hidden"><WorkspaceSwitch view="pages" onChange={onWorkspaceChange} /></div></div>}
+    {workspaceError && <div className="notes-column pt-6"><div className="notion-error" role="alert">{localizeSystemText(workspaceError, t)}<button type="button" className="notion-button ml-3" onClick={retryWorkspace}>{t("Retry")}</button></div></div>}
     <NoteStorageLimitNotice embedded={embedded} />
     {actionError && <div className="notes-action-error notes-column pt-6"><div className="notion-error" role="alert">{localizeSystemText(actionError, t)}<button type="button" className="notion-button ml-3" onClick={notes.dismissActionError}>{t("Close")}</button></div></div>}
-    {listMode && hasItems ? (
+    {showHome ? (
       <NotesHome pages={notes.pages} projects={projects} groupError={notes.groupError} busy={busy} onOpen={onOpen}
         onPrefetch={notes.prefetch} onCancelPrefetch={notes.cancelPrefetch} onCreate={onCreate} onGenerate={onGenerate} onImportPptx={onImportPptx} onImport={onImport}
         onWorkspaceChange={onWorkspaceChange} onReorder={notes.reorder} onMoveNote={notes.moveNote}
         onCreateProject={onCreateProject ?? (async () => null)} onOpenProject={onOpenProject} onMoveToPage={notes.moveToPage} />
-    ) : loading && (!listMode || !hasItems) ? <div className="notes-column pt-24"><p className="notes-loading">{listMode ? t("Loading pages…") : t("Loading page…")}</p></div>
+    ) : showHomeLoading || (!listMode && loading) ? <div className="notes-column pt-24"><p className="notes-loading">{listMode ? t("Loading pages…") : t("Loading page…")}</p></div>
     // ホワイトボード・スライドは種類ごとのエディター（canvas-editors.tsx）。エディターがまだ無い種類は読み取り専用の仮の画面
     // （ノートのエディター・AI ボタンは出さない。保存もしない）。
     : active && activeId && !listMode && isCanvasKind(activeKind) ? <>
@@ -374,7 +394,7 @@ export function NotesWorkspace({ notes, projects = [], onCreateProject, onOpenPr
         onOpenSaved={(id) => { if (!embedded) onOpen(id); else void notes.select(id, "none"); }}
       />
     </> : embedded ? !error && <div className="notes-column pt-24"><p className="notes-loading">{t("Loading page…")}</p></div>
-    : !error && <>{!listMode && <div className="notes-column"><div className="notion-home-switch lg:hidden"><WorkspaceSwitch view="pages" onChange={onWorkspaceChange} /></div></div>}<div className="notes-column notes-empty">
+    : !workspaceError && (!listMode || listPhase === "empty") && <>{!listMode && <div className="notes-column"><div className="notion-home-switch lg:hidden"><WorkspaceSwitch view="pages" onChange={onWorkspaceChange} /></div></div>}<div className="notes-column notes-empty">
       <div className="notes-empty-emblem" aria-hidden="true"><LayoutGrid size={26} strokeWidth={1.6} /></div>
       <h1 className="notes-empty-title">{t("Workspace")}</h1>
       <p className="notes-empty-subtitle">{t("Write notes, build slide decks and sketch on whiteboards. In a note, type {key} for headings, lists, to-dos and code.").split("{key}").flatMap((part, index) => index ? [<kbd key={index} className="notes-kbd">/</kbd>, part] : [part])}</p>

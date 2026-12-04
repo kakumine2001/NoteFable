@@ -172,9 +172,9 @@ data class ChatProjectSummary(
     val hasInstructions: Boolean = false,
     val updatedAt: String = "",
 ) {
-    /** 去重后的项目知识数量（兼容旧服务端未返回 knowledgeCount 时的回退）。 */
+    /** 去重后的项目知识数量（兼容旧服务端未返回 knowledgeCount 时的保守回退，避免项目内且显式链接的页面被重复计数）。 */
     val resolvedKnowledgeCount: Int
-        get() = knowledgeCount ?: (fileCount + pageCount + noteCount)
+        get() = knowledgeCount ?: (fileCount + maxOf(pageCount, noteCount))
 }
 
 @Serializable

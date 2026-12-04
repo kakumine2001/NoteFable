@@ -4,6 +4,8 @@ import {
   aiEntryKindLocked,
   canDropIn,
   resolveAiEntryKind,
+  resolveImportTargetDecision,
+  resolveWorkspaceLoadPhase,
   sectionKindOf,
   showsImportMarkdownForFilter,
   showsImportPowerPointForFilter,
@@ -103,5 +105,73 @@ describe("workspace sections", () => {
     expect(aiEntryKindLocked(all, "whiteboard")).toBe(true);
     expect(aiEntryKindLocked(all, "slides")).toBe(true);
     expect(aiEntryKindLocked(["note"], null)).toBe(true);
+  });
+
+  it("keeps Workspace in loading or error until both pages and shared projects are loaded", () => {
+    // Pages loaded while projects are still loading for the first time -> stay in loading (never omit project pages).
+    expect(resolveWorkspaceLoadPhase({
+      pagesLoaded: true,
+      pagesLoading: false,
+      pagesError: "",
+      pagesCount: 3,
+      projectsLoaded: false,
+      projectsLoading: true,
+      projectsError: "",
+      projectsCount: 0,
+    })).toBe("loading");
+
+    // Project list request fails -> error state with retry, not a partial list.
+    expect(resolveWorkspaceLoadPhase({
+      pagesLoaded: true,
+      pagesLoading: false,
+      pagesError: "",
+      pagesCount: 3,
+      projectsLoaded: false,
+      projectsLoading: false,
+      projectsError: "Could not load projects. Refresh to retry.",
+      projectsCount: 0,
+    })).toBe("error");
+
+    // Both loaded and empty -> empty state; both loaded with items -> ready.
+    expect(resolveWorkspaceLoadPhase({
+      pagesLoaded: true,
+      pagesLoading: false,
+      pagesError: "",
+      pagesCount: 0,
+      projectsLoaded: true,
+      projectsLoading: false,
+      projectsError: "",
+      projectsCount: 0,
+    })).toBe("empty");
+    expect(resolveWorkspaceLoadPhase({
+      pagesLoaded: true,
+      pagesLoading: false,
+      pagesError: "",
+      pagesCount: 2,
+      projectsLoaded: true,
+      projectsLoading: false,
+      projectsError: "",
+      projectsCount: 1,
+    })).toBe("ready");
+  });
+
+  it("loads the project list before deciding Markdown import destination and fails instead of importing into No project", async () => {
+    expect(await resolveImportTargetDecision({
+      projectsLoaded: false,
+      projectsCount: 0,
+      ensureProjectsLoaded: async () => [{ id: "p1" }],
+    })).toBe("ask");
+
+    expect(await resolveImportTargetDecision({
+      projectsLoaded: false,
+      projectsCount: 0,
+      ensureProjectsLoaded: async () => [],
+    })).toBe("direct");
+
+    expect(await resolveImportTargetDecision({
+      projectsLoaded: false,
+      projectsCount: 0,
+      ensureProjectsLoaded: async () => null,
+    })).toBe("failed");
   });
 });

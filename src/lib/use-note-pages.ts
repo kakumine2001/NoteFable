@@ -164,6 +164,7 @@ export function useNotePages(
   // 一覧の初回取得中（listLoading）と、未キャッシュのページを読み込み中（openingId）を分ける。
   // 既に開いているページがある間のページ切り替えでは loading を立てず、画面を白くしない。
   const [listLoading, setListLoading] = useState(false);
+  const [listLoaded, setListLoaded] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const loading = listLoading || (openingId !== null && (!active || activeId === null));
   const [busy, setBusy] = useState(false);
@@ -693,6 +694,7 @@ export function useNotePages(
       listIdentityRev.current = identityRev;
       listCacheEpoch.current = cacheEpoch;
       loaded.current = true;
+      setListLoaded(true);
       listLoadedAt.current = Date.now();
       const known = new Set<string>(data.pages.map((page: NotePageSummary) => page.id));
       const currentById = new Map(pagesRef.current.map((page) => [page.id, page]));
@@ -769,6 +771,7 @@ export function useNotePages(
       preloadEpoch.current += 1;
       preloadInflight.current = false;
       loaded.current = false;
+      setListLoaded(false);
       listIdentityRev.current = null;
       listCacheEpoch.current = null;
       started.current = false;
@@ -788,7 +791,7 @@ export function useNotePages(
     // 空き時間の先読みから時間が経っていたら、その一覧は使わず main と同じく開いた時点で読み直す（古い一覧を見せない）。
     const stalePreload = firstUse && loaded.current && Date.now() - listLoadedAt.current > PRELOADED_LIST_MAX_AGE_MS &&
       queues.current.size === 0 && displayedId.current === null && pendingId.current === null;
-    if (stalePreload) { loaded.current = false; started.current = false; }
+    if (stalePreload) { loaded.current = false; setListLoaded(false); started.current = false; }
     if (!loaded.current && !started.current) {
       started.current = true;
       queueMicrotask(() => {
@@ -1446,5 +1449,5 @@ export function useNotePages(
     if (displayedId.current === queue.page.id) setEditorEpoch((value) => value + 1);
   }
 
-  return { pages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active, loading, listLoading, openingId, busy, error, actionError, dismissActionError: () => setActionError(""), trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
+  return { pages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active, loading, listLoading, listLoaded, openingId, busy, error, actionError, reportActionError: setActionError, dismissActionError: () => setActionError(""), trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
 }

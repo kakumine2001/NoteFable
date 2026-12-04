@@ -401,9 +401,9 @@ struct ChatProjectSummary: Encodable, Equatable, Sendable, Identifiable {
     var hasInstructions: Bool = false
     var updatedAt: String = ""
 
-    /// 知识库去重总数（上传文件 + 项目内页面 + 外链页面）；旧服务端不返回 knowledgeCount 时由分项回退。
+    /// 知识库去重总数（上传文件 + 项目内页面 + 外链页面）；旧服务端不返回 knowledgeCount 时保守回退，避免项目内且显式链接的页面被重复计数。
     var resolvedKnowledgeCount: Int {
-        knowledgeCount ?? (fileCount + noteCount + pageCount)
+        knowledgeCount ?? (fileCount + max(pageCount, noteCount))
     }
 }
 

@@ -38,6 +38,8 @@ struct SidebarUiState: Equatable, Sendable {
     var projectsFailed = false
     /// 项目列表是否已成功读过至少一次。
     var projectsLoaded = false
+    /// 项目列表是否正在请求中（用于区分首次加载中与失败）。
+    var projectsLoading = false
     /// 工作区页面变化序号（增删改移动页面时自增，驱动开着的 Project Hub 重新加载详情）。
     var detailRevision = 0
     /// 折叠着的项目。和网页一样只记在内存里。
@@ -186,9 +188,8 @@ final class SidebarViewModel {
     @ObservationIgnored private let work = PendingWork()
 
     @ObservationIgnored private var projectsJob: Task<Void, Never>?
-    /// 最新一次刷新的编号；还没回来时 projectsLoading 为 true（Android 的 projectsJob.isActive）。
+    /// 最新一次刷新的编号（用于丢弃过期刷新结果）。
     @ObservationIgnored private var projectsRequest = 0
-    @ObservationIgnored private var projectsLoading = false
 
     /// 身份代数：登录 / 退出后，旧身份下发出的请求结果直接丢弃。
     @ObservationIgnored private var generation = 0
@@ -285,7 +286,7 @@ final class SidebarViewModel {
     /// 本地改过项目列表后，正在进行的刷新可能是改之前读的：重新刷一次（和 ChatViewModel.patchSessions 一样）。
     private func patchProjects(_ change: (inout SidebarUiState) -> Void) {
         change(&state)
-        if projectsLoading { refreshProjects() }
+        if state.projectsLoading { refreshProjects() }
     }
 
     // 同时只认最新一次刷新；失败时保留已有列表。
@@ -294,7 +295,8 @@ final class SidebarViewModel {
         projectsRequest += 1
         let request = projectsRequest
         let gen = generation
-        projectsLoading = true
+        state.projectsLoading = true
+        state.projectsFailed = false
         projectsJob = work.launch { [weak self] in
             guard let self else { return }
             let result: Result<[ChatProjectSummary], Error>
@@ -305,7 +307,7 @@ final class SidebarViewModel {
             }
             // 已经被更新的一次刷新取代。
             guard request == self.projectsRequest else { return }
-            self.projectsLoading = false
+            self.state.projectsLoading = false
             guard gen == self.generation else { return }
             switch result {
             case .success(let list):
@@ -316,6 +318,31 @@ final class SidebarViewModel {
                 if !(error is CancellationError) { self.state.projectsFailed = true }
             }
         }
+    }
+
+    /// 工作区刷新 / 重试时调用：项目列表尚未加载或上次失败时一并重载，避免项目内页面缺失。
+    func refreshProjectsIfNeeded() {
+        if state.projectsFailed || (!state.projectsLoaded && !state.projectsLoading) {
+            refreshProjects()
+        }
+    }
+
+    /// 等待或触发项目列表加载完成，供 Markdown 导入在确定有无项目前调用；失败或换身份返回 nil。
+    func ensureProjectsLoaded() async -> [ChatProjectSummary]? {
+        if state.projectsLoaded { return state.projects }
+        let gen = generation
+        if !state.projectsLoading {
+            refreshProjects()
+        }
+        while state.projectsLoading, let job = projectsJob {
+            let req = projectsRequest
+            await job.value
+            if gen != generation { return nil }
+            if state.projectsLoaded { return state.projects }
+            if req == projectsRequest { break }
+        }
+        guard gen == generation, state.projectsLoaded else { return nil }
+        return state.projects
     }
 
     func onIdentityChanged() {

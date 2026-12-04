@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import type { ChatProject } from "@/components/chat-actions";
 import { ChatSidebar } from "@/components/chat-sidebar";
@@ -110,7 +110,7 @@ import { PageKindIcon } from "@/components/page-kind-icon";
 import { creatablePageKinds, isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
 import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
-import type { NewPageRequest } from "@/lib/workspace-sections";
+import { resolveImportTargetDecision, type NewPageRequest } from "@/lib/workspace-sections";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 const NEW_SESSION_MESSAGES_KEY = "__new_session__";
@@ -410,11 +410,24 @@ export default function Home() {
   const [importingFiles, setImportingFiles] = useState<File[] | null>(null);
   async function importMarkdownFiles(fileList: File[], groupId?: string | null) {
     setSidebarOpen(false);
-    // 一覧の読み込みに失敗したままだと groups は空で、プロジェクトがあっても尋ねずに取り込んでしまう。読めるまで取り込まない。
-    if (groupId === undefined && !notes.ensureListLoaded()) return;
-    if (groupId === undefined && chatProjects.length > 0) {
-      if (fileList.length && notes.checkImportFiles(fileList)) setImportingFiles(fileList);
-      return;
+    if (!fileList.length) return;
+    // 一覧（ページ・プロジェクト）が未読み込み・失敗のままだと、プロジェクトがあっても尋ねずに「プロジェクトなし」へ取り込んでしまう。読めるまで取り込まない。
+    if (groupId === undefined) {
+      if (!notes.ensureListLoaded()) return;
+      if (!notes.checkImportFiles(fileList)) return;
+      const decision = await resolveImportTargetDecision({
+        projectsLoaded: chatProjectsLoadedRef.current,
+        projectsCount: chatProjectsRef.current.length,
+        ensureProjectsLoaded: ensureChatProjectsLoaded,
+      });
+      if (decision === "failed") {
+        notes.reportActionError(msg("Could not load projects. Refresh to retry."));
+        return;
+      }
+      if (decision === "ask") {
+        setImportingFiles(fileList);
+        return;
+      }
     }
     const created = await notes.importMarkdown(fileList, groupId ?? null);
     if (created.length) openNote(created[0].id);
@@ -604,6 +617,12 @@ export default function Home() {
   // 会話の一覧が変わった（送信・名前の変更・削除など）ら、開いているノートのバックリンク（このページを使った会話）を読み直す。
   useEffect(() => { dispatchBacklinksStale(); }, [sessions]);
   const [chatProjects, setChatProjects] = useState<ChatProjectSummary[]>([]);
+  const chatProjectsRef = useRef<ChatProjectSummary[]>([]);
+  useEffect(() => { chatProjectsRef.current = chatProjects; }, [chatProjects]);
+  const [chatProjectsLoaded, setChatProjectsLoaded] = useState(false);
+  const chatProjectsLoadedRef = useRef(false);
+  const [chatProjectsLoading, setChatProjectsLoading] = useState(true);
+  const chatProjectsInflightRef = useRef<Promise<ChatProjectSummary[] | null> | null>(null);
   const reorderProjectBusy = useRef(false);
   const [chatProjectError, setChatProjectError] = useState("");
   const [projectSurface, setProjectSurface] = useState<{ kind: "hub"; projectId: string } | { kind: "overview" } | null>(null);
@@ -615,24 +634,72 @@ export default function Home() {
   const activeHubProject = projectSurface?.kind === "hub"
     ? (chatProjects.find((project) => project.id === projectSurface.projectId) as ChatProjectSummary | undefined) ?? null
     : null;
+  const loadChatProjects = useCallback((options?: { background?: boolean; signal?: AbortSignal; initial?: boolean }): Promise<ChatProjectSummary[] | null> => {
+    const background = Boolean(options?.background);
+    const ticket = projectSync.current.beginRefresh();
+    if (!background && !options?.initial) {
+      setChatProjectError("");
+      setChatProjectsLoading(true);
+    }
+    const request = fetch("/api/chat-projects", { signal: options?.signal, cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!Array.isArray(data.projects)) throw new Error();
+        const reconciled = projectSync.current.applyRefresh(data.projects, ticket) as ChatProjectSummary[] | null;
+        if (!reconciled) return null;
+        chatProjectsRef.current = reconciled;
+        chatProjectsLoadedRef.current = true;
+        setChatProjects(reconciled);
+        setChatProjectsLoaded(true);
+        setChatProjectsLoading(false);
+        setChatProjectError("");
+        return reconciled;
+      })
+      .catch(() => {
+        if (options?.signal?.aborted) return null;
+        if (!projectSync.current.isLatestRefresh(ticket.seq)) return null;
+        setChatProjectsLoading(false);
+        if (!background || !chatProjectsLoadedRef.current) {
+          setChatProjectError(msg("Could not load projects. Refresh to retry."));
+        }
+        return null;
+      })
+      .finally(() => {
+        if (chatProjectsInflightRef.current === request) {
+          chatProjectsInflightRef.current = null;
+        }
+      });
+    chatProjectsInflightRef.current = request;
+    return request;
+  }, []);
+  async function ensureChatProjectsLoaded(): Promise<ChatProjectSummary[] | null> {
+    if (chatProjectsLoadedRef.current) return chatProjectsRef.current;
+    const inflight = chatProjectsInflightRef.current;
+    if (inflight) {
+      const result = await inflight;
+      if (result) return result;
+      if (chatProjectsLoadedRef.current) return chatProjectsRef.current;
+      if (chatProjectsInflightRef.current && chatProjectsInflightRef.current !== inflight) {
+        return ensureChatProjectsLoaded();
+      }
+      return null;
+    }
+    const fresh = await loadChatProjects();
+    if (fresh) return fresh;
+    if (chatProjectsLoadedRef.current) return chatProjectsRef.current;
+    if (chatProjectsInflightRef.current) return ensureChatProjectsLoaded();
+    return null;
+  }
   useEffect(() => {
     const controller = new AbortController();
-    const started=projectSync.current.mark();
-    void fetch("/api/chat-projects", {signal:controller.signal,cache:"no-store"}).then(async response=>{
-      if (!response.ok) throw new Error();
-      const data=await response.json(); setChatProjects(projectSync.current.reconcile(data.projects,started) as ChatProjectSummary[]);
-    }).catch(()=>{if(!controller.signal.aborted) setChatProjectError(msg("Could not load projects. Refresh to retry."));});
-    return ()=>controller.abort();
-  }, []);
-  // 一覧の件数だけを取り直す（ノートをゴミ箱へ入れた・戻したあと用）。失敗しても今の表示は変えない。
-  function refreshChatProjects() {
-    const started = projectSync.current.mark();
-    void fetch("/api/chat-projects", { cache: "no-store" }).then(async (response) => {
-      if (!response.ok) return;
-      const data = await response.json();
-      if (Array.isArray(data.projects)) setChatProjects(projectSync.current.reconcile(data.projects, started) as ChatProjectSummary[]);
-    }).catch(() => {});
-  }
+    void loadChatProjects({ signal: controller.signal, initial: true });
+    return () => controller.abort();
+  }, [loadChatProjects]);
+  // 一覧の件数だけを取り直す（ノートをゴミ箱へ入れた・戻した・移動したあと用）。最新リクエストのみ反映し、既に読み込み済みなら失敗しても今の表示は変えない。
+  const refreshChatProjects = useCallback(() => {
+    void loadChatProjects({ background: true });
+  }, [loadChatProjects]);
   useEffect(() => {
     // ワークスペース側でページ移動・作成・複製などが行われたとき、プロジェクト一覧のページ数・知識数をすぐ揃える。
     function onProjectsChanged(event: Event) {
@@ -642,7 +709,7 @@ export default function Home() {
     }
     window.addEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
     return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
-  }, []);
+  }, [refreshChatProjects]);
   // まだ会話が保存されていない新規チャットで先に選んだアイコン。最初の送信で会話を作るときに一緒に保存する。
   const [draftIcon, setDraftIcon] = useState<string | null>(null);
   const draftIconRef = useRef<string | null>(null);
@@ -2758,7 +2825,13 @@ export default function Home() {
       onImportPptx={(placement) => { setSidebarOpen(false); importPptx(placement); }} onImport={(files) => void importMarkdownFiles(files)} onSearch={() => setSearchOpen(true)} onSelect={(id) => { setSidebarOpen(false); openNote(id); }}
       onPrefetch={notes.prefetch} onCancelPrefetch={notes.cancelPrefetch}
       onDelete={deleteNote} deleteError={notes.trashError} onClose={closeSidebar} onWorkspaceChange={changeWorkspace}
-      projects={chatProjects} projectError={t(chatProjectError)} groupError={notes.groupError}
+      projects={chatProjects} projectsLoaded={chatProjectsLoaded} projectsLoading={chatProjectsLoading}
+      projectError={chatProjectError} listLoaded={notes.listLoaded} listLoading={notes.listLoading} listError={notes.error}
+      onRetryWorkspace={() => {
+        if (!notes.listLoaded || notes.error) void notes.load();
+        if (!chatProjectsLoadedRef.current || chatProjectError) void loadChatProjects();
+      }}
+      groupError={notes.groupError}
       onReorder={notes.reorder} onReorderProject={reorderProjects} onMoveNote={notes.moveNote} onChangeIcon={notes.changeIcon} onRenamePage={notes.renamePage}
       onCreateProject={createChatProjectFromEditor} onUpdateProject={patchChatProject}
       onDeleteProject={async (projectId) => Boolean(await changeChatProject("DELETE", undefined, projectId))}
@@ -3068,7 +3141,7 @@ export default function Home() {
 
         <div className={workspaceView === "pages" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
           {/* 分割表示の間は右側のペインが同じノートを開く。隠れたこちらにも編集画面を作ると、同じブロックが 2 つでき、検索結果の強調が見えない方に当たる。 */}
-          {!splitActive && <NotesWorkspace notes={notes} projects={chatProjects} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
+          {!splitActive && <NotesWorkspace notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded} projectsLoading={chatProjectsLoading} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
             onOpenChat={(id, messageId) => void openChatFromLink(id, messageId)} onCreate={(request) => createNote(request)} onGenerate={(opts) => generatePage(opts)} onImportPptx={() => importPptx()} onImport={(files) => void importMarkdownFiles(files)} onWorkspaceChange={changeWorkspace} />}
         </div>
 

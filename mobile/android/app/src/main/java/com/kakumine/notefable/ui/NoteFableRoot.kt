@@ -110,10 +110,12 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     DisposableEffect(notesViewModel, sidebarViewModel) {
         notesViewModel.onPagesTrashedSidebar = sidebarViewModel::onPagesTrashed
         notesViewModel.onWorkspacePagesChanged = sidebarViewModel::onWorkspacePagesChanged
+        notesViewModel.onEnsureWorkspaceProjects = sidebarViewModel::refreshProjectsIfNeeded
         sidebarViewModel.onProjectDeletedNotes = notesViewModel::onProjectDeleted
         onDispose {
             notesViewModel.onPagesTrashedSidebar = null
             notesViewModel.onWorkspacePagesChanged = null
+            notesViewModel.onEnsureWorkspaceProjects = null
             sidebarViewModel.onProjectDeletedNotes = null
         }
     }
@@ -342,11 +344,16 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     val exportNote = rememberNoteExporter(notesViewModel)
     // 编辑器里导出的文件（白板的 PNG / SVG / PDF 等）的保存位置选择器，同样注册在根上。
     val saveExportFile = rememberExportFileSaver()
-    val hasProjects by rememberUpdatedState(side.projects.isNotEmpty())
+    val currentSide by rememberUpdatedState(side)
     val pickMarkdownImport = rememberMarkdownImportPicker({ notesViewModel.identityGeneration }) { files ->
-        // 网页 importMarkdownFiles：先关侧栏；有项目时先问导入到哪里（下面的 ImportTargetDialog），导入后打开第一篇。
+        // 网页 importMarkdownFiles：先关侧栏；项目列表未就绪时先等待加载（失败则报错，不静默导入到无项目）；有项目时先问导入到哪里。
         scope.launch { drawerState.close() }
-        notesViewModel.pickedForImport(files, hasProjects = hasProjects)
+        notesViewModel.pickedForImport(
+            files = files,
+            hasProjects = currentSide.projects.isNotEmpty(),
+            projectsLoaded = currentSide.projectsLoaded,
+            loadProjects = sidebarViewModel::ensureProjectsLoaded,
+        )
     }
     val closeDrawer: () -> Unit = { scope.launch { drawerState.close() } }
     // 「整理成笔记」窗口开着的聊天（网页 createPageSessionId）。
@@ -594,6 +601,11 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         state = notes,
                         projects = side.projects,
                         projectsLoaded = side.projectsLoaded,
+                        projectsFailed = side.projectsFailed,
+                        onRetry = {
+                            notesViewModel.refresh()
+                            sidebarViewModel.refreshProjectsIfNeeded()
+                        },
                         onCreate = { kind, groupId -> closeDrawer(); notesViewModel.createNote(kind = kind, groupId = groupId) },
                         onOpen = { id -> closeDrawer(); notesViewModel.openNote(id) },
                         onToggleGroup = notesViewModel::toggleGroup,
@@ -602,7 +614,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         onOpenProject = openProjectFromWorkspace,
                         onNewProject = { dialog = NotesDialogState.CreateProject },
                         onEditProject = { dialog = NotesDialogState.EditProject(it) },
-                        onTogglePinProject = { project -> scope.launch { sidebarViewModel.toggleProjectPin(project) } },
+                        onTogglePinProject = sidebarViewModel::toggleProjectPin,
                         onDeleteProject = { dialog = NotesDialogState.DeleteProject(it) },
                         onOpenTrash = notesViewModel::openTrash,
                         onChangeIcon = { page, icon -> scope.launch { notesViewModel.changeIcon(page.id, icon) } },
@@ -996,13 +1008,17 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     state = notes,
                     projects = side.projects,
                     projectsLoaded = side.projectsLoaded,
+                    projectsFailed = side.projectsFailed,
                     onSwitch = notesViewModel::setWorkspace,
                     onOpen = notesViewModel::openNote,
                     onCreate = { kind -> notesViewModel.createNote(kind = kind) },
                     onMove = { dialog = NotesDialogState.Move(it.id) },
                     onOpenProject = openProjectFromWorkspace,
                     onNewProject = { dialog = NotesDialogState.CreateProject },
-                    onRetry = notesViewModel::refresh,
+                    onRetry = {
+                        notesViewModel.refresh()
+                        sidebarViewModel.refreshProjectsIfNeeded()
+                    },
                     reorder = noteReorder,
                     onToggleExpanded = notesViewModel::toggleExpanded,
                     onImport = pickMarkdownImport,

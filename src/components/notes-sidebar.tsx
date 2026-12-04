@@ -17,14 +17,14 @@ import { WorkspaceNav, type WorkspaceView } from "@/components/workspace-nav";
 import { MAX_NOTE_TITLE } from "@/lib/note-document";
 import { ancestorsOf, childrenByParent, rootPages } from "@/lib/note-tree";
 import { creatablePageKinds, PAGE_KIND_NEW_LABELS, PAGE_KIND_SECTION_LABELS, type PageKind } from "@/lib/page-kinds";
-import { sectionKindOf, workspaceSections, type NewPageRequest } from "@/lib/workspace-sections";
+import { resolveWorkspaceLoadPhase, sectionKindOf, workspaceSections, type NewPageRequest } from "@/lib/workspace-sections";
 import { NewPageButton } from "@/components/new-page-button";
 import { revealAncestorsOnce, useExpandedPages } from "@/lib/use-expanded-pages";
 import { rowName } from "@/lib/view-transition";
 import type { ChatProjectSummary } from "@/types/chat";
 import { TRASH_RETENTION_DAYS, type NotePageSummary } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
-import { msg } from "@/lib/i18n/translate";
+import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import "@/components/project-hub.css";
@@ -42,7 +42,13 @@ function readCollapsed(key: string): Record<string, boolean> {
 
 type ProjectActions = {
   projects: ChatProjectSummary[];
+  projectsLoaded?: boolean;
+  projectsLoading?: boolean;
   projectError: string;
+  listLoaded?: boolean;
+  listLoading?: boolean;
+  listError?: string;
+  onRetryWorkspace?: () => void;
   groupError: string;
   onReorder: (move: ReorderRequest) => Promise<unknown>;
   onReorderProject: (move: ReorderRequest) => Promise<unknown>;
@@ -75,7 +81,13 @@ export function NotesSidebar({
   onClose,
   onWorkspaceChange,
   projects,
+  projectsLoaded = true,
+  projectsLoading = false,
   projectError,
+  listLoaded = true,
+  listLoading = false,
+  listError = "",
+  onRetryWorkspace,
   groupError,
   onMoveNote,
   onChangeIcon,
@@ -119,6 +131,8 @@ export function NotesSidebar({
   const [inlineRename, setInlineRename] = useState<{ scope: "tree" | "favorite"; id: string } | null>(null);
   const [rowMenu, setRowMenu] = useState<{ page: NotePageSummary; anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [projectMenu, setProjectMenu] = useState<{ project: ChatProjectSummary; anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
+  const [projectMenuBusy, setProjectMenuBusy] = useState(false);
+  const [projectMenuError, setProjectMenuError] = useState("");
   const [addMenuTarget, setAddMenuTarget] = useState<string | null>(null);
   const setAddMenuOpen = (key: string) => (open: boolean) => setAddMenuTarget((current) => (open ? key : current === key ? null : current));
   const [creatingProject, setCreatingProject] = useState(false);
@@ -279,6 +293,16 @@ export function NotesSidebar({
   const projectsOpen = !sectionsCollapsed.projects;
   const favoritesLabel = t("Favorites");
   const projectsLabel = t("Projects");
+  const drawerPhase = resolveWorkspaceLoadPhase({
+    pagesLoaded: listLoaded,
+    pagesLoading: listLoading,
+    pagesError: listError,
+    pagesCount: pages.length,
+    projectsLoaded,
+    projectsLoading,
+    projectsError: projectError,
+    projectsCount: projects.length,
+  });
 
   return (
     <aside className="notion-sidebar" data-reorder-list>
@@ -295,6 +319,16 @@ export function NotesSidebar({
       </div>
       <WorkspaceNav view="pages" onChange={onWorkspaceChange} />
       <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2.5 pt-2 pb-4">
+        {drawerPhase === "loading" ? (
+          <p className="px-2.5 py-2.5 text-xs leading-5 text-[var(--notion-faint)]">{t("Loading pages…")}</p>
+        ) : drawerPhase === "error" ? (
+          <div className="px-2.5 py-2.5">
+            <p role="alert" className="text-xs leading-5 text-[#b91c1c]">{localizeSystemText(listError || projectError, t)}</p>
+            {onRetryWorkspace && (
+              <button type="button" className="notion-button mt-2" onClick={onRetryWorkspace}>{t("Retry")}</button>
+            )}
+          </div>
+        ) : <>
         {favorites.length > 0 && <div className="sidebar-group">
           <div className="chat-project-heading">
             <button type="button" className="sidebar-section-toggle" aria-expanded={favoritesOpen}
@@ -364,7 +398,7 @@ export function NotesSidebar({
             </button>
             <button type="button" className="notion-icon-button sidebar-heading-add" onClick={() => { setSectionOpen("projects", true); setCreatingProject(true); }} aria-label={t("New project")} title={t("New project")}><Plus size={14.5} strokeWidth={1.9} /></button>
           </div>
-          {projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{projectError}</p>}
+          {projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{localizeSystemText(projectError, t)}</p>}
           {projectsOpen && projects.map((project) => {
             const members = roots.filter((page) => pageProjectId(page) === project.id);
             const open = !collapsed[project.id];
@@ -410,10 +444,14 @@ export function NotesSidebar({
                       aria-haspopup="menu"
                       aria-expanded={menuOpen}
                       aria-controls={menuOpen ? projectMenuId : undefined}
-                      onClick={(event) => setProjectMenu({ project, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false })}
+                      onClick={(event) => {
+                        setProjectMenuError("");
+                        setProjectMenu({ project, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false });
+                      }}
                       onKeyDown={(event) => {
                         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
                         event.preventDefault();
+                        setProjectMenuError("");
                         setProjectMenu({ project, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
                       }}
                     >
@@ -449,6 +487,7 @@ export function NotesSidebar({
             {open && section.kind === "note" && !pages.length && <p className="px-2.5 py-2.5 text-xs leading-5 text-[var(--notion-faint)]">{t("Your notes will appear here.")}</p>}
           </div>;
         })}
+        </>}
       </div>
       <div className="sidebar-utility-footer shrink-0 px-2.5 py-1.5">
         <input ref={importInputRef} type="file" multiple accept=".md,.markdown,.txt,text/markdown,text/plain" className="sr-only"
@@ -497,42 +536,68 @@ export function NotesSidebar({
       })()}
       {projectMenu && (() => {
         const target = projects.find((entry) => entry.id === projectMenu.project.id) ?? projectMenu.project;
-        const closeMenu = () => setProjectMenu(null);
+        const closeMenu = () => {
+          setProjectMenuError("");
+          setProjectMenuBusy(false);
+          setProjectMenu(null);
+        };
         const pinned = Boolean(target.pinned);
         const canImportPptx = Boolean(onImportPptx && kinds.includes("slides"));
         return (
           <AnswerMenu id={projectMenuId} label={t("Actions for project {name}", { name: target.name })} className="chat-row-menu"
-            anchor={projectMenu.anchor} trigger={projectMenu.trigger} focusLast={projectMenu.focusLast} onClose={closeMenu}>
+            anchor={projectMenu.anchor} trigger={projectMenu.trigger} focusLast={projectMenu.focusLast} onClose={() => { if (!projectMenuBusy) closeMenu(); }}>
             {kinds.map((kind) => (
-              <button key={kind} type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); create({ kind, groupId: target.id }); }}>
+              <button key={kind} type="button" role="menuitem" disabled={busy || projectMenuBusy} className="chat-menu-item" onClick={() => { closeMenu(); create({ kind, groupId: target.id }); }}>
                 <PageKindIcon kind={kind} size={15} aria-hidden="true" />{t(PAGE_KIND_NEW_LABELS[kind])}
               </button>
             ))}
             {onGenerate && (
-              <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={() => { closeMenu(); onGenerate({ groupId: target.id }); }}>
+              <button type="button" role="menuitem" disabled={busy || projectMenuBusy} className="chat-menu-item" aria-haspopup="dialog" onClick={() => { closeMenu(); onGenerate({ groupId: target.id }); }}>
                 <AppIcon size={15} />{t("Generate with AI")}
               </button>
             )}
             {canImportPptx && onImportPptx && (
-              <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={() => { closeMenu(); onImportPptx({ groupId: target.id }); }}>
+              <button type="button" role="menuitem" disabled={busy || projectMenuBusy} className="chat-menu-item" aria-haspopup="dialog" onClick={() => { closeMenu(); onImportPptx({ groupId: target.id }); }}>
                 <Upload size={15} aria-hidden="true" />{t("Import PowerPoint")}
               </button>
             )}
             <hr className="chat-menu-divider" />
-            <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); onOpenProject(target.id); }}>
+            <button type="button" role="menuitem" disabled={projectMenuBusy} className="chat-menu-item" onClick={() => { closeMenu(); onOpenProject(target.id); }}>
               <ArrowUpRight size={15} aria-hidden="true" />{t("Open project")}
             </button>
-            <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); setEditingProject(target); }}>
+            <button type="button" role="menuitem" disabled={projectMenuBusy} className="chat-menu-item" onClick={() => { closeMenu(); setEditingProject(target); }}>
               <Pencil size={15} aria-hidden="true" />{t("Edit project")}
             </button>
-            <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); void onUpdateProject(target.id, { pinned: !pinned }); }}>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy || projectMenuBusy}
+              className="chat-menu-item"
+              onClick={() => {
+                if (projectMenuBusy) return;
+                setProjectMenuBusy(true);
+                setProjectMenuError("");
+                void onUpdateProject(target.id, { pinned: !pinned })
+                  .then((saved) => {
+                    if (saved) closeMenu();
+                    else setProjectMenuError(msg("Could not save the change. Please try again."));
+                  })
+                  .catch((caught: unknown) => {
+                    setProjectMenuError(caught instanceof Error && caught.message ? caught.message : msg("Could not save the change. Please try again."));
+                  })
+                  .finally(() => {
+                    setProjectMenuBusy(false);
+                  });
+              }}
+            >
               {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
               {pinned ? t("Unpin") : t("Pin")}
             </button>
             <hr className="chat-menu-divider" />
-            <button type="button" role="menuitem" className="chat-menu-item is-danger" onClick={() => { closeMenu(); setDeleteProjectError(""); setDeletingProject(target); }}>
+            <button type="button" role="menuitem" disabled={projectMenuBusy} className="chat-menu-item is-danger" onClick={() => { closeMenu(); setDeleteProjectError(""); setDeletingProject(target); }}>
               <Trash2 size={15} aria-hidden="true" />{t("Delete project")}
             </button>
+            {projectMenuError && <p role="alert" className="chat-menu-error">{localizeSystemText(projectMenuError, t)}</p>}
           </AnswerMenu>
         );
       })()}

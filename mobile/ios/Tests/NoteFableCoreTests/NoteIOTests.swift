@@ -358,6 +358,47 @@ final class NoteIOTests: XCTestCase {
     }
 
     @MainActor
+    func testImportLoadsProjectsBeforeDecidingDestinationAndDoesNotFallbackOnFailure() async {
+        let backend = NotesTestBackend()
+        let vm = await notesVm(backend)
+
+        // 项目列表尚未加载：先拉取项目，拉到项目后弹出目标选择框而不直接导入。
+        let askWhenLoadedNonEmpty = await vm.beginImport(
+            [source("plan.md", "# Plan\n")],
+            hasProjects: false,
+            projectsLoaded: false,
+            loadProjects: { [ChatProjectSummary(id: "p1", name: "Work")] }
+        )
+        XCTAssertTrue(askWhenLoadedNonEmpty)
+        XCTAssertNil(vm.state.error)
+        XCTAssertTrue(backend.imported.isEmpty)
+
+        // 拉取项目失败：报错，绝不静默导入到“无项目”。
+        let askWhenFailed = await vm.beginImport(
+            [source("plan.md", "# Plan\n")],
+            hasProjects: false,
+            projectsLoaded: false,
+            loadProjects: { nil }
+        )
+        XCTAssertFalse(askWhenFailed)
+        XCTAssertEqual(vm.state.error, NotesError(.loadProjects))
+        XCTAssertTrue(backend.imported.isEmpty)
+
+        // 拉取项目成功且为空：直接导入到无项目。
+        let askWhenEmpty = await vm.beginImport(
+            [source("solo.md", "# Solo\n")],
+            hasProjects: false,
+            projectsLoaded: false,
+            loadProjects: { [] }
+        )
+        await notesSettle()
+        XCTAssertFalse(askWhenEmpty)
+        XCTAssertNil(vm.state.error)
+        XCTAssertEqual(backend.importedGroupIds, [nil])
+        XCTAssertEqual(backend.imported.count, 1)
+    }
+
+    @MainActor
     func testAFailedImportIntoAProjectShowsTheServersReason() async {
         let backend = NotesTestBackend()
         let vm = await notesVm(backend)

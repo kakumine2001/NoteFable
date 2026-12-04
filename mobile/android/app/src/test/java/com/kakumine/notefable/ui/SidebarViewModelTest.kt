@@ -92,12 +92,16 @@ class SidebarViewModelTest {
     private class Projects(var list: List<ChatProjectSummary>) : ProjectsBackend {
         /** 设了以后 GET 先读好列表再等它：模拟改动之前就读到的旧结果。 */
         var gate: CompletableDeferred<Unit>? = null
+        var projectsFail = false
+        var projectsCalls = 0
         var notesFail = false
         var reorderResult = listOf<ProjectOrderUpdate>()
         override suspend fun reorderProjects(id: String, targetId: String, after: Boolean): List<ProjectOrderUpdate> = reorderResult
         override suspend fun projects(): List<ChatProjectSummary> {
+            projectsCalls++
             val snapshot = list
             gate?.await()
+            if (projectsFail) throw IOException("offline")
             return snapshot
         }
         override suspend fun createProject(name: String) = ChatProjectSummary("new", name).also { list = list + it }
@@ -447,5 +451,47 @@ class SidebarViewModelTest {
 
         assertNull(sidebar.deleteProject("p2"))
         assertEquals(listOf("p2"), deletedNotes)
+    }
+
+    @Test
+    fun `workspace retry, import project ensuring, identity reset, and fallback knowledge count behave safely`() = runTest(dispatcher) {
+        val (chat, sidebar, _) = setup(emptyList())
+        assertTrue(sidebar.state.value.projectsLoaded)
+        assertFalse(sidebar.state.value.projectsLoading)
+
+        // Fallback knowledgeCount never double-counts pages that are both in-project and linked.
+        assertEquals(3, ChatProjectSummary("p", "P", fileCount = 1, pageCount = 2, noteCount = 2).resolvedKnowledgeCount)
+        assertEquals(5, ChatProjectSummary("p", "P", fileCount = 2, pageCount = 1, noteCount = 3).resolvedKnowledgeCount)
+        assertEquals(4, ChatProjectSummary("p", "P", fileCount = 1, pageCount = 2, noteCount = 2, knowledgeCount = 4).resolvedKnowledgeCount)
+
+        // Identity change resets projectsLoaded and enters loading state until the new list arrives.
+        val gate = CompletableDeferred<Unit>()
+        projectsApi.gate = gate
+        sidebar.onIdentityChanged()
+        assertFalse(sidebar.state.value.projectsLoaded)
+        assertTrue(sidebar.state.value.projectsLoading)
+        assertFalse(sidebar.state.value.projectsFailed)
+
+        // Failure leaves projectsLoaded = false and projectsFailed = true; ensureProjectsLoaded returns null.
+        projectsApi.projectsFail = true
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(sidebar.state.value.projectsLoaded)
+        assertTrue(sidebar.state.value.projectsFailed)
+        projectsApi.gate = null
+        val failedEnsure = async { sidebar.ensureProjectsLoaded() }
+        advanceUntilIdle()
+        assertNull(failedEnsure.await())
+
+        // refreshProjectsIfNeeded retries when failed, and ensureProjectsLoaded resolves the loaded list.
+        projectsApi.projectsFail = false
+        sidebar.refreshProjectsIfNeeded()
+        advanceUntilIdle()
+        assertTrue(sidebar.state.value.projectsLoaded)
+        assertFalse(sidebar.state.value.projectsFailed)
+        val ensured = async { sidebar.ensureProjectsLoaded() }
+        advanceUntilIdle()
+        assertEquals(listOf("p1", "p2"), ensured.await()?.map { it.id })
+        assertTrue(chat.state.value.sessions.isEmpty())
     }
 }

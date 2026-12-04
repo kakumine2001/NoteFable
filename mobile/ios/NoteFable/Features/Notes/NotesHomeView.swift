@@ -59,11 +59,23 @@ struct NotesHomeView: View {
 
     private func home(_ state: NotesUiState, selection: PageKind?, pageWidth: CGFloat, gutter: CGFloat) -> some View {
         let notes = app.notes
-        let projects = app.sidebar.state.projects
-        let busy = state.busy || state.loading
-        let nothing = state.pages.isEmpty && projects.isEmpty
+        let side = app.sidebar.state
+        let projects = side.projects
+        let phase = state.workspaceLoadPhase(
+            projects: projects,
+            projectsLoaded: side.projectsLoaded,
+            projectsFailed: side.projectsFailed
+        )
+        let busy = state.busy || state.loading || phase == .loading
+        let showingList = phase == .ready
+        let bannerError = state.error.map { notesErrorText($0, app.systemText) }
+            ?? (side.projectsFailed ? L("sb_err_load_projects") : nil)
+        let retryWorkspace = {
+            notes.refresh()
+            app.sidebar.refreshProjectsIfNeeded()
+        }
         let kinds = state.kinds
-        let filterKinds = !nothing && kinds.count > 1 ? kinds : []
+        let filterKinds = showingList && kinds.count > 1 ? kinds : []
         let activeFilter = selection.flatMap { filterKinds.contains($0) ? $0 : nil }
         let pageOptions: [PageKind?] = filterKinds.isEmpty ? [nil] : ([nil] + filterKinds.map { Optional($0) })
         let activeIndex = pageOptions.firstIndex(of: activeFilter) ?? 0
@@ -79,18 +91,21 @@ struct NotesHomeView: View {
             if filterKinds.isEmpty {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
-                        if let error = state.error {
-                            NotesErrorBar(notesErrorText(error, app.systemText), onRetry: { notes.refresh() })
+                        if let bannerError {
+                            NotesErrorBar(bannerError, onRetry: retryWorkspace)
                                 .padding(.top, 12)
                         }
-                        if state.loading && nothing {
+                        switch phase {
+                        case .loading:
                             Text(L("loading_notes"))
                                 .font(.nf(14))
                                 .foregroundStyle(Sm.muted)
                                 .padding(.top, 96)
                                 .padding(.bottom, 16)
-                        } else if nothing {
-                            if state.error == nil && state.loaded {
+                        case .error:
+                            EmptyView()
+                        case .empty:
+                            if state.error == nil && !side.projectsFailed {
                                 NotesEmptyView(
                                     kinds: kinds,
                                     busy: busy,
@@ -102,7 +117,7 @@ struct NotesHomeView: View {
                                     onImport: { importing = true }
                                 )
                             }
-                        } else {
+                        case .ready:
                             WorkspaceSingleKindContent(
                                 busy: busy,
                                 onGenerate: { router.openAiGenerate($0) },
@@ -149,7 +164,7 @@ struct NotesHomeView: View {
                 }
                 .background {
                     WorkspacePagerGestureProbe(
-                        isEnabled: router.selectedTab == .workspace && !covered && pageOptions.count > 1 && !nothing,
+                        isEnabled: router.selectedTab == .workspace && !covered && pageOptions.count > 1 && showingList,
                         currentIndex: activeIndex,
                         pageCount: pageOptions.count,
                         pageWidth: pageWidth,
@@ -204,7 +219,7 @@ struct NotesHomeView: View {
                 activeFilter: activeFilter,
                 externalProgress: isDraggingPager ? pagerPosition : nil,
                 covered: covered,
-                showActions: !nothing,
+                showActions: showingList,
                 busy: busy,
                 quickCreateKind: state.quickCreateKind(for: activeFilter),
                 showImportMarkdown: state.showsImportMarkdown(for: activeFilter),
@@ -287,6 +302,9 @@ private struct WorkspaceHomePage: View {
     var body: some View {
         let notes = app.notes
         let state = notes.state
+        let side = app.sidebar.state
+        let bannerError = state.error.map { notesErrorText($0, app.systemText) }
+            ?? (side.projectsFailed ? L("sb_err_load_projects") : nil)
         #if DEBUG
         let workspaceSelected = router.selectedTab == .workspace
         let sceneKey = "\(ScreenshotHooks.sceneTick)-\(state.pages.count)-\(workspaceSelected)-\(isCurrentPage)"
@@ -295,8 +313,11 @@ private struct WorkspaceHomePage: View {
         ScrollViewReader { scrollProxy in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let error = state.error {
-                        NotesErrorBar(notesErrorText(error, app.systemText), onRetry: { notes.refresh() })
+                    if let bannerError {
+                        NotesErrorBar(bannerError, onRetry: {
+                            notes.refresh()
+                            app.sidebar.refreshProjectsIfNeeded()
+                        })
                             .padding(.top, 12)
                     }
                     NotesHomeList(

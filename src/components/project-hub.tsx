@@ -234,6 +234,13 @@ export function ProjectHub({
   const [pinBusy, setPinBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const loadedDetailRef = useRef<ChatProjectDetail | null>(loadedDetail);
+  const verifiedProjectIdRef = useRef<string | null>(verifiedProjectId);
+  const detailMutationSeqRef = useRef(0);
+  useEffect(() => {
+    loadedDetailRef.current = loadedDetail;
+    verifiedProjectIdRef.current = verifiedProjectId;
+  }, [loadedDetail, verifiedProjectId]);
   const kinds = creatablePageKinds();
 
   const loadError = loadFailure?.projectId === project.id ? loadFailure.message : "";
@@ -244,17 +251,25 @@ export function ProjectHub({
     updater: ChatProjectDetail | ((prev: ChatProjectDetail) => ChatProjectDetail),
     epoch: number,
   ) => {
+    detailMutationSeqRef.current += 1;
     setLoadedDetail((prev) => applyProjectDetailUpdate(prev, project.id, updater, epoch));
   };
 
   useEffect(() => {
     const controller = new AbortController();
     const epoch = getDialogCacheEpoch();
+    const startMutationSeq = detailMutationSeqRef.current;
+    const isBackgroundRefresh = verifiedProjectIdRef.current === project.id && loadedDetailRef.current?.id === project.id;
     void fetch(`/api/chat-projects/${project.id}`, { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
         if (controller.signal.aborted) return;
         if (!res.ok || !data.project) throw new Error(typeof data.error === "string" ? data.error : msg("Could not load the project settings."));
+        // ローカルの知識 / 共通指示保存が進行中の再取得より後に完了した場合、古い応答で上書きせず最新を再取得する。
+        if (detailMutationSeqRef.current !== startMutationSeq) {
+          setRefreshTick((tick) => tick + 1);
+          return;
+        }
         const fresh = data.project as ChatProjectDetail;
         setCachedProjectDetail(fresh, epoch);
         setLoadFailure(null);
@@ -262,15 +277,16 @@ export function ProjectHub({
         setVerifiedProjectId(project.id);
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) {
-          setLoadedDetail(null);
-          setVerifiedProjectId(null);
-          setSheet((current) => (current === "instructions" || current === "knowledge" ? null : current));
-          setLoadFailure({
-            projectId: project.id,
-            message: reason instanceof Error && reason.message ? reason.message : msg("Could not load the project settings."),
-          });
-        }
+        if (controller.signal.aborted) return;
+        // 既に検証済みの詳細を持っている背景再取得の失敗では、表示中の詳細と開いている知識・指示ダイアログを維持する。
+        if (isBackgroundRefresh || (verifiedProjectIdRef.current === project.id && loadedDetailRef.current?.id === project.id)) return;
+        setLoadedDetail(null);
+        setVerifiedProjectId(null);
+        setSheet((current) => (current === "instructions" || current === "knowledge" ? null : current));
+        setLoadFailure({
+          projectId: project.id,
+          message: reason instanceof Error && reason.message ? reason.message : msg("Could not load the project settings."),
+        });
       });
     return () => controller.abort();
   }, [project.id, refreshTick]);

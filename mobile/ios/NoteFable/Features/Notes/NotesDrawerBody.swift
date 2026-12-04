@@ -20,7 +20,13 @@ struct NotesDrawerBody: View {
     var body: some View {
         let notes = app.notes
         let state = notes.state
-        let busy = state.busy || state.loading
+        let side = app.sidebar.state
+        let phase = state.workspaceLoadPhase(
+            projects: side.projects,
+            projectsLoaded: side.projectsLoaded,
+            projectsFailed: side.projectsFailed
+        )
+        let busy = state.busy || state.loading || phase == .loading
         VStack(alignment: .leading, spacing: 0) {
             NotesDrawerList(busy: busy, reorder: reorder, dialog: $dialog)
                 .padding(.horizontal, 10)
@@ -88,9 +94,32 @@ private struct NotesDrawerList: View {
         let state = notes.state
         let side = app.sidebar.state
         let projects = side.projects
+        let phase = state.workspaceLoadPhase(
+            projects: projects,
+            projectsLoaded: side.projectsLoaded,
+            projectsFailed: side.projectsFailed
+        )
         let knownProjectIds: Set<String>? = side.projectsLoaded ? Set(projects.map(\.id)) : nil
         let favorites = state.favorites
         VStack(alignment: .leading, spacing: 0) {
+            switch phase {
+            case .loading:
+                Text(L("loading_notes"))
+                    .font(.nf(14))
+                    .foregroundStyle(Sm.muted)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 16)
+            case .error:
+                NotesErrorBar(
+                    state.error.map { notesErrorText($0, app.systemText) } ?? L("sb_err_load_projects"),
+                    onRetry: {
+                        notes.refresh()
+                        app.sidebar.refreshProjectsIfNeeded()
+                    }
+                )
+                .padding(.horizontal, 2)
+                .padding(.vertical, 12)
+            case .empty, .ready:
             if !favorites.isEmpty {
                 SidebarSectionHeading(
                     title: L("pg_favorites"),
@@ -116,6 +145,14 @@ private struct NotesDrawerList: View {
                     dialog = .createProject
                 }
             }
+            if side.projectsFailed {
+                Text(L("sb_err_load_projects"))
+                    .font(.nf(12))
+                    .nfLineHeight(16, fontSize: 12)
+                    .foregroundStyle(Sm.danger)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+            }
             if !state.projectsCollapsed {
                 ForEach(projects) { project in
                     projectSection(project, state, side)
@@ -132,6 +169,7 @@ private struct NotesDrawerList: View {
 
             ForEach(state.sections(knownProjectIds: knownProjectIds), id: \.kind) { section in
                 sectionView(section, state)
+            }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

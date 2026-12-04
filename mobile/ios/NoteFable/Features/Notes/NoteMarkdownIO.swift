@@ -118,9 +118,14 @@ private struct NoteMarkdownImporterModifier: ViewModifier {
                         let sources = await NoteImportFiles.sources(urls)
                         // 看文件大小的期间换了身份（登录 / 退出）：旧身份选的文件不交给新身份导入。
                         guard environment.identityGeneration == generation else { return }
-                        // 有项目：文件合格才问导入到哪里；没有项目的在 beginImport 里已经直接导入了。
-                        let hasProjects = !environment.sidebar.state.projects.isEmpty
-                        guard await notes.beginImport(sources, hasProjects: hasProjects) else { return }
+                        // 项目列表未就绪时先等待加载（失败则报错，不静默导入到无项目）；有项目且文件合格才问导入到哪里。
+                        let sidebar = environment.sidebar
+                        guard await notes.beginImport(
+                            sources,
+                            hasProjects: !sidebar.state.projects.isEmpty,
+                            projectsLoaded: sidebar.state.projectsLoaded,
+                            loadProjects: { await sidebar.ensureProjectsLoaded() }
+                        ) else { return }
                         guard environment.identityGeneration == generation else { return }
                         pendingBinding.wrappedValue = NotePendingImport(sources: sources, generation: generation)
                     }

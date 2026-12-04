@@ -59,6 +59,8 @@ data class SidebarUiState(
     val surface: ProjectSurface? = null,
     /** 项目列表是否已至少成功读过一次（用于区分未加载与空列表）。 */
     val projectsLoaded: Boolean = false,
+    /** 项目列表是否正在请求中（用于区分首次加载中与失败）。 */
+    val projectsLoading: Boolean = false,
     /** 工作区页面变动序号（增删改移动页面时自增，通知开着的 Project Hub 刷新详情）。 */
     val detailRevision: Int = 0,
     /** 有一次 POST /api/sessions/reorder 或 /api/chat-projects/reorder 还没完：这时再排序会提示等上一次完成。 */
@@ -233,14 +235,43 @@ class SidebarViewModel(
     fun refreshProjects() {
         projectsJob?.cancel()
         val gen = generation
+        _state.update { it.copy(projectsLoading = true, projectsFailed = false) }
         projectsJob = viewModelScope.launch {
             val result = runCatching { projectsApi.projects() }
             ensureActive()
             if (gen != generation) return@launch
             result
-                .onSuccess { list -> _state.update { it.copy(projects = orderedProjects(list), projectsFailed = false, projectsLoaded = true) } }
-                .onFailure { error -> if (error !is CancellationException) _state.update { it.copy(projectsFailed = true) } }
+                .onSuccess { list -> _state.update { it.copy(projects = orderedProjects(list), projectsFailed = false, projectsLoaded = true, projectsLoading = false) } }
+                .onFailure { error -> if (error !is CancellationException) _state.update { it.copy(projectsFailed = true, projectsLoading = false) } }
         }
+    }
+
+    /** 工作区刷新 / 重试时调用：项目列表尚未加载或上次失败时一并重载，避免项目内页面缺失。 */
+    fun refreshProjectsIfNeeded() {
+        val current = _state.value
+        if (current.projectsFailed || (!current.projectsLoaded && !current.projectsLoading)) {
+            refreshProjects()
+        }
+    }
+
+    /** 等待或触发项目列表加载完成，供 Markdown 导入在确定有无项目前调用；失败或换身份返回 null。 */
+    suspend fun ensureProjectsLoaded(): List<ChatProjectSummary>? {
+        val current = _state.value
+        if (current.projectsLoaded) return current.projects
+        val gen = generation
+        if (projectsJob?.isActive != true) {
+            refreshProjects()
+        }
+        while (true) {
+            val job = projectsJob ?: break
+            if (!job.isActive) break
+            job.join()
+            if (gen != generation) return null
+            if (_state.value.projectsLoaded) return _state.value.projects
+        }
+        if (gen != generation) return null
+        val latest = _state.value
+        return if (latest.projectsLoaded) latest.projects else null
     }
 
     fun onIdentityChanged() {

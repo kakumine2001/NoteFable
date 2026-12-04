@@ -72,5 +72,30 @@ describe("refreshing projects",()=>{
     expect(grouped.externalLinkedPages.map(n=>n.id)).toEqual(["ext1"]);
     expect(grouped.knowledgeCount).toBe(4);
     expect(projectKnowledgeCount({fileCount:1,pageCount:2,noteCount:2,knowledgeCount:4})).toBe(4);
+    // Fallback when knowledgeCount is absent uses fileCount + max(pageCount, noteCount) so overlapping pages are never double-counted.
+    expect(projectKnowledgeCount({fileCount:1,pageCount:2,noteCount:2})).toBe(3);
+    expect(projectKnowledgeCount({fileCount:2,pageCount:1,noteCount:3})).toBe(5);
+  });
+  it("ignores stale out-of-order project refreshes while preserving local edits on the latest refresh",()=>{
+    const sync=new ChatProjectSync();
+    const first=sync.beginRefresh();
+    const second=sync.beginRefresh();
+    expect(sync.isLatestRefresh(first.seq)).toBe(false);
+    expect(sync.isLatestRefresh(second.seq)).toBe(true);
+
+    // Second refresh finishes first with updated counts.
+    const latest=sync.applyRefresh([{id:"p1",name:"Alpha",pageCount:3,knowledgeCount:4}],second);
+    expect(latest).toEqual([{id:"p1",name:"Alpha",pageCount:3,knowledgeCount:4}]);
+
+    // First refresh resolves late with stale counts and must be ignored.
+    const stale=sync.applyRefresh([{id:"p1",name:"Alpha",pageCount:1,knowledgeCount:1}],first);
+    expect(stale).toBeNull();
+
+    // A local edit confirmed while the latest refresh is in flight is still reconciled.
+    const third=sync.beginRefresh();
+    sync.saved({id:"p1",name:"Renamed",pageCount:3,knowledgeCount:4});
+    expect(sync.applyRefresh([{id:"p1",name:"Alpha",pageCount:3,knowledgeCount:4}],third)).toEqual([
+      {id:"p1",name:"Renamed",pageCount:3,knowledgeCount:4},
+    ]);
   });
 });

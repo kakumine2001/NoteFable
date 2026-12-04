@@ -326,6 +326,8 @@ fun NotesDrawerBody(
     state: NotesUiState,
     projects: List<ChatProjectSummary>,
     projectsLoaded: Boolean = true,
+    projectsFailed: Boolean = false,
+    onRetry: () -> Unit = {},
     /** 新建 [kind] 的页面：[groupId] 是项目的"+"（null 是那个类型的分区）。 */
     onCreate: (kind: PageKind, groupId: String?) -> Unit,
     onOpen: (String) -> Unit,
@@ -335,7 +337,7 @@ fun NotesDrawerBody(
     onOpenProject: (String) -> Unit,
     onNewProject: () -> Unit,
     onEditProject: (ChatProjectSummary) -> Unit,
-    onTogglePinProject: (ChatProjectSummary) -> Unit,
+    onTogglePinProject: suspend (ChatProjectSummary) -> SidebarError?,
     onDeleteProject: (ChatProjectSummary) -> Unit,
     onOpenTrash: () -> Unit,
     /** 行首图标改表情或上传图片（网页 notes-sidebar.tsx 的 .chat-row-icon-button）。 */
@@ -370,7 +372,8 @@ fun NotesDrawerBody(
     /** 新建处的「导入 PowerPoint」（PPTX 导入）：项目的"+"带 groupId，页面行的"+"带 parentId；null 是没有这个入口。 */
     onImportPptx: ((groupId: String?, parentId: String?) -> Unit)? = null,
 ) {
-    val busy = state.busy || state.loading
+    val phase = state.workspaceLoadPhase(projects, projectsLoaded, projectsFailed)
+    val busy = state.busy || state.loading || phase == WorkspaceLoadPhase.Loading
     val scroll = rememberScrollState()
     val drag = remember(scroll) { DragState(scroll) }
     val projectDrag = remember(scroll) { DragState(scroll) }
@@ -422,6 +425,20 @@ fun NotesDrawerBody(
                 }
                 .verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 16.dp),
         ) {
+            when (phase) {
+                WorkspaceLoadPhase.Loading -> {
+                    Text(
+                        stringResource(R.string.loading_notes),
+                        color = Sm.Muted,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp),
+                    )
+                }
+                WorkspaceLoadPhase.Error -> {
+                    val errorText = state.error?.let { notesErrorText(it) } ?: stringResource(R.string.sb_err_load_projects)
+                    ErrorBar(errorText, onRetry, Modifier.padding(horizontal = 2.dp, vertical = 12.dp))
+                }
+                WorkspaceLoadPhase.Empty, WorkspaceLoadPhase.Ready -> {
             val favorites = state.favorites
             if (favorites.isNotEmpty()) {
                 SidebarSectionHeading(
@@ -449,6 +466,15 @@ fun NotesDrawerBody(
                     ) { LucideIcon(Lucide.Plus, 15.dp, Sm.Muted) }
                 },
             )
+            if (projectsFailed) {
+                Text(
+                    stringResource(R.string.sb_err_load_projects),
+                    color = Sm.Danger,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
             if (!state.projectsCollapsed) {
                 projects.forEach { project ->
                     key("ws-proj-${project.id}") {
@@ -539,6 +565,8 @@ fun NotesDrawerBody(
                     }
                 }
             }
+                }
+            }
         }
 
         // 工具区（.sidebar-utility-footer）：静谧灰字（Import Markdown / Trash），靠留白自然区隔。
@@ -577,7 +605,7 @@ private fun WorkspaceProjectRow(
     onToggle: () -> Unit,
     onOpenProject: () -> Unit,
     onEdit: () -> Unit,
-    onTogglePin: () -> Unit,
+    onTogglePin: suspend () -> SidebarError?,
     onDelete: () -> Unit,
     kinds: List<PageKind> = listOf(PageKind.Note),
     busy: Boolean = false,
@@ -654,46 +682,66 @@ private fun WorkspaceProjectRow(
             ) { LucideIcon(Lucide.Ellipsis, 16.dp, Sm.Faint) }
         }
         menuAnchor?.let { anchor ->
-            ActionsMenu(anchor, stringResource(R.string.sb_actions_for_project, project.name), { menuAnchor = null }, animated = true) {
+            val scope = rememberCoroutineScope()
+            var pinBusy by remember(anchor) { mutableStateOf(false) }
+            var pinError by remember(anchor) { mutableStateOf<SidebarError?>(null) }
+            val idle = !pinBusy
+            ActionsMenu(anchor, stringResource(R.string.sb_actions_for_project, project.name), { if (idle) menuAnchor = null }, animated = true) {
                 kinds.forEach { kind ->
                     val name = if (kinds.size > 1) pageKindLabel(kind) else newPageLabel(kind)
-                    MenuItem(stringResource(name), pageKindIcon(kind), enabled = !busy) {
+                    MenuItem(stringResource(name), pageKindIcon(kind), enabled = !busy && idle) {
                         menuAnchor = null
                         onCreate(kind)
                     }
                 }
                 if (onGenerate != null) {
-                    MenuItem(stringResource(R.string.slides_generate_with_ai), Lucide.FileText, enabled = !busy, leading = { AppIcon(16.dp) }) {
+                    MenuItem(stringResource(R.string.slides_generate_with_ai), Lucide.FileText, enabled = !busy && idle, leading = { AppIcon(16.dp) }) {
                         menuAnchor = null
                         onGenerate()
                     }
                 }
                 if (importPptx != null) {
-                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, enabled = !busy) {
+                    MenuItem(stringResource(R.string.slides_import_pptx), Lucide.Upload, enabled = !busy && idle) {
                         menuAnchor = null
                         importPptx()
                     }
                 }
                 Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
-                MenuItem(stringResource(R.string.sb_open_project), Lucide.ExternalLink) {
+                MenuItem(stringResource(R.string.sb_open_project), Lucide.ExternalLink, enabled = idle) {
                     menuAnchor = null
                     onOpenProject()
                 }
-                MenuItem(stringResource(R.string.sb_edit_project), Lucide.Pencil) {
+                MenuItem(stringResource(R.string.sb_edit_project), Lucide.Pencil, enabled = idle) {
                     menuAnchor = null
                     onEdit()
                 }
                 MenuItem(
                     stringResource(if (project.pinned) R.string.sb_unpin else R.string.sb_pin),
                     if (project.pinned) Lucide.PinOff else Lucide.Pin,
+                    enabled = idle,
                 ) {
-                    menuAnchor = null
-                    onTogglePin()
+                    if (pinBusy) return@MenuItem
+                    pinBusy = true
+                    pinError = null
+                    scope.launch {
+                        val err = onTogglePin()
+                        pinBusy = false
+                        if (err == null) menuAnchor = null else pinError = err
+                    }
                 }
                 Box(Modifier.padding(horizontal = 8.dp, vertical = 4.8.dp).fillMaxWidth().height(1.dp).background(Sm.Border))
-                MenuItem(stringResource(R.string.delete_project), Lucide.Trash2, danger = true) {
+                MenuItem(stringResource(R.string.delete_project), Lucide.Trash2, danger = true, enabled = idle) {
                     menuAnchor = null
                     onDelete()
+                }
+                pinError?.let {
+                    Text(
+                        sidebarErrorText(it),
+                        color = Sm.Danger,
+                        fontSize = 13.sp,
+                        lineHeight = 18.2.sp,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.8.dp, bottom = 6.4.dp),
+                    )
                 }
             }
         }
@@ -1175,6 +1223,7 @@ fun NotesHome(
     state: NotesUiState,
     projects: List<ChatProjectSummary>,
     projectsLoaded: Boolean = true,
+    projectsFailed: Boolean = false,
     onSwitch: (Workspace) -> Unit,
     onOpen: (String) -> Unit,
     /** 新建这个类型的页面（首页和空状态的新建按钮，能建的类型各一个）。 */
@@ -1192,22 +1241,26 @@ fun NotesHome(
     /** 「导入 PowerPoint」（仅幻灯片可用时显示）。 */
     onImportPptx: (() -> Unit)? = null,
 ) {
-    val busy = state.busy || state.loading
+    val phase = state.workspaceLoadPhase(projects, projectsLoaded, projectsFailed)
+    val busy = state.busy || state.loading || phase == WorkspaceLoadPhase.Loading
     val scroll = rememberScrollState()
     val drag = remember(scroll) { DragState(scroll) }
     val rowDrag = NoteRowDrag(drag, state, busy, reorder, NoteListSurface.Home)
+    val bannerError = state.error?.let { notesErrorText(it) }
+        ?: if (projectsFailed) stringResource(R.string.sb_err_load_projects) else null
     Column(
         Modifier.fillMaxSize().onGloballyPositioned { drag.listBounds = it.boundsInWindow() }
             .verticalScroll(scroll).padding(start = 20.dp, end = 20.dp, bottom = 96.dp),
     ) {
         WorkspaceSwitch(Workspace.Notes, onSwitch, Modifier.padding(top = 4.dp))
-        state.error?.let { ErrorBar(notesErrorText(it), onRetry, Modifier.padding(top = 20.dp)) }
-        when {
-            state.loading && state.pages.isEmpty() && projects.isEmpty() ->
+        bannerError?.let { ErrorBar(it, onRetry, Modifier.padding(top = 20.dp)) }
+        when (phase) {
+            WorkspaceLoadPhase.Loading ->
                 Text(stringResource(R.string.loading_notes), color = Sm.Muted, fontSize = 14.sp,
                     modifier = Modifier.padding(top = 96.dp, bottom = 16.dp))
-            state.pages.isEmpty() && projects.isEmpty() -> if (state.error == null && state.loaded) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, onImportPptx)
-            else -> NotesHomeList(state, projects, projectsLoaded, busy, rowDrag, onOpen, onCreate, onMove, onOpenProject, onNewProject, onToggleExpanded, onImport, onGenerate, onImportPptx)
+            WorkspaceLoadPhase.Error -> Unit
+            WorkspaceLoadPhase.Empty -> if (state.error == null && !projectsFailed) NotesEmpty(state.kinds, busy, onCreate, onImport, onGenerate, onImportPptx)
+            WorkspaceLoadPhase.Ready -> NotesHomeList(state, projects, projectsLoaded, busy, rowDrag, onOpen, onCreate, onMove, onOpenProject, onNewProject, onToggleExpanded, onImport, onGenerate, onImportPptx)
         }
     }
 }
@@ -2251,6 +2304,7 @@ fun notesErrorText(error: NotesError): String = error.detail?.let { rememberSyst
     ?: if (error.kind == NotesError.Kind.ImportTooMany) stringResource(R.string.note_import_too_many, NoteImport.MAX_FILES) else stringResource(
     when (error.kind) {
         NotesError.Kind.Load -> R.string.err_load_notes
+        NotesError.Kind.LoadProjects -> R.string.sb_err_load_projects
         NotesError.Kind.Create -> R.string.err_create_note
         NotesError.Kind.Trash -> R.string.err_trash_note
         NotesError.Kind.TrashUnsaved -> R.string.err_trash_unsaved

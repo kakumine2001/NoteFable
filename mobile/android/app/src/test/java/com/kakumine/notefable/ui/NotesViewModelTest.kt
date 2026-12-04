@@ -1,6 +1,7 @@
 package com.kakumine.notefable.ui
 
 import com.kakumine.notefable.data.ApiException
+import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.ExportedNote
 import com.kakumine.notefable.data.ImportCandidate
 import com.kakumine.notefable.data.ImportMarkdownFile
@@ -216,6 +217,35 @@ class NotesViewModelTest {
         val backend = FakeNotes()
         val vm = notesVm(backend)
         assertEquals(listOf("a", "b"), vm.state.value.loosePages(emptySet()).map { it.id })
+    }
+
+    @Test
+    fun `workspace load phase waits for projects and refresh notifies projects`() = runTest(dispatcher) {
+        val backend = FakeNotes()
+        val vm = notesVm(backend)
+        assertEquals(
+            WorkspaceLoadPhase.Loading,
+            vm.state.value.workspaceLoadPhase(emptyList(), projectsLoaded = false, projectsFailed = false),
+        )
+        assertEquals(
+            WorkspaceLoadPhase.Error,
+            vm.state.value.workspaceLoadPhase(emptyList(), projectsLoaded = false, projectsFailed = true),
+        )
+        assertEquals(
+            WorkspaceLoadPhase.Ready,
+            vm.state.value.workspaceLoadPhase(emptyList(), projectsLoaded = true, projectsFailed = false),
+        )
+        assertEquals(
+            WorkspaceLoadPhase.Empty,
+            NotesUiState(workspace = Workspace.Notes, loaded = true)
+                .workspaceLoadPhase(emptyList(), projectsLoaded = true, projectsFailed = false),
+        )
+
+        var ensureCalls = 0
+        vm.onEnsureWorkspaceProjects = { ensureCalls++ }
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(1, ensureCalls)
     }
 
     @Test
@@ -1352,6 +1382,50 @@ class NotesViewModelTest {
         vm.pickedForImport(listOf(unread("ok.md", 1)), hasProjects = true)
         assertNull(vm.state.value.error)
         assertTrue(vm.state.value.importTarget)
+    }
+
+    @Test
+    fun `import waits for unloaded projects and shows error instead of importing into No project on failure`() = runTest(dispatcher) {
+        val backend = FakeNotes()
+        val vm = notesVm(backend)
+
+        // 项目未加载：先加载项目，非空时打开目标选择框而不直接导入。
+        vm.pickedForImport(
+            files = listOf(markdownFile("Plan.md")),
+            hasProjects = false,
+            projectsLoaded = false,
+            loadProjects = { listOf(ChatProjectSummary("p1", "Work")) },
+        )
+        advanceUntilIdle()
+        assertTrue(vm.state.value.importTarget)
+        assertNull(vm.state.value.error)
+        assertTrue(backend.calls.none { it.startsWith("import") })
+        vm.cancelImportTarget()
+
+        // 项目加载失败：报错，绝不静默导入到无项目。
+        vm.pickedForImport(
+            files = listOf(markdownFile("Plan.md")),
+            hasProjects = false,
+            projectsLoaded = false,
+            loadProjects = { null },
+        )
+        advanceUntilIdle()
+        assertFalse(vm.state.value.importTarget)
+        assertEquals(NotesError(NotesError.Kind.LoadProjects), vm.state.value.error)
+        assertTrue(backend.calls.none { it.startsWith("import") })
+
+        // 项目加载成功且为空：直接导入到无项目。
+        vm.pickedForImport(
+            files = listOf(markdownFile("Solo.md")),
+            hasProjects = false,
+            projectsLoaded = false,
+            loadProjects = { emptyList() },
+        )
+        advanceUntilIdle()
+        assertFalse(vm.state.value.importTarget)
+        assertNull(vm.state.value.error)
+        assertEquals(listOf("import:Solo.md"), backend.calls.filter { it.startsWith("import") })
+        assertNull(backend.importedGroup)
     }
 
     @Test
