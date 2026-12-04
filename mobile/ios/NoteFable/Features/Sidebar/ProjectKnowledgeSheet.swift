@@ -57,7 +57,7 @@ struct ProjectKnowledgeSheet: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 14) {
                     // 顶部双快捷添加卡片
-                    HStack(spacing: 10) {
+                    HStack(alignment: .top, spacing: 10) {
                         addSourceCard(
                             icon: uploading ? Lucide.loaderCircle : Lucide.upload,
                             spinning: uploading,
@@ -83,6 +83,7 @@ struct ProjectKnowledgeSheet: View {
                             showPicker.toggle()
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
 
                     if let errorMessage {
                         Text(errorMessage)
@@ -152,6 +153,12 @@ struct ProjectKnowledgeSheet: View {
             }
             pagesLoading = false
         }
+        .task(id: ScreenshotHooks.sceneTick) {
+            guard ScreenshotHooks.isActive else { return }
+            if ScreenshotHooks.scene == .projectKnowledge {
+                ScreenshotHooks.markReady(.projectKnowledge)
+            }
+        }
         .fileImporter(isPresented: $fileImporterOpen, allowedContentTypes: Self.allowedTypes, allowsMultipleSelection: false) { result in
             handlePickedFile(result)
         }
@@ -191,10 +198,11 @@ struct ProjectKnowledgeSheet: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(12)
             .background(active ? Sm.accentSoft : Sm.sidebar, in: shape)
             .overlay(shape.strokeBorder(active ? Sm.blue.opacity(0.45) : Sm.border, lineWidth: 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .disabled(disabled)
