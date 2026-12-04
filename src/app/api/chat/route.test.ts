@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   findSession: vi.fn(),
   loadProjectContext: vi.fn(),
+  loadAttachedNotesContext: vi.fn().mockResolvedValue([]),
   createMessage: vi.fn(),
   updateManyMessage: vi.fn().mockResolvedValue({ count: 0 }),
   // message.findFirst：表示中の枝の末尾（通常の送信）と、編集・再生成で読む元の発言。
@@ -27,6 +28,7 @@ mocks.findMessage.mockResolvedValue(null);
 
 vi.mock("@/lib/page-ai/tools", async (importOriginal) => ({ ...await importOriginal<object>(), runPageTool: mocks.runPageTool }));
 vi.mock("@/lib/chat-project-context", async (importOriginal) => ({ ...await importOriginal<object>(), loadProjectContext: mocks.loadProjectContext }));
+vi.mock("@/lib/chat-attached-notes", async (importOriginal) => ({ ...await importOriginal<object>(), loadAttachedNotesContext: mocks.loadAttachedNotesContext }));
 
 vi.mock("@/lib/auth", () => ({
   getOrCreateUser: async () => ({ id: "user", ...mocks.userRow.extra }),
@@ -679,6 +681,22 @@ describe("chats inside a project", () => {
     const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
     expect(saved.content).toContain("Request failed:");
     expect(JSON.parse(saved.activity)[0]).toMatchObject({ kind: "context", projectName: "Mail" });
+  });
+
+  it("excludes only complete (non-truncated) project-context pages when loading historical attached pages", async () => {
+    mocks.loadAttachedNotesContext.mockResolvedValue([]);
+    mocks.loadProjectContext.mockResolvedValue({
+      projectId: "p1",
+      projectName: "Mail",
+      instructions: null,
+      notes: [
+        { id: "full", title: "Full", markdown: "Full body", truncated: false },
+        { id: "partial", title: "Partial", markdown: "Cut off...", truncated: true },
+        { id: "title-only", title: "Title Only", markdown: "", truncated: true },
+      ],
+    });
+    await chat("gpt-6-luna", answer());
+    expect(mocks.loadAttachedNotesContext).toHaveBeenCalledWith("user", "session", "message", ["full"], []);
   });
 
   it("shows only the instructions row when the project has no reference notes", async () => {

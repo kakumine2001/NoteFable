@@ -5,7 +5,7 @@ import type { CanvasData } from "@/lib/canvas-document";
 import { validateNoteContent } from "@/lib/note-document";
 import { NoteSaveError, NoteSaveQueue, type NoteDraft } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
-import { byPosition, OrderRefreshSync, type ReorderRequest } from "@/lib/list-order";
+import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
 import { runTransition } from "@/lib/view-transition";
 import { descendantIdsOf } from "@/lib/note-tree";
 import { isImportableMarkdownFile, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_FILES, MAX_IMPORT_TOTAL_BYTES } from "@/lib/note-io";
@@ -335,7 +335,7 @@ export function useNotePages(
     // 保存のたびに行が動かないよう、作成順を保つ。
     setPages((current) => {
       const existing = current.find((entry) => entry.id === page.id);
-      if (!existing) return [{ ...page, groupId: page.groupId ?? null }, ...current].sort(byPosition);
+      if (!existing) return [withPageProject(page), ...current].sort(byPosition);
       // 一覧の版より古い応答（遅れて届いたもの）では戻さない。
       if (page.version < existing.version) return current;
       const changedLocally = since !== undefined && (metaChanged.current.get(page.id) ?? 0) > since;
@@ -357,10 +357,10 @@ export function useNotePages(
       // 所属グループ・親・位置は移動と並べ替えの操作だけが決める（並べ替えの最中に届いた古い値で戻さない）。
       // 種類は変わらない。種類を持たない応答で消さない。
       // AI が書いた目印（aiUpdatedAt）も、持たない応答で消さない。
-      return current.map((entry) => entry.id === page.id ? {
-        ...page, ...meta, cover: nextCover, coverPosition: nextCoverPosition, kind: page.kind ?? entry.kind, groupId: entry.groupId, position: entry.position, parentId: entry.parentId,
+      return current.map((entry) => entry.id === page.id ? withPageProject({
+        ...page, ...meta, cover: nextCover, coverPosition: nextCoverPosition, kind: page.kind ?? entry.kind, position: entry.position, parentId: entry.parentId,
         aiUpdatedAt: page.aiUpdatedAt !== undefined ? page.aiUpdatedAt : entry.aiUpdatedAt,
-      } : entry);
+      }, pageProjectId(entry)) : entry);
     });
   }, []);
 
@@ -983,11 +983,13 @@ export function useNotePages(
       if (!detail || detail.source !== "chat") return;
       if (detail.action === "deleted" && detail.projectId) {
         const deletedId = detail.projectId;
+        const affected = pagesRef.current.filter((page) => pageProjectId(page) === deletedId).map((page) => page.id);
+        if (affected.length) orderSync.current.saved(affected.map((pid) => ({ id: pid, groupId: null, projectId: null })));
         runTransition(() => {
           setGroups((current) => current.filter((entry) => entry.id !== deletedId));
           setPages((current) => current.map((page) =>
-            (page.groupId === deletedId || page.projectId === deletedId)
-              ? { ...page, groupId: null, projectId: null }
+            pageProjectId(page) === deletedId
+              ? withPageProject(page, null)
               : page,
           ));
         }, "list");
@@ -1209,10 +1211,12 @@ export function useNotePages(
 
   const deleteGroup = (id: string) => groupAction(async () => {
     await pageRequest(`/api/pages/groups/${id}`, "DELETE");
+    const affected = pagesRef.current.filter((page) => pageProjectId(page) === id).map((page) => page.id);
+    if (affected.length) orderSync.current.saved(affected.map((pid) => ({ id: pid, groupId: null, projectId: null })));
     // 中のノートは消えず、プロジェクトなしに戻る。
     runTransition(() => {
       setGroups((current) => current.filter((entry) => entry.id !== id));
-      setPages((current) => current.map((page) => (page.groupId === id || page.projectId === id) ? { ...page, groupId: null, projectId: null } : page));
+      setPages((current) => current.map((page) => pageProjectId(page) === id ? withPageProject(page, null) : page));
     }, "list");
     dispatchProjectsChanged({ source: "workspace", action: "deleted", projectId: id });
     return true;
@@ -1223,7 +1227,13 @@ export function useNotePages(
     const data = await pageRequest(`/api/pages/${id}/group`, "PUT", { groupId });
     invalidateAllPageShares();
     const moved = new Set<string>(Array.isArray(data.ids) ? data.ids : [id]);
-    runTransition(() => setPages((current) => current.map((page) => page.id === id ? { ...page, groupId, projectId: groupId, parentId: null } : moved.has(page.id) ? { ...page, groupId, projectId: groupId } : page)), "list");
+    orderSync.current.saved(Array.from(moved, (pid) => ({
+      id: pid,
+      groupId,
+      projectId: groupId,
+      ...(pid === id ? { parentId: null } : {}),
+    })));
+    runTransition(() => setPages((current) => current.map((page) => page.id === id ? withPageProject({ ...page, parentId: null }, groupId) : moved.has(page.id) ? withPageProject(page, groupId) : page)), "list");
     dispatchProjectsChanged({ source: "workspace", action: "pages-moved", projectId: groupId ?? undefined });
     return true;
   });
@@ -1232,10 +1242,17 @@ export function useNotePages(
   const moveToPage = (id: string, parentId: string | null) => groupAction(async () => {
     const { pages: moved } = await pageRequest(`/api/pages/${id}/parent`, "PUT", { parentId });
     invalidateAllPageShares();
-    const byId = new Map((moved as NotePageSummary[]).map((page) => [page.id, page]));
+    const normalizedMoved = (moved as NotePageSummary[]).map((page) => withPageProject(page));
+    orderSync.current.saved(normalizedMoved.map((page) => ({
+      id: page.id,
+      parentId: page.parentId ?? null,
+      groupId: page.projectId,
+      projectId: page.projectId,
+    })));
+    const byId = new Map(normalizedMoved.map((page) => [page.id, page]));
     runTransition(() => setPages((current) => current.map((page) => {
       const next = byId.get(page.id);
-      return next ? { ...page, parentId: next.parentId ?? null, groupId: next.groupId, projectId: next.groupId } : page;
+      return next ? withPageProject({ ...page, parentId: next.parentId ?? null }, next.projectId) : page;
     })), "list");
     dispatchProjectsChanged({ source: "workspace", action: "pages-moved" });
     return true;
@@ -1290,7 +1307,7 @@ export function useNotePages(
         if (queue && !(await queue.flush())) throw new Error(msg("Resolve the unsaved draft before duplicating this page."));
       }
       const data = await pageRequest(`/api/pages/${id}/duplicate`, "POST");
-      const copies = data.pages as NotePageSummary[];
+      const copies = (data.pages as NotePageSummary[]).map((copy) => withPageProject(copy));
       // サーバーは一覧全体の並びを書き直すので、全件の新しい位置を当てはめる（並べ替えと同じ）。
       const items = (data.items ?? []) as { id: string; position: number }[];
       orderSync.current.saved(items);
@@ -1347,7 +1364,12 @@ export function useNotePages(
       const {items}=await pageRequest("/api/pages/reorder","POST",move);
       invalidateAllPageShares();
       orderSync.current.saved(items);
-      setPages(current=>current.map(page=>({...page,...items.find((item:{id:string})=>item.id===page.id)})).sort(byPosition));
+      setPages(current=>current.map(page=>{
+        const item=items.find((entry:{id:string})=>entry.id===page.id) as ({id:string;position?:number;groupId?:string|null;projectId?:string|null;parentId?:string|null}|undefined);
+        if(!item) return page;
+        const nextProject=item.projectId!==undefined || item.groupId!==undefined ? pageProjectId(item) : pageProjectId(page);
+        return withPageProject({...page,...item},nextProject);
+      }).sort(byPosition));
       dispatchProjectsChanged({ source: "workspace", action: "pages-moved" });
       return true;
     } finally {reorderBusy.current=false;}
@@ -1427,7 +1449,7 @@ export function useNotePages(
       const payload = groupId ? { files, groupId } : { files };
       if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_IMPORT_TOTAL_BYTES) throw new Error(msg("Import exceeds 4 MB."));
       const data = await pageRequest("/api/pages/import", "POST", payload);
-      const created = (data.pages ?? []) as NotePageSummary[];
+      const created = ((data.pages ?? []) as NotePageSummary[]).map((item) => withPageProject(item));
       if (created.length) {
         runTransition(() => setPages((current) => {
           const ids = new Set(created.map((item) => item.id));

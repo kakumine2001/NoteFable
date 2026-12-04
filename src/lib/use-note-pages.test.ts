@@ -1951,4 +1951,54 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.pages.map((p) => p.id)).toContain("y1");
     expect(getCachedWorkspacePages()).toBeNull();
   });
+
+  it("keeps groupId and projectId in sync when a stale list reload overlaps a cross-project move", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const initialSummary = { ...makeSummary(makePage("p1", "Spec", 1)), groupId: "proj-a", projectId: "proj-a" };
+    const staleReload = deferred<Response>();
+    let listCalls = 0;
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
+        listCalls += 1;
+        if (listCalls === 1) {
+          return Promise.resolve(jsonResponse({
+            pages: [initialSummary],
+            groups: [
+              { id: "proj-a", name: "Alpha", position: 0 },
+              { id: "proj-b", name: "Beta", position: 1 },
+            ],
+          }));
+        }
+        return staleReload.promise;
+      }
+      if (url === "/api/pages/p1/group" && init?.method === "PUT") {
+        return Promise.resolve(jsonResponse({ id: "p1", groupId: "proj-b", projectId: "proj-b", parentId: null, ids: ["p1"] }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    expect(hook.current.pages[0]).toMatchObject({ id: "p1", groupId: "proj-a", projectId: "proj-a" });
+
+    // Start a reload, then finish a cross-project move while that reload is still in flight.
+    const reloadPromise = hook.current.load();
+    await hook.current.moveNote("p1", "proj-b");
+    await flushMicrotasks();
+    expect(hook.current.pages[0]).toMatchObject({ id: "p1", groupId: "proj-b", projectId: "proj-b" });
+
+    // Stale reload returns the old project on both fields; reconcile must preserve proj-b on BOTH.
+    staleReload.resolve(jsonResponse({
+      pages: [initialSummary],
+      groups: [
+        { id: "proj-a", name: "Alpha", position: 0 },
+        { id: "proj-b", name: "Beta", position: 1 },
+      ],
+    }));
+    await reloadPromise;
+    await flushMicrotasks();
+    expect(hook.current.pages[0]).toMatchObject({ id: "p1", groupId: "proj-b", projectId: "proj-b" });
+    expect(getCachedWorkspacePages()?.[0]).toMatchObject({ id: "p1", groupId: "proj-b", projectId: "proj-b" });
+  });
 });
