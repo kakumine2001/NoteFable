@@ -39,14 +39,15 @@ const SEARCH_TOOL: ToolDefinition = {
 
 const LIST_TOOL: ToolDefinition = {
   name: "list_pages",
-  description: "List the user's pages in their NoteFable Workspace with their IDs, kind (note, whiteboard or slides), title, project, parent page, number of sub-pages and last update time. Use parentId to list the sub-pages inside one page (in their order); otherwise it lists pages of any depth, most recently edited first. Use kind to list only notes, whiteboards or slide decks. Returns up to 50 pages.",
+  description: "List the user's pages in their NoteFable Workspace with their IDs, kind (note, whiteboard or slides), title, project, parent page, number of sub-pages and last update time. Use parentId to list the sub-pages inside one page (in their order); otherwise it lists pages of any depth, most recently edited first. Use projectId to list only pages inside one project, and kind to list only notes, whiteboards or slide decks. Returns up to 50 pages.",
   parameters: {
     type: "object",
     properties: {
       kind: { type: ["string", "null"], description: "\"note\", \"whiteboard\" or \"slides\" to list only that kind, or null for every kind." },
       parentId: { type: ["string", "null"], description: "A page ID to list the sub-pages inside it, or null." },
+      projectId: { type: ["string", "null"], description: "A project ID to list only pages inside that project, or null." },
     },
-    required: ["kind", "parentId"],
+    required: ["kind", "parentId", "projectId"],
     additionalProperties: false,
   },
 };
@@ -216,16 +217,21 @@ async function readPage(userId: string, pageId: string, focusIds?: readonly stri
 }
 
 async function listPages(userId: string, value: unknown): Promise<ToolRun> {
-  const { kind: rawKind, parentId: rawParent } = args(value);
+  const { kind: rawKind, parentId: rawParent, projectId: rawProject } = args(value);
   if (rawKind !== null && rawKind !== undefined && !isPageKind(rawKind)) return { content: `kind must be one of ${PAGE_KINDS.join(", ")}, or null.`, isError: true, label: msg("Invalid page list") };
   if (rawParent !== null && rawParent !== undefined && typeof rawParent !== "string") return { content: "parentId must be a page ID or null.", isError: true, label: msg("Invalid page list") };
+  if (rawProject !== null && rawProject !== undefined && typeof rawProject !== "string") return { content: "projectId must be a project ID or null.", isError: true, label: msg("Invalid page list") };
   const kind = isPageKind(rawKind) ? rawKind : null;
   const parentId = typeof rawParent === "string" && rawParent.trim() ? rawParent.trim().slice(0, 200) : null;
+  const projectId = typeof rawProject === "string" && rawProject.trim() ? rawProject.trim().slice(0, 200) : null;
   if (parentId && !await prisma.notePage.findFirst({ where: { id: parentId, userId, deletedAt: null }, select: { id: true } })) {
     return { content: "Page not found.", isError: true, label: msg("Page not found") };
   }
+  if (projectId && !await prisma.chatProject.findFirst({ where: { id: projectId, userId }, select: { id: true } })) {
+    return { content: "Project not found.", isError: true, label: msg("Project not found.") };
+  }
   const rows = await prisma.notePage.findMany({
-    where: { userId, deletedAt: null, ...(kind ? { kind } : {}), ...(parentId ? { parentId } : {}) },
+    where: { userId, deletedAt: null, ...(kind ? { kind } : {}), ...(parentId ? { parentId } : {}), ...(projectId ? { projectId } : {}) },
     orderBy: parentId ? [{ position: "asc" }, { createdAt: "desc" }, { id: "desc" }] : [{ updatedAt: "desc" }, { id: "desc" }],
     take: LIST_LIMIT + 1,
     select: {
