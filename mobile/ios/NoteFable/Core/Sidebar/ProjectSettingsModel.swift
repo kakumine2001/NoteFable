@@ -28,6 +28,7 @@ func clipInstructions(_ text: String, _ max: Int) -> String {
 struct ProjectSettingsState: Equatable, Sendable {
     /// 读到的详情和全部笔记；nil 是还没读到。
     var loaded: ProjectSettingsLoaded? = nil
+    var verified = false
     var loadError: SidebarError? = nil
     var instructions = ""
     var selected: [ChatProjectNote] = []
@@ -55,6 +56,11 @@ final class ProjectSettingsModel {
         self.project = project
         self.sidebar = sidebar
         self.onClose = onClose
+        if let cached = sidebar.cachedProjectSettings(project.id) {
+            state.loaded = cached
+            state.instructions = cached.detail.instructions ?? ""
+            state.selected = cached.detail.notes
+        }
         load()
     }
 
@@ -65,11 +71,12 @@ final class ProjectSettingsModel {
     var notesCount: String { "\(state.selected.count)/\(MAX_PROJECT_NOTES)" }
     /// 参考笔记选满了：没选的不能再勾，计数变橙色，下面多一行说明。
     var full: Bool { state.selected.count >= MAX_PROJECT_NOTES }
-    var canSave: Bool { !state.busy && state.loaded != nil }
+    var canEdit: Bool { !state.busy && state.verified }
+    var canSave: Bool { !state.busy && state.loaded != nil && state.verified }
     var canClose: Bool { !state.busy }
     /// 读到以后改过、还没保存。
     var dirty: Bool {
-        guard let loaded = state.loaded else { return false }
+        guard state.verified, let loaded = state.loaded else { return false }
         return projectSettingsChanges(loaded.detail, state.instructions, state.selected) != nil
     }
     /// 底栏换成“未保存的更改”确认（想关过、而且还有改动）。
@@ -101,6 +108,7 @@ final class ProjectSettingsModel {
     // ---- 操作 ----
 
     func setInstructions(_ text: String) {
+        guard state.verified else { return }
         state.instructions = clipInstructions(text, MAX_PROJECT_INSTRUCTIONS)
         settleAttention()
     }
@@ -110,7 +118,7 @@ final class ProjectSettingsModel {
     }
 
     func toggle(_ note: ChatProjectNote) {
-        if state.busy { return }
+        if state.busy || !state.verified { return }
         state.selected = toggleProjectNote(state.selected, note)
         settleAttention()
     }
@@ -121,7 +129,7 @@ final class ProjectSettingsModel {
     }
 
     func save() {
-        guard let current = state.loaded, !state.busy else { return }
+        guard let current = state.loaded, !state.busy, state.verified else { return }
         guard let changes = projectSettingsChanges(current.detail, state.instructions, state.selected) else {
             onClose()
             return
@@ -160,21 +168,59 @@ final class ProjectSettingsModel {
         await work.idle()
     }
 
+    @MainActor
+    private final class LoadBox {
+        var freshDetail: ChatProjectDetail?
+        var freshPages: [ChatProjectNote]?
+        var detailFailure: Error?
+        var pagesFailure: Error?
+    }
+
     private func load() {
         attempt += 1
         let current = attempt
+        let projectId = project.id
         work.launch { [weak self] in
             guard let self else { return }
-            let result = await self.sidebar.loadProjectSettings(self.project.id)
+            let box = LoadBox()
+
+            let detailTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch await self.sidebar.loadProjectDetail(projectId) {
+                case .success(let value):
+                    box.freshDetail = value
+                case .failure(let error):
+                    box.detailFailure = error
+                }
+            }
+            let pagesTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch await self.sidebar.loadNotesForPicker() {
+                case .success(let notes):
+                    box.freshPages = notes
+                case .failure(let error):
+                    box.pagesFailure = error
+                }
+            }
+
+            await detailTask.value
+            await pagesTask.value
             guard current == self.attempt else { return }
-            switch result {
-            case .success(let loaded):
-                self.state.loaded = loaded
-                self.state.instructions = loaded.detail.instructions ?? ""
-                self.state.selected = loaded.detail.notes
-            case .failure(let error):
-                if error is CancellationError { return }
-                self.state.loadError = self.sidebar.projectSettingsLoadError(error)
+            if let detail = box.freshDetail, let pages = box.freshPages {
+                self.state.loaded = ProjectSettingsLoaded(detail: detail, notes: pages)
+                self.state.instructions = detail.instructions ?? ""
+                self.state.selected = detail.notes
+                self.state.verified = true
+                self.state.loadError = nil
+                self.settleAttention()
+            } else {
+                self.state.loaded = nil
+                self.state.verified = false
+                if let detailFailure = box.detailFailure, !(detailFailure is CancellationError) {
+                    self.state.loadError = SidebarError.of(detailFailure, "sb_err_load_project_settings")
+                } else if let pagesFailure = box.pagesFailure, !(pagesFailure is CancellationError) {
+                    self.state.loadError = SidebarError.of(pagesFailure, "sb_err_load_your_notes")
+                }
             }
         }
     }

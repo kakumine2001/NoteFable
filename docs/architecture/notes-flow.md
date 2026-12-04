@@ -210,7 +210,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 **打开着的编辑器如何刷新**：恢复成功后，历史对话框派发 `notefable:page-updated`（detail 是返回的完整页面），`useNotePages` 收到后调用该页队列的 `loadLatest()` 并递增编辑器的 `editorEpoch`，编辑器以新正文重新挂载，本地版本号同步为新版本，下一次自动保存不会 409。收到 409 时对话框同样派发 `notefable:page-updated` 带上最新页面，打开的编辑器与版本号随之同步，并提示关闭后重新打开历史。若队列里恰有未保存的编辑，则不覆盖，而是标记为冲突（正常流程里恢复前已 flush，不会发生）。
 
-对话框预览用 `blocksToMarkdown` 转成 Markdown，经 `<AssistantMarkdown math="dollars">` 渲染（只把 `$…$` / `$$` 渲染为 KaTeX，保留 `blocksToMarkdown` 转义出来的 `\[…\]` 与 `\$` 为普通文字；不使用 `dangerouslySetInnerHTML`），电脑上左右两栏、手机上先选版本再看预览。
+对话框预览用 `blocksToMarkdown` 转成 Markdown，经 `<AssistantMarkdown math="dollars">` 渲染（只把 `$…$` / `$$` 渲染为 KaTeX，保留 `blocksToMarkdown` 转义出来的 `\[…\]` 与 `\$` 为普通文字；不使用 `dangerouslySetInnerHTML`），电脑上左右两栏、手机上先选版本再看预览。版本列表与单份详情（以及公开分享弹窗和回收站列表）在浏览器内存里做按身份隔离的三态 SWR 缓存（`src/lib/dialog-cache.ts`）：再次打开立即展示上次读到的内容并在后台刷新（宽屏下历史面板一并预取最新一份详情；历史恢复、分享与回收站在本次刷新验证前禁用写操作，失败时丢弃缓存并回退到原有错误态）；恢复、分享变更、回收站操作或移入回收站后立即更新/失效对应缓存，登录/退出/切号/删号或跨标签页身份变更立即清空。
 
 ## Markdown 导出与导入
 

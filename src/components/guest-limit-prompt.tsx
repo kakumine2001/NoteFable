@@ -7,6 +7,7 @@ import { SignInButton } from "@/components/sign-in-dialog";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { useAccount } from "@/lib/account-store";
 import { goToBilling, loadPlan } from "@/lib/billing-client";
+import { getDialogCacheEpoch, getPlanMutationSeq, invalidateCachedPlan, setCachedPlan } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { PRO_PRICE_JPY, STORAGE_LIMITS, USAGE_LIMITS, formatStorageSize, type UsageKind, type UsageTier } from "@/lib/usage-plans";
 
@@ -67,6 +68,7 @@ export function UpgradePrompt({ kind, onClose, onBeforeUpgrade, attachmentsLost 
 
   async function upgrade() {
     setBusy(true); setError("");
+    invalidateCachedPlan();
     onBeforeUpgrade?.();
     try {
       await goToBilling("checkout");
@@ -129,6 +131,7 @@ export function StorageLimitPrompt({ limit, onClose, onBeforeSignIn, onBeforeUpg
 
   async function startUpgrade() {
     setBusy(true); setError("");
+    invalidateCachedPlan();
     onBeforeUpgrade?.();
     try {
       await goToBilling("checkout");
@@ -186,10 +189,17 @@ export function BillingReturnNotice() {
       if (!result) return;
       url.searchParams.delete("billing");
       window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      // Stripe 決済 / ポータルからの戻りでは前回のキャッシュ済みプランを無効化してから取り直す。
+      invalidateCachedPlan();
       if (result !== "success") return;
       setState("checking");
+      const epoch = getDialogCacheEpoch();
+      const mutationSeq = getPlanMutationSeq();
       loadPlan({ refresh: true })
-        .then((plan) => setState(plan.plan === "pro" ? "pro" : "pending"))
+        .then((plan) => {
+          setCachedPlan(plan, epoch, mutationSeq);
+          setState(plan.plan === "pro" ? "pro" : "pending");
+        })
         .catch(() => setState("pending"));
     });
     return () => { cancelled = true; };

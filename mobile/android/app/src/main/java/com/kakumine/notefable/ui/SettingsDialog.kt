@@ -144,19 +144,21 @@ internal fun SettingsDialog(
     // 现在显示的画面：入口的一览，或某一栏的页面（网页 home / tab）。
     var nav by rememberSaveable(stateSaver = SettingsNavSaver) { mutableStateOf(SettingsNav()) }
     var attempt by remember { mutableIntStateOf(0) }
-    // 读到的指令；null 是还没读到。
-    var initial by remember { mutableStateOf<String?>(null) }
-    var loadError by remember { mutableStateOf<Throwable?>(null) }
-    var instructions by remember { mutableStateOf("") }
+    val signedIn = user != null
+    // 读到的指令；null 是还没读到。命中内存缓存时直接展示并后台静默刷新。
+    val cachedInstructions = remember(signedIn) { if (signedIn) profile.cachedCustomInstructions() else null }
+    var initial by remember(signedIn) { mutableStateOf(cachedInstructions) }
+    var verified by remember(signedIn) { mutableStateOf(false) }
+    var loadError by remember(signedIn) { mutableStateOf<Throwable?>(null) }
+    var instructions by remember(signedIn) { mutableStateOf(cachedInstructions ?: "") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Throwable?>(null) }
     // 刚保存完：标题右边显示"已保存"，再改就消失。
     var justSaved by remember { mutableStateOf(false) }
     // 没保存就想关（或想回一览）的次数：每变一次，"未保存的更改"条晃一下。
     var attention by remember { mutableIntStateOf(0) }
-    val signedIn = user != null
     // 方案、删除账号的状态放在这里而不是各自的页面里：网页各栏一直挂着（只是不显示），进出页面状态都还在。
-    val plan = if (signedIn) rememberPlanSettingsState(profile::loadPlan) else null
+    val plan = if (signedIn) rememberPlanSettingsState(profile::loadPlan, initialPlan = profile.cachedPlan(), onInvalidatePlan = profile::invalidateCachedPlan) else null
     val deletion = remember { DeleteAccountState() }
     // 正在删除账号：和保存中一样不关、不让按其他按钮。
     val deleting = deletion.deleting
@@ -172,7 +174,7 @@ internal fun SettingsDialog(
 
     // 选了照片还没存、或正在上传：网页 photoBusy。
     val photoBusy = signedIn && (picked != null || account.uploading)
-    val dirty = signedIn && initial?.let { customInstructionsChanged(it, instructions) } == true
+    val dirty = signedIn && verified && initial?.let { customInstructionsChanged(it, instructions) } == true
     val activePage = nav.page?.takeIf { signedIn || it == SettingsPage.General || it == SettingsPage.Help }
     val isHome = activePage == null
     // 网页 locked：保存中、删除中什么都不动。
@@ -222,15 +224,21 @@ internal fun SettingsDialog(
     LaunchedEffect(attempt, signedIn) {
         if (!signedIn) return@LaunchedEffect
         profile.loadCustomInstructions()
-            .onSuccess {
-                initial = it
-                instructions = it
+            .onSuccess { fresh ->
+                initial = fresh
+                instructions = fresh
+                verified = true
+                loadError = null
             }
-            .onFailure { loadError = it }
+            .onFailure {
+                initial = null
+                verified = false
+                loadError = it
+            }
     }
 
     val save: () -> Unit = save@{
-        if (locked || !dirty) return@save
+        if (locked || !verified || !dirty) return@save
         val text = instructions.trim()
         busy = true
         error = null
@@ -386,6 +394,7 @@ internal fun SettingsDialog(
                                     justSaved = false
                                 },
                                 busy = busy,
+                                verified = verified,
                                 saved = justSaved && !dirty,
                                 onRetry = { loadError = null; attempt++ },
                             )
@@ -482,6 +491,7 @@ private fun CustomInstructionsSection(
     instructions: String,
     onInstructions: (String) -> Unit,
     busy: Boolean,
+    verified: Boolean,
     saved: Boolean,
     onRetry: () -> Unit,
 ) {
@@ -511,7 +521,7 @@ private fun CustomInstructionsSection(
             Spacer(Modifier.width(4.dp))
             Text(stringResource(R.string.sb_loading), color = Sm.Muted, fontSize = 13.sp)
         }
-        else -> SettingsInstructionsField(instructions, onInstructions, enabled = !busy,
+        else -> SettingsInstructionsField(instructions, onInstructions, enabled = !busy && verified,
             label = stringResource(R.string.acct_custom_instructions), placeholder = stringResource(R.string.acct_custom_instructions_placeholder))
     }
 }

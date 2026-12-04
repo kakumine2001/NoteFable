@@ -609,3 +609,14 @@ ASSISTANT Message
 - **Web（PWA Web Share Target）**：`src/app/[locale]/app/layout.tsx` 仅在工作区声明 `public/manifest.webmanifest`（`share_target` 为 `POST /share-target`，`multipart/form-data`，避免介绍页主机 `notefable.com` 误注册无 Service Worker 的目标），`public/sw.js` 仅拦截该路径（不缓存页面或 API），把表单里的标题/正文/链接与文件暂存在 Cache Storage（`notefable-share-v1`，10 分钟过期自动清理）后 303 跳转到 `/app?share=<id>`；工作区（`src/app/[locale]/app/page.tsx`）启动时顺手清理过期缓存，并通过 `src/lib/share-target.ts`（`consumeWebShare`、`composeSharedText`、`mergeDraftWithShare`、`pruneExpiredWebShares`）一次性取出并删掉缓存，清空 URL 参数后填入输入栏。
 - **Android**：`MainActivity` 接入 `ACTION_SEND` / `ACTION_SEND_MULTIPLE`（`ui/ShareIntent.kt`、`data/ShareIntake.kt`，见 [android-native.md](android-native.md#系统分享接收)）。
 - **iOS**：独立 `NoteFableShareExtension` 经 App Group（`group.com.kakumine.notefable`）与 `notefable://share?id=…` 交接给主 App（`Core/Chat/ShareIntake.swift`、`Features/Chat/ShareInboxBridge.swift`，见 [ios-native.md](ios-native.md)）。
+
+## 高频弹窗与次级面板的 SWR 内存缓存（Web / Android / iOS）
+
+为避免高频弹窗和次级面板每次打开都先空白并显示 “Loading…”，三端统一使用**仅内存、按当前身份隔离**的简单三态 SWR 策略（不落盘；不含页面内 AI 助手）：
+
+- **三态模型**：
+  1. **缓存未验证态（唯一新增状态，替代无缓存时的加载指示）**：命中内存缓存时立即展示上次数据，但禁用所有写控件（沿用既有禁用样式，不新增错误文案、重试按钮或布局）。
+  2. **已验证态**：后台刷新成功后按最新服务端数据渲染，与无缓存加载完成后的画面完全一致（编辑态控件按验证状态就地重置服务端字段，不重建弹窗或重置筛选/选择器；Web 在焦点未落入输入框时聚焦指令框）。
+  3. **失败态**：后台刷新失败时丢弃缓存内容，回退到该界面原本的失败展示（原本有重试按钮则保留，原本没有则不新增；项目主页刷新失败时仅关闭已打开的指令/知识库弹窗，编辑与删除弹窗保持打开）。无缓存首次打开与未加缓存行为完全一致。
+- **覆盖范围**：添加页面弹窗（`AttachPageDialog`）、项目设置 / 项目主页 / 项目知识库（`ChatProjectSettings` / `ProjectHub` / `ProjectKnowledgeDialog`）、设置中的方案用量与自定义指令（`PlanSettings` / `SettingsDialog`）、页面公开分享弹窗（`NoteShareDialog`）、回收站（`NoteTrashDialog`）以及页面编辑历史（`NoteHistoryDialog`，单条详情按条数与约 2 MiB 字符预算 LRU 淘汰；由 Web 与移动端的 `/note-embed` 共用）。添加页面弹窗复用已加载工作区页面列表并在后台刷新标题/剔除已删页面（提交时由服务端校验）。
+- **响应直通与缓存隔离**：界面本身按原本逻辑处理所有响应，绝不因变更序号或身份代号丢弃屏幕更新或自动重拉；变更序号（分享、回收站、方案、自定义指令）与身份代号仅控制“是否允许写入缓存”。在弹窗内或工作区完成保存、分享切换（含 `enabled`、`includeSubpages`、`excludeFromParent`）、回收站复原/删除/清空、项目编辑/文件上传删除、页面移入回收站/复原/改父级改分组排序、以及三端订阅购买/恢复/失败事件后，立即更新或失效受影响的缓存（购买事件仅使方案缓存失效，不额外清空当前方案卡片）。登录、退出、切换账号、删除账号或 Web 跨标签页身份变化（`subscribeCrossTabIdentityChange`）时立即清空全部缓存并递增身份代号。Web 实现集中在 `src/lib/dialog-cache.ts`（并同步 `account-store.ts` 与 `use-note-pages.ts`），Android / iOS 分别放在 `AccountViewModel`、`SidebarViewModel` 与 `NotesViewModel`。

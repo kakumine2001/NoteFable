@@ -75,7 +75,55 @@ import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.MAX_PROJECT_INSTRUCTIONS
 import com.kakumine.notefable.data.MAX_PROJECT_NOTES
 import com.kakumine.notefable.data.PageKind
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+
+/** 打开项目设置时按详情优先、笔记次之的顺序选出加载错误（网页 ChatProjectSettings 同）。 */
+internal fun resolveProjectSettingsLoadError(detailFailure: Throwable?, pagesFailure: Throwable?): SidebarError? = when {
+    detailFailure != null -> SidebarError.of(detailFailure, R.string.sb_err_load_project_settings)
+    pagesFailure != null -> SidebarError.of(pagesFailure, R.string.sb_err_load_your_notes)
+    else -> null
+}
+
+internal data class ProjectSettingsLoadOutcome(
+    val loaded: Pair<ChatProjectDetail, List<ChatProjectNote>>? = null,
+    val error: SidebarError? = null,
+)
+
+/** 并行加载项目详情与页面列表；详情失败时立即取消页面请求并返回错误（与 main 的 loadProjectSettings 一致）。 */
+internal suspend fun loadProjectSettingsData(
+    loadDetail: suspend () -> Result<ChatProjectDetail>,
+    loadPages: suspend () -> Result<List<ChatProjectNote>>,
+): ProjectSettingsLoadOutcome {
+    var detail: ChatProjectDetail? = null
+    var pages: List<ChatProjectNote>? = null
+    var detailFailure: Throwable? = null
+    var pagesFailure: Throwable? = null
+
+    coroutineScope {
+        val detailTask = async { loadDetail() }
+        val pagesTask = async { loadPages() }
+        detailTask.await()
+            .onSuccess { detail = it }
+            .onFailure { detailFailure = it }
+        if (detailFailure != null) {
+            pagesTask.cancel()
+        } else {
+            pagesTask.await()
+                .onSuccess { pages = it }
+                .onFailure { pagesFailure = it }
+        }
+    }
+
+    val loadedDetail = detail
+    val loadedPages = pages
+    return if (loadedDetail != null && loadedPages != null) {
+        ProjectSettingsLoadOutcome(loaded = loadedDetail to loadedPages)
+    } else {
+        ProjectSettingsLoadOutcome(error = resolveProjectSettingsLoadError(detailFailure, pagesFailure))
+    }
+}
 
 /** 一次最多列出的笔记数（网页 MAX_LISTED）；多了用筛选找。 */
 internal const val MAX_LISTED_NOTES = 100
@@ -115,10 +163,12 @@ private val SettingsRing: Color get() = Sm.Ring
 @Composable
 fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel, onClose: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
-    var loaded by remember { mutableStateOf<Pair<ChatProjectDetail, List<ChatProjectNote>>?>(null) }
-    var loadError by remember { mutableStateOf<SidebarError?>(null) }
-    var instructions by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf(emptyList<ChatProjectNote>()) }
+    val initialCached = remember(project.id) { sidebar.cachedProjectSettings(project.id) }
+    var loaded by remember(project.id) { mutableStateOf(initialCached) }
+    var verified by remember(project.id) { mutableStateOf(false) }
+    var loadError by remember(project.id) { mutableStateOf<SidebarError?>(null) }
+    var instructions by remember(project.id) { mutableStateOf(initialCached?.first?.instructions ?: "") }
+    var selected by remember(project.id) { mutableStateOf(initialCached?.first?.notes ?: emptyList()) }
     var filter by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<SidebarError?>(null) }
@@ -128,16 +178,25 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
     val untitled = stringResource(R.string.sb_untitled)
 
     LaunchedEffect(project.id, attempt) {
-        sidebar.loadProjectSettings(project.id)
-            .onSuccess { result ->
-                loaded = result
-                instructions = result.first.instructions ?: ""
-                selected = result.first.notes
-            }
-            .onFailure { loadError = sidebar.projectSettingsLoadError(it) }
+        val outcome = loadProjectSettingsData(
+            loadDetail = { sidebar.loadProjectDetail(project.id) },
+            loadPages = { sidebar.loadNotesForPicker() },
+        )
+        if (outcome.loaded != null) {
+            val (detail, pages) = outcome.loaded
+            loaded = detail to pages
+            instructions = detail.instructions ?: ""
+            selected = detail.notes
+            verified = true
+            loadError = null
+        } else {
+            loaded = null
+            verified = false
+            loadError = outcome.error
+        }
     }
 
-    val dirty = loaded?.let { projectSettingsChanges(it.first, instructions, selected) != null } ?: false
+    val dirty = if (verified) loaded?.let { projectSettingsChanges(it.first, instructions, selected) != null } ?: false else false
     LaunchedEffect(dirty) { attention = projectSettingsAttention(attention, dirty) }
     val confirming = attention > 0 && dirty
     // 返回键、点遮罩、取消。保存中不关；有改动时先确认，不悄悄丢掉。
@@ -151,7 +210,7 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
 
     val save: () -> Unit = save@{
         val current = loaded ?: return@save
-        if (busy) return@save
+        if (busy || !verified) return@save
         val changes = projectSettingsChanges(current.first, instructions, selected)
         if (changes == null) {
             onClose()
@@ -204,7 +263,7 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
                     else -> {
                         // 共通指示
                         SettingsSectionLabel(stringResource(R.string.sb_instructions), "${instructions.length}/$MAX_PROJECT_INSTRUCTIONS", full = false)
-                        InstructionsField(instructions, { instructions = clipInstructions(it, MAX_PROJECT_INSTRUCTIONS) }, enabled = !busy,
+                        InstructionsField(instructions, { instructions = clipInstructions(it, MAX_PROJECT_INSTRUCTIONS) }, enabled = !busy && verified,
                             label = stringResource(R.string.sb_instructions), placeholder = stringResource(R.string.sb_instructions_placeholder))
 
                         // 参考笔记
@@ -218,7 +277,7 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
                                 horizontalArrangement = Arrangement.spacedBy(5.6.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.6.dp),
                             ) {
-                                selected.forEach { note -> NoteChip(note.title.ifEmpty { untitled }, note.kind, enabled = !busy) { selected = toggleProjectNote(selected, note) } }
+                                selected.forEach { note -> NoteChip(note.title.ifEmpty { untitled }, note.kind, enabled = !busy && verified) { selected = toggleProjectNote(selected, note) } }
                             }
                         }
                         FilterField(filter, { filter = it }, stringResource(R.string.sb_filter_notes))
@@ -228,7 +287,7 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
                             Column(Modifier.padding(top = 6.4.dp).heightIn(max = 176.dp).verticalScroll(rememberScrollState())) {
                                 listed.take(MAX_LISTED_NOTES).forEach { page ->
                                     val checked = page.id in ids
-                                    NoteOption(page, untitled, checked = checked, blocked = !checked && full, busy = busy) {
+                                    NoteOption(page, untitled, checked = checked, blocked = !checked && full, busy = busy || !verified) {
                                         selected = toggleProjectNote(selected, page)
                                     }
                                 }
@@ -255,7 +314,7 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
                     NotionButton(stringResource(R.string.cancel), onClick = dismiss, enabled = !busy)
                     NotionButton(
                         stringResource(if (busy) R.string.sb_saving else R.string.save), onClick = save,
-                        enabled = !busy && loaded != null, primary = true,
+                        enabled = !busy && loaded != null && verified, primary = true,
                     )
                 }
             }

@@ -52,6 +52,8 @@ final class NotesViewModel {
     @ObservationIgnored var refreshBacklinks: (@MainActor () -> Void)?
     /// 有页面移进了回收站（本地删除、聊天提案撤销）：通知常驻 WebView 清理对应缓存（即使当前未停留在编辑页）。
     @ObservationIgnored var notifyPagesTrashed: (@MainActor ([String]) -> Void)?
+    /// 有页面移进回收站时通知侧栏清理项目详情缓存中的已删页面。
+    @ObservationIgnored var onPagesTrashedSidebar: (@MainActor ([String]) -> Void)?
     /// 侧栏改了一篇的图标（服务端版本号加一）：把服务端返回的整篇页面 JSON 交给常驻 WebView 的缓存，下次从缓存打开时就是新版本。
     @ObservationIgnored var notifyPageUpdated: (@MainActor (_ pageId: String, _ pageJson: String) -> Void)?
     /// 没打开着的一篇的收藏、显示设置、锁定变了：交给常驻 WebView 缓存里的一览（window.notefableEmbed.pageSettings）。
@@ -81,9 +83,65 @@ final class NotesViewModel {
 
     /// 每次换身份加一。旧身份下发出、换身份后才回来的改动结果直接丢掉，不写进新身份的列表。
     @ObservationIgnored private var identity = 0
+    /// 当前身份的序号。弹窗在后台拉取页面列表前后比对，换身份后不写回旧结果。
+    var identityGeneration: Int { identity }
 
     /// 每完成一次改动（新建、移动、删除…）加一。刷新期间有改动完成的话，刷新读到的可能是改动前的列表，要重读。
     @ObservationIgnored private var mutations = 0
+
+    // 仅内存 SWR 缓存：分享设置（上限 60）、回收站列表、未进工作区时的页面列表兜底缓存。换身份立即清空。
+    @ObservationIgnored private var shareCache: [String: NoteShareState] = [:]
+    @ObservationIgnored private var shareCacheOrder: [String] = []
+    @ObservationIgnored private var shareMutationSeq = 0
+    @ObservationIgnored private var trashCache: [NoteTrashItem]? = nil
+    @ObservationIgnored private var trashMutationSeq = 0
+    @ObservationIgnored private var pickerPagesCache: [ChatProjectNote]? = nil
+
+    func cachedShare(_ pageId: String) -> NoteShareState? {
+        shareCache[pageId]
+    }
+
+    func cachedTrash() -> [NoteTrashItem]? {
+        trashCache
+    }
+
+    func cachedPickerPages() -> [ChatProjectNote]? {
+        if state.loaded {
+            return state.pages.map { ChatProjectNote(page: $0) }
+        }
+        return pickerPagesCache
+    }
+
+    func cachePickerPages(_ pages: [ChatProjectNote], owner: Int? = nil) {
+        if (owner ?? identity) == identity {
+            pickerPagesCache = pages
+        }
+    }
+
+    private func putShareCache(_ pageId: String, _ share: NoteShareState, owner: Int) {
+        guard owner == identity else { return }
+        shareCache[pageId] = share
+        shareCacheOrder.removeAll { $0 == pageId }
+        shareCacheOrder.append(pageId)
+        while shareCacheOrder.count > 60 {
+            let oldest = shareCacheOrder.removeFirst()
+            shareCache.removeValue(forKey: oldest)
+        }
+    }
+
+    private func clearShareCache() {
+        shareMutationSeq += 1
+        shareCache.removeAll()
+        shareCacheOrder.removeAll()
+    }
+
+    private func invalidateCachesForTrashed(_ removed: Set<String>) {
+        trashMutationSeq += 1
+        trashCache = nil
+        clearShareCache()
+        pickerPagesCache = pickerPagesCache?.filter { !removed.contains($0.id) }
+        onPagesTrashedSidebar?(Array(removed))
+    }
 
     init(
         backend: NotesBackend, prefs: NotesPrefs = MemoryNotesPrefs(), noteIcons: NoteIconBackend = MissingNoteIconBackend(),
@@ -238,6 +296,10 @@ final class NotesViewModel {
         for task in trashActionTasks.values { task.cancel() }
         // 旧身份的编辑器导出的文件不留。
         discardExportFiles(state)
+        clearShareCache()
+        trashCache = nil
+        trashMutationSeq += 1
+        pickerPagesCache = nil
         state = NotesUiState(workspace: state.workspace, collapsed: state.collapsed, expanded: state.expanded, collapsedSections: state.collapsedSections)
         if state.workspace == .notes { refresh() }
     }
@@ -1011,6 +1073,7 @@ final class NotesViewModel {
         let removed = Set(ids)
         if removed.isEmpty { return }
         mutations += 1
+        invalidateCachesForTrashed(removed)
         update { state in
             state.pages = state.pages.filter { !removed.contains($0.id) }
             if let open = state.open, removed.contains(open.id) {
@@ -1047,6 +1110,7 @@ final class NotesViewModel {
             }
             let removed = Set(try await backend.trashNote(id: id)).union([id])
             return commit(owner) {
+                invalidateCachesForTrashed(removed)
                 update { state in
                     let closing = state.open.map { removed.contains($0.id) } ?? false
                     state.busy = false
@@ -1181,6 +1245,7 @@ final class NotesViewModel {
         await groupAction { [self] in
             let moved = Set(try await backend.moveNote(id: pageId, groupId: groupId)).union([pageId])
             return Applied(apply: {
+                self.clearShareCache()
                 self.update { $0.pages = Self.movedToGroup($0.pages, pageId, moved, groupId) }
                 if let groupId { self.openGroup(groupId) }
             }, value: true)
@@ -1193,6 +1258,7 @@ final class NotesViewModel {
             var moved: [String: NotePageSummary] = [:]
             for page in try await backend.moveToPage(id: pageId, parentId: parentId) { moved[page.id] = page }
             return Applied(apply: {
+                self.clearShareCache()
                 self.update { state in
                     state.pages = state.pages.map { page in
                         guard let update = moved[page.id] else { return page }
@@ -1267,7 +1333,11 @@ final class NotesViewModel {
     }
 
     func loadShare(_ pageId: String) async throws -> NoteShareState {
-        try await backend.getShare(id: pageId)
+        let owner = identity
+        let seqAtStart = shareMutationSeq
+        let loaded = try await backend.getShare(id: pageId)
+        if owner == identity && seqAtStart == shareMutationSeq { putShareCache(pageId, loaded, owner: owner) }
+        return loaded
     }
 
     func updateShare(_ pageId: String, _ patch: NoteSharePatch) async throws -> NoteShareState {
@@ -1280,6 +1350,13 @@ final class NotesViewModel {
             }
         }
         let result = try await backend.updateShare(id: pageId, patch: patch)
+        if owner == identity {
+            shareMutationSeq += 1
+            if patch.enabled != nil || patch.includeSubpages != nil || patch.excludeFromParent != nil {
+                clearShareCache()
+            }
+            putShareCache(pageId, result.share, owner: owner)
+        }
         if let updated = result.page, owner == identity {
             update { s in
                 s.pages = s.pages.map {
@@ -1642,7 +1719,12 @@ final class NotesViewModel {
                 failure = error
             }
             if owner != identity { return }
-            if failure == nil { commit(owner) { update { $0.pages = Self.applyOrder($0.pages, updates) } } }
+            if failure == nil {
+                commit(owner) {
+                    if updates.contains(where: { $0.movedParent }) { self.clearShareCache() }
+                    update { $0.pages = Self.applyOrder($0.pages, updates) }
+                }
+            }
             update {
                 $0.reorderBusy = false
                 $0.moveBusy.remove(move.id)
@@ -1671,7 +1753,10 @@ final class NotesViewModel {
             }
             if owner != identity { return }
             if failure == nil {
-                commit(owner) { update { $0.pages = Self.movedToGroup($0.pages, id, moved, groupId) } }
+                commit(owner) {
+                    self.clearShareCache()
+                    update { $0.pages = Self.movedToGroup($0.pages, id, moved, groupId) }
+                }
                 if let groupId { openGroup(groupId) }
                 // 移出项目的页面回到自己类型的分区：分区折叠着就展开（网页 setSectionOpen）。
                 if groupId == nil, let page = state.pages.first(where: { $0.id == id }) { openSection(state.sectionKind(of: page)) }
@@ -1730,8 +1815,9 @@ final class NotesViewModel {
     // ---- 回收站 ----
 
     func openTrash() {
-        update { $0.trash = TrashUiState() }
-        loadTrash()
+        let cached = trashCache
+        update { $0.trash = TrashUiState(items: cached) }
+        loadTrash(preserveExisting: cached != nil)
     }
 
     func closeTrash() {
@@ -1739,28 +1825,40 @@ final class NotesViewModel {
         update { $0.trash = nil }
     }
 
-    func loadTrash() {
+    func loadTrash(preserveExisting: Bool = false) {
         trashTask?.cancel()
+        let owner = identity
         updateTrash {
-            $0.items = nil
+            if !preserveExisting { $0.items = nil }
+            $0.verified = false
             $0.loadError = nil
         }
         trashTask = Task {
-            var result: Result<[NoteTrashItem], Error>
+            let seqAtStart = trashMutationSeq
+            let result: Result<[NoteTrashItem], Error>
             do {
                 result = .success(try await backend.trash())
             } catch {
                 result = .failure(error)
             }
-            if Task.isCancelled { return }
+            if Task.isCancelled || owner != identity { return }
             switch result {
             case .success(let items):
+                // 仅在无并发变更时回写缓存；界面始终应用最新服务端结果，不丢弃或卡在加载中。
+                if seqAtStart == trashMutationSeq { trashCache = items }
                 updateTrash {
                     $0.items = items
+                    $0.verified = true
                     $0.loadError = nil
                 }
             case .failure(let error):
-                updateTrash { $0.loadError = errorOf(.trashLoad, error) }
+                updateTrash {
+                    $0.items = nil
+                    $0.verified = false
+                    $0.confirmAll = false
+                    $0.confirmId = nil
+                    $0.loadError = errorOf(.trashLoad, error)
+                }
             }
         }
     }
@@ -1777,10 +1875,14 @@ final class NotesViewModel {
         trashAction { [self] in
             // 一起移进回收站的子页面也回来。
             let restored = try await backend.restoreNote(id: id)
+            let restoredIds = Set(restored.map(\.id)).union([id])
             return {
+                self.trashMutationSeq += 1
+                self.clearShareCache()
+                self.trashCache = self.trashCache?.filter { !restoredIds.contains($0.id) }
                 self.update { state in
                     state.pages = restored.reduce(state.pages) { Self.upsert($0, $1) }
-                    let remaining = state.trash?.items?.filter { $0.id != id }
+                    let remaining = state.trash?.items?.filter { !restoredIds.contains($0.id) }
                     state.trash?.items = remaining
                 }
                 self.refreshBacklinks?()
@@ -1792,6 +1894,8 @@ final class NotesViewModel {
         trashAction { [self] in
             let removed = Set(try await backend.deleteForever(id: id)).union([id])
             return {
+                self.trashMutationSeq += 1
+                self.trashCache = self.trashCache?.filter { !removed.contains($0.id) }
                 self.updateTrash { trash in
                     trash.confirmId = nil
                     trash.items = trash.items?.filter { !removed.contains($0.id) }
@@ -1806,6 +1910,8 @@ final class NotesViewModel {
             guard let newest = state.trash?.items?.first?.deletedAt else { return nil }
             try await backend.emptyTrash(before: newest)
             return {
+                self.trashMutationSeq += 1
+                self.trashCache = []
                 self.updateTrash { trash in
                     trash.confirmAll = false
                     trash.items = []
@@ -1817,7 +1923,7 @@ final class NotesViewModel {
     /// 回收站的一次操作。[work] 发请求，返回要写进界面的改动（nil 表示什么都没做）；
     /// 身份在请求期间换了（登录、退出）就丢掉结果。
     private func trashAction(_ work: @escaping @MainActor () async throws -> (@MainActor () -> Void)?) {
-        guard let trash = state.trash, !trash.busy else { return }
+        guard let trash = state.trash, !trash.busy, trash.verified else { return }
         let owner = identity
         updateTrash {
             $0.busy = true

@@ -141,6 +141,7 @@ struct SettingsDialogState: Equatable, Sendable {
     // ---- 自定义指令 ----
     /// 读到的指令；nil 是还没读到。
     var initial: String? = nil
+    var verified = false
     var loadError: RequestFailure? = nil
     var instructions = ""
     /// 正在保存自定义指令。
@@ -210,13 +211,17 @@ final class SettingsDialogModel {
         account.clearProfileError()
         state.nameDraft = account.state.user?.savedName ?? ""
         if account.state.user != nil {
+            if let cached = account.cachedCustomInstructions() {
+                state.initial = cached
+                state.instructions = cached
+            }
             load()
         }
     }
 
     // ---- 界面要显示的 ----
 
-    var dirty: Bool { state.initial.map { customInstructionsChanged($0, state.instructions) } ?? false }
+    var dirty: Bool { state.verified && (state.initial.map { customInstructionsChanged($0, state.instructions) } ?? false) }
     /// 标题右边显示"已保存"（save_saved）；否则读到后显示计数。
     var saved: Bool { state.justSaved && !dirty }
     /// 自定义指令的计数（读到后才有；按 UTF-16 计）。
@@ -235,6 +240,7 @@ final class SettingsDialogModel {
     // ---- 自定义指令 ----
 
     func setInstructions(_ text: String) {
+        guard state.verified else { return }
         state.instructions = clipInstructions(text, MAX_CUSTOM_INSTRUCTIONS)
         state.justSaved = false
     }
@@ -245,7 +251,7 @@ final class SettingsDialogModel {
     }
 
     func save() {
-        if state.busy || !dirty { return }
+        if state.busy || !state.verified || !dirty { return }
         let text = ApiText.trim(state.instructions)
         state.busy = true
         state.error = nil
@@ -516,8 +522,14 @@ final class SettingsDialogModel {
             case .success(let text):
                 self.state.initial = text
                 self.state.instructions = text
+                self.state.verified = true
+                self.state.loadError = nil
             case .failure(let error):
-                if !(error is CancellationError) { self.state.loadError = RequestFailure(error) }
+                if !(error is CancellationError) {
+                    self.state.initial = nil
+                    self.state.verified = false
+                    self.state.loadError = RequestFailure(error)
+                }
             }
         }
     }

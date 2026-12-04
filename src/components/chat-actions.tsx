@@ -3,6 +3,7 @@
 import { Check, FolderInput, Pencil, Pin, PinOff, Settings2, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChatProjectSettings } from "@/components/chat-project-settings";
+import { invalidateCachedProjectDetail, patchCachedProjectDetail } from "@/lib/dialog-cache";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import type { ChatProjectSummary, Session } from "@/types/chat";
@@ -118,11 +119,21 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
       <ProjectEditorDialog
         project={action.project as ChatProjectSummary}
         onClose={onClose}
-        onSave={(payload) =>
-          onProjectPatch
+        onSave={async (payload) => {
+          const ok = await (onProjectPatch
             ? onProjectPatch(action.project.id, payload)
-            : onProject("PATCH", payload.name, action.project.id, payload)
-        }
+            : onProject("PATCH", payload.name, action.project.id, payload));
+          if (ok) {
+            patchCachedProjectDetail(action.project.id, (current) => ({
+              ...current,
+              name: payload.name.trim(),
+              description: payload.description?.trim() || null,
+              icon: payload.icon ?? null,
+              color: payload.color ?? null,
+            }));
+          }
+          return ok;
+        }}
       />
     );
   }
@@ -152,12 +163,23 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
     return <Dialog title={project ? t("Delete project") : t("Delete chat")} onClose={onClose}>
       <h2 className="text-base font-semibold">{t("Delete “{name}”?", { name: project?.name ?? session?.title ?? "" })}</h2>
       <p className="mt-2 text-sm text-[var(--notion-muted)]">{project ? t("Your chats will be kept and moved to Chats.") : t("This will permanently delete this conversation.")}</p>
-      {feedback}<div className="mt-5 flex justify-end gap-2">{cancel}<button disabled={busy} className="notion-button notes-delete" onClick={() => void run(() => project ? onProject("DELETE", undefined, project.id) : onDelete(session!.id))}>{t("Delete")}</button></div>
+      {feedback}<div className="mt-5 flex justify-end gap-2">{cancel}<button disabled={busy} className="notion-button notes-delete" onClick={() => void run(async () => {
+        if (!project) return onDelete(session!.id);
+        const ok = await onProject("DELETE", undefined, project.id);
+        if (ok) invalidateCachedProjectDetail(project.id);
+        return ok;
+      })}>{t("Delete")}</button></div>
     </Dialog>;
   }
   const title = action.kind === "rename" ? t("Rename chat") : t("Rename project");
   return <Dialog title={title} onClose={onClose}>
-    <form onSubmit={event => { event.preventDefault(); void run(() => action.kind === "rename" && "session" in action ? onUpdate(action.session.id, { title: value.trim() }) : onProject("PATCH", value, "project" in action ? action.project.id : undefined)); }}>
+    <form onSubmit={event => { event.preventDefault(); void run(async () => {
+      if (action.kind === "rename" && "session" in action) return onUpdate(action.session.id, { title: value.trim() });
+      const projectId = "project" in action ? action.project.id : undefined;
+      const ok = await onProject("PATCH", value, projectId);
+      if (ok && projectId) patchCachedProjectDetail(projectId, (current) => ({ ...current, name: value.trim() }));
+      return ok;
+    }); }}>
       <h2 className="text-base font-semibold">{title}</h2>
       <input autoFocus value={value} maxLength={action.kind === "rename" ? 120 : 60} aria-label={action.kind === "rename" ? t("Chat name") : t("Project name")} className="notes-dialog-input" onChange={e => setValue(e.target.value)} />
       {feedback}<div className="mt-5 flex justify-end gap-2">{cancel}<button disabled={busy || !value.trim()} className="notion-button notion-button-primary">{t("Save")}</button></div>

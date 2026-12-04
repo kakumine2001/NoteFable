@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { accountIdentityKey, resetDialogCaches, syncDialogCacheIdentity } from "@/lib/dialog-cache";
 import { applyProfileEdit, profileEditChanges, type AccountUser, type ProfileEdit } from "@/lib/user-profile";
 import { onSiteHost } from "@/lib/hosts";
 import type { LocalePreference } from "@/lib/i18n/locale";
@@ -67,6 +68,7 @@ export function loadAccount(attempt = 0) {
     .then((response) => (response.ok ? response.json() : null))
     .then((data: Account | null) => {
       if (!data) return retry();
+      syncDialogCacheIdentity(accountIdentityKey(data.user));
       confirmed = data;
       // ログイン済みの応答なら Auth.js セッションが確定しているため、空き時間の先読みを有効にできる。
       // 未ログインの GET /api/account は匿名 Cookie を発行しないため、ここでは立てない。
@@ -188,4 +190,5 @@ export function resetAccountStore() {
   loadStarted = false;
   chain = Promise.resolve();
   snapshot = serverSnapshot;
+  resetDialogCaches();
 }

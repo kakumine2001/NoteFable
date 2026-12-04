@@ -13,6 +13,16 @@ import { forgetLocaleChoice, useI18n } from "@/components/i18n-provider";
 import { ProfileSettings } from "@/components/profile-settings";
 import { UserAvatar } from "@/components/user-avatar";
 import { saveProfile, settled, uploadPhoto, useAccount } from "@/lib/account-store";
+import {
+  accountIdentityKey,
+  clearDialogCaches,
+  getCachedCustomInstructions,
+  getCustomInstructionsMutationSeq,
+  getDialogCacheEpoch,
+  saveCachedCustomInstructions,
+  setCachedCustomInstructions,
+  syncDialogCacheIdentity,
+} from "@/lib/dialog-cache";
 import { forgetAccountAppIcon } from "@/lib/app-icon-sync";
 import { notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
 import { settingsButtonStep, settingsDismissStep, settingsHomeTabs, settingsVisibleTabs, type SettingsStep, type SettingsTab } from "@/lib/settings-navigation";
@@ -96,6 +106,7 @@ function DeleteAccount({ disabled, onBusyChange }: { disabled: boolean; onBusyCh
       forgetLocaleChoice();
       // 消したアカウントのアイコンは、この端末に残さない（既定に戻す）。
       forgetAccountAppIcon();
+      clearDialogCaches();
       notifyOtherTabsIdentityChanged();
       window.location.replace(siteHref(INTRO_HREF));
     } catch (reason) {
@@ -201,9 +212,11 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   const goHome = () => { settleInput(); moved.current = true; setNavigated(true); setHome(true); };
   const [attempt, setAttempt] = useState(0);
   // 読み込んだ時点の指示（null は読み込み前）。変えていなければ保存を送らない。
-  const [initial, setInitial] = useState<string | null>(null);
+  const [initial, setInitial] = useState<string | null>(() => (signedIn ? getCachedCustomInstructions() : null));
+  const [verified, setVerified] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [instructions, setInstructions] = useState("");
+  const [instructions, setInstructions] = useState(() => (signedIn ? getCachedCustomInstructions() ?? "" : ""));
+  useEffect(() => { syncDialogCacheIdentity(accountIdentityKey(user)); }, [user]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // 保存した直後だけ「保存しました」を出す（次に書き換えたら消す）。
@@ -214,7 +227,7 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   const [signOutError, setSignOutError] = useState("");
   // 写真を切り抜き中・送信中。その間は閉じない（切り抜いた写真や失敗の知らせが消えないように）。
   const [photoBusy, setPhotoBusy] = useState(false);
-  const dirty = initial !== null && instructions.trim() !== initial;
+  const dirty = verified && initial !== null && instructions.trim() !== initial;
   // スマホ幅で欄の画面を見ているか（Esc・戻るは、まず一覧に戻す）。
   const onPage = () => !home && isPhone();
   // settings-navigation.ts の決まりで決めたことを行う。設定を閉じたとき以外は false を返す（useBackToClose は「戻る」の登録を保つ）。
@@ -278,26 +291,37 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
+    const epoch = getDialogCacheEpoch();
+    const mutationSeq = getCustomInstructionsMutationSeq();
     void fetch("/api/custom-instructions", { signal: controller.signal, cache: "no-store" }).then(async (response) => {
       const data = await readJson(response);
       if (!response.ok) throw new Error(errorOf(data, msg("Could not load your custom instructions.")));
+      if (controller.signal.aborted) return;
       const text = typeof data.instructions === "string" ? data.instructions : "";
+      setCachedCustomInstructions(text, epoch, mutationSeq);
       setInitial(text);
       setInstructions(text);
+      setVerified(true);
+      setLoadError("");
     }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your custom instructions."));
+      if (controller.signal.aborted) return;
+      setInitial(null);
+      setVerified(false);
+      setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your custom instructions."));
     });
     return () => controller.abort();
   }, [attempt, signedIn]);
 
   async function save() {
-    if (locked.current || !dirty) return;
+    if (locked.current || !verified || !dirty) return;
     const text = instructions.trim();
+    const epoch = getDialogCacheEpoch();
     locked.current = true; setBusy(true); setError("");
     try {
       const response = await fetch("/api/custom-instructions", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ instructions: text }) });
       const data = await readJson(response);
       if (!response.ok) throw new Error(errorOf(data, msg("Could not save your custom instructions. Please try again.")));
+      saveCachedCustomInstructions(text, epoch);
       setInitial(text);
       setJustSaved(true);
       setAttention(0);
@@ -403,7 +427,7 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
                   <p role="alert" className="project-settings-error">{localizeSystemText(loadError, t)}</p>
                   <button type="button" className="notion-button mt-2" onClick={() => { setLoadError(""); setAttempt((count) => count + 1); }}>{t("Try again")}</button>
                 </>}
-                {initial !== null && <textarea id={fieldId} className="settings-textarea" value={instructions} disabled={busy}
+                {initial !== null && <textarea id={fieldId} className="settings-textarea" value={instructions} disabled={busy || !verified}
                   maxLength={MAX_CUSTOM_INSTRUCTIONS} aria-describedby={helpId}
                   placeholder={t("For example:\n- Answer in plain, casual language\n- Lead with the conclusion and keep it short\n- If you’re not sure, say so instead of guessing")}
                   onChange={(event) => { setInstructions(event.target.value); setJustSaved(false); }} />}

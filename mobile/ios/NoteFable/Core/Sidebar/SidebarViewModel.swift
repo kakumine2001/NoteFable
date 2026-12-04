@@ -169,6 +169,7 @@ final class SidebarViewModel {
     @ObservationIgnored private let sessions: SessionsBackend
     @ObservationIgnored private let projectsApi: ProjectsBackend
     @ObservationIgnored private let chat: SidebarChatHost
+    @ObservationIgnored private let workspacePages: @MainActor () -> [ChatProjectNote]?
     @ObservationIgnored private let work = PendingWork()
 
     @ObservationIgnored private var projectsJob: Task<Void, Never>?
@@ -179,14 +180,72 @@ final class SidebarViewModel {
     /// 身份代数：登录 / 退出后，旧身份下发出的请求结果直接丢弃。
     @ObservationIgnored private var generation = 0
 
+    // 仅内存 SWR 缓存：按项目保存的详情（上限 40）与选择器页面列表兜底缓存。换身份立即清空。
+    @ObservationIgnored private var projectDetailCache: [String: ChatProjectDetail] = [:]
+    @ObservationIgnored private var projectDetailOrder: [String] = []
+    @ObservationIgnored private var pickerPagesCache: [ChatProjectNote]? = nil
+
     /// 聊天改名或删除写入服务端成功后通知（例如常驻侧栏里操作时，让旁边开着的笔记编辑器立即重读反向链接）。
     @ObservationIgnored var onSessionMutated: (@MainActor () -> Void)?
 
-    init(sessions: SessionsBackend, projectsApi: ProjectsBackend, chat: SidebarChatHost) {
+    init(
+        sessions: SessionsBackend,
+        projectsApi: ProjectsBackend,
+        chat: SidebarChatHost,
+        workspacePages: @escaping @MainActor () -> [ChatProjectNote]? = { nil }
+    ) {
         self.sessions = sessions
         self.projectsApi = projectsApi
         self.chat = chat
+        self.workspacePages = workspacePages
         refreshProjects()
+    }
+
+    func cachedProjectDetail(_ id: String) -> ChatProjectDetail? {
+        projectDetailCache[id]
+    }
+
+    func cachedPickerPages() -> [ChatProjectNote]? {
+        workspacePages() ?? pickerPagesCache
+    }
+
+    func cachedProjectSettings(_ id: String) -> ProjectSettingsLoaded? {
+        guard let detail = cachedProjectDetail(id), let pages = cachedPickerPages() else { return nil }
+        return ProjectSettingsLoaded(detail: detail, notes: pages)
+    }
+
+    func cacheProjectDetail(_ detail: ChatProjectDetail) {
+        putProjectDetailCache(detail, owner: generation)
+    }
+
+    func onPagesTrashed(_ ids: [String]) {
+        let removed = Set(ids)
+        guard !removed.isEmpty else { return }
+        pickerPagesCache = pickerPagesCache?.filter { !removed.contains($0.id) }
+        for (id, detail) in projectDetailCache {
+            let nextNotes = detail.notes.filter { !removed.contains($0.id) }
+            if nextNotes.count != detail.notes.count {
+                var updated = detail
+                updated.notes = nextNotes
+                projectDetailCache[id] = updated
+            }
+        }
+    }
+
+    private func putProjectDetailCache(_ detail: ChatProjectDetail, owner: Int) {
+        guard owner == generation else { return }
+        projectDetailCache[detail.id] = detail
+        projectDetailOrder.removeAll { $0 == detail.id }
+        projectDetailOrder.append(detail.id)
+        while projectDetailOrder.count > 40 {
+            let oldest = projectDetailOrder.removeFirst()
+            projectDetailCache.removeValue(forKey: oldest)
+        }
+    }
+
+    private func removeProjectDetailCache(_ id: String) {
+        projectDetailCache.removeValue(forKey: id)
+        projectDetailOrder.removeAll { $0 == id }
     }
 
     /// 等自己发起的请求都结束（单元测试用）。
@@ -231,6 +290,9 @@ final class SidebarViewModel {
 
     func onIdentityChanged() {
         generation += 1
+        projectDetailCache.removeAll()
+        projectDetailOrder.removeAll()
+        pickerPagesCache = nil
         state = SidebarUiState()
         refreshProjects()
     }
@@ -492,6 +554,10 @@ final class SidebarViewModel {
         await guarded("sb_err_save_project") {
             let project = try await self.projectsApi.renameProject(id: id, name: ApiText.trim(name))
             self.projectSaved(project)
+            if var cached = self.projectDetailCache[id] {
+                cached.name = project.name
+                self.projectDetailCache[id] = cached
+            }
         }
     }
 
@@ -515,7 +581,16 @@ final class SidebarViewModel {
                 color: color,
                 pinned: pinned
             )
-            if gen == generation { projectSaved(saved) }
+            if gen == generation {
+                projectSaved(saved)
+                if var cached = projectDetailCache[id] {
+                    cached.name = saved.name
+                    cached.description = saved.description
+                    cached.icon = saved.icon
+                    cached.color = saved.color
+                    projectDetailCache[id] = cached
+                }
+            }
             return (saved, nil)
         } catch is CancellationError {
             return (nil, nil)
@@ -532,6 +607,7 @@ final class SidebarViewModel {
     func deleteProject(_ id: String) async -> SidebarError? {
         await guarded("sb_err_save_project") {
             try await self.projectsApi.deleteProject(id: id)
+            self.removeProjectDetailCache(id)
             self.patchProjects { state in
                 state.projects.removeAll { $0.id == id }
                 state.collapsed.remove(id)
@@ -557,12 +633,22 @@ final class SidebarViewModel {
 
     func loadProjectDetail(_ id: String) async -> Result<ChatProjectDetail, Error> {
         let api = projectsApi
-        return await Self.attempt { try await api.projectDetail(id: id) }
+        let gen = generation
+        let result = await Self.attempt { try await api.projectDetail(id: id) }
+        if case .success(let detail) = result {
+            putProjectDetailCache(detail, owner: gen)
+        }
+        return result
     }
 
     func loadNotesForPicker() async -> Result<[ChatProjectNote], Error> {
         let api = projectsApi
-        return await Self.attempt { try await api.notesForPicker().map { ChatProjectNote(page: $0) } }
+        let gen = generation
+        let result = await Self.attempt { try await api.notesForPicker().map { ChatProjectNote(page: $0) } }
+        if case .success(let pages) = result, gen == generation {
+            pickerPagesCache = pages
+        }
+        return result
     }
 
     func uploadProjectFile(
@@ -579,8 +665,14 @@ final class SidebarViewModel {
                 mimeType: mimeType,
                 data: data
             )
-            if gen == generation, let project = res.project {
-                projectSaved(project)
+            if gen == generation {
+                if let project = res.project {
+                    projectSaved(project)
+                }
+                if var cached = projectDetailCache[projectId] {
+                    cached.files = cached.files.filter { $0.id != res.file.id } + [res.file]
+                    projectDetailCache[projectId] = cached
+                }
             }
             return (res.file, nil)
         } catch is CancellationError {
@@ -595,31 +687,10 @@ final class SidebarViewModel {
             if let summary = try await self.projectsApi.deleteProjectFile(projectId: projectId, fileId: fileId) {
                 self.projectSaved(summary)
             }
-        }
-    }
-
-    /// 设置窗口打开时读项目详情和全部页面（两个都要成功）。失败时和网页一样：页面读不到是 "Could not load your pages."，
-    /// 否则 "Could not load the project settings."；服务端给了原因就用原因（见 [projectSettingsLoadError]）。
-    func loadProjectSettings(_ id: String) async -> Result<ProjectSettingsLoaded, Error> {
-        let api = projectsApi
-        // 两个请求并行，但和网页一样先看项目详情的结果。
-        async let detail = Self.attempt { try await api.projectDetail(id: id) }
-        async let pages = Self.attempt { try await api.notesForPicker() }
-        let loaded: ChatProjectDetail
-        switch await detail {
-        case .success(let value): loaded = value
-        case .failure(let error):
-            _ = await pages
-            return .failure(error)
-        }
-        switch await pages {
-        case .success(let notes):
-            return .success(ProjectSettingsLoaded(
-                detail: loaded, notes: notes.map { ChatProjectNote(page: $0) }
-            ))
-        case .failure(let error):
-            if error is CancellationError { return .failure(error) }
-            return .failure(SidebarError.of(error, "sb_err_load_your_notes"))
+            if var cached = self.projectDetailCache[projectId] {
+                cached.files = cached.files.filter { $0.id != fileId }
+                self.projectDetailCache[projectId] = cached
+            }
         }
     }
 
@@ -637,12 +708,27 @@ final class SidebarViewModel {
             self.projectSaved(try await self.projectsApi.updateProjectSettings(
                 id: id, instructions: changes.instructions, noteIds: changes.noteIds
             ))
+            if var cached = self.projectDetailCache[id] {
+                if let nextInstructions = changes.instructions {
+                    let trimmed = ApiText.trim(nextInstructions)
+                    cached.instructions = trimmed.isEmpty ? nil : trimmed
+                }
+                if let nextNoteIds = changes.noteIds {
+                    var byId: [String: ChatProjectNote] = [:]
+                    for note in cached.notes { byId[note.id] = note }
+                    for page in self.cachedPickerPages() ?? [] { byId[page.id] = page }
+                    let resolved = nextNoteIds.compactMap { byId[$0] }
+                    if resolved.count == nextNoteIds.count {
+                        cached.notes = resolved
+                        self.projectDetailCache[id] = cached
+                    } else {
+                        self.removeProjectDetailCache(id)
+                    }
+                } else {
+                    self.projectDetailCache[id] = cached
+                }
+            }
         }
-    }
-
-    /// 设置窗口加载失败时要显示的错误。
-    func projectSettingsLoadError(_ error: Error) -> SidebarError {
-        (error as? SidebarError) ?? SidebarError.of(error, "sb_err_load_project_settings")
     }
 
     /// 身份换了以后才回来的失败不报（那是上一个身份的请求）。任务被取消时也不报，本地列表不动。

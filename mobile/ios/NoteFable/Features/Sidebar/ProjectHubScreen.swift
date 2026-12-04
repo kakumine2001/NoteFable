@@ -5,7 +5,7 @@ private enum HubTab: Equatable {
     case knowledge
 }
 
-private enum HubSheet: Identifiable {
+private enum HubSheet: Identifiable, Equatable {
     case instructions
     case knowledge
     case edit
@@ -27,6 +27,7 @@ struct ProjectHubView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
     @State private var detail: ChatProjectDetail? = nil
+    @State private var detailVerified = false
     @State private var loading = true
     @State private var loadError: SidebarError? = nil
     @State private var tab: HubTab = .chats
@@ -302,17 +303,28 @@ struct ProjectHubView: View {
             .frame(maxWidth: .infinity)
         }
         .task(id: project.id) {
-            detail = nil
+            let cached = app.sidebar.cachedProjectDetail(project.id)
+            detail = cached
+            detailVerified = false
             tab = .chats
             sheet = nil
             confirmDelete = false
-            loading = true
+            loading = cached == nil
             loadError = nil
             let result = await app.sidebar.loadProjectDetail(project.id)
             guard !Task.isCancelled else { return }
             switch result {
-            case .success(let loaded): detail = loaded
-            case .failure(let error): loadError = SidebarError.of(error, "sb_err_load_project_settings")
+            case .success(let loaded):
+                detail = loaded
+                detailVerified = true
+                loadError = nil
+            case .failure(let error):
+                detail = nil
+                detailVerified = false
+                if sheet == .instructions || sheet == .knowledge {
+                    sheet = nil
+                }
+                loadError = SidebarError.of(error, "sb_err_load_project_settings")
             }
             loading = false
         }
@@ -329,6 +341,7 @@ struct ProjectHubView: View {
                     ProjectInstructionsSheet(
                         project: project,
                         initial: current.instructions ?? "",
+                        detailVerified: detailVerified,
                         onClose: { sheet = nil },
                         onSave: { nextText in
                             let err = await app.sidebar.saveProjectSettings(
@@ -340,18 +353,25 @@ struct ProjectHubView: View {
                                 let trimmed = ApiText.trim(nextText)
                                 updated.instructions = trimmed.isEmpty ? nil : trimmed
                                 detail = updated
+                                app.sidebar.cacheProjectDetail(updated)
                             }
                             return err
                         }
                     )
+                    .id(detailVerified)
                 }
             case .knowledge:
                 if let current = detail {
                     ProjectKnowledgeSheet(
                         project: project,
                         detail: current,
+                        detailVerified: detailVerified,
                         onClose: { sheet = nil },
-                        onDetailUpdated: { detail = $0 },
+                        onDetailUpdated: { transform in
+                            let updated = transform(detail ?? current)
+                            detail = updated
+                            app.sidebar.cacheProjectDetail(updated)
+                        },
                         onOpenNote: { id in router.openNote(id) }
                     )
                 }
@@ -374,6 +394,7 @@ struct ProjectHubView: View {
                             current.icon = saved.icon
                             current.color = saved.color
                             detail = current
+                            app.sidebar.cacheProjectDetail(current)
                         }
                         return res.error
                     }
@@ -589,6 +610,7 @@ struct ProjectsOverviewView: View {
 private struct ProjectInstructionsSheet: View {
     let project: ChatProjectSummary
     let initial: String
+    let detailVerified: Bool
     let onClose: () -> Void
     let onSave: @MainActor (String) async -> SidebarError?
 
@@ -600,11 +622,13 @@ private struct ProjectInstructionsSheet: View {
     init(
         project: ChatProjectSummary,
         initial: String,
+        detailVerified: Bool = true,
         onClose: @escaping () -> Void,
         onSave: @escaping @MainActor (String) async -> SidebarError?
     ) {
         self.project = project
         self.initial = initial
+        self.detailVerified = detailVerified
         self.onClose = onClose
         self.onSave = onSave
         self._text = State(initialValue: initial)
@@ -630,7 +654,7 @@ private struct ProjectInstructionsSheet: View {
                     .background(Sm.sidebar, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
                     .frame(minHeight: 180)
-                    .disabled(busy)
+                    .disabled(busy || !detailVerified)
                     .onChange(of: text) { _, value in
                         if value.count > MAX_PROJECT_INSTRUCTIONS {
                             text = String(value.prefix(MAX_PROJECT_INSTRUCTIONS))
@@ -653,7 +677,7 @@ private struct ProjectInstructionsSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L(busy ? "sb_saving" : "save")) {
-                        guard !busy else { return }
+                        guard !busy, detailVerified else { return }
                         busy = true
                         error = nil
                         let payload = text
@@ -664,7 +688,7 @@ private struct ProjectInstructionsSheet: View {
                         }
                     }
                     .fontWeight(.semibold)
-                    .disabled(busy)
+                    .disabled(busy || !detailVerified)
                 }
             }
         }

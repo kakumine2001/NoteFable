@@ -345,9 +345,12 @@ class SidebarViewModelTest {
     fun `project settings report a notes failure with the notes message`() = runTest(dispatcher) {
         val (_, sidebar, _) = setup(emptyList())
         projectsApi.notesFail = true
-        val error = sidebar.loadProjectSettings("p1").exceptionOrNull()!!
-        assertEquals(R.string.sb_err_load_your_notes, sidebar.projectSettingsLoadError(error).fallback)
-        assertEquals(R.string.sb_err_load_project_settings, sidebar.projectSettingsLoadError(IOException()).fallback)
+        val detailErr = sidebar.loadProjectDetail("p1").exceptionOrNull()
+        val pagesErr = sidebar.loadNotesForPicker().exceptionOrNull()
+        assertNull(detailErr)
+        assertEquals(R.string.sb_err_load_your_notes, resolveProjectSettingsLoadError(detailErr, pagesErr)?.fallback)
+        assertEquals(R.string.sb_err_load_project_settings, resolveProjectSettingsLoadError(IOException(), pagesErr)?.fallback)
+        assertNull(resolveProjectSettingsLoadError(null, null))
     }
 
     @Test

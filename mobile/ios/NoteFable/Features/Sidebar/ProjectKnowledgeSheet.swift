@@ -6,14 +6,16 @@ import UniformTypeIdentifiers
 struct ProjectKnowledgeSheet: View {
     let project: ChatProjectSummary
     let detail: ChatProjectDetail
+    let detailVerified: Bool
     let onClose: () -> Void
-    let onDetailUpdated: (ChatProjectDetail) -> Void
+    let onDetailUpdated: ((ChatProjectDetail) -> ChatProjectDetail) -> Void
     let onOpenNote: (String) -> Void
 
     @Environment(AppEnvironment.self) private var app
     @State private var files: [ChatProjectFileSummary]
     @State private var selectedNotes: [ChatProjectNote]
     @State private var allPages: [ChatProjectNote]? = nil
+    @State private var pagesVerified = false
     @State private var pagesLoading = false
     @State private var showPicker = false
     @State private var filter = ""
@@ -26,12 +28,14 @@ struct ProjectKnowledgeSheet: View {
     init(
         project: ChatProjectSummary,
         detail: ChatProjectDetail,
+        detailVerified: Bool = true,
         onClose: @escaping () -> Void,
-        onDetailUpdated: @escaping (ChatProjectDetail) -> Void,
+        onDetailUpdated: @escaping ((ChatProjectDetail) -> ChatProjectDetail) -> Void,
         onOpenNote: @escaping (String) -> Void
     ) {
         self.project = project
         self.detail = detail
+        self.detailVerified = detailVerified
         self.onClose = onClose
         self.onDetailUpdated = onDetailUpdated
         self.onOpenNote = onOpenNote
@@ -62,9 +66,9 @@ struct ProjectKnowledgeSheet: View {
                             title: L(uploading ? "sb_uploading" : "sb_upload_file"),
                             subtitle: L("sb_upload_file_sub"),
                             active: false,
-                            disabled: uploading || files.count >= MAX_PROJECT_FILES
+                            disabled: !detailVerified || uploading || files.count >= MAX_PROJECT_FILES
                         ) {
-                            fileImporterOpen = true
+                            if detailVerified { fileImporterOpen = true }
                         }
                         addSourceCard(
                             icon: Lucide.fileText,
@@ -123,12 +127,28 @@ struct ProjectKnowledgeSheet: View {
             }
         }
         .interactiveDismissDisabled(uploading || savingNotes)
+        .onChange(of: detailVerified) { _, _ in
+            files = detail.files
+            selectedNotes = detail.notes
+        }
+        .onChange(of: detail.id) { _, _ in
+            files = detail.files
+            selectedNotes = detail.notes
+        }
         .task(id: showPicker) {
-            guard showPicker, allPages == nil else { return }
-            pagesLoading = true
+            guard showPicker, !pagesVerified else { return }
+            if allPages == nil, let cached = app.sidebar.cachedPickerPages() {
+                allPages = cached
+            }
+            if allPages == nil { pagesLoading = true }
             switch await app.sidebar.loadNotesForPicker() {
-            case .success(let pages): allPages = pages
-            case .failure: errorMessage = L("sb_err_load_your_notes")
+            case .success(let pages):
+                allPages = pages
+                pagesVerified = true
+            case .failure:
+                allPages = nil
+                pagesVerified = false
+                errorMessage = L("sb_err_load_your_notes")
             }
             pagesLoading = false
         }
@@ -213,7 +233,7 @@ struct ProjectKnowledgeSheet: View {
                         let kindLabel = L(pageKindLabel(page.kind))
                         let ago = formatShortRelativeTime(page.updatedAt)
                         Button {
-                            toggleNote(page)
+                            toggleNote(page, requirePagesVerified: true)
                         } label: {
                             HStack(spacing: 8) {
                                 ZStack {
@@ -252,7 +272,7 @@ struct ProjectKnowledgeSheet: View {
                             .background(checked ? Sm.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .disabled(savingNotes || blocked)
+                        .disabled(!detailVerified || !pagesVerified || savingNotes || blocked)
                     }
                 }
             }
@@ -307,13 +327,13 @@ struct ProjectKnowledgeSheet: View {
                     if deletingFileId == file.id {
                         Spinner(size: 14)
                     } else {
-                        LucideIcon(Lucide.trash2, size: 15, color: Sm.muted)
+                        LucideIcon(Lucide.trash2, size: 15, color: detailVerified ? Sm.muted : Sm.faint)
                     }
                 }
                 .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .disabled(deletingFileId != nil)
+            .disabled(!detailVerified || deletingFileId != nil)
             .accessibilityLabel(L("sb_remove_title", file.filename))
         }
         .padding(.horizontal, 10)
@@ -351,11 +371,11 @@ struct ProjectKnowledgeSheet: View {
             Button {
                 toggleNote(note)
             } label: {
-                LucideIcon(Lucide.x, size: 14, color: Sm.muted)
+                LucideIcon(Lucide.x, size: 14, color: detailVerified ? Sm.muted : Sm.faint)
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .disabled(savingNotes)
+            .disabled(!detailVerified || savingNotes)
             .accessibilityLabel(L("sb_remove_title", note.title.isEmpty ? untitled : note.title))
         }
         .padding(.horizontal, 10)
@@ -365,7 +385,7 @@ struct ProjectKnowledgeSheet: View {
     }
 
     private func handlePickedFile(_ result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let url = urls.first else { return }
+        guard detailVerified, case .success(let urls) = result, let url = urls.first else { return }
         if files.count >= MAX_PROJECT_FILES {
             errorMessage = L("sb_project_files_limit", MAX_PROJECT_FILES)
             return
@@ -399,10 +419,11 @@ struct ProjectKnowledgeSheet: View {
             uploading = false
             if let file = uploaded.file {
                 files.append(file)
-                var next = detail
-                next.files = files
-                next.notes = selectedNotes
-                onDetailUpdated(next)
+                onDetailUpdated { current in
+                    var next = current
+                    next.files = current.files.filter { $0.id != file.id } + [file]
+                    return next
+                }
             } else if let err = uploaded.error {
                 errorMessage = sidebarErrorText(err, app.systemText)
             }
@@ -410,7 +431,7 @@ struct ProjectKnowledgeSheet: View {
     }
 
     private func removeFile(_ fileId: String) {
-        guard deletingFileId == nil else { return }
+        guard detailVerified, deletingFileId == nil else { return }
         deletingFileId = fileId
         errorMessage = nil
         Task {
@@ -420,16 +441,17 @@ struct ProjectKnowledgeSheet: View {
                 errorMessage = sidebarErrorText(err, app.systemText)
             } else {
                 files.removeAll { $0.id == fileId }
-                var next = detail
-                next.files = files
-                next.notes = selectedNotes
-                onDetailUpdated(next)
+                onDetailUpdated { current in
+                    var next = current
+                    next.files = current.files.filter { $0.id != fileId }
+                    return next
+                }
             }
         }
     }
 
-    private func toggleNote(_ note: ChatProjectNote) {
-        guard !savingNotes else { return }
+    private func toggleNote(_ note: ChatProjectNote, requirePagesVerified: Bool = false) {
+        guard detailVerified, !savingNotes, !requirePagesVerified || pagesVerified else { return }
         let exists = selectedNotes.contains { $0.id == note.id }
         if !exists && selectedNotes.count >= MAX_PROJECT_NOTES { return }
         let prev = selectedNotes
@@ -447,10 +469,11 @@ struct ProjectKnowledgeSheet: View {
                 selectedNotes = prev
                 errorMessage = sidebarErrorText(err, app.systemText)
             } else {
-                var updated = detail
-                updated.files = files
-                updated.notes = next
-                onDetailUpdated(updated)
+                onDetailUpdated { current in
+                    var updated = current
+                    updated.notes = next
+                    return updated
+                }
             }
         }
     }

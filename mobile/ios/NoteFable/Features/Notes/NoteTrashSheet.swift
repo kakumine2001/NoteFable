@@ -77,7 +77,7 @@ private struct NoteTrashSheetContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
             NotionButton(L("empty_trash"), kind: .danger) { notes.confirmEmptyTrash(true) }
-                .disabled(trash.busy || (trash.items ?? []).isEmpty)
+                .disabled(trash.busy || !trash.verified || (trash.items ?? []).isEmpty)
             NFGlassContainer {
                 NFGlassIconButton(Lucide.x, label: L("close_trash"), size: 36, iconSize: 16) { notes.closeTrash() }
             }
@@ -106,7 +106,7 @@ private struct NoteTrashSheetContent: View {
                 NotionButton(L("cancel")) { notes.confirmEmptyTrash(false) }
                     .disabled(trash.busy)
                 NotionButton(L("empty_trash"), kind: .danger) { notes.emptyTrash() }
-                    .disabled(trash.busy)
+                    .disabled(trash.busy || !trash.verified)
             }
         }
         .padding(.horizontal, 14)
@@ -140,7 +140,7 @@ private struct NoteTrashSheetContent: View {
                             .padding(.vertical, 24)
                     } else {
                         ForEach(items) { item in
-                            NoteTrashRow(item: item, confirming: trash.confirmId == item.id, busy: trash.busy)
+                            NoteTrashRow(item: item, confirming: trash.confirmId == item.id, busy: trash.busy || !trash.verified)
                         }
                     }
                 } else {

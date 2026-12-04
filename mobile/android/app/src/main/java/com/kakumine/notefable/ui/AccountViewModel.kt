@@ -102,8 +102,36 @@ class AccountViewModel(
     // 资料和照片按发出的顺序一个一个送（Mutex 先到先得），旧的回复不会盖掉新的编辑；退出前也等它们送完。
     private val saves = Mutex()
 
+    // 设置弹窗（方案与用量、自定义指令）的仅内存 SWR 缓存，按当前身份隔离，换身份立即清空。
+    private var settingsCacheGen = 0
+    private var settingsIdentityKey: String? = null
+    private var planMutationSeq = 0
+    private var instructionsMutationSeq = 0
+    private var cachedPlan: PlanInfo? = null
+    private var cachedCustomInstructions: String? = null
+
     init {
         refresh()
+    }
+
+    private fun identityKeyOf(user: AccountUser?): String =
+        user?.let { "user:${it.email ?: it.googleName ?: ""}" } ?: "guest"
+
+    fun cachedPlan(): PlanInfo? = cachedPlan
+
+    fun cachedCustomInstructions(): String? = cachedCustomInstructions
+
+    fun invalidateCachedPlan() {
+        planMutationSeq++
+        cachedPlan = null
+    }
+
+    fun clearSettingsCache() {
+        settingsCacheGen++
+        planMutationSeq++
+        instructionsMutationSeq++
+        cachedPlan = null
+        cachedCustomInstructions = null
     }
 
     private fun publish() {
@@ -112,6 +140,11 @@ class AccountViewModel(
     }
 
     private fun setConfirmed(user: AccountUser?) {
+        val nextKey = identityKeyOf(user)
+        if (settingsIdentityKey != null && settingsIdentityKey != nextKey) {
+            clearSettingsCache()
+        }
+        settingsIdentityKey = nextKey
         confirmed = user
         if (user == null) pending.clear()
         publish()
@@ -244,6 +277,7 @@ class AccountViewModel(
         if (failure != null) return failure
         runCatching { clearDeviceChoice() }
         _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
+        clearSettingsCache()
         setConfirmed(null)
         refresh()
         return null
@@ -259,6 +293,7 @@ class AccountViewModel(
                 runCatching { clearDeviceChoice() }
                 runCatching { backend.signOut() }
                 _state.update { it.copy(profileError = null, photoError = null, uploading = false) }
+                clearSettingsCache()
                 setConfirmed(null)
                 onSignedOut()
                 refresh()
@@ -345,31 +380,55 @@ class AccountViewModel(
     }
 
     /** 设置窗口打开时读方案和本期用量（网页 PlanSettings 的 loadPlan）。 */
-    suspend fun loadPlan(): Result<PlanInfo> = try {
-        Result.success(profile.plan())
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Throwable) {
-        Result.failure(error)
+    suspend fun loadPlan(): Result<PlanInfo> {
+        val gen = settingsCacheGen
+        val seqAtStart = planMutationSeq
+        return try {
+            val plan = profile.plan()
+            if (gen == settingsCacheGen && seqAtStart == planMutationSeq && _state.value.user != null) {
+                cachedPlan = plan
+            }
+            Result.success(plan)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
     }
 
     /** 设置窗口打开时读自定义指令（没有设置时是空字符串）。失败时把原因交给界面显示。 */
-    suspend fun loadCustomInstructions(): Result<String> = try {
-        Result.success(profile.customInstructions() ?: "")
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Throwable) {
-        Result.failure(error)
+    suspend fun loadCustomInstructions(): Result<String> {
+        val gen = settingsCacheGen
+        val seqAtStart = instructionsMutationSeq
+        return try {
+            val text = profile.customInstructions() ?: ""
+            if (gen == settingsCacheGen && seqAtStart == instructionsMutationSeq && _state.value.user != null) {
+                cachedCustomInstructions = text
+            }
+            Result.success(text)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
     }
 
     /** 保存自定义指令（网页 SettingsDialog.save：发去掉首尾空白后的文字）。成功返回 null，失败返回原因。 */
-    suspend fun saveCustomInstructions(text: String): Throwable? = try {
-        profile.saveCustomInstructions(text.trim())
-        null
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Throwable) {
-        error
+    suspend fun saveCustomInstructions(text: String): Throwable? {
+        val gen = settingsCacheGen
+        val trimmed = text.trim()
+        return try {
+            profile.saveCustomInstructions(trimmed)
+            if (gen == settingsCacheGen && _state.value.user != null) {
+                instructionsMutationSeq++
+                cachedCustomInstructions = trimmed
+            }
+            null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            error
+        }
     }
 
     fun showPhotoError(error: PhotoError?) = _state.update { it.copy(photoError = error) }

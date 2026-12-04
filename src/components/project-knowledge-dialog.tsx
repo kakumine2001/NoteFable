@@ -7,6 +7,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, PROJECT_FILE_ACCEPT } from "@/lib/chat-project-meta";
 import { formatUploadSize } from "@/lib/client-files";
+import { getCachedWorkspacePages, getDialogCacheEpoch, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { MAX_PROJECT_NOTES, type ChatProjectDetail, type ChatProjectFileSummary, type ChatProjectSummary } from "@/types/chat";
@@ -48,6 +49,7 @@ function formatShortTime(iso: string | undefined, localeTag: string) {
 export function ProjectKnowledgeDialog({
   project,
   detail,
+  detailVerified = true,
   onClose,
   onDetailUpdated,
   onProjectSaved,
@@ -55,8 +57,9 @@ export function ProjectKnowledgeDialog({
 }: {
   project: ChatProjectSummary;
   detail: ChatProjectDetail;
+  detailVerified?: boolean;
   onClose: () => void;
-  onDetailUpdated: (next: ChatProjectDetail) => void;
+  onDetailUpdated: (updater: (prev: ChatProjectDetail) => ChatProjectDetail, epoch: number) => void;
   onProjectSaved: (summary: ChatProjectSummary) => void;
   onOpenNote?: (noteId: string) => void;
 }) {
@@ -64,9 +67,17 @@ export function ProjectKnowledgeDialog({
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const syncKey = `${detail.id}:${detailVerified ? "1" : "0"}`;
+  const [syncedKey, setSyncedKey] = useState(syncKey);
   const [files, setFiles] = useState<ChatProjectFileSummary[]>(detail.files ?? []);
   const [selectedNotes, setSelectedNotes] = useState<NoteRef[]>(detail.notes);
-  const [allPages, setAllPages] = useState<NoteRef[] | null>(null);
+  if (syncedKey !== syncKey) {
+    setSyncedKey(syncKey);
+    setFiles(detail.files ?? []);
+    setSelectedNotes(detail.notes);
+  }
+  const [allPages, setAllPages] = useState<NoteRef[] | null>(() => getCachedWorkspacePages());
+  const [pagesVerified, setPagesVerified] = useState(false);
   const [pagesFailed, setPagesFailed] = useState(false);
   const [showPagePicker, setShowPagePicker] = useState(false);
   const [filter, setFilter] = useState("");
@@ -83,23 +94,29 @@ export function ProjectKnowledgeDialog({
   useEffect(() => { ref.current?.showModal(); }, []);
 
   useEffect(() => {
-    if (!showPagePicker || allPages !== null || pagesFailed) return;
+    if (!showPagePicker || pagesVerified || pagesFailed) return;
     const controller = new AbortController();
+    const epoch = getDialogCacheEpoch();
     void fetch("/api/pages", { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
         const data = await readJson(res);
         if (controller.signal.aborted) return;
         if (!res.ok || !Array.isArray(data.pages)) throw new Error(typeof data.error === "string" ? data.error : msg("Could not load your pages."));
-        setAllPages((data.pages as NoteRef[]).map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt })));
+        const live = (data.pages as NoteRef[]).map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt }));
+        setCachedWorkspacePages(live, epoch);
+        setAllPages(live);
+        setPagesVerified(true);
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
+          setAllPages(null);
+          setPagesVerified(false);
           setPagesFailed(true);
           setError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
         }
       });
     return () => controller.abort();
-  }, [showPagePicker, allPages, pagesFailed]);
+  }, [showPagePicker, pagesVerified, pagesFailed]);
 
   const selectedIds = useMemo(() => new Set(selectedNotes.map((n) => n.id)), [selectedNotes]);
   const notesFull = selectedNotes.length >= MAX_PROJECT_NOTES;
@@ -112,6 +129,7 @@ export function ProjectKnowledgeDialog({
   }, [allPages, filter, t]);
 
   async function handleFileUpload(fileList: FileList | null) {
+    if (!detailVerified) return;
     const file = fileList?.[0];
     if (!file) return;
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -123,6 +141,7 @@ export function ProjectKnowledgeDialog({
       setError(t("Projects can have at most {max} files.", { max: MAX_PROJECT_FILES }));
       return;
     }
+    const epoch = getDialogCacheEpoch();
     setUploading(true);
     setError("");
     try {
@@ -132,9 +151,8 @@ export function ProjectKnowledgeDialog({
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not upload the file. Please try again."));
       const created = data.file as ChatProjectFileSummary;
-      const nextFiles = [...files, created];
-      setFiles(nextFiles);
-      onDetailUpdated({ ...detail, notes: selectedNotes, files: nextFiles });
+      setFiles((prev) => [...prev, created]);
+      onDetailUpdated((prev) => ({ ...prev, files: [...(prev.files ?? []), created] }), epoch);
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not upload the file. Please try again."));
@@ -144,16 +162,16 @@ export function ProjectKnowledgeDialog({
   }
 
   async function handleRemoveFile(fileId: string) {
-    if (deletingFileId) return;
+    if (!detailVerified || deletingFileId) return;
+    const epoch = getDialogCacheEpoch();
     setDeletingFileId(fileId);
     setError("");
     try {
       const res = await fetch(`/api/chat-projects/${project.id}/files/${fileId}`, { method: "DELETE" });
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not remove the file."));
-      const nextFiles = files.filter((item) => item.id !== fileId);
-      setFiles(nextFiles);
-      onDetailUpdated({ ...detail, notes: selectedNotes, files: nextFiles });
+      setFiles((prev) => prev.filter((item) => item.id !== fileId));
+      onDetailUpdated((prev) => ({ ...prev, files: (prev.files ?? []).filter((item) => item.id !== fileId) }), epoch);
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not remove the file."));
@@ -163,6 +181,8 @@ export function ProjectKnowledgeDialog({
   }
 
   async function persistNotes(nextNotes: NoteRef[]) {
+    if (!detailVerified) return;
+    const epoch = getDialogCacheEpoch();
     setSavingNotes(true);
     setError("");
     try {
@@ -174,7 +194,7 @@ export function ProjectKnowledgeDialog({
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project settings. Please try again."));
       setSelectedNotes(nextNotes);
-      onDetailUpdated({ ...detail, notes: nextNotes, files });
+      onDetailUpdated((prev) => ({ ...prev, notes: nextNotes }), epoch);
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not save the project settings. Please try again."));
@@ -183,8 +203,8 @@ export function ProjectKnowledgeDialog({
     }
   }
 
-  function togglePage(page: NoteRef) {
-    if (savingNotes) return;
+  function togglePage(page: NoteRef, requirePagesVerified = false) {
+    if (!detailVerified || savingNotes || (requirePagesVerified && !pagesVerified)) return;
     const exists = selectedIds.has(page.id);
     if (!exists && notesFull) return;
     const nextNotes = exists ? selectedNotes.filter((item) => item.id !== page.id) : [...selectedNotes, page];
@@ -229,7 +249,7 @@ export function ProjectKnowledgeDialog({
             <button
               type="button"
               className="project-add-source-card"
-              disabled={uploading || filesFull}
+              disabled={!detailVerified || uploading || filesFull}
               onClick={() => fileInputRef.current?.click()}
             >
               <span className="project-add-source-icon is-upload">
@@ -282,7 +302,7 @@ export function ProjectKnowledgeDialog({
                     return (
                       <li key={page.id}>
                         <label className={`project-settings-option${checked ? " is-selected" : ""}${blocked ? " is-disabled" : ""}`}>
-                          <input type="checkbox" checked={checked} disabled={savingNotes || blocked} onChange={() => togglePage(page)} />
+                          <input type="checkbox" checked={checked} disabled={!detailVerified || !pagesVerified || savingNotes || blocked} onChange={() => togglePage(page, true)} />
                           <span className="project-settings-note-icon" aria-hidden="true">
                             <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
                           </span>
@@ -334,7 +354,7 @@ export function ProjectKnowledgeDialog({
                     <button
                       type="button"
                       className="notion-row-action hover:text-[#b91c1c]"
-                      disabled={deletingFileId === file.id}
+                      disabled={!detailVerified || deletingFileId === file.id}
                       aria-label={t("Remove {title}", { title: file.filename })}
                       onClick={() => void handleRemoveFile(file.id)}
                     >
@@ -370,7 +390,7 @@ export function ProjectKnowledgeDialog({
                     <button
                       type="button"
                       className="notion-row-action hover:text-[#b91c1c]"
-                      disabled={savingNotes}
+                      disabled={!detailVerified || savingNotes}
                       aria-label={t("Remove {title}", { title: note.title || t("Untitled") })}
                       onClick={() => togglePage(note)}
                     >

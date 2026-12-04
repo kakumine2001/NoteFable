@@ -157,6 +157,8 @@ fun ChatScreen(
     onRevealDone: (Long) -> Unit = {},
     /** 添加笔记窗口打开时读自己的笔记列表（GET /api/pages）。 */
     loadNotes: suspend () -> List<ChatProjectNote> = { emptyList() },
+    /** 已加载的工作区页面快照（打开「添加页面」时按需读取并后台刷新）。 */
+    cachedNotes: () -> List<ChatProjectNote>? = { null },
     recentNotes: List<NotePageSummary> = emptyList(),
     onToggleRecentNote: (ChatProjectNote) -> Unit = {},
     onAttachPages: (List<ChatProjectNote>) -> Unit = {},
@@ -375,6 +377,7 @@ fun ChatScreen(
             loadNotes = loadNotes,
             onClose = { pagesOpen = false },
             onAttach = onAttachPages,
+            initialPages = cachedNotes,
         )
     }
 }

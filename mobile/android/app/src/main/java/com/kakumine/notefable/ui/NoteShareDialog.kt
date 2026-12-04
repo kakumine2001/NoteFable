@@ -77,21 +77,27 @@ fun NoteShareDialog(
     val loadFailed = stringResource(R.string.share_load_failed)
     val updateFailed = stringResource(R.string.share_update_failed)
 
-    var share by remember(pageId) { mutableStateOf<NoteShareState?>(null) }
-    var draftIncludeSubpages by remember(pageId) { mutableStateOf(true) }
-    var loading by remember(pageId) { mutableStateOf(true) }
+    val cached = remember(pageId) { vm.cachedShare(pageId) }
+    var share by remember(pageId) { mutableStateOf(cached) }
+    var draftIncludeSubpages by remember(pageId) { mutableStateOf(cached?.includeSubpages ?: true) }
+    var loading by remember(pageId) { mutableStateOf(cached == null) }
+    var verified by remember(pageId) { mutableStateOf(false) }
     var busy by remember(pageId) { mutableStateOf(false) }
     var error by remember(pageId) { mutableStateOf<String?>(null) }
     var copiedKey by remember(pageId) { mutableStateOf<String?>(null) }
+    val controlsDisabled = busy || !verified
 
     LaunchedEffect(pageId) {
-        loading = true
+        if (share == null) loading = true
         error = null
         try {
             val loaded = vm.loadShare(pageId)
             share = loaded
+            verified = true
             draftIncludeSubpages = loaded.includeSubpages
         } catch (e: Exception) {
+            share = null
+            verified = false
             error = e.message?.takeIf { it.isNotBlank() }?.let { systemText.localize(it) } ?: loadFailed
         } finally {
             loading = false
@@ -99,7 +105,7 @@ fun NoteShareDialog(
     }
 
     fun save(patch: NoteSharePatch) {
-        if (busy) return
+        if (controlsDisabled) return
         scope.launch {
             busy = true
             error = null
@@ -178,6 +184,7 @@ fun NoteShareDialog(
                                 ShareUrlRow(
                                     url = inheritedUrl,
                                     copied = copiedKey == "inherited",
+                                    enabled = verified,
                                     onCopy = { copyUrl(inheritedUrl, "inherited") },
                                     onOpen = { runCatching { uriHandler.openUri(inheritedUrl) } },
                                 )
@@ -185,7 +192,7 @@ fun NoteShareDialog(
                             ShareSwitchRow(
                                 label = stringResource(R.string.share_exclude_from_parent),
                                 checked = s.excludeFromParent,
-                                enabled = !busy,
+                                enabled = !controlsDisabled,
                                 onToggle = { save(NoteSharePatch(excludeFromParent = !s.excludeFromParent)) },
                             )
                         }
@@ -193,7 +200,7 @@ fun NoteShareDialog(
                         ShareSwitchRow(
                             label = stringResource(R.string.share_exclude_from_parent),
                             checked = s.excludeFromParent,
-                            enabled = !busy,
+                            enabled = !controlsDisabled,
                             onToggle = { save(NoteSharePatch(excludeFromParent = !s.excludeFromParent)) },
                         )
                     }
@@ -216,7 +223,7 @@ fun NoteShareDialog(
                         if (!leaf) ShareSwitchRow(
                             label = stringResource(R.string.share_include_subpages),
                             checked = draftIncludeSubpages,
-                            enabled = !busy,
+                            enabled = !controlsDisabled,
                             onToggle = { draftIncludeSubpages = !draftIncludeSubpages },
                         )
                         Box(
@@ -224,8 +231,8 @@ fun NoteShareDialog(
                                 .fillMaxWidth()
                                 .height(38.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(if (busy) Sm.Text.copy(alpha = 0.5f) else Sm.Text)
-                                .clickable(enabled = !busy) { save(NoteSharePatch(enabled = true, includeSubpages = draftIncludeSubpages)) }
+                                .background(if (controlsDisabled) Sm.Text.copy(alpha = 0.5f) else Sm.Text)
+                                .clickable(enabled = !controlsDisabled) { save(NoteSharePatch(enabled = true, includeSubpages = draftIncludeSubpages)) }
                                 .semantics { role = Role.Button },
                             Alignment.Center,
                         ) {
@@ -242,6 +249,7 @@ fun NoteShareDialog(
                             ShareUrlRow(
                                 url = url,
                                 copied = copiedKey == "own",
+                                enabled = verified,
                                 onCopy = { copyUrl(url, "own") },
                                 onOpen = { runCatching { uriHandler.openUri(url) } },
                             )
@@ -249,7 +257,7 @@ fun NoteShareDialog(
                         if (!leaf) ShareSwitchRow(
                             label = stringResource(R.string.share_include_subpages),
                             checked = s.includeSubpages,
-                            enabled = !busy,
+                            enabled = !controlsDisabled,
                             onToggle = { save(NoteSharePatch(includeSubpages = !s.includeSubpages)) },
                         )
                         Box(Modifier.fillMaxWidth().height(1.dp).background(Sm.Border))
@@ -274,7 +282,7 @@ fun NoteShareDialog(
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(if (selected) Sm.Hover else Color.White)
                                             .border(1.dp, if (selected) Sm.Text else Sm.BorderStrong, RoundedCornerShape(6.dp))
-                                            .clickable(enabled = !busy) {
+                                            .clickable(enabled = !controlsDisabled) {
                                                 val nextIso = millis?.let { Instant.ofEpochMilli(System.currentTimeMillis() + it).toString() }
                                                 save(NoteSharePatch(setExpiresAt = true, expiresAt = nextIso))
                                             }
@@ -295,7 +303,7 @@ fun NoteShareDialog(
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color.White)
                                         .border(1.dp, Sm.BorderStrong, RoundedCornerShape(6.dp))
-                                        .clickable(enabled = !busy) {
+                                        .clickable(enabled = !controlsDisabled) {
                                             pickCustomExpiry(context, s.expiresAt) { iso ->
                                                 save(NoteSharePatch(setExpiresAt = true, expiresAt = iso))
                                             }
@@ -318,7 +326,7 @@ fun NoteShareDialog(
                                     .heightIn(min = 34.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .border(1.dp, Sm.BorderStrong, RoundedCornerShape(6.dp))
-                                    .clickable(enabled = !busy) { save(NoteSharePatch(enabled = false)) }
+                                    .clickable(enabled = !controlsDisabled) { save(NoteSharePatch(enabled = false)) }
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                                 Alignment.Center,
                             ) {
@@ -337,7 +345,7 @@ fun NoteShareDialog(
 }
 
 @Composable
-private fun ShareUrlRow(url: String, copied: Boolean, onCopy: () -> Unit, onOpen: () -> Unit) {
+private fun ShareUrlRow(url: String, copied: Boolean, enabled: Boolean, onCopy: () -> Unit, onOpen: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             Modifier
@@ -357,13 +365,18 @@ private fun ShareUrlRow(url: String, copied: Boolean, onCopy: () -> Unit, onOpen
                 .clip(RoundedCornerShape(6.dp))
                 .border(1.dp, Sm.BorderStrong, RoundedCornerShape(6.dp))
                 .background(Color.White)
-                .clickable(onClick = onCopy)
+                .clickable(enabled = enabled, onClick = onCopy)
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            LucideIcon(if (copied) Lucide.Check else Lucide.Copy, 14.dp, Sm.Text)
-            Text(stringResource(if (copied) R.string.answer_copied else R.string.share_copy_link), color = Sm.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            LucideIcon(if (copied) Lucide.Check else Lucide.Copy, 14.dp, if (enabled) Sm.Text else Sm.Muted)
+            Text(
+                stringResource(if (copied) R.string.answer_copied else R.string.share_copy_link),
+                color = if (enabled) Sm.Text else Sm.Muted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
         }
         val openDesc = stringResource(R.string.share_open_link)
         Box(
@@ -372,7 +385,7 @@ private fun ShareUrlRow(url: String, copied: Boolean, onCopy: () -> Unit, onOpen
                 .clip(RoundedCornerShape(6.dp))
                 .border(1.dp, Sm.BorderStrong, RoundedCornerShape(6.dp))
                 .background(Color.White)
-                .clickable(onClick = onOpen)
+                .clickable(enabled = enabled, onClick = onOpen)
                 .semantics { contentDescription = openDesc; role = Role.Button },
             Alignment.Center,
         ) {

@@ -71,8 +71,19 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
         AppIconSync(appIcon, AccountApi(api.http), memory)
     }
 
+    /** Google Play 订阅回执确认后清理账号里的方案缓存（NoteFableRoot 绑定到 AccountViewModel）。 */
+    internal var onPlanInvalidated: (() -> Unit)? = null
+
     /** Pro 的 Google Play 订阅（data/PlayBilling.kt）。购买结果回来时打开它的界面可能已经关了，所以放在 App 里。 */
-    val playBilling: PlayBilling by lazy { PlayBilling(this, scope) { token -> AccountApi(api.http).claimPlayPurchase(token) } }
+    val playBilling: PlayBilling by lazy {
+        PlayBilling(this, scope) { token ->
+            try {
+                AccountApi(api.http).claimPlayPurchase(token)
+            } finally {
+                onPlanInvalidated?.invoke()
+            }
+        }
+    }
 
     /** App 级的协程作用域（主线程）：不该随界面离开而取消的事（提案的应用 / 放弃、图片下载）。 */
     val scope: CoroutineScope = MainScope()

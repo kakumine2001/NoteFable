@@ -23,6 +23,7 @@ import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { projectFileTag, ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
 import { formatUploadSize } from "@/lib/client-files";
+import { getCachedProjectDetail, getDialogCacheEpoch, invalidateCachedProjectDetail, setCachedProjectDetail } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { MAX_PROJECT_INSTRUCTIONS, type ChatProjectDetail, type ChatProjectSummary, type Session } from "@/types/chat";
@@ -87,16 +88,31 @@ function DeleteProjectDialog({
   );
 }
 
+export function applyProjectDetailUpdate(
+  prev: ChatProjectDetail | null,
+  projectId: string,
+  updater: ChatProjectDetail | ((current: ChatProjectDetail) => ChatProjectDetail),
+  epoch: number,
+): ChatProjectDetail | null {
+  const base = prev?.id === projectId ? prev : getCachedProjectDetail(projectId);
+  if (!base && typeof updater === "function") return prev;
+  const next = typeof updater === "function" ? updater(base!) : updater;
+  setCachedProjectDetail(next, epoch);
+  return next;
+}
+
 function InstructionsDialog({
   project,
   initial,
+  detailVerified = true,
   onClose,
   onSaved,
 }: {
   project: ChatProjectSummary;
   initial: string;
+  detailVerified?: boolean;
   onClose: () => void;
-  onSaved: (instructions: string | null, summary: ChatProjectSummary) => void;
+  onSaved: (instructions: string | null, summary: ChatProjectSummary, epoch: number) => void;
 }) {
   const t = useT();
   const titleId = useId();
@@ -109,7 +125,8 @@ function InstructionsDialog({
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !detailVerified) return;
+    const epoch = getDialogCacheEpoch();
     setBusy(true);
     setError("");
     try {
@@ -121,7 +138,7 @@ function InstructionsDialog({
       const data: Record<string, unknown> = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project settings. Please try again."));
       const summary = (data.project as ChatProjectSummary | undefined) ?? { ...project, hasInstructions: Boolean(text.trim()) };
-      onSaved(text.trim() || null, summary);
+      onSaved(text.trim() || null, summary, epoch);
       onClose();
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not save the project settings. Please try again."));
@@ -153,7 +170,7 @@ function InstructionsDialog({
           autoFocus
           value={text}
           maxLength={MAX_PROJECT_INSTRUCTIONS}
-          disabled={busy}
+          disabled={busy || !detailVerified}
           className="project-settings-textarea !mt-0"
           placeholder={t("Example: Help me write Japanese business emails. Keep a polite tone and answer with a short draft first.")}
           onChange={(event) => setText(event.target.value)}
@@ -161,7 +178,7 @@ function InstructionsDialog({
         {error && <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>}
         <div className="mt-1 flex justify-end gap-2">
           <button type="button" disabled={busy} className="notion-button" onClick={onClose}>{t("Cancel")}</button>
-          <button type="submit" disabled={busy} className="notion-button notion-button-primary">{busy ? t("Saving…") : t("Save")}</button>
+          <button type="submit" disabled={busy || !detailVerified} className="notion-button notion-button-primary">{busy ? t("Saving…") : t("Save")}</button>
         </div>
       </form>
     </dialog>
@@ -188,7 +205,8 @@ export function ProjectHub({
   onOpenOverview: () => void;
 }) {
   const { t, tag } = useI18n();
-  const [loadedDetail, setLoadedDetail] = useState<ChatProjectDetail | null>(null);
+  const [loadedDetail, setLoadedDetail] = useState<ChatProjectDetail | null>(() => getCachedProjectDetail(project.id));
+  const [verifiedProjectId, setVerifiedProjectId] = useState<string | null>(null);
   const [loadFailure, setLoadFailure] = useState<{ projectId: string; message: string } | null>(null);
   const [tab, setTab] = useState<"chats" | "knowledge">("chats");
   const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "edit" | "delete">(null);
@@ -197,23 +215,36 @@ export function ProjectHub({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const detail = loadedDetail?.id === project.id ? loadedDetail : null;
   const loadError = loadFailure?.projectId === project.id ? loadFailure.message : "";
+  const detail = loadError ? null : (loadedDetail?.id === project.id ? loadedDetail : getCachedProjectDetail(project.id));
+  const detailVerified = verifiedProjectId === project.id;
   const loading = !detail && !loadError;
-  const setDetail = setLoadedDetail;
+  const updateDetail = (
+    updater: ChatProjectDetail | ((prev: ChatProjectDetail) => ChatProjectDetail),
+    epoch: number,
+  ) => {
+    setLoadedDetail((prev) => applyProjectDetailUpdate(prev, project.id, updater, epoch));
+  };
 
   useEffect(() => {
     const controller = new AbortController();
+    const epoch = getDialogCacheEpoch();
     void fetch(`/api/chat-projects/${project.id}`, { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
         if (controller.signal.aborted) return;
         if (!res.ok || !data.project) throw new Error(typeof data.error === "string" ? data.error : msg("Could not load the project settings."));
+        const fresh = data.project as ChatProjectDetail;
+        setCachedProjectDetail(fresh, epoch);
         setLoadFailure(null);
-        setLoadedDetail(data.project as ChatProjectDetail);
+        setLoadedDetail(fresh);
+        setVerifiedProjectId(project.id);
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
+          setLoadedDetail(null);
+          setVerifiedProjectId(null);
+          setSheet((current) => (current === "instructions" || current === "knowledge" ? null : current));
           setLoadFailure({
             projectId: project.id,
             message: reason instanceof Error && reason.message ? reason.message : msg("Could not load the project settings."),
@@ -257,6 +288,7 @@ export function ProjectHub({
     try {
       const ok = await onDeleteProject(project.id);
       if (ok) {
+        invalidateCachedProjectDetail(project.id);
         setSheet(null);
         onOpenOverview();
       }
@@ -458,11 +490,13 @@ export function ProjectHub({
 
       {sheet === "instructions" && detail && (
         <InstructionsDialog
+          key={detailVerified ? "verified" : "cached"}
           project={project}
           initial={detail.instructions ?? ""}
+          detailVerified={detailVerified}
           onClose={() => setSheet(null)}
-          onSaved={(nextInstructions, summary) => {
-            setDetail({ ...detail, instructions: nextInstructions });
+          onSaved={(nextInstructions, summary, epoch) => {
+            updateDetail((prev) => ({ ...prev, instructions: nextInstructions }), epoch);
             onProjectSaved(summary);
           }}
         />
@@ -472,8 +506,9 @@ export function ProjectHub({
         <ProjectKnowledgeDialog
           project={project}
           detail={detail}
+          detailVerified={detailVerified}
           onClose={() => setSheet(null)}
-          onDetailUpdated={(next) => setDetail(next)}
+          onDetailUpdated={(updater, epoch) => updateDetail(updater, epoch)}
           onProjectSaved={onProjectSaved}
           onOpenNote={onOpenNote}
         />
@@ -484,9 +519,13 @@ export function ProjectHub({
           project={project}
           onClose={() => setSheet(null)}
           onSave={async (payload) => {
+            const epoch = getDialogCacheEpoch();
             const saved = await onUpdateProject(project.id, payload);
-            if (saved && detail) {
-              setDetail({ ...detail, name: saved.name, description: saved.description ?? null, icon: saved.icon ?? null, color: saved.color ?? null });
+            if (saved) {
+              updateDetail(
+                (prev) => ({ ...prev, name: saved.name, description: saved.description ?? null, icon: saved.icon ?? null, color: saved.color ?? null }),
+                epoch,
+              );
             }
             return Boolean(saved);
           }}

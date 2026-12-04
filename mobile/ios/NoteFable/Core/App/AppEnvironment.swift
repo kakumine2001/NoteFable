@@ -103,7 +103,10 @@ final class AppEnvironment {
     private(set) var identityGeneration = 0
     private(set) var appleBillingGeneration = 0
 
-    func onAppleBillingChanged() { appleBillingGeneration += 1 }
+    func onAppleBillingChanged() {
+        account.invalidateCachedPlan()
+        appleBillingGeneration += 1
+    }
 
     /// 安装包配了 Google 登录（Info.plist 的 `GIDClientID`）。
     var googleSignInConfigured: Bool { config.googleIOSClientId != nil }
@@ -239,8 +242,16 @@ final class AppEnvironment {
         account = AccountViewModel(
             backend: api, profile: accountApi, requestGoogleIdToken: config.googleIOSClientId == nil ? nil : forward
         )
-        notes = NotesViewModel(backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi)
-        sidebar = SidebarViewModel(sessions: sessionsApi, projectsApi: projectsApi, chat: chat)
+        let notes = NotesViewModel(backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi)
+        self.notes = notes
+        let sidebar = SidebarViewModel(
+            sessions: sessionsApi,
+            projectsApi: projectsApi,
+            chat: chat,
+            workspacePages: { [weak notes] in notes?.cachedPickerPages() }
+        )
+        self.sidebar = sidebar
+        notes.onPagesTrashedSidebar = { [weak sidebar] ids in sidebar?.onPagesTrashed(ids) }
         // 在抽屉里给聊天换图标后立刻关掉时，写入可能晚于抽屉关闭的通知。
         chat.onSessionIconSaved = { [weak self] in self?.editorBridge?.refreshBacklinks() }
         // 常驻侧栏里给聊天改名或删除时不会关闭抽屉，写入成功后直接让打开着的笔记重读反向链接。
@@ -294,6 +305,7 @@ final class AppEnvironment {
 
     /// 登录、退出、删除账号成功之后调用：聊天、笔记、侧栏按新身份重新加载。
     func onIdentityChanged() {
+        account.clearSettingsCache()
         chat.onIdentityChanged()
         notes.onIdentityChanged()
         sidebar.onIdentityChanged()

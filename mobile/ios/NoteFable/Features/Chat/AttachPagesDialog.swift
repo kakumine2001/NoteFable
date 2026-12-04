@@ -37,7 +37,10 @@ private struct AttachPagesDialogModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.nfPanel(isPresented: $isPresented, style: Self.panelStyle) {
-            AttachPagesDialogBody(initial: app.chat.state.attachedPages) {
+            AttachPagesDialogBody(
+                initial: app.chat.state.attachedPages,
+                cachedPages: app.notes.cachedPickerPages()
+            ) {
                 isPresented = false
             }
         }
@@ -58,8 +61,9 @@ private struct AttachPagesDialogBody: View {
     @State private var headerHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
 
-    init(initial: [ChatProjectNote], onClose: @escaping () -> Void) {
+    init(initial: [ChatProjectNote], cachedPages: [ChatProjectNote]? = nil, onClose: @escaping () -> Void) {
         self.onClose = onClose
+        _pages = State(initialValue: cachedPages)
         _selected = State(initialValue: initial)
     }
 
@@ -80,13 +84,18 @@ private struct AttachPagesDialogBody: View {
     }
 
     private func load() async {
+        let owner = app.notes.identityGeneration
         do {
             let live = try await app.api.notes().pages.map { ChatProjectNote(page: $0) }
+            guard !Task.isCancelled else { return }
+            app.notes.cachePickerPages(live, owner: owner)
             pages = live
             selected = refreshAttachedPages(selected, live)
+            loadError = nil
         } catch is CancellationError {
             return
         } catch {
+            pages = nil
             loadError = SidebarError.of(error, "sb_err_load_your_notes")
         }
     }

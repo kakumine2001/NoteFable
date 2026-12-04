@@ -7,6 +7,7 @@ import "@/components/chat-project-settings.css";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { getCachedWorkspacePages, getDialogCacheEpoch, mergeAttachPagesRefresh, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage } from "@/types/chat";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -25,7 +26,10 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [attempt, setAttempt] = useState(0);
-  const [pages, setPages] = useState<AttachedPage[] | null>(null);
+  const [pages, setPages] = useState<AttachedPage[] | null>(() => {
+    const cached = getCachedWorkspacePages();
+    return cached ? cached.map(({ id, kind, title, icon }) => ({ id, kind, title, icon: icon ?? null })) : null;
+  });
   const [loadError, setLoadError] = useState("");
   const [selected, setSelected] = useState<AttachedPage[]>(initial);
   const [filter, setFilter] = useState("");
@@ -34,6 +38,7 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
 
   useEffect(() => {
     const controller = new AbortController();
+    const epoch = getDialogCacheEpoch();
     void fetch("/api/pages", { signal: controller.signal, cache: "no-store" }).then(async (response) => {
       const data: unknown = await response.json().catch(() => null);
       const list = data && typeof data === "object" ? (data as { pages?: unknown }).pages : undefined;
@@ -41,13 +46,19 @@ export function AttachPageDialog({ initial, onClose, onAttach }: {
         const error = data && typeof data === "object" ? (data as { error?: unknown }).error : undefined;
         throw new Error(typeof error === "string" && error ? error : msg("Could not load your pages."));
       }
-      const live = (list as AttachedPage[]).map(({ id, kind, title, icon }) => ({ id, kind, title, icon: icon ?? null }));
+      if (controller.signal.aborted) return;
+      const raw = list as (AttachedPage & { updatedAt?: string })[];
+      setCachedWorkspacePages(raw, epoch);
+      const live = raw.map(({ id, kind, title, icon }) => ({ id, kind, title, icon: icon ?? null }));
       setPages(live);
+      setLoadError("");
       // 前に選んだノートは今のタイトルに揃える。その後ゴミ箱に入ったノートは外す（送っても断られるため）。
-      const byId = new Map(live.map((page) => [page.id, page]));
-      setSelected((current) => current.flatMap((page) => byId.get(page.id) ?? []));
+      setSelected((current) => mergeAttachPagesRefresh(current, live));
     }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
+      if (!controller.signal.aborted) {
+        setPages(null);
+        setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
+      }
     });
     return () => controller.abort();
   }, [attempt]);

@@ -151,7 +151,7 @@ struct ProjectSettingsDialog: View {
         ProjectSettingsLabel(L("sb_instructions"), count: model.instructionsCount, full: false)
         ProjectInstructionsField(
             text: Binding(get: { model.state.instructions }, set: { model.setInstructions($0) }),
-            enabled: !state.busy,
+            enabled: model.canEdit,
             label: L("sb_instructions"),
             placeholder: L("sb_instructions_placeholder")
         )
@@ -163,7 +163,7 @@ struct ProjectSettingsDialog: View {
             let chips = ProjectChipFlow(spacing: 5.6)
             chips {
                 ForEach(state.selected) { note in
-                    ProjectNoteChip(title: note.title.isEmpty ? untitled : note.title, kind: note.kind, enabled: !state.busy) {
+                    ProjectNoteChip(title: note.title.isEmpty ? untitled : note.title, kind: note.kind, enabled: model.canEdit) {
                         model.toggle(note)
                     }
                 }
@@ -188,7 +188,7 @@ struct ProjectSettingsDialog: View {
                             title: note.title.isEmpty ? untitled : note.title,
                             checked: model.isChecked(note),
                             blocked: model.isBlocked(note),
-                            busy: state.busy
+                            busy: !model.canEdit
                         ) {
                             model.toggle(note)
                         }

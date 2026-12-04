@@ -82,8 +82,10 @@ internal fun ProjectHubBody(
     val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
     val scope = rememberCoroutineScope()
     val untitled = stringResource(R.string.sb_untitled)
-    var detail by remember(project.id) { mutableStateOf<ChatProjectDetail?>(null) }
-    var loading by remember(project.id) { mutableStateOf(true) }
+    val initialDetail = remember(project.id) { sidebar.cachedProjectDetail(project.id) }
+    var detail by remember(project.id) { mutableStateOf(initialDetail) }
+    var detailVerified by remember(project.id) { mutableStateOf(false) }
+    var loading by remember(project.id) { mutableStateOf(initialDetail == null) }
     var loadError by remember(project.id) { mutableStateOf<SidebarError?>(null) }
     var tab by remember(project.id) { mutableStateOf(HubTab.Chats) }
     var sheet by remember(project.id) { mutableStateOf<HubSheet?>(null) }
@@ -91,11 +93,23 @@ internal fun ProjectHubBody(
     var pinBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(project.id) {
-        loading = true
+        if (detail == null) loading = true
+        detailVerified = false
         loadError = null
         sidebar.loadProjectDetail(project.id)
-            .onSuccess { detail = it }
-            .onFailure { loadError = SidebarError.of(it, R.string.sb_err_load_project_settings) }
+            .onSuccess {
+                detail = it
+                detailVerified = true
+                loadError = null
+            }
+            .onFailure {
+                detail = null
+                detailVerified = false
+                if (sheet == HubSheet.Instructions || sheet == HubSheet.Knowledge) {
+                    sheet = null
+                }
+                loadError = SidebarError.of(it, R.string.sb_err_load_project_settings)
+            }
         loading = false
     }
 
@@ -403,6 +417,7 @@ internal fun ProjectHubBody(
             ProjectInstructionsDialog(
                 project = project,
                 initial = currentDetail.instructions ?: "",
+                detailVerified = detailVerified,
                 onClose = { sheet = null },
                 onSave = { nextText ->
                     val err = sidebar.saveProjectSettings(project.id, ProjectSettingsChanges(instructions = nextText, noteIds = null))
@@ -415,9 +430,14 @@ internal fun ProjectHubBody(
             ProjectKnowledgeSheet(
                 project = project,
                 detail = currentDetail,
+                detailVerified = detailVerified,
                 sidebar = sidebar,
                 onClose = { sheet = null },
-                onDetailUpdated = { detail = it },
+                onDetailUpdated = { transform ->
+                    val next = transform(detail ?: currentDetail)
+                    detail = next
+                    sidebar.cacheProjectDetail(next)
+                },
                 onOpenNote = onOpenNote,
             )
         }
@@ -677,10 +697,11 @@ private fun HubTabPill(label: String, count: Int, active: Boolean, onClick: () -
 private fun ProjectInstructionsDialog(
     project: ChatProjectSummary,
     initial: String,
+    detailVerified: Boolean = true,
     onClose: () -> Unit,
     onSave: suspend (String) -> SidebarError?,
 ) {
-    var text by remember(project.id) { mutableStateOf(initial) }
+    var text by remember(project.id, detailVerified) { mutableStateOf(initial) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<SidebarError?>(null) }
     val scope = rememberCoroutineScope()
@@ -726,7 +747,7 @@ private fun ProjectInstructionsDialog(
                 BasicTextField(
                     value = text,
                     onValueChange = { text = clipInstructions(it, MAX_PROJECT_INSTRUCTIONS) },
-                    enabled = !busy,
+                    enabled = !busy && detailVerified,
                     textStyle = TextStyle(color = Sm.Ink, fontSize = 14.sp, lineHeight = 20.sp),
                     cursorBrush = SolidColor(Sm.Blue),
                     modifier = Modifier.fillMaxWidth(),
@@ -739,9 +760,9 @@ private fun ProjectInstructionsDialog(
                 NotionButton(
                     text = stringResource(if (busy) R.string.sb_saving else R.string.save),
                     primary = true,
-                    enabled = !busy,
+                    enabled = !busy && detailVerified,
                     onClick = {
-                        if (busy) return@NotionButton
+                        if (busy || !detailVerified) return@NotionButton
                         busy = true
                         error = null
                         scope.launch {

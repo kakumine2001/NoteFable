@@ -2483,6 +2483,7 @@ fun TrashSheet(
         tonalElevation = 0.dp,
     ) {
         val items = trash.items
+        val actionsDisabled = trash.busy || !trash.verified
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             Row(
                 Modifier.fillMaxWidth().drawBehind { drawRect(Sm.Border, topLeft = Offset(0f, size.height - 1.dp.toPx()), size = Size(size.width, 1.dp.toPx())) }
@@ -2493,7 +2494,7 @@ fun TrashSheet(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.trash), modifier = Modifier.weight(1f), color = Sm.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 NotionButton(stringResource(R.string.empty_trash), onClick = { onConfirmAll(true) }, danger = true, large = true,
-                    enabled = !trash.busy && !items.isNullOrEmpty())
+                    enabled = !actionsDisabled && !items.isNullOrEmpty())
                 Spacer(Modifier.width(8.dp))
                 IconSquare(Lucide.X, 16.dp, 40.dp, stringResource(R.string.close_trash), Sm.Muted, onClick = onClose)
             }
@@ -2517,7 +2518,7 @@ fun TrashSheet(
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.6.dp, Alignment.End)) {
                         NotionButton(stringResource(R.string.cancel), onClick = { onConfirmAll(false) }, enabled = !trash.busy, large = true)
-                        NotionButton(stringResource(R.string.empty_trash), onClick = onEmpty, enabled = !trash.busy, danger = true, large = true)
+                        NotionButton(stringResource(R.string.empty_trash), onClick = onEmpty, enabled = !actionsDisabled, danger = true, large = true)
                     }
                 }
             }
@@ -2537,7 +2538,7 @@ fun TrashSheet(
                         TrashStatus(stringResource(R.string.trash_is_empty))
                     }
                     else -> items.forEach { item ->
-                        TrashRow(item, confirming = trash.confirmId == item.id, busy = trash.busy, onRestore, onConfirmOne, onDeleteForever)
+                        TrashRow(item, confirming = trash.confirmId == item.id, busy = actionsDisabled, onRestore, onConfirmOne, onDeleteForever)
                     }
                 }
             }

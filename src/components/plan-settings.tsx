@@ -5,6 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { AppIcon } from "@/components/app-icon";
 import { useI18n } from "@/components/i18n-provider";
 import { goToBilling, loadPlan, type PlanInfo } from "@/lib/billing-client";
+import { getCachedPlan, getDialogCacheEpoch, getPlanMutationSeq, invalidateCachedPlan, setCachedPlan } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { STORAGE_LIMITS, USAGE_LIMITS, formatStorageSize } from "@/lib/usage-plans";
 
@@ -12,7 +13,8 @@ import { STORAGE_LIMITS, USAGE_LIMITS, formatStorageSize } from "@/lib/usage-pla
 export function PlanSettings() {
   const { t, tag } = useI18n();
   const labelId = useId();
-  const [plan, setPlan] = useState<PlanInfo | null>(null);
+  const [plan, setPlan] = useState<PlanInfo | null>(() => getCachedPlan());
+  const [verified, setVerified] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -20,14 +22,27 @@ export function PlanSettings() {
 
   useEffect(() => {
     const controller = new AbortController();
-    loadPlan({ signal: controller.signal }).then(setPlan).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your plan."));
+    const epoch = getDialogCacheEpoch();
+    const mutationSeq = getPlanMutationSeq();
+    loadPlan({ signal: controller.signal }).then((fresh) => {
+      if (controller.signal.aborted) return;
+      setCachedPlan(fresh, epoch, mutationSeq);
+      setPlan(fresh);
+      setVerified(true);
+      setLoadError("");
+    }).catch((reason: unknown) => {
+      if (controller.signal.aborted) return;
+      setPlan(null);
+      setVerified(false);
+      setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your plan."));
     });
     return () => controller.abort();
   }, [attempt]);
 
   async function open(kind: "checkout" | "portal") {
+    if (!verified || busy) return;
     setBusy(true); setError("");
+    invalidateCachedPlan();
     try {
       await goToBilling(kind);
     } catch (reason) {
@@ -105,7 +120,7 @@ export function PlanSettings() {
             <p className="settings-plan-offer-title"><AppIcon size={17} />{t("NoteFable Pro · ¥{price}/month", { price: plan.priceJpy })}</p>
             <p className="project-settings-help">{t("{chat} messages and {image} image generations a month, and {storage} of storage. Cancel anytime.", { chat: USAGE_LIMITS.pro.chat.toLocaleString(tag), image: USAGE_LIMITS.pro.image, storage: formatStorageSize(STORAGE_LIMITS.pro, tag) })}</p>
             {plan.trialDays > 0 && <p className="project-settings-help">{t("Free for {days} days, then ¥{price}/month. Cancel before the trial ends and you won't be charged.", { days: plan.trialDays, price: plan.priceJpy })}</p>}
-            <button type="button" className="signin-open-button settings-plan-upgrade" disabled={busy} onClick={() => void open("checkout")}>
+            <button type="button" className="signin-open-button settings-plan-upgrade" disabled={busy || !verified} onClick={() => void open("checkout")}>
               {busy ? t("Opening…") : plan.trialDays > 0 ? t("Start {days}-day free trial", { days: plan.trialDays }) : t("Upgrade to Pro")}
             </button>
           </div>
@@ -121,7 +136,7 @@ export function PlanSettings() {
           </a>
         )}
         {plan.canManage && (pro || subscription) && (
-          <button type="button" className="settings-chip settings-plan-manage" disabled={busy} onClick={() => void open("portal")}>
+          <button type="button" className="settings-chip settings-plan-manage" disabled={busy || !verified} onClick={() => void open("portal")}>
             <CreditCard size={14} aria-hidden="true" />{busy && pro ? t("Opening…") : t("Manage subscription")}
           </button>
         )}

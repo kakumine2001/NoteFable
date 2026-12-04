@@ -97,6 +97,7 @@ func planStatusText(_ line: PlanStatusLine, uiLocale: String = AppLanguage.uiLoc
 struct PlanSettingsState: Equatable, Sendable {
     /// 读到的方案；nil 是还没读到（显示"正在加载"）。
     var plan: PlanInfo? = nil
+    var verified = false
     /// 读不到：服务端原句，否则 plan_load_failed；下面是"重试"。
     var loadError: RequestFailure? = nil
 }
@@ -111,9 +112,12 @@ final class PlanSettingsModel {
     @ObservationIgnored private let work = PendingWork()
     @ObservationIgnored private var attempt = 0
 
-    /// - Parameter load: `AccountViewModel.loadPlan`。
-    init(load: @escaping @MainActor () async -> Result<PlanInfo, Error>) {
+    /// - Parameters:
+    ///   - initialPlan: 内存 SWR 缓存中的上次方案；存在时打开即展示并静默刷新。
+    ///   - load: `AccountViewModel.loadPlan`。
+    init(initialPlan: PlanInfo? = nil, load: @escaping @MainActor () async -> Result<PlanInfo, Error>) {
         self.load = load
+        self.state.plan = initialPlan
         reload()
     }
 
@@ -134,9 +138,16 @@ final class PlanSettingsModel {
             let result = await self.load()
             guard current == self.attempt else { return }
             switch result {
-            case .success(let plan): self.state.plan = plan
+            case .success(let plan):
+                self.state.plan = plan
+                self.state.verified = true
+                self.state.loadError = nil
             case .failure(let error):
-                if !(error is CancellationError) { self.state.loadError = RequestFailure(error) }
+                if !(error is CancellationError) {
+                    self.state.plan = nil
+                    self.state.verified = false
+                    self.state.loadError = RequestFailure(error)
+                }
             }
         }
     }

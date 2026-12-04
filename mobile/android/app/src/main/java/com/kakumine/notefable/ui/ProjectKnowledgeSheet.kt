@@ -94,17 +94,19 @@ internal fun ProjectKnowledgeSheet(
     detail: ChatProjectDetail,
     sidebar: SidebarViewModel,
     onClose: () -> Unit,
-    onDetailUpdated: (ChatProjectDetail) -> Unit,
+    onDetailUpdated: ((ChatProjectDetail) -> ChatProjectDetail) -> Unit,
     onOpenNote: (String) -> Unit,
+    detailVerified: Boolean = true,
 ) {
     val context = LocalContext.current
     val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
     val scope = rememberCoroutineScope()
     val untitled = stringResource(R.string.sb_untitled)
 
-    var files by remember(detail.id) { mutableStateOf(detail.files) }
-    var selectedNotes by remember(detail.id) { mutableStateOf(detail.notes) }
-    var allPages by remember { mutableStateOf<List<ChatProjectNote>?>(null) }
+    var files by remember(detail.id, detailVerified) { mutableStateOf(detail.files) }
+    var selectedNotes by remember(detail.id, detailVerified) { mutableStateOf(detail.notes) }
+    var allPages by remember { mutableStateOf(sidebar.cachedPickerPages()) }
+    var pagesVerified by remember { mutableStateOf(false) }
     var pagesLoading by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
@@ -114,11 +116,18 @@ internal fun ProjectKnowledgeSheet(
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(showPicker) {
-        if (!showPicker || allPages != null) return@LaunchedEffect
-        pagesLoading = true
+        if (!showPicker || pagesVerified) return@LaunchedEffect
+        if (allPages == null) pagesLoading = true
         sidebar.loadNotesForPicker()
-            .onSuccess { allPages = it }
-            .onFailure { error = context.getString(R.string.sb_err_load_your_notes) }
+            .onSuccess { live ->
+                allPages = live
+                pagesVerified = true
+            }
+            .onFailure {
+                allPages = null
+                pagesVerified = false
+                error = context.getString(R.string.sb_err_load_your_notes)
+            }
         pagesLoading = false
     }
 
@@ -129,7 +138,7 @@ internal fun ProjectKnowledgeSheet(
     val systemText = rememberSystemText()
 
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || !detailVerified) return@rememberLauncherForActivityResult
         if (files.size >= MAX_PROJECT_FILES) {
             error = fileLimitMsg
             return@rememberLauncherForActivityResult
@@ -152,7 +161,7 @@ internal fun ProjectKnowledgeSheet(
             uploading = false
             if (created != null) {
                 files = files + created
-                onDetailUpdated(detail.copy(files = files, notes = selectedNotes))
+                onDetailUpdated { current -> current.copy(files = current.files.filterNot { it.id == created.id } + created) }
             } else {
                 error = err?.detail?.let { systemText.localize(it) } ?: uploadErrFallback
             }
@@ -160,7 +169,7 @@ internal fun ProjectKnowledgeSheet(
     }
 
     fun removeFile(fileId: String) {
-        if (deletingFileId != null) return
+        if (!detailVerified || deletingFileId != null) return
         deletingFileId = fileId
         error = null
         scope.launch {
@@ -168,15 +177,15 @@ internal fun ProjectKnowledgeSheet(
             deletingFileId = null
             if (err == null) {
                 files = files.filterNot { it.id == fileId }
-                onDetailUpdated(detail.copy(files = files, notes = selectedNotes))
+                onDetailUpdated { current -> current.copy(files = current.files.filterNot { it.id == fileId }) }
             } else {
                 error = err.detail?.let { systemText.localize(it) } ?: deleteErrFallback
             }
         }
     }
 
-    fun toggleNote(note: ChatProjectNote) {
-        if (savingNotes) return
+    fun toggleNote(note: ChatProjectNote, requirePagesVerified: Boolean = false) {
+        if (!detailVerified || savingNotes || (requirePagesVerified && !pagesVerified)) return
         val exists = selectedNotes.any { it.id == note.id }
         if (!exists && selectedNotes.size >= MAX_PROJECT_NOTES) return
         val prev = selectedNotes
@@ -188,7 +197,7 @@ internal fun ProjectKnowledgeSheet(
             val err = sidebar.saveProjectSettings(project.id, ProjectSettingsChanges(instructions = null, noteIds = next.map { it.id }))
             savingNotes = false
             if (err == null) {
-                onDetailUpdated(detail.copy(files = files, notes = next))
+                onDetailUpdated { current -> current.copy(notes = next) }
             } else {
                 selectedNotes = prev
                 error = err.detail?.let { systemText.localize(it) } ?: context.getString(R.string.sb_err_save_project_settings)
@@ -250,10 +259,10 @@ internal fun ProjectKnowledgeSheet(
                         iconBg = if (Sm.isDark) Color(0x2E3B82F6) else Color(0x1F2563EB),
                         title = stringResource(if (uploading) R.string.sb_uploading else R.string.sb_upload_file),
                         subtitle = stringResource(R.string.sb_upload_file_sub),
-                        enabled = !uploading && files.size < MAX_PROJECT_FILES,
+                        enabled = detailVerified && !uploading && files.size < MAX_PROJECT_FILES,
                         active = false,
                         modifier = Modifier.weight(1f),
-                        onClick = { pickFile.launch(PROJECT_FILE_MIME_TYPES) },
+                        onClick = { if (detailVerified) pickFile.launch(PROJECT_FILE_MIME_TYPES) },
                     )
                     AddSourceCard(
                         icon = Lucide.FileText,
@@ -332,7 +341,7 @@ internal fun ProjectKnowledgeSheet(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .then(if (checked) Modifier.background(Sm.AccentSoft) else Modifier)
-                                            .clickable(enabled = !savingNotes && !blocked) { toggleNote(page) }
+                                            .clickable(enabled = detailVerified && pagesVerified && !savingNotes && !blocked) { toggleNote(page, requirePagesVerified = true) }
                                             .padding(horizontal = 8.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -382,6 +391,7 @@ internal fun ProjectKnowledgeSheet(
                             ProjectFileRow(
                                 file = file,
                                 deleting = deletingFileId == file.id,
+                                deleteEnabled = detailVerified,
                                 onDownload = {
                                     val pid = URLEncoder.encode(project.id, "UTF-8")
                                     val fid = URLEncoder.encode(file.id, "UTF-8")
@@ -431,11 +441,11 @@ internal fun ProjectKnowledgeSheet(
                                     Modifier
                                         .size(32.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = !savingNotes) { toggleNote(note) }
+                                        .clickable(enabled = detailVerified && !savingNotes) { toggleNote(note) }
                                         .semantics { contentDescription = removeLabel; role = Role.Button },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    LucideIcon(Lucide.X, 14.dp, Sm.Muted)
+                                    LucideIcon(Lucide.X, 14.dp, if (detailVerified) Sm.Muted else Sm.Faint)
                                 }
                             }
                         }
@@ -492,6 +502,7 @@ private fun AddSourceCard(
 private fun ProjectFileRow(
     file: ChatProjectFileSummary,
     deleting: Boolean,
+    deleteEnabled: Boolean = true,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -531,11 +542,11 @@ private fun ProjectFileRow(
             Modifier
                 .size(32.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = !deleting, onClick = onDelete)
+                .clickable(enabled = deleteEnabled && !deleting, onClick = onDelete)
                 .semantics { contentDescription = removeLabel; role = Role.Button },
             contentAlignment = Alignment.Center,
         ) {
-            if (deleting) Spinner(14.dp, Sm.Muted) else LucideIcon(Lucide.Trash2, 14.dp, Sm.Muted)
+            if (deleting) Spinner(14.dp, Sm.Muted) else LucideIcon(Lucide.Trash2, 14.dp, if (deleteEnabled) Sm.Muted else Sm.Faint)
         }
     }
 }
