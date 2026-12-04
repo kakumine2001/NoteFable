@@ -3189,18 +3189,58 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .generated-image-shell {
   /* ダウンロードボタンを画像右下に重ねるため、画像コンテナを相対配置にする。 */
   position: relative;
+  border-radius: 1rem;
+}
+
+.generated-image-trigger {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
   overflow: hidden;
-  border-radius: 0.3rem;
+  background: rgb(252, 252, 252);
+  cursor: pointer;
+}
+
+.generated-image-trigger::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.06);
+  pointer-events: none;
+}
+
+.generated-image-trigger:focus-visible {
+  outline: 2px solid var(--notion-blue);
+  outline-offset: 2px;
 }
 
 .generated-image {
   display: block;
   width: 100%;
   height: auto;
-  border: 1px solid #e2e8f0;
-  border-radius: 0.3rem;
-  background: #f8fafc;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
+}
+
+.user-image-thumb-trigger {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.user-image-thumb-trigger:focus-visible {
+  outline: 2px solid var(--notion-blue);
+  outline-offset: 2px;
 }
 
 .generated-image-placeholder {
@@ -3208,7 +3248,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   width: min(100%, 28rem);
   overflow: hidden;
   border: 1px solid var(--notion-border-strong);
-  border-radius: 0.35rem;
+  border-radius: 1rem;
   background: var(--notion-surface);
 }
 
@@ -3345,30 +3385,377 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .generated-image-placeholder-progress {
     animation: none;
   }
+
+  .image-viewer,
+  .image-viewer-frame,
+  .image-viewer-img.is-animating,
+  .image-viewer-backdrop.is-animating,
+  .image-viewer-bar.is-animating {
+    transition: none;
+  }
 }
 
 .generated-image-download {
-  /* 生成画像の保存操作。画像の上でも読めるよう半透明の濃色背景にする。 */
+  /* 生成画像の保存操作。36px の半透明暗色丸ボタンを 40px（タッチ端末は 44px）ヒット領域に収め、視覚端を 12px に揃える。 */
   position: absolute;
-  inset-inline-end: 0.9rem;
-  bottom: 0.9rem;
+  inset-inline-end: 10px;
+  bottom: 10px;
   display: grid;
-  height: 2.75rem;
-  width: 2.75rem;
+  height: 40px;
+  width: 40px;
   place-items: center;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.72);
   color: #ffffff;
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.28);
-  backdrop-filter: blur(10px);
-  transition:
-    background 120ms ease,
-    transform 120ms ease;
 }
 
-.generated-image-download:hover {
-  background: rgba(15, 23, 42, 0.88);
-  transform: translateY(-1px);
+.generated-image-download-circle {
+  display: grid;
+  height: 36px;
+  width: 36px;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  backdrop-filter: blur(12px);
+  box-shadow: none;
+  transition: background 120ms ease;
+}
+
+@media (pointer: coarse) {
+  .generated-image-download {
+    inset-inline-end: 8px;
+    bottom: 8px;
+    height: 44px;
+    width: 44px;
+  }
+}
+
+.generated-image-download:focus-visible {
+  outline: 2px solid var(--notion-blue);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .generated-image-download:hover .generated-image-download-circle {
+    background: rgba(0, 0, 0, 0.62);
+  }
+}
+
+/* 生成画像・添付画像の全画面ビューアー（デスクトップはフロスト面 + 右上ピル群、スマホ幅は黒背景ライトボックス） */
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 1;
+  transition: opacity 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.image-viewer[data-state="entering"] {
+  opacity: 0;
+}
+
+.image-viewer[data-state="closing"] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: 150ms;
+}
+
+.image-viewer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(252, 252, 252, 0.5);
+  backdrop-filter: blur(12px);
+}
+
+.image-viewer-stage {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  padding: 52px 24px;
+  place-items: center;
+  overflow: hidden;
+  touch-action: none;
+  cursor: default;
+}
+
+.image-viewer-stage.is-zoomed {
+  cursor: grab;
+}
+
+.image-viewer-stage.is-zoomed:active {
+  cursor: grabbing;
+}
+
+.image-viewer-frame {
+  display: grid;
+  max-width: 100%;
+  max-height: 100%;
+  place-items: center;
+  pointer-events: none;
+  transform: scale(1);
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.image-viewer[data-state="entering"] .image-viewer-frame {
+  transform: scale(0.96);
+}
+
+.image-viewer[data-state="closing"] .image-viewer-frame {
+  transform: scale(0.96);
+  transition-duration: 150ms;
+}
+
+.image-viewer-img {
+  pointer-events: auto;
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 104px);
+  max-height: calc(100dvh - 104px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 1rem;
+  box-shadow: 0 4px 8px -2px rgba(0, 0, 0, 0.1);
+  user-select: none;
+  -webkit-user-drag: none;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.image-viewer-img.is-animating {
+  transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.image-viewer-backdrop.is-animating,
+.image-viewer-bar.is-animating {
+  transition: opacity 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.image-viewer-bar {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.image-viewer-bar-desktop {
+  justify-content: flex-end;
+  gap: 6px;
+  padding-block-start: calc(env(safe-area-inset-top, 0px) + 8px);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 12px);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 12px);
+}
+
+.image-viewer-zoom-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding-inline: 4px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 14px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 4px 16px rgba(0, 0, 0, 0.05);
+}
+
+.image-viewer-zoom-btn {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.image-viewer-zoom-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.image-viewer-zoom-pct {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  height: 28px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.image-viewer-pill-icon {
+  pointer-events: auto;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f172a;
+  cursor: pointer;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 4px 16px rgba(0, 0, 0, 0.05);
+  transition: background 120ms ease;
+}
+
+.image-viewer-pill-share {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 4px 16px rgba(0, 0, 0, 0.05);
+  transition: background 120ms ease;
+}
+
+.image-viewer-pill-share:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.image-viewer-zoom-btn:focus-visible,
+.image-viewer-zoom-pct:focus-visible,
+.image-viewer-pill-icon:focus-visible,
+.image-viewer-pill-share:focus-visible {
+  outline: 2px solid var(--notion-blue);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .image-viewer-zoom-btn:hover:not(:disabled),
+  .image-viewer-zoom-pct:hover {
+    background: rgba(15, 23, 42, 0.06);
+  }
+
+  .image-viewer-pill-icon:hover,
+  .image-viewer-pill-share:hover:not(:disabled) {
+    background: #f5f5f5;
+  }
+}
+
+.image-viewer-bar-phone {
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block-start: calc(env(safe-area-inset-top, 0px) + 0.9rem);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 1rem);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 1rem);
+}
+
+.image-viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  pointer-events: auto;
+}
+
+.image-viewer-circle {
+  pointer-events: auto;
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: background 120ms ease;
+}
+
+.image-viewer-circle:focus-visible,
+.image-viewer-share:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.image-viewer-share {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.75rem;
+  padding-inline: 1.125rem;
+  border: 0;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.image-viewer-share:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .image-viewer-circle:hover {
+    background: rgba(255, 255, 255, 0.26);
+  }
+
+  .image-viewer-share:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.9);
+  }
+}
+
+/* スマホ幅（640px 未満）：完全不透明の黒背景 + 直角画像 */
+@media (max-width: 639px) {
+  .image-viewer-backdrop {
+    background: #000000;
+    backdrop-filter: none;
+  }
+
+  .image-viewer-stage {
+    padding: 0;
+  }
+
+  .image-viewer-img {
+    max-height: 100vh;
+    max-height: 100dvh;
+    border-radius: 0;
+    box-shadow: none;
+  }
 }
 
 .markdown-body pre {
@@ -4775,6 +5162,46 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 :root[data-theme="dark"] .chat-quote {
   background: var(--notion-sidebar);
   border-color: var(--notion-border-strong);
+}
+
+:root[data-theme="dark"] .generated-image-trigger {
+  background: var(--notion-sidebar);
+}
+
+:root[data-theme="dark"] .generated-image-trigger::after {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+:root[data-theme="dark"] .image-viewer-backdrop {
+  background: rgba(24, 24, 24, 0.6);
+}
+
+@media (max-width: 639px) {
+  :root[data-theme="dark"] .image-viewer-backdrop {
+    background: #000000;
+  }
+}
+
+:root[data-theme="dark"] .image-viewer-zoom-pill,
+:root[data-theme="dark"] .image-viewer-pill-icon,
+:root[data-theme="dark"] .image-viewer-pill-share {
+  background: #2f2f2f;
+  color: #ffffff;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+@media (hover: hover) {
+  :root[data-theme="dark"] .image-viewer-zoom-btn:hover:not(:disabled),
+  :root[data-theme="dark"] .image-viewer-zoom-pct:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  :root[data-theme="dark"] .image-viewer-pill-icon:hover,
+  :root[data-theme="dark"] .image-viewer-pill-share:hover:not(:disabled) {
+    background: #3d3d3d;
+  }
 }
 
 /* 警告の帯は明るい地のままなので、中のボタンの文字もライトと同じ濃い色にする（--notion-text はダークで明るくなる）。 */
