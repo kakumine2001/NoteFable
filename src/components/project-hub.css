@@ -123,8 +123,9 @@
 
 .project-hub-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.35rem 0.4rem;
   border-bottom: 1px solid var(--notion-border);
   padding-bottom: 0.65rem;
   margin-bottom: 0.75rem;
@@ -137,6 +138,7 @@
   border-radius: 0.6rem;
   font-size: 0.875rem;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--notion-muted);
   transition: background 120ms ease, color 120ms ease;
 }
@@ -148,6 +150,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+  flex-shrink: 0;
 }
 .project-hub-tab-add {
   display: inline-flex;
@@ -157,6 +160,7 @@
   border-radius: 0.55rem;
   font-size: 0.8rem;
   font-weight: 550;
+  white-space: nowrap;
   color: var(--notion-muted);
 }
 .project-hub-tab-add:hover { background: var(--notion-hover); color: var(--nf-ink); }
