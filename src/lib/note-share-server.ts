@@ -4,7 +4,7 @@ import { extractCanvasSegments } from "@/lib/canvas-document";
 import { splitHosts } from "@/lib/hosts";
 import { isShareRowActive, isValidShareToken, shareIconUrl, sharePagePath, sharePageUrl } from "@/lib/note-share";
 import { isUploadedNoteIcon, noteIconText } from "@/lib/note-icon";
-import { PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
+import { PAGE_SUMMARY_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { isCanvasKind, PAGE_KINDS, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { readCanvasDataForShare } from "@/lib/canvas-store";
 import { databaseSchema, prisma } from "@/lib/prisma";
@@ -432,8 +432,9 @@ export async function updatePageShareMeta(userId: string, pageId: string, data: 
   );
 }
 
-export function sharedPageSummary(userId: string, pageId: string) {
-  return prisma.notePage.findFirst({ where: { id: pageId, userId, deletedAt: null }, select: PAGE_SUMMARY_SELECT });
+export async function sharedPageSummary(userId: string, pageId: string) {
+  const row = await prisma.notePage.findFirst({ where: { id: pageId, userId, deletedAt: null }, select: PAGE_SUMMARY_SELECT });
+  return row ? serializePageRow(row) : null;
 }
 
 type CardAncestorRow = {

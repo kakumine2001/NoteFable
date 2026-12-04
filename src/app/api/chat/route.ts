@@ -723,10 +723,13 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     });
   }
 
-  // この会話で添付されたノートを読み直す（プロジェクトの参照ノートと重なる分は除く）。失敗してもチャットは止めない。
+  // この会話で添付されたノートを読み直す（プロジェクト文脈に本文を載せた分は重ねて渡さない）。失敗してもチャットは止めない。
   let attachedNotes: AttachedContextNote[] = [];
   try {
-    attachedNotes = await loadAttachedNotesContext(user.id, session.id, userMessage.id, projectContext?.notes.map((item) => item.id), replacedIds);
+    const projectPageIdsWithBody = projectContext?.notes
+      .filter((item) => !(item.truncated && !item.markdown))
+      .map((item) => item.id);
+    attachedNotes = await loadAttachedNotesContext(user.id, session.id, userMessage.id, projectPageIdsWithBody, replacedIds);
   } catch (error) {
     console.error("Failed to load attached notes", getErrorMessage(error));
   }

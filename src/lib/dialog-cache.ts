@@ -9,7 +9,25 @@ import type { NotePageSummary, NoteRevisionDetail, NoteRevisionSummary, NoteShar
 // Never written to disk. Strictly scoped to the current identity and cleared immediately on
 // sign-in, sign-out, account switch, or account deletion.
 
+export type ProjectsChangedDetail = {
+  source: "chat" | "workspace";
+  action: "created" | "updated" | "deleted" | "pages-moved";
+  projectId?: string;
+  name?: string;
+  position?: number;
+  pinnedChanged?: boolean;
+};
+
+export const PROJECTS_CHANGED_EVENT = "notefable:projects-changed";
+
+export function dispatchProjectsChanged(detail: ProjectsChangedDetail) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<ProjectsChangedDetail>(PROJECTS_CHANGED_EVENT, { detail }));
+}
+
 export type CachedPickerPage = Pick<NotePageSummary, "id" | "kind" | "title" | "icon"> & {
+  groupId?: string | null;
+  projectId?: string | null;
   updatedAt?: string;
 };
 
@@ -22,6 +40,8 @@ const MAX_REVISION_DETAIL_CHARS = 2 * 1024 * 1024;
 type WorkspacePageSource = Pick<NotePageSummary, "id" | "title"> & {
   kind?: CachedPickerPage["kind"];
   icon?: string | null;
+  groupId?: string | null;
+  projectId?: string | null;
   updatedAt?: string;
 };
 
@@ -45,12 +65,23 @@ let noteRevisionDetailsChars = 0;
 let eventsBound = false;
 let unsubscribeCrossTab: (() => void) | null = null;
 
-function toPickerPage(page: { id: string; kind?: CachedPickerPage["kind"]; title: string; icon?: string | null; updatedAt?: string }): CachedPickerPage {
+function toPickerPage(page: {
+  id: string;
+  kind?: CachedPickerPage["kind"];
+  title: string;
+  icon?: string | null;
+  groupId?: string | null;
+  projectId?: string | null;
+  updatedAt?: string;
+}): CachedPickerPage {
+  const hasProject = page.projectId !== undefined || page.groupId !== undefined;
+  const projectId = page.projectId !== undefined ? page.projectId : page.groupId;
   return {
     id: page.id,
     kind: page.kind ?? "note",
     title: page.title,
     icon: page.icon ?? null,
+    ...(hasProject ? { groupId: projectId ?? null, projectId: projectId ?? null } : {}),
     ...(page.updatedAt !== undefined ? { updatedAt: page.updatedAt } : {}),
   };
 }
@@ -94,6 +125,12 @@ function ensureWindowEvents() {
     const detail = (event as CustomEvent<{ ids?: string[] } | undefined>).detail;
     if (detail && Array.isArray(detail.ids) && detail.ids.length > 0) {
       onCachedPagesTrashed(detail.ids);
+    }
+  });
+  window.addEventListener(PROJECTS_CHANGED_EVENT, (event) => {
+    const detail = (event as CustomEvent<ProjectsChangedDetail | undefined>).detail;
+    if (detail && typeof detail.action === "string") {
+      onCachedProjectChanged(detail);
     }
   });
 }
@@ -163,7 +200,7 @@ export function setCachedWorkspacePages(
 
 // ---- Cross-surface page mutations ----
 
-export function onCachedPageCreated(page: Pick<NotePageSummary, "id" | "kind" | "title" | "icon"> & { updatedAt?: string }) {
+export function onCachedPageCreated(page: Pick<NotePageSummary, "id" | "kind" | "title" | "icon"> & { groupId?: string | null; projectId?: string | null; updatedAt?: string }) {
   if (workspacePages) {
     const next = toPickerPage(page);
     const index = workspacePages.findIndex((entry) => entry.id === next.id);
@@ -171,6 +208,8 @@ export function onCachedPageCreated(page: Pick<NotePageSummary, "id" | "kind" | 
       ? workspacePages.map((entry, i) => (i === index ? next : entry))
       : [next, ...workspacePages];
   }
+  const projectId = page.projectId ?? page.groupId ?? null;
+  if (projectId) projectDetails.delete(projectId);
   if (trashItems) {
     const filtered = trashItems.filter((item) => item.id !== page.id);
     if (filtered.length !== trashItems.length) {
@@ -180,28 +219,42 @@ export function onCachedPageCreated(page: Pick<NotePageSummary, "id" | "kind" | 
   }
 }
 
-export function onCachedPageUpdated(page: Pick<NotePageSummary, "id" | "kind" | "title" | "icon"> & { updatedAt?: string }) {
+export function onCachedPageUpdated(page: Pick<NotePageSummary, "id" | "kind" | "title" | "icon"> & { groupId?: string | null; projectId?: string | null; updatedAt?: string }) {
   if (workspacePages) {
     const index = workspacePages.findIndex((entry) => entry.id === page.id);
     if (index >= 0) {
       const current = workspacePages[index];
+      const hasProject = page.projectId !== undefined || page.groupId !== undefined;
+      const projectId = page.projectId !== undefined ? page.projectId : page.groupId;
       const next: CachedPickerPage = {
         ...current,
         kind: page.kind ?? current.kind,
         title: page.title,
         icon: page.icon ?? null,
+        ...(hasProject ? { groupId: projectId ?? null, projectId: projectId ?? null } : {}),
         ...(page.updatedAt !== undefined ? { updatedAt: page.updatedAt } : {}),
       };
       workspacePages = workspacePages.map((entry, i) => (i === index ? next : entry));
     }
   }
   for (const [projectId, detail] of projectDetails) {
-    if (detail.notes.some((note) => note.id === page.id)) {
+    const inNotes = detail.notes.some((note) => note.id === page.id);
+    const inPages = Boolean(detail.pages?.some((entry) => entry.id === page.id));
+    if (inNotes || inPages) {
       projectDetails.set(projectId, {
         ...detail,
-        notes: detail.notes.map((note) => (note.id === page.id
-          ? { ...note, kind: page.kind ?? note.kind, title: page.title, icon: page.icon ?? null, ...(page.updatedAt !== undefined ? { updatedAt: page.updatedAt } : {}) }
-          : note)),
+        notes: inNotes
+          ? detail.notes.map((note) => (note.id === page.id
+              ? { ...note, kind: page.kind ?? note.kind, title: page.title, icon: page.icon ?? null, ...(page.updatedAt !== undefined ? { updatedAt: page.updatedAt } : {}) }
+              : note))
+          : detail.notes,
+        ...(detail.pages ? {
+          pages: inPages
+            ? detail.pages.map((entry) => (entry.id === page.id
+                ? { ...entry, kind: page.kind ?? entry.kind, title: page.title, icon: page.icon ?? null, ...(page.updatedAt !== undefined ? { updatedAt: page.updatedAt } : {}) }
+                : entry))
+            : detail.pages,
+        } : {}),
       });
     }
   }
@@ -216,10 +269,13 @@ export function onCachedPagesTrashed(ids: Iterable<string>) {
     workspacePages = workspacePages.filter((entry) => !removed.has(entry.id));
   }
   for (const [projectId, detail] of projectDetails) {
-    if (detail.notes.some((note) => removed.has(note.id))) {
+    const inNotes = detail.notes.some((note) => removed.has(note.id));
+    const inPages = Boolean(detail.pages?.some((entry) => removed.has(entry.id)));
+    if (inNotes || inPages) {
       projectDetails.set(projectId, {
         ...detail,
-        notes: detail.notes.filter((note) => !removed.has(note.id)),
+        notes: inNotes ? detail.notes.filter((note) => !removed.has(note.id)) : detail.notes,
+        ...(detail.pages ? { pages: inPages ? detail.pages.filter((entry) => !removed.has(entry.id)) : detail.pages } : {}),
       });
     }
   }
@@ -237,6 +293,31 @@ export function onCachedPagesTrashed(ids: Iterable<string>) {
         noteRevisionDetails.delete(key);
       }
     }
+  }
+}
+
+export function onCachedProjectChanged(detail: ProjectsChangedDetail) {
+  if (detail.action === "deleted" && detail.projectId) {
+    projectDetails.delete(detail.projectId);
+    if (workspacePages) {
+      workspacePages = workspacePages.map((entry) => {
+        const currentProjectId = entry.projectId ?? entry.groupId ?? null;
+        return currentProjectId === detail.projectId ? { ...entry, groupId: null, projectId: null } : entry;
+      });
+    }
+    return;
+  }
+  if (detail.action === "updated" && detail.projectId) {
+    const cached = projectDetails.get(detail.projectId);
+    if (cached && detail.name !== undefined) {
+      projectDetails.set(detail.projectId, { ...cached, name: detail.name });
+    } else if (cached) {
+      projectDetails.delete(detail.projectId);
+    }
+    return;
+  }
+  if (detail.action === "pages-moved") {
+    projectDetails.clear();
   }
 }
 

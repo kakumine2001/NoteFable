@@ -6,7 +6,7 @@ import { isEmojiIcon } from "@/lib/emoji-icon";
 import { MAX_NOTE_TITLE, NoteValidationError, uploadedCoverPath, validateNoteContent } from "@/lib/note-document";
 import { assertNoteFilesOwner } from "@/lib/note-files";
 import { assertNoteWhiteboardsOwner } from "@/lib/note-whiteboards";
-import { lockNoteOrder, resolveParent } from "@/lib/note-tree-server";
+import { lockNoteOrder, PAGE_FULL_SELECT, resolveParent, serializePageRow } from "@/lib/note-tree-server";
 import { isCanvasKind, pageKindOf, type CanvasKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
 import { claimNoteFiles, claimStoredFiles } from "@/lib/stored-files";
@@ -18,11 +18,11 @@ import type { PageAdapter, PageSnapshot, ProposedContent, Tx } from "@/lib/page-
 
 type Storage = Pick<PageAdapter, "validate" | "claim" | "write" | "createPage" | "snapshot" | "fromSnapshot">;
 
-// サブページとして作るときの親とグループ。親の移動・ゴミ箱と同時に作られても、ゴミ箱の親の下には作らない。
-async function parentGroup(tx: Tx, userId: string, parentId: string | null) {
-  if (!parentId) return { parentId: null, groupId: null };
+// サブページとして作るときの親とプロジェクト。親の移動・ゴミ箱と同時に作られても、ゴミ箱の親の下には作らない。
+async function parentProject(tx: Tx, userId: string, parentId: string | null) {
+  if (!parentId) return { parentId: null, projectId: null };
   await lockNoteOrder(tx, userId);
-  return { parentId, groupId: (await resolveParent(tx, userId, null, parentId)).groupId };
+  return { parentId, projectId: (await resolveParent(tx, userId, null, parentId)).projectId };
 }
 
 // アイコンは絵文字 1 つか、自分のアップロード画像（保存・作成と同じ規則）。undefined は「変えない」。
@@ -64,7 +64,7 @@ export const noteStorage: Storage = {
     return changed.count > 0;
   },
   async createPage(tx, userId, content, parentId) {
-    const parent = await parentGroup(tx, userId, parentId);
+    const parent = await parentProject(tx, userId, parentId);
     if (content.icon) await claimCover(tx, content.icon, userId, "icon");
     await claimNoteFiles(tx, content.blocks as never, userId);
     await assertNoteWhiteboardsOwner(tx, content.blocks, userId);
@@ -121,7 +121,7 @@ export function canvasStorage(kind: CanvasKind): Storage {
       return true;
     },
     async createPage(tx, userId, content, parentId) {
-      const parent = await parentGroup(tx, userId, parentId);
+      const parent = await parentProject(tx, userId, parentId);
       if (content.icon) await claimCover(tx, content.icon, userId, "icon");
       await claimStoredFiles(tx, content.filePaths ?? [], userId);
       const page = await tx.notePage.create({
@@ -148,8 +148,9 @@ function byteLength(data: CanvasData) {
 
 // 応答に返すページ（GET /api/pages/:id と同じ形）。ホワイトボード・スライドは版を読んでから本体を読む（版より新しい本体を返さない）。
 export async function loadFullPage(userId: string, pageId: string) {
-  const page = await prisma.notePage.findFirst({ where: { id: pageId, userId, deletedAt: null } });
-  if (!page) return null;
+  const rawPage = await prisma.notePage.findFirst({ where: { id: pageId, userId, deletedAt: null }, select: PAGE_FULL_SELECT });
+  if (!rawPage) return null;
+  const page = serializePageRow(rawPage);
   const kind = pageKindOf(page);
   if (!isCanvasKind(kind)) return page;
   return { ...page, data: await readCanvasData(userId, pageId) ?? emptyCanvasData(kind) };

@@ -1,24 +1,25 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
+import { createUnifiedProject } from "@/lib/chat-project-api";
 import { noteApiError } from "@/lib/note-api";
-import { NoteValidationError } from "@/lib/note-document";
 import { MAX_NOTE_GROUPS, readSmallJson, validGroupName } from "@/lib/note-groups";
 import { prisma } from "@/lib/prisma";
 import { fmt } from "@/lib/i18n/translate";
 
-// グループを作る。並びは最後尾。
+// 旧ワークスペースのグループ作成互換エンドポイント。実体は統一プロジェクト（ChatProject）を末尾に作る。
 export async function POST(request: Request) {
   try {
     const name = validGroupName((await readSmallJson(request)).name);
     const user = await getOrCreateUser();
-    const group = await prisma.$transaction(async (tx) => {
-      const existing = await tx.noteGroup.aggregate({ where: { userId: user.id }, _count: true, _max: { position: true } });
-      if (existing._count >= MAX_NOTE_GROUPS) throw new NoteValidationError(fmt("You can have at most {max} groups.", { max: MAX_NOTE_GROUPS }));
-      return tx.noteGroup.create({
-        data: { userId: user.id, name, position: (existing._max.position ?? -1) + 1 },
-        select: { id: true, name: true, position: true },
-      });
-    });
-    return NextResponse.json({ group }, { status: 201 });
+    const project = await createUnifiedProject(
+      prisma,
+      user.id,
+      { name },
+      fmt("You can have at most {max} groups.", { max: MAX_NOTE_GROUPS }),
+    );
+    return NextResponse.json(
+      { group: { id: project.id, name: project.name, position: project.position ?? 0 } },
+      { status: 201 },
+    );
   } catch (error) { return noteApiError(error); }
 }

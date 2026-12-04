@@ -10,7 +10,7 @@ import { noteApiError } from "@/lib/note-api";
 import { createCanvasPage } from "@/lib/note-create";
 import { MAX_NOTE_TITLE, NoteValidationError, readNoteRequest } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
-import { PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
+import { pickPageSummary } from "@/lib/note-tree-server";
 import { generateOneShotText, type OneShotTurn } from "@/lib/one-shot-model";
 import { aiRequestPageId, findRequestedPage, isClientRequestId, isDuplicateCreate, isRecordId, readAnswerMaterial, readNoteMaterial } from "@/lib/page-ai/one-shot";
 import { clipTitle, DIAGRAM_INSTRUCTIONS, DiagramSourceError, diagramRetryPrompt, diagramToWhiteboard, parseDiagramReply } from "@/lib/whiteboard/diagram";
@@ -30,7 +30,7 @@ const RETRIES = 1;
 type Source = { type: "answer"; messageId: string } | { type: "note"; pageId: string };
 
 function summary<T extends Record<string, unknown>>(page: T) {
-  return Object.fromEntries(Object.keys(PAGE_SUMMARY_SELECT).map((key) => [key, page[key]]));
+  return pickPageSummary(page);
 }
 
 function readSource(body: Record<string, unknown>): Source | null {

@@ -11,6 +11,7 @@ import { claimNoteFiles, claimStoredFiles } from "@/lib/stored-files";
 import { assertCoverOwner, claimCover } from "@/lib/note-covers";
 import { readSmallJson } from "@/lib/note-groups";
 import { createRevision } from "@/lib/note-revisions";
+import { PAGE_FULL_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { isCanvasKind, pageKindOf, type CanvasKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
 import { msg, fmt } from "@/lib/i18n/translate";
@@ -42,7 +43,7 @@ export async function POST(request: Request, context: Context) {
     let outcome: { page: unknown } | "note-missing" | "revision-missing" | "stale";
     try {
       outcome = await prisma.$transaction(async (tx) => {
-        const current = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null } });
+        const current = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT });
         if (!current) return "note-missing" as const;
         const revision = await tx.noteRevision.findFirst({ where: { id: revisionId, noteId: pageId, userId: user.id } });
         if (!revision) return "revision-missing" as const;
@@ -65,9 +66,9 @@ export async function POST(request: Request, context: Context) {
         });
         // 読んだ直後に別のタブが保存した：追加した履歴も取り消す。
         if (!changed.count) throw new Stale();
-        const page = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null } });
+        const page = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT });
         if (!page) throw new Stale();
-        return { page };
+        return { page: serializePageRow(page) };
       }, { timeout: 20_000 });
     } catch (error) {
       if (!(error instanceof Stale)) throw error;
@@ -76,8 +77,9 @@ export async function POST(request: Request, context: Context) {
     if (outcome === "note-missing") return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
     if (outcome === "revision-missing") return NextResponse.json({ error: msg("Revision not found.") }, { status: 404 });
     if (outcome === "stale") {
-      const latest = await prisma.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null } });
-      if (!latest) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
+      const rawLatest = await prisma.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT });
+      if (!rawLatest) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
+      const latest = serializePageRow(rawLatest);
       // ホワイトボード・スライドは最新の本体も付ける（画面が版と本体をそろえて持てるように）。
       const latestKind = pageKindOf(latest);
       const page = isCanvasKind(latestKind) ? { ...latest, data: await readCanvasData(user.id, pageId) ?? emptyCanvasData(latestKind) } : latest;
@@ -109,7 +111,7 @@ async function restoreCanvas(tx: Prisma.TransactionClient, userId: string, kind:
   });
   if (!changed.count) throw new Stale();
   await writeCanvas(tx, current.id, prepareCanvas(kind, input.data!, input.size!, input.filePaths));
-  const page = await tx.notePage.findFirst({ where: { id: current.id, userId, deletedAt: null } });
+  const page = await tx.notePage.findFirst({ where: { id: current.id, userId, deletedAt: null }, select: PAGE_FULL_SELECT });
   if (!page) throw new Stale();
-  return { page: { ...page, data: input.data } };
+  return { page: { ...serializePageRow(page), data: input.data } };
 }

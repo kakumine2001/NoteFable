@@ -16,7 +16,7 @@ vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine", googl
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     notePage: { findFirst: mocks.findPage, findMany: mocks.findPages },
-    noteGroup: { findFirst: mocks.findGroup },
+    chatProject: { findFirst: mocks.findGroup },
   },
 }));
 vi.mock("@/lib/usage-limits", () => ({

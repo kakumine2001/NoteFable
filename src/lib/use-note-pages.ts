@@ -15,7 +15,15 @@ import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, t
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { takeEarlyPage } from "@/lib/early-page";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
-import { getDialogCacheEpoch, invalidateAllPageShares, onCachedPagesTrashed, setCachedWorkspacePages } from "@/lib/dialog-cache";
+import {
+  dispatchProjectsChanged,
+  getDialogCacheEpoch,
+  invalidateAllPageShares,
+  onCachedPagesTrashed,
+  PROJECTS_CHANGED_EVENT,
+  setCachedWorkspacePages,
+  type ProjectsChangedDetail,
+} from "@/lib/dialog-cache";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import type { Locale } from "@/lib/i18n/locale";
@@ -970,12 +978,47 @@ export function useNotePages(
         return (await Promise.all(pending.map((queue) => queue.flush()))).every(Boolean);
       })());
     }
+    function onProjectsChanged(event: Event) {
+      const detail = (event as CustomEvent<ProjectsChangedDetail | undefined>).detail;
+      if (!detail || detail.source !== "chat") return;
+      if (detail.action === "deleted" && detail.projectId) {
+        const deletedId = detail.projectId;
+        runTransition(() => {
+          setGroups((current) => current.filter((entry) => entry.id !== deletedId));
+          setPages((current) => current.map((page) =>
+            (page.groupId === deletedId || page.projectId === deletedId)
+              ? { ...page, groupId: null, projectId: null }
+              : page,
+          ));
+        }, "list");
+        return;
+      }
+      if (detail.action === "created" && detail.projectId && detail.name) {
+        if (detail.pinnedChanged && loaded.current) {
+          void runLoad(true);
+          return;
+        }
+        const created: NoteGroupSummary = { id: detail.projectId, name: detail.name, position: detail.position ?? 0 };
+        setGroups((current) => (current.some((entry) => entry.id === created.id) ? current : [...current, created]));
+        return;
+      }
+      if (detail.action === "updated" && detail.projectId) {
+        if (detail.pinnedChanged && loaded.current) {
+          void runLoad(true);
+          return;
+        }
+        if (detail.name !== undefined) {
+          setGroups((current) => current.map((entry) => (entry.id === detail.projectId ? { ...entry, name: detail.name! } : entry)));
+        }
+      }
+    }
     window.addEventListener("notefable:page-meta", onPageMeta);
     window.addEventListener("notefable:page-updated", onPageUpdated);
     window.addEventListener("notefable:page-created", onPageCreated);
     window.addEventListener(PAGES_TRASHED_EVENT, onPagesTrashed);
     window.addEventListener(PAGES_WILL_TRASH_EVENT, onPagesWillTrash);
     window.addEventListener(PAGES_WILL_CHANGE_EVENT, onPagesWillChange);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
     return () => {
       window.removeEventListener("notefable:page-meta", onPageMeta);
       window.removeEventListener("notefable:page-updated", onPageUpdated);
@@ -983,8 +1026,9 @@ export function useNotePages(
       window.removeEventListener(PAGES_TRASHED_EVENT, onPagesTrashed);
       window.removeEventListener(PAGES_WILL_TRASH_EVENT, onPagesWillTrash);
       window.removeEventListener(PAGES_WILL_CHANGE_EVENT, onPagesWillChange);
+      window.removeEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
     };
-  }, [upsertSummary, markMeta, invalidatePageCache, cancelPending]);
+  }, [upsertSummary, markMeta, invalidatePageCache, cancelPending, runLoad]);
 
   useEffect(() => {
     function onPopState(event: PopStateEvent) {
@@ -1061,6 +1105,7 @@ export function useNotePages(
       if (!loaded.current) createdWhileLoading.current.push(page);
       const queue = install(page);
       runTransition(() => upsertSummary(page), "list");
+      if (page.groupId || page.projectId) dispatchProjectsChanged({ source: "workspace", action: "pages-moved", projectId: page.projectId ?? page.groupId ?? undefined });
       ++navigation.current;
       pendingId.current = null;
       setOpeningId(null);
@@ -1151,43 +1196,48 @@ export function useNotePages(
   const createGroup = (name: string) => groupAction(async () => {
     const { group } = await pageRequest("/api/pages/groups", "POST", { name });
     runTransition(() => setGroups((current) => [...current, group]), "list");
+    dispatchProjectsChanged({ source: "workspace", action: "created", projectId: group.id, name: group.name, position: group.position });
     return group as NoteGroupSummary;
   });
 
   const renameGroup = (id: string, name: string) => groupAction(async () => {
     const { group } = await pageRequest(`/api/pages/groups/${id}`, "PATCH", { name });
     setGroups((current) => current.map((entry) => entry.id === id ? { ...entry, name: group.name } : entry));
+    dispatchProjectsChanged({ source: "workspace", action: "updated", projectId: id, name: group.name });
     return true;
   });
 
   const deleteGroup = (id: string) => groupAction(async () => {
     await pageRequest(`/api/pages/groups/${id}`, "DELETE");
-    // 中のノートは消えず、グループなしに戻る。
+    // 中のノートは消えず、プロジェクトなしに戻る。
     runTransition(() => {
       setGroups((current) => current.filter((entry) => entry.id !== id));
-      setPages((current) => current.map((page) => page.groupId === id ? { ...page, groupId: null } : page));
+      setPages((current) => current.map((page) => (page.groupId === id || page.projectId === id) ? { ...page, groupId: null, projectId: null } : page));
     }, "list");
+    dispatchProjectsChanged({ source: "workspace", action: "deleted", projectId: id });
     return true;
   });
 
-  // グループへ移す。サブページだった場合は親から外れ、子孫も同じグループへ移る。
+  // プロジェクトへ移す。サブページだった場合は親から外れ、子孫も同じプロジェクトへ移る。
   const moveNote = (id: string, groupId: string | null) => groupAction(async () => {
     const data = await pageRequest(`/api/pages/${id}/group`, "PUT", { groupId });
     invalidateAllPageShares();
     const moved = new Set<string>(Array.isArray(data.ids) ? data.ids : [id]);
-    runTransition(() => setPages((current) => current.map((page) => page.id === id ? { ...page, groupId, parentId: null } : moved.has(page.id) ? { ...page, groupId } : page)), "list");
+    runTransition(() => setPages((current) => current.map((page) => page.id === id ? { ...page, groupId, projectId: groupId, parentId: null } : moved.has(page.id) ? { ...page, groupId, projectId: groupId } : page)), "list");
+    dispatchProjectsChanged({ source: "workspace", action: "pages-moved", projectId: groupId ?? undefined });
     return true;
   });
 
-  // 別のページの中へ移す（null で最上位へ）。子孫も一緒に動き、グループは新しい親にそろう。
+  // 別のページの中へ移す（null で最上位へ）。子孫も一緒に動き、プロジェクトは新しい親にそろう。
   const moveToPage = (id: string, parentId: string | null) => groupAction(async () => {
     const { pages: moved } = await pageRequest(`/api/pages/${id}/parent`, "PUT", { parentId });
     invalidateAllPageShares();
     const byId = new Map((moved as NotePageSummary[]).map((page) => [page.id, page]));
     runTransition(() => setPages((current) => current.map((page) => {
       const next = byId.get(page.id);
-      return next ? { ...page, parentId: next.parentId ?? null, groupId: next.groupId } : page;
+      return next ? { ...page, parentId: next.parentId ?? null, groupId: next.groupId, projectId: next.groupId } : page;
     })), "list");
+    dispatchProjectsChanged({ source: "workspace", action: "pages-moved" });
     return true;
   });
 
@@ -1247,6 +1297,7 @@ export function useNotePages(
       const positions = new Map(items.map((item) => [item.id, item.position]));
       runTransition(() => setPages((current) => [...current.filter((page) => !copies.some((copy) => copy.id === page.id)), ...copies]
         .map((page) => positions.has(page.id) ? { ...page, position: positions.get(page.id) } : page).sort(byPosition)), "list");
+      if (copies.some((copy) => copy.groupId || copy.projectId)) dispatchProjectsChanged({ source: "workspace", action: "pages-moved" });
       actionBusy.current = false;
       await select(data.page.id);
       return true;
@@ -1297,6 +1348,7 @@ export function useNotePages(
       invalidateAllPageShares();
       orderSync.current.saved(items);
       setPages(current=>current.map(page=>({...page,...items.find((item:{id:string})=>item.id===page.id)})).sort(byPosition));
+      dispatchProjectsChanged({ source: "workspace", action: "pages-moved" });
       return true;
     } finally {reorderBusy.current=false;}
   }
@@ -1381,6 +1433,7 @@ export function useNotePages(
           const ids = new Set(created.map((item) => item.id));
           return [...created, ...current.filter((item) => !ids.has(item.id))].sort(byPosition);
         }), "list");
+        if (groupId) dispatchProjectsChanged({ source: "workspace", action: "pages-moved", projectId: groupId });
       }
       return created;
     } catch (caught) {

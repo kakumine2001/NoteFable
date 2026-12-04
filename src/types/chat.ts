@@ -20,17 +20,29 @@ export function toggleAttachedPage(list: AttachedPage[], page: AttachedPage): At
   return list.length < MAX_MESSAGE_NOTES ? [...list, page] : list;
 }
 
-// サイドバー用の一覧と PATCH / POST の応答。noteCount はゴミ箱に入っていないノートだけを数える。
+// サイドバー用の一覧と PATCH / POST の応答。noteCount は手動で紐付けた参照ページ、pageCount はプロジェクト内の生きたページ数。
 export type ChatProjectSummary = {
   id: string;
   name: string;
+  position?: number;
   description?: string | null;
   icon?: string | null;
   color?: string | null;
   pinned?: boolean;
   noteCount: number;
+  pageCount?: number;
   fileCount?: number;
   hasInstructions: boolean;
+  updatedAt?: string;
+};
+
+export type ChatProjectPageSummary = {
+  id: string;
+  kind?: PageKind;
+  title: string;
+  icon: string | null;
+  parentId?: string | null;
+  position?: number;
   updatedAt?: string;
 };
 
@@ -44,16 +56,18 @@ export type ChatProjectFileSummary = {
   createdAt: string;
 };
 
-// プロジェクトホーム / 設定画面用の詳細。notes は選んだ順（position の昇順）で、ゴミ箱のノートは含まない。
+// プロジェクトホーム / 設定画面用の詳細。notes は手動で紐付けた参照ページ（position の昇順）、pages はプロジェクト内の生きたページ。
 export type ChatProjectDetail = {
   id: string;
   name: string;
+  position?: number;
   description?: string | null;
   icon?: string | null;
   color?: string | null;
   pinned?: boolean;
   instructions: string | null;
   notes: { id: string; kind?: PageKind; title: string; icon: string | null; updatedAt?: string }[];
+  pages?: ChatProjectPageSummary[];
   files?: ChatProjectFileSummary[];
 };
 

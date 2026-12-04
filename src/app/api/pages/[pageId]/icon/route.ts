@@ -5,6 +5,7 @@ import { assertCoverOwner, claimCover } from "@/lib/note-covers";
 import { noteApiError } from "@/lib/note-api";
 import { NoteValidationError, uploadedCoverPath } from "@/lib/note-document";
 import { readSmallJson } from "@/lib/note-groups";
+import { PAGE_FULL_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { emptyCanvasData } from "@/lib/canvas-document";
 import { readCanvasData } from "@/lib/canvas-store";
 import { isCanvasKind, pageKindOf } from "@/lib/page-kinds";
@@ -39,8 +40,9 @@ export async function PUT(request: Request, context: Context) {
       if (error instanceof NoteMissing) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
       throw error;
     }
-    const page = await prisma.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null } });
-    if (!page) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
+    const rawPage = await prisma.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT });
+    if (!rawPage) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
+    const page = serializePageRow(rawPage);
     // ホワイトボード・スライドは本体も返す（版だけ新しく本体が古いページを、画面に持たせない）。版を先に、本体を後に読む。
     const kind = pageKindOf(page);
     if (isCanvasKind(kind)) return NextResponse.json({ page: { ...page, data: await readCanvasData(user.id, pageId) ?? emptyCanvasData(kind) } });

@@ -29,6 +29,8 @@ export type AdapterPage = {
   segments?: CanvasSegment[];
   // ページの「ロック」（誤って変えないための画面の保護）。AI パネルの「自動適用」は、ロックしたページには書かない。
   locked?: boolean;
+  // 所属する統一プロジェクト名（read_note の見出しに添える。プロジェクトなしは null / 未設定）。
+  projectName?: string | null;
   // 今回のターンで利用者が選んだ要素・スライドの ID。大きなボード・スライドで出力上限に達するとき、選んだ対象を優先して載せる。
   focusIds?: readonly string[];
   // ノートに埋め込まれたホワイトボード（生きている自分のホワイトボードのみ）の題名と枠名。read_note で人間が読める名前を出す。

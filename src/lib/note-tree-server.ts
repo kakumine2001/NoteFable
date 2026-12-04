@@ -1,18 +1,75 @@
-import { Prisma } from "@/generated/prisma/client";
+import { Prisma, type NotePage } from "@/generated/prisma/client";
 import { NoteValidationError } from "@/lib/note-document";
 import { databaseSchema, prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
 
 // サブページ・お気に入り・ページ設定のサーバー側の処理。
-// 位置・親・グループ・お気に入り・設定はメタデータなので、本文の版（version）も updatedAt も変えない（並べ替えと同じく生の SQL で書く）。
+// 位置・親・プロジェクト・お気に入り・設定はメタデータなので、本文の版（version）も updatedAt も変えない（並べ替えと同じく生の SQL で書く）。
 
 type Tx = Prisma.TransactionClient;
 
-// 一覧（GET /api/pages）と、一覧へ 1 件足す応答が返す項目。
+// 一覧（GET /api/pages）と、一覧へ 1 件足す応答が読む項目。旧列 groupId は読まず、projectId から groupId / projectId を組み立てる。
 export const PAGE_SUMMARY_SELECT = {
-  id: true, kind: true, position: true, title: true, icon: true, cover: true, coverPosition: true, version: true, groupId: true, parentId: true, favoritedAt: true,
+  id: true, kind: true, position: true, title: true, icon: true, cover: true, coverPosition: true, version: true, projectId: true, parentId: true, favoritedAt: true,
   fullWidth: true, smallText: true, font: true, locked: true, shareEnabled: true, shareExpiresAt: true, aiUpdatedAt: true, createdAt: true, updatedAt: true,
 } satisfies Prisma.NotePageSelect;
+
+// ページ 1 件の全スカラー列（旧列 groupId だけは読まない）。スキーマに列を足したらコンパイル時に検知する。
+export const PAGE_FULL_SELECT = {
+  id: true,
+  userId: true,
+  title: true,
+  position: true,
+  kind: true,
+  icon: true,
+  cover: true,
+  coverPosition: true,
+  blocks: true,
+  version: true,
+  projectId: true,
+  deletedAt: true,
+  parentId: true,
+  favoritedAt: true,
+  fullWidth: true,
+  smallText: true,
+  font: true,
+  locked: true,
+  shareToken: true,
+  shareEnabled: true,
+  shareIncludeSubpages: true,
+  shareExpiresAt: true,
+  shareExcludeFromParent: true,
+  aiUpdatedAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const satisfies Record<Exclude<keyof NotePage, "groupId">, true>;
+
+// DB 行の projectId を互換フィールド groupId にも写す。旧列 groupId は読まない。
+export function serializePageRow<T extends Record<string, unknown>>(row: T): T & { groupId: string | null; projectId: string | null } {
+  if ("projectId" in row) {
+    const projectId = (row.projectId as string | null | undefined) ?? null;
+    return { ...row, groupId: projectId, projectId };
+  }
+  return row as T & { groupId: string | null; projectId: string | null };
+}
+
+// フル行やリプレイ行から一覧用の要約（blocks / deletedAt なし）を組み立て、groupId と projectId をそろえる。
+export function pickPageSummary<T extends Record<string, unknown>>(page: T) {
+  const picked = Object.fromEntries(
+    Object.keys(PAGE_SUMMARY_SELECT)
+      .filter((key) => key in page)
+      .map((key) => [key, page[key]]),
+  );
+  if ("projectId" in page) {
+    const projectId = (page.projectId as string | null | undefined) ?? null;
+    return { ...picked, groupId: projectId, projectId };
+  }
+  if ("groupId" in page) {
+    const groupId = (page.groupId as string | null | undefined) ?? null;
+    return { ...picked, groupId, projectId: groupId };
+  }
+  return picked;
+}
 
 export const PAGE_FONTS = ["default", "serif", "mono"] as const;
 
@@ -36,19 +93,23 @@ export async function lockNoteOrder(tx: Tx, userId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`note-order:${userId}`}))`;
 }
 
-// 親として使えるか確かめ、その親のグループを返す。自分自身・自分の子孫は親にできない（輪になる）。
+// 親として使えるか確かめ、その親のプロジェクトを返す。自分自身・自分の子孫は親にできない（輪になる）。
 export async function resolveParent(tx: Tx, userId: string, pageId: string | null, parentId: string) {
   if (pageId && parentId === pageId) throw new NoteValidationError(msg("A page cannot be moved into itself."));
-  const parent = await tx.notePage.findFirst({ where: { id: parentId, userId, deletedAt: null }, select: { id: true, groupId: true } });
+  const parent = await tx.notePage.findFirst({ where: { id: parentId, userId, deletedAt: null }, select: { id: true, projectId: true } });
   if (!parent) throw new NoteValidationError(msg("Page not found."), 404);
   if (pageId && (await descendantIds(tx, userId, pageId)).includes(parentId)) throw new NoteValidationError(msg("A page cannot be moved into its own sub-page."));
   return parent;
 }
 
-// ページとその子孫のグループをそろえる（子は最上位の祖先と同じグループに属する）。
-export async function setSubtreeGroup(tx: Tx, userId: string, pageId: string, groupId: string | null) {
+// ページとその子孫のプロジェクトをそろえる（子は最上位の祖先と同じプロジェクトに属する）。
+// プロジェクトへ入れたページに、同じプロジェクトへの手動参照（ChatProjectNote）が残っていれば重複なので外す。
+export async function setSubtreeGroup(tx: Tx, userId: string, pageId: string, projectId: string | null) {
   const ids = [pageId, ...await descendantIds(tx, userId, pageId)];
-  await tx.$executeRaw(Prisma.sql`UPDATE ${table()} SET "groupId" = ${groupId} WHERE "id" = ANY(${ids}::text[]) AND "userId" = ${userId}`);
+  await tx.$executeRaw(Prisma.sql`UPDATE ${table()} SET "projectId" = ${projectId} WHERE "id" = ANY(${ids}::text[]) AND "userId" = ${userId}`);
+  if (projectId !== null && typeof tx.chatProjectNote?.deleteMany === "function") {
+    await tx.chatProjectNote.deleteMany({ where: { projectId, noteId: { in: ids } } });
+  }
   return ids;
 }
 
@@ -69,6 +130,7 @@ export async function liveOrderIds(tx: Tx, userId: string) {
   return rows.map((row) => row.id);
 }
 
-export function pageSummary(userId: string, pageId: string) {
-  return prisma.notePage.findFirst({ where: { id: pageId, userId, deletedAt: null }, select: PAGE_SUMMARY_SELECT });
+export async function pageSummary(userId: string, pageId: string) {
+  const row = await prisma.notePage.findFirst({ where: { id: pageId, userId, deletedAt: null }, select: PAGE_SUMMARY_SELECT });
+  return row ? serializePageRow(row) : null;
 }

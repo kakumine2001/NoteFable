@@ -4,7 +4,7 @@ import { noteApiError } from "@/lib/note-api";
 import { NoteValidationError } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { trashCutoff } from "@/lib/note-trash";
-import { descendantIds, lockNoteOrder, PAGE_SUMMARY_SELECT, setSubtreeGroup } from "@/lib/note-tree-server";
+import { descendantIds, lockNoteOrder, PAGE_SUMMARY_SELECT, serializePageRow, setSubtreeGroup } from "@/lib/note-tree-server";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
 
@@ -23,7 +23,7 @@ export async function POST(_request: Request, context: Context) {
       await lockNoteOrder(tx, user.id);
       const page = await tx.notePage.findFirst({
         where: { id: pageId, userId: user.id, deletedAt: { gte: trashCutoff() } },
-        select: { deletedAt: true, parentId: true, groupId: true, parent: { select: { deletedAt: true, groupId: true } } },
+        select: { deletedAt: true, parentId: true, projectId: true, parent: { select: { deletedAt: true, projectId: true } } },
       });
       if (!page) throw new NoteValidationError(msg("Page not found in the trash."), 404);
       const batch = await descendantIds(tx, user.id, pageId, { live: false });
@@ -44,9 +44,10 @@ export async function POST(_request: Request, context: Context) {
       await tx.notePage.updateMany({ where: { id: { in: ids }, userId: user.id }, data: { deletedAt: null } });
       const parentLive = page.parentId && page.parent && !page.parent.deletedAt;
       if (!parentLive && page.parentId) await tx.notePage.updateMany({ where: { id: pageId, userId: user.id }, data: { parentId: null } });
-      // 親の下へ戻すときは、その間に親が別のグループへ移っていても親にそろえる。
-      if (parentLive) await setSubtreeGroup(tx, user.id, pageId, page.parent!.groupId);
-      const pages = await tx.notePage.findMany({ where: { id: { in: ids }, userId: user.id, deletedAt: null }, select: PAGE_SUMMARY_SELECT });
+      // 親の下へ戻すときは、その間に親が別のプロジェクトへ移っていても親にそろえる。
+      if (parentLive) await setSubtreeGroup(tx, user.id, pageId, page.parent!.projectId);
+      const rawPages = await tx.notePage.findMany({ where: { id: { in: ids }, userId: user.id, deletedAt: null }, select: PAGE_SUMMARY_SELECT });
+      const pages = rawPages.map((row) => serializePageRow(row));
       return { page: pages.find((row) => row.id === pageId), pages };
     });
     if (!result.page) return notFound();

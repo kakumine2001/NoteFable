@@ -121,7 +121,7 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateRequest | null
   const whiteboardStructure = value.whiteboardStructure ?? DEFAULT_WHITEBOARD_GENERATE_OPTIONS.structure;
   if (!(WHITEBOARD_GENERATE_STRUCTURES as readonly string[]).includes(whiteboardStructure as string)) return null;
 
-  const groupId = parsePlacement(value.groupId);
+  const groupId = parsePlacement(value.groupId !== undefined ? value.groupId : value.projectId);
   const parentId = parsePlacement(value.parentId);
   if (groupId === undefined || parentId === undefined) return null;
 

@@ -114,20 +114,20 @@ const toIso = (value: Date | string) => new Date(value).toISOString();
 
 // ---- Notes ----
 
-type NoteRow = { id: string; kind: string; title: string; icon: string | null; updatedAt: Date | string; blocks: unknown; segments: unknown };
+type NoteRow = { id: string; kind: string; title: string; icon: string | null; projectId?: string | null; updatedAt: Date | string; blocks: unknown; segments: unknown };
 
 // ごみ箱のノート（deletedAt あり）は対象外。タイトルに一致した語が多いものを先に、次に更新が新しい順。
 // 一致した最大 15 件だけが blocks を持ち帰り、移動先のブロックと抜粋は JS で求める。
-async function searchNotesByKeyword(userId: string, needles: string[], kind?: PageKind): Promise<NoteSearchResult[]> {
+async function searchNotesByKeyword(userId: string, needles: string[], kind?: PageKind, projectId?: string | null): Promise<NoteSearchResult[]> {
   const rows = await prisma.$queryRaw<NoteRow[]>(Prisma.sql`
-    SELECT p."id", p."kind"::text AS "kind", p."title", p."icon", p."updatedAt", p."blocks", c."segments"
+    SELECT p."id", p."kind"::text AS "kind", p."title", p."icon", p."projectId", p."updatedAt", p."blocks", c."segments"
     FROM ${table("NotePage")} p
     LEFT JOIN ${table("NoteCanvas")} c ON c."noteId" = p."id"
     CROSS JOIN LATERAL (
       SELECT string_agg(value, ' ') AS "body"
       FROM jsonb_array_elements_text(${noteBodyValues(table("NotePage"))} || ${canvasBodyValues()})
     ) t
-    WHERE p."userId" = ${userId} AND p."deletedAt" IS NULL ${kind ? Prisma.sql`AND p."kind"::text = ${kind}` : Prisma.empty}
+    WHERE p."userId" = ${userId} AND p."deletedAt" IS NULL ${kind ? Prisma.sql`AND p."kind"::text = ${kind}` : Prisma.empty} ${projectId ? Prisma.sql`AND p."projectId" = ${projectId}` : Prisma.empty}
       AND ${Prisma.join(needles.map((term) => Prisma.sql`(${termHit('p."title"', term)} OR ${termHit('t."body"', term)})`), " AND ")}
     ORDER BY ${Prisma.join(needles.map((term) => Prisma.sql`(CASE WHEN ${termHit('p."title"', term)} THEN 1 ELSE 0 END)`), " + ")} DESC, p."updatedAt" DESC, p."id" DESC
     LIMIT ${SEARCH_RESULT_LIMIT}`);
@@ -150,6 +150,7 @@ async function searchNotesByKeyword(userId: string, needles: string[], kind?: Pa
       icon: row.icon,
       snippet: buildSearchSnippet(hit ? hit.text : leadingText(blocks, undefined, textOptions), needles),
       blockId: hit?.blockId ?? null,
+      projectId: row.projectId ?? null,
       updatedAt: toIso(row.updatedAt),
     };
   });
@@ -161,6 +162,8 @@ export type NoteSearchOptions = {
   signal?: AbortSignal;
   // ページの種類で絞る（検索の種類の絞り込み）。省略はすべての種類。
   kind?: PageKind;
+  // 統一プロジェクトで絞る。利用者本人のプロジェクトでなければ結果は空になる。
+  projectId?: string | null;
 };
 
 // キーワードで見つかったノートを先に（順序・移動先・抜粋はそのまま）、枠が余っていれば意味が近いノートを後ろに足す。
@@ -168,11 +171,11 @@ export async function searchNotes(userId: string, terms: string[], options: Note
   const needles = prepareTerms(terms);
   const rawQuery = options.rawQuery?.trim() || needles.join(" ");
   if (!needles.length && !rawQuery) return [];
-  const keyword = needles.length ? await searchNotesByKeyword(userId, needles, options.kind) : [];
+  const keyword = needles.length ? await searchNotesByKeyword(userId, needles, options.kind, options.projectId) : [];
   // キーワード一致だけで上限件数が埋まっていれば、意味検索（外部 API）を待たずにそのまま返す。
   if (keyword.length >= SEARCH_RESULT_LIMIT) return keyword;
   const semantic = await semanticSearchNotes(userId, rawQuery, {
-    limit: SEARCH_RESULT_LIMIT, minSimilarity: UI_SEMANTIC_THRESHOLD, maxBackfillNotes: 0, timeoutMs: 2500, signal: options.signal, kind: options.kind,
+    limit: SEARCH_RESULT_LIMIT, minSimilarity: UI_SEMANTIC_THRESHOLD, maxBackfillNotes: 0, timeoutMs: 2500, signal: options.signal, kind: options.kind, projectId: options.projectId,
   });
   if (semantic.hasMoreBackfill) scheduleNoteEmbeddingBackfill(userId);
   const seen = new Set(keyword.map((note) => note.id));
@@ -186,6 +189,7 @@ export async function searchNotes(userId: string, terms: string[], options: Note
       icon: hit.icon,
       snippet: hit.chunkText ? buildSearchSnippet(hit.chunkText, needles) : "",
       blockId: hit.blockId,
+      projectId: hit.projectId ?? null,
       updatedAt: toIso(hit.updatedAt),
     }));
   return [...keyword, ...extra].slice(0, SEARCH_RESULT_LIMIT);

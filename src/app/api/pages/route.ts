@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { CANVAS_TOO_LARGE, MAX_CANVAS_REQUEST_BYTES, validateCanvasPage } from "@/lib/canvas-document";
 import { readOwnedPage } from "@/lib/canvas-store";
+import { PROJECT_ORDER_BY } from "@/lib/chat-project-api";
 import { noteApiError } from "@/lib/note-api";
 import { createCanvasPage, createNotePage } from "@/lib/note-create";
 import { NoteValidationError, readNoteRequest, topLevelJsonFields, validateNoteContent } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { isCanvasKind, isPageKind, PAGE_KIND_FEATURES } from "@/lib/page-kinds";
 import { CHAT_RECENT_COUNT } from "@/types/notes";
-import { PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
+import { PAGE_SUMMARY_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
 
@@ -30,12 +31,16 @@ export async function GET(request: Request) {
     const rawInclude = params.get("include");
     const hasInclude = rawInclude !== null && rawInclude !== "";
     const includeId = hasInclude && INCLUDE_PAGE_ID.test(rawInclude) ? rawInclude : null;
-    const [pages, groups, includedPage] = await Promise.all([
+    const [rawPages, groups, includedPage] = await Promise.all([
       prisma.notePage.findMany({
         where: { userId: user.id, deletedAt: null }, orderBy: [{ position: "asc" }, { createdAt: "desc" }, { id: "desc" }],
         select: PAGE_SUMMARY_SELECT,
       }),
-      prisma.noteGroup.findMany({ where: { userId: user.id }, orderBy: [{ position: "asc" }, { createdAt: "asc" }], select: { id: true, name: true, position: true } }),
+      prisma.chatProject.findMany({
+        where: { userId: user.id },
+        orderBy: PROJECT_ORDER_BY,
+        select: { id: true, name: true, position: true },
+      }),
       // 同梱ページの読み込み失敗で一覧まで失敗させない：page: null で返し、クライアントは GET /api/pages/:id で読み直す。
       includeId
         ? readOwnedPage(user.id, includeId).catch((error: unknown) => {
@@ -44,6 +49,7 @@ export async function GET(request: Request) {
           })
         : Promise.resolve(null),
     ]);
+    const pages = rawPages.map((row) => serializePageRow(row));
     // kinds は種類ごとに使える機能の表（PAGE_KIND_FEATURES）。Android / iOS はこれで分区・新規作成のメニュー・ページのメニューを決める
     // （網頁は同じ表を直接読む）。サーバーを更新すれば、アプリを出し直さなくても開関が三端そろって切り替わる。
     if (!hasInclude) {
@@ -53,8 +59,8 @@ export async function GET(request: Request) {
   } catch (error) { return noteApiError(error); }
 }
 
-// 本文に加えて parentId（省略・null は最上位）、groupId（省略・null はプロジェクトなし）と kind（省略は note）を受け取る。
-// 親を指定するとそのページのサブページになり、プロジェクトは親に従う（groupId は見ない）。親がなければ groupId のプロジェクトの最上位。
+// 本文に加えて parentId（省略・null は最上位）、groupId / projectId（省略・null はプロジェクトなし）と kind（省略は note）を受け取る。
+// 親を指定するとそのページのサブページになり、プロジェクトは親に従う（groupId / projectId は見ない）。親がなければ統一プロジェクトの最上位。
 // kind が whiteboard / slides のときは { kind, title, icon, data? }（data を省略すると空の本体）。種類の違うページの下にも作れる。
 export async function POST(request: Request) {
   try {
@@ -70,7 +76,8 @@ export async function POST(request: Request) {
     if (!isPageKind(rawKind)) throw new NoteValidationError(msg("Unknown page kind."));
     const parentId = (body as { parentId?: unknown } | null)?.parentId ?? null;
     if (parentId !== null && (typeof parentId !== "string" || !parentId || parentId.length > 64)) throw new NoteValidationError("parentId must be a note ID or null.");
-    const groupId = (body as { groupId?: unknown } | null)?.groupId ?? null;
+    const parsedBody = body as { groupId?: unknown; projectId?: unknown } | null;
+    const groupId = parsedBody?.groupId !== undefined ? parsedBody.groupId : (parsedBody?.projectId ?? null);
     if (groupId !== null && (typeof groupId !== "string" || !groupId || groupId.length > 64)) throw new NoteValidationError(msg("Project not found."));
     if (isCanvasKind(rawKind)) {
       const input = validateCanvasPage(rawKind, body);

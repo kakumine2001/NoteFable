@@ -264,6 +264,30 @@ describe("note-embeddings", () => {
     expect(chunkSql.values).toContain("whiteboard");
   });
 
+  it("filters semantic chunk loading and live-page verification by unified projectId before LIMIT", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const updatedAt = new Date("2026-11-01T00:00:00Z");
+    globalThis.fetch = vi.fn().mockResolvedValue(mockEmbeddingsResponse([makeUnitVector(0)])) as unknown as typeof fetch;
+    mocks.queryRaw
+      .mockResolvedValueOnce([
+        { noteId: "n1", chunkIndex: 0, blockId: "b1", noteVersion: 1, vector: encodeVector(normalizeVector(makeUnitVector(0))!), kind: "note", title: "Spec", icon: null, projectId: "proj-1", updatedAt },
+      ])
+      .mockResolvedValueOnce([]);
+    mocks.notePageFindMany.mockResolvedValue([
+      { id: "n1", kind: "note", title: "Spec", version: 1, projectId: "proj-1", blocks: [{ id: "b1", type: "paragraph", content: [{ type: "text", text: "Unified project spec" }] }], canvas: null },
+    ]);
+
+    const { hits } = await semanticSearchNotes("u1", "project spec", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 0, projectId: "proj-1" });
+    const chunkSql = mocks.queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(chunkSql.sql).toContain('p."projectId" = ');
+    expect(chunkSql.values).toContain("proj-1");
+    expect(mocks.notePageFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: "u1", deletedAt: null, projectId: "proj-1" }),
+    }));
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ id: "n1", projectId: "proj-1" });
+  });
+
   it("returns the kind of each hit and points a slide deck hit at the matching slide", async () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-test");
     const updatedAt = new Date("2026-11-01T00:00:00Z");

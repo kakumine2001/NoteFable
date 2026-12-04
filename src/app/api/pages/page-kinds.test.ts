@@ -31,7 +31,7 @@ const json = (body: unknown, headers: Record<string, string> = {}) => new Reques
 const patch = (body: unknown, headers: Record<string, string> = {}) => new Request("http://localhost/api/pages/w1", { method: "PATCH", body: JSON.stringify(body), headers });
 const board = (text = "Hello") => ({ elements: [{ id: "t1", type: "text", text }, { id: "s1", type: "freedraw", points: [[0, 0], [5, 5]] }] });
 const row = (extra: Record<string, unknown> = {}) => ({
-  id: "w1", userId: "mine", kind: "whiteboard", title: "Board", icon: null, cover: null, coverPosition: null, blocks: [], version: 3, groupId: null, parentId: null, ...extra,
+  id: "w1", userId: "mine", kind: "whiteboard", title: "Board", icon: null, cover: null, coverPosition: null, blocks: [], version: 3, projectId: null, parentId: null, ...extra,
 });
 const fileUrl = (owner: string) => `/api/pages/files?key=note-files/${owner}/123e4567-e89b-12d3-a456-426614174000.png&name=a.png`;
 
@@ -47,7 +47,7 @@ describe("creating whiteboards and slide decks", () => {
   it("creates an empty whiteboard: the page row has no blocks and the content lives in its own row", async () => {
     const response = await create(json({ kind: "whiteboard", title: "Plan", icon: null }));
     expect(response.status).toBe(201);
-    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ userId: "mine", kind: "whiteboard", title: "Plan", blocks: [], cover: null, coverPosition: null, parentId: null, groupId: null });
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ userId: "mine", kind: "whiteboard", title: "Plan", blocks: [], cover: null, coverPosition: null, parentId: null, projectId: null });
     const upsert = mocks.canvasUpsert.mock.calls[0][0];
     expect(upsert.where).toEqual({ noteId: "w1" });
     expect(upsert.create).toMatchObject({ noteId: "w1", data: { elements: [] }, segments: [], size: 15 });
@@ -57,11 +57,11 @@ describe("creating whiteboards and slide decks", () => {
   });
 
   it("creates a slide deck inside a note (kinds nest freely) and extracts its text on the server", async () => {
-    mocks.resolveParent.mockResolvedValue({ id: "n1", groupId: "g1" });
+    mocks.resolveParent.mockResolvedValue({ id: "n1", projectId: "g1" });
     const data = { slides: [{ id: "s1", notes: "Speaker", elements: [{ id: "e1", type: "text", text: "Title" }] }] };
     expect((await create(json({ kind: "slides", title: "Deck", icon: "📊", parentId: "n1", data }))).status).toBe(201);
     expect(mocks.resolveParent).toHaveBeenCalledWith(expect.anything(), "mine", null, "n1");
-    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ kind: "slides", parentId: "n1", groupId: "g1", icon: "📊" });
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ kind: "slides", parentId: "n1", projectId: "g1", icon: "📊" });
     expect(mocks.canvasUpsert.mock.calls[0][0].create.segments).toEqual([{ id: "s1", text: "Title Speaker", index: 0 }]);
   });
 
@@ -104,14 +104,16 @@ describe("creating whiteboards and slide decks", () => {
 describe("creating a page at the top of a project", () => {
   const note = { title: "Untitled", icon: null, cover: null, coverPosition: null, blocks: [] };
 
-  it("puts a note or a whiteboard into the user's own project, locking the project row first", async () => {
+  it("puts a note or a whiteboard into the user's own project, locking the unified ChatProject row first", async () => {
     mocks.queryRaw.mockResolvedValue([{ id: "g1" }]);
-    expect((await create(json({ ...note, groupId: "g1" }))).status).toBe(201);
-    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ userId: "mine", parentId: null, groupId: "g1" });
+    const noteRes = await create(json({ ...note, groupId: "g1" }));
+    expect(noteRes.status).toBe(201);
+    expect((await noteRes.json()).page).toMatchObject({ groupId: "g1", projectId: "g1" });
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ userId: "mine", parentId: null, projectId: "g1" });
     expect((await create(json({ kind: "whiteboard", title: "Board", icon: null, groupId: "g1" }))).status).toBe(201);
-    expect(mocks.create.mock.calls[1][0].data).toMatchObject({ kind: "whiteboard", parentId: null, groupId: "g1" });
+    expect(mocks.create.mock.calls[1][0].data).toMatchObject({ kind: "whiteboard", parentId: null, projectId: "g1" });
     const query = mocks.queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
-    expect(query.sql).toContain('"notefable"."NoteGroup"');
+    expect(query.sql).toContain('"notefable"."ChatProject"');
     expect(query.sql).toContain("FOR KEY SHARE");
     expect(query.values).toEqual(["g1", "mine"]);
   });
@@ -125,9 +127,9 @@ describe("creating a page at the top of a project", () => {
   });
 
   it("follows the parent's project for a sub-page and ignores groupId", async () => {
-    mocks.resolveParent.mockResolvedValue({ id: "n1", groupId: "g2" });
+    mocks.resolveParent.mockResolvedValue({ id: "n1", projectId: "g2" });
     expect((await create(json({ ...note, parentId: "n1", groupId: "g1" }))).status).toBe(201);
-    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ parentId: "n1", groupId: "g2" });
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ parentId: "n1", projectId: "g2" });
     expect(mocks.queryRaw).not.toHaveBeenCalled();
   });
 
@@ -144,7 +146,7 @@ describe("reading and saving a whiteboard", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     const body = await response.json();
-    expect(body.page).toEqual({ ...row(), data: board() });
+    expect(body.page).toEqual({ ...row(), groupId: null, data: board() });
     expect("canvasData" in body.page).toBe(false);
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
     const query = mocks.queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
@@ -160,7 +162,7 @@ describe("reading and saving a whiteboard", () => {
   it("falls back to empty canvas data when a whiteboard or slide deck has no NoteCanvas row", async () => {
     mocks.queryRaw.mockResolvedValueOnce([{ ...row({ kind: "whiteboard" }), canvasData: null }]);
     const wb = await (await read(new Request("http://localhost/api/pages/w1"), context)).json();
-    expect(wb.page).toEqual({ ...row({ kind: "whiteboard" }), data: { elements: [] } });
+    expect(wb.page).toEqual({ ...row({ kind: "whiteboard" }), groupId: null, data: { elements: [] } });
 
     mocks.queryRaw.mockResolvedValueOnce([{ ...row({ kind: "slides" }), canvasData: null }]);
     const slides = await (await read(new Request("http://localhost/api/pages/w1"), context)).json();

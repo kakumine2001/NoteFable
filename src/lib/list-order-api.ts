@@ -18,7 +18,7 @@ export async function reorderList(request: Request, kind: "chat" | "note") {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${kind}-order:${user.id}`}))`;
       const rows=kind==="chat"
         ? await tx.session.findMany({where:{userId:user.id},orderBy:[{position:"asc"},{updatedAt:"desc"},{id:"desc"}],select:{id:true,position:true,projectId:true,pinned:true}})
-        : await tx.notePage.findMany({where:{userId:user.id,deletedAt:null},orderBy:[{position:"asc"},{createdAt:"desc"},{id:"desc"}],select:{id:true,position:true,groupId:true,parentId:true}});
+        : await tx.notePage.findMany({where:{userId:user.id,deletedAt:null},orderBy:[{position:"asc"},{createdAt:"desc"},{id:"desc"}],select:{id:true,position:true,projectId:true,parentId:true}});
       const source=rows.find(row=>row.id===move.id), target=rows.find(row=>row.id===move.targetId);
       if(!source || !target) throw new NoteValidationError(msg("Item not found."),404);
       // ノート: 動かしたページは目印のページと同じ親の兄弟になる。自分の子孫の横へは動かせない（輪になる）。
@@ -28,17 +28,16 @@ export async function reorderList(request: Request, kind: "chat" | "note") {
       const table=Prisma.raw(`"${databaseSchema}"."${kind==="chat" ? "Session" : "NotePage"}"`);
       // Raw metadata-only writes avoid changing @updatedAt or note versions during autosave.
       await tx.$executeRaw(Prisma.sql`UPDATE ${table} AS t SET "position" = ordering.pos FROM unnest(${ids}::text[]) WITH ORDINALITY AS ordering(id,pos) WHERE t."id" = ordering.id AND t."userId" = ${user.id}`);
-      const targetProjectId="projectId" in target ? (target.pinned && "projectId" in source ? source.projectId : target.projectId) : null;
-      if(kind==="chat" && "projectId" in target) {
+      if(kind==="chat" && "pinned" in target) {
+        const targetProjectId=target.pinned && "projectId" in source ? source.projectId : target.projectId;
         await tx.$executeRaw(Prisma.sql`UPDATE ${table} SET "projectId" = ${targetProjectId}, "pinned" = ${target.pinned} WHERE "id" = ${source.id} AND "userId" = ${user.id}`);
-      } else if("groupId" in target && "parentId" in target) {
-        await tx.$executeRaw(Prisma.sql`UPDATE ${table} SET "parentId" = ${target.parentId} WHERE "id" = ${source.id} AND "userId" = ${user.id}`);
-        // 子孫も目印と同じグループへ。
-        await setSubtreeGroup(tx,user.id,source.id,target.groupId);
+        return ids.map((id,index)=>({id,position:index+1,...(id===source.id ? {projectId:targetProjectId,pinned:target.pinned} : {})}));
       }
-      if("projectId" in target) return ids.map((id,index)=>({id,position:index+1,...(id===source.id ? {projectId:targetProjectId,pinned:target.pinned} : {})}));
-      const note=target as {groupId:string|null;parentId:string|null};
-      return ids.map((id,index)=>({id,position:index+1,...(id===source.id ? {groupId:note.groupId,parentId:note.parentId} : subtree.includes(id) ? {groupId:note.groupId} : {})}));
+      const note=target as {projectId:string|null;parentId:string|null};
+      await tx.$executeRaw(Prisma.sql`UPDATE ${table} SET "parentId" = ${note.parentId} WHERE "id" = ${source.id} AND "userId" = ${user.id}`);
+      // 子孫も目印と同じプロジェクトへそろえ、重複する ChatProjectNote も外す。
+      await setSubtreeGroup(tx,user.id,source.id,note.projectId);
+      return ids.map((id,index)=>({id,position:index+1,...(id===source.id ? {groupId:note.projectId,projectId:note.projectId,parentId:note.parentId} : subtree.includes(id) ? {groupId:note.projectId,projectId:note.projectId} : {})}));
     });
     return NextResponse.json({items});
   } catch(error) {

@@ -13,7 +13,7 @@ import { noteGenerateInput, noteGenerateInstructions, parseGeneratedNoteReply } 
 import { createCanvasPage, createNotePage } from "@/lib/note-create";
 import { MAX_NOTE_TITLE, NoteValidationError, readNoteRequest } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
-import { PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
+import { pickPageSummary } from "@/lib/note-tree-server";
 import { generateOneShotText, type OneShotTurn } from "@/lib/one-shot-model";
 import { aiRequestPageId, findRequestedPage, isDuplicateCreate, readNotesMaterial } from "@/lib/page-ai/one-shot";
 import { prisma } from "@/lib/prisma";
@@ -37,7 +37,7 @@ const MAX_WHITEBOARD_OUTPUT_TOKENS = 16_000;
 const WHITEBOARD_RETRIES = 1;
 
 function summary<T extends Record<string, unknown>>(page: T) {
-  return Object.fromEntries(Object.keys(PAGE_SUMMARY_SELECT).map((key) => [key, page[key]]));
+  return pickPageSummary(page);
 }
 
 // 端末の統合生成下書きを利用者ごとに分けるための値（/api/pages/slides/outline の GET と同じ仕組み）。
@@ -88,8 +88,8 @@ export async function POST(request: Request) {
       const parent = await prisma.notePage.findFirst({ where: { id: parentId, userId: user.id, deletedAt: null }, select: { id: true } });
       if (!parent) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
     } else if (groupId) {
-      const group = await prisma.noteGroup.findFirst({ where: { id: groupId, userId: user.id }, select: { id: true } });
-      if (!group) return NextResponse.json({ error: msg("Project not found.") }, { status: 404 });
+      const project = await prisma.chatProject.findFirst({ where: { id: groupId, userId: user.id }, select: { id: true } });
+      if (!project) return NextResponse.json({ error: msg("Project not found.") }, { status: 404 });
     }
 
     let materialText = "";

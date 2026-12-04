@@ -10,11 +10,11 @@ vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "user-1" }) }
 vi.mock("@/lib/note-embeddings", () => ({ scheduleNoteEmbeddingSync: mocks.schedule }));
 vi.mock("@/lib/prisma", () => {
   const prisma: Record<string, unknown> = {
-    noteGroup: { findFirst: mocks.findGroup },
+    chatProject: { findFirst: mocks.findGroup },
     notePage: { create: mocks.createPage },
   };
   prisma.$transaction = async (fn: (tx: unknown) => unknown) => fn(prisma);
-  return { prisma };
+  return { databaseSchema: "notefable", prisma };
 });
 
 import { POST } from "./route";
@@ -31,10 +31,10 @@ describe("POST /api/pages/import", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.findGroup.mockResolvedValue({ id: "g1" });
-    mocks.createPage.mockImplementation(async ({ data }: { data: { title: string; groupId: string | null } }) => ({
+    mocks.createPage.mockImplementation(async ({ data }: { data: { title: string; projectId: string | null } }) => ({
       id: `page-${data.title}`,
       title: data.title,
-      groupId: data.groupId,
+      projectId: data.projectId,
       parentId: null,
       icon: null,
       position: 0,
@@ -84,13 +84,22 @@ describe("POST /api/pages/import", () => {
     expect(mocks.createPage).not.toHaveBeenCalled();
   });
 
-  it("checks group ownership when groupId is provided", async () => {
-    mocks.findGroup.mockResolvedValue(null);
-    const response = await POST(jsonRequest({
+  it("checks unified project ownership when groupId is provided and writes projectId", async () => {
+    mocks.findGroup.mockResolvedValueOnce(null);
+    const foreign = await POST(jsonRequest({
       groupId: "other-users-group",
       files: [{ name: "a.md", markdown: "hello" }],
     }));
-    expect(response.status).toBe(404);
+    expect(foreign.status).toBe(404);
     expect(mocks.createPage).not.toHaveBeenCalled();
+
+    mocks.findGroup.mockResolvedValueOnce({ id: "g1" });
+    const ok = await POST(jsonRequest({
+      groupId: "g1",
+      files: [{ name: "a.md", markdown: "hello" }],
+    }));
+    expect(ok.status).toBe(201);
+    expect(mocks.createPage.mock.calls[0][0].data.projectId).toBe("g1");
+    expect((await ok.json()).pages[0]).toMatchObject({ groupId: "g1", projectId: "g1" });
   });
 });

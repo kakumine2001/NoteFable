@@ -15,7 +15,7 @@ import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { snapshotBeforeSave } from "@/lib/note-revisions";
 import { tryPurgeExpiredNotes } from "@/lib/note-trash";
 import { NOTE_ONLY_ACTION_ERRORS, pageKindRejection } from "@/lib/page-kind-errors";
-import { descendantIds, lockNoteOrder, PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
+import { descendantIds, lockNoteOrder, PAGE_FULL_SELECT, PAGE_SUMMARY_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { isCanvasKind, pageKindOf, type CanvasKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
@@ -70,7 +70,8 @@ export async function PATCH(request: Request, context: Context) {
         where: { id: pageId, userId: user.id, version: update.version, deletedAt: null },
         data: { title: update.title, ...Object.fromEntries(update.present.map((key) => [key, update[key]])), blocks: update.blocks as unknown as Prisma.InputJsonValue, version: { increment: 1 } },
       });
-      const page = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null } });
+      const rawPage = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT });
+      const page = rawPage ? serializePageRow(rawPage) : null;
       // 応答だけ失われた保存の再送は、本文が一致する時に限り成功扱いにする。
       const alreadySaved = page && page.title === update.title && update.present.every((key) => page[key] === update[key]) && isDeepStrictEqual(page.blocks, update.blocks);
       return { page, conflict: !changed.count && !alreadySaved, changed: changed.count > 0 };
@@ -106,7 +107,8 @@ async function saveCanvas(body: unknown, userId: string, pageId: string, kind: C
       data: { title: input.title, ...(iconPresent ? { icon: input.icon } : {}), version: { increment: 1 } },
     });
     if (changed.count && canvas) await writeCanvas(tx, pageId, canvas);
-    const page = await tx.notePage.findFirst({ where: { id: pageId, userId, deletedAt: null }, select: PAGE_SUMMARY_SELECT });
+    const rawPage = await tx.notePage.findFirst({ where: { id: pageId, userId, deletedAt: null }, select: PAGE_SUMMARY_SELECT });
+    const page = rawPage ? serializePageRow(rawPage) : null;
     // 本体つきの再送だけ、題名・アイコン・本体のハッシュがそろえば保存済みとみなす。本体なし（題名・アイコンだけ）の古い版は、
     // 別のタブが本体を変えたのかどうか見分けられないので、いつも 409 にして読み直させる（古い本体のまま新しい版を持たせない）。
     let alreadySaved = false;

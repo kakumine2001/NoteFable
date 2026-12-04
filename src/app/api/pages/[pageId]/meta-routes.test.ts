@@ -74,17 +74,17 @@ describe("page settings and favorites", () => {
 });
 
 describe("PUT /api/pages/:id/parent", () => {
-  beforeEach(() => { vi.clearAllMocks(); mocks.findFirst.mockResolvedValue({ groupId: "g0" }); mocks.setGroup.mockResolvedValue(["p1", "c1"]); mocks.findMany.mockResolvedValue([]); });
+  beforeEach(() => { vi.clearAllMocks(); mocks.findFirst.mockResolvedValue({ projectId: "g0" }); mocks.setGroup.mockResolvedValue(["p1", "c1"]); mocks.findMany.mockResolvedValue([]); });
 
-  it("moves the page and its sub-pages under the new parent and into the parent's group", async () => {
-    mocks.resolveParent.mockResolvedValue({ id: "q1", groupId: "g2" });
+  it("moves the page and its sub-pages under the new parent and into the parent's unified project", async () => {
+    mocks.resolveParent.mockResolvedValue({ id: "q1", projectId: "g2" });
     expect((await parent(put({ parentId: "q1" }), context)).status).toBe(200);
     expect(mocks.resolveParent).toHaveBeenCalledWith(expect.anything(), "mine", "p1", "q1");
     expect(mocks.setMeta).toHaveBeenCalledWith(expect.anything(), "mine", "p1", { parentId: "q1" });
     expect(mocks.setGroup).toHaveBeenCalledWith(expect.anything(), "mine", "p1", "g2");
   });
 
-  it("returns to the top level keeping the current group", async () => {
+  it("returns to the top level keeping the current project", async () => {
     expect((await parent(put({ parentId: null }), context)).status).toBe(200);
     expect(mocks.resolveParent).not.toHaveBeenCalled();
     expect(mocks.setGroup).toHaveBeenCalledWith(expect.anything(), "mine", "p1", "g0");
@@ -101,23 +101,25 @@ describe("PUT /api/pages/:id/parent", () => {
 });
 
 describe("POST /api/pages/:id/duplicate", () => {
-  const row = (id: string, parentId: string | null, title = id) => ({ id, parentId, title, icon: null, cover: null, coverPosition: null, blocks: [], groupId: "g1", fullWidth: true, smallText: false, font: "mono", locked: false });
+  const row = (id: string, parentId: string | null, title = id) => ({ id, parentId, title, icon: null, cover: null, coverPosition: null, blocks: [], projectId: "g1", fullWidth: true, smallText: false, font: "mono", locked: false });
   beforeEach(() => {
     vi.clearAllMocks();
     let next = 0;
     mocks.create.mockImplementation(async () => ({ id: `copy${++next}` }));
-    mocks.findFirst.mockImplementation(async ({ where }) => where.id === "p1" ? row("p1", null, "Plan") : { id: where.id });
+    mocks.findFirst.mockImplementation(async ({ where }) => where.id === "p1" ? row("p1", null, "Plan") : { id: where.id, projectId: "g1" });
     mocks.order.mockResolvedValue(["x", "p1", "c1", "y"]);
   });
 
-  it("copies the page with its sub-pages, keeps settings, and places the copy right after the original", async () => {
+  it("copies the page with its sub-pages, keeps settings and projectId, and places the copy right after the original", async () => {
     mocks.descendants.mockResolvedValue(["c1"]);
-    mocks.findMany.mockImplementation(async ({ select }) => select ? [] : [row("c1", "p1")]);
+    mocks.findMany.mockImplementation(async ({ select }) => select?.blocks ? [row("c1", "p1")] : []);
     const response = await duplicate(new Request("http://localhost/x", { method: "POST" }), context);
     expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(body.page).toMatchObject({ groupId: "g1", projectId: "g1" });
     const [root, child] = mocks.create.mock.calls.map((call) => call[0].data);
-    expect(root).toMatchObject({ title: "Plan (1)", parentId: null, groupId: "g1", fullWidth: true, font: "mono" });
-    expect(child).toMatchObject({ title: "c1", parentId: "copy1" });
+    expect(root).toMatchObject({ title: "Plan (1)", parentId: null, projectId: "g1", fullWidth: true, font: "mono" });
+    expect(child).toMatchObject({ title: "c1", parentId: "copy1", projectId: "g1" });
     expect(mocks.writeOrder).toHaveBeenCalledWith(expect.anything(), "mine", ["x", "p1", "copy1", "copy2", "c1", "y"]);
     // AI が書いたページの複製も「AI の内容を報告」できる（目印を写す）。書いていないページには付けない。
     expect(root).toMatchObject({ aiUpdatedAt: undefined });
@@ -138,7 +140,7 @@ describe("POST /api/pages/:id/duplicate", () => {
     mocks.aggregate.mockResolvedValue({ _sum: { size: 4096 } });
     mocks.findFirst.mockImplementation(async ({ where }) => where.id === "p1" ? { ...row("p1", null, "Board"), kind: "whiteboard" } : { id: where.id });
     mocks.descendants.mockResolvedValue(["c1"]);
-    mocks.findMany.mockImplementation(async ({ select }) => select ? [] : [{ ...row("c1", "p1"), kind: "slides" }]);
+    mocks.findMany.mockImplementation(async ({ select }) => select?.blocks ? [{ ...row("c1", "p1"), kind: "slides" }] : []);
     expect((await duplicate(new Request("http://localhost/x", { method: "POST" }), context)).status).toBe(201);
     const [root, child] = mocks.create.mock.calls.map((call) => call[0].data);
     expect(root).toMatchObject({ kind: "whiteboard", title: "Board (1)", blocks: [] });

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { buildTranscript, MAX_TRANSCRIPT_MESSAGES } from "@/lib/chat-page";
 import { clip, pageContextText } from "@/lib/chat-project-context";
 import { delimitPageContent } from "@/lib/page-ai/delimit";
-import { PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
+import { PAGE_SUMMARY_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { prisma } from "@/lib/prisma";
 
 // AI の 1 回きりの生成（画成図、スライド生成、ワークスペース AI 生成）の共通部分（docs/architecture/chat-flow.md の「画成図」）：
@@ -31,7 +31,8 @@ export function aiRequestPageId(userId: string, purpose: string, clientRequestId
 
 // 同じ要求で作ったページ（本人のもの）。ゴミ箱に入れたものも返す（deletedAt で見分ける）。
 export async function findRequestedPage(userId: string, pageId: string) {
-  return prisma.notePage.findFirst({ where: { id: pageId, userId }, select: { ...PAGE_SUMMARY_SELECT, deletedAt: true } });
+  const row = await prisma.notePage.findFirst({ where: { id: pageId, userId }, select: { ...PAGE_SUMMARY_SELECT, deletedAt: true } });
+  return row ? serializePageRow(row) : null;
 }
 
 // 作成の主キーの重複（同じ要求が同時に 2 回届いた）。

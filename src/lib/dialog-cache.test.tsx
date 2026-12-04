@@ -34,6 +34,7 @@ import {
   onCachedPageCreated,
   onCachedPageUpdated,
   onCachedPagesTrashed,
+  onCachedProjectChanged,
   patchCachedProjectDetail,
   resetDialogCaches,
   saveCachedCustomInstructions,
@@ -397,6 +398,35 @@ describe("dialog-cache mutation invalidations", () => {
     onCachedPageCreated({ id: "t1", kind: "note", title: "Old Draft", icon: "📝" });
     expect(getCachedTrash()).toEqual([]);
     expect(getCachedWorkspacePages()?.some((p) => p.id === "t1")).toBe(true);
+  });
+
+  it("preserves projectId/groupId on cached workspace picker pages and keeps project detail pages in sync across mutations", () => {
+    setCachedWorkspacePages([
+      { id: "p1", kind: "note", title: "In Project", icon: null, groupId: "proj-1", projectId: "proj-1" },
+      { id: "p2", kind: "note", title: "External", icon: null, groupId: null, projectId: null },
+    ]);
+    expect(getCachedWorkspacePages()).toEqual([
+      { id: "p1", kind: "note", title: "In Project", icon: null, groupId: "proj-1", projectId: "proj-1" },
+      { id: "p2", kind: "note", title: "External", icon: null, groupId: null, projectId: null },
+    ]);
+
+    setCachedProjectDetail({
+      ...sampleProjectDetail,
+      pages: [{ id: "p1", kind: "note", title: "In Project", icon: null }],
+    });
+    onCachedPageUpdated({ id: "p1", kind: "note", title: "Renamed In Project", icon: "📌" });
+    expect(getCachedProjectDetail("proj-1")?.pages?.[0]?.title).toBe("Renamed In Project");
+
+    onCachedProjectChanged({ source: "workspace", action: "updated", projectId: "proj-1", name: "Unified Name" });
+    expect(getCachedProjectDetail("proj-1")?.name).toBe("Unified Name");
+
+    onCachedProjectChanged({ source: "workspace", action: "pages-moved" });
+    expect(getCachedProjectDetail("proj-1")).toBeNull();
+
+    setCachedProjectDetail(sampleProjectDetail);
+    onCachedProjectChanged({ source: "chat", action: "deleted", projectId: "proj-1" });
+    expect(getCachedProjectDetail("proj-1")).toBeNull();
+    expect(getCachedWorkspacePages()?.[0]).toMatchObject({ id: "p1", groupId: null, projectId: null });
   });
 
   it("skips writing ProjectHub updateDetail to cache when identity changes mid-mutation", () => {

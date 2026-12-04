@@ -18,7 +18,7 @@ describe("GET /api/search", () => {
     vi.clearAllMocks();
     // SQL の対象テーブルで、ノートの行と会話の行を出し分ける。
     mocks.queryRaw.mockImplementation(async (query: { sql: string }) => query.sql.includes('"NotePage"')
-      ? [{ id: "n1", title: "Biology", icon: "🧬", updatedAt, blocks: [{ id: "b1", type: "paragraph", props: {}, content: [text("Mitosis notes")], children: [] }] }]
+      ? [{ id: "n1", title: "Biology", icon: "🧬", projectId: "p1", updatedAt, blocks: [{ id: "b1", type: "paragraph", props: {}, content: [text("Mitosis notes")], children: [] }] }]
       : [{ id: "s1", title: "Exam", icon: null, projectId: "p1", updatedAt, titleMatch: false, messageId: "m1", role: "USER", attachmentName: "notes.pdf", excerpt: "about mitosis" }]);
   });
 
@@ -28,7 +28,7 @@ describe("GET /api/search", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.json()).toEqual({
       query: "Mitosis",
-      notes: [{ kind: "note", id: "n1", pageKind: "note", title: "Biology", icon: "🧬", snippet: "Mitosis notes", blockId: "b1", updatedAt: updatedAt.toISOString() }],
+      notes: [{ kind: "note", id: "n1", pageKind: "note", title: "Biology", icon: "🧬", snippet: "Mitosis notes", blockId: "b1", projectId: "p1", updatedAt: updatedAt.toISOString() }],
       chats: [{ kind: "chat", id: "s1", title: "Exam", icon: null, snippet: "about mitosis", messageId: "m1", role: "USER", attachmentName: "notes.pdf", projectId: "p1", titleMatch: false, updatedAt: updatedAt.toISOString() }],
     });
     expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
@@ -100,18 +100,19 @@ describe("GET /api/search", () => {
   });
 
   describe("projectId", () => {
-    it("narrows the chats search to the project, leaving notes alone", async () => {
+    it("narrows both chats and notes search to the unified project", async () => {
       const body = await (await get("?q=mitosis&projectId=cproj123")).json();
       expect(body.chats).toHaveLength(1);
       expect(body.notes).toHaveLength(1);
       expect(valuesOf('"Session"')).toContain("cproj123");
-      expect(valuesOf('"NotePage"')).not.toContain("cproj123");
+      expect(valuesOf('"NotePage"')).toContain("cproj123");
+      expect((calls('"NotePage"')[0][0] as { sql: string }).sql).toContain('p."projectId" = ');
       // 絞り込んでも、利用者本人の分だけを探す。
       expect(valuesOf('"Session"').filter((value) => value === "mine")).toHaveLength(3);
       expect(valuesOf('"Session"').filter((value) => value === "cproj123")).toHaveLength(3);
     });
 
-    it("also narrows scope=chats, and has no effect on scope=notes", async () => {
+    it("also narrows scope=chats and scope=notes individually", async () => {
       await get("?q=mitosis&scope=chats&projectId=cproj123");
       expect(valuesOf('"Session"')).toContain("cproj123");
 
@@ -120,18 +121,21 @@ describe("GET /api/search", () => {
       expect(notes.notes).toHaveLength(1);
       expect(notes.chats).toEqual([]);
       expect(calls('"Message"')).toHaveLength(0);
-      expect(valuesOf('"NotePage"')).not.toContain("cproj123");
+      expect(valuesOf('"NotePage"')).toContain("cproj123");
     });
 
     it("does not narrow the search when projectId is missing or blank", async () => {
       await get("?q=mitosis");
       expect((calls('"Session"')[0][0] as { sql: string }).sql).not.toContain('"projectId" =');
+      expect((calls('"NotePage"')[0][0] as { sql: string }).sql).not.toContain('"projectId" =');
       mocks.queryRaw.mockClear();
       await get("?q=mitosis&projectId=");
       expect((calls('"Session"')[0][0] as { sql: string }).sql).not.toContain('"projectId" =');
+      expect((calls('"NotePage"')[0][0] as { sql: string }).sql).not.toContain('"projectId" =');
       mocks.queryRaw.mockClear();
       await get("?q=mitosis&projectId=%20%20");
       expect((calls('"Session"')[0][0] as { sql: string }).sql).not.toContain('"projectId" =');
+      expect((calls('"NotePage"')[0][0] as { sql: string }).sql).not.toContain('"projectId" =');
     });
 
     it("returns whatever the database finds for an unknown project, which is simply no chats", async () => {

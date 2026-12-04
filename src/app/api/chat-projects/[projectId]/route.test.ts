@@ -17,7 +17,7 @@ import { GET, PATCH } from "./route";
 
 const context = { params: Promise.resolve({ projectId: "p" }) };
 const patch = (body: unknown) => PATCH(new Request("http://localhost/api/chat-projects/p", { method: "PATCH", body: typeof body === "string" ? body : JSON.stringify(body) }), context);
-const summary = { id: "p", name: "Work", instructions: "Be brief", _count: { notes: 2 } };
+const summary = { id: "p", name: "Work", position: 0, instructions: "Be brief", _count: { notes: 2, pages: 1, files: 0 } };
 // 検証が失敗した要求は、トランザクション内で何も書き込まない。
 const wrote = () => mocks.updateProject.mock.calls.length + mocks.deleteLinks.mock.calls.length + mocks.createLinks.mock.calls.length;
 
@@ -25,20 +25,29 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.findProject.mockResolvedValue(summary);
   mocks.updateProject.mockResolvedValue({ count: 1 });
-  mocks.findNotes.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id })));
+  mocks.findNotes.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, projectId: null })));
 });
 
 describe("reading a project's settings", () => {
-  it("returns the instructions, live notes, and uploaded files in the order they were chosen", async () => {
+  it("returns the instructions, live notes, in-project pages, and uploaded files in order", async () => {
     mocks.findProject.mockResolvedValue({
       id: "p",
       name: "Work",
+      position: 2,
       description: "Notes",
       icon: "flask",
       color: "orange",
       pinned: true,
       instructions: "Be brief",
-      notes: [{ note: { id: "n2", title: "B", icon: "📚" } }, { note: { id: "n1", title: "A", icon: null } }],
+      notes: [
+        { note: { id: "n2", title: "B", icon: "📚", projectId: null } },
+        { note: { id: "n1", title: "A", icon: null, projectId: "other" } },
+        // Redundant self-link (if any stale row existed) is filtered out of notes.
+        { note: { id: "own1", title: "Own", icon: null, projectId: "p" } },
+      ],
+      pages: [
+        { id: "own1", kind: "note", title: "Own", icon: null, parentId: null, position: 1, updatedAt: new Date("2026-12-02T00:00:00.000Z") },
+      ],
       files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, extractedText: "hello", createdAt: new Date("2026-12-01T00:00:00.000Z") }],
     });
     const response = await GET(new Request("http://localhost/api/chat-projects/p"), context);
@@ -47,12 +56,14 @@ describe("reading a project's settings", () => {
       project: {
         id: "p",
         name: "Work",
+        position: 2,
         description: "Notes",
         icon: "flask",
         color: "orange",
         pinned: true,
         instructions: "Be brief",
         notes: [{ id: "n2", title: "B", icon: "📚" }, { id: "n1", title: "A", icon: null }],
+        pages: [{ id: "own1", kind: "note", title: "Own", icon: null, parentId: null, position: 1, updatedAt: "2026-12-02T00:00:00.000Z" }],
         files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, hasText: true, isImage: false, createdAt: "2026-12-01T00:00:00.000Z" }],
       },
     });
@@ -60,6 +71,7 @@ describe("reading a project's settings", () => {
     expect(query.where).toEqual({ id: "p", userId: "mine" });
     expect(query.select.notes.where).toEqual({ note: { userId: "mine", deletedAt: null } });
     expect(query.select.notes.orderBy).toEqual([{ position: "asc" }, { createdAt: "asc" }]);
+    expect(query.select.pages.where).toEqual({ userId: "mine", deletedAt: null });
   });
 
   it("returns 404 for a project that is not the user's", async () => {
@@ -73,7 +85,7 @@ describe("saving a project's instructions and reference notes", () => {
     const response = await patch({ instructions: "  Answer in Japanese.\n" });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      project: { id: "p", name: "Work", description: null, icon: null, color: null, pinned: false, noteCount: 2, fileCount: 0, hasInstructions: true },
+      project: { id: "p", name: "Work", position: 0, description: null, icon: null, color: null, pinned: false, noteCount: 2, pageCount: 1, fileCount: 0, hasInstructions: true },
     });
     expect(mocks.updateProject).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" }, data: { instructions: "Answer in Japanese." } });
     expect(mocks.deleteLinks).not.toHaveBeenCalled();
@@ -110,10 +122,35 @@ describe("saving a project's instructions and reference notes", () => {
     expect(response.status).toBe(200);
     expect(mocks.lock).toHaveBeenCalledOnce();
     // 自分の生きたノートかを自分の ID で確かめる。
-    expect(mocks.findNotes).toHaveBeenCalledWith({ where: { id: { in: ["n2", "n1"] }, userId: "mine", deletedAt: null }, select: { id: true } });
+    expect(mocks.findNotes).toHaveBeenCalledWith({ where: { id: { in: ["n2", "n1"] }, userId: "mine", deletedAt: null }, select: { id: true, projectId: true } });
     expect(mocks.deleteLinks).toHaveBeenCalledWith({ where: { projectId: "p" } });
     expect(mocks.createLinks).toHaveBeenCalledWith({ data: [{ projectId: "p", noteId: "n2", position: 0 }, { projectId: "p", noteId: "n1", position: 1 }] });
     expect(mocks.updateProject).not.toHaveBeenCalled();
+  });
+
+  it("treats linking a page already inside the project as a no-op while keeping external links", async () => {
+    mocks.findNotes.mockResolvedValue([
+      { id: "in-proj", projectId: "p" },
+      { id: "ext-1", projectId: null },
+      { id: "ext-2", projectId: "other-proj" },
+    ]);
+    const response = await patch({ noteIds: ["in-proj", "ext-1", "ext-2"] });
+    expect(response.status).toBe(200);
+    expect(mocks.deleteLinks).toHaveBeenCalledWith({ where: { projectId: "p" } });
+    expect(mocks.createLinks).toHaveBeenCalledWith({
+      data: [
+        { projectId: "p", noteId: "ext-1", position: 0 },
+        { projectId: "p", noteId: "ext-2", position: 1 },
+      ],
+    });
+  });
+
+  it("writes no links when every noteId is already inside the project", async () => {
+    mocks.findNotes.mockResolvedValue([{ id: "in-proj", projectId: "p" }]);
+    const response = await patch({ noteIds: ["in-proj"] });
+    expect(response.status).toBe(200);
+    expect(mocks.deleteLinks).toHaveBeenCalledWith({ where: { projectId: "p" } });
+    expect(mocks.createLinks).not.toHaveBeenCalled();
   });
 
   it("clears every reference note with an empty list", async () => {

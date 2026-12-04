@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
+import { deleteUnifiedProject } from "@/lib/chat-project-api";
 import { noteApiError } from "@/lib/note-api";
 import { readSmallJson, validGroupName } from "@/lib/note-groups";
 import { prisma } from "@/lib/prisma";
@@ -9,23 +10,23 @@ type Context = { params: Promise<{ groupId: string }> };
 
 const notFound = () => NextResponse.json({ error: msg("Group not found.") }, { status: 404 });
 
-// グループ名を変える。
+// 旧ワークスペース互換：統一プロジェクト（ChatProject）の名前を変える。
 export async function PATCH(request: Request, context: Context) {
   try {
     const name = validGroupName((await readSmallJson(request)).name);
     const user = await getOrCreateUser();
     const { groupId } = await context.params;
-    const result = await prisma.noteGroup.updateMany({ where: { id: groupId, userId: user.id }, data: { name } });
+    const result = await prisma.chatProject.updateMany({ where: { id: groupId, userId: user.id }, data: { name } });
     return result.count ? NextResponse.json({ group: { id: groupId, name } }) : notFound();
   } catch (error) { return noteApiError(error); }
 }
 
-// グループを消す。中のノートは消えず「グループなし」に戻る（外部キーの SetNull）。
+// 旧ワークスペース互換：統一プロジェクトを削除する（会話とページは SetNull で残り、アップロード済みファイルは既存の猶予回収へ回す）。
 export async function DELETE(_request: Request, context: Context) {
   try {
     const user = await getOrCreateUser();
     const { groupId } = await context.params;
-    const result = await prisma.noteGroup.deleteMany({ where: { id: groupId, userId: user.id } });
-    return result.count ? NextResponse.json({ ok: true }) : notFound();
+    const deleted = await deleteUnifiedProject(prisma, user.id, groupId);
+    return deleted ? NextResponse.json({ ok: true }) : notFound();
   } catch (error) { return noteApiError(error); }
 }

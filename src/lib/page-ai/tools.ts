@@ -178,11 +178,20 @@ export { delimitPageContent } from "@/lib/page-ai/delimit";
 async function loadPage(userId: string, pageId: string): Promise<{ page: AdapterPage; adapter: PageAdapter } | null> {
   const row = await prisma.notePage.findFirst({
     where: { id: pageId, userId, deletedAt: null },
-    select: { id: true, kind: true, title: true, icon: true, blocks: true, version: true, updatedAt: true, locked: true, canvas: { select: { segments: true } } },
+    select: {
+      id: true, kind: true, title: true, icon: true, blocks: true, version: true, updatedAt: true, locked: true,
+      project: { select: { name: true } },
+      canvas: { select: { segments: true } },
+    },
   });
   if (!row) return null;
-  const { canvas, ...rest } = row;
-  const page: AdapterPage = { ...rest, kind: pageKindOf(row), segments: parseCanvasSegments(canvas?.segments) };
+  const { canvas, project, ...rest } = row;
+  const page: AdapterPage = {
+    ...rest,
+    kind: pageKindOf(row),
+    projectName: project?.name ?? null,
+    segments: parseCanvasSegments(canvas?.segments),
+  };
   const adapter = adapterFor(page.kind);
   if (adapter.needsData && page.kind !== "note") page.data = await readCanvasData(userId, pageId);
   if (page.kind === "note" && extractNoteWhiteboardPageIds(page.blocks).length > 0) {
@@ -199,8 +208,9 @@ async function readPage(userId: string, pageId: string, focusIds?: readonly stri
   const body = adapter.read(page);
   const content = body.length > MAX_READ_CHARS ? `${body.slice(0, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = adapter.readNote?.(page);
+  const projectLine = page.projectName ? `project: ${JSON.stringify(page.projectName.slice(0, 80))}\n` : "";
   return {
-    content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${note ? `\n${note}\n` : ""}\n${delimitPageContent(content)}`,
+    content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${projectLine}${note ? `\n${note}\n` : ""}\n${delimitPageContent(content)}`,
     label: fmt("Read “{title}”", { title: page.title }),
   };
 }
@@ -219,12 +229,12 @@ async function listPages(userId: string, value: unknown): Promise<ToolRun> {
     orderBy: parentId ? [{ position: "asc" }, { createdAt: "desc" }, { id: "desc" }] : [{ updatedAt: "desc" }, { id: "desc" }],
     take: LIST_LIMIT + 1,
     select: {
-      id: true, kind: true, title: true, parentId: true, updatedAt: true, group: { select: { name: true } },
+      id: true, kind: true, title: true, parentId: true, updatedAt: true, project: { select: { name: true } },
       _count: { select: { children: { where: { deletedAt: null } } } },
     },
   });
   const pages = rows.slice(0, LIST_LIMIT).map((row) => ({
-    id: row.id, kind: pageKindOf(row), title: row.title, project: row.group?.name ?? null, parentId: row.parentId,
+    id: row.id, kind: pageKindOf(row), title: row.title, project: row.project?.name ?? null, parentId: row.parentId,
     subpages: row._count.children, updatedAt: row.updatedAt.toISOString(),
   }));
   return {
