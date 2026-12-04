@@ -13,6 +13,17 @@ import { forgetLocaleChoice, useI18n } from "@/components/i18n-provider";
 import { ProfileSettings } from "@/components/profile-settings";
 import { UserAvatar } from "@/components/user-avatar";
 import { saveProfile, settled, uploadPhoto, useAccount } from "@/lib/account-store";
+import {
+  accountIdentityKey,
+  clearDialogCaches,
+  getCachedCustomInstructions,
+  getCustomInstructionsMutationSeq,
+  getDialogCacheEpoch,
+  mergeCustomInstructionsRefresh,
+  saveCachedCustomInstructions,
+  setCachedCustomInstructions,
+  syncDialogCacheIdentity,
+} from "@/lib/dialog-cache";
 import { forgetAccountAppIcon } from "@/lib/app-icon-sync";
 import { settingsButtonStep, settingsDismissStep, settingsHomeTabs, settingsVisibleTabs, type SettingsStep, type SettingsTab } from "@/lib/settings-navigation";
 import { LOCALE_NAMES } from "@/lib/i18n/locale";
@@ -95,6 +106,7 @@ function DeleteAccount({ disabled, onBusyChange }: { disabled: boolean; onBusyCh
       forgetLocaleChoice();
       // 消したアカウントのアイコンは、この端末に残さない（既定に戻す）。
       forgetAccountAppIcon();
+      clearDialogCaches();
       window.location.replace(siteHref(INTRO_HREF));
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not delete your account. Please try again."));
@@ -199,9 +211,14 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   const goHome = () => { settleInput(); moved.current = true; setNavigated(true); setHome(true); };
   const [attempt, setAttempt] = useState(0);
   // 読み込んだ時点の指示（null は読み込み前）。変えていなければ保存を送らない。
-  const [initial, setInitial] = useState<string | null>(null);
+  const cachedInstructions = signedIn ? getCachedCustomInstructions() : null;
+  const [initial, setInitial] = useState<string | null>(cachedInstructions);
   const [loadError, setLoadError] = useState("");
-  const [instructions, setInstructions] = useState("");
+  const [instructions, setInstructions] = useState(cachedInstructions ?? "");
+  const instructionsStateRef = useRef({ initial, instructions });
+  useEffect(() => { instructionsStateRef.current = { initial, instructions }; }, [initial, instructions]);
+  const saveSeqRef = useRef(0);
+  useEffect(() => { syncDialogCacheIdentity(accountIdentityKey(user)); }, [user]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // 保存した直後だけ「保存しました」を出す（次に書き換えたら消す）。
@@ -276,14 +293,28 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
+    const epoch = getDialogCacheEpoch();
+    const mutationSeq = getCustomInstructionsMutationSeq();
+    const localSaveSeq = saveSeqRef.current;
     void fetch("/api/custom-instructions", { signal: controller.signal, cache: "no-store" }).then(async (response) => {
       const data = await readJson(response);
       if (!response.ok) throw new Error(errorOf(data, msg("Could not load your custom instructions.")));
+      if (controller.signal.aborted) return;
       const text = typeof data.instructions === "string" ? data.instructions : "";
-      setInitial(text);
-      setInstructions(text);
+      if (!setCachedCustomInstructions(text, epoch, mutationSeq) || saveSeqRef.current !== localSaveSeq) return;
+      const merged = mergeCustomInstructionsRefresh(
+        instructionsStateRef.current.initial,
+        instructionsStateRef.current.instructions,
+        text,
+      );
+      instructionsStateRef.current = { initial: merged.initial, instructions: merged.draft };
+      setInitial(merged.initial);
+      setInstructions(merged.draft);
+      setLoadError("");
     }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your custom instructions."));
+      if (!controller.signal.aborted && instructionsStateRef.current.initial === null) {
+        setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your custom instructions."));
+      }
     });
     return () => controller.abort();
   }, [attempt, signedIn]);
@@ -291,11 +322,15 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   async function save() {
     if (locked.current || !dirty) return;
     const text = instructions.trim();
+    const epoch = getDialogCacheEpoch();
     locked.current = true; setBusy(true); setError("");
     try {
       const response = await fetch("/api/custom-instructions", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ instructions: text }) });
       const data = await readJson(response);
       if (!response.ok) throw new Error(errorOf(data, msg("Could not save your custom instructions. Please try again.")));
+      saveSeqRef.current += 1;
+      saveCachedCustomInstructions(text, epoch);
+      instructionsStateRef.current = { initial: text, instructions: text };
       setInitial(text);
       setJustSaved(true);
       setAttention(0);

@@ -5,6 +5,14 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import "@/components/chat-project-settings.css";
 import type { ChatProject } from "@/components/chat-actions";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import {
+  getCachedProjectDetail,
+  getCachedWorkspacePages,
+  getDialogCacheEpoch,
+  mergeProjectSettingsRefresh,
+  setCachedProjectDetail,
+  setCachedWorkspacePages,
+} from "@/lib/dialog-cache";
 import { projectSettingsAttention, projectSettingsChanges, projectSettingsDismissStep } from "@/lib/project-settings-form";
 import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECT_NOTES, type ChatProjectDetail, type ChatProjectSummary } from "@/types/chat";
 import { useT } from "@/components/i18n-provider";
@@ -31,10 +39,18 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
   const locked = useRef(false);
   const titleId = useId();
   const [attempt, setAttempt] = useState(0);
-  const [loaded, setLoaded] = useState<{ initial: ChatProjectDetail; pages: NoteRef[] } | null>(null);
+  const initialCachedDetail = getCachedProjectDetail(project.id);
+  const initialCachedPages = getCachedWorkspacePages();
+  const [loaded, setLoaded] = useState<{ initial: ChatProjectDetail; pages: NoteRef[] } | null>(() => (
+    initialCachedDetail && initialCachedPages
+      ? { initial: initialCachedDetail, pages: initialCachedPages }
+      : null
+  ));
   const [loadError, setLoadError] = useState("");
-  const [instructions, setInstructions] = useState("");
-  const [selected, setSelected] = useState<NoteRef[]>([]);
+  const [instructions, setInstructions] = useState(() => initialCachedDetail?.instructions ?? "");
+  const [selected, setSelected] = useState<NoteRef[]>(() => initialCachedDetail?.notes ?? []);
+  const stateRef = useRef({ loaded, instructions, selected });
+  useEffect(() => { stateRef.current = { loaded, instructions, selected }; }, [loaded, instructions, selected]);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -71,18 +87,66 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
 
   useEffect(() => {
     const controller = new AbortController();
+    const epoch = getDialogCacheEpoch();
     const get = (url: string) => fetch(url, { signal: controller.signal, cache: "no-store" });
-    void Promise.all([get(`/api/chat-projects/${project.id}`), get("/api/pages")]).then(async ([detailResponse, pagesResponse]) => {
-      const [detailData, pagesData] = await Promise.all([readJson(detailResponse), readJson(pagesResponse)]);
+    let freshDetail: ChatProjectDetail | null = null;
+    let freshPages: NoteRef[] | null = null;
+    let detailError: Error | null = null;
+    let pagesError: Error | null = null;
+
+    const applyIfReady = () => {
       if (controller.signal.aborted) return;
-      if (!detailResponse.ok) throw new Error(errorOf(detailData, msg("Could not load the project settings.")));
-      if (!pagesResponse.ok || !Array.isArray(pagesData.pages)) throw new Error(errorOf(pagesData, msg("Could not load your pages.")));
-      const initial = detailData.project as ChatProjectDetail;
-      setLoaded({ initial, pages: (pagesData.pages as NoteRef[]).map(({ id, kind, title, icon }) => ({ id, kind, title, icon })) });
-      setInstructions(initial.instructions ?? "");
-      setSelected(initial.notes);
+      const detail = freshDetail ?? stateRef.current.loaded?.initial ?? getCachedProjectDetail(project.id);
+      const pages = freshPages ?? stateRef.current.loaded?.pages ?? getCachedWorkspacePages();
+      if (!detail || !pages) return;
+      const merged = mergeProjectSettingsRefresh({
+        prevInitial: stateRef.current.loaded?.initial ?? null,
+        currentInstructions: stateRef.current.instructions,
+        currentSelected: stateRef.current.selected,
+        freshDetail: detail,
+        freshPages: pages,
+        pagesAreLive: freshPages !== null,
+      });
+      stateRef.current = { loaded: { initial: merged.initial, pages: merged.pages }, instructions: merged.instructions, selected: merged.selected };
+      setLoaded({ initial: merged.initial, pages: merged.pages });
+      setInstructions(merged.instructions);
+      setSelected(merged.selected);
+      setLoadError("");
+    };
+
+    const detailPromise = get(`/api/chat-projects/${project.id}`).then(async (detailResponse) => {
+      const detailData = await readJson(detailResponse);
+      if (controller.signal.aborted) return;
+      if (!detailResponse.ok || !detailData.project) throw new Error(errorOf(detailData, msg("Could not load the project settings.")));
+      freshDetail = detailData.project as ChatProjectDetail;
+      setCachedProjectDetail(freshDetail, epoch);
+      applyIfReady();
     }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load the project settings."));
+      if (!controller.signal.aborted) {
+        detailError = reason instanceof Error && reason.message ? reason : new Error(msg("Could not load the project settings."));
+      }
+    });
+
+    const pagesPromise = get("/api/pages").then(async (pagesResponse) => {
+      const pagesData = await readJson(pagesResponse);
+      if (controller.signal.aborted) return;
+      if (!pagesResponse.ok || !Array.isArray(pagesData.pages)) throw new Error(errorOf(pagesData, msg("Could not load your pages.")));
+      const raw = pagesData.pages as NoteRef[];
+      setCachedWorkspacePages(raw, epoch);
+      freshPages = raw.map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt }));
+      applyIfReady();
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) {
+        pagesError = reason instanceof Error && reason.message ? reason : new Error(msg("Could not load your pages."));
+      }
+    });
+
+    void Promise.all([detailPromise, pagesPromise]).then(() => {
+      if (controller.signal.aborted) return;
+      if (!stateRef.current.loaded) {
+        const failure = detailError ?? pagesError;
+        if (failure) setLoadError(failure.message);
+      }
     });
     return () => controller.abort();
   }, [project.id, attempt]);
@@ -107,14 +171,22 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
     if (!dirty) { onClose(); return; }
     const ids = selected.map((note) => note.id);
     const text = instructions.trim();
+    const epoch = getDialogCacheEpoch();
     locked.current = true; setBusy(true); setError("");
     try {
       const response = await fetch(`/api/chat-projects/${project.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await readJson(response);
       if (!response.ok) throw new Error(errorOf(data, t("Could not save the project settings. Please try again.")));
       const saved = data.project as ChatProjectSummary | undefined;
+      const nextSummary = saved && typeof saved.id === "string" ? saved : { ...project, noteCount: ids.length, hasInstructions: !!text };
+      setCachedProjectDetail({
+        ...loaded.initial,
+        name: nextSummary.name,
+        instructions: text || null,
+        notes: selected,
+      }, epoch);
       // 保存はできたので、画面が閉じていても一覧には反映する。
-      onSaved(saved && typeof saved.id === "string" ? saved : { ...project, noteCount: ids.length, hasInstructions: !!text });
+      onSaved(nextSummary);
       if (mounted.current) onClose();
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error && reason.message ? reason.message : msg("Could not save the project settings. Please try again."));

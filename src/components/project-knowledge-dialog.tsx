@@ -7,6 +7,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, PROJECT_FILE_ACCEPT } from "@/lib/chat-project-meta";
 import { formatUploadSize } from "@/lib/client-files";
+import { getCachedWorkspacePages, getDialogCacheEpoch, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { MAX_PROJECT_NOTES, type ChatProjectDetail, type ChatProjectFileSummary, type ChatProjectSummary } from "@/types/chat";
@@ -66,7 +67,9 @@ export function ProjectKnowledgeDialog({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<ChatProjectFileSummary[]>(detail.files ?? []);
   const [selectedNotes, setSelectedNotes] = useState<NoteRef[]>(detail.notes);
-  const [allPages, setAllPages] = useState<NoteRef[] | null>(null);
+  const [allPages, setAllPages] = useState<NoteRef[] | null>(() => getCachedWorkspacePages());
+  const allPagesRef = useRef<NoteRef[] | null>(allPages);
+  useEffect(() => { allPagesRef.current = allPages; }, [allPages]);
   const [pagesFailed, setPagesFailed] = useState(false);
   const [showPagePicker, setShowPagePicker] = useState(false);
   const [filter, setFilter] = useState("");
@@ -83,23 +86,30 @@ export function ProjectKnowledgeDialog({
   useEffect(() => { ref.current?.showModal(); }, []);
 
   useEffect(() => {
-    if (!showPagePicker || allPages !== null || pagesFailed) return;
+    if (!showPagePicker) return;
     const controller = new AbortController();
+    const epoch = getDialogCacheEpoch();
     void fetch("/api/pages", { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
         const data = await readJson(res);
         if (controller.signal.aborted) return;
         if (!res.ok || !Array.isArray(data.pages)) throw new Error(typeof data.error === "string" ? data.error : msg("Could not load your pages."));
-        setAllPages((data.pages as NoteRef[]).map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt })));
+        const live = (data.pages as NoteRef[]).map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt }));
+        setCachedWorkspacePages(live, epoch);
+        allPagesRef.current = live;
+        setAllPages(live);
+        setPagesFailed(false);
+        const byId = new Map(live.map((page) => [page.id, page]));
+        setSelectedNotes((current) => current.flatMap((page) => byId.get(page.id) ?? []));
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !allPagesRef.current) {
           setPagesFailed(true);
           setError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
         }
       });
     return () => controller.abort();
-  }, [showPagePicker, allPages, pagesFailed]);
+  }, [showPagePicker]);
 
   const selectedIds = useMemo(() => new Set(selectedNotes.map((n) => n.id)), [selectedNotes]);
   const notesFull = selectedNotes.length >= MAX_PROJECT_NOTES;

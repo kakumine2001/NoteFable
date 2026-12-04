@@ -80,12 +80,22 @@ internal class PlanSettingsState {
  * 而网页各栏一直挂着（只是不显示），所以方案在打开设置时读一次，进出"方案"页不重读，购买的结果离开页面再回来也还在。
  */
 @Composable
-internal fun rememberPlanSettingsState(load: suspend () -> Result<PlanInfo>): PlanSettingsState {
-    val state = remember { PlanSettingsState() }
+internal fun rememberPlanSettingsState(
+    load: suspend () -> Result<PlanInfo>,
+    initialPlan: PlanInfo? = null,
+): PlanSettingsState {
+    val state = remember { PlanSettingsState().apply { plan = initialPlan } }
     val billing = (LocalContext.current.applicationContext as NoteFableApp).playBilling
 
     LaunchedEffect(state.attempt) {
-        load().onSuccess { state.plan = it }.onFailure { state.loadError = it }
+        load()
+            .onSuccess {
+                state.plan = it
+                state.loadError = null
+            }
+            .onFailure {
+                if (state.plan == null) state.loadError = it
+            }
     }
     // 免费且能在 App 里买：先把之前没报告成的购买补报（开通了就重读方案），再读 Play 的商品和价格。
     val plan = state.plan

@@ -302,17 +302,23 @@ struct ProjectHubView: View {
             .frame(maxWidth: .infinity)
         }
         .task(id: project.id) {
-            detail = nil
+            let cached = app.sidebar.cachedProjectDetail(project.id)
+            detail = cached
             tab = .chats
             sheet = nil
             confirmDelete = false
-            loading = true
+            loading = cached == nil
             loadError = nil
             let result = await app.sidebar.loadProjectDetail(project.id)
             guard !Task.isCancelled else { return }
             switch result {
-            case .success(let loaded): detail = loaded
-            case .failure(let error): loadError = SidebarError.of(error, "sb_err_load_project_settings")
+            case .success(let loaded):
+                detail = loaded
+                loadError = nil
+            case .failure(let error):
+                if detail == nil {
+                    loadError = SidebarError.of(error, "sb_err_load_project_settings")
+                }
             }
             loading = false
         }
@@ -340,6 +346,7 @@ struct ProjectHubView: View {
                                 let trimmed = ApiText.trim(nextText)
                                 updated.instructions = trimmed.isEmpty ? nil : trimmed
                                 detail = updated
+                                app.sidebar.cacheProjectDetail(updated)
                             }
                             return err
                         }
@@ -351,7 +358,10 @@ struct ProjectHubView: View {
                         project: project,
                         detail: current,
                         onClose: { sheet = nil },
-                        onDetailUpdated: { detail = $0 },
+                        onDetailUpdated: { updated in
+                            detail = updated
+                            app.sidebar.cacheProjectDetail(updated)
+                        },
                         onOpenNote: { id in router.openNote(id) }
                     )
                 }
@@ -374,6 +384,7 @@ struct ProjectHubView: View {
                             current.icon = saved.icon
                             current.color = saved.color
                             detail = current
+                            app.sidebar.cacheProjectDetail(current)
                         }
                         return res.error
                     }

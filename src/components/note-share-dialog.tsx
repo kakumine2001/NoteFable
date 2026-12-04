@@ -5,6 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import type { PageKind } from "@/lib/page-kinds";
 import { useI18n } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
+import {
+  getCachedPageShare,
+  getDialogCacheEpoch,
+  getPageShareMutationSeq,
+  setCachedPageShare,
+  updateCachedPageShare,
+} from "@/lib/dialog-cache";
 import { expiryFromPreset, type ShareExpiryPreset } from "@/lib/note-share";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import type { NotePageSummary, NoteShareState } from "@/types/notes";
@@ -42,15 +49,20 @@ export function NoteShareDialog({
 }) {
   const { t, locale } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [share, setShare] = useState<NoteShareState | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedShare = getCachedPageShare(pageId);
+  const [share, setShare] = useState<NoteShareState | null>(cachedShare);
+  const shareRef = useRef<NoteShareState | null>(share);
+  useEffect(() => { shareRef.current = share; }, [share]);
+  const [loading, setLoading] = useState(!cachedShare);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copiedKey, setCopiedKey] = useState<"own" | "inherited" | null>(null);
   const [customMode, setCustomMode] = useState(false);
   const [customValue, setCustomValue] = useState("");
   const [lastPreset, setLastPreset] = useState<ShareExpiryPreset | null>(null);
-  const [draftIncludeSubpages, setDraftIncludeSubpages] = useState(true);
+  const [draftIncludeSubpages, setDraftIncludeSubpages] = useState(cachedShare?.includeSubpages ?? true);
+  const draftTouchedRef = useRef(false);
+  const saveSeqRef = useRef(0);
 
   useBackToClose(true, onClose);
 
@@ -60,18 +72,26 @@ export function NoteShareDialog({
 
   useEffect(() => {
     let cancelled = false;
+    const epoch = getDialogCacheEpoch();
+    const mutationSeq = getPageShareMutationSeq();
+    const localSaveSeq = saveSeqRef.current;
     fetch(`/api/pages/${encodeURIComponent(pageId)}/share`, { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.share) throw new Error(data?.error || msg("Failed to load share settings."));
         if (!cancelled) {
           const loaded = data.share as NoteShareState;
+          if (!setCachedPageShare(pageId, loaded, epoch, mutationSeq) || saveSeqRef.current !== localSaveSeq) return;
+          shareRef.current = loaded;
           setShare(loaded);
-          setDraftIncludeSubpages(loaded.includeSubpages);
+          if (!draftTouchedRef.current) setDraftIncludeSubpages(loaded.includeSubpages);
+          setError("");
         }
       })
       .catch((caught) => {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : msg("Failed to load share settings."));
+        if (!cancelled && !shareRef.current) {
+          setError(caught instanceof Error ? caught.message : msg("Failed to load share settings."));
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -89,6 +109,7 @@ export function NoteShareDialog({
   }) {
     setBusy(true);
     setError("");
+    const epoch = getDialogCacheEpoch();
     try {
       if (patch.enabled === true && beforePublish) {
         const flushed = await beforePublish(kind !== "slides" && (patch.includeSubpages ?? share?.includeSubpages ?? true));
@@ -106,7 +127,11 @@ export function NoteShareDialog({
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.share) throw new Error(data?.error || msg("Failed to update share settings."));
       const updated = data.share as NoteShareState;
+      saveSeqRef.current += 1;
+      updateCachedPageShare(pageId, updated, patch, epoch);
+      shareRef.current = updated;
       setShare(updated);
+      draftTouchedRef.current = false;
       setDraftIncludeSubpages(updated.includeSubpages);
       if (data.page && onUpdated) onUpdated(data.page as NotePageSummary);
       setCustomMode(false);
@@ -237,7 +262,7 @@ export function NoteShareDialog({
                 aria-checked={draftIncludeSubpages}
                 disabled={busy}
                 className="notes-share-toggle mb-2"
-                onClick={() => setDraftIncludeSubpages((value) => !value)}
+                onClick={() => { draftTouchedRef.current = true; setDraftIncludeSubpages((value) => !value); }}
               >
                 <span className="flex-1 text-start">{t("Include sub-pages")}</span>
                 <span className="notes-menu-switch" data-on={draftIncludeSubpages} aria-hidden="true" />

@@ -82,8 +82,9 @@ internal fun ProjectHubBody(
     val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
     val scope = rememberCoroutineScope()
     val untitled = stringResource(R.string.sb_untitled)
-    var detail by remember(project.id) { mutableStateOf<ChatProjectDetail?>(null) }
-    var loading by remember(project.id) { mutableStateOf(true) }
+    val initialDetail = remember(project.id) { sidebar.cachedProjectDetail(project.id) }
+    var detail by remember(project.id) { mutableStateOf(initialDetail) }
+    var loading by remember(project.id) { mutableStateOf(initialDetail == null) }
     var loadError by remember(project.id) { mutableStateOf<SidebarError?>(null) }
     var tab by remember(project.id) { mutableStateOf(HubTab.Chats) }
     var sheet by remember(project.id) { mutableStateOf<HubSheet?>(null) }
@@ -91,11 +92,16 @@ internal fun ProjectHubBody(
     var pinBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(project.id) {
-        loading = true
+        if (detail == null) loading = true
         loadError = null
         sidebar.loadProjectDetail(project.id)
-            .onSuccess { detail = it }
-            .onFailure { loadError = SidebarError.of(it, R.string.sb_err_load_project_settings) }
+            .onSuccess {
+                detail = it
+                loadError = null
+            }
+            .onFailure {
+                if (detail == null) loadError = SidebarError.of(it, R.string.sb_err_load_project_settings)
+            }
         loading = false
     }
 
@@ -417,7 +423,10 @@ internal fun ProjectHubBody(
                 detail = currentDetail,
                 sidebar = sidebar,
                 onClose = { sheet = null },
-                onDetailUpdated = { detail = it },
+                onDetailUpdated = { updated ->
+                    detail = updated
+                    sidebar.cacheProjectDetail(updated)
+                },
                 onOpenNote = onOpenNote,
             )
         }

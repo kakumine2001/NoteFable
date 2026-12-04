@@ -23,6 +23,7 @@ import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { projectFileTag, ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
 import { formatUploadSize } from "@/lib/client-files";
+import { getCachedProjectDetail, getDialogCacheEpoch, invalidateCachedProjectDetail, setCachedProjectDetail } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { MAX_PROJECT_INSTRUCTIONS, type ChatProjectDetail, type ChatProjectSummary, type Session } from "@/types/chat";
@@ -188,7 +189,7 @@ export function ProjectHub({
   onOpenOverview: () => void;
 }) {
   const { t, tag } = useI18n();
-  const [loadedDetail, setLoadedDetail] = useState<ChatProjectDetail | null>(null);
+  const [loadedDetail, setLoadedDetail] = useState<ChatProjectDetail | null>(() => getCachedProjectDetail(project.id));
   const [loadFailure, setLoadFailure] = useState<{ projectId: string; message: string } | null>(null);
   const [tab, setTab] = useState<"chats" | "knowledge">("chats");
   const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "edit" | "delete">(null);
@@ -197,23 +198,30 @@ export function ProjectHub({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const detail = loadedDetail?.id === project.id ? loadedDetail : null;
-  const loadError = loadFailure?.projectId === project.id ? loadFailure.message : "";
+  const cachedForProject = loadedDetail?.id === project.id ? loadedDetail : getCachedProjectDetail(project.id);
+  const detail = cachedForProject;
+  const loadError = !detail && loadFailure?.projectId === project.id ? loadFailure.message : "";
   const loading = !detail && !loadError;
-  const setDetail = setLoadedDetail;
+  const updateDetail = (next: ChatProjectDetail) => {
+    setCachedProjectDetail(next);
+    setLoadedDetail(next);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
+    const epoch = getDialogCacheEpoch();
     void fetch(`/api/chat-projects/${project.id}`, { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
         if (controller.signal.aborted) return;
         if (!res.ok || !data.project) throw new Error(typeof data.error === "string" ? data.error : msg("Could not load the project settings."));
+        const fresh = data.project as ChatProjectDetail;
+        setCachedProjectDetail(fresh, epoch);
         setLoadFailure(null);
-        setLoadedDetail(data.project as ChatProjectDetail);
+        setLoadedDetail(fresh);
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !getCachedProjectDetail(project.id)) {
           setLoadFailure({
             projectId: project.id,
             message: reason instanceof Error && reason.message ? reason.message : msg("Could not load the project settings."),
@@ -257,6 +265,7 @@ export function ProjectHub({
     try {
       const ok = await onDeleteProject(project.id);
       if (ok) {
+        invalidateCachedProjectDetail(project.id);
         setSheet(null);
         onOpenOverview();
       }
@@ -462,7 +471,7 @@ export function ProjectHub({
           initial={detail.instructions ?? ""}
           onClose={() => setSheet(null)}
           onSaved={(nextInstructions, summary) => {
-            setDetail({ ...detail, instructions: nextInstructions });
+            updateDetail({ ...detail, instructions: nextInstructions });
             onProjectSaved(summary);
           }}
         />
@@ -473,7 +482,7 @@ export function ProjectHub({
           project={project}
           detail={detail}
           onClose={() => setSheet(null)}
-          onDetailUpdated={(next) => setDetail(next)}
+          onDetailUpdated={(next) => updateDetail(next)}
           onProjectSaved={onProjectSaved}
           onOpenNote={onOpenNote}
         />
@@ -486,7 +495,7 @@ export function ProjectHub({
           onSave={async (payload) => {
             const saved = await onUpdateProject(project.id, payload);
             if (saved && detail) {
-              setDetail({ ...detail, name: saved.name, description: saved.description ?? null, icon: saved.icon ?? null, color: saved.color ?? null });
+              updateDetail({ ...detail, name: saved.name, description: saved.description ?? null, icon: saved.icon ?? null, color: saved.color ?? null });
             }
             return Boolean(saved);
           }}

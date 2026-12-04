@@ -55,6 +55,11 @@ final class ProjectSettingsModel {
         self.project = project
         self.sidebar = sidebar
         self.onClose = onClose
+        if let cached = sidebar.cachedProjectSettings(project.id) {
+            state.loaded = cached
+            state.instructions = cached.detail.instructions ?? ""
+            state.selected = cached.detail.notes
+        }
         load()
     }
 
@@ -160,21 +165,73 @@ final class ProjectSettingsModel {
         await work.idle()
     }
 
+    @MainActor
+    private final class LoadBox {
+        var freshDetail: ChatProjectDetail?
+        var freshPages: [ChatProjectNote]?
+        var detailFailure: Error?
+        var pagesFailure: Error?
+    }
+
     private func load() {
         attempt += 1
         let current = attempt
+        let projectId = project.id
         work.launch { [weak self] in
             guard let self else { return }
-            let result = await self.sidebar.loadProjectSettings(self.project.id)
+            let cachedPages = self.sidebar.cachedPickerPages()
+            let box = LoadBox()
+
+            let applyIfReady: @MainActor () -> Void = { [weak self] in
+                guard let self, current == self.attempt else { return }
+                guard let detail = box.freshDetail ?? self.state.loaded?.detail else { return }
+                let pages = box.freshPages ?? cachedPages ?? self.state.loaded?.notes
+                guard let pages else { return }
+                let merged = mergeProjectSettingsRefresh(
+                    prevInitial: self.state.loaded?.detail,
+                    currentInstructions: self.state.instructions,
+                    currentSelected: self.state.selected,
+                    freshDetail: detail,
+                    freshPages: pages,
+                    pagesAreLive: box.freshPages != nil
+                )
+                self.state.loaded = ProjectSettingsLoaded(detail: detail, notes: pages)
+                self.state.instructions = merged.instructions
+                self.state.selected = merged.selected
+                self.state.loadError = nil
+                self.settleAttention()
+            }
+
+            let detailTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch await self.sidebar.loadProjectDetail(projectId) {
+                case .success(let value):
+                    box.freshDetail = value
+                    applyIfReady()
+                case .failure(let error):
+                    box.detailFailure = error
+                }
+            }
+            let pagesTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch await self.sidebar.loadNotesForPicker() {
+                case .success(let notes):
+                    box.freshPages = notes
+                    applyIfReady()
+                case .failure(let error):
+                    box.pagesFailure = error
+                }
+            }
+
+            await detailTask.value
+            await pagesTask.value
             guard current == self.attempt else { return }
-            switch result {
-            case .success(let loaded):
-                self.state.loaded = loaded
-                self.state.instructions = loaded.detail.instructions ?? ""
-                self.state.selected = loaded.detail.notes
-            case .failure(let error):
-                if error is CancellationError { return }
-                self.state.loadError = self.sidebar.projectSettingsLoadError(error)
+            if self.state.loaded == nil {
+                if let detailFailure = box.detailFailure, !(detailFailure is CancellationError) {
+                    self.state.loadError = self.sidebar.projectSettingsLoadError(detailFailure)
+                } else if let pagesFailure = box.pagesFailure, !(pagesFailure is CancellationError) {
+                    self.state.loadError = SidebarError.of(pagesFailure, "sb_err_load_your_notes")
+                }
             }
         }
     }

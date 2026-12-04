@@ -124,11 +124,18 @@ struct ProjectKnowledgeSheet: View {
         }
         .interactiveDismissDisabled(uploading || savingNotes)
         .task(id: showPicker) {
-            guard showPicker, allPages == nil else { return }
-            pagesLoading = true
+            guard showPicker else { return }
+            if allPages == nil, let cached = app.sidebar.cachedPickerPages() {
+                allPages = cached
+            }
+            let hadCached = allPages != nil
+            if !hadCached { pagesLoading = true }
             switch await app.sidebar.loadNotesForPicker() {
-            case .success(let pages): allPages = pages
-            case .failure: errorMessage = L("sb_err_load_your_notes")
+            case .success(let pages):
+                allPages = pages
+                selectedNotes = refreshAttachedPages(selectedNotes, pages)
+            case .failure:
+                if allPages == nil { errorMessage = L("sb_err_load_your_notes") }
             }
             pagesLoading = false
         }

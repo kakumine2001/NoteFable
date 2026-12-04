@@ -16,6 +16,8 @@ struct NoteShareDialog: View {
 
     @State private var share: NoteShareState? = nil
     @State private var draftIncludeSubpages = true
+    @State private var draftTouched = false
+    @State private var saveSeq = 0
     @State private var customMode = false
     @State private var customDate = Date().addingTimeInterval(86400)
     @State private var loading = true
@@ -23,6 +25,7 @@ struct NoteShareDialog: View {
     @State private var copiedKey: String? = nil
 
     var body: some View {
+        let activeShare = share ?? app.notes.cachedShare(pageId)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 LucideIcon(Lucide.globe, size: 17, color: Sm.text)
@@ -33,11 +36,11 @@ struct NoteShareDialog: View {
                 NFIconButton(Lucide.x, label: L("close"), iconSize: 18) { close() }
             }
 
-            if loading {
+            if loading && activeShare == nil {
                 Text(L("sb_loading"))
                     .font(.nf(14))
                     .foregroundStyle(Sm.muted)
-            } else if let s = share {
+            } else if let s = activeShare {
                 if let inherited = s.inheritedFrom {
                     VStack(alignment: .leading, spacing: 8) {
                         let title = inherited.title.isEmpty ? L("sb_untitled") : inherited.title
@@ -84,7 +87,10 @@ struct NoteShareDialog: View {
                         switchRow(
                             label: L("share_include_subpages"),
                             checked: draftIncludeSubpages,
-                            action: { draftIncludeSubpages.toggle() }
+                            action: {
+                                draftTouched = true
+                                draftIncludeSubpages.toggle()
+                            }
                         )
                     }
 
@@ -288,14 +294,27 @@ struct NoteShareDialog: View {
     }
 
     private func load() async {
-        loading = true
+        let cached = app.notes.cachedShare(pageId)
+        share = cached
+        draftIncludeSubpages = cached?.includeSubpages ?? true
+        draftTouched = false
+        loading = cached == nil
         error = nil
+        let seqAtStart = saveSeq
         do {
             let loaded = try await app.notes.loadShare(pageId)
+            guard !Task.isCancelled, seqAtStart == saveSeq else { return }
             share = loaded
-            draftIncludeSubpages = loaded.includeSubpages
+            if !draftTouched {
+                draftIncludeSubpages = loaded.includeSubpages
+            }
+            error = nil
+        } catch is CancellationError {
+            return
         } catch {
-            self.error = localizedError(error, fallback: L("share_load_failed"))
+            if share == nil {
+                self.error = localizedError(error, fallback: L("share_load_failed"))
+            }
         }
         loading = false
     }
@@ -308,7 +327,9 @@ struct NoteShareDialog: View {
             defer { busy = false }
             do {
                 let updated = try await app.notes.updateShare(pageId, patch)
+                saveSeq += 1
                 share = updated
+                draftTouched = false
                 draftIncludeSubpages = updated.includeSubpages
             } catch {
                 self.error = localizedError(error, fallback: L("share_update_failed"))

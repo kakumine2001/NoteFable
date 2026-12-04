@@ -3,6 +3,13 @@
 import { Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import {
+  getCachedTrash,
+  getDialogCacheEpoch,
+  getTrashMutationSeq,
+  mutateCachedTrash,
+  setCachedTrash,
+} from "@/lib/dialog-cache";
 import { TRASH_RETENTION_DAYS, type NotePageSummary, type NoteTrashItem } from "@/types/notes";
 import "@/components/note-trash-history.css";
 import { useNow } from "@/lib/use-now";
@@ -36,7 +43,9 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
   const now = useNow();
   const ref = useRef<HTMLDialogElement>(null);
   const locked = useRef(false);
-  const [items, setItems] = useState<NoteTrashItem[] | null>(null);
+  const [items, setItems] = useState<NoteTrashItem[] | null>(() => getCachedTrash());
+  const itemsRef = useRef<NoteTrashItem[] | null>(items);
+  useEffect(() => { itemsRef.current = items; }, [items]);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,9 +56,23 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => { ref.current?.showModal(); }, []);
   useEffect(() => {
     let cancelled = false;
+    const epoch = getDialogCacheEpoch();
+    const seq = getTrashMutationSeq();
     trashRequest("/api/pages/trash")
-      .then((data) => { if (!cancelled) { setItems(data.pages as NoteTrashItem[]); setLoadError(""); } })
-      .catch((caught) => { if (!cancelled) setLoadError(caught instanceof Error ? caught.message : msg("Could not load the trash.")); });
+      .then((data) => {
+        if (cancelled) return;
+        const fresh = data.pages as NoteTrashItem[];
+        if (setCachedTrash(fresh, epoch, seq)) {
+          itemsRef.current = fresh;
+          setItems(fresh);
+          setLoadError("");
+        }
+      })
+      .catch((caught) => {
+        if (!cancelled && itemsRef.current === null) {
+          setLoadError(caught instanceof Error ? caught.message : msg("Could not load the trash."));
+        }
+      });
     return () => { cancelled = true; };
   }, [attempt]);
 
@@ -64,28 +87,44 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
   }
 
   const restore = (item: NoteTrashItem) => run(async () => {
+    const epoch = getDialogCacheEpoch();
     const data = await trashRequest(`/api/pages/trash/${item.id}`, "POST");
     // 一覧（サイドバー）へ加える。ここで外すのは、戻した 1 件だけ。
     // 一緒にゴミ箱へ入っていたサブページもまとめて戻るので、すべてを一覧へ加える。
     const restored = (Array.isArray(data.pages) && data.pages.length ? data.pages : [data.page]) as NotePageSummary[];
     for (const page of restored) window.dispatchEvent(new CustomEvent<NotePageSummary>("notefable:page-created", { detail: page }));
-    setItems((current) => current?.filter((entry) => entry.id !== item.id) ?? current);
+    const restoredIds = new Set<string>([item.id, ...restored.map((page) => page.id)]);
+    mutateCachedTrash((current) => current?.filter((entry) => !restoredIds.has(entry.id)) ?? current, epoch);
+    setItems((current) => {
+      const next = current?.filter((entry) => !restoredIds.has(entry.id)) ?? current;
+      itemsRef.current = next;
+      return next;
+    });
   });
 
   const deleteForever = (item: NoteTrashItem) => run(async () => {
+    const epoch = getDialogCacheEpoch();
     const data = await trashRequest(`/api/pages/trash/${item.id}`, "DELETE");
     setConfirm(null);
     // ゴミ箱にあったサブページも一緒に消える（別の時刻に捨てた子は一覧に別に出ている）。
     const removed = new Set<string>([item.id, ...(Array.isArray(data?.ids) ? data.ids as string[] : [])]);
-    setItems((current) => current?.filter((entry) => !removed.has(entry.id)) ?? current);
+    mutateCachedTrash((current) => current?.filter((entry) => !removed.has(entry.id)) ?? current, epoch);
+    setItems((current) => {
+      const next = current?.filter((entry) => !removed.has(entry.id)) ?? current;
+      itemsRef.current = next;
+      return next;
+    });
   });
 
   const emptyTrash = () => run(async () => {
     // 確認で見せた一覧（新しい順）の最後に捨てたものまで。確認の間に別のタブが捨てたノートは消さない。
     const newest = items?.[0]?.deletedAt;
     if (!newest) return;
+    const epoch = getDialogCacheEpoch();
     await trashRequest(`/api/pages/trash?before=${encodeURIComponent(newest)}`, "DELETE");
     setConfirm(null);
+    mutateCachedTrash(() => [], epoch);
+    itemsRef.current = [];
     setItems([]);
   });
 

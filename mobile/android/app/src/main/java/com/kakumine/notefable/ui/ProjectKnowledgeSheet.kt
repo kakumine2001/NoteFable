@@ -104,7 +104,7 @@ internal fun ProjectKnowledgeSheet(
 
     var files by remember(detail.id) { mutableStateOf(detail.files) }
     var selectedNotes by remember(detail.id) { mutableStateOf(detail.notes) }
-    var allPages by remember { mutableStateOf<List<ChatProjectNote>?>(null) }
+    var allPages by remember { mutableStateOf(sidebar.cachedPickerPages()) }
     var pagesLoading by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
@@ -114,11 +114,19 @@ internal fun ProjectKnowledgeSheet(
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(showPicker) {
-        if (!showPicker || allPages != null) return@LaunchedEffect
-        pagesLoading = true
+        if (!showPicker) return@LaunchedEffect
+        if (allPages == null) pagesLoading = true
         sidebar.loadNotesForPicker()
-            .onSuccess { allPages = it }
-            .onFailure { error = context.getString(R.string.sb_err_load_your_notes) }
+            .onSuccess { live ->
+                allPages = live
+                if (!savingNotes) {
+                    val refreshed = refreshAttachedPages(selectedNotes, live)
+                    if (refreshed != selectedNotes) selectedNotes = refreshed
+                }
+            }
+            .onFailure {
+                if (allPages == null) error = context.getString(R.string.sb_err_load_your_notes)
+            }
         pagesLoading = false
     }
 

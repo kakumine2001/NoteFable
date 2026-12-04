@@ -75,6 +75,8 @@ import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.MAX_PROJECT_INSTRUCTIONS
 import com.kakumine.notefable.data.MAX_PROJECT_NOTES
 import com.kakumine.notefable.data.PageKind
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /** 一次最多列出的笔记数（网页 MAX_LISTED）；多了用筛选找。 */
@@ -115,10 +117,11 @@ private val SettingsRing: Color get() = Sm.Ring
 @Composable
 fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel, onClose: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
-    var loaded by remember { mutableStateOf<Pair<ChatProjectDetail, List<ChatProjectNote>>?>(null) }
-    var loadError by remember { mutableStateOf<SidebarError?>(null) }
-    var instructions by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf(emptyList<ChatProjectNote>()) }
+    val initialCached = remember(project.id) { sidebar.cachedProjectSettings(project.id) }
+    var loaded by remember(project.id) { mutableStateOf(initialCached) }
+    var loadError by remember(project.id) { mutableStateOf<SidebarError?>(null) }
+    var instructions by remember(project.id) { mutableStateOf(initialCached?.first?.instructions ?: "") }
+    var selected by remember(project.id) { mutableStateOf(initialCached?.first?.notes ?: emptyList()) }
     var filter by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<SidebarError?>(null) }
@@ -128,13 +131,58 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
     val untitled = stringResource(R.string.sb_untitled)
 
     LaunchedEffect(project.id, attempt) {
-        sidebar.loadProjectSettings(project.id)
-            .onSuccess { result ->
-                loaded = result
-                instructions = result.first.instructions ?: ""
-                selected = result.first.notes
+        var freshDetail: ChatProjectDetail? = null
+        var freshPages: List<ChatProjectNote>? = null
+        var detailFailure: Throwable? = null
+        var pagesFailure: Throwable? = null
+
+        fun applyIfReady() {
+            val detail = freshDetail ?: loaded?.first ?: sidebar.cachedProjectDetail(project.id) ?: return
+            val pages = freshPages ?: loaded?.second ?: sidebar.cachedPickerPages() ?: return
+            val merged = mergeProjectSettingsRefresh(
+                prevInitial = loaded?.first,
+                currentInstructions = instructions,
+                currentSelected = selected,
+                freshDetail = detail,
+                freshPages = pages,
+                pagesAreLive = freshPages != null,
+            )
+            loaded = merged.detail to merged.pages
+            instructions = merged.instructions
+            selected = merged.selected
+            loadError = null
+        }
+
+        coroutineScope {
+            val detailTask = async {
+                sidebar.loadProjectDetail(project.id)
+                    .onSuccess {
+                        freshDetail = it
+                        applyIfReady()
+                    }
+                    .onFailure { detailFailure = it }
             }
-            .onFailure { loadError = sidebar.projectSettingsLoadError(it) }
+            val pagesTask = async {
+                sidebar.loadNotesForPicker()
+                    .onSuccess {
+                        freshPages = it
+                        applyIfReady()
+                    }
+                    .onFailure { pagesFailure = it }
+            }
+            detailTask.await()
+            pagesTask.await()
+        }
+
+        if (loaded == null) {
+            val dErr = detailFailure
+            val pErr = pagesFailure
+            loadError = when {
+                dErr != null -> SidebarError.of(dErr, R.string.sb_err_load_project_settings)
+                pErr != null -> SidebarError.of(pErr, R.string.sb_err_load_your_notes)
+                else -> null
+            }
+        }
     }
 
     val dirty = loaded?.let { projectSettingsChanges(it.first, instructions, selected) != null } ?: false

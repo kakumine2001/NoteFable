@@ -75,9 +75,10 @@ fun AttachPagesDialog(
     loadNotes: suspend () -> List<ChatProjectNote>,
     onClose: () -> Unit,
     onAttach: (List<ChatProjectNote>) -> Unit,
+    initialPages: List<ChatProjectNote>? = null,
 ) {
     var attempt by remember { mutableIntStateOf(0) }
-    var pages by remember { mutableStateOf<List<ChatProjectNote>?>(null) }
+    var pages by remember { mutableStateOf(initialPages) }
     var loadError by remember { mutableStateOf<SidebarError?>(null) }
     var selected by remember { mutableStateOf(initial) }
     var filter by remember { mutableStateOf("") }
@@ -87,11 +88,14 @@ fun AttachPagesDialog(
         try {
             val live = loadNotes()
             pages = live
+            loadError = null
             selected = refreshAttachedPages(selected, live)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            loadError = SidebarError.of(error, R.string.sb_err_load_your_notes)
+            if (pages == null) {
+                loadError = SidebarError.of(error, R.string.sb_err_load_your_notes)
+            }
         }
     }
 

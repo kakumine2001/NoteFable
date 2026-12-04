@@ -15,6 +15,7 @@ import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, t
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { takeEarlyPage } from "@/lib/early-page";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
+import { onCachedPagesTrashed, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import type { NoteContent, NoteGroupSummary, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -127,7 +128,10 @@ export function useNotePages(
   const reorderBusy=useRef(false);
   const [pages, setPages] = useState<NotePageSummary[]>([]);
   const pagesRef = useRef<NotePageSummary[]>([]);
-  useEffect(() => { pagesRef.current = pages; }, [pages]);
+  useEffect(() => {
+    pagesRef.current = pages;
+    if (!embedded && loaded.current) setCachedWorkspacePages(pages);
+  }, [pages, embedded]);
   const [groups, setGroups] = useState<NoteGroupSummary[]>([]);
   const [groupError, setGroupError] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -944,6 +948,7 @@ export function useNotePages(
       // 開いている別のページのバックリンクから、ゴミ箱へ移ったページ（とサブページ）を外す。
       dispatchBacklinksStale(id);
       const removed = new Set<string>([id, ...(Array.isArray(data.ids) ? data.ids as string[] : [])]);
+      onCachedPagesTrashed(removed);
       createdWhileLoading.current = createdWhileLoading.current.filter((page) => !removed.has(page.id));
       for (const removedId of removed) {
         invalidatePageCache(removedId);

@@ -8,6 +8,19 @@ func customInstructionsChanged(_ initial: String, _ draft: String) -> Bool {
     ApiText.trim(draft) != initial
 }
 
+/// 后台静默刷新自定义指令回来时：若用户已经开始编辑，只更新基线不覆盖输入框。
+func mergeCustomInstructionsRefresh(
+    _ prevInitial: String?,
+    _ currentDraft: String,
+    _ fresh: String
+) -> (initial: String, draft: String) {
+    guard let prevInitial else { return (fresh, fresh) }
+    if currentDraft != prevInitial {
+        return (fresh, currentDraft)
+    }
+    return (fresh, fresh)
+}
+
 /// 网页 MAX_DISPLAY_NAME（按 UTF-16 计）。
 let MAX_DISPLAY_NAME = 40
 
@@ -191,6 +204,7 @@ final class SettingsDialogModel {
     /// 选照片的"代"：每次开始选、换编辑页、换画面都加一。界面开始读照片时记下它，读完交回来对一下（见 `photoPicked`）。
     @ObservationIgnored private(set) var photoPickToken = 0
     @ObservationIgnored private var attempt = 0
+    @ObservationIgnored private var saveSeq = 0
 
     /// - Parameters:
     ///   - onSignOut: 退出登录（调用方做 `AccountViewModel.signOut`，连同忘掉本机语言、通知换身份）。
@@ -210,6 +224,10 @@ final class SettingsDialogModel {
         account.clearProfileError()
         state.nameDraft = account.state.user?.savedName ?? ""
         if account.state.user != nil {
+            if let cached = account.cachedCustomInstructions() {
+                state.initial = cached
+                state.instructions = cached
+            }
             load()
         }
     }
@@ -258,6 +276,7 @@ final class SettingsDialogModel {
                 // 失败的原因显示在"个性化"那一栏：在别的栏按的"保存"也看得到（网页 save 的 catch）。
                 self.show(.personalization)
             } else {
+                self.saveSeq += 1
                 self.state.initial = text
                 self.state.justSaved = true
                 self.state.attention = 0
@@ -508,16 +527,21 @@ final class SettingsDialogModel {
     private func load() {
         attempt += 1
         let current = attempt
+        let seqAtStart = saveSeq
         work.launch { [weak self] in
             guard let self else { return }
             let result = await self.account.loadCustomInstructions()
-            guard current == self.attempt else { return }
+            guard current == self.attempt, seqAtStart == self.saveSeq else { return }
             switch result {
             case .success(let text):
-                self.state.initial = text
-                self.state.instructions = text
+                let merged = mergeCustomInstructionsRefresh(self.state.initial, self.state.instructions, text)
+                self.state.initial = merged.initial
+                self.state.instructions = merged.draft
+                self.state.loadError = nil
             case .failure(let error):
-                if !(error is CancellationError) { self.state.loadError = RequestFailure(error) }
+                if !(error is CancellationError), self.state.initial == nil {
+                    self.state.loadError = RequestFailure(error)
+                }
             }
         }
     }

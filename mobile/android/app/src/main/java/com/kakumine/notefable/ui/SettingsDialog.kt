@@ -81,6 +81,10 @@ private val SavedGreen = Color(0xFF15803D) // .settings-saved
 /** 有没有没保存的改动：和读到的一样（去掉首尾空白后）就没有（网页 SettingsDialog 的 dirty）。 */
 fun customInstructionsChanged(initial: String, draft: String): Boolean = draft.trim() != initial
 
+/** 后台刷新自定义指令后合并状态：用户未改动时采用最新值，正在输入时保留用户输入并更新基准值。 */
+fun mergeCustomInstructionsRefresh(prevInitial: String?, currentDraft: String, fresh: String): Pair<String, String> =
+    if (prevInitial == null || currentDraft == prevInitial) fresh to fresh else fresh to currentDraft
+
 // 设置现在在哪一页：旋转屏幕等重建以后留在那一页（navigated 不存，重建后的第一个画面不带切换动画）。
 private val SettingsNavSaver = Saver<SettingsNav, String>(
     save = { it.page?.name.orEmpty() },
@@ -144,19 +148,21 @@ internal fun SettingsDialog(
     // 现在显示的画面：入口的一览，或某一栏的页面（网页 home / tab）。
     var nav by rememberSaveable(stateSaver = SettingsNavSaver) { mutableStateOf(SettingsNav()) }
     var attempt by remember { mutableIntStateOf(0) }
-    // 读到的指令；null 是还没读到。
-    var initial by remember { mutableStateOf<String?>(null) }
+    val signedIn = user != null
+    // 读到的指令；null 是还没读到。命中内存缓存时直接展示并后台静默刷新。
+    val cachedInstructions = remember(signedIn) { if (signedIn) profile.cachedCustomInstructions() else null }
+    var initial by remember { mutableStateOf(cachedInstructions) }
     var loadError by remember { mutableStateOf<Throwable?>(null) }
-    var instructions by remember { mutableStateOf("") }
+    var instructions by remember { mutableStateOf(cachedInstructions ?: "") }
     var busy by remember { mutableStateOf(false) }
+    var saveSeq by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<Throwable?>(null) }
     // 刚保存完：标题右边显示"已保存"，再改就消失。
     var justSaved by remember { mutableStateOf(false) }
     // 没保存就想关（或想回一览）的次数：每变一次，"未保存的更改"条晃一下。
     var attention by remember { mutableIntStateOf(0) }
-    val signedIn = user != null
     // 方案、删除账号的状态放在这里而不是各自的页面里：网页各栏一直挂着（只是不显示），进出页面状态都还在。
-    val plan = if (signedIn) rememberPlanSettingsState(profile::loadPlan) else null
+    val plan = if (signedIn) rememberPlanSettingsState(profile::loadPlan, initialPlan = profile.cachedPlan()) else null
     val deletion = remember { DeleteAccountState() }
     // 正在删除账号：和保存中一样不关、不让按其他按钮。
     val deleting = deletion.deleting
@@ -221,12 +227,18 @@ internal fun SettingsDialog(
 
     LaunchedEffect(attempt, signedIn) {
         if (!signedIn) return@LaunchedEffect
+        val seqAtStart = saveSeq
         profile.loadCustomInstructions()
-            .onSuccess {
-                initial = it
-                instructions = it
+            .onSuccess { fresh ->
+                if (seqAtStart != saveSeq) return@onSuccess
+                val (nextInitial, nextDraft) = mergeCustomInstructionsRefresh(initial, instructions, fresh)
+                initial = nextInitial
+                instructions = nextDraft
+                loadError = null
             }
-            .onFailure { loadError = it }
+            .onFailure {
+                if (initial == null) loadError = it
+            }
     }
 
     val save: () -> Unit = save@{
@@ -238,6 +250,7 @@ internal fun SettingsDialog(
             val failure = profile.saveCustomInstructions(text)
             busy = false
             if (failure == null) {
+                saveSeq++
                 initial = text
                 justSaved = true
                 attention = 0

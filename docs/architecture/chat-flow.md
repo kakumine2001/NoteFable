@@ -609,3 +609,11 @@ ASSISTANT Message
 - **Web（PWA Web Share Target）**：`src/app/[locale]/app/layout.tsx` 仅在工作区声明 `public/manifest.webmanifest`（`share_target` 为 `POST /share-target`，`multipart/form-data`，避免介绍页主机 `notefable.com` 误注册无 Service Worker 的目标），`public/sw.js` 仅拦截该路径（不缓存页面或 API），把表单里的标题/正文/链接与文件暂存在 Cache Storage（`notefable-share-v1`，10 分钟过期自动清理）后 303 跳转到 `/app?share=<id>`；工作区（`src/app/[locale]/app/page.tsx`）启动时顺手清理过期缓存，并通过 `src/lib/share-target.ts`（`consumeWebShare`、`composeSharedText`、`mergeDraftWithShare`、`pruneExpiredWebShares`）一次性取出并删掉缓存，清空 URL 参数后填入输入栏。
 - **Android**：`MainActivity` 接入 `ACTION_SEND` / `ACTION_SEND_MULTIPLE`（`ui/ShareIntent.kt`、`data/ShareIntake.kt`，见 [android-native.md](android-native.md#系统分享接收)）。
 - **iOS**：独立 `NoteFableShareExtension` 经 App Group（`group.com.kakumine.notefable`）与 `notefable://share?id=…` 交接给主 App（`Core/Chat/ShareIntake.swift`、`Features/Chat/ShareInboxBridge.swift`，见 [ios-native.md](ios-native.md)）。
+
+## 高频弹窗与次级面板的 SWR 内存缓存（Web / Android / iOS）
+
+为避免高频弹窗和次级面板每次打开都先空白并显示 “Loading…”，三端统一使用**仅内存、按当前身份隔离**的 SWR 策略（打开即展示上次已知数据并在后台静默刷新；后台刷新失败且已有缓存时保留现有内容不覆盖报错；无缓存时保持原有错误与重试流程；不落盘）：
+
+- **覆盖范围**：添加页面弹窗（`AttachPageDialog`）、项目设置 / 项目主页 / 项目知识库（`ChatProjectSettings` / `ProjectHub` / `ProjectKnowledgeDialog`）、设置中的方案用量与自定义指令（`PlanSettings` / `SettingsDialog`）、页面公开分享弹窗（`NoteShareDialog`）、回收站（`NoteTrashDialog`）、页面编辑历史（`NoteHistoryDialog`）以及页面内 AI 助手（`PageAssistant`，含历史会话切换与按钮交互预热）。其中编辑历史与页面 AI 助手由 Web 与移动端的 `/note-embed` 共用。
+- **工作区页面复用与编辑保护**：添加页面、项目设置与项目知识库直接复用应用内存里已有的工作区页面列表并在后台静默刷新；刷新回来时保留用户正在输入的指令与勾选（同时更新标题/图标并移除已删除的页面），绝不覆盖未保存的编辑。
+- **变更同步与身份清空**：在弹窗内或工作区完成保存、分享切换、回收站复原/删除/清空、项目文件/笔记/名称修改、页面移入回收站或改父级等变更后，立即更新或失效受影响的缓存（回收站以单调变更序号防止变更前的在途 GET 回写旧项）；登录、退出、切换账号或删除账号时立即清空全部缓存并递增身份代号以丢弃旧身份的晚到响应。Web 实现集中在 `src/lib/dialog-cache.ts`（并同步 `account-store.ts` 与 `use-note-pages.ts`），Android / iOS 分别放在 `AccountViewModel`、`SidebarViewModel` 与 `NotesViewModel`。

@@ -208,7 +208,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 **打开着的编辑器如何刷新**：恢复成功后，历史对话框派发 `notefable:page-updated`（detail 是返回的完整页面），`useNotePages` 收到后调用该页队列的 `loadLatest()` 并递增编辑器的 `editorEpoch`，编辑器以新正文重新挂载，本地版本号同步为新版本，下一次自动保存不会 409。收到 409 时对话框同样派发 `notefable:page-updated` 带上最新页面，打开的编辑器与版本号随之同步，并提示关闭后重新打开历史。若队列里恰有未保存的编辑，则不覆盖，而是标记为冲突（正常流程里恢复前已 flush，不会发生）。
 
-对话框预览用 `blocksToMarkdown` 转成 Markdown，经 `<AssistantMarkdown math="dollars">` 渲染（只把 `$…$` / `$$` 渲染为 KaTeX，保留 `blocksToMarkdown` 转义出来的 `\[…\]` 与 `\$` 为普通文字；不使用 `dangerouslySetInnerHTML`），电脑上左右两栏、手机上先选版本再看预览。
+对话框预览用 `blocksToMarkdown` 转成 Markdown，经 `<AssistantMarkdown math="dollars">` 渲染（只把 `$…$` / `$$` 渲染为 KaTeX，保留 `blocksToMarkdown` 转义出来的 `\[…\]` 与 `\$` 为普通文字；不使用 `dangerouslySetInnerHTML`），电脑上左右两栏、手机上先选版本再看预览。版本列表与单份详情（以及公开分享弹窗和回收站列表）在浏览器内存里做按身份隔离的 SWR 缓存（`src/lib/dialog-cache.ts`）：再次打开立即展示上次读到的内容并静默刷新（宽屏下历史面板一并预取最新一份详情），后台刷新失败且已有缓存时不覆盖为错误页；恢复、分享变更、回收站操作或移入回收站后立即更新/失效对应缓存，登录/退出/切号/删号立即清空。
 
 ## Markdown 导出与导入
 
@@ -256,7 +256,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 **面板里的聊天是正式的聊天记录。** 在面板里开始的会话和普通聊天存在同一张 `Session` 表里，只多一个 `noteId`：它出现在 Chats 列表（网页发送结束后派发 `notefable:note-chat-saved`，`/app` 侧栏随即重新读取列表，这段会话在 Chats 里已读过时也重读消息；Android / iOS 在打开抽屉时刷新列表，从页面切回聊天时用 `refreshActiveQuietly()` 重读当前会话）、能被搜索命中、可以导出、另存为笔记、编辑 / 重新生成和分支，也可以在 Chats 里接着聊。在 Chats 里续聊时请求不带 `noteId`，服务端按 `Session.noteId` 重新读取这个页面（本人、不在 Trash），在 `buildInstructions()` 里说明“这段对话是在这个页面的编辑器里开始的”（按页面类型说笔记 / 白板 / 幻灯片）；页面在 Trash 或已被永久删除时按普通聊天继续。网页搜索只在面板里的发送固定关闭，Chats 里按 Chats 的选择。页面放进 Trash 时会话不动；页面被永久删除时会话保留，`Session.noteId` 置空（`ON DELETE SET NULL`）。同一个会话不能在面板和 Chats 两边同时发送：`src/lib/session-turns.ts` 记录两边各自正在等回答的会话，另一边发送时提示 “Wait for the current reply to finish.”（只在同一页面内协调，不跨标签页）。
 
-面板标题栏有三个按钮：这个页面的聊天（时钟图标，列出 `GET /api/sessions?noteId=` 返回的会话，按最近更新排序，点一条就读取 `GET /api/sessions/:id/messages` 接着聊）、新聊天（清空面板，下一次发送新建会话；旧会话仍在列表里）和关闭。第一次打开面板时自动接着这个页面最近的一段聊天；标题栏显示当前会话的标题。常用按钮发出的长指令在重新读取时显示回按钮的名称（`restoreNoteChatMessages`）。`/note-embed`（Android / iOS 的页面编辑页）用的是同一个面板。
+面板标题栏有三个按钮：这个页面的聊天（时钟图标，列出 `GET /api/sessions?noteId=` 返回的会话，按最近更新排序，点一条就读取 `GET /api/sessions/:id/messages` 接着聊）、新聊天（清空面板，下一次发送新建会话；旧会话仍在列表里）和关闭。第一次打开面板时自动接着这个页面最近的一段聊天；标题栏显示当前会话的标题。常用按钮发出的长指令在重新读取时显示回按钮的名称（`restoreNoteChatMessages`）。`/note-embed`（Android / iOS 的页面编辑页）用的是同一个面板。会话列表、最近会话消息与已打开过的历史会话消息均通过 `src/lib/dialog-cache.ts` 在内存按页面/会话做 SWR 缓存（悬停/聚焦/按下悬浮按钮时提前预热），打开面板或切换历史会话即刻显示上次内容并在后台静默刷新，发送完成后同步更新对应会话缓存，切换身份时清空。
 
 **选中文字 / 选区与吉祥物互动。** 编辑器的格式工具栏最前面有 **Ask NoteFable**（`note-editor.tsx` 的 `NoteAskAiContext`；选中的是图片 / 文件块时没有），块选择浮动栏与 `⋮⋮` 菜单也有 **Ask NoteFable**。只要笔记（块选区）或白板 / 幻灯片（画布选区）存在实时选区且面板尚未展开，右下角 AI 吉祥物按钮即触发一次轻弹与光圈脉冲（`.note-ai-fab.is-perked`，尊重减少动态效果设置），按钮上亮起选区数量的角标（`.note-ai-fab-badge`）；不另外弹出横条或气泡。点击按钮或 **Ask NoteFable** 后打开面板并聚焦输入框，所选内容作为引用条显示在输入框上方（× 移除），下面是针对这段文字的按钮：Improve writing、Fix spelling & grammar、Make it shorter、Explain、Translate（后两个要求模型只回答、不改笔记）；面板还没有消息时，原来针对整篇笔记的常用按钮在有引用期间收起。发送时用聊天引用追问同一个 `composeQuotedMessage` 把引用写成 Markdown 引用块放在发言前面，并多带一个表单字段 `noteSelection=1`；服务端在 `buildInstructions()` 里“用户正在这篇笔记里提问”那一句后面再加一句，要求回答和 `propose_note_edit` 只针对与这段摘录对应的块，除非用户明确要求改别处（原文见 [provider-requests.md](provider-requests.md#笔记助手会话多出的指令)）。`noteSelection` 只在带 `noteId` 时生效。服务端接受这次发送后引用条自动清掉。引用按 Markdown 摘录传给模型，不依附块位置。桌面分屏的页面面板里没有助手面板，Ask NoteFable 改为把引用交给左边的聊天输入框（[chat-flow.md](chat-flow.md#聊天与页面分屏)）。两项在 `/note-embed` 里同样可用；声明了 `canShowEditBar()` 的 Android / iOS 应用里，Ask NoteFable 在原生编辑栏上（见下面“原生编辑栏”），编辑栏显示着时右下角按钮隐藏，所以没有轻弹和角标。
 

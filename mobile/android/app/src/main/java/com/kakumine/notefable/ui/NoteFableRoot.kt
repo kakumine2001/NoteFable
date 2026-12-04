@@ -103,7 +103,13 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         NoteReorder(notesViewModel::reorder, notesViewModel::dropIntoGroup, notesViewModel::dismissReorderError)
     }
     // 侧栏的置顶、项目、整理（Batch 3）；会话列表本身仍在 ChatViewModel。
-    val sidebarViewModel: SidebarViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = SidebarViewModel.factory(viewModel))
+    val sidebarViewModel: SidebarViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = SidebarViewModel.factory(viewModel, notesViewModel::cachedPickerPages),
+    )
+    DisposableEffect(notesViewModel, sidebarViewModel) {
+        notesViewModel.onPagesTrashedSidebar = sidebarViewModel::onPagesTrashed
+        onDispose { notesViewModel.onPagesTrashedSidebar = null }
+    }
     val side by sidebarViewModel.state.collectAsStateWithLifecycle()
     var creatingHubChat by remember { mutableStateOf(false) }
     val activity = LocalActivity.current ?: return
@@ -347,6 +353,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         viewModel.onIdentityChanged()
         notesViewModel.onIdentityChanged()
         sidebarViewModel.onIdentityChanged()
+        accountViewModel.clearSettingsCache()
         // 旧身份整理好的笔记、画好的白板打不开了（网页登录 / 退出会重新加载页面）。
         createPageSessionId = null
         app.answerExports().clearPageJobs()
@@ -734,7 +741,13 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 onDismissGuestLimit = viewModel::dismissGuestLimit,
                 onDismissUpgradeLimit = viewModel::dismissUpgradeLimit,
                 onDismissStorageLimit = viewModel::dismissStorageLimit,
-                loadNotes = { app.api.notes().pages.map { com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) } },
+                loadNotes = {
+                    val owner = notesViewModel.identityGeneration
+                    app.api.notes().pages
+                        .map { com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
+                        .also { notesViewModel.cachePickerPages(it, owner) }
+                },
+                cachedNotes = notesViewModel.cachedPickerPages(),
                 recentNotes = recentNotes,
                 onToggleRecentNote = viewModel::toggleRecentNote,
                 onAttachPages = viewModel::setAttachedPages,
@@ -1065,7 +1078,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         TrashSheet(
             trash = trash,
             onClose = notesViewModel::closeTrash,
-            onRetry = notesViewModel::loadTrash,
+            onRetry = { notesViewModel.loadTrash() },
             onConfirmAll = notesViewModel::confirmEmptyTrash,
             onEmpty = notesViewModel::emptyTrash,
             onRestore = notesViewModel::restore,

@@ -102,6 +102,33 @@ final class AccountViewModel {
     // 资料和照片按发出的顺序一个一个送，旧的回复不会盖掉新的编辑；退出前也等它们送完。
     @ObservationIgnored private let saves = SerialWorkQueue()
 
+    // 仅内存 SWR 缓存：设置页的方案用量与自定义指令，按当前身份隔离，换身份立即清空。
+    @ObservationIgnored private var settingsCacheGen = 0
+    @ObservationIgnored private var instructionsMutationSeq = 0
+    @ObservationIgnored private var settingsIdentityKey: String? = nil
+    @ObservationIgnored private var planCache: PlanInfo? = nil
+    @ObservationIgnored private var instructionsCache: String? = nil
+
+    func cachedPlan() -> PlanInfo? {
+        planCache
+    }
+
+    func cachedCustomInstructions() -> String? {
+        instructionsCache
+    }
+
+    func clearSettingsCache() {
+        settingsCacheGen += 1
+        instructionsMutationSeq += 1
+        planCache = nil
+        instructionsCache = nil
+    }
+
+    private static func identityKey(_ user: AccountUser?) -> String {
+        guard let user else { return "anon" }
+        return "user:\(user.email ?? "")|\(user.appleProfile == true ? "1" : "0")|\(user.googleName ?? "")|\(user.image ?? "")"
+    }
+
     /// - Parameters:
     ///   - requestGoogleIdToken: 没配 Google 登录的安装包传 nil：登录窗口只有邮箱验证码。
     ///   - sleep: 等这么多毫秒（被取消时抛错）；测试里换成假的。
@@ -136,6 +163,11 @@ final class AccountViewModel {
     }
 
     private func setConfirmed(_ user: AccountUser?) {
+        let nextKey = Self.identityKey(user)
+        if settingsIdentityKey != nextKey {
+            settingsIdentityKey = nextKey
+            clearSettingsCache()
+        }
         confirmed = user
         if user == nil { pending.removeAll() }
         publish()
@@ -369,6 +401,7 @@ final class AccountViewModel {
         if let failure { return failure }
         await clearDeviceChoice()
         invalidateAppleNonce()
+        clearSettingsCache()
         state.profileError = nil
         state.photoError = nil
         state.uploading = false
@@ -381,6 +414,7 @@ final class AccountViewModel {
         if state.signingOut { return }
         state.signingOut = true
         invalidateAppleNonce()
+        clearSettingsCache()
         // 网页 settled()：刚改的名字 / 图标 / 照片先送完再退出（退出后再送会 401）。排队在这一刻就定下来。
         let settled = saves.enqueue {}
         work.launch { [weak self] in
@@ -480,8 +514,13 @@ final class AccountViewModel {
 
     /// 设置窗口打开时读方案和本期用量（网页 PlanSettings 的 loadPlan）。
     func loadPlan() async -> Result<PlanInfo, Error> {
+        let gen = settingsCacheGen
         do {
-            return .success(try await profile.plan())
+            let plan = try await profile.plan()
+            if gen == settingsCacheGen, state.user != nil {
+                planCache = plan
+            }
+            return .success(plan)
         } catch {
             return .failure(error)
         }
@@ -489,8 +528,14 @@ final class AccountViewModel {
 
     /// 设置窗口打开时读自定义指令（没有设置时是空字符串）。失败时把原因交给界面显示。
     func loadCustomInstructions() async -> Result<String, Error> {
+        let gen = settingsCacheGen
+        let seqAtStart = instructionsMutationSeq
         do {
-            return .success(try await profile.customInstructions() ?? "")
+            let text = try await profile.customInstructions() ?? ""
+            if gen == settingsCacheGen, seqAtStart == instructionsMutationSeq, state.user != nil {
+                instructionsCache = text
+            }
+            return .success(text)
         } catch {
             return .failure(error)
         }
@@ -498,8 +543,14 @@ final class AccountViewModel {
 
     /// 保存自定义指令（网页 SettingsDialog.save：发去掉首尾空白后的文字）。成功返回 nil，失败返回原因。
     func saveCustomInstructions(_ text: String) async -> Error? {
+        let gen = settingsCacheGen
+        let trimmed = ApiText.trim(text)
         do {
-            _ = try await profile.saveCustomInstructions(ApiText.trim(text))
+            _ = try await profile.saveCustomInstructions(trimmed)
+            if gen == settingsCacheGen, state.user != nil {
+                instructionsMutationSeq += 1
+                instructionsCache = trimmed
+            }
             return nil
         } catch {
             return error

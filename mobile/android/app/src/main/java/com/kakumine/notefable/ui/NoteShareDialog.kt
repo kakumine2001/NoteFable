@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,22 +78,30 @@ fun NoteShareDialog(
     val loadFailed = stringResource(R.string.share_load_failed)
     val updateFailed = stringResource(R.string.share_update_failed)
 
-    var share by remember(pageId) { mutableStateOf<NoteShareState?>(null) }
-    var draftIncludeSubpages by remember(pageId) { mutableStateOf(true) }
-    var loading by remember(pageId) { mutableStateOf(true) }
+    val cached = remember(pageId) { vm.cachedShare(pageId) }
+    var share by remember(pageId) { mutableStateOf(cached) }
+    var draftIncludeSubpages by remember(pageId) { mutableStateOf(cached?.includeSubpages ?: true) }
+    var draftTouched by remember(pageId) { mutableStateOf(false) }
+    var loading by remember(pageId) { mutableStateOf(cached == null) }
     var busy by remember(pageId) { mutableStateOf(false) }
+    var saveSeq by remember(pageId) { mutableIntStateOf(0) }
     var error by remember(pageId) { mutableStateOf<String?>(null) }
     var copiedKey by remember(pageId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pageId) {
-        loading = true
+        if (share == null) loading = true
         error = null
+        val seqAtStart = saveSeq
         try {
             val loaded = vm.loadShare(pageId)
-            share = loaded
-            draftIncludeSubpages = loaded.includeSubpages
+            if (seqAtStart == saveSeq) {
+                share = loaded
+                if (!draftTouched) draftIncludeSubpages = loaded.includeSubpages
+            }
         } catch (e: Exception) {
-            error = e.message?.takeIf { it.isNotBlank() }?.let { systemText.localize(it) } ?: loadFailed
+            if (share == null) {
+                error = e.message?.takeIf { it.isNotBlank() }?.let { systemText.localize(it) } ?: loadFailed
+            }
         } finally {
             loading = false
         }
@@ -105,7 +114,9 @@ fun NoteShareDialog(
             error = null
             try {
                 val updated = vm.updateShare(pageId, patch)
+                saveSeq++
                 share = updated
+                draftTouched = false
                 draftIncludeSubpages = updated.includeSubpages
             } catch (e: Exception) {
                 error = e.message?.takeIf { it.isNotBlank() }?.let { systemText.localize(it) } ?: updateFailed
@@ -217,7 +228,10 @@ fun NoteShareDialog(
                             label = stringResource(R.string.share_include_subpages),
                             checked = draftIncludeSubpages,
                             enabled = !busy,
-                            onToggle = { draftIncludeSubpages = !draftIncludeSubpages },
+                            onToggle = {
+                                draftTouched = true
+                                draftIncludeSubpages = !draftIncludeSubpages
+                            },
                         )
                         Box(
                             Modifier

@@ -348,6 +348,9 @@ class NotesViewModel(
      */
     var notifyPagesTrashed: ((Collection<String>) -> Unit)? = null
 
+    /** 有页面移进回收站时通知侧栏清理项目详情缓存中的已删页面。 */
+    var onPagesTrashedSidebar: ((Collection<String>) -> Unit)? = null
+
     /**
      * 侧栏改了一篇的图标（服务端版本号加一）：把服务端返回的整篇页面 JSON 交给常驻 WebView 的缓存（window.notefableEmbed.pageUpdated），
      * 下次从缓存打开时就是新版本，编辑也不会 409。由界面在根上设置。
@@ -373,6 +376,48 @@ class NotesViewModel(
 
     /** 每完成一次改动（新建、移动、删除…）加一。刷新期间有改动完成的话，刷新读到的可能是改动前的列表，要重读。 */
     private var mutations = 0
+
+    // 仅内存 SWR 缓存：分享设置、回收站列表、未进工作区时的页面列表兜底缓存。换身份立即清空。
+    private val shareCache = LinkedHashMap<String, com.kakumine.notefable.data.NoteShareState>()
+    private var shareMutationSeq = 0
+    private var trashCache: List<NoteTrashItem>? = null
+    private var trashMutationSeq = 0
+    private var pickerPagesCache: List<com.kakumine.notefable.data.ChatProjectNote>? = null
+
+    fun cachedShare(pageId: String): com.kakumine.notefable.data.NoteShareState? = shareCache[pageId]
+
+    fun cachedTrash(): List<NoteTrashItem>? = trashCache
+
+    fun cachedPickerPages(): List<com.kakumine.notefable.data.ChatProjectNote>? {
+        val current = _state.value
+        if (current.loaded) {
+            return current.pages.map { com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
+        }
+        return pickerPagesCache
+    }
+
+    fun cachePickerPages(pages: List<com.kakumine.notefable.data.ChatProjectNote>, owner: Int = identity) {
+        if (owner == identity) pickerPagesCache = pages
+    }
+
+    private fun putShareCache(pageId: String, share: com.kakumine.notefable.data.NoteShareState, owner: Int) {
+        if (owner != identity) return
+        shareCache.remove(pageId)
+        shareCache[pageId] = share
+        while (shareCache.size > 60) {
+            val oldest = shareCache.keys.firstOrNull() ?: break
+            shareCache.remove(oldest)
+        }
+    }
+
+    private fun invalidateCachesForTrashed(removed: Set<String>) {
+        trashMutationSeq++
+        trashCache = null
+        shareMutationSeq++
+        shareCache.clear()
+        pickerPagesCache = pickerPagesCache?.filterNot { it.id in removed }
+        onPagesTrashedSidebar?.invoke(removed)
+    }
 
     /** 改动完成后调用：还是同一个身份才把结果写进界面，并记一次改动。 */
     private inline fun commit(identityAtStart: Int, apply: () -> Unit): Boolean {
@@ -431,6 +476,11 @@ class NotesViewModel(
         trashActionJobs.toList().forEach { it.cancel() }
         // 旧身份选好、还没选去处的导入文件不再导入（窗口随下面的新状态关掉）。
         pendingImport = null
+        shareCache.clear()
+        shareMutationSeq++
+        trashCache = null
+        trashMutationSeq++
+        pickerPagesCache = null
         _state.update { NotesUiState(workspace = it.workspace, collapsed = it.collapsed, expanded = it.expanded, collapsedSections = it.collapsedSections) }
         if (_state.value.workspace == Workspace.Notes) refresh()
     }
@@ -672,6 +722,7 @@ class NotesViewModel(
     fun onEditorTrashed(editor: String) {
         val id = pageOf(editor)
         mutations++
+        invalidateCachesForTrashed(setOf(id))
         _state.update { state ->
             state.copy(
                 pages = state.pages.filterNot { it.id == id },
@@ -689,6 +740,7 @@ class NotesViewModel(
         if (ids.isEmpty()) return
         val removed = ids.toSet()
         mutations++
+        invalidateCachesForTrashed(removed)
         _state.update { state ->
             val closing = state.open?.id in removed
             state.copy(
@@ -718,6 +770,7 @@ class NotesViewModel(
             }
             val removed = backend.trashNote(id).toSet() + id
             return commit(owner) {
+                invalidateCachesForTrashed(removed)
                 _state.update { state ->
                     val closing = state.open?.id in removed
                     state.copy(
@@ -822,6 +875,7 @@ class NotesViewModel(
     suspend fun moveNote(pageId: String, groupId: String?): Boolean = groupAction {
         val moved = backend.moveNote(pageId, groupId).toSet() + pageId
         Pair({
+            shareCache.clear()
             _state.update { s -> s.copy(pages = movedToGroup(s.pages, pageId, moved, groupId)) }
             if (groupId != null) openGroup(groupId)
         }, true)
@@ -831,6 +885,7 @@ class NotesViewModel(
     suspend fun moveToPage(pageId: String, parentId: String): Boolean = groupAction {
         val moved = backend.moveToPage(pageId, parentId).associateBy { it.id }
         Pair({
+            shareCache.clear()
             _state.update { s ->
                 s.copy(pages = s.pages.map { page -> moved[page.id]?.let { page.copy(parentId = it.parentId, groupId = it.groupId) } ?: page })
             }
@@ -877,7 +932,13 @@ class NotesViewModel(
         } ?: false
     }
 
-    suspend fun loadShare(pageId: String): com.kakumine.notefable.data.NoteShareState = backend.getShare(pageId)
+    suspend fun loadShare(pageId: String): com.kakumine.notefable.data.NoteShareState {
+        val owner = identity
+        val seqAtStart = shareMutationSeq
+        val loaded = backend.getShare(pageId)
+        if (seqAtStart == shareMutationSeq) putShareCache(pageId, loaded, owner)
+        return loaded
+    }
 
     suspend fun updateShare(pageId: String, patch: com.kakumine.notefable.data.NoteSharePatch): com.kakumine.notefable.data.NoteShareState {
         val owner = identity
@@ -889,6 +950,11 @@ class NotesViewModel(
             }
         }
         val result = backend.updateShare(pageId, patch)
+        if (owner == identity) {
+            shareMutationSeq++
+            if (patch.enabled != null || patch.includeSubpages != null) shareCache.clear()
+            putShareCache(pageId, result.share, owner)
+        }
         val updated = result.page
         if (updated != null && owner == identity) {
             _state.update { s ->
@@ -1454,8 +1520,8 @@ class NotesViewModel(
     // ---- 回收站 ----
 
     fun openTrash() {
-        _state.update { it.copy(trash = TrashUiState()) }
-        loadTrash()
+        _state.update { it.copy(trash = TrashUiState(items = trashCache)) }
+        loadTrash(preserveExisting = true)
     }
 
     fun closeTrash() {
@@ -1463,15 +1529,27 @@ class NotesViewModel(
         _state.update { it.copy(trash = null) }
     }
 
-    fun loadTrash() {
+    fun loadTrash(preserveExisting: Boolean = false) {
         trashJob?.cancel()
+        val owner = identity
+        val seq = trashMutationSeq
         trashJob = viewModelScope.launch {
-            updateTrash { it.copy(items = null, loadError = null) }
+            updateTrash { it.copy(items = if (preserveExisting) it.items else null, loadError = null) }
             val result = runCatching { backend.trash() }
             ensureActive()
+            if (owner != identity) return@launch
             result
-                .onSuccess { items -> updateTrash { it.copy(items = items, loadError = null) } }
-                .onFailure { e -> updateTrash { it.copy(loadError = errorOf(NotesError.Kind.TrashLoad, e)) } }
+                .onSuccess { items ->
+                    if (seq == trashMutationSeq) {
+                        trashCache = items
+                        updateTrash { it.copy(items = items, loadError = null) }
+                    }
+                }
+                .onFailure { e ->
+                    if (_state.value.trash?.items == null) {
+                        updateTrash { it.copy(loadError = errorOf(NotesError.Kind.TrashLoad, e)) }
+                    }
+                }
         }
     }
 
@@ -1481,11 +1559,14 @@ class NotesViewModel(
     fun restore(id: String) = trashAction {
         // 一起移进回收站的子页面也回来。
         val restored = backend.restoreNote(id)
+        val restoredIds = restored.mapTo(HashSet()) { it.id }.apply { add(id) }
         val apply: () -> Unit = {
+            trashMutationSeq++
+            trashCache = trashCache?.filterNot { it.id in restoredIds }
             _state.update { s ->
                 s.copy(
                     pages = restored.fold(s.pages) { pages, page -> upsert(pages, page) },
-                    trash = s.trash?.copy(items = s.trash.items?.filterNot { it.id == id }),
+                    trash = s.trash?.copy(items = s.trash.items?.filterNot { it.id in restoredIds }),
                 )
             }
             refreshBacklinks?.invoke()
@@ -1495,7 +1576,11 @@ class NotesViewModel(
 
     fun deleteForever(id: String) = trashAction {
         val removed = backend.deleteForever(id).toSet() + id
-        val apply: () -> Unit = { updateTrash { t -> t.copy(confirmId = null, items = t.items?.filterNot { it.id in removed }) } }
+        val apply: () -> Unit = {
+            trashMutationSeq++
+            trashCache = trashCache?.filterNot { it.id in removed }
+            updateTrash { t -> t.copy(confirmId = null, items = t.items?.filterNot { it.id in removed }) }
+        }
         apply
     }
 
@@ -1504,7 +1589,11 @@ class NotesViewModel(
         val newest = _state.value.trash?.items?.firstOrNull()?.deletedAt
         if (newest == null) null else {
             backend.emptyTrash(newest)
-            val apply: () -> Unit = { updateTrash { it.copy(confirmAll = false, items = emptyList()) } }
+            val apply: () -> Unit = {
+                trashMutationSeq++
+                trashCache = emptyList()
+                updateTrash { it.copy(confirmAll = false, items = emptyList()) }
+            }
             apply
         }
     }

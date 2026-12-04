@@ -127,6 +127,36 @@ fun projectSettingsDismissStep(busy: Boolean, dirty: Boolean): ProjectSettingsDi
 /** 想关的次数（底栏确认的晃动）。改动全撤回后归零，免得再改一个字时没想关也出确认（网页 projectSettingsAttention）。 */
 fun projectSettingsAttention(attention: Int, dirty: Boolean): Int = if (dirty) attention else 0
 
+/** 后台刷新项目设置与页面列表后的合并结果：保留用户未保存的编辑与勾选，并剔除已被删除的页面。 */
+data class ProjectSettingsMerged(
+    val detail: ChatProjectDetail,
+    val pages: List<ChatProjectNote>,
+    val instructions: String,
+    val selected: List<ChatProjectNote>,
+)
+
+fun mergeProjectSettingsRefresh(
+    prevInitial: ChatProjectDetail?,
+    currentInstructions: String,
+    currentSelected: List<ChatProjectNote>,
+    freshDetail: ChatProjectDetail,
+    freshPages: List<ChatProjectNote>,
+    pagesAreLive: Boolean = true,
+): ProjectSettingsMerged {
+    val liveById = freshPages.associateBy { it.id }
+    val instructionsEdited = prevInitial != null && currentInstructions != (prevInitial.instructions ?: "")
+    val selectedEdited = prevInitial != null && currentSelected.map { it.id } != prevInitial.notes.map { it.id }
+    val instructions = if (instructionsEdited) currentInstructions else (freshDetail.instructions ?: "")
+    val selected = when {
+        selectedEdited -> if (pagesAreLive) currentSelected.mapNotNull { liveById[it.id] } else currentSelected
+        pagesAreLive -> freshDetail.notes.mapNotNull { liveById[it.id] }
+        else -> freshDetail.notes
+    }
+    return ProjectSettingsMerged(freshDetail, freshPages, instructions, selected)
+}
+
+private const val MAX_CACHED_PROJECT_DETAILS = 40
+
 /**
  * 侧栏的聊天整理：置顶、改名、移到项目、删除、拖动排序，以及聊天项目（新建、改名、删除、设置）。
  * 接口在 [SessionsBackend] / [ProjectsBackend]；会话列表本身仍在 [ChatViewModel]，成功后通过它的几个小入口更新。
@@ -135,6 +165,7 @@ class SidebarViewModel(
     private val sessions: SessionsBackend,
     private val projectsApi: ProjectsBackend,
     private val chat: ChatViewModel,
+    private val workspacePages: () -> List<ChatProjectNote>? = { null },
 ) : ViewModel() {
     private val _state = MutableStateFlow(SidebarUiState())
     val state: StateFlow<SidebarUiState> = _state.asStateFlow()
@@ -144,8 +175,53 @@ class SidebarViewModel(
     /** 身份代数：登录 / 退出后，旧身份下发出的请求结果直接丢弃。 */
     private var generation = 0
 
+    // 仅内存 SWR 缓存：按项目 ID 缓存项目详情，以及未加载工作区时的页面列表兜底缓存。换身份立即清空。
+    private val projectDetailCache = LinkedHashMap<String, ChatProjectDetail>()
+    private var pickerPagesCache: List<ChatProjectNote>? = null
+
     init {
         refreshProjects()
+    }
+
+    fun cachedProjectDetail(id: String): ChatProjectDetail? = projectDetailCache[id]
+
+    fun cachedPickerPages(): List<ChatProjectNote>? = workspacePages() ?: pickerPagesCache
+
+    fun cachedProjectSettings(id: String): Pair<ChatProjectDetail, List<ChatProjectNote>>? {
+        val detail = cachedProjectDetail(id) ?: return null
+        val pages = cachedPickerPages() ?: return null
+        return detail to pages
+    }
+
+    fun cacheProjectDetail(detail: ChatProjectDetail) = putProjectDetail(detail, generation)
+
+    private fun putProjectDetail(detail: ChatProjectDetail, gen: Int) {
+        if (gen != generation) return
+        projectDetailCache.remove(detail.id)
+        projectDetailCache[detail.id] = detail
+        while (projectDetailCache.size > MAX_CACHED_PROJECT_DETAILS) {
+            val oldest = projectDetailCache.keys.firstOrNull() ?: break
+            projectDetailCache.remove(oldest)
+        }
+    }
+
+    private fun patchProjectDetail(id: String, gen: Int, update: (ChatProjectDetail) -> ChatProjectDetail) {
+        if (gen != generation) return
+        val current = projectDetailCache[id] ?: return
+        putProjectDetail(update(current), gen)
+    }
+
+    fun onPagesTrashed(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val removed = ids.toSet()
+        pickerPagesCache = pickerPagesCache?.filterNot { it.id in removed }
+        val keys = projectDetailCache.keys.toList()
+        for (key in keys) {
+            val detail = projectDetailCache[key] ?: continue
+            if (detail.notes.any { it.id in removed }) {
+                projectDetailCache[key] = detail.copy(notes = detail.notes.filterNot { it.id in removed })
+            }
+        }
     }
 
     /** 本地改过项目列表后，正在进行的刷新可能是改之前读的：重新刷一次（和 ChatViewModel.patchSessions 一样）。 */
@@ -170,6 +246,8 @@ class SidebarViewModel(
 
     fun onIdentityChanged() {
         generation++
+        projectDetailCache.clear()
+        pickerPagesCache = null
         _state.value = SidebarUiState()
         refreshProjects()
     }
@@ -352,7 +430,9 @@ class SidebarViewModel(
     }
 
     suspend fun renameProject(id: String, name: String): SidebarError? = guarded(R.string.sb_err_save_project) {
+        val gen = generation
         val project = projectsApi.renameProject(id, name.trim())
+        patchProjectDetail(id, gen) { it.copy(name = project.name) }
         projectSaved(project)
     }
 
@@ -376,7 +456,12 @@ class SidebarViewModel(
                 color = color,
                 pinned = pinned,
             )
-            if (gen == generation) projectSaved(saved)
+            if (gen == generation) {
+                patchProjectDetail(id, gen) {
+                    it.copy(name = saved.name, description = saved.description, icon = saved.icon, color = saved.color)
+                }
+                projectSaved(saved)
+            }
             saved to null
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -391,6 +476,7 @@ class SidebarViewModel(
     /** 删除项目：里面的聊天留着，移到 Chats（服务端把 projectId 置空）。 */
     suspend fun deleteProject(id: String): SidebarError? = guarded(R.string.sb_err_save_project) {
         projectsApi.deleteProject(id)
+        projectDetailCache.remove(id)
         patchProjects { current ->
             val nextSurface = if ((current.surface as? ProjectSurface.Hub)?.projectId == id) ProjectSurface.Overview else current.surface
             current.copy(
@@ -406,12 +492,21 @@ class SidebarViewModel(
         it.copy(projects = it.projects.map { p -> if (p.id == project.id) project else p })
     }
 
-    suspend fun loadProjectDetail(id: String): Result<ChatProjectDetail> =
-        runCatching { projectsApi.projectDetail(id) }.onFailure { if (it is CancellationException) throw it }
+    suspend fun loadProjectDetail(id: String): Result<ChatProjectDetail> {
+        val gen = generation
+        return runCatching { projectsApi.projectDetail(id) }
+            .onSuccess { putProjectDetail(it, gen) }
+            .onFailure { if (it is CancellationException) throw it }
+    }
 
-    suspend fun loadNotesForPicker(): Result<List<ChatProjectNote>> = runCatching {
-        projectsApi.notesForPicker().map { ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
-    }.onFailure { if (it is CancellationException) throw it }
+    suspend fun loadNotesForPicker(): Result<List<ChatProjectNote>> {
+        val gen = generation
+        return runCatching {
+            projectsApi.notesForPicker().map { ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
+        }.onSuccess { notes ->
+            if (gen == generation) pickerPagesCache = notes
+        }.onFailure { if (it is CancellationException) throw it }
+    }
 
     suspend fun uploadProjectFile(
         projectId: String,
@@ -422,7 +517,12 @@ class SidebarViewModel(
         val gen = generation
         return try {
             val res = projectsApi.uploadProjectFile(projectId, filename, mimeType, bytes)
-            if (gen == generation && res.project != null) projectSaved(res.project)
+            if (gen == generation) {
+                patchProjectDetail(projectId, gen) { current ->
+                    current.copy(files = current.files.filterNot { it.id == res.file.id } + res.file)
+                }
+                if (res.project != null) projectSaved(res.project)
+            }
             res.file to null
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -432,7 +532,11 @@ class SidebarViewModel(
     }
 
     suspend fun deleteProjectFile(projectId: String, fileId: String): SidebarError? = guarded(R.string.sb_err_delete_project_file) {
+        val gen = generation
         val summary = projectsApi.deleteProjectFile(projectId, fileId)
+        patchProjectDetail(projectId, gen) { current ->
+            current.copy(files = current.files.filterNot { it.id == fileId })
+        }
         if (summary != null) projectSaved(summary)
     }
 
@@ -440,24 +544,48 @@ class SidebarViewModel(
      * 设置窗口打开时读项目详情和全部页面（两个都要成功）。失败时和网页一样：页面读不到是 "Could not load your pages."，
      * 否则 "Could not load the project settings."；服务端给了原因就用原因。
      */
-    suspend fun loadProjectSettings(id: String): Result<Pair<ChatProjectDetail, List<ChatProjectNote>>> = runCatching {
-        coroutineScope {
-            // 两个请求并行，但和网页一样先看项目详情的结果。
-            val detail = async { runCatching { projectsApi.projectDetail(id) } }
-            val pages = async { runCatching { projectsApi.notesForPicker() } }
-            val loaded = detail.await().onFailure { if (it is CancellationException) throw it }.getOrThrow()
-            val notes = pages.await().onFailure { error ->
-                if (error is CancellationException) throw error
-                throw ProjectSettingsLoadError(SidebarError.of(error, R.string.sb_err_load_your_notes))
-            }.getOrThrow()
-            loaded to notes.map { ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
-        }
-    }.onFailure { if (it is CancellationException) throw it }
+    suspend fun loadProjectSettings(id: String): Result<Pair<ChatProjectDetail, List<ChatProjectNote>>> {
+        val gen = generation
+        return runCatching {
+            coroutineScope {
+                // 两个请求并行，但和网页一样先看项目详情的结果。
+                val detail = async { runCatching { projectsApi.projectDetail(id) } }
+                val pages = async { runCatching { projectsApi.notesForPicker() } }
+                val loaded = detail.await().onFailure { if (it is CancellationException) throw it }.getOrThrow()
+                val notes = pages.await().onFailure { error ->
+                    if (error is CancellationException) throw error
+                    throw ProjectSettingsLoadError(SidebarError.of(error, R.string.sb_err_load_your_notes))
+                }.getOrThrow()
+                val mapped = notes.map { ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
+                putProjectDetail(loaded, gen)
+                if (gen == generation) pickerPagesCache = mapped
+                loaded to mapped
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+    }
 
     /** 只发改了的字段；没改返回 null（直接关）。失败返回错误。 */
     suspend fun saveProjectSettings(id: String, changes: ProjectSettingsChanges): SidebarError? =
         guarded(R.string.sb_err_save_project_settings) {
-            projectSaved(projectsApi.updateProjectSettings(id, changes.instructions, changes.noteIds))
+            val gen = generation
+            val saved = projectsApi.updateProjectSettings(id, changes.instructions, changes.noteIds)
+            if (gen == generation) {
+                val cached = projectDetailCache[id]
+                if (cached != null) {
+                    val nextInstructions = if (changes.instructions != null) changes.instructions.trim().ifEmpty { null } else cached.instructions
+                    val nextNotes = if (changes.noteIds != null) {
+                        val known = (cachedPickerPages().orEmpty() + cached.notes).associateBy { it.id }
+                        val resolved = changes.noteIds.mapNotNull { known[it] }
+                        if (resolved.size == changes.noteIds.size) resolved else null
+                    } else cached.notes
+                    if (nextNotes != null) {
+                        putProjectDetail(cached.copy(name = saved.name, instructions = nextInstructions, notes = nextNotes), gen)
+                    } else {
+                        projectDetailCache.remove(id)
+                    }
+                }
+            }
+            projectSaved(saved)
         }
 
     /** 设置窗口加载失败时要显示的错误。 */
@@ -479,11 +607,11 @@ class SidebarViewModel(
     }
 
     companion object {
-        fun factory(chat: ChatViewModel) = object : ViewModelProvider.Factory {
+        fun factory(chat: ChatViewModel, workspacePages: () -> List<ChatProjectNote>? = { null }) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
                 val app = extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NoteFableApp
-                return SidebarViewModel(SessionsApi(app.api.http), ProjectsApi(app.api.http), chat) as T
+                return SidebarViewModel(SessionsApi(app.api.http), ProjectsApi(app.api.http), chat, workspacePages) as T
             }
         }
     }

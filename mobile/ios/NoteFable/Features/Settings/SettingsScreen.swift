@@ -51,7 +51,7 @@ struct SettingsScreenHost: View {
             }
             if plan == nil, signedIn {
                 let account = app.account
-                plan = PlanSettingsModel(load: { await account.loadPlan() })
+                plan = PlanSettingsModel(initialPlan: account.cachedPlan(), load: { await account.loadPlan() })
             }
         }
     }

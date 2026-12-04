@@ -5,6 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { AppIcon } from "@/components/app-icon";
 import { useI18n } from "@/components/i18n-provider";
 import { goToBilling, loadPlan, type PlanInfo } from "@/lib/billing-client";
+import { getCachedPlan, getDialogCacheEpoch, setCachedPlan } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { STORAGE_LIMITS, USAGE_LIMITS, formatStorageSize } from "@/lib/usage-plans";
 
@@ -12,7 +13,7 @@ import { STORAGE_LIMITS, USAGE_LIMITS, formatStorageSize } from "@/lib/usage-pla
 export function PlanSettings() {
   const { t, tag } = useI18n();
   const labelId = useId();
-  const [plan, setPlan] = useState<PlanInfo | null>(null);
+  const [plan, setPlan] = useState<PlanInfo | null>(getCachedPlan());
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -20,8 +21,16 @@ export function PlanSettings() {
 
   useEffect(() => {
     const controller = new AbortController();
-    loadPlan({ signal: controller.signal }).then(setPlan).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your plan."));
+    const epoch = getDialogCacheEpoch();
+    loadPlan({ signal: controller.signal }).then((fresh) => {
+      if (controller.signal.aborted) return;
+      setCachedPlan(fresh, epoch);
+      setPlan(fresh);
+      setLoadError("");
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted && !getCachedPlan()) {
+        setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your plan."));
+      }
     });
     return () => controller.abort();
   }, [attempt]);

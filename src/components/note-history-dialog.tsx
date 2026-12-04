@@ -11,6 +11,14 @@ import dynamic from "next/dynamic";
 // ホワイトボードの版の絵（Excalidraw を使うので、ホワイトボードの版を開いた時だけ読む）。
 const WhiteboardThumbnail = dynamic(() => import("@/components/whiteboard/whiteboard-thumbnail"), { ssr: false });
 import { useBackToClose } from "@/lib/use-back-to-close";
+import {
+  getCachedNoteRevisionDetail,
+  getCachedNoteRevisions,
+  getDialogCacheEpoch,
+  invalidateCachedNoteRevisions,
+  setCachedNoteRevisionDetail,
+  setCachedNoteRevisions,
+} from "@/lib/dialog-cache";
 import type { NotePage, NoteRevisionDetail, NoteRevisionReason, NoteRevisionSummary } from "@/types/notes";
 import "@/components/note-trash-history.css";
 import { useNow } from "@/lib/use-now";
@@ -174,9 +182,22 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
   const locked = useRef(false);
   const details = useRef(new Map<string, NoteRevisionDetail>());
   const requested = useRef(0);
-  const [list, setList] = useState<ListState>({ status: "loading" });
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<DetailState | null>(null);
+  const userSelectedRef = useRef(false);
+  const isWide = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 640px)").matches;
+  const cachedRevisions = getCachedNoteRevisions(noteId);
+  const initialSelectedId = cachedRevisions?.[0] && isWide() ? cachedRevisions[0].id : null;
+  const initialCachedDetail = initialSelectedId ? getCachedNoteRevisionDetail(noteId, initialSelectedId) : null;
+  const [list, setList] = useState<ListState>(() => (
+    cachedRevisions ? { status: "ready", revisions: cachedRevisions } : { status: "loading" }
+  ));
+  const listRef = useRef<ListState>(list);
+  useEffect(() => { listRef.current = list; }, [list]);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
+  const [detail, setDetail] = useState<DetailState | null>(() => (
+    initialCachedDetail ? { status: "ready", revision: initialCachedDetail } : initialSelectedId ? { status: "loading" } : null
+  ));
   const [busy, setBusy] = useState(false);
   const [restoreError, setRestoreError] = useState("");
   const [outdated, setOutdated] = useState(false);
@@ -185,35 +206,82 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
 
   useEffect(() => { ref.current?.showModal(); }, []);
 
-  const select = useCallback((id: string) => {
+  const select = useCallback((id: string, userTriggered = true) => {
+    if (userTriggered) userSelectedRef.current = true;
+    selectedIdRef.current = id;
     setSelectedId(id);
     setRestoreError("");
-    const cached = details.current.get(id);
+    const cached = details.current.get(id) ?? getCachedNoteRevisionDetail(noteId, id);
     const request = ++requested.current;
-    if (cached) { setDetail({ status: "ready", revision: cached }); return; }
+    if (cached) {
+      details.current.set(id, cached);
+      setDetail({ status: "ready", revision: cached });
+      return;
+    }
+    const epoch = getDialogCacheEpoch();
     setDetail({ status: "loading" });
     jsonRequest(`/api/pages/${noteId}/revisions/${id}`)
       .then(({ response, data }) => {
         if (request !== requested.current) return;
         if (!response.ok) { setDetail({ status: "error", message: failure(data, msg("Could not load this version.")) }); return; }
-        details.current.set(id, data.revision);
-        setDetail({ status: "ready", revision: data.revision as NoteRevisionDetail });
+        const loaded = data.revision as NoteRevisionDetail;
+        details.current.set(id, loaded);
+        setCachedNoteRevisionDetail(noteId, id, loaded, epoch);
+        setDetail({ status: "ready", revision: loaded });
       })
       .catch(() => { if (request === requested.current) setDetail({ status: "error", message: msg("Could not load this version.") }); });
   }, [noteId]);
 
+  // 宽屏下命中版本列表缓存但最新一版详情未缓存时，与列表刷新并行拉取最新一版详情（selectedId 与 detail 已初始化）。
+  useEffect(() => {
+    if (!initialSelectedId || initialCachedDetail) return;
+    const request = ++requested.current;
+    const epoch = getDialogCacheEpoch();
+    jsonRequest(`/api/pages/${noteId}/revisions/${initialSelectedId}`)
+      .then(({ response, data }) => {
+        if (request !== requested.current) return;
+        if (!response.ok) { setDetail({ status: "error", message: failure(data, msg("Could not load this version.")) }); return; }
+        const loaded = data.revision as NoteRevisionDetail;
+        details.current.set(initialSelectedId, loaded);
+        setCachedNoteRevisionDetail(noteId, initialSelectedId, loaded, epoch);
+        setDetail({ status: "ready", revision: loaded });
+      })
+      .catch(() => { if (request === requested.current) setDetail({ status: "error", message: msg("Could not load this version.") }); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅首次挂载预取最新一版。
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
+    const epoch = getDialogCacheEpoch();
     jsonRequest(`/api/pages/${noteId}/revisions`)
       .then(({ response, data }) => {
         if (cancelled) return;
-        if (!response.ok) { setList({ status: "error", message: failure(data, msg("Could not load the history.")) }); return; }
+        if (!response.ok) {
+          if (listRef.current.status !== "ready") setList({ status: "error", message: failure(data, msg("Could not load the history.")) });
+          return;
+        }
         const revisions = data.revisions as NoteRevisionSummary[];
-        setList({ status: "ready", revisions });
+        setCachedNoteRevisions(noteId, revisions, epoch);
+        const nextList: ListState = { status: "ready", revisions };
+        listRef.current = nextList;
+        setList(nextList);
         // 横に並べられる広さなら、いちばん新しい版を先に見せる（スマホでは一覧から選ぶ）。
-        if (revisions[0] && window.matchMedia("(min-width: 640px)").matches) select(revisions[0].id);
+        if (!userSelectedRef.current && isWide()) {
+          if (revisions[0]) {
+            if (selectedIdRef.current !== revisions[0].id) select(revisions[0].id, false);
+          } else {
+            requested.current += 1;
+            selectedIdRef.current = null;
+            setSelectedId(null);
+            setDetail(null);
+          }
+        }
       })
-      .catch(() => { if (!cancelled) setList({ status: "error", message: msg("Could not load the history.") }); });
+      .catch(() => {
+        if (!cancelled && listRef.current.status !== "ready") {
+          setList({ status: "error", message: msg("Could not load the history.") });
+        }
+      });
     return () => { cancelled = true; };
   }, [noteId, attempt, select]);
 
@@ -229,6 +297,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: getVersion() }),
       });
       if (response.status === 409) {
+        invalidateCachedNoteRevisions(noteId);
         setOutdated(true);
         setRestoreError(msg("This page was changed in another tab, so nothing was restored. Close this window and reopen the history to see the latest versions."));
         // 開いているノートを最新の版にそろえる（そうしないと次の保存も 409 になる）。
@@ -236,6 +305,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
         return;
       }
       if (!response.ok) { setRestoreError(failure(data, msg("Could not restore this version. Please try again."))); return; }
+      invalidateCachedNoteRevisions(noteId);
       const page = data.page as NotePage;
       window.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: page }));
       onRestored(page);
@@ -285,7 +355,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
       </div>
       <section className="note-history-preview" aria-label={t("Version preview")}>
         <div className="note-history-preview-body">
-          <button type="button" className="notion-button note-history-back" onClick={() => { requested.current += 1; setSelectedId(null); setDetail(null); setRestoreError(""); }}><ArrowLeft size={15} aria-hidden="true" />{t("All versions")}</button>
+          <button type="button" className="notion-button note-history-back" onClick={() => { userSelectedRef.current = true; requested.current += 1; selectedIdRef.current = null; setSelectedId(null); setDetail(null); setRestoreError(""); }}><ArrowLeft size={15} aria-hidden="true" />{t("All versions")}</button>
           {!detail && <p className="note-history-preview-empty">{t("Select a version to preview it.")}</p>}
           {detail?.status === "loading" && <p role="status" className="note-history-preview-empty">{t("Loading version…")}</p>}
           {detail?.status === "error" && <p role="alert" className="note-history-footer-error">{t(detail.message)}</p>}
