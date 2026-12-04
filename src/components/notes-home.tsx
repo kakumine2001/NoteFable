@@ -10,6 +10,8 @@ import { useExpandedPages } from "@/lib/use-expanded-pages";
 import { rowName } from "@/lib/view-transition";
 import type { NoteGroupSummary, NotePageSummary } from "@/types/notes";
 import { useI18n } from "@/components/i18n-provider";
+import { isDataSaverConnection, isTouchPrimaryDevice, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
+import { preloadPageEditor } from "@/lib/preload-editor";
 import { greetingFor, recentPages, relativeTime } from "@/lib/notes-home-text";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -51,7 +53,7 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   onMoveNote: (pageId: string, groupId: string | null) => Promise<unknown>;
   onCreateGroup: (name: string) => Promise<NoteGroupSummary | null>;
 }) {
-  const { t, tag } = useI18n();
+  const { t, tag, locale } = useI18n();
   const plusMenuId = useId();
   const moreMenuId = useId();
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -79,6 +81,23 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   const plusOpensMenu = activeFilter === null && multiKind;
   const showImportMarkdown = Boolean(onImport) && showsImportMarkdownForFilter(activeFilter);
   const showImportPptx = Boolean(onImportPptx) && showsImportPowerPointForFilter(kinds, activeFilter);
+  const creatableKindsKey = kinds.join(",");
+  // タッチ端末で「Whiteboards / Slides / Notes」タブを切り替えたとき、その種類のエディターを空き時間に軽く温める。
+  useEffect(() => {
+    if (!activeFilter || !isTouchPrimaryDevice()) return;
+    return scheduleIdleTask(() => {
+      preloadPageEditor(activeFilter, locale);
+    }, { delayMs: 150, timeoutMs: 3000, fallbackDelayMs: 600 });
+  }, [activeFilter, locale]);
+  // モバイルの「+」作成メニューが開いたとき、一覧に出ている種類のエディターを空き時間に時間差で温める。
+  useEffect(() => {
+    if (!plusMenu || !plusOpensMenu || !isTouchPrimaryDevice()) return;
+    const targets = creatableKindsKey ? creatableKindsKey.split(",") as PageKind[] : [];
+    return scheduleStaggeredIdleTasks(
+      targets.map((kind) => () => preloadPageEditor(kind, locale)),
+      { delayMs: 150, staggerMs: 1000, timeoutMs: 3000, fallbackDelayMs: 600 },
+    );
+  }, [plusMenu, plusOpensMenu, creatableKindsKey, locale]);
   const updateRecentScroll = useCallback(() => {
     const el = recentListRef.current;
     if (!el) { setRecentScroll({ prev: false, next: false }); return; }
@@ -520,12 +539,15 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
 // 2 つ以上（deck = true）ならノート・ホワイトボード・スライドの作成カード（.ws-create-deck）を並べる（絞り込み時は選択中の 1 枚）。
 // AI 生成は上の統合エントリー（WorkspaceAiEntry）に集約済み。
 export function NewPageButtons({ kinds, deck, busy, onCreate, className = "" }: { kinds: readonly PageKind[]; deck?: boolean; busy: boolean; onCreate: (kind: PageKind) => void; className?: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const useDeck = deck ?? kinds.length >= 2;
   if (!useDeck) {
     const only = kinds[0] ?? "note";
     return (
-      <button type="button" className={`notes-empty-new ${className}`} disabled={busy} onClick={() => onCreate(only)}>
+      <button type="button" className={`notes-empty-new ${className}`} disabled={busy}
+        onPointerEnter={(event) => { if (event.pointerType !== "touch" && !isDataSaverConnection()) preloadPageEditor(only, locale); }}
+        onFocus={() => { if (!isDataSaverConnection() && !isTouchPrimaryDevice()) preloadPageEditor(only, locale); }}
+        onClick={() => onCreate(only)}>
         <Plus size={16} />{t(PAGE_KIND_NEW_LABELS[only])}
       </button>
     );
@@ -533,7 +555,10 @@ export function NewPageButtons({ kinds, deck, busy, onCreate, className = "" }: 
   return (
     <div className={`ws-create-deck ${className}`}>
       {kinds.map((kind) => (
-        <button key={kind} type="button" className={`ws-create-card is-${kind}`} disabled={busy} onClick={() => onCreate(kind)}>
+        <button key={kind} type="button" className={`ws-create-card is-${kind}`} disabled={busy}
+          onPointerEnter={(event) => { if (event.pointerType !== "touch" && !isDataSaverConnection()) preloadPageEditor(kind, locale); }}
+          onFocus={() => { if (!isDataSaverConnection() && !isTouchPrimaryDevice()) preloadPageEditor(kind, locale); }}
+          onClick={() => onCreate(kind)}>
           <span className={`ws-create-icon is-${kind}`} aria-hidden="true">
             <PageKindIcon kind={kind} size={18} strokeWidth={1.85} />
           </span>

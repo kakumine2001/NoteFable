@@ -11,6 +11,7 @@ import { cleanLoginCode } from "@/lib/login-code";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useAccount } from "@/lib/account-store";
 import { clearDialogCaches } from "@/lib/dialog-cache";
+import { markAuthRedirectPending, notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
 
 // Google ログインを始める。登録窓の Google ボタンで使う。
 export function useGoogleSignIn() {
@@ -158,6 +159,7 @@ export function SignInDialog({ onClose, onBeforeSignIn, initialError = "" }: { o
     }
     // Google ログインと同じく、ログイン後はページを読み直して新しいアカウントのデータで表示し直す。
     clearDialogCaches();
+    notifyOtherTabsIdentityChanged();
     onBeforeSignIn?.();
     window.location.reload();
   }
@@ -182,7 +184,7 @@ export function SignInDialog({ onClose, onBeforeSignIn, initialError = "" }: { o
           <p className="signin-subtitle">{t("Keep your chats and Workspace, and open them on any device.")}</p>
           {showGoogle && (
             <button type="button" className="google-signin-button signin-option" disabled={busy}
-              onClick={() => { clearDialogCaches(); onBeforeSignIn?.(); void google.start(); }}>
+              onClick={() => { clearDialogCaches(); markAuthRedirectPending(); onBeforeSignIn?.(); void google.start(); }}>
               <GoogleLogo size={18} /><span>{google.failed ? t("Sign-in failed. Try again") : t("Continue with Google")}</span>
             </button>
           )}
@@ -190,6 +192,7 @@ export function SignInDialog({ onClose, onBeforeSignIn, initialError = "" }: { o
             <button type="button" className="apple-signin-button signin-option" disabled={busy}
               onClick={() => {
                 clearDialogCaches();
+                markAuthRedirectPending();
                 onBeforeSignIn?.();
                 const returnTo = `${window.location.pathname}${window.location.search}`;
                 window.location.assign(`/api/auth/apple/start?returnTo=${encodeURIComponent(returnTo)}`);

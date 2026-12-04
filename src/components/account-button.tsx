@@ -12,6 +12,7 @@ import { clearDialogCaches } from "@/lib/dialog-cache";
 import { forgetAccountAppIcon, pullAppIconFromAccount, setAppIconAccount } from "@/lib/app-icon-sync";
 import { msg } from "@/lib/i18n/translate";
 import { localeSyncAction } from "@/lib/locale-sync";
+import { notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
 
 // ログアウトを始めたら、消した言語の選択をアカウントの言語で書き戻さないように同期を止める（ページはこの後読み直される）。
 let signingOut = false;
@@ -79,6 +80,8 @@ export function AccountButton() {
     clearDialogCaches();
     try {
       await signOut();
+      // 別タブがチャット表示中に空き時間先読みしただけの未使用一覧を破棄させる。
+      notifyOtherTabsIdentityChanged();
       // アカウントのアイコンは、次にこの端末を使う人に残さない（既定に戻す）。
       forgetAccountAppIcon();
       return "";

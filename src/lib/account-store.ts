@@ -4,6 +4,7 @@ import { applyProfileEdit, profileEditChanges, type AccountUser, type ProfileEdi
 import { onSiteHost } from "@/lib/hosts";
 import type { LocalePreference } from "@/lib/i18n/locale";
 import { msg } from "@/lib/i18n/translate";
+import { consumeAuthRedirectPending, getIdentityRevision, markIdentityEstablished, notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
 
 export type Account = {
   configured: boolean;
@@ -62,12 +63,17 @@ export function loadAccount(attempt = 0) {
     const delay = LOAD_RETRY_MS[attempt];
     if (delay !== undefined) setTimeout(() => loadAccount(attempt + 1), delay);
   };
+  const revision = getIdentityRevision();
   fetch("/api/account", { cache: "no-store" })
     .then((response) => (response.ok ? response.json() : null))
     .then((data: Account | null) => {
       if (!data) return retry();
       syncDialogCacheIdentity(accountIdentityKey(data.user));
       confirmed = data;
+      // ログイン済みの応答なら Auth.js セッションが確定しているため、空き時間の先読みを有効にできる。
+      // 未ログインの GET /api/account は匿名 Cookie を発行しないため、ここでは立てない。
+      if (data.user) markIdentityEstablished(revision);
+      if (consumeAuthRedirectPending() && data.user) notifyOtherTabsIdentityChanged();
       publish();
     })
     .catch(retry);
