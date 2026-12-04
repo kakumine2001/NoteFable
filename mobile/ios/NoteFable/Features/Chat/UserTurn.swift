@@ -63,7 +63,8 @@ struct UserTurn: View {
                                             id: image.id,
                                             dataUrl: image.dataUrl ?? "",
                                             mimeType: image.mimeType,
-                                            alt: image.filename
+                                            // 没有文件名的图片读成"图片"（不是"生成的图片"：这是用户自己附的）。
+                                            alt: image.filename.isEmpty ? L("sb_image_label") : image.filename
                                         )
                                     )
                                 } label: {

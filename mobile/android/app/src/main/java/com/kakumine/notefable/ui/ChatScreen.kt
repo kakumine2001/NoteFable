@@ -809,6 +809,7 @@ private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
                 if (images.isNotEmpty()) {
                     val openViewer = LocalOpenImageViewer.current
                     val openImageLabel = stringResource(R.string.image_open)
+                    val imageLabel = stringResource(R.string.sb_image_label)
                     FlowRow(
                         Modifier.padding(bottom = if (message.content.isNotEmpty()) 12.dp else 0.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -829,7 +830,8 @@ private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
                                                 id = image.id,
                                                 dataUrl = url,
                                                 mimeType = image.mimeType,
-                                                alt = image.filename,
+                                                // 没有文件名的图片读成"图片"（不是"生成的图片"：这是用户自己附的）。
+                                                alt = image.filename.ifBlank { imageLabel },
                                             ),
                                         )
                                     }

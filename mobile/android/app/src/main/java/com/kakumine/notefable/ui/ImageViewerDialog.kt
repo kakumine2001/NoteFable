@@ -70,6 +70,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.GeneratedImageDto
@@ -345,7 +346,10 @@ internal fun ImageViewerDialog(
                 contentAlignment = Alignment.Center,
             ) {
                 AsyncImage(
-                    model = remember(image.dataUrl) { imageModel(image.dataUrl) },
+                    // 放大后要看清细节：按原图解码，不按屏幕大小缩小（特别大的图由 Coil 的 maxBitmapSize 限制在 4096 以内）。
+                    model = remember(image.dataUrl, context) {
+                        ImageRequest.Builder(context).data(imageModel(image.dataUrl)).size(coil3.size.Size.ORIGINAL).build()
+                    },
                     contentDescription = image.alt ?: stringResource(R.string.generated_image),
                     contentScale = ContentScale.Fit,
                     onSuccess = { state ->

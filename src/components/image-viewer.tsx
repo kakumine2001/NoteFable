@@ -89,6 +89,8 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
   const [dragY, setDragY] = useState(0);
   const [animating, setAnimating] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [shareFailed, setShareFailed] = useState(false);
+  const shareFileRef = useRef<File | null>(null);
   const [viewport, setViewport] = useState<ViewerSize>({ width: 0, height: 0 });
   const [natural, setNatural] = useState<ViewerSize>({ width: 0, height: 0 });
 
@@ -120,6 +122,8 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const lastTouchDoubleTapAtRef = useRef(0);
   const suppressClickUntilRef = useRef(0);
+  // Whether the latest press began on the image (the click that follows is sent to the stage, see handleStageClick).
+  const pressStartedOnImageRef = useRef(false);
 
   // Desktop stage pads around the image so the floating top-end controls never overlap it at fit.
   const fitContainer = useMemo<ViewerSize>(() => {
@@ -419,8 +423,14 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
 
     const target = event.target as HTMLElement | null;
     const startedOnImage = Boolean(target?.closest(".image-viewer-img"));
+    pressStartedOnImageRef.current = startedOnImage;
 
-    stage.setPointerCapture(event.pointerId);
+    // The pointer can already be gone (released between the event and this call): the gesture then simply is not tracked outside the stage.
+    try {
+      stage.setPointerCapture(event.pointerId);
+    } catch {
+      // Nothing to do: the press is still tracked while it stays over the stage.
+    }
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
 
     if (pointersRef.current.size === 2) {
@@ -608,41 +618,57 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
     [handleDoubleTapAt, requestClose],
   );
 
+  // The stage captures the pointer, so the browser sends click / dblclick to the stage even when the pointer is on the image.
+  // `event.target` therefore cannot tell the image from the backdrop: compare the point with the image's box instead.
+  const isOnImage = useCallback((clientX: number, clientY: number) => {
+    const rect = imgRef.current?.getBoundingClientRect();
+    return !!rect && clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+  }, []);
+
   const handleStageClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (performance.now() < suppressClickUntilRef.current) {
         return;
       }
-      if (event.target === stageRef.current) {
-        requestClose();
-      }
+      // Close only when the press both started and ended on the backdrop.
+      if (pressStartedOnImageRef.current || isOnImage(event.clientX, event.clientY)) return;
+      requestClose();
     },
-    [requestClose],
+    [isOnImage, requestClose],
   );
 
-  const handleImageDoubleClick = useCallback(
-    (event: React.MouseEvent<HTMLImageElement>) => {
+  const handleStageDoubleClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
       if (performance.now() - lastTouchDoubleTapAtRef.current < 450) {
         return;
       }
+      if (!isOnImage(event.clientX, event.clientY)) return;
       handleDoubleTapAt(event.clientX, event.clientY);
     },
-    [handleDoubleTapAt],
+    [handleDoubleTapAt, isOnImage],
   );
 
   const handleShare = useCallback(async () => {
     if (sharing) return;
     setSharing(true);
+    setShareFailed(false);
     try {
-      const response = await fetch(image.src, { credentials: "same-origin" });
-      if (!response.ok) return;
-      const blob = await response.blob();
-      const mimeType = blob.type || image.mimeType || "image/png";
-      const file = new File([blob], image.downloadName, { type: mimeType });
-      if (!navigator.canShare?.({ files: [file] })) return;
+      // The file is kept once read. If reading took so long that the browser no longer accepts the tap as the reason
+      // to share (Safari), the share fails this time and the next tap shares at once from the kept file.
+      let file = shareFileRef.current;
+      if (!file) {
+        const response = await fetch(image.src, { credentials: "same-origin" });
+        if (!response.ok) throw new Error("image request failed");
+        const blob = await response.blob();
+        file = new File([blob], image.downloadName, { type: blob.type || image.mimeType || "image/png" });
+        shareFileRef.current = file;
+      }
+      if (!navigator.canShare?.({ files: [file] })) throw new Error("cannot share this file");
       await navigator.share({ files: [file] });
     } catch (error) {
+      // Closing the share sheet without choosing is not a failure.
       if (error instanceof DOMException && error.name === "AbortError") return;
+      setShareFailed(true);
     } finally {
       setSharing(false);
     }
@@ -679,6 +705,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
         onPointerUp={handleStagePointerEnd}
         onPointerCancel={handleStagePointerEnd}
         onClick={handleStageClick}
+        onDoubleClick={handleStageDoubleClick}
       >
         <div className="image-viewer-frame">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -691,7 +718,6 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
             style={{
               transform: `translate3d(${transform.x}px, ${transform.y + dragY}px, 0) scale(${transform.scale})`,
             }}
-            onDoubleClick={handleImageDoubleClick}
             onLoad={(event) => {
               const img = event.currentTarget;
               if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -806,6 +832,9 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
             )}
           </div>
         </div>
+      )}
+      {shareFailed && (
+        <p role="alert" className="image-viewer-alert">{t("Something went wrong. Try again.")}</p>
       )}
     </div>,
     document.body,

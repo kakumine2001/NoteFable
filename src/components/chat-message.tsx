@@ -254,7 +254,7 @@ export const ChatMessage = memo(function ChatMessage({
                             image: {
                               id: attachment.id,
                               src: imageUrl,
-                              alt: attachment.filename || t("Generated image"),
+                              alt: attachment.filename || t("Image"),
                               mimeType: attachment.mimeType,
                               downloadName: attachment.filename || `notefable-${attachment.id}.png`,
                             },
