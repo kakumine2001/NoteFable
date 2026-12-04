@@ -85,16 +85,15 @@ export async function GET(_request: Request, context: Context) {
         color: project.color ?? null,
         pinned: Boolean(project.pinned),
         instructions: project.instructions,
-        // プロジェクト内に属するページは自動知識として扱うため、手動参照（notes）には重複させない。
-        notes: project.notes
-          .filter((row) => row.note.projectId !== project.id)
-          .map((row) => ({
-            id: row.note.id,
-            ...(row.note.kind ? { kind: row.note.kind } : {}),
-            title: row.note.title,
-            icon: row.note.icon,
-            ...(row.note.updatedAt ? { updatedAt: row.note.updatedAt instanceof Date ? row.note.updatedAt.toISOString() : String(row.note.updatedAt) } : {}),
-          })),
+        // 明示リンクはプロジェクト内のページに対しても有効（AI 文脈で優先的に先頭へ載る）。inProject でプロジェクト内所属を示す。
+        notes: project.notes.map((row) => ({
+          id: row.note.id,
+          ...(row.note.kind ? { kind: row.note.kind } : {}),
+          title: row.note.title,
+          icon: row.note.icon,
+          inProject: row.note.projectId === project.id,
+          ...(row.note.updatedAt ? { updatedAt: row.note.updatedAt instanceof Date ? row.note.updatedAt.toISOString() : String(row.note.updatedAt) } : {}),
+        })),
         pages,
         files,
       },
@@ -103,8 +102,7 @@ export async function GET(_request: Request, context: Context) {
 }
 
 // name / description / icon / color / pinned / instructions / noteIds のどれか（複数可）を更新する。
-// noteIds はプロジェクト外の参照ページの全置き換え。1 つでも自分の生きたページでなければ何も書き込まない。
-// すでにこのプロジェクト内に属するページは自動で知識に含まれるため、重複リンクを作らず無視（no-op）する。
+// noteIds は優先参照ページ（ChatProjectNote）の全置き換え。プロジェクト内・外を問わず、1 つでも自分の生きたページでなければ何も書き込まない。
 export async function PATCH(request: Request, context: Context) {
   try {
     // 指示は最大 4000 文字で、JSON のエスケープ分を見込んで既定より大きく許可する。
@@ -132,21 +130,18 @@ export async function PATCH(request: Request, context: Context) {
       if (noteIds) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${projectId}))`;
       if (!await tx.chatProject.findFirst({ where: { id: projectId, userId: user.id }, select: { id: true } })) throw new NoteValidationError(NOT_FOUND.error, 404);
       // 検証を書き込みより先に済ませて、失敗時に一部だけ保存されないようにする。
-      let externalNoteIds = noteIds;
       if (noteIds?.length) {
         const live = await tx.notePage.findMany({
           where: { id: { in: noteIds }, userId: user.id, deletedAt: null },
-          select: { id: true, projectId: true },
+          select: { id: true },
         });
         if (live.length !== noteIds.length) throw new NoteValidationError(msg("One or more of the selected pages could not be found."), 404);
-        const inProject = new Set(live.filter((row) => row.projectId === projectId).map((row) => row.id));
-        externalNoteIds = noteIds.filter((id) => !inProject.has(id));
       }
       if (Object.keys(data).length) await tx.chatProject.updateMany({ where: { id: projectId, userId: user.id }, data });
-      if (externalNoteIds) {
+      if (noteIds) {
         await tx.chatProjectNote.deleteMany({ where: { projectId } });
-        if (externalNoteIds.length) {
-          await tx.chatProjectNote.createMany({ data: externalNoteIds.map((noteId, position) => ({ projectId, noteId, position })) });
+        if (noteIds.length) {
+          await tx.chatProjectNote.createMany({ data: noteIds.map((noteId, position) => ({ projectId, noteId, position })) });
         }
       }
       return readProjectSummary(tx, user.id, projectId);

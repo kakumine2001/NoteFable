@@ -34,10 +34,10 @@ describe("note-tree-server unified project mapping", () => {
     });
   });
 
-  it("updates NotePage.projectId for the subtree and removes redundant ChatProjectNote links", async () => {
+  it("updates NotePage.projectId for the subtree without touching explicit ChatProjectNote links", async () => {
     const queryRaw = vi.fn().mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
     const executeRaw = vi.fn().mockResolvedValue(3);
-    const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
+    const deleteMany = vi.fn();
     const tx = {
       $queryRaw: queryRaw,
       $executeRaw: executeRaw,
@@ -50,24 +50,21 @@ describe("note-tree-server unified project mapping", () => {
     expect(updateSql.sql).toContain('SET "projectId" = ');
     expect(updateSql.sql).not.toContain('"groupId"');
     expect(updateSql.values).toEqual(["proj-1", ["p1", "c1", "c2"], "mine"]);
-    expect(deleteMany).toHaveBeenCalledWith({
-      where: { projectId: "proj-1", noteId: { in: ["p1", "c1", "c2"] } },
-    });
+    expect(deleteMany).not.toHaveBeenCalled();
   });
 
-  it("skips ChatProjectNote cleanup when removing a subtree from its project", async () => {
+  it("clears NotePage.projectId when removing a subtree from its project", async () => {
     const queryRaw = vi.fn().mockResolvedValue([]);
     const executeRaw = vi.fn().mockResolvedValue(1);
-    const deleteMany = vi.fn();
     const tx = {
       $queryRaw: queryRaw,
       $executeRaw: executeRaw,
-      chatProjectNote: { deleteMany },
     } as never;
 
     const ids = await setSubtreeGroup(tx, "mine", "p1", null);
     expect(ids).toEqual(["p1"]);
-    expect(deleteMany).not.toHaveBeenCalled();
+    const updateSql = executeRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(updateSql.values).toEqual([null, ["p1"], "mine"]);
   });
 
   it("reads the parent page's unified projectId when resolving a parent", async () => {

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 
-// Pure TypeScript mirror of prisma/migrations/20261204000000_unify_projects/migration.sql
+// Pure TypeScript mirror of prisma/migrations/20261204010000_unify_projects/migration.sql
 // backfill rules so unit tests can exhaustively verify every edge case (name normalization,
 // oldest-match merge, multi-group collapse, ordering, ID reuse/collision fallback,
-// trashed-page preservation, over-limit preservation, redundant link removal, and idempotency).
+// trashed-page preservation, over-limit preservation, preserved ChatProjectNote links, and idempotency).
 
 export type BackfillChatProject = {
   id: string;
@@ -78,7 +78,7 @@ export function runUnifiedProjectBackfill(input: BackfillSnapshot): BackfillSnap
   const chatProjects: BackfillChatProject[] = input.chatProjects.map((row) => ({ ...row }));
   const noteGroups: BackfillNoteGroup[] = input.noteGroups.map((row) => ({ ...row }));
   const notePages: BackfillNotePage[] = input.notePages.map((row) => ({ ...row }));
-  let projectNotes: BackfillProjectNote[] = input.projectNotes.map((row) => ({ ...row }));
+  const projectNotes: BackfillProjectNote[] = input.projectNotes.map((row) => ({ ...row }));
 
   // Step 1: Assign contiguous positions to pre-existing ChatProjects per user (idempotent).
   const usersWithNonZeroPos = new Set(
@@ -161,9 +161,7 @@ export function runUnifiedProjectBackfill(input: BackfillSnapshot): BackfillSnap
     if (target) page.projectId = target.id;
   }
 
-  // Step 4: Remove redundant ChatProjectNote links where the page now lives inside the same project.
-  const pageProjectById = new Map(notePages.map((p) => [p.id, p.projectId]));
-  projectNotes = projectNotes.filter((link) => pageProjectById.get(link.noteId) !== link.projectId);
-
+  // Explicit ChatProjectNote links are intentionally preserved even when a linked page
+  // lives inside the same project (links guarantee priority in AI project context).
   return { chatProjects, noteGroups, notePages, projectNotes };
 }

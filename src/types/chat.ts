@@ -66,7 +66,7 @@ export type ChatProjectDetail = {
   color?: string | null;
   pinned?: boolean;
   instructions: string | null;
-  notes: { id: string; kind?: PageKind; title: string; icon: string | null; updatedAt?: string }[];
+  notes: { id: string; kind?: PageKind; title: string; icon: string | null; inProject?: boolean; updatedAt?: string }[];
   pages?: ChatProjectPageSummary[];
   files?: ChatProjectFileSummary[];
 };

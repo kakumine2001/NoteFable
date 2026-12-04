@@ -1,25 +1,43 @@
 -- Expand phase (issue #330 Phase 1): unify Workspace NoteGroup and ChatProject.
 -- Legacy NoteGroup and NotePage.groupId are intentionally kept until Phase 3 so
 -- the old deployment running during build and any instant rollback remain safe.
+--
+-- Note: An earlier draft migration (20261204000000_unify_projects) ran on this PR's
+-- Preview DB branch (never on production) before being replaced by this file (which
+-- preserves explicit ChatProjectNote links for in-project pages). All DDL below uses
+-- IF NOT EXISTS guards so `prisma migrate deploy` succeeds cleanly on both fresh /
+-- production databases and the already-expanded Preview DB branch.
 
 -- AlterTable
-ALTER TABLE "ChatProject" ADD COLUMN "position" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "ChatProject" ADD COLUMN IF NOT EXISTS "position" INTEGER NOT NULL DEFAULT 0;
 
 -- AlterTable
-ALTER TABLE "NotePage" ADD COLUMN "projectId" TEXT;
+ALTER TABLE "NotePage" ADD COLUMN IF NOT EXISTS "projectId" TEXT;
 
 -- CreateIndex
-CREATE INDEX "ChatProject_userId_position_idx" ON "ChatProject"("userId", "position");
+CREATE INDEX IF NOT EXISTS "ChatProject_userId_position_idx" ON "ChatProject"("userId", "position");
 
 -- CreateIndex
-CREATE INDEX "NotePage_userId_projectId_idx" ON "NotePage"("userId", "projectId");
+CREATE INDEX IF NOT EXISTS "NotePage_userId_projectId_idx" ON "NotePage"("userId", "projectId");
 
 -- AddForeignKey
-ALTER TABLE "NotePage" ADD CONSTRAINT "NotePage_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "ChatProject"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'NotePage_projectId_fkey'
+      AND connamespace = current_schema()::regnamespace
+  ) THEN
+    ALTER TABLE "NotePage"
+      ADD CONSTRAINT "NotePage_projectId_fkey"
+      FOREIGN KEY ("projectId") REFERENCES "ChatProject"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+  END IF;
+END $$;
 
 -- Backfill Step 1: Give pre-existing ChatProject rows contiguous per-user positions
 -- in their existing (createdAt ASC, id ASC) order. Idempotent: skips any user that
--- already has non-zero positions (e.g. if the backfill block is re-run).
+-- already has non-zero positions (e.g. if the backfill block is re-run or already ran).
 WITH existing_ranked AS (
   SELECT
     cp."id",
@@ -126,6 +144,8 @@ ON CONFLICT ("id") DO NOTHING;
 -- Backfill Step 3: Copy NotePage.groupId -> NotePage.projectId (including trashed pages
 -- so restoring from Trash retains project membership). For every user and normalized name,
 -- pick the oldest matching ChatProject (createdAt ASC, id ASC).
+-- Explicit ChatProjectNote links are intentionally preserved even when the linked page
+-- also lives inside the same project (a link guarantees priority in AI project context).
 WITH target_project AS (
   SELECT DISTINCT ON (cp."userId", lower(btrim(cp."name", E' \t\r\n')))
     cp."userId",
@@ -143,10 +163,3 @@ JOIN target_project tp
 WHERE np."groupId" = ng."id"
   AND np."userId" = ng."userId"
   AND np."projectId" IS NULL;
-
--- Backfill Step 4: Remove redundant ChatProjectNote links for pages that now live
--- inside the same project (they are automatically part of that project's knowledge).
-DELETE FROM "ChatProjectNote" cpn
-USING "NotePage" np
-WHERE cpn."noteId" = np."id"
-  AND np."projectId" = cpn."projectId";

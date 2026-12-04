@@ -11,7 +11,7 @@ import { msg } from "@/lib/i18n/translate";
 type Context = { params: Promise<{ pageId: string }> };
 
 // ページを統一プロジェクトへ移す（null で「プロジェクトなし」）。サブページだった場合は親から外れて最上位になる。
-// 子孫も同じプロジェクトへ移り、重複する ChatProjectNote も取り除く。本文の版番号は変えない。
+// 子孫も同じプロジェクトへ移る。本文の版番号は変えない。
 export async function PUT(request: Request, context: Context) {
   try {
     const body = await readSmallJson(request);

@@ -42,7 +42,7 @@ describe("reading a project's settings", () => {
       notes: [
         { note: { id: "n2", title: "B", icon: "📚", projectId: null } },
         { note: { id: "n1", title: "A", icon: null, projectId: "other" } },
-        // Redundant self-link (if any stale row existed) is filtered out of notes.
+        // Explicit links for in-project pages stay valid and carry inProject: true.
         { note: { id: "own1", title: "Own", icon: null, projectId: "p" } },
       ],
       pages: [
@@ -62,7 +62,11 @@ describe("reading a project's settings", () => {
         color: "orange",
         pinned: true,
         instructions: "Be brief",
-        notes: [{ id: "n2", title: "B", icon: "📚" }, { id: "n1", title: "A", icon: null }],
+        notes: [
+          { id: "n2", title: "B", icon: "📚", inProject: false },
+          { id: "n1", title: "A", icon: null, inProject: false },
+          { id: "own1", title: "Own", icon: null, inProject: true },
+        ],
         pages: [{ id: "own1", kind: "note", title: "Own", icon: null, parentId: null, position: 1, updatedAt: "2026-12-02T00:00:00.000Z" }],
         files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, hasText: true, isImage: false, createdAt: "2026-12-01T00:00:00.000Z" }],
       },
@@ -122,35 +126,23 @@ describe("saving a project's instructions and reference notes", () => {
     expect(response.status).toBe(200);
     expect(mocks.lock).toHaveBeenCalledOnce();
     // 自分の生きたノートかを自分の ID で確かめる。
-    expect(mocks.findNotes).toHaveBeenCalledWith({ where: { id: { in: ["n2", "n1"] }, userId: "mine", deletedAt: null }, select: { id: true, projectId: true } });
+    expect(mocks.findNotes).toHaveBeenCalledWith({ where: { id: { in: ["n2", "n1"] }, userId: "mine", deletedAt: null }, select: { id: true } });
     expect(mocks.deleteLinks).toHaveBeenCalledWith({ where: { projectId: "p" } });
     expect(mocks.createLinks).toHaveBeenCalledWith({ data: [{ projectId: "p", noteId: "n2", position: 0 }, { projectId: "p", noteId: "n1", position: 1 }] });
     expect(mocks.updateProject).not.toHaveBeenCalled();
   });
 
-  it("treats linking a page already inside the project as a no-op while keeping external links", async () => {
-    mocks.findNotes.mockResolvedValue([
-      { id: "in-proj", projectId: "p" },
-      { id: "ext-1", projectId: null },
-      { id: "ext-2", projectId: "other-proj" },
-    ]);
-    const response = await patch({ noteIds: ["in-proj", "ext-1", "ext-2"] });
+  it("keeps explicit links for pages that also live inside the same project", async () => {
+    mocks.findNotes.mockResolvedValue([{ id: "in-proj" }, { id: "ext-1" }]);
+    const response = await patch({ noteIds: ["in-proj", "ext-1"] });
     expect(response.status).toBe(200);
     expect(mocks.deleteLinks).toHaveBeenCalledWith({ where: { projectId: "p" } });
     expect(mocks.createLinks).toHaveBeenCalledWith({
       data: [
-        { projectId: "p", noteId: "ext-1", position: 0 },
-        { projectId: "p", noteId: "ext-2", position: 1 },
+        { projectId: "p", noteId: "in-proj", position: 0 },
+        { projectId: "p", noteId: "ext-1", position: 1 },
       ],
     });
-  });
-
-  it("writes no links when every noteId is already inside the project", async () => {
-    mocks.findNotes.mockResolvedValue([{ id: "in-proj", projectId: "p" }]);
-    const response = await patch({ noteIds: ["in-proj"] });
-    expect(response.status).toBe(200);
-    expect(mocks.deleteLinks).toHaveBeenCalledWith({ where: { projectId: "p" } });
-    expect(mocks.createLinks).not.toHaveBeenCalled();
   });
 
   it("clears every reference note with an empty list", async () => {

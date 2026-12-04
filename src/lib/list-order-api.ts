@@ -35,7 +35,7 @@ export async function reorderList(request: Request, kind: "chat" | "note") {
       }
       const note=target as {projectId:string|null;parentId:string|null};
       await tx.$executeRaw(Prisma.sql`UPDATE ${table} SET "parentId" = ${note.parentId} WHERE "id" = ${source.id} AND "userId" = ${user.id}`);
-      // 子孫も目印と同じプロジェクトへそろえ、重複する ChatProjectNote も外す。
+      // 子孫も目印と同じプロジェクトへそろえる。
       await setSubtreeGroup(tx,user.id,source.id,note.projectId);
       return ids.map((id,index)=>({id,position:index+1,...(id===source.id ? {groupId:note.projectId,projectId:note.projectId,parentId:note.parentId} : subtree.includes(id) ? {groupId:note.projectId,projectId:note.projectId} : {})}));
     });

@@ -103,13 +103,10 @@ export async function resolveParent(tx: Tx, userId: string, pageId: string | nul
 }
 
 // ページとその子孫のプロジェクトをそろえる（子は最上位の祖先と同じプロジェクトに属する）。
-// プロジェクトへ入れたページに、同じプロジェクトへの手動参照（ChatProjectNote）が残っていれば重複なので外す。
+// 明示的な参照リンク（ChatProjectNote）は優先順位の指定なので、プロジェクト移動時もそのまま保持する。
 export async function setSubtreeGroup(tx: Tx, userId: string, pageId: string, projectId: string | null) {
   const ids = [pageId, ...await descendantIds(tx, userId, pageId)];
   await tx.$executeRaw(Prisma.sql`UPDATE ${table()} SET "projectId" = ${projectId} WHERE "id" = ANY(${ids}::text[]) AND "userId" = ${userId}`);
-  if (projectId !== null && typeof tx.chatProjectNote?.deleteMany === "function") {
-    await tx.chatProjectNote.deleteMany({ where: { projectId, noteId: { in: ids } } });
-  }
   return ids;
 }
 

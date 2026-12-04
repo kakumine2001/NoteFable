@@ -63,7 +63,7 @@ describe("unified project migration backfill rules", () => {
         notePage({ id: "p-u2", userId: "u2", groupId: "ng-u2-study" }),
       ],
       projectNotes: [
-        // p-work moved into cp-old -> redundant link must be removed.
+        // p-work moved into cp-old -> explicit link stays valid (guarantees priority in AI context).
         { projectId: "cp-old", noteId: "p-work", position: 0 },
         // p-s1 is in ng-study-1, NOT cp-old -> external link stays.
         { projectId: "cp-old", noteId: "p-s1", position: 1 },
@@ -99,8 +99,9 @@ describe("unified project migration backfill rules", () => {
       "p-u2": "ng-u2-study",
     });
 
-    // Redundant ChatProjectNote removed, external links preserved.
+    // All explicit ChatProjectNote links (both in-project and external) are preserved.
     expect(result.projectNotes).toEqual([
+      { projectId: "cp-old", noteId: "p-work", position: 0 },
       { projectId: "cp-old", noteId: "p-s1", position: 1 },
       { projectId: "cp-old", noteId: "p-none", position: 2 },
     ]);
