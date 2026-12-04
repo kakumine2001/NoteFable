@@ -123,7 +123,7 @@ private struct ImageViewerHostRepresentable: UIViewControllerRepresentable {
 }
 
 private final class ImageViewerHostViewController: UIViewController {
-    var onWindowAttached: ((UIViewController) -> Void)?
+    var onWindowAttached: (@MainActor (UIViewController) -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
