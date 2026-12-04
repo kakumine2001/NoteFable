@@ -162,7 +162,7 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
     const session = "session" in action ? action.session : null;
     return <Dialog title={project ? t("Delete project") : t("Delete chat")} onClose={onClose}>
       <h2 className="text-base font-semibold">{t("Delete “{name}”?", { name: project?.name ?? session?.title ?? "" })}</h2>
-      <p className="mt-2 text-sm text-[var(--notion-muted)]">{project ? t("Your chats will be kept and moved to Chats.") : t("This will permanently delete this conversation.")}</p>
+      <p className="mt-2 text-sm text-[var(--notion-muted)]">{project ? t("“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.", { name: project.name }) : t("This will permanently delete this conversation.")}</p>
       {feedback}<div className="mt-5 flex justify-end gap-2">{cancel}<button disabled={busy} className="notion-button notes-delete" onClick={() => void run(async () => {
         if (!project) return onDelete(session!.id);
         const ok = await onProject("DELETE", undefined, project.id);

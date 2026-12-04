@@ -701,6 +701,7 @@ export const it: Record<string, string> = {
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. Il ripristino conserva la versione attuale nella cronologia.",
   "{term} scattering · Scattering ∝ 1/λ⁴…": "Diffusione di {term} · Diffusione ∝ 1/λ⁴…",
   "{title} (only the beginning was shared)": "{title} (è stato condiviso solo l’inizio)",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "“{name}” verrà eliminato. Le sue chat e pagine verranno conservate e spostate fuori dal progetto. Le sue istruzioni e i file caricati verranno eliminati.",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "“{name}” verrà eliminato. Le sue pagine verranno conservate e spostate fuori dal progetto.",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "“{title}” verrà spostata nel Cestino. Puoi ripristinarla per {count} giorni.",
   "＋ New project": "＋ Nuovo progetto",

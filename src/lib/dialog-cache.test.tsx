@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatActions } from "@/components/chat-actions";
 import { ChatProjectSettings } from "@/components/chat-project-settings";
 import { NoteHistoryDialog } from "@/components/note-history-dialog";
 import { NoteShareDialog } from "@/components/note-share-dialog";
@@ -427,6 +428,12 @@ describe("dialog-cache mutation invalidations", () => {
     onCachedProjectChanged({ source: "chat", action: "deleted", projectId: "proj-1" });
     expect(getCachedProjectDetail("proj-1")).toBeNull();
     expect(getCachedWorkspacePages()?.[0]).toMatchObject({ id: "p1", groupId: null, projectId: null });
+
+    setCachedProjectDetail(sampleProjectDetail);
+    setCachedWorkspacePages([{ id: "p1", kind: "note", title: "In Project", icon: null, groupId: "proj-1", projectId: "proj-1" }]);
+    onCachedProjectChanged({ source: "workspace", action: "deleted", projectId: "proj-1" });
+    expect(getCachedProjectDetail("proj-1")).toBeNull();
+    expect(getCachedWorkspacePages()?.[0]).toMatchObject({ id: "p1", groupId: null, projectId: null });
   });
 
   it("skips writing ProjectHub updateDetail to cache when identity changes mid-mutation", () => {
@@ -565,5 +572,22 @@ describe("Web dialogs render cached data immediately without a loading state", (
     );
     expect(hubHtml).toContain("Be concise and cite page names.");
     expect(hubHtml).not.toContain("Loading…");
+  });
+
+  it("renders the unified delete-project confirmation text in ChatActions", () => {
+    const html = renderToStaticMarkup(
+      <ChatActions
+        action={{ kind: "deleteProject", project: sampleProjectSummary }}
+        projects={[sampleProjectSummary]}
+        onClose={() => {}}
+        onAction={() => {}}
+        onUpdate={async () => true}
+        onDelete={async () => true}
+        onProject={async () => true}
+      />,
+    );
+    expect(html).toContain(
+      "“Launch Plan” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.",
+    );
   });
 });

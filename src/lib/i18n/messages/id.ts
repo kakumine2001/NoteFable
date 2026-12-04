@@ -701,6 +701,7 @@ export const id: Record<string, string> = {
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. Memulihkan versi ini tetap menyimpan versi Anda saat ini di riwayat.",
   "{term} scattering · Scattering ∝ 1/λ⁴…": "Hamburan {term} · Hamburan ∝ 1/λ⁴…",
   "{title} (only the beginning was shared)": "{title} (hanya bagian awal yang dibagikan)",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "“{name}” akan dihapus. Chat dan halaman di dalamnya tetap disimpan dan dikeluarkan dari proyek. Instruksi dan file yang diunggah akan dihapus.",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "“{name}” akan dihapus. Halaman di dalamnya tetap disimpan dan dikeluarkan dari proyek.",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "“{title}” akan dipindahkan ke Sampah. Anda dapat memulihkannya selama {count} hari.",
   "＋ New project": "＋ Proyek baru",

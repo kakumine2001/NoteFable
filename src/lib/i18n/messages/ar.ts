@@ -701,6 +701,7 @@ export const ar: Record<string, string> = {
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. عند الاستعادة، تبقى نسختك الحالية محفوظة في السجل.",
   "{term} scattering · Scattering ∝ 1/λ⁴…": "تشتت {term} · التشتت ∝ 1/λ⁴…",
   "{title} (only the beginning was shared)": "{title} (تمت مشاركة البداية فقط)",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "سيتم حذف «{name}». ستُحفظ محادثاته وصفحاته وتُنقل خارج المشروع. سيتم حذف تعليماته والملفات المرفوعة فيه.",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "سيتم حذف «{name}». ستُحفظ صفحاته وتُنقل خارج المشروع.",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "سيتم نقل «{title}» إلى سلة المهملات. يمكنك استعادتها خلال {count} من الأيام.",
   "＋ New project": "＋ مشروع جديد",

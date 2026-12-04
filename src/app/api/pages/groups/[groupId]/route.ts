@@ -22,11 +22,12 @@ export async function PATCH(request: Request, context: Context) {
   } catch (error) { return noteApiError(error); }
 }
 
-// 移行期（Phase 1）の旧ワークスペース互換削除。
-// 現行のワークスペース UI / 既存 Android・iOS アプリの確認文は「ページは残る」旨しか伝えないため、
+// 移行期（Phase 1）の旧ワークスペース互換削除（既にインストール済みの Android / iOS ビルド保護用）。
+// Web のワークスペース削除は正確な確認文とともに統一削除（DELETE /api/chat-projects/:id）を呼ぶ。
+// 既存の Android・iOS アプリの確認文は Phase 2 まで「ページは残る」旨しか伝えないため、
 // チャット側データ（会話・共通指示・ファイル・優先参照リンク）を持つプロジェクトを黙って消さないよう保護する：
 // 1 つでもあればプロジェクト本体は残し、そのプロジェクト内のページだけを「プロジェクトなし」へ外す（メタデータのみの SQL 更新）。
-// チャット側データが何もないときだけプロジェクト行を削除する。Phase 2 の統合確認 UI で廃止予定。
+// チャット側データが何もないときだけプロジェクト行を削除する。Phase 2 のネイティブ統合確認 UI で廃止予定。
 export async function DELETE(_request: Request, context: Context) {
   try {
     const user = await getOrCreateUser();

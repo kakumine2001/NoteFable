@@ -38,3 +38,16 @@ export class ChatProjectSync {
     return [...result.values()];
   }
 }
+
+// プロジェクト削除時に該当プロジェクトの会話を「プロジェクトなし」へ外し、進行中の再取得でも元に戻らないよう記録する。
+export function detachSessionsFromProject<S extends { id: string; projectId?: string | null }>(
+  sessions: S[],
+  projectId: string,
+  organizationSync: SessionOrganizationSync,
+): S[] {
+  return sessions.map((session) => {
+    if (session.projectId !== projectId) return session;
+    organizationSync.saved(session.id, { projectId: null });
+    return { ...session, projectId: null };
+  });
+}

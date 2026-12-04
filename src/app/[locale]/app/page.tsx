@@ -66,7 +66,7 @@ import { SearchDialog, useSearchShortcut } from "@/components/search-dialog";
 import type { WorkspaceView } from "@/components/workspace-nav";
 import { NOTE_CHAT_SAVED_EVENT } from "@/components/page-assistant";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
-import { dispatchProjectsChanged, PROJECTS_CHANGED_EVENT, type ProjectsChangedDetail } from "@/lib/dialog-cache";
+import { dispatchProjectsChanged, invalidateCachedProjectDetail, PROJECTS_CHANGED_EVENT, type ProjectsChangedDetail } from "@/lib/dialog-cache";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { SplitNotePane } from "@/components/split-note-pane";
 import { recentPages } from "@/lib/notes-home-text";
@@ -82,7 +82,7 @@ import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import type { ReorderRequest } from "@/lib/list-order";
-import { ChatProjectSync, SessionOrganizationSync } from "@/lib/session-organization-sync";
+import { ChatProjectSync, detachSessionsFromProject, SessionOrganizationSync } from "@/lib/session-organization-sync";
 import { SessionIconSync } from "@/lib/session-icon-sync";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { reconcileFetchedMessages } from "@/lib/chat-message-sync";
@@ -633,28 +633,20 @@ export default function Home() {
     }).catch(() => {});
   }
   useEffect(() => {
-    // ワークスペース側でプロジェクトの作成・改名・削除・ページ移動が行われたとき、チャット側の一覧もそろえる。
-    // 移行期の DELETE /api/pages/groups/:id はチャット側データ（会話・指示・ファイル・リンク）があるプロジェクトを残すため、
-    // サーバーの最新一覧を取り直し、実際に消えていたときだけハブを閉じる。
+    // ワークスペース側でプロジェクトの作成・改名・削除・ページ移動が行われたとき、チャット側の一覧と会話の所属もそろえる。
+    // Web のワークスペース削除は統一削除（DELETE /api/chat-projects/:id）を呼ぶため、deleted イベント時は確実に削除済みとして即座に反映する。
     function onProjectsChanged(event: Event) {
       const detail = (event as CustomEvent<ProjectsChangedDetail | undefined>).detail;
       if (!detail || detail.source !== "workspace") return;
       if (detail.action === "deleted" && detail.projectId) {
         const deletedId = detail.projectId;
-        const started = projectSync.current.mark();
-        void fetch("/api/chat-projects", { cache: "no-store" }).then(async (response) => {
-          if (!response.ok) return;
-          const data = await response.json();
-          if (!Array.isArray(data.projects)) return;
-          const stillExists = (data.projects as ChatProjectSummary[]).some((project) => project.id === deletedId);
-          if (!stillExists) {
-            projectSync.current.removed(deletedId);
-            if (projectSurfaceRef.current?.kind === "hub" && projectSurfaceRef.current.projectId === deletedId) {
-              updateProjectSurface({ kind: "overview" });
-            }
-          }
-          setChatProjects(projectSync.current.reconcile(data.projects, started));
-        }).catch(() => {});
+        invalidateCachedProjectDetail(deletedId);
+        projectSync.current.removed(deletedId);
+        setChatProjects((list) => list.filter((project) => project.id !== deletedId));
+        setSessions((list) => detachSessionsFromProject(list, deletedId, organizationSync.current));
+        if (projectSurfaceRef.current?.kind === "hub" && projectSurfaceRef.current.projectId === deletedId) {
+          updateProjectSurface({ kind: "overview" });
+        }
         return;
       }
       refreshChatProjects();
@@ -1528,10 +1520,10 @@ export default function Home() {
       }
       const data = await response.json();
       if (method === "DELETE") {
+        invalidateCachedProjectDetail(id!);
         projectSync.current.removed(id!);
         setChatProjects((list) => list.filter((project) => project.id !== id));
-        for (const session of sessions) if (session.projectId === id) organizationSync.current.saved(session.id, { projectId: null });
-        setSessions((list) => list.map((session) => (session.projectId === id ? { ...session, projectId: null } : session)));
+        setSessions((list) => detachSessionsFromProject(list, id!, organizationSync.current));
         if (projectSurfaceRef.current?.kind === "hub" && projectSurfaceRef.current.projectId === id) {
           updateProjectSurface({ kind: "overview" });
         }

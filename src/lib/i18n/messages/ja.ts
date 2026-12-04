@@ -531,6 +531,7 @@ export const ja: Record<string, string> = {
   "{op} · start of note": "{op}・ノートの先頭",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason}・{time}。復元する前の内容も履歴に残ります。",
   "{title} (only the beginning was shared)": "{title}（冒頭のみ共有）",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "「{name}」を削除します。チャットとページは削除されず、プロジェクトから外れます。指示とアップロードしたファイルは削除されます。",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "「{name}」を削除します。ページは削除されず、プロジェクトから外れます。",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "「{title}」をゴミ箱に移動します。{count}日間は復元できます。",
   "＋ New project": "＋ 新しいプロジェクト",

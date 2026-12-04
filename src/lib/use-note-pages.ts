@@ -19,6 +19,7 @@ import {
   dispatchProjectsChanged,
   getDialogCacheEpoch,
   invalidateAllPageShares,
+  invalidateCachedProjectDetail,
   onCachedPagesTrashed,
   PROJECTS_CHANGED_EVENT,
   setCachedWorkspacePages,
@@ -1211,10 +1212,11 @@ export function useNotePages(
   });
 
   const deleteGroup = (id: string) => groupAction(async () => {
-    await pageRequest(`/api/pages/groups/${id}`, "DELETE");
+    await pageRequest(`/api/chat-projects/${id}`, "DELETE");
+    invalidateCachedProjectDetail(id);
     const affected = pagesRef.current.filter((page) => pageProjectId(page) === id).map((page) => page.id);
     if (affected.length) orderSync.current.saved(affected.map((pid) => ({ id: pid, groupId: null, projectId: null })));
-    // 中のノートは消えず、プロジェクトなしに戻る。
+    // 統一プロジェクトを削除しても中のページは消えず、プロジェクトなしに戻る。
     runTransition(() => {
       setGroups((current) => current.filter((entry) => entry.id !== id));
       setPages((current) => current.map((page) => pageProjectId(page) === id ? withPageProject(page, null) : page));

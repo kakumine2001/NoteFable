@@ -157,7 +157,14 @@ import { DECK_FORMAT, normalizeDeck } from "@/lib/slides/model";
 import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
 import { applyCanvasEditorChange, useNotePages } from "./use-note-pages";
-import { getCachedWorkspacePages, resetDialogCaches } from "./dialog-cache";
+import {
+  getCachedProjectDetail,
+  getCachedWorkspacePages,
+  PROJECTS_CHANGED_EVENT,
+  resetDialogCaches,
+  setCachedProjectDetail,
+  type ProjectsChangedDetail,
+} from "./dialog-cache";
 import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
@@ -2000,5 +2007,65 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     expect(hook.current.pages[0]).toMatchObject({ id: "p1", groupId: "proj-b", projectId: "proj-b" });
     expect(getCachedWorkspacePages()?.[0]).toMatchObject({ id: "p1", groupId: "proj-b", projectId: "proj-b" });
+  });
+
+  it("deletes a project via the unified /api/chat-projects/:id endpoint, invalidates project detail cache, detaches pages, and emits PROJECTS_CHANGED_EVENT", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages");
+    const pageA = { ...makeSummary(makePage("p1", "Alpha Doc", 1)), groupId: "proj-a", projectId: "proj-a" };
+    const pageB = { ...makeSummary(makePage("p2", "Beta Doc", 2)), groupId: "proj-b", projectId: "proj-b" };
+    const calls: Array<{ url: string; method?: string }> = [];
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method });
+      if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
+        return Promise.resolve(jsonResponse({
+          pages: [pageA, pageB],
+          groups: [
+            { id: "proj-a", name: "Alpha", position: 0 },
+            { id: "proj-b", name: "Beta", position: 1 },
+          ],
+        }));
+      }
+      if (url === "/api/chat-projects/proj-a" && init?.method === "DELETE") {
+        return Promise.resolve(jsonResponse({ ok: true }));
+      }
+      return Promise.reject(new Error(`unexpected ${init?.method ?? "GET"} ${url}`));
+    }));
+
+    setCachedProjectDetail({
+      id: "proj-a",
+      name: "Alpha",
+      instructions: "Stay concise",
+      notes: [],
+      pages: [{ id: "p1", kind: "note", title: "Alpha Doc", icon: null }],
+      files: [],
+    });
+
+    const events: ProjectsChangedDetail[] = [];
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<ProjectsChangedDetail | undefined>).detail;
+      if (detail) events.push(detail);
+    };
+    window.addEventListener(PROJECTS_CHANGED_EVENT, listener);
+
+    try {
+      const hook = hookRuntime.mount(() => useNotePages(true));
+      await flushMicrotasks();
+      expect(getCachedProjectDetail("proj-a")).not.toBeNull();
+
+      const ok = await hook.current.deleteGroup("proj-a");
+      await flushMicrotasks();
+
+      expect(ok).toBe(true);
+      expect(calls).toContainEqual({ url: "/api/chat-projects/proj-a", method: "DELETE" });
+      expect(calls.some((call) => call.url.startsWith("/api/pages/groups/"))).toBe(false);
+      expect(getCachedProjectDetail("proj-a")).toBeNull();
+      expect(hook.current.groups.map((g) => g.id)).toEqual(["proj-b"]);
+      expect(hook.current.pages.find((p) => p.id === "p1")).toMatchObject({ groupId: null, projectId: null });
+      expect(hook.current.pages.find((p) => p.id === "p2")).toMatchObject({ groupId: "proj-b", projectId: "proj-b" });
+      expect(events).toEqual([{ source: "workspace", action: "deleted", projectId: "proj-a" }]);
+    } finally {
+      window.removeEventListener(PROJECTS_CHANGED_EVENT, listener);
+    }
   });
 });

@@ -701,6 +701,7 @@ export const th: Record<string, string> = {
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time} การกู้คืนจะยังคงเก็บเวอร์ชันปัจจุบันของคุณไว้ในประวัติ",
   "{term} scattering · Scattering ∝ 1/λ⁴…": "การกระเจิงแบบ {term} · การกระเจิง ∝ 1/λ⁴…",
   "{title} (only the beginning was shared)": "{title} (แชร์เฉพาะช่วงต้น)",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "ระบบจะลบ “{name}” โดยแชทและหน้าข้างในจะยังคงอยู่และถูกย้ายออกจากโปรเจกต์ ส่วนคำสั่งและไฟล์ที่อัปโหลดจะถูกลบ",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "ระบบจะลบ “{name}” โดยหน้าข้างในจะยังคงอยู่และถูกย้ายออกจากโปรเจกต์",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "“{title}” จะถูกย้ายไปที่ถังขยะ คุณสามารถกู้คืนได้ภายใน {count} วัน",
   "＋ New project": "＋ โปรเจกต์ใหม่",
