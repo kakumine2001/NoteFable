@@ -2,7 +2,7 @@
 
 工作区的第三种页面（`NotePage.kind = slides`，[notes-flow.md](notes-flow.md#页面类型笔记--白板--幻灯片)）。编辑器仿 Figma Slides：总览（一行 = 一章）和单页编辑（左侧缩略图带），版式、主题、自由摆放、放映、导出、公开放映链接。网页做全部功能，Android / iOS 在 `/note-embed` 的 WebView 里用同一个编辑器，原生只接放映（横屏、全屏、常亮）和导出文件的保存。
 
-代码：`src/lib/slides/`（数据形状和纯函数，服务端也能用，有测试 `slides.test.ts`、`ai-edit.test.ts`），`src/components/slides/`（画面），公开页面 `src/components/public-slides-view.tsx`。编辑器在 `CANVAS_EDITORS.slides` 登记（`src/components/canvas-editors.tsx`，`next/dynamic` 按需加载），`PAGE_KIND_FEATURES.slides = { editor: true, publicShare: true, markdownExport: false, typography: false, aiEdit: true }`。
+代码：`src/lib/slides/`（数据形状和纯函数，服务端也能用，有测试 `slides.test.ts`、`ai-edit.test.ts`），`src/components/slides/`（画面），公开页面 `src/components/public-slides-view.tsx`。编辑器在 `CANVAS_EDITORS.slides` 登记（`src/components/canvas-editors.tsx`，`next/dynamic` 按需加载，并由 `preloadPageEditor("slides")` 在桌面悬停/聚焦或触屏端工作区空闲（非省流量）预热），`PAGE_KIND_FEATURES.slides = { editor: true, publicShare: true, markdownExport: false, typography: false, aiEdit: true }`。
 
 ## 数据
 
