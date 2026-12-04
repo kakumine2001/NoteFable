@@ -1882,7 +1882,8 @@ final class NotesViewModel {
                 self.trashCache = self.trashCache?.filter { !restoredIds.contains($0.id) }
                 self.update { state in
                     state.pages = restored.reduce(state.pages) { Self.upsert($0, $1) }
-                    state.trash?.items = state.trash?.items?.filter { !restoredIds.contains($0.id) }
+                    let remaining = state.trash?.items?.filter { !restoredIds.contains($0.id) }
+                    state.trash?.items = remaining
                 }
                 self.refreshBacklinks?()
             }
