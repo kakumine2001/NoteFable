@@ -10,8 +10,8 @@ import WebKit
 // - 整个工作区复用单个常驻 WKWebView（[NoteEditorPool]）：列表读到后在后台提前建好并加载空白的 `/note-embed?warm=1`（预热，
 //   `prewarm`），切页优先走 `notefableEmbed.openPage` 就地切换（保留网页壳和最多 8 篇缓存），旧版服务端或尚未挂好时自动回退到
 //   Cookie 同步 + 整页加载；离开笔记时调 `close()` 卸载编辑器 DOM。工作区首页显示着时把最近的几篇交给网页先读好（`prefetch`）。
-// - 换身份、退到后台（停留在列表 / 聊天时）、收到内存警告（停留在列表 / 聊天时）、渲染进程崩溃（停留在后台时）
-//   或根视图销毁时彻底释放 WKWebView；停着超过 30 分钟换一个新的（网页发了新版本后不一直用旧的壳）。
+// - 退到后台且停留在列表 / 聊天时保留约 5 分钟宽限期（超时、回前台对账超期或收到系统内存警告才释放，宽限期内回前台直接复用并探活）；
+//   换身份、网页进程在停靠期间终止（带 5 分钟防崩溃循环保护）或根视图销毁时彻底释放 WKWebView；前台停靠超过 30 分钟换一个新的（网页发了新版本后不一直用旧的壳）。
 // - 加载前先清空 WebView 的 Cookie，再把 App 的 Cookie 拷进去：身份和 API 相同，退出登录后网页也不会沿用旧会话。
 // - 只有本站的 /note-embed 在 WebView 里打开；本站的聊天链接在 App 里打开；笔记文件由 App 带着 Cookie 下载；其它链接交给系统浏览器。
 // - 图片 / 文件块的“上传”（<input type="file">）WKWebView 自己会弹系统的选择器，不用另接。
@@ -19,14 +19,11 @@ import WebKit
 //   开着的时候变了再用 `notefableEmbed.theme(value)` 推一次。WebView 自己不画底（透明），深色下不会先白一下。
 
 /// 整个笔记工作区共用的常驻 WKWebView 池（Android 的 `NoteEmbedHost`）：
-/// 列表读到后提前建好（预热），离开笔记时卸载编辑器 DOM 并保留轻量缓存，按身份变化 / 后台 / 内存警告释放，停着 30 分钟换新。
+/// 列表读到后提前建好（预热），离开笔记时卸载编辑器 DOM 并保留轻量缓存，退到后台保留约 5 分钟宽限期，
+/// 按身份变化 / 宽限期到期 / 内存警告释放，前台停靠 30 分钟换新。
 @MainActor
 @Observable
 final class NoteEditorPool {
-    private static let idleTimeout: Duration = .seconds(1800)
-    /// 关掉向导时还有 AI 生成在后台跑：每隔这么久看一次，做完了就释放（退到后台时不会马上释放，靠它收尾）。
-    private static let busyIdleTimeout: Duration = .seconds(360)
-
     /// 每次新建或崩溃重建 WKWebView 加一，让等待打开向导的 `.task` 重新触发。
     private(set) var generation = 0
 
@@ -38,15 +35,21 @@ final class NoteEditorPool {
 
     @ObservationIgnored private(set) var controller: NoteEditorController?
     @ObservationIgnored private var idleTask: Task<Void, Never>?
+    @ObservationIgnored private var livenessTask: Task<Void, Never>?
     @ObservationIgnored private var mountToken = 0
     @ObservationIgnored private weak var boundApp: AppEnvironment?
-    /// 收到内存警告后，到这个时刻之前不预热。
-    @ObservationIgnored private var prewarmBlockedUntil: ContinuousClock.Instant?
-    private static let memoryPressureCooldown: Duration = .seconds(300)
-    /// 停着太久被换掉之后调用：根视图据此再预热一个新的。
+    @ObservationIgnored private let clockOrigin = ContinuousClock.now
+    @ObservationIgnored private var policy = NoteEditorPoolPolicy()
+    /// 停着太久被换掉、回前台超期销毁或停靠进程终止后调用：根视图据此再预热一个新的。
     @ObservationIgnored var onIdleDestroyed: (@MainActor () -> Void)?
 
     init() {}
+
+    private func nowMs() -> Int64 {
+        let elapsed = clockOrigin.duration(to: ContinuousClock.now)
+        let components = elapsed.components
+        return components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000
+    }
 
     /// 绑定到 AppEnvironment，确保停在列表或聊天里时也能收到聊天提案更新和回收站清理事件。
     func bind(app: AppEnvironment) {
@@ -77,6 +80,9 @@ final class NoteEditorPool {
         bind(app: app)
         idleTask?.cancel()
         idleTask = nil
+        livenessTask?.cancel()
+        livenessTask = nil
+        policy.onActivated()
         mountToken += 1
         let active: NoteEditorController
         if let existing = controller {
@@ -92,7 +98,8 @@ final class NoteEditorPool {
         let created = NoteEditorController(
             app: app,
             router: router,
-            onTerminatedWhileParked: { [weak self] in self?.destroy() },
+            onLoadFailedWhileParked: { [weak self] in self?.destroy() },
+            onParkedProcessTerminated: { [weak self] in self?.handleParkedProcessTerminated(fromLivenessProbe: false) },
             onProcessRestarted: { [weak self] in self?.generation += 1 },
             onWizardBusyChanged: { [weak self] in self?.rescheduleIdleIfParked() },
             onBackDrag: { [weak self] event in self?.handleBackDrag(event) }
@@ -101,15 +108,23 @@ final class NoteEditorPool {
         return created
     }
 
+    private func handleParkedProcessTerminated(fromLivenessProbe: Bool) {
+        let shouldRewarm = policy.onParkedProcessTerminated(nowMs: nowMs(), fromLivenessProbe: fromLivenessProbe)
+        destroy()
+        if shouldRewarm { onIdleDestroyed?() }
+    }
+
     /// 预热：还没有 WKWebView 时提前建一个，在后台加载空白的 `/note-embed?warm=1`（网页壳、JS 和笔记编辑器先到位），
     /// 之后第一次打开页面直接走 `openPage`，不用从头加载。App 还没有身份 Cookie 时不做（WebView 会被发一个别的匿名身份）。
     func prewarm(app: AppEnvironment, router: AppRouter, appIcon: String?, language: String, theme: String) {
         guard controller == nil else { return }
-        if let blocked = prewarmBlockedUntil, ContinuousClock.now < blocked { return }
+        let now = nowMs()
+        guard policy.canPrewarm(at: now) else { return }
         guard let base = URL(string: app.config.baseURL), !app.cookies(for: base).isEmpty else { return }
         bind(app: app)
+        policy.onParked(nowMs: now)
         makeController(app: app, router: router).prewarm(appIcon: appIcon, language: language, theme: theme)
-        scheduleIdle()
+        scheduleParkedCleanup()
     }
 
     /// 把接下来可能打开的页面交给停着的网页先读好（最多 8 篇）。预热还没加载完、编辑页还没摘下来时由 controller 等一等再问。
@@ -117,10 +132,68 @@ final class NoteEditorPool {
         controller?.prefetch(pages)
     }
 
-    /// 系统内存紧张：停着的 WKWebView 立刻释放，并且这之后的一段时间不再预热（要用时照旧按需创建）。
+    /// App 退到后台（`scenePhase == .background`）：不立即销毁停靠中的热 WKWebView，改按约 5 分钟宽限期回收；
+    /// 打开着编辑页或后台 AI 生成进行中时不销毁。
+    func onBackground() {
+        livenessTask?.cancel()
+        livenessTask = nil
+        policy.onBackground(nowMs: nowMs())
+        if let controller, controller.isParked {
+            scheduleParkedCleanup()
+        }
+    }
+
+    /// App 回到前台（`scenePhase == .active`）：取消后台宽限倒计时；若在后台已超过宽限期或停靠累计超 30 分钟（含挂起期间），
+    /// 立即释放并触发重新预热；仍在宽限期内则保留热壳、重设前台空闲定时器，并对已加载的停靠壳做一次轻量探活。
+    /// 可从 `scenePhase` 与 `warmWorkspace` 按任意顺序幂等调用。
+    func onForeground() {
+        let wasInBackground = policy.inBackground
+        if wasInBackground {
+            idleTask?.cancel()
+            idleTask = nil
+            livenessTask?.cancel()
+            livenessTask = nil
+        }
+        switch policy.onForeground(
+            nowMs: nowMs(),
+            isParked: controller?.isParked == true,
+            hasWebView: controller != nil,
+            anyAiBusy: controller?.anyAiBusy == true
+        ) {
+        case .destroyAndRewarm:
+            destroy()
+            onIdleDestroyed?()
+            return
+        case .destroyWithoutRewarm:
+            destroy()
+            return
+        case .keep:
+            break
+        }
+        guard let controller, controller.isParked else { return }
+        if wasInBackground || idleTask == nil {
+            scheduleParkedCleanup()
+        }
+        if wasInBackground, controller.isLoaded {
+            let probed = controller
+            livenessTask = Task { @MainActor [weak self] in
+                let alive = await probed.probeLivenessIfParked()
+                guard !Task.isCancelled, !alive, let self, self.controller === probed, probed.isParked else { return }
+                self.handleParkedProcessTerminated(fromLivenessProbe: true)
+            }
+        }
+    }
+
+    /// 系统内存紧张：停着的 WKWebView 立刻释放（有后台 AI 生成时等结束后立刻释放），并且这之后的一段时间不再预热（要用时照旧按需创建）。
     func releaseForMemoryPressure() {
-        prewarmBlockedUntil = ContinuousClock.now + Self.memoryPressureCooldown
-        destroyIfParked()
+        if policy.onMemoryPressure(
+            nowMs: nowMs(),
+            isParked: controller?.isParked == true,
+            hasWebView: controller != nil,
+            anyAiBusy: controller?.anyAiBusy == true
+        ) {
+            destroy()
+        }
     }
 
     // MARK: 边缘返回的跟手拖动
@@ -197,10 +270,13 @@ final class NoteEditorPool {
         guard token == mountToken else { return false }
         idleTask?.cancel()
         idleTask = nil
+        livenessTask?.cancel()
+        livenessTask = nil
         guard let controller else { return true }
         controller.park()
         if controller.isLoaded, !controller.loadFailed {
-            scheduleIdle()
+            policy.onParked(nowMs: nowMs())
+            scheduleParkedCleanup()
         } else {
             destroy()
         }
@@ -287,39 +363,61 @@ final class NoteEditorPool {
     }
 
     private func rescheduleIdleIfParked() {
-        guard let controller, controller.isParked, controller.isLoaded else { return }
-        scheduleIdle()
+        guard let controller, controller.isParked else { return }
+        scheduleParkedCleanup()
     }
 
-    private func scheduleIdle() {
+    private func scheduleParkedCleanup() {
         idleTask?.cancel()
-        let timeout = (controller?.anyAiBusy == true) ? Self.busyIdleTimeout : Self.idleTimeout
+        idleTask = nil
+        let now = nowMs()
+        let isParked = controller?.isParked == true
+        let anyAiBusy = controller?.anyAiBusy == true
+        switch policy.evaluateParkedTimer(nowMs: now, isParked: isParked, hasWebView: controller != nil, anyAiBusy: anyAiBusy) {
+        case .destroyAndRewarm:
+            destroy()
+            onIdleDestroyed?()
+            return
+        case .destroyWithoutRewarm:
+            destroy()
+            return
+        case .keep:
+            break
+        }
+        let timeoutMs = policy.nextParkedTimeoutMs(nowMs: now, anyAiBusy: anyAiBusy)
         idleTask = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: timeout)
+                try await Task.sleep(for: .milliseconds(timeoutMs))
             } catch {
                 return
             }
-            guard let self, self.controller?.isParked == true else { return }
+            guard let self, let controller = self.controller, controller.isParked else { return }
+            let wakeNow = self.nowMs()
             // 逐页配图或页面生成等长时间后台任务仍在进行时续期，避免中途销毁 WebView 导致已扣费的生成丢失。
-            if self.controller?.anyAiBusy == true {
-                self.scheduleIdle()
-            } else {
+            switch self.policy.evaluateParkedTimer(
+                nowMs: wakeNow,
+                isParked: controller.isParked,
+                hasWebView: true,
+                anyAiBusy: controller.anyAiBusy
+            ) {
+            case .destroyAndRewarm:
                 self.destroy()
                 self.onIdleDestroyed?()
+            case .destroyWithoutRewarm:
+                self.destroy()
+            case .keep:
+                self.scheduleParkedCleanup()
             }
         }
     }
 
-    /// 退到后台或收到内存警告时，如果当前没有打开笔记或向导（只留着热缓存），立刻释放 WKWebView。
-    func destroyIfParked() {
-        if controller?.isParked == true, controller?.anyAiBusy != true { destroy() }
-    }
-
-    /// 彻底销毁常驻 WKWebView（换身份、空闲超时、内存压力、后台释放、根视图销毁）。
+    /// 彻底销毁常驻 WKWebView（换身份、空闲超时、内存压力、后台宽限期到期、根视图销毁）。
     func destroy() {
         idleTask?.cancel()
         idleTask = nil
+        livenessTask?.cancel()
+        livenessTask = nil
+        policy.onDestroyed()
         mountToken += 1
         generation += 1
         controller?.teardown()
@@ -414,9 +512,15 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     /// 所有编辑器的换 Cookie 排成一条链，一次只换一个：旧的加载既不会清掉新加载刚放进去的 Cookie，也不会把上一个身份的 Cookie 放回去。
     private static var cookieChain: Task<Void, Never>?
 
+    private static func isWebContentProcessTerminated(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return false }
+        return error.domain == WKErrorDomain && error.code == WKError.webContentProcessTerminated.rawValue
+    }
+
     private let app: AppEnvironment
     private var router: AppRouter
-    private let onTerminatedWhileParked: @MainActor () -> Void
+    private let onLoadFailedWhileParked: @MainActor () -> Void
+    private let onParkedProcessTerminated: @MainActor () -> Void
     private let onProcessRestarted: @MainActor () -> Void
     private let onWizardBusyChanged: @MainActor () -> Void
     private let onBackDrag: @MainActor (NoteEditorBackDrag) -> Void
@@ -480,14 +584,16 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     init(
         app: AppEnvironment,
         router: AppRouter,
-        onTerminatedWhileParked: @escaping @MainActor () -> Void,
+        onLoadFailedWhileParked: @escaping @MainActor () -> Void,
+        onParkedProcessTerminated: @escaping @MainActor () -> Void,
         onProcessRestarted: @escaping @MainActor () -> Void,
         onWizardBusyChanged: @escaping @MainActor () -> Void,
         onBackDrag: @escaping @MainActor (NoteEditorBackDrag) -> Void
     ) {
         self.app = app
         self.router = router
-        self.onTerminatedWhileParked = onTerminatedWhileParked
+        self.onLoadFailedWhileParked = onLoadFailedWhileParked
+        self.onParkedProcessTerminated = onParkedProcessTerminated
         self.onProcessRestarted = onProcessRestarted
         self.onWizardBusyChanged = onWizardBusyChanged
         self.onBackDrag = onBackDrag
@@ -1795,6 +1901,20 @@ extension NoteEditorController: WKNavigationDelegate {
         syncAiConsent(app.aiConsent.granted)
     }
 
+    /// 停靠在后台期间被摘离窗口的 WKWebView 若被 Jetsam 静默终止，回前台后通过一次轻量 JS 探活及时发现并走统一销毁/防循环再预热路径。
+    func probeLivenessIfParked() async -> Bool {
+        guard isParked, isLoaded, let target = webView else { return true }
+        return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            target.evaluateJavaScript("1") { [weak self, weak target] _, error in
+                guard let self, let target, self.webView === target, self.isParked else {
+                    done.resume(returning: true)
+                    return
+                }
+                done.resume(returning: !Self.isWebContentProcessTerminated(error))
+            }
+        }
+    }
+
     /// 网页没加载成（没有网络等）。
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         mainFrameLoadFailed(after: error)
@@ -1804,17 +1924,18 @@ extension NoteEditorController: WKNavigationDelegate {
         mainFrameLoadFailed(after: error)
     }
 
-    /// 停着（预热）的时候：丢掉这个 WKWebView，下次预热或打开页面时重新加载。开着页面或向导时留在原地，
-    /// 只记下来，离开时不再留着它（park）。被新的加载取代而取消的（NSURLErrorCancelled）不算失败。
+    /// 停着（预热）的时候：丢掉这个 WKWebView（不触发自动再预热，避免离线死循环），下次预热或打开页面时重新加载。
+    /// 开着页面或向导时留在原地，只记下来，离开时不再留着它（park）。被新的加载取代而取消的（NSURLErrorCancelled）不算失败。
     private func mainFrameLoadFailed(after error: Error? = nil) {
         if let error, (error as NSError).code == NSURLErrorCancelled { return }
-        if activeEditor == nil { onTerminatedWhileParked() } else { loadFailed = true }
+        if activeEditor == nil { onLoadFailedWhileParked() } else { loadFailed = true }
     }
 
-    /// 网页进程被系统杀掉或崩溃：正在看笔记时作废未完成的保存和导出并重载；停在后台热缓存里时直接销毁。
+    /// 网页进程被系统杀掉或崩溃：正在看笔记时作废未完成的保存和导出并重载；停靠中时销毁并按 5 分钟防崩溃循环保护决定是否自动再预热。
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard self.webView === webView else { return }
         guard let editor = activeEditor else {
-            onTerminatedWhileParked()
+            onParkedProcessTerminated()
             return
         }
         slidesWizardVisible = false

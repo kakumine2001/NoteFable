@@ -333,6 +333,7 @@ struct EmojiPickerBody: View {
     @Environment(AppEnvironment.self) private var app
     @State private var localDraft = EmojiPickerDraft()
     @State private var load: EmojiCatalogLoad = .loading
+    @State private var loadedLocale: String?
     @State private var attempt = 0
 
     init(
@@ -351,13 +352,25 @@ struct EmojiPickerBody: View {
         self.onPick = onPick
     }
 
+    private var effectiveLoad: EmojiCatalogLoad {
+        let locale = app.language.uiLocale
+        if let cached = app.cachedEmojiCatalog() {
+            return .ready(cached)
+        }
+        if loadedLocale == locale {
+            return load
+        }
+        return .loading
+    }
+
     var body: some View {
+        let activeLoad = effectiveLoad
         VStack(spacing: 0) {
             EmojiPickerBar(
                 current: current,
                 removeLabel: removeLabel ?? L("em_remove"),
                 onRandom: {
-                    if case .ready(let catalog) = load, let item = catalog.emojis.randomElement() {
+                    if case .ready(let catalog) = activeLoad, let item = catalog.emojis.randomElement() {
                         Haptics.selection()
                         onPick(item.emoji)
                     }
@@ -368,7 +381,7 @@ struct EmojiPickerBody: View {
                     onClose()
                 }
             )
-            content
+            content(for: activeLoad)
                 .frame(maxWidth: .infinity, maxHeight: height == nil ? .infinity : nil)
                 .frame(height: height)
         }
@@ -380,7 +393,7 @@ struct EmojiPickerBody: View {
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(for load: EmojiCatalogLoad) -> some View {
         switch load {
         case .failed:
             // emoji-picker-react 的 LoadError：一句"Could not load emoji."和一个"Try again"按钮。
@@ -405,22 +418,37 @@ struct EmojiPickerBody: View {
     }
 
     private func loadCatalog() async {
+        let locale = app.language.uiLocale
+        if let cached = app.cachedEmojiCatalog() {
+            loadedLocale = locale
+            load = .ready(cached)
+            await markScreenshotReadyIfNeeded()
+            return
+        }
+        loadedLocale = locale
         load = .loading
         // 本机画不出来的表情不进面板：App 启动时把 `EmojiGlyphs.isSupported` 接到了 `app.emojiGlyphSupported` 上。
         do {
             let catalog = try await app.loadEmojiCatalog()
             if !Task.isCancelled {
+                loadedLocale = locale
                 load = .ready(catalog)
-                if ScreenshotHooks.isActive, ScreenshotHooks.scene == .emojiPicker {
-                    // 等系统自适应 .sheet / .popover 进场动画与表情网格排版落稳再报就绪。
-                    try? await Task.sleep(for: .milliseconds(450))
-                    if !Task.isCancelled {
-                        ScreenshotHooks.markReady(.emojiPicker)
-                    }
-                }
+                await markScreenshotReadyIfNeeded()
             }
         } catch {
-            if !Task.isCancelled { load = .failed }
+            if !Task.isCancelled {
+                loadedLocale = locale
+                load = .failed
+            }
+        }
+    }
+
+    private func markScreenshotReadyIfNeeded() async {
+        guard ScreenshotHooks.isActive, ScreenshotHooks.scene == .emojiPicker else { return }
+        // 等系统自适应 .sheet / .popover 进场动画与表情网格排版落稳再报就绪。
+        try? await Task.sleep(for: .milliseconds(450))
+        if !Task.isCancelled {
+            ScreenshotHooks.markReady(.emojiPicker)
         }
     }
 }

@@ -274,6 +274,11 @@ final class AppEnvironment {
         return value
     }
 
+    /// 当前界面语言已解析好的内存缓存；命中时表情选择器首帧直接进入就绪态，不闪烁加载文案。
+    func cachedEmojiCatalog() -> EmojiCatalog? {
+        EmojiCatalog.cached(for: language.uiLocale)
+    }
+
     /// 表情目录（`emoji.json`，2 MB 多）：在后台线程解析，每种语言只解析一次。关键词按当前界面语言。
     func loadEmojiCatalog() async throws -> EmojiCatalog {
         let locale = language.uiLocale

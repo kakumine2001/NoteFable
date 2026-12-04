@@ -74,6 +74,7 @@ import com.kakumine.notefable.auth.clearGoogleCredentialState
 import com.kakumine.notefable.auth.requestGoogleIdToken
 import com.kakumine.notefable.data.AiGenerateTarget
 import com.kakumine.notefable.data.EmbedMessage
+import com.kakumine.notefable.data.NoteEmbedPoolPolicy
 import com.kakumine.notefable.data.NoteGroupSummary
 import com.kakumine.notefable.data.NotePageSummary
 import com.kakumine.notefable.data.PageKind
@@ -188,7 +189,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         if (!notes.loaded && !notes.loading) notesViewModel.refresh()
     }
     // 整个工作区共用的常驻 /note-embed WebView 宿主：列表读到后在后台预热，切页与返回列表/聊天时保留热缓存，
-    // 在换身份、系统内存紧张、退到后台或界面销毁时释放，停着超过 30 分钟换一个新的。
+    // 退到后台保留约 5 分钟宽限期，换身份、系统内存压力或界面销毁时立刻释放，前台停靠超过 30 分钟换一个新的。
     val iconStore = appIconStore()
     val noteEmbedHost = remember(app, activity) {
         NoteEmbedHost(cacheDir = activity.cacheDir, hostScope = scope, currentIcon = { iconStore?.icon?.value })
@@ -268,16 +269,18 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     }
     DisposableEffect(app, activity, noteEmbedHost) {
         val callbacks = object : ComponentCallbacks2 {
-            @Suppress("DEPRECATION")
             override fun onTrimMemory(level: Int) {
-                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-                    activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure() }
+                val pressure = NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(level)
+                if (BuildConfig.DEBUG) android.util.Log.d("NoteEmbedWarmup", "onTrimMemory level=$level pressure=$pressure")
+                if (pressure) {
+                    activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure("trim($level)") }
                 }
             }
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
             @Deprecated("Deprecated in Java")
             override fun onLowMemory() {
-                activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure() }
+                if (BuildConfig.DEBUG) android.util.Log.d("NoteEmbedWarmup", "onLowMemory")
+                activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure("onLowMemory") }
             }
         }
         app.registerComponentCallbacks(callbacks)
@@ -290,10 +293,14 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     }
     DisposableEffect(lifecycleOwner, noteEmbedHost) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) appStarted = true
-            if (event == Lifecycle.Event.ON_STOP) appStarted = false
-            // 关掉的向导 / 统一 AI 生成还在生成时先不释放（释放了请求就断了），由 360 秒的空闲时限释放。
-            if (event == Lifecycle.Event.ON_STOP && noteEmbedHost.isParked && !noteEmbedHost.anyAiBusy) noteEmbedHost.destroy()
+            if (event == Lifecycle.Event.ON_START) {
+                noteEmbedHost.onForeground()
+                appStarted = true
+            }
+            if (event == Lifecycle.Event.ON_STOP) {
+                appStarted = false
+                noteEmbedHost.onBackground()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
