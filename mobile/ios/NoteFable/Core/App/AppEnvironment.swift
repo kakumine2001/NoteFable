@@ -103,7 +103,10 @@ final class AppEnvironment {
     private(set) var identityGeneration = 0
     private(set) var appleBillingGeneration = 0
 
-    func onAppleBillingChanged() { appleBillingGeneration += 1 }
+    func onAppleBillingChanged() {
+        account.invalidateCachedPlan()
+        appleBillingGeneration += 1
+    }
 
     /// 安装包配了 Google 登录（Info.plist 的 `GIDClientID`）。
     var googleSignInConfigured: Bool { config.googleIOSClientId != nil }

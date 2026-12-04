@@ -410,11 +410,15 @@ class NotesViewModel(
         }
     }
 
+    private fun clearShareCache() {
+        shareMutationSeq++
+        shareCache.clear()
+    }
+
     private fun invalidateCachesForTrashed(removed: Set<String>) {
         trashMutationSeq++
         trashCache = null
-        shareMutationSeq++
-        shareCache.clear()
+        clearShareCache()
         pickerPagesCache = pickerPagesCache?.filterNot { it.id in removed }
         onPagesTrashedSidebar?.invoke(removed)
     }
@@ -476,8 +480,7 @@ class NotesViewModel(
         trashActionJobs.toList().forEach { it.cancel() }
         // 旧身份选好、还没选去处的导入文件不再导入（窗口随下面的新状态关掉）。
         pendingImport = null
-        shareCache.clear()
-        shareMutationSeq++
+        clearShareCache()
         trashCache = null
         trashMutationSeq++
         pickerPagesCache = null
@@ -875,7 +878,7 @@ class NotesViewModel(
     suspend fun moveNote(pageId: String, groupId: String?): Boolean = groupAction {
         val moved = backend.moveNote(pageId, groupId).toSet() + pageId
         Pair({
-            shareCache.clear()
+            clearShareCache()
             _state.update { s -> s.copy(pages = movedToGroup(s.pages, pageId, moved, groupId)) }
             if (groupId != null) openGroup(groupId)
         }, true)
@@ -885,7 +888,7 @@ class NotesViewModel(
     suspend fun moveToPage(pageId: String, parentId: String): Boolean = groupAction {
         val moved = backend.moveToPage(pageId, parentId).associateBy { it.id }
         Pair({
-            shareCache.clear()
+            clearShareCache()
             _state.update { s ->
                 s.copy(pages = s.pages.map { page -> moved[page.id]?.let { page.copy(parentId = it.parentId, groupId = it.groupId) } ?: page })
             }
@@ -952,7 +955,7 @@ class NotesViewModel(
         val result = backend.updateShare(pageId, patch)
         if (owner == identity) {
             shareMutationSeq++
-            if (patch.enabled != null || patch.includeSubpages != null) shareCache.clear()
+            if (patch.enabled != null || patch.includeSubpages != null || patch.excludeFromParent != null) shareCache.clear()
             putShareCache(pageId, result.share, owner)
         }
         val updated = result.page
@@ -1441,7 +1444,12 @@ class NotesViewModel(
                 Result.failure(e)
             }
             if (owner != identity) return@launch
-            result.onSuccess { updates -> commit(owner) { _state.update { it.copy(pages = applyOrder(it.pages, updates)) } } }
+            result.onSuccess { updates ->
+                commit(owner) {
+                    if (updates.any { it.movedParent }) clearShareCache()
+                    _state.update { it.copy(pages = applyOrder(it.pages, updates)) }
+                }
+            }
             _state.update {
                 it.copy(
                     reorderBusy = false,
@@ -1474,7 +1482,10 @@ class NotesViewModel(
             }
             if (owner != identity) return@launch
             if (error == null) {
-                commit(owner) { _state.update { s -> s.copy(pages = movedToGroup(s.pages, id, moved, groupId)) } }
+                commit(owner) {
+                    clearShareCache()
+                    _state.update { s -> s.copy(pages = movedToGroup(s.pages, id, moved, groupId)) }
+                }
                 if (groupId != null) openGroup(groupId)
                 // 移出项目的页面回到自己类型的分区：分区折叠着就展开（网页 setSectionOpen）。
                 if (groupId == null) _state.value.pages.firstOrNull { it.id == id }?.let { openSection(_state.value.sectionKindOf(it)) }
@@ -1562,6 +1573,7 @@ class NotesViewModel(
         val restoredIds = restored.mapTo(HashSet()) { it.id }.apply { add(id) }
         val apply: () -> Unit = {
             trashMutationSeq++
+            clearShareCache()
             trashCache = trashCache?.filterNot { it.id in restoredIds }
             _state.update { s ->
                 s.copy(

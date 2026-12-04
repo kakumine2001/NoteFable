@@ -49,6 +49,7 @@ function formatShortTime(iso: string | undefined, localeTag: string) {
 export function ProjectKnowledgeDialog({
   project,
   detail,
+  detailVerified = true,
   onClose,
   onDetailUpdated,
   onProjectSaved,
@@ -56,6 +57,7 @@ export function ProjectKnowledgeDialog({
 }: {
   project: ChatProjectSummary;
   detail: ChatProjectDetail;
+  detailVerified?: boolean;
   onClose: () => void;
   onDetailUpdated: (next: ChatProjectDetail) => void;
   onProjectSaved: (summary: ChatProjectSummary) => void;
@@ -65,8 +67,11 @@ export function ProjectKnowledgeDialog({
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [files, setFiles] = useState<ChatProjectFileSummary[]>(detail.files ?? []);
-  const [selectedNotes, setSelectedNotes] = useState<NoteRef[]>(detail.notes);
+  const files = detail.files ?? [];
+  const [noteOverride, setNoteOverride] = useState<{ base: NoteRef[]; notes: NoteRef[] } | null>(null);
+  const selectedNotes = noteOverride && noteOverride.base === detail.notes ? noteOverride.notes : detail.notes;
+  const detailNotesRef = useRef<NoteRef[]>(detail.notes);
+  useEffect(() => { detailNotesRef.current = detail.notes; }, [detail.notes]);
   const [allPages, setAllPages] = useState<NoteRef[] | null>(() => getCachedWorkspacePages());
   const allPagesRef = useRef<NoteRef[] | null>(allPages);
   useEffect(() => { allPagesRef.current = allPages; }, [allPages]);
@@ -76,6 +81,8 @@ export function ProjectKnowledgeDialog({
   const [uploading, setUploading] = useState(false);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [savingNotes, setSavingNotes] = useState(false);
+  const savingNotesRef = useRef(false);
+  useEffect(() => { savingNotesRef.current = savingNotes; }, [savingNotes]);
   const [error, setError] = useState("");
   const pagesLoading = showPagePicker && allPages === null && !pagesFailed;
 
@@ -99,8 +106,14 @@ export function ProjectKnowledgeDialog({
         allPagesRef.current = live;
         setAllPages(live);
         setPagesFailed(false);
-        const byId = new Map(live.map((page) => [page.id, page]));
-        setSelectedNotes((current) => current.flatMap((page) => byId.get(page.id) ?? []));
+        if (!savingNotesRef.current) {
+          const byId = new Map(live.map((page) => [page.id, page]));
+          setNoteOverride((current) => {
+            const base = detailNotesRef.current;
+            const active = current && current.base === base ? current.notes : base;
+            return { base, notes: active.flatMap((page) => byId.get(page.id) ?? []) };
+          });
+        }
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted && !allPagesRef.current) {
@@ -122,6 +135,7 @@ export function ProjectKnowledgeDialog({
   }, [allPages, filter, t]);
 
   async function handleFileUpload(fileList: FileList | null) {
+    if (!detailVerified) return;
     const file = fileList?.[0];
     if (!file) return;
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -143,7 +157,6 @@ export function ProjectKnowledgeDialog({
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not upload the file. Please try again."));
       const created = data.file as ChatProjectFileSummary;
       const nextFiles = [...files, created];
-      setFiles(nextFiles);
       onDetailUpdated({ ...detail, notes: selectedNotes, files: nextFiles });
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
@@ -154,7 +167,7 @@ export function ProjectKnowledgeDialog({
   }
 
   async function handleRemoveFile(fileId: string) {
-    if (deletingFileId) return;
+    if (!detailVerified || deletingFileId) return;
     setDeletingFileId(fileId);
     setError("");
     try {
@@ -162,7 +175,6 @@ export function ProjectKnowledgeDialog({
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not remove the file."));
       const nextFiles = files.filter((item) => item.id !== fileId);
-      setFiles(nextFiles);
       onDetailUpdated({ ...detail, notes: selectedNotes, files: nextFiles });
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
@@ -173,6 +185,8 @@ export function ProjectKnowledgeDialog({
   }
 
   async function persistNotes(nextNotes: NoteRef[]) {
+    if (!detailVerified) return;
+    savingNotesRef.current = true;
     setSavingNotes(true);
     setError("");
     try {
@@ -183,18 +197,19 @@ export function ProjectKnowledgeDialog({
       });
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project settings. Please try again."));
-      setSelectedNotes(nextNotes);
+      setNoteOverride(null);
       onDetailUpdated({ ...detail, notes: nextNotes, files });
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not save the project settings. Please try again."));
     } finally {
+      savingNotesRef.current = false;
       setSavingNotes(false);
     }
   }
 
   function togglePage(page: NoteRef) {
-    if (savingNotes) return;
+    if (!detailVerified || savingNotes) return;
     const exists = selectedIds.has(page.id);
     if (!exists && notesFull) return;
     const nextNotes = exists ? selectedNotes.filter((item) => item.id !== page.id) : [...selectedNotes, page];
@@ -239,7 +254,7 @@ export function ProjectKnowledgeDialog({
             <button
               type="button"
               className="project-add-source-card"
-              disabled={uploading || filesFull}
+              disabled={!detailVerified || uploading || filesFull}
               onClick={() => fileInputRef.current?.click()}
             >
               <span className="project-add-source-icon is-upload">
@@ -292,7 +307,7 @@ export function ProjectKnowledgeDialog({
                     return (
                       <li key={page.id}>
                         <label className={`project-settings-option${checked ? " is-selected" : ""}${blocked ? " is-disabled" : ""}`}>
-                          <input type="checkbox" checked={checked} disabled={savingNotes || blocked} onChange={() => togglePage(page)} />
+                          <input type="checkbox" checked={checked} disabled={!detailVerified || savingNotes || blocked} onChange={() => togglePage(page)} />
                           <span className="project-settings-note-icon" aria-hidden="true">
                             <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
                           </span>
@@ -344,7 +359,7 @@ export function ProjectKnowledgeDialog({
                     <button
                       type="button"
                       className="notion-row-action hover:text-[#b91c1c]"
-                      disabled={deletingFileId === file.id}
+                      disabled={!detailVerified || deletingFileId === file.id}
                       aria-label={t("Remove {title}", { title: file.filename })}
                       onClick={() => void handleRemoveFile(file.id)}
                     >
@@ -380,7 +395,7 @@ export function ProjectKnowledgeDialog({
                     <button
                       type="button"
                       className="notion-row-action hover:text-[#b91c1c]"
-                      disabled={savingNotes}
+                      disabled={!detailVerified || savingNotes}
                       aria-label={t("Remove {title}", { title: note.title || t("Untitled") })}
                       onClick={() => togglePage(note)}
                     >

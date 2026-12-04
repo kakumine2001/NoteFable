@@ -457,15 +457,22 @@ final class SidebarViewModelTests: XCTestCase {
     func testProjectSettingsReportANotesFailureWithTheNotesMessage() async {
         let (_, sidebar, _) = await setup([])
         projectsApi.notesFail = true
-        guard case .failure(let error) = await sidebar.loadProjectSettings("p1") else { return XCTFail("expected a failure") }
-        XCTAssertEqual(sidebar.projectSettingsLoadError(error).fallback, "sb_err_load_your_notes")
-        XCTAssertEqual(sidebar.projectSettingsLoadError(TestIOError()).fallback, "sb_err_load_project_settings")
-        // 两个都读不到时先报项目详情的原因。
+        let notesOnly = ProjectSettingsModel(project: p1, sidebar: sidebar, onClose: {})
+        await notesOnly.idle()
+        XCTAssertEqual(notesOnly.state.loadError?.fallback, "sb_err_load_your_notes")
+        // 两个都读不到时先报项目详情的原因（清除前面成功的详情缓存）。
+        sidebar.onIdentityChanged()
+        await sidebar.idle()
         projectsApi.detailFail = ApiException(status: 404, message: "Project not found.")
-        guard case .failure(let both) = await sidebar.loadProjectSettings("p1") else { return XCTFail("expected a failure") }
+        let both = ProjectSettingsModel(project: p1, sidebar: sidebar, onClose: {})
+        await both.idle()
         XCTAssertEqual(
-            sidebar.projectSettingsLoadError(both), SidebarError(detail: "Project not found.", fallback: "sb_err_load_project_settings")
+            both.state.loadError, SidebarError(detail: "Project not found.", fallback: "sb_err_load_project_settings")
         )
+        projectsApi.detailFail = TestIOError()
+        let ioOnly = ProjectSettingsModel(project: p1, sidebar: sidebar, onClose: {})
+        await ioOnly.idle()
+        XCTAssertEqual(ioOnly.state.loadError?.fallback, "sb_err_load_project_settings")
     }
 
     @MainActor

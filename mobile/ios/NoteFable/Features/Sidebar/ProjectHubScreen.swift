@@ -27,6 +27,7 @@ struct ProjectHubView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
     @State private var detail: ChatProjectDetail? = nil
+    @State private var detailVerified = false
     @State private var loading = true
     @State private var loadError: SidebarError? = nil
     @State private var tab: HubTab = .chats
@@ -304,6 +305,7 @@ struct ProjectHubView: View {
         .task(id: project.id) {
             let cached = app.sidebar.cachedProjectDetail(project.id)
             detail = cached
+            detailVerified = false
             tab = .chats
             sheet = nil
             confirmDelete = false
@@ -314,11 +316,10 @@ struct ProjectHubView: View {
             switch result {
             case .success(let loaded):
                 detail = loaded
+                detailVerified = true
                 loadError = nil
             case .failure(let error):
-                if detail == nil {
-                    loadError = SidebarError.of(error, "sb_err_load_project_settings")
-                }
+                loadError = SidebarError.of(error, "sb_err_load_project_settings")
             }
             loading = false
         }
@@ -335,6 +336,7 @@ struct ProjectHubView: View {
                     ProjectInstructionsSheet(
                         project: project,
                         initial: current.instructions ?? "",
+                        detailVerified: detailVerified,
                         onClose: { sheet = nil },
                         onSave: { nextText in
                             let err = await app.sidebar.saveProjectSettings(
@@ -357,6 +359,7 @@ struct ProjectHubView: View {
                     ProjectKnowledgeSheet(
                         project: project,
                         detail: current,
+                        detailVerified: detailVerified,
                         onClose: { sheet = nil },
                         onDetailUpdated: { updated in
                             detail = updated
@@ -600,25 +603,30 @@ struct ProjectsOverviewView: View {
 private struct ProjectInstructionsSheet: View {
     let project: ChatProjectSummary
     let initial: String
+    let detailVerified: Bool
     let onClose: () -> Void
     let onSave: @MainActor (String) async -> SidebarError?
 
     @Environment(AppEnvironment.self) private var app
     @State private var text: String
+    @State private var prevInitial: String
     @State private var busy = false
     @State private var error: SidebarError? = nil
 
     init(
         project: ChatProjectSummary,
         initial: String,
+        detailVerified: Bool = true,
         onClose: @escaping () -> Void,
         onSave: @escaping @MainActor (String) async -> SidebarError?
     ) {
         self.project = project
         self.initial = initial
+        self.detailVerified = detailVerified
         self.onClose = onClose
         self.onSave = onSave
         self._text = State(initialValue: initial)
+        self._prevInitial = State(initialValue: initial)
     }
 
     var body: some View {
@@ -664,7 +672,7 @@ private struct ProjectInstructionsSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L(busy ? "sb_saving" : "save")) {
-                        guard !busy else { return }
+                        guard !busy, detailVerified else { return }
                         busy = true
                         error = nil
                         let payload = text
@@ -675,9 +683,13 @@ private struct ProjectInstructionsSheet: View {
                         }
                     }
                     .fontWeight(.semibold)
-                    .disabled(busy)
+                    .disabled(busy || !detailVerified)
                 }
             }
+        }
+        .onChange(of: initial) { _, next in
+            if text == prevInitial { text = next }
+            prevInitial = next
         }
         .interactiveDismissDisabled(busy)
     }

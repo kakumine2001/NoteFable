@@ -84,6 +84,7 @@ internal fun ProjectHubBody(
     val untitled = stringResource(R.string.sb_untitled)
     val initialDetail = remember(project.id) { sidebar.cachedProjectDetail(project.id) }
     var detail by remember(project.id) { mutableStateOf(initialDetail) }
+    var detailVerified by remember(project.id) { mutableStateOf(false) }
     var loading by remember(project.id) { mutableStateOf(initialDetail == null) }
     var loadError by remember(project.id) { mutableStateOf<SidebarError?>(null) }
     var tab by remember(project.id) { mutableStateOf(HubTab.Chats) }
@@ -93,14 +94,16 @@ internal fun ProjectHubBody(
 
     LaunchedEffect(project.id) {
         if (detail == null) loading = true
+        detailVerified = false
         loadError = null
         sidebar.loadProjectDetail(project.id)
             .onSuccess {
                 detail = it
+                detailVerified = true
                 loadError = null
             }
             .onFailure {
-                if (detail == null) loadError = SidebarError.of(it, R.string.sb_err_load_project_settings)
+                loadError = SidebarError.of(it, R.string.sb_err_load_project_settings)
             }
         loading = false
     }
@@ -409,6 +412,7 @@ internal fun ProjectHubBody(
             ProjectInstructionsDialog(
                 project = project,
                 initial = currentDetail.instructions ?: "",
+                detailVerified = detailVerified,
                 onClose = { sheet = null },
                 onSave = { nextText ->
                     val err = sidebar.saveProjectSettings(project.id, ProjectSettingsChanges(instructions = nextText, noteIds = null))
@@ -421,6 +425,7 @@ internal fun ProjectHubBody(
             ProjectKnowledgeSheet(
                 project = project,
                 detail = currentDetail,
+                detailVerified = detailVerified,
                 sidebar = sidebar,
                 onClose = { sheet = null },
                 onDetailUpdated = { updated ->
@@ -686,13 +691,20 @@ private fun HubTabPill(label: String, count: Int, active: Boolean, onClick: () -
 private fun ProjectInstructionsDialog(
     project: ChatProjectSummary,
     initial: String,
+    detailVerified: Boolean = true,
     onClose: () -> Unit,
     onSave: suspend (String) -> SidebarError?,
 ) {
     var text by remember(project.id) { mutableStateOf(initial) }
+    var prevInitial by remember(project.id) { mutableStateOf(initial) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<SidebarError?>(null) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(initial) {
+        if (text == prevInitial) text = initial
+        prevInitial = initial
+    }
 
     Dialog(
         onDismissRequest = { if (!busy) onClose() },
@@ -748,9 +760,9 @@ private fun ProjectInstructionsDialog(
                 NotionButton(
                     text = stringResource(if (busy) R.string.sb_saving else R.string.save),
                     primary = true,
-                    enabled = !busy,
+                    enabled = !busy && detailVerified,
                     onClick = {
-                        if (busy) return@NotionButton
+                        if (busy || !detailVerified) return@NotionButton
                         busy = true
                         error = null
                         scope.launch {

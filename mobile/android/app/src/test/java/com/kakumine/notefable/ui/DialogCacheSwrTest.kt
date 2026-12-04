@@ -181,6 +181,8 @@ class DialogCacheSwrTest {
         var pages = mutableListOf(NotePageSummary("n1", "Spec", "📄"))
         var trashed = mutableListOf(NoteTrashItem("t1", "Old Draft", null, "2026-12-01T00:00:00Z", "2026-12-31T00:00:00Z"))
         var share = NoteShareState(active = true, url = "https://app.notefable.com/s/abc", includeSubpages = true)
+        var shareGate: CompletableDeferred<Unit>? = null
+        var reorderResult: List<NoteOrderUpdate> = emptyList()
         var trashGate: CompletableDeferred<Unit>? = null
         var failTrash = false
 
@@ -196,7 +198,7 @@ class DialogCacheSwrTest {
         override suspend fun setFavorite(id: String, favorite: Boolean) = NotePageSummary(id, "Spec")
         override suspend fun duplicate(id: String) = error("unused")
         override suspend fun updateSettings(id: String, settings: com.kakumine.notefable.data.NotePageSettings) = NotePageSummary(id, "Spec")
-        override suspend fun reorderNote(id: String, targetId: String, after: Boolean) = emptyList<NoteOrderUpdate>()
+        override suspend fun reorderNote(id: String, targetId: String, after: Boolean) = reorderResult
         override suspend fun createGroup(name: String) = NoteGroupSummary("g", name)
         override suspend fun renameGroup(id: String, name: String) = NoteGroupSummary(id, name)
         override suspend fun deleteGroup(id: String) = Unit
@@ -217,11 +219,15 @@ class DialogCacheSwrTest {
         override suspend fun exportNote(id: String) = ExportedNote("n.md", "")
         override suspend fun importMarkdown(files: List<ImportMarkdownFile>, groupId: String?) = emptyList<NotePageSummary>()
         override fun noteEmbedUrl(pageId: String, lang: String?, model: String?, reasoning: String?, theme: String?, reveal: String?) = "https://example.test/note-embed?page=$pageId"
-        override suspend fun getShare(id: String) = share
+        override suspend fun getShare(id: String): NoteShareState {
+            shareGate?.await()
+            return share
+        }
         override suspend fun updateShare(id: String, patch: NoteSharePatch): ShareUpdateResult {
             val updated = share.copy(
                 active = patch.enabled ?: share.active,
                 includeSubpages = patch.includeSubpages ?: share.includeSubpages,
+                excludeFromParent = patch.excludeFromParent ?: share.excludeFromParent,
             )
             share = updated
             return ShareUpdateResult(updated, NotePageSummary(id, "Spec", shareEnabled = updated.active))
@@ -246,6 +252,19 @@ class DialogCacheSwrTest {
         // Saving instructions updates cache immediately.
         assertNull(vm.saveCustomInstructions("  Use bullet points. "))
         assertEquals("Use bullet points.", vm.cachedCustomInstructions())
+
+        // Invalidating cached plan clears it and blocks a pre-invalidation in-flight loadPlan().
+        val planGate = CompletableDeferred<Unit>()
+        profileApi.gate = planGate
+        profileApi.plan = PlanInfo(plan = "free")
+        val stalePlanLoad = async { vm.loadPlan() }
+        runCurrent()
+        vm.invalidateCachedPlan()
+        assertNull(vm.cachedPlan())
+        planGate.complete(Unit)
+        stalePlanLoad.await()
+        assertNull(vm.cachedPlan())
+        profileApi.gate = null
 
         // In-flight load from old identity must not write into cache after sign-out.
         val gate = CompletableDeferred<Unit>()
@@ -366,7 +385,7 @@ class DialogCacheSwrTest {
         advanceUntilIdle()
         assertEquals(emptyList<NoteTrashItem>(), vm.cachedTrash())
 
-        // Share cache hit, update invalidating siblings, and page trash invalidating trash + share.
+        // Share cache hit, update invalidating siblings, excludeFromParent, move/reorder/restore, and trash invalidation.
         vm.loadShare("n1")
         vm.loadShare("child")
         assertNotNull(vm.cachedShare("n1"))
@@ -375,6 +394,37 @@ class DialogCacheSwrTest {
         assertEquals(false, vm.cachedShare("n1")?.active)
         assertNull(vm.cachedShare("child"))
 
+        // excludeFromParent clears descendant shares and blocks pre-mutation GET.
+        vm.loadShare("child")
+        vm.loadShare("grandchild")
+        val excludeGate = CompletableDeferred<Unit>()
+        backend.shareGate = excludeGate
+        val staleShare = async { vm.loadShare("grandchild") }
+        runCurrent()
+        backend.shareGate = null
+        vm.updateShare("child", NoteSharePatch(excludeFromParent = true))
+        assertNull(vm.cachedShare("grandchild"))
+        excludeGate.complete(Unit)
+        staleShare.await()
+        assertNull(vm.cachedShare("grandchild"))
+
+        // Parent/group moves and reorder with movedParent clear all cached shares.
+        vm.loadShare("n1")
+        vm.moveToPage("n1", "p2")
+        assertNull(vm.cachedShare("n1"))
+
+        vm.loadShare("n1")
+        backend.reorderResult = listOf(NoteOrderUpdate("n1", 0, movedParent = true, parentId = "p2"))
+        vm.reorder(ReorderMove("n1", "n2", after = false))
+        advanceUntilIdle()
+        assertNull(vm.cachedShare("n1"))
+
+        vm.loadShare("n1")
+        vm.dropIntoGroup("n1", "g1")
+        advanceUntilIdle()
+        assertNull(vm.cachedShare("n1"))
+
+        vm.loadShare("n1")
         vm.trashNote("n1")
         advanceUntilIdle()
         assertNull(vm.cachedTrash())

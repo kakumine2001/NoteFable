@@ -79,6 +79,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
+/** 打开项目设置时按详情优先、笔记次之的顺序选出加载错误（网页 ChatProjectSettings 同）。 */
+internal fun resolveProjectSettingsLoadError(detailFailure: Throwable?, pagesFailure: Throwable?): SidebarError? = when {
+    detailFailure != null -> SidebarError.of(detailFailure, R.string.sb_err_load_project_settings)
+    pagesFailure != null -> SidebarError.of(pagesFailure, R.string.sb_err_load_your_notes)
+    else -> null
+}
+
 /** 一次最多列出的笔记数（网页 MAX_LISTED）；多了用筛选找。 */
 internal const val MAX_LISTED_NOTES = 100
 
@@ -175,13 +182,7 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
         }
 
         if (loaded == null) {
-            val dErr = detailFailure
-            val pErr = pagesFailure
-            loadError = when {
-                dErr != null -> SidebarError.of(dErr, R.string.sb_err_load_project_settings)
-                pErr != null -> SidebarError.of(pErr, R.string.sb_err_load_your_notes)
-                else -> null
-            }
+            loadError = resolveProjectSettingsLoadError(detailFailure, pagesFailure)
         }
     }
 

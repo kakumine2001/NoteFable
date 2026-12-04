@@ -104,6 +104,7 @@ final class AccountViewModel {
 
     // 仅内存 SWR 缓存：设置页的方案用量与自定义指令，按当前身份隔离，换身份立即清空。
     @ObservationIgnored private var settingsCacheGen = 0
+    @ObservationIgnored private var planMutationSeq = 0
     @ObservationIgnored private var instructionsMutationSeq = 0
     @ObservationIgnored private var settingsIdentityKey: String? = nil
     @ObservationIgnored private var planCache: PlanInfo? = nil
@@ -117,8 +118,14 @@ final class AccountViewModel {
         instructionsCache
     }
 
+    func invalidateCachedPlan() {
+        planMutationSeq += 1
+        planCache = nil
+    }
+
     func clearSettingsCache() {
         settingsCacheGen += 1
+        planMutationSeq += 1
         instructionsMutationSeq += 1
         planCache = nil
         instructionsCache = nil
@@ -515,9 +522,10 @@ final class AccountViewModel {
     /// 设置窗口打开时读方案和本期用量（网页 PlanSettings 的 loadPlan）。
     func loadPlan() async -> Result<PlanInfo, Error> {
         let gen = settingsCacheGen
+        let seqAtStart = planMutationSeq
         do {
             let plan = try await profile.plan()
-            if gen == settingsCacheGen, state.user != nil {
+            if gen == settingsCacheGen, seqAtStart == planMutationSeq, state.user != nil {
                 planCache = plan
             }
             return .success(plan)

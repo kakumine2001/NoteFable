@@ -15,6 +15,8 @@ struct NoteShareDialog: View {
     @Environment(\.nfChromePath) private var chromePath
 
     @State private var share: NoteShareState? = nil
+    @State private var verified = false
+    @State private var attempt = 0
     @State private var draftIncludeSubpages = true
     @State private var draftTouched = false
     @State private var saveSeq = 0
@@ -24,8 +26,10 @@ struct NoteShareDialog: View {
     @State private var error: String? = nil
     @State private var copiedKey: String? = nil
 
+    private var controlsDisabled: Bool { busy || !verified }
+
     var body: some View {
-        let activeShare = share ?? app.notes.cachedShare(pageId)
+        let activeShare = error == nil ? (share ?? app.notes.cachedShare(pageId)) : share
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 LucideIcon(Lucide.globe, size: 17, color: Sm.text)
@@ -102,10 +106,10 @@ struct NoteShareDialog: View {
                             .foregroundStyle(Sm.onInk)
                             .frame(maxWidth: .infinity)
                             .frame(height: 44)
-                            .background(busy ? Sm.ink.opacity(0.5) : Sm.ink, in: Capsule())
+                            .background(controlsDisabled ? Sm.ink.opacity(0.5) : Sm.ink, in: Capsule())
                     }
                     .buttonStyle(.pressable(pressedBackground: nil, cornerRadius: 22, scale: 0.97))
-                    .disabled(busy)
+                    .disabled(controlsDisabled)
                 } else {
                     if let url = s.url, !url.isEmpty {
                         urlRow(url: url, key: "own")
@@ -135,13 +139,14 @@ struct NoteShareDialog: View {
                                     displayedComponents: [.date, .hourAndMinute]
                                 )
                                 .labelsHidden()
+                                .disabled(controlsDisabled)
                                 Spacer()
                                 NotionButton(L("share_set"), kind: .primary) {
                                     customMode = false
                                     let iso = ISO8601DateFormatter().string(from: customDate)
                                     save(NoteSharePatch(setExpiresAt: true, expiresAt: iso))
                                 }
-                                .disabled(busy)
+                                .disabled(controlsDisabled)
                             }
                         } else if let expiresAt = s.expiresAt {
                             Text(L("share_expires_time", formatExpiry(expiresAt)))
@@ -157,7 +162,7 @@ struct NoteShareDialog: View {
                         NotionButton(L("share_unpublish"), kind: .danger) {
                             save(NoteSharePatch(enabled: false))
                         }
-                        .disabled(busy)
+                        .disabled(controlsDisabled)
                     }
                 }
             }
@@ -166,9 +171,16 @@ struct NoteShareDialog: View {
                 Text(error)
                     .font(.nf(13))
                     .foregroundStyle(Sm.danger)
+                if activeShare == nil {
+                    NotionButton(L("try_again")) {
+                        self.error = nil
+                        loading = true
+                        attempt += 1
+                    }
+                }
             }
         }
-        .task(id: pageId) {
+        .task(id: "\(pageId):\(attempt)") {
             await load()
         }
     }
@@ -204,6 +216,8 @@ struct NoteShareDialog: View {
                 .overlay(Capsule().strokeBorder(stroke, lineWidth: 1))
             }
             .buttonStyle(.pressable(background: pillFill, pressedBackground: Sm.active, cornerRadius: 18, scale: 0.97))
+            .opacity(controlsDisabled ? 0.5 : 1)
+            .disabled(controlsDisabled)
 
             Button {
                 if let parsed = URL(string: url) { openURL(parsed) }
@@ -213,6 +227,8 @@ struct NoteShareDialog: View {
                     .overlay(Circle().strokeBorder(stroke, lineWidth: 1))
             }
             .buttonStyle(.pressable(background: pillFill, pressedBackground: Sm.active, cornerRadius: 18, scale: 0.97))
+            .opacity(controlsDisabled ? 0.5 : 1)
+            .disabled(controlsDisabled)
             .accessibilityLabel(L("share_open_link"))
         }
     }
@@ -233,7 +249,7 @@ struct NoteShareDialog: View {
         .tint(Sm.blue)
         .frame(minHeight: 38)
         .padding(.horizontal, 4)
-        .disabled(busy)
+        .disabled(controlsDisabled)
     }
 
     private func expiryPresets(currentExpiresAt: String?) -> some View {
@@ -269,7 +285,7 @@ struct NoteShareDialog: View {
                             }
                     }
                     .buttonStyle(.pressable(background: selected ? Sm.accentSoft : defaultBg, cornerRadius: 16, scale: 0.97))
-                    .disabled(busy)
+                    .disabled(controlsDisabled)
                 }
                 Button {
                     Haptics.selection()
@@ -288,7 +304,7 @@ struct NoteShareDialog: View {
                         }
                 }
                 .buttonStyle(.pressable(background: customMode ? Sm.accentSoft : defaultBg, cornerRadius: 16, scale: 0.97))
-                .disabled(busy)
+                .disabled(controlsDisabled)
             }
         }
     }
@@ -296,6 +312,7 @@ struct NoteShareDialog: View {
     private func load() async {
         let cached = app.notes.cachedShare(pageId)
         share = cached
+        verified = false
         draftIncludeSubpages = cached?.includeSubpages ?? true
         draftTouched = false
         loading = cached == nil
@@ -305,6 +322,7 @@ struct NoteShareDialog: View {
             let loaded = try await app.notes.loadShare(pageId)
             guard !Task.isCancelled, seqAtStart == saveSeq else { return }
             share = loaded
+            verified = true
             if !draftTouched {
                 draftIncludeSubpages = loaded.includeSubpages
             }
@@ -312,15 +330,15 @@ struct NoteShareDialog: View {
         } catch is CancellationError {
             return
         } catch {
-            if share == nil {
-                self.error = localizedError(error, fallback: L("share_load_failed"))
-            }
+            share = nil
+            verified = false
+            self.error = localizedError(error, fallback: L("share_load_failed"))
         }
         loading = false
     }
 
     private func save(_ patch: NoteSharePatch) {
-        if busy { return }
+        if busy || !verified { return }
         busy = true
         error = nil
         Task { @MainActor in

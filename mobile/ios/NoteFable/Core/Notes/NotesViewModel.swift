@@ -1352,7 +1352,7 @@ final class NotesViewModel {
         let result = try await backend.updateShare(id: pageId, patch: patch)
         if owner == identity {
             shareMutationSeq += 1
-            if patch.enabled != nil || patch.includeSubpages != nil {
+            if patch.enabled != nil || patch.includeSubpages != nil || patch.excludeFromParent != nil {
                 clearShareCache()
             }
             putShareCache(pageId, result.share, owner: owner)

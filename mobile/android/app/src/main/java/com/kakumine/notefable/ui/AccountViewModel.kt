@@ -105,6 +105,7 @@ class AccountViewModel(
     // 设置弹窗（方案与用量、自定义指令）的仅内存 SWR 缓存，按当前身份隔离，换身份立即清空。
     private var settingsCacheGen = 0
     private var settingsIdentityKey: String? = null
+    private var planMutationSeq = 0
     private var instructionsMutationSeq = 0
     private var cachedPlan: PlanInfo? = null
     private var cachedCustomInstructions: String? = null
@@ -120,8 +121,14 @@ class AccountViewModel(
 
     fun cachedCustomInstructions(): String? = cachedCustomInstructions
 
+    fun invalidateCachedPlan() {
+        planMutationSeq++
+        cachedPlan = null
+    }
+
     fun clearSettingsCache() {
         settingsCacheGen++
+        planMutationSeq++
         instructionsMutationSeq++
         cachedPlan = null
         cachedCustomInstructions = null
@@ -375,9 +382,12 @@ class AccountViewModel(
     /** 设置窗口打开时读方案和本期用量（网页 PlanSettings 的 loadPlan）。 */
     suspend fun loadPlan(): Result<PlanInfo> {
         val gen = settingsCacheGen
+        val seqAtStart = planMutationSeq
         return try {
             val plan = profile.plan()
-            if (gen == settingsCacheGen && _state.value.user != null) cachedPlan = plan
+            if (gen == settingsCacheGen && seqAtStart == planMutationSeq && _state.value.user != null) {
+                cachedPlan = plan
+            }
             Result.success(plan)
         } catch (cancelled: CancellationException) {
             throw cancelled

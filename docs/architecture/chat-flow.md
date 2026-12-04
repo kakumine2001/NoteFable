@@ -612,8 +612,9 @@ ASSISTANT Message
 
 ## 高频弹窗与次级面板的 SWR 内存缓存（Web / Android / iOS）
 
-为避免高频弹窗和次级面板每次打开都先空白并显示 “Loading…”，三端统一使用**仅内存、按当前身份隔离**的 SWR 策略（打开即展示上次已知数据并在后台静默刷新；后台刷新失败且已有缓存时保留现有内容不覆盖报错；无缓存时保持原有错误与重试流程；不落盘）：
+为避免高频弹窗和次级面板每次打开都先空白并显示 “Loading…”，三端统一使用**仅内存、按当前身份隔离**的 SWR 策略（打开即展示上次已知数据并在后台刷新；允许直接展示缓存内容，但对操作旧状态可能造成破坏的入口在刷新验证前禁用写操作；不落盘）：
 
-- **覆盖范围**：添加页面弹窗（`AttachPageDialog`）、项目设置 / 项目主页 / 项目知识库（`ChatProjectSettings` / `ProjectHub` / `ProjectKnowledgeDialog`）、设置中的方案用量与自定义指令（`PlanSettings` / `SettingsDialog`）、页面公开分享弹窗（`NoteShareDialog`）、回收站（`NoteTrashDialog`）、页面编辑历史（`NoteHistoryDialog`）以及页面内 AI 助手（`PageAssistant`，含历史会话切换与按钮交互预热）。其中编辑历史与页面 AI 助手由 Web 与移动端的 `/note-embed` 共用。
-- **工作区页面复用与编辑保护**：添加页面、项目设置与项目知识库直接复用应用内存里已有的工作区页面列表并在后台静默刷新；刷新回来时保留用户正在输入的指令与勾选（同时更新标题/图标并移除已删除的页面），绝不覆盖未保存的编辑。
-- **变更同步与身份清空**：在弹窗内或工作区完成保存、分享切换、回收站复原/删除/清空、项目文件/笔记/名称修改、页面移入回收站或改父级等变更后，立即更新或失效受影响的缓存（回收站以单调变更序号防止变更前的在途 GET 回写旧项）；登录、退出、切换账号或删除账号时立即清空全部缓存并递增身份代号以丢弃旧身份的晚到响应。Web 实现集中在 `src/lib/dialog-cache.ts`（并同步 `account-store.ts` 与 `use-note-pages.ts`），Android / iOS 分别放在 `AccountViewModel`、`SidebarViewModel` 与 `NotesViewModel`。
+- **覆盖范围**：添加页面弹窗（`AttachPageDialog`）、项目设置 / 项目主页 / 项目知识库（`ChatProjectSettings` / `ProjectHub` / `ProjectKnowledgeDialog`）、设置中的方案用量与自定义指令（`PlanSettings` / `SettingsDialog`）、页面公开分享弹窗（`NoteShareDialog`）、回收站（`NoteTrashDialog`）、页面编辑历史（`NoteHistoryDialog`，单条详情按条数与约 2 MiB 字符预算 LRU 淘汰）以及页面内 AI 助手（`PageAssistant`，含历史会话切换、约 2 MiB 字符预算消息 LRU 淘汰与按钮交互预热）。其中编辑历史与页面 AI 助手由 Web 与移动端的 `/note-embed` 共用。
+- **工作区页面复用与编辑保护**：添加页面、项目设置与项目知识库直接复用应用内存里已有的工作区页面列表（Web 按引用懒投影、Android 按需读取闭包，避免高频整表拷贝）并在后台静默刷新；刷新回来时保留用户正在输入的指令与勾选（同时更新标题/图标并移除已删除的页面，保存笔记列表期间不覆盖乐观选择）。
+- **验证后再操作**：公开分享弹窗立即展示缓存状态，但在后台刷新成功前禁用复制/打开链接、所有开关、发布/停用与过期时间控件，刷新失败时改为显示错误与重试；项目主页的知识库与长期指令弹窗在项目详情刷新验证前禁用文件上传/删除、笔记勾选与保存，刷新后同步未编辑草稿与最新文件/笔记；页面 AI 助手打开时保持缓存消息可见，但拦截发送直到会话列表刷新完成（若服务端最新会话不同且用户未操作则自动切过去），发送成功后不缓存含本地预览 URL/临时 ID 的显示态，而是清掉缓存并重新拉取服务端消息。
+- **变更同步与身份清空**：在弹窗内或工作区完成保存、分享切换（含 `enabled`、`includeSubpages`、`excludeFromParent`）、回收站复原/删除/清空、项目文件/笔记/名称修改、页面移入回收站、复原或改父级/改分组排序、以及三端订阅购买/恢复/结算跳转与返回后，立即更新或失效受影响的缓存（回收站、公开分享与方案缓存均以单调变更序号防止变更前的在途 GET 回写旧值）；登录、退出、切换账号或删除账号时立即清空全部缓存并递增身份代号以丢弃旧身份的晚到响应。Web 实现集中在 `src/lib/dialog-cache.ts`（并同步 `account-store.ts` 与 `use-note-pages.ts`），Android / iOS 分别放在 `AccountViewModel`、`SidebarViewModel` 与 `NotesViewModel`。

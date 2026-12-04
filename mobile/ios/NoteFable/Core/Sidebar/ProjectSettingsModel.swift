@@ -228,7 +228,7 @@ final class ProjectSettingsModel {
             guard current == self.attempt else { return }
             if self.state.loaded == nil {
                 if let detailFailure = box.detailFailure, !(detailFailure is CancellationError) {
-                    self.state.loadError = self.sidebar.projectSettingsLoadError(detailFailure)
+                    self.state.loadError = SidebarError.of(detailFailure, "sb_err_load_project_settings")
                 } else if let pagesFailure = box.pagesFailure, !(pagesFailure is CancellationError) {
                     self.state.loadError = SidebarError.of(pagesFailure, "sb_err_load_your_notes")
                 }

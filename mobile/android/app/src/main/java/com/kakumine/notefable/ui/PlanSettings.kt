@@ -83,6 +83,7 @@ internal class PlanSettingsState {
 internal fun rememberPlanSettingsState(
     load: suspend () -> Result<PlanInfo>,
     initialPlan: PlanInfo? = null,
+    onInvalidatePlan: () -> Unit = {},
 ): PlanSettingsState {
     val state = remember { PlanSettingsState().apply { plan = initialPlan } }
     val billing = (LocalContext.current.applicationContext as NoteFableApp).playBilling
@@ -104,6 +105,9 @@ internal fun rememberPlanSettingsState(
     LaunchedEffect(productId, allowTrial) {
         if (productId == null) return@LaunchedEffect
         if (billing.recover(productId)) {
+            onInvalidatePlan()
+            state.plan = null
+            state.loadError = null
             state.attempt++
             return@LaunchedEffect
         }
@@ -113,7 +117,12 @@ internal fun rememberPlanSettingsState(
         billing.events.collect { event ->
             state.purchasing = false
             if (event != PlayPurchaseEvent.Cancelled) state.outcome = event
-            if (event == PlayPurchaseEvent.Subscribed) state.attempt++
+            if (event == PlayPurchaseEvent.Subscribed) {
+                onInvalidatePlan()
+                state.plan = null
+                state.loadError = null
+                state.attempt++
+            }
         }
     }
     return state

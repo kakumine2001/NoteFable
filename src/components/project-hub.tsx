@@ -91,18 +91,21 @@ function DeleteProjectDialog({
 function InstructionsDialog({
   project,
   initial,
+  detailVerified = true,
   onClose,
   onSaved,
 }: {
   project: ChatProjectSummary;
   initial: string;
+  detailVerified?: boolean;
   onClose: () => void;
   onSaved: (instructions: string | null, summary: ChatProjectSummary) => void;
 }) {
   const t = useT();
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
-  const [text, setText] = useState(initial);
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? initial;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useBackToClose(true, () => { if (busy) return false; onClose(); });
@@ -110,7 +113,7 @@ function InstructionsDialog({
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !detailVerified) return;
     setBusy(true);
     setError("");
     try {
@@ -157,12 +160,12 @@ function InstructionsDialog({
           disabled={busy}
           className="project-settings-textarea !mt-0"
           placeholder={t("Example: Help me write Japanese business emails. Keep a polite tone and answer with a short draft first.")}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => setDraft(event.target.value)}
         />
         {error && <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>}
         <div className="mt-1 flex justify-end gap-2">
           <button type="button" disabled={busy} className="notion-button" onClick={onClose}>{t("Cancel")}</button>
-          <button type="submit" disabled={busy} className="notion-button notion-button-primary">{busy ? t("Saving…") : t("Save")}</button>
+          <button type="submit" disabled={busy || !detailVerified} className="notion-button notion-button-primary">{busy ? t("Saving…") : t("Save")}</button>
         </div>
       </form>
     </dialog>
@@ -190,6 +193,7 @@ export function ProjectHub({
 }) {
   const { t, tag } = useI18n();
   const [loadedDetail, setLoadedDetail] = useState<ChatProjectDetail | null>(() => getCachedProjectDetail(project.id));
+  const [verifiedProjectId, setVerifiedProjectId] = useState<string | null>(null);
   const [loadFailure, setLoadFailure] = useState<{ projectId: string; message: string } | null>(null);
   const [tab, setTab] = useState<"chats" | "knowledge">("chats");
   const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "edit" | "delete">(null);
@@ -200,7 +204,8 @@ export function ProjectHub({
 
   const cachedForProject = loadedDetail?.id === project.id ? loadedDetail : getCachedProjectDetail(project.id);
   const detail = cachedForProject;
-  const loadError = !detail && loadFailure?.projectId === project.id ? loadFailure.message : "";
+  const detailVerified = verifiedProjectId === project.id;
+  const loadError = loadFailure?.projectId === project.id ? loadFailure.message : "";
   const loading = !detail && !loadError;
   const updateDetail = (next: ChatProjectDetail) => {
     setCachedProjectDetail(next);
@@ -219,9 +224,10 @@ export function ProjectHub({
         setCachedProjectDetail(fresh, epoch);
         setLoadFailure(null);
         setLoadedDetail(fresh);
+        setVerifiedProjectId(project.id);
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted && !getCachedProjectDetail(project.id)) {
+        if (!controller.signal.aborted) {
           setLoadFailure({
             projectId: project.id,
             message: reason instanceof Error && reason.message ? reason.message : msg("Could not load the project settings."),
@@ -469,6 +475,7 @@ export function ProjectHub({
         <InstructionsDialog
           project={project}
           initial={detail.instructions ?? ""}
+          detailVerified={detailVerified}
           onClose={() => setSheet(null)}
           onSaved={(nextInstructions, summary) => {
             updateDetail({ ...detail, instructions: nextInstructions });
@@ -481,6 +488,7 @@ export function ProjectHub({
         <ProjectKnowledgeDialog
           project={project}
           detail={detail}
+          detailVerified={detailVerified}
           onClose={() => setSheet(null)}
           onDetailUpdated={(next) => updateDetail(next)}
           onProjectSaved={onProjectSaved}

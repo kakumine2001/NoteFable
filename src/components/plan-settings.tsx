@@ -5,7 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { AppIcon } from "@/components/app-icon";
 import { useI18n } from "@/components/i18n-provider";
 import { goToBilling, loadPlan, type PlanInfo } from "@/lib/billing-client";
-import { getCachedPlan, getDialogCacheEpoch, setCachedPlan } from "@/lib/dialog-cache";
+import { getCachedPlan, getDialogCacheEpoch, getPlanMutationSeq, invalidateCachedPlan, setCachedPlan } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { STORAGE_LIMITS, USAGE_LIMITS, formatStorageSize } from "@/lib/usage-plans";
 
@@ -22,9 +22,10 @@ export function PlanSettings() {
   useEffect(() => {
     const controller = new AbortController();
     const epoch = getDialogCacheEpoch();
+    const mutationSeq = getPlanMutationSeq();
     loadPlan({ signal: controller.signal }).then((fresh) => {
       if (controller.signal.aborted) return;
-      setCachedPlan(fresh, epoch);
+      if (!setCachedPlan(fresh, epoch, mutationSeq)) return;
       setPlan(fresh);
       setLoadError("");
     }).catch((reason: unknown) => {
@@ -37,6 +38,7 @@ export function PlanSettings() {
 
   async function open(kind: "checkout" | "portal") {
     setBusy(true); setError("");
+    invalidateCachedPlan();
     try {
       await goToBilling(kind);
     } catch (reason) {

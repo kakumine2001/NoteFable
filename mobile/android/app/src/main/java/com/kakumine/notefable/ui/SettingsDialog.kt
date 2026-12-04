@@ -162,7 +162,7 @@ internal fun SettingsDialog(
     // 没保存就想关（或想回一览）的次数：每变一次，"未保存的更改"条晃一下。
     var attention by remember { mutableIntStateOf(0) }
     // 方案、删除账号的状态放在这里而不是各自的页面里：网页各栏一直挂着（只是不显示），进出页面状态都还在。
-    val plan = if (signedIn) rememberPlanSettingsState(profile::loadPlan, initialPlan = profile.cachedPlan()) else null
+    val plan = if (signedIn) rememberPlanSettingsState(profile::loadPlan, initialPlan = profile.cachedPlan(), onInvalidatePlan = profile::invalidateCachedPlan) else null
     val deletion = remember { DeleteAccountState() }
     // 正在删除账号：和保存中一样不关、不让按其他按钮。
     val deleting = deletion.deleting

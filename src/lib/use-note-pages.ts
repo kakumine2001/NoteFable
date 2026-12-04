@@ -15,7 +15,7 @@ import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, t
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { takeEarlyPage } from "@/lib/early-page";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
-import { onCachedPagesTrashed, setCachedWorkspacePages } from "@/lib/dialog-cache";
+import { invalidateAllPageShares, onCachedPagesTrashed, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import type { NoteContent, NoteGroupSummary, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -1016,6 +1016,7 @@ export function useNotePages(
   // グループへ移す。サブページだった場合は親から外れ、子孫も同じグループへ移る。
   const moveNote = (id: string, groupId: string | null) => groupAction(async () => {
     const data = await pageRequest(`/api/pages/${id}/group`, "PUT", { groupId });
+    invalidateAllPageShares();
     const moved = new Set<string>(Array.isArray(data.ids) ? data.ids : [id]);
     runTransition(() => setPages((current) => current.map((page) => page.id === id ? { ...page, groupId, parentId: null } : moved.has(page.id) ? { ...page, groupId } : page)), "list");
     return true;
@@ -1024,6 +1025,7 @@ export function useNotePages(
   // 別のページの中へ移す（null で最上位へ）。子孫も一緒に動き、グループは新しい親にそろう。
   const moveToPage = (id: string, parentId: string | null) => groupAction(async () => {
     const { pages: moved } = await pageRequest(`/api/pages/${id}/parent`, "PUT", { parentId });
+    invalidateAllPageShares();
     const byId = new Map((moved as NotePageSummary[]).map((page) => [page.id, page]));
     runTransition(() => setPages((current) => current.map((page) => {
       const next = byId.get(page.id);
@@ -1135,6 +1137,7 @@ export function useNotePages(
     reorderBusy.current=true;
     try {
       const {items}=await pageRequest("/api/pages/reorder","POST",move);
+      invalidateAllPageShares();
       orderSync.current.saved(items);
       setPages(current=>current.map(page=>({...page,...items.find((item:{id:string})=>item.id===page.id)})).sort(byPosition));
       return true;

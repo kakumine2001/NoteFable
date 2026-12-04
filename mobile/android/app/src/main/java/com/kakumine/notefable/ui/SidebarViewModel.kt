@@ -20,8 +20,6 @@ import com.kakumine.notefable.data.SessionsApi
 import com.kakumine.notefable.data.SessionsBackend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -540,30 +538,6 @@ class SidebarViewModel(
         if (summary != null) projectSaved(summary)
     }
 
-    /**
-     * 设置窗口打开时读项目详情和全部页面（两个都要成功）。失败时和网页一样：页面读不到是 "Could not load your pages."，
-     * 否则 "Could not load the project settings."；服务端给了原因就用原因。
-     */
-    suspend fun loadProjectSettings(id: String): Result<Pair<ChatProjectDetail, List<ChatProjectNote>>> {
-        val gen = generation
-        return runCatching {
-            coroutineScope {
-                // 两个请求并行，但和网页一样先看项目详情的结果。
-                val detail = async { runCatching { projectsApi.projectDetail(id) } }
-                val pages = async { runCatching { projectsApi.notesForPicker() } }
-                val loaded = detail.await().onFailure { if (it is CancellationException) throw it }.getOrThrow()
-                val notes = pages.await().onFailure { error ->
-                    if (error is CancellationException) throw error
-                    throw ProjectSettingsLoadError(SidebarError.of(error, R.string.sb_err_load_your_notes))
-                }.getOrThrow()
-                val mapped = notes.map { ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
-                putProjectDetail(loaded, gen)
-                if (gen == generation) pickerPagesCache = mapped
-                loaded to mapped
-            }
-        }.onFailure { if (it is CancellationException) throw it }
-    }
-
     /** 只发改了的字段；没改返回 null（直接关）。失败返回错误。 */
     suspend fun saveProjectSettings(id: String, changes: ProjectSettingsChanges): SidebarError? =
         guarded(R.string.sb_err_save_project_settings) {
@@ -587,12 +561,6 @@ class SidebarViewModel(
             }
             projectSaved(saved)
         }
-
-    /** 设置窗口加载失败时要显示的错误。 */
-    fun projectSettingsLoadError(error: Throwable): SidebarError =
-        (error as? ProjectSettingsLoadError)?.error ?: SidebarError.of(error, R.string.sb_err_load_project_settings)
-
-    private class ProjectSettingsLoadError(val error: SidebarError) : Exception(error.detail)
 
     private suspend fun guarded(@StringRes fallback: Int, work: suspend () -> Unit): SidebarError? {
         val gen = generation

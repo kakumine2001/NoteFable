@@ -21,16 +21,25 @@ export type CachedNoteChat = {
 const MAX_PROJECT_DETAILS = 40;
 const MAX_PAGE_SHARES = 60;
 const MAX_NOTE_REVISIONS = 30;
-const MAX_REVISION_DETAILS = 80;
+const MAX_REVISION_DETAILS = 20;
+const MAX_REVISION_DETAIL_CHARS = 2 * 1024 * 1024;
 const MAX_ASSISTANT_PAGES = 30;
-const MAX_ASSISTANT_SESSIONS = 40;
+const MAX_ASSISTANT_SESSIONS = 20;
+const MAX_ASSISTANT_MESSAGES_CHARS = 2 * 1024 * 1024;
+
+type WorkspacePageSource = Pick<NotePageSummary, "id" | "title"> & {
+  kind?: CachedPickerPage["kind"];
+  icon?: string | null;
+  updatedAt?: string;
+};
 
 let identityKey: string | null = null;
 let identityEpoch = 0;
 
-let workspacePages: CachedPickerPage[] | null = null;
+let workspacePages: readonly WorkspacePageSource[] | null = null;
 const projectDetails = new Map<string, ChatProjectDetail>();
 let cachedPlan: PlanInfo | null = null;
+let planMutationSeq = 0;
 let cachedCustomInstructions: string | null = null;
 let customInstructionsMutationSeq = 0;
 const pageShares = new Map<string, NoteShareState>();
@@ -38,9 +47,11 @@ let shareMutationSeq = 0;
 let trashItems: NoteTrashItem[] | null = null;
 let trashMutationSeq = 0;
 const noteRevisions = new Map<string, NoteRevisionSummary[]>();
-const noteRevisionDetails = new Map<string, NoteRevisionDetail>();
+const noteRevisionDetails = new Map<string, { detail: NoteRevisionDetail; size: number }>();
+let noteRevisionDetailsChars = 0;
 const pageAssistantChats = new Map<string, CachedNoteChat[]>();
-const pageAssistantMessages = new Map<string, Message[]>();
+const pageAssistantMessages = new Map<string, { messages: Message[]; size: number }>();
+let pageAssistantMessagesChars = 0;
 
 let eventsBound = false;
 
@@ -52,6 +63,14 @@ function toPickerPage(page: { id: string; kind?: CachedPickerPage["kind"]; title
     icon: page.icon ?? null,
     ...(page.updatedAt !== undefined ? { updatedAt: page.updatedAt } : {}),
   };
+}
+
+function estimateJsonChars(value: unknown): number {
+  try {
+    return JSON.stringify(value).length;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
 }
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
@@ -99,6 +118,7 @@ export function clearDialogCaches() {
   workspacePages = null;
   projectDetails.clear();
   cachedPlan = null;
+  planMutationSeq += 1;
   cachedCustomInstructions = null;
   customInstructionsMutationSeq += 1;
   pageShares.clear();
@@ -107,8 +127,10 @@ export function clearDialogCaches() {
   trashMutationSeq += 1;
   noteRevisions.clear();
   noteRevisionDetails.clear();
+  noteRevisionDetailsChars = 0;
   pageAssistantChats.clear();
   pageAssistantMessages.clear();
+  pageAssistantMessagesChars = 0;
 }
 
 export function syncDialogCacheIdentity(nextKey: string) {
@@ -132,16 +154,16 @@ export function resetDialogCaches() {
 
 export function getCachedWorkspacePages(): CachedPickerPage[] | null {
   ensureWindowEvents();
-  return workspacePages;
+  return workspacePages ? workspacePages.map(toPickerPage) : null;
 }
 
 export function setCachedWorkspacePages(
-  pages: readonly { id: string; kind?: CachedPickerPage["kind"]; title: string; icon?: string | null; updatedAt?: string }[],
+  pages: readonly WorkspacePageSource[],
   epoch = identityEpoch,
 ) {
   ensureWindowEvents();
   if (epoch !== identityEpoch) return;
-  workspacePages = pages.map(toPickerPage);
+  workspacePages = pages;
 }
 
 // ---- Cross-surface page mutations ----
@@ -215,8 +237,11 @@ export function onCachedPagesTrashed(ids: Iterable<string>) {
   for (const id of removed) {
     noteRevisions.delete(id);
     pageAssistantChats.delete(id);
-    for (const key of noteRevisionDetails.keys()) {
-      if (key.startsWith(`${id}:`)) noteRevisionDetails.delete(key);
+    for (const [key, entry] of noteRevisionDetails) {
+      if (key.startsWith(`${id}:`)) {
+        noteRevisionDetailsChars -= entry.size;
+        noteRevisionDetails.delete(key);
+      }
     }
   }
 }
@@ -257,10 +282,21 @@ export function getCachedPlan(): PlanInfo | null {
   return cachedPlan;
 }
 
-export function setCachedPlan(plan: PlanInfo, epoch = identityEpoch) {
+export function getPlanMutationSeq(): number {
+  return planMutationSeq;
+}
+
+export function setCachedPlan(plan: PlanInfo, epoch = identityEpoch, expectedMutationSeq?: number): boolean {
   ensureWindowEvents();
-  if (epoch !== identityEpoch) return;
+  if (epoch !== identityEpoch) return false;
+  if (expectedMutationSeq !== undefined && expectedMutationSeq !== planMutationSeq) return false;
   cachedPlan = plan;
+  return true;
+}
+
+export function invalidateCachedPlan() {
+  planMutationSeq += 1;
+  cachedPlan = null;
 }
 
 export function getCachedCustomInstructions(): string | null {
@@ -324,8 +360,8 @@ export function updateCachedPageShare(
   ensureWindowEvents();
   if (epoch !== identityEpoch) return;
   shareMutationSeq += 1;
-  // Toggling publish state or sub-page inclusion can change inherited share state of descendant pages.
-  if (patch.enabled !== undefined || patch.includeSubpages !== undefined) {
+  // Toggling publish state, sub-page inclusion, or parent exclusion can change inherited share state of descendant pages.
+  if (patch.enabled !== undefined || patch.includeSubpages !== undefined || patch.excludeFromParent !== undefined) {
     pageShares.clear();
   }
   setBounded(pageShares, pageId, share, MAX_PAGE_SHARES);
@@ -388,13 +424,29 @@ const revisionDetailKey = (noteId: string, revisionId: string) => `${noteId}:${r
 
 export function getCachedNoteRevisionDetail(noteId: string, revisionId: string): NoteRevisionDetail | null {
   ensureWindowEvents();
-  return noteRevisionDetails.get(revisionDetailKey(noteId, revisionId)) ?? null;
+  return noteRevisionDetails.get(revisionDetailKey(noteId, revisionId))?.detail ?? null;
 }
 
 export function setCachedNoteRevisionDetail(noteId: string, revisionId: string, detail: NoteRevisionDetail, epoch = identityEpoch) {
   ensureWindowEvents();
   if (epoch !== identityEpoch) return;
-  setBounded(noteRevisionDetails, revisionDetailKey(noteId, revisionId), detail, MAX_REVISION_DETAILS);
+  const key = revisionDetailKey(noteId, revisionId);
+  const existing = noteRevisionDetails.get(key);
+  if (existing) {
+    noteRevisionDetailsChars -= existing.size;
+    noteRevisionDetails.delete(key);
+  }
+  const size = estimateJsonChars(detail);
+  if (size > MAX_REVISION_DETAIL_CHARS) return;
+  noteRevisionDetails.set(key, { detail, size });
+  noteRevisionDetailsChars += size;
+  while (noteRevisionDetails.size > MAX_REVISION_DETAILS || noteRevisionDetailsChars > MAX_REVISION_DETAIL_CHARS) {
+    const oldestKey = noteRevisionDetails.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = noteRevisionDetails.get(oldestKey);
+    noteRevisionDetails.delete(oldestKey);
+    if (oldest) noteRevisionDetailsChars -= oldest.size;
+  }
 }
 
 // ---- Page AI assistant ----
@@ -412,17 +464,36 @@ export function setCachedNoteChats(noteId: string, chats: CachedNoteChat[], epoc
 
 export function getCachedSessionMessages(sessionId: string): Message[] | null {
   ensureWindowEvents();
-  return pageAssistantMessages.get(sessionId) ?? null;
+  return pageAssistantMessages.get(sessionId)?.messages ?? null;
 }
 
 export function setCachedSessionMessages(sessionId: string, messages: Message[], epoch = identityEpoch) {
   ensureWindowEvents();
   if (epoch !== identityEpoch) return;
-  setBounded(pageAssistantMessages, sessionId, messages, MAX_ASSISTANT_SESSIONS);
+  const existing = pageAssistantMessages.get(sessionId);
+  if (existing) {
+    pageAssistantMessagesChars -= existing.size;
+    pageAssistantMessages.delete(sessionId);
+  }
+  const size = estimateJsonChars(messages);
+  if (size > MAX_ASSISTANT_MESSAGES_CHARS) return;
+  pageAssistantMessages.set(sessionId, { messages, size });
+  pageAssistantMessagesChars += size;
+  while (pageAssistantMessages.size > MAX_ASSISTANT_SESSIONS || pageAssistantMessagesChars > MAX_ASSISTANT_MESSAGES_CHARS) {
+    const oldestKey = pageAssistantMessages.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = pageAssistantMessages.get(oldestKey);
+    pageAssistantMessages.delete(oldestKey);
+    if (oldest) pageAssistantMessagesChars -= oldest.size;
+  }
 }
 
 export function deleteCachedSessionMessages(sessionId: string) {
-  pageAssistantMessages.delete(sessionId);
+  const existing = pageAssistantMessages.get(sessionId);
+  if (existing) {
+    pageAssistantMessagesChars -= existing.size;
+    pageAssistantMessages.delete(sessionId);
+  }
 }
 
 // ---- Pure SWR merge helpers (preserve user edits/selections during silent background refresh) ----

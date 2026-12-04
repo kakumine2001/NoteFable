@@ -43,6 +43,11 @@ struct PlanSettingsCard: View {
             }
             Spacer(minLength: 0)
         }
+        .onChange(of: app.appleBillingGeneration) { _, _ in
+            if feedbackKey == "plan_pending" { feedbackKey = nil }
+            app.account.invalidateCachedPlan()
+            model.invalidateAndReload()
+        }
         if let loadError = state.loadError {
             SettingsErrorLine(loadError.text("plan_load_failed", app.systemText))
                 .padding(.top, 12)
@@ -110,39 +115,43 @@ struct PlanSettingsCard: View {
             product = found
             productUnavailable = found == nil
         }
-        .onChange(of: app.appleBillingGeneration) { _, _ in
-            if feedbackKey == "plan_pending" { feedbackKey = nil }
-            model.retry()
-        }
     }
 
     private func openExternal(_ address: String) {
         if let url = URL(string: address) { openURL(url) }
     }
 
-    private func runPurchase(_ operation: @escaping @MainActor () async throws -> Void) {
+    private func runPurchase(_ operation: @escaping @MainActor () async throws -> Bool) {
         guard !buying else { return }
         buying = true
         feedbackKey = nil
         purchaseError = nil
         Task { @MainActor in
-            defer { buying = false; model.retry() }
+            var shouldInvalidate = false
             do {
-                try await operation()
+                shouldInvalidate = try await operation()
             } catch is CancellationError {
                 // 系统取消支付或恢复。
             } catch {
+                shouldInvalidate = true
                 purchaseError = (error as? ApiException)?.serverMessage()
                     .map { app.systemText.localize($0) } ?? L("plan_purchase_failed")
+            }
+            buying = false
+            if shouldInvalidate {
+                app.account.invalidateCachedPlan()
+                model.invalidateAndReload()
+            } else {
+                model.retry()
             }
         }
     }
 
-    private func buy(_ product: Product) async throws {
+    private func buy(_ product: Product) async throws -> Bool {
         let identity = app.identityGeneration
         let prepared = try await app.accountApi.prepareApplePurchase()
         guard identity == app.identityGeneration else { throw CancellationError() }
-        if prepared.pending == true { feedbackKey = "plan_pending"; return }
+        if prepared.pending == true { feedbackKey = "plan_pending"; return true }
         guard let token = prepared.token, let reservation = prepared.reservation else { throw URLError(.cannotParseResponse) }
         let purchaseResult: Product.PurchaseResult
         do {
@@ -155,25 +164,29 @@ struct PlanSettingsCard: View {
         case .success(let transaction):
             guard identity == app.identityGeneration else { throw CancellationError() }
             apply(try await AppleSubscription.confirm(transaction, api: app.accountApi))
+            return true
         case .pending:
             feedbackKey = "plan_pending"
+            return true
         case .userCancelled:
             if identity == app.identityGeneration { try await app.accountApi.releaseApplePurchase(reservation) }
+            return false
         @unknown default:
-            break
+            return false
         }
     }
 
-    private func restore(productId: String?) async throws {
+    private func restore(productId: String?) async throws -> Bool {
         let identity = app.identityGeneration
         try await AppStore.sync()
         for await item in Transaction.currentEntitlements {
             guard identity == app.identityGeneration else { throw CancellationError() }
             guard item.unsafePayloadValue.productID == productId else { continue }
             apply(try await AppleSubscription.confirm(item, api: app.accountApi))
-            return
+            return true
         }
         feedbackKey = "ios_no_purchases"
+        return false
     }
 
     private func apply(_ status: ApplePurchaseStatus) {

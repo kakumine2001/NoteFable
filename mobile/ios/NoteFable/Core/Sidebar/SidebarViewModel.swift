@@ -138,12 +138,12 @@ func mergeProjectSettingsRefresh(
     freshPages: [ChatProjectNote],
     pagesAreLive: Bool
 ) -> ProjectSettingsMerged {
-    let byId = Dictionary(uniqueKeysWithValues: freshPages.map { ($0.id, $0) })
+    let byId = Dictionary(freshPages.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
     let freshInstructions = freshDetail.instructions ?? ""
     guard let prevInitial else {
         return ProjectSettingsMerged(instructions: freshInstructions, selected: freshDetail.notes)
     }
-    let instructionsDirty = ApiText.trim(currentInstructions) != (prevInitial.instructions ?? "")
+    let instructionsDirty = currentInstructions != (prevInitial.instructions ?? "")
     let nextInstructions = instructionsDirty ? currentInstructions : freshInstructions
     let selectedDirty = currentSelected.map(\.id) != prevInitial.notes.map(\.id)
     let baseSelected = selectedDirty ? currentSelected : freshDetail.notes
@@ -726,34 +726,6 @@ final class SidebarViewModel {
         }
     }
 
-    /// 设置窗口打开时读项目详情和全部页面（两个都要成功）。失败时和网页一样：页面读不到是 "Could not load your pages."，
-    /// 否则 "Could not load the project settings."；服务端给了原因就用原因（见 [projectSettingsLoadError]）。
-    func loadProjectSettings(_ id: String) async -> Result<ProjectSettingsLoaded, Error> {
-        let api = projectsApi
-        let gen = generation
-        // 两个请求并行，但和网页一样先看项目详情的结果。
-        async let detail = Self.attempt { try await api.projectDetail(id: id) }
-        async let pages = Self.attempt { try await api.notesForPicker() }
-        let loaded: ChatProjectDetail
-        switch await detail {
-        case .success(let value):
-            loaded = value
-            putProjectDetailCache(value, owner: gen)
-        case .failure(let error):
-            _ = await pages
-            return .failure(error)
-        }
-        switch await pages {
-        case .success(let notes):
-            let mapped = notes.map { ChatProjectNote(page: $0) }
-            if gen == generation { pickerPagesCache = mapped }
-            return .success(ProjectSettingsLoaded(detail: loaded, notes: mapped))
-        case .failure(let error):
-            if error is CancellationError { return .failure(error) }
-            return .failure(SidebarError.of(error, "sb_err_load_your_notes"))
-        }
-    }
-
     private nonisolated static func attempt<T>(_ request: () async throws -> T) async -> Result<T, Error> {
         do {
             return .success(try await request())
@@ -789,11 +761,6 @@ final class SidebarViewModel {
                 }
             }
         }
-    }
-
-    /// 设置窗口加载失败时要显示的错误。
-    func projectSettingsLoadError(_ error: Error) -> SidebarError {
-        (error as? SidebarError) ?? SidebarError.of(error, "sb_err_load_project_settings")
     }
 
     /// 身份换了以后才回来的失败不报（那是上一个身份的请求）。任务被取消时也不报，本地列表不动。

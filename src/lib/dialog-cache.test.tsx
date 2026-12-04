@@ -5,6 +5,7 @@ import { NoteHistoryDialog } from "@/components/note-history-dialog";
 import { NoteShareDialog } from "@/components/note-share-dialog";
 import { NoteTrashDialog } from "@/components/note-trash-dialog";
 import { ProjectHub } from "@/components/project-hub";
+import { ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
 import { resetAccountStore } from "@/lib/account-store";
 import type { PlanInfo } from "@/lib/billing-client";
 import {
@@ -22,8 +23,12 @@ import {
   getCachedTrash,
   getCachedWorkspacePages,
   getDialogCacheEpoch,
+  getPageShareMutationSeq,
+  getPlanMutationSeq,
   getTrashMutationSeq,
+  invalidateAllPageShares,
   invalidateCachedNoteRevisions,
+  invalidateCachedPlan,
   invalidateCachedProjectDetail,
   mergeAttachPagesRefresh,
   mergeCustomInstructionsRefresh,
@@ -321,14 +326,84 @@ describe("dialog-cache mutation invalidations", () => {
   });
 
   it("updates target share and invalidates other share entries when inheritance may change", () => {
-    setCachedPageShare("parent", sampleShare);
-    setCachedPageShare("child", { ...sampleShare, active: false, hasParent: true });
+    const epoch = getDialogCacheEpoch();
+    setCachedPageShare("parent", sampleShare, epoch);
+    setCachedPageShare("child", { ...sampleShare, active: false, hasParent: true }, epoch);
 
     const unpublished: NoteShareState = { ...sampleShare, active: false };
-    updateCachedPageShare("parent", unpublished, { enabled: false });
+    updateCachedPageShare("parent", unpublished, { enabled: false }, epoch);
 
     expect(getCachedPageShare("parent")).toEqual(unpublished);
     expect(getCachedPageShare("child")).toBeNull();
+
+    // excludeFromParent also clears cached descendants and bumps shareMutationSeq.
+    setCachedPageShare("grandchild", { ...sampleShare, active: false, hasParent: true }, epoch);
+    const seqBeforeExclude = getPageShareMutationSeq();
+    const excluded: NoteShareState = { ...sampleShare, excludeFromParent: true, hasParent: true };
+    updateCachedPageShare("child", excluded, { excludeFromParent: true }, epoch);
+    expect(getCachedPageShare("child")).toEqual(excluded);
+    expect(getCachedPageShare("grandchild")).toBeNull();
+    expect(setCachedPageShare("grandchild", sampleShare, epoch, seqBeforeExclude)).toBe(false);
+    expect(getCachedPageShare("grandchild")).toBeNull();
+
+    // Parent/group moves invalidate all shares and reject pre-move in-flight GETs.
+    const seqBeforeMove = getPageShareMutationSeq();
+    invalidateAllPageShares();
+    expect(getCachedPageShare("child")).toBeNull();
+    expect(setCachedPageShare("child", sampleShare, epoch, seqBeforeMove)).toBe(false);
+    expect(getCachedPageShare("child")).toBeNull();
+  });
+
+  it("invalidates cached plan on billing changes and blocks stale pre-purchase GETs", () => {
+    const epoch = getDialogCacheEpoch();
+    const freePlan: PlanInfo = { ...samplePlan, plan: "free" };
+    setCachedPlan(freePlan, epoch);
+    const seqBeforePurchase = getPlanMutationSeq();
+
+    invalidateCachedPlan();
+    expect(getCachedPlan()).toBeNull();
+
+    // Stale pre-purchase GET cannot repopulate the cache with Free.
+    expect(setCachedPlan(freePlan, epoch, seqBeforePurchase)).toBe(false);
+    expect(getCachedPlan()).toBeNull();
+
+    // Fresh post-purchase GET succeeds.
+    const seqAfterPurchase = getPlanMutationSeq();
+    expect(setCachedPlan(samplePlan, epoch, seqAfterPurchase)).toBe(true);
+    expect(getCachedPlan()?.plan).toBe("pro");
+  });
+
+  it("enforces character size budgets on revision details and assistant message caches", () => {
+    const bigText = "x".repeat(1_200_000);
+    const makeRev = (id: string): NoteRevisionDetail => ({
+      ...sampleRevisionDetail,
+      id,
+      blocks: [{
+        id: `b-${id}`,
+        type: "paragraph",
+        props: { backgroundColor: "default", textColor: "default", textAlignment: "left" },
+        content: [{ type: "text", text: bigText, styles: {} }],
+        children: [],
+      }],
+    });
+    setCachedNoteRevisionDetail("p1", "r1", makeRev("r1"));
+    setCachedNoteRevisionDetail("p1", "r2", makeRev("r2"));
+    // Both exceed the 2 MiB char budget together, so r1 is evicted while r2 stays.
+    expect(getCachedNoteRevisionDetail("p1", "r1")).toBeNull();
+    expect(getCachedNoteRevisionDetail("p1", "r2")?.id).toBe("r2");
+
+    setCachedSessionMessages("s1", [{ id: "m1", role: "ASSISTANT", content: bigText }]);
+    setCachedSessionMessages("s2", [{ id: "m2", role: "ASSISTANT", content: bigText }]);
+    expect(getCachedSessionMessages("s1")).toBeNull();
+    expect(getCachedSessionMessages("s2")?.[0]?.id).toBe("m2");
+  });
+
+  it("projects workspace pages lazily without eager copying", () => {
+    const raw = [{ id: "p1", kind: "note" as const, title: "Spec", icon: "📄", updatedAt: "2026-12-03T10:00:00Z", extra: "ignored" }];
+    setCachedWorkspacePages(raw);
+    expect(getCachedWorkspacePages()).toEqual([
+      { id: "p1", kind: "note", title: "Spec", icon: "📄", updatedAt: "2026-12-03T10:00:00Z" },
+    ]);
   });
 
   it("patches/invalidates project detail, revisions, and assistant messages on mutations", () => {
@@ -391,11 +466,41 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(html).not.toContain("Loading version");
   });
 
-  it("renders NoteShareDialog with cached share state and no loading indicator", () => {
+  it("renders NoteShareDialog with cached share state disabled until verified", () => {
     setCachedPageShare("p1", sampleShare);
     const html = renderToStaticMarkup(<NoteShareDialog pageId="p1" onClose={() => {}} />);
     expect(html).toContain("https://app.notefable.com/s/tok-1");
     expect(html).not.toContain("Loading…");
+    // Unverified cached state disables copy/open/toggles/expiry/unpublish (no active external <a> link).
+    expect(html).not.toContain("<a ");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Open link"/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*class="notion-button notes-share-copy"[^>]*>.*<span>Copy link<\/span><\/button>/);
+    expect(html).toMatch(/<button[^>]*role="switch"[^>]*disabled=""/);
+    expect(html).toMatch(/<select[^>]*disabled=""[^>]*class="notes-share-select"/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Unpublish<\/button>/);
+  });
+
+  it("disables ProjectKnowledgeDialog mutations until detail is verified", () => {
+    const detailWithFile: ChatProjectDetail = {
+      ...sampleProjectDetail,
+      files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, hasText: true, isImage: false, createdAt: "2026-12-03T10:00:00Z" }],
+    };
+    const unverifiedHtml = renderToStaticMarkup(
+      <ProjectKnowledgeDialog
+        project={sampleProjectSummary}
+        detail={detailWithFile}
+        detailVerified={false}
+        onClose={() => {}}
+        onDetailUpdated={() => {}}
+        onProjectSaved={() => {}}
+        onOpenNote={() => {}}
+      />,
+    );
+    expect(unverifiedHtml).toContain("spec.pdf");
+    expect(unverifiedHtml).toContain("Spec Doc");
+    expect(unverifiedHtml).toMatch(/<button[^>]*class="project-add-source-card"[^>]*disabled=""/);
+    expect(unverifiedHtml).toMatch(/disabled=""[^>]*aria-label="Remove spec\.pdf"/);
+    expect(unverifiedHtml).toMatch(/disabled=""[^>]*aria-label="Remove Spec Doc"/);
   });
 
   it("renders ChatProjectSettings and ProjectHub with cached detail and pages without loading", () => {

@@ -114,6 +114,11 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     var creatingHubChat by remember { mutableStateOf(false) }
     val activity = LocalActivity.current ?: return
     val app = LocalContext.current.applicationContext as NoteFableApp
+    DisposableEffect(app, accountViewModel) {
+        val invalidate: () -> Unit = accountViewModel::invalidateCachedPlan
+        app.onPlanInvalidated = invalidate
+        onDispose { if (app.onPlanInvalidated === invalidate) app.onPlanInvalidated = null }
+    }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     // 幻灯片在放映（编辑页报上来的）：放映中侧栏不跟着滑动打开。
     var slidesPresenting by remember { mutableStateOf(false) }
@@ -747,7 +752,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         .map { com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
                         .also { notesViewModel.cachePickerPages(it, owner) }
                 },
-                cachedNotes = notesViewModel.cachedPickerPages(),
+                cachedNotes = notesViewModel::cachedPickerPages,
                 recentNotes = recentNotes,
                 onToggleRecentNote = viewModel::toggleRecentNote,
                 onAttachPages = viewModel::setAttachedPages,

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ProjectKnowledgeSheet: View {
     let project: ChatProjectSummary
     let detail: ChatProjectDetail
+    let detailVerified: Bool
     let onClose: () -> Void
     let onDetailUpdated: (ChatProjectDetail) -> Void
     let onOpenNote: (String) -> Void
@@ -26,12 +27,14 @@ struct ProjectKnowledgeSheet: View {
     init(
         project: ChatProjectSummary,
         detail: ChatProjectDetail,
+        detailVerified: Bool = true,
         onClose: @escaping () -> Void,
         onDetailUpdated: @escaping (ChatProjectDetail) -> Void,
         onOpenNote: @escaping (String) -> Void
     ) {
         self.project = project
         self.detail = detail
+        self.detailVerified = detailVerified
         self.onClose = onClose
         self.onDetailUpdated = onDetailUpdated
         self.onOpenNote = onOpenNote
@@ -62,9 +65,9 @@ struct ProjectKnowledgeSheet: View {
                             title: L(uploading ? "sb_uploading" : "sb_upload_file"),
                             subtitle: L("sb_upload_file_sub"),
                             active: false,
-                            disabled: uploading || files.count >= MAX_PROJECT_FILES
+                            disabled: !detailVerified || uploading || files.count >= MAX_PROJECT_FILES
                         ) {
-                            fileImporterOpen = true
+                            if detailVerified { fileImporterOpen = true }
                         }
                         addSourceCard(
                             icon: Lucide.fileText,
@@ -123,6 +126,12 @@ struct ProjectKnowledgeSheet: View {
             }
         }
         .interactiveDismissDisabled(uploading || savingNotes)
+        .onChange(of: detail.files) { _, next in
+            if !uploading && deletingFileId == nil { files = next }
+        }
+        .onChange(of: detail.notes) { _, next in
+            if !savingNotes { selectedNotes = next }
+        }
         .task(id: showPicker) {
             guard showPicker else { return }
             if allPages == nil, let cached = app.sidebar.cachedPickerPages() {
@@ -133,7 +142,9 @@ struct ProjectKnowledgeSheet: View {
             switch await app.sidebar.loadNotesForPicker() {
             case .success(let pages):
                 allPages = pages
-                selectedNotes = refreshAttachedPages(selectedNotes, pages)
+                if !savingNotes {
+                    selectedNotes = refreshAttachedPages(selectedNotes, pages)
+                }
             case .failure:
                 if allPages == nil { errorMessage = L("sb_err_load_your_notes") }
             }
@@ -259,7 +270,7 @@ struct ProjectKnowledgeSheet: View {
                             .background(checked ? Sm.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .disabled(savingNotes || blocked)
+                        .disabled(!detailVerified || savingNotes || blocked)
                     }
                 }
             }
@@ -314,13 +325,13 @@ struct ProjectKnowledgeSheet: View {
                     if deletingFileId == file.id {
                         Spinner(size: 14)
                     } else {
-                        LucideIcon(Lucide.trash2, size: 15, color: Sm.muted)
+                        LucideIcon(Lucide.trash2, size: 15, color: detailVerified ? Sm.muted : Sm.faint)
                     }
                 }
                 .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .disabled(deletingFileId != nil)
+            .disabled(!detailVerified || deletingFileId != nil)
             .accessibilityLabel(L("sb_remove_title", file.filename))
         }
         .padding(.horizontal, 10)
@@ -358,11 +369,11 @@ struct ProjectKnowledgeSheet: View {
             Button {
                 toggleNote(note)
             } label: {
-                LucideIcon(Lucide.x, size: 14, color: Sm.muted)
+                LucideIcon(Lucide.x, size: 14, color: (detailVerified && !savingNotes) ? Sm.muted : Sm.faint)
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .disabled(savingNotes)
+            .disabled(!detailVerified || savingNotes)
             .accessibilityLabel(L("sb_remove_title", note.title.isEmpty ? untitled : note.title))
         }
         .padding(.horizontal, 10)
@@ -372,7 +383,7 @@ struct ProjectKnowledgeSheet: View {
     }
 
     private func handlePickedFile(_ result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let url = urls.first else { return }
+        guard detailVerified, case .success(let urls) = result, let url = urls.first else { return }
         if files.count >= MAX_PROJECT_FILES {
             errorMessage = L("sb_project_files_limit", MAX_PROJECT_FILES)
             return
@@ -417,7 +428,7 @@ struct ProjectKnowledgeSheet: View {
     }
 
     private func removeFile(_ fileId: String) {
-        guard deletingFileId == nil else { return }
+        guard detailVerified, deletingFileId == nil else { return }
         deletingFileId = fileId
         errorMessage = nil
         Task {
@@ -436,7 +447,7 @@ struct ProjectKnowledgeSheet: View {
     }
 
     private func toggleNote(_ note: ChatProjectNote) {
-        guard !savingNotes else { return }
+        guard detailVerified, !savingNotes else { return }
         let exists = selectedNotes.contains { $0.id == note.id }
         if !exists && selectedNotes.count >= MAX_PROJECT_NOTES { return }
         let prev = selectedNotes

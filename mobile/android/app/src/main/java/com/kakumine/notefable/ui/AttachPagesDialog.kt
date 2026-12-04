@@ -75,10 +75,10 @@ fun AttachPagesDialog(
     loadNotes: suspend () -> List<ChatProjectNote>,
     onClose: () -> Unit,
     onAttach: (List<ChatProjectNote>) -> Unit,
-    initialPages: List<ChatProjectNote>? = null,
+    initialPages: () -> List<ChatProjectNote>? = { null },
 ) {
     var attempt by remember { mutableIntStateOf(0) }
-    var pages by remember { mutableStateOf(initialPages) }
+    var pages by remember { mutableStateOf(initialPages()) }
     var loadError by remember { mutableStateOf<SidebarError?>(null) }
     var selected by remember { mutableStateOf(initial) }
     var filter by remember { mutableStateOf("") }

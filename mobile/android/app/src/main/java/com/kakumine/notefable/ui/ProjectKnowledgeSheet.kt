@@ -96,6 +96,7 @@ internal fun ProjectKnowledgeSheet(
     onClose: () -> Unit,
     onDetailUpdated: (ChatProjectDetail) -> Unit,
     onOpenNote: (String) -> Unit,
+    detailVerified: Boolean = true,
 ) {
     val context = LocalContext.current
     val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
@@ -112,6 +113,17 @@ internal fun ProjectKnowledgeSheet(
     var deletingFileId by remember { mutableStateOf<String?>(null) }
     var savingNotes by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(detail.files) {
+        if (!uploading && deletingFileId == null) {
+            files = detail.files
+        }
+    }
+    LaunchedEffect(detail.notes) {
+        if (!savingNotes) {
+            selectedNotes = detail.notes
+        }
+    }
 
     LaunchedEffect(showPicker) {
         if (!showPicker) return@LaunchedEffect
@@ -137,7 +149,7 @@ internal fun ProjectKnowledgeSheet(
     val systemText = rememberSystemText()
 
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || !detailVerified) return@rememberLauncherForActivityResult
         if (files.size >= MAX_PROJECT_FILES) {
             error = fileLimitMsg
             return@rememberLauncherForActivityResult
@@ -168,7 +180,7 @@ internal fun ProjectKnowledgeSheet(
     }
 
     fun removeFile(fileId: String) {
-        if (deletingFileId != null) return
+        if (!detailVerified || deletingFileId != null) return
         deletingFileId = fileId
         error = null
         scope.launch {
@@ -184,7 +196,7 @@ internal fun ProjectKnowledgeSheet(
     }
 
     fun toggleNote(note: ChatProjectNote) {
-        if (savingNotes) return
+        if (!detailVerified || savingNotes) return
         val exists = selectedNotes.any { it.id == note.id }
         if (!exists && selectedNotes.size >= MAX_PROJECT_NOTES) return
         val prev = selectedNotes
@@ -258,10 +270,10 @@ internal fun ProjectKnowledgeSheet(
                         iconBg = if (Sm.isDark) Color(0x2E3B82F6) else Color(0x1F2563EB),
                         title = stringResource(if (uploading) R.string.sb_uploading else R.string.sb_upload_file),
                         subtitle = stringResource(R.string.sb_upload_file_sub),
-                        enabled = !uploading && files.size < MAX_PROJECT_FILES,
+                        enabled = detailVerified && !uploading && files.size < MAX_PROJECT_FILES,
                         active = false,
                         modifier = Modifier.weight(1f),
-                        onClick = { pickFile.launch(PROJECT_FILE_MIME_TYPES) },
+                        onClick = { if (detailVerified) pickFile.launch(PROJECT_FILE_MIME_TYPES) },
                     )
                     AddSourceCard(
                         icon = Lucide.FileText,
@@ -340,7 +352,7 @@ internal fun ProjectKnowledgeSheet(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .then(if (checked) Modifier.background(Sm.AccentSoft) else Modifier)
-                                            .clickable(enabled = !savingNotes && !blocked) { toggleNote(page) }
+                                            .clickable(enabled = detailVerified && !savingNotes && !blocked) { toggleNote(page) }
                                             .padding(horizontal = 8.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -390,6 +402,7 @@ internal fun ProjectKnowledgeSheet(
                             ProjectFileRow(
                                 file = file,
                                 deleting = deletingFileId == file.id,
+                                deleteEnabled = detailVerified && deletingFileId == null,
                                 onDownload = {
                                     val pid = URLEncoder.encode(project.id, "UTF-8")
                                     val fid = URLEncoder.encode(file.id, "UTF-8")
@@ -439,11 +452,11 @@ internal fun ProjectKnowledgeSheet(
                                     Modifier
                                         .size(32.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = !savingNotes) { toggleNote(note) }
+                                        .clickable(enabled = detailVerified && !savingNotes) { toggleNote(note) }
                                         .semantics { contentDescription = removeLabel; role = Role.Button },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    LucideIcon(Lucide.X, 14.dp, Sm.Muted)
+                                    LucideIcon(Lucide.X, 14.dp, if (detailVerified && !savingNotes) Sm.Muted else Sm.Faint)
                                 }
                             }
                         }
@@ -500,6 +513,7 @@ private fun AddSourceCard(
 private fun ProjectFileRow(
     file: ChatProjectFileSummary,
     deleting: Boolean,
+    deleteEnabled: Boolean = true,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -539,11 +553,11 @@ private fun ProjectFileRow(
             Modifier
                 .size(32.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = !deleting, onClick = onDelete)
+                .clickable(enabled = deleteEnabled && !deleting, onClick = onDelete)
                 .semantics { contentDescription = removeLabel; role = Role.Button },
             contentAlignment = Alignment.Center,
         ) {
-            if (deleting) Spinner(14.dp, Sm.Muted) else LucideIcon(Lucide.Trash2, 14.dp, Sm.Muted)
+            if (deleting) Spinner(14.dp, Sm.Muted) else LucideIcon(Lucide.Trash2, 14.dp, if (deleteEnabled) Sm.Muted else Sm.Faint)
         }
     }
 }

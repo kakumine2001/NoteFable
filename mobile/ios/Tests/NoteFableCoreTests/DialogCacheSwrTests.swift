@@ -143,6 +143,8 @@ private final class SwrNotesBackend: NotesBackend {
     var pages = [NotePageSummary(id: "n1", title: "Spec", icon: "📄")]
     var trashed = [NoteTrashItem(id: "t1", title: "Old Draft", icon: nil, deletedAt: "2026-12-01T00:00:00Z", purgeAt: "2026-12-31T00:00:00Z")]
     var share = NoteShareState(enabled: true, active: true, url: "https://app.notefable.com/s/abc", includeSubpages: true)
+    var shareGate: TestGate?
+    var reorderResult: [NoteOrderUpdate] = []
     var trashGate: TestGate?
     var failTrash = false
 
@@ -165,7 +167,7 @@ private final class SwrNotesBackend: NotesBackend {
         NotePageSummary(id: id, title: "Spec")
     }
     func duplicate(id: String) async throws -> DuplicateResult { fatalError("unused") }
-    func reorderNote(id: String, targetId: String, after: Bool) async throws -> [NoteOrderUpdate] { [] }
+    func reorderNote(id: String, targetId: String, after: Bool) async throws -> [NoteOrderUpdate] { reorderResult }
     func createGroup(name: String) async throws -> NoteGroupSummary { NoteGroupSummary(id: "g", name: name) }
     func renameGroup(id: String, name: String) async throws -> NoteGroupSummary { NoteGroupSummary(id: id, name: name) }
     func deleteGroup(id: String) async throws {}
@@ -186,7 +188,10 @@ private final class SwrNotesBackend: NotesBackend {
     func emptyTrash(before: String) async throws { trashed.removeAll() }
     func exportNote(id: String) async throws -> ExportedNote { ExportedNote(fileName: "n.md", markdown: "") }
     func importMarkdown(files: [ImportMarkdownFile], groupId: String?) async throws -> [NotePageSummary] { [] }
-    func getShare(id: String) async throws -> NoteShareState { share }
+    func getShare(id: String) async throws -> NoteShareState {
+        await shareGate?.pass()
+        return share
+    }
     func updateShare(id: String, patch: NoteSharePatch) async throws -> ShareUpdateResult {
         var updated = share
         if let enabled = patch.enabled {
@@ -195,6 +200,9 @@ private final class SwrNotesBackend: NotesBackend {
         }
         if let includeSubpages = patch.includeSubpages {
             updated.includeSubpages = includeSubpages
+        }
+        if let excludeFromParent = patch.excludeFromParent {
+            updated.excludeFromParent = excludeFromParent
         }
         share = updated
         return ShareUpdateResult(share: updated, page: NotePageSummary(id: id, title: "Spec", shareEnabled: updated.active))
@@ -227,6 +235,26 @@ final class DialogCacheSwrTests: XCTestCase {
         await planModel.idle()
         XCTAssertEqual(planModel.state.plan?.plan, "pro")
         XCTAssertNil(planModel.state.loadError)
+
+        // Billing invalidation clears cached plan, blocks pre-invalidation in-flight GETs, and surfaces load errors instead of stale Free.
+        profileApi.failLoad = false
+        let planGate = TestGate()
+        profileApi.gate = planGate
+        profileApi.planValue = PlanInfo(plan: "free", usage: [:])
+        let stalePlanLoad = Task { await vm.loadPlan() }
+        await planGate.entered()
+        vm.invalidateCachedPlan()
+        XCTAssertNil(vm.cachedPlan())
+        planGate.open()
+        _ = await stalePlanLoad.value
+        XCTAssertNil(vm.cachedPlan())
+        profileApi.gate = nil
+        profileApi.failLoad = true
+        planModel.invalidateAndReload()
+        XCTAssertNil(planModel.state.plan)
+        await planModel.idle()
+        XCTAssertNil(planModel.state.plan)
+        XCTAssertNotNil(planModel.state.loadError)
 
         // SettingsDialogModel shows cached instructions immediately and keeps user typing across refresh.
         profileApi.failLoad = false
@@ -309,6 +337,21 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertEqual(model.state.selected.map(\.id), ["n1"])
         XCTAssertEqual(model.state.selected.first?.title, "Spec v2")
 
+        // mergeProjectSettingsRefresh compares instructions untrimmed (preserving trailing spaces) and handles duplicate page IDs safely.
+        let dupMerged = mergeProjectSettingsRefresh(
+            prevInitial: ChatProjectDetail(id: "p1", name: "Launch", instructions: "Stay brief.", notes: []),
+            currentInstructions: "Stay brief. ",
+            currentSelected: [ChatProjectNote(id: "n1", title: "Old", icon: nil, kind: .note)],
+            freshDetail: ChatProjectDetail(id: "p1", name: "Launch", instructions: "Server changed", notes: []),
+            freshPages: [
+                ChatProjectNote(id: "n1", title: "First", icon: nil, kind: .note),
+                ChatProjectNote(id: "n1", title: "Latest", icon: nil, kind: .note),
+            ],
+            pagesAreLive: true
+        )
+        XCTAssertEqual(dupMerged.instructions, "Stay brief. ")
+        XCTAssertEqual(dupMerged.selected.map(\.title), ["Latest"])
+
         // Mutations update cached project detail immediately.
         projects.detailGate = nil
         projects.pagesGate = nil
@@ -373,7 +416,7 @@ final class DialogCacheSwrTests: XCTestCase {
         await notesSettle()
         XCTAssertEqual(vm.cachedTrash(), [])
 
-        // Share cache hit, sibling invalidation on enabled toggle, and trash invalidation.
+        // Share cache hit, sibling invalidation on enabled / excludeFromParent, move/reorder/drop, and trash invalidation.
         _ = try await vm.loadShare("n1")
         _ = try await vm.loadShare("child")
         XCTAssertNotNil(vm.cachedShare("n1"))
@@ -382,6 +425,35 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertEqual(vm.cachedShare("n1")?.active, false)
         XCTAssertNil(vm.cachedShare("child"))
 
+        _ = try await vm.loadShare("child")
+        _ = try await vm.loadShare("grandchild")
+        let excludeGate = TestGate()
+        backend.shareGate = excludeGate
+        let staleShare = Task { try await vm.loadShare("grandchild") }
+        await excludeGate.entered()
+        backend.shareGate = nil
+        _ = try await vm.updateShare("child", NoteSharePatch(excludeFromParent: true))
+        XCTAssertNil(vm.cachedShare("grandchild"))
+        excludeGate.open()
+        _ = try await staleShare.value
+        XCTAssertNil(vm.cachedShare("grandchild"))
+
+        _ = try await vm.loadShare("n1")
+        _ = await vm.moveToPage("n1", parentId: "p2")
+        XCTAssertNil(vm.cachedShare("n1"))
+
+        _ = try await vm.loadShare("n1")
+        backend.reorderResult = [NoteOrderUpdate(id: "n1", position: 0, parentId: "p2", movedParent: true)]
+        vm.reorder(ReorderMove(id: "n1", targetId: "n2", after: false))
+        await notesSettle()
+        XCTAssertNil(vm.cachedShare("n1"))
+
+        _ = try await vm.loadShare("n1")
+        vm.dropIntoGroup("n1", groupId: "g1")
+        await notesSettle()
+        XCTAssertNil(vm.cachedShare("n1"))
+
+        _ = try await vm.loadShare("n1")
         _ = await vm.trashNote("n1")
         await notesSettle()
         XCTAssertNil(vm.cachedTrash())
