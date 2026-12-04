@@ -1,19 +1,68 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { Upload } from "lucide-react";
 import { useT } from "@/components/i18n-provider";
+import type { Locale } from "@/lib/i18n/locale";
 import { MAX_COVER_BYTES } from "@/lib/note-document";
 import { isUploadedNoteIcon } from "@/lib/note-icon";
 import { msg } from "@/lib/i18n/translate";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
 
-// Load the full dataset only when a picker opens, never during server rendering.
-const FullEmojiPicker = dynamic(() => import("./full-emoji-picker"), {
+type FullEmojiPickerProps = {
+  current: string | null;
+  removeLabel: string;
+  onChange: (icon: string | null) => void;
+  onClose: () => void;
+};
+
+type FullEmojiPickerModule = typeof import("./full-emoji-picker");
+
+let loadedFullEmojiPicker: ComponentType<FullEmojiPickerProps> | null = null;
+let loadedPreloadEmojiLocaleData: ((locale: Locale) => Promise<void>) | null = null;
+let fullEmojiPickerPromise: Promise<FullEmojiPickerModule> | null = null;
+
+// next/dynamic と空き時間の先読みで同じ import を使う（チャンク分割の食い違いを防ぐ）。
+// 先読みが済んでいれば React.lazy を通さず直接描画して Loading emoji… のちらつきを避ける。
+function loadFullEmojiPickerModule(): Promise<FullEmojiPickerModule> {
+  if (!fullEmojiPickerPromise) {
+    fullEmojiPickerPromise = import("./full-emoji-picker")
+      .then((mod) => {
+        loadedFullEmojiPicker = mod.default;
+        loadedPreloadEmojiLocaleData = mod.preloadEmojiLocaleData ?? null;
+        return mod;
+      })
+      .catch((error) => {
+        fullEmojiPickerPromise = null;
+        throw error;
+      });
+  }
+  return fullEmojiPickerPromise;
+}
+
+export async function preloadEmojiPicker(locale?: Locale): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    const mod = await loadFullEmojiPickerModule();
+    if (locale) {
+      const preloadLocale = loadedPreloadEmojiLocaleData ?? mod.preloadEmojiLocaleData;
+      if (typeof preloadLocale === "function") await preloadLocale(locale);
+    }
+  } catch {
+    // 先読みの失敗は無視し、開いたときに通常どおり読み込む。
+  }
+}
+
+export function isEmojiPickerLoaded(): boolean {
+  return loadedFullEmojiPicker !== null;
+}
+
+// Load the full dataset only on demand or during browser idle, never during server rendering.
+const FullEmojiPicker = dynamic(loadFullEmojiPickerModule, {
   ssr: false,
   loading: () => <EmojiLoading />,
 });
@@ -79,7 +128,9 @@ export function EmojiPickerBody({ current, removeLabel, onChange, onClose }: {
   onClose: () => void;
 }) {
   const t = useT();
-  return <FullEmojiPicker current={current} removeLabel={removeLabel ?? t("Remove")} onChange={onChange} onClose={onClose} />;
+  const [Loaded] = useState<ComponentType<FullEmojiPickerProps> | null>(() => loadedFullEmojiPicker);
+  const Picker = Loaded ?? FullEmojiPicker;
+  return <Picker current={current} removeLabel={removeLabel ?? t("Remove")} onChange={onChange} onClose={onClose} />;
 }
 
 // 絵文字の選択ポップオーバー。

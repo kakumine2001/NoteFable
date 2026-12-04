@@ -12,22 +12,62 @@ import { useTheme } from "@/lib/theme";
 
 // 選んだ言語の検索用データだけを追加で読み込む。別言語を初期バンドルに含めない。
 // emoji-picker-react がデータを持たない言語（id / ar / tr）は UI 文言を翻訳したまま英語キーワードにフォールバックする。
-const EMOJI_DATA: Partial<Record<Locale, typeof emojiData | (() => Promise<{ default: typeof emojiData }>)>> = {
+// 先読み済みの言語データは同期オブジェクトとしてそのまま渡し、開いた瞬間の「Loading emoji…」待ちを無くす。
+type EmojiDataset = typeof emojiData;
+type EmojiDatasetLoader = () => Promise<{ default: EmojiDataset }>;
+
+const loadedEmojiData = new Map<Locale, EmojiDataset>([["en", emojiData]]);
+const pendingEmojiData = new Map<Locale, Promise<{ default: EmojiDataset }>>();
+
+function cachedEmojiLoader(locale: Locale, load: EmojiDatasetLoader): EmojiDatasetLoader {
+  return () => {
+    const hit = loadedEmojiData.get(locale);
+    if (hit) return Promise.resolve({ default: hit });
+    let inflight = pendingEmojiData.get(locale);
+    if (!inflight) {
+      inflight = load()
+        .then((mod) => {
+          loadedEmojiData.set(locale, mod.default);
+          pendingEmojiData.delete(locale);
+          return mod;
+        })
+        .catch((error) => {
+          pendingEmojiData.delete(locale);
+          throw error;
+        });
+      pendingEmojiData.set(locale, inflight);
+    }
+    return inflight;
+  };
+}
+
+const EMOJI_DATA: Partial<Record<Locale, EmojiDataset | EmojiDatasetLoader>> = {
   en: emojiData,
-  zh: () => import("emoji-picker-react/data/emojis-zh"),
-  "zh-Hant": () => import("emoji-picker-react/data/emojis-zh-hant"),
-  ja: () => import("emoji-picker-react/data/emojis-ja"),
-  ko: () => import("emoji-picker-react/data/emojis-ko"),
-  es: () => import("emoji-picker-react/data/emojis-es"),
-  fr: () => import("emoji-picker-react/data/emojis-fr"),
-  de: () => import("emoji-picker-react/data/emojis-de"),
-  "pt-BR": () => import("emoji-picker-react/data/emojis-pt"),
-  it: () => import("emoji-picker-react/data/emojis-it"),
-  vi: () => import("emoji-picker-react/data/emojis-vi"),
-  th: () => import("emoji-picker-react/data/emojis-th"),
-  hi: () => import("emoji-picker-react/data/emojis-hi"),
-  ru: () => import("emoji-picker-react/data/emojis-ru"),
+  zh: cachedEmojiLoader("zh", () => import("emoji-picker-react/data/emojis-zh")),
+  "zh-Hant": cachedEmojiLoader("zh-Hant", () => import("emoji-picker-react/data/emojis-zh-hant")),
+  ja: cachedEmojiLoader("ja", () => import("emoji-picker-react/data/emojis-ja")),
+  ko: cachedEmojiLoader("ko", () => import("emoji-picker-react/data/emojis-ko")),
+  es: cachedEmojiLoader("es", () => import("emoji-picker-react/data/emojis-es")),
+  fr: cachedEmojiLoader("fr", () => import("emoji-picker-react/data/emojis-fr")),
+  de: cachedEmojiLoader("de", () => import("emoji-picker-react/data/emojis-de")),
+  "pt-BR": cachedEmojiLoader("pt-BR", () => import("emoji-picker-react/data/emojis-pt")),
+  it: cachedEmojiLoader("it", () => import("emoji-picker-react/data/emojis-it")),
+  vi: cachedEmojiLoader("vi", () => import("emoji-picker-react/data/emojis-vi")),
+  th: cachedEmojiLoader("th", () => import("emoji-picker-react/data/emojis-th")),
+  hi: cachedEmojiLoader("hi", () => import("emoji-picker-react/data/emojis-hi")),
+  ru: cachedEmojiLoader("ru", () => import("emoji-picker-react/data/emojis-ru")),
 };
+
+export async function preloadEmojiLocaleData(locale: Locale): Promise<void> {
+  if (loadedEmojiData.has(locale)) return;
+  const entry = EMOJI_DATA[locale];
+  if (typeof entry !== "function") return;
+  try {
+    await entry();
+  } catch {
+    // 先読み失敗時は次に開いたときに通常どおり読み込む。
+  }
+}
 
 const EMOJI_CATEGORIES = [
   { category: Categories.SUGGESTED, name: msg("Recently used") },
@@ -75,6 +115,7 @@ export default function FullEmojiPicker({ current, removeLabel, onChange, onClos
     skinToneMediumDark: t("Medium-dark skin tone"),
     skinToneDark: t("Dark skin tone"),
   }), [t]);
+  const resolvedEmojiData = useMemo(() => loadedEmojiData.get(locale) ?? EMOJI_DATA[locale] ?? emojiData, [locale]);
   return <div className="full-emoji-picker">
     <div className="notes-picker-bar">
       <span>{t("Emoji")}{current && <span className="emoji-picker-current" aria-label={t("Current emoji")}> {current}</span>}</span>
@@ -85,7 +126,7 @@ export default function FullEmojiPicker({ current, removeLabel, onChange, onClos
     </div>
     <EmojiPicker width="100%" height="var(--emoji-picker-height)" theme={resolvedTheme === "dark" ? Theme.DARK : Theme.LIGHT}
       emojiStyle={EmojiStyle.NATIVE} suggestedEmojisMode={SuggestionMode.RECENT}
-      previewConfig={{ showPreview: false }} emojiData={EMOJI_DATA[locale] ?? emojiData}
+      previewConfig={{ showPreview: false }} emojiData={resolvedEmojiData}
       categories={categories}
       labels={labels}
       onEmojiClick={(item) => { onChange(item.emoji); onClose(); }} />

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { CANVAS_TOO_LARGE, MAX_CANVAS_REQUEST_BYTES, validateCanvasPage } from "@/lib/canvas-document";
+import { readOwnedPage } from "@/lib/canvas-store";
 import { noteApiError } from "@/lib/note-api";
 import { createCanvasPage, createNotePage } from "@/lib/note-create";
 import { NoteValidationError, readNoteRequest, topLevelJsonFields, validateNoteContent } from "@/lib/note-document";
@@ -11,10 +12,13 @@ import { PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
 
+const INCLUDE_PAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
+
 export async function GET(request: Request) {
   try {
     const user = await getOrCreateUser();
-    if (new URL(request.url).searchParams.get("recent") === "1") {
+    const params = new URL(request.url).searchParams;
+    if (params.get("recent") === "1") {
       const pages = await prisma.notePage.findMany({
         where: { userId: user.id, deletedAt: null },
         orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
@@ -23,16 +27,29 @@ export async function GET(request: Request) {
       });
       return NextResponse.json({ pages }, { headers: { "Cache-Control": "no-store" } });
     }
-    const [pages, groups] = await Promise.all([
+    const rawInclude = params.get("include");
+    const hasInclude = rawInclude !== null && rawInclude !== "";
+    const includeId = hasInclude && INCLUDE_PAGE_ID.test(rawInclude) ? rawInclude : null;
+    const [pages, groups, includedPage] = await Promise.all([
       prisma.notePage.findMany({
         where: { userId: user.id, deletedAt: null }, orderBy: [{ position: "asc" }, { createdAt: "desc" }, { id: "desc" }],
         select: PAGE_SUMMARY_SELECT,
       }),
       prisma.noteGroup.findMany({ where: { userId: user.id }, orderBy: [{ position: "asc" }, { createdAt: "asc" }], select: { id: true, name: true, position: true } }),
+      // 同梱ページの読み込み失敗で一覧まで失敗させない：page: null で返し、クライアントは GET /api/pages/:id で読み直す。
+      includeId
+        ? readOwnedPage(user.id, includeId).catch((error: unknown) => {
+            console.error("Could not read the page included with the page list", error);
+            return null;
+          })
+        : Promise.resolve(null),
     ]);
     // kinds は種類ごとに使える機能の表（PAGE_KIND_FEATURES）。Android / iOS はこれで分区・新規作成のメニュー・ページのメニューを決める
     // （網頁は同じ表を直接読む）。サーバーを更新すれば、アプリを出し直さなくても開関が三端そろって切り替わる。
-    return NextResponse.json({ pages, groups, kinds: PAGE_KIND_FEATURES }, { headers: { "Cache-Control": "no-store" } });
+    if (!hasInclude) {
+      return NextResponse.json({ pages, groups, kinds: PAGE_KIND_FEATURES }, { headers: { "Cache-Control": "no-store" } });
+    }
+    return NextResponse.json({ pages, groups, kinds: PAGE_KIND_FEATURES, page: includedPage }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return noteApiError(error); }
 }
 

@@ -14,6 +14,7 @@ import { ProfileSettings } from "@/components/profile-settings";
 import { UserAvatar } from "@/components/user-avatar";
 import { saveProfile, settled, uploadPhoto, useAccount } from "@/lib/account-store";
 import { forgetAccountAppIcon } from "@/lib/app-icon-sync";
+import { notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
 import { settingsButtonStep, settingsDismissStep, settingsHomeTabs, settingsVisibleTabs, type SettingsStep, type SettingsTab } from "@/lib/settings-navigation";
 import { LOCALE_NAMES } from "@/lib/i18n/locale";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
@@ -95,6 +96,7 @@ function DeleteAccount({ disabled, onBusyChange }: { disabled: boolean; onBusyCh
       forgetLocaleChoice();
       // 消したアカウントのアイコンは、この端末に残さない（既定に戻す）。
       forgetAccountAppIcon();
+      notifyOtherTabsIdentityChanged();
       window.location.replace(siteHref(INTRO_HREF));
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not delete your account. Please try again."));
