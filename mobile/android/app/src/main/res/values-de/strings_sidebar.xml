@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ Neues Projekt</string>
     <string name="sb_delete_chat">Chat löschen</string>
     <string name="sb_delete_name_q">„%1$s“ löschen?</string>
-    <string name="sb_project_delete_body">Deine Chats bleiben erhalten und werden zu „Chats“ verschoben.</string>
+    <string name="sb_project_delete_body">„%1$s“ wird gelöscht. Die zugehörigen Chats und Seiten bleiben erhalten und werden aus dem Projekt verschoben. Die Anweisungen und hochgeladenen Dateien werden gelöscht.</string>
     <string name="sb_chat_delete_body">Dadurch wird diese Unterhaltung endgültig gelöscht.</string>
     <string name="sb_rename_chat">Chat umbenennen</string>
     <string name="sb_chat_name">Chatname</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">Wird hochgeladen…</string>
     <string name="sb_upload_file_sub">PDF, Text, Code oder Bild</string>
     <string name="sb_workspace_pages_sub">Notizen, Whiteboards oder Folien</string>
-    <string name="sb_knowledge_empty_hint">Lade Dateien hoch oder verknüpfe Seiten aus dem Arbeitsbereich, damit jeder Chat in diesem Projekt darauf zugreifen kann.</string>
+    <string name="sb_knowledge_empty_hint">Lade Dateien hoch, erstelle Seiten in diesem Projekt oder verknüpfe Seiten aus dem Arbeitsbereich, damit jeder Chat darauf zugreifen kann.</string>
     <string name="sb_file_too_large">Dateien dürfen maximal 4 MB groß sein.</string>
     <string name="sb_project_files_limit">Projekte dürfen höchstens %1$d Dateien enthalten.</string>
     <string name="sb_image_label">Bild</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">Die Datei konnte nicht hochgeladen werden. Bitte versuche es erneut.</string>
     <string name="sb_err_delete_project_file">Die Datei konnte nicht entfernt werden.</string>
     <string name="sb_download_name">%1$s herunterladen</string>
+    <string name="sb_open_project">Projekt öffnen</string>
+    <string name="sb_uploaded_files">Hochgeladene Dateien</string>
+    <string name="sb_pages_in_project">Seiten in diesem Projekt</string>
+    <string name="sb_included_automatically">Automatisch enthalten</string>
+    <string name="sb_linked_from_workspace">Aus Arbeitsbereich verknüpft</string>
+    <string name="sb_always_included">Immer zuerst</string>
+    <string name="sb_in_this_project">In diesem Projekt</string>
+    <string name="sb_knowledge_picker_hint">Seiten in diesem Projekt werden bereits automatisch einbezogen. Wähle bis zu %1$d Seiten, die immer zuerst enthalten sein sollen.</string>
 </resources>

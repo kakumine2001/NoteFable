@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ Proyek baru</string>
     <string name="sb_delete_chat">Hapus chat</string>
     <string name="sb_delete_name_q">Hapus “%1$s”?</string>
-    <string name="sb_project_delete_body">Chat Anda akan tetap disimpan dan dipindahkan ke daftar Chat.</string>
+    <string name="sb_project_delete_body">“%1$s” akan dihapus. Chat dan halaman di dalamnya tetap disimpan dan dikeluarkan dari proyek. Instruksi dan file yang diunggah akan dihapus.</string>
     <string name="sb_chat_delete_body">Tindakan ini akan menghapus percakapan ini secara permanen.</string>
     <string name="sb_rename_chat">Ganti nama chat</string>
     <string name="sb_chat_name">Nama chat</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">Mengunggah…</string>
     <string name="sb_upload_file_sub">PDF, teks, kode, atau gambar</string>
     <string name="sb_workspace_pages_sub">Catatan, papan tulis, atau slide</string>
-    <string name="sb_knowledge_empty_hint">Unggah file atau tautkan halaman Ruang kerja agar setiap chat di proyek ini dapat merujuknya.</string>
+    <string name="sb_knowledge_empty_hint">Unggah file, buat halaman di proyek ini, atau tautkan halaman Ruang kerja agar setiap chat di sini dapat merujuknya.</string>
     <string name="sb_file_too_large">Ukuran file maksimal 4 MB.</string>
     <string name="sb_project_files_limit">Proyek maksimal dapat memiliki %1$d file.</string>
     <string name="sb_image_label">Gambar</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">Tidak dapat mengunggah file. Silakan coba lagi.</string>
     <string name="sb_err_delete_project_file">Tidak dapat menghapus file.</string>
     <string name="sb_download_name">Unduh %1$s</string>
+    <string name="sb_open_project">Buka proyek</string>
+    <string name="sb_uploaded_files">File yang diunggah</string>
+    <string name="sb_pages_in_project">Halaman di proyek ini</string>
+    <string name="sb_included_automatically">Disertakan otomatis</string>
+    <string name="sb_linked_from_workspace">Ditautkan dari Ruang kerja</string>
+    <string name="sb_always_included">Selalu disertakan</string>
+    <string name="sb_in_this_project">Di proyek ini</string>
+    <string name="sb_knowledge_picker_hint">Halaman di proyek ini sudah disertakan secara otomatis. Pilih hingga %1$d halaman agar selalu disertakan lebih dulu.</string>
 </resources>

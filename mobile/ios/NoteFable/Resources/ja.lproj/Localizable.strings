@@ -93,11 +93,8 @@
 "rename_project" = "プロジェクト名を変更";
 "create" = "作成";
 "save" = "保存";
-"delete_project_title" = "プロジェクトを削除しますか？";
 "delete_project" = "プロジェクトを削除";
-"delete_project_body" = "「%1$s」を削除します。ページは削除されず、プロジェクトから外れます。";
 "rename_name" = "「%1$s」の名前を変更";
-"delete_project_name" = "プロジェクト「%1$s」を削除";
 "project_name" = "プロジェクト名";
 "no_project" = "プロジェクトなし";
 "move_note_to" = "「%1$s」の移動先";
@@ -138,7 +135,6 @@
 "err_load_notes" = "ページを読み込めませんでした。";
 "err_create_note" = "ページを作成できませんでした。";
 "err_trash_note" = "ページをゴミ箱に移動できませんでした。";
-"err_group" = "グループを変更できませんでした。";
 "err_trash_request" = "ゴミ箱の操作に失敗しました。もう一度お試しください。";
 "err_trash_load" = "ゴミ箱を読み込めませんでした。";
 "err_save_draft" = "保存できませんでした。下書きは保持されています。";
@@ -607,7 +603,7 @@
 "sb_new_project_plus" = "＋ 新しいプロジェクト";
 "sb_delete_chat" = "チャットを削除";
 "sb_delete_name_q" = "「%1$s」を削除しますか？";
-"sb_project_delete_body" = "チャットは削除されず、チャット一覧に移動します。";
+"sb_project_delete_body" = "「%1$s」を削除します。チャットとページは削除されず、プロジェクトから外れます。指示とアップロードしたファイルは削除されます。";
 "sb_chat_delete_body" = "この会話は完全に削除されます。";
 "sb_rename_chat" = "チャット名を変更";
 "sb_chat_name" = "チャット名";
@@ -664,7 +660,7 @@
 "sb_uploading" = "アップロード中…";
 "sb_upload_file_sub" = "PDF・テキスト・コード・画像";
 "sb_workspace_pages_sub" = "ノート・ホワイトボード・スライド";
-"sb_knowledge_empty_hint" = "ファイルをアップロードするかワークスペースのページを追加すると、このプロジェクト内のすべてのチャットで参照できます。";
+"sb_knowledge_empty_hint" = "ファイルをアップロードするか、このプロジェクトにページを作成・ワークスペースからリンクすると、すべてのチャットで参照できます。";
 "sb_file_too_large" = "ファイルは 4 MB 以下にしてください。";
 "sb_project_files_limit" = "プロジェクトに追加できるファイルは最大 %1$d 件です。";
 "sb_image_label" = "画像";
@@ -673,6 +669,14 @@
 "sb_err_upload_project_file" = "ファイルをアップロードできませんでした。もう一度お試しください。";
 "sb_err_delete_project_file" = "ファイルを削除できませんでした。";
 "sb_download_name" = "%1$s をダウンロード";
+"sb_open_project" = "プロジェクトを開く";
+"sb_uploaded_files" = "アップロードしたファイル";
+"sb_pages_in_project" = "このプロジェクトのページ";
+"sb_included_automatically" = "自動で参照";
+"sb_linked_from_workspace" = "ワークスペースからリンク";
+"sb_always_included" = "常に優先";
+"sb_in_this_project" = "このプロジェクト内";
+"sb_knowledge_picker_hint" = "このプロジェクト内のページはすでに自動で参照されます。常に先頭に含めたいページを最大 %1$d 件まで選べます。";
 
 /* strings_slides.xml */
 "slides_present" = "プレゼンテーション";

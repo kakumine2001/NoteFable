@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ مشروع جديد</string>
     <string name="sb_delete_chat">حذف المحادثة</string>
     <string name="sb_delete_name_q">هل تريد حذف «%1$s»؟</string>
-    <string name="sb_project_delete_body">سيتم الاحتفاظ بمحادثاتك ونقلها إلى «المحادثات».</string>
+    <string name="sb_project_delete_body">سيتم حذف «%1$s». ستُحفظ محادثاته وصفحاته وتُنقل خارج المشروع. سيتم حذف تعليماته والملفات المرفوعة فيه.</string>
     <string name="sb_chat_delete_body">سيؤدي هذا إلى حذف هذه المحادثة نهائياً.</string>
     <string name="sb_rename_chat">إعادة تسمية المحادثة</string>
     <string name="sb_chat_name">اسم المحادثة</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">جارٍ الرفع…</string>
     <string name="sb_upload_file_sub">PDF أو نص أو شيفرة أو صورة</string>
     <string name="sb_workspace_pages_sub">ملاحظات أو ألواح بيضاء أو شرائح</string>
-    <string name="sb_knowledge_empty_hint">ارفع ملفات أو اربط صفحات من مساحة العمل لتتمكن كل محادثة في هذا المشروع من الرجوع إليها.</string>
+    <string name="sb_knowledge_empty_hint">ارفع ملفات، أو أنشئ صفحات في هذا المشروع، أو اربط صفحات من مساحة العمل حتى تتمكن كل محادثة هنا من الرجوع إليها.</string>
     <string name="sb_file_too_large">يجب ألا يتجاوز حجم الملف 4 MB.</string>
     <string name="sb_project_files_limit">يمكن أن يحتوي المشروع على %1$d ملفات كحد أقصى.</string>
     <string name="sb_image_label">صورة</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">تعذر رفع الملف. يرجى المحاولة مرة أخرى.</string>
     <string name="sb_err_delete_project_file">تعذرت إزالة الملف.</string>
     <string name="sb_download_name">تنزيل %1$s</string>
+    <string name="sb_open_project">فتح المشروع</string>
+    <string name="sb_uploaded_files">الملفات المرفوعة</string>
+    <string name="sb_pages_in_project">صفحات هذا المشروع</string>
+    <string name="sb_included_automatically">مضمّنة تلقائيًا</string>
+    <string name="sb_linked_from_workspace">مرتبطة من مساحة العمل</string>
+    <string name="sb_always_included">مضمّنة دائمًا</string>
+    <string name="sb_in_this_project">في هذا المشروع</string>
+    <string name="sb_knowledge_picker_hint">صفحات هذا المشروع مضمّنة تلقائيًا بالفعل. اختر ما يصل إلى %1$d صفحات لتضمينها دائمًا أولًا.</string>
 </resources>

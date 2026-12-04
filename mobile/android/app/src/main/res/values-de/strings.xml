@@ -93,11 +93,8 @@
     <string name="rename_project">Projekt umbenennen</string>
     <string name="create">Erstellen</string>
     <string name="save">Speichern</string>
-    <string name="delete_project_title">Projekt löschen?</string>
     <string name="delete_project">Projekt löschen</string>
-    <string name="delete_project_body">„%1$s“ wird gelöscht. Die zugehörigen Seiten bleiben erhalten und werden aus dem Projekt verschoben.</string>
     <string name="rename_name">„%1$s“ umbenennen</string>
-    <string name="delete_project_name">Projekt „%1$s“ löschen</string>
     <string name="project_name">Projektname</string>
     <string name="no_project">Kein Projekt</string>
     <string name="move_note_to">„%1$s“ verschieben nach</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">Seiten konnten nicht geladen werden.</string>
     <string name="err_create_note">Seite konnte nicht erstellt werden.</string>
     <string name="err_trash_note">Die Seite konnte nicht in den Papierkorb verschoben werden.</string>
-    <string name="err_group">Die Gruppe konnte nicht geändert werden.</string>
     <string name="err_trash_request">Papierkorb-Aktion fehlgeschlagen. Bitte versuche es erneut.</string>
     <string name="err_trash_load">Der Papierkorb konnte nicht geladen werden.</string>
     <string name="err_save_draft">Speichern fehlgeschlagen. Dein Entwurf wurde behalten.</string>

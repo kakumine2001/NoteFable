@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ Nuovo progetto</string>
     <string name="sb_delete_chat">Elimina chat</string>
     <string name="sb_delete_name_q">Eliminare “%1$s”?</string>
-    <string name="sb_project_delete_body">Le tue chat verranno conservate e spostate in Chat.</string>
+    <string name="sb_project_delete_body">“%1$s” verrà eliminato. Le sue chat e pagine verranno conservate e spostate fuori dal progetto. Le sue istruzioni e i file caricati verranno eliminati.</string>
     <string name="sb_chat_delete_body">Questa conversazione verrà eliminata definitivamente.</string>
     <string name="sb_rename_chat">Rinomina chat</string>
     <string name="sb_chat_name">Nome della chat</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">Caricamento…</string>
     <string name="sb_upload_file_sub">PDF, testo, codice o immagine</string>
     <string name="sb_workspace_pages_sub">Note, lavagne o diapositive</string>
-    <string name="sb_knowledge_empty_hint">Carica file o collega pagine dello Spazio così ogni chat del progetto potrà farvi riferimento.</string>
+    <string name="sb_knowledge_empty_hint">Carica file, crea pagine in questo progetto o collega pagine dallo Spazio così ogni chat qui potrà consultarle.</string>
     <string name="sb_file_too_large">I file non devono superare 4 MB.</string>
     <string name="sb_project_files_limit">I progetti possono contenere al massimo %1$d file.</string>
     <string name="sb_image_label">Immagine</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">Impossibile caricare il file. Riprova.</string>
     <string name="sb_err_delete_project_file">Impossibile rimuovere il file.</string>
     <string name="sb_download_name">Scarica %1$s</string>
+    <string name="sb_open_project">Apri progetto</string>
+    <string name="sb_uploaded_files">File caricati</string>
+    <string name="sb_pages_in_project">Pagine in questo progetto</string>
+    <string name="sb_included_automatically">Incluse automaticamente</string>
+    <string name="sb_linked_from_workspace">Collegate dallo Spazio</string>
+    <string name="sb_always_included">Sempre inclusa</string>
+    <string name="sb_in_this_project">In questo progetto</string>
+    <string name="sb_knowledge_picker_hint">Le pagine di questo progetto sono già incluse automaticamente. Seleziona fino a %1$d pagine da includere sempre per prime.</string>
 </resources>

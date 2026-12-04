@@ -93,11 +93,8 @@
     <string name="rename_project">프로젝트 이름 변경</string>
     <string name="create">만들기</string>
     <string name="save">저장</string>
-    <string name="delete_project_title">프로젝트를 삭제할까요?</string>
     <string name="delete_project">프로젝트 삭제</string>
-    <string name="delete_project_body">“%1$s” 프로젝트가 삭제됩니다. 프로젝트 안의 페이지는 유지되며 프로젝트 밖으로 이동됩니다.</string>
     <string name="rename_name">‘%1$s’ 이름 변경</string>
-    <string name="delete_project_name">‘%1$s’ 프로젝트 삭제</string>
     <string name="project_name">프로젝트 이름</string>
     <string name="no_project">프로젝트 없음</string>
     <string name="move_note_to">“%1$s” 이동 위치</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">페이지를 불러오지 못했어요.</string>
     <string name="err_create_note">페이지를 만들지 못했어요.</string>
     <string name="err_trash_note">페이지를 휴지통으로 이동하지 못했어요.</string>
-    <string name="err_group">프로젝트를 변경하지 못했어요.</string>
     <string name="err_trash_request">휴지통 요청에 실패했어요. 다시 시도해 주세요.</string>
     <string name="err_trash_load">휴지통을 불러오지 못했어요.</string>
     <string name="err_save_draft">저장하지 못했어요. 임시 저장본은 유지됩니다.</string>

@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ Nouveau projet</string>
     <string name="sb_delete_chat">Supprimer la discussion</string>
     <string name="sb_delete_name_q">Supprimer « %1$s » ?</string>
-    <string name="sb_project_delete_body">Vos discussions seront conservées et déplacées dans Discussions.</string>
+    <string name="sb_project_delete_body">« %1$s » sera supprimé. Ses discussions et ses pages seront conservées et retirées du projet. Ses instructions et ses fichiers importés seront supprimés.</string>
     <string name="sb_chat_delete_body">Cette discussion sera supprimée définitivement.</string>
     <string name="sb_rename_chat">Renommer la discussion</string>
     <string name="sb_chat_name">Nom de la discussion</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">Importation…</string>
     <string name="sb_upload_file_sub">PDF, texte, code ou image</string>
     <string name="sb_workspace_pages_sub">Notes, tableaux blancs ou diapositives</string>
-    <string name="sb_knowledge_empty_hint">Importez des fichiers ou liez des pages de l’Espace afin que chaque discussion de ce projet puisse s’y référer.</string>
+    <string name="sb_knowledge_empty_hint">Importez des fichiers, créez des pages dans ce projet ou liez des pages de l’Espace pour que chaque chat puisse s’y référer.</string>
     <string name="sb_file_too_large">Les fichiers ne doivent pas dépasser 4 MB.</string>
     <string name="sb_project_files_limit">Un projet peut contenir au maximum %1$d fichiers.</string>
     <string name="sb_image_label">Image</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">Impossible d’importer le fichier. Veuillez réessayer.</string>
     <string name="sb_err_delete_project_file">Impossible de supprimer le fichier.</string>
     <string name="sb_download_name">Télécharger %1$s</string>
+    <string name="sb_open_project">Ouvrir le projet</string>
+    <string name="sb_uploaded_files">Fichiers importés</string>
+    <string name="sb_pages_in_project">Pages de ce projet</string>
+    <string name="sb_included_automatically">Incluses automatiquement</string>
+    <string name="sb_linked_from_workspace">Liées depuis l’Espace</string>
+    <string name="sb_always_included">Toujours incluse</string>
+    <string name="sb_in_this_project">Dans ce projet</string>
+    <string name="sb_knowledge_picker_hint">Les pages de ce projet sont déjà incluses automatiquement. Sélectionnez jusqu’à %1$d pages à toujours inclure en priorité.</string>
 </resources>

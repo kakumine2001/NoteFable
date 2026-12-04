@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ โปรเจกต์ใหม่</string>
     <string name="sb_delete_chat">ลบแชท</string>
     <string name="sb_delete_name_q">ลบ “%1$s” หรือไม่?</string>
-    <string name="sb_project_delete_body">แชทของคุณจะยังคงอยู่และถูกย้ายไปยังรายการแชท</string>
+    <string name="sb_project_delete_body">ระบบจะลบ “%1$s” โดยแชทและหน้าข้างในจะยังคงอยู่และถูกย้ายออกจากโปรเจกต์ ส่วนคำสั่งและไฟล์ที่อัปโหลดจะถูกลบ</string>
     <string name="sb_chat_delete_body">การดำเนินการนี้จะลบการสนทนานี้อย่างถาวร</string>
     <string name="sb_rename_chat">เปลี่ยนชื่อแชท</string>
     <string name="sb_chat_name">ชื่อแชท</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">กำลังอัปโหลด…</string>
     <string name="sb_upload_file_sub">PDF, ข้อความ, โค้ด หรือรูปภาพ</string>
     <string name="sb_workspace_pages_sub">โน้ต, ไวต์บอร์ด หรือสไลด์</string>
-    <string name="sb_knowledge_empty_hint">อัปโหลดไฟล์หรือเชื่อมโยงหน้าจากพื้นที่ทำงาน เพื่อให้ทุกแชทในโปรเจกต์นี้อ้างอิงได้</string>
+    <string name="sb_knowledge_empty_hint">อัปโหลดไฟล์ สร้างหน้าในโปรเจกต์นี้ หรือลิงก์หน้าจากพื้นที่ทำงานเพื่อให้ทุกแชตที่นี่ใช้อ้างอิงได้</string>
     <string name="sb_file_too_large">ไฟล์ต้องมีขนาดไม่เกิน 4 MB</string>
     <string name="sb_project_files_limit">โปรเจกต์สามารถมีไฟล์ได้สูงสุด %1$d ไฟล์</string>
     <string name="sb_image_label">รูปภาพ</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">ไม่สามารถอัปโหลดไฟล์ได้ โปรดลองอีกครั้ง</string>
     <string name="sb_err_delete_project_file">ไม่สามารถลบไฟล์ได้</string>
     <string name="sb_download_name">ดาวน์โหลด %1$s</string>
+    <string name="sb_open_project">เปิดโปรเจกต์</string>
+    <string name="sb_uploaded_files">ไฟล์ที่อัปโหลด</string>
+    <string name="sb_pages_in_project">หน้าในโปรเจกต์นี้</string>
+    <string name="sb_included_automatically">รวมไว้ให้อัตโนมัติ</string>
+    <string name="sb_linked_from_workspace">ลิงก์จากพื้นที่ทำงาน</string>
+    <string name="sb_always_included">รวมไว้ก่อนเสมอ</string>
+    <string name="sb_in_this_project">อยู่ในโปรเจกต์นี้</string>
+    <string name="sb_knowledge_picker_hint">หน้าในโปรเจกต์นี้ถูกรวมไว้ให้อัตโนมัติอยู่แล้ว เลือกได้สูงสุด %1$d หน้าเพื่อให้รวมไว้ก่อนเสมอ</string>
 </resources>

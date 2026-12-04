@@ -93,11 +93,8 @@
     <string name="rename_project">เปลี่ยนชื่อโปรเจกต์</string>
     <string name="create">สร้าง</string>
     <string name="save">บันทึก</string>
-    <string name="delete_project_title">ลบโปรเจกต์หรือไม่?</string>
     <string name="delete_project">ลบโปรเจกต์</string>
-    <string name="delete_project_body">ระบบจะลบ “%1$s” โดยหน้าข้างในจะยังคงอยู่และถูกย้ายออกจากโปรเจกต์</string>
     <string name="rename_name">เปลี่ยนชื่อ %1$s</string>
-    <string name="delete_project_name">ลบโปรเจกต์ %1$s</string>
     <string name="project_name">ชื่อโปรเจกต์</string>
     <string name="no_project">ไม่มีโปรเจกต์</string>
     <string name="move_note_to">ย้าย “%1$s” ไปยัง</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">โหลดหน้าไม่สำเร็จ</string>
     <string name="err_create_note">สร้างหน้าไม่สำเร็จ</string>
     <string name="err_trash_note">ย้ายหน้าไปที่ถังขยะไม่สำเร็จ</string>
-    <string name="err_group">ไม่สามารถเปลี่ยนโปรเจกต์ได้</string>
     <string name="err_trash_request">การดำเนินการกับถังขยะล้มเหลว กรุณาลองอีกครั้ง</string>
     <string name="err_trash_load">ไม่สามารถโหลดถังขยะได้</string>
     <string name="err_save_draft">บันทึกไม่สำเร็จ แต่ระบบเก็บฉบับร่างของคุณไว้แล้ว</string>

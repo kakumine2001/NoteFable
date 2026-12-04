@@ -93,11 +93,8 @@
     <string name="rename_project">Rinomina progetto</string>
     <string name="create">Crea</string>
     <string name="save">Salva</string>
-    <string name="delete_project_title">Eliminare il progetto?</string>
     <string name="delete_project">Elimina progetto</string>
-    <string name="delete_project_body">“%1$s” verrà eliminato. Le sue pagine verranno conservate e spostate fuori dal progetto.</string>
     <string name="rename_name">Rinomina “%1$s”</string>
-    <string name="delete_project_name">Elimina il progetto %1$s</string>
     <string name="project_name">Nome del progetto</string>
     <string name="no_project">Nessun progetto</string>
     <string name="move_note_to">Sposta “%1$s” in</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">Impossibile caricare le pagine.</string>
     <string name="err_create_note">Impossibile creare la pagina.</string>
     <string name="err_trash_note">Impossibile spostare la pagina nel Cestino.</string>
-    <string name="err_group">Impossibile cambiare il progetto.</string>
     <string name="err_trash_request">Operazione nel cestino non riuscita. Riprova.</string>
     <string name="err_trash_load">Impossibile caricare il cestino.</string>
     <string name="err_save_draft">Salvataggio non riuscito. La bozza è stata conservata.</string>

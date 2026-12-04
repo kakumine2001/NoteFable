@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ Novo projeto</string>
     <string name="sb_delete_chat">Excluir chat</string>
     <string name="sb_delete_name_q">Excluir “%1$s”?</string>
-    <string name="sb_project_delete_body">Seus chats serão mantidos e movidos para Chats.</string>
+    <string name="sb_project_delete_body">“%1$s” será excluído. Os chats e páginas dele serão mantidos e sairão do projeto. As instruções e os arquivos enviados serão excluídos.</string>
     <string name="sb_chat_delete_body">Isso excluirá permanentemente esta conversa.</string>
     <string name="sb_rename_chat">Renomear chat</string>
     <string name="sb_chat_name">Nome do chat</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">Enviando…</string>
     <string name="sb_upload_file_sub">PDF, texto, código ou imagem</string>
     <string name="sb_workspace_pages_sub">Notas, quadros brancos ou slides</string>
-    <string name="sb_knowledge_empty_hint">Envie arquivos ou vincule páginas do Espaço para que todos os chats deste projeto possam consultá-los.</string>
+    <string name="sb_knowledge_empty_hint">Envie arquivos, crie páginas neste projeto ou vincule páginas do Espaço para que cada chat possa consultá-las.</string>
     <string name="sb_file_too_large">Os arquivos devem ter no máximo 4 MB.</string>
     <string name="sb_project_files_limit">Os projetos podem ter no máximo %1$d arquivos.</string>
     <string name="sb_image_label">Imagem</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">Não foi possível enviar o arquivo. Tente novamente.</string>
     <string name="sb_err_delete_project_file">Não foi possível remover o arquivo.</string>
     <string name="sb_download_name">Baixar %1$s</string>
+    <string name="sb_open_project">Abrir projeto</string>
+    <string name="sb_uploaded_files">Arquivos enviados</string>
+    <string name="sb_pages_in_project">Páginas neste projeto</string>
+    <string name="sb_included_automatically">Incluídas automaticamente</string>
+    <string name="sb_linked_from_workspace">Vinculadas do Espaço</string>
+    <string name="sb_always_included">Sempre incluída</string>
+    <string name="sb_in_this_project">Neste projeto</string>
+    <string name="sb_knowledge_picker_hint">As páginas deste projeto já são incluídas automaticamente. Selecione até %1$d páginas para incluir sempre primeiro.</string>
 </resources>

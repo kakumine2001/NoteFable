@@ -93,11 +93,8 @@
     <string name="rename_project">Renomear projeto</string>
     <string name="create">Criar</string>
     <string name="save">Salvar</string>
-    <string name="delete_project_title">Excluir projeto?</string>
     <string name="delete_project">Excluir projeto</string>
-    <string name="delete_project_body">“%1$s” será excluído. As páginas dele serão mantidas e sairão do projeto.</string>
     <string name="rename_name">Renomear %1$s</string>
-    <string name="delete_project_name">Excluir projeto %1$s</string>
     <string name="project_name">Nome do projeto</string>
     <string name="no_project">Sem projeto</string>
     <string name="move_note_to">Mover “%1$s” para</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">Falha ao carregar as páginas.</string>
     <string name="err_create_note">Falha ao criar a página.</string>
     <string name="err_trash_note">Falha ao mover a página para a Lixeira.</string>
-    <string name="err_group">Não foi possível alterar o projeto.</string>
     <string name="err_trash_request">Falha na operação da lixeira. Tente novamente.</string>
     <string name="err_trash_load">Não foi possível carregar a lixeira.</string>
     <string name="err_save_draft">Falha ao salvar. Seu rascunho foi mantido.</string>

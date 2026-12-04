@@ -337,7 +337,6 @@ export const zhHant: Record<string, string> = {
   "Could not capture the selected sketch. Try again.": "無法匯出所選草圖，請重試。",
   "Could not capture the whiteboard.": "無法生成白板快照。",
   "Could not change language. Please try again.": "無法切換語言，請重試。",
-  "Could not change the group.": "無法修改專案。",
   "Could not change the icon. Try again.": "無法更換圖示，請重試。",
   "Could not complete the purchase. Please try again.": "無法完成購買，請重試。",
   "Could not confirm your purchase. Please try again.": "無法確認你的購買，請重試。",
@@ -469,7 +468,6 @@ export const zhHant: Record<string, string> = {
   "Delete permanently": "永久刪除",
   "Delete point": "刪除要點",
   "Delete project": "刪除專案",
-  "Delete project {name}": "刪除專案 {name}",
   "Delete project?": "刪除專案？",
   "Delete slide": "刪除這一頁",
   "Delete “{name}”?": "刪除“{name}”？",
@@ -1805,7 +1803,6 @@ export const zhHant: Record<string, string> = {
   "“{name}” is empty. Choose a file with content.": "“{name}”是空檔案。請選擇有內容的檔案。",
   "“{name}” is not supported. Choose PNG, JPEG, WEBP, PDF or a text file.": "不支援“{name}”。請選擇 PNG、JPEG、WEBP、PDF 或文本檔案。",
   "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "將刪除“{name}”。其中的聊天和頁面會保留，並移出此專案。它的指示和上傳的檔案將被刪除。",
-  "“{name}” will be deleted. Its pages are kept and move out of the project.": "將刪除“{name}”。其中的頁面會保留，並移出此專案。",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "將把“{title}”移到回收站，可在 {count} 天內恢復。",
   "＋ New project": "＋ 新建專案",
 };

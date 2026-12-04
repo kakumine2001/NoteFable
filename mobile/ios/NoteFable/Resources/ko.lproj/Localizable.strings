@@ -93,11 +93,8 @@
 "rename_project" = "프로젝트 이름 변경";
 "create" = "만들기";
 "save" = "저장";
-"delete_project_title" = "프로젝트를 삭제할까요?";
 "delete_project" = "프로젝트 삭제";
-"delete_project_body" = "“%1$s” 프로젝트가 삭제됩니다. 프로젝트 안의 페이지는 유지되며 프로젝트 밖으로 이동됩니다.";
 "rename_name" = "‘%1$s’ 이름 변경";
-"delete_project_name" = "‘%1$s’ 프로젝트 삭제";
 "project_name" = "프로젝트 이름";
 "no_project" = "프로젝트 없음";
 "move_note_to" = "“%1$s” 이동 위치";
@@ -138,7 +135,6 @@
 "err_load_notes" = "페이지를 불러오지 못했어요.";
 "err_create_note" = "페이지를 만들지 못했어요.";
 "err_trash_note" = "페이지를 휴지통으로 이동하지 못했어요.";
-"err_group" = "프로젝트를 변경하지 못했어요.";
 "err_trash_request" = "휴지통 요청에 실패했어요. 다시 시도해 주세요.";
 "err_trash_load" = "휴지통을 불러오지 못했어요.";
 "err_save_draft" = "저장하지 못했어요. 임시 저장본은 유지됩니다.";
@@ -607,7 +603,7 @@
 "sb_new_project_plus" = "＋ 새 프로젝트";
 "sb_delete_chat" = "채팅 삭제";
 "sb_delete_name_q" = "“%1$s” 삭제할까요?";
-"sb_project_delete_body" = "채팅은 삭제되지 않고 채팅 목록으로 이동됩니다.";
+"sb_project_delete_body" = "“%1$s” 프로젝트가 삭제됩니다. 프로젝트 안의 채팅과 페이지는 유지되며 프로젝트 밖으로 이동됩니다. 지침과 업로드한 파일은 삭제됩니다.";
 "sb_chat_delete_body" = "이 대화는 영구 삭제됩니다.";
 "sb_rename_chat" = "채팅 이름 변경";
 "sb_chat_name" = "채팅 이름";
@@ -664,7 +660,7 @@
 "sb_uploading" = "업로드 중…";
 "sb_upload_file_sub" = "PDF, 텍스트, 코드 또는 이미지";
 "sb_workspace_pages_sub" = "노트, 화이트보드 또는 슬라이드";
-"sb_knowledge_empty_hint" = "파일을 업로드하거나 워크스페이스 페이지를 연결하면 이 프로젝트의 모든 채팅에서 참고할 수 있습니다.";
+"sb_knowledge_empty_hint" = "파일을 업로드하거나 이 프로젝트에 페이지를 만들고 워크스페이스 페이지를 연결하면 모든 채팅에서 참고할 수 있어요.";
 "sb_file_too_large" = "파일은 4 MB 이하여야 해요.";
 "sb_project_files_limit" = "프로젝트에는 파일을 최대 %1$d개까지 추가할 수 있습니다.";
 "sb_image_label" = "이미지";
@@ -673,6 +669,14 @@
 "sb_err_upload_project_file" = "파일을 업로드하지 못했습니다. 다시 시도해 주세요.";
 "sb_err_delete_project_file" = "파일을 삭제하지 못했습니다.";
 "sb_download_name" = "%1$s 다운로드";
+"sb_open_project" = "프로젝트 열기";
+"sb_uploaded_files" = "업로드한 파일";
+"sb_pages_in_project" = "이 프로젝트의 페이지";
+"sb_included_automatically" = "자동 포함";
+"sb_linked_from_workspace" = "워크스페이스에서 연결됨";
+"sb_always_included" = "항상 우선 포함";
+"sb_in_this_project" = "이 프로젝트에 있음";
+"sb_knowledge_picker_hint" = "이 프로젝트의 페이지는 이미 자동으로 포함됩니다. 항상 먼저 포함할 페이지를 최대 %1$d개까지 선택하세요.";
 
 /* strings_slides.xml */
 "slides_present" = "발표";

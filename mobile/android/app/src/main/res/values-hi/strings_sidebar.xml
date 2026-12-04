@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ नया प्रोजेक्ट</string>
     <string name="sb_delete_chat">चैट हटाएँ</string>
     <string name="sb_delete_name_q">“%1$s” हटाएँ?</string>
-    <string name="sb_project_delete_body">आपकी चैट सुरक्षित रहेंगी और चैट सूची में चली जाएँगी।</string>
+    <string name="sb_project_delete_body">“%1$s” हटा दिया जाएगा। इसकी चैट और पेज सुरक्षित रहेंगे और प्रोजेक्ट से बाहर आ जाएँगे। इसके निर्देश और अपलोड की गई फ़ाइलें हटा दी जाएँगी।</string>
     <string name="sb_chat_delete_body">इससे यह बातचीत हमेशा के लिए हटा दी जाएगी।</string>
     <string name="sb_rename_chat">चैट का नाम बदलें</string>
     <string name="sb_chat_name">चैट का नाम</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">अपलोड हो रहा है…</string>
     <string name="sb_upload_file_sub">PDF, टेक्स्ट, कोड या इमेज</string>
     <string name="sb_workspace_pages_sub">नोट्स, व्हाइटबोर्ड या स्लाइड्स</string>
-    <string name="sb_knowledge_empty_hint">फ़ाइलें अपलोड करें या वर्कस्पेस पेज लिंक करें ताकि इस प्रोजेक्ट की हर चैट उनका संदर्भ ले सके।</string>
+    <string name="sb_knowledge_empty_hint">फ़ाइलें अपलोड करें, इस प्रोजेक्ट में पेज बनाएँ, या वर्कस्पेस पेज लिंक करें ताकि यहाँ की हर चैट उनका संदर्भ ले सके।</string>
     <string name="sb_file_too_large">फ़ाइलें 4 MB या उससे छोटी होनी चाहिए।</string>
     <string name="sb_project_files_limit">प्रोजेक्ट में अधिकतम %1$d फ़ाइलें हो सकती हैं।</string>
     <string name="sb_image_label">इमेज</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">फ़ाइल अपलोड नहीं हो सकी। कृपया फिर से प्रयास करें।</string>
     <string name="sb_err_delete_project_file">फ़ाइल हटाई नहीं जा सकी।</string>
     <string name="sb_download_name">%1$s डाउनलोड करें</string>
+    <string name="sb_open_project">प्रोजेक्ट खोलें</string>
+    <string name="sb_uploaded_files">अपलोड की गई फ़ाइलें</string>
+    <string name="sb_pages_in_project">इस प्रोजेक्ट के पेज</string>
+    <string name="sb_included_automatically">अपने-आप शामिल</string>
+    <string name="sb_linked_from_workspace">वर्कस्पेस से लिंक किए गए</string>
+    <string name="sb_always_included">हमेशा शामिल</string>
+    <string name="sb_in_this_project">इस प्रोजेक्ट में</string>
+    <string name="sb_knowledge_picker_hint">इस प्रोजेक्ट के पेज पहले से ही अपने-आप शामिल होते हैं। हमेशा सबसे पहले शामिल करने के लिए अधिकतम %1$d पेज चुनें।</string>
 </resources>

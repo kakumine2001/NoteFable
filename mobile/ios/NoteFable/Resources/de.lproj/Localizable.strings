@@ -93,11 +93,8 @@
 "rename_project" = "Projekt umbenennen";
 "create" = "Erstellen";
 "save" = "Speichern";
-"delete_project_title" = "Projekt löschen?";
 "delete_project" = "Projekt löschen";
-"delete_project_body" = "„%1$s“ wird gelöscht. Die zugehörigen Seiten bleiben erhalten und werden aus dem Projekt verschoben.";
 "rename_name" = "„%1$s“ umbenennen";
-"delete_project_name" = "Projekt „%1$s“ löschen";
 "project_name" = "Projektname";
 "no_project" = "Kein Projekt";
 "move_note_to" = "„%1$s“ verschieben nach";
@@ -138,7 +135,6 @@
 "err_load_notes" = "Seiten konnten nicht geladen werden.";
 "err_create_note" = "Seite konnte nicht erstellt werden.";
 "err_trash_note" = "Die Seite konnte nicht in den Papierkorb verschoben werden.";
-"err_group" = "Die Gruppe konnte nicht geändert werden.";
 "err_trash_request" = "Papierkorb-Aktion fehlgeschlagen. Bitte versuche es erneut.";
 "err_trash_load" = "Der Papierkorb konnte nicht geladen werden.";
 "err_save_draft" = "Speichern fehlgeschlagen. Dein Entwurf wurde behalten.";
@@ -607,7 +603,7 @@
 "sb_new_project_plus" = "＋ Neues Projekt";
 "sb_delete_chat" = "Chat löschen";
 "sb_delete_name_q" = "„%1$s“ löschen?";
-"sb_project_delete_body" = "Deine Chats bleiben erhalten und werden zu „Chats“ verschoben.";
+"sb_project_delete_body" = "„%1$s“ wird gelöscht. Die zugehörigen Chats und Seiten bleiben erhalten und werden aus dem Projekt verschoben. Die Anweisungen und hochgeladenen Dateien werden gelöscht.";
 "sb_chat_delete_body" = "Dadurch wird diese Unterhaltung endgültig gelöscht.";
 "sb_rename_chat" = "Chat umbenennen";
 "sb_chat_name" = "Chatname";
@@ -664,7 +660,7 @@
 "sb_uploading" = "Wird hochgeladen…";
 "sb_upload_file_sub" = "PDF, Text, Code oder Bild";
 "sb_workspace_pages_sub" = "Notizen, Whiteboards oder Folien";
-"sb_knowledge_empty_hint" = "Lade Dateien hoch oder verknüpfe Seiten aus dem Arbeitsbereich, damit jeder Chat in diesem Projekt darauf zugreifen kann.";
+"sb_knowledge_empty_hint" = "Lade Dateien hoch, erstelle Seiten in diesem Projekt oder verknüpfe Seiten aus dem Arbeitsbereich, damit jeder Chat darauf zugreifen kann.";
 "sb_file_too_large" = "Dateien dürfen maximal 4 MB groß sein.";
 "sb_project_files_limit" = "Projekte dürfen höchstens %1$d Dateien enthalten.";
 "sb_image_label" = "Bild";
@@ -673,6 +669,14 @@
 "sb_err_upload_project_file" = "Die Datei konnte nicht hochgeladen werden. Bitte versuche es erneut.";
 "sb_err_delete_project_file" = "Die Datei konnte nicht entfernt werden.";
 "sb_download_name" = "%1$s herunterladen";
+"sb_open_project" = "Projekt öffnen";
+"sb_uploaded_files" = "Hochgeladene Dateien";
+"sb_pages_in_project" = "Seiten in diesem Projekt";
+"sb_included_automatically" = "Automatisch enthalten";
+"sb_linked_from_workspace" = "Aus Arbeitsbereich verknüpft";
+"sb_always_included" = "Immer zuerst";
+"sb_in_this_project" = "In diesem Projekt";
+"sb_knowledge_picker_hint" = "Seiten in diesem Projekt werden bereits automatisch einbezogen. Wähle bis zu %1$d Seiten, die immer zuerst enthalten sein sollen.";
 
 /* strings_slides.xml */
 "slides_present" = "Präsentieren";

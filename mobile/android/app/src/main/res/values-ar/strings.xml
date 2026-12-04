@@ -93,11 +93,8 @@
     <string name="rename_project">إعادة تسمية المشروع</string>
     <string name="create">إنشاء</string>
     <string name="save">حفظ</string>
-    <string name="delete_project_title">هل تريد حذف المشروع؟</string>
     <string name="delete_project">حذف المشروع</string>
-    <string name="delete_project_body">سيتم حذف «%1$s». ستُحفظ صفحاته وتُنقل خارج المشروع.</string>
     <string name="rename_name">إعادة تسمية «%1$s»</string>
-    <string name="delete_project_name">حذف المشروع «%1$s»</string>
     <string name="project_name">اسم المشروع</string>
     <string name="no_project">بدون مشروع</string>
     <string name="move_note_to">نقل «%1$s» إلى</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">تعذّر تحميل الصفحات.</string>
     <string name="err_create_note">تعذّر إنشاء الصفحة.</string>
     <string name="err_trash_note">تعذّر نقل الصفحة إلى سلة المهملات.</string>
-    <string name="err_group">تعذّر تغيير المشروع.</string>
     <string name="err_trash_request">فشل طلب سلة المهملات. يرجى المحاولة مرة أخرى.</string>
     <string name="err_trash_load">تعذّر تحميل سلة المهملات.</string>
     <string name="err_save_draft">تعذّر الحفظ. تم الاحتفاظ بمسودتك.</string>

@@ -93,11 +93,8 @@
     <string name="rename_project">Ganti nama proyek</string>
     <string name="create">Buat</string>
     <string name="save">Simpan</string>
-    <string name="delete_project_title">Hapus proyek?</string>
     <string name="delete_project">Hapus proyek</string>
-    <string name="delete_project_body">“%1$s” akan dihapus. Halaman di dalamnya tetap disimpan dan dikeluarkan dari proyek.</string>
     <string name="rename_name">Ganti nama %1$s</string>
-    <string name="delete_project_name">Hapus proyek %1$s</string>
     <string name="project_name">Nama proyek</string>
     <string name="no_project">Tanpa proyek</string>
     <string name="move_note_to">Pindahkan “%1$s” ke</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">Gagal memuat halaman.</string>
     <string name="err_create_note">Gagal membuat halaman.</string>
     <string name="err_trash_note">Gagal memindahkan halaman ke Sampah.</string>
-    <string name="err_group">Tidak dapat mengubah proyek.</string>
     <string name="err_trash_request">Permintaan sampah gagal. Silakan coba lagi.</string>
     <string name="err_trash_load">Tidak dapat memuat sampah.</string>
     <string name="err_save_draft">Gagal menyimpan. Draf Anda tetap disimpan.</string>
