@@ -52,13 +52,14 @@ erDiagram
     User ||--o{ Session : owns
     User ||--o{ ChatProject : owns
     ChatProject ||--o{ Session : groups
+    ChatProject ||--o{ NotePage : "owns pages (set null)"
     Session ||--o{ Message : contains
     Message ||--o{ Attachment : has
     User ||--o{ NotePage : owns
     User ||--o{ NoteEmbedding : owns
     User ||--o{ StoredFile : "owns (set null)"
-    User ||--o{ NoteGroup : owns
-    NoteGroup ||--o{ NotePage : groups
+    User ||--o{ NoteGroup : "owns (legacy, Phase 3 drop)"
+    NoteGroup ||--o{ NotePage : "legacy groupId (Phase 3 drop)"
     NotePage ||--o{ NotePage : "sub-pages (set null)"
     User ||--o{ NoteRevision : owns
     NotePage ||--o{ NoteRevision : "history (cascade)"
@@ -147,7 +148,8 @@ erDiagram
         string icon
         string cover
         int coverPosition
-        string groupId FK "nullable"
+        string groupId FK "nullable, legacy (Phase 3 drop)"
+        string projectId FK "nullable, unified ChatProject (set null)"
         string parentId FK "nullable, sub-page of"
         datetime favoritedAt "nullable"
         boolean fullWidth
@@ -208,6 +210,7 @@ erDiagram
         string id PK
         string userId FK
         string name
+        int position "default 0, unified manual order"
         string description "nullable, at most 200 chars"
         string icon "default folder"
         string color "default blue"
@@ -387,11 +390,11 @@ User 1 -> N StoredFile（SetNull）
 
 `version` 从 0 开始，每次保存原子递增。更新条件同时包含页面 ID、当前用户 ID 和预期版本；版本冲突返回 409，防止另一标签页的内容被覆盖。`(userId, updatedAt)` 索引仍保留；页面列表现按 `position` 升序、`createdAt` 降序和 `id` 降序返回。所有页面读写限制在当前用户（匿名设备或已登录账号）。具体保存和草稿恢复流程见 [notes-flow.md](notes-flow.md)。
 
-`deletedAt` 可空（`20261015100000_note_trash_and_revisions` 追加，索引 `(userId, deletedAt)`）。`null` 是正常页面；有值表示页面在 Trash（回收站）里，是软删除：`DELETE /api/pages/:id` 只写 `deletedAt`，不删行，`version`、`position`、`groupId`、正文和封面都原样保留，所以此前“`DELETE` 删除页面行”的说法已不成立。保留期 30 天（常量 `TRASH_RETENTION_DAYS`，定义在 `src/types/notes.ts`，客户端文案与服务端共用）：期限内可由 `POST /api/pages/trash/:id` 把 `deletedAt` 置回 `null` 复原，期限之后复原被拒绝，行由惰性清理永久删除（没有定时任务，规则见下文“保留与级联”和 [notes-flow.md](notes-flow.md)）。复原和放入 Trash 都经 `updateMany`，会刷新 `@updatedAt`，但不增加 `version`。
+`deletedAt` 可空（`20261015100000_note_trash_and_revisions` 追加，索引 `(userId, deletedAt)`）。`null` 是正常页面；有值表示页面在 Trash（回收站）里，是软删除：`DELETE /api/pages/:id` 只写 `deletedAt`，不删行，`version`、`position`、`projectId`、正文和封面都原样保留，所以此前“`DELETE` 删除页面行”的说法已不成立。保留期 30 天（常量 `TRASH_RETENTION_DAYS`，定义在 `src/types/notes.ts`，客户端文案与服务端共用）：期限内可由 `POST /api/pages/trash/:id` 把 `deletedAt` 置回 `null` 复原，期限之后复原被拒绝，行由惰性清理永久删除（没有定时任务，规则见下文“保留与级联”和 [notes-flow.md](notes-flow.md)）。复原和放入 Trash 都经 `updateMany`，会刷新 `@updatedAt`，但不增加 `version`。
 
-**读写规则：** 所有“活着的页面”的读取和写入都必须带 `deletedAt: null`（列表、单页读写、移动分组、重排、搜索、AI 工具、提案适用、页面 AI 面板的 `noteId` 校验、项目参考页面的读取，原生 SQL 里是 `p."deletedAt" IS NULL`）；只有 Trash 相关的接口读取 `deletedAt` 非空的行。新增查询页面的代码时不要漏掉这个条件，否则回收站里的页面会重新出现在列表、搜索或 AI 回答里。上传文件的引用统计（`src/lib/stored-files.ts` 的 `referencedPaths()`）则有意不看 `deletedAt`：Trash 里的页面仍引用它的封面和文件，保留期内不会被回收；页面被永久删除、行消失之后，才按 7 天宽限期释放。
+**读写规则：** 所有“活着的页面”的读取和写入都必须带 `deletedAt: null`（列表、单页读写、移动分组、重排、搜索、AI 工具、提案适用、页面 AI 面板的 `noteId` 校验、项目参考页面与项目内页面的读取，原生 SQL 里是 `p."deletedAt" IS NULL`）；只有 Trash 相关的接口读取 `deletedAt` 非空的行。新增查询页面的代码时不要漏掉这个条件，否则回收站里的页面会重新出现在列表、搜索或 AI 回答里。上传文件的引用统计（`src/lib/stored-files.ts` 的 `referencedPaths()`）则有意不看 `deletedAt`：Trash 里的页面仍引用它的封面和文件，保留期内不会被回收；页面被永久删除、行消失之后，才按 7 天宽限期释放。
 
-`parentId`、`favoritedAt`、`fullWidth`、`smallText`、`font`、`locked`（`20261116000000_note_page_tree_settings` 追加，索引 `(parentId)`）。`parentId` 是自引用外键，指向父页面（子页面），父页面行被永久删除时置空（`SetNull`）；子页面的 `groupId` 与最上位的祖先一致。`favoritedAt` 非空即为收藏。其余四列是页面的显示设置和锁定。这些都是元数据：由专用接口用原生 SQL 写入，不增加 `version`、不刷新 `updatedAt`（与重排相同），子树的查询用 `WITH RECURSIVE`（`src/lib/note-tree-server.ts`）。规则见 [notes-flow.md](notes-flow.md#子页面收藏与页面设置)。
+`parentId`、`favoritedAt`、`fullWidth`、`smallText`、`font`、`locked`（`20261116000000_note_page_tree_settings` 追加，索引 `(parentId)`）。`parentId` 是自引用外键，指向父页面（子页面），父页面行被永久删除时置空（`SetNull`）；子页面的 `projectId` 与最上位的祖先一致。`projectId`（可空，外键指向统一后的 `ChatProject`，`ON DELETE SET NULL`，索引 `(userId, projectId)`，由 `20261204000000_unify_projects` 追加并回填）表示页面所属项目；旧列 `groupId` 在第一阶段保留不动以兼容部署窗口与回滚，新代码不再读写，响应序列化时由 `projectId` 同时投影为 `projectId` 与 `groupId`。`favoritedAt` 非空即为收藏。其余四列是页面的显示设置和锁定。这些都是元数据：由专用接口用原生 SQL 写入，不增加 `version`、不刷新 `updatedAt`（与重排相同），子树的查询用 `WITH RECURSIVE`（`src/lib/note-tree-server.ts`）。规则见 [notes-flow.md](notes-flow.md#子页面收藏与页面设置)。
 
 `aiUpdatedAt`（可空，`20261124000000_page_ai_harness` 追加）是 AI 最后一次写这页内容的时间：适用（含自动应用）AI 提案，或 Create page、画成图（`POST /api/pages/diagram`）、AI 生成幻灯片（`POST /api/pages/slides/deck`）建页时设置，撤销不清除。非空的页面在“…”菜单里显示 “Report AI content”（Google Play 的 AI 生成内容政策），页面摘要（`PAGE_SUMMARY_SELECT`）带着它。
 
@@ -458,9 +461,9 @@ User 1 -> N StoredFile（SetNull）
 
 工作区页面语义搜索的向量索引（`20261122120000_note_embeddings` 新增，`src/lib/note-embeddings.ts`）。按 `NotePage` 的标题和正文拆块（白板 / 幻灯片不读本体，用保存时取出的 `NoteCanvas.segments`；每块最多 1,000 字符、每篇最多 12 块），调用 OpenAI `/embeddings`（默认 `text-embedding-3-small`，支持 `text-embedding-3-small` / `text-embedding-3-large`，512 维）生成 L2 归一化后的小端 `Float32Array` 存入 `BYTEA`（`vector`），不依赖 `pgvector` 扩展。**索引不复制页面正文**：只记录 `blockId` 与 `noteVersion`（生成时的 `NotePage.version`），查询时必须同时满足 `p."deletedAt" IS NULL` 与 `e."noteVersion" = p."version"`，并仅对命中的上位页面实时读取 `NotePage.blocks`（白板 / 幻灯片为 `NoteCanvas.segments`）生成摘录，确保不会泄露已删除或旧版本正文。`contentHash` 为标题与块内容的 SHA-256 前 32 位十六进制，正文未变时只更新 `noteVersion`、不调用外部接口；写入时以 `pg_advisory_xact_lock` 加锁并核对 `NotePage.version`。`(noteId, chunkIndex)` 唯一，索引 `(userId, model, dimensions)` 和 `(noteId)`；`noteId` 与 `userId` 均为 `ON DELETE CASCADE`。Trash 里的笔记保留索引行，复原后无需重建即可命中。
 
-### NoteGroup
+### NoteGroup（旧表，待第三阶段删除）
 
-工作区的单层分组（界面上叫 Projects），笔记、白板、幻灯片都能放。`userId` 关联 `User`，删除用户时级联删除；`position` 决定排列顺序（新分组排在最后），索引 `(userId, position)`。每个用户最多 50 个分组，名称最长 60 字符。`NotePage.groupId` 可空，指向所属分组；删除分组时页面保留并把 `groupId` 置空（`SetNull`），索引 `(userId, groupId)`。移动页面到分组（`PUT /api/pages/:id/group`）会把页面脱离父页面（`parentId = null`）并同步更新整棵子树的 `groupId`，不增加 `version`。
+原工作区的单层分组表（`20261014120000_note_groups` 新增）。#330 第一阶段（`20261204000000_unify_projects`）已把所有 `NoteGroup` 合并或迁入统一的 `ChatProject`，把 `NotePage.groupId` 回填到 `NotePage.projectId`，并把所有服务端与兼容接口切到 `ChatProject` / `NotePage.projectId`。本表与 `NotePage.groupId` 在第一阶段**暂不删除**，以确保 Vercel 部署窗口内仍在运行的旧代码及紧急回滚不会报错；新代码不再读写本表或 `NotePage.groupId`，待第二阶段客户端界面统一上线后再在第三阶段删除。
 
 ### NoteRevision
 
@@ -484,15 +487,17 @@ AI 提出的页面修改或新建提案（AI 操控底座，[chat-flow.md](chat-
 
 ### ChatProject
 
-聊天的独立项目，与工作区的项目（`NoteGroup`）互不影响。字段为 `id`、`userId`、`name`、`description`（可空，最多 200 字符）、`icon`（精选 Lucide 图标白名单，默认 `folder`）、`color`（精选语义色白名单，默认 `blue`）、`pinned`（默认 `false`）、`instructions`、`createdAt`、`updatedAt`（`20261203000000_project_hub_and_files` 追加元信息与文件支持），所有 API 按当前用户限定所有者。项目最多 50 个，名字最多 60 字符；删除项目时会话外键设为 null，聊天和消息保留，参考页面关联行（`ChatProjectNote`）与上传文件记录（`ChatProjectFile`）级联删除（页面本身保留，关联的 `StoredFile` 标记释放进入宽限期清理）。
+**聊天与工作区共用的唯一项目实体**（#330 第一阶段由 `20261204000000_unify_projects` 统一；表名保留 `ChatProject`）。一个项目同时承载会话（`Session.projectId`）、工作区页面（`NotePage.projectId`，笔记 / 白板 / 幻灯片均可，子页面跟随最上位祖先的 `projectId`）、上传文件（`ChatProjectFile`）、外部参考页面（`ChatProjectNote`）与共通指示（`instructions`）。字段为 `id`、`userId`、`name`、`position`（默认 0，统一手动排序，索引 `(userId, position)`）、`description`（可空，最多 200 字符）、`icon`（精选 Lucide 图标白名单，默认 `folder`）、`color`（精选语义色白名单，默认 `blue`）、`pinned`（默认 `false`）、`instructions`、`createdAt`、`updatedAt`，所有 API 按当前用户限定所有者。
+
+聊天与工作区统一按 `pinned DESC, position ASC, createdAt ASC, id ASC` 排序（`PROJECT_ORDER_BY`），新建项目在用户级事务锁（`chat-projects:<userId>`）下追加到末尾（`max(position) + 1`），可通过 `POST /api/chat-projects/reorder` 重排（跨置顶边界时同步调整 `pinned`）。创建上限统一为每用户最多 50 个（`MAX_PROJECTS`；迁移合并后超出 50 个的既有行全部保留，不截断、不报错，仅阻止继续新建），名称最多 60 字符。删除项目（无论经 `DELETE /api/chat-projects/:id` 还是兼容入口 `DELETE /api/pages/groups/:id`）都会通过 `SetNull` 保留会话与页面（变为无项目），级联删除 `ChatProjectNote` 与 `ChatProjectFile` 行，并释放其上传文件对应的 `StoredFile` 进入宽限期清理。
 
 `instructions`（可空 TEXT，`20261015110000_chat_project_context` 追加）是项目的共通指示，作用于项目内所有会话。服务端保存前去掉首尾空白、统一为 `\n` 换行，最多 4,000 字符（`MAX_PROJECT_INSTRUCTIONS`，定义在 `src/types/chat.ts`），除换行、回车、制表符外的控制字符被拒绝；空字符串和 `null` 都存成 `NULL`，所以“有没有指示”只看是不是 `NULL`（`hasInstructions`）。内容是用户自己的指示，原样进入聊天的系统指令（见 [chat-flow.md](chat-flow.md)），列表接口不返回正文，只有详情接口返回。
 
 ### ChatProjectNote
 
-项目选定的参考页面（`20261015110000_chat_project_context` 新增）。主键 `(projectId, noteId)`，`position` 是选择顺序（保存时等于数组下标，也是传给模型的顺序），索引 `(noteId)`。两个外键都是 `ON DELETE CASCADE`：项目被删除，关联行消失；页面被**永久**删除，关联行消失；页面放进 Trash 时关联行保留，但所有读取（项目主页/知识库、侧栏的 `noteCount`、聊天时的上下文加载、保存时的校验）都带 `note.deletedAt: null`，所以 Trash 里的页面不计数、不发给模型，复原后自动回到项目里。
+项目手动关联的**外部参考页面**（`20261015110000_chat_project_context` 新增）。放到项目里面的页面（`NotePage.projectId = projectId`）会自动成为项目知识库的一部分，不需要再写入本表；本表保留给用户额外引用项目之外页面的场景。主键 `(projectId, noteId)`，`position` 是选择顺序（保存时等于数组下标，也是传给模型的顺序），索引 `(noteId)`。两个外键都是 `ON DELETE CASCADE`：项目被删除，关联行消失；页面被**永久**删除，关联行消失；页面放进 Trash 时关联行保留，但所有读取（项目主页/知识库、侧栏的 `noteCount`、聊天时的上下文加载、保存时的校验）都带 `note.deletedAt: null`，所以 Trash 里的页面不计数、不发给模型，复原后自动回到项目里。
 
-每个项目最多 5 篇（`MAX_PROJECT_NOTES`），`PATCH /api/chat-projects/:id` 的 `noteIds` 是**整体替换**：同一事务里先持有 `pg_advisory_xact_lock(hashtext(projectId))`，校验每个 ID 都是自己的活页面，再删除全部旧行并按数组顺序重建；任何一个 ID 无效则什么都不写。页面正文**不复制**到这张表，聊天时每次都从 `NotePage` 重新读取。
+每个项目最多 5 篇（`MAX_PROJECT_NOTES`），`PATCH /api/chat-projects/:id` 的 `noteIds` 是**整体替换**：同一事务里先持有 `pg_advisory_xact_lock(hashtext(projectId))`，校验每个 ID 都是自己的活页面（任一无效整体回滚并返 404），再删除全部旧行并只为不在本项目内（`projectId !== currentProjectId`）的页面重建关联行——对已在本项目内的页面视为一致的空操作（不写冗余行，避免与自动纳入的项目内页面重复）。把页面移入某项目（`setSubtreeGroup`）时，也会在同一事务里删掉该子树指向同一项目的冗余 `ChatProjectNote` 行。页面正文**不复制**到这张表，聊天时每次都从 `NotePage` 重新读取。
 
 ### ChatProjectFile
 
@@ -689,4 +694,6 @@ Schema 变更应同时更新：
 
 聊天行右侧显示三点按钮，置顶/取消置顶、重命名、移动项目和删除确认均在三点菜单内。列表先显示置顶聊天，再显示项目和未分组聊天；同区内按手动 `position` 顺序排列，未手动排序的新聊天先显示；修改内容不会挪动已排好的顺序。`PATCH /api/sessions/[sessionId]` 接受 `title`（1–120 字符）、`pinned`、`projectId`，项目归属同时验证所有者；元数据更新沿用图标的并发时间戳保护。`/api/chat-projects` 与 `/api/chat-projects/[projectId]` 提供项目列表、新建、改名与删除。新增表和字段通过 `20261015000000_chat_projects` 非破坏迁移部署。
 
-`Session.position` 和 `NotePage.position` 由 `20261015001000_manual_list_order` 追加并按此前显示顺序回填。新项目/分组不影响正文结构。`POST /api/sessions/reorder`、`POST /api/pages/reorder` 在用户级事务锁中读取最新完整列表，以目标行确定插入位置，保存全部 `position` 并将移动项放进目标行所属项目/分组（聊天拖入置顶区只改变置顶状态，保留原项目；置顶区内部排序也保留项目归属；页面重排同时把 `parentId` 设为目标行的 `parentId`、同步整棵子树的 `groupId`，并拒绝移到自身子孙旁）。排序 SQL 明确限定 schema 和 userId，参数化行 ID；不触发 Prisma 的 `@updatedAt` 或页面版本更新。
+`20261204000000_unify_projects`（#330 第一阶段，expand/contract 非破坏迁移）为 `ChatProject` 追加 `position`（默认 0）与 `(userId, position)` 索引，为 `NotePage` 追加可空的 `projectId`（外键指向 `ChatProject(id)` `ON DELETE SET NULL`）与 `(userId, projectId)` 索引，并执行幂等 SQL 回填：① 对既有 `ChatProject` 按 `(createdAt ASC, id ASC)` 赋连续 `position`（仅在该用户尚无非零 `position` 时执行，重复运行安全）；② 按同一用户 `lower(btrim(name, E' \t\r\n'))` 去重，把尚无同名 `ChatProject` 的 `NoteGroup` 转成默认外观的新 `ChatProject`（优先复用规范分组的 `id` 以保持客户端缓存 ID 有效，冲突时退回确定性 `prj_<md5>`；多个同名分组归一到最早一个；顺序紧接既有 `ChatProject` 之后并保持原工作区 `position` 顺序；不应用 50 个上限）；③ 将 `NotePage.groupId`（含回收站页面）回填至同用户按规范名匹配到的最早 `ChatProject`（仅填充 `projectId IS NULL` 的行）；④ 清理页面已落入同一项目的冗余 `ChatProjectNote` 行。本迁移不改动或删除 `NoteGroup` 与 `NotePage.groupId`，部署窗口内旧代码与紧急回滚不受影响（第三阶段才会删除旧表旧列）。
+
+`Session.position` 和 `NotePage.position` 由 `20261015001000_manual_list_order` 追加并按此前显示顺序回填。新项目不影响正文结构。`POST /api/sessions/reorder`、`POST /api/pages/reorder` 与 `POST /api/chat-projects/reorder` 在用户级事务锁中读取最新完整列表，以目标行确定插入位置，保存全部 `position` 并同步目标归属（聊天拖入置顶区只改变置顶状态，保留原项目；置顶区内部排序也保留项目归属；页面重排同时把 `parentId` 设为目标行的 `parentId`、同步整棵子树的 `projectId` 并清理冗余的 `ChatProjectNote`，并拒绝移到自身子孙旁；项目重排在跨过置顶区边界时同步更新 `pinned`）。排序 SQL 明确限定 schema 和 userId，参数化行 ID；不触发 Prisma 的 `@updatedAt` 或页面版本更新。
