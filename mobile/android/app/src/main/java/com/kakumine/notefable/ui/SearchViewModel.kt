@@ -50,7 +50,7 @@ data class SearchLoaded(val key: String, val data: SearchResponse?)
 data class SearchUiState(
     val input: String = "",
     val scope: SearchScope = SearchScope.All,
-    /** Chats 标签页的项目筛选；"" 表示全部项目。 */
+    /** 统一项目筛选（适用于 All / Chats / Pages）；"" 表示全部项目。 */
     val projectChoice: String = "",
     /** Notes 标签页的类型筛选（类型的 wire 值，网页 search-dialog 的 kindChoice）；"" 表示全部类型。 */
     val kindChoice: String = "",
@@ -94,8 +94,8 @@ fun orderProjects(projects: List<ChatProjectSummary>, currentProjectId: String?)
  */
 fun SearchUiState.view(projects: List<ChatProjectSummary>, currentProjectId: String?, chatFirst: Boolean, kinds: List<PageKind> = PageKindTable.creatable): SearchView {
     val options = orderProjects(projects, currentProjectId)
-    // 只有 Chats 标签页能筛选；选中的项目已经不在了就退回"全部"。
-    val projectId = if (scope == SearchScope.Chats && options.any { it.id == projectChoice }) projectChoice else ""
+    // 统一项目筛选适用于所有标签页（All / Chats / Pages）；选中的项目已经不在了就退回"全部"。
+    val projectId = if (options.any { it.id == projectChoice }) projectChoice else ""
     // 类型筛选只在 Notes 标签页，能新建的类型有两种以上时（开关关着的类型不出现）。
     val kind = if (scope == SearchScope.Notes && kinds.size > 1 && kinds.any { it.wire == kindChoice }) kindChoice else ""
     val query = input.trim().take(SearchFold.MAX_SEARCH_QUERY_CHARS)

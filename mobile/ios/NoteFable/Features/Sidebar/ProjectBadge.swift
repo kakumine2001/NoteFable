@@ -72,12 +72,14 @@ func projectColorBackground(_ key: String?) -> Color {
 }
 
 enum ProjectBadgeSize {
+    case xs
     case sm
     case md
     case lg
 
     var box: CGFloat {
         switch self {
+        case .xs: return 22
         case .sm: return 26
         case .md: return 38
         case .lg: return 46
@@ -86,6 +88,7 @@ enum ProjectBadgeSize {
 
     var corner: CGFloat {
         switch self {
+        case .xs: return 6
         case .sm: return 8
         case .md: return 11
         case .lg: return 13
@@ -94,6 +97,7 @@ enum ProjectBadgeSize {
 
     var icon: CGFloat {
         switch self {
+        case .xs: return 12
         case .sm: return 14
         case .md: return 19
         case .lg: return 23

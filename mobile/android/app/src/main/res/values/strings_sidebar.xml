@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ New project</string>
     <string name="sb_delete_chat">Delete chat</string>
     <string name="sb_delete_name_q">Delete “%1$s”\?</string>
-    <string name="sb_project_delete_body">Your chats will be kept and moved to Chats.</string>
+    <string name="sb_project_delete_body">“%1$s” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.</string>
     <string name="sb_chat_delete_body">This will permanently delete this conversation.</string>
     <string name="sb_rename_chat">Rename chat</string>
     <string name="sb_chat_name">Chat name</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">Uploading…</string>
     <string name="sb_upload_file_sub">PDF, text, code, or image</string>
     <string name="sb_workspace_pages_sub">Notes, whiteboards, or slides</string>
-    <string name="sb_knowledge_empty_hint">Upload files or link Workspace pages so every chat in this project can reference them.</string>
+    <string name="sb_knowledge_empty_hint">Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.</string>
     <string name="sb_file_too_large">Files must be 4 MB or smaller.</string>
     <string name="sb_project_files_limit">Projects can have at most %1$d files.</string>
     <string name="sb_image_label">Image</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">Could not upload the file. Please try again.</string>
     <string name="sb_err_delete_project_file">Could not remove the file.</string>
     <string name="sb_download_name">Download %1$s</string>
+    <string name="sb_open_project">Open project</string>
+    <string name="sb_uploaded_files">Uploaded files</string>
+    <string name="sb_pages_in_project">Pages in this project</string>
+    <string name="sb_included_automatically">Included automatically</string>
+    <string name="sb_linked_from_workspace">Linked from Workspace</string>
+    <string name="sb_always_included">Always included</string>
+    <string name="sb_in_this_project">In this project</string>
+    <string name="sb_knowledge_picker_hint">Pages in this project are already included automatically. Select up to %1$d pages to always include first.</string>
 </resources>

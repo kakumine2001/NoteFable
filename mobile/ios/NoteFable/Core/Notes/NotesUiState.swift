@@ -1,5 +1,13 @@
 import Foundation
 
+/// 工作区列表的渲染阶段（页面与共享项目列表共同决定）。
+enum WorkspaceLoadPhase: Equatable, Sendable {
+    case loading
+    case error
+    case empty
+    case ready
+}
+
 /// 抽屉和首页在看聊天还是笔记（网页的 Chat / Note 切换）。
 enum Workspace: Equatable, Sendable {
     case chat
@@ -10,7 +18,7 @@ enum Workspace: Equatable, Sendable {
 /// 网络错误这类没有原句的，用 [kind] 对应的网页文案（[notesErrorText]）。
 struct NotesError: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
-        case load, create, trash, trashUnsaved, group, trashLoad, trashAction, unsavedDraft
+        case load, loadProjects, create, trash, trashUnsaved, group, trashLoad, trashAction, unsavedDraft
         /// 导出失败；打开着的这一篇有存不上的草稿，所以不导出（网页 exportPage）。
         case export, exportUnsaved
         /// 导入失败（请求）；选的文件太多 / 不是 Markdown / 单个太大 / 总共太大（网页 importMarkdown 发请求前的检查）。
@@ -128,7 +136,6 @@ struct NotesUiState: Equatable, Sendable {
     var pages: [NotePageSummary] = [] {
         didSet { treeCache = TreeCache() }
     }
-    var groups: [NoteGroupSummary] = []
     /// 还没读到过列表（首次加载中）。
     var loading: Bool = false
     var loaded: Bool = false
@@ -210,6 +217,22 @@ struct NotesUiState: Equatable, Sendable {
         workspace == .notes ? open?.editor : nil
     }
 
+    /// 工作区首页与侧栏的加载阶段：页面与共享项目列表都就绪后才展示完整列表或空态，
+    /// 避免项目未加载或失败时项目内页面静默消失。
+    func workspaceLoadPhase(
+        projects: [ChatProjectSummary],
+        projectsLoaded: Bool,
+        projectsFailed: Bool
+    ) -> WorkspaceLoadPhase {
+        if !projectsLoaded {
+            return (projectsFailed || (!loaded && error != nil)) ? .error : .loading
+        }
+        if !loaded {
+            return error != nil ? .error : .loading
+        }
+        return (pages.isEmpty && projects.isEmpty) ? .empty : .ready
+    }
+
     /// 能新建的类型（网页 creatablePageKinds）：分区、新建菜单、首页的新建按钮只出这些。
     var kinds: [PageKind] { PageKindTable.creatable(in: kindFeatures) }
 
@@ -221,7 +244,11 @@ struct NotesUiState: Equatable, Sendable {
     /// 工作区的分区（网页 workspaceSections，Android `NotesUiState.sections`，#168）：不在项目里的最上层页面按类型分成
     /// 笔记、白板、幻灯片（[kinds] 的顺序），子页面跟着父页面。[WorkspaceSection.count] 含子页面（首页小标题后的数字）。
     var sections: [WorkspaceSection] {
-        let loose = loosePages
+        sections(knownProjectIds: nil)
+    }
+
+    func sections(knownProjectIds: Set<String>?) -> [WorkspaceSection] {
+        let loose = loosePages(knownProjectIds: knownProjectIds)
         let types = kinds
         func size(_ page: NotePageSummary) -> Int { 1 + children(page.id).reduce(0) { $0 + size($1) } }
         return types.map { kind in
@@ -258,29 +285,38 @@ struct NotesUiState: Equatable, Sendable {
         return recentHomePages(filtered, limit: limit)
     }
 
-    private func isLoose(_ page: NotePageSummary) -> Bool {
-        guard let groupId = page.groupId else { return true }
-        return !groups.contains { $0.id == groupId }
+    private func isLoose(_ page: NotePageSummary, knownProjectIds: Set<String>?) -> Bool {
+        guard let projectId = page.resolvedProjectId else { return true }
+        guard let knownProjectIds else { return false }
+        return !knownProjectIds.contains(projectId)
     }
 
-    /// 项目被删后残留的 groupId 也算未分组（网页 notes-sidebar.tsx 的 loose）。只列最上层的页面，子页面缩进在父页面下。
+    /// 项目被删后残留的 projectId 也算无项目（网页 notes-sidebar.tsx 的 loose）。只列最上层的页面，子页面缩进在父页面下。
     var loosePages: [NotePageSummary] {
-        roots.filter(isLoose)
+        loosePages(knownProjectIds: nil)
     }
 
-    /// 未分组的页面数（含子页面），"No project" 标题后的数字。
+    func loosePages(knownProjectIds: Set<String>?) -> [NotePageSummary] {
+        roots.filter { isLoose($0, knownProjectIds: knownProjectIds) }
+    }
+
+    /// 无项目的页面数（含子页面），"No project" 标题后的数字。
     var looseCount: Int {
-        pages.filter(isLoose).count
+        looseCount(knownProjectIds: nil)
+    }
+
+    func looseCount(knownProjectIds: Set<String>?) -> Int {
+        pages.filter { isLoose($0, knownProjectIds: knownProjectIds) }.count
     }
 
     /// 项目里最上层的页面（列表用）。
-    func members(_ groupId: String) -> [NotePageSummary] {
-        roots.filter { $0.groupId == groupId }
+    func members(_ projectId: String) -> [NotePageSummary] {
+        roots.filter { $0.resolvedProjectId == projectId }
     }
 
     /// 项目里的页面数（含子页面），项目标题后的数字。
-    func memberCount(_ groupId: String) -> Int {
-        pages.filter { $0.groupId == groupId }.count
+    func memberCount(_ projectId: String) -> Int {
+        pages.filter { $0.resolvedProjectId == projectId }.count
     }
 
     // 父页面 → 子页面（列表顺序）。父页面不在列表里（回收站等）的子页面当最上层，键是 nil（网页 note-tree.ts 的 childrenByParent）。

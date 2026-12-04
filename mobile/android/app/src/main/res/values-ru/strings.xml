@@ -93,11 +93,8 @@
     <string name="rename_project">Переименовать проект</string>
     <string name="create">Создать</string>
     <string name="save">Сохранить</string>
-    <string name="delete_project_title">Удалить проект?</string>
     <string name="delete_project">Удалить проект</string>
-    <string name="delete_project_body">Проект «%1$s» будет удалён. Страницы сохранятся и будут вынесены из проекта.</string>
     <string name="rename_name">Переименовать «%1$s»</string>
-    <string name="delete_project_name">Удалить проект «%1$s»</string>
     <string name="project_name">Название проекта</string>
     <string name="no_project">Без проекта</string>
     <string name="move_note_to">Переместить «%1$s» в</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">Не удалось загрузить страницы.</string>
     <string name="err_create_note">Не удалось создать страницу.</string>
     <string name="err_trash_note">Не удалось переместить страницу в корзину.</string>
-    <string name="err_group">Не удалось изменить группу.</string>
     <string name="err_trash_request">Не удалось выполнить операцию в корзине. Пожалуйста, попробуйте ещё раз.</string>
     <string name="err_trash_load">Не удалось загрузить корзину.</string>
     <string name="err_save_draft">Не удалось сохранить. Ваш черновик сохранён локально.</string>

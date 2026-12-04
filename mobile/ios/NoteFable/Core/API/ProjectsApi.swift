@@ -35,6 +35,9 @@ protocol ProjectsBackend {
     ) async throws -> ChatProjectFileUploadResponse
 
     func deleteProjectFile(projectId: String, fileId: String) async throws -> ChatProjectSummary?
+
+    /// 拖动排序项目（`POST /api/chat-projects/reorder`）：返回最新顺序（跨置顶分组拖动时也带回 pinned）。
+    func reorderProjects(id: String, targetId: String, after: Bool) async throws -> [ProjectOrderUpdate]
 }
 
 extension ProjectsBackend {
@@ -66,6 +69,10 @@ extension ProjectsBackend {
 
     func deleteProjectFile(projectId: String, fileId: String) async throws -> ChatProjectSummary? {
         nil
+    }
+
+    func reorderProjects(id: String, targetId: String, after: Bool) async throws -> [ProjectOrderUpdate] {
+        []
     }
 }
 
@@ -165,6 +172,18 @@ final class ProjectsApi: ProjectsBackend, @unchecked Sendable {
     func deleteProjectFile(projectId: String, fileId: String) async throws -> ChatProjectSummary? {
         let path = url(projectId) + "/files/" + ApiUrl.encode(fileId)
         return try await http.send(try http.request("DELETE", path), as: ChatProjectDeleteFileResponse.self).project
+    }
+
+    func reorderProjects(id: String, targetId: String, after: Bool) async throws -> [ProjectOrderUpdate] {
+        let body: JSONValue = [
+            "id": .string(id),
+            "targetId": .string(targetId),
+            "after": .bool(after),
+        ]
+        return try await http.send(
+            try http.request("POST", "/api/chat-projects/reorder", json: body),
+            as: ProjectReorderResponse.self
+        ).items
     }
 
     private func url(_ id: String) -> String {

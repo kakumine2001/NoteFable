@@ -252,6 +252,13 @@ final class AppEnvironment {
         )
         self.sidebar = sidebar
         notes.onPagesTrashedSidebar = { [weak sidebar] ids in sidebar?.onPagesTrashed(ids) }
+        notes.onWorkspacePagesChanged = { [weak sidebar] refreshSummary in
+            sidebar?.onWorkspacePagesChanged(refreshSummary: refreshSummary)
+        }
+        notes.onEnsureWorkspaceProjects = { [weak sidebar] in
+            sidebar?.refreshProjectsIfNeeded()
+        }
+        sidebar.onProjectDeletedNotes = { [weak notes] projectId in notes?.onProjectDeleted(projectId) }
         // 在抽屉里给聊天换图标后立刻关掉时，写入可能晚于抽屉关闭的通知。
         chat.onSessionIconSaved = { [weak self] in self?.editorBridge?.refreshBacklinks() }
         // 常驻侧栏里给聊天改名或删除时不会关闭抽屉，写入成功后直接让打开着的笔记重读反向链接。

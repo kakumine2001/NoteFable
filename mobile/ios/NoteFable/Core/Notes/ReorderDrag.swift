@@ -92,18 +92,38 @@ struct ReorderDropRules {
 /// 分区的投放区的键（Android `sectionZone`）。
 func noteSectionZone(_ kind: PageKind) -> String { "section:" + kind.wire }
 
-/// 工作区的笔记列表（侧栏、首页）的投放规则：分区标题和分区里最上层的行只接受同一分区的页面（别的类型不能放进来，网页 canDropIn）。
-func noteDropRules(_ state: NotesUiState) -> ReorderDropRules {
+/// 聊天侧栏的投放规则：聊天行可以拖进项目或排在其他聊天前后；项目行只能排在其他项目前后。
+func chatSidebarDropRules(_ projects: [ChatProjectSummary]) -> ReorderDropRules {
     var rules = ReorderDropRules()
-    for section in state.sections {
+    for project in projects {
+        rules.rowAccepts[projectDragId(project.id)] = PROJECT_DRAG_TAG
+    }
+    rules.tag = { id in
+        projectIdFromDrag(id) != nil ? PROJECT_DRAG_TAG : nil
+    }
+    return rules
+}
+
+/// 工作区的笔记列表（侧栏、首页）的投放规则：分区标题和分区里最上层的行只接受同一分区的页面（别的类型不能放进来，网页 canDropIn）；
+/// 项目行只接受其他项目行排序。
+func noteDropRules(_ state: NotesUiState, projects: [ChatProjectSummary] = [], projectsLoaded: Bool = false) -> ReorderDropRules {
+    var rules = ReorderDropRules()
+    let knownIds: Set<String>? = projectsLoaded ? Set(projects.map(\.id)) : nil
+    for section in state.sections(knownProjectIds: knownIds) {
         let zone = noteSectionZone(section.kind)
         rules.zoneContainers.updateValue(nil, forKey: zone)
         rules.zoneAccepts[zone] = section.kind.wire
         for page in section.roots { rules.rowAccepts[page.id] = section.kind.wire }
     }
+    for project in projects {
+        rules.rowAccepts[projectDragId(project.id)] = PROJECT_DRAG_TAG
+    }
     var tags: [String: String] = [:]
     for page in state.pages { tags[page.id] = state.sectionKind(of: page).wire }
-    rules.tag = { tags[$0] }
+    rules.tag = { id in
+        if projectIdFromDrag(id) != nil { return PROJECT_DRAG_TAG }
+        return tags[id]
+    }
     return rules
 }
 

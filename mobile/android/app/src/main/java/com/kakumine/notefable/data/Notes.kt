@@ -128,8 +128,10 @@ data class NotePageSummary(
     val cover: String? = null,
     val coverPosition: Int? = null,
     val version: Int = 0,
-    /** 所属项目；null 是"未分组"。子页面和最上层的祖先在同一个项目。 */
+    /** 所属项目；null 是无项目。子页面和最上层的祖先在同一个项目。 */
     val groupId: String? = null,
+    /** 统一项目 ID（服务端 Phase 1 与 groupId 同值，优先读它）。 */
+    val projectId: String? = null,
     val position: Int = 0,
     val createdAt: String = "",
     val updatedAt: String = "",
@@ -151,7 +153,13 @@ data class NotePageSummary(
     val kind: PageKind = PageKind.Note,
     /** AI 最后一次写这一页内容的时刻（ISO）；null 是 AI 没写过。有值时页面的"…"菜单多一项"报告 AI 内容"。 */
     val aiUpdatedAt: String? = null,
-)
+) {
+    /** 规范化的所属项目 ID（兼容新旧字段）。 */
+    val resolvedProjectId: String? get() = projectId ?: groupId
+
+    /** 同时更新 projectId 与 groupId，确保本地状态一致。 */
+    fun withProject(id: String?): NotePageSummary = copy(groupId = id, projectId = id)
+}
 
 fun NotePageSummary.isShared(nowMillis: Long = System.currentTimeMillis()): Boolean {
     if (!shareEnabled) return false

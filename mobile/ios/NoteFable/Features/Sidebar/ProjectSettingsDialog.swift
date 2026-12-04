@@ -159,6 +159,12 @@ struct ProjectSettingsDialog: View {
         // 参考笔记
         ProjectSettingsLabel(L("sb_reference_notes"), count: model.notesCount, full: model.full)
             .padding(.top, 20)
+        Text(L("sb_knowledge_picker_hint", MAX_PROJECT_NOTES))
+            .font(.nf(12.5))
+            .nfLineHeight(18, fontSize: 12.5)
+            .foregroundStyle(Sm.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 4)
         if !state.selected.isEmpty {
             let chips = ProjectChipFlow(spacing: 5.6)
             chips {
@@ -179,6 +185,7 @@ struct ProjectSettingsDialog: View {
         if listed.isEmpty {
             ProjectSettingsEmpty(L(model.emptyNotesKey))
         } else {
+            let inProjectIds = Set(state.loaded?.detail.pages.map(\.id) ?? [])
             // .project-settings-list：上距 6.4、最高 176、里面滚动。
             FittingScrollView(maxHeight: 176) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -186,6 +193,7 @@ struct ProjectSettingsDialog: View {
                         ProjectNoteOption(
                             note: note,
                             title: note.title.isEmpty ? untitled : note.title,
+                            inProject: note.projectId == model.project.id || inProjectIds.contains(note.id),
                             checked: model.isChecked(note),
                             blocked: model.isBlocked(note),
                             busy: !model.canEdit
@@ -390,6 +398,7 @@ private struct ProjectNoteChip: View {
 private struct ProjectNoteOption: View {
     let note: ChatProjectNote
     let title: String
+    var inProject: Bool = false
     let checked: Bool
     let blocked: Bool
     let busy: Bool
@@ -405,6 +414,16 @@ private struct ProjectNoteOption: View {
                     .foregroundStyle(blocked ? Sm.faint : Sm.text)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if inProject {
+                    Text(L("sb_in_this_project"))
+                        .font(.nf(11, weight: 520))
+                        .foregroundStyle(Sm.muted)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Sm.hover, in: Capsule())
+                        .layoutPriority(1)
+                }
             }
             .padding(.horizontal, 8)
             .frame(minHeight: 44)

@@ -18,7 +18,7 @@ import {
 } from "@/lib/pptx-import-jobs";
 import type { PptxSlideIssue, PptxUnsupportedKind } from "@/lib/slides/pptx/types";
 import { useBackToClose } from "@/lib/use-back-to-close";
-import type { NoteGroupSummary } from "@/types/notes";
+import type { ProjectOption } from "@/components/note-group-dialogs";
 
 // PowerPoint（.pptx）取り込みの小窓（web はダイアログ、スマホとアプリ WebView は全画面）。
 // 変換に成功した時だけ 1 回建页し、非対応項目はページごとに一覧で知らせる（docs/architecture/slides.md）。
@@ -46,7 +46,7 @@ function formatIssue(issue: PptxSlideIssue, t: Translate): string {
   return counted;
 }
 
-export function PptxImportHost({ embedded = false, groups }: { embedded?: boolean; groups?: NoteGroupSummary[] }) {
+export function PptxImportHost({ embedded = false, projects, groups }: { embedded?: boolean; projects?: readonly ProjectOption[]; groups?: readonly ProjectOption[] }) {
   const view = useSyncExternalStore(subscribePptxImport, getPptxImport, () => null);
   const visible = view !== null;
   useEffect(() => {
@@ -57,17 +57,17 @@ export function PptxImportHost({ embedded = false, groups }: { embedded?: boolea
     };
   }, [embedded, visible]);
   if (!view) return null;
-  return <PptxImportDialog key={view.key} view={view} embedded={embedded} initialGroups={groups} />;
+  return <PptxImportDialog key={view.key} view={view} embedded={embedded} initialProjects={projects ?? groups} />;
 }
 
-function PptxImportDialog({ view, embedded, initialGroups }: { view: PptxImportView; embedded: boolean; initialGroups?: NoteGroupSummary[] }) {
+function PptxImportDialog({ view, embedded, initialProjects }: { view: PptxImportView; embedded: boolean; initialProjects?: readonly ProjectOption[] }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const [dragging, setDragging] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState<string>(view.groupId ?? "");
-  const [loadedGroups, setLoadedGroups] = useState<NoteGroupSummary[]>(initialGroups ?? []);
+  const [loadedProjects, setLoadedProjects] = useState<ProjectOption[]>(initialProjects ? [...initialProjects] : []);
   const [closedStorageLimit, setClosedStorageLimit] = useState<unknown>(null);
 
   const canChooseProject = !view.fixedTarget;
@@ -78,16 +78,16 @@ function PptxImportDialog({ view, embedded, initialGroups }: { view: PptxImportV
 
   // プロジェクト未指定で開いたときだけ一覧を読み込む（/note-embed では親から渡されないため）。
   useEffect(() => {
-    if (!canChooseProject || initialGroups !== undefined) return;
+    if (!canChooseProject || initialProjects !== undefined) return;
     const controller = new AbortController();
-    void fetch("/api/pages", { signal: controller.signal, cache: "no-store" })
+    void fetch("/api/chat-projects", { signal: controller.signal, cache: "no-store" })
       .then(async (response) => {
-        const data = await response.json().catch(() => null) as { groups?: NoteGroupSummary[] } | null;
-        if (response.ok && Array.isArray(data?.groups)) setLoadedGroups(data.groups);
+        const data = await response.json().catch(() => null) as { projects?: ProjectOption[] } | null;
+        if (response.ok && Array.isArray(data?.projects)) setLoadedProjects(data.projects);
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [canChooseProject, initialGroups]);
+  }, [canChooseProject, initialProjects]);
 
   const storageLimit = view.error?.storageLimit ?? null;
   useEffect(() => {
@@ -95,7 +95,7 @@ function PptxImportDialog({ view, embedded, initialGroups }: { view: PptxImportV
     postToNative({ type: "storageLimit", tier: storageLimit.tier, used: storageLimit.used, limit: storageLimit.limit });
   }, [embedded, storageLimit]);
 
-  const groupsList = initialGroups ?? loadedGroups;
+  const groupsList = initialProjects ?? loadedProjects;
   const canOpen = !embedded || nativeCanOpenPage();
   const showStoragePrompt = Boolean(storageLimit) && view.error !== closedStorageLimit && (!embedded || !nativeCanShowStorageLimit());
 

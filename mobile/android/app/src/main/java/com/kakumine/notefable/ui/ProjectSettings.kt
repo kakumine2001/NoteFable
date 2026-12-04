@@ -270,6 +270,7 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
                         val full = selected.size >= MAX_PROJECT_NOTES
                         Spacer(Modifier.size(20.dp))
                         SettingsSectionLabel(stringResource(R.string.sb_reference_notes), "${selected.size}/$MAX_PROJECT_NOTES", full)
+                        SettingsHelpText(stringResource(R.string.sb_knowledge_picker_hint, MAX_PROJECT_NOTES))
                         if (selected.isNotEmpty()) {
                             val selectedLabel = stringResource(R.string.sb_selected_notes)
                             FlowRow(
@@ -287,7 +288,8 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
                             Column(Modifier.padding(top = 6.4.dp).heightIn(max = 176.dp).verticalScroll(rememberScrollState())) {
                                 listed.take(MAX_LISTED_NOTES).forEach { page ->
                                     val checked = page.id in ids
-                                    NoteOption(page, untitled, checked = checked, blocked = !checked && full, busy = busy || !verified) {
+                                    val inProject = page.inProject || page.projectId == project.id
+                                    NoteOption(page, untitled, checked = checked, blocked = !checked && full, busy = busy || !verified, inProject = inProject) {
                                         selected = toggleProjectNote(selected, page)
                                     }
                                 }
@@ -452,7 +454,15 @@ internal fun NoteChip(title: String, kind: PageKind, enabled: Boolean, onRemove:
 // .project-settings-option（手机）：最小高 44、圆角 6、左右 8、间距 8.8、15 字；勾选框 16（蓝）；图标区 20（表情或文件图标 14 灰）；
 // 选中灰底；满了以后没选的变浅灰且不能点。
 @Composable
-internal fun NoteOption(page: ChatProjectNote, untitled: String, checked: Boolean, blocked: Boolean, busy: Boolean, onToggle: () -> Unit) {
+internal fun NoteOption(
+    page: ChatProjectNote,
+    untitled: String,
+    checked: Boolean,
+    blocked: Boolean,
+    busy: Boolean,
+    inProject: Boolean = false,
+    onToggle: () -> Unit,
+) {
     val title = page.title.ifEmpty { untitled }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(6.dp))
@@ -469,6 +479,10 @@ internal fun NoteOption(page: ChatProjectNote, untitled: String, checked: Boolea
         }
         Spacer(Modifier.width(8.8.dp))
         Text(title, Modifier.weight(1f), color = if (blocked) Sm.Faint else Sm.Text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (inProject) {
+            Spacer(Modifier.width(6.dp))
+            KnowledgePill(stringResource(R.string.sb_in_this_project))
+        }
     }
 }
 

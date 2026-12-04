@@ -93,11 +93,8 @@
 "rename_project" = "Ganti nama proyek";
 "create" = "Buat";
 "save" = "Simpan";
-"delete_project_title" = "Hapus proyek?";
 "delete_project" = "Hapus proyek";
-"delete_project_body" = "“%1$s” akan dihapus. Halaman di dalamnya tetap disimpan dan dikeluarkan dari proyek.";
 "rename_name" = "Ganti nama %1$s";
-"delete_project_name" = "Hapus proyek %1$s";
 "project_name" = "Nama proyek";
 "no_project" = "Tanpa proyek";
 "move_note_to" = "Pindahkan “%1$s” ke";
@@ -138,7 +135,6 @@
 "err_load_notes" = "Gagal memuat halaman.";
 "err_create_note" = "Gagal membuat halaman.";
 "err_trash_note" = "Gagal memindahkan halaman ke Sampah.";
-"err_group" = "Tidak dapat mengubah proyek.";
 "err_trash_request" = "Permintaan sampah gagal. Silakan coba lagi.";
 "err_trash_load" = "Tidak dapat memuat sampah.";
 "err_save_draft" = "Gagal menyimpan. Draf Anda tetap disimpan.";
@@ -607,7 +603,7 @@
 "sb_new_project_plus" = "＋ Proyek baru";
 "sb_delete_chat" = "Hapus chat";
 "sb_delete_name_q" = "Hapus “%1$s”?";
-"sb_project_delete_body" = "Chat Anda akan tetap disimpan dan dipindahkan ke daftar Chat.";
+"sb_project_delete_body" = "“%1$s” akan dihapus. Chat dan halaman di dalamnya tetap disimpan dan dikeluarkan dari proyek. Instruksi dan file yang diunggah akan dihapus.";
 "sb_chat_delete_body" = "Tindakan ini akan menghapus percakapan ini secara permanen.";
 "sb_rename_chat" = "Ganti nama chat";
 "sb_chat_name" = "Nama chat";
@@ -664,7 +660,7 @@
 "sb_uploading" = "Mengunggah…";
 "sb_upload_file_sub" = "PDF, teks, kode, atau gambar";
 "sb_workspace_pages_sub" = "Catatan, papan tulis, atau slide";
-"sb_knowledge_empty_hint" = "Unggah file atau tautkan halaman Ruang kerja agar setiap chat di proyek ini dapat merujuknya.";
+"sb_knowledge_empty_hint" = "Unggah file, buat halaman di proyek ini, atau tautkan halaman Ruang kerja agar setiap chat di sini dapat merujuknya.";
 "sb_file_too_large" = "Ukuran file maksimal 4 MB.";
 "sb_project_files_limit" = "Proyek maksimal dapat memiliki %1$d file.";
 "sb_image_label" = "Gambar";
@@ -673,6 +669,14 @@
 "sb_err_upload_project_file" = "Tidak dapat mengunggah file. Silakan coba lagi.";
 "sb_err_delete_project_file" = "Tidak dapat menghapus file.";
 "sb_download_name" = "Unduh %1$s";
+"sb_open_project" = "Buka proyek";
+"sb_uploaded_files" = "File yang diunggah";
+"sb_pages_in_project" = "Halaman di proyek ini";
+"sb_included_automatically" = "Disertakan otomatis";
+"sb_linked_from_workspace" = "Ditautkan dari Ruang kerja";
+"sb_always_included" = "Selalu disertakan";
+"sb_in_this_project" = "Di proyek ini";
+"sb_knowledge_picker_hint" = "Halaman di proyek ini sudah disertakan secara otomatis. Pilih hingga %1$d halaman agar selalu disertakan lebih dulu.";
 
 /* strings_slides.xml */
 "slides_present" = "Presentasikan";

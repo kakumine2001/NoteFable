@@ -28,6 +28,7 @@ struct ProjectHubView: View {
     @Environment(AppRouter.self) private var router
     @State private var detail: ChatProjectDetail? = nil
     @State private var detailVerified = false
+    @State private var loadedProjectId: String? = nil
     @State private var loading = true
     @State private var loadError: SidebarError? = nil
     @State private var tab: HubTab = .chats
@@ -39,8 +40,12 @@ struct ProjectHubView: View {
         let untitled = L("sb_untitled")
         let projectSessions = orderedSessions(app.chat.state.sessions.filter { $0.projectId == project.id })
         let files = detail?.files ?? []
-        let notes = detail?.notes ?? []
-        let knowledgeCount = detail != nil ? (files.count + notes.count) : (project.fileCount + project.noteCount)
+        let projectPages = detail?.pages ?? []
+        let linkedIds = detail?.linkedNoteIds ?? []
+        let externalNotes = detail?.externalNotes ?? []
+        let knowledgeCount = detail?.knowledgeCount ?? project.resolvedKnowledgeCount
+        let kinds = app.notes.state.kinds
+        let notesBusy = app.notes.state.busy || app.notes.state.loading
 
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 16) {
@@ -150,20 +155,44 @@ struct ProjectHubView: View {
                             tab = .knowledge
                         }
                         Spacer(minLength: 0)
-                        if tab == .knowledge, detail != nil {
-                            Button {
-                                sheet = .knowledge
-                            } label: {
-                                HStack(spacing: 4) {
-                                    LucideIcon(Lucide.plus, size: 14, color: Sm.muted)
-                                    Text(L("attach_add"))
-                                        .font(.nf(12.5, weight: 550))
-                                        .foregroundStyle(Sm.muted)
+                        if tab == .knowledge {
+                            HStack(spacing: 4) {
+                                NewPageMenuAnchor(
+                                    kinds: kinds,
+                                    label: L("ws_new_page"),
+                                    onCreate: { kind in router.createNote(kind: kind, groupId: project.id) },
+                                    onGenerate: { router.openAiGenerate(AiGenerateTarget(groupId: project.id)) },
+                                    onImportPptx: kinds.contains(.slides) ? { router.openPptxImport(PptxImportTarget(groupId: project.id)) } : nil
+                                ) {
+                                    HStack(spacing: 4) {
+                                        LucideIcon(Lucide.filePlus2, size: 14, color: Sm.muted)
+                                        Text(L("ws_new_page"))
+                                            .font(.nf(12.5, weight: 550))
+                                            .foregroundStyle(Sm.muted)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
+                                .disabled(notesBusy)
+
+                                if detail != nil {
+                                    Button {
+                                        sheet = .knowledge
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            LucideIcon(Lucide.plus, size: 14, color: Sm.muted)
+                                            Text(L("attach_add"))
+                                                .font(.nf(12.5, weight: 550))
+                                                .foregroundStyle(Sm.muted)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 6)
+                                    }
+                                    .buttonStyle(.pressable(cornerRadius: 8))
+                                }
                             }
-                            .buttonStyle(.pressable(cornerRadius: 8))
                         }
                     }
                     Divider()
@@ -224,73 +253,100 @@ struct ProjectHubView: View {
                             .padding(.vertical, 24)
                     } else if detail == nil {
                         EmptyView()
-                    } else if files.isEmpty && notes.isEmpty {
-                        VStack(spacing: 10) {
+                    } else if files.isEmpty && projectPages.isEmpty && externalNotes.isEmpty {
+                        VStack(spacing: 12) {
                             Text(L("sb_knowledge_empty_hint"))
                                 .font(.nf(14))
                                 .foregroundStyle(Sm.muted)
                                 .multilineTextAlignment(.center)
-                            NotionButton(L("attach_add")) {
-                                sheet = .knowledge
+                            HStack(spacing: 8) {
+                                NewPageMenuAnchor(
+                                    kinds: kinds,
+                                    label: L("ws_new_page"),
+                                    onCreate: { kind in router.createNote(kind: kind, groupId: project.id) },
+                                    onGenerate: { router.openAiGenerate(AiGenerateTarget(groupId: project.id)) },
+                                    onImportPptx: kinds.contains(.slides) ? { router.openPptxImport(PptxImportTarget(groupId: project.id)) } : nil
+                                ) {
+                                    HStack(spacing: 6) {
+                                        LucideIcon(Lucide.filePlus2, size: 15, color: Sm.text)
+                                        Text(L("ws_new_page"))
+                                            .font(.nf(14, weight: 600))
+                                            .foregroundStyle(Sm.text)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 38)
+                                    .background(Sm.hover, in: Capsule())
+                                }
+                                .disabled(notesBusy)
+
+                                NotionButton(L("attach_add")) {
+                                    sheet = .knowledge
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                     } else {
-                        VStack(spacing: 2) {
-                            ForEach(files) { file in
-                                let sizeText = formatBytesCompact(file.size)
-                                let downloadUrl = "/api/chat-projects/\(ApiUrl.encode(project.id))/files/\(ApiUrl.encode(file.id))?name=\(ApiUrl.encode(file.filename))"
-                                Button {
-                                    NoteFileDownloader.download(downloadUrl, app: app, anchor: nil)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        projectFileKindBadge(file)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(file.filename)
-                                                .font(.nf(15, weight: 500))
-                                                .foregroundStyle(Sm.ink)
-                                                .lineLimit(1)
-                                            Text(file.isImage ? "\(sizeText) · \(L("sb_image_label"))" : sizeText)
-                                                .font(.nf(12))
-                                                .foregroundStyle(Sm.muted)
-                                                .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 14) {
+                            if !files.isEmpty {
+                                knowledgeSectionHeader(title: L("sb_uploaded_files"), subtitle: nil)
+                                VStack(spacing: 2) {
+                                    ForEach(files) { file in
+                                        let sizeText = formatBytesCompact(file.size)
+                                        let downloadUrl = "/api/chat-projects/\(ApiUrl.encode(project.id))/files/\(ApiUrl.encode(file.id))?name=\(ApiUrl.encode(file.filename))"
+                                        Button {
+                                            NoteFileDownloader.download(downloadUrl, app: app, anchor: nil)
+                                        } label: {
+                                            HStack(spacing: 10) {
+                                                projectFileKindBadge(file)
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text(file.filename)
+                                                        .font(.nf(15, weight: 500))
+                                                        .foregroundStyle(Sm.ink)
+                                                        .lineLimit(1)
+                                                    Text(file.isImage ? "\(sizeText) · \(L("sb_image_label"))" : sizeText)
+                                                        .font(.nf(12))
+                                                        .foregroundStyle(Sm.muted)
+                                                        .lineLimit(1)
+                                                }
+                                                Spacer(minLength: 0)
+                                                LucideIcon(Lucide.download, size: 14, color: Sm.faint)
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 10)
+                                            .contentShape(Rectangle())
                                         }
-                                        Spacer(minLength: 0)
-                                        LucideIcon(Lucide.download, size: 14, color: Sm.faint)
+                                        .buttonStyle(.pressable(cornerRadius: 11))
+                                        .accessibilityLabel(L("sb_download_name", file.filename))
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 10)
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.pressable(cornerRadius: 11))
-                                .accessibilityLabel(L("sb_download_name", file.filename))
                             }
-                            ForEach(notes) { note in
-                                let kindLabel = L(pageKindLabel(note.kind))
-                                let ago = formatShortRelativeTime(note.updatedAt)
-                                Button {
-                                    router.openNote(note.id)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        projectPageKindBadge(note.kind, icon: note.icon)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(note.title.isEmpty ? untitled : note.title)
-                                                .font(.nf(15, weight: 500))
-                                                .foregroundStyle(Sm.ink)
-                                                .lineLimit(1)
-                                            Text(ago.isEmpty ? kindLabel : "\(kindLabel) · \(ago)")
-                                                .font(.nf(12))
-                                                .foregroundStyle(Sm.muted)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer(minLength: 0)
+
+                            if !projectPages.isEmpty {
+                                knowledgeSectionHeader(title: L("sb_pages_in_project"), subtitle: L("sb_included_automatically"))
+                                VStack(spacing: 2) {
+                                    ForEach(projectPages) { page in
+                                        hubKnowledgePageRow(
+                                            page,
+                                            untitled: untitled,
+                                            alwaysIncluded: linkedIds.contains(page.id)
+                                        )
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 10)
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.pressable(cornerRadius: 11))
+                            }
+
+                            if !externalNotes.isEmpty {
+                                knowledgeSectionHeader(title: L("sb_linked_from_workspace"), subtitle: L("sb_always_included"))
+                                VStack(spacing: 2) {
+                                    ForEach(externalNotes) { note in
+                                        hubKnowledgePageRow(
+                                            note,
+                                            untitled: untitled,
+                                            alwaysIncluded: true
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -302,15 +358,22 @@ struct ProjectHubView: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
-        .task(id: project.id) {
+        .task(id: "\(project.id)-\(app.sidebar.state.detailRevision)") {
+            let switchedProject = loadedProjectId != project.id
+            loadedProjectId = project.id
             let cached = app.sidebar.cachedProjectDetail(project.id)
-            detail = cached
-            detailVerified = false
-            tab = .chats
-            sheet = nil
-            confirmDelete = false
-            loading = cached == nil
-            loadError = nil
+            if switchedProject {
+                detail = cached
+                detailVerified = false
+                tab = .chats
+                sheet = nil
+                confirmDelete = false
+                loading = cached == nil
+                loadError = nil
+            } else if detail == nil {
+                detail = cached
+                loading = cached == nil
+            }
             let result = await app.sidebar.loadProjectDetail(project.id)
             guard !Task.isCancelled else { return }
             switch result {
@@ -319,20 +382,24 @@ struct ProjectHubView: View {
                 detailVerified = true
                 loadError = nil
             case .failure(let error):
-                detail = nil
-                detailVerified = false
-                if sheet == .instructions || sheet == .knowledge {
-                    sheet = nil
+                if switchedProject || detail == nil {
+                    detail = nil
+                    detailVerified = false
+                    if sheet == .instructions || sheet == .knowledge {
+                        sheet = nil
+                    }
+                    loadError = SidebarError.of(error, "sb_err_load_project_settings")
                 }
-                loadError = SidebarError.of(error, "sb_err_load_project_settings")
             }
             loading = false
         }
         .task(id: "\(ScreenshotHooks.sceneTick)-\(project.id)-\(loading)-\(detailVerified)") {
             guard ScreenshotHooks.isActive, !loading else { return }
             if ScreenshotHooks.consume(.projectHub) {
+                tab = .knowledge
                 ScreenshotHooks.markReady(.projectHub)
             } else if detail != nil, detailVerified, ScreenshotHooks.consume(.projectKnowledge) {
+                tab = .knowledge
                 sheet = .knowledge
             }
         }
@@ -420,8 +487,63 @@ struct ProjectHubView: View {
             }
             Button(L("cancel"), role: .cancel) {}
         } message: {
-            Text(L("sb_project_delete_body"))
+            Text(L("sb_project_delete_body", project.name))
         }
+    }
+
+    private func knowledgeSectionHeader(title: String, subtitle: String?) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.nf(12.5, weight: 620))
+                .foregroundStyle(Sm.muted)
+                .lineLimit(1)
+            if let subtitle, !subtitle.isEmpty {
+                Text("· \(subtitle)")
+                    .font(.nf(12))
+                    .foregroundStyle(Sm.faint)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+    }
+
+    private func hubKnowledgePageRow(_ page: ChatProjectNote, untitled: String, alwaysIncluded: Bool) -> some View {
+        let kindLabel = L(pageKindLabel(page.kind))
+        let ago = formatShortRelativeTime(page.updatedAt)
+        return Button {
+            router.openNote(page.id, title: page.title, icon: page.icon, kind: page.kind)
+        } label: {
+            HStack(spacing: 10) {
+                projectPageKindBadge(page.kind, icon: page.icon)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(page.title.isEmpty ? untitled : page.title)
+                        .font(.nf(15, weight: 500))
+                        .foregroundStyle(Sm.ink)
+                        .lineLimit(1)
+                    Text(ago.isEmpty ? kindLabel : "\(kindLabel) · \(ago)")
+                        .font(.nf(12))
+                        .foregroundStyle(Sm.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if alwaysIncluded {
+                    Text(L("sb_always_included"))
+                        .font(.nf(11, weight: 550))
+                        .foregroundStyle(Sm.blue)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Sm.accentSoft, in: Capsule())
+                        .layoutPriority(1)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable(cornerRadius: 11))
     }
 
     private func instructionsCard(preview: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -485,10 +607,7 @@ struct ProjectsOverviewView: View {
         let projects = app.sidebar.state.projects
         let sessions = app.chat.state.sessions
         let counts = Dictionary(grouping: sessions.compactMap(\.projectId), by: { $0 }).mapValues(\.count)
-        let sorted = projects.sorted { lhs, rhs in
-            if lhs.pinned != rhs.pinned { return lhs.pinned }
-            return false
-        }
+        let sorted = orderedProjects(projects)
         let trimmedQuery = ApiText.trim(query).lowercased()
         let filtered = trimmedQuery.isEmpty ? sorted : sorted.filter {
             $0.name.lowercased().contains(trimmedQuery) || ($0.description ?? "").lowercased().contains(trimmedQuery)
@@ -539,7 +658,7 @@ struct ProjectsOverviewView: View {
                     VStack(spacing: 10) {
                         ForEach(filtered) { project in
                             let chatsCount = counts[project.id] ?? 0
-                            let knowledgeCount = project.fileCount + project.noteCount
+                            let knowledgeCount = project.resolvedKnowledgeCount
                             let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
                             HStack(spacing: 12) {
                                 Button {

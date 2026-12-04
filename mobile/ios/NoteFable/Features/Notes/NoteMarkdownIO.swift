@@ -118,8 +118,14 @@ private struct NoteMarkdownImporterModifier: ViewModifier {
                         let sources = await NoteImportFiles.sources(urls)
                         // 看文件大小的期间换了身份（登录 / 退出）：旧身份选的文件不交给新身份导入。
                         guard environment.identityGeneration == generation else { return }
-                        // 有项目：文件合格才问导入到哪里；没有项目的在 beginImport 里已经直接导入了。
-                        guard await notes.beginImport(sources) else { return }
+                        // 项目列表未就绪时先等待加载（失败则报错，不静默导入到无项目）；有项目且文件合格才问导入到哪里。
+                        let sidebar = environment.sidebar
+                        guard await notes.beginImport(
+                            sources,
+                            hasProjects: !sidebar.state.projects.isEmpty,
+                            projectsLoaded: sidebar.state.projectsLoaded,
+                            loadProjects: { await sidebar.ensureProjectsLoaded() }
+                        ) else { return }
                         guard environment.identityGeneration == generation else { return }
                         pendingBinding.wrappedValue = NotePendingImport(sources: sources, generation: generation)
                     }
@@ -154,14 +160,16 @@ private struct NoteImportTargetDialog: View {
     @Environment(\.nfWindowFrame) private var windowFrame
 
     var body: some View {
-        let groups = app.notes.state.groups
+        let projects = app.sidebar.state.projects
         NFDialogTitle(L("import_to"))
         // .notes-import-targets：最高 50dvh（按 App 窗口的高度，不按整块屏幕），行间距 2。
         FittingScrollView(maxHeight: nfWindowHeight(windowFrame) * 0.5) {
             VStack(spacing: 2) {
                 NFOptionRow(L("no_project")) { onChoose(nil) }
-                ForEach(groups) { group in
-                    NFOptionRow(group.name) { onChoose(group.id) }
+                ForEach(projects) { project in
+                    NFOptionRow(project.name, leading: {
+                        ProjectBadge(icon: project.icon, color: project.color, size: .xs)
+                    }) { onChoose(project.id) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

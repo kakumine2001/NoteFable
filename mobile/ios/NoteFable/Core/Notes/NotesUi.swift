@@ -7,10 +7,11 @@ func notesErrorText(_ error: NotesError, _ system: SystemTextTranslator) -> Stri
     if let detail = error.detail { return system.localize(detail) }
     switch error.kind {
     case .load: return L("err_load_notes")
+    case .loadProjects: return L("sb_err_load_projects")
     case .create: return L("err_create_note")
     case .trash: return L("err_trash_note")
     case .trashUnsaved: return L("err_trash_unsaved")
-    case .group: return L("err_group")
+    case .group: return L("sb_err_save_change")
     case .trashLoad: return L("err_trash_load")
     case .trashAction: return L("err_trash_request")
     case .unsavedDraft: return L("err_save_draft")
@@ -128,5 +129,5 @@ func recentHomePages(_ pages: [NotePageSummary], limit: Int = 8) -> [NotePageSum
 
 /// 项目选项打不打勾：子页面不在任何项目的最上层，所以项目都不打勾（网页 !page.parentId）。[groupId] 为 nil 是"无项目"。
 func noteMoveGroupChecked(_ page: NotePageSummary, groupId: String?) -> Bool {
-    page.parentId == nil && page.groupId == groupId
+    page.parentId == nil && page.resolvedProjectId == groupId
 }

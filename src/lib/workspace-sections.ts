@@ -87,3 +87,44 @@ export function aiEntryKindLocked(
 ): boolean {
   return available.length <= 1 || Boolean(activeFilter && available.includes(activeFilter));
 }
+
+export type WorkspaceLoadPhase = "loading" | "error" | "empty" | "ready";
+
+// ページ一覧と共有プロジェクト一覧の両方が揃うまでは、プロジェクト内ページが欠けた部分表示や誤った空表示を出さない。
+export function resolveWorkspaceLoadPhase(input: {
+  pagesLoaded: boolean;
+  pagesLoading: boolean;
+  pagesError: string;
+  pagesCount: number;
+  projectsLoaded: boolean;
+  projectsLoading: boolean;
+  projectsError: string;
+  projectsCount: number;
+}): WorkspaceLoadPhase {
+  if (!input.projectsLoaded) {
+    if (input.projectsError || (!input.pagesLoaded && input.pagesError)) return "error";
+    return "loading";
+  }
+  if (!input.pagesLoaded) {
+    if (input.pagesError) return "error";
+    return "loading";
+  }
+  return input.pagesCount === 0 && input.projectsCount === 0 ? "empty" : "ready";
+}
+
+export type ImportTargetDecision = "direct" | "ask" | "failed";
+
+// Markdown 取り込み時に取り込み先ダイアログを出すかどうかの判定。
+// プロジェクト一覧が未読み込みなら先に読み込み、失敗時は「プロジェクトなし」へ黙って取り込まずエラーにする。
+export async function resolveImportTargetDecision(input: {
+  projectsLoaded: boolean;
+  projectsCount: number;
+  ensureProjectsLoaded: () => Promise<readonly unknown[] | null>;
+}): Promise<ImportTargetDecision> {
+  if (input.projectsLoaded) {
+    return input.projectsCount > 0 ? "ask" : "direct";
+  }
+  const loaded = await input.ensureProjectsLoaded();
+  if (!loaded) return "failed";
+  return loaded.length > 0 ? "ask" : "direct";
+}

@@ -27,7 +27,7 @@ private final class FakeSearch: SearchBackend {
     static func response(_ query: String) -> SearchResponse {
         SearchResponse(
             query: query,
-            notes: [NoteSearchResult(id: "n1", title: "Note \(query)")],
+            notes: [NoteSearchResult(id: "n1", title: "Note \(query)", projectId: "p2")],
             chats: [ChatSearchResult(id: "c1", title: "Chat \(query)", projectId: "p2")]
         )
     }
@@ -151,33 +151,34 @@ final class SearchViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testTheProjectFilterAppliesOnlyOnTheChatsTabAndOnlyToExistingProjects() async {
+    func testTheUnifiedProjectFilterAppliesAcrossAllScopesAndOnlyToExistingProjects() async {
         let backend = FakeSearch()
         let clock = ManualClock()
         let vm = model(backend, clock)
         vm.setProjects(projects)
         vm.setInput("x")
         await clock.registered(1)
-        // 不在 Chats 标签页：筛选不算检索条件，不重新排请求。
+        // 统一项目筛选在 All / Chats / Notes 全部生效，设置后重新排队。
         vm.setProject("p1")
-        clock.advance(300)
-        await vm.job?.value
-        vm.setScope(.chats)
         await clock.registered(2)
         clock.advance(300)
         await vm.job?.value
-        vm.setProject("gone")
+        vm.setScope(.notes)
         await clock.registered(3)
         clock.advance(300)
         await vm.job?.value
+        vm.setProject("gone")
+        await clock.registered(4)
+        clock.advance(300)
+        await vm.job?.value
         XCTAssertEqual(backend.calls, [
-            FakeSearch.Call(query: "x", scope: .all, projectId: nil),
-            FakeSearch.Call(query: "x", scope: .chats, projectId: "p1"),
-            FakeSearch.Call(query: "x", scope: .chats, projectId: nil),
+            FakeSearch.Call(query: "x", scope: .all, projectId: "p1"),
+            FakeSearch.Call(query: "x", scope: .notes, projectId: "p1"),
+            FakeSearch.Call(query: "x", scope: .notes, projectId: nil),
         ])
         let view = vm.state.view(projects, "p2", true)
         XCTAssertEqual(view.projectOptions.map(\.id), ["p2", "p1"])
-        XCTAssertEqual(view.groups.map(\.isChats), [true])
+        XCTAssertEqual(view.groups.map(\.isChats), [false])
         XCTAssertEqual(view.projectNames["p2"], "Two")
         XCTAssertEqual(view.rows.first?.projectName(view.projectNames), "Two")
         XCTAssertEqual(vm.view(currentProjectId: "p2", chatFirst: true), view)

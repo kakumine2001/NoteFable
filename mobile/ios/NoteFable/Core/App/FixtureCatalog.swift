@@ -160,8 +160,30 @@ struct FixtureCatalog: Sendable {
             return jsonReply(projectsPayload())
 
         case ("POST", "/api/chat-projects"):
-            let name = JSONValue.parse(bodyData(request.body))?["name"]?.stringValue ?? "New project"
-            return jsonReply(["project": ["id": "fx-project-new", "name": .string(name), "noteCount": 0, "hasInstructions": false]], status: 201)
+            let req = JSONValue.parse(bodyData(request.body))
+            let name = req?["name"]?.stringValue ?? "New project"
+            let icon = req?["icon"]
+            let color = req?["color"]
+            let desc = req?["description"]
+            return jsonReply([
+                "project": [
+                    "id": "fx-project-new",
+                    "name": .string(name),
+                    "description": desc ?? .null,
+                    "icon": icon ?? .null,
+                    "color": color ?? .null,
+                    "pinned": false,
+                    "position": 99,
+                    "noteCount": 0,
+                    "pageCount": 0,
+                    "fileCount": 0,
+                    "knowledgeCount": 0,
+                    "hasInstructions": false,
+                ],
+            ], status: 201)
+
+        case ("POST", "/api/chat-projects/reorder"):
+            return projectsReorderReply(JSONValue.parse(bodyData(request.body)))
 
         case ("GET", "/api/pages"):
             let isRecent = query.contains { $0.name == "recent" && $0.value == "1" }
@@ -275,8 +297,35 @@ struct FixtureCatalog: Sendable {
             }
         }
 
-        if segments.count == 3, segments[0] == "api", segments[1] == "chat-projects", method == "GET" {
-            return projectDetailReply(id: segments[2])
+        if segments.count == 3, segments[0] == "api", segments[1] == "chat-projects" {
+            let pid = segments[2]
+            switch method {
+            case "GET":
+                return projectDetailReply(id: pid)
+            case "DELETE":
+                return jsonReply(["ok": true])
+            case "PATCH":
+                let req = JSONValue.parse(bodyData(request.body))
+                let baseName = pid == IDs.studyProject ? "Study" : "NoteFable iOS"
+                return jsonReply([
+                    "project": [
+                        "id": .string(pid),
+                        "name": .string(req?["name"]?.stringValue ?? baseName),
+                        "description": req?["description"] ?? .null,
+                        "icon": req?["icon"] ?? .null,
+                        "color": req?["color"] ?? .null,
+                        "pinned": .bool(req?["pinned"]?.boolValue ?? false),
+                        "position": .number(pid == IDs.studyProject ? 1 : 0),
+                        "noteCount": .number(pid == IDs.studyProject ? 0 : 2),
+                        "pageCount": .number(pid == IDs.studyProject ? 1 : 2),
+                        "fileCount": .number(pid == IDs.studyProject ? 0 : 1),
+                        "knowledgeCount": .number(pid == IDs.studyProject ? 1 : 4),
+                        "hasInstructions": .bool(pid != IDs.studyProject),
+                    ],
+                ])
+            default:
+                break
+            }
         }
 
         if segments.count == 4, segments[0] == "api", segments[1] == "pages", segments[3] == "share", method == "GET" {
@@ -701,29 +750,103 @@ struct FixtureCatalog: Sendable {
                 [
                     "id": .string(IDs.appProject),
                     "name": "NoteFable iOS",
+                    "description": "Native iOS client & design system",
+                    "icon": "code",
+                    "color": "blue",
+                    "pinned": false,
+                    "position": 0,
                     "noteCount": 2,
+                    "pageCount": 2,
+                    "fileCount": 1,
+                    "knowledgeCount": 4,
                     "hasInstructions": true,
                 ],
                 [
                     "id": .string(IDs.studyProject),
                     "name": "Study",
+                    "description": "Reading & exam prep",
+                    "icon": "graduation-cap",
+                    "color": "purple",
+                    "pinned": false,
+                    "position": 1,
                     "noteCount": 0,
+                    "pageCount": 1,
+                    "fileCount": 0,
+                    "knowledgeCount": 1,
                     "hasInstructions": false,
                 ],
             ],
         ]
     }
 
+    /// 项目排序结果（供聊天侧栏与工作区侧栏拖动排序 XCUITest 使用）：把被移动的项目排到目标的前 / 后。
+    private func projectsReorderReply(_ body: JSONValue?) -> FixtureTransport.Reply {
+        let moved = body?["id"]?.stringValue
+        let target = body?["targetId"]?.stringValue
+        let after = body?["after"]?.boolValue ?? false
+        var positions: [(id: String, position: Int)] = []
+        for project in projectsPayload()["projects"]?.arrayValue ?? [] {
+            guard let id = project["id"]?.stringValue, let position = project["position"]?.intValue else { continue }
+            positions.append((id, position * 2))
+        }
+        guard let moved, let targetPosition = positions.first(where: { $0.id == target })?.position else {
+            return jsonReply(["items": []])
+        }
+        let items: [JSONValue] = positions.map { entry in
+            let position = entry.id == moved ? targetPosition + (after ? 1 : -1) : entry.position
+            return ["id": .string(entry.id), "position": .number(Double(position))]
+        }
+        return jsonReply(["items": .array(items)])
+    }
+
     private func projectDetailReply(id: String) -> FixtureTransport.Reply {
-        let name = id == IDs.studyProject ? "Study" : "NoteFable iOS"
+        if id == IDs.studyProject {
+            return jsonReply([
+                "project": [
+                    "id": .string(id),
+                    "name": "Study",
+                    "description": "Reading & exam prep",
+                    "icon": "graduation-cap",
+                    "color": "purple",
+                    "pinned": false,
+                    "position": 1,
+                    "instructions": .null,
+                    "files": [],
+                    "pages": [
+                        ["id": .string(IDs.roadmapPage), "title": "Q4 roadmap", "icon": .null, "kind": "slides", "updatedAt": .string(iso(-4 * 86400))],
+                    ],
+                    "notes": [],
+                ],
+            ])
+        }
         return jsonReply([
             "project": [
                 "id": .string(id),
-                "name": .string(name),
+                "name": "NoteFable iOS",
+                "description": "Native iOS client & design system",
+                "icon": "code",
+                "color": "blue",
+                "pinned": false,
+                "position": 0,
                 "instructions": "Answer as a senior iOS engineer.",
+                "files": [
+                    [
+                        "id": "fx-file-arch",
+                        "filename": "architecture-notes.pdf",
+                        "mimeType": "application/pdf",
+                        "size": 248320,
+                        "hasText": true,
+                        "isImage": false,
+                        "createdAt": .string(iso(-86400)),
+                    ],
+                ],
+                "pages": [
+                    ["id": .string(IDs.tripPage), "title": "Kyoto trip plan", "icon": "🗺️", "kind": "note", "updatedAt": .string(iso(-300))],
+                    ["id": .string(IDs.glassPage), "title": "Liquid Glass checklist", "icon": "🫧", "kind": "note", "updatedAt": .string(iso(-10800))],
+                ],
                 "notes": [
-                    ["id": .string(IDs.glassPage), "title": "Liquid Glass checklist", "icon": "🫧", "kind": "note"],
-                    ["id": .string(IDs.boardPage), "title": "Navigation sketch", "icon": .null, "kind": "whiteboard"],
+                    ["id": .string(IDs.glassPage), "title": "Liquid Glass checklist", "icon": "🫧", "kind": "note", "updatedAt": .string(iso(-10800)), "inProject": true],
+                    ["id": .string(IDs.boardPage), "title": "Navigation sketch", "icon": .null, "kind": "whiteboard", "updatedAt": .string(iso(-6 * 86400)), "inProject": false],
                 ],
             ],
         ])
@@ -744,7 +867,8 @@ struct FixtureCatalog: Sendable {
                     "title": "Kyoto trip plan",
                     "icon": "🗺️",
                     "version": 12,
-                    "groupId": .string(IDs.travelGroup),
+                    "groupId": .string(IDs.appProject),
+                    "projectId": .string(IDs.appProject),
                     "parentId": .null,
                     "favoritedAt": .string(iso(-7 * 86400)),
                     "fullWidth": false,
@@ -764,7 +888,8 @@ struct FixtureCatalog: Sendable {
                     "title": "Packing list",
                     "icon": "🧳",
                     "version": 3,
-                    "groupId": .string(IDs.travelGroup),
+                    "groupId": .string(IDs.appProject),
+                    "projectId": .string(IDs.appProject),
                     "parentId": .string(IDs.tripPage),
                     "favoritedAt": .null,
                     "fullWidth": false,
@@ -784,7 +909,8 @@ struct FixtureCatalog: Sendable {
                     "title": "Liquid Glass checklist",
                     "icon": "🫧",
                     "version": 7,
-                    "groupId": .null,
+                    "groupId": .string(IDs.appProject),
+                    "projectId": .string(IDs.appProject),
                     "parentId": .null,
                     "favoritedAt": .null,
                     "fullWidth": false,
@@ -804,7 +930,8 @@ struct FixtureCatalog: Sendable {
                     "title": "Q4 roadmap",
                     "icon": .null,
                     "version": 5,
-                    "groupId": .string(IDs.workGroup),
+                    "groupId": .string(IDs.studyProject),
+                    "projectId": .string(IDs.studyProject),
                     "parentId": .null,
                     "createdAt": .string(iso(-24 * 86400)),
                     "updatedAt": .string(iso(-4 * 86400)),
@@ -817,14 +944,15 @@ struct FixtureCatalog: Sendable {
                     "icon": .null,
                     "version": 9,
                     "groupId": .null,
+                    "projectId": .null,
                     "parentId": .null,
                     "createdAt": .string(iso(-23 * 86400)),
                     "updatedAt": .string(iso(-6 * 86400)),
                 ],
             ],
             "groups": [
-                ["id": .string(IDs.travelGroup), "name": "Travel", "position": 0],
-                ["id": .string(IDs.workGroup), "name": "Work", "position": 1],
+                ["id": .string(IDs.appProject), "name": "NoteFable iOS", "position": 0],
+                ["id": .string(IDs.studyProject), "name": "Study", "position": 1],
             ],
             "kinds": kindsValue,
         ]
@@ -865,6 +993,7 @@ struct FixtureCatalog: Sendable {
                 "pageKind": "note",
                 "title": "Kyoto trip plan",
                 "icon": "🗺️",
+                "projectId": .string(IDs.appProject),
                 "snippet": "Day 1 in Kyoto: Kiyomizu-dera, then Ninenzaka and Sannenzaka",
                 "blockId": "fx-block-day1",
                 "updatedAt": .string(iso(-300)),

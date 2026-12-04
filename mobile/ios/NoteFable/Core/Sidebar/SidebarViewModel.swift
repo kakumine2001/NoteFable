@@ -36,6 +36,12 @@ struct SidebarUiState: Equatable, Sendable {
     var projects: [ChatProjectSummary] = []
     /// 项目列表读不到（网页 "Could not load projects. Refresh to retry."）。
     var projectsFailed = false
+    /// 项目列表是否已成功读过至少一次。
+    var projectsLoaded = false
+    /// 项目列表是否正在请求中（用于区分首次加载中与失败）。
+    var projectsLoading = false
+    /// 工作区页面变化序号（增删改移动页面时自增，驱动开着的 Project Hub 重新加载详情）。
+    var detailRevision = 0
     /// 折叠着的项目。和网页一样只记在内存里。
     var collapsed: Set<String> = []
     /// 折叠着的聊天分区（"pinned" / "projects" / "chats"）。
@@ -52,6 +58,15 @@ struct SidebarUiState: Equatable, Sendable {
     var reorderError: SidebarReorderError? = nil
     /// 在项目里新建聊天失败（网页把它显示在输入栏上方；原生显示在侧栏 Projects 下面）。
     var createError: SidebarError? = nil
+}
+
+/// 项目排序（与网页 sortProjects / 服务端 PROJECT_ORDER_BY 一致）：置顶在前，再按 position 升序，同值保持服务端返回/创建顺序。
+func orderedProjects(_ projects: [ChatProjectSummary]) -> [ChatProjectSummary] {
+    projects.enumerated().sorted { a, b in
+        if a.element.pinned != b.element.pinned { return a.element.pinned }
+        if a.element.position != b.element.position { return a.element.position < b.element.position }
+        return a.offset < b.offset
+    }.map(\.element)
 }
 
 /// 侧栏里每个分组按网页的顺序：置顶在前，然后 position 升序，再按更新时间新的在前。其余保持原来的先后。
@@ -173,9 +188,8 @@ final class SidebarViewModel {
     @ObservationIgnored private let work = PendingWork()
 
     @ObservationIgnored private var projectsJob: Task<Void, Never>?
-    /// 最新一次刷新的编号；还没回来时 projectsLoading 为 true（Android 的 projectsJob.isActive）。
+    /// 最新一次刷新的编号（用于丢弃过期刷新结果）。
     @ObservationIgnored private var projectsRequest = 0
-    @ObservationIgnored private var projectsLoading = false
 
     /// 身份代数：登录 / 退出后，旧身份下发出的请求结果直接丢弃。
     @ObservationIgnored private var generation = 0
@@ -187,6 +201,8 @@ final class SidebarViewModel {
 
     /// 聊天改名或删除写入服务端成功后通知（例如常驻侧栏里操作时，让旁边开着的笔记编辑器立即重读反向链接）。
     @ObservationIgnored var onSessionMutated: (@MainActor () -> Void)?
+    /// 项目删除成功后通知工作区页面列表把属于该项目的页面移回无项目。
+    @ObservationIgnored var onProjectDeletedNotes: (@MainActor (String) -> Void)?
 
     init(
         sessions: SessionsBackend,
@@ -224,11 +240,25 @@ final class SidebarViewModel {
         pickerPagesCache = pickerPagesCache?.filter { !removed.contains($0.id) }
         for (id, detail) in projectDetailCache {
             let nextNotes = detail.notes.filter { !removed.contains($0.id) }
-            if nextNotes.count != detail.notes.count {
+            let nextPages = detail.pages.filter { !removed.contains($0.id) }
+            if nextNotes.count != detail.notes.count || nextPages.count != detail.pages.count {
                 var updated = detail
                 updated.notes = nextNotes
+                updated.pages = nextPages
                 projectDetailCache[id] = updated
             }
+        }
+        state.detailRevision &+= 1
+        refreshProjects()
+    }
+
+    /// 工作区页面新建 / 移动 / 排序 / 改名 / 换图标 / 复原后调用：刷新开着的项目主页详情，并在数量可能变化时同步项目摘要计数。
+    func onWorkspacePagesChanged(refreshSummary: Bool = true) {
+        projectDetailCache.removeAll()
+        projectDetailOrder.removeAll()
+        state.detailRevision &+= 1
+        if refreshSummary {
+            refreshProjects()
         }
     }
 
@@ -256,7 +286,7 @@ final class SidebarViewModel {
     /// 本地改过项目列表后，正在进行的刷新可能是改之前读的：重新刷一次（和 ChatViewModel.patchSessions 一样）。
     private func patchProjects(_ change: (inout SidebarUiState) -> Void) {
         change(&state)
-        if projectsLoading { refreshProjects() }
+        if state.projectsLoading { refreshProjects() }
     }
 
     // 同时只认最新一次刷新；失败时保留已有列表。
@@ -265,7 +295,8 @@ final class SidebarViewModel {
         projectsRequest += 1
         let request = projectsRequest
         let gen = generation
-        projectsLoading = true
+        state.projectsLoading = true
+        state.projectsFailed = false
         projectsJob = work.launch { [weak self] in
             guard let self else { return }
             let result: Result<[ChatProjectSummary], Error>
@@ -276,16 +307,42 @@ final class SidebarViewModel {
             }
             // 已经被更新的一次刷新取代。
             guard request == self.projectsRequest else { return }
-            self.projectsLoading = false
+            self.state.projectsLoading = false
             guard gen == self.generation else { return }
             switch result {
             case .success(let list):
-                self.state.projects = list
+                self.state.projects = orderedProjects(list)
+                self.state.projectsLoaded = true
                 self.state.projectsFailed = false
             case .failure(let error):
                 if !(error is CancellationError) { self.state.projectsFailed = true }
             }
         }
+    }
+
+    /// 工作区刷新 / 重试时调用：项目列表尚未加载或上次失败时一并重载，避免项目内页面缺失。
+    func refreshProjectsIfNeeded() {
+        if state.projectsFailed || (!state.projectsLoaded && !state.projectsLoading) {
+            refreshProjects()
+        }
+    }
+
+    /// 等待或触发项目列表加载完成，供 Markdown 导入在确定有无项目前调用；失败或换身份返回 nil。
+    func ensureProjectsLoaded() async -> [ChatProjectSummary]? {
+        if state.projectsLoaded { return state.projects }
+        let gen = generation
+        if !state.projectsLoading {
+            refreshProjects()
+        }
+        while state.projectsLoading, let job = projectsJob {
+            let req = projectsRequest
+            await job.value
+            if gen != generation { return nil }
+            if state.projectsLoaded { return state.projects }
+            if req == projectsRequest { break }
+        }
+        guard gen == generation, state.projectsLoaded else { return nil }
+        return state.projects
     }
 
     func onIdentityChanged() {
@@ -518,6 +575,46 @@ final class SidebarViewModel {
         state.reorderError = nil
     }
 
+    /// 拖动排序项目（POST /api/chat-projects/reorder）：聊天侧栏与工作区侧栏共用，排完两边立即一致。
+    func reorderProject(_ move: ReorderMove) {
+        if state.reorderBusy {
+            state.reorderError = SidebarReorderError(id: move.id, error: SidebarError(detail: nil, fallback: "sb_err_wait_move"))
+            return
+        }
+        if move.id == move.targetId || state.moveBusy.contains(move.id) { return }
+        let gen = generation
+        state.reorderBusy = true
+        state.moveBusy.insert(move.id)
+        state.reorderError = nil
+        work.launch { [weak self] in
+            guard let self else { return }
+            var failure: Error?
+            var updates: [ProjectOrderUpdate] = []
+            do {
+                updates = try await self.projectsApi.reorderProjects(id: move.id, targetId: move.targetId, after: move.after)
+            } catch {
+                failure = error
+            }
+            guard gen == self.generation else { return }
+            if failure == nil, !updates.isEmpty {
+                var byId: [String: ProjectOrderUpdate] = [:]
+                for update in updates { byId[update.id] = update }
+                self.patchProjects { state in
+                    state.projects = orderedProjects(state.projects.map { project in
+                        guard let update = byId[project.id] else { return project }
+                        var next = project
+                        next.position = update.position
+                        if let pinned = update.pinned { next.pinned = pinned }
+                        return next
+                    })
+                }
+            }
+            self.state.reorderBusy = false
+            self.state.moveBusy.remove(move.id)
+            self.state.reorderError = failure.map { SidebarReorderError(id: move.id, error: SidebarError.of($0, "sb_err_move_item")) }
+        }
+    }
+
     // ---- 项目 ----
 
     func createProject(
@@ -536,11 +633,13 @@ final class SidebarViewModel {
                 color: color
             )
             if gen == generation {
+                // 完整列表还没读到过（首次读取失败或仍在读）：新建成功不代表列表已读全，不标记为已读，重读一次。
+                let needsFullList = !state.projectsLoaded
                 patchProjects { state in
-                    state.projects.append(project)
-                    state.projectsFailed = false
+                    state.projects = orderedProjects(state.projects.filter { $0.id != project.id } + [project])
                     state.collapsedSections.remove("projects")
                 }
+                if needsFullList { refreshProjects() }
             }
             return (project, nil)
         } catch is CancellationError {
@@ -622,12 +721,13 @@ final class SidebarViewModel {
                     return next
                 }
             }
+            self.onProjectDeletedNotes?(id)
         }
     }
 
     func projectSaved(_ project: ChatProjectSummary) {
         patchProjects { state in
-            state.projects = state.projects.map { $0.id == project.id ? project : $0 }
+            state.projects = orderedProjects(state.projects.map { $0.id == project.id ? project : $0 })
         }
     }
 

@@ -90,6 +90,7 @@ type ChatSidebarProps = {
   onProject: (method: "POST" | "PATCH" | "DELETE", name?: string, id?: string, extra?: Partial<ProjectEditorPayload>) => Promise<ChatProject | boolean | null>;
   onProjectPatch?: (id: string, patch: Partial<ProjectEditorPayload>) => Promise<ChatProject | null>;
   onProjectSaved: (project: ChatProject) => void;
+  onReorderProject: (move: ReorderRequest) => Promise<unknown>;
   onReorder: (move: ReorderRequest) => Promise<unknown>;
   onUpdate: (id: string, changes: Partial<Pick<Session, "title" | "pinned" | "projectId">>) => Promise<boolean>;
   onChangeIcon: (sessionId: string, icon: string | null) => void;
@@ -110,6 +111,7 @@ export function ChatSidebar({
   onDelete,
   onUpdate,
   onReorder,
+  onReorderProject,
   projects,
   projectError,
   onProject,
@@ -155,6 +157,8 @@ export function ChatSidebar({
   // Chats section lists recent non-pinned conversations not inside a project (project chats live inside their Project Hub).
   const looseSessions = ordered.filter((session) => !session.pinned && (!session.projectId || !known.has(session.projectId)));
 
+  const projectIds = projects.map((project) => project.id);
+
   function renderProjectRow(project: ChatProject) {
     const active = activeProjectId === project.id;
     const projectMenuOpen = action?.kind === "projectMenu" && action.project.id === project.id;
@@ -162,7 +166,10 @@ export function ChatSidebar({
     return (
       <div
         key={project.id}
-        className={`notion-session-row chat-project-row sidebar-project-row group${active ? " is-active" : ""}${projectMenuOpen ? " is-menu-open" : ""}${isRenaming ? " is-renaming" : ""}`}
+        className={`notion-session-row chat-project-row sidebar-project-row vt-row group${active ? " is-active" : ""}${projectMenuOpen ? " is-menu-open" : ""}${isRenaming ? " is-renaming" : ""}`}
+        style={rowName(`cproj-${project.id}`)}
+        data-order-id={project.id}
+        data-order-scope="project"
         data-chat-project-drop={project.id}
       >
         {isRenaming ? (
@@ -179,20 +186,20 @@ export function ChatSidebar({
             />
           </div>
         ) : (
-          <button
-            type="button"
-            className="chat-project-toggle"
-            aria-current={active ? "page" : undefined}
+          <ReorderRowButton
+            id={project.id}
             title={project.description ? `${project.name} — ${project.description}` : project.name}
-            onClick={() => onOpenProject(project.id)}
-            onDoubleClick={(event) => {
-              event.preventDefault();
-              startInlineRename({ scope: "project", id: project.id });
-            }}
+            scope="project"
+            ids={projectIds}
+            ariaCurrent={active ? "page" : undefined}
+            onMove={onReorderProject}
+            onOpen={() => onOpenProject(project.id)}
+            onDoubleClick={() => startInlineRename({ scope: "project", id: project.id })}
+            className="chat-project-toggle"
           >
             <ProjectBadge icon={project.icon} color={project.color} size="sm" />
             <span className="sidebar-project-name truncate">{project.name}</span>
-          </button>
+          </ReorderRowButton>
         )}
         {!isRenaming && (
           <span className="sidebar-row-actions sidebar-project-actions">

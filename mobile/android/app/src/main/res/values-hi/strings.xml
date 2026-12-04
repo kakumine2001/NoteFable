@@ -93,11 +93,8 @@
     <string name="rename_project">प्रोजेक्ट का नाम बदलें</string>
     <string name="create">बनाएँ</string>
     <string name="save">सेव करें</string>
-    <string name="delete_project_title">प्रोजेक्ट हटाएँ?</string>
     <string name="delete_project">प्रोजेक्ट हटाएँ</string>
-    <string name="delete_project_body">“%1$s” हटा दिया जाएगा। इसके पेज सुरक्षित रहेंगे और प्रोजेक्ट से बाहर आ जाएँगे।</string>
     <string name="rename_name">%1$s का नाम बदलें</string>
-    <string name="delete_project_name">प्रोजेक्ट %1$s हटाएँ</string>
     <string name="project_name">प्रोजेक्ट का नाम</string>
     <string name="no_project">कोई प्रोजेक्ट नहीं</string>
     <string name="move_note_to">“%1$s” को यहाँ भेजें</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">पेज लोड नहीं हो सके।</string>
     <string name="err_create_note">पेज बनाया नहीं जा सका।</string>
     <string name="err_trash_note">पेज को ट्रैश में भेजा नहीं जा सका।</string>
-    <string name="err_group">प्रोजेक्ट बदला नहीं जा सका।</string>
     <string name="err_trash_request">ट्रैश अनुरोध विफल रहा। कृपया फिर से प्रयास करें।</string>
     <string name="err_trash_load">ट्रैश लोड नहीं हो सका।</string>
     <string name="err_save_draft">सेव नहीं हो सका। आपका ड्राफ़्ट सुरक्षित रखा गया है।</string>

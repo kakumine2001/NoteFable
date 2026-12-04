@@ -93,13 +93,10 @@
 "rename_project" = "重新命名專案";
 "create" = "建立";
 "save" = "儲存";
-"delete_project_title" = "刪除專案？";
 "delete_project" = "刪除專案";
-"delete_project_body" = "將刪除“%1$s”。其中的頁面會保留，並移出此專案。";
 "rename_name" = "重新命名 %1$s";
-"delete_project_name" = "刪除專案 %1$s";
 "project_name" = "專案名稱";
-"no_project" = "未分組";
+"no_project" = "無專案";
 "move_note_to" = "將“%1$s”移到";
 "project" = "專案";
 "new_project_name" = "新專案名稱";
@@ -138,7 +135,6 @@
 "err_load_notes" = "載入頁面失敗。";
 "err_create_note" = "建立頁面失敗。";
 "err_trash_note" = "將頁面移到回收站失敗。";
-"err_group" = "無法修改專案。";
 "err_trash_request" = "回收站請求失敗，請重試。";
 "err_trash_load" = "無法載入回收站。";
 "err_save_draft" = "儲存失敗，草稿已保留。";
@@ -607,7 +603,7 @@
 "sb_new_project_plus" = "＋ 新建專案";
 "sb_delete_chat" = "刪除聊天";
 "sb_delete_name_q" = "刪除“%1$s”？";
-"sb_project_delete_body" = "聊天將保留，並移到聊天列表。";
+"sb_project_delete_body" = "將刪除“%1$s”。其中的聊天和頁面會保留，並移出此專案。它的指示和上傳的檔案將被刪除。";
 "sb_chat_delete_body" = "這將永久刪除此聊天。";
 "sb_rename_chat" = "重新命名聊天";
 "sb_chat_name" = "聊天名稱";
@@ -664,7 +660,7 @@
 "sb_uploading" = "正在上傳…";
 "sb_upload_file_sub" = "PDF、文本、程式碼或圖片";
 "sb_workspace_pages_sub" = "筆記、白板或投影片";
-"sb_knowledge_empty_hint" = "上傳檔案或關聯工作區頁面，此專案中的每次聊天都能自動參考它們。";
+"sb_knowledge_empty_hint" = "上傳檔案、在此專案中新建頁面，或關聯工作區頁面，此專案中的每次聊天都能參考它們。";
 "sb_file_too_large" = "單個檔案不能超過 4 MB。";
 "sb_project_files_limit" = "每個專案最多可上傳 %1$d 個檔案。";
 "sb_image_label" = "圖片";
@@ -673,6 +669,14 @@
 "sb_err_upload_project_file" = "無法上傳檔案，請重試。";
 "sb_err_delete_project_file" = "無法移除此檔案。";
 "sb_download_name" = "下載 %1$s";
+"sb_open_project" = "開啟專案";
+"sb_uploaded_files" = "已上傳檔案";
+"sb_pages_in_project" = "此專案中的頁面";
+"sb_included_automatically" = "自動納入";
+"sb_linked_from_workspace" = "從工作區關聯";
+"sb_always_included" = "始終優先";
+"sb_in_this_project" = "在此專案中";
+"sb_knowledge_picker_hint" = "此專案中的頁面已自動納入知識庫。最多可選擇 %1$d 個頁面始終優先帶入。";
 
 /* strings_slides.xml */
 "slides_present" = "放映";

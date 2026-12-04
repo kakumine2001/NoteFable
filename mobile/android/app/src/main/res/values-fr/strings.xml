@@ -93,11 +93,8 @@
     <string name="rename_project">Renommer le projet</string>
     <string name="create">Créer</string>
     <string name="save">Enregistrer</string>
-    <string name="delete_project_title">Supprimer le projet ?</string>
     <string name="delete_project">Supprimer le projet</string>
-    <string name="delete_project_body">« %1$s » sera supprimé. Ses pages seront conservées et retirées du projet.</string>
     <string name="rename_name">Renommer « %1$s »</string>
-    <string name="delete_project_name">Supprimer le projet %1$s</string>
     <string name="project_name">Nom du projet</string>
     <string name="no_project">Aucun projet</string>
     <string name="move_note_to">Déplacer « %1$s » vers</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">Échec du chargement des pages.</string>
     <string name="err_create_note">Échec de la création de la page.</string>
     <string name="err_trash_note">Échec du déplacement de la page vers la corbeille.</string>
-    <string name="err_group">Impossible de modifier le projet.</string>
     <string name="err_trash_request">L’opération sur la corbeille a échoué. Veuillez réessayer.</string>
     <string name="err_trash_load">Impossible de charger la corbeille.</string>
     <string name="err_save_draft">Échec de l’enregistrement. Votre brouillon a été conservé.</string>

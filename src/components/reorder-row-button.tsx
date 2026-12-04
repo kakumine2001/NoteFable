@@ -7,7 +7,7 @@ import { msg } from "@/lib/i18n/translate";
 
 // 行の本体ボタン（開く）がそのままドラッグ元。マウスは 6px 動いたらドラッグ、触屏は長押し、Alt+↑/↓ で並べ替え。
 // 移動中（busy）はドラッグとキー操作だけ止め、ボタン自体は無効にしない（フォーカスとクリックで開く操作を残す）。
-export function ReorderRowButton({id,title,scope,ids,disabled,onMove,children,className,onOpen,onDoubleClick,onMoveProject,onMoveGroup,onPrefetch,onCancelPrefetch}:{id:string;title:string;scope:string;ids:string[];disabled?:boolean;onMove:(move:ReorderRequest)=>Promise<unknown>;children:ReactNode;className:string;onOpen:()=>void;onDoubleClick?:()=>void;onMoveProject?:(projectId:string|null)=>Promise<unknown>;onMoveGroup?:(groupId:string|null)=>Promise<unknown>;onPrefetch?:(immediate?:boolean)=>void;onCancelPrefetch?:()=>void}) {
+export function ReorderRowButton({id,title,scope,ids,disabled,ariaCurrent,onMove,children,className,onOpen,onDoubleClick,onMoveProject,onMoveGroup,onPrefetch,onCancelPrefetch}:{id:string;title:string;scope:string;ids:string[];disabled?:boolean;ariaCurrent?:"page";onMove:(move:ReorderRequest)=>Promise<unknown>;children:ReactNode;className:string;onOpen:()=>void;onDoubleClick?:()=>void;onMoveProject?:(projectId:string|null)=>Promise<unknown>;onMoveGroup?:(groupId:string|null)=>Promise<unknown>;onPrefetch?:(immediate?:boolean)=>void;onCancelPrefetch?:()=>void}) {
   const t = useT();
   const dropAttribute=onMoveProject ? "data-chat-project-drop" : onMoveGroup ? "data-note-group-drop" : null;
   const onMoveContainer=onMoveProject ?? onMoveGroup;
@@ -85,7 +85,7 @@ export function ReorderRowButton({id,title,scope,ids,disabled,onMove,children,cl
     return ()=>{cancel();button.removeEventListener("touchstart",start);button.removeEventListener("touchmove",moving);button.removeEventListener("touchend",end);button.removeEventListener("touchcancel",cancel);};
   },[]);
   return <>
-    <button ref={buttonRef} type="button" title={title} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" className={`row-drag ${className}`} disabled={disabled}
+    <button ref={buttonRef} type="button" title={title} aria-current={ariaCurrent} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" className={`row-drag ${className}`} disabled={disabled}
       onClick={event=>{if(suppressClick.current){suppressClick.current=false;return;}if(onDoubleClick && event.detail>=2)return;onOpen();}}
       onDoubleClick={onDoubleClick ? event=>{if(busy || disabled || suppressClick.current)return;event.preventDefault();onDoubleClick();} : undefined}
       onPointerEnter={event=>{if(event.pointerType!=="touch")onPrefetch?.(false);}}

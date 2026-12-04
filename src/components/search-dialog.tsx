@@ -147,8 +147,8 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
 
   const projectOptions = orderProjects(projects ?? [], currentProjectId);
   const projectNames = new Map(projectOptions.map((project) => [project.id, project.name]));
-  // 絞り込みは Chats タブだけ。消えたプロジェクトが選ばれたままなら「すべて」に戻す。
-  const projectId = scope === "chats" && projectNames.has(projectChoice) ? projectChoice : "";
+  // 統一プロジェクトでの絞り込み（Chats・Pages の両方に効く）。消えたプロジェクトが選ばれたままなら「すべて」に戻す。
+  const projectId = projectNames.has(projectChoice) ? projectChoice : "";
   const kindOptions = creatablePageKinds();
   const kind = scope === "notes" && kindOptions.length > 1 && kindChoice && kindOptions.includes(kindChoice) ? kindChoice : "";
   const query = input.trim().slice(0, MAX_SEARCH_QUERY_CHARS);
@@ -306,7 +306,7 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
             <div id={`${baseId}-${group.label}`} className="search-group-title">{group.label}</div>
             {group.results.map((result) => {
               const rowIndex = index++;
-              const projectName = result.kind === "chat" && result.projectId ? projectNames.get(result.projectId) : undefined;
+              const projectName = result.projectId ? projectNames.get(result.projectId) : undefined;
               return <ResultRow key={`${result.kind}:${result.id}`} id={optionId(rowIndex)} index={rowIndex} result={result} terms={terms} projectName={projectName}
                 active={rowIndex === activeIndex} onHover={setActive} onSelect={select} />;
             })}
@@ -342,17 +342,21 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
               </button>
             ))}
           </div>
-          {scope === "notes" && kindOptions.length > 1 && (
-            <select className="search-project" aria-label={t("Page type")} value={kind} onChange={(event) => changeKind(event.target.value)}>
-              <option value="">{t("All types")}</option>
-              {kindOptions.map((option) => <option key={option} value={option}>{t(PAGE_KIND_SECTION_LABELS[option])}</option>)}
-            </select>
-          )}
-          {scope === "chats" && projectOptions.length > 0 && (
-            <select className="search-project" aria-label={t("Project")} value={projectId} onChange={(event) => changeProject(event.target.value)}>
-              <option value="">{t("All projects")}</option>
-              {projectOptions.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select>
+          {((scope === "notes" && kindOptions.length > 1) || projectOptions.length > 0) && (
+            <div className="search-filters">
+              {scope === "notes" && kindOptions.length > 1 && (
+                <select className="search-project" aria-label={t("Page type")} value={kind} onChange={(event) => changeKind(event.target.value)}>
+                  <option value="">{t("All types")}</option>
+                  {kindOptions.map((option) => <option key={option} value={option}>{t(PAGE_KIND_SECTION_LABELS[option])}</option>)}
+                </select>
+              )}
+              {projectOptions.length > 0 && (
+                <select className="search-project" aria-label={t("Project")} value={projectId} onChange={(event) => changeProject(event.target.value)}>
+                  <option value="">{t("All projects")}</option>
+                  {projectOptions.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+                </select>
+              )}
+            </div>
           )}
         </div>
         <div className="search-body" ref={bodyRef} id={`${baseId}-panel`} role="tabpanel" aria-labelledby={`${baseId}-tab-${scope}`}>{body}</div>
@@ -367,7 +371,7 @@ export type SearchDialogProps = {
   onClose: () => void;
   // いま開いている画面。同じ種類の結果（chat なら Chats、pages なら Notes）を先に並べる。
   view: "chat" | "pages";
-  // Chats タブで会話を絞り込めるプロジェクト。空か未指定なら絞り込みは出さない。
+  // Chats と Pages をまとめて絞り込める統一プロジェクト。空か未指定なら絞り込みは出さない。
   projects?: SearchProject[];
   // いま開いている会話のプロジェクト。選択肢の先頭に置く（最初の絞り込みは、これではなく「すべてのプロジェクト」）。
   currentProjectId?: string | null;

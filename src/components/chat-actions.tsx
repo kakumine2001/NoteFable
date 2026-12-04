@@ -4,6 +4,7 @@ import { Check, FolderInput, Pencil, Pin, PinOff, Settings2, Trash2 } from "luci
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChatProjectSettings } from "@/components/chat-project-settings";
 import { invalidateCachedProjectDetail, patchCachedProjectDetail } from "@/lib/dialog-cache";
+import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import type { ChatProjectSummary, Session } from "@/types/chat";
@@ -141,9 +142,17 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
   if (action.kind === "move" && "session" in action) return <Dialog title={t("Move to project")} onClose={onClose}>
     <h2 className="text-base font-semibold">{t("Move “{title}” to", { title: action.session.title })}</h2>
     <div className="chat-project-options">
-      {[{ id: null, name: t("No project") }, ...projects].map(project => <button type="button" key={project.id ?? "none"} disabled={busy} className="notes-dialog-option"
+      <button type="button" key="none" disabled={busy} className="notes-dialog-option"
+        onClick={() => void run(() => onUpdate(action.session.id, { projectId: null }))}>
+        <span className="truncate">{t("No project")}</span>{(action.session.projectId ?? null) === null && <Check size={16} />}
+      </button>
+      {projects.map((project) => <button type="button" key={project.id} disabled={busy} className="notes-dialog-option"
         onClick={() => void run(() => onUpdate(action.session.id, { projectId: project.id }))}>
-        <span className="truncate">{project.name}</span>{(action.session.projectId ?? null) === project.id && <Check size={16} />}
+        <span className="flex min-w-0 items-center gap-2">
+          <ProjectBadge icon={project.icon} color={project.color} size="xs" />
+          <span className="truncate">{project.name}</span>
+        </span>
+        {(action.session.projectId ?? null) === project.id && <Check size={16} />}
       </button>)}
     </div>
     {creating ? <form onSubmit={event => { event.preventDefault(); void run(async () => {

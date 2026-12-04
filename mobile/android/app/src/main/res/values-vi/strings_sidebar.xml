@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ Dự án mới</string>
     <string name="sb_delete_chat">Xóa đoạn chat</string>
     <string name="sb_delete_name_q">Xóa “%1$s”?</string>
-    <string name="sb_project_delete_body">Các đoạn chat của bạn vẫn được giữ lại và chuyển về mục Đoạn chat.</string>
+    <string name="sb_project_delete_body">“%1$s” sẽ bị xóa. Các đoạn chat và trang bên trong vẫn được giữ lại và đưa ra ngoài dự án. Hướng dẫn và các tệp đã tải lên sẽ bị xóa.</string>
     <string name="sb_chat_delete_body">Thao tác này sẽ xóa vĩnh viễn cuộc trò chuyện này.</string>
     <string name="sb_rename_chat">Đổi tên đoạn chat</string>
     <string name="sb_chat_name">Tên đoạn chat</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">Đang tải lên…</string>
     <string name="sb_upload_file_sub">PDF, văn bản, mã nguồn hoặc hình ảnh</string>
     <string name="sb_workspace_pages_sub">Ghi chú, bảng trắng hoặc trang trình chiếu</string>
-    <string name="sb_knowledge_empty_hint">Tải tệp lên hoặc liên kết trang trong Không gian để mọi cuộc trò chuyện trong dự án này đều có thể tham chiếu.</string>
+    <string name="sb_knowledge_empty_hint">Tải tệp lên, tạo trang trong dự án này hoặc liên kết trang từ Không gian để mọi cuộc trò chuyện ở đây đều có thể tham khảo.</string>
     <string name="sb_file_too_large">Tệp phải từ 4 MB trở xuống.</string>
     <string name="sb_project_files_limit">Mỗi dự án chỉ có tối đa %1$d tệp.</string>
     <string name="sb_image_label">Hình ảnh</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">Không thể tải tệp lên. Vui lòng thử lại.</string>
     <string name="sb_err_delete_project_file">Không thể xóa tệp.</string>
     <string name="sb_download_name">Tải xuống %1$s</string>
+    <string name="sb_open_project">Mở dự án</string>
+    <string name="sb_uploaded_files">Tệp đã tải lên</string>
+    <string name="sb_pages_in_project">Trang trong dự án này</string>
+    <string name="sb_included_automatically">Tự động đưa vào</string>
+    <string name="sb_linked_from_workspace">Liên kết từ Không gian</string>
+    <string name="sb_always_included">Luôn ưu tiên</string>
+    <string name="sb_in_this_project">Trong dự án này</string>
+    <string name="sb_knowledge_picker_hint">Các trang trong dự án này đã được tự động đưa vào. Chọn tối đa %1$d trang để luôn ưu tiên đưa vào trước.</string>
 </resources>

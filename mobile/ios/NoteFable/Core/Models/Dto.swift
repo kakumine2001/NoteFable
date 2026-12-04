@@ -393,10 +393,18 @@ struct ChatProjectSummary: Encodable, Equatable, Sendable, Identifiable {
     var icon: String? = nil
     var color: String? = nil
     var pinned: Bool = false
+    var position: Int = 0
     var noteCount: Int = 0
+    var pageCount: Int = 0
     var fileCount: Int = 0
+    var knowledgeCount: Int? = nil
     var hasInstructions: Bool = false
     var updatedAt: String = ""
+
+    /// 知识库去重总数（上传文件 + 项目内页面 + 外链页面）；旧服务端不返回 knowledgeCount 时保守回退，避免项目内且显式链接的页面被重复计数。
+    var resolvedKnowledgeCount: Int {
+        knowledgeCount ?? (fileCount + max(pageCount, noteCount))
+    }
 }
 
 extension ChatProjectSummary: Decodable {
@@ -405,10 +413,34 @@ extension ChatProjectSummary: Decodable {
         self.init(
             id: try f.req("id"), name: try f.req("name"),
             description: try f.opt("description"), icon: try f.opt("icon"), color: try f.opt("color"),
-            pinned: try f.or("pinned", false), noteCount: try f.or("noteCount", 0),
-            fileCount: try f.or("fileCount", 0), hasInstructions: try f.or("hasInstructions", false),
-            updatedAt: try f.or("updatedAt", "")
+            pinned: try f.or("pinned", false), position: try f.or("position", 0),
+            noteCount: try f.or("noteCount", 0), pageCount: try f.or("pageCount", 0),
+            fileCount: try f.or("fileCount", 0), knowledgeCount: try f.opt("knowledgeCount"),
+            hasInstructions: try f.or("hasInstructions", false), updatedAt: try f.or("updatedAt", "")
         )
+    }
+}
+
+struct ProjectOrderUpdate: Encodable, Equatable, Sendable {
+    var id: String
+    var position: Int
+    var pinned: Bool? = nil
+}
+
+extension ProjectOrderUpdate: Decodable {
+    init(from decoder: Decoder) throws {
+        let f = try DtoFields(decoder)
+        self.init(id: try f.req("id"), position: try f.req("position"), pinned: try f.opt("pinned"))
+    }
+}
+
+struct ProjectReorderResponse: Encodable, Equatable, Sendable {
+    var items: [ProjectOrderUpdate] = []
+}
+
+extension ProjectReorderResponse: Decodable {
+    init(from decoder: Decoder) throws {
+        self.init(items: try DtoFields(decoder).or("items", []))
     }
 }
 
@@ -485,6 +517,10 @@ struct ChatProjectNote: Encodable, Equatable, Sendable, Identifiable {
     var icon: String? = nil
     var kind: PageKind = .note
     var updatedAt: String? = nil
+    /// 服务端在项目详情的 `notes` 里返回：这篇显式关联的页面是否同时也住在这个项目里。
+    var inProject: Bool = false
+    /// 选择器候选页所属的项目 id（用于标出哪些页面已在本项目中）。
+    var projectId: String? = nil
 }
 
 extension ChatProjectNote: Decodable {
@@ -492,20 +528,22 @@ extension ChatProjectNote: Decodable {
         let f = try DtoFields(decoder)
         self.init(
             id: try f.req("id"), title: try f.or("title", ""), icon: try f.opt("icon"),
-            kind: try f.or("kind", .note), updatedAt: try f.opt("updatedAt")
+            kind: try f.or("kind", .note), updatedAt: try f.opt("updatedAt"),
+            inProject: try f.or("inProject", false), projectId: try f.opt("projectId")
         )
     }
 }
 
 extension ChatProjectNote {
-    /// 笔记列表里的一篇（添加到消息、选作项目的参考笔记时）：ID、标题、图标、类型和更新时间。
+    /// 笔记列表里的一篇（添加到消息、选作项目的参考笔记时）：ID、标题、图标、类型、更新时间和所属项目。
     init(page: NotePageSummary) {
         self.init(
             id: page.id,
             title: page.title,
             icon: page.icon,
             kind: page.kind,
-            updatedAt: page.updatedAt.isEmpty ? nil : page.updatedAt
+            updatedAt: page.updatedAt.isEmpty ? nil : page.updatedAt,
+            projectId: page.resolvedProjectId
         )
     }
 }
@@ -517,9 +555,26 @@ struct ChatProjectDetail: Encodable, Equatable, Sendable, Identifiable {
     var icon: String? = nil
     var color: String? = nil
     var pinned: Bool = false
+    var position: Int = 0
     var instructions: String? = nil
+    /// 住在项目里的页面（自动作为知识库，不含回收站）。
+    var pages: [ChatProjectNote] = []
+    /// 显式勾选“始终优先包含”的参考页面（最多 5 篇，可含项目内与项目外页面）。
     var notes: [ChatProjectNote] = []
     var files: [ChatProjectFileSummary] = []
+
+    var linkedNoteIds: Set<String> { Set(notes.map(\.id)) }
+
+    /// 仅来自项目外的显式关联页面（去重掉已经列在 `pages` 里的项目内页面）。
+    var externalNotes: [ChatProjectNote] {
+        let inProjectIds = Set(pages.map(\.id))
+        return notes.filter { !$0.inProject && !inProjectIds.contains($0.id) }
+    }
+
+    /// 知识库去重条目数：上传文件 + 项目内页面 + 项目外关联页面。
+    var knowledgeCount: Int {
+        files.count + pages.count + externalNotes.count
+    }
 }
 
 extension ChatProjectDetail: Decodable {
@@ -528,8 +583,9 @@ extension ChatProjectDetail: Decodable {
         self.init(
             id: try f.req("id"), name: try f.req("name"),
             description: try f.opt("description"), icon: try f.opt("icon"), color: try f.opt("color"),
-            pinned: try f.or("pinned", false), instructions: try f.opt("instructions"),
-            notes: try f.or("notes", []), files: try f.or("files", [])
+            pinned: try f.or("pinned", false), position: try f.or("position", 0),
+            instructions: try f.opt("instructions"),
+            pages: try f.or("pages", []), notes: try f.or("notes", []), files: try f.or("files", [])
         )
     }
 }

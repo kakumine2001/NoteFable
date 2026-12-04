@@ -54,4 +54,21 @@ final class SidebarApiTests: XCTestCase {
         let error = await errorThrown(try await api.createProject(name: "")) as? ApiException
         XCTAssertEqual(error?.message, "Project name is required.")
     }
+
+    func testReordersProjectsAndParsesUnifiedProjectMetadataAndDetail() async throws {
+        let server = FakeTransport()
+        server.enqueue(#"{"items":[{"id":"p2","position":1,"pinned":true},{"id":"p1","position":2}]}"#)
+        server.enqueue(#"{"project":{"id":"p2","name":"Two","position":1,"pages":[{"id":"n1","title":"Spec","kind":"note"}],"notes":[{"id":"n1","title":"Spec","inProject":true},{"id":"n2","title":"Ref","inProject":false}],"files":[{"id":"f1","filename":"a.pdf"}]}}"#)
+        let api = ProjectsApi(http: makeApi(server).http)
+        let updates = try await api.reorderProjects(id: "p2", targetId: "p1", after: false)
+        let req = server.next()
+        XCTAssertEqual(req.method, "POST")
+        XCTAssertEqual(req.path, "/api/chat-projects/reorder")
+        XCTAssertEqual(updates, [ProjectOrderUpdate(id: "p2", position: 1, pinned: true), ProjectOrderUpdate(id: "p1", position: 2)])
+
+        let detail = try await api.projectDetail(id: "p2")
+        XCTAssertEqual(detail.pages.map(\.id), ["n1"])
+        XCTAssertEqual(detail.externalNotes.map(\.id), ["n2"])
+        XCTAssertEqual(detail.knowledgeCount, 3)
+    }
 }

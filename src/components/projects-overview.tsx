@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { useT } from "@/components/i18n-provider";
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
+import { projectKnowledgeCount, sortProjects } from "@/lib/session-organization-sync";
 import type { ChatProjectSummary, Session } from "@/types/chat";
 import "@/components/project-hub.css";
 
@@ -35,7 +36,7 @@ export function ProjectsOverview({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const sorted = [...projects].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+    const sorted = sortProjects(projects);
     if (!q) return sorted;
     return sorted.filter((p) => p.name.toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q));
   }, [projects, query]);
@@ -70,7 +71,7 @@ export function ProjectsOverview({
         <div className="projects-overview-grid">
           {filtered.map((project) => {
             const chatsCount = chatCounts.get(project.id) ?? 0;
-            const knowledgeCount = (project.fileCount ?? 0) + project.noteCount;
+            const knowledgeCount = projectKnowledgeCount(project);
             return (
               <div
                 key={project.id}

@@ -93,11 +93,8 @@
 "rename_project" = "إعادة تسمية المشروع";
 "create" = "إنشاء";
 "save" = "حفظ";
-"delete_project_title" = "هل تريد حذف المشروع؟";
 "delete_project" = "حذف المشروع";
-"delete_project_body" = "سيتم حذف «%1$s». ستُحفظ صفحاته وتُنقل خارج المشروع.";
 "rename_name" = "إعادة تسمية «%1$s»";
-"delete_project_name" = "حذف المشروع «%1$s»";
 "project_name" = "اسم المشروع";
 "no_project" = "بدون مشروع";
 "move_note_to" = "نقل «%1$s» إلى";
@@ -138,7 +135,6 @@
 "err_load_notes" = "تعذّر تحميل الصفحات.";
 "err_create_note" = "تعذّر إنشاء الصفحة.";
 "err_trash_note" = "تعذّر نقل الصفحة إلى سلة المهملات.";
-"err_group" = "تعذّر تغيير المشروع.";
 "err_trash_request" = "فشل طلب سلة المهملات. يرجى المحاولة مرة أخرى.";
 "err_trash_load" = "تعذّر تحميل سلة المهملات.";
 "err_save_draft" = "تعذّر الحفظ. تم الاحتفاظ بمسودتك.";
@@ -607,7 +603,7 @@
 "sb_new_project_plus" = "＋ مشروع جديد";
 "sb_delete_chat" = "حذف المحادثة";
 "sb_delete_name_q" = "هل تريد حذف «%1$s»؟";
-"sb_project_delete_body" = "سيتم الاحتفاظ بمحادثاتك ونقلها إلى «المحادثات».";
+"sb_project_delete_body" = "سيتم حذف «%1$s». ستُحفظ محادثاته وصفحاته وتُنقل خارج المشروع. سيتم حذف تعليماته والملفات المرفوعة فيه.";
 "sb_chat_delete_body" = "سيؤدي هذا إلى حذف هذه المحادثة نهائياً.";
 "sb_rename_chat" = "إعادة تسمية المحادثة";
 "sb_chat_name" = "اسم المحادثة";
@@ -664,7 +660,7 @@
 "sb_uploading" = "جارٍ الرفع…";
 "sb_upload_file_sub" = "PDF أو نص أو شيفرة أو صورة";
 "sb_workspace_pages_sub" = "ملاحظات أو ألواح بيضاء أو شرائح";
-"sb_knowledge_empty_hint" = "ارفع ملفات أو اربط صفحات من مساحة العمل لتتمكن كل محادثة في هذا المشروع من الرجوع إليها.";
+"sb_knowledge_empty_hint" = "ارفع ملفات، أو أنشئ صفحات في هذا المشروع، أو اربط صفحات من مساحة العمل حتى تتمكن كل محادثة هنا من الرجوع إليها.";
 "sb_file_too_large" = "يجب ألا يتجاوز حجم الملف 4 MB.";
 "sb_project_files_limit" = "يمكن أن يحتوي المشروع على %1$d ملفات كحد أقصى.";
 "sb_image_label" = "صورة";
@@ -673,6 +669,14 @@
 "sb_err_upload_project_file" = "تعذر رفع الملف. يرجى المحاولة مرة أخرى.";
 "sb_err_delete_project_file" = "تعذرت إزالة الملف.";
 "sb_download_name" = "تنزيل %1$s";
+"sb_open_project" = "فتح المشروع";
+"sb_uploaded_files" = "الملفات المرفوعة";
+"sb_pages_in_project" = "صفحات هذا المشروع";
+"sb_included_automatically" = "مضمّنة تلقائيًا";
+"sb_linked_from_workspace" = "مرتبطة من مساحة العمل";
+"sb_always_included" = "مضمّنة دائمًا";
+"sb_in_this_project" = "في هذا المشروع";
+"sb_knowledge_picker_hint" = "صفحات هذا المشروع مضمّنة تلقائيًا بالفعل. اختر ما يصل إلى %1$d صفحات لتضمينها دائمًا أولًا.";
 
 /* strings_slides.xml */
 "slides_present" = "عرض";

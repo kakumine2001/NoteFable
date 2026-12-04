@@ -155,7 +155,7 @@ data class CsrfResponse(val csrfToken: String)
 
 // ---- 聊天项目（侧栏的 Projects，src/app/api/chat-projects；类型见 src/types/chat.ts） ----
 
-/** 侧栏列表、新建和保存的返回值。noteCount 只数没进回收站的参考笔记；fileCount 是项目上传的知识文件数。 */
+/** 侧栏列表、新建和保存的返回值。noteCount 只数没进回收站的参考笔记；pageCount 是项目内页面数；knowledgeCount 是去重后的总知识数（文件+项目内页面+外部引用页面）。 */
 @Serializable
 data class ChatProjectSummary(
     val id: String,
@@ -164,11 +164,28 @@ data class ChatProjectSummary(
     val icon: String? = null,
     val color: String? = null,
     val pinned: Boolean = false,
+    val position: Int = 0,
     val noteCount: Int = 0,
+    val pageCount: Int = 0,
     val fileCount: Int = 0,
+    val knowledgeCount: Int? = null,
     val hasInstructions: Boolean = false,
     val updatedAt: String = "",
+) {
+    /** 去重后的项目知识数量（兼容旧服务端未返回 knowledgeCount 时的保守回退，避免项目内且显式链接的页面被重复计数）。 */
+    val resolvedKnowledgeCount: Int
+        get() = knowledgeCount ?: (fileCount + maxOf(pageCount, noteCount))
+}
+
+@Serializable
+data class ProjectOrderUpdate(
+    val id: String,
+    val position: Int,
+    val pinned: Boolean? = null,
 )
+
+@Serializable
+data class ProjectReorderResponse(val items: List<ProjectOrderUpdate> = emptyList())
 
 @Serializable
 data class ChatProjectsResponse(val projects: List<ChatProjectSummary> = emptyList())
@@ -210,6 +227,10 @@ data class ChatProjectNote(
     val icon: String? = null,
     val kind: PageKind = PageKind.Note,
     val updatedAt: String? = null,
+    /** 是否属于当前项目（GET /api/chat-projects/:id 返回，或选择器按页面所属项目推导）。 */
+    val inProject: Boolean = false,
+    /** 仅本地选择器缓存用：该页面所属的项目 ID，用于跨项目复用页面列表缓存时判断 inProject。 */
+    val projectId: String? = null,
 )
 
 @Serializable
@@ -220,10 +241,29 @@ data class ChatProjectDetail(
     val icon: String? = null,
     val color: String? = null,
     val pinned: Boolean = false,
+    val position: Int = 0,
     val instructions: String? = null,
+    /** 住在该项目里的工作区页面（自动作为知识）。 */
+    val pages: List<ChatProjectNote> = emptyList(),
+    /** 显式始终包含的参考页面（可能包含项目内页面或外部页面）。 */
     val notes: List<ChatProjectNote> = emptyList(),
     val files: List<ChatProjectFileSummary> = emptyList(),
-)
+) {
+    /** 去重后的外部引用页面（不在项目内的显式引用）。 */
+    val externalNotes: List<ChatProjectNote>
+        get() {
+            val pageIds = pages.mapTo(HashSet()) { it.id }
+            return notes.filterNot { it.inProject || it.id in pageIds }
+        }
+
+    /** 显式始终包含的页面 ID 集合。 */
+    val linkedNoteIds: Set<String>
+        get() = notes.mapTo(HashSet()) { it.id }
+
+    /** 去重后的总知识条数：上传文件 + 项目内页面 + 外部引用页面。 */
+    val knowledgeCount: Int
+        get() = files.size + pages.size + externalNotes.size
+}
 
 @Serializable
 data class ChatProjectDetailResponse(val project: ChatProjectDetail)

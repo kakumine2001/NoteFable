@@ -93,11 +93,8 @@
 "rename_project" = "Cambiar nombre del proyecto";
 "create" = "Crear";
 "save" = "Guardar";
-"delete_project_title" = "¿Eliminar proyecto?";
 "delete_project" = "Eliminar proyecto";
-"delete_project_body" = "Se eliminará “%1$s”. Sus páginas se conservarán y saldrán del proyecto.";
 "rename_name" = "Cambiar nombre de %1$s";
-"delete_project_name" = "Eliminar proyecto %1$s";
 "project_name" = "Nombre del proyecto";
 "no_project" = "Sin proyecto";
 "move_note_to" = "Mover “%1$s” a";
@@ -138,7 +135,6 @@
 "err_load_notes" = "No se pudieron cargar las páginas.";
 "err_create_note" = "No se pudo crear la página.";
 "err_trash_note" = "No se pudo mover la página a la papelera.";
-"err_group" = "No se pudo cambiar el proyecto.";
 "err_trash_request" = "Error en la operación de la papelera. Inténtalo de nuevo.";
 "err_trash_load" = "No se pudo cargar la papelera.";
 "err_save_draft" = "No se pudo guardar. Tu borrador se ha conservado.";
@@ -607,7 +603,7 @@
 "sb_new_project_plus" = "＋ Nuevo proyecto";
 "sb_delete_chat" = "Eliminar chat";
 "sb_delete_name_q" = "¿Eliminar “%1$s”?";
-"sb_project_delete_body" = "Tus chats se conservarán y se moverán a Chats.";
+"sb_project_delete_body" = "Se eliminará “%1$s”. Sus chats y páginas se conservarán y saldrán del proyecto. Se eliminarán sus instrucciones y los archivos subidos.";
 "sb_chat_delete_body" = "Esto eliminará permanentemente esta conversación.";
 "sb_rename_chat" = "Cambiar nombre del chat";
 "sb_chat_name" = "Nombre del chat";
@@ -664,7 +660,7 @@
 "sb_uploading" = "Subiendo…";
 "sb_upload_file_sub" = "PDF, texto, código o imagen";
 "sb_workspace_pages_sub" = "Notas, pizarras o diapositivas";
-"sb_knowledge_empty_hint" = "Sube archivos o vincula páginas del Espacio para que cada chat de este proyecto pueda consultarlos.";
+"sb_knowledge_empty_hint" = "Sube archivos, crea páginas en este proyecto o vincula páginas de Espacio para que cada chat pueda consultarlas.";
 "sb_file_too_large" = "Los archivos no deben superar los 4 MB.";
 "sb_project_files_limit" = "Los proyectos pueden tener como máximo %1$d archivos.";
 "sb_image_label" = "Imagen";
@@ -673,6 +669,14 @@
 "sb_err_upload_project_file" = "No se pudo subir el archivo. Inténtalo de nuevo.";
 "sb_err_delete_project_file" = "No se pudo eliminar el archivo.";
 "sb_download_name" = "Descargar %1$s";
+"sb_open_project" = "Abrir proyecto";
+"sb_uploaded_files" = "Archivos subidos";
+"sb_pages_in_project" = "Páginas de este proyecto";
+"sb_included_automatically" = "Incluidas automáticamente";
+"sb_linked_from_workspace" = "Vinculadas desde Espacio";
+"sb_always_included" = "Siempre incluida";
+"sb_in_this_project" = "En este proyecto";
+"sb_knowledge_picker_hint" = "Las páginas de este proyecto ya se incluyen automáticamente. Selecciona hasta %1$d páginas para incluirlas siempre primero.";
 
 /* strings_slides.xml */
 "slides_present" = "Presentar";

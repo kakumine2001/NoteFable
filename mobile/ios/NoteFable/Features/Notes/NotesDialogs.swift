@@ -8,10 +8,10 @@ import UIKit
 /// 开着的笔记对话框（Android NotesDialogState）。
 enum NotesDialogState: Identifiable, Equatable {
     case move(pageId: String)
-    case newGroup
-    case renameGroup(NoteGroupSummary)
+    case createProject
+    case editProject(ChatProjectSummary)
     case renamePage(NotePageSummary)
-    case deleteGroup(NoteGroupSummary)
+    case deleteProject(ChatProjectSummary)
     case trashNote(NotePageSummary)
     /// kind：幻灯片是公开树的叶子，没有“包含子页面”（网页 note-share-dialog.tsx 的 kind）。
     case share(pageId: String, kind: PageKind = .note)
@@ -19,12 +19,19 @@ enum NotesDialogState: Identifiable, Equatable {
     var id: String {
         switch self {
         case .move(let pageId): return "move:" + pageId
-        case .newGroup: return "new-group"
-        case .renameGroup(let group): return "rename-group:" + group.id
+        case .createProject: return "create-project"
+        case .editProject(let project): return "edit-project:" + project.id
         case .renamePage(let page): return "rename-page:" + page.id
-        case .deleteGroup(let group): return "delete-group:" + group.id
+        case .deleteProject(let project): return "delete-project:" + project.id
         case .trashNote(let page): return "trash-note:" + page.id
         case .share(let pageId, _): return "share:" + pageId
+        }
+    }
+
+    var isProjectEditorSheet: Bool {
+        switch self {
+        case .createProject, .editProject: return true
+        default: return false
         }
     }
 }
@@ -48,10 +55,22 @@ private struct NotesDialogsModifier: ViewModifier {
     func body(content: Content) -> some View {
         let notes = app.notes
         let source = $dialog
-        let item = Binding<NotesDialogState?>(
-            get: { source.wrappedValue },
+        let dialogItem = Binding<NotesDialogState?>(
+            get: {
+                guard let current = source.wrappedValue, !current.isProjectEditorSheet else { return nil }
+                return current
+            },
             set: { next in
                 if next == nil { notes.clearGroupError() }
+                source.wrappedValue = next
+            }
+        )
+        let editorItem = Binding<NotesDialogState?>(
+            get: {
+                guard let current = source.wrappedValue, current.isProjectEditorSheet else { return nil }
+                return current
+            },
+            set: { next in
                 source.wrappedValue = next
             }
         )
@@ -65,10 +84,38 @@ private struct NotesDialogsModifier: ViewModifier {
             set: { if generation.value == current { busyBinding.wrappedValue = $0 } }
         )
         content
-            .nfDialog(item: item, dismissDisabled: busy) { state in
+            .nfDialog(item: dialogItem, dismissDisabled: busy) { state in
                 NotesDialogContent(state: state, busy: ownBusy, close: {
-                    if generation.value == current { item.wrappedValue = nil }
+                    if generation.value == current { source.wrappedValue = nil }
                 })
+            }
+            .sheet(item: editorItem) { state in
+                let editingProject: ChatProjectSummary? = {
+                    if case .editProject(let project) = state { return project }
+                    return nil
+                }()
+                ProjectEditorDialog(
+                    project: editingProject,
+                    onClose: { source.wrappedValue = nil },
+                    onSave: { name, desc, iconKey, colorKey in
+                        if let existing = editingProject {
+                            return await app.sidebar.updateProject(
+                                existing.id,
+                                name: name,
+                                description: desc,
+                                clearDescription: desc == nil,
+                                icon: iconKey,
+                                color: colorKey
+                            ).error
+                        } else {
+                            let res = await app.sidebar.createProject(name, description: desc, icon: iconKey, color: colorKey)
+                            if res.project != nil {
+                                app.notes.expandProjectsSection()
+                            }
+                            return res.error
+                        }
+                    }
+                )
             }
             .onChange(of: dialog?.id) { _, _ in
                 busy = false
@@ -111,32 +158,16 @@ private struct NotesDialogContent: View {
                     .frame(height: 0)
                     .onAppear(perform: close)
             }
-        case .newGroup:
-            GroupNameDialog(
-                title: L("new_project"), initial: "", submitLabel: L("create"), busy: $busy, close: close,
-                onSubmit: { name in await notes.createGroup(name) != nil }
-            )
-        case .renameGroup(let group):
-            GroupNameDialog(
-                title: L("rename_project"), initial: group.name, submitLabel: L("save"), busy: $busy, close: close,
-                onSubmit: { name in await notes.renameGroup(group.id, name: name) }
-            )
+        case .createProject, .editProject:
+            EmptyView()
         case .renamePage(let page):
             GroupNameDialog(
                 title: L("pg_rename_page"), initial: page.title, submitLabel: L("save"),
                 placeholder: L("pg_page_title"), maxLength: 200, busy: $busy, close: close,
                 onSubmit: { title in await notes.renamePage(page.id, title: title) }
             )
-        case .deleteGroup(let group):
-            NotesConfirmDialog(
-                title: L("delete_project_title"),
-                message: L("delete_project_body", group.name),
-                confirmLabel: L("delete_project"),
-                error: notes.state.groupError,
-                busy: $busy,
-                close: close,
-                onConfirm: { await notes.deleteGroup(group.id) }
-            )
+        case .deleteProject(let project):
+            DeleteUnifiedProjectDialog(project: project, busy: $busy, close: close)
         case .trashNote(let page):
             NotesConfirmDialog(
                 title: L("trash_note_title"),
@@ -263,6 +294,49 @@ private struct NotesConfirmDialog: View {
     }
 }
 
+/// 删除统一项目的确认框（与聊天侧栏共用统一删除接口与 17 语提示文案）。
+@MainActor
+private struct DeleteUnifiedProjectDialog: View {
+    let project: ChatProjectSummary
+    @Binding var busy: Bool
+    let close: () -> Void
+    @State private var error: SidebarError? = nil
+    @Environment(AppEnvironment.self) private var app
+
+    private func confirm() {
+        if busy { return }
+        busy = true
+        error = nil
+        let sidebar = app.sidebar
+        let projectId = project.id
+        let close = self.close
+        let busyBinding = $busy
+        Task { @MainActor in
+            let failure = await sidebar.deleteProject(projectId)
+            busyBinding.wrappedValue = false
+            if let failure {
+                error = failure
+            } else {
+                close()
+            }
+        }
+    }
+
+    var body: some View {
+        NFDialogTitle(L("sb_delete_name_q", project.name))
+        NFDialogDescription(L("sb_project_delete_body", project.name))
+        if let error {
+            NFDialogError(sidebarErrorText(error, app.systemText))
+        }
+        NFDialogButtons {
+            NotionButton(L("cancel")) { close() }
+                .disabled(busy)
+            NotionButton(L("sb_delete_"), kind: .danger) { confirm() }
+                .disabled(busy)
+        }
+    }
+}
+
 // MARK: - 移动
 
 /// 选择移到哪里（网页 MoveNoteDialog）：未分组、已有项目、当场新建一个项目再移进去，或移到另一页面之下
@@ -276,6 +350,7 @@ private struct MoveNoteDialog: View {
     @State private var filter = ""
     @State private var name = ""
     @State private var tried = false
+    @State private var projectCreateError: SidebarError? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.nfWindowFrame) private var windowFrame
     @Environment(\.nfChromePath) private var chromePath
@@ -285,6 +360,7 @@ private struct MoveNoteDialog: View {
         if busy { return }
         busy = true
         tried = true
+        projectCreateError = nil
         let notes = app.notes
         let close = self.close
         let busyBinding = $busy
@@ -309,26 +385,37 @@ private struct MoveNoteDialog: View {
         if ApiText.isBlank(name) { return }
         let pageId = page.id
         let value = name
+        let sidebar = app.sidebar
         run { notes in
-            guard let group = await notes.createGroup(value) else { return false }
-            return await notes.moveNote(pageId, groupId: group.id)
+            let res = await sidebar.createProject(value)
+            guard let project = res.project else {
+                projectCreateError = res.error
+                return false
+            }
+            creating = false
+            return await notes.moveNote(pageId, groupId: project.id)
         }
     }
 
     var body: some View {
         let state = app.notes.state
+        let projects = app.sidebar.state.projects
         NFDialogTitle(L("move_note_to", page.title))
         VStack(spacing: 2) {
             // 子页面不在任何项目的最上层，所以项目都不打勾（noteMoveGroupChecked）。
             NFOptionRow(L("no_project"), isSelected: noteMoveGroupChecked(page, groupId: nil)) { move(nil) }
-            ForEach(state.groups) { group in
-                NFOptionRow(group.name, isSelected: noteMoveGroupChecked(page, groupId: group.id)) { move(group.id) }
+            ForEach(projects) { project in
+                NFOptionRow(project.name, isSelected: noteMoveGroupChecked(page, groupId: project.id), leading: {
+                    ProjectBadge(icon: project.icon, color: project.color, size: .xs)
+                }) { move(project.id) }
             }
         }
         .padding(.top, 12)
         newProject
         pages(state)
-        if tried, let error = state.groupError {
+        if let projectCreateError {
+            NFDialogError(sidebarErrorText(projectCreateError, app.systemText))
+        } else if tried, let error = state.groupError {
             NFDialogError(notesErrorText(error, app.systemText))
         }
         NFDialogButtons(topSpacing: 16) {

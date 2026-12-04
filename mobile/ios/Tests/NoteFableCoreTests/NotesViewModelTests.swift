@@ -50,8 +50,35 @@ final class NotesViewModelTests: XCTestCase {
         let backend = NotesTestBackend()
         backend.groups.removeAll()
         let vm = await notesVm(backend)
-        XCTAssertEqual(vm.state.loosePages.map(\.id), ["a", "b"])
-        XCTAssertEqual(vm.state.looseCount, 2)
+        // 项目列表由侧栏统一持有：读到之后（这里是空的）才把失效归属算作散页。
+        XCTAssertEqual(vm.state.loosePages(knownProjectIds: []).map(\.id), ["a", "b"])
+        XCTAssertEqual(vm.state.looseCount(knownProjectIds: []), 2)
+        // 项目列表还没读到时不能判断，先不算散页，避免闪动。
+        XCTAssertEqual(vm.state.loosePages.map(\.id), ["b"])
+        XCTAssertEqual(vm.state.looseCount, 1)
+    }
+
+    @MainActor
+    func testWorkspaceLoadPhaseWaitsForProjectsAndRefreshNotifiesProjects() async {
+        let vm = await notesVm()
+        // 页面已加载但项目尚未加载：保持 loading，避免项目内页面静默消失。
+        XCTAssertEqual(vm.state.workspaceLoadPhase(projects: [], projectsLoaded: false, projectsFailed: false), .loading)
+        // 项目加载失败：进入 error，显示带重试的错误栏。
+        XCTAssertEqual(vm.state.workspaceLoadPhase(projects: [], projectsLoaded: false, projectsFailed: true), .error)
+        // 两者都加载完成后才展示列表或空态。
+        XCTAssertEqual(vm.state.workspaceLoadPhase(projects: [], projectsLoaded: true, projectsFailed: false), .ready)
+
+        var emptyState = NotesUiState(workspace: .notes)
+        emptyState.loaded = true
+        XCTAssertEqual(emptyState.workspaceLoadPhase(projects: [], projectsLoaded: true, projectsFailed: false), .empty)
+        XCTAssertEqual(emptyState.workspaceLoadPhase(projects: [], projectsLoaded: false, projectsFailed: false), .loading)
+
+        // notes.refresh() 也触发侧栏补载未就绪或失败的项目列表。
+        var ensureCount = 0
+        vm.onEnsureWorkspaceProjects = { ensureCount += 1 }
+        vm.refresh()
+        await notesSettle()
+        XCTAssertEqual(ensureCount, 1)
     }
 
     @MainActor
@@ -263,34 +290,21 @@ final class NotesViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testGroupActionsUpdateTheListAndReportFailuresWithoutChangingIt() async {
+    func testPageProjectMoveAndUnifiedProjectDeletionUpdatePagesAndReportFailures() async {
         let backend = NotesTestBackend()
         let vm = await notesVm(backend)
 
-        let created = await vm.createGroup("Language")
-        XCTAssertEqual(created?.id, "g2")
         let moved = await vm.moveNote("b", groupId: "g2")
         XCTAssertTrue(moved)
         XCTAssertEqual(vm.state.members("g2").map(\.id), ["b"])
-        let renamed = await vm.renameGroup("g2", name: "Japanese")
-        XCTAssertTrue(renamed)
-        XCTAssertEqual(vm.state.groups.last?.name, "Japanese")
 
-        backend.failNext = ApiException(status: 400, message: "You can have at most 30 groups.")
-        let tooMany = await vm.createGroup("Too many")
-        XCTAssertNil(tooMany)
-        XCTAssertEqual(vm.state.groupError?.detail, "You can have at most 30 groups.")
-        XCTAssertEqual(vm.state.groups.count, 2)
-
-        let deleted = await vm.deleteGroup("g1")
-        XCTAssertTrue(deleted)
-        XCTAssertNil(vm.state.groupError)
+        vm.onProjectDeleted("g1")
         let a = page(vm, "a")
         XCTAssertNotNil(a)
-        XCTAssertNil(a?.groupId)
+        XCTAssertNil(a?.resolvedProjectId)
 
         backend.failNext = NotesTestIOError()
-        let failed = await vm.deleteGroup("g2")
+        let failed = await vm.moveNote("b", groupId: "g1")
         XCTAssertFalse(failed)
         XCTAssertEqual(vm.state.groupError, NotesError(.group))
         vm.clearGroupError()
@@ -639,12 +653,12 @@ final class NotesViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testAProjectCreatedUnderTheOldIdentityIsNotAddedToTheNewOne() async {
+    func testAPageMoveUnderTheOldIdentityIsNotAppliedToTheNewOne() async {
         let backend = NotesTestBackend()
         let vm = await notesVm(backend)
         let gate = NoteDeferred<Bool>()
-        backend.holds["group"] = gate
-        let created = Task { await vm.createGroup("Physics") }
+        backend.holds["move"] = gate
+        let moved = Task { await vm.moveNote("b", groupId: "g1") }
         await notesSettle()
 
         vm.onIdentityChanged()
@@ -652,9 +666,8 @@ final class NotesViewModelTests: XCTestCase {
         gate.complete(true)
         await notesSettle()
 
-        let group = await created.value
-        XCTAssertNil(group)
-        XCTAssertEqual(vm.state.groups.map(\.id), ["g1"])
+        let applied = await moved.value
+        XCTAssertFalse(applied)
         XCTAssertNil(vm.state.groupError)
     }
 

@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ 新しいプロジェクト</string>
     <string name="sb_delete_chat">チャットを削除</string>
     <string name="sb_delete_name_q">「%1$s」を削除しますか？</string>
-    <string name="sb_project_delete_body">チャットは削除されず、チャット一覧に移動します。</string>
+    <string name="sb_project_delete_body">「%1$s」を削除します。チャットとページは削除されず、プロジェクトから外れます。指示とアップロードしたファイルは削除されます。</string>
     <string name="sb_chat_delete_body">この会話は完全に削除されます。</string>
     <string name="sb_rename_chat">チャット名を変更</string>
     <string name="sb_chat_name">チャット名</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">アップロード中…</string>
     <string name="sb_upload_file_sub">PDF・テキスト・コード・画像</string>
     <string name="sb_workspace_pages_sub">ノート・ホワイトボード・スライド</string>
-    <string name="sb_knowledge_empty_hint">ファイルをアップロードするかワークスペースのページを追加すると、このプロジェクト内のすべてのチャットで参照できます。</string>
+    <string name="sb_knowledge_empty_hint">ファイルをアップロードするか、このプロジェクトにページを作成・ワークスペースからリンクすると、すべてのチャットで参照できます。</string>
     <string name="sb_file_too_large">ファイルは 4 MB 以下にしてください。</string>
     <string name="sb_project_files_limit">プロジェクトに追加できるファイルは最大 %1$d 件です。</string>
     <string name="sb_image_label">画像</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">ファイルをアップロードできませんでした。もう一度お試しください。</string>
     <string name="sb_err_delete_project_file">ファイルを削除できませんでした。</string>
     <string name="sb_download_name">%1$s をダウンロード</string>
+    <string name="sb_open_project">プロジェクトを開く</string>
+    <string name="sb_uploaded_files">アップロードしたファイル</string>
+    <string name="sb_pages_in_project">このプロジェクトのページ</string>
+    <string name="sb_included_automatically">自動で参照</string>
+    <string name="sb_linked_from_workspace">ワークスペースからリンク</string>
+    <string name="sb_always_included">常に優先</string>
+    <string name="sb_in_this_project">このプロジェクト内</string>
+    <string name="sb_knowledge_picker_hint">このプロジェクト内のページはすでに自動で参照されます。常に先頭に含めたいページを最大 %1$d 件まで選べます。</string>
 </resources>

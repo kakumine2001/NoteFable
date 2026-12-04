@@ -92,6 +92,7 @@ final class NotesTestBackend: NotesBackend {
     func moveNote(id: String, groupId: String?) async throws -> [String] {
         calls.append("move:\(id):\(groupId ?? "null")")
         try maybeFail()
+        await hold("move")
         return [id] + pages.filter { $0.parentId == id }.map(\.id)
     }
 

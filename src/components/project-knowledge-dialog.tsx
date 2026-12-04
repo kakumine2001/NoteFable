@@ -9,8 +9,10 @@ import { MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, PROJECT_FILE_ACCEPT } from "
 import { formatUploadSize } from "@/lib/client-files";
 import { getCachedWorkspacePages, getDialogCacheEpoch, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
+import { pageProjectId } from "@/lib/list-order";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { MAX_PROJECT_NOTES, type ChatProjectDetail, type ChatProjectFileSummary, type ChatProjectSummary } from "@/types/chat";
+import type { NotePageSummary } from "@/types/notes";
 import "@/components/project-hub.css";
 
 type NoteRef = ChatProjectDetail["notes"][number];
@@ -76,7 +78,19 @@ export function ProjectKnowledgeDialog({
     setFiles(detail.files ?? []);
     setSelectedNotes(detail.notes);
   }
-  const [allPages, setAllPages] = useState<NoteRef[] | null>(() => getCachedWorkspacePages());
+  const [allPages, setAllPages] = useState<NoteRef[] | null>(() => {
+    const cached = getCachedWorkspacePages();
+    return cached
+      ? cached.map((page) => ({
+          id: page.id,
+          kind: page.kind,
+          title: page.title,
+          icon: page.icon,
+          inProject: pageProjectId(page) === project.id,
+          updatedAt: page.updatedAt,
+        }))
+      : null;
+  });
   const [pagesVerified, setPagesVerified] = useState(false);
   const [pagesFailed, setPagesFailed] = useState(false);
   const [showPagePicker, setShowPagePicker] = useState(false);
@@ -102,8 +116,16 @@ export function ProjectKnowledgeDialog({
         const data = await readJson(res);
         if (controller.signal.aborted) return;
         if (!res.ok || !Array.isArray(data.pages)) throw new Error(typeof data.error === "string" ? data.error : msg("Could not load your pages."));
-        const live = (data.pages as NoteRef[]).map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt }));
-        setCachedWorkspacePages(live, epoch);
+        const rawPages = data.pages as NotePageSummary[];
+        const live: NoteRef[] = rawPages.map(({ id, kind, title, icon, groupId, projectId, updatedAt }) => ({
+          id,
+          kind,
+          title,
+          icon,
+          inProject: pageProjectId({ groupId, projectId }) === project.id,
+          updatedAt,
+        }));
+        setCachedWorkspacePages(rawPages, epoch);
         setAllPages(live);
         setPagesVerified(true);
       })
@@ -116,9 +138,13 @@ export function ProjectKnowledgeDialog({
         }
       });
     return () => controller.abort();
-  }, [showPagePicker, pagesVerified, pagesFailed]);
+  }, [showPagePicker, pagesVerified, pagesFailed, project.id]);
 
   const selectedIds = useMemo(() => new Set(selectedNotes.map((n) => n.id)), [selectedNotes]);
+  const inProjectOnlyPages = useMemo(
+    () => (detail.pages ?? []).filter((page) => !selectedIds.has(page.id)),
+    [detail.pages, selectedIds],
+  );
   const notesFull = selectedNotes.length >= MAX_PROJECT_NOTES;
   const filesFull = files.length >= MAX_PROJECT_FILES;
 
@@ -229,7 +255,7 @@ export function ProjectKnowledgeDialog({
           <div className="min-w-0">
             <h2 id={titleId} className="text-base font-semibold text-[var(--nf-ink)]">{t("Project knowledge")}</h2>
             <p className="truncate text-xs text-[var(--notion-muted)]">
-              {project.name} · {files.length}/{MAX_PROJECT_FILES} {t("Files")} · {selectedNotes.length}/{MAX_PROJECT_NOTES} {t("Pages")}
+              {project.name} · {files.length}/{MAX_PROJECT_FILES} {t("Files")} · {selectedNotes.length}/{MAX_PROJECT_NOTES} {t("Always included")}
             </p>
           </div>
           <button type="button" className="notion-icon-button" aria-label={t("Close")} onClick={onClose} disabled={uploading || savingNotes}>
@@ -277,6 +303,9 @@ export function ProjectKnowledgeDialog({
 
           {showPagePicker && (
             <div className="project-page-picker">
+              <p className="project-picker-hint">
+                {t("Pages in this project are already included automatically. Select up to {max} pages to always include first.", { max: MAX_PROJECT_NOTES })}
+              </p>
               <label className="project-settings-search !mt-0">
                 <Search size={14} aria-hidden="true" />
                 <input
@@ -312,11 +341,19 @@ export function ProjectKnowledgeDialog({
                               {ago ? `${kindLabel} · ${ago}` : kindLabel}
                             </span>
                           </span>
+                          {page.inProject && (
+                            <span className="project-knowledge-pill is-in-project">{t("In this project")}</span>
+                          )}
                         </label>
                       </li>
                     );
                   })}
                 </ul>
+              )}
+              {!pagesLoading && notesFull && (
+                <p className="mt-2 text-xs text-[var(--notion-muted)]">
+                  {t("You can choose up to {count} pages. Remove one to pick another.", { count: MAX_PROJECT_NOTES })}
+                </p>
               )}
               {!pagesLoading && !listedPages.length && (
                 <p className="py-2 text-xs text-[var(--notion-muted)]">
@@ -326,7 +363,7 @@ export function ProjectKnowledgeDialog({
             </div>
           )}
 
-          {(files.length > 0 || selectedNotes.length > 0) ? (
+          {(files.length > 0 || selectedNotes.length > 0 || inProjectOnlyPages.length > 0) ? (
             <div className="project-source-list">
               {files.map((file) => {
                 const tag = projectFileTag(file);
@@ -387,6 +424,7 @@ export function ProjectKnowledgeDialog({
                         {ago ? `${kindLabel} · ${ago}` : kindLabel}
                       </div>
                     </button>
+                    <span className="project-knowledge-pill is-priority">{t("Always included")}</span>
                     <button
                       type="button"
                       className="notion-row-action hover:text-[#b91c1c]"
@@ -399,10 +437,38 @@ export function ProjectKnowledgeDialog({
                   </div>
                 );
               })}
+
+              {inProjectOnlyPages.map((page) => {
+                const kindLabel = page.kind === "whiteboard" ? t("Whiteboard") : page.kind === "slides" ? t("Slides") : t("Note");
+                const ago = formatShortTime(page.updatedAt, localeTag);
+                return (
+                  <div key={page.id} className="project-source-row">
+                    <span className={`project-source-tag is-page-${page.kind ?? "note"}`}>
+                      <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
+                    </span>
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-start"
+                      onClick={() => {
+                        if (onOpenNote) {
+                          onClose();
+                          onOpenNote(page.id);
+                        }
+                      }}
+                    >
+                      <div className="truncate text-[13.5px] font-medium text-[var(--nf-ink)]">{page.title || t("Untitled")}</div>
+                      <div className="truncate text-[11.5px] text-[var(--notion-muted)]">
+                        {ago ? `${kindLabel} · ${ago}` : kindLabel}
+                      </div>
+                    </button>
+                    <span className="project-knowledge-pill is-in-project">{t("In this project")}</span>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <p className="py-4 text-center text-xs text-[var(--notion-muted)]">
-              {t("Upload files or link Workspace pages so every chat in this project can reference them.")}
+              {t("Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.")}
             </p>
           )}
         </div>

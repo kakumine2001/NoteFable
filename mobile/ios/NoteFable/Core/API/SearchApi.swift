@@ -21,6 +21,8 @@ struct NoteSearchResult: Encodable, Equatable, Sendable, Identifiable {
     var updatedAt: String = ""
     /// 页面类型（笔记 / 白板 / 幻灯片）。JSON 里的 `kind` 是结果的种类（note / chat），所以叫这个名字；旧服务端不返回，按笔记。
     var pageKind: PageKind = .note
+    /// 所属项目 id（与聊天共用同一个项目体系）。
+    var projectId: String? = nil
 }
 
 extension NoteSearchResult: Decodable {
@@ -28,7 +30,8 @@ extension NoteSearchResult: Decodable {
         let f = try DtoFields(decoder)
         self.init(
             id: try f.req("id"), title: try f.or("title", ""), icon: try f.opt("icon"), snippet: try f.or("snippet", ""),
-            blockId: try f.opt("blockId"), updatedAt: try f.or("updatedAt", ""), pageKind: try f.or("pageKind", .note)
+            blockId: try f.opt("blockId"), updatedAt: try f.or("updatedAt", ""), pageKind: try f.or("pageKind", .note),
+            projectId: try f.opt("projectId")
         )
     }
 }

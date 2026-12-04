@@ -89,6 +89,7 @@ internal fun projectColorBackground(key: String?): Color {
 }
 
 internal enum class ProjectBadgeSize(val box: Dp, val corner: Dp, val icon: Dp) {
+    Xs(22.dp, 6.dp, 12.dp),
     Sm(26.dp, 8.dp, 14.dp),
     Md(38.dp, 11.dp, 19.dp),
     Lg(46.dp, 13.dp, 23.dp),

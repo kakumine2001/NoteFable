@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ Новый проект</string>
     <string name="sb_delete_chat">Удалить чат</string>
     <string name="sb_delete_name_q">Удалить «%1$s»?</string>
-    <string name="sb_project_delete_body">Ваши чаты сохранятся и переместятся в раздел «Чаты».</string>
+    <string name="sb_project_delete_body">Проект «%1$s» будет удалён. Чаты и страницы сохранятся и будут вынесены из проекта. Инструкции и загруженные файлы будут удалены.</string>
     <string name="sb_chat_delete_body">Этот диалог будет удалён навсегда.</string>
     <string name="sb_rename_chat">Переименовать чат</string>
     <string name="sb_chat_name">Название чата</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">Загрузка…</string>
     <string name="sb_upload_file_sub">PDF, текст, код или изображение</string>
     <string name="sb_workspace_pages_sub">Заметки, доски или слайды</string>
-    <string name="sb_knowledge_empty_hint">Загрузите файлы или привяжите страницы Пространства, чтобы каждый чат в этом проекте мог опираться на них.</string>
+    <string name="sb_knowledge_empty_hint">Загрузите файлы, создайте страницы в этом проекте или свяжите страницы из Пространства, чтобы каждый чат здесь мог на них опираться.</string>
     <string name="sb_file_too_large">Размер файла не должен превышать 4 MB.</string>
     <string name="sb_project_files_limit">В проекте может быть не более %1$d файлов.</string>
     <string name="sb_image_label">Изображение</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">Не удалось загрузить файл. Попробуйте ещё раз.</string>
     <string name="sb_err_delete_project_file">Не удалось удалить файл.</string>
     <string name="sb_download_name">Скачать %1$s</string>
+    <string name="sb_open_project">Открыть проект</string>
+    <string name="sb_uploaded_files">Загруженные файлы</string>
+    <string name="sb_pages_in_project">Страницы в этом проекте</string>
+    <string name="sb_included_automatically">Включены автоматически</string>
+    <string name="sb_linked_from_workspace">Связанные из Пространства</string>
+    <string name="sb_always_included">Всегда включена</string>
+    <string name="sb_in_this_project">В этом проекте</string>
+    <string name="sb_knowledge_picker_hint">Страницы этого проекта уже включаются автоматически. Выберите до %1$d страниц, чтобы они всегда включались первыми.</string>
 </resources>

@@ -73,9 +73,9 @@ import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.auth.clearGoogleCredentialState
 import com.kakumine.notefable.auth.requestGoogleIdToken
 import com.kakumine.notefable.data.AiGenerateTarget
+import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.NoteEmbedPoolPolicy
-import com.kakumine.notefable.data.NoteGroupSummary
 import com.kakumine.notefable.data.NotePageSummary
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PptxImportTarget
@@ -83,13 +83,13 @@ import com.kakumine.notefable.data.SlidesWizardSource
 import com.kakumine.notefable.data.TRASH_RETENTION_DAYS
 import kotlinx.coroutines.launch
 
-/** 侧栏里打开的笔记对话框（网页 NotesSidebar / NotesHome 里的同名对话框）。 */
+/** 侧栏里打开的笔记与统一项目对话框（网页 NotesSidebar / NotesHome 里的同名对话框）。 */
 private sealed interface NotesDialogState {
     data class Move(val pageId: String) : NotesDialogState
-    data object NewGroup : NotesDialogState
-    data class RenameGroup(val group: NoteGroupSummary) : NotesDialogState
+    data object CreateProject : NotesDialogState
+    data class EditProject(val project: ChatProjectSummary) : NotesDialogState
     data class RenamePage(val page: NotePageSummary) : NotesDialogState
-    data class DeleteGroup(val group: NoteGroupSummary) : NotesDialogState
+    data class DeleteProject(val project: ChatProjectSummary) : NotesDialogState
     data class TrashNote(val page: NotePageSummary) : NotesDialogState
     /** [kind]：幻灯片是公开树的叶子，没有“包含子页面”（网页 note-share-dialog.tsx 的 kind）。 */
     data class Share(val pageId: String, val kind: com.kakumine.notefable.data.PageKind = com.kakumine.notefable.data.PageKind.Note) : NotesDialogState
@@ -109,7 +109,15 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     )
     DisposableEffect(notesViewModel, sidebarViewModel) {
         notesViewModel.onPagesTrashedSidebar = sidebarViewModel::onPagesTrashed
-        onDispose { notesViewModel.onPagesTrashedSidebar = null }
+        notesViewModel.onWorkspacePagesChanged = sidebarViewModel::onWorkspacePagesChanged
+        notesViewModel.onEnsureWorkspaceProjects = sidebarViewModel::refreshProjectsIfNeeded
+        sidebarViewModel.onProjectDeletedNotes = notesViewModel::onProjectDeleted
+        onDispose {
+            notesViewModel.onPagesTrashedSidebar = null
+            notesViewModel.onWorkspacePagesChanged = null
+            notesViewModel.onEnsureWorkspaceProjects = null
+            sidebarViewModel.onProjectDeletedNotes = null
+        }
     }
     val side by sidebarViewModel.state.collectAsStateWithLifecycle()
     var creatingHubChat by remember { mutableStateOf(false) }
@@ -336,10 +344,16 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     val exportNote = rememberNoteExporter(notesViewModel)
     // 编辑器里导出的文件（白板的 PNG / SVG / PDF 等）的保存位置选择器，同样注册在根上。
     val saveExportFile = rememberExportFileSaver()
+    val currentSide by rememberUpdatedState(side)
     val pickMarkdownImport = rememberMarkdownImportPicker({ notesViewModel.identityGeneration }) { files ->
-        // 网页 importMarkdownFiles：先关侧栏；有项目时先问导入到哪里（下面的 ImportTargetDialog），导入后打开第一篇。
+        // 网页 importMarkdownFiles：先关侧栏；项目列表未就绪时先等待加载（失败则报错，不静默导入到无项目）；有项目时先问导入到哪里。
         scope.launch { drawerState.close() }
-        notesViewModel.pickedForImport(files)
+        notesViewModel.pickedForImport(
+            files = files,
+            hasProjects = currentSide.projects.isNotEmpty(),
+            projectsLoaded = currentSide.projectsLoaded,
+            loadProjects = sidebarViewModel::ensureProjectsLoaded,
+        )
     }
     val closeDrawer: () -> Unit = { scope.launch { drawerState.close() } }
     // 「整理成笔记」窗口开着的聊天（网页 createPageSessionId）。
@@ -413,6 +427,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         if (drawerState.currentValue == DrawerValue.Open) {
             if (notes.workspace == Workspace.Notes) {
                 notesViewModel.refresh()
+                sidebarViewModel.refreshProjects()
                 // 网页的 iconError 是侧栏组件自己的状态，抽屉关掉就没了：重新打开时不再显示上次的失败。
                 notesViewModel.dismissIconError()
             } else {
@@ -507,6 +522,14 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
     }
 
+    val openProjectFromWorkspace: (String) -> Unit = { projectId ->
+        closeDrawer()
+        notesViewModel.setWorkspace(Workspace.Chat) {
+            viewModel.newChat()
+            sidebarViewModel.openProjectHub(projectId)
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         // 白板开着时横向拖动留给画布，幻灯片放映中和翻页、呼出系统栏的手势冲突，向导开着时原生菜单收起：这些时候不让侧栏跟着
@@ -576,14 +599,23 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 if (notes.workspace == Workspace.Notes) {
                     NotesDrawerBody(
                         state = notes,
+                        projects = side.projects,
+                        projectsLoaded = side.projectsLoaded,
+                        projectsFailed = side.projectsFailed,
+                        onRetry = {
+                            notesViewModel.refresh()
+                            sidebarViewModel.refreshProjectsIfNeeded()
+                        },
                         onCreate = { kind, groupId -> closeDrawer(); notesViewModel.createNote(kind = kind, groupId = groupId) },
                         onOpen = { id -> closeDrawer(); notesViewModel.openNote(id) },
                         onToggleGroup = notesViewModel::toggleGroup,
                         onMove = { dialog = NotesDialogState.Move(it.id) },
                         onTrash = { dialog = NotesDialogState.TrashNote(it) },
-                        onNewGroup = { dialog = NotesDialogState.NewGroup },
-                        onRenameGroup = { dialog = NotesDialogState.RenameGroup(it) },
-                        onDeleteGroup = { dialog = NotesDialogState.DeleteGroup(it) },
+                        onOpenProject = openProjectFromWorkspace,
+                        onNewProject = { dialog = NotesDialogState.CreateProject },
+                        onEditProject = { dialog = NotesDialogState.EditProject(it) },
+                        onTogglePinProject = sidebarViewModel::toggleProjectPin,
+                        onDeleteProject = { dialog = NotesDialogState.DeleteProject(it) },
                         onOpenTrash = notesViewModel::openTrash,
                         onChangeIcon = { page, icon -> scope.launch { notesViewModel.changeIcon(page.id, icon) } },
                         onUploadIcon = notesViewModel::uploadNoteIcon,
@@ -596,6 +628,10 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         modifier = Modifier.weight(1f),
                         onSearch = openSearch,
                         reorder = noteReorder,
+                        onReorderProject = sidebarViewModel::reorderProject,
+                        projectMoveBusy = side.moveBusy,
+                        projectReorderError = side.reorderError,
+                        onDismissProjectReorderError = sidebarViewModel::dismissReorderError,
                         onToggleExpanded = notesViewModel::toggleExpanded,
                         onCreateInside = { page, kind -> closeDrawer(); notesViewModel.createNote(page.id, kind) },
                         onToggleSection = notesViewModel::toggleSection,
@@ -756,7 +792,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 loadNotes = {
                     val owner = notesViewModel.identityGeneration
                     app.api.notes().pages
-                        .map { com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt) }
+                        .map { com.kakumine.notefable.data.ChatProjectNote(it.id, it.title, it.icon, it.kind, it.updatedAt, projectId = it.resolvedProjectId) }
                         .also { notesViewModel.cachePickerPages(it, owner) }
                 },
                 cachedNotes = notesViewModel::cachedPickerPages,
@@ -790,6 +826,20 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                             onOpenNote = { id ->
                                 sidebarViewModel.closeProjectSurface()
                                 notesViewModel.openNoteFromLink(id)
+                            },
+                            detailRevision = side.detailRevision,
+                            kinds = notes.kinds,
+                            onCreatePage = { kind ->
+                                sidebarViewModel.closeProjectSurface()
+                                notesViewModel.createNote(kind = kind, groupId = project.id)
+                            },
+                            onGeneratePage = {
+                                sidebarViewModel.closeProjectSurface()
+                                openAiGenerate(AiGenerateTarget(groupId = project.id))
+                            },
+                            onImportPptx = {
+                                sidebarViewModel.closeProjectSurface()
+                                openPptxImport(PptxImportTarget(groupId = project.id))
                             },
                         )
                     }
@@ -923,7 +973,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         onGenerateSlides = { openSlidesWizard(SlidesWizardSource.Note(open.id)) },
                         generatingSlides = open.id in noteEmbedHost.generatingSlides,
                         // 导入 PowerPoint：窗口盖在编辑器上，默认放到当前幻灯片所在项目。
-                        onImportPptx = { openPptxImport(PptxImportTarget(groupId = notes.pages.firstOrNull { it.id == open.id }?.groupId)) },
+                        onImportPptx = { openPptxImport(PptxImportTarget(groupId = notes.pages.firstOrNull { it.id == open.id }?.resolvedProjectId)) },
                     ),
                     slidesWizard = notes.slidesWizard?.takeIf { it.editor == open.editor },
                     onSlidesWizardShown = notesViewModel::onSlidesWizardShown,
@@ -956,12 +1006,19 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 }
                 NotesHome(
                     state = notes,
+                    projects = side.projects,
+                    projectsLoaded = side.projectsLoaded,
+                    projectsFailed = side.projectsFailed,
                     onSwitch = notesViewModel::setWorkspace,
                     onOpen = notesViewModel::openNote,
                     onCreate = { kind -> notesViewModel.createNote(kind = kind) },
                     onMove = { dialog = NotesDialogState.Move(it.id) },
-                    onNewGroup = { dialog = NotesDialogState.NewGroup },
-                    onRetry = notesViewModel::refresh,
+                    onOpenProject = openProjectFromWorkspace,
+                    onNewProject = { dialog = NotesDialogState.CreateProject },
+                    onRetry = {
+                        notesViewModel.refresh()
+                        sidebarViewModel.refreshProjectsIfNeeded()
+                    },
                     reorder = noteReorder,
                     onToggleExpanded = notesViewModel::toggleExpanded,
                     onImport = pickMarkdownImport,
@@ -972,8 +1029,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
     }
 
-    NotesDialogs(dialog, notes, notesViewModel) { dialog = null }
-    if (notes.importTarget) ImportTargetDialog(notes.groups, notesViewModel::chooseImportTarget, notesViewModel::cancelImportTarget)
+    NotesDialogs(dialog, notes, side.projects, notesViewModel, sidebarViewModel) { dialog = null }
+    if (notes.importTarget) ImportTargetDialog(side.projects, notesViewModel::chooseImportTarget, notesViewModel::cancelImportTarget)
 
     createPageSessionId?.let { sessionId ->
         androidx.compose.runtime.key(sessionId) {
@@ -1069,8 +1126,12 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         SearchScreen(
             backend = searchBackend,
             projects = side.projects,
-            currentProjectId = (side.surface as? ProjectSurface.Hub)?.projectId
-                ?: state.sessions.firstOrNull { it.id == state.activeSessionId }?.projectId,
+            currentProjectId = if (notes.workspace == Workspace.Notes) {
+                notes.open?.let { open -> notes.pages.firstOrNull { it.id == open.id }?.resolvedProjectId }
+            } else {
+                (side.surface as? ProjectSurface.Hub)?.projectId
+                    ?: state.sessions.firstOrNull { it.id == state.activeSessionId }?.projectId
+            },
             chatFirst = notes.workspace == Workspace.Chat,
             onClose = { searchOpen = false },
             onOpenChat = { id, messageId ->
@@ -1117,7 +1178,14 @@ private fun usageLimitPrompt(
 }
 
 @Composable
-private fun NotesDialogs(dialog: NotesDialogState?, notes: NotesUiState, vm: NotesViewModel, onClose: () -> Unit) {
+private fun NotesDialogs(
+    dialog: NotesDialogState?,
+    notes: NotesUiState,
+    projects: List<ChatProjectSummary>,
+    vm: NotesViewModel,
+    sidebar: SidebarViewModel,
+    onClose: () -> Unit,
+) {
     val close = {
         vm.clearGroupError()
         onClose()
@@ -1126,29 +1194,54 @@ private fun NotesDialogs(dialog: NotesDialogState?, notes: NotesUiState, vm: Not
         null -> Unit
         is NotesDialogState.Move -> {
             val page = notes.pages.firstOrNull { it.id == dialog.pageId }
-            if (page == null) close() else MoveNoteDialog(page, notes.groups, notes.groupError, vm::moveNote, vm::createGroup, close, notes, vm::moveToPage)
+            if (page == null) close() else MoveNoteDialog(
+                page = page,
+                projects = projects,
+                error = notes.groupError,
+                onMove = vm::moveNote,
+                onCreateProject = { name ->
+                    val result = sidebar.createProject(name)
+                    if (result.first != null) vm.expandProjectsSection()
+                    result
+                },
+                onClose = close,
+                state = notes,
+                onMoveToPage = vm::moveToPage,
+            )
         }
-        NotesDialogState.NewGroup -> GroupNameDialog(
-            stringResource(R.string.new_project), "", stringResource(R.string.create), notes.groupError,
-            onSubmit = { name -> vm.createGroup(name) != null }, onClose = close,
+        NotesDialogState.CreateProject -> ProjectEditorDialog(
+            onClose = close,
+            onSave = { name, description, icon, color ->
+                val (created, err) = sidebar.createProject(name, description, icon, color)
+                if (created != null) vm.expandProjectsSection()
+                err
+            },
         )
-        is NotesDialogState.RenameGroup -> GroupNameDialog(
-            stringResource(R.string.rename_project), dialog.group.name, stringResource(R.string.save), notes.groupError,
-            onSubmit = { name -> vm.renameGroup(dialog.group.id, name) }, onClose = close,
+        is NotesDialogState.EditProject -> ProjectEditorDialog(
+            project = dialog.project,
+            onClose = close,
+            onSave = { name, description, icon, color ->
+                sidebar.updateProject(
+                    id = dialog.project.id,
+                    name = name,
+                    description = description,
+                    clearDescription = description == null,
+                    icon = icon,
+                    color = color,
+                ).second
+            },
         )
         is NotesDialogState.RenamePage -> GroupNameDialog(
             stringResource(R.string.pg_rename_page), dialog.page.title, stringResource(R.string.save), notes.groupError,
             placeholder = stringResource(R.string.pg_page_title), maxLength = 200,
             onSubmit = { title -> vm.renamePage(dialog.page.id, title) }, onClose = close,
         )
-        is NotesDialogState.DeleteGroup -> ConfirmDialog(
-            stringResource(R.string.delete_project_title),
-            stringResource(R.string.delete_project_body, dialog.group.name),
-            stringResource(R.string.delete_project),
-            notes.groupError,
-            onConfirm = { vm.deleteGroup(dialog.group.id) },
+        is NotesDialogState.DeleteProject -> DeleteDialog(
+            title = stringResource(R.string.delete_project),
+            name = dialog.project.name,
+            body = stringResource(R.string.sb_project_delete_body, dialog.project.name),
             onClose = close,
-        )
+        ) { sidebar.deleteProject(dialog.project.id) }
         is NotesDialogState.TrashNote -> ConfirmDialog(
             stringResource(R.string.trash_note_title),
             stringResource(R.string.trash_note_body, dialog.page.title, TRASH_RETENTION_DAYS) +

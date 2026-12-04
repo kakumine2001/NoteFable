@@ -93,11 +93,8 @@
     <string name="rename_project">Projeyi yeniden adlandır</string>
     <string name="create">Oluştur</string>
     <string name="save">Kaydet</string>
-    <string name="delete_project_title">Proje silinsin mi?</string>
     <string name="delete_project">Projeyi sil</string>
-    <string name="delete_project_body">“%1$s” silinecek. İçindeki sayfalar korunur ve projeden çıkarılır.</string>
     <string name="rename_name">%1$s öğesini yeniden adlandır</string>
-    <string name="delete_project_name">%1$s projesini sil</string>
     <string name="project_name">Proje adı</string>
     <string name="no_project">Projesiz</string>
     <string name="move_note_to">“%1$s” için hedef seçin</string>
@@ -138,7 +135,6 @@
     <string name="err_load_notes">Sayfalar yüklenemedi.</string>
     <string name="err_create_note">Sayfa oluşturulamadı.</string>
     <string name="err_trash_note">Sayfa Çöp Kutusu\'na taşınamadı.</string>
-    <string name="err_group">Proje değiştirilemedi.</string>
     <string name="err_trash_request">Çöp Kutusu işlemi başarısız oldu. Lütfen tekrar deneyin.</string>
     <string name="err_trash_load">Çöp Kutusu yüklenemedi.</string>
     <string name="err_save_draft">Kaydedilemedi. Taslağınız korundu.</string>

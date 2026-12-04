@@ -100,11 +100,8 @@
     <string name="rename_project">Rename project</string>
     <string name="create">Create</string>
     <string name="save">Save</string>
-    <string name="delete_project_title">Delete project?</string>
     <string name="delete_project">Delete project</string>
-    <string name="delete_project_body">“%1$s” will be deleted. Its pages are kept and move out of the project.</string>
     <string name="rename_name">Rename %1$s</string>
-    <string name="delete_project_name">Delete project %1$s</string>
     <string name="project_name">Project name</string>
     <string name="no_project">No project</string>
     <string name="move_note_to">Move “%1$s” to</string>
@@ -145,7 +142,6 @@
     <string name="err_load_notes">Failed to load pages.</string>
     <string name="err_create_note">Failed to create page.</string>
     <string name="err_trash_note">Failed to move the page to Trash.</string>
-    <string name="err_group">Could not change the group.</string>
     <string name="err_trash_request">Trash request failed. Please try again.</string>
     <string name="err_trash_load">Could not load the trash.</string>
     <string name="err_save_draft">Failed to save. Your draft has been kept.</string>

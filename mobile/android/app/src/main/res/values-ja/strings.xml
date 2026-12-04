@@ -99,11 +99,8 @@
     <string name="rename_project">プロジェクト名を変更</string>
     <string name="create">作成</string>
     <string name="save">保存</string>
-    <string name="delete_project_title">プロジェクトを削除しますか？</string>
     <string name="delete_project">プロジェクトを削除</string>
-    <string name="delete_project_body">「%1$s」を削除します。ページは削除されず、プロジェクトから外れます。</string>
     <string name="rename_name">「%1$s」の名前を変更</string>
-    <string name="delete_project_name">プロジェクト「%1$s」を削除</string>
     <string name="project_name">プロジェクト名</string>
     <string name="no_project">プロジェクトなし</string>
     <string name="move_note_to">「%1$s」の移動先</string>
@@ -144,7 +141,6 @@
     <string name="err_load_notes">ページを読み込めませんでした。</string>
     <string name="err_create_note">ページを作成できませんでした。</string>
     <string name="err_trash_note">ページをゴミ箱に移動できませんでした。</string>
-    <string name="err_group">グループを変更できませんでした。</string>
     <string name="err_trash_request">ゴミ箱の操作に失敗しました。もう一度お試しください。</string>
     <string name="err_trash_load">ゴミ箱を読み込めませんでした。</string>
     <string name="err_save_draft">保存できませんでした。下書きは保持されています。</string>

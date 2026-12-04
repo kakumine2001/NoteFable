@@ -46,14 +46,14 @@ export function ProjectBadge({
 }: {
   icon?: string | null;
   color?: string | null;
-  size?: "sm" | "md" | "lg";
+  size?: "xs" | "sm" | "md" | "lg";
   className?: string;
 }) {
   const iconKey = resolveProjectIcon(icon);
   const colorKey: ProjectColorKey = resolveProjectColor(color);
   const Icon = PROJECT_ICON_COMPONENTS[iconKey];
   const palette = PROJECT_COLOR_PALETTE[colorKey];
-  const glyphSize = size === "lg" ? 21 : size === "md" ? 17 : 14.5;
+  const glyphSize = size === "lg" ? 21 : size === "md" ? 17 : size === "xs" ? 12 : 14.5;
 
   return (
     <span

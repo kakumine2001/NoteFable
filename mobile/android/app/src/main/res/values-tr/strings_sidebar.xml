@@ -21,7 +21,7 @@
     <string name="sb_new_project_plus">＋ Yeni proje</string>
     <string name="sb_delete_chat">Sohbeti sil</string>
     <string name="sb_delete_name_q">“%1$s” silinsin mi?</string>
-    <string name="sb_project_delete_body">Sohbetleriniz korunacak ve Sohbetler listesine taşınacak.</string>
+    <string name="sb_project_delete_body">“%1$s” silinecek. İçindeki sohbetler ve sayfalar korunur ve projeden çıkarılır. Talimatları ve yüklenen dosyaları silinir.</string>
     <string name="sb_chat_delete_body">Bu işlem bu konuşmayı kalıcı olarak silecek.</string>
     <string name="sb_rename_chat">Sohbeti yeniden adlandır</string>
     <string name="sb_chat_name">Sohbet adı</string>
@@ -78,7 +78,7 @@
     <string name="sb_uploading">Yükleniyor…</string>
     <string name="sb_upload_file_sub">PDF, metin, kod veya görsel</string>
     <string name="sb_workspace_pages_sub">Notlar, beyaz tahtalar veya slaytlar</string>
-    <string name="sb_knowledge_empty_hint">Bu projedeki her sohbetin başvurabilmesi için dosya yükleyin veya Çalışma alanı sayfalarını bağlayın.</string>
+    <string name="sb_knowledge_empty_hint">Buradaki her sohbetin başvurabilmesi için dosya yükleyin, bu projede sayfa oluşturun veya Çalışma alanı sayfalarını bağlayın.</string>
     <string name="sb_file_too_large">Dosyalar en fazla 4 MB olmalıdır.</string>
     <string name="sb_project_files_limit">Projelerde en fazla %1$d dosya bulunabilir.</string>
     <string name="sb_image_label">Görsel</string>
@@ -87,4 +87,12 @@
     <string name="sb_err_upload_project_file">Dosya yüklenemedi. Lütfen tekrar deneyin.</string>
     <string name="sb_err_delete_project_file">Dosya kaldırılamadı.</string>
     <string name="sb_download_name">%1$s dosyasını indir</string>
+    <string name="sb_open_project">Projeyi aç</string>
+    <string name="sb_uploaded_files">Yüklenen dosyalar</string>
+    <string name="sb_pages_in_project">Bu projedeki sayfalar</string>
+    <string name="sb_included_automatically">Otomatik dahil</string>
+    <string name="sb_linked_from_workspace">Çalışma alanından bağlı</string>
+    <string name="sb_always_included">Her zaman dahil</string>
+    <string name="sb_in_this_project">Bu projede</string>
+    <string name="sb_knowledge_picker_hint">Bu projedeki sayfalar zaten otomatik olarak dahil edilir. Her zaman ilk olarak dahil edilmesi için en fazla %1$d sayfa seçin.</string>
 </resources>

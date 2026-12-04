@@ -31,7 +31,8 @@ vi.mock("@/lib/use-expanded-pages", () => ({
 
 import { NewPageButtons, NotesHome } from "./notes-home";
 import type { PageKind } from "@/lib/page-kinds";
-import type { NoteGroupSummary, NotePageSummary } from "@/types/notes";
+import type { ChatProjectSummary } from "@/types/chat";
+import type { NotePageSummary } from "@/types/notes";
 
 type AnyElement = ReactElement<Record<string, unknown>>;
 
@@ -88,9 +89,9 @@ const makePage = (
   ...extra,
 });
 
-const GROUPS: NoteGroupSummary[] = [
-  { id: "g1", name: "Biology", position: 0 },
-  { id: "g2", name: "Empty Project", position: 1 },
+const PROJECTS: ChatProjectSummary[] = [
+  { id: "g1", name: "Biology", position: 0, icon: "flask", color: "green", pinned: false, noteCount: 0, pageCount: 2, fileCount: 0, knowledgeCount: 2, hasInstructions: false },
+  { id: "g2", name: "Empty Project", position: 1, icon: "folder", color: "blue", pinned: false, noteCount: 0, pageCount: 0, fileCount: 0, knowledgeCount: 0, hasInstructions: false },
 ];
 
 const PAGES: NotePageSummary[] = [
@@ -101,8 +102,8 @@ const PAGES: NotePageSummary[] = [
   makePage("s1", "slides", "Review Deck", { updatedAt: "2026-11-28T01:00:00.000Z" }),
 ];
 
-// NotesHome useState order: recentScroll, filterFade, moving, creatingGroup, plusMenu, moreMenu, kindFilter, openedAt.
-function renderHome(kindFilter: PageKind | null, pages = PAGES, groups = GROUPS, extra?: { plusMenuOpen?: boolean; moreMenuOpen?: boolean }) {
+// NotesHome useState order: recentScroll, filterFade, moving, creatingProject, plusMenu, moreMenu, kindFilter, openedAt.
+function renderHome(kindFilter: PageKind | null, pages = PAGES, projects = PROJECTS, extra?: { plusMenuOpen?: boolean; moreMenuOpen?: boolean }) {
   const anchor = { left: 340, right: 380, top: 60, bottom: 100, width: 40, height: 40 } as DOMRect;
   hooks.states = [
     { prev: false, next: false },
@@ -116,7 +117,7 @@ function renderHome(kindFilter: PageKind | null, pages = PAGES, groups = GROUPS,
   ];
   return NotesHome({
     pages,
-    groups,
+    projects,
     groupError: "",
     busy: false,
     onOpen: vi.fn(),
@@ -126,7 +127,8 @@ function renderHome(kindFilter: PageKind | null, pages = PAGES, groups = GROUPS,
     onImport: vi.fn(),
     onWorkspaceChange: vi.fn(),
     onMoveNote: vi.fn(),
-    onCreateGroup: vi.fn(),
+    onCreateProject: vi.fn(),
+    onOpenProject: vi.fn(),
     onReorder: vi.fn(),
     onMoveToPage: vi.fn(),
   });
@@ -164,32 +166,32 @@ describe("NotesHome page-type order and exclusive filters", () => {
   });
 
   it("opens a page-kind menu from + under All and omits duplicate create entries from More options on every tab", () => {
-    const plusMenu = renderHome(null, PAGES, GROUPS, { plusMenuOpen: true });
+    const plusMenu = renderHome(null, PAGES, PROJECTS, { plusMenuOpen: true });
     expect(byClass(plusMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
       "New note",
       "New whiteboard",
       "New slide deck",
     ]);
 
-    const allMenu = renderHome(null, PAGES, GROUPS, { moreMenuOpen: true });
+    const allMenu = renderHome(null, PAGES, PROJECTS, { moreMenuOpen: true });
     expect(byClass(allMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
       "New project",
       "Import Markdown",
       "Import PowerPoint",
     ]);
 
-    const noteMenu = renderHome("note", PAGES, GROUPS, { moreMenuOpen: true });
+    const noteMenu = renderHome("note", PAGES, PROJECTS, { moreMenuOpen: true });
     expect(byClass(noteMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
       "New project",
       "Import Markdown",
     ]);
 
-    const wbMenu = renderHome("whiteboard", PAGES, GROUPS, { moreMenuOpen: true });
+    const wbMenu = renderHome("whiteboard", PAGES, PROJECTS, { moreMenuOpen: true });
     expect(byClass(wbMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
       "New project",
     ]);
 
-    const slidesMenu = renderHome("slides", PAGES, GROUPS, { moreMenuOpen: true });
+    const slidesMenu = renderHome("slides", PAGES, PROJECTS, { moreMenuOpen: true });
     expect(byClass(slidesMenu, "ws-menu-item").map((el) => textOf(el).trim())).toEqual([
       "New project",
       "Import PowerPoint",
@@ -245,7 +247,7 @@ describe("NotesHome page-type order and exclusive filters", () => {
 
   it("hides Recently edited and shows empty-match notice when no pages of the selected type exist", () => {
     const onlyNotes = PAGES.filter((page) => page.kind === "note");
-    const tree = renderHome("slides", onlyNotes, GROUPS);
+    const tree = renderHome("slides", onlyNotes, PROJECTS);
     expect(byClass(tree, "ws-create-card").map((el) => textOf(el).trim())).toEqual(["New slide deck"]);
     expect(byClass(tree, "ws-home-utils").flatMap((el) => elements(el).filter((c) => c.type === "button").map((c) => textOf(c).trim()))).toEqual([
       "New project",

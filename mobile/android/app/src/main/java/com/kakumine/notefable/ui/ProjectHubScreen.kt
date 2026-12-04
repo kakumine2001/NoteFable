@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,8 +62,10 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.kakumine.notefable.NoteFableApp
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.ChatProjectDetail
+import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.ChatProjectSummary
 import com.kakumine.notefable.data.MAX_PROJECT_INSTRUCTIONS
+import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.SessionSummary
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
@@ -69,6 +73,7 @@ import java.net.URLEncoder
 private enum class HubTab { Chats, Knowledge }
 private enum class HubSheet { Instructions, Knowledge, Edit, Delete }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProjectHubBody(
     project: ChatProjectSummary,
@@ -77,6 +82,11 @@ internal fun ProjectHubBody(
     onOpenChat: (String) -> Unit,
     onOpenNote: (String) -> Unit,
     modifier: Modifier = Modifier,
+    detailRevision: Int = 0,
+    kinds: List<PageKind> = listOf(PageKind.Note),
+    onCreatePage: ((PageKind) -> Unit)? = null,
+    onGeneratePage: (() -> Unit)? = null,
+    onImportPptx: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
@@ -92,7 +102,7 @@ internal fun ProjectHubBody(
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
     var pinBusy by remember { mutableStateOf(false) }
 
-    LaunchedEffect(project.id) {
+    LaunchedEffect(project.id, detailRevision) {
         if (detail == null) loading = true
         detailVerified = false
         loadError = null
@@ -117,8 +127,10 @@ internal fun ProjectHubBody(
         orderedSessions(sessions.filter { it.projectId == project.id })
     }
     val files = detail?.files.orEmpty()
-    val notes = detail?.notes.orEmpty()
-    val knowledgeCount = if (detail != null) files.size + notes.size else project.fileCount + project.noteCount
+    val projectPages = detail?.pages.orEmpty()
+    val linkedNoteIds = detail?.linkedNoteIds.orEmpty()
+    val externalNotes = detail?.externalNotes.orEmpty()
+    val knowledgeCount = detail?.knowledgeCount ?: project.resolvedKnowledgeCount
 
     Column(
         modifier
@@ -214,11 +226,11 @@ internal fun ProjectHubBody(
 
         Spacer(Modifier.height(18.dp))
 
-        // Segmented Tabs: Chats (N) | Knowledge (N)
-        Row(
+        // Segmented Tabs: Chats (N) | Knowledge (N) + actions
+        FlowRow(
             Modifier.fillMaxWidth().padding(bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             HubTabPill(
                 label = stringResource(R.string.chats),
@@ -232,18 +244,49 @@ internal fun ProjectHubBody(
                 active = tab == HubTab.Knowledge,
                 onClick = { tab = HubTab.Knowledge },
             )
-            Spacer(Modifier.weight(1f))
             if (tab == HubTab.Knowledge && detail != null) {
                 Row(
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { sheet = HubSheet.Knowledge }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LucideIcon(Lucide.Plus, 14.dp, Sm.Muted)
-                    Text(stringResource(R.string.attach_add), color = Sm.Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    if (onCreatePage != null) {
+                        NewPageMenuAnchor(
+                            kinds = kinds,
+                            label = stringResource(R.string.ws_new_page),
+                            onCreate = onCreatePage,
+                            onGenerate = onGeneratePage,
+                            onImportPptx = onImportPptx,
+                        ) { openMenu ->
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = openMenu)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                LucideIcon(Lucide.FilePlus2, 14.dp, Sm.Muted)
+                                Text(
+                                    stringResource(if (kinds.size > 1) R.string.ws_new_page else R.string.new_note),
+                                    color = Sm.Muted,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { sheet = HubSheet.Knowledge }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        LucideIcon(Lucide.Plus, 14.dp, Sm.Muted)
+                        Text(stringResource(R.string.attach_add), color = Sm.Muted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
                 }
             }
         }
@@ -298,7 +341,7 @@ internal fun ProjectHubBody(
                         Spinner(18.dp, Sm.Muted)
                     }
                     detail == null -> Unit
-                    files.isEmpty() && notes.isEmpty() -> Column(
+                    files.isEmpty() && projectPages.isEmpty() && externalNotes.isEmpty() -> Column(
                         Modifier.fillMaxWidth().padding(vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -309,77 +352,101 @@ internal fun ProjectHubBody(
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center,
                         )
-                        NotionButton(stringResource(R.string.attach_add), onClick = { sheet = HubSheet.Knowledge })
-                    }
-                    else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        files.forEach { file ->
-                            val sizeText = formatBytesCompact(file.size)
-                            val meta = if (file.isImage) "$sizeText · ${stringResource(R.string.sb_image_label)}" else sizeText
-                            val downloadLabel = stringResource(R.string.sb_download_name, file.filename)
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .clickable {
-                                        val pid = URLEncoder.encode(project.id, "UTF-8")
-                                        val fid = URLEncoder.encode(file.id, "UTF-8")
-                                        val fname = URLEncoder.encode(file.filename, "UTF-8")
-                                        downloadFile("/api/chat-projects/$pid/files/$fid?name=$fname")
-                                    }
-                                    .semantics { contentDescription = downloadLabel }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                FileKindTag(file)
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        file.filename,
-                                        color = Sm.Ink,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        meta,
-                                        color = Sm.Muted,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (onCreatePage != null) {
+                                NewPageMenuAnchor(
+                                    kinds = kinds,
+                                    label = stringResource(R.string.ws_new_page),
+                                    onCreate = onCreatePage,
+                                    onGenerate = onGeneratePage,
+                                    onImportPptx = onImportPptx,
+                                ) { openMenu ->
+                                    NotionButton(
+                                        stringResource(if (kinds.size > 1) R.string.ws_new_page else R.string.new_note),
+                                        onClick = openMenu,
                                     )
                                 }
-                                LucideIcon(Lucide.Download, 14.dp, Sm.Faint)
+                            }
+                            NotionButton(stringResource(R.string.attach_add), onClick = { sheet = HubSheet.Knowledge })
+                        }
+                    }
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (files.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                KnowledgeSectionHeader(title = stringResource(R.string.sb_uploaded_files))
+                                files.forEach { file ->
+                                    val sizeText = formatBytesCompact(file.size)
+                                    val meta = if (file.isImage) "$sizeText · ${stringResource(R.string.sb_image_label)}" else sizeText
+                                    val downloadLabel = stringResource(R.string.sb_download_name, file.filename)
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .clickable {
+                                                val pid = URLEncoder.encode(project.id, "UTF-8")
+                                                val fid = URLEncoder.encode(file.id, "UTF-8")
+                                                val fname = URLEncoder.encode(file.filename, "UTF-8")
+                                                downloadFile("/api/chat-projects/$pid/files/$fid?name=$fname")
+                                            }
+                                            .semantics { contentDescription = downloadLabel }
+                                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        FileKindTag(file)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                file.filename,
+                                                color = Sm.Ink,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                meta,
+                                                color = Sm.Muted,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        LucideIcon(Lucide.Download, 14.dp, Sm.Faint)
+                                    }
+                                }
                             }
                         }
-                        notes.forEach { note ->
-                            val kindLabel = stringResource(pageKindLabel(note.kind))
-                            val ago = formatShortRelativeTime(note.updatedAt)
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .clickable { onOpenNote(note.id) }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                PageKindTag(note.kind, note.icon)
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        note.title.ifBlank { untitled },
-                                        color = Sm.Ink,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                        if (projectPages.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                KnowledgeSectionHeader(
+                                    title = stringResource(R.string.sb_pages_in_project),
+                                    hint = stringResource(R.string.sb_included_automatically),
+                                )
+                                projectPages.forEach { page ->
+                                    HubKnowledgePageRow(
+                                        note = page,
+                                        untitled = untitled,
+                                        badge = if (page.id in linkedNoteIds) stringResource(R.string.sb_always_included) else null,
+                                        onClick = { onOpenNote(page.id) },
                                     )
-                                    Text(
-                                        if (ago.isNotEmpty()) "$kindLabel · $ago" else kindLabel,
-                                        color = Sm.Muted,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                }
+                            }
+                        }
+                        if (externalNotes.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                KnowledgeSectionHeader(
+                                    title = stringResource(R.string.sb_linked_from_workspace),
+                                    hint = stringResource(R.string.sb_always_included),
+                                )
+                                externalNotes.forEach { note ->
+                                    HubKnowledgePageRow(
+                                        note = note,
+                                        untitled = untitled,
+                                        badge = null,
+                                        onClick = { onOpenNote(note.id) },
                                     )
                                 }
                             }
@@ -462,7 +529,7 @@ internal fun ProjectHubBody(
         HubSheet.Delete -> DeleteDialog(
             title = stringResource(R.string.delete_project),
             name = project.name,
-            body = stringResource(R.string.sb_project_delete_body),
+            body = stringResource(R.string.sb_project_delete_body, project.name),
             onClose = { sheet = null },
         ) { sidebar.deleteProject(project.id) }
         null -> Unit
@@ -487,7 +554,7 @@ internal fun ProjectsOverviewBody(
         }
     }
     val filtered = remember(projects, query) {
-        val sorted = projects.sortedByDescending { it.pinned }
+        val sorted = orderedProjects(projects)
         val q = query.trim().lowercase()
         if (q.isEmpty()) sorted
         else sorted.filter { it.name.lowercase().contains(q) || (it.description ?: "").lowercase().contains(q) }
@@ -559,7 +626,7 @@ internal fun ProjectsOverviewBody(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 filtered.forEach { project ->
                     val chatsCount = chatCounts[project.id] ?: 0
-                    val knowledgeCount = project.fileCount + project.noteCount
+                    val knowledgeCount = project.resolvedKnowledgeCount
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -672,6 +739,91 @@ private fun InstructionsCard(
             LucideIcon(Lucide.ChevronRight, 14.dp, Sm.Faint)
         }
         Text(preview, color = Sm.Muted, fontSize = 12.5.sp, lineHeight = 17.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun KnowledgeSectionHeader(title: String, hint: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            title,
+            color = Sm.Muted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (!hint.isNullOrBlank()) {
+            Text(
+                hint,
+                color = Sm.Faint,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HubKnowledgePageRow(
+    note: ChatProjectNote,
+    untitled: String,
+    badge: String?,
+    onClick: () -> Unit,
+) {
+    val kindLabel = stringResource(pageKindLabel(note.kind))
+    val ago = formatShortRelativeTime(note.updatedAt)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PageKindTag(note.kind, note.icon)
+        Column(Modifier.weight(1f)) {
+            Text(
+                note.title.ifBlank { untitled },
+                color = Sm.Ink,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (ago.isNotEmpty()) "$kindLabel · $ago" else kindLabel,
+                color = Sm.Muted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (badge != null) {
+            KnowledgePill(badge, accent = true)
+        }
+    }
+}
+
+@Composable
+internal fun KnowledgePill(text: String, accent: Boolean = false) {
+    val bg = if (accent) Sm.AccentSoft else Sm.Hover
+    val fg = if (accent) Sm.Blue else Sm.Muted
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(bg)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = fg, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

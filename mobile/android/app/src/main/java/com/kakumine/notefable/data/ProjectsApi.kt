@@ -55,6 +55,9 @@ interface ProjectsBackend {
     ): ChatProjectFileUploadResponse = throw UnsupportedOperationException("uploadProjectFile not implemented")
 
     suspend fun deleteProjectFile(projectId: String, fileId: String): ChatProjectSummary? = null
+
+    /** 拖动排序项目（POST /api/chat-projects/reorder）。跨置顶/非置顶时服务端顺便更新 pinned。 */
+    suspend fun reorderProjects(id: String, targetId: String, after: Boolean): List<ProjectOrderUpdate> = emptyList()
 }
 
 class ProjectsApi internal constructor(private val http: NoteFableHttp) : ProjectsBackend {
@@ -138,6 +141,17 @@ class ProjectsApi internal constructor(private val http: NoteFableHttp) : Projec
         return http.send<ChatProjectDeleteFileResponse>(
             Request.Builder().url("${url(projectId)}/files/$encodedFile").delete(),
         ).project
+    }
+
+    override suspend fun reorderProjects(id: String, targetId: String, after: Boolean): List<ProjectOrderUpdate> {
+        val body = buildJsonObject {
+            put("id", id)
+            put("targetId", targetId)
+            put("after", after)
+        }.toString()
+        return http.send<ProjectReorderResponse>(
+            Request.Builder().url(http.absoluteUrl("/api/chat-projects/reorder")).post(body.toRequestBody(NoteFableHttp.JSON)),
+        ).items
     }
 
     private fun url(id: String) = http.absoluteUrl("/api/chat-projects/" + URLEncoder.encode(id, "UTF-8"))

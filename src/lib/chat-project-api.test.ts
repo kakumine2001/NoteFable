@@ -112,19 +112,32 @@ describe("project summaries", () => {
 
   it("counts live notes, pages and files and flags projects that have instructions", async () => {
     const client = db(
-      [{ id: "a", name: "A", position: 0, description: "Desc", icon: "flask", color: "orange", pinned: true, _count: { notes: 3, pages: 4, files: 2 } }, { id: "b", name: "B", position: 1, _count: { notes: 0, pages: 0, files: 0 } }],
+      [
+        {
+          id: "a",
+          name: "A",
+          position: 0,
+          description: "Desc",
+          icon: "flask",
+          color: "orange",
+          pinned: true,
+          notes: [{ note: { projectId: "a" } }, { note: { projectId: "other" } }, { note: { projectId: null } }],
+          _count: { notes: 3, pages: 4, files: 2 },
+        },
+        { id: "b", name: "B", position: 1, notes: [], _count: { notes: 0, pages: 0, files: 0 } },
+      ],
       [{ id: "b" }],
     );
     expect(await listProjectSummaries(client, "mine")).toEqual([
-      { id: "a", name: "A", position: 0, description: "Desc", icon: "flask", color: "orange", pinned: true, noteCount: 3, pageCount: 4, fileCount: 2, hasInstructions: false },
-      { id: "b", name: "B", position: 1, description: null, icon: null, color: null, pinned: false, noteCount: 0, pageCount: 0, fileCount: 0, hasInstructions: true },
+      { id: "a", name: "A", position: 0, description: "Desc", icon: "flask", color: "orange", pinned: true, noteCount: 3, pageCount: 4, fileCount: 2, knowledgeCount: 8, hasInstructions: false },
+      { id: "b", name: "B", position: 1, description: null, icon: null, color: null, pinned: false, noteCount: 0, pageCount: 0, fileCount: 0, knowledgeCount: 0, hasInstructions: true },
     ]);
   });
 
   it("reads one summary for the owner only", async () => {
-    const client = db([], [], { id: "a", name: "A", position: 2, instructions: "x", pinned: false, _count: { notes: 1, pages: 2, files: 1 } });
+    const client = db([], [], { id: "a", name: "A", position: 2, instructions: "x", pinned: false, notes: [{ note: { projectId: null } }], _count: { notes: 1, pages: 2, files: 1 } });
     expect(await readProjectSummary(client, "mine", "a")).toEqual({
-      id: "a", name: "A", position: 2, description: null, icon: null, color: null, pinned: false, noteCount: 1, pageCount: 2, fileCount: 1, hasInstructions: true,
+      id: "a", name: "A", position: 2, description: null, icon: null, color: null, pinned: false, noteCount: 1, pageCount: 2, fileCount: 1, knowledgeCount: 4, hasInstructions: true,
     });
     expect((client as unknown as { chatProject: { findFirst: { mock: { calls: [{ where: unknown }][] } } } }).chatProject.findFirst.mock.calls[0][0].where).toEqual({ id: "a", userId: "mine" });
     expect(await readProjectSummary(db([], [], null), "mine", "a")).toBeNull();

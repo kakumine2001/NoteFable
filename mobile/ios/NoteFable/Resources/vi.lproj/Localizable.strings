@@ -93,11 +93,8 @@
 "rename_project" = "Đổi tên dự án";
 "create" = "Tạo";
 "save" = "Lưu";
-"delete_project_title" = "Xóa dự án?";
 "delete_project" = "Xóa dự án";
-"delete_project_body" = "“%1$s” sẽ bị xóa. Các trang bên trong vẫn được giữ lại và đưa ra ngoài dự án.";
 "rename_name" = "Đổi tên %1$s";
-"delete_project_name" = "Xóa dự án %1$s";
 "project_name" = "Tên dự án";
 "no_project" = "Không thuộc dự án";
 "move_note_to" = "Di chuyển “%1$s” đến";
@@ -138,7 +135,6 @@
 "err_load_notes" = "Không thể tải các trang.";
 "err_create_note" = "Không thể tạo trang.";
 "err_trash_note" = "Không thể chuyển trang vào Thùng rác.";
-"err_group" = "Không thể đổi dự án.";
 "err_trash_request" = "Thao tác với thùng rác thất bại. Vui lòng thử lại.";
 "err_trash_load" = "Không thể tải thùng rác.";
 "err_save_draft" = "Lưu thất bại. Bản nháp của bạn vẫn được giữ lại.";
@@ -607,7 +603,7 @@
 "sb_new_project_plus" = "＋ Dự án mới";
 "sb_delete_chat" = "Xóa đoạn chat";
 "sb_delete_name_q" = "Xóa “%1$s”?";
-"sb_project_delete_body" = "Các đoạn chat của bạn vẫn được giữ lại và chuyển về mục Đoạn chat.";
+"sb_project_delete_body" = "“%1$s” sẽ bị xóa. Các đoạn chat và trang bên trong vẫn được giữ lại và đưa ra ngoài dự án. Hướng dẫn và các tệp đã tải lên sẽ bị xóa.";
 "sb_chat_delete_body" = "Thao tác này sẽ xóa vĩnh viễn cuộc trò chuyện này.";
 "sb_rename_chat" = "Đổi tên đoạn chat";
 "sb_chat_name" = "Tên đoạn chat";
@@ -664,7 +660,7 @@
 "sb_uploading" = "Đang tải lên…";
 "sb_upload_file_sub" = "PDF, văn bản, mã nguồn hoặc hình ảnh";
 "sb_workspace_pages_sub" = "Ghi chú, bảng trắng hoặc trang trình chiếu";
-"sb_knowledge_empty_hint" = "Tải tệp lên hoặc liên kết trang trong Không gian để mọi cuộc trò chuyện trong dự án này đều có thể tham chiếu.";
+"sb_knowledge_empty_hint" = "Tải tệp lên, tạo trang trong dự án này hoặc liên kết trang từ Không gian để mọi cuộc trò chuyện ở đây đều có thể tham khảo.";
 "sb_file_too_large" = "Tệp phải từ 4 MB trở xuống.";
 "sb_project_files_limit" = "Mỗi dự án chỉ có tối đa %1$d tệp.";
 "sb_image_label" = "Hình ảnh";
@@ -673,6 +669,14 @@
 "sb_err_upload_project_file" = "Không thể tải tệp lên. Vui lòng thử lại.";
 "sb_err_delete_project_file" = "Không thể xóa tệp.";
 "sb_download_name" = "Tải xuống %1$s";
+"sb_open_project" = "Mở dự án";
+"sb_uploaded_files" = "Tệp đã tải lên";
+"sb_pages_in_project" = "Trang trong dự án này";
+"sb_included_automatically" = "Tự động đưa vào";
+"sb_linked_from_workspace" = "Liên kết từ Không gian";
+"sb_always_included" = "Luôn ưu tiên";
+"sb_in_this_project" = "Trong dự án này";
+"sb_knowledge_picker_hint" = "Các trang trong dự án này đã được tự động đưa vào. Chọn tối đa %1$d trang để luôn ưu tiên đưa vào trước.";
 
 /* strings_slides.xml */
 "slides_present" = "Trình chiếu";

@@ -20,19 +20,44 @@ struct NotesDrawerBody: View {
     var body: some View {
         let notes = app.notes
         let state = notes.state
-        let busy = state.busy || state.loading
+        let side = app.sidebar.state
+        let phase = state.workspaceLoadPhase(
+            projects: side.projects,
+            projectsLoaded: side.projectsLoaded,
+            projectsFailed: side.projectsFailed
+        )
+        let busy = state.busy || state.loading || phase == .loading
         VStack(alignment: .leading, spacing: 0) {
             NotesDrawerList(busy: busy, reorder: reorder, dialog: $dialog)
                 .padding(.horizontal, 10)
                 .reorderContainer(reorder, systemDrag: true, onStart: { [reorder] _ in
                     NoteReorderOrigin.shared.surface = .drawer
-                    reorder.rules = { noteDropRules(notes.state) }
+                    reorder.rules = {
+                        noteDropRules(
+                            notes.state,
+                            projects: app.sidebar.state.projects,
+                            projectsLoaded: app.sidebar.state.projectsLoaded
+                        )
+                    }
                     notes.dismissReorderError()
+                    app.sidebar.dismissReorderError()
                 }) { id, target in
-                    notes.drop(id, on: target)
+                    if let projectId = projectIdFromDrag(id) {
+                        if case .row(let rawTarget, let after) = target, let targetProjectId = projectIdFromDrag(rawTarget) {
+                            app.sidebar.reorderProject(ReorderMove(id: projectId, targetId: targetProjectId, after: after))
+                        }
+                    } else {
+                        notes.drop(id, on: target)
+                    }
                 }
                 .onAppear {
-                    reorder.rules = { noteDropRules(notes.state) }
+                    reorder.rules = {
+                        noteDropRules(
+                            notes.state,
+                            projects: app.sidebar.state.projects,
+                            projectsLoaded: app.sidebar.state.projectsLoaded
+                        )
+                    }
                 }
 
             // 工具区（导入 Markdown、回收站），靠留白自然区隔。
@@ -67,8 +92,34 @@ private struct NotesDrawerList: View {
     var body: some View {
         let notes = app.notes
         let state = notes.state
+        let side = app.sidebar.state
+        let projects = side.projects
+        let phase = state.workspaceLoadPhase(
+            projects: projects,
+            projectsLoaded: side.projectsLoaded,
+            projectsFailed: side.projectsFailed
+        )
+        let knownProjectIds: Set<String>? = side.projectsLoaded ? Set(projects.map(\.id)) : nil
         let favorites = state.favorites
         VStack(alignment: .leading, spacing: 0) {
+            switch phase {
+            case .loading:
+                Text(L("loading_notes"))
+                    .font(.nf(14))
+                    .foregroundStyle(Sm.muted)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 16)
+            case .error:
+                NotesErrorBar(
+                    state.error.map { notesErrorText($0, app.systemText) } ?? L("sb_err_load_projects"),
+                    onRetry: {
+                        notes.refresh()
+                        app.sidebar.refreshProjectsIfNeeded()
+                    }
+                )
+                .padding(.horizontal, 2)
+                .padding(.vertical, 12)
+            case .empty, .ready:
             if !favorites.isEmpty {
                 SidebarSectionHeading(
                     title: L("pg_favorites"),
@@ -91,12 +142,20 @@ private struct NotesDrawerList: View {
             ) {
                 NFIconButton(Lucide.plus, label: L("new_project"), size: 36, iconSize: 15, color: Sm.muted, cornerRadius: 8) {
                     notes.expandProjectsSection()
-                    dialog = .newGroup
+                    dialog = .createProject
                 }
             }
+            if side.projectsFailed {
+                Text(L("sb_err_load_projects"))
+                    .font(.nf(12))
+                    .nfLineHeight(16, fontSize: 12)
+                    .foregroundStyle(Sm.danger)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+            }
             if !state.projectsCollapsed {
-                ForEach(state.groups) { group in
-                    groupSection(group, state)
+                ForEach(projects) { project in
+                    projectSection(project, state, side)
                 }
             }
 
@@ -108,8 +167,9 @@ private struct NotesDrawerList: View {
                     .padding(.horizontal, 12)
             }
 
-            ForEach(state.sections, id: \.kind) { section in
+            ForEach(state.sections(knownProjectIds: knownProjectIds), id: \.kind) { section in
                 sectionView(section, state)
+            }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -145,11 +205,10 @@ private struct NotesDrawerList: View {
     }
 
     @ViewBuilder
-    private func groupSection(_ group: NoteGroupSummary, _ state: NotesUiState) -> some View {
-        let members = state.members(group.id)
-        let isOpen = !state.collapsed.contains(group.id)
-        groupRow(group, state: state, isOpen: isOpen)
-            .reorderDropZone(group.id, in: reorder)
+    private func projectSection(_ project: ChatProjectSummary, _ state: NotesUiState, _ side: SidebarUiState) -> some View {
+        let members = state.members(project.id)
+        let isOpen = !state.collapsed.contains(project.id)
+        projectRow(project, state: state, side: side, isOpen: isOpen)
         if isOpen {
             VStack(alignment: .leading, spacing: 0) {
                 if members.isEmpty {
@@ -168,70 +227,104 @@ private struct NotesDrawerList: View {
         }
     }
 
-    /// 项目行：折叠箭头 + 文件夹 + 名称 15/500，右侧收进单个安静系统菜单 "..."，并支持长按菜单。
-    private func groupRow(_ group: NoteGroupSummary, state: NotesUiState, isOpen: Bool) -> some View {
+    /// 统一项目行：折叠箭头 + 项目图标徽章 + 名称 15/500 + 置顶标记，支持长按拖动排序与拖入页面，
+    /// 右侧收进安静系统菜单 "..."（新建页面 / 打开项目 / 编辑项目 / 置顶 / 删除），并支持长按菜单。
+    private func projectRow(_ project: ChatProjectSummary, state: NotesUiState, side: SidebarUiState, isOpen: Bool) -> some View {
         let notes = app.notes
+        let dragId = projectDragId(project.id)
+        let line = reorder.dropLine(dragId)
+        let moveBusy = side.moveBusy.contains(project.id)
+        let errorText = side.reorderError.flatMap { failure in
+            failure.id == project.id ? sidebarErrorText(failure.error, app.systemText) : nil
+        }
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return HStack(spacing: 0) {
             Button {
-                notes.toggleGroup(group.id)
+                if !reorder.swallowsTap() { notes.toggleGroup(project.id) }
             } label: {
                 HStack(spacing: 7) {
                     LucideIcon(isOpen ? Lucide.chevronDown : Lucide.chevronRight, size: 13, color: Sm.faint)
-                    LucideIcon(Lucide.folder, size: 15, color: Sm.muted)
-                    Text(group.name)
-                        .font(.nf(15, weight: 500))
+                    ProjectBadge(icon: project.icon, color: project.color, size: .sm)
+                    Text(project.name)
+                        .font(.nf(15, weight: 520))
                         .nfLineHeight(21, fontSize: 15)
-                        .foregroundStyle(Sm.text)
+                        .foregroundStyle(Sm.ink)
                         .lineLimit(1)
+                    if project.pinned {
+                        LucideIcon(Lucide.pin, size: 12, color: Sm.faint)
+                    }
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 10)
+                .padding(.leading, 8)
                 .padding(.trailing, 4)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable(cornerRadius: 0))
+            .accessibilityIdentifier("workspace.projectRow.\(project.id)")
 
             Menu {
-                groupMenuItems(group, kinds: state.kinds)
+                projectMenuItems(project, kinds: state.kinds)
             } label: {
                 LucideIcon(Lucide.moreHorizontal, size: 16, strokeWidth: 2, color: Sm.faint)
                     .frame(width: 36, height: 36)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel(L("sb_actions_for_project", group.name))
+            .accessibilityLabel(L("sb_actions_for_project", project.name))
             .padding(.trailing, 2)
         }
         .frame(minHeight: 44)
+        .overlay(alignment: .top) {
+            if line.before { ReorderDropLine() }
+        }
+        .overlay(alignment: .bottom) {
+            if line.after { ReorderDropLine() }
+        }
         .clipShape(shape)
         .contentShape(.contextMenuPreview, shape)
+        .contentShape(.dragPreview, shape)
         .contextMenu {
-            groupMenuItems(group, kinds: state.kinds)
+            projectMenuItems(project, kinds: state.kinds)
                 .environment(app)
                 .environment(router)
         }
+        .reorderSystemDrag(dragId, in: reorder, locked: moveBusy) {
+            HStack(spacing: 8) {
+                ProjectBadge(icon: project.icon, color: project.color, size: .sm)
+                Text(project.name)
+                    .font(.nf(15, weight: 560))
+                    .foregroundStyle(Sm.ink)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .frame(maxWidth: 280, alignment: .leading)
+            .background(Sm.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .reorderRow(dragId, in: reorder, showsDropLine: false)
+        .reorderDropZone(project.id, in: reorder)
+        .reorderError(errorText) { app.sidebar.dismissReorderError() }
     }
 
     @ViewBuilder
-    private func groupMenuItems(_ group: NoteGroupSummary, kinds: [PageKind]) -> some View {
+    private func projectMenuItems(_ project: ChatProjectSummary, kinds: [PageKind]) -> some View {
         ForEach(kinds, id: \.self) { kind in
             Button {
-                router.createNote(kind: kind, groupId: group.id)
+                router.createNote(kind: kind, groupId: project.id)
             } label: {
                 NFMenuLabel(title: L(kinds.count > 1 ? pageKindLabel(kind) : pageKindNewLabel(kind)), icon: pageKindIcon(kind))
             }
             .disabled(busy)
         }
         Button {
-            router.openAiGenerate(AiGenerateTarget(groupId: group.id))
+            router.openAiGenerate(AiGenerateTarget(groupId: project.id))
         } label: {
             NFMascotMenuLabel(title: L("slides_generate_with_ai"), icon: app.appIcon.icon)
         }
         .disabled(busy)
         if kinds.contains(.slides) {
             Button {
-                router.openPptxImport(PptxImportTarget(groupId: group.id))
+                router.openPptxImport(PptxImportTarget(groupId: project.id))
             } label: {
                 NFMenuLabel(title: L("slides_import_pptx"), icon: Lucide.upload)
             }
@@ -239,12 +332,29 @@ private struct NotesDrawerList: View {
         }
         Divider()
         Button {
-            dialog = .renameGroup(group)
+            router.openProjectHub(project.id)
         } label: {
-            NFMenuLabel(title: L("rename_project"), icon: Lucide.pencil)
+            NFMenuLabel(title: L("sb_open_project"), icon: Lucide.folderOpen)
         }
+        Button {
+            dialog = .editProject(project)
+        } label: {
+            NFMenuLabel(title: L("sb_edit_project"), icon: Lucide.pencil)
+        }
+        Button {
+            let sidebar = app.sidebar
+            let systemText = app.systemText
+            Task { @MainActor in
+                if let error = await sidebar.toggleProjectPin(project) {
+                    Toast.show(sidebarErrorText(error, systemText), long: true)
+                }
+            }
+        } label: {
+            NFMenuLabel(title: L(project.pinned ? "sb_unpin" : "sb_pin"), icon: project.pinned ? Lucide.pinOff : Lucide.pin)
+        }
+        Divider()
         Button(role: .destructive) {
-            dialog = .deleteGroup(group)
+            dialog = .deleteProject(project)
         } label: {
             NFMenuLabel(title: L("delete_project"), icon: Lucide.trash2)
         }
