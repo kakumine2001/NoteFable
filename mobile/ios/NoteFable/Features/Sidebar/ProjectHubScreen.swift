@@ -328,11 +328,11 @@ struct ProjectHubView: View {
             }
             loading = false
         }
-        .task(id: "\(ScreenshotHooks.sceneTick)-\(project.id)-\(loading)-\(detail != nil)") {
+        .task(id: "\(ScreenshotHooks.sceneTick)-\(project.id)-\(loading)-\(detailVerified)") {
             guard ScreenshotHooks.isActive, !loading else { return }
             if ScreenshotHooks.consume(.projectHub) {
                 ScreenshotHooks.markReady(.projectHub)
-            } else if detail != nil, ScreenshotHooks.consume(.projectKnowledge) {
+            } else if detail != nil, detailVerified, ScreenshotHooks.consume(.projectKnowledge) {
                 sheet = .knowledge
             }
         }
