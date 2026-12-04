@@ -938,12 +938,8 @@ class NotesViewModel(
 
     suspend fun loadShare(pageId: String): com.kakumine.notefable.data.NoteShareState {
         val owner = identity
-        var seqAtStart = shareMutationSeq
-        var loaded = backend.getShare(pageId)
-        if (owner == identity && seqAtStart != shareMutationSeq) {
-            seqAtStart = shareMutationSeq
-            loaded = backend.getShare(pageId)
-        }
+        val seqAtStart = shareMutationSeq
+        val loaded = backend.getShare(pageId)
         if (owner == identity && seqAtStart == shareMutationSeq) putShareCache(pageId, loaded, owner)
         return loaded
     }
@@ -1550,16 +1546,10 @@ class NotesViewModel(
         val owner = identity
         trashJob = viewModelScope.launch {
             updateTrash { it.copy(items = if (preserveExisting) it.items else null, verified = false, loadError = null) }
-            var seq = trashMutationSeq
-            var result = runCatching { backend.trash() }
+            val seq = trashMutationSeq
+            val result = runCatching { backend.trash() }
             ensureActive()
             if (owner != identity) return@launch
-            if (result.isSuccess && seq != trashMutationSeq) {
-                seq = trashMutationSeq
-                result = runCatching { backend.trash() }
-                ensureActive()
-                if (owner != identity) return@launch
-            }
             result
                 .onSuccess { items ->
                     if (seq == trashMutationSeq) trashCache = items

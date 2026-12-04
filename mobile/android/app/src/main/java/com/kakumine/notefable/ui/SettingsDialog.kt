@@ -152,7 +152,6 @@ internal fun SettingsDialog(
     var loadError by remember(signedIn) { mutableStateOf<Throwable?>(null) }
     var instructions by remember(signedIn) { mutableStateOf(cachedInstructions ?: "") }
     var busy by remember { mutableStateOf(false) }
-    var saveSeq by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<Throwable?>(null) }
     // 刚保存完：标题右边显示"已保存"，再改就消失。
     var justSaved by remember { mutableStateOf(false) }
@@ -224,17 +223,14 @@ internal fun SettingsDialog(
 
     LaunchedEffect(attempt, signedIn) {
         if (!signedIn) return@LaunchedEffect
-        val seqAtStart = saveSeq
         profile.loadCustomInstructions()
             .onSuccess { fresh ->
-                if (seqAtStart != saveSeq) return@onSuccess
                 initial = fresh
                 instructions = fresh
                 verified = true
                 loadError = null
             }
             .onFailure {
-                if (seqAtStart != saveSeq) return@onFailure
                 initial = null
                 verified = false
                 loadError = it
@@ -250,7 +246,6 @@ internal fun SettingsDialog(
             val failure = profile.saveCustomInstructions(text)
             busy = false
             if (failure == null) {
-                saveSeq++
                 initial = text
                 justSaved = true
                 attention = 0

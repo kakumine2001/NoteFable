@@ -22,27 +22,20 @@ export function PlanSettings() {
 
   useEffect(() => {
     const controller = new AbortController();
-    async function fetchPlan(allowRefetch: boolean): Promise<void> {
-      const epoch = getDialogCacheEpoch();
-      const mutationSeq = getPlanMutationSeq();
-      try {
-        const fresh = await loadPlan({ signal: controller.signal });
-        if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
-        const cachedOk = setCachedPlan(fresh, epoch, mutationSeq);
-        if (!cachedOk && allowRefetch) {
-          return fetchPlan(false);
-        }
-        setPlan(fresh);
-        setVerified(true);
-        setLoadError("");
-      } catch (reason: unknown) {
-        if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
-        setPlan(null);
-        setVerified(false);
-        setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your plan."));
-      }
-    }
-    void fetchPlan(true);
+    const epoch = getDialogCacheEpoch();
+    const mutationSeq = getPlanMutationSeq();
+    loadPlan({ signal: controller.signal }).then((fresh) => {
+      if (controller.signal.aborted) return;
+      setCachedPlan(fresh, epoch, mutationSeq);
+      setPlan(fresh);
+      setVerified(true);
+      setLoadError("");
+    }).catch((reason: unknown) => {
+      if (controller.signal.aborted) return;
+      setPlan(null);
+      setVerified(false);
+      setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your plan."));
+    });
     return () => controller.abort();
   }, [attempt]);
 

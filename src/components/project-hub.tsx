@@ -92,24 +92,19 @@ function InstructionsDialog({
   project,
   initial,
   detailVerified = true,
-  detailError = "",
-  onRetryDetail,
   onClose,
   onSaved,
 }: {
   project: ChatProjectSummary;
   initial: string;
   detailVerified?: boolean;
-  detailError?: string;
-  onRetryDetail?: () => void;
   onClose: () => void;
   onSaved: (instructions: string | null, summary: ChatProjectSummary) => void;
 }) {
   const t = useT();
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
-  const [draft, setDraft] = useState<string | null>(null);
-  const text = draft ?? initial;
+  const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useBackToClose(true, () => { if (busy) return false; onClose(); });
@@ -164,16 +159,8 @@ function InstructionsDialog({
           disabled={busy || !detailVerified}
           className="project-settings-textarea !mt-0"
           placeholder={t("Example: Help me write Japanese business emails. Keep a polite tone and answer with a short draft first.")}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => setText(event.target.value)}
         />
-        {!detailVerified && detailError && (
-          <div className="flex flex-wrap items-center gap-2">
-            <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(detailError, t)}</p>
-            {onRetryDetail && (
-              <button type="button" className="notion-button" onClick={onRetryDetail}>{t("Try again")}</button>
-            )}
-          </div>
-        )}
         {error && <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>}
         <div className="mt-1 flex justify-end gap-2">
           <button type="button" disabled={busy} className="notion-button" onClick={onClose}>{t("Cancel")}</button>
@@ -207,7 +194,6 @@ export function ProjectHub({
   const [loadedDetail, setLoadedDetail] = useState<ChatProjectDetail | null>(() => getCachedProjectDetail(project.id));
   const [verifiedProjectId, setVerifiedProjectId] = useState<string | null>(null);
   const [loadFailure, setLoadFailure] = useState<{ projectId: string; message: string } | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const [tab, setTab] = useState<"chats" | "knowledge">("chats");
   const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "edit" | "delete">(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -215,19 +201,18 @@ export function ProjectHub({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const cachedForProject = loadedDetail?.id === project.id ? loadedDetail : getCachedProjectDetail(project.id);
-  const detail = cachedForProject;
-  const detailVerified = verifiedProjectId === project.id;
   const loadError = loadFailure?.projectId === project.id ? loadFailure.message : "";
+  const detail = loadError ? null : (loadedDetail?.id === project.id ? loadedDetail : getCachedProjectDetail(project.id));
+  const detailVerified = verifiedProjectId === project.id;
   const loading = !detail && !loadError;
-  const updateDetail = (next: ChatProjectDetail) => {
-    setCachedProjectDetail(next);
-    setLoadedDetail(next);
-  };
-
-  const retryDetail = () => {
-    setLoadFailure(null);
-    setAttempt((count) => count + 1);
+  const updateDetail = (updater: ChatProjectDetail | ((prev: ChatProjectDetail) => ChatProjectDetail)) => {
+    setLoadedDetail((prev) => {
+      const base = prev?.id === project.id ? prev : getCachedProjectDetail(project.id);
+      if (!base && typeof updater === "function") return prev;
+      const next = typeof updater === "function" ? updater(base!) : updater;
+      setCachedProjectDetail(next);
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -236,7 +221,7 @@ export function ProjectHub({
     void fetch(`/api/chat-projects/${project.id}`, { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
-        if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
+        if (controller.signal.aborted) return;
         if (!res.ok || !data.project) throw new Error(typeof data.error === "string" ? data.error : msg("Could not load the project settings."));
         const fresh = data.project as ChatProjectDetail;
         setCachedProjectDetail(fresh, epoch);
@@ -245,7 +230,10 @@ export function ProjectHub({
         setVerifiedProjectId(project.id);
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted && epoch === getDialogCacheEpoch()) {
+        if (!controller.signal.aborted) {
+          setLoadedDetail(null);
+          setVerifiedProjectId(null);
+          setSheet(null);
           setLoadFailure({
             projectId: project.id,
             message: reason instanceof Error && reason.message ? reason.message : msg("Could not load the project settings."),
@@ -253,7 +241,7 @@ export function ProjectHub({
         }
       });
     return () => controller.abort();
-  }, [project.id, attempt]);
+  }, [project.id]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -371,12 +359,7 @@ export function ProjectHub({
         </p>
       </button>
 
-      {loadError && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(loadError, t)}</p>
-          <button type="button" className="notion-button" onClick={retryDetail}>{t("Try again")}</button>
-        </div>
-      )}
+      {loadError && <p role="alert" className="mb-3 text-sm text-[#b91c1c]">{localizeSystemText(loadError, t)}</p>}
 
       <div className="project-hub-tabs" role="tablist">
         <button
@@ -496,14 +479,13 @@ export function ProjectHub({
 
       {sheet === "instructions" && detail && (
         <InstructionsDialog
+          key={detailVerified ? "verified" : "cached"}
           project={project}
           initial={detail.instructions ?? ""}
           detailVerified={detailVerified}
-          detailError={loadError}
-          onRetryDetail={retryDetail}
           onClose={() => setSheet(null)}
           onSaved={(nextInstructions, summary) => {
-            updateDetail({ ...detail, instructions: nextInstructions });
+            updateDetail((prev) => ({ ...prev, instructions: nextInstructions }));
             onProjectSaved(summary);
           }}
         />
@@ -511,13 +493,12 @@ export function ProjectHub({
 
       {sheet === "knowledge" && detail && (
         <ProjectKnowledgeDialog
+          key={detailVerified ? "verified" : "cached"}
           project={project}
           detail={detail}
           detailVerified={detailVerified}
-          detailError={loadError}
-          onRetryDetail={retryDetail}
           onClose={() => setSheet(null)}
-          onDetailUpdated={(next) => updateDetail(next)}
+          onDetailUpdated={(updater) => updateDetail(updater)}
           onProjectSaved={onProjectSaved}
           onOpenNote={onOpenNote}
         />

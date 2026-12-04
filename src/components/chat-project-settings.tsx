@@ -85,51 +85,25 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
     const controller = new AbortController();
     const epoch = getDialogCacheEpoch();
     const get = (url: string) => fetch(url, { signal: controller.signal, cache: "no-store" });
-    let freshDetail: ChatProjectDetail | null = null;
-    let freshPages: NoteRef[] | null = null;
-    let detailError: Error | null = null;
-    let pagesError: Error | null = null;
-
-    const detailPromise = get(`/api/chat-projects/${project.id}`).then(async (detailResponse) => {
-      const detailData = await readJson(detailResponse);
-      if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
+    void Promise.all([get(`/api/chat-projects/${project.id}`), get("/api/pages")]).then(async ([detailResponse, pagesResponse]) => {
+      const [detailData, pagesData] = await Promise.all([readJson(detailResponse), readJson(pagesResponse)]);
+      if (controller.signal.aborted) return;
       if (!detailResponse.ok || !detailData.project) throw new Error(errorOf(detailData, msg("Could not load the project settings.")));
-      freshDetail = detailData.project as ChatProjectDetail;
-      setCachedProjectDetail(freshDetail, epoch);
-    }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) {
-        detailError = reason instanceof Error && reason.message ? reason : new Error(msg("Could not load the project settings."));
-      }
-    });
-
-    const pagesPromise = get("/api/pages").then(async (pagesResponse) => {
-      const pagesData = await readJson(pagesResponse);
-      if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
       if (!pagesResponse.ok || !Array.isArray(pagesData.pages)) throw new Error(errorOf(pagesData, msg("Could not load your pages.")));
-      const raw = pagesData.pages as NoteRef[];
-      setCachedWorkspacePages(raw, epoch);
-      freshPages = raw.map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt }));
+      const initial = detailData.project as ChatProjectDetail;
+      const rawPages = pagesData.pages as NoteRef[];
+      setCachedProjectDetail(initial, epoch);
+      setCachedWorkspacePages(rawPages, epoch);
+      setLoaded({ initial, pages: rawPages.map(({ id, kind, title, icon }) => ({ id, kind, title, icon })) });
+      setInstructions(initial.instructions ?? "");
+      setSelected(initial.notes);
+      setVerified(true);
+      setLoadError("");
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted) {
-        pagesError = reason instanceof Error && reason.message ? reason : new Error(msg("Could not load your pages."));
-      }
-    });
-
-    void Promise.all([detailPromise, pagesPromise]).then(() => {
-      if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
-      if (freshDetail && freshPages) {
-        const liveById = new Map(freshPages.map((page) => [page.id, page]));
-        setLoaded({ initial: freshDetail, pages: freshPages });
-        setInstructions(freshDetail.instructions ?? "");
-        setSelected(freshDetail.notes.flatMap((note) => liveById.get(note.id) ?? []));
-        setVerified(true);
-        setLoadError("");
-        return;
-      }
-      const failure = detailError ?? pagesError;
-      if (failure) {
+        setLoaded(null);
         setVerified(false);
-        setLoadError(failure.message);
+        setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load the project settings."));
       }
     });
     return () => controller.abort();
@@ -201,7 +175,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
               {t("Instructions")}
               <span className="project-settings-count" aria-live="polite">{instructions.length}/{MAX_PROJECT_INSTRUCTIONS}</span>
             </label>
-            <textarea id={`${titleId}-instructions`} autoFocus className="project-settings-textarea" value={instructions} disabled={busy || !verified}
+            <textarea key={verified ? "verified" : "cached"} id={`${titleId}-instructions`} autoFocus className="project-settings-textarea" value={instructions} disabled={busy || !verified}
               maxLength={MAX_PROJECT_INSTRUCTIONS}
               placeholder={t("Example: Help me write Japanese business emails. Keep a polite tone and answer with a short draft first.")}
               onChange={(event) => setInstructions(event.target.value)} />

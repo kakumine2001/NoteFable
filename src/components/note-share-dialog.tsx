@@ -49,20 +49,16 @@ export function NoteShareDialog({
 }) {
   const { t, locale } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const cachedShare = getCachedPageShare(pageId);
-  const [share, setShare] = useState<NoteShareState | null>(cachedShare);
-  const [loading, setLoading] = useState(!cachedShare);
+  const [share, setShare] = useState<NoteShareState | null>(() => getCachedPageShare(pageId));
+  const [loading, setLoading] = useState(() => share === null);
   const [verified, setVerified] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copiedKey, setCopiedKey] = useState<"own" | "inherited" | null>(null);
   const [customMode, setCustomMode] = useState(false);
   const [customValue, setCustomValue] = useState("");
   const [lastPreset, setLastPreset] = useState<ShareExpiryPreset | null>(null);
-  const [draftIncludeSubpages, setDraftIncludeSubpages] = useState(cachedShare?.includeSubpages ?? true);
-  const draftTouchedRef = useRef(false);
-  const saveSeqRef = useRef(0);
+  const [draftIncludeSubpages, setDraftIncludeSubpages] = useState(() => share?.includeSubpages ?? true);
   const controlsDisabled = busy || !verified;
 
   useBackToClose(true, onClose);
@@ -73,38 +69,35 @@ export function NoteShareDialog({
 
   useEffect(() => {
     let cancelled = false;
-    const localSaveSeq = saveSeqRef.current;
-    async function loadShare(allowRefetch: boolean): Promise<void> {
-      const epoch = getDialogCacheEpoch();
-      const mutationSeq = getPageShareMutationSeq();
-      try {
-        const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/share`, { cache: "no-store" });
+    const epoch = getDialogCacheEpoch();
+    const mutationSeq = getPageShareMutationSeq();
+    fetch(`/api/pages/${encodeURIComponent(pageId)}/share`, { cache: "no-store" })
+      .then(async (response) => {
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.share) throw new Error(data?.error || msg("Failed to load share settings."));
-        if (cancelled || epoch !== getDialogCacheEpoch() || saveSeqRef.current !== localSaveSeq) return;
-        const loaded = data.share as NoteShareState;
-        const cachedOk = setCachedPageShare(pageId, loaded, epoch, mutationSeq);
-        if (!cachedOk && allowRefetch) {
-          return loadShare(false);
+        if (!cancelled) {
+          const loaded = data.share as NoteShareState;
+          setCachedPageShare(pageId, loaded, epoch, mutationSeq);
+          setShare(loaded);
+          setVerified(true);
+          setDraftIncludeSubpages(loaded.includeSubpages);
+          setError("");
         }
-        setShare(loaded);
-        setVerified(true);
-        if (!draftTouchedRef.current) setDraftIncludeSubpages(loaded.includeSubpages);
-        setError("");
-        setLoading(false);
-      } catch (caught) {
-        if (cancelled || epoch !== getDialogCacheEpoch() || saveSeqRef.current !== localSaveSeq) return;
-        setShare(null);
-        setVerified(false);
-        setError(caught instanceof Error ? caught.message : msg("Failed to load share settings."));
-        setLoading(false);
-      }
-    }
-    void loadShare(true);
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setShare(null);
+          setVerified(false);
+          setError(caught instanceof Error ? caught.message : msg("Failed to load share settings."));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [pageId, attempt]);
+  }, [pageId]);
 
   async function save(patch: {
     enabled?: boolean;
@@ -133,10 +126,8 @@ export function NoteShareDialog({
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.share) throw new Error(data?.error || msg("Failed to update share settings."));
       const updated = data.share as NoteShareState;
-      saveSeqRef.current += 1;
       updateCachedPageShare(pageId, updated, patch, epoch);
       setShare(updated);
-      draftTouchedRef.current = false;
       setDraftIncludeSubpages(updated.includeSubpages);
       if (data.page && onUpdated) onUpdated(data.page as NotePageSummary);
       setCustomMode(false);
@@ -219,11 +210,11 @@ export function NoteShareDialog({
               {share.inheritedUrl ? (
                 <div className="notes-share-url-row">
                   <input type="text" readOnly value={share.inheritedUrl} className="notes-share-url-input" aria-label={t("Public link")} onFocus={(e) => e.currentTarget.select()} />
-                  <button type="button" disabled={controlsDisabled} className="notion-button notes-share-copy" onClick={() => void copyUrl(share.inheritedUrl!, "inherited")}>
+                  <button type="button" disabled={!verified} className="notion-button notes-share-copy" onClick={() => void copyUrl(share.inheritedUrl!, "inherited")}>
                     {copiedKey === "inherited" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                     <span>{copiedKey === "inherited" ? t("Copied") : t("Copy link")}</span>
                   </button>
-                  {controlsDisabled ? (
+                  {!verified ? (
                     <button type="button" disabled className="notion-icon-button grid" aria-label={t("Open link")} title={t("Open link")}>
                       <ExternalLink size={16} />
                     </button>
@@ -273,7 +264,7 @@ export function NoteShareDialog({
                 aria-checked={draftIncludeSubpages}
                 disabled={controlsDisabled}
                 className="notes-share-toggle mb-2"
-                onClick={() => { draftTouchedRef.current = true; setDraftIncludeSubpages((value) => !value); }}
+                onClick={() => setDraftIncludeSubpages((value) => !value)}
               >
                 <span className="flex-1 text-start">{t("Include sub-pages")}</span>
                 <span className="notes-menu-switch" data-on={draftIncludeSubpages} aria-hidden="true" />
@@ -292,11 +283,11 @@ export function NoteShareDialog({
               {share.url ? (
                 <div className="notes-share-url-row">
                   <input type="text" readOnly value={share.url} className="notes-share-url-input" aria-label={t("Public link")} onFocus={(e) => e.currentTarget.select()} />
-                  <button type="button" disabled={controlsDisabled} className="notion-button notes-share-copy" onClick={() => void copyUrl(share.url!, "own")}>
+                  <button type="button" disabled={!verified} className="notion-button notes-share-copy" onClick={() => void copyUrl(share.url!, "own")}>
                     {copiedKey === "own" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                     <span>{copiedKey === "own" ? t("Copied") : t("Copy link")}</span>
                   </button>
-                  {controlsDisabled ? (
+                  {!verified ? (
                     <button type="button" disabled className="notion-icon-button grid" aria-label={t("Open link")} title={t("Open link")}>
                       <ExternalLink size={16} />
                     </button>
@@ -374,20 +365,9 @@ export function NoteShareDialog({
       ) : null}
 
       {error ? (
-        <div className="mt-3">
-          <p role="alert" className="text-sm text-[#b91c1c]">
-            {localizeSystemText(error, t)}
-          </p>
-          {!share ? (
-            <button
-              type="button"
-              className="notion-button mt-2"
-              onClick={() => { setError(""); setLoading(true); setAttempt((n) => n + 1); }}
-            >
-              {t("Try again")}
-            </button>
-          ) : null}
-        </div>
+        <p role="alert" className="mt-3 text-sm text-[#b91c1c]">
+          {localizeSystemText(error, t)}
+        </p>
       ) : null}
     </dialog>
   );

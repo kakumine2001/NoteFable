@@ -50,8 +50,6 @@ export function ProjectKnowledgeDialog({
   project,
   detail,
   detailVerified = true,
-  detailError = "",
-  onRetryDetail,
   onClose,
   onDetailUpdated,
   onProjectSaved,
@@ -60,10 +58,8 @@ export function ProjectKnowledgeDialog({
   project: ChatProjectSummary;
   detail: ChatProjectDetail;
   detailVerified?: boolean;
-  detailError?: string;
-  onRetryDetail?: () => void;
   onClose: () => void;
-  onDetailUpdated: (next: ChatProjectDetail) => void;
+  onDetailUpdated: (updater: (prev: ChatProjectDetail) => ChatProjectDetail) => void;
   onProjectSaved: (summary: ChatProjectSummary) => void;
   onOpenNote?: (noteId: string) => void;
 }) {
@@ -71,24 +67,18 @@ export function ProjectKnowledgeDialog({
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const files = detail.files ?? [];
-  const [noteOverride, setNoteOverride] = useState<{ base: NoteRef[]; notes: NoteRef[] } | null>(null);
-  const selectedNotes = noteOverride && noteOverride.base === detail.notes ? noteOverride.notes : detail.notes;
-  const detailNotesRef = useRef<NoteRef[]>(detail.notes);
-  useEffect(() => { detailNotesRef.current = detail.notes; }, [detail.notes]);
+  const [files, setFiles] = useState<ChatProjectFileSummary[]>(detail.files ?? []);
+  const [selectedNotes, setSelectedNotes] = useState<NoteRef[]>(detail.notes);
   const [allPages, setAllPages] = useState<NoteRef[] | null>(() => getCachedWorkspacePages());
   const [pagesVerified, setPagesVerified] = useState(false);
-  const [pagesError, setPagesError] = useState("");
-  const [pagesAttempt, setPagesAttempt] = useState(0);
+  const [pagesFailed, setPagesFailed] = useState(false);
   const [showPagePicker, setShowPagePicker] = useState(false);
   const [filter, setFilter] = useState("");
   const [uploading, setUploading] = useState(false);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [savingNotes, setSavingNotes] = useState(false);
-  const savingNotesRef = useRef(false);
-  useEffect(() => { savingNotesRef.current = savingNotes; }, [savingNotes]);
   const [error, setError] = useState("");
-  const pagesLoading = showPagePicker && allPages === null && !pagesError;
+  const pagesLoading = showPagePicker && allPages === null && !pagesFailed;
 
   useBackToClose(true, () => {
     if (uploading || savingNotes) return false;
@@ -97,36 +87,29 @@ export function ProjectKnowledgeDialog({
   useEffect(() => { ref.current?.showModal(); }, []);
 
   useEffect(() => {
-    if (!showPagePicker) return;
+    if (!showPagePicker || pagesVerified || pagesFailed) return;
     const controller = new AbortController();
     const epoch = getDialogCacheEpoch();
     void fetch("/api/pages", { signal: controller.signal, cache: "no-store" })
       .then(async (res) => {
         const data = await readJson(res);
-        if (controller.signal.aborted || epoch !== getDialogCacheEpoch()) return;
+        if (controller.signal.aborted) return;
         if (!res.ok || !Array.isArray(data.pages)) throw new Error(typeof data.error === "string" ? data.error : msg("Could not load your pages."));
         const live = (data.pages as NoteRef[]).map(({ id, kind, title, icon, updatedAt }) => ({ id, kind, title, icon, updatedAt }));
         setCachedWorkspacePages(live, epoch);
         setAllPages(live);
         setPagesVerified(true);
-        setPagesError("");
-        if (!savingNotesRef.current) {
-          const byId = new Map(live.map((page) => [page.id, page]));
-          setNoteOverride((current) => {
-            const base = detailNotesRef.current;
-            const active = current && current.base === base ? current.notes : base;
-            return { base, notes: active.flatMap((page) => byId.get(page.id) ?? []) };
-          });
-        }
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted && epoch === getDialogCacheEpoch()) {
+        if (!controller.signal.aborted) {
+          setAllPages(null);
           setPagesVerified(false);
-          setPagesError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
+          setPagesFailed(true);
+          setError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your pages."));
         }
       });
     return () => controller.abort();
-  }, [showPagePicker, pagesAttempt]);
+  }, [showPagePicker, pagesVerified, pagesFailed]);
 
   const selectedIds = useMemo(() => new Set(selectedNotes.map((n) => n.id)), [selectedNotes]);
   const notesFull = selectedNotes.length >= MAX_PROJECT_NOTES;
@@ -160,8 +143,8 @@ export function ProjectKnowledgeDialog({
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not upload the file. Please try again."));
       const created = data.file as ChatProjectFileSummary;
-      const nextFiles = [...files, created];
-      onDetailUpdated({ ...detail, notes: selectedNotes, files: nextFiles });
+      setFiles((prev) => [...prev, created]);
+      onDetailUpdated((prev) => ({ ...prev, files: [...(prev.files ?? []), created] }));
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not upload the file. Please try again."));
@@ -178,8 +161,8 @@ export function ProjectKnowledgeDialog({
       const res = await fetch(`/api/chat-projects/${project.id}/files/${fileId}`, { method: "DELETE" });
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not remove the file."));
-      const nextFiles = files.filter((item) => item.id !== fileId);
-      onDetailUpdated({ ...detail, notes: selectedNotes, files: nextFiles });
+      setFiles((prev) => prev.filter((item) => item.id !== fileId));
+      onDetailUpdated((prev) => ({ ...prev, files: (prev.files ?? []).filter((item) => item.id !== fileId) }));
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not remove the file."));
@@ -190,7 +173,6 @@ export function ProjectKnowledgeDialog({
 
   async function persistNotes(nextNotes: NoteRef[]) {
     if (!detailVerified) return;
-    savingNotesRef.current = true;
     setSavingNotes(true);
     setError("");
     try {
@@ -201,13 +183,12 @@ export function ProjectKnowledgeDialog({
       });
       const data = await readJson(res);
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project settings. Please try again."));
-      setNoteOverride(null);
-      onDetailUpdated({ ...detail, notes: nextNotes, files });
+      setSelectedNotes(nextNotes);
+      onDetailUpdated((prev) => ({ ...prev, notes: nextNotes }));
       if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : msg("Could not save the project settings. Please try again."));
     } finally {
-      savingNotesRef.current = false;
       setSavingNotes(false);
     }
   }
@@ -272,14 +253,7 @@ export function ProjectKnowledgeDialog({
               type="button"
               className={`project-add-source-card${showPagePicker ? " is-active" : ""}`}
               disabled={savingNotes}
-              onClick={() => {
-                const next = !showPagePicker;
-                if (next) {
-                  setPagesVerified(false);
-                  setPagesError("");
-                }
-                setShowPagePicker(next);
-              }}
+              onClick={() => setShowPagePicker((v) => !v)}
             >
               <span className="project-add-source-icon is-pages">
                 <FileText size={17} />
@@ -288,15 +262,6 @@ export function ProjectKnowledgeDialog({
               <span className="project-add-source-sub">{t("Notes, whiteboards, or slides")}</span>
             </button>
           </div>
-
-          {!detailVerified && detailError && (
-            <div className="flex flex-wrap items-center gap-2">
-              <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(detailError, t)}</p>
-              {onRetryDetail && (
-                <button type="button" className="notion-button" onClick={onRetryDetail}>{t("Try again")}</button>
-              )}
-            </div>
-          )}
 
           {error && <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>}
 
@@ -312,21 +277,6 @@ export function ProjectKnowledgeDialog({
                   onChange={(event) => setFilter(event.target.value)}
                 />
               </label>
-              {pagesError && (
-                <div className="flex flex-wrap items-center gap-2 py-2">
-                  <p role="alert" className="text-xs text-[#b91c1c]">{localizeSystemText(pagesError, t)}</p>
-                  <button
-                    type="button"
-                    className="notion-button"
-                    onClick={() => {
-                      setPagesError("");
-                      setPagesAttempt((count) => count + 1);
-                    }}
-                  >
-                    {t("Try again")}
-                  </button>
-                </div>
-              )}
               {pagesLoading && (
                 <p className="py-3 text-xs text-[var(--notion-muted)]">
                   <LoaderCircle size={13} className="mr-1.5 inline animate-spin" />{t("Loading…")}
@@ -358,7 +308,7 @@ export function ProjectKnowledgeDialog({
                   })}
                 </ul>
               )}
-              {!pagesLoading && !pagesError && !listedPages.length && (
+              {!pagesLoading && !listedPages.length && (
                 <p className="py-2 text-xs text-[var(--notion-muted)]">
                   {allPages?.length ? t("No matching pages.") : t("You don’t have any pages yet.")}
                 </p>

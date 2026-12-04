@@ -110,9 +110,6 @@ internal fun rememberPlanSettingsState(
         if (productId == null) return@LaunchedEffect
         if (billing.recover(productId)) {
             onInvalidatePlan()
-            state.plan = null
-            state.verified = false
-            state.loadError = null
             state.attempt++
             return@LaunchedEffect
         }
@@ -124,11 +121,8 @@ internal fun rememberPlanSettingsState(
             if (event != PlayPurchaseEvent.Cancelled) {
                 state.outcome = event
                 onInvalidatePlan()
-                state.plan = null
-                state.verified = false
-                state.loadError = null
-                state.attempt++
             }
+            if (event == PlayPurchaseEvent.Subscribed) state.attempt++
         }
     }
     return state

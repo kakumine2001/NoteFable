@@ -184,19 +184,23 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
   const requested = useRef(0);
   const userSelectedRef = useRef(false);
   const isWide = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 640px)").matches;
-  const cachedRevisions = getCachedNoteRevisions(noteId);
-  const initialSelectedId = cachedRevisions?.[0] && isWide() ? cachedRevisions[0].id : null;
-  const initialCachedDetail = initialSelectedId ? getCachedNoteRevisionDetail(noteId, initialSelectedId) : null;
+  const [initialCache] = useState(() => {
+    const revisions = getCachedNoteRevisions(noteId);
+    const firstId = revisions?.[0] && isWide() ? revisions[0].id : null;
+    const cachedDetail = firstId ? getCachedNoteRevisionDetail(noteId, firstId) : null;
+    return { revisions, firstId, cachedDetail };
+  });
   const [list, setList] = useState<ListState>(() => (
-    cachedRevisions ? { status: "ready", revisions: cachedRevisions } : { status: "loading" }
+    initialCache.revisions ? { status: "ready", revisions: initialCache.revisions } : { status: "loading" }
   ));
-  const listRef = useRef<ListState>(list);
-  useEffect(() => { listRef.current = list; }, [list]);
-  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  const [verified, setVerified] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(initialCache.firstId);
   const selectedIdRef = useRef<string | null>(selectedId);
   useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
   const [detail, setDetail] = useState<DetailState | null>(() => (
-    initialCachedDetail ? { status: "ready", revision: initialCachedDetail } : initialSelectedId ? { status: "loading" } : null
+    initialCache.cachedDetail
+      ? { status: "ready", revision: initialCache.cachedDetail }
+      : initialCache.firstId ? { status: "loading" } : null
   ));
   const [busy, setBusy] = useState(false);
   const [restoreError, setRestoreError] = useState("");
@@ -222,7 +226,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
     setDetail({ status: "loading" });
     jsonRequest(`/api/pages/${noteId}/revisions/${id}`)
       .then(({ response, data }) => {
-        if (request !== requested.current || epoch !== getDialogCacheEpoch()) return;
+        if (request !== requested.current) return;
         if (!response.ok) { setDetail({ status: "error", message: failure(data, msg("Could not load this version.")) }); return; }
         const loaded = data.revision as NoteRevisionDetail;
         details.current.set(id, loaded);
@@ -234,16 +238,17 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
 
   // 宽屏下命中版本列表缓存但最新一版详情未缓存时，与列表刷新并行拉取最新一版详情（selectedId 与 detail 已初始化）。
   useEffect(() => {
-    if (!initialSelectedId || initialCachedDetail) return;
+    const firstId = initialCache.firstId;
+    if (!firstId || initialCache.cachedDetail) return;
     const request = ++requested.current;
     const epoch = getDialogCacheEpoch();
-    jsonRequest(`/api/pages/${noteId}/revisions/${initialSelectedId}`)
+    jsonRequest(`/api/pages/${noteId}/revisions/${firstId}`)
       .then(({ response, data }) => {
-        if (request !== requested.current || epoch !== getDialogCacheEpoch()) return;
+        if (request !== requested.current) return;
         if (!response.ok) { setDetail({ status: "error", message: failure(data, msg("Could not load this version.")) }); return; }
         const loaded = data.revision as NoteRevisionDetail;
-        details.current.set(initialSelectedId, loaded);
-        setCachedNoteRevisionDetail(noteId, initialSelectedId, loaded, epoch);
+        details.current.set(firstId, loaded);
+        setCachedNoteRevisionDetail(noteId, firstId, loaded, epoch);
         setDetail({ status: "ready", revision: loaded });
       })
       .catch(() => { if (request === requested.current) setDetail({ status: "error", message: msg("Could not load this version.") }); });
@@ -255,30 +260,46 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
     const epoch = getDialogCacheEpoch();
     jsonRequest(`/api/pages/${noteId}/revisions`)
       .then(({ response, data }) => {
-        if (cancelled || epoch !== getDialogCacheEpoch()) return;
+        if (cancelled) return;
         if (!response.ok) {
-          if (listRef.current.status !== "ready") setList({ status: "error", message: failure(data, msg("Could not load the history.")) });
+          requested.current += 1;
+          selectedIdRef.current = null;
+          setSelectedId(null);
+          setDetail(null);
+          setVerified(false);
+          setList({ status: "error", message: failure(data, msg("Could not load the history.")) });
           return;
         }
         const revisions = data.revisions as NoteRevisionSummary[];
         setCachedNoteRevisions(noteId, revisions, epoch);
-        const nextList: ListState = { status: "ready", revisions };
-        listRef.current = nextList;
-        setList(nextList);
+        setList({ status: "ready", revisions });
+        setVerified(true);
+        const currentSelected = selectedIdRef.current;
+        const stillExists = currentSelected ? revisions.some((entry) => entry.id === currentSelected) : false;
         // 横に並べられる広さなら、いちばん新しい版を先に見せる（スマホでは一覧から選ぶ）。
-        if (!userSelectedRef.current && isWide()) {
+        if ((!userSelectedRef.current || !stillExists) && isWide()) {
           if (revisions[0]) {
-            if (selectedIdRef.current !== revisions[0].id) select(revisions[0].id, false);
+            if (currentSelected !== revisions[0].id) select(revisions[0].id, false);
           } else {
             requested.current += 1;
             selectedIdRef.current = null;
             setSelectedId(null);
             setDetail(null);
           }
+        } else if (currentSelected && !stillExists) {
+          requested.current += 1;
+          selectedIdRef.current = null;
+          setSelectedId(null);
+          setDetail(null);
         }
       })
       .catch(() => {
-        if (!cancelled && listRef.current.status !== "ready") {
+        if (!cancelled) {
+          requested.current += 1;
+          selectedIdRef.current = null;
+          setSelectedId(null);
+          setDetail(null);
+          setVerified(false);
           setList({ status: "error", message: msg("Could not load the history.") });
         }
       });
@@ -286,7 +307,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
   }, [noteId, attempt, select]);
 
   async function restore() {
-    if (!selectedId || locked.current) return;
+    if (!selectedId || !verified || locked.current) return;
     locked.current = true;
     setBusy(true);
     setRestoreError("");
@@ -341,7 +362,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
       <div className="note-history-list-pane">
         {list.status === "loading" && <p role="status" className="note-th-status">{t("Loading history…")}</p>}
         {list.status === "error" && <p role="alert" className="note-th-status">{t(list.message)}<br />
-          <button type="button" className="notion-button" onClick={() => { setList({ status: "loading" }); setAttempt((value) => value + 1); }}>{t("Try again")}</button></p>}
+          <button type="button" className="notion-button" onClick={() => { setList({ status: "loading" }); setVerified(false); setAttempt((value) => value + 1); }}>{t("Try again")}</button></p>}
         {list.status === "ready" && !list.revisions.length && <p role="status" className="note-th-status">{t("No earlier versions yet. Versions are saved automatically while you edit, and before an AI edit is applied.")}</p>}
         {list.status === "ready" && !!list.revisions.length && <ul className="note-history-list" aria-label={t("Saved versions")} onKeyDown={onListKeyDown}>
           {list.revisions.map((entry) => <li key={entry.id}>
@@ -369,7 +390,7 @@ export function NoteHistoryDialog({ noteId, getVersion, flush, onRestored, onClo
           <span className="note-history-footer-text">
             {t("{reason} · {time}. Restoring keeps your current version in the history.", { reason: t(REVISION_REASON_LABELS[revision.reason]), time: new Date(revision.createdAt).toLocaleString(tag) })}
           </span>
-          <button type="button" className="notion-button notion-button-primary" disabled={busy || outdated} onClick={() => void restore()}><RotateCcw size={14} aria-hidden="true" />{busy ? t("Restoring…") : t("Restore this version")}</button>
+          <button type="button" className="notion-button notion-button-primary" disabled={busy || outdated || !verified} onClick={() => void restore()}><RotateCcw size={14} aria-hidden="true" />{busy ? t("Restoring…") : t("Restore this version")}</button>
           {restoreError && <p role="alert" className="note-history-footer-error">{localizeSystemText(restoreError, t)}</p>}
         </div>}
       </section>

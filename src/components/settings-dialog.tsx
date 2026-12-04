@@ -216,7 +216,6 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   const [verified, setVerified] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [instructions, setInstructions] = useState(() => (signedIn ? getCachedCustomInstructions() ?? "" : ""));
-  const saveSeqRef = useRef(0);
   useEffect(() => { syncDialogCacheIdentity(accountIdentityKey(user)); }, [user]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -292,32 +291,24 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
-    const localSaveSeq = saveSeqRef.current;
-    async function loadInstructions(allowRefetch: boolean): Promise<void> {
-      const epoch = getDialogCacheEpoch();
-      const mutationSeq = getCustomInstructionsMutationSeq();
-      try {
-        const response = await fetch("/api/custom-instructions", { signal: controller.signal, cache: "no-store" });
-        const data = await readJson(response);
-        if (!response.ok) throw new Error(errorOf(data, msg("Could not load your custom instructions.")));
-        if (controller.signal.aborted || epoch !== getDialogCacheEpoch() || saveSeqRef.current !== localSaveSeq) return;
-        const text = typeof data.instructions === "string" ? data.instructions : "";
-        const cachedOk = setCachedCustomInstructions(text, epoch, mutationSeq);
-        if (!cachedOk && allowRefetch) {
-          return loadInstructions(false);
-        }
-        setInitial(text);
-        setInstructions(text);
-        setVerified(true);
-        setLoadError("");
-      } catch (reason: unknown) {
-        if (controller.signal.aborted || epoch !== getDialogCacheEpoch() || saveSeqRef.current !== localSaveSeq) return;
-        setInitial(null);
-        setVerified(false);
-        setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your custom instructions."));
-      }
-    }
-    void loadInstructions(true);
+    const epoch = getDialogCacheEpoch();
+    const mutationSeq = getCustomInstructionsMutationSeq();
+    void fetch("/api/custom-instructions", { signal: controller.signal, cache: "no-store" }).then(async (response) => {
+      const data = await readJson(response);
+      if (!response.ok) throw new Error(errorOf(data, msg("Could not load your custom instructions.")));
+      if (controller.signal.aborted) return;
+      const text = typeof data.instructions === "string" ? data.instructions : "";
+      setCachedCustomInstructions(text, epoch, mutationSeq);
+      setInitial(text);
+      setInstructions(text);
+      setVerified(true);
+      setLoadError("");
+    }).catch((reason: unknown) => {
+      if (controller.signal.aborted) return;
+      setInitial(null);
+      setVerified(false);
+      setLoadError(reason instanceof Error && reason.message ? reason.message : msg("Could not load your custom instructions."));
+    });
     return () => controller.abort();
   }, [attempt, signedIn]);
 
@@ -330,7 +321,6 @@ export function SettingsDialog({ user, onSignOut, onClose }: { user: AccountUser
       const response = await fetch("/api/custom-instructions", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ instructions: text }) });
       const data = await readJson(response);
       if (!response.ok) throw new Error(errorOf(data, msg("Could not save your custom instructions. Please try again.")));
-      saveSeqRef.current += 1;
       saveCachedCustomInstructions(text, epoch);
       setInitial(text);
       setJustSaved(true);

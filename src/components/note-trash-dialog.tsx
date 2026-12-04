@@ -56,29 +56,24 @@ export function NoteTrashDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => { ref.current?.showModal(); }, []);
   useEffect(() => {
     let cancelled = false;
-    async function loadTrash(allowRefetch: boolean): Promise<void> {
-      const epoch = getDialogCacheEpoch();
-      const seq = getTrashMutationSeq();
-      try {
-        const data = await trashRequest("/api/pages/trash");
-        if (cancelled || epoch !== getDialogCacheEpoch()) return;
+    const epoch = getDialogCacheEpoch();
+    const seq = getTrashMutationSeq();
+    trashRequest("/api/pages/trash")
+      .then((data) => {
+        if (cancelled) return;
         const fresh = data.pages as NoteTrashItem[];
-        const cachedOk = setCachedTrash(fresh, epoch, seq);
-        if (!cachedOk && allowRefetch) {
-          return loadTrash(false);
-        }
+        setCachedTrash(fresh, epoch, seq);
         setItems(fresh);
         setVerified(true);
         setLoadError("");
-      } catch (caught) {
-        if (cancelled || epoch !== getDialogCacheEpoch()) return;
+      })
+      .catch((caught) => {
+        if (cancelled) return;
         setItems(null);
         setVerified(false);
         setConfirm(null);
         setLoadError(caught instanceof Error ? caught.message : msg("Could not load the trash."));
-      }
-    }
-    void loadTrash(true);
+      });
     return () => { cancelled = true; };
   }, [attempt]);
 

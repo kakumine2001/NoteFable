@@ -1334,12 +1334,8 @@ final class NotesViewModel {
 
     func loadShare(_ pageId: String) async throws -> NoteShareState {
         let owner = identity
-        var seqAtStart = shareMutationSeq
-        var loaded = try await backend.getShare(id: pageId)
-        if owner == identity && seqAtStart != shareMutationSeq {
-            seqAtStart = shareMutationSeq
-            loaded = try await backend.getShare(id: pageId)
-        }
+        let seqAtStart = shareMutationSeq
+        let loaded = try await backend.getShare(id: pageId)
         if owner == identity && seqAtStart == shareMutationSeq { putShareCache(pageId, loaded, owner: owner) }
         return loaded
     }
@@ -1838,23 +1834,14 @@ final class NotesViewModel {
             $0.loadError = nil
         }
         trashTask = Task {
-            var seqAtStart = trashMutationSeq
-            var result: Result<[NoteTrashItem], Error>
+            let seqAtStart = trashMutationSeq
+            let result: Result<[NoteTrashItem], Error>
             do {
                 result = .success(try await backend.trash())
             } catch {
                 result = .failure(error)
             }
             if Task.isCancelled || owner != identity { return }
-            if case .success = result, seqAtStart != trashMutationSeq {
-                seqAtStart = trashMutationSeq
-                do {
-                    result = .success(try await backend.trash())
-                } catch {
-                    result = .failure(error)
-                }
-                if Task.isCancelled || owner != identity { return }
-            }
             switch result {
             case .success(let items):
                 // 仅在无并发变更时回写缓存；界面始终应用最新服务端结果，不丢弃或卡在加载中。

@@ -12,15 +12,12 @@ import type { PlanInfo } from "@/lib/billing-client";
 import {
   accountIdentityKey,
   clearDialogCaches,
-  deleteCachedSessionMessages,
   getCachedCustomInstructions,
-  getCachedNoteChats,
   getCachedNoteRevisionDetail,
   getCachedNoteRevisions,
   getCachedPageShare,
   getCachedPlan,
   getCachedProjectDetail,
-  getCachedSessionMessages,
   getCachedTrash,
   getCachedWorkspacePages,
   getCustomInstructionsMutationSeq,
@@ -41,19 +38,18 @@ import {
   resetDialogCaches,
   saveCachedCustomInstructions,
   setCachedCustomInstructions,
-  setCachedNoteChats,
   setCachedNoteRevisionDetail,
   setCachedNoteRevisions,
   setCachedPageShare,
   setCachedPlan,
   setCachedProjectDetail,
-  setCachedSessionMessages,
   setCachedTrash,
   setCachedWorkspacePages,
   syncDialogCacheIdentity,
   updateCachedPageShare,
 } from "@/lib/dialog-cache";
-import type { ChatProjectDetail, ChatProjectSummary, Message } from "@/types/chat";
+import { IDENTITY_CHANGE_STORAGE_KEY, resetWebIdentityForTests } from "@/lib/web-identity";
+import type { ChatProjectDetail, ChatProjectSummary } from "@/types/chat";
 import type { NoteRevisionDetail, NoteRevisionSummary, NoteShareState, NoteTrashItem } from "@/types/notes";
 
 const samplePlan: PlanInfo = {
@@ -134,13 +130,9 @@ const sampleRevisionDetail: NoteRevisionDetail = {
   createdAt: "2026-12-03T10:00:00Z",
 };
 
-const sampleMessages: Message[] = [
-  { id: "m1", role: "USER", content: "Summarize this page" },
-  { id: "m2", role: "ASSISTANT", content: "Here is a short summary." },
-];
-
 describe("dialog-cache identity scoping and clearing", () => {
   beforeEach(() => {
+    resetWebIdentityForTests();
     resetDialogCaches();
     vi.unstubAllGlobals();
   });
@@ -159,8 +151,6 @@ describe("dialog-cache identity scoping and clearing", () => {
     setCachedTrash(sampleTrash, aliceEpoch);
     setCachedNoteRevisions("p1", sampleRevisions, aliceEpoch);
     setCachedNoteRevisionDetail("p1", "r1", sampleRevisionDetail, aliceEpoch);
-    setCachedNoteChats("p1", [{ id: "c1", title: "Chat 1", updatedAt: "2026-12-03T10:00:00Z" }], aliceEpoch);
-    setCachedSessionMessages("c1", sampleMessages, aliceEpoch);
 
     // Switch identity to Bob -> every cache must be wiped immediately.
     syncDialogCacheIdentity(accountIdentityKey({
@@ -176,8 +166,6 @@ describe("dialog-cache identity scoping and clearing", () => {
     expect(getCachedTrash()).toBeNull();
     expect(getCachedNoteRevisions("p1")).toBeNull();
     expect(getCachedNoteRevisionDetail("p1", "r1")).toBeNull();
-    expect(getCachedNoteChats("p1")).toBeNull();
-    expect(getCachedSessionMessages("c1")).toBeNull();
 
     // A late response from Alice's epoch must NOT pollute Bob's cache.
     setCachedWorkspacePages([{ id: "stale", kind: "note", title: "Stale", icon: null }], aliceEpoch);
@@ -188,8 +176,6 @@ describe("dialog-cache identity scoping and clearing", () => {
     setCachedTrash(sampleTrash, aliceEpoch);
     setCachedNoteRevisions("p1", sampleRevisions, aliceEpoch);
     setCachedNoteRevisionDetail("p1", "r1", sampleRevisionDetail, aliceEpoch);
-    setCachedNoteChats("p1", [{ id: "c1", title: "Chat 1", updatedAt: "2026-12-03T10:00:00Z" }], aliceEpoch);
-    setCachedSessionMessages("c1", sampleMessages, aliceEpoch);
 
     expect(getCachedWorkspacePages()).toBeNull();
     expect(getCachedProjectDetail("proj-1")).toBeNull();
@@ -199,8 +185,38 @@ describe("dialog-cache identity scoping and clearing", () => {
     expect(getCachedTrash()).toBeNull();
     expect(getCachedNoteRevisions("p1")).toBeNull();
     expect(getCachedNoteRevisionDetail("p1", "r1")).toBeNull();
-    expect(getCachedNoteChats("p1")).toBeNull();
-    expect(getCachedSessionMessages("c1")).toBeNull();
+  });
+
+  it("clears all dialog caches when another tab broadcasts an identity change", () => {
+    const listeners = new Map<string, Set<(event: Event) => void>>();
+    vi.stubGlobal("window", {
+      addEventListener: (type: string, fn: (event: Event) => void) => {
+        const set = listeners.get(type) ?? new Set();
+        set.add(fn);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type: string, fn: (event: Event) => void) => {
+        listeners.get(type)?.delete(fn);
+      },
+    });
+    setCachedPlan(samplePlan);
+    setCachedCustomInstructions("From tab A");
+    setCachedTrash(sampleTrash);
+    setCachedPageShare("p1", sampleShare);
+    setCachedProjectDetail(sampleProjectDetail);
+    const epochBefore = getDialogCacheEpoch();
+
+    // Simulate another tab firing the cross-tab identity change storage event.
+    for (const fn of listeners.get("storage") ?? []) {
+      fn({ key: IDENTITY_CHANGE_STORAGE_KEY } as StorageEvent);
+    }
+
+    expect(getDialogCacheEpoch()).toBeGreaterThan(epochBefore);
+    expect(getCachedPlan()).toBeNull();
+    expect(getCachedCustomInstructions()).toBeNull();
+    expect(getCachedTrash()).toBeNull();
+    expect(getCachedPageShare("p1")).toBeNull();
+    expect(getCachedProjectDetail("proj-1")).toBeNull();
   });
 
   it("clears caches on sign-out and account store reset", () => {
@@ -250,13 +266,12 @@ describe("dialog-cache mutation invalidations", () => {
     expect(setCachedTrash(sampleTrash, epoch, seqBeforeMutation)).toBe(false);
     expect(getCachedTrash()).toEqual([]);
 
-    // Moving a page to trash invalidates trash, shares, revisions, assistant chats, and strips page refs.
+    // Moving a page to trash invalidates trash, shares, revisions, and strips page refs.
     setCachedWorkspacePages([{ id: "p1", kind: "note", title: "Spec Doc", icon: null }]);
     setCachedProjectDetail(sampleProjectDetail);
     setCachedPageShare("p1", sampleShare);
     setCachedNoteRevisions("p1", sampleRevisions);
     setCachedNoteRevisionDetail("p1", "r1", sampleRevisionDetail);
-    setCachedNoteChats("p1", [{ id: "c1", title: "Chat", updatedAt: "2026-12-03T10:00:00Z" }]);
 
     onCachedPagesTrashed(["p1"]);
     expect(getCachedTrash()).toBeNull();
@@ -265,7 +280,6 @@ describe("dialog-cache mutation invalidations", () => {
     expect(getCachedPageShare("p1")).toBeNull();
     expect(getCachedNoteRevisions("p1")).toBeNull();
     expect(getCachedNoteRevisionDetail("p1", "r1")).toBeNull();
-    expect(getCachedNoteChats("p1")).toBeNull();
   });
 
   it("updates target share and invalidates other share entries when inheritance may change", () => {
@@ -334,7 +348,7 @@ describe("dialog-cache mutation invalidations", () => {
     expect(getCachedCustomInstructions()).toBe("New saved instructions");
   });
 
-  it("enforces character size budgets on revision details and assistant message caches", () => {
+  it("enforces character size budgets on revision details cache", () => {
     const bigText = "x".repeat(1_200_000);
     const makeRev = (id: string): NoteRevisionDetail => ({
       ...sampleRevisionDetail,
@@ -352,11 +366,6 @@ describe("dialog-cache mutation invalidations", () => {
     // Both exceed the 2 MiB char budget together, so r1 is evicted while r2 stays.
     expect(getCachedNoteRevisionDetail("p1", "r1")).toBeNull();
     expect(getCachedNoteRevisionDetail("p1", "r2")?.id).toBe("r2");
-
-    setCachedSessionMessages("s1", [{ id: "m1", role: "ASSISTANT", content: bigText }]);
-    setCachedSessionMessages("s2", [{ id: "m2", role: "ASSISTANT", content: bigText }]);
-    expect(getCachedSessionMessages("s1")).toBeNull();
-    expect(getCachedSessionMessages("s2")?.[0]?.id).toBe("m2");
   });
 
   it("projects workspace pages lazily without eager copying", () => {
@@ -388,11 +397,6 @@ describe("dialog-cache mutation invalidations", () => {
     onCachedPageCreated({ id: "t1", kind: "note", title: "Old Draft", icon: "📝" });
     expect(getCachedTrash()).toEqual([]);
     expect(getCachedWorkspacePages()?.some((p) => p.id === "t1")).toBe(true);
-
-    setCachedSessionMessages("c1", sampleMessages);
-    expect(getCachedSessionMessages("c1")).toEqual(sampleMessages);
-    deleteCachedSessionMessages("c1");
-    expect(getCachedSessionMessages("c1")).toBeNull();
   });
 });
 
@@ -420,7 +424,7 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Manage subscription<\/button>/);
   });
 
-  it("renders NoteHistoryDialog with cached revisions and wide-layout newest revision detail without loading", () => {
+  it("renders NoteHistoryDialog with cached revisions and wide-layout newest revision detail without loading, with Restore disabled until verified", () => {
     vi.stubGlobal("window", {
       matchMedia: () => ({ matches: true }),
       addEventListener: () => {},
@@ -436,6 +440,7 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(html).toContain("Hello cached revision");
     expect(html).not.toContain("Loading history");
     expect(html).not.toContain("Loading version");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Restore this version<\/button>/);
   });
 
   it("renders NoteShareDialog with cached share state disabled until verified", () => {
@@ -452,7 +457,7 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Unpublish<\/button>/);
   });
 
-  it("disables ProjectKnowledgeDialog mutations until detail is verified and shows inline error + retry on refresh failure", () => {
+  it("disables ProjectKnowledgeDialog mutations until detail is verified", () => {
     const detailWithFile: ChatProjectDetail = {
       ...sampleProjectDetail,
       files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, hasText: true, isImage: false, createdAt: "2026-12-03T10:00:00Z" }],
@@ -473,24 +478,6 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(unverifiedHtml).toMatch(/<button[^>]*class="project-add-source-card"[^>]*disabled=""/);
     expect(unverifiedHtml).toMatch(/disabled=""[^>]*aria-label="Remove spec\.pdf"/);
     expect(unverifiedHtml).toMatch(/disabled=""[^>]*aria-label="Remove Spec Doc"/);
-
-    // Case (c): when Hub refresh fails while sheet is open on cached data, error + Try again appear inline.
-    const failedHtml = renderToStaticMarkup(
-      <ProjectKnowledgeDialog
-        project={sampleProjectSummary}
-        detail={detailWithFile}
-        detailVerified={false}
-        detailError="Could not load the project."
-        onRetryDetail={() => {}}
-        onClose={() => {}}
-        onDetailUpdated={() => {}}
-        onProjectSaved={() => {}}
-        onOpenNote={() => {}}
-      />,
-    );
-    expect(failedHtml).toContain("Could not load the project.");
-    expect(failedHtml).toContain("Try again");
-    expect(failedHtml).toMatch(/<button[^>]*class="project-add-source-card"[^>]*disabled=""/);
   });
 
   it("renders ChatProjectSettings and ProjectHub with cached detail and pages disabled until verified", () => {

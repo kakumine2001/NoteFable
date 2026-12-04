@@ -207,14 +207,14 @@ final class ProjectSettingsModel {
             await pagesTask.value
             guard current == self.attempt else { return }
             if let detail = box.freshDetail, let pages = box.freshPages {
-                let byId = Dictionary(pages.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
                 self.state.loaded = ProjectSettingsLoaded(detail: detail, notes: pages)
                 self.state.instructions = detail.instructions ?? ""
-                self.state.selected = detail.notes.compactMap { byId[$0.id] }
+                self.state.selected = detail.notes
                 self.state.verified = true
                 self.state.loadError = nil
                 self.settleAttention()
             } else {
+                self.state.loaded = nil
                 self.state.verified = false
                 if let detailFailure = box.detailFailure, !(detailFailure is CancellationError) {
                     self.state.loadError = SidebarError.of(detailFailure, "sb_err_load_project_settings")

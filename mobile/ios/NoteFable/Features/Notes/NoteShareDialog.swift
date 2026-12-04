@@ -16,10 +16,7 @@ struct NoteShareDialog: View {
 
     @State private var share: NoteShareState? = nil
     @State private var verified = false
-    @State private var attempt = 0
     @State private var draftIncludeSubpages = true
-    @State private var draftTouched = false
-    @State private var saveSeq = 0
     @State private var customMode = false
     @State private var customDate = Date().addingTimeInterval(86400)
     @State private var loading = true
@@ -91,10 +88,7 @@ struct NoteShareDialog: View {
                         switchRow(
                             label: L("share_include_subpages"),
                             checked: draftIncludeSubpages,
-                            action: {
-                                draftTouched = true
-                                draftIncludeSubpages.toggle()
-                            }
+                            action: { draftIncludeSubpages.toggle() }
                         )
                     }
 
@@ -171,16 +165,9 @@ struct NoteShareDialog: View {
                 Text(error)
                     .font(.nf(13))
                     .foregroundStyle(Sm.danger)
-                if activeShare == nil {
-                    NotionButton(L("try_again")) {
-                        self.error = nil
-                        loading = true
-                        attempt += 1
-                    }
-                }
             }
         }
-        .task(id: "\(pageId):\(attempt)") {
+        .task(id: pageId) {
             await load()
         }
     }
@@ -216,8 +203,8 @@ struct NoteShareDialog: View {
                 .overlay(Capsule().strokeBorder(stroke, lineWidth: 1))
             }
             .buttonStyle(.pressable(background: pillFill, pressedBackground: Sm.active, cornerRadius: 18, scale: 0.97))
-            .opacity(controlsDisabled ? 0.5 : 1)
-            .disabled(controlsDisabled)
+            .opacity(!verified ? 0.5 : 1)
+            .disabled(!verified)
 
             Button {
                 if let parsed = URL(string: url) { openURL(parsed) }
@@ -227,8 +214,8 @@ struct NoteShareDialog: View {
                     .overlay(Circle().strokeBorder(stroke, lineWidth: 1))
             }
             .buttonStyle(.pressable(background: pillFill, pressedBackground: Sm.active, cornerRadius: 18, scale: 0.97))
-            .opacity(controlsDisabled ? 0.5 : 1)
-            .disabled(controlsDisabled)
+            .opacity(!verified ? 0.5 : 1)
+            .disabled(!verified)
             .accessibilityLabel(L("share_open_link"))
         }
     }
@@ -314,18 +301,14 @@ struct NoteShareDialog: View {
         share = cached
         verified = false
         draftIncludeSubpages = cached?.includeSubpages ?? true
-        draftTouched = false
         loading = cached == nil
         error = nil
-        let seqAtStart = saveSeq
         do {
             let loaded = try await app.notes.loadShare(pageId)
-            guard !Task.isCancelled, seqAtStart == saveSeq else { return }
+            guard !Task.isCancelled else { return }
             share = loaded
             verified = true
-            if !draftTouched {
-                draftIncludeSubpages = loaded.includeSubpages
-            }
+            draftIncludeSubpages = loaded.includeSubpages
             error = nil
         } catch is CancellationError {
             return
@@ -345,9 +328,7 @@ struct NoteShareDialog: View {
             defer { busy = false }
             do {
                 let updated = try await app.notes.updateShare(pageId, patch)
-                saveSeq += 1
                 share = updated
-                draftTouched = false
                 draftIncludeSubpages = updated.includeSubpages
             } catch {
                 self.error = localizedError(error, fallback: L("share_update_failed"))

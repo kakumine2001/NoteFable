@@ -1,7 +1,8 @@
 import type { PlanInfo } from "@/lib/billing-client";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import type { AccountUser } from "@/lib/user-profile";
-import type { AttachedPage, ChatProjectDetail, Message } from "@/types/chat";
+import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
+import type { AttachedPage, ChatProjectDetail } from "@/types/chat";
 import type { NotePageSummary, NoteRevisionDetail, NoteRevisionSummary, NoteShareState, NoteTrashItem } from "@/types/notes";
 
 // Memory-only SWR caches for frequently opened dialogs and secondary panels (issue #310 section 1).
@@ -12,20 +13,11 @@ export type CachedPickerPage = Pick<NotePageSummary, "id" | "kind" | "title" | "
   updatedAt?: string;
 };
 
-export type CachedNoteChat = {
-  id: string;
-  title: string;
-  updatedAt: string;
-};
-
 const MAX_PROJECT_DETAILS = 40;
 const MAX_PAGE_SHARES = 60;
 const MAX_NOTE_REVISIONS = 30;
 const MAX_REVISION_DETAILS = 20;
 const MAX_REVISION_DETAIL_CHARS = 2 * 1024 * 1024;
-const MAX_ASSISTANT_PAGES = 30;
-const MAX_ASSISTANT_SESSIONS = 20;
-const MAX_ASSISTANT_MESSAGES_CHARS = 2 * 1024 * 1024;
 
 type WorkspacePageSource = Pick<NotePageSummary, "id" | "title"> & {
   kind?: CachedPickerPage["kind"];
@@ -49,11 +41,9 @@ let trashMutationSeq = 0;
 const noteRevisions = new Map<string, NoteRevisionSummary[]>();
 const noteRevisionDetails = new Map<string, { detail: NoteRevisionDetail; size: number }>();
 let noteRevisionDetailsChars = 0;
-const pageAssistantChats = new Map<string, CachedNoteChat[]>();
-const pageAssistantMessages = new Map<string, { messages: Message[]; size: number }>();
-let pageAssistantMessagesChars = 0;
 
 let eventsBound = false;
+let unsubscribeCrossTab: (() => void) | null = null;
 
 function toPickerPage(page: { id: string; kind?: CachedPickerPage["kind"]; title: string; icon?: string | null; updatedAt?: string }): CachedPickerPage {
   return {
@@ -84,7 +74,13 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
 }
 
 function ensureWindowEvents() {
-  if (eventsBound || typeof window === "undefined") return;
+  if (typeof window === "undefined") return;
+  if (!unsubscribeCrossTab) {
+    unsubscribeCrossTab = subscribeCrossTabIdentityChange(() => {
+      clearDialogCaches();
+    });
+  }
+  if (eventsBound) return;
   eventsBound = true;
   window.addEventListener("notefable:page-created", (event) => {
     const page = (event as CustomEvent<NotePageSummary | undefined>).detail;
@@ -128,9 +124,6 @@ export function clearDialogCaches() {
   noteRevisions.clear();
   noteRevisionDetails.clear();
   noteRevisionDetailsChars = 0;
-  pageAssistantChats.clear();
-  pageAssistantMessages.clear();
-  pageAssistantMessagesChars = 0;
 }
 
 export function syncDialogCacheIdentity(nextKey: string) {
@@ -147,6 +140,8 @@ export function syncDialogCacheIdentity(nextKey: string) {
 
 export function resetDialogCaches() {
   identityKey = null;
+  unsubscribeCrossTab?.();
+  unsubscribeCrossTab = null;
   clearDialogCaches();
 }
 
@@ -236,7 +231,6 @@ export function onCachedPagesTrashed(ids: Iterable<string>) {
   shareMutationSeq += 1;
   for (const id of removed) {
     noteRevisions.delete(id);
-    pageAssistantChats.delete(id);
     for (const [key, entry] of noteRevisionDetails) {
       if (key.startsWith(`${id}:`)) {
         noteRevisionDetailsChars -= entry.size;
@@ -446,53 +440,6 @@ export function setCachedNoteRevisionDetail(noteId: string, revisionId: string, 
     const oldest = noteRevisionDetails.get(oldestKey);
     noteRevisionDetails.delete(oldestKey);
     if (oldest) noteRevisionDetailsChars -= oldest.size;
-  }
-}
-
-// ---- Page AI assistant ----
-
-export function getCachedNoteChats(noteId: string): CachedNoteChat[] | null {
-  ensureWindowEvents();
-  return pageAssistantChats.get(noteId) ?? null;
-}
-
-export function setCachedNoteChats(noteId: string, chats: CachedNoteChat[], epoch = identityEpoch) {
-  ensureWindowEvents();
-  if (epoch !== identityEpoch) return;
-  setBounded(pageAssistantChats, noteId, chats, MAX_ASSISTANT_PAGES);
-}
-
-export function getCachedSessionMessages(sessionId: string): Message[] | null {
-  ensureWindowEvents();
-  return pageAssistantMessages.get(sessionId)?.messages ?? null;
-}
-
-export function setCachedSessionMessages(sessionId: string, messages: Message[], epoch = identityEpoch) {
-  ensureWindowEvents();
-  if (epoch !== identityEpoch) return;
-  const existing = pageAssistantMessages.get(sessionId);
-  if (existing) {
-    pageAssistantMessagesChars -= existing.size;
-    pageAssistantMessages.delete(sessionId);
-  }
-  const size = estimateJsonChars(messages);
-  if (size > MAX_ASSISTANT_MESSAGES_CHARS) return;
-  pageAssistantMessages.set(sessionId, { messages, size });
-  pageAssistantMessagesChars += size;
-  while (pageAssistantMessages.size > MAX_ASSISTANT_SESSIONS || pageAssistantMessagesChars > MAX_ASSISTANT_MESSAGES_CHARS) {
-    const oldestKey = pageAssistantMessages.keys().next().value;
-    if (oldestKey === undefined) break;
-    const oldest = pageAssistantMessages.get(oldestKey);
-    pageAssistantMessages.delete(oldestKey);
-    if (oldest) pageAssistantMessagesChars -= oldest.size;
-  }
-}
-
-export function deleteCachedSessionMessages(sessionId: string) {
-  const existing = pageAssistantMessages.get(sessionId);
-  if (existing) {
-    pageAssistantMessagesChars -= existing.size;
-    pageAssistantMessages.delete(sessionId);
   }
 }
 

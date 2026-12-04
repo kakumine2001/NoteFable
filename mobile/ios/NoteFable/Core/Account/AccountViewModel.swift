@@ -522,13 +522,9 @@ final class AccountViewModel {
     /// 设置窗口打开时读方案和本期用量（网页 PlanSettings 的 loadPlan）。
     func loadPlan() async -> Result<PlanInfo, Error> {
         let gen = settingsCacheGen
-        var seqAtStart = planMutationSeq
+        let seqAtStart = planMutationSeq
         do {
-            var plan = try await profile.plan()
-            if gen == settingsCacheGen, seqAtStart != planMutationSeq {
-                seqAtStart = planMutationSeq
-                plan = try await profile.plan()
-            }
+            let plan = try await profile.plan()
             if gen == settingsCacheGen, seqAtStart == planMutationSeq, state.user != nil {
                 planCache = plan
             }
@@ -541,13 +537,9 @@ final class AccountViewModel {
     /// 设置窗口打开时读自定义指令（没有设置时是空字符串）。失败时把原因交给界面显示。
     func loadCustomInstructions() async -> Result<String, Error> {
         let gen = settingsCacheGen
-        var seqAtStart = instructionsMutationSeq
+        let seqAtStart = instructionsMutationSeq
         do {
-            var text = try await profile.customInstructions() ?? ""
-            if gen == settingsCacheGen, seqAtStart != instructionsMutationSeq {
-                seqAtStart = instructionsMutationSeq
-                text = try await profile.customInstructions() ?? ""
-            }
+            let text = try await profile.customInstructions() ?? ""
             if gen == settingsCacheGen, seqAtStart == instructionsMutationSeq, state.user != nil {
                 instructionsCache = text
             }

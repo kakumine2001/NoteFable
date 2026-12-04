@@ -162,13 +162,13 @@ fun ProjectSettingsDialog(project: ChatProjectSummary, sidebar: SidebarViewModel
         val detail = freshDetail
         val pages = freshPages
         if (detail != null && pages != null) {
-            val liveById = pages.associateBy { it.id }
             loaded = detail to pages
             instructions = detail.instructions ?: ""
-            selected = detail.notes.mapNotNull { liveById[it.id] }
+            selected = detail.notes
             verified = true
             loadError = null
         } else {
+            loaded = null
             verified = false
             loadError = resolveProjectSettingsLoadError(detailFailure, pagesFailure)
         }

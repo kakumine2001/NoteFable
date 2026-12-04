@@ -23,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,27 +80,21 @@ fun NoteShareDialog(
     val cached = remember(pageId) { vm.cachedShare(pageId) }
     var share by remember(pageId) { mutableStateOf(cached) }
     var draftIncludeSubpages by remember(pageId) { mutableStateOf(cached?.includeSubpages ?: true) }
-    var draftTouched by remember(pageId) { mutableStateOf(false) }
     var loading by remember(pageId) { mutableStateOf(cached == null) }
     var verified by remember(pageId) { mutableStateOf(false) }
-    var attempt by remember(pageId) { mutableIntStateOf(0) }
     var busy by remember(pageId) { mutableStateOf(false) }
-    var saveSeq by remember(pageId) { mutableIntStateOf(0) }
     var error by remember(pageId) { mutableStateOf<String?>(null) }
     var copiedKey by remember(pageId) { mutableStateOf<String?>(null) }
     val controlsDisabled = busy || !verified
 
-    LaunchedEffect(pageId, attempt) {
+    LaunchedEffect(pageId) {
         if (share == null) loading = true
         error = null
-        val seqAtStart = saveSeq
         try {
             val loaded = vm.loadShare(pageId)
-            if (seqAtStart == saveSeq) {
-                share = loaded
-                verified = true
-                if (!draftTouched) draftIncludeSubpages = loaded.includeSubpages
-            }
+            share = loaded
+            verified = true
+            draftIncludeSubpages = loaded.includeSubpages
         } catch (e: Exception) {
             share = null
             verified = false
@@ -118,9 +111,7 @@ fun NoteShareDialog(
             error = null
             try {
                 val updated = vm.updateShare(pageId, patch)
-                saveSeq++
                 share = updated
-                draftTouched = false
                 draftIncludeSubpages = updated.includeSubpages
             } catch (e: Exception) {
                 error = e.message?.takeIf { it.isNotBlank() }?.let { systemText.localize(it) } ?: updateFailed
@@ -193,7 +184,7 @@ fun NoteShareDialog(
                                 ShareUrlRow(
                                     url = inheritedUrl,
                                     copied = copiedKey == "inherited",
-                                    enabled = !controlsDisabled,
+                                    enabled = verified,
                                     onCopy = { copyUrl(inheritedUrl, "inherited") },
                                     onOpen = { runCatching { uriHandler.openUri(inheritedUrl) } },
                                 )
@@ -233,10 +224,7 @@ fun NoteShareDialog(
                             label = stringResource(R.string.share_include_subpages),
                             checked = draftIncludeSubpages,
                             enabled = !controlsDisabled,
-                            onToggle = {
-                                draftTouched = true
-                                draftIncludeSubpages = !draftIncludeSubpages
-                            },
+                            onToggle = { draftIncludeSubpages = !draftIncludeSubpages },
                         )
                         Box(
                             Modifier
@@ -261,7 +249,7 @@ fun NoteShareDialog(
                             ShareUrlRow(
                                 url = url,
                                 copied = copiedKey == "own",
-                                enabled = !controlsDisabled,
+                                enabled = verified,
                                 onCopy = { copyUrl(url, "own") },
                                 onOpen = { runCatching { uriHandler.openUri(url) } },
                             )
@@ -351,16 +339,6 @@ fun NoteShareDialog(
 
             error?.let { msg ->
                 Text(msg, color = Color(0xFFB91C1C), fontSize = 13.sp)
-                if (share == null) {
-                    NotionButton(
-                        text = stringResource(R.string.try_again),
-                        onClick = {
-                            error = null
-                            loading = true
-                            attempt++
-                        },
-                    )
-                }
             }
         }
     }

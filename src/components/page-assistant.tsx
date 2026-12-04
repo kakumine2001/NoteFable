@@ -41,14 +41,6 @@ import { PAGE_KIND_FEATURES, type PageKind } from "@/lib/page-kinds";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import { loadAutoApply, saveAutoApply } from "@/lib/ai-auto-apply";
 import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
-import {
-  deleteCachedSessionMessages,
-  getCachedNoteChats,
-  getCachedSessionMessages,
-  getDialogCacheEpoch,
-  setCachedNoteChats,
-  setCachedSessionMessages,
-} from "@/lib/dialog-cache";
 import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
 
 type QuickAction = { label: string; prompt: string };
@@ -317,33 +309,20 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     setAiPanelOpen(open);
     return () => setAiPanelOpen(false);
   }, [open]);
-  const initialCachedChats = getCachedNoteChats(noteId);
-  const initialLatestId = initialCachedChats?.[0]?.id ?? "";
-  const initialCachedMessages = initialLatestId ? getCachedSessionMessages(initialLatestId) : null;
-  const [messages, setMessages] = useState<Message[]>(() => (
-    initialCachedMessages ? restoreNoteChatMessages(initialCachedMessages, t, [...actions, ...pickedActions]) : []
-  ));
-  const messagesRef = useRef<Message[]>(messages);
-  useEffect(() => { messagesRef.current = messages; }, [messages]);
+  const [messages, setMessages] = useState<Message[]>([]);
   // このノートで始めた会話の一覧（新しい順）と、いま開いている会話。会話はサーバーに保存され、Chats の一覧にも出る。
-  const [chats, setChats] = useState<NoteChat[] | null>(initialCachedChats);
-  const chatsRef = useRef<NoteChat[] | null>(chats);
-  useEffect(() => { chatsRef.current = chats; }, [chats]);
-  const [chatId, setChatId] = useState(() => (initialCachedMessages ? initialLatestId : ""));
+  const [chats, setChats] = useState<NoteChat[] | null>(null);
+  const [chatId, setChatId] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyOpenedAt, setHistoryOpenedAt] = useState(0);
   const [loadingChat, setLoadingChat] = useState(false);
-  const [syncingInitial, setSyncingInitial] = useState(false);
-  const [syncRetry, setSyncRetry] = useState<null | { kind: "initial" } | { kind: "chat"; id: string }>(null);
   // 送信の可否は ref で見る（読み込み開始の直後、描き直す前の送信も止める）。
   const loadingRef = useRef(false);
-  const syncingInitialRef = useRef(false);
   const [chatsFailed, setChatsFailed] = useState(false);
   const fabRef = useRef<HTMLButtonElement>(null);
   // 会話の読み込みの通し番号。読み込み中に別の会話や新しい会話へ移ったら、遅れて届いた結果は捨てる。
   const loadSeq = useRef(0);
   const restored = useRef(false);
-  const warmedRef = useRef(false);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   // 保存待ちから返答の終わりまで true。チャットのボタンを無効にするのに使う。
@@ -457,7 +436,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   }, [liveSelectionCount]);
   const lastOpenSignalRef = useRef(openSignal);
   const [seconds, setSeconds] = useState(0);
-  const sessionId = useRef(initialCachedMessages ? initialLatestId : "");
+  const sessionId = useRef("");
   // 保存の完了待ちも含めて、送信中は次の送信を受け付けない（連打で会話が 2 つできないように）。
   const sending = useRef(false);
   // 一番下まで読んでいる間だけ、新しい文字に合わせて下へ追従する（上へ戻って読めるように）。
@@ -638,43 +617,27 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   }, [streaming]);
 
   async function loadChats() {
-    const epoch = getDialogCacheEpoch();
     try {
       const response = await fetch(`/api/sessions?noteId=${encodeURIComponent(noteId)}`, { cache: "no-store" });
       const data = response.ok ? await response.json().catch(() => null) : null;
-      if (epoch !== getDialogCacheEpoch()) return null;
-      if (!data || !Array.isArray(data.sessions)) {
-        setChatsFailed(true);
-        return null;
-      }
+      if (!data || !Array.isArray(data.sessions)) { setChatsFailed(true); return null; }
       const list = (data.sessions as NoteChat[]).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
-      setCachedNoteChats(noteId, list, epoch);
-      chatsRef.current = list;
       setChats(list);
       setChatsFailed(false);
       return list;
     } catch {
-      if (epoch === getDialogCacheEpoch()) setChatsFailed(true);
+      setChatsFailed(true);
       return null;
     }
   }
 
   // 保存された会話の発言。消えた会話（404）は一時的な失敗（null）と区別する。
   async function fetchChat(id: string) {
-    const epoch = getDialogCacheEpoch();
     try {
       const response = await fetch(`/api/sessions/${id}/messages`, { cache: "no-store" });
-      if (epoch !== getDialogCacheEpoch()) return null;
-      if (response.status === 404) {
-        deleteCachedSessionMessages(id);
-        return "missing" as const;
-      }
+      if (response.status === 404) return "missing" as const;
       const data = response.ok ? await response.json().catch(() => null) : null;
-      if (epoch !== getDialogCacheEpoch()) return null;
-      if (!data || !Array.isArray(data.messages)) return null;
-      const raw = data.messages as Message[];
-      setCachedSessionMessages(id, raw, epoch);
-      return restoreNoteChatMessages(raw, t, [...actions, ...pickedActions]);
+      return data && Array.isArray(data.messages) ? restoreNoteChatMessages(data.messages as Message[], t, [...actions, ...pickedActions]) : null;
     } catch {
       return null;
     }
@@ -685,17 +648,10 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     setLoadingChat(value);
   }
 
-  function setSyncing(value: boolean) {
-    syncingInitialRef.current = value;
-    setSyncingInitial(value);
-  }
-
   // 会話を持たない新しい状態にする（これまでの会話は保存されたまま）。
   function resetChat() {
     loadSeq.current += 1;
     setLoading(false);
-    setSyncing(false);
-    setSyncRetry(null);
     sessionId.current = "";
     setChatId("");
     setActiveTurnAssistantId(null);
@@ -707,38 +663,9 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   async function openChat(id: string) {
     if (sending.current) return;
     const seq = ++loadSeq.current;
+    setLoading(true);
     setError("");
     setNotice("");
-    setSyncRetry(null);
-    const cached = getCachedSessionMessages(id);
-    if (cached !== null) {
-      setLoading(false);
-      setSyncing(true);
-      sessionId.current = id;
-      setChatId(id);
-      setActiveTurnAssistantId(null);
-      stick.current = true;
-      setMessages(restoreNoteChatMessages(cached, t, [...actions, ...pickedActions]));
-      setHistoryOpen(false);
-      const loaded = await fetchChat(id);
-      if (seq !== loadSeq.current || sending.current || sessionId.current !== id) return;
-      if (loaded === "missing") {
-        resetChat();
-        setError(msg("Failed to load conversation."));
-        void loadChats();
-      } else if (loaded) {
-        setMessages(loaded);
-        setSyncing(false);
-        setSyncRetry(null);
-        setError("");
-      } else {
-        setError(msg("Failed to load conversation."));
-        setSyncRetry({ kind: "chat", id });
-      }
-      return;
-    }
-    setLoading(true);
-    setSyncing(false);
     const loaded = await fetchChat(id);
     if (seq !== loadSeq.current || sending.current) return;
     setLoading(false);
@@ -755,24 +682,6 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     setHistoryOpen(false);
   }
 
-  // FAB にポインターやフォーカスが乗ったタイミングで一覧と最新会話を静かに先読みする。
-  function warmAssistant() {
-    if (open || warmedRef.current || restored.current || sending.current) return;
-    warmedRef.current = true;
-    const cached = getCachedNoteChats(noteId);
-    if (cached !== null) {
-      if (cached[0] && getCachedSessionMessages(cached[0].id) === null) {
-        void fetchChat(cached[0].id);
-      }
-      return;
-    }
-    void loadChats().then((list) => {
-      if (list?.[0] && getCachedSessionMessages(list[0].id) === null) {
-        void fetchChat(list[0].id);
-      }
-    });
-  }
-
   // 新しい会話を始める。これまでの会話は保存されたまま、履歴から開き直せる。
   function newChat() {
     if (sending.current) return;
@@ -787,7 +696,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   // 開いている会話を、サーバーの今の状態に合わせ直す。このパネルは Chats を見ている間も残るので、
   // その間に Chats で続けた・編集した・消した会話を、古いまま見せたり続けたりしないようにする。
   async function syncChat() {
-    if (!restored.current || sending.current || loadingRef.current || syncingInitialRef.current) return;
+    if (!restored.current || sending.current || loadingRef.current) return;
     void loadChats();
     const id = sessionId.current;
     if (!id) return;
@@ -800,92 +709,22 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const syncChatRef = useRef(syncChat);
   useEffect(() => { syncChatRef.current = syncChat; });
 
-  async function runInitialSync() {
-    // キャッシュがあれば即座に表示しつつ、最新の一覧と表示中の会話の両方が検証されるまでは送信を止める。
-    const cachedChats = chatsRef.current ?? getCachedNoteChats(noteId);
-    const cachedLatestId = cachedChats?.[0]?.id ?? "";
-    const cachedMessages = cachedLatestId ? getCachedSessionMessages(cachedLatestId) : null;
-    const hasCachedView = cachedChats !== null && (cachedChats.length === 0 || cachedMessages !== null);
-    if (hasCachedView && !chatsRef.current) {
-      chatsRef.current = cachedChats;
-      setChats(cachedChats);
-      if (cachedLatestId && cachedMessages !== null && !sessionId.current) {
-        sessionId.current = cachedLatestId;
-        setChatId(cachedLatestId);
-        stick.current = true;
-        setMessages(restoreNoteChatMessages(cachedMessages, t, [...actions, ...pickedActions]));
-      }
-    }
-    const seq = ++loadSeq.current;
-    setSyncRetry(null);
-    setError("");
-    if (hasCachedView) {
-      setLoading(false);
-      setSyncing(true);
-    } else {
-      setLoading(true);
-      setSyncing(false);
-    }
-    const list = await loadChats();
-    if (seq !== loadSeq.current) return;
-    if (!list) {
-      if (hasCachedView) {
-        setLoading(false);
-        setSyncing(true);
-        setError(msg("Could not load the history."));
-        setSyncRetry({ kind: "initial" });
-      } else {
-        setLoading(false);
-        setSyncing(false);
-      }
-      return;
-    }
-    if (list.length === 0) {
-      if (sessionId.current && !sending.current) resetChat();
-      else { setLoading(false); setSyncing(false); setSyncRetry(null); }
-      return;
-    }
-    if (list[0].id !== sessionId.current && !sending.current) {
-      void openChat(list[0].id);
-      return;
-    }
-    const currentId = sessionId.current;
-    if (!currentId || sending.current) {
-      setLoading(false);
-      setSyncing(false);
-      setSyncRetry(null);
-      return;
-    }
-    const loaded = await fetchChat(currentId);
-    if (seq !== loadSeq.current || sending.current || sessionId.current !== currentId) return;
-    if (loaded === "missing") {
-      resetChat();
-      setError(msg("Failed to load conversation."));
-      void loadChats();
-      return;
-    }
-    if (loaded) {
-      setMessages(loaded);
-      setLoading(false);
-      setSyncing(false);
-      setSyncRetry(null);
-      setError("");
-      return;
-    }
-    setLoading(false);
-    setSyncing(true);
-    setError(msg("Failed to load conversation."));
-    setSyncRetry({ kind: "chat", id: currentId });
-  }
-  const runInitialSyncRef = useRef(runInitialSync);
-  useEffect(() => { runInitialSyncRef.current = runInitialSync; });
-
   // 初めてパネルを開いたとき、このノートの直近の会話を続きから出す（前はページを開き直すたびに消えていた）。開き直したときは今の状態に合わせる。
   useEffect(() => {
     if (!open) return;
     if (restored.current) { void syncChatRef.current(); return; }
     restored.current = true;
-    void runInitialSyncRef.current();
+    // 一覧が届いて直近の会話を開き終えるまでは送らせない（届く前に送ると、続きではなく別の新しい会話になる）。
+    // その間に「新しいチャット」や履歴から選んだら（loadSeq が進む）、そちらを優先して自動では開かない。
+    const seq = ++loadSeq.current;
+    setLoading(true);
+    void loadChats().then((list) => {
+      if (seq !== loadSeq.current) return;
+      if (list?.length && !sessionId.current && !sending.current) void openChat(list[0].id);
+      else setLoading(false);
+    });
+    // 開いたときだけ読む。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   // Chats から戻ってきてノートがまた表示されたとき（丸いボタンが見えるようになったとき）も合わせ直す。
@@ -949,7 +788,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   // display は画面に出す発言（ボタンの短い名前など）。AI へは text をそのまま送る。添付は入力欄から送ったときだけ付ける。
   async function send(text: string, display?: string) {
     const content = text.trim();
-    if (!content || sending.current || loadingRef.current || syncingInitialRef.current) return;
+    if (!content || sending.current || loadingRef.current) return;
     const baseFilesAtSubmit = display === undefined ? filesRef.current : [];
     const pendingAtSubmit = display === undefined ? [...pendingPastesRef.current] : [];
     let addedByPending: UploadFile[] = [];
@@ -960,7 +799,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
       } finally {
         sending.current = false;
       }
-      if (!composerMountedRef.current || sending.current || loadingRef.current || syncingInitialRef.current) return;
+      if (!composerMountedRef.current || sending.current || loadingRef.current) return;
     }
     // 選んだ範囲があれば、引用として発言の先頭に付けて送る。要素・スライドの ID は別の欄で送る。
     const submittedSelection = selection;
@@ -979,7 +818,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     // この会話が Chats で回答を待っている間は、ここからは送らない（2 つの発言が同じ枝で重なる）。
     if (sessionId.current && chatsTurns.has(sessionId.current)) { setError(msg("Wait for the current reply to finish.")); flashOutcome("error"); return; }
     if (!(await ensureNativeAiConsent())) return;
-    if (!composerMountedRef.current || sending.current || loadingRef.current || syncingInitialRef.current) return;
+    if (!composerMountedRef.current || sending.current || loadingRef.current) return;
     const assistantId = crypto.randomUUID();
     const continued = sessionId.current;
     if (continued) notePanelTurns.add(continued);
@@ -1173,11 +1012,6 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
       if (savedId) notePanelTurns.delete(savedId);
       // 会話ができた・進んだので、パネルの履歴と Chats の一覧を合わせる（題名は回答のあとに付く）。
       if (accepted) {
-        if (savedId) {
-          // 画面上の表示状態（blob: プレビュー URL や一時 ID）はキャッシュせず、破棄してサーバーの正本を取り直す。
-          deleteCachedSessionMessages(savedId);
-          void fetchChat(savedId);
-        }
         void loadChats();
         window.dispatchEvent(new CustomEvent(NOTE_CHAT_SAVED_EVENT, { detail: { id: savedId } }));
       }
@@ -1208,7 +1042,6 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     hidden: docHidden,
   });
 
-  const sendBlocked = loadingChat || syncingInitial;
   const chatTitle = chats?.find((chat) => chat.id === chatId)?.title;
   const relative = new Intl.RelativeTimeFormat(tag, { numeric: "auto" });
 
@@ -1220,45 +1053,26 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
         <span className="note-ai-title" title={noteTitle}>{chatTitle || t(kindText.title)}</span>
         <button type="button" className={`notion-icon-button grid ${historyOpen ? "is-active" : ""}`} aria-label={t(kindText.history)} title={t(kindText.history)} aria-pressed={historyOpen}
           onClick={() => { if (!historyOpen) { setHistoryOpenedAt(Date.now()); void loadChats(); } setHistoryOpen(!historyOpen); }}><History size={16} /></button>
-        <button type="button" className="notion-icon-button grid" disabled={busy || (!chatId && messages.length === 0 && !historyOpen && !sendBlocked)} aria-label={t("New chat")} title={t("New chat")} onClick={newChat}><SquarePen size={16} /></button>
+        <button type="button" className="notion-icon-button grid" disabled={busy || (!chatId && messages.length === 0 && !historyOpen && !loadingChat)} aria-label={t("New chat")} title={t("New chat")} onClick={newChat}><SquarePen size={16} /></button>
         <button type="button" className="notion-icon-button grid" onClick={close} aria-label={t("Close")}><X size={16} /></button>
       </header>
 
       {historyOpen ? (
         <div className="note-ai-list note-ai-history">
           <p className="note-ai-history-heading">{t(kindText.history)}</p>
-          {!chats ? (
-            <p className="note-ai-history-empty" role="status">
-              {t(chatsFailed ? "Could not load the history." : "Loading…")}
-              {chatsFailed && (
-                <>
-                  <br />
-                  <button type="button" className="notion-button mt-2" onClick={() => void loadChats()}>{t("Try again")}</button>
-                </>
-              )}
-            </p>
-          ) : (
-            <>
-              {chatsFailed && (
-                <p className="note-ai-error" role="alert">
-                  <span>{t("Could not load the history.")}</span>
-                  <button type="button" className="notion-button ml-2" onClick={() => void loadChats()}>{t("Try again")}</button>
-                </p>
-              )}
-              {chats.length === 0 ? <p className="note-ai-history-empty">{t("No chats")}</p> : (
-                <ul>
-                  {chats.map((chat) => (
-                    <li key={chat.id}>
-                      <button type="button" className={`note-ai-history-item ${chat.id === chatId ? "is-current" : ""}`} disabled={busy} aria-current={chat.id === chatId || undefined}
-                        onClick={() => (chat.id === chatId ? setHistoryOpen(false) : void openChat(chat.id))}>
-                        <span className="note-ai-history-title">{chat.title}</span>
-                        <span className="note-ai-history-time">{relativeTime(chat.updatedAt, Math.max(historyOpenedAt, Date.parse(chat.updatedAt) || 0), relative)}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
+          {!chats ? <p className="note-ai-history-empty" role="status">{t(chatsFailed ? "Could not load the history." : "Loading…")}</p>
+            : chats.length === 0 ? <p className="note-ai-history-empty">{t("No chats")}</p> : (
+            <ul>
+              {chats.map((chat) => (
+                <li key={chat.id}>
+                  <button type="button" className={`note-ai-history-item ${chat.id === chatId ? "is-current" : ""}`} disabled={busy} aria-current={chat.id === chatId || undefined}
+                    onClick={() => (chat.id === chatId ? setHistoryOpen(false) : void openChat(chat.id))}>
+                    <span className="note-ai-history-title">{chat.title}</span>
+                    <span className="note-ai-history-time">{relativeTime(chat.updatedAt, Math.max(historyOpenedAt, Date.parse(chat.updatedAt) || 0), relative)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       ) : (
@@ -1272,14 +1086,14 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
             {/* 範囲を選んでいる間は、範囲用のボタン（入力欄の上）だけを出す。 */}
             {!hasSelection && <div className="note-ai-chips">
               {actions.map((action) => (
-                <button key={action.label} type="button" className="note-ai-chip" disabled={busy || sendBlocked} onClick={() => void send(action.prompt, t(action.label))}>{t(action.label)}</button>
+                <button key={action.label} type="button" className="note-ai-chip" disabled={busy || loadingChat} onClick={() => void send(action.prompt, t(action.label))}>{t(action.label)}</button>
               ))}
               {/* 「画成図」はチャットへの頼み事ではない：ノートを保存してから、ノートの「…」と同じ要求と窓（DrawDiagramHost）を使う。 */}
-              {pageKind === "note" && <button type="button" className="note-ai-chip" disabled={busy || sendBlocked}
+              {pageKind === "note" && <button type="button" className="note-ai-chip" disabled={busy || loadingChat}
                 onClick={() => void drawNoteDiagram(noteId, model, flush)}>{t("Draw as diagram")}</button>}
               {/* このノートを材料にした AI のスライド生成の窓（SlidesWizardHost）。保存は窓が要求の前に行う。
                   アプリの中では、窓を出し入れできるアプリにだけ出す（古いアプリは窓から戻れない）。 */}
-              {pageKind === "note" && (!embedded || nativeCanShowSlidesWizard()) && <button type="button" className="note-ai-chip" disabled={busy || sendBlocked}
+              {pageKind === "note" && (!embedded || nativeCanShowSlidesWizard()) && <button type="button" className="note-ai-chip" disabled={busy || loadingChat}
                 aria-haspopup="dialog" onClick={() => openSlidesWizard({ entry: { type: "note", pageId: noteId, title: noteTitle }, model })}>{t("Generate slides")}</button>}
             </div>}
           </div>
@@ -1297,23 +1111,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
         onBeforeUpgrade={() => savePendingDraft(`note:${noteId}`, draftToKeep(input), { selectionIds: selectionIdsRef.current })} />}
       {guestLimit && <GuestLimitPrompt kind="chat" onClose={() => setGuestLimit(false)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
         onBeforeSignIn={() => savePendingDraft(`note:${noteId}`, draftToKeep(input), { selectionIds: selectionIdsRef.current })} />}
-      {(uploadError || error) && (
-        <div className="note-ai-error" role="alert">
-          <span>{uploadError || t(error)}</span>
-          {!uploadError && syncRetry && (
-            <button
-              type="button"
-              className="notion-button ml-2"
-              onClick={() => {
-                if (syncRetry.kind === "initial") void runInitialSync();
-                else void openChat(syncRetry.id);
-              }}
-            >
-              {t("Try again")}
-            </button>
-          )}
-        </div>
-      )}
+      {(uploadError || error) && <p className="note-ai-error" role="alert">{uploadError || t(error)}</p>}
       {notice && !uploadError && !error && <p className="note-ai-notice" role="status">{t(notice)}</p>}
       {/* チャットの入力欄と同じ理由で、ページ翻訳の対象から外す（書き換えられると React の更新が失敗する）。 */}
       <form className="note-ai-form" onSubmit={submit} translate="no">
@@ -1340,7 +1138,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
             </div>
             <div className="note-ai-chips note-ai-selection-chips">
               {pickedActions.map((action) => (
-                <button key={action.label} type="button" className="note-ai-chip is-compact" disabled={busy || sendBlocked}
+                <button key={action.label} type="button" className="note-ai-chip is-compact" disabled={busy || loadingChat}
                   onClick={() => void send(action.prompt, t(action.label))}>{t(action.label)}</button>
               ))}
             </div>
@@ -1404,7 +1202,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
                 </span>
               </button>
             )}
-            <button type="submit" className="note-ai-send" disabled={busy || sendBlocked || !input.trim() || Boolean(uploadError)} aria-label={t("Send")}><ArrowUp size={16} /></button>
+            <button type="submit" className="note-ai-send" disabled={busy || loadingChat || !input.trim() || Boolean(uploadError)} aria-label={t("Send")}><ArrowUp size={16} /></button>
           </div>
         </div>
         {uploadProgress && <div role="status" className="note-ai-progress">{t(uploadProgress.key, uploadProgress.vars)}</div>}
@@ -1419,8 +1217,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     <>
       <button ref={fabRef} type="button" className={`note-ai-fab ${open ? "is-open" : ""} ${!open && hasSelection ? "has-selection" : ""} ${perked && !open ? "is-perked" : ""} ${dragging ? "is-dragging" : ""} ${anchored ? "is-anchored" : ""}`}
         style={fab ? { right: fab.right, bottom: fab.bottom } : undefined}
-        onPointerEnter={warmAssistant} onFocus={warmAssistant}
-        onPointerDown={(event) => { warmAssistant(); onFabPointerDown(event); }} onPointerMove={onFabPointerMove} onPointerUp={onFabPointerEnd} onPointerCancel={onFabPointerEnd}
+        onPointerDown={onFabPointerDown} onPointerMove={onFabPointerMove} onPointerUp={onFabPointerEnd} onPointerCancel={onFabPointerEnd}
         onClick={() => { if (skipClick.current) { skipClick.current = false; return; } setOpen((current) => !current); }}
         aria-label={t(kindText.title)} aria-expanded={open} title={t("Ask NoteFable")}>
         <AppIcon size={phone ? 42 : 40} state={noteCharacterState} animated />

@@ -263,7 +263,7 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertTrue(planModel.state.verified)
         XCTAssertNil(planModel.state.loadError)
 
-        // Case (d): billing invalidation while loadPlan() is in flight triggers one refetch and caches fresh post-mutation plan.
+        // Rule A: billing invalidation while loadPlan() is in flight does not drop response or refetch, and skips stale cache write.
         let planGate = TestGate()
         profileApi.gate = planGate
         profileApi.planValue = PlanInfo(plan: "free", usage: [:])
@@ -272,17 +272,20 @@ final class DialogCacheSwrTests: XCTestCase {
         await planGate.entered()
         vm.invalidateCachedPlan()
         XCTAssertNil(vm.cachedPlan())
-        profileApi.planValue = PlanInfo(plan: "pro", usage: [:])
         planGate.open()
-        let freshPlanResult = await planLoad.value
-        XCTAssertEqual(try? freshPlanResult.get().plan, "pro")
-        XCTAssertEqual(vm.cachedPlan()?.plan, "pro")
-        XCTAssertEqual(profileApi.planCalls, planCallsBefore + 2)
+        let loadedPlanResult = await planLoad.value
+        XCTAssertEqual(try? loadedPlanResult.get().plan, "free")
+        XCTAssertNil(vm.cachedPlan())
+        XCTAssertEqual(profileApi.planCalls, planCallsBefore + 1)
 
+        // Rule E: retrying after a purchase does not blank the displayed plan while loading; failure still transitions to State 3.
+        let retryGate = TestGate()
+        profileApi.gate = retryGate
         profileApi.failLoad = true
-        planModel.invalidateAndReload()
-        XCTAssertNil(planModel.state.plan)
-        XCTAssertFalse(planModel.state.verified)
+        planModel.retry()
+        XCTAssertEqual(planModel.state.plan?.plan, "pro")
+        await retryGate.entered()
+        retryGate.open()
         await planModel.idle()
         XCTAssertNil(planModel.state.plan)
         XCTAssertFalse(planModel.state.verified)
@@ -316,7 +319,7 @@ final class DialogCacheSwrTests: XCTestCase {
         settings.setInstructions("User edit after verified")
         XCTAssertEqual(settings.state.instructions, "User edit after verified")
 
-        // Case (d): save mid-flight during loadCustomInstructions() triggers one refetch and returns fresh text.
+        // Rule A: save mid-flight during loadCustomInstructions() skips stale cache write without refetching.
         let midSaveGate = TestGate()
         profileApi.gate = midSaveGate
         profileApi.instructions = "Stale text"
@@ -327,10 +330,9 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertNil(saveErr)
         XCTAssertEqual(vm.cachedCustomInstructions(), "Use bullet points.")
         midSaveGate.open()
-        let freshInstrResult = await instrLoad.value
-        XCTAssertEqual(try? freshInstrResult.get(), "Use bullet points.")
+        _ = await instrLoad.value
         XCTAssertEqual(vm.cachedCustomInstructions(), "Use bullet points.")
-        XCTAssertEqual(profileApi.instructionsCalls, instrCallsBefore + 2)
+        XCTAssertEqual(profileApi.instructionsCalls, instrCallsBefore + 1)
 
         // In-flight load from previous identity must not repopulate cache after sign-out.
         let signOutGate = TestGate()
@@ -389,6 +391,7 @@ final class DialogCacheSwrTests: XCTestCase {
         pagesGate.open()
         await model.idle()
 
+        XCTAssertNil(model.state.loaded)
         XCTAssertFalse(model.state.verified)
         XCTAssertNotNil(model.state.loadError)
 
@@ -397,6 +400,7 @@ final class DialogCacheSwrTests: XCTestCase {
         projects.pagesGate = nil
         projects.failLoad = false
         projects.detail.instructions = "Server updated"
+        projects.detail.notes = [ChatProjectNote(id: "n1", title: "Spec v2", icon: "📘", kind: .note)]
         projects.pages = [
             NotePageSummary(id: "n1", title: "Spec v2", icon: "📘"),
             NotePageSummary(id: "n2", title: "Notes", icon: nil),
@@ -471,7 +475,7 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertEqual(vm.state.trash?.verified, true)
         XCTAssertNil(vm.state.trash?.loadError)
 
-        // Case (d): page trashed elsewhere while trash GET is in flight -> refetches once and applies fresh list.
+        // Rule A: page trashed elsewhere while trash GET is in flight -> applies response to screen without hanging/refetching, skips stale cache write.
         let trashGate = TestGate()
         backend.trashGate = trashGate
         let callsBeforeTrash = backend.trashCalls
@@ -480,10 +484,9 @@ final class DialogCacheSwrTests: XCTestCase {
         _ = await vm.trashNote("n1")
         trashGate.open()
         await notesSettle()
-        XCTAssertEqual(backend.trashCalls, callsBeforeTrash + 2)
+        XCTAssertEqual(backend.trashCalls, callsBeforeTrash + 1)
         XCTAssertEqual(vm.state.trash?.verified, true)
-        XCTAssertTrue(vm.state.trash?.items?.contains(where: { $0.id == "n1" }) == true)
-        XCTAssertTrue(vm.cachedTrash()?.contains(where: { $0.id == "n1" }) == true)
+        XCTAssertNil(vm.cachedTrash())
 
         // Rule 2: restore is blocked while refresh is unverified, then succeeds once verified.
         let restoreGate = TestGate()
@@ -508,7 +511,7 @@ final class DialogCacheSwrTests: XCTestCase {
         await notesSettle()
         XCTAssertNil(vm.cachedTrash())
 
-        // Share cache hit, sibling invalidation on enabled / excludeFromParent mid-flight refetch, move/reorder/drop, and trash invalidation.
+        // Share cache hit, sibling invalidation on enabled / excludeFromParent mid-flight cache guard, move/reorder/drop, and trash invalidation.
         _ = try await vm.loadShare("n1")
         _ = try await vm.loadShare("child")
         XCTAssertNotNil(vm.cachedShare("n1"))
@@ -517,7 +520,7 @@ final class DialogCacheSwrTests: XCTestCase {
         XCTAssertEqual(vm.cachedShare("n1")?.active, false)
         XCTAssertNil(vm.cachedShare("child"))
 
-        // Case (d): excludeFromParent lands while getShare("grandchild") is in flight -> refetches once and applies/caches fresh share.
+        // Rule A: excludeFromParent lands while getShare("grandchild") is in flight -> returns response (single call) without caching stale share.
         _ = try await vm.loadShare("child")
         _ = try await vm.loadShare("grandchild")
         let excludeGate = TestGate()
@@ -528,10 +531,9 @@ final class DialogCacheSwrTests: XCTestCase {
         _ = try await vm.updateShare("child", NoteSharePatch(excludeFromParent: true))
         XCTAssertNil(vm.cachedShare("grandchild"))
         excludeGate.open()
-        let freshShare = try await shareLoad.value
-        XCTAssertEqual(backend.shareCalls, callsBeforeShare + 2)
-        XCTAssertTrue(freshShare.excludeFromParent)
-        XCTAssertEqual(vm.cachedShare("grandchild")?.excludeFromParent, true)
+        _ = try await shareLoad.value
+        XCTAssertEqual(backend.shareCalls, callsBeforeShare + 1)
+        XCTAssertNil(vm.cachedShare("grandchild"))
 
         _ = try await vm.loadShare("n1")
         _ = await vm.moveToPage("n1", parentId: "p2")

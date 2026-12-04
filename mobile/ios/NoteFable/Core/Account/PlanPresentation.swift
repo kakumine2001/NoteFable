@@ -126,14 +126,6 @@ final class PlanSettingsModel {
         reload()
     }
 
-    /// 购买、恢复或收到账单变化通知后清空旧方案再重读，避免刷新失败时继续展示旧的 Free 方案。
-    func invalidateAndReload() {
-        state.plan = nil
-        state.verified = false
-        state.loadError = nil
-        reload()
-    }
-
     func idle() async {
         await work.idle()
     }

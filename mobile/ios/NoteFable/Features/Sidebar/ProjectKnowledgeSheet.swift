@@ -7,10 +7,8 @@ struct ProjectKnowledgeSheet: View {
     let project: ChatProjectSummary
     let detail: ChatProjectDetail
     let detailVerified: Bool
-    let detailError: SidebarError?
-    let onRetryDetail: (() -> Void)?
     let onClose: () -> Void
-    let onDetailUpdated: (ChatProjectDetail) -> Void
+    let onDetailUpdated: ((ChatProjectDetail) -> ChatProjectDetail) -> Void
     let onOpenNote: (String) -> Void
 
     @Environment(AppEnvironment.self) private var app
@@ -18,8 +16,6 @@ struct ProjectKnowledgeSheet: View {
     @State private var selectedNotes: [ChatProjectNote]
     @State private var allPages: [ChatProjectNote]? = nil
     @State private var pagesVerified = false
-    @State private var pagesError: SidebarError? = nil
-    @State private var pagesAttempt = 0
     @State private var pagesLoading = false
     @State private var showPicker = false
     @State private var filter = ""
@@ -33,17 +29,13 @@ struct ProjectKnowledgeSheet: View {
         project: ChatProjectSummary,
         detail: ChatProjectDetail,
         detailVerified: Bool = true,
-        detailError: SidebarError? = nil,
-        onRetryDetail: (() -> Void)? = nil,
         onClose: @escaping () -> Void,
-        onDetailUpdated: @escaping (ChatProjectDetail) -> Void,
+        onDetailUpdated: @escaping ((ChatProjectDetail) -> ChatProjectDetail) -> Void,
         onOpenNote: @escaping (String) -> Void
     ) {
         self.project = project
         self.detail = detail
         self.detailVerified = detailVerified
-        self.detailError = detailError
-        self.onRetryDetail = onRetryDetail
         self.onClose = onClose
         self.onDetailUpdated = onDetailUpdated
         self.onOpenNote = onOpenNote
@@ -92,17 +84,6 @@ struct ProjectKnowledgeSheet: View {
                         }
                     }
 
-                    if !detailVerified, let detailError {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(sidebarErrorText(detailError, app.systemText))
-                                .font(.nf(13))
-                                .foregroundStyle(Sm.danger)
-                            if let onRetryDetail {
-                                NotionButton(L("try_again")) { onRetryDetail() }
-                            }
-                        }
-                    }
-
                     if let errorMessage {
                         Text(errorMessage)
                             .font(.nf(13))
@@ -146,32 +127,20 @@ struct ProjectKnowledgeSheet: View {
             }
         }
         .interactiveDismissDisabled(uploading || savingNotes)
-        .onChange(of: detail.files) { _, next in
-            if !uploading && deletingFileId == nil { files = next }
-        }
-        .onChange(of: detail.notes) { _, next in
-            if !savingNotes { selectedNotes = next }
-        }
-        .task(id: "\(showPicker):\(pagesAttempt)") {
-            guard showPicker else { return }
+        .task(id: showPicker) {
+            guard showPicker, !pagesVerified else { return }
             if allPages == nil, let cached = app.sidebar.cachedPickerPages() {
                 allPages = cached
             }
-            let hadCached = allPages != nil
-            if !hadCached { pagesLoading = true }
-            pagesVerified = false
-            pagesError = nil
+            if allPages == nil { pagesLoading = true }
             switch await app.sidebar.loadNotesForPicker() {
             case .success(let pages):
                 allPages = pages
                 pagesVerified = true
-                pagesError = nil
-                if !savingNotes {
-                    selectedNotes = refreshAttachedPages(selectedNotes, pages)
-                }
-            case .failure(let error):
+            case .failure:
+                allPages = nil
                 pagesVerified = false
-                pagesError = SidebarError.of(error, "sb_err_load_your_notes")
+                errorMessage = L("sb_err_load_your_notes")
             }
             pagesLoading = false
         }
@@ -237,18 +206,6 @@ struct ProjectKnowledgeSheet: View {
             .background(Sm.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
 
-            if let pagesError {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(sidebarErrorText(pagesError, app.systemText))
-                        .font(.nf(12.5))
-                        .foregroundStyle(Sm.danger)
-                    NotionButton(L("try_again")) {
-                        self.pagesError = nil
-                        pagesAttempt += 1
-                    }
-                }
-            }
-
             if pagesLoading {
                 HStack(spacing: 6) {
                     Spinner(size: 14)
@@ -256,12 +213,10 @@ struct ProjectKnowledgeSheet: View {
                 }
                 .padding(.vertical, 6)
             } else if listed.isEmpty {
-                if pagesError == nil {
-                    Text(L((allPages ?? []).isEmpty ? "sb_no_notes_yet" : "sb_no_notes_match"))
-                        .font(.nf(12.5))
-                        .foregroundStyle(Sm.muted)
-                        .padding(.vertical, 4)
-                }
+                Text(L((allPages ?? []).isEmpty ? "sb_no_notes_yet" : "sb_no_notes_match"))
+                    .font(.nf(12.5))
+                    .foregroundStyle(Sm.muted)
+                    .padding(.vertical, 4)
             } else {
                 VStack(spacing: 2) {
                     ForEach(listed.prefix(100)) { page in
@@ -408,7 +363,7 @@ struct ProjectKnowledgeSheet: View {
             Button {
                 toggleNote(note)
             } label: {
-                LucideIcon(Lucide.x, size: 14, color: (detailVerified && !savingNotes) ? Sm.muted : Sm.faint)
+                LucideIcon(Lucide.x, size: 14, color: detailVerified ? Sm.muted : Sm.faint)
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
@@ -456,10 +411,11 @@ struct ProjectKnowledgeSheet: View {
             uploading = false
             if let file = uploaded.file {
                 files.append(file)
-                var next = detail
-                next.files = files
-                next.notes = selectedNotes
-                onDetailUpdated(next)
+                onDetailUpdated { current in
+                    var next = current
+                    next.files = current.files.filter { $0.id != file.id } + [file]
+                    return next
+                }
             } else if let err = uploaded.error {
                 errorMessage = sidebarErrorText(err, app.systemText)
             }
@@ -477,10 +433,11 @@ struct ProjectKnowledgeSheet: View {
                 errorMessage = sidebarErrorText(err, app.systemText)
             } else {
                 files.removeAll { $0.id == fileId }
-                var next = detail
-                next.files = files
-                next.notes = selectedNotes
-                onDetailUpdated(next)
+                onDetailUpdated { current in
+                    var next = current
+                    next.files = current.files.filter { $0.id != fileId }
+                    return next
+                }
             }
         }
     }
@@ -504,10 +461,11 @@ struct ProjectKnowledgeSheet: View {
                 selectedNotes = prev
                 errorMessage = sidebarErrorText(err, app.systemText)
             } else {
-                var updated = detail
-                updated.files = files
-                updated.notes = next
-                onDetailUpdated(updated)
+                onDetailUpdated { current in
+                    var updated = current
+                    updated.notes = next
+                    return updated
+                }
             }
         }
     }

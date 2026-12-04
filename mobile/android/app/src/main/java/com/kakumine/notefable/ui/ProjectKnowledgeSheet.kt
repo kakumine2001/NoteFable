@@ -29,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,23 +94,19 @@ internal fun ProjectKnowledgeSheet(
     detail: ChatProjectDetail,
     sidebar: SidebarViewModel,
     onClose: () -> Unit,
-    onDetailUpdated: (ChatProjectDetail) -> Unit,
+    onDetailUpdated: ((ChatProjectDetail) -> ChatProjectDetail) -> Unit,
     onOpenNote: (String) -> Unit,
     detailVerified: Boolean = true,
-    detailError: SidebarError? = null,
-    onRetryDetail: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val downloadFile = rememberNoteFileDownloader((context.applicationContext as NoteFableApp).api)
     val scope = rememberCoroutineScope()
     val untitled = stringResource(R.string.sb_untitled)
 
-    var files by remember(detail.id) { mutableStateOf(detail.files) }
-    var selectedNotes by remember(detail.id) { mutableStateOf(detail.notes) }
+    var files by remember(detail.id, detailVerified) { mutableStateOf(detail.files) }
+    var selectedNotes by remember(detail.id, detailVerified) { mutableStateOf(detail.notes) }
     var allPages by remember { mutableStateOf(sidebar.cachedPickerPages()) }
     var pagesVerified by remember { mutableStateOf(false) }
-    var pagesError by remember { mutableStateOf<SidebarError?>(null) }
-    var pagesAttempt by remember { mutableIntStateOf(0) }
     var pagesLoading by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
@@ -120,35 +115,18 @@ internal fun ProjectKnowledgeSheet(
     var savingNotes by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(detail.files) {
-        if (!uploading && deletingFileId == null) {
-            files = detail.files
-        }
-    }
-    LaunchedEffect(detail.notes) {
-        if (!savingNotes) {
-            selectedNotes = detail.notes
-        }
-    }
-
-    LaunchedEffect(showPicker, pagesAttempt) {
-        if (!showPicker) return@LaunchedEffect
+    LaunchedEffect(showPicker) {
+        if (!showPicker || pagesVerified) return@LaunchedEffect
         if (allPages == null) pagesLoading = true
-        pagesVerified = false
-        pagesError = null
         sidebar.loadNotesForPicker()
             .onSuccess { live ->
                 allPages = live
                 pagesVerified = true
-                pagesError = null
-                if (!savingNotes) {
-                    val refreshed = refreshAttachedPages(selectedNotes, live)
-                    if (refreshed != selectedNotes) selectedNotes = refreshed
-                }
             }
             .onFailure {
+                allPages = null
                 pagesVerified = false
-                pagesError = SidebarError.of(it, R.string.sb_err_load_your_notes)
+                error = context.getString(R.string.sb_err_load_your_notes)
             }
         pagesLoading = false
     }
@@ -183,7 +161,7 @@ internal fun ProjectKnowledgeSheet(
             uploading = false
             if (created != null) {
                 files = files + created
-                onDetailUpdated(detail.copy(files = files, notes = selectedNotes))
+                onDetailUpdated { current -> current.copy(files = current.files.filterNot { it.id == created.id } + created) }
             } else {
                 error = err?.detail?.let { systemText.localize(it) } ?: uploadErrFallback
             }
@@ -199,7 +177,7 @@ internal fun ProjectKnowledgeSheet(
             deletingFileId = null
             if (err == null) {
                 files = files.filterNot { it.id == fileId }
-                onDetailUpdated(detail.copy(files = files, notes = selectedNotes))
+                onDetailUpdated { current -> current.copy(files = current.files.filterNot { it.id == fileId }) }
             } else {
                 error = err.detail?.let { systemText.localize(it) } ?: deleteErrFallback
             }
@@ -219,7 +197,7 @@ internal fun ProjectKnowledgeSheet(
             val err = sidebar.saveProjectSettings(project.id, ProjectSettingsChanges(instructions = null, noteIds = next.map { it.id }))
             savingNotes = false
             if (err == null) {
-                onDetailUpdated(detail.copy(files = files, notes = next))
+                onDetailUpdated { current -> current.copy(notes = next) }
             } else {
                 selectedNotes = prev
                 error = err.detail?.let { systemText.localize(it) } ?: context.getString(R.string.sb_err_save_project_settings)
@@ -300,15 +278,6 @@ internal fun ProjectKnowledgeSheet(
                     )
                 }
 
-                if (!detailVerified && detailError != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(sidebarErrorText(detailError), color = Sm.Danger, fontSize = 13.sp, lineHeight = 18.sp)
-                        if (onRetryDetail != null) {
-                            NotionButton(stringResource(R.string.try_again), onClick = onRetryDetail)
-                        }
-                    }
-                }
-
                 error?.let {
                     Text(it, color = Sm.Danger, fontSize = 13.sp, lineHeight = 18.sp)
                 }
@@ -346,18 +315,12 @@ internal fun ProjectKnowledgeSheet(
                                 )
                             }
                         }
-                        pagesError?.let { pErr ->
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(sidebarErrorText(pErr), color = Sm.Danger, fontSize = 12.5.sp)
-                                NotionButton(stringResource(R.string.try_again), onClick = { pagesError = null; pagesAttempt++ })
-                            }
-                        }
                         when {
                             pagesLoading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Spinner(14.dp, Sm.Muted)
                                 Text(stringResource(R.string.sb_loading), color = Sm.Muted, fontSize = 12.5.sp)
                             }
-                            listedPages.isEmpty() -> if (pagesError == null) Text(
+                            listedPages.isEmpty() -> Text(
                                 stringResource(if (allPages.orEmpty().isNotEmpty()) R.string.sb_no_notes_match else R.string.sb_no_notes_yet),
                                 color = Sm.Muted,
                                 fontSize = 12.5.sp,
@@ -428,7 +391,7 @@ internal fun ProjectKnowledgeSheet(
                             ProjectFileRow(
                                 file = file,
                                 deleting = deletingFileId == file.id,
-                                deleteEnabled = detailVerified && deletingFileId == null,
+                                deleteEnabled = detailVerified,
                                 onDownload = {
                                     val pid = URLEncoder.encode(project.id, "UTF-8")
                                     val fid = URLEncoder.encode(file.id, "UTF-8")
@@ -482,7 +445,7 @@ internal fun ProjectKnowledgeSheet(
                                         .semantics { contentDescription = removeLabel; role = Role.Button },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    LucideIcon(Lucide.X, 14.dp, if (detailVerified && !savingNotes) Sm.Muted else Sm.Faint)
+                                    LucideIcon(Lucide.X, 14.dp, if (detailVerified) Sm.Muted else Sm.Faint)
                                 }
                             }
                         }

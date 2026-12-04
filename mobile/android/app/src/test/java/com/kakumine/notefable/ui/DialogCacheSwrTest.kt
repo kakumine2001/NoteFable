@@ -275,7 +275,7 @@ class DialogCacheSwrTest {
         assertNull(vm.saveCustomInstructions("  Use bullet points. "))
         assertEquals("Use bullet points.", vm.cachedCustomInstructions())
 
-        // Case (d): invalidating cached plan while loadPlan() is in flight triggers one refetch and caches fresh post-mutation plan.
+        // Rule A: invalidating cached plan while loadPlan() is in flight does not drop the response or refetch, and skips writing stale plan to cache.
         val planGate = CompletableDeferred<Unit>()
         profileApi.gate = planGate
         profileApi.plan = PlanInfo(plan = "free")
@@ -284,15 +284,14 @@ class DialogCacheSwrTest {
         runCurrent()
         vm.invalidateCachedPlan()
         assertNull(vm.cachedPlan())
-        profileApi.plan = PlanInfo(plan = "pro")
         planGate.complete(Unit)
-        val freshPlan = planLoad.await()
-        assertTrue(freshPlan.isSuccess)
-        assertEquals("pro", freshPlan.getOrNull()?.plan)
-        assertEquals("pro", vm.cachedPlan()?.plan)
-        assertEquals(callsBeforePlan + 2, profileApi.planCalls)
+        val loadedPlan = planLoad.await()
+        assertTrue(loadedPlan.isSuccess)
+        assertEquals("free", loadedPlan.getOrNull()?.plan)
+        assertNull(vm.cachedPlan())
+        assertEquals(callsBeforePlan + 1, profileApi.planCalls)
 
-        // Case (d): saving custom instructions while loadCustomInstructions() is in flight refetches once and returns the new text.
+        // Rule A: saving custom instructions while loadCustomInstructions() is in flight skips stale cache write without refetching.
         val instrGate = CompletableDeferred<Unit>()
         profileApi.gate = instrGate
         profileApi.instructions = "Stale server text."
@@ -301,11 +300,10 @@ class DialogCacheSwrTest {
         runCurrent()
         assertNull(vm.saveCustomInstructions("Saved mid-flight."))
         instrGate.complete(Unit)
-        val freshInstr = instrLoad.await()
-        assertTrue(freshInstr.isSuccess)
-        assertEquals("Saved mid-flight.", freshInstr.getOrNull())
+        val loadedInstr = instrLoad.await()
+        assertTrue(loadedInstr.isSuccess)
         assertEquals("Saved mid-flight.", vm.cachedCustomInstructions())
-        assertEquals(callsBeforeInstr + 2, profileApi.instructionsCalls)
+        assertEquals(callsBeforeInstr + 1, profileApi.instructionsCalls)
 
         // In-flight load from old identity must not write into cache after sign-out.
         val gate = CompletableDeferred<Unit>()
@@ -401,7 +399,7 @@ class DialogCacheSwrTest {
         assertEquals(true, vm.state.value.trash?.verified)
         assertNull(vm.state.value.trash?.loadError)
 
-        // Case (d): page trashed elsewhere while trash GET is in flight -> refetches once and applies fresh list (never hangs).
+        // Rule A: page trashed elsewhere while trash GET is in flight -> applies response to screen without hanging/refetching, skips stale cache write.
         val trashGate = CompletableDeferred<Unit>()
         backend.trashGate = trashGate
         val callsBeforeTrash = backend.trashCalls
@@ -411,10 +409,9 @@ class DialogCacheSwrTest {
         runCurrent()
         trashGate.complete(Unit)
         advanceUntilIdle()
-        assertEquals(callsBeforeTrash + 2, backend.trashCalls)
+        assertEquals(callsBeforeTrash + 1, backend.trashCalls)
         assertEquals(true, vm.state.value.trash?.verified)
-        assertTrue(vm.state.value.trash?.items?.any { it.id == "n1" } == true)
-        assertTrue(vm.cachedTrash()?.any { it.id == "n1" } == true)
+        assertNull(vm.cachedTrash())
 
         // Rule 2: restore is blocked while refresh is unverified, then succeeds once verified.
         val restoreGate = CompletableDeferred<Unit>()
@@ -441,7 +438,7 @@ class DialogCacheSwrTest {
         advanceUntilIdle()
         assertNull(vm.cachedTrash())
 
-        // Share cache hit, update invalidating siblings, excludeFromParent mid-flight refetch, move/reorder/restore, and trash invalidation.
+        // Share cache hit, update invalidating siblings, excludeFromParent mid-flight cache guard, move/reorder/restore, and trash invalidation.
         vm.loadShare("n1")
         vm.loadShare("child")
         assertNotNull(vm.cachedShare("n1"))
@@ -450,7 +447,7 @@ class DialogCacheSwrTest {
         assertEquals(false, vm.cachedShare("n1")?.active)
         assertNull(vm.cachedShare("child"))
 
-        // Case (d): excludeFromParent lands while getShare("grandchild") is in flight -> refetches once and applies/caches fresh state.
+        // Rule A: excludeFromParent lands while getShare("grandchild") is in flight -> returns response (single call) without caching stale share.
         vm.loadShare("child")
         vm.loadShare("grandchild")
         val excludeGate = CompletableDeferred<Unit>()
@@ -461,10 +458,9 @@ class DialogCacheSwrTest {
         vm.updateShare("child", NoteSharePatch(excludeFromParent = true))
         assertNull(vm.cachedShare("grandchild"))
         excludeGate.complete(Unit)
-        val freshShare = shareLoad.await()
-        assertEquals(callsBeforeShare + 2, backend.shareCalls)
-        assertEquals(true, freshShare.excludeFromParent)
-        assertEquals(true, vm.cachedShare("grandchild")?.excludeFromParent)
+        shareLoad.await()
+        assertEquals(callsBeforeShare + 1, backend.shareCalls)
+        assertNull(vm.cachedShare("grandchild"))
 
         // Parent/group moves and reorder with movedParent clear all cached shares.
         vm.loadShare("n1")
