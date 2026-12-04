@@ -579,12 +579,12 @@ private fun AttachRow(
 }
 
 /**
- * 图片生成中的占位卡片（.generated-image-placeholder）：最宽 448、1px 描边、圆角 5.6；
+ * 图片生成中的占位卡片（.generated-image-placeholder）：最宽 448、1px 描边、圆角 16；
  * 上面一行是图标 + 两行说明 + 三个跳动的点，下面是 16:9 的浅灰画布，底部有一条来回的蓝色进度线。
  */
 @Composable
 fun GeneratingImagePreview(modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(5.6.dp)
+    val shape = RoundedCornerShape(16.dp)
     val motion = rememberInfiniteTransition(label = "generating-image")
     Column(modifier.widthIn(max = 448.dp).fillMaxWidth().clip(shape).background(Sm.Surface).border(1.dp, Sm.BorderStrong, shape)) {
         Row(

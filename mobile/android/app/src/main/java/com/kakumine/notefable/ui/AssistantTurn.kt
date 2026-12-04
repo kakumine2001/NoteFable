@@ -47,7 +47,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
@@ -130,9 +129,26 @@ internal fun AssistantTurn(
             ChatActivity(progress, thinking, seconds, onOpenNote = openNote)
         }
         if (message.images.isNotEmpty()) {
-            // .generated-image-grid：最宽 576、间距 12、下距 13.6；每张圆角 4.8、1px #e2e8f0、#f8fafc 底，右下角是下载键。
+            // .generated-image-grid：最宽 576、间距 12、下距 13.6；每张圆角 16、极淡内细线，点击打开全屏查看器，右下角是下载键。
+            val openViewer = LocalOpenImageViewer.current
+            val generatedAlt = stringResource(R.string.generated_image)
             Column(Modifier.widthIn(max = 576.dp).padding(bottom = 13.6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                message.images.forEach { image -> GeneratedImage(image) { saveImage(image) } }
+                message.images.forEach { image ->
+                    GeneratedImage(
+                        image = image,
+                        onOpen = {
+                            openViewer(
+                                ViewerImage(
+                                    id = image.id,
+                                    dataUrl = image.dataUrl,
+                                    mimeType = image.mimeType,
+                                    alt = generatedAlt,
+                                ),
+                            )
+                        },
+                        onSave = { saveImage(image) },
+                    )
+                }
             }
         }
         if (message.generatingImage && message.images.isEmpty()) GeneratingImagePreview()
@@ -280,28 +296,54 @@ private fun AnswerActions(key: String, messageId: String, content: String, versi
     }
 }
 
-// .generated-image-shell + .generated-image-download：下载键 44 圆形、#0f172a .72 底、白色 Download 20，
-// 离右下角各 14.4，阴影 0 12 30 .28。
+// .generated-image-shell + .generated-image-download：圆角 16、淡色内细线（浅色 .06 / 深色 .10）；
+// 整图可点打开全屏查看器；右下角 36 圆形下载键（44 触控区、视觉端距底与末端均为 12，半透明黑底 .5、白色 20 图标、无阴影）。
 @Composable
-private fun GeneratedImage(image: GeneratedImageDto, onSave: () -> Unit) {
-    val description = stringResource(R.string.image_download)
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.8.dp))) {
-        AsyncImage(
-            model = remember(image.dataUrl) { imageModel(image.dataUrl) },
-            contentDescription = stringResource(R.string.generated_image),
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.8.dp))
-                .background(Sm.pick(Color(0xFFF8FAFC), Sm.Sidebar)).border(1.dp, Sm.pick(Color(0xFFE2E8F0), Sm.BorderStrong), RoundedCornerShape(4.8.dp)),
-        )
+private fun GeneratedImage(image: GeneratedImageDto, onOpen: () -> Unit, onSave: () -> Unit) {
+    val openDescription = stringResource(R.string.image_open)
+    val downloadDescription = stringResource(R.string.image_download)
+    val shape = RoundedCornerShape(16.dp)
+    Box(Modifier.fillMaxWidth().clip(shape)) {
         Box(
-            Modifier.align(Alignment.BottomEnd).padding(end = 14.4.dp, bottom = 14.4.dp).size(44.dp)
-                .shadow(12.dp, CircleShape, ambientColor = Color(0x470F172A), spotColor = Color(0x470F172A))
-                .clip(CircleShape).background(Color(0xB80F172A))
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Sm.pick(Color(0xFFFCFCFC), Sm.Sidebar))
+                .clickable(role = Role.Button, onClick = onOpen)
+                .semantics { contentDescription = openDescription },
+        ) {
+            AsyncImage(
+                model = remember(image.dataUrl) { imageModel(image.dataUrl) },
+                contentDescription = null,
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .border(1.dp, Sm.pick(Color(0x0F0F172A), Color(0x1AFFFFFF)), shape),
+            )
+        }
+        // 44dp 触控区包裹居中 36dp 圆形，视觉边缘距底与末端均为 12dp。
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 8.dp, bottom = 8.dp)
+                .size(44.dp)
+                .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = onSave)
-                .semantics { contentDescription = description },
+                .semantics { contentDescription = downloadDescription },
             Alignment.Center,
         ) {
-            LucideIcon(Lucide.Download, 20.dp, Color.White)
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x80000000)),
+                Alignment.Center,
+            ) {
+                LucideIcon(Lucide.Download, 20.dp, Color.White)
+            }
         }
     }
 }
@@ -311,7 +353,7 @@ private fun GeneratedImage(image: GeneratedImageDto, onSave: () -> Unit) {
  * Android 8–9 先申请存储写入权限（清单里 maxSdkVersion=28）。
  */
 @Composable
-private fun rememberImageSaver(): (GeneratedImageDto) -> Unit {
+internal fun rememberImageSaver(): (GeneratedImageDto) -> Unit {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<GeneratedImageDto?>(null) }
     // 在 App 级的作用域里存：这一回合滚出屏幕、或对账换了消息 ID 时，下载不被取消。
