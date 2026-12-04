@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ deleteMany: vi.fn() }));
+const mocks = vi.hoisted(() => ({ deleteMany: vi.fn(), after: vi.fn() }));
+vi.mock("next/server", () => ({ after: mocks.after }));
 vi.mock("@/lib/prisma", () => ({ databaseSchema: "notefable", prisma: { notePage: { deleteMany: mocks.deleteMany } } }));
-import { purgeExpiredNotes, toTrashItem, TRASH_RETENTION_DAYS, TRASH_RETENTION_MS, trashCutoff, trashPurgeAt, tryPurgeExpiredNotes } from "./note-trash";
+import { purgeExpiredNotes, schedulePurgeExpiredNotes, toTrashItem, TRASH_RETENTION_DAYS, TRASH_RETENTION_MS, trashCutoff, trashPurgeAt, tryPurgeExpiredNotes } from "./note-trash";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -42,5 +43,17 @@ describe("note trash retention", () => {
     expect(log).toHaveBeenCalled();
     mocks.deleteMany.mockResolvedValue({ count: 2 });
     expect(await tryPurgeExpiredNotes("mine")).toBe(2);
+  });
+
+  it("schedules background purge via after() and ignores missing request scope", async () => {
+    mocks.deleteMany.mockResolvedValue({ count: 1 });
+    schedulePurgeExpiredNotes("mine");
+    expect(mocks.after).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    const task = mocks.after.mock.calls[0][0] as () => Promise<number>;
+    expect(await task()).toBe(1);
+
+    mocks.after.mockImplementationOnce(() => { throw new Error("outside request scope"); });
+    expect(() => schedulePurgeExpiredNotes("mine")).not.toThrow();
   });
 });
