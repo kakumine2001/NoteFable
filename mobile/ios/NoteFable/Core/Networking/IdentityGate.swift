@@ -1,5 +1,41 @@
 import Foundation
 
+/// 跨进程重启持久化“刚退出登录 / 删除账号，尚未从服务端换回新匿名身份”标记：
+/// 退出登录时本地会保留旧的账号关联 `notefable_device`，若离线退出后重启 App，
+/// 启动预热必须等 [IdentityGate] 放行首个请求拿到新身份后才能并行加载 WebView。
+protocol PendingIdentityStore: AnyObject, Sendable {
+    var awaitingNewIdentity: Bool { get set }
+}
+
+final class InMemoryPendingIdentityStore: PendingIdentityStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool
+
+    init(initial: Bool = false) {
+        self.value = initial
+    }
+
+    var awaitingNewIdentity: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+final class UserDefaultsPendingIdentityStore: PendingIdentityStore, @unchecked Sendable {
+    private let defaults: UserDefaults
+    private let key: String
+
+    init(defaults: UserDefaults = .standard, key: String = "notefable.identity.awaitingNewIdentity") {
+        self.defaults = defaults
+        self.key = key
+    }
+
+    var awaitingNewIdentity: Bool {
+        get { defaults.bool(forKey: key) }
+        set { defaults.set(newValue, forKey: key) }
+    }
+}
+
 /// 身份确定之前只放一个请求过去。
 ///
 /// 匿名身份（`notefable_device` Cookie）由第一个到达服务端的请求签发。App 刚启动、或刚登录 / 退出时，
@@ -15,8 +51,10 @@ final class IdentityGate: @unchecked Sendable {
     static let IDENTITY_FREE_PATHS: Set<String> = ["/api/models"]
 
     private let host: String
+    private let pendingStore: PendingIdentityStore
     private let lock = NSLock()
     private var settled = false
+    private var awaitingNewIdentity: Bool
     /// 每次 [reset] 加一。重置前就发出去的那个"单独走"的请求回来时，不能把新身份标成已确定。
     private var epoch = 0
     /// 有一个请求正在单独走。
@@ -24,19 +62,31 @@ final class IdentityGate: @unchecked Sendable {
     private var waiters: [(id: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
     private var nextWaiter: UInt64 = 0
 
-    init(host: String) {
+    init(host: String, pendingStore: PendingIdentityStore = InMemoryPendingIdentityStore()) {
         self.host = host.lowercased()
+        self.pendingStore = pendingStore
+        self.awaitingNewIdentity = pendingStore.awaitingNewIdentity
     }
 
     /// 身份变了（登录、退出）：下一个请求重新单独走。不挂起，可以在主线程上直接调。
-    func reset() {
-        lock.withLock {
+    /// 退出登录 / 删除账号传 `awaitingNewIdentity: true` 并持久化，重启后在拿到新身份前禁止并行预热；登录传 false 清除标记。
+    func reset(awaitingNewIdentity: Bool = false) {
+        let changed: Bool = lock.withLock {
             epoch += 1
             settled = false
+            let diff = self.awaitingNewIdentity != awaitingNewIdentity
+            self.awaitingNewIdentity = awaitingNewIdentity
+            return diff
+        }
+        if changed {
+            pendingStore.awaitingNewIdentity = awaitingNewIdentity
         }
     }
 
     var isSettled: Bool { lock.withLock { settled } }
+
+    /// 上一次退出登录 / 删除账号后还没拿到新身份响应（跨进程重启保留，直到闸门 settled 才清除）。
+    var isAwaitingNewIdentity: Bool { lock.withLock { awaitingNewIdentity } }
 
     /// 经过闸门执行一次请求。[operation] 正常返回＝拿到了响应（不论状态码），这时 Set-Cookie 已经处理完；
     /// 抛出＝网络错误或被取消，没有 Cookie，身份仍未确定，下一个请求再单独走。
@@ -118,18 +168,28 @@ final class IdentityGate: @unchecked Sendable {
     }
 
     private func leave(started: Int, gotResponse: Bool) {
-        let woken: [CheckedContinuation<Void, Never>] = lock.withLock {
+        let result: (woken: [CheckedContinuation<Void, Never>], clearPending: Bool) = lock.withLock {
             running = false
-            if gotResponse && epoch == started { settled = true }
+            var clearPending = false
+            if gotResponse && epoch == started {
+                settled = true
+                if awaitingNewIdentity {
+                    awaitingNewIdentity = false
+                    clearPending = true
+                }
+            }
             if settled {
                 // 身份确定了：等着的请求一起走。
                 let all = waiters.map(\.continuation)
                 waiters.removeAll()
-                return all
+                return (all, clearPending)
             }
             // 还没确定（网络错误，或期间换了身份）：只叫醒一个，让它单独走。
-            return waiters.isEmpty ? [] : [waiters.removeFirst().continuation]
+            return (waiters.isEmpty ? [] : [waiters.removeFirst().continuation], clearPending)
         }
-        for continuation in woken { continuation.resume() }
+        if result.clearPending {
+            pendingStore.awaitingNewIdentity = false
+        }
+        for continuation in result.woken { continuation.resume() }
     }
 }

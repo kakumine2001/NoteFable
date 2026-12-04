@@ -106,11 +106,49 @@ final class IdentityGateAndFilesTests: XCTestCase {
         server.enqueue(.init(error: URLError(.notConnectedToInternet)))
         let jar = MemoryCookieStore()
         let url = URL(string: testBaseUrl + "/")!
-        jar.saveFromResponse(url, [StoredCookie(name: "__Secure-authjs.session-token", value: "jwt", domain: "notefable.test")])
-        let api = makeApi(server, cookies: jar)
+        jar.saveFromResponse(url, [
+            StoredCookie(name: "__Secure-authjs.session-token", value: "jwt", domain: "notefable.test"),
+            StoredCookie(name: "notefable_device", value: "old-device", domain: "notefable.test"),
+        ])
+        let pending = InMemoryPendingIdentityStore()
+        let api = makeApi(server, cookies: jar, pendingIdentity: pending)
         _ = await errorThrown(try await api.signOut())
-        XCTAssertTrue(jar.loadForRequest(url).isEmpty)
+        XCTAssertEqual(jar.loadForRequest(url).map(\.name), ["notefable_device"])
         XCTAssertFalse(api.identityGate.isSettled)
+        XCTAssertTrue(api.identityGate.isAwaitingNewIdentity)
+        XCTAssertTrue(pending.awaitingNewIdentity)
+
+        // 模拟进程重启：重新创建 NoteFableApi 共享持久化 store，未拿到新身份前仍禁止并行预热。
+        let restartedServer = FakeTransport()
+        restartedServer.enqueue(#"{"sessions":[]}"#, headers: ["Set-Cookie": "notefable_device=new-device; Path=/"])
+        let restarted = makeApi(restartedServer, cookies: jar, pendingIdentity: pending)
+        XCTAssertTrue(restarted.identityGate.isAwaitingNewIdentity)
+        XCTAssertFalse(NoteEmbedWarmupPolicy.canPrewarm(
+            notesLoaded: false,
+            hasIdentityCookie: true,
+            identitySettled: restarted.identityGate.isSettled,
+            awaitingNewIdentity: restarted.identityGate.isAwaitingNewIdentity
+        ))
+
+        _ = try? await restarted.sessions()
+        XCTAssertTrue(restarted.identityGate.isSettled)
+        XCTAssertFalse(restarted.identityGate.isAwaitingNewIdentity)
+        XCTAssertFalse(pending.awaitingNewIdentity)
+    }
+
+    func testDeleteAccountPersistsAwaitingNewIdentityAcrossRestart() async throws {
+        let server = FakeTransport()
+        server.enqueue(#"{"ok":true}"#)
+        let pending = InMemoryPendingIdentityStore()
+        let api = makeApi(server, pendingIdentity: pending)
+        try await api.deleteAccount()
+        XCTAssertTrue(api.identityGate.isAwaitingNewIdentity)
+        XCTAssertTrue(pending.awaitingNewIdentity)
+
+        // 登录重置（awaitingNewIdentity: false）清除持久化等待标记。
+        api.identityGate.reset()
+        XCTAssertFalse(api.identityGate.isAwaitingNewIdentity)
+        XCTAssertFalse(pending.awaitingNewIdentity)
     }
 
     func testANetworkFailureDoesNotSettleAndAResetWhileInFlightKeepsItUnsettled() async throws {

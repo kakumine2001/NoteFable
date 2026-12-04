@@ -54,10 +54,12 @@ private data class BranchedSession(val session: SessionSummary)
 class NoteFableApi(
     private val baseUrl: String,
     private val cookieJar: CookieJar,
+    /** 跨重启持久化的“退出登录 / 删号后等待新身份”标记；单元测试默认用内存实现。 */
+    pendingIdentity: PendingIdentityStore = InMemoryPendingIdentityStore(),
     /** 按 content:// 地址打开附件。由 Application 提供，单元测试里不需要。 */
     private val openFile: (String) -> InputStream = { throw IOException("no file access") },
 ) : ChatBackend, AccountBackend, NotesBackend {
-    internal val http = NoteFableHttp(baseUrl, cookieJar)
+    internal val http = NoteFableHttp(baseUrl, cookieJar, pendingIdentity)
     private val client: OkHttpClient get() = http.client
     private val streamClient: OkHttpClient get() = http.streamClient
     private val uploadClient: OkHttpClient get() = http.uploadClient
@@ -422,7 +424,7 @@ class NoteFableApi(
         send<ApiError>(Request.Builder().url(absoluteUrl("/api/account")).delete())
         // 服务端已经用过期的 Set-Cookie 删掉了登录 Cookie，这里再删一次本地的。设备 Cookie 留着（和网页一样，见 DELETE /api/account）。
         (cookieJar as? PersistentCookieJar)?.removeWhere { it.name.contains("authjs.") }
-        identityGate.reset()
+        identityGate.reset(awaitingNewIdentity = true)
     }
 
     // 和网页的 next-auth signOut() 一样走 Auth.js 的 CSRF 流程；无论服务端是否成功，都删掉本地的会话 Cookie，
@@ -435,8 +437,8 @@ class NoteFableApi(
             response.close()
         } finally {
             (cookieJar as? PersistentCookieJar)?.removeWhere { it.name.contains("authjs.session-token") }
-            // 设备 Cookie 指向的是已绑定 Google 的用户，服务端会给下一个请求签发新的匿名身份：让它单独走。
-            identityGate.reset()
+            // 设备 Cookie 指向的是已绑定 Google 的用户，服务端会给下一个请求签发新的匿名身份：让它单独走并持久化等待标记。
+            identityGate.reset(awaitingNewIdentity = true)
         }
     }
 

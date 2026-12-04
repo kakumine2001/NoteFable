@@ -60,6 +60,7 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         transport: HTTPTransport = URLSessionTransport(),
         acceptLanguage: @escaping @Sendable () -> String,
         aiConsentGranted: @escaping @Sendable () -> Bool = { true },
+        pendingIdentity: PendingIdentityStore = InMemoryPendingIdentityStore(),
         openFile: @escaping @Sendable (String) throws -> HTTPBody = { _ in throw URLError(.fileDoesNotExist) }
     ) {
         self.baseUrl = baseUrl
@@ -70,7 +71,8 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
             transport: transport,
             cookieStore: cookieStore,
             acceptLanguage: acceptLanguage,
-            aiConsentGranted: aiConsentGranted
+            aiConsentGranted: aiConsentGranted,
+            pendingIdentity: pendingIdentity
         )
     }
 
@@ -535,7 +537,7 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         let _: ApiError = try await http.send(try http.request("DELETE", "/api/account"))
         // 服务端已经用过期的 Set-Cookie 删掉了登录 Cookie，这里再删一次本地的。设备 Cookie 留着（和网页一样，见 DELETE /api/account）。
         cookieStore.removeWhere { $0.name.contains("authjs.") }
-        identityGate.reset()
+        identityGate.reset(awaitingNewIdentity: true)
     }
 
     // 和网页的 next-auth signOut() 一样走 Auth.js 的 CSRF 流程；无论服务端是否成功，都删掉本地的会话 Cookie，
@@ -543,8 +545,8 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
     func signOut() async throws {
         defer {
             cookieStore.removeWhere { $0.name.contains("authjs.session-token") }
-            // 设备 Cookie 指向的是已绑定 Google 的用户，服务端会给下一个请求签发新的匿名身份：让它单独走。
-            identityGate.reset()
+            // 设备 Cookie 指向的是已绑定 Google 的用户，服务端会给下一个请求签发新的匿名身份：让它单独走并持久化等待标记。
+            identityGate.reset(awaitingNewIdentity: true)
         }
         let csrf = try await http.getJson("/api/auth/csrf", as: CsrfResponse.self).csrfToken
         var request = try http.request("POST", "/api/auth/signout")

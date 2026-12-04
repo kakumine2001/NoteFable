@@ -73,18 +73,74 @@ final class NoteEditorPoolPolicyTests: XCTestCase {
 
     func testWarmupPolicyRunsInParallelWithPersistedCookieAndWaitsOnFirstInstallOrSignOut() {
         // 首次安装无身份 Cookie：等待列表拿到身份后再预热。
-        XCTAssertFalse(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: false, identitySettled: false, identityChanges: 0))
-        XCTAssertTrue(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: true, hasIdentityCookie: true, identitySettled: true, identityChanges: 0))
+        XCTAssertFalse(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: false, identitySettled: false, awaitingNewIdentity: false))
+        XCTAssertTrue(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: true, hasIdentityCookie: true, identitySettled: true, awaitingNewIdentity: false))
 
         // 已有持久化有效 Cookie 的冷启动：与页面列表并行预热。
-        XCTAssertTrue(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: true, identitySettled: false, identityChanges: 0))
+        XCTAssertTrue(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: true, identitySettled: false, awaitingNewIdentity: false))
 
-        // 登录成功后 IdentityGate 已 settled：可并行预热。
-        XCTAssertTrue(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: true, identitySettled: true, identityChanges: 1))
+        // 登录成功后（awaitingNewIdentity == false）：可并行预热。
+        XCTAssertTrue(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: true, identitySettled: false, awaitingNewIdentity: false))
+        XCTAssertTrue(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: true, identitySettled: true, awaitingNewIdentity: false))
 
-        // 退出登录 / 删除账号后：旧 notefable_device 仍在 jar 中且 IdentityGate 已重置 -> 必须等列表拿到新匿名身份。
-        XCTAssertFalse(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: true, identitySettled: false, identityChanges: 1))
-        XCTAssertTrue(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: true, hasIdentityCookie: true, identitySettled: true, identityChanges: 1))
+        // 退出登录 / 删除账号后（含离线退出后冷启动重启）：旧 notefable_device 仍在 jar 中，
+        // 必须等 IdentityGate 放行拿到新匿名身份且列表读完后再预热。
+        XCTAssertFalse(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: true, identitySettled: false, awaitingNewIdentity: true))
+        XCTAssertFalse(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: true, hasIdentityCookie: true, identitySettled: false, awaitingNewIdentity: true))
+        XCTAssertFalse(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: false, hasIdentityCookie: true, identitySettled: true, awaitingNewIdentity: true))
+        XCTAssertTrue(NoteEmbedWarmupPolicy.canPrewarm(notesLoaded: true, hasIdentityCookie: true, identitySettled: true, awaitingNewIdentity: true))
+    }
+
+    func testStoreMatchesExpectedVerifiesLiveIdentityFingerprintAndAiConsent() {
+        let device = cookie(name: "notefable_device", value: "dev-1")
+        let fp = NoteEmbedIdentityCookies.identityFingerprint([device])
+
+        // 身份与同意 Cookie 都一致。
+        XCTAssertTrue(NoteEmbedIdentityCookies.storeMatchesExpected(
+            storeCookies: [(name: "notefable_device", value: "dev-1")],
+            expectedIdentityFingerprint: fp,
+            aiConsentCookieName: AiConsentDefaults.cookieName,
+            aiConsentGranted: true
+        ))
+        // WebView 内部 Set-Cookie 覆盖为另一个匿名身份 -> 不匹配，必须重同步。
+        XCTAssertFalse(NoteEmbedIdentityCookies.storeMatchesExpected(
+            storeCookies: [(name: "notefable_device", value: "dev-other")],
+            expectedIdentityFingerprint: fp,
+            aiConsentCookieName: AiConsentDefaults.cookieName,
+            aiConsentGranted: true
+        ))
+        // WebView 存储被清空 -> 不匹配。
+        XCTAssertFalse(NoteEmbedIdentityCookies.storeMatchesExpected(
+            storeCookies: [],
+            expectedIdentityFingerprint: fp,
+            aiConsentCookieName: AiConsentDefaults.cookieName,
+            aiConsentGranted: true
+        ))
+        // AI 同意状态不一致（期望拒绝但 store 缺少 denied Cookie，或期望同意但 store 残留 denied Cookie）。
+        XCTAssertFalse(NoteEmbedIdentityCookies.storeMatchesExpected(
+            storeCookies: [(name: "notefable_device", value: "dev-1")],
+            expectedIdentityFingerprint: fp,
+            aiConsentCookieName: AiConsentDefaults.cookieName,
+            aiConsentGranted: false
+        ))
+        XCTAssertTrue(NoteEmbedIdentityCookies.storeMatchesExpected(
+            storeCookies: [
+                (name: "notefable_device", value: "dev-1"),
+                (name: AiConsentDefaults.cookieName, value: "denied"),
+            ],
+            expectedIdentityFingerprint: fp,
+            aiConsentCookieName: AiConsentDefaults.cookieName,
+            aiConsentGranted: false
+        ))
+        XCTAssertFalse(NoteEmbedIdentityCookies.storeMatchesExpected(
+            storeCookies: [
+                (name: "notefable_device", value: "dev-1"),
+                (name: AiConsentDefaults.cookieName, value: "denied"),
+            ],
+            expectedIdentityFingerprint: fp,
+            aiConsentCookieName: AiConsentDefaults.cookieName,
+            aiConsentGranted: true
+        ))
     }
 
     func testPoolPolicyKeepsParkedWebViewDuringBackgroundGraceAndReleasesAfterExpiry() {
@@ -158,13 +214,40 @@ final class NoteEditorPoolPolicyTests: XCTestCase {
         XCTAssertTrue(policy.onForeground(nowMs: 31 * 60_000, isParked: true, hasWebView: true, anyAiBusy: false))
     }
 
-    func testCookieSyncTrackerDetectsMatchAndInvalidation() {
+    func testPoolPolicyDefersIdentityRebuildWhileAiBusyUntilIdleAndParked() {
+        var policy = NoteEditorPoolPolicy()
+        policy.onActivated()
+        policy.onIdentityMismatchWhileBusy()
+        XCTAssertTrue(policy.pendingIdentityRebuild)
+
+        // 重新切页 / 打开编辑页时不得清掉待重建标记，离开编辑页时若仍在生成也不得销毁。
+        policy.onActivated()
+        XCTAssertTrue(policy.pendingIdentityRebuild)
+        XCTAssertFalse(policy.shouldDestroyOnPark(anyAiBusy: true))
+
+        // 停靠且 AI 仍在跑：定时器与回前台都不销毁。
+        policy.onParked(nowMs: 1_000)
+        XCTAssertFalse(policy.shouldDestroyOnTimer(nowMs: 2_000, isParked: true, hasWebView: true, anyAiBusy: true))
+        XCTAssertFalse(policy.onForeground(nowMs: 2_000, isParked: true, hasWebView: true, anyAiBusy: true))
+
+        // AI 一旦结束：停靠定时器或回前台或停靠动作立刻销毁重建。
+        XCTAssertTrue(policy.shouldDestroyOnPark(anyAiBusy: false))
+        XCTAssertEqual(policy.nextParkedTimeoutMs(nowMs: 2_000, anyAiBusy: false), 0)
+        XCTAssertTrue(policy.shouldDestroyOnTimer(nowMs: 2_000, isParked: true, hasWebView: true, anyAiBusy: false))
+        XCTAssertTrue(policy.onForeground(nowMs: 2_000, isParked: true, hasWebView: true, anyAiBusy: false))
+
+        policy.onDestroyed()
+        XCTAssertFalse(policy.pendingIdentityRebuild)
+    }
+
+    func testCookieSyncTrackerRequiresBothSnapshotAndLiveStoreMatch() {
         var tracker = EmbedCookieSyncTracker()
-        XCTAssertFalse(tracker.isSynced("snap-a"))
+        XCTAssertFalse(tracker.isSynced("snap-a", storeMatchesExpected: true))
         tracker.markSynced("snap-a")
-        XCTAssertTrue(tracker.isSynced("snap-a"))
-        XCTAssertFalse(tracker.isSynced("snap-b"))
+        XCTAssertTrue(tracker.isSynced("snap-a", storeMatchesExpected: true))
+        XCTAssertFalse(tracker.isSynced("snap-a", storeMatchesExpected: false))
+        XCTAssertFalse(tracker.isSynced("snap-b", storeMatchesExpected: true))
         tracker.invalidate()
-        XCTAssertFalse(tracker.isSynced("snap-a"))
+        XCTAssertFalse(tracker.isSynced("snap-a", storeMatchesExpected: true))
     }
 }

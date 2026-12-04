@@ -63,8 +63,12 @@ class ApiException(
  * NoteFableApi 共用的 HTTP 部分：三个 OkHttp 客户端（普通、流式、上传）、JSON 请求和错误转换。
  * 拆出来是为了让各个接口文件（聊天、笔记、搜索……）都能用同一套，而不是都往 NoteFableApi 里加。
  */
-internal class NoteFableHttp(private val baseUrl: String, cookieJar: CookieJar) {
-    val identityGate = IdentityGate(baseUrl.toHttpUrl().host)
+internal class NoteFableHttp(
+    private val baseUrl: String,
+    cookieJar: CookieJar,
+    pendingIdentity: PendingIdentityStore = InMemoryPendingIdentityStore(),
+) {
+    val identityGate = IdentityGate(baseUrl.toHttpUrl().host, pendingIdentity)
 
     val client: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)

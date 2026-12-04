@@ -1,6 +1,7 @@
 package com.kakumine.notefable.ui
 
 import android.annotation.SuppressLint
+import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -170,9 +171,8 @@ internal fun ProposalPreviewScreen(
                                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                                         if (webViewRef !== view) return true
                                         webViewRef = null
-                                        view.stopLoading()
-                                        view.destroy()
                                         loaded = false
+                                        // 交给 key(generation) 的 onRelease 统一摘除并销毁，避免对仍附着的视图重复 destroy。
                                         generation++
                                         return true
                                     }
@@ -190,6 +190,7 @@ internal fun ProposalPreviewScreen(
                         },
                         onRelease = { view ->
                             if (webViewRef === view) webViewRef = null
+                            (view.parent as? ViewGroup)?.removeView(view)
                             view.stopLoading()
                             view.destroy()
                         },

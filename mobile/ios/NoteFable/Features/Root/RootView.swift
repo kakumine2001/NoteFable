@@ -205,6 +205,9 @@ struct RootView: View {
         #if DEBUG
         if FixtureLaunch.current != nil { return }
         #endif
+        // 不依赖兄弟 `.onChange(of: scenePhase)` 与 `.onChange(of: warmKey)` 的执行顺序：先做一次幂等的前台对账，
+        // 若后台宽限期已过先销毁旧壳，再进入下面的预热逻辑。
+        noteEditorPool.onForeground()
         app.notes.preloadList()
         if app.notes.state.loaded {
             noteEditorPool.invalidateParkedIfIdentityCookiesChanged(app: app)
@@ -215,7 +218,7 @@ struct RootView: View {
             notesLoaded: app.notes.state.loaded,
             hasIdentityCookie: hasIdentityCookie,
             identitySettled: app.api.identityGate.isSettled,
-            identityChanges: app.identityGeneration
+            awaitingNewIdentity: app.api.identityGate.isAwaitingNewIdentity
         ) else { return }
         noteEditorPool.prewarm(
             app: app, router: router, appIcon: app.appIcon.icon, language: app.language.uiLocale,

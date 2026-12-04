@@ -263,14 +263,17 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     DisposableEffect(app, activity, noteEmbedHost) {
         val callbacks = object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) {
-                if (NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(level)) {
-                    activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure() }
+                val pressure = NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(level)
+                if (BuildConfig.DEBUG) android.util.Log.d("NoteEmbedWarmup", "onTrimMemory level=$level pressure=$pressure")
+                if (pressure) {
+                    activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure("trim($level)") }
                 }
             }
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
             @Deprecated("Deprecated in Java")
             override fun onLowMemory() {
-                activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure() }
+                if (BuildConfig.DEBUG) android.util.Log.d("NoteEmbedWarmup", "onLowMemory")
+                activity.runOnUiThread { noteEmbedHost.releaseForMemoryPressure("onLowMemory") }
             }
         }
         app.registerComponentCallbacks(callbacks)
@@ -325,13 +328,13 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                 notesLoaded = notes.loaded,
                 hasIdentityCookie = hasIdentityCookie,
                 identitySettled = app.api.identityGate.isSettled,
-                identityChanges = identityTick,
+                awaitingNewIdentity = app.api.identityGate.isAwaitingNewIdentity,
             )
         ) {
             return@LaunchedEffect
         }
         noteEmbedHost.prewarm(activity, warmTheme, warmBackground, warmUrl, BuildConfig.BASE_URL, app.cookieJar)
-        if (notes.loaded && recentPages.isNotEmpty()) noteEmbedHost.prefetch(recentPages)
+        if (notes.loaded && recentPages.isNotEmpty()) noteEmbedHost.prefetch(recentPages, BuildConfig.BASE_URL, app.cookieJar)
     }
     val downloadNoteFile = rememberNoteFileDownloader(app.api)
     // 回答"…"的"下载对话"的保存位置选择器：在根上注册，选择器开着时进程被杀后结果也有人接。

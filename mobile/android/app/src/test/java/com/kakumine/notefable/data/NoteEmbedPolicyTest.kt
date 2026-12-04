@@ -47,16 +47,25 @@ class NoteEmbedPolicyTest {
     }
 
     @Test
-    fun `identity fingerprint is stable across order and changes when identity cookie rotates`() {
+    fun `identity fingerprint matches CookieManager header format and detects rotation`() {
         assertNull(NoteEmbedIdentityCookies.identityFingerprint(listOf(cookie("authjs.csrf-token", "csrf"))))
+        assertNull(NoteEmbedIdentityCookies.identityFingerprintFromHeader(null))
+        assertNull(NoteEmbedIdentityCookies.identityFingerprintFromHeader("authjs.csrf-token=abc; foo=bar"))
+
         val a = cookie("notefable_device", "dev-1")
         val b = cookie("__Secure-authjs.session-token", "sess-1")
         val c = cookie("authjs.csrf-token", "ignored")
         val fp1 = NoteEmbedIdentityCookies.identityFingerprint(listOf(a, b, c))
         val fp2 = NoteEmbedIdentityCookies.identityFingerprint(listOf(b, a))
+        val fromHeader = NoteEmbedIdentityCookies.identityFingerprintFromHeader(
+            "authjs.csrf-token=ignored; notefable_device=dev-1; __Secure-authjs.session-token=sess-1",
+        )
         assertEquals(fp1, fp2)
+        assertEquals(fp1, fromHeader)
 
-        val rotated = NoteEmbedIdentityCookies.identityFingerprint(listOf(cookie("notefable_device", "dev-2"), b))
+        val rotated = NoteEmbedIdentityCookies.identityFingerprintFromHeader(
+            "notefable_device=dev-minted; __Secure-authjs.session-token=sess-1",
+        )
         assertNotEquals(fp1, rotated)
     }
 
@@ -76,14 +85,14 @@ class NoteEmbedPolicyTest {
     }
 
     @Test
-    fun `warmup policy runs in parallel for returning cookies but waits on first install and post sign-out`() {
+    fun `warmup policy runs in parallel for returning cookies and waits on first install or persisted sign-out flag`() {
         // 首次安装没有身份 Cookie：绝不在列表回来前预热，避免 WebView 另建匿名身份。
         assertFalse(
             NoteEmbedWarmupPolicy.canPrewarm(
                 notesLoaded = false,
                 hasIdentityCookie = false,
                 identitySettled = false,
-                identityChanges = 0,
+                awaitingNewIdentity = false,
             ),
         )
         // 首次安装列表读完并拿到 Cookie 后开始预热。
@@ -92,7 +101,7 @@ class NoteEmbedPolicyTest {
                 notesLoaded = true,
                 hasIdentityCookie = true,
                 identitySettled = true,
-                identityChanges = 0,
+                awaitingNewIdentity = false,
             ),
         )
         // 已有持久化有效 Cookie 的冷启动（匿名或已登录）：不等列表，与 GET /api/pages 并行预热。
@@ -101,34 +110,33 @@ class NoteEmbedPolicyTest {
                 notesLoaded = false,
                 hasIdentityCookie = true,
                 identitySettled = false,
-                identityChanges = 0,
+                awaitingNewIdentity = false,
             ),
         )
-        // 登录成功后 IdentityGate 已 settled：可并行预热。
-        assertTrue(
-            NoteEmbedWarmupPolicy.canPrewarm(
-                notesLoaded = false,
-                hasIdentityCookie = true,
-                identitySettled = true,
-                identityChanges = 1,
-            ),
-        )
-        // 退出登录 / 删除账号后：旧的账号关联 notefable_device 仍在 jar 里，IdentityGate 已重置 -> 必须等列表拿到新匿名身份。
+        // 退出登录 / 删除账号后（含离线退出后杀进程重启）：awaitingNewIdentity 为 true，必须等闸门 settled 且列表回来。
         assertFalse(
             NoteEmbedWarmupPolicy.canPrewarm(
                 notesLoaded = false,
                 hasIdentityCookie = true,
                 identitySettled = false,
-                identityChanges = 1,
+                awaitingNewIdentity = true,
             ),
         )
-        // 退出登录后新匿名身份的列表回来：允许预热。
+        assertFalse(
+            NoteEmbedWarmupPolicy.canPrewarm(
+                notesLoaded = true,
+                hasIdentityCookie = true,
+                identitySettled = false,
+                awaitingNewIdentity = true,
+            ),
+        )
+        // 闸门 settled 且拿到新身份的列表后，允许预热（即使标记尚未被读取前刷新也放行，通常此时标记已清零）。
         assertTrue(
             NoteEmbedWarmupPolicy.canPrewarm(
                 notesLoaded = true,
                 hasIdentityCookie = true,
                 identitySettled = true,
-                identityChanges = 1,
+                awaitingNewIdentity = true,
             ),
         )
     }
@@ -195,14 +203,35 @@ class NoteEmbedPolicyTest {
         assertFalse(policy.releaseWhenIdle)
     }
 
+    @Test
+    fun `pool policy defers identity mismatch rebuild while busy and survives activation until park`() {
+        val policy = NoteEmbedPoolPolicy()
+        policy.onParked(nowMs = 0L)
+        policy.onIdentityMismatchWhileBusy()
+        assertTrue(policy.pendingIdentityRebuild)
+
+        // 后台 AI 还在跑时，即使打开编辑器（onActivated）也不丢掉待重建标记，离开时仍为 busy 不销毁。
+        policy.onActivated()
+        assertTrue(policy.pendingIdentityRebuild)
+        assertFalse(policy.shouldDestroyOnPark(anyAiBusy = true))
+
+        // 回到停靠状态且 AI 任务结束：立即销毁重建。
+        assertTrue(policy.shouldDestroyOnPark(anyAiBusy = false))
+        assertEquals(0L, policy.nextParkedTimeoutMs(1_000L, anyAiBusy = false))
+        assertTrue(policy.shouldDestroyOnTimer(1_000L, isParked = true, hasWebView = true, anyAiBusy = false))
+
+        policy.onDestroyed()
+        assertFalse(policy.pendingIdentityRebuild)
+    }
+
     @Suppress("DEPRECATION")
     @Test
-    fun `pool policy releases parked WebView on memory pressure and ignores TRIM_MEMORY_UI_HIDDEN`() {
+    fun `pool policy ignores UI_HIDDEN and BACKGROUND trim levels and releases on real memory pressure`() {
         assertFalse(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
         assertFalse(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertFalse(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
         assertTrue(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
         assertTrue(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL))
-        assertTrue(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
         assertTrue(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_MODERATE))
         assertTrue(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
 
@@ -225,13 +254,16 @@ class NoteEmbedPolicyTest {
     }
 
     @Test
-    fun `cookie sync tracker detects matching snapshots and invalidation`() {
+    fun `cookie sync tracker requires both snapshot and live WebView identity cookies to match`() {
         val tracker = EmbedCookieSyncTracker()
-        assertFalse(tracker.isSynced("snap-a"))
+        assertFalse(tracker.isSynced("snap-a", "notefable_device=dev-1", "notefable_device=dev-1"))
         tracker.markSynced("snap-a")
-        assertTrue(tracker.isSynced("snap-a"))
-        assertFalse(tracker.isSynced("snap-b"))
+        assertTrue(tracker.isSynced("snap-a", "notefable_device=dev-1", "notefable_device=dev-1"))
+        // WebView 内部请求收到了服务端新签发的匿名 Cookie，即使 jar 快照未变也不得跳过同步。
+        assertFalse(tracker.isSynced("snap-a", "notefable_device=dev-minted", "notefable_device=dev-1"))
+        assertFalse(tracker.isSynced("snap-a", null, "notefable_device=dev-1"))
+        assertFalse(tracker.isSynced("snap-b", "notefable_device=dev-1", "notefable_device=dev-1"))
         tracker.invalidate()
-        assertFalse(tracker.isSynced("snap-a"))
+        assertFalse(tracker.isSynced("snap-a", "notefable_device=dev-1", "notefable_device=dev-1"))
     }
 }
