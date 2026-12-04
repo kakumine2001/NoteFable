@@ -265,6 +265,7 @@
 "answer_copied" = "Kopyalandı";
 "answer_copy_failed" = "Kopyalanamadı. Metni seçip elle kopyalayın.";
 "image_download" = "Görseli indir";
+"image_open" = "Görseli aç";
 "generated_image" = "Oluşturulan görsel";
 "ai_reply" = "Yapay zekâ yanıtı";
 "proposal_report" = "Yapay zekâ içeriğini bildir";

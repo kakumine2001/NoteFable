@@ -62,6 +62,7 @@
     <string name="answer_copied">Kopiert</string>
     <string name="answer_copy_failed">Kopieren fehlgeschlagen. Markiere stattdessen den Text und kopiere ihn manuell.</string>
     <string name="image_download">Bild herunterladen</string>
+    <string name="image_open">Bild öffnen</string>
     <string name="generated_image">Erstelltes Bild</string>
     <string name="ai_reply">KI-Antwort</string>
     <string name="proposal_report">KI-Inhalt melden</string>

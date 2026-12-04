@@ -210,6 +210,7 @@ export const id: Record<string, string> = {
   "Download": "Unduh",
   "Download conversation": "Unduh percakapan",
   "Download image": "Unduh gambar",
+  "Open image": "Buka gambar",
   "Downloading…": "Mengunduh…",
   "Drag image to reposition": "Seret gambar untuk mengatur posisi",
   "Drag the photo to reposition it.": "Seret foto untuk mengatur posisinya.",

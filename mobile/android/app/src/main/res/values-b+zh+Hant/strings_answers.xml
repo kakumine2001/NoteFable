@@ -63,6 +63,7 @@
     <string name="answer_copied">已複製</string>
     <string name="answer_copy_failed">無法複製，請選中文字後手動複製。</string>
     <string name="image_download">下載圖片</string>
+    <string name="image_open">開啟圖片</string>
     <string name="generated_image">生成的圖片</string>
     <string name="ai_reply">AI 回覆</string>
     <string name="proposal_report">報告 AI 內容</string>

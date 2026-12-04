@@ -62,6 +62,7 @@
     <string name="answer_copied">已复制</string>
     <string name="answer_copy_failed">无法复制，请选中文字后手动复制。</string>
     <string name="image_download">下载图片</string>
+    <string name="image_open">打开图片</string>
     <string name="generated_image">生成的图片</string>
     <string name="ai_reply">AI 回复</string>
     <string name="proposal_report">报告 AI 内容</string>

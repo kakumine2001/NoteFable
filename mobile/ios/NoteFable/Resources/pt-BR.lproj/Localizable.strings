@@ -265,6 +265,7 @@
 "answer_copied" = "Copiado";
 "answer_copy_failed" = "Não foi possível copiar. Selecione o texto e copie manualmente.";
 "image_download" = "Baixar imagem";
+"image_open" = "Abrir imagem";
 "generated_image" = "Imagem gerada";
 "ai_reply" = "Resposta da IA";
 "proposal_report" = "Reportar conteúdo de IA";

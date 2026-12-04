@@ -164,6 +164,7 @@ export const ja: Record<string, string> = {
   "Download": "ダウンロード",
   "Download conversation": "会話をダウンロード",
   "Download image": "画像をダウンロード",
+  "Open image": "画像を開く",
   "Downloading…": "ダウンロード中…",
   "Drag image to reposition": "画像をドラッグして位置を調整",
   "Drag the photo to reposition it.": "写真をドラッグして位置を調整してください。",

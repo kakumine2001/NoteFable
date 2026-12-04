@@ -210,6 +210,7 @@ export const ptBR: Record<string, string> = {
   "Download": "Baixar",
   "Download conversation": "Baixar conversa",
   "Download image": "Baixar imagem",
+  "Open image": "Abrir imagem",
   "Downloading…": "Baixando…",
   "Drag image to reposition": "Arraste a imagem para reposicionar",
   "Drag the photo to reposition it.": "Arraste a foto para reposicioná-la.",

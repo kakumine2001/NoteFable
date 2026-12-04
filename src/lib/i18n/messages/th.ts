@@ -210,6 +210,7 @@ export const th: Record<string, string> = {
   "Download": "ดาวน์โหลด",
   "Download conversation": "ดาวน์โหลดการสนทนา",
   "Download image": "ดาวน์โหลดรูปภาพ",
+  "Open image": "เปิดรูปภาพ",
   "Downloading…": "กำลังดาวน์โหลด…",
   "Drag image to reposition": "ลากรูปภาพเพื่อจัดตำแหน่ง",
   "Drag the photo to reposition it.": "ลากรูปภาพเพื่อจัดตำแหน่ง",

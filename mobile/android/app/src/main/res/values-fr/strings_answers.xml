@@ -62,6 +62,7 @@
     <string name="answer_copied">Copié</string>
     <string name="answer_copy_failed">Impossible de copier. Sélectionnez le texte et copiez-le manuellement.</string>
     <string name="image_download">Télécharger l’image</string>
+    <string name="image_open">Ouvrir l’image</string>
     <string name="generated_image">Image générée</string>
     <string name="ai_reply">Réponse de l’IA</string>
     <string name="proposal_report">Signaler un contenu d’IA</string>

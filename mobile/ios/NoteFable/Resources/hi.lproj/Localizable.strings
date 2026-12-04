@@ -265,6 +265,7 @@
 "answer_copied" = "कॉपी हो गया";
 "answer_copy_failed" = "कॉपी नहीं हो सका। कृपया टेक्स्ट चुनकर स्वयं कॉपी करें।";
 "image_download" = "इमेज डाउनलोड करें";
+"image_open" = "इमेज खोलें";
 "generated_image" = "बनाई गई इमेज";
 "ai_reply" = "AI का जवाब";
 "proposal_report" = "AI सामग्री की रिपोर्ट करें";

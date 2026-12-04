@@ -210,6 +210,7 @@ export const de: Record<string, string> = {
   "Download": "Herunterladen",
   "Download conversation": "Unterhaltung herunterladen",
   "Download image": "Bild herunterladen",
+  "Open image": "Bild öffnen",
   "Downloading…": "Wird heruntergeladen…",
   "Drag image to reposition": "Bild ziehen, um den Ausschnitt anzupassen",
   "Drag the photo to reposition it.": "Ziehe das Foto, um den Ausschnitt anzupassen.",

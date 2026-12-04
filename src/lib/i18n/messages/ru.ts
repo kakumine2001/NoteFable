@@ -210,6 +210,7 @@ export const ru: Record<string, string> = {
   "Download": "Скачать",
   "Download conversation": "Скачать диалог",
   "Download image": "Скачать изображение",
+  "Open image": "Открыть изображение",
   "Downloading…": "Скачивание…",
   "Drag image to reposition": "Перетащите изображение, чтобы изменить положение",
   "Drag the photo to reposition it.": "Перетащите фото, чтобы выровнять кадр.",

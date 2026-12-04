@@ -265,6 +265,7 @@
 "answer_copied" = "已複製";
 "answer_copy_failed" = "無法複製，請選中文字後手動複製。";
 "image_download" = "下載圖片";
+"image_open" = "開啟圖片";
 "generated_image" = "生成的圖片";
 "ai_reply" = "AI 回覆";
 "proposal_report" = "報告 AI 內容";

@@ -210,6 +210,7 @@ export const tr: Record<string, string> = {
   "Download": "İndir",
   "Download conversation": "Konuşmayı indir",
   "Download image": "Görseli indir",
+  "Open image": "Görseli aç",
   "Downloading…": "İndiriliyor…",
   "Drag image to reposition": "Konumu ayarlamak için görseli sürükleyin",
   "Drag the photo to reposition it.": "Konumunu ayarlamak için fotoğrafı sürükleyin.",

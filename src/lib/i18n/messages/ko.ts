@@ -210,6 +210,7 @@ export const ko: Record<string, string> = {
   "Download": "다운로드",
   "Download conversation": "대화 다운로드",
   "Download image": "이미지 다운로드",
+  "Open image": "이미지 열기",
   "Downloading…": "다운로드 중…",
   "Drag image to reposition": "이미지를 드래그하여 위치 조정",
   "Drag the photo to reposition it.": "사진을 드래그하여 위치를 조정하세요.",

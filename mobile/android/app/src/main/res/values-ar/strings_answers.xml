@@ -62,6 +62,7 @@
     <string name="answer_copied">تم النسخ</string>
     <string name="answer_copy_failed">تعذّر النسخ. حدّد النص وانسخه يدوياً.</string>
     <string name="image_download">تنزيل الصورة</string>
+    <string name="image_open">فتح الصورة</string>
     <string name="generated_image">صورة مُنشأة</string>
     <string name="ai_reply">رد الذكاء الاصطناعي</string>
     <string name="proposal_report">الإبلاغ عن محتوى الذكاء الاصطناعي</string>

@@ -62,6 +62,7 @@
     <string name="answer_copied">Đã sao chép</string>
     <string name="answer_copy_failed">Không thể sao chép. Hãy bôi đen văn bản để sao chép thủ công.</string>
     <string name="image_download">Tải hình ảnh xuống</string>
+    <string name="image_open">Mở hình ảnh</string>
     <string name="generated_image">Hình ảnh đã tạo</string>
     <string name="ai_reply">Câu trả lời của AI</string>
     <string name="proposal_report">Báo cáo nội dung AI</string>

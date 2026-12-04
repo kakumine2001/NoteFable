@@ -210,6 +210,7 @@ export const vi: Record<string, string> = {
   "Download": "Tải xuống",
   "Download conversation": "Tải xuống cuộc trò chuyện",
   "Download image": "Tải hình ảnh xuống",
+  "Open image": "Mở hình ảnh",
   "Downloading…": "Đang tải xuống…",
   "Drag image to reposition": "Kéo hình ảnh để căn chỉnh vị trí",
   "Drag the photo to reposition it.": "Kéo ảnh để căn chỉnh vị trí.",
