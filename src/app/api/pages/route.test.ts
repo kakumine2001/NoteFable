@@ -77,3 +77,19 @@ it("returns page: null when the included page does not exist, is trashed, belong
   expect(db.readOwnedPage).not.toHaveBeenCalled();
   expect(await invalid.json()).toEqual({ pages: [], groups: [], kinds: PAGE_KIND_FEATURES, page: null });
 });
+
+it("still returns the list with page: null when reading the included page fails", async () => {
+  db.pages.mockResolvedValue([{ id: "w1", kind: "whiteboard", title: "Board", version: 3 }]);
+  db.readOwnedPage.mockRejectedValue(new Error("db down"));
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const response = await GET(new Request("http://localhost/api/pages?include=w1"));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    pages: [{ id: "w1", kind: "whiteboard", title: "Board", version: 3 }],
+    groups: [],
+    kinds: PAGE_KIND_FEATURES,
+    page: null,
+  });
+  expect(logged).toHaveBeenCalled();
+  logged.mockRestore();
+});

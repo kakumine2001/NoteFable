@@ -36,7 +36,13 @@ export async function GET(request: Request) {
         select: PAGE_SUMMARY_SELECT,
       }),
       prisma.noteGroup.findMany({ where: { userId: user.id }, orderBy: [{ position: "asc" }, { createdAt: "asc" }], select: { id: true, name: true, position: true } }),
-      includeId ? readOwnedPage(user.id, includeId) : Promise.resolve(null),
+      // 同梱ページの読み込み失敗で一覧まで失敗させない：page: null で返し、クライアントは GET /api/pages/:id で読み直す。
+      includeId
+        ? readOwnedPage(user.id, includeId).catch((error: unknown) => {
+            console.error("Could not read the page included with the page list", error);
+            return null;
+          })
+        : Promise.resolve(null),
     ]);
     // kinds は種類ごとに使える機能の表（PAGE_KIND_FEATURES）。Android / iOS はこれで分区・新規作成のメニュー・ページのメニューを決める
     // （網頁は同じ表を直接読む）。サーバーを更新すれば、アプリを出し直さなくても開関が三端そろって切り替わる。

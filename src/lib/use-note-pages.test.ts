@@ -1758,6 +1758,8 @@ describe("useNotePages instant switching & prefetch", () => {
           ? Promise.reject(new Error("Network down"))
           : Promise.resolve(jsonResponse({ pages: [makeSummary(pageA1)], groups: [], page: pageA1 }));
       }
+      // The list-only fallback after a failed combined request fails too while the network is down.
+      if (url === "/api/pages") return Promise.reject(new Error("Network down"));
       return Promise.reject(new Error(`unexpected ${url}`));
     }));
     const hookFail = hookRuntime.mount(() => useNotePages(true));
@@ -1770,6 +1772,80 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     expect(hookFail.current.error).toBe("");
     expect(hookFail.current.activeId).toBe("a");
+
+    // 5. Only the combined request fails (e.g. response too large): falls back to the list alone, then opens the page as main does.
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=a");
+    const callsFallback: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      callsFallback.push(url);
+      if (url === "/api/pages?include=a") return Promise.reject(new Error("Too large"));
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA1)], groups: [] }));
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: pageA1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hookFallback = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(callsFallback).toEqual(["/api/pages?include=a", "/api/pages", "/api/pages/a"]);
+    expect(hookFallback.current.error).toBe("");
+    expect(hookFallback.current.activeId).toBe("a");
+  });
+
+  it("does not idle-preload after the Workspace was used, and reloads a preloaded list that went stale before first use", async () => {
+    createFakeBrowser("https://app.notefable.com/app");
+    const pageA = makePage("a", "Alpha", 1);
+    const pageB = makePage("b", "Beta", 1);
+    let listCalls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") {
+        listCalls += 1;
+        if (listCalls === 1) return Promise.reject(new Error("Network down"));
+        if (listCalls === 2) return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA), makeSummary(pageB)], groups: [] }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    // 1. A visible load failed; back in Chat the idle preload must not run (it would load the list under the stale error banner).
+    markIdentityEstablished();
+    let enabled = true;
+    const hook = hookRuntime.mount(() => useNotePages(enabled));
+    await flushMicrotasks();
+    expect(hook.current.error).toBe("Network down");
+    enabled = false;
+    hook.rerender();
+    await hook.current.preloadList();
+    await flushMicrotasks();
+    expect(listCalls).toBe(1);
+    // Re-entering the Workspace loads as on main and clears the error.
+    enabled = true;
+    hook.rerender();
+    await flushMicrotasks();
+    expect(listCalls).toBe(2);
+    expect(hook.current.error).toBe("");
+    expect(hook.current.pages.map((p) => p.id)).toEqual(["a"]);
+
+    // 2. A list preloaded long before the first Workspace entry is discarded and loaded fresh.
+    hookRuntime.reset();
+    resetWebIdentityForTests();
+    markIdentityEstablished();
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValue(1_000_000);
+    enabled = false;
+    const hook2 = hookRuntime.mount(() => useNotePages(enabled));
+    await hook2.current.preloadList();
+    await flushMicrotasks();
+    expect(listCalls).toBe(3);
+    now.mockReturnValue(1_000_000 + 6 * 60_000);
+    enabled = true;
+    hook2.rerender();
+    await flushMicrotasks();
+    expect(listCalls).toBe(4);
+    expect(hook2.current.listLoading).toBe(false);
+    expect(hook2.current.pages.map((p) => p.id).sort()).toEqual(["a", "b"]);
+    now.mockRestore();
   });
 
   it("drops only an unused idle-preloaded list on cross-tab auth change and leaves a used workspace untouched", async () => {

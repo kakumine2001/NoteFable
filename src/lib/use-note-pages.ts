@@ -23,6 +23,8 @@ import { fmt, msg } from "@/lib/i18n/translate";
 
 const DRAFT_PREFIX = "notefable:page-draft:v1:";
 const VALID_PAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
+// 空き時間に先読みした一覧をそのまま使ってよい時間。これより古ければ、初めてワークスペースを開くときに捨てて main と同じく読み直す。
+const PRELOADED_LIST_MAX_AGE_MS = 5 * 60_000;
 const PREFETCH_HOVER_DELAY_MS = 65;
 const PREFETCH_FRESH_MS = 5000;
 const MAX_PREFETCHED = 20;
@@ -165,6 +167,7 @@ export function useNotePages(
   const workspaceUsed = useRef(enabled);
   const preloadInflight = useRef(false);
   const preloadEpoch = useRef(0);
+  const listLoadedAt = useRef(0);
   const navigation = useRef(0);
   const actionBusy = useRef(false);
   const displayedId = useRef<string | null>(null);
@@ -651,12 +654,21 @@ export function useNotePages(
           ? rawRequested
           : null;
       const includeSeq = includeId ? (invalidationSeq.current.get(includeId) ?? 0) : 0;
-      const data = await pageRequest(includeId ? `/api/pages?include=${encodeURIComponent(includeId)}` : "/api/pages");
+      let data: Awaited<ReturnType<typeof pageRequest>>;
+      try {
+        data = await pageRequest(includeId ? `/api/pages?include=${encodeURIComponent(includeId)}` : "/api/pages");
+      } catch (caught) {
+        if (!includeId) throw caught;
+        // まとめ取得だけが失敗する場合（本文が大きすぎる等）に Retry が同じ失敗を繰り返さないよう、一覧だけで 1 回やり直す
+        // （本文は main と同じく select が別に読む）。
+        data = await pageRequest("/api/pages");
+      }
       // 未使用の空き時間先読み中に別タブで認証状態が変わっていたら結果を破棄する。
       if (requestEpoch !== preloadEpoch.current) return;
       markIdentityEstablished(identityRev);
       data.pages = orderSync.current.reconcile(data.pages as NotePageSummary[], orderMark).sort(byPosition);
       loaded.current = true;
+      listLoadedAt.current = Date.now();
       const known = new Set<string>(data.pages.map((page: NotePageSummary) => page.id));
       const currentById = new Map(pagesRef.current.map((page) => [page.id, page]));
       const extra = createdWhileLoading.current
@@ -716,7 +728,8 @@ export function useNotePages(
 
   // チャット表示のまま最初の API 応答で識別子が確立した後の空き時間に、既存の初回一覧取得を前倒しで 1 回だけ呼ぶ。
   const preloadList = useCallback(async () => {
-    if (embedded || loaded.current || started.current || !hasEstablishedIdentity()) return;
+    // ワークスペースを一度使った後は先読みしない（失敗後の再読み込みは main と同じく load() が行い、エラー表示も load() が消す）。
+    if (embedded || workspaceUsed.current || loaded.current || started.current || !hasEstablishedIdentity()) return;
     started.current = true;
     preloadInflight.current = true;
     await runLoad(true);
@@ -744,11 +757,19 @@ export function useNotePages(
 
   useEffect(() => {
     if (!enabled) return;
+    const firstUse = !workspaceUsed.current;
     workspaceUsed.current = true;
     preloadInflight.current = false;
+    // 空き時間の先読みから時間が経っていたら、その一覧は使わず main と同じく開いた時点で読み直す（古い一覧を見せない）。
+    const stalePreload = firstUse && loaded.current && Date.now() - listLoadedAt.current > PRELOADED_LIST_MAX_AGE_MS &&
+      queues.current.size === 0 && displayedId.current === null && pendingId.current === null;
+    if (stalePreload) { loaded.current = false; started.current = false; }
     if (!loaded.current && !started.current) {
       started.current = true;
-      queueMicrotask(() => { void load(); });
+      queueMicrotask(() => {
+        if (stalePreload) { pagesRef.current = []; setPages([]); setGroups([]); }
+        void load();
+      });
       return;
     }
     if (!loaded.current && started.current) {

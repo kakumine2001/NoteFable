@@ -1,3 +1,4 @@
+import { isDataSaverConnection } from "@/lib/idle-preload";
 import { DEFAULT_LOCALE, localeFromTag, type Locale } from "@/lib/i18n/locale";
 import { pageKindFeatures, type PageKind } from "@/lib/page-kinds";
 
@@ -48,7 +49,8 @@ export function isPageEditorPreloaded(kind: PageKind): boolean {
 export function preloadPageEditor(kind: PageKind, locale?: Locale) {
   if (typeof window === "undefined") return;
   if (!pageKindFeatures(kind).editor) return;
-  if (kind === "note") {
+  // 省データ回線では辞書を先読みしない（開いたときにエディター自身が読む）。
+  if (kind === "note" && !isDataSaverConnection()) {
     const targetLocale = locale ?? resolveActiveLocale();
     // 英語辞書は @blocknote/core に同梱済みのため追加読み込み不要。非英語のみ辞書ローダーを動的 import して初期バンドルに載せない。
     if (targetLocale !== DEFAULT_LOCALE) {
