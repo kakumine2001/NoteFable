@@ -75,7 +75,7 @@ import { useNotePages } from "@/lib/use-note-pages";
 import { useAccount } from "@/lib/account-store";
 import { isTouchPrimaryDevice, planTouchEditorWarmupKinds, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
-import { accountIdentityKey, hasEstablishedIdentity, markIdentityEstablished, subscribeIdentityReady } from "@/lib/web-identity";
+import { accountIdentityKey, getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeIdentityReady } from "@/lib/web-identity";
 import { applyActivityEvent } from "@/lib/chat-activity";
 import { createUploadFile, formatUploadSize, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
@@ -219,20 +219,23 @@ export default function Home() {
       void prefetchList();
     }, { delayMs: 400, timeoutMs: 4000, fallbackDelayMs: 1200 });
   }, [workspaceView, splitActive, identityReady, prefetchList]);
-  // 絵文字ピッカー本体（+ 選択中の言語キーワード）は初回描画のあとの空き時間に先読みする（省データ回線はスキップ）。
-  useEffect(() => scheduleIdleTask(() => {
-    void preloadEmojiPicker(locale);
-  }, { delayMs: 800, timeoutMs: 5000, fallbackDelayMs: 1800 }), [locale]);
+  // 絵文字ピッカー本体（+ 選択中の言語キーワード）は初回描画と識別子確立が終わった空き時間に先読みする（省データ回線はスキップ）。
+  useEffect(() => {
+    if (!identityReady) return;
+    return scheduleIdleTask(() => {
+      void preloadEmojiPicker(locale);
+    }, { delayMs: 800, timeoutMs: 5000, fallbackDelayMs: 1800 });
+  }, [identityReady, locale]);
   // ノートエディター先読み後に言語を切り替えた場合も、新しい言語の BlockNote 辞書を先に読んでおく。
   useEffect(() => {
     if (isPageEditorPreloaded("note")) preloadPageEditor("note", locale);
   }, [locale]);
-  // タッチ端末（スマホ・タブレット）は行のホバー先読みが走らないため、ワークスペース表示中の空き時間に
+  // タッチ端末（スマホ・タブレット）は行のホバー先読みが走らないため、識別子確立後のワークスペース表示中の空き時間に
   // 実際に持っている種類（ホワイトボード・スライド・ノート）のエディターを 1 つずつ時間差で温める。
   const touchWarmupKey = useMemo(() => {
-    if ((workspaceView !== "pages" && !splitActive) || notes.listLoading) return "";
+    if (!identityReady || (workspaceView !== "pages" && !splitActive) || notes.listLoading) return "";
     return planTouchEditorWarmupKinds(notes.pages).join(",");
-  }, [workspaceView, splitActive, notes.listLoading, notes.pages]);
+  }, [identityReady, workspaceView, splitActive, notes.listLoading, notes.pages]);
   useEffect(() => {
     if (!touchWarmupKey || !isTouchPrimaryDevice()) return;
     const kinds = touchWarmupKey.split(",") as PageKind[];
@@ -1258,9 +1261,10 @@ export default function Home() {
     try {
       const startedAt = iconSync.mark();
       const organizationMark = organizationSync.current.mark();
+      const identityRev = getIdentityRevision();
       const response = await fetch("/api/sessions", { cache: "no-store" });
       if (!response.ok) return false;
-      markIdentityEstablished();
+      markIdentityEstablished(identityRev);
 
       const data = await readJsonObject(response);
       if (!Array.isArray(data.sessions)) return false;

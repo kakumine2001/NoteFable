@@ -3,9 +3,9 @@ import {
   accountIdentityKey,
   clearIdentityEstablished,
   consumeAuthRedirectPending,
+  getIdentityRevision,
   hasEstablishedIdentity,
   IDENTITY_CHANGE_STORAGE_KEY,
-  IDENTITY_READY_COOKIE,
   markAuthRedirectPending,
   markIdentityEstablished,
   notifyIdentityChanged,
@@ -14,33 +14,18 @@ import {
   subscribeIdentityReady,
 } from "./web-identity";
 
-function installFakeDom({ protocol = "https:", initialCookie = "" } = {}) {
-  const cookies = new Map<string, string>();
-  if (initialCookie) {
-    for (const part of initialCookie.split("; ")) {
-      const idx = part.indexOf("=");
-      if (idx > 0) cookies.set(part.slice(0, idx), part.slice(idx + 1));
-    }
-  }
+function installFakeDom() {
   const cookieWrites: string[] = [];
   const fakeDocument = {
     get cookie() {
-      return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+      return "";
     },
     set cookie(raw: string) {
       cookieWrites.push(raw);
-      const [pair, ...attrs] = raw.split("; ");
-      const idx = pair.indexOf("=");
-      if (idx <= 0) return;
-      const name = pair.slice(0, idx);
-      const value = pair.slice(idx + 1);
-      if (attrs.some((a) => a.toLowerCase() === "max-age=0")) cookies.delete(name);
-      else cookies.set(name, value);
     },
   };
   const listeners = new Map<string, Set<(event: Event) => void>>();
   const fakeWindow = {
-    location: { protocol },
     addEventListener: (type: string, cb: (event: Event) => void) => {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type)!.add(cb);
@@ -80,40 +65,44 @@ describe("web-identity", () => {
     vi.unstubAllGlobals();
   });
 
-  it("tracks established identity via memory and host-only cookie, and clears it on sign-out", () => {
+  it("tracks established identity strictly in memory without writing any cookie", () => {
     const { cookieWrites } = installFakeDom();
     const readySpy = vi.fn();
     const unsub = subscribeIdentityReady(readySpy);
 
     expect(hasEstablishedIdentity()).toBe(false);
 
-    markIdentityEstablished();
+    const rev = getIdentityRevision();
+    markIdentityEstablished(rev);
     expect(hasEstablishedIdentity()).toBe(true);
     expect(readySpy).toHaveBeenCalledTimes(1);
-    expect(cookieWrites.at(-1)).toContain(`${IDENTITY_READY_COOKIE}=1`);
-    expect(cookieWrites.at(-1)).toContain("Secure");
-    expect(cookieWrites.at(-1)).not.toContain("Domain=");
+    expect(cookieWrites).toEqual([]);
+
+    // Repeated call is idempotent and does not re-notify.
+    markIdentityEstablished(rev);
+    expect(readySpy).toHaveBeenCalledTimes(1);
 
     clearIdentityEstablished();
     expect(hasEstablishedIdentity()).toBe(false);
     expect(readySpy).toHaveBeenCalledTimes(2);
-    expect(cookieWrites.at(-1)).toContain("Max-Age=0");
+    expect(cookieWrites).toEqual([]);
+
+    // A stale response started before clearIdentityEstablished() cannot re-mark identity established.
+    markIdentityEstablished(rev);
+    expect(hasEstablishedIdentity()).toBe(false);
+    expect(readySpy).toHaveBeenCalledTimes(2);
     unsub();
   });
 
-  it("recognizes returning visitors from the existing identity-ready cookie", () => {
-    installFakeDom({ initialCookie: `other=foo; ${IDENTITY_READY_COOKIE}=1` });
-    expect(hasEstablishedIdentity()).toBe(true);
-  });
-
-  it("broadcasts identity changes locally and reacts to cross-tab storage events", () => {
+  it("rejects stale markIdentityEstablished after a cross-tab storage auth event and notifies ready/change subscribers", () => {
     const { fakeWindow, localMap } = installFakeDom();
     const onChange = vi.fn();
     const onReady = vi.fn();
     const unsubChange = subscribeIdentityChange(onChange);
     const unsubReady = subscribeIdentityReady(onReady);
 
-    markIdentityEstablished();
+    const revBefore = getIdentityRevision();
+    markIdentityEstablished(revBefore);
     onReady.mockClear();
 
     notifyIdentityChanged();
@@ -131,25 +120,40 @@ describe("web-identity", () => {
     expect(localMap.get(IDENTITY_CHANGE_STORAGE_KEY)).not.toBe(prevToken);
 
     // Unrelated storage key does nothing.
-    const unrelated = Object.assign(new Event("storage"), { key: "other-key" });
-    fakeWindow.dispatchEvent(unrelated);
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: "other-key" }));
     expect(onChange).toHaveBeenCalledTimes(2);
 
-    // Cross-tab auth change drops in-memory established flag and notifies subscribers.
-    clearIdentityEstablished();
-    markIdentityEstablished();
-    // Simulate another tab having cleared the cookie before firing storage event.
-    document.cookie = `${IDENTITY_READY_COOKIE}=; Path=/; Max-Age=0`;
-    onReady.mockClear();
-    const authEvent = Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY });
-    fakeWindow.dispatchEvent(authEvent);
+    // Cross-tab auth change synchronously clears in-memory flag, bumps revision, and notifies subscribers.
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
     expect(onChange).toHaveBeenCalledTimes(3);
     expect(onChange).toHaveBeenLastCalledWith({ reloading: false });
     expect(hasEstablishedIdentity()).toBe(false);
     expect(onReady).toHaveBeenCalledTimes(1);
 
+    // A slow in-flight /api/sessions started before the cross-tab sign-out cannot write established back.
+    markIdentityEstablished(revBefore);
+    expect(hasEstablishedIdentity()).toBe(false);
+
+    // A new request started after the reset succeeds and establishes identity again.
+    markIdentityEstablished(getIdentityRevision());
+    expect(hasEstablishedIdentity()).toBe(true);
+
     unsubChange();
     unsubReady();
+  });
+
+  it("binds cross-tab storage listener even when only subscribeIdentityReady is used", () => {
+    const { fakeWindow } = installFakeDom();
+    const onReady = vi.fn();
+    const unsub = subscribeIdentityReady(onReady);
+
+    markIdentityEstablished(getIdentityRevision());
+    onReady.mockClear();
+
+    fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
+    expect(hasEstablishedIdentity()).toBe(false);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    unsub();
   });
 
   it("tracks one-shot OAuth redirect pending flag in sessionStorage", () => {

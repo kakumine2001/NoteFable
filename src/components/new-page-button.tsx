@@ -6,9 +6,10 @@ import { AnswerMenu } from "@/components/answer-actions";
 import { AppIcon } from "@/components/app-icon";
 import { useT } from "@/components/i18n-provider";
 import { PageKindIcon } from "@/components/page-kind-icon";
-import { isTouchPrimaryDevice, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
+import { isDataSaverConnection, isTouchPrimaryDevice, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
 import { PAGE_KIND_LABELS, PAGE_KIND_NEW_LABELS, type PageKind } from "@/lib/page-kinds";
 import { preloadPageEditor } from "@/lib/preload-editor";
+import { hasEstablishedIdentity } from "@/lib/web-identity";
 
 // 新しいページを作るボタン（#168）。作れる種類（kinds、creatablePageKinds）が 1 つで追加メニューも無ければ押すとすぐ作成。
 // 2 つ以上、または onGenerate / onImportPptx があるときはメニューを開く。
@@ -38,9 +39,9 @@ export function NewPageButton({ kinds, busy, onCreate, onGenerate, onImportPptx,
   useEffect(() => { onOpenChangeRef.current?.(Boolean(menu)); }, [menu]);
   useEffect(() => () => { onOpenChangeRef.current?.(false); }, []);
   const kindsKey = kinds.join(",");
-  // タッチ端末で新規作成メニューが開いたとき、メニューに並んだ種類のエディターを空き時間に軽く温める。
+  // タッチ端末で新規作成メニューが開いたとき、識別子確立後ならメニューに並んだ種類のエディターを空き時間に軽く温める。
   useEffect(() => {
-    if (!menu || !isTouchPrimaryDevice()) return;
+    if (!menu || !isTouchPrimaryDevice() || !hasEstablishedIdentity()) return;
     const targets = kindsKey ? kindsKey.split(",") as PageKind[] : [];
     return scheduleStaggeredIdleTasks(
       targets.map((kind) => () => preloadPageEditor(kind)),
@@ -70,8 +71,8 @@ export function NewPageButton({ kinds, busy, onCreate, onGenerate, onImportPptx,
     </button>
     {menu && <AnswerMenu id={id} label={menuLabel} className="new-page-menu" anchor={menu.anchor} trigger={menu.trigger} focusLast={menu.focusLast} onClose={close}>
       {kinds.map((kind) => <button key={kind} type="button" role="menuitem" className="chat-menu-item"
-        onPointerEnter={(event) => { if (event.pointerType !== "touch") preloadPageEditor(kind); }}
-        onFocus={() => preloadPageEditor(kind)}
+        onPointerEnter={(event) => { if (event.pointerType !== "touch" && !isDataSaverConnection()) preloadPageEditor(kind); }}
+        onFocus={() => { if (!isDataSaverConnection() && !isTouchPrimaryDevice()) preloadPageEditor(kind); }}
         onClick={() => { close(); onCreate(kind); }}>
         <PageKindIcon kind={kind} size={16} aria-hidden="true" />{t(labels[kind])}
       </button>)}

@@ -16,7 +16,7 @@ import { preloadPageEditor } from "@/lib/preload-editor";
 import { takeEarlyPage } from "@/lib/early-page";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
-import { hasEstablishedIdentity, markIdentityEstablished, subscribeIdentityChange } from "@/lib/web-identity";
+import { getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeIdentityChange } from "@/lib/web-identity";
 import type { Locale } from "@/lib/i18n/locale";
 import type { NoteContent, NoteGroupSummary, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -123,6 +123,7 @@ type ListPayload = {
   pages: NotePageSummary[];
   groups: NoteGroupSummary[];
   orderMark: number;
+  includedPage: NotePage | null;
 };
 
 // embedded: Android アプリの WebView に載せる /note-embed（1 ページだけを開き、一覧は読まない）。
@@ -160,6 +161,8 @@ export function useNotePages(
   const pagesRef = useRef<NotePageSummary[]>([]);
   useEffect(() => { pagesRef.current = pages; }, [pages]);
   const [groups, setGroups] = useState<NoteGroupSummary[]>([]);
+  const groupsRef = useRef<NoteGroupSummary[]>([]);
+  useEffect(() => { groupsRef.current = groups; }, [groups]);
   const [groupError, setGroupError] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [active, setActive] = useState<NoteSaveQueue>();
@@ -178,12 +181,19 @@ export function useNotePages(
   const [editorEpoch, setEditorEpoch] = useState(0);
   const [, refresh] = useState(0);
   const queues = useRef(new Map<string, NoteSaveQueue>());
+  // 識別子切替時に未保存・保存中・アップロード中だったキューを破棄せず退避し、flush と beforeunload 保護を維持する。
+  const detachedDirtyQueues = useRef(new Set<NoteSaveQueue>());
   // ホバー・フォーカスで先読みしたページ本体（副作用を出さないよう、開くまで NoteSaveQueue は作らない）。
   const prefetched = useRef(new Map<string, { page: NotePage; fetchedAt: number; startedMeta: number }>());
   const inflightPages = useRef(new Map<string, Promise<{ page: NotePage; startedMeta: number }>>());
   const inflightList = useRef<{ epoch: number; promise: Promise<ListPayload> } | null>(null);
   const inflightPrefetches = useRef(new Set<string>());
   const invalidationSeq = useRef(new Map<string, number>());
+  const localListSeq = useRef(0);
+  const trashedSeq = useRef(new Map<string, number>());
+  const hierarchyChangedSeq = useRef(new Map<string, number>());
+  const groupChangedSeq = useRef(new Map<string, number>());
+  const deletedGroupSeq = useRef(new Map<string, number>());
   const prefetchBatch = useRef(0);
   const prefetchTimer = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const createdWhileLoading = useRef<NotePageSummary[]>([]);
@@ -205,7 +215,25 @@ export function useNotePages(
   // この画面で表示設定・お気に入りを変えるたびに進める番号。ページごとに最後に変えた番号を覚える（取得・保存の応答が古い値で戻さないため）。
   const metaSequence = useRef(0);
   const metaChanged = useRef(new Map<string, number>());
+  // 1 ページのお気に入り・表示設定は 1 つずつ送る（続けて切り替えたとき、古い応答が後から届いて新しい設定を戻さないように）。
+  const metaQueue = useRef(new Map<string, Promise<unknown>>());
   const markMeta = useCallback((id: string) => { metaChanged.current.set(id, ++metaSequence.current); }, []);
+  const markTrashed = useCallback((ids: Iterable<string>) => {
+    const seq = ++localListSeq.current;
+    for (const id of ids) trashedSeq.current.set(id, seq);
+  }, []);
+  const markHierarchyChanged = useCallback((ids: Iterable<string>) => {
+    const seq = ++localListSeq.current;
+    for (const id of ids) hierarchyChangedSeq.current.set(id, seq);
+  }, []);
+  const markGroupChanged = useCallback((id: string) => {
+    groupChangedSeq.current.set(id, ++localListSeq.current);
+    deletedGroupSeq.current.delete(id);
+  }, []);
+  const markGroupDeleted = useCallback((id: string) => {
+    deletedGroupSeq.current.set(id, ++localListSeq.current);
+    groupChangedSeq.current.delete(id);
+  }, []);
 
   const canUseEstablishedIdentity = useCallback(
     () => Boolean(identityReadyRef.current) || hasEstablishedIdentity(),
@@ -406,17 +434,21 @@ export function useNotePages(
           // queue.page.data は最後に保存できた本体（読み込み・保存・最新版の読み込みのたびに替わる）。
           const saved = queue.page.data;
           const data = await pageRequest(`/api/pages/${page.id}`, "PATCH", canvasSaveBody(content, version, saved));
-          // 送っている間にゴミ箱へ移った（キューを捨てた）ページを、一覧に戻さない。
-          if (queues.current.get(page.id) === queue) upsertSummary(data.page, { since: started });
-          dispatchBacklinksStale(page.id);
+          // 送っている間にゴミ箱へ移った（または別識別子へ切り替わった）ページを、現在の一覧に戻さない。
+          if (queues.current.get(page.id) === queue) {
+            upsertSummary(data.page, { since: started });
+            dispatchBacklinksStale(page.id);
+          }
           return canvasSavedPage(queue.page, data, content, saved);
         }
         const data = await pageRequest(`/api/pages/${page.id}`, "PATCH", { ...content, version });
         // 保存の間にこの画面でロックなどを変えていたら、応答の（変更前かもしれない）値で戻さない。変えていなければ別のタブ・アプリでの変更を拾う。
-        // 送っている間にゴミ箱へ移った（キューを捨てた）ページは、一覧に戻さない。
-        if (queues.current.get(page.id) === queue) upsertSummary(data.page, { since: started });
-        // 開いている別のページのバックリンクを読み直してもらう（メンションを書いてすぐ移った先でも、保存の後に出る）。
-        dispatchBacklinksStale(page.id);
+        // 送っている間にゴミ箱へ移った（または別識別子へ切り替わった）ページを、現在の一覧に戻さない。
+        if (queues.current.get(page.id) === queue) {
+          upsertSummary(data.page, { since: started });
+          // 開いている別のページのバックリンクを読み直してもらう（メンションを書いてすぐ移った先でも、保存の後に出る）。
+          dispatchBacklinksStale(page.id);
+        }
         return data.page;
       } catch (caught) {
         if (caught instanceof NoteSaveError && (caught.status === 409 || caught.status === 423) && caught.latest && queues.current.get(page.id) === queue) {
@@ -426,13 +458,15 @@ export function useNotePages(
         throw caught;
       }
     }, () => {
-      upsertSummary({
-        ...queue.page,
-        title: queue.content.title.trim() || "Untitled",
-        icon: queue.content.icon,
-        cover: queue.content.cover,
-        coverPosition: queue.content.coverPosition,
-      }, { local: true });
+      if (queues.current.get(page.id) === queue) {
+        upsertSummary({
+          ...queue.page,
+          title: queue.content.title.trim() || "Untitled",
+          icon: queue.content.icon,
+          cover: queue.content.cover,
+          coverPosition: queue.content.coverPosition,
+        }, { local: true });
+      }
       try {
         if (!queue.dirty) { localStorage.removeItem(draftKey); writtenDraft = null; }
         else if (!isCanvasKind(kind) || writtenDraft?.content !== queue.content || writtenDraft.version !== queue.version) {
@@ -571,6 +605,7 @@ export function useNotePages(
             return;
           }
           invalidatePageCache(id);
+          markTrashed([id]);
           currentQueue.dispose();
           queues.current.delete(id);
           setPages((current) => current.filter((page) => page.id !== id));
@@ -669,28 +704,32 @@ export function useNotePages(
       // 別のタブで捨てた（または削除した）ノートが一覧に残っていたら外す。
       if (gone) {
         invalidatePageCache(id);
+        markTrashed([id]);
         setPages((current) => current.filter((page) => page.id !== id));
       }
       return !gone;
     }
     finally { if (epoch === identityEpoch.current && intent === navigation.current) { pendingId.current = null; setOpeningId(null); } }
-  }, [cachePrefetched, cancelPrefetch, fetchPage, install, invalidatePageCache, syncPageUrl, touchQueue, upsertSummary]);
+  }, [cachePrefetched, cancelPrefetch, fetchPage, install, invalidatePageCache, markTrashed, syncPageUrl, touchQueue, upsertSummary]);
 
-  const fetchListPayload = useCallback((): Promise<ListPayload> => {
+  const fetchListPayload = useCallback((includeId: string | null = null): Promise<ListPayload> => {
     const epoch = identityEpoch.current;
     const existing = inflightList.current;
     if (existing && existing.epoch === epoch) return existing.promise;
     const orderMark = orderSync.current.mark();
+    const identityRev = getIdentityRevision();
     listSyncing.current = true;
-    const promise = pageRequest("/api/pages").then((data) => {
+    const url = includeId ? `/api/pages?include=${encodeURIComponent(includeId)}` : "/api/pages";
+    const promise = pageRequest(url).then((data) => {
       if (epoch === identityEpoch.current) {
-        markIdentityEstablished();
+        markIdentityEstablished(identityRev);
         onIdentityEstablishedRef.current?.();
       }
       return {
         pages: (data.pages ?? []) as NotePageSummary[],
         groups: (data.groups ?? []) as NoteGroupSummary[],
         orderMark,
+        includedPage: (data.page ?? null) as NotePage | null,
       };
     });
     const entry = { epoch, promise };
@@ -704,8 +743,15 @@ export function useNotePages(
     return promise;
   }, []);
 
-  const applyListPayload = useCallback((payload: ListPayload, { startedMeta }: { startedMeta?: number } = {}): NotePageSummary[] => {
-    const reconciled = orderSync.current.reconcile(payload.pages, payload.orderMark).sort(byPosition);
+  const applyListPayload = useCallback((
+    payload: ListPayload,
+    { startedMeta, startedSeq = 0 }: { startedMeta?: number; startedSeq?: number } = {},
+  ): NotePageSummary[] => {
+    // 通信中にローカルでゴミ箱へ移したページを、古い一覧スナップショットで復活させない。
+    const filteredServerPages = payload.pages.filter(
+      (page) => (trashedSeq.current.get(page.id) ?? 0) <= startedSeq,
+    );
+    const reconciled = orderSync.current.reconcile(filteredServerPages, payload.orderMark).sort(byPosition);
     loaded.current = true;
     listFetchedAt.current = Date.now();
     const known = new Set<string>(reconciled.map((page) => page.id));
@@ -714,10 +760,25 @@ export function useNotePages(
       const existing = currentById.get(page.id);
       const queue = queues.current.get(page.id);
       const keepLocalMeta = startedMeta !== undefined && existing !== undefined && (metaChanged.current.get(page.id) ?? 0) > startedMeta;
+      const keepLocalHierarchy = existing !== undefined && (hierarchyChangedSeq.current.get(page.id) ?? 0) > startedSeq;
+      const keepNewerVersion = existing !== undefined && existing.version > page.version;
       const keepDirtyContent = Boolean(queue && (queue.dirty || queue.status === "saving"));
-      if (!keepLocalMeta && !keepDirtyContent) return page;
+      if (!keepLocalMeta && !keepLocalHierarchy && !keepNewerVersion && !keepDirtyContent) return page;
       return {
         ...page,
+        ...(keepNewerVersion && existing ? {
+          title: existing.title,
+          icon: existing.icon,
+          cover: existing.cover,
+          coverPosition: existing.coverPosition,
+          version: existing.version,
+          updatedAt: existing.updatedAt,
+          aiUpdatedAt: existing.aiUpdatedAt,
+        } : {}),
+        ...(keepLocalHierarchy && existing ? {
+          parentId: existing.parentId,
+          groupId: existing.groupId,
+        } : {}),
         ...(keepLocalMeta && existing ? {
           favoritedAt: existing.favoritedAt,
           fullWidth: existing.fullWidth,
@@ -736,7 +797,7 @@ export function useNotePages(
       };
     });
     const extra = createdWhileLoading.current
-      .filter((page) => !known.has(page.id))
+      .filter((page) => !known.has(page.id) && (trashedSeq.current.get(page.id) ?? 0) <= startedSeq)
       .map((page) => currentById.get(page.id) ?? page);
     createdWhileLoading.current = [];
     const merged = extra.length ? [...extra, ...normalized].sort(byPosition) : normalized;
@@ -748,11 +809,49 @@ export function useNotePages(
         prefetched.current.delete(prefetchedId);
       }
     }
+    // グループ一覧も、通信中にローカルで作成・改名・削除した変更を古い応答で巻き戻さない。
+    const currentGroupsById = new Map(groupsRef.current.map((group) => [group.id, group]));
+    const nextGroups = payload.groups
+      .filter((group) => (deletedGroupSeq.current.get(group.id) ?? 0) <= startedSeq)
+      .map((group) => {
+        const existing = currentGroupsById.get(group.id);
+        if (existing && (groupChangedSeq.current.get(group.id) ?? 0) > startedSeq) {
+          return { ...group, name: existing.name };
+        }
+        return group;
+      });
+    const seenGroupIds = new Set(nextGroups.map((group) => group.id));
+    for (const group of groupsRef.current) {
+      if (
+        !seenGroupIds.has(group.id) &&
+        (groupChangedSeq.current.get(group.id) ?? 0) > startedSeq &&
+        (deletedGroupSeq.current.get(group.id) ?? 0) <= startedSeq
+      ) {
+        nextGroups.push(group);
+      }
+    }
     pagesRef.current = merged;
+    groupsRef.current = nextGroups;
     setPages(merged);
-    setGroups(payload.groups);
+    setGroups(nextGroups);
     return merged;
   }, []);
+
+  const cacheIncludedPage = useCallback((
+    includedPage: NotePage | null,
+    merged: NotePageSummary[],
+    { seq, startedMeta, epoch }: { seq: number; startedMeta: number; epoch: number },
+  ) => {
+    if (!includedPage || epoch !== identityEpoch.current) return;
+    const urlNow = new URL(window.location.href);
+    const requestedNow = urlNow.searchParams.get("view") === "pages" ? urlNow.searchParams.get("page") : null;
+    if (requestedNow !== includedPage.id) return;
+    const summaryNow = merged.find((page) => page.id === includedPage.id);
+    // 一覧に存在し（削除されていない）、版が一覧より古くないときだけ即座に使う。
+    if (!summaryNow || includedPage.version < summaryNow.version) return;
+    preloadKind(pageKindOf(includedPage));
+    cachePrefetched(includedPage.id, includedPage, seq, startedMeta, epoch);
+  }, [cachePrefetched, preloadKind]);
 
   const syncDeepLinkAfterList = useCallback(async (merged: NotePageSummary[]) => {
     const url = new URL(window.location.href);
@@ -787,36 +886,48 @@ export function useNotePages(
   }, [preloadKind, select]);
 
   // チャット表示の空き時間にバックグラウンドでワークスペース一覧を先読みする。
-  // 新規の匿名訪問者で二重にデバイス ID を発行しないよう、最初の認証/セッション確認後のみ実行する。
+  // 新規・再訪を問わず、このページ読み込みで最初の API 応答が成功して識別子が確立した後のみ実行する。
   const prefetchList = useCallback(async () => {
     if (embedded || loaded.current || started.current) return;
     if (!canUseEstablishedIdentity()) return;
     const epoch = identityEpoch.current;
     const startedMeta = metaSequence.current;
+    const startedSeq = localListSeq.current;
     try {
       const payload = await fetchListPayload();
       if (epoch !== identityEpoch.current || started.current) return;
       listPrefetchedOnly.current = true;
-      applyListPayload(payload, { startedMeta });
+      applyListPayload(payload, { startedMeta, startedSeq });
     } catch {
       // 背景先読みの失敗は握りつぶし、ワークスペースを開いたときに通常の load() で扱う。
     }
   }, [embedded, canUseEstablishedIdentity, fetchListPayload, applyListPayload]);
 
   // 背景先読みから少し時間が経ってワークスペースへ入ったとき、先読み一覧を即座に見せつつ裏で静かに最新化する。
-  const revalidateList = useCallback(async (): Promise<NotePageSummary[] | null> => {
+  // 深リンク対象が先読み一覧に無い場合は reportError: true で失敗を通常のエラー＋再試行バナーへ出す。
+  const revalidateList = useCallback(async ({
+    reportError = false,
+    includeId = null,
+  }: { reportError?: boolean; includeId?: string | null } = {}): Promise<NotePageSummary[] | null> => {
     if (embedded || !loaded.current) return null;
     const epoch = identityEpoch.current;
     const startedMeta = metaSequence.current;
+    const startedSeq = localListSeq.current;
+    const validInclude = includeId && VALID_PAGE_ID.test(includeId) ? includeId : null;
+    const includeSeq = validInclude ? (invalidationSeq.current.get(validInclude) ?? 0) : 0;
     try {
-      const payload = await fetchListPayload();
+      const payload = await fetchListPayload(validInclude);
       if (epoch !== identityEpoch.current) return null;
-      return applyListPayload(payload, { startedMeta });
-    } catch {
-      // 一時的な通信失敗では先読み済みの一覧を保つ。
+      const merged = applyListPayload(payload, { startedMeta, startedSeq });
+      cacheIncludedPage(payload.includedPage, merged, { seq: includeSeq, startedMeta, epoch });
+      return merged;
+    } catch (caught) {
+      if (reportError && epoch === identityEpoch.current) {
+        setError(caught instanceof Error ? caught.message : msg("Failed to load pages."));
+      }
       return null;
     }
-  }, [embedded, fetchListPayload, applyListPayload]);
+  }, [embedded, fetchListPayload, applyListPayload, cacheIncludedPage]);
 
   const load = useCallback(async () => {
     // 読み込み中のページ選択（pendingId）はそのまま残す。消すと、その後の cancelPending が効かず、取り消した選択が後から開く。
@@ -824,60 +935,29 @@ export function useNotePages(
     listPrefetchedOnly.current = false;
     setListLoading(true);
     setError("");
-    // 既存の端末/ログイン識別子が確立しているときの冷直リンク（?view=pages&page=<id>）は、
-    // 一覧と対象ページ本文を並列に取得して 2 往復の待ちを 1 往復へ縮める。
-    // 新規匿名訪問者では並列発行せず、一覧取得の 1 リクエストだけで匿名 Cookie を確立する。
+    // 冷直リンク（?view=pages&page=<id>）は 1 本の GET /api/pages?include=<id> で一覧と対象ページ本文をまとめて取得する。
+    // 並列リクエストを増やさないため、新規匿名訪問者や Cookie ローテーション直後でも二重のデバイス ID 発行が起きない。
     const initialUrl = new URL(window.location.href);
     const initialInPagesView = initialUrl.searchParams.get("view") === "pages";
     const rawRequested = initialInPagesView ? initialUrl.searchParams.get("page") : null;
-    const parallelTargetId =
+    const includeId =
       !embedded &&
       rawRequested &&
       VALID_PAGE_ID.test(rawRequested) &&
-      canUseEstablishedIdentity() &&
       !displayedId.current &&
       !queues.current.has(rawRequested)
         ? rawRequested
         : null;
-
-    type ParallelFetchState = {
-      id: string;
-      seq: number;
-      result?: { page: NotePage; startedMeta: number; fetchedAt: number };
-    };
-    let parallelFetch: ParallelFetchState | null = null;
-
-    if (parallelTargetId) {
-      const seq = invalidationSeq.current.get(parallelTargetId) ?? 0;
-      const target: ParallelFetchState = { id: parallelTargetId, seq };
-      parallelFetch = target;
-      void fetchPage(parallelTargetId).then(
-        (fetched) => {
-          if (epoch !== identityEpoch.current) return;
-          preloadKind(pageKindOf(fetched.page));
-          target.result = { ...fetched, fetchedAt: Date.now() };
-        },
-        () => {
-          // 並列本文の失敗・404 は一覧確認後の select() / URL クリーンアップ側で通常どおり扱う。
-        },
-      );
-    }
+    const includeSeq = includeId ? (invalidationSeq.current.get(includeId) ?? 0) : 0;
 
     try {
       const startedMeta = metaSequence.current;
-      const payload = await fetchListPayload();
+      const startedSeq = localListSeq.current;
+      const payload = await fetchListPayload(includeId);
       if (epoch !== identityEpoch.current) return;
-      const merged = applyListPayload(payload, { startedMeta });
+      const merged = applyListPayload(payload, { startedMeta, startedSeq });
       setListLoading(false);
-      // 並列本文が一覧より先に届いていた場合、一覧に存在し（削除されていない）かつ版が古くないときだけ即座に使う。
-      if (parallelFetch?.result) {
-        const urlNow = new URL(window.location.href);
-        const requestedNow = urlNow.searchParams.get("view") === "pages" ? urlNow.searchParams.get("page") : null;
-        const summaryNow = requestedNow === parallelFetch.id ? merged.find((page) => page.id === parallelFetch.id) : undefined;
-        if (summaryNow && parallelFetch.result.page.version >= summaryNow.version) {
-          cachePrefetched(parallelFetch.id, parallelFetch.result.page, parallelFetch.seq, parallelFetch.result.startedMeta, epoch, parallelFetch.result.fetchedAt);
-        }
-      }
+      cacheIncludedPage(payload.includedPage, merged, { seq: includeSeq, startedMeta, epoch });
       await syncDeepLinkAfterList(merged);
     } catch (caught) {
       if (epoch !== identityEpoch.current) return;
@@ -888,15 +968,38 @@ export function useNotePages(
     finally {
       if (epoch === identityEpoch.current) setListLoading(false);
     }
-  }, [embedded, canUseEstablishedIdentity, fetchPage, preloadKind, fetchListPayload, applyListPayload, cachePrefetched, syncDeepLinkAfterList]);
+  }, [embedded, fetchListPayload, applyListPayload, cacheIncludedPage, syncDeepLinkAfterList]);
 
   const loadRef = useRef(load);
   useEffect(() => { loadRef.current = load; }, [load]);
 
-  const resetForIdentityChange = useCallback(() => {
+  const detachDirtyQueue = useCallback((id: string, queue: NoteSaveQueue, hasPendingCanvas: boolean): Promise<void> => {
+    detachedDirtyQueues.current.add(queue);
+    return (async () => {
+      try {
+        if (hasPendingCanvas) await flushCanvasEditors(id);
+        await queue.flush();
+      } catch {
+        // 下書きは queue / localStorage に残る。
+      } finally {
+        if (!queue.dirty && queue.status !== "saving") {
+          detachedDirtyQueues.current.delete(queue);
+          queue.dispose();
+        }
+      }
+    })();
+  }, []);
+
+  const resetForIdentityChange = useCallback((): Promise<void> | null => {
+    // 同期的に確立フラグを落とす（React の再描画・effect より前に走るマイクロタスクで古い true を読ませない）。
+    identityReadyRef.current = false;
+    // エディターを閉じる前に、ホワイトボード等の 400ms バッファにある未提出ストロークを同期でキューへ渡す。
+    flushCanvasEditorsSync();
     identityEpoch.current += 1;
     navigation.current += 1;
     prefetchBatch.current += 1;
+    actionBusy.current = false;
+    reorderBusy.current = false;
     cancelPrefetch();
     prefetched.current.clear();
     inflightPages.current.clear();
@@ -904,9 +1007,24 @@ export function useNotePages(
     inflightPrefetches.current.clear();
     invalidationSeq.current.clear();
     metaChanged.current.clear();
+    metaQueue.current.clear();
+    trashedSeq.current.clear();
+    hierarchyChangedSeq.current.clear();
+    groupChangedSeq.current.clear();
+    deletedGroupSeq.current.clear();
     createdWhileLoading.current = [];
     listSyncing.current = false;
-    for (const queue of queues.current.values()) queue.dispose();
+    const dirtyToFlush: { id: string; queue: NoteSaveQueue; hasPendingCanvas: boolean }[] = [];
+    for (const [id, queue] of queues.current) {
+      const hasPendingCanvas = flushCanvasEditorsSync(id, true);
+      if (queue.dirty || queue.status === "saving" || hasPendingCanvas) {
+        // 未保存・保存中・画像アップロード中のキューは dispose せず、同期的に退避集合へ移して既存の flush と下書き保護へ渡す。
+        detachedDirtyQueues.current.add(queue);
+        dirtyToFlush.push({ id, queue, hasPendingCanvas });
+      } else {
+        queue.dispose();
+      }
+    }
     queues.current.clear();
     loaded.current = false;
     started.current = false;
@@ -915,42 +1033,63 @@ export function useNotePages(
     displayedId.current = null;
     pendingId.current = null;
     pagesRef.current = [];
+    groupsRef.current = [];
     setPages([]);
     setGroups([]);
     setActiveId(null);
     setActive(undefined);
     setOpeningId(null);
     setListLoading(false);
+    setBusy(false);
     setError("");
     setGroupError("");
     setActionError("");
     setTrashError("");
-  }, [cancelPrefetch]);
+    if (!dirtyToFlush.length) return null;
+    // ログアウト直後のデバイス Cookie ローテーションで並列リクエストを増やさないよう、退避したキューの flush を 1 件ずつ順番に完了させる。
+    return (async () => {
+      for (const entry of dirtyToFlush) {
+        await detachDirtyQueue(entry.id, entry.queue, entry.hasPendingCanvas);
+      }
+    })();
+  }, [cancelPrefetch, detachDirtyQueue]);
 
-  // ログイン・ログアウト・アカウント切替時は先読み・メモリキャッシュを直ちに破棄し、別アカウントのデータを見せない。
+  const reloadAfterIdentityReset = useCallback((pendingFlush: Promise<void> | null) => {
+    if (!enabledRef.current) return;
+    started.current = true;
+    const epoch = identityEpoch.current;
+    if (pendingFlush) {
+      setListLoading(true);
+      void pendingFlush.finally(() => {
+        if (epoch !== identityEpoch.current || !enabledRef.current) return;
+        void loadRef.current();
+      });
+      return;
+    }
+    queueMicrotask(() => {
+      if (epoch !== identityEpoch.current || !enabledRef.current) return;
+      void loadRef.current();
+    });
+  }, []);
+
+  // ログイン・ログアウト・アカウント切替時は先読み・メモリキャッシュを破棄し、別アカウントのデータを見せない。
   useEffect(() => {
     if (embedded || identityKey === undefined || identityKey === null) return;
     const prev = lastIdentityKey.current;
     lastIdentityKey.current = identityKey;
     if (prev !== null && prev !== identityKey) {
-      resetForIdentityChange();
-      if (enabledRef.current) {
-        started.current = true;
-        queueMicrotask(() => { void loadRef.current(); });
-      }
+      reloadAfterIdentityReset(resetForIdentityChange());
     }
-  }, [embedded, identityKey, resetForIdentityChange]);
+  }, [embedded, identityKey, resetForIdentityChange, reloadAfterIdentityReset]);
 
   useEffect(() => {
     if (embedded) return;
     return subscribeIdentityChange(({ reloading }) => {
-      resetForIdentityChange();
-      if (!reloading && enabledRef.current) {
-        started.current = true;
-        queueMicrotask(() => { void loadRef.current(); });
-      }
+      // 同一タブで直後にリロード/遷移する場合はリセットをスキップし、既存の beforeunload / 下書き退避経路をそのまま動かす。
+      if (reloading) return;
+      reloadAfterIdentityReset(resetForIdentityChange());
     });
-  }, [embedded, resetForIdentityChange]);
+  }, [embedded, resetForIdentityChange, reloadAfterIdentityReset]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -968,12 +1107,16 @@ export function useNotePages(
         if (epoch !== identityEpoch.current) return;
         const url = new URL(window.location.href);
         const requested = url.searchParams.get("view") === "pages" ? url.searchParams.get("page") : null;
-        const missingInStale = Boolean(stale && requested && !pagesRef.current.some((page) => page.id === requested));
-        if (missingInStale) {
-          void revalidateList().then((fresh) => {
+        const missingInPrefetch = Boolean(requested && !pagesRef.current.some((page) => page.id === requested));
+        if (missingInPrefetch) {
+          setListLoading(true);
+          setError("");
+          void revalidateList({ reportError: true, includeId: requested }).then((fresh) => {
             if (epoch !== identityEpoch.current) return;
+            setListLoading(false);
+            if (!fresh) return;
             if (!displayedId.current && !pendingId.current) {
-              void syncDeepLinkAfterList(fresh ?? pagesRef.current);
+              void syncDeepLinkAfterList(fresh);
             }
           });
           return;
@@ -1004,7 +1147,9 @@ export function useNotePages(
         // ホワイトボード・スライドで本体（data）の無い応答が届いたら、古い本体と新しい版を組み合わせない（別のタブの保存を上書きさせる）。
         // 読み直してから替える。
         if (isCanvasKind(pageKindOf(page.kind ? page : queue.page)) && page.data === undefined) {
+          const epoch = identityEpoch.current;
           void pageRequest(`/api/pages/${page.id}`).then((data) => {
+            if (epoch !== identityEpoch.current) return;
             const current = queues.current.get(page.id);
             if (!current || data.page.version <= current.version) return;
             const pendingNow = flushCanvasEditorsSync(page.id, displayedId.current !== page.id);
@@ -1036,6 +1181,7 @@ export function useNotePages(
     function onPageCreated(event: Event) {
       const page = (event as CustomEvent<NotePage | undefined>).detail;
       if (!page) return;
+      trashedSeq.current.delete(page.id);
       // 一覧の取得・再照合中に作られたページは、取得結果に含まれないことがあるので覚えておいて合流させる。
       if (!loaded.current || listSyncing.current) createdWhileLoading.current.push(page);
       if (loaded.current) upsertSummary(page);
@@ -1082,6 +1228,7 @@ export function useNotePages(
       if (!Array.isArray(ids) || !ids.length) return;
       const preserveDrafts = detail?.preserveDrafts === true;
       const removed = new Set(ids.filter((id): id is string => typeof id === "string"));
+      markTrashed(removed);
       for (const id of removed) {
         invalidatePageCache(id);
         // 待っている保存も止める（送ると 404 になり、一覧に戻してしまう）。遅れて完了した処理も再挿入させない。
@@ -1144,7 +1291,7 @@ export function useNotePages(
       window.removeEventListener(PAGES_WILL_TRASH_EVENT, onPagesWillTrash);
       window.removeEventListener(PAGES_WILL_CHANGE_EVENT, onPagesWillChange);
     };
-  }, [upsertSummary, markMeta, invalidatePageCache, cancelPending]);
+  }, [upsertSummary, markMeta, markTrashed, invalidatePageCache, cancelPending]);
 
   useEffect(() => {
     function onPopState(event: PopStateEvent) {
@@ -1166,20 +1313,22 @@ export function useNotePages(
   }, [select, cancelPending]);
 
   useEffect(() => {
+    const allQueues = () => [...queues.current.values(), ...detachedDirtyQueues.current];
     function beforeUnload(event: BeforeUnloadEvent) {
-      if ([...queues.current.values()].some((queue) => queue.dirty)) { event.preventDefault(); }
+      if (allQueues().some((queue) => queue.dirty)) { event.preventDefault(); }
     }
     function flushOnHide() {
-      if (document.visibilityState === "hidden") for (const queue of queues.current.values()) void queue.flush();
+      if (document.visibilityState === "hidden") for (const queue of allQueues()) void queue.flush();
     }
     window.addEventListener("beforeunload", beforeUnload);
     document.addEventListener("visibilitychange", flushOnHide);
     const currentQueues = queues.current;
+    const currentDetached = detachedDirtyQueues.current;
     return () => {
       if (prefetchTimer.current) { clearTimeout(prefetchTimer.current.timer); prefetchTimer.current = null; }
       window.removeEventListener("beforeunload", beforeUnload);
       document.removeEventListener("visibilitychange", flushOnHide);
-      for (const queue of currentQueues.values()) void queue.flush();
+      for (const queue of [...currentQueues.values(), ...currentDetached]) void queue.flush();
     };
   }, []);
 
@@ -1187,6 +1336,7 @@ export function useNotePages(
   // copy（衝突した下書きを新しいページとして保存）は、開いているページと同じ種類で、同じ親の下に作る。
   async function create(copy = false, parentId: string | null = null, kind: PageKind = "note", groupId: string | null = null) {
     if (actionBusy.current) return;
+    const epoch = identityEpoch.current;
     actionBusy.current = true;
     setBusy(true);
     setError("");
@@ -1194,6 +1344,7 @@ export function useNotePages(
       // 競合の副本は開いているページの今の中身を写す。ホワイトボードなどがまだ渡していない変更も先に渡してもらう。
       // 待っても終わらない画像のアップロードがあれば作らない（副本に画像が入らない）。
       if (copy && !(await flushCanvasEditors(activeId ?? undefined))) throw new Error(msg("Wait for images to finish uploading, then try again."));
+      if (epoch !== identityEpoch.current) return;
       const current = activeId ? queues.current.get(activeId) : undefined;
       const content: NoteContent = copy && current ? { ...current.content, title: `${current.content.title.slice(0, 185)} (copy)` } : { title: "Untitled", icon: null, cover: null, coverPosition: null, blocks: [] };
       // 競合の副本は元のページと同じ親の下に作る（サブページなら同じ親、グループも親に従う）。
@@ -1204,6 +1355,7 @@ export function useNotePages(
       // 別の端末で消されたプロジェクトを指したままのことがあり、404 で下書きを救えなくなる（副本は今までどおりプロジェクトなし）。
       const group = copy || parent ? null : groupId;
       const { page } = await pageRequest("/api/pages", "POST", newPageBody(pageKind, content, parent, group));
+      if (epoch !== identityEpoch.current) return;
       if (copy && current) {
         const latest = current.latest ?? current.page;
         if (isCanvasKind(pageKindOf(current.page)) && latest.data === undefined) {
@@ -1217,6 +1369,7 @@ export function useNotePages(
           upsertSummary(current.page);
         }
       }
+      trashedSeq.current.delete(page.id);
       invalidatePageCache(page.id);
       if (!loaded.current || listSyncing.current) createdWhileLoading.current.push(page);
       const queue = install(page);
@@ -1237,14 +1390,15 @@ export function useNotePages(
       } else {
         syncPageUrl(page.id, "push");
       }
-    } catch (caught) { setError(caught instanceof Error ? caught.message : msg("Failed to create page.")); }
-    finally { actionBusy.current = false; setBusy(false); }
+    } catch (caught) { if (epoch === identityEpoch.current) setError(caught instanceof Error ? caught.message : msg("Failed to create page.")); }
+    finally { if (epoch === identityEpoch.current) { actionBusy.current = false; setBusy(false); } }
   }
 
   // ノートをゴミ箱へ移す（サーバーの DELETE は deletedAt を付けるだけで、30 日間は復元できる）。名前は従来どおり remove。
   // 失敗の理由は trashError に出す（確認の小窓の中に出す）。一覧の読み込み失敗（error）に出すと、その「再試行」が一覧の読み直しになってしまう。
   async function remove(id: string): Promise<boolean> {
     if (actionBusy.current) return false;
+    const epoch = identityEpoch.current;
     actionBusy.current = true;
     setBusy(true);
     setTrashError("");
@@ -1253,18 +1407,23 @@ export function useNotePages(
       // 待っても終わらない画像のアップロードがあれば、ゴミ箱へ移さない（移すと画像の入っていない版が残る）。
       const targetTreeIds = [id, ...descendantIdsOf(pagesRef.current, id)];
       if (!(await flushCanvasEditors(targetTreeIds))) throw new Error(msg("Wait for images to finish uploading, then try again."));
+      if (epoch !== identityEpoch.current) return false;
       const queue = queues.current.get(id);
       if (queue && !(await queue.flush())) throw new Error(msg("Resolve the unsaved draft before moving this page to Trash."));
+      if (epoch !== identityEpoch.current) return false;
       // サブページも一緒にゴミ箱へ入る。開いている（未保存の）サブページも先に保存する。
       // 待っている間に増えた・動いたサブページも含めるよう、最新の一覧（pagesRef）から辿る。
       for (const childId of descendantIdsOf(pagesRef.current, id)) {
         const child = queues.current.get(childId);
         if (child && !(await child.flush())) throw new Error(msg("Resolve the unsaved draft before moving this page to Trash."));
+        if (epoch !== identityEpoch.current) return false;
       }
       const data = await pageRequest(`/api/pages/${id}`, "DELETE");
+      if (epoch !== identityEpoch.current) return false;
       // 開いている別のページのバックリンクから、ゴミ箱へ移ったページ（とサブページ）を外す。
       dispatchBacklinksStale(id);
       const removed = new Set<string>([id, ...(Array.isArray(data.ids) ? data.ids as string[] : [])]);
+      markTrashed(removed);
       createdWhileLoading.current = createdWhileLoading.current.filter((page) => !removed.has(page.id));
       for (const removedId of removed) {
         invalidatePageCache(removedId);
@@ -1296,31 +1455,43 @@ export function useNotePages(
         return true;
       });
       return true;
-    } catch (caught) { setTrashError(caught instanceof Error && caught.message ? caught.message : msg("Failed to move the page to Trash.")); return false; }
-    finally { actionBusy.current = false; setBusy(false); }
+    } catch (caught) { if (epoch === identityEpoch.current) setTrashError(caught instanceof Error && caught.message ? caught.message : msg("Failed to move the page to Trash.")); return false; }
+    finally { if (epoch === identityEpoch.current) { actionBusy.current = false; setBusy(false); } }
   }
 
   // グループ操作は、失敗したら画面の状態を変えず、理由だけ groupError に出す。
-  async function groupAction<T>(run: () => Promise<T>): Promise<T | null> {
+  async function groupAction<T>(run: (epoch: number) => Promise<T | null>): Promise<T | null> {
+    const epoch = identityEpoch.current;
     setGroupError("");
-    try { return await run(); }
-    catch (caught) { setGroupError(caught instanceof Error ? caught.message : msg("Could not change the group.")); return null; }
+    try { return await run(epoch); }
+    catch (caught) {
+      if (epoch === identityEpoch.current) setGroupError(caught instanceof Error ? caught.message : msg("Could not change the group."));
+      return null;
+    }
   }
 
-  const createGroup = (name: string) => groupAction(async () => {
+  const createGroup = (name: string) => groupAction(async (epoch) => {
     const { group } = await pageRequest("/api/pages/groups", "POST", { name });
+    if (epoch !== identityEpoch.current) return null;
+    markGroupChanged(group.id);
     runTransition(() => setGroups((current) => [...current, group]), "list");
     return group as NoteGroupSummary;
   });
 
-  const renameGroup = (id: string, name: string) => groupAction(async () => {
+  const renameGroup = (id: string, name: string) => groupAction(async (epoch) => {
     const { group } = await pageRequest(`/api/pages/groups/${id}`, "PATCH", { name });
+    if (epoch !== identityEpoch.current) return null;
+    markGroupChanged(id);
     setGroups((current) => current.map((entry) => entry.id === id ? { ...entry, name: group.name } : entry));
     return true;
   });
 
-  const deleteGroup = (id: string) => groupAction(async () => {
+  const deleteGroup = (id: string) => groupAction(async (epoch) => {
     await pageRequest(`/api/pages/groups/${id}`, "DELETE");
+    if (epoch !== identityEpoch.current) return null;
+    markGroupDeleted(id);
+    const affectedPageIds = pagesRef.current.filter((page) => page.groupId === id).map((page) => page.id);
+    if (affectedPageIds.length) markHierarchyChanged(affectedPageIds);
     // 中のノートは消えず、グループなしに戻る。
     runTransition(() => {
       setGroups((current) => current.filter((entry) => entry.id !== id));
@@ -1330,17 +1501,22 @@ export function useNotePages(
   });
 
   // グループへ移す。サブページだった場合は親から外れ、子孫も同じグループへ移る。
-  const moveNote = (id: string, groupId: string | null) => groupAction(async () => {
+  const moveNote = (id: string, groupId: string | null) => groupAction(async (epoch) => {
     const data = await pageRequest(`/api/pages/${id}/group`, "PUT", { groupId });
+    if (epoch !== identityEpoch.current) return null;
     const moved = new Set<string>(Array.isArray(data.ids) ? data.ids : [id]);
+    moved.add(id);
+    markHierarchyChanged(moved);
     runTransition(() => setPages((current) => current.map((page) => page.id === id ? { ...page, groupId, parentId: null } : moved.has(page.id) ? { ...page, groupId } : page)), "list");
     return true;
   });
 
   // 別のページの中へ移す（null で最上位へ）。子孫も一緒に動き、グループは新しい親にそろう。
-  const moveToPage = (id: string, parentId: string | null) => groupAction(async () => {
+  const moveToPage = (id: string, parentId: string | null) => groupAction(async (epoch) => {
     const { pages: moved } = await pageRequest(`/api/pages/${id}/parent`, "PUT", { parentId });
+    if (epoch !== identityEpoch.current) return null;
     const byId = new Map((moved as NotePageSummary[]).map((page) => [page.id, page]));
+    markHierarchyChanged(byId.keys());
     runTransition(() => setPages((current) => current.map((page) => {
       const next = byId.get(page.id);
       return next ? { ...page, parentId: next.parentId ?? null, groupId: next.groupId } : page;
@@ -1355,8 +1531,6 @@ export function useNotePages(
     setPages((current) => current.map((entry) => entry.id === page.id ? mergeSummaryMeta(entry, page) : entry));
   };
 
-  // 1 ページのお気に入り・表示設定は 1 つずつ送る（続けて切り替えたとき、古い応答が後から届いて新しい設定を戻さないように）。
-  const metaQueue = useRef(new Map<string, Promise<unknown>>());
   function serialMeta<T>(id: string, run: () => Promise<T>): Promise<T> {
     const previous = metaQueue.current.get(id) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(run);
@@ -1365,19 +1539,23 @@ export function useNotePages(
     return next;
   }
 
-  const setFavorite = (id: string, favorite: boolean) => serialMeta(id, () => groupAction(async () => {
+  const setFavorite = (id: string, favorite: boolean) => serialMeta(id, () => groupAction(async (epoch) => {
     const { page } = await pageRequest(`/api/pages/${id}/favorite`, "PUT", { favorite });
+    if (epoch !== identityEpoch.current) return null;
     runTransition(() => applyMeta(page), "list");
     return true;
   }));
 
-  const updateSettings = (id: string, settings: Partial<NotePageSettings>) => serialMeta(id, () => groupAction(async () => {
+  const updateSettings = (id: string, settings: Partial<NotePageSettings>) => serialMeta(id, () => groupAction(async (epoch) => {
     if (settings.locked === true) {
       if (!(await flushCanvasEditors(id))) throw new Error(msg("Wait for images to finish uploading, then try again."));
+      if (epoch !== identityEpoch.current) return null;
       const queue = queues.current.get(id);
       if (queue && !(await queue.flush())) throw new Error(msg("Resolve the unsaved draft before locking this page."));
+      if (epoch !== identityEpoch.current) return null;
     }
     const { page } = await pageRequest(`/api/pages/${id}/settings`, "PUT", settings);
+    if (epoch !== identityEpoch.current) return null;
     applyMeta(page);
     return true;
   }));
@@ -1385,6 +1563,7 @@ export function useNotePages(
   // ページを（サブページも一緒に）複製して、複製を開く。サーバーは保存済みの本文を写すので、先に未保存の編集を保存する。
   async function duplicate(id: string) {
     if (actionBusy.current) return false;
+    const epoch = identityEpoch.current;
     actionBusy.current = true;
     setBusy(true);
     setError("");
@@ -1392,12 +1571,17 @@ export function useNotePages(
       const targetTreeIds = [id, ...descendantIdsOf(pagesRef.current, id)];
       // 待っても終わらない画像のアップロードがあれば複製しない（複製に画像が入らない）。
       if (!(await flushCanvasEditors(targetTreeIds))) throw new Error(msg("Wait for images to finish uploading, then try again."));
+      if (epoch !== identityEpoch.current) return false;
       for (const pageId of targetTreeIds) {
         const queue = queues.current.get(pageId);
         if (queue && !(await queue.flush())) throw new Error(msg("Resolve the unsaved draft before duplicating this page."));
+        if (epoch !== identityEpoch.current) return false;
       }
       const data = await pageRequest(`/api/pages/${id}/duplicate`, "POST");
+      if (epoch !== identityEpoch.current) return false;
       const copies = data.pages as NotePageSummary[];
+      for (const copy of copies) trashedSeq.current.delete(copy.id);
+      if (!loaded.current || listSyncing.current) createdWhileLoading.current.push(...copies);
       // サーバーは一覧全体の並びを書き直すので、全件の新しい位置を当てはめる（並べ替えと同じ）。
       const items = (data.items ?? []) as { id: string; position: number }[];
       orderSync.current.saved(items);
@@ -1407,23 +1591,24 @@ export function useNotePages(
       actionBusy.current = false;
       await select(data.page.id);
       return true;
-    } catch (caught) { setError(caught instanceof Error ? caught.message : msg("Could not duplicate the page.")); return false; }
-    finally { actionBusy.current = false; setBusy(false); }
+    } catch (caught) { if (epoch === identityEpoch.current) setError(caught instanceof Error ? caught.message : msg("Could not duplicate the page.")); return false; }
+    finally { if (epoch === identityEpoch.current) { actionBusy.current = false; setBusy(false); } }
   }
 
   // サイドバーのアイコンから変える。開いているノートは編集と同じ経路（自動保存）に乗せ、開いていないノートは専用の API で書く。
-  const changeIcon = (id: string, icon: string | null) => groupAction(async () => {
+  const changeIcon = (id: string, icon: string | null) => groupAction(async (epoch) => {
     // 開いているページは編集と同じ自動保存に載せる。ホワイトボード・スライドはエディターがある種類だけ
     // （読み取り専用の仮の画面には保存の失敗・衝突を直す案内が無いので、専用の API で書く）。
     if (active && id === activeId && (!isCanvasKind(pageKindOf(active.page)) || pageKindFeatures(pageKindOf(active.page)).editor)) { active.edit({ ...active.content, icon }); return true; }
     const { page } = await pageRequest(`/api/pages/${id}/icon`, "PUT", { icon });
+    if (epoch !== identityEpoch.current) return null;
     // 一覧と、読み込み済みの編集内容を新しい版へそろえる（未保存の編集が残っていれば、上書きせず衝突として知らせる）。
     window.dispatchEvent(new CustomEvent<NotePage>("notefable:page-updated", { detail: page }));
     return true;
   });
 
   // サイドバーからタイトルを変える。開いている・キャッシュにあるノートは自動保存に載せ、無いページは専用の API で書く。
-  const renamePage = (id: string, title: string) => groupAction(async () => {
+  const renamePage = (id: string, title: string) => groupAction(async (epoch) => {
     const normalized = title.replace(/\r?\n/g, " ").trim();
     if (!normalized) return false;
     const queue = (id === activeId ? active : undefined) ?? queues.current.get(id);
@@ -1436,9 +1621,11 @@ export function useNotePages(
     const version = queue?.version ?? pagesRef.current.find((entry) => entry.id === id)?.version ?? 0;
     try {
       const { page } = await pageRequest(`/api/pages/${encodeURIComponent(id)}/title`, "PUT", { title: normalized, version });
+      if (epoch !== identityEpoch.current) return null;
       window.dispatchEvent(new CustomEvent<NotePage>("notefable:page-updated", { detail: page }));
       return true;
     } catch (caught) {
+      if (epoch !== identityEpoch.current) return null;
       if (caught instanceof NoteSaveError && caught.status === 409 && caught.latest) {
         window.dispatchEvent(new CustomEvent<NotePage>("notefable:page-updated", { detail: caught.latest }));
       }
@@ -1448,26 +1635,32 @@ export function useNotePages(
 
   async function reorder(move:ReorderRequest) {
     if(reorderBusy.current) throw new Error(msg("Wait for the previous move to finish."));
+    const epoch = identityEpoch.current;
     reorderBusy.current=true;
     try {
       const {items}=await pageRequest("/api/pages/reorder","POST",move);
+      if (epoch !== identityEpoch.current) return false;
       orderSync.current.saved(items);
       setPages(current=>current.map(page=>({...page,...items.find((item:{id:string})=>item.id===page.id)})).sort(byPosition));
       return true;
-    } finally {reorderBusy.current=false;}
+    } finally { if (epoch === identityEpoch.current) reorderBusy.current=false; }
   }
 
   async function exportPage(id: string): Promise<boolean> {
     if (actionBusy.current) return false;
+    const epoch = identityEpoch.current;
     actionBusy.current = true;
     setActionError("");
     try {
       await flushCanvasEditors(id);
+      if (epoch !== identityEpoch.current) return false;
       const queue = queues.current.get(id);
       if (queue && queue.dirty && !(await queue.flush())) {
         throw new Error(msg("Resolve the unsaved draft before exporting this page."));
       }
+      if (epoch !== identityEpoch.current) return false;
       const data = await pageRequest(`/api/pages/${encodeURIComponent(id)}/export`);
+      if (epoch !== identityEpoch.current) return false;
       const blob = new Blob([String(data.markdown ?? "")], { type: "text/markdown;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -1481,10 +1674,10 @@ export function useNotePages(
       return true;
     } catch (caught) {
       // メニューは押した時点で閉じているので、メニューの中ではなくノートの上に出す。
-      setActionError(caught instanceof Error && caught.message ? caught.message : msg("Could not export the page."));
+      if (epoch === identityEpoch.current) setActionError(caught instanceof Error && caught.message ? caught.message : msg("Could not export the page."));
       return false;
     } finally {
-      actionBusy.current = false;
+      if (epoch === identityEpoch.current) actionBusy.current = false;
     }
   }
 
@@ -1522,17 +1715,22 @@ export function useNotePages(
   async function importMarkdown(fileList: File[], groupId: string | null = null): Promise<NotePageSummary[]> {
     if (actionBusy.current || !fileList.length) return [];
     if (!checkImportFiles(fileList)) return [];
+    const epoch = identityEpoch.current;
     actionBusy.current = true;
     setBusy(true);
     setActionError("");
     try {
       const files = await Promise.all(fileList.map(async (file) => ({ name: file.name, markdown: await file.text() })));
+      if (epoch !== identityEpoch.current) return [];
       // サーバーは JSON にした本文の大きさで断る（改行や引用符は 2 バイトになる）ので、送る形で測り直す。
       const payload = groupId ? { files, groupId } : { files };
       if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_IMPORT_TOTAL_BYTES) throw new Error(msg("Import exceeds 4 MB."));
       const data = await pageRequest("/api/pages/import", "POST", payload);
+      if (epoch !== identityEpoch.current) return [];
       const created = (data.pages ?? []) as NotePageSummary[];
       if (created.length) {
+        for (const item of created) trashedSeq.current.delete(item.id);
+        if (!loaded.current || listSyncing.current) createdWhileLoading.current.push(...created);
         runTransition(() => setPages((current) => {
           const ids = new Set(created.map((item) => item.id));
           return [...created, ...current.filter((item) => !ids.has(item.id))].sort(byPosition);
@@ -1540,11 +1738,13 @@ export function useNotePages(
       }
       return created;
     } catch (caught) {
-      setActionError(caught instanceof Error && caught.message ? caught.message : msg("Could not import Markdown files."));
+      if (epoch === identityEpoch.current) setActionError(caught instanceof Error && caught.message ? caught.message : msg("Could not import Markdown files."));
       return [];
     } finally {
-      actionBusy.current = false;
-      setBusy(false);
+      if (epoch === identityEpoch.current) {
+        actionBusy.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -1563,12 +1763,13 @@ export function useNotePages(
     const conflict = queue?.latest;
     let latest = conflict;
     if (!queue || !latest) return;
+    const epoch = identityEpoch.current;
     // ホワイトボード・スライドの 409 は本体を含まない。新しい版と古い本体を組み合わせないよう、読み直してから替える。
     if (isCanvasKind(pageKindOf(queue.page)) && latest.data === undefined) {
       try { latest = (await pageRequest(`/api/pages/${queue.page.id}`)).page as NotePage; }
-      catch (caught) { setActionError(caught instanceof Error && caught.message ? caught.message : msg("Failed to open page.")); return; }
-      // 読み直している間に、別の操作（もう一度押した・新しいページとして保存した）で衝突が片付いていたら、その後の編集を消さない。
-      if (queues.current.get(queue.page.id) !== queue || queue.latest !== conflict) return;
+      catch (caught) { if (epoch === identityEpoch.current) setActionError(caught instanceof Error && caught.message ? caught.message : msg("Failed to open page.")); return; }
+      // 読み直している間に、別の操作（もう一度押した・新しいページとして保存した）やアカウント切替で衝突が片付いていたら、その後の編集を消さない。
+      if (epoch !== identityEpoch.current || queues.current.get(queue.page.id) !== queue || queue.latest !== conflict) return;
     }
     queue.loadLatest(latest);
     upsertSummary(queue.page);
