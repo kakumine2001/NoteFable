@@ -77,6 +77,10 @@ final class ChatTabReselectUITests: XCTestCase {
             let collapsed = try XCTUnwrap(others.first, "The minimized tab bar exposes no button to tap: \(app.tabBars.debugDescription)")
             collapsed.tap()
         }
+        XCTAssertTrue(
+            waitUntil(timeout: 3) { workspaceTab.exists && workspaceTab.isHittable },
+            "Tapping the minimized tab bar should expand it"
+        )
         RunLoop.current.run(until: Date().addingTimeInterval(1.2))
 
         attachScreenshot(named: "chat-tab-minimized-tapped")
