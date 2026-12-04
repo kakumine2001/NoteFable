@@ -141,6 +141,10 @@ export function ProjectKnowledgeDialog({
   }, [showPagePicker, pagesVerified, pagesFailed, project.id]);
 
   const selectedIds = useMemo(() => new Set(selectedNotes.map((n) => n.id)), [selectedNotes]);
+  const inProjectOnlyPages = useMemo(
+    () => (detail.pages ?? []).filter((page) => !selectedIds.has(page.id)),
+    [detail.pages, selectedIds],
+  );
   const notesFull = selectedNotes.length >= MAX_PROJECT_NOTES;
   const filesFull = files.length >= MAX_PROJECT_FILES;
 
@@ -359,7 +363,7 @@ export function ProjectKnowledgeDialog({
             </div>
           )}
 
-          {(files.length > 0 || selectedNotes.length > 0) ? (
+          {(files.length > 0 || selectedNotes.length > 0 || inProjectOnlyPages.length > 0) ? (
             <div className="project-source-list">
               {files.map((file) => {
                 const tag = projectFileTag(file);
@@ -430,6 +434,34 @@ export function ProjectKnowledgeDialog({
                     >
                       <X size={14} />
                     </button>
+                  </div>
+                );
+              })}
+
+              {inProjectOnlyPages.map((page) => {
+                const kindLabel = page.kind === "whiteboard" ? t("Whiteboard") : page.kind === "slides" ? t("Slides") : t("Note");
+                const ago = formatShortTime(page.updatedAt, localeTag);
+                return (
+                  <div key={page.id} className="project-source-row">
+                    <span className={`project-source-tag is-page-${page.kind ?? "note"}`}>
+                      <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
+                    </span>
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-start"
+                      onClick={() => {
+                        if (onOpenNote) {
+                          onClose();
+                          onOpenNote(page.id);
+                        }
+                      }}
+                    >
+                      <div className="truncate text-[13.5px] font-medium text-[var(--nf-ink)]">{page.title || t("Untitled")}</div>
+                      <div className="truncate text-[11.5px] text-[var(--notion-muted)]">
+                        {ago ? `${kindLabel} · ${ago}` : kindLabel}
+                      </div>
+                    </button>
+                    <span className="project-knowledge-pill is-in-project">{t("In this project")}</span>
                   </div>
                 );
               })}
