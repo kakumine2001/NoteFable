@@ -246,7 +246,7 @@ final class FixtureLaunch {
             ToastCenter.shared.hide()
         }
         let overlayScenes: Set<ScreenshotScene> = [
-            .modelSheet, .emojiPicker, .toast, .settingsPage, .storeModels,
+            .modelSheet, .emojiPicker, .toast, .settingsPage, .storeModels, .projectKnowledge,
         ]
         if overlayScenes.contains(previous) {
             ScreenshotHooks.dismissOverlays()
@@ -285,7 +285,7 @@ final class FixtureLaunch {
         let targetUsesNotes = target == .workspace || target == .workspaceScrolled || target == .storeWorkspace
             || Self.editorScenes.contains(target)
         let targetUsesSearch = (target == .search || target == .searchScrolled)
-        if app.sidebar.state.surface != nil && target != .projectsOverview && target != .projectHub {
+        if app.sidebar.state.surface != nil && target != .projectsOverview && target != .projectHub && target != .projectKnowledge {
             app.sidebar.closeProjectSurface()
         }
         if !targetUsesNotes && !targetUsesSearch && router.selectedTab != .chat {
@@ -422,7 +422,7 @@ final class FixtureLaunch {
                     && !app.sidebar.state.projects.isEmpty
             }
 
-        case .projectHub:
+        case .projectHub, .projectKnowledge:
             if app.sidebar.state.projects.isEmpty {
                 app.sidebar.refreshProjects()
             }
@@ -431,7 +431,7 @@ final class FixtureLaunch {
             }
             guard hasProject else { return false }
             router.openProjectHub(FixtureCatalog.IDs.appProject)
-            return await awaitHook(.projectHub, deadline: deadline) {
+            return await awaitHook(target, deadline: deadline) {
                 router.selectedTab == .chat
                     && app.sidebar.state.surface == .hub(projectId: FixtureCatalog.IDs.appProject, focusTick: 0)
             }

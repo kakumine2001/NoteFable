@@ -45,6 +45,7 @@ VALID_SCENES: tuple[str, ...] = (
     "sidebar-collapsed",
     "projects-overview",
     "project-hub",
+    "project-knowledge",
     "search",
     "search-scrolled",
     "settings",

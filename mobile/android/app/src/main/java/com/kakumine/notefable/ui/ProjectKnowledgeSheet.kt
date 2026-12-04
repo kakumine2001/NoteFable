@@ -12,8 +12,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -251,7 +253,7 @@ internal fun ProjectKnowledgeSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Two side-by-side quick-add action cards
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AddSourceCard(
                         icon = if (uploading) Lucide.LoaderCircle else Lucide.Upload,
                         spinning = uploading,
@@ -261,7 +263,7 @@ internal fun ProjectKnowledgeSheet(
                         subtitle = stringResource(R.string.sb_upload_file_sub),
                         enabled = detailVerified && !uploading && files.size < MAX_PROJECT_FILES,
                         active = false,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         onClick = { if (detailVerified) pickFile.launch(PROJECT_FILE_MIME_TYPES) },
                     )
                     AddSourceCard(
@@ -273,7 +275,7 @@ internal fun ProjectKnowledgeSheet(
                         subtitle = stringResource(R.string.sb_workspace_pages_sub),
                         enabled = !savingNotes,
                         active = showPicker,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         onClick = { showPicker = !showPicker },
                     )
                 }
