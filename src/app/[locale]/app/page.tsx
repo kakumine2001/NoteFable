@@ -633,22 +633,28 @@ export default function Home() {
     }).catch(() => {});
   }
   useEffect(() => {
-    // ワークスペース側でプロジェクトの作成・改名・削除・ページ移動が行われたとき、チャット側の一覧と会話の所属もそろえる。
+    // ワークスペース側でプロジェクトの作成・改名・削除・ページ移動が行われたとき、チャット側の一覧もそろえる。
+    // 移行期の DELETE /api/pages/groups/:id はチャット側データ（会話・指示・ファイル・リンク）があるプロジェクトを残すため、
+    // サーバーの最新一覧を取り直し、実際に消えていたときだけハブを閉じる。
     function onProjectsChanged(event: Event) {
       const detail = (event as CustomEvent<ProjectsChangedDetail | undefined>).detail;
       if (!detail || detail.source !== "workspace") return;
       if (detail.action === "deleted" && detail.projectId) {
         const deletedId = detail.projectId;
-        projectSync.current.removed(deletedId);
-        setChatProjects((list) => list.filter((project) => project.id !== deletedId));
-        setSessions((list) => list.map((session) => {
-          if (session.projectId !== deletedId) return session;
-          organizationSync.current.saved(session.id, { projectId: null });
-          return { ...session, projectId: null };
-        }));
-        if (projectSurfaceRef.current?.kind === "hub" && projectSurfaceRef.current.projectId === deletedId) {
-          updateProjectSurface({ kind: "overview" });
-        }
+        const started = projectSync.current.mark();
+        void fetch("/api/chat-projects", { cache: "no-store" }).then(async (response) => {
+          if (!response.ok) return;
+          const data = await response.json();
+          if (!Array.isArray(data.projects)) return;
+          const stillExists = (data.projects as ChatProjectSummary[]).some((project) => project.id === deletedId);
+          if (!stillExists) {
+            projectSync.current.removed(deletedId);
+            if (projectSurfaceRef.current?.kind === "hub" && projectSurfaceRef.current.projectId === deletedId) {
+              updateProjectSurface({ kind: "overview" });
+            }
+          }
+          setChatProjects(projectSync.current.reconcile(data.projects, started));
+        }).catch(() => {});
         return;
       }
       refreshChatProjects();

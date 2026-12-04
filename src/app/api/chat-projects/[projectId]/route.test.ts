@@ -1,19 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  findProject: vi.fn(), updateProject: vi.fn(), findNotes: vi.fn(), deleteLinks: vi.fn(), createLinks: vi.fn(), lock: vi.fn(),
+  findProject: vi.fn(), updateProject: vi.fn(), deleteProject: vi.fn(), findFiles: vi.fn(), discardFiles: vi.fn(),
+  findNotes: vi.fn(), deleteLinks: vi.fn(), createLinks: vi.fn(), lock: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
+vi.mock("@/lib/stored-files", () => ({ discardStoredFiles: mocks.discardFiles }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
-    chatProject: { findFirst: mocks.findProject, updateMany: mocks.updateProject },
+    chatProject: { findFirst: mocks.findProject, updateMany: mocks.updateProject, deleteMany: mocks.deleteProject },
+    chatProjectFile: { findMany: mocks.findFiles },
     notePage: { findMany: mocks.findNotes },
     chatProjectNote: { deleteMany: mocks.deleteLinks, createMany: mocks.createLinks },
     $executeRaw: mocks.lock,
   };
   return { prisma: { ...tx, $transaction: async (work: (client: unknown) => unknown) => work(tx) } };
 });
-import { GET, PATCH } from "./route";
+import { DELETE, GET, PATCH } from "./route";
 
 const context = { params: Promise.resolve({ projectId: "p" }) };
 const patch = (body: unknown) => PATCH(new Request("http://localhost/api/chat-projects/p", { method: "PATCH", body: typeof body === "string" ? body : JSON.stringify(body) }), context);
@@ -194,5 +197,21 @@ describe("saving a project's instructions and reference notes", () => {
 
   it("rejects an oversized request body", async () => {
     expect((await patch({ instructions: "x".repeat(20000) })).status).toBe(413);
+  });
+});
+
+describe("deleting a unified project via /api/chat-projects/:id", () => {
+  it("performs the full unified delete and discards uploaded files only when the project exists for the owner", async () => {
+    mocks.findFiles.mockResolvedValue([{ storagePath: "project-files/mine/doc.pdf" }, { storagePath: null }]);
+    mocks.deleteProject.mockResolvedValue({ count: 0 });
+    expect((await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context)).status).toBe(404);
+    expect(mocks.discardFiles).not.toHaveBeenCalled();
+
+    mocks.deleteProject.mockResolvedValue({ count: 1 });
+    const response = await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(mocks.deleteProject).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" } });
+    expect(mocks.discardFiles).toHaveBeenCalledWith(["project-files/mine/doc.pdf"]);
   });
 });

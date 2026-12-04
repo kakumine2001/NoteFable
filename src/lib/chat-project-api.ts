@@ -89,7 +89,7 @@ type ProjectDb = Pick<Prisma.TransactionClient, "chatProject">;
 type ProjectTxDb = Pick<Prisma.TransactionClient, "chatProject" | "$executeRaw">;
 type ProjectRootDb = {
   chatProject: Prisma.TransactionClient["chatProject"];
-  chatProjectFile?: Pick<Prisma.TransactionClient["chatProjectFile"], "findMany">;
+  chatProjectFile: Pick<Prisma.TransactionClient["chatProjectFile"], "findMany">;
   $transaction: <T>(work: (tx: ProjectTxDb) => Promise<T>) => Promise<T>;
 };
 
@@ -254,12 +254,10 @@ export async function deleteUnifiedProject(
   userId: string,
   projectId: string,
 ): Promise<boolean> {
-  const files = typeof db.chatProjectFile?.findMany === "function"
-    ? await db.chatProjectFile.findMany({
-        where: { projectId, project: { userId } },
-        select: { storagePath: true },
-      })
-    : [];
+  const files = await db.chatProjectFile.findMany({
+    where: { projectId, project: { userId } },
+    select: { storagePath: true },
+  });
   const result = await db.chatProject.deleteMany({ where: { id: projectId, userId } });
   if (!result.count) return false;
   const paths = files.map((row) => row.storagePath).filter((path): path is string => Boolean(path));
