@@ -159,14 +159,14 @@ struct ProjectHubView: View {
                             HStack(spacing: 4) {
                                 NewPageMenuAnchor(
                                     kinds: kinds,
-                                    label: L("pg_new_page"),
+                                    label: L("ws_new_page"),
                                     onCreate: { kind in router.createNote(kind: kind, groupId: project.id) },
                                     onGenerate: { router.openAiGenerate(AiGenerateTarget(groupId: project.id)) },
                                     onImportPptx: kinds.contains(.slides) ? { router.openPptxImport(PptxImportTarget(groupId: project.id)) } : nil
                                 ) {
                                     HStack(spacing: 4) {
                                         LucideIcon(Lucide.filePlus2, size: 14, color: Sm.muted)
-                                        Text(L("pg_new_page"))
+                                        Text(L("ws_new_page"))
                                             .font(.nf(12.5, weight: 550))
                                             .foregroundStyle(Sm.muted)
                                             .lineLimit(1)
@@ -262,14 +262,14 @@ struct ProjectHubView: View {
                             HStack(spacing: 8) {
                                 NewPageMenuAnchor(
                                     kinds: kinds,
-                                    label: L("pg_new_page"),
+                                    label: L("ws_new_page"),
                                     onCreate: { kind in router.createNote(kind: kind, groupId: project.id) },
                                     onGenerate: { router.openAiGenerate(AiGenerateTarget(groupId: project.id)) },
                                     onImportPptx: kinds.contains(.slides) ? { router.openPptxImport(PptxImportTarget(groupId: project.id)) } : nil
                                 ) {
                                     HStack(spacing: 6) {
                                         LucideIcon(Lucide.filePlus2, size: 15, color: Sm.text)
-                                        Text(L("pg_new_page"))
+                                        Text(L("ws_new_page"))
                                             .font(.nf(14, weight: 600))
                                             .foregroundStyle(Sm.text)
                                             .lineLimit(1)
@@ -324,7 +324,7 @@ struct ProjectHubView: View {
                             }
 
                             if !projectPages.isEmpty {
-                                knowledgeSectionHeader(title: L("sb_project_pages"), subtitle: L("sb_project_pages_auto"))
+                                knowledgeSectionHeader(title: L("sb_pages_in_project"), subtitle: L("sb_included_automatically"))
                                 VStack(spacing: 2) {
                                     ForEach(projectPages) { page in
                                         hubKnowledgePageRow(

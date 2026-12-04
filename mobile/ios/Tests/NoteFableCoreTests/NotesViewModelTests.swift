@@ -50,8 +50,12 @@ final class NotesViewModelTests: XCTestCase {
         let backend = NotesTestBackend()
         backend.groups.removeAll()
         let vm = await notesVm(backend)
-        XCTAssertEqual(vm.state.loosePages.map(\.id), ["a", "b"])
-        XCTAssertEqual(vm.state.looseCount, 2)
+        // 项目列表由侧栏统一持有：读到之后（这里是空的）才把失效归属算作散页。
+        XCTAssertEqual(vm.state.loosePages(knownProjectIds: []).map(\.id), ["a", "b"])
+        XCTAssertEqual(vm.state.looseCount(knownProjectIds: []), 2)
+        // 项目列表还没读到时不能判断，先不算散页，避免闪动。
+        XCTAssertEqual(vm.state.loosePages.map(\.id), ["b"])
+        XCTAssertEqual(vm.state.looseCount, 1)
     }
 
     @MainActor

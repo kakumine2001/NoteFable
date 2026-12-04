@@ -159,7 +159,7 @@ struct ProjectSettingsDialog: View {
         // 参考笔记
         ProjectSettingsLabel(L("sb_reference_notes"), count: model.notesCount, full: model.full)
             .padding(.top, 20)
-        Text(L("sb_knowledge_picker_hint"))
+        Text(L("sb_knowledge_picker_hint", MAX_PROJECT_NOTES))
             .font(.nf(12.5))
             .nfLineHeight(18, fontSize: 12.5)
             .foregroundStyle(Sm.muted)

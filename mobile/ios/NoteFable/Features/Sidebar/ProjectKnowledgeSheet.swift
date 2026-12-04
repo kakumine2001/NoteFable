@@ -113,10 +113,10 @@ struct ProjectKnowledgeSheet: View {
                             }
                             if !projectPages.isEmpty {
                                 HStack(spacing: 6) {
-                                    Text(L("sb_project_pages"))
+                                    Text(L("sb_pages_in_project"))
                                         .font(.nf(12.5, weight: 620))
                                         .foregroundStyle(Sm.muted)
-                                    Text("· \(L("sb_project_pages_auto"))")
+                                    Text("· \(L("sb_included_automatically"))")
                                         .font(.nf(11.5))
                                         .foregroundStyle(Sm.faint)
                                         .lineLimit(1)
@@ -271,7 +271,7 @@ struct ProjectKnowledgeSheet: View {
                     .font(.nf(12, weight: 600).monospacedDigit())
                     .foregroundStyle(full ? Color(argb: 0xFFB45309) : Sm.muted)
             }
-            Text(L("sb_knowledge_picker_hint"))
+            Text(L("sb_knowledge_picker_hint", MAX_PROJECT_NOTES))
                 .font(.nf(12))
                 .nfLineHeight(17, fontSize: 12)
                 .foregroundStyle(Sm.muted)
