@@ -58,9 +58,14 @@ extension SearchHit {
         return role == "USER" ? .you : .notefable
     }
 
-    /// 聊天所在项目的名字（标题后面的浅灰小字）；笔记、没项目、项目已不在时没有。
+    /// 结果所在项目的名字（标题后面的浅灰小字）；聊天和页面共用项目，没项目或项目已不在时没有。
     func projectName(_ names: [String: String]) -> String? {
-        guard case .chat(let chat) = self, let projectId = chat.projectId else { return nil }
+        let projectId: String?
+        switch self {
+        case .chat(let chat): projectId = chat.projectId
+        case .note(let note): projectId = note.projectId
+        }
+        guard let projectId else { return nil }
         return names[projectId]
     }
 

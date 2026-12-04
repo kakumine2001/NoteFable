@@ -282,7 +282,7 @@ final class FixtureLaunch {
             router.signInOpen = false
             try? await Task.sleep(for: .milliseconds(350))
         }
-        let targetUsesNotes = target == .workspace || target == .workspaceScrolled || target == .storeWorkspace
+        let targetUsesNotes = target == .workspace || target == .workspaceDrawer || target == .workspaceScrolled || target == .storeWorkspace
             || Self.editorScenes.contains(target)
         let targetUsesSearch = (target == .search || target == .searchScrolled)
         if app.sidebar.state.surface != nil && target != .projectsOverview && target != .projectHub && target != .projectKnowledge {
@@ -436,7 +436,7 @@ final class FixtureLaunch {
                     && app.sidebar.state.surface == .hub(projectId: FixtureCatalog.IDs.appProject, focusTick: 0)
             }
 
-        case .workspace, .workspaceScrolled, .storeWorkspace:
+        case .workspace, .workspaceDrawer, .workspaceScrolled, .storeWorkspace:
             router.selectTab(.workspace)
             if app.notes.state.open != nil {
                 app.notes.closeNote()
@@ -447,6 +447,12 @@ final class FixtureLaunch {
                     && app.notes.state.open == nil
                     && app.notes.state.loaded
                     && !app.notes.state.pages.isEmpty
+                    && app.sidebar.state.projectsLoaded
+            }
+            if target == .workspaceDrawer {
+                let loaded = await poll(until: deadline, condition: shown)
+                router.openSidebar()
+                return loaded && router.isSidebarVisible
             }
             if target == .workspaceScrolled {
                 return await awaitHook(target, deadline: deadline, shown: shown)

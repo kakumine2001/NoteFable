@@ -179,8 +179,14 @@ private struct ChatDrawerList: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.bottom, 12)
-        .reorderContainer(reorder, systemDrag: true, onStart: { _ in app.sidebar.dismissReorderError() }) { id, target in
+        .reorderContainer(reorder, systemDrag: true, onStart: { [reorder] _ in
+            reorder.rules = { chatSidebarDropRules(app.sidebar.state.projects) }
+            app.sidebar.dismissReorderError()
+        }) { id, target in
             app.sidebar.drop(id, on: target)
+        }
+        .onAppear {
+            reorder.rules = { chatSidebarDropRules(app.sidebar.state.projects) }
         }
         .nfDialog(item: $dialog, dismissDisabled: dialog?.runner.busy ?? false) { item in
             ChatActionDialog(item: item)
@@ -249,9 +255,15 @@ private struct ChatDrawerList: View, Equatable {
     }
 
     private func projectRow(_ project: ChatProjectSummary, activeHubId: String?) -> some View {
-        ChatProjectRow(
+        let side = app.sidebar.state
+        let error = side.reorderError.flatMap { failure in
+            failure.id == project.id ? sidebarErrorText(failure.error, app.systemText) : nil
+        }
+        return ChatProjectRow(
             project: project,
             active: activeHubId == project.id,
+            moveBusy: side.moveBusy.contains(project.id),
+            errorText: error,
             reorder: reorder,
             onOpen: { router.openProjectHub(project.id) },
             onQuickChat: { router.openProjectHub(project.id, focusComposer: true) },
@@ -264,6 +276,7 @@ private struct ChatDrawerList: View, Equatable {
                     }
                 }
             },
+            onDismissError: { app.sidebar.dismissReorderError() },
             onAction: { action in present(action) }
         )
     }

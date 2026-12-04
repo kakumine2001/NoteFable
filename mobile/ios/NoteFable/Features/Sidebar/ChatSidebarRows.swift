@@ -215,20 +215,27 @@ struct ChatSessionMenuItems: View {
 
 /// 项目行（高 44、圆角 10）：彩色自定义图标徽章 + 名称 15.5pt，点按直达项目主页；
 /// 右侧常驻快捷新聊天按钮（✎）与安静系统菜单（新聊天 / 置顶 / 编辑项目 / 项目设置 / 删除），
-/// 同样支持长按菜单。整行是投放区：把聊天拖到上面就移进这个项目。
+/// 同样支持长按菜单与按住拖动排序。整行同时是投放区：把聊天拖到上面就移进这个项目。
 struct ChatProjectRow: View {
     let project: ChatProjectSummary
     let active: Bool
+    var moveBusy: Bool = false
+    var errorText: String? = nil
     let reorder: ReorderDragController
     let onOpen: () -> Void
     let onQuickChat: () -> Void
     let onTogglePin: () -> Void
+    var onDismissError: () -> Void = {}
     let onAction: (ChatAction) -> Void
 
     var body: some View {
+        let dragId = projectDragId(project.id)
+        let line = reorder.dropLine(dragId)
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(spacing: 0) {
-            Button(action: onOpen) {
+            Button {
+                if !reorder.swallowsTap() { onOpen() }
+            } label: {
                 HStack(spacing: 10) {
                     ProjectBadge(icon: project.icon, color: project.color, size: .sm)
                     Text(project.name)
@@ -246,6 +253,7 @@ struct ChatProjectRow: View {
             .buttonStyle(.pressable(cornerRadius: 0))
             .accessibilityLabel(project.description.flatMap { $0.isEmpty ? nil : "\(project.name), \($0)" } ?? project.name)
             .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityIdentifier("sidebar.projectRow.\(project.id)")
 
             Button(action: onQuickChat) {
                 LucideIcon(Lucide.penLine, size: 15, strokeWidth: 1.9, color: Sm.muted)
@@ -266,11 +274,37 @@ struct ChatProjectRow: View {
             .padding(.trailing, 2)
         }
         .frame(height: 44)
+        .overlay(alignment: .top) {
+            if line.before { ReorderDropLine() }
+        }
+        .overlay(alignment: .bottom) {
+            if line.after { ReorderDropLine() }
+        }
         .clipShape(shape)
         .sidebarActiveRow(active: active, cornerRadius: 10)
         .contentShape(.contextMenuPreview, shape)
+        .contentShape(.dragPreview, shape)
         .contextMenu { projectMenuItems }
+        .reorderSystemDrag(dragId, in: reorder, locked: moveBusy) {
+            projectDragPreview
+        }
+        .reorderRow(dragId, in: reorder, showsDropLine: false)
         .reorderDropZone(project.id, in: reorder)
+        .reorderError(errorText, onDismiss: onDismissError)
+    }
+
+    private var projectDragPreview: some View {
+        HStack(spacing: 10) {
+            ProjectBadge(icon: project.icon, color: project.color, size: .sm)
+            Text(project.name)
+                .font(.nf(15.5, weight: 580))
+                .foregroundStyle(Sm.ink)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 44)
+        .frame(maxWidth: 280, alignment: .leading)
+        .background(Sm.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     @ViewBuilder

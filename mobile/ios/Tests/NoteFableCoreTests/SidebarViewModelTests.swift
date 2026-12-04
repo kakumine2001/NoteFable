@@ -101,9 +101,14 @@ private final class FakeProjects: ProjectsBackend {
     var notesFail = false
     var detailFail: Error?
     var settingsSaves: [ProjectSettingsChanges] = []
+    var reorderResult: [ProjectOrderUpdate] = []
 
     init(_ list: [ChatProjectSummary]) {
         self.list = list
+    }
+
+    func reorderProjects(id: String, targetId: String, after: Bool) async throws -> [ProjectOrderUpdate] {
+        reorderResult
     }
 
     func projects() async throws -> [ChatProjectSummary] {
@@ -722,5 +727,37 @@ final class SidebarViewModelTests: XCTestCase {
 
         sidebar.closeProjectSurface()
         XCTAssertNil(sidebar.state.surface)
+    }
+
+    @MainActor
+    func testProjectReorderDetailKnowledgeDeduplicationAndDeleteNotesNotification() async {
+        let (_, sidebar, _) = await setup([])
+        var deletedNotes: [String] = []
+        sidebar.onProjectDeletedNotes = { deletedNotes.append($0) }
+        projectsApi.reorderResult = [
+            ProjectOrderUpdate(id: "p2", position: 1, pinned: true),
+            ProjectOrderUpdate(id: "p1", position: 2),
+        ]
+        sidebar.drop(projectDragId("p2"), on: .row(id: projectDragId("p1"), after: false))
+        await sidebar.idle()
+        XCTAssertEqual(sidebar.state.projects.map(\.id), ["p2", "p1"])
+        XCTAssertEqual(sidebar.state.projects.first?.pinned, true)
+
+        let detail = ChatProjectDetail(
+            id: "p2",
+            name: "Two",
+            pages: [ChatProjectNote(id: "n1", title: "Spec"), ChatProjectNote(id: "n2", title: "Plan")],
+            notes: [
+                ChatProjectNote(id: "n1", title: "Spec", inProject: true),
+                ChatProjectNote(id: "n3", title: "External", inProject: false),
+            ],
+            files: [ChatProjectFileSummary(id: "f1", filename: "brief.pdf")]
+        )
+        XCTAssertEqual(detail.externalNotes.map(\.id), ["n3"])
+        XCTAssertEqual(detail.knowledgeCount, 4)
+
+        let err = await sidebar.deleteProject("p2")
+        XCTAssertNil(err)
+        XCTAssertEqual(deletedNotes, ["p2"])
     }
 }

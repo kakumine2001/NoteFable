@@ -22,6 +22,7 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case projectHub = "project-hub"
     case projectKnowledge = "project-knowledge"
     case workspace
+    case workspaceDrawer = "workspace-drawer"
     case workspaceScrolled = "workspace-scrolled"
     case editor
     /// 京都行程的笔记，正文里有光标：原生编辑栏（加粗、斜体生效）贴着底部安全区（替身页不弹键盘）。

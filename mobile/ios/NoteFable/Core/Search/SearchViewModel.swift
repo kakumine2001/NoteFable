@@ -66,7 +66,7 @@ struct SearchLoaded: Equatable, Sendable {
 struct SearchUiState: Equatable, Sendable {
     var input = ""
     var scope: SearchScope = .all
-    /// Chats 标签页的项目筛选；"" 表示全部项目。
+    /// 统一项目筛选（All / Chats / Pages 共用）；"" 表示全部项目。
     var projectChoice = ""
     /// Notes 标签页的类型筛选（类型的 wire 值，网页 search-dialog 的 kindChoice）；"" 表示全部类型。
     var kindChoice = ""
@@ -120,8 +120,8 @@ extension SearchUiState {
     func view(_ projects: [ChatProjectSummary], _ currentProjectId: String?, _ chatFirst: Bool,
               kinds: [PageKind] = PageKindTable.creatable(in: PageKindTable.shared.snapshot)) -> SearchView {
         let options = orderProjects(projects, currentProjectId)
-        // 只有 Chats 标签页能筛选；选中的项目已经不在了就退回"全部"。
-        let projectId = scope == .chats && options.contains { $0.id == projectChoice } ? projectChoice : ""
+        // 统一项目筛选：All / Chats / Pages 全部生效；选中的项目已经不在了就退回"全部"。
+        let projectId = options.contains { $0.id == projectChoice } ? projectChoice : ""
         // 类型筛选只在 Notes 标签页，能新建的类型有两种以上时（开关关着的类型不出现）。
         let kind = scope == .notes && kinds.count > 1 && kinds.contains { $0.wire == kindChoice } ? kindChoice : ""
         let query = clipUtf16(ApiText.trim(input), SearchFold.MAX_SEARCH_QUERY_CHARS)

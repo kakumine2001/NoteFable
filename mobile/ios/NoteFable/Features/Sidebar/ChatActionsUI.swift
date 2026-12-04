@@ -47,7 +47,7 @@ struct ChatActionDialog: View {
                 await sidebar.delete(session.id)
             }
         case .deleteProject(let project):
-            ChatDeleteDialog(name: project.name, message: L("sb_project_delete_body"), runner: runner) {
+            ChatDeleteDialog(name: project.name, message: L("sb_project_delete_body", project.name), runner: runner) {
                 await sidebar.deleteProject(project.id)
             }
         case .move(let session):
@@ -156,15 +156,25 @@ private struct ChatMoveDialog: View {
     var body: some View {
         let sidebar = app.sidebar
         let busy = runner.busy
+        let projectById = Dictionary(uniqueKeysWithValues: sidebar.state.projects.map { ($0.id, $0) })
         VStack(alignment: .leading, spacing: 0) {
             NFDialogTitle(L("move_note_to", session.title))
             // .chat-project-options：上距 12。
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(moveOptions(session, sidebar.state.projects)) { option in
-                    NFOptionRow(option.label, isSelected: option.checked, highlightsSelection: false) {
-                        let sessionId = session.id
-                        let projectId = option.projectId
-                        runner.run { await sidebar.moveToProject(sessionId, projectId) }
+                    if let pid = option.projectId, let proj = projectById[pid] {
+                        NFOptionRow(option.label, isSelected: option.checked, highlightsSelection: false, leading: {
+                            ProjectBadge(icon: proj.icon, color: proj.color, size: .xs)
+                        }) {
+                            let sessionId = session.id
+                            runner.run { await sidebar.moveToProject(sessionId, pid) }
+                        }
+                    } else {
+                        NFOptionRow(option.label, isSelected: option.checked, highlightsSelection: false) {
+                            let sessionId = session.id
+                            let projectId = option.projectId
+                            runner.run { await sidebar.moveToProject(sessionId, projectId) }
+                        }
                     }
                 }
             }

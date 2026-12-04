@@ -451,7 +451,7 @@ final class NoteEditorTests: XCTestCase {
         XCTAssertEqual(notesErrorText(NotesError(.create), system), "err_create_note")
         XCTAssertEqual(notesErrorText(NotesError(.trash), system), "err_trash_note")
         XCTAssertEqual(notesErrorText(NotesError(.trashUnsaved), system), "err_trash_unsaved")
-        XCTAssertEqual(notesErrorText(NotesError(.group), system), "err_group")
+        XCTAssertEqual(notesErrorText(NotesError(.group), system), "sb_err_save_change")
         XCTAssertEqual(notesErrorText(NotesError(.trashLoad), system), "err_trash_load")
         XCTAssertEqual(notesErrorText(NotesError(.trashAction), system), "err_trash_request")
         XCTAssertEqual(notesErrorText(NotesError(.unsavedDraft), system), "err_save_draft")

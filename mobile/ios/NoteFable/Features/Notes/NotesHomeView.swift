@@ -59,8 +59,9 @@ struct NotesHomeView: View {
 
     private func home(_ state: NotesUiState, selection: PageKind?, pageWidth: CGFloat, gutter: CGFloat) -> some View {
         let notes = app.notes
+        let projects = app.sidebar.state.projects
         let busy = state.busy || state.loading
-        let nothing = state.pages.isEmpty && state.groups.isEmpty
+        let nothing = state.pages.isEmpty && projects.isEmpty
         let kinds = state.kinds
         let filterKinds = !nothing && kinds.count > 1 ? kinds : []
         let activeFilter = selection.flatMap { filterKinds.contains($0) ? $0 : nil }
@@ -210,7 +211,7 @@ struct NotesHomeView: View {
                 showImportPptx: state.showsImportPowerPoint(for: activeFilter),
                 onSelect: { selectFilter($0, in: pageOptions, currentIndex: activeIndex) },
                 onCreate: { notes.createNote(kind: $0) },
-                onNewProject: { dialog = .newGroup },
+                onNewProject: { dialog = .createProject },
                 onImport: { importing = true },
                 onImportPptx: { router.openPptxImport() }
             )
@@ -318,7 +319,13 @@ private struct WorkspaceHomePage: View {
                 .environment(\.workspacePageHiddenFromAccessibility, !isCurrentPage)
                 .reorderContainer(reorder, onStart: { [reorder] _ in
                     NoteReorderOrigin.shared.surface = .home
-                    reorder.rules = { noteDropRules(notes.state) }
+                    reorder.rules = {
+                        noteDropRules(
+                            notes.state,
+                            projects: app.sidebar.state.projects,
+                            projectsLoaded: app.sidebar.state.projectsLoaded
+                        )
+                    }
                     notes.dismissReorderError()
                 }) { id, target in
                     notes.drop(id, on: target)
@@ -382,7 +389,13 @@ private struct WorkspaceSingleKindContent: View {
         }
         .reorderContainer(reorder, onStart: { [reorder] _ in
             NoteReorderOrigin.shared.surface = .home
-            reorder.rules = { noteDropRules(notes.state) }
+            reorder.rules = {
+                noteDropRules(
+                    notes.state,
+                    projects: app.sidebar.state.projects,
+                    projectsLoaded: app.sidebar.state.projectsLoaded
+                )
+            }
             notes.dismissReorderError()
         }) { id, target in
             notes.drop(id, on: target)
@@ -569,10 +582,10 @@ private struct WorkspaceHomeBar: View {
 // MARK: - 列表
 
 private struct HomeGroupEntry: Identifiable {
-    let group: NoteGroupSummary
+    let project: ChatProjectSummary
     let members: [NotePageSummary]
     let total: Int
-    var id: String { group.id }
+    var id: String { project.id }
 }
 
 private struct HomeSectionEntry: Identifiable {
@@ -592,38 +605,46 @@ private struct NotesHomeList: View {
     @Binding var aiRememberedKind: PageKind?
     @Binding var dialog: NotesDialogState?
     @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         let notes = app.notes
         let state = notes.state
+        let side = app.sidebar.state
+        let projects = side.projects
         let kinds = state.kinds
         let multiKind = kinds.count > 1
-        let groupIds = Set(state.groups.map(\.id))
+        let knownProjectIds: Set<String>? = side.projectsLoaded ? Set(projects.map(\.id)) : nil
         let matches: (NotePageSummary) -> Bool = { page in
             activeFilter == nil || state.sectionKind(of: page) == activeFilter
         }
         let visibleFavorites = state.favorites.filter(matches)
         let visibleGroups: [HomeGroupEntry] = {
             if activeFilter != nil {
-                return state.groups.compactMap { group in
-                    let members = state.pages.filter { $0.groupId == group.id && matches($0) }
-                    return members.isEmpty ? nil : HomeGroupEntry(group: group, members: members, total: members.count)
+                return projects.compactMap { project in
+                    let members = state.pages.filter { $0.resolvedProjectId == project.id && matches($0) }
+                    return members.isEmpty ? nil : HomeGroupEntry(project: project, members: members, total: members.count)
                 }
             }
-            return state.groups.map { group in
-                HomeGroupEntry(group: group, members: state.members(group.id), total: state.memberCount(group.id))
+            return projects.map { project in
+                HomeGroupEntry(project: project, members: state.members(project.id), total: state.memberCount(project.id))
             }
         }()
         let visibleSections: [HomeSectionEntry] = {
             if let filter = activeFilter {
                 let items = state.pages.filter { page in
-                    let loose = page.groupId.map { !groupIds.contains($0) } ?? true
+                    let loose: Bool
+                    if let pid = page.resolvedProjectId {
+                        loose = knownProjectIds.map { !$0.contains(pid) } ?? false
+                    } else {
+                        loose = true
+                    }
                     return loose && matches(page)
                 }
                 return items.isEmpty ? [] : [HomeSectionEntry(kind: filter, roots: items, count: items.count)]
             }
-            return state.sections.filter { !$0.roots.isEmpty }.map {
+            return state.sections(knownProjectIds: knownProjectIds).filter { !$0.roots.isEmpty }.map {
                 HomeSectionEntry(kind: $0.kind, roots: $0.roots, count: $0.count)
             }
         }()
@@ -675,10 +696,12 @@ private struct NotesHomeList: View {
 
         // Projects
         ForEach(visibleGroups) { entry in
-            NotesHomeHeading(name: entry.group.name, count: entry.total, icon: Lucide.folder, iconColor: Sm.muted)
-                .reorderDropZone(entry.group.id, in: reorder)
-                .notesHomeHeadingMargins()
-                .notesHomeFirstSection(visibleFavorites.isEmpty && entry.id == visibleGroups.first?.id)
+            NotesHomeProjectHeading(project: entry.project, count: entry.total) {
+                router.openProjectHub(entry.project.id)
+            }
+            .reorderDropZone(entry.project.id, in: reorder)
+            .notesHomeHeadingMargins()
+            .notesHomeFirstSection(visibleFavorites.isEmpty && entry.id == visibleGroups.first?.id)
             if entry.members.isEmpty {
                 NotesHomeEmptyCard(L("no_notes_in_project"))
             } else {
@@ -693,7 +716,7 @@ private struct NotesHomeList: View {
 
         // 不在项目里的页面分区（Notes / Whiteboards / Slides）
         ForEach(visibleSections) { section in
-            let hasHeading = multiKind || !state.groups.isEmpty
+            let hasHeading = multiKind || !projects.isEmpty
             let firstSection = visibleFavorites.isEmpty && visibleGroups.isEmpty && section.id == visibleSections.first?.id
             if hasHeading {
                 NotesHomeHeading(
@@ -1484,6 +1507,34 @@ private struct NotesHomeIconTile: View {
         let bg = (icon != nil && !(icon?.isEmpty ?? true)) ? Sm.hover : pageKindSoft(kind)
         NFIconTile(emoji: icon, fallback: pageKindIcon(kind), box: 30, glyph: 16, color: pageKindColor(kind))
             .background(bg, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// 工作区首页的项目分区标题：项目图标徽章 + 名称 13.5 / 620 + 置顶标记 + 数量胶囊；轻点进入项目主页。
+private struct NotesHomeProjectHeading: View {
+    let project: ChatProjectSummary
+    let count: Int
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 7) {
+                ProjectBadge(icon: project.icon, color: project.color, size: .xs)
+                Text(project.name)
+                    .font(.nf(13.5, weight: 620))
+                    .nfLineHeight(19, fontSize: 13.5)
+                    .foregroundStyle(Sm.ink)
+                    .lineLimit(1)
+                if project.pinned {
+                    LucideIcon(Lucide.pin, size: 11.5, color: Sm.faint)
+                }
+                NotesCountPill(count: count)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

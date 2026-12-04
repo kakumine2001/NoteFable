@@ -235,8 +235,10 @@ struct NotePageSummary: Encodable, Equatable, Sendable, Identifiable {
     var cover: String? = nil
     var coverPosition: Int? = nil
     var version: Int = 0
-    /// 所属项目；nil 是"未分组"。子页面和最上层的祖先在同一个项目。
+    /// 所属项目；nil 是"无项目"。子页面和最上层的祖先在同一个项目。
     var groupId: String? = nil
+    /// 服务端统一项目后的新字段（与 groupId 同步返回）；本地读取统一用 [resolvedProjectId]。
+    var projectId: String? = nil
     var position: Int = 0
     var createdAt: String = ""
     var updatedAt: String = ""
@@ -259,6 +261,15 @@ struct NotePageSummary: Encodable, Equatable, Sendable, Identifiable {
     /// AI 最后一次写这个页面内容的时刻（ISO）；nil 是 AI 没写过（或旧服务端）。有值时页面的"…"菜单里有"报告 AI 内容"。
     var aiUpdatedAt: String? = nil
 
+    var resolvedProjectId: String? { projectId ?? groupId }
+
+    func withProject(_ id: String?) -> NotePageSummary {
+        var next = self
+        next.groupId = id
+        next.projectId = id
+        return next
+    }
+
     func isShared(now: Date = Date()) -> Bool {
         guard shareEnabled else { return false }
         guard let expires = shareExpiresAt else { return true }
@@ -277,7 +288,8 @@ extension NotePageSummary: Decodable {
         self.init(
             id: try f.req("id"), title: try f.or("title", ""), icon: try f.opt("icon"),
             cover: try f.opt("cover"), coverPosition: try f.opt("coverPosition"), version: try f.or("version", 0),
-            groupId: try f.opt("groupId"), position: try f.or("position", 0), createdAt: try f.or("createdAt", ""),
+            groupId: try f.opt("groupId"), projectId: try f.opt("projectId"),
+            position: try f.or("position", 0), createdAt: try f.or("createdAt", ""),
             updatedAt: try f.or("updatedAt", ""), parentId: try f.opt("parentId"), favoritedAt: try f.opt("favoritedAt"),
             fullWidth: try f.or("fullWidth", false), smallText: try f.or("smallText", false),
             font: try f.or("font", "default"), locked: try f.or("locked", false),

@@ -52,7 +52,7 @@ final class WorkspaceSectionsTests: XCTestCase {
 
     func testPagesOutsideProjectsAreSplitIntoSectionsOnceThoseKindsCanBeCreated() throws {
         var state = NotesUiState()
-        state.groups = [NoteGroupSummary(id: "g1", name: "Biology")]
+        let knownProjects: Set<String> = ["g1"]
         var board = NotePageSummary(id: "w", title: "Board", icon: nil, createdAt: "2026-11-13T00:00:00Z")
         board.kind = .whiteboard
         var deck = NotePageSummary(id: "s", title: "Deck", icon: nil, createdAt: "2026-11-12T00:00:00Z")
@@ -66,14 +66,17 @@ final class WorkspaceSectionsTests: XCTestCase {
         ]
         state.kindFeatures = PageKindTable.fallback
         // 开关关着：只有笔记的分区，白板和幻灯片的页面也放在里面（不会看不到）。
-        XCTAssertEqual(state.sections.map(\.kind), [.note])
-        XCTAssertEqual(state.sections.first?.roots.map(\.id), ["b", "w", "s"])
+        XCTAssertEqual(state.sections(knownProjectIds: knownProjects).map(\.kind), [.note])
+        XCTAssertEqual(state.sections(knownProjectIds: knownProjects).first?.roots.map(\.id), ["b", "w", "s"])
         state.kindFeatures = try XCTUnwrap(PageKindTable.parse(try XCTUnwrap(JSONValue.parse(allOn))))
-        XCTAssertEqual(state.sections.map(\.kind), [.note, .whiteboard, .slides])
+        let split = state.sections(knownProjectIds: knownProjects)
+        XCTAssertEqual(split.map(\.kind), [.note, .whiteboard, .slides])
         // 子页面跟着父页面，数量含子页面；项目里的页面不在分区里。
-        XCTAssertEqual(state.sections.map { $0.roots.map(\.id) }, [["b"], ["w"], ["s"]])
-        XCTAssertEqual(state.sections.map(\.count), [2, 1, 1])
+        XCTAssertEqual(split.map { $0.roots.map(\.id) }, [["b"], ["w"], ["s"]])
+        XCTAssertEqual(split.map(\.count), [2, 1, 1])
         XCTAssertEqual(state.sectionKind(of: child), .whiteboard)
+        // 已删除项目的孤儿页面回到无项目分区。
+        XCTAssertEqual(state.sections(knownProjectIds: []).first?.roots.map(\.id), ["a", "b"])
     }
 
     func testHomeTypeFilterNarrowsCreateCardsImportMarkdownAndRecentPages() throws {
@@ -197,11 +200,39 @@ final class WorkspaceSectionsTests: XCTestCase {
         board.kind = .whiteboard
         state.pages = [NotePageSummary(id: "b", title: "Verbs", icon: nil, createdAt: "2026-11-14T00:00:00Z"), board]
         state.kindFeatures = try XCTUnwrap(PageKindTable.parse(try XCTUnwrap(JSONValue.parse(allOn))))
-        let rules = noteDropRules(state)
+        let p1 = ChatProjectSummary(id: "p1", name: "One")
+        let p2 = ChatProjectSummary(id: "p2", name: "Two")
+        let rules = noteDropRules(state, projects: [p1, p2], projectsLoaded: true)
         XCTAssertEqual(rules.zoneAccepts[noteSectionZone(.whiteboard)], "whiteboard")
         XCTAssertEqual(rules.zoneContainers[noteSectionZone(.slides)], .some(nil))
-        XCTAssertEqual(rules.rowAccepts, ["b": "note", "w": "whiteboard"])
+        XCTAssertEqual(rules.rowAccepts["b"], "note")
+        XCTAssertEqual(rules.rowAccepts["w"], "whiteboard")
+        XCTAssertEqual(rules.rowAccepts[projectDragId("p1")], PROJECT_DRAG_TAG)
         XCTAssertEqual(rules.tag("w"), "whiteboard")
+        XCTAssertEqual(rules.tag(projectDragId("p1")), PROJECT_DRAG_TAG)
         XCTAssertNil(rules.tag("missing"))
+
+        // 拖动项目时忽略容器投放区与非项目行，只命中其他项目行的前/后；拖动普通项时项目行仍是投放区。
+        let zones: [String: CGRect] = [
+            "p1": CGRect(x: 0, y: 0, width: 100, height: 40),
+            "p2": CGRect(x: 0, y: 50, width: 100, height: 40),
+        ]
+        let rows: [String: CGRect] = [
+            projectDragId("p1"): CGRect(x: 0, y: 0, width: 100, height: 40),
+            projectDragId("p2"): CGRect(x: 0, y: 50, width: 100, height: 40),
+            "c1": CGRect(x: 0, y: 100, width: 100, height: 40),
+        ]
+        let chatRules = chatSidebarDropRules([p1, p2])
+        XCTAssertEqual(
+            dropTargetAt(CGPoint(x: 50, y: 10), dragging: projectDragId("p2"), zones: zones, rows: rows, rowAccepts: chatRules.rowAccepts, tag: chatRules.tag(projectDragId("p2"))),
+            .row(id: projectDragId("p1"), after: false)
+        )
+        XCTAssertNil(
+            dropTargetAt(CGPoint(x: 50, y: 110), dragging: projectDragId("p2"), zones: zones, rows: rows, rowAccepts: chatRules.rowAccepts, tag: chatRules.tag(projectDragId("p2")))
+        )
+        XCTAssertEqual(
+            dropTargetAt(CGPoint(x: 50, y: 10), dragging: "c1", zones: zones, rows: rows, rowAccepts: chatRules.rowAccepts, tag: chatRules.tag("c1")),
+            .into(containerId: "p1")
+        )
     }
 }

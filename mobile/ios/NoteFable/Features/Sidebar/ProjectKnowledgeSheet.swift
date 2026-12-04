@@ -49,8 +49,11 @@ struct ProjectKnowledgeSheet: View {
 
     var body: some View {
         let untitled = L("sb_untitled")
-        let total = files.count + selectedNotes.count
+        let projectPages = detail.pages
+        let inProjectIds = Set(projectPages.map(\.id))
         let selectedIds = Set(selectedNotes.map(\.id))
+        let externalSelected = selectedNotes.filter { !$0.inProject && !inProjectIds.contains($0.id) }
+        let total = files.count + projectPages.count + externalSelected.count
         let listed = filterProjectNotes(allPages ?? [], filter, untitled)
 
         NavigationStack {
@@ -92,16 +95,55 @@ struct ProjectKnowledgeSheet: View {
                     }
 
                     if showPicker {
-                        pagePickerBox(listed: listed, selectedIds: selectedIds, untitled: untitled)
+                        pagePickerBox(listed: listed, selectedIds: selectedIds, inProjectIds: inProjectIds, untitled: untitled)
                     }
 
-                    if !files.isEmpty || !selectedNotes.isEmpty {
-                        VStack(spacing: 8) {
-                            ForEach(files) { file in
-                                fileRow(file)
+                    if !files.isEmpty || !projectPages.isEmpty || !externalSelected.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if !files.isEmpty {
+                                Text(L("sb_uploaded_files"))
+                                    .font(.nf(12.5, weight: 620))
+                                    .foregroundStyle(Sm.muted)
+                                    .padding(.horizontal, 2)
+                                VStack(spacing: 8) {
+                                    ForEach(files) { file in
+                                        fileRow(file)
+                                    }
+                                }
                             }
-                            ForEach(selectedNotes) { note in
-                                linkedNoteRow(note, untitled: untitled)
+                            if !projectPages.isEmpty {
+                                HStack(spacing: 6) {
+                                    Text(L("sb_project_pages"))
+                                        .font(.nf(12.5, weight: 620))
+                                        .foregroundStyle(Sm.muted)
+                                    Text("· \(L("sb_project_pages_auto"))")
+                                        .font(.nf(11.5))
+                                        .foregroundStyle(Sm.faint)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 2)
+                                VStack(spacing: 8) {
+                                    ForEach(projectPages) { page in
+                                        inProjectPageRow(page, alwaysIncluded: selectedIds.contains(page.id), untitled: untitled)
+                                    }
+                                }
+                            }
+                            if !externalSelected.isEmpty {
+                                HStack(spacing: 6) {
+                                    Text(L("sb_linked_from_workspace"))
+                                        .font(.nf(12.5, weight: 620))
+                                        .foregroundStyle(Sm.muted)
+                                    Text("· \(L("sb_always_included"))")
+                                        .font(.nf(11.5))
+                                        .foregroundStyle(Sm.faint)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 2)
+                                VStack(spacing: 8) {
+                                    ForEach(externalSelected) { note in
+                                        linkedNoteRow(note, untitled: untitled)
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -153,9 +195,13 @@ struct ProjectKnowledgeSheet: View {
             }
             pagesLoading = false
         }
-        .task(id: ScreenshotHooks.sceneTick) {
-            guard ScreenshotHooks.isActive else { return }
-            if ScreenshotHooks.scene == .projectKnowledge {
+        .task(id: "\(ScreenshotHooks.sceneTick)-\(pagesVerified)") {
+            guard ScreenshotHooks.isActive, ScreenshotHooks.scene == .projectKnowledge else { return }
+            if !showPicker {
+                showPicker = true
+                return
+            }
+            if pagesVerified {
                 ScreenshotHooks.markReady(.projectKnowledge)
             }
         }
@@ -208,9 +254,29 @@ struct ProjectKnowledgeSheet: View {
         .disabled(disabled)
     }
 
-    private func pagePickerBox(listed: [ChatProjectNote], selectedIds: Set<String>, untitled: String) -> some View {
+    private func pagePickerBox(
+        listed: [ChatProjectNote],
+        selectedIds: Set<String>,
+        inProjectIds: Set<String>,
+        untitled: String
+    ) -> some View {
         let full = selectedNotes.count >= MAX_PROJECT_NOTES
         return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(L("sb_always_included"))
+                    .font(.nf(13, weight: 620))
+                    .foregroundStyle(Sm.ink)
+                Spacer(minLength: 4)
+                Text("\(selectedNotes.count)/\(MAX_PROJECT_NOTES)")
+                    .font(.nf(12, weight: 600).monospacedDigit())
+                    .foregroundStyle(full ? Color(argb: 0xFFB45309) : Sm.muted)
+            }
+            Text(L("sb_knowledge_picker_hint"))
+                .font(.nf(12))
+                .nfLineHeight(17, fontSize: 12)
+                .foregroundStyle(Sm.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
             HStack(spacing: 8) {
                 LucideIcon(Lucide.search, size: 14, color: Sm.muted)
                 TextField(L("sb_filter_notes"), text: $filter)
@@ -238,6 +304,7 @@ struct ProjectKnowledgeSheet: View {
                     ForEach(listed.prefix(100)) { page in
                         let checked = selectedIds.contains(page.id)
                         let blocked = !checked && full
+                        let isInProject = page.projectId == project.id || inProjectIds.contains(page.id)
                         let kindLabel = L(pageKindLabel(page.kind))
                         let ago = formatShortRelativeTime(page.updatedAt)
                         Button {
@@ -273,7 +340,18 @@ struct ProjectKnowledgeSheet: View {
                                         .foregroundStyle(Sm.muted)
                                         .lineLimit(1)
                                 }
-                                Spacer(minLength: 0)
+                                Spacer(minLength: 4)
+                                if isInProject {
+                                    Text(L("sb_in_this_project"))
+                                        .font(.nf(11, weight: 520))
+                                        .foregroundStyle(Sm.muted)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2.5)
+                                        .background(Sm.surface, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Sm.border, lineWidth: 1))
+                                        .layoutPriority(1)
+                                }
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 7)
@@ -283,6 +361,12 @@ struct ProjectKnowledgeSheet: View {
                         .disabled(!detailVerified || !pagesVerified || savingNotes || blocked)
                     }
                 }
+            }
+            if full {
+                Text(L("sb_notes_limit", MAX_PROJECT_NOTES))
+                    .font(.nf(12))
+                    .foregroundStyle(Color(argb: 0xFFB45309))
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(10)
@@ -343,6 +427,60 @@ struct ProjectKnowledgeSheet: View {
             .buttonStyle(.plain)
             .disabled(!detailVerified || deletingFileId != nil)
             .accessibilityLabel(L("sb_remove_title", file.filename))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(Sm.sidebar, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Sm.border, lineWidth: 1))
+    }
+
+    private func inProjectPageRow(_ page: ChatProjectNote, alwaysIncluded: Bool, untitled: String) -> some View {
+        let kindLabel = L(pageKindLabel(page.kind))
+        let ago = formatShortRelativeTime(page.updatedAt)
+        return HStack(spacing: 10) {
+            Button {
+                onClose()
+                onOpenNote(page.id)
+            } label: {
+                HStack(spacing: 10) {
+                    projectPageKindBadge(page.kind, icon: page.icon)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(page.title.isEmpty ? untitled : page.title)
+                            .font(.nf(14, weight: 500))
+                            .foregroundStyle(Sm.ink)
+                            .lineLimit(1)
+                        Text(ago.isEmpty ? kindLabel : "\(kindLabel) · \(ago)")
+                            .font(.nf(12))
+                            .foregroundStyle(Sm.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if alwaysIncluded {
+                        Text(L("sb_always_included"))
+                            .font(.nf(11, weight: 550))
+                            .foregroundStyle(Sm.blue)
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Sm.accentSoft, in: Capsule())
+                            .layoutPriority(1)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if alwaysIncluded {
+                Button {
+                    toggleNote(page)
+                } label: {
+                    LucideIcon(Lucide.x, size: 14, color: detailVerified ? Sm.muted : Sm.faint)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .disabled(!detailVerified || savingNotes)
+                .accessibilityLabel(L("sb_remove_title", page.title.isEmpty ? untitled : page.title))
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)

@@ -263,34 +263,21 @@ final class NotesViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testGroupActionsUpdateTheListAndReportFailuresWithoutChangingIt() async {
+    func testPageProjectMoveAndUnifiedProjectDeletionUpdatePagesAndReportFailures() async {
         let backend = NotesTestBackend()
         let vm = await notesVm(backend)
 
-        let created = await vm.createGroup("Language")
-        XCTAssertEqual(created?.id, "g2")
         let moved = await vm.moveNote("b", groupId: "g2")
         XCTAssertTrue(moved)
         XCTAssertEqual(vm.state.members("g2").map(\.id), ["b"])
-        let renamed = await vm.renameGroup("g2", name: "Japanese")
-        XCTAssertTrue(renamed)
-        XCTAssertEqual(vm.state.groups.last?.name, "Japanese")
 
-        backend.failNext = ApiException(status: 400, message: "You can have at most 30 groups.")
-        let tooMany = await vm.createGroup("Too many")
-        XCTAssertNil(tooMany)
-        XCTAssertEqual(vm.state.groupError?.detail, "You can have at most 30 groups.")
-        XCTAssertEqual(vm.state.groups.count, 2)
-
-        let deleted = await vm.deleteGroup("g1")
-        XCTAssertTrue(deleted)
-        XCTAssertNil(vm.state.groupError)
+        vm.onProjectDeleted("g1")
         let a = page(vm, "a")
         XCTAssertNotNil(a)
-        XCTAssertNil(a?.groupId)
+        XCTAssertNil(a?.resolvedProjectId)
 
         backend.failNext = NotesTestIOError()
-        let failed = await vm.deleteGroup("g2")
+        let failed = await vm.moveNote("b", groupId: "g1")
         XCTAssertFalse(failed)
         XCTAssertEqual(vm.state.groupError, NotesError(.group))
         vm.clearGroupError()
@@ -639,12 +626,12 @@ final class NotesViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testAProjectCreatedUnderTheOldIdentityIsNotAddedToTheNewOne() async {
+    func testAPageMoveUnderTheOldIdentityIsNotAppliedToTheNewOne() async {
         let backend = NotesTestBackend()
         let vm = await notesVm(backend)
         let gate = NoteDeferred<Bool>()
-        backend.holds["group"] = gate
-        let created = Task { await vm.createGroup("Physics") }
+        backend.holds["move"] = gate
+        let moved = Task { await vm.moveNote("b", groupId: "g1") }
         await notesSettle()
 
         vm.onIdentityChanged()
@@ -652,9 +639,8 @@ final class NotesViewModelTests: XCTestCase {
         gate.complete(true)
         await notesSettle()
 
-        let group = await created.value
-        XCTAssertNil(group)
-        XCTAssertEqual(vm.state.groups.map(\.id), ["g1"])
+        let applied = await moved.value
+        XCTAssertFalse(applied)
         XCTAssertNil(vm.state.groupError)
     }
 

@@ -388,6 +388,7 @@ struct NFOptionRow: View {
     private let isSelected: Bool
     private let style: Style
     private let icon: [String]?
+    private let leading: AnyView?
     private let highlightsSelection: Bool
     private let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
@@ -405,6 +406,24 @@ struct NFOptionRow: View {
         self.isSelected = isSelected
         self.style = style
         self.icon = icon
+        self.leading = nil
+        self.highlightsSelection = highlightsSelection
+        self.action = action
+    }
+
+    init<Leading: View>(
+        _ title: String,
+        isSelected: Bool = false,
+        style: Style = .dialog,
+        highlightsSelection: Bool = true,
+        @ViewBuilder leading: () -> Leading,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.isSelected = isSelected
+        self.style = style
+        self.icon = nil
+        self.leading = AnyView(leading())
         self.highlightsSelection = highlightsSelection
         self.action = action
     }
@@ -415,7 +434,11 @@ struct NFOptionRow: View {
         let selectedFill = chromePath == .native ? Color.primary.opacity(0.08) : Sm.hover
         Button(action: action) {
             HStack(spacing: 8) {
-                if let icon { LucideIcon(icon, size: 16, color: Sm.text) }
+                if let leading {
+                    leading
+                } else if let icon {
+                    LucideIcon(icon, size: 16, color: Sm.text)
+                }
                 Text(title)
                     .font(.nf(sheet ? 17 : 15, weight: emphasized ? 600 : 400))
                     .foregroundStyle(Sm.text.opacity(isEnabled ? 1 : 0.6))

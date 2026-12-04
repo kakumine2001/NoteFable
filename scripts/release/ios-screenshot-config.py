@@ -52,6 +52,7 @@ VALID_SCENES: tuple[str, ...] = (
     "settings-page",
     "settings-plan",
     "workspace",
+    "workspace-drawer",
     "workspace-scrolled",
     "editor",
     "editor-editbar",

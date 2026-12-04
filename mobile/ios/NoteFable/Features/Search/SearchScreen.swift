@@ -65,8 +65,13 @@ private struct SearchPanel: View {
     var body: some View {
         let chat = app.chat.state
         let projects = app.sidebar.state.projects
-        // 筛选里把当前聊天所在的项目排在最前；在聊天界面时 Chats 组在前，在笔记界面时 Notes 在前。
-        let currentProjectId = chat.sessions.first { $0.id == chat.activeSessionId }?.projectId
+        // 筛选里把当前聊天或当前打开页面所在的项目排在最前；在聊天界面时 Chats 组在前，在工作区界面时 Pages 在前。
+        let currentProjectId: String? = {
+            if app.notes.state.workspace == .notes, let openId = app.notes.state.open?.id {
+                return app.notes.state.pages.first { $0.id == openId }?.resolvedProjectId
+            }
+            return chat.sessions.first { $0.id == chat.activeSessionId }?.projectId
+        }()
         let chatFirst = app.notes.state.workspace == .chat
         let state = model.state
         let view = model.view(currentProjectId: currentProjectId, chatFirst: chatFirst)
@@ -146,33 +151,56 @@ private struct SearchPanel: View {
     // ---- 工具行：标签（玻璃胶囊）+ 项目 / 类型筛选 ----
 
     private func toolbar(_ state: SearchUiState, _ view: SearchView) -> some View {
-        HStack(spacing: 0) {
-            NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
-                SearchScopeTabs(scope: state.scope) { model.setScope($0) }
-                    .nfGlassCapsule()
-            }
-            // 窄屏放不下时先省略右边的筛选，不省略标签名。
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            // 筛选是系统菜单：放在 GlassEffectContainer 外面。
-            if state.scope == .chats && !view.projectOptions.isEmpty {
-                SearchFilter(
-                    options: [("", L("search_all_projects"))] + view.projectOptions.map { ($0.id, $0.name) },
-                    selected: view.projectId, label: L("search_project")
-                ) { id in
-                    model.setProject(id)
+        let showProjectFilter = !view.projectOptions.isEmpty
+        let showKindFilter = state.scope == .notes && !view.kindOptions.isEmpty
+        let stackFilters = showProjectFilter && showKindFilter
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 0) {
+                NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {
+                    SearchScopeTabs(scope: state.scope) { model.setScope($0) }
+                        .nfGlassCapsule()
                 }
-                .frame(maxWidth: max(0, toolbarWidth * 0.48), alignment: .trailing)
-            }
-            // Notes 的类型筛选（网页 search-dialog 的「Page type」，#168）：能新建的类型有两种以上时才出现。
-            if state.scope == .notes && !view.kindOptions.isEmpty {
-                SearchFilter(
-                    options: [("", L("ws_all_types"))] + view.kindOptions.map { ($0.wire, L(pageKindSectionLabel($0))) },
-                    selected: view.kind, label: L("ws_page_type")
-                ) { wire in
-                    model.setKind(wire)
+                // 窄屏放不下时先省略右边的筛选，不省略标签名。
+                .layoutPriority(1)
+                Spacer(minLength: 8)
+                // 筛选是系统菜单：放在 GlassEffectContainer 外面（FORUM 826863）。
+                if !stackFilters && showProjectFilter {
+                    SearchFilter(
+                        options: [("", L("search_all_projects"))] + view.projectOptions.map { ($0.id, $0.name) },
+                        selected: view.projectId, label: L("search_project")
+                    ) { id in
+                        model.setProject(id)
+                    }
+                    .frame(maxWidth: max(0, toolbarWidth * 0.48), alignment: .trailing)
                 }
-                .frame(maxWidth: max(0, toolbarWidth * 0.48), alignment: .trailing)
+                if !stackFilters && showKindFilter {
+                    SearchFilter(
+                        options: [("", L("ws_all_types"))] + view.kindOptions.map { ($0.wire, L(pageKindSectionLabel($0))) },
+                        selected: view.kind, label: L("ws_page_type")
+                    ) { wire in
+                        model.setKind(wire)
+                    }
+                    .frame(maxWidth: max(0, toolbarWidth * 0.48), alignment: .trailing)
+                }
+            }
+            if stackFilters {
+                HStack(spacing: 8) {
+                    SearchFilter(
+                        options: [("", L("search_all_projects"))] + view.projectOptions.map { ($0.id, $0.name) },
+                        selected: view.projectId, label: L("search_project")
+                    ) { id in
+                        model.setProject(id)
+                    }
+                    .frame(maxWidth: max(0, (toolbarWidth - 8) * 0.5), alignment: .leading)
+                    SearchFilter(
+                        options: [("", L("ws_all_types"))] + view.kindOptions.map { ($0.wire, L(pageKindSectionLabel($0))) },
+                        selected: view.kind, label: L("ws_page_type")
+                    ) { wire in
+                        model.setKind(wire)
+                    }
+                    .frame(maxWidth: max(0, (toolbarWidth - 8) * 0.5), alignment: .leading)
+                    Spacer(minLength: 0)
+                }
             }
         }
         .frame(maxWidth: .infinity)

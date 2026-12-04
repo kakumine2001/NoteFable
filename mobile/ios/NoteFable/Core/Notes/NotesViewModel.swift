@@ -54,6 +54,8 @@ final class NotesViewModel {
     @ObservationIgnored var notifyPagesTrashed: (@MainActor ([String]) -> Void)?
     /// 有页面移进回收站时通知侧栏清理项目详情缓存中的已删页面。
     @ObservationIgnored var onPagesTrashedSidebar: (@MainActor ([String]) -> Void)?
+    /// 工作区页面列表变动（新建 / 移动 / 排序 / 改名 / 换图标 / 复原）时通知侧栏刷新项目详情与数量。
+    @ObservationIgnored var onWorkspacePagesChanged: (@MainActor (_ refreshSummary: Bool) -> Void)?
     /// 侧栏改了一篇的图标（服务端版本号加一）：把服务端返回的整篇页面 JSON 交给常驻 WebView 的缓存，下次从缓存打开时就是新版本。
     @ObservationIgnored var notifyPageUpdated: (@MainActor (_ pageId: String, _ pageJson: String) -> Void)?
     /// 没打开着的一篇的收藏、显示设置、锁定变了：交给常驻 WebView 缓存里的一览（window.notefableEmbed.pageSettings）。
@@ -252,7 +254,6 @@ final class NotesViewModel {
                 update {
                     if let kinds = list.kinds { $0.kindFeatures = kinds }
                     $0.pages = list.pages
-                    $0.groups = list.groups
                     $0.loading = false
                     $0.loaded = true
                     $0.error = nil
@@ -510,6 +511,7 @@ final class NotesViewModel {
                     $0.notice = nil
                     $0.busy = false
                 }
+                onWorkspacePagesChanged?(true)
             } catch {
                 if Task.isCancelled { return }
                 update {
@@ -918,7 +920,7 @@ final class NotesViewModel {
             return
         }
         guard let editor, state.visibleEditor == editor, let open = state.open else { return }
-        let groupId = state.pages.first(where: { $0.id == open.id })?.groupId
+        let groupId = state.pages.first(where: { $0.id == open.id })?.resolvedProjectId
         pptxImportRequests += 1
         let request = pptxImportRequests
         update {
@@ -1159,32 +1161,19 @@ final class NotesViewModel {
         update { $0.groupError = nil }
     }
 
-    func createGroup(_ name: String) async -> NoteGroupSummary? {
-        await groupAction { [self] in
-            let group = try await backend.createGroup(name: name)
-            return Applied(apply: {
-                self.update {
-                    $0.groups = $0.groups.filter { $0.id != group.id } + [group]
-                    $0.projectsCollapsed = false
-                }
-            }, value: group)
+    /// 统一项目被删除后（由 SidebarViewModel 回调）：该项目的页面保留并回到“无项目”，同时移除折叠记录。
+    func onProjectDeleted(_ projectId: String) {
+        mutations += 1
+        var nextCollapsed = state.collapsed
+        if nextCollapsed.remove(projectId) != nil {
+            prefs.collapsedGroups = nextCollapsed
         }
-    }
-
-    func renameGroup(_ id: String, name: String) async -> Bool {
-        await groupAction { [self] in
-            let group = try await backend.renameGroup(id: id, name: name)
-            return Applied(apply: {
-                self.update { state in
-                    state.groups = state.groups.map { current in
-                        guard current.id == id else { return current }
-                        var next = current
-                        next.name = group.name
-                        return next
-                    }
-                }
-            }, value: true)
-        } ?? false
+        update { state in
+            state.collapsed = nextCollapsed
+            state.pages = state.pages.map { page in
+                page.resolvedProjectId == projectId ? page.withProject(nil) : page
+            }
+        }
     }
 
     /// 从侧栏或收藏栏直接重命名页面；当前正打开它时先保存草稿，再通知 WebView 同步标题和版本号。
@@ -1218,24 +1207,7 @@ final class NotesViewModel {
                 }
                 if let json = written.json { self.notifyPageUpdated?(pageId, json) }
                 self.refreshBacklinks?()
-            }, value: true)
-        } ?? false
-    }
-
-    /// 项目删掉后，里面的笔记保留，变成未分组。
-    func deleteGroup(_ id: String) async -> Bool {
-        await groupAction { [self] in
-            try await backend.deleteGroup(id: id)
-            return Applied(apply: {
-                self.update { state in
-                    state.groups = state.groups.filter { $0.id != id }
-                    state.pages = state.pages.map { page in
-                        guard page.groupId == id else { return page }
-                        var next = page
-                        next.groupId = nil
-                        return next
-                    }
-                }
+                self.onWorkspacePagesChanged?(false)
             }, value: true)
         } ?? false
     }
@@ -1248,6 +1220,7 @@ final class NotesViewModel {
                 self.clearShareCache()
                 self.update { $0.pages = Self.movedToGroup($0.pages, pageId, moved, groupId) }
                 if let groupId { self.openGroup(groupId) }
+                self.onWorkspacePagesChanged?(true)
             }, value: true)
         } ?? false
     }
@@ -1262,13 +1235,13 @@ final class NotesViewModel {
                 self.update { state in
                     state.pages = state.pages.map { page in
                         guard let update = moved[page.id] else { return page }
-                        var next = page
+                        var next = page.withProject(update.resolvedProjectId)
                         next.parentId = update.parentId
-                        next.groupId = update.groupId
                         return next
                     }
                 }
                 self.expand(parentId)
+                self.onWorkspacePagesChanged?(true)
             }, value: true)
         } ?? false
     }
@@ -1403,7 +1376,10 @@ final class NotesViewModel {
                         state.pages = Self.applyOrder(merged, result.order)
                     }
                 }
-                if applied { openNote(result.page.id, title: result.page.title, icon: result.page.icon, kind: result.page.kind) }
+                if applied {
+                    onWorkspacePagesChanged?(true)
+                    openNote(result.page.id, title: result.page.title, icon: result.page.icon, kind: result.page.kind)
+                }
             } catch {
                 if owner == identity {
                     let cancelled = isCancellation(error)
@@ -1438,12 +1414,13 @@ final class NotesViewModel {
         mutations += 1
         if let parentId = page.parentId {
             expand(parentId)
-        } else if let groupId = page.groupId {
+        } else if let groupId = page.resolvedProjectId {
             openGroup(groupId)
         } else {
             openSection(state.sectionKind(of: page))
         }
         update { $0.pages = Self.upsert($0.pages, page) }
+        onWorkspacePagesChanged?(true)
     }
 
     // ---- Markdown 导出 / 导入（网页 use-note-pages.ts 的 exportPage / importMarkdown） ----
@@ -1479,13 +1456,8 @@ final class NotesViewModel {
     /// 选好文件以后（网页 page.tsx 的 importMarkdownFiles 没带 groupId 的那一支）：一个项目都没有就直接导入（"无项目"）；
     /// 有项目就先查文件（[checkImportFiles]，不合格的先拒绝，不让人选完去处再被拒），合格返回 true，
     /// 由界面问"导入到"哪里，选好后再调 [importMarkdown]。返回 false 表示不用问（已经导入、已经提示，或什么也没选）。
-    func beginImport(_ sources: [NoteImportSource]) async -> Bool {
-        // 列表（含项目）还没读到时不知道有没有项目：不直接导入到"无项目"，先重新读列表（读不到会显示加载失败），读到后再导入。
-        if !state.loaded {
-            refresh()
-            return false
-        }
-        if state.groups.isEmpty {
+    func beginImport(_ sources: [NoteImportSource], hasProjects: Bool = false) async -> Bool {
+        if !hasProjects {
             await importMarkdown(sources)
             return false
         }
@@ -1537,7 +1509,10 @@ final class NotesViewModel {
                     state.busy = false
                 }
             }
-            if applied, let first = created.first { openNote(first.id, title: first.title, icon: first.icon, kind: first.kind) }
+            if applied, let first = created.first {
+                onWorkspacePagesChanged?(true)
+                openNote(first.id, title: first.title, icon: first.icon, kind: first.kind)
+            }
         } catch {
             if owner == identity {
                 let cancelled = isCancellation(error)
@@ -1619,6 +1594,7 @@ final class NotesViewModel {
                         }
                     }
                     refreshBacklinks?()
+                    onWorkspacePagesChanged?(false)
                     return true
                 }
             }
@@ -1667,6 +1643,7 @@ final class NotesViewModel {
                 if !applied { return false }
                 if let json = written.json { notifyPageUpdated?(pageId, json) }
                 refreshBacklinks?()
+                onWorkspacePagesChanged?(false)
             }
             ok = true
             return true
@@ -1723,6 +1700,7 @@ final class NotesViewModel {
                 commit(owner) {
                     if updates.contains(where: { $0.movedParent }) { self.clearShareCache() }
                     update { $0.pages = Self.applyOrder($0.pages, updates) }
+                    self.onWorkspacePagesChanged?(true)
                 }
             }
             update {
@@ -1737,7 +1715,7 @@ final class NotesViewModel {
     /// 只锁被拖的这一篇。侧栏里移进项目后展开它（网页 notes-sidebar 的 setCollapsed）。
     func dropIntoGroup(_ id: String, groupId: String?) {
         if state.moveBusy.contains(id) { return }
-        if let current = state.pages.first(where: { $0.id == id }), current.groupId == groupId, current.parentId == nil { return }
+        if let current = state.pages.first(where: { $0.id == id }), current.resolvedProjectId == groupId, current.parentId == nil { return }
         let owner = identity
         update {
             $0.moveBusy.insert(id)
@@ -1756,6 +1734,7 @@ final class NotesViewModel {
                 commit(owner) {
                     self.clearShareCache()
                     update { $0.pages = Self.movedToGroup($0.pages, id, moved, groupId) }
+                    self.onWorkspacePagesChanged?(true)
                 }
                 if let groupId { openGroup(groupId) }
                 // 移出项目的页面回到自己类型的分区：分区折叠着就展开（网页 setSectionOpen）。
@@ -1886,6 +1865,7 @@ final class NotesViewModel {
                     state.trash?.items = remaining
                 }
                 self.refreshBacklinks?()
+                self.onWorkspacePagesChanged?(true)
             }
         }
     }
@@ -1982,9 +1962,8 @@ final class NotesViewModel {
         for update in updates { byId[update.id] = update }
         let next = pages.map { page -> NotePageSummary in
             guard let update = byId[page.id] else { return page }
-            var next = page
+            var next = update.movedGroup ? page.withProject(update.groupId) : page
             next.position = update.position
-            if update.movedGroup { next.groupId = update.groupId }
             if update.movedParent { next.parentId = update.parentId }
             return next
         }
@@ -1995,8 +1974,7 @@ final class NotesViewModel {
     nonisolated static func movedToGroup(_ pages: [NotePageSummary], _ id: String, _ moved: Set<String>, _ groupId: String?) -> [NotePageSummary] {
         pages.map { page in
             guard page.id == id || moved.contains(page.id) else { return page }
-            var next = page
-            next.groupId = groupId
+            var next = page.withProject(groupId)
             if page.id == id { next.parentId = nil }
             return next
         }

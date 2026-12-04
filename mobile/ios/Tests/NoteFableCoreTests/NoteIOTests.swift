@@ -286,9 +286,8 @@ final class NoteIOTests: XCTestCase {
     @MainActor
     func testWithoutProjectsTheFilesAreImportedDirectlyWithNoGroupId() async {
         let backend = NotesTestBackend()
-        backend.groups = []
         let vm = await notesVm(backend)
-        let ask = await vm.beginImport([source("one.md", "# One\n")])
+        let ask = await vm.beginImport([source("one.md", "# One\n")], hasProjects: false)
         await notesSettle()
         XCTAssertFalse(ask)
         XCTAssertEqual(backend.imported, [[ImportMarkdownFile(name: "one.md", markdown: "# One\n")]])
@@ -302,7 +301,7 @@ final class NoteIOTests: XCTestCase {
         let backend = NotesTestBackend()
         let vm = await notesVm(backend)
         let files = [source("one.md", "# One\n")]
-        let ask = await vm.beginImport(files)
+        let ask = await vm.beginImport(files, hasProjects: true)
         XCTAssertTrue(ask)
         XCTAssertFalse(backend.calls.contains { $0.hasPrefix("import") })
         XCTAssertFalse(vm.state.busy)
@@ -328,23 +327,23 @@ final class NoteIOTests: XCTestCase {
         let vm = await notesVm(backend)
         let unread: @Sendable () throws -> Data = { Data() }
 
-        let nothing = await vm.beginImport([])
+        let nothing = await vm.beginImport([], hasProjects: true)
         XCTAssertFalse(nothing)
         XCTAssertNil(vm.state.error)
 
-        let tooMany = await vm.beginImport((0...MAX_IMPORT_FILES).map { NoteImportSource(name: "n\($0).md", size: 1, read: unread) })
+        let tooMany = await vm.beginImport((0...MAX_IMPORT_FILES).map { NoteImportSource(name: "n\($0).md", size: 1, read: unread) }, hasProjects: true)
         XCTAssertFalse(tooMany)
         XCTAssertEqual(vm.state.error, NotesError(.importTooMany))
 
-        let badType = await vm.beginImport([NoteImportSource(name: "photo.png", size: 1, read: unread)])
+        let badType = await vm.beginImport([NoteImportSource(name: "photo.png", size: 1, read: unread)], hasProjects: true)
         XCTAssertFalse(badType)
         XCTAssertEqual(vm.state.error, NotesError(.importBadType))
 
-        let tooLarge = await vm.beginImport([NoteImportSource(name: "big.md", size: MAX_IMPORT_FILE_BYTES + 1, read: unread)])
+        let tooLarge = await vm.beginImport([NoteImportSource(name: "big.md", size: MAX_IMPORT_FILE_BYTES + 1, read: unread)], hasProjects: true)
         XCTAssertFalse(tooLarge)
         XCTAssertEqual(vm.state.error, NotesError(.importFileTooLarge))
 
-        let tooHeavy = await vm.beginImport((0..<5).map { NoteImportSource(name: "n\($0).md", size: MAX_IMPORT_FILE_BYTES, read: unread) })
+        let tooHeavy = await vm.beginImport((0..<5).map { NoteImportSource(name: "n\($0).md", size: MAX_IMPORT_FILE_BYTES, read: unread) }, hasProjects: true)
         XCTAssertFalse(tooHeavy)
         XCTAssertEqual(vm.state.error, NotesError(.importTooLarge))
 
@@ -352,7 +351,7 @@ final class NoteIOTests: XCTestCase {
         XCTAssertFalse(vm.state.busy)
 
         // 合格的一次把上一次的提示收掉，然后才问导入到哪里。
-        let ask = await vm.beginImport([source("ok.md")])
+        let ask = await vm.beginImport([source("ok.md")], hasProjects: true)
         XCTAssertTrue(ask)
         XCTAssertNil(vm.state.error)
         XCTAssertFalse(backend.calls.contains { $0.hasPrefix("import") })
