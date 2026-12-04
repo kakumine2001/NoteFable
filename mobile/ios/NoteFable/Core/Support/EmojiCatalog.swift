@@ -203,6 +203,11 @@ struct EmojiCatalog: Sendable {
 
     private static let cache = Cache()
 
+    /// 内存中已解析好的该语言目录；未加载或语言不匹配时返回 nil。
+    static func cached(for locale: String) -> EmojiCatalog? {
+        cache.get(locale)
+    }
+
     /// 读安装包里的 emoji.json（2 MB 多，每种语言只解析一次，换语言时换掉）。在后台线程调用。
     /// `read` 只在没有缓存时调用，返回 emoji.json 的内容。
     static func load(locale: String, read: () throws -> Data, supported: (String) -> Bool) throws -> EmojiCatalog {

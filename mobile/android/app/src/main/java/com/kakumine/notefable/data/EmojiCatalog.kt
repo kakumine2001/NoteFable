@@ -109,12 +109,27 @@ class EmojiCatalog(
 
         @Volatile private var cached: Pair<String, EmojiCatalog>? = null
 
+        /** 内存中已解析好的该语言目录；未加载或语言不匹配时返回 null。 */
+        fun cachedFor(locale: String): EmojiCatalog? = cached?.takeIf { it.first == locale }?.second
+
         /** 读安装包里的 emoji.json（每种语言只解析一次）。在后台线程调用。 */
         fun load(context: Context, locale: String): EmojiCatalog {
-            cached?.takeIf { it.first == locale }?.let { return it.second }
-            val json = context.assets.open("emoji.json").use { it.readBytes().decodeToString() }
+            cachedFor(locale)?.let { return it }
             val paint = android.graphics.Paint()
-            val catalog = parse(json, locale) { paint.hasGlyph(it) }
+            return load(
+                locale = locale,
+                read = { context.assets.open("emoji.json").use { it.readBytes().decodeToString() } },
+                supported = { paint.hasGlyph(it) },
+            )
+        }
+
+        internal fun load(
+            locale: String,
+            read: () -> String,
+            supported: (String) -> Boolean = { true },
+        ): EmojiCatalog {
+            cachedFor(locale)?.let { return it }
+            val catalog = parse(read(), locale, supported)
             cached = locale to catalog
             return catalog
         }

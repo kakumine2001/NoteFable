@@ -25,6 +25,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
@@ -97,6 +98,7 @@ import com.kakumine.notefable.data.EditContext
 import com.kakumine.notefable.data.EmbedMessage
 import com.kakumine.notefable.data.ExportFile
 import com.kakumine.notefable.data.ExportFileAssembler
+import com.kakumine.notefable.data.NoteEmbedPoolPolicy
 import com.kakumine.notefable.data.NoteFileLinks
 import com.kakumine.notefable.data.NotePageSummary
 import com.kakumine.notefable.data.AiGenerateTarget
@@ -733,8 +735,8 @@ internal fun loadReveal(open: OpenNote, generation: Int): String? = open.reveal.
  * 整个笔记工作区共用的常驻 /note-embed WebView 宿主：列表读到后在后台提前建好并加载空白的 `/note-embed?warm=1`（预热，[prewarm]），
  * 切页或回到列表 / 聊天时保留网页壳和缓存（最多 8 篇），离开笔记时调 `window.notefableEmbed.close()` 卸载编辑器 DOM；
  * 工作区首页显示着时把最近的几篇交给网页先读好（[prefetch]）。
- * 换身份、系统内存紧张、App 退到后台、渲染进程崩溃或宿主销毁时彻底释放 WebView；停着超过 30 分钟换一个新的
- * （网页发了新版本后不一直用旧的壳）。
+ * 退到后台时保留约 5 分钟宽限期（超时或系统内存压力才释放）；换身份、渲染进程崩溃或宿主销毁时彻底释放 WebView；
+ * 前台停靠超过 30 分钟换一个新的（网页发了新版本后不一直用旧的壳）。
  *
  * AI 生成幻灯片的向导（#150）也开在这个 WebView 里：开着页面时盖在编辑器上，没有页面时挂到全屏的 [SlidesWizardScreen]（[showWizard]）。
  * 向导关掉时还有生成没完成的话，空闲时限是 360 秒，退到后台也先不释放（释放了请求就断了）。
@@ -852,8 +854,7 @@ class NoteEmbedHost(
     private var idleJob: Job? = null
     private var loadJob: Job? = null
     private var prefetchJob: Job? = null
-    /** 收到内存紧张的通知后，到这个时刻（elapsedRealtime）之前不预热。 */
-    private var prewarmBlockedUntil = 0L
+    private val poolPolicy = NoteEmbedPoolPolicy()
     private var showEpoch = 0
 
     val bridge: NoteEmbedBridge = NoteEmbedBridge(
@@ -947,7 +948,7 @@ class NoteEmbedHost(
             } else {
                 slidesWizardBusy = message.busy
                 // 停靠中才到的（离开页面时网页收起向导）：按现在的时限重新计时。
-                if (isParked && loadedForIdentity) scheduleIdle()
+                if (isParked && webView != null) scheduleIdle()
             }
         }
         onSlidesWizard(bridge.activeEditor?.takeIf { it != SLIDES_WIZARD_EDITOR && it != PPTX_IMPORT_EDITOR && it != AI_GENERATE_EDITOR }, message)
@@ -969,7 +970,7 @@ class NoteEmbedHost(
                 aiGenerateBusy = false
             } else {
                 aiGenerateBusy = message.busy
-                if (isParked && loadedForIdentity) scheduleIdle()
+                if (isParked && webView != null) scheduleIdle()
             }
         }
         onAiGenerate(bridge.activeEditor?.takeIf { it != AI_GENERATE_EDITOR && it != SLIDES_WIZARD_EDITOR && it != PPTX_IMPORT_EDITOR }, message)
@@ -1072,15 +1073,25 @@ class NoteEmbedHost(
                     if (request.isForMainFrame) onMainFrameLoadFailed(view)
                 }
 
-                // 渲染进程被系统杀掉或崩溃：不处理的话整个 App 会跟着退出。正在看笔记就换新的重载；停在后台就只销毁。
+                // 渲染进程被系统杀掉或崩溃：不处理的话整个 App 会跟着退出。正在看笔记就换新的重载；
+                // 停靠中则销毁：系统回收（didCrash=false）不计入防循环保护、正常再预热；真正崩溃按 5 分钟防循环保护处理。
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (webView !== view) return true
                     val wasEditor = bridge.activeEditor
+                    val wasParked = isParked
+                    val shouldRewarm = wasParked && poolPolicy.onParkedProcessTerminated(
+                        nowMs = SystemClock.elapsedRealtime(),
+                        didCrash = detail.didCrash(),
+                    )
+                    debugLog("onRenderProcessGone didCrash=${detail.didCrash()} wasEditor=$wasEditor wasParked=$wasParked shouldRewarm=$shouldRewarm")
                     destroy()
                     if (wasEditor != null) {
                         crashedEditor = wasEditor
                         if (wasEditor != SLIDES_WIZARD_EDITOR && wasEditor != PPTX_IMPORT_EDITOR && wasEditor != AI_GENERATE_EDITOR) onMessage(wasEditor, EmbedMessage.Drawing(false))
                         // 编辑页和全屏向导 / 导入画面都按它重新挂上、重新加载。
                         generation++
+                    } else if (shouldRewarm) {
+                        onIdleDestroyed()
                     }
                     return true
                 }
@@ -1098,6 +1109,10 @@ class NoteEmbedHost(
         }
     }
 
+    private fun debugLog(message: String) {
+        if (BuildConfig.DEBUG) Log.d(LOG_TAG, message)
+    }
+
     /**
      * 预热：还没有 WebView、也没有画面在用时提前建一个，带上 Cookie 在后台加载 [embedUrl]（空白的 `/note-embed?warm=1`：
      * 网页壳、JS 和笔记编辑器先到位），之后第一次打开页面直接走 `openPage`，不用从头加载。
@@ -1112,19 +1127,26 @@ class NoteEmbedHost(
         cookieJar: CookieJar,
     ) {
         if (webView != null || !isParked) return
-        if (SystemClock.elapsedRealtime() < prewarmBlockedUntil) return
+        val now = SystemClock.elapsedRealtime()
+        if (!poolPolicy.canPrewarmAt(now)) {
+            debugLog("prewarm skipped: blocked or background")
+            return
+        }
         // 内存小的设备不提前占一个渲染进程，照旧在第一次打开页面时才创建。
         if ((context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true) return
         if (cookieJar.loadForRequest(baseUrl.toHttpUrl()).isEmpty()) return
         val epoch = ++showEpoch
         bridge.currentTheme = theme
         ensureWebView(context, baseUrl, webBackground)
+        poolPolicy.onParked(now)
+        debugLog("prewarm start")
         loadJob?.cancel()
         loadJob = hostScope.launch {
             syncCookies(baseUrl, cookieJar)
             if (epoch != showEpoch || !isParked) return@launch
             val target = webView ?: return@launch
             loadedForIdentity = true
+            debugLog("prewarm loadUrl warm=1")
             target.loadUrl(embedUrl)
             scheduleIdle()
         }
@@ -1158,16 +1180,56 @@ class NoteEmbedHost(
         }
     }
 
-    /** 系统内存紧张：停着的 WebView 立刻释放，并且这之后的一段时间不再预热（要用时照旧按需创建）。 */
-    fun releaseForMemoryPressure() {
-        prewarmBlockedUntil = SystemClock.elapsedRealtime() + MEMORY_PRESSURE_COOLDOWN_MS
-        if (isParked) destroy()
+    /** App 退到后台（`ON_STOP`）：不立即销毁停靠中的热 WebView，改记下时间戳并按约 5 分钟宽限期回收；有打开的编辑页或后台 AI 生成时不销毁。 */
+    fun onBackground() {
+        val now = SystemClock.elapsedRealtime()
+        poolPolicy.onBackground(now)
+        debugLog("onBackground parked=$isParked hasWebView=${webView != null} anyAiBusy=$anyAiBusy")
+        if (isParked && webView != null) {
+            scheduleIdle()
+        }
+    }
+
+    /** App 回到前台（`ON_START`）：取消后台宽限倒计时；若在后台已超过宽限期或停靠累计超 30 分钟（含进程被冻结期间），立刻释放并按策略决定是否触发再预热；延迟内存压力释放时重设冷却期且不立即再预热。 */
+    fun onForeground() {
+        val now = SystemClock.elapsedRealtime()
+        idleJob?.cancel()
+        idleJob = null
+        when (poolPolicy.onForeground(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
+            NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyAndRewarm -> {
+                debugLog("onForeground expired -> destroy + rewarm")
+                destroy()
+                onIdleDestroyed()
+                return
+            }
+            NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyWithoutRewarm -> {
+                debugLog("onForeground deferred release -> destroy (no rewarm)")
+                destroy()
+                return
+            }
+            NoteEmbedPoolPolicy.ParkedReleaseAction.Keep -> Unit
+        }
+        debugLog("onForeground kept parked=$isParked loaded=$loadedForIdentity hasWebView=${webView != null} anyAiBusy=$anyAiBusy")
+        if (isParked && webView != null) {
+            scheduleIdle()
+        }
+    }
+
+    /** 系统内存压力：停着的 WebView 立刻释放（有后台 AI 生成时等结束后立刻释放），并且这之后的一段时间不再预热（要用时照旧按需创建）。 */
+    fun releaseForMemoryPressure(reason: String = "pressure") {
+        val now = SystemClock.elapsedRealtime()
+        val shouldDestroy = poolPolicy.onMemoryPressure(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)
+        debugLog("releaseForMemoryPressure reason=$reason parked=$isParked hasWebView=${webView != null} anyAiBusy=$anyAiBusy destroy=$shouldDestroy")
+        if (shouldDestroy) {
+            destroy()
+        }
     }
 
     /** 给新挂上的 AndroidView 返回单实例 WebView（若还挂在旧容器上先摘除）。 */
     fun attachWebView(context: Context, baseUrl: String, webBackground: Int): WebView {
         idleJob?.cancel()
         idleJob = null
+        poolPolicy.onActivated()
         mounted = true
         mountCount++
         val view = ensureWebView(context, baseUrl, webBackground)
@@ -1216,6 +1278,7 @@ class NoteEmbedHost(
         val view = ensureWebView(context, baseUrl, webBackground)
         view.setBackgroundColor(webBackground)
         if (loadedForIdentity) {
+            debugLog("show openPage (warm reuse) page=${open.id}")
             bridge.pushTheme(theme)
             bridge.pushLanguage(lang)
             bridge.pushAppIcon(appIcon)
@@ -1249,6 +1312,7 @@ class NoteEmbedHost(
                 }
             }
         } else {
+            debugLog("show loadFresh (cold) page=${open.id}")
             loadFresh(epoch, open, lang, theme, useReveal, embedUrl, baseUrl, cookieJar)
         }
     }
@@ -1532,6 +1596,7 @@ class NoteEmbedHost(
         webView?.excludeDrawingEdges(false)
         if (loadedForIdentity && !loadFailed && webView != null) {
             bridge.close()
+            poolPolicy.onParked(SystemClock.elapsedRealtime())
             scheduleIdle()
         } else if (webView != null) {
             destroy()
@@ -1540,21 +1605,44 @@ class NoteEmbedHost(
 
     private fun scheduleIdle() {
         idleJob?.cancel()
-        val timeout = if (anyAiBusy) BUSY_IDLE_TIMEOUT_MS else IDLE_TIMEOUT_MS
+        idleJob = null
+        val now = SystemClock.elapsedRealtime()
+        when (poolPolicy.evaluateParkedTimer(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
+            NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyAndRewarm -> {
+                debugLog("scheduleIdle expired immediately -> destroy + rewarm")
+                destroy()
+                onIdleDestroyed()
+                return
+            }
+            NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyWithoutRewarm -> {
+                debugLog("scheduleIdle expired immediately -> destroy (no rewarm)")
+                destroy()
+                return
+            }
+            NoteEmbedPoolPolicy.ParkedReleaseAction.Keep -> Unit
+        }
+        val timeout = poolPolicy.nextParkedTimeoutMs(now, anyAiBusy = anyAiBusy)
         idleJob = hostScope.launch {
             delay(timeout)
             if (!isParked) return@launch
+            val wakeNow = SystemClock.elapsedRealtime()
             // 逐页配图等长时间后台任务仍在进行时续期，避免中途销毁 WebView 导致已扣费的图片丢失。
-            if (anyAiBusy) {
-                scheduleIdle()
-            } else {
-                destroy()
-                onIdleDestroyed()
+            when (poolPolicy.evaluateParkedTimer(wakeNow, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
+                NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyAndRewarm -> {
+                    debugLog("scheduleIdle timer expired -> destroy + rewarm")
+                    destroy()
+                    onIdleDestroyed()
+                }
+                NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyWithoutRewarm -> {
+                    debugLog("scheduleIdle timer expired -> destroy (no rewarm)")
+                    destroy()
+                }
+                NoteEmbedPoolPolicy.ParkedReleaseAction.Keep -> scheduleIdle()
             }
         }
     }
 
-    /** 彻底销毁 WebView 与其缓存（换身份、内存紧张、退到后台、空闲超时、进程崩溃、页面销毁）。 */
+    /** 彻底销毁 WebView 与其缓存（换身份、内存紧张、后台宽限期到期、空闲超时、进程崩溃、页面销毁）。 */
     fun destroy() {
         loadJob?.cancel()
         loadJob = null
@@ -1562,6 +1650,7 @@ class NoteEmbedHost(
         idleJob = null
         prefetchJob?.cancel()
         prefetchJob = null
+        poolPolicy.onDestroyed()
         showEpoch++
         presenting = false
         resetEditBar(menus = true)
@@ -1610,14 +1699,12 @@ class NoteEmbedHost(
     }
 
     companion object {
-        private const val IDLE_TIMEOUT_MS = 1_800_000L
+        private const val LOG_TAG = "NoteEmbedWarmup"
         private const val PREFETCH_ATTEMPTS = 60
         private const val PREFETCH_POLL_MS = 500L
-        private const val MEMORY_PRESSURE_COOLDOWN_MS = 300_000L
         private const val WARM_OPEN_ATTEMPTS = 20
         private const val WARM_OPEN_POLL_MS = 150L
         private const val EMBED_MOUNTED_SCRIPT = "!!window.notefableEmbed"
-        private const val BUSY_IDLE_TIMEOUT_MS = 360_000L
         private const val WIZARD_OPEN_TIMEOUT_MS = 20_000L
         private const val WIZARD_ASK_TIMEOUT_MS = 2_000L
         private const val WIZARD_POLL_MS = 250L

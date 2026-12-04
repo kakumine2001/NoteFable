@@ -438,10 +438,21 @@ private fun rememberEmojiCatalog(): CatalogLoad {
     val context = LocalContext.current
     val locale = stringResource(R.string.ui_locale)
     var attempt by remember { mutableIntStateOf(0) }
-    val result by produceState<Result<EmojiCatalog>?>(null, locale, attempt) {
+    val cached = remember(locale, attempt) { EmojiCatalog.cachedFor(locale) }
+    val loaded by produceState<Pair<String, Result<EmojiCatalog>>?>(
+        initialValue = cached?.let { locale to Result.success(it) },
+        locale,
+        attempt,
+    ) {
+        if (cached != null) {
+            value = locale to Result.success(cached)
+            return@produceState
+        }
         value = null
-        value = withContext(Dispatchers.Default) { runCatching { EmojiCatalog.load(context.applicationContext, locale) } }
+        val result = withContext(Dispatchers.Default) { runCatching { EmojiCatalog.load(context.applicationContext, locale) } }
+        value = locale to result
     }
+    val result = cached?.let { Result.success(it) } ?: loaded?.takeIf { it.first == locale }?.second
     return CatalogLoad(result?.getOrNull(), result?.isFailure == true) { attempt++ }
 }
 

@@ -104,9 +104,13 @@ struct RootView: View {
             router.onIdentityChanged()
             if router.isSidebarVisible { app.notes.refresh() }
         }
-        // App 退到后台且当前停留在列表 / 聊天时，立刻释放热缓存 WebView。
+        // App 退到后台保留约 5 分钟宽限期；回到前台对账（超期释放并重新预热，未超期直接复用并探活）。
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { noteEditorPool.destroyIfParked() }
+            if phase == .background {
+                noteEditorPool.onBackground()
+            } else if phase == .active {
+                noteEditorPool.onForeground()
+            }
         }
         // 系统内存紧张且当前停留在列表 / 聊天时，立刻释放热缓存 WebView。
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -200,6 +204,8 @@ struct RootView: View {
         #if DEBUG
         if FixtureLaunch.current != nil { return }
         #endif
+        // 不依赖兄弟 `.onChange(of: scenePhase)` 与 `.onChange(of: warmKey)` 的执行顺序：先做一次幂等的前台对账。
+        noteEditorPool.onForeground()
         app.notes.preloadList()
         guard app.notes.state.loaded else { return }
         noteEditorPool.prewarm(
