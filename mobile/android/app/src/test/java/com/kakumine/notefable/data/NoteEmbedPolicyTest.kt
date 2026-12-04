@@ -1,8 +1,10 @@
 package com.kakumine.notefable.data
 
 import android.content.ComponentCallbacks2
+import com.kakumine.notefable.data.NoteEmbedPoolPolicy.ParkedReleaseAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,21 +17,33 @@ class NoteEmbedPolicyTest {
         assertFalse(policy.canPrewarmAt(10_000L))
 
         val almostExpired = 10_000L + NoteEmbedPoolPolicy.BACKGROUND_GRACE_MS - 1_000L
-        assertFalse(policy.shouldDestroyOnTimer(almostExpired, isParked = true, hasWebView = true, anyAiBusy = false))
+        assertEquals(
+            ParkedReleaseAction.Keep,
+            policy.evaluateParkedTimer(almostExpired, isParked = true, hasWebView = true, anyAiBusy = false),
+        )
         assertEquals(1_000L, policy.nextParkedTimeoutMs(almostExpired, anyAiBusy = false))
 
         // 宽限期内回到前台：保留热壳并按剩余前台空闲时间继续计时。
-        assertFalse(policy.onForeground(almostExpired, isParked = true, hasWebView = true, anyAiBusy = false))
+        assertEquals(
+            ParkedReleaseAction.Keep,
+            policy.onForeground(almostExpired, isParked = true, hasWebView = true, anyAiBusy = false),
+        )
         assertTrue(policy.canPrewarmAt(almostExpired))
         val expectedIdleRemaining = NoteEmbedPoolPolicy.IDLE_TIMEOUT_MS - (almostExpired - 1_000L)
         assertEquals(expectedIdleRemaining, policy.nextParkedTimeoutMs(almostExpired, anyAiBusy = false))
 
-        // 再次退到后台且挂起超过 5 分钟：回到前台对账时立即释放。
+        // 再次退到后台且挂起超过 5 分钟：后台定时器释放不预热；若被冻结未跑定时器则回到前台对账时释放并再预热。
         val bgStart = almostExpired + 5_000L
         policy.onBackground(bgStart)
         val afterGrace = bgStart + NoteEmbedPoolPolicy.BACKGROUND_GRACE_MS
-        assertTrue(policy.shouldDestroyOnTimer(afterGrace, isParked = true, hasWebView = true, anyAiBusy = false))
-        assertTrue(policy.onForeground(afterGrace, isParked = true, hasWebView = true, anyAiBusy = false))
+        assertEquals(
+            ParkedReleaseAction.DestroyWithoutRewarm,
+            policy.evaluateParkedTimer(afterGrace, isParked = true, hasWebView = true, anyAiBusy = false),
+        )
+        assertEquals(
+            ParkedReleaseAction.DestroyAndRewarm,
+            policy.onForeground(afterGrace, isParked = true, hasWebView = true, anyAiBusy = false),
+        )
     }
 
     @Test
@@ -38,28 +52,72 @@ class NoteEmbedPolicyTest {
         policy.onActivated()
         policy.onBackground(1_000L)
         val muchLater = 1_000L + NoteEmbedPoolPolicy.IDLE_TIMEOUT_MS * 2
-        assertFalse(policy.shouldDestroyOnTimer(muchLater, isParked = false, hasWebView = true, anyAiBusy = false))
+        assertEquals(
+            ParkedReleaseAction.Keep,
+            policy.evaluateParkedTimer(muchLater, isParked = false, hasWebView = true, anyAiBusy = false),
+        )
         assertFalse(policy.onMemoryPressure(muchLater, isParked = false, hasWebView = true, anyAiBusy = false))
-        assertFalse(policy.onForeground(muchLater, isParked = false, hasWebView = true, anyAiBusy = false))
+        assertEquals(
+            ParkedReleaseAction.Keep,
+            policy.onForeground(muchLater, isParked = false, hasWebView = true, anyAiBusy = false),
+        )
         assertFalse(policy.canPrewarmAt(muchLater + 1_000L))
         assertTrue(policy.canPrewarmAt(muchLater + NoteEmbedPoolPolicy.MEMORY_PRESSURE_COOLDOWN_MS))
     }
 
     @Test
-    fun `pool policy protects background ai generation then releases when idle`() {
+    fun `deferred memory pressure release via timer restarts cooldown and suppresses immediate rewarm`() {
+        val policy = NoteEmbedPoolPolicy()
+        policy.onParked(0L)
+        val pressureAt = 1_000L
+        assertFalse(policy.onMemoryPressure(pressureAt, isParked = true, hasWebView = true, anyAiBusy = true))
+        assertTrue(policy.releaseWhenIdle)
+
+        // 后台 AI 任务持续超过原本的 5 分钟冷却期。
+        val jobEndedAt = pressureAt + NoteEmbedPoolPolicy.MEMORY_PRESSURE_COOLDOWN_MS + 120_000L
+        assertEquals(
+            ParkedReleaseAction.Keep,
+            policy.evaluateParkedTimer(jobEndedAt - 1_000L, isParked = true, hasWebView = true, anyAiBusy = true),
+        )
+        assertEquals(NoteEmbedPoolPolicy.BUSY_IDLE_TIMEOUT_MS, policy.nextParkedTimeoutMs(jobEndedAt - 1_000L, anyAiBusy = true))
+
+        // 任务结束触发延迟释放：不立即再预热，并从释放时刻重新开始 5 分钟冷却期。
+        assertEquals(0L, policy.nextParkedTimeoutMs(jobEndedAt, anyAiBusy = false))
+        assertEquals(
+            ParkedReleaseAction.DestroyWithoutRewarm,
+            policy.evaluateParkedTimer(jobEndedAt, isParked = true, hasWebView = true, anyAiBusy = false),
+        )
+        policy.onDestroyed()
+        assertFalse(policy.releaseWhenIdle)
+        assertFalse(policy.canPrewarmAt(jobEndedAt))
+        assertFalse(policy.canPrewarmAt(jobEndedAt + NoteEmbedPoolPolicy.MEMORY_PRESSURE_COOLDOWN_MS - 1L))
+        assertTrue(policy.canPrewarmAt(jobEndedAt + NoteEmbedPoolPolicy.MEMORY_PRESSURE_COOLDOWN_MS))
+    }
+
+    @Test
+    fun `deferred memory pressure release on foreground restarts cooldown and suppresses immediate rewarm`() {
         val policy = NoteEmbedPoolPolicy()
         policy.onParked(0L)
         policy.onBackground(1_000L)
-        val afterGrace = 1_000L + NoteEmbedPoolPolicy.BACKGROUND_GRACE_MS + 60_000L
-
-        assertFalse(policy.shouldDestroyOnTimer(afterGrace, isParked = true, hasWebView = true, anyAiBusy = true))
-        assertEquals(NoteEmbedPoolPolicy.BUSY_IDLE_TIMEOUT_MS, policy.nextParkedTimeoutMs(afterGrace, anyAiBusy = true))
-        assertFalse(policy.onMemoryPressure(afterGrace, isParked = true, hasWebView = true, anyAiBusy = true))
+        val pressureAt = 2_000L
+        assertFalse(policy.onMemoryPressure(pressureAt, isParked = true, hasWebView = true, anyAiBusy = true))
         assertTrue(policy.releaseWhenIdle)
 
-        assertEquals(0L, policy.nextParkedTimeoutMs(afterGrace + 1_000L, anyAiBusy = false))
-        assertTrue(policy.shouldDestroyOnTimer(afterGrace + 1_000L, isParked = true, hasWebView = true, anyAiBusy = false))
+        // 原冷却期早已过去，回到前台时 AI 已结束：销毁但不立即再预热，并从此刻重新起算 5 分钟冷却期。
+        val returnedAt = pressureAt + NoteEmbedPoolPolicy.MEMORY_PRESSURE_COOLDOWN_MS + 180_000L
+        assertEquals(
+            ParkedReleaseAction.DestroyWithoutRewarm,
+            policy.onForeground(returnedAt, isParked = true, hasWebView = true, anyAiBusy = false),
+        )
+        policy.onDestroyed()
+        assertFalse(policy.canPrewarmAt(returnedAt))
+        assertFalse(policy.canPrewarmAt(returnedAt + NoteEmbedPoolPolicy.MEMORY_PRESSURE_COOLDOWN_MS - 1L))
+        assertTrue(policy.canPrewarmAt(returnedAt + NoteEmbedPoolPolicy.MEMORY_PRESSURE_COOLDOWN_MS))
 
+        // 打开编辑页会清除未兑现的待释放标记。
+        policy.onParked(returnedAt + NoteEmbedPoolPolicy.MEMORY_PRESSURE_COOLDOWN_MS)
+        policy.onMemoryPressure(returnedAt + NoteEmbedPoolPolicy.MEMORY_PRESSURE_COOLDOWN_MS + 1_000L, isParked = true, hasWebView = true, anyAiBusy = true)
+        assertTrue(policy.releaseWhenIdle)
         policy.onActivated()
         assertFalse(policy.releaseWhenIdle)
     }
@@ -80,60 +138,77 @@ class NoteEmbedPolicyTest {
         policy.onParked(0L)
         policy.onBackground(28 * 60_000L)
         assertEquals(2 * 60_000L, policy.nextParkedTimeoutMs(28 * 60_000L, anyAiBusy = false))
-        assertTrue(policy.onForeground(31 * 60_000L, isParked = true, hasWebView = true, anyAiBusy = false))
+        assertEquals(
+            ParkedReleaseAction.DestroyAndRewarm,
+            policy.onForeground(31 * 60_000L, isParked = true, hasWebView = true, anyAiBusy = false),
+        )
     }
 
     @Test
-    fun `parked process death allows one automatic rewarm then blocks crash loops for five minutes`() {
+    fun `parked renderer crash allows one automatic rewarm then blocks crash loops for five minutes`() {
         val policy = NoteEmbedPoolPolicy()
         val window = NoteEmbedPoolPolicy.PARKED_CRASH_LOOP_WINDOW_MS
 
-        // 首次在前台停靠进程死亡：允许自动再预热一次。
+        // 首次在前台停靠进程崩溃：允许自动再预热一次。
         policy.onParked(1_000L)
-        assertTrue(policy.onParkedProcessTerminated(2_000L))
+        assertTrue(policy.onParkedProcessTerminated(2_000L, didCrash = true))
         policy.onDestroyed()
         assertTrue(policy.canPrewarmAt(2_000L))
 
-        // 5 分钟内再次死亡：禁止自动再预热并在之后 5 分钟内阻塞自动预热。
+        // 5 分钟内再次崩溃：禁止自动再预热并在之后 5 分钟内阻塞自动预热。
         policy.onParked(2_500L)
         val secondDeath = 2_000L + window - 1_000L
-        assertFalse(policy.onParkedProcessTerminated(secondDeath))
+        assertFalse(policy.onParkedProcessTerminated(secondDeath, didCrash = true))
         policy.onDestroyed()
         assertFalse(policy.canPrewarmAt(secondDeath))
         assertFalse(policy.canPrewarmAt(secondDeath + window - 1L))
 
-        // 连续 5 分钟无死亡后保护解除，允许正常预热且下一次死亡重新获得一次自动再预热机会。
+        // 连续 5 分钟无崩溃后保护解除，允许正常预热且下一次崩溃重新获得一次自动再预热机会。
         val afterWindow = secondDeath + window
         assertTrue(policy.canPrewarmAt(afterWindow))
         policy.onParked(afterWindow)
-        assertTrue(policy.onParkedProcessTerminated(afterWindow))
+        assertTrue(policy.onParkedProcessTerminated(afterWindow, didCrash = true))
     }
 
     @Test
-    fun `parked process death in background does not rewarm immediately and still tracks crash window`() {
+    fun `system renderer reclaim does not count toward crash loop guard`() {
         val policy = NoteEmbedPoolPolicy()
+
+        // 系统反复回收（didCrash = false）：不计入崩溃循环保护，每次都正常销毁并允许再预热。
         policy.onParked(1_000L)
-        policy.onBackground(2_000L)
-
-        // 后台中死亡不立刻触发前台预热，但记下死亡时刻。
-        assertFalse(policy.onParkedProcessTerminated(10_000L))
+        assertTrue(policy.onParkedProcessTerminated(2_000L, didCrash = false))
         policy.onDestroyed()
+        assertNull(policy.lastParkedProcessDeathMs)
 
-        // 回到前台后可正常预热一次；若 5 分钟内再次停靠死亡则进入防循环保护。
-        policy.onForeground(20_000L, isParked = false, hasWebView = false, anyAiBusy = false)
-        assertTrue(policy.canPrewarmAt(20_000L))
-        policy.onParked(20_000L)
-        assertFalse(policy.onParkedProcessTerminated(30_000L))
-        assertFalse(policy.canPrewarmAt(30_000L))
+        policy.onParked(3_000L)
+        assertTrue(policy.onParkedProcessTerminated(4_000L, didCrash = false))
+        policy.onDestroyed()
+        assertNull(policy.lastParkedProcessDeathMs)
+        assertTrue(policy.canPrewarmAt(4_000L))
+
+        // 一次真正崩溃后遇到系统回收：不触发防循环保护。
+        policy.onParked(5_000L)
+        assertTrue(policy.onParkedProcessTerminated(6_000L, didCrash = true))
+        policy.onDestroyed()
+        policy.onParked(7_000L)
+        assertTrue(policy.onParkedProcessTerminated(8_000L, didCrash = false))
+        policy.onDestroyed()
+        assertTrue(policy.canPrewarmAt(8_000L))
+
+        // 再发生第二次真正崩溃（距 6_000 未满 5 分钟）才触发防循环保护。
+        policy.onParked(9_000L)
+        assertFalse(policy.onParkedProcessTerminated(10_000L, didCrash = true))
+        assertFalse(policy.canPrewarmAt(10_000L))
     }
 
     @Test
-    fun `parked process death during memory pressure cooldown does not bypass cooldown`() {
+    fun `parked process termination during memory pressure cooldown does not bypass cooldown`() {
         val policy = NoteEmbedPoolPolicy()
         policy.onParked(1_000L)
         policy.onMemoryPressure(2_000L, isParked = true, hasWebView = true, anyAiBusy = true)
-        assertFalse(policy.onParkedProcessTerminated(3_000L))
-        assertFalse(policy.canPrewarmAt(3_000L))
+        assertFalse(policy.onParkedProcessTerminated(3_000L, didCrash = false))
+        assertFalse(policy.onParkedProcessTerminated(4_000L, didCrash = true))
+        assertFalse(policy.canPrewarmAt(4_000L))
     }
 
     @Test

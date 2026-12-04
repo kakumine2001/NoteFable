@@ -99,7 +99,7 @@ final class NoteEditorPool {
             app: app,
             router: router,
             onLoadFailedWhileParked: { [weak self] in self?.destroy() },
-            onParkedProcessTerminated: { [weak self] in self?.handleParkedProcessTerminated() },
+            onParkedProcessTerminated: { [weak self] in self?.handleParkedProcessTerminated(fromLivenessProbe: false) },
             onProcessRestarted: { [weak self] in self?.generation += 1 },
             onWizardBusyChanged: { [weak self] in self?.rescheduleIdleIfParked() },
             onBackDrag: { [weak self] event in self?.handleBackDrag(event) }
@@ -108,8 +108,8 @@ final class NoteEditorPool {
         return created
     }
 
-    private func handleParkedProcessTerminated() {
-        let shouldRewarm = policy.onParkedProcessTerminated(nowMs: nowMs())
+    private func handleParkedProcessTerminated(fromLivenessProbe: Bool) {
+        let shouldRewarm = policy.onParkedProcessTerminated(nowMs: nowMs(), fromLivenessProbe: fromLivenessProbe)
         destroy()
         if shouldRewarm { onIdleDestroyed?() }
     }
@@ -154,15 +154,21 @@ final class NoteEditorPool {
             livenessTask?.cancel()
             livenessTask = nil
         }
-        if policy.onForeground(
+        switch policy.onForeground(
             nowMs: nowMs(),
             isParked: controller?.isParked == true,
             hasWebView: controller != nil,
             anyAiBusy: controller?.anyAiBusy == true
         ) {
+        case .destroyAndRewarm:
             destroy()
             onIdleDestroyed?()
             return
+        case .destroyWithoutRewarm:
+            destroy()
+            return
+        case .keep:
+            break
         }
         guard let controller, controller.isParked else { return }
         if wasInBackground || idleTask == nil {
@@ -173,7 +179,7 @@ final class NoteEditorPool {
             livenessTask = Task { @MainActor [weak self] in
                 let alive = await probed.probeLivenessIfParked()
                 guard !Task.isCancelled, !alive, let self, self.controller === probed, probed.isParked else { return }
-                self.handleParkedProcessTerminated()
+                self.handleParkedProcessTerminated(fromLivenessProbe: true)
             }
         }
     }
@@ -367,11 +373,16 @@ final class NoteEditorPool {
         let now = nowMs()
         let isParked = controller?.isParked == true
         let anyAiBusy = controller?.anyAiBusy == true
-        if policy.shouldDestroyOnTimer(nowMs: now, isParked: isParked, hasWebView: controller != nil, anyAiBusy: anyAiBusy) {
-            let notifyRewarm = !policy.inBackground
+        switch policy.evaluateParkedTimer(nowMs: now, isParked: isParked, hasWebView: controller != nil, anyAiBusy: anyAiBusy) {
+        case .destroyAndRewarm:
             destroy()
-            if notifyRewarm { onIdleDestroyed?() }
+            onIdleDestroyed?()
             return
+        case .destroyWithoutRewarm:
+            destroy()
+            return
+        case .keep:
+            break
         }
         let timeoutMs = policy.nextParkedTimeoutMs(nowMs: now, anyAiBusy: anyAiBusy)
         idleTask = Task { @MainActor [weak self] in
@@ -383,16 +394,18 @@ final class NoteEditorPool {
             guard let self, let controller = self.controller, controller.isParked else { return }
             let wakeNow = self.nowMs()
             // 逐页配图或页面生成等长时间后台任务仍在进行时续期，避免中途销毁 WebView 导致已扣费的生成丢失。
-            if self.policy.shouldDestroyOnTimer(
+            switch self.policy.evaluateParkedTimer(
                 nowMs: wakeNow,
                 isParked: controller.isParked,
                 hasWebView: true,
                 anyAiBusy: controller.anyAiBusy
             ) {
-                let notifyRewarm = !self.policy.inBackground
+            case .destroyAndRewarm:
                 self.destroy()
-                if notifyRewarm { self.onIdleDestroyed?() }
-            } else {
+                self.onIdleDestroyed?()
+            case .destroyWithoutRewarm:
+                self.destroy()
+            case .keep:
                 self.scheduleParkedCleanup()
             }
         }

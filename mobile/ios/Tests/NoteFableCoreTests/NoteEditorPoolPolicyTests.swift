@@ -9,21 +9,33 @@ final class NoteEditorPoolPolicyTests: XCTestCase {
         XCTAssertFalse(policy.canPrewarm(at: 10_000))
 
         let almostExpired = 10_000 + NoteEditorPoolPolicy.backgroundGraceMs - 1_000
-        XCTAssertFalse(policy.shouldDestroyOnTimer(nowMs: almostExpired, isParked: true, hasWebView: true, anyAiBusy: false))
+        XCTAssertEqual(
+            policy.evaluateParkedTimer(nowMs: almostExpired, isParked: true, hasWebView: true, anyAiBusy: false),
+            .keep
+        )
         XCTAssertEqual(policy.nextParkedTimeoutMs(nowMs: almostExpired, anyAiBusy: false), 1_000)
 
         // 宽限期内回到前台：保留热壳并按剩余前台空闲时间继续计时。
-        XCTAssertFalse(policy.onForeground(nowMs: almostExpired, isParked: true, hasWebView: true, anyAiBusy: false))
+        XCTAssertEqual(
+            policy.onForeground(nowMs: almostExpired, isParked: true, hasWebView: true, anyAiBusy: false),
+            .keep
+        )
         XCTAssertTrue(policy.canPrewarm(at: almostExpired))
         let expectedIdleRemaining = NoteEditorPoolPolicy.idleTimeoutMs - (almostExpired - 1_000)
         XCTAssertEqual(policy.nextParkedTimeoutMs(nowMs: almostExpired, anyAiBusy: false), expectedIdleRemaining)
 
-        // 再次退到后台且挂起超过 5 分钟：回到前台对账时立即释放。
+        // 再次退到后台且挂起超过 5 分钟：后台定时器释放不预热；回到前台对账时释放并再预热。
         let bgStart = almostExpired + 5_000
         policy.onBackground(nowMs: bgStart)
         let afterGrace = bgStart + NoteEditorPoolPolicy.backgroundGraceMs
-        XCTAssertTrue(policy.shouldDestroyOnTimer(nowMs: afterGrace, isParked: true, hasWebView: true, anyAiBusy: false))
-        XCTAssertTrue(policy.onForeground(nowMs: afterGrace, isParked: true, hasWebView: true, anyAiBusy: false))
+        XCTAssertEqual(
+            policy.evaluateParkedTimer(nowMs: afterGrace, isParked: true, hasWebView: true, anyAiBusy: false),
+            .destroyWithoutRewarm
+        )
+        XCTAssertEqual(
+            policy.onForeground(nowMs: afterGrace, isParked: true, hasWebView: true, anyAiBusy: false),
+            .destroyAndRewarm
+        )
     }
 
     func testPoolPolicyNeverDestroysActiveEditorOnBackgroundOrMemoryPressure() {
@@ -31,27 +43,75 @@ final class NoteEditorPoolPolicyTests: XCTestCase {
         policy.onActivated()
         policy.onBackground(nowMs: 1_000)
         let muchLater = 1_000 + NoteEditorPoolPolicy.idleTimeoutMs * 2
-        XCTAssertFalse(policy.shouldDestroyOnTimer(nowMs: muchLater, isParked: false, hasWebView: true, anyAiBusy: false))
+        XCTAssertEqual(
+            policy.evaluateParkedTimer(nowMs: muchLater, isParked: false, hasWebView: true, anyAiBusy: false),
+            .keep
+        )
         XCTAssertFalse(policy.onMemoryPressure(nowMs: muchLater, isParked: false, hasWebView: true, anyAiBusy: false))
-        XCTAssertFalse(policy.onForeground(nowMs: muchLater, isParked: false, hasWebView: true, anyAiBusy: false))
+        XCTAssertEqual(
+            policy.onForeground(nowMs: muchLater, isParked: false, hasWebView: true, anyAiBusy: false),
+            .keep
+        )
         XCTAssertFalse(policy.canPrewarm(at: muchLater + 1_000))
         XCTAssertTrue(policy.canPrewarm(at: muchLater + NoteEditorPoolPolicy.memoryPressureCooldownMs))
     }
 
-    func testPoolPolicyProtectsBackgroundAiGenerationThenReleasesWhenIdle() {
+    func testDeferredMemoryPressureReleaseViaTimerRestartsCooldownAndSuppressesImmediateRewarm() {
+        var policy = NoteEditorPoolPolicy()
+        policy.onParked(nowMs: 0)
+        let pressureAt: Int64 = 1_000
+        XCTAssertFalse(policy.onMemoryPressure(nowMs: pressureAt, isParked: true, hasWebView: true, anyAiBusy: true))
+        XCTAssertTrue(policy.releaseWhenIdle)
+
+        // 后台 AI 任务持续超过原本的 5 分钟冷却期。
+        let jobEndedAt = pressureAt + NoteEditorPoolPolicy.memoryPressureCooldownMs + 120_000
+        XCTAssertEqual(
+            policy.evaluateParkedTimer(nowMs: jobEndedAt - 1_000, isParked: true, hasWebView: true, anyAiBusy: true),
+            .keep
+        )
+        XCTAssertEqual(policy.nextParkedTimeoutMs(nowMs: jobEndedAt - 1_000, anyAiBusy: true), NoteEditorPoolPolicy.busyIdleTimeoutMs)
+
+        // 任务结束触发延迟释放：不立即再预热，并从释放时刻重新起算 5 分钟冷却期。
+        XCTAssertEqual(policy.nextParkedTimeoutMs(nowMs: jobEndedAt, anyAiBusy: false), 0)
+        XCTAssertEqual(
+            policy.evaluateParkedTimer(nowMs: jobEndedAt, isParked: true, hasWebView: true, anyAiBusy: false),
+            .destroyWithoutRewarm
+        )
+        policy.onDestroyed()
+        XCTAssertFalse(policy.releaseWhenIdle)
+        XCTAssertFalse(policy.canPrewarm(at: jobEndedAt))
+        XCTAssertFalse(policy.canPrewarm(at: jobEndedAt + NoteEditorPoolPolicy.memoryPressureCooldownMs - 1))
+        XCTAssertTrue(policy.canPrewarm(at: jobEndedAt + NoteEditorPoolPolicy.memoryPressureCooldownMs))
+    }
+
+    func testDeferredMemoryPressureReleaseOnForegroundRestartsCooldownAndSuppressesImmediateRewarm() {
         var policy = NoteEditorPoolPolicy()
         policy.onParked(nowMs: 0)
         policy.onBackground(nowMs: 1_000)
-        let afterGrace = 1_000 + NoteEditorPoolPolicy.backgroundGraceMs + 60_000
-
-        XCTAssertFalse(policy.shouldDestroyOnTimer(nowMs: afterGrace, isParked: true, hasWebView: true, anyAiBusy: true))
-        XCTAssertEqual(policy.nextParkedTimeoutMs(nowMs: afterGrace, anyAiBusy: true), NoteEditorPoolPolicy.busyIdleTimeoutMs)
-        XCTAssertFalse(policy.onMemoryPressure(nowMs: afterGrace, isParked: true, hasWebView: true, anyAiBusy: true))
+        let pressureAt: Int64 = 2_000
+        XCTAssertFalse(policy.onMemoryPressure(nowMs: pressureAt, isParked: true, hasWebView: true, anyAiBusy: true))
         XCTAssertTrue(policy.releaseWhenIdle)
 
-        XCTAssertEqual(policy.nextParkedTimeoutMs(nowMs: afterGrace + 1_000, anyAiBusy: false), 0)
-        XCTAssertTrue(policy.shouldDestroyOnTimer(nowMs: afterGrace + 1_000, isParked: true, hasWebView: true, anyAiBusy: false))
+        // 原冷却期早已过去，回到前台时 AI 已结束：销毁但不立即再预热，并从此刻重新起算 5 分钟冷却期。
+        let returnedAt = pressureAt + NoteEditorPoolPolicy.memoryPressureCooldownMs + 180_000
+        XCTAssertEqual(
+            policy.onForeground(nowMs: returnedAt, isParked: true, hasWebView: true, anyAiBusy: false),
+            .destroyWithoutRewarm
+        )
+        policy.onDestroyed()
+        XCTAssertFalse(policy.canPrewarm(at: returnedAt))
+        XCTAssertFalse(policy.canPrewarm(at: returnedAt + NoteEditorPoolPolicy.memoryPressureCooldownMs - 1))
+        XCTAssertTrue(policy.canPrewarm(at: returnedAt + NoteEditorPoolPolicy.memoryPressureCooldownMs))
 
+        // 打开编辑页清除未兑现的待释放标记。
+        policy.onParked(nowMs: returnedAt + NoteEditorPoolPolicy.memoryPressureCooldownMs)
+        _ = policy.onMemoryPressure(
+            nowMs: returnedAt + NoteEditorPoolPolicy.memoryPressureCooldownMs + 1_000,
+            isParked: true,
+            hasWebView: true,
+            anyAiBusy: true
+        )
+        XCTAssertTrue(policy.releaseWhenIdle)
         policy.onActivated()
         XCTAssertFalse(policy.releaseWhenIdle)
     }
@@ -70,56 +130,81 @@ final class NoteEditorPoolPolicyTests: XCTestCase {
         policy.onParked(nowMs: 0)
         policy.onBackground(nowMs: 28 * 60_000)
         XCTAssertEqual(policy.nextParkedTimeoutMs(nowMs: 28 * 60_000, anyAiBusy: false), 2 * 60_000)
-        XCTAssertTrue(policy.onForeground(nowMs: 31 * 60_000, isParked: true, hasWebView: true, anyAiBusy: false))
+        XCTAssertEqual(
+            policy.onForeground(nowMs: 31 * 60_000, isParked: true, hasWebView: true, anyAiBusy: false),
+            .destroyAndRewarm
+        )
     }
 
-    func testParkedProcessDeathAllowsOneAutomaticRewarmThenBlocksCrashLoopsForFiveMinutes() {
+    func testForegroundParkedProcessTerminationAllowsOneRewarmThenBlocksCrashLoopsForFiveMinutes() {
         var policy = NoteEditorPoolPolicy()
         let window = NoteEditorPoolPolicy.parkedCrashLoopWindowMs
 
-        // 首次在前台停靠进程死亡：允许自动再预热一次。
+        // 首次在前台收到 webViewWebContentProcessDidTerminate：允许自动再预热一次。
         policy.onParked(nowMs: 1_000)
-        XCTAssertTrue(policy.onParkedProcessTerminated(nowMs: 2_000))
+        XCTAssertTrue(policy.onParkedProcessTerminated(nowMs: 2_000, fromLivenessProbe: false))
         policy.onDestroyed()
         XCTAssertTrue(policy.canPrewarm(at: 2_000))
 
-        // 5 分钟内再次死亡：禁止自动再预热并在之后 5 分钟内阻塞自动预热。
+        // 5 分钟内再次在前台终止：禁止自动再预热并在之后 5 分钟内阻塞自动预热。
         policy.onParked(nowMs: 2_500)
         let secondDeath = 2_000 + window - 1_000
-        XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: secondDeath))
+        XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: secondDeath, fromLivenessProbe: false))
         policy.onDestroyed()
         XCTAssertFalse(policy.canPrewarm(at: secondDeath))
         XCTAssertFalse(policy.canPrewarm(at: secondDeath + window - 1))
 
-        // 连续 5 分钟无死亡后保护解除，允许正常预热且下一次死亡重新获得一次自动再预热机会。
+        // 连续 5 分钟无前台终止后保护解除，允许正常预热且下一次重新获得一次自动再预热机会。
         let afterWindow = secondDeath + window
         XCTAssertTrue(policy.canPrewarm(at: afterWindow))
         policy.onParked(nowMs: afterWindow)
-        XCTAssertTrue(policy.onParkedProcessTerminated(nowMs: afterWindow))
+        XCTAssertTrue(policy.onParkedProcessTerminated(nowMs: afterWindow, fromLivenessProbe: false))
     }
 
-    func testParkedProcessDeathInBackgroundDoesNotRewarmImmediatelyAndStillTracksCrashWindow() {
+    func testBackgroundReclaimViaLivenessProbeOrBackgroundDelegateDoesNotCountTowardCrashLoopGuard() {
         var policy = NoteEditorPoolPolicy()
-        policy.onParked(nowMs: 1_000)
-        policy.onBackground(nowMs: 2_000)
 
-        // 后台中死亡不立刻触发前台预热，但记下死亡时刻。
-        XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: 10_000))
+        // 前台探活发现后台期间被 Jetsam 回收（fromLivenessProbe = true）：不计入崩溃循环计数，反复发生都正常再预热。
+        policy.onParked(nowMs: 1_000)
+        XCTAssertTrue(policy.onParkedProcessTerminated(nowMs: 2_000, fromLivenessProbe: true))
+        policy.onDestroyed()
+        XCTAssertNil(policy.lastParkedProcessDeathMs)
+
+        policy.onParked(nowMs: 3_000)
+        XCTAssertTrue(policy.onParkedProcessTerminated(nowMs: 4_000, fromLivenessProbe: true))
+        policy.onDestroyed()
+        XCTAssertNil(policy.lastParkedProcessDeathMs)
+        XCTAssertTrue(policy.canPrewarm(at: 4_000))
+
+        // 后台态收到 webViewWebContentProcessDidTerminate：同样属于后台回收，不计入防循环计数。
+        policy.onParked(nowMs: 5_000)
+        policy.onBackground(nowMs: 6_000)
+        XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: 10_000, fromLivenessProbe: false))
+        policy.onDestroyed()
+        XCTAssertNil(policy.lastParkedProcessDeathMs)
+
+        // 回到前台后遇到一次真正前台终止 -> 允许再预热；之后再遇探活后台回收不触发保护；第二次前台终止才触发保护。
+        _ = policy.onForeground(nowMs: 15_000, isParked: false, hasWebView: false, anyAiBusy: false)
+        policy.onParked(nowMs: 15_000)
+        XCTAssertTrue(policy.onParkedProcessTerminated(nowMs: 16_000, fromLivenessProbe: false))
         policy.onDestroyed()
 
-        // 回到前台后可正常预热一次；若 5 分钟内再次停靠死亡则进入防循环保护。
-        _ = policy.onForeground(nowMs: 20_000, isParked: false, hasWebView: false, anyAiBusy: false)
-        XCTAssertTrue(policy.canPrewarm(at: 20_000))
-        policy.onParked(nowMs: 20_000)
-        XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: 30_000))
-        XCTAssertFalse(policy.canPrewarm(at: 30_000))
+        policy.onParked(nowMs: 17_000)
+        XCTAssertTrue(policy.onParkedProcessTerminated(nowMs: 18_000, fromLivenessProbe: true))
+        policy.onDestroyed()
+        XCTAssertTrue(policy.canPrewarm(at: 18_000))
+
+        policy.onParked(nowMs: 19_000)
+        XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: 20_000, fromLivenessProbe: false))
+        XCTAssertFalse(policy.canPrewarm(at: 20_000))
     }
 
-    func testParkedProcessDeathDuringMemoryPressureCooldownDoesNotBypassCooldown() {
+    func testParkedProcessTerminationDuringMemoryPressureCooldownDoesNotBypassCooldown() {
         var policy = NoteEditorPoolPolicy()
         policy.onParked(nowMs: 1_000)
         _ = policy.onMemoryPressure(nowMs: 2_000, isParked: true, hasWebView: true, anyAiBusy: true)
-        XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: 3_000))
-        XCTAssertFalse(policy.canPrewarm(at: 3_000))
+        XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: 3_000, fromLivenessProbe: true))
+        XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: 4_000, fromLivenessProbe: false))
+        XCTAssertFalse(policy.canPrewarm(at: 4_000))
     }
 }

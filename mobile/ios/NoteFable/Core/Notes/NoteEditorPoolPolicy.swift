@@ -4,6 +4,15 @@ import Foundation
 /// （与 Android `NoteEmbedPoolPolicy` 同规则）。
 /// 使用单调时钟毫秒值（`ContinuousClock`），iOS 后台挂起期间时钟照常前进，回到前台时能准确判断是否超过约 5 分钟宽限期。
 struct NoteEditorPoolPolicy: Equatable, Sendable {
+    enum ParkedReleaseAction: Equatable, Sendable {
+        /// 保留当前停靠的 WKWebView。
+        case keep
+        /// 销毁并立即触发前台再预热（后台宽限期到期或 30 分钟空闲换新）。
+        case destroyAndRewarm
+        /// 销毁但不立即再预热（后台定时到期、冷却期内，或延迟的内存警告释放重设冷却期后）。
+        case destroyWithoutRewarm
+    }
+
     static let backgroundGraceMs: Int64 = 300_000
     static let idleTimeoutMs: Int64 = 1_800_000
     static let busyIdleTimeoutMs: Int64 = 360_000
@@ -69,23 +78,33 @@ struct NoteEditorPoolPolicy: Equatable, Sendable {
         backgroundedAtMs = nowMs
     }
 
-    /// 回到前台时对账：如果停靠的 WKWebView 在后台已超过宽限期（约 5 分钟）、累计停靠超过 30 分钟空闲上限、
-    /// 或此前因内存警告延迟的释放已满足条件，返回 true 通知池立即释放并重建；仍在宽限期内则返回 false 直接复用热壳。
+    /// 回到前台时对账：
+    /// - 若因内存警告延迟释放（`releaseWhenIdle`），从此刻重新开始 5 分钟冷却期并返回 `.destroyWithoutRewarm`（不立即再预热）；
+    /// - 若在后台已超过宽限期（约 5 分钟）或累计停靠超过 30 分钟空闲上限，未处冷却期时返回 `.destroyAndRewarm`；
+    /// - 仍在宽限期内、开着编辑页或后台 AI 生成进行中则返回 `.keep`。
     mutating func onForeground(
         nowMs: Int64,
         isParked: Bool,
         hasWebView: Bool,
         anyAiBusy: Bool
-    ) -> Bool {
+    ) -> ParkedReleaseAction {
         let bgExpired = inBackground && backgroundedAtMs.map { nowMs - $0 >= backgroundGraceMs } == true
         let idleExpired = parkedAtMs.map { nowMs - $0 >= idleTimeoutMs } == true
         inBackground = false
         backgroundedAtMs = nil
-        return hasWebView && isParked && !anyAiBusy && (releaseWhenIdle || bgExpired || idleExpired)
+        guard hasWebView && isParked && !anyAiBusy else { return .keep }
+        if releaseWhenIdle {
+            prewarmBlockedUntilMs = nowMs + memoryPressureCooldownMs
+            return .destroyWithoutRewarm
+        }
+        if bgExpired || idleExpired {
+            return canPrewarm(at: nowMs) ? .destroyAndRewarm : .destroyWithoutRewarm
+        }
+        return .keep
     }
 
-    /// 系统内存压力：立即进入预热冷却期；停靠且没有后台 AI 生成时立即释放，有后台 AI 生成时记下待释放标记等结束后立即释放。
-    /// 打开着编辑页（`!isParked`）绝不销毁，保护未保存编辑。
+    /// 系统内存压力：立即进入预热冷却期；停靠且没有后台 AI 生成时立即释放，有后台 AI 生成时记下待释放标记等结束后立即释放
+    /// （实际延迟释放发生时会从释放时刻重新起算冷却期）。打开着编辑页（`!isParked`）绝不销毁，保护未保存编辑。
     mutating func onMemoryPressure(
         nowMs: Int64,
         isParked: Bool,
@@ -101,17 +120,23 @@ struct NoteEditorPoolPolicy: Equatable, Sendable {
         return true
     }
 
-    /// 停靠中的 WKWebView 网页进程终止（崩溃或被系统杀掉）时在 `destroy()` 之前调用：
-    /// - 首次或距离上一次停靠进程终止已满 5 分钟（`parkedCrashLoopWindowMs`）：允许自动再预热一次（前台且未处于冷却期时返回 true）；
-    /// - 5 分钟内再次终止：进入崩溃循环保护，阻塞自动预热直到距最近一次终止满 5 分钟，返回 false（下次打开页面按需冷加载）。
-    mutating func onParkedProcessTerminated(nowMs: Int64) -> Bool {
+    /// 停靠中的 WKWebView 网页进程终止时在 `destroy()` 之前调用：
+    /// - `fromLivenessProbe == true`（回前台探活发现后台期间被 Jetsam 回收）或当前处于后台（`inBackground == true`）：
+    ///   属于系统回收，不计入崩溃循环计数，若在前台且未处冷却期则正常再预热；
+    /// - 前台收到的 `webViewWebContentProcessDidTerminate`（`!fromLivenessProbe && !inBackground`）：
+    ///   首次或距上一次已满 5 分钟（`parkedCrashLoopWindowMs`）允许自动再预热一次；
+    ///   5 分钟内再次发生则进入崩溃循环保护，阻塞自动预热直到距最近一次满 5 分钟，返回 false（下次打开页面按需冷加载）。
+    mutating func onParkedProcessTerminated(nowMs: Int64, fromLivenessProbe: Bool = false) -> Bool {
+        if fromLivenessProbe || inBackground {
+            return !inBackground && canPrewarm(at: nowMs)
+        }
         let previous = lastParkedProcessDeathMs
         lastParkedProcessDeathMs = nowMs
         if let previous, (nowMs - previous) < parkedCrashLoopWindowMs {
             crashLoopBlockedUntilMs = nowMs + parkedCrashLoopWindowMs
             return false
         }
-        return !inBackground && canPrewarm(at: nowMs)
+        return canPrewarm(at: nowMs)
     }
 
     /// 停靠定时器（空闲超时 / 后台宽限期）下一次该等多久；返回 0 表示已到期应立即释放。
@@ -126,17 +151,23 @@ struct NoteEditorPoolPolicy: Equatable, Sendable {
         return idleRemaining
     }
 
-    /// 定时器触发或后台 AI 任务结束时检查是否应当立即销毁停靠中的 WKWebView。
-    func shouldDestroyOnTimer(
+    /// 定时器触发或后台 AI 任务结束时评估停靠中的 WKWebView：
+    /// - 若因 `releaseWhenIdle` 触发延迟释放，从此刻重新起算冷却期并返回 `.destroyWithoutRewarm`；
+    /// - 若后台宽限期或 30 分钟空闲到期，前台且未处冷却期返回 `.destroyAndRewarm`，否则 `.destroyWithoutRewarm`。
+    mutating func evaluateParkedTimer(
         nowMs: Int64,
         isParked: Bool,
         hasWebView: Bool,
         anyAiBusy: Bool
-    ) -> Bool {
-        guard hasWebView && isParked && !anyAiBusy else { return false }
-        if releaseWhenIdle { return true }
+    ) -> ParkedReleaseAction {
+        guard hasWebView && isParked && !anyAiBusy else { return .keep }
+        if releaseWhenIdle {
+            prewarmBlockedUntilMs = nowMs + memoryPressureCooldownMs
+            return .destroyWithoutRewarm
+        }
         let bgExpired = inBackground && backgroundedAtMs.map { nowMs - $0 >= backgroundGraceMs } == true
         let idleExpired = parkedAtMs.map { nowMs - $0 >= idleTimeoutMs } == true
-        return bgExpired || idleExpired
+        guard bgExpired || idleExpired else { return .keep }
+        return (!inBackground && canPrewarm(at: nowMs)) ? .destroyAndRewarm : .destroyWithoutRewarm
     }
 }

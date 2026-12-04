@@ -1074,12 +1074,15 @@ class NoteEmbedHost(
                 }
 
                 // 渲染进程被系统杀掉或崩溃：不处理的话整个 App 会跟着退出。正在看笔记就换新的重载；
-                // 停靠中则销毁，并按 5 分钟崩溃循环保护决定是否自动再预热一次。
+                // 停靠中则销毁：系统回收（didCrash=false）不计入防循环保护、正常再预热；真正崩溃按 5 分钟防循环保护处理。
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     if (webView !== view) return true
                     val wasEditor = bridge.activeEditor
                     val wasParked = isParked
-                    val shouldRewarm = wasParked && poolPolicy.onParkedProcessTerminated(SystemClock.elapsedRealtime())
+                    val shouldRewarm = wasParked && poolPolicy.onParkedProcessTerminated(
+                        nowMs = SystemClock.elapsedRealtime(),
+                        didCrash = detail.didCrash(),
+                    )
                     debugLog("onRenderProcessGone didCrash=${detail.didCrash()} wasEditor=$wasEditor wasParked=$wasParked shouldRewarm=$shouldRewarm")
                     destroy()
                     if (wasEditor != null) {
@@ -1187,16 +1190,24 @@ class NoteEmbedHost(
         }
     }
 
-    /** App 回到前台（`ON_START`）：取消后台宽限倒计时；若在后台已超过宽限期或停靠累计超 30 分钟（含进程被冻结期间），立刻释放并触发预热重建，否则继续复用。 */
+    /** App 回到前台（`ON_START`）：取消后台宽限倒计时；若在后台已超过宽限期或停靠累计超 30 分钟（含进程被冻结期间），立刻释放并按策略决定是否触发再预热；延迟内存压力释放时重设冷却期且不立即再预热。 */
     fun onForeground() {
         val now = SystemClock.elapsedRealtime()
         idleJob?.cancel()
         idleJob = null
-        if (poolPolicy.onForeground(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
-            debugLog("onForeground expired -> destroy + rewarm")
-            destroy()
-            onIdleDestroyed()
-            return
+        when (poolPolicy.onForeground(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
+            NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyAndRewarm -> {
+                debugLog("onForeground expired -> destroy + rewarm")
+                destroy()
+                onIdleDestroyed()
+                return
+            }
+            NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyWithoutRewarm -> {
+                debugLog("onForeground deferred release -> destroy (no rewarm)")
+                destroy()
+                return
+            }
+            NoteEmbedPoolPolicy.ParkedReleaseAction.Keep -> Unit
         }
         debugLog("onForeground kept parked=$isParked loaded=$loadedForIdentity hasWebView=${webView != null} anyAiBusy=$anyAiBusy")
         if (isParked && webView != null) {
@@ -1596,12 +1607,19 @@ class NoteEmbedHost(
         idleJob?.cancel()
         idleJob = null
         val now = SystemClock.elapsedRealtime()
-        if (poolPolicy.shouldDestroyOnTimer(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
-            val notifyRewarm = !poolPolicy.inBackground
-            debugLog("scheduleIdle expired immediately -> destroy notifyRewarm=$notifyRewarm")
-            destroy()
-            if (notifyRewarm) onIdleDestroyed()
-            return
+        when (poolPolicy.evaluateParkedTimer(now, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
+            NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyAndRewarm -> {
+                debugLog("scheduleIdle expired immediately -> destroy + rewarm")
+                destroy()
+                onIdleDestroyed()
+                return
+            }
+            NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyWithoutRewarm -> {
+                debugLog("scheduleIdle expired immediately -> destroy (no rewarm)")
+                destroy()
+                return
+            }
+            NoteEmbedPoolPolicy.ParkedReleaseAction.Keep -> Unit
         }
         val timeout = poolPolicy.nextParkedTimeoutMs(now, anyAiBusy = anyAiBusy)
         idleJob = hostScope.launch {
@@ -1609,13 +1627,17 @@ class NoteEmbedHost(
             if (!isParked) return@launch
             val wakeNow = SystemClock.elapsedRealtime()
             // 逐页配图等长时间后台任务仍在进行时续期，避免中途销毁 WebView 导致已扣费的图片丢失。
-            if (poolPolicy.shouldDestroyOnTimer(wakeNow, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
-                val notifyRewarm = !poolPolicy.inBackground
-                debugLog("scheduleIdle timer expired -> destroy notifyRewarm=$notifyRewarm")
-                destroy()
-                if (notifyRewarm) onIdleDestroyed()
-            } else {
-                scheduleIdle()
+            when (poolPolicy.evaluateParkedTimer(wakeNow, isParked = isParked, hasWebView = webView != null, anyAiBusy = anyAiBusy)) {
+                NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyAndRewarm -> {
+                    debugLog("scheduleIdle timer expired -> destroy + rewarm")
+                    destroy()
+                    onIdleDestroyed()
+                }
+                NoteEmbedPoolPolicy.ParkedReleaseAction.DestroyWithoutRewarm -> {
+                    debugLog("scheduleIdle timer expired -> destroy (no rewarm)")
+                    destroy()
+                }
+                NoteEmbedPoolPolicy.ParkedReleaseAction.Keep -> scheduleIdle()
             }
         }
     }

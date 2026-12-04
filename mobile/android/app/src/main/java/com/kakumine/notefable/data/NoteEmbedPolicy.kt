@@ -24,6 +24,14 @@ class NoteEmbedPoolPolicy(
     val memoryPressureCooldownMs: Long = MEMORY_PRESSURE_COOLDOWN_MS,
     val parkedCrashLoopWindowMs: Long = PARKED_CRASH_LOOP_WINDOW_MS,
 ) {
+    enum class ParkedReleaseAction {
+        /** 保留当前停靠的 WebView。 */
+        Keep,
+        /** 销毁并立即触发前台再预热（后台宽限期到期或 30 分钟空闲换新）。 */
+        DestroyAndRewarm,
+        /** 销毁但不立即再预热（后台定时到期、冷却期内，或延迟的内存压力释放重设冷却期后）。 */
+        DestroyWithoutRewarm,
+    }
     var inBackground: Boolean = false
         private set
     var backgroundedAtMs: Long? = null
@@ -73,25 +81,39 @@ class NoteEmbedPoolPolicy(
     }
 
     /**
-     * 回到前台时对账：如果停靠的 WebView 在后台已超过宽限期（约 5 分钟）、累计停靠超过 30 分钟空闲上限、
-     * 或此前因内存压力延迟的释放已满足条件，返回 true 通知宿主立即释放并重建；仍在宽限期内则返回 false 直接复用热壳。
+     * 回到前台时对账：
+     * - 若因内存压力延迟释放（[releaseWhenIdle]），从此刻重新开始 5 分钟冷却期并返回 [ParkedReleaseAction.DestroyWithoutRewarm]（不立即再预热）；
+     * - 若在后台已超过宽限期（约 5 分钟）或累计停靠超过 30 分钟空闲上限，未处冷却期时返回 [ParkedReleaseAction.DestroyAndRewarm]；
+     * - 仍在宽限期内、开着编辑页或后台 AI 生成进行中则返回 [ParkedReleaseAction.Keep]。
      */
     fun onForeground(
         nowMs: Long,
         isParked: Boolean,
         hasWebView: Boolean,
         anyAiBusy: Boolean,
-    ): Boolean {
+    ): ParkedReleaseAction {
         val bgExpired = inBackground && backgroundedAtMs != null && (nowMs - backgroundedAtMs!!) >= backgroundGraceMs
         val idleExpired = parkedAtMs != null && (nowMs - parkedAtMs!!) >= idleTimeoutMs
         inBackground = false
         backgroundedAtMs = null
-        return hasWebView && isParked && !anyAiBusy && (releaseWhenIdle || bgExpired || idleExpired)
+        if (!hasWebView || !isParked || anyAiBusy) return ParkedReleaseAction.Keep
+        if (releaseWhenIdle) {
+            prewarmBlockedUntilMs = nowMs + memoryPressureCooldownMs
+            return ParkedReleaseAction.DestroyWithoutRewarm
+        }
+        if (bgExpired || idleExpired) {
+            return if (canPrewarmAt(nowMs)) {
+                ParkedReleaseAction.DestroyAndRewarm
+            } else {
+                ParkedReleaseAction.DestroyWithoutRewarm
+            }
+        }
+        return ParkedReleaseAction.Keep
     }
 
     /**
-     * 系统内存压力：立即进入预热冷却期；停靠且没有后台 AI 生成时立即释放，有后台 AI 生成时记下待释放标记等结束后立即释放。
-     * 打开着编辑页（`!isParked`）绝不销毁，保护未保存编辑。
+     * 系统内存压力：立即进入预热冷却期；停靠且没有后台 AI 生成时立即释放，有后台 AI 生成时记下待释放标记等结束后立即释放
+     * （实际延迟释放发生时会从释放时刻重新起算冷却期）。打开着编辑页（`!isParked`）绝不销毁，保护未保存编辑。
      */
     fun onMemoryPressure(
         nowMs: Long,
@@ -109,11 +131,15 @@ class NoteEmbedPoolPolicy(
     }
 
     /**
-     * 停靠中的 WebView 渲染进程终止（崩溃或被系统杀掉）时在 `destroy()` 之前调用：
-     * - 首次或距离上一次停靠进程终止已满 5 分钟（[parkedCrashLoopWindowMs]）：允许自动再预热一次（前台且未处于冷却期时返回 true）；
-     * - 5 分钟内再次终止：进入崩溃循环保护，阻塞自动预热直到距最近一次终止满 5 分钟，返回 false（下次打开页面按需冷加载）。
+     * 停靠中的 WebView 渲染进程终止时在 `destroy()` 之前调用：
+     * - `didCrash == false`（系统回收渲染进程）：不计入崩溃循环保护，若在前台且未处冷却期则正常允许再预热；
+     * - `didCrash == true`（渲染进程崩溃）：首次或距上一次停靠崩溃已满 5 分钟（[parkedCrashLoopWindowMs]）允许自动再预热一次；
+     *   5 分钟内再次崩溃则进入崩溃循环保护，阻塞自动预热直到距最近一次崩溃满 5 分钟，返回 false（下次打开页面按需冷加载）。
      */
-    fun onParkedProcessTerminated(nowMs: Long): Boolean {
+    fun onParkedProcessTerminated(nowMs: Long, didCrash: Boolean): Boolean {
+        if (!didCrash) {
+            return !inBackground && canPrewarmAt(nowMs)
+        }
         val previous = lastParkedProcessDeathMs
         lastParkedProcessDeathMs = nowMs
         if (previous != null && (nowMs - previous) < parkedCrashLoopWindowMs) {
@@ -135,18 +161,30 @@ class NoteEmbedPoolPolicy(
         return idleRemaining
     }
 
-    /** 定时器触发或后台 AI 任务结束时检查是否应当立即销毁停靠中的 WebView。 */
-    fun shouldDestroyOnTimer(
+    /**
+     * 定时器触发或后台 AI 任务结束时评估停靠中的 WebView：
+     * - 若因 [releaseWhenIdle] 触发延迟释放，从此刻重新起算冷却期并返回 [ParkedReleaseAction.DestroyWithoutRewarm]；
+     * - 若后台宽限期或 30 分钟空闲到期，前台且未处冷却期返回 [ParkedReleaseAction.DestroyAndRewarm]，否则 [ParkedReleaseAction.DestroyWithoutRewarm]。
+     */
+    fun evaluateParkedTimer(
         nowMs: Long,
         isParked: Boolean,
         hasWebView: Boolean,
         anyAiBusy: Boolean,
-    ): Boolean {
-        if (!hasWebView || !isParked || anyAiBusy) return false
-        if (releaseWhenIdle) return true
+    ): ParkedReleaseAction {
+        if (!hasWebView || !isParked || anyAiBusy) return ParkedReleaseAction.Keep
+        if (releaseWhenIdle) {
+            prewarmBlockedUntilMs = nowMs + memoryPressureCooldownMs
+            return ParkedReleaseAction.DestroyWithoutRewarm
+        }
         val bgExpired = inBackground && backgroundedAtMs != null && (nowMs - backgroundedAtMs!!) >= backgroundGraceMs
         val idleExpired = parkedAtMs != null && (nowMs - parkedAtMs!!) >= idleTimeoutMs
-        return bgExpired || idleExpired
+        if (!bgExpired && !idleExpired) return ParkedReleaseAction.Keep
+        return if (!inBackground && canPrewarmAt(nowMs)) {
+            ParkedReleaseAction.DestroyAndRewarm
+        } else {
+            ParkedReleaseAction.DestroyWithoutRewarm
+        }
     }
 
     companion object {
