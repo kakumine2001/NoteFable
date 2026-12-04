@@ -1,6 +1,8 @@
+import type * as NextServer from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), descendants: vi.fn(), setGroup: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), descendants: vi.fn(), setGroup: vi.fn(), after: [] as (() => unknown)[] }));
+vi.mock("next/server", async (load) => ({ ...(await load<typeof NextServer>()), after: (task: () => unknown) => { mocks.after.push(task); } }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 vi.mock("@/lib/prisma", () => {
   const notePage = { findMany: mocks.findMany, findFirst: mocks.findFirst, updateMany: mocks.updateMany, deleteMany: mocks.deleteMany };
@@ -20,9 +22,9 @@ const cutoffOf = (filter: { gte?: Date; lt?: Date }) => (filter.gte ?? filter.lt
 const expectCutoff = (filter: { gte?: Date; lt?: Date }) => expect(Math.abs(Date.now() - 30 * DAY - cutoffOf(filter))).toBeLessThan(60_000);
 
 describe("GET /api/pages/trash", () => {
-  beforeEach(() => { vi.clearAllMocks(); mocks.deleteMany.mockResolvedValue({ count: 0 }); });
+  beforeEach(() => { vi.clearAllMocks(); mocks.after.length = 0; mocks.deleteMany.mockResolvedValue({ count: 0 }); });
 
-  it("purges this user's expired notes first, then lists the rest newest-deleted first with their purge time", async () => {
+  it("returns retained trashed roots immediately and schedules expired-note purge via after()", async () => {
     const deletedAt = new Date(Date.now() - 2 * DAY);
     // n3 は親の n1 と一緒に捨てたサブページなので、一覧には出さない（親を戻すと一緒に戻る）。
     mocks.findMany.mockResolvedValue([{ id: "n1", title: "Plan", icon: "📚", deletedAt, parent: null }, { id: "n3", title: "Child", icon: null, deletedAt, parent: { deletedAt } },
@@ -37,20 +39,23 @@ describe("GET /api/pages/trash", () => {
     expect(pages[1].kind).toBe("whiteboard");
     expect(mocks.findMany.mock.calls[0][0].select.kind).toBe(true);
 
-    const purge = mocks.deleteMany.mock.calls[0][0].where;
-    expect(purge.userId).toBe("mine");
-    expectCutoff(purge.deletedAt);
-    expect(mocks.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.findMany.mock.invocationCallOrder[0]);
-
     const query = mocks.findMany.mock.calls[0][0];
     expect(query.where.userId).toBe("mine");
     expectCutoff(query.where.deletedAt);
     expect(query.orderBy).toEqual([{ deletedAt: "desc" }, { id: "desc" }]);
     // 本文は取らない。
     expect(query.select).toEqual({ id: true, kind: true, title: true, icon: true, deletedAt: true, parent: { select: { deletedAt: true } } });
+
+    // 掃除は応答前にブロックせず、after() で実行される。
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.after).toHaveLength(1);
+    await mocks.after[0]();
+    const purge = mocks.deleteMany.mock.calls[0][0].where;
+    expect(purge.userId).toBe("mine");
+    expectCutoff(purge.deletedAt);
   });
 
-  it("never lists an expired note even when purging failed", async () => {
+  it("never lists an expired note and swallows errors in the background purge", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.deleteMany.mockRejectedValue(new Error("down"));
     mocks.findMany.mockResolvedValue([]);
@@ -58,6 +63,16 @@ describe("GET /api/pages/trash", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ pages: [] });
     expectCutoff(mocks.findMany.mock.calls[0][0].where.deletedAt);
+    expect(mocks.after).toHaveLength(1);
+    await expect(mocks.after[0]()).resolves.toBe(0);
+  });
+
+  it("does not schedule background purge when listing fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.findMany.mockRejectedValue(new Error("db down"));
+    const response = await listTrash();
+    expect(response.status).toBe(503);
+    expect(mocks.after).toHaveLength(0);
   });
 });
 

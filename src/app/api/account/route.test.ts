@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   configured: vi.fn(),
   auth: vi.fn(),
   currentUser: vi.fn(),
+  resolveAccountSession: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
   findUnique: vi.fn(),
@@ -18,7 +19,9 @@ vi.mock("@/lib/google-auth", () => ({
 }));
 vi.mock("@/lib/auth", () => ({
   getOrCreateUser: mocks.currentUser,
-  isAccountUser: (user: { googleSub: string | null; verifiedEmail?: string | null }) => Boolean(user.googleSub || user.verifiedEmail),
+  isAccountUser: (user: { googleSub?: string | null; verifiedEmail?: string | null; appleSub?: string | null }) =>
+    Boolean(user.googleSub || user.verifiedEmail || user.appleSub),
+  resolveAccountSession: mocks.resolveAccountSession,
   currentAccountProfile: async () => {
     if (!mocks.configured()) return null;
     const session = await mocks.auth();
@@ -45,6 +48,19 @@ describe("account profile", () => {
     mocks.configured.mockReturnValue(true);
     mocks.auth.mockResolvedValue({ user: google });
     mocks.currentUser.mockResolvedValue(row);
+    mocks.resolveAccountSession.mockImplementation(async () => {
+      if (!mocks.configured()) return { status: "signed_out" };
+      const session = await mocks.auth();
+      const user = session?.user;
+      if (!user?.id) return { status: "signed_out" };
+      const profile = { name: user.name ?? null, email: user.email ?? null, image: user.image ?? null };
+      try {
+        const dbRow = await mocks.currentUser();
+        return { status: "signed_in", profile, user: dbRow };
+      } catch {
+        return { status: "signed_in", profile, user: null };
+      }
+    });
     mocks.update.mockImplementation(async ({ data }) => ({ ...row, ...data }));
     mocks.del.mockResolvedValue(undefined);
     mocks.updateMany.mockResolvedValue({ count: 1 });
@@ -62,11 +78,37 @@ describe("account profile", () => {
     expect(await (await GET()).json()).toEqual({ configured: true, google: true, email: false, apple: false, appleWeb: false, appStoreBilling: false, user: null, googleClientId: "client-id" });
   });
 
-  it("shows the Google name and photo by default", async () => {
+  it("shows the Google name and photo by default in a single account resolution pass", async () => {
     const body = await (await GET()).json();
     expect(body.user).toEqual({
       name: "Mine Kaku", googleName: "Mine Kaku", email: "a@example.com", image: "https://example.com/p.png", displayName: null, icon: null, avatarUrl: null, locale: null,
     });
+    expect(mocks.resolveAccountSession).toHaveBeenCalledTimes(1);
+    expect(mocks.auth).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns user: null for a deleted account cookie and renders an Apple account from the single resolved row", async () => {
+    mocks.resolveAccountSession.mockResolvedValueOnce({ status: "deleted" });
+    expect(await (await GET()).json()).toMatchObject({ configured: true, user: null, billing: false });
+
+    mocks.resolveAccountSession.mockResolvedValueOnce({
+      status: "signed_in",
+      profile: { name: "Apple User", email: "a@privaterelay.appleid.com", image: null, appleProfile: true },
+      user: { id: "u-apple", googleSub: null, verifiedEmail: null, appleSub: "apple-1", displayName: "Kaku", avatarIcon: "🍎", avatarImage: null, locale: "ja" },
+    });
+    const appleBody = await (await GET()).json();
+    expect(appleBody.user).toEqual({
+      appleProfile: true,
+      name: "Kaku",
+      googleName: "Apple User",
+      email: "a@privaterelay.appleid.com",
+      image: null,
+      displayName: "Kaku",
+      icon: "🍎",
+      avatarUrl: null,
+      locale: "ja",
+    });
+    expect(mocks.currentUser).not.toHaveBeenCalled();
   });
 
   it("shows the name and icon the user chose", async () => {

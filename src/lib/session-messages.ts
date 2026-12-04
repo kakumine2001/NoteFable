@@ -21,38 +21,41 @@ export async function loadPublicSessionMessages(
   sessionId: string,
   { includeVersions = true }: { includeVersions?: boolean } = {},
 ) {
-  const messages = await prisma.message.findMany({
-    where: { sessionId, active: true },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: {
-      id: true,
-      role: true,
-      content: true,
-      model: true,
-      reasoningEffort: true,
-      activity: true,
-      thinkingMs: true,
-      createdAt: true,
-      attachments: {
-        select: {
-          id: true,
-          filename: true,
-          mimeType: true,
-          size: true,
-          imageStoragePath: true,
+  const [messages, proposals, branchTree] = await Promise.all([
+    prisma.message.findMany({
+      where: { sessionId, active: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: {
+        id: true,
+        role: true,
+        content: true,
+        model: true,
+        reasoningEffort: true,
+        activity: true,
+        thinkingMs: true,
+        createdAt: true,
+        attachments: {
+          select: {
+            id: true,
+            filename: true,
+            mimeType: true,
+            size: true,
+            imageStoragePath: true,
+          },
+        },
+        // 発言に添付したノート。タイトルとアイコンはノートから取り直す。ゴミ箱のノートと他人のノートは出さない。
+        notes: {
+          where: { note: { userId, deletedAt: null } },
+          orderBy: { position: "asc" },
+          select: { note: { select: { id: true, kind: true, title: true, icon: true } } },
         },
       },
-      // 発言に添付したノート。タイトルとアイコンはノートから取り直す。ゴミ箱のノートと他人のノートは出さない。
-      notes: {
-        where: { note: { userId, deletedAt: null } },
-        orderBy: { position: "asc" },
-        select: { note: { select: { id: true, kind: true, title: true, icon: true } } },
-      },
-    },
-  });
+    }),
+    proposalsByMessage(userId, sessionId),
+    includeVersions ? loadBranchTree(sessionId) : Promise.resolve(null),
+  ]);
 
-  const proposals = await proposalsByMessage(userId, sessionId);
-  const versions = includeVersions ? versionsOf(await loadBranchTree(sessionId)) : new Map();
+  const versions = branchTree ? versionsOf(branchTree) : new Map();
 
   return messages.map((message) => {
     const generatedImages =

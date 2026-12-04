@@ -137,7 +137,14 @@ export async function currentDeviceUser(db: Pick<typeof prisma, "user"> = prisma
   return db.user.upsert({ where: { deviceId }, update: {}, create: { deviceId } });
 }
 
-async function getOrCreateGoogleUser(identity: GoogleIdentity): Promise<Awaited<ReturnType<typeof currentDeviceUser>>> {
+type UserRow = Awaited<ReturnType<typeof currentDeviceUser>>;
+export type AccountProfile = { name: string | null; email: string | null; image: string | null; appleProfile?: true };
+export type AccountSession =
+  | { status: "signed_out" }
+  | { status: "deleted" }
+  | { status: "signed_in"; profile: AccountProfile; user: UserRow | null };
+
+async function findOrCreateGoogleAccountUser(identity: GoogleIdentity): Promise<UserRow | null> {
   const profile = { email: identity.email, name: identity.name, image: identity.image };
   // 削除したアカウントの、削除より前のログイン Cookie は匿名で扱う。空のアカウントを作り直さず、
   // 削除のあとに作り直されたアカウントにも入れない（印の確認は行の検索と並行して行う）。
@@ -145,7 +152,7 @@ async function getOrCreateGoogleUser(identity: GoogleIdentity): Promise<Awaited<
     prisma.user.findUnique({ where: { googleSub: identity.sub } }),
     isDeletedLogin({ kind: "google", sub: identity.sub }, identity.signedInAt),
   ]);
-  if (deleted) return anonymousUser();
+  if (deleted) return null;
 
   if (existing) {
     // プロフィール（メール・名前・画像）が変わっていたときだけ更新する。確認済みのメールはまだ持っていなければ記録する
@@ -221,21 +228,21 @@ async function getOrCreateGoogleUser(identity: GoogleIdentity): Promise<Awaited<
     const byEmail = identity.verifiedEmail
       ? await prisma.user.findUnique({ where: { verifiedEmail: identity.verifiedEmail } })
       : null;
-    if (byEmail && !byEmail.googleSub) return getOrCreateGoogleUser(identity);
+    if (byEmail && !byEmail.googleSub) return findOrCreateGoogleAccountUser(identity);
     // 同時に別の Google アカウントがこのアドレスを取った: アドレスを付けずにやり直す（毎回失敗し続けないように）。
-    if (byEmail && claimEmail) return getOrCreateGoogleUser({ ...identity, verifiedEmail: null });
+    if (byEmail && claimEmail) return findOrCreateGoogleAccountUser({ ...identity, verifiedEmail: null });
     throw error;
   }
 }
 
-async function getOrCreateEmailUser(identity: EmailIdentity) {
+async function findOrCreateEmailAccountUser(identity: EmailIdentity): Promise<UserRow | null> {
   // 同じアドレスの利用者（メールで、または確認済みの Google で以前ログインした人）がいればその人。
-  // 削除したアカウントの、削除より前のログイン Cookie は匿名で扱う（getOrCreateGoogleUser と同じ）。
+  // 削除したアカウントの、削除より前のログイン Cookie は匿名で扱う（findOrCreateGoogleAccountUser と同じ）。
   const [existing, deleted] = await Promise.all([
     prisma.user.findUnique({ where: { verifiedEmail: identity.email } }),
     isDeletedLogin({ kind: "email", email: identity.email }, identity.signedInAt),
   ]);
-  if (deleted) return anonymousUser();
+  if (deleted) return null;
   if (existing) return existing;
 
   // 初めてのログイン: いま使っている端末の匿名データを引き継ぐ。端末の行がすでに誰かのものなら新しい利用者を作る。
@@ -269,28 +276,45 @@ export function isAccountUser(user: { googleSub: string | null; verifiedEmail?: 
 export async function getOrCreateUser() {
   // ログイン済みならそのアカウントの利用者を返す。
   const identity = await getAccountIdentity();
-  if (identity?.kind === "google") return getOrCreateGoogleUser(identity);
-  if (identity?.kind === "email") return getOrCreateEmailUser(identity);
+  if (identity?.kind === "google") return (await findOrCreateGoogleAccountUser(identity)) ?? anonymousUser();
+  if (identity?.kind === "email") return (await findOrCreateEmailAccountUser(identity)) ?? anonymousUser();
   if (identity?.kind === "apple") return (await findAppleSessionUser(identity)) ?? anonymousUser();
 
   return anonymousUser();
 }
 
 async function findAppleSessionUser(identity: AppleIdentity) {
-  if (await isDeletedLogin({ kind: "apple", sub: identity.sub }, identity.signedInAt)) return null;
-  const user = await prisma.user.findUnique({ where: { appleSub: identity.sub } });
+  // 削除済み印と利用者行を並列に読む。削除済み・失効済みの記録は常に優先して否決する。
+  const [user, deleted] = await Promise.all([
+    prisma.user.findUnique({ where: { appleSub: identity.sub } }),
+    isDeletedLogin({ kind: "apple", sub: identity.sub }, identity.signedInAt),
+  ]);
+  if (deleted) return null;
   if (user?.appleRevokedAt && (!identity.signedInAt || identity.signedInAt * 1000 <= user.appleRevokedAt.getTime())) return null;
   return user;
 }
 
+async function findOrCreateAnonymousRow(deviceId: string) {
+  // 既存端末の大半は SELECT 1 回で済ませ、行が無いときだけ同時作成競合に安全な create を行う。
+  const existing = await prisma.user.findUnique({ where: { deviceId } });
+  if (existing) return existing;
+  try {
+    return await prisma.user.create({ data: { deviceId } });
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    const winner = await prisma.user.findUnique({ where: { deviceId } });
+    if (winner) return winner;
+    throw error;
+  }
+}
+
 // 未ログインなら従来どおり Cookie の deviceId と DB の User を対応させる。
 async function anonymousUser() {
-  const deviceId = await ensureAnonymousDeviceId();
-  const user = await prisma.user.upsert({
-    where: { deviceId },
-    update: {},
-    create: { deviceId },
-  });
+  const existingDeviceId = await readAnonymousDeviceId();
+  if (!existingDeviceId) {
+    return prisma.user.create({ data: { deviceId: await issueDeviceId() } });
+  }
+  const user = await findOrCreateAnonymousRow(existingDeviceId);
 
   if (!isAccountUser(user)) return user;
 
@@ -299,8 +323,42 @@ async function anonymousUser() {
   return prisma.user.create({ data: { deviceId: await issueDeviceId() } });
 }
 
+// 1 回の JWT 解析と 1 回の DB 解決で、ログイン中のプロフィールと User 行をまとめて返す（GET /api/account 用）。
+// Apple は読んだ User 行をプロフィールと状態判定の両方に使い回し、削除・失効・不在時は signed_out を返す。
+// Google / メールは削除済み Cookie なら匿名行を作らず deleted を返し、DB 障害時だけ JWT のプロフィールで表示を続ける。
+export async function resolveAccountSession(): Promise<AccountSession> {
+  const identity = await getAccountIdentity();
+  if (!identity) return { status: "signed_out" };
+
+  if (identity.kind === "apple") {
+    const user = await findAppleSessionUser(identity);
+    if (!user || !isAccountUser(user)) return { status: "signed_out" };
+    return {
+      status: "signed_in",
+      profile: { name: user.name, email: user.email, image: null, appleProfile: true },
+      user,
+    };
+  }
+
+  const profile: AccountProfile =
+    identity.kind === "email"
+      ? { name: null, email: identity.email, image: null }
+      : { name: identity.name, email: identity.email, image: identity.image };
+
+  try {
+    const user =
+      identity.kind === "google"
+        ? await findOrCreateGoogleAccountUser(identity)
+        : await findOrCreateEmailAccountUser(identity);
+    if (!user || !isAccountUser(user)) return { status: "deleted" };
+    return { status: "signed_in", profile, user };
+  } catch {
+    return { status: "signed_in", profile, user: null };
+  }
+}
+
 // 画面に出すアカウントのプロフィール（Google の名前・写真、メールログインならアドレスだけ）。未ログインなら null。
-export async function currentAccountProfile(): Promise<{ name: string | null; email: string | null; image: string | null; appleProfile?: true } | null> {
+export async function currentAccountProfile(): Promise<AccountProfile | null> {
   const identity = await getAccountIdentity();
   if (!identity) return null;
   if (identity.kind === "email") return { name: null, email: identity.email, image: null };
