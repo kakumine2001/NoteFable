@@ -1266,6 +1266,11 @@ class NotesViewModel(
         loadProjects: (suspend () -> List<ChatProjectSummary>?)? = null,
     ) {
         if (files.isEmpty() || _state.value.busy) return
+        // 页面列表还没读到（读取中或读取失败）：先重读、不导入，也不让文件检查清掉读取失败的提示（网页 ensureListLoaded）。
+        if (!_state.value.loaded) {
+            refresh()
+            return
+        }
         if (!checkImport(files)) return
         if (projectsLoaded) {
             if (!hasProjects) {

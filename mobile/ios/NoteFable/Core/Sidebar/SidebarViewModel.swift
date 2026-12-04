@@ -633,12 +633,13 @@ final class SidebarViewModel {
                 color: color
             )
             if gen == generation {
+                // 完整列表还没读到过（首次读取失败或仍在读）：新建成功不代表列表已读全，不标记为已读，重读一次。
+                let needsFullList = !state.projectsLoaded
                 patchProjects { state in
                     state.projects = orderedProjects(state.projects.filter { $0.id != project.id } + [project])
-                    state.projectsLoaded = true
-                    state.projectsFailed = false
                     state.collapsedSections.remove("projects")
                 }
+                if needsFullList { refreshProjects() }
             }
             return (project, nil)
         } catch is CancellationError {

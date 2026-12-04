@@ -1466,6 +1466,11 @@ final class NotesViewModel {
         loadProjects: (@MainActor () async -> [ChatProjectSummary]?)? = nil
     ) async -> Bool {
         if state.busy || sources.isEmpty { return false }
+        // 页面列表还没读到（读取中或读取失败）：先重读、不导入，也不让文件检查清掉读取失败的提示（网页 ensureListLoaded）。
+        if !state.loaded {
+            refresh()
+            return false
+        }
         guard checkImportFiles(sources) else { return false }
         let resolvedHasProjects: Bool
         if projectsLoaded {

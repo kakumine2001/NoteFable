@@ -480,13 +480,16 @@ class SidebarViewModel(
         val gen = generation
         return try {
             val project = projectsApi.createProject(name.trim(), description?.trim()?.ifEmpty { null }, icon, color)
-            if (gen == generation) patchProjects {
-                it.copy(
-                    projects = orderedProjects(it.projects.filterNot { p -> p.id == project.id } + project),
-                    projectsFailed = false,
-                    projectsLoaded = true,
-                    collapsedSections = it.collapsedSections - "projects",
-                )
+            if (gen == generation) {
+                // 完整列表还没读到过（首次读取失败或仍在读）：新建成功不代表列表已读全，不标记为已读，重读一次。
+                val needsFullList = !_state.value.projectsLoaded
+                patchProjects {
+                    it.copy(
+                        projects = orderedProjects(it.projects.filterNot { p -> p.id == project.id } + project),
+                        collapsedSections = it.collapsedSections - "projects",
+                    )
+                }
+                if (needsFullList) refreshProjects()
             }
             project to null
         } catch (cancelled: CancellationException) {
