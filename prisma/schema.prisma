@@ -153,11 +153,14 @@ model NotePage {
   coverPosition Int?
   blocks        Json
   version       Int       @default(0)
-  // 所属グループ。未設定は「グループなし」。グループを消してもノートは残る。
+  // 移行期間用の旧列（Phase 3 で削除予定）。新しいコードは読み書きせず projectId を使う。
   groupId       String?
+  // 所属プロジェクト（統一プロジェクト ChatProject）。未設定は「プロジェクトなし」。プロジェクトを消してもページは残る。
+  // サブページの projectId は最上位の祖先と同じにそろえる。
+  projectId     String?
   // ゴミ箱に入れた時刻。null は通常のノート。30 日たつと復元できず、完全に削除される。
   deletedAt     DateTime?
-  // 親ページ（Notion のサブページ）。null は最上位。子の groupId は最上位の祖先と同じにそろえる。
+  // 親ページ（Notion のサブページ）。null は最上位。子の projectId は最上位の祖先と同じにそろえる。
   parentId      String?
   // お気に入りに入れた時刻。null はお気に入りではない。サイドバーの Favorites はこの順。
   favoritedAt   DateTime?
@@ -181,10 +184,12 @@ model NotePage {
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
-  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  group    NoteGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
-  parent   NotePage?  @relation("NotePageTree", fields: [parentId], references: [id], onDelete: SetNull)
-  children NotePage[] @relation("NotePageTree")
+  user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // 移行期間用の旧リレーション（Phase 3 で削除予定）。
+  group    NoteGroup?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  project  ChatProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  parent   NotePage?    @relation("NotePageTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children NotePage[]   @relation("NotePageTree")
 
   assistantSessions Session[]
   revisions         NoteRevision[]
@@ -195,6 +200,7 @@ model NotePage {
 
   @@index([userId, updatedAt])
   @@index([userId, groupId])
+  @@index([userId, projectId])
   @@index([userId, deletedAt])
   @@index([parentId])
 }
@@ -270,7 +276,8 @@ model NoteEmbedding {
   @@index([noteId])
 }
 
-// ノートをまとめるグループ（フォルダ）。1 階層だけで、並びは position の昇順。
+// 旧ワークスペース用グループ（Phase 1 移行期間中は即時ロールバック安全のため保持、Phase 3 で削除予定）。
+// 新しいコードはこの表を読み書きせず ChatProject を使う。
 model NoteGroup {
   id        String   @id @default(cuid())
   userId    String
@@ -317,6 +324,8 @@ model ChatProject {
   id           String            @id @default(cuid())
   userId       String
   name         String
+  // チャット・ワークスペース共通の表示順（pinned 降順のあと position 昇順）。
+  position     Int               @default(0)
   // プロジェクトの短い説明。null は未設定。
   description  String?
   // プロジェクトのアイコンキー（許可リスト）。null は既定の folder。
@@ -331,10 +340,12 @@ model ChatProject {
   updatedAt    DateTime          @default(now()) @updatedAt
   user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   sessions     Session[]
+  pages        NotePage[]
   notes        ChatProjectNote[]
   files        ChatProjectFile[]
 
   @@index([userId, createdAt])
+  @@index([userId, position])
 }
 
 // プロジェクトが参照するノート。会話ごとに、ここで選んだノートの内容をモデルに渡す。ノートを完全に削除するとこの行も消える。
