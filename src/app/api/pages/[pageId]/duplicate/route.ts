@@ -7,7 +7,7 @@ import { claimCover } from "@/lib/note-covers";
 import { NoteValidationError } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { duplicateTitle, MAX_DUPLICATE_PAGES } from "@/lib/note-tree";
-import { descendantIds, liveOrderIds, lockNoteOrder, PAGE_SUMMARY_SELECT, writeOrder } from "@/lib/note-tree-server";
+import { descendantIds, liveOrderIds, lockNoteOrder, PAGE_FULL_SELECT, PAGE_SUMMARY_SELECT, serializePageRow, writeOrder } from "@/lib/note-tree-server";
 import { isCanvasKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
@@ -28,11 +28,11 @@ export async function POST(_request: Request, context: Context) {
     const { pageId } = await context.params;
     const result = await prisma.$transaction(async (tx) => {
       await lockNoteOrder(tx, user.id);
-      const root = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null } });
+      const root = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT });
       if (!root) throw new NoteValidationError(msg("Page not found."), 404);
       const ids = await descendantIds(tx, user.id, pageId);
       if (ids.length + 1 > MAX_DUPLICATE_PAGES) throw new NoteValidationError(msg("Only pages with up to 99 sub-pages can be duplicated."));
-      const children = ids.length ? await tx.notePage.findMany({ where: { id: { in: ids }, userId: user.id, deletedAt: null } }) : [];
+      const children = ids.length ? await tx.notePage.findMany({ where: { id: { in: ids }, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT }) : [];
       // ホワイトボード・スライドの本体は 1 つ最大 2 MB。まとめて写すと 1 回のトランザクションが長くなりすぎるので、合計に上限を置く。
       const canvasIds = [root, ...children].filter((page) => isCanvasKind(page.kind)).map((page) => page.id);
       if (canvasIds.length) {
@@ -56,7 +56,7 @@ export async function POST(_request: Request, context: Context) {
           const copy = await tx.notePage.create({
             data: {
               userId: user.id, kind: source.kind, title: source.id === root.id ? duplicateTitle(source.title) : source.title, icon: source.icon, cover: source.cover,
-              coverPosition: source.coverPosition, blocks: source.blocks as Prisma.InputJsonValue, groupId: source.groupId,
+              coverPosition: source.coverPosition, blocks: source.blocks as Prisma.InputJsonValue, projectId: source.projectId,
               parentId: source.id === root.id ? root.parentId : copies.get(source.parentId!)!,
               fullWidth: source.fullWidth, smallText: source.smallText, font: source.font, locked: source.locked,
               shareExcludeFromParent: source.shareExcludeFromParent,
@@ -74,10 +74,14 @@ export async function POST(_request: Request, context: Context) {
       const next = [...order];
       next.splice(order.indexOf(root.id) + 1, 0, ...sources.map((source) => copies.get(source.id)!).filter(Boolean));
       await writeOrder(tx, user.id, next);
-      const page = await tx.notePage.findFirst({ where: { id: copies.get(root.id)!, userId: user.id } });
-      const pages = await tx.notePage.findMany({ where: { id: { in: created }, userId: user.id }, select: PAGE_SUMMARY_SELECT });
+      const rawPage = await tx.notePage.findFirst({ where: { id: copies.get(root.id)!, userId: user.id }, select: PAGE_FULL_SELECT });
+      const rawPages = await tx.notePage.findMany({ where: { id: { in: created }, userId: user.id }, select: PAGE_SUMMARY_SELECT });
       // 並びを書き直したので、一覧の全件の新しい位置も返す（画面の並びを並べ替えと同じ方法で更新する）。
-      return { page, pages, items: next.map((id, index) => ({ id, position: index + 1 })) };
+      return {
+        page: rawPage ? serializePageRow(rawPage) : null,
+        pages: rawPages.map((row) => serializePageRow(row)),
+        items: next.map((id, index) => ({ id, position: index + 1 })),
+      };
     }, { timeout: 30_000 });
     scheduleNoteEmbeddingSync(user.id, result.pages.map((p) => p.id));
     return NextResponse.json(result, { status: 201 });

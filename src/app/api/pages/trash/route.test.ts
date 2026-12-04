@@ -104,10 +104,10 @@ describe("DELETE /api/pages/trash (empty the trash)", () => {
 describe("POST /api/pages/trash/:pageId (restore)", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.descendants.mockResolvedValue([]); mocks.updateMany.mockResolvedValue({ count: 1 }); });
   const deletedAt = new Date(Date.now() - DAY);
-  const summary = { id: "n1", position: 2, title: "Plan", icon: null, version: 5, groupId: null, parentId: null, createdAt: new Date(), updatedAt: new Date() };
+  const summary = { id: "n1", position: 2, title: "Plan", icon: null, version: 5, projectId: null, parentId: null, createdAt: new Date(), updatedAt: new Date() };
 
   it("restores a note that is in the trash and within retention, answering with a list item", async () => {
-    mocks.findFirst.mockResolvedValue({ deletedAt, parentId: null, groupId: null, parent: null });
+    mocks.findFirst.mockResolvedValue({ deletedAt, parentId: null, projectId: null, parent: null });
     mocks.findMany.mockResolvedValue([summary]);
     const response = await restore(call("POST"), context);
     expect(response.status).toBe(200);
@@ -123,7 +123,7 @@ describe("POST /api/pages/trash/:pageId (restore)", () => {
   });
 
   it("restores the sub-pages trashed with it, and moves it to the top level when its parent is still in the trash", async () => {
-    mocks.findFirst.mockResolvedValue({ deletedAt, parentId: "p0", groupId: "g1", parent: { deletedAt: new Date(), groupId: "g1" } });
+    mocks.findFirst.mockResolvedValue({ deletedAt, parentId: "p0", projectId: "g1", parent: { deletedAt: new Date(), projectId: "g1" } });
     mocks.descendants.mockResolvedValue(["c1", "c2"]);
     // c1 は一緒に捨てたもの、c2 は別の時刻に捨てたもの（一緒には戻さない）。
     mocks.findMany.mockImplementation(async ({ where, select }) => {
@@ -138,10 +138,12 @@ describe("POST /api/pages/trash/:pageId (restore)", () => {
     expect(mocks.setGroup).not.toHaveBeenCalled();
   });
 
-  it("returns under a live parent and follows the parent's current group", async () => {
-    mocks.findFirst.mockResolvedValue({ deletedAt, parentId: "p0", groupId: null, parent: { deletedAt: null, groupId: "g2" } });
-    mocks.findMany.mockResolvedValue([{ ...summary, parentId: "p0", groupId: "g2" }]);
-    expect((await restore(call("POST"), context)).status).toBe(200);
+  it("returns under a live parent and follows the parent's current unified project", async () => {
+    mocks.findFirst.mockResolvedValue({ deletedAt, parentId: "p0", projectId: null, parent: { deletedAt: null, projectId: "g2" } });
+    mocks.findMany.mockResolvedValue([{ ...summary, parentId: "p0", projectId: "g2" }]);
+    const response = await restore(call("POST"), context);
+    expect(response.status).toBe(200);
+    expect((await response.json()).page).toMatchObject({ groupId: "g2", projectId: "g2" });
     expect(mocks.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { parentId: null } }));
     expect(mocks.setGroup).toHaveBeenCalledWith(expect.anything(), "mine", "n1", "g2");
   });

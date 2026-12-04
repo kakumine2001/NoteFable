@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   if (!SEARCH_SCOPES.includes(scope as SearchScope)) {
     return NextResponse.json({ error: fmt("Scope must be one of: {scopes}.", { scopes: SEARCH_SCOPES.join(", ") }) }, { status: 400, headers });
   }
-  // projectId は Chats だけの絞り込み（Notes には効かない）。空は「絞り込まない」。利用者本人のものでない ID は、会話が 1 件も当たらないだけ。
+  // projectId は統一プロジェクトでの絞り込み（Chats と Pages の両方に効く）。空は「絞り込まない」。利用者本人のものでない ID は 0 件になるだけ。
   const projectId = (params.get("projectId") ?? "").trim() || null;
   if (projectId && !SEARCH_PROJECT_ID_PATTERN.test(projectId)) {
     return NextResponse.json({ error: msg("Project id is not valid.") }, { status: 400, headers });
@@ -34,7 +34,7 @@ export async function GET(request: Request) {
     const user = await getOrCreateUser();
     const terms = parseSearchTerms(query);
     const [notes, chats] = await Promise.all([
-      scope === "chats" ? [] : searchNotes(user.id, terms, { rawQuery: query, signal: request.signal, kind }),
+      scope === "chats" ? [] : searchNotes(user.id, terms, { rawQuery: query, signal: request.signal, kind, projectId }),
       scope === "notes" ? [] : searchChats(user.id, terms, { projectId }),
     ]);
     return NextResponse.json({ query, notes, chats }, { headers });

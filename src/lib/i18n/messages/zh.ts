@@ -596,6 +596,7 @@ export const zh: Record<string, string> = {
   "{op} · start of note": "{op} · 笔记开头",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}。还原时会将当前版本保留在历史记录中。",
   "{title} (only the beginning was shared)": "{title}（仅提供了开头部分）",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "将删除“{name}”。其中的聊天和页面会保留，并移出此项目。它的指示和上传的文件将被删除。",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "将删除“{name}”。其中的页面会保留，并移出此项目。",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "将把“{title}”移到回收站，可在 {count} 天内恢复。",
   "＋ New project": "＋ 新建项目",

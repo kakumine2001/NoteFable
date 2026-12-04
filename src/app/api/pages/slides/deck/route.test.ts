@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine", googleSub: null }) }));
 vi.mock("@/lib/canvas-store", () => ({ readCanvasData: mocks.readCanvas }));
-vi.mock("@/lib/prisma", () => ({ prisma: { notePage: { findFirst: mocks.findPage, findMany: mocks.findPages }, noteGroup: { findFirst: mocks.findGroup } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { notePage: { findFirst: mocks.findPage, findMany: mocks.findPages }, chatProject: { findFirst: mocks.findGroup } } }));
 vi.mock("@/lib/usage-limits", () => ({
   clientNetworkKey: () => null,
   consumeUsage: mocks.consume,

@@ -701,6 +701,7 @@ export const ru: Record<string, string> = {
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. При восстановлении текущая версия сохранится в истории.",
   "{term} scattering · Scattering ∝ 1/λ⁴…": "Рассеяние {term} · Рассеяние ∝ 1/λ⁴…",
   "{title} (only the beginning was shared)": "{title} (передано только начало)",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "Проект «{name}» будет удалён. Чаты и страницы сохранятся и будут вынесены из проекта. Инструкции и загруженные файлы будут удалены.",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "Проект «{name}» будет удалён. Страницы сохранятся и будут вынесены из проекта.",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "Страница «{title}» будет перемещена в корзину. Её можно восстановить в течение {count} дн.",
   "＋ New project": "＋ Новый проект",

@@ -1795,6 +1795,7 @@ export const zhHant: Record<string, string> = {
   "“{name}” exceeds {size} per file. Choose a smaller file.": "“{name}”超過了單個檔案 {size} 的上限。請選擇更小的檔案。",
   "“{name}” is empty. Choose a file with content.": "“{name}”是空檔案。請選擇有內容的檔案。",
   "“{name}” is not supported. Choose PNG, JPEG, WEBP, PDF or a text file.": "不支援“{name}”。請選擇 PNG、JPEG、WEBP、PDF 或文本檔案。",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "將刪除“{name}”。其中的聊天和頁面會保留，並移出此專案。它的指示和上傳的檔案將被刪除。",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "將刪除“{name}”。其中的頁面會保留，並移出此專案。",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "將把“{title}”移到回收站，可在 {count} 天內恢復。",
   "＋ New project": "＋ 新建專案",

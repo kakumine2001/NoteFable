@@ -530,10 +530,10 @@ describe("auto-apply and undo", () => {
   });
 
   it("creates a sub-page inside the requested parent", async () => {
-    db.pages.push({ kind: "note", id: "parent", userId: "u1", title: "Parent", blocks: [], version: 0, deletedAt: null, groupId: "g1" });
+    db.pages.push({ kind: "note", id: "parent", userId: "u1", title: "Parent", blocks: [], version: 0, deletedAt: null, projectId: "g1" });
     const view = await saveProposal("u1", "s1", { ...create(), draft: { ...create().draft, parentId: "parent" }, parentTitle: "Parent" });
     expect(view).toMatchObject({ parentId: "parent", parentTitle: "Parent" });
-    expect(await applyProposal("u1", view.id)).toMatchObject({ ok: true, page: { parentId: "parent", groupId: "g1" } });
+    expect(await applyProposal("u1", view.id)).toMatchObject({ ok: true, page: { parentId: "parent", groupId: "g1", projectId: "g1" } });
   });
 });
 

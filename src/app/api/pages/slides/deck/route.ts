@@ -8,7 +8,7 @@ import { noteApiError } from "@/lib/note-api";
 import { createCanvasPage } from "@/lib/note-create";
 import { MAX_NOTE_TITLE, NoteValidationError } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
-import { PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
+import { pickPageSummary } from "@/lib/note-tree-server";
 import { isRecordId } from "@/lib/page-ai/ids";
 import { aiRequestPageId, findRequestedPage, isDuplicateCreate } from "@/lib/page-ai/one-shot";
 import { prisma } from "@/lib/prisma";
@@ -27,7 +27,7 @@ export const maxDuration = 300;
 const MAX_DECK_OUTPUT_TOKENS = 32_000;
 
 function summary<T extends Record<string, unknown>>(page: T) {
-  return Object.fromEntries(Object.keys(PAGE_SUMMARY_SELECT).map((key) => [key, page[key]]));
+  return pickPageSummary(page);
 }
 
 // 省略（undefined / null）は null。ID の形でなければ undefined。
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   const { body, source, options, clientRequestId } = parsed;
   const outline = parseOutline(body.outline);
   const parentId = placement(body.parentId);
-  const groupId = placement(body.groupId);
+  const groupId = placement(body.groupId !== undefined ? body.groupId : body.projectId);
   if (!outline || parentId === undefined || groupId === undefined) return NextResponse.json({ error: msg("Invalid JSON request.") }, { status: 400 });
 
   let ticket: UsageTicket | undefined;
@@ -70,8 +70,8 @@ export async function POST(request: Request) {
       const parent = await prisma.notePage.findFirst({ where: { id: parentId, userId: user.id, deletedAt: null }, select: { id: true } });
       if (!parent) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
     } else if (!effectiveParentId && groupId) {
-      const group = await prisma.noteGroup.findFirst({ where: { id: groupId, userId: user.id }, select: { id: true } });
-      if (!group) return NextResponse.json({ error: msg("Project not found.") }, { status: 404 });
+      const project = await prisma.chatProject.findFirst({ where: { id: groupId, userId: user.id }, select: { id: true } });
+      if (!project) return NextResponse.json({ error: msg("Project not found.") }, { status: 404 });
     }
     const model = slidesModel(body.model);
 

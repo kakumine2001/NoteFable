@@ -182,7 +182,7 @@ describe("searchNotes", () => {
       blocks: [block("h", "heading", [text("Cells")]), block("p", "paragraph", [text("Mitosis is how a cell divides.")])],
     }]);
     expect(await searchNotes("mine", ["mitosis"])).toEqual([{
-      kind: "note", id: "n1", pageKind: "note", title: "Biology", icon: "🧬", snippet: "Mitosis is how a cell divides.", blockId: "p", updatedAt: updatedAt.toISOString(),
+      kind: "note", id: "n1", pageKind: "note", title: "Biology", icon: "🧬", snippet: "Mitosis is how a cell divides.", blockId: "p", projectId: null, updatedAt: updatedAt.toISOString(),
     }]);
   });
 
@@ -244,6 +244,15 @@ describe("searchNotes", () => {
     expect(mocks.queryRaw).not.toHaveBeenCalled();
   });
 
+  it("narrows keyword and semantic matches to one unified project when projectId is passed", async () => {
+    mocks.queryRaw.mockResolvedValue([]);
+    await searchNotes("mine", ["plan"], { rawQuery: "plan", projectId: "proj-1" });
+    const { sql, values } = lastSql();
+    expect(sql).toContain('p."projectId" = ');
+    expect(values).toContain("proj-1");
+    expect(mocks.semanticSearch.mock.calls[0][2]).toMatchObject({ projectId: "proj-1" });
+  });
+
   it("narrows keyword and semantic matches to one page kind when asked (the search type filter)", async () => {
     mocks.queryRaw.mockResolvedValue([]);
     await searchNotes("mine", ["plan"], { rawQuery: "plan", kind: "whiteboard" });
@@ -268,8 +277,8 @@ describe("searchNotes", () => {
     });
     const results = await searchNotes("mine", ["装修坑"], { rawQuery: "装修坑" });
     expect(results).toEqual([
-      { kind: "note", id: "n1", pageKind: "note", title: "装修坑", icon: null, snippet: "装修坑记录", blockId: "p1", updatedAt: updatedAt.toISOString() },
-      { kind: "note", id: "n2", pageKind: "whiteboard", title: "新房验收踩雷记录", icon: "🏠", snippet: "水电改造一定要拍照留底", blockId: "b2", updatedAt: updatedAt.toISOString() },
+      { kind: "note", id: "n1", pageKind: "note", title: "装修坑", icon: null, projectId: null, snippet: "装修坑记录", blockId: "p1", updatedAt: updatedAt.toISOString() },
+      { kind: "note", id: "n2", pageKind: "whiteboard", title: "新房验收踩雷记录", icon: "🏠", projectId: null, snippet: "水电改造一定要拍照留底", blockId: "b2", updatedAt: updatedAt.toISOString() },
     ]);
   });
 });

@@ -701,6 +701,7 @@ export const vi: Record<string, string> = {
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. Khi khôi phục, phiên bản hiện tại của bạn vẫn được giữ lại trong lịch sử.",
   "{term} scattering · Scattering ∝ 1/λ⁴…": "Tán xạ {term} · Độ tán xạ ∝ 1/λ⁴…",
   "{title} (only the beginning was shared)": "{title} (chỉ chia sẻ phần mở đầu)",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "“{name}” sẽ bị xóa. Các đoạn chat và trang bên trong vẫn được giữ lại và đưa ra ngoài dự án. Hướng dẫn và các tệp đã tải lên sẽ bị xóa.",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "“{name}” sẽ bị xóa. Các trang bên trong vẫn được giữ lại và đưa ra ngoài dự án.",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "“{title}” sẽ được chuyển vào Thùng rác. Bạn có thể khôi phục trong vòng {count} ngày.",
   "＋ New project": "＋ Dự án mới",

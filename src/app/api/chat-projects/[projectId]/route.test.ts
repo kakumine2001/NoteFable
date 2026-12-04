@@ -1,23 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  findProject: vi.fn(), updateProject: vi.fn(), findNotes: vi.fn(), deleteLinks: vi.fn(), createLinks: vi.fn(), lock: vi.fn(),
+  findProject: vi.fn(), updateProject: vi.fn(), deleteProject: vi.fn(), findFiles: vi.fn(), discardFiles: vi.fn(),
+  findNotes: vi.fn(), deleteLinks: vi.fn(), createLinks: vi.fn(), lock: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
+vi.mock("@/lib/stored-files", () => ({ discardStoredFiles: mocks.discardFiles }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
-    chatProject: { findFirst: mocks.findProject, updateMany: mocks.updateProject },
+    chatProject: { findFirst: mocks.findProject, updateMany: mocks.updateProject, deleteMany: mocks.deleteProject },
+    chatProjectFile: { findMany: mocks.findFiles },
     notePage: { findMany: mocks.findNotes },
     chatProjectNote: { deleteMany: mocks.deleteLinks, createMany: mocks.createLinks },
     $executeRaw: mocks.lock,
   };
   return { prisma: { ...tx, $transaction: async (work: (client: unknown) => unknown) => work(tx) } };
 });
-import { GET, PATCH } from "./route";
+import { DELETE, GET, PATCH } from "./route";
 
 const context = { params: Promise.resolve({ projectId: "p" }) };
 const patch = (body: unknown) => PATCH(new Request("http://localhost/api/chat-projects/p", { method: "PATCH", body: typeof body === "string" ? body : JSON.stringify(body) }), context);
-const summary = { id: "p", name: "Work", instructions: "Be brief", _count: { notes: 2 } };
+const summary = { id: "p", name: "Work", position: 0, instructions: "Be brief", _count: { notes: 2, pages: 1, files: 0 } };
 // 検証が失敗した要求は、トランザクション内で何も書き込まない。
 const wrote = () => mocks.updateProject.mock.calls.length + mocks.deleteLinks.mock.calls.length + mocks.createLinks.mock.calls.length;
 
@@ -25,20 +28,29 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.findProject.mockResolvedValue(summary);
   mocks.updateProject.mockResolvedValue({ count: 1 });
-  mocks.findNotes.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id })));
+  mocks.findNotes.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, projectId: null })));
 });
 
 describe("reading a project's settings", () => {
-  it("returns the instructions, live notes, and uploaded files in the order they were chosen", async () => {
+  it("returns the instructions, live notes, in-project pages, and uploaded files in order", async () => {
     mocks.findProject.mockResolvedValue({
       id: "p",
       name: "Work",
+      position: 2,
       description: "Notes",
       icon: "flask",
       color: "orange",
       pinned: true,
       instructions: "Be brief",
-      notes: [{ note: { id: "n2", title: "B", icon: "📚" } }, { note: { id: "n1", title: "A", icon: null } }],
+      notes: [
+        { note: { id: "n2", title: "B", icon: "📚", projectId: null } },
+        { note: { id: "n1", title: "A", icon: null, projectId: "other" } },
+        // Explicit links for in-project pages stay valid and carry inProject: true.
+        { note: { id: "own1", title: "Own", icon: null, projectId: "p" } },
+      ],
+      pages: [
+        { id: "own1", kind: "note", title: "Own", icon: null, parentId: null, position: 1, updatedAt: new Date("2026-12-02T00:00:00.000Z") },
+      ],
       files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, extractedText: "hello", createdAt: new Date("2026-12-01T00:00:00.000Z") }],
     });
     const response = await GET(new Request("http://localhost/api/chat-projects/p"), context);
@@ -47,12 +59,18 @@ describe("reading a project's settings", () => {
       project: {
         id: "p",
         name: "Work",
+        position: 2,
         description: "Notes",
         icon: "flask",
         color: "orange",
         pinned: true,
         instructions: "Be brief",
-        notes: [{ id: "n2", title: "B", icon: "📚" }, { id: "n1", title: "A", icon: null }],
+        notes: [
+          { id: "n2", title: "B", icon: "📚", inProject: false },
+          { id: "n1", title: "A", icon: null, inProject: false },
+          { id: "own1", title: "Own", icon: null, inProject: true },
+        ],
+        pages: [{ id: "own1", kind: "note", title: "Own", icon: null, parentId: null, position: 1, updatedAt: "2026-12-02T00:00:00.000Z" }],
         files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, hasText: true, isImage: false, createdAt: "2026-12-01T00:00:00.000Z" }],
       },
     });
@@ -60,6 +78,7 @@ describe("reading a project's settings", () => {
     expect(query.where).toEqual({ id: "p", userId: "mine" });
     expect(query.select.notes.where).toEqual({ note: { userId: "mine", deletedAt: null } });
     expect(query.select.notes.orderBy).toEqual([{ position: "asc" }, { createdAt: "asc" }]);
+    expect(query.select.pages.where).toEqual({ userId: "mine", deletedAt: null });
   });
 
   it("returns 404 for a project that is not the user's", async () => {
@@ -73,7 +92,7 @@ describe("saving a project's instructions and reference notes", () => {
     const response = await patch({ instructions: "  Answer in Japanese.\n" });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      project: { id: "p", name: "Work", description: null, icon: null, color: null, pinned: false, noteCount: 2, fileCount: 0, hasInstructions: true },
+      project: { id: "p", name: "Work", position: 0, description: null, icon: null, color: null, pinned: false, noteCount: 2, pageCount: 1, fileCount: 0, hasInstructions: true },
     });
     expect(mocks.updateProject).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" }, data: { instructions: "Answer in Japanese." } });
     expect(mocks.deleteLinks).not.toHaveBeenCalled();
@@ -114,6 +133,19 @@ describe("saving a project's instructions and reference notes", () => {
     expect(mocks.deleteLinks).toHaveBeenCalledWith({ where: { projectId: "p" } });
     expect(mocks.createLinks).toHaveBeenCalledWith({ data: [{ projectId: "p", noteId: "n2", position: 0 }, { projectId: "p", noteId: "n1", position: 1 }] });
     expect(mocks.updateProject).not.toHaveBeenCalled();
+  });
+
+  it("keeps explicit links for pages that also live inside the same project", async () => {
+    mocks.findNotes.mockResolvedValue([{ id: "in-proj" }, { id: "ext-1" }]);
+    const response = await patch({ noteIds: ["in-proj", "ext-1"] });
+    expect(response.status).toBe(200);
+    expect(mocks.deleteLinks).toHaveBeenCalledWith({ where: { projectId: "p" } });
+    expect(mocks.createLinks).toHaveBeenCalledWith({
+      data: [
+        { projectId: "p", noteId: "in-proj", position: 0 },
+        { projectId: "p", noteId: "ext-1", position: 1 },
+      ],
+    });
   });
 
   it("clears every reference note with an empty list", async () => {
@@ -165,5 +197,21 @@ describe("saving a project's instructions and reference notes", () => {
 
   it("rejects an oversized request body", async () => {
     expect((await patch({ instructions: "x".repeat(20000) })).status).toBe(413);
+  });
+});
+
+describe("deleting a unified project via /api/chat-projects/:id", () => {
+  it("performs the full unified delete and discards uploaded files only when the project exists for the owner", async () => {
+    mocks.findFiles.mockResolvedValue([{ storagePath: "project-files/mine/doc.pdf" }, { storagePath: null }]);
+    mocks.deleteProject.mockResolvedValue({ count: 0 });
+    expect((await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context)).status).toBe(404);
+    expect(mocks.discardFiles).not.toHaveBeenCalled();
+
+    mocks.deleteProject.mockResolvedValue({ count: 1 });
+    const response = await DELETE(new Request("http://localhost/api/chat-projects/p", { method: "DELETE" }), context);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(mocks.deleteProject).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" } });
+    expect(mocks.discardFiles).toHaveBeenCalledWith(["project-files/mine/doc.pdf"]);
   });
 });

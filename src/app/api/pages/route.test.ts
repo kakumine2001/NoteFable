@@ -5,7 +5,7 @@ import { PAGE_KIND_FEATURES } from "@/lib/page-kinds";
 const db = vi.hoisted(() => ({ pages: vi.fn(), groups: vi.fn(), readOwnedPage: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "owner" }) }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { notePage: { findMany: db.pages }, noteGroup: { findMany: db.groups } },
+  prisma: { notePage: { findMany: db.pages }, chatProject: { findMany: db.groups } },
 }));
 vi.mock("@/lib/canvas-store", () => ({
   readOwnedPage: db.readOwnedPage,
@@ -32,14 +32,25 @@ it("reads only the four most recently edited live note summaries for this user",
   expect(await response.json()).toEqual({ pages: [] });
 });
 
-it("keeps the full pages and groups response byte-for-byte unchanged when include is absent", async () => {
+it("keeps the full pages and groups response compatible and backs groups with unified ChatProject order", async () => {
+  db.pages.mockResolvedValue([{ id: "p1", kind: "note", title: "Spec", version: 1, projectId: "proj-1" }]);
+  db.groups.mockResolvedValue([{ id: "proj-1", name: "Work", position: 0 }]);
   const response = await GET(new Request("http://localhost/api/pages"));
   expect(db.pages.mock.calls[0][0]).not.toHaveProperty("take");
-  expect(db.groups).toHaveBeenCalledOnce();
+  expect(db.groups).toHaveBeenCalledWith({
+    where: { userId: "owner" },
+    orderBy: [{ pinned: "desc" }, { position: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, name: true, position: true },
+  });
   expect(db.readOwnedPage).not.toHaveBeenCalled();
   const body = await response.json();
   // Android / iOS はこの表で分区・新規作成のメニュー・ページのメニューを決める（#168）。
-  expect(body).toEqual({ pages: [], groups: [], kinds: PAGE_KIND_FEATURES });
+  // projectId は互換項目 groupId にも写される。
+  expect(body).toEqual({
+    pages: [{ id: "p1", kind: "note", title: "Spec", version: 1, projectId: "proj-1", groupId: "proj-1" }],
+    groups: [{ id: "proj-1", name: "Work", position: 0 }],
+    kinds: PAGE_KIND_FEATURES,
+  });
   expect("page" in body).toBe(false);
 });
 

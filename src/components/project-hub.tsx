@@ -79,7 +79,7 @@ function DeleteProjectDialog({
       }}
     >
       <h2 id={titleId} className="text-base font-semibold">{t("Delete “{name}”?", { name: projectName })}</h2>
-      <p className="mt-2 text-sm text-[var(--notion-muted)]">{t("Your chats will be kept and moved to Chats.")}</p>
+      <p className="mt-2 text-sm text-[var(--notion-muted)]">{t("“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.", { name: projectName })}</p>
       <div className="mt-5 flex justify-end gap-2">
         <button type="button" className="notion-button" disabled={busy} onClick={onClose}>{t("Cancel")}</button>
         <button type="button" className="notion-button notes-delete" disabled={busy} onClick={() => void onConfirm()}>{t("Delete")}</button>

@@ -701,6 +701,7 @@ export const hi: Record<string, string> = {
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}। पुनर्स्थापित करने पर आपका वर्तमान वर्ज़न भी इतिहास में सुरक्षित रहता है।",
   "{term} scattering · Scattering ∝ 1/λ⁴…": "{term} प्रकीर्णन · प्रकीर्णन ∝ 1/λ⁴…",
   "{title} (only the beginning was shared)": "{title} (केवल शुरुआती हिस्सा साझा किया गया)",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "“{name}” हटा दिया जाएगा। इसकी चैट और पेज सुरक्षित रहेंगे और प्रोजेक्ट से बाहर आ जाएँगे। इसके निर्देश और अपलोड की गई फ़ाइलें हटा दी जाएँगी।",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "“{name}” हटा दिया जाएगा। इसके पेज सुरक्षित रहेंगे और प्रोजेक्ट से बाहर आ जाएँगे।",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "“{title}” को ट्रैश में भेज दिया जाएगा। आप इसे {count} दिनों तक पुनर्स्थापित कर सकते हैं।",
   "＋ New project": "＋ नया प्रोजेक्ट",

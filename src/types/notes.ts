@@ -18,8 +18,9 @@ export type NotePageSummary = {
   cover?: string | null;
   coverPosition?: number | null;
   version: number;
-  // 所属グループの ID。グループなしは null。サブページは最上位の祖先と同じグループ。
+  // 所属プロジェクトの ID（旧名 groupId と同値）。プロジェクトなしは null。サブページは最上位の祖先と同じプロジェクト。
   groupId: string | null;
+  projectId?: string | null;
   // 親ページの ID（Notion のサブページ）。最上位は null。古い応答にはない。
   parentId?: string | null;
   // お気に入りに入れた時刻（ISO 文字列）。お気に入りでなければ null。

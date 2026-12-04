@@ -9,7 +9,7 @@ export type SearchScope = (typeof SEARCH_SCOPES)[number];
 export const MAX_SEARCH_QUERY_CHARS = 100;
 export const MAX_SEARCH_TERMS = 8;
 export const SEARCH_RESULT_LIMIT = 15;
-// projectId（Chats の絞り込み）。cuid などの ID だけを受け付ける。
+// projectId（統一プロジェクトでの絞り込み：Chats と Pages の両方に効く）。cuid などの ID だけを受け付ける。
 export const SEARCH_PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export type NoteSearchResult = {
@@ -22,6 +22,7 @@ export type NoteSearchResult = {
   snippet: string;
   // 一致した場所の ID：ノートはブロック、ホワイトボードは要素、スライドはページ。タイトルだけが一致した場合は null（先頭を開く）。
   blockId: string | null;
+  projectId?: string | null;
   updatedAt: string;
 };
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import { getOrCreateUser } from "@/lib/auth";
+import { lockOwnedProject } from "@/lib/chat-project-api";
 import { noteApiError } from "@/lib/note-api";
 import { NoteValidationError, readNoteRequest, validateNoteContent } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
@@ -14,7 +15,7 @@ import {
   MAX_IMPORT_FILES,
   MAX_IMPORT_TOTAL_BYTES,
 } from "@/lib/note-io";
-import { PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
+import { PAGE_SUMMARY_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { prisma } from "@/lib/prisma";
 import { fmt, msg } from "@/lib/i18n/translate";
 
@@ -27,7 +28,8 @@ export async function POST(request: Request) {
     if (!body || typeof body !== "object") {
       throw new NoteValidationError(msg("Invalid JSON request."));
     }
-    const { files, groupId } = body as { files?: unknown; groupId?: unknown };
+    const { files, groupId: rawGroupId, projectId: rawProjectId } = body as { files?: unknown; groupId?: unknown; projectId?: unknown };
+    const groupId = rawGroupId !== undefined ? rawGroupId : rawProjectId;
     if (!Array.isArray(files) || files.length === 0) {
       throw new NoteValidationError(msg("Select at least one Markdown file to import."));
     }
@@ -41,11 +43,11 @@ export async function POST(request: Request) {
     const user = await getOrCreateUser();
     const resolvedGroupId = typeof groupId === "string" ? groupId : null;
     if (resolvedGroupId) {
-      const group = await prisma.noteGroup.findFirst({
+      const project = await prisma.chatProject.findFirst({
         where: { id: resolvedGroupId, userId: user.id },
         select: { id: true },
       });
-      if (!group) {
+      if (!project) {
         return NextResponse.json({ error: msg("Project not found.") }, { status: 404 });
       }
     }
@@ -74,24 +76,26 @@ export async function POST(request: Request) {
     });
 
     const pages = await prisma.$transaction(async (tx) => {
+      if (resolvedGroupId) {
+        await lockOwnedProject(tx, user.id, resolvedGroupId);
+      }
       const created = [];
       for (const content of prepared) {
         await claimNoteFiles(tx, content.blocks, user.id);
         await assertNoteWhiteboardsOwner(tx, content.blocks, user.id);
-        created.push(
-          await tx.notePage.create({
-            data: {
-              userId: user.id,
-              groupId: resolvedGroupId,
-              title: content.title,
-              icon: content.icon,
-              cover: content.cover,
-              coverPosition: content.coverPosition,
-              blocks: content.blocks as unknown as Prisma.InputJsonValue,
-            },
-            select: PAGE_SUMMARY_SELECT,
-          }),
-        );
+        const row = await tx.notePage.create({
+          data: {
+            userId: user.id,
+            projectId: resolvedGroupId,
+            title: content.title,
+            icon: content.icon,
+            cover: content.cover,
+            coverPosition: content.coverPosition,
+            blocks: content.blocks as unknown as Prisma.InputJsonValue,
+          },
+          select: PAGE_SUMMARY_SELECT,
+        });
+        created.push(serializePageRow(row));
       }
       return created;
       // 1 MiB 近いノートを 20 件まで続けて書くので、既定の 5 秒では足りないことがある。

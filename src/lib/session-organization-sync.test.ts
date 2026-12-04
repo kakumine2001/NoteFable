@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChatProjectSync, SessionOrganizationSync } from "./session-organization-sync";
+import { ChatProjectSync, detachSessionsFromProject, SessionOrganizationSync } from "./session-organization-sync";
 const row={id:"s",title:"Old",pinned:false,projectId:null,createdAt:"",updatedAt:""};
 describe("refreshing chat organization",()=>{
   it("retains edits confirmed while an old refresh was running",()=>{
@@ -30,5 +30,12 @@ describe("refreshing projects",()=>{
   it("does not undo renames or restore a deleted project",()=>{
     const sync=new ChatProjectSync();const mark=sync.mark();sync.saved({id:"a",name:"Renamed"});sync.removed("b");
     expect(sync.reconcile([{id:"a",name:"Old"},{id:"b",name:"Deleted"}],mark)).toEqual([{id:"a",name:"Renamed"}]);
+  });
+  it("detaches sessions from a deleted project and keeps them detached across stale refreshes",()=>{
+    const orgSync=new SessionOrganizationSync();const mark=orgSync.mark();
+    const initial=[{...row,id:"s1",projectId:"p1"},{...row,id:"s2",projectId:"p2"}];
+    const next=detachSessionsFromProject(initial,"p1",orgSync);
+    expect(next.map(s=>[s.id,s.projectId])).toEqual([["s1",null],["s2","p2"]]);
+    expect(orgSync.reconcile(initial,mark).map(s=>[s.id,s.projectId])).toEqual([["s1",null],["s2","p2"]]);
   });
 });

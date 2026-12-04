@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type NotePage } from "@/generated/prisma/client";
 import { emptyCanvasData, extractCanvasSegments, type CanvasData, type CanvasSegment } from "@/lib/canvas-document";
 import { extractCanvasLinks } from "@/lib/note-backlinks";
+import { serializePageRow } from "@/lib/note-tree-server";
 import { isCanvasKind, pageKindOf, type CanvasKind } from "@/lib/page-kinds";
 import { databaseSchema, prisma } from "@/lib/prisma";
 
@@ -12,7 +13,8 @@ type Tx = Prisma.TransactionClient;
 const pageTable = () => Prisma.raw(`"${databaseSchema}"."NotePage"`);
 const canvasTable = () => Prisma.raw(`"${databaseSchema}"."NoteCanvas"`);
 
-// NotePage の全スカラー列。スキーマに列を足したときはコンパイルエラーで検知し、GET /api/pages/:id の応答形を崩さない。
+// NotePage の全スカラー列（移行期間用の旧列 groupId は読まず、projectId を groupId 互換項目へ写す）。
+// スキーマに列を足したときはコンパイルエラーで検知し、GET /api/pages/:id の応答形を崩さない。
 // ここの名前はそのまま SQL の列名に使う：検査できるのは Prisma の項目名だけなので、@map で列名を変えた項目を足すときは SQL 側も直す。
 const NOTE_PAGE_COLUMNS = {
   id: true,
@@ -25,7 +27,7 @@ const NOTE_PAGE_COLUMNS = {
   coverPosition: true,
   blocks: true,
   version: true,
-  groupId: true,
+  projectId: true,
   deletedAt: true,
   parentId: true,
   favoritedAt: true,
@@ -41,7 +43,7 @@ const NOTE_PAGE_COLUMNS = {
   aiUpdatedAt: true,
   createdAt: true,
   updatedAt: true,
-} as const satisfies Record<keyof NotePage, true>;
+} as const satisfies Record<Exclude<keyof NotePage, "groupId">, true>;
 
 const NOTE_PAGE_SELECT_SQL = Prisma.raw(
   Object.keys(NOTE_PAGE_COLUMNS)
@@ -49,7 +51,7 @@ const NOTE_PAGE_SELECT_SQL = Prisma.raw(
     .join(", "),
 );
 
-type PageWithCanvasRow = NotePage & { canvasData: CanvasData | null };
+type PageWithCanvasRow = Omit<NotePage, "groupId"> & { canvasData: CanvasData | null };
 
 export function canvasHash(data: CanvasData) {
   return createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -107,7 +109,8 @@ export async function readOwnedPage(
   `);
   const row = rows[0];
   if (!row) return null;
-  const { canvasData, ...page } = row;
+  const { canvasData, ...rawPage } = row;
+  const page = serializePageRow(rawPage) as NotePage;
   const kind = pageKindOf(page);
   if (isCanvasKind(kind)) {
     return { ...page, data: canvasData ?? emptyCanvasData(kind) };

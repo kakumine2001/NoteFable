@@ -5,7 +5,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 // サブページの探索（再帰の SQL）は note-tree-server に任せる。ここでは子が 1 つあるものとして扱う。
-vi.mock("@/lib/note-tree-server", () => ({ lockNoteOrder: async () => {}, descendantIds: async () => ["c1"] }));
+vi.mock("@/lib/note-tree-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/note-tree-server")>();
+  return { ...actual, lockNoteOrder: async () => {}, descendantIds: async () => ["c1"] };
+});
 vi.mock("@/lib/prisma", () => {
   const notePage = { findFirst: mocks.find, updateMany: mocks.update, deleteMany: mocks.purge };
   const noteRevision = { findMany: mocks.revisionFind, deleteMany: mocks.revisionDelete };

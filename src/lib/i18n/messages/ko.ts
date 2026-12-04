@@ -701,6 +701,7 @@ export const ko: Record<string, string> = {
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. 복원하더라도 현재 버전은 버전 기록에 남습니다.",
   "{term} scattering · Scattering ∝ 1/λ⁴…": "{term} 산란 · 산란 세기 ∝ 1/λ⁴…",
   "{title} (only the beginning was shared)": "{title} (앞부분만 공유됨)",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "“{name}” 프로젝트가 삭제됩니다. 프로젝트 안의 채팅과 페이지는 유지되며 프로젝트 밖으로 이동됩니다. 지침과 업로드한 파일은 삭제됩니다.",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "“{name}” 프로젝트가 삭제됩니다. 프로젝트 안의 페이지는 유지되며 프로젝트 밖으로 이동됩니다.",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "“{title}” 페이지가 휴지통으로 이동됩니다. {count}일 동안 복원할 수 있어요.",
   "＋ New project": "＋ 새 프로젝트",

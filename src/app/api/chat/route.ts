@@ -723,10 +723,13 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     });
   }
 
-  // この会話で添付されたノートを読み直す（プロジェクトの参照ノートと重なる分は除く）。失敗してもチャットは止めない。
+  // この会話で添付されたノートを読み直す（プロジェクト文脈に全文が入ったページだけ重複読み込みから外し、途中切り詰めやタイトルのみのページは添付側の上限で読めるよう残す）。失敗してもチャットは止めない。
   let attachedNotes: AttachedContextNote[] = [];
   try {
-    attachedNotes = await loadAttachedNotesContext(user.id, session.id, userMessage.id, projectContext?.notes.map((item) => item.id), replacedIds);
+    const completeProjectPageIds = projectContext?.notes
+      .filter((item) => !item.truncated)
+      .map((item) => item.id);
+    attachedNotes = await loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds);
   } catch (error) {
     console.error("Failed to load attached notes", getErrorMessage(error));
   }

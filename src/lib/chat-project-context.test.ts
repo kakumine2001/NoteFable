@@ -1,14 +1,35 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findProject: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { chatProject: { findFirst: mocks.findProject } } }));
-import { formatProjectContext, loadProjectContext, MAX_CONTEXT_NOTE_CHARS, MAX_CONTEXT_TOTAL_CHARS, type ProjectContext } from "./chat-project-context";
+const mocks = vi.hoisted(() => ({ findProject: vi.fn(), findPages: vi.fn(), loadWhiteboards: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    chatProject: { findFirst: mocks.findProject },
+    notePage: { findMany: mocks.findPages },
+  },
+}));
+vi.mock("@/lib/note-whiteboards", () => ({ loadEmbeddedWhiteboardMeta: mocks.loadWhiteboards }));
+import {
+  CONTEXT_PAGE_BODY_BATCH_SIZE,
+  formatProjectContext,
+  loadProjectContext,
+  MAX_CONTEXT_NOTE_CHARS,
+  MAX_CONTEXT_PROJECT_PAGES,
+  MAX_CONTEXT_TITLE_ONLY_PAGES,
+  MAX_CONTEXT_TOTAL_CHARS,
+  type ProjectContext,
+} from "./chat-project-context";
 
 const paragraph = (text: string) => ({ id: "b", type: "paragraph", props: {}, content: [{ type: "text", text, styles: {} }], children: [] });
 const row = (id: string, title: string, blocks: unknown) => ({ note: { id, title, blocks } });
-const project = (over: Record<string, unknown> = {}) => ({ name: "Mail", instructions: null, notes: [], ...over });
+const pageMeta = (id: string, title: string, kind: string = "note") => ({ id, kind, title });
+const pageRow = (id: string, title: string, blocks: unknown, extra: Record<string, unknown> = {}) => ({ id, kind: "note", title, blocks, ...extra });
+const project = (over: Record<string, unknown> = {}) => ({ name: "Mail", instructions: null, notes: [], pages: [], ...over });
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  mocks.findPages.mockResolvedValue([]);
+  mocks.loadWhiteboards.mockResolvedValue(new Map());
+});
 
 describe("loading a project's context", () => {
   it("reads only the user's own project and its live notes in the chosen order", async () => {
@@ -20,6 +41,7 @@ describe("loading a project's context", () => {
     expect(query.select.notes.orderBy).toEqual([{ position: "asc" }, { createdAt: "asc" }]);
     expect(query.select.notes.take).toBe(5);
     expect(context).toEqual({
+      projectId: "p1",
       projectName: "Mail",
       instructions: "Reply in Japanese.",
       notes: [{ id: "n1", kind: "note", title: "Style guide", markdown: "Be polite.", truncated: false }],
@@ -62,9 +84,9 @@ describe("loading a project's context", () => {
 
   it("returns instructions alone, or notes alone", async () => {
     mocks.findProject.mockResolvedValue(project({ instructions: "Be brief." }));
-    expect(await loadProjectContext("mine", "p1")).toEqual({ projectName: "Mail", instructions: "Be brief.", notes: [] });
+    expect(await loadProjectContext("mine", "p1")).toEqual({ projectId: "p1", projectName: "Mail", instructions: "Be brief.", notes: [] });
     mocks.findProject.mockResolvedValue(project({ notes: [row("n1", "", [])] }));
-    expect(await loadProjectContext("mine", "p1")).toEqual({ projectName: "Mail", instructions: null, notes: [{ id: "n1", kind: "note", title: "Untitled", markdown: "", truncated: false }] });
+    expect(await loadProjectContext("mine", "p1")).toEqual({ projectId: "p1", projectName: "Mail", instructions: null, notes: [{ id: "n1", kind: "note", title: "Untitled", markdown: "", truncated: false }] });
   });
 
   it("cuts a long note at the per-note cap and flags it", async () => {
@@ -92,6 +114,129 @@ describe("loading a project's context", () => {
   it("lets a database failure reach the caller, which carries on without context", async () => {
     mocks.findProject.mockRejectedValue(new Error("down"));
     await expect(loadProjectContext("mine", "p1")).rejects.toThrow("down");
+  });
+
+  it("includes live in-project pages automatically via two-stage metadata + body batch loading", async () => {
+    mocks.findProject.mockResolvedValue(project({
+      pages: [
+        pageMeta("own1", "Roadmap", "note"),
+        pageMeta("own2", "Board", "whiteboard"),
+      ],
+    }));
+    mocks.findPages.mockResolvedValueOnce([
+      pageRow("own2", "Board", [], { kind: "whiteboard", canvas: { segments: [{ id: "e1", text: "Wireframe" }] } }),
+      pageRow("own1", "Roadmap", [paragraph("Ship phase 1.")]),
+    ]);
+    const context = await loadProjectContext("mine", "p1");
+    const query = mocks.findProject.mock.calls[0][0];
+    expect(query.select.pages.where).toEqual({ userId: "mine", deletedAt: null });
+    expect(query.select.pages.orderBy).toEqual([{ updatedAt: "desc" }, { id: "desc" }]);
+    expect(query.select.pages.take).toBe(MAX_CONTEXT_PROJECT_PAGES + 1);
+    // Initial query loads only lightweight metadata (no blocks or canvas).
+    expect(query.select.pages.select).toEqual({ id: true, kind: true, title: true });
+    expect(mocks.findPages).toHaveBeenCalledTimes(1);
+    expect(mocks.findPages).toHaveBeenCalledWith({
+      where: { id: { in: ["own1", "own2"] }, userId: "mine", projectId: "p1", deletedAt: null },
+      select: { id: true, kind: true, title: true, blocks: true, canvas: { select: { segments: true } } },
+    });
+    expect(context).toEqual({
+      projectId: "p1",
+      projectName: "Mail",
+      instructions: null,
+      notes: [
+        { id: "own1", kind: "note", title: "Roadmap", markdown: "Ship phase 1.", truncated: false },
+        { id: "own2", kind: "whiteboard", title: "Board", markdown: "- Wireframe", truncated: false },
+      ],
+    });
+  });
+
+  it("orders explicitly linked pages (including linked in-project pages) first, deduplicating overlaps without re-fetching bodies", async () => {
+    mocks.findProject.mockResolvedValue(project({
+      notes: [
+        row("linked1", "External Spec", [paragraph("x".repeat(MAX_CONTEXT_NOTE_CHARS))]),
+        row("dup", "Pinned In-Project", [paragraph("y".repeat(MAX_CONTEXT_NOTE_CHARS))]),
+      ],
+      pages: [
+        pageMeta("own-recent", "Recent Own"),
+        pageMeta("dup", "Pinned In-Project"),
+        pageMeta("own-older", "Older Own"),
+      ],
+    }));
+    mocks.findPages.mockResolvedValueOnce([
+      pageRow("own-recent", "Recent Own", [paragraph("z".repeat(6000))]),
+      pageRow("own-older", "Older Own", [paragraph("left over")]),
+    ]);
+    const context = await loadProjectContext("mine", "p1");
+    // dup was already loaded via explicit links, so only own-recent and own-older are fetched in the body batch.
+    expect(mocks.findPages.mock.calls[0][0].where.id.in).toEqual(["own-recent", "own-older"]);
+    expect(context!.notes.map((n) => [n.id, n.markdown.length, n.truncated])).toEqual([
+      ["linked1", 8000, false],
+      ["dup", 8000, false],
+      ["own-recent", 4000, true],
+      ["own-older", 0, true],
+    ]);
+    expect(context!.hasMorePages).toBeUndefined();
+  });
+
+  it("loads in-project bodies in bounded batches and stops fetching once the char budget is exhausted", async () => {
+    const metas = Array.from({ length: 12 }, (_, i) => pageMeta(`own-${i}`, `Own ${i}`));
+    mocks.findProject.mockResolvedValue(project({ pages: metas }));
+    // First batch of 5 already fills the 20,000-char budget (3 x 8,000).
+    mocks.findPages.mockResolvedValueOnce(
+      metas.slice(0, CONTEXT_PAGE_BODY_BATCH_SIZE).map((m, i) =>
+        pageRow(m.id, m.title, [paragraph((i < 3 ? "a" : "b").repeat(MAX_CONTEXT_NOTE_CHARS))]),
+      ),
+    );
+    const context = await loadProjectContext("mine", "p1");
+    expect(mocks.findPages).toHaveBeenCalledTimes(1);
+    expect(mocks.findPages.mock.calls[0][0].where.id.in).toEqual(["own-0", "own-1", "own-2", "own-3", "own-4"]);
+    expect(context!.notes).toHaveLength(12);
+    expect(context!.notes.slice(0, 3).map((n) => [n.markdown.length, n.truncated])).toEqual([[8000, false], [8000, false], [4000, true]]);
+    expect(context!.notes.slice(3).every((n) => n.markdown === "" && n.truncated)).toBe(true);
+    expect(context!.hasMorePages).toBeUndefined();
+  });
+
+  it("resolves embedded whiteboard metadata for loaded in-project pages only", async () => {
+    const embedBlock = { id: "wb-block", type: "whiteboard", props: { pageId: "wb1", frameId: "" }, content: undefined, children: [] };
+    mocks.findProject.mockResolvedValue(project({ pages: [pageMeta("own1", "With Embed")] }));
+    mocks.findPages.mockResolvedValueOnce([pageRow("own1", "With Embed", [embedBlock])]);
+    mocks.loadWhiteboards.mockResolvedValueOnce(new Map([["wb1", { title: "Arch Board", frames: new Map() }]]));
+
+    const context = await loadProjectContext("mine", "p1");
+    expect(mocks.loadWhiteboards).toHaveBeenCalledWith("mine", [[embedBlock]]);
+    expect(context!.notes[0].markdown).toContain("Arch Board");
+  });
+
+  it("skips body queries completely when linked notes exhaust the budget, caps title-only pages, and names projectId in the overflow hint", async () => {
+    const fillers = Array.from({ length: 3 }, (_, i) => row(`link-${i}`, `Link ${i}`, [paragraph("a".repeat(MAX_CONTEXT_NOTE_CHARS))]));
+    const manyOwn = Array.from({ length: MAX_CONTEXT_TITLE_ONLY_PAGES + 3 }, (_, i) =>
+      pageMeta(`own-${i}`, `Own ${i}`),
+    );
+    mocks.findProject.mockResolvedValue(project({ notes: fillers, pages: manyOwn }));
+    const context = await loadProjectContext("mine", "p1");
+    expect(mocks.findPages).not.toHaveBeenCalled();
+    expect(context!.notes).toHaveLength(3 + MAX_CONTEXT_TITLE_ONLY_PAGES);
+    expect(context!.notes.slice(3).every((n) => n.markdown === "" && n.truncated)).toBe(true);
+    expect(context!.hasMorePages).toBe(true);
+
+    const withTools = formatProjectContext(context!, true);
+    expect(withTools).toContain("additional pages not listed above because of the size limit");
+    expect(withTools).toContain('call list_pages with projectId "p1" to browse them and read_note to read them.');
+    const withoutTools = formatProjectContext(context!, false);
+    expect(withoutTools).toContain("additional pages not listed above because of the size limit.");
+    expect(withoutTools).not.toContain("list_pages");
+  });
+
+  it("flags hasMorePages when the project has more than MAX_CONTEXT_PROJECT_PAGES live pages even if short", async () => {
+    const metas = Array.from({ length: MAX_CONTEXT_PROJECT_PAGES + 1 }, (_, i) => pageMeta(`p-${i}`, `Page ${i}`));
+    mocks.findProject.mockResolvedValue(project({ pages: metas }));
+    mocks.findPages.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) =>
+      where.id.in.map((id) => pageRow(id, `Page ${id.slice(2)}`, [paragraph("hi")])),
+    );
+    const context = await loadProjectContext("mine", "p1");
+    expect(mocks.findPages).toHaveBeenCalledTimes(Math.ceil(MAX_CONTEXT_PROJECT_PAGES / CONTEXT_PAGE_BODY_BATCH_SIZE));
+    expect(context!.notes).toHaveLength(MAX_CONTEXT_PROJECT_PAGES);
+    expect(context!.hasMorePages).toBe(true);
   });
 });
 

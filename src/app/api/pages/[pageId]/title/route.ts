@@ -7,6 +7,7 @@ import { noteApiError } from "@/lib/note-api";
 import { MAX_NOTE_TITLE, NoteValidationError } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { readSmallJson } from "@/lib/note-groups";
+import { PAGE_FULL_SELECT, serializePageRow } from "@/lib/note-tree-server";
 import { isCanvasKind, pageKindOf } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
 
@@ -30,8 +31,9 @@ export async function PUT(request: Request, context: Context) {
       where: { id: pageId, userId: user.id, version: version as number, deletedAt: null },
       data: { title: normalized, version: { increment: 1 } },
     });
-    const page = await prisma.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null } });
-    if (!page) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
+    const rawPage = await prisma.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT });
+    if (!rawPage) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
+    const page = serializePageRow(rawPage);
     // ホワイトボード・スライドは本体も返す（版だけ新しく本体が古いページを、画面に持たせない）。版を先に、本体を後に読む。
     const kind = pageKindOf(page);
     const responsePage = isCanvasKind(kind)

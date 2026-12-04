@@ -429,7 +429,7 @@ export function NotesSidebar({ pages, activeId, busy, onCreate, onGenerate, onIm
         submitLabel={t("Create")} error={groupError} onClose={() => setCreatingGroup(false)}
         onSubmit={async (name) => Boolean(await onCreateGroup(name))} />}
       {deletingGroup && <ConfirmDialog title={t("Delete project?")} confirmLabel={t("Delete project")} error={groupError} onClose={() => setDeletingGroup(null)}
-        body={t("“{name}” will be deleted. Its pages are kept and move out of the project.", { name: deletingGroup.name })}
+        body={t("“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.", { name: deletingGroup.name })}
         onConfirm={async () => Boolean(await onDeleteGroup(deletingGroup.id))} />}
       <SidebarFooter
         primaryAction={(

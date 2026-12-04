@@ -344,11 +344,11 @@ export function scheduleNoteEmbeddingBackfill(userId: string) {
 
 // ---- 意味検索 ----
 
-export type SemanticNoteHit = { id: string; kind: PageKind; title: string; icon: string | null; blockId: string | null; chunkText: string; score: number; updatedAt: Date };
-// kind を渡すとその種類のページだけを探す（検索の種類の絞り込み）。
-export type SemanticSearchOptions = { limit: number; minSimilarity: number; maxBackfillNotes?: number; timeoutMs?: number; signal?: AbortSignal; kind?: PageKind };
+export type SemanticNoteHit = { id: string; kind: PageKind; title: string; icon: string | null; projectId?: string | null; blockId: string | null; chunkText: string; score: number; updatedAt: Date };
+// kind・projectId を渡すとその種類・統一プロジェクトのページだけを探す（LIMIT の前に絞る）。
+export type SemanticSearchOptions = { limit: number; minSimilarity: number; maxBackfillNotes?: number; timeoutMs?: number; signal?: AbortSignal; kind?: PageKind; projectId?: string | null };
 
-type ChunkRow = { noteId: string; chunkIndex: number; blockId: string | null; noteVersion: number; vector: Uint8Array; kind: string; title: string; icon: string | null; updatedAt: Date | string };
+type ChunkRow = { noteId: string; chunkIndex: number; blockId: string | null; noteVersion: number; vector: Uint8Array; kind: string; title: string; icon: string | null; projectId?: string | null; updatedAt: Date | string };
 
 function withDeadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -356,14 +356,14 @@ function withDeadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<
   return Promise.race([promise.finally(() => { if (timer) clearTimeout(timer); }), timeout]);
 }
 
-// kind を渡すとその種類のページの塊だけ（LIMIT の前に絞る：ほかの種類の新しい塊で枠が埋まらないように）。
-async function loadIndexedChunks(userId: string, config: EmbeddingConfig, kind?: PageKind): Promise<ChunkRow[]> {
+// kind / projectId を渡すとその条件に合うページの塊だけ（LIMIT の前に絞る：ほかの種類・プロジェクトの新しい塊で枠が埋まらないように）。
+async function loadIndexedChunks(userId: string, config: EmbeddingConfig, kind?: PageKind, projectId?: string | null): Promise<ChunkRow[]> {
   const table = (name: string) => Prisma.raw(`"${databaseSchema}"."${name}"`);
   return prisma.$queryRaw<ChunkRow[]>(Prisma.sql`
-    SELECT e."noteId", e."chunkIndex", e."blockId", e."noteVersion", e."vector", p."kind"::text AS "kind", p."title", p."icon", p."updatedAt"
+    SELECT e."noteId", e."chunkIndex", e."blockId", e."noteVersion", e."vector", p."kind"::text AS "kind", p."title", p."icon", p."projectId", p."updatedAt"
     FROM ${table("NoteEmbedding")} e
     JOIN ${table("NotePage")} p ON p."id" = e."noteId"
-    WHERE e."userId" = ${userId} AND p."userId" = ${userId} AND p."deletedAt" IS NULL ${kind ? Prisma.sql`AND p."kind"::text = ${kind}` : Prisma.empty}
+    WHERE e."userId" = ${userId} AND p."userId" = ${userId} AND p."deletedAt" IS NULL ${kind ? Prisma.sql`AND p."kind"::text = ${kind}` : Prisma.empty} ${projectId ? Prisma.sql`AND p."projectId" = ${projectId}` : Prisma.empty}
       AND e."noteVersion" = p."version"
       AND e."model" = ${config.model} AND e."dimensions" = ${config.dimensions}
     ORDER BY p."updatedAt" DESC, e."chunkIndex" ASC
@@ -373,7 +373,7 @@ async function loadIndexedChunks(userId: string, config: EmbeddingConfig, kind?:
 async function runSemanticSearch(userId: string, query: string, config: EmbeddingConfig, options: SemanticSearchOptions): Promise<{ hits: SemanticNoteHit[]; hasMoreBackfill: boolean }> {
   const timeoutMs = options.timeoutMs ?? 2500;
   const [initialRows, staleIds] = await Promise.all([
-    loadIndexedChunks(userId, config, options.kind),
+    loadIndexedChunks(userId, config, options.kind, options.projectId),
     findStaleNoteIds(userId, config, 1).catch(() => []),
   ]);
   let rows = initialRows;
@@ -385,7 +385,7 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
       signal: signalFor({ timeoutMs, signal: options.signal }, timeoutMs),
     }).catch(() => ({ synced: 0, hasMore: true }));
     hasMoreBackfill = backfill.hasMore;
-    if (backfill.synced > 0) rows = await loadIndexedChunks(userId, config, options.kind);
+    if (backfill.synced > 0) rows = await loadIndexedChunks(userId, config, options.kind, options.projectId);
   }
 
   // 検索できる通常のノートが 1 件も無ければ、埋め込み API を呼ばない（匿名検索での無駄な課金を防ぐ）。
@@ -394,7 +394,7 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
   const queryVector = await embedQuery(query, { userId, timeoutMs, signal: options.signal });
   if (!queryVector) return { hits: [], hasMoreBackfill };
 
-  const best = new Map<string, { id: string; kind: PageKind; title: string; icon: string | null; chunkIndex: number; blockId: string | null; noteVersion: number; score: number; updatedAt: Date }>();
+  const best = new Map<string, { id: string; kind: PageKind; title: string; icon: string | null; projectId: string | null; chunkIndex: number; blockId: string | null; noteVersion: number; score: number; updatedAt: Date }>();
   for (const row of rows) {
     const vector = decodeVector(row.vector, config.dimensions);
     if (!vector) continue;
@@ -402,7 +402,7 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
     const current = best.get(row.noteId);
     if (!current || score > current.score) {
       best.set(row.noteId, {
-        id: row.noteId, kind: pageKindOf(row), title: row.title, icon: row.icon, chunkIndex: row.chunkIndex, blockId: row.blockId,
+        id: row.noteId, kind: pageKindOf(row), title: row.title, icon: row.icon, projectId: row.projectId ?? null, chunkIndex: row.chunkIndex, blockId: row.blockId,
         noteVersion: row.noteVersion, score, updatedAt: new Date(row.updatedAt),
       });
     }
@@ -415,7 +415,7 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
 
   // 抜粋は索引に複製せず、一致した上位ノートだけ現在の本文を読み、版が一致する該当チャンクから直接作る。
   const livePages = await prisma.notePage.findMany({
-    where: { id: { in: ranked.map((hit) => hit.id) }, userId, deletedAt: null },
+    where: { id: { in: ranked.map((hit) => hit.id) }, userId, deletedAt: null, ...(options.projectId ? { projectId: options.projectId } : {}) },
     select: { id: true, kind: true, title: true, version: true, blocks: true, canvas: { select: { segments: true } } },
   });
   const byId = new Map(livePages.map((page) => [page.id, page]));
@@ -431,6 +431,7 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
       kind: hit.kind,
       title: hit.title,
       icon: hit.icon,
+      projectId: hit.projectId,
       blockId: matchedChunk?.blockId ?? hit.blockId,
       chunkText: matchedChunk?.chunkText || excerptFromBlock(blocks, hit.blockId),
       score: hit.score,

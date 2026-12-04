@@ -701,6 +701,7 @@ export const ptBR: Record<string, string> = {
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. Ao restaurar, a versão atual é mantida no histórico.",
   "{term} scattering · Scattering ∝ 1/λ⁴…": "Espalhamento de {term} · Espalhamento ∝ 1/λ⁴…",
   "{title} (only the beginning was shared)": "{title} (apenas o início foi compartilhado)",
+  "“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.": "“{name}” será excluído. Os chats e páginas dele serão mantidos e sairão do projeto. As instruções e os arquivos enviados serão excluídos.",
   "“{name}” will be deleted. Its pages are kept and move out of the project.": "“{name}” será excluído. As páginas dele serão mantidas e sairão do projeto.",
   "“{title}” will be moved to Trash. You can restore it for {count} days.": "“{title}” será movida para a Lixeira. Você poderá restaurá-la por {count} dias.",
   "＋ New project": "＋ Novo projeto",
