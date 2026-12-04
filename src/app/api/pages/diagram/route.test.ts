@@ -41,7 +41,7 @@ describe("POST /api/pages/diagram", () => {
     mocks.consume.mockResolvedValue({ ok: true, ticket });
     mocks.generate.mockResolvedValue({ text: FLOW, cutOff: false });
     mocks.create.mockImplementation(async (_user: string, _kind: string, input: { title: string }, options: { id: string; parentId: string | null }) => ({
-      page: { id: options.id, kind: "whiteboard", title: input.title, parentId: options.parentId, position: 0, icon: null, version: 0, groupId: null, aiUpdatedAt: new Date(), blocks: [] },
+      page: { id: options.id, kind: "whiteboard", title: input.title, parentId: options.parentId, position: 0, icon: null, version: 0, projectId: null, groupId: null, aiUpdatedAt: new Date(), blocks: [] },
       data: {},
     }));
   });

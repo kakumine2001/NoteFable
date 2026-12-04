@@ -13,7 +13,7 @@ type Tx = Prisma.TransactionClient;
 const pageTable = () => Prisma.raw(`"${databaseSchema}"."NotePage"`);
 const canvasTable = () => Prisma.raw(`"${databaseSchema}"."NoteCanvas"`);
 
-// NotePage の全スカラー列（移行期間用の旧列 groupId は読まず、projectId を groupId 互換項目へ写す）。
+// NotePage の全スカラー列（応答では projectId を groupId 互換項目へも写す）。
 // スキーマに列を足したときはコンパイルエラーで検知し、GET /api/pages/:id の応答形を崩さない。
 // ここの名前はそのまま SQL の列名に使う：検査できるのは Prisma の項目名だけなので、@map で列名を変えた項目を足すときは SQL 側も直す。
 const NOTE_PAGE_COLUMNS = {
@@ -43,7 +43,7 @@ const NOTE_PAGE_COLUMNS = {
   aiUpdatedAt: true,
   createdAt: true,
   updatedAt: true,
-} as const satisfies Record<Exclude<keyof NotePage, "groupId">, true>;
+} as const satisfies Record<keyof NotePage, true>;
 
 const NOTE_PAGE_SELECT_SQL = Prisma.raw(
   Object.keys(NOTE_PAGE_COLUMNS)
@@ -51,7 +51,7 @@ const NOTE_PAGE_SELECT_SQL = Prisma.raw(
     .join(", "),
 );
 
-type PageWithCanvasRow = Omit<NotePage, "groupId"> & { canvasData: CanvasData | null };
+type PageWithCanvasRow = NotePage & { canvasData: CanvasData | null };
 
 export function canvasHash(data: CanvasData) {
   return createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -97,7 +97,7 @@ export async function readCanvasData(userId: string, noteId: string): Promise<Ca
 export async function readOwnedPage(
   userId: string,
   pageId: string,
-): Promise<NotePage | (NotePage & { data: CanvasData }) | null> {
+): Promise<(NotePage & { groupId: string | null }) | (NotePage & { groupId: string | null; data: CanvasData }) | null> {
   const rows = await prisma.$queryRaw<PageWithCanvasRow[]>(Prisma.sql`
     SELECT ${NOTE_PAGE_SELECT_SQL}, c."data" AS "canvasData"
     FROM ${pageTable()} p
@@ -110,7 +110,7 @@ export async function readOwnedPage(
   const row = rows[0];
   if (!row) return null;
   const { canvasData, ...rawPage } = row;
-  const page = serializePageRow(rawPage) as NotePage;
+  const page = serializePageRow(rawPage);
   const kind = pageKindOf(page);
   if (isCanvasKind(kind)) {
     return { ...page, data: canvasData ?? emptyCanvasData(kind) };
