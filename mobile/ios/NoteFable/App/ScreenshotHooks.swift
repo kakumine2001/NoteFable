@@ -20,6 +20,7 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case sidebarCollapsed = "sidebar-collapsed"
     case projectsOverview = "projects-overview"
     case projectHub = "project-hub"
+    case projectKnowledge = "project-knowledge"
     case workspace
     case workspaceScrolled = "workspace-scrolled"
     case editor
