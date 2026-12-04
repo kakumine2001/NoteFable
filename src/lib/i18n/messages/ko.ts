@@ -1458,4 +1458,13 @@ export const ko: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "채팅 {chats}개 · 자료 {knowledge}개",
   "No matching projects.": "일치하는 프로젝트가 없습니다.",
   "Create a project to organize chats, instructions, and files.": "프로젝트를 만들어 채팅, 지침, 파일을 정리하세요.",
+  "Open project": "프로젝트 열기",
+  "Uploaded files": "업로드한 파일",
+  "Pages in this project": "이 프로젝트의 페이지",
+  "Included automatically": "자동 포함",
+  "Linked from Workspace": "워크스페이스에서 연결됨",
+  "Always included": "항상 우선 포함",
+  "In this project": "이 프로젝트에 있음",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "이 프로젝트의 페이지는 이미 자동으로 포함됩니다. 항상 먼저 포함할 페이지를 최대 {max}개까지 선택하세요.",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "파일을 업로드하거나 이 프로젝트에 페이지를 만들고 워크스페이스 페이지를 연결하면 모든 채팅에서 참고할 수 있어요.",
 };

@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronRight,
   Download,
+  FilePlus2,
   Image as ImageIcon,
   LoaderCircle,
   MessageSquareText,
@@ -17,15 +18,27 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18n, useT } from "@/components/i18n-provider";
+import { NewPageButton } from "@/components/new-page-button";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { projectFileTag, ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
 import { formatUploadSize } from "@/lib/client-files";
-import { getCachedProjectDetail, getDialogCacheEpoch, invalidateCachedProjectDetail, setCachedProjectDetail } from "@/lib/dialog-cache";
+import {
+  getCachedProjectDetail,
+  getDialogCacheEpoch,
+  invalidateCachedProjectDetail,
+  PROJECTS_CHANGED_EVENT,
+  setCachedProjectDetail,
+  type ProjectsChangedDetail,
+} from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
+import { creatablePageKinds } from "@/lib/page-kinds";
+import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
+import { projectDetailKnowledge, projectKnowledgeCount } from "@/lib/session-organization-sync";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import type { NewPageRequest } from "@/lib/workspace-sections";
 import { MAX_PROJECT_INSTRUCTIONS, type ChatProjectDetail, type ChatProjectSummary, type Session } from "@/types/chat";
 import "@/components/project-hub.css";
 
@@ -190,6 +203,9 @@ export function ProjectHub({
   sessions,
   onOpenChat,
   onOpenNote,
+  onCreatePage,
+  onGeneratePage,
+  onImportPptx,
   onProjectSaved,
   onUpdateProject,
   onDeleteProject,
@@ -199,6 +215,9 @@ export function ProjectHub({
   sessions: Session[];
   onOpenChat: (sessionId: string) => void;
   onOpenNote: (noteId: string) => void;
+  onCreatePage?: (request: NewPageRequest) => void;
+  onGeneratePage?: (opts: { groupId: string }) => void;
+  onImportPptx?: (placement: { groupId: string }) => void;
   onProjectSaved: (project: ChatProjectSummary) => void;
   onUpdateProject: (id: string, patch: Partial<ProjectEditorPayload>) => Promise<ChatProjectSummary | null>;
   onDeleteProject: (id: string) => Promise<boolean>;
@@ -208,12 +227,14 @@ export function ProjectHub({
   const [loadedDetail, setLoadedDetail] = useState<ChatProjectDetail | null>(() => getCachedProjectDetail(project.id));
   const [verifiedProjectId, setVerifiedProjectId] = useState<string | null>(null);
   const [loadFailure, setLoadFailure] = useState<{ projectId: string; message: string } | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [tab, setTab] = useState<"chats" | "knowledge">("chats");
   const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "edit" | "delete">(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const kinds = creatablePageKinds();
 
   const loadError = loadFailure?.projectId === project.id ? loadFailure.message : "";
   const detail = loadError ? null : (loadedDetail?.id === project.id ? loadedDetail : getCachedProjectDetail(project.id));
@@ -252,6 +273,27 @@ export function ProjectHub({
         }
       });
     return () => controller.abort();
+  }, [project.id, refreshTick]);
+
+  useEffect(() => {
+    const triggerRefresh = () => setRefreshTick((tick) => tick + 1);
+    const onProjectsChanged = (event: Event) => {
+      const detailEvent = (event as CustomEvent<ProjectsChangedDetail | undefined>).detail;
+      if (!detailEvent) return;
+      if (detailEvent.action === "pages-moved" && (!detailEvent.projectId || detailEvent.projectId === project.id)) {
+        triggerRefresh();
+      }
+    };
+    window.addEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
+    window.addEventListener("notefable:page-created", triggerRefresh);
+    window.addEventListener("notefable:page-updated", triggerRefresh);
+    window.addEventListener(PAGES_TRASHED_EVENT, triggerRefresh);
+    return () => {
+      window.removeEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
+      window.removeEventListener("notefable:page-created", triggerRefresh);
+      window.removeEventListener("notefable:page-updated", triggerRefresh);
+      window.removeEventListener(PAGES_TRASHED_EVENT, triggerRefresh);
+    };
   }, [project.id]);
 
   useEffect(() => {
@@ -267,9 +309,13 @@ export function ProjectHub({
     .filter((s) => s.projectId === project.id)
     .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 
-  const files = detail?.files ?? [];
-  const notes = detail?.notes ?? [];
-  const knowledgeCount = detail ? files.length + notes.length : (project.fileCount ?? 0) + project.noteCount;
+  const knowledge = detail ? projectDetailKnowledge(detail) : null;
+  const files = knowledge?.files ?? [];
+  const inProjectPages = knowledge?.inProjectPages ?? [];
+  const linkedPageIds = knowledge?.linkedPageIds ?? new Set<string>();
+  const externalLinkedPages = knowledge?.externalLinkedPages ?? [];
+  const knowledgeCount = knowledge ? knowledge.knowledgeCount : projectKnowledgeCount(project);
+  const hasAnyKnowledge = files.length > 0 || inProjectPages.length > 0 || externalLinkedPages.length > 0;
   const instructionsText = detail?.instructions ?? null;
 
   async function togglePin() {
@@ -393,15 +439,33 @@ export function ProjectHub({
           <span>{t("Knowledge")}</span>
           <span className="project-hub-tab-count">{knowledgeCount}</span>
         </button>
-        {tab === "knowledge" && detail && (
-          <button
-            type="button"
-            className="project-hub-tab-add"
-            onClick={() => setSheet("knowledge")}
-          >
-            <Plus size={14} />
-            <span>{t("Add")}</span>
-          </button>
+        {tab === "knowledge" && (
+          <div className="project-hub-tab-actions">
+            {onCreatePage && (
+              <NewPageButton
+                kinds={kinds}
+                busy={false}
+                onCreate={(kind) => onCreatePage({ kind, groupId: project.id })}
+                onGenerate={onGeneratePage ? () => onGeneratePage({ groupId: project.id }) : undefined}
+                onImportPptx={onImportPptx ? () => onImportPptx({ groupId: project.id }) : undefined}
+                className="project-hub-tab-add"
+                menuLabel={t("New page in {name}", { name: project.name })}
+              >
+                <FilePlus2 size={14} aria-hidden="true" />
+                <span>{t("New page")}</span>
+              </NewPageButton>
+            )}
+            {detail && (
+              <button
+                type="button"
+                className="project-hub-tab-add"
+                onClick={() => setSheet("knowledge")}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>{t("Add")}</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -432,59 +496,127 @@ export function ProjectHub({
         <div className="project-hub-empty">
           <LoaderCircle size={16} className="inline animate-spin" />
         </div>
-      ) : !detail ? null : files.length > 0 || notes.length > 0 ? (
-        <ul className="project-hub-list">
-          {files.map((file) => {
-            const fileTagInfo = projectFileTag(file);
-            return (
-              <li key={`file-${file.id}`}>
-                <a
-                  href={`/api/chat-projects/${project.id}/files/${file.id}`}
-                  download={file.isImage ? undefined : file.filename}
-                  target={file.isImage ? "_blank" : undefined}
-                  rel="noopener noreferrer"
-                  className="project-hub-item"
-                  aria-label={t("Download {name}", { name: file.filename })}
-                >
-                  <span className={`project-source-tag is-${fileTagInfo.kind}`}>
-                    {fileTagInfo.kind === "image" ? <ImageIcon size={14} /> : fileTagInfo.label}
-                  </span>
-                  <span className="min-w-0 flex-1 text-start">
-                    <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{file.filename}</span>
-                    <span className="block truncate text-xs text-[var(--notion-muted)]">
-                      {formatUploadSize(file.size)}{file.isImage ? ` · ${t("Image")}` : ""}
-                    </span>
-                  </span>
-                  <Download size={14} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
-                </a>
-              </li>
-            );
-          })}
-          {notes.map((note) => {
-            const kindLabel = note.kind === "whiteboard" ? t("Whiteboard") : note.kind === "slides" ? t("Slides") : t("Note");
-            return (
-              <li key={note.id}>
-                <button type="button" className="project-hub-item" onClick={() => onOpenNote(note.id)}>
-                  <span className={`project-source-tag is-page-${note.kind ?? "note"}`}>
-                    <NoteIcon icon={note.icon} fallback={<PageKindIcon kind={note.kind} size={14} />} />
-                  </span>
-                  <span className="min-w-0 flex-1 text-start">
-                    <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{note.title || t("Untitled")}</span>
-                    <span className="block truncate text-xs text-[var(--notion-muted)]">
-                      {relativeTime(note.updatedAt, tag) ? `${kindLabel} · ${relativeTime(note.updatedAt, tag)}` : kindLabel}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+      ) : !detail ? null : hasAnyKnowledge ? (
+        <div className="project-hub-knowledge-sections">
+          {files.length > 0 && (
+            <section>
+              <div className="project-hub-section-head">
+                <h3 className="project-hub-section-title">{t("Uploaded files")}</h3>
+              </div>
+              <ul className="project-hub-list">
+                {files.map((file) => {
+                  const fileTagInfo = projectFileTag(file);
+                  return (
+                    <li key={`file-${file.id}`}>
+                      <a
+                        href={`/api/chat-projects/${project.id}/files/${file.id}`}
+                        download={file.isImage ? undefined : file.filename}
+                        target={file.isImage ? "_blank" : undefined}
+                        rel="noopener noreferrer"
+                        className="project-hub-item"
+                        aria-label={t("Download {name}", { name: file.filename })}
+                      >
+                        <span className={`project-source-tag is-${fileTagInfo.kind}`}>
+                          {fileTagInfo.kind === "image" ? <ImageIcon size={14} /> : fileTagInfo.label}
+                        </span>
+                        <span className="min-w-0 flex-1 text-start">
+                          <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{file.filename}</span>
+                          <span className="block truncate text-xs text-[var(--notion-muted)]">
+                            {formatUploadSize(file.size)}{file.isImage ? ` · ${t("Image")}` : ""}
+                          </span>
+                        </span>
+                        <Download size={14} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+          {inProjectPages.length > 0 && (
+            <section>
+              <div className="project-hub-section-head">
+                <h3 className="project-hub-section-title">{t("Pages in this project")}</h3>
+                <span className="project-hub-section-note">{t("Included automatically")}</span>
+              </div>
+              <ul className="project-hub-list">
+                {inProjectPages.map((page) => {
+                  const kindLabel = page.kind === "whiteboard" ? t("Whiteboard") : page.kind === "slides" ? t("Slides") : t("Note");
+                  const alwaysIncluded = linkedPageIds.has(page.id);
+                  return (
+                    <li key={`page-${page.id}`}>
+                      <button type="button" className="project-hub-item" onClick={() => onOpenNote(page.id)}>
+                        <span className={`project-source-tag is-page-${page.kind ?? "note"}`}>
+                          <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
+                        </span>
+                        <span className="min-w-0 flex-1 text-start">
+                          <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{page.title || t("Untitled")}</span>
+                          <span className="block truncate text-xs text-[var(--notion-muted)]">
+                            {relativeTime(page.updatedAt, tag) ? `${kindLabel} · ${relativeTime(page.updatedAt, tag)}` : kindLabel}
+                          </span>
+                        </span>
+                        {alwaysIncluded && (
+                          <span className="project-knowledge-pill is-priority">{t("Always included")}</span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+          {externalLinkedPages.length > 0 && (
+            <section>
+              <div className="project-hub-section-head">
+                <h3 className="project-hub-section-title">{t("Linked from Workspace")}</h3>
+                <span className="project-hub-section-note">{t("Always included")}</span>
+              </div>
+              <ul className="project-hub-list">
+                {externalLinkedPages.map((note) => {
+                  const kindLabel = note.kind === "whiteboard" ? t("Whiteboard") : note.kind === "slides" ? t("Slides") : t("Note");
+                  return (
+                    <li key={`linked-${note.id}`}>
+                      <button type="button" className="project-hub-item" onClick={() => onOpenNote(note.id)}>
+                        <span className={`project-source-tag is-page-${note.kind ?? "note"}`}>
+                          <NoteIcon icon={note.icon} fallback={<PageKindIcon kind={note.kind} size={14} />} />
+                        </span>
+                        <span className="min-w-0 flex-1 text-start">
+                          <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{note.title || t("Untitled")}</span>
+                          <span className="block truncate text-xs text-[var(--notion-muted)]">
+                            {relativeTime(note.updatedAt, tag) ? `${kindLabel} · ${relativeTime(note.updatedAt, tag)}` : kindLabel}
+                          </span>
+                        </span>
+                        <span className="project-knowledge-pill is-priority">{t("Always included")}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+        </div>
       ) : (
         <div className="project-hub-empty">
-          <p>{t("Upload files or link Workspace pages so every chat in this project can reference them.")}</p>
-          <button type="button" className="notion-button mt-2.5" onClick={() => setSheet("knowledge")}>
-            <Plus size={14} className="mr-1 inline" />{t("Add")}
-          </button>
+          <p>{t("Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.")}</p>
+          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+            <button type="button" className="notion-button" onClick={() => setSheet("knowledge")}>
+              <Plus size={14} className="mr-1 inline" />{t("Add")}
+            </button>
+            {onCreatePage && (
+              <NewPageButton
+                kinds={kinds}
+                busy={false}
+                onCreate={(kind) => onCreatePage({ kind, groupId: project.id })}
+                onGenerate={onGeneratePage ? () => onGeneratePage({ groupId: project.id }) : undefined}
+                onImportPptx={onImportPptx ? () => onImportPptx({ groupId: project.id }) : undefined}
+                className="notion-button inline-flex items-center gap-1"
+                menuLabel={t("New page in {name}", { name: project.name })}
+              >
+                <FilePlus2 size={14} aria-hidden="true" />
+                <span>{t("New page")}</span>
+              </NewPageButton>
+            )}
+          </div>
         </div>
       )}
 

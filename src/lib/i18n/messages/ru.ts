@@ -1458,4 +1458,13 @@ export const ru: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "Чатов: {chats} · Материалов: {knowledge}",
   "No matching projects.": "Подходящих проектов нет.",
   "Create a project to organize chats, instructions, and files.": "Создайте проект, чтобы упорядочить чаты, инструкции и файлы.",
+  "Open project": "Открыть проект",
+  "Uploaded files": "Загруженные файлы",
+  "Pages in this project": "Страницы в этом проекте",
+  "Included automatically": "Включены автоматически",
+  "Linked from Workspace": "Связанные из Пространства",
+  "Always included": "Всегда включена",
+  "In this project": "В этом проекте",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "Страницы этого проекта уже включаются автоматически. Выберите до {max} страниц, чтобы они всегда включались первыми.",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "Загрузите файлы, создайте страницы в этом проекте или свяжите страницы из Пространства, чтобы каждый чат здесь мог на них опираться.",
 };

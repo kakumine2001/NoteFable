@@ -1458,4 +1458,13 @@ export const es: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "{chats} chats · {knowledge} recursos",
   "No matching projects.": "No hay proyectos coincidentes.",
   "Create a project to organize chats, instructions, and files.": "Crea un proyecto para organizar chats, instrucciones y archivos.",
+  "Open project": "Abrir proyecto",
+  "Uploaded files": "Archivos subidos",
+  "Pages in this project": "Páginas de este proyecto",
+  "Included automatically": "Incluidas automáticamente",
+  "Linked from Workspace": "Vinculadas desde Espacio",
+  "Always included": "Siempre incluida",
+  "In this project": "En este proyecto",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "Las páginas de este proyecto ya se incluyen automáticamente. Selecciona hasta {max} páginas para incluirlas siempre primero.",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "Sube archivos, crea páginas en este proyecto o vincula páginas de Espacio para que cada chat pueda consultarlas.",
 };

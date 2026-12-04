@@ -1,30 +1,33 @@
 "use client";
 
-import { ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, PanelLeftClose, Pencil, Plus, Search, Star, StarOff, Trash2, Upload } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Ellipsis, FolderInput, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, Star, StarOff, Trash2, Upload } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnswerMenu } from "@/components/answer-actions";
+import { AppIcon, NoteFableLogo } from "@/components/app-icon";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { ReorderRowButton } from "@/components/reorder-row-button";
-import type { ReorderRequest } from "@/lib/list-order";
+import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { SidebarInlineRename } from "@/components/sidebar-inline-rename";
-import { ConfirmDialog, GroupNameDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
+import { ConfirmDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
 import { NoteTrashDialog } from "@/components/note-trash-dialog";
-import { NoteFableLogo } from "@/components/app-icon";
+import { ProjectBadge } from "@/components/project-badge";
+import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { WorkspaceNav, type WorkspaceView } from "@/components/workspace-nav";
 import { MAX_NOTE_TITLE } from "@/lib/note-document";
-import { MAX_GROUP_NAME } from "@/lib/note-groups";
 import { ancestorsOf, childrenByParent, rootPages } from "@/lib/note-tree";
 import { creatablePageKinds, PAGE_KIND_NEW_LABELS, PAGE_KIND_SECTION_LABELS, type PageKind } from "@/lib/page-kinds";
 import { sectionKindOf, workspaceSections, type NewPageRequest } from "@/lib/workspace-sections";
 import { NewPageButton } from "@/components/new-page-button";
 import { revealAncestorsOnce, useExpandedPages } from "@/lib/use-expanded-pages";
 import { rowName } from "@/lib/view-transition";
-import { TRASH_RETENTION_DAYS, type NoteGroupSummary, type NotePageSummary } from "@/types/notes";
+import type { ChatProjectSummary } from "@/types/chat";
+import { TRASH_RETENTION_DAYS, type NotePageSummary } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
 import { msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import "@/components/project-hub.css";
 
 const COLLAPSED_KEY = "notefable:note-groups-collapsed:v1";
 // 分区（ノート・ホワイトボード・スライド）の折りたたみ。種類 → true。プロジェクトと同じく端末に覚えておく。
@@ -37,46 +40,95 @@ function readCollapsed(key: string): Record<string, boolean> {
   } catch { return {}; }
 }
 
-type GroupActions = {
-  groups: NoteGroupSummary[]; groupError: string;
-  onReorder: (move:ReorderRequest)=>Promise<unknown>;
+type ProjectActions = {
+  projects: ChatProjectSummary[];
+  projectError: string;
+  groupError: string;
+  onReorder: (move: ReorderRequest) => Promise<unknown>;
+  onReorderProject: (move: ReorderRequest) => Promise<unknown>;
   onMoveNote: (pageId: string, groupId: string | null) => Promise<unknown>;
   // 行のアイコンから変える。失敗したら null。
   onChangeIcon: (pageId: string, icon: string | null) => Promise<unknown>;
   onRenamePage: (pageId: string, title: string) => Promise<unknown>;
-  onCreateGroup: (name: string) => Promise<NoteGroupSummary | null>;
-  onRenameGroup: (id: string, name: string) => Promise<unknown>;
-  onDeleteGroup: (id: string) => Promise<unknown>;
+  onCreateProject: (payload: ProjectEditorPayload) => Promise<ChatProjectSummary | null>;
+  onUpdateProject: (id: string, patch: Partial<ProjectEditorPayload>) => Promise<ChatProjectSummary | null>;
+  onDeleteProject: (id: string) => Promise<boolean>;
+  onOpenProject: (id: string) => void;
   onMoveToPage: (pageId: string, parentId: string) => Promise<unknown>;
   onFavorite: (pageId: string, favorite: boolean) => Promise<unknown>;
 };
 
-export function NotesSidebar({ pages, activeId, busy, onCreate, onGenerate, onImportPptx, onImport, onSearch, onSelect, onPrefetch, onCancelPrefetch, onDelete, deleteError, onClose, onWorkspaceChange, groups, groupError, onMoveNote, onChangeIcon, onRenamePage, onCreateGroup, onRenameGroup, onDeleteGroup, onReorder, onMoveToPage, onFavorite }: {
-  pages: NotePageSummary[]; activeId: string | null; busy: boolean;
+export function NotesSidebar({
+  pages,
+  activeId,
+  busy,
+  onCreate,
+  onGenerate,
+  onImportPptx,
+  onImport,
+  onSearch,
+  onSelect,
+  onPrefetch,
+  onCancelPrefetch,
+  onDelete,
+  deleteError,
+  onClose,
+  onWorkspaceChange,
+  projects,
+  projectError,
+  groupError,
+  onMoveNote,
+  onChangeIcon,
+  onRenamePage,
+  onCreateProject,
+  onUpdateProject,
+  onDeleteProject,
+  onOpenProject,
+  onReorder,
+  onReorderProject,
+  onMoveToPage,
+  onFavorite,
+}: {
+  pages: NotePageSummary[];
+  activeId: string | null;
+  busy: boolean;
   // 作り先（種類・親ページ・プロジェクト）を渡して新しいページを作る。省略はプロジェクトなしのノート。
-  onWorkspaceChange: (view: WorkspaceView) => void; onCreate: (request?: NewPageRequest) => void;
+  onWorkspaceChange: (view: WorkspaceView) => void;
+  onCreate: (request?: NewPageRequest) => void;
   // 統合「AI で生成」とスライド専用の PowerPoint 取り込みを開く。作り先（種類・プロジェクト・親ページ）はそのまま渡す。
   onGenerate?: (opts?: { kind?: PageKind; groupId?: string; parentId?: string }) => void;
-  onImportPptx?: (placement?: { groupId?: string; parentId?: string }) => void; onImport: (files: File[]) => void; onSearch: () => void; onSelect: (id: string) => void; onPrefetch?: (id: string, immediate?: boolean) => void; onCancelPrefetch?: (id?: string) => void; onDelete: (id: string) => Promise<boolean>; onClose: () => void;
+  onImportPptx?: (placement?: { groupId?: string; parentId?: string }) => void;
+  onImport: (files: File[]) => void;
+  onSearch: () => void;
+  onSelect: (id: string) => void;
+  onPrefetch?: (id: string, immediate?: boolean) => void;
+  onCancelPrefetch?: (id?: string) => void;
+  onDelete: (id: string) => Promise<boolean>;
+  onClose: () => void;
   // ゴミ箱へ移せなかった理由（確認の小窓の中に出す）。
   deleteError: string;
-} & GroupActions) {
+} & ProjectActions) {
   const t = useT();
   const rowMenuId = useId();
+  const projectMenuId = useId();
   const importInputRef = useRef<HTMLInputElement>(null);
   const [deleting, setDeleting] = useState<NotePageSummary | null>(null);
   // ゴミ箱の小窓。復元したノートは "notefable:page-created" で一覧に戻るので、開閉の状態だけここで持つ。
   const [trashOpen, setTrashOpen] = useState(false);
   const [moving, setMoving] = useState<NotePageSummary | null>(null);
-  const [inlineRename, setInlineRename] = useState<{ scope: "tree" | "favorite" | "group"; id: string } | null>(null);
+  const [inlineRename, setInlineRename] = useState<{ scope: "tree" | "favorite"; id: string } | null>(null);
   const [rowMenu, setRowMenu] = useState<{ page: NotePageSummary; anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
+  const [projectMenu, setProjectMenu] = useState<{ project: ChatProjectSummary; anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [addMenuTarget, setAddMenuTarget] = useState<string | null>(null);
   const setAddMenuOpen = (key: string) => (open: boolean) => setAddMenuTarget((current) => (open ? key : current === key ? null : current));
-  const [creatingGroup, setCreatingGroup] = useState(false);
-  const [deletingGroup, setDeletingGroup] = useState<NoteGroupSummary | null>(null);
-  function startInlineRename(target: { scope: "tree" | "favorite" | "group"; id: string }) {
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [editingProject, setEditingProject] = useState<ChatProjectSummary | null>(null);
+  const [deletingProject, setDeletingProject] = useState<ChatProjectSummary | null>(null);
+  const [deleteProjectError, setDeleteProjectError] = useState("");
+  function startInlineRename(target: { scope: "tree" | "favorite"; id: string }) {
     setPicker(null);
     setRowMenu(null);
+    setProjectMenu(null);
     setAddMenuTarget(null);
     setInlineRename(target);
   }
@@ -122,20 +174,21 @@ export function NotesSidebar({ pages, activeId, busy, onCreate, onGenerate, onIm
   const kinds = creatablePageKinds();
   const children = childrenByParent(pages);
   const roots = rootPages(pages);
-  const sections = workspaceSections(pages, groups, kinds);
+  const sections = workspaceSections(pages, projects, kinds);
   const sectionOf = new Map(sections.flatMap((section) => section.roots.map((page) => [page.id, section] as const)));
   const favorites = pages.filter((page) => page.favoritedAt).sort((a, b) => (a.favoritedAt ?? "").localeCompare(b.favoritedAt ?? ""));
+  const projectIds = projects.map((project) => project.id);
   // 開いているページへ移動したときだけ祖先を自動展開する（その後ユーザーが矢印で折りたたむ操作は妨げない）。
   useEffect(() => {
     const activeLoaded = Boolean(activeId && pages.some((page) => page.id === activeId));
     const ancestorIds = activeLoaded && activeId ? ancestorsOf(pages, activeId).map((page) => page.id) : [];
     revealAncestorsOnce(activeId, ancestorIds, activeLoaded);
   }, [activeId, pages]);
-  // キーボードでの並べ替えは、同じ親・同じグループの兄弟の中で動かす。
+  // キーボードでの並べ替えは、同じ親・同じプロジェクトの兄弟の中で動かす。
   const known = new Set(pages.map((page) => page.id));
   // プロジェクトなしの最上位は、同じ分区の中だけで動かす。
   const siblingIds = (page: NotePageSummary) => sectionOf.get(page.id)?.roots.map((item) => item.id) ?? (children.get(page.parentId && known.has(page.parentId) ? page.parentId : null) ?? [])
-    .filter((item) => item.groupId === page.groupId).map((item) => item.id);
+    .filter((item) => pageProjectId(item) === pageProjectId(page)).map((item) => item.id);
   const create = (request: NewPageRequest) => {
     if (request.parentId) expand(request.parentId);
     if (request.groupId) openGroup(request.groupId);
@@ -309,47 +362,64 @@ export function NotesSidebar({ pages, activeId, busy, onCreate, onGenerate, onIm
               <span className="truncate">{projectsLabel}</span>
               <ChevronRight size={12} strokeWidth={2} className={`sidebar-chevron rtl-mirror${projectsOpen ? " is-open" : ""}`} aria-hidden="true" />
             </button>
-            <button type="button" className="notion-icon-button sidebar-heading-add" onClick={() => { setSectionOpen("projects", true); setCreatingGroup(true); }} aria-label={t("New project")} title={t("New project")}><Plus size={14.5} strokeWidth={1.9} /></button>
+            <button type="button" className="notion-icon-button sidebar-heading-add" onClick={() => { setSectionOpen("projects", true); setCreatingProject(true); }} aria-label={t("New project")} title={t("New project")}><Plus size={14.5} strokeWidth={1.9} /></button>
           </div>
-          {projectsOpen && groups.map((group) => {
-            const members = roots.filter((page) => page.groupId === group.id);
-            const open = !collapsed[group.id];
-            const isRenaming = inlineRename?.scope === "group" && inlineRename.id === group.id;
+          {projectError && <p role="alert" className="px-2.5 text-xs text-[#b91c1c]">{projectError}</p>}
+          {projectsOpen && projects.map((project) => {
+            const members = roots.filter((page) => pageProjectId(page) === project.id);
+            const open = !collapsed[project.id];
+            const menuOpen = projectMenu?.project.id === project.id;
             return (
-              <div key={group.id}>
-                <div className={`notion-session-row sidebar-project-row group${addMenuTarget === `group:${group.id}` ? " is-menu-open" : ""}${isRenaming ? " is-renaming" : ""}`} data-note-group-drop={group.id}>
-                  {isRenaming ? (
-                    <div className="chat-project-toggle is-renaming-project">
-                      <ChevronRight size={12.5} strokeWidth={1.9} className={`sidebar-chevron rtl-mirror${open ? " is-open" : ""}`} />
-                      <Folder size={15} strokeWidth={1.75} className="shrink-0 text-[var(--notion-muted)]" />
-                      <SidebarInlineRename
-                        key={`group:${group.id}`}
-                        initialValue={group.name}
-                        label={t("Project name")}
-                        maxLength={MAX_GROUP_NAME}
-                        normalize="group"
-                        error={groupError}
-                        onCommit={(name) => onRenameGroup(group.id, name)}
-                        onClose={() => setInlineRename(null)}
-                      />
-                    </div>
-                  ) : (
-                    <button type="button" onClick={() => toggle(group.id)}
-                      onDoubleClick={!busy ? (event) => { event.preventDefault(); startInlineRename({ scope: "group", id: group.id }); } : undefined}
-                      aria-expanded={open} className="chat-project-toggle" title={group.name}>
-                      <ChevronRight size={12.5} strokeWidth={1.9} className={`sidebar-chevron rtl-mirror${open ? " is-open" : ""}`} />
-                      <Folder size={15} strokeWidth={1.75} className="shrink-0 text-[var(--notion-muted)]" />
-                      <span className="truncate text-[14px] font-medium">{group.name}</span>
+              <div key={project.id}>
+                <div
+                  className={`notion-session-row sidebar-project-row vt-row group${menuOpen ? " is-menu-open" : ""}`}
+                  style={rowName(`wproj-${project.id}`)}
+                  data-order-id={project.id}
+                  data-order-scope="project"
+                  data-note-group-drop={project.id}
+                >
+                  <button
+                    type="button"
+                    className="notes-row-toggle"
+                    aria-expanded={open}
+                    onClick={() => toggle(project.id)}
+                    aria-label={open ? t("Collapse {title}", { title: project.name }) : t("Expand {title}", { title: project.name })}
+                  >
+                    <ChevronRight size={12.5} strokeWidth={1.9} className={`sidebar-chevron rtl-mirror${open ? " is-open" : ""}`} />
+                  </button>
+                  <ReorderRowButton
+                    id={project.id}
+                    title={project.description ? `${project.name} — ${project.description}` : project.name}
+                    scope="project"
+                    ids={projectIds}
+                    disabled={busy}
+                    onMove={onReorderProject}
+                    onOpen={() => toggle(project.id)}
+                    className="chat-project-toggle !ps-0.5"
+                  >
+                    <ProjectBadge icon={project.icon} color={project.color} size="sm" />
+                    <span className="sidebar-project-name truncate">{project.name}</span>
+                    {project.pinned && <Pin size={11.5} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />}
+                  </ReorderRowButton>
+                  <span className="sidebar-row-actions">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="notion-row-action chat-more-button"
+                      aria-label={t("Actions for project {name}", { name: project.name })}
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      aria-controls={menuOpen ? projectMenuId : undefined}
+                      onClick={(event) => setProjectMenu({ project, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false })}
+                      onKeyDown={(event) => {
+                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                        event.preventDefault();
+                        setProjectMenu({ project, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
+                      }}
+                    >
+                      <Ellipsis size={15} strokeWidth={1.8} />
                     </button>
-                  )}
-                  {!isRenaming && (
-                    <span className="sidebar-row-actions">
-                      <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind, groupId: group.id })} onGenerate={generate({ groupId: group.id })} onImportPptx={importPptx({ groupId: group.id })} onOpenChange={setAddMenuOpen(`group:${group.id}`)} className="notion-row-action"
-                        label={t("New page in {name}", { name: group.name })} menuLabel={t("New page in {name}", { name: group.name })}><Plus size={14} /></NewPageButton>
-                      <button type="button" onClick={() => startInlineRename({ scope: "group", id: group.id })} className="notion-row-action" aria-label={t("Rename {name}", { name: group.name })}><Pencil size={13} /></button>
-                      <button type="button" onClick={() => setDeletingGroup(group)} className="notion-row-action is-danger" aria-label={t("Delete project {name}", { name: group.name })}><Trash2 size={13.5} /></button>
-                    </span>
-                  )}
+                  </span>
                 </div>
                 {open && <div className="notes-group-members">
                   {members.length ? members.map(tree) : <p className="px-2.5 py-1.5 text-xs text-[var(--notion-faint)]">{t("No pages in this project.")}</p>}
@@ -397,8 +467,8 @@ export function NotesSidebar({ pages, activeId, busy, onCreate, onGenerate, onIm
         body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: deleting.title, count: TRASH_RETENTION_DAYS })}${children.has(deleting.id) ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
         onConfirm={async () => (await onDelete(deleting.id)) === true} />}
       {trashOpen && <NoteTrashDialog onClose={() => setTrashOpen(false)} />}
-      {moving && <MoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} groups={groups} error={groupError}
-        onMove={onMoveNote} onCreateGroup={onCreateGroup} onClose={() => setMoving(null)} pages={pages}
+      {moving && <MoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} projects={projects} error={groupError}
+        onMove={onMoveNote} onCreateProject={(name) => onCreateProject({ name, description: null, icon: "folder", color: "blue" })} onClose={() => setMoving(null)} pages={pages}
         onMoveToPage={async (pageId, parentId) => { const ok = await onMoveToPage(pageId, parentId); if (ok) expand(parentId); return ok; }} />}
       {rowMenu && (() => {
         const target = pages.find((page) => page.id === rowMenu.page.id) ?? rowMenu.page;
@@ -425,12 +495,71 @@ export function NotesSidebar({ pages, activeId, busy, onCreate, onGenerate, onIm
           </AnswerMenu>
         );
       })()}
-      {creatingGroup && <GroupNameDialog title={t("New project")} initial=""
-        submitLabel={t("Create")} error={groupError} onClose={() => setCreatingGroup(false)}
-        onSubmit={async (name) => Boolean(await onCreateGroup(name))} />}
-      {deletingGroup && <ConfirmDialog title={t("Delete project?")} confirmLabel={t("Delete project")} error={groupError} onClose={() => setDeletingGroup(null)}
-        body={t("“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.", { name: deletingGroup.name })}
-        onConfirm={async () => Boolean(await onDeleteGroup(deletingGroup.id))} />}
+      {projectMenu && (() => {
+        const target = projects.find((entry) => entry.id === projectMenu.project.id) ?? projectMenu.project;
+        const closeMenu = () => setProjectMenu(null);
+        const pinned = Boolean(target.pinned);
+        const canImportPptx = Boolean(onImportPptx && kinds.includes("slides"));
+        return (
+          <AnswerMenu id={projectMenuId} label={t("Actions for project {name}", { name: target.name })} className="chat-row-menu"
+            anchor={projectMenu.anchor} trigger={projectMenu.trigger} focusLast={projectMenu.focusLast} onClose={closeMenu}>
+            {kinds.map((kind) => (
+              <button key={kind} type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); create({ kind, groupId: target.id }); }}>
+                <PageKindIcon kind={kind} size={15} aria-hidden="true" />{t(PAGE_KIND_NEW_LABELS[kind])}
+              </button>
+            ))}
+            {onGenerate && (
+              <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={() => { closeMenu(); onGenerate({ groupId: target.id }); }}>
+                <AppIcon size={15} />{t("Generate with AI")}
+              </button>
+            )}
+            {canImportPptx && onImportPptx && (
+              <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={() => { closeMenu(); onImportPptx({ groupId: target.id }); }}>
+                <Upload size={15} aria-hidden="true" />{t("Import PowerPoint")}
+              </button>
+            )}
+            <hr className="chat-menu-divider" />
+            <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); onOpenProject(target.id); }}>
+              <ArrowUpRight size={15} aria-hidden="true" />{t("Open project")}
+            </button>
+            <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); setEditingProject(target); }}>
+              <Pencil size={15} aria-hidden="true" />{t("Edit project")}
+            </button>
+            <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); void onUpdateProject(target.id, { pinned: !pinned }); }}>
+              {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
+              {pinned ? t("Unpin") : t("Pin")}
+            </button>
+            <hr className="chat-menu-divider" />
+            <button type="button" role="menuitem" className="chat-menu-item is-danger" onClick={() => { closeMenu(); setDeleteProjectError(""); setDeletingProject(target); }}>
+              <Trash2 size={15} aria-hidden="true" />{t("Delete project")}
+            </button>
+          </AnswerMenu>
+        );
+      })()}
+      {creatingProject && (
+        <ProjectEditorDialog
+          onClose={() => setCreatingProject(false)}
+          onSave={async (payload) => Boolean(await onCreateProject(payload))}
+        />
+      )}
+      {editingProject && (
+        <ProjectEditorDialog
+          project={editingProject}
+          onClose={() => setEditingProject(null)}
+          onSave={async (payload) => Boolean(await onUpdateProject(editingProject.id, payload))}
+        />
+      )}
+      {deletingProject && <ConfirmDialog title={t("Delete project?")} confirmLabel={t("Delete project")} error={deleteProjectError} onClose={() => setDeletingProject(null)}
+        body={t("“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.", { name: deletingProject.name })}
+        onConfirm={async () => {
+          setDeleteProjectError("");
+          try {
+            return await onDeleteProject(deletingProject.id);
+          } catch (caught) {
+            setDeleteProjectError(caught instanceof Error && caught.message ? caught.message : msg("Could not save the project. Please try again."));
+            return false;
+          }
+        }} />}
       <SidebarFooter
         primaryAction={(
           <NewPageButton kinds={kinds} busy={busy} onCreate={(kind) => create({ kind })} onGenerate={generate()} onImportPptx={importPptx()} className="sidebar-footer-cta" menuLabel={t("New page")}>

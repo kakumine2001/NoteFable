@@ -92,7 +92,7 @@ describe("saving a project's instructions and reference notes", () => {
     const response = await patch({ instructions: "  Answer in Japanese.\n" });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      project: { id: "p", name: "Work", position: 0, description: null, icon: null, color: null, pinned: false, noteCount: 2, pageCount: 1, fileCount: 0, hasInstructions: true },
+      project: { id: "p", name: "Work", position: 0, description: null, icon: null, color: null, pinned: false, noteCount: 2, pageCount: 1, fileCount: 0, knowledgeCount: 3, hasInstructions: true },
     });
     expect(mocks.updateProject).toHaveBeenCalledWith({ where: { id: "p", userId: "mine" }, data: { instructions: "Answer in Japanese." } });
     expect(mocks.deleteLinks).not.toHaveBeenCalled();

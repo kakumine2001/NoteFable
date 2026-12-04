@@ -20,7 +20,7 @@ export function toggleAttachedPage(list: AttachedPage[], page: AttachedPage): At
   return list.length < MAX_MESSAGE_NOTES ? [...list, page] : list;
 }
 
-// サイドバー用の一覧と PATCH / POST の応答。noteCount は手動で紐付けた参照ページ、pageCount はプロジェクト内の生きたページ数。
+// サイドバー用の一覧と PATCH / POST の応答。noteCount は手動で紐付けた参照ページ、pageCount はプロジェクト内の生きたページ数、knowledgeCount はファイルと重複排除後のページ合計。
 export type ChatProjectSummary = {
   id: string;
   name: string;
@@ -32,6 +32,7 @@ export type ChatProjectSummary = {
   noteCount: number;
   pageCount?: number;
   fileCount?: number;
+  knowledgeCount?: number;
   hasInstructions: boolean;
   updatedAt?: string;
 };

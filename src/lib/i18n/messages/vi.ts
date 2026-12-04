@@ -1458,4 +1458,13 @@ export const vi: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "{chats} trò chuyện · {knowledge} tài liệu",
   "No matching projects.": "Không có dự án phù hợp.",
   "Create a project to organize chats, instructions, and files.": "Tạo dự án để sắp xếp cuộc trò chuyện, hướng dẫn và tệp.",
+  "Open project": "Mở dự án",
+  "Uploaded files": "Tệp đã tải lên",
+  "Pages in this project": "Trang trong dự án này",
+  "Included automatically": "Tự động đưa vào",
+  "Linked from Workspace": "Liên kết từ Không gian",
+  "Always included": "Luôn ưu tiên",
+  "In this project": "Trong dự án này",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "Các trang trong dự án này đã được tự động đưa vào. Chọn tối đa {max} trang để luôn ưu tiên đưa vào trước.",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "Tải tệp lên, tạo trang trong dự án này hoặc liên kết trang từ Không gian để mọi cuộc trò chuyện ở đây đều có thể tham khảo.",
 };

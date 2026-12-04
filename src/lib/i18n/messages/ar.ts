@@ -1458,4 +1458,13 @@ export const ar: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "{chats} محادثات · {knowledge} مصادر",
   "No matching projects.": "لا توجد مشاريع مطابقة.",
   "Create a project to organize chats, instructions, and files.": "أنشئ مشروعاً لتنظيم المحادثات والتعليمات والملفات.",
+  "Open project": "فتح المشروع",
+  "Uploaded files": "الملفات المرفوعة",
+  "Pages in this project": "صفحات هذا المشروع",
+  "Included automatically": "مضمّنة تلقائيًا",
+  "Linked from Workspace": "مرتبطة من مساحة العمل",
+  "Always included": "مضمّنة دائمًا",
+  "In this project": "في هذا المشروع",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "صفحات هذا المشروع مضمّنة تلقائيًا بالفعل. اختر ما يصل إلى {max} صفحات لتضمينها دائمًا أولًا.",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "ارفع ملفات، أو أنشئ صفحات في هذا المشروع، أو اربط صفحات من مساحة العمل حتى تتمكن كل محادثة هنا من الرجوع إليها.",
 };

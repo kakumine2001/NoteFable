@@ -13,7 +13,9 @@ import {
   setCachedWorkspacePages,
 } from "@/lib/dialog-cache";
 import { projectSettingsAttention, projectSettingsChanges, projectSettingsDismissStep } from "@/lib/project-settings-form";
+import { pageProjectId } from "@/lib/list-order";
 import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECT_NOTES, type ChatProjectDetail, type ChatProjectSummary } from "@/types/chat";
+import type { NotePageSummary } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
@@ -42,7 +44,18 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
   const [loaded, setLoaded] = useState<{ initial: ChatProjectDetail; pages: NoteRef[] } | null>(() => {
     const detail = getCachedProjectDetail(project.id);
     const pages = getCachedWorkspacePages();
-    return detail && pages ? { initial: detail, pages } : null;
+    return detail && pages
+      ? {
+          initial: detail,
+          pages: pages.map((page) => ({
+            id: page.id,
+            kind: page.kind,
+            title: page.title,
+            icon: page.icon,
+            inProject: pageProjectId(page) === project.id,
+          })),
+        }
+      : null;
   });
   const [verified, setVerified] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -98,10 +111,19 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
       if (!detailResponse.ok || !detailData.project) throw new Error(errorOf(detailData, msg("Could not load the project settings.")));
       if (!pagesResponse.ok || !Array.isArray(pagesData.pages)) throw new Error(errorOf(pagesData, msg("Could not load your pages.")));
       const initial = detailData.project as ChatProjectDetail;
-      const rawPages = pagesData.pages as NoteRef[];
+      const rawPages = pagesData.pages as NotePageSummary[];
       setCachedProjectDetail(initial, epoch);
       setCachedWorkspacePages(rawPages, epoch);
-      setLoaded({ initial, pages: rawPages.map(({ id, kind, title, icon }) => ({ id, kind, title, icon })) });
+      setLoaded({
+        initial,
+        pages: rawPages.map(({ id, kind, title, icon, groupId, projectId }) => ({
+          id,
+          kind,
+          title,
+          icon,
+          inProject: pageProjectId({ groupId, projectId }) === project.id,
+        })),
+      });
       setInstructions(initial.instructions ?? "");
       setSelected(initial.notes);
       setVerified(true);
@@ -189,9 +211,12 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
           </section>
           <section className="project-settings-section" aria-labelledby={`${titleId}-notes`}>
             <h3 id={`${titleId}-notes`} className="project-settings-label">
-              {t("Reference pages")}
+              {t("Always included")}
               <span className={`project-settings-count${full ? " is-full" : ""}`} aria-live="polite">{selected.length}/{MAX_PROJECT_NOTES}</span>
             </h3>
+            <p className="project-picker-hint">
+              {t("Pages in this project are already included automatically. Select up to {max} pages to always include first.", { max: MAX_PROJECT_NOTES })}
+            </p>
             {selected.length > 0 && <ul className="project-settings-chips" aria-label={t("Selected pages")}>
               {selected.map((note) => <li key={note.id} className="project-settings-chip">
                 <PageKindIcon kind={note.kind} size={13} aria-hidden="true" className="flex-none" />
@@ -214,6 +239,7 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
                     <input type="checkbox" checked={checked} disabled={busy || !verified || blocked} onChange={() => toggle(page)} />
                     <span className="project-settings-note-icon" aria-hidden="true"><NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} /></span>
                     <span className="project-settings-note-title">{page.title || t("Untitled")}</span>
+                    {page.inProject && <span className="project-knowledge-pill is-in-project">{t("In this project")}</span>}
                   </label>
                 </li>;
               })}

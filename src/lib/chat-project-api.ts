@@ -94,6 +94,7 @@ type ProjectRootDb = {
 };
 
 // ゴミ箱のページは数えない。指示の本文は一覧に載せないので、有無は null かどうかで見る（保存時に空文字は null にしている）。
+// notes は最大 5 件だけなので projectId も取得し、プロジェクト内ページと重複しない knowledgeCount（ファイル + 一意なページ数）を正確に返す。
 const COUNT_LIVE_KNOWLEDGE = {
   _count: {
     select: {
@@ -101,6 +102,10 @@ const COUNT_LIVE_KNOWLEDGE = {
       pages: { where: { deletedAt: null } },
       files: true,
     },
+  },
+  notes: {
+    where: { note: { deletedAt: null } },
+    select: { note: { select: { projectId: true } } },
   },
 } as const;
 
@@ -113,11 +118,18 @@ type SummaryRow = {
   color?: string | null;
   pinned?: boolean;
   updatedAt?: Date | string;
+  notes?: { note: { projectId?: string | null } }[];
   _count: { notes: number; pages?: number; files?: number };
 };
 
 function toSummary(row: SummaryRow, hasInstructions: boolean): ChatProjectSummary {
   const updatedAt = row.updatedAt instanceof Date ? row.updatedAt.toISOString() : typeof row.updatedAt === "string" ? row.updatedAt : undefined;
+  const noteCount = row._count.notes;
+  const pageCount = row._count.pages ?? 0;
+  const fileCount = row._count.files ?? 0;
+  const externalNoteCount = Array.isArray(row.notes)
+    ? row.notes.filter((entry) => entry.note.projectId !== row.id).length
+    : noteCount;
   return {
     id: row.id,
     name: row.name,
@@ -126,9 +138,10 @@ function toSummary(row: SummaryRow, hasInstructions: boolean): ChatProjectSummar
     icon: row.icon ?? null,
     color: row.color ?? null,
     pinned: Boolean(row.pinned),
-    noteCount: row._count.notes,
-    pageCount: row._count.pages ?? 0,
-    fileCount: row._count.files ?? 0,
+    noteCount,
+    pageCount,
+    fileCount,
+    knowledgeCount: fileCount + pageCount + externalNoteCount,
     hasInstructions,
     ...(updatedAt ? { updatedAt } : {}),
   };
@@ -242,6 +255,7 @@ export async function createUnifiedProject(
     noteCount: 0,
     pageCount: 0,
     fileCount: 0,
+    knowledgeCount: 0,
     hasInstructions: false,
     ...(updatedAt ? { updatedAt } : {}),
   };

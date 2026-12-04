@@ -1,14 +1,18 @@
-import { ChevronLeft, ChevronRight, Clock3, Ellipsis, Folder, FolderInput, FolderPlus, LayoutGrid, Plus, Star, Upload } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock3, Ellipsis, FolderInput, FolderPlus, LayoutGrid, Pin, Plus, Star, Upload } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AnswerMenu } from "@/components/answer-actions";
 import { ReorderRowButton } from "@/components/reorder-row-button";
-import type { ReorderRequest } from "@/lib/list-order";
-import { GroupNameDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
+import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
+import { MoveNoteDialog } from "@/components/note-group-dialogs";
+import { ProjectBadge } from "@/components/project-badge";
+import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { WorkspaceSwitch, type WorkspaceView } from "@/components/workspace-nav";
 import { childrenByParent, rootPages } from "@/lib/note-tree";
 import { useExpandedPages } from "@/lib/use-expanded-pages";
 import { rowName } from "@/lib/view-transition";
-import type { NoteGroupSummary, NotePageSummary } from "@/types/notes";
+import type { ChatProjectSummary } from "@/types/chat";
+import type { NotePageSummary } from "@/types/notes";
+import "@/components/project-hub.css";
 import { useI18n } from "@/components/i18n-provider";
 import { isDataSaverConnection, isTouchPrimaryDevice, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
 import { preloadPageEditor } from "@/lib/preload-editor";
@@ -32,11 +36,11 @@ import {
 // Notes のホーム: 作成済みのページをプロジェクトごと（種類は混ぜる）と、プロジェクトなしは種類ごとの分区（サイドバーと同じ、#168）に並べて、
 // 押したものを開く。ページが 0 件のときは呼び出し側が空状態を出す。
 // パソコン幅（640px 以上）では、上にあいさつ・クイック作成デッキ・「最近編集したページ」のカード（すべての種類、種類のアイコン付き）を出す。
-export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch, onCancelPrefetch, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, onMoveNote, onCreateGroup, onReorder, onMoveToPage }: {
+export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetch, onCancelPrefetch, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, onMoveNote, onCreateProject, onOpenProject, onReorder, onMoveToPage }: {
   onMoveToPage: (pageId: string, parentId: string) => Promise<unknown>;
   pages: NotePageSummary[];
   onReorder:(move:ReorderRequest)=>Promise<unknown>;
-  groups: NoteGroupSummary[];
+  projects: ChatProjectSummary[];
   groupError: string;
   busy: boolean;
   onOpen: (id: string) => void;
@@ -51,7 +55,8 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   onImport?: (files: File[]) => void;
   onWorkspaceChange: (view: WorkspaceView) => void;
   onMoveNote: (pageId: string, groupId: string | null) => Promise<unknown>;
-  onCreateGroup: (name: string) => Promise<NoteGroupSummary | null>;
+  onCreateProject: (payload: ProjectEditorPayload) => Promise<ChatProjectSummary | null>;
+  onOpenProject?: (projectId: string) => void;
 }) {
   const { t, tag, locale } = useI18n();
   const plusMenuId = useId();
@@ -62,7 +67,7 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   const [recentScroll, setRecentScroll] = useState({ prev: false, next: false });
   const [filterFade, setFilterFade] = useState(false);
   const [moving, setMoving] = useState<NotePageSummary | null>(null);
-  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [creatingProject, setCreatingProject] = useState(false);
   const [plusMenu, setPlusMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [moreMenu, setMoreMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [kindFilter, setKindFilter] = useState<PageKind | null>(null);
@@ -140,16 +145,16 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
   const relative = new Intl.RelativeTimeFormat(tag, { numeric: "auto" });
   const children = childrenByParent(pages);
   const roots = rootPages(pages);
-  const sections = workspaceSections(pages, groups, kinds);
+  const sections = workspaceSections(pages, projects, kinds);
   const sectionOf = new Map(sections.flatMap((section) => section.roots.map((page) => [page.id, section] as const)));
-  const groupIds = new Set(groups.map((group) => group.id));
+  const projectIds = new Set(projects.map((project) => project.id));
   const favorites = pages.filter((page) => page.favoritedAt).sort((a, b) => (a.favoritedAt ?? "").localeCompare(b.favoritedAt ?? ""));
   const [expanded, toggleExpanded] = useExpandedPages();
   const ids = new Set(pages.map((page) => page.id));
   const visibleFavorites = favorites.filter(matchesFilter);
   // プロジェクトなしの最上位は、同じ分区の中だけで動かす。
   const siblingIds = (page: NotePageSummary) => sectionOf.get(page.id)?.roots.map((item) => item.id) ?? (children.get(page.parentId && ids.has(page.parentId) ? page.parentId : null) ?? [])
-    .filter((item) => item.groupId === page.groupId).map((item) => item.id);
+    .filter((item) => pageProjectId(item) === pageProjectId(page)).map((item) => item.id);
 
   const item = (page: NotePageSummary, { showKindTag = false, flat = false }: { showKindTag?: boolean; flat?: boolean } = {}) => {
     const kids = children.get(page.id) ?? [];
@@ -194,27 +199,27 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
     </li>;
   };
 
-  const visibleGroups = activeFilter
-    ? groups
-        .map((group) => {
-          const members = pages.filter((page) => page.groupId === group.id && matchesFilter(page));
-          return { group, members, total: members.length };
+  const visibleProjects = activeFilter
+    ? projects
+        .map((project) => {
+          const members = pages.filter((page) => pageProjectId(page) === project.id && matchesFilter(page));
+          return { project, members, total: members.length };
         })
         .filter(({ members }) => members.length > 0)
-    : groups.map((group) => ({
-        group,
-        members: roots.filter((page) => page.groupId === group.id),
-        total: pages.filter((page) => page.groupId === group.id).length,
+    : projects.map((project) => ({
+        project,
+        members: roots.filter((page) => pageProjectId(page) === project.id),
+        total: pages.filter((page) => pageProjectId(page) === project.id).length,
       }));
 
   const ungroupedFiltered = activeFilter
-    ? pages.filter((page) => (!page.groupId || !groupIds.has(page.groupId)) && matchesFilter(page))
+    ? pages.filter((page) => (!pageProjectId(page) || !projectIds.has(pageProjectId(page)!)) && matchesFilter(page))
     : [];
   const visibleSections = activeFilter
     ? (ungroupedFiltered.length > 0 ? [{ kind: activeFilter, roots: ungroupedFiltered, count: ungroupedFiltered.length }] : [])
     : sections.filter((section) => section.roots.length > 0);
 
-  const filterEmpty = activeFilter !== null && visibleFavorites.length === 0 && visibleGroups.length === 0 && visibleSections.length === 0;
+  const filterEmpty = activeFilter !== null && visibleFavorites.length === 0 && visibleProjects.length === 0 && visibleSections.length === 0;
 
   return (
     <div className="notes-column notes-home" data-reorder-list>
@@ -279,7 +284,7 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
           </button>
         </div>
         <div className="ws-home-utils">
-          <button type="button" className="ws-util-pill" disabled={busy} onClick={() => setCreatingGroup(true)}>
+          <button type="button" className="ws-util-pill" disabled={busy} onClick={() => setCreatingProject(true)}>
             <FolderPlus size={14} aria-hidden="true" /><span>{t("New project")}</span>
           </button>
           {showImportMarkdown && (
@@ -340,7 +345,7 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
             aria-haspopup="dialog"
             onClick={() => {
               closeMoreMenu();
-              setCreatingGroup(true);
+              setCreatingProject(true);
             }}
           >
             <FolderPlus size={16} aria-hidden="true" />
@@ -492,11 +497,25 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
         })}</ul>
       </section>}
 
-      {visibleGroups.map((entry) => (
-          <section key={entry.group.id} className="ws-home-section-block">
-            <h2 className="notes-home-group" data-note-group-drop={entry.group.id}>
-              <Folder size={13.5} aria-hidden="true" />
-              <span>{entry.group.name}</span>
+      {visibleProjects.map((entry) => (
+          <section key={entry.project.id} className="ws-home-section-block">
+            <h2 className="notes-home-group" data-note-group-drop={entry.project.id}>
+              {onOpenProject ? (
+                <button
+                  type="button"
+                  className="inline-flex min-w-0 items-center gap-1.5 hover:text-[var(--nf-ink)]"
+                  onClick={() => onOpenProject(entry.project.id)}
+                >
+                  <ProjectBadge icon={entry.project.icon} color={entry.project.color} size="xs" />
+                  <span className="truncate">{entry.project.name}</span>
+                </button>
+              ) : (
+                <>
+                  <ProjectBadge icon={entry.project.icon} color={entry.project.color} size="xs" />
+                  <span className="truncate">{entry.project.name}</span>
+                </>
+              )}
+              {entry.project.pinned && <Pin size={11.5} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />}
               <span className="ws-count-pill">{entry.total}</span>
             </h2>
             {entry.members.length
@@ -515,7 +534,7 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
                 <span>{t(PAGE_KIND_SECTION_LABELS[section.kind])}</span>
                 <span className="ws-count-pill">{section.count}</span>
               </h2>
-            : groups.length > 0 && <h2 className="notes-home-group" data-note-group-drop="" data-drop-kind={section.kind}>
+            : projects.length > 0 && <h2 className="notes-home-group" data-note-group-drop="" data-drop-kind={section.kind}>
                 <span>{t("No project")}</span>
                 <span className="ws-count-pill">{section.count}</span>
               </h2>}
@@ -527,10 +546,14 @@ export function NotesHome({ pages, groups, groupError, busy, onOpen, onPrefetch,
         <p className="notes-home-empty ws-home-empty-card">{t("No matching pages.")}</p>
       )}
 
-      {moving && <MoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} groups={groups} error={groupError}
-        onMove={onMoveNote} onCreateGroup={onCreateGroup} onClose={() => setMoving(null)} pages={pages} onMoveToPage={onMoveToPage} />}
-      {creatingGroup && <GroupNameDialog title={t("New project")} submitLabel={t("Create")} error={groupError} onClose={() => setCreatingGroup(false)}
-        onSubmit={async (name) => Boolean(await onCreateGroup(name))} />}
+      {moving && <MoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} projects={projects} error={groupError}
+        onMove={onMoveNote} onCreateProject={(name) => onCreateProject({ name, description: null, icon: "folder", color: "blue" })} onClose={() => setMoving(null)} pages={pages} onMoveToPage={onMoveToPage} />}
+      {creatingProject && (
+        <ProjectEditorDialog
+          onClose={() => setCreatingProject(false)}
+          onSave={async (payload) => Boolean(await onCreateProject(payload))}
+        />
+      )}
     </div>
   );
 }

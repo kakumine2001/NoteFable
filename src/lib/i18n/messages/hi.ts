@@ -1458,4 +1458,13 @@ export const hi: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "{chats} चैट · {knowledge} स्रोत",
   "No matching projects.": "कोई मिलता-जुलता प्रोजेक्ट नहीं मिला।",
   "Create a project to organize chats, instructions, and files.": "चैट, निर्देश और फ़ाइलों को व्यवस्थित करने के लिए एक प्रोजेक्ट बनाएँ।",
+  "Open project": "प्रोजेक्ट खोलें",
+  "Uploaded files": "अपलोड की गई फ़ाइलें",
+  "Pages in this project": "इस प्रोजेक्ट के पेज",
+  "Included automatically": "अपने-आप शामिल",
+  "Linked from Workspace": "वर्कस्पेस से लिंक किए गए",
+  "Always included": "हमेशा शामिल",
+  "In this project": "इस प्रोजेक्ट में",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "इस प्रोजेक्ट के पेज पहले से ही अपने-आप शामिल होते हैं। हमेशा सबसे पहले शामिल करने के लिए अधिकतम {max} पेज चुनें।",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "फ़ाइलें अपलोड करें, इस प्रोजेक्ट में पेज बनाएँ, या वर्कस्पेस पेज लिंक करें ताकि यहाँ की हर चैट उनका संदर्भ ले सके।",
 };

@@ -1459,4 +1459,13 @@ export const ja: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "チャット{chats}件 · 資料{knowledge}件",
   "No matching projects.": "一致するプロジェクトはありません。",
   "Create a project to organize chats, instructions, and files.": "プロジェクトを作成して、チャット・指示・ファイルを整理しましょう。",
+  "Open project": "プロジェクトを開く",
+  "Uploaded files": "アップロードしたファイル",
+  "Pages in this project": "このプロジェクトのページ",
+  "Included automatically": "自動で参照",
+  "Linked from Workspace": "ワークスペースからリンク",
+  "Always included": "常に優先",
+  "In this project": "このプロジェクト内",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "このプロジェクト内のページはすでに自動で参照されます。常に先頭に含めたいページを最大 {max} 件まで選べます。",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "ファイルをアップロードするか、このプロジェクトにページを作成・ワークスペースからリンクすると、すべてのチャットで参照できます。",
 };

@@ -1458,4 +1458,13 @@ export const id: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "{chats} chat · {knowledge} referensi",
   "No matching projects.": "Tidak ada proyek yang cocok.",
   "Create a project to organize chats, instructions, and files.": "Buat proyek untuk mengatur chat, instruksi, dan file.",
+  "Open project": "Buka proyek",
+  "Uploaded files": "File yang diunggah",
+  "Pages in this project": "Halaman di proyek ini",
+  "Included automatically": "Disertakan otomatis",
+  "Linked from Workspace": "Ditautkan dari Ruang kerja",
+  "Always included": "Selalu disertakan",
+  "In this project": "Di proyek ini",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "Halaman di proyek ini sudah disertakan secara otomatis. Pilih hingga {max} halaman agar selalu disertakan lebih dulu.",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "Unggah file, buat halaman di proyek ini, atau tautkan halaman Ruang kerja agar setiap chat di sini dapat merujuknya.",
 };

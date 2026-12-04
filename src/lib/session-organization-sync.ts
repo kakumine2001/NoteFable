@@ -1,4 +1,4 @@
-import type { ChatProjectSummary, Session } from "@/types/chat";
+import type { ChatProjectDetail, ChatProjectSummary, Session } from "@/types/chat";
 type Changes = Partial<Pick<Session, "title" | "pinned" | "projectId" | "position">>;
 // A refresh started before a confirmed edit must not restore old metadata or deleted rows.
 export class SessionOrganizationSync {
@@ -22,20 +22,80 @@ export class SessionOrganizationSync {
   }
 }
 
+// チャットとワークスペースで共通の並び順：ピン留め先頭 → position 昇順（同値は既存順を維持）。
+export function sortProjects<T extends { pinned?: boolean; position?: number }>(projects: readonly T[]): T[] {
+  return [...projects].sort(
+    (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (a.position ?? 0) - (b.position ?? 0),
+  );
+}
+
+// プロジェクト一覧カードやタブ読み込み前に使う、ファイル + 重複排除済みページ数。
+export function projectKnowledgeCount(project: {
+  fileCount?: number;
+  pageCount?: number;
+  noteCount?: number;
+  knowledgeCount?: number;
+}): number {
+  if (typeof project.knowledgeCount === "number") return project.knowledgeCount;
+  return (project.fileCount ?? 0) + (project.pageCount ?? 0) + (project.noteCount ?? 0);
+}
+
+// プロジェクト詳細の知識タブ用：ファイル・プロジェクト内ページ・外部リンクページを重複排除して分類する。
+export function projectDetailKnowledge(detail: Pick<ChatProjectDetail, "files" | "pages" | "notes">) {
+  const files = detail.files ?? [];
+  const inProjectPages = detail.pages ?? [];
+  const inProjectIds = new Set(inProjectPages.map((page) => page.id));
+  const linkedPageIds = new Set(detail.notes.map((note) => note.id));
+  const externalLinkedPages = detail.notes.filter((note) => !inProjectIds.has(note.id) && !note.inProject);
+  return {
+    files,
+    inProjectPages,
+    linkedPageIds,
+    externalLinkedPages,
+    knowledgeCount: files.length + inProjectPages.length + externalLinkedPages.length,
+  };
+}
+
 // チャットプロジェクトの一覧に載せる情報。件数・指示の有無・アイコン・色・ピン留めなどサーバーが返したものを丸ごと保持する。
 type Project = Partial<ChatProjectSummary> & { id: string; name: string };
+type ProjectOrderEdit = { position: number; pinned?: boolean; sequence: number };
 export class ChatProjectSync {
   private sequence=0;
   private edits=new Map<string,{project: Project | null; sequence: number}>();
+  private orderEdits=new Map<string, ProjectOrderEdit>();
   mark() { return this.sequence; }
-  saved(project: Project) { this.edits.set(project.id,{project,sequence:++this.sequence}); }
-  removed(id: string) { this.edits.set(id,{project:null,sequence:++this.sequence}); }
+  saved(project: Project) {
+    const sequence = ++this.sequence;
+    this.edits.set(project.id,{project,sequence});
+  }
+  removed(id: string) {
+    const sequence = ++this.sequence;
+    this.edits.set(id,{project:null,sequence});
+    this.orderEdits.delete(id);
+  }
+  reordered(items: Array<{ id: string; position: number; pinned?: boolean }>) {
+    const sequence = ++this.sequence;
+    for (const item of items) {
+      this.orderEdits.set(item.id, { position: item.position, ...(item.pinned !== undefined ? { pinned: item.pinned } : {}), sequence });
+    }
+  }
   reconcile(projects: Project[], started: number) {
     const result=new Map(projects.map(project=>[project.id,project]));
     for(const [id,edit] of this.edits) if(edit.sequence>started) {
       if(edit.project) result.set(id,edit.project); else result.delete(id);
     }
-    return [...result.values()];
+    for(const [id,order] of this.orderEdits) if(order.sequence>started) {
+      const existing = result.get(id);
+      if (!existing) continue;
+      const edit = this.edits.get(id);
+      const newerEdit = Boolean(edit && edit.sequence > order.sequence);
+      result.set(id, {
+        ...existing,
+        ...(newerEdit && existing.position !== undefined ? {} : { position: order.position }),
+        ...(!newerEdit && order.pinned !== undefined ? { pinned: order.pinned } : {}),
+      });
+    }
+    return sortProjects([...result.values()]);
   }
 }
 

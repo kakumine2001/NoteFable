@@ -1458,4 +1458,13 @@ export const ptBR: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "{chats} chats · {knowledge} itens de conhecimento",
   "No matching projects.": "Nenhum projeto correspondente.",
   "Create a project to organize chats, instructions, and files.": "Crie um projeto para organizar chats, instruções e arquivos.",
+  "Open project": "Abrir projeto",
+  "Uploaded files": "Arquivos enviados",
+  "Pages in this project": "Páginas neste projeto",
+  "Included automatically": "Incluídas automaticamente",
+  "Linked from Workspace": "Vinculadas do Espaço",
+  "Always included": "Sempre incluída",
+  "In this project": "Neste projeto",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "As páginas deste projeto já são incluídas automaticamente. Selecione até {max} páginas para incluir sempre primeiro.",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "Envie arquivos, crie páginas neste projeto ou vincule páginas do Espaço para que cada chat possa consultá-las.",
 };

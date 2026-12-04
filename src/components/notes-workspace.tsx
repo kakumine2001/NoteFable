@@ -17,7 +17,9 @@ import { NotePageHeader } from "@/components/note-page-header";
 import { NewPageButtons, NotesHome } from "@/components/notes-home";
 import { WorkspaceAiEntry } from "@/components/ai-generate-panel";
 import type { AiGenerateKind } from "@/lib/ai-generate";
+import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { WorkspaceSwitch, type WorkspaceView } from "@/components/workspace-nav";
+import type { ChatProjectSummary } from "@/types/chat";
 import { applyCanvasEditorChange, type useNotePages } from "@/lib/use-note-pages";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { localizeSystemText } from "@/lib/i18n/translate";
@@ -134,8 +136,11 @@ function NoteSaveWarnings({ notes }: { notes: ReturnType<typeof useNotePages> })
   </>;
 }
 
-export function NotesWorkspace({ notes, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, onAskSelectionInChat, onNativeOpenReveal }: {
+export function NotesWorkspace({ notes, projects = [], onCreateProject, onOpenProject, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, onAskSelectionInChat, onNativeOpenReveal }: {
   notes: ReturnType<typeof useNotePages>;
+  projects?: ChatProjectSummary[];
+  onCreateProject?: (payload: ProjectEditorPayload) => Promise<ChatProjectSummary | null>;
+  onOpenProject?: (projectId: string) => void;
   listMode: boolean;
   // ノートの AI アシスタントが使うモデルと推論強度（チャットで選んでいるものと同じ）。
   model: string;
@@ -223,7 +228,7 @@ export function NotesWorkspace({ notes, listMode, model, reasoning, onModelChang
     }
   }, [activeId, loading, emptyPage, settings.locked]);
 
-  const hasItems = notes.pages.length > 0 || notes.groups.length > 0;
+  const hasItems = notes.pages.length > 0 || projects.length > 0;
   // 一覧が中身なしのあいだ（読み込み中・失敗・空）は、スマホの「聊天 / 笔记」切り替えを 1 つだけ出し続ける（消えない・作り直さない）。
   // 中身が届いて NotesHome の切り替えに替わるときは、切り替えにあったキーボードのフォーカスを新しい方の同じボタン（聊天 / 笔记）へ移す。
   // フォーカスしていたボタンの位置。切り替えの外なら null。
@@ -251,11 +256,12 @@ export function NotesWorkspace({ notes, listMode, model, reasoning, onModelChang
     {error && <div className="notes-column pt-6"><div className="notion-error" role="alert">{localizeSystemText(error, t)}<button type="button" className="notion-button ml-3" onClick={() => void notes.load()}>{t("Retry")}</button></div></div>}
     <NoteStorageLimitNotice embedded={embedded} />
     {actionError && <div className="notes-action-error notes-column pt-6"><div className="notion-error" role="alert">{localizeSystemText(actionError, t)}<button type="button" className="notion-button ml-3" onClick={notes.dismissActionError}>{t("Close")}</button></div></div>}
-    {listMode && (notes.pages.length > 0 || notes.groups.length > 0) ? (
-      <NotesHome pages={notes.pages} groups={notes.groups} groupError={notes.groupError} busy={busy} onOpen={onOpen}
+    {listMode && hasItems ? (
+      <NotesHome pages={notes.pages} projects={projects} groupError={notes.groupError} busy={busy} onOpen={onOpen}
         onPrefetch={notes.prefetch} onCancelPrefetch={notes.cancelPrefetch} onCreate={onCreate} onGenerate={onGenerate} onImportPptx={onImportPptx} onImport={onImport}
-        onWorkspaceChange={onWorkspaceChange} onReorder={notes.reorder} onMoveNote={notes.moveNote} onCreateGroup={notes.createGroup} onMoveToPage={notes.moveToPage} />
-    ) : loading && (!listMode || !(notes.pages.length || notes.groups.length)) ? <div className="notes-column pt-24"><p className="notes-loading">{listMode ? t("Loading pages…") : t("Loading page…")}</p></div>
+        onWorkspaceChange={onWorkspaceChange} onReorder={notes.reorder} onMoveNote={notes.moveNote}
+        onCreateProject={onCreateProject ?? (async () => null)} onOpenProject={onOpenProject} onMoveToPage={notes.moveToPage} />
+    ) : loading && (!listMode || !hasItems) ? <div className="notes-column pt-24"><p className="notes-loading">{listMode ? t("Loading pages…") : t("Loading page…")}</p></div>
     // ホワイトボード・スライドは種類ごとのエディター（canvas-editors.tsx）。エディターがまだ無い種類は読み取り専用の仮の画面
     // （ノートのエディター・AI ボタンは出さない。保存もしない）。
     : active && activeId && !listMode && isCanvasKind(activeKind) ? <>

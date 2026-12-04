@@ -2,14 +2,20 @@
 
 import { Check, FolderPlus } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { NoteGroupSummary, NotePageSummary } from "@/types/notes";
+import type { ChatProjectSummary } from "@/types/chat";
+import type { NotePageSummary } from "@/types/notes";
 import { MAX_NOTE_TITLE } from "@/lib/note-document";
+import { pageProjectId } from "@/lib/list-order";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import { childrenByParent, descendantIdsOf } from "@/lib/note-tree";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { ProjectBadge } from "@/components/project-badge";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import "@/components/project-hub.css";
+
+export type ProjectOption = Pick<ChatProjectSummary, "id" | "name" | "icon" | "color" | "pinned">;
 
 // 開いた瞬間にモーダルとして表示する <dialog>。Esc と端末の「戻る」で閉じる。
 // 「戻る」のシートとして登録するので、ドロワーの上で開いたときも閉じるのはこの小窓だけ（ドロワーは開いたまま）。
@@ -23,35 +29,6 @@ export function Modal({ label, busy = false, onClose, children }: { label: strin
   useBackToClose(true, close);
   useEffect(() => { ref.current?.showModal(); }, []);
   return <dialog ref={ref} onCancel={(event) => { event.preventDefault(); close(); }} aria-label={label} className="notes-dialog">{children}</dialog>;
-}
-
-export function GroupNameDialog({ title, initial = "", submitLabel, error, onSubmit, onClose }: {
-  title: string; initial?: string; submitLabel: string; error: string;
-  onSubmit: (name: string) => Promise<boolean>; onClose: () => void;
-}) {
-  const t = useT();
-  const [name, setName] = useState(initial);
-  const [busy, setBusy] = useState(false);
-  const [tried, setTried] = useState(false);
-  async function submit() {
-    setBusy(true);
-    setTried(true);
-    const ok = await onSubmit(name);
-    setBusy(false);
-    if (ok) onClose();
-  }
-  return <Modal label={title} busy={busy} onClose={onClose}>
-    <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <h2 className="text-base font-semibold">{title}</h2>
-      <input autoFocus value={name} maxLength={60} onChange={(event) => setName(event.target.value)} placeholder={t("Project name")}
-        className="notes-dialog-input" aria-label={t("Project name")} />
-      {tried && error && <p role="alert" className="mt-2 text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>}
-      <div className="mt-5 flex justify-end gap-2">
-        <button type="button" disabled={busy} className="notion-button" onClick={onClose}>{t("Cancel")}</button>
-        <button type="submit" disabled={busy || !name.trim()} className="notion-button notion-button-primary">{submitLabel}</button>
-      </div>
-    </form>
-  </Modal>;
 }
 
 export function RenamePageDialog({ page, error, onSubmit, onClose }: {
@@ -112,29 +89,33 @@ export function ConfirmDialog({ title, body, confirmLabel, error, onConfirm, onC
 }
 
 // 取り込む Markdown ファイルの入れ先を選ぶ。プロジェクトを 1 つでも作っている人にだけ出す。選んだ時点で取り込みが始まる。
-export function ImportTargetDialog({ groups, onChoose, onClose }: {
-  groups: NoteGroupSummary[]; onChoose: (groupId: string | null) => void; onClose: () => void;
+export function ImportTargetDialog({ projects, onChoose, onClose }: {
+  projects: readonly ProjectOption[]; onChoose: (projectId: string | null) => void; onClose: () => void;
 }) {
   const t = useT();
-  const options: { id: string | null; label: string }[] = [{ id: null, label: t("No project") }, ...groups.map((group) => ({ id: group.id, label: group.name }))];
   return <Modal label={t("Import to")} onClose={onClose}>
     <h2 className="text-base font-semibold">{t("Import to")}</h2>
     <div className="notes-import-targets mt-3 grid gap-0.5">
-      {options.map((option, index) => <button key={option.id ?? "none"} type="button" autoFocus={index === 0}
-        className="notes-dialog-option" onClick={() => onChoose(option.id)}>
-        <span className="truncate">{option.label}</span>
+      <button key="none" type="button" autoFocus className="notes-dialog-option" onClick={() => onChoose(null)}>
+        <span className="truncate">{t("No project")}</span>
+      </button>
+      {projects.map((project) => <button key={project.id} type="button" className="notes-dialog-option" onClick={() => onChoose(project.id)}>
+        <span className="flex min-w-0 items-center gap-2">
+          <ProjectBadge icon={project.icon} color={project.color} size="xs" />
+          <span className="truncate">{project.name}</span>
+        </span>
       </button>)}
     </div>
     <div className="mt-4 flex justify-end"><button type="button" className="notion-button" onClick={onClose}>{t("Cancel")}</button></div>
   </Modal>;
 }
 
-// ノートの移動先を選ぶ。「グループなし」か既存のグループ（その最上位へ）、その場で作った新しいグループ、
+// ページの移動先を選ぶ。「プロジェクトなし」か既存のプロジェクト（その最上位へ）、その場で作った新しいプロジェクト、
 // または別のページの中（Notion の「Move to」）。自分自身と自分のサブページの中へは移せないので候補に出さない。
-export function MoveNoteDialog({ page, groups, error, onMove, onCreateGroup, onClose, pages = [], onMoveToPage }: {
-  page: NotePageSummary; groups: NoteGroupSummary[]; error: string;
-  onMove: (pageId: string, groupId: string | null) => Promise<unknown>;
-  onCreateGroup: (name: string) => Promise<NoteGroupSummary | null>; onClose: () => void;
+export function MoveNoteDialog({ page, projects, error, onMove, onCreateProject, onClose, pages = [], onMoveToPage }: {
+  page: NotePageSummary; projects: readonly ProjectOption[]; error: string;
+  onMove: (pageId: string, projectId: string | null) => Promise<unknown>;
+  onCreateProject: (name: string) => Promise<ProjectOption | null>; onClose: () => void;
   pages?: NotePageSummary[];
   onMoveToPage?: (pageId: string, parentId: string) => Promise<unknown>;
 }) {
@@ -143,11 +124,14 @@ export function MoveNoteDialog({ page, groups, error, onMove, onCreateGroup, onC
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [tried, setTried] = useState(false);
+  const [localError, setLocalError] = useState("");
   const [filter, setFilter] = useState("");
+  const currentProjectId = pageProjectId(page);
   async function moveInto(parentId: string) {
     if (!onMoveToPage) return;
     setBusy(true);
     setTried(true);
+    setLocalError("");
     const ok = await onMoveToPage(page.id, parentId);
     setBusy(false);
     if (ok) onClose();
@@ -167,27 +151,42 @@ export function MoveNoteDialog({ page, groups, error, onMove, onCreateGroup, onC
   walk(null, 0);
   const query = filter.trim().toLocaleLowerCase();
   const shown = query ? targets.filter((target) => target.page.title.toLocaleLowerCase().includes(query)).map((target) => ({ ...target, depth: 0 })) : targets;
-  async function move(groupId: string | null) {
+  async function move(projectId: string | null) {
     setBusy(true);
     setTried(true);
-    const ok = await onMove(page.id, groupId);
+    setLocalError("");
+    const ok = await onMove(page.id, projectId);
     setBusy(false);
     if (ok) onClose();
   }
   async function createAndMove() {
     setBusy(true);
     setTried(true);
-    const group = await onCreateGroup(name);
-    setBusy(false);
-    if (group) await move(group.id);
+    setLocalError("");
+    try {
+      const project = await onCreateProject(name);
+      setBusy(false);
+      if (project) await move(project.id);
+    } catch (caught) {
+      setBusy(false);
+      setLocalError(caught instanceof Error ? caught.message : "");
+    }
   }
-  const options: { id: string | null; label: string }[] = [{ id: null, label: t("No project") }, ...groups.map((group) => ({ id: group.id, label: group.name }))];
+  const shownError = localError || error;
   return <Modal label={t("Move page")} busy={busy} onClose={onClose}>
     <h2 className="text-base font-semibold">{t("Move “{title}” to", { title: page.title })}</h2>
     <div className="mt-3 grid gap-0.5" role="radiogroup" aria-label={t("Project")}>
-      {options.map((option) => <button key={option.id ?? "none"} type="button" role="radio" aria-checked={!page.parentId && page.groupId === option.id}
-        disabled={busy} className="notes-dialog-option" onClick={() => void move(option.id)}>
-        <span className="truncate">{option.label}</span>{!page.parentId && page.groupId === option.id && <Check size={16} />}
+      <button key="none" type="button" role="radio" aria-checked={!page.parentId && currentProjectId === null}
+        disabled={busy} className="notes-dialog-option" onClick={() => void move(null)}>
+        <span className="truncate">{t("No project")}</span>{!page.parentId && currentProjectId === null && <Check size={16} />}
+      </button>
+      {projects.map((project) => <button key={project.id} type="button" role="radio" aria-checked={!page.parentId && currentProjectId === project.id}
+        disabled={busy} className="notes-dialog-option" onClick={() => void move(project.id)}>
+        <span className="flex min-w-0 items-center gap-2">
+          <ProjectBadge icon={project.icon} color={project.color} size="xs" />
+          <span className="truncate">{project.name}</span>
+        </span>
+        {!page.parentId && currentProjectId === project.id && <Check size={16} />}
       </button>)}
     </div>
     {creating ? <form className="mt-3" onSubmit={(event) => { event.preventDefault(); void createAndMove(); }}>
@@ -210,7 +209,7 @@ export function MoveNoteDialog({ page, groups, error, onMove, onCreateGroup, onC
         {!shown.length && <p className="px-3 py-2 text-sm text-[var(--notion-muted)]">{t("No matching pages.")}</p>}
       </div>
     </>}
-    {tried && error && <p role="alert" className="mt-2 text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>}
+    {tried && shownError && <p role="alert" className="mt-2 text-sm text-[#b91c1c]">{localizeSystemText(shownError, t)}</p>}
     <div className="mt-4 flex justify-end"><button type="button" disabled={busy} className="notion-button" onClick={onClose}>{t("Close")}</button></div>
   </Modal>;
 }

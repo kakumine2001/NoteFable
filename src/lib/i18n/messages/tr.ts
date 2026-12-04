@@ -1458,4 +1458,13 @@ export const tr: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "{chats} sohbet · {knowledge} kaynak",
   "No matching projects.": "Eşleşen proje yok.",
   "Create a project to organize chats, instructions, and files.": "Sohbetleri, talimatları ve dosyaları düzenlemek için bir proje oluşturun.",
+  "Open project": "Projeyi aç",
+  "Uploaded files": "Yüklenen dosyalar",
+  "Pages in this project": "Bu projedeki sayfalar",
+  "Included automatically": "Otomatik dahil",
+  "Linked from Workspace": "Çalışma alanından bağlı",
+  "Always included": "Her zaman dahil",
+  "In this project": "Bu projede",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "Bu projedeki sayfalar zaten otomatik olarak dahil edilir. Her zaman ilk olarak dahil edilmesi için en fazla {max} sayfa seçin.",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "Buradaki her sohbetin başvurabilmesi için dosya yükleyin, bu projede sayfa oluşturun veya Çalışma alanı sayfalarını bağlayın.",
 };

@@ -1458,4 +1458,13 @@ export const th: Record<string, string> = {
   "{chats} chats · {knowledge} knowledge": "{chats} แชท · {knowledge} คลังข้อมูล",
   "No matching projects.": "ไม่พบโปรเจกต์ที่ตรงกัน",
   "Create a project to organize chats, instructions, and files.": "สร้างโปรเจกต์เพื่อจัดระเบียบแชท คำสั่ง และไฟล์",
+  "Open project": "เปิดโปรเจกต์",
+  "Uploaded files": "ไฟล์ที่อัปโหลด",
+  "Pages in this project": "หน้าในโปรเจกต์นี้",
+  "Included automatically": "รวมไว้ให้อัตโนมัติ",
+  "Linked from Workspace": "ลิงก์จากพื้นที่ทำงาน",
+  "Always included": "รวมไว้ก่อนเสมอ",
+  "In this project": "อยู่ในโปรเจกต์นี้",
+  "Pages in this project are already included automatically. Select up to {max} pages to always include first.": "หน้าในโปรเจกต์นี้ถูกรวมไว้ให้อัตโนมัติอยู่แล้ว เลือกได้สูงสุด {max} หน้าเพื่อให้รวมไว้ก่อนเสมอ",
+  "Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.": "อัปโหลดไฟล์ สร้างหน้าในโปรเจกต์นี้ หรือลิงก์หน้าจากพื้นที่ทำงานเพื่อให้ทุกแชตที่นี่ใช้อ้างอิงได้",
 };
