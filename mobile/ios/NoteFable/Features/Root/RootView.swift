@@ -136,6 +136,7 @@ struct RootView: View {
             AiConsentSheet()
         }
         .nfOverlayHost()
+        .imageViewerPresenter()
         // 提示条按当前标签页量到的底部遮挡（标签栏 + 悬浮底栏）摆放，宽屏常驻侧栏展开时在详情栏中水平居中；全屏向导盖住整窗时不偏移。
         .toastHost(
             tabBarVisible: !hideTabBar,

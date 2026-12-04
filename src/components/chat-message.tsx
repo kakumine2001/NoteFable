@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { Download, ImagePlus, Paperclip } from "lucide-react";
 import { memo, useState } from "react";
+import { ImageViewer, type ViewerImage } from "@/components/image-viewer";
 import { AnswerActions, ReportAnswerButton, isSavedMessageId } from "@/components/answer-actions";
 import { UserMessageEditor, UserTurnActions, VersionNav, type TurnActions } from "@/components/turn-actions";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
@@ -89,6 +90,7 @@ export const ChatMessage = memo(function ChatMessage({
   const t = useT();
   // 自分の発言をその場で書き直している間。断られた書き直しが戻ってきたときは、開いた状態から始める。
   const [editing, setEditing] = useState(editDraft !== undefined);
+  const [viewerState, setViewerState] = useState<{ image: ViewerImage; opener: HTMLElement | null } | null>(null);
   const { options: modelOptions } = useModels();
   // メッセージの役割ごとに表示密度を変える。
   // ユーザー発言は短い吹き出し、アシスタント発言は Markdown・コード・生成画像を扱うため横幅を広く取る。
@@ -167,18 +169,36 @@ export const ChatMessage = memo(function ChatMessage({
         {message.role === "ASSISTANT" ? (
           <div className="markdown-body">
             {hasGeneratedImages && (
-              // 画像生成モードの結果。本文とは別に、ダウンロード可能な画像として表示する。
+              // 画像生成モードの結果。本文とは別に、タップで拡大表示・ダウンロード可能な画像として表示する。
               <div className="generated-image-grid">
                 {generatedImages.map((image) => (
                   <div key={image.id} className="generated-image-shell">
-                    <Image
-                      src={image.dataUrl}
-                      alt={t("Generated image")}
-                      width={1024}
-                      height={1024}
-                      unoptimized
-                      className="generated-image"
-                    />
+                    <button
+                      type="button"
+                      className="generated-image-trigger"
+                      aria-label={t("Open image")}
+                      onClick={(event) =>
+                        setViewerState({
+                          image: {
+                            id: image.id,
+                            src: image.dataUrl,
+                            alt: t("Generated image"),
+                            mimeType: image.mimeType,
+                            downloadName: `notefable-${image.id}.png`,
+                          },
+                          opener: event.currentTarget,
+                        })
+                      }
+                    >
+                      <Image
+                        src={image.dataUrl}
+                        alt={t("Generated image")}
+                        width={1024}
+                        height={1024}
+                        unoptimized
+                        className="generated-image"
+                      />
+                    </button>
                     <a
                       href={image.dataUrl}
                       download={`notefable-${image.id}.png`}
@@ -186,7 +206,9 @@ export const ChatMessage = memo(function ChatMessage({
                       aria-label={t("Download image")}
                       title={t("Download")}
                     >
-                      <Download size={20} />
+                      <span className="generated-image-download-circle" aria-hidden="true">
+                        <Download size={20} />
+                      </span>
                     </a>
                   </div>
                 ))}
@@ -221,15 +243,34 @@ export const ChatMessage = memo(function ChatMessage({
                     const imageUrl = attachment.previewUrl ?? attachment.dataUrl;
 
                     return imageUrl ? (
-                      <Image
+                      <button
                         key={attachment.id}
-                        src={imageUrl}
-                        alt={attachment.filename}
-                        width={144}
-                        height={144}
-                        unoptimized
-                        className="h-32 w-32 rounded object-cover"
-                      />
+                        type="button"
+                        className="user-image-thumb-trigger"
+                        aria-label={t("Open image")}
+                        title={attachment.filename}
+                        onClick={(event) =>
+                          setViewerState({
+                            image: {
+                              id: attachment.id,
+                              src: imageUrl,
+                              alt: attachment.filename || t("Image"),
+                              mimeType: attachment.mimeType,
+                              downloadName: attachment.filename || `notefable-${attachment.id}.png`,
+                            },
+                            opener: event.currentTarget,
+                          })
+                        }
+                      >
+                        <Image
+                          src={imageUrl}
+                          alt={attachment.filename}
+                          width={144}
+                          height={144}
+                          unoptimized
+                          className="h-32 w-32 rounded object-cover"
+                        />
+                      </button>
                     ) : null;
                   })}
               </div>
@@ -302,6 +343,13 @@ export const ChatMessage = memo(function ChatMessage({
             onEdit={() => setEditing(true)} onShowVersion={actions.showVersion} />
         )}
       </div>
+      {viewerState && (
+        <ImageViewer
+          image={viewerState.image}
+          returnFocusTo={viewerState.opener}
+          onClose={() => setViewerState(null)}
+        />
+      )}
     </article>
   );
 }, areChatMessagePropsEqual);

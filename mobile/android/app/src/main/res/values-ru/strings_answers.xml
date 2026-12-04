@@ -62,6 +62,7 @@
     <string name="answer_copied">Скопировано</string>
     <string name="answer_copy_failed">Не удалось скопировать. Выделите текст и скопируйте его вручную.</string>
     <string name="image_download">Скачать изображение</string>
+    <string name="image_open">Открыть изображение</string>
     <string name="generated_image">Сгенерированное изображение</string>
     <string name="ai_reply">Ответ ИИ</string>
     <string name="proposal_report">Пожаловаться на контент ИИ</string>

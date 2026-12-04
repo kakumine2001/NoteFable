@@ -282,6 +282,10 @@ final class FixtureLaunch {
             router.signInOpen = false
             try? await Task.sleep(for: .milliseconds(350))
         }
+        if router.viewingImage != nil {
+            router.closeImageViewer()
+            try? await Task.sleep(for: .milliseconds(300))
+        }
         let targetUsesNotes = target == .workspace || target == .workspaceDrawer || target == .workspaceScrolled || target == .storeWorkspace
             || Self.editorScenes.contains(target)
         let targetUsesSearch = (target == .search || target == .searchScrolled)
@@ -321,6 +325,39 @@ final class FixtureLaunch {
                     && !app.chat.state.messagesLoading
                     && !app.chat.state.messages.isEmpty
             }
+
+        case .chatImage:
+            router.selectTab(.chat)
+            app.chat.openSession(FixtureCatalog.IDs.imageSession)
+            return await poll(until: deadline) {
+                router.selectedTab == .chat
+                    && app.chat.state.activeSessionId == FixtureCatalog.IDs.imageSession
+                    && !app.chat.state.messagesLoading
+                    && app.chat.state.messages.contains { !$0.images.isEmpty }
+            }
+
+        case .chatImageViewer:
+            router.selectTab(.chat)
+            app.chat.openSession(FixtureCatalog.IDs.imageSession)
+            let loaded = await poll(until: deadline) {
+                router.selectedTab == .chat
+                    && app.chat.state.activeSessionId == FixtureCatalog.IDs.imageSession
+                    && !app.chat.state.messagesLoading
+                    && app.chat.state.messages.contains { !$0.images.isEmpty }
+            }
+            guard loaded,
+                  let image = app.chat.state.messages.first(where: { !$0.images.isEmpty })?.images.first
+            else { return false }
+            router.openImageViewer(
+                ViewerImage(
+                    id: image.id,
+                    dataUrl: image.dataUrl,
+                    mimeType: image.mimeType,
+                    alt: L("generated_image")
+                )
+            )
+            try? await Task.sleep(for: .milliseconds(350))
+            return router.viewingImage != nil
 
         case .chatStreaming:
             router.selectTab(.chat)

@@ -225,6 +225,7 @@ export const zh: Record<string, string> = {
   "Download": "下载",
   "Download conversation": "下载聊天",
   "Download image": "下载图片",
+  "Open image": "打开图片",
   "Downloading…": "正在下载…",
   "Drag image to reposition": "拖动图片调整位置",
   "Drag the photo to reposition it.": "拖动照片调整位置。",

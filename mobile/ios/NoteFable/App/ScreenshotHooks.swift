@@ -7,6 +7,8 @@ import Observation
 enum ScreenshotScene: String, CaseIterable, Sendable {
     case chatEmpty = "chat-empty"
     case chat
+    case chatImage = "chat-image"
+    case chatImageViewer = "chat-image-viewer"
     case chatStreaming = "chat-streaming"
     case chatComposer = "chat-composer"
     case chatKeyboard = "chat-keyboard"

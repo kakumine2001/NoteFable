@@ -62,6 +62,7 @@
     <string name="answer_copied">コピーしました</string>
     <string name="answer_copy_failed">コピーできませんでした。テキストを選択してコピーしてください。</string>
     <string name="image_download">画像をダウンロード</string>
+    <string name="image_open">画像を開く</string>
     <string name="generated_image">生成された画像</string>
     <string name="ai_reply">AIの返答</string>
     <string name="proposal_report">AI の内容を報告</string>

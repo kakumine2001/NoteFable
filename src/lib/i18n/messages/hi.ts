@@ -210,6 +210,7 @@ export const hi: Record<string, string> = {
   "Download": "डाउनलोड करें",
   "Download conversation": "बातचीत डाउनलोड करें",
   "Download image": "इमेज डाउनलोड करें",
+  "Open image": "इमेज खोलें",
   "Downloading…": "डाउनलोड हो रहा है…",
   "Drag image to reposition": "स्थिति बदलने के लिए इमेज को खींचें",
   "Drag the photo to reposition it.": "स्थिति बदलने के लिए फ़ोटो को खींचें।",

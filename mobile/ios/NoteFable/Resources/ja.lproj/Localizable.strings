@@ -265,6 +265,7 @@
 "answer_copied" = "コピーしました";
 "answer_copy_failed" = "コピーできませんでした。テキストを選択してコピーしてください。";
 "image_download" = "画像をダウンロード";
+"image_open" = "画像を開く";
 "generated_image" = "生成された画像";
 "ai_reply" = "AIの返答";
 "proposal_report" = "AI の内容を報告";

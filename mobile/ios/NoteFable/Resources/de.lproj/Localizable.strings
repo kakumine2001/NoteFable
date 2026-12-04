@@ -265,6 +265,7 @@
 "answer_copied" = "Kopiert";
 "answer_copy_failed" = "Kopieren fehlgeschlagen. Markiere stattdessen den Text und kopiere ihn manuell.";
 "image_download" = "Bild herunterladen";
+"image_open" = "Bild öffnen";
 "generated_image" = "Erstelltes Bild";
 "ai_reply" = "KI-Antwort";
 "proposal_report" = "KI-Inhalt melden";

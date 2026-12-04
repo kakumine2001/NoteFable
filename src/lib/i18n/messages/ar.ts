@@ -210,6 +210,7 @@ export const ar: Record<string, string> = {
   "Download": "تنزيل",
   "Download conversation": "تنزيل المحادثة",
   "Download image": "تنزيل الصورة",
+  "Open image": "فتح الصورة",
   "Downloading…": "جارٍ التنزيل…",
   "Drag image to reposition": "اسحب الصورة لضبط موضعها",
   "Drag the photo to reposition it.": "اسحب الصورة لضبط موضعها.",

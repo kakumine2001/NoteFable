@@ -1000,6 +1000,7 @@ export const zhHant: Record<string, string> = {
   "Open NoteFable": "開啟 NoteFable",
   "Open NoteFable and ask a question": "開啟 NoteFable，開始提問",
   "Open a page beside this chat to read and edit while talking with AI.": "在聊天旁邊開啟一個頁面，邊和 AI 對話邊閱讀、編輯。",
+  "Open image": "開啟圖片",
   "Open in full view": "在完整檢視中開啟",
   "Open it and start. Your chats and Workspace are tied to this browser.": "開啟就能用。聊天和工作區會記在當前瀏覽器名下。",
   "Open link": "開啟連結",

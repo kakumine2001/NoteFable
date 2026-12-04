@@ -147,6 +147,13 @@ sequenceDiagram
 
 该 API 先检查当前用户归属，再签发单张图片的短时读取权限。Blob 模式下浏览器会看到签名后的读取 URL，但拿不到 Blob 写入密钥或其他图片的访问权限；本地模式直接返回文件字节。
 
+### 聊天图片卡片与全屏查看器（Web / Android / iOS）
+
+生成图片卡片（`chat-message.tsx`、Android `AssistantTurn.kt`、iOS `GeneratedImages.swift`）和“生成中”占位卡片三端统一为 16 圆角、极淡内细线（浅色 `rgba(15,23,42,.06)` / 深色 `rgba(255,255,255,.10)`）与浅色 `#fcfcfc` 加载底；右下角保存按钮为 36 圆形（Web / Android 暗色半透明 + 白色 20 图标、无阴影，桌面 40 / 触控 44 命中区、视觉距底与行尾 12；iOS 同位置尺寸并沿用应用玻璃/材质规范），点击保存不触发查看器。点击整张生成图片或用户消息里的图片附件缩略图，打开全屏图片查看器（`data:` 与 `/api/attachments/<id>/image` 及发送中的本机预览地址均支持）：
+
+- **Web 桌面端（`>= 640px`，`src/components/image-viewer.tsx`、`src/lib/image-viewer.ts`）**：Portal 渲染的半透明毛玻璃浮层（浅色 `rgba(252,252,252,.82)` / 深色 `rgba(24,24,24,.82)` + 16px 模糊），居中显示 16 圆角带轻阴影的图片；右上角浮动 36px 胶囊/圆形控制组（缩放胶囊 `− / 相对原图百分比（点按复位适应屏幕） / +`，范围 1× 适应屏幕至原图 400% 或 5× 适应屏幕取大者；下载；支持 `navigator.canShare({ files })` 时显示带图标的分享；关闭）。Ctrl/⌘ + 滚轮与触控板捏合围绕指针缩放且拦截浏览器页面缩放，普通滚轮仅在放大时平移，支持拖拽平移、双击 1× ↔ 2.5×、`+`/`-`/`0`/方向键、Esc、浏览器返回（`useBackToClose`）、点击空白背景关闭、焦点锁定与关闭后焦点回到原图按钮；200ms 打开 / 150ms 关闭过渡（尊重 `prefers-reduced-motion`）。
+- **Web 手机端（`< 640px`）、Android（`ui/ImageViewerDialog.kt` + `ui/ImageViewerMath.kt`）、iOS（`Features/Chat/Answer/ImageViewer.swift` + `Core/Chat/ImageViewerLogic.swift`）**：纯黑不透明全屏背景、直角居中原图、安全区顶部浮动控制栏（行首关闭圆钮，行尾保存圆钮 + 白色“分享”胶囊，RTL 自动镜像）；支持 1×–5× 双指捏合、双击 1× ↔ 2.5×、放大平移与 1× 下滑关闭（Android 支持上下纵滑关闭）。Android 用 FileProvider（`attachments/share/`）分享原图字节并复用 `rememberImageSaver`；iOS 用 `.overFullScreen` `UIViewController` + 浅色状态栏 + `UIScrollView` 原生缩放回弹与不冲突的下滑关闭，`UIActivityViewController` 分享原图字节文件（iPad 锚定在分享按钮）并复用 `GeneratedImageSaver.save`。
+
 ## 设置里的图标
 
 设置里的“图标”（7 个预设 AI 角色或上传的图片）和上面两条流程无关，不发给模型。上传的图片在端末上居中裁成正方形、缩到 96×96、存成 PNG 的 data URL（网页 `imageFileToIcon`，Android / iOS 同样），每个端末先存在本机（网页 `localStorage` 的 `notefable:app-icon`、Android `SharedPreferences`、iOS `UserDefaults`），所以离线和未登录也能用。

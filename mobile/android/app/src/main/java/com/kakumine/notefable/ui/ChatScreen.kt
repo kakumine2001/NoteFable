@@ -184,6 +184,8 @@ fun ChatScreen(
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
     var attachOpen by rememberSaveable { mutableStateOf(false) }
     var pagesOpen by rememberSaveable { mutableStateOf(false) }
+    var viewingImage by remember { mutableStateOf<ViewerImage?>(null) }
+    val saveImage = rememberImageSaver()
     var composerFocused by remember { mutableStateOf(false) }
     // 每引用一次加 1：回答换 key 重建选区，选中的高亮消失。
     var quoteCount by remember { mutableIntStateOf(0) }
@@ -242,6 +244,7 @@ fun ChatScreen(
                     onProjectHub -> hubBody?.invoke()
                     else -> androidx.compose.runtime.CompositionLocalProvider(
                         LocalTurnActions provides turnActions,
+                        LocalOpenImageViewer provides { image -> viewingImage = image },
                         // 上传附件时引用不能改（ViewModel 不收），菜单里只去掉「问 NoteFable」，复制和全选照常（网页同样不显示）。
                         LocalQuoteSelection provides remember(quoteCount, onQuote) {
                             QuoteSelection(
@@ -378,6 +381,13 @@ fun ChatScreen(
             onClose = { pagesOpen = false },
             onAttach = onAttachPages,
             initialPages = cachedNotes,
+        )
+    }
+    viewingImage?.let { image ->
+        ImageViewerDialog(
+            image = image,
+            onSave = saveImage,
+            onDismiss = { viewingImage = null },
         )
     }
 }
@@ -797,17 +807,35 @@ private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 if (images.isNotEmpty()) {
+                    val openViewer = LocalOpenImageViewer.current
+                    val openImageLabel = stringResource(R.string.image_open)
+                    val imageLabel = stringResource(R.string.sb_image_label)
                     FlowRow(
                         Modifier.padding(bottom = if (message.content.isNotEmpty()) 12.dp else 0.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         images.forEach { image ->
+                            val url = image.dataUrl ?: return@forEach
                             AsyncImage(
-                                model = image.dataUrl,
-                                contentDescription = image.filename,
+                                model = remember(url) { imageModel(url) },
+                                contentDescription = image.filename.ifBlank { openImageLabel },
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(128.dp).clip(RoundedCornerShape(4.dp)),
+                                modifier = Modifier
+                                    .size(128.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable(role = Role.Button) {
+                                        openViewer(
+                                            ViewerImage(
+                                                id = image.id,
+                                                dataUrl = url,
+                                                mimeType = image.mimeType,
+                                                // 没有文件名的图片读成"图片"（不是"生成的图片"：这是用户自己附的）。
+                                                alt = image.filename.ifBlank { imageLabel },
+                                            ),
+                                        )
+                                    }
+                                    .semantics { contentDescription = openImageLabel },
                             )
                         }
                     }

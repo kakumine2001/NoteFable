@@ -265,6 +265,7 @@
 "answer_copied" = "تم النسخ";
 "answer_copy_failed" = "تعذّر النسخ. حدّد النص وانسخه يدوياً.";
 "image_download" = "تنزيل الصورة";
+"image_open" = "فتح الصورة";
 "generated_image" = "صورة مُنشأة";
 "ai_reply" = "رد الذكاء الاصطناعي";
 "proposal_report" = "الإبلاغ عن محتوى الذكاء الاصطناعي";

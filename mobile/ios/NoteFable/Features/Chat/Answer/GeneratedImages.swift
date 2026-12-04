@@ -22,45 +22,68 @@ struct GeneratedImageGrid: View {
     }
 }
 
-/// .generated-image-shell + .generated-image-download：圆角 4.8、1px #e2e8f0、#f8fafc 底（深色是 --notion-border-strong、--notion-sidebar）；
-/// 右下角的下载键 44 圆形、#0f172a .72 底、白色 Download 20，离右下角各 14.4，阴影 0 12 30 .28。
+/// .generated-image-shell + .generated-image-download：圆角 16、淡色内细线（浅色 .06 / 深色 .10）、#fcfcfc 浅色加载底；
+/// 整图可点打开全屏查看器；右下角 36 圆形下载键（44 触控区、视觉端距底与末端 12，走 App 的玻璃/材质规范与对应图标色）。
 @MainActor
 private struct GeneratedImageView: View {
     let image: GeneratedImageDto
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
+    @Environment(\.nfChromePath) private var chromePath
     /// 读到的图片和读它时的身份。地址变了（data: 换成存好后的 `/api/attachments/…/image`）还是同一张图（按 id 排），
     /// 新地址读完前接着显示；换了身份就不再显示。
     @State private var loaded: (image: UIImage, generation: Int)? = nil
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 4.8)
-        picture
-            .frame(maxWidth: .infinity)
-            .background(Color(light: 0xFFF8FAFC, dark: 0xFF202020))
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(Color(light: 0xFFE2E8F0, dark: 0x2EFFFFFF), lineWidth: 1) }
-            .overlay(alignment: .bottomTrailing) {
-                Button {
-                    GeneratedImageSaver.save(image, app: app)
-                } label: {
-                    LucideIcon(Lucide.download, size: 20, color: .white)
-                        .frame(width: 44, height: 44)
-                        .background(Color(argb: 0xB80F172A), in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.pressable(pressedBackground: nil, cornerRadius: 22, scale: 0.97))
-                .shadow(color: Color(argb: 0x470F172A), radius: 15, x: 0, y: 12)
-                .padding(.trailing, 14.4)
-                .padding(.bottom, 14.4)
-                .accessibilityLabel(L("image_download"))
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        ZStack(alignment: .bottomTrailing) {
+            Button {
+                router.openImageViewer(
+                    ViewerImage(
+                        id: image.id,
+                        dataUrl: image.dataUrl,
+                        mimeType: image.mimeType,
+                        alt: L("generated_image")
+                    )
+                )
+            } label: {
+                picture
+                    .frame(maxWidth: .infinity)
+                    .background(Color(light: 0xFFFCFCFC, dark: 0xFF202020))
+                    .clipShape(shape)
+                    .overlay {
+                        shape
+                            .strokeBorder(Color(light: 0x0F0F172A, dark: 0x1AFFFFFF), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
             }
-            .task(id: RemoteImageRequest(path: image.dataUrl, generation: app.identityGeneration)) {
-                let result = await RemoteImageLoader.image(image.dataUrl, app: app)
-                if Task.isCancelled { return }
-                // 新地址读不到时留着同一张图的旧结果（同一身份下）。
-                if let result { loaded = (result, app.identityGeneration) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("image_open"))
+            .accessibilityIdentifier("generated-image.open.\(image.id)")
+
+            // 44pt 触控区居中包着 36pt 玻璃圆按钮，视觉边缘距底与行尾各 12pt。
+            Button {
+                GeneratedImageSaver.save(image, app: app)
+            } label: {
+                LucideIcon(Lucide.download, size: 20, color: chromePath.primaryInk)
+                    .frame(width: 36, height: 36)
+                    .nfGlassBackground(.interactive, in: Circle(), solidFill: Sm.surface, stroke: Sm.borderStrong)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.pressable(pressedBackground: nil, cornerRadius: 22, scale: chromePath == .native ? 1 : 0.96))
+            .padding(.trailing, 8)
+            .padding(.bottom, 8)
+            .accessibilityLabel(L("image_download"))
+            .accessibilityIdentifier("generated-image.download.\(image.id)")
+        }
+        .task(id: RemoteImageRequest(path: image.dataUrl, generation: app.identityGeneration)) {
+            let result = await RemoteImageLoader.image(image.dataUrl, app: app)
+            if Task.isCancelled { return }
+            // 新地址读不到时留着同一张图的旧结果（同一身份下）。
+            if let result { loaded = (result, app.identityGeneration) }
+        }
     }
 
     /// 占满宽度、高度按图片的宽高比；读到之前先占一个正方形。
@@ -121,21 +144,32 @@ enum GeneratedImageSaver {
         return nil
     }
 
+    /// 读出原图字节（不重新编码）、识别 MIME 类型并按统一规则生成文件名（支持 data:、本机 file:// 和本站 /api/…）。
+    @MainActor
+    static func loadOriginalData(_ image: GeneratedImageDto, app: AppEnvironment) async throws -> (data: Data, mimeType: String, fileName: String) {
+        let data: Data
+        if let bytes = dataUrlBytes(image.dataUrl) {
+            data = bytes
+        } else if let url = URL(string: image.dataUrl), url.isFileURL {
+            data = try await Task.detached(priority: .userInitiated) {
+                try Data(contentsOf: url)
+            }.value
+        } else {
+            data = try await app.fetchData(image.dataUrl)
+        }
+        let mimeType = sniffMimeType(data) ?? image.mimeType
+        let name = fileName(id: image.id, mimeType: mimeType)
+        return (data, mimeType, name)
+    }
+
     /// 开始保存并用提示条说明进度和结果（开始时是网页已有的"正在下载…"）。
     @MainActor
     static func save(_ image: GeneratedImageDto, app: AppEnvironment) {
         Toast.show(L("downloading"))
         Task { @MainActor in
             do {
-                // 刚生成的是 data: 地址（直接解码），历史里的是 `/api/attachments/<id>/image`（带 App 的 Cookie 读）。
-                let data: Data
-                if let bytes = dataUrlBytes(image.dataUrl) {
-                    data = bytes
-                } else {
-                    data = try await app.fetchData(image.dataUrl)
-                }
-                let name = fileName(id: image.id, mimeType: sniffMimeType(data) ?? image.mimeType)
-                try await addToPhotos(data, fileName: name)
+                let loaded = try await loadOriginalData(image, app: app)
+                try await addToPhotos(loaded.data, fileName: loaded.fileName)
                 Toast.show(L("save_saved"))
             } catch GeneratedImageSaveError.photosDenied {
                 Toast.show(L("photos_access_denied"), long: true)
@@ -165,14 +199,14 @@ enum GeneratedImageSaveError: Error {
 
 // MARK: - 生成中
 
-/// 图片生成中的占位卡片（.generated-image-placeholder）：最宽 448、1px 描边、圆角 5.6；
+/// 图片生成中的占位卡片（.generated-image-placeholder）：最宽 448、1px 描边、圆角 16；
 /// 上面一行是图标 + 两行说明 + 三个跳动的点，下面是 16:9 的浅灰画布，底部有一条扫过去的蓝色进度线。
 /// "减弱动态效果"时点和进度线不动。
 struct GeneratingImagePreview: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 5.6)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             header
             canvas
