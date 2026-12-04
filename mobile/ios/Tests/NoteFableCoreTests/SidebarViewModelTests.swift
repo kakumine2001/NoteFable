@@ -508,7 +508,10 @@ final class SidebarViewModelTests: XCTestCase {
         await gate.entered()
         projectsApi.list = [p2]
         sidebar.onIdentityChanged()
-        XCTAssertEqual(sidebar.state, SidebarUiState())
+        // 换身份后清空并立刻重读项目：除了"正在读取"以外都回到初始状态。
+        var cleared = SidebarUiState()
+        cleared.projectsLoading = true
+        XCTAssertEqual(sidebar.state, cleared)
         gate.open()
         await sidebar.idle()
         XCTAssertEqual(sidebar.state.projects.map(\.id), ["p2"])
