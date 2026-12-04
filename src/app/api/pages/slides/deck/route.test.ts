@@ -41,7 +41,7 @@ describe("POST /api/pages/slides/deck", () => {
     mocks.consume.mockResolvedValue({ ok: true, ticket });
     mocks.generate.mockResolvedValue({ text: REPLY, cutOff: false });
     mocks.create.mockReset().mockImplementation(async (_user: string, _kind: string, input: { title: string }, options: { id: string; parentId: string | null }) => ({
-      page: { id: options.id, kind: "slides", title: input.title, parentId: options.parentId, position: 0, icon: null, version: 0, groupId: null, aiUpdatedAt: new Date(), blocks: [] },
+      page: { id: options.id, kind: "slides", title: input.title, parentId: options.parentId, position: 0, icon: null, version: 0, projectId: null, groupId: null, aiUpdatedAt: new Date(), blocks: [] },
       data: {},
     }));
   });

@@ -8,13 +8,13 @@ import { msg } from "@/lib/i18n/translate";
 
 type Tx = Prisma.TransactionClient;
 
-// 一覧（GET /api/pages）と、一覧へ 1 件足す応答が読む項目。旧列 groupId は読まず、projectId から groupId / projectId を組み立てる。
+// 一覧（GET /api/pages）と、一覧へ 1 件足す応答が読む項目。projectId から互換フィールドの groupId と projectId を組み立てる。
 export const PAGE_SUMMARY_SELECT = {
   id: true, kind: true, position: true, title: true, icon: true, cover: true, coverPosition: true, version: true, projectId: true, parentId: true, favoritedAt: true,
   fullWidth: true, smallText: true, font: true, locked: true, shareEnabled: true, shareExpiresAt: true, aiUpdatedAt: true, createdAt: true, updatedAt: true,
 } satisfies Prisma.NotePageSelect;
 
-// ページ 1 件の全スカラー列（旧列 groupId だけは読まない）。スキーマに列を足したらコンパイル時に検知する。
+// ページ 1 件の全スカラー列。スキーマに列を足したらコンパイル時に検知する。
 export const PAGE_FULL_SELECT = {
   id: true,
   userId: true,
@@ -42,9 +42,9 @@ export const PAGE_FULL_SELECT = {
   aiUpdatedAt: true,
   createdAt: true,
   updatedAt: true,
-} as const satisfies Record<Exclude<keyof NotePage, "groupId">, true>;
+} as const satisfies Record<keyof NotePage, true>;
 
-// DB 行の projectId を互換フィールド groupId にも写す。旧列 groupId は読まない。
+// DB 行の projectId を互換フィールド groupId にも写す。
 export function serializePageRow<T extends Record<string, unknown>>(row: T): T & { groupId: string | null; projectId: string | null } {
   if ("projectId" in row) {
     const projectId = (row.projectId as string | null | undefined) ?? null;
@@ -63,10 +63,6 @@ export function pickPageSummary<T extends Record<string, unknown>>(page: T) {
   if ("projectId" in page) {
     const projectId = (page.projectId as string | null | undefined) ?? null;
     return { ...picked, groupId: projectId, projectId };
-  }
-  if ("groupId" in page) {
-    const groupId = (page.groupId as string | null | undefined) ?? null;
-    return { ...picked, groupId, projectId: groupId };
   }
   return picked;
 }

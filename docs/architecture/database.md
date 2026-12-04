@@ -58,8 +58,6 @@ erDiagram
     User ||--o{ NotePage : owns
     User ||--o{ NoteEmbedding : owns
     User ||--o{ StoredFile : "owns (set null)"
-    User ||--o{ NoteGroup : "owns (legacy, Phase 3 drop)"
-    NoteGroup ||--o{ NotePage : "legacy groupId (Phase 3 drop)"
     NotePage ||--o{ NotePage : "sub-pages (set null)"
     User ||--o{ NoteRevision : owns
     NotePage ||--o{ NoteRevision : "history (cascade)"
@@ -148,7 +146,6 @@ erDiagram
         string icon
         string cover
         int coverPosition
-        string groupId FK "nullable, legacy (Phase 3 drop)"
         string projectId FK "nullable, unified ChatProject (set null)"
         string parentId FK "nullable, sub-page of"
         datetime favoritedAt "nullable"
@@ -244,14 +241,6 @@ erDiagram
         string noteId PK, FK
         int position
         string selectionIds "nullable JSON array of selected canvas IDs"
-    }
-
-    NoteGroup {
-        string id PK
-        string userId FK
-        string name
-        int position
-        datetime createdAt
     }
 
     NoteProposal {
@@ -354,13 +343,13 @@ erDiagram
 关系：
 
 ```text
-User 1 -> N Session / ChatProject / NotePage / NoteProposal / NoteGroup / NoteRevision
+User 1 -> N Session / ChatProject / NotePage / NoteProposal / NoteRevision
 User 1 -> N StoredFile（SetNull）
 ```
 
 删除用户会级联删除上述全部关联记录；`StoredFile` 例外，只把 `userId` 置空（见下文 `StoredFile`）。
 
-**删除账号**（Google Play 的账号删除要求）：已登录用户在网页或 App 的“设置 → 删除账号”确认后调用 `DELETE /api/account`（同源或不带 `Origin` 的原生请求；未登录 401）。`src/app/api/account/route.ts` 在按用户的账务锁（`withUserBillingLock`）内先停止计费：有 Stripe 客户时立即取消订阅、过期未完成结账并删掉 Stripe 客户（`cancelCustomerBilling`），有 Google Play 购买令牌时停止自动续费（`cancelPlayRenewal`），任一步失败就返回 502、不删除（见 [billing.md](billing.md)）；App Store 订阅服务端无法取消（见 [billing.md](billing.md#ios)）。有 Apple 登录的授权 token 时再撤销 Apple 授权（`revokeAppleLogin`，失败只记日志、照常删除）；随后调用 `deleteAccount`（`src/lib/account-deletion.ts`）在同一事务里收集聊天附件图片路径和这个用户的 `StoredFile` 路径，把这些 `StoredFile` 行标成删除中（`deletingAt`），删掉这个邮箱的 `EmailLoginCode`、`UsageCounter` 里 `user:<id>` 的行，写入 `DeletedAccount`（见下），并删掉 `User` 行本身——会话、消息、附件、页面、历史版本、分组、项目、提案都靠外键 `onDelete: Cascade` 一起删除；`StoredFile` 行留下（`userId` 置空）。行删掉以后再删文件：收集到的文件逐个删，`note-files/<id>/`、`page-covers/<id>/`、`avatars/<id>/`、`chat-uploads/<id>/`、`app-icons/<id>/`、`proposal-images/<id>/` 整个目录删（`deleteStoredPrefix` 只接受以 `/` 结尾、至少两层的目录，避免误删别人的前缀），删成功的文件再删掉它的 `StoredFile` 行；文件在响应之后（`after()`）删，失败把路径记进日志，删除中的行留给文件清理（见 `StoredFile`）下次重试。响应用过期 Cookie 清掉 Auth.js 会话；`notefable_device` 保留（它可能指向这个设备另一条匿名的行，清掉就回不到那些数据；指向被删的行时，下一次请求会建新的匿名行）。网页和 App 都先等资料保存队列清空再发删除。公开说明页是 `/delete-account`。
+**删除账号**（Google Play 的账号删除要求）：已登录用户在网页或 App 的“设置 → 删除账号”确认后调用 `DELETE /api/account`（同源或不带 `Origin` 的原生请求；未登录 401）。`src/app/api/account/route.ts` 在按用户的账务锁（`withUserBillingLock`）内先停止计费：有 Stripe 客户时立即取消订阅、过期未完成结账并删掉 Stripe 客户（`cancelCustomerBilling`），有 Google Play 购买令牌时停止自动续费（`cancelPlayRenewal`），任一步失败就返回 502、不删除（见 [billing.md](billing.md)）；App Store 订阅服务端无法取消（见 [billing.md](billing.md#ios)）。有 Apple 登录的授权 token 时再撤销 Apple 授权（`revokeAppleLogin`，失败只记日志、照常删除）；随后调用 `deleteAccount`（`src/lib/account-deletion.ts`）在同一事务里收集聊天附件图片路径和这个用户的 `StoredFile` 路径，把这些 `StoredFile` 行标成删除中（`deletingAt`），删掉这个邮箱的 `EmailLoginCode`、`UsageCounter` 里 `user:<id>` 的行，写入 `DeletedAccount`（见下），并删掉 `User` 行本身——会话、消息、附件、页面、历史版本、项目、提案都靠外键 `onDelete: Cascade` 一起删除；`StoredFile` 行留下（`userId` 置空）。行删掉以后再删文件：收集到的文件逐个删，`note-files/<id>/`、`page-covers/<id>/`、`avatars/<id>/`、`chat-uploads/<id>/`、`app-icons/<id>/`、`proposal-images/<id>/` 整个目录删（`deleteStoredPrefix` 只接受以 `/` 结尾、至少两层的目录，避免误删别人的前缀），删成功的文件再删掉它的 `StoredFile` 行；文件在响应之后（`after()`）删，失败把路径记进日志，删除中的行留给文件清理（见 `StoredFile`）下次重试。响应用过期 Cookie 清掉 Auth.js 会话；`notefable_device` 保留（它可能指向这个设备另一条匿名的行，清掉就回不到那些数据；指向被删的行时，下一次请求会建新的匿名行）。网页和 App 都先等资料保存队列清空再发删除。公开说明页是 `/delete-account`。
 
 ### DeletedAccount
 
@@ -394,7 +383,7 @@ User 1 -> N StoredFile（SetNull）
 
 **读写规则：** 所有“活着的页面”的读取和写入都必须带 `deletedAt: null`（列表、单页读写、移动分组、重排、搜索、AI 工具、提案适用、页面 AI 面板的 `noteId` 校验、项目参考页面与项目内页面的读取，原生 SQL 里是 `p."deletedAt" IS NULL`）；只有 Trash 相关的接口读取 `deletedAt` 非空的行。新增查询页面的代码时不要漏掉这个条件，否则回收站里的页面会重新出现在列表、搜索或 AI 回答里。上传文件的引用统计（`src/lib/stored-files.ts` 的 `referencedPaths()`）则有意不看 `deletedAt`：Trash 里的页面仍引用它的封面和文件，保留期内不会被回收；页面被永久删除、行消失之后，才按 7 天宽限期释放。
 
-`parentId`、`favoritedAt`、`fullWidth`、`smallText`、`font`、`locked`（`20261116000000_note_page_tree_settings` 追加，索引 `(parentId)`）。`parentId` 是自引用外键，指向父页面（子页面），父页面行被永久删除时置空（`SetNull`）；子页面的 `projectId` 与最上位的祖先一致。`projectId`（可空，外键指向统一后的 `ChatProject`，`ON DELETE SET NULL`，索引 `(userId, projectId)`，由 `20261204010000_unify_projects` 追加并回填）表示页面所属项目；旧列 `groupId` 在第一阶段保留不动以兼容部署窗口与回滚，新代码不再读写，响应序列化时由 `projectId` 同时投影为 `projectId` 与 `groupId`。`favoritedAt` 非空即为收藏。其余四列是页面的显示设置和锁定。这些都是元数据：由专用接口用原生 SQL 写入，不增加 `version`、不刷新 `updatedAt`（与重排相同），子树的查询用 `WITH RECURSIVE`（`src/lib/note-tree-server.ts`）。规则见 [notes-flow.md](notes-flow.md#子页面收藏与页面设置)。
+`parentId`、`favoritedAt`、`fullWidth`、`smallText`、`font`、`locked`（`20261116000000_note_page_tree_settings` 追加，索引 `(parentId)`）。`parentId` 是自引用外键，指向父页面（子页面），父页面行被永久删除时置空（`SetNull`）；子页面的 `projectId` 与最上位的祖先一致。`projectId`（可空，外键指向统一后的 `ChatProject`，`ON DELETE SET NULL`，索引 `(userId, projectId)`，由 `20261204010000_unify_projects` 追加并回填）表示页面所属项目；旧列 `groupId` 与旧表 `NoteGroup` 已在 #330 第三阶段（`20261205000000_drop_note_group`）删除，响应序列化时继续由 `projectId` 同时投影为 `projectId` 与兼容字段 `groupId`。`favoritedAt` 非空即为收藏。其余四列是页面的显示设置和锁定。这些都是元数据：由专用接口用原生 SQL 写入，不增加 `version`、不刷新 `updatedAt`（与重排相同），子树的查询用 `WITH RECURSIVE`（`src/lib/note-tree-server.ts`）。规则见 [notes-flow.md](notes-flow.md#子页面收藏与页面设置)。
 
 `aiUpdatedAt`（可空，`20261124000000_page_ai_harness` 追加）是 AI 最后一次写这页内容的时间：适用（含自动应用）AI 提案，或 Create page、画成图（`POST /api/pages/diagram`）、AI 生成幻灯片（`POST /api/pages/slides/deck`）建页时设置，撤销不清除。非空的页面在“…”菜单里显示 “Report AI content”（Google Play 的 AI 生成内容政策），页面摘要（`PAGE_SUMMARY_SELECT`）带着它。
 
@@ -461,10 +450,6 @@ User 1 -> N StoredFile（SetNull）
 
 工作区页面语义搜索的向量索引（`20261122120000_note_embeddings` 新增，`src/lib/note-embeddings.ts`）。按 `NotePage` 的标题和正文拆块（白板 / 幻灯片不读本体，用保存时取出的 `NoteCanvas.segments`；每块最多 1,000 字符、每篇最多 12 块），调用 OpenAI `/embeddings`（默认 `text-embedding-3-small`，支持 `text-embedding-3-small` / `text-embedding-3-large`，512 维）生成 L2 归一化后的小端 `Float32Array` 存入 `BYTEA`（`vector`），不依赖 `pgvector` 扩展。**索引不复制页面正文**：只记录 `blockId` 与 `noteVersion`（生成时的 `NotePage.version`），查询时必须同时满足 `p."deletedAt" IS NULL` 与 `e."noteVersion" = p."version"`，并仅对命中的上位页面实时读取 `NotePage.blocks`（白板 / 幻灯片为 `NoteCanvas.segments`）生成摘录，确保不会泄露已删除或旧版本正文。`contentHash` 为标题与块内容的 SHA-256 前 32 位十六进制，正文未变时只更新 `noteVersion`、不调用外部接口；写入时以 `pg_advisory_xact_lock` 加锁并核对 `NotePage.version`。`(noteId, chunkIndex)` 唯一，索引 `(userId, model, dimensions)` 和 `(noteId)`；`noteId` 与 `userId` 均为 `ON DELETE CASCADE`。Trash 里的笔记保留索引行，复原后无需重建即可命中。
 
-### NoteGroup（旧表，待第三阶段删除）
-
-原工作区的单层分组表（`20261014120000_note_groups` 新增）。#330 第一阶段（`20261204010000_unify_projects`）已把所有 `NoteGroup` 合并或迁入统一的 `ChatProject`，把 `NotePage.groupId` 回填到 `NotePage.projectId`，并把所有服务端与兼容接口切到 `ChatProject` / `NotePage.projectId`。本表与 `NotePage.groupId` 在第一阶段**暂不删除**，以确保 Vercel 部署窗口内仍在运行的旧代码及紧急回滚不会报错；新代码不再读写本表或 `NotePage.groupId`，待第二阶段客户端界面统一上线后再在第三阶段删除。
-
 ### NoteRevision
 
 页面的编辑历史（`20261015100000_note_trash_and_revisions` 新增），是“恢复到过去某个版本”的来源。每一行是**被覆盖之前**的一份快照：`title`、`icon`、`blocks` 和当时的 `NotePage.version`（白板 / 幻灯片的本体在可空的 `data` 里，`blocks` 为空数组，`20261123000000_page_kinds` 追加）；不保存封面、封面位置、分组和位置，恢复时这些保持现状。`noteId` 指向 `NotePage`，`userId` 指向 `User`，两者都 `ON DELETE CASCADE`；索引 `(noteId, createdAt)` 用于按页面读取历史，`(userId)` 用于级联删除。
@@ -489,7 +474,7 @@ AI 提出的页面修改或新建提案（AI 操控底座，[chat-flow.md](chat-
 
 **聊天与工作区共用的唯一项目实体**（#330 第一阶段由 `20261204010000_unify_projects` 统一；表名保留 `ChatProject`）。一个项目同时承载会话（`Session.projectId`）、工作区页面（`NotePage.projectId`，笔记 / 白板 / 幻灯片均可，子页面跟随最上位祖先的 `projectId`）、上传文件（`ChatProjectFile`）、显式优先参考页面（`ChatProjectNote`）与共通指示（`instructions`）。字段为 `id`、`userId`、`name`、`position`（默认 0，统一手动排序，索引 `(userId, position)`）、`description`（可空，最多 200 字符）、`icon`（精选 Lucide 图标白名单，默认 `folder`）、`color`（精选语义色白名单，默认 `blue`）、`pinned`（默认 `false`）、`instructions`、`createdAt`、`updatedAt`，所有 API 按当前用户限定所有者。
 
-聊天与工作区统一按 `pinned DESC, position ASC, createdAt ASC, id ASC` 排序（`PROJECT_ORDER_BY`），新建项目在用户级事务锁（`chat-projects:<userId>`）下追加到末尾（`max(position) + 1`），可通过 `POST /api/chat-projects/reorder` 重排（跨置顶边界时同步调整 `pinned`）。创建上限统一为每用户最多 50 个（`MAX_PROJECTS`；迁移合并后超出 50 个的既有行全部保留，不截断、不报错，仅阻止继续新建），名称最多 60 字符。经 `DELETE /api/chat-projects/:id` 删除项目会通过 `SetNull` 保留会话与页面（变为无项目），级联删除 `ChatProjectNote` 与 `ChatProjectFile` 行，并释放其上传文件对应的 `StoredFile` 进入宽限期清理；Web 端（聊天与工作区）已使用准确的统一确认文案并直接调用此接口。移行期内的旧工作区删除接口 `DELETE /api/pages/groups/:id` 仅用于保护已安装的旧版 Android / iOS 客户端（其工作区删除确认文案在第二阶段前仅提及页面）：若项目含有任意会话、非空 `instructions`、上传文件或 `ChatProjectNote` 链接，则保留项目本体并只通过元数据 SQL 将该项目的页面 `projectId` 置空（不释放 Blob）；仅当上述聊天侧数据均为空时才删除项目行（第二阶段随原生统一确认上线后移除此保护）。
+聊天与工作区统一按 `pinned DESC, position ASC, createdAt ASC, id ASC` 排序（`PROJECT_ORDER_BY`），新建项目在用户级事务锁（`chat-projects:<userId>`）下追加到末尾（`max(position) + 1`），可通过 `POST /api/chat-projects/reorder` 重排（跨置顶边界时同步调整 `pinned`）。创建上限统一为每用户最多 50 个（`MAX_PROJECTS`；迁移合并后超出 50 个的既有行全部保留，不截断、不报错，仅阻止继续新建），名称最多 60 字符。经 `DELETE /api/chat-projects/:id` 删除项目会通过 `SetNull` 保留会话与页面（变为无项目），级联删除 `ChatProjectNote` 与 `ChatProjectFile` 行，并释放其上传文件对应的 `StoredFile` 进入宽限期清理；Web、Android 与 iOS 三端（聊天与工作区）均已使用准确的统一确认文案并直接调用此接口。旧工作区删除兼容接口 `DELETE /api/pages/groups/:id` 保留用于保护尚未升级的旧版 Android / iOS 安装包（其工作区删除确认文案仅提及页面）：若项目含有任意会话、非空 `instructions`、上传文件或 `ChatProjectNote` 链接，则保留项目本体并只通过元数据 SQL 将该项目的页面 `projectId` 置空（不释放 Blob）；仅当上述聊天侧数据均为空时才删除项目行。
 
 `instructions`（可空 TEXT，`20261015110000_chat_project_context` 追加）是项目的共通指示，作用于项目内所有会话。服务端保存前去掉首尾空白、统一为 `\n` 换行，最多 4,000 字符（`MAX_PROJECT_INSTRUCTIONS`，定义在 `src/types/chat.ts`），除换行、回车、制表符外的控制字符被拒绝；空字符串和 `null` 都存成 `NULL`，所以“有没有指示”只看是不是 `NULL`（`hasInstructions`）。内容是用户自己的指示，原样进入聊天的系统指令（见 [chat-flow.md](chat-flow.md)），列表接口不返回正文，只有详情接口返回。
 
@@ -694,6 +679,6 @@ Schema 变更应同时更新：
 
 聊天行右侧显示三点按钮，置顶/取消置顶、重命名、移动项目和删除确认均在三点菜单内。列表先显示置顶聊天，再显示项目和未分组聊天；同区内按手动 `position` 顺序排列，未手动排序的新聊天先显示；修改内容不会挪动已排好的顺序。`PATCH /api/sessions/[sessionId]` 接受 `title`（1–120 字符）、`pinned`、`projectId`，项目归属同时验证所有者；元数据更新沿用图标的并发时间戳保护。`/api/chat-projects` 与 `/api/chat-projects/[projectId]` 提供项目列表、新建、改名与删除。新增表和字段通过 `20261015000000_chat_projects` 非破坏迁移部署。
 
-`20261204010000_unify_projects`（#330 第一阶段，expand/contract 非破坏迁移；替代曾在 PR Preview 分支执行但从未上生产的旧草案 `20261204000000_unify_projects`，DDL 均带 `IF NOT EXISTS` 保护）为 `ChatProject` 追加 `position`（默认 0）与 `(userId, position)` 索引，为 `NotePage` 追加可空的 `projectId`（外键指向 `ChatProject(id)` `ON DELETE SET NULL`）与 `(userId, projectId)` 索引，并执行幂等 SQL 回填：① 对既有 `ChatProject` 按 `(createdAt ASC, id ASC)` 赋连续 `position`（仅在该用户尚无非零 `position` 时执行，重复运行安全）；② 按同一用户 `lower(btrim(name, E' \t\r\n'))` 去重，把尚无同名 `ChatProject` 的 `NoteGroup` 转成默认外观的新 `ChatProject`（优先复用规范分组的 `id` 以保持客户端缓存 ID 有效，冲突时退回确定性 `prj_<md5>`；多个同名分组归一到最早一个；顺序紧接既有 `ChatProject` 之后并保持原工作区 `position` 顺序；不应用 50 个上限）；③ 将 `NotePage.groupId`（含回收站页面）回填至同用户按规范名匹配到的最早 `ChatProject`（仅填充 `projectId IS NULL` 的行）。既有 `ChatProjectNote` 链接全部保留（项目内页面的显式链接继续作为 AI 上下文优先置顶）。本迁移不改动或删除 `NoteGroup` 与 `NotePage.groupId`，部署窗口内旧代码与紧急回滚不受影响（构建窗口内回填完成至新版本切流之间旧部署可能写入的 `NoteGroup`/`NotePage.groupId` 不在代码层桥接，上线后经只读核查确认；第三阶段才会删除旧表旧列）。
+`20261204010000_unify_projects`（#330 第一阶段，expand/contract 非破坏迁移；替代曾在 PR Preview 分支执行但从未上生产的旧草案 `20261204000000_unify_projects`，DDL 均带 `IF NOT EXISTS` 保护）为 `ChatProject` 追加 `position`（默认 0）与 `(userId, position)` 索引，为 `NotePage` 追加可空的 `projectId`（外键指向 `ChatProject(id)` `ON DELETE SET NULL`）与 `(userId, projectId)` 索引，并执行幂等 SQL 回填：① 对既有 `ChatProject` 按 `(createdAt ASC, id ASC)` 赋连续 `position`（仅在该用户尚无非零 `position` 时执行，重复运行安全）；② 按同一用户 `lower(btrim(name, E' \t\r\n'))` 去重，把尚无同名 `ChatProject` 的 `NoteGroup` 转成默认外观的新 `ChatProject`（优先复用规范分组的 `id` 以保持客户端缓存 ID 有效，冲突时退回确定性 `prj_<md5>`；多个同名分组归一到最早一个；顺序紧接既有 `ChatProject` 之后并保持原工作区 `position` 顺序；不应用 50 个上限）；③ 将 `NotePage.groupId`（含回收站页面）回填至同用户按规范名匹配到的最早 `ChatProject`（仅填充 `projectId IS NULL` 的行）。既有 `ChatProjectNote` 链接全部保留（项目内页面的显式链接继续作为 AI 上下文优先置顶）。第一阶段当时未删除 `NoteGroup` 与 `NotePage.groupId`，以确保部署窗口内旧代码与紧急回滚不受影响（上线后已通过只读核查确认无遗漏）。随后的 `20261205000000_drop_note_group`（#330 第三阶段，contract 迁移，**不可逆**）按顺序以 `IF EXISTS` 保护删除外键 `NotePage_groupId_fkey`、索引 `NotePage_userId_groupId_idx`、列 `NotePage.groupId` 以及旧表 `NoteGroup`（连带其指向 `User` 的外键与索引），不改动 `NotePage.projectId`、`ChatProject`、`ChatProjectNote` 或任何业务数据。应用该迁移后，生产环境不能再回滚到 #330 第一阶段（`20261204010000_unify_projects`）之前的部署；API 兼容层（响应中由 `NotePage.projectId` 同时输出的 `groupId`、`GET /api/pages` 由 `ChatProject` 构造的 `groups`、`/api/pages/groups*` 与 `/api/pages/:id/group`）不依赖已删除的旧表旧列，继续照常工作。
 
 `Session.position` 和 `NotePage.position` 由 `20261015001000_manual_list_order` 追加并按此前显示顺序回填。新项目不影响正文结构。`POST /api/sessions/reorder`、`POST /api/pages/reorder` 与 `POST /api/chat-projects/reorder` 在用户级事务锁中读取最新完整列表，以目标行确定插入位置，保存全部 `position` 并同步目标归属（聊天拖入置顶区只改变置顶状态，保留原项目；置顶区内部排序也保留项目归属；页面重排同时把 `parentId` 设为目标行的 `parentId`、同步整棵子树的 `projectId`，并拒绝移到自身子孙旁；项目重排在跨过置顶区边界时同步更新 `pinned`）。排序 SQL 明确限定 schema 和 userId，参数化行 ID；不触发 Prisma 的 `@updatedAt` 或页面版本更新。
