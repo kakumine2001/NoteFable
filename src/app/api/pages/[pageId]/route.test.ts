@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  find: vi.fn(), update: vi.fn(), purge: vi.fn(), raw: vi.fn(), unsafe: vi.fn(), revisionFind: vi.fn(), revisionDelete: vi.fn(),
+  find: vi.fn(), update: vi.fn(), purge: vi.fn(), raw: vi.fn(), unsafe: vi.fn(), queryRaw: vi.fn(), revisionFind: vi.fn(), revisionDelete: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 // サブページの探索（再帰の SQL）は note-tree-server に任せる。ここでは子が 1 つあるものとして扱う。
@@ -9,8 +9,8 @@ vi.mock("@/lib/note-tree-server", () => ({ lockNoteOrder: async () => {}, descen
 vi.mock("@/lib/prisma", () => {
   const notePage = { findFirst: mocks.find, updateMany: mocks.update, deleteMany: mocks.purge };
   const noteRevision = { findMany: mocks.revisionFind, deleteMany: mocks.revisionDelete };
-  const tx = { notePage, noteRevision, $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe };
-  return { databaseSchema: "notefable", prisma: { notePage, $transaction: async (fn: (tx: unknown) => unknown) => fn(tx) } };
+  const tx = { notePage, noteRevision, $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe, $queryRaw: mocks.queryRaw };
+  return { databaseSchema: "notefable", prisma: { notePage, $queryRaw: mocks.queryRaw, $transaction: async (fn: (tx: unknown) => unknown) => fn(tx) } };
 });
 import { DELETE, GET, PATCH } from "./route";
 
@@ -22,14 +22,32 @@ describe("page ownership and save concurrency", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.raw.mockResolvedValue(0); mocks.purge.mockResolvedValue({ count: 0 }); mocks.revisionFind.mockResolvedValue([]); });
 
   it("does not read or trash a page from another device", async () => {
-    mocks.find.mockResolvedValue(null);
+    mocks.queryRaw.mockResolvedValue([]);
     mocks.update.mockResolvedValue({ count: 0 });
     expect((await GET(request(), context)).status).toBe(404);
     expect((await DELETE(request(), context)).status).toBe(404);
-    expect(mocks.find).toHaveBeenCalledWith({ where: { id: "p1", userId: "mine", deletedAt: null } });
+    const query = mocks.queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(query.sql).toContain('FROM "notefable"."NotePage" p');
+    expect(query.sql).toContain('LEFT JOIN "notefable"."NoteCanvas" c ON c."noteId" = p."id" AND p."kind" <> \'note\'');
+    expect(query.sql).toContain('p."userId" =');
+    expect(query.sql).toContain('p."deletedAt" IS NULL');
+    expect(query.values).toEqual(["p1", "mine"]);
     expect(mocks.update).toHaveBeenCalledWith({ where: { id: { in: ["p1", "c1"] }, userId: "mine", deletedAt: null }, data: { deletedAt: expect.any(Date) } });
     // 何も捨てていないなら、掃除もしない。
     expect(mocks.purge).not.toHaveBeenCalled();
+  });
+
+  it("reads a note page via the single query without adding data or canvasData", async () => {
+    mocks.queryRaw.mockResolvedValue([{ ...page, kind: "note", canvasData: null }]);
+    const response = await GET(request(), context);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const body = await response.json();
+    expect(body.page).toEqual({ ...page, kind: "note" });
+    expect("data" in body.page).toBe(false);
+    expect("canvasData" in body.page).toBe(false);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+    expect(mocks.find).not.toHaveBeenCalled();
   });
 
   it("rejects stale writes and returns the latest owned page", async () => {
@@ -100,6 +118,7 @@ describe("trashed notes", () => {
   });
 
   it("answers 404 for a trashed note and refuses to save into it", async () => {
+    mocks.queryRaw.mockResolvedValue([]);
     mocks.find.mockResolvedValue(null);
     mocks.update.mockResolvedValue({ count: 0 });
     expect((await GET(request(), context)).status).toBe(404);
