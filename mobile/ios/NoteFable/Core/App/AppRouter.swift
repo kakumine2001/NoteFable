@@ -49,6 +49,8 @@ final class AppRouter {
     var diagramSource: DiagramSource?
     /// 画布提案（白板 / 幻灯片）改前・改后可视化预览窗口当前打开的提案。
     var previewProposal: Proposal?
+    /// 全屏图片查看器当前打开的图片（生成图片或用户附件图片）。
+    var viewingImage: ViewerImage?
 
     private var linkTask: Task<Void, Never>?
     private var shareTask: Task<Void, Never>?
@@ -469,6 +471,14 @@ final class AppRouter {
         previewProposal = nil
     }
 
+    func openImageViewer(_ image: ViewerImage) {
+        viewingImage = image
+    }
+
+    func closeImageViewer() {
+        viewingImage = nil
+    }
+
     func onIdentityChanged() {
         navigationEpoch &+= 1
         diagramIdentityGeneration += 1
@@ -476,6 +486,7 @@ final class AppRouter {
         createPageSessionId = nil
         diagramSource = nil
         previewProposal = nil
+        viewingImage = nil
         if selectedTab == .search {
             selectedTab = (app.notes.state.workspace == .notes) ? .workspace : .chat
         }
@@ -484,6 +495,7 @@ final class AppRouter {
     private func dismissOverlays() {
         drawerOpen = false
         previewProposal = nil
+        viewingImage = nil
         app.notes.dismissFullScreenSlidesWizard()
         app.notes.dismissFullScreenAiGenerate()
         app.notes.dismissFullScreenPptxImport()

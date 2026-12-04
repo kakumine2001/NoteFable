@@ -57,10 +57,21 @@ struct UserTurn: View {
                     if !images.isEmpty {
                         ChatFlowLayout(spacing: 8, lineSpacing: 8) {
                             ForEach(images) { image in
-                                ChatAttachmentThumbnail(source: image.dataUrl ?? "", side: 128, cornerRadius: 4)
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel(image.filename)
-                                    .accessibilityAddTraits(.isImage)
+                                Button {
+                                    router.openImageViewer(
+                                        ViewerImage(
+                                            id: image.id,
+                                            dataUrl: image.dataUrl ?? "",
+                                            mimeType: image.mimeType,
+                                            alt: image.filename
+                                        )
+                                    )
+                                } label: {
+                                    ChatAttachmentThumbnail(source: image.dataUrl ?? "", side: 128, cornerRadius: 4)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(L("image_open"))
+                                .accessibilityIdentifier("user-image.open.\(image.id)")
                             }
                         }
                         .padding(.bottom, message.content.isEmpty ? 0 : 12)

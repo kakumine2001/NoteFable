@@ -32,6 +32,8 @@ struct FixtureCatalog: Sendable {
         static let liveSession = "fx-session-live"
         /// 只给截图场景 chat-regenerate：最后一条回答很长。不在聊天列表里，别的截图不受影响。
         static let longSession = "fx-session-long"
+        /// 只给截图与 UI 测试场景 chat-image / chat-image-viewer：单轮生成图片对话。不在聊天列表里。
+        static let imageSession = "fx-session-image"
 
         static let tripPage = "fx-page-trip"
         static let packingPage = "fx-page-packing"
@@ -521,6 +523,38 @@ struct FixtureCatalog: Sendable {
             ])
         case IDs.longSession:
             return jsonReply(longMessagesPayload())
+        case IDs.imageSession:
+            return jsonReply([
+                "messages": [
+                    [
+                        "id": "fx-msg-image-1",
+                        "role": "USER",
+                        "content": "Draw a postcard of Fushimi Inari at dusk.",
+                        "createdAt": .string(iso(-120)),
+                        "attachments": [],
+                        "generatedImages": [],
+                        "proposals": [],
+                        "pages": [],
+                    ],
+                    [
+                        "id": "fx-msg-image-2",
+                        "role": "ASSISTANT",
+                        "content": "",
+                        "model": "gpt-6-luna",
+                        "createdAt": .string(iso(-60)),
+                        "attachments": [],
+                        "generatedImages": [
+                            [
+                                "id": .string(IDs.postcardImage),
+                                "dataUrl": .string("/api/attachments/\(IDs.postcardImage)/image"),
+                                "mimeType": "image/png",
+                            ],
+                        ],
+                        "proposals": [],
+                        "pages": [],
+                    ],
+                ],
+            ])
         case IDs.glassSession, IDs.ramenSession, IDs.meetingSession:
             return jsonReply([
                 "messages": [
