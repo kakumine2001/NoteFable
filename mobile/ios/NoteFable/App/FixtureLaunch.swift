@@ -8,7 +8,7 @@ import UIKit
 final class FixtureLaunch {
     private static let suiteName = "com.kakumine.notefable.fixtures"
     private static let editorScenes: Set<ScreenshotScene> = [
-        .editor, .editorEditBar, .editorScrolled, .editorLocked, .editorWhiteboard, .editorSlides, .storeMindmap, .storeSlides,
+        .editor, .editorEditBar, .editorInsert, .editorTurnInto, .editorScrolled, .editorLocked, .editorWhiteboard, .editorSlides, .storeMindmap, .storeSlides,
     ]
     /// 应用商店截图里打开真实网页编辑器的场景（-NFEditorServer）：冷的 WebView 要读网页和画布，给更长的时限。
     private static let webEditorScenes: Set<ScreenshotScene> = [.storeMindmap, .storeSlides]
@@ -227,7 +227,7 @@ final class FixtureLaunch {
                 !KeyboardObserver.shared.top.isFinite
             }
         }
-        if previous == .editorEditBar {
+        if previous == .editorEditBar || previous == .editorInsert || previous == .editorTurnInto {
             // 替身页不会自己收回编辑状态：这里收起编辑栏，免得带到后面的编辑页场景。
             app.notes.resetEditBar()
             _ = await poll(until: Date().addingTimeInterval(2)) { !app.notes.state.editBar.isShown }
@@ -246,7 +246,7 @@ final class FixtureLaunch {
             ToastCenter.shared.hide()
         }
         let overlayScenes: Set<ScreenshotScene> = [
-            .modelSheet, .emojiPicker, .toast, .settingsPage, .storeModels, .projectKnowledge,
+            .modelSheet, .emojiPicker, .toast, .settingsPage, .storeModels, .projectKnowledge, .editorInsert, .editorTurnInto,
         ]
         if overlayScenes.contains(previous) {
             ScreenshotHooks.dismissOverlays()
@@ -499,7 +499,7 @@ final class FixtureLaunch {
         case .editor:
             return await openEditor(FixtureCatalog.IDs.tripPage, scene: target, app: app, router: router, deadline: deadline)
 
-        case .editorEditBar:
+        case .editorEditBar, .editorInsert, .editorTurnInto:
             guard await openEditor(FixtureCatalog.IDs.tripPage, scene: target, app: app, router: router, deadline: deadline) else {
                 return false
             }
@@ -508,9 +508,12 @@ final class FixtureLaunch {
                 if await NoteEditorController.screenshotController?.screenshotProbe(FixtureEditorPage.editBarProbe) == true { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            return await poll(until: deadline) {
-                app.notes.state.editBar.context == .caret && app.notes.state.editMenus != nil
+            let barShown = { app.notes.state.editBar.context == .caret && app.notes.state.editMenus != nil }
+            // editor-insert / editor-turninto：编辑栏出来后由 NoteEditBarHost 的钩子打开“＋”面板，面板排好了报告就绪。
+            if target == .editorInsert || target == .editorTurnInto {
+                return await awaitHook(target, deadline: deadline, shown: barShown)
             }
+            return await poll(until: deadline, condition: barShown)
 
         case .editorScrolled:
             return await openEditor(FixtureCatalog.IDs.tripPage, scene: target, reveal: "fx-block-day2", app: app, router: router, deadline: deadline)

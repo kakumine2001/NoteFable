@@ -26,8 +26,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -65,6 +70,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -84,12 +90,13 @@ import com.kakumine.notefable.data.EditBarItem
 import com.kakumine.notefable.data.EditBarMenus
 import com.kakumine.notefable.data.EditBarState
 import com.kakumine.notefable.data.EditBarTrailing
+import com.kakumine.notefable.data.EditBlockMode
 import com.kakumine.notefable.data.EditBlocksOp
 import com.kakumine.notefable.data.EditCommand
 import com.kakumine.notefable.data.EditMenuItem
+import com.kakumine.notefable.data.blockPanelItems
 import com.kakumine.notefable.data.command
 import com.kakumine.notefable.data.editBarLayout
-import com.kakumine.notefable.data.filterInsertItems
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -103,8 +110,8 @@ import kotlin.math.roundToInt
 
 /** 编辑栏打开的列表 / 对话框。它们的窗口会拿走 WebView 的焦点（网页随即报 context = none、编辑栏消失），所以状态放在编辑页里。 */
 internal sealed interface EditBarPanel {
-    /** "＋"：带搜索的插入列表。 */
-    data object Insert : EditBarPanel
+    /** "＋"：带搜索的块面板（插入 / 转换两栏）。[block] 是打开时光标所在块的类型（面板开着时网页报 none，所以先记下来）。 */
+    data class Insert(val block: String?, val canTurnInto: Boolean) : EditBarPanel
     /** 链接对话框；[url] 是选区里现有的链接。 */
     data class Link(val url: String?) : EditBarPanel
 }
@@ -162,7 +169,7 @@ internal fun NoteEditBar(
 
     fun click(item: EditBarItem) {
         when (item.action) {
-            EditBarAction.Insert -> { onMenusNeeded(); onPanel(EditBarPanel.Insert) }
+            EditBarAction.Insert -> { onMenusNeeded(); onPanel(EditBarPanel.Insert(state.block, state.canTurnInto)) }
             EditBarAction.Link -> onPanel(EditBarPanel.Link(state.link))
             EditBarAction.TurnInto, EditBarAction.Color -> {
                 // 菜单内容还没到（刚载入、刚换语言）：先去要，这一下不开；免得过一会儿菜单自己弹出来。
@@ -390,19 +397,65 @@ private fun IconBarButton(
     }
 }
 
+/** 块面板里一种块的图标（lucide）。不认识的 key（网页先加了新的块）用加号。iOS noteBlockIcon 同一张表。 */
+internal fun blockIcon(key: String): List<String> = when (key) {
+    "paragraph" -> Lucide.Type
+    "heading", "toggle_heading" -> Lucide.Heading1
+    "heading_2", "toggle_heading_2" -> Lucide.Heading2
+    "heading_3", "toggle_heading_3" -> Lucide.Heading3
+    "heading_4" -> Lucide.Heading4
+    "heading_5" -> Lucide.Heading5
+    "heading_6" -> Lucide.Heading6
+    "check_list" -> Lucide.ListTodo
+    "bullet_list" -> Lucide.List
+    "numbered_list" -> Lucide.ListOrdered
+    "toggle_list" -> Lucide.ListCollapse
+    "code_block" -> Lucide.Code
+    "quote" -> Lucide.TextQuote
+    "callout" -> Lucide.Lightbulb
+    "table_of_contents" -> Lucide.TableOfContents
+    "math_block" -> Lucide.Sigma
+    "math_inline" -> Lucide.Radical
+    "columns_2" -> Lucide.Columns2
+    "columns_3" -> Lucide.Columns3
+    "columns_4" -> Lucide.Columns4
+    "divider" -> Lucide.Minus
+    "table" -> Lucide.Table
+    "image" -> Lucide.Image
+    "generate_image" -> Lucide.ImagePlus
+    "video" -> Lucide.Video
+    "audio" -> Lucide.Volume2
+    "file" -> Lucide.Paperclip
+    "whiteboard" -> Lucide.Shapes
+    else -> Lucide.Plus
+}
+
+/** RTL 下要镜像的块图标：行首有项目符号 / 箭头 / 引用线的那几个（带数字、对勾的不镜像）。 */
+private val MirroredBlockIcons = setOf("bullet_list", "toggle_list", "quote", "table_of_contents")
+
 /**
- * "＋"的插入列表：和输入栏"＋"抽屉同款的底部面板（[AttachSheet]），上面一个搜索框，下面按 [EditMenuItem.group] 分组列出能插入的块
- * （网页的斜杠菜单同一份）。选了一项先收起面板再交出去；没有匹配时显示 No results。
+ * "＋"的块面板：和输入栏"＋"抽屉同款的底部面板（[AttachSheet]）。最上面在"插入 / 转换"两栏之间切换，下面是搜索框和带图标的网格
+ * （手机上两列，宽窗口里列数跟着变多）。
+ * - 插入：网页斜杠菜单的同一份项目，按 [EditMenuItem.group] 分组。
+ * - 转换：能转换成的类型，[current]（打开时光标所在块的类型）标出来。
+ * 选了一项先收起面板再把操作交出去；没有匹配时显示 No results。菜单里没有能转换的类型，或者光标所在的块不能换类型
+ * （[convertible] 为 false，表格单元格里）时只有"插入"，不显示切换。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun EditInsertSheet(menus: EditBarMenus?, onInsert: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun EditBlockSheet(menus: EditBarMenus?, current: String?, convertible: Boolean, onPick: (EditCommand) -> Unit, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var picked by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val groups = remember(menus, query) { filterInsertItems(menus?.insert.orEmpty(), query) }
+    var chosenMode by remember { mutableStateOf(EditBlockMode.Insert) }
+    val canTurnInto = convertible && menus?.turnInto?.isNotEmpty() == true
+    val mode = if (canTurnInto) chosenMode else EditBlockMode.Insert
+    val groups = remember(menus, query, mode) { blockPanelItems(menus, mode, query) }
     val searchLabel = stringResource(R.string.search)
+    // 换一栏、改了搜索词，网格回到最上面（不然"转换"一栏打开时可能停在上一栏滚到的位置，看不到现在的类型）。
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(mode, query) { gridState.scrollToItem(0) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -414,8 +467,12 @@ internal fun EditInsertSheet(menus: EditBarMenus?, onInsert: (String) -> Unit, o
             Box(Modifier.padding(top = 12.dp, bottom = 8.dp).size(width = 40.dp, height = 4.dp).clip(CircleShape).background(Sm.SheetGrab))
         },
     ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.55f).padding(horizontal = 16.dp).windowInsetsPadding(WindowInsets.navigationBars).imePadding()) {
-            // 搜索框：和对话框的输入框同样的外框（1px 深描边、圆角 6、内边距 8.8×11.2、16 字，聚焦 2px 蓝）。不自动聚焦，先看到列表。
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.6f).padding(horizontal = 16.dp).windowInsetsPadding(WindowInsets.navigationBars).imePadding()) {
+            if (canTurnInto) {
+                BlockModeSwitch(mode) { chosenMode = it }
+                Spacer(Modifier.height(10.dp))
+            }
+            // 搜索框：和对话框的输入框同样的外框（1px 深描边、圆角 6、内边距 8.8×11.2、16 字，聚焦 2px 蓝）。不自动聚焦，先看到网格。
             var focused by remember { mutableStateOf(false) }
             BasicTextField(
                 value = query,
@@ -443,35 +500,97 @@ internal fun EditInsertSheet(menus: EditBarMenus?, onInsert: (String) -> Unit, o
             if (menus != null && groups.isEmpty()) {
                 Text(
                     stringResource(R.string.edit_bar_no_results), color = Sm.Muted, fontSize = 14.sp, lineHeight = 21.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 20.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 20.dp),
                 )
             }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
-                groups.forEach { (group, entries) ->
-                    if (group.isNotEmpty()) item(key = "group:$group") {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(136.dp),
+                state = gridState,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                groups.forEachIndexed { index, (group, entries) ->
+                    if (group.isNotEmpty()) item(key = "group:$group", span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             group, color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+                            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = if (index == 0) 0.dp else 8.dp).semantics { heading() },
                         )
                     }
                     items(entries, key = { "item:${it.key}" }) { entry ->
-                        Box(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.4.dp))
-                                .clickable(role = Role.Button) {
-                                    // 收起动画期间行还点得到：只认第一次，免得连点插入两块。
-                                    if (picked) return@clickable
-                                    picked = true
-                                    scope.launch { sheetState.hide() }.invokeOnCompletion {
-                                        onDismiss()
-                                        onInsert(entry.key)
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            Alignment.CenterStart,
-                        ) { Text(entry.title, color = Sm.Text, fontSize = 16.sp, lineHeight = 24.sp) }
+                        BlockTile(entry, selected = mode == EditBlockMode.TurnInto && entry.key == current) {
+                            // 收起动画期间格子还点得到：只认第一次，免得连点插入两块。
+                            if (picked) return@BlockTile
+                            picked = true
+                            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                                onDismiss()
+                                onPick(mode.command(entry.key))
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+/** "插入 / 转换"的切换：和 Chat / Workspace 切换（[WorkspaceSwitch]）同样的轨道和选中的白底，两栏各占一半。 */
+@Composable
+private fun BlockModeSwitch(mode: EditBlockMode, onChange: (EditBlockMode) -> Unit) {
+    val trackShape = RoundedCornerShape(10.dp)
+    val segmentShape = RoundedCornerShape(7.5.dp)
+    val activeBg = Sm.pick(Sm.Surface, Color(0x1CFFFFFF))
+    val segShadow = Sm.pick(Color(0x100F172A), Color.Transparent)
+    Row(
+        Modifier.fillMaxWidth().height(42.dp).clip(trackShape).background(Sm.pick(Color(0x0E181A20), Color(0x0FFFFFFF))).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        EditBlockMode.entries.forEach { option ->
+            val active = option == mode
+            Box(
+                Modifier.weight(1f).fillMaxHeight()
+                    .then(if (active && !Sm.isDark) Modifier.shadow(1.dp, segmentShape, ambientColor = segShadow, spotColor = segShadow) else Modifier)
+                    .clip(segmentShape)
+                    .then(if (active) Modifier.background(activeBg) else Modifier)
+                    .clickable { onChange(option) }
+                    .semantics { role = Role.Tab; selected = active }
+                    .padding(horizontal = 6.dp),
+                Alignment.Center,
+            ) {
+                Text(
+                    stringResource(if (option == EditBlockMode.Insert) R.string.edit_bar_tab_insert else R.string.edit_bar_turn_into),
+                    color = if (active) Sm.Ink else Sm.TabMuted, fontSize = 14.sp, lineHeight = 20.sp,
+                    fontWeight = if (active) FontWeight(580) else FontWeight(520),
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 网格里的一格：图标 + 名字，浅色圆角底。"转换"一栏里现在的类型是蓝字、浅蓝底，行尾打勾。 */
+@Composable
+private fun BlockTile(entry: EditMenuItem, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    val tint = if (selected) Sm.Blue else Sm.Text
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(if (selected) Sm.AccentSoft else Sm.Hover)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { if (selected) this.selected = true }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LucideIcon(blockIcon(entry.key), 20.dp, if (selected) Sm.Blue else Sm.Muted, mirrorInRtl = entry.key in MirroredBlockIcons)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            entry.title, color = tint, fontSize = 15.sp, lineHeight = 20.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Spacer(Modifier.width(6.dp))
+            LucideIcon(Lucide.Check, 16.dp, Sm.Blue)
         }
     }
 }

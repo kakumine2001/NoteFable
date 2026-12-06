@@ -335,6 +335,7 @@
 
 /* strings_edit_bar.xml */
 "edit_bar_insert" = "ブロックを挿入";
+"edit_bar_tab_insert" = "挿入";
 "edit_bar_turn_into" = "変換";
 "edit_bar_bold" = "太字";
 "edit_bar_italic" = "斜体";

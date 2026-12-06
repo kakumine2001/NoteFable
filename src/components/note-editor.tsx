@@ -1024,7 +1024,10 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
             insertOrUpdateBlockForSlashMenu(editor, { type: "whiteboard", props: { pageId: "", frameId: "" } });
           },
         };
-        const restDefaults = defaults.filter((item) => !NOTE_TEXT_BLOCKS.some((target) => target.key === item.key));
+        const restDefaults = defaults.filter((item) => !NOTE_TEXT_BLOCKS.some((target) => target.key === item.key))
+          // 区切り線は「Basic blocks」の最後に並ぶ。BlockNote 側の訳（ドイツ語の「Grundlegende Blöcke」など）がこちらの訳と違う言語では
+          // 1 項目だけの別グループになってしまうので、こちらのグループ名に揃える。
+          .map((item) => item.key === "divider" ? { ...item, group: t("Basic blocks") } : item);
         const imageIndex = restDefaults.findIndex((item) => item.key === "image");
         const mediaAndRest = imageIndex >= 0
           ? [...restDefaults.slice(0, imageIndex + 1), aiImageItem, ...restDefaults.slice(imageIndex + 1), whiteboardItem]

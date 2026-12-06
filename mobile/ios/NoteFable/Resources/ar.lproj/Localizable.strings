@@ -335,6 +335,7 @@
 
 /* strings_edit_bar.xml */
 "edit_bar_insert" = "إدراج كتلة";
+"edit_bar_tab_insert" = "إدراج";
 "edit_bar_turn_into" = "تحويل إلى";
 "edit_bar_bold" = "غامق";
 "edit_bar_italic" = "مائل";

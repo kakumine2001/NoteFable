@@ -335,6 +335,7 @@
 
 /* strings_edit_bar.xml */
 "edit_bar_insert" = "Blok ekle";
+"edit_bar_tab_insert" = "Ekle";
 "edit_bar_turn_into" = "Dönüştür";
 "edit_bar_bold" = "Kalın";
 "edit_bar_italic" = "İtalik";
