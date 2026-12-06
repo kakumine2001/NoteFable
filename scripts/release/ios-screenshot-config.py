@@ -59,6 +59,7 @@ VALID_SCENES: tuple[str, ...] = (
     "editor",
     "editor-editbar",
     "editor-insert",
+    "editor-turninto",
     "editor-scrolled",
     "editor-locked",
     "editor-whiteboard",

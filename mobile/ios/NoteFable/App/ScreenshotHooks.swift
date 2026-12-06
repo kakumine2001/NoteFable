@@ -31,6 +31,8 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case editorEditBar = "editor-editbar"
     /// 同一个笔记，编辑栏的“＋”打开：块面板（插入 / 转换两栏，带图标的网格）。
     case editorInsert = "editor-insert"
+    /// 同一个面板切到“转换”一栏：光标所在块现在的类型（Text）标出来。
+    case editorTurnInto = "editor-turninto"
     case editorScrolled = "editor-scrolled"
     case editorLocked = "editor-locked"
     case editorWhiteboard = "editor-whiteboard"

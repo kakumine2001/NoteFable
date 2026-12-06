@@ -57,6 +57,8 @@ struct NoteEditBarHost: View {
     @State private var blockMode: EditBarBlockMode = .insert
     /// 打开“＋”面板时光标所在块的类型（面板开着时网页失焦、状态是 none，所以先记下来）。
     @State private var pickerBlock: String? = nil
+    /// 打开“＋”面板时光标所在的块能不能换类型。这两个只在面板里读，所以用 Binding 交给面板：
+    /// 按值传的话，和 `insertOpen` 同时改时这一层不会重算，面板第一次打开拿到的是旧值。
     @State private var pickerConvertible = false
     /// 在“＋”面板里选中的一项：等面板收起、第一响应者回到 WebView 再发给网页。
     @State private var pendingBlock: EditBarCommand? = nil
@@ -129,17 +131,21 @@ struct NoteEditBarHost: View {
             contentInsets: EdgeInsets(),
             onDismiss: { finishInsert() }
         ) {
-            NoteEditBlockPicker(mode: $blockMode, query: $insertQuery, current: pickerBlock, convertible: pickerConvertible) { mode, key in
+            NoteEditBlockPicker(mode: $blockMode, query: $insertQuery, current: $pickerBlock, convertible: $pickerConvertible) { mode, key in
                 // 面板收起的途中再点到别的格子不算（只认第一下，和 Android 一样）。
                 guard pendingBlock == nil else { return }
                 pendingBlock = mode.command(key: key)
                 insertOpen = false
             }
         }
-        // CI 截图：editor-insert 打开“＋”面板（编辑栏和菜单内容都到了以后）；换场景时收起。
+        // CI 截图：editor-insert / editor-turninto 打开“＋”面板（编辑栏和菜单内容都到了以后，后者再切到“转换”一栏）；换场景时收起。
         .task(id: "\(ScreenshotHooks.sceneTick)-\(shown)-\(menus != nil)") {
-            guard ScreenshotHooks.isActive, ScreenshotHooks.scene == .editorInsert, shown, menus != nil else { return }
-            if ScreenshotHooks.consume(.editorInsert) { perform(.insert) }
+            guard ScreenshotHooks.isActive, let scene = ScreenshotHooks.scene, scene == .editorInsert || scene == .editorTurnInto,
+                  shown, menus != nil else { return }
+            if ScreenshotHooks.consume(scene) {
+                perform(.insert)
+                if scene == .editorTurnInto { blockMode = .turnInto }
+            }
         }
         .onChange(of: ScreenshotHooks.dismissTick) { _, _ in
             insertOpen = false
@@ -614,9 +620,9 @@ private struct NoteEditBlockPicker: View {
     @Binding var mode: EditBarBlockMode
     @Binding var query: String
     /// 打开面板时光标所在块的类型（表格、图片等没有对应类型时是 nil）。
-    let current: String?
+    @Binding var current: String?
     /// 打开面板时光标所在的块能不能换类型（表格单元格里不能）。
-    let convertible: Bool
+    @Binding var convertible: Bool
     let onPick: (EditBarBlockMode, String) -> Void
 
     @Environment(AppEnvironment.self) private var app
@@ -685,11 +691,12 @@ private struct NoteEditBlockPicker: View {
         .padding(.top, 22)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // CI 截图：editor-insert 等面板进场、网格排好再报就绪。
-        .task(id: "\(ScreenshotHooks.sceneTick)-\(groups.isEmpty)") {
-            guard ScreenshotHooks.isActive, ScreenshotHooks.scene == .editorInsert, !groups.isEmpty else { return }
+        // CI 截图：editor-insert / editor-turninto 等面板进场、网格排好（后者要已经在“转换”一栏）再报就绪。
+        .task(id: "\(ScreenshotHooks.sceneTick)-\(groups.isEmpty)-\(shownMode.rawValue)") {
+            guard ScreenshotHooks.isActive, let scene = ScreenshotHooks.scene, !groups.isEmpty,
+                  scene == .editorInsert || (scene == .editorTurnInto && shownMode == .turnInto) else { return }
             try? await Task.sleep(for: .milliseconds(450))
-            if !Task.isCancelled { ScreenshotHooks.markReady(.editorInsert) }
+            if !Task.isCancelled { ScreenshotHooks.markReady(scene) }
         }
     }
 
