@@ -4,9 +4,10 @@
 Sources of truth:
   docs/play-store/listing.md   app name, short and full description of every Play language
                                (es-419 and es-ES share one section)
-  mobile/android/play-store/   icon-512.png, feature-graphic-1024x500.png and screenshots/*.png in
-                               file-name order, for the default language en-US only; the other
-                               languages show the default language's images
+  mobile/android/play-store/   icon-512.png, feature-graphic-1024x500.png (en-US only),
+                               screenshots/*.png (en-US) and optional screenshots/<lang>/*.png
+                               localized phone screenshots in file-name order (es/ is shared by
+                               es-419 and es-ES)
 
 Modes:
   --check          validate the document and images; no network, no credentials
@@ -65,7 +66,13 @@ LANGUAGES = (
     "en-US", "zh-CN", "zh-TW", "ja-JP", "ko-KR", "es-419", "es-ES", "fr-FR", "de-DE", "pt-BR",
     "it-IT", "id", "vi", "th", "hi-IN", "ar", "tr-TR", "ru-RU",
 )  # fmt: skip
-DEFAULT_LANGUAGE = "en-US"  # the images go here
+DEFAULT_LANGUAGE = "en-US"  # icon and feature graphic go here; fallback for languages without own screenshots
+# Play language -> subdirectory under screenshots/ (None = root screenshots/).
+SCREENSHOT_DIRS: dict[str, str | None] = {
+    lang: (None if lang == DEFAULT_LANGUAGE else ("es" if lang in ("es-419", "es-ES") else lang))
+    for lang in LANGUAGES
+}
+ALLOWED_SCREENSHOT_SUBDIRS = frozenset(d for d in SCREENSHOT_DIRS.values() if d is not None)
 
 # (API field, label, limit in characters)
 TEXT_FIELDS = (
@@ -236,44 +243,83 @@ def _image_problem(image_type: str, width: int, height: int, size: int, transpar
     return "is larger than 8 MB" if size > 8 * megabyte else None
 
 
-def load_images(repo_root: Path) -> dict[str, list[Image]]:
-    """Image type -> files in upload order. Every managed type must be there: replacing deletes first."""
-    root = repo_root / ASSET_DIR
-    problems: list[str] = []
-    screenshots: list[Path] = []
-    folder = root / "screenshots"
+def _load_screenshot_folder(
+    repo_root: Path, folder: Path, problems: list[str], allow_subdirs: bool = False
+) -> list[Image]:
+    paths: list[Path] = []
     for path in sorted(folder.iterdir(), key=lambda p: p.name) if folder.is_dir() else []:
         if path.name.startswith("."):
             continue
-        if path.is_file() and path.suffix == ".png":
-            screenshots.append(path)
-        else:
-            problems.append(f"{ASSET_DIR}/screenshots/{path.name}: only .png files belong here")
-    if not SCREENSHOTS_MIN <= len(screenshots) <= SCREENSHOTS_MAX:
-        problems.append(
-            f"{ASSET_DIR}/screenshots/: {len(screenshots)} screenshots, Play takes "
-            f"{SCREENSHOTS_MIN}-{SCREENSHOTS_MAX}"
-        )
-    files = {
-        "icon": [root / "icon-512.png"],
-        "featureGraphic": [root / "feature-graphic-1024x500.png"],
-        "phoneScreenshots": screenshots,
-    }
-    images: dict[str, list[Image]] = {}
-    for image_type, paths in files.items():
-        images[image_type] = []
-        for path in paths:
-            where = path.relative_to(repo_root).as_posix()
-            try:
-                data = path.read_bytes()
-                width, height, transparent = png_info(data)
-            except (OSError, ListingError) as exc:
-                problems.append(f"{where}: {'missing' if isinstance(exc, FileNotFoundError) else exc}")
+        if path.is_dir():
+            if allow_subdirs and path.name in ALLOWED_SCREENSHOT_SUBDIRS:
                 continue
-            problem = _image_problem(image_type, width, height, len(data), transparent)
-            if problem:
-                problems.append(f"{where}: {problem}")
-            images[image_type].append(Image(path, width, height, len(data), hashlib.sha256(data).hexdigest()))
+            where = path.relative_to(repo_root).as_posix()
+            problems.append(f"{where}/: not a managed screenshot language directory")
+        elif path.is_file() and path.suffix == ".png":
+            paths.append(path)
+        else:
+            where = path.relative_to(repo_root).as_posix()
+            problems.append(f"{where}: only .png files belong here")
+    if not SCREENSHOTS_MIN <= len(paths) <= SCREENSHOTS_MAX:
+        where = folder.relative_to(repo_root).as_posix()
+        problems.append(
+            f"{where}/: {len(paths)} screenshots, Play takes {SCREENSHOTS_MIN}-{SCREENSHOTS_MAX}"
+        )
+    loaded: list[Image] = []
+    for path in paths:
+        where = path.relative_to(repo_root).as_posix()
+        try:
+            data = path.read_bytes()
+            width, height, transparent = png_info(data)
+        except (OSError, ListingError) as exc:
+            problems.append(f"{where}: {'missing' if isinstance(exc, FileNotFoundError) else exc}")
+            continue
+        problem = _image_problem("phoneScreenshots", width, height, len(data), transparent)
+        if problem:
+            problems.append(f"{where}: {problem}")
+        loaded.append(Image(path, width, height, len(data), hashlib.sha256(data).hexdigest()))
+    return loaded
+
+
+def load_images(repo_root: Path) -> dict[tuple[str, str], list[Image]]:
+    """(language, image_type) -> files in upload order. Every managed type must be there: replacing deletes first."""
+    root = repo_root / ASSET_DIR
+    problems: list[str] = []
+    images: dict[tuple[str, str], list[Image]] = {}
+
+    for image_type, filename in (("icon", "icon-512.png"), ("featureGraphic", "feature-graphic-1024x500.png")):
+        path = root / filename
+        where = path.relative_to(repo_root).as_posix()
+        try:
+            data = path.read_bytes()
+            width, height, transparent = png_info(data)
+        except (OSError, ListingError) as exc:
+            problems.append(f"{where}: {'missing' if isinstance(exc, FileNotFoundError) else exc}")
+            images[(DEFAULT_LANGUAGE, image_type)] = []
+            continue
+        problem = _image_problem(image_type, width, height, len(data), transparent)
+        if problem:
+            problems.append(f"{where}: {problem}")
+        images[(DEFAULT_LANGUAGE, image_type)] = [
+            Image(path, width, height, len(data), hashlib.sha256(data).hexdigest())
+        ]
+
+    shots_root = root / "screenshots"
+    images[(DEFAULT_LANGUAGE, "phoneScreenshots")] = _load_screenshot_folder(
+        repo_root, shots_root, problems, allow_subdirs=True
+    )
+    loaded_subdirs: dict[str, list[Image]] = {}
+    for lang in LANGUAGES:
+        subdir = SCREENSHOT_DIRS[lang]
+        if subdir is None:
+            continue
+        subpath = shots_root / subdir
+        if not subpath.is_dir():
+            continue
+        if subdir not in loaded_subdirs:
+            loaded_subdirs[subdir] = _load_screenshot_folder(repo_root, subpath, problems)
+        images[(lang, "phoneScreenshots")] = loaded_subdirs[subdir]
+
     if problems:
         raise ListingError("\n".join(problems))
     return images
@@ -469,7 +515,8 @@ class PlayClient:
 
 _EDIT = r"/edits/[^/?:]+"
 _TYPES = f"(?:{'|'.join(IMAGE_TYPES)})"
-_OWN_IMAGES = rf"{_EDIT}/listings/{DEFAULT_LANGUAGE}/{_TYPES}"
+_OWN_DEFAULT_IMAGES = rf"{_EDIT}/listings/{DEFAULT_LANGUAGE}/(?:icon|featureGraphic)"
+_OWN_SCREENSHOTS = rf"{_EDIT}/listings/(?:{'|'.join(LANGUAGES)})/phoneScreenshots"
 _OWN_TEXT = rf"{_EDIT}/listings/(?:{'|'.join(LANGUAGES)})"
 # Every request the script may send. Anything else (tracks, bundles, testers, app details, deleting
 # listings, in-app products, ...) is refused before it reaches Google.
@@ -483,8 +530,10 @@ READS_AND_EDIT_LIFECYCLE = (
 ALLOWED_WRITES = (
     ("PATCH", _OWN_TEXT),
     ("PUT", _OWN_TEXT),
-    ("DELETE", _OWN_IMAGES),
-    ("POST", rf"{_OWN_IMAGES}\?uploadType=media&aiGeneratedState={AI_GENERATED_STATE}"),
+    ("DELETE", _OWN_DEFAULT_IMAGES),
+    ("POST", rf"{_OWN_DEFAULT_IMAGES}\?uploadType=media&aiGeneratedState={AI_GENERATED_STATE}"),
+    ("DELETE", _OWN_SCREENSHOTS),
+    ("POST", rf"{_OWN_SCREENSHOTS}\?uploadType=media&aiGeneratedState={AI_GENERATED_STATE}"),
     ("POST", rf"{_EDIT}:validate"),
     ("POST", rf"{_EDIT}:commit\?{REVIEW_BEHAVIOR}(?:&changesNotSentForReview=true)?"),
 )
@@ -550,7 +599,7 @@ class Plan:
     default_language: str | None
     warnings: list[str]
     texts: dict[str, TextPlan]
-    images: dict[str, ImagePlan]
+    images: dict[tuple[str, str], ImagePlan]
 
     @property
     def has_changes(self) -> bool:
@@ -562,7 +611,9 @@ def _list_images(client: Any, edit: str, language: str, image_type: str) -> list
     return (response or {}).get("images") or []
 
 
-def build_plan(client: Any, edit: str, texts: dict[str, dict[str, str]], images: dict[str, list[Image]]) -> Plan:
+def build_plan(
+    client: Any, edit: str, texts: dict[str, dict[str, str]], images: dict[tuple[str, str], list[Image]]
+) -> Plan:
     default = (client.request("GET", f"{edit}/details") or {}).get("defaultLanguage")
     response = client.request("GET", f"{edit}/listings") or {}
     remote = {str(item.get("language")): item for item in response.get("listings") or []}
@@ -577,17 +628,21 @@ def build_plan(client: Any, edit: str, texts: dict[str, dict[str, str]], images:
     if extra:
         warnings.append(f"Play also has listings for {', '.join(extra)}, not in the document; left unchanged.")
     for language in sorted(set(remote) - {DEFAULT_LANGUAGE}):
-        own = [f"{len(found)} {t}" for t in IMAGE_TYPES if (found := _list_images(client, edit, language, t))]
+        own = [
+            f"{len(found)} {t}"
+            for t in IMAGE_TYPES
+            if (language, t) not in images and (found := _list_images(client, edit, language, t))
+        ]
         if own:
             warnings.append(
                 f"{language} has its own images on Play ({', '.join(own)}): it shows them instead of the "
                 f"repository's {DEFAULT_LANGUAGE} ones; left unchanged."
             )
 
-    image_plans = {t: ImagePlan(images[t]) for t in IMAGE_TYPES}
-    if DEFAULT_LANGUAGE in remote:  # images can only be listed for a language that has a listing
-        for image_type, plan in image_plans.items():
-            plan.current = _list_images(client, edit, DEFAULT_LANGUAGE, image_type)
+    image_plans = {key: ImagePlan(files) for key, files in images.items()}
+    for (language, image_type), plan in image_plans.items():
+        if language in remote:  # images can only be listed for a language that has a listing
+            plan.current = _list_images(client, edit, language, image_type)
     return Plan(
         default_language=default,
         warnings=warnings,
@@ -636,12 +691,12 @@ def print_plan(plan: Plan, out=print) -> None:
                 _print_change(out, label, current, _normalized(text.desired[name]))
 
     out("")
-    out(f"Images ({DEFAULT_LANGUAGE}; other languages show these)")
-    for image_type, images in plan.images.items():
+    out("Images")
+    for (language, image_type), images in plan.images.items():
         if images.unchanged:
-            out(f"  {image_type}: unchanged ({len(images.local)} in place)")
+            out(f"  [{language}] {image_type}: unchanged ({len(images.local)} in place)")
             continue
-        out(f"  {image_type}: replace {len(images.current)} current with {len(images.local)} new")
+        out(f"  [{language}] {image_type}: replace {len(images.current)} current with {len(images.local)} new")
         for number, image in enumerate(images.current, 1):
             out(f"    current {number}: sha256 {_hex_digest(image.get('sha256'))[:16] or '(none)'}")
         for number, image in enumerate(images.local, 1):
@@ -657,7 +712,9 @@ def print_plan(plan: Plan, out=print) -> None:
     )
 
 
-def print_check(texts: dict[str, dict[str, str]], images: dict[str, list[Image]], out=print) -> None:
+def print_check(
+    texts: dict[str, dict[str, str]], images: dict[tuple[str, str], list[Image]], out=print
+) -> None:
     out(f"Play listing OK: {len(texts)} languages.")
     out("language name short  full")
     for language, entry in texts.items():
@@ -665,10 +722,12 @@ def print_check(texts: dict[str, dict[str, str]], images: dict[str, list[Image]]
         shared = [other for other, value in texts.items() if value == entry and other != language]
         note = f"  (same text as {', '.join(shared)})" if shared else ""
         out(f"{language:<8} {lengths[0]:>4} {lengths[1]:>5} {lengths[2]:>5}{note}")
-    out(f"Images ({DEFAULT_LANGUAGE}):")
-    for image_type, files in images.items():
-        for image in files:
-            out(f"  {image_type}: {image.label}")
+    out("Images:")
+    for (language, image_type), files in images.items():
+        out(f"  [{language}] {image_type}: {len(files)} file(s)")
+        if language == DEFAULT_LANGUAGE:
+            for image in files:
+                out(f"    {image.label}")
 
 
 # --- Writing -----------------------------------------------------------------------------------
@@ -685,10 +744,10 @@ def apply_changes(client: Any, edit: str, plan: Plan, out=print) -> None:
             client.request("PATCH", f"{edit}/listings/{language}", payload={"language": language, **text.changes})
             out(f"Updated {language}: {', '.join(text.changes)}.")
 
-    for image_type, images in plan.images.items():
+    for (language, image_type), images in plan.images.items():
         if images.unchanged:
             continue
-        path = f"{edit}/listings/{DEFAULT_LANGUAGE}/{image_type}"
+        path = f"{edit}/listings/{language}/{image_type}"
         client.request("DELETE", path)
         uploaded = []
         # One at a time, in order: Play has no ordering call, screenshots show in upload order.
@@ -702,10 +761,10 @@ def apply_changes(client: Any, edit: str, plan: Plan, out=print) -> None:
             if result.get("sha256") and _hex_digest(result["sha256"]) != image.sha256:
                 out(_command("warning", f"Play reports another sha256 for {image.label}: later runs will "
                                         "see it as changed and upload it again."))
-        listed = [i.get("id") for i in _list_images(client, edit, DEFAULT_LANGUAGE, image_type)]
+        listed = [i.get("id") for i in _list_images(client, edit, language, image_type)]
         if listed != uploaded:
-            raise PlayError(f"Play doesn't list the uploaded {image_type} as sent (count or order differs).")
-        out(f"Replaced {image_type}: {len(images.current)} -> {len(uploaded)}.")
+            raise PlayError(f"Play doesn't list the uploaded {language} {image_type} as sent (count or order differs).")
+        out(f"Replaced [{language}] {image_type}: {len(images.current)} -> {len(uploaded)}.")
 
 
 def _commit_hint(error: PlayError, hold: bool) -> str:
@@ -728,7 +787,7 @@ def _commit_hint(error: PlayError, hold: bool) -> str:
 def sync(
     client: Any,
     texts: dict[str, dict[str, str]],
-    images: dict[str, list[Image]],
+    images: dict[tuple[str, str], list[Image]],
     apply: bool,
     hold: bool = False,
     out=print,

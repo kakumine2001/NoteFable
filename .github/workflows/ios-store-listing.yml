@@ -21,7 +21,7 @@ jobs:
     name: App Store listing
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     environment: appstore-publish
     concurrency:
       group: ios-appstore-store-listing

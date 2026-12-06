@@ -16,6 +16,8 @@ on:
       - "mobile/android/play-store/**"
       - "scripts/release/play-store-listing.py"
       - "scripts/release/test_play_store_listing.py"
+      - "scripts/release/store-screenshot-captions.json"
+      - "scripts/release/gen-localized-store-screenshots.py"
       - ".github/workflows/play-store-listing.yml"
       # 下面两个是 Play 脚本的测试对照的文件：发布任务的并发组，和 App Store 脚本对同一文档的解析。
       - ".github/workflows/android-release.yml"

@@ -176,8 +176,8 @@ class Base(unittest.TestCase):
 
     def in_place(self) -> FakePlay:
         fake = FakePlay()
-        for image_type, files in self.images().items():
-            fake.add_images("en-US", image_type, *(f.path.read_bytes() for f in files))
+        for (language, image_type), files in self.images().items():
+            fake.add_images(language, image_type, *(f.path.read_bytes() for f in files))
         return fake
 
 
@@ -232,12 +232,35 @@ class DocumentTests(unittest.TestCase):
 class ImageTests(Base):
     def test_the_repository_images(self) -> None:
         images = play.load_images(REPO_ROOT)
-        self.assertEqual(len(images["icon"]), 1)
-        names = [i.path.name for i in images["phoneScreenshots"]]
+        self.assertEqual(len(images[("en-US", "icon")]), 1)
+        names = [i.path.name for i in images[("en-US", "phoneScreenshots")]]
         self.assertEqual(names, sorted(names))
+        self.assertEqual(images[("es-419", "phoneScreenshots")], images[("es-ES", "phoneScreenshots")])
+        for lang in play.LANGUAGES:
+            self.assertEqual(len(images[(lang, "phoneScreenshots")]), len(names))
 
     def test_screenshots_are_taken_in_file_name_order(self) -> None:
-        self.assertEqual([i.path.name for i in self.images()["phoneScreenshots"]], ["01-a.png", "02-b.png"])
+        self.assertEqual([i.path.name for i in self.images()[("en-US", "phoneScreenshots")]], ["01-a.png", "02-b.png"])
+
+    def test_localized_screenshots_load_and_share_spanish_dir(self) -> None:
+        write_assets(
+            self.root,
+            {
+                "screenshots/ja-JP/01-a.png": png(1080, 1920, "ja1"),
+                "screenshots/ja-JP/02-b.png": png(1080, 1920, "ja2"),
+                "screenshots/es/01-a.png": png(1080, 1920, "es1"),
+                "screenshots/es/02-b.png": png(1080, 1920, "es2"),
+            },
+        )
+        images = self.images()
+        self.assertEqual([i.path.name for i in images[("ja-JP", "phoneScreenshots")]], ["01-a.png", "02-b.png"])
+        self.assertEqual(images[("es-419", "phoneScreenshots")], images[("es-ES", "phoneScreenshots")])
+        self.assertNotIn(("fr-FR", "phoneScreenshots"), images)
+
+    def test_rejects_unknown_screenshot_subdir(self) -> None:
+        write_assets(self.root, {"screenshots/xx-YY/01-a.png": png(1080, 1920)})
+        with self.assertRaisesRegex(ListingError, "not a managed screenshot language directory"):
+            self.images()
 
     def test_rejects_images_play_would_not_take(self) -> None:
         cases = {
@@ -512,8 +535,8 @@ class SyncTests(Base):
             self.lines.clear()
             fake = FakePlay()
             fake.encode = encode
-            for image_type, files in self.images().items():
-                fake.add_images("en-US", image_type, *(f.path.read_bytes() for f in files))
+            for (language, image_type), files in self.images().items():
+                fake.add_images(language, image_type, *(f.path.read_bytes() for f in files))
             self.sync(fake, apply=True)
             self.assertEqual(fake.writes(), [("POST", "/edits"), ("DELETE", "/edits/e1")])
             self.assertIn("nothing was committed", self.text())

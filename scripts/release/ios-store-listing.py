@@ -8,6 +8,9 @@ Sources of truth:
                                one with the sync bullet and the price paragraph replaced
   mobile/ios/app-store/screenshots/{iphone,ipad}/
                                en-US screenshots, in file-name order (optional)
+  mobile/ios/app-store/screenshots/<locale>/{iphone,ipad}/
+                               localized screenshots for other App Store locales (optional; es/ is
+                               shared by es-MX and es-ES)
   docs/app-store/review-info.md
                                age rating answers, App Review notes, copyright, subscription texts and
                                TestFlight beta app description (handled by ios-store-review.py)
@@ -93,7 +96,14 @@ LANGUAGES = (
     (("ru",), "Russian", "ru-RU"),
 )
 RULES_SECTION = "各语言共用的规则"
-PRIMARY_LOCALE = "en-US"  # screenshots go here; the other languages show the primary ones
+PRIMARY_LOCALE = "en-US"  # root screenshots/{iphone,ipad}/ go here; other locales use screenshots/<dir>/{iphone,ipad}/
+# App Store Connect locale -> subdirectory under screenshots/ (None = root screenshots/).
+SCREENSHOT_LOCALE_DIRS: dict[str, str | None] = {
+    locale: (None if locale == PRIMARY_LOCALE else ("es" if locale in ("es-MX", "es-ES") else locale))
+    for locales, _, _ in LANGUAGES
+    for locale in locales
+}
+ALLOWED_SCREENSHOT_LOCALE_DIRS = frozenset(d for d in SCREENSHOT_LOCALE_DIRS.values() if d is not None)
 
 NAME_MIN, NAME_MAX = 2, 30
 SUBTITLE_MAX = 30
@@ -414,10 +424,13 @@ class Screenshot:
     height: int
     size: int
     sha256: str
+    locale: str = PRIMARY_LOCALE
 
     @property
     def label(self) -> str:
-        return f"{self.folder}/{self.path.name} {self.width}x{self.height}"
+        subdir = SCREENSHOT_LOCALE_DIRS.get(self.locale)
+        prefix = f"{subdir}/" if subdir else ""
+        return f"{prefix}{self.folder}/{self.path.name} {self.width}x{self.height}"
 
     @property
     def content_key(self) -> str:
@@ -466,28 +479,29 @@ def image_size(data: bytes, suffix: str) -> tuple[int, int]:
     raise ListingError("can't read the JPEG size")
 
 
-def load_screenshots(repo_root: Path) -> list[Screenshot] | None:
-    """Screenshots in upload order, or None when the folder doesn't exist."""
-    root = repo_root / SCREENSHOT_DIR
-    if not root.is_dir():
-        return None
-    problems: list[str] = []
+def _load_locale_screenshots(
+    root: Path, locale_root: Path, locale: str, rel_prefix: str, problems: list[str]
+) -> list[Screenshot]:
     shots: list[Screenshot] = []
-    for entry in sorted(root.iterdir(), key=lambda p: p.name):
+    for entry in sorted(locale_root.iterdir(), key=lambda p: p.name):
         if entry.name.startswith("."):
             continue
-        if entry.is_dir() and entry.name not in SCREENSHOT_FOLDERS:
-            problems.append(f"{SCREENSHOT_DIR}/{entry.name}/: only iphone/ and ipad/ are used")
+        if entry.is_dir():
+            if entry.name in SCREENSHOT_FOLDERS:
+                continue
+            if locale == PRIMARY_LOCALE and entry.name in ALLOWED_SCREENSHOT_LOCALE_DIRS:
+                continue
+            problems.append(f"{rel_prefix}/{entry.name}/: only iphone/ and ipad/ are used")
         elif entry.is_file() and entry.suffix.lower() in IMAGE_SUFFIXES:
-            problems.append(f"{SCREENSHOT_DIR}/{entry.name}: move it into iphone/ or ipad/")
+            problems.append(f"{rel_prefix}/{entry.name}: move it into iphone/ or ipad/")
     for folder in SCREENSHOT_FOLDERS:
-        directory = root / folder
+        directory = locale_root / folder
         if not directory.is_dir():
             continue
         for path in sorted(directory.iterdir(), key=lambda p: p.name):
             if path.name.startswith("."):
                 continue
-            where = f"{SCREENSHOT_DIR}/{folder}/{path.name}"
+            where = f"{rel_prefix}/{folder}/{path.name}"
             if not path.is_file() or path.suffix.lower() not in IMAGE_SUFFIXES:
                 problems.append(f"{where}: only PNG and JPEG files belong here")
                 continue
@@ -498,13 +512,45 @@ def load_screenshots(repo_root: Path) -> list[Screenshot] | None:
                 problems.append(f"{where}: {exc}")
                 continue
             digest = hashlib.sha256(data).hexdigest()
-            shots.append(Screenshot(folder, path, width, height, len(data), digest))
+            shots.append(Screenshot(folder, path, width, height, len(data), digest, locale=locale))
     for (folder, width, height), count in Counter((s.folder, s.width, s.height) for s in shots).items():
         if count > MAX_SCREENSHOTS_PER_GROUP:
-            problems.append(f"{SCREENSHOT_DIR}/{folder}/: {count} screenshots of {width}x{height} (limit 10)")
+            problems.append(f"{rel_prefix}/{folder}/: {count} screenshots of {width}x{height} (limit 10)")
+    return shots
+
+
+def load_screenshots(repo_root: Path) -> dict[str, list[Screenshot]] | None:
+    """App Store locale -> screenshots in upload order, or None when the folder doesn't exist."""
+    root = repo_root / SCREENSHOT_DIR
+    if not root.is_dir():
+        return None
+    problems: list[str] = []
+    by_locale: dict[str, list[Screenshot]] = {}
+
+    primary_shots = _load_locale_screenshots(root, root, PRIMARY_LOCALE, SCREENSHOT_DIR, problems)
+    if primary_shots:
+        by_locale[PRIMARY_LOCALE] = primary_shots
+
+    loaded_dirs: dict[str, list[Screenshot]] = {}
+    for locale, subdir in SCREENSHOT_LOCALE_DIRS.items():
+        if subdir is None:
+            continue
+        subpath = root / subdir
+        if not subpath.is_dir():
+            continue
+        if subdir not in loaded_dirs:
+            loaded_dirs[subdir] = _load_locale_screenshots(
+                root, subpath, locale, f"{SCREENSHOT_DIR}/{subdir}", problems
+            )
+        if loaded_dirs[subdir]:
+            by_locale[locale] = [
+                Screenshot(s.folder, s.path, s.width, s.height, s.size, s.sha256, locale=locale)
+                for s in loaded_dirs[subdir]
+            ]
+
     if problems:
         raise ListingError("\n".join(problems))
-    return shots
+    return by_locale
 
 
 # --- App Store Connect: reading ----------------------------------------------------------------
@@ -748,13 +794,15 @@ class Plan:
     categories: dict[str, tuple[str | None, str]]  # relationship -> (current, new)
     info: dict[str, LocalizationPlan]
     version: dict[str, LocalizationPlan]
-    screenshots: list[ScreenshotGroup] | None = None
+    screenshots: dict[str, list[ScreenshotGroup]] | None = None
     library_id: str | None = None
     app_id: str = ""
     copyright: str | None = None
 
 
-def build_plan(client: Any, listing: Listing, shots: list[Screenshot] | None, bundle_id: str) -> Plan:
+def build_plan(
+    client: Any, listing: Listing, shots: dict[str, list[Screenshot]] | None, bundle_id: str
+) -> Plan:
     app_id = dist.find_app_id(client, bundle_id)
     app = (client.request("GET", f"/apps/{app_id}") or {}).get("data") or {}
 
@@ -779,7 +827,10 @@ def build_plan(client: Any, listing: Listing, shots: list[Screenshot] | None, bu
     warnings = []
     primary = _attributes(app).get("primaryLocale")
     if primary and primary != PRIMARY_LOCALE:
-        warnings.append(f"The app's primary language is {primary}; screenshots go to {PRIMARY_LOCALE} only.")
+        warnings.append(
+            f"The app's primary language is {primary}; locales without their own screenshots show the "
+            f"{primary} ones, which this script doesn't change."
+        )
     extra = sorted(str(loc) for loc in (set(info_existing) | set(version_existing)) - set(listing.locales))
     if extra:
         warnings.append(f"App Store Connect also has {', '.join(extra)}, not in the documents; left unchanged.")
@@ -802,29 +853,37 @@ def build_plan(client: Any, listing: Listing, shots: list[Screenshot] | None, bu
         app_id=app_id,
         copyright=_attributes(version).get("copyright"),
     )
-    localization_id = version_plans[PRIMARY_LOCALE].resource_id
     if shots:
         library = (client.request("GET", f"/apps/{app_id}/assetLibrary") or {}).get("data") or {}
         plan.library_id = library.get("id")
         if not plan.library_id:
             raise AscError("App Store Connect returned no asset library for the app.")
-        plan.screenshots = group_screenshots(read_asset_reference(client), shots)
-        for group in plan.screenshots:
-            if localization_id:
-                group.current = current_screenshots(client, localization_id, group.group_id)
-        present = {group.display_class for group in plan.screenshots}
-        plan.warnings += [
-            f"No {label} screenshots in {SCREENSHOT_DIR}; App Store submission needs them."
-            for display_class, label in REQUIRED_DISPLAY_CLASSES.items()
-            if display_class not in present
-        ]
-    if localization_id:
+        reference = read_asset_reference(client)
+        plan.screenshots = {}
+        for locale, locale_shots in shots.items():
+            if locale not in version_plans:
+                continue
+            groups = group_screenshots(reference, locale_shots)
+            loc_id = version_plans[locale].resource_id
+            for group in groups:
+                if loc_id:
+                    group.current = current_screenshots(client, loc_id, group.group_id)
+            plan.screenshots[locale] = groups
+        if PRIMARY_LOCALE in plan.screenshots:
+            present = {group.display_class for group in plan.screenshots[PRIMARY_LOCALE]}
+            plan.warnings += [
+                f"No {label} screenshots in {SCREENSHOT_DIR}; App Store submission needs them."
+                for display_class, label in REQUIRED_DISPLAY_CLASSES.items()
+                if display_class not in present
+            ]
+    primary_loc_id = version_plans[PRIMARY_LOCALE].resource_id
+    if primary_loc_id:
         # Groups without local files are never touched, so say what stays on the product page.
-        local = {group.group_id for group in plan.screenshots or []}
+        local = {group.group_id for group in (plan.screenshots or {}).get(PRIMARY_LOCALE, [])}
         plan.warnings += [
             f"{group_id}: {count} {PRIMARY_LOCALE} screenshot(s) on App Store Connect and none for it in "
             f"{SCREENSHOT_DIR}; left unchanged."
-            for group_id, count in sorted(screenshot_counts(client, localization_id).items())
+            for group_id, count in sorted(screenshot_counts(client, primary_loc_id).items())
             if group_id not in local
         ]
     return plan
@@ -868,32 +927,34 @@ def print_plan(plan: Plan, out=print) -> None:
                 _print_value(out, name, resource.current.get(name), new)
 
     out("")
-    out(f"Screenshots ({PRIMARY_LOCALE})")
-    if plan.screenshots is None:
+    out("Screenshots")
+    if not plan.screenshots:
         out(f"  none in {SCREENSHOT_DIR}: screenshots are skipped")
-    for group in plan.screenshots or []:
-        if group.unchanged:
-            out(f"  {group.group_id}: unchanged ({len(group.shots)} in place)")
-            continue
-        out(f"  {group.group_id}: replace {len(group.current)} current with {len(group.shots)} new")
-        for number, placement in enumerate(group.current, 1):
-            name, size = placement["fileName"] or "(unknown file)", placement["fileSize"] or "?"
-            out(f"    current {number}: {name} ({size} bytes)")
-        for number, shot in enumerate(group.shots, 1):
-            out(f"    new {number}: {shot.label} ({shot.size} bytes)")
+    for locale, groups in (plan.screenshots or {}).items():
+        for group in groups:
+            if group.unchanged:
+                out(f"  [{locale}] {group.group_id}: unchanged ({len(group.shots)} in place)")
+                continue
+            out(f"  [{locale}] {group.group_id}: replace {len(group.current)} current with {len(group.shots)} new")
+            for number, placement in enumerate(group.current, 1):
+                name, size = placement["fileName"] or "(unknown file)", placement["fileSize"] or "?"
+                out(f"    current {number}: {name} ({size} bytes)")
+            for number, shot in enumerate(group.shots, 1):
+                out(f"    new {number}: {shot.label} ({shot.size} bytes)")
 
     resources = [*plan.info.values(), *plan.version.values()]
+    all_groups = [g for groups in (plan.screenshots or {}).values() for g in groups]
     out("")
     out(
         "Summary: "
         f"{sum(len(r.changes) for r in resources if r.resource_id)} field changes, "
         f"{sum(r.resource_id is None for r in resources)} localizations to create, "
         f"{sum(current != new for current, new in plan.categories.values())} category changes, "
-        f"{sum(not g.unchanged for g in plan.screenshots or [])} screenshot groups to replace."
+        f"{sum(not g.unchanged for g in all_groups)} screenshot groups to replace."
     )
 
 
-def print_check(listing: Listing, shots: list[Screenshot] | None, out=print) -> None:
+def print_check(listing: Listing, shots: dict[str, list[Screenshot]] | None, out=print) -> None:
     out(f"Listing documents OK: {len(listing.locales)} App Store locales.")
     out(f"Categories: {listing.primary_category}, {listing.secondary_category}")
     out(
@@ -909,9 +970,12 @@ def print_check(listing: Listing, shots: list[Screenshot] | None, out=print) -> 
     if not shots:
         out(f"Screenshots: none in {SCREENSHOT_DIR}; they will be skipped.")
         return
-    out("Screenshots (sizes are checked against Apple's list in the dry run):")
-    for shot in shots:
-        out(f"  {shot.label}")
+    out(f"Screenshots ({len(shots)} locale(s); sizes are checked against Apple's list in the dry run):")
+    for locale, locale_shots in shots.items():
+        out(f"  [{locale}] {len(locale_shots)} file(s)")
+        if locale == PRIMARY_LOCALE:
+            for shot in locale_shots:
+                out(f"    {shot.label}")
 
 
 # --- App Store Connect: writing ----------------------------------------------------------------
@@ -1082,7 +1146,7 @@ def replace_screenshots(
                 }
             },
         )
-    out(f"Replaced {group.group_id}: {len(group.current)} -> {len(placement_ids)} screenshots.")
+    out(f"Replaced [{group.shots[0].locale if group.shots else PRIMARY_LOCALE}] {group.group_id}: {len(group.current)} -> {len(placement_ids)} screenshots.")
 
 
 def apply_plan(
@@ -1129,20 +1193,23 @@ def apply_plan(
         # Apple also answers 403 for one record's role or state: here only a bad key (401) stops.
         review_mod.apply_review(client, review_plan, lambda label, action: attempt(label, action, (401,)), out)
 
-    changed = [group for group in plan.screenshots or [] if not group.unchanged]
-    localization_id = plan.version[PRIMARY_LOCALE].resource_id
-    if changed and not localization_id:
-        message = f"screenshots: not uploaded, there is no {PRIMARY_LOCALE} version localization"
-        failures.append(message)
-        out(f"::error::{message}")
-        return failures
-    for group in changed:
-        attempt(
-            group.group_id,
-            lambda: replace_screenshots(
-                client, group, plan.library_id, localization_id, out, uploader, sleep_fn, time_fn
-            ),
-        )
+    for locale, groups in (plan.screenshots or {}).items():
+        changed = [group for group in groups if not group.unchanged]
+        if not changed:
+            continue
+        localization_id = plan.version[locale].resource_id
+        if not localization_id:
+            message = f"screenshots ({locale}): not uploaded, there is no {locale} version localization"
+            failures.append(message)
+            out(f"::error::{message}")
+            continue
+        for group in changed:
+            attempt(
+                f"{locale} {group.group_id}",
+                lambda g=group, loc_id=localization_id: replace_screenshots(
+                    client, g, plan.library_id, loc_id, out, uploader, sleep_fn, time_fn
+                ),
+            )
     return failures
 
 
@@ -1167,7 +1234,7 @@ def _audit_targets(client: Any, bundle_id: str) -> tuple[str, str | None, str | 
 def sync(
     client: Any,
     listing: Listing,
-    shots: list[Screenshot] | None,
+    shots: dict[str, list[Screenshot]] | None,
     apply: bool,
     bundle_id: str = BUNDLE_ID,
     out=print,
