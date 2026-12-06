@@ -648,7 +648,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                         onUnfavorite = { page -> scope.launch { notesViewModel.setFavorite(page.id, false) } },
                         onRenamePage = { dialog = NotesDialogState.RenamePage(it) },
                         onToggleFavorite = { page -> scope.launch { notesViewModel.setFavorite(page.id, page.favoritedAt == null) } },
-                        onImport = pickMarkdownImport,
                         onGenerate = { target ->
                             closeDrawer()
                             openAiGenerate(target)

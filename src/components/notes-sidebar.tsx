@@ -71,7 +71,6 @@ export function NotesSidebar({
   onCreate,
   onGenerate,
   onImportPptx,
-  onImport,
   onSearch,
   onSelect,
   onPrefetch,
@@ -110,7 +109,6 @@ export function NotesSidebar({
   // 統合「AI で生成」とスライド専用の PowerPoint 取り込みを開く。作り先（種類・プロジェクト・親ページ）はそのまま渡す。
   onGenerate?: (opts?: { kind?: PageKind; groupId?: string; parentId?: string }) => void;
   onImportPptx?: (placement?: { groupId?: string; parentId?: string }) => void;
-  onImport: (files: File[]) => void;
   onSearch: () => void;
   onSelect: (id: string) => void;
   onPrefetch?: (id: string, immediate?: boolean) => void;
@@ -123,7 +121,6 @@ export function NotesSidebar({
   const t = useT();
   const rowMenuId = useId();
   const projectMenuId = useId();
-  const importInputRef = useRef<HTMLInputElement>(null);
   const [deleting, setDeleting] = useState<NotePageSummary | null>(null);
   // ゴミ箱の小窓。復元したノートは "notefable:page-created" で一覧に戻るので、開閉の状態だけここで持つ。
   const [trashOpen, setTrashOpen] = useState(false);
@@ -490,15 +487,6 @@ export function NotesSidebar({
         </>}
       </div>
       <div className="sidebar-utility-footer shrink-0 px-2.5 py-1.5">
-        <input ref={importInputRef} type="file" multiple accept=".md,.markdown,.txt,text/markdown,text/plain" className="sr-only"
-          onChange={(event) => {
-            const picked = Array.from(event.target.files ?? []);
-            event.target.value = "";
-            if (picked.length) onImport(picked);
-          }} />
-        <button type="button" className="notion-sidebar-action is-subtle" disabled={busy} onClick={() => importInputRef.current?.click()}>
-          <Upload size={15} strokeWidth={1.75} /><span>{t("Import Markdown")}</span>
-        </button>
         <button type="button" className="notion-sidebar-action is-subtle" aria-haspopup="dialog" onClick={() => setTrashOpen(true)}><Trash2 size={15} strokeWidth={1.75} /><span>{t("Trash")}</span></button>
       </div>
       {/* 上部バーの「ゴミ箱へ」と同じ確認の小窓。移せなかったら閉じずに理由を出す。送っている間は Esc・「戻る」でも閉じない。 */}

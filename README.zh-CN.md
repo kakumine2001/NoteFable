@@ -118,7 +118,7 @@ flowchart LR
 
 #### Markdown 导入与导出
 - **导出**：页面菜单 “Export Markdown” 下载 `.md`（`# 标题` + 正文，`GET /api/pages/:id/export`）。不打包图片和文件，上传的图片/文件块输出为 `[Image: 名称]` / `[File: 名称]`；无整工作区 ZIP 导出。
-- **导入**：工作区侧栏、主页与空状态的 “Import Markdown” 支持单次选最多 20 个 `.md` / `.markdown` / `.txt` 文件（单文件 ≤ 1 MiB，合计 ≤ 4 MiB），每文件新建一篇笔记（`POST /api/pages/import`，首标题行或文件名作标题）。建过项目时会先询问导入目标项目（或“无项目”）；任一文件不合格整批不创建。详见 [notes-flow.md](docs/architecture/notes-flow.md#markdown-导出与导入)。
+- **导入**：工作区主页与空状态的 “Import Markdown” 支持单次选最多 20 个 `.md` / `.markdown` / `.txt` 文件（单文件 ≤ 1 MiB，合计 ≤ 4 MiB），每文件新建一篇笔记（`POST /api/pages/import`，首标题行或文件名作标题）。建过项目时会先询问导入目标项目（或“无项目”）；任一文件不合格整批不创建。详见 [notes-flow.md](docs/architecture/notes-flow.md#markdown-导出与导入)。
 
 #### 白板（`whiteboard`）
 - 基于 MIT 授权的 Excalidraw（使用 NoteFable 自建工具栏与面板）：支持压感画笔、荧光笔、橡皮、激光笔、形状、线和箭头、文字、便签、图片、框，以及样式面板、小地图、网格、吸附、锁定和指向笔记/白板/幻灯片的页面卡片；检索可定位到白板元素。

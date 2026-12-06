@@ -13,7 +13,6 @@ struct NotesDrawerBody: View {
     @Environment(AppRouter.self) private var router
     @State private var dialog: NotesDialogState?
     @State private var reorder = ReorderDragController()
-    @State private var importing = false
 
     init() {}
 
@@ -60,10 +59,8 @@ struct NotesDrawerBody: View {
                     }
                 }
 
-            // 工具区（导入 Markdown、回收站），靠留白自然区隔。
+            // 工具区（回收站），靠留白自然区隔。
             VStack(spacing: 1) {
-                NotesSidebarActionRow(icon: Lucide.upload, title: L("import_markdown")) { importing = true }
-                    .disabled(busy)
                 NotesSidebarActionRow(icon: Lucide.trash2, title: L("trash")) {
                     router.dismissDrawer()
                     notes.openTrash()
@@ -73,7 +70,6 @@ struct NotesDrawerBody: View {
             .padding(.top, 14)
             .padding(.bottom, 12)
         }
-        .noteMarkdownImporter(isPresented: $importing) { router.selectTab(.workspace) }
         .notesDialogs($dialog)
         .onChange(of: app.identityGeneration) { _, _ in dialog = nil }
     }
