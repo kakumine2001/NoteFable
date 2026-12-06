@@ -107,12 +107,17 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     val sidebarViewModel: SidebarViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         factory = SidebarViewModel.factory(viewModel, notesViewModel::cachedPickerPages),
     )
-    DisposableEffect(notesViewModel, sidebarViewModel) {
+    DisposableEffect(viewModel, notesViewModel, sidebarViewModel) {
+        viewModel.knownProjectIds = {
+            val currentSide = sidebarViewModel.state.value
+            if (currentSide.projectsLoaded) currentSide.projects.mapTo(HashSet()) { it.id } else null
+        }
         notesViewModel.onPagesTrashedSidebar = sidebarViewModel::onPagesTrashed
         notesViewModel.onWorkspacePagesChanged = sidebarViewModel::onWorkspacePagesChanged
         notesViewModel.onEnsureWorkspaceProjects = sidebarViewModel::refreshProjectsIfNeeded
         sidebarViewModel.onProjectDeletedNotes = notesViewModel::onProjectDeleted
         onDispose {
+            viewModel.knownProjectIds = { null }
             notesViewModel.onPagesTrashedSidebar = null
             notesViewModel.onWorkspacePagesChanged = null
             notesViewModel.onEnsureWorkspaceProjects = null
@@ -120,6 +125,9 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         }
     }
     val side by sidebarViewModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(side.projectsLoaded, side.projects) {
+        if (side.projectsLoaded) viewModel.onKnownProjectsUpdated()
+    }
     var creatingHubChat by remember { mutableStateOf(false) }
     val activity = LocalActivity.current ?: return
     val app = LocalContext.current.applicationContext as NoteFableApp

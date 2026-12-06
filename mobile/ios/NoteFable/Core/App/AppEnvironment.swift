@@ -118,6 +118,7 @@ final class AppEnvironment {
 
     private let l10n: L10n
     private let google: GoogleSignInSeam
+    @ObservationIgnored private let networkMonitor: NetworkPrefetchMonitor
     @ObservationIgnored private var translator: (locale: String, value: SystemTextTranslator)?
     @ObservationIgnored private var listeners: [Task<Void, Never>] = []
     @ObservationIgnored private var started = false
@@ -218,6 +219,8 @@ final class AppEnvironment {
         diagrams = DiagramStore(backend: DiagramApi(http: api.http))
         recentEmoji = UserDefaultsRecentEmojiStore(defaults: defaults)
 
+        let networkMonitor = NetworkPrefetchMonitor()
+        self.networkMonitor = networkMonitor
         // ---- ViewModel（各自的 Factory）----
         let chat = ChatViewModel(
             backend: api,
@@ -228,7 +231,8 @@ final class AppEnvironment {
             },
             savedState: UserDefaultsChatSavedState(defaults: defaults),
             saveIcon: { sessionId, icon in (try? await sessionsApi.updateSessionIcon(id: sessionId, icon: icon)) ?? false },
-            onMessageIdChanged: { sessionId, from, to in answerExports.rename(sessionId: sessionId, from: from, to: to) }
+            onMessageIdChanged: { sessionId, from, to in answerExports.rename(sessionId: sessionId, from: from, to: to) },
+            allowPrefetch: { [weak networkMonitor] in networkMonitor?.allowsPrefetch() ?? false }
         )
         self.chat = chat
         // GoogleSignIn 在界面层，这时还没接上：给 AccountViewModel 一个转到 [requestGoogleIdToken] 的闭包。
@@ -251,6 +255,18 @@ final class AppEnvironment {
             workspacePages: { [weak notes] in notes?.cachedPickerPages() }
         )
         self.sidebar = sidebar
+        chat.knownProjectIds = { [weak sidebar] in
+            guard let side = sidebar?.state, side.projectsLoaded else { return nil }
+            return Set(side.projects.map(\.id))
+        }
+        sidebar.onProjectsLoaded = { [weak chat] in
+            chat?.onPrefetchEnvironmentChanged()
+        }
+        networkMonitor.onInitialPathReady { [weak chat] in
+            Task { @MainActor [weak chat] in
+                chat?.onPrefetchEnvironmentChanged()
+            }
+        }
         notes.onPagesTrashedSidebar = { [weak sidebar] ids in sidebar?.onPagesTrashed(ids) }
         notes.onWorkspacePagesChanged = { [weak sidebar] refreshSummary in
             sidebar?.onWorkspacePagesChanged(refreshSummary: refreshSummary)
@@ -400,6 +416,7 @@ final class AppEnvironment {
         started = false
         listeners.forEach { $0.cancel() }
         listeners = []
+        networkMonitor.cancel()
         lastLocaleSyncKey = nil
         lastAppIconSignedIn = nil
     }

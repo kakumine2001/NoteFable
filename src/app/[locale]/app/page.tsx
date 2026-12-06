@@ -74,8 +74,15 @@ import { clampSplitRatio, DEFAULT_SPLIT_RATIO, loadSplitPreference, saveSplitPre
 import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
 import { useNotePages } from "@/lib/use-note-pages";
 import { isTouchPrimaryDevice, planTouchEditorWarmupKinds, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
+import {
+  createChatPrefetchCoordinator,
+  IDLE_CHAT_PREFETCH_LIMIT,
+  pruneCachedMessagesOnIdentityChange,
+  selectTopChatSessionIds,
+  type ChatPrefetchCoordinator,
+} from "@/lib/chat-prefetch";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
-import { getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeIdentityReady } from "@/lib/web-identity";
+import { getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
 import { applyActivityEvent } from "@/lib/chat-activity";
 import { createUploadFile, formatUploadSize, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
@@ -178,6 +185,24 @@ async function readJsonObject(response: Response) {
 
 function readErrorMessage(data: Record<string, unknown>, fallback: string) {
   return typeof data.error === "string" && data.error ? data.error : fallback;
+}
+
+async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
+  try {
+    const response = await fetch(`/api/sessions/${sessionId}/messages`, {
+      cache: "no-store",
+      signal,
+    });
+
+    // 存在しない・他人の会話（404）は、一時的な失敗と区別する。呼び出し側が、消えた会話に入力欄を結びつけたままにしないため。
+    if (response.status === 404) return "missing" as const;
+    if (!response.ok) return null;
+
+    const data = await readJsonObject(response);
+    return Array.isArray(data.messages) ? (data.messages as Message[]) : [];
+  } catch {
+    return null;
+  }
 }
 
 // Notes のホームを出すのは「Notes・URL に page= が無い」とき。
@@ -613,7 +638,45 @@ export default function Home() {
   const organizationSync = useRef(new SessionOrganizationSync());
   const projectSync = useRef(new ChatProjectSync());
   const [sessionsReady, setSessionsReady] = useState(false);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const sessionsRef = useRef<Session[]>([]);
+  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  const chatPrefetchRef = useRef<ChatPrefetchCoordinator<Message> | null>(null);
+  const ensureChatPrefetch = useCallback(() => {
+    if (!chatPrefetchRef.current) {
+      chatPrefetchRef.current = createChatPrefetchCoordinator<Message>({
+        fetchMessages: fetchSessionMessages,
+        getSessions: () => sessionsRef.current,
+        getActiveSessionId: () => activeSessionIdRef.current,
+        hasCacheEntry: (id) => Object.prototype.hasOwnProperty.call(sessionMessagesRef.current, id),
+        isBusy: (id) => Boolean(
+          streamingSessionsRef.current[id] ||
+          submittingSessionKeysRef.current.has(id) ||
+          notePanelTurns.has(id),
+        ),
+        commitCache: (id, fetched) => {
+          sessionMessagesRef.current = {
+            ...sessionMessagesRef.current,
+            [id]: fetched,
+          };
+        },
+        isMounted: () => mountedRef.current,
+      });
+    }
+    return chatPrefetchRef.current;
+  }, []);
+  useEffect(() => subscribeCrossTabIdentityChange(() => {
+    chatPrefetchRef.current?.cancelAll();
+    sessionMessagesRef.current = pruneCachedMessagesOnIdentityChange(sessionMessagesRef.current, {
+      activeSessionKey: getMessagesKey(activeSessionIdRef.current),
+      isBusy: (key) => Boolean(
+        streamingSessionsRef.current[key] ||
+        submittingSessionKeysRef.current.has(key) ||
+        notePanelTurns.has(key),
+      ),
+    });
+  }), []);
   // 会話の一覧が変わった（送信・名前の変更・削除など）ら、開いているノートのバックリンク（このページを使った会話）を読み直す。
   useEffect(() => { dispatchBacklinksStale(); }, [sessions]);
   const [chatProjects, setChatProjects] = useState<ChatProjectSummary[]>([]);
@@ -621,6 +684,20 @@ export default function Home() {
   useEffect(() => { chatProjectsRef.current = chatProjects; }, [chatProjects]);
   const [chatProjectsLoaded, setChatProjectsLoaded] = useState(false);
   const chatProjectsLoadedRef = useRef(false);
+  const knownChatProjectIds = useMemo(
+    () => (chatProjectsLoaded ? new Set(chatProjects.map((project) => project.id)) : null),
+    [chatProjectsLoaded, chatProjects],
+  );
+  const knownChatProjectIdsRef = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => { knownChatProjectIdsRef.current = knownChatProjectIds; }, [knownChatProjectIds]);
+  const idleChatPrefetchKey = useMemo(
+    () => (sessionsLoaded && identityReady ? selectTopChatSessionIds(sessions, IDLE_CHAT_PREFETCH_LIMIT, knownChatProjectIds).join(",") : ""),
+    [sessionsLoaded, identityReady, sessions, knownChatProjectIds],
+  );
+  useEffect(() => {
+    if (!idleChatPrefetchKey) return;
+    return ensureChatPrefetch().scheduleIdle(sessionsRef.current, knownChatProjectIdsRef.current);
+  }, [idleChatPrefetchKey, ensureChatPrefetch]);
   const [chatProjectsLoading, setChatProjectsLoading] = useState(true);
   const chatProjectsInflightRef = useRef<Promise<ChatProjectSummary[] | null> | null>(null);
   const reorderProjectBusy = useRef(false);
@@ -1016,24 +1093,6 @@ export default function Home() {
     }
   }
 
-  async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
-    try {
-      const response = await fetch(`/api/sessions/${sessionId}/messages`, {
-        cache: "no-store",
-        signal,
-      });
-
-      // 存在しない・他人の会話（404）は、一時的な失敗と区別する。呼び出し側が、消えた会話に入力欄を結びつけたままにしないため。
-      if (response.status === 404) return "missing" as const;
-      if (!response.ok) return null;
-
-      const data = await readJsonObject(response);
-      return Array.isArray(data.messages) ? (data.messages as Message[]) : [];
-    } catch {
-      return null;
-    }
-  }
-
   async function refreshSessionMessages(sessionId: string, handoffIds?: readonly string[]) {
     const fetchedMessages = await fetchSessionMessages(sessionId);
     if (!fetchedMessages || fetchedMessages === "missing") return false;
@@ -1335,7 +1394,10 @@ export default function Home() {
       if (!Array.isArray(data.sessions)) return false;
 
       // 取得中に変えたアイコンが古い一覧で巻き戻らないよう、動いたものを重ねる。
-      setSessions(organizationSync.current.reconcile(iconSync.reconcile(data.sessions as Session[], startedAt), organizationMark));
+      const reconciled = organizationSync.current.reconcile(iconSync.reconcile(data.sessions as Session[], startedAt), organizationMark);
+      sessionsRef.current = reconciled;
+      setSessions(reconciled);
+      setSessionsLoaded(true);
       return true;
     } catch {
       // 一時的な同期失敗では、現在表示している一覧を消さない。
@@ -1398,7 +1460,25 @@ export default function Home() {
     }
 
     if (!cachedMessages) setHistoryPendingId(sessionId);
-    const fetchedMessages = await fetchSessionMessages(sessionId, controller.signal);
+    chatPrefetchRef.current?.cancelHover(sessionId);
+    const adopted = !cachedMessages
+      ? chatPrefetchRef.current?.adoptInflight(sessionId, controller.signal) ?? null
+      : null;
+    let fetchedMessages: Message[] | "missing" | null;
+    if (adopted) {
+      const adoptedResult = await adopted;
+      if (adoptedResult === null) {
+        fetchedMessages = null;
+      } else if (adoptedResult.status === "aborted") {
+        fetchedMessages = controller.signal.aborted
+          ? null
+          : await fetchSessionMessages(sessionId, controller.signal);
+      } else {
+        fetchedMessages = adoptedResult.value;
+      }
+    } else {
+      fetchedMessages = await fetchSessionMessages(sessionId, controller.signal);
+    }
     // 別の会話へ移っていたら、その会話の読み込みが自分の ID を入れているので触らない。
     setHistoryPendingId((current) => (current === sessionId ? null : current));
     if (
@@ -1696,6 +1776,8 @@ export default function Home() {
     if (!response.ok) { const data=await readJsonObject(response); throw new Error(typeof data.error==="string" ? data.error : msg("Failed to delete conversation. Please try again.")); }
     organizationSync.current.removed(sessionId);
     flashCharacterOutcome(sessionId, null);
+    chatPrefetchRef.current?.cancelSession(sessionId);
+    sessionsRef.current = sessionsRef.current.filter((session) => session.id !== sessionId);
     // サイドバーから対象セッションを消す。行がすっと消えて、下の行が詰まる。
     runTransition(() => setSessions((current) => current.filter((session) => session.id !== sessionId)), "list");
     const nextMessagesBySession = { ...sessionMessagesRef.current };
@@ -2449,6 +2531,7 @@ export default function Home() {
     return () => {
       mountedRef.current = false;
       sessionLoadAbortRef.current?.abort();
+      chatPrefetchRef.current?.cancelAll();
       revokeUploadPreviews(filesRef.current);
     };
   }, []);
@@ -2849,6 +2932,8 @@ export default function Home() {
       onOpenProjectsOverview={openProjectsOverview}
       onCreateInProject={(projectId) => openProjectHub(projectId, true)}
       onLoad={loadMessages}
+      onPrefetch={(sessionId, immediate) => ensureChatPrefetch().prefetchOnIntent(sessionId, immediate)}
+      onCancelPrefetch={(sessionId) => chatPrefetchRef.current?.cancelHover(sessionId)}
       onDelete={deleteSession}
       onUpdate={updateSession}
       onReorder={reorderChat}

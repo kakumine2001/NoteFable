@@ -84,6 +84,8 @@ type ChatSidebarProps = {
   onOpenProjectsOverview: () => void;
   onCreateInProject: (projectId: string) => void;
   onLoad: (sessionId: string) => void;
+  onPrefetch?: (sessionId: string, immediate?: boolean) => void;
+  onCancelPrefetch?: (sessionId?: string) => void;
   onDelete: (sessionId: string) => Promise<boolean>;
   projects: ChatProject[];
   projectError: string;
@@ -108,6 +110,8 @@ export function ChatSidebar({
   onOpenProjectsOverview,
   onCreateInProject,
   onLoad,
+  onPrefetch,
+  onCancelPrefetch,
   onDelete,
   onUpdate,
   onReorder,
@@ -272,6 +276,8 @@ export function ChatSidebar({
             ids={ordered.filter((item) => (session.pinned ? item.pinned : !item.pinned && item.projectId === session.projectId)).map((item) => item.id)}
             onMove={onReorder}
             onOpen={() => onLoad(session.id)}
+            onPrefetch={onPrefetch ? (immediate) => onPrefetch(session.id, immediate) : undefined}
+            onCancelPrefetch={onCancelPrefetch ? () => onCancelPrefetch(session.id) : undefined}
             onDoubleClick={() => startInlineRename({ scope: "session", id: session.id })}
             className="flex min-w-0 flex-1 items-center py-2 ps-1 pe-2.5 text-start"
             onMoveProject={async (projectId) => {

@@ -203,6 +203,8 @@ final class SidebarViewModel {
     @ObservationIgnored var onSessionMutated: (@MainActor () -> Void)?
     /// 项目删除成功后通知工作区页面列表把属于该项目的页面移回无项目。
     @ObservationIgnored var onProjectDeletedNotes: (@MainActor (String) -> Void)?
+    /// 项目列表加载完成后通知聊天预读按最新已知项目对齐侧栏可见会话。
+    @ObservationIgnored var onProjectsLoaded: (@MainActor () -> Void)?
 
     init(
         sessions: SessionsBackend,
@@ -314,6 +316,7 @@ final class SidebarViewModel {
                 self.state.projects = orderedProjects(list)
                 self.state.projectsLoaded = true
                 self.state.projectsFailed = false
+                self.onProjectsLoaded?()
             case .failure(let error):
                 if !(error is CancellationError) { self.state.projectsFailed = true }
             }
