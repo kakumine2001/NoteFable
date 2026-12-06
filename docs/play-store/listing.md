@@ -869,4 +869,4 @@ NoteFable объединяет ИИ-чат и ваше «Пространств�
 | 隐私权政策 | https://notefable.com/privacy |
 | 账号删除网址 | https://notefable.com/delete-account |
 | 特定商取引法に基づく表記 | https://notefable.com/legal-notice |
-| 价格 | 免费；**含应用内购买**（Pro 月额订阅，日本 ¥300 / 月）；不含广告 |
+| 价格 | 免费；**含应用内购买**（Pro 月额订阅，日本 ¥500 / 月）；不含广告 |
