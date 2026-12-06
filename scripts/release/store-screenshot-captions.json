@@ -1,0 +1,268 @@
+{
+  "slides": [
+    { "id": "01", "android": "01-chat1.png", "ios": "01-answer.jpg" },
+    { "id": "02", "android": "02-chat2.png", "ios": "02-table.jpg" },
+    { "id": "03", "android": "03-workspace.png", "ios": "03-workspace.jpg" },
+    { "id": "04", "android": "04-whiteboard.png", "ios": "04-mindmap.jpg" },
+    { "id": "05", "android": "05-slides.png", "ios": "05-slides.jpg" },
+    { "id": "06", "android": "06-models.png", "ios": "06-models.jpg" },
+    { "id": "07", "android": "07-chat3.png", "ios": "07-plan.jpg" }
+  ],
+  "languages": {
+    "en": {
+      "bcp47": "en",
+      "script": "latin",
+      "androidDir": null,
+      "iosDir": null,
+      "captions": [
+        { "eyebrow": "Ask anything", "title": "Clear answers for what|you are studying" },
+        { "eyebrow": "Learn faster", "title": "Tables and lists that make|sense at a glance" },
+        { "eyebrow": "Your workspace", "title": "Notes, slides and|whiteboards" },
+        { "eyebrow": "Think visually", "title": "Mind maps and study|templates" },
+        { "eyebrow": "Share your ideas", "title": "Build slide decks and|present them" },
+        { "eyebrow": "Your choice of AI", "title": "Pick the model and how|hard it thinks" },
+        { "eyebrow": "Plan your study", "title": "Turn a goal into a plan in|seconds" }
+      ]
+    },
+    "zh-Hans": {
+      "bcp47": "zh-Hans",
+      "script": "cjk-sc",
+      "androidDir": "zh-CN",
+      "iosDir": "zh-Hans",
+      "captions": [
+        { "eyebrow": "随时提问", "title": "学习中的难题|清晰解答" },
+        { "eyebrow": "高效理解", "title": "表格与要点|一目了然" },
+        { "eyebrow": "你的工作区", "title": "笔记、幻灯片与白板|一站整理" },
+        { "eyebrow": "可视化思考", "title": "思维导图与学习模板|随手可用" },
+        { "eyebrow": "展示你的想法", "title": "轻松制作幻灯片|并全屏放映" },
+        { "eyebrow": "自由选择 AI", "title": "按需切换模型|与推理深度" },
+        { "eyebrow": "制定学习计划", "title": "把目标秒变|清晰学习方案" }
+      ]
+    },
+    "zh-Hant": {
+      "bcp47": "zh-Hant",
+      "script": "cjk-tc",
+      "androidDir": "zh-TW",
+      "iosDir": "zh-Hant",
+      "captions": [
+        { "eyebrow": "隨時提問", "title": "學習中的難題|清晰解答" },
+        { "eyebrow": "高效理解", "title": "表格與重點|一目了然" },
+        { "eyebrow": "你的工作區", "title": "筆記、投影片與白板|一站整理" },
+        { "eyebrow": "視覺化思考", "title": "心智圖與學習範本|隨手可用" },
+        { "eyebrow": "分享你的想法", "title": "輕鬆製作簡報|並全螢幕放映" },
+        { "eyebrow": "自由選擇 AI", "title": "依需求切換模型|與推理深度" },
+        { "eyebrow": "規劃學習進度", "title": "把目標秒變|清晰學習計畫" }
+      ]
+    },
+    "ja": {
+      "bcp47": "ja",
+      "script": "cjk-jp",
+      "androidDir": "ja-JP",
+      "iosDir": "ja",
+      "captions": [
+        { "eyebrow": "なんでも質問", "title": "学びの疑問を|わかりやすく解説" },
+        { "eyebrow": "もっと速く理解", "title": "表やリストで|ひと目で整理" },
+        { "eyebrow": "ワークスペース", "title": "ノート・スライド・|ホワイトボード" },
+        { "eyebrow": "視覚的に整理", "title": "マインドマップと|学習テンプレート" },
+        { "eyebrow": "アイデアを発表", "title": "スライドを作成して|そのままプレゼン" },
+        { "eyebrow": "選べる AI", "title": "モデルも思考の深さも|自在に選択" },
+        { "eyebrow": "学習を計画", "title": "目標から数秒で|学習プランを作成" }
+      ]
+    },
+    "ko": {
+      "bcp47": "ko",
+      "script": "cjk-kr",
+      "androidDir": "ko-KR",
+      "iosDir": "ko",
+      "captions": [
+        { "eyebrow": "무엇이든 질문", "title": "공부하다 막힌 내용을|명확하게 답변" },
+        { "eyebrow": "더 빠른 이해", "title": "표와 목록으로|한눈에 정리" },
+        { "eyebrow": "나만의 워크스페이스", "title": "노트, 슬라이드,|화이트보드까지" },
+        { "eyebrow": "시각적 사고", "title": "마인드맵과|학습 템플릿" },
+        { "eyebrow": "아이디어 공유", "title": "슬라이드를 만들고|바로 발표하세요" },
+        { "eyebrow": "원하는 AI 선택", "title": "모델과 추론 깊이를|자유롭게 선택" },
+        { "eyebrow": "학습 계획 세우기", "title": "목표를 몇 초 만에|실행 계획으로" }
+      ]
+    },
+    "es": {
+      "bcp47": "es",
+      "script": "latin",
+      "androidDir": "es",
+      "iosDir": "es",
+      "captions": [
+        { "eyebrow": "Pregunta lo que quieras", "title": "Respuestas claras para|lo que estudias" },
+        { "eyebrow": "Aprende más rápido", "title": "Tablas y listas claras|de un vistazo" },
+        { "eyebrow": "Tu espacio", "title": "Notas, diapositivas|y pizarras" },
+        { "eyebrow": "Piensa en visual", "title": "Mapas mentales y|plantillas de estudio" },
+        { "eyebrow": "Comparte tus ideas", "title": "Crea presentaciones|y expón al instante" },
+        { "eyebrow": "Elige tu IA", "title": "Elige el modelo y su|nivel de razonamiento" },
+        { "eyebrow": "Planifica tu estudio", "title": "Convierte tu meta en|un plan en segundos" }
+      ]
+    },
+    "fr": {
+      "bcp47": "fr",
+      "script": "latin",
+      "androidDir": "fr-FR",
+      "iosDir": "fr-FR",
+      "captions": [
+        { "eyebrow": "Posez vos questions", "title": "Des réponses claires|pour vos études" },
+        { "eyebrow": "Apprenez plus vite", "title": "Tableaux et listes|lisibles d'un coup d'œil" },
+        { "eyebrow": "Votre espace", "title": "Notes, diapositives|et tableaux blancs" },
+        { "eyebrow": "Pensez visuellement", "title": "Cartes mentales et|modèles d'étude" },
+        { "eyebrow": "Partagez vos idées", "title": "Créez des diapositives|et présentez-les" },
+        { "eyebrow": "Votre choix d'IA", "title": "Choisissez le modèle et|sa profondeur d'analyse" },
+        { "eyebrow": "Planifiez vos études", "title": "Transformez un objectif|en plan en secondes" }
+      ]
+    },
+    "de": {
+      "bcp47": "de",
+      "script": "latin",
+      "androidDir": "de-DE",
+      "iosDir": "de-DE",
+      "captions": [
+        { "eyebrow": "Frag einfach nach", "title": "Klare Antworten für|dein Studium" },
+        { "eyebrow": "Schneller lernen", "title": "Tabellen und Listen|auf einen Blick" },
+        { "eyebrow": "Dein Workspace", "title": "Notizen, Folien|und Whiteboards" },
+        { "eyebrow": "Visuell denken", "title": "Mindmaps und|Lernvorlagen" },
+        { "eyebrow": "Ideen präsentieren", "title": "Foliensätze erstellen|und direkt zeigen" },
+        { "eyebrow": "Deine KI-Wahl", "title": "Modell und Denktiefe|frei wählen" },
+        { "eyebrow": "Lernen planen", "title": "Vom Ziel zum Lernplan|in Sekunden" }
+      ]
+    },
+    "pt-BR": {
+      "bcp47": "pt-BR",
+      "script": "latin",
+      "androidDir": "pt-BR",
+      "iosDir": "pt-BR",
+      "captions": [
+        { "eyebrow": "Pergunte o que quiser", "title": "Respostas claras para|o que você estuda" },
+        { "eyebrow": "Aprenda mais rápido", "title": "Tabelas e listas fáceis|de entender" },
+        { "eyebrow": "Seu espaço", "title": "Notas, slides e|quadros brancos" },
+        { "eyebrow": "Pense visualmente", "title": "Mapas mentais e|modelos de estudo" },
+        { "eyebrow": "Mostre suas ideias", "title": "Crie apresentações|e exiba na hora" },
+        { "eyebrow": "Sua escolha de IA", "title": "Escolha o modelo e o|nível de raciocínio" },
+        { "eyebrow": "Planeje seus estudos", "title": "Transforme metas em|planos em segundos" }
+      ]
+    },
+    "it": {
+      "bcp47": "it",
+      "script": "latin",
+      "androidDir": "it-IT",
+      "iosDir": "it",
+      "captions": [
+        { "eyebrow": "Chiedi tutto", "title": "Risposte chiare per|ciò che studi" },
+        { "eyebrow": "Impara più in fretta", "title": "Tabelle ed elenchi|chiari a colpo d'occhio" },
+        { "eyebrow": "Il tuo spazio", "title": "Note, slide e|lavagne digitali" },
+        { "eyebrow": "Pensa per immagini", "title": "Mappe mentali e|modelli di studio" },
+        { "eyebrow": "Condividi le idee", "title": "Crea presentazioni|e mostrale subito" },
+        { "eyebrow": "Scegli la tua IA", "title": "Scegli il modello e la|profondità di analisi" },
+        { "eyebrow": "Organizza lo studio", "title": "Trasforma un obiettivo|in un piano in secondi" }
+      ]
+    },
+    "id": {
+      "bcp47": "id",
+      "script": "latin",
+      "androidDir": "id",
+      "iosDir": "id",
+      "captions": [
+        { "eyebrow": "Tanya apa saja", "title": "Jawaban jelas untuk|materi belajarmu" },
+        { "eyebrow": "Belajar lebih cepat", "title": "Tabel dan daftar yang|mudah dipahami" },
+        { "eyebrow": "Ruang kerjamu", "title": "Catatan, slide, dan|papan tulis" },
+        { "eyebrow": "Berpikir visual", "title": "Peta pikiran dan|templat belajar" },
+        { "eyebrow": "Bagikan idemu", "title": "Buat presentasi dan|tampilkan langsung" },
+        { "eyebrow": "Pilih AI sendiri", "title": "Pilih model dan|kedalaman penalaran" },
+        { "eyebrow": "Rencanakan belajar", "title": "Ubah target jadi|rencana dalam detik" }
+      ]
+    },
+    "vi": {
+      "bcp47": "vi",
+      "script": "latin",
+      "androidDir": "vi",
+      "iosDir": "vi",
+      "captions": [
+        { "eyebrow": "Hỏi bất cứ điều gì", "title": "Câu trả lời rõ ràng|cho việc học của bạn" },
+        { "eyebrow": "Học nhanh hơn", "title": "Bảng biểu và danh sách|dễ hiểu ngay lập tức" },
+        { "eyebrow": "Không gian của bạn", "title": "Ghi chú, slide và|bảng trắng" },
+        { "eyebrow": "Tư duy trực quan", "title": "Sơ đồ tư duy và|mẫu học tập" },
+        { "eyebrow": "Chia sẻ ý tưởng", "title": "Tạo bài thuyết trình|và trình chiếu ngay" },
+        { "eyebrow": "Tự chọn AI", "title": "Chọn mô hình và|mức độ suy luận" },
+        { "eyebrow": "Lập kế hoạch học", "title": "Biến mục tiêu thành|kế hoạch trong vài giây" }
+      ]
+    },
+    "th": {
+      "bcp47": "th",
+      "script": "thai",
+      "androidDir": "th",
+      "iosDir": "th",
+      "captions": [
+        { "eyebrow": "ถามได้ทุกเรื่อง", "title": "คำตอบชัดเจนสำหรับ|สิ่งที่คุณกำลังเรียน" },
+        { "eyebrow": "เข้าใจเร็วขึ้น", "title": "ตารางและรายการที่|อ่านเข้าใจได้ทันที" },
+        { "eyebrow": "พื้นที่ทำงานของคุณ", "title": "โน้ต สไลด์ และ|ไวท์บอร์ดในที่เดียว" },
+        { "eyebrow": "คิดเป็นภาพ", "title": "มายด์แมปและ|เทมเพลตการเรียน" },
+        { "eyebrow": "นำเสนอไอเดีย", "title": "สร้างชุดสไลด์และ|นำเสนอได้ทันที" },
+        { "eyebrow": "เลือก AI ได้เอง", "title": "เลือกโมเดลและ|ระดับการคิดวิเคราะห์" },
+        { "eyebrow": "วางแผนการเรียน", "title": "เปลี่ยนเป้าหมายเป็น|แผนเรียนในไม่กี่วินาที" }
+      ]
+    },
+    "hi": {
+      "bcp47": "hi",
+      "script": "devanagari",
+      "androidDir": "hi-IN",
+      "iosDir": "hi",
+      "captions": [
+        { "eyebrow": "कुछ भी पूछें", "title": "पढ़ाई के सवालों के|स्पष्ट जवाब पाएं" },
+        { "eyebrow": "तेज़ी से सीखें", "title": "टेबल और सूचियाँ जो|एक नज़र में समझ आएं" },
+        { "eyebrow": "आपका वर्कस्पेस", "title": "नोट्स, स्लाइड्स और|व्हाइटबोर्ड एक साथ" },
+        { "eyebrow": "विज़ुअल सोचें", "title": "माइंड मैप और|स्टडी टेम्पलेट्स" },
+        { "eyebrow": "विचार साझा करें", "title": "स्लाइड डेक बनाएं और|तुरंत प्रस्तुत करें" },
+        { "eyebrow": "आपकी पसंद का AI", "title": "मॉडल और सोचने की|गहराई खुद चुनें" },
+        { "eyebrow": "पढ़ाई की योजना", "title": "लक्ष्य को सेकंडों में|योजना में बदलें" }
+      ]
+    },
+    "ar": {
+      "bcp47": "ar",
+      "script": "arabic",
+      "androidDir": "ar",
+      "iosDir": "ar-SA",
+      "captions": [
+        { "eyebrow": "اسأل عن أي شيء", "title": "إجابات واضحة لكل|ما تدرسه" },
+        { "eyebrow": "تعلّم بشكل أسرع", "title": "جداول وقوائم واضحة|من النظرة الأولى" },
+        { "eyebrow": "مساحة عملك", "title": "ملاحظات وشرائح|وسبورات بيضاء" },
+        { "eyebrow": "فكّر بصريًا", "title": "خرائط ذهنية وقوالب|للدراسة" },
+        { "eyebrow": "شارك أفكارك", "title": "أنشئ عروضًا تقديمية|واعرضها فورًا" },
+        { "eyebrow": "اختر الذكاء الاصطناعي", "title": "اختر النموذج وعمق|التفكير المناسب" },
+        { "eyebrow": "خطّط لدراستك", "title": "حوّل هدفك إلى خطة|في ثوانٍ" }
+      ]
+    },
+    "tr": {
+      "bcp47": "tr",
+      "script": "latin",
+      "androidDir": "tr-TR",
+      "iosDir": "tr",
+      "captions": [
+        { "eyebrow": "Her şeyi sor", "title": "Çalıştığın konulara|net yanıtlar" },
+        { "eyebrow": "Daha hızlı öğren", "title": "Bir bakışta anlaşılan|tablolar ve listeler" },
+        { "eyebrow": "Çalışma alanın", "title": "Notlar, slaytlar ve|beyaz tahtalar" },
+        { "eyebrow": "Görsel düşün", "title": "Zihin haritaları ve|ders şablonları" },
+        { "eyebrow": "Fikirlerini sun", "title": "Slayt desteleri oluştur|ve hemen sun" },
+        { "eyebrow": "İstediğin yapay zekâ", "title": "Modeli ve düşünme|derinliğini sen seç" },
+        { "eyebrow": "Çalışmanı planla", "title": "Hedefini saniyeler|içinde plana dönüştür" }
+      ]
+    },
+    "ru": {
+      "bcp47": "ru",
+      "script": "cyrillic",
+      "androidDir": "ru-RU",
+      "iosDir": "ru",
+      "captions": [
+        { "eyebrow": "Спросите о чём угодно", "title": "Понятные ответы по|вашей учёбе" },
+        { "eyebrow": "Учитесь быстрее", "title": "Таблицы и списки,|понятные с первого взгляда" },
+        { "eyebrow": "Ваше пространство", "title": "Заметки, слайды|и белые доски" },
+        { "eyebrow": "Мыслите визуально", "title": "Интеллект-карты и|шаблоны для учёбы" },
+        { "eyebrow": "Делитесь идеями", "title": "Создавайте слайды и|показывайте их сразу" },
+        { "eyebrow": "Выбор ИИ за вами", "title": "Выбирайте модель и|глубину рассуждений" },
+        { "eyebrow": "План учёбы", "title": "Превратите цель в|план за секунды" }
+      ]
+    }
+  }
+}

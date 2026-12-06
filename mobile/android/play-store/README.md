@@ -1,6 +1,6 @@
 # Google Play 商店素材与发布说明
 
-用 GitHub Actions 的 `Google Play store listing` 工作流写到 Google Play（图标、置顶大图和截图只传默认语言 en-US，见 [android.md](../../../docs/architecture/android.md#google-play-商店资料写入)）。文字见 [docs/play-store/listing.md](../../../docs/play-store/listing.md)。改图后运行 `python3 scripts/release/play-store-listing.py --check`。
+用 GitHub Actions 的 `Google Play store listing` 工作流写到 Google Play（图标、置顶大图只传默认语言 en-US；手机截图按语言上传，`screenshots/*.png` 为 en-US，`screenshots/<lang>/*.png` 为其余 16 种本地化语言，`es/` 由 `es-419` 和 `es-ES` 共用，见 [android.md](../../../docs/architecture/android.md#google-play-商店资料写入)）。文字见 [docs/play-store/listing.md](../../../docs/play-store/listing.md)。改图后运行 `python3 scripts/release/play-store-listing.py --check`；重新生成全部 16 种非英语本地化标题截图运行 `python3 scripts/release/gen-localized-store-screenshots.py`（文案见 `scripts/release/store-screenshot-captions.json`）。
 
 | 文件 | 用途 | 规格 |
 | --- | --- | --- |

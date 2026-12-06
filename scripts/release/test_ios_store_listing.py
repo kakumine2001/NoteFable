@@ -668,9 +668,23 @@ class ScreenshotFileTests(unittest.TestCase):
         )
         shots = listing_mod.load_screenshots(self.root)
         self.assertEqual(
-            [s.label for s in shots],
+            [s.label for s in shots["en-US"]],
             ["iphone/01-a.jpg 1320x2868", "iphone/02-b.png 1206x2622", "ipad/01-c.png 2064x2752"],
         )
+
+    def test_loads_localized_screenshots_and_shares_spanish_dir(self) -> None:
+        write_screenshots(
+            self.root,
+            {
+                "iphone/01-a.png": png(1206, 2622, "en"),
+                "ja/iphone/01-a.png": png(1206, 2622, "ja"),
+                "es/iphone/01-a.png": png(1206, 2622, "es"),
+            },
+        )
+        shots = listing_mod.load_screenshots(self.root)
+        self.assertEqual(sorted(shots), ["en-US", "es-ES", "es-MX", "ja"])
+        self.assertEqual([s.label for s in shots["ja"]], ["ja/iphone/01-a.png 1206x2622"])
+        self.assertEqual([s.sha256 for s in shots["es-MX"]], [s.sha256 for s in shots["es-ES"]])
 
     def test_rejects_transparency_and_misplaced_files(self) -> None:
         write_screenshots(
@@ -702,7 +716,7 @@ class ScreenshotFileTests(unittest.TestCase):
                 "ipad/1.png": png(2048, 2732),
             },
         )
-        groups = listing_mod.group_screenshots(reference_data(), listing_mod.load_screenshots(self.root))
+        groups = listing_mod.group_screenshots(reference_data(), listing_mod.load_screenshots(self.root)["en-US"])
         self.assertEqual(
             [(g.group_id, [s.path.name for s in g.shots]) for g in groups],
             [(MEDIUM, ["2.png", "3.png"]), (LARGE, ["1.png"]), (IPAD, ["1.png"])],
@@ -711,7 +725,7 @@ class ScreenshotFileTests(unittest.TestCase):
     def test_rejects_unaccepted_sizes_and_too_many(self) -> None:
         write_screenshots(self.root, {"ipad/phone.png": png(1206, 2622)})
         with self.assertRaises(ListingError) as ctx:
-            listing_mod.group_screenshots(reference_data(), listing_mod.load_screenshots(self.root))
+            listing_mod.group_screenshots(reference_data(), listing_mod.load_screenshots(self.root)["en-US"])
         self.assertIn("is not an accepted size", str(ctx.exception))
         self.assertIn("2064x2752", str(ctx.exception))
 
@@ -720,12 +734,12 @@ class ScreenshotFileTests(unittest.TestCase):
         files |= {f"iphone/{n:02}.png": png(1179, 2556, str(n)) for n in range(6, 11)}
         write_screenshots(self.root, files)
         with self.assertRaises(ListingError) as ctx:
-            listing_mod.group_screenshots(reference_data(), listing_mod.load_screenshots(self.root))
+            listing_mod.group_screenshots(reference_data(), listing_mod.load_screenshots(self.root)["en-US"])
         self.assertIn("11 screenshots", str(ctx.exception))
 
     def test_leaves_out_groups_that_app_store_versions_do_not_use(self) -> None:
         write_screenshots(self.root, {"iphone/1.png": png(1206, 2622)})
-        shots = listing_mod.load_screenshots(self.root)
+        shots = listing_mod.load_screenshots(self.root)["en-US"]
         reference = reference_data()
         # The same platform, display class and size, listed for another feature only.
         other = "CUSTOM_PAGE_PROFILE"
@@ -828,7 +842,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(fake.group_files(en, IPAD), ["01-chat.png"])
         self.assertEqual(
             sorted(len(image) for image in fake.uploads.values() if image), sorted(
-                n for s in shots for n in (s.size // 2, s.size - s.size // 2)
+                n for s in shots["en-US"] for n in (s.size // 2, s.size - s.size // 2)
             )
         )
         # Only the medium group has two screenshots, so only it needs an ordering request.
@@ -912,7 +926,7 @@ class SyncTests(unittest.TestCase):
         fake = FakeAppStoreConnect()
         fake.fail[("POST", "/appStoreVersionLocalizations en-US")] = AscError("HTTP 500", status=500)
         self.assertFalse(self.sync(fake, self.shots(), apply=True))
-        self.assertIn("::error::screenshots: not uploaded, there is no en-US version localization", self.output)
+        self.assertIn("::error::screenshots (en-US): not uploaded, there is no en-US version localization", self.output)
         self.assertFalse(any("appAssetLibrary" in path for _, path in fake.writes()))
 
     def test_a_changed_set_uploads_its_unchanged_files_under_new_names(self) -> None:
@@ -921,7 +935,7 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(self.sync(fake, self.shots({long_name: png(1206, 2622, "1")}), apply=True), self.text())
         shots = self.shots({"iphone/02-added.png": png(1206, 2622, "2")})
         self.assertTrue(self.sync(fake, shots, apply=True), self.text())
-        self.assertEqual(fake.group_files(fake.localization_id("en-US"), MEDIUM), [s.path.name for s in shots])
+        self.assertEqual(fake.group_files(fake.localization_id("en-US"), MEDIUM), [s.path.name for s in shots["en-US"]])
         self.assertEqual(len(fake.images), 3)  # the first upload stays in the library
 
         fake.calls.clear()
