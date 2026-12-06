@@ -240,7 +240,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 | `groupId` 格式不对 / 不是本人的项目 | 400 / 404 `Project not found.` |
 | 内容没通过笔记校验 | `validateNoteContent` 的原错误 |
 
-- 网页（`useNotePages().importMarkdown`）：入口是工作区首页和空状态里的 “Import Markdown”，打开可多选的文件选择框（`accept=".md,.markdown,.txt,text/markdown,text/plain"`）。发请求前先在浏览器里按同样的上限查个数、扩展名和大小，读出文字后再按实际要发的 JSON 大小查一次；不合格只在工作区可关闭的错误条（`actionError`）里显示原因，不发请求（`checkImportFiles`）；用户至少有一个项目时，检查通过后弹出 “Import to” 对话框（`ImportTargetDialog`）：第一项 “No project”，后面按项目顺序列出各项目，点一项就导入到那里（请求体带 `groupId`），“Cancel” 则不导入；没有项目时不弹，直接导入到“无项目”。这条错误不遮住空状态和它的按钮，分屏面板没打开笔记时也显示。成功后新笔记加进列表，侧栏收起，并打开第一篇。导入期间和新建一样禁用列表操作。
+- 网页（`useNotePages().importMarkdown`）：入口是工作区首页和空状态里的 “Import Markdown”，打开可多选的文件选择框（`accept=".md,.markdown,.txt,text/markdown,text/plain"`）。发请求前先在浏览器里按同样的上限查个数、扩展名和大小，读出文字后再按实际要发的 JSON 大小查一次；不合格只在工作区可关闭的错误条（`actionError`）里显示原因，不发请求（`checkImportFiles`）；用户至少有一个项目时，检查通过后弹出 “Import to” 对话框（`ImportTargetDialog`）：第一项 “No project”，后面按项目顺序列出各项目，点一项就导入到那里（请求体带 `groupId`），“Cancel” 则不导入；没有项目时不弹，直接导入到“无项目”。这条错误不遮住空状态和它的按钮，分屏面板没打开笔记时也显示。成功后新笔记加进列表，并打开第一篇。导入期间和新建一样禁用列表操作。
 - Android 和 iOS：页面“…”菜单的 “Export Markdown” 与工作区首页、空状态的 “Import Markdown”，用系统的文件选择器，本机检查与网页相同，见 [android-native.md](android-native.md#笔记) 与 [ios-native.md](ios-native.md#ios-上换了做法的地方)。
 
 ## 页面内查找（Find in page）
