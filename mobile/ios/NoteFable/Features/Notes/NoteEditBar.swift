@@ -130,6 +130,8 @@ struct NoteEditBarHost: View {
             onDismiss: { finishInsert() }
         ) {
             NoteEditBlockPicker(mode: $blockMode, query: $insertQuery, current: pickerBlock, convertible: pickerConvertible) { mode, key in
+                // 面板收起的途中再点到别的格子不算（只认第一下，和 Android 一样）。
+                guard pendingBlock == nil else { return }
                 pendingBlock = mode.command(key: key)
                 insertOpen = false
             }
@@ -684,7 +686,7 @@ private struct NoteEditBlockPicker: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // CI 截图：editor-insert 等面板进场、网格排好再报就绪。
-        .task(id: groups.isEmpty) {
+        .task(id: "\(ScreenshotHooks.sceneTick)-\(groups.isEmpty)") {
             guard ScreenshotHooks.isActive, ScreenshotHooks.scene == .editorInsert, !groups.isEmpty else { return }
             try? await Task.sleep(for: .milliseconds(450))
             if !Task.isCancelled { ScreenshotHooks.markReady(.editorInsert) }
