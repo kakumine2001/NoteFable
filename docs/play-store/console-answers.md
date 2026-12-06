@@ -67,7 +67,7 @@ Play Console → 应用内容（App content）里各个声明的填写方式。�
 
 ## 应用内购买（订阅）
 
-- 商品：订阅 `notefable_pro`，基础方案 `monthly`（按月自动续订、宽限期 7 天、日本 ¥300，其他国家按汇率换算），附带首次订阅 30 天免费试用优惠 `free-trial-30d`（资格“新客户获取”）。服务端配置和测试方法见 [billing.md](../architecture/billing.md#androidgoogle-play-结算)。
+- 商品：订阅 `notefable_pro`，基础方案 `monthly`（按月自动续订、宽限期 7 天、日本 ¥500，其他国家按汇率换算），附带首次订阅 30 天免费试用优惠 `free-trial-30d`（资格“新客户获取”）。服务端配置和测试方法见 [billing.md](../architecture/billing.md#androidgoogle-play-结算)。
 - 订阅条款（价格、自动续订、解约、退款）写在 [服务条款](https://notefable.com/terms) 第 3 节和 [特定商取引法に基づく表記](https://notefable.com/legal-notice)；App 的购买窗口由 Play 显示价格和续订说明。
 - 改价格、额度或解约规则时，同时改 `src/lib/usage-plans.ts`、重跑 `npx tsx scripts/gen-native-usage-limits.ts`（更新 Android/iOS 共用的 `assets/usage-limits.json`）、更新 `src/components/legal-page.tsx` 的 `LEGAL_UPDATED_ISO`（条款与特商法页面直接读取 `usage-plans.ts` 的数值，文案改动时一并修改）、[listing.md](listing.md) 和 Play Console 的商品。
 

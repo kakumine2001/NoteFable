@@ -29,7 +29,7 @@ export const USAGE_DAILY_LIMITS: Record<UsageTier, Partial<Record<UsageKind, num
 };
 
 // 有料プランの月額（税込み、円）。実際の請求額は Stripe の価格（STRIPE_PRICE_ID）で決まり、これは画面の表示用。
-export const PRO_PRICE_JPY = 300;
+export const PRO_PRICE_JPY = 500;
 
 // 初めて申し込む利用者の無料の試用期間（日）。支払い方法を登録して始め、終わると月額の課金が始まる。
 // ウェブは Stripe の trial、Android は Play Console の基本プランに付けた無料試用の特典（docs/architecture/billing.md）。

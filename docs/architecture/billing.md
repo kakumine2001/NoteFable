@@ -1,6 +1,6 @@
 # 付费方案（Pro）与用量上限
 
-NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥300（税込），第一次订阅先免费试用 30 天（见“免费试用”）。目标是用订阅费大致抵消 API 费用，不追求利润。网页用 Stripe（Checkout 与 Customer Portal），Android App 用 Google Play 结算（见下面的“Android”）；iOS 用 App Store（StoreKit 2），月价由 App Store 商品决定（见下面的“iOS”）。服务端只保存客户 ID、订阅 ID / 购买令牌和订阅状态，不接触卡号。
+NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥500（税込），第一次订阅先免费试用 30 天（见“免费试用”）。目标是用订阅费大致抵消 API 费用，不追求利润。网页用 Stripe（Checkout 与 Customer Portal），Android App 用 Google Play 结算（见下面的“Android”）；iOS 用 App Store（StoreKit 2），月价由 App Store 商品决定（见下面的“iOS”）。服务端只保存客户 ID、订阅 ID / 购买令牌和订阅状态，不接触卡号。
 
 ## 档位与上限
 
@@ -22,8 +22,8 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥300（税込�
 
 - 聊天模型：GPT-6 Luna 与 Claude Haiku 5.5 都是输入 $0.10 / 输出 $0.50（每百万 token，第三方汇总与 Anthropic 官方价）。按每条约 3K 输入 + 800 输出估，短对话约 ¥0.1 / 条，带长历史时约 ¥0.5 / 条。
 - 图片：`gpt-image-2.6-sunburst` 1024² 约 $0.025–0.053 / 张（≈ ¥4–8，按 token 计费，第三方估算），和画质关系不大，所以按张数计。
-- Stripe 日本：卡支付 3.6% + Billing 0.7%，¥300 到手约 ¥287。
-- Pro 用满（2,000 条 + 60 张）最坏约 ¥440–1,480（聊天 ¥200–1,000 + 图片 ¥240–480），高于到手的 ¥287；平均用量远低于此，初期允许亏损。web search 的额外费用未计入。
+- 到手：Stripe 日本收卡支付 3.6% + Billing 0.7%，¥500 到手约 ¥479；Google Play 收 15%，到手约 ¥425；App Store 在小企业计划（15%，2026-12-06 已申请）批准后到手约 ¥425，批准前按 30% 约 ¥350。
+- Pro 用满（2,000 条 + 60 张）最坏约 ¥440–1,480（聊天 ¥200–1,000 + 图片 ¥240–480），可能高于到手的 ¥350–479；平均用量远低于此，初期允许亏损。web search 的额外费用未计入。
 - 免费用户没有收入：登录用户每天用满，每月最坏约 ¥200–780（聊天 1,240 条 + 图片 20 张）；未登录每个 IP 的图片最坏约 ¥120–240 / 月。实际用量明显偏高时先收紧这些数值。
 
 改上限（含存储上限）或价格只改 `usage-plans.ts`，然后重新生成 Android 与 iOS 共用的 `mobile/android/app/src/main/assets/usage-limits.json`（`npx tsx scripts/gen-native-usage-limits.ts`；每档带 `storage` 字节数，原生的存储提示和 Pro 说明用它）。服务条款第 3、4 节和特商法标示直接读这里的数值；写成文字的 [Play 商店说明](../play-store/listing.md) 、[App Store 商店说明](../app-store/listing.md) 和 [订阅描述](../app-store/review-info.md#订阅) 要手动改，并改 `legal-page.tsx` 的 `LEGAL_UPDATED_ISO`。
@@ -39,8 +39,8 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥300（税込�
 
 第一次订阅 Pro 的用户先免费用 30 天（`PRO_TRIAL_DAYS`），要先登记付款方式，到期自动开始按月扣费；试用期间解约不扣费，Pro 用到试用结束。每个账号一次。
 
-- **资格**：`isTrialEligible`（`src/lib/billing.ts`）= 用户行的 `subscriptionStatus` 为 null（各来源都没订阅过；订阅过一次这个字段就一直留着）。`GET /api/billing` 返回 `trialDays`（有资格是 30，否则 0）；`GET /api/account` 只在 Stripe 计费已配置且有资格时返回 30（否则 0）。界面据此把按钮写成“开始 30 天免费试用”并加一行“前 30 天免费，之后每月 ¥300。试用结束前取消就不会扣费。”
-- **网页（Stripe）**：建 Checkout Session 时，有资格且这个 Stripe 客户没有任何过往订阅，就在 `subscription_data` 里加 `trial_period_days` 和 `trial_settings.end_behavior.missing_payment_method = cancel`。Checkout 默认要求登记付款方式，并在页面上显示“30 天免费，之后每月 ¥300”。试用中的订阅状态是 `trialing`（算 Pro），账期就是试用期，月上限按它计；设置里显示“免费试用将于…结束，之后 Pro 每月 ¥300”。
+- **资格**：`isTrialEligible`（`src/lib/billing.ts`）= 用户行的 `subscriptionStatus` 为 null（各来源都没订阅过；订阅过一次这个字段就一直留着）。`GET /api/billing` 返回 `trialDays`（有资格是 30，否则 0）；`GET /api/account` 只在 Stripe 计费已配置且有资格时返回 30（否则 0）。界面据此把按钮写成“开始 30 天免费试用”并加一行“前 30 天免费，之后每月 ¥500。试用结束前取消就不会扣费。”
+- **网页（Stripe）**：建 Checkout Session 时，有资格且这个 Stripe 客户没有任何过往订阅，就在 `subscription_data` 里加 `trial_period_days` 和 `trial_settings.end_behavior.missing_payment_method = cancel`。Checkout 默认要求登记付款方式，并在页面上显示“30 天免费，之后每月 ¥500”。试用中的订阅状态是 `trialing`（算 Pro），账期就是试用期，月上限按它计；设置里显示“免费试用将于…结束，之后 Pro 每月 ¥500”。
 - **Android（Google Play）**：试用是 Play Console 里基础方案 `monthly` 上的“免费试用”优惠（30 天）。资格必须选“新客户获取”（Play 保证每个 Google 账号只给一次）；不要选“开发者指定”：那种优惠 Play 不检查资格，服务端也不核对购买用的是哪个 offer，改过的客户端就能反复试用。App 读商品时，服务端说有资格（`trialDays > 0`）就优先选第一阶段价格为 0 的 offer，试用天数取自这个阶段的计费周期（`isoPeriodDays`）；没有这种 offer（Console 里没建，或 Play 判断这个 Google 账号没资格）就照常显示“升级到 Pro”。服务端说没资格时只用不带试用的基础方案。Play 的试用期间状态是 `ACTIVE`。
 - 已知的漏洞，暂时接受：删除账号后重新注册、或换一个邮箱注册，同一张卡可以再试用一次（不按卡去重）；试用结束时扣款失败的订阅在 Stripe 重试期间是 `past_due`，仍算 Pro 并拿到新一期的额度。后者靠 Stripe 后台把重试期设短（Billing → 订阅与邮件）来限制。用量出现这类滥用时再做按卡指纹去重。
 - 试用的条件写在服务条款第 3 节和特商法标示（“無料トライアル”“支払時期”）里，改天数或规则时一起改。
@@ -64,13 +64,13 @@ NoteFable 的收费只有一种：月额订阅 **Pro**，每月 ¥300（税込�
 
 ```text
 STRIPE_SECRET_KEY       # sk_live_… / 测试用 sk_test_…
-STRIPE_PRICE_ID         # ¥300 / 月的 recurring price（price_…）
+STRIPE_PRICE_ID         # ¥500 / 月的 recurring price（price_…）
 STRIPE_WEBHOOK_SECRET   # Webhook 端点的签名密钥（whsec_…）
 ```
 
 Stripe 后台要做的事：
 
-- 产品 “NoteFable Pro”，价格 ¥300 / 月（JPY、recurring、税込）。把 price ID 填进 `STRIPE_PRICE_ID`。
+- 产品 “NoteFable Pro”，价格 ¥500 / 月（JPY、recurring、税込）。把 price ID 填进 `STRIPE_PRICE_ID`。
 - Webhook 端点 `https://app.notefable.com/api/billing/webhook`（接口只在工作区主机，`notefable.com/api/*` 返回 421），订阅上面第 3 步列出的事件。
 - Customer Portal：允许取消订阅、更新支付方式、查看收据；隐私政策和服务条款的链接填 notefable.com 的 `/privacy`、`/terms`。解约方式由代码改成“在计费周期结束时取消”（见上面第 5 步），后台不用手动改；用受限密钥（`rk_…`）时要给它 Customer Portal 构成的读写权限。
 - Billing → 订阅与邮件 → 重试用尽后：选“取消订阅”（不要选“保持逾期”，否则会一直是 Pro）。
@@ -80,7 +80,7 @@ Stripe 后台要做的事：
 
 ## Android（Google Play 结算）
 
-Google Play 要求 App 内的数字订阅走 Play 结算，不能引导去网页付款。所以 App 里用 Play Billing 卖同一个 Pro，网页用 Stripe；两边写进同一组 `User` 列（`subscriptionProvider` = `stripe` / `google`，iOS 的 App Store 订阅是 `apple`；`src/lib/subscription-state.ts`）。服务端的上限提示句不提“升级”，升级提示由各端界面自己显示；App 内嵌的页面编辑页（`/note-embed`）不显示网页的 Stripe 升级提示。Play 收 15%，¥300 到手约 ¥255。
+Google Play 要求 App 内的数字订阅走 Play 结算，不能引导去网页付款。所以 App 里用 Play Billing 卖同一个 Pro，网页用 Stripe；两边写进同一组 `User` 列（`subscriptionProvider` = `stripe` / `google`，iOS 的 App Store 订阅是 `apple`；`src/lib/subscription-state.ts`）。服务端的上限提示句不提“升级”，升级提示由各端界面自己显示；App 内嵌的页面编辑页（`/note-embed`）不显示网页的 Stripe 升级提示。Play 收 15%，¥500 到手约 ¥425。
 
 1. **购买**（`data/PlayBilling.kt`，billing-ktx 9.1.0）：设置的“方案”（`ui/PlanSettings.kt`）和上限提示（`UpgradeLimitPrompt`）在 `GET /api/billing` 的 `googlePlay` 为 true、且能读到 Play 商品时显示“升级到 Pro”，价格用 Play 返回的本地化价格。购买窗口带上 `accountId`（`setObfuscatedAccountId`，就是 `User.id`）。不是从 Play 安装的 APK（例如 Drive 发的）连不上 Play 结算，不显示购买按钮。
 2. **报告**：买到后 App 把购买令牌发到 `POST /api/billing/google`。服务端用 Play Developer API（`purchases.subscriptionsv2.get`）核对：令牌上的 `obfuscatedExternalAccountId`（Play 商店里重新购买时是原购买的）必须是当前用户；没有这个 ID 时，只认已经记录在当前用户上的令牌（或它的前一个令牌）；令牌也不能已被别的用户用过。有效就确认（acknowledge）并写入，返回 Pro。付款还在处理（`PENDING`）时返回 202。网页（Stripe）已经是 Pro 时不确认这笔购买，Google 3 天后自动退款，返回 409。App 打开设置时会把没报告成功的购买（还没确认的）再报告一次。
@@ -107,7 +107,7 @@ GOOGLE_PLAY_PRODUCT_ID            # 可选，默认 notefable_pro
 
 已经建好的（2026-11-17）：
 
-- Play Console：App `NoteFable`（`com.kakumine.notefable`），已不再是草稿应用（2026-11-20 发布 1.0.12 至内部测试与 Alpha，仓库当前版本为 1.0.29 / versionCode 39，Play 上的实际版本以 Console 为准），之后的版本由 GitHub Actions 同时发布到内部测试和 Alpha（见 [android.md](android.md#正式签名与-google-play)）；订阅 `notefable_pro` 的基础方案 `monthly`（按月自动续订、宽限期 7 天、日本 ¥300，其他国家按汇率换算），已启用；上面有免费试用优惠 `free-trial-30d`（资格“新客户获取：没用过这个订阅”，30 天，已启用）；收益化设置里开了实时通知，主题 `projects/studymate-511413/topics/play-rtdn`。
+- Play Console：App `NoteFable`（`com.kakumine.notefable`），已不再是草稿应用（2026-11-20 发布 1.0.12 至内部测试与 Alpha，仓库当前版本为 1.0.29 / versionCode 39，Play 上的实际版本以 Console 为准），之后的版本由 GitHub Actions 同时发布到内部测试和 Alpha（见 [android.md](android.md#正式签名与-google-play)）；订阅 `notefable_pro` 的基础方案 `monthly`（按月自动续订、宽限期 7 天、日本 ¥500，其他国家按汇率换算），已启用；上面有免费试用优惠 `free-trial-30d`（资格“新客户获取：没用过这个订阅”，30 天，已启用）；收益化设置里开了实时通知，主题 `projects/studymate-511413/topics/play-rtdn`。
 - Play Console 用户：`play-billing@studymate-511413.iam.gserviceaccount.com`，权限“查看销售数据…”和“管理订单和订阅”。这个账号只用于订阅结算；发布版本和写商店资料用另一个服务账号 `play-release`（权限和密钥见 [android.md](android.md#正式签名与-google-play)）。
 - Google Cloud 项目 `studymate-511413`：开了 Google Play Android Developer API 和 Pub/Sub；服务账号 `play-billing`（JSON 密钥已下载，只放 Vercel）、`pubsub-push`（无密钥，Pub/Sub 服务代理有它的 Token Creator）；主题 `play-rtdn`（`google-play-developer-notifications@system.gserviceaccount.com` 是发布者）；push 订阅 `play-rtdn-push` → `https://app.notefable.com/api/billing/google/notify`，用 `pubsub-push` 做 OIDC 认证，audience 同地址。
 - 测试：把测试账号加到“许可测试”，App 必须从 Play 的测试轨道安装（Drive 的 APK 不能购买）。

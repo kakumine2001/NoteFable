@@ -56,7 +56,7 @@ import type { NoteRevisionDetail, NoteRevisionSummary, NoteShareState, NoteTrash
 
 const samplePlan: PlanInfo = {
   billing: true,
-  priceJpy: 300,
+  priceJpy: 500,
   trialDays: 0,
   plan: "pro",
   subscription: null,

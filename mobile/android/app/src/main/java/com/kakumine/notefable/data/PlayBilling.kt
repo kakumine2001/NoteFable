@@ -24,7 +24,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 
 /**
- * Play 商店里的 Pro 商品：月额的本地化价格（例 "¥300"）和购买时要用的 offer。
+ * Play 商店里的 Pro 商品：月额的本地化价格（例 "¥500"）和购买时要用的 offer。
  * trialDays：选中的 offer 带免费试用时的天数（Play Console 里基础方案上的免费试用优惠），没有是 0。
  */
 class PlayProduct internal constructor(val details: ProductDetails, val offerToken: String, val formattedPrice: String, val trialDays: Int = 0)

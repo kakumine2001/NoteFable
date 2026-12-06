@@ -1087,7 +1087,7 @@ struct FixtureCatalog: Sendable {
             "productId": .null,
             "accountId": "fx-user-1",
             "provider": .null,
-            "priceJpy": 300,
+            "priceJpy": 500,
             "trialDays": 30,
             "plan": "free",
             "subscription": .null,
