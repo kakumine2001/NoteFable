@@ -84,6 +84,15 @@ final class ChatViewModel {
     @ObservationIgnored private var idlePrefetchJob: ChatJob?
     @ObservationIgnored private var scheduledPrefetchTargets: [String] = []
     @ObservationIgnored private var prefetchJobs: [String: InflightPrefetch] = [:]
+
+    /// 已加载的项目 ID 集合（项目列表尚未加载时为 nil）；用于让空闲预读与侧栏聊天列表一致。
+    @ObservationIgnored var knownProjectIds: @MainActor () -> Set<String>? = { nil }
+
+    /// 首次网络路径或项目列表就绪后补一次空闲预读调度；列表尚未加载或无新增候选时为空操作。
+    func onPrefetchEnvironmentChanged() {
+        guard !state.sessionsLoading, !state.sessions.isEmpty else { return }
+        scheduleIdlePrefetch()
+    }
     @ObservationIgnored private var localIds = 0
     @ObservationIgnored private var revealTokens = 0
 
@@ -639,7 +648,8 @@ final class ChatViewModel {
             activeSessionId: state.activeSessionId,
             cachedSessionIds: Set(cache.keys),
             busySessionIds: Set(streams.keys),
-            inflightSessionIds: Set(prefetchJobs.keys)
+            inflightSessionIds: Set(prefetchJobs.keys),
+            knownProjectIds: knownProjectIds()
         )
         guard !targets.isEmpty else { return }
         if idlePrefetchJob?.isActive == true && scheduledPrefetchTargets == targets { return }

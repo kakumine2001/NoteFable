@@ -74,7 +74,13 @@ import { clampSplitRatio, DEFAULT_SPLIT_RATIO, loadSplitPreference, saveSplitPre
 import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
 import { useNotePages } from "@/lib/use-note-pages";
 import { isTouchPrimaryDevice, planTouchEditorWarmupKinds, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
-import { createChatPrefetchCoordinator, IDLE_CHAT_PREFETCH_LIMIT, selectTopChatSessionIds, type ChatPrefetchCoordinator } from "@/lib/chat-prefetch";
+import {
+  createChatPrefetchCoordinator,
+  IDLE_CHAT_PREFETCH_LIMIT,
+  pruneCachedMessagesOnIdentityChange,
+  selectTopChatSessionIds,
+  type ChatPrefetchCoordinator,
+} from "@/lib/chat-prefetch";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
 import { getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
 import { applyActivityEvent } from "@/lib/chat-activity";
@@ -662,15 +668,15 @@ export default function Home() {
   }, []);
   useEffect(() => subscribeCrossTabIdentityChange(() => {
     chatPrefetchRef.current?.cancelAll();
+    sessionMessagesRef.current = pruneCachedMessagesOnIdentityChange(sessionMessagesRef.current, {
+      activeSessionKey: getMessagesKey(activeSessionIdRef.current),
+      isBusy: (key) => Boolean(
+        streamingSessionsRef.current[key] ||
+        submittingSessionKeysRef.current.has(key) ||
+        notePanelTurns.has(key),
+      ),
+    });
   }), []);
-  const idleChatPrefetchKey = useMemo(
-    () => (sessionsLoaded && identityReady ? selectTopChatSessionIds(sessions, IDLE_CHAT_PREFETCH_LIMIT).join(",") : ""),
-    [sessionsLoaded, identityReady, sessions],
-  );
-  useEffect(() => {
-    if (!idleChatPrefetchKey) return;
-    return ensureChatPrefetch().scheduleIdle(sessionsRef.current);
-  }, [idleChatPrefetchKey, ensureChatPrefetch]);
   // 会話の一覧が変わった（送信・名前の変更・削除など）ら、開いているノートのバックリンク（このページを使った会話）を読み直す。
   useEffect(() => { dispatchBacklinksStale(); }, [sessions]);
   const [chatProjects, setChatProjects] = useState<ChatProjectSummary[]>([]);
@@ -678,6 +684,20 @@ export default function Home() {
   useEffect(() => { chatProjectsRef.current = chatProjects; }, [chatProjects]);
   const [chatProjectsLoaded, setChatProjectsLoaded] = useState(false);
   const chatProjectsLoadedRef = useRef(false);
+  const knownChatProjectIds = useMemo(
+    () => (chatProjectsLoaded ? new Set(chatProjects.map((project) => project.id)) : null),
+    [chatProjectsLoaded, chatProjects],
+  );
+  const knownChatProjectIdsRef = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => { knownChatProjectIdsRef.current = knownChatProjectIds; }, [knownChatProjectIds]);
+  const idleChatPrefetchKey = useMemo(
+    () => (sessionsLoaded && identityReady ? selectTopChatSessionIds(sessions, IDLE_CHAT_PREFETCH_LIMIT, knownChatProjectIds).join(",") : ""),
+    [sessionsLoaded, identityReady, sessions, knownChatProjectIds],
+  );
+  useEffect(() => {
+    if (!idleChatPrefetchKey) return;
+    return ensureChatPrefetch().scheduleIdle(sessionsRef.current, knownChatProjectIdsRef.current);
+  }, [idleChatPrefetchKey, ensureChatPrefetch]);
   const [chatProjectsLoading, setChatProjectsLoading] = useState(true);
   const chatProjectsInflightRef = useRef<Promise<ChatProjectSummary[] | null> | null>(null);
   const reorderProjectBusy = useRef(false);
@@ -1444,9 +1464,21 @@ export default function Home() {
     const adopted = !cachedMessages
       ? chatPrefetchRef.current?.adoptInflight(sessionId, controller.signal) ?? null
       : null;
-    const fetchedMessages = adopted
-      ? await adopted
-      : await fetchSessionMessages(sessionId, controller.signal);
+    let fetchedMessages: Message[] | "missing" | null;
+    if (adopted) {
+      const adoptedResult = await adopted;
+      if (adoptedResult === null) {
+        fetchedMessages = null;
+      } else if (adoptedResult.status === "aborted") {
+        fetchedMessages = controller.signal.aborted
+          ? null
+          : await fetchSessionMessages(sessionId, controller.signal);
+      } else {
+        fetchedMessages = adoptedResult.value;
+      }
+    } else {
+      fetchedMessages = await fetchSessionMessages(sessionId, controller.signal);
+    }
     // 別の会話へ移っていたら、その会話の読み込みが自分の ID を入れているので触らない。
     setHistoryPendingId((current) => (current === sessionId ? null : current));
     if (

@@ -20,7 +20,17 @@ enum ChatPrefetchPolicy {
         }.map(\.element)
     }
 
-    /// 选出空闲期要预读的会话 ID：只看侧栏前 `limit` 条（去重），
+    /// 侧栏聊天区是否直接展示该会话（与 ChatDrawerBody / SidebarGroups.of 一致）：
+    /// 置顶会话始终在 Pinned 展示，其余仅展示无项目或所属项目已不在已知项目列表中的会话；
+    /// 项目列表尚未加载完成（`knownProjectIds == nil`）时先跳过带 projectId 的未置顶会话。
+    static func isSidebarVisibleSession(_ session: SessionSummary, knownProjectIds: Set<String>? = nil) -> Bool {
+        if session.pinned { return true }
+        guard let projectId = session.projectId else { return true }
+        guard let knownProjectIds else { return false }
+        return !knownProjectIds.contains(projectId)
+    }
+
+    /// 选出空闲期要预读的会话 ID：只看侧栏聊天区展示顺序（置顶行在前、其次项目外普通行）的前 `limit` 条（去重），
     /// 跳过已有缓存（含空数组）、当前打开、正在生成/发送或已在预读中的会话。
     static func selectIdlePrefetchIds(
         sessions: [SessionSummary],
@@ -28,7 +38,8 @@ enum ChatPrefetchPolicy {
         cachedSessionIds: Set<String>,
         busySessionIds: Set<String>,
         inflightSessionIds: Set<String>,
-        limit: Int = idleLimit
+        limit: Int = idleLimit,
+        knownProjectIds: Set<String>? = nil
     ) -> [String] {
         guard limit > 0, !sessions.isEmpty else { return [] }
         var top: [String] = []
@@ -36,6 +47,7 @@ enum ChatPrefetchPolicy {
         var seen: Set<String> = []
         for session in orderSessions(sessions) {
             guard !session.id.isEmpty, seen.insert(session.id).inserted else { continue }
+            guard isSidebarVisibleSession(session, knownProjectIds: knownProjectIds) else { continue }
             top.append(session.id)
             if top.count >= limit { break }
         }
@@ -95,6 +107,8 @@ final class NetworkPrefetchMonitor: @unchecked Sendable {
     private var hasPath = false
     private var online = false
     private var constrained = false
+    private var firstPathDelivered = false
+    private var onFirstPath: (@Sendable () -> Void)?
     #if canImport(Network)
     private let monitor: NWPathMonitor
     #endif
@@ -114,12 +128,34 @@ final class NetworkPrefetchMonitor: @unchecked Sendable {
         cancel()
     }
 
+    /// 注册首次系统网络路径到达回调（最多触发一次；若首条路径已到达则立即触发）。
+    func onInitialPathReady(_ handler: @escaping @Sendable () -> Void) {
+        #if canImport(Network)
+        lock.lock()
+        let alreadyReady = hasPath
+        if alreadyReady {
+            firstPathDelivered = true
+        } else {
+            onFirstPath = handler
+        }
+        lock.unlock()
+        if alreadyReady { handler() }
+        #endif
+    }
+
     private func update(online: Bool, constrained: Bool) {
+        var pending: (@Sendable () -> Void)?
         lock.lock()
         self.hasPath = true
         self.online = online
         self.constrained = constrained
+        if !firstPathDelivered, let handler = onFirstPath {
+            firstPathDelivered = true
+            onFirstPath = nil
+            pending = handler
+        }
         lock.unlock()
+        pending?()
     }
 
     func allowsPrefetch() -> Bool {
@@ -137,6 +173,9 @@ final class NetworkPrefetchMonitor: @unchecked Sendable {
     }
 
     func cancel() {
+        lock.lock()
+        onFirstPath = nil
+        lock.unlock()
         #if canImport(Network)
         monitor.cancel()
         #endif

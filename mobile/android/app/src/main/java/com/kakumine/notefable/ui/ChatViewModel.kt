@@ -369,6 +369,16 @@ class ChatViewModel(
     private var scheduledPrefetchTargets: List<String> = emptyList()
     private val prefetchJobs = mutableMapOf<String, InflightPrefetch>()
 
+    /** 已加载的项目 ID 集合（项目列表尚未加载时为 null）；用于让空闲预读与侧栏聊天列表一致。 */
+    internal var knownProjectIds: () -> Set<String>? = { null }
+
+    /** 项目列表加载或更新后补一次空闲预读调度（无新增候选时为空操作）。 */
+    internal fun onKnownProjectsUpdated() {
+        if (!_state.value.sessionsLoading && _state.value.sessions.isNotEmpty()) {
+            scheduleIdlePrefetch()
+        }
+    }
+
     private fun keyOf(state: ChatUiState) = state.activeSessionId ?: newChatKey
 
     /** 写入某个聊天的消息；是当前聊天就同时更新界面。 */
@@ -770,6 +780,7 @@ class ChatViewModel(
             cachedSessionIds = cache.keys,
             busySessionIds = streams.keys,
             inflightSessionIds = prefetchJobs.keys,
+            knownProjectIds = knownProjectIds(),
         )
         if (targets.isEmpty()) return
         if (idlePrefetchJob?.isActive == true && scheduledPrefetchTargets == targets) return

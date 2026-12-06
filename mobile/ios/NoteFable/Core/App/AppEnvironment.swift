@@ -255,6 +255,18 @@ final class AppEnvironment {
             workspacePages: { [weak notes] in notes?.cachedPickerPages() }
         )
         self.sidebar = sidebar
+        chat.knownProjectIds = { [weak sidebar] in
+            guard let side = sidebar?.state, side.projectsLoaded else { return nil }
+            return Set(side.projects.map(\.id))
+        }
+        sidebar.onProjectsLoaded = { [weak chat] in
+            chat?.onPrefetchEnvironmentChanged()
+        }
+        networkMonitor.onInitialPathReady { [weak chat] in
+            Task { @MainActor [weak chat] in
+                chat?.onPrefetchEnvironmentChanged()
+            }
+        }
         notes.onPagesTrashedSidebar = { [weak sidebar] ids in sidebar?.onPagesTrashed(ids) }
         notes.onWorkspacePagesChanged = { [weak sidebar] refreshSummary in
             sidebar?.onWorkspacePagesChanged(refreshSummary: refreshSummary)

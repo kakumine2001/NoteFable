@@ -267,6 +267,25 @@ class ChatViewModelPrefetchTest {
     }
 
     @Test
+    fun `idle prefetch excludes unpinned in-project conversations and prefetches visible sidebar top 3`() = runTest(dispatcher) {
+        val backend = Backend().apply {
+            sessionsList = listOf(
+                SessionSummary("proj-chat", "In project", projectId = "proj-1", updatedAt = "2026-12-09T00:00:00Z"),
+                SessionSummary("pinned-proj", "Pinned in project", pinned = true, projectId = "proj-1", updatedAt = "2026-12-01T00:00:00Z"),
+                SessionSummary("loose-1", "Loose 1", updatedAt = "2026-12-05T00:00:00Z"),
+                SessionSummary("orphan", "Orphan", projectId = "removed-proj", updatedAt = "2026-12-04T00:00:00Z"),
+                SessionSummary("loose-2", "Loose 2", updatedAt = "2026-12-03T00:00:00Z"),
+            )
+            messagesHandler = { id -> listOf(MessageDto("m-$id", "USER", id)) }
+        }
+        val vm = ChatViewModel(backend, MemorySettings(), prefetchDelayMs = 100L)
+        vm.knownProjectIds = { setOf("proj-1") }
+        advanceUntilIdle()
+
+        assertEquals(listOf("pinned-proj", "loose-1", "orphan"), backend.messageRequests)
+    }
+
+    @Test
     fun `skips all prefetching when network policy disallows it and cancels in-flight prefetches on identity change`() = runTest(dispatcher) {
         val backend = Backend().apply {
             sessionsList = listOf(session("s1", "2026-12-04T00:00:00Z"))

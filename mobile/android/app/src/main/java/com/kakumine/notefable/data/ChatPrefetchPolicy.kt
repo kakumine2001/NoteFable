@@ -19,7 +19,20 @@ fun orderSessionsForPrefetch(sessions: List<SessionSummary>): List<SessionSummar
     )
 
 /**
- * 选出空闲期要预读的会话 ID：只看侧栏顺序的前 [limit] 条（去重），
+ * 侧栏聊天区是否直接展示该会话（与 ChatSidebar / SidebarGroups.of 一致）：
+ * 置顶会话始终展示在 Pinned，其余仅展示无项目或所属项目已不在已知项目列表中的会话；
+ * 项目列表尚未加载完成（[knownProjectIds] == null）时先跳过带 projectId 的未置顶会话。
+ */
+fun isSidebarVisibleSession(
+    session: SessionSummary,
+    knownProjectIds: Set<String>? = null,
+): Boolean =
+    session.pinned ||
+        session.projectId == null ||
+        (knownProjectIds != null && session.projectId !in knownProjectIds)
+
+/**
+ * 选出空闲期要预读的会话 ID：只看侧栏聊天区展示顺序（置顶行在前、其次项目外普通行）的前 [limit] 条（去重），
  * 跳过已有缓存（含空列表）、当前打开、正在发送/生成或已在预读中的会话。
  */
 fun selectIdleChatPrefetchIds(
@@ -29,12 +42,14 @@ fun selectIdleChatPrefetchIds(
     busySessionIds: Set<String>,
     inflightSessionIds: Set<String>,
     limit: Int = IDLE_CHAT_PREFETCH_LIMIT,
+    knownProjectIds: Set<String>? = null,
 ): List<String> {
     if (limit <= 0 || sessions.isEmpty()) return emptyList()
     val top = buildList(limit) {
         val seen = HashSet<String>(limit)
         for (session in orderSessionsForPrefetch(sessions)) {
             if (session.id.isEmpty() || !seen.add(session.id)) continue
+            if (!isSidebarVisibleSession(session, knownProjectIds)) continue
             add(session.id)
             if (size >= limit) break
         }

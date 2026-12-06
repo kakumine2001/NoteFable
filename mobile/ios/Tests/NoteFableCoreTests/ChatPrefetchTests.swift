@@ -7,9 +7,10 @@ final class ChatPrefetchPolicyTests: XCTestCase {
         _ id: String,
         pinned: Bool = false,
         position: Int = 0,
+        projectId: String? = nil,
         updatedAt: String = "2026-12-01T00:00:00Z"
     ) -> SessionSummary {
-        SessionSummary(id: id, title: id, pinned: pinned, position: position, updatedAt: updatedAt)
+        SessionSummary(id: id, title: id, pinned: pinned, position: position, projectId: projectId, updatedAt: updatedAt)
     }
 
     func testOrdersSessionsLikeSidebarPinnedFirstThenPositionThenRecency() {
@@ -23,6 +24,38 @@ final class ChatPrefetchPolicyTests: XCTestCase {
         XCTAssertEqual(
             ChatPrefetchPolicy.orderSessions(list).map(\.id),
             ["pinned-first", "pinned-late", "newest", "mid", "old"]
+        )
+    }
+
+    func testMatchesSidebarVisibleChatListPinnedRowsThenLooseRowsExcludingKnownProjects() {
+        let knownProjects: Set<String> = ["proj-a"]
+        let list = [
+            session("in-proj-1", projectId: "proj-a", updatedAt: "2026-12-09T00:00:00Z"),
+            session("in-proj-2", projectId: "proj-a", updatedAt: "2026-12-08T00:00:00Z"),
+            session("pinned-in-proj", pinned: true, projectId: "proj-a", updatedAt: "2026-12-01T00:00:00Z"),
+            session("loose-1", updatedAt: "2026-12-05T00:00:00Z"),
+            session("orphan-proj", projectId: "deleted-proj", updatedAt: "2026-12-04T00:00:00Z"),
+            session("loose-2", updatedAt: "2026-12-03T00:00:00Z"),
+        ]
+
+        XCTAssertFalse(ChatPrefetchPolicy.isSidebarVisibleSession(list[0], knownProjectIds: knownProjects))
+        XCTAssertTrue(ChatPrefetchPolicy.isSidebarVisibleSession(list[2], knownProjectIds: knownProjects))
+        XCTAssertTrue(ChatPrefetchPolicy.isSidebarVisibleSession(list[4], knownProjectIds: knownProjects))
+        XCTAssertFalse(ChatPrefetchPolicy.isSidebarVisibleSession(list[4], knownProjectIds: nil))
+
+        XCTAssertEqual(
+            ChatPrefetchPolicy.selectIdlePrefetchIds(
+                sessions: list, activeSessionId: nil, cachedSessionIds: [], busySessionIds: [], inflightSessionIds: [],
+                knownProjectIds: knownProjects
+            ),
+            ["pinned-in-proj", "loose-1", "orphan-proj"]
+        )
+        XCTAssertEqual(
+            ChatPrefetchPolicy.selectIdlePrefetchIds(
+                sessions: list, activeSessionId: nil, cachedSessionIds: [], busySessionIds: [], inflightSessionIds: [],
+                knownProjectIds: nil
+            ),
+            ["pinned-in-proj", "loose-1", "loose-2"]
         )
     }
 
@@ -315,6 +348,53 @@ final class ChatViewModelPrefetchTests: XCTestCase {
         await clock.advanceUntilIdle()
         XCTAssertFalse(vm.state.messagesLoading)
         XCTAssertTrue(vm.state.messagesFailed)
+    }
+
+    @MainActor
+    func testIdlePrefetchExcludesUnpinnedInProjectConversationsAndPrefetchesVisibleSidebarTopThree() async {
+        let clock = ChatTestClock()
+        let backend = ChatFakeBackend(models: ModelsResponse(defaultModel: "a"))
+        backend.sessionsHandler = { _ in
+            [
+                SessionSummary(id: "proj-chat", title: "In project", projectId: "proj-1", updatedAt: "2026-12-09T00:00:00Z"),
+                SessionSummary(id: "pinned-proj", title: "Pinned in project", pinned: true, projectId: "proj-1", updatedAt: "2026-12-01T00:00:00Z"),
+                SessionSummary(id: "loose-1", title: "Loose 1", updatedAt: "2026-12-05T00:00:00Z"),
+                SessionSummary(id: "orphan", title: "Orphan", projectId: "removed-proj", updatedAt: "2026-12-04T00:00:00Z"),
+                SessionSummary(id: "loose-2", title: "Loose 2", updatedAt: "2026-12-03T00:00:00Z"),
+            ]
+        }
+        backend.messagesHandler = { id in [chatDto("m-\(id)", "USER", id)] }
+
+        let vm = makeVM(backend: backend, clock: clock, prefetchDelayMs: 100)
+        vm.knownProjectIds = { ["proj-1"] }
+        await clock.advanceUntilIdle()
+
+        XCTAssertEqual(backend.messageCalls, ["pinned-proj", "loose-1", "orphan"])
+    }
+
+    @MainActor
+    func testOnPrefetchEnvironmentChangedReschedulesAfterInitialNetworkPathArrivesAndStillFailsClosed() async {
+        let clock = ChatTestClock()
+        let backend = ChatFakeBackend(models: ModelsResponse(defaultModel: "a"))
+        backend.sessionsHandler = { _ in [self.session("s1", updatedAt: "2026-12-04T00:00:00Z")] }
+        backend.messagesHandler = { id in [chatDto("m-\(id)", "USER", id)] }
+        var allowed = false
+
+        let vm = makeVM(backend: backend, clock: clock, allowPrefetch: { allowed }, prefetchDelayMs: 100)
+        await clock.advanceUntilIdle()
+        // Sessions arrived before first network path report: nothing fetched.
+        XCTAssertEqual(backend.messageCalls, [])
+
+        // First path arrives as offline / Low Data Mode (still disallowed): fails closed.
+        vm.onPrefetchEnvironmentChanged()
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(backend.messageCalls, [])
+
+        // First path arrives as online and unconstrained: schedules idle prefetch once.
+        allowed = true
+        vm.onPrefetchEnvironmentChanged()
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(backend.messageCalls, ["s1"])
     }
 
     @MainActor

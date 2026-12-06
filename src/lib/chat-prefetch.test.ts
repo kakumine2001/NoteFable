@@ -6,7 +6,9 @@ import {
   CHAT_PREFETCH_HOVER_DELAY_MS,
   createChatPrefetchCoordinator,
   IDLE_CHAT_PREFETCH_LIMIT,
+  isSidebarVisibleSession,
   orderSessionsForPrefetch,
+  pruneCachedMessagesOnIdentityChange,
   selectIdleChatPrefetchIds,
   selectTopChatSessionIds,
   type ChatPrefetchFetchResult,
@@ -18,10 +20,11 @@ function session(
   {
     pinned = false,
     position = 0,
+    projectId = null,
     updatedAt = "2026-12-01T00:00:00.000Z",
   }: Partial<Omit<PrefetchableSession, "id">> = {},
 ): PrefetchableSession {
-  return { id, pinned, position, updatedAt };
+  return { id, pinned, position, projectId, updatedAt };
 }
 
 function deferred<T>() {
@@ -53,7 +56,38 @@ describe("chat-prefetch pure policy", () => {
     ]);
   });
 
-  it("picks only the top 3 deduplicated sessions in list order and skips cached (including empty), active, busy, and inflight ones", () => {
+  it("matches the sidebar chat list: pinned rows (even in projects) then loose rows, excluding chats inside known projects", () => {
+    const knownProjects = new Set(["proj-a"]);
+    const list = [
+      session("in-project-newest", { projectId: "proj-a", updatedAt: "2026-12-09T00:00:00.000Z" }),
+      session("in-project-second", { projectId: "proj-a", updatedAt: "2026-12-08T00:00:00.000Z" }),
+      session("pinned-in-project", { pinned: true, projectId: "proj-a", updatedAt: "2026-12-01T00:00:00.000Z" }),
+      session("loose-1", { updatedAt: "2026-12-05T00:00:00.000Z" }),
+      session("orphan-project", { projectId: "deleted-proj", updatedAt: "2026-12-04T00:00:00.000Z" }),
+      session("loose-2", { updatedAt: "2026-12-03T00:00:00.000Z" }),
+    ];
+
+    expect(isSidebarVisibleSession(list[0], knownProjects)).toBe(false);
+    expect(isSidebarVisibleSession(list[2], knownProjects)).toBe(true);
+    expect(isSidebarVisibleSession(list[4], knownProjects)).toBe(true);
+    expect(isSidebarVisibleSession(list[4], null)).toBe(false);
+
+    // With known projects loaded: pinned row first, then loose-1 and orphaned-project chat.
+    expect(selectTopChatSessionIds(list, 3, knownProjects)).toEqual([
+      "pinned-in-project",
+      "loose-1",
+      "orphan-project",
+    ]);
+
+    // Before projects load (null): skips any unpinned session with a projectId so project chats don't consume slots.
+    expect(selectTopChatSessionIds(list, 3, null)).toEqual([
+      "pinned-in-project",
+      "loose-1",
+      "loose-2",
+    ]);
+  });
+
+  it("picks only the top 3 deduplicated visible sessions and skips cached (including empty), active, busy, and inflight ones", () => {
     const list = [
       session("s1", { updatedAt: "2026-12-05T00:00:00.000Z" }),
       session("s1", { updatedAt: "2026-12-05T00:00:00.000Z" }),
@@ -85,6 +119,28 @@ describe("chat-prefetch pure policy", () => {
         inflightSessionIds: new Set(["s2"]),
       }),
     ).toEqual(["s3"]);
+  });
+
+  it("prunes cached conversations on cross-tab identity change while keeping active and busy conversations", () => {
+    const pruned = pruneCachedMessagesOnIdentityChange(
+      {
+        "prefetched-1": ["secret-a"],
+        "prefetched-empty": [],
+        active: ["currently-open"],
+        streaming: ["in-progress"],
+        submitting: ["sending"],
+      },
+      {
+        activeSessionKey: "active",
+        isBusy: (key) => key === "streaming" || key === "submitting",
+      },
+    );
+
+    expect(pruned).toEqual({
+      active: ["currently-open"],
+      streaming: ["in-progress"],
+      submitting: ["sending"],
+    });
   });
 
   it("enforces start guard rules including concurrency limit and list membership", () => {
@@ -146,8 +202,10 @@ describe("createChatPrefetchCoordinator", () => {
     vi.useRealTimers();
   });
 
-  it("runs idle prefetch sequentially (one at a time) for top 3 sessions and commits silently into cache", async () => {
+  it("runs idle prefetch sequentially (one at a time) for top 3 sidebar-visible sessions and commits silently into cache", async () => {
+    const knownProjects = new Set(["proj-1"]);
     const sessions = [
+      session("proj-chat", { projectId: "proj-1", updatedAt: "2026-12-09T00:00:00.000Z" }),
       session("s1", { updatedAt: "2026-12-04T00:00:00.000Z" }),
       session("s2", { updatedAt: "2026-12-03T00:00:00.000Z" }),
       session("s3", { updatedAt: "2026-12-02T00:00:00.000Z" }),
@@ -186,7 +244,7 @@ describe("createChatPrefetchCoordinator", () => {
       },
     });
 
-    coordinator.scheduleIdle(sessions);
+    coordinator.scheduleIdle(sessions, knownProjects);
     expect(started).toEqual([]);
 
     runIdle!();
@@ -203,7 +261,7 @@ describe("createChatPrefetchCoordinator", () => {
     await vi.waitFor(() => expect(started).toEqual(["s1", "s2", "s3"]));
     expect(cache.s2).toEqual([]);
 
-    // s3 fails silently: leaves cache untouched, does not pull in s4.
+    // s3 fails silently: leaves cache untouched, does not pull in s4 or proj-chat.
     gates.s3.resolve(null);
     await Promise.resolve();
     await Promise.resolve();
@@ -274,21 +332,26 @@ describe("createChatPrefetchCoordinator", () => {
     expect(started).toEqual(["s1", "s2"]);
   });
 
-  it("allows normal open to adopt an in-flight prefetch and preserves loaded, 404, error, and switch-away behavior", async () => {
-    const sessions = [session("s1"), session("s2"), session("s3")];
+  it("distinguishes loaded, 404, genuine error, external abort, and caller switch-away when adopting an in-flight prefetch", async () => {
+    const sessions = [session("s1"), session("s2"), session("s3"), session("s4"), session("s5")];
     const cache: Record<string, string[]> = {};
     let activeSessionId: string | null = null;
     const gates = {
       s1: deferred<ChatPrefetchFetchResult<string>>(),
       s2: deferred<ChatPrefetchFetchResult<string>>(),
       s3: deferred<ChatPrefetchFetchResult<string>>(),
+      s4: deferred<ChatPrefetchFetchResult<string>>(),
+      s5: deferred<ChatPrefetchFetchResult<string>>(),
     };
-    const fetchCount: Record<string, number> = { s1: 0, s2: 0, s3: 0 };
+    const fetchCount: Record<string, number> = { s1: 0, s2: 0, s3: 0, s4: 0, s5: 0 };
 
     const coordinator = createChatPrefetchCoordinator<string>({
-      fetchMessages: (id) => {
+      fetchMessages: (id, signal) => {
         fetchCount[id] += 1;
-        return gates[id as keyof typeof gates].promise;
+        return new Promise((resolve) => {
+          signal.addEventListener("abort", () => resolve(null), { once: true });
+          void gates[id as keyof typeof gates].promise.then(resolve);
+        });
       },
       getSessions: () => sessions,
       getActiveSessionId: () => activeSessionId,
@@ -304,37 +367,57 @@ describe("createChatPrefetchCoordinator", () => {
       maxConcurrent: 5,
     });
 
-    // 1. Loaded adoption: prefetch does not double-write while active; caller gets exact messages.
+    // 1. Loaded adoption: prefetch does not double-write while active; caller gets resolved messages.
     coordinator.prefetchOnIntent("s1", true);
     activeSessionId = "s1";
     const adopted1 = coordinator.adoptInflight("s1", new AbortController().signal);
     expect(adopted1).not.toBeNull();
     gates.s1.resolve(["hello"]);
-    await expect(adopted1).resolves.toEqual(["hello"]);
+    await expect(adopted1).resolves.toEqual({ status: "resolved", value: ["hello"] });
     expect(fetchCount.s1).toBe(1);
-    expect(cache.s1).toBeUndefined(); // active conversation write is owned by normal loader
+    expect(cache.s1).toBeUndefined();
 
-    // 2. 404 adoption: caller gets "missing", prefetch leaves cache untouched.
+    // 2. 404 adoption: caller gets resolved "missing", prefetch leaves cache untouched.
     activeSessionId = null;
     coordinator.prefetchOnIntent("s2", true);
     activeSessionId = "s2";
     const adopted2 = coordinator.adoptInflight("s2", new AbortController().signal);
     gates.s2.resolve("missing");
-    await expect(adopted2).resolves.toBe("missing");
+    await expect(adopted2).resolves.toEqual({ status: "resolved", value: "missing" });
     expect(cache.s2).toBeUndefined();
 
-    // 3. Switch away while adopted: caller aborts cleanly, prefetch still completes silently into cache.
+    // 3. Genuine failure adoption: caller gets resolved null (shows failed state, no silent fallback).
     activeSessionId = null;
     coordinator.prefetchOnIntent("s3", true);
     activeSessionId = "s3";
+    const adopted3 = coordinator.adoptInflight("s3", new AbortController().signal);
+    gates.s3.resolve(null);
+    await expect(adopted3).resolves.toEqual({ status: "resolved", value: null });
+    expect(cache.s3).toBeUndefined();
+
+    // 4. External abort (cancelAll / cancelSession) while caller is still active:
+    //    returns { status: "aborted" } so loadMessages falls back to a normal fetch.
+    activeSessionId = null;
+    coordinator.prefetchOnIntent("s4", true);
+    activeSessionId = "s4";
+    const callerAbort4 = new AbortController();
+    const adopted4 = coordinator.adoptInflight("s4", callerAbort4.signal);
+    coordinator.cancelAll();
+    await expect(adopted4).resolves.toEqual({ status: "aborted" });
+    expect(callerAbort4.signal.aborted).toBe(false);
+
+    // 5. Switch away while adopted: caller aborts cleanly (returns null), prefetch still completes silently into cache.
+    activeSessionId = null;
+    coordinator.prefetchOnIntent("s5", true);
+    activeSessionId = "s5";
     const loadAbort = new AbortController();
-    const adopted3 = coordinator.adoptInflight("s3", loadAbort.signal);
+    const adopted5 = coordinator.adoptInflight("s5", loadAbort.signal);
     activeSessionId = "s1";
     loadAbort.abort();
-    await expect(adopted3).resolves.toBeNull();
-    expect(coordinator.isInflight("s3")).toBe(true);
-    gates.s3.resolve(["bg-msg"]);
-    await vi.waitFor(() => expect(cache.s3).toEqual(["bg-msg"]));
+    await expect(adopted5).resolves.toBeNull();
+    expect(coordinator.isInflight("s5")).toBe(true);
+    gates.s5.resolve(["bg-msg"]);
+    await vi.waitFor(() => expect(cache.s5).toEqual(["bg-msg"]));
   });
 
   it("drops stale prefetch results on identity change, deletion, busy state, or newer cache entry", async () => {
@@ -365,25 +448,20 @@ describe("createChatPrefetchCoordinator", () => {
       maxConcurrent: 5,
     });
 
-    // Start 4 prefetches.
     coordinator.prefetchOnIntent("s1", true);
     coordinator.prefetchOnIntent("s2", true);
     coordinator.prefetchOnIntent("s3", true);
     coordinator.prefetchOnIntent("s4", true);
 
-    // s1: deleted from list before arrival.
     sessions = sessions.filter((s) => s.id !== "s1");
     gates.s1.resolve(["stale-deleted"]);
 
-    // s2: became busy before arrival.
     busy.add("s2");
     gates.s2.resolve(["stale-busy"]);
 
-    // s3: got a newer local cache entry before arrival.
     cache.s3 = ["newer-local"];
     gates.s3.resolve(["stale-older"]);
 
-    // s4: identity revision bumped before arrival.
     identityRevision = 2;
     gates.s4.resolve(["stale-identity"]);
 

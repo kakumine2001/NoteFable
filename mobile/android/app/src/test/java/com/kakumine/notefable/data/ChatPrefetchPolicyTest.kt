@@ -10,8 +10,9 @@ class ChatPrefetchPolicyTest {
         id: String,
         pinned: Boolean = false,
         position: Int = 0,
+        projectId: String? = null,
         updatedAt: String = "2026-12-01T00:00:00Z",
-    ) = SessionSummary(id = id, title = id, pinned = pinned, position = position, updatedAt = updatedAt)
+    ) = SessionSummary(id = id, title = id, pinned = pinned, position = position, projectId = projectId, updatedAt = updatedAt)
 
     @Test
     fun `orders sessions like the sidebar pinned first then position then recency`() {
@@ -25,6 +26,33 @@ class ChatPrefetchPolicyTest {
         assertEquals(
             listOf("pinned-first", "pinned-late", "newest", "mid", "old"),
             orderSessionsForPrefetch(list).map { it.id },
+        )
+    }
+
+    @Test
+    fun `matches sidebar visible chat list pinned rows then loose rows excluding chats in known projects`() {
+        val knownProjects = setOf("proj-a")
+        val list = listOf(
+            session("in-proj-1", projectId = "proj-a", updatedAt = "2026-12-09T00:00:00Z"),
+            session("in-proj-2", projectId = "proj-a", updatedAt = "2026-12-08T00:00:00Z"),
+            session("pinned-in-proj", pinned = true, projectId = "proj-a", updatedAt = "2026-12-01T00:00:00Z"),
+            session("loose-1", updatedAt = "2026-12-05T00:00:00Z"),
+            session("orphan-proj", projectId = "deleted-proj", updatedAt = "2026-12-04T00:00:00Z"),
+            session("loose-2", updatedAt = "2026-12-03T00:00:00Z"),
+        )
+
+        assertFalse(isSidebarVisibleSession(list[0], knownProjects))
+        assertTrue(isSidebarVisibleSession(list[2], knownProjects))
+        assertTrue(isSidebarVisibleSession(list[4], knownProjects))
+        assertFalse(isSidebarVisibleSession(list[4], null))
+
+        assertEquals(
+            listOf("pinned-in-proj", "loose-1", "orphan-proj"),
+            selectIdleChatPrefetchIds(list, null, emptySet(), emptySet(), emptySet(), knownProjectIds = knownProjects),
+        )
+        assertEquals(
+            listOf("pinned-in-proj", "loose-1", "loose-2"),
+            selectIdleChatPrefetchIds(list, null, emptySet(), emptySet(), emptySet(), knownProjectIds = null),
         )
     }
 

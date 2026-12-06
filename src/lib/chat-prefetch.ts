@@ -11,7 +11,7 @@ export const IDLE_CHAT_PREFETCH_OPTIONS: Readonly<IdleTaskOptions> = {
   fallbackDelayMs: 1200,
 };
 
-export type PrefetchableSession = Pick<Session, "id" | "pinned" | "position" | "updatedAt">;
+export type PrefetchableSession = Pick<Session, "id" | "pinned" | "position" | "projectId" | "updatedAt">;
 
 export type ChatPrefetchState = {
   activeSessionId: string | null;
@@ -56,10 +56,23 @@ export function orderSessionsForPrefetch<T extends PrefetchableSession>(sessions
   );
 }
 
-// 一覧の先頭 limit 件（重複 ID を除いた順）。
+// サイドバーのチャット一覧に表示される行かどうか（chat-sidebar.tsx の pinnedSessions + looseSessions と一致）。
+// プロジェクト一覧の読み込み完了前は、未ピン留めかつ projectId を持つ会話を安全側に倒して除外する。
+export function isSidebarVisibleSession(
+  session: Pick<PrefetchableSession, "pinned" | "projectId">,
+  knownProjectIds?: ReadonlySet<string> | null,
+): boolean {
+  if (session.pinned) return true;
+  if (!session.projectId) return true;
+  if (!knownProjectIds) return false;
+  return !knownProjectIds.has(session.projectId);
+}
+
+// サイドバーに表示されるチャット一覧の先頭 limit 件（ピン留め行 → プロジェクト外の通常行、重複 ID を除く）。
 export function selectTopChatSessionIds(
   sessions: readonly PrefetchableSession[],
   limit = IDLE_CHAT_PREFETCH_LIMIT,
+  knownProjectIds?: ReadonlySet<string> | null,
 ): string[] {
   if (limit <= 0 || sessions.length === 0) return [];
   const ordered = orderSessionsForPrefetch(sessions);
@@ -67,6 +80,7 @@ export function selectTopChatSessionIds(
   const seen = new Set<string>();
   for (const session of ordered) {
     if (!session.id || seen.has(session.id)) continue;
+    if (!isSidebarVisibleSession(session, knownProjectIds)) continue;
     seen.add(session.id);
     top.push(session.id);
     if (top.length >= limit) break;
@@ -74,19 +88,41 @@ export function selectTopChatSessionIds(
   return top;
 }
 
-// アイドル時に先読みする候補：一覧の先頭 limit 件から、既にキャッシュ済み（空配列含む）・表示中・生成／送信中・取得中の会話を除外する。
+// アイドル時に先読みする候補：サイドバー表示一覧の先頭 limit 件から、既にキャッシュ済み（空配列含む）・表示中・生成／送信中・取得中の会話を除外する。
 export function selectIdleChatPrefetchIds(
   sessions: readonly PrefetchableSession[],
   state: ChatPrefetchState,
   limit = IDLE_CHAT_PREFETCH_LIMIT,
+  knownProjectIds?: ReadonlySet<string> | null,
 ): string[] {
-  return selectTopChatSessionIds(sessions, limit).filter(
+  return selectTopChatSessionIds(sessions, limit, knownProjectIds).filter(
     (id) =>
       id !== state.activeSessionId &&
       !hasEntry(state.cachedSessionIds, id) &&
       !state.busySessionIds.has(id) &&
       !state.inflightSessionIds.has(id),
   );
+}
+
+// 別タブでログイン・ログアウト・アカウント削除が起きたとき、非アクティブかつ生成／送信中でない
+// 会話キャッシュ（先読み済みを含む）をメモリから即座に落とす。
+export function pruneCachedMessagesOnIdentityChange<TMessage>(
+  cache: Readonly<Record<string, TMessage[]>>,
+  {
+    activeSessionKey,
+    isBusy,
+  }: {
+    activeSessionKey: string | null;
+    isBusy: (sessionKey: string) => boolean;
+  },
+): Record<string, TMessage[]> {
+  const next: Record<string, TMessage[]> = {};
+  for (const key of Object.keys(cache)) {
+    if (key === activeSessionKey || isBusy(key)) {
+      next[key] = cache[key];
+    }
+  }
+  return next;
 }
 
 export function canStartChatPrefetch(sessionId: string, state: ChatPrefetchStartInput): boolean {
@@ -136,10 +172,14 @@ export function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Pr
 
 export type ChatPrefetchFetchResult<TMessage> = TMessage[] | "missing" | null;
 
+export type AdoptedChatPrefetchResult<TMessage> =
+  | { status: "resolved"; value: ChatPrefetchFetchResult<TMessage> }
+  | { status: "aborted" };
+
 type InflightPrefetch<TMessage> = {
   identityRevision: number;
   controller: AbortController;
-  promise: Promise<ChatPrefetchFetchResult<TMessage>>;
+  promise: Promise<AdoptedChatPrefetchResult<TMessage>>;
 };
 
 export type ChatPrefetchCoordinatorDeps<TMessage> = {
@@ -161,10 +201,10 @@ export type ChatPrefetchCoordinatorDeps<TMessage> = {
 };
 
 export type ChatPrefetchCoordinator<TMessage> = {
-  scheduleIdle: (sessions: readonly PrefetchableSession[]) => () => void;
+  scheduleIdle: (sessions: readonly PrefetchableSession[], knownProjectIds?: ReadonlySet<string> | null) => () => void;
   prefetchOnIntent: (sessionId: string, immediate?: boolean) => void;
   cancelHover: (sessionId?: string) => void;
-  adoptInflight: (sessionId: string, signal?: AbortSignal) => Promise<ChatPrefetchFetchResult<TMessage>> | null;
+  adoptInflight: (sessionId: string, signal?: AbortSignal) => Promise<AdoptedChatPrefetchResult<TMessage> | null> | null;
   cancelSession: (sessionId: string) => void;
   cancelAll: () => void;
   isInflight: (sessionId: string) => boolean;
@@ -214,7 +254,7 @@ export function createChatPrefetchCoordinator<TMessage>(
     hoverTimer = null;
   }
 
-  function startFetch(sessionId: string, limitConcurrency?: number): Promise<ChatPrefetchFetchResult<TMessage>> | null {
+  function startFetch(sessionId: string, limitConcurrency?: number): Promise<AdoptedChatPrefetchResult<TMessage>> | null {
     if (!isMounted() || readDataSaver() || !readIdentityEstablished()) return null;
     const listIds = sessionIdsInList();
     const canStart = canStartChatPrefetch(sessionId, {
@@ -232,16 +272,17 @@ export function createChatPrefetchCoordinator<TMessage>(
     const entry: InflightPrefetch<TMessage> = {
       identityRevision: startedIdentityRevision,
       controller,
-      promise: Promise.resolve(null),
+      promise: Promise.resolve({ status: "aborted" }),
     };
     inflight.set(sessionId, entry);
 
-    const promise = Promise.resolve()
+    const promise: Promise<AdoptedChatPrefetchResult<TMessage>> = Promise.resolve()
       .then(() => (controller.signal.aborted ? null : deps.fetchMessages(sessionId, controller.signal)))
-      .then((result) => {
+      .then((result): AdoptedChatPrefetchResult<TMessage> => {
         if (inflight.get(sessionId) === entry) inflight.delete(sessionId);
-        if (controller.signal.aborted || !isMounted()) return result;
-        if (!Array.isArray(result)) return result;
+        if (controller.signal.aborted) return { status: "aborted" };
+        if (!isMounted()) return { status: "resolved", value: result };
+        if (!Array.isArray(result)) return { status: "resolved", value: result };
         if (
           canCommitChatPrefetch({
             sessionId,
@@ -255,24 +296,28 @@ export function createChatPrefetchCoordinator<TMessage>(
         ) {
           deps.commitCache(sessionId, result);
         }
-        return result;
+        return { status: "resolved", value: result };
       })
-      .catch(() => {
+      .catch((): AdoptedChatPrefetchResult<TMessage> => {
         if (inflight.get(sessionId) === entry) inflight.delete(sessionId);
-        return null;
+        if (controller.signal.aborted) return { status: "aborted" };
+        return { status: "resolved", value: null };
       });
 
     entry.promise = promise;
     return promise;
   }
 
-  function scheduleIdle(sessions: readonly PrefetchableSession[]): () => void {
+  function scheduleIdle(
+    sessions: readonly PrefetchableSession[],
+    knownProjectIds?: ReadonlySet<string> | null,
+  ): () => void {
     cancelIdleSchedule?.();
     cancelIdleSchedule = null;
     if (!isMounted() || readDataSaver() || !readIdentityEstablished() || sessions.length === 0) {
       return () => {};
     }
-    const targetIds = selectTopChatSessionIds(sessions, IDLE_CHAT_PREFETCH_LIMIT);
+    const targetIds = selectTopChatSessionIds(sessions, IDLE_CHAT_PREFETCH_LIMIT, knownProjectIds);
     if (targetIds.length === 0) return () => {};
 
     let cancelled = false;
@@ -311,7 +356,10 @@ export function createChatPrefetchCoordinator<TMessage>(
     hoverTimer = { id: sessionId, timer };
   }
 
-  function adoptInflight(sessionId: string, signal?: AbortSignal): Promise<ChatPrefetchFetchResult<TMessage>> | null {
+  function adoptInflight(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<AdoptedChatPrefetchResult<TMessage> | null> | null {
     const entry = inflight.get(sessionId);
     if (!entry) return null;
     if (entry.controller.signal.aborted || entry.identityRevision !== readIdentityRevision()) return null;
