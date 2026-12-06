@@ -5,7 +5,8 @@ import SwiftUI
 // （收起键盘；选中块时是“完成”）。没有键盘时（选中了块）贴着底部安全区。
 // - 放什么、哪些置灰 / 高亮由 Core 的 `EditBarLayout.make` 决定（和网页约定的那张表相同），这里只照着画。
 // - “类型”“颜色”是系统原生 `Menu`（`NFMenu`，当前项打勾）；胶囊不放进 `NFGlassContainer`（系统 `Menu` 在
-//   `GlassEffectContainer` 里收起时会闪）。“＋”是带搜索的 `.nfSheet`，“链接”是 `nfDialog`。
+//   `GlassEffectContainer` 里收起时会闪）。“＋”是带搜索的 `.nfSheet`（块面板：插入 / 转换两栏，带图标的两列网格），
+//   “链接”是 `nfDialog`。光标状态下没有“类型”按钮，转换类型在“＋”面板的“转换”一栏里。
 // - 状态来自网页的 `editState`（`NotesUiState.editBar`），操作经 `NotesViewModel.editCommand` 回到网页。
 // - 点编辑栏不抢第一响应者：键盘留着，网页里的光标 / 选区不变。
 
@@ -52,8 +53,12 @@ struct NoteEditBarHost: View {
 
     @State private var insertOpen = false
     @State private var insertQuery = ""
-    /// 在“＋”的列表里选中的一项：等列表收起、第一响应者回到 WebView 再插入。
-    @State private var pendingInsert: String? = nil
+    /// “＋”面板现在是哪一栏（插入 / 转换）；每次打开从“插入”开始。
+    @State private var blockMode: EditBarBlockMode = .insert
+    /// 打开“＋”面板时光标所在块的类型（面板开着时网页失焦、状态是 none，所以先记下来）。
+    @State private var pickerBlock: String? = nil
+    /// 在“＋”面板里选中的一项：等面板收起、第一响应者回到 WebView 再发给网页。
+    @State private var pendingBlock: EditBarCommand? = nil
     @State private var linkOpen = false
     @State private var linkText = ""
     /// 打开链接对话框时选区里已经有链接（显示“Remove link”）。
@@ -123,10 +128,18 @@ struct NoteEditBarHost: View {
             contentInsets: EdgeInsets(),
             onDismiss: { finishInsert() }
         ) {
-            NoteEditInsertPicker(query: $insertQuery) { key in
-                pendingInsert = key
+            NoteEditBlockPicker(mode: $blockMode, query: $insertQuery, current: pickerBlock) { mode, key in
+                pendingBlock = mode.command(key: key)
                 insertOpen = false
             }
+        }
+        // CI 截图：editor-insert 打开“＋”面板（编辑栏和菜单内容都到了以后）；换场景时收起。
+        .task(id: "\(ScreenshotHooks.sceneTick)-\(shown)-\(menus != nil)") {
+            guard ScreenshotHooks.isActive, ScreenshotHooks.scene == .editorInsert, shown, menus != nil else { return }
+            if ScreenshotHooks.consume(.editorInsert) { perform(.insert) }
+        }
+        .onChange(of: ScreenshotHooks.dismissTick) { _, _ in
+            insertOpen = false
         }
         // 链接对话框关掉（取消、点外面）后同样把第一响应者还给 WebView。
         .onChange(of: linkOpen) { wasOpen, isOpen in
@@ -159,7 +172,9 @@ struct NoteEditBarHost: View {
             // 能插入什么随光标位置变（分栏里不能再分栏），每次打开都重新要一份。
             app.notes.requestEditMenus()
             insertQuery = ""
-            pendingInsert = nil
+            blockMode = .insert
+            pickerBlock = state.block
+            pendingBlock = nil
             insertOpen = true
         case .link:
             linkText = state.link ?? ""
@@ -176,14 +191,14 @@ struct NoteEditBarHost: View {
         }
     }
 
-    /// “＋”的列表收起了：选了一项就插入（网页在光标所在的位置插入，和斜杠菜单选中它一样）。
+    /// “＋”面板收起了：选了一项就发给网页（插入：在光标所在的位置插入，和斜杠菜单选中它一样；转换：换掉光标所在块的类型）。
     private func finishInsert() {
         insertQuery = ""
         // 没选就关掉（划走、点外面）也把第一响应者还给 WebView：光标和键盘回到原来的地方，接着打字。
         editorPool.controller?.focusWebView()
-        guard let key = pendingInsert else { return }
-        pendingInsert = nil
-        app.notes.editCommand(.insert(key: key))
+        guard let command = pendingBlock else { return }
+        pendingBlock = nil
+        app.notes.editCommand(command)
     }
 
     private func applyLink() {
@@ -541,83 +556,218 @@ private func noteEditBarMirrors(_ action: EditBarAction) -> Bool {
     }
 }
 
-// MARK: - “＋”的列表
+// MARK: - “＋”的块面板
 
-/// “＋”打开的列表（网页斜杠菜单的同一份项目，`EditBarMenus.insert`）：上面是搜索框，下面按 `group` 分组；选一项就收起并插入。
+/// 面板里一种块的图标（lucide）。不认识的 key（网页先加了新的块）用加号。Android `blockIcon` 同一张表。
+private func noteBlockIcon(_ key: String) -> [String] {
+    switch key {
+    case "paragraph": return Lucide.type
+    case "heading", "toggle_heading": return Lucide.heading1
+    case "heading_2", "toggle_heading_2": return Lucide.heading2
+    case "heading_3", "toggle_heading_3": return Lucide.heading3
+    case "heading_4": return Lucide.heading4
+    case "heading_5": return Lucide.heading5
+    case "heading_6": return Lucide.heading6
+    case "check_list": return Lucide.listTodo
+    case "bullet_list": return Lucide.list
+    case "numbered_list": return Lucide.listOrdered
+    case "toggle_list": return Lucide.listCollapse
+    case "code_block": return Lucide.code
+    case "quote": return Lucide.textQuote
+    case "callout": return Lucide.lightbulb
+    case "table_of_contents": return Lucide.tableOfContents
+    case "math_block": return Lucide.sigma
+    case "math_inline": return Lucide.radical
+    case "columns_2": return Lucide.columns2
+    case "columns_3": return Lucide.columns3
+    case "columns_4": return Lucide.columns4
+    case "divider": return Lucide.minus
+    case "table": return Lucide.table
+    case "image": return Lucide.image
+    case "generate_image": return Lucide.imagePlus
+    case "video": return Lucide.video
+    case "audio": return Lucide.volume2
+    case "file": return Lucide.paperclip
+    case "whiteboard": return Lucide.shapes
+    default: return Lucide.plus
+    }
+}
+
+/// 从右到左的界面里要镜像的块图标：行首有项目符号 / 箭头 / 引用线的那几个（带数字、对勾的不镜像）。
+private func noteBlockIconMirrors(_ key: String) -> Bool {
+    switch key {
+    case "bullet_list", "toggle_list", "quote", "table_of_contents": return true
+    default: return false
+    }
+}
+
+/// “＋”打开的块面板：最上面在“插入 / 转换”两栏之间切换，下面是搜索框和带图标的网格（手机上两列）。
+/// - 插入：网页斜杠菜单的同一份项目（`EditBarMenus.insert`），按 `group` 分组。
+/// - 转换：能转换成的类型（`EditBarMenus.turnInto`），光标所在块现在的类型标出来。
+/// 选一项就收起，由 `NoteEditBarHost` 发给网页。
 @MainActor
-private struct NoteEditInsertPicker: View {
+private struct NoteEditBlockPicker: View {
+    @Binding var mode: EditBarBlockMode
     @Binding var query: String
-    let onPick: (String) -> Void
+    /// 打开面板时光标所在块的类型（表格、图片等没有对应类型时是 nil）。
+    let current: String?
+    let onPick: (EditBarBlockMode, String) -> Void
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.nfChromePath) private var chromePath
     @FocusState private var searching: Bool
 
+    /// 一格最窄 136：手机上两列，宽的面板（iPad、横屏）里列数跟着变多。
+    private static let columns = [GridItem(.adaptive(minimum: 136), spacing: 8, alignment: .top)]
+
     var body: some View {
-        let groups = (app.notes.state.editMenus ?? EditBarMenus()).insertGroups(matching: query)
+        let menus = app.notes.state.editMenus ?? EditBarMenus()
+        // 没有能转换的类型（菜单内容还没到）时只有“插入”，不显示切换。
+        let canTurnInto = !menus.turnInto.isEmpty
+        let shownMode: EditBarBlockMode = canTurnInto ? mode : .insert
+        let groups = menus.blockGroups(shownMode, matching: query)
         VStack(alignment: .leading, spacing: 10) {
-            Text(L("edit_bar_insert"))
-                .font(.nf(17, weight: 650))
-                .foregroundStyle(Sm.text)
-                .lineLimit(1)
-                .padding(.horizontal, 6)
-                .accessibilityAddTraits(.isHeader)
+            if canTurnInto {
+                modeSwitch(shownMode)
+            } else {
+                Text(L("edit_bar_insert"))
+                    .font(.nf(17, weight: 650))
+                    .foregroundStyle(Sm.text)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .accessibilityAddTraits(.isHeader)
+            }
             searchField
             ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(groups) { group in
                         if !group.title.isEmpty {
                             Text(group.title)
                                 .font(.nf(12, weight: 600))
                                 .foregroundStyle(Sm.muted)
                                 .lineLimit(1)
-                                .padding(.horizontal, 12)
-                                .padding(.top, 10)
-                                .padding(.bottom, 4)
+                                .padding(.horizontal, 6)
+                                .padding(.top, 14)
+                                .padding(.bottom, 6)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityAddTraits(.isHeader)
                         }
-                        ForEach(group.items) { item in
-                            row(item)
+                        LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 8) {
+                            ForEach(group.items) { item in
+                                tile(item, mode: shownMode, selected: shownMode == .turnInto && item.key == current)
+                            }
                         }
                     }
                     if groups.isEmpty {
                         Text(L("edit_bar_no_results"))
                             .font(.nf(13))
                             .foregroundStyle(Sm.muted)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 6)
                             .padding(.vertical, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .padding(.horizontal, 2)
+                .padding(.top, 2)
                 .padding(.bottom, 16)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
+            // 换一栏就从最上面开始（不然“转换”一栏可能停在上一栏滚到的位置，看不到现在的类型）。
+            .id(shownMode)
         }
         .padding(.top, 22)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // CI 截图：editor-insert 等面板进场、网格排好再报就绪。
+        .task(id: groups.isEmpty) {
+            guard ScreenshotHooks.isActive, ScreenshotHooks.scene == .editorInsert, !groups.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            if !Task.isCancelled { ScreenshotHooks.markReady(.editorInsert) }
+        }
     }
 
-    private func row(_ item: EditBarMenus.InsertItem) -> some View {
-        let ink = chromePath == .native ? chromePath.primaryInk : Sm.text
-        return Button {
-            onPick(item.key)
-        } label: {
-            Text(item.title)
-                .font(.nf(15))
-                .nfLineHeight(21, fontSize: 15)
-                .foregroundStyle(ink)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9.6)
-                .frame(minHeight: 44)
+    /// “插入 / 转换”的切换：和设置里外观的分段一样的胶囊轨道和滑块，两栏各占一半。只认点按（横向拖动留给面板自己）。
+    private func modeSwitch(_ selected: EditBarBlockMode) -> some View {
+        let shape = Capsule()
+        let trackFill = chromePath == .solid ? Sm.sidebar : Sm.hover
+        let nativeThumb = Color(light: 0xD8FFFFFF, dark: 0x29FFFFFF)
+        return NFSegmentedControl(
+            items: Array(EditBarBlockMode.allCases),
+            selection: selected,
+            spacing: 2,
+            padding: 3,
+            thumbShape: shape,
+            pressCornerRadius: 18,
+            pressScale: 0.97,
+            slideEnabled: false,
+            onSelect: { option in
+                mode = option
+            }
+        ) { _, _ in
+            if chromePath == .native {
+                shape.fill(nativeThumb)
+            } else {
+                shape.fill(Sm.surface)
+                    .shadow(color: Color(argb: 0x14000000), radius: 1, x: 0, y: 1)
+                    .overlay {
+                        shape.stroke(Sm.border, lineWidth: 1)
+                            .padding(-0.5)
+                    }
+            }
+        } label: { option, isSelected in
+            Text(option == .insert ? L("edit_bar_tab_insert") : L("edit_bar_turn_into"))
+                .font(.nf(14, weight: isSelected ? 600 : 500))
+                .foregroundStyle(isSelected ? Sm.ink : Sm.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 36)
                 .contentShape(Rectangle())
         }
+        .background(trackFill, in: shape)
+        .overlay {
+            if chromePath == .solid {
+                shape.strokeBorder(Sm.border, lineWidth: 1)
+            }
+        }
+        .padding(.horizontal, 2)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// 网格里的一格：图标 + 名字，浅色圆角底。“转换”一栏里现在的类型是蓝字、浅蓝底，行尾打勾。
+    private func tile(_ item: EditBarMenus.InsertItem, mode: EditBarBlockMode, selected: Bool) -> some View {
+        let ink = chromePath == .native ? chromePath.primaryInk : Sm.text
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let fill = selected ? Sm.accentSoft : (chromePath == .native ? Color.primary.opacity(0.055) : Sm.hover)
+        return Button {
+            onPick(mode, item.key)
+        } label: {
+            HStack(spacing: 10) {
+                LucideIcon(
+                    noteBlockIcon(item.key), size: 20, strokeWidth: 2,
+                    color: selected ? Sm.blue : Sm.muted, mirrorInRTL: noteBlockIconMirrors(item.key)
+                )
+                Text(item.title)
+                    .font(.nf(15, weight: selected ? 600 : 500))
+                    .nfLineHeight(20, fontSize: 15)
+                    .foregroundStyle(selected ? Sm.blue : ink)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if selected {
+                    LucideIcon(Lucide.check, size: 16, strokeWidth: 2.25, color: Sm.blue)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(fill, in: shape)
+            .contentShape(shape)
+        }
         .buttonStyle(.pressable(cornerRadius: 12))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// 胶囊搜索框（和语言菜单的一样）：放大镜 + 输入框 + 清除键。

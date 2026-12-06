@@ -154,8 +154,41 @@ struct EditBarMenus: Equatable, Sendable {
         return groups
     }
 
+    /// “＋”面板“转换”一栏的内容：能转换成的类型，不分组（一组，组名是空的）。[query] 不是空白时只留标题或检索词里有它的
+    /// （检索词借“＋”列表里同一个 key 的那一项的）。一项都没有时是空数组。
+    func turnIntoGroups(matching query: String = "") -> [InsertGroup] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items: [InsertItem] = turnInto.compactMap { target in
+            let aliases = insert.first(where: { $0.key == target.key })?.aliases ?? []
+            if !needle.isEmpty, !Self.contains(target.title, needle), !aliases.contains(where: { Self.contains($0, needle) }) { return nil }
+            return InsertItem(key: target.key, title: target.title, group: "", aliases: aliases)
+        }
+        return items.isEmpty ? [] : [InsertGroup(title: "", items: items)]
+    }
+
+    /// “＋”面板里 [mode] 一栏的内容。
+    func blockGroups(_ mode: EditBarBlockMode, matching query: String = "") -> [InsertGroup] {
+        switch mode {
+        case .insert: return insertGroups(matching: query)
+        case .turnInto: return turnIntoGroups(matching: query)
+        }
+    }
+
     private static func contains(_ text: String, _ needle: String) -> Bool {
         text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+}
+
+/// “＋”面板的两栏：插入一个新块，或把光标所在的块转换成别的类型。
+enum EditBarBlockMode: String, CaseIterable, Equatable, Hashable, Sendable {
+    case insert, turnInto
+
+    /// 选中 [key] 时交给网页的操作。
+    func command(key: String) -> EditBarCommand {
+        switch self {
+        case .insert: return .insert(key: key)
+        case .turnInto: return .turnInto(key: key)
+        }
     }
 }
 
@@ -254,9 +287,9 @@ extension NoteEmbedScripts {
 
 /// 编辑栏上的一个按钮是做什么的。图标和读屏的名字在界面层按它取。
 enum EditBarAction: Equatable, Hashable, Sendable {
-    /// “＋”：打开带搜索的插入列表。
+    /// “＋”：打开带搜索的块面板（插入 / 转换两栏）。
     case insert
-    /// “类型”菜单（Turn into）。
+    /// “类型”菜单（Turn into）。光标状态下没有这个按钮（在“＋”面板的“转换”一栏里）。
     case turnInto
     case askAi
     case mark(EditBarMark)
@@ -377,7 +410,7 @@ struct EditBarLayout: Equatable, Sendable {
             trailing = hideKeyboard
         case .caret:
             groups = [
-                [insert, turnInto, EditBarItem(action: .askAi)],
+                [insert, EditBarItem(action: .askAi)],
                 marks,
                 inline,
                 [EditBarItem(action: .outdent, enabled: state.canOutdent), EditBarItem(action: .indent, enabled: state.canIndent)],

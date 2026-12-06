@@ -335,6 +335,7 @@
 
 /* strings_edit_bar.xml */
 "edit_bar_insert" = "Sisipkan blok";
+"edit_bar_tab_insert" = "Sisipkan";
 "edit_bar_turn_into" = "Ubah menjadi";
 "edit_bar_bold" = "Tebal";
 "edit_bar_italic" = "Miring";

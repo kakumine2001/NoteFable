@@ -335,6 +335,7 @@
 
 /* strings_edit_bar.xml */
 "edit_bar_insert" = "插入块";
+"edit_bar_tab_insert" = "插入";
 "edit_bar_turn_into" = "转换为";
 "edit_bar_bold" = "粗体";
 "edit_bar_italic" = "斜体";

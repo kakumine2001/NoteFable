@@ -335,6 +335,7 @@
 
 /* strings_edit_bar.xml */
 "edit_bar_insert" = "Chèn khối";
+"edit_bar_tab_insert" = "Chèn";
 "edit_bar_turn_into" = "Chuyển thành";
 "edit_bar_bold" = "In đậm";
 "edit_bar_italic" = "In nghiêng";

@@ -29,6 +29,8 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case editor
     /// 京都行程的笔记，正文里有光标：原生编辑栏（加粗、斜体生效）贴着底部安全区（替身页不弹键盘）。
     case editorEditBar = "editor-editbar"
+    /// 同一个笔记，编辑栏的“＋”打开：块面板（插入 / 转换两栏，带图标的网格）。
+    case editorInsert = "editor-insert"
     case editorScrolled = "editor-scrolled"
     case editorLocked = "editor-locked"
     case editorWhiteboard = "editor-whiteboard"

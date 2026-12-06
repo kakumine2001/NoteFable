@@ -112,6 +112,36 @@ final class NoteEditBarTests: XCTestCase {
         XCTAssertTrue(menus.insertGroups(matching: "zzz").isEmpty)
     }
 
+    func testTurnIntoGroupsForTheBlockPanel() {
+        let menus = EditBarMenus(
+            insert: [
+                .init(key: "check_list", title: "To-do list", group: "Basic blocks", aliases: ["todo", "チェック"]),
+                .init(key: "table", title: "Table", group: "Advanced"),
+            ],
+            turnInto: [
+                .init(key: "paragraph", title: "Text"),
+                .init(key: "check_list", title: "To-do list"),
+                .init(key: "callout", title: "Évidence"),
+            ]
+        )
+        // 不分组：一组，组名是空的，顺序和网页给的一样。
+        XCTAssertEqual(menus.turnIntoGroups().map(.title), [""])
+        XCTAssertEqual(menus.turnIntoGroups().first?.items.map(.key), ["paragraph", "check_list", "callout"])
+        XCTAssertEqual(menus.turnIntoGroups(matching: " ").first?.items.count, 3)
+        // 标题和借来的检索词都能搜，不分大小写和音调符号。
+        XCTAssertEqual(menus.turnIntoGroups(matching: "TODO").flatMap(.items).map(.key), ["check_list"])
+        XCTAssertEqual(menus.turnIntoGroups(matching: "evid").flatMap(.items).map(.key), ["callout"])
+        XCTAssertEqual(menus.turnIntoGroups(matching: "tex").flatMap(.items).map(.key), ["paragraph"])
+        // 只在“＋”列表里的块不在这一栏。
+        XCTAssertTrue(menus.turnIntoGroups(matching: "table").isEmpty)
+        XCTAssertTrue(EditBarMenus().turnIntoGroups().isEmpty)
+        // 两栏各自的内容和选中时发的操作。
+        XCTAssertEqual(menus.blockGroups(.insert), menus.insertGroups())
+        XCTAssertEqual(menus.blockGroups(.turnInto, matching: "todo"), menus.turnIntoGroups(matching: "todo"))
+        XCTAssertEqual(EditBarBlockMode.insert.command(key: "table"), .insert(key: "table"))
+        XCTAssertEqual(EditBarBlockMode.turnInto.command(key: "callout"), .turnInto(key: "callout"))
+    }
+
     func testNoneStateKeepsTheFocusedInputFlagOnly() {
         guard case .editState(let state)? = EmbedMessage.parse(#"{"type":"editState","context":"none","focusedInput":true,"marks":["bold"],"count":3}"#)
         else { return XCTFail("editState was not parsed") }
@@ -221,7 +251,8 @@ final class NoteEditBarTests: XCTestCase {
         state.canUndo = true
         let layout = EditBarLayout.make(state, menus: menus)
         XCTAssertEqual(actions(layout), [
-            [.insert, .turnInto, .askAi],
+            // 光标下没有“类型”按钮：转换类型在“＋”面板的“转换”一栏里。
+            [.insert, .askAi],
             [.mark(.bold), .mark(.italic), .mark(.underline), .mark(.strike), .mark(.code)],
             [.link, .color, .math],
             [.outdent, .indent],
@@ -240,8 +271,8 @@ final class NoteEditBarTests: XCTestCase {
         XCTAssertEqual(item(layout, .askAi)?.showsTitle, false)
         XCTAssertEqual(item(layout, .link)?.active, false)
         XCTAssertEqual(item(layout, .color)?.active, false)
-        // 光标下不看 canTurnInto / canColor。
-        XCTAssertEqual(item(layout, .turnInto)?.enabled, true)
+        // 光标下不看 canColor。
+        XCTAssertNil(item(layout, .turnInto))
         XCTAssertEqual(item(layout, .color)?.enabled, true)
         XCTAssertEqual(item(layout, .insert)?.enabled, true)
     }
@@ -303,8 +334,10 @@ final class NoteEditBarTests: XCTestCase {
         state.context = .caret
         let waiting = EditBarLayout.make(state, menus: nil)
         XCTAssertEqual(item(waiting, .insert)?.enabled, false)
-        XCTAssertEqual(item(waiting, .turnInto)?.enabled, false)
         XCTAssertEqual(item(waiting, .color)?.enabled, false)
+        state.context = .text
+        XCTAssertEqual(item(EditBarLayout.make(state, menus: nil), .turnInto)?.enabled, false)
+        state.context = .caret
         // 不用菜单内容的照常可用。
         XCTAssertEqual(item(waiting, .mark(.bold))?.enabled, true)
         XCTAssertEqual(item(waiting, .link)?.enabled, true)
@@ -354,6 +387,13 @@ final class NoteEditBarTests: XCTestCase {
             "M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13",
             "M22 6v10.41",
             "M9.69 4H20",
+            // “＋”面板的块图标。
+            "M17 17.7c.4.2.8.3 1.3.3 1.5 0 2.7-1.1 2.7-2.5S19.8 13 18.3 13H17",
+            "M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02",
+            "M3 5h.01",
+            "M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2",
+            "m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5",
+            "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z",
         ]
         for path in paths {
             XCTAssertTrue(SVGPathData.isValid(path), path)

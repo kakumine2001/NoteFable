@@ -183,15 +183,39 @@ enum FixtureEditorPage {
                   insert:[
                     {key:"paragraph",title:"Text",group:"Basic blocks"},
                     {key:"heading",title:"Heading 1",group:"Basic blocks"},
+                    {key:"heading_2",title:"Heading 2",group:"Basic blocks"},
+                    {key:"heading_3",title:"Heading 3",group:"Basic blocks"},
                     {key:"check_list",title:"To-do list",group:"Basic blocks"},
+                    {key:"bullet_list",title:"Bulleted list",group:"Basic blocks"},
+                    {key:"numbered_list",title:"Numbered list",group:"Basic blocks"},
+                    {key:"toggle_list",title:"Toggle list",group:"Basic blocks"},
+                    {key:"code_block",title:"Code",group:"Basic blocks"},
+                    {key:"quote",title:"Quote",group:"Basic blocks"},
+                    {key:"callout",title:"Callout",group:"Basic blocks"},
+                    {key:"table_of_contents",title:"Table of contents",group:"Basic blocks"},
+                    {key:"math_block",title:"Block equation",group:"Basic blocks"},
+                    {key:"columns_2",title:"2 columns",group:"Basic blocks"},
+                    {key:"divider",title:"Divider",group:"Basic blocks"},
                     {key:"table",title:"Table",group:"Advanced"},
-                    {key:"image",title:"Image",group:"Media"}
+                    {key:"image",title:"Image",group:"Media"},
+                    {key:"generate_image",title:"Generate an image",group:"Media"},
+                    {key:"video",title:"Video",group:"Media"},
+                    {key:"audio",title:"Audio",group:"Media"},
+                    {key:"file",title:"File",group:"Media"},
+                    {key:"whiteboard",title:"Whiteboard",group:"Media"}
                   ],
                   turnInto:[
                     {key:"paragraph",title:"Text"},
                     {key:"heading",title:"Heading 1"},
                     {key:"heading_2",title:"Heading 2"},
-                    {key:"bullet_list",title:"Bulleted list"}
+                    {key:"heading_3",title:"Heading 3"},
+                    {key:"check_list",title:"To-do list"},
+                    {key:"bullet_list",title:"Bulleted list"},
+                    {key:"numbered_list",title:"Numbered list"},
+                    {key:"toggle_list",title:"Toggle list"},
+                    {key:"code_block",title:"Code"},
+                    {key:"quote",title:"Quote"},
+                    {key:"callout",title:"Callout"}
                   ],
                   colors:[
                     {key:"default",title:"Default"},

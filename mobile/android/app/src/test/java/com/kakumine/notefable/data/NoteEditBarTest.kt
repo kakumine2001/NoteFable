@@ -107,7 +107,8 @@ class NoteEditBarTest {
 
         assertEquals(
             listOf(
-                listOf(EditBarAction.Insert, EditBarAction.TurnInto, EditBarAction.AskAi),
+                // 光标下没有"类型"按钮：转换类型在"＋"面板的"转换"一栏里。
+                listOf(EditBarAction.Insert, EditBarAction.AskAi),
                 listOf(EditBarAction.Bold, EditBarAction.Italic, EditBarAction.Underline, EditBarAction.Strike, EditBarAction.Code),
                 listOf(EditBarAction.Link, EditBarAction.Color, EditBarAction.Math),
                 listOf(EditBarAction.Outdent, EditBarAction.Indent),
@@ -156,7 +157,7 @@ class NoteEditBarTest {
         val plain = EditBarState(context = EditContext.Caret)
         for (action in listOf(EditBarAction.Indent, EditBarAction.Outdent, EditBarAction.Undo, EditBarAction.Redo)) assertFalse(item(plain, action).enabled)
         for (action in listOf(EditBarAction.Bold, EditBarAction.Link, EditBarAction.Color)) assertFalse(item(plain, action).active)
-        assertTrue(item(plain, EditBarAction.TurnInto).enabled)
+        assertTrue(item(plain.copy(context = EditContext.Text), EditBarAction.TurnInto).enabled)
         // 只有光标时 AI 是图标；选中文字 / 块时带文字。
         assertFalse(item(plain, EditBarAction.AskAi).labeled)
         assertTrue(item(plain.copy(context = EditContext.Text), EditBarAction.AskAi).labeled)
@@ -222,5 +223,33 @@ class NoteEditBarTest {
         assertEquals(listOf(listOf("todo", "チェック"), emptyList()), menus.insert.map { it.aliases })
         assertEquals(listOf("check_list"), filterInsertItems(menus.insert, "TODO").flatMap { it.second }.map { it.key })
         assertEquals(listOf("math_block"), filterInsertItems(menus.insert, "equation").flatMap { it.second }.map { it.key })
+    }
+
+    @Test
+    fun `the turn-into tab of the block panel lists the types in one unnamed group`() {
+        val menus = EditBarMenus(
+            insert = listOf(
+                EditMenuItem("check_list", "To-do list", "Basic blocks", listOf("todo", "チェック")),
+                EditMenuItem("table", "Table", "Advanced"),
+            ),
+            turnInto = listOf(EditMenuItem("paragraph", "Text"), EditMenuItem("check_list", "To-do list"), EditMenuItem("callout", "Évidence")),
+        )
+        fun keys(query: String) = filterTurnIntoItems(menus, query).flatMap { it.second }.map { it.key }
+        // 不分组：一组，组名是空的，顺序和网页给的一样。
+        assertEquals(listOf(""), filterTurnIntoItems(menus, "").map { it.first })
+        assertEquals(listOf("paragraph", "check_list", "callout"), keys(" "))
+        // 标题和借来的检索词都能搜，不分大小写和音调符号。
+        assertEquals(listOf("check_list"), keys("TODO"))
+        assertEquals(listOf("callout"), keys("evid"))
+        assertEquals(listOf("paragraph"), keys("tex"))
+        // 只在"＋"列表里的块不在这一栏。
+        assertEquals(emptyList<String>(), keys("table"))
+        assertEquals(emptyList<Pair<String, List<EditMenuItem>>>(), filterTurnIntoItems(EditBarMenus(), ""))
+        // 两栏各自的内容和选中时发的操作；菜单内容还没到时是空的。
+        assertEquals(filterInsertItems(menus.insert, ""), blockPanelItems(menus, EditBlockMode.Insert, ""))
+        assertEquals(filterTurnIntoItems(menus, "todo"), blockPanelItems(menus, EditBlockMode.TurnInto, "todo"))
+        assertEquals(emptyList<Pair<String, List<EditMenuItem>>>(), blockPanelItems(null, EditBlockMode.Insert, ""))
+        assertEquals(EditCommand.Insert("table"), EditBlockMode.Insert.command("table"))
+        assertEquals(EditCommand.TurnInto("callout"), EditBlockMode.TurnInto.command("callout"))
     }
 }

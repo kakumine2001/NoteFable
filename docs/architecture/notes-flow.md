@@ -386,9 +386,16 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 | `context` | 滚动区（从行首起） | 行尾固定 |
 | --- | --- | --- |
 | `title` | Ask NoteFable | 收起键盘 |
-| `caret` | ＋（插入块）· 类型（Turn into）· AI ｜ 粗体 · 斜体 · 下划线 · 删除线 · 行内代码 ｜ 链接 · 颜色 · 行内公式 ｜ 减少缩进 · 增加缩进 ｜ 选择块 ｜ 撤销 · 重做 | 收起键盘 |
+| `caret` | ＋（块面板：插入 / 转换）· AI ｜ 粗体 · 斜体 · 下划线 · 删除线 · 行内代码 ｜ 链接 · 颜色 · 行内公式 ｜ 减少缩进 · 增加缩进 ｜ 选择块 ｜ 撤销 · 重做 | 收起键盘 |
 | `text` | Ask NoteFable（图标 + 文字）｜ 粗体 … 行内代码 ｜ 链接 · 颜色 · 行内公式 ｜ 类型 ｜ 撤销 · 重做 | 收起键盘 |
 | `blocks` | Ask NoteFable ｜ 上移 · 下移 ｜ 类型 · 颜色 ｜ 复制 · 删除 ｜ 撤销 · 重做 | Done（取消选择） |
 | `media` | 选择块 · AI ｜ 撤销 · 重做 | 收起键盘 |
 
-生效的格式高亮，做不了的操作（`canIndent` 为 false 等）置灰。App 打开页面内查找时先让笔记正文失焦并取消块的选择（`edit({action:"blur"})`）：查找框打字时状态是 `none`，编辑栏不出现；查找开着时点回正文接着改，编辑栏照常出现。“类型”和“颜色”是菜单（当前类型 / 颜色打勾），“＋”是带搜索的列表（按 `group` 分组；标题、组名和 `aliases` 都能搜，不分大小写和音调符号），“链接”是输入地址的对话框（已有链接时预填，并有“Remove link”）。菜单内容来自 `editMenus`（第一次显示编辑栏时取一次，换语言后重取），所以和网页的斜杠菜单、Turn into、颜色名总是一致。
+生效的格式高亮，做不了的操作（`canIndent` 为 false 等）置灰。App 打开页面内查找时先让笔记正文失焦并取消块的选择（`edit({action:"blur"})`）：查找框打字时状态是 `none`，编辑栏不出现；查找开着时点回正文接着改，编辑栏照常出现。“类型”和“颜色”是菜单（当前类型 / 颜色打勾），“链接”是输入地址的对话框（已有链接时预填，并有“Remove link”）。菜单内容来自 `editMenus`（第一次显示编辑栏时取一次，换语言后重取），所以和网页的斜杠菜单、Turn into、颜色名总是一致。
+
+**“＋”的块面板。** 光标状态下块的入口只有“＋”一个，没有单独的“类型”按钮（两个按钮打开的都是一列块的名字，看起来是重复的入口）。“＋”打开一个底部面板：
+
+- 最上面在 **Insert / Turn into** 两栏之间切换，每次打开从 Insert 开始。Insert 是 `editMenus.insert`（和斜杠菜单同一份，按 `group` 分组），选一项发 `insert`；Turn into 是 `editMenus.turnInto`（不分组），选一项发 `turnInto`，光标所在块现在的类型（打开面板那一刻的 `editState.block`）标成蓝色并打勾。`turnInto` 是空的时候只有 Insert，不显示切换。
+- 下面是搜索框和带图标的网格（手机上两列，宽窗口里列数变多）。Insert 里标题、组名和 `aliases` 都能搜，Turn into 里搜标题和同一个 key 在 `insert` 里的 `aliases`，都不分大小写和音调符号；没有匹配显示 No results。换一栏网格回到最上面。
+- 图标按 key 取（两个平台同一张表，lucide 图标）：文本 `type`、标题 `heading-1`…`heading-6`（折叠标题用同级的标题图标）、待办 `list-todo`、无序 `list`、有序 `list-ordered`、折叠列表 `list-collapse`、代码 `code`、引用 `text-quote`、标注 `lightbulb`、目录 `table-of-contents`、块级公式 `sigma`、行内公式 `radical`、分栏 `columns-2` / `3` / `4`、分隔线 `minus`、表格 `table`、图片 `image`、生成图片 `image-plus`、视频 `video`、音频 `volume-2`、文件 `paperclip`、白板 `shapes`；不认识的 key 用 `plus`。网页加了新的块，两端的表各补一行。
+- 选中文字（`text`）和选中块（`blocks`）时没有“＋”，“类型”仍是不拿焦点的菜单（键盘和选区留着）。

@@ -335,6 +335,7 @@
 
 /* strings_edit_bar.xml */
 "edit_bar_insert" = "Inserir bloco";
+"edit_bar_tab_insert" = "Inserir";
 "edit_bar_turn_into" = "Transformar em";
 "edit_bar_bold" = "Negrito";
 "edit_bar_italic" = "Itálico";

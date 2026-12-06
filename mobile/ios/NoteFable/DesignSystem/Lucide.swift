@@ -413,6 +413,64 @@ enum Lucide {
         "M7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
         "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
     ]
+    // 块选择面板（编辑栏“＋”）的块图标。
+    static let heading1: [String] = ["M4 12h8", "M4 18V6", "M12 18V6", "m17 12 3-2v8"]
+    static let heading2: [String] = ["M4 12h8", "M4 18V6", "M12 18V6", "M21 18h-4c0-4 4-3 4-6 0-1.5-2-2.5-4-1"]
+    static let heading3: [String] = [
+        "M4 12h8",
+        "M4 18V6",
+        "M12 18V6",
+        "M17.5 10.5c1.7-1 3.5 0 3.5 1.5a2 2 0 0 1-2 2",
+        "M17 17.5c2 1.5 4 .3 4-1.5a2 2 0 0 0-2-2",
+    ]
+    static let heading4: [String] = ["M12 18V6", "M17 10v3a1 1 0 0 0 1 1h3", "M21 10v8", "M4 12h8", "M4 18V6"]
+    static let heading5: [String] = [
+        "M4 12h8",
+        "M4 18V6",
+        "M12 18V6",
+        "M17 13v-3h4",
+        "M17 17.7c.4.2.8.3 1.3.3 1.5 0 2.7-1.1 2.7-2.5S19.8 13 18.3 13H17",
+    ]
+    static let heading6: [String] = ["M4 12h8", "M4 18V6", "M12 18V6", "M17 16a2 2 0 1 0 4 0a2 2 0 1 0-4 0", "M20 10c-2 2-3 3.5-3 6"]
+    static let list: [String] = ["M3 5h.01", "M3 12h.01", "M3 19h.01", "M8 5h13", "M8 12h13", "M8 19h13"]
+    static let listOrdered: [String] = [
+        "M11 5h10",
+        "M11 12h10",
+        "M11 19h10",
+        "M4 4h1v5",
+        "M4 9h2",
+        "M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02",
+    ]
+    static let listTodo: [String] = [
+        "M13 5h8",
+        "M13 12h8",
+        "M13 19h8",
+        "m3 17 2 2 4-4",
+        "M4 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z",
+    ]
+    static let listCollapse: [String] = ["M10 5h11", "M10 12h11", "M10 19h11", "m3 10 3-3-3-3", "m3 20 3-3-3-3"]
+    static let textQuote: [String] = ["M17 5H3", "M21 12H8", "M21 19H8", "M3 12v7"]
+    static let tableOfContents: [String] = ["M16 5H3", "M16 12H3", "M16 19H3", "M21 5h.01", "M21 12h.01", "M21 19h.01"]
+    static let sigma: [String] = ["M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2"]
+    static let columns2: [String] = ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M12 3v18"]
+    static let columns3: [String] = ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M9 3v18", "M15 3v18"]
+    static let columns4: [String] = [
+        "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+        "M7.5 3v18",
+        "M12 3v18",
+        "M16.5 3v18",
+    ]
+    static let minus: [String] = ["M5 12h14"]
+    static let table: [String] = ["M12 3v18", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M3 9h18", "M3 15h18"]
+    static let video: [String] = [
+        "m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5",
+        "M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
+    ]
+    static let volume2: [String] = [
+        "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z",
+        "M16 9a5 5 0 0 1 0 6",
+        "M19.364 18.364a9 9 0 0 0 0-12.728",
+    ]
     static let moreHorizontal: [String] = ellipsis
     static let loader2: [String] = loaderCircle
 

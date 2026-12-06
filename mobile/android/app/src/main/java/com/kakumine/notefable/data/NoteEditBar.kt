@@ -121,6 +121,34 @@ fun filterInsertItems(items: List<EditMenuItem>, query: String): List<Pair<Strin
     return shown.groupBy { it.group }.toList()
 }
 
+/** "＋"面板的两栏：插入一个新块，或把光标所在的块转换成别的类型。 */
+enum class EditBlockMode {
+    Insert, TurnInto;
+
+    /** 选中 [key] 时交给网页的操作。 */
+    fun command(key: String): EditCommand = if (this == Insert) EditCommand.Insert(key) else EditCommand.TurnInto(key)
+}
+
+/**
+ * "＋"面板"转换"一栏的内容：能转换成的类型，不分组（一组，组名是空的）。[query] 不是空白时只留标题或检索词里有它的
+ * （检索词借"＋"列表里同一个 key 的那一项的）。一项都没有时是空列表。和 iOS 的 turnIntoGroups 相同。
+ */
+fun filterTurnIntoItems(menus: EditBarMenus, query: String): List<Pair<String, List<EditMenuItem>>> {
+    val aliases = menus.insert.associate { it.key to it.aliases }
+    val needle = foldForSearch(query.trim())
+    val shown = menus.turnInto.map { it.copy(group = "", aliases = aliases[it.key].orEmpty()) }.filter { item ->
+        needle.isEmpty() || (listOf(item.title) + item.aliases).any { foldForSearch(it).contains(needle) }
+    }
+    return if (shown.isEmpty()) emptyList() else listOf("" to shown)
+}
+
+/** "＋"面板里 [mode] 一栏的内容（菜单内容还没到时是空的）。 */
+fun blockPanelItems(menus: EditBarMenus?, mode: EditBlockMode, query: String): List<Pair<String, List<EditMenuItem>>> = when {
+    menus == null -> emptyList()
+    mode == EditBlockMode.Insert -> filterInsertItems(menus.insert, query)
+    else -> filterTurnIntoItems(menus, query)
+}
+
 private val COMBINING_MARKS = Regex("\\p{Mn}+")
 
 /** 去掉音调符号并转小写（"Équation" → "equation"）。 */
@@ -211,7 +239,8 @@ fun editBarLayout(state: EditBarState): EditBarLayout? {
         EditContext.Title -> EditBarLayout(listOf(listOf(askLabeled)), EditBarTrailing.HideKeyboard)
         EditContext.Caret -> EditBarLayout(
             listOf(
-                listOf(item(EditBarAction.Insert), item(EditBarAction.TurnInto), item(EditBarAction.AskAi)),
+                // 光标下没有"类型"按钮：转换类型在"＋"面板的"转换"一栏里。
+                listOf(item(EditBarAction.Insert), item(EditBarAction.AskAi)),
                 marks,
                 inline,
                 listOf(item(EditBarAction.Outdent, enabled = state.canOutdent), item(EditBarAction.Indent, enabled = state.canIndent)),

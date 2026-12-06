@@ -2,6 +2,7 @@
 <!-- 笔记编辑栏（键盘上方的原生格式 / 插入 / 块操作栏）的文案：网页字典里的原句，译文取自 src/lib/i18n/messages/{zh,ja}.ts。values / values-zh / values-ja 三份的键一一对应。 -->
 <resources>
     <string name="edit_bar_insert">插入块</string>
+    <string name="edit_bar_tab_insert">插入</string>
     <string name="edit_bar_turn_into">转换为</string>
     <string name="edit_bar_bold">粗体</string>
     <string name="edit_bar_italic">斜体</string>
