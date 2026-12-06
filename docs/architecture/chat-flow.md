@@ -620,3 +620,12 @@ ASSISTANT Message
   3. **失败态**：后台刷新失败时丢弃缓存内容，回退到该界面原本的失败展示（原本有重试按钮则保留，原本没有则不新增；项目主页刷新失败时仅关闭已打开的指令/知识库弹窗，编辑与删除弹窗保持打开）。无缓存首次打开与未加缓存行为完全一致。
 - **覆盖范围**：添加页面弹窗（`AttachPageDialog`）、项目设置 / 项目主页 / 项目知识库（`ChatProjectSettings` / `ProjectHub` / `ProjectKnowledgeDialog`）、设置中的方案用量与自定义指令（`PlanSettings` / `SettingsDialog`）、页面公开分享弹窗（`NoteShareDialog`）、回收站（`NoteTrashDialog`）以及页面编辑历史（`NoteHistoryDialog`，单条详情按条数与约 2 MiB 字符预算 LRU 淘汰；由 Web 与移动端的 `/note-embed` 共用）。添加页面弹窗复用已加载工作区页面列表并在后台刷新标题/剔除已删页面（提交时由服务端校验）。
 - **响应直通与缓存隔离**：界面本身按原本逻辑处理所有响应，绝不因变更序号或身份代号丢弃屏幕更新或自动重拉；变更序号（分享、回收站、方案、自定义指令）与身份代号仅控制“是否允许写入缓存”。在弹窗内或工作区完成保存、分享切换（含 `enabled`、`includeSubpages`、`excludeFromParent`）、回收站复原/删除/清空、项目编辑/文件上传删除、页面移入回收站/复原/改父级改分组排序、以及三端订阅购买/恢复/失败事件后，立即更新或失效受影响的缓存（购买事件仅使方案缓存失效，不额外清空当前方案卡片）。登录、退出、切换账号、删除账号或 Web 跨标签页身份变化（`subscribeCrossTabIdentityChange`）时立即清空全部缓存并递增身份代号。Web 实现集中在 `src/lib/dialog-cache.ts`（并同步 `account-store.ts` 与 `use-note-pages.ts`），Android / iOS 分别放在 `AccountViewModel`、`SidebarViewModel` 与 `NotesViewModel`。
+
+## 对话历史内存预读（Web / Android / iOS）
+
+为减少首次点开近期对话时的加载等待，三端均复用既有 `GET /api/sessions/:id/messages`（保持归属与 `active: true` 约束不变）在**纯内存**中进行对话历史预读（不写入磁盘、localStorage、IndexedDB、DataStore 或 UserDefaults）：
+
+- **启动空闲期顺序预读（三端）**：会话列表加载完成后待界面空闲（Web 复用 `src/lib/idle-preload.ts` 的 `scheduleIdleTask`，Android / iOS 在列表返回后延迟 400ms），按侧栏展示顺序（置顶优先 → `position` 升序 → `updatedAt` 降序）取前 3 条会话逐条顺序拉取，跳过已有缓存条目（**空会话缓存同样算命中**，Android / iOS 同步修复并保留 `openSessionAt` 对未命中目标消息的等待加载）、当前打开、正在生成/发送或已在预读中的会话，不阻塞任何首屏启动请求。
+- **侧栏悬停 / 聚焦预读（仅桌面非触屏 Web）**：`ChatSidebar` 通过 `ReorderRowButton` 接入指针移入（80ms 防抖、移出取消，避免扫过列表突发请求）与键盘聚焦（立即触发，限 2 路并发），触屏主设备（`isTouchPrimaryDevice`）跳过。
+- **在途请求复用与独立生命周期**：打开正在预读中的会话时复用该在途请求结果，不重复发第二次请求，并完整保持成功、失败重试与 404 解绑状态；预读任务独立于活跃会话的常规加载（不复用原生 `loadJob` 或 Web `sessionLoadAbortRef`），互相不取消、不覆盖。
+- **网络约束与写回守卫**：离线或省流量状态下跳过全部预读（Web：`isDataSaverConnection`；Android：`ConnectivityManager` 联网检测 + `RESTRICT_BACKGROUND_STATUS_ENABLED`；iOS：`NWPathMonitor` 联网检测 + `isConstrained` 低数据模式）。预读绝不触碰界面状态，失败或 404 静默忽略且不改缓存；结果到达时仅在同身份（Web `getIdentityRevision()` + `subscribeCrossTabIdentityChange` 中止清理；Android / iOS 在 `onIdentityChanged()` 中递增 `epoch` 并取消在途预读）、会话仍在列表中、尚无缓存条目、未在生成/发送且非当前活跃会话时静默写入内存缓存。纯策略与单测位于 `src/lib/chat-prefetch.ts`（`chat-prefetch.test.ts`）、Android `data/ChatPrefetchPolicy.kt`（`ChatPrefetchPolicyTest`、`ChatViewModelPrefetchTest`）与 iOS `Core/Chat/ChatPrefetchPolicy.swift`（`ChatPrefetchTests`）。

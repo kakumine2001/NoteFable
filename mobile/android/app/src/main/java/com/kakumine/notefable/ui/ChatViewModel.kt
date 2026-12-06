@@ -39,7 +39,13 @@ import com.kakumine.notefable.data.MessageDto
 import com.kakumine.notefable.data.MessageVersions
 import com.kakumine.notefable.data.ModelInfo
 import com.kakumine.notefable.data.SessionSummary
+import com.kakumine.notefable.data.IDLE_CHAT_PREFETCH_DELAY_MS
+import com.kakumine.notefable.data.canCommitChatPrefetch
+import com.kakumine.notefable.data.canStartChatPrefetch
+import com.kakumine.notefable.data.isPrefetchAllowedOnDevice
+import com.kakumine.notefable.data.selectIdleChatPrefetchIds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -277,6 +283,10 @@ class ChatViewModel(
      * "存到笔记"的状态据此搬到新 ID 下，不依赖那条回答此刻是否在屏幕上（AnswerExportStore.rename）。主线程调用。
      */
     private val onMessageIdChanged: (sessionId: String, from: String, to: String) -> Unit = { _, _, _ -> },
+    /** 网络策略（联网且非流量节省模式时才允许空闲预读）。 */
+    private val allowPrefetch: () -> Boolean = { true },
+    /** 会话列表返回后等待界面空闲的延迟；测试中可调整。 */
+    private val prefetchDelayMs: Long = IDLE_CHAT_PREFETCH_DELAY_MS,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         // 引用和草稿一起存进 SavedStateHandle：进程被系统回收后（比如登录时离开了 App），提问和它引用的文字一起回来。
@@ -348,6 +358,16 @@ class ChatViewModel(
     private var loadJob: Job? = null
     private var sessionsJob: Job? = null
     private var localIds = 0L
+
+    private class InflightPrefetch(
+        val epoch: Long,
+        val deferred: CompletableDeferred<Result<List<MessageDto>>>,
+        val job: Job,
+    )
+
+    private var idlePrefetchJob: Job? = null
+    private var scheduledPrefetchTargets: List<String> = emptyList()
+    private val prefetchJobs = mutableMapOf<String, InflightPrefetch>()
 
     private fun keyOf(state: ChatUiState) = state.activeSessionId ?: newChatKey
 
@@ -437,6 +457,7 @@ class ChatViewModel(
                     // 读列表期间改过（或还在保存）的图标盖回去，旧列表不能把刚选的图标冲掉。
                     val list = iconSync.reconcile(fetched, iconMark)
                     _state.update { it.copy(sessions = list, sessionsLoading = false, sessionsFailed = false) }
+                    scheduleIdlePrefetch()
                 }
                 .onFailure { _state.update { s -> s.copy(sessionsLoading = false, sessionsFailed = s.sessions.isEmpty()) } }
         }
@@ -452,6 +473,7 @@ class ChatViewModel(
 
     /** 聊天已删除：从列表去掉；删的是正在看的聊天时回到新聊天（网页 deleteSession）。 */
     fun onSessionDeleted(id: String) {
+        prefetchJobs.remove(id)?.job?.cancel()
         cache.remove(id)
         outcomeJobs.remove(id)?.cancel()
         outcomes.remove(id)
@@ -502,6 +524,11 @@ class ChatViewModel(
         // 取消可能同步触发完成回调、从 map 里删掉自己：先拷一份再取消。
         reconcileJobs.values.toList().forEach { it.cancel() }
         reconcileJobs.clear()
+        idlePrefetchJob?.cancel()
+        idlePrefetchJob = null
+        scheduledPrefetchTargets = emptyList()
+        prefetchJobs.values.toList().forEach { it.job.cancel() }
+        prefetchJobs.clear()
         cache.clear()
         draftIcons.clear()
         loadJob?.cancel()
@@ -604,10 +631,10 @@ class ChatViewModel(
             show(id)
             return
         }
-        val cached = cache[id]
-        show(id, loading = cached.isNullOrEmpty())
-        // 缓存里有（例如刚在后台答完）就先显示，再静默换成服务器版本。
-        loadMessages(id, quiet = !cached.isNullOrEmpty())
+        val hasCache = id in cache
+        show(id, loading = !hasCache)
+        // 缓存里有（含空会话，或刚在后台答完 / 空闲预读命中）就先显示，再静默换成服务器版本。
+        loadMessages(id, quiet = hasCache, adoptPrefetch = !hasCache)
     }
 
     /**
@@ -620,6 +647,7 @@ class ChatViewModel(
         openSession(id)
         if (messageId == null) return
         val reveal = MessageReveal(id, messageId, ++revealTokens)
+        val hasCache = id in cache
         val cached = cache[id].orEmpty()
         if (id in streams || cached.any { it.id == messageId }) {
             _state.update { it.copy(reveal = reveal) }
@@ -628,7 +656,7 @@ class ChatViewModel(
         // 刚打开的聊天已经在读（有缓存时是静默读）；本来就开着的要补读一次。
         val reload = wasActive && !_state.value.messagesLoading
         _state.update { it.copy(reveal = reveal, messagesLoading = true) }
-        if (reload) loadMessages(id, quiet = cached.isNotEmpty())
+        if (reload) loadMessages(id, quiet = hasCache)
     }
 
     /** 链接里的 ID 形式不对：和网页一样回到新聊天，在输入栏上方提示读不到。 */
@@ -692,11 +720,21 @@ class ChatViewModel(
         loadMessages(id, quiet = true)
     }
 
-    private fun loadMessages(sessionId: String, quiet: Boolean = false) {
+    private fun loadMessages(sessionId: String, quiet: Boolean = false, adoptPrefetch: Boolean = false) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (!quiet) _state.update { it.copy(messagesLoading = true, messagesFailed = false) }
-            val result = runCatching { backend.messages(sessionId) }
+            val adopted = if (adoptPrefetch) prefetchJobs[sessionId]?.takeIf { it.epoch == epoch } else null
+            val result = if (adopted != null) {
+                try {
+                    adopted.deferred.await()
+                } catch (_: CancellationException) {
+                    ensureActive()
+                    runCatching { backend.messages(sessionId) }
+                }
+            } else {
+                runCatching { backend.messages(sessionId) }
+            }
             // 在途请求被取消（切换会话、开始发送）后不能再写回界面。
             ensureActive()
             val current = _state.value.activeSessionId == sessionId && sessionId !in streams
@@ -720,6 +758,89 @@ class ChatViewModel(
                     }
                 }
         }
+    }
+
+    // ---- 空闲期对话历史预读（仅内存，不触碰界面，不与 loadJob 互相取消） ----
+
+    private fun scheduleIdlePrefetch() {
+        if (!allowPrefetch()) return
+        val targets = selectIdleChatPrefetchIds(
+            sessions = _state.value.sessions,
+            activeSessionId = _state.value.activeSessionId,
+            cachedSessionIds = cache.keys,
+            busySessionIds = streams.keys,
+            inflightSessionIds = prefetchJobs.keys,
+        )
+        if (targets.isEmpty()) return
+        if (idlePrefetchJob?.isActive == true && scheduledPrefetchTargets == targets) return
+        idlePrefetchJob?.cancel()
+        scheduledPrefetchTargets = targets
+        val startedEpoch = epoch
+        lateinit var scheduler: Job
+        scheduler = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                if (prefetchDelayMs > 0L) delay(prefetchDelayMs)
+                for (sessionId in targets) {
+                    ensureActive()
+                    if (startedEpoch != epoch || !allowPrefetch()) return@launch
+                    val sessionIds = _state.value.sessions.mapTo(HashSet()) { it.id }
+                    if (
+                        !canStartChatPrefetch(
+                            sessionId = sessionId,
+                            sessionIdsInList = sessionIds,
+                            activeSessionId = _state.value.activeSessionId,
+                            cachedSessionIds = cache.keys,
+                            busySessionIds = streams.keys,
+                            inflightSessionIds = prefetchJobs.keys,
+                        )
+                    ) {
+                        continue
+                    }
+                    val entry = startPrefetch(sessionId, startedEpoch)
+                    runCatching { entry.deferred.await() }
+                    ensureActive()
+                }
+            } finally {
+                if (idlePrefetchJob === scheduler) scheduledPrefetchTargets = emptyList()
+            }
+        }
+        idlePrefetchJob = scheduler
+        scheduler.start()
+    }
+
+    private fun startPrefetch(sessionId: String, startedEpoch: Long): InflightPrefetch {
+        val deferred = CompletableDeferred<Result<List<MessageDto>>>()
+        lateinit var entry: InflightPrefetch
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val result = runCatching { backend.messages(sessionId) }
+                ensureActive()
+                deferred.complete(result)
+                result.onSuccess { list ->
+                    val sessionIds = _state.value.sessions.mapTo(HashSet()) { it.id }
+                    if (
+                        canCommitChatPrefetch(
+                            sessionId = sessionId,
+                            startedEpoch = startedEpoch,
+                            currentEpoch = epoch,
+                            sessionIdsInList = sessionIds,
+                            activeSessionId = _state.value.activeSessionId,
+                            hasCacheEntry = sessionId in cache,
+                            isBusy = sessionId in streams,
+                        )
+                    ) {
+                        cache[sessionId] = list.map(::toUiMessage)
+                    }
+                }
+            } finally {
+                if (!deferred.isCompleted) deferred.cancel()
+                if (prefetchJobs[sessionId] === entry) prefetchJobs.remove(sessionId)
+            }
+        }
+        entry = InflightPrefetch(startedEpoch, deferred, job)
+        prefetchJobs[sessionId] = entry
+        job.start()
+        return entry
     }
 
     // ---- 模型 ----
@@ -1016,6 +1137,7 @@ class ChatViewModel(
     private fun migrate(run: TurnRun, sessionId: String) {
         val from = run.key
         if (from == sessionId || run.epoch != epoch) return
+        prefetchJobs.remove(sessionId)?.job?.cancel()
         val moved = cache.remove(from) ?: emptyList()
         // 读来的历史开头是这次发送自己的提问（服务端先存提问、回答结束才存回答）：去掉它，其余都留着——
         // 包括用户在那边又发、已经对过账（ID 已换成服务端 ID）的后续回合。
@@ -1607,6 +1729,7 @@ class ChatViewModel(
                     savedState = extras.createSavedStateHandle(),
                     saveIcon = com.kakumine.notefable.data.SessionsApi(app.api.http)::updateSessionIcon,
                     onMessageIdChanged = app.answerExports()::rename,
+                    allowPrefetch = { isPrefetchAllowedOnDevice(app) },
                 ) as T
             }
         }

@@ -27,6 +27,10 @@ final class ChatViewModel {
     private let onMessageIdChanged: @MainActor (_ sessionId: String, _ from: String, _ to: String) -> Void
     private let sleep: @MainActor (_ milliseconds: UInt64) async throws -> Void
     private let now: @MainActor () -> Int
+    /// 网络策略（联网且非低数据模式时才允许空闲预读）。
+    private let allowPrefetch: @MainActor () -> Bool
+    /// 会话列表返回后等待界面空闲的延迟（毫秒）。
+    private let prefetchDelayMs: UInt64
 
     // ---- 每个聊天各自的消息与回答（网页 page.tsx 的 sessionMessagesRef / streamingSessionsRef） ----
     //
@@ -64,6 +68,22 @@ final class ChatViewModel {
     @ObservationIgnored private var sessionsJob: ChatJob?
     @ObservationIgnored private var versionJob: ChatJob?
     @ObservationIgnored private var branchJob: ChatJob?
+
+    @MainActor
+    private final class InflightPrefetch {
+        let epoch: Int
+        let job: ChatJob
+        var result: Result<[MessageDto], Error>?
+
+        init(epoch: Int, job: ChatJob) {
+            self.epoch = epoch
+            self.job = job
+        }
+    }
+
+    @ObservationIgnored private var idlePrefetchJob: ChatJob?
+    @ObservationIgnored private var scheduledPrefetchTargets: [String] = []
+    @ObservationIgnored private var prefetchJobs: [String: InflightPrefetch] = [:]
     @ObservationIgnored private var localIds = 0
     @ObservationIgnored private var revealTokens = 0
 
@@ -99,7 +119,9 @@ final class ChatViewModel {
         saveIcon: @escaping @MainActor (_ sessionId: String, _ icon: String?) async -> Bool = { _, _ in false },
         onMessageIdChanged: @escaping @MainActor (_ sessionId: String, _ from: String, _ to: String) -> Void = { _, _, _ in },
         sleep: @escaping @MainActor (_ milliseconds: UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0 * 1_000_000) },
-        now: @escaping @MainActor () -> Int = { Int(Date().timeIntervalSince1970 * 1000) }
+        now: @escaping @MainActor () -> Int = { Int(Date().timeIntervalSince1970 * 1000) },
+        allowPrefetch: @escaping @MainActor () -> Bool = { true },
+        prefetchDelayMs: UInt64 = ChatPrefetchPolicy.idleDelayMs
     ) {
         self.backend = backend
         self.settings = settings
@@ -109,6 +131,8 @@ final class ChatViewModel {
         self.onMessageIdChanged = onMessageIdChanged
         self.sleep = sleep
         self.now = now
+        self.allowPrefetch = allowPrefetch
+        self.prefetchDelayMs = prefetchDelayMs
         self.iconSync = SessionIconSync(saveIcon)
         let (links, continuation) = AsyncStream.makeStream(of: ChatLink.self)
         self.linkRequests = links
@@ -254,6 +278,7 @@ final class ChatViewModel {
                     $0.sessionsLoading = false
                     $0.sessionsFailed = false
                 }
+                scheduleIdlePrefetch()
             case .failure:
                 update {
                     $0.sessionsLoading = false
@@ -273,6 +298,7 @@ final class ChatViewModel {
 
     /// 聊天已删除：从列表去掉；删的是正在看的聊天时回到新聊天（网页 deleteSession）。
     func onSessionDeleted(_ id: String) {
+        prefetchJobs.removeValue(forKey: id)?.job.cancel()
         cache[id] = nil
         outcomeJobs.removeValue(forKey: id)?.cancel()
         outcomes[id] = nil
@@ -326,6 +352,12 @@ final class ChatViewModel {
         let reconciling = Array(reconcileJobs.values)
         reconcileJobs = [:]
         reconciling.forEach { $0.cancel() }
+        idlePrefetchJob?.cancel()
+        idlePrefetchJob = nil
+        scheduledPrefetchTargets = []
+        let prefetching = Array(prefetchJobs.values)
+        prefetchJobs = [:]
+        prefetching.forEach { $0.job.cancel() }
         cache = [:]
         draftIcons = [:]
         loadJob?.cancel()
@@ -463,10 +495,10 @@ final class ChatViewModel {
             show(id)
             return
         }
-        let cached = cache[id] ?? []
-        show(id, loading: cached.isEmpty)
-        // 缓存里有（例如刚在后台答完）就先显示，再静默换成服务器版本。
-        loadMessages(id, quiet: !cached.isEmpty)
+        let hasCache = cache[id] != nil
+        show(id, loading: !hasCache)
+        // 缓存里有（含空会话，或刚在后台答完 / 空闲预读命中）就先显示，再静默换成服务器版本。
+        loadMessages(id, quiet: hasCache, adoptPrefetch: !hasCache)
     }
 
     /// 从检索结果或链接打开聊天，有 `messageId` 时读完后滚到那条消息并闪一下（网页 openChatFromLink）。
@@ -478,6 +510,7 @@ final class ChatViewModel {
         guard let messageId else { return }
         revealTokens += 1
         let reveal = MessageReveal(sessionId: id, messageId: messageId, token: revealTokens)
+        let hasCache = cache[id] != nil
         let cached = cache[id] ?? []
         if streams[id] != nil || cached.contains(where: { $0.id == messageId }) {
             update { $0.reveal = reveal }
@@ -489,7 +522,7 @@ final class ChatViewModel {
             $0.reveal = reveal
             $0.messagesLoading = true
         }
-        if reload { loadMessages(id, quiet: !cached.isEmpty) }
+        if reload { loadMessages(id, quiet: hasCache) }
     }
 
     /// 链接里的 ID 形式不对：和网页一样回到新聊天，在输入栏上方提示读不到。
@@ -538,7 +571,7 @@ final class ChatViewModel {
         loadMessages(id, quiet: true)
     }
 
-    private func loadMessages(_ sessionId: String, quiet: Bool = false) {
+    private func loadMessages(_ sessionId: String, quiet: Bool = false, adoptPrefetch: Bool = false) {
         loadJob?.cancel()
         let job = ChatJob()
         loadJob = job
@@ -549,7 +582,18 @@ final class ChatViewModel {
                     $0.messagesFailed = false
                 }
             }
-            let result = await attempt { try await backend.messages(sessionId: sessionId) }
+            let result: Result<[MessageDto], Error>
+            if adoptPrefetch, let adopted = prefetchJobs[sessionId], adopted.epoch == epoch, adopted.job.isActive {
+                await adopted.job.join()
+                if job.isCancelled { return }
+                if let prefetchedResult = adopted.result {
+                    result = prefetchedResult
+                } else {
+                    result = await attempt { try await backend.messages(sessionId: sessionId) }
+                }
+            } else {
+                result = await attempt { try await backend.messages(sessionId: sessionId) }
+            }
             // 在途请求被取消（切换会话、开始发送）后不能再写回界面。
             if job.isCancelled { return }
             let current = state.activeSessionId == sessionId && streams[sessionId] == nil
@@ -584,6 +628,75 @@ final class ChatViewModel {
                 }
             }
         }
+    }
+
+    // MARK: - 空闲期对话历史预读（仅内存，不触碰界面，不与 loadJob 互相取消）
+
+    private func scheduleIdlePrefetch() {
+        guard allowPrefetch() else { return }
+        let targets = ChatPrefetchPolicy.selectIdlePrefetchIds(
+            sessions: state.sessions,
+            activeSessionId: state.activeSessionId,
+            cachedSessionIds: Set(cache.keys),
+            busySessionIds: Set(streams.keys),
+            inflightSessionIds: Set(prefetchJobs.keys)
+        )
+        guard !targets.isEmpty else { return }
+        if idlePrefetchJob?.isActive == true && scheduledPrefetchTargets == targets { return }
+        idlePrefetchJob?.cancel()
+        scheduledPrefetchTargets = targets
+        let startedEpoch = epoch
+        let job = ChatJob()
+        idlePrefetchJob = job
+        job.start { [self] in
+            if prefetchDelayMs > 0 {
+                try? await sleep(prefetchDelayMs)
+            }
+            if job.isCancelled { return }
+            for sessionId in targets {
+                if job.isCancelled || startedEpoch != epoch || !allowPrefetch() { break }
+                let sessionIds = Set(state.sessions.map(\.id))
+                guard ChatPrefetchPolicy.canStartPrefetch(
+                    sessionId: sessionId,
+                    sessionIdsInList: sessionIds,
+                    activeSessionId: state.activeSessionId,
+                    cachedSessionIds: Set(cache.keys),
+                    busySessionIds: Set(streams.keys),
+                    inflightSessionIds: Set(prefetchJobs.keys)
+                ) else { continue }
+                let entry = startPrefetch(sessionId, startedEpoch: startedEpoch)
+                await entry.job.join()
+                if job.isCancelled { break }
+            }
+            if idlePrefetchJob === job { scheduledPrefetchTargets = [] }
+        }
+    }
+
+    private func startPrefetch(_ sessionId: String, startedEpoch: Int) -> InflightPrefetch {
+        let job = ChatJob()
+        let entry = InflightPrefetch(epoch: startedEpoch, job: job)
+        prefetchJobs[sessionId] = entry
+        job.start { [self] in
+            let result = await attempt { try await backend.messages(sessionId: sessionId) }
+            if prefetchJobs[sessionId] === entry { prefetchJobs[sessionId] = nil }
+            if job.isCancelled { return }
+            entry.result = result
+            if case .success(let list) = result {
+                let sessionIds = Set(state.sessions.map(\.id))
+                if ChatPrefetchPolicy.canCommitPrefetch(
+                    sessionId: sessionId,
+                    startedEpoch: startedEpoch,
+                    currentEpoch: epoch,
+                    sessionIdsInList: sessionIds,
+                    activeSessionId: state.activeSessionId,
+                    hasCacheEntry: cache[sessionId] != nil,
+                    isBusy: streams[sessionId] != nil
+                ) {
+                    cache[sessionId] = list.map(toUiMessage)
+                }
+            }
+        }
+        return entry
     }
 
     // MARK: - 模型
@@ -917,6 +1030,7 @@ final class ChatViewModel {
     private func migrate(_ run: TurnRun, _ sessionId: String) {
         let from = run.key
         if from == sessionId || run.epoch != epoch { return }
+        prefetchJobs.removeValue(forKey: sessionId)?.job.cancel()
         let moved = cache.removeValue(forKey: from) ?? []
         // 读来的历史开头是这次发送自己的提问（服务端先存提问、回答结束才存回答）：去掉它，其余都留着——
         // 包括用户在那边又发、已经对过账（ID 已换成服务端 ID）的后续回合。
