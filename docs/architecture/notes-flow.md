@@ -83,7 +83,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 为保证既有旧版客户端无缝继续运行，服务端工作区接口继续保持向后兼容：`GET /api/pages` 的 `groups` 从 `ChatProject` 按统一顺序返回（`{ id, name, position }`），页面摘要与单页响应同时输出 `groupId` 与 `projectId`（值均来自 `NotePage.projectId`）；`POST /api/pages`、`PUT /api/pages/:id/group`、`POST /api/pages/import`、`POST /api/pages/generate`、`POST /api/pages/slides/deck` 均同时接受 `groupId` 与 `projectId`；`/api/pages/groups` 与 `/api/pages/groups/:id` 的创建与改名操作同一份 `ChatProject` 数据；旧入口 `DELETE /api/pages/groups/:id` 及其保护行为（若项目存在任一聊天侧内容则只将页面 `projectId` 置空，不删项目行）保留不动，专供尚未升级的旧版 Android / iOS 安装包使用。第二阶段（#330）起，Web、Android 与 iOS 三端工作区界面全面接入统一项目实体：工作区侧栏和首页项目分区直接复用统一项目状态（展示项目图标徽章、语义色、置顶标记与统一排序，不再呈现独立文件夹样式或维护第二份 `groups` 列表）；工作区新建/编辑项目与聊天侧共用同一个 `ProjectEditorDialog`（名称、图标、颜色、简介），工作区项目行菜单提供新建页面（含各页面类型 / AI 生成 / 导入 PPTX）、打开项目主页（Project Hub）、编辑项目、置顶/取消置顶与统一删除（均调用 `DELETE /api/chat-projects/:id` 并展示统一确认文案）；项目行支持拖动重排（`POST /api/chat-projects/reorder`），两边即时反映同一顺序。旧表 `NoteGroup` 与旧列 `NotePage.groupId` 已在第三阶段（`20261205000000_drop_note_group`）删除，上述兼容接口均直接基于 `ChatProject` 与 `NotePage.projectId`，不依赖旧表或旧列。
 
-侧栏顶部是搜索 / 收起侧栏按钮，网页与 Android 另保留 `Chat / Workspace` 一级导航（打开页面时在侧栏再点 `Workspace` 会保存并返回工作区首页；桌面端 ≥ 640px 的页面顶栏面包屑最左侧也提供可点击的 `Workspace ›`，收起侧栏时同样可回首页）；iOS 由原生 Liquid Glass 标签栏负责模式切换，侧栏不再重复放 `Chat / Workspace`，编辑页通过顶栏 `<` 或右滑返回工作区首页，下方依次为 Favorites（有收藏时）→ Projects（与聊天侧共用图标徽章与顺序，支持项目行拖动重排及菜单打开项目主页）→ 分区（笔记 / 白板 / 幻灯片，见下面“分区与新建”；底部另有 Import Markdown 和 Trash）；每个项目和每个分区都可折叠，折叠状态存在本机 localStorage。拖动页面行可把页面拖到项目标题（空项目或折叠项目也支持），成功后自动展开；拖到自己类型的分区标题可移出项目。手机端工作区首页的项目标题（带图标徽章、点按可打开项目主页）和分区 / No project 标题也接受拖放，每行保留移动按钮，顶部提供 New project、Import Markdown（仅 All / Notes 显示）和新建按钮。项目里可以放三种类型的页面。
+侧栏顶部是搜索 / 收起侧栏按钮，网页与 Android 另保留 `Chat / Workspace` 一级导航（打开页面时在侧栏再点 `Workspace` 会保存并返回工作区首页；桌面端 ≥ 640px 的页面顶栏面包屑最左侧也提供可点击的 `Workspace ›`，收起侧栏时同样可回首页）；iOS 由原生 Liquid Glass 标签栏负责模式切换，侧栏不再重复放 `Chat / Workspace`，编辑页通过顶栏 `<` 或右滑返回工作区首页，下方依次为 Favorites（有收藏时）→ Projects（与聊天侧共用图标徽章与顺序，支持项目行拖动重排及菜单打开项目主页）→ 分区（笔记 / 白板 / 幻灯片，见下面“分区与新建”；底部另有 Trash）；每个项目和每个分区都可折叠，折叠状态存在本机 localStorage。拖动页面行可把页面拖到项目标题（空项目或折叠项目也支持），成功后自动展开；拖到自己类型的分区标题可移出项目。手机端工作区首页的项目标题（带图标徽章、点按可打开项目主页）和分区 / No project 标题也接受拖放，每行保留移动按钮，顶部提供 New project、Import Markdown（仅 All / Notes 显示）和新建按钮。项目里可以放三种类型的页面。
 
 ### 分区与新建（#168）
 
@@ -240,8 +240,8 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 | `groupId` 格式不对 / 不是本人的项目 | 400 / 404 `Project not found.` |
 | 内容没通过笔记校验 | `validateNoteContent` 的原错误 |
 
-- 网页（`useNotePages().importMarkdown`）：入口是工作区侧栏底部、工作区首页的按钮行和空状态里的 “Import Markdown”，打开可多选的文件选择框（`accept=".md,.markdown,.txt,text/markdown,text/plain"`）。发请求前先在浏览器里按同样的上限查个数、扩展名和大小，读出文字后再按实际要发的 JSON 大小查一次；不合格只在工作区可关闭的错误条（`actionError`）里显示原因，不发请求（`checkImportFiles`）；用户至少有一个项目时，检查通过后弹出 “Import to” 对话框（`ImportTargetDialog`）：第一项 “No project”，后面按项目顺序列出各项目，点一项就导入到那里（请求体带 `groupId`），“Cancel” 则不导入；没有项目时不弹，直接导入到“无项目”。这条错误不遮住空状态和它的按钮，分屏面板没打开笔记时也显示。成功后新笔记加进列表，侧栏收起，并打开第一篇。导入期间和新建一样禁用列表操作。
-- Android 和 iOS：页面“…”菜单的 “Export Markdown” 与侧栏、工作区首页、空状态的 “Import Markdown”，用系统的文件选择器，本机检查与网页相同，见 [android-native.md](android-native.md#笔记) 与 [ios-native.md](ios-native.md#ios-上换了做法的地方)。
+- 网页（`useNotePages().importMarkdown`）：入口是工作区首页和空状态里的 “Import Markdown”，打开可多选的文件选择框（`accept=".md,.markdown,.txt,text/markdown,text/plain"`）。发请求前先在浏览器里按同样的上限查个数、扩展名和大小，读出文字后再按实际要发的 JSON 大小查一次；不合格只在工作区可关闭的错误条（`actionError`）里显示原因，不发请求（`checkImportFiles`）；用户至少有一个项目时，检查通过后弹出 “Import to” 对话框（`ImportTargetDialog`）：第一项 “No project”，后面按项目顺序列出各项目，点一项就导入到那里（请求体带 `groupId`），“Cancel” 则不导入；没有项目时不弹，直接导入到“无项目”。这条错误不遮住空状态和它的按钮，分屏面板没打开笔记时也显示。成功后新笔记加进列表，并打开第一篇。导入期间和新建一样禁用列表操作。
+- Android 和 iOS：页面“…”菜单的 “Export Markdown” 与工作区首页、空状态的 “Import Markdown”，用系统的文件选择器，本机检查与网页相同，见 [android-native.md](android-native.md#笔记) 与 [ios-native.md](ios-native.md#ios-上换了做法的地方)。
 
 ## 页面内查找（Find in page）
 

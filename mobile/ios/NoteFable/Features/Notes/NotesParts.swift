@@ -273,7 +273,7 @@ struct NoteRowAction: View {
     }
 }
 
-/// `.notion-sidebar-action.is-subtle`（手机）：侧栏最下面工具区的导入 Markdown / 回收站行。
+/// `.notion-sidebar-action.is-subtle`（手机）：侧栏最下面工具区的回收站行。
 /// 高 40、圆角 8、左右内边距 10、图标 15 + 间距 8.8 + 14 / 500 灰字。
 struct NotesSidebarActionRow: View {
     private let icon: [String]

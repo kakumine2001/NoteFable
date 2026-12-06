@@ -365,8 +365,6 @@ fun NotesDrawerBody(
     onRenamePage: (NotePageSummary) -> Unit = {},
     /** 侧栏 "..." 菜单里的收藏 / 取消收藏。 */
     onToggleFavorite: (NotePageSummary) -> Unit = {},
-    /** 回收站上面的 "Import Markdown"（网页 notes-sidebar：打开文件选择器）。 */
-    onImport: () -> Unit = {},
     /** 新建处的统一「用 AI 生成」（笔记 / 白板 / 幻灯片）：分区"+"带 kind，项目"+"带 groupId，页面行"+"带 parentId；null 是没有这个入口。 */
     onGenerate: ((AiGenerateTarget) -> Unit)? = null,
     /** 新建处的「导入 PowerPoint」（PPTX 导入）：项目的"+"带 groupId，页面行的"+"带 parentId；null 是没有这个入口。 */
@@ -569,9 +567,8 @@ fun NotesDrawerBody(
             }
         }
 
-        // 工具区（.sidebar-utility-footer）：静谧灰字（Import Markdown / Trash），靠留白自然区隔。
+        // 工具区（.sidebar-utility-footer）：静谧灰字（Trash），靠留白自然区隔。
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            SidebarAction(Lucide.Upload, stringResource(R.string.import_markdown), enabled = !busy, onClick = onImport)
             SidebarAction(Lucide.Trash2, stringResource(R.string.trash), onClick = onOpenTrash)
         }
     }

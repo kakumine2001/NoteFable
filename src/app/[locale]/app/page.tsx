@@ -2905,7 +2905,7 @@ export default function Home() {
     <NotesSidebar pages={notes.pages} activeId={notes.openingId ?? (notesList ? null : notes.activeId)} busy={notes.busy}
       onCreate={(request) => { setSidebarOpen(false); createNote(request); }}
       onGenerate={(opts) => { setSidebarOpen(false); generatePage(opts); }}
-      onImportPptx={(placement) => { setSidebarOpen(false); importPptx(placement); }} onImport={(files) => void importMarkdownFiles(files)} onSearch={() => setSearchOpen(true)} onSelect={(id) => { setSidebarOpen(false); openNote(id); }}
+      onImportPptx={(placement) => { setSidebarOpen(false); importPptx(placement); }} onSearch={() => setSearchOpen(true)} onSelect={(id) => { setSidebarOpen(false); openNote(id); }}
       onPrefetch={notes.prefetch} onCancelPrefetch={notes.cancelPrefetch}
       onDelete={deleteNote} deleteError={notes.trashError} onClose={closeSidebar} onWorkspaceChange={changeWorkspace}
       projects={chatProjects} projectsLoaded={chatProjectsLoaded} projectsLoading={chatProjectsLoading}
