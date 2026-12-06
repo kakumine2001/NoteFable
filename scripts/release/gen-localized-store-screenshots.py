@@ -291,6 +291,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.languages:
         target_langs = [k.strip() for k in args.languages.split(",") if k.strip()]
+        valid = [k for k, v in all_langs.items() if v.get("androidDir") or v.get("iosDir")]
+        bad = [k for k in target_langs if k not in valid]
+        if bad:
+            raise SystemExit(f"Unknown or non-localized language key(s): {', '.join(bad)}. Valid: {', '.join(valid)}")
     else:
         target_langs = [k for k, v in all_langs.items() if v.get("androidDir") or v.get("iosDir")]
 

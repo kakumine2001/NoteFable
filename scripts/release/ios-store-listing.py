@@ -428,7 +428,8 @@ class Screenshot:
 
     @property
     def label(self) -> str:
-        prefix = "" if self.locale == PRIMARY_LOCALE else f"{self.locale}/"
+        subdir = SCREENSHOT_LOCALE_DIRS.get(self.locale)
+        prefix = f"{subdir}/" if subdir else ""
         return f"{prefix}{self.folder}/{self.path.name} {self.width}x{self.height}"
 
     @property
@@ -826,7 +827,10 @@ def build_plan(
     warnings = []
     primary = _attributes(app).get("primaryLocale")
     if primary and primary != PRIMARY_LOCALE:
-        warnings.append(f"The app's primary language is {primary}; screenshots go to {PRIMARY_LOCALE} only.")
+        warnings.append(
+            f"The app's primary language is {primary}; locales without their own screenshots show the "
+            f"{primary} ones, which this script doesn't change."
+        )
     extra = sorted(str(loc) for loc in (set(info_existing) | set(version_existing)) - set(listing.locales))
     if extra:
         warnings.append(f"App Store Connect also has {', '.join(extra)}, not in the documents; left unchanged.")
@@ -1142,7 +1146,7 @@ def replace_screenshots(
                 }
             },
         )
-    out(f"Replaced {group.group_id}: {len(group.current)} -> {len(placement_ids)} screenshots.")
+    out(f"Replaced [{group.shots[0].locale if group.shots else PRIMARY_LOCALE}] {group.group_id}: {len(group.current)} -> {len(placement_ids)} screenshots.")
 
 
 def apply_plan(
