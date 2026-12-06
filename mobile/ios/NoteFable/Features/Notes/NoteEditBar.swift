@@ -57,6 +57,7 @@ struct NoteEditBarHost: View {
     @State private var blockMode: EditBarBlockMode = .insert
     /// 打开“＋”面板时光标所在块的类型（面板开着时网页失焦、状态是 none，所以先记下来）。
     @State private var pickerBlock: String? = nil
+    @State private var pickerConvertible = false
     /// 在“＋”面板里选中的一项：等面板收起、第一响应者回到 WebView 再发给网页。
     @State private var pendingBlock: EditBarCommand? = nil
     @State private var linkOpen = false
@@ -128,7 +129,7 @@ struct NoteEditBarHost: View {
             contentInsets: EdgeInsets(),
             onDismiss: { finishInsert() }
         ) {
-            NoteEditBlockPicker(mode: $blockMode, query: $insertQuery, current: pickerBlock) { mode, key in
+            NoteEditBlockPicker(mode: $blockMode, query: $insertQuery, current: pickerBlock, convertible: pickerConvertible) { mode, key in
                 pendingBlock = mode.command(key: key)
                 insertOpen = false
             }
@@ -174,6 +175,7 @@ struct NoteEditBarHost: View {
             insertQuery = ""
             blockMode = .insert
             pickerBlock = state.block
+            pickerConvertible = state.canTurnInto
             pendingBlock = nil
             insertOpen = true
         case .link:
@@ -611,6 +613,8 @@ private struct NoteEditBlockPicker: View {
     @Binding var query: String
     /// 打开面板时光标所在块的类型（表格、图片等没有对应类型时是 nil）。
     let current: String?
+    /// 打开面板时光标所在的块能不能换类型（表格单元格里不能）。
+    let convertible: Bool
     let onPick: (EditBarBlockMode, String) -> Void
 
     @Environment(AppEnvironment.self) private var app
@@ -623,7 +627,7 @@ private struct NoteEditBlockPicker: View {
     var body: some View {
         let menus = app.notes.state.editMenus ?? EditBarMenus()
         // 没有能转换的类型（菜单内容还没到）时只有“插入”，不显示切换。
-        let canTurnInto = !menus.turnInto.isEmpty
+        let canTurnInto = convertible && !menus.turnInto.isEmpty
         let shownMode: EditBarBlockMode = canTurnInto ? mode : .insert
         let groups = menus.blockGroups(shownMode, matching: query)
         VStack(alignment: .leading, spacing: 10) {

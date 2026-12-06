@@ -37,7 +37,7 @@ struct EditBarState: Equatable, Sendable {
     var link: String? = nil
     var textColor: EditBarColor = .default
     var backgroundColor: EditBarColor = .default
-    /// 选中的块数；`canTurnInto` / `canColor`：选中的块里有没有能转换类型 / 能上色的。只在 blocks 下有意义。
+    /// 选中的块数；`canColor`：选中的块里有没有能上色的（只在 blocks 下有意义）。`canTurnInto`：选中的块 / 光标所在的块里有没有能转换类型的（表格单元格里是 false）。
     var count = 0
     var canTurnInto = false
     var canColor = false
@@ -387,7 +387,7 @@ struct EditBarLayout: Equatable, Sendable {
     static func make(_ state: EditBarState, menus: EditBarMenus?) -> EditBarLayout? {
         let blocks = state.context == .blocks
         let insert = EditBarItem(action: .insert, enabled: menus?.insert.isEmpty == false)
-        let turnInto = EditBarItem(action: .turnInto, enabled: menus?.turnInto.isEmpty == false && (!blocks || state.canTurnInto))
+        let turnInto = EditBarItem(action: .turnInto, enabled: menus?.turnInto.isEmpty == false && state.canTurnInto)
         let colored = state.textColor != .default || state.backgroundColor != .default
         let color = EditBarItem(action: .color, enabled: menus?.colors.isEmpty == false && (!blocks || state.canColor), active: colored)
         let marks = EditBarMark.allCases.map { EditBarItem(action: .mark($0), active: state.marks.contains($0)) }

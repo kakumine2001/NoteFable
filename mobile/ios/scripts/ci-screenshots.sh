@@ -361,7 +361,7 @@ variant_scenes() {
     ja)     echo "drawer drawer-guest" ;;
     ar)     echo "chat chat-scrolled chat-composer drawer drawer-guest search-scrolled settings workspace workspace-scrolled editor-editbar editor-insert editor-locked" ;;
     ar-app) echo "chat model-sheet drawer workspace-scrolled" ;;
-    rt)     echo "chat chat-scrolled chat-keyboard toast model-sheet drawer drawer-guest search-scrolled settings-page workspace-scrolled editor-editbar editor-locked chat-streaming" ;;
+    rt)     echo "chat chat-scrolled chat-keyboard toast model-sheet drawer drawer-guest search-scrolled settings-page workspace-scrolled editor-editbar editor-insert editor-locked chat-streaming" ;;
     hc)     echo "chat-scrolled drawer workspace-scrolled" ;;
   esac
 }

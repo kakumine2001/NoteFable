@@ -157,7 +157,9 @@ class NoteEditBarTest {
         val plain = EditBarState(context = EditContext.Caret)
         for (action in listOf(EditBarAction.Indent, EditBarAction.Outdent, EditBarAction.Undo, EditBarAction.Redo)) assertFalse(item(plain, action).enabled)
         for (action in listOf(EditBarAction.Bold, EditBarAction.Link, EditBarAction.Color)) assertFalse(item(plain, action).active)
-        assertTrue(item(plain.copy(context = EditContext.Text), EditBarAction.TurnInto).enabled)
+        // 选中文字：类型按 canTurnInto（表格单元格里不能换）。
+        assertFalse(item(plain.copy(context = EditContext.Text), EditBarAction.TurnInto).enabled)
+        assertTrue(item(plain.copy(context = EditContext.Text, canTurnInto = true), EditBarAction.TurnInto).enabled)
         // 只有光标时 AI 是图标；选中文字 / 块时带文字。
         assertFalse(item(plain, EditBarAction.AskAi).labeled)
         assertTrue(item(plain.copy(context = EditContext.Text), EditBarAction.AskAi).labeled)

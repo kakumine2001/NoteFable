@@ -234,7 +234,7 @@ enum FixtureEditorPage {
             fixtureEditState:function(){
               post({type:"editState",context:"caret",marks:["bold","italic"],block:"paragraph",
                 canIndent:true,canOutdent:false,canUndo:true,canRedo:false,link:null,
-                textColor:"default",backgroundColor:"default",count:0,canTurnInto:false,canColor:false});
+                textColor:"default",backgroundColor:"default",count:0,canTurnInto:true,canColor:false});
               return true;
             }
           };

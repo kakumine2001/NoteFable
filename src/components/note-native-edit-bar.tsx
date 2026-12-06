@@ -94,7 +94,7 @@ function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlock
     }
   }
   if (!editor.isFocused()) return EMPTY_EDIT_STATE;
-  let blocks: { type: string; props?: Record<string, unknown> }[] = [];
+  let blocks: { type: string; props?: Record<string, unknown>; content?: unknown }[] = [];
   try { blocks = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block]; } catch { blocks = []; }
   const history = { canUndo: undoDepth(editor.prosemirrorState) > 0, canRedo: redoDepth(editor.prosemirrorState) > 0 };
   if (blocks.length === 1 && (blocks[0].type === "image" || blocks[0].type === "file")) return { ...EMPTY_EDIT_STATE, context: "media", ...history };
@@ -104,6 +104,8 @@ function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlock
     context: editor.prosemirrorState.selection.empty ? "caret" : "text",
     marks: EDIT_MARKS.filter((mark) => styles[mark] === true),
     block: blockKey(blocks[0]),
+    // 表のセルなど、文字のブロックでない所では種類を変えられない（convertBlocks と同じ条件）。
+    canTurnInto: blocks.some((block) => Array.isArray(block.content)),
     canIndent: editor.canNestBlock(), canOutdent: editor.canUnnestBlock(),
     link: editor.getSelectedLinkUrl() ?? null,
     textColor: colorOf(styles.textColor), backgroundColor: colorOf(styles.backgroundColor),

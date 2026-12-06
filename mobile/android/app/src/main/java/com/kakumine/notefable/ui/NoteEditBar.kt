@@ -111,7 +111,7 @@ import kotlin.math.roundToInt
 /** 编辑栏打开的列表 / 对话框。它们的窗口会拿走 WebView 的焦点（网页随即报 context = none、编辑栏消失），所以状态放在编辑页里。 */
 internal sealed interface EditBarPanel {
     /** "＋"：带搜索的块面板（插入 / 转换两栏）。[block] 是打开时光标所在块的类型（面板开着时网页报 none，所以先记下来）。 */
-    data class Insert(val block: String?) : EditBarPanel
+    data class Insert(val block: String?, val canTurnInto: Boolean) : EditBarPanel
     /** 链接对话框；[url] 是选区里现有的链接。 */
     data class Link(val url: String?) : EditBarPanel
 }
@@ -169,7 +169,7 @@ internal fun NoteEditBar(
 
     fun click(item: EditBarItem) {
         when (item.action) {
-            EditBarAction.Insert -> { onMenusNeeded(); onPanel(EditBarPanel.Insert(state.block)) }
+            EditBarAction.Insert -> { onMenusNeeded(); onPanel(EditBarPanel.Insert(state.block, state.canTurnInto)) }
             EditBarAction.Link -> onPanel(EditBarPanel.Link(state.link))
             EditBarAction.TurnInto, EditBarAction.Color -> {
                 // 菜单内容还没到（刚载入、刚换语言）：先去要，这一下不开；免得过一会儿菜单自己弹出来。
@@ -438,17 +438,18 @@ private val MirroredBlockIcons = setOf("bullet_list", "toggle_list", "quote", "t
  * （手机上两列，宽窗口里列数跟着变多）。
  * - 插入：网页斜杠菜单的同一份项目，按 [EditMenuItem.group] 分组。
  * - 转换：能转换成的类型，[current]（打开时光标所在块的类型）标出来。
- * 选了一项先收起面板再把操作交出去；没有匹配时显示 No results。菜单里没有能转换的类型时只有"插入"，不显示切换。
+ * 选了一项先收起面板再把操作交出去；没有匹配时显示 No results。菜单里没有能转换的类型，或者光标所在的块不能换类型
+ * （[convertible] 为 false，表格单元格里）时只有"插入"，不显示切换。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun EditBlockSheet(menus: EditBarMenus?, current: String?, onPick: (EditCommand) -> Unit, onDismiss: () -> Unit) {
+internal fun EditBlockSheet(menus: EditBarMenus?, current: String?, convertible: Boolean, onPick: (EditCommand) -> Unit, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var picked by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var chosenMode by remember { mutableStateOf(EditBlockMode.Insert) }
-    val canTurnInto = menus?.turnInto?.isNotEmpty() == true
+    val canTurnInto = convertible && menus?.turnInto?.isNotEmpty() == true
     val mode = if (canTurnInto) chosenMode else EditBlockMode.Insert
     val groups = remember(menus, query, mode) { blockPanelItems(menus, mode, query) }
     val searchLabel = stringResource(R.string.search)
@@ -503,7 +504,7 @@ internal fun EditBlockSheet(menus: EditBarMenus?, current: String?, onPick: (Edi
                 )
             }
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(148.dp),
+                columns = GridCells.Adaptive(136.dp),
                 state = gridState,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),

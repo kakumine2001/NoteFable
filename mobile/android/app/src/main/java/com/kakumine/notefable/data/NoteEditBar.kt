@@ -53,7 +53,7 @@ data class EditBarState(
     val link: String? = null,
     val textColor: String = EDIT_COLOR_DEFAULT,
     val backgroundColor: String = EDIT_COLOR_DEFAULT,
-    /** 选中的块数；[canTurnInto] / [canColor]：选中的块里有能换类型 / 上色的。只在 [EditContext.Blocks] 下有意义。 */
+    /** 选中的块数；[canColor]：选中的块里有能上色的（只在 [EditContext.Blocks] 下有意义）。[canTurnInto]：选中的块 / 光标所在的块里有能换类型的（表格单元格里是 false）。 */
     val count: Int = 0,
     val canTurnInto: Boolean = false,
     val canColor: Boolean = false,
@@ -249,7 +249,7 @@ fun editBarLayout(state: EditBarState): EditBarLayout? {
             ),
             EditBarTrailing.HideKeyboard,
         )
-        EditContext.Text -> EditBarLayout(listOf(listOf(askLabeled), marks, inline, listOf(item(EditBarAction.TurnInto)), history), EditBarTrailing.HideKeyboard)
+        EditContext.Text -> EditBarLayout(listOf(listOf(askLabeled), marks, inline, listOf(item(EditBarAction.TurnInto, enabled = state.canTurnInto)), history), EditBarTrailing.HideKeyboard)
         EditContext.Blocks -> EditBarLayout(
             listOf(
                 listOf(askLabeled),

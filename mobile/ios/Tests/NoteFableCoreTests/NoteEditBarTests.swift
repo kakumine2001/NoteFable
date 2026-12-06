@@ -125,13 +125,13 @@ final class NoteEditBarTests: XCTestCase {
             ]
         )
         // 不分组：一组，组名是空的，顺序和网页给的一样。
-        XCTAssertEqual(menus.turnIntoGroups().map(.title), [""])
-        XCTAssertEqual(menus.turnIntoGroups().first?.items.map(.key), ["paragraph", "check_list", "callout"])
+        XCTAssertEqual(menus.turnIntoGroups().map(\.title), [""])
+        XCTAssertEqual(menus.turnIntoGroups().first?.items.map(\.key), ["paragraph", "check_list", "callout"])
         XCTAssertEqual(menus.turnIntoGroups(matching: " ").first?.items.count, 3)
         // 标题和借来的检索词都能搜，不分大小写和音调符号。
-        XCTAssertEqual(menus.turnIntoGroups(matching: "TODO").flatMap(.items).map(.key), ["check_list"])
-        XCTAssertEqual(menus.turnIntoGroups(matching: "evid").flatMap(.items).map(.key), ["callout"])
-        XCTAssertEqual(menus.turnIntoGroups(matching: "tex").flatMap(.items).map(.key), ["paragraph"])
+        XCTAssertEqual(menus.turnIntoGroups(matching: "TODO").flatMap(\.items).map(\.key), ["check_list"])
+        XCTAssertEqual(menus.turnIntoGroups(matching: "evid").flatMap(\.items).map(\.key), ["callout"])
+        XCTAssertEqual(menus.turnIntoGroups(matching: "tex").flatMap(\.items).map(\.key), ["paragraph"])
         // 只在“＋”列表里的块不在这一栏。
         XCTAssertTrue(menus.turnIntoGroups(matching: "table").isEmpty)
         XCTAssertTrue(EditBarMenus().turnIntoGroups().isEmpty)
@@ -282,6 +282,7 @@ final class NoteEditBarTests: XCTestCase {
         state.context = .text
         state.link = "https://example.com"
         state.backgroundColor = .yellow
+        state.canTurnInto = true
         let layout = EditBarLayout.make(state, menus: menus)
         XCTAssertEqual(actions(layout), [
             [.askAi],
@@ -294,6 +295,10 @@ final class NoteEditBarTests: XCTestCase {
         XCTAssertEqual(item(layout, .askAi)?.showsTitle, true)
         XCTAssertEqual(item(layout, .link)?.active, true)
         XCTAssertEqual(item(layout, .color)?.active, true)
+        XCTAssertEqual(item(layout, .turnInto)?.enabled, true)
+        // 表格单元格里不能换类型。
+        state.canTurnInto = false
+        XCTAssertEqual(item(EditBarLayout.make(state, menus: menus), .turnInto)?.enabled, false)
     }
 
     func testBlocksLayout() {
@@ -336,6 +341,7 @@ final class NoteEditBarTests: XCTestCase {
         XCTAssertEqual(item(waiting, .insert)?.enabled, false)
         XCTAssertEqual(item(waiting, .color)?.enabled, false)
         state.context = .text
+        state.canTurnInto = true
         XCTAssertEqual(item(EditBarLayout.make(state, menus: nil), .turnInto)?.enabled, false)
         state.context = .caret
         // 不用菜单内容的照常可用。

@@ -2064,7 +2064,7 @@ fun NoteEditorScreen(
             )
         }
         when (val panel = editPanel) {
-            is EditBarPanel.Insert -> EditBlockSheet(editMenus, panel.block, onPick = bridge::edit, onDismiss = closeEditPanel)
+            is EditBarPanel.Insert -> EditBlockSheet(editMenus, panel.block, panel.canTurnInto, onPick = bridge::edit, onDismiss = closeEditPanel)
             is EditBarPanel.Link -> EditLinkDialog(panel.url, onApply = { url -> bridge.edit(EditCommand.Link(url)) }, onDismiss = closeEditPanel)
             null -> Unit
         }

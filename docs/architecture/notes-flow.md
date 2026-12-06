@@ -359,7 +359,7 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 - App 报来的编辑栏高度（`editBar(height)`）除了做正文末尾的留白和滚动容器（`html`、`.notes-workspace`）的 `scroll-padding-bottom`，还加到 ProseMirror 的 `scrollThreshold` / `scrollMargin` 的下边（在 BlockNote 原来的值上加，去掉时还原）：打字、回车时光标停在编辑栏上面，不钻到栏下面（CSS 的 `scroll-padding` 管不到 ProseMirror 自己的滚动）。高度变大时（编辑栏出现、键盘升起）编辑器有焦点就马上把光标滚出来。
 - 没声明的旧版 App 和浏览器一切照旧。网页的浮动格式工具栏在窄屏上横向滚动、不压缩（iOS WebKit 里以前会挤在一起重叠）。
 
-**状态（网页 → App，`editState`）。** `context`：`none`（编辑器里没有光标也没有选区，不显示编辑栏；焦点在正文以外的输入框——AI 面板、公式或表情的搜索框等——时也是它，即使还选着块）、`title`（在编辑标题）、`caret`（正文里只有光标）、`text`（选中了文字）、`blocks`（选中了块，键盘不在）、`media`（选中了图片 / 文件块）。`marks` 是光标处生效的 `bold` / `italic` / `underline` / `strike` / `code`；`block` 是第一个块的类型（`NOTE_TEXT_BLOCKS` 的 key，表格、图片等没有对应类型时是 `null`）；`link` 是选区里链接的地址；`textColor` / `backgroundColor` 是 BlockNote 的颜色名；`count`、`canTurnInto`、`canColor` 只在 `blocks` 下有意义。`focusedInput` 只在 `none` 下可能为真：焦点在正文、标题以外的输入框（AI 面板、公式或表情的搜索等），iOS 只在这时给系统的表单辅助栏（∧ ∨ ✓）。页面的 AI 面板开着时（`PageAssistant` 经 `setAiPanelOpen` 通知）总是 `none`：手机上面板盖住屏幕下半，编辑栏会压在它的输入框上；这时只要页面里有东西有焦点（包括正文、标题）`focusedInput` 就为真，iOS 给出系统的 ✓，键盘总能收起。
+**状态（网页 → App，`editState`）。** `context`：`none`（编辑器里没有光标也没有选区，不显示编辑栏；焦点在正文以外的输入框——AI 面板、公式或表情的搜索框等——时也是它，即使还选着块）、`title`（在编辑标题）、`caret`（正文里只有光标）、`text`（选中了文字）、`blocks`（选中了块，键盘不在）、`media`（选中了图片 / 文件块）。`marks` 是光标处生效的 `bold` / `italic` / `underline` / `strike` / `code`；`block` 是第一个块的类型（`NOTE_TEXT_BLOCKS` 的 key，表格、图片等没有对应类型时是 `null`）；`link` 是选区里链接的地址；`textColor` / `backgroundColor` 是 BlockNote 的颜色名；`count`、`canColor` 只在 `blocks` 下有意义；`canTurnInto` 是“这些块里有能换类型的”（`blocks` 下看选中的块，`caret` / `text` 下看光标或选区所在的块，表格单元格里是 false，和 `convertBlocks` 跳过的块一致）。`focusedInput` 只在 `none` 下可能为真：焦点在正文、标题以外的输入框（AI 面板、公式或表情的搜索等），iOS 只在这时给系统的表单辅助栏（∧ ∨ ✓）。页面的 AI 面板开着时（`PageAssistant` 经 `setAiPanelOpen` 通知）总是 `none`：手机上面板盖住屏幕下半，编辑栏会压在它的输入框上；这时只要页面里有东西有焦点（包括正文、标题）`focusedInput` 就为真，iOS 给出系统的 ✓，键盘总能收起。
 
 **操作（App → 网页，`edit(command)`）。**
 
@@ -395,7 +395,7 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 
 **“＋”的块面板。** 光标状态下块的入口只有“＋”一个，没有单独的“类型”按钮（两个按钮打开的都是一列块的名字，看起来是重复的入口）。“＋”打开一个底部面板：
 
-- 最上面在 **Insert / Turn into** 两栏之间切换，每次打开从 Insert 开始。Insert 是 `editMenus.insert`（和斜杠菜单同一份，按 `group` 分组），选一项发 `insert`；Turn into 是 `editMenus.turnInto`（不分组），选一项发 `turnInto`，光标所在块现在的类型（打开面板那一刻的 `editState.block`）标成蓝色并打勾。`turnInto` 是空的时候只有 Insert，不显示切换。
+- 最上面在 **Insert / Turn into** 两栏之间切换，每次打开从 Insert 开始。Insert 是 `editMenus.insert`（和斜杠菜单同一份，按 `group` 分组），选一项发 `insert`；Turn into 是 `editMenus.turnInto`（不分组），选一项发 `turnInto`，光标所在块现在的类型（打开面板那一刻的 `editState.block`）标成蓝色并打勾。`turnInto` 是空的，或者打开时 `canTurnInto` 是 false（光标在表格单元格里）的时候只有 Insert，不显示切换；选中文字时“类型”按钮同样按 `canTurnInto` 置灰。
 - 下面是搜索框和带图标的网格（手机上两列，宽窗口里列数变多）。Insert 里标题、组名和 `aliases` 都能搜，Turn into 里搜标题和同一个 key 在 `insert` 里的 `aliases`，都不分大小写和音调符号；没有匹配显示 No results。换一栏网格回到最上面。
 - 图标按 key 取（两个平台同一张表，lucide 图标）：文本 `type`、标题 `heading-1`…`heading-6`（折叠标题用同级的标题图标）、待办 `list-todo`、无序 `list`、有序 `list-ordered`、折叠列表 `list-collapse`、代码 `code`、引用 `text-quote`、标注 `lightbulb`、目录 `table-of-contents`、块级公式 `sigma`、行内公式 `radical`、分栏 `columns-2` / `3` / `4`、分隔线 `minus`、表格 `table`、图片 `image`、生成图片 `image-plus`、视频 `video`、音频 `volume-2`、文件 `paperclip`、白板 `shapes`；不认识的 key 用 `plus`。网页加了新的块，两端的表各补一行。
 - 选中文字（`text`）和选中块（`blocks`）时没有“＋”，“类型”仍是不拿焦点的菜单（键盘和选区留着）。
