@@ -8,8 +8,34 @@ import { buildUpstreamErrorMessage } from "@/lib/upstream-errors";
 
 export type ImageApiResponse = {
   data?: { b64_json?: unknown }[];
-  error?: { message?: string } | null;
+  error?: { message?: string; code?: string | null; type?: string | null } | null;
 };
+
+// Images API が失敗の応答を返したとき。HTTP の状態とエラーのコードを持たせ、送り直すかを呼び出し側で決められるようにする。
+export class ImageApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ImageApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+// 送り直して意味がある失敗か。混雑・一時的な失敗・応答なし（通信の失敗や時間切れ）は送り直す。
+// 安全性の拒否・入力の誤り・認証などの 4xx と、残高切れの 429 は、同じ要求を送っても同じ結果なので送り直さない。
+export function isRetryableImageError(error: unknown) {
+  if (!(error instanceof ImageApiError)) return true;
+  if (error.code === "insufficient_quota" || error.code === "billing_hard_limit_reached") return false;
+  return error.status === 408 || error.status === 409 || error.status === 429 || error.status >= 500;
+}
+
+function imageApiError(response: Response, data: ImageApiResponse, text: string) {
+  const code = data.error?.code ?? data.error?.type ?? undefined;
+  return new ImageApiError(data.error?.message ?? buildUpstreamErrorMessage("OpenAI", response.status, text), response.status, code ?? undefined);
+}
 export type GenerationSize = "1024x1024" | "1024x1536" | "1536x1024" | "auto";
 export type GenerationQuality = "low" | "medium" | "high" | "auto";
 export type ImageEditInput = {
@@ -58,7 +84,7 @@ export async function createImageApiGeneration(
   const text = await response.text();
   let data: ImageApiResponse = {};
   try { data = text ? (JSON.parse(text) as ImageApiResponse) : {}; } catch { data = {}; }
-  if (!response.ok) throw new Error(data.error?.message ?? buildUpstreamErrorMessage("OpenAI", response.status, text));
+  if (!response.ok) throw imageApiError(response, data, text);
   return data;
 }
 
@@ -105,11 +131,7 @@ export async function createImageApiEdit(
     data = {};
   }
 
-  if (!response.ok) {
-    throw new Error(
-      data.error?.message ?? buildUpstreamErrorMessage("OpenAI", response.status, text),
-    );
-  }
+  if (!response.ok) throw imageApiError(response, data, text);
 
   return data;
 }
