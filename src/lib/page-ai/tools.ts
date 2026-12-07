@@ -61,7 +61,7 @@ const LIST_TOOL: ToolDefinition = {
 
 const READ_TOOL: ToolDefinition = {
   name: "read_note",
-  description: `Read one of the user's pages in their NoteFable Workspace. Use an ID returned by search_notes or list_pages. Shows the page kind, version and project. A note comes back as Markdown where every block starts with its number like [3]; propose_note_edit refers to blocks by these numbers and needs the version shown here. A whiteboard comes back with its frames, elements (with IDs, types, text, groups, page links) and arrow/line connections; a slide deck comes back with its theme, sections, slides (with stable slide IDs, layouts, elements with IDs/roles, tables, image descriptions and speaker notes). One read returns about ${MAX_READ_CHARS.toLocaleString("en-US")} characters; when a page is longer, the end of the result says exactly how to read the rest. For a slide deck, fromSlide reads full slides from that slide number on, and ids reads the listed slides first; for a whiteboard, ids reads the listed frames or elements first. Pass null for both to read from the start.`,
+  description: `Read one of the user's pages in their NoteFable Workspace. Use an ID returned by search_notes or list_pages. Shows the page kind, version and project. A note comes back as Markdown where every block starts with its number like [3]; propose_note_edit refers to blocks by these numbers and needs the version shown here. A whiteboard comes back with its frames, elements (with IDs, types, text, groups, page links) and arrow/line connections; a slide deck comes back with its theme, sections, slides (with stable slide IDs, layouts, elements with IDs/roles, tables, image descriptions and speaker notes). One read returns about ${MAX_READ_CHARS.toLocaleString("en-US")} characters; when a slide deck or whiteboard is longer, the end of the result says exactly how to read the rest (a longer note is cut off at the limit). For a slide deck, fromSlide reads full slides from that slide number on, and ids reads the listed slides first; for a whiteboard, ids reads the listed frames or elements first. Pass null for both to read from the start.`,
   parameters: {
     type: "object",
     properties: {
@@ -349,7 +349,7 @@ async function readPage(userId: string, pageId: string, options: ReadOptions = {
   if (options.focusIds?.length) page.focusIds = options.focusIds;
   if (options.fromSlide !== undefined) page.fromSlide = options.fromSlide;
   const body = adapter.read(page);
-  const content = body.length > MAX_READ_CHARS ? `${body.slice(0, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
+  const content = body.length > MAX_READ_CHARS ? `${safeSlice(body, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = adapter.readNote?.(page);
   const projectLine = page.projectName ? `project: ${JSON.stringify(safeSlice(page.projectName, 80))}\n${page.projectId ? `projectId: ${page.projectId}\n` : ""}` : "";
   return {

@@ -151,6 +151,16 @@ describe("page tools", () => {
     expect(result.content).toContain("[Truncated");
   });
 
+  it("never cuts an emoji when truncating a long note", async () => {
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    for (const lead of ["", "a"]) {
+      mocks.findFirst.mockResolvedValue({ id: "p1", title: "Notes", blocks: [block("paragraph", [text(`${lead}${"📌".repeat(MAX_READ_CHARS)}`)])], updatedAt });
+      const result = await runPageTool("read_note", { noteId: "p1" }, ctx);
+      expect(result.content).toContain("[Truncated");
+      expect(lone.test(result.content)).toBe(false);
+    }
+  });
+
   it("shows whiteboards and slide decks as structured content with edit instructions and IDs", async () => {
     mocks.findFirst.mockResolvedValue({ id: "w1", kind: "whiteboard", title: "Plan", version: 2, blocks: [], updatedAt, canvas: { segments: [{ id: "e1", text: "Goal" }, { id: "e2", text: "Risks" }] } });
     mocks.canvas.mockResolvedValue({

@@ -269,6 +269,13 @@ describe("formatting the context for the prompt", () => {
     expect(formatProjectContext(withId, false).split("\n")[0]).toBe(`This chat belongs to the user's project "${"a".repeat(79)}".`);
   });
 
+  it("never cuts an emoji in a long reference page title, and promises paging only for decks and whiteboards", () => {
+    const text = formatProjectContext({ ...context, notes: [{ id: "n1", title: `${"a".repeat(199)}📌`, markdown: "x", truncated: true }] });
+    expect(text).toContain(`=== Reference page 1: "${"a".repeat(199)}" (id: n1) [truncated] ===`);
+    expect(text).not.toContain("\\ud83d");
+    expect(text).toContain("when a slide deck or whiteboard is longer");
+  });
+
   it("leaves out the sections that are empty", () => {
     const instructionsOnly = formatProjectContext({ ...context, notes: [] });
     expect(instructionsOnly).not.toContain("Reference page");

@@ -61,6 +61,10 @@ describe("slidesAdapter", () => {
     assertStrictSchema(slidesAdapter.edit!.tool.parameters);
   });
 
+  it("names both inline and display math in the create tool description", () => {
+    expect(slidesAdapter.create!.tool.description).toContain("LaTeX math $...$ / $$...$$");
+  });
+
   it("proposes creating a slide deck with theme, slides, icon, and parentId, and rejects bad inputs", async () => {
     const created = await slidesAdapter.create!.propose(ctx, {
       title: "Q4 Review",

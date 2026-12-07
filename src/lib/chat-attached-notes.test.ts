@@ -132,4 +132,14 @@ describe("formatAttachedNotes", () => {
     expect(formatAttachedNotes([{ id: "a", title: "A", markdown: "", truncated: true, latest: false }], false)).not.toContain("read_note");
     expect(formatAttachedNotes([])).toBe("");
   });
+
+  it("never cuts an emoji in a long title", () => {
+    const text = formatAttachedNotes([{ id: "a", title: `${"a".repeat(199)}📌`, markdown: "x", truncated: false, latest: false }]);
+    expect(text).toContain(`=== Attached page 1: "${"a".repeat(199)}" (id: a) ===`);
+    expect(text).not.toContain("\\ud83d");
+  });
+
+  it("only promises paging instructions for slide decks and whiteboards", () => {
+    expect(formatAttachedNotes([{ id: "a", title: "A", markdown: "", truncated: true, latest: false }])).toContain("when a slide deck or whiteboard is longer");
+  });
 });
