@@ -4,7 +4,7 @@ import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@
 import { NoteValidationError } from "@/lib/note-document";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
-import { ensureTextMetrics, fitContainerLabel, fitFreeText, fitStickyNoteLabel, freeTextLayout } from "@/lib/whiteboard/ai-label";
+import { containerSizeForLabel, ensureTextMetrics, fitContainerLabel, fitFreeText, fitStickyNoteLabel, freeTextLayout } from "@/lib/whiteboard/ai-label";
 import {
   addBoundRef,
   bindArrowEndpoints,
@@ -134,12 +134,18 @@ function fontSizePx(preset: AiFontSize | null | undefined, fallback = 20): numbe
 const num = (value: unknown, fallback = 0) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
 
 // 新しい要素の大きさ。図形は折り返した文字が入る大きさ（文字そのものは折り返さずに渡し、Excalidraw が図形の幅で折り返す）。
+// 見積もった大きさを、変換が文字を入れたあとの本当の大きさ（containerSizeForLabel）にそろえる。
 // 自由な文字は ai-label.ts の freeTextLayout と同じ大きさ。
 function measureBox(type: AiShapeType, text: string, fontSize: number): { width: number; height: number } {
   if (type === "text") {
     const laid = freeTextLayout(text || "Text", fontSize);
     return { width: Math.ceil(laid.width), height: Math.ceil(laid.height) };
   }
+  const guess = guessShapeBox(type, text, fontSize);
+  return containerSizeForLabel(type, guess.width, guess.height, text, fontSize);
+}
+
+function guessShapeBox(type: Exclude<AiShapeType, "text">, text: string, fontSize: number): { width: number; height: number } {
   const maxLineWidth = type === "stickynote" ? 220 : 240;
   const lines = text ? wrapText(text, fontSize, maxLineWidth) : [""];
   const longest = Math.max(0, ...lines.map((line) => estimateLineWidth(line, fontSize)));
@@ -942,7 +948,7 @@ function applyWhiteboardEditsAt(
       addElements([frameEl]);
       setUnitsFrame(childUnits, id);
       // 子の周りに付けた余白が新しく重なる、まわりの要素・枠をよける。
-      if (contentBox) session.makeRoom(new Set([frameUnitKey(id)]), contentBox, frameBox, null, { locked: "skip" });
+      if (contentBox) session.makeRoom(new Set([frameUnitKey(id)]), [{ before: contentBox, after: frameBox }], null, { locked: "skip" });
       registerRef(op.ref, id);
       focusIds.add(id);
       changes.push({
@@ -1022,7 +1028,8 @@ function applyWhiteboardEditsAt(
       const isMindmapNode = mindmapDataOf(target.customData)?.role === "node";
       // 文字で大きくなる図形は、その場で（左上を動かさずに）大きくし、新しく重なった隣をよける。思考マップの節は木の配置に任せる。
       const self = target.type === "frame" || target.type === "arrow" || target.type === "line" || isMindmapNode ? null : elementUnit(elements, target);
-      const selfBefore = self ? boxOfIds(elements, self.ids) : null;
+      const selfParts = self ? self.ids.map((id) => findLive(id)).filter((el): el is WhiteboardElement => !!el && !(el.type === "text" && el.containerId)) : [];
+      const selfBefore = selfParts.map((el) => elementBounds(el));
       // 図形の文字を合わせ直す。explicitPx は利用者が大きさを指定したとき（付箋はその大きさが入るまで縦に伸ばす）。
       const relabel = (label: WhiteboardElement, text: string, explicitPx: number | null) => {
         session.noteBefore(target);
@@ -1156,10 +1163,10 @@ function applyWhiteboardEditsAt(
         }
       }
 
-      if (self && selfBefore) {
-        const selfAfter = boxOfIds(elements, self.ids);
-        if (selfAfter && !containsBox(selfBefore, selfAfter)) {
-          session.makeRoom(new Set([self.key]), selfBefore, selfAfter, self.scope, { locked: "skip" });
+      if (self && selfParts.length) {
+        const moves = selfParts.map((el, idx) => ({ before: selfBefore[idx], after: elementBounds(el) }));
+        if (moves.some((move) => !containsBox(move.before, move.after))) {
+          session.makeRoom(new Set([self.key]), moves, self.scope, { locked: "skip" });
         }
       }
 
@@ -1565,6 +1572,17 @@ function applyWhiteboardEditsAt(
           targets.push(el);
         }
       }
+      // グループは 1 つの枠の中（か、どの枠の外）にしか作れない（Excalidraw と同じ。違う枠にまたがると、一緒に動かせない）。
+      if (!op.ungroup) {
+        if (targets.some((el) => el.type === "frame")) {
+          throw new WhiteboardEditError(`Operation #${i + 1} (group_elements): frames cannot be grouped. Group the elements inside a frame instead, or use arrange to place frames together.`);
+        }
+        const homes = [...new Set(targets.map((el) => frameOf(el)?.id ?? null))];
+        if (homes.length > 1) {
+          const names = homes.map((id) => (id ? `frame "${shortLabel(getElementLabel(elements, findLive(id)!), "Frame")}"` : "outside any frame"));
+          throw new WhiteboardEditError(`Operation #${i + 1} (group_elements): the elements are in different places (${names.join(", ")}). Move them into the same frame first with set_frame, or take them out of their frames, then group them.`);
+        }
+      }
 
       if (op.ungroup) {
         let changed = false;
@@ -1586,7 +1604,22 @@ function applyWhiteboardEditsAt(
         }
       } else {
         const groupId = newId();
+        // すでにグループにいる要素は、そのいちばん外側のグループごと新しいグループに入れる（Excalidraw で選んだときと同じ）。
+        const outerGroupOf = (el: WhiteboardElement) => (Array.isArray(el.groupIds) && el.groupIds.length ? (el.groupIds as string[])[el.groupIds.length - 1] : null);
+        const members: WhiteboardElement[] = [];
+        const memberIds = new Set<string>();
         for (const el of targets) {
+          const outer = outerGroupOf(el);
+          const mates = outer
+            ? elements.filter((item) => item.isDeleted !== true && !(item.type === "text" && item.containerId) && outerGroupOf(item) === outer)
+            : [el];
+          for (const mate of mates) {
+            if (memberIds.has(mate.id)) continue;
+            memberIds.add(mate.id);
+            members.push(mate);
+          }
+        }
+        for (const el of members) {
           const prev = Array.isArray(el.groupIds) ? (el.groupIds as string[]) : [];
           el.groupIds = [...prev, groupId];
           for (const bound of elements) {
@@ -1595,8 +1628,8 @@ function applyWhiteboardEditsAt(
               bound.groupIds = [...bPrev, groupId];
             }
           }
-          focusIds.add(el.id);
         }
+        for (const el of targets) focusIds.add(el.id);
         changes.push({ op: "update", block: 0, target: { type: "elements", count: targets.length }, after: `Group ${targets.length} elements` });
       }
       continue;
@@ -1627,7 +1660,8 @@ function applyWhiteboardEditsAt(
       if (!before || !after || containsBox(before, after)) continue;
       const rootEl = findLive(root);
       const scope = rootEl && typeof rootEl.frameId === "string" && findLive(rootEl.frameId)?.type === "frame" ? rootEl.frameId : null;
-      session.makeRoom(new Set([`${scope ?? ""}|m:${root}`]), before, after, scope, { locked: "skip" });
+      const moves = treeElements(root).map((el) => ({ before: session.originalBox(el), after: elementBounds(el) }));
+      session.makeRoom(new Set([`${scope ?? ""}|m:${root}`]), moves, scope, { locked: "skip" });
     }
   }
 

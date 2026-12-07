@@ -19,6 +19,9 @@ import { estimateLineWidth } from "@/lib/whiteboard/text-measure";
 // 自由な文字（どこにも付いていない text）の 1 行の最大の幅。これより長い段落は折り返して幅を固定する。
 export const FREE_TEXT_MAX_WIDTH = 360;
 const DEFAULT_LINE_HEIGHT = 1.25;
+// 文字に合わせて縦に伸ばす図形の、高さ÷幅の上限と、そのために広げる幅の上限。
+const MAX_LABEL_ASPECT = 2;
+const MAX_LABEL_CONTAINER_WIDTH = 640;
 
 let metricsReady = false;
 export function ensureTextMetrics() {
@@ -62,6 +65,29 @@ export function freeTextLayout(
   });
 }
 
+// 新しい図形の大きさを、Excalidraw が変換で文字を入れたあとの大きさにそろえる（変換は図形の内側の幅で折り返し、
+// 足りない高さ・幅だけ図形を広げ、付箋は字を縮めても入らなければ縦に伸ばす）。並べる前に本当の大きさがわかるので、
+// 枠の大きさや間隔がずれない。
+export function containerSizeForLabel(type: string, width: number, height: number, text: string, fontSize: number): { width: number; height: number } {
+  if (!text.trim()) return { width, height };
+  return withMetrics(() => {
+    const container = { id: "measure", type, x: 0, y: 0, width, height, angle: 0, baseHeight: height };
+    const label = { id: "measure-label", type: "text", x: 0, y: 0, width: 0, height: 0, angle: 0, fontSize, fontFamily: 0, lineHeight: DEFAULT_LINE_HEIGHT, text, originalText: text, containerId: "measure" };
+    if (type === "stickynote") {
+      const layout = getStickyNoteLayout(container as never, label as never, { originalText: text, baseFontSize: fontSize, baseHeight: height });
+      return { width: Math.ceil(num(layout.container.width, width)), height: Math.ceil(num(layout.container.height, height)) };
+    }
+    const font = fontOf(fontSize);
+    const maxWidth = getBoundTextMaxWidth(container as never, label as never);
+    const metrics = measureText(wrapText(text, font, maxWidth), font, DEFAULT_LINE_HEIGHT as never);
+    let nextHeight = height;
+    let nextWidth = width;
+    if (metrics.height > getBoundTextMaxHeight(container as never, label as never)) nextHeight = Math.ceil(computeContainerDimensionForBoundText(metrics.height, type as never));
+    if (metrics.width > maxWidth) nextWidth = Math.ceil(computeContainerDimensionForBoundText(metrics.width, type as never));
+    return { width: nextWidth, height: nextHeight };
+  });
+}
+
 // 自由な文字の要素の文・大きさを変える（左上は動かさない）。
 export function fitFreeText(textEl: WhiteboardElement, originalText: string, fontSize: number) {
   const fixedWidth = textEl.autoResize === false ? num(textEl.width) : null;
@@ -77,6 +103,7 @@ export function fitFreeText(textEl: WhiteboardElement, originalText: string, fon
 
 // 図形（矩形・楕円・ひし形）と矢印に付いた文字を、入れ物の今の幅で折り返し直す。
 // 図形は、足りない高さだけ下へ伸ばし（左上は動かさない）、1 語が幅に入らないときだけ幅も広げる（Excalidraw の redrawTextBoundingBox と同じ）。
+// ただし幅の 2 倍より高くなるほど長い文は、細長くならないよう先に幅を広げる。
 // 矢印は文字を矢印の外接矩形の中央に置く。
 export function fitContainerLabel(container: WhiteboardElement, label: WhiteboardElement, originalText: string, fontSize: number) {
   withMetrics(() => {
@@ -87,9 +114,25 @@ export function fitContainerLabel(container: WhiteboardElement, label: Whiteboar
     label.verticalAlign = "middle";
     label.autoResize = true;
     const font = fontOf(fontSize);
-    const maxWidth = getBoundTextMaxWidth(container as never, label as never);
-    const text = wrapText(originalText, font, maxWidth);
-    const metrics = measureText(text, font, label.lineHeight as never);
+    const layoutAt = () => {
+      const maxWidth = getBoundTextMaxWidth(container as never, label as never);
+      const text = wrapText(originalText, font, maxWidth);
+      return { maxWidth, text, metrics: measureText(text, font, label.lineHeight as never) };
+    };
+    let { maxWidth, text, metrics } = layoutAt();
+    if (container.type !== "arrow") {
+      // 幅のまま縦に伸ばすと、幅の 2 倍より高い細長い図形になるときだけ、右へ少しずつ広げる（左上は動かさない）。
+      const textHeight = () => Math.ceil(computeContainerDimensionForBoundText(metrics.height, container.type as never));
+      const originalWidth = num(container.width);
+      if (textHeight() > Math.max(originalWidth * MAX_LABEL_ASPECT, num(container.height))) {
+        let width = originalWidth;
+        while (textHeight() > width * MAX_LABEL_ASPECT && width < MAX_LABEL_CONTAINER_WIDTH) {
+          width = Math.min(MAX_LABEL_CONTAINER_WIDTH, width + 20);
+          container.width = width;
+          ({ maxWidth, text, metrics } = layoutAt());
+        }
+      }
+    }
     label.text = text;
     label.width = metrics.width;
     label.height = metrics.height;
