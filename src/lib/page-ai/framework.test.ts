@@ -68,6 +68,18 @@ describe("AI harness framework with a fake slides adapter", () => {
     expect(await runPageTool("propose_fake_slides_edit", { noteId: "deck", version: 2, ops: [{ op: "set_title", slideId: "nope", text: "x" }] }, ctx)).toMatchObject({ isError: true, content: "Slide nope not found." });
   });
 
+  it("says a pending proposal's new IDs are not on the page yet, and returns the new version after auto-apply", async () => {
+    const add = { noteId: "deck", version: 2, ops: [{ op: "add_slide", text: "New" }] };
+    const pending = JSON.parse((await runPageTool("propose_fake_slides_edit", add, ctx)).content);
+    expect(pending).toMatchObject({ status: "proposed", result: { created: [expect.any(String)] }, resultNote: expect.stringContaining("only after the user applies") });
+    expect(pending.noteId).toBeUndefined();
+    mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "edit", page: { id: "deck" } });
+    mocks.view.mockResolvedValue(null);
+    const applied = JSON.parse((await runPageTool("propose_fake_slides_edit", add, { ...ctx, autoApply: true, panelPageId: "deck" })).content);
+    expect(applied).toMatchObject({ status: "applied", noteId: "deck", version: 2, result: { created: [expect.any(String)] } });
+    expect(applied.resultNote).toBeUndefined();
+  });
+
   it("points the model at the right tool for the page's kind", async () => {
     const wrong = await runPageTool("propose_note_edit", { noteId: "deck", version: 2, title: null, edits: [] }, ctx);
     expect(wrong).toMatchObject({ isError: true, content: expect.stringContaining("Use propose_fake_slides_edit.") });
