@@ -3,7 +3,7 @@ import { termMatcher } from "../search-fold";
 
 const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findProject: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), semanticSearch: vi.fn(), apply: vi.fn(), view: vi.fn(), sync: vi.fn(),
-  attachment: vi.fn(), session: vi.fn(), projectFile: vi.fn(),
+  attachment: vi.fn(), session: vi.fn(), projectFile: vi.fn(), findProposal: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
@@ -12,7 +12,7 @@ vi.mock("@/lib/prisma", () => ({
     notePage: { findFirst: mocks.findFirst, findMany: mocks.findMany },
     chatProject: { findFirst: mocks.findProject },
     noteCanvas: { findFirst: mocks.canvas },
-    noteProposal: { create: mocks.createProposal },
+    noteProposal: { create: mocks.createProposal, findFirst: mocks.findProposal },
     attachment: { findFirst: mocks.attachment },
     session: { findFirst: mocks.session },
     chatProjectFile: { findFirst: mocks.projectFile },
@@ -149,6 +149,16 @@ describe("page tools", () => {
     expect(result.label).toBe("Read “Notes”");
     expect(result.content).toContain("# Notes");
     expect(result.content).toContain("[Truncated");
+  });
+
+  it("never cuts an emoji when truncating a long note", async () => {
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    for (const lead of ["", "a"]) {
+      mocks.findFirst.mockResolvedValue({ id: "p1", title: "Notes", blocks: [block("paragraph", [text(`${lead}${"📌".repeat(MAX_READ_CHARS)}`)])], updatedAt });
+      const result = await runPageTool("read_note", { noteId: "p1" }, ctx);
+      expect(result.content).toContain("[Truncated");
+      expect(lone.test(result.content)).toBe(false);
+    }
   });
 
   it("shows whiteboards and slide decks as structured content with edit instructions and IDs", async () => {
@@ -471,17 +481,26 @@ describe("page tools", () => {
 
     it("applies the proposal right away when the panel turned auto-apply on, and says so", async () => {
       mocks.findFirst.mockResolvedValue(stored());
-      mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "edit", page: { id: "p1" } });
+      mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "edit", page: { id: "p1" }, appliedVersion: 5 });
       mocks.view.mockResolvedValue({ kind: "proposal", id: "prop1", status: "applied", autoApplied: true, undoable: true, pageId: "p1", changes: [] });
       const result = await runPageTool("propose_note_edit", edit, { ...ctx, autoApply: true, panelPageId: "p1" });
       expect(mocks.apply).toHaveBeenCalledWith("mine", "prop1", { auto: true });
       // 手動の適用と同じく、意味検索の索引を書き直す。
       expect(mocks.sync).toHaveBeenCalledWith("mine", ["p1"]);
       expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true });
-      // 続けて編集できるよう、適用したページの ID と今の版を返す。
-      expect(JSON.parse(result.content)).toMatchObject({ noteId: "p1", version: expect.any(Number) });
+      // 続けて編集できるよう、適用したページの ID と適用で書いた版を返す。
+      expect(JSON.parse(result.content)).toMatchObject({ noteId: "p1", version: 5 });
       expect(result.label).toBe("Applied edits to “Notes”");
       expect(result.events).toEqual([expect.objectContaining({ type: "notefable.proposal", status: "applied", autoApplied: true, undoable: true })]);
+    });
+
+    it("reports the version the apply wrote, not a later save by the user", async () => {
+      // 適用の後、結果を作る前に利用者が保存して版が 9 に進んだ。モデルに 9 を渡すと、古い内容での続きの編集が通ってしまう。
+      mocks.findFirst.mockResolvedValueOnce(stored()).mockResolvedValue({ ...stored(), version: 9 });
+      mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "edit", page: { id: "p1", version: 9 }, appliedVersion: 5 });
+      mocks.view.mockResolvedValue({ kind: "proposal", id: "prop1", status: "applied", autoApplied: true, undoable: true, appliedPageId: "p1", changes: [] });
+      const result = await runPageTool("propose_note_edit", edit, { ...ctx, autoApply: true, panelPageId: "p1" });
+      expect(JSON.parse(result.content)).toMatchObject({ noteId: "p1", version: 5 });
     });
 
     it("leaves the proposal for the user when auto-apply fails, and never applies without auto-apply", async () => {
@@ -563,9 +582,11 @@ describe("page tools", () => {
       mocks.findFirst.mockResolvedValue(stored());
       mocks.apply.mockRejectedValue(new Error("connection reset after commit"));
       mocks.view.mockResolvedValue({ kind: "proposal", id: "prop1", status: "applied", autoApplied: true, undoable: true, pageId: "p1", appliedPageId: "p1", changes: [] });
+      mocks.findProposal.mockResolvedValue({ appliedVersion: 5 });
       vi.spyOn(console, "error").mockImplementation(() => {});
       const result = await runPageTool("propose_note_edit", edit, { ...ctx, autoApply: true, panelPageId: "p1" });
-      expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true });
+      // 版は提案の行に記録した、適用で書いた版。
+      expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true, noteId: "p1", version: 5 });
       expect(result.events).toEqual([expect.objectContaining({ type: "notefable.proposal", status: "applied" })]);
       expect(mocks.sync).toHaveBeenCalledWith("mine", ["p1"]);
     });
@@ -641,6 +662,20 @@ describe("page tools", () => {
       const result = await runPageTool("read_file", { fileId: "img", fromChar: null }, ctx);
       expect(result.isError).toBeUndefined();
       expect(result.content).toContain("This is an image; it has no extracted text.");
+    });
+  });
+
+  describe("propose_slides_edit no-op", () => {
+    it("tells the model why nothing changed when restyle_deck kept a layout", async () => {
+      const deck = { format: 1, theme: { id: "simple", mode: "light" }, slides: [{ id: "s1", layout: "bullets", elements: [] }] };
+      mocks.findFirst.mockResolvedValue({ id: "deck", kind: "slides", title: "Deck", version: 2, blocks: [], updatedAt, canvas: { segments: [] } });
+      mocks.canvas.mockResolvedValue({ data: deck });
+      const nulls = { slideId: null, elementId: null, slideIds: null, afterSlideId: null, atStart: null, ref: null, title: null, body: null, notes: null, layout: null, hidden: null, transition: null, section: null, secondTitle: null, secondBody: null, secondNotes: null, secondLayout: null, themeId: null, themeMode: null, slideLayouts: null };
+      const result = await runPageTool("propose_slides_edit", {
+        noteId: "deck", version: 2, title: null,
+        operations: [{ ...nulls, op: "restyle_deck", slideLayouts: [{ slideId: "s1", layout: "imageText" }] }],
+      }, ctx);
+      expect(result).toMatchObject({ isError: true, content: expect.stringMatching(/^The edits change nothing\. restyle_deck kept the current layout of slide s1/) });
     });
   });
 

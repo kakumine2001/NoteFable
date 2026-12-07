@@ -14,7 +14,7 @@ export type PageAiLogEvent = {
   // 配列の長さなどの数だけ。
   counts?: Record<string, number>;
   model?: string;
-  // 想定外の失敗だけ：スタックの先頭の数行（1 行目のエラー文は除く）。
+  // 想定外の失敗だけ：スタックの先頭の数段の「ファイル:行」（エラー文や関数名は入れない）。
   frames?: string[];
 };
 
@@ -26,10 +26,28 @@ export function logPageAiEvent(event: PageAiLogEvent) {
   }
 }
 
-// スタックの「at …」の行だけを数行（1 行目はエラー文なので入れない）。
+// スタックの上から数段を「ファイル:行」だけにする。
+// エラー文は複数行のこともあり（Prisma のエラーがページの文を引用する、文中の行が「at 」で始まるなど）、
+// スタックの先頭に丸ごと入るので、エラー文より後ろだけを見る。エラー文が見つからなければ何も残さない。
+const FRAME_LINE = /^at\s.*?\(?([^()\s]+):(\d+):\d+\)?$/;
+
 export function stackFrames(error: unknown, limit = 4): string[] | undefined {
   if (!(error instanceof Error) || typeof error.stack !== "string") return undefined;
-  const frames = error.stack.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("at ")).slice(0, limit);
+  let rest = error.stack;
+  if (error.message) {
+    const end = rest.indexOf(error.message);
+    if (end < 0) return undefined;
+    rest = rest.slice(end + error.message.length);
+  }
+  const frames = rest.split("\n").slice(1)
+    .map((line) => FRAME_LINE.exec(line.trim()))
+    .filter((match): match is RegExpExecArray => Boolean(match))
+    .map((match) => {
+      const file = match[1].replace(/\\/g, "/");
+      const src = file.lastIndexOf("/src/");
+      return `${src >= 0 ? file.slice(src + 1) : file.split("/").pop()}:${match[2]}`;
+    })
+    .slice(0, limit);
   return frames.length ? frames : undefined;
 }
 

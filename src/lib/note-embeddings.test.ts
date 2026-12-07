@@ -260,6 +260,18 @@ describe("note-embeddings", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("reports semantic search as unavailable when the first backfill indexes nothing", async () => {
+    // 残りの古いノートが先に作る数以下（hasMore が false）でも、1 件も作れなければ意味の検索は行っていない。
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response("err", { status: 500 })) as unknown as typeof fetch;
+    mocks.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "n1" }]).mockResolvedValueOnce([{ id: "n1" }]);
+    mocks.notePageFindMany.mockResolvedValue([{ id: "n1", title: "装修", blocks: [{ id: "b1", type: "paragraph", content: [{ type: "text", text: "水电" }] }], version: 1 }]);
+    mocks.noteEmbeddingFindMany.mockResolvedValue([]);
+    const result = await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 10 });
+    expect(result).toEqual({ hits: [], hasMoreBackfill: false, unavailable: true });
+  });
+
   it("searches only the asked page kind and skips OpenAI when none of that kind is indexed", async () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-test");
     const fetchMock = vi.fn();

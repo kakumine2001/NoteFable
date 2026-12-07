@@ -44,6 +44,15 @@ describe("slide mark transfer", () => {
     expect(merged).toEqual({ type: "doc", content: [{ type: "bullet_list", content: [{ type: "list_item", content: [{ type: "paragraph", attrs: { align: null }, content: [text("Point", [red])] }] }] }] });
   });
 
+  it("keeps heading color and size from new Markdown on the unchanged start of the paragraph", () => {
+    const heading: RichMark[] = [{ type: "strong" }, { type: "color", attrs: { color: "heading" } }, { type: "size", attrs: { size: 42 } }];
+    const merged = transferUnwritableMarks(doc([text("Q4 Metrics")]), doc([text("Q4 Metrics Overview", heading)]));
+    expect(merged.content[0]).toEqual({ type: "paragraph", attrs: { align: null }, content: [text("Q4 Metrics Overview", heading)] });
+    // 新しい書式に無い種類だけ元から足す。
+    const underlined = transferUnwritableMarks(doc([text("Q4", [{ type: "underline" }, red])]), doc([text("Q4 more", heading)]));
+    expect(underlined.content[0]).toEqual({ type: "paragraph", attrs: { align: null }, content: [text("Q4", [...heading, { type: "underline" }]), text(" more", heading)] });
+  });
+
   it("never splits an emoji between two runs", () => {
     const before = doc([text("🎉", [red]), text(" party")]);
     const merged = transferUnwritableMarks(before, doc([text("🎉 parties")]));

@@ -199,7 +199,7 @@ export async function proposalView(userId: string, id: string): Promise<Proposal
 export type ProposalFailure = { ok: false; httpStatus: number; error: string; status?: ProposalStatus; pageId?: string; undoable?: boolean };
 
 export type ApplyResult =
-  | { ok: true; status: "applied"; kind: "edit" | "create"; page: unknown }
+  | { ok: true; status: "applied"; kind: "edit" | "create"; page: unknown; appliedVersion?: number }
   | ProposalFailure;
 
 export type UndoResult =
@@ -228,7 +228,7 @@ async function appliedResult(userId: string, row: Row): Promise<ApplyResult> {
   const pageId = row.appliedPageId ?? (row.kind === "EDIT" ? editPayload(row.payload, row.pageKind)?.pageId : null);
   const page = pageId ? await loadFullPage(userId, pageId) : null;
   if (!page) return fail(404, gone(row), finalState(row));
-  return { ok: true, status: "applied", kind: row.kind === "EDIT" ? "edit" : "create", page };
+  return { ok: true, status: "applied", kind: row.kind === "EDIT" ? "edit" : "create", page, ...(row.appliedVersion !== null ? { appliedVersion: row.appliedVersion } : {}) };
 }
 
 // 編集を書けなかった理由（ページが消えた・種類が違う・版が進んだ）。
@@ -293,16 +293,17 @@ export async function applyProposal(userId: string, id: string, { auto = false }
           throw new Conflict();
         }
         await tx.noteProposal.update({ where: { id }, data: { appliedPageId: current.id, appliedVersion: version + 1, revisionId } });
-        return current.id;
+        return { id: current.id, version: version + 1 };
       }
       const created = await adapter.createPage(tx, userId, content, create!.parentId ?? null);
       await tx.noteProposal.update({ where: { id }, data: { appliedPageId: created.id, appliedVersion: created.version } });
-      return created.id;
+      return { id: created.id, version: created.version };
     }, { timeout: 20_000 });
     if (!applied) return afterLostClaim();
-    const page = await loadFullPage(userId, applied);
-    if (!page) return fail(404, gone(row), { status: "applied", pageId: applied, undoable: true });
-    return { ok: true, status: "applied", kind: edit ? "edit" : "create", page };
+    const page = await loadFullPage(userId, applied.id);
+    if (!page) return fail(404, gone(row), { status: "applied", pageId: applied.id, undoable: true });
+    // appliedVersion は書き込んだ時の版（page は読み直した今の版で、その間に利用者が保存していれば先へ進んでいる）。
+    return { ok: true, status: "applied", kind: edit ? "edit" : "create", page, appliedVersion: applied.version };
   } catch (error) {
     if (error instanceof Conflict) return editConflict(userId, row, edit!.pageId);
     // 自動適用だけが通る（画面には出ない、モデルへの結果）。提案は待確認のまま残る。

@@ -472,6 +472,16 @@ describe("canvasTextAdapter slides read paging", () => {
     expect(result).not.toContain("- Slide 3 (id: s_2");
   });
 
+  it("keeps a selected later slide in full for every fromSlide", () => {
+    const missing: number[] = [];
+    for (let from = 2; from <= 60; from++) {
+      const result = adapter.read(page("slides", { data, fromSlide: from, focusIds: ["s_59"] }));
+      expect(result.length).toBeLessThanOrEqual(MAX_READ_CHARS);
+      if (!fullSlides(result).includes(60)) missing.push(from);
+    }
+    expect(missing).toEqual([]);
+  });
+
   it("ignores fromSlide on a deck that fits", () => {
     const small = { ...data, slides: slides.slice(0, 3) };
     expect(adapter.read(page("slides", { data: small, fromSlide: 2 }))).toBe(adapter.read(page("slides", { data: small })));

@@ -231,6 +231,32 @@ describe("Responses tool loop reliability and budget", () => {
     expect(lastOutput(request.mock.calls[1][0])).toContain("This was your last tool step");
   });
 
+  it("checks the deadline again after the tools ran, and wraps up when long tools used up the time", async () => {
+    const start = Date.now();
+    const request = vi.fn().mockResolvedValueOnce(roundWithCall(0)).mockResolvedValueOnce(finalRound());
+    const runTool = vi.fn(async () => {
+      vi.spyOn(Date, "now").mockReturnValue(start + 40_000);
+      return { content: "page", label: "Read" };
+    });
+    await events(await createResponsesToolStream({ body: body(), request, runTool, deadlineAt: start + 90_000 }));
+    expect(request.mock.calls[1][0].tool_choice).toBe("none");
+    expect(lastOutput(request.mock.calls[1][0])).toContain("This was your last tool step");
+  });
+
+  it("tells the caller which reasoning and searches of a failed try to drop before sending the round again", async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(sse([
+        { type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "Hmm" },
+        { type: "response.output_item.added", item: { id: "ws_1", type: "web_search_call", status: "in_progress" } },
+        { type: "error", error: { type: "server_error", message: "boom" } },
+      ]))
+      .mockResolvedValueOnce(finalRound());
+    const output = await events(await createResponsesToolStream({ body: body(), request }));
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(output.filter((event) => event.type === "notefable.discard_activity")).toEqual([{ type: "notefable.discard_activity", ids: ["rs_1:0", "ws_1"] }]);
+    expect(output.at(-1)).toMatchObject({ type: "response.completed" });
+  });
+
   it("adds up usage, requests, retries, web searches and tool outcomes for the answer log", async () => {
     const usage = (input: number, cached: number, output: number, reasoningTokens: number) => ({
       input_tokens: input, input_tokens_details: { cached_tokens: cached }, output_tokens: output, output_tokens_details: { reasoning_tokens: reasoningTokens },

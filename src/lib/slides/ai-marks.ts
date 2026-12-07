@@ -106,10 +106,11 @@ function alignParagraphs(oldTexts: string[], newTexts: string[]): number[] {
   return pairs;
 }
 
+// 新しい文字の書式はそのまま（Markdown の見出し `###` が付けた見出しの色・大きさも含む）にして、
+// 足りない種類の書けない書式だけを元から足す（見出しにした変わっていない前半が、後半と違う書式にならないように）。
 function withUnwritable(writable: RichMark[], source: RichMark[]): RichMark[] {
-  const kept = writable.filter((mark) => !isUnwritableMark(mark));
-  const added = source.filter((mark) => isUnwritableMark(mark) && !kept.some((other) => other.type === mark.type));
-  return [...kept, ...added];
+  const added = source.filter((mark) => isUnwritableMark(mark) && !writable.some((other) => other.type === mark.type));
+  return [...writable, ...added];
 }
 
 const sameUnwritable = (a: RichMark[], mark: RichMark) => a.some((other) => markKey(other) === markKey(mark));

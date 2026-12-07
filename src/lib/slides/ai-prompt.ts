@@ -287,11 +287,19 @@ function titleSimilarity(a: string, b: string) {
   return (2 * shared) / (gx.size + gy.size);
 }
 
-// 大綱の要点が本文にどれだけ出てくるか（0〜1：要点の 2 文字ずつのうち本文にある割合）。
-function pointsCoverage(points: readonly string[], body: string) {
-  const want = bigrams(normalizeTitle(points.join(" ")));
+// 3 文字ずつ（3 文字未満ならそのまま）。2 文字ずつだと英文の長い本文はたまたま要点の半分以上を含んでしまうので、本文との比べには
+// こちらを使う。
+function trigrams(text: string): Set<string> {
+  const chars = [...text];
+  const grams = new Set<string>();
+  if (chars.length && chars.length < 3) grams.add(text);
+  for (let i = 0; i + 2 < chars.length; i++) grams.add(chars[i] + chars[i + 1] + chars[i + 2]);
+  return grams;
+}
+
+// 大綱の要点が本文にどれだけ出てくるか（0〜1：要点の 3 文字ずつ want のうち本文の 3 文字ずつ have にある割合）。
+function gramsCoverage(want: Set<string>, have: Set<string>) {
   if (!want.size) return 0;
-  const have = bigrams(normalizeTitle(body));
   let found = 0;
   for (const gram of want) if (have.has(gram)) found += 1;
   return found / want.size;
@@ -299,6 +307,34 @@ function pointsCoverage(points: readonly string[], body: string) {
 
 // 対応を確かなものとみなす点数（題名がほぼ同じか、題名が近く本文が要点をなぞっている）。
 const ANCHOR_SCORE = 0.6;
+// 題名が言い換え・翻訳されていても、本文が要点をほぼそのままなぞっていれば確かな対応とみなす割合。要点が短すぎると
+// たまたま重なるので、要点の 3 文字ずつが COVERAGE_ANCHOR_GRAMS 個以上のときだけ。
+const COVERAGE_ANCHOR = 0.8;
+const COVERAGE_ANCHOR_GRAMS = 6;
+// 確かな対応の間で数が違うとき、組むのに要る最低の点数。手がかりの無い塊は組まず、その枚は読めなかった枚にする
+// （もう 1 回書いてもらう）。
+const MIN_PAIR_SCORE = 0.4;
+
+// 順序を保つ対応（重みつきの最長共通部分列）。weight が null の組は使わず、点数の合計がいちばん高い組み方を返す。
+function matchInOrder(rows: readonly number[], cols: readonly number[], weight: (i: number, j: number) => number | null): [number, number][] {
+  const best = Array.from({ length: rows.length + 1 }, () => new Array<number>(cols.length + 1).fill(0));
+  for (let a = 1; a <= rows.length; a++) {
+    for (let b = 1; b <= cols.length; b++) {
+      const w = weight(rows[a - 1], cols[b - 1]);
+      best[a][b] = Math.max(best[a - 1][b], best[a][b - 1], w === null ? -Infinity : best[a - 1][b - 1] + w);
+    }
+  }
+  const pairs: [number, number][] = [];
+  for (let a = rows.length, b = cols.length; a > 0 && b > 0;) {
+    const w = weight(rows[a - 1], cols[b - 1]);
+    if (w !== null && best[a][b] === best[a - 1][b - 1] + w) {
+      pairs.unshift([rows[a - 1], cols[b - 1]]);
+      a--; b--;
+    } else if (best[a][b] === best[a - 1][b]) a--;
+    else b--;
+  }
+  return pairs;
+}
 // 大綱の枚のうち、返答から読めた割合がこれ未満なら失敗にする（残りを要点だけで埋めると、ほとんどが下書きになる）。
 export const MIN_PARSED_SHARE = 0.6;
 
@@ -314,65 +350,39 @@ export type DeckReplyParse = {
   ended: boolean;
 };
 
-// 全部の返事を大綱に合わせて読む。題名（と本文が要点をなぞる度合い）で順序を保って対応を取り、確かな対応の間は数が同じときだけ位置で
-// 組む（ずれたまま題名と本文を組まない）。大綱に無い塊は捨て、読めなかった枚は要点で埋める。
+// 全部の返事を大綱に合わせて読む。題名（と本文が要点をなぞる度合い）で順序を保って確かな対応（錨）を取り、錨の間は数が同じときだけ
+// 位置で組む。数が違うときは順序を保ったまま MIN_PAIR_SCORE 以上の組だけを組む（ずれたまま題名と本文を組まない）。
+// 大綱に無い塊は捨て、読めなかった枚は要点で埋める。
 // 読めた枚が minShare（既定 6 割）未満なら null（読めなかった枚を書き直してもらってから判断するときは 0 を渡す）。
 export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { generateImages?: boolean; minShare?: number }): DeckReplyParse | null {
   const { blocks, ended } = deckBlocks(raw);
   const planned = outline.slides.slice(0, MAX_OUTLINE_SLIDES);
   if (!blocks.length || !planned.length) return null;
   const bodies = blocks.map((block) => trimLines(block.body).join("\n"));
-  const score = planned.map((slide) => blocks.map((block, j) => titleSimilarity(slide.title, block.title) + 0.5 * pointsCoverage(slide.points, bodies[j])));
+  const bodyGrams = bodies.map((body) => trigrams(normalizeTitle(body)));
+  const pointGrams = planned.map((slide) => trigrams(normalizeTitle(slide.points.join(" "))));
+  const coverage = planned.map((_, i) => bodyGrams.map((have) => gramsCoverage(pointGrams[i], have)));
+  const score = planned.map((slide, i) => blocks.map((block, j) => titleSimilarity(slide.title, block.title) + 0.5 * coverage[i][j]));
+  const anchored = (i: number, j: number) =>
+    score[i][j] >= ANCHOR_SCORE || (pointGrams[i].size >= COVERAGE_ANCHOR_GRAMS && coverage[i][j] >= COVERAGE_ANCHOR);
 
-  // 順序を保つ対応（重みつきの最長共通部分列）。確かな対応だけを錨にする。
+  // 順序を保つ対応のうち、確かな対応だけを錨にする。
   const rows = planned.length;
   const cols = blocks.length;
-  const best = Array.from({ length: rows + 1 }, () => new Array<number>(cols + 1).fill(0));
-  for (let i = 1; i <= rows; i++) {
-    for (let j = 1; j <= cols; j++) {
-      const pair = score[i - 1][j - 1] >= ANCHOR_SCORE ? best[i - 1][j - 1] + score[i - 1][j - 1] : -Infinity;
-      best[i][j] = Math.max(best[i - 1][j], best[i][j - 1], pair);
-    }
-  }
-  const anchors: [number, number][] = [];
-  for (let i = rows, j = cols; i > 0 && j > 0;) {
-    if (score[i - 1][j - 1] >= ANCHOR_SCORE && best[i][j] === best[i - 1][j - 1] + score[i - 1][j - 1]) {
-      anchors.unshift([i - 1, j - 1]);
-      i--; j--;
-    } else if (best[i][j] === best[i - 1][j]) i--;
-    else j--;
-  }
+  const anchors = matchInOrder(range(0, rows), range(0, cols), (i, j) => (anchored(i, j) ? score[i][j] : null));
 
-  // 錨の間（とその前後）の残り。数が同じなら位置で組む。違えば、点数の合計がいちばん高いずらし方で短い方の数だけ組む
-  // （同点なら、先頭の隙間は前の余りを、ほかは後ろの余りを捨てる：表紙は前に、まとめや質疑は後ろに足されやすい）。
+  // 錨の間（とその前後）の残り。数が同じなら位置で組む。違えば、順序を保ったまま点数が MIN_PAIR_SCORE 以上の組だけを、
+  // 合計がいちばん高くなるように組む（手がかりの無い塊は組まず、組めなかった枚は読めなかった枚としてもう 1 回書いてもらう）。
   const pairs = new Map<number, number>(anchors);
   const bounds: [number, number][] = [[-1, -1], ...anchors, [rows, cols]];
   for (let k = 0; k + 1 < bounds.length; k++) {
     const outlineGap = range(bounds[k][0] + 1, bounds[k + 1][0]);
     const blockGap = range(bounds[k][1] + 1, bounds[k + 1][1]);
-    const count = Math.min(outlineGap.length, blockGap.length);
-    if (!count) continue;
-    const longer = Math.max(outlineGap.length, blockGap.length);
-    const leading = k === 0 && anchors.length > 0;
-    let bestShift = leading ? longer - count : 0;
-    let bestTotal = -1;
-    for (let shift = 0; shift <= longer - count; shift++) {
-      let total = 0;
-      for (let t = 0; t < count; t++) {
-        const i = outlineGap.length > count ? outlineGap[shift + t] : outlineGap[t];
-        const j = blockGap.length > count ? blockGap[shift + t] : blockGap[t];
-        total += score[i][j];
-      }
-      if (total > bestTotal + 1e-9 || (Math.abs(total - bestTotal) <= 1e-9 && leading)) {
-        bestTotal = total;
-        bestShift = shift;
-      }
-    }
-    for (let t = 0; t < count; t++) {
-      const i = outlineGap.length > count ? outlineGap[bestShift + t] : outlineGap[t];
-      const j = blockGap.length > count ? blockGap[bestShift + t] : blockGap[t];
-      pairs.set(i, j);
-    }
+    if (!outlineGap.length || !blockGap.length) continue;
+    const gapPairs = outlineGap.length === blockGap.length
+      ? outlineGap.map((i, t): [number, number] => [i, blockGap[t]])
+      : matchInOrder(outlineGap, blockGap, (i, j) => (score[i][j] >= MIN_PAIR_SCORE ? score[i][j] : null));
+    for (const [i, j] of gapPairs) pairs.set(i, j);
   }
 
   if (pairs.size < Math.ceil(planned.length * (options?.minShare ?? MIN_PARSED_SHARE))) return null;

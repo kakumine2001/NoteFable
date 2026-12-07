@@ -1,5 +1,5 @@
 import { isEmojiIcon } from "@/lib/emoji-icon";
-import { validateCanvasPage } from "@/lib/canvas-document";
+import { assertCanvasFilesOwner, validateCanvasPage } from "@/lib/canvas-document";
 import { createAttachmentResolver } from "@/lib/note-attachments";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
@@ -48,7 +48,7 @@ const IMAGE_PROMPT_FIELD = `For update_slide, add_slide, set_layout and new slid
 const SLIDES_CREATE_TOOL = {
   name: "propose_slides_create",
   description:
-    `Propose a brand-new slide deck in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees a visual preview and must approve it, so never say the slide deck was created unless the tool result says it was applied. Never output pixel coordinates; layout and pagination are computed automatically on the server. Pass up to ${MAX_AI_CREATE_SLIDES} entries in \`slides\`; each entry becomes one slide (plus automatic continuation slides if body content overflows; put a cover slide first with layout="title" if desired). \`body\` supports Markdown (bullets, numbered lists, code blocks, LaTeX math $...$ / $...$, and GFM tables). ${TEXT_FORMAT} ${IMAGES} ${FIT_RULES} Where title and body go on each layout: ${LAYOUT_ROLES}. \`theme\` picks one of the 8 built-in themes (${THEME_NAMES}) and mode ("light" or "dark"). \`icon\` is a single emoji or null; \`parentId\` puts the deck inside another page or null for top-level.`,
+    `Propose a brand-new slide deck in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees a visual preview and must approve it, so never say the slide deck was created unless the tool result says it was applied. Never output pixel coordinates; layout and pagination are computed automatically on the server. Pass up to ${MAX_AI_CREATE_SLIDES} entries in \`slides\`; each entry becomes one slide (plus automatic continuation slides if body content overflows; put a cover slide first with layout="title" if desired). \`body\` supports Markdown (bullets, numbered lists, code blocks, LaTeX math $...$ / $$...$$, and GFM tables). ${TEXT_FORMAT} ${IMAGES} ${FIT_RULES} Where title and body go on each layout: ${LAYOUT_ROLES}. \`theme\` picks one of the 8 built-in themes (${THEME_NAMES}) and mode ("light" or "dark"). \`icon\` is a single emoji or null; \`parentId\` puts the deck inside another page or null for top-level.`,
   parameters: {
     type: "object",
     properties: {
@@ -251,6 +251,7 @@ export const slidesAdapter: PageAdapter = {
           const requestedTitle = typeof value.title === "string" ? value.title.trim() : "";
           const nextTitle = requestedTitle || page.title;
           const checked = validateCanvasPage("slides", { title: nextTitle, icon: null, data: result.data });
+          assertCanvasFilesOwner(checked, ctx.userId);
           const renamed = checked.title !== page.title;
           return {
             ...(renamed ? { title: { before: page.title, after: checked.title } } : {}),
@@ -307,6 +308,7 @@ export const slidesAdapter: PageAdapter = {
             slides: slides as CreateSlideInput[],
           });
           const checked = validateCanvasPage("slides", { title, icon, data: built.data });
+          assertCanvasFilesOwner(checked, ctx.userId);
           const pendingImages = pendingSlideImageTasks(built.deck).length;
           return {
             title: checked.title,

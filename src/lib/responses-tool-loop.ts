@@ -3,6 +3,7 @@ import {
   toResponsesToolOutput, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { closeQuietly, consumeSseData } from "@/lib/sse";
+import { DISCARD_ACTIVITY_EVENT, retryableActivityId } from "@/lib/chat-activity";
 import { msg } from "@/lib/i18n/translate";
 import { addResponsesUsage, failureKind, noteRequestId, type AnswerStats } from "@/lib/answer-stats";
 import {
@@ -81,6 +82,8 @@ export async function createResponsesToolStream({
             got = { items: [] };
             // このラウンドで本文・出典を画面へ流したか。流したあとの失敗は送り直さない（同じ文が 2 度出るため）。
             let visible = false;
+            // この試行で流した推論・検索の途中経過の ID。送り直すときは、呼び出し側に保存から外させる（重複して残らないように）。
+            const shown = new Set<string>();
             const reader = upstream.getReader();
             const decoder = new TextDecoder();
             let buffer = "";
@@ -108,6 +111,8 @@ export async function createResponsesToolStream({
                   separateNextText = false;
                   answered = true;
                 }
+                const activityId = retryableActivityId(event as Parameters<typeof retryableActivityId>[0]);
+                if (activityId) shown.add(activityId);
                 controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
               }
             };
@@ -138,6 +143,7 @@ export async function createResponsesToolStream({
               const retry = !visible && failure.retryable && roundRetries < MAX_ROUND_RETRIES && hasTimeForRetry(deadlineAt, UPSTREAM_RETRY.roundBackoffMs);
               logUpstreamError(failure, { phase: "stream", round, retried: retry });
               if (!retry) throw failure;
+              if (shown.size) send({ type: DISCARD_ACTIVITY_EVENT, ids: [...shown] });
               roundRetries += 1;
               if (stats) stats.retries += 1;
               await sleepUnlessAborted(UPSTREAM_RETRY.roundBackoffMs * roundRetries, abort.signal);
@@ -166,9 +172,11 @@ export async function createResponsesToolStream({
           if (!runTool) throw new Error(msg("The model requested an unavailable tool. Please retry."));
           // ツールなしのまとめでもまだツールを求めた：結果をモデルに見せられないので実行しない（文脈も保存しない）。
           if (finalRequest || round >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
-          const wrapUp = round >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
-          const runs = withBudgetNote(await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools }), { round, wrapUp });
+          const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
           if (abort.signal.aborted) return closeQuietly(controller);
+          // 期限はツールを実行したあとに見る（長いツールのあとに通常の要求を始めると、期限で切られるため）。
+          const wrapUp = round >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
+          const runs = withBudgetNote(ran, { round, wrapUp });
           const results = runs.map((run, index) => ({ type: "function_call_output", call_id: calls[index].id, output: toResponsesToolOutput(run) }));
           // 再送時に function_call だけが残らないよう、コンテキストにも結果を組で入れる。保存する文脈には予覧の画像を残さない（本文だけ）。
           context?.push(...runs.map((run, index) => ({ type: "function_call_output", call_id: calls[index].id, output: storedToolText(run) })));

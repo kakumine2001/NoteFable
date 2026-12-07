@@ -384,6 +384,8 @@ describe("Claude stream reliability and budget", () => {
     expect(output.filter((event) => event.type === "error")).toEqual([]);
     // 送り直した回の推論の要約は、別の ID で出す（前の分に続けない）。
     expect([...new Set(output.filter((event) => event.item_id).map((event) => event.item_id))]).toEqual(["claude-thinking-0-0", "claude-thinking-0-2-0"]);
+    // 失敗した試行の推論は、保存する途中経過から外すよう呼び出し側に知らせる。
+    expect(output.filter((event) => event.type === "notefable.discard_activity")).toEqual([{ type: "notefable.discard_activity", ids: ["claude-thinking-0-0:0"] }]);
     expect(output.at(-1)).toEqual({ type: "response.completed" });
   });
 
@@ -487,6 +489,19 @@ describe("Claude stream reliability and budget", () => {
     vi.stubGlobal("fetch", fetchMock);
     await streamEvents(await createAnthropicStream(toolRequest(), undefined, readTool(), undefined, { deadlineAt: Date.now() + 30_000 }));
     expect(bodies(fetchMock)[1].tool_choice).toEqual({ type: "none" });
+  });
+
+  it("checks the deadline again after the tools ran, and wraps up when long tools used up the time", async () => {
+    const start = Date.now();
+    const fetchMock = vi.fn().mockResolvedValueOnce(callTurn(0)).mockResolvedValueOnce(textTurn("Done."));
+    vi.stubGlobal("fetch", fetchMock);
+    const runTool = vi.fn(async () => {
+      vi.spyOn(Date, "now").mockReturnValue(start + 40_000);
+      return { content: "page", label: "Read" };
+    });
+    await streamEvents(await createAnthropicStream(toolRequest(), undefined, runTool, undefined, { deadlineAt: start + 90_000 }));
+    expect(bodies(fetchMock)[1].tool_choice).toEqual({ type: "none" });
+    expect(lastResult(bodies(fetchMock)[1])).toContain("This was your last tool step");
   });
 
   it("completes an answer that only made a proposal, leaving the empty-answer rule to the chat route", async () => {

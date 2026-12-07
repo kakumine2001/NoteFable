@@ -48,10 +48,11 @@ export async function loadProposalFacts(userId: string, sessionId: string, messa
     WHERE p."userId" = ${userId}
       AND p."sessionId" = ${sessionId}
       AND p."messageId" IN (${Prisma.join([...messageIds])})
-    ORDER BY p."createdAt" ASC, p."id" ASC
+    ORDER BY p."createdAt" DESC, p."id" DESC
     LIMIT ${MAX_FACTS}
   `);
-  return rows.flatMap((row): ProposalFact[] => {
+  // 長い会話で上限を超えたときは新しい提案を残す（今回の発言の末尾の状態と、直近の注記に要るのは新しい方）。返すのは古い順。
+  return rows.reverse().flatMap((row): ProposalFact[] => {
     if (typeof row.id !== "string" || typeof row.messageId !== "string") return [];
     if (!KINDS.has(row.kind as string) || !STATUSES.has(row.status as ProposalStatus) || !PAGE_KINDS.has(row.pageKind as PageKind)) return [];
     return [{

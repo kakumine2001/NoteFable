@@ -61,7 +61,7 @@ const LIST_TOOL: ToolDefinition = {
 
 const READ_TOOL: ToolDefinition = {
   name: "read_note",
-  description: `Read one of the user's pages in their NoteFable Workspace. Use an ID returned by search_notes or list_pages. Shows the page kind, version and project. A note comes back as Markdown where every block starts with its number like [3]; propose_note_edit refers to blocks by these numbers and needs the version shown here. A whiteboard comes back with its frames, elements (with IDs, types, text, groups, page links) and arrow/line connections; a slide deck comes back with its theme, sections, slides (with stable slide IDs, layouts, elements with IDs/roles, tables, image descriptions and speaker notes). One read returns about ${MAX_READ_CHARS.toLocaleString("en-US")} characters; when a page is longer, the end of the result says exactly how to read the rest. For a slide deck, fromSlide reads full slides from that slide number on, and ids reads the listed slides first; for a whiteboard, ids reads the listed frames or elements first. Pass null for both to read from the start.`,
+  description: `Read one of the user's pages in their NoteFable Workspace. Use an ID returned by search_notes or list_pages. Shows the page kind, version and project. A note comes back as Markdown where every block starts with its number like [3]; propose_note_edit refers to blocks by these numbers and needs the version shown here. A whiteboard comes back with its frames, elements (with IDs, types, text, groups, page links) and arrow/line connections; a slide deck comes back with its theme, sections, slides (with stable slide IDs, layouts, elements with IDs/roles, tables, image descriptions and speaker notes). One read returns about ${MAX_READ_CHARS.toLocaleString("en-US")} characters; when a slide deck or whiteboard is longer, the end of the result says exactly how to read the rest (a longer note is cut off at the limit). For a slide deck, fromSlide reads full slides from that slide number on, and ids reads the listed slides first; for a whiteboard, ids reads the listed frames or elements first. Pass null for both to read from the start.`,
   parameters: {
     type: "object",
     properties: {
@@ -349,7 +349,7 @@ async function readPage(userId: string, pageId: string, options: ReadOptions = {
   if (options.focusIds?.length) page.focusIds = options.focusIds;
   if (options.fromSlide !== undefined) page.fromSlide = options.fromSlide;
   const body = adapter.read(page);
-  const content = body.length > MAX_READ_CHARS ? `${body.slice(0, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
+  const content = body.length > MAX_READ_CHARS ? `${safeSlice(body, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = adapter.readNote?.(page);
   const projectLine = page.projectName ? `project: ${JSON.stringify(safeSlice(page.projectName, 80))}\n${page.projectId ? `projectId: ${page.projectId}\n` : ""}` : "";
   return {
@@ -457,7 +457,9 @@ async function saveAndMaybeApply(
     const latest = await proposalView(ctx.userId, view.id).catch(() => null);
     if (latest?.status !== "applied") return null;
     if (latest.appliedPageId) scheduleNoteEmbeddingSync(ctx.userId, [latest.appliedPageId]);
-    return { view: latest, applied: true as const };
+    // 書き込んだ時の版は提案の行に記録してある（読めなければ版を返さず、モデルに read_note で読み直させる）。
+    const row = await prisma.noteProposal.findFirst({ where: { id: view.id, userId: ctx.userId }, select: { appliedVersion: true } }).catch(() => null);
+    return { view: latest, applied: true as const, appliedVersion: row?.appliedVersion ?? undefined };
   };
   let result: Awaited<ReturnType<typeof applyProposal>>;
   try {
@@ -472,7 +474,7 @@ async function saveAndMaybeApply(
   if (typeof pageId === "string") scheduleNoteEmbeddingSync(ctx.userId, [pageId]);
   // 読み直せなくても、適用した結果をカードに出す（待確認のまま出すと、適用・破棄のボタンが出て、開いた編集も読み直されない）。
   const applied: ProposalView = { ...view, status: "applied", autoApplied: true, undoable: true, ...(typeof pageId === "string" ? { appliedPageId: pageId } : {}) };
-  return { view: (await proposalView(ctx.userId, view.id).catch(() => null)) ?? applied, applied: true as const };
+  return { view: (await proposalView(ctx.userId, view.id).catch(() => null)) ?? applied, applied: true as const, appliedVersion: result.appliedVersion };
 }
 
 function proposalResult(kind: "edit" | "create", outcome: { applied: boolean; failure?: string }) {
@@ -493,12 +495,13 @@ function proposalResult(kind: "edit" | "create", outcome: { applied: boolean; fa
   });
 }
 
-// アダプターの要約（draft.summary：新しいスライドの ID・枚数・注意など）と、適用したページの ID・今の版を、結果の JSON に欄として足す。
+// アダプターの要約（draft.summary：新しいスライドの ID・枚数・注意など）と、適用したページの ID・適用で書いた版を、結果の JSON に欄として足す。
 // モデルが同じ答えの中で、正しい ID と版で続けて操作できるように（自動適用の後は版が進む）。proposalResult の文はそのまま残す。
+// 版はページを読み直さず、適用が書いた版（appliedVersion）を使う。その後に利用者が保存していれば、続けた編集は版の確認で止まる。
 // 待確認の提案の要約にある ID は、利用者が適用するまでページに無い。そう書き添えて、同じ答えの続きの操作に使わせない。
 const PENDING_RESULT_NOTE = "This result describes the proposal: IDs in it exist on the page only after the user applies it, so do not use them in other edits now.";
-async function withResultDetails(ctx: ToolContext, content: string, summary: Record<string, unknown> | undefined, applied: boolean, appliedPageId: string | null | undefined): Promise<string> {
-  const pageId = applied ? appliedPageId : null;
+function withResultDetails(content: string, summary: Record<string, unknown> | undefined, outcome: { applied: boolean; appliedVersion?: number }, appliedPageId: string | null | undefined): string {
+  const pageId = outcome.applied ? appliedPageId : null;
   if (!summary && !pageId) return content;
   let result: Record<string, unknown>;
   try {
@@ -507,13 +510,12 @@ async function withResultDetails(ctx: ToolContext, content: string, summary: Rec
     return content;
   }
   if (pageId) {
-    const page = await prisma.notePage.findFirst({ where: { id: pageId, userId: ctx.userId, deletedAt: null }, select: { version: true } }).catch(() => null);
     result.noteId = pageId;
-    if (typeof page?.version === "number") result.version = page.version;
+    if (typeof outcome.appliedVersion === "number") result.version = outcome.appliedVersion;
   }
   if (summary) {
     result.result = summary;
-    if (!applied) result.resultNote = PENDING_RESULT_NOTE;
+    if (!outcome.applied) result.resultNote = PENDING_RESULT_NOTE;
   }
   return JSON.stringify(result);
 }
@@ -542,7 +544,9 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   const draft = await adapter.edit!.propose(ctx, page, value);
   if (draft.unchanged) {
     if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
-    return toolError("The edits change nothing.");
+    // 何も変わらなかった理由（restyle_deck が収まらない版式を見送った等）の注意は、モデルが直せるように添える。
+    const warnings = Array.isArray(draft.summary?.warnings) ? draft.summary.warnings.filter((item): item is string => typeof item === "string") : [];
+    return toolError(["The edits change nothing.", ...warnings].join(" "));
   }
   // 自動適用は、AI パネルのページそのもので、ロックしていないときだけ。ほかのページ・ロックしたページは待確認の提案のまま。
   const own = Boolean(ctx.autoApply && ctx.panelPageId === page.id);
@@ -552,7 +556,7 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
     : undefined;
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped);
   return {
-    content: await withResultDetails(ctx, proposalResult("edit", outcome), draft.summary, outcome.applied, page.id),
+    content: withResultDetails(proposalResult("edit", outcome), draft.summary, outcome, page.id),
     label: outcome.applied ? fmt("Applied edits to “{title}”", { title: page.title }) : fmt("Proposed edits to “{title}”", { title: page.title }),
     events: [{ ...outcome.view, type: "notefable.proposal" }],
   };
@@ -594,7 +598,7 @@ async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext)
   const apply = direct || Boolean(ctx.autoApply && autoAllowed);
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "CREATE", pageKind: adapter.kind, draft, parentTitle: parent?.title }), draft.copiedFiles, apply, skipped);
   return {
-    content: await withResultDetails(ctx, proposalResult("create", outcome), draft.summary, outcome.applied, outcome.view.appliedPageId),
+    content: withResultDetails(proposalResult("create", outcome), draft.summary, outcome, outcome.view.appliedPageId),
     label: outcome.applied ? fmt("Created page “{title}”", { title: draft.title })
       : adapter.kind === "note" ? fmt("Proposed new note “{title}”", { title: draft.title }) : fmt("Proposed new page “{title}”", { title: draft.title }),
     events: [{ ...outcome.view, type: "notefable.create_proposal" }],

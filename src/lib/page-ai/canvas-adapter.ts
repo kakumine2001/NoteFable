@@ -920,10 +920,13 @@ export function readSlides(page: AdapterPage, budget: number): string {
   const skippedEntries = slideEntries.filter((entry) => entry.index < start && !entry.focused);
   const candidateEntries = start > 0 ? slideEntries.filter((entry) => entry.index >= start || entry.focused) : slideEntries;
   const fullLength = metaHeader.length + candidateEntries.reduce((sum, entry) => sum + 2 + entry.block.length, 0);
-  const overBudget = fullLength > budget;
+  const largeIndexReserve = Math.min(2400, Math.max(noticeReserve, Math.floor(budget * 0.14)));
+  // fromSlide で前を飛ばしたときは索引枠が必ず要るので、その枠を除いた残りに収まるかで判定する
+  // （収まらないのに選択スライドを優先しないと、選んだスライドが索引側へ追い出される）。
+  const overBudget = fullLength > budget - (skippedEntries.length > 0 ? largeIndexReserve : 0);
   // 20,000 文字を超える大きなデッキ（と fromSlide で前を飛ばしたとき）は、省略されたスライドの安定 ID 一覧を残すための枠を先に確保する。
   // 先に確保してから選択スライドに配分することで、索引枠によって選択済みスライドが追い出されるのを防ぐ。
-  const indexReserve = overBudget || skippedEntries.length > 0 ? Math.min(2400, Math.max(noticeReserve, Math.floor(budget * 0.14))) : noticeReserve;
+  const indexReserve = overBudget || skippedEntries.length > 0 ? largeIndexReserve : noticeReserve;
   const focusedEntries = candidateEntries.filter((entry) => entry.focused);
   const unfocusedEntries = candidateEntries.filter((entry) => !entry.focused);
   const focusedReserve = unfocusedEntries.length > 0 || skippedEntries.length > 0 ? indexReserve : noticeReserve;

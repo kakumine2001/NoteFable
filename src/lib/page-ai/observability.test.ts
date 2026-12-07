@@ -45,8 +45,21 @@ describe("page AI observability", () => {
     const error = new TypeError("secret page text");
     const frames = stackFrames(error);
     expect(frames?.length).toBeGreaterThan(0);
-    expect(frames!.every((line) => line.startsWith("at "))).toBe(true);
+    expect(frames![0]).toMatch(/^src\/lib\/page-ai\/observability\.test\.ts:\d+$/);
+    expect(frames!.every((line) => /^[^\s()]+:\d+$/.test(line))).toBe(true);
     expect(frames!.join("\n")).not.toContain("secret page text");
     expect(stackFrames("nope")).toBeUndefined();
+  });
+
+  it("skips the lines of a multi-line error message, even ones that look like frames", () => {
+    const error = new Error("Invalid input\n  at 3pm discuss salary with Alice\n  at notes (salary-alice.txt:12:3)");
+    const frames = stackFrames(error);
+    expect(frames?.length).toBeGreaterThan(0);
+    expect(frames![0]).toMatch(/^src\/lib\/page-ai\/observability\.test\.ts:\d+$/);
+    expect(frames!.join("\n")).not.toMatch(/salary|Alice|3pm/);
+    // スタックがエラー文を含まない形に書き換えられていたら、何も残さない。
+    const rewritten = new Error("private text");
+    rewritten.stack = "Error: something else\n    at private text (x.ts:1:2)";
+    expect(stackFrames(rewritten)).toBeUndefined();
   });
 });
