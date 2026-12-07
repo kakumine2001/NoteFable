@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   updateManyMessages: vi.fn(),
   fetch: vi.fn(),
   loadProjectContext: vi.fn(),
+  loadProjectInstructions: vi.fn(),
   liveOwnedNoteIds: vi.fn(),
   loadAttachedNotesContext: vi.fn(),
 }));
@@ -25,8 +26,8 @@ vi.mock("@/lib/files", () => ({
   validateAttachmentFiles: () => {},
   validateMultipartRequestSize: () => {},
 }));
-vi.mock("@/lib/chat-history", () => ({ buildHistoryInput: async () => [] }));
-vi.mock("@/lib/chat-project-context", async (importOriginal) => ({ ...await importOriginal<object>(), loadProjectContext: mocks.loadProjectContext }));
+vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: async () => [] }));
+vi.mock("@/lib/chat-project-context", async (importOriginal) => ({ ...await importOriginal<object>(), loadProjectContext: mocks.loadProjectContext, loadProjectInstructions: mocks.loadProjectInstructions }));
 vi.mock("@/lib/chat-attached-notes", async (importOriginal) => ({
   ...await importOriginal<object>(),
   liveOwnedNoteIds: mocks.liveOwnedNoteIds,
@@ -269,5 +270,56 @@ describe("chat requests made from inside a note", () => {
     const editInstructions = JSON.parse(mocks.fetch.mock.calls[0][1].body).instructions as string;
     expect(editInstructions).toContain('In the attached whiteboard "Architecture" (noteId: board1)');
     expect(editInstructions).toContain(`selected these elements (their IDs as shown by read_note): ${JSON.stringify(["arrow_1", "box_2"])}`);
+  });
+});
+
+describe("project instructions in a page's AI panel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+    mocks.findMessages.mockResolvedValue([]);
+    mocks.findFirstMessage.mockResolvedValue(null);
+    mocks.createSession.mockImplementation(async ({ data }: { data: { noteId?: string } }) => ({ id: "session", title: "Test", noteId: data.noteId ?? null }));
+    mocks.findSession.mockResolvedValue({ id: "session", title: "Existing chat" });
+    mocks.liveOwnedNoteIds.mockResolvedValue([]);
+    mocks.loadAttachedNotesContext.mockResolvedValue([]);
+  });
+
+  const prompt = () => JSON.parse(mocks.fetch.mock.calls[0][1].body).instructions as string;
+
+  it("adds only the instructions of the project the page belongs to", async () => {
+    mocks.findNote.mockResolvedValue({ id: "note1", title: "Draft", kind: "note", projectId: "p1" });
+    mocks.loadProjectInstructions.mockResolvedValue({ projectId: "p1", projectName: "Mail", instructions: "Answer in Japanese.", notes: [], forPage: true });
+    await send({ noteId: "note1" });
+    expect(mocks.findNote.mock.calls[0][0].select).toMatchObject({ projectId: true });
+    expect(mocks.loadProjectInstructions).toHaveBeenCalledWith("user", "p1");
+    expect(mocks.loadProjectContext).not.toHaveBeenCalled();
+    expect(prompt()).toContain("The page this chat is about belongs to the user's project \"Mail\".");
+    expect(prompt()).toContain("=== Project instructions ===\nAnswer in Japanese.\n=== End of project instructions ===");
+    expect(prompt()).not.toContain("Reference page");
+  });
+
+  it("keeps the instructions when the panel chat is continued from Chats outside any project", async () => {
+    mocks.findSession.mockResolvedValue({ id: "session", title: "Existing chat", noteId: "note1" });
+    mocks.findNote.mockResolvedValue({ id: "note1", title: "Draft", kind: "note", projectId: "p1" });
+    mocks.loadProjectInstructions.mockResolvedValue({ projectId: "p1", projectName: "Mail", instructions: "Be brief.", notes: [], forPage: true });
+    await send({ sessionId: "session" });
+    expect(mocks.loadProjectInstructions).toHaveBeenCalledWith("user", "p1");
+    expect(prompt()).toContain("Be brief.");
+  });
+
+  it("adds nothing for a page outside any project, and carries on when loading fails", async () => {
+    mocks.findNote.mockResolvedValue({ id: "note1", title: "Draft", kind: "note", projectId: null });
+    await send({ noteId: "note1" });
+    expect(mocks.loadProjectInstructions).not.toHaveBeenCalled();
+    mocks.fetch.mockClear();
+    mocks.findNote.mockResolvedValue({ id: "note1", title: "Draft", kind: "note", projectId: "p1" });
+    mocks.loadProjectInstructions.mockRejectedValue(new Error("db down"));
+    const response = await send({ noteId: "note1" });
+    expect(response.status).toBe(200);
+    expect(prompt()).not.toContain("Project instructions");
   });
 });

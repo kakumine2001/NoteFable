@@ -1,0 +1,172 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  UPSTREAM_ERROR_SENTENCES, UpstreamError, fetchUpstream, hasTimeForRetry, parseStreamEvent, sleepUnlessAborted,
+  upstreamNetworkError, upstreamStreamError,
+} from "./upstream-fetch";
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+const ok = () => new Response("data: {}\n\n", { status: 200 });
+
+let fetchMock: ReturnType<typeof vi.fn>;
+let sleep: ReturnType<typeof vi.fn<(ms: number, signal?: AbortSignal) => Promise<void>>>;
+let logs: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  sleep = vi.fn(async () => {});
+  logs = vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const post = (options: Parameters<typeof fetchUpstream>[3] = {}) =>
+  fetchUpstream("anthropic", "https://api.example.test/v1/messages", { method: "POST", body: "{}" }, { sleep, ...options });
+
+describe("fetchUpstream", () => {
+  it("waits and sends again after an overloaded 529, then returns the stream", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(529, { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, { "request-id": "req_1" }))
+      .mockResolvedValueOnce(ok());
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // 1 回目の待ち時間は 500 ms にジッターを足したもの。
+    expect(sleep.mock.calls[0][0]).toBeGreaterThanOrEqual(500);
+    expect(sleep.mock.calls[0][0]).toBeLessThanOrEqual(625);
+    const logged = JSON.parse(String(logs.mock.calls[0][0]));
+    expect(logged).toMatchObject({ evt: "upstream.error", provider: "anthropic", category: "busy", status: 529, requestId: "req_1", phase: "request", attempt: 1 });
+  });
+
+  it("does not resend a 400 and says the conversation is too long when the prompt is", async () => {
+    fetchMock.mockResolvedValueOnce(json(400, { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 250000 tokens > 200000 maximum" } }));
+    const error = await post().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(UpstreamError);
+    expect(error).toMatchObject({ category: "context_too_long", retryable: false, status: 400 });
+    // 利用者に見せるのは登録済みの文だけ。上流の生の文はログ用の raw にだけ残す。
+    expect((error as Error).message).toBe(UPSTREAM_ERROR_SENTENCES.context_too_long);
+    expect((error as UpstreamError).raw).toContain("prompt is too long");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("treats an exhausted quota 429 as a configuration problem and does not resend it", async () => {
+    fetchMock.mockResolvedValueOnce(json(429, { error: { type: "insufficient_quota", code: "insufficient_quota", message: "You exceeded your current quota, org-secret" } }));
+    const error = await fetchUpstream("openai", "https://api.example.test/v1/responses", { method: "POST" }, { sleep }).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ provider: "openai", category: "config", retryable: false });
+    expect((error as Error).message).not.toContain("org-secret");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("counts resends and reports the request id of the response that worked", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(500, { error: { type: "api_error", message: "boom" } }, { "request-id": "req_fail" }))
+      .mockResolvedValueOnce(new Response("data: {}\n\n", { status: 200, headers: { "x-request-id": "req_ok" } }));
+    const onRetry = vi.fn();
+    const onRequestId = vi.fn();
+    await post({ onRetry, onRequestId });
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(onRequestId.mock.calls).toEqual([["req_ok"]]);
+  });
+
+  it("waits as long as retry-after asks when it is short", async () => {
+    fetchMock.mockResolvedValueOnce(json(429, { error: { type: "rate_limit_error", message: "slow down" } }, { "retry-after": "2" })).mockResolvedValueOnce(ok());
+    await post();
+    expect(sleep).toHaveBeenCalledWith(2000, undefined);
+  });
+
+  it("gives up at once when retry-after is longer than the cap", async () => {
+    fetchMock.mockResolvedValueOnce(json(429, { error: { type: "rate_limit_error", message: "slow down" } }, { "retry-after": "60" }));
+    await expect(post()).rejects.toMatchObject({ category: "rate_limited", retryAfterMs: 60_000 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("follows x-should-retry in both directions", async () => {
+    fetchMock.mockResolvedValueOnce(json(500, { error: { type: "api_error", message: "x" } }, { "x-should-retry": "false" }));
+    await expect(post()).rejects.toMatchObject({ category: "server" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValueOnce(json(409, { error: { type: "conflict", message: "x" } }, { "x-should-retry": "true" })).mockResolvedValueOnce(ok());
+    await expect(post()).resolves.toBeInstanceOf(Response);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("resends after a dropped connection", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: "ECONNRESET" } })).mockResolvedValueOnce(ok());
+    await post();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends at most maxAttempts times", async () => {
+    fetchMock.mockImplementation(async () => json(503, { error: { message: "unavailable" } }));
+    await expect(post()).rejects.toMatchObject({ category: "busy" });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    fetchMock.mockClear();
+    await expect(post({ maxAttempts: 1 })).rejects.toMatchObject({ category: "busy" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("does not resend when the answer deadline is near", async () => {
+    fetchMock.mockImplementation(async () => json(503, { error: { message: "unavailable" } }));
+    await expect(post({ deadlineAt: Date.now() + 10_000 })).rejects.toMatchObject({ category: "busy" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(hasTimeForRetry(Date.now() + 120_000, 1000)).toBe(true);
+    expect(hasTimeForRetry(undefined)).toBe(true);
+  });
+
+  it("stops waiting as soon as the answer is stopped", async () => {
+    const abort = new AbortController();
+    fetchMock.mockResolvedValueOnce(json(503, { error: { message: "unavailable" } }));
+    const waiting = fetchUpstream("anthropic", "https://api.example.test", { method: "POST" }, {
+      signal: abort.signal,
+      sleep: (ms, signal) => { abort.abort(); return sleepUnlessAborted(ms, signal); },
+    });
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("passes an abort from fetch through unchanged", async () => {
+    const abort = new AbortController();
+    abort.abort();
+    fetchMock.mockRejectedValueOnce(new DOMException("Aborted", "AbortError"));
+    await expect(post({ signal: abort.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("does not show an HTML error page to the user", async () => {
+    fetchMock.mockImplementation(async () => new Response("<html><body>Bad gateway</body></html>", { status: 502 }));
+    const error = await post({ maxAttempts: 1 }).catch((caught: unknown) => caught) as UpstreamError;
+    expect(error).toMatchObject({ category: "server", raw: "HTML error page" });
+    expect(error.message).toBe(UPSTREAM_ERROR_SENTENCES.server);
+  });
+});
+
+describe("upstream error classification", () => {
+  it.each([
+    ["Anthropic overloaded", { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, "busy", true],
+    ["Anthropic api_error", { type: "error", error: { type: "api_error", message: "Internal" } }, "server", true],
+    ["Responses top-level server_error", { type: "error", code: "server_error", message: "boom" }, "server", true],
+    ["Responses nested context error", { type: "error", error: { type: "invalid_request_error", code: "context_length_exceeded", message: "too long" } }, "context_too_long", false],
+    ["Responses response.failed rate limit", { type: "response.failed", response: { error: { code: "rate_limit_exceeded", message: "slow" } } }, "rate_limited", true],
+    ["Anthropic prompt too long in the stream", { type: "error", error: { type: "invalid_request_error", message: "prompt is too long" } }, "context_too_long", false],
+    ["unknown error", { type: "error", error: { message: "weird" } }, "unknown", false],
+  ])("classifies %s", (_, event, category, retryable) => {
+    expect(upstreamStreamError("openai", event)).toMatchObject({ category, retryable });
+  });
+
+  it("turns dropped connections into network errors and leaves other errors alone", () => {
+    expect(upstreamNetworkError("openai", new TypeError("terminated"))).toMatchObject({ category: "network", retryable: true });
+    expect(upstreamNetworkError("openai", Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }))).toMatchObject({ category: "network" });
+    expect(upstreamNetworkError("openai", new Error("Cannot read properties of undefined"))).toBeNull();
+    const known = new UpstreamError({ provider: "anthropic", category: "busy", retryable: true });
+    expect(upstreamNetworkError("anthropic", known)).toBe(known);
+  });
+
+  it("does not show the payload of a broken stream event", () => {
+    const error = (() => { try { parseStreamEvent("deepseek", '{"delta":"private answer'); } catch (caught) { return caught; } })() as UpstreamError;
+    expect(error).toMatchObject({ category: "network", retryable: true });
+    expect(error.message).toBe(UPSTREAM_ERROR_SENTENCES.network);
+    expect(JSON.stringify(error)).not.toContain("private answer");
+    expect(parseStreamEvent("deepseek", '{"type":"x"}')).toEqual({ type: "x" });
+  });
+});

@@ -4,11 +4,12 @@ import { buildDeepSeekResponsesRequest } from "@/lib/deepseek-responses";
 import { optionalEnv, requireEnv } from "@/lib/env";
 import type { ModelProvider, ReasoningEffort } from "@/lib/models";
 import { stringifyJsonForProxy } from "@/lib/proxy-json";
-import { buildUpstreamErrorMessage } from "@/lib/upstream-errors";
+import { fetchUpstream } from "@/lib/upstream-fetch";
 
 // 1 回きりの生成（Create page・画成図など、チャットの流れの外で選択中のモデルに 1 度だけ頼むもの）の要求。
 // 検索・Notes のツール・圧縮・キャッシュは使わず、非ストリームで本文の文字だけを受け取る。プロバイダーごとの違いはここだけに置く
 // （OpenAI / DeepSeek は Responses API、Anthropic は Messages API。docs/architecture/provider-requests.md）。
+// 一時的な失敗（429・5xx・接続の切断）は、どのプロバイダーも fetchUpstream が待ってから送り直す。
 
 export class OneShotGenerationError extends Error {}
 
@@ -37,6 +38,7 @@ export async function generateOneShotText({ provider, model, effort, instruction
       effort,
       stream: false,
       maxTokens: maxOutputTokens,
+      userId,
     }), signal);
     const data = await response.json();
     if (data.stop_reason !== "end_turn" && data.stop_reason !== "max_tokens") throw new OneShotGenerationError(`Claude stopped with ${String(data.stop_reason)}.`);
@@ -62,16 +64,12 @@ export async function generateOneShotText({ provider, model, effort, instruction
         store: false,
         stream: false,
       });
-  const response = await fetch(url, {
+  // 失敗は分類した UpstreamError（利用者向けの文）になる。呼び出し側はどの例外でも同じ失敗の応答を返す。
+  const response = await fetchUpstream(deepseek ? "deepseek" : "openai", url, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body,
-    signal,
-  });
-  if (!response.ok) {
-    const raw = await response.text();
-    throw new OneShotGenerationError(buildUpstreamErrorMessage(deepseek ? "DeepSeek" : "OpenAI", response.status, raw));
-  }
+  }, { signal });
   const data = (await response.json()) as ResponsesResult;
   const cutOff = data.status === "incomplete" && data.incomplete_details?.reason === "max_output_tokens";
   if (data.status && data.status !== "completed" && !cutOff) throw new OneShotGenerationError(`Response ${data.status}: ${data.incomplete_details?.reason ?? "unknown"}.`);

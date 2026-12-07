@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ToolMarkupGuard } from "./tool-markup-guard";
+import { hasToolMarkup, ToolMarkupGuard } from "./tool-markup-guard";
 
 describe("ToolMarkupGuard", () => {
   it.each([
@@ -31,5 +31,57 @@ describe("ToolMarkupGuard", () => {
     const guard = new ToolMarkupGuard();
     expect(guard.push("Answer <｜｜DS")).toBe("Answer ");
     expect(() => guard.finish()).toThrow("incomplete tool response");
+  });
+
+  // 普通の回答が XML の例や説明で <tool_result> に触れても止めない（コードブロックの中・行の途中）。
+  it.each([
+    "XML example:\n```xml\n<tool_result>\n  <ok/>\n</tool_result>\n```\nDone.",
+    "Tilde fence:\n~~~\n<tool_result>x</tool_result>\n~~~\n",
+    "Wrap the output in a `<tool_result>` tag, then close it with </tool_result>.",
+  ])("lets <tool_result> through inside code fences and mid-line: %s", (text) => {
+    for (let cut = 0; cut <= text.length; cut += 1) {
+      const guard = new ToolMarkupGuard();
+      const forwarded = guard.push(text.slice(0, cut)) + guard.push(text.slice(cut)) + guard.finish();
+      expect(forwarded).toBe(text);
+    }
+    const single = new ToolMarkupGuard();
+    expect([...text].map((c) => single.push(c)).join("") + single.finish()).toBe(text);
+  });
+
+  it.each([
+    "Here are the results.\n<tool_result>{}</tool_result>",
+    "Text\n   </tool_result>",
+    "```js\ncode\n```\n<tool_result>",
+  ])("blocks <tool_result> at the start of a line outside code fences: %s", (text) => {
+    for (let cut = 0; cut <= text.length; cut += 1) {
+      const guard = new ToolMarkupGuard();
+      let forwarded = "";
+      expect(() => {
+        forwarded += guard.push(text.slice(0, cut));
+        forwarded += guard.push(text.slice(cut));
+        forwarded += guard.finish();
+      }).toThrow("invalid tool response");
+      expect(forwarded).not.toContain("<tool_result>");
+      expect(forwarded).not.toContain("</tool_result>");
+    }
+  });
+
+  it("uses a sentence that tells the user what to do", () => {
+    const guard = new ToolMarkupGuard();
+    expect(() => guard.push("<|DSML|x")).toThrow("The AI returned an invalid tool response. Please retry or switch to another model.");
+  });
+});
+
+describe("hasToolMarkup", () => {
+  it("finds DSML anywhere and <tool_result> only at a line start outside fences", () => {
+    expect(hasToolMarkup("text <｜DSML｜tool_calls>")).toBe(true);
+    expect(hasToolMarkup("intro\n<tool_result>{}")).toBe(true);
+    expect(hasToolMarkup("use `<tool_result>` here")).toBe(false);
+    expect(hasToolMarkup("```xml\n<tool_result>\n```")).toBe(false);
+  });
+
+  it("ignores <tool_result> lines when line markers are off (answers from other providers)", () => {
+    expect(hasToolMarkup("intro\n<tool_result>{}", { lineMarkers: false })).toBe(false);
+    expect(hasToolMarkup("<|DSML|invoke>", { lineMarkers: false })).toBe(true);
   });
 });
