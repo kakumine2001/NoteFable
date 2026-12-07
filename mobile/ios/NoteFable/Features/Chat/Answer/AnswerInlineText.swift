@@ -497,6 +497,7 @@ struct AnswerParagraph: View {
 
 /// 回答正文里的图片（Markdown 的 `![alt](url)`）：按原来的大小显示，最宽到正文的宽度（网页 img 的 max-width: 100%）。
 /// 读到之前和读不到时显示替代文字。外面套着链接的，点一下打开链接。
+/// 只读本站的只读图片接口（`AnswerImagePolicy`，同网页）；其余的不读，画成链接。
 private struct AnswerInlineImage: View {
     let source: String
     let alt: String
@@ -508,6 +509,33 @@ private struct AnswerInlineImage: View {
     @State private var loaded: LoadedImage? = nil
 
     var body: some View {
+        if AnswerImagePolicy.isAllowed(source) {
+            allowedImage
+        } else {
+            blockedLink
+        }
+    }
+
+    /// 不许直接读的图片：显示替代文字（没有时是地址），点了在外面打开图片地址（同网页的新标签页链接）。
+    /// 外面套着链接的，点了打开那个链接（网页在链接里也只放文字）。
+    private var blockedLink: some View {
+        let links = AnswerLinkResolver(baseURL: app.config.baseURL)
+        return Text(alt.isEmpty ? source : alt)
+            .font(.nf(16))
+            .foregroundStyle(Sm.blue)
+            .accessibilityAddTraits(.isLink)
+            .onTapGesture {
+                if let link, let url = links.url(link) {
+                    if router.handleIncomingURL(url) { return }
+                    UIApplication.shared.open(url)
+                } else if let url = links.url(source) {
+                    UIApplication.shared.open(url)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var allowedImage: some View {
         let links = AnswerLinkResolver(baseURL: app.config.baseURL)
         let address = links.url(source)?.absoluteString ?? source
         Group {

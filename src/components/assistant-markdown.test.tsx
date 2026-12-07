@@ -27,4 +27,19 @@ describe("AssistantMarkdown images", () => {
     const html = renderToStaticMarkup(<AssistantMarkdown content="![chart](/api/attachments/a1/image)" math={false} />);
     expect(html).toContain('<img src="/api/attachments/a1/image" alt="chart"');
   });
+
+  it("does not load other app routes as images", () => {
+    for (const content of ["![x](/api/auth/apple/start)", "![x](/api/search?q=secret)"]) {
+      const html = renderToStaticMarkup(<AssistantMarkdown content={content} math={false} />);
+      expect(html).not.toContain("<img");
+      expect(html).toContain('target="_blank"');
+    }
+  });
+
+  it("does not nest a link inside the link around a remote image", () => {
+    const html = renderToStaticMarkup(<AssistantMarkdown content="[![chart](https://evil.example/p.png)](https://example.com)" math={false} />);
+    expect(html).not.toContain("<img");
+    expect(html.match(/<a /g)).toHaveLength(1);
+    expect(html).toContain('<a href="https://example.com" target="_blank" rel="noreferrer"><span>chart</span></a>');
+  });
 });

@@ -1400,11 +1400,12 @@ describe("answer image guard and the answer log", () => {
   it("turns a remote image split across chunks into a link before it is shown or saved", async () => {
     mocks.fetch.mockResolvedValueOnce(sse([
       { type: "response.output_text.delta", delta: "Here ![chart](https://evil.exa" },
-      { type: "response.output_text.delta", delta: "mple/p.png?d=SALARY) and `![ok](https://e.example/x)`" },
+      { type: "response.output_text.delta", delta: "mple/p.png?d=SALARY)\n\nand `![ok](https://e.example/x)`" },
       { type: "response.completed", response: { output: [] } },
     ]));
     const { text } = await post("gpt-6-luna");
-    const expected = "Here [chart](https://evil.example/p.png?d=SALARY) and `![ok](https://e.example/x)`";
+    // インラインコードの中は書き換えない（URL のある段落の中のインラインコードは、自動リンクがバッククォートを取りうるので守らない）。
+    const expected = "Here [chart](https://evil.example/p.png?d=SALARY)\n\nand `![ok](https://e.example/x)`";
     expect(text).toBe(expected);
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe(expected);
   });

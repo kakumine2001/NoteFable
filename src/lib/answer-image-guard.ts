@@ -1,32 +1,40 @@
-// 回答の Markdown にある画像のうち、本アプリの /api/ 以外（ほかのサイト）から読むものを、ふつうのリンクに書き換える。
-// 画像は表示しただけで読み込まれる。モデルが（Web の結果や添付ファイルに仕込まれた指示に従って）ページの内容を画像の URL に
-// 入れると、クリックなしで外へ送られてしまう。リンクなら押すまで何も送られない。
+// 回答の Markdown にある画像のうち、本アプリが回答に出す読み取り専用の画像（添付・提案の縮小画像・ノートのファイル）以外を、
+// ふつうのリンクに書き換える。画像は表示しただけで読み込まれる。モデルが（Web の結果や添付ファイルに仕込まれた指示に従って）
+// ページの内容を画像の URL に入れると、クリックなしで外へ送られてしまう（本アプリのほかの /api/ でも、ログインの開始や検索などが
+// 利用者のクッキー付きで動いてしまう）。リンクなら押すまで何も送られない。
 // ストリームの途中で切れた画像の記法も扱う（決まるまでその部分だけ流さずに待つ）。保存する本文は流した本文と同じになる。
 // コードブロックとインラインコードの中は書き換えない。ただし Markdown がコードと見なすか確かでない書き方は、
 // 書き換える側に倒す（書き換えすぎても「!」が 1 文字消えるだけで、見逃すと外へ送られるため）。
-// 画面側（web のレンダラー）でも、許した画像以外はリンクとして描く。こちらは iOS と保存済みの本文のための守り。
+// 画面側（web のレンダラーと iOS の AnswerImagePolicy.swift）でも、同じ規則で許した画像以外はリンクとして描く。こちらは保存済みの本文のための守り。
 
 // 1 つの書き方を決めるために待つ文字数の上限。超えたら書き換える側に倒して流す。
 const MAX_HOLD = 4096;
-// 許す画像の URL の頭（本アプリの /api/ と、ネットワークに出ない data: の画像・blob:）。
-const ALLOWED_PREFIXES = ["/api/", "blob:", "data:image/"];
+// 回答に出してよい画像の URL（同じサイトの相対パス。どれも GET で持ち主を確かめて画像を返すだけの API）。
+// 添付画像（/api/attachments/:id/image）、提案の縮小画像（/api/proposals/:id/image?change=&side=）、ノートのファイル（noteFileUrl）。
+// iOS の AnswerImagePolicy.swift と同じ式にする。
+const ALLOWED_IMAGE_URLS = [
+  /^\/api\/attachments\/[A-Za-z0-9_-]{1,64}\/image$/,
+  /^\/api\/proposals\/[A-Za-z0-9_-]{1,64}\/image\?change=\d{1,4}&side=(?:before|after)$/,
+  /^\/api\/pages\/files\?key=note-files%2F[a-z0-9]{1,64}%2F[0-9a-f-]{36}\.[a-z0-9]{1,5}(?:&name=[A-Za-z0-9%._~!*'-]{0,600})?$/,
+];
+// 許す URL の頭（書きかけの URL を待つかどうかの判断だけに使う）。
+const ALLOWED_PREFIXES = ["/api/attachments/", "/api/proposals/", "/api/pages/files?key="];
 
-// 回答の中で読み込んでよい画像の URL か（同じサイトの /api/、data: の画像、blob:）。
+// 回答の中で読み込んでよい画像の URL か。
 export function isAllowedAnswerImageUrl(url: string) {
-  const value = url.trim().toLowerCase();
-  return ALLOWED_PREFIXES.some((prefix) => value.startsWith(prefix));
+  return !url.includes("..") && !url.includes("\\") && ALLOWED_IMAGE_URLS.some((pattern) => pattern.test(url));
 }
 
 // 書きかけの URL が、続きしだいで許す画像になりうるか。
 function couldBeAllowed(partial: string) {
-  const value = partial.toLowerCase();
-  return ALLOWED_PREFIXES.some((prefix) => (value.length <= prefix.length ? prefix.startsWith(value) : value.startsWith(prefix)));
+  return ALLOWED_PREFIXES.some((prefix) => (partial.length <= prefix.length ? prefix.startsWith(partial) : partial.startsWith(prefix)));
 }
 
-// 1 行の完全なインライン画像 ![alt](url "title")。代替テキストに括弧やバッククォートがあるものは扱わない（書き換える）。
-const INLINE_IMAGE = /^!\[[^[\]`\n]*\]\(\s*(?:<([^<>\n]*)>|([^\s()<>`]+))(?:\s+"[^"\n]*")?\s*\)/;
+// 1 行の完全なインライン画像 ![alt](url "title")。代替テキストや題に括弧・バッククォート・\・<・$ があるものは扱わない
+// （エスケープや HTML・数式で Markdown の区切りがずれうる。書き換える）。
+const INLINE_IMAGE = /^!\[[^[\]`\\<$\n]*\]\(\s*(?:<([^<>\n]*)>|([^\s()<>`]+))(?:\s+"[^"`\\<$\n]*")?\s*\)/;
 // 書きかけのインライン画像（代替テキストの途中、] のあと、URL の途中）。
-const PARTIAL_IMAGE = /^!\[[^[\]`\n]*(?:\](?:\(\s*<?([^\s>]*)[^\n]*)?)?$/;
+const PARTIAL_IMAGE = /^!\[[^[\]`\\<$\n]*(?:\](?:\(\s*<?([^\s>]*)[^\n]*)?)?$/;
 
 // "![" で始まる部分について、許す画像ならその長さ、書き換えるなら "rewrite"、まだ決まらなければ "wait"。
 function imageDecision(rest: string, complete: boolean): number | "rewrite" | "wait" {
@@ -40,48 +48,43 @@ function imageDecision(rest: string, complete: boolean): number | "rewrite" | "w
   return "wait";
 }
 
+type Fence = { char: string; size: number };
+
 // 行頭のコードブロックの開始（``` / ~~~）。字下げのあるものはリストなどの中にあり、入れ物の終わりで閉じることがあるので扱わない
-// （中身は書き換える側に倒す）。バッククォートの囲みは、言語名などの部分にバッククォートを含められない。
-function fenceOpener(line: string): { char: string; size: number } | null {
+// （以後のコードブロックを信じない）。バッククォートの囲みは、言語名などの部分にバッククォートを含められない。
+function fenceOpener(line: string): Fence | null {
   const match = /^(`{3,}|~{3,})(.*)$/.exec(line);
   if (!match) return null;
   if (match[1][0] === "`" && match[2].includes("`")) return null;
   return { char: match[1][0], size: match[1].length };
 }
 
-// コードブロックの終わり。Markdown は 3 つまでの字下げや後ろの空白も認めるので、広めに閉じる（閉じすぎは書き換える側）。
-function closesFence(line: string, fence: { char: string; size: number }) {
-  const trimmed = line.trim();
-  return trimmed.length >= fence.size && [...trimmed].every((char) => char === fence.char);
+// コードブロックの終わり。Markdown と同じく、字下げは 3 つまで、同じ文字が開始以上の数、後ろは空白とタブだけ。
+// （ゆるく閉じると、次の ``` を開始と取り違えて、Markdown がコードの外と見る部分を書き換えなくなる）
+function closesFence(line: string, fence: Fence) {
+  const match = /^ {0,3}(`+|~+)[ \t]*$/.exec(line);
+  return match !== null && match[1][0] === fence.char && match[1].length >= fence.size;
 }
 
-// 行頭の HTML ブロック。その中の ``` はコードブロックにならないので、終わるまではコードブロックを認めない。
-// 戻り値は終わりの印（null なら空行で終わる）。HTML ブロックでなければ undefined。
-function htmlBlockEnd(line: string): RegExp | null | undefined {
-  const head = /^ {0,3}</.exec(line);
-  if (!head) return undefined;
-  const rest = line.slice(head[0].length);
-  const raw = /^(script|pre|style|textarea)(?=[\s>]|$)/i.exec(rest);
-  if (raw) return new RegExp(`</${raw[1]}>`, "i");
-  if (rest.startsWith("!--")) return /-->/;
-  if (rest.startsWith("?")) return /\?>/;
-  if (rest.startsWith("![CDATA[")) return /\]\]>/;
-  if (/^![A-Za-z]/.test(rest)) return />/;
-  return null;
-}
-
-type Block =
-  | { kind: "text" }
-  | { kind: "fence"; char: string; size: number }
-  | { kind: "html"; end: RegExp | null }
-  | { kind: "math"; end: RegExp };
+// これを見たら、以後のコードブロックを信じない（書き換える側に倒す）行。リスト・引用の中や字下げのある ``` / ~~~、
+// HTML のブロックになりうる行頭の <、リンクの定義になりうる行頭の [、数式のブロック（$$・\[）。
+// どれも Markdown（と数式の拡張）では、中の ``` がコードブロックにならなかったり、終わりの位置がずれたりする。
+const UNSURE_BLOCK = /^[\s>*+\-.)\d]*(?:```|~~~|<|\[)|\$\$|\\\[/;
+// これを含む行のあと（同じ段落の中）では、インラインコードを信じない。HTML・数式（$ と \( \[）は行をまたいで
+// バッククォートを取りうる。URL（GFM の自動リンク）はバッククォートを含んで伸びる。
+const UNSURE_CODE = /[<$]|\\[([]|:\/\/|www\./i;
 
 export class AnswerImageGuard {
   // まだ流していない分（決まるまで待っている書き方）。
   private pending = "";
   // 流し終えた、いまの行の文字（行単位の判断に使う）。
   private line = "";
-  private block: Block = { kind: "text" };
+  // いま中にいるコードブロック。
+  private fence: Fence | null = null;
+  // コードブロックを信じてよいか。一度でも確かでない行を見たら、以後ずっと信じない。
+  private trustFences = true;
+  // いまの段落で、インラインコードを信じてよいか（空行で戻る）。
+  private trustCode = true;
   // いまの行の頭（コードブロックの開始か）をもう調べたか。
   private headChecked = false;
 
@@ -99,37 +102,29 @@ export class AnswerImageGuard {
     const line = this.line;
     this.line = "";
     this.headChecked = false;
-    const block = this.block;
-    if (block.kind === "fence") {
-      if (closesFence(line, block)) this.block = { kind: "text" };
+    if (this.fence) {
+      if (closesFence(line, this.fence)) this.fence = null;
       return;
     }
-    if (block.kind === "html") {
-      if (block.end ? block.end.test(line) : !line.trim()) this.block = { kind: "text" };
+    if (/^[ \t]*$/.test(line)) {
+      this.trustCode = true;
       return;
     }
-    if (block.kind === "math") {
-      if (block.end.test(line)) this.block = { kind: "text" };
-      return;
-    }
-    const fence = fenceOpener(line);
+    const fence = this.trustFences ? fenceOpener(line) : null;
     if (fence) {
-      this.block = { kind: "fence", ...fence };
+      this.fence = fence;
+      this.trustCode = true;
       return;
     }
-    const html = htmlBlockEnd(line);
-    if (html !== undefined) {
-      // 同じ行で終わる HTML（<!-- ... --> など）はブロックにしない。
-      if (!(html && html.test(line.replace(/^ {0,3}</, "")))) this.block = { kind: "html", end: html };
-      return;
-    }
-    // 数式のブロック（$$ と \[ \]）の中の ``` もコードブロックにならない。閉じるまでは認めない。
-    if (/^ {0,3}\$\$/.test(line)) this.block = { kind: "math", end: /^\s*\$\$+\s*$/ };
-    else if (/^ {0,3}\\\[/.test(line) && !/\\\]\s*$/.test(line)) this.block = { kind: "math", end: /\\\]\s*$/ };
+    if (UNSURE_BLOCK.test(line)) this.trustFences = false;
+    if (UNSURE_CODE.test(line)) this.trustCode = false;
   }
 
   private drain(final: boolean) {
-    const s = this.pending;
+    // 改行は \n にそろえる（Markdown は \r と \r\n も改行と見る。そろえないと行の判断がずれる）。
+    // 末尾の \r は、次に \n が来るかもしれないので待つ。
+    const held = !final && this.pending.endsWith("\r") ? "\r" : "";
+    const s = (held ? this.pending.slice(0, -1) : this.pending).replace(/\r\n?/g, "\n");
     let out = "";
     let i = 0;
     const put = (text: string) => {
@@ -142,7 +137,7 @@ export class AnswerImageGuard {
       }
     };
     while (i < s.length) {
-      if (this.block.kind === "fence") {
+      if (this.fence) {
         // コードブロックの中は書き換えない。行の終わりで閉じたかを見る。
         const newline = s.indexOf("\n", i);
         const end = newline < 0 ? s.length : newline + 1;
@@ -150,7 +145,7 @@ export class AnswerImageGuard {
         i = end;
         continue;
       }
-      if (!this.headChecked && this.block.kind === "text") {
+      if (!this.headChecked && this.trustFences) {
         const rest = s.slice(i);
         // ``` か ~~~ の途中で切れている。続きを待つ。
         if (!final && /^(?:`{1,2}|~{1,2})$/.test(rest)) break;
@@ -193,10 +188,12 @@ export class AnswerImageGuard {
         // 閉じる候補が受け取った分の末尾にある（まだ伸びるかもしれない）か、閉じる前に切れている。続きを待つ。
         const atEdge = close >= 0 && close + size >= s.length && newline < 0;
         if (!final && newline < 0 && (close < 0 || atEdge) && s.length - i < MAX_HOLD) break;
-        // インラインコードとして守るのは、同じ行で閉じ、中にも前にも表・数式・HTML の印がないものだけ
-        // （それらが先にバッククォートを取ると、Markdown ではコードにならない）。
+        // インラインコードとして守るのは、同じ行で閉じ、段落のそれまでにも中にも表・数式・HTML・URL の印がないものだけ
+        // （それらが先にバッククォートを取ると、Markdown ではコードにならない）。守れなかったバッククォートは、
+        // Markdown では別の組み合わせになりうるので、段落の残りのインラインコードも信じない。
         const content = close >= 0 ? s.slice(end, close) : "";
-        const code = close >= 0 && this.block.kind === "text" && !/[<$]/.test(this.line) && !/[|<$]/.test(content);
+        const code = close >= 0 && this.trustCode && !UNSURE_CODE.test(this.line) && !/[|<$]/.test(content);
+        if (!code) this.trustCode = false;
         const stop = code ? close + size : end;
         put(s.slice(i, stop));
         i = stop;
@@ -225,7 +222,7 @@ export class AnswerImageGuard {
       put(char);
       i += 1;
     }
-    this.pending = s.slice(i);
+    this.pending = s.slice(i) + held;
     return out;
   }
 }
