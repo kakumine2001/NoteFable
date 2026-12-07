@@ -36,6 +36,7 @@ const NULL_OP = {
   themeId: null,
   themeMode: null,
   slideLayouts: null,
+  imagePrompt: null,
 };
 
 function op(fields: Record<string, unknown>) {
@@ -343,6 +344,21 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
       cols: [1, 1],
       header: true,
       style: { size: 28, color: "text", border: "line", headerFill: "surface", font: "body" },
+    });
+
+    // 画像の版式は画像のあるスライドにだけ適用する（画像の無いスライドは元の版式のまま注意を返す）。
+    deck.slides[1].elements.push({
+      id: "img_restyle",
+      type: "image",
+      x: 1200,
+      y: 200,
+      w: 600,
+      h: 400,
+      rotation: 0,
+      src: "/api/pages/files?key=note-files/u1/123e4567-e89b-12d3-a456-426614174000.png&name=a.png",
+      alt: "Chart",
+      fit: "contain",
+      radius: 0,
     });
 
     for (const themeId of SLIDE_THEME_IDS) {
@@ -1086,7 +1102,7 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
         slideId: "b1",
         layout: "quote",
         title: "Ada Lovelace",
-        body: "Analytical engines weave algebra.\n\n| Metric | Value |\n| --- | --- |\n| P99 | 12ms |",
+        body: "Analytical engines weave algebra.",
       }),
     ]);
     const slide = res.deck.slides[0];
@@ -1174,7 +1190,7 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
         op: "restyle_deck",
         slideLayouts: [
           { slideId: "s6", layout: "twoColumn" },
-          { slideId: "s8", layout: "imageText" },
+          { slideId: "s8", layout: "section" },
         ],
       }),
     ]);
@@ -1186,7 +1202,7 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
         themeId: "editorial",
         slideLayouts: [
           { slideId: "s6", layout: "twoColumn" },
-          { slideId: "s8", layout: "imageText" },
+          { slideId: "s8", layout: "section" },
         ],
       }),
     ]);
