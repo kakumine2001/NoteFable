@@ -351,17 +351,16 @@ function renderWhiteboardSections(sections: WhiteboardSection[], budget: number)
     const sectionSep = output.length && section.heading ? "\n" : "";
 
     if (section.heading) {
-      const headingBlock = `${sectionSep}${section.heading}`;
-      const isLastBlock = !hasMoreAfterSection && section.lines.length === 0;
-      if (!appendBlock(headingBlock, isLastBlock)) {
+      // 空の節は見出しと「- (empty)」を 1 つのまとまりとして積む（見出しだけが残らないように）。
+      const empty = section.lines.length === 0;
+      const heading = empty ? `${section.heading}\n- (empty)` : section.heading;
+      const isLastBlock = !hasMoreAfterSection && empty;
+      if (!appendBlock(`${sectionSep}${heading}`, isLastBlock)) {
         if (!output.length) {
-          output.push(clipToBudget(section.heading, Math.max(0, budget - noticeReserve)));
+          output.push(clipToBudget(heading, Math.max(0, budget - noticeReserve)));
           return { text: `${output.join("\n")}${formatNotice(remaining(s, 0, false))}`, truncated: true };
         }
         return { text: `${output.join("\n")}${formatNotice(remaining(s, 0, true))}`, truncated: true };
-      }
-      if (section.lines.length === 0) {
-        appendBlock("- (empty)", !hasMoreAfterSection);
       }
     }
 

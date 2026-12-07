@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {}, databaseSchema: "notefable" }));
 import { MAX_READ_CHARS, type AdapterPage } from "@/lib/page-ai/adapter";
-import { canvasTextAdapter } from "@/lib/page-ai/canvas-adapter";
+import { canvasTextAdapter, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 
 const updatedAt = new Date("2026-11-24T00:00:00Z");
 
@@ -414,6 +414,36 @@ describe("canvasTextAdapter whiteboard read paging", () => {
     const result = adapter.read(page("whiteboard", { data: { elements: elements.slice(0, 10) } }));
     expect(result).not.toContain("[Truncated");
     expect(result).not.toContain("read_note");
+  });
+});
+
+describe("readWhiteboard output limits and page data", () => {
+  const board = (elements: Record<string, unknown>[], extra: Partial<AdapterPage> = {}) => page("whiteboard", { data: { elements }, ...extra });
+  const box = (x: number, y: number, width = 100, height = 100) => ({ x, y, width, height });
+
+  it("shows an empty frame's heading only together with its (empty) line at the read limit", () => {
+    // 空の枠の見出しだけが残る（"- (empty)" が入らない）ことがないか、上限を 1 文字ずつ変えて確かめる。
+    const emptyShownOrListed = (text: string) => {
+      const lines = text.split("\n");
+      const at = lines.findIndex((line) => line.startsWith("## Frame:") && line.includes("(id: f1)"));
+      if (at >= 0) expect(lines[at + 1]).toBe("- (empty)");
+      else expect(text).toMatch(/Omitted frames: .*\(f1\)/);
+    };
+    const middle = [
+      { id: "f0", type: "frame", name: "A", ...box(0, 0) },
+      { id: "s0", type: "stickynote", frameId: "f0", text: "x".repeat(200), ...box(10, 10, 50, 50) },
+      { id: "f1", type: "frame", name: "E", ...box(0, 1000) },
+      { id: "f2", type: "frame", name: "B", ...box(0, 2000) },
+      { id: "s2", type: "stickynote", frameId: "f2", text: "y".repeat(1000), ...box(10, 2010, 50, 50) },
+    ];
+    for (let budget = 1100; budget < 1300; budget++) emptyShownOrListed(readWhiteboard(board(middle), budget));
+    // 最後の節が空の枠で、見出しは入っても "- (empty)" が入らない上限。
+    const last = [
+      { id: "f0", type: "frame", name: "A", ...box(0, 0) },
+      { id: "s0", type: "stickynote", frameId: "f0", text: "x".repeat(200), ...box(10, 10, 50, 50) },
+      { id: "f1", type: "frame", name: "E".repeat(950), ...box(0, 1000) },
+    ];
+    for (let budget = 1150; budget < 1350; budget++) emptyShownOrListed(readWhiteboard(board(last), budget));
   });
 });
 
