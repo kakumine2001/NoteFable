@@ -14,7 +14,8 @@ const LINE_MARKERS = ["<tool_result>", "</tool_result>"];
 type Fence = { char: string; size: number };
 
 function fenceOpener(head: string): Fence | null {
-  const match = /^(`{3,}|~{3,})(.*)$/.exec(head);
+  // CRLF の行は末尾に \r が残る。. は \r や U+2028 に合わないので、言語名などの部分は [\s\S] でどの文字も許す。
+  const match = /^(`{3,}|~{3,})([\s\S]*)$/.exec(head);
   if (!match) return null;
   // バッククォートの囲みは、言語名などの部分にバッククォートを含められない。
   if (match[1][0] === "`" && match[2].includes("`")) return null;

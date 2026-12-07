@@ -249,6 +249,48 @@ describe("slides engine: layouts are checked for fit", () => {
     expect(allText(res.deck.slides)).not.toContain("By me");
   });
 
+  it("switching a titled slide to fullImage without a title leaves the old title out instead of copying it", () => {
+    // fullImage には題名の置き場所が無い。題名を指定しなければ、旧版式の題名は（quote へ替えるときと同じく）新しい説明文で置き換える。
+    const cases: [Parameters<typeof createSlide>[0], Parameters<typeof createSlide>[1]][] = [
+      ["title", { title: "Deck", subtitle: "By me" }],
+      ["section", { title: "Part one", subtitle: "Intro" }],
+      ["bullets", { title: "Launch", body: "Old" }],
+      ["twoColumn", { title: "Compare", body: "Left", body2: "Right" }],
+      ["imageText", { title: "Pic", body: "Old text" }],
+    ];
+    for (const [layout, content] of cases) {
+      for (const edit of [
+        op({ op: "update_slide", slideId: "s", layout: "fullImage", title: null, body: "Sunset caption", imagePrompt: "Sunset" }),
+        op({ op: "set_layout", slideId: "s", layout: "fullImage", title: "", body: "Sunset caption", imagePrompt: "Sunset" }),
+        op({ op: "update_slide", slideId: "s", layout: "fullImage", title: null, body: "Sunset caption" }),
+      ]) {
+        const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide(layout, content), id: "s" }] });
+        const slide = applySlidesEdits(deck, [edit]).deck.slides[0];
+        expect(slide.layout).toBe("fullImage");
+        const texts = slide.elements.flatMap((el) => (el.type === "text" && richDocText(el.doc).trim() ? [richDocText(el.doc).trim()] : []));
+        expect(texts).toEqual(["Sunset caption"]);
+        expect(slide.elements.some((el) => el.type === "text" && el.role === "title")).toBe(false);
+        if (edit.imagePrompt) expect(slide.elements.some((el) => el.type === "image" && el.pendingImagePrompt === "Sunset")).toBe(true);
+      }
+    }
+  });
+
+  it("keeps a title box already on a fullImage slide once, in place, when its caption is rewritten", () => {
+    const base = createSlide("fullImage", { caption: "Old caption" });
+    const stray = { ...createSlide("bullets", { title: "Kept title" }).elements[0], id: "stray_title" } as TextElement;
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...base, id: "f", elements: [...base.elements, stray] }] });
+    // 1 行はその場で書き換え、箇条書きは作り直す。どちらでも題名の枠はそのまま 1 つだけ残る。
+    for (const body of ["New caption", "- one\n- two"]) {
+      const slide = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "f", body })]).deck.slides[0];
+      expect(slide.layout).toBe("fullImage");
+      const texts = slide.elements.flatMap((el) => (el.type === "text" && richDocText(el.doc).trim() ? [richDocText(el.doc).trim()] : []));
+      expect(texts.filter((value) => value === "Kept title")).toHaveLength(1);
+      expect(slide.elements.find((el) => el.id === "stray_title")).toMatchObject({ x: stray.x, y: stray.y, w: stray.w, h: stray.h });
+      expect(texts.join("\n")).toMatch(/New caption|one\ntwo/);
+      expect(texts).not.toContain("Old caption");
+    }
+  });
+
   it("update_element rejects text that would grow into another element", () => {
     const deck = importedDeck([{
       id: "e",

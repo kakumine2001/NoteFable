@@ -7,6 +7,7 @@ import {
   validateCanvasData,
   type CanvasData,
 } from "@/lib/canvas-document";
+import { SLIDE_BODY_FENCES, type Fence } from "@/lib/markdown-fences";
 import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
 import { safeSlice } from "@/lib/page-ai/clip";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
@@ -239,23 +240,27 @@ function sanitizeBodyBlocks(blocks: Block[]): NoteRawBlock[] {
 // 1 行まるごとの自分のファイルの画像（コードの囲みの外）。prepareNoteMarkdown は画像をリンクにするか落とすので、先に印に置き換えて守る。
 // URL は直接取り出す（説明に「(」があっても URL を取り違えない。URL の括弧は noteFileUrl が %28/%29 にしている）。
 const NOTE_IMAGE_LINE = /^[ \t]*(!\[[^\]\n]*\]\((\/api\/pages\/files\?[^\s)]*)\))[ \t]*$/;
-// コードの囲みを開く行（ai-prompt.ts の openFence と同じ：箇条書きの行で開くものも数え、``` の後ろに ` がある行は同じ行で閉じるインラインのコード）。
-const FENCE_LINE = /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})(.*)$/;
 
 // スライドの本文 Markdown をブロックにする。画像は自分のファイルの画像の行だけを残し、ほかの画像は落とす。
+// コードの囲みは SLIDE_BODY_FENCES（markdown-fences.ts。チャットの画像を写す slides-adapter.ts も同じ規則で囲みの外の参照だけを写す）。
 function parseBodyMarkdown(body: string): NoteRawBlock[] {
   const images: string[] = [];
   // 印には毎回ちがう文字を混ぜる（本文に元からある NFSLIDEIMAGE0X のような文字を画像に取り違えない）。
   const mark = `NFSLIDEIMAGE${newId()}N`;
-  let fence: string | null = null;
+  let fence: Fence | null = null;
   const lines = body.replace(/\r\n?/g, "\n").split("\n").map((line) => {
     if (fence) {
-      const text = line.trim();
-      if (text.length >= fence.length && [...text].every((char) => char === fence![0])) fence = null;
+      if (SLIDE_BODY_FENCES.closes(line, fence)) fence = null;
       return line;
     }
-    const opening = FENCE_LINE.exec(line);
-    if (opening && !(opening[1][0] === "`" && opening[2].includes("`"))) { fence = opening[1]; return line; }
+    const opening = SLIDE_BODY_FENCES.open(line);
+    if (opening) {
+      fence = opening;
+      // 箇条書きの行で開く囲み（- ```）は、後で読む prepareNoteMarkdown・markdownToBlocks が囲みと読まない（閉じる行を開く行と取り違えて
+      // 後ろを全部コードにする）。項目の行と、項目の中の囲みの行（項目の文字の位置まで字下げ）に分ける。
+      if (!opening.lead.trim()) return line;
+      return `${opening.lead.trimEnd()}\n${" ".repeat(opening.lead.length)}${line.slice(opening.lead.length)}`;
+    }
     const match = NOTE_IMAGE_LINE.exec(line);
     if (!match || !safeImageSrc(match[2])) return line;
     images.push(match[1]);
@@ -1399,8 +1404,13 @@ function applyContentUpdateToSlide(
   //    未変更の既存タイトル要素（ID・書式込み）を守りながら再レイアウトする。
   //    版式を替えるときは、元の版式の題名・本文の役目（quote の引用文と引用元、title の副題、fullImage の説明文など）も新しい題名・本文で置き換える（新しい本文の横に古い文を残さない）。
   const oldBodyRole = bodyRoleFor(slide.layout);
+  // 題名の置き場所が無い版式（fullImage）。題名を作り直すと applyLayout が置き場所の無い題名を自由な文字枠に落とし、元の題名と二重になる
+  // （重なれば断ることにもなる）。題名を指定しないときは題名を作らない：版式を替えるなら旧版式の題名も新しい本文で置き換え
+  // （quote へ替えるときと同じ）、替えないならスライドにある題名の枠をそのまま残す。空白の版式は作り直すときに版式を選び直すので除く。
+  const titleSlot = effectiveLayout === "blank" || layoutDefinition(effectiveLayout).placeholders.some((p) => p.role === headingRole);
+  const keepsTitleBox = !hasTitleUpdate && !titleSlot && !layoutChanged;
   const replacedRoles = new Set<Role>([
-    headingRole, bodyRole, ...(bodyRole === "body" ? ["body2" as Role] : []), ...(hasTitleUpdate ? ["title" as Role] : []),
+    ...(keepsTitleBox ? [] : [headingRole]), bodyRole, ...(bodyRole === "body" ? ["body2" as Role] : []), ...(hasTitleUpdate ? ["title" as Role] : []),
     ...(layoutChanged ? [slide.layout === "quote" ? "attribution" as Role : "title" as Role, oldBodyRole, ...(oldBodyRole === "body" ? ["body2" as Role] : [])] : []),
   ]);
   const keptRoleText = slide.elements.filter((el): el is TextElement => el.type === "text" && Boolean(el.role) && !replacedRoles.has(el.role!) && !isRichDocEmpty(el.doc));
@@ -1409,8 +1419,9 @@ function applyContentUpdateToSlide(
     ...keptRoleText,
   ];
   const existingTables = slide.elements.filter((el) => el.type === "table");
-  const existingTitleEl = slide.elements.find((el): el is TextElement => el.type === "text" && el.role === headingRole)
-    ?? (headingRole !== "attribution" ? slide.elements.find((el): el is TextElement => el.type === "text" && el.role === "title") : undefined);
+  // 置き場所が無い版式では元の題名を作り直しに使わない（下で元の題名の要素を差し込み直すこともない）。
+  const existingTitleEl = !titleSlot ? undefined : (slide.elements.find((el): el is TextElement => el.type === "text" && el.role === headingRole)
+    ?? (headingRole !== "attribution" ? slide.elements.find((el): el is TextElement => el.type === "text" && el.role === "title") : undefined));
   const keepExistingTitleVerbatim = !hasTitleUpdate && existingTitleEl !== undefined && !isRichDocEmpty(existingTitleEl.doc);
   const effectiveTitle = hasTitleUpdate ? updates.title! : (existingTitleEl ? oneLine(richDocText(existingTitleEl.doc)) : "");
 

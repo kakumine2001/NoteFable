@@ -162,6 +162,25 @@ describe("chat attachments in the note tools", () => {
     expect(mocks.read).not.toHaveBeenCalled();
   });
 
+  it("finds image lines outside code fences the same way the note is read", async () => {
+    const create = async (markdown: string) => {
+      const result = await runPageTool("propose_note_create", { title: "t", markdown, icon: null }, ctx);
+      expect(result.isError).toBeUndefined();
+      return proposedBlocks().map((b) => b.type);
+    };
+    // ```x``` は同じ行で閉じるインラインのコード（ノートでもコードの囲みにならない）。後ろの画像を落とさない。
+    expect(await create("```x``` is inline code.\n![x](attachment:att1)")).toEqual(["paragraph", "image"]);
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    // 言語名の後ろに説明がある ``` もノートでは囲みにならない（段落のまま）ので、後ろの画像も画像にする。
+    expect(await create("```js title\n![x](attachment:att1)")).toEqual(["paragraph", "image"]);
+    expect(mocks.write).toHaveBeenCalledTimes(2);
+    // ノートが囲みとして読む ``` の中は写さない（閉じていなくても）。
+    mocks.findFirst.mockClear();
+    expect(await create("```js\n![x](attachment:att1)\n```\n```\n![y](attachment:att1)")).toEqual(["codeBlock", "codeBlock"]);
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+    expect(mocks.write).toHaveBeenCalledTimes(2);
+  });
+
   it("shortens a very long file name so the result is still an image block", async () => {
     mocks.findFirst.mockResolvedValue({ filename: `${"資料".repeat(28)}.png`, size: 100, imageStoragePath: "images/p.png" });
     const result = await runPageTool("propose_note_create", { title: "t", markdown: "![x](attachment:att1)", icon: null }, ctx);

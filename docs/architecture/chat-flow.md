@@ -107,18 +107,18 @@ POST /api/chat
 
 1. 界面请求 `POST /api/sessions/:id/stop`，服务端把 `Session.stopRequestedAt` 写成当前时间（只认本人的会话，否则 404）。
 2. 正在生成的那次 `/api/chat` 每秒读一次这个值（`STOP_POLL_MS`），和请求开始时读到的值不一样就停掉上游请求和后续的工具轮次，然后：
-   - 停下时正在执行的提案工具（`propose_*` 等）不中断：服务端继续读完工具循环的输出，直到这些工具执行完、循环关闭；这段时间不再追加正文，只转发工具进度和提案卡片，所以提案一定能到达回答和界面（不会留下没有回答、也没有 Undo 卡片的提案）。回答期限到期和连接断开时也一样。
-   - 已经有正文或提案：把停下时的正文**原样存成一条回答**（不加 “Request failed”，没有 `failure` 元数据，不存 `providerContext`），提案照常绑定。这次发送计数（产生过提案就计数）。
+   - 停下时正在执行的提案工具（`propose_*` 等）不中断：服务端继续读工具循环的输出，等这些工具执行完、循环关闭；这段时间不再追加正文，只转发工具进度和提案卡片，所以提案能到达回答和界面（不会留下没有回答、也没有 Undo 卡片的提案）。但最多只等 5 秒（`STOP_DRAIN_GRACE_MS`，`src/lib/chat-tools.ts`；停止要尽快生效，网页在停止 8 秒后会自己中止请求），连接断开时也一样；回答期限到期时最多等到请求开始后 280 秒（`DRAIN_CUTOFF_MS`，到函数上限 300 秒至少留 20 秒 `SAVE_RESERVE_MS` 给保存和标题）。过了上限就不再读，按下面的规则保存已有的内容，同时通知提案工具（`ToolContext.signal`）：工具在复制文件、保存提案、自动应用之前检查它，过了上限就什么都不做（已复制的文件删掉）。剩下的窗口：上限之前已经开始保存（或自动应用）、上限之后才完成的提案不会绑定到回答，也不显示卡片（没有 `messageId` 的提案哪里都不显示）；自动应用已经开始的，页面的修改留下（修改前的版本在页面历史里），但没有 Undo 卡片。打断等待时 `chat.answer` 日志带 `drainCut: true`。
+   - 已经有正文或提案：把停下时的正文**原样存成一条回答**（不加 “Request failed”，没有 `failure` 元数据，不存 `providerContext`），提案照常绑定。只存已经流到界面的正文：为判断图片写法而暂存、还没流出的末尾，停止后不再发送，也不保存，不算送达。这次发送计数（产生过提案就计数）。
    - 什么都还没送达、也没有产生提案：不保存回答，退还次数。
-3. 服务端保存完才关闭响应流。界面不中止请求，等流自己结束，然后和正常完成一样重新读取消息，所以停下的回答马上就有保存后的 ID，可以接着重新生成或分支。等待期间停止键是禁用状态（通常 1–2 秒）。
+3. 服务端保存完才关闭响应流。界面不中止请求，等流自己结束，然后和正常完成一样重新读取消息，所以停下的回答马上就有保存后的 ID，可以接着重新生成或分支。等待期间停止键是禁用状态（通常 1–2 秒，提案工具卡住时最多约 6 秒）。
 
 后备路径：停止请求没成功、或 8 秒内流没有结束时，界面才自己中止请求。这时不知道服务端存了什么：已经收到的正文留在屏幕上，随后读几次消息（500 / 1000 / 2000 ms），等到一条新回答出现才换成服务端的版本；什么都没收到时不改画面（重新生成则退回原来的回答）。
 
-连接断开（关掉标签页、断网，在会通知函数的环境里）不算停止：走原来的失败路径，已经流出的正文加上 “Request failed: The connection was closed before the answer finished.” 保存（等上游第一个响应时断开也是这句，不存中断异常的原文）。
+连接断开（关掉标签页、断网，在会通知函数的环境里）不算停止：走原来的失败路径，已经流出的正文加上 “Request failed: The connection was closed before the answer finished.” 保存（等上游第一个响应时断开也是这句，不存中断异常的原文）。暂存、还没流出的末尾和写不进流的正文不保存，也不算送达（什么都没送达、也没有提案就退还次数）。
 
 开始保存回答以后不再看停止：保存时清掉停止的轮询，保存中途才写入的停止不会把保存失败当成停止，界面仍然收到 “This answer could not be saved. Please try again.”。
 
-**回答的期限。** 每个回答从请求开始最多 270 秒（`ANSWER_DEADLINE_MS`，`src/lib/chat-tools.ts`；函数上限是 `maxDuration = 300`，剩下的时间留给保存和标题，见 [deployment.md](deployment.md#函数时长与结构化日志)）。剩下不到 60 秒（`WRAP_UP_MARGIN_MS`）时循环不再开新的工具轮次，直接发不带工具的收尾请求（在每轮工具执行完之后判断，工具跑得久也一样）（见下文“Notes 工具”的共同规则），所以一般到不了期限。真的到期时和停止一样中止上游请求和工具，已经流出的正文加上 “Request failed: This answer took too long and was stopped. Ask for a smaller part, or try again.” 保存（失败元数据的 `detail` 就是这句，三端按已注册的服务端句子翻译），什么都没送达时退还次数；服务端同时写一行 `chat.deadline` 日志。读完上游流以后就清掉这个计时器，保存回答不会被期限打断。
+**回答的期限。** 每个回答从请求开始最多 270 秒（`ANSWER_DEADLINE_MS`，`src/lib/chat-tools.ts`；函数上限是 `maxDuration = 300`，剩下的时间留给保存和标题，见 [deployment.md](deployment.md#函数时长与结构化日志)）。剩下不到 60 秒（`WRAP_UP_MARGIN_MS`）时循环不再开新的工具轮次，直接发不带工具的收尾请求（在每轮工具执行完之后判断，工具跑得久也一样）（见下文“Notes 工具”的共同规则），所以一般到不了期限。真的到期时和停止一样中止上游请求和工具（正在执行的提案工具最多等到 280 秒，见上文），已经流出的正文加上 “Request failed: This answer took too long and was stopped. Ask for a smaller part, or try again.” 保存（失败元数据的 `detail` 就是这句，三端按已注册的服务端句子翻译），什么都没送达时退还次数；服务端同时写一行 `chat.deadline` 日志。读完上游流以后就清掉这个计时器，保存回答不会被期限打断。
 
 ### 重新生成（`regenerate=<回答的 ID>`）
 
@@ -341,7 +341,7 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 - **日志**（`observability.ts`）：工具因参数或引擎拒绝（`AdapterError`）时写一行 JSON `{"evt":"page_tool.rejected", tool, pageKind, op, opIndex, code, counts}`（幻灯片的 `counts` 另含整套页数 `slides`，白板另含元素数 `elements`），意外异常写 `page_tool.failed`（`code` 是错误类型，`frames` 只记调用栈前几层的“文件:行”，跳过错误信息（含多行信息里像调用栈的行），找不到错误信息时不记），幻灯片一键生成的回复补写后仍读不出六成时写 `deck_parse.failed`，截断、缺页或多出的块被补救时写 `deck_parse.salvaged`（两者都记模型、原因代码、回复长度、`@@@SLIDE` 数、块数、大纲页数、缺页、多余块、补写成功与仍是草稿的页数）。`op` 只记工具定义里的操作名，`opIndex` 由引擎的 `withOpIndex` 记下；页面文字、标题、参数内容和错误信息一律不记。
 
 - **页面类型。** 工作区有笔记、白板、幻灯片三种页面（[notes-flow.md](notes-flow.md#页面类型笔记--白板--幻灯片)）。`search_notes` 和 `list_pages` 列出全部类型并带 `kind`（白板 / 幻灯片用保存时取出的文字 `NoteCanvas.segments` 匹配，不遍历本体）；`read_note` 按类型交给适配器；对另一种页面调用修改工具时，返回“用对应的工具”或“这种页面还不能从聊天里修改”的工具错误，`/api/proposals/:id/apply` 也只写 `kind` 与提案相同的页面（笔记提案碰到白板 / 幻灯片返回 409 “This page is a whiteboard, not a note.”）。`buildInstructions()` 按适配器的能力写“哪些类型还不能修改”；在白板 / 幻灯片里开始的会话（`Session.noteId` 指向它们）说明用户正在那一页里提问。
-- `search_notes({ query })`：在数据库内搜索该用户的全部活页面（不含 Trash，`p."deletedAt" IS NULL`），支持**表记折叠关键词匹配 + 语义检索混合召回**。关键词部分与站内搜索共用 `src/lib/search-fold.ts`（`termMatcher` + `buildSearchSnippet`，不区分大小写、全半角、平片假名、弯引号/破折号），用 JSONPath 只取正文的 inline `text` 并经 `jsonb_array_elements_text` 解码；语义部分并行调用 `semanticSearchNotes`（`src/lib/note-embeddings.ts`，阈值 0.32，带有限度惰性回填），换说法或跨语言也能命中。关键词命中优先（按标题命中词数、更新时间排序），再去重追加语义命中，最多返回 10 条：ID、类型、标题、项目和项目 ID、父页面 ID、摘要、更新时间，以及能定位时的 `match`（笔记是 `read_note` 的块号 `block`，幻灯片是第几页 `slide` 和 `slideId`，白板是 `elementId`；关键词命中取第一个含全部词的块，语义命中取索引里的块）。多个词都要出现，所以多词搜不到时 `note` 提示换成 1–2 个有区分度的词；语义检索没能执行（未配置、词太短、用户关闭第三方 AI、失败或超时、索引还在建、首次搜索时先补建的索引一条也没建成）时带 `semantic: "unavailable"`（`semanticSearchNotes` 返回 `unavailable: true`）。空 query 列出最近页面。系统指令允许模型在用户提到自己的笔记、幻灯片、白板、工作区，或询问可能记在那里的个人事项时主动调用，通用问题则跳过。
+- `search_notes({ query })`：在数据库内搜索该用户的全部活页面（不含 Trash，`p."deletedAt" IS NULL`），支持**表记折叠关键词匹配 + 语义检索混合召回**。关键词部分与站内搜索共用 `src/lib/search-fold.ts`（`termMatcher` + `buildSearchSnippet`，不区分大小写、全半角、平片假名、弯引号/破折号），用 JSONPath 只取正文的 inline `text` 并经 `jsonb_array_elements_text` 解码；语义部分并行调用 `semanticSearchNotes`（`src/lib/note-embeddings.ts`，阈值 0.32，带有限度惰性回填），换说法或跨语言也能命中。关键词命中优先（按标题命中词数、更新时间排序），再去重追加语义命中，最多返回 10 条：ID、类型、标题、项目和项目 ID、父页面 ID、摘要、更新时间，以及能定位时的 `match`（笔记是 `read_note` 的块号 `block`，幻灯片是第几页 `slide` 和 `slideId`，白板是 `elementId`；关键词命中取第一个含全部词的块，语义命中取索引里的块）。多个词都要出现，所以多词搜不到时 `note` 提示换成 1–2 个有区分度的词；语义检索没能执行（未配置、词太短、用户关闭第三方 AI、失败或超时、索引还在建、首次搜索时先补建的索引一条也没建成；正文没变、只更新了版本号的也算建成）时带 `semantic: "unavailable"`（`semanticSearchNotes` 返回 `unavailable: true`）。空 query 列出最近页面。系统指令允许模型在用户提到自己的笔记、幻灯片、白板、工作区，或询问可能记在那里的个人事项时主动调用，通用问题则跳过。
 - `read_note({ noteId, ids, fromSlide })`：开头是 `noteId`、`kind`、`version`、`updatedAt`（页面属于某个统一项目时附带 `project: "<项目名>"` 和 `projectId`），正文夹在随机分隔行之间；笔记把 BlockNote JSON 转为 Markdown，每个块（含空块、嵌套块，深度优先）行首带 `[n]` 编号；超过 20,000 字符截断（笔记的分段读取由笔记一侧负责）。白板 / 幻灯片超出时分段读：`ids`（可空，最多 30 个幻灯片 / 框 / 元素 ID，和用户在这一页的选区合并后优先完整输出）、`fromSlide`（可空，从第几页起完整输出，之前的页只列 ID；整套放得下时忽略）；幻灯片的末尾写明“用 `fromSlide: N` 或 `ids` 再调用”，白板的末尾列出省略的框 `名称 (id)` 和用 `ids` 读它们的方法。旧的调用没有这两个参数时按 null 处理。Trash 里的页面视为不存在（返回 Page not found）。
 - `list_pages({ kind, parentId, projectId })`：`parentId` 给定时按顺序列出那一页（本人、不在 Trash）的子页面，否则列出全部深度的页面（最近编辑在前）；`projectId` 给定时先校验属于当前用户（未知或他人项目返回 `Project not found.`），再只列出该项目内的活页面；每条带统一项目的名称（`project`）；`kind`（枚举，可空）只列一种。每次最多 50 条，超出时带 `more: true` 和不透明的 `nextCursor`（base64url 的键集位置：全体按 `updatedAt`、`id` 倒序，子页面按 `position`、`createdAt`、`id`），用相同条件加 `cursor` 再调用取下一批；别的列法的 cursor 或坏的 cursor 返回工具错误。每条带 `projectId`。项目上下文的第一行在模型能调用工具时也写出项目 ID。
 - `list_chat_attachments()`：列出当前聊天里的附件（最新在前，最多 30 个，包含用户上传和助手生成的图片），含附件 ID、文件名、类型、大小，以及是否能放进笔记（只有不超过 4 MiB 的图片可以）。之后在 `propose_note_edit` / `propose_note_create` 的 Markdown 里、或 `propose_slides_edit` / `propose_slides_create` 的幻灯片正文里写 `![说明](attachment:ID)`，服务端按“笔记图片与文件”的规则复制并替换，见 [notes-flow.md](notes-flow.md) 与 [slides.md](slides.md)。非图片的附件只存了抽出的文字，条目里提示用 `read_file` 读。
@@ -355,7 +355,7 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 
 共同规则（`runToolCalls`）：
 
-- **执行顺序**：只读的工具（名字以 `search_` / `list_` / `read_` / `preview_` 开头）同一轮并行执行，每个最多等 30 秒（`READ_TOOL_TIMEOUT_MS`，超时返回“可以再调一次或不用它回答”），停止时不再等；会产生提案的工具（`propose_*` 等其余工具）按顺序一个一个执行、不设超时，已经开始的在停止后也执行完（路由读完循环的输出再保存，提案一定能到达回答和卡片，见“停止生成”），还没开始的在停止后跳过。
+- **执行顺序**：只读的工具（名字以 `search_` / `list_` / `read_` / `preview_` 开头）同一轮并行执行，每个最多等 30 秒（`READ_TOOL_TIMEOUT_MS`，超时返回“可以再调一次或不用它回答”），停止时不再等；会产生提案的工具（`propose_*` 等其余工具）按顺序一个一个执行、不设超时，已经开始的在停止后继续执行（路由在等待上限内读循环的输出再保存，提案能到达回答和卡片；过了上限就不再等，工具也不再保存或应用提案，见“停止生成”），还没开始的在停止后跳过。
 - 每轮最多执行 5 个（`MAX_TOOL_CALLS_PER_ROUND`），超出的返回错误结果让模型分批再调；名字和参数完全相同的调用只执行一次，其余的返回“和前面那次相同，用它的结果”。
 - 参数不是合法 JSON 时不执行，返回 “Your arguments were not valid JSON (<解析器的说明>). Send the call again with valid JSON.”。结果文字先经 `toWellFormed()` 修好孤立的代理字符。
 - 工具抛出异常时只记 `chat.tool_threw` 日志（工具名、错误类型、Prisma 代码，不记参数和页面内容）；数据库或网络的暂时错误告诉模型“可以再调一次，再失败就告诉用户”，其他错误告诉模型“告诉用户没能完成”。
@@ -602,12 +602,12 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 其他图片（外部网站、本站其他 `/api/`、`data:`、`blob:`）都改成普通链接（网页的 react-markdown 默认也会把 `data:` / `blob:` 地址清空）。服务端、网页和 iOS 用同一套规则：
 
-- **服务端**：流式输出经过 `AnswerImageGuard`（跨 chunk），把代码之外不被允许的 `![` 改写成 `[`，所以 `![说明](https://…)` 变成链接 `[说明](https://…)`，引用式图片（`![x][r]`）一律改写。只在一个图片语法还没写完时才暂存（最多 4,096 字符，超过就放弃等待、直接改写），一旦知道地址不会被允许就立刻流出，不拖慢普通文字。换行先统一成 `\n`（Markdown 也把 `\r`、`\r\n` 当换行）。只有和 Markdown 的判断一定一致时才不改写，其余一律改写（多改只少一个 `!`，漏改就会外发）：
-  - 代码围栏只认行首、没有缩进的 ``` / ~~~，结束行按 CommonMark（最多 3 个空格缩进、同种字符不少于开头、后面只有空格和制表符）。见过一行可能改变块结构的内容之后（缩进或列表、引用里的 ``` / ~~~，行首的 `<`（HTML 块）或 `[`（链接定义），`$$`、`\[`（数学块）），这条回答后面的围栏都不再当代码。
-  - 行内代码只认同一行内闭合、段落里此前没有 `<`、`$`、`\(`、`\[`、网址（`://`、`www.`，GFM 自动链接会吞掉反引号）且内容里没有表格 `|`、`<`、`$` 的；一处反引号没有当成代码，同一段落（到空行为止）后面的行内代码也都不认。
-  - 图片的 alt 和标题里有 `\`、`<`、`$`、反引号或方括号的（转义、HTML、数学可能让 Markdown 认出的地址和这里不同）一律改写。
+- **服务端**：流式输出经过 `AnswerImageGuard`（跨 chunk），把代码之外不被允许的 `![` 改写成 `[`，所以 `![说明](https://…)` 变成链接 `[说明](https://…)`，引用式图片（`![x][r]`）一律改写；紧跟在一个没有转义的 `!` 后面时改写成 `\![`（只去掉 `!` 的话，前面的 `!` 会和 `[` 重新组成图片）。只在一个图片语法还没写完时才暂存（最多 4,096 字符，超过就放弃等待、直接改写），一旦知道地址不会被允许就立刻流出，不拖慢普通文字。换行先统一成 `\n`（Markdown 也把 `\r`、`\r\n` 当换行）。只有和 Markdown 的判断一定一致时才不改写，其余一律改写（多改只少一个 `!`，漏改就会外发）：
+  - 代码围栏只认行首、没有缩进的 ``` / ~~~，结束行按 CommonMark（最多 3 个空格缩进、同种字符不少于开头、后面只有空格和制表符）。见过一行可能改变块结构的内容之后（缩进或列表、引用里的 ``` / ~~~，行首的 `<`（HTML 块）或 `[`（链接定义），`$$`、`\[`（数学块）），这条回答后面的围栏都不再当代码。以 ``` / ~~~ 开头、到 4,096 字符还没换行的行，不当作围栏开头原样放行，而按普通文字检查（一次收到整行时也一样，结果不因流的切法而变）；整行结束后确实是开头的，照常进入围栏。
+  - 行内代码只认同一行内、从开头的反引号起 4,096 字符以内闭合、段落里此前没有 `<`、`$`、`\(`、`\[`、网址（`://`、`www.`，GFM 自动链接会吞掉反引号）、链接的地址和标题（`](`）、引用标签（`][`）、脚注标签（`[^`）（这些都会先吞掉其中的反引号，相对地址、换到下一行也一样）且内容里没有表格 `|`、`<`、`$` 的；一处反引号没有当成代码，同一段落（到空行为止）后面的行内代码也都不认。
+  - 图片的 alt 和标题里有 `\`、`<`、`$`、反引号或方括号的（转义、HTML、数学可能让 Markdown 认出的地址和这里不同）一律改写。括号里换行、或用空格和制表符以外的空白隔开的也一律改写（换行会让结果随流的切法而变，并把下一行的接续部分误当成行首；其他空白在 Markdown 里算地址的一部分）。
 
-  保存进数据库的就是改写后的正文。DeepSeek 先经工具记法检查，再经这一步。
+  保存进数据库的就是改写后的正文。回答被停止或连接断开时，暂存、还没流出的部分不再发送，也不保存（存的就是用户看到的正文）；上游失败和回答期限时照常流出再保存。DeepSeek 先经工具记法检查，再经这一步。
 - **网页**：`AssistantMarkdown`（`src/components/assistant-markdown.tsx`）的 `img` 只对允许的地址渲染 `<img>`；其他地址渲染成新标签页打开的链接（文字是 alt，没有 alt 时是 URL），已经在链接里的（`[![x](…)](…)`）只渲染文字、点了打开外面的链接，不嵌套 `<a>`。对改写之前保存的旧回答也有效。
 - **Android**：回答的 Markdown 渲染器没有配置图片加载，不会加载外部图片（生成的图片走自己的附件接口）。
 - **iOS**：`AnswerInlineImage` 按同一套规则（`Core/Chat/AnswerImagePolicy.swift`）只读允许的地址；其他的不读，显示成链接文字（alt，没有时是地址），点了在系统浏览器打开，外面套着链接的打开那个链接。对旧回答也有效。见 [ios-native.md](ios-native.md#和-android-行为不同的地方)。
@@ -674,7 +674,7 @@ ASSISTANT Message
 
 如果上游中途失败，已经向用户流出的文本会连同英文错误信息一起保存，尽量让 UI 展示与 DB 历史保持一致。
 
-保存本身也要能经得住失败（`saveAssistant`）：回答行的 ID 在请求开始时就决定（cuid 形状的 `newAnswerId()`）；遇到数据库的暂时错误（断线、拥挤、写冲突，`isTransientError`）时用同一个 ID 再存一次，第二次也失败时按这个 ID 查一下第一次是否其实已经写入，避免同一条回答存两遍。仍然存不进去时，界面得到的是已注册的句子 “This answer could not be saved. Please try again.”，而不是 Prisma 的错误文（会包含查询参数）。已经保存成功的回答，之后再出错也不会追加失败文字。失败路径、停止路径的保存失败只记日志（`chat.save_failed`）。会话 `updatedAt` 的更新只影响列表排序，失败也不影响回答（`chat.session_touch_failed`）；失败或停止的回答绑定提案失败时记 `chat.attach_proposals_failed`。服务端在现有 `Message.activity` JSON 和 SSE 里另加 `failure` 元数据（错误文的 `offset` 与 `detail`）；客户端只据此翻译系统追加的错误后缀，不改写正常 AI 正文。该元数据不进入可视时间线，不回传给模型；没有元数据的旧记录显示原文，复制与导出也保留原文。
+保存本身也要能经得住失败（`saveAssistant`）：回答行的 ID 在请求开始时就决定（cuid 形状的 `newAnswerId()`）；遇到数据库的暂时错误（断线、连接超时、连接数已满、写冲突或死锁、管理员断开，`isTransientError`）时用同一个 ID 再存一次，第二次也失败时按这个 ID 查一下第一次是否其实已经写入，避免同一条回答存两遍。是否暂时错误按 Prisma 代码、驱动适配器记下的失败种类（生 SQL 的 P2010 看 `meta.driverAdapterError`）和 SQLSTATE 判断；Prisma 抛出的错误只在错误文与 pg / pg-pool 自己的几句固定连接失败文完全一致时才按文判断（Prisma 7 把这类失败原样抛出），因为 Prisma 和数据库的错误文可能引用查询里的值。仍然存不进去时，界面得到的是已注册的句子 “This answer could not be saved. Please try again.”，而不是 Prisma 的错误文（会包含查询参数）。已经保存成功的回答，之后再出错也不会追加失败文字。失败路径、停止路径的保存失败只记日志（`chat.save_failed`）。会话 `updatedAt` 的更新只影响列表排序，失败也不影响回答（`chat.session_touch_failed`）；失败或停止的回答绑定提案失败时记 `chat.attach_proposals_failed`。服务端在现有 `Message.activity` JSON 和 SSE 里另加 `failure` 元数据（错误文的 `offset` 与 `detail`）；客户端只据此翻译系统追加的错误后缀，不改写正常 AI 正文。该元数据不进入可视时间线，不回传给模型；没有元数据的旧记录显示原文，复制与导出也保留原文。
 
 ## 系统分享接收（Web / Android / iOS）
 
