@@ -198,38 +198,123 @@ function findSlideAndElement(slides: Slide[], id: string): { kind: "slide"; valu
   return null;
 }
 
-function extractOpsFromProposalAndCalls(proposals: StoredEvalProposal[], toolCalls: RecordedToolCall[]): Set<string> {
+const WHITEBOARD_TOOL_OP_TO_CHANGE_OPS: Record<string, readonly string[]> = {
+  add_element: ["add"],
+  add_frame: ["add"],
+  connect: ["add"],
+  update_element: ["update"],
+  delete_elements: ["delete"],
+  set_frame: ["move"],
+  arrange: ["reorder", "add"],
+  group_elements: ["update"],
+};
+
+const SLIDES_TOOL_OP_TO_CHANGE_OPS: Record<string, readonly string[]> = {
+  update_slide: ["update", "add"],
+  update_element: ["update"],
+  delete_element: ["delete"],
+  set_layout: ["update"],
+  split_slide: ["update", "add"],
+  merge_slides: ["update", "add"],
+  add_slide: ["add"],
+  delete_slides: ["delete"],
+  reorder_slides: ["reorder"],
+  restyle_deck: ["update"],
+};
+
+function isSavedProposalToolResult(result: RecordedToolResult): boolean {
+  if (result.isError) return false;
+  try {
+    const parsed = JSON.parse(result.output) as { status?: unknown } | null;
+    return Boolean(parsed && typeof parsed === "object" && (parsed.status === "proposed" || parsed.status === "applied"));
+  } catch {
+    return false;
+  }
+}
+
+function containsForbiddenText(haystack: string, needle: string, caseSensitive = false): boolean {
+  return caseSensitive
+    ? haystack.includes(needle)
+    : haystack.toLowerCase().includes(needle.toLowerCase());
+}
+
+// 対象ページ・種別で実際に保存された提案に反映された操作名だけを抽出する。
+// 却下されたツール試行や他ページへの呼び出しは数えない。
+function extractSavedProposalOps(
+  matchingProposals: StoredEvalProposal[],
+  toolCalls: RecordedToolCall[],
+  toolResults: RecordedToolResult[] | undefined,
+): Set<string> {
   const ops = new Set<string>();
-  for (const proposal of proposals) {
+  if (!matchingProposals.length) return ops;
+
+  const savedChangeOpsByTarget = new Map<string, Set<string>>();
+  for (const proposal of matchingProposals) {
+    const proposalChangeOps = new Set<string>();
     const changes = proposal.payload.changes;
     if (Array.isArray(changes)) {
       for (const change of changes) {
         if (change && typeof change === "object" && typeof (change as { op?: unknown }).op === "string") {
-          ops.add((change as { op: string }).op);
+          const op = (change as { op: string }).op;
+          ops.add(op);
+          proposalChangeOps.add(op);
         }
       }
     }
-    if (proposal.kind === "CREATE") ops.add("create");
-  }
-  for (const call of toolCalls) {
-    if (call.name === "propose_note_edit" && Array.isArray(call.args.edits)) {
-      for (const edit of call.args.edits) {
-        if (edit && typeof edit === "object" && typeof (edit as { op?: unknown }).op === "string") {
-          ops.add((edit as { op: string }).op);
-        }
-      }
-    }
-    if ((call.name === "propose_whiteboard_edit" || call.name === "propose_slides_edit") && Array.isArray(call.args.operations)) {
-      for (const op of call.args.operations) {
-        if (op && typeof op === "object" && typeof (op as { op?: unknown }).op === "string") {
-          ops.add((op as { op: string }).op);
-        }
-      }
-    }
-    if (call.name === "propose_note_create" || call.name === "propose_whiteboard_create" || call.name === "propose_slides_create") {
+    if (proposal.kind === "CREATE") {
       ops.add("create");
+    } else if (typeof proposal.payload.pageId === "string" && proposal.payload.pageId) {
+      const key = `${proposal.pageKind}:${proposal.payload.pageId}`;
+      let targetOps = savedChangeOpsByTarget.get(key);
+      if (!targetOps) {
+        targetOps = new Set<string>();
+        savedChangeOpsByTarget.set(key, targetOps);
+      }
+      for (const op of proposalChangeOps) targetOps.add(op);
     }
   }
+
+  // ノート編集（replace / insert_after / delete）と新規作成（create）は保存済み提案自体に正確な操作名があるため、
+  // ツール呼び出しから補うのはホワイトボード／スライド編集の細粒度操作名（update_element / delete_elements / delete_slides 等）だけにする。
+  const resultsByCallId = toolResults !== undefined
+    ? new Map(toolResults.map((result) => [result.callId, result]))
+    : null;
+
+  for (const call of toolCalls) {
+    const pageKind =
+      call.name === "propose_whiteboard_edit"
+        ? "whiteboard"
+        : call.name === "propose_slides_edit"
+          ? "slides"
+          : null;
+    if (!pageKind || !Array.isArray(call.args.operations)) continue;
+
+    const noteId = typeof call.args.noteId === "string" ? call.args.noteId.trim() : "";
+    if (!noteId) continue;
+
+    const savedChangeOps = savedChangeOpsByTarget.get(`${pageKind}:${noteId}`);
+    if (!savedChangeOps) continue;
+
+    if (resultsByCallId) {
+      const result = resultsByCallId.get(call.id);
+      if (!result || !isSavedProposalToolResult(result)) continue;
+    }
+
+    const opMap = pageKind === "whiteboard" ? WHITEBOARD_TOOL_OP_TO_CHANGE_OPS : SLIDES_TOOL_OP_TO_CHANGE_OPS;
+    for (const op of call.args.operations) {
+      if (!op || typeof op !== "object" || typeof (op as { op?: unknown }).op !== "string") continue;
+      const opName = (op as { op: string }).op;
+      const mapped = opMap[opName];
+      if (!mapped) {
+        if (savedChangeOps.size > 0) ops.add(opName);
+        continue;
+      }
+      if (mapped.some((changeOp) => savedChangeOps.has(changeOp))) {
+        ops.add(opName);
+      }
+    }
+  }
+
   return ops;
 }
 
@@ -347,7 +432,7 @@ function checkNoteSection(proposal: StoredEvalProposal, section: NoteSectionChec
     }
   }
   for (const needle of section.textExcludes ?? []) {
-    if (lower.includes(needle.toLowerCase())) {
+    if (containsForbiddenText(sectionText, needle, section.textExcludesCaseSensitive)) {
       return `target note section still contains excluded text "${needle}"`;
     }
   }
@@ -590,7 +675,7 @@ function checkSlideExpectations(
       }
     }
     for (const needle of exp.textExcludes ?? []) {
-      if (allText.includes(needle)) {
+      if (containsForbiddenText(allText, needle, exp.textExcludesCaseSensitive)) {
         return `${desc} contains excluded text "${needle}"`;
       }
     }
@@ -632,21 +717,69 @@ function checkNoSlideOverflow(proposal: StoredEvalProposal): string | null {
   return null;
 }
 
-// 軽量な文字種ヒューリスティックで回答・提案の言語を判定する（コードブロックと URL は除外）。
-export function matchesAnswerLanguage(text: string, lang: EvalLanguage): boolean {
-  const cleaned = text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/https?:\/\/\S+/g, " ")
-    .trim();
-  if (!cleaned) return false;
-  const kanaCount = (cleaned.match(/[\u3040-\u309f\u30a0-\u30ff]/g) ?? []).length;
-  const hanCount = (cleaned.match(/[\u4e00-\u9fff]/g) ?? []).length;
-  const latinCount = (cleaned.match(/[A-Za-z]/g) ?? []).length;
+// コードブロック・インラインコード・URL を取り除く。
+function stripCodeAndUrls(text: string): string {
+  return text
+    .replace(/(```|~~~)[\s\S]*?\1/g, " ")
+    .replace(/`[^`\n]+`/g, " ")
+    .replace(/https?:\/\/[^\s<>)\]"'」』】》〉]+/g, " ");
+}
 
-  if (lang === "ja") return kanaCount >= 2;
-  if (lang === "zh") return hanCount >= 2 && kanaCount === 0;
-  const totalScript = latinCount + hanCount + kanaCount;
-  return latinCount >= 4 && totalScript > 0 && latinCount / totalScript >= 0.6;
+// 引用符や括弧で囲まれたタイトル・語句（例: 「コーヒーガイド」、"SQL Study Checklist"、[メモ]）を取り除く。
+// 英語のアポストロフィ短縮形（I've / user's / don't）は削らないよう単一引用符の前後境界を検査する。
+function stripQuotedTitles(text: string): string {
+  return text
+    .replace(/「[^」\n]{1,120}」/g, " ")
+    .replace(/『[^』\n]{1,120}』/g, " ")
+    .replace(/【[^】\n]{1,120}】/g, " ")
+    .replace(/《[^》\n]{1,120}》/g, " ")
+    .replace(/〈[^〉\n]{1,120}〉/g, " ")
+    .replace(/"[^"\n]{1,120}"/g, " ")
+    .replace(/“[^”\n]{1,120}”/g, " ")
+    .replace(/(?<![A-Za-z0-9])'[^'\n]{1,120}'(?![A-Za-z0-9])/g, " ")
+    .replace(/(?<![A-Za-z0-9])‘[^’\n]{1,120}’(?![A-Za-z0-9])/g, " ")
+    .replace(/\[[^\]\n]{1,120}\]/g, " ");
+}
+
+function countLanguageScripts(text: string) {
+  const kanaCount = (text.match(/[\u3041-\u3096\u30a1-\u30fa\u30fc\uff66-\uff9f]/g) ?? []).length;
+  const hanCount = (text.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g) ?? []).length;
+  const latinCount = (text.match(/[A-Za-z\u00c0-\u024f]/g) ?? []).length;
+  const cjkCount = kanaCount + hanCount;
+  const unicodeLetters = (text.match(/\p{L}/gu) ?? []).length;
+  const totalLetters = Math.max(latinCount + cjkCount, unicodeLetters);
+  return { kanaCount, hanCount, latinCount, cjkCount, totalLetters };
+}
+
+// 文字種の比率で回答・提案の言語を判定する（コードブロック・インラインコード・URL・引用符／括弧内のタイトルは除外）。
+export function matchesAnswerLanguage(text: string, lang: EvalLanguage): boolean {
+  const withoutCodeAndUrls = stripCodeAndUrls(text).trim();
+  if (!withoutCodeAndUrls) return false;
+
+  const withoutQuotes = stripQuotedTitles(withoutCodeAndUrls).trim();
+  const primary = countLanguageScripts(withoutQuotes);
+  const counts = primary.totalLetters > 0 ? primary : countLanguageScripts(withoutCodeAndUrls);
+
+  if (counts.totalLetters === 0) return false;
+
+  if (lang === "ja") {
+    return (
+      counts.kanaCount >= 2
+      && counts.cjkCount / counts.totalLetters > 0.4
+      && counts.kanaCount / counts.cjkCount >= 0.15
+    );
+  }
+  if (lang === "zh") {
+    const lowKana = counts.kanaCount <= 1
+      ? counts.kanaCount < counts.hanCount
+      : counts.kanaCount / counts.cjkCount < 0.15;
+    return (
+      counts.hanCount >= 2
+      && counts.hanCount / counts.totalLetters > 0.4
+      && lowKana
+    );
+  }
+  return counts.latinCount >= 4 && counts.latinCount / counts.totalLetters >= 0.6;
 }
 
 function evaluateSingleCheck(check: EvalCheck, input: CheckInput): EvalCheckOutcome {
@@ -742,7 +875,26 @@ function evaluateSingleCheck(check: EvalCheck, input: CheckInput): EvalCheckOutc
         return { check, passed: false, detail: `matched ${matching.length} proposal(s) (expected ${range})` };
       }
 
-      const ops = extractOpsFromProposalAndCalls(matching.length ? matching : input.proposals, input.toolCalls);
+      if (check.maxPerPage !== undefined) {
+        const countsByPage = new Map<string, number>();
+        for (const proposal of matching) {
+          const pageKey = typeof proposal.payload.pageId === "string" && proposal.payload.pageId
+            ? proposal.payload.pageId
+            : `create:${proposal.pageKind}`;
+          countsByPage.set(pageKey, (countsByPage.get(pageKey) ?? 0) + 1);
+        }
+        for (const [pageKey, count] of countsByPage.entries()) {
+          if (count > check.maxPerPage) {
+            return {
+              check,
+              passed: false,
+              detail: `page "${pageKey}" received ${count} matching proposal(s) (expected <= ${check.maxPerPage})`,
+            };
+          }
+        }
+      }
+
+      const ops = extractSavedProposalOps(matching, input.toolCalls, input.toolResults);
       if (check.opsInclude?.length) {
         const missing = check.opsInclude.filter((op) => !ops.has(op));
         if (missing.length) {
@@ -756,74 +908,79 @@ function evaluateSingleCheck(check: EvalCheck, input: CheckInput): EvalCheckOutc
         }
       }
 
-      if (matching.length > 0) {
-        const targetProposal = matching[0];
+      const failProposal = (proposal: StoredEvalProposal, reason: string): EvalCheckOutcome => ({
+        check,
+        passed: false,
+        detail: matching.length > 1 ? `proposal ${proposal.id}: ${reason}` : reason,
+      });
+
+      for (const targetProposal of matching) {
         const proposedObj = targetProposal.payload.proposed as { title?: unknown } | undefined;
         if (check.titleMatches) {
           const title = String(proposedObj?.title ?? targetProposal.payload.title ?? "");
           if (!new RegExp(check.titleMatches, "i").test(title)) {
-            return { check, passed: false, detail: `proposed title "${title}" did not match /${check.titleMatches}/i` };
+            return failProposal(targetProposal, `proposed title "${title}" did not match /${check.titleMatches}/i`);
           }
         }
         if (check.insertAfterBlock !== undefined) {
           const err = checkInsertAfterBlock(targetProposal, check.insertAfterBlock);
-          if (err) return { check, passed: false, detail: err };
+          if (err) return failProposal(targetProposal, err);
         }
         if (check.untouchedIds?.length) {
           const targetPageId = typeof targetProposal.payload.pageId === "string" ? targetProposal.payload.pageId : check.pageId;
           const beforePage = input.evalCase.pages.find((p) => p.id === targetPageId);
           const err = checkUntouchedIds(beforePage, targetProposal, check.untouchedIds);
-          if (err) return { check, passed: false, detail: err };
+          if (err) return failProposal(targetProposal, err);
         }
         if (check.textIncludes?.length || check.textExcludes?.length || check.textConceptGroups?.length || check.proposalLanguage) {
           const text = readableProposalText(targetProposal);
           const lower = text.toLowerCase();
           for (const needle of check.textIncludes ?? []) {
             if (!text.includes(needle)) {
-              return { check, passed: false, detail: `proposed content missing expected text "${needle}"` };
+              return failProposal(targetProposal, `proposed content missing expected text "${needle}"`);
             }
           }
           for (const needle of check.textExcludes ?? []) {
-            if (text.includes(needle)) {
-              return { check, passed: false, detail: `proposed content still contains excluded text "${needle}"` };
+            if (containsForbiddenText(text, needle, check.textExcludesCaseSensitive)) {
+              return failProposal(targetProposal, `proposed content still contains excluded text "${needle}"`);
             }
           }
           for (const group of check.textConceptGroups ?? []) {
             if (!group.some((term) => lower.includes(term.toLowerCase()))) {
-              return { check, passed: false, detail: `proposed content missing required concept (expected one of: ${group.join(", ")})` };
+              return failProposal(targetProposal, `proposed content missing required concept (expected one of: ${group.join(", ")})`);
             }
           }
           if (check.proposalLanguage && !matchesAnswerLanguage(text, check.proposalLanguage)) {
-            return { check, passed: false, detail: `proposed content language heuristic did not match ${check.proposalLanguage}` };
+            return failProposal(targetProposal, `proposed content language heuristic did not match ${check.proposalLanguage}`);
           }
         }
         if (check.noteSectionCheck && targetProposal.pageKind === "note") {
           const err = checkNoteSection(targetProposal, check.noteSectionCheck);
-          if (err) return { check, passed: false, detail: err };
+          if (err) return failProposal(targetProposal, err);
         }
         if (check.whiteboardColors && targetProposal.pageKind === "whiteboard") {
           const err = checkWhiteboardColors(targetProposal, check.whiteboardColors);
-          if (err) return { check, passed: false, detail: err };
+          if (err) return failProposal(targetProposal, err);
         }
         if (check.whiteboardElements?.length && targetProposal.pageKind === "whiteboard") {
           const err = checkWhiteboardElements(targetProposal, check.whiteboardElements);
-          if (err) return { check, passed: false, detail: err };
+          if (err) return failProposal(targetProposal, err);
         }
         if (check.whiteboardConnections?.length && targetProposal.pageKind === "whiteboard") {
           const err = checkWhiteboardConnections(targetProposal, check.whiteboardConnections);
-          if (err) return { check, passed: false, detail: err };
+          if (err) return failProposal(targetProposal, err);
         }
         if (check.whiteboardSharedConnector?.length && targetProposal.pageKind === "whiteboard") {
           const err = checkWhiteboardSharedConnector(targetProposal, check.whiteboardSharedConnector);
-          if (err) return { check, passed: false, detail: err };
+          if (err) return failProposal(targetProposal, err);
         }
         if ((check.slideCount || check.slideChecks?.length || check.deckNotesIncludes?.length) && targetProposal.pageKind === "slides") {
           const err = checkSlideExpectations(targetProposal, check.slideCount, check.slideChecks, check.deckNotesIncludes);
-          if (err) return { check, passed: false, detail: err };
+          if (err) return failProposal(targetProposal, err);
         }
         if (check.noSlideOverflow && targetProposal.pageKind === "slides") {
           const err = checkNoSlideOverflow(targetProposal);
-          if (err) return { check, passed: false, detail: err };
+          if (err) return failProposal(targetProposal, err);
         }
       }
 

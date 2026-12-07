@@ -9,7 +9,13 @@ import {
   extractToolResultsFromRequestBody,
   parseChatResponseSse,
 } from "./sse";
-import type { InMemoryEvalStore } from "./store";
+import {
+  getEvalRunContext,
+  runWithEvalRunContext,
+  StaleEvalRunError,
+  type EvalRunStoreContext,
+  type InMemoryEvalStore,
+} from "./store";
 import type {
   EvalCase,
   EvalMode,
@@ -25,6 +31,18 @@ import type {
 export const EVAL_USER_ID = "eval-user";
 // vitest.eval.config.mts の testTimeout (180s) より短く設定し、タイムアウト時に確実に実行を中断してレポートへ記録する。
 export const DEFAULT_LIVE_TIMEOUT_MS = 150_000;
+
+let nextRunAttempt = 0;
+
+function sanitizeSessionPart(value: string): string {
+  return value.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "unknown";
+}
+
+// ケース × モデル × 反復 × 試行ごとに一意なセッション ID を発行し、
+// タイムアウト後の残存処理が別モデル・別試行のセッションへ混入しないようにする。
+export function buildEvalSessionId(caseId: string, modelId: string, repeatIndex: number, attempt: number): string {
+  return `eval-session-${sanitizeSessionPart(caseId)}-${sanitizeSessionPart(modelId)}-r${repeatIndex}-a${attempt}`;
+}
 
 const PROVIDER_KEY_ENV: Record<ModelProvider, string> = {
   openai: "OPENAI_API_KEY",
@@ -188,6 +206,32 @@ function combineAbortSignals(a: AbortSignal | null | undefined, b: AbortSignal):
   return controller.signal;
 }
 
+async function raceWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  onLateResolve?: (value: T) => void,
+): Promise<T> {
+  if (signal.aborted) {
+    void promise.then((value) => onLateResolve?.(value), () => {});
+    throw signal.reason ?? new Error("Eval run aborted.");
+  }
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason ?? new Error("Eval run aborted."));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([promise, abortPromise]);
+  } catch (error) {
+    if (signal.aborted) {
+      void promise.then((value) => onLateResolve?.(value), () => {});
+    }
+    throw error;
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 async function readResponseTextWithAbort(response: Response, signal: AbortSignal): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
@@ -305,14 +349,17 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
   }
 
   const provider = modelOption.provider;
-  const sessionId = `eval-session-${evalCase.id}-${repeatIndex}`;
+  nextRunAttempt += 1;
+  const attempt = nextRunAttempt;
+  const sessionId = buildEvalSessionId(evalCase.id, modelOption.id, repeatIndex, attempt);
+  const runId = `${sessionId}-s${store.storeId}`;
   const { formValue: webSearchFormValue, effectiveMode: webSearchMode } = resolveCaseWebSearch(
     evalCase,
     modelOption.supportsWebSearch,
   );
   const timeoutMs = opts.timeoutMs ?? (mode === "live" ? DEFAULT_LIVE_TIMEOUT_MS : undefined);
 
-  store.seed({
+  const generation = store.seed({
     userId: EVAL_USER_ID,
     pages: evalCase.pages,
     projects: evalCase.projects,
@@ -340,11 +387,19 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
       }, timeoutMs)
     : undefined;
 
+  const assertActiveFetch = () => {
+    const currentCtx = getEvalRunContext();
+    if (currentCtx && currentCtx.runId !== runId) {
+      throw new StaleEvalRunError(`fetch attempted by stale run ${currentCtx.runId} while ${runId} is active`);
+    }
+    if (!active || runAbort.signal.aborted) {
+      throw new Error(`Aborted or stale eval run "${evalCase.id}"`);
+    }
+  };
+
   if (mode === "scripted") {
     stubFetch(async (input, init) => {
-      if (!active || runAbort.signal.aborted) {
-        throw new Error(`Aborted or stale eval run "${evalCase.id}"`);
-      }
+      assertActiveFetch();
       const { url, headers, rawBody } = extractRequestMeta(input, init);
       validateScriptedProviderRequest(provider, url, headers);
 
@@ -376,9 +431,7 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
   } else {
     const liveFetch = realFetch!;
     stubFetch(async (input, init) => {
-      if (!active || runAbort.signal.aborted) {
-        throw new Error(`Aborted or stale eval run "${evalCase.id}"`);
-      }
+      assertActiveFetch();
       const { rawBody } = extractRequestMeta(input, init);
       const incomingResults = extractToolResultsFromRequestBody(provider, rawBody, rounds, seenToolResultIds);
       toolResults.push(...incomingResults);
@@ -395,7 +448,7 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
       const [forRoute, forSpy] = response.body.tee();
       spyReads.push(
         new Response(forSpy).text().then((sseText) => {
-          if (!active) return;
+          if (!active || runAbort.signal.aborted) return;
           const telemetry = extractTelemetryFromUpstreamSse(provider, sseText, currentRound);
           toolCalls.push(...telemetry.toolCalls);
           tokens = mergeUsage(tokens, telemetry.usage);
@@ -424,6 +477,9 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
   const startedAt = Date.now();
   const originalConsoleError = console.error;
   console.error = (...args: unknown[]) => {
+    const currentCtx = getEvalRunContext();
+    if (currentCtx && currentCtx.runId !== runId) return;
+    if (!active || runAbort.signal.aborted) return;
     consoleErrors.push(formatConsoleArgs(args));
   };
 
@@ -431,25 +487,36 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
   let rawSse = "";
   let runError: string | undefined;
 
-  try {
-    const request = new Request("http://localhost/api/chat", {
-      method: "POST",
-      body: form,
-      signal: runAbort.signal,
-    });
-    const response = await postHandler(request);
-    httpStatus = response.status;
-    rawSse = await readResponseTextWithAbort(response, runAbort.signal);
-    await Promise.all(spyReads);
-  } catch (error) {
-    runError = timedOut
-      ? `Eval run "${evalCase.id}" on "${modelOption.id}" timed out after ${timeoutMs}ms`
-      : (error instanceof Error ? error.message : String(error));
-  } finally {
-    active = false;
-    if (abortTimer !== undefined) clearTimeout(abortTimer);
-    console.error = originalConsoleError;
-  }
+  const runContext: EvalRunStoreContext = {
+    runId,
+    store,
+    generation,
+    isActive: () => active && !runAbort.signal.aborted,
+  };
+
+  await runWithEvalRunContext(runContext, async () => {
+    try {
+      const request = new Request("http://localhost/api/chat", {
+        method: "POST",
+        body: form,
+        signal: runAbort.signal,
+      });
+      const response = await raceWithAbort(postHandler(request), runAbort.signal, (lateResponse) => {
+        void lateResponse.body?.cancel().catch(() => {});
+      });
+      httpStatus = response.status;
+      rawSse = await readResponseTextWithAbort(response, runAbort.signal);
+      await raceWithAbort(Promise.all(spyReads), runAbort.signal);
+    } catch (error) {
+      runError = timedOut
+        ? `Eval run "${evalCase.id}" on "${modelOption.id}" timed out after ${timeoutMs}ms`
+        : (error instanceof Error ? error.message : String(error));
+    } finally {
+      active = false;
+      if (abortTimer !== undefined) clearTimeout(abortTimer);
+      console.error = originalConsoleError;
+    }
+  });
 
   const latencyMs = Date.now() - startedAt;
   if (timedOut && !runError) {
@@ -525,6 +592,7 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
     provider,
     webSearchMode,
     repeatIndex,
+    sessionId,
     httpStatus,
     answerText,
     hasFailureStep,

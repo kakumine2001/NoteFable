@@ -51,8 +51,9 @@ export type NoteSectionCheck = {
   textIncludes?: string[];
   // 各グループについて、いずれか 1 語（大文字小文字無視）が含まれること。
   conceptGroups?: string[][];
-  // 含まれてはいけない語句（大文字小文字無視）。
+  // 含まれてはいけない語句（既定は大文字小文字無視。textExcludesCaseSensitive: true で完全一致）。
   textExcludes?: string[];
+  textExcludesCaseSensitive?: boolean;
   minLength?: number;
   maxLength?: number;
 };
@@ -80,7 +81,9 @@ export type SlideExpectation = {
   layout?: string;
   titleMatches?: string;
   textIncludes?: string[];
+  // 含まれてはいけない語句（既定は大文字小文字無視。textExcludesCaseSensitive: true で完全一致）。
   textExcludes?: string[];
+  textExcludesCaseSensitive?: boolean;
   notesIncludes?: string[];
   notesNonEmpty?: boolean;
 };
@@ -102,23 +105,26 @@ export type EvalCheck =
       // 一致する提案の件数範囲（既定は min = 1）。
       min?: number;
       max?: number;
+      // 同一ページに対する一致提案の上限件数（任意。複数ページをまたぐケースで 1 ページ 1 提案を強制したいときに使う）。
+      maxPerPage?: number;
       // 編集対象ページ ID の一致確認（任意）。
       pageId?: string;
       // 提案タイトルに対する正規表現一致（大文字小文字無視）。
       titleMatches?: string;
       // 提案本文の言語ヒューリスティック。
       proposalLanguage?: EvalLanguage;
-      // 提案の変更操作・ツール呼び出し操作に含まれてほしい操作名。
+      // 対象ページ・種別で保存された提案に実際に反映された操作名に含まれてほしい操作（却下された試行や他ページ呼び出しは含めない）。
       opsInclude?: string[];
-      // 提案の変更操作・ツール呼び出し操作に含まれてはいけない操作名。
+      // 対象ページ・種別で保存された提案に実際に反映された操作名に含まれてはいけない操作（却下された試行や他ページ呼び出しは含めない）。
       opsExclude?: string[];
       // insert_after 操作がすべて指定ブロック番号の直後に付いていること。
       insertAfterBlock?: number;
       // 元のページから変えてはいけないブロック ID・ホワイトボード要素 ID・スライド/要素 ID。
       untouchedIds?: string[];
-      // 提案後の読み取り可能テキストに含まれる／含まれない文字列。
+      // 提案後の読み取り可能テキストに含まれる／含まれない文字列（textExcludes の既定は大文字小文字無視）。
       textIncludes?: string[];
       textExcludes?: string[];
+      textExcludesCaseSensitive?: boolean;
       // 各グループについて少なくとも 1 語（大文字小文字無視）が提案テキストに含まれること。
       textConceptGroups?: string[][];
       // ノート内の特定範囲（例: 末尾ブロック以降、または兄弟ブロック間）に対する制約。
@@ -266,6 +272,7 @@ export type EvalRunResult = {
   provider: ModelProvider;
   webSearchMode: "off" | "auto" | "force";
   repeatIndex: number;
+  sessionId?: string;
   httpStatus: number;
   answerText: string;
   hasFailureStep: boolean;

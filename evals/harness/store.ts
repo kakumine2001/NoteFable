@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { CanvasData, CanvasSegment } from "@/lib/canvas-document";
 import { blockText, walkBlocks } from "@/lib/note-text";
 import type { PageKind } from "@/lib/page-kinds";
@@ -19,6 +20,36 @@ export class UnsupportedPrismaCallError extends Error {
     super(`InMemoryEvalStore does not support ${call}${detail ? `: ${detail}` : ""}`);
     this.name = "UnsupportedPrismaCallError";
   }
+}
+
+export class StaleEvalRunError extends Error {
+  constructor(detail?: string) {
+    super(`Stale or aborted eval run cannot access InMemoryEvalStore${detail ? `: ${detail}` : ""}`);
+    this.name = "StaleEvalRunError";
+  }
+}
+
+// 実行ごとの AsyncLocalStorage コンテキスト。タイムアウト等で中断した実行の残骸が
+// 次の実行（別モデル・別反復・別ストア）へ読み書き・汚染できないよう世代トークンで隔離する。
+export type EvalRunStoreContext = {
+  runId: string;
+  store: InMemoryEvalStore;
+  generation: number;
+  isActive: () => boolean;
+};
+
+const evalRunStoreStorage = new AsyncLocalStorage<EvalRunStoreContext>();
+
+export function runWithEvalRunContext<T>(ctx: EvalRunStoreContext, fn: () => T): T {
+  return evalRunStoreStorage.run(ctx, fn);
+}
+
+export function getEvalRunContext(): EvalRunStoreContext | undefined {
+  return evalRunStoreStorage.getStore();
+}
+
+export function getActiveEvalRunStore(): InMemoryEvalStore | undefined {
+  return evalRunStoreStorage.getStore()?.store;
 }
 
 export type StoredSession = {
@@ -477,6 +508,9 @@ function pageSearchBody(page: StoredPage, canvas: StoredCanvas | undefined): str
 }
 
 export class InMemoryEvalStore {
+  private static nextStoreId = 0;
+
+  readonly storeId = ++InMemoryEvalStore.nextStoreId;
   sessions = new Map<string, StoredSession>();
   messages = new Map<string, StoredMessage>();
   attachments = new Map<string, StoredAttachment>();
@@ -490,18 +524,48 @@ export class InMemoryEvalStore {
   // 実行中に踏まれた未対応 Prisma 呼び出しをすべて記録する（ツール側で catch されても失われない）。
   unsupportedCalls: RecordedUnsupportedCall[] = [];
 
+  private generation = 0;
+  private sealed = false;
   private seq = 0;
   private clock = Date.parse("2026-12-01T00:00:00.000Z");
 
+  get currentGeneration(): number {
+    return this.generation;
+  }
+
+  seal(): void {
+    this.sealed = true;
+  }
+
+  private assertActiveContext(operation: string): void {
+    if (this.sealed) {
+      throw new StaleEvalRunError(`${operation} blocked on sealed store s${this.storeId}`);
+    }
+    const ctx = evalRunStoreStorage.getStore();
+    if (!ctx) return;
+    if (ctx.store !== this) {
+      throw new StaleEvalRunError(`${operation} attempted by run ${ctx.runId} against foreign store s${this.storeId}`);
+    }
+    if (!ctx.isActive()) {
+      throw new StaleEvalRunError(`${operation} blocked after run ${ctx.runId} ended`);
+    }
+    if (ctx.generation !== this.generation) {
+      throw new StaleEvalRunError(
+        `${operation} blocked for stale generation ${ctx.generation} (current ${this.generation}, run ${ctx.runId})`,
+      );
+    }
+  }
+
   private readonly failUnsupported: FailUnsupportedFn = (call: string, detail?: string): never => {
+    this.assertActiveContext(call);
     this.unsupportedCalls.push({ call, ...(detail ? { detail } : {}) });
     throw new UnsupportedPrismaCallError(call, detail);
   };
 
-  // テスト間で時刻や ID が衝突しないよう単調増加で発行する。
+  // テスト間・ストア間・世代間で時刻や ID が衝突しないよう一意な識別子を発行する。
   private nextId(prefix: string): string {
     this.seq += 1;
-    return `${prefix}_${this.seq}`;
+    return `${prefix}_s${this.storeId}_g${this.generation}_${this.seq}`;
   }
 
   private nextTime(): Date {
@@ -510,6 +574,8 @@ export class InMemoryEvalStore {
   }
 
   reset() {
+    this.generation += 1;
+    this.sealed = false;
     this.sessions.clear();
     this.messages.clear();
     this.attachments.clear();
@@ -531,7 +597,7 @@ export class InMemoryEvalStore {
     projects?: EvalFixtureProject[];
     sessionId: string;
     panelPageId?: string | null;
-  }) {
+  }): number {
     this.reset();
     const now = this.nextTime();
 
@@ -606,6 +672,7 @@ export class InMemoryEvalStore {
       createdAt: now,
       updatedAt: now,
     });
+    return this.generation;
   }
 
   private snapshot() {
@@ -639,10 +706,23 @@ export class InMemoryEvalStore {
   private wrapDelegate<T extends Record<string, unknown>>(modelName: string, impl: T): T {
     return new Proxy(impl, {
       get: (target, prop, receiver) => {
-        if (typeof prop === "symbol" || prop in target) {
+        if (typeof prop === "symbol") {
           return Reflect.get(target, prop, receiver);
         }
-        return () => this.failUnsupported(`prisma.${modelName}.${String(prop)}`);
+        if (prop in target) {
+          const value = Reflect.get(target, prop, receiver);
+          if (typeof value === "function") {
+            return async (...args: unknown[]) => {
+              this.assertActiveContext(`prisma.${modelName}.${String(prop)}`);
+              return await (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
+          }
+          return value;
+        }
+        return () => {
+          this.assertActiveContext(`prisma.${modelName}.${String(prop)}`);
+          return this.failUnsupported(`prisma.${modelName}.${String(prop)}`);
+        };
       },
     });
   }
@@ -1337,13 +1417,25 @@ export class InMemoryEvalStore {
       noteProposal,
       noteRevision,
       storedFile,
-      $queryRaw: async (query: SqlLike) => this.handleQueryRaw(query),
+      $queryRaw: async (query: SqlLike) => {
+        this.assertActiveContext("prisma.$queryRaw");
+        return this.handleQueryRaw(query);
+      },
       $transaction: async <T>(fn: (tx: unknown) => Promise<T>) => {
+        this.assertActiveContext("prisma.$transaction");
+        const txGen = this.generation;
         const snap = this.snapshot();
         try {
-          return await fn(proxy);
+          const result = await fn(proxy);
+          this.assertActiveContext("prisma.$transaction.commit");
+          return result;
         } catch (error) {
-          this.restore(snap);
+          if (!this.sealed && this.generation === txGen) {
+            const ctx = evalRunStoreStorage.getStore();
+            if (!ctx || (ctx.store === this && ctx.isActive() && ctx.generation === txGen)) {
+              this.restore(snap);
+            }
+          }
           throw error;
         }
       },
@@ -1354,6 +1446,7 @@ export class InMemoryEvalStore {
         if (typeof prop === "symbol" || prop in target) {
           return Reflect.get(target, prop, receiver);
         }
+        this.assertActiveContext(`prisma.${String(prop)}`);
         return this.failUnsupported(`prisma.${String(prop)}`);
       },
     });

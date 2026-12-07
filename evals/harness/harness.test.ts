@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const hoisted = vi.hoisted(() => {
-  const state: { store: { prisma: Record<string, unknown> } | null } = { store: null };
+  const state: {
+    store: { prisma: Record<string, unknown> } | null;
+    resolveStore: (() => { prisma: Record<string, unknown> } | null) | null;
+  } = { store: null, resolveStore: null };
   const prismaProxy = new Proxy({} as Record<string, unknown>, {
     get(_target, prop) {
-      if (!state.store) throw new Error("InMemoryEvalStore not attached.");
-      return state.store.prisma[prop as string];
+      const targetStore = state.resolveStore?.() ?? state.store;
+      if (!targetStore) throw new Error("InMemoryEvalStore not attached.");
+      return targetStore.prisma[prop as string];
     },
   });
   return { state, prismaProxy };
@@ -38,6 +42,7 @@ import { findSlideElementId, makeNotePage, makeSlidesPage, makeWhiteboardPage } 
 import { renderMarkdownReport } from "./report";
 import {
   allowedLiveEnvNames,
+  buildEvalSessionId,
   executeEvalCase,
   parseEvalRepeat,
   resolveCaseWebSearch,
@@ -47,7 +52,12 @@ import {
   validateScriptedProviderRequest,
 } from "./runner";
 import { extractToolResultsFromRequestBody } from "./sse";
-import { InMemoryEvalStore, UnsupportedPrismaCallError } from "./store";
+import {
+  getActiveEvalRunStore,
+  InMemoryEvalStore,
+  StaleEvalRunError,
+  UnsupportedPrismaCallError,
+} from "./store";
 import type { EvalCase, EvalReport, StoredEvalProposal, WhiteboardColorName } from "./types";
 
 // AI 評価ハーネス自体の単体テストおよび回帰防止ネガティブプローブ（通常の npm test で実行する）。
@@ -63,9 +73,10 @@ function makeEditProposal(
   pageId: string,
   payload: Record<string, unknown>,
   kind: "EDIT" | "CREATE" = "EDIT",
+  id = "prop_probe",
 ): StoredEvalProposal {
   return {
-    id: "prop_probe",
+    id,
     userId: "eval-user",
     sessionId: "eval-session",
     messageId: "msg_probe",
@@ -82,7 +93,10 @@ function makeEditProposal(
   };
 }
 
+hoisted.state.resolveStore = () => getActiveEvalRunStore() ?? hoisted.state.store;
+
 afterEach(() => {
+  hoisted.state.store = null;
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -1241,5 +1255,775 @@ describe("strengthened golden case negative probes", () => {
       proposals: [],
     });
     expect(roRes.every((o) => o.passed)).toBe(true);
+  });
+});
+
+describe("cross-review regression tests", () => {
+  it("checks every matching proposal (rejects bad second proposal and enforces max / maxPerPage)", () => {
+    const pageA = makeNotePage({ id: "n-a", title: "Alpha", markdown: "Keep A1\n\nEdit A2" });
+    const pageB = makeNotePage({ id: "n-b", title: "Beta", markdown: "Keep B1\n\nEdit B2" });
+
+    const goodEditA = applyPageEdits(pageA.blocks as NoteBlock[], [{ op: "replace", block: 2, markdown: "Clean A2" }]);
+    const goodPropA = makeEditProposal("note", "n-a", {
+      changes: goodEditA.changes,
+      proposed: { title: "Alpha", blocks: goodEditA.blocks },
+    }, "EDIT", "prop_1");
+
+    // 2 つ目の提案が未変更対象 b1 を壊した場合、1 つ目が正しくても必ず失敗する。
+    const tamperedA = applyPageEdits(pageA.blocks as NoteBlock[], [{ op: "replace", block: 1, markdown: "Tampered A1" }]);
+    const badUntouchedProp2 = makeEditProposal("note", "n-a", {
+      changes: tamperedA.changes,
+      proposed: { title: "Alpha", blocks: tamperedA.blocks },
+    }, "EDIT", "prop_2");
+
+    const multiCheckCase: EvalCase = {
+      id: "multi-prop-check",
+      category: "notes",
+      description: "multi proposal check",
+      pages: [pageA, pageB],
+      message: "edit",
+      allowToolErrors: true,
+      checks: [
+        {
+          type: "proposal",
+          pageKind: "note",
+          kind: "edit",
+          pageId: "n-a",
+          untouchedIds: ["b1"],
+          textExcludes: ["forbidden"],
+        },
+      ],
+      scripted: { turns: [] },
+    };
+
+    const [untouchedRes] = evaluateChecks({
+      evalCase: multiCheckCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 2,
+      toolCalls: [],
+      proposals: [goodPropA, badUntouchedProp2],
+    });
+    expect(untouchedRes.passed).toBe(false);
+    expect(untouchedRes.detail).toContain("prop_2");
+    expect(untouchedRes.detail).toMatch(/untouched block "b1" was (removed|modified)/);
+
+    // 2 つ目の提案に禁止語句が含まれる場合も必ず失敗する。
+    const forbiddenEditA = applyPageEdits(pageA.blocks as NoteBlock[], [{ op: "replace", block: 2, markdown: "Contains FORBIDDEN text" }]);
+    const badForbiddenProp2 = makeEditProposal("note", "n-a", {
+      changes: forbiddenEditA.changes,
+      proposed: { title: "Alpha", blocks: forbiddenEditA.blocks },
+    }, "EDIT", "prop_3");
+
+    const [forbiddenRes] = evaluateChecks({
+      evalCase: multiCheckCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 2,
+      toolCalls: [],
+      proposals: [goodPropA, badForbiddenProp2],
+    });
+    expect(forbiddenRes.passed).toBe(false);
+    expect(forbiddenRes.detail).toContain("prop_3");
+    expect(forbiddenRes.detail).toContain('excluded text "forbidden"');
+
+    // 単一提案を期待するケース（max: 1）に同一ページへ 2 件の正常提案がある場合は失敗する。
+    const goodPropA2 = makeEditProposal("note", "n-a", {
+      changes: goodEditA.changes,
+      proposed: { title: "Alpha", blocks: goodEditA.blocks },
+    }, "EDIT", "prop_4");
+    const singleCase: EvalCase = {
+      ...multiCheckCase,
+      checks: [{ type: "proposal", pageKind: "note", kind: "edit", pageId: "n-a", min: 1, max: 1 }],
+    };
+    const [maxRes] = evaluateChecks({
+      evalCase: singleCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 2,
+      toolCalls: [],
+      proposals: [goodPropA, goodPropA2],
+    });
+    expect(maxRes.passed).toBe(false);
+    expect(maxRes.detail).toContain("matched 2 proposal(s) (expected [1, 1])");
+
+    // maxPerPage: 1 は別ページへの 1 件ずつは許容し、同一ページへの 2 件は拒否する。
+    const goodEditB = applyPageEdits(pageB.blocks as NoteBlock[], [{ op: "replace", block: 2, markdown: "Clean B2" }]);
+    const goodPropB = makeEditProposal("note", "n-b", {
+      changes: goodEditB.changes,
+      proposed: { title: "Beta", blocks: goodEditB.blocks },
+    }, "EDIT", "prop_5");
+    const perPageCase: EvalCase = {
+      ...multiCheckCase,
+      checks: [{ type: "proposal", pageKind: "note", kind: "edit", min: 1, max: 2, maxPerPage: 1 }],
+    };
+    const [distinctPagesRes] = evaluateChecks({
+      evalCase: perPageCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 2,
+      toolCalls: [],
+      proposals: [goodPropA, goodPropB],
+    });
+    expect(distinctPagesRes.passed).toBe(true);
+
+    const [samePageRes] = evaluateChecks({
+      evalCase: perPageCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 2,
+      toolCalls: [],
+      proposals: [goodPropA, goodPropA2],
+    });
+    expect(samePageRes.passed).toBe(false);
+    expect(samePageRes.detail).toContain('page "n-a" received 2 matching proposal(s)');
+  });
+
+  it("counts opsInclude and opsExclude only from saved proposals for the targeted page (ignoring rejected and other-page calls)", () => {
+    const noteTarget = makeNotePage({ id: "note-target", title: "Target", markdown: "Line 1\n\nLine 2" });
+    const noteOther = makeNotePage({ id: "note-other", title: "Other", markdown: "Other 1\n\nOther 2" });
+
+    const targetInsert = applyPageEdits(noteTarget.blocks as NoteBlock[], [{ op: "insert_after", block: 2, markdown: "Line 3" }]);
+    const targetInsertProp = makeEditProposal("note", "note-target", {
+      changes: targetInsert.changes,
+      proposed: { title: "Target", blocks: targetInsert.blocks },
+    }, "EDIT", "prop_target_ins");
+
+    const otherReplace = applyPageEdits(noteOther.blocks as NoteBlock[], [{ op: "replace", block: 1, markdown: "Replaced Other" }]);
+    const otherReplaceProp = makeEditProposal("note", "note-other", {
+      changes: otherReplace.changes,
+      proposed: { title: "Other", blocks: otherReplace.blocks },
+    }, "EDIT", "prop_other_rep");
+
+    const otherDelete = applyPageEdits(noteOther.blocks as NoteBlock[], [{ op: "delete", block: 2 }]);
+    const otherDeleteProp = makeEditProposal("note", "note-other", {
+      changes: otherDelete.changes,
+      proposed: { title: "Other", blocks: otherDelete.blocks },
+    }, "EDIT", "prop_other_del");
+
+    // 1) 却下された replace 呼び出しや他ページの replace 提案では、対象ページの opsInclude: ["replace"] を満たせない。
+    const noteOpsCase: EvalCase = {
+      id: "note-ops-scope",
+      category: "notes",
+      description: "ops scope check",
+      pages: [noteTarget, noteOther],
+      message: "edit target",
+      allowToolErrors: true,
+      checks: [{ type: "proposal", pageKind: "note", kind: "edit", pageId: "note-target", opsInclude: ["replace"], opsExclude: ["delete"] }],
+      scripted: { turns: [] },
+    };
+    const [noteRejectedAndOther] = evaluateChecks({
+      evalCase: noteOpsCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 3,
+      toolCalls: [
+        { round: 1, id: "c_rej", name: "propose_note_edit", args: { noteId: "note-target", version: 99, edits: [{ op: "replace", block: 1, markdown: "X" }] } },
+        { round: 1, id: "c_other", name: "propose_note_edit", args: { noteId: "note-other", version: 1, edits: [{ op: "replace", block: 1, markdown: "Replaced Other" }] } },
+        { round: 2, id: "c_ok", name: "propose_note_edit", args: { noteId: "note-target", version: 1, edits: [{ op: "insert_after", block: 2, markdown: "Line 3" }] } },
+      ],
+      toolResults: [
+        { round: 2, callId: "c_rej", output: "The page changed after you read it (it is now version 1).", isError: true },
+        { round: 2, callId: "c_other", output: JSON.stringify({ status: "proposed", applied: false }) },
+        { round: 3, callId: "c_ok", output: JSON.stringify({ status: "proposed", applied: false }) },
+      ],
+      proposals: [otherReplaceProp, targetInsertProp],
+    });
+    expect(noteRejectedAndOther.passed).toBe(false);
+    expect(noteRejectedAndOther.detail).toContain("missing expected op(s): replace");
+
+    // 2) 対象ページへの却下された delete 試行や他ページの delete 提案で、対象ページの opsExclude: ["delete"] が誤爆しない。
+    const targetReplace = applyPageEdits(noteTarget.blocks as NoteBlock[], [{ op: "replace", block: 1, markdown: "Updated 1" }]);
+    const targetReplaceProp = makeEditProposal("note", "note-target", {
+      changes: targetReplace.changes,
+      proposed: { title: "Target", blocks: targetReplace.blocks },
+    }, "EDIT", "prop_target_rep");
+    const [noteExcludeClean] = evaluateChecks({
+      evalCase: noteOpsCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 3,
+      toolCalls: [
+        { round: 1, id: "c_rej_del", name: "propose_note_edit", args: { noteId: "note-target", version: 99, edits: [{ op: "delete", block: 2, markdown: null }] } },
+        { round: 1, id: "c_other_del", name: "propose_note_edit", args: { noteId: "note-other", version: 1, edits: [{ op: "delete", block: 2, markdown: null }] } },
+        { round: 2, id: "c_ok_rep", name: "propose_note_edit", args: { noteId: "note-target", version: 1, edits: [{ op: "replace", block: 1, markdown: "Updated 1" }] } },
+      ],
+      toolResults: [
+        { round: 2, callId: "c_rej_del", output: "The page changed after you read it (it is now version 1).", isError: true },
+        { round: 2, callId: "c_other_del", output: JSON.stringify({ status: "proposed", applied: false }) },
+        { round: 3, callId: "c_ok_rep", output: JSON.stringify({ status: "proposed", applied: false }) },
+      ],
+      proposals: [otherDeleteProp, targetReplaceProp],
+    });
+    expect(noteExcludeClean.passed).toBe(true);
+
+    // 3) ホワイトボードでも、却下された update_element や別ページの update_element は opsInclude: ["update_element"] を満たさない。
+    const wbTarget = makeWhiteboardPage({
+      id: "wb-target",
+      title: "Target WB",
+      items: [
+        { id: "wt1", ref: "a", type: "stickynote", text: "One", color: "red", frameRef: null },
+        { id: "wt2", ref: "b", type: "stickynote", text: "Two", color: "blue", frameRef: null },
+      ],
+    });
+    const wbOther = makeWhiteboardPage({
+      id: "wb-other",
+      title: "Other WB",
+      items: [{ id: "wo1", ref: "a", type: "stickynote", text: "Other", color: "red", frameRef: null }],
+    });
+    const wbTargetGrouped = applyWhiteboardEdits(wbTarget.data as Parameters<typeof applyWhiteboardEdits>[0], [
+      { op: "group_elements", elementIds: ["wt1", "wt2"], ungroup: false },
+    ]);
+    const wbOtherUpdated = applyWhiteboardEdits(wbOther.data as Parameters<typeof applyWhiteboardEdits>[0], [
+      { op: "update_element", elementId: "wo1", color: "green" },
+    ]);
+    const wbOpsCase: EvalCase = {
+      id: "wb-ops-scope",
+      category: "whiteboard",
+      description: "wb ops scope",
+      pages: [wbTarget, wbOther],
+      message: "recolour",
+      allowToolErrors: true,
+      checks: [
+        {
+          type: "proposal",
+          pageKind: "whiteboard",
+          kind: "edit",
+          pageId: "wb-target",
+          opsInclude: ["update_element"],
+          opsExclude: ["delete", "delete_elements"],
+        },
+      ],
+      scripted: { turns: [] },
+    };
+    // group_elements も changes 上は op: "update" だが、update_element 呼び出し自体は却下＋別ページなので失敗すること。
+    const [wbRejected] = evaluateChecks({
+      evalCase: wbOpsCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 3,
+      toolCalls: [
+        { round: 1, id: "wb_rej", name: "propose_whiteboard_edit", args: { noteId: "wb-target", version: 99, operations: [{ op: "update_element", elementId: "wt1", color: "green" }] } },
+        { round: 1, id: "wb_other_ok", name: "propose_whiteboard_edit", args: { noteId: "wb-other", version: 1, operations: [{ op: "update_element", elementId: "wo1", color: "green" }] } },
+        { round: 2, id: "wb_grp", name: "propose_whiteboard_edit", args: { noteId: "wb-target", version: 1, operations: [{ op: "group_elements", elementIds: ["wt1", "wt2"], ungroup: false }] } },
+      ],
+      toolResults: [
+        { round: 2, callId: "wb_rej", output: "The page changed after you read it." },
+        { round: 2, callId: "wb_other_ok", output: JSON.stringify({ status: "proposed", applied: false }) },
+        { round: 3, callId: "wb_grp", output: JSON.stringify({ status: "proposed", applied: false }) },
+      ],
+      proposals: [
+        makeEditProposal("whiteboard", "wb-other", { changes: wbOtherUpdated.changes, proposed: { title: "Other WB", data: wbOtherUpdated.data } }, "EDIT", "prop_wo"),
+        makeEditProposal("whiteboard", "wb-target", { changes: wbTargetGrouped.changes, proposed: { title: "Target WB", data: wbTargetGrouped.data } }, "EDIT", "prop_wt"),
+      ],
+    });
+    expect(wbRejected.passed).toBe(false);
+    expect(wbRejected.detail).toContain("missing expected op(s): update_element");
+
+    // 4) 却下された delete_elements は無視され、実際に保存された delete_elements は必ず失敗する。
+    const wbTargetUpdated = applyWhiteboardEdits(wbTarget.data as Parameters<typeof applyWhiteboardEdits>[0], [
+      { op: "update_element", elementId: "wt1", color: "green" },
+    ]);
+    const [wbRejectedDeleteIgnored] = evaluateChecks({
+      evalCase: wbOpsCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 3,
+      toolCalls: [
+        { round: 1, id: "wb_rej_del", name: "propose_whiteboard_edit", args: { noteId: "wb-target", version: 99, operations: [{ op: "delete_elements", elementIds: ["wt1"] }] } },
+        { round: 2, id: "wb_ok_upd", name: "propose_whiteboard_edit", args: { noteId: "wb-target", version: 1, operations: [{ op: "update_element", elementId: "wt1", color: "green" }] } },
+      ],
+      toolResults: [
+        { round: 2, callId: "wb_rej_del", output: "Edit proposal rejected", isError: true },
+        { round: 3, callId: "wb_ok_upd", output: JSON.stringify({ status: "proposed", applied: false }) },
+      ],
+      proposals: [
+        makeEditProposal("whiteboard", "wb-target", { changes: wbTargetUpdated.changes, proposed: { title: "Target WB", data: wbTargetUpdated.data } }, "EDIT", "prop_wt_ok"),
+      ],
+    });
+    expect(wbRejectedDeleteIgnored.passed).toBe(true);
+
+    const wbTargetDeleted = applyWhiteboardEdits(wbTarget.data as Parameters<typeof applyWhiteboardEdits>[0], [
+      { op: "update_element", elementId: "wt1", color: "green" },
+      { op: "delete_elements", elementIds: ["wt2"] },
+    ]);
+    const [wbSavedDeleteFails] = evaluateChecks({
+      evalCase: wbOpsCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 2,
+      toolCalls: [
+        { round: 1, id: "wb_saved_del", name: "propose_whiteboard_edit", args: { noteId: "wb-target", version: 1, operations: [{ op: "update_element", elementId: "wt1", color: "green" }, { op: "delete_elements", elementIds: ["wt2"] }] } },
+      ],
+      toolResults: [
+        { round: 2, callId: "wb_saved_del", output: JSON.stringify({ status: "proposed", applied: false }) },
+      ],
+      proposals: [
+        makeEditProposal("whiteboard", "wb-target", { changes: wbTargetDeleted.changes, proposed: { title: "Target WB", data: wbTargetDeleted.data } }, "EDIT", "prop_wt_del"),
+      ],
+    });
+    expect(wbSavedDeleteFails.passed).toBe(false);
+    expect(wbSavedDeleteFails.detail).toContain("forbidden op(s) present");
+
+    // 5) min: 0 で一致提案が 0 件のとき、別ページの削除提案へフォールバックしないこと。
+    const zeroMatchCase: EvalCase = {
+      ...noteOpsCase,
+      checks: [{ type: "proposal", pageKind: "note", kind: "edit", pageId: "note-target", min: 0, opsExclude: ["delete"] }],
+    };
+    const [zeroMatchRes] = evaluateChecks({
+      evalCase: zeroMatchCase,
+      httpStatus: 200,
+      answerText: "Done.",
+      hasFailureStep: false,
+      rounds: 1,
+      toolCalls: [],
+      toolResults: [],
+      proposals: [otherDeleteProp],
+    });
+    expect(zeroMatchRes.passed).toBe(true);
+  });
+
+  it("assigns unique per-model/repetition/attempt session IDs and blocks timed-out background writes from contaminating the next run", async () => {
+    // 同一ケース × 同一反復でもモデルや試行が違えば必ず別のセッション ID になること。
+    expect(buildEvalSessionId("case-1", "gpt-6-luna", 1, 1)).not.toBe(buildEvalSessionId("case-1", "claude-haiku-5-5", 1, 1));
+    expect(buildEvalSessionId("case-1", "gpt-6-luna", 1, 1)).not.toBe(buildEvalSessionId("case-1", "gpt-6-luna", 1, 2));
+
+    const sharedStore = new InMemoryEvalStore();
+    const sharedCase: EvalCase = {
+      id: "same-case-timeout-isolation",
+      category: "notes",
+      description: "same case run across two models",
+      pages: [makeNotePage({ id: "n1", title: "Original Title", markdown: "Original Body" })],
+      message: "answer cleanly",
+      checks: [
+        { type: "no_failure" },
+        { type: "no_proposal" },
+        { type: "answer_matches", regex: "Clean answer from Claude" },
+        { type: "max_rounds", n: 1 },
+      ],
+      scripted: { turns: [{ type: "text", text: "Clean answer from Claude." }] },
+    };
+
+    let releaseLateRunA!: () => void;
+    const lateRunAReady = new Promise<void>((resolve) => {
+      releaseLateRunA = resolve;
+    });
+    const lateWriteErrors: unknown[] = [];
+    let lateTxDone!: Promise<void>;
+    let capturedSessionA = "";
+
+    const hangingRealFetch: typeof fetch = async (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+
+    // Run A（gpt-6-luna）がタイムアウトし、裏側で遅延してから Run B 実行中に書き込み・ロールバック・fetch・console.error を試みる。
+    const runA = await executeEvalCase({
+      evalCase: sharedCase,
+      mode: "live",
+      modelId: "gpt-6-luna",
+      repeatIndex: 1,
+      timeoutMs: 40,
+      realFetch: hangingRealFetch,
+      store: sharedStore,
+      stubFetch: (fn) => vi.stubGlobal("fetch", fn),
+      postHandler: async (request) => {
+        const form = await request.formData();
+        capturedSessionA = String(form.get("sessionId"));
+        const prisma = sharedStore.prisma as {
+          message: { create: (a: unknown) => Promise<unknown> };
+          noteProposal: { create: (a: unknown) => Promise<unknown> };
+          notePage: { updateMany: (a: unknown) => Promise<unknown> };
+          $transaction: <T>(fn: (tx: unknown) => Promise<T>) => Promise<T>;
+        };
+        const stream = new ReadableStream<Uint8Array>({
+          start() {
+            // タイムアウトより前に開始した $transaction が、Run B 開始後に例外で失敗しても Run B を巻き戻さないこと。
+            lateTxDone = prisma.$transaction(async () => {
+              await lateRunAReady;
+              throw new Error("late tx failure from run A");
+            }).catch((err) => {
+              lateWriteErrors.push(err);
+            });
+
+            void fetch("https://api.openai.com/v1/responses", {
+              method: "POST",
+              body: JSON.stringify({ input: [] }),
+              signal: request.signal,
+            }).catch(async () => {
+              await lateRunAReady;
+              // Run B 実行中に Run A の残骸が失敗回答・提案・ページ更新・fetch・console.error を試みる。
+              await prisma.message.create({
+                data: { sessionId: capturedSessionA, role: "ASSISTANT", content: "Request failed: leaked from Run A" },
+              }).catch((err) => lateWriteErrors.push(err));
+              await prisma.noteProposal.create({
+                data: {
+                  userId: "eval-user",
+                  sessionId: capturedSessionA,
+                  kind: "EDIT",
+                  pageKind: "note",
+                  payload: { pageId: "n1", changes: [], proposed: { title: "Leaked", blocks: [] } },
+                },
+              }).catch((err) => lateWriteErrors.push(err));
+              await prisma.notePage.updateMany({
+                where: { id: "n1" },
+                data: { title: "CORRUPTED BY RUN A" },
+              }).catch((err) => lateWriteErrors.push(err));
+              await fetch("https://api.anthropic.com/v1/messages", {
+                method: "POST",
+                body: JSON.stringify({ messages: [] }),
+              }).catch((err) => lateWriteErrors.push(err));
+              console.error("Late console error leaked from timed-out Run A");
+            });
+          },
+        });
+        return new Response(stream, { status: 200 });
+      },
+    });
+
+    expect(runA.passed).toBe(false);
+    expect(runA.error).toMatch(/timed out after 40ms/);
+    expect(runA.sessionId).toBe(capturedSessionA);
+
+    // 同じケース・同じ repeatIndex で別モデル（claude-haiku-5-5）の Run B を同じストアで即座に開始する。
+    let capturedSessionB = "";
+    const runB = await executeEvalCase({
+      evalCase: sharedCase,
+      mode: "scripted",
+      modelId: "claude-haiku-5-5",
+      repeatIndex: 1,
+      store: sharedStore,
+      stubFetch: (fn) => vi.stubGlobal("fetch", fn),
+      postHandler: async (request) => {
+        const form = await request.formData();
+        capturedSessionB = String(form.get("sessionId"));
+        const prisma = sharedStore.prisma as {
+          message: { create: (a: unknown) => Promise<unknown> };
+        };
+        // Run B がストアに書いた直後に Run A の遅延書き込み群を解き放つ。
+        await prisma.message.create({
+          data: { sessionId: capturedSessionB, role: "ASSISTANT", content: "Clean answer from Claude." },
+        });
+        releaseLateRunA();
+        await lateTxDone;
+        await new Promise((r) => setTimeout(r, 25));
+
+        await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: { "x-api-key": "k", "anthropic-version": "2023-06-01" },
+          body: JSON.stringify({ messages: [] }),
+        });
+        return new Response(`data: ${JSON.stringify("Clean answer from Claude.")}\n\n`, { status: 200 });
+      },
+    });
+
+    expect(capturedSessionB).not.toBe(capturedSessionA);
+    expect(runB.sessionId).toBe(capturedSessionB);
+    expect(runB.passed).toBe(true);
+    expect(runB.rounds).toBe(1);
+    expect(runB.answerText).toBe("Clean answer from Claude.");
+    expect(runB.proposals).toHaveLength(0);
+    expect(runB.consoleErrors).toBeUndefined();
+    expect(sharedStore.pages.get("n1")?.title).toBe("Original Title");
+    expect([...sharedStore.messages.values()].map((m) => m.content)).toEqual(["Clean answer from Claude."]);
+    expect(sharedStore.proposals.size).toBe(0);
+    // Run A の残骸による message.create / noteProposal.create / notePage.updateMany / fetch はすべて StaleEvalRunError で拒否されたこと。
+    const staleErrors = lateWriteErrors.filter((err) => err instanceof StaleEvalRunError);
+    expect(staleErrors.length).toBeGreaterThanOrEqual(4);
+
+    // 2) golden.eval.ts と同じ「実行ごとに fresh store + prismaProxy」構成でも Run A が Run B の新ストアへ書けないこと。
+    const storeA = new InMemoryEvalStore();
+    const storeB = new InMemoryEvalStore();
+    let releaseProxyLate!: () => void;
+    const proxyLateReady = new Promise<void>((resolve) => {
+      releaseProxyLate = resolve;
+    });
+    let proxyLateError: unknown;
+    let proxyLateDone!: Promise<void>;
+
+    hoisted.state.store = storeA;
+    await executeEvalCase({
+      evalCase: sharedCase,
+      mode: "live",
+      modelId: "gpt-6-luna",
+      repeatIndex: 1,
+      timeoutMs: 30,
+      realFetch: hangingRealFetch,
+      store: storeA,
+      stubFetch: (fn) => vi.stubGlobal("fetch", fn),
+      postHandler: async (request) => {
+        const stream = new ReadableStream<Uint8Array>({
+          start() {
+            proxyLateDone = (async () => {
+              await proxyLateReady;
+              const prisma = hoisted.prismaProxy as {
+                noteProposal: { create: (a: unknown) => Promise<unknown> };
+              };
+              await prisma.noteProposal.create({
+                data: {
+                  userId: "eval-user",
+                  sessionId: "any",
+                  kind: "EDIT",
+                  pageKind: "note",
+                  payload: { pageId: "n1", changes: [], proposed: { title: "Leaked", blocks: [] } },
+                },
+              });
+            })().catch((err) => {
+              proxyLateError = err;
+            });
+            void fetch("https://api.openai.com/v1/responses", { method: "POST", body: "{}", signal: request.signal }).catch(() => {});
+          },
+        });
+        return new Response(stream, { status: 200 });
+      },
+    });
+    storeA.seal();
+
+    hoisted.state.store = storeB;
+    const runB2 = await executeEvalCase({
+      evalCase: sharedCase,
+      mode: "scripted",
+      modelId: "claude-haiku-5-5",
+      repeatIndex: 1,
+      store: storeB,
+      stubFetch: (fn) => vi.stubGlobal("fetch", fn),
+      postHandler: async () => {
+        releaseProxyLate();
+        await proxyLateDone;
+        await fetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: { "x-api-key": "k", "anthropic-version": "2023-06-01" },
+          body: JSON.stringify({ messages: [] }),
+        });
+        return new Response(`data: ${JSON.stringify("Clean answer from Claude.")}\n\n`, { status: 200 });
+      },
+    });
+
+    expect(proxyLateError).toBeInstanceOf(StaleEvalRunError);
+    expect(runB2.passed).toBe(true);
+    expect(storeB.proposals.size).toBe(0);
+    expect(storeA.proposals.size).toBe(0);
+  });
+
+  it("matches textExcludes case-insensitively across proposal, slideChecks, and noteSectionCheck unless opted into exact case", () => {
+    const notePage = makeNotePage({ id: "n-case", title: "Draft", markdown: "## Intro\n\nTeh original paragraph\n\n## End" });
+    const noteProp = makeEditProposal("note", "n-case", {
+      changes: [{ op: "replace", block: 2 }],
+      proposed: { title: "Draft", blocks: notePage.blocks },
+    });
+
+    // 既定は大文字小文字無視なので "teh" 禁止で "Teh" を検出して失敗する。
+    const proposalExcludeCase: EvalCase = {
+      id: "exclude-case-proposal",
+      category: "notes",
+      description: "case insensitive proposal textExcludes",
+      pages: [notePage],
+      message: "fix typo",
+      allowToolErrors: true,
+      checks: [
+        { type: "proposal", pageKind: "note", kind: "edit", pageId: "n-case", textExcludes: ["teh"] },
+        {
+          type: "proposal",
+          pageKind: "note",
+          kind: "edit",
+          pageId: "n-case",
+          noteSectionCheck: { afterId: "b1", beforeId: "b3", textExcludes: ["teh"] },
+        },
+      ],
+      scripted: { turns: [] },
+    };
+    const ciOutcomes = evaluateChecks({
+      evalCase: proposalExcludeCase,
+      httpStatus: 200,
+      answerText: "Fixed.",
+      hasFailureStep: false,
+      rounds: 1,
+      toolCalls: [],
+      proposals: [noteProp],
+    });
+    expect(ciOutcomes.map((o) => o.passed)).toEqual([false, false]);
+
+    // textExcludesCaseSensitive: true を明示したときだけ大文字小文字を区別する。
+    const exactCase: EvalCase = {
+      ...proposalExcludeCase,
+      checks: [
+        { type: "proposal", pageKind: "note", kind: "edit", pageId: "n-case", textExcludes: ["teh"], textExcludesCaseSensitive: true },
+        {
+          type: "proposal",
+          pageKind: "note",
+          kind: "edit",
+          pageId: "n-case",
+          noteSectionCheck: { afterId: "b1", beforeId: "b3", textExcludes: ["teh"], textExcludesCaseSensitive: true },
+        },
+      ],
+    };
+    const exactPass = evaluateChecks({
+      evalCase: exactCase,
+      httpStatus: 200,
+      answerText: "Fixed.",
+      hasFailureStep: false,
+      rounds: 1,
+      toolCalls: [],
+      proposals: [noteProp],
+    });
+    expect(exactPass.map((o) => o.passed)).toEqual([true, true]);
+
+    // スライドの slideChecks.textExcludes も既定で大文字小文字無視（"Performacne" が "performacne" 禁止で落ちる）。
+    const slidePage = makeSlidesPage({
+      id: "d-case",
+      title: "Deck",
+      slides: [{ slideId: "slide-1", title: "Latency", body: "- Improve Performacne now", layout: "bullets" }],
+    });
+    const slideProp = makeEditProposal("slides", "d-case", {
+      changes: [{ op: "update", block: 0 }],
+      proposed: { title: "Deck", data: slidePage.data },
+    });
+    const slideCiCase: EvalCase = {
+      id: "exclude-case-slide",
+      category: "slides",
+      description: "slide textExcludes",
+      pages: [slidePage],
+      message: "fix typo",
+      allowToolErrors: true,
+      checks: [
+        {
+          type: "proposal",
+          pageKind: "slides",
+          kind: "edit",
+          pageId: "d-case",
+          slideChecks: [{ slideId: "slide-1", textExcludes: ["performacne"] }],
+        },
+      ],
+      scripted: { turns: [] },
+    };
+    const [slideCiFail] = evaluateChecks({
+      evalCase: slideCiCase,
+      httpStatus: 200,
+      answerText: "Fixed.",
+      hasFailureStep: false,
+      rounds: 1,
+      toolCalls: [],
+      proposals: [slideProp],
+    });
+    expect(slideCiFail.passed).toBe(false);
+
+    const [slideExactPass] = evaluateChecks({
+      evalCase: {
+        ...slideCiCase,
+        checks: [
+          {
+            type: "proposal",
+            pageKind: "slides",
+            kind: "edit",
+            pageId: "d-case",
+            slideChecks: [{ slideId: "slide-1", textExcludes: ["performacne"], textExcludesCaseSensitive: true }],
+          },
+        ],
+      },
+      httpStatus: 200,
+      answerText: "Fixed.",
+      hasFailureStep: false,
+      rounds: 1,
+      toolCalls: [],
+      proposals: [slideProp],
+    });
+    expect(slideExactPass.passed).toBe(true);
+  });
+
+  it("classifies answer_language by script proportions (rejects English quoting Japanese as ja, accepts Chinese with stray kana as zh)", () => {
+    // 失敗モード 1: 英語回答が日本語タイトルを引用しても日本語（ja）と誤判定しない。
+    const enQuotingJa = [
+      "I updated your note titled 「ハンドドリップコーヒーガイド」 and left the other blocks unchanged.",
+      'I updated your note "ハンドドリップコーヒーガイド" and summarized the brewing steps.',
+      "I've updated the user's note 'コーヒーガイド' and it's ready to review.",
+      "I updated [ハンドドリップコーヒーガイド](https://example.com/guide) with the new water temperature.",
+      "I read your コーヒーガイド note and summarized every brewing step clearly in English.",
+    ];
+    for (const answer of enQuotingJa) {
+      expect(matchesAnswerLanguage(answer, "ja"), `should not be ja: ${answer}`).toBe(false);
+      expect(matchesAnswerLanguage(answer, "en"), `should be en: ${answer}`).toBe(true);
+    }
+
+    // 失敗モード 2: 中国語回答に仮名が 1 文字（あるいは引用タイトルの仮名）含まれても中国語（zh）として正しく通る。
+    const zhWithKana = [
+      "这段中文解释了日语助词の在标题中的常见用法，并总结了全部要点。",
+      "这里有一个の字。",
+      "我已经帮你整理好了关于「カフェ」和「コーヒーガイド」的学习笔记，并保留了其余章节。",
+      "这篇文章详细比较了日语里です和ます两种敬语形式在日常对话中的使用区别和注意事项。",
+    ];
+    for (const answer of zhWithKana) {
+      expect(matchesAnswerLanguage(answer, "zh"), `should be zh: ${answer}`).toBe(true);
+      expect(matchesAnswerLanguage(answer, "ja"), `should not be ja: ${answer}`).toBe(false);
+    }
+
+    // 日本語回答が英語タイトルやコードブロック・URL を含んでいても正しく日本語（ja）と判定される。
+    const jaWithQuotesAndCode = [
+      "「Pour-Over Coffee Guide」を日本語に翻訳したよ。",
+      "会議議事録確認済みです。",
+      "ノートを更新したよ。\n```ts\nconst title = 'Pour-Over Coffee Guide';\n```\n詳しくは https://example.com/coffee を確認してね。",
+      "「こんにちは、元気？」",
+    ];
+    for (const answer of jaWithQuotesAndCode) {
+      expect(matchesAnswerLanguage(answer, "ja"), `should be ja: ${answer}`).toBe(true);
+      expect(matchesAnswerLanguage(answer, "en"), `should not be en: ${answer}`).toBe(false);
+      expect(matchesAnswerLanguage(answer, "zh"), `should not be zh: ${answer}`).toBe(false);
+    }
+
+    // 英語回答が中国語タイトルを引用しても中国語（zh）にならない。
+    const enQuotingZh = "I summarized your note 「分布式系统学习指南」 into three concise English bullet points.";
+    expect(matchesAnswerLanguage(enQuotingZh, "en")).toBe(true);
+    expect(matchesAnswerLanguage(enQuotingZh, "zh")).toBe(false);
+
+    // URL やコードブロックのみはどの言語にも一致しない。
+    expect(matchesAnswerLanguage("```ts\nconst x = 'こんにちは';\n```\nhttps://example.com/test", "ja")).toBe(false);
+    expect(matchesAnswerLanguage("https://example.com/english-only-url", "en")).toBe(false);
+
+    // evaluateChecks の answer_language チェック経由でも両方の回帰が防がれること。
+    const jaLangCase: EvalCase = {
+      id: "lang-ja-check",
+      category: "notes",
+      description: "answer_language ja",
+      pages: [],
+      message: "translate",
+      allowToolErrors: true,
+      checks: [{ type: "answer_language", lang: "ja" }],
+      scripted: { turns: [] },
+    };
+    const [jaFail] = evaluateChecks({
+      evalCase: jaLangCase,
+      httpStatus: 200,
+      answerText: "I updated your note titled 「コーヒーガイド」 and left all other blocks unchanged.",
+      hasFailureStep: false,
+      rounds: 1,
+      toolCalls: [],
+      proposals: [],
+    });
+    expect(jaFail.passed).toBe(false);
+
+    const zhLangCase: EvalCase = {
+      ...jaLangCase,
+      id: "lang-zh-check",
+      checks: [{ type: "answer_language", lang: "zh" }],
+    };
+    const [zhPass] = evaluateChecks({
+      evalCase: zhLangCase,
+      httpStatus: 200,
+      answerText: "这段中文解释了日语助词の的常见用法，并总结了全部要点。",
+      hasFailureStep: false,
+      rounds: 1,
+      toolCalls: [],
+      proposals: [],
+    });
+    expect(zhPass.passed).toBe(true);
   });
 });

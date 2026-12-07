@@ -60,7 +60,7 @@ npm run eval
 
 Live mode refuses to start unless `NOTEFABLE_EVAL=live` and the API key for every selected model's provider (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`) are set in the environment. Only the provider environment variables needed for the chosen providers (`*_API_KEY`, `*_BASE_URL`, and model overrides) are passed to the app; `DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`, and all other secrets are blocked.
 
-Each live run runs under an explicit `AbortSignal` timeout (default 150 s, below Vitest's 180 s `testTimeout`) with a per-run token so timed-out runs abort immediately, never leak into the next run, and are recorded as failures in the report.
+Each live run runs under an explicit `AbortSignal` timeout (default 150 s, below Vitest's 180 s `testTimeout`) with a fresh per-run store, unique per-model/repetition/attempt session ID, and AsyncLocalStorage generation token so timed-out runs abort immediately, cannot write into a later run's store or session, and are recorded as failures in the report.
 
 ```bash
 # Run all models in getModelRegistry() that support page tools (1 repetition each)
@@ -105,7 +105,7 @@ After a live run finishes, two gitignored files are written under `evals/results
    - `makeSlidesPage(...)` (assigns stable `slideId` and seeded random-looking element IDs; look up IDs via `findSlideElementId(...)`)
 3. Declare outcome-focused checks using the supported types in `evals/harness/types.ts`:
    - `tool_called`, `tool_called_any`, `tool_not_called`, `no_tool_errors` (default-on unless `allowToolErrors: true`)
-   - `proposal` (`pageKind`, `kind`, `min`, `max`, `pageId`, `titleMatches`, `proposalLanguage`, `opsInclude`, `opsExclude`, `insertAfterBlock`, `untouchedIds`, `textIncludes`, `textExcludes`, `textConceptGroups`, `noteSectionCheck`, `whiteboardColors`, `whiteboardElements`, `whiteboardConnections`, `whiteboardSharedConnector`, `slideCount`, `slideChecks`, `deckNotesIncludes`, `noSlideOverflow`)
+   - `proposal` (`pageKind`, `kind`, `min`, `max`, `maxPerPage`, `pageId`, `titleMatches`, `proposalLanguage`, `opsInclude`, `opsExclude`, `insertAfterBlock`, `untouchedIds`, `textIncludes`, `textExcludes`, `textExcludesCaseSensitive`, `textConceptGroups`, `noteSectionCheck`, `whiteboardColors`, `whiteboardElements`, `whiteboardConnections`, `whiteboardSharedConnector`, `slideCount`, `slideChecks`, `deckNotesIncludes`, `noSlideOverflow`)
    - `no_proposal`
    - `answer_matches`, `answer_not_matches` (optional `stripCodeSpans`), `answer_language`
    - `max_rounds`, `engine_valid`, `no_failure`

@@ -13,7 +13,7 @@ import {
   selectLiveModels,
   validateLiveEnvironment,
 } from "./harness/runner";
-import { InMemoryEvalStore } from "./harness/store";
+import { getActiveEvalRunStore, InMemoryEvalStore } from "./harness/store";
 import type { EvalMode, EvalRunResult } from "./harness/types";
 
 // ゴールデンタスク評価スイート。
@@ -25,17 +25,20 @@ const hoisted = vi.hoisted(() => {
   const realFetch = globalThis.fetch.bind(globalThis);
   const state: {
     store: { prisma: Record<string, unknown> } | null;
+    resolveStore: (() => { prisma: Record<string, unknown> } | null) | null;
     mode: EvalMode;
     allowedEnv: ReadonlySet<string>;
   } = {
     store: null,
+    resolveStore: null,
     mode: "scripted",
     allowedEnv: new Set<string>(),
   };
   const prismaProxy = new Proxy({} as Record<string, unknown>, {
     get(_target, prop) {
-      if (!state.store) throw new Error("InMemoryEvalStore has not been initialized.");
-      return state.store.prisma[prop as string];
+      const targetStore = state.resolveStore?.() ?? state.store;
+      if (!targetStore) throw new Error("InMemoryEvalStore has not been initialized.");
+      return targetStore.prisma[prop as string];
     },
   });
   return { realFetch, state, prismaProxy };
@@ -113,10 +116,9 @@ vi.mock("@/lib/note-embeddings", () => ({
 
 import { POST } from "@/app/api/chat/route";
 
-const store = new InMemoryEvalStore();
 const viteMode = (import.meta as ImportMeta & { env?: { MODE?: string } }).env?.MODE;
 const mode = resolveEvalMode(process.env, viteMode === "scripted" ? "scripted" : undefined);
-hoisted.state.store = store;
+hoisted.state.resolveStore = () => getActiveEvalRunStore() ?? hoisted.state.store;
 hoisted.state.mode = mode;
 
 // スクリプトモードでは 3 プロバイダーの SSE／ループ実装をすべて通す。
@@ -130,6 +132,7 @@ if (mode === "scripted") {
     });
 
     afterEach(() => {
+      hoisted.state.store = null;
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
@@ -138,19 +141,25 @@ if (mode === "scripted") {
     for (const evalCase of GOLDEN_CASES) {
       for (const modelId of SCRIPTED_MODELS) {
         it(`[${evalCase.category}] ${evalCase.id} (${modelId})`, async () => {
-          const result = await executeEvalCase({
-            evalCase,
-            mode: "scripted",
-            modelId,
-            postHandler: POST,
-            store,
-            stubFetch: (fn) => vi.stubGlobal("fetch", fn),
-          });
-          const failedSummary = result.checks
-            .filter((c) => !c.passed)
-            .map((c) => `${c.check.type}: ${c.detail}`)
-            .join("\n");
-          expect(result.passed, failedSummary).toBe(true);
+          const runStore = new InMemoryEvalStore();
+          hoisted.state.store = runStore;
+          try {
+            const result = await executeEvalCase({
+              evalCase,
+              mode: "scripted",
+              modelId,
+              postHandler: POST,
+              store: runStore,
+              stubFetch: (fn) => vi.stubGlobal("fetch", fn),
+            });
+            const failedSummary = result.checks
+              .filter((c) => !c.passed)
+              .map((c) => `${c.check.type}: ${c.detail}`)
+              .join("\n");
+            expect(result.passed, failedSummary).toBe(true);
+          } finally {
+            runStore.seal();
+          }
         });
       }
     }
@@ -165,6 +174,7 @@ if (mode === "scripted") {
 
   describe(`AI eval harness (live, repeat=${repeat})`, () => {
     afterEach(() => {
+      hoisted.state.store = null;
       vi.unstubAllGlobals();
     });
 
@@ -196,6 +206,8 @@ if (mode === "scripted") {
           const suffix = evalCase.knownIssue ? " [knownIssue]" : "";
           it(`[${evalCase.category}] ${evalCase.id} on ${model.id} (run ${r}/${repeat})${suffix}`, async () => {
             const startedAt = Date.now();
+            const runStore = new InMemoryEvalStore();
+            hoisted.state.store = runStore;
             let result: EvalRunResult;
             try {
               result = await executeEvalCase({
@@ -204,7 +216,7 @@ if (mode === "scripted") {
                 modelId: model.id,
                 repeatIndex: r,
                 postHandler: POST,
-                store,
+                store: runStore,
                 realFetch: hoisted.realFetch,
                 stubFetch: (fn) => vi.stubGlobal("fetch", fn),
                 timeoutMs: DEFAULT_LIVE_TIMEOUT_MS,
@@ -223,6 +235,8 @@ if (mode === "scripted") {
               });
               runs.push(result);
               throw error;
+            } finally {
+              runStore.seal();
             }
             runs.push(result);
             const failedSummary = result.checks
