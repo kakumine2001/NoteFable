@@ -43,6 +43,19 @@ describe("buildAiDeck", () => {
     expect(() => validateCanvasData("slides", deck)).not.toThrow();
   });
 
+  it("reads a code fence opened on a list line as code, the way the reply was split into slides", () => {
+    const { deck } = buildAiDeck({
+      title: "Deck",
+      theme,
+      slides: [{ title: "Steps", body: "- Step one\n- ```js\n  const a = 1;\n  ```\n- Step two", notes: "" }],
+    });
+    const doc = JSON.stringify(deck.slides[1].elements);
+    // 囲みの中身だけがコードになり、閉じる行の後ろの項目はコードに飲み込まれない。
+    expect(doc).toMatch(/"code_block","attrs":\{[^}]*\},"content":\[\{"type":"text","text":"const a = 1;"\}\]/);
+    expect(doc).not.toMatch(/"code_block"[^\]]*Step two/);
+    expect(textOf(deck)).toContain("Step two");
+  });
+
   it("drops images, rules and tables of contents, and keeps level-1 headings smaller than the slide title", () => {
     const { deck } = buildAiDeck({
       title: "T",

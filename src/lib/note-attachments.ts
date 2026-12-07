@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { NOTE_FENCES, type Fence, type FenceRules } from "@/lib/markdown-fences";
+import { NOTE_FENCES, type Fence } from "@/lib/markdown-fences";
 import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, isNoteImageUrl, noteFileUrl, safeFileName, sniffImage } from "@/lib/note-file-keys";
 import { PageEditError } from "@/lib/page-edit";
 import { prisma } from "@/lib/prisma";
@@ -34,19 +34,31 @@ export async function listChatAttachments(userId: string, sessionId: string, exc
 
 type Reference = { line: number; indent: string; caption: string; id: string };
 
-// markdown を行ごとに見て、コードの囲みの外にある画像参照だけを集める。囲みは、その markdown を読む側と同じ規則で見る
-// （ノートは NOTE_FENCES、スライドの本文は SLIDE_BODY_FENCES）。囲みの外の参照を落とさず、中の参照は写さない。
-function findReferences(lines: string[], fences: FenceRules) {
-  const found: Reference[] = [];
+// markdown の行のうち、読む側がコードの外（本文）として読む行の番号。参照はこの行からだけ探す
+// （本文の参照を落とさず、コードの中の参照は写さない）。
+export type ProseLines = (lines: string[]) => Set<number>;
+
+// ノート（markdownToBlocks）の読み方。コードの囲みは NOTE_FENCES。
+export function noteProseLines(lines: string[]): Set<number> {
+  const prose = new Set<number>();
   let fence: Fence | null = null;
   lines.forEach((line, index) => {
     if (fence) {
-      if (fences.closes(line, fence)) fence = null;
+      if (NOTE_FENCES.closes(line, fence)) fence = null;
       return;
     }
-    const opening = fences.open(line);
+    const opening = NOTE_FENCES.open(line);
     if (opening) { fence = opening; return; }
-    const match = REFERENCE.exec(line);
+    prose.add(index);
+  });
+  return prose;
+}
+
+function findReferences(lines: string[], proseLines: ProseLines) {
+  const found: Reference[] = [];
+  const prose = proseLines(lines);
+  lines.forEach((line, index) => {
+    const match = prose.has(index) ? REFERENCE.exec(line) : null;
     if (match) found.push({ line: index, indent: match[1], caption: match[2], id: match[3] });
   });
   return found;
@@ -68,12 +80,12 @@ function fitName(path: string, name: string, extension: string) {
 // 1) 参照を全部集めて検証し（画像を書く前に失敗できる）、2) まとめてコピーし、3) 参照を URL に置き換える。
 // 同じ添付は 1 回だけコピーし、1 回の提案で使える画像は MAX_ATTACHMENT_IMAGES_PER_PROPOSAL 枚まで。
 // copied はコピーしたファイル。提案を保存できなかったら、呼び出し側が discardStoredFiles で消す（容量を占めたままにしない）。
-// fences は markdown を読む側のコードの囲みの規則（既定はノート）。
-export function createAttachmentResolver(userId: string, sessionId: string, excludeMessageIds: string[] = [], fences: FenceRules = NOTE_FENCES) {
+// proseLines は markdown を読む側の読み方（既定はノート。スライドの本文は slides/ai-edit.ts の slideBodyProseLines）。
+export function createAttachmentResolver(userId: string, sessionId: string, excludeMessageIds: string[] = [], proseLines: ProseLines = noteProseLines) {
   const copied: string[] = [];
   const resolve = async function resolve(markdowns: string[]): Promise<string[]> {
     const split = markdowns.map((markdown) => markdown.replace(/\r\n?/g, "\n").split("\n"));
-    const references = split.map((lines) => findReferences(lines, fences));
+    const references = split.map((lines) => findReferences(lines, proseLines));
     const ids = [...new Set(references.flatMap((list) => list.map((reference) => reference.id)))];
     if (!ids.length) return markdowns;
     if (ids.length > MAX_ATTACHMENT_IMAGES_PER_PROPOSAL) {

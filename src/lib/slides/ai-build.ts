@@ -40,7 +40,8 @@ function chunk(slide: AiDeckSlide, theme: DeckTheme, untitledLabel: string | und
   const heading: Block[] = title
     ? (blocksHaveVisibleContent(parsedHeading) ? parsedHeading : [{ id: "", type: "heading", props: { level: 2 }, content: [{ type: "text", text: title, styles: {} }], children: [] }])
     : [];
-  const blocks = [...heading, ...bodyBlocks(markdownToBlocks(prepareNoteMarkdown(cleanText(slide.body), { dropImages: true })))];
+  // 箇条書きの行で開く囲み（- ```）も囲みと読む（返事を枚に分ける ai-prompt.ts の openFence と同じ）。
+  const blocks = [...heading, ...bodyBlocks(markdownToBlocks(prepareNoteMarkdown(cleanText(slide.body), { dropImages: true, listFences: true })))];
   if (!blocksHaveVisibleContent(blocks)) return { slides: [] as Slide[], truncatedSlides: 0 };
   const imagePrompt = slide.imagePrompt ? oneLine(slide.imagePrompt) : "";
   const { deck, truncatedSlides } = noteToDeckResult({

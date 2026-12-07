@@ -253,6 +253,25 @@ describe("answerToNoteContent", () => {
     expect(table.rows[3].cells[0].content[0]).toMatchObject({ text: "Bold", styles: { bold: true } });
   });
 
+  it("ends a table at a code fence line even when the fence's info string has a |, and opens fences that end in a line separator", () => {
+    for (const fence of ["~~~ a | b", "```js | ts"]) {
+      const result = build(["| A | B |", "| --- | --- |", "| 1 | 2 |", fence, "code", fence.slice(0, 3), "", "After"].join("\n"));
+      expectValid(result);
+      // 後ろの区切り線と段落は、回答の出典の行。
+      expect(result.blocks.map((block) => block.type), fence).toEqual(["table", "codeBlock", "paragraph", "divider", "paragraph"]);
+      expect(textOf(result.blocks[2]), fence).toBe("After");
+      expect(textOf(result.blocks[1]), fence).toBe("code");
+      expect((result.blocks[0].content as unknown as { rows: unknown[] }).rows, fence).toHaveLength(2);
+    }
+    for (const separator of [" ", " "]) {
+      const result = build([`\`\`\`js${separator}`, "const a = 1;", "```", "", "After"].join("\n"));
+      expectValid(result);
+      expect(result.blocks.map((block) => block.type)).toEqual(["codeBlock", "paragraph", "divider", "paragraph"]);
+      expect(textOf(result.blocks[0])).toBe("const a = 1;");
+      expect(textOf(result.blocks[1])).toBe("After");
+    }
+  });
+
   it("keeps a very wide table as a table", () => {
     const wide = Array.from({ length: 60 }, (_, index) => `c${index}`);
     const result = build([`| ${wide.join(" | ")} |`, `| ${wide.map(() => "---").join(" | ")} |`, `| ${wide.join(" | ")} |`].join("\n"));

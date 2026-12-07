@@ -1,6 +1,5 @@
 import { isEmojiIcon } from "@/lib/emoji-icon";
 import { assertCanvasFilesOwner, validateCanvasPage } from "@/lib/canvas-document";
-import { SLIDE_BODY_FENCES } from "@/lib/markdown-fences";
 import { createAttachmentResolver } from "@/lib/note-attachments";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
@@ -21,6 +20,7 @@ import {
   MAX_AI_SLIDES_OPS,
   SLIDE_THEME_IDS,
   SLIDE_THEME_MODES,
+  slideBodyProseLines,
   SlidesEditError,
   type CreateSlideInput,
 } from "@/lib/slides/ai-edit";
@@ -199,8 +199,8 @@ async function withSlideAttachments<T extends object>(
   keys: readonly string[],
   work: (resolved: unknown) => T,
 ): Promise<T & { copiedFiles?: string[] }> {
-  // 本文のコードの囲みは、本文を読む parseBodyMarkdown（slides/ai-edit.ts）と同じ規則で見る。
-  const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds, SLIDE_BODY_FENCES);
+  // 参照は、本文を読む parseBodyMarkdown（slides/ai-edit.ts）が本文（コードの外）として読む行からだけ探す。
+  const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds, slideBodyProseLines);
   try {
     let resolved = entries;
     if (Array.isArray(entries)) {

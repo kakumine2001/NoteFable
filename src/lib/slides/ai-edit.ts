@@ -7,7 +7,6 @@ import {
   validateCanvasData,
   type CanvasData,
 } from "@/lib/canvas-document";
-import { SLIDE_BODY_FENCES, type Fence } from "@/lib/markdown-fences";
 import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
 import { safeSlice } from "@/lib/page-ai/clip";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
@@ -241,43 +240,50 @@ function sanitizeBodyBlocks(blocks: Block[]): NoteRawBlock[] {
 // URL は直接取り出す（説明に「(」があっても URL を取り違えない。URL の括弧は noteFileUrl が %28/%29 にしている）。
 const NOTE_IMAGE_LINE = /^[ \t]*(!\[[^\]\n]*\]\((\/api\/pages\/files\?[^\s)]*)\))[ \t]*$/;
 
-// スライドの本文 Markdown をブロックにする。画像は自分のファイルの画像の行だけを残し、ほかの画像は落とす。
-// コードの囲みは SLIDE_BODY_FENCES（markdown-fences.ts。チャットの画像を写す slides-adapter.ts も同じ規則で囲みの外の参照だけを写す）。
+// スライドの本文の読み方（作成・更新の本文と、チャットの画像の参照探しで同じ）。箇条書きの行で開く囲み（- ```）も囲みと読む
+// （ai-prompt.ts の openFence と同じ）。どの行がコード（囲み・4 スペース字下げ）・表・本文かは prepareNoteMarkdown だけが決める。
+const SLIDE_BODY_MARKDOWN = { dropImages: true, listFences: true } as const;
+
+// スライドの本文 Markdown をブロックにする。画像は本文の行（コードの外）にある自分のファイルの画像の行だけを残し、ほかの画像は落とす。
 function parseBodyMarkdown(body: string): NoteRawBlock[] {
   const images: string[] = [];
   // 印には毎回ちがう文字を混ぜる（本文に元からある NFSLIDEIMAGE0X のような文字を画像に取り違えない）。
   const mark = `NFSLIDEIMAGE${newId()}N`;
-  let fence: Fence | null = null;
-  const lines = body.replace(/\r\n?/g, "\n").split("\n").map((line) => {
-    if (fence) {
-      if (SLIDE_BODY_FENCES.closes(line, fence)) fence = null;
-      return line;
-    }
-    const opening = SLIDE_BODY_FENCES.open(line);
-    if (opening) {
-      fence = opening;
-      // 箇条書きの行で開く囲み（- ```）は、後で読む prepareNoteMarkdown・markdownToBlocks が囲みと読まない（閉じる行を開く行と取り違えて
-      // 後ろを全部コードにする）。項目の行と、項目の中の囲みの行（項目の文字の位置まで字下げ）に分ける。
-      if (!opening.lead.trim()) return line;
-      return `${opening.lead.trimEnd()}\n${" ".repeat(opening.lead.length)}${line.slice(opening.lead.length)}`;
-    }
-    const match = NOTE_IMAGE_LINE.exec(line);
-    if (!match || !safeImageSrc(match[2])) return line;
-    images.push(match[1]);
-    return `\n${mark}${images.length - 1}X\n`;
-  });
-  const blocks = markdownToBlocks(prepareNoteMarkdown(lines.join("\n"), { dropImages: true }));
+  const blocks = markdownToBlocks(prepareNoteMarkdown(body, {
+    ...SLIDE_BODY_MARKDOWN,
+    proseLine: (line) => {
+      const match = NOTE_IMAGE_LINE.exec(line);
+      if (!match || !safeImageSrc(match[2])) return line;
+      images.push(match[1]);
+      return `\n${mark}${images.length - 1}X\n`;
+    },
+  }));
   if (!images.length) return sanitizeBodyBlocks(blocks);
   const restore = (list: Block[]): Block[] => list.flatMap((block) => {
     const content = Array.isArray(block.content) ? block.content as { type?: string; text?: string }[] : [];
     const text = block.type === "paragraph" && content.length === 1 && content[0].type === "text" ? content[0].text?.trim() ?? "" : "";
     const token = text.startsWith(mark) ? /^(\d+)X$/.exec(text.slice(mark.length)) : null;
-    // 守った画像の番号のときだけ戻す（範囲外の番号で落ちない）。
+    // 守った画像の番号のときだけ戻す（範囲外の番号で落ちない）。印の行の下に字下げした行は印の子になるので、画像の後ろに残す。
     const image = token ? images[Number(token[1])] : undefined;
-    if (image !== undefined) return markdownToBlocks(image).filter((parsed) => parsed.type === "image");
+    if (image !== undefined) return [...markdownToBlocks(image).filter((parsed) => parsed.type === "image"), ...restore(block.children)];
     return [{ ...block, children: restore(block.children) }];
   });
-  return sanitizeBodyBlocks(restore(blocks));
+  // 1 つの段落として残らなかった印（複数行の $$ の数式の中など）は、元の画像の行の文字に戻す（内部の印を見せない）。
+  const leftover = new RegExp(`\\n?${mark}(\\d+)X\\n?`, "g");
+  const unmark = (value: unknown): unknown => {
+    if (typeof value === "string") return value.includes(mark) ? value.replace(leftover, (whole, n: string) => images[Number(n)] ?? whole) : value;
+    if (Array.isArray(value)) return value.map(unmark);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, unmark(entry)]));
+    return value;
+  };
+  return sanitizeBodyBlocks(unmark(restore(blocks)) as Block[]);
+}
+
+// チャットの画像（![説明](attachment:ID)）を写す slides-adapter.ts が参照を探す行：parseBodyMarkdown が本文（コードの外）として読む行の番号。
+export function slideBodyProseLines(lines: string[]): Set<number> {
+  const prose = new Set<number>();
+  prepareNoteMarkdown(lines.join("\n"), { ...SLIDE_BODY_MARKDOWN, proseLine: (line, index) => { prose.add(index); return line; } });
+  return prose;
 }
 
 function headingBlockFor(title: string, titleInline?: readonly NoteRawInline[]): NoteRawBlock[] {
@@ -1314,9 +1320,13 @@ function applyContentUpdateToSlide(
   if (hasTitleUpdate && !hasBodyUpdate) {
     let baseSlide: Slide = { ...slide, elements: slide.elements.map((el) => ({ ...el })) };
     if (layoutChanged) {
-      if (effectiveLayout === "quote" && slide.elements.some((el) => el.type === "text" && (el.role === "body" || el.role === "quote") && !isRichDocEmpty(el.doc))) {
-        // 既存の本文があるスライドを quote へ切り替えながら title（= attribution）を指定したときは、
-        // 旧 title が FALLBACK_ROLES 経由で quote 本文に入らないよう先に外す。
+      // 既存の本文があるスライドを quote へ切り替えながら title（= attribution）を指定したときは、
+      // 旧 title が FALLBACK_ROLES 経由で quote 本文に入らないよう先に外す。
+      const quoteWithBody = effectiveLayout === "quote" && slide.elements.some((el) => el.type === "text" && (el.role === "body" || el.role === "quote") && !isRichDocEmpty(el.doc));
+      // 題名の置き場所が無い版式（fullImage・blank）へ替えるときも、旧 title は新しい題名で置き換える
+      // （applyLayout が自由な文字枠に落として残し、新しい題名と二重になる・重なって断ることになる）。
+      const noHeadingSlot = !layoutDefinition(effectiveLayout).placeholders.some((p) => p.role === headingRole);
+      if (quoteWithBody || noHeadingSlot) {
         baseSlide = { ...baseSlide, elements: baseSlide.elements.filter((el) => !(el.type === "text" && el.role === "title")) };
       }
       baseSlide = layoutSlideChecked(baseSlide, effectiveLayout, theme);

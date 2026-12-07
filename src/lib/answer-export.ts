@@ -77,18 +77,33 @@ function stripInline(text: string) {
     .trim();
 }
 
-const FENCE_OPEN = /^(\s*)(`{3,}|~{3,})(.*)$/;
+// 後ろは [\s\S]：行の中の U+2028/U+2029 も言語名の側に含める（. は含めず開く行と読まないが、markdownToBlocks は前後の空白として除いて囲みと読む）。
+const FENCE_OPEN = /^(\s*)(`{3,}|~{3,})([\s\S]*)$/;
+// 箇条書きの行で開く囲み（- ``` や 1. ~~~）。listFences のときだけ囲みと読む。
+const LIST_FENCE_OPEN = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+)(`{3,}|~{3,})([\s\S]*)$/;
 
 // 閉じる前の囲み（``` や ~~~）を表す。
 type Fence = { marker: string; size: number };
 
-function openFence(line: string): (Fence & { indent: string; info: string }) | null {
-  const match = FENCE_OPEN.exec(line);
+function fenceFrom(match: RegExpExecArray | null): (Fence & { indent: string; info: string }) | null {
   if (!match) return null;
   const [, indent, fence, info] = match;
   // ``` の後ろに ` があるのは、同じ行で閉じるインラインのコード。
   if (fence[0] === "`" && info.includes("`")) return null;
   return { indent, marker: fence[0], size: fence.length, info };
+}
+
+function openFence(line: string) {
+  return fenceFrom(FENCE_OPEN.exec(line));
+}
+
+// indent は箇条書きの印までを含む（「- 」）。
+function openListFence(line: string) {
+  return fenceFrom(LIST_FENCE_OPEN.exec(line));
+}
+
+function fenceLanguage(info: string) {
+  return (info.trim().split(/\s+/)[0] ?? "").replace(/[^\w+#.-]/g, "").slice(0, 80);
 }
 
 function closesFence(line: string, fence: Fence) {
@@ -361,7 +376,17 @@ function emitCodeFence(out: string[], indent: string, language: string, body: st
 // - 表以外の本文は prepareMath で、チャットの画面と同じ書き方（$…$、$$ の行）にそろえる
 // - 出典などのリンクを通常の形へ
 // - コードの囲みは ``` に統一する（~~~ や言語の後ろの説明は読めず、閉じ忘れると以降が全部コードになる）
-export function prepareNoteMarkdown(markdown: string, options: { dropImages?: boolean } = {}) {
+export type PrepareNoteMarkdownOptions = {
+  dropImages?: boolean;
+  // 箇条書きの行で開く囲み（- ```）も囲みと読み、項目の行と、項目の文字の位置まで字下げした囲みに分ける
+  // （markdownToBlocks は前後の空白を除いて ``` だけの行しか囲みと読まない）。スライドの本文で使う。
+  listFences?: boolean;
+  // コードの外の本文の行（表の行は含まない）を、書き出す前に置き換える。index は元の markdown の行番号。
+  // どの行が本文かはここでだけ決めるので、同じ markdown の本文の行を知りたい側（チャットの画像の参照探し）もこれを使う。
+  proseLine?: (line: string, index: number) => string;
+};
+
+export function prepareNoteMarkdown(markdown: string, options: PrepareNoteMarkdownOptions = {}) {
   return prepareMarkdown(markdown, options);
 }
 
@@ -399,8 +424,9 @@ export function extractLeadingHeadingTitle(markdown: string, fallback: string): 
   return { title: pickTitle(found, "Untitled"), body: lines.join("\n") };
 }
 
-function prepareMarkdown(markdown: string, { dropImages = false }: { dropImages?: boolean } = {}) {
+function prepareMarkdown(markdown: string, { dropImages = false, listFences = false, proseLine }: PrepareNoteMarkdownOptions = {}) {
   const rawLines = normalizeNewlines(markdown).split("\n");
+  const opensFence = (line: string) => Boolean(openFence(line) || (listFences && openListFence(line)));
   const out: string[] = [];
   let prose: string[] = [];
   const flushProse = () => {
@@ -430,6 +456,10 @@ function prepareMarkdown(markdown: string, { dropImages = false }: { dropImages?
   };
   let afterBreak = true;
   let inList = false;
+  const trackList = (line: string) => {
+    if (LIST_ITEM_LINE.test(line)) inList = true;
+    else if (/^ ?\S/.test(line)) inList = false;
+  };
   for (let index = 0; index < rawLines.length; index++) {
     const line = rawLines[index];
     const opened = openFence(line);
@@ -437,8 +467,7 @@ function prepareMarkdown(markdown: string, { dropImages = false }: { dropImages?
       flushProse();
       const body: string[] = [];
       while (++index < rawLines.length && !closesFence(rawLines[index], opened)) body.push(rawLines[index]);
-      const language = (opened.info.trim().split(/\s+/)[0] ?? "").replace(/[^\w+#.-]/g, "").slice(0, 80);
-      emitCodeFence(out, opened.indent, language, body);
+      emitCodeFence(out, opened.indent, fenceLanguage(opened.info), body);
       afterBreak = true;
       continue;
     }
@@ -456,12 +485,26 @@ function prepareMarkdown(markdown: string, { dropImages = false }: { dropImages?
       afterBreak = true;
       continue;
     }
+    // 箇条書きの行で開く囲み（listFences）：項目の行と、項目の文字の位置まで字下げした囲みに分ける。
+    const listFence = listFences ? openListFence(line) : null;
+    if (listFence) {
+      const item = listFence.indent.trimEnd();
+      trackList(item);
+      prose.push(item);
+      flushProse();
+      const body: string[] = [];
+      while (++index < rawLines.length && !closesFence(rawLines[index], listFence)) body.push(rawLines[index]);
+      emitCodeFence(out, " ".repeat(listFence.indent.length), fenceLanguage(listFence.info), body);
+      afterBreak = true;
+      continue;
+    }
     if (startsTable(rawLines, index)) {
       flushProse();
       const start = index;
       const rows = [splitRow(line, { protectMath: false, unescapePipes: false })];
       index++;
-      while (index + 1 < rawLines.length && rawLines[index + 1].trim() && rawLines[index + 1].includes("|")) {
+      // 表は空行か、コードの囲みを開く行で終わる（GFM と同じ。| を含む囲みの行を表の行にしない）。
+      while (index + 1 < rawLines.length && rawLines[index + 1].trim() && rawLines[index + 1].includes("|") && !opensFence(rawLines[index + 1])) {
         rows.push(splitRow(rawLines[++index], { protectMath: false, unescapePipes: false }));
       }
       const columns = rows[0].length;
@@ -482,11 +525,9 @@ function prepareMarkdown(markdown: string, { dropImages = false }: { dropImages?
       afterBreak = false;
       continue;
     }
-    const blank = line.trim() === "";
-    if (LIST_ITEM_LINE.test(line)) inList = true;
-    else if (/^ ?\S/.test(line)) inList = false;
-    afterBreak = blank;
-    prose.push(line);
+    trackList(line);
+    afterBreak = line.trim() === "";
+    prose.push(proseLine ? proseLine(line, index) : line);
   }
   flushProse();
   return out.join("\n");

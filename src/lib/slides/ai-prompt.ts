@@ -168,8 +168,9 @@ function sanitizeImagePrompt(lines: string[]): string | undefined {
 type Fence = { char: string; length: number };
 
 function openFence(line: string): Fence | null {
-  // 箇条書きの行で開くコードの囲みも数える（閉じる行を、開く行と取り違えないように）。
-  const match = /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})(.*)$/.exec(line);
+  // 箇条書きの行で開くコードの囲みも数える（閉じる行を、開く行と取り違えないように）。本文を読む prepareNoteMarkdown の
+  // listFences と同じ形（後ろの [\s\S] は行の中の U+2028/U+2029 も含める）。
+  const match = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(`{3,}|~{3,})([\s\S]*)$/.exec(line);
   // ``` の後ろに ` があるのは、同じ行で閉じるインラインのコード。
   if (!match || (match[1][0] === "`" && match[2].includes("`"))) return null;
   return { char: match[1][0], length: match[1].length };
