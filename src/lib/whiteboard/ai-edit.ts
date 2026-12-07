@@ -1,22 +1,55 @@
-import { convertToExcalidrawElements, setCustomTextMetricsProvider } from "@excalidraw/element";
+import { convertToExcalidrawElements } from "@excalidraw/element";
 import type { ExcalidrawElementSkeleton } from "@excalidraw/element/transform";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
-import { EDGE_GAP, NUNITO_FONT_FAMILY, randomElementId } from "@/lib/whiteboard/mindmap/elements";
+import { ensureTextMetrics, fitContainerLabel, fitFreeText, fitStickyNoteLabel, freeTextLayout } from "@/lib/whiteboard/ai-label";
+import {
+  addBoundRef,
+  bindArrowEndpoints,
+  bindingId,
+  boxOfIds,
+  buildUnitIndex,
+  containsBox,
+  ELEMENT_GAP,
+  elementBounds,
+  elementUnit,
+  findFreePosition,
+  findFreeSpot,
+  FRAME_PADDING,
+  FRAME_TOP_PADDING,
+  frameUnitKey,
+  getElementLabel,
+  inferFlow,
+  intersects,
+  layoutBoxes,
+  LayoutSession,
+  MIN_FRAME_HEIGHT,
+  MIN_FRAME_WIDTH,
+  rowsOf,
+  shortLabel,
+  unionBoxes,
+  WhiteboardEditError,
+  type AiLayout,
+  type Box,
+  type LayoutUnit,
+  type UnitIndex,
+} from "@/lib/whiteboard/ai-layout";
+import { NUNITO_FONT_FAMILY, randomElementId } from "@/lib/whiteboard/mindmap/elements";
 import { deleteMindmapNodes, mindmapFinder, readMindmapTrees, relayoutMindmaps, type MindmapChange, type SceneElement } from "@/lib/whiteboard/mindmap/editing";
 import { mindmapDataOf } from "@/lib/whiteboard/mindmap/model";
 import { sceneToStored, storedSize, storedToScene, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import { withServerDom } from "@/lib/whiteboard/server-dom";
 import { estimateLineWidth, wrapText } from "@/lib/whiteboard/text-measure";
 
+export { elementBounds, WhiteboardEditError, type AiLayout } from "@/lib/whiteboard/ai-layout";
+
 // AI のホワイトボード作成・編集エンジン（純粋 TS、座標はすべてサーバー側で決定論的に計算）。
 // モデルはピクセル座標を一切出さず、構造化された操作（要素の追加・接続・更新・削除・枠への移動・整列・グループ化）だけを渡す。
 // 新規要素は @excalidraw/element の convertToExcalidrawElements（withServerDom 内）で本物の Excalidraw 要素として生成し、
 // sceneToStored + validateCanvasData("whiteboard", ...) を通して保存時と完全に同じ検証をかける。
-
-export class WhiteboardEditError extends Error {}
+// 置き場所・押し出し・枠の広げ方・矢印の合わせ方は ai-layout.ts、文字の折り返しと大きさは ai-label.ts。
 
 // 1 回の呼び出しの操作の数。費用は要素数（MAX_WHITEBOARD_ELEMENTS）と保存の大きさの上限で抑えているので、
 // 1 枚のボードへの変更を 1 回に収められるよう多めにする（同じボードへの提案を分けると、同じ版が元なので 1 つしか適用できない）。
@@ -26,12 +59,10 @@ export const MAX_AI_CREATE_FRAMES = 24;
 export const MAX_AI_CREATE_CONNECTIONS = 150;
 export const MAX_AI_TEXT_LENGTH = 2_000;
 const MAX_FRAME_NAME_LENGTH = 120;
-const ELEMENT_GAP = 36;
-const CLUSTER_GAP = 24;
-const FRAME_PADDING = 44;
-const FRAME_TOP_PADDING = 52;
 const DEFAULT_FRAME_WIDTH = 480;
 const DEFAULT_FRAME_HEIGHT = 320;
+// 「まとめて整理」で作る枠どうしの間隔。
+const BLOCK_GAP = 48;
 const INLINE_DATA = /^\s*data:/i;
 const FILE_URL = /^\s*\/api\/pages\/files\?/i;
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
@@ -46,7 +77,6 @@ export type AiFontSize = (typeof AI_FONT_SIZES)[number];
 export const AI_PLACEMENTS = ["right", "below", "left", "above"] as const;
 export type AiPlacement = (typeof AI_PLACEMENTS)[number];
 export const AI_LAYOUTS = ["row", "column", "grid", "cluster"] as const;
-export type AiLayout = (typeof AI_LAYOUTS)[number];
 
 const FONT_SIZE_PX: Record<AiFontSize, number> = { small: 16, medium: 20, large: 28, xl: 36 };
 
@@ -68,13 +98,6 @@ const NAMED_COLORS: Record<string, ColorSwatch> = {
 };
 
 const STICKY_DEFAULT: ColorSwatch = { stroke: "#e67700", fill: "#fff3bf" };
-
-let metricsReady = false;
-function ensureTextMetrics() {
-  if (metricsReady) return;
-  metricsReady = true;
-  setCustomTextMetricsProvider({ getLineWidth: (text, font) => estimateLineWidth(text, Number.parseFloat(font) || 20) });
-}
 
 function sanitizeText(raw: string, maxLength = MAX_AI_TEXT_LENGTH): string {
   const cleaned = raw.replace(/\r\n?/g, "\n").replace(/\u0000/g, "").replace(LONE_SURROGATE, "").trim();
@@ -108,150 +131,44 @@ function fontSizePx(preset: AiFontSize | null | undefined, fallback = 20): numbe
   return preset ? FONT_SIZE_PX[preset] : fallback;
 }
 
-type Box = { x: number; y: number; width: number; height: number };
+const num = (value: unknown, fallback = 0) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
 
-function measureBox(type: AiShapeType, text: string, fontSize: number): { width: number; height: number; wrapped: string } {
-  const maxLineWidth = type === "text" ? 360 : type === "stickynote" ? 220 : 240;
+// 新しい要素の大きさ。図形は折り返した文字が入る大きさ（文字そのものは折り返さずに渡し、Excalidraw が図形の幅で折り返す）。
+// 自由な文字は ai-label.ts の freeTextLayout と同じ大きさ。
+function measureBox(type: AiShapeType, text: string, fontSize: number): { width: number; height: number } {
+  if (type === "text") {
+    const laid = freeTextLayout(text || "Text", fontSize);
+    return { width: Math.ceil(laid.width), height: Math.ceil(laid.height) };
+  }
+  const maxLineWidth = type === "stickynote" ? 220 : 240;
   const lines = text ? wrapText(text, fontSize, maxLineWidth) : [""];
   const longest = Math.max(0, ...lines.map((line) => estimateLineWidth(line, fontSize)));
   const lineHeight = fontSize * 1.28;
   const textHeight = Math.max(lineHeight, lines.length * lineHeight);
-  const wrapped = lines.join("\n");
 
-  if (type === "text") {
-    return {
-      width: Math.max(40, Math.ceil(longest + 12)),
-      height: Math.max(Math.ceil(lineHeight), Math.ceil(textHeight + 4)),
-      wrapped,
-    };
-  }
   if (type === "stickynote") {
     const width = Math.max(180, Math.min(280, Math.ceil(longest + 44)));
     const height = Math.max(140, Math.ceil(textHeight + 52));
-    return { width, height, wrapped };
+    return { width, height };
   }
   if (type === "ellipse") {
     const width = Math.max(168, Math.ceil(longest * 1.28 + 48));
     const height = Math.max(88, Math.ceil(textHeight * 1.35 + 36));
-    return { width, height, wrapped };
+    return { width, height };
   }
   if (type === "diamond") {
     const width = Math.max(184, Math.ceil(longest * 1.48 + 56));
     const height = Math.max(112, Math.ceil(textHeight * 1.55 + 48));
-    return { width, height, wrapped };
+    return { width, height };
   }
   // rectangle
   const width = Math.max(150, Math.ceil(longest + 40));
   const height = Math.max(64, Math.ceil(textHeight + 28));
-  return { width, height, wrapped };
+  return { width, height };
 }
 
-export function elementBounds(el: WhiteboardElement): Box {
-  const x = typeof el.x === "number" && Number.isFinite(el.x) ? el.x : 0;
-  const y = typeof el.y === "number" && Number.isFinite(el.y) ? el.y : 0;
-  if ((el.type === "arrow" || el.type === "line" || el.type === "freedraw") && Array.isArray(el.points) && el.points.length) {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const pt of el.points) {
-      if (!Array.isArray(pt) || pt.length < 2 || typeof pt[0] !== "number" || typeof pt[1] !== "number") continue;
-      const px = x + pt[0];
-      const py = y + pt[1];
-      if (px < minX) minX = px;
-      if (py < minY) minY = py;
-      if (px > maxX) maxX = px;
-      if (py > maxY) maxY = py;
-    }
-    if (Number.isFinite(minX)) {
-      return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
-    }
-  }
-  const width = typeof el.width === "number" && Number.isFinite(el.width) ? Math.abs(el.width) : 0;
-  const height = typeof el.height === "number" && Number.isFinite(el.height) ? Math.abs(el.height) : 0;
-  return { x, y, width, height };
-}
-
-function unionBoxes(boxes: readonly Box[]): Box | null {
-  if (!boxes.length) return null;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const box of boxes) {
-    if (box.x < minX) minX = box.x;
-    if (box.y < minY) minY = box.y;
-    if (box.x + box.width > maxX) maxX = box.x + box.width;
-    if (box.y + box.height > maxY) maxY = box.y + box.height;
-  }
-  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
-}
-
-function boxesOverlap(a: Box, b: Box, gap = 20): boolean {
-  return a.x < b.x + b.width + gap && a.x + a.width + gap > b.x && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y;
-}
-
-function findFreePosition(desired: { x: number; y: number }, size: { width: number; height: number }, obstacles: readonly Box[], direction: AiPlacement = "right", gap = ELEMENT_GAP): { x: number; y: number } {
-  let x = Math.round(desired.x);
-  let y = Math.round(desired.y);
-  for (let step = 0; step < 64; step++) {
-    const candidate: Box = { x, y, width: size.width, height: size.height };
-    const hit = obstacles.find((box) => boxesOverlap(candidate, box, gap - 8));
-    if (!hit) return { x, y };
-    if (direction === "right") x = Math.round(hit.x + hit.width + gap);
-    else if (direction === "left") x = Math.round(hit.x - size.width - gap);
-    else if (direction === "above") y = Math.round(hit.y - size.height - gap);
-    else y = Math.round(hit.y + hit.height + gap);
-  }
-  return { x, y };
-}
-
-function computeArrowGeometry(from: Box, to: Box) {
-  const fromCx = from.x + from.width / 2;
-  const fromCy = from.y + from.height / 2;
-  const toCx = to.x + to.width / 2;
-  const toCy = to.y + to.height / 2;
-  const dx = toCx - fromCx;
-  const dy = toCy - fromCy;
-
-  let startX: number;
-  let startY: number;
-  let endX: number;
-  let endY: number;
-  let startFixedPoint: [number, number];
-  let endFixedPoint: [number, number];
-
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    const goRight = dx >= 0;
-    startX = goRight ? from.x + from.width + EDGE_GAP : from.x - EDGE_GAP;
-    startY = fromCy;
-    endX = goRight ? to.x - EDGE_GAP : to.x + to.width + EDGE_GAP;
-    endY = toCy;
-    startFixedPoint = goRight ? [1, 0.5001] : [0, 0.5001];
-    endFixedPoint = goRight ? [0, 0.5001] : [1, 0.5001];
-  } else {
-    const goDown = dy >= 0;
-    startX = fromCx;
-    startY = goDown ? from.y + from.height + EDGE_GAP : from.y - EDGE_GAP;
-    endX = toCx;
-    endY = goDown ? to.y - EDGE_GAP : to.y + to.height + EDGE_GAP;
-    startFixedPoint = goDown ? [0.5001, 1] : [0.5001, 0];
-    endFixedPoint = goDown ? [0.5001, 0] : [0.5001, 1];
-  }
-
-  const relDx = endX - startX;
-  const relDy = endY - startY;
-  return {
-    x: startX,
-    y: startY,
-    width: Math.abs(relDx),
-    height: Math.abs(relDy),
-    points: [[0, 0], [relDx, relDy]] as [number, number][],
-    startFixedPoint,
-    endFixedPoint,
-  };
-}
-
+// 図形のラベルは改行を足さない元の文のまま渡す（Excalidraw が図形の幅で折り返し、originalText は元の文になる）。
+// 自由な文字は、長ければ折り返した表示用の文と元の文を分けて持ち、幅を固定する（autoResize: false）。
 function makeShapeSkeleton(opts: {
   id: string;
   type: AiShapeType;
@@ -267,14 +184,18 @@ function makeShapeSkeleton(opts: {
 }): Record<string, unknown> {
   const colors = resolveColors(opts.type, opts.color);
   if (opts.type === "text") {
+    const original = opts.text || "Text";
+    const laid = freeTextLayout(original, opts.fontSize);
     return {
       id: opts.id,
       type: "text",
       x: opts.x,
       y: opts.y,
-      width: opts.width,
-      height: opts.height,
-      text: opts.text || "Text",
+      width: laid.width,
+      height: laid.height,
+      text: laid.text,
+      originalText: original,
+      autoResize: laid.autoResize,
       fontSize: opts.fontSize,
       fontFamily: NUNITO_FONT_FAMILY,
       textAlign: "left",
@@ -322,14 +243,15 @@ function makeArrowSkeleton(opts: {
   strokeStyle?: AiStrokeStyle | null;
   frameId?: string | null;
 }): Record<string, unknown> {
-  const geom = computeArrowGeometry(elementBounds(opts.from), elementBounds(opts.to));
+  const from = elementBounds(opts.from);
+  const to = elementBounds(opts.to);
   const colors = resolveColors("arrow", opts.color);
   const skeleton: Record<string, unknown> = {
     id: opts.id,
     type: "arrow",
-    x: geom.x,
-    y: geom.y,
-    points: geom.points,
+    x: from.x + from.width / 2,
+    y: from.y + from.height / 2,
+    points: [[0, 0], [to.x + to.width / 2 - from.x - from.width / 2, to.y + to.height / 2 - from.y - from.height / 2]],
     strokeColor: colors.strokeColor,
     strokeWidth: 2,
     strokeStyle: opts.strokeStyle ?? "solid",
@@ -356,14 +278,12 @@ function convertSkeletons(skeletons: readonly Record<string, unknown>[]): Whiteb
   ensureTextMetrics();
   return withServerDom(() => {
     const raw = convertToExcalidrawElements(skeletons as unknown as ExcalidrawElementSkeleton[], { regenerateIds: false });
-    return (raw as unknown as WhiteboardElement[]).map((el) => ({ ...el, roughness: 0 }));
+    const fixedWidths = new Map(skeletons
+      .filter((s) => s.type === "text" && s.autoResize === false && typeof s.width === "number")
+      .map((s) => [s.id as string, s.width as number]));
+    // 幅を固定した文字は、変換が文字から測った幅ではなく、折り返した幅にする。
+    return (raw as unknown as WhiteboardElement[]).map((el) => ({ ...el, roughness: 0, ...(fixedWidths.has(el.id) ? { width: fixedWidths.get(el.id) } : {}) }));
   });
-}
-
-function addBoundRef(el: WhiteboardElement, ref: { id: string; type: string }) {
-  const existing = Array.isArray(el.boundElements) ? (el.boundElements as { id: string; type: string }[]) : [];
-  if (existing.some((item) => item && item.id === ref.id)) return;
-  el.boundElements = [...existing, ref];
 }
 
 function removeBoundRefs(el: WhiteboardElement, removedIds: ReadonlySet<string>) {
@@ -373,93 +293,6 @@ function removeBoundRefs(el: WhiteboardElement, removedIds: ReadonlySet<string>)
 }
 
 const TEXT_CONTAINER_TYPES = new Set(["rectangle", "ellipse", "diamond", "stickynote", "arrow"]);
-
-function fitBoundLabel(
-  target: WhiteboardElement,
-  bound: WhiteboardElement,
-  text: string,
-  fontSize: number,
-  movedIds: Set<string>,
-  obstacles?: readonly Box[],
-) {
-  const textMeasured = measureBox("text", text || " ", fontSize);
-  bound.text = textMeasured.wrapped;
-  bound.originalText = text;
-  bound.fontSize = fontSize;
-  bound.width = textMeasured.width;
-  bound.height = textMeasured.height;
-  bound.textAlign = "center";
-  bound.verticalAlign = "middle";
-
-  if (target.type !== "arrow") {
-    const shapeKind: AiShapeType = (AI_SHAPE_TYPES as readonly string[]).includes(target.type) ? target.type as AiShapeType : "rectangle";
-    const shapeMeasured = measureBox(shapeKind, text, fontSize);
-    let grew = false;
-    const prevW = typeof target.width === "number" ? target.width : 0;
-    const prevH = typeof target.height === "number" ? target.height : 0;
-    if (shapeMeasured.width > prevW) {
-      target.width = shapeMeasured.width;
-      grew = true;
-    }
-    if (shapeMeasured.height > prevH) {
-      target.height = shapeMeasured.height;
-      grew = true;
-    }
-    if (grew) {
-      movedIds.add(target.id);
-      if (obstacles && obstacles.length && mindmapDataOf(target.customData)?.role !== "node") {
-        const grownBox = elementBounds(target);
-        if (obstacles.some((box) => boxesOverlap(grownBox, box, 12))) {
-          const pos = findFreePosition({ x: grownBox.x, y: grownBox.y }, { width: grownBox.width, height: grownBox.height }, obstacles, "right");
-          target.x = pos.x;
-          target.y = pos.y;
-        }
-      }
-    }
-    const box = elementBounds(target);
-    bound.x = Math.round(box.x + (box.width - textMeasured.width) / 2);
-    bound.y = Math.round(box.y + (box.height - textMeasured.height) / 2);
-  } else {
-    const box = elementBounds(target);
-    bound.x = Math.round(box.x + (box.width - textMeasured.width) / 2);
-    bound.y = Math.round(box.y + (box.height - textMeasured.height) / 2);
-  }
-}
-
-function bindArrowEndpoints(arrow: WhiteboardElement, from: WhiteboardElement, to: WhiteboardElement) {
-  const geom = computeArrowGeometry(elementBounds(from), elementBounds(to));
-  arrow.x = geom.x;
-  arrow.y = geom.y;
-  arrow.width = geom.width;
-  arrow.height = geom.height;
-  arrow.points = geom.points;
-  arrow.startBinding = { elementId: from.id, fixedPoint: geom.startFixedPoint, mode: "orbit" };
-  arrow.endBinding = { elementId: to.id, fixedPoint: geom.endFixedPoint, mode: "orbit" };
-  addBoundRef(from, { id: arrow.id, type: "arrow" });
-  addBoundRef(to, { id: arrow.id, type: "arrow" });
-}
-
-function getElementLabel(elements: readonly WhiteboardElement[], el: WhiteboardElement): string {
-  if (el.type === "frame") return typeof el.name === "string" && el.name.trim() ? el.name.trim() : "Frame";
-  if (el.type === "text") {
-    const raw = typeof el.originalText === "string" ? el.originalText : typeof el.text === "string" ? el.text : "";
-    return raw.trim();
-  }
-  const bound = elements.find((item) => item.isDeleted !== true && item.type === "text" && item.containerId === el.id);
-  if (bound) {
-    const raw = typeof bound.originalText === "string" ? bound.originalText : typeof bound.text === "string" ? bound.text : "";
-    if (raw.trim()) return raw.trim();
-  }
-  if (typeof el.originalText === "string" && el.originalText.trim()) return el.originalText.trim();
-  if (typeof el.text === "string" && el.text.trim()) return el.text.trim();
-  return "";
-}
-
-function shortLabel(text: string, fallback: string): string {
-  const oneLine = text.replace(/\s+/g, " ").trim();
-  if (!oneLine) return fallback;
-  return oneLine.length > 48 ? `${oneLine.slice(0, 47)}…` : oneLine;
-}
 
 function finalizeWhiteboard(elements: readonly WhiteboardElement[], files: StoredWhiteboard["files"], appState: StoredWhiteboard["appState"]): StoredWhiteboard {
   const live = elements.filter((el) => el.isDeleted !== true);
@@ -511,64 +344,6 @@ export type StructuredCreateInput = {
   connections?: StructuredCreateConnection[] | null;
 };
 
-function layoutBoxes(sizes: readonly { width: number; height: number }[], layout: AiLayout, originX: number, originY: number): { x: number; y: number }[] {
-  if (!sizes.length) return [];
-  const gap = layout === "cluster" ? CLUSTER_GAP : ELEMENT_GAP;
-  if (layout === "row") {
-    const maxH = Math.max(...sizes.map((s) => s.height));
-    let x = originX;
-    return sizes.map((s) => {
-      const pos = { x, y: Math.round(originY + (maxH - s.height) / 2) };
-      x += s.width + gap;
-      return pos;
-    });
-  }
-  if (layout === "column") {
-    const maxW = Math.max(...sizes.map((s) => s.width));
-    let y = originY;
-    return sizes.map((s) => {
-      const pos = { x: Math.round(originX + (maxW - s.width) / 2), y };
-      y += s.height + gap;
-      return pos;
-    });
-  }
-  const cols = layout === "cluster"
-    ? Math.min(3, Math.max(1, Math.ceil(Math.sqrt(sizes.length))))
-    : Math.max(1, Math.ceil(Math.sqrt(sizes.length)));
-  const rows = Math.ceil(sizes.length / cols);
-  const colWidths = Array.from({ length: cols }, (_, c) => {
-    let w = 0;
-    for (let r = 0; r < rows; r++) {
-      const idx = r * cols + c;
-      if (idx < sizes.length) w = Math.max(w, sizes[idx].width);
-    }
-    return w;
-  });
-  const rowHeights = Array.from({ length: rows }, (_, r) => {
-    let h = 0;
-    for (let c = 0; c < cols; c++) {
-      const idx = r * cols + c;
-      if (idx < sizes.length) h = Math.max(h, sizes[idx].height);
-    }
-    return h;
-  });
-  const colX: number[] = [];
-  let cx = originX;
-  for (let c = 0; c < cols; c++) { colX.push(cx); cx += colWidths[c] + gap; }
-  const rowY: number[] = [];
-  let cy = originY;
-  for (let r = 0; r < rows; r++) { rowY.push(cy); cy += rowHeights[r] + gap; }
-
-  return sizes.map((s, idx) => {
-    const r = Math.floor(idx / cols);
-    const c = idx % cols;
-    return {
-      x: Math.round(colX[c] + (colWidths[c] - s.width) / 2),
-      y: Math.round(rowY[r] + (rowHeights[r] - s.height) / 2),
-    };
-  });
-}
-
 export function buildStructuredWhiteboard(
   input: StructuredCreateInput,
   newId: () => string = randomElementId,
@@ -587,7 +362,7 @@ export function buildStructuredWhiteboard(
     throw new WhiteboardEditError(`At most ${MAX_AI_CREATE_CONNECTIONS} connections can be created at once.`);
   }
 
-  const frameRefs = new Map<string, { id: string; spec: StructuredCreateFrame; items: { id: string; spec: StructuredCreateItem; box: { width: number; height: number; wrapped: string } }[] }>();
+  const frameRefs = new Map<string, { id: string; spec: StructuredCreateFrame; items: { id: string; spec: StructuredCreateItem; box: { width: number; height: number } }[] }>();
   for (const frame of frames) {
     const ref = typeof frame.ref === "string" ? frame.ref.trim() : "";
     if (!ref || frameRefs.has(ref)) throw new WhiteboardEditError(`Duplicate or empty frame ref "${frame.ref}".`);
@@ -595,8 +370,8 @@ export function buildStructuredWhiteboard(
     frameRefs.set(ref, { id: newId(), spec: { ...frame, ref, name }, items: [] });
   }
 
-  const itemRefs = new Map<string, { id: string; spec: StructuredCreateItem; frameId: string | null; box: { width: number; height: number; wrapped: string } }>();
-  const unframedItems: { id: string; spec: StructuredCreateItem; box: { width: number; height: number; wrapped: string } }[] = [];
+  const itemRefs = new Map<string, { id: string; spec: StructuredCreateItem; frameId: string | null; box: { width: number; height: number } }>();
+  const unframedItems: { id: string; spec: StructuredCreateItem; box: { width: number; height: number } }[] = [];
 
   for (const item of items) {
     const ref = typeof item.ref === "string" ? item.ref.trim() : "";
@@ -635,8 +410,8 @@ export function buildStructuredWhiteboard(
     }
     const relPositions = layoutBoxes(entry.items.map((it) => it.box), layout, FRAME_PADDING, FRAME_TOP_PADDING);
     const bounds = unionBoxes(relPositions.map((pos, idx) => ({ ...pos, width: entry.items[idx].box.width, height: entry.items[idx].box.height })))!;
-    const width = Math.max(DEFAULT_FRAME_WIDTH * 0.6, Math.ceil(bounds.x + bounds.width + FRAME_PADDING));
-    const height = Math.max(DEFAULT_FRAME_HEIGHT * 0.6, Math.ceil(bounds.y + bounds.height + FRAME_PADDING));
+    const width = Math.max(MIN_FRAME_WIDTH, Math.ceil(bounds.x + bounds.width + FRAME_PADDING));
+    const height = Math.max(MIN_FRAME_HEIGHT, Math.ceil(bounds.y + bounds.height + FRAME_PADDING));
     framePlacedSizes.push({ entry, width, height, childPositions: relPositions });
   }
 
@@ -668,7 +443,7 @@ export function buildStructuredWhiteboard(
         y: origin.y + pos.y,
         width: it.box.width,
         height: it.box.height,
-        text: it.box.wrapped,
+        text: it.spec.text,
         fontSize,
         color: it.spec.color,
         frameId: fp.entry.id,
@@ -692,7 +467,7 @@ export function buildStructuredWhiteboard(
         y: pos.y,
         width: it.box.width,
         height: it.box.height,
-        text: it.box.wrapped,
+        text: it.spec.text,
         fontSize,
         color: it.spec.color,
       }));
@@ -723,6 +498,7 @@ export function buildStructuredWhiteboard(
     const converted = convertSkeletons([makeArrowSkeleton({ id: arrowId, from: fromEl, to: toEl, label, color: conn.color, frameId: sharedFrame })]);
     const arrowEl = converted.find((el) => el.id === arrowId)!;
     bindArrowEndpoints(arrowEl, fromEl, toEl);
+    centerArrowLabels(arrowEl, converted);
     for (const part of converted) {
       if (sharedFrame) part.frameId = sharedFrame;
       elements.push(part);
@@ -733,6 +509,16 @@ export function buildStructuredWhiteboard(
 
   const data = finalizeWhiteboard(elements, {}, {});
   return { data, summaryLines, focusIds };
+}
+
+// 結び直した矢印の文字を、矢印の外接矩形の中央に置く。
+function centerArrowLabels(arrow: WhiteboardElement, parts: readonly WhiteboardElement[]) {
+  const box = elementBounds(arrow);
+  for (const label of parts) {
+    if (label.type !== "text" || label.containerId !== arrow.id) continue;
+    label.x = Math.round(box.x + (box.width - num(label.width)) / 2);
+    label.y = Math.round(box.y + (box.height - num(label.height)) / 2);
+  }
 }
 
 // ---- Structured Edit ----
@@ -775,64 +561,27 @@ function applyMindmapChangeToArray(elements: WhiteboardElement[], change: Mindma
   return next;
 }
 
-function expandFrameToContain(frame: WhiteboardElement, memberBoxes: readonly Box[]) {
-  const union = unionBoxes(memberBoxes);
-  if (!union) return;
-  const fBox = elementBounds(frame);
-  const left = Math.min(fBox.x, union.x - FRAME_PADDING);
-  const top = Math.min(fBox.y, union.y - FRAME_TOP_PADDING);
-  const right = Math.max(fBox.x + fBox.width, union.x + union.width + FRAME_PADDING);
-  const bottom = Math.max(fBox.y + fBox.height, union.y + union.height + FRAME_PADDING);
-  frame.x = Math.round(left);
-  frame.y = Math.round(top);
-  frame.width = Math.round(right - left);
-  frame.height = Math.round(bottom - top);
+// 指定された要素を、一緒に動く単位にまとめる（指定の順。同じ単位は 1 回）。
+function unitsForSeeds(seeds: readonly WhiteboardElement[], index: UnitIndex): LayoutUnit[] {
+  const out: LayoutUnit[] = [];
+  const seen = new Set<string>();
+  for (const el of seeds) {
+    const unit = index.unitOf(el.id);
+    if (!unit || seen.has(unit.key)) continue;
+    seen.add(unit.key);
+    out.push(unit);
+  }
+  return out;
 }
 
-function moveElementWithBoundText(elements: WhiteboardElement[], el: WhiteboardElement, targetX: number, targetY: number) {
-  const oldX = typeof el.x === "number" ? el.x : 0;
-  const oldY = typeof el.y === "number" ? el.y : 0;
-  const dx = targetX - oldX;
-  const dy = targetY - oldY;
-  if (dx === 0 && dy === 0) return;
-  el.x = targetX;
-  el.y = targetY;
-  for (const child of elements) {
-    if (child.isDeleted === true || child.type !== "text" || child.containerId !== el.id) continue;
-    child.x = (typeof child.x === "number" ? child.x : 0) + dx;
-    child.y = (typeof child.y === "number" ? child.y : 0) + dy;
-  }
+// 枠の中の単位を読む順（上の行から、行の中は左から）に。
+function readingOrder(units: readonly LayoutUnit[]): LayoutUnit[] {
+  return rowsOf(units.map((unit) => ({ box: unit.box, unit }))).flat().map((item) => item.unit);
 }
 
-function syncBoundArrowsFor(elements: WhiteboardElement[], movedIds: ReadonlySet<string>) {
-  if (!movedIds.size) return;
-  const byId = new Map<string, WhiteboardElement>();
-  for (const el of elements) {
-    if (el.isDeleted !== true) byId.set(el.id, el);
-  }
-  for (const el of elements) {
-    if (el.isDeleted === true || el.type !== "arrow") continue;
-    if (mindmapDataOf(el.customData)?.role === "edge") continue;
-    const startId = (el.startBinding as { elementId?: string } | null | undefined)?.elementId;
-    const endId = (el.endBinding as { elementId?: string } | null | undefined)?.elementId;
-    if (!startId || !endId) continue;
-    if (!movedIds.has(startId) && !movedIds.has(endId)) continue;
-    const from = byId.get(startId);
-    const to = byId.get(endId);
-    if (!from || !to) continue;
-    const prevMidX = (typeof el.x === "number" ? el.x : 0) + (typeof el.width === "number" ? el.width / 2 : 0);
-    const prevMidY = (typeof el.y === "number" ? el.y : 0) + (typeof el.height === "number" ? el.height / 2 : 0);
-    bindArrowEndpoints(el, from, to);
-    const nextMidX = (el.x as number) + (el.width as number) / 2;
-    const nextMidY = (el.y as number) + (el.height as number) / 2;
-    // Move any bound label on the arrow by the midpoint delta.
-    for (const label of elements) {
-      if (label.isDeleted === true || label.type !== "text" || label.containerId !== el.id) continue;
-      label.x = (typeof label.x === "number" ? label.x : 0) + (nextMidX - prevMidX);
-      label.y = (typeof label.y === "number" ? label.y : 0) + (nextMidY - prevMidY);
-    }
-  }
-}
+// 「まとめて整理」（新しい枠の名前を付けた arrange）を 1 回の呼び出しで何回もするとき、作る枠を、
+// 整理する要素全体の元の左上から 1 行（5 つ以上なら格子）に並べる。手を付けない要素には重ねない。
+type RegroupPlan = { pending: Set<string>; origin: { x: number; y: number } | null; cols: number; placed: number; rowX: number; rowY: number; rowBottom: number };
 
 // 途中で投げたエラーには、何番目の操作だったかをログのために付ける（observability.ts の withOpIndex）。
 export function applyWhiteboardEdits(
@@ -881,10 +630,8 @@ function applyWhiteboardEditsAt(
   const refMap = new Map<string, string>();
   const changes: ProposalChange[] = [];
   const focusIds = new Set<string>();
-  const movedIds = new Set<string>();
-  const relayoutRoots = new Set<string>();
+  const session = new LayoutSession(() => elements);
 
-  const liveElements = () => elements.filter((el) => el.isDeleted !== true);
   const findLive = (idOrRef: string): WhiteboardElement | undefined => {
     const resolved = refMap.get(idOrRef) ?? idOrRef;
     return elements.find((el) => el.isDeleted !== true && el.id === resolved);
@@ -904,6 +651,15 @@ function applyWhiteboardEditsAt(
     if (refMap.has(key)) throw new WhiteboardEditError(`Duplicate local ref "${key}".`);
     refMap.set(key, id);
   };
+  const addElements = (parts: readonly WhiteboardElement[]) => {
+    elements.push(...parts);
+    for (const part of parts) session.added(part);
+  };
+  const frameOf = (el: WhiteboardElement): WhiteboardElement | null => {
+    if (typeof el.frameId !== "string") return null;
+    const frame = findLive(el.frameId);
+    return frame && frame.type === "frame" ? frame : null;
+  };
   const obstacleBoxes = (excludeIds: ReadonlySet<string> = new Set(), onlyFrameId?: string | null): Box[] => {
     const out: Box[] = [];
     for (const el of elements) {
@@ -916,6 +672,116 @@ function applyWhiteboardEditsAt(
       out.push(elementBounds(el));
     }
     return out;
+  };
+  const currentBox = (unit: LayoutUnit): Box => boxOfIds(elements, unit.ids) ?? unit.box;
+  // 単位を左上が (x, y) に来るように動かす。
+  const moveUnitTo = (unit: LayoutUnit, x: number, y: number) => {
+    const box = currentBox(unit);
+    session.translate(unit.ids, Math.round(x - box.x), Math.round(y - box.y));
+  };
+  const setUnitsFrame = (units: readonly LayoutUnit[], frameId: string | null) => {
+    let changed = false;
+    for (const unit of units) {
+      for (const id of unit.ids) {
+        const el = findLive(id);
+        if (!el || (el.frameId ?? null) === frameId) continue;
+        el.frameId = frameId;
+        session.noteBefore(el);
+        changed = true;
+      }
+    }
+    return changed;
+  };
+  const focusUnits = (units: readonly LayoutUnit[]) => {
+    for (const unit of units) {
+      for (const id of unit.ids) {
+        const el = findLive(id);
+        if (el && !(el.type === "text" && el.containerId)) focusIds.add(id);
+      }
+    }
+  };
+  // 単位を layout に並べ、左上を (originX, originY) にする。
+  const placeUnits = (units: readonly LayoutUnit[], layout: AiLayout, originX: number, originY: number, align: "center" | "start" = "center") => {
+    const boxes = units.map(currentBox);
+    const sizes = boxes.map((b) => ({ width: Math.max(40, b.width), height: Math.max(40, b.height) }));
+    const positions = layoutBoxes(sizes, layout, Math.round(originX), Math.round(originY), align);
+    units.forEach((unit, idx) => moveUnitTo(unit, positions[idx].x, positions[idx].y));
+  };
+  // いちばん上の単位の箱（exclude の要素は除く）。枠は、除いた中身を数えない枠と残りの中身の箱にする
+  // （枠から外へ動かす要素を数えると、その枠そのものが障害物から抜けてしまう）。
+  const topObstacles = (exclude: ReadonlySet<string>): Box[] => {
+    const out: Box[] = [];
+    for (const unit of buildUnitIndex(elements).inScope(null)) {
+      const rest = unit.ids.filter((id) => !exclude.has(id));
+      if (!rest.length || (!unit.frame && rest.length < unit.ids.length)) continue;
+      const box = unit.frame && rest.length < unit.ids.length ? boxOfIds(elements, rest) : unit.box;
+      if (box) out.push(box);
+    }
+    return out;
+  };
+  // 単位を layout に並べたまとまりを、元の左上から、scope（枠の中か、いちばん上）のほかの単位に重ならない所へ置く。
+  const placeBlock = (units: readonly LayoutUnit[], layout: AiLayout, scope: string | null, align: "center" | "start" = "center") => {
+    const ownIds = new Set(units.flatMap((unit) => unit.ids));
+    const boxes = units.map(currentBox);
+    const sizes = boxes.map((b) => ({ width: Math.max(40, b.width), height: Math.max(40, b.height) }));
+    const rel = layoutBoxes(sizes, layout, 0, 0, align);
+    const block = unionBoxes(rel.map((pos, idx) => ({ ...pos, ...sizes[idx] })))!;
+    const origin = unionBoxes(boxes)!;
+    const obstacles = scope === null
+      ? topObstacles(ownIds)
+      : buildUnitIndex(elements).inScope(scope).filter((unit) => !unit.ids.some((id) => ownIds.has(id))).map((unit) => unit.box);
+    const flow = scope ? inferFlow(obstacles) : null;
+    const pos = findFreeSpot({ x: origin.x, y: origin.y }, block, obstacles, { direction: flow === "column" ? "below" : "right" });
+    units.forEach((unit, idx) => moveUnitTo(unit, pos.x + rel[idx].x - block.x, pos.y + rel[idx].y - block.y));
+  };
+  const lockedError = (i: number, name: string) => new WhiteboardEditError(`Operation #${i + 1} (${name}): one or more of the elements it has to move are locked (or grouped with a locked element). Unlock them first, or leave them out of this operation.`);
+
+  // 新しい枠の名前を付けた arrange（枠を指定しないもの）をまとめて見ておく。
+  const regroup: RegroupPlan = (() => {
+    const pending = new Set<string>();
+    const index = buildUnitIndex(elements);
+    let count = 0;
+    const boxes: Box[] = [];
+    for (const raw of rawOps) {
+      const op = raw as WhiteboardEditOp | null;
+      if (!op || typeof op !== "object" || op.op !== "arrange") continue;
+      if (typeof op.text !== "string" || !op.text.trim() || (typeof op.frameId === "string" && op.frameId.trim())) continue;
+      count += 1;
+      for (const rawId of Array.isArray(op.elementIds) ? op.elementIds : []) {
+        if (typeof rawId !== "string") continue;
+        const el = resolveContainer(rawId.trim());
+        if (!el || el.type === "frame") continue;
+        const unit = index.unitOf(el.id);
+        if (!unit) continue;
+        for (const id of unit.ids) pending.add(id);
+        boxes.push(unit.box);
+      }
+    }
+    const union = unionBoxes(boxes);
+    const origin = union ? { x: Math.round(union.x), y: Math.round(union.y) } : null;
+    return { pending, origin, cols: count <= 4 ? Math.max(1, count) : Math.ceil(Math.sqrt(count)), placed: 0, rowX: origin?.x ?? 0, rowY: origin?.y ?? 0, rowBottom: origin?.y ?? 0 };
+  })();
+  // 「まとめて整理」の次の枠の置き場所。
+  const placeRegroupBlock = (size: { width: number; height: number }, own: readonly LayoutUnit[]): { x: number; y: number } => {
+    const ownIds = new Set(own.flatMap((unit) => unit.ids));
+    if (!regroup.origin) {
+      const box = unionBoxes(own.map(currentBox))!;
+      regroup.origin = { x: Math.round(box.x), y: Math.round(box.y) };
+      regroup.rowX = regroup.origin.x;
+      regroup.rowY = regroup.origin.y;
+      regroup.rowBottom = regroup.origin.y;
+    }
+    if (regroup.placed > 0 && regroup.placed % regroup.cols === 0) {
+      regroup.rowX = regroup.origin.x;
+      regroup.rowY = regroup.rowBottom + BLOCK_GAP;
+    }
+    const obstacles = topObstacles(new Set([...ownIds, ...regroup.pending]));
+    const pos = findFreeSpot({ x: regroup.rowX, y: regroup.rowY }, size, obstacles);
+    regroup.placed += 1;
+    regroup.rowX = pos.x + size.width + BLOCK_GAP;
+    regroup.rowBottom = Math.max(regroup.rowBottom, pos.y + size.height);
+    for (const id of ownIds) regroup.pending.delete(id);
+    return pos;
   };
 
   for (let i = 0; i < rawOps.length; i++) {
@@ -941,39 +807,30 @@ function applyWhiteboardEditsAt(
         if (!frame || frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1}: frame "${op.frameId}" not found.`);
         targetFrame = frame;
       }
+      const hasNear = typeof op.nearId === "string" && op.nearId.trim().length > 0;
+      const anchor = hasNear ? resolveContainer(op.nearId!.trim()) : undefined;
+      // 枠の中の要素の隣に置くなら、枠を指定しなくても同じ枠に入れる。
+      if (!targetFrame && anchor && anchor.type !== "frame") targetFrame = frameOf(anchor);
+      const placement: AiPlacement = op.placement ?? "right";
+      const besideAnchor = (aBox: Box) => placement === "below"
+        ? { x: aBox.x, y: aBox.y + aBox.height + ELEMENT_GAP }
+        : placement === "above"
+          ? { x: aBox.x, y: aBox.y - box.height - ELEMENT_GAP }
+          : placement === "left"
+            ? { x: aBox.x - box.width - ELEMENT_GAP, y: aBox.y }
+            : { x: aBox.x + aBox.width + ELEMENT_GAP, y: aBox.y };
 
       let pos: { x: number; y: number };
       if (targetFrame) {
-        const fBox = elementBounds(targetFrame);
-        const insideObstacles = obstacleBoxes(new Set([targetFrame.id]), targetFrame.id);
-        const anchor = typeof op.nearId === "string" && op.nearId.trim() ? resolveContainer(op.nearId.trim()) : undefined;
-        const placement: AiPlacement = op.placement ?? "right";
-        if (anchor && (anchor.frameId ?? null) === targetFrame.id) {
-          const aBox = elementBounds(anchor);
-          const desired = placement === "below"
-            ? { x: aBox.x, y: aBox.y + aBox.height + ELEMENT_GAP }
-            : placement === "above"
-              ? { x: aBox.x, y: aBox.y - box.height - ELEMENT_GAP }
-              : placement === "left"
-                ? { x: aBox.x - box.width - ELEMENT_GAP, y: aBox.y }
-                : { x: aBox.x + aBox.width + ELEMENT_GAP, y: aBox.y };
-          pos = findFreePosition(desired, box, insideObstacles, placement);
+        const insideObstacles = buildUnitIndex(elements).inScope(targetFrame.id).map((unit) => unit.box);
+        if (anchor && frameOf(anchor)?.id === targetFrame.id) {
+          pos = findFreePosition(besideAnchor(elementBounds(anchor)), box, insideObstacles, placement);
         } else {
-          pos = findFreePosition({ x: fBox.x + FRAME_PADDING, y: fBox.y + FRAME_TOP_PADDING }, box, insideObstacles, "right");
+          pos = session.nextSlot(targetFrame.id, box);
         }
-      } else if (typeof op.nearId === "string" && op.nearId.trim()) {
-        const anchor = resolveContainer(op.nearId.trim());
+      } else if (hasNear) {
         if (!anchor) throw new WhiteboardEditError(`Operation #${i + 1}: nearId "${op.nearId}" not found.`);
-        const aBox = elementBounds(anchor);
-        const placement: AiPlacement = op.placement ?? "right";
-        const desired = placement === "below"
-          ? { x: aBox.x, y: aBox.y + aBox.height + ELEMENT_GAP }
-          : placement === "above"
-            ? { x: aBox.x, y: aBox.y - box.height - ELEMENT_GAP }
-            : placement === "left"
-              ? { x: aBox.x - box.width - ELEMENT_GAP, y: aBox.y }
-              : { x: aBox.x + aBox.width + ELEMENT_GAP, y: aBox.y };
-        pos = findFreePosition(desired, box, obstacleBoxes(), placement);
+        pos = findFreePosition(besideAnchor(elementBounds(anchor)), box, obstacleBoxes(), placement);
       } else {
         const allBoxes = obstacleBoxes();
         const union = unionBoxes(allBoxes);
@@ -988,7 +845,7 @@ function applyWhiteboardEditsAt(
         y: pos.y,
         width: box.width,
         height: box.height,
-        text: box.wrapped,
+        text,
         fontSize: fSize,
         color: op.color,
         strokeStyle: op.strokeStyle,
@@ -996,14 +853,9 @@ function applyWhiteboardEditsAt(
       })]);
       for (const el of created) {
         if (targetFrame) el.frameId = targetFrame.id;
-        elements.push(el);
       }
-      if (targetFrame) {
-        const memberBoxes = liveElements()
-          .filter((el) => el.frameId === targetFrame!.id && !(el.type === "text" && el.containerId))
-          .map(elementBounds);
-        expandFrameToContain(targetFrame, memberBoxes);
-      }
+      addElements(created);
+      if (targetFrame) session.growFrame(targetFrame.id);
       registerRef(op.ref, id);
       focusIds.add(id);
       const label = shortLabel(text, op.elementType);
@@ -1031,16 +883,31 @@ function applyWhiteboardEditsAt(
           children.push(target);
         }
       }
+      // グループの仲間・付いた文字・同じ絵の線も一緒に枠に入れる。
+      const childUnits = children.length ? unitsForSeeds(children, buildUnitIndex(elements)) : [];
 
       let frameBox: Box;
-      if (children.length) {
-        const union = unionBoxes(children.map(elementBounds))!;
+      let contentBox: Box | null = null;
+      if (childUnits.length) {
+        contentBox = unionBoxes(childUnits.map(currentBox))!;
         frameBox = {
-          x: Math.round(union.x - FRAME_PADDING),
-          y: Math.round(union.y - FRAME_TOP_PADDING),
-          width: Math.round(union.width + FRAME_PADDING * 2),
-          height: Math.round(union.height + FRAME_TOP_PADDING + FRAME_PADDING),
+          x: Math.round(contentBox.x - FRAME_PADDING),
+          y: Math.round(contentBox.y - FRAME_TOP_PADDING),
+          width: Math.round(contentBox.width + FRAME_PADDING * 2),
+          height: Math.round(contentBox.height + FRAME_TOP_PADDING + FRAME_PADDING),
         };
+        // 子がほかの枠の中にある（枠は入れ子にできない）か、子の間にほかの要素が挟まっているときは、
+        // 子をまとまりのまま空いた所へ移してから枠で囲む（その場で囲むと、ほかの要素が枠に重なる）。
+        const ownIds = new Set(childUnits.flatMap((unit) => unit.ids));
+        const others = topObstacles(ownIds);
+        const content = contentBox;
+        if (childUnits.some((unit) => unit.scope !== null) || others.some((box) => intersects(box, content))) {
+          if (childUnits.some((unit) => unit.locked)) throw lockedError(i, "add_frame");
+          const pos = findFreeSpot({ x: frameBox.x, y: frameBox.y }, frameBox, others);
+          session.translate(ownIds, Math.round(pos.x - frameBox.x), Math.round(pos.y - frameBox.y));
+          frameBox = { ...frameBox, x: Math.round(pos.x), y: Math.round(pos.y) };
+          contentBox = null;
+        }
       } else {
         const allBoxes = obstacleBoxes();
         const union = unionBoxes(allBoxes);
@@ -1072,13 +939,10 @@ function applyWhiteboardEditsAt(
         height: frameBox.height,
         children: [],
       }]);
-      elements.push(frameEl);
-      for (const child of children) {
-        child.frameId = id;
-        for (const bound of elements) {
-          if (bound.isDeleted !== true && bound.type === "text" && bound.containerId === child.id) bound.frameId = id;
-        }
-      }
+      addElements([frameEl]);
+      setUnitsFrame(childUnits, id);
+      // 子の周りに付けた余白が新しく重なる、まわりの要素・枠をよける。
+      if (contentBox) session.makeRoom(new Set([frameUnitKey(id)]), contentBox, frameBox, null, { locked: "skip" });
       registerRef(op.ref, id);
       focusIds.add(id);
       changes.push({
@@ -1118,10 +982,11 @@ function applyWhiteboardEditsAt(
       })]);
       const arrowEl = converted.find((el) => el.id === arrowId)!;
       bindArrowEndpoints(arrowEl, fromEl, toEl);
+      centerArrowLabels(arrowEl, converted);
       for (const part of converted) {
         if (sharedFrame) part.frameId = sharedFrame;
-        elements.push(part);
       }
+      addElements(converted);
       registerRef(op.ref, arrowId);
       focusIds.add(arrowId);
       const fromName = shortLabel(getElementLabel(elements, fromEl), fromEl.type);
@@ -1154,6 +1019,27 @@ function applyWhiteboardEditsAt(
         : elements.find((item) => item.isDeleted !== true && item.type === "text" && item.containerId === target.id);
       const textBefore = textElementOf();
       const sizeBefore = textBefore?.fontSize;
+      const isMindmapNode = mindmapDataOf(target.customData)?.role === "node";
+      // 文字で大きくなる図形は、その場で（左上を動かさずに）大きくし、新しく重なった隣をよける。思考マップの節は木の配置に任せる。
+      const self = target.type === "frame" || target.type === "arrow" || target.type === "line" || isMindmapNode ? null : elementUnit(elements, target);
+      const selfBefore = self ? boxOfIds(elements, self.ids) : null;
+      // 図形の文字を合わせ直す。explicitPx は利用者が大きさを指定したとき（付箋はその大きさが入るまで縦に伸ばす）。
+      const relabel = (label: WhiteboardElement, text: string, explicitPx: number | null) => {
+        session.noteBefore(target);
+        const fontSize = explicitPx ?? num(label.fontSize, target.type === "stickynote" ? 18 : 20);
+        if (isMindmapNode) {
+          const grown = measureBox("rectangle", text, fontSize);
+          if (grown.width > num(target.width)) target.width = grown.width;
+          if (grown.height > num(target.height)) target.height = grown.height;
+          fitContainerLabel(target, label, text, fontSize);
+          const found = mindmapFinder(elements as unknown as SceneElement[])(target.id);
+          if (found) session.relayoutRoots.add(found.tree.root.id);
+        } else if (target.type === "stickynote") {
+          fitStickyNoteLabel(target, label, text, explicitPx);
+        } else {
+          fitContainerLabel(target, label, text, fontSize);
+        }
+      };
 
       if (op.text !== null && op.text !== undefined) {
         if (typeof op.text !== "string") throw new WhiteboardEditError(`Operation #${i + 1} (update_element): text must be a string or null.`);
@@ -1167,13 +1053,10 @@ function applyWhiteboardEditsAt(
             changed = true;
           }
         } else if (target.type === "text") {
-          const fSize = fontSizePx(op.fontSize, typeof target.fontSize === "number" ? target.fontSize : 20);
-          const measured = measureBox("text", nextText || " ", fSize);
           if (prevText !== nextText) {
-            target.text = measured.wrapped;
+            session.noteBefore(target);
+            fitFreeText(target, nextText || " ", fontSizePx(op.fontSize, num(target.fontSize, 20)));
             target.originalText = nextText;
-            target.width = measured.width;
-            target.height = measured.height;
             beforeSummary.push(prevText || "(empty)");
             afterSummary.push(nextText || "(empty)");
             changed = true;
@@ -1184,24 +1067,22 @@ function applyWhiteboardEditsAt(
             throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element type "${target.type}" cannot hold a bound text label.`);
           }
           const bound = elements.find((item) => item.isDeleted !== true && item.type === "text" && item.containerId === target.id);
-          const fSize = fontSizePx(op.fontSize, typeof bound?.fontSize === "number" ? bound.fontSize : target.type === "stickynote" ? 18 : 20);
-          const obstacles = liveElements()
-            .filter((el) => el.id !== target.id && el.type !== "frame" && el.type !== "arrow" && el.type !== "line" && !(el.type === "text" && el.containerId))
-            .map(elementBounds);
+          const explicitPx = op.fontSize ? FONT_SIZE_PX[op.fontSize] : null;
           if (bound) {
             if (prevText !== nextText) {
-              fitBoundLabel(target, bound, nextText, fSize, movedIds, obstacles);
+              relabel(bound, nextText, explicitPx);
               beforeSummary.push(prevText || "(empty)");
               afterSummary.push(nextText || "(empty)");
               changed = true;
             }
           } else if (nextText) {
+            const fSize = explicitPx ?? (target.type === "stickynote" ? 18 : 20);
             const textId = newId();
             const [createdText] = convertSkeletons([{
               id: textId,
               type: "text",
-              x: typeof target.x === "number" ? target.x : 0,
-              y: typeof target.y === "number" ? target.y : 0,
+              x: num(target.x),
+              y: num(target.y),
               text: nextText,
               fontSize: fSize,
               fontFamily: NUNITO_FONT_FAMILY,
@@ -1212,18 +1093,13 @@ function applyWhiteboardEditsAt(
             }]);
             createdText.containerId = target.id;
             if (typeof target.frameId === "string") createdText.frameId = target.frameId;
-            fitBoundLabel(target, createdText, nextText, fSize, movedIds, obstacles);
+            if (Array.isArray(target.groupIds) && target.groupIds.length) createdText.groupIds = [...(target.groupIds as string[])];
+            relabel(createdText, nextText, explicitPx ?? (target.type === "stickynote" ? fSize : null));
             addBoundRef(target, { id: textId, type: "text" });
-            elements.push(createdText);
+            addElements([createdText]);
             beforeSummary.push("(empty)");
             afterSummary.push(nextText);
             changed = true;
-          }
-          // If this is a mindmap node, schedule tree relayout so node sizes stay neat.
-          const mm = mindmapDataOf(target.customData);
-          if (changed && mm?.role === "node") {
-            const found = mindmapFinder(elements as unknown as SceneElement[])(target.id);
-            if (found) relayoutRoots.add(found.tree.root.id);
           }
         }
       }
@@ -1262,30 +1138,28 @@ function applyWhiteboardEditsAt(
         }
         const px = FONT_SIZE_PX[op.fontSize];
         const textTarget = textElementOf();
-        if (textTarget && textTarget.fontSize !== px) {
+        const ceilingOf = (el: WhiteboardElement) => (target.type === "stickynote" ? num(el.baseFontSize, num(el.fontSize)) : num(el.fontSize));
+        if (textTarget && ceilingOf(textTarget) !== px) {
           const currentText = typeof textTarget.originalText === "string" ? textTarget.originalText : typeof textTarget.text === "string" ? textTarget.text : "";
           if (target.type === "text") {
-            const measured = measureBox("text", currentText || " ", px);
-            textTarget.fontSize = px;
-            textTarget.text = measured.wrapped;
-            textTarget.width = measured.width;
-            textTarget.height = measured.height;
+            session.noteBefore(target);
+            fitFreeText(textTarget, currentText || " ", px);
+            textTarget.originalText = currentText;
           } else {
-            const obstacles = liveElements()
-              .filter((el) => el.id !== target.id && el.type !== "frame" && el.type !== "arrow" && el.type !== "line" && !(el.type === "text" && el.containerId))
-              .map(elementBounds);
-            fitBoundLabel(target, textTarget, currentText, px, movedIds, obstacles);
-            const mm = mindmapDataOf(target.customData);
-            if (mm?.role === "node") {
-              const found = mindmapFinder(elements as unknown as SceneElement[])(target.id);
-              if (found) relayoutRoots.add(found.tree.root.id);
-            }
+            relabel(textTarget, currentText, px);
           }
         }
         // 前からあった文字の大きさが変わるときだけ書く（今ここで作ったラベルには前の大きさが無い）。
         if (textBefore && sizeBefore !== px) {
           afterSummary.push(`size: ${op.fontSize}`);
           changed = true;
+        }
+      }
+
+      if (self && selfBefore) {
+        const selfAfter = boxOfIds(elements, self.ids);
+        if (selfAfter && !containsBox(selfBefore, selfAfter)) {
+          session.makeRoom(new Set([self.key]), selfBefore, selfAfter, self.scope, { locked: "skip" });
         }
       }
 
@@ -1340,7 +1214,7 @@ function applyWhiteboardEditsAt(
         const find = mindmapFinder(elements as unknown as SceneElement[], trees);
         for (const mid of mindmapIds) {
           const found = find(mid);
-          if (found) relayoutRoots.add(found.tree.root.id);
+          if (found) session.relayoutRoots.add(found.tree.root.id);
         }
         const mmChange = deleteMindmapNodes(elements as unknown as SceneElement[], mindmapIds);
         elements = applyMindmapChangeToArray(elements, mmChange);
@@ -1364,9 +1238,9 @@ function applyWhiteboardEditsAt(
           if (typeof el.frameId === "string" && deletedFrameIds.has(el.frameId)) {
             el.frameId = null;
           }
-          const startId = (el.startBinding as { elementId?: string } | null | undefined)?.elementId;
+          const startId = bindingId(el.startBinding);
           if (startId && allRemoved.has(startId)) el.startBinding = null;
-          const endId = (el.endBinding as { elementId?: string } | null | undefined)?.elementId;
+          const endId = bindingId(el.endBinding);
           if (endId && allRemoved.has(endId)) el.endBinding = null;
           removeBoundRefs(el, allRemoved);
         }
@@ -1408,44 +1282,52 @@ function applyWhiteboardEditsAt(
         }
       }
 
-      const nextFrameId = targetFrame?.id ?? null;
-      let anyChanged = false;
-      for (const el of targets) {
-        if ((el.frameId ?? null) !== nextFrameId) {
-          el.frameId = nextFrameId;
-          anyChanged = true;
-        }
-        for (const bound of elements) {
-          if (bound.isDeleted !== true && bound.type === "text" && bound.containerId === el.id) {
-            bound.frameId = nextFrameId;
-          }
-        }
-        focusIds.add(el.id);
+      // グループの仲間・付いた文字・同じ絵の線も一緒に移す。
+      const units = unitsForSeeds(targets, buildUnitIndex(elements));
+      if (units.some((unit) => unit.mindmap)) {
+        throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): mind-map elements are laid out as a tree and cannot be moved individually into or out of frames.`);
       }
+      const nextFrameId = targetFrame?.id ?? null;
+      const leaving = new Map<string, LayoutUnit[]>();
+      for (const unit of units) {
+        if (!targetFrame && unit.scope) {
+          const list = leaving.get(unit.scope);
+          if (list) list.push(unit);
+          else leaving.set(unit.scope, [unit]);
+        }
+      }
+      let anyChanged = setUnitsFrame(units, nextFrameId);
+      focusUnits(units);
 
       if (targetFrame) {
-        // Ensure elements assigned to this frame sit cleanly inside it without overlapping existing children.
+        // 枠の外にあったものを、枠の中身の並び方に続けて置く（すでに枠の中にあるものはそのまま）。
         const fBox = elementBounds(targetFrame);
-        const targetIds = new Set(targets.map((t) => t.id));
-        const existingInside = liveElements()
-          .filter((el) => el.frameId === targetFrame!.id && !targetIds.has(el.id) && !(el.type === "text" && el.containerId))
-          .map(elementBounds);
-        for (const el of targets) {
-          const b = elementBounds(el);
-          const inside = b.x >= fBox.x && b.y >= fBox.y && b.x + b.width <= fBox.x + fBox.width && b.y + b.height <= fBox.y + fBox.height;
-          if (!inside) {
-            const pos = findFreePosition({ x: fBox.x + FRAME_PADDING, y: fBox.y + FRAME_TOP_PADDING }, b, existingInside, "right");
-            moveElementWithBoundText(elements, el, pos.x, pos.y);
-            existingInside.push({ x: pos.x, y: pos.y, width: b.width, height: b.height });
-            movedIds.add(el.id);
-            anyChanged = true;
-          }
+        const outside = units.filter((unit) => !containsBox(fBox, currentBox(unit)));
+        const pendingIds = new Set(outside.flatMap((unit) => unit.ids));
+        for (const unit of outside) {
+          if (unit.locked) throw lockedError(i, "set_frame");
+          const size = currentBox(unit);
+          const slot = session.nextSlot(targetFrame.id, size, pendingIds);
+          moveUnitTo(unit, slot.x, slot.y);
+          for (const id of unit.ids) pendingIds.delete(id);
+          anyChanged = true;
         }
-        const memberBoxes = liveElements()
-          .filter((el) => el.frameId === targetFrame!.id && !(el.type === "text" && el.containerId))
-          .map(elementBounds);
-        expandFrameToContain(targetFrame, memberBoxes);
+        session.growFrame(targetFrame.id);
         focusIds.add(targetFrame.id);
+      } else {
+        // 枠から外したものは、元の枠の右の空いた所へ出す（枠の上に残すと、枠の中身のように見えて紛らわしい）。
+        for (const [frameId, list] of leaving) {
+          const frame = findLive(frameId);
+          if (!frame) continue;
+          const fBox = elementBounds(frame);
+          const block = unionBoxes(list.map(currentBox))!;
+          if (!intersects(block, fBox)) continue;
+          if (list.some((unit) => unit.locked)) throw lockedError(i, "set_frame");
+          const ownIds = new Set(list.flatMap((unit) => unit.ids));
+          const pos = findFreeSpot({ x: fBox.x + fBox.width + ELEMENT_GAP, y: block.y }, block, topObstacles(ownIds));
+          session.translate(ownIds, Math.round(pos.x - block.x), Math.round(pos.y - block.y));
+          anyChanged = true;
+        }
       }
 
       if (anyChanged) {
@@ -1467,33 +1349,24 @@ function applyWhiteboardEditsAt(
       if (!ids.length) throw new WhiteboardEditError(`Operation #${i + 1} (arrange): elementIds must be a non-empty array.`);
       const layout: AiLayout = op.layout && (AI_LAYOUTS as readonly string[]).includes(op.layout) ? op.layout : "grid";
 
-      const targets: WhiteboardElement[] = [];
+      const frameItems: WhiteboardElement[] = [];
+      const seeds: WhiteboardElement[] = [];
       const seen = new Set<string>();
       for (const rawId of ids) {
         const el = resolveContainer(rawId.trim());
         if (!el) throw new WhiteboardEditError(`Operation #${i + 1} (arrange): element "${rawId}" not found.`);
+        if (seen.has(el.id)) continue;
+        seen.add(el.id);
         if (el.type === "frame") {
-          // If a frame ID was passed, arrange its direct non-text children.
-          for (const child of liveElements()) {
-            if (child.frameId === el.id && child.type !== "frame" && !(child.type === "text" && child.containerId) && child.type !== "arrow" && child.type !== "line" && !seen.has(child.id)) {
-              seen.add(child.id);
-              targets.push(child);
-            }
-          }
+          frameItems.push(el);
           continue;
         }
-        if (el.type === "arrow" || el.type === "line") continue;
-        if (!seen.has(el.id)) {
-          seen.add(el.id);
-          targets.push(el);
-        }
+        // 図形どうしをつなぐ矢印は並べる対象にしない（両端に合わせて付いてくる）。
+        if ((el.type === "arrow" || el.type === "line") && (bindingId(el.startBinding) || bindingId(el.endBinding))) continue;
+        seeds.push(el);
       }
-      if (!targets.length) throw new WhiteboardEditError(`Operation #${i + 1} (arrange): no arrangeable elements found.`);
-      if (targets.some((el) => mindmapDataOf(el.customData)?.role === "node")) {
+      if (seeds.some((el) => mindmapDataOf(el.customData)?.role === "node")) {
         throw new WhiteboardEditError(`Operation #${i + 1} (arrange): mind-map nodes are automatically laid out as a tree and cannot be rearranged individually.`);
-      }
-      if (targets.some((el) => el.locked === true)) {
-        throw new WhiteboardEditError(`Operation #${i + 1} (arrange): one or more selected elements are locked.`);
       }
 
       let targetFrame: WhiteboardElement | null = null;
@@ -1502,70 +1375,177 @@ function applyWhiteboardEditsAt(
         if (!frame || frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1} (arrange): frame "${op.frameId}" not found.`);
         targetFrame = frame;
       }
+      const newFrameName = typeof op.text === "string" && op.text.trim() ? sanitizeText(op.text, MAX_FRAME_NAME_LENGTH) || "Group" : null;
+      const index = buildUnitIndex(elements);
+      const count = (n: number) => `${n} element${n === 1 ? "" : "s"}`;
 
-      const currentUnion = unionBoxes(targets.map(elementBounds))!;
-      const originX = targetFrame ? elementBounds(targetFrame).x + FRAME_PADDING : Math.round(currentUnion.x);
-      const originY = targetFrame ? elementBounds(targetFrame).y + FRAME_TOP_PADDING : Math.round(currentUnion.y);
-      const sizes = targets.map((el) => {
-        const b = elementBounds(el);
-        return { width: Math.max(40, b.width), height: Math.max(40, b.height) };
-      });
-      const positions = layoutBoxes(sizes, layout, originX, originY);
-
-      targets.forEach((el, idx) => {
-        moveElementWithBoundText(elements, el, positions[idx].x, positions[idx].y);
-        movedIds.add(el.id);
-        focusIds.add(el.id);
-      });
-
-      let newFrameName: string | null = null;
-      if (targetFrame) {
-        for (const el of targets) {
-          el.frameId = targetFrame.id;
-          for (const bound of elements) {
-            if (bound.isDeleted !== true && bound.type === "text" && bound.containerId === el.id) bound.frameId = targetFrame.id;
-          }
+      // 枠 1 つだけ：その枠の中身を全部、枠の中で並べ直し、枠を中身に合わせる。
+      if (frameItems.length === 1 && !seeds.length && (!targetFrame || targetFrame.id === frameItems[0].id)) {
+        const frame = frameItems[0];
+        if (newFrameName) {
+          throw new WhiteboardEditError(`Operation #${i + 1} (arrange): a frame cannot be wrapped in another frame. To rename the frame, use update_element.`);
         }
-        const memberBoxes = liveElements()
-          .filter((el) => el.frameId === targetFrame!.id && !(el.type === "text" && el.containerId))
-          .map(elementBounds);
-        expandFrameToContain(targetFrame, memberBoxes);
+        const units = readingOrder(index.inScope(frame.id));
+        if (!units.length) throw new WhiteboardEditError(`Operation #${i + 1} (arrange): frame "${shortLabel(getElementLabel(elements, frame), "Frame")}" has no elements to arrange.`);
+        if (units.some((unit) => unit.locked)) throw lockedError(i, "arrange");
+        const fBox = elementBounds(frame);
+        placeUnits(units, layout, fBox.x + FRAME_PADDING, fBox.y + FRAME_TOP_PADDING);
+        session.growFrame(frame.id, { shrink: true });
+        focusUnits(units);
+        focusIds.add(frame.id);
+        changes.push({
+          op: "reorder",
+          block: 0,
+          target: { type: "elements", count: units.length },
+          after: `Arrange ${count(units.length)} in ${layout} inside frame "${getElementLabel(elements, frame)}"`,
+        });
+        continue;
+      }
+
+      // 枠をいくつか（とばらの要素）：枠は中身ごと 1 つの単位として並べる。違う枠の中身を混ぜて並べない。
+      if (frameItems.length) {
+        if (targetFrame) {
+          throw new WhiteboardEditError(`Operation #${i + 1} (arrange): frames cannot be placed inside another frame.`);
+        }
+        if (newFrameName) {
+          throw new WhiteboardEditError(`Operation #${i + 1} (arrange): frames cannot be wrapped in another frame. Arrange the frames without text.`);
+        }
+        const listed = new Set(frameItems.map((frame) => frame.id));
+        const loose: WhiteboardElement[] = [];
+        for (const el of seeds) {
+          const own = frameOf(el);
+          if (own && listed.has(own.id)) continue;
+          if (own) {
+            throw new WhiteboardEditError(`Operation #${i + 1} (arrange): "${shortLabel(getElementLabel(elements, el), el.type)}" is inside frame "${shortLabel(getElementLabel(elements, own), "Frame")}". Arrange whole frames together with loose elements, or arrange the elements of one frame on their own.`);
+          }
+          loose.push(el);
+        }
+        // 指定の順に並べる。
+        const order = new Map<string, number>();
+        ids.forEach((rawId, idx) => {
+          const el = resolveContainer(rawId.trim());
+          const unit = el ? index.unitOf(el.id) : undefined;
+          if (unit && !order.has(unit.key)) order.set(unit.key, idx);
+        });
+        const units = [...frameItems.map((frame) => index.unitOf(frame.id)!), ...unitsForSeeds(loose, index)]
+          .sort((a, b) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0));
+        if (units.some((unit) => unit.mindmap)) {
+          throw new WhiteboardEditError(`Operation #${i + 1} (arrange): mind-map nodes are automatically laid out as a tree and cannot be rearranged individually.`);
+        }
+        if (units.some((unit) => unit.locked)) throw lockedError(i, "arrange");
+        placeBlock(units, layout, null, "start");
+        focusUnits(units);
+        changes.push({
+          op: "reorder",
+          block: 0,
+          target: { type: "elements", count: units.length },
+          after: `Arrange ${count(units.length)} in ${layout}`,
+        });
+        continue;
+      }
+
+      const units = unitsForSeeds(seeds, index);
+      if (!units.length) throw new WhiteboardEditError(`Operation #${i + 1} (arrange): no arrangeable elements found.`);
+      if (units.some((unit) => unit.mindmap)) {
+        throw new WhiteboardEditError(`Operation #${i + 1} (arrange): mind-map nodes are automatically laid out as a tree and cannot be rearranged individually.`);
+      }
+      if (units.some((unit) => unit.locked)) throw lockedError(i, "arrange");
+      focusUnits(units);
+
+      if (targetFrame) {
+        // 指定の枠へ：ほかに中身が無ければ枠の左上から並べて枠を合わせる。中身があれば、その並び方に続けてまとまりを置く。
+        const ownIds = new Set(units.flatMap((unit) => unit.ids));
+        const others = index.inScope(targetFrame.id).filter((unit) => !unit.ids.some((id) => ownIds.has(id)));
+        const fBox = elementBounds(targetFrame);
+        if (!others.length) {
+          placeUnits(units, layout, fBox.x + FRAME_PADDING, fBox.y + FRAME_TOP_PADDING);
+          setUnitsFrame(units, targetFrame.id);
+          session.growFrame(targetFrame.id, { shrink: true });
+        } else {
+          const boxes = units.map(currentBox);
+          const sizes = boxes.map((b) => ({ width: Math.max(40, b.width), height: Math.max(40, b.height) }));
+          const rel = layoutBoxes(sizes, layout, 0, 0);
+          const block = unionBoxes(rel.map((pos, idx) => ({ ...pos, ...sizes[idx] })))!;
+          const slot = session.nextSlot(targetFrame.id, block, ownIds);
+          units.forEach((unit, idx) => moveUnitTo(unit, slot.x + rel[idx].x - block.x, slot.y + rel[idx].y - block.y));
+          setUnitsFrame(units, targetFrame.id);
+          session.growFrame(targetFrame.id);
+        }
         focusIds.add(targetFrame.id);
-      } else if (typeof op.text === "string" && op.text.trim()) {
-        // Optional frame wrapper around the arranged group (great for "Group & organize"!).
-        newFrameName = sanitizeText(op.text, MAX_FRAME_NAME_LENGTH) || "Group";
-        const arrangedUnion = unionBoxes(targets.map(elementBounds))!;
+        changes.push({
+          op: "reorder",
+          block: 0,
+          target: { type: "elements", count: units.length },
+          after: `Arrange ${count(units.length)} in ${layout} inside frame "${getElementLabel(elements, targetFrame)}"`,
+        });
+        continue;
+      }
+
+      if (newFrameName) {
+        // 新しい枠でまとめる（Group & organize）。まとまりごとに枠を作り、ほかのまとまりと 1 行（か格子）に並べる。
+        const boxes = units.map(currentBox);
+        const sizes = boxes.map((b) => ({ width: Math.max(40, b.width), height: Math.max(40, b.height) }));
+        const rel = layoutBoxes(sizes, layout, 0, 0);
+        const inner = unionBoxes(rel.map((pos, idx) => ({ ...pos, ...sizes[idx] })))!;
+        const frameSize = {
+          width: Math.max(MIN_FRAME_WIDTH, Math.ceil(inner.width + FRAME_PADDING * 2)),
+          height: Math.max(MIN_FRAME_HEIGHT, Math.ceil(inner.height + FRAME_TOP_PADDING + FRAME_PADDING)),
+        };
+        const slot = placeRegroupBlock(frameSize, units);
+        units.forEach((unit, idx) => moveUnitTo(unit, slot.x + FRAME_PADDING + rel[idx].x - inner.x, slot.y + FRAME_TOP_PADDING + rel[idx].y - inner.y));
         const frameId = newId();
         const [frameEl] = convertSkeletons([{
           id: frameId,
           type: "frame",
           name: newFrameName,
-          x: Math.round(arrangedUnion.x - FRAME_PADDING),
-          y: Math.round(arrangedUnion.y - FRAME_TOP_PADDING),
-          width: Math.round(arrangedUnion.width + FRAME_PADDING * 2),
-          height: Math.round(arrangedUnion.height + FRAME_TOP_PADDING + FRAME_PADDING),
+          x: slot.x,
+          y: slot.y,
+          width: frameSize.width,
+          height: frameSize.height,
           children: [],
         }]);
-        elements.push(frameEl);
-        for (const el of targets) {
-          el.frameId = frameId;
-          for (const bound of elements) {
-            if (bound.isDeleted !== true && bound.type === "text" && bound.containerId === el.id) bound.frameId = frameId;
-          }
-        }
+        addElements([frameEl]);
+        setUnitsFrame(units, frameId);
         registerRef(op.ref, frameId);
         focusIds.add(frameId);
+        changes.push({
+          op: "reorder",
+          block: 0,
+          target: { type: "elements", count: units.length },
+          after: `Arrange ${count(units.length)} in ${layout} inside frame "${newFrameName}"`,
+        });
+        continue;
       }
 
+      // 枠を指定しない：今いる場所（枠ごと）で並べる。枠の中身を全部なら枠の左上から並べて枠を合わせ、
+      // 一部なら今の左上から並べて、ほかの中身に重ならない所へ置く。違う枠の要素を 1 つに混ぜない。
+      const byScope = new Map<string | null, LayoutUnit[]>();
+      for (const unit of units) {
+        const list = byScope.get(unit.scope);
+        if (list) list.push(unit);
+        else byScope.set(unit.scope, [unit]);
+      }
+      for (const [scope, list] of byScope) {
+        if (scope) {
+          const frame = findLive(scope)!;
+          const all = index.inScope(scope);
+          if (all.every((unit) => list.includes(unit))) {
+            const fBox = elementBounds(frame);
+            placeUnits(list, layout, fBox.x + FRAME_PADDING, fBox.y + FRAME_TOP_PADDING);
+            session.growFrame(scope, { shrink: true });
+          } else {
+            placeBlock(list, layout, scope);
+            session.growFrame(scope);
+          }
+        } else {
+          placeBlock(list, layout, null);
+        }
+      }
       changes.push({
         op: "reorder",
         block: 0,
-        target: { type: "elements", count: targets.length },
-        after: newFrameName
-          ? `Arrange ${targets.length} element${targets.length === 1 ? "" : "s"} in ${layout} inside frame "${newFrameName}"`
-          : targetFrame
-            ? `Arrange ${targets.length} element${targets.length === 1 ? "" : "s"} in ${layout} inside frame "${getElementLabel(elements, targetFrame)}"`
-            : `Arrange ${targets.length} element${targets.length === 1 ? "" : "s"} in ${layout}`,
+        target: { type: "elements", count: units.length },
+        after: `Arrange ${count(units.length)} in ${layout}`,
       });
       continue;
     }
@@ -1627,16 +1607,32 @@ function applyWhiteboardEditsAt(
   // ここから先（配置のやり直し・保存の確認）の失敗は、どの操作のせいとも言えない。
   at.opIndex = -1;
 
-  // Relayout any mindmap trees that had nodes resized or deleted.
-  if (relayoutRoots.size) {
-    const mmRelayout = relayoutMindmaps(elements as unknown as SceneElement[], relayoutRoots);
+  // Relayout any mindmap trees that had nodes resized, moved or deleted.
+  if (session.relayoutRoots.size) {
+    const treeElements = (root: string) => elements.filter((el) => el.isDeleted !== true && mindmapDataOf(el.customData)?.tree === root);
+    // 木の、この呼び出しの前の箱（名前を変えて大きくした節も元の大きさで数える）。
+    const treesBefore = new Map([...session.relayoutRoots].map((root) => [root, unionBoxes(treeElements(root).map((el) => session.originalBox(el)))]));
+    const mmRelayout = relayoutMindmaps(elements as unknown as SceneElement[], session.relayoutRoots);
     if (mmRelayout.patches.size || mmRelayout.added.length) {
+      const byId = new Map(elements.map((el) => [el.id, el]));
+      for (const id of mmRelayout.patches.keys()) {
+        const el = byId.get(id);
+        if (el) session.noteBefore(el);
+      }
       elements = applyMindmapChangeToArray(elements, mmRelayout);
+    }
+    // 広がった木が新しく重なる隣の要素を押し出す（木そのものは根を動かさない）。
+    for (const [root, before] of treesBefore) {
+      const after = unionBoxes(treeElements(root).map(elementBounds));
+      if (!before || !after || containsBox(before, after)) continue;
+      const rootEl = findLive(root);
+      const scope = rootEl && typeof rootEl.frameId === "string" && findLive(rootEl.frameId)?.type === "frame" ? rootEl.frameId : null;
+      session.makeRoom(new Set([`${scope ?? ""}|m:${root}`]), before, after, scope, { locked: "skip" });
     }
   }
 
-  // Re-route bound non-mindmap arrows connected to moved/resized elements.
-  syncBoundArrowsFor(elements, movedIds);
+  // 枠の所属・枠の大きさ・矢印を最後にそろえる（ai-layout.ts の LayoutSession.finish）。
+  session.finish();
 
   const data = finalizeWhiteboard(elements, files, appState);
   const unchanged = JSON.stringify(data) === beforeJson && !changes.length;

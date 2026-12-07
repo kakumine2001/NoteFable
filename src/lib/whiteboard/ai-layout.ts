@@ -1,0 +1,982 @@
+import { EDGE_GAP } from "@/lib/whiteboard/mindmap/elements";
+import { mindmapDataOf } from "@/lib/whiteboard/mindmap/model";
+import type { WhiteboardElement } from "@/lib/whiteboard/scene";
+
+// AI の白板編集の配置（ai-edit.ts から使う、純粋 TS）。守ること：
+// - 一緒に動くもの（単位）はばらさない：いちばん外側のグループ、近くに描かれた手書き（と重なる画像）のかたまり、
+//   思考マップの木、付いた文字。枠を並べるときは枠を中身ごと 1 つの単位として動かす。
+// - 枠の中の要素は枠からはみ出させない（Excalidraw は枠の外にはみ出た分を描かない）：はみ出しそうなら枠を広げ、
+//   広がった枠が隣の枠・要素に重なるなら、それを伸びた向きへ押し出す（鍵の掛かったものは押さずに、直せる説明の付いたエラー）。
+// - 新しく置く・動かすものは、手を付けていないものに重ねない。
+// - 矢印は、動いた図形に付いた端だけを動かし、途中の点と直角の折れ線（elbow）を保つ。両端が同じだけ動いたら形ごと動かす。
+//   2 点だけのまっすぐな矢印は、向かい合う辺どうしを結び直す。
+
+export class WhiteboardEditError extends Error {}
+
+export type Box = { x: number; y: number; width: number; height: number };
+type Point = [number, number];
+
+export const ELEMENT_GAP = 36;
+export const CLUSTER_GAP = 24;
+export const FRAME_PADDING = 44;
+export const FRAME_TOP_PADDING = 52;
+export const MIN_FRAME_WIDTH = 288;
+export const MIN_FRAME_HEIGHT = 192;
+// 手書きの線どうしがこの距離より近ければ、1 つの絵として一緒に動かす。
+const SKETCH_GAP = 24;
+// 1 回の押し出しで続けて押す回数の上限（大きな白板で連鎖が止まらないときの歯止め）。
+const MAX_PUSHES = 400;
+
+const num = (value: unknown, fallback = 0) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
+
+export function bindingId(binding: unknown): string | null {
+  const id = (binding as { elementId?: unknown } | null | undefined)?.elementId;
+  return typeof id === "string" && id ? id : null;
+}
+
+export const isBoundText = (el: WhiteboardElement) => el.type === "text" && typeof el.containerId === "string" && el.containerId.length > 0;
+
+// ---- 箱 ----
+
+export function elementBounds(el: WhiteboardElement): Box {
+  const x = num(el.x);
+  const y = num(el.y);
+  if ((el.type === "arrow" || el.type === "line" || el.type === "freedraw") && Array.isArray(el.points) && el.points.length) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const pt of el.points) {
+      if (!Array.isArray(pt) || pt.length < 2 || typeof pt[0] !== "number" || typeof pt[1] !== "number") continue;
+      const px = x + pt[0];
+      const py = y + pt[1];
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+    }
+    if (Number.isFinite(minX)) {
+      return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+    }
+  }
+  return { x, y, width: Math.abs(num(el.width)), height: Math.abs(num(el.height)) };
+}
+
+export function unionBoxes(boxes: readonly Box[]): Box | null {
+  if (!boxes.length) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const box of boxes) {
+    if (box.x < minX) minX = box.x;
+    if (box.y < minY) minY = box.y;
+    if (box.x + box.width > maxX) maxX = box.x + box.width;
+    if (box.y + box.height > maxY) maxY = box.y + box.height;
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+// gap の距離まで近づいたら重なりとみなす（負の gap はその分だけ食い込んだときだけ）。
+export function boxesOverlap(a: Box, b: Box, gap = 20): boolean {
+  return a.x < b.x + b.width + gap && a.x + a.width + gap > b.x && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y;
+}
+
+// 1px を超えて食い込んでいるか（辺が触れているだけ、丸めの誤差は数えない）。
+export const intersects = (a: Box, b: Box) => boxesOverlap(a, b, -1);
+
+export const containsBox = (outer: Box, inner: Box, slack = 0.5) =>
+  inner.x >= outer.x - slack && inner.y >= outer.y - slack
+  && inner.x + inner.width <= outer.x + outer.width + slack && inner.y + inner.height <= outer.y + outer.height + slack;
+
+const moveBox = (box: Box, dx: number, dy: number): Box => ({ ...box, x: box.x + dx, y: box.y + dy });
+
+// 決めた向きへ 1 列だけ探す（要素の横・下に 1 つ置くとき）。
+export function findFreePosition(desired: { x: number; y: number }, size: { width: number; height: number }, obstacles: readonly Box[], direction: "right" | "below" | "left" | "above" = "right", gap = ELEMENT_GAP): { x: number; y: number } {
+  let x = Math.round(desired.x);
+  let y = Math.round(desired.y);
+  for (let step = 0; step < 64; step++) {
+    const candidate: Box = { x, y, width: size.width, height: size.height };
+    const hit = obstacles.find((box) => boxesOverlap(candidate, box, gap - 8));
+    if (!hit) return { x, y };
+    if (direction === "right") x = Math.round(hit.x + hit.width + gap);
+    else if (direction === "left") x = Math.round(hit.x - size.width - gap);
+    else if (direction === "above") y = Math.round(hit.y - size.height - gap);
+    else y = Math.round(hit.y + hit.height + gap);
+  }
+  return { x, y };
+}
+
+// まとまり（並べた要素・新しい枠）を置く空き場所を、読む順（右へ、行き過ぎたら次の段）に探す。見つからなければ全部の下。
+export function findFreeSpot(desired: { x: number; y: number }, size: { width: number; height: number }, obstacles: readonly Box[], opts: { gap?: number; direction?: "right" | "below" } = {}): { x: number; y: number } {
+  const gap = opts.gap ?? ELEMENT_GAP;
+  const direction = opts.direction ?? "right";
+  const span = Math.max(2400, (direction === "right" ? size.width : size.height) * 4);
+  let x = Math.round(desired.x);
+  let y = Math.round(desired.y);
+  for (let step = 0; step < 400; step++) {
+    const candidate: Box = { x, y, width: size.width, height: size.height };
+    const hits = obstacles.filter((box) => boxesOverlap(candidate, box, gap - 8));
+    if (!hits.length) return { x, y };
+    if (direction === "below") {
+      const nextY = Math.round(Math.max(...hits.map((box) => box.y + box.height)) + gap);
+      if (nextY - desired.y > span) {
+        x = Math.round(Math.max(...hits.map((box) => box.x + box.width)) + gap);
+        y = Math.round(desired.y);
+      } else y = nextY;
+    } else {
+      const nextX = Math.round(Math.max(...hits.map((box) => box.x + box.width)) + gap);
+      if (nextX - desired.x > span) {
+        y = Math.round(Math.min(...hits.map((box) => box.y + box.height)) + gap);
+        x = Math.round(desired.x);
+      } else x = nextX;
+    }
+  }
+  const all = unionBoxes(obstacles);
+  return { x: Math.round(desired.x), y: Math.round(all ? Math.max(desired.y, all.y + all.height + gap) : desired.y) };
+}
+
+export type AiLayout = "row" | "column" | "grid" | "cluster";
+
+// 大きさの並びを行・列・格子に並べた左上の位置。align "start" は行の上端・列の左端・升目の左上にそろえる（枠やまとまり）。
+export function layoutBoxes(sizes: readonly { width: number; height: number }[], layout: AiLayout, originX: number, originY: number, align: "center" | "start" = "center"): { x: number; y: number }[] {
+  if (!sizes.length) return [];
+  const gap = layout === "cluster" ? CLUSTER_GAP : ELEMENT_GAP;
+  const center = align === "center";
+  if (layout === "row") {
+    const maxH = Math.max(...sizes.map((s) => s.height));
+    let x = originX;
+    return sizes.map((s) => {
+      const pos = { x, y: Math.round(originY + (center ? (maxH - s.height) / 2 : 0)) };
+      x += s.width + gap;
+      return pos;
+    });
+  }
+  if (layout === "column") {
+    const maxW = Math.max(...sizes.map((s) => s.width));
+    let y = originY;
+    return sizes.map((s) => {
+      const pos = { x: Math.round(originX + (center ? (maxW - s.width) / 2 : 0)), y };
+      y += s.height + gap;
+      return pos;
+    });
+  }
+  const cols = layout === "cluster"
+    ? Math.min(3, Math.max(1, Math.ceil(Math.sqrt(sizes.length))))
+    : Math.max(1, Math.ceil(Math.sqrt(sizes.length)));
+  const rows = Math.ceil(sizes.length / cols);
+  const colWidths = Array.from({ length: cols }, (_, c) => {
+    let w = 0;
+    for (let r = 0; r < rows; r++) {
+      const idx = r * cols + c;
+      if (idx < sizes.length) w = Math.max(w, sizes[idx].width);
+    }
+    return w;
+  });
+  const rowHeights = Array.from({ length: rows }, (_, r) => {
+    let h = 0;
+    for (let c = 0; c < cols; c++) {
+      const idx = r * cols + c;
+      if (idx < sizes.length) h = Math.max(h, sizes[idx].height);
+    }
+    return h;
+  });
+  const colX: number[] = [];
+  let cx = originX;
+  for (let c = 0; c < cols; c++) { colX.push(cx); cx += colWidths[c] + gap; }
+  const rowY: number[] = [];
+  let cy = originY;
+  for (let r = 0; r < rows; r++) { rowY.push(cy); cy += rowHeights[r] + gap; }
+
+  return sizes.map((s, idx) => {
+    const r = Math.floor(idx / cols);
+    const c = idx % cols;
+    return {
+      x: Math.round(colX[c] + (center ? (colWidths[c] - s.width) / 2 : 0)),
+      y: Math.round(rowY[r] + (center ? (rowHeights[r] - s.height) / 2 : 0)),
+    };
+  });
+}
+
+// 箱を行（中心が前の箱の下端より上なら同じ行）に分け、各行を左から並べる。
+export function rowsOf<T extends { box: Box }>(items: readonly T[]): T[][] {
+  const sorted = [...items].sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+  const rows: { bottom: number; items: T[] }[] = [];
+  for (const item of sorted) {
+    const row = rows[rows.length - 1];
+    const centerY = item.box.y + item.box.height / 2;
+    if (row && centerY < row.bottom) {
+      row.items.push(item);
+      row.bottom = Math.max(row.bottom, item.box.y + item.box.height);
+    } else {
+      rows.push({ bottom: item.box.y + item.box.height, items: [item] });
+    }
+  }
+  return rows.map((row) => row.items.sort((a, b) => a.box.x - b.box.x));
+}
+
+function columnCount(boxes: readonly Box[]): number {
+  const sorted = [...boxes].sort((a, b) => a.x - b.x);
+  let count = 0;
+  let right = -Infinity;
+  for (const box of sorted) {
+    if (box.x + box.width / 2 >= right) {
+      count += 1;
+      right = box.x + box.width;
+    } else right = Math.max(right, box.x + box.width);
+  }
+  return count;
+}
+
+export type FrameFlow = "row" | "column" | "grid";
+
+// 中身の並び方：1 行なら row、1 列なら column、それ以外は grid。2 つ未満では決めない。
+export function inferFlow(boxes: readonly Box[]): FrameFlow | null {
+  if (boxes.length < 2) return null;
+  const rows = rowsOf(boxes.map((box) => ({ box })));
+  if (rows.length === 1) return "row";
+  if (columnCount(boxes) === 1) return "column";
+  return "grid";
+}
+
+// ---- 一緒に動く単位 ----
+
+export type LayoutUnit = {
+  key: string;
+  // 単位のいる場所：枠の ID（枠の中）か null（いちばん上）。枠の単位はいちばん上にいる。
+  scope: string | null;
+  ids: string[];
+  box: Box;
+  locked: boolean;
+  frame: boolean;
+  mindmap: boolean;
+};
+
+export type UnitIndex = {
+  units: ReadonlyMap<string, LayoutUnit>;
+  unitOf(id: string): LayoutUnit | undefined;
+  inScope(scope: string | null): LayoutUnit[];
+};
+
+export const frameUnitKey = (frameId: string) => `f:${frameId}`;
+
+// 白板の要素を、一緒に動く単位に分ける。
+// 枠の中の要素は枠の中の単位に、枠そのものは中身を全部含む 1 つの単位（いちばん上）になる。
+// 決め方（上ほど強い）：付いた文字は入れ物と一緒・思考マップは木ごと・グループはいちばん外側ごと・
+// 何にも付いていない手書き・線・矢印は近いものどうしで 1 つ（重なる画像も入れる）・両端が同じ単位の矢印はその単位と一緒。
+// 両端が別の単位に付いた矢印は単位に入らない（端を合わせ直すだけ）。
+export function buildUnitIndex(elements: readonly WhiteboardElement[]): UnitIndex {
+  const live = elements.filter((el) => el.isDeleted !== true);
+  const byId = new Map(live.map((el) => [el.id, el]));
+  const frames = live.filter((el) => el.type === "frame");
+  const frameIds = new Set(frames.map((el) => el.id));
+  const scopeOf = (el: WhiteboardElement) => (el.type === "frame" ? null : typeof el.frameId === "string" && frameIds.has(el.frameId) ? el.frameId : null);
+  const keyOf = new Map<string, string>();
+  const scopeOfKey = new Map<string, string | null>();
+  const sketches = new Map<string, WhiteboardElement[]>();
+  const images: WhiteboardElement[] = [];
+  const boundArrows: WhiteboardElement[] = [];
+  const labels: WhiteboardElement[] = [];
+  const prefix = (scope: string | null) => `${scope ?? ""}|`;
+  const assign = (el: WhiteboardElement, key: string, scope: string | null) => {
+    keyOf.set(el.id, key);
+    if (!scopeOfKey.has(key)) scopeOfKey.set(key, scope);
+  };
+
+  for (const el of live) {
+    if (el.type === "frame") continue;
+    const scope = scopeOf(el);
+    if (isBoundText(el) && byId.has(el.containerId as string)) {
+      labels.push(el);
+      continue;
+    }
+    const mm = mindmapDataOf(el.customData);
+    if (mm) {
+      assign(el, `${prefix(scope)}m:${mm.tree}`, scope);
+      continue;
+    }
+    const groups = Array.isArray(el.groupIds) ? (el.groupIds as unknown[]).filter((g): g is string => typeof g === "string" && g.length > 0) : [];
+    if (groups.length) {
+      assign(el, `${prefix(scope)}g:${groups[groups.length - 1]}`, scope);
+      continue;
+    }
+    if (el.type === "arrow" || el.type === "line") {
+      const s = bindingId(el.startBinding);
+      const e = bindingId(el.endBinding);
+      if ((s && byId.has(s)) || (e && byId.has(e))) {
+        boundArrows.push(el);
+        continue;
+      }
+    }
+    if (el.type === "freedraw" || el.type === "arrow" || el.type === "line") {
+      const list = sketches.get(prefix(scope));
+      if (list) list.push(el);
+      else sketches.set(prefix(scope), [el]);
+      continue;
+    }
+    if (el.type === "image") {
+      images.push(el);
+      continue;
+    }
+    assign(el, `${prefix(scope)}e:${el.id}`, scope);
+  }
+
+  for (const [scopePrefix, strokes] of sketches) {
+    const scope = scopePrefix === "|" ? null : scopePrefix.slice(0, -1);
+    for (const members of clusterBoxes(strokes.map((el) => ({ id: el.id, box: elementBounds(el) })), SKETCH_GAP)) {
+      const key = `${scopePrefix}s:${members[0]}`;
+      for (const id of members) assign(byId.get(id)!, key, scope);
+    }
+  }
+  for (const image of images) {
+    const scope = scopeOf(image);
+    const box = elementBounds(image);
+    const hit = (sketches.get(prefix(scope)) ?? []).find((stroke) => intersects(box, elementBounds(stroke)));
+    if (hit) assign(image, keyOf.get(hit.id)!, scope);
+    else assign(image, `${prefix(scope)}e:${image.id}`, scope);
+  }
+  for (const arrow of boundArrows) {
+    const s = bindingId(arrow.startBinding);
+    const e = bindingId(arrow.endBinding);
+    const startKey = s ? keyOf.get(s) : undefined;
+    if (startKey && startKey === (e ? keyOf.get(e) : undefined)) assign(arrow, startKey, scopeOfKey.get(startKey) ?? null);
+  }
+  for (const label of labels) {
+    const key = keyOf.get(label.containerId as string);
+    if (key) assign(label, key, scopeOfKey.get(key) ?? null);
+  }
+
+  const units = new Map<string, LayoutUnit>();
+  for (const el of live) {
+    const key = keyOf.get(el.id);
+    if (!key) continue;
+    let unit = units.get(key);
+    if (!unit) {
+      unit = { key, scope: scopeOfKey.get(key) ?? null, ids: [], box: elementBounds(el), locked: false, frame: false, mindmap: key.includes("|m:") };
+      units.set(key, unit);
+    } else {
+      unit.box = unionBoxes([unit.box, elementBounds(el)])!;
+    }
+    unit.ids.push(el.id);
+    if (el.locked === true) unit.locked = true;
+  }
+
+  const membersOf = new Map<string, WhiteboardElement[]>();
+  for (const el of live) {
+    const scope = scopeOf(el);
+    if (!scope) continue;
+    const list = membersOf.get(scope);
+    if (list) list.push(el);
+    else membersOf.set(scope, [el]);
+  }
+  for (const frame of frames) {
+    const members = membersOf.get(frame.id) ?? [];
+    const key = frameUnitKey(frame.id);
+    keyOf.set(frame.id, key);
+    units.set(key, {
+      key,
+      scope: null,
+      ids: [frame.id, ...members.map((el) => el.id)],
+      box: unionBoxes([elementBounds(frame), ...members.map(elementBounds)])!,
+      locked: frame.locked === true || members.some((el) => el.locked === true),
+      frame: true,
+      mindmap: false,
+    });
+  }
+
+  const byScope = new Map<string | null, LayoutUnit[]>();
+  for (const unit of units.values()) {
+    const list = byScope.get(unit.scope);
+    if (list) list.push(unit);
+    else byScope.set(unit.scope, [unit]);
+  }
+  return {
+    units,
+    unitOf: (id) => {
+      const key = keyOf.get(id);
+      return key ? units.get(key) : undefined;
+    },
+    inScope: (scope) => byScope.get(scope) ?? [],
+  };
+}
+
+// 1 つの図形・文字が属する単位（buildUnitIndex と同じ鍵）。白板全体を分けずに済む、グループか単独の要素だけの近道
+// （文字・大きさを変える図形に使う。思考マップの節・手書きには使わない）。
+export function elementUnit(elements: readonly WhiteboardElement[], el: WhiteboardElement): { key: string; scope: string | null; ids: string[] } {
+  const live = elements.filter((item) => item.isDeleted !== true);
+  const frameIds = new Set(live.filter((item) => item.type === "frame").map((item) => item.id));
+  const scopeOf = (item: WhiteboardElement) => (typeof item.frameId === "string" && frameIds.has(item.frameId) ? item.frameId : null);
+  const scope = scopeOf(el);
+  const groups = Array.isArray(el.groupIds) ? (el.groupIds as unknown[]).filter((g): g is string => typeof g === "string" && g.length > 0) : [];
+  const outer = groups[groups.length - 1];
+  const members = outer
+    ? live.filter((item) => item.type !== "frame" && !isBoundText(item) && !mindmapDataOf(item.customData) && scopeOf(item) === scope
+      && Array.isArray(item.groupIds) && (item.groupIds as unknown[])[(item.groupIds as unknown[]).length - 1] === outer)
+    : [el];
+  const memberIds = new Set(members.map((item) => item.id));
+  const labels = live.filter((item) => isBoundText(item) && memberIds.has(item.containerId as string)).map((item) => item.id);
+  return { key: `${scope ?? ""}|${outer ? `g:${outer}` : `e:${el.id}`}`, scope, ids: [...memberIds, ...labels] };
+}
+
+export function boxOfIds(elements: readonly WhiteboardElement[], ids: Iterable<string>): Box | null {
+  const wanted = new Set(ids);
+  return unionBoxes(elements.filter((el) => el.isDeleted !== true && wanted.has(el.id)).map(elementBounds));
+}
+
+// 近い箱どうしをつないだかたまり（ID の並び）。格子で近くの箱だけ比べる。
+function clusterBoxes(items: readonly { id: string; box: Box }[], gap: number): string[][] {
+  const parent = items.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  const CELL = 256;
+  const grid = new Map<string, number[]>();
+  items.forEach((item, i) => {
+    const b = item.box;
+    const x0 = Math.floor((b.x - gap) / CELL);
+    const y0 = Math.floor((b.y - gap) / CELL);
+    const x1 = Math.min(x0 + 63, Math.floor((b.x + b.width + gap) / CELL));
+    const y1 = Math.min(y0 + 63, Math.floor((b.y + b.height + gap) / CELL));
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const cell = `${cx},${cy}`;
+        const list = grid.get(cell);
+        if (!list) {
+          grid.set(cell, [i]);
+          continue;
+        }
+        for (const j of list) {
+          const ri = find(i);
+          const rj = find(j);
+          if (ri !== rj && boxesOverlap(b, items[j].box, gap)) parent[ri] = rj;
+        }
+        list.push(i);
+      }
+    }
+  });
+  const groups = new Map<number, string[]>();
+  items.forEach((item, i) => {
+    const root = find(i);
+    const list = groups.get(root);
+    if (list) list.push(item.id);
+    else groups.set(root, [item.id]);
+  });
+  return [...groups.values()];
+}
+
+// ---- 名前 ----
+
+export function getElementLabel(elements: readonly WhiteboardElement[], el: WhiteboardElement): string {
+  if (el.type === "frame") return typeof el.name === "string" && el.name.trim() ? el.name.trim() : "Frame";
+  if (el.type === "text") {
+    const raw = typeof el.originalText === "string" ? el.originalText : typeof el.text === "string" ? el.text : "";
+    return raw.trim();
+  }
+  const bound = elements.find((item) => item.isDeleted !== true && item.type === "text" && item.containerId === el.id);
+  if (bound) {
+    const raw = typeof bound.originalText === "string" ? bound.originalText : typeof bound.text === "string" ? bound.text : "";
+    if (raw.trim()) return raw.trim();
+  }
+  if (typeof el.originalText === "string" && el.originalText.trim()) return el.originalText.trim();
+  if (typeof el.text === "string" && el.text.trim()) return el.text.trim();
+  return "";
+}
+
+export function shortLabel(text: string, fallback: string): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  if (!oneLine) return fallback;
+  return oneLine.length > 48 ? `${oneLine.slice(0, 47)}…` : oneLine;
+}
+
+// ---- 矢印 ----
+
+export function computeArrowGeometry(from: Box, to: Box) {
+  const fromCx = from.x + from.width / 2;
+  const fromCy = from.y + from.height / 2;
+  const toCx = to.x + to.width / 2;
+  const toCy = to.y + to.height / 2;
+  const dx = toCx - fromCx;
+  const dy = toCy - fromCy;
+
+  let startX: number;
+  let startY: number;
+  let endX: number;
+  let endY: number;
+  let startFixedPoint: [number, number];
+  let endFixedPoint: [number, number];
+
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    const goRight = dx >= 0;
+    startX = goRight ? from.x + from.width + EDGE_GAP : from.x - EDGE_GAP;
+    startY = fromCy;
+    endX = goRight ? to.x - EDGE_GAP : to.x + to.width + EDGE_GAP;
+    endY = toCy;
+    startFixedPoint = goRight ? [1, 0.5001] : [0, 0.5001];
+    endFixedPoint = goRight ? [0, 0.5001] : [1, 0.5001];
+  } else {
+    const goDown = dy >= 0;
+    startX = fromCx;
+    startY = goDown ? from.y + from.height + EDGE_GAP : from.y - EDGE_GAP;
+    endX = toCx;
+    endY = goDown ? to.y - EDGE_GAP : to.y + to.height + EDGE_GAP;
+    startFixedPoint = goDown ? [0.5001, 1] : [0.5001, 0];
+    endFixedPoint = goDown ? [0.5001, 0] : [0.5001, 1];
+  }
+
+  const relDx = endX - startX;
+  const relDy = endY - startY;
+  return {
+    x: startX,
+    y: startY,
+    width: Math.abs(relDx),
+    height: Math.abs(relDy),
+    points: [[0, 0], [relDx, relDy]] as Point[],
+    startFixedPoint,
+    endFixedPoint,
+  };
+}
+
+export function addBoundRef(el: WhiteboardElement, ref: { id: string; type: string }) {
+  const existing = Array.isArray(el.boundElements) ? (el.boundElements as { id: string; type: string }[]) : [];
+  if (existing.some((item) => item && item.id === ref.id)) return;
+  el.boundElements = [...existing, ref];
+}
+
+// まっすぐな矢印を、2 つの図形の向かい合う辺どうしで結ぶ。
+export function bindArrowEndpoints(arrow: WhiteboardElement, from: WhiteboardElement, to: WhiteboardElement) {
+  const geom = computeArrowGeometry(elementBounds(from), elementBounds(to));
+  arrow.x = geom.x;
+  arrow.y = geom.y;
+  arrow.width = geom.width;
+  arrow.height = geom.height;
+  arrow.points = geom.points;
+  arrow.startBinding = { ...(arrow.startBinding as Record<string, unknown> | null ?? {}), elementId: from.id, fixedPoint: geom.startFixedPoint, mode: "orbit" };
+  arrow.endBinding = { ...(arrow.endBinding as Record<string, unknown> | null ?? {}), elementId: to.id, fixedPoint: geom.endFixedPoint, mode: "orbit" };
+  addBoundRef(from, { id: arrow.id, type: "arrow" });
+  addBoundRef(to, { id: arrow.id, type: "arrow" });
+}
+
+// 図形の箱が before から after に変わったとき、その図形に付いた点を同じ側・同じ割合の位置へ移す（辺の外の点は辺からの距離を保つ）。
+function mapPoint(point: Point, before: Box, after: Box): Point {
+  const axis = (value: number, start: number, size: number, nextStart: number, nextSize: number) => {
+    if (value <= start) return nextStart - (start - value);
+    if (value >= start + size) return nextStart + nextSize + (value - start - size);
+    return size > 0 ? nextStart + ((value - start) / size) * nextSize : nextStart + (value - start);
+  };
+  return [axis(point[0], before.x, before.width, after.x, after.width), axis(point[1], before.y, before.height, after.y, after.height)];
+}
+
+const samePoint = (a: Point, b: Point) => Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5;
+const isZero = (p: Point) => Math.abs(p[0]) < 0.5 && Math.abs(p[1]) < 0.5;
+
+// 直角の折れ線の、動いた端の隣の点を、元の線分の向き（水平・垂直）に合わせ直す。
+function squareElbow(next: Point[], original: readonly Point[]) {
+  const n = next.length;
+  if (n < 3) return;
+  const horizontal = (a: Point, b: Point) => Math.abs(b[1] - a[1]) <= Math.abs(b[0] - a[0]);
+  if (horizontal(original[0], original[1])) next[1] = [next[1][0], next[0][1]];
+  else next[1] = [next[0][0], next[1][1]];
+  if (horizontal(original[n - 2], original[n - 1])) next[n - 2] = [next[n - 2][0], next[n - 1][1]];
+  else next[n - 2] = [next[n - 1][0], next[n - 2][1]];
+}
+
+type ArrowOrigin = { points: Point[]; labels: { id: string; x: number; y: number }[] };
+
+function absolutePoints(arrow: WhiteboardElement): Point[] {
+  const x = num(arrow.x);
+  const y = num(arrow.y);
+  return Array.isArray(arrow.points)
+    ? (arrow.points as unknown[]).filter((p): p is Point => Array.isArray(p) && typeof p[0] === "number" && typeof p[1] === "number").map((p) => [x + p[0], y + p[1]])
+    : [];
+}
+
+function writePoints(arrow: WhiteboardElement, points: readonly Point[]) {
+  const [x0, y0] = points[0];
+  const rel = points.map((p) => [p[0] - x0, p[1] - y0] as Point);
+  arrow.x = x0;
+  arrow.y = y0;
+  arrow.points = rel;
+  const xs = rel.map((p) => p[0]);
+  const ys = rel.map((p) => p[1]);
+  arrow.width = Math.max(...xs) - Math.min(...xs);
+  arrow.height = Math.max(...ys) - Math.min(...ys);
+}
+
+function pointsCenter(points: readonly Point[]): Point {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+}
+
+// ---- 1 回の編集の配置の記録と後始末 ----
+
+type PushOptions = { locked: "throw" | "skip"; reason?: string };
+
+export class LayoutSession {
+  // 要素ごとの、この呼び出しで最初に動かす・大きさを変える前の箱。
+  private readonly before = new Map<string, Box>();
+  // 矢印の元の形（この呼び出しの前、または作ったとき）と、付いた文字の元の位置。
+  private readonly origins = new Map<string, ArrowOrigin>();
+  // 単位ごと動かした矢印の、動かした量の合計。
+  private readonly shifted = new Map<string, { dx: number; dy: number }>();
+  // この呼び出しで作った要素。
+  readonly fresh = new Set<string>();
+  // 置き直す思考マップの木（根の ID）。
+  readonly relayoutRoots = new Set<string>();
+
+  constructor(private readonly elements: () => WhiteboardElement[]) {}
+
+  private liveMap() {
+    const map = new Map<string, WhiteboardElement>();
+    for (const el of this.elements()) if (el.isDeleted !== true) map.set(el.id, el);
+    return map;
+  }
+
+  noteBefore(el: WhiteboardElement) {
+    if (!this.before.has(el.id)) this.before.set(el.id, elementBounds(el));
+  }
+
+  // この呼び出しで動かす・大きさを変える前の箱（触っていなければ今の箱）。
+  originalBox(el: WhiteboardElement): Box {
+    return this.before.get(el.id) ?? elementBounds(el);
+  }
+
+  added(el: WhiteboardElement) {
+    this.fresh.add(el.id);
+    if (el.type === "arrow") this.captureArrow(el, this.elements());
+  }
+
+  touched(): Set<string> {
+    return new Set([...this.before.keys(), ...this.fresh]);
+  }
+
+  private changed(el: WhiteboardElement) {
+    const before = this.before.get(el.id);
+    if (!before) return false;
+    const now = elementBounds(el);
+    return Math.abs(now.x - before.x) > 0.01 || Math.abs(now.y - before.y) > 0.01
+      || Math.abs(now.width - before.width) > 0.01 || Math.abs(now.height - before.height) > 0.01;
+  }
+
+  private captureArrow(arrow: WhiteboardElement, all: readonly WhiteboardElement[]): ArrowOrigin {
+    const existing = this.origins.get(arrow.id);
+    if (existing) return existing;
+    const labels = all
+      .filter((t) => t.isDeleted !== true && t.type === "text" && t.containerId === arrow.id)
+      .map((t) => ({ id: t.id, x: num(t.x), y: num(t.y) }));
+    const origin = { points: absolutePoints(arrow), labels };
+    this.origins.set(arrow.id, origin);
+    return origin;
+  }
+
+  // 要素をまとめて同じだけ動かす（形は変えない）。
+  translate(ids: Iterable<string>, dx: number, dy: number) {
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
+    const map = this.liveMap();
+    const list = [...new Set(ids)].map((id) => map.get(id)).filter((el): el is WhiteboardElement => !!el);
+    const all = this.elements();
+    for (const el of list) if (el.type === "arrow") this.captureArrow(el, all);
+    for (const el of list) {
+      this.noteBefore(el);
+      el.x = num(el.x) + dx;
+      el.y = num(el.y) + dy;
+      if (el.type === "arrow") {
+        const prev = this.shifted.get(el.id) ?? { dx: 0, dy: 0 };
+        this.shifted.set(el.id, { dx: prev.dx + dx, dy: prev.dy + dy });
+      }
+      const mm = mindmapDataOf(el.customData);
+      if (mm) this.relayoutRoots.add(mm.tree);
+    }
+  }
+
+  resize(el: WhiteboardElement, box: Box) {
+    this.noteBefore(el);
+    el.x = box.x;
+    el.y = box.y;
+    el.width = box.width;
+    el.height = box.height;
+  }
+
+  // 動いた・大きさの変わった図形に付いた矢印を合わせ直す。元の形から毎回計算するので、何度呼んでも同じ結果になる。
+  syncArrows() {
+    const all = this.elements();
+    const map = this.liveMap();
+    for (const arrow of all) {
+      if (arrow.isDeleted === true || arrow.type !== "arrow") continue;
+      if (mindmapDataOf(arrow.customData)?.role === "edge") continue;
+      const startId = bindingId(arrow.startBinding);
+      const endId = bindingId(arrow.endBinding);
+      const start = startId ? map.get(startId) : undefined;
+      const end = endId ? map.get(endId) : undefined;
+      const shift = this.shifted.get(arrow.id);
+      if (!shift && !(start && this.changed(start)) && !(end && this.changed(end))) continue;
+      const origin = this.captureArrow(arrow, all);
+      const points = origin.points;
+      if (points.length < 2) continue;
+      const sh: Point = [shift?.dx ?? 0, shift?.dy ?? 0];
+      const first = points[0];
+      const last = points[points.length - 1];
+      const target = (point: Point, el: WhiteboardElement | undefined): Point => {
+        if (!el) return [point[0] + sh[0], point[1] + sh[1]];
+        const before = this.before.get(el.id);
+        return before ? mapPoint(point, before, elementBounds(el)) : point;
+      };
+      const startAt = target(first, start);
+      const endAt = target(last, end);
+      const ds: Point = [startAt[0] - first[0] - sh[0], startAt[1] - first[1] - sh[1]];
+      const de: Point = [endAt[0] - last[0] - sh[0], endAt[1] - last[1] - sh[1]];
+      const straight = points.length === 2 && arrow.elbowed !== true;
+
+      let next: Point[];
+      if (start && end && (this.fresh.has(arrow.id) || (straight && !samePoint(ds, de)))) {
+        // 作ったばかりの矢印と、まっすぐな矢印の片側だけが動いたとき：向かい合う辺どうしで結び直す。
+        bindArrowEndpoints(arrow, start, end);
+        next = absolutePoints(arrow);
+      } else if (samePoint(ds, de)) {
+        next = points.map((p) => [p[0] + sh[0] + ds[0], p[1] + sh[1] + ds[1]] as Point);
+      } else {
+        const n = points.length;
+        const both = !isZero(ds) && !isZero(de) && arrow.elbowed !== true;
+        next = points.map((p, i) => {
+          if (i === 0) return startAt;
+          if (i === n - 1) return endAt;
+          const t = i / (n - 1);
+          return both
+            ? [p[0] + sh[0] + ds[0] * (1 - t) + de[0] * t, p[1] + sh[1] + ds[1] * (1 - t) + de[1] * t] as Point
+            : [p[0] + sh[0], p[1] + sh[1]] as Point;
+        });
+        if (arrow.elbowed === true) squareElbow(next, points);
+      }
+      writePoints(arrow, next);
+      const [ox, oy] = pointsCenter(points);
+      const [nx, ny] = pointsCenter(next);
+      for (const label of origin.labels) {
+        const el = map.get(label.id);
+        if (!el) continue;
+        el.x = label.x + (nx - ox);
+        el.y = label.y + (ny - oy);
+      }
+    }
+  }
+
+  // 大きくなった箱（before → after）が新しく重なる単位を、重なった側へ押し出す。押した単位がさらに重なれば続けて押す。
+  // 押し出す相手は scope（枠の ID か null = いちばん上）の単位だけ。前から重なっていた相手は押さない。
+  makeRoom(selfKeys: ReadonlySet<string>, before: Box, after: Box, scope: string | null, opts: PushOptions) {
+    // 新しく重なる要素が 1 つも無ければ、単位を作らずに終える（ほとんどの名前の変更はここで終わる）。
+    const all = this.elements();
+    if (!all.some((el) => el.isDeleted !== true && !isBoundText(el) && boxesOverlap(after, elementBounds(el), 4) && !intersects(before, elementBounds(el)))) return;
+    const index = buildUnitIndex(all);
+    const candidates = index.inScope(scope).filter((unit) => !selfKeys.has(unit.key));
+    if (!candidates.length) return;
+    const boxes = new Map(candidates.map((unit) => [unit.key, unit.box]));
+    const queue: { key: string | null; before: Box; after: Box }[] = [{ key: null, before, after }];
+    let guard = 0;
+    while (queue.length && guard++ < MAX_PUSHES) {
+      const origin = queue.shift()!;
+      for (const unit of candidates) {
+        if (unit.key === origin.key) continue;
+        const box = boxes.get(unit.key)!;
+        if (!boxesOverlap(origin.after, box, 4) || intersects(origin.before, box)) continue;
+        const shift = pushVector(origin.before, origin.after, box);
+        if (!shift) continue;
+        if (unit.locked) {
+          if (opts.locked === "skip") continue;
+          const first = all.find((el) => el.id === unit.ids[0]);
+          const name = first ? shortLabel(getElementLabel(all, first), first.type) : "an element";
+          throw new WhiteboardEditError(`${opts.reason ?? "This edit needs more room"}, which would move ${unit.frame ? "frame" : "element"} "${name}" out of the way, but it is locked (or contains a locked element). Unlock it, or put the new content somewhere else.`);
+        }
+        this.translate(unit.ids, shift.dx, shift.dy);
+        const moved = moveBox(box, shift.dx, shift.dy);
+        boxes.set(unit.key, moved);
+        queue.push({ key: unit.key, before: box, after: moved });
+      }
+    }
+  }
+
+  // 枠を、メンバー全部（矢印・線・手書き・画像・付いた文字も）が余白付きで入る大きさにする。広げるだけ。
+  // shrink のときは右と下を中身に合わせて縮める（枠の中を並べ直したとき）。変わったら前後の箱を返す。
+  fitFrame(frameId: string, opts: { shrink?: boolean } = {}): { before: Box; after: Box } | null {
+    this.syncArrows();
+    const all = this.elements();
+    const frame = all.find((el) => el.id === frameId && el.isDeleted !== true && el.type === "frame");
+    if (!frame) return null;
+    const members = all.filter((el) => el.isDeleted !== true && el.id !== frameId && el.frameId === frameId);
+    const content = unionBoxes(members.map(elementBounds));
+    if (!content) return null;
+    const current = elementBounds(frame);
+    const left = Math.floor(Math.min(current.x, content.x - FRAME_PADDING));
+    const top = Math.floor(Math.min(current.y, content.y - FRAME_TOP_PADDING));
+    const right = Math.ceil(Math.max(content.x + content.width + FRAME_PADDING, opts.shrink ? left + MIN_FRAME_WIDTH : current.x + current.width));
+    const bottom = Math.ceil(Math.max(content.y + content.height + FRAME_PADDING, opts.shrink ? top + MIN_FRAME_HEIGHT : current.y + current.height));
+    const next = { x: left, y: top, width: right - left, height: bottom - top };
+    if (Math.abs(next.x - current.x) < 0.5 && Math.abs(next.y - current.y) < 0.5
+      && Math.abs(next.width - current.width) < 0.5 && Math.abs(next.height - current.height) < 0.5) return null;
+    if (frame.locked === true) {
+      throw new WhiteboardEditError(`Frame "${shortLabel(getElementLabel(all, frame), "Frame")}" is locked, so it cannot be resized to fit its contents. Unlock the frame first, or leave its contents as they are.`);
+    }
+    this.resize(frame, next);
+    return { before: current, after: next };
+  }
+
+  // fitFrame のあと、広がった分が新しく重なる隣の枠・要素を押し出す（鍵の掛かったものはエラー）。
+  growFrame(frameId: string, opts: { shrink?: boolean } = {}): boolean {
+    const result = this.fitFrame(frameId, opts);
+    if (!result) return false;
+    if (!containsBox(result.before, result.after)) {
+      const all = this.elements();
+      const frame = all.find((el) => el.id === frameId)!;
+      this.makeRoom(new Set([frameUnitKey(frameId)]), result.before, result.after, null, {
+        locked: "throw",
+        reason: `Frame "${shortLabel(getElementLabel(all, frame), "Frame")}" has to grow to fit its contents`,
+      });
+    }
+    return true;
+  }
+
+  // 枠の中の次の置き場所：中身の並び方（1 列なら下、1 行なら右、格子なら次の升目）に続ける。
+  // 中身が 1 つ以下なら、ほかの枠の並び方、無ければ枠の縦横の比で決める。exclude の要素は中身に数えない。
+  nextSlot(frameId: string, size: { width: number; height: number }, exclude: ReadonlySet<string> = new Set()): { x: number; y: number } {
+    const all = this.elements();
+    const frame = all.find((el) => el.id === frameId)!;
+    const fb = elementBounds(frame);
+    const index = buildUnitIndex(all);
+    const boxes = index.inScope(frameId).filter((unit) => !unit.ids.some((id) => exclude.has(id))).map((unit) => unit.box);
+    if (!boxes.length) return { x: Math.round(fb.x + FRAME_PADDING), y: Math.round(fb.y + FRAME_TOP_PADDING) };
+    const flow = inferFlow(boxes) ?? siblingFlow(index, frameId) ?? (fb.height > fb.width ? "column" : "row");
+    let desired: { x: number; y: number };
+    if (flow === "column") {
+      desired = { x: Math.min(...boxes.map((b) => b.x)), y: Math.max(...boxes.map((b) => b.y + b.height)) + ELEMENT_GAP };
+    } else if (flow === "row") {
+      desired = { x: Math.max(...boxes.map((b) => b.x + b.width)) + ELEMENT_GAP, y: Math.min(...boxes.map((b) => b.y)) };
+    } else {
+      const rows = rowsOf(boxes.map((box) => ({ box })));
+      const columnsX = rows[0].map((item) => item.box.x);
+      const lastRow = rows[rows.length - 1].map((item) => item.box);
+      if (lastRow.length < columnsX.length) {
+        desired = {
+          x: Math.max(columnsX[lastRow.length], Math.max(...lastRow.map((b) => b.x + b.width)) + ELEMENT_GAP),
+          y: Math.min(...lastRow.map((b) => b.y)),
+        };
+      } else {
+        desired = { x: columnsX[0], y: Math.max(...lastRow.map((b) => b.y + b.height)) + ELEMENT_GAP };
+      }
+    }
+    return findFreePosition(desired, size, boxes, flow === "row" ? "right" : "below");
+  }
+
+  // 最後の後始末：動いた要素の枠の所属、付いた文字・グループの枠をそろえ、中身が出た枠を広げ（隣を押し出し）、矢印を合わせる。
+  finish() {
+    const map = this.liveMap();
+    const frames = [...map.values()].filter((el) => el.type === "frame");
+    // 自分の枠から完全に出てしまった要素は、それが入っている枠のもの（無ければどの枠のものでもない）にする。思考マップは根に従う。
+    for (const id of this.before.keys()) {
+      const el = map.get(id);
+      if (!el || el.type === "frame" || el.type === "arrow" || isBoundText(el) || mindmapDataOf(el.customData)) continue;
+      const frame = typeof el.frameId === "string" ? map.get(el.frameId) : undefined;
+      if (!frame || frame.type !== "frame") continue;
+      const box = elementBounds(el);
+      if (intersects(box, elementBounds(frame))) continue;
+      const host = frames.find((f) => f.id !== frame.id && containsBox(elementBounds(f), box));
+      el.frameId = host?.id ?? null;
+    }
+    this.alignFrameIds(map);
+    for (let pass = 0; pass < 3; pass++) {
+      this.syncArrows();
+      let grew = false;
+      for (const frameId of this.framesToFit()) if (this.growFrame(frameId)) grew = true;
+      if (!grew) break;
+    }
+    this.syncArrows();
+  }
+
+  private framesToFit(): string[] {
+    const map = this.liveMap();
+    const out = new Set<string>();
+    for (const id of this.touched()) {
+      const el = map.get(id);
+      if (!el) continue;
+      if (el.type === "frame") out.add(el.id);
+      else if (typeof el.frameId === "string" && map.get(el.frameId)?.type === "frame") out.add(el.frameId);
+    }
+    return [...out];
+  }
+
+  // 触った要素のグループは同じ枠に（いちばん多い所属に合わせる）、付いた文字は入れ物と同じ枠にする。
+  private alignFrameIds(map: ReadonlyMap<string, WhiteboardElement>) {
+    const touched = this.touched();
+    const groups = new Map<string, WhiteboardElement[]>();
+    for (const el of map.values()) {
+      if (el.type === "frame" || isBoundText(el) || mindmapDataOf(el.customData)) continue;
+      const ids = Array.isArray(el.groupIds) ? (el.groupIds as unknown[]).filter((g): g is string => typeof g === "string" && g.length > 0) : [];
+      if (!ids.length) continue;
+      const outer = ids[ids.length - 1];
+      const list = groups.get(outer);
+      if (list) list.push(el);
+      else groups.set(outer, [el]);
+    }
+    const frameOf = (el: WhiteboardElement) => (typeof el.frameId === "string" && map.get(el.frameId)?.type === "frame" ? el.frameId : null);
+    for (const members of groups.values()) {
+      if (!members.some((el) => touched.has(el.id))) continue;
+      const counts = new Map<string | null, number>();
+      for (const el of members) counts.set(frameOf(el), (counts.get(frameOf(el)) ?? 0) + 1);
+      if (counts.size < 2) continue;
+      const target = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      for (const el of members) {
+        if (frameOf(el) !== target) {
+          el.frameId = target;
+          touched.add(el.id);
+        }
+      }
+    }
+    for (const el of map.values()) {
+      if (!isBoundText(el)) continue;
+      const container = map.get(el.containerId as string);
+      if (!container || (!touched.has(container.id) && !touched.has(el.id))) continue;
+      if (mindmapDataOf(container.customData)) continue;
+      const want = typeof container.frameId === "string" ? container.frameId : null;
+      if ((typeof el.frameId === "string" ? el.frameId : null) !== want) el.frameId = want;
+    }
+  }
+}
+
+// 枠の中身が 1 つ以下のときに使う、ほかの枠の並び方（いちばん多いもの）。
+function siblingFlow(index: UnitIndex, frameId: string): FrameFlow | null {
+  const counts = new Map<FrameFlow, number>();
+  for (const unit of index.inScope(null)) {
+    if (!unit.frame || unit.key === frameUnitKey(frameId)) continue;
+    const flow = inferFlow(index.inScope(unit.ids[0]).map((member) => member.box));
+    if (flow) counts.set(flow, (counts.get(flow) ?? 0) + 1);
+  }
+  const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  return best ? best[0] : null;
+}
+
+// 押し出す向きと量。相手が元の箱のどちら側にいるか（いちばん離れている側）で向きを決め、元の間隔（16〜96px）を保って外へ出す（順に押された並びは同じだけ動くので、間隔が詰まらない）。
+function pushVector(before: Box, after: Box, box: Box): { dx: number; dy: number } | null {
+  const sides = [
+    { side: "down", sep: box.y - (before.y + before.height) },
+    { side: "right", sep: box.x - (before.x + before.width) },
+    { side: "left", sep: before.x - (box.x + box.width) },
+    { side: "up", sep: before.y - (box.y + box.height) },
+  ] as const;
+  const best = sides.reduce((a, b) => (b.sep > a.sep ? b : a));
+  const gap = best.sep >= 0 ? Math.min(96, Math.max(16, best.sep)) : 24;
+  if (best.side === "down") {
+    const dy = after.y + after.height + gap - box.y;
+    return dy > 0 ? { dx: 0, dy } : null;
+  }
+  if (best.side === "right") {
+    const dx = after.x + after.width + gap - box.x;
+    return dx > 0 ? { dx, dy: 0 } : null;
+  }
+  if (best.side === "left") {
+    const dx = after.x - gap - (box.x + box.width);
+    return dx < 0 ? { dx, dy: 0 } : null;
+  }
+  const dy = after.y - gap - (box.y + box.height);
+  return dy < 0 ? { dx: 0, dy } : null;
+}
