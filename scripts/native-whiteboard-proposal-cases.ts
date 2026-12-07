@@ -51,6 +51,13 @@ const CHANGES: ProposalChange[] = [
   change("update", one("rectangle"), { before: "Old", after: "(empty)" }),
   change("update", one("color: red"), { after: "color: red" }),
   change("update", one("ellipse"), { after: "color: #D0EBFF" }),
+  change("update", one("ellipse"), { after: "color: #abc" }),
+  change("update", one("ellipse"), { after: "color: #11223380" }),
+  change("update", one("ellipse"), { after: "color: #112233AA · style: dashed" }),
+  change("update", one("Hello"), { before: "Old", after: "Hello · color: #11223380" }),
+  // 4 桁・9 桁の色番号は編集ツールが受けないので、色設定として扱わない。
+  change("update", one("Goal"), { after: "color: #1234" }),
+  change("update", one("Goal"), { after: "color: #123456789" }),
   change("update", one("ellipse"), { after: "color:  Grey  " }),
   change("update", one("ellipse"), { after: "color: " }),
   change("update", one("Goal"), { after: "color: chartreuse" }),

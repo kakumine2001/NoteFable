@@ -36,7 +36,7 @@ object WhiteboardProposalText {
     private val sizeSegment = Regex("""size: (small|medium|large|xl)""")
     private val styleSegment = Regex("""style: (solid|dashed|dotted)""")
     private val colorSegment = Regex("""color: ([^\n\r  ]*)""")
-    private val hexColor = Regex("""#(?:[0-9a-f]{3}|[0-9a-f]{6})""")
+    private val hexColor = Regex("""#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})""")
     private val groupText = Regex("""(Group|Ungroup) ([0-9]+) elements?""")
     private val moveText = Regex("""Move into frame "([\s\S]*)"""")
     private val arrangeText = Regex("""Arrange ([0-9]+) elements? in (row|column|grid|cluster)(?: inside frame "([\s\S]*)")?""")

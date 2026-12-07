@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { applyWhiteboardEdits, buildStructuredWhiteboard, elementBounds, WhiteboardEditError, type WhiteboardEditOp } from "@/lib/whiteboard/ai-edit";
 import { diagramToWhiteboard } from "@/lib/whiteboard/diagram";
-import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene";
+import { collapseMindmapNode, type SceneElement } from "@/lib/whiteboard/mindmap/editing";
+import { sceneToStored, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
 
 // 生成した白板に、ランダムな操作の並びをかけて、どんな並びのあとでも次が成り立つかを見る（性質のテスト）。
 // - 枠の中身はすべて枠の中にある
@@ -252,11 +253,14 @@ function violations(before: StoredWhiteboard, after: StoredWhiteboard, ctx: OpsC
     if (!inside(elementBounds(el), elementBounds(frame))) out.push(`${name(el)} sticks out of frame ${frame.id}`);
   }
 
-  // 鍵の掛かったものは動かず、大きさも形も変わらない。
+  // 鍵の掛かったものは消されず、動かず、大きさも形も変わらない。
   for (const old of was.values()) {
     if (old.locked !== true) continue;
     const el = now.get(old.id);
-    if (!el) continue;
+    if (!el) {
+      out.push(`locked ${name(old)} was deleted`);
+      continue;
+    }
     if (!sameBox(elementBounds(old), elementBounds(el)) || JSON.stringify(old.points ?? null) !== JSON.stringify(el.points ?? null)) out.push(`locked ${name(el)} moved or changed shape`);
   }
 
@@ -398,5 +402,156 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
     // ほとんどの並びは適用できる（エラーばかりだと、何も確かめていないことになる）。
     expect(applied).toBeGreaterThan(rejected * 2);
     expect(mindmapApplied).toBeGreaterThan(5);
+  });
+
+  it("keeps every locked element unchanged across random operation sequences (seeded)", () => {
+    // 矢印・付いた文字・枠・線・手書き・画像はすべての保存項目が完全一致。
+    // 図形・思考マップの節も、新しく結んだ／消した鍵なしの矢印の boundElements 参照（とそれに伴う版番号）以外のすべての保存項目が完全一致。
+    const lockViolation = (
+      before: StoredWhiteboard,
+      after: StoredWhiteboard,
+    ): string[] => {
+      const was = new Map(live(before).map((el) => [el.id, el]));
+      const now = new Map(live(after).map((el) => [el.id, el]));
+      const diffs: string[] = [];
+      for (const old of was.values()) {
+        if (old.locked !== true) continue;
+        const next = now.get(old.id);
+        if (!next) {
+          diffs.push(`locked ${old.type} ${old.id} was deleted`);
+          continue;
+        }
+        if (JSON.stringify(old) === JSON.stringify(next)) continue;
+        const containerAllowed = !isBoundText(old) && ["rectangle", "ellipse", "diamond", "stickynote"].includes(old.type);
+        if (!containerAllowed) {
+          diffs.push(`locked ${old.type} ${old.id} changed: ${JSON.stringify(old)} -> ${JSON.stringify(next)}`);
+          continue;
+        }
+        const strip = (el: WhiteboardElement) => {
+          const { boundElements: _b, version: _v, ...rest } = el;
+          void _b; void _v;
+          return rest;
+        };
+        if (JSON.stringify(strip(old)) !== JSON.stringify(strip(next))) {
+          diffs.push(`locked ${old.type} ${old.id} changed stored fields beyond arrow back-refs`);
+          continue;
+        }
+        const refsOf = (el: WhiteboardElement) => (Array.isArray(el.boundElements) ? (el.boundElements as { id: string; type: string }[]) : []);
+        const oldRefs = refsOf(old);
+        const nextRefs = refsOf(next);
+        const nonArrow = (list: { id: string; type: string }[]) => list.filter((ref) => ref.type !== "arrow");
+        if (JSON.stringify(nonArrow(oldRefs)) !== JSON.stringify(nonArrow(nextRefs))) {
+          diffs.push(`locked ${old.type} ${old.id} changed non-arrow boundElements`);
+          continue;
+        }
+        const oldArrows = new Set(oldRefs.filter((ref) => ref.type === "arrow").map((ref) => ref.id));
+        const nextArrows = new Set(nextRefs.filter((ref) => ref.type === "arrow").map((ref) => ref.id));
+        const validAdded = [...nextArrows].every((id) => {
+          if (oldArrows.has(id)) return true;
+          const arrow = now.get(id);
+          return !!arrow && arrow.type === "arrow" && arrow.locked !== true
+            && (bindingId(arrow.startBinding) === old.id || bindingId(arrow.endBinding) === old.id);
+        });
+        const validRemoved = [...oldArrows].every((id) => nextArrows.has(id) || (!now.has(id) && was.get(id)?.locked !== true));
+        const boundChanged = JSON.stringify(oldRefs) !== JSON.stringify(nextRefs);
+        if (!validAdded || !validRemoved || (!boundChanged && old.version !== next.version)) {
+          diffs.push(`locked ${old.type} ${old.id} had unexpected boundElements/version change`);
+        }
+      }
+      return diffs;
+    };
+
+    let applied = 0;
+    let rejected = 0;
+    const failures: string[] = [];
+    for (let seed = 101; seed <= 160; seed++) {
+      const r = random(seed);
+      const rawBoard = makeBoard(r, mindmap);
+      // すべてのボードで、本体・付いた文字・矢印・枠・思考マップの節/線/畳み預かり分など多様な要素に鍵を掛ける。
+      const allRaw = live(rawBoard);
+      const extraLocks = sample(r, allRaw, int(r, 1, 3));
+      for (const target of extraLocks) target.locked = true;
+      // 一部の思考マップは畳んだ子の預かり分にも鍵を掛ける。
+      const mmNodes = allRaw.filter((el) => mindmapRole(el)?.role === "node");
+      if (mmNodes.length >= 2 && r() < 0.3) {
+        const parentNode = mmNodes.find((el) => mmNodes.some((child) => mindmapRole(child)?.parent === el.id));
+        if (parentNode) {
+          const cChange = collapseMindmapNode(rawBoard.elements as unknown as SceneElement[], parentNode.id);
+          if (cChange.patches.size) {
+            rawBoard.elements = rawBoard.elements
+              .map((el) => (cChange.patches.has(el.id) ? { ...el, ...cChange.patches.get(el.id) } as WhiteboardElement : el))
+              .filter((el) => el.isDeleted !== true);
+            const stash = ((rawBoard.elements.find((el) => el.id === parentNode.id)?.customData as { notefableMindmap?: { stash?: Record<string, unknown>[] } })?.notefableMindmap?.stash) ?? [];
+            if (stash.length) {
+              stash[0].locked = true;
+              stash[0].x = 999;
+              stash[0].y = 999;
+            }
+          }
+        }
+      }
+      const board = sceneToStored({ elements: rawBoard.elements, files: rawBoard.files ?? {}, appState: rawBoard.appState ?? {} }).data;
+      const all = live(board);
+      const fr = all.filter((el) => el.type === "frame");
+      const nodes = all.filter((el) => mindmapRole(el)?.role === "node");
+      const shapes = all.filter((el) => ["rectangle", "ellipse", "diamond", "stickynote", "text"].includes(el.type) && !isBoundText(el) && !mindmapRole(el));
+
+      for (let run = 0; run < 4; run++) {
+        const ops: WhiteboardEditOp[] = [];
+        for (let k = 0; k < int(r, 1, 3); k++) {
+          const kind = pick(r, [
+            "add", "update", "update_any", "set_frame", "arrange", "add_frame", "connect",
+            "delete_any", "group", "ungroup", "mindmap_child", "mindmap_sibling", "mindmap_move",
+          ] as const);
+          if (kind === "add") {
+            ops.push({ op: "add_element", elementType: pick(r, SHAPES), text: phrase(r, 1, 6), frameId: fr.length && r() < 0.5 ? pick(r, fr).id : null });
+          } else if (kind === "update" && (shapes.length || nodes.length || fr.length)) {
+            const target = pick(r, [...shapes, ...nodes, ...fr]);
+            ops.push({ op: "update_element", elementId: target.id, text: r() < 0.6 ? phrase(r, 1, 10) : null, fontSize: r() < 0.4 ? pick(r, FONT_SIZES) : null, color: r() < 0.3 ? "blue" : null, strokeStyle: r() < 0.2 ? "dashed" : null });
+          } else if (kind === "update_any" && all.length) {
+            const target = pick(r, all);
+            ops.push({ op: "update_element", elementId: target.id, text: r() < 0.6 ? phrase(r, 1, 8) : null, fontSize: r() < 0.5 ? pick(r, FONT_SIZES) : null, color: r() < 0.3 ? "#11223380" : null });
+          } else if (kind === "set_frame" && shapes.length) {
+            ops.push({ op: "set_frame", elementIds: sample(r, shapes, int(r, 1, 2)).map((el) => el.id), frameId: fr.length && r() < 0.7 ? pick(r, fr).id : null });
+          } else if (kind === "arrange" && shapes.length >= 2) {
+            ops.push({ op: "arrange", elementIds: sample(r, shapes, 2).map((el) => el.id), layout: pick(r, LAYOUTS), text: r() < 0.3 ? `G${k}` : null });
+          } else if (kind === "add_frame" && shapes.length) {
+            ops.push({ op: "add_frame", text: `F${k}`, elementIds: sample(r, shapes, int(r, 1, 2)).map((el) => el.id) });
+          } else if (kind === "connect" && shapes.length >= 2) {
+            const [a, b] = sample(r, shapes, 2);
+            ops.push({ op: "connect", fromId: a.id, toId: b.id, text: r() < 0.3 ? pick(r, WORDS) : null });
+          } else if (kind === "delete_any" && all.length) {
+            ops.push({ op: "delete_elements", elementIds: [pick(r, all).id] });
+          } else if (kind === "group" && shapes.length >= 2) {
+            ops.push({ op: "group_elements", elementIds: sample(r, shapes, 2).map((el) => el.id) });
+          } else if (kind === "ungroup" && shapes.length) {
+            ops.push({ op: "group_elements", elementIds: [pick(r, shapes).id], ungroup: true });
+          } else if ((kind === "mindmap_child" || kind === "mindmap_sibling") && nodes.length) {
+            ops.push({ op: kind === "mindmap_child" ? "add_mindmap_child" : "add_mindmap_sibling", elementId: pick(r, nodes).id, text: phrase(r, 1, 4) });
+          } else if (kind === "mindmap_move" && nodes.length >= 2) {
+            const [a, b] = sample(r, nodes, 2);
+            ops.push({ op: "move_mindmap_node", elementId: a.id, parentId: b.id });
+          }
+        }
+        if (!ops.length) continue;
+        let result;
+        try {
+          result = applyWhiteboardEdits(board, ops, seq(`lk${seed}r${run}`));
+        } catch (error) {
+          if (!(error instanceof WhiteboardEditError)) {
+            failures.push(`seed ${seed} run ${run}: ${(error as Error).stack}\n${JSON.stringify(ops)}`);
+            continue;
+          }
+          rejected += 1;
+          continue;
+        }
+        applied += 1;
+        const found = lockViolation(board, result.data);
+        if (found.length) failures.push(`seed ${seed} run ${run}: ${found.join("; ")}\n${JSON.stringify(ops)}`);
+      }
+    }
+    expect(failures.slice(0, 5).join("\n\n")).toBe("");
+    expect(applied).toBeGreaterThan(20);
+    expect(rejected).toBeGreaterThan(20);
   });
 });

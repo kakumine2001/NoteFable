@@ -393,4 +393,68 @@ describe("AI mind-map ops", () => {
     const plain = applyWhiteboardEdits(out.data, [{ op: "connect", fromId: physics.id, toId: out.created.n }], seq("k"));
     expect(plain.notes).toEqual([]);
   });
+
+  it("refuses expanding a collapsed topic when its stash (or the collapsed topic itself) holds a locked element", async () => {
+    const data = await science();
+    const collapse = (board: StoredWhiteboard, id: string): StoredWhiteboard => {
+      const change = collapseMindmapNode(board.elements as unknown as SceneElement[], id);
+      return {
+        ...board,
+        elements: board.elements
+          .map((el) => (change.patches.has(el.id) ? { ...el, ...change.patches.get(el.id) } as WhiteboardElement : el))
+          .filter((el) => el.isDeleted !== true),
+      };
+    };
+    const root = node(data, "Science");
+    const physics = node(data, "Physics");
+    const chemistry = node(data, "Chemistry");
+
+    // 1. 畳んだ根の預かり分に、位置がずれた鍵付き節がある場合（add_mindmap_child / add_mindmap_sibling / move_mindmap_node）。
+    const collapsedRoot = collapse(data, root.id);
+    const rootStash = (markOf(byId(collapsedRoot, root.id))!.stash as Record<string, unknown>[]);
+    const stashedPhysics = rootStash.find((el) => el.id === physics.id)!;
+    stashedPhysics.locked = true;
+    stashedPhysics.x = 999;
+    stashedPhysics.y = 999;
+    for (const op of [
+      { op: "add_mindmap_child", elementId: root.id, text: "New child" },
+      { op: "add_mindmap_sibling", elementId: root.id, text: "New sibling" },
+    ]) {
+      expect(() => applyWhiteboardEdits(collapsedRoot, [op], seq("st"))).toThrow(new RegExp(`locked topic ${JSON.stringify(physics.id)}`));
+    }
+
+    // 2. 畳んだ子の預かり分に鍵付きの節・文字・線・枝ラベルがある場合（add_mindmap_child / move_mindmap_node / delete_elements）。
+    const withBranchLabel = structuredClone(data);
+    const mechId = node(withBranchLabel, "Mechanics").id;
+    const mechEdge = edges(withBranchLabel).find((edge) => (markOf(edge) as { child?: string }).child === mechId)!;
+    withBranchLabel.elements.push({
+      id: "bl_mech", type: "text", containerId: mechEdge.id, x: Number(mechEdge.x), y: Number(mechEdge.y), width: 40, height: 20,
+      text: "branch", originalText: "branch", fontSize: 16, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid",
+      strokeWidth: 1, strokeStyle: "solid", roughness: 0, opacity: 100, angle: 0, groupIds: [], frameId: null, roundness: null,
+      seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false, index: null,
+    } as WhiteboardElement);
+    const mechTextId = live(withBranchLabel).find((el) => el.containerId === mechId)!.id;
+    for (const lockedId of [mechId, mechTextId, mechEdge.id, "bl_mech"]) {
+      const collapsedPhys = collapse(withBranchLabel, physics.id);
+      const stash = (markOf(byId(collapsedPhys, physics.id))!.stash as Record<string, unknown>[]);
+      const target = stash.find((el) => el.id === lockedId)!;
+      target.locked = true;
+      target.x = 999;
+      target.y = 999;
+      for (const op of [
+        { op: "add_mindmap_child", elementId: physics.id, text: "Optics" },
+        { op: "move_mindmap_node", elementId: chemistry.id, parentId: physics.id },
+      ]) {
+        expect(() => applyWhiteboardEdits(collapsedPhys, [op], seq("sl")), `${lockedId}: ${op.op}`).toThrow(new RegExp(JSON.stringify(lockedId)));
+      }
+      expect(() => applyWhiteboardEdits(collapsedPhys, [{ op: "delete_elements", elementIds: [physics.id] }], seq("sd")), `delete ${lockedId}`)
+        .toThrow(new RegExp(JSON.stringify(lockedId)));
+    }
+
+    // 3. 畳んだ節そのものに鍵が掛かっているときは、展開して customData を書き換えない。
+    const lockedCollapsed = collapse(data, physics.id);
+    byId(lockedCollapsed, physics.id).locked = true;
+    expect(() => applyWhiteboardEdits(lockedCollapsed, [{ op: "add_mindmap_child", elementId: physics.id, text: "Optics" }], seq("lc")))
+      .toThrow(new RegExp(`locked topic ${JSON.stringify(physics.id)}`));
+  });
 });

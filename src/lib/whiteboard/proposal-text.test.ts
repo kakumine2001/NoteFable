@@ -177,4 +177,28 @@ describe("localizing whiteboard proposal descriptions", () => {
     expect(localizeWhiteboardChange(unknown, zh)).toEqual(unknown);
     expect(localizeWhiteboardSummary("A line the server never wrote", zh)).toBe("A line the server never wrote");
   });
+
+  it("localizes 8-digit hex colors with alpha (and ignores unsupported 4- or 9-digit hex)", () => {
+    const board = buildStructuredWhiteboard({
+      items: [{ ref: "r", type: "rectangle", text: "Box", color: null, frameRef: null }],
+    }, seqId());
+    const rectId = board.data.elements.find((el) => el.type === "rectangle")!.id;
+    const { changes } = applyWhiteboardEdits(board.data, [
+      op({ op: "update_element", elementId: rectId, color: "#11223380", strokeStyle: "dashed" }),
+      op({ op: "update_element", elementId: rectId, text: "Hello", color: "#112233AA" }),
+      op({ op: "update_element", elementId: rectId, color: "#abc" }),
+    ], seqId());
+
+    expect(localizeWhiteboardChange(changes[0], zh).after).toBe("颜色：#11223380 · 线型：虚线");
+    expect(localizeWhiteboardChange(changes[0], en).after).toBe("Color: #11223380 · Line style: Dashed");
+    expect(localizeWhiteboardChange(changes[1], zh).after).toBe("Hello · 颜色：#112233AA");
+    expect(localizeWhiteboardChange(changes[1], en).after).toBe("Hello · Color: #112233AA");
+    expect(localizeWhiteboardChange(changes[2], zh).after).toBe("颜色：#abc");
+
+    // 編集ツールが受けない 4 桁・9 桁の色番号は色設定として訳さない。
+    const fourDigit: ProposalChange = { op: "update", block: 0, target: { type: "elements", count: 1, name: "Goal" }, after: "color: #1234" };
+    const nineDigit: ProposalChange = { op: "update", block: 0, target: { type: "elements", count: 1, name: "Goal" }, after: "color: #123456789" };
+    expect(localizeWhiteboardChange(fourDigit, zh).after).toBe("color: #1234");
+    expect(localizeWhiteboardChange(nineDigit, zh).after).toBe("color: #123456789");
+  });
 });

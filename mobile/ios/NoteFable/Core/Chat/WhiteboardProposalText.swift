@@ -32,7 +32,7 @@ enum WhiteboardProposalText {
     private static let sizeSegment = ChatRegex(#"\Asize: (small|medium|large|xl)\z"#)
     private static let styleSegment = ChatRegex(#"\Astyle: (solid|dashed|dotted)\z"#)
     private static let colorSegment = ChatRegex(#"\Acolor: ([^\n\r  ]*)\z"#)
-    private static let hexColor = ChatRegex(#"\A#(?:[0-9a-f]{3}|[0-9a-f]{6})\z"#)
+    private static let hexColor = ChatRegex(#"\A#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})\z"#)
     private static let groupText = ChatRegex(#"\A(Group|Ungroup) ([0-9]+) elements?\z"#)
     private static let moveText = ChatRegex(#"\AMove into frame "([\s\S]*)"\z"#)
     private static let arrangeText = ChatRegex(#"\AArrange ([0-9]+) elements? in (row|column|grid|cluster)(?: inside frame "([\s\S]*)")?\z"#)

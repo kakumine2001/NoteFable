@@ -694,3 +694,157 @@ describe("applyWhiteboardEdits", () => {
       .toThrow(/pass the connected shapes/);
   });
 });
+
+describe("applyWhiteboardEdits: locked bound text, mind-map cascades, and structural lock guards", () => {
+  const expectRefusedWithIds = (run: () => unknown, ...ids: string[]) => {
+    let message = "";
+    try {
+      run();
+    } catch (error) {
+      expect(error).toBeInstanceOf(WhiteboardEditError);
+      message = (error as Error).message;
+    }
+    expect(message, "expected refusal").toBeTruthy();
+    expect(message).toMatch(/locked/);
+    for (const id of ids) expect(message).toContain(JSON.stringify(id));
+    expect(message).not.toMatch(/[\n\r\u0085\u2028\u2029]/);
+  };
+
+  it("refuses rewriting or resizing locked bound text via update_element, while allowing container-only style changes", async () => {
+    const arrowBoard = {
+      type: "excalidraw", version: 2, appState: {}, files: {},
+      elements: [
+        { id: "a1", type: "arrow", locked: false, x: 0, y: 0, width: 100, height: 0, points: [[0, 0], [100, 0]], boundElements: [{ id: "t1", type: "text" }] },
+        { id: "t1", type: "text", containerId: "a1", locked: true, x: 40, y: -10, width: 20, height: 20, text: "Keep", originalText: "Keep", fontSize: 16 },
+        { id: "r1", type: "rectangle", locked: false, x: 200, y: 0, width: 140, height: 60, boundElements: [{ id: "rt1", type: "text" }] },
+        { id: "rt1", type: "text", containerId: "r1", locked: true, x: 210, y: 18, width: 120, height: 24, text: "Locked label", originalText: "Locked label", fontSize: 20 },
+        { id: "r2", type: "rectangle", locked: true, x: 400, y: 0, width: 140, height: 60, boundElements: [{ id: "rt2", type: "text" }] },
+        { id: "rt2", type: "text", containerId: "r2", locked: false, x: 410, y: 18, width: 120, height: 24, text: "Unlocked child", originalText: "Unlocked child", fontSize: 20 },
+      ],
+    };
+    const beforeT1 = structuredClone(arrowBoard.elements.find((el) => el.id === "t1")!);
+    const beforeRt1 = structuredClone(arrowBoard.elements.find((el) => el.id === "rt1")!);
+
+    expectRefusedWithIds(() => applyWhiteboardEdits(arrowBoard, [{ op: "update_element", elementId: "a1", text: "Overwritten very long text that resizes and moves" }], seqId()), "a1", "t1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(arrowBoard, [{ op: "update_element", elementId: "t1", text: "Overwritten" }], seqId()), "t1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(arrowBoard, [{ op: "update_element", elementId: "a1", fontSize: "xl" }], seqId()), "a1", "t1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(arrowBoard, [{ op: "update_element", elementId: "t1", color: "blue" }], seqId()), "t1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(arrowBoard, [{ op: "update_element", elementId: "r1", text: "Changed" }], seqId()), "r1", "rt1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(arrowBoard, [{ op: "update_element", elementId: "r1", fontSize: "small" }], seqId()), "r1", "rt1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(arrowBoard, [{ op: "update_element", elementId: "rt2", text: "Changed" }], seqId()), "r2");
+
+    // コンテナの色・線型だけを変える操作は鍵付き文字に触れないので通り、鍵付き文字は完全一致のまま。
+    const styled = applyWhiteboardEdits(arrowBoard, [
+      { op: "update_element", elementId: "a1", color: "blue", strokeStyle: "dashed" },
+      { op: "update_element", elementId: "r1", color: "green" },
+    ], seqId()).data;
+    expect(styled.elements.find((el) => el.id === "t1")).toEqual(beforeT1);
+    expect(styled.elements.find((el) => el.id === "rt1")).toEqual(beforeRt1);
+
+    // 思考マップの節の鍵付き文字も update_element で書き換えられない。
+    const mm = (await diagramToWhiteboard("mindmap\n  root((R))\n    C1\n    C2")).data;
+    const c1Text = mm.elements.find((el) => el.type === "text" && el.originalText === "C1")!;
+    const c1Id = c1Text.containerId as string;
+    c1Text.locked = true;
+    expectRefusedWithIds(() => applyWhiteboardEdits(mm, [{ op: "update_element", elementId: c1Id, text: "Rewritten" }], seqId()), c1Id, c1Text.id);
+    expectRefusedWithIds(() => applyWhiteboardEdits(mm, [{ op: "update_element", elementId: c1Id, fontSize: "xl" }], seqId()), c1Id, c1Text.id);
+  });
+
+  it("refuses deleting locked bound text, mind-map cascades over locked text/edges/branch labels, frames with locked members, and shapes bound to locked arrows", async () => {
+    const board = {
+      type: "excalidraw", version: 2, appState: {}, files: {},
+      elements: [
+        { id: "a1", type: "arrow", locked: false, x: 0, y: 0, width: 100, height: 0, points: [[0, 0], [100, 0]], boundElements: [{ id: "t1", type: "text" }] },
+        { id: "t1", type: "text", containerId: "a1", locked: true, x: 40, y: -10, width: 20, height: 20, text: "Keep", originalText: "Keep", fontSize: 16 },
+        { id: "f1", type: "frame", name: "F", locked: false, x: 0, y: 100, width: 300, height: 200 },
+        { id: "in1", type: "rectangle", frameId: "f1", locked: true, x: 40, y: 140, width: 100, height: 60 },
+        { id: "s1", type: "rectangle", locked: false, x: 400, y: 100, width: 100, height: 60, boundElements: [{ id: "ar_lock", type: "arrow" }] },
+        { id: "s2", type: "rectangle", locked: false, x: 600, y: 100, width: 100, height: 60, boundElements: [{ id: "ar_lock", type: "arrow" }] },
+        { id: "ar_lock", type: "arrow", locked: true, x: 500, y: 130, width: 100, height: 0, points: [[0, 0], [100, 0]], startBinding: { elementId: "s1" }, endBinding: { elementId: "s2" } },
+      ],
+    };
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "delete_elements", elementIds: ["t1"] }], seqId()), "t1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "delete_elements", elementIds: ["a1"] }], seqId()), "a1", "t1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "delete_elements", elementIds: ["f1"] }], seqId()), "f1", "in1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "delete_elements", elementIds: ["s1"] }], seqId()), "ar_lock");
+
+    // 思考マップ：子の文字・親からの線・枝ラベル・子孫の節/文字/線/枝ラベル・子孫に付いた鍵付き矢印のどれかがロックなら削除を断る。
+    const baseMm = (await diagramToWhiteboard("mindmap\n  root((R))\n    C1\n      G1\n    C2")).data;
+    const nodeOf = (data: typeof baseMm, text: string) => data.elements.find((el) => el.type === "text" && el.originalText === text)!.containerId as string;
+    const textOf = (data: typeof baseMm, containerId: string) => data.elements.find((el) => el.type === "text" && el.containerId === containerId)!;
+    const edgeTo = (data: typeof baseMm, childId: string) => data.elements.find((el) => (el.customData as { notefableMindmap?: { role?: string; child?: string } })?.notefableMindmap?.child === childId)!;
+
+    const rootId = nodeOf(baseMm, "R");
+    const c1Id = nodeOf(baseMm, "C1");
+    const g1Id = nodeOf(baseMm, "G1");
+    const e1 = edgeTo(baseMm, c1Id);
+    const e2 = edgeTo(baseMm, g1Id);
+    baseMm.elements.push(
+      { id: "bl1", type: "text", containerId: e1.id, x: Number(e1.x), y: Number(e1.y), width: 30, height: 18, text: "L1", originalText: "L1", fontSize: 16 },
+      { id: "bl2", type: "text", containerId: e2.id, x: Number(e2.x), y: Number(e2.y), width: 30, height: 18, text: "L2", originalText: "L2", fontSize: 16 },
+    );
+
+    const lockedTargets = [
+      textOf(baseMm, c1Id).id,
+      e1.id,
+      "bl1",
+      g1Id,
+      textOf(baseMm, g1Id).id,
+      e2.id,
+      "bl2",
+    ];
+    for (const lockedId of lockedTargets) {
+      const mm = structuredClone(baseMm);
+      mm.elements.find((el) => el.id === lockedId)!.locked = true;
+      expectRefusedWithIds(() => applyWhiteboardEdits(mm, [{ op: "delete_elements", elementIds: [c1Id] }], seqId()), c1Id, lockedId);
+      // 親（根）を消すカスケードでも断る。
+      expectRefusedWithIds(() => applyWhiteboardEdits(mm, [{ op: "delete_elements", elementIds: [rootId] }], seqId()), rootId, lockedId);
+    }
+
+    // 枝の線や枝ラベルを直接 delete_elements に渡した場合も、鍵付きラベルがあれば断る。
+    const lockedBranchLabel = structuredClone(baseMm);
+    lockedBranchLabel.elements.find((el) => el.id === "bl1")!.locked = true;
+    expectRefusedWithIds(() => applyWhiteboardEdits(lockedBranchLabel, [{ op: "delete_elements", elementIds: [e1.id] }], seqId()), e1.id, "bl1");
+    expectRefusedWithIds(() => applyWhiteboardEdits(lockedBranchLabel, [{ op: "delete_elements", elementIds: ["bl1"] }], seqId()), "bl1");
+
+    // 消える子孫の節に結び付いた通常の鍵付き矢印があるときも断る。
+    const withPinnedArrow = structuredClone(baseMm);
+    withPinnedArrow.elements.push(
+      { id: "ext", type: "rectangle", x: 1000, y: 0, width: 80, height: 40 },
+      { id: "mm_pin", type: "arrow", locked: true, x: 500, y: 0, width: 500, height: 0, points: [[0, 0], [500, 0]], startBinding: { elementId: g1Id }, endBinding: { elementId: "ext" } },
+    );
+    expectRefusedWithIds(() => applyWhiteboardEdits(withPinnedArrow, [{ op: "delete_elements", elementIds: [c1Id] }], seqId()), "mm_pin");
+  });
+
+  it("refuses set_frame, add_frame, group_elements, and arrange on locked elements or unlocked elements with locked bound text", () => {
+    const evilId = 'lock"\nid';
+    const board = {
+      type: "excalidraw", version: 2, appState: {}, files: {},
+      elements: [
+        { id: "f1", type: "frame", name: "F", locked: false, x: 0, y: 0, width: 500, height: 300 },
+        // すでに f1 の幾何範囲の中にある枠外の要素（鍵付き本体 / 鍵付き文字）。
+        { id: evilId, type: "rectangle", frameId: null, locked: true, x: 40, y: 60, width: 100, height: 60 },
+        { id: "r_bt", type: "rectangle", frameId: null, locked: false, x: 200, y: 60, width: 100, height: 60, boundElements: [{ id: "t_bt", type: "text" }] },
+        { id: "t_bt", type: "text", frameId: null, containerId: "r_bt", locked: true, x: 210, y: 78, width: 80, height: 24, text: "Keep", originalText: "Keep", fontSize: 20 },
+        // 枠の外に離れて置かれた枠所属の鍵付き要素（set_frame null で動かさずに外れる経路）。
+        { id: "out_lock", type: "rectangle", frameId: "f1", locked: true, x: 700, y: 60, width: 100, height: 60 },
+        // グループ化済みの仲間（一方が鍵付き）。
+        { id: "g_free", type: "rectangle", frameId: null, groupIds: ["grp1"], locked: false, x: 40, y: 400, width: 100, height: 60 },
+        { id: "g_lock", type: "rectangle", frameId: null, groupIds: ["grp1"], locked: true, x: 180, y: 400, width: 100, height: 60 },
+        { id: "other", type: "rectangle", frameId: null, locked: false, x: 350, y: 400, width: 100, height: 60 },
+      ],
+    };
+
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: [evilId], frameId: "f1" }], seqId()), evilId);
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["r_bt"], frameId: "f1" }], seqId()), "t_bt");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["out_lock"], frameId: null }], seqId()), "out_lock");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "add_frame", text: "Wrap", elementIds: [evilId] }], seqId()), evilId);
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "add_frame", text: "Wrap", elementIds: ["r_bt"] }], seqId()), "t_bt");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "group_elements", elementIds: [evilId, "other"] }], seqId()), evilId);
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "group_elements", elementIds: ["r_bt", "other"] }], seqId()), "r_bt", "t_bt");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "group_elements", elementIds: ["g_free", "other"] }], seqId()), "g_lock");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "group_elements", elementIds: ["g_lock"], ungroup: true }], seqId()), "g_lock");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "group_elements", elementIds: ["r_bt"], ungroup: true }], seqId()), "r_bt", "t_bt");
+    expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "arrange", elementIds: ["r_bt", "other"], layout: "row" }], seqId()), "t_bt");
+  });
+});

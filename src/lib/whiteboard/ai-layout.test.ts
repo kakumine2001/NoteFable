@@ -454,6 +454,83 @@ describe("AI whiteboard layout: locked arrows", () => {
     expect(geometry(arrowOf(out))).toBe(geometry(arrowOf(board)));
     expect(geometry(arrowLabelOf(out))).toBe(geometry(arrowLabelOf(board)));
   });
+
+  it("never writes to locked arrows or locked labels on sub-0.5px shifts, non-zero points[0], rebind, or rehoming", () => {
+    // 1. 0.5px 未満の移動（+0.4px）でも、鍵付き矢印（または鍵付きラベル）を黙って動かさずに断る。
+    for (const lockTarget of ["arrow", "label"] as const) {
+      const subPxBoard: StoredWhiteboard = {
+        elements: [
+          { id: "s1", type: "rectangle", x: 0, y: 0, width: 150, height: 34.2, boundElements: [{ id: "st1", type: "text" }, { id: "ar1", type: "arrow" }] },
+          { id: "st1", type: "text", containerId: "s1", x: 10, y: 5, width: 130, height: 24, text: "Hi", originalText: "Hi", fontSize: 20 },
+          { id: "s2", type: "rectangle", x: 250, y: 0, width: 150, height: 35, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", locked: lockTarget === "arrow", x: 154, y: 17.1, width: 92, height: 0.4, points: [[0, 0], [92, 0.4]], startBinding: { elementId: "s1" }, endBinding: { elementId: "s2" }, boundElements: [{ id: "al1", type: "text" }] },
+          { id: "al1", type: "text", containerId: "ar1", locked: lockTarget === "label", x: 190, y: 7, width: 20, height: 20, text: "k", originalText: "k", fontSize: 16 },
+        ] as WhiteboardElement[],
+      };
+      expect(() => applyWhiteboardEdits(subPxBoard, [{ op: "update_element", elementId: "s1", text: "Hello" }], seq("sub")), lockTarget)
+        .toThrow(new RegExp(`"ar1".*locked`));
+    }
+
+    // 2. 端点が動かないとき（ds = [0, 0]）は、points[0] が非ゼロでも鍵付き矢印や鍵付きラベルに一切書き込まない。
+    for (const lockTarget of ["arrow", "label"] as const) {
+      const nonZeroBoard: StoredWhiteboard = {
+        elements: [
+          { id: "s1", type: "rectangle", x: 50, y: 0, width: 150, height: 60, boundElements: [{ id: "st1", type: "text" }, { id: "ar1", type: "arrow" }] },
+          { id: "st1", type: "text", containerId: "s1", x: 60, y: 18, width: 130, height: 24, text: "Hi", originalText: "Hi", fontSize: 20 },
+          { id: "ar1", type: "arrow", locked: lockTarget === "arrow", x: 100, y: -5, width: 100, height: 0, points: [[4, 0], [96, 0]], startBinding: { elementId: "s1", fixedPoint: [0.5, 0], mode: "inside" }, endBinding: null, boundElements: [{ id: "al1", type: "text" }] },
+          { id: "al1", type: "text", containerId: "ar1", locked: lockTarget === "label", x: 140, y: -15, width: 20, height: 20, text: "k", originalText: "k", fontSize: 16 },
+        ] as WhiteboardElement[],
+      };
+      const beforeArrow = structuredClone(byId(nonZeroBoard, "ar1"));
+      const beforeLabel = structuredClone(byId(nonZeroBoard, "al1"));
+      const out = applyWhiteboardEdits(nonZeroBoard, [{ op: "update_element", elementId: "s1", text: "Line 1\nLine 2\nLine 3\nLine 4" }], seq("nz")).data;
+      expect(byId(out, "ar1"), `${lockTarget}: arrow`).toEqual(beforeArrow);
+      expect(byId(out, "al1"), `${lockTarget}: label`).toEqual(beforeLabel);
+    }
+
+    // 3. rebind 経路で計算結果が現在位置と一致しても、鍵付き矢印の startBinding / endBinding や座標を書き換えない（0.3px ずれる場合は拒否する）。
+    {
+      const customStart = { elementId: "s1", fixedPoint: [0.8, 0.5], mode: "inside" };
+      const customEnd = { elementId: "s2", fixedPoint: [0.2, 0.5], mode: "inside" };
+      // s1 は update_element で高さ 34 -> 35 に +1px 増え、computeArrowGeometry が (156, 17.5) -> (244, 17.5) を返す（EDGE_GAP = 6）。
+      // ar1 はあらかじめ (156, 17.5) -> (244, 17.5) にあり、ds = [0, 0.51] で rebind=true になる。
+      const rebindBoard: StoredWhiteboard = {
+        elements: [
+          { id: "s1", type: "rectangle", x: 0, y: 0, width: 150, height: 34, boundElements: [{ id: "st1", type: "text" }, { id: "ar1", type: "arrow" }] },
+          { id: "st1", type: "text", containerId: "s1", x: 10, y: 5, width: 130, height: 24, text: "Hi", originalText: "Hi", fontSize: 20 },
+          { id: "s2", type: "rectangle", x: 250, y: 0, width: 150, height: 35, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", locked: true, x: 156, y: 17.5, width: 88, height: 0, points: [[0, 0], [88, 0]], startBinding: customStart, endBinding: customEnd },
+        ] as WhiteboardElement[],
+      };
+      const beforeArrow = structuredClone(byId(rebindBoard, "ar1"));
+      const out = applyWhiteboardEdits(rebindBoard, [{ op: "update_element", elementId: "s1", text: "Hello" }], seq("rb")).data;
+      expect(byId(out, "ar1")).toEqual(beforeArrow);
+
+      // rebind の計算先が現在位置から 0.3px ずれる場合は、黙って上書きせずにエラーにする。
+      const rebindDrift = structuredClone(rebindBoard);
+      byId(rebindDrift, "ar1").y = 17.8;
+      expect(() => applyWhiteboardEdits(rebindDrift, [{ op: "update_element", elementId: "s1", text: "Hello" }], seq("rb2")))
+        .toThrow(new RegExp(`"ar1".*locked`));
+    }
+
+    // 4. rehomeConnectors でも鍵付き矢印・鍵付きラベルの frameId を書き換えない。
+    for (const lockTarget of ["arrow", "label"] as const) {
+      const rehomeBoard: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F", x: 0, y: 0, width: 400, height: 200 },
+          { id: "e1", type: "rectangle", frameId: null, x: 40, y: 60, width: 100, height: 60, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "e2", type: "rectangle", frameId: "f1", x: 240, y: 60, width: 100, height: 60, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", frameId: null, locked: lockTarget === "arrow", x: 144, y: 90, width: 92, height: 0, points: [[0, 0], [92, 0]], startBinding: { elementId: "e1" }, endBinding: { elementId: "e2" }, boundElements: [{ id: "al1", type: "text" }] },
+          { id: "al1", type: "text", frameId: null, containerId: "ar1", locked: lockTarget === "label", x: 180, y: 80, width: 20, height: 20, text: "k", originalText: "k", fontSize: 16 },
+        ] as WhiteboardElement[],
+      };
+      const beforeArrow = structuredClone(byId(rehomeBoard, "ar1"));
+      const beforeLabel = structuredClone(byId(rehomeBoard, "al1"));
+      const out = applyWhiteboardEdits(rehomeBoard, [{ op: "set_frame", elementIds: ["e1"], frameId: "f1" }], seq("rh")).data;
+      expect(byId(out, "ar1"), `${lockTarget}: arrow`).toEqual(beforeArrow);
+      expect(byId(out, "al1"), `${lockTarget}: label`).toEqual(beforeLabel);
+    }
+  });
 });
 
 describe("AI whiteboard layout: stored text", () => {
@@ -1159,6 +1236,76 @@ describe("AI whiteboard layout: fitting frames", () => {
       const locked = arrowBoard(label);
       frameNamed(locked, "F2").locked = true;
       expect(() => moveAThenAdd(locked, "move-first")).not.toThrow();
+    }
+  });
+
+  it("never lets a locked frame gain an out-of-bounds connector, label, or group member", () => {
+    // 1. 枠外の曲線矢印（f1 の上へ 110px はみ出す）：e1 を鍵付き枠 f1 に入れても、矢印を f1 に引き込まない。
+    {
+      const board: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "e1", type: "rectangle", frameId: null, x: 50, y: 60, width: 100, height: 60, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "e2", type: "rectangle", frameId: "f1", x: 250, y: 60, width: 100, height: 60, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", frameId: null, x: 150, y: 90, width: 100, height: 200, points: [[0, 0], [50, -200], [100, 0]], startBinding: { elementId: "e1" }, endBinding: { elementId: "e2" } },
+        ] as WhiteboardElement[],
+      };
+      const beforeFrame = structuredClone(byId(board, "f1"));
+      const out = applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["e1"], frameId: "f1" }], seq("lk1")).data;
+      expect(byId(out, "e1").frameId).toBe("f1");
+      expect(byId(out, "ar1").frameId ?? null).toBeNull();
+      expect(byId(out, "f1")).toEqual(beforeFrame);
+      expectMembersInside(out);
+    }
+
+    // 2. 矢印本体は鍵付き枠内に収まるが、矢印ラベルが枠からはみ出すときも引き込まない。
+    {
+      const board: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "e1", type: "rectangle", frameId: null, x: 50, y: 60, width: 100, height: 60, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "e2", type: "rectangle", frameId: "f1", x: 250, y: 60, width: 100, height: 60, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", frameId: null, x: 150, y: 90, width: 100, height: 0, points: [[0, 0], [100, 0]], startBinding: { elementId: "e1" }, endBinding: { elementId: "e2" }, boundElements: [{ id: "al1", type: "text" }] },
+          { id: "al1", type: "text", frameId: null, containerId: "ar1", x: 180, y: -40, width: 40, height: 20, text: "outside", originalText: "outside", fontSize: 16 },
+        ] as WhiteboardElement[],
+      };
+      const out = applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["e1"], frameId: "f1" }], seq("lk2")).data;
+      expect(byId(out, "ar1").frameId ?? null).toBeNull();
+      expect(byId(out, "al1").frameId ?? null).toBeNull();
+      expectMembersInside(out);
+    }
+
+    // 3. 別の枠 f0 にいたはみ出し矢印が、座標を変えずに鍵付き枠 f1 に移るときは fitFrame が拒否する。
+    {
+      const board: StoredWhiteboard = {
+        elements: [
+          { id: "f0", type: "frame", name: "F0", x: 0, y: -150, width: 400, height: 350 },
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "e1", type: "rectangle", frameId: "f0", x: 50, y: 60, width: 100, height: 60, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "e2", type: "rectangle", frameId: "f0", x: 250, y: 60, width: 100, height: 60, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", frameId: "f0", x: 150, y: 90, width: 100, height: 200, points: [[0, 0], [50, -200], [100, 0]], startBinding: { elementId: "e1" }, endBinding: { elementId: "e2" } },
+        ] as WhiteboardElement[],
+      };
+      expect(() => applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["e1", "e2"], frameId: "f1" }], seq("lk3")))
+        .toThrow(/Frame "f1" is locked, so it cannot be resized/);
+    }
+
+    // 4. alignFrameIds でも、鍵付き枠に一部だけ重なってはみ出すグループ仲間を引き込まない。
+    {
+      const board: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "g1", type: "rectangle", frameId: "f1", groupIds: ["grp"], x: 40, y: 60, width: 80, height: 50, boundElements: [{ id: "gt1", type: "text" }] },
+          { id: "gt1", type: "text", frameId: "f1", containerId: "g1", groupIds: ["grp"], x: 50, y: 73, width: 60, height: 24, text: "A", originalText: "A", fontSize: 20 },
+          { id: "g2", type: "rectangle", frameId: "f1", groupIds: ["grp"], x: 150, y: 60, width: 80, height: 50 },
+          { id: "g3", type: "rectangle", frameId: null, groupIds: ["grp"], x: 350, y: 60, width: 120, height: 50 },
+        ] as WhiteboardElement[],
+      };
+      const beforeFrame = structuredClone(byId(board, "f1"));
+      const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "g1", text: "B" }], seq("lk4")).data;
+      expect(byId(out, "g3").frameId ?? null).toBeNull();
+      expect(byId(out, "f1")).toEqual(beforeFrame);
+      expectMembersInside(out);
     }
   });
 });

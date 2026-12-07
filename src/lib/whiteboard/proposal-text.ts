@@ -1,6 +1,7 @@
 import { msg, type Translate, type TranslateVars } from "@/lib/i18n/translate";
 import { clipWithEllipsis } from "@/lib/page-ai/clip";
 import type { ProposalChange, ProposalTarget } from "@/lib/page-ai/types";
+import { HEX_COLOR } from "@/lib/whiteboard/ai-style";
 
 // 白板の AI 提案の説明（改前・改後、対象の名前、新しい白板の概要）は、サーバー（whiteboard/ai-edit.ts と
 // page-ai/whiteboard-adapter.ts）が決まった形の英語で作り、提案と一緒に保存する。表示するときにだけ、この形に当てはまる所を訳す
@@ -148,7 +149,7 @@ function updateSummary(after: string, t: Translate) {
   if (color) {
     const value = color[1].trim().toLowerCase();
     const key = value ? lookup(COLOR_NAMES, value) : COLOR_NAMES.default;
-    if (key || /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/.test(value)) {
+    if (key || HEX_COLOR.test(value)) {
       parts.pop();
       settings.unshift(t(TEXT.color, { color: key ? t(key) : color[1] }));
     }

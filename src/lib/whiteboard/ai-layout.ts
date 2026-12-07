@@ -44,9 +44,10 @@ const isConnector = (el: WhiteboardElement) => (el.type === "arrow" || el.type =
 const frameIdOf = (el: WhiteboardElement) => (typeof el.frameId === "string" && el.frameId ? el.frameId : null);
 
 // 鍵の掛かった矢印（か文字に鍵の掛かった矢印）を動かすことになる編集のエラー。ページの文字は入れず、ID だけを挙げる。
-function lockedArrowError(arrowId: string, ends: readonly string[]) {
+function lockedArrowError(arrowId: string, ends: readonly string[], lockedLabelId?: string) {
   const connects = ends.length ? ` it connects (${ends.map(quoteId).join(", ")})` : " it connects";
-  return new WhiteboardEditError(`Arrow ${quoteId(arrowId)} is locked (or has a locked label), so it cannot follow the elements${connects}. Unlock the arrow first, or leave the elements it connects where they are and at their size.`);
+  const why = lockedLabelId ? `has a locked label ${quoteId(lockedLabelId)}` : "is locked (or has a locked label)";
+  return new WhiteboardEditError(`Arrow ${quoteId(arrowId)} ${why}, so it cannot follow the elements${connects}. Unlock it first, or leave the elements it connects where they are and at their size.`);
 }
 
 // ---- 箱 ----
@@ -1083,11 +1084,17 @@ export class LayoutSession {
           ? { el, x: label.x + (nx - ox), y: label.y + (ny - oy) }
           : { el, x: Math.round(nx - width / 2), y: Math.round(ny - height / 2) };
       });
-      if (arrow.locked === true || labels.some(({ el }) => el.locked === true)) {
+      const lockedLabel = labels.find(({ el }) => el.locked === true)?.el;
+      if (arrow.locked === true || lockedLabel) {
         const current = absolutePoints(arrow);
-        const moved = current.length !== next.length || next.some((p, i) => !samePoint(p, current[i]))
-          || labels.some(({ el, x, y }) => Math.abs(num(el.x) - x) >= 0.5 || Math.abs(num(el.y) - y) >= 0.5);
-        if (moved) throw lockedArrowError(arrow.id, [start?.id, end?.id].filter((id): id is string => !!id));
+        const moved = current.length !== next.length
+          || next.some((p, i) => Math.abs(p[0] - current[i][0]) >= 0.01 || Math.abs(p[1] - current[i][1]) >= 0.01)
+          || labels.some(({ el, x, y }) => Math.abs(num(el.x) - x) >= 0.01 || Math.abs(num(el.y) - y) >= 0.01);
+        if (moved) {
+          throw lockedArrowError(arrow.id, [start?.id, end?.id].filter((id): id is string => !!id), arrow.locked === true ? undefined : lockedLabel?.id);
+        }
+        // 鍵の掛かった矢印・文字には、動いていないときも位置や結び付きを書き込まない。
+        continue;
       }
       if (rebind) bindArrowEndpoints(arrow, start!, end!);
       writePoints(arrow, next);
@@ -1214,7 +1221,11 @@ export class LayoutSession {
     if (!content) return null;
     const current = elementBounds(frame);
     if (frame.locked === true) {
-      const placed = members.filter((el) => this.fresh.has(el.id) || this.changed(el));
+      const placed = members.filter((el) => {
+        const container = isBoundText(el) ? this.live(el.containerId as string) : undefined;
+        const owner = container ?? el;
+        return this.fresh.has(el.id) || this.changed(el) || (this.initialFrames.get(owner.id) ?? null) !== frameId;
+      });
       if (placed.every((el) => containsBox(current, elementBounds(el)))) return null;
       throw new WhiteboardEditError(`Frame ${quoteId(frameId)} is locked, so it cannot be resized to fit its contents. Unlock the frame first, or leave its contents as they are.`);
     }
@@ -1260,19 +1271,26 @@ export class LayoutSession {
     }
     for (const arrow of map.values()) {
       if (arrow.type !== "arrow" || mindmapDataOf(arrow.customData)) continue;
+      const arrowLabels = labels.get(arrow.id) ?? [];
+      // 鍵の掛かった矢印や文字の枠の所属は書き換えない。
+      if (arrow.locked === true || arrowLabels.some((label) => label.locked === true)) continue;
       const startId = bindingId(arrow.startBinding);
       const endId = bindingId(arrow.endBinding);
       const ends = [startId ? map.get(startId) : undefined, endId ? map.get(endId) : undefined].filter((el): el is WhiteboardElement => !!el);
       if (!ends.length || (!ends.some((el) => touched.has(el.id)) && !touched.has(arrow.id))) continue;
       const homes = new Set(ends.map(home));
       let want = homes.size === 1 && (ends.length === 2 || homes.has(home(arrow))) ? home(ends[0]) : null;
-      if (want !== null && home(arrow) === null && !reframed(arrow) && !ends.some(reframed)
-        && !containsBox(elementBounds(map.get(want)!), elementBounds(arrow))) want = null;
+      if (want !== null && home(arrow) === null) {
+        const frame = map.get(want)!;
+        const frameBox = elementBounds(frame);
+        const fits = containsBox(frameBox, elementBounds(arrow)) && arrowLabels.every((label) => containsBox(frameBox, elementBounds(label)));
+        if (!fits && (frame.locked === true || (!reframed(arrow) && !ends.some(reframed)))) want = null;
+      }
       if (home(arrow) !== want) {
         this.noteBefore(arrow);
         arrow.frameId = want;
       }
-      for (const label of labels.get(arrow.id) ?? []) {
+      for (const label of arrowLabels) {
         if ((typeof label.frameId === "string" ? label.frameId : null) !== want) label.frameId = want;
       }
     }
@@ -1409,19 +1427,23 @@ export class LayoutSession {
       for (const el of members) counts.set(frameOf(el), (counts.get(frameOf(el)) ?? 0) + 1);
       if (counts.size < 2) continue;
       const target = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
-      const targetBox = target ? elementBounds(map.get(target)!) : null;
+      const targetFrame = target ? map.get(target)! : null;
+      const targetBox = targetFrame ? elementBounds(targetFrame) : null;
       for (const el of members) {
+        if (el.locked === true) continue;
         const current = frameOf(el);
         if (current === target) continue;
         // 見た目と合わない所属にはしない（離れた枠に入れると枠がそこまで広がり、枠の上の要素を外すと中身に見えなくなる）。
+        // 鍵の掛かった枠には、全体が収まる仲間だけを入れる。
         const box = elementBounds(el);
-        if (targetBox ? !intersects(box, targetBox) : current && containsBox(elementBounds(map.get(current)!), box)) continue;
+        if (targetBox ? (targetFrame?.locked === true ? !containsBox(targetBox, box) : !intersects(box, targetBox))
+          : current && containsBox(elementBounds(map.get(current)!), box)) continue;
         el.frameId = target;
         touched.add(el.id);
       }
     }
     for (const el of map.values()) {
-      if (!isBoundText(el)) continue;
+      if (!isBoundText(el) || el.locked === true) continue;
       const container = map.get(el.containerId as string);
       if (!container || (!touched.has(container.id) && !touched.has(el.id))) continue;
       if (mindmapDataOf(container.customData)) continue;

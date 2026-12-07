@@ -950,7 +950,7 @@ function applyWhiteboardEditsAt(
     return out;
   };
   // 単位を layout に並べたまとまりを、元の左上から、scope（枠の中か、いちばん上）のほかの単位に重ならない所へ置く。
-  const placeBlock = (units: readonly LayoutUnit[], layout: AiLayout, scope: string | null, align: "center" | "start" = "center") => {
+  const placeBlock = (units: readonly LayoutUnit[], layout: AiLayout, scope: string | null, align: "center" | "start" = "center", index?: UnitIndex) => {
     const ownIds = new Set(units.flatMap((unit) => unit.ids));
     const boxes = units.map(currentBox);
     const sizes = boxes.map((b) => ({ width: Math.max(40, b.width), height: Math.max(40, b.height) }));
@@ -958,13 +958,31 @@ function applyWhiteboardEditsAt(
     const block = unionBoxes(rel.map((pos, idx) => ({ ...pos, ...sizes[idx] })))!;
     const origin = unionBoxes(boxes)!;
     const obstacles = scope === null
-      ? topObstacles(ownIds)
+      ? topObstacles(ownIds, index)
       : buildScopeIndex(elements, scope).inScope(scope).filter((unit) => !unit.ids.some((id) => ownIds.has(id))).map((unit) => unit.box);
     const flow = scope ? inferFlow(obstacles) : null;
     const pos = findFreeSpot({ x: origin.x, y: origin.y }, block, obstacles, { direction: flow === "column" ? "below" : "right" });
     units.forEach((unit, idx) => moveUnitTo(unit, pos.x + rel[idx].x - block.x, pos.y + rel[idx].y - block.y));
   };
-  const lockedError = (i: number, name: string) => new WhiteboardEditError(`Operation #${i + 1} (${name}): one or more of the elements it has to move are locked (or grouped with a locked element). Unlock them first, or leave them out of this operation.`);
+  const lockedIdsOf = (units: readonly LayoutUnit[]) => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const unit of units) {
+      for (const id of unit.ids) {
+        const el = findLive(id);
+        if (el?.locked === true && !seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
+        }
+      }
+    }
+    return ids;
+  };
+  const lockedError = (i: number, name: string, lockedUnits: readonly LayoutUnit[] = []) => {
+    const ids = lockedIdsOf(lockedUnits).slice(0, 5).map(quoteId);
+    const named = ids.length ? ` (${ids.join(", ")})` : "";
+    return new WhiteboardEditError(`Operation #${i + 1} (${name}): one or more of the elements it would change or move are locked${named} (or grouped with a locked element). Unlock them first, or leave them out of this operation.`);
+  };
 
   // ---- 思考マップ ----
   // 木の要素（節・節の文字・線・線の文字）。
@@ -981,15 +999,33 @@ function applyWhiteboardEditsAt(
   };
   // 思考マップの差分を当て、触れた木と roots の木を置き直し、線を節に結び付ける（エディターと同じ composeMindmapScene）。
   // 位置の変わる要素は前の箱を覚え（noteBefore）、新しい要素（足した節・線、畳みから戻した要素）は作ったものとして記録する。
-  // 置き直しで鍵の掛かった要素（節・節の文字・線）を動かす・大きさを変えるときは断る（by は「Operation #n (op)」、最後の置き直しは null）。
+  // 置き直しで鍵の掛かった要素（節・節の文字・線、畳みから戻す要素も）を動かす・大きさを変える・消す・展開するときは断る（by は「Operation #n (op)」、最後の置き直しは null）。
   const composeMindmap = (change: MindmapChange, roots: Iterable<string>, by: string | null = null) => {
     const liveIds = new Set(elements.filter((el) => el.isDeleted !== true).map((el) => el.id));
+    const restoredIds = new Set(change.restored.map((item) => item.id));
     let lockedMoved: SceneElement | null = null;
+    const nodeMarkOf = (customData: unknown) => {
+      const data = mindmapDataOf(customData);
+      return data?.role === "node" ? data : null;
+    };
     const composed = composeMindmapScene(elements as unknown as SceneElement[], change, roots, {
       update: (el, values) => {
-        if (liveIds.has(el.id)) {
-          session.noteBefore(el as unknown as WhiteboardElement);
-          if (el.locked === true && !lockedMoved && LOCKED_GEOMETRY.some((key) => key in values && JSON.stringify(values[key]) !== JSON.stringify(el[key]))) lockedMoved = el;
+        if (liveIds.has(el.id)) session.noteBefore(el as unknown as WhiteboardElement);
+        if (el.locked === true && (liveIds.has(el.id) || restoredIds.has(el.id))) {
+          const wasCollapsed = nodeMarkOf(el.customData)?.collapsed === true;
+          const uncollapsed = wasCollapsed && "customData" in values && nodeMarkOf(values.customData)?.collapsed !== true;
+          if (!lockedMoved && (
+            values.isDeleted === true
+            || uncollapsed
+            || LOCKED_GEOMETRY.some((key) => key in values && JSON.stringify(values[key]) !== JSON.stringify(el[key]))
+          )) lockedMoved = el;
+          // 鍵の掛かった思考マップ要素の枠の所属は書き換えない。
+          if ("frameId" in values) {
+            const { frameId: _ignored, ...rest } = values;
+            void _ignored;
+            if (!Object.keys(rest).length) return el;
+            return { ...el, ...rest, version: num(el.version, 1) + 1 };
+          }
         }
         return { ...el, ...values, version: num(el.version, 1) + 1 };
       },
@@ -1000,13 +1036,29 @@ function applyWhiteboardEditsAt(
         return rest;
       })) as unknown as SceneElement[],
     });
+    if (!lockedMoved) {
+      // 畳んだ節の預かり分に鍵の掛かった要素があるときは、展開して白板に戻さない（lockedInBranch とそろえる）。
+      for (const item of change.restored) {
+        if (item.locked === true) { lockedMoved = item as unknown as SceneElement; break; }
+        const nested = (nodeMarkOf(item.customData)?.stash ?? []).find((stashed) => stashed.locked === true);
+        if (nested) { lockedMoved = nested as unknown as SceneElement; break; }
+      }
+    }
     if (lockedMoved) {
-      // 節の文字・線は、その節（線なら子の節）で指す。
+      // 節の文字・線は、その節（線なら子の節）で指す。畳みから戻す要素の入れ物も探す。
       const moved = lockedMoved as SceneElement;
-      const owner = isBoundText(moved as unknown as WhiteboardElement) ? elements.find((el) => el.id === moved.containerId) ?? moved : moved;
+      const pool: readonly SceneElement[] = [
+        ...(composed ? composed.elements : (elements as unknown as readonly SceneElement[])),
+        ...(change.restored as unknown as readonly SceneElement[]),
+        ...change.restored.flatMap((item) => (nodeMarkOf(item.customData)?.stash ?? []) as unknown as SceneElement[]),
+      ];
+      const owner = isBoundText(moved as unknown as WhiteboardElement)
+        ? pool.find((el) => el.id === moved.containerId) ?? moved
+        : moved;
       const data = mindmapDataOf(owner.customData);
       const topic = data?.role === "edge" ? data.child : owner.id;
-      throw new WhiteboardEditError(`${by ? `${by}: this` : "This"} edit re-lays out mind map ${quoteId(data?.tree ?? topic)}, which would move its locked topic ${quoteId(topic)} (or that topic's text or connector). Unlock it first, or leave that mind map as it is.`);
+      const detail = moved.id === topic ? "(or that topic's text or connector)" : `(locked element ${quoteId(moved.id)})`;
+      throw new WhiteboardEditError(`${by ? `${by}: this` : "This"} edit re-lays out mind map ${quoteId(data?.tree ?? topic)}, which would move its locked topic ${quoteId(topic)} ${detail}. Unlock it first, or leave that mind map as it is.`);
     }
     if (!composed) return;
     elements = composed.elements as unknown as WhiteboardElement[];
@@ -1020,7 +1072,7 @@ function applyWhiteboardEditsAt(
     if (!frame || frame.type !== "frame" || frame.locked === true) return;
     let moved = false;
     for (const el of treeElements(root)) {
-      if (el.frameId === frame.id) continue;
+      if (el.frameId === frame.id || el.locked === true) continue;
       session.noteBefore(el);
       el.frameId = frame.id;
       moved = true;
@@ -1048,15 +1100,16 @@ function applyWhiteboardEditsAt(
     }
     return { height, count };
   };
-  // 枝（節と子孫の節、その文字、枝の中への線とその文字、畳んで預けた分）で鍵の掛かった要素が付いている節の ID。無ければ null。
+  // 枝（節と子孫の節、その文字、枝の中への線とその文字、畳んで預けた分）で鍵の掛かった要素が付いている節と、その要素の ID。無ければ null。
   // 節への線は、その節（線の子）のものとして数える（節を動かすと、親からの線も付け直す）。
-  const lockedInBranch = (start: SceneNode): string | null => {
+  const lockedInBranch = (start: SceneNode): { topicId: string; elementId: string } | null => {
     const owner = new Map<string, string>();
     const stack: SceneNode[] = [start];
     while (stack.length) {
       const current = stack.pop()!;
       owner.set(current.id, current.id);
-      if ((current.data.stash ?? []).some((el) => el.locked === true)) return current.id;
+      const stashed = (current.data.stash ?? []).find((el) => el.locked === true);
+      if (stashed) return { topicId: current.id, elementId: stashed.id };
       stack.push(...current.children);
     }
     for (const el of elements) {
@@ -1065,8 +1118,8 @@ function applyWhiteboardEditsAt(
     }
     for (const el of elements) {
       if (el.isDeleted === true || el.locked !== true) continue;
-      const node = owner.get(el.id) ?? (isBoundText(el) ? owner.get(el.containerId as string) : undefined);
-      if (node) return node;
+      const topicId = owner.get(el.id) ?? (isBoundText(el) ? owner.get(el.containerId as string) : undefined);
+      if (topicId) return { topicId, elementId: el.id };
     }
     return null;
   };
@@ -1100,8 +1153,8 @@ function applyWhiteboardEditsAt(
     return { origin, cols: count <= 4 ? Math.max(1, count) : Math.ceil(Math.sqrt(count)), placed: 0, rowX: origin?.x ?? 0, rowY: origin?.y ?? 0, rowBottom: origin?.y ?? 0 };
   })();
   // 「まとめて整理」の次の枠の置き場所。このあとの「まとめて整理」が動かす要素には重ねてよい（今の白板で数える：
-  // 前の操作でグループから外した要素は、もう一緒に動かないので、よける）。
-  const placeRegroupBlock = (i: number, size: { width: number; height: number }, own: readonly LayoutUnit[]): { x: number; y: number } => {
+  // 前の操作でグループから外した要素は、もう一緒に動かないので、よける）。呼び出し元の arrange が作った index を使い回す。
+  const placeRegroupBlock = (i: number, size: { width: number; height: number }, own: readonly LayoutUnit[], index: UnitIndex): { x: number; y: number } => {
     const ownIds = new Set(own.flatMap((unit) => unit.ids));
     if (!regroup.origin) {
       const box = unionBoxes(own.map(currentBox))!;
@@ -1114,7 +1167,6 @@ function applyWhiteboardEditsAt(
       regroup.rowX = regroup.origin.x;
       regroup.rowY = regroup.rowBottom + BLOCK_GAP;
     }
-    const index = buildUnitIndex(elements);
     const pending = new Set(ownIds);
     for (const idx of regroupAt) {
       if (idx > i) for (const unit of regroupUnits(idx, index)) for (const id of unit.ids) pending.add(id);
@@ -1225,20 +1277,27 @@ function applyWhiteboardEditsAt(
       const children: WhiteboardElement[] = [];
       const seenChild = new Set<string>();
       for (const rawId of childInputs) {
-        const target = resolveContainer(rawId.trim());
+        const trimmed = rawId.trim();
+        const direct = findLive(trimmed);
+        const target = resolveContainer(trimmed);
         if (!target) throw notFound(i, "add_frame", "element", rawId);
-        if (target.type === "frame") throw new WhiteboardEditError(`Operation #${i + 1} (add_frame): cannot nest frame ${quoteId(rawId.trim())} inside another frame.`);
+        if (direct && direct.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (add_frame): element ${quoteId(direct.id)} is locked. Unlock it first.`);
+        if (target.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (add_frame): element ${quoteId(target.id)} is locked. Unlock it first.`);
+        if (target.type === "frame") throw new WhiteboardEditError(`Operation #${i + 1} (add_frame): cannot nest frame ${quoteId(trimmed)} inside another frame.`);
         if (!seenChild.has(target.id)) {
           seenChild.add(target.id);
           children.push(target);
         }
       }
       // グループの仲間・付いた文字・同じ絵の線も一緒に枠に入れる。
-      const childUnits = children.length ? unitsForSeeds(children, buildUnitIndex(elements)) : [];
+      const index = children.length ? buildUnitIndex(elements) : null;
+      const childUnits = index ? unitsForSeeds(children, index) : [];
       // 図形どうしをつなぐ線だけを渡されたときは、囲む物が無い（線は両端の図形に付いて動く）。空の枠を作らずに断る。
       if (children.length && !childUnits.length) {
         throw new WhiteboardEditError(`Operation #${i + 1} (add_frame): connector arrows follow the shapes they connect; pass the connected shapes' ids in elementIds instead.`);
       }
+      const lockedChildren = childUnits.filter((unit) => unit.locked);
+      if (lockedChildren.length) throw lockedError(i, "add_frame", lockedChildren);
       const framedIds = new Set(childUnits.flatMap((unit) => unit.ids));
       const framedCount = children.filter((child) => framedIds.has(child.id)).length;
 
@@ -1255,10 +1314,9 @@ function applyWhiteboardEditsAt(
         // 子がほかの枠の中にある（枠は入れ子にできない）か、子の間にほかの要素が挟まっているときは、
         // 子をまとまりのまま空いた所へ移してから枠で囲む（その場で囲むと、ほかの要素が枠に重なる）。
         const ownIds = new Set(childUnits.flatMap((unit) => unit.ids));
-        const others = topObstacles(ownIds);
+        const others = topObstacles(ownIds, index!);
         const content = contentBox;
         if (childUnits.some((unit) => unit.scope !== null) || others.some((box) => intersects(box, content))) {
-          if (childUnits.some((unit) => unit.locked)) throw lockedError(i, "add_frame");
           const pos = findFreeSpot({ x: frameBox.x, y: frameBox.y }, frameBox, others);
           session.translate(ownIds, Math.round(pos.x - frameBox.x), Math.round(pos.y - frameBox.y));
           frameBox = { ...frameBox, x: Math.round(pos.x), y: Math.round(pos.y) };
@@ -1370,10 +1428,21 @@ function applyWhiteboardEditsAt(
       }
       checkChoice(i, "update_element", "fontSize", op.fontSize, AI_FONT_SIZES);
       checkChoice(i, "update_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
-      const target = resolveContainer(op.elementId.trim());
+      const rawId = op.elementId.trim();
+      const direct = findLive(rawId);
+      const target = resolveContainer(rawId);
       if (!target) throw notFound(i, "update_element", "element", op.elementId);
+      if (direct && direct.locked === true) {
+        throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element ${quoteId(direct.id)} is locked.`);
+      }
       if (target.locked === true) {
-        throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element ${quoteId(op.elementId.trim())} is locked.`);
+        throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element ${quoteId(target.id)} is locked.`);
+      }
+      const lockedBoundText = target.type === "frame" || target.type === "text"
+        ? undefined
+        : session.boundTexts(target.id).find((item) => item.locked === true);
+      if (lockedBoundText && ((op.text !== null && op.text !== undefined) || (op.fontSize !== null && op.fontSize !== undefined))) {
+        throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element ${quoteId(target.id)} has locked bound text ${quoteId(lockedBoundText.id)}. Unlock it first.`);
       }
 
       const beforeSummary: string[] = [];
@@ -1548,9 +1617,12 @@ function applyWhiteboardEditsAt(
       const targets: WhiteboardElement[] = [];
       const seen = new Set<string>();
       for (const rawId of ids) {
-        const el = resolveContainer(rawId.trim());
+        const trimmed = rawId.trim();
+        const direct = findLive(trimmed);
+        const el = resolveContainer(trimmed);
         if (!el) throw notFound(i, "delete_elements", "element", rawId);
-        if (el.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): element ${quoteId(rawId.trim())} is locked.`);
+        if (direct && direct.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): element ${quoteId(direct.id)} is locked.`);
+        if (el.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): element ${quoteId(el.id)} is locked.`);
         if (!seen.has(el.id)) {
           seen.add(el.id);
           targets.push(el);
@@ -1572,27 +1644,79 @@ function applyWhiteboardEditsAt(
         }
       }
 
-      // Cascade mindmap deletions using the mindmap engine so subtrees, edges, sibling orders, and locked branches stay consistent.
-      if (mindmapIds.length) {
-        const trees = readMindmapTrees(elements as unknown as SceneElement[]);
-        const find = mindmapFinder(elements as unknown as SceneElement[], trees);
-        for (const mid of mindmapIds) {
-          const found = find(mid);
-          if (found) session.relayoutRoots.add(found.tree.root.id);
+      // 何かを消す前に、一緒に消える文字・思考マップの枝・枠の中身・結び付いた矢印に鍵の掛かった要素が無いか確かめる。
+      for (const id of regularIds) {
+        const lockedText = session.boundTexts(id).find((item) => item.locked === true);
+        if (lockedText) {
+          throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): element ${quoteId(id)} cannot be deleted because its bound text ${quoteId(lockedText.id)} is locked. Unlock it first.`);
         }
-        const mmChange = deleteMindmapNodes(elements as unknown as SceneElement[], mindmapIds);
-        elements = applyMindmapChangeToArray(elements, mmChange);
+      }
+      if (deletedFrameIds.size) {
+        for (const el of elements) {
+          if (el.isDeleted === true || el.locked !== true) continue;
+          if (typeof el.frameId === "string" && deletedFrameIds.has(el.frameId)) {
+            throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): frame ${quoteId(el.frameId)} cannot be deleted because it contains locked element ${quoteId(el.id)}. Unlock it first.`);
+          }
+        }
       }
 
+      const allRemoved = new Set<string>(regularIds);
       if (regularIds.size) {
-        // Also collect bound text elements of deleted containers.
-        const allRemoved = new Set<string>(regularIds);
         for (const el of elements) {
           if (el.isDeleted === true) continue;
           if (el.type === "text" && typeof el.containerId === "string" && regularIds.has(el.containerId)) {
             allRemoved.add(el.id);
           }
         }
+        for (const el of elements) {
+          if (el.isDeleted === true || allRemoved.has(el.id) || el.locked !== true) continue;
+          const startId = bindingId(el.startBinding);
+          const endId = bindingId(el.endBinding);
+          if ((startId && allRemoved.has(startId)) || (endId && allRemoved.has(endId))) {
+            throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): locked arrow ${quoteId(el.id)} is connected to an element being deleted. Unlock it first, or leave that element in place.`);
+          }
+        }
+      }
+
+      let mmChange: MindmapChange | null = null;
+      const mmRelayoutRoots: string[] = [];
+      if (mindmapIds.length) {
+        const trees = readMindmapTrees(elements as unknown as SceneElement[]);
+        const find = mindmapFinder(elements as unknown as SceneElement[], trees);
+        for (const mid of mindmapIds) {
+          const found = find(mid);
+          if (!found) continue;
+          const locked = lockedInBranch(found.node);
+          if (locked) {
+            const detail = locked.elementId === locked.topicId ? "" : ` (locked element ${quoteId(locked.elementId)})`;
+            throw new WhiteboardEditError(
+              locked.topicId === found.node.id
+                ? `Operation #${i + 1} (delete_elements): topic ${quoteId(found.node.id)}${detail || " (or its text or connector)"} is locked. Unlock it first.`
+                : `Operation #${i + 1} (delete_elements): topic ${quoteId(found.node.id)} cannot be deleted because its subtopic ${quoteId(locked.topicId)}${detail || " (or that subtopic's text or connector)"} is locked. Unlock it first.`,
+            );
+          }
+          mmRelayoutRoots.push(found.tree.root.id);
+        }
+        mmChange = deleteMindmapNodes(elements as unknown as SceneElement[], mindmapIds);
+        for (const [patchId, patchValues] of mmChange.patches) {
+          const el = findLive(patchId);
+          if (!el || el.locked !== true) continue;
+          if (patchValues.isDeleted === true) {
+            throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): element ${quoteId(el.id)} is locked and cannot be deleted. Unlock it first.`);
+          }
+          if ("startBinding" in patchValues || "endBinding" in patchValues) {
+            throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): locked arrow ${quoteId(el.id)} is connected to a topic being deleted. Unlock it first, or leave that topic in place.`);
+          }
+        }
+      }
+
+      // Cascade mindmap deletions using the mindmap engine so subtrees, edges, sibling orders, and locked branches stay consistent.
+      if (mmChange) {
+        for (const rootId of mmRelayoutRoots) session.relayoutRoots.add(rootId);
+        elements = applyMindmapChangeToArray(elements, mmChange);
+      }
+
+      if (regularIds.size) {
         for (const el of elements) {
           if (el.isDeleted === true) continue;
           if (allRemoved.has(el.id)) {
@@ -1635,9 +1759,13 @@ function applyWhiteboardEditsAt(
       const targets: WhiteboardElement[] = [];
       const seen = new Set<string>();
       for (const rawId of ids) {
-        const el = resolveContainer(rawId.trim());
+        const trimmed = rawId.trim();
+        const direct = findLive(trimmed);
+        const el = resolveContainer(trimmed);
         if (!el) throw notFound(i, "set_frame", "element", rawId);
-        if (el.type === "frame") throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): cannot place frame ${quoteId(rawId.trim())} inside another frame.`);
+        if (direct && direct.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): element ${quoteId(direct.id)} is locked. Unlock it first.`);
+        if (el.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): element ${quoteId(el.id)} is locked. Unlock it first.`);
+        if (el.type === "frame") throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): cannot place frame ${quoteId(trimmed)} inside another frame.`);
         if (mindmapDataOf(el.customData)?.role === "node" || mindmapDataOf(el.customData)?.role === "edge") {
           throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): mind-map elements are laid out as a tree and cannot be moved individually into or out of frames.`);
         }
@@ -1652,6 +1780,8 @@ function applyWhiteboardEditsAt(
       if (units.some((unit) => unit.mindmap)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): mind-map elements are laid out as a tree and cannot be moved individually into or out of frames.`);
       }
+      const lockedUnits = units.filter((unit) => unit.locked);
+      if (lockedUnits.length) throw lockedError(i, "set_frame", lockedUnits);
       const nextFrameId = targetFrame?.id ?? null;
       const leaving = new Map<string, LayoutUnit[]>();
       for (const unit of units) {
@@ -1671,7 +1801,6 @@ function applyWhiteboardEditsAt(
         const pendingIds = new Set(outside.flatMap((unit) => unit.ids));
         const slots = session.frameSlots(targetFrame.id, pendingIds);
         for (const unit of outside) {
-          if (unit.locked) throw lockedError(i, "set_frame");
           const size = currentBox(unit);
           const slot = slots.next(size);
           moveUnitTo(unit, slot.x, slot.y);
@@ -1688,7 +1817,6 @@ function applyWhiteboardEditsAt(
           const fBox = elementBounds(frame);
           const block = unionBoxes(list.map(currentBox))!;
           if (!intersects(block, fBox)) continue;
-          if (list.some((unit) => unit.locked)) throw lockedError(i, "set_frame");
           const ownIds = new Set(list.flatMap((unit) => unit.ids));
           const pos = findFreeSpot({ x: fBox.x + fBox.width + ELEMENT_GAP, y: block.y }, block, topObstacles(ownIds));
           session.translate(ownIds, Math.round(pos.x - block.x), Math.round(pos.y - block.y));
@@ -1754,7 +1882,8 @@ function applyWhiteboardEditsAt(
         }
         const units = readingOrder(index.inScope(frame.id));
         if (!units.length) throw new WhiteboardEditError(`Operation #${i + 1} (arrange): frame ${quoteId(frame.id)} has no elements to arrange.`);
-        if (units.some((unit) => unit.locked)) throw lockedError(i, "arrange");
+        const lockedUnits = units.filter((unit) => unit.locked);
+        if (lockedUnits.length) throw lockedError(i, "arrange", lockedUnits);
         const fBox = elementBounds(frame);
         placeUnits(units, layout, fBox.x + FRAME_PADDING, fBox.y + FRAME_TOP_PADDING);
         session.growFrame(frame.id, { shrink: true });
@@ -1799,8 +1928,9 @@ function applyWhiteboardEditsAt(
         if (units.some((unit) => unit.mindmap)) {
           throw new WhiteboardEditError(`Operation #${i + 1} (arrange): mind-map nodes are automatically laid out as a tree and cannot be rearranged individually.`);
         }
-        if (units.some((unit) => unit.locked)) throw lockedError(i, "arrange");
-        placeBlock(units, layout, null, "start");
+        const lockedUnits = units.filter((unit) => unit.locked);
+        if (lockedUnits.length) throw lockedError(i, "arrange", lockedUnits);
+        placeBlock(units, layout, null, "start", index);
         focusUnits(units);
         changes.push({
           op: "reorder",
@@ -1816,7 +1946,8 @@ function applyWhiteboardEditsAt(
       if (units.some((unit) => unit.mindmap)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (arrange): mind-map nodes are automatically laid out as a tree and cannot be rearranged individually.`);
       }
-      if (units.some((unit) => unit.locked)) throw lockedError(i, "arrange");
+      const lockedUnits = units.filter((unit) => unit.locked);
+      if (lockedUnits.length) throw lockedError(i, "arrange", lockedUnits);
       focusUnits(units);
 
       if (targetFrame) {
@@ -1858,7 +1989,7 @@ function applyWhiteboardEditsAt(
           width: Math.max(MIN_FRAME_WIDTH, Math.ceil(inner.width + FRAME_PADDING * 2)),
           height: Math.max(MIN_FRAME_HEIGHT, Math.ceil(inner.height + FRAME_TOP_PADDING + FRAME_PADDING)),
         };
-        const slot = placeRegroupBlock(i, frameSize, units);
+        const slot = placeRegroupBlock(i, frameSize, units, index);
         units.forEach((unit, idx) => moveUnitTo(unit, slot.x + FRAME_PADDING + rel[idx].x - inner.x, slot.y + FRAME_TOP_PADDING + rel[idx].y - inner.y));
         const frameId = newId();
         const [frameEl] = convertSkeletons([{
@@ -1892,6 +2023,7 @@ function applyWhiteboardEditsAt(
         if (list) list.push(unit);
         else byScope.set(unit.scope, [unit]);
       }
+      let dirty = false;
       for (const [scope, list] of byScope) {
         if (scope) {
           const frame = findLive(scope)!;
@@ -1905,8 +2037,9 @@ function applyWhiteboardEditsAt(
             session.growFrame(scope);
           }
         } else {
-          placeBlock(list, layout, null);
+          placeBlock(list, layout, null, "center", dirty ? undefined : index);
         }
+        dirty = true;
       }
       changes.push({
         op: "reorder",
@@ -1925,8 +2058,12 @@ function applyWhiteboardEditsAt(
       const targets: WhiteboardElement[] = [];
       const seen = new Set<string>();
       for (const rawId of ids) {
-        const el = resolveContainer(rawId.trim());
+        const trimmed = rawId.trim();
+        const direct = findLive(trimmed);
+        const el = resolveContainer(trimmed);
         if (!el) throw notFound(i, "group_elements", "element", rawId);
+        if (direct && direct.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (group_elements): element ${quoteId(direct.id)} is locked. Unlock it first.`);
+        if (el.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (group_elements): element ${quoteId(el.id)} is locked. Unlock it first.`);
         if (!seen.has(el.id)) {
           seen.add(el.id);
           targets.push(el);
@@ -1945,6 +2082,12 @@ function applyWhiteboardEditsAt(
       }
 
       if (op.ungroup) {
+        for (const el of targets) {
+          const lockedText = session.boundTexts(el.id).find((bound) => bound.locked === true);
+          if (lockedText) {
+            throw new WhiteboardEditError(`Operation #${i + 1} (group_elements): element ${quoteId(el.id)} has locked bound text ${quoteId(lockedText.id)}. Unlock it first.`);
+          }
+        }
         let changed = false;
         for (const el of targets) {
           if (Array.isArray(el.groupIds) && el.groupIds.length) {
@@ -1985,6 +2128,15 @@ function applyWhiteboardEditsAt(
             if (memberIds.has(mate.id)) continue;
             memberIds.add(mate.id);
             members.push(mate);
+          }
+        }
+        for (const el of members) {
+          if (el.locked === true) {
+            throw new WhiteboardEditError(`Operation #${i + 1} (group_elements): element ${quoteId(el.id)} is locked (or grouped with a locked element). Unlock it first.`);
+          }
+          const lockedText = session.boundTexts(el.id).find((bound) => bound.locked === true);
+          if (lockedText) {
+            throw new WhiteboardEditError(`Operation #${i + 1} (group_elements): element ${quoteId(el.id)} has locked bound text ${quoteId(lockedText.id)}. Unlock it first.`);
           }
         }
         for (const el of members) {
@@ -2067,11 +2219,12 @@ function applyWhiteboardEditsAt(
       }
       // 枝ごと動くので、枝の中の節（とその文字・線）に 1 つでも鍵が掛かっていれば動かさない（鍵の掛かった要素は動かさない）。
       const locked = lockedInBranch(found.node);
-      if (locked === found.node.id) {
-        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic ${quoteId(found.node.id)} (or its text or connector) is locked. Unlock it first.`);
-      }
       if (locked) {
-        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic ${quoteId(found.node.id)} cannot be moved because its subtopic ${quoteId(locked)} (or that subtopic's text or connector) is locked, and a topic moves together with all of its subtopics. Unlock it first, or move other topics instead.`);
+        const detail = locked.elementId === locked.topicId ? "" : ` (locked element ${quoteId(locked.elementId)})`;
+        if (locked.topicId === found.node.id) {
+          throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic ${quoteId(found.node.id)}${detail || " (or its text or connector)"} is locked. Unlock it first.`);
+        }
+        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic ${quoteId(found.node.id)} cannot be moved because its subtopic ${quoteId(locked.topicId)}${detail || " (or that subtopic's text or connector)"} is locked, and a topic moves together with all of its subtopics. Unlock it first, or move other topics instead.`);
       }
       const inside = (() => {
         const stack = [found.node];
