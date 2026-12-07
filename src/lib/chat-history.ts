@@ -170,6 +170,7 @@ export async function buildHistoryInput(
           mimeType: attachment.mimeType,
           size: attachment.size,
           extractedText,
+          ...(extractedText.length < attachment.extractedText.length ? { truncated: true } : {}),
         });
       }
 

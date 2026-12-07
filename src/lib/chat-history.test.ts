@@ -284,3 +284,17 @@ describe("history hygiene", () => {
     expect(body.messages.map((message) => message.role)).toEqual(["user", "user", "user"]);
   });
 });
+
+describe("uploaded files in history", () => {
+  it("frames stored file text with markers and marks text cut by the history budget", async () => {
+    const input = await buildHistoryInput([
+      { id: "newer", role: "USER", content: "Newer", attachments: [textAttachment("a.txt", "a".repeat(100))] },
+      { id: "older", role: "USER", content: "Older", attachments: [textAttachment("b.txt", "b".repeat(100))] },
+    ], false, undefined, 150);
+    const older = (input[0].content as { text: string }[])[0].text;
+    const newer = (input[1].content as { text: string }[])[0].text;
+    expect(newer).toContain('=== Uploaded file 1: "a.txt" (text/plain) ===');
+    expect(newer).not.toContain("[truncated");
+    expect(older).toContain(`${"b".repeat(50)}\n[truncated: only the first 50 characters of this file are shown]\n=== End of uploaded file 1 ===`);
+  });
+});
