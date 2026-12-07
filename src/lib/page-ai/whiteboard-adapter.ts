@@ -223,7 +223,13 @@ export const whiteboardAdapter: PageAdapter = {
         };
       } catch (error) {
         if (error instanceof WhiteboardEditError || error instanceof NoteValidationError) {
-          throw new AdapterError(error.message, label, { code: rejectionCode(error), opIndex: opIndexOf(error) });
+          // ログには、ボードの大きさ（消していない要素の数）だけを添える。
+          const elements = (page.data as { elements?: unknown } | null | undefined)?.elements;
+          const live = Array.isArray(elements) ? elements.filter((el) => (el as { isDeleted?: unknown } | null)?.isDeleted !== true).length : undefined;
+          throw new AdapterError(error.message, label, {
+            code: rejectionCode(error), opIndex: opIndexOf(error),
+            ...(live !== undefined ? { counts: { elements: live } } : {}),
+          });
         }
         throw error;
       }

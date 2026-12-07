@@ -202,7 +202,7 @@ describe("whiteboardAdapter", () => {
     }).catch((error: unknown) => error);
     expect(rejection).toBeInstanceOf(AdapterError);
     expect((rejection as AdapterError).message).toContain('Operation #2 (move_mindmap_node): parent topic "missing" not found.');
-    expect((rejection as AdapterError).meta).toMatchObject({ code: "whiteboard_edit", opIndex: 1 });
+    expect((rejection as AdapterError).meta).toMatchObject({ code: "whiteboard_edit", opIndex: 1, counts: { elements: elements.length } });
   });
 
   it("returns the created refs of a structured whiteboard", async () => {
