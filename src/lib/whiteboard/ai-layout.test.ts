@@ -2,6 +2,7 @@ import { getStickyNoteLayout } from "@excalidraw/element";
 import { describe, expect, it } from "vitest";
 import { ensureTextMetrics, FREE_TEXT_MAX_WIDTH } from "@/lib/whiteboard/ai-label";
 import { applyWhiteboardEdits, buildStructuredWhiteboard, elementBounds, WhiteboardEditError } from "@/lib/whiteboard/ai-edit";
+import { LayoutSession } from "@/lib/whiteboard/ai-layout";
 import { diagramToWhiteboard } from "@/lib/whiteboard/diagram";
 import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene";
 import { withServerDom } from "@/lib/whiteboard/server-dom";
@@ -774,3 +775,69 @@ function stroke(id: string, x: number, y: number, frameId: string | null): White
     boundElements: null, updated: 1, link: null, locked: false, index: null,
   } as WhiteboardElement;
 }
+
+describe("AI whiteboard layout: placing many units in a frame", () => {
+  // 大きな白板で set_frame に何千もの要素を渡すと、1 つ置くたびに枠の中を分け直して何十秒もかかった。
+  // まとめて置く frameSlots が、1 つずつ nextSlot したときと同じ場所に置くこと。
+  const board = () => {
+    const els: Record<string, unknown>[] = [{ id: "f", type: "frame", name: "F", x: 0, y: 0, width: 700, height: 400 }];
+    // 枠の中の 2 行の格子と、枠の外の 9 つ（ばらばらの大きさ。文字付きと手書き）。
+    for (let i = 0; i < 5; i++) els.push({ id: `in${i}`, type: "rectangle", frameId: "f", x: 20 + (i % 3) * 180, y: 60 + Math.floor(i / 3) * 120, width: 140, height: 80 });
+    for (let i = 0; i < 9; i++) {
+      els.push({ id: `o${i}`, type: i % 4 === 3 ? "freedraw" : "rectangle", frameId: "f", x: 2000 + i * 300, y: 900, width: 100 + i * 7, height: 50 + (i % 3) * 20, points: [[0, 0], [10, 10]] });
+      if (i % 4 !== 3) els.push({ id: `o${i}t`, type: "text", frameId: "f", containerId: `o${i}`, x: 2010 + i * 300, y: 910, width: 40, height: 20, text: "x", originalText: "x" });
+    }
+    return els as WhiteboardElement[];
+  };
+  const units = (els: WhiteboardElement[]) => Array.from({ length: 9 }, (_, i) => (els.some((el) => el.id === `o${i}t`) ? [`o${i}`, `o${i}t`] : [`o${i}`]));
+  const move = (session: LayoutSession, els: WhiteboardElement[], ids: string[], slot: { x: number; y: number }) => {
+    const box = session.boxOf(ids)!;
+    session.translate(ids, slot.x - box.x, slot.y - box.y);
+    return els.filter((el) => ids.includes(el.id)).map((el) => [el.id, el.x, el.y]);
+  };
+
+  it("places each unit where repeated nextSlot calls would", () => {
+    const one = board();
+    const oneSession = new LayoutSession(() => one);
+    const pending = new Set(units(one).flat());
+    const expected = units(one).map((ids) => {
+      const placed = move(oneSession, one, ids, oneSession.nextSlot("f", oneSession.boxOf(ids)!, pending));
+      for (const id of ids) pending.delete(id);
+      return placed;
+    });
+
+    const many = board();
+    const manySession = new LayoutSession(() => many);
+    const slots = manySession.frameSlots("f", new Set(units(many).flat()));
+    const actual = units(many).map((ids) => {
+      const placed = move(manySession, many, ids, slots.next(manySession.boxOf(ids)!));
+      slots.placed(ids);
+      return placed;
+    });
+    expect(actual).toEqual(expected);
+    // 枠の中の格子に続けて置いている（枠の外の元の場所に残っていない）。
+    expect(many.find((el) => el.id === "o0")!.x).toBeLessThan(1000);
+  });
+
+  it("moves thousands of elements into a frame on a large board quickly", () => {
+    const els: Record<string, unknown>[] = [];
+    for (let i = 0; i < 2000; i++) {
+      const x = (i % 100) * 200;
+      const y = Math.floor(i / 100) * 150;
+      els.push({ id: `r${i}`, type: "rectangle", x, y, width: 120, height: 60, boundElements: [{ id: `t${i}`, type: "text" }] });
+      els.push({ id: `t${i}`, type: "text", x: x + 10, y: y + 20, width: 100, height: 20, text: `n${i}`, originalText: `n${i}`, containerId: `r${i}` });
+      if (i) els.push({ id: `a${i}`, type: "arrow", x: x - 80, y: y + 30, width: 80, height: 0, points: [[0, 0], [80, 0]], startBinding: { elementId: `r${i - 1}`, focus: 0, gap: 4 }, endBinding: { elementId: `r${i}`, focus: 0, gap: 4 } });
+    }
+    const ids = Array.from({ length: 2000 }, (_, i) => `r${i}`);
+    const started = performance.now();
+    const result = applyWhiteboardEdits({ type: "excalidraw", version: 2, elements: els, appState: {}, files: {} }, [
+      { op: "add_frame", ref: "f", text: "All" },
+      { op: "set_frame", elementIds: ids, frameId: "f" },
+    ], seq("big"));
+    // 以前は 10 秒を超えた（遅い CI でも余裕を持たせる）。
+    expect(performance.now() - started).toBeLessThan(5_000);
+    const frame = frameNamed(result.data, "All");
+    expect(live(result.data).filter((el) => el.frameId === frame.id && el.type === "rectangle")).toHaveLength(2000);
+    expectMembersInside(result.data);
+  }, 30_000);
+});

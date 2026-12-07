@@ -673,13 +673,51 @@ export class LayoutSession {
   }
 
   // ID から要素を引く表（消したものも入る）。配列が入れ替わるか要素が増えたときだけ作り直す（押し出しのたびに全体をなめない）。
-  private lookup: { list: WhiteboardElement[]; length: number; map: Map<string, WhiteboardElement> } | null = null;
-  private byId() {
+  // 文字は付いた先の ID ごとにも引けるようにする（文字の付け先は作るときに決まり、あとで変えない）。
+  private lookup: { list: WhiteboardElement[]; length: number; map: Map<string, WhiteboardElement>; texts: Map<string, WhiteboardElement[]> } | null = null;
+  private index() {
     const list = this.elements();
     if (!this.lookup || this.lookup.list !== list || this.lookup.length !== list.length) {
-      this.lookup = { list, length: list.length, map: new Map(list.map((el) => [el.id, el])) };
+      const texts = new Map<string, WhiteboardElement[]>();
+      // 同じ ID が重なっていれば、消していない最初のもの（elements.find と同じ）。
+      const map = new Map<string, WhiteboardElement>();
+      for (const el of list) {
+        const seen = map.get(el.id);
+        if (!seen || (seen.isDeleted === true && el.isDeleted !== true)) map.set(el.id, el);
+      }
+      for (const el of list) {
+        if (el.type !== "text" || typeof el.containerId !== "string" || !el.containerId) continue;
+        const bucket = texts.get(el.containerId);
+        if (bucket) bucket.push(el);
+        else texts.set(el.containerId, [el]);
+      }
+      this.lookup = { list, length: list.length, map, texts };
     }
-    return this.lookup.map;
+    return this.lookup;
+  }
+  private byId() {
+    return this.index().map;
+  }
+
+  // ID の今ある（消していない）要素。
+  live(id: string): WhiteboardElement | undefined {
+    const el = this.byId().get(id);
+    return el && el.isDeleted !== true ? el : undefined;
+  }
+
+  // 要素に付いた今ある文字（配列の順）。
+  boundTexts(containerId: string): WhiteboardElement[] {
+    return (this.index().texts.get(containerId) ?? []).filter((el) => el.isDeleted !== true && el.containerId === containerId);
+  }
+
+  // ID の並びの今ある要素を囲む箱（boxOfIds と同じ。白板全体をなめない）。
+  boxOf(ids: Iterable<string>): Box | null {
+    const boxes: Box[] = [];
+    for (const id of new Set(ids)) {
+      const el = this.live(id);
+      if (el) boxes.push(elementBounds(el));
+    }
+    return unionBoxes(boxes);
   }
 
   noteBefore(el: WhiteboardElement) {
@@ -700,7 +738,7 @@ export class LayoutSession {
 
   added(el: WhiteboardElement) {
     this.fresh.add(el.id);
-    if (el.type === "arrow") this.captureArrow(el, this.elements());
+    if (el.type === "arrow") this.captureArrow(el);
   }
 
   touched(): Set<string> {
@@ -715,15 +753,14 @@ export class LayoutSession {
       || Math.abs(now.width - before.width) > 0.01 || Math.abs(now.height - before.height) > 0.01;
   }
 
-  private captureArrow(arrow: WhiteboardElement, all: readonly WhiteboardElement[]): ArrowOrigin {
+  private captureArrow(arrow: WhiteboardElement): ArrowOrigin {
     const existing = this.origins.get(arrow.id);
     if (existing) return existing;
-    const labels = all
-      .filter((t) => t.isDeleted !== true && t.type === "text" && t.containerId === arrow.id)
+    const labels = this.boundTexts(arrow.id)
       .map((t) => ({ id: t.id, x: num(t.x), y: num(t.y), width: num(t.width), height: num(t.height) }));
     const ends = new Map<string, Box>();
     for (const id of [bindingId(arrow.startBinding), bindingId(arrow.endBinding)]) {
-      const el = id ? all.find((item) => item.id === id && item.isDeleted !== true) : undefined;
+      const el = id ? this.live(id) : undefined;
       if (el) ends.set(el.id, this.fresh.has(arrow.id) ? elementBounds(el) : this.originalBox(el));
     }
     const origin = { points: absolutePoints(arrow), labels, ends };
@@ -736,8 +773,7 @@ export class LayoutSession {
     if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
     const map = this.byId();
     const list = [...new Set(ids)].map((id) => map.get(id)).filter((el): el is WhiteboardElement => !!el && el.isDeleted !== true);
-    const all = this.elements();
-    for (const el of list) if (el.type === "arrow") this.captureArrow(el, all);
+    for (const el of list) if (el.type === "arrow") this.captureArrow(el);
     for (const el of list) {
       this.noteBefore(el);
       el.x = num(el.x) + dx;
@@ -778,7 +814,7 @@ export class LayoutSession {
       const shift = this.shifted.get(arrow.id);
       // 一度合わせ直した矢印は、両端が元の位置へ戻っていても元の形から計算し直す（途中の形のまま残さない）。
       if (!shift && !this.origins.has(arrow.id) && !(start && this.changed(start)) && !(end && this.changed(end))) continue;
-      const origin = this.captureArrow(arrow, all);
+      const origin = this.captureArrow(arrow);
       const points = origin.points;
       if (points.length < 2) continue;
       const sh: Point = [shift?.dx ?? 0, shift?.dy ?? 0];
@@ -1002,12 +1038,43 @@ export class LayoutSession {
   // 枠の中の次の置き場所：中身の並び方（1 列なら下、1 行なら右、格子なら次の升目）に続ける。
   // 中身が 1 つ以下なら、ほかの枠の並び方、無ければ枠の縦横の比で決める。exclude の要素は中身に数えない。
   nextSlot(frameId: string, size: { width: number; height: number }, exclude: ReadonlySet<string> = new Set()): { x: number; y: number } {
+    return this.frameSlots(frameId, exclude).next(size);
+  }
+
+  // 同じ枠へ続けていくつも置くときの nextSlot。枠の中身の箱は最初に 1 回だけ集め、置いた単位は placed で中身に足す
+  // （1 つ置くたびに枠の中を分け直さない。中身の並びは分け直したときと同じ、要素の配列の順）。
+  // 置くまで枠も中身も動かさないこと（間で動かすなら作り直す）。
+  frameSlots(frameId: string, exclude: ReadonlySet<string> = new Set()) {
     const all = this.elements();
     const frame = all.find((el) => el.id === frameId)!;
     const fb = elementBounds(frame);
-    const boxes = buildScopeIndex(all, frameId).inScope(frameId).filter((unit) => !unit.ids.some((id) => exclude.has(id))).map((unit) => unit.box);
+    const position = new Map<string, number>();
+    all.forEach((el, idx) => {
+      if (el.frameId === frameId) position.set(el.id, idx);
+    });
+    const orderOf = (ids: readonly string[]) => Math.min(...ids.map((id) => position.get(id) ?? Infinity));
+    const entries = buildScopeIndex(all, frameId).inScope(frameId)
+      .filter((unit) => !unit.ids.some((id) => exclude.has(id)))
+      .map((unit) => ({ order: orderOf(unit.ids), box: unit.box }));
+    let sibling: FrameFlow | null | undefined;
+    return {
+      next: (size: { width: number; height: number }) => this.slotAfter(fb, entries.map((entry) => entry.box), size, () => {
+        if (sibling === undefined) sibling = siblingFlow(buildUnitIndex(this.elements()), frameId);
+        return sibling;
+      }),
+      placed: (ids: readonly string[]) => {
+        const box = this.boxOf(ids);
+        if (!box) return;
+        const order = orderOf(ids);
+        const at = entries.findIndex((entry) => entry.order > order);
+        entries.splice(at < 0 ? entries.length : at, 0, { order, box });
+      },
+    };
+  }
+
+  private slotAfter(fb: Box, boxes: readonly Box[], size: { width: number; height: number }, sibling: () => FrameFlow | null): { x: number; y: number } {
     if (!boxes.length) return { x: Math.round(fb.x + FRAME_PADDING), y: Math.round(fb.y + FRAME_TOP_PADDING) };
-    const flow = inferFlow(boxes) ?? siblingFlow(buildUnitIndex(all), frameId) ?? (fb.height > fb.width ? "column" : "row");
+    const flow = inferFlow(boxes) ?? sibling() ?? (fb.height > fb.width ? "column" : "row");
     let desired: { x: number; y: number };
     if (flow === "column") {
       desired = { x: Math.min(...boxes.map((b) => b.x)), y: Math.max(...boxes.map((b) => b.y + b.height)) + ELEMENT_GAP };

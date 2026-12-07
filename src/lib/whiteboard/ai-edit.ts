@@ -850,8 +850,7 @@ function applyWhiteboardEditsAt(
   };
 
   const findLive = (idOrRef: string): WhiteboardElement | undefined => {
-    const resolved = refMap.get(idOrRef) ?? idOrRef;
-    return elements.find((el) => el.isDeleted !== true && el.id === resolved);
+    return session.live(refMap.get(idOrRef) ?? idOrRef);
   };
   const resolveContainer = (idOrRef: string): WhiteboardElement | undefined => {
     const el = findLive(idOrRef);
@@ -890,7 +889,7 @@ function applyWhiteboardEditsAt(
     }
     return out;
   };
-  const currentBox = (unit: LayoutUnit): Box => boxOfIds(elements, unit.ids) ?? unit.box;
+  const currentBox = (unit: LayoutUnit): Box => session.boxOf(unit.ids) ?? unit.box;
   // 単位を左上が (x, y) に来るように動かす。
   const moveUnitTo = (unit: LayoutUnit, x: number, y: number) => {
     const box = currentBox(unit);
@@ -1613,12 +1612,13 @@ function applyWhiteboardEditsAt(
         const fBox = elementBounds(targetFrame);
         const outside = units.filter((unit) => !containsBox(fBox, currentBox(unit)));
         const pendingIds = new Set(outside.flatMap((unit) => unit.ids));
+        const slots = session.frameSlots(targetFrame.id, pendingIds);
         for (const unit of outside) {
           if (unit.locked) throw lockedError(i, "set_frame");
           const size = currentBox(unit);
-          const slot = session.nextSlot(targetFrame.id, size, pendingIds);
+          const slot = slots.next(size);
           moveUnitTo(unit, slot.x, slot.y);
-          for (const id of unit.ids) pendingIds.delete(id);
+          slots.placed(unit.ids);
           anyChanged = true;
         }
         session.growFrame(targetFrame.id);
@@ -1894,8 +1894,8 @@ function applyWhiteboardEditsAt(
             el.groupIds = [];
             changed = true;
           }
-          for (const bound of elements) {
-            if (bound.isDeleted !== true && bound.type === "text" && bound.containerId === el.id && Array.isArray(bound.groupIds) && bound.groupIds.length) {
+          for (const bound of session.boundTexts(el.id)) {
+            if (Array.isArray(bound.groupIds) && bound.groupIds.length) {
               bound.groupIds = [];
               changed = true;
             }
@@ -1911,11 +1911,19 @@ function applyWhiteboardEditsAt(
         const outerGroupOf = (el: WhiteboardElement) => (Array.isArray(el.groupIds) && el.groupIds.length ? (el.groupIds as string[])[el.groupIds.length - 1] : null);
         const members: WhiteboardElement[] = [];
         const memberIds = new Set<string>();
+        // いちばん外側のグループごとの仲間（白板を 1 回だけなめる）。
+        const matesByOuter = new Map<string, WhiteboardElement[]>();
+        for (const item of elements) {
+          if (item.isDeleted === true || (item.type === "text" && item.containerId)) continue;
+          const outer = outerGroupOf(item);
+          if (!outer) continue;
+          const list = matesByOuter.get(outer);
+          if (list) list.push(item);
+          else matesByOuter.set(outer, [item]);
+        }
         for (const el of targets) {
           const outer = outerGroupOf(el);
-          const mates = outer
-            ? elements.filter((item) => item.isDeleted !== true && !(item.type === "text" && item.containerId) && outerGroupOf(item) === outer)
-            : [el];
+          const mates = outer ? matesByOuter.get(outer) ?? [] : [el];
           for (const mate of mates) {
             if (memberIds.has(mate.id)) continue;
             memberIds.add(mate.id);
@@ -1925,11 +1933,9 @@ function applyWhiteboardEditsAt(
         for (const el of members) {
           const prev = Array.isArray(el.groupIds) ? (el.groupIds as string[]) : [];
           el.groupIds = [...prev, groupId];
-          for (const bound of elements) {
-            if (bound.isDeleted !== true && bound.type === "text" && bound.containerId === el.id) {
-              const bPrev = Array.isArray(bound.groupIds) ? (bound.groupIds as string[]) : [];
-              bound.groupIds = [...bPrev, groupId];
-            }
+          for (const bound of session.boundTexts(el.id)) {
+            const bPrev = Array.isArray(bound.groupIds) ? (bound.groupIds as string[]) : [];
+            bound.groupIds = [...bPrev, groupId];
           }
         }
         for (const el of targets) focusIds.add(el.id);
