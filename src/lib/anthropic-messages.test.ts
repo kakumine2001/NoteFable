@@ -250,6 +250,24 @@ describe("Claude Messages boundary", () => {
     expect(() => toAnthropicMessages([{ role: "user", content: "" }])).toThrow("no text or image");
   });
 
+  it("puts the per-turn note after a cache breakpoint on the current message", () => {
+    const body = buildAnthropicRequest({
+      model: "claude-haiku-5-5", instructions: "x", effort: "low", cache: true, turnNote: "[note] Local time 14:05.",
+      input: [{ role: "user", content: "old" }, { role: "assistant", content: "answer" }, { role: "user", content: [{ type: "input_text", text: "now" }, { type: "input_image", image_url: "data:image/png;base64,YWJj" }] }],
+    });
+    // 自動キャッシュ（最後のブロック）に加えて、次の送信でも同じになる注記の手前に区切りを置く。
+    expect(body.cache_control).toEqual({ type: "ephemeral" });
+    expect(body.messages.at(-1)).toEqual({ role: "user", content: [
+      { type: "text", text: "now" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "YWJj" }, cache_control: { type: "ephemeral" } },
+      { type: "text", text: "[note] Local time 14:05." },
+    ] });
+    expect(body.messages[0]).toEqual({ role: "user", content: [{ type: "text", text: "old" }] });
+    // キャッシュを使わない要求では区切りを置かない。
+    const plain = buildAnthropicRequest({ model: "m", instructions: "x", effort: "low", turnNote: "N", input: [{ role: "user", content: "q" }] });
+    expect(plain.messages[0].content).toEqual([{ type: "text", text: "q" }, { type: "text", text: "N" }]);
+  });
+
   it("skips an empty assistant turn instead of failing the whole request", () => {
     // 停止した提案だけの回答・画像モードの回答は本文が空。Claude への要求は作れる。
     const body = buildAnthropicRequest({

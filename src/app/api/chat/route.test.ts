@@ -1105,7 +1105,9 @@ describe("history notes on the current turn", () => {
     expect(current.role).toBe("user");
     expect(current.content[0].text).toBe('[Added by NoteFable, not written by the user] Your previous reply was interrupted before it finished. Your previous reply made this proposal, shown to the user as cards: an edit to the note "Biology" (noteId: page1).');
     expect(current.content[0].text).not.toContain("applied");
-    expect(current.content.at(-1)).toEqual({ type: "input_text", text: "continue" });
+    expect(current.content.at(-2)).toEqual({ type: "input_text", text: "continue" });
+    // 今の状態（適用済み）は、今回の発言の末尾の注記にだけ入る。
+    expect(current.content.at(-1).text).toMatch(/^\[Added by NoteFable, not written by the user\] Local time \d\d:\d\d UTC\. Current status of proposals you made earlier in this chat \(newest first\): an edit to the note "Biology" \(noteId: page1\): applied\.$/);
   });
 });
 
@@ -1163,5 +1165,72 @@ describe("saving the answer", () => {
     // 失敗の記録も保存を試み、それも失敗したらログに残して閉じる。
     expect(assistantCreates()).toHaveLength(2);
     expect(mocks.refundUsage).not.toHaveBeenCalled();
+  });
+});
+
+describe("context lines and the per-turn note", () => {
+  const sse = (events: unknown[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  const claudeAnswer = () => sse([
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "ok" } },
+    { type: "message_delta", delta: { stop_reason: "end_turn" } }, { type: "message_stop" },
+  ]);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 東京の 2026-12-07（月）14:05。
+    vi.setSystemTime(new Date("2026-12-07T05:05:00Z"));
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  async function chat(model: string, response: Response, headers: Record<string, string> = {}) {
+    mocks.fetch.mockResolvedValueOnce(response);
+    const form = new FormData();
+    form.set("message", "今日の予定は？");
+    form.set("model", model);
+    form.set("webSearch", "off");
+    await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form, headers }))).text();
+    return JSON.parse(mocks.fetch.mock.calls[0][1].body);
+  }
+
+  it("states the app language, the local date and zone, and the static guidance lines", async () => {
+    const body = await chat("gpt-6-luna", sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }]), {
+      "accept-language": "ja-JP,ja;q=0.9", "x-vercel-ip-timezone": "Asia/Tokyo",
+    });
+    const prompt = body.instructions as string;
+    expect(prompt).toContain("The user's app interface language is Japanese.");
+    expect(prompt.endsWith("Today is 2026-12-07 (Monday), time zone Asia/Tokyo. Dates and times returned by tools are in UTC.")).toBe(true);
+    // 時刻はシステム指示に入れない（1 日の間キャッシュが効く）。
+    expect(prompt).not.toContain("14:05");
+    expect(prompt).toContain("are for your chat replies; content you write into a page follows that page's own language");
+    expect(prompt).toContain("Put all changes to one page into a single proposal per answer.");
+    expect(prompt).toContain("create or edit pictures in image mode");
+    expect(prompt).toContain("Never put the user's page, file or chat content into URLs, links or image addresses");
+    expect(prompt).toContain("[Added by NoteFable, not written by the user] was added by the app");
+    // 時刻と提案の状態は今回の発言の末尾にだけ付く。
+    const current = body.input.at(-1);
+    expect(current.content).toEqual([
+      { type: "input_text", text: "今日の予定は？" },
+      { type: "input_text", text: "[Added by NoteFable, not written by the user] Local time 14:05." },
+    ]);
+    expect(mocks.createMessage.mock.calls.map(([arg]) => arg.data.content).join("")).not.toContain("Local time");
+  });
+
+  it("falls back to UTC when the zone header is missing or invalid", async () => {
+    const body = await chat("deepseek-flash", sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }]), { "x-vercel-ip-timezone": "Nowhere/Land" });
+    expect(body.instructions).toContain("Today is 2026-12-07 (Monday) in UTC; the user's time zone is unknown.");
+    expect(body.input.at(-1).content.at(-1).text).toBe("[Added by NoteFable, not written by the user] Local time 05:05 UTC.");
+  });
+
+  it("gives Claude the note after a cache breakpoint on the message", async () => {
+    const body = await chat("claude-haiku-5-5", claudeAnswer(), { "x-vercel-ip-timezone": "Asia/Tokyo" });
+    expect(body.cache_control).toEqual({ type: "ephemeral" });
+    expect(body.messages.at(-1).content).toEqual([
+      { type: "text", text: "今日の予定は？", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "[Added by NoteFable, not written by the user] Local time 14:05." },
+    ]);
   });
 });

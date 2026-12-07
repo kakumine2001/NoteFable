@@ -103,7 +103,9 @@ export function resolveTimeZone(header: string | null | undefined): UserTimeZone
   const value = header?.trim();
   if (value && value.length <= 64 && /^[A-Za-z0-9_+\-/]+$/.test(value)) {
     try {
-      return { timeZone: new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone, known: true };
+      // Intl は名前を古い別名に直すことがある（Asia/Kolkata → Asia/Calcutta）ので、確かめるだけでヘッダーの名前を使う。
+      new Intl.DateTimeFormat("en-US", { timeZone: value });
+      return { timeZone: value, known: true };
     } catch { /* 知らない時間帯名 */ }
   }
   return { timeZone: "UTC", known: false };

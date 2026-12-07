@@ -56,7 +56,7 @@ export function toAnthropicMessages(input: Input[]): Message[] {
   });
 }
 
-export function buildAnthropicRequest({ model, instructions, input, effort, webSearchMode = "off", stream = true, maxTokens = ANTHROPIC_HAIKU_LIMITS.maxOutputTokens, compaction = false, nativeContext = [], customTools = [], cache = false }: {
+export function buildAnthropicRequest({ model, instructions, input, effort, webSearchMode = "off", stream = true, maxTokens = ANTHROPIC_HAIKU_LIMITS.maxOutputTokens, compaction = false, nativeContext = [], customTools = [], cache = false, turnNote }: {
   model: string;
   instructions: string;
   input: Input[];
@@ -69,6 +69,8 @@ export function buildAnthropicRequest({ model, instructions, input, effort, webS
   customTools?: ToolDefinition[];
   // 会話の続きで同じ prefix を再送するリクエストだけ有効にする。単発のタイトル生成では書き込み料金が無駄になる。
   cache?: boolean;
+  // 今回の発言の末尾にだけ付ける注記（時刻など、毎回変わる）。次の送信の履歴には入らないので、その手前にもキャッシュの区切りを置く。
+  turnNote?: string;
 }) {
   if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) {
     throw new Error("Unsupported Claude effort.");
@@ -77,10 +79,18 @@ export function buildAnthropicRequest({ model, instructions, input, effort, webS
     ...(webSearchMode !== "off" ? [{ type: "web_search_20250305", name: "web_search" }] : []),
     ...customTools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })),
   ];
+  const messages = [...nativeContext as Message[], ...toAnthropicMessages(input)];
+  const last = messages.at(-1);
+  if (turnNote && last?.role === "user") {
+    const blocks = [...last.content];
+    // 区切りは注記の手前の最後のブロックに置く。次の送信ではここまでが同じ prefix になり、キャッシュから読める。
+    if (cache && blocks.length) blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: { type: "ephemeral" } };
+    messages[messages.length - 1] = { role: "user", content: [...blocks, { type: "text", text: turnNote }] };
+  }
   return {
     model,
     system: instructions,
-    messages: [...nativeContext as Message[], ...toAnthropicMessages(input)],
+    messages,
     max_tokens: maxTokens,
     // 自動キャッシュ: 最後のブロックに breakpoint を置き、ツールループの次ラウンドや次の発言で前回までの prefix を読む。
     ...(cache ? { cache_control: { type: "ephemeral" } } : {}),
