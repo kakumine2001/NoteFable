@@ -550,8 +550,9 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
     return out;
   };
 
-  // 枠（null は枠の外）の行。skip の要素と、skip に根がある思考マップは出さない。
-  const sectionLines = (frameId: string | null, skip: ReadonlySet<string> = new Set()): string[] => {
+  // 枠（null は枠の外）の行。skip の要素と、目次を出し終えた（shownTrees に根がある）思考マップは出さない。
+  // 根が矢印の接続先として 1 行だけ出た思考マップは、木の残りを落とさないよう目次ごと出す。
+  const sectionLines = (frameId: string | null, skip: ReadonlySet<string> = new Set(), shownTrees: ReadonlySet<string> = new Set()): string[] => {
     const topLevel = frameId === null;
     const list = (members.get(frameId) ?? []).filter((element) => !skip.has(element.id));
     type Item = { box: Box; lines: () => string[] };
@@ -570,7 +571,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
       else withoutText.push(item);
     }
     for (const tree of treesIn.get(frameId) ?? []) {
-      if (!skip.has(tree.root.id)) withText.push({ box: treeBox(tree), lines: () => outlineLines(tree, topLevel) });
+      if (!shownTrees.has(tree.root.id)) withText.push({ box: treeBox(tree), lines: () => outlineLines(tree, topLevel) });
     }
     return [
       ...[...inReadingOrder(withText), ...inReadingOrder(withoutText), ...inReadingOrder(connectors)].flatMap((item) => item.lines()),
@@ -693,14 +694,15 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
     prioritized.push({ heading: "## Connected to selected", isFrame: false, lines: endpointElements.flatMap(focusedLines) });
   }
   const emptyShown = new Set(selectedEmptyFrames.map((frame) => frame.id));
+  const shownTrees = new Set(selectedTrees.map((tree) => tree.root.id));
   for (const frame of orderedFrames) {
     if (emptyShown.has(frame.id)) continue;
-    const lines = sectionLines(frame.id, emittedIds);
+    const lines = sectionLines(frame.id, emittedIds, shownTrees);
     const hadContent = (members.get(frame.id) ?? []).length > 0 || (treesIn.get(frame.id) ?? []).length > 0;
     if (!lines.length && hadContent) continue;
     prioritized.push(frameSection(frame, lines));
   }
-  const remainingUnframed = sectionLines(null, emittedIds);
+  const remainingUnframed = sectionLines(null, emittedIds, shownTrees);
   if (remainingUnframed.length) {
     prioritized.push({ heading: "## Unframed", isFrame: false, unframed: true, lines: remainingUnframed });
   }

@@ -489,6 +489,33 @@ describe("readWhiteboard output limits and page data", () => {
     expect(indentOf(collapsed, '"Hidden child"')).toBe(18);
     expect(indentOf(collapsed, '"Hidden grandchild"')).toBe(20);
   });
+
+  it("keeps a mind map whose central topic is only an arrow's end on a board too large to read whole", () => {
+    // 選んだ矢印の先が思考マップの根だけ。根の 1 行を「Connected to selected」に出しても、木の残りと枠を落とさない。
+    const mindmap = (frameId: string | null, y: number) => [
+      { id: "r1", type: "rectangle", frameId, ...box(0, y, 100, 40), customData: { notefableMindmap: { v: 1, role: "node", tree: "r1", parent: null, order: 0 } } },
+      { id: "r1_t", type: "text", containerId: "r1", frameId, text: "Science", originalText: "Science" },
+      ...Array.from({ length: 20 }, (_, i) => [
+        { id: `k${i}`, type: "rectangle", frameId, ...box(200, y + i * 50, 100, 40), customData: { notefableMindmap: { v: 1, role: "node", tree: "r1", parent: "r1", order: i } } },
+        { id: `k${i}_t`, type: "text", containerId: `k${i}`, frameId, text: `Topic ${i}`, originalText: `Topic ${i}` },
+      ]).flat(),
+    ];
+    const rest = [
+      { id: "b1", type: "rectangle", ...box(1000, 0) },
+      { id: "a1", type: "arrow", ...box(300, 0, 700, 0), startBinding: { elementId: "b1" }, endBinding: { elementId: "r1" } },
+      ...Array.from({ length: 180 }, (_, i) => ({ id: `filler_${i}`, type: "text", ...box(0, 3000 + i * 40, 400, 30), text: `Filler ${i} ${"x".repeat(120)}` })),
+    ];
+    const framed = [{ id: "f1", type: "frame", name: "Map", ...box(-50, -50, 400, 1100) }, ...mindmap("f1", 0), ...rest];
+    const unframed = [...mindmap(null, -3000), ...rest];
+    for (const elements of [framed, unframed]) {
+      const text = readWhiteboard(board(elements, { focusIds: ["a1"] }), MAX_READ_CHARS);
+      expect(text.length).toBeLessThanOrEqual(MAX_READ_CHARS);
+      expect(text).toContain("## Connected to selected");
+      expect(text).toContain("[Truncated:");
+      for (let i = 0; i < 20; i++) expect(text).toContain(`(id: k${i})`);
+    }
+    expect(readWhiteboard(board(framed, { focusIds: ["a1"] }), MAX_READ_CHARS)).toMatch(/\n## Frame: .*\(id: f1\)/);
+  });
 });
 
 describe("canvasTextAdapter slides read paging", () => {
