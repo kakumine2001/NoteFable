@@ -134,7 +134,7 @@ describe("parseDeckReply", () => {
   });
 
   it("drops blocks the outline does not plan and keeps the outline's titles", () => {
-    const blocks = Array.from({ length: 35 }, (_, index) => `@@@SLIDE S${index + 1}\n@@@BODY\ntext ${index + 1}`).join("\n");
+    const blocks = Array.from({ length: 35 }, (_, index) => `@@@SLIDE Slide ${index + 1}: ${["One", "Two"][index] ?? `S${index + 1}`}\n@@@BODY\ntext ${index + 1}`).join("\n");
     const parsed = parseDeckReply(`${blocks}\n@@@END`, outline)!;
     expect(parsed.slides.map((slide) => [slide.title, slide.body])).toEqual([["One", "text 1"], ["Two", "text 2"]]);
     expect(parsed.extra).toBe(33);
@@ -236,6 +236,72 @@ describe("parseDeckReply salvage and alignment", () => {
       "- The thylakoid membrane holds the pigments", "- RuBisCO enzyme", "- oxygenase activity wastes energy",
     ]);
     expect(parsed.extra).toBe(1);
+  });
+
+  it("leaves a slide missing instead of giving it another slide's body when the counts differ", () => {
+    const planned: SlidesOutline = {
+      title: "Study",
+      slides: [
+        { title: "Intro", points: ["why this study"] },
+        { title: "Methods", points: ["survey of 200 people"] },
+        { title: "Results", points: ["most prefer tea"] },
+      ],
+    };
+    const raw = [block("Intro", "- why this study"), block("Ergebnisse", "- 72 % Kakao"), "@@@END"].join("\n");
+    expect(parseDeckReply(raw, planned, { minShare: 0 })).toMatchObject({
+      slides: [{ body: "- why this study" }, { body: "- survey of 200 people" }, { body: "- most prefer tea" }],
+      missing: [1, 2], extra: 1,
+    });
+  });
+
+  it("does not pair generic added blocks by chance letter overlap", () => {
+    const planned: SlidesOutline = {
+      title: "Study",
+      slides: [
+        { title: "Methods", points: ["survey of 200 people", "online questionnaire in spring"] },
+        { title: "Results", points: ["most prefer tea over coffee"] },
+      ],
+    };
+    const generic = "In this presentation we will walk through the background of the project, the reasons we started it, the people who helped along the way, the open questions that remain, and the next steps the team is planning for the coming year. Please feel free to ask questions at any point during the talk.";
+    const raw = [block("Agenda", generic), block("Welcome", `${generic} Thanks to everyone for coming today.`), block("Results", "- most prefer tea over coffee"), "@@@END"].join("\n");
+    expect(parseDeckReply(raw, planned, { minShare: 0 })).toMatchObject({ missing: [0], extra: 2 });
+  });
+
+  it("anchors paraphrased titles whose body covers the points and marks the skipped slide missing", () => {
+    const planned: SlidesOutline = {
+      title: "Plants",
+      slides: [
+        { title: "Light reactions", points: ["thylakoid membrane", "ATP synthase"] },
+        { title: "Calvin cycle", points: ["RuBisCO enzyme", "carbon fixation"] },
+        { title: "Photorespiration", points: ["oxygenase activity", "C4 plants"] },
+        { title: "Summary", points: ["energy flow overview"] },
+      ],
+    };
+    const raw = [
+      block("Sun capture", "- thylakoid membrane\n- ATP synthase in the light"),
+      block("Oxygen trouble", "- oxygenase activity\n- C4 plants"),
+      block("Wrap-up", "- energy flow overview"),
+      "@@@END",
+    ].join("\n");
+    const parsed = parseDeckReply(raw, planned, { minShare: 0 })!;
+    expect(parsed.missing).toEqual([1]);
+    expect(parsed.slides[0].body).toBe("- thylakoid membrane\n- ATP synthase in the light");
+  });
+
+  it("leaves every slide missing when translated titles and an added cover give no clue", () => {
+    const planned: SlidesOutline = {
+      title: "Plants",
+      slides: [
+        { title: "Light reactions", points: ["thylakoid membrane"] },
+        { title: "Calvin cycle", points: ["RuBisCO enzyme"] },
+        { title: "Summary", points: ["energy flow"] },
+      ],
+    };
+    const raw = [block("光合作用", "欢迎"), block("光反应", "- 类囊体膜"), block("卡尔文循环", "- 核酮糖酶"), block("总结", "- 能量流动"), "@@@END"].join("\n");
+    expect(parseDeckReply(raw, planned, { minShare: 0 })).toMatchObject({ missing: [0, 1, 2], extra: 4 });
+    expect(parseDeckReply(raw, planned)).toBeNull();
+    // 数が同じなら手がかりが無くても位置で組む。
+    expect(parseDeckReply(raw.slice(raw.indexOf("@@@SLIDE 光反应")), planned)).toMatchObject({ missing: [], slides: [{ body: "- 类囊体膜" }, { body: "- 核酮糖酶" }, { body: "- 能量流动" }] });
   });
 
   it("keeps the complete slides of a cut-off reply and fills the rest from the outline points", () => {
