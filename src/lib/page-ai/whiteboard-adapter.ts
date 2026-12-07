@@ -3,6 +3,7 @@ import { validateCanvasPage } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
 import { AdapterError, MAX_READ_CHARS, type PageAdapter } from "@/lib/page-ai/adapter";
+import { opIndexOf } from "@/lib/page-ai/observability";
 import { readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { DiagramSourceError, diagramToWhiteboard } from "@/lib/whiteboard/diagram";
@@ -155,6 +156,11 @@ function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+// ログ（observability.ts）に残す、断った理由の種類。
+function rejectionCode(error: Error) {
+  return error instanceof WhiteboardEditError ? "whiteboard_edit" : error instanceof DiagramSourceError ? "diagram_source" : "validation";
+}
+
 export const whiteboardAdapter: PageAdapter = {
   kind: "whiteboard",
   needsData: true,
@@ -194,7 +200,7 @@ export const whiteboardAdapter: PageAdapter = {
         };
       } catch (error) {
         if (error instanceof WhiteboardEditError || error instanceof NoteValidationError) {
-          throw new AdapterError(error.message, label);
+          throw new AdapterError(error.message, label, { code: rejectionCode(error), opIndex: opIndexOf(error) });
         }
         throw error;
       }
@@ -278,7 +284,7 @@ export const whiteboardAdapter: PageAdapter = {
         };
       } catch (error) {
         if (error instanceof DiagramSourceError || error instanceof WhiteboardEditError || error instanceof NoteValidationError) {
-          throw new AdapterError(error.message, label);
+          throw new AdapterError(error.message, label, { code: rejectionCode(error), opIndex: opIndexOf(error) });
         }
         throw error;
       }

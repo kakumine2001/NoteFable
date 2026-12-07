@@ -8,6 +8,7 @@ import {
   type CanvasData,
 } from "@/lib/canvas-document";
 import { markdownToBlocks } from "@/lib/note-markdown";
+import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
 import { cleanText, oneLine } from "@/lib/slides/ai-wizard";
 import { applyLayout, createSlide, layoutDefinition, placeholderHasContent } from "@/lib/slides/layouts";
@@ -1875,7 +1876,12 @@ function validateAnchorArgs(afterRaw: string | null, atStart: boolean | null): {
   return { afterRaw, atStart: atStart === true };
 }
 
+// 途中で投げたエラーには、何番目の操作だったかをログのために付ける（observability.ts の withOpIndex）。
 export function applySlidesEdits(rawData: unknown, rawOperations: unknown): SlidesEditResult {
+  return withOpIndex((at) => applySlidesEditsAt(rawData, rawOperations, at));
+}
+
+function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCursor): SlidesEditResult {
   if (!Array.isArray(rawOperations)) {
     throw new SlidesEditError("operations must be an array.");
   }
@@ -1915,6 +1921,7 @@ export function applySlidesEdits(rawData: unknown, rawOperations: unknown): Slid
   };
 
   for (let opIndex = 0; opIndex < rawOperations.length; opIndex++) {
+    at.opIndex = opIndex;
     const rawOp = rawOperations[opIndex];
     if (!isObject(rawOp) || typeof rawOp.op !== "string") {
       throw new SlidesEditError(`operations[${opIndex}] must be an object with an op string.`);
@@ -2582,6 +2589,8 @@ export function applySlidesEdits(rawData: unknown, rawOperations: unknown): Slid
         throw new SlidesEditError(`Unsupported slides operation: ${rawOp.op}`);
     }
   }
+  // ここから先（全体の確認・仕上げ）の失敗は、どの操作のせいとも言えない。
+  at.opIndex = -1;
 
   if (deck.slides.length === 0) {
     throw new SlidesEditError("A slide deck must keep at least one slide.");

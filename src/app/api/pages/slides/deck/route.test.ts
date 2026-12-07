@@ -137,6 +137,17 @@ describe("POST /api/pages/slides/deck", () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
+  it("logs why a reply could not be parsed with counts only, never the reply text", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.generate.mockResolvedValue({ text: "@@@SLIDE 光反应\n@@@BODY\nSECRET\n@@@END", cutOff: false });
+    await post(topicBody);
+    const line = String(warn.mock.calls.find(([value]) => String(value).includes("deck_parse.failed"))?.[0]);
+    expect(JSON.parse(line)).toMatchObject({ evt: "deck_parse.failed", code: "too_few_slides", counts: { slides: 1, outlineSlides: expect.any(Number), replyChars: expect.any(Number) } });
+    expect(line).not.toContain("SECRET");
+    expect(line).not.toContain("光反应");
+    warn.mockRestore();
+  });
+
   it("refunds when the page cannot be saved, keeping the reason for a missing parent or project", async () => {
     mocks.create.mockRejectedValueOnce(new Error("down"));
     expect((await post(topicBody)).status).toBe(503);

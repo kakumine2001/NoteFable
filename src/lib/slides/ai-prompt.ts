@@ -197,6 +197,18 @@ function withoutRepeatedTitle(lines: string[], title: string) {
 
 // 全部の返事（@@@SLIDE / @@@BODY / @@@IMAGE? / @@@NOTES … @@@END）。コードの囲みの中の印はただの文字。
 // 最後の @@@END が無い（途中で切れた）か、大綱の枚数に足りないときは null。
+// 返答の形の数（ログのため。parseDeckReply が null を返した理由を数で残す）：@@@SLIDE の数と @@@END があったか。
+export function deckReplyShape(raw: string): { slides: number; ended: boolean } {
+  let slides = 0;
+  let ended = false;
+  for (const line of raw.replace(/\r\n?/g, "\n").split("\n")) {
+    const text = line.trim();
+    if (/^@@@SLIDE(?:\s|$)/.test(text)) slides += 1;
+    else if (text === "@@@END") ended = true;
+  }
+  return { slides, ended };
+}
+
 export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { generateImages?: boolean }): DeckReplySlide[] | null {
   const blocks: { title: string; body: string[]; image: string[]; notes: string[] }[] = [];
   let target: string[] | null = null;

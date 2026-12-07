@@ -155,5 +155,13 @@ describe("slidesAdapter", () => {
         operations: [{ ...NULL_OP, op: "update_slide", slideId: "nonexistent", title: "X" }],
       }),
     ).rejects.toThrow(AdapterError);
+
+    // ログのために、何番目の操作で断ったかと種類を持つ（モデルへの文には出さない）。
+    const rejected = await slidesAdapter.edit!.propose(ctx, page, {
+      noteId: "deck1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "update_slide", slideId: slides[1].id, title: "Fine" }, { ...NULL_OP, op: "update_slide", slideId: "nonexistent", title: "X" }],
+    }).catch((error: unknown) => error);
+    expect(rejected).toBeInstanceOf(AdapterError);
+    expect((rejected as AdapterError).meta).toEqual({ code: "slides_edit", opIndex: 1 });
   });
 });

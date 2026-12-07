@@ -642,6 +642,36 @@ describe("page tools", () => {
     });
   });
 
+  describe("logs", () => {
+    it("logs a rejected canvas operation with its tool, kind, op and index but no page text", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const deck = { format: 1, theme: { id: "simple", mode: "light" }, slides: [{ id: "s1", layout: "bullets", elements: [] }] };
+      mocks.findFirst.mockResolvedValue({ id: "deck", kind: "slides", title: "SECRET TITLE", version: 2, blocks: [], updatedAt, canvas: { segments: [] } });
+      mocks.canvas.mockResolvedValue({ data: deck });
+      const nulls = { slideId: null, elementId: null, slideIds: null, afterSlideId: null, atStart: null, ref: null, title: null, body: null, notes: null, layout: null, hidden: null, transition: null, section: null, secondTitle: null, secondBody: null, secondNotes: null, secondLayout: null, themeId: null, themeMode: null, slideLayouts: null };
+      const result = await runPageTool("propose_slides_edit", {
+        noteId: "deck", version: 2, title: null,
+        operations: [{ ...nulls, op: "update_slide", slideId: "s1", body: "SECRET BODY" }, { ...nulls, op: "update_slide", slideId: "missing", title: "SECRET" }],
+      }, ctx);
+      expect(result.isError).toBe(true);
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0])).toEqual({ evt: "page_tool.rejected", tool: "propose_slides_edit", pageKind: "slides", op: "update_slide", opIndex: 1, code: "slides_edit", counts: { operations: 2 } });
+      expect(lines[0]).not.toContain("SECRET");
+      warn.mockRestore();
+    });
+
+    it("logs an unexpected failure with its error type and stack frames, never the message", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      mocks.findFirst.mockRejectedValue(new TypeError("SECRET message"));
+      await expect(runPageTool("read_note", { noteId: "p1", ids: null, fromSlide: null }, ctx)).rejects.toThrow(TypeError);
+      const logged = JSON.parse(String(warn.mock.calls[0][0]));
+      expect(logged).toMatchObject({ evt: "page_tool.failed", tool: "read_note", code: "TypeError", frames: expect.any(Array) });
+      expect(String(warn.mock.calls[0][0])).not.toContain("SECRET");
+      warn.mockRestore();
+    });
+  });
+
   it("returns errors for bad input and unknown tools", async () => {
     expect(await runPageTool("read_note", {}, ctx)).toMatchObject({ isError: true });
     expect(await runPageTool("search_notes", { query: 3 }, ctx)).toMatchObject({ isError: true });

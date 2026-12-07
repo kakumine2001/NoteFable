@@ -19,6 +19,7 @@ import { AdapterError, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type A
 import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
 import { delimitFileContent, delimitPageContent } from "@/lib/page-ai/delimit";
+import { logPageAiEvent, opIndexOf, stackFrames } from "@/lib/page-ai/observability";
 import { adapterFor, allAdapters } from "@/lib/page-ai/registry";
 
 export { blocksToMarkdown, likePattern, MAX_READ_CHARS };
@@ -636,7 +637,38 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
     }
     return { content: `Unknown tool: ${name}`, isError: true, label: msg("Unknown tool") };
   } catch (error) {
+    logToolError(name, value, error);
     if (error instanceof AdapterError) return toolError(error.message, error.label);
     throw error;
+  }
+}
+
+// 断ったこと（AdapterError）・想定外の失敗を、ログに 1 行で残す（observability.ts）。
+// 残すのはツール名・ページの種類・何番目のどの操作か・エラーの種類・配列の長さだけ。ページの文字・引数の中身・エラー文は残さない。
+function logToolError(name: string, value: unknown, error: unknown) {
+  try {
+    const tool = pageToolDefinitions({ vision: true }).find((definition) => definition.name === name);
+    const adapter = allAdapters().find((item) => item.edit?.tool.name === name || item.create?.tool.name === name);
+    const parameters = tool?.parameters as { properties?: Record<string, { items?: { properties?: { op?: { enum?: unknown[] } } } }> } | undefined;
+    const known = parameters?.properties ?? {};
+    const raw = args(value);
+    // 配列の引数（operations・slides・items など）の長さ。名前はツールの定義にあるものだけ。
+    const counts = Object.fromEntries(Object.keys(known).filter((key) => Array.isArray(raw[key])).map((key) => [key, (raw[key] as unknown[]).length]));
+    const opIndex = error instanceof AdapterError ? error.meta?.opIndex : opIndexOf(error);
+    const rawOp = opIndex !== undefined && Array.isArray(raw.operations) ? (raw.operations[opIndex] as { op?: unknown } | undefined)?.op : undefined;
+    const op = typeof rawOp === "string" && known.operations?.items?.properties?.op?.enum?.includes(rawOp) ? rawOp : undefined;
+    const rejected = error instanceof AdapterError;
+    logPageAiEvent({
+      evt: rejected ? "page_tool.rejected" : "page_tool.failed",
+      tool: tool ? name : "unknown",
+      ...(adapter ? { pageKind: adapter.kind } : {}),
+      ...(op ? { op } : {}),
+      ...(opIndex !== undefined ? { opIndex } : {}),
+      code: rejected ? (error.meta?.code ?? "invalid_input") : error instanceof Error ? error.name : typeof error,
+      ...(Object.keys(counts).length ? { counts } : {}),
+      ...(rejected ? {} : { frames: stackFrames(error) }),
+    });
+  } catch {
+    // ログのための処理が失敗しても、ツールの結果は変えない。
   }
 }

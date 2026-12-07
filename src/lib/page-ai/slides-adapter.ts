@@ -3,6 +3,7 @@ import { validateCanvasPage } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
 import { AdapterError, MAX_READ_CHARS, type PageAdapter } from "@/lib/page-ai/adapter";
+import { opIndexOf } from "@/lib/page-ai/observability";
 import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { LAYOUT_IDS, SLIDE_TRANSITIONS } from "@/lib/slides/model";
@@ -201,7 +202,7 @@ export const slidesAdapter: PageAdapter = {
         };
       } catch (error) {
         if (error instanceof SlidesEditError || error instanceof NoteValidationError) {
-          throw new AdapterError(error.message, label);
+          throw new AdapterError(error.message, label, { code: error instanceof SlidesEditError ? "slides_edit" : "validation", opIndex: opIndexOf(error) });
         }
         throw error;
       }
@@ -251,7 +252,7 @@ export const slidesAdapter: PageAdapter = {
         };
       } catch (error) {
         if (error instanceof SlidesEditError || error instanceof NoteValidationError) {
-          throw new AdapterError(error.message, label);
+          throw new AdapterError(error.message, label, { code: error instanceof SlidesEditError ? "slides_edit" : "validation", opIndex: opIndexOf(error) });
         }
         throw error;
       }

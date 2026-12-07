@@ -10,10 +10,11 @@ import { MAX_NOTE_TITLE, NoteValidationError } from "@/lib/note-document";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { pickPageSummary } from "@/lib/note-tree-server";
 import { isRecordId } from "@/lib/page-ai/ids";
+import { logPageAiEvent } from "@/lib/page-ai/observability";
 import { aiRequestPageId, findRequestedPage, isDuplicateCreate } from "@/lib/page-ai/one-shot";
 import { prisma } from "@/lib/prisma";
 import { buildAiDeck, pendingSlideImageTasks } from "@/lib/slides/ai-build";
-import { deckInput, deckInstructions, parseDeckReply } from "@/lib/slides/ai-prompt";
+import { deckInput, deckInstructions, deckReplyShape, parseDeckReply } from "@/lib/slides/ai-prompt";
 import { generateSlidesText, readSlidesMaterial, readSlidesRequest, SLIDES_FAILED, slidesModel } from "@/lib/slides/ai-server";
 import { parseOutline } from "@/lib/slides/ai-wizard";
 import { normalizeDeck } from "@/lib/slides/model";
@@ -89,7 +90,11 @@ export async function POST(request: Request) {
     });
     const slides = reply === null ? null : parseDeckReply(reply, outline, { generateImages });
     if (!slides) {
-      if (reply !== null) console.error("The slides reply did not follow the format");
+      // 返答の形が崩れた：モデル・長さ・印の数だけを残す（返答の文字は残さない）。
+      if (reply !== null) {
+        const shape = deckReplyShape(reply);
+        logPageAiEvent({ evt: "deck_parse.failed", model: model.id, code: shape.ended ? "too_few_slides" : "no_end_marker", counts: { replyChars: reply.length, slides: shape.slides, outlineSlides: outline.slides.length } });
+      }
       await refundUsage(ticket);
       return NextResponse.json({ error: SLIDES_FAILED }, { status: 502 });
     }

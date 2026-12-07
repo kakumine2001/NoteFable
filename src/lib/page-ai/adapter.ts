@@ -86,8 +86,9 @@ export type CreateDraft = {
 };
 
 // モデルが直せる誤り（引数の誤り・番号の範囲外など）。ツールのエラー結果としてモデルに返す。label は途中経過の表示。
+// meta はログのためだけ（observability.ts）：code はエラーの種類、opIndex は何番目の操作で断ったか。モデルへの文には出さない。
 export class AdapterError extends Error {
-  constructor(message: string, readonly label?: string) {
+  constructor(message: string, readonly label?: string, readonly meta?: { code?: string; opIndex?: number }) {
     super(message);
   }
 }

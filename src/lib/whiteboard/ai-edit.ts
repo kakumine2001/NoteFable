@@ -2,6 +2,7 @@ import { convertToExcalidrawElements, setCustomTextMetricsProvider } from "@exca
 import type { ExcalidrawElementSkeleton } from "@excalidraw/element/transform";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
+import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
 import { EDGE_GAP, NUNITO_FONT_FAMILY, randomElementId } from "@/lib/whiteboard/mindmap/elements";
 import { deleteMindmapNodes, mindmapFinder, readMindmapTrees, relayoutMindmaps, type MindmapChange, type SceneElement } from "@/lib/whiteboard/mindmap/editing";
@@ -833,10 +834,20 @@ function syncBoundArrowsFor(elements: WhiteboardElement[], movedIds: ReadonlySet
   }
 }
 
+// 途中で投げたエラーには、何番目の操作だったかをログのために付ける（observability.ts の withOpIndex）。
 export function applyWhiteboardEdits(
   currentData: unknown,
   rawOps: unknown,
   rawNewId: () => string = randomElementId,
+): WhiteboardEditResult {
+  return withOpIndex((at) => applyWhiteboardEditsAt(currentData, rawOps, rawNewId, at));
+}
+
+function applyWhiteboardEditsAt(
+  currentData: unknown,
+  rawOps: unknown,
+  rawNewId: () => string,
+  at: OpCursor,
 ): WhiteboardEditResult {
   if (!Array.isArray(rawOps)) {
     throw new WhiteboardEditError("operations must be an array.");
@@ -908,6 +919,7 @@ export function applyWhiteboardEdits(
   };
 
   for (let i = 0; i < rawOps.length; i++) {
+    at.opIndex = i;
     const raw = rawOps[i];
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       throw new WhiteboardEditError(`Operation #${i + 1} must be an object.`);
@@ -1612,6 +1624,8 @@ export function applyWhiteboardEdits(
 
     throw new WhiteboardEditError(`Operation #${i + 1}: unsupported op "${String((op as { op?: unknown }).op)}".`);
   }
+  // ここから先（配置のやり直し・保存の確認）の失敗は、どの操作のせいとも言えない。
+  at.opIndex = -1;
 
   // Relayout any mindmap trees that had nodes resized or deleted.
   if (relayoutRoots.size) {
