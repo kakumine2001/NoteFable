@@ -1517,3 +1517,69 @@ describe("slide text round trips (read Markdown → edit)", () => {
     expect(literal.type === "text" ? richDocText(literal.doc) : "").toBe("Price $5 *");
   });
 });
+
+describe("slides op contract (unused fields, op index, small ops)", () => {
+  it("names the failing operation and its slide in the error", () => {
+    expect(() => applySlidesEdits(sampleDeck(), [
+      op({ op: "update_slide", slideId: "slide_goals", notes: "ok" }),
+      op({ op: "update_slide", slideId: "slide_timeline", title: "x".repeat(201) }),
+    ])).toThrow("operations[1] (update_slide slide_timeline): title must be at most 200 characters.");
+  });
+
+  it("treats set_layout with a title or body as update_slide instead of dropping them", () => {
+    const res = applySlidesEdits(sampleDeck(), [op({ op: "set_layout", slideId: "slide_goals", layout: "twoColumn", title: "Pros and cons", body: "- Fast\n- Cheap\n- Risky\n- New", notes: "" })]);
+    const slide = res.deck.slides.find((s) => s.id === "slide_goals")!;
+    expect(slide.layout).toBe("twoColumn");
+    const text = slide.elements.map((el) => (el.type === "text" ? richDocText(el.doc) : "")).join("\n");
+    expect(text).toContain("Pros and cons");
+    expect(text).toContain("Risky");
+    // 空の notes は消す指示と取らない。
+    expect(slide.notes).toBe("Highlight latency improvements.");
+  });
+
+  it("rejects content in fields an operation would ignore, but accepts empty fillers", () => {
+    expect(() => applySlidesEdits(sampleDeck(), [op({ op: "delete_slides", slideIds: ["slide_goals"], title: "New title" })]))
+      .toThrow("operations[0] (delete_slides): delete_slides does not use title; pass null for them");
+    expect(() => applySlidesEdits(sampleDeck(), [op({ op: "add_slide", title: "A", secondBody: "B" })]))
+      .toThrow("only split_slide uses the second* fields");
+    expect(() => applySlidesEdits(sampleDeck(), [op({ op: "reorder_slides", slideIds: ["slide_timeline"], atStart: true, title: "", notes: "", slideLayouts: [], transition: "none" })])).not.toThrow();
+  });
+
+  it("applies notes, hidden and section given with update_element and merge_slides", () => {
+    const deck = sampleDeck();
+    const body = deck.slides[1].elements.find((el) => el.type === "text" && el.role === "body")!;
+    const res = applySlidesEdits(deck, [op({ op: "update_element", slideId: "slide_goals", elementId: body.id, body: "- Ship v3", notes: "New notes", hidden: true, section: "Goals" })]);
+    const slide = res.deck.slides[1];
+    expect(slide.notes).toBe("New notes");
+    expect(slide.hidden).toBe(true);
+    expect(slide.section).toBe("Goals");
+    const merged = applySlidesEdits(sampleDeck(), [op({ op: "merge_slides", slideIds: ["slide_goals", "slide_timeline"], transition: "fade", section: "Plan" })]);
+    expect(merged.deck.slides[1]).toMatchObject({ id: "slide_goals", transition: "fade", section: "Plan" });
+  });
+
+  it("removes a section break with section \"\"", () => {
+    const res = applySlidesEdits(sampleDeck(), [op({ op: "update_slide", slideId: "slide_timeline", section: "" })]);
+    const slide = res.deck.slides.find((s) => s.id === "slide_timeline")!;
+    expect(slide.section).toBeUndefined();
+    expect(res.changes[0].after).toContain("section break removed");
+  });
+
+  it("duplicates a slide with fresh IDs right after it, and supports refs", () => {
+    const deck = sampleDeck();
+    const res = applySlidesEdits(deck, [
+      op({ op: "duplicate_slide", slideId: "slide_timeline", ref: "copy" }),
+      op({ op: "update_slide", slideId: "copy", title: "Timeline (copy)" }),
+    ]);
+    const index = res.deck.slides.findIndex((s) => s.id === "slide_timeline");
+    const copy = res.deck.slides[index + 1];
+    expect(copy.id).not.toBe("slide_timeline");
+    expect(copy.section).toBeUndefined();
+    expect(copy.notes).toBe("Discuss launch milestones.");
+    const originalIds = new Set(res.deck.slides[index].elements.map((el) => el.id));
+    expect(copy.elements.every((el) => !originalIds.has(el.id))).toBe(true);
+    expect(copy.elements.some((el) => el.type === "text" && richDocText(el.doc) === "Timeline (copy)")).toBe(true);
+    expect(res.changes[0]).toMatchObject({ op: "add", target: { type: "slide", number: index + 2 } });
+    const atStart = applySlidesEdits(deck, [op({ op: "duplicate_slide", slideId: "slide_timeline", atStart: true })]);
+    expect(atStart.deck.slides[0].notes).toBe("Discuss launch milestones.");
+  });
+});

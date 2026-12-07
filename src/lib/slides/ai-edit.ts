@@ -37,7 +37,7 @@ import {
   type WhiteboardElement,
 } from "@/lib/slides/model";
 import { blocksHaveVisibleContent, noteInlineToRich, noteToDeckResult } from "@/lib/slides/note-to-deck";
-import { deleteSlides } from "@/lib/slides/ops";
+import { cloneSlide, deleteSlides } from "@/lib/slides/ops";
 import {
   isRichDocEmpty,
   normalizeRichDoc,
@@ -351,7 +351,9 @@ function applyMetadata(
     }
   }
   if (meta.section !== undefined && meta.section !== null) {
-    out.section = meta.section;
+    // 空の section は章の区切りを外す（この枚は前の章に続く）。名前の無い区切りを作る指示とは取らない。
+    if (meta.section) out.section = meta.section;
+    else out = stripSection(out);
   }
   return out;
 }
@@ -1923,9 +1925,78 @@ function validateAnchorArgs(afterRaw: string | null, atStart: boolean | null): {
   return { afterRaw, atStart: atStart === true };
 }
 
+// 各操作が読む中身の欄（ID・位置の欄は数えない）。ここに無い欄に中身があれば、黙って捨てずに断る。
+const CONTENT_FIELDS = [
+  "title", "body", "notes", "layout", "transition", "section",
+  "secondTitle", "secondBody", "secondNotes", "secondLayout", "themeId", "themeMode", "slideLayouts",
+] as const;
+const OP_CONTENT_FIELDS: Record<string, readonly string[]> = {
+  update_slide: ["title", "body", "notes", "layout", "transition", "section"],
+  update_element: ["body", "notes", "transition", "section"],
+  delete_element: [],
+  set_layout: ["layout"],
+  split_slide: ["title", "body", "notes", "layout", "secondTitle", "secondBody", "secondNotes", "secondLayout"],
+  merge_slides: ["title", "body", "notes", "layout", "transition", "section"],
+  add_slide: ["title", "body", "notes", "layout", "transition", "section"],
+  duplicate_slide: [],
+  delete_slides: [],
+  reorder_slides: [],
+  restyle_deck: ["themeId", "themeMode", "slideLayouts"],
+};
+
+// strict のスキーマでは、使わない欄に null の代わりに ""・"none"・[] を入れるモデルがある。それは中身と見なさない。
+function hasContent(field: string, value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "string") return field === "transition" ? value !== "none" && value.trim() !== "" : value.trim() !== "";
+  return true;
+}
+
+// set_layout に題名か本文があれば、版式ごと書き換える update_slide として扱う（空の notes / section は消す指示と取らない）。
+function routeSlidesOp(rawOp: Record<string, unknown> & { op: string }): Record<string, unknown> & { op: string } {
+  if (rawOp.op !== "set_layout" || !(hasContent("title", rawOp.title) || hasContent("body", rawOp.body))) return rawOp;
+  return {
+    ...rawOp,
+    op: "update_slide",
+    notes: hasContent("notes", rawOp.notes) ? rawOp.notes : null,
+    section: hasContent("section", rawOp.section) ? rawOp.section : null,
+  };
+}
+
+function ignoredFieldHint(op: string, fields: readonly string[]): string {
+  if (fields.some((field) => field.startsWith("second"))) return "only split_slide uses the second* fields";
+  if (fields.some((field) => field === "themeId" || field === "themeMode" || field === "slideLayouts")) return "only restyle_deck uses themeId, themeMode and slideLayouts";
+  if (op === "update_element") return "update_element rewrites one element's text from body; use update_slide to change the slide title or layout";
+  return "use update_slide to change an existing slide's title, body, notes, layout, transition or section";
+}
+
+function assertNoIgnoredFields(rawOp: Record<string, unknown> & { op: string }) {
+  const used = OP_CONTENT_FIELDS[rawOp.op];
+  if (!used) return;
+  const ignored = CONTENT_FIELDS.filter((field) => !used.includes(field) && hasContent(field, rawOp[field]));
+  if (ignored.length) {
+    throw new SlidesEditError(`${rawOp.op} does not use ${ignored.join(", ")}; pass null for them (${ignoredFieldHint(rawOp.op, ignored)}).`);
+  }
+}
+
+// 失敗した操作の位置・種類・対象のスライドを、モデルに返すエラー文の先頭に付ける（何番目を直せばよいか分かるように）。
+function withOpContext(error: unknown, rawOperations: unknown, opIndex: number): unknown {
+  if (!(error instanceof SlidesEditError) || opIndex < 0 || error.message.startsWith("operations[") || !Array.isArray(rawOperations)) return error;
+  const rawOp = rawOperations[opIndex];
+  const op = isObject(rawOp) && typeof rawOp.op === "string" ? oneLine(rawOp.op).slice(0, 40) : "?";
+  const slideId = isObject(rawOp) && typeof rawOp.slideId === "string" && rawOp.slideId.trim() ? ` ${oneLine(rawOp.slideId).slice(0, 80)}` : "";
+  return new SlidesEditError(`operations[${opIndex}] (${op}${slideId}): ${error.message}`);
+}
+
 // 途中で投げたエラーには、何番目の操作だったかをログのために付ける（observability.ts の withOpIndex）。
 export function applySlidesEdits(rawData: unknown, rawOperations: unknown): SlidesEditResult {
-  return withOpIndex((at) => applySlidesEditsAt(rawData, rawOperations, at));
+  return withOpIndex((at) => {
+    try {
+      return applySlidesEditsAt(rawData, rawOperations, at);
+    } catch (error) {
+      throw withOpContext(error, rawOperations, at.opIndex);
+    }
+  });
 }
 
 function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCursor): SlidesEditResult {
@@ -1969,10 +2040,13 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
 
   for (let opIndex = 0; opIndex < rawOperations.length; opIndex++) {
     at.opIndex = opIndex;
-    const rawOp = rawOperations[opIndex];
-    if (!isObject(rawOp) || typeof rawOp.op !== "string") {
+    const givenOp = rawOperations[opIndex];
+    if (!isObject(givenOp) || typeof givenOp.op !== "string") {
       throw new SlidesEditError(`operations[${opIndex}] must be an object with an op string.`);
     }
+    // 操作が使わない中身の欄を黙って捨てない：set_layout に題名・本文があれば update_slide として扱い、ほかは断る。
+    const rawOp = routeSlidesOp(givenOp as Record<string, unknown> & { op: string });
+    assertNoIgnoredFields(rawOp);
     if (rawOp.op === "restyle_deck") restyleOpCount++;
     else allOpsAreRestyle = false;
 
@@ -2032,7 +2106,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         if (layout && beforeSlide.layout !== updated.layout) metaNotes.push(`layout: ${updated.layout}`);
         if (hidden !== null && Boolean(beforeSlide.hidden) !== Boolean(updated.hidden)) metaNotes.push(updated.hidden ? "hidden" : "visible");
         if (transition !== null && (beforeSlide.transition ?? "none") !== (updated.transition ?? "none")) metaNotes.push(`transition: ${updated.transition ?? "none"}`);
-        if (section !== null && beforeSlide.section !== updated.section) metaNotes.push(`section: ${updated.section || "(unnamed)"}`);
+        if (section !== null && beforeSlide.section !== updated.section) metaNotes.push(updated.section === undefined ? "section break removed" : `section: ${updated.section || "(unnamed)"}`);
         const afterText = metaNotes.length ? `${slideSummary(updated)}\n[${metaNotes.join(", ")}]` : slideSummary(updated);
 
         changes.push({
@@ -2107,12 +2181,19 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           }
         }
 
+        // 同じ操作に添えたスライドの発表者ノート・表示・切り替え・章名も反映する（空の notes / section は「使わない」と取る）。
+        const metaNotes = hasContent("notes", rawOp.notes) ? validateNotes(asOptionalString(rawOp.notes, "notes")) : null;
+        const metaHidden = asOptionalBoolean(rawOp.hidden, "hidden");
+        const metaTransition = asOptionalTransition(rawOp.transition);
+        const metaSection = hasContent("section", rawOp.section) ? validateSectionText(asOptionalString(rawOp.section, "section")) : null;
+        exemptSlide(slideId, { notes: metaNotes !== null, section: metaSection !== null });
+
         const beforeText = richDocText(targetEl.doc).trim() || `(${targetEl.type})`;
         const afterText = richDocText(nextDoc).trim() || "(empty)";
-        const updatedSlide: Slide = {
+        const updatedSlide: Slide = applyMetadata({
           ...beforeSlide,
           elements: beforeSlide.elements.map((el) => (el.id === elementId ? updatedEl : el)),
-        };
+        }, { notes: metaNotes, hidden: metaHidden, transition: metaTransition, section: metaSection });
         deck = { ...deck, slides: deck.slides.map((s, i) => (i === idx ? updatedSlide : s)) };
         addFocus(updatedSlide.id);
         changes.push({
@@ -2299,6 +2380,10 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         const requestedNotes = validateNotes(asOptionalString(rawOp.notes, "notes"));
         const requestedLayout = asOptionalLayout(rawOp.layout);
         const effectiveLayout = requestedLayout ?? (primaryTarget.slide.layout === "blank" ? null : primaryTarget.slide.layout);
+        // 統合したスライドの表示・切り替え・章名（指定が無ければ先頭のスライドのもの）。
+        const requestedHidden = asOptionalBoolean(rawOp.hidden, "hidden");
+        const requestedTransition = asOptionalTransition(rawOp.transition);
+        const requestedSection = hasContent("section", rawOp.section) ? validateSectionText(asOptionalString(rawOp.section, "section")) : null;
 
         for (const entry of orderedTargets) {
           const initLayout = initialLayoutById.get(entry.id);
@@ -2306,6 +2391,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           const isPrimary = entry.id === primaryTarget.id;
           exemptSlide(entry.id, {
             notes: requestedNotes !== null,
+            section: requestedSection !== null,
             bodyElements: requestedBody !== null,
             freeText: requestedBody !== null,
             tables: requestedBody !== null,
@@ -2341,9 +2427,9 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
               body: requestedBody,
               notes: mergedNotes,
               layout: effectiveLayout,
-              section: primaryTarget.slide.section ?? null,
-              hidden: primaryTarget.slide.hidden ?? null,
-              transition: primaryTarget.slide.transition ?? null,
+              section: requestedSection ?? primaryTarget.slide.section ?? null,
+              hidden: requestedHidden ?? primaryTarget.slide.hidden ?? null,
+              transition: requestedTransition ?? primaryTarget.slide.transition ?? null,
             },
             deck.theme,
           )
@@ -2355,9 +2441,9 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
               bodyBlocks: combined.bodyBlocks,
               notes: mergedNotes,
               layout: effectiveLayout,
-              section: primaryTarget.slide.section ?? null,
-              hidden: primaryTarget.slide.hidden ?? null,
-              transition: primaryTarget.slide.transition ?? null,
+              section: requestedSection ?? primaryTarget.slide.section ?? null,
+              hidden: requestedHidden ?? primaryTarget.slide.hidden ?? null,
+              transition: requestedTransition ?? primaryTarget.slide.transition ?? null,
             },
             deck.theme,
           );
@@ -2453,6 +2539,36 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
             target: { type: "slide", number: insertAt + offset + 1 },
             after: slideSummary(slide),
           });
+        });
+        break;
+      }
+
+      case "duplicate_slide": {
+        // エディターの「複製」と同じ：要素ごと写して新しい ID を付け、章の区切りは写さない。既定は元のすぐ後ろ。
+        const slideId = resolveSlideId(asOptionalString(rawOp.slideId, "slideId"), deck, refs, "slideId");
+        const idx = findSlideIndexOrThrow(deck, slideId);
+        const { afterRaw, atStart } = validateAnchorArgs(
+          asOptionalString(rawOp.afterSlideId, "afterSlideId"),
+          asOptionalBoolean(rawOp.atStart, "atStart"),
+        );
+        const ref = asOptionalString(rawOp.ref, "ref");
+        if (deck.slides.length + 1 > MAX_SLIDES) {
+          throw new SlidesEditError(`Slide deck exceeds the maximum of ${MAX_SLIDES} slides.`);
+        }
+        const copy = stripSection(cloneSlide(deck.slides[idx]));
+        const insertAt = afterRaw !== null
+          ? findSlideIndexOrThrow(deck, resolveSlideId(afterRaw, deck, refs, "afterSlideId")) + 1
+          : atStart ? 0 : idx + 1;
+        registerRef(refs, knownSlideIds, ref, copy.id);
+        const nextSlides = [...deck.slides];
+        nextSlides.splice(insertAt, 0, copy);
+        deck = { ...deck, slides: nextSlides };
+        addFocus(copy.id);
+        changes.push({
+          op: "add",
+          block: 0,
+          target: { type: "slide", number: insertAt + 1 },
+          after: slideSummary(copy),
         });
         break;
       }
