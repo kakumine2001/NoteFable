@@ -324,4 +324,35 @@ describe("slides engine: images", () => {
     expect(added.flatMap((slide) => slide.elements).some((el) => el.type === "image" && el.src === IMAGE_SRC)).toBe(true);
     expect(allText(added)).not.toContain("Sales chart](");
   });
+
+  it("keeps a chat image whose caption has parentheses, after an inline triple-backtick line, and leaves look-alike marks as text", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [createSlide("title", { title: "Deck" })] });
+    for (const body of [
+      `Sales grew.\n\n![Revenue (Q4)](${IMAGE_SRC})`,
+      `\`\`\`x\`\`\` is inline code.\n\n![Sales](${IMAGE_SRC})`,
+      `NFSLIDEIMAGE99X\n\nNFSLIDEIMAGE0X\n\n![Sales](${IMAGE_SRC})`,
+    ]) {
+      const added = applySlidesEdits(deck, [op({ op: "add_slide", title: "Chart", body })]).deck.slides.slice(1);
+      expect(added.flatMap((slide) => slide.elements).filter((el) => el.type === "image" && el.src === IMAGE_SRC)).toHaveLength(1);
+      if (body.startsWith("NFSLIDEIMAGE")) expect(allText(added)).toMatch(/NFSLIDEIMAGE99X[\s\S]*NFSLIDEIMAGE0X/);
+    }
+  });
+
+  it("does not lay title or body text over a chat image added to a slide whose layout has no image area", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide("bullets", { title: "Why", body: "Fast\nSimple" }), id: "w" }] });
+    const body = `- Fast\n- Simple\n\n![Chart](${IMAGE_SRC})`;
+    // 版式を指定しなければ（元の版式は「できれば」）、画像の版式で組む。
+    const slide = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "w", body })]).deck.slides[0];
+    expect(slide.layout).toBe("imageText");
+    const image = slide.elements.find((el): el is ImageElement => el.type === "image" && el.src === IMAGE_SRC)!;
+    const covering = slide.elements.filter((el) => el.type === "text" && richDocText(el.doc).trim()
+      && el.x < image.x + image.w && image.x < el.x + el.w && el.y < image.y + image.h && image.y < el.y + el.h);
+    expect(covering).toEqual([]);
+    // 画像の置き場所の無い版式を指定したら、画像を文字の下に入れずに断る。
+    for (const layout of ["bullets", "twoColumn"]) {
+      expect(() => applySlidesEdits(deck, [op({ op: "update_slide", slideId: "w", layout, body })])).toThrow(/has no image area/);
+    }
+    expect(() => applySlidesEdits(deck, [op({ op: "split_slide", slideId: "w", layout: "bullets", body, secondTitle: "More", secondBody: "- More" })])).toThrow(/has no image area/);
+    expect(() => applySlidesEdits(deck, [op({ op: "add_slide", layout: "twoColumn", title: "Pic", body })])).toThrow(/has no image area/);
+  });
 });

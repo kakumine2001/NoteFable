@@ -237,31 +237,39 @@ function sanitizeBodyBlocks(blocks: Block[]): NoteRawBlock[] {
 }
 
 // 1 行まるごとの自分のファイルの画像（コードの囲みの外）。prepareNoteMarkdown は画像をリンクにするか落とすので、先に印に置き換えて守る。
-const NOTE_IMAGE_LINE = /^[ \t]*(!\[[^\]\n]*\]\(\/api\/pages\/files\?[^\s)]*\))[ \t]*$/;
-const FENCE_LINE = /^\s*(`{3,}|~{3,})/;
+// URL は直接取り出す（説明に「(」があっても URL を取り違えない。URL の括弧は noteFileUrl が %28/%29 にしている）。
+const NOTE_IMAGE_LINE = /^[ \t]*(!\[[^\]\n]*\]\((\/api\/pages\/files\?[^\s)]*)\))[ \t]*$/;
+// コードの囲みを開く行（ai-prompt.ts の openFence と同じ：箇条書きの行で開くものも数え、``` の後ろに ` がある行は同じ行で閉じるインラインのコード）。
+const FENCE_LINE = /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})(.*)$/;
 
 // スライドの本文 Markdown をブロックにする。画像は自分のファイルの画像の行だけを残し、ほかの画像は落とす。
 function parseBodyMarkdown(body: string): NoteRawBlock[] {
   const images: string[] = [];
+  // 印には毎回ちがう文字を混ぜる（本文に元からある NFSLIDEIMAGE0X のような文字を画像に取り違えない）。
+  const mark = `NFSLIDEIMAGE${newId()}N`;
   let fence: string | null = null;
   const lines = body.replace(/\r\n?/g, "\n").split("\n").map((line) => {
-    const opening = FENCE_LINE.exec(line);
     if (fence) {
-      if (opening && opening[1][0] === fence[0] && opening[1].length >= fence.length && !line.trim().slice(opening[1].length).trim()) fence = null;
+      const text = line.trim();
+      if (text.length >= fence.length && [...text].every((char) => char === fence![0])) fence = null;
       return line;
     }
-    if (opening) { fence = opening[1]; return line; }
+    const opening = FENCE_LINE.exec(line);
+    if (opening && !(opening[1][0] === "`" && opening[2].includes("`"))) { fence = opening[1]; return line; }
     const match = NOTE_IMAGE_LINE.exec(line);
-    if (!match || !safeImageSrc(/\((.*)\)$/.exec(match[1])?.[1])) return line;
+    if (!match || !safeImageSrc(match[2])) return line;
     images.push(match[1]);
-    return `\nNFSLIDEIMAGE${images.length - 1}X\n`;
+    return `\n${mark}${images.length - 1}X\n`;
   });
   const blocks = markdownToBlocks(prepareNoteMarkdown(lines.join("\n"), { dropImages: true }));
   if (!images.length) return sanitizeBodyBlocks(blocks);
   const restore = (list: Block[]): Block[] => list.flatMap((block) => {
     const content = Array.isArray(block.content) ? block.content as { type?: string; text?: string }[] : [];
-    const token = block.type === "paragraph" && content.length === 1 && content[0].type === "text" ? /^NFSLIDEIMAGE(\d+)X$/.exec(content[0].text?.trim() ?? "") : null;
-    if (token) return markdownToBlocks(images[Number(token[1])]).filter((parsed) => parsed.type === "image");
+    const text = block.type === "paragraph" && content.length === 1 && content[0].type === "text" ? content[0].text?.trim() ?? "" : "";
+    const token = text.startsWith(mark) ? /^(\d+)X$/.exec(text.slice(mark.length)) : null;
+    // 守った画像の番号のときだけ戻す（範囲外の番号で落ちない）。
+    const image = token ? images[Number(token[1])] : undefined;
+    if (image !== undefined) return markdownToBlocks(image).filter((parsed) => parsed.type === "image");
     return [{ ...block, children: restore(block.children) }];
   });
   return sanitizeBodyBlocks(restore(blocks));
@@ -533,7 +541,37 @@ function placeBuiltInLayout(first: Slide, layout: LayoutId): { slide: Slide; ove
   }
   const problems = slideFitProblems(source, placed);
   if (problems.length) throw new SlideFitError(newSlideMisfit(layout, describeFitProblems(problems)));
+  const covered = coveredImage(placed, layout);
+  if (covered) throw new SlideFitError(imageAreaMisfit(layout, covered));
   return { slide: placed, overflow };
+}
+
+// 本文の画像（チャットの画像）を、画像の置き場所の無い版式へ移すと、広がった題名・本文の下に画像が残る。
+// slideFitProblems は画像を見ないので、作った 1 枚の画像と文字の枠の重なりをここで確かめる（画像の版式は画像を置き場所へ移すので見ない）。
+// 中身の範囲ではなく枠で見る（短い行でも、枠が画像の上に広がっていれば書き足した文字が画像の上に出る）。
+// keptIds は元のスライドにあった要素（背景として置いた画像などは、これまでどおり重なりに数えない）。
+function coveredImage(slide: Slide, layout: LayoutId, keptIds?: ReadonlySet<string>): string | null {
+  if (IMAGE_LAYOUTS.has(layout)) return null;
+  const texts = slide.elements.filter(isContentElement);
+  for (const image of slide.elements) {
+    if (image.type !== "image" || !image.src || keptIds?.has(image.id)) continue;
+    const text = texts.find((el) => boxesOverlap(el, image));
+    if (text) return `the image (${image.id}) would be covered by ${text.role ? `the ${text.role} (${text.id})` : `text box ${text.id}`}`;
+  }
+  return null;
+}
+
+function imageAreaMisfit(layout: LayoutId, covered: string): string {
+  return `Layout "${layout}" has no image area, so ${covered}. Use layout "imageText" or null for a slide with an image, or put the image on its own slide.`;
+}
+
+// 版式を指定した本文の更新（update_slide・split_slide の 1 枚目）で、作り直したスライドを指定の版式に入れる。
+// 本文で足した画像（チャットの画像）が、画像の置き場所の無い版式の文字の下に入るなら断る。
+function layoutUpdatedSlideChecked(before: Slide, slide: Slide, layout: LayoutId, theme: DeckTheme): Slide {
+  const next = layoutSlideChecked(slide, layout, theme);
+  const covered = coveredImage(next, layout, new Set(before.elements.map((el) => el.id)));
+  if (covered) throw new SlidesEditError(imageAreaMisfit(layout, covered));
+  return next;
 }
 
 // 画像の置き場所に、まだ作っていない画像の説明（pendingImagePrompt）を入れる。画像はエディターの帯で利用者が「Resume」を押したときに作る（その時に画像の回数を使う）。
@@ -2254,7 +2292,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         }
         let updated = applyMetadata(primary, { notes, hidden, transition, section });
         if (imageLayout && updated.layout !== imageLayout) {
-          updated = layoutSlideChecked(updated, imageLayout, deck.theme);
+          updated = layoutUpdatedSlideChecked(beforeSlide, updated, imageLayout, deck.theme);
         } else if (updated.layout === "twoColumn" && body !== null && continuations.length === 0) {
           updated = splitBodyIntoTwoColumns(updated);
         }
@@ -2510,7 +2548,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         );
         let firstSlide = applyMetadata(firstUpdate.primary, { notes: effectiveFirstNotes });
         if (firstLayout && firstSlide.layout !== firstLayout) {
-          firstSlide = layoutSlideChecked(firstSlide, firstLayout, deck.theme);
+          firstSlide = layoutUpdatedSlideChecked(beforeSlide, firstSlide, firstLayout, deck.theme);
         } else if (firstSlide.layout === "twoColumn" && firstUpdate.continuations.length === 0) {
           firstSlide = splitBodyIntoTwoColumns(firstSlide);
         }
