@@ -202,6 +202,18 @@ export function retryableActivityId(event: UpstreamEvent & Record<string, unknow
   return activity?.type === "thought" || activity?.type === "web" ? activity.id : null;
 }
 
+// 推論・検索の上流イベントの ID に、ラウンドと試行ごとの印（scope）を付けたものを返す。対象外ならそのまま返す。
+// 上流が item_id を省いたり（DeepSeek の推論本文は "reasoning:0" に落ちる）使い回したりしても、前のラウンドの推論に
+// 続けて表示したり、送り直しのときに前のラウンドで保存する分まで外したりしないように。同じ試行の中では ID は変わらない。
+export function scopeActivityEvent<T extends UpstreamEvent & Record<string, unknown>>(event: T, scope: string): T {
+  const activity = parseActivityEvent(event);
+  if (activity?.type === "thought") {
+    return { ...event, item_id: `${scope}:${typeof event.item_id === "string" ? event.item_id : "reasoning"}` };
+  }
+  if (activity?.type === "web") return { ...event, item: { ...event.item, id: `${scope}:${activity.id}` } };
+  return event;
+}
+
 // DISCARD_ACTIVITY_EVENT を受けて、指定された推論・検索のステップを除く。対象外のイベントなら null。
 export function discardActivitySteps(steps: ActivityStep[], event: { type?: unknown; ids?: unknown } | null): ActivityStep[] | null {
   if (event?.type !== DISCARD_ACTIVITY_EVENT) return null;

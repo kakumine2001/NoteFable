@@ -3,7 +3,7 @@ import {
   toResponsesToolOutput, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { closeQuietly, consumeSseData } from "@/lib/sse";
-import { DISCARD_ACTIVITY_EVENT, retryableActivityId } from "@/lib/chat-activity";
+import { DISCARD_ACTIVITY_EVENT, retryableActivityId, scopeActivityEvent } from "@/lib/chat-activity";
 import { msg } from "@/lib/i18n/translate";
 import { addResponsesUsage, failureKind, noteRequestId, type AnswerStats } from "@/lib/answer-stats";
 import {
@@ -111,9 +111,12 @@ export async function createResponsesToolStream({
                   separateNextText = false;
                   answered = true;
                 }
-                const activityId = retryableActivityId(event as Parameters<typeof retryableActivityId>[0]);
+                // 推論・検索の ID はラウンドと試行ごとに分ける（送り直しで外すのを、この試行の分だけにするため）。
+                const activity = event as Parameters<typeof scopeActivityEvent>[0];
+                const scoped = scopeActivityEvent(activity, `${round}-${roundRetries}`);
+                const activityId = retryableActivityId(scoped);
                 if (activityId) shown.add(activityId);
-                controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
+                controller.enqueue(encoder.encode(`data: ${scoped === activity ? payload : JSON.stringify(scoped)}\n\n`));
               }
             };
             try {

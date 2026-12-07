@@ -133,7 +133,7 @@ describe("DeepSeek chat response boundary", () => {
     expect(historyQuery()).not.toHaveProperty("take");
     const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
     expect(JSON.parse(saved.activity)).toEqual([
-      { id: "ws_ds_1", kind: "web", status: "done",
+      { id: "0-0:ws_ds_1", kind: "web", status: "done",
         action: { kind: "search", queries: ["Apple Watch 中国語 入力"], sources: ["https://support.apple.com/zh-cn"] } },
     ]);
   });
@@ -171,7 +171,8 @@ describe("DeepSeek chat response boundary", () => {
     const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
     expect(JSON.parse(saved.activity)).toEqual([
       // 何も見せないまま切れたラウンドは 2 回まで送り直す。送り直す前の試行の推論は保存しないので、最後の試行の分だけが残る。
-      { id: "r1:0", kind: "thought", text: "考え中" },
+      // 途中経過の ID はラウンドと試行ごとに分ける（ここは 0 ラウンド目の 3 回目の試行）。
+      { id: "0-2:r1:0", kind: "thought", text: "考え中" },
       // それでも切れたら、接続の途切れとして伝える。
       { id: "request-failure", kind: "failure", offset: 0, detail: UPSTREAM_ERROR_SENTENCES.network },
     ]);
@@ -324,17 +325,17 @@ describe("OpenAI web search", () => {
     expect(body.reasoning).toEqual({ effort: "high", summary: "auto" });
     expect(body.include).toEqual(["reasoning.encrypted_content", "web_search_call.action.sources"]);
     expect(events.filter((event) => typeof event !== "string").map((event) => event.activity)).toEqual([
-      { type: "thought", id: "rs_1:0", delta: "**Checking**" },
-      { type: "web", id: "ws_1", status: "running" },
-      { type: "web", id: "ws_1", status: "done",
+      { type: "thought", id: "0-0:rs_1:0", delta: "**Checking**" },
+      { type: "web", id: "0-0:ws_1", status: "running" },
+      { type: "web", id: "0-0:ws_1", status: "done",
         action: { kind: "search", queries: ["next 16"], sources: ["https://nextjs.org/blog/next-16"] } },
     ]);
     const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
     expect(saved.content).toBe("回答");
     // 途中経過は回答と一緒に保存し、再読み込み後も見られるようにする。
     expect(JSON.parse(saved.activity)).toEqual([
-      { id: "rs_1:0", kind: "thought", text: "**Checking**" },
-      { id: "ws_1", kind: "web", status: "done",
+      { id: "0-0:rs_1:0", kind: "thought", text: "**Checking**" },
+      { id: "0-0:ws_1", kind: "web", status: "done",
         action: { kind: "search", queries: ["next 16"], sources: ["https://nextjs.org/blog/next-16"] } },
     ]);
     expect(saved.thinkingMs).toEqual(expect.any(Number));
@@ -368,7 +369,7 @@ describe("OpenAI web search", () => {
     expect(raw).not.toContain("notefable.discard_activity");
     const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
     expect(saved.content).toBe("回答");
-    expect(JSON.parse(saved.activity).map((step: { id: string }) => step.id)).toEqual(["rs_2:0", "ws_2"]);
+    expect(JSON.parse(saved.activity).map((step: { id: string }) => step.id)).toEqual(["0-1:rs_2:0", "0-1:ws_2"]);
   });
 
   it("does not save the failed try's reasoning when the reader leaves while the round waits to be sent again", async () => {
