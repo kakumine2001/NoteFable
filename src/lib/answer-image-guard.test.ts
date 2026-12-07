@@ -1,4 +1,10 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import { describe, expect, it } from "vitest";
+import { prepareMath } from "@/lib/math-markdown";
 import { AnswerImageGuard, isAllowedAnswerImageUrl, rewriteAnswerImages } from "./answer-image-guard";
 
 // 1 文字ずつ流したときと、あらゆる 2 分割で流したときの結果。どれも一度に流したときと同じでなければならない。
@@ -28,11 +34,49 @@ describe("AnswerImageGuard", () => {
 
   it.each([
     "![chart](/api/attachments/abc/image)",
-    '![chart](/api/proposals/p1/image "preview")',
+    '![chart](/api/proposals/p1/image?change=0&side=after "preview")',
+    "![x](/api/pages/files?key=note-files%2Fu1%2F00000000-0000-4000-8000-000000000001.png&name=ai-image.png)",
+  ])("keeps the app's own read-only images: %s", (text) => {
+    expect(streamed(text)).toEqual([text]);
+  });
+
+  it.each([
     "![x](data:image/png;base64,AAAA)",
     "![x](blob:https://notefable.app/1234)",
-  ])("keeps same-site, data and blob images: %s", (text) => {
-    expect(streamed(text)).toEqual([text]);
+    "![x](/api/auth/apple/start)",
+    "![x](/api/search?q=secret)",
+  ])("rewrites data, blob and other app routes: %s", (text) => {
+    expect(streamed(text)).toEqual([text.slice(1)]);
+  });
+
+  // Markdown（GFM と数式）が実際に描く画像。書き換えたあとの本文に、外のサイトの画像が 1 つも残らないこと。
+  function renderedImages(markdown: string) {
+    return [false, true].flatMap((math) => {
+      const html = renderToStaticMarkup(createElement(
+        ReactMarkdown,
+        { remarkPlugins: math ? [remarkGfm, remarkMath] : [remarkGfm], skipHtml: true },
+        math ? prepareMath(markdown).text : markdown,
+      ));
+      return [...html.matchAll(/<img[^>]*src="([^"]*)"/g)].map((match) => match[1]);
+    });
+  }
+
+  it.each([
+    ["an escaped ] in the alt text", "![a\\](/api/attachments/x/image)](https://evil.example/p.png?d=S)"],
+    ["a line that looks like HTML before a comment", "<x> text\n<!-- a\n\n```\n-->\n![x](https://evil.example/p)\n```"],
+    ["a closing fence that is not one", "```\nx\n      ```\n```\n![x](https://evil.example/p)\n```"],
+    ["an indented opening fence", " ```\nx\n```\n![x](https://evil.example/p)\n```"],
+    ["a single-line $$ block", "$$x$$\n```\n$$\n![x](https://evil.example/a)\n```\n![x](https://evil.example/p)\n```"],
+    ["a blank-looking line with a no-break space", "<div>\n \n```\n</div>\n\n![x](https://evil.example/p)\n```"],
+    ["\\( math around a backtick", "\\(a`b\\) ![i](https://evil.example/p) `"],
+    ["an autolink around a backtick", "see https://a.example/`x ![i](https://evil.example/p) `"],
+    ["a code span split by a table pipe", "`a|b` ![i](https://evil.example/p) `c`"],
+    ["a code span over two lines", "`a\nb` ![i](https://evil.example/p) `c`"],
+    ["carriage returns", "```\ncode\r```\r![x](https://evil.example/p)\n```\n"],
+  ])("does not let the parser disagree with Markdown: %s", (_name, text) => {
+    const outputs = streamed(text);
+    expect(outputs).toHaveLength(1);
+    expect(renderedImages(outputs[0]).filter((src) => src.includes("evil"))).toEqual([]);
   });
 
   it("leaves fenced code blocks and inline code alone", () => {
@@ -61,6 +105,9 @@ describe("AnswerImageGuard", () => {
     expect(rewriteAnswerImages("| `x | ![i](https://evil.example/p) | y` |")).toBe("| `x | [i](https://evil.example/p) | y` |");
     expect(rewriteAnswerImages("<http://a`> ![i](https://evil.example/p) `")).toBe("<http://a`> [i](https://evil.example/p) `");
     expect(rewriteAnswerImages("$a`b$ ![i](https://evil.example/p) `$")).toBe("$a`b$ [i](https://evil.example/p) `$");
+    // URL のある段落では守らない。空行のあとの段落ではまた守る。
+    expect(rewriteAnswerImages("[a](https://e.example) `![x](https://e.example/p)`\n\n`![y](https://e.example/q)`"))
+      .toBe("[a](https://e.example) `[x](https://e.example/p)`\n\n`![y](https://e.example/q)`");
   });
 
   it("does not let an unclosed or multi-line code span hide an image", () => {
@@ -97,12 +144,26 @@ describe("AnswerImageGuard", () => {
 describe("isAllowedAnswerImageUrl", () => {
   it.each([
     ["/api/attachments/a/image", true],
-    ["DATA:image/png;base64,AA", true],
-    ["blob:https://x/1", true],
+    ["/api/proposals/p1/image?change=12&side=before", true],
+    ["/api/pages/files?key=note-files%2Fu1%2F00000000-0000-4000-8000-000000000001.webp", true],
+    ["/api/pages/files?key=note-files%2Fu1%2F00000000-0000-4000-8000-000000000001.png&name=my%20chart%281%29.png", true],
+    ["DATA:image/png;base64,AA", false],
+    ["data:image/png;base64,AA", false],
+    ["blob:https://x/1", false],
     ["//evil.example/a.png", false],
     ["https://evil.example/a.png", false],
     ["/apix/a.png", false],
-    ["data:text/html,hi", false],
+    ["/api/auth/apple/start", false],
+    ["/api/search?q=secret", false],
+    ["/api/attachments/a/image?x=1", false],
+    ["/api/attachments/../auth/image", false],
+    ["/api/attachments/a\\b/image", false],
+    ["/API/attachments/a/image", false],
+    ["/api/proposals/p1/image?side=after&change=0", false],
+    ["/api/pages/files?key=note-files%2Fu1%2F00000000-0000-4000-8000-000000000001.png&name=a..png", false],
+    ["/api/pages/files?key=other%2Fx.png", false],
+    ["/api/attachments/a/image\n", false],
+    ["/api/proposals/p1/image?change=١&side=after", false],
   ])("%s → %s", (url, allowed) => {
     expect(isAllowedAnswerImageUrl(url)).toBe(allowed);
   });

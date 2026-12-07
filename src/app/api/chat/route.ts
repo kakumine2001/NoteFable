@@ -38,7 +38,7 @@ import {
   type ModelProvider,
 } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
-import { applyActivityEvent, contextActivityEvent, parseActivityEvent, parseStoredActivity, serializeActivity, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
+import { applyActivityEvent, contextActivityEvent, discardActivitySteps, parseActivityEvent, parseStoredActivity, serializeActivity, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
 import { formatProjectContext, loadProjectContext, loadProjectInstructions, type ProjectContext } from "@/lib/chat-project-context";
 import { AttachedNotesError, formatAttachedNotes, liveOwnedNoteIds, loadAttachedNotesContext, parseAttachedNoteIds, type AttachedContextNote } from "@/lib/chat-attached-notes";
 import { formatCustomInstructions } from "@/lib/custom-instructions";
@@ -424,6 +424,8 @@ const STOP_POLL_MS = 1000;
 const DEADLINE_MESSAGE = msg("This answer took too long and was stopped. Ask for a smaller part, or try again.");
 // 回答を DB に保存できなかったときの失敗の説明（Prisma の例外文には問い合わせの引数が入るので、そのまま見せない）。
 const SAVE_FAILED_MESSAGE = msg("This answer could not be saved. Please try again.");
+// 読み手がいなくなった（切断）ときの失敗の説明（中断の例外文は翻訳できないので、そのまま見せない）。
+const CONNECTION_CLOSED_MESSAGE = msg("The connection was closed before the answer finished.");
 // 同じページへの 2 つ目の編集案を止めたときにモデルへ返す説明（1 回の回答で適用できる編集案はページごとに 1 つ）。
 const PENDING_PROPOSAL_RESULT = "An earlier proposal for this page from this answer is still waiting for the user, and only one proposal per page can be applied from one answer. Do not propose changes to this page again in this answer; describe any further changes in your reply so the user can ask for them after applying the first proposal.";
 
@@ -989,6 +991,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     },
     async start(controller) {
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      // 回答の保存に入ったか・保存できたか。保存の失敗は Prisma の例外文ではなく登録済みの文で伝え、保存できた回答には失敗文を足さない。
+      let savingAnswer = false;
+      let answerSaved = false;
       // 「停止」は別のリクエストで会話に書かれる。値が変わったら止める。
       let checkingStop = false;
       const stopPoll = setInterval(() => {
@@ -996,7 +1001,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         checkingStop = true;
         prisma.session.findUnique({ where: { id: session.id }, select: { stopRequestedAt: true } })
           .then((row) => {
-            if ((row?.stopRequestedAt?.getTime() ?? 0) === stopBaseline) return;
+            // 保存に入ったあとの停止は見ない（保存の失敗を停止として扱って、失敗文を隠さないように）。
+            if (savingAnswer || (row?.stopRequestedAt?.getTime() ?? 0) === stopBaseline) return;
             userStopped = true;
             stop.abort();
           })
@@ -1028,9 +1034,6 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       };
       // ほかのサイトの画像はリンクにしてから流す（iOS と保存済みの本文も、表示しただけで外へ送らないように）。
       const imageGuard = new AnswerImageGuard();
-      // 回答の保存に入ったか・保存できたか。保存の失敗は Prisma の例外文ではなく登録済みの文で伝え、保存できた回答には失敗文を足さない。
-      let savingAnswer = false;
-      let answerSaved = false;
       // 回答の集計（上流への要求・送り直し・トークン・ツールの結果）と、終わり方。最後に chat.answer のログ 1 行にする。
       const stats = newAnswerStats();
       let outcome = "completed";
@@ -1219,6 +1222,12 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
 
         const forwardData = (data: string[]) => {
           for (const payload of data) {
+            // ラウンドを送り直した：失敗した試行の推論・検索を保存する途中経過から外す（画面へは流さない）。
+            const kept = discardActivitySteps(activitySteps, JSON.parse(payload));
+            if (kept) {
+              activitySteps = kept;
+              continue;
+            }
             // 推論要約や検索の動きは、本文とは別の途中経過イベントとして流す。
             const activity = parseActivityEvent(JSON.parse(payload));
             if (activity) {
@@ -1238,10 +1247,43 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
           }
         };
 
+        // 止められたあと（停止・期限・切断）の読み残し。本文は足さず、ツールの途中経過と提案だけを流す。
+        // 実行中だった提案のツール（propose_* など）は止めずに最後まで実行されるので、ループが閉じるまで読み切り、
+        // できた提案を画面へ届けて回答に紐付ける（読み切らずに保存すると、提案だけが回答なしで残る）。
+        const forwardToolActivity = (data: string[]) => {
+          for (const payload of data) {
+            let event: unknown;
+            try { event = JSON.parse(payload); } catch { continue; }
+            const type = (event as { type?: unknown } | null)?.type;
+            if (typeof type !== "string" || !type.startsWith("notefable.")) continue;
+            const activity = parseActivityEvent(event as Parameters<typeof parseActivityEvent>[0]);
+            if (!activity) continue;
+            activitySteps = applyActivityEvent(activitySteps, activity);
+            emit(encodeActivityStreamEvent(activity));
+            if (activity.type === "proposal" || activity.type === "create_proposal") delivered = true;
+          }
+        };
+        const drainAfterStop = async (first: Uint8Array | undefined) => {
+          let chunk = first;
+          while (chunk) {
+            buffer += decoder.decode(chunk, { stream: true });
+            const batch = consumeSseData(buffer);
+            buffer = batch.remainder;
+            forwardToolActivity(batch.data);
+            const next = await reader!.read();
+            chunk = next.done ? undefined : next.value;
+          }
+          forwardToolActivity(consumeSseData(buffer + decoder.decode(), true).data);
+          buffer = "";
+        };
+
         while (true) {
           const { done, value } = await reader.read();
           // 止められたあとに届いた分は、本文に足さない。
-          if (stop.signal.aborted) throw new Error(msg("The connection was closed before the answer finished."));
+          if (stop.signal.aborted) {
+            if (!done) await drainAfterStop(value);
+            throw new Error(CONNECTION_CLOSED_MESSAGE);
+          }
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });
@@ -1272,8 +1314,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
           if (!assistantText.trim() && !proposalIds.length) throw new Error(msg("The model returned an empty response. Please retry."));
         }
 
-        // 読み終えたので、保存の途中で期限による打ち切りが起きないようにする。
+        // 読み終えたので、保存の途中で期限や停止による打ち切りが起きないようにする。
         clearTimeout(deadlineTimer);
+        clearInterval(stopPoll);
         forwardText(formatWebCitations(webCitations));
 
         // ユーザーに実際に流した本文だけをアシスタント発言として保存する。
@@ -1297,8 +1340,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         if (userStopped) {
           outcome = "stopped";
           // 利用者が「停止」を押した：届いた分だけを回答として残す。失敗ではないので、エラー文は足さない。
-          // 何も届いていなければ何も保存せず、回数も戻す（再生成なら、元の回答が表示のまま残る）。
-          if (!delivered) await refundUsage(usageTicket);
+          // 何も届いていなければ何も保存せず、回数も戻す（再生成なら、元の回答が表示のまま残る）。提案を作っていれば回答に残すので戻さない。
+          if (!delivered && !proposalIds.length) await refundUsage(usageTicket);
           thinkingMs ??= Date.now() - streamStartedAt;
           if (assistantText.trim() || proposalIds.length) {
             await saveAssistant(assistantText).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "stopped", ...safeErrorFields(saveError) }, "error"));
@@ -1309,16 +1352,17 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         }
         // 上流 API が途中で失敗しても、すでにユーザーへ返した本文は失わない。
         // 途中本文があれば末尾にエラー文を追記し、画面表示と DB 履歴が同じ内容になるよう保存する。
-        // 期限で打ち切ったときは、中断の例外ではなく期限切れの説明にする。
-        const detail = deadlineReached ? DEADLINE_MESSAGE : savingAnswer ? SAVE_FAILED_MESSAGE : getErrorMessage(error);
+        // 期限で打ち切ったときは、中断の例外ではなく期限切れの説明にする。切断も中断の例外文（翻訳できない）ではなく登録済みの文にする。
+        const detail = deadlineReached ? DEADLINE_MESSAGE : savingAnswer ? SAVE_FAILED_MESSAGE
+          : stop.signal.aborted ? CONNECTION_CLOSED_MESSAGE : getErrorMessage(error);
         // 読み手がいなくなった（切断）のは失敗ではないが、ほかと分けて数える。
         outcome = deadlineReached ? "deadline" : savingAnswer ? "save_failed" : stop.signal.aborted ? "disconnected"
           : `failed:${error instanceof UpstreamError ? error.category : stats.failure ?? routeFailureKind(error)}`;
         if (savingAnswer) logHarness("chat.save_failed", { phase: "answer", ...safeErrorFields(error) }, "error");
         if (deadlineReached) logHarness("chat.deadline", { provider: modelOption.provider, model, delivered, proposals: proposalIds.length });
         const errorText = fmt("Request failed: {detail}", { detail });
-        // 本文も提案も返せなかった失敗は回数に数えない。
-        if (!delivered) await refundUsage(usageTicket);
+        // 本文も提案も返せなかった失敗は回数に数えない（作った提案は回答に紐付けて残すので数える）。
+        if (!delivered && !proposalIds.length) await refundUsage(usageTicket);
         // 本文が出る前に失敗しても、そこまでの考えた時間を残す。
         thinkingMs ??= Date.now() - streamStartedAt;
         const persistedText = assistantText

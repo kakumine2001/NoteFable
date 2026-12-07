@@ -3,6 +3,7 @@ import {
   UPSTREAM_ERROR_SENTENCES, UpstreamError, fetchUpstream, hasTimeForRetry, parseStreamEvent, sleepUnlessAborted,
   upstreamNetworkError, upstreamStreamError,
 } from "./upstream-fetch";
+import { isTransientError } from "./transient-errors";
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -55,6 +56,16 @@ describe("fetchUpstream", () => {
     expect(error).toMatchObject({ provider: "openai", category: "config", retryable: false });
     expect((error as Error).message).not.toContain("org-secret");
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("treats Anthropic's low credit balance 400 as a configuration problem, not an invalid request", async () => {
+    fetchMock.mockResolvedValueOnce(json(400, { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } }));
+    const error = await post().catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ category: "config", retryable: false, status: 400, message: UPSTREAM_ERROR_SENTENCES.config });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    // ほかの 400 は入力の誤りのまま。
+    fetchMock.mockResolvedValueOnce(json(400, { type: "error", error: { type: "invalid_request_error", message: "messages: text content blocks must be non-empty" } }));
+    await expect(post()).rejects.toMatchObject({ category: "invalid" });
   });
 
   it("counts resends and reports the request id of the response that worked", async () => {
@@ -160,6 +171,18 @@ describe("upstream error classification", () => {
     expect(upstreamNetworkError("openai", new Error("Cannot read properties of undefined"))).toBeNull();
     const known = new UpstreamError({ provider: "anthropic", category: "busy", retryable: true });
     expect(upstreamNetworkError("anthropic", known)).toBe(known);
+  });
+
+  // Prisma の例外の文は利用者の値を引用するので、文の言い回しでは一時的な失敗とみなさない（コードと cause だけ）。
+  it("does not treat a Prisma error as temporary because its message quotes user text", () => {
+    const quoting = Object.assign(new Error("Unique constraint failed on the fields: (`title`) value: 'socket hang up / fetch failed'"), {
+      name: "PrismaClientKnownRequestError", code: "P2002", clientVersion: "7.0.0",
+    });
+    expect(isTransientError(quoting)).toBe(false);
+    expect(upstreamNetworkError("openai", quoting)).toBeNull();
+    expect(isTransientError(Object.assign(new Error("x"), { name: "PrismaClientKnownRequestError", code: "P1017", clientVersion: "7.0.0" }))).toBe(true);
+    expect(isTransientError(Object.assign(new Error("x"), { name: "PrismaClientUnknownRequestError", clientVersion: "7.0.0", cause: { code: "ECONNRESET" } }))).toBe(true);
+    expect(isTransientError(new Error("Connection terminated unexpectedly"))).toBe(true);
   });
 
   it("does not show the payload of a broken stream event", () => {

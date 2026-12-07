@@ -19,10 +19,13 @@ export function isNetworkErrorCode(code: unknown) {
 // 原因（cause）をたどって判定する。ドライバーの例外は Prisma の例外の cause に入っていることがある。
 export function isTransientError(error: unknown, depth = 0): boolean {
   if (!error || typeof error !== "object" || depth > 4) return false;
-  const value = error as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown };
+  const value = error as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown; clientVersion?: unknown };
   const code = typeof value.code === "string" ? value.code : undefined;
   if (code && (TRANSIENT_PRISMA_CODES.has(code) || TRANSIENT_SQL_STATES.has(code) || TRANSIENT_NETWORK_CODES.has(code))) return true;
   if (value.name === "PrismaClientInitializationError") return true;
-  if (typeof value.message === "string" && TRANSIENT_MESSAGE.test(value.message.trim())) return true;
+  // Prisma の例外の文は問い合わせの値（利用者の本文など）を含むので、文では判定しない（コードと cause だけを見る）。
+  const prismaError = (typeof value.name === "string" && value.name.startsWith("PrismaClient"))
+    || typeof value.clientVersion === "string" || (code !== undefined && /^P\d{4}$/.test(code));
+  if (!prismaError && typeof value.message === "string" && TRANSIENT_MESSAGE.test(value.message.trim())) return true;
   return isTransientError(value.cause, depth + 1);
 }

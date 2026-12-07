@@ -66,6 +66,26 @@ describe("ToolMarkupGuard", () => {
     }
   });
 
+  // コードブロックは開始の文字と数で開閉する（```js``` x は開始ではない、```` の中の ``` は終わりではない）。
+  it.each([
+    ["an inline ``` run is not a fence", "See ```js``` x\n<tool_result>{}", true],
+    ["a closing line with text after it does not close", "```\ncode\n``` not a close\n<tool_result>\n```\nok", false],
+    ["a shorter run inside a longer fence does not close it", "````md\n```\n<tool_result>{}\n```\n````\nDone.", false],
+    ["a tilde run does not close a backtick fence", "```\n~~~\n<tool_result>\n```\n<tool_result>", true],
+  ])("tracks fence characters and lengths: %s", (_, text, blocked) => {
+    expect(hasToolMarkup(text)).toBe(blocked);
+    for (let cut = 0; cut <= text.length; cut += 1) {
+      const guard = new ToolMarkupGuard();
+      const run = () => guard.push(text.slice(0, cut)) + guard.push(text.slice(cut)) + guard.finish();
+      if (blocked) expect(run).toThrow("invalid tool response");
+      else expect(run()).toBe(text);
+    }
+    const single = new ToolMarkupGuard();
+    const runSingle = () => [...text].map((c) => single.push(c)).join("") + single.finish();
+    if (blocked) expect(runSingle).toThrow("invalid tool response");
+    else expect(runSingle()).toBe(text);
+  });
+
   it("uses a sentence that tells the user what to do", () => {
     const guard = new ToolMarkupGuard();
     expect(() => guard.push("<|DSML|x")).toThrow("The AI returned an invalid tool response. Please retry or switch to another model.");
