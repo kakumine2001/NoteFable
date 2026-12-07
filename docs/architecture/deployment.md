@@ -133,6 +133,21 @@ Vercel 的 `vercel.json` build command 会先运行 `npm run prisma:migrate`，�
 
 `npm run build` 和 `npm run dev` 之前会先跑 `scripts/copy-whiteboard-assets.mjs`（`prebuild` / `predev`）：把白板用的 Excalidraw 字体和 pdf.js 的 worker 从 `node_modules` 写到 `public/whiteboard/`（不进仓库，随静态文件部署），白板不从 CDN 读字体（[whiteboard.md](whiteboard.md)）。没有新的环境变量。
 
+### Web PR 检查（`.github/workflows/web-pr.yml`）
+
+仓库为公开仓库，GitHub Actions 运行分钟免费。面向 `main` 的 PR（`opened` / `synchronize` / `reopened`）在改动 `src/**`、`prisma/**`、`scripts/**`、`evals/**`（不含 Markdown）、`public/**`、构建/测试配置文件，或 Vitest 同步校验测试实际读取的移动端资源与源码文件（如 Android `assets/` / `res/values*/` / `locales_config.xml` / `AppLanguage.kt` / `Characters.kt` / `ProjectBadge.kt`、iOS `NoteFable/**/*.swift` / `Localizable.strings` / `Info.plist` / `app-store/seed/` / `ci-store-server.sh` 及双端测试夹具 JSON）时触发 `Web PR checks`（作业名 `Typecheck, test and lint`，`ubuntu-latest`，20 分钟超时，按 PR 并发去重，`permissions: contents: read`）：
+
+1. 安装依赖（Node.js `24.x`，与 `package.json` 的 `engines.node` 一致；开启 npm 缓存）并执行 `npm ci`。
+2. `npx prisma generate`（`prisma.config.ts` 允许无 `DATABASE_URL` 生成客户端）。
+3. `npx tsc --noEmit`（TypeScript 类型检查）。
+4. `npm test`（完整 Vitest 单元测试；不依赖 `.env`，也不包含 `evals/**/*.eval.ts`）。
+5. `npm run eval:scripted`（确定性脚本化 AI 评估，走真实 `/api/chat` 与页面工具代码、内存 Prisma 替身和固定 SSE 夹具，不连数据库也不调外部模型）。
+6. `npm run lint`（ESLint 检查）。
+
+全程不使用任何 GitHub Secrets，不连接数据库，也不访问任何外部 AI 提供商；需要付费调用真实模型的实时评估（`NOTEFABLE_EVAL=live npm run eval`，见 `evals/README.md`）只在本地由仓库所有者手动触发，绝不在 CI 中运行。
+
+**必需状态检查（Owner 配置项）**：合并到 GitHub 后，建议在仓库 `main` 分支保护 / Ruleset 中将 `Typecheck, test and lint` 设为必需状态检查（Required status check）。注意该工作流带有 `paths:` 过滤：纯文档 PR 不会触发它；若直接在传统 Branch Protection 里设为必检，纯文档 PR 会处于等待状态，建议改用支持路径条件的 GitHub Ruleset，或在启用必检时调整触发策略。
+
 ### Migration
 
 代码库有 migration retry wrapper，用来处理 Neon 短暂连接问题。
