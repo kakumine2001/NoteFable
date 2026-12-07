@@ -19,7 +19,7 @@ const MAX_FRAMES = 3;
 // 迷ったら多く伏せる：最初の引用符から最後まで、data URL から最後までを伏せる（説明が減っても漏らさない）。
 // 英語の短縮形（can't, it's, you're, we've, they'll, he'd, I'm）のアポストロフィだけは引用符として扱わない。
 // 1 文字の語の後ろ（I'm 以外）は短縮形ではなく E'…' / b'…' のようなリテラルとして扱う。
-const QUOTE_MARKS = /["'`‘’‚‛“”„‟«»‹›＂＇「」『』]/gu;
+const QUOTE_MARKS = /["'`‘’‚‛“”„‟«»‹›＂＇｀「」『』《》〈〉〝〞〟❛❜❝❞﹁﹂﹃﹄]/gu;
 const CONTRACTION = /(?<=\p{L}{2}|(?:^|[^\p{L}\p{N}])[Ii])['’](?:t|s|re|ve|ll|d|m)(?![\p{L}\p{N}])/iuy;
 function maskFromFirstQuote(text: string) {
   for (const match of text.matchAll(QUOTE_MARKS)) {
@@ -39,11 +39,17 @@ function scrubDetail(text: string) {
     .replace(/[\p{L}\p{N}\p{M}!#$%&*+/=?^_{|}~.-]+@[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*/gu, "<email>");
 }
 
+// 上流の本文などの長い文は先頭だけを伏せて使う。URL・メールアドレスの正規表現は語の途中から探し直すので、
+// 空白の無い長い語（base64 など）では時間が長さの 2 乗で増える。切れ目にかかった語は、途中までのメールアドレスなどかもしれないので捨てる。
+const MAX_SCRUB_CHARS = 2000;
+
 // ログに書く短い説明。私的かもしれない部分を伏せ、空白をまとめ、長さを切る。
 export function shortDetail(text: string | undefined | null) {
-  const compact = scrubDetail(text ?? "").replace(/\s+/g, " ").trim();
-  if (!compact) return undefined;
-  return compact.length > MAX_DETAIL_CHARS ? `${compact.slice(0, MAX_DETAIL_CHARS)}...` : compact;
+  const full = text ?? "";
+  const cut = full.length > MAX_SCRUB_CHARS;
+  const compact = scrubDetail(cut ? full.slice(0, MAX_SCRUB_CHARS).replace(/\S+$/, "") : full).replace(/\s+/g, " ").trim();
+  if (!compact) return cut ? "..." : undefined;
+  return cut || compact.length > MAX_DETAIL_CHARS ? `${compact.slice(0, MAX_DETAIL_CHARS)}...` : compact;
 }
 
 // Prisma のエラーか。エラー文には問い合わせの引数（ページ本文など）が入るので、文は書かない。

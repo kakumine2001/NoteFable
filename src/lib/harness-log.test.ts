@@ -51,6 +51,26 @@ describe("harness log fields", () => {
     expect(shortDetail("contact müller@example.com or mailto:alice@example.com?subject=MySecret")).toBe("contact <email> or <email>");
     // URL の中の対にならない引用符が、後ろの引用と組んで間の文字を残してはいけない。
     expect(shortDetail('Invalid URL https://example.com/a?x="1 in note "My Secret Diary"')).toBe("Invalid URL <url>");
+    // 書名や見出しを囲む括弧・ほかの引用符も引用として伏せる。
+    for (const [open, close] of [["《", "》"], ["〈", "〉"], ["〝", "〟"], ["｀", "｀"], ["❝", "❞"], ["❛", "❜"], ["﹁", "﹂"], ["﹃", "﹄"]]) {
+      expect(shortDetail(`Invalid title ${open}My Secret Diary${close} here`)).toBe("Invalid title <value>");
+    }
+  });
+
+  // 上流の本文はいくらでも長くなりうる。空白の無い長い文字列（base64 など）でも、伏せる処理が詰まってはいけない。
+  it("scrubs long unbroken text quickly", () => {
+    const base64 = (length: number) => Array.from({ length }, (_, index) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[(index * 7919) % 64]).join("");
+    for (const text of [base64(20_000), "x".repeat(20_000), "a.".repeat(10_000), "a-".repeat(10_000)]) {
+      const start = performance.now();
+      expect(shortDetail(text)).toBe("...");
+      expect(performance.now() - start).toBeLessThan(500);
+    }
+    // 上限に収まる文はそのまま伏せて縮める。
+    const short = base64(2_000);
+    expect(shortDetail(short)).toBe(`${short.slice(0, 240)}...`);
+    // 長い文は先頭だけを見て、切れ目にかかった語（途中までのメールアドレスなど）は残さない。
+    const cut = shortDetail(`https://example.com/${"a".repeat(1975)} alice@example.com`);
+    expect(cut).toBe("<url>...");
   });
 
   it("keeps ordinary English error text readable", () => {
