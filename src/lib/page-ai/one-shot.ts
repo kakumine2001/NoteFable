@@ -41,8 +41,10 @@ export function isDuplicateCreate(error: unknown) {
 }
 
 // 材料の区切りタグを本文が閉じたり開いたりできないよう、そのような並びだけ無害な文字に替える。
+// 利用者の指示の区切り（<user_instructions>・<instructions>）も、本文からは偽れないようにする。
+// タグ名の後ろは \b ではなく (?![\w-]) で見る（\b だと <user_instructions の「_」の前で止まり、<user で始まる別のタグを見分けられない）。
 function neutralizeTags(text: string) {
-  return text.replace(/<(\/?)(material|question|answer)\b/gi, "‹$1$2");
+  return text.replace(/<(\/?)(material|question|answer|user_instructions|instructions)(?![\w-])/gi, "‹$1$2");
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -111,10 +113,13 @@ export async function readNoteMaterial(userId: string, pageId: string): Promise<
 export const MAX_SLIDES_NOTE_CHARS = MAX_MATERIAL_CHARS;
 export const MAX_SLIDES_NOTES_CHARS = 60_000;
 
-// スライド生成の区切り（topic / conversation / settings / outline）も本文から作れないようにする。
-const neutralizeSlidesTags = (text: string) => text.replace(/<(\/?)(material|question|answer|topic|conversation|settings|outline)\b/gi, "‹$1$2");
+// スライド生成の区切り（topic / conversation / settings / outline / user_instructions）も本文から作れないようにする。
+// スライドの指示は <user_instructions> に従うと言うので、ノート・会話の中の偽の <user_instructions> を必ず無害にする。
+export const neutralizeSlidesTags = (text: string) =>
+  text.replace(/<(\/?)(material|question|answer|topic|conversation|settings|outline|user_instructions|instructions)(?![\w-])/gi, "‹$1$2");
 // 会話は buildTranscript の <conversation> / <user> / <assistant> を残すので、外側の区切りだけを無害にする。
-const neutralizeAroundTranscript = (text: string) => text.replace(/<(\/?)(material|topic|settings|outline)\b/gi, "‹$1$2");
+export const neutralizeAroundTranscript = (text: string) =>
+  text.replace(/<(\/?)(material|topic|settings|outline|user_instructions|instructions)(?![\w-])/gi, "‹$1$2");
 
 export function readTopicMaterial(topic: string): Material {
   const value = oneLine(topic);

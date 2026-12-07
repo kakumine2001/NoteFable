@@ -10,6 +10,7 @@ import {
   extractDeckTextInventory,
   MAX_AI_SLIDES_OPS,
   measureRichDocHeight,
+  richDocToMarkdown,
   SLIDE_THEME_IDS,
   SlidesEditError,
 } from "@/lib/slides/ai-edit";
@@ -35,6 +36,7 @@ const NULL_OP = {
   themeId: null,
   themeMode: null,
   slideLayouts: null,
+  imagePrompt: null,
 };
 
 function op(fields: Record<string, unknown>) {
@@ -342,6 +344,21 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
       cols: [1, 1],
       header: true,
       style: { size: 28, color: "text", border: "line", headerFill: "surface", font: "body" },
+    });
+
+    // 画像の版式は画像のあるスライドにだけ適用する（画像の無いスライドは元の版式のまま注意を返す）。
+    deck.slides[1].elements.push({
+      id: "img_restyle",
+      type: "image",
+      x: 1200,
+      y: 200,
+      w: 600,
+      h: 400,
+      rotation: 0,
+      src: "/api/pages/files?key=note-files/u1/123e4567-e89b-12d3-a456-426614174000.png&name=a.png",
+      alt: "Chart",
+      fit: "contain",
+      radius: 0,
     });
 
     for (const themeId of SLIDE_THEME_IDS) {
@@ -1085,7 +1102,7 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
         slideId: "b1",
         layout: "quote",
         title: "Ada Lovelace",
-        body: "Analytical engines weave algebra.\n\n| Metric | Value |\n| --- | --- |\n| P99 | 12ms |",
+        body: "Analytical engines weave algebra.",
       }),
     ]);
     const slide = res.deck.slides[0];
@@ -1173,7 +1190,7 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
         op: "restyle_deck",
         slideLayouts: [
           { slideId: "s6", layout: "twoColumn" },
-          { slideId: "s8", layout: "imageText" },
+          { slideId: "s8", layout: "section" },
         ],
       }),
     ]);
@@ -1185,7 +1202,7 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
         themeId: "editorial",
         slideLayouts: [
           { slideId: "s6", layout: "twoColumn" },
-          { slideId: "s8", layout: "imageText" },
+          { slideId: "s8", layout: "section" },
         ],
       }),
     ]);
@@ -1453,5 +1470,132 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
     expect(replacedPrimary.elements.some((el) => el.id === "free_footnote")).toBe(true);
     expect(replacedPrimary.elements.some((el) => el.id === "existing_tbl")).toBe(false);
     expect(replacedPrimary.elements.some((el) => el.type === "table" && el.rows[1]?.cells[1]?.text === "$12M")).toBe(true);
+  });
+});
+
+describe("slide text round trips (read Markdown → edit)", () => {
+  const formattedDeck = () => {
+    const slide = { ...createSlide("bullets", { title: "Energy" }), id: "s1" };
+    const body = slide.elements.find((el) => el.type === "text" && el.role === "body");
+    if (body?.type === "text") {
+      body.doc = {
+        type: "doc",
+        content: [
+          { type: "paragraph", attrs: { align: null }, content: [{ type: "text", text: "See " }, { type: "text", text: "the docs", marks: [{ type: "link", attrs: { href: "https://example.com/docs" } }] }, { type: "text", text: " for $5–$10" }] },
+          { type: "paragraph", attrs: { align: null }, content: [{ type: "text", text: "Revenue", marks: [{ type: "strong" }, { type: "color", attrs: { color: "#dc2626" } }] }, { type: "text", text: " grew 1O%" }] },
+        ],
+      };
+    }
+    return normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [slide] });
+  };
+  const bodyOf = (deck: Deck) => deck.slides[0].elements.find((el) => el.type === "text" && el.role === "body")!;
+  const titleOf = (deck: Deck, index = 0) => deck.slides[index].elements.find((el) => el.type === "text" && el.role === "title")!;
+
+  it("keeps links, emphasis, literal dollars and color when the model echoes the read text with a typo fixed", () => {
+    const deck = formattedDeck();
+    const body = bodyOf(deck);
+    const read = body.type === "text" ? richDocToMarkdown(body.doc) : "";
+    expect(read).toBe("See [the docs](https://example.com/docs) for \\$5–\\$10\n**Revenue** grew 1O%");
+    const res = applySlidesEdits(deck, [op({ op: "update_element", slideId: "s1", elementId: body.id, body: read.replace("1O%", "10%") })]);
+    const after = bodyOf(res.deck);
+    expect(after.type === "text" ? after.doc.content : null).toEqual([
+      { type: "paragraph", attrs: { align: null }, content: [{ type: "text", text: "See " }, { type: "text", text: "the docs", marks: [{ type: "link", attrs: { href: "https://example.com/docs" } }] }, { type: "text", text: " for $5–$10" }] },
+      { type: "paragraph", attrs: { align: null }, content: [{ type: "text", text: "Revenue", marks: [{ type: "strong" }, { type: "color", attrs: { color: "#dc2626" } }] }, { type: "text", text: " grew 10%" }] },
+    ]);
+    expect(res.changes[0].dropsFormatting).toBeUndefined();
+  });
+
+  it("warns on the card when rewritten text keeps its words but loses its color", () => {
+    const deck = formattedDeck();
+    const res = applySlidesEdits(deck, [op({ op: "update_element", slideId: "s1", elementId: bodyOf(deck).id, body: "Our Revenue grew a lot\nSee the docs" })]);
+    expect(res.changes[0].dropsFormatting).toBe(true);
+  });
+
+  it("reads titles as Markdown and math on every path", () => {
+    const title = "Energy: $E=mc^2$ is **key**";
+    const expected = [{ type: "text", text: "Energy: " }, { type: "math_inline", attrs: { latex: "E=mc^2" } }, { type: "text", text: " is " }, { type: "text", text: "key", marks: [{ type: "strong" }] }];
+    const inlineOf = (el: ReturnType<typeof titleOf>) => (el.type === "text" && el.doc.content[0].type === "paragraph" ? el.doc.content[0].content : null);
+
+    const deck = sampleDeck();
+    const titleOnly = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "slide_goals", title })]);
+    expect(inlineOf(titleOf(titleOnly.deck, 1))).toEqual(expected);
+    const inPlace = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "slide_goals", title, body: "- Ship v3" })]);
+    expect(inlineOf(titleOf(inPlace.deck, 1))).toEqual(expected);
+    const cover = applySlidesEdits(deck, [op({ op: "add_slide", title, layout: "title" })]);
+    expect(inlineOf(titleOf(cover.deck, cover.deck.slides.length - 1))).toEqual(expected);
+    const section = applySlidesEdits(deck, [op({ op: "add_slide", title, layout: "section", body: "Part two" })]);
+    expect(inlineOf(titleOf(section.deck, section.deck.slides.length - 1))).toEqual(expected);
+    const created = buildAiSlidesDeck({ title: "Deck", slides: [{ title, body: "- a", layout: null, notes: null, section: null }] });
+    expect(inlineOf(created.deck.slides[0].elements.find((el) => el.type === "text" && el.role === "title")!)).toEqual(expected);
+
+    // 文字としての $ と * は \ で書けば、そのまま残る。
+    const literal = titleOf(applySlidesEdits(deck, [op({ op: "update_slide", slideId: "slide_goals", title: "Price \\$5 \\*" })]).deck, 1);
+    expect(literal.type === "text" ? richDocText(literal.doc) : "").toBe("Price $5 *");
+  });
+});
+
+describe("slides op contract (unused fields, op index, small ops)", () => {
+  it("names the failing operation and its slide in the error", () => {
+    expect(() => applySlidesEdits(sampleDeck(), [
+      op({ op: "update_slide", slideId: "slide_goals", notes: "ok" }),
+      op({ op: "update_slide", slideId: "slide_timeline", title: "x".repeat(201) }),
+    ])).toThrow("operations[1] (update_slide slide_timeline): title must be at most 200 characters.");
+  });
+
+  it("treats set_layout with a title or body as update_slide instead of dropping them", () => {
+    const res = applySlidesEdits(sampleDeck(), [op({ op: "set_layout", slideId: "slide_goals", layout: "twoColumn", title: "Pros and cons", body: "- Fast\n- Cheap\n- Risky\n- New", notes: "" })]);
+    const slide = res.deck.slides.find((s) => s.id === "slide_goals")!;
+    expect(slide.layout).toBe("twoColumn");
+    const text = slide.elements.map((el) => (el.type === "text" ? richDocText(el.doc) : "")).join("\n");
+    expect(text).toContain("Pros and cons");
+    expect(text).toContain("Risky");
+    // 空の notes は消す指示と取らない。
+    expect(slide.notes).toBe("Highlight latency improvements.");
+  });
+
+  it("rejects content in fields an operation would ignore, but accepts empty fillers", () => {
+    expect(() => applySlidesEdits(sampleDeck(), [op({ op: "delete_slides", slideIds: ["slide_goals"], title: "New title" })]))
+      .toThrow("operations[0] (delete_slides): delete_slides does not use title; pass null for them");
+    expect(() => applySlidesEdits(sampleDeck(), [op({ op: "add_slide", title: "A", secondBody: "B" })]))
+      .toThrow("only split_slide uses the second* fields");
+    expect(() => applySlidesEdits(sampleDeck(), [op({ op: "reorder_slides", slideIds: ["slide_timeline"], atStart: true, title: "", notes: "", slideLayouts: [], transition: "none" })])).not.toThrow();
+  });
+
+  it("applies notes, hidden and section given with update_element and merge_slides", () => {
+    const deck = sampleDeck();
+    const body = deck.slides[1].elements.find((el) => el.type === "text" && el.role === "body")!;
+    const res = applySlidesEdits(deck, [op({ op: "update_element", slideId: "slide_goals", elementId: body.id, body: "- Ship v3", notes: "New notes", hidden: true, section: "Goals" })]);
+    const slide = res.deck.slides[1];
+    expect(slide.notes).toBe("New notes");
+    expect(slide.hidden).toBe(true);
+    expect(slide.section).toBe("Goals");
+    const merged = applySlidesEdits(sampleDeck(), [op({ op: "merge_slides", slideIds: ["slide_goals", "slide_timeline"], transition: "fade", section: "Plan" })]);
+    expect(merged.deck.slides[1]).toMatchObject({ id: "slide_goals", transition: "fade", section: "Plan" });
+  });
+
+  it("removes a section break with section \"\"", () => {
+    const res = applySlidesEdits(sampleDeck(), [op({ op: "update_slide", slideId: "slide_timeline", section: "" })]);
+    const slide = res.deck.slides.find((s) => s.id === "slide_timeline")!;
+    expect(slide.section).toBeUndefined();
+    expect(res.changes[0].after).toContain("section break removed");
+  });
+
+  it("duplicates a slide with fresh IDs right after it, and supports refs", () => {
+    const deck = sampleDeck();
+    const res = applySlidesEdits(deck, [
+      op({ op: "duplicate_slide", slideId: "slide_timeline", ref: "copy" }),
+      op({ op: "update_slide", slideId: "copy", title: "Timeline (copy)" }),
+    ]);
+    const index = res.deck.slides.findIndex((s) => s.id === "slide_timeline");
+    const copy = res.deck.slides[index + 1];
+    expect(copy.id).not.toBe("slide_timeline");
+    expect(copy.section).toBeUndefined();
+    expect(copy.notes).toBe("Discuss launch milestones.");
+    const originalIds = new Set(res.deck.slides[index].elements.map((el) => el.id));
+    expect(copy.elements.every((el) => !originalIds.has(el.id))).toBe(true);
+    expect(copy.elements.some((el) => el.type === "text" && richDocText(el.doc) === "Timeline (copy)")).toBe(true);
+    expect(res.changes[0]).toMatchObject({ op: "add", target: { type: "slide", number: index + 2 } });
+    const atStart = applySlidesEdits(deck, [op({ op: "duplicate_slide", slideId: "slide_timeline", atStart: true })]);
+    expect(atStart.deck.slides[0].notes).toBe("Discuss launch milestones.");
   });
 });

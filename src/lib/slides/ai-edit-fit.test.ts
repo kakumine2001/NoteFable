@@ -1,0 +1,253 @@
+import { describe, expect, it } from "vitest";
+import { validateCanvasData } from "@/lib/canvas-document";
+import { pendingSlideImageTasks } from "@/lib/slides/ai-build";
+import { applySlidesEdits, buildAiSlidesDeck, SlidesEditError } from "@/lib/slides/ai-edit";
+import { contrastRatio, slideFitProblems } from "@/lib/slides/ai-fit";
+import { createSlide } from "@/lib/slides/layouts";
+import { DECK_FORMAT, normalizeDeck, type Deck, type ImageElement, type Slide, type TextElement } from "@/lib/slides/model";
+import { richDocFromText, richDocText } from "@/lib/slides/rich-text";
+import { resolveColor, resolveTheme } from "@/lib/slides/themes";
+
+// PowerPoint から取り込んだような（版式 blank・固定の暗い背景・固定の文字色・本文が自由な文字枠にある）スライドでの、
+// 書き換え・収まり・色・生成待ちの画像の確かめ。
+
+const NULL_OP = {
+  slideId: null, elementId: null, slideIds: null, afterSlideId: null, atStart: null, ref: null,
+  title: null, body: null, notes: null, layout: null, hidden: null, transition: null, section: null,
+  secondTitle: null, secondBody: null, secondNotes: null, secondLayout: null,
+  themeId: null, themeMode: null, slideLayouts: null, imagePrompt: null,
+};
+const op = (fields: Record<string, unknown>) => ({ ...NULL_OP, ...fields });
+
+const DARK = "#0b1f3a";
+const IMAGE_SRC = "/api/pages/files?key=note-files/u1/123e4567-e89b-12d3-a456-426614174000.png&name=a.png";
+
+function text(id: string, frame: { x: number; y: number; w: number; h: number }, content: string, extra: Partial<TextElement> & { color?: string; size?: number; valign?: "top" | "middle" | "bottom" } = {}): TextElement {
+  const { color = "#ffffff", size = 32, valign = "top", ...rest } = extra;
+  return {
+    id,
+    type: "text",
+    ...frame,
+    rotation: 0,
+    doc: richDocFromText(content),
+    style: { font: "body", size, color: color as TextElement["style"]["color"], align: "left", valign, lineHeight: 1.3, bold: false, italic: false },
+    fill: null,
+    autoHeight: false,
+    ...rest,
+  };
+}
+
+function importedDeck(slides: { id: string; elements: Slide["elements"] }[]): Deck {
+  return normalizeDeck({
+    format: DECK_FORMAT,
+    theme: { id: "simple", mode: "light" },
+    slides: slides.map((slide) => ({ id: slide.id, layout: "blank", background: DARK, elements: slide.elements })),
+  });
+}
+
+// 取り込んだ表紙：題名・副題（役目つき）と、下の出典（自由な文字枠）。
+function importedCover(): Deck {
+  return importedDeck([{
+    id: "cover",
+    elements: [
+      text("t_title", { x: 120, y: 300, w: 1680, h: 180 }, "Annual Results", { role: "title", size: 72, valign: "bottom" }),
+      text("t_sub", { x: 120, y: 520, w: 1680, h: 90 }, "Presented by the Finance Team", { role: "subtitle", size: 36 }),
+      text("t_source", { x: 120, y: 960, w: 1680, h: 50 }, "Source: internal ledger, audited", { color: "#c8d2e0", size: 20 }),
+    ],
+  }]);
+}
+
+const allText = (slides: readonly Slide[]) => slides.flatMap((slide) => slide.elements).map((el) => (el.type === "text" ? richDocText(el.doc) : "")).join("\n");
+const color = (deck: Deck, el: TextElement) => resolveColor(el.style.color, resolveTheme(deck.theme), "text");
+
+describe("slides engine: imported slides keep their text and colors", () => {
+  it("keeps the subtitle and a source footnote when update_slide adds a long body to an imported cover", () => {
+    const deck = importedCover();
+    const bullets = Array.from({ length: 6 }, (_, i) => `- Highlight number ${i + 1} with a short explanation`).join("\n");
+    const res = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "cover", body: bullets })]);
+
+    const cover = res.deck.slides.find((slide) => slide.id === "cover")!;
+    const sub = cover.elements.find((el) => el.id === "t_sub");
+    expect(sub?.type === "text" ? richDocText(sub.doc) : "").toBe("Presented by the Finance Team");
+    const source = cover.elements.find((el) => el.id === "t_source");
+    expect(source).toMatchObject({ x: 120, y: 960, w: 1680, h: 50 });
+    // 本文はすべてどこかのスライドにあり、どのスライドにも新しい重なり・切れは無い。
+    const added = res.deck.slides.filter((slide) => slide.id === "cover" || !deck.slides.some((old) => old.id === slide.id));
+    for (let i = 1; i <= 6; i++) expect(allText(added)).toContain(`Highlight number ${i}`);
+    expect(slideFitProblems(deck.slides[0], cover)).toEqual([]);
+
+    // 新しい本文は主題の濃い文字色ではなく、暗い背景の上で読める色になる。
+    const body = cover.elements.find((el): el is TextElement => el.type === "text" && el.role === "body" && richDocText(el.doc).includes("Highlight"))!;
+    expect(body.style.color).not.toBe("text");
+    expect(contrastRatio(color(res.deck, body), DARK)).toBeGreaterThanOrEqual(3);
+    for (const extra of added.filter((slide) => slide.id !== "cover")) {
+      expect(extra.background).toBe(DARK);
+      for (const el of extra.elements) {
+        if (el.type === "text" && richDocText(el.doc).trim()) expect(contrastRatio(color(res.deck, el), DARK)).toBeGreaterThanOrEqual(3);
+      }
+    }
+    expect(() => validateCanvasData("slides", res.data)).not.toThrow();
+  });
+
+  it("rewrites a free-text body in place instead of stacking a second body over it", () => {
+    const deck = importedDeck([{
+      id: "content",
+      elements: [
+        text("c_title", { x: 120, y: 80, w: 1680, h: 140 }, "Market Overview", { role: "title", size: 56, valign: "bottom" }),
+        text("c_box", { x: 120, y: 260, w: 1680, h: 600 }, "Old point one\nOld point two", { color: "#e6edf5" }),
+      ],
+    }]);
+    const res = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "content", body: "- New point A\n- New point B" })]);
+    const slide = res.deck.slides[0];
+    expect(slide.elements).toHaveLength(2);
+    const box = slide.elements.find((el) => el.id === "c_box") as TextElement;
+    expect(box).toMatchObject({ x: 120, y: 260, w: 1680, h: 600 });
+    expect(box.style.color).toBe("#e6edf5");
+    expect(richDocText(box.doc)).toContain("New point A");
+    expect(allText([slide])).not.toContain("Old point");
+    expect(slide.elements.some((el) => el.type === "text" && el.role === "body")).toBe(false);
+  });
+
+  it("rejects an ambiguous free-text body and names the boxes", () => {
+    const deck = importedDeck([{
+      id: "two",
+      elements: [
+        text("l_box", { x: 120, y: 260, w: 820, h: 600 }, "Left column text"),
+        text("r_box", { x: 980, y: 260, w: 820, h: 600 }, "Right column text"),
+      ],
+    }]);
+    expect(() => applySlidesEdits(deck, [op({ op: "update_slide", slideId: "two", body: "- Replacement" })]))
+      .toThrow(/"l_box", "r_box".*update_element/);
+  });
+
+  it("split_slide keeps the subtitle and free text on the first slide and gives the second slide the dark look", () => {
+    const deck = importedCover();
+    const res = applySlidesEdits(deck, [op({
+      op: "split_slide", slideId: "cover", title: "Results (1/2)", body: "- Revenue up 12%", secondTitle: "Results (2/2)", secondBody: "- Costs down 4%",
+    })]);
+    const [first, second] = res.deck.slides;
+    expect(first.id).toBe("cover");
+    expect(first.elements.map((el) => el.id)).toEqual(expect.arrayContaining(["t_sub", "t_source"]));
+    expect(allText([first])).toContain("Revenue up 12%");
+    expect(second.background).toBe(DARK);
+    expect(allText([second])).toContain("Costs down 4%");
+    for (const el of second.elements) {
+      if (el.type === "text" && richDocText(el.doc).trim()) expect(contrastRatio(color(res.deck, el), DARK)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("keeps imported text colors when set_layout moves placeholders", () => {
+    const deck = importedDeck([{
+      id: "s",
+      elements: [
+        text("s_title", { x: 120, y: 80, w: 1680, h: 140 }, "Roadmap", { role: "title", size: 56 }),
+        text("s_body", { x: 120, y: 260, w: 1680, h: 600 }, "First step\nSecond step", { role: "body" }),
+      ],
+    }]);
+    const res = applySlidesEdits(deck, [op({ op: "set_layout", slideId: "s", layout: "bullets" })]);
+    const slide = res.deck.slides[0];
+    expect(slide.layout).toBe("bullets");
+    for (const id of ["s_title", "s_body"]) {
+      const el = slide.elements.find((item) => item.id === id) as TextElement;
+      expect(el.style.color).toBe("#ffffff");
+    }
+  });
+});
+
+describe("slides engine: layouts are checked for fit", () => {
+  const longBullets = Array.from({ length: 6 }, (_, i) => `Point ${i + 1}: a fairly long sentence that explains the idea in some detail`).join("\n");
+  const busyDeck = () => normalizeDeck({
+    format: DECK_FORMAT,
+    theme: { id: "simple", mode: "light" },
+    slides: [{ ...createSlide("bullets", { title: "Plan", body: longBullets }), id: "busy" }],
+  });
+
+  it("set_layout rejects a layout the text does not fit and lists the layouts that do", () => {
+    let message = "";
+    try {
+      applySlidesEdits(busyDeck(), [op({ op: "set_layout", slideId: "busy", layout: "quote" })]);
+    } catch (error) {
+      expect(error).toBeInstanceOf(SlidesEditError);
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/Layout "quote" does not fit slide busy/);
+    expect(message).toMatch(/Layouts that fit its text as is: [a-zA-Z, ]+\./);
+    expect(message).not.toMatch(/Layouts that fit[^.]*imageText/);
+  });
+
+  it("restyle_deck keeps the layout of a slide that would not fit, or that has no image for an image layout, and says so", () => {
+    const deck = normalizeDeck({
+      ...busyDeck(),
+      slides: [...busyDeck().slides, { ...createSlide("bullets", { title: "Short", body: "One" }), id: "short" }],
+    });
+    const res = applySlidesEdits(deck, [op({
+      op: "restyle_deck",
+      slideLayouts: [{ slideId: "busy", layout: "quote" }, { slideId: "short", layout: "imageText" }],
+    })]);
+    expect(res.deck.slides.map((slide) => slide.layout)).toEqual(["bullets", "bullets"]);
+    expect(res.summary.warnings?.join("\n")).toMatch(/kept the current layout of slides busy \(quote: .*\); short \(imageText would leave an empty image area\)/);
+  });
+
+  it("add_slide with imageText moves body text that does not fit into continuation slides", () => {
+    const body = Array.from({ length: 12 }, (_, i) => `- Item ${i + 1} with enough words to take a full line`).join("\n");
+    const res = applySlidesEdits(busyDeck(), [op({ op: "add_slide", title: "Gallery", body, layout: "imageText" })]);
+    const created = res.deck.slides.slice(1);
+    expect(created.length).toBeGreaterThan(1);
+    expect(created[0].layout).toBe("imageText");
+    for (const slide of created) expect(slideFitProblems(null, slide)).toEqual([]);
+    for (let i = 1; i <= 12; i++) expect(allText(created)).toContain(`Item ${i} `);
+  });
+
+  it("update_element rejects text that would grow into another element", () => {
+    const deck = importedDeck([{
+      id: "e",
+      elements: [
+        text("e_top", { x: 120, y: 200, w: 1680, h: 80 }, "Short", { autoHeight: true, color: "#ffffff" }),
+        text("e_below", { x: 120, y: 400, w: 1680, h: 80 }, "Below", { color: "#ffffff" }),
+      ],
+    }]);
+    const long = Array.from({ length: 8 }, (_, i) => `Line ${i + 1}`).join("\n\n");
+    expect(() => applySlidesEdits(deck, [op({ op: "update_element", slideId: "e", elementId: "e_top", body: long })]))
+      .toThrow(/would overlap text box e_below/);
+  });
+});
+
+describe("slides engine: images", () => {
+  it("queues a generated image with imagePrompt on add_slide and create without spending anything", () => {
+    const res = applySlidesEdits(normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [createSlide("title", { title: "Deck" })] }), [
+      op({ op: "add_slide", title: "Our team", body: "- Five people\n- Two cities", imagePrompt: "A friendly team photo in a bright office" }),
+    ]);
+    const added = res.deck.slides[1];
+    expect(added.layout).toBe("imageText");
+    expect(pendingSlideImageTasks(res.deck)).toEqual([expect.objectContaining({ slideId: added.id, prompt: "A friendly team photo in a bright office" })]);
+    expect(res.summary.warnings?.join("\n")).toMatch(/Images to generate were queued on slide/);
+
+    const created = buildAiSlidesDeck({ title: "Deck", slides: [{ title: "Hero", body: "", layout: "fullImage", imagePrompt: "Mountains at dawn" }] });
+    expect(pendingSlideImageTasks(created.deck)).toEqual([expect.objectContaining({ prompt: "Mountains at dawn" })]);
+  });
+
+  it("update_slide imagePrompt moves a text slide to imageText and keeps its text", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide("bullets", { title: "Why", body: "Fast\nSimple" }), id: "w" }] });
+    const res = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "w", imagePrompt: "A rocket" })]);
+    const slide = res.deck.slides[0];
+    expect(slide.layout).toBe("imageText");
+    expect(allText([slide])).toContain("Fast");
+    expect(slide.elements.some((el) => el.type === "image" && el.pendingImagePrompt === "A rocket" && !el.src)).toBe(true);
+  });
+
+  it("rejects imagePrompt on a non-image layout or over an existing image", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide("imageText", { title: "Pic", body: "Text" }), id: "p" }] });
+    const slot = deck.slides[0].elements.find((el): el is ImageElement => el.type === "image")!;
+    slot.src = IMAGE_SRC;
+    expect(() => applySlidesEdits(deck, [op({ op: "update_slide", slideId: "p", imagePrompt: "x" })])).toThrow(/already has an image.*delete_element/);
+    expect(() => applySlidesEdits(deck, [op({ op: "set_layout", slideId: "p", layout: "quote", imagePrompt: "x" })])).toThrow(/imagePrompt needs layout/);
+  });
+
+  it("puts a chat image line from the body on the slide", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [createSlide("title", { title: "Deck" })] });
+    const res = applySlidesEdits(deck, [op({ op: "add_slide", title: "Chart", body: `Sales grew fast.\n\n![Sales chart](${IMAGE_SRC})` })]);
+    const added = res.deck.slides.slice(1);
+    expect(added.flatMap((slide) => slide.elements).some((el) => el.type === "image" && el.src === IMAGE_SRC)).toBe(true);
+    expect(allText(added)).not.toContain("Sales chart](");
+  });
+});

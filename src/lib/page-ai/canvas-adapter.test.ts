@@ -318,7 +318,7 @@ describe("canvasTextAdapter structured slides read", () => {
                 id: "el_img",
                 type: "image",
                 role: "image",
-                src: "/api/pages/files?key=u1/private-secret.png",
+                src: "/api/pages/files?key=note-files/u1/123e4567-e89b-12d3-a456-426614174000.png&name=private-secret.png",
                 alt: "Architecture diagram",
                 generated: { prompt: "secret prompt" },
               },
@@ -352,7 +352,7 @@ describe("canvasTextAdapter structured slides read", () => {
     }));
 
     expect(result).toContain("# Quarterly Review");
-    expect(result).toContain("Theme: editorial (dark)");
+    expect(result).toContain('Theme: editorial "Editorial" (dark)');
     expect(result).toContain("Sections: Opening");
     expect(result).toContain("## Slide 1 (id: s1, layout: title, section: Opening)");
     expect(result).toContain("- text (id: el_title) [role: title]:");
@@ -559,5 +559,88 @@ describe("canvasTextAdapter structured slides read", () => {
     expect(result.length).toBeLessThanOrEqual(MAX_READ_CHARS);
     expect(result).toContain("ElementBody-0 Key point");
     expect(result).toContain("ElementBody-99 Key point");
+  });
+});
+
+describe("canvasTextAdapter slides read formatting and metadata", () => {
+  const adapter = canvasTextAdapter("slides");
+  const textEl = (id: string, role: string | null, content: unknown[], style?: Record<string, unknown>) => ({
+    id, type: "text", x: 120, y: 232, w: 1680, h: 600, ...(role ? { role } : {}), doc: { type: "doc", content }, ...(style ? { style } : {}),
+  });
+
+  it("shows marks, links and code languages as Markdown and escapes literal symbols", () => {
+    const result = adapter.read(page("slides", {
+      data: {
+        format: 1, theme: { id: "grotesk", mode: "light" },
+        slides: [{
+          id: "s1", layout: "bullets", elements: [
+            textEl("t1", "title", [{ type: "paragraph", content: [{ type: "text", text: "Energy: " }, { type: "math_inline", attrs: { latex: "E=mc^2" } }, { type: "text", text: " is " }, { type: "text", text: "key", marks: [{ type: "strong" }] }] }]),
+            textEl("b1", "body", [
+              { type: "paragraph", content: [{ type: "text", text: "See " }, { type: "text", text: "the docs", marks: [{ type: "link", attrs: { href: "https://example.com/docs" } }] }, { type: "text", text: " for $5–$10 * fees" }] },
+              { type: "paragraph", content: [{ type: "text", text: "warning", marks: [{ type: "em" }, { type: "color", attrs: { color: "#dc2626" } }] }, { type: "text", text: " and " }, { type: "text", text: "npm run x", marks: [{ type: "code" }] }] },
+              { type: "code_block", attrs: { language: "ts" }, content: [{ type: "text", text: "const a = 1;" }] },
+            ]),
+          ],
+        }],
+      },
+    }));
+    expect(result).toContain('Theme: grotesk "Bold" (light)');
+    expect(result).toContain("- text (id: t1) [role: title]: Energy: $E=mc^2$ is **key**");
+    expect(result).toContain("See [the docs](https://example.com/docs) for \\$5–\\$10 \\* fees");
+    expect(result).toContain("*warning* and `npm run x`");
+    expect(result).toContain("```ts\n  const a = 1;\n  ```");
+    expect(result).toContain("- text (id: b1) [role: body] [formatting not shown: color; kept on unchanged text]:");
+  });
+
+  it("shows transitions, backgrounds, fixed colors and unnamed section breaks", () => {
+    const result = adapter.read(page("slides", {
+      data: {
+        format: 1, theme: { id: "simple", mode: "light" },
+        slides: [
+          { id: "s1", layout: "bullets", section: "Intro", elements: [textEl("t1", "title", [{ type: "paragraph", content: [{ type: "text", text: "One" }] }])] },
+          { id: "s2", layout: "blank", section: "", transition: "fade", background: "#0b1f3a", elements: [textEl("t2", null, [{ type: "paragraph", content: [{ type: "text", text: "Two" }] }], { color: "#ffffff" })] },
+        ],
+      },
+    }));
+    expect(result).toContain("Fixed colors: 1 slide uses fixed background or text colors");
+    expect(result).toContain("## Slide 1 (id: s1, layout: bullets, section: Intro)");
+    expect(result).toContain("## Slide 2 (id: s2, layout: blank, section: (unnamed break), transition: fade, background: #0b1f3a)");
+    expect(result).toContain("- text (id: t2) [text color #ffffff]: Two");
+  });
+
+  it("tells a pending image from an empty image slot and flags text cut off at the slide edge", () => {
+    const result = adapter.read(page("slides", {
+      data: {
+        format: 1, theme: { id: "simple", mode: "light" },
+        slides: [{
+          id: "s1", layout: "imageText", elements: [
+            { id: "i1", type: "image", role: "image", x: 1000, y: 200, w: 700, h: 600, src: "", alt: "", pendingImagePrompt: "A lighthouse at dusk" },
+            { id: "i2", type: "image", x: 100, y: 900, w: 100, h: 100, src: "", alt: "" },
+            { ...textEl("long", "body", Array.from({ length: 30 }, (_, i) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${i}` }] }))), y: 700, h: 300 },
+          ],
+        }],
+      },
+    }));
+    expect(result).toContain("- image (id: i1) [role: image]: [Image to generate after the user starts it in the editor: A lighthouse at dusk]");
+    expect(result).toContain("- image (id: i2): [Empty image slot: blank when presenting]");
+    expect(result).toMatch(/- text \(id: long\) \[role: body\] \[text runs past the slide edge and is cut off: needs about \d+px\]/);
+  });
+
+  it("clips long speaker notes on a deck that does not fit so later slides stay readable", () => {
+    const slides = Array.from({ length: 8 }, (_, i) => ({
+      id: `s_${i}`, layout: "bullets",
+      ...(i === 0 ? { notes: `Opening notes ${"long ".repeat(3900)}` } : {}),
+      elements: [textEl(`t_${i}`, "title", [{ type: "paragraph", content: [{ type: "text", text: `Slide title ${i}` }] }])],
+    }));
+    const data = { format: 1, theme: { id: "simple", mode: "light" }, slides };
+    const result = adapter.read(page("slides", { data }));
+    expect(result.length).toBeLessThanOrEqual(MAX_READ_CHARS);
+    expect(result).not.toContain("[Truncated");
+    expect(result).toContain("## Slide 8 (id: s_7, layout: bullets)");
+    expect(result).toMatch(/Notes \(clipped, 19\d{3} chars; ids: \["s_0"\] reads all\): Opening notes long/);
+    // ids で読んだスライドのノートは全部見せる（ほかのスライドは索引に回る）。
+    const focused = adapter.read(page("slides", { data, focusIds: ["s_0"] }));
+    expect(focused).toContain("Notes: Opening notes long");
+    expect(focused).not.toContain("Notes (clipped");
   });
 });
