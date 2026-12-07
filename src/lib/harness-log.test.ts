@@ -268,8 +268,9 @@ describe("harness log fields", () => {
       stack: [
         "Error: boom",
         "    at https://private.example/src/alice@secret.com/note.js:14:30",
-        "    at file:///Users/alice/MySecretDiary.ts:3:4",
+        "    at file://host/share/MySecretDiary.ts:3:4",
         "    at /home/alice@secret.com/note.ts:5:6",
+        "    at /app/node_modules/@scope/alice@secret.com/note.ts:5:6",
         "    at node:MySecretToken:1:2",
         "    at node:internal/MySecret:1:2",
         "    at run (node:internal/timers:512:7)",
@@ -278,5 +279,59 @@ describe("harness log fields", () => {
       ].join("\n"),
     };
     expect(safeErrorFields(synthetic).frames).toEqual(["timers:512", "node:fs:10", "src/lib/chat.ts:20"]);
+  });
+
+  // 本番の実際のフレーム：@scope のパッケージ（@prisma など）と、ESM の file:/// のパスは落とさない（書くのはファイル名だけ）。
+  it("keeps frames from scoped packages and ESM file URLs", () => {
+    expect(safeErrorFields({
+      name: "PrismaClientKnownRequestError",
+      code: "P2002",
+      clientVersion: "7.8.0",
+      message: "Unique constraint failed",
+      stack: [
+        "PrismaClientKnownRequestError: Unique constraint failed",
+        "    at RequestHandler.handleRequestError (/var/task/node_modules/@prisma/client/runtime/client.js:123:45)",
+        "    at PrismaPgAdapter.performIO (file:///var/task/node_modules/@prisma/adapter-pg/dist/index.mjs:45:12)",
+        "    at saveAnswer (file:///var/task/src/lib/chat.ts:42:5)",
+      ].join("\n"),
+    }).frames).toEqual(["client.js:123", "index.mjs:45", "src/lib/chat.ts:42"]);
+  });
+
+  // 頭は今の name と message からできる形でなければならない（「: 」を探すだけだと、文の行を拾ったり、フレームを落としたりする）。
+  it("reads frames only after a header built from the error's own name and message", () => {
+    const leaked = new Error("prefix: suffix\n    at /home/alice/MySecretDiary.ts:3:4");
+    leaked.name = "";
+    void leaked.stack;
+    leaked.message = "suffix";
+    expect(safeErrorFields(leaked).frames).toBeUndefined();
+    expect(safeErrorFields({
+      name: "Error",
+      message: "suffix",
+      stack: "prefix: suffix\n    at /home/alice/MySecretDiary.ts:3:4\n    at /app/src/lib/chat.ts:20:3",
+    }).frames).toBeUndefined();
+    expect(safeErrorFields({
+      stack: "SecretFirstLine\n    at /home/alice/MySecretDiary.ts:3:4\n    at /app/src/lib/chat.ts:20:3",
+    }).frames).toBeUndefined();
+
+    // 名前が空・名前に「: 」がある・Node のコード付き・あとから名前を付けたエラーでも、本物のフレームは残す。
+    const frame = "    at handler (/app/src/lib/chat.ts:20:3)";
+    for (const [name, message, header] of [
+      ["", "foo: bar", "foo: bar"],
+      ["Auth: SessionError", "token expired", "Auth: SessionError: token expired"],
+      ["TypeError", "The \"path\" argument must be of type string", "TypeError [ERR_INVALID_ARG_TYPE]: The \"path\" argument must be of type string"],
+      ["MyError", "renamed later", "Error: renamed later"],
+      ["RangeError", "", "RangeError"],
+    ]) {
+      expect(safeErrorFields({ name, message, stack: `${header}\n${frame}` }).frames, header).toEqual(["src/lib/chat.ts:20"]);
+    }
+    // コードの形でない [ ] は頭として認めない。
+    expect(safeErrorFields({ name: "TypeError", message: "x", stack: `TypeError [my secret]: x\n${frame}` }).frames).toBeUndefined();
+  });
+
+  // [ ] で囲んだ短縮形も（ ）と同じく引用符にしない。ſ（U+017F）は s として扱わない。
+  it("reads a contraction closed by a bracket, and not one spelled with a long s", () => {
+    expect(shortDetail("Retry failed [can't] connect")).toBe("Retry failed [can't] connect");
+    expect(shortDetail("Error [it's]")).toBe("Error [it's]");
+    expect(shortDetail("near it'ſ My Secret Diary'")).not.toContain("My Secret");
   });
 });

@@ -32,8 +32,9 @@ const CONTRACTION = new RegExp(
   + `|(?<=${WORD_START}(?:i|you|we|they|who|what|could|would|should|might|must))['’]ve`
   + `|(?<=${WORD_START}(?:i|you|he|she|it|we|they|that|there|this|who|what|where|these|those))['’]ll`
   + `|(?<=${WORD_START}(?:i|you|he|she|it|we|they|that|there|who|what|where|how|why))['’]d`
-  + ")(?=$|\\s|[,.;!?)]+(?:$|\\s))",
-  "iuy",
+  + ")(?=$|\\s|[,.;!?)\\]]+(?:$|\\s))",
+  // u は付けない（/iu の大文字小文字の畳み込みで、ſ（U+017F）が s として通ってしまう）。
+  "iy",
 );
 function maskFromFirstQuote(text: string) {
   for (const match of text.matchAll(QUOTE_MARKS)) {
@@ -92,46 +93,56 @@ function adapterFields(error: { name?: unknown; cause?: unknown }): Record<strin
 }
 
 // スタックの上から数段を「ファイル:行」だけにする（引数や値は入らない）。
-// V8 は最初の .stack 読み取り時に「<name>: <message>」（複数行可）を先頭へ書き込む。
-// 先頭行の最初の「: 」の直後から今の message が一致するときだけその後ろをフレームとして読み、
-// message が後から書き換わって先頭と合わないときは、文の終わりが分からないのでフレームを返さない。
-// 保険として、URL（://）やメールアドレス（@）を含むパスは弾き、ソースファイルか node: の組み込み・内部モジュールだけを拾う。
+// V8 は最初の .stack 読み取り時に、頭へ「<name>: <message>」（複数行可。name が空なら message だけ、message が空なら name だけ、
+// Node のコード付きエラーは「<name> [CODE]: <message>」）を書き込む。頭が今の name と message からできる形と一致するときだけ、
+// その後ろをフレームとして読む。message や name が後から書き換わって頭と合わないときは、文の終わりが分からないのでフレームを返さない。
+// 保険として、URL（://。ESM の file:/// だけは普通のパスとして読む）やメールアドレスのような @ を含むパスは弾き
+// （node_modules/@scope/ の @ は別）、ソースファイルか node: の組み込み・内部モジュールだけを拾う。
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 const NODE_INTERNAL = /^node:internal\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/;
 // node: の組み込みモジュール名。node:module の isBuiltin は使わない（このファイルを読み込む側がブラウザ向けの束に入っても壊れないように）。
-const NODE_BUILTIN = /^node:(?:assert|async_hooks|buffer|child_process|cluster|console|crypto|dgram|diagnostics_channel|dns|domain|events|fs|http|http2|https|inspector|module|net|os|path|perf_hooks|process|punycode|querystring|readline|repl|sqlite|stream|string_decoder|test|timers|tls|trace_events|tty|url|util|v8|vm|wasi|worker_threads|zlib)(?:\/(?:promises|strict|posix|win32|web|types|consumers))?$/;
-function isSourceFile(file: string) {
-  if (file.includes("://") || file.includes("@")) return false;
-  if (file.startsWith("node:")) return NODE_INTERNAL.test(file) || NODE_BUILTIN.test(file);
-  return SOURCE_FILE.test(file);
+const NODE_BUILTIN = /^node:(?:assert|async_hooks|buffer|child_process|cluster|console|constants|crypto|dgram|diagnostics_channel|dns|domain|events|fs|http|http2|https|inspector|module|net|os|path|perf_hooks|process|punycode|querystring|readline|repl|sea|sqlite|stream|string_decoder|sys|test|timers|tls|trace_events|tty|url|util|v8|vm|wasi|worker_threads|zlib)(?:\/(?:promises|strict|posix|win32|web|types|consumers|reporters))?$/;
+const SCOPED_PACKAGE = /\/node_modules\/@[a-z0-9._-]+\//g;
+// フレームのファイルを、ログに書いてよい形（/ 区切りのパスか node: の名前）にする。書けないものは null。
+function sourcePath(raw: string) {
+  const file = raw.replace(/\\/g, "/").replace(/^file:\/\/\//, "/");
+  if (file.includes("://") || file.replace(SCOPED_PACKAGE, "/").includes("@")) return null;
+  if (file.startsWith("node:")) return NODE_INTERNAL.test(file) || NODE_BUILTIN.test(file) ? file : null;
+  return SOURCE_FILE.test(file) ? file : null;
+}
+// スタックの頭（エラー文）の終わりの位置。頭が name と message からできる形でなければ -1。
+// name は、スタックを作ったあとで付け替えるクラスもあるので、今の name のほかに Error も試す。
+function stackHeaderEnd(stack: string, text: string, errorName: unknown) {
+  const name = typeof errorName === "string" ? errorName : "Error";
+  for (const prefix of new Set([name, "Error"])) {
+    let end = -1;
+    if (!prefix) {
+      if (text && stack.startsWith(text)) end = text.length;
+    } else if (stack.startsWith(prefix)) {
+      const code = /^ \[[A-Z][A-Z0-9_]*\]/.exec(stack.slice(prefix.length, prefix.length + 80))?.[0].length ?? 0;
+      const at = prefix.length + code;
+      if (!text) end = at;
+      else if (stack.startsWith(`: ${text}`, at)) end = at + 2 + text.length;
+    }
+    if (end >= 0 && (end === stack.length || stack[end] === "\n")) return end;
+  }
+  return -1;
 }
 function stackFrames(stack: unknown, message: unknown, errorName?: unknown) {
   if (typeof stack !== "string") return undefined;
-  const text = typeof message === "string" ? message : "";
-  const lineEnd = stack.indexOf("\n");
-  const sep = stack.indexOf(": ");
-  const hasSep = sep >= 0 && (lineEnd < 0 || sep < lineEnd);
-  let bodyStart: number;
-  if (!text) {
-    if (hasSep) return undefined;
-    const line0 = lineEnd >= 0 ? stack.slice(0, lineEnd) : stack;
-    if (typeof errorName === "string" && line0 !== errorName) return undefined;
-    bodyStart = lineEnd >= 0 ? lineEnd : stack.length;
-  } else {
-    if (!hasSep && typeof errorName === "string" && errorName !== "") return undefined;
-    const msgStart = hasSep ? sep + 2 : 0;
-    if (!stack.startsWith(text, msgStart)) return undefined;
-    bodyStart = msgStart + text.length;
-    if (bodyStart < stack.length && stack[bodyStart] !== "\n") return undefined;
-  }
+  const bodyStart = stackHeaderEnd(stack, typeof message === "string" ? message : "", errorName);
+  if (bodyStart < 0) return undefined;
   const frames = stack.slice(bodyStart).split("\n").slice(1)
     .filter((line) => line.startsWith("    at "))
-    .map((line) => /\(?([^()\s]+):(\d+):\d+\)?\s*$/.exec(line))
-    .filter((match): match is RegExpExecArray => match !== null && isSourceFile(match[1]))
-    .map((match) => {
-      const file = match[1].replace(/\\/g, "/");
+    .map((line) => {
+      const match = /\(?([^()\s]+):(\d+):\d+\)?\s*$/.exec(line);
+      const file = match ? sourcePath(match[1]) : null;
+      return file && match ? { file, line: match[2] } : null;
+    })
+    .filter((frame): frame is { file: string; line: string } => frame !== null)
+    .map(({ file, line }) => {
       const src = file.lastIndexOf("/src/");
-      return `${src >= 0 ? file.slice(src + 1) : file.split("/").pop()}:${match[2]}`;
+      return `${src >= 0 ? file.slice(src + 1) : file.split("/").pop()}:${line}`;
     })
     .slice(0, MAX_FRAMES);
   return frames.length ? frames : undefined;
