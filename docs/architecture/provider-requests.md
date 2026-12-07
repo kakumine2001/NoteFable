@@ -27,7 +27,7 @@ Accept: text/event-stream
   "tools": [
     { "type": "web_search" },
     { "type": "function", "name": "search_notes", "description": "Search all of the user's pages in their NoteFable Workspace (notes, whiteboards and slide decks) …", "parameters": { "type": "object", "properties": { "query": { "type": "string", "description": "…" } }, "required": ["query"], "additionalProperties": false }, "strict": true },
-    { "type": "function", "name": "read_note", "description": "Read one of the user's pages in their NoteFable Workspace …", "parameters": { "type": "object", "properties": { "noteId": { "type": "string", "description": "…" } }, "required": ["noteId"], "additionalProperties": false }, "strict": true }
+    { "type": "function", "name": "read_note", "description": "Read one of the user's pages in their NoteFable Workspace …", "parameters": { "type": "object", "properties": { "noteId": { "type": "string", "description": "…" }, "ids": { "type": ["array", "null"], "items": { "type": "string" }, "description": "…" }, "fromSlide": { "type": ["integer", "null"], "description": "…" } }, "required": ["noteId", "ids", "fromSlide"], "additionalProperties": false }, "strict": true }
   ],
   "tool_choice": "auto",
   "store": false,
@@ -66,7 +66,7 @@ Content-Type: application/json
   "tools": [
     { "type": "web_search_20250305", "name": "web_search" },
     { "name": "search_notes", "description": "Search all of the user's pages in their NoteFable Workspace (notes, whiteboards and slide decks) …", "input_schema": { "type": "object", "properties": { "query": { "type": "string", "description": "…" } }, "required": ["query"], "additionalProperties": false } },
-    { "name": "read_note", "description": "Read one of the user's pages in their NoteFable Workspace …", "input_schema": { "type": "object", "properties": { "noteId": { "type": "string", "description": "…" } }, "required": ["noteId"], "additionalProperties": false } }
+    { "name": "read_note", "description": "Read one of the user's pages in their NoteFable Workspace …", "input_schema": { "type": "object", "properties": { "noteId": { "type": "string", "description": "…" }, "ids": { "type": ["array", "null"], "items": { "type": "string" }, "description": "…" }, "fromSlide": { "type": ["integer", "null"], "description": "…" } }, "required": ["noteId", "ids", "fromSlide"], "additionalProperties": false } }
   ],
   "tool_choice": { "type": "auto" },
   "stream": true
@@ -118,7 +118,7 @@ Claude 若返回 `pause_turn`，服务端将这轮原生 assistant blocks 原样
 
 Claude 若返回 `stop_reason: "tool_use"`（Notes 工具），服务端执行工具后追加两条消息再请求：原样的 assistant blocks，以及 `{ "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "…", "content": "…" }] }`；失败时带 `"is_error": true`。
 
-上面的示例 `tools` 只展开 `search_notes` 和 `read_note`；实际顺序是 `search_notes`、`list_pages`（参数 `kind`、`parentId`、`projectId`，都可为 null）、`read_note`、`list_chat_attachments`（无参数，列出当前聊天的附件），然后是各页面类型适配器的修改工具（`propose_note_edit`：参数 `noteId`、`version`、`title`、`edits[]`；`propose_whiteboard_edit`：参数 `noteId`、`version`、`title`、`operations[]`；`propose_slides_edit`：参数 `noteId`、`version`、`title`、`operations[]`）和新建工具（`propose_note_create`：参数 `title`、`markdown`、`icon`、`parentId`；`propose_whiteboard_create`：参数 `title`、`icon`、`parentId`、`mermaid`、`frames`、`items`、`connections`；`propose_slides_create`：参数 `title`、`icon`、`parentId`、`theme`、`slides`），最后是只在有适配器能画图、且模型支持看图时才加的 `preview_page`（参数 `noteId`、`slideId`、`elementIds`；现在不会发送）。定义在 `src/lib/page-ai/`，三家共用一份；OpenAI 的 `strict` 模式下可空字段写成 `["string","null"]`，所有字段都列在 `required` 里。修改 / 新建工具只生成待用户确认的提案，在工具执行时保存到 `NoteProposal`，不会直接写入 `NotePage`（AI 面板开着“自动应用”时紧接着适用，见 [chat-flow.md](chat-flow.md#编辑案与确认)）。`read_note` 的结果把页面内容夹在随机生成的 `<<<page-content <tag>>>` 分隔行之间。
+上面的示例 `tools` 只展开 `search_notes` 和 `read_note`；实际顺序是 `search_notes`、`list_pages`（参数 `kind`（枚举 `note` / `whiteboard` / `slides`）、`parentId`、`projectId`、`cursor`，都可为 null）、`read_note`（参数 `noteId`，以及可为 null 的 `ids`、`fromSlide`）、`list_chat_attachments`（无参数，列出当前聊天的附件）、`read_file`（参数 `fileId`、可为 null 的 `fromChar`），然后是各页面类型适配器的修改工具（`propose_note_edit`：参数 `noteId`、`version`、`title`、`edits[]`；`propose_whiteboard_edit`：参数 `noteId`、`version`、`title`、`operations[]`；`propose_slides_edit`：参数 `noteId`、`version`、`title`、`operations[]`）和新建工具（`propose_note_create`：参数 `title`、`markdown`、`icon`、`parentId`；`propose_whiteboard_create`：参数 `title`、`icon`、`parentId`、`mermaid`、`frames`、`items`、`connections`；`propose_slides_create`：参数 `title`、`icon`、`parentId`、`theme`、`slides`），最后是只在有适配器能画图、且模型支持看图时才加的 `preview_page`（参数 `noteId`、`slideId`、`elementIds`；现在不会发送）。定义在 `src/lib/page-ai/`，三家共用一份；OpenAI 的 `strict` 模式下可空字段写成 `["string","null"]`，所有字段都列在 `required` 里。修改 / 新建工具只生成待用户确认的提案，在工具执行时保存到 `NoteProposal`，不会直接写入 `NotePage`（AI 面板开着“自动应用”时紧接着适用，见 [chat-flow.md](chat-flow.md#编辑案与确认)）。`read_note` 的结果把页面内容夹在随机生成的 `<<<page-content <tag>>>` 分隔行之间。
 
 工具结果带图片（`preview_page`）时：Claude 的 `tool_result.content` 是 `[{ "type": "text", … }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "…" } }]`；OpenAI / DeepSeek 的 `function_call_output.output` 是 `[{ "type": "input_text", … }, { "type": "input_image", "image_url": "data:image/png;base64,…" }]`。存进压缩 checkpoint 的同一结果只留文字。
 
