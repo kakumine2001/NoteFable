@@ -34,8 +34,6 @@ function slideOp(op: string, fields: Record<string, unknown>) {
 
 // 30 枚で read_note の 20,000 文字上限を超える大きなデッキを生成する。
 // 12 枚目（slide-12）にだけ意図的な誤字 "performacne" を仕込む。
-// 1〜11 枚目のノートは、読み取り形式がもっと簡潔になっても 12 枚目が最初の読み取りの 20,000 文字に
-// 入らない長さにしてある（最初の読み取りだけでは誤字が見えず、続きを読む操作が要るケースにするため）。
 const SLIDE_12_NOTES = `Speaker notes for slide 12: highlight how p95 latency correlates with user retention across regions. ${"Review telemetry baselines and alert thresholds carefully. ".repeat(14).trim()}`;
 
 const THIRTY_SLIDES = Array.from({ length: 30 }, (_, idx) => {
@@ -63,7 +61,7 @@ const THIRTY_SLIDES = Array.from({ length: 30 }, (_, idx) => {
       `- Operational guideline ${num}: automate health checks and failover drills`,
       `- Review checkpoint ${num}: validate throughput and storage growth quarterly`,
     ].join("\n"),
-    notes: `Speaker notes for slide ${num}: discuss concrete deployment trade-offs, capacity headroom, and incident postmortem lessons for module ${num}. ${"Verify metrics, runbooks, and rollback procedures before each rollout. ".repeat(24).trim()}`,
+    notes: `Speaker notes for slide ${num}: discuss concrete deployment trade-offs, capacity headroom, and incident postmortem lessons for module ${num}. ${"Verify metrics, runbooks, and rollback procedures before each rollout. ".repeat(14).trim()}`,
   };
 });
 

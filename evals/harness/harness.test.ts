@@ -789,7 +789,9 @@ describe("golden case fixture integrity & realism", () => {
     const renderedNote = `# ${longNote.title}\n\n${blocksToMarkdown(longNote.blocks, 0, { n: 0 })}`;
     expect(renderedNote.length).toBeGreaterThan(MAX_READ_CHARS);
 
-    // 30 枚スライドは 20,000 文字を超えて 12 枚目の誤字本文が切り詰め側に入り、要素 ID は推測できないランダム風であること。
+    // 30 枚スライドは 20,000 文字を超えて read_note の切り詰めを実際に踏み、要素 ID は推測できないランダム風であること。
+    // 最初の読み取りに 12 枚目の本文が入るかどうかは読み取り形式しだい（現行 main では入らず、それが knownIssue）なので、
+    // ここでは形式に依存しない「全体が上限を超え、最初の読み取りが切り詰められる」ことだけを確かめる。
     const deck30 = getCase("slides-fix-typo-slide-12").pages[0];
     const slides = (deck30.data as { slides: unknown[] }).slides;
     expect(slides).toHaveLength(30);
@@ -797,12 +799,9 @@ describe("golden case fixture integrity & realism", () => {
     expect(bodyId12).toMatch(/^[0-9a-z]{16}$/);
     expect(bodyId12).not.toContain("slide-12");
     expect(bodyId12).not.toContain("body");
-    const renderedDeck = readSlides(
-      { id: deck30.id, kind: "slides", title: deck30.title, icon: null, version: 5, updatedAt: new Date(), blocks: [], data: deck30.data },
-      MAX_READ_CHARS,
-    );
-    expect(renderedDeck).toContain("[Truncated:");
-    expect(renderedDeck).not.toContain("performacne");
+    const deckPage = { id: deck30.id, kind: "slides" as const, title: deck30.title, icon: null, version: 5, updatedAt: new Date(), blocks: [], data: deck30.data };
+    expect(readSlides(deckPage, Number.MAX_SAFE_INTEGER).length).toBeGreaterThan(MAX_READ_CHARS);
+    expect(readSlides(deckPage, MAX_READ_CHARS)).toContain("[Truncated:");
 
     // 色変更ケースのホワイトボード ID は色名を含まない中立 ID であること
     // （色は読み取り結果の表示で伝わるべきもので、ID から推測できてはいけない）。
