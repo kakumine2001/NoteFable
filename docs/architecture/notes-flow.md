@@ -21,7 +21,7 @@
 
 **保存只回传版本号。** `PATCH /api/pages/:id` 对白板 / 幻灯片收 `{ title, icon?, data?, version }`，成功返回 `{ version, page }`（`page` 是一览的摘要，不含本体）；省略 `data` 只改标题和图标。版本冲突返回 409 `{ error, page, version }`（同样不带本体，最新内容用 `GET` 读；其他返回整页的接口——`GET` 以单条 SQL `LEFT JOIN` 从同一快照原子读取页面行与 `NoteCanvas`，改图标 `PUT /api/pages/:id/icon`、改标题 `PUT /api/pages/:id/title`、历史恢复及其 409 先读版本后读本体——对白板 / 幻灯片都带 `data`，网页收到不带 `data` 的页面时重新读取，不把新版本和旧本体拼在一起）；响应丢失后的重发用 `NoteCanvas.hash`（本体 JSON 的 SHA-256）判断内容是否已保存，不必读回本体。不带 `data` 的保存（只改标题 / 图标）版本不一致时一律 409（分不清期间本体是否被别的标签页改过）。旧的笔记编辑器把笔记正文（`blocks`）送到白板 / 幻灯片时不写入，返回 400 “This page can't be edited in this version of NoteFable.”。
 
-**历史少留。** 白板和幻灯片的历史本体存在 `NoteRevision.data`（`blocks` 为空数组），每页只留自动保存 5 份 + AI 编辑 / 恢复前 5 份（共 10 份，笔记是 30 + 20；连续 AI 编辑开始前的那份会额外保留，最多多 2 份，见下文“编辑历史”），自动快照最短间隔 30 分钟（笔记 10 分钟），见 `revisionLimits`。自动快照照样是 DB 内的 `INSERT … SELECT`（`LEFT JOIN NoteCanvas`），本体不进应用；空白板（没有元素）/ 空幻灯片（没有页）不留快照。
+**历史少留。** 白板和幻灯片的历史本体存在 `NoteRevision.data`（`blocks` 为空数组），每页只留自动保存 5 份 + AI 编辑 / 恢复前 5 份（共 10 份，笔记是 30 + 20；连续 AI 编辑开始前的那份等会额外保留，最多多 8 份，见下文“编辑历史与恢复”），自动快照最短间隔 30 分钟（笔记 10 分钟），见 `revisionLimits`。自动快照照样是 DB 内的 `INSERT … SELECT`（`LEFT JOIN NoteCanvas`），本体不进应用；空白板（没有元素）/ 空幻灯片（没有页）不留快照。
 
 **在各处按类型处理。**
 
@@ -164,7 +164,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 | `DELETE /api/pages/trash[?before=<ISO 时间>]` | 清空 Trash：永久删除本人 Trash 里的页面，返回 `{ ok: true, count }`。带 `before` 时只删除不晚于该时间放进 Trash 的页面（界面用确认时看到的最新一条的时间，避免删掉确认期间别的标签页刚丢进来、用户没看到的页面）；时间无法解析返回 400 |
 | `POST /api/pages/trash/:id` | 复原一个页面及一起移入的子页面（保留期内才行），返回与 `GET /api/pages` 单项同形的 `{ page }` 和全部复原页面的 `pages`；不在 Trash、不是本人的、已过期的返回 404 `Page not found in the trash.` |
 | `DELETE /api/pages/trash/:id` | 永久删除 Trash 里的这一篇及 Trash 里它的子孙；正常页面不能用它删除（404） |
-| `GET /api/pages/:id/revisions` | 返回 `{ revisions }`（`id`、`reason`、`title`、`version`、`createdAt`，不含正文），最新在前，最多 50 条 |
+| `GET /api/pages/:id/revisions` | 返回 `{ revisions }`（`id`、`reason`、`title`、`version`、`createdAt`，不含正文），最新在前，最多 58 条（`MAX_LISTED_REVISIONS`，见“编辑历史与恢复”） |
 | `GET /api/pages/:id/revisions/:revisionId` | 返回 `{ revision }`，含 `icon` 和 `blocks`（白板 / 幻灯片另含本体 `data`），用于预览 |
 | `POST /api/pages/:id/revisions/:revisionId/restore` | 把页面恢复为该历史的标题、图标和正文（白板 / 幻灯片恢复本体，响应的 `page` 带 `data`）。body `{ version }` 是客户端当前的页面版本；成功返回完整的 `{ page }`，版本过期返回 409（带最新的 `page`） |
 | `POST /api/pages/covers` | 上传封面图片（JPEG/PNG/WebP/GIF，按文件头判断，最大 4 MiB，按实际接收字节数限制），返回 `upload:` 键；页面引用由随后的自动保存写入。存储用量放不下时 413 `code: "storage_limit"` |
@@ -208,7 +208,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 - **AI 编辑**：`applyProposal` 适用编辑提案时，在同一事务里先把覆盖前的状态写成 `AI_EDIT` 历史再改页面；之后任何一步失败，整个事务回滚，历史一起消失，重试不会重复。页面已在 Trash 或版本变了，则走既有的冲突路径（404 / 409），提案保持待确认。
 - **恢复**：写 `RESTORE` 历史（见下）。
 
-每篇笔记最多保留 50 份：自动快照最新 30 份（超过 90 天的也删除），AI 编辑前 / 复原前的快照最新 20 份，两类各自计数，所以连续的自动保存不会挤掉“AI 编辑前”的快照。另外，相邻间隔不超过 10 分钟的一串 `AI_EDIT` 历史（`RESTORE` 会打断）算作一次连续的 AI 编辑，最新两串各自最早的那份（这串编辑开始前、也就是那次回答之前的状态）即使超出上限也保留（`aiRunBaselines`）：自动应用时一次回答连续改了很多次，也仍能从历史恢复到回答之前；所以这一类最多是上限 + 2 份。自动快照在自动保存的事务里用 SAVEPOINT 保护，快照失败只记录日志，不影响保存本身。`GET /api/pages/:id/revisions` 最多返回 50 条摘要，预览时再按需取单份的正文。
+每篇笔记最多保留 50 份：自动快照最新 30 份（超过 90 天的也删除），AI 编辑前 / 复原前的快照最新 20 份，两类各自计数，所以连续的自动保存不会挤掉“AI 编辑前”的快照。另外，相邻间隔不超过 10 分钟的一串 `AI_EDIT` 历史（`RESTORE` 会打断）算作一次连续的 AI 编辑，最新两串各自最早的那份（这串编辑开始前、也就是那次回答之前的状态）即使超出上限也保留：自动应用时一次回答连续改了很多次，也仍能从历史恢复到回答之前。串是按留下的相邻两份之间的间隔判断的，所以裁剪中间时还留下把间隔连到 10 分钟以内所需的几份（合计最多 4 份）和结束这串的那份 `RESTORE`，接连发出的回答让一串超过 10 分钟时也不会被切开、两串也不会被并成一串（`revisionsKeptPastLimit`）；所以这一类最多是上限 + 8 份。自动快照在自动保存的事务里用 SAVEPOINT 保护，快照失败只记录日志，不影响保存本身。`GET /api/pages/:id/revisions` 最多返回 58 条摘要（`MAX_LISTED_REVISIONS`，超出上限保留的也列得出来），预览时再按需取单份的正文。
 
 **恢复流程**（`POST /api/pages/:id/revisions/:revisionId/restore`，body `{ version }`）：客户端先 flush 未保存的编辑，flush 失败就不恢复；然后带着当前的页面版本发请求。服务端在一个事务里重读页面，版本不一致则 409；用保存时同一套 `validateNoteContent` 和 `assertNoteFilesOwner` 重新校验历史内容（失败 400，消息以 “This version cannot be restored.” 开头）；把当前状态写成 `RESTORE` 历史；再按版本条件写入历史的标题、图标和正文，`version` +1。读完到写入之间被别的标签页抢先保存时，条件更新不命中，事务回滚（连同刚写的 `RESTORE` 历史），同样返回 409 和最新的页面。封面、封面位置、分组和位置不变。因为恢复前的状态已被保存，恢复本身也可以再恢复回去。
 

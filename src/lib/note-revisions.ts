@@ -62,43 +62,80 @@ export function snapshotSql({ noteId, userId, version }: { noteId: string; userI
 }
 
 // 続けて適用された AI 編集（自動適用で 1 つの回答が何度も直す）の、一連の最初の直前の履歴（＝回答の前の状態）は、上限を超えても残す。
-// 一連とは、新しい順に並べて隣り合う AI_EDIT の履歴で、間が AI_RUN_GAP_MS 以内のもの（復元で切れる）。1 つの回答の中の適用は
-// 数分のうちに続くので、途中の履歴が消えても残った隣どうしの間は短いまま。版の連続では見ない（途中が消えると切れてしまう）。
-// 新しいほうから AI_PROTECTED_RUNS 個の一連の最初だけを守るので、残る件数は上限 + AI_PROTECTED_RUNS 件まで。
+// 一連とは、新しい順に並べて隣り合う AI_EDIT の履歴で、間が AI_RUN_GAP_MS 以内のもの（復元で切れる）。版の連続では見ない（途中が消えると切れてしまう）。
+// 一連は残った行どうしの間で見るので、途中を消して間が AI_RUN_GAP_MS を超えると次の整理で一連が切れ、最初の直前が守られなくなる
+// （続けて送った回答の一連が 10 分を超えて続くとき）。そのため上限の外でも、間をつなぐのに要る途中の行（合計 AI_RUN_MAX_BRIDGES 件まで）と、
+// 守る一連を終わらせた復元の履歴（消えると前後の AI 編集が 1 つの一連に見える）を残す。
+// 新しいほうから AI_PROTECTED_RUNS 個の一連だけを守るので、上限を超えて残るのは AI_PROTECTED_RUNS × 2 + AI_RUN_MAX_BRIDGES 件まで。
 export const AI_RUN_GAP_MS = 10 * 60 * 1000;
 export const AI_PROTECTED_RUNS = 2;
+export const AI_RUN_MAX_BRIDGES = 4;
+// 一覧（GET /api/pages/:id/revisions）で返す件数：ノートで残りうる最大の件数（ホワイトボード・スライドはこれより少ない）。
+export const MAX_LISTED_REVISIONS = MAX_REVISIONS_PER_NOTE + AI_PROTECTED_RUNS * 2 + AI_RUN_MAX_BRIDGES;
 
 type MarkedRow = { id: string; reason: NoteRevisionReason; createdAt: Date };
+type AiRun = { start: number; end: number };
 
-// rows は新しい順。守る履歴の ID を返す。
-export function aiRunBaselines(rows: readonly MarkedRow[]): Set<string> {
-  const keep = new Set<string>();
-  const time = (row: MarkedRow) => (row.createdAt instanceof Date ? row.createdAt.getTime() : Number.NaN);
+const rowTime = (row: MarkedRow) => (row.createdAt instanceof Date ? row.createdAt.getTime() : Number.NaN);
+
+// rows は新しい順。新しいほうから AI_PROTECTED_RUNS 個の一連（rows の添字の範囲、end が一連の最初）。
+function aiRuns(rows: readonly MarkedRow[]): AiRun[] {
+  const runs: AiRun[] = [];
   let index = 0;
-  while (index < rows.length && keep.size < AI_PROTECTED_RUNS) {
+  while (index < rows.length && runs.length < AI_PROTECTED_RUNS) {
     if (rows[index].reason !== "AI_EDIT") { index += 1; continue; }
-    let oldest = index;
-    while (oldest + 1 < rows.length && rows[oldest + 1].reason === "AI_EDIT" && time(rows[oldest]) - time(rows[oldest + 1]) <= AI_RUN_GAP_MS) oldest += 1;
-    keep.add(rows[oldest].id);
-    index = oldest + 1;
+    let end = index;
+    while (end + 1 < rows.length && rows[end + 1].reason === "AI_EDIT" && rowTime(rows[end]) - rowTime(rows[end + 1]) <= AI_RUN_GAP_MS) end += 1;
+    runs.push({ start: index, end });
+    index = end + 1;
+  }
+  return runs;
+}
+
+// rows は新しい順。守る一連の最初（回答の前の状態）の ID を返す。
+export function aiRunBaselines(rows: readonly MarkedRow[]): Set<string> {
+  return new Set(aiRuns(rows).map((run) => rows[run.end].id));
+}
+
+// rows は新しい順。新しい limit 件の外でも残す行の ID：守る一連の最初、一連の間をつなぐ行、一連を終わらせた復元。
+// 残した行どうしの間は元の一連と同じく AI_RUN_GAP_MS 以内になるので、次の整理でも同じ一連・同じ最初が見つかる。
+export function revisionsKeptPastLimit(rows: readonly MarkedRow[], limit: number): Set<string> {
+  const runs = aiRuns(rows);
+  const keep = new Set(runs.map((run) => rows[run.end].id));
+  const kept = (index: number) => index < limit || keep.has(rows[index].id);
+  let bridges = 0;
+  for (const run of runs) {
+    let anchor = -1;
+    for (let index = run.start; index < run.end && bridges < AI_RUN_MAX_BRIDGES; index++) {
+      if (kept(index)) { anchor = index; continue; }
+      // この行を消すと、残る新しい側の行から次の行までが AI_RUN_GAP_MS を超えるときだけ残す。
+      if (anchor >= 0 && rowTime(rows[anchor]) - rowTime(rows[index + 1]) > AI_RUN_GAP_MS) { keep.add(rows[index].id); bridges += 1; anchor = index; }
+    }
+  }
+  for (const run of runs) {
+    const separator = run.end + 1;
+    if (separator < limit || separator >= rows.length || rows[separator].reason === "AI_EDIT") continue;
+    let older = separator + 1;
+    while (older < rows.length && !kept(older)) older += 1;
+    if (older < rows.length && rows[older].reason === "AI_EDIT" && rowTime(rows[run.end]) - rowTime(rows[older]) <= AI_RUN_GAP_MS) keep.add(rows[separator].id);
   }
   return keep;
 }
 
 // 自動保存の履歴は新しい順に上限件数、AI 編集・復元の直前の履歴も新しい順に上限件数だけ残し、自動保存は 90 日を過ぎたものも消す。
-// AI 編集・復元の直前の履歴は、上限を超えても、続けて適用された AI 編集の一連の最初（回答の前の状態）を残す（aiRunBaselines）。
+// AI 編集・復元の直前の履歴は、上限を超えても、続けて適用された AI 編集の一連の最初（回答の前の状態）を残す（revisionsKeptPastLimit）。
 async function pruneRevisions(tx: RevisionClient, noteId: string, userId: string, kind: PageKind = "note") {
   const limits = revisionLimits(kind);
   const newestFirst = [{ createdAt: "desc" as const }, { id: "desc" as const }];
   const staleAuto = await tx.noteRevision.findMany({
     where: { noteId, userId, reason: "AUTO" }, orderBy: newestFirst, skip: limits.auto, select: { id: true },
   });
-  // 毎回ここで上限まで消すので、行は多くても上限 + 守る分 + 今回の 1 件（本文は読まない）。
+  // 毎回ここで上限まで消すので、行は多くても上限 + 上限の外で残す分 + 今回の 1 件（本文は読まない）。
   const marked = await tx.noteRevision.findMany({
     where: { noteId, userId, reason: { not: "AUTO" } }, orderBy: newestFirst, select: { id: true, reason: true, createdAt: true },
   });
-  const baselines = aiRunBaselines(marked);
-  const staleMarked = marked.slice(limits.marked).filter((row) => !baselines.has(row.id));
+  const keep = revisionsKeptPastLimit(marked, limits.marked);
+  const staleMarked = marked.slice(limits.marked).filter((row) => !keep.has(row.id));
   const stale = [...staleAuto, ...staleMarked];
   if (stale.length) await tx.noteRevision.deleteMany({ where: { id: { in: stale.map((row) => row.id) }, noteId, userId } });
   await tx.noteRevision.deleteMany({ where: { noteId, userId, reason: "AUTO", createdAt: { lt: new Date(Date.now() - AUTO_REVISION_MAX_AGE_MS) } } });
