@@ -29,8 +29,9 @@ type Message = { role: "user" | "assistant"; content: Block[] };
 type Input = { role: string; content: unknown };
 
 // The shared history uses Responses input parts. Translate only at the provider boundary.
+// 中身の無い回答（古い保存形式・本文の無い回答）は送らずに飛ばす。中身の無い発言（user）は入力の誤りなので失敗にする。
 export function toAnthropicMessages(input: Input[]): Message[] {
-  return input.map((message) => {
+  return input.flatMap((message) => {
     const role = message.role === "assistant" ? "assistant" : "user";
     const parts = typeof message.content === "string"
       ? [{ type: "input_text", text: message.content }]
@@ -47,8 +48,11 @@ export function toAnthropicMessages(input: Input[]): Message[] {
       }
       throw new Error("Unsupported Claude input part.");
     });
-    if (!content.length) throw new Error("Claude message has no text or image content.");
-    return { role, content };
+    if (!content.length) {
+      if (role === "assistant") return [];
+      throw new Error("Claude message has no text or image content.");
+    }
+    return [{ role, content }];
   });
 }
 

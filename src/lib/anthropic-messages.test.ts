@@ -249,6 +249,18 @@ describe("Claude Messages boundary", () => {
     expect(toAnthropicMessages([{ role: "user", content: [{ type: "input_text", text: " " }, { type: "input_image", image_url: "data:image/png;base64,YWJj" }] }])[0].content).toHaveLength(1);
     expect(() => toAnthropicMessages([{ role: "user", content: "" }])).toThrow("no text or image");
   });
+
+  it("skips an empty assistant turn instead of failing the whole request", () => {
+    // 停止した提案だけの回答・画像モードの回答は本文が空。Claude への要求は作れる。
+    const body = buildAnthropicRequest({
+      model: "claude-haiku-5-5", instructions: "x", effort: "low",
+      input: [{ role: "user", content: "edit my note" }, { role: "assistant", content: "" }, { role: "assistant", content: [{ type: "output_text", text: " " }] }, { role: "user", content: "thanks" }],
+    });
+    expect(body.messages).toEqual([
+      { role: "user", content: [{ type: "text", text: "edit my note" }] },
+      { role: "user", content: [{ type: "text", text: "thanks" }] },
+    ]);
+  });
 });
 
 describe("Claude stream reliability and budget", () => {

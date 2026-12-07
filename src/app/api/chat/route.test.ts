@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   updateManySession: vi.fn(),
   fetch: vi.fn(),
   findMessages: vi.fn<(args: object) => Promise<never[]>>().mockResolvedValue([]),
+  queryRaw: vi.fn(async (_query: unknown): Promise<unknown[]> => [{ id: "session" }]),
   runPageTool: vi.fn(),
   attachProposals: vi.fn().mockResolvedValue({ count: 0 }),
   consumeUsage: vi.fn().mockResolvedValue({ ok: true, ticket: { buckets: [{ key: "user:user", kind: "chat", day: "2026-01-01" }] } }),
@@ -44,7 +45,7 @@ vi.mock("@/lib/files", () => ({
   validateAttachmentFiles: () => {},
   validateMultipartRequestSize: () => {},
 }));
-vi.mock("@/lib/chat-history", () => ({ buildHistoryInput: async () => [] }));
+vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: async () => [] }));
 vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   session: {
     create: async () => ({ id: "session", title: "Test" }),
@@ -58,8 +59,8 @@ vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
     // 回答を保存するときに見る「答えた発言が表示中か」。
     findUnique: async () => ({ active: true }),
   },
-  // 会話の行を押さえる問い合わせ（FOR UPDATE）。
-  $queryRaw: async () => [{ id: "session" }],
+  // 会話の行を押さえる問い合わせ（FOR UPDATE）と、回答が出した提案の読み込み。
+  $queryRaw: mocks.queryRaw,
   noteProposal: { updateMany: mocks.attachProposals },
 };
 prisma.$transaction = async (fn: (tx: unknown) => unknown) => fn(prisma);
@@ -1054,5 +1055,54 @@ describe("answer budget and failures in the chat route", () => {
     expect(JSON.parse(saved.activity).at(-1)).toMatchObject({ kind: "failure", detail: deadline });
     // 本文が届いていたので回数は戻さない。
     expect(mocks.refundUsage).not.toHaveBeenCalled();
+  });
+});
+
+describe("history notes on the current turn", () => {
+  const sse = (events: unknown[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  const sqlText = (query: unknown) => ((query as { strings?: string[] }).strings ?? []).join("?");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+  });
+  afterEach(() => {
+    mocks.findMessages.mockReset().mockResolvedValue([]);
+    mocks.queryRaw.mockReset().mockImplementation(async () => [{ id: "session" }]);
+  });
+
+  it("tells the model about the previous answer's interruption and proposals without status words", async () => {
+    const failureText = "Request failed: The AI service had a temporary problem. Please try again.";
+    const content = `Partial answer\n\n${failureText}`;
+    mocks.findMessages.mockImplementation(async (args) => {
+      const select = (args as { select: object }).select;
+      if ("content" in select) return [{ id: "a1", role: "ASSISTANT", content, model: "gpt-6-luna", providerContext: null, attachments: [] }, { id: "u1", role: "USER", content: "edit my note", model: "gpt-6-luna", providerContext: null, attachments: [] }] as never[];
+      if ("activity" in select) return [{ id: "a1", activity: JSON.stringify([{ id: "request-failure", kind: "failure", offset: content.length - failureText.length, detail: "The AI service had a temporary problem. Please try again." }]) }] as never[];
+      return [];
+    });
+    mocks.queryRaw.mockImplementation(async (query: unknown) => sqlText(query).includes("NoteProposal") && !sqlText(query).includes("FOR UPDATE")
+      ? [{ id: "pr1", messageId: "a1", kind: "EDIT", status: "APPLIED", pageKind: "note", pageId: "page1", title: "Biology", appliedPageId: "page1", stale: false }]
+      : [{ id: "session" }]);
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }]));
+    const form = new FormData();
+    form.set("message", "continue");
+    form.set("model", "gpt-6-luna");
+    form.set("sessionId", "existing");
+    form.set("webSearch", "off");
+    await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+
+    // 履歴の問い合わせはモデルを選び、activity は失敗の記録がある回答だけを別に読む。
+    expect(historyQuery().select).toHaveProperty("model", true);
+    const failureQuery = mocks.findMessages.mock.calls.map(([args]) => args as { where: Record<string, unknown>; select: Record<string, unknown> }).find((args) => "activity" in args.select)!;
+    expect(failureQuery.where).toMatchObject({ sessionId: "session", active: true, role: "ASSISTANT", id: { in: ["a1"] } });
+    const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+    const current = body.input.at(-1);
+    expect(current.role).toBe("user");
+    expect(current.content[0].text).toBe('[Added by NoteFable, not written by the user] Your previous reply was interrupted before it finished. Your previous reply made this proposal, shown to the user as cards: an edit to the note "Biology" (noteId: page1).');
+    expect(current.content[0].text).not.toContain("applied");
+    expect(current.content.at(-1)).toEqual({ type: "input_text", text: "continue" });
   });
 });

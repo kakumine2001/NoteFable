@@ -18,7 +18,10 @@ import { attachProposals } from "@/lib/page-ai/proposals";
 import { pageToolDefinitions, runPageTool } from "@/lib/page-ai/tools";
 import { allAdapters } from "@/lib/page-ai/registry";
 import { isSelectionId, MAX_SELECTION_IDS } from "@/lib/page-ai/types";
-import { buildHistoryInput } from "@/lib/chat-history";
+import { buildHistoryInput, currentTurnNote, type HistoryHygiene } from "@/lib/chat-history";
+import { factsByMessage, loadProposalFacts } from "@/lib/chat-proposal-facts";
+import { withNotes, type ProposalFact } from "@/lib/chat-turn-context";
+import { isFailureInfo, type FailureInfo } from "@/lib/failure-text";
 import { generateChatTitle } from "@/lib/chat-title";
 import { buildAnthropicRequest, createAnthropicStream } from "@/lib/anthropic-messages";
 import { restoreCompaction, serializeCompaction } from "@/lib/chat-compaction";
@@ -32,7 +35,7 @@ import {
   type ModelProvider,
 } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
-import { applyActivityEvent, contextActivityEvent, parseActivityEvent, serializeActivity, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
+import { applyActivityEvent, contextActivityEvent, parseActivityEvent, parseStoredActivity, serializeActivity, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
 import { formatProjectContext, loadProjectContext, type ProjectContext } from "@/lib/chat-project-context";
 import { AttachedNotesError, formatAttachedNotes, liveOwnedNoteIds, loadAttachedNotesContext, parseAttachedNoteIds, type AttachedContextNote } from "@/lib/chat-attached-notes";
 import { formatCustomInstructions } from "@/lib/custom-instructions";
@@ -51,7 +54,7 @@ import {
   type WebSearchMode,
 } from "@/lib/web-search";
 import { msg, fmt } from "@/lib/i18n/translate";
-import { logHarness } from "@/lib/harness-log";
+import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
 import { subtreeIds } from "@/lib/chat-branches";
 import { loadActiveLeafId, loadBranchTree, lockSession } from "@/lib/chat-branch-store";
@@ -332,6 +335,21 @@ async function saveGeneratedIcon(sessionId: string, userId: string, icon: string
     });
     if (saved.count) return;
   }
+}
+
+// 失敗で終わった回答の、本文に付けた失敗文の位置と詳細。推論の要約も入る activity は、失敗の記録がある回答だけを読む。
+async function loadFailures(sessionId: string, assistantIds: string[]) {
+  const failures = new Map<string, FailureInfo>();
+  if (!assistantIds.length) return failures;
+  const rows = await prisma.message.findMany({
+    where: { sessionId, active: true, role: "ASSISTANT", id: { in: assistantIds }, activity: { contains: '"kind":"failure"' } },
+    select: { id: true, activity: true },
+  });
+  for (const row of rows) {
+    const step = parseStoredActivity(row.activity)?.find((item) => item.kind === "failure");
+    if (step && isFailureInfo(step)) failures.set(row.id, { offset: step.offset, detail: step.detail });
+  }
+  return failures;
 }
 
 export async function POST(request: Request) {
@@ -698,6 +716,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       id: true,
       role: true,
       content: true,
+      // 回答を作ったモデル。DeepSeek の回答だけ、行頭の <tool_result> も壊れた記法として履歴から外す。
+      model: true,
       providerContext: true,
       attachments: {
         select: {
@@ -715,6 +735,27 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     ? restoreCompaction(history, modelOption.provider, upstreamModel)
     : { history, items: [] };
   const coveredMessageIds = [...history.map((item) => item.id), userMessage.id];
+
+  // 履歴の手入れに使う、回答の失敗の記録と、回答が出した提案。どちらも読めなければ手入れなしで続ける。
+  const assistantIds = history.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
+  const [failures, proposalFacts] = await Promise.all([
+    loadFailures(session.id, assistantIds).catch((error: unknown) => {
+      logHarness("chat.history_failures_unavailable", safeErrorFields(error), "error");
+      return new Map<string, FailureInfo>();
+    }),
+    loadProposalFacts(user.id, session.id, assistantIds).catch((error: unknown): ProposalFact[] => {
+      logHarness("chat.proposal_facts_unavailable", safeErrorFields(error), "error");
+      return [];
+    }),
+  ]);
+  const hygiene: HistoryHygiene = {
+    // 旧版の DeepSeek のモデル ID（一覧から消えたもの）も名前で見分ける。
+    isDeepSeekModel: (id) => id.startsWith("deepseek") || registry.options.some((option) => option.id === id && option.provider === "deepseek"),
+    proposals: factsByMessage(proposalFacts),
+  };
+  const historyRows = restored.history.map((item) => ({ ...item, failure: failures.get(item.id) ?? null }));
+  // 直前の回答が途中で切れた・提案を出したことを、今回の発言の先頭で伝える（履歴として送り直すときも同じ文になる）。
+  const previousReply = currentTurnNote(historyRows, hygiene);
 
   // 画像入力に対応する添付は、Responses API の input_image パートとして追加する。
   const imageParts = attachments
@@ -743,13 +784,15 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
 
   // 過去の添付も上限内で復元し、PDF や画像について続けて質問できるようにする。
   const historyInput = await buildHistoryInput(
-    restored.history,
+    historyRows,
     modelOption.supportsImageInput,
     modelOption.provider === "anthropic" ? MAX_CLAUDE_IMAGE_BYTES : undefined,
     modelOption.supportsCompaction ? Infinity : undefined,
     // 編集・再生成では今回の発言の画像を保存済みの添付から読み直すので、履歴には半分を残す。
     isClaude ? (rerun ? MAX_CLAUDE_IMAGE_TOTAL_BYTES / 2 : Math.max(0, MAX_CLAUDE_IMAGE_TOTAL_BYTES - attachments.reduce((sum, item) => sum + (item.imageInputBytes ?? 0), 0))) : undefined,
     isClaude,
+    false,
+    hygiene,
   );
   // 編集・再生成では、今回の発言を保存済みの添付から組み立て直す。送信時と同じく、履歴用の枚数・合計の上限はかけない。
   let rerunContent: unknown = null;
@@ -776,7 +819,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     ...historyInput,
     {
       role: "user",
-      content: rerun ? rerunContent ?? message : currentUserContent,
+      content: withNotes(rerun ? rerunContent ?? message : currentUserContent, { before: previousReply }),
     },
   ];
   // 上流 API の byte stream を文字列として読むためのデコーダー。
