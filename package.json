@@ -16,6 +16,8 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "test": "vitest run",
+    "eval": "vitest run -c vitest.eval.config.mts",
+    "eval:scripted": "vitest run -c vitest.eval.config.mts --mode scripted",
     "lint": "eslint",
     "typecheck": "prisma generate && tsc --noEmit",
     "prisma:generate": "prisma generate",

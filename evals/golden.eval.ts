@@ -1,0 +1,203 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GOLDEN_CASES } from "./cases";
+import { writeEvalReport } from "./harness/report";
+import {
+  EVAL_USER_ID,
+  executeEvalCase,
+  parseEvalRepeat,
+  resolveEvalMode,
+  selectLiveModels,
+  validateLiveEnvironment,
+} from "./harness/runner";
+import { InMemoryEvalStore } from "./harness/store";
+import type { EvalMode, EvalRunResult } from "./harness/types";
+
+// ゴールデンタスク評価スイート。
+// 本番の POST /api/chat（buildInstructions・ツール定義・ツールループ・各ページ編集エンジン・バリデーター）を
+// インメモリの Prisma ダブル上でそのまま動かす。DB には一切接続しない。
+
+// vi.mock はインポートより前に巻き上げられるため、共有状態と転送 Proxy だけを先に作る。
+const hoisted = vi.hoisted(() => {
+  const realFetch = globalThis.fetch.bind(globalThis);
+  const state: { store: { prisma: Record<string, unknown> } | null; mode: EvalMode } = {
+    store: null,
+    mode: "scripted",
+  };
+  const prismaProxy = new Proxy({} as Record<string, unknown>, {
+    get(_target, prop) {
+      if (!state.store) throw new Error("InMemoryEvalStore has not been initialized.");
+      return state.store.prisma[prop as string];
+    },
+  });
+  return { realFetch, state, prismaProxy };
+});
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: hoisted.prismaProxy,
+  databaseSchema: "notefable",
+}));
+
+vi.mock("@/lib/auth", () => ({
+  getOrCreateUser: async () => ({
+    id: "eval-user",
+    googleSub: null,
+    verifiedEmail: null,
+    customInstructions: null,
+  }),
+  isAccountUser: () => false,
+}));
+
+vi.mock("@/lib/usage-limits", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  consumeUsage: async () => ({
+    ok: true,
+    ticket: { buckets: [{ key: "user:eval-user", kind: "chat", day: "2026-12-01" }] },
+  }),
+  refundUsage: async () => undefined,
+  clientNetworkKey: () => null,
+}));
+
+// 評価ハーネスは DB に絶対接続しない。ライブモードでも DATABASE_URL は参照させない。
+vi.mock("@/lib/env", () => ({
+  optionalEnv: (name: string) => {
+    if (name === "DATABASE_URL") return undefined;
+    if (hoisted.state.mode !== "live") return undefined;
+    const value = process.env[name]?.trim();
+    return value || undefined;
+  },
+  requireEnv: (name: string) => {
+    if (name === "DATABASE_URL") {
+      throw new Error("Eval harness must never access DATABASE_URL.");
+    }
+    if (hoisted.state.mode !== "live") return "eval-scripted-dummy-key";
+    const value = process.env[name]?.trim();
+    if (!value) throw new Error(`${name} is not configured.`);
+    return value;
+  },
+}));
+
+vi.mock("@/lib/files", () => ({
+  AttachmentValidationError: class extends Error {},
+  buildAttachmentPrompt: () => "",
+  isImageFile: () => false,
+  prepareAttachments: async () => [],
+  validateAttachmentFiles: () => {},
+  validateMultipartRequestSize: () => {},
+}));
+
+vi.mock("@/lib/chat-history", () => ({
+  buildHistoryInput: async () => [],
+}));
+
+// search_notes のキーワード検索は InMemoryEvalStore で実コードのまま動かし、
+// 外部 OpenAI Embeddings API を呼ぶ意味検索だけをフィクスチャ用スタブに差し替える。
+vi.mock("@/lib/note-embeddings", () => ({
+  AI_SEMANTIC_THRESHOLD: 0.32,
+  scheduleNoteEmbeddingBackfill: () => undefined,
+  scheduleNoteEmbeddingSync: () => undefined,
+  semanticSearchNotes: async () => ({ hits: [], hasMoreBackfill: false }),
+}));
+
+import { POST } from "@/app/api/chat/route";
+
+const store = new InMemoryEvalStore();
+const viteMode = (import.meta as ImportMeta & { env?: { MODE?: string } }).env?.MODE;
+const mode = resolveEvalMode(process.env, viteMode === "scripted" ? "scripted" : undefined);
+hoisted.state.store = store;
+hoisted.state.mode = mode;
+
+// スクリプトモードでは 3 プロバイダーの SSE／ループ実装をすべて通す。
+const SCRIPTED_MODELS = ["gpt-6-luna", "claude-haiku-5-5", "deepseek-flash"] as const;
+
+if (mode === "scripted") {
+  describe(`AI eval harness (scripted, user=${EVAL_USER_ID})`, () => {
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    for (const evalCase of GOLDEN_CASES) {
+      for (const modelId of SCRIPTED_MODELS) {
+        it(`[${evalCase.category}] ${evalCase.id} (${modelId})`, async () => {
+          const result = await executeEvalCase({
+            evalCase,
+            mode: "scripted",
+            modelId,
+            postHandler: POST,
+            store,
+            stubFetch: (fn) => vi.stubGlobal("fetch", fn),
+          });
+          const failedSummary = result.checks
+            .filter((c) => !c.passed)
+            .map((c) => `${c.check.type}: ${c.detail}`)
+            .join("\n");
+          expect(result.passed, failedSummary).toBe(true);
+        });
+      }
+    }
+  });
+} else {
+  const models = selectLiveModels(process.env);
+  const repeat = parseEvalRepeat(process.env);
+  validateLiveEnvironment(models, process.env);
+
+  const runs: EvalRunResult[] = [];
+
+  describe(`AI eval harness (live, repeat=${repeat})`, () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    afterAll(() => {
+      const report = {
+        generatedAt: new Date().toISOString(),
+        mode: "live" as const,
+        repeat,
+        models: models.map((m) => m.id),
+        cases: GOLDEN_CASES.map((c) => ({
+          id: c.id,
+          category: c.category,
+          description: c.description,
+          ...(c.knownIssue ? { knownIssue: c.knownIssue } : {}),
+        })),
+        runs,
+      };
+      const { jsonPath, markdownPath } = writeEvalReport(report);
+      console.info(`[eval] Wrote live report:\n  JSON: ${jsonPath}\n  Markdown: ${markdownPath}`);
+    });
+
+    for (const evalCase of GOLDEN_CASES) {
+      const caseModels = evalCase.models?.length
+        ? models.filter((m) => evalCase.models!.includes(m.id))
+        : models;
+
+      for (const model of caseModels) {
+        for (let r = 1; r <= repeat; r += 1) {
+          const suffix = evalCase.knownIssue ? " [knownIssue]" : "";
+          it(`[${evalCase.category}] ${evalCase.id} on ${model.id} (run ${r}/${repeat})${suffix}`, async () => {
+            const result = await executeEvalCase({
+              evalCase,
+              mode: "live",
+              modelId: model.id,
+              repeatIndex: r,
+              postHandler: POST,
+              store,
+              realFetch: hoisted.realFetch,
+              stubFetch: (fn) => vi.stubGlobal("fetch", fn),
+            });
+            runs.push(result);
+            const failedSummary = result.checks
+              .filter((c) => !c.passed)
+              .map((c) => `${c.check.type}: ${c.detail}`)
+              .join("\n");
+            expect(result.passed, failedSummary).toBe(true);
+          });
+        }
+      }
+    }
+  });
+}
