@@ -434,7 +434,7 @@ function layoutUnframedItems(
     }
     members.sort((a, b) => a - b);
     // 段：入ってくる矢印の無い要素（無ければ最初の要素）から、矢印の向きに幅優先でたどる。たどれなかった要素は、
-    // つながる相手の段の隣に置いて、そこからまたたどる。
+    // つながる相手の段の隣（矢印の先しか無ければその左の段）に置いて、そこからまたたどる。
     const layer = new Map<number, number>();
     const walk = (roots: readonly number[]) => {
       const pending = [...roots];
@@ -454,9 +454,12 @@ function layoutUnframedItems(
       const index = members.find((candidate) => !layer.has(candidate) && [...linked[candidate]].some((other) => layer.has(other)))!;
       const before = prev[index].filter((other) => layer.has(other)).map((other) => layer.get(other)! + 1);
       const after = next[index].filter((other) => layer.has(other)).map((other) => layer.get(other)! - 1);
-      layer.set(index, Math.max(0, before.length ? Math.max(...before) : Math.min(...after)));
+      // 0 より左になっても切り詰めない（同じ段に置くと矢印が段の中を縦に通る）。あとでまとまり全体をずらす。
+      layer.set(index, before.length ? Math.max(...before) : Math.min(...after));
       walk([index]);
     }
+    const lowest = Math.min(...layer.values());
+    if (lowest < 0) for (const [index, depth] of layer) layer.set(index, depth - lowest);
     const layers: number[][] = [];
     for (const index of members) (layers[layer.get(index)!] ??= []).push(index);
     // 段の中の順：前の段でつながる要素の位置の平均（無ければ入力の順）。

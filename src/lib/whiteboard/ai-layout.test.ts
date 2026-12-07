@@ -301,6 +301,59 @@ describe("AI whiteboard layout: growing labels", () => {
     expect([after.x, after.y]).toEqual([arrow.x, arrow.y]);
   });
 
+  it("bends a two-point elbow arrow instead of leaving it diagonal when one end moves", () => {
+    const board = buildStructuredWhiteboard({
+      items: [
+        { ref: "a", type: "rectangle", text: "Start", color: null, frameRef: null },
+        { ref: "b", type: "rectangle", text: "End", color: null, frameRef: null },
+      ],
+      connections: [{ fromRef: "a", toRef: "b", label: null, color: null }],
+    }, seq("a")).data;
+    const arrow = live(board).find((el) => el.type === "arrow")!;
+    arrow.elbowed = true;
+    expect(arrow.points).toHaveLength(2);
+    const start = shapeWithLabel(board, "Start");
+    const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: start.id, text: "Start the whole process with every single stakeholder in the room today" }], seq("b")).data;
+    const points = byId(out, arrow.id).points as [number, number][];
+    expect(points.length).toBeGreaterThan(2);
+    for (let i = 1; i < points.length; i++) {
+      const [ax, ay] = points[i - 1];
+      const [bx, by] = points[i];
+      expect(Math.abs(ax - bx) < 0.5 || Math.abs(ay - by) < 0.5, `segment ${i} is straight`).toBe(true);
+    }
+  });
+
+  it("keeps an arrow's label centred when the label is added or resized in the same call as the arrow moves", () => {
+    const pair = buildStructuredWhiteboard({
+      items: [
+        { ref: "a", type: "rectangle", text: "Start", color: null, frameRef: null },
+        { ref: "b", type: "rectangle", text: "End", color: null, frameRef: null },
+      ],
+    }, seq("p")).data;
+    const start = shapeWithLabel(pair, "Start");
+    const end = shapeWithLabel(pair, "End");
+    const expectCentred = (data: StoredWhiteboard) => {
+      const arrow = live(data).find((el) => el.type === "arrow")!;
+      const label = live(data).find((el) => el.containerId === arrow.id)!;
+      const points = (arrow.points as [number, number][]).map(([px, py]) => [Number(arrow.x) + px, Number(arrow.y) + py]);
+      const xs = points.map((p) => p[0]);
+      const ys = points.map((p) => p[1]);
+      expect(Number(label.x) + Number(label.width) / 2).toBeCloseTo((Math.min(...xs) + Math.max(...xs)) / 2, -0.5);
+      expect(Number(label.y) + Number(label.height) / 2).toBeCloseTo((Math.min(...ys) + Math.max(...ys)) / 2, -0.5);
+    };
+    // 付けたあとで端の図形が大きくなっても、文字は矢印について行く。
+    expectCentred(applyWhiteboardEdits(pair, [
+      { op: "connect", ref: "arr", fromId: start.id, toId: end.id },
+      { op: "update_element", elementId: "arr", text: "go" },
+      { op: "update_element", elementId: start.id, text: "Start the whole process with every single stakeholder in the room today" },
+    ], seq("n")).data);
+    // 長くした文字は、短かったときの位置へ戻らない。
+    expectCentred(applyWhiteboardEdits(pair, [
+      { op: "connect", ref: "arr", fromId: start.id, toId: end.id, text: "go" },
+      { op: "update_element", elementId: "arr", text: "a much longer label for this arrow" },
+    ], seq("m")).data);
+  });
+
   it("keeps a framed shape inside its frame when its label grows", () => {
     const board = buildStructuredWhiteboard({
       frames: [{ ref: "f", name: "Pipeline", layout: "row" }],
@@ -507,6 +560,21 @@ describe("AI whiteboard layout: new structured boards", () => {
     const xs = steps.map((text) => Number(shapeWithLabel(board, text).x));
     expect(xs).toEqual([...xs].sort((a, b) => a - b));
     expect(new Set(xs).size).toBe(steps.length);
+  });
+
+  it("puts an item that only points into a cycle left of it instead of in the same column", () => {
+    const names = ["M", "N", "O", "X", "P", "Q"];
+    const board = buildStructuredWhiteboard({
+      items: names.map((text) => ({ ref: text, type: "rectangle" as const, text, color: null, frameRef: null })),
+      connections: [["M", "N"], ["N", "O"], ["O", "M"], ["X", "M"], ["X", "P"], ["P", "Q"], ["Q", "X"]]
+        .map(([fromRef, toRef]) => ({ fromRef, toRef, label: null, color: null })),
+    }, seq("y")).data;
+    const x = (text: string) => Number(shapeWithLabel(board, text).x);
+    expect(x("X")).toBeLessThan(x("M"));
+    expect(x("M")).toBeLessThan(x("N"));
+    expect(x("N")).toBeLessThan(x("O"));
+    expect(x("X")).toBeLessThan(x("P"));
+    expect(x("P")).toBeLessThan(x("Q"));
   });
 });
 

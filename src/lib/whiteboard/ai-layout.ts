@@ -596,18 +596,31 @@ const samePoint = (a: Point, b: Point) => Math.abs(a[0] - b[0]) < 0.5 && Math.ab
 const isZero = (p: Point) => Math.abs(p[0]) < 0.5 && Math.abs(p[1]) < 0.5;
 
 // 直角の折れ線の、動いた端の隣の点を、元の線分の向き（水平・垂直）に合わせ直す。
+// 2 点だけの直角の矢印が斜めになったら、元の向きのまま真ん中で 2 回曲げる（Excalidraw の elbow 矢印は斜めの線分を持てない）。
 function squareElbow(next: Point[], original: readonly Point[]) {
   const n = next.length;
-  if (n < 3) return;
   const horizontal = (a: Point, b: Point) => Math.abs(b[1] - a[1]) <= Math.abs(b[0] - a[0]);
+  if (n === 2) {
+    const [a, b] = next;
+    if (Math.abs(a[0] - b[0]) < 0.5 || Math.abs(a[1] - b[1]) < 0.5) return;
+    if (horizontal(original[0], original[1])) {
+      const mid = (a[0] + b[0]) / 2;
+      next.splice(1, 0, [mid, a[1]], [mid, b[1]]);
+    } else {
+      const mid = (a[1] + b[1]) / 2;
+      next.splice(1, 0, [a[0], mid], [b[0], mid]);
+    }
+    return;
+  }
+  if (n < 3) return;
   if (horizontal(original[0], original[1])) next[1] = [next[1][0], next[0][1]];
   else next[1] = [next[0][0], next[1][1]];
   if (horizontal(original[n - 2], original[n - 1])) next[n - 2] = [next[n - 2][0], next[n - 1][1]];
   else next[n - 2] = [next[n - 1][0], next[n - 2][1]];
 }
 
-// 矢印の元の形と、そのときの両端の図形の箱（この呼び出しの前、作った矢印なら作ったとき）。
-type ArrowOrigin = { points: Point[]; labels: { id: string; x: number; y: number }[]; ends: Map<string, Box> };
+// 矢印の元の形と、そのときの両端の図形の箱（この呼び出しの前、作った矢印なら作ったとき）。付いた文字は元の位置と大きさ。
+type ArrowOrigin = { points: Point[]; labels: { id: string; x: number; y: number; width: number; height: number }[]; ends: Map<string, Box> };
 
 function absolutePoints(arrow: WhiteboardElement): Point[] {
   const x = num(arrow.x);
@@ -707,7 +720,7 @@ export class LayoutSession {
     if (existing) return existing;
     const labels = all
       .filter((t) => t.isDeleted !== true && t.type === "text" && t.containerId === arrow.id)
-      .map((t) => ({ id: t.id, x: num(t.x), y: num(t.y) }));
+      .map((t) => ({ id: t.id, x: num(t.x), y: num(t.y), width: num(t.width), height: num(t.height) }));
     const ends = new Map<string, Box>();
     for (const id of [bindingId(arrow.startBinding), bindingId(arrow.endBinding)]) {
       const el = id ? all.find((item) => item.id === id && item.isDeleted !== true) : undefined;
@@ -748,6 +761,13 @@ export class LayoutSession {
   syncArrows() {
     const all = this.elements();
     const map = this.liveMap();
+    const arrowLabels = new Map<string, WhiteboardElement[]>();
+    for (const el of map.values()) {
+      if (el.type !== "text" || typeof el.containerId !== "string") continue;
+      const list = arrowLabels.get(el.containerId);
+      if (list) list.push(el);
+      else arrowLabels.set(el.containerId, [el]);
+    }
     for (const arrow of all) {
       if (arrow.isDeleted === true || arrow.type !== "arrow") continue;
       if (mindmapDataOf(arrow.customData)?.role === "edge") continue;
@@ -798,11 +818,19 @@ export class LayoutSession {
       writePoints(arrow, next);
       const [ox, oy] = pointsCenter(points);
       const [nx, ny] = pointsCenter(next);
-      for (const label of origin.labels) {
-        const el = map.get(label.id);
-        if (!el) continue;
-        el.x = label.x + (nx - ox);
-        el.y = label.y + (ny - oy);
+      // 今付いている文字を合わせる。元からあって大きさの変わらない文字は元の位置から同じだけずらし、この呼び出しで
+      // 付けた・大きさの変わった文字は矢印の中央に置き直す（fitContainerLabel と同じ。古い位置や大きさに戻さない）。
+      for (const el of arrowLabels.get(arrow.id) ?? []) {
+        const label = origin.labels.find((item) => item.id === el.id);
+        const width = num(el.width);
+        const height = num(el.height);
+        if (label && Math.abs(label.width - width) < 0.5 && Math.abs(label.height - height) < 0.5) {
+          el.x = label.x + (nx - ox);
+          el.y = label.y + (ny - oy);
+        } else {
+          el.x = Math.round(nx - width / 2);
+          el.y = Math.round(ny - height / 2);
+        }
       }
     }
   }
