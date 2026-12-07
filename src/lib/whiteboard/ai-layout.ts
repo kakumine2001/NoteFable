@@ -403,6 +403,25 @@ export function buildUnitIndex(elements: readonly WhiteboardElement[]): UnitInde
   };
 }
 
+// scope（枠の ID か null = いちばん上）の単位だけを作る。枠の中なら、その枠と中身・中身に付いた文字・中身が付いている先
+// （枠の外の入れ物や矢印の端）だけを見るので、大きな白板でも速い。inScope(scope) の鍵と中身は白板全体で作ったときと同じ。
+export function buildScopeIndex(elements: readonly WhiteboardElement[], scope: string | null): UnitIndex {
+  if (scope === null) return buildUnitIndex(elements);
+  const live = elements.filter((el) => el.isDeleted !== true);
+  const frame = live.find((el) => el.id === scope && el.type === "frame");
+  if (!frame) return buildUnitIndex([]);
+  const members = live.filter((el) => el.frameId === scope && el.id !== scope);
+  const ids = new Set(members.map((el) => el.id));
+  const refs = new Set<string>();
+  for (const el of members) {
+    if (isBoundText(el)) refs.add(el.containerId as string);
+    for (const end of [bindingId(el.startBinding), bindingId(el.endBinding)]) if (end) refs.add(end);
+  }
+  const extra = live.filter((el) => !ids.has(el.id) && el.id !== scope
+    && (refs.has(el.id) || (isBoundText(el) && ids.has(el.containerId as string))));
+  return buildUnitIndex([frame, ...members, ...extra]);
+}
+
 // 1 つの図形・文字が属する単位（buildUnitIndex と同じ鍵）。白板全体を分けずに済む、グループか単独の要素だけの近道
 // （文字・大きさを変える図形に使う。思考マップの節・手書きには使わない）。
 export function elementUnit(elements: readonly WhiteboardElement[], el: WhiteboardElement): { key: string; scope: string | null; ids: string[] } {
@@ -640,6 +659,16 @@ export class LayoutSession {
     return map;
   }
 
+  // ID から要素を引く表（消したものも入る）。配列が入れ替わるか要素が増えたときだけ作り直す（押し出しのたびに全体をなめない）。
+  private lookup: { list: WhiteboardElement[]; length: number; map: Map<string, WhiteboardElement> } | null = null;
+  private byId() {
+    const list = this.elements();
+    if (!this.lookup || this.lookup.list !== list || this.lookup.length !== list.length) {
+      this.lookup = { list, length: list.length, map: new Map(list.map((el) => [el.id, el])) };
+    }
+    return this.lookup.map;
+  }
+
   noteBefore(el: WhiteboardElement) {
     if (!this.before.has(el.id)) this.before.set(el.id, elementBounds(el));
   }
@@ -685,8 +714,8 @@ export class LayoutSession {
   // 要素をまとめて同じだけ動かす（形は変えない）。
   translate(ids: Iterable<string>, dx: number, dy: number) {
     if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
-    const map = this.liveMap();
-    const list = [...new Set(ids)].map((id) => map.get(id)).filter((el): el is WhiteboardElement => !!el);
+    const map = this.byId();
+    const list = [...new Set(ids)].map((id) => map.get(id)).filter((el): el is WhiteboardElement => !!el && el.isDeleted !== true);
     const all = this.elements();
     for (const el of list) if (el.type === "arrow") this.captureArrow(el, all);
     for (const el of list) {
@@ -781,7 +810,7 @@ export class LayoutSession {
     const all = this.elements();
     const fresh = (box: Box) => moves.some((move) => boxesOverlap(move.after, box, 4) && !intersects(move.before, box));
     if (!all.some((el) => el.isDeleted !== true && !isBoundText(el) && fresh(elementBounds(el)))) return;
-    const index = buildUnitIndex(all);
+    const index = buildScopeIndex(all, scope);
     const candidates = index.inScope(scope).filter((unit) => !selfKeys.has(unit.key));
     if (!candidates.length) return;
     // 重なりは単位の外接矩形ではなく、中の要素ごとの箱で見る（離れた仲間のいるグループの外接矩形は、間の要素にかぶる）。
@@ -801,9 +830,11 @@ export class LayoutSession {
       const origin = key === null
         ? moves
         : firstParts.get(key)!.map((box, idx) => ({ before: box, after: parts.get(key)![idx] }));
+      const reach = unionBoxes(origin.map((part) => part.after))!;
       for (const unit of candidates) {
         if (unit.key === key) continue;
         const boxes = parts.get(unit.key)!;
+        if (!boxes.some((box) => boxesOverlap(reach, box, 4))) continue;
         let shift: { dx: number; dy: number } | null = null;
         for (const box of boxes) {
           for (const part of origin) {
@@ -891,10 +922,9 @@ export class LayoutSession {
     const all = this.elements();
     const frame = all.find((el) => el.id === frameId)!;
     const fb = elementBounds(frame);
-    const index = buildUnitIndex(all);
-    const boxes = index.inScope(frameId).filter((unit) => !unit.ids.some((id) => exclude.has(id))).map((unit) => unit.box);
+    const boxes = buildScopeIndex(all, frameId).inScope(frameId).filter((unit) => !unit.ids.some((id) => exclude.has(id))).map((unit) => unit.box);
     if (!boxes.length) return { x: Math.round(fb.x + FRAME_PADDING), y: Math.round(fb.y + FRAME_TOP_PADDING) };
-    const flow = inferFlow(boxes) ?? siblingFlow(index, frameId) ?? (fb.height > fb.width ? "column" : "row");
+    const flow = inferFlow(boxes) ?? siblingFlow(buildUnitIndex(all), frameId) ?? (fb.height > fb.width ? "column" : "row");
     let desired: { x: number; y: number };
     if (flow === "column") {
       desired = { x: Math.min(...boxes.map((b) => b.x)), y: Math.max(...boxes.map((b) => b.y + b.height)) + ELEMENT_GAP };

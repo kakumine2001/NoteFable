@@ -10,6 +10,7 @@ import {
   bindArrowEndpoints,
   bindingId,
   boxOfIds,
+  buildScopeIndex,
   buildUnitIndex,
   containsBox,
   ELEMENT_GAP,
@@ -735,7 +736,7 @@ function applyWhiteboardEditsAt(
     const origin = unionBoxes(boxes)!;
     const obstacles = scope === null
       ? topObstacles(ownIds)
-      : buildUnitIndex(elements).inScope(scope).filter((unit) => !unit.ids.some((id) => ownIds.has(id))).map((unit) => unit.box);
+      : buildScopeIndex(elements, scope).inScope(scope).filter((unit) => !unit.ids.some((id) => ownIds.has(id))).map((unit) => unit.box);
     const flow = scope ? inferFlow(obstacles) : null;
     const pos = findFreeSpot({ x: origin.x, y: origin.y }, block, obstacles, { direction: flow === "column" ? "below" : "right" });
     units.forEach((unit, idx) => moveUnitTo(unit, pos.x + rel[idx].x - block.x, pos.y + rel[idx].y - block.y));
@@ -828,7 +829,7 @@ function applyWhiteboardEditsAt(
 
       let pos: { x: number; y: number };
       if (targetFrame) {
-        const insideObstacles = buildUnitIndex(elements).inScope(targetFrame.id).map((unit) => unit.box);
+        const insideObstacles = buildScopeIndex(elements, targetFrame.id).inScope(targetFrame.id).map((unit) => unit.box);
         if (anchor && frameOf(anchor)?.id === targetFrame.id) {
           pos = findFreePosition(besideAnchor(elementBounds(anchor)), box, insideObstacles, placement);
         } else {
