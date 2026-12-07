@@ -78,6 +78,12 @@ describe("AI mind-map ops", () => {
       { op: "add_mindmap_child", elementId: "org", text: "Alkanes" },
     ], seq("c"));
     expect(markOf(node(out.data, "Alkanes"))!.parent).toBe(out.created.org);
+    // 同じ呼び出しで消したものは created に入らない。
+    const gone = applyWhiteboardEdits(data, [
+      { op: "add_mindmap_child", elementId: node(data, "Chemistry").id, text: "Temporary", ref: "tmp" },
+      { op: "delete_elements", elementIds: ["tmp"] },
+    ], seq("d"));
+    expect(gone.created).toEqual({});
   });
 
   it("moves a topic (with its subtopics) under another parent", async () => {

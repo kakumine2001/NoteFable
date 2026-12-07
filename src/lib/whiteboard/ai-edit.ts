@@ -2069,5 +2069,8 @@ function applyWhiteboardEditsAt(
 
   const data = finalizeWhiteboard(elements, files, appState);
   const unchanged = JSON.stringify(data) === beforeJson && !changes.length;
-  return { data, changes, focusIds: [...focusIds], unchanged, created: Object.fromEntries(refMap), notes };
+  // 同じ呼び出しの中で消したものは、作ったものとして返さない。
+  const liveIds = new Set(elements.filter((el) => el.isDeleted !== true).map((el) => el.id));
+  const created = Object.fromEntries([...refMap].filter(([, id]) => liveIds.has(id)));
+  return { data, changes, focusIds: [...focusIds], unchanged, created, notes };
 }
