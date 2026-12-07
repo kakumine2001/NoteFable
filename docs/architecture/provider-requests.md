@@ -205,7 +205,7 @@ Content-Type: application/json
 `POST /api/pages/generate`（`kind: "note" | "whiteboard"`，见 [notes-flow.md](notes-flow.md#工作区统一-ai-生成254)；幻灯片仍走 `/api/pages/slides/outline` 与 `/deck`）同样经 `generateOneShotText` 发非流式请求：所选聊天模型的默认推理强度，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限为模型 `tokenLimits.maxOutputTokens` 与 16,000 中较小值。所有参考笔记经 `readOneShotMaterial` 现读并用 `delimitPageContent` 包住放进 `<material>`，与 `<request>`（用户输入）严格隔离。扣 1 条聊天额度，任意上游错误、截断或校验失败均退还：
 
 - **笔记（`src/lib/note-ai-generate.ts`）**：`input` 包含 `<settings>`（风格 `auto` / `study_guide` / `outline` / `checklist` 与输出语言）、`<request>` 与可选 `<material>`；输出 `# 标题` + 干净 Markdown，经 `markdownToNoteContent` 与 `validateNoteContent` 校验后原子建页（`ai: true`）。
-- **白板（`src/lib/whiteboard/ai-generate.ts`）**：按所选结构（默认思维导图 `auto` / `mindmap`，或 `flowchart` / `sequence` / `board`）生成 Mermaid 代码块（走 `diagramToWhiteboard`，失败带报错信息重写一次）或结构化便签板 JSON（走 `buildWhiteboardFromSpec`），不输出像素坐标、不生成静态图片，经 `sceneToStored` + `validateCanvasPage("whiteboard", ...)` 校验后原子建页（`ai: true`）。
+- **白板（`src/lib/whiteboard/ai-generate.ts`）**：按所选结构（默认思维导图 `auto` / `mindmap`，或 `flowchart` / `sequence` / `board`）生成 Mermaid 代码块（走 `diagramToWhiteboard`，失败带报错信息重写一次）或结构化便签板 JSON（走 `buildStructuredWhiteboard`），不输出像素坐标、不生成静态图片，经 `sceneToStored` + `validateCanvasPage("whiteboard", ...)` 校验后原子建页（`ai: true`）。
 
 
 ## 官方参考
