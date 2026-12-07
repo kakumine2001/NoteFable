@@ -170,8 +170,8 @@ describe("DeepSeek chat response boundary", () => {
     ])).toContain("Request failed:");
     const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
     expect(JSON.parse(saved.activity)).toEqual([
-      // 何も見せないまま切れたラウンドは 2 回まで送り直す（このテストの上流は毎回同じ項目 ID を返すので、推論が 3 回分つながる）。
-      { id: "r1:0", kind: "thought", text: "考え中".repeat(3) },
+      // 何も見せないまま切れたラウンドは 2 回まで送り直す。送り直す前の試行の推論は保存しないので、最後の試行の分だけが残る。
+      { id: "r1:0", kind: "thought", text: "考え中" },
       // それでも切れたら、接続の途切れとして伝える。
       { id: "request-failure", kind: "failure", offset: 0, detail: UPSTREAM_ERROR_SENTENCES.network },
     ]);
@@ -338,6 +338,37 @@ describe("OpenAI web search", () => {
         action: { kind: "search", queries: ["next 16"], sources: ["https://nextjs.org/blog/next-16"] } },
     ]);
     expect(saved.thinkingMs).toEqual(expect.any(Number));
+  });
+
+  it("does not save the reasoning and searches of a round that failed and was sent again", async () => {
+    const stream = (events: object[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+    const search = (id: string) => ({ type: "response.output_item.done", item: { id, type: "web_search_call", status: "completed",
+      action: { type: "search", query: "q", sources: [{ type: "url", url: "https://example.com/" }] } } });
+    mocks.fetch
+      .mockResolvedValueOnce(stream([
+        { type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "First try" },
+        search("ws_1"),
+        { type: "error", error: { type: "server_error", message: "boom" } },
+      ]))
+      .mockResolvedValueOnce(stream([
+        { type: "response.reasoning_summary_text.delta", item_id: "rs_2", summary_index: 0, delta: "Second try" },
+        search("ws_2"),
+        { type: "response.output_text.delta", delta: "回答" },
+        { type: "response.completed" },
+      ]));
+    const form = new FormData();
+    form.set("message", "search it");
+    form.set("model", "gpt-6-luna");
+    form.set("sessionId", "existing");
+    form.set("webSearch", "auto");
+    const response = await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
+    const raw = await response.text();
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    // 送り直しの合図は内部用：画面へは流さない。
+    expect(raw).not.toContain("notefable.discard_activity");
+    const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
+    expect(saved.content).toBe("回答");
+    expect(JSON.parse(saved.activity).map((step: { id: string }) => step.id)).toEqual(["rs_2:0", "ws_2"]);
   });
 });
 

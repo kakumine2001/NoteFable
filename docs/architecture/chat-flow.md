@@ -118,7 +118,7 @@ POST /api/chat
 
 开始保存回答以后不再看停止：保存时清掉停止的轮询，保存中途才写入的停止不会把保存失败当成停止，界面仍然收到 “This answer could not be saved. Please try again.”。
 
-**回答的期限。** 每个回答从请求开始最多 270 秒（`ANSWER_DEADLINE_MS`，`src/lib/chat-tools.ts`；函数上限是 `maxDuration = 300`，剩下的时间留给保存和标题，见 [deployment.md](deployment.md#函数时长与结构化日志)）。剩下不到 60 秒（`WRAP_UP_MARGIN_MS`）时循环不再开新的工具轮次，直接发不带工具的收尾请求（见下文“Notes 工具”的共同规则），所以一般到不了期限。真的到期时和停止一样中止上游请求和工具，已经流出的正文加上 “Request failed: This answer took too long and was stopped. Ask for a smaller part, or try again.” 保存（失败元数据的 `detail` 就是这句，三端按已注册的服务端句子翻译），什么都没送达时退还次数；服务端同时写一行 `chat.deadline` 日志。读完上游流以后就清掉这个计时器，保存回答不会被期限打断。
+**回答的期限。** 每个回答从请求开始最多 270 秒（`ANSWER_DEADLINE_MS`，`src/lib/chat-tools.ts`；函数上限是 `maxDuration = 300`，剩下的时间留给保存和标题，见 [deployment.md](deployment.md#函数时长与结构化日志)）。剩下不到 60 秒（`WRAP_UP_MARGIN_MS`）时循环不再开新的工具轮次，直接发不带工具的收尾请求（在每轮工具执行完之后判断，工具跑得久也一样）（见下文“Notes 工具”的共同规则），所以一般到不了期限。真的到期时和停止一样中止上游请求和工具，已经流出的正文加上 “Request failed: This answer took too long and was stopped. Ask for a smaller part, or try again.” 保存（失败元数据的 `detail` 就是这句，三端按已注册的服务端句子翻译），什么都没送达时退还次数；服务端同时写一行 `chat.deadline` 日志。读完上游流以后就清掉这个计时器，保存回答不会被期限打断。
 
 ### 重新生成（`regenerate=<回答的 ID>`）
 
@@ -290,7 +290,7 @@ DeepSeek 由 `src/lib/deepseek-responses.ts` 适配其 Responses 行为，再统
 
 ## 上游失败、重试与回答期限
 
-三家的聊天请求都经 `fetchUpstream`（`src/lib/upstream-fetch.ts`），失败先分类（拥挤、限流、服务器错误、断线、超时、对话太长、拒绝、配置问题、请求无效、未知），用户只看到每类一句已注册的英文（作为失败元数据的 `detail` 在三端翻译），上游的原始错误文字只写进服务端的 `upstream.error` 日志。拥挤、限流、服务器错误和断线会自动重试：请求还没开始流时最多发 3 次（500 ms、1,500 ms 退避，遵守 `retry-after` 但最多等 10 秒，遵守 `x-should-retry`）；流在中途断开、但这一轮还没向浏览器流出任何正文时，用同一个请求体重发这一轮（每轮最多 2 次）。已经流出正文后不重试，按失败处理并保存已流出的部分。离 270 秒的回答期限不到 30 秒时不再重试。细节见 [provider-requests.md](provider-requests.md#失败的分类与重试srclibupstream-fetchts)。
+三家的聊天请求都经 `fetchUpstream`（`src/lib/upstream-fetch.ts`），失败先分类（拥挤、限流、服务器错误、断线、超时、对话太长、拒绝、配置问题、请求无效、未知），用户只看到每类一句已注册的英文（作为失败元数据的 `detail` 在三端翻译），上游的原始错误文字只写进服务端的 `upstream.error` 日志。拥挤、限流、服务器错误和断线会自动重试：请求还没开始流时最多发 3 次（500 ms、1,500 ms 退避，遵守 `retry-after` 但最多等 10 秒，遵守 `x-should-retry`）；流在中途断开、但这一轮还没向浏览器流出任何正文时，用同一个请求体重发这一轮（每轮最多 2 次），失败那次的推理摘要和搜索不保存进回答的途中经过。已经流出正文后不重试，按失败处理并保存已流出的部分。离 270 秒的回答期限不到 30 秒时不再重试。细节见 [provider-requests.md](provider-requests.md#失败的分类与重试srclibupstream-fetchts)。
 
 每个回答结束时服务端写一行 `chat.answer` 日志：结果（完成、停止、期限、断开、保存失败、`failed:<种类>`）、上游请求数和重试数、Web 搜索次数、每个工具调用的名字 / 是否成功 / 失败种类 / 毫秒、token 用量（含缓存读写）、上游请求 ID、首字时间和总时间；不含正文和工具参数。事件一览见 [deployment.md](deployment.md#函数时长与结构化日志)。
 
@@ -300,7 +300,7 @@ DeepSeek 由 `src/lib/deepseek-responses.ts` 适配其 Responses 行为，再统
 
 `src/lib/anthropic-messages.ts` 将共用文字/图片历史转换为 Messages API 的 text / base64 image blocks。使用 adaptive thinking 和 `output_config.effort`，支持五档（low / medium / high / xhigh / max），默认 medium。本文、思考摘要、搜索动作和引用转换到现有 SSE 契约；签名不发给浏览器。`message_stop` 和正常 stop reason 才视为完成；拒绝（`refusal`）用自己的句子 “Claude declined this request. Rephrase it or switch to another model.”（不叫用户重试），`model_context_window_exceeded` 用“对话太长，开新聊天或换模型”的句子，其他截断（`max_tokens` 等）保留 “Claude response stopped: {reason}. Please retry.”；没有 `message_stop` 就断流时作为网络中断处理（见“上游失败、重试与回答期限”）。回答是否为空由路由统一判断（见下文共同规则）。搜索工具内部错误显示为途中提示，由模型继续说明限制。Claude 当前与历史图片都通过 `src/lib/claude-image.ts` 生成模型输入副本：原图完整保存在存储中，超出内部预算或 8000 像素边长的图片自动转 JPEG，按需降低质量和等比缩小。当前消息最多分配 10 MiB（均分给当前图片，单张最多 5 MiB），当前与历史合计最多 20 MiB 未编码图片数据，历史最多最近 3 张。历史原图超过 5 MiB 时同样压缩，不因原图大小跳过；原图上传仍遵守共享的 20 MiB/文件与 100 MiB/次限制。序列化请求仍检查 32 MB 上限。
 
-原生基本 Web 搜索默认 auto，也支持 API 的 force/off。每次请求的搜索工具带 `max_uses: 5`（`MAX_WEB_SEARCHES_PER_REQUEST`），超过时 API 返回 `max_uses_exceeded`，途中经过显示 “Reached the web search limit for this step; …”；一个回答在 `pause_turn` 续传之间合计搜到 10 次（`MAX_WEB_SEARCHES_PER_ANSWER`，按 `server_tool_use` 块计数）后，下一次续传改为不带工具的收尾（`tool_choice: {type: "none"}`，工具列表不变）。长搜索发生 `pause_turn` 时保留完整内容块与签名续接；`pause_turn` 续传与下文的 Notes 工具轮次合计最多 8 次上游请求。OpenAI 开着搜索时带 `max_tool_calls: 5`（只限制内置工具，不限制 Notes 的 function 工具）；DeepSeek 没有文档化这个字段，不发送，也没有按回答的搜索上限。后续用户消息恢复服务端 checkpoint 加后续文字历史和附件；checkpoint 内的原生工具输出不返回浏览器。
+原生基本 Web 搜索默认 auto，也支持 API 的 force/off。搜索工具带 `max_uses: 5`（`MAX_WEB_SEARCHES_PER_REQUEST`）；Anthropic 按 turn 计数，`pause_turn` 续传和 Notes 工具的 `tool_result` 续传都算同一个 turn，所以一个回答计费的搜索最多 5 次（[provider-requests.md](provider-requests.md#anthropic-claude-haiku-55聊天)），超过时 API 返回 `max_uses_exceeded`，途中经过显示 “Reached the web search limit for this step; …”；一个回答在 `pause_turn` 续传之间合计搜到 10 次（`MAX_WEB_SEARCHES_PER_ANSWER`，按 `server_tool_use` 块计数）后，下一次续传改为不带工具的收尾（`tool_choice: {type: "none"}`，工具列表不变）。长搜索发生 `pause_turn` 时保留完整内容块与签名续接；`pause_turn` 续传与下文的 Notes 工具轮次合计最多 8 次上游请求。OpenAI 开着搜索时带 `max_tool_calls: 5`（只限制内置工具，不限制 Notes 的 function 工具）；DeepSeek 没有文档化这个字段，不发送，也没有按回答的搜索上限。后续用户消息恢复服务端 checkpoint 加后续文字历史和附件；checkpoint 内的原生工具输出不返回浏览器。
 
 Web Search 不由 NoteFable 自己执行搜索然后拼 prompt。
 
@@ -358,7 +358,7 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 - 参数不是合法 JSON 时不执行，返回 “Your arguments were not valid JSON (<解析器的说明>). Send the call again with valid JSON.”。结果文字先经 `toWellFormed()` 修好孤立的代理字符。
 - 工具抛出异常时只记 `chat.tool_threw` 日志（工具名、错误类型、Prisma 代码，不记参数和页面内容）；数据库或网络的暂时错误告诉模型“可以再调一次，再失败就告诉用户”，其他错误告诉模型“告诉用户没能完成”。
 - **同一页的第二个提案**：同一个回答里，某个页面已有一个还在等用户确认（没有自动应用）的编辑提案时，再对它调用编辑工具不会执行，路由直接返回错误结果，说明“这个页面的提案还在等用户，一个回答里每页只能应用一个提案，其余改动写在回答里”（途中经过显示 “Proposal already pending”）。自动应用了的提案不算等待中。
-- **步数预算**：含 Claude `pause_turn` 在内，每个回答最多 8 次上游请求（`MAX_TOOL_ROUNDS`），最后一次固定是不带工具的收尾，所以最多执行 7 轮工具。剩下不多时，在最后一个工具结果的正文末尾追加 “(Tool steps left in this answer: N)”；最后一轮工具（或回答期限只剩 60 秒内）在最后一个结果末尾追加 “This was your last tool step for this answer. Do not call tools again; …”，下一次请求带 `tool_choice: none`（Claude 是 `{type: "none"}`），`tools` 照样发送，历史里的工具调用仍然合法。这些注记写在结果正文里、之后不再删除，重发的历史保持不变。收尾请求里模型仍然调用工具时，不执行（结果它已经看不到），也不保存压缩状态，回答以 “The AI needed more steps than one answer allows. Ask it to continue.” 失败。`pause_turn` 只有在没有等待结果的服务端搜索时才改成收尾，否则保持 auto，再次暂停则以同一句失败。系统指令里也写明这个预算（每次最多 5 个、约 7 步，独立的调用合成一步，优先用 `search_notes` 的摘要）。
+- **步数预算**：含 Claude `pause_turn` 在内，每个回答最多 8 次上游请求（`MAX_TOOL_ROUNDS`），最后一次固定是不带工具的收尾，所以最多执行 7 轮工具。剩下不多时，在最后一个工具结果的正文末尾追加 “(Tool steps left in this answer: N)”；最后一轮工具（或这一轮工具执行完时回答期限只剩 60 秒内）在最后一个结果末尾追加 “This was your last tool step for this answer. Do not call tools again; …”，下一次请求带 `tool_choice: none`（Claude 是 `{type: "none"}`），`tools` 照样发送，历史里的工具调用仍然合法。这些注记写在结果正文里、之后不再删除，重发的历史保持不变。收尾请求里模型仍然调用工具时，不执行（结果它已经看不到），也不保存压缩状态，回答以 “The AI needed more steps than one answer allows. Ask it to continue.” 失败。`pause_turn` 只有在没有等待结果的服务端搜索时才改成收尾，否则保持 auto，再次暂停则以同一句失败。系统指令里也写明这个预算（每次最多 5 个、约 7 步，独立的调用合成一步，优先用 `search_notes` 的摘要）。
 - **完成规则**（三家相同，由路由判断）：既没有正文也没有提案的回答才算空回答（失败）；只出了提案的回答是正常回答，照常计数、绑定提案。
 - 工具查询始终带服务端会话的 `userId`，模型无法指定用户；参数错误、找不到页面等都作为错误结果返回给模型，不中断回答。用户点停止（见“停止生成”），或在会把断开通知给函数的环境里客户端断开（`request.signal`），都会中止上游请求和后续轮次。工具前后的回答文字之间插入空行。
 

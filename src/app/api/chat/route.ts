@@ -38,7 +38,7 @@ import {
   type ModelProvider,
 } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
-import { applyActivityEvent, contextActivityEvent, parseActivityEvent, parseStoredActivity, serializeActivity, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
+import { applyActivityEvent, contextActivityEvent, discardActivitySteps, parseActivityEvent, parseStoredActivity, serializeActivity, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
 import { formatProjectContext, loadProjectContext, loadProjectInstructions, type ProjectContext } from "@/lib/chat-project-context";
 import { AttachedNotesError, formatAttachedNotes, liveOwnedNoteIds, loadAttachedNotesContext, parseAttachedNoteIds, type AttachedContextNote } from "@/lib/chat-attached-notes";
 import { formatCustomInstructions } from "@/lib/custom-instructions";
@@ -1222,6 +1222,12 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
 
         const forwardData = (data: string[]) => {
           for (const payload of data) {
+            // ラウンドを送り直した：失敗した試行の推論・検索を保存する途中経過から外す（画面へは流さない）。
+            const kept = discardActivitySteps(activitySteps, JSON.parse(payload));
+            if (kept) {
+              activitySteps = kept;
+              continue;
+            }
             // 推論要約や検索の動きは、本文とは別の途中経過イベントとして流す。
             const activity = parseActivityEvent(JSON.parse(payload));
             if (activity) {

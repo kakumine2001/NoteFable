@@ -82,7 +82,7 @@ Content-Type: application/json
 }
 ```
 
-顶层 `cache_control` 开启自动提示缓存：API 把缓存点放在最后一个可缓存块上，工具循环的下一轮和同一会话的下一条消息复用此前的前缀（5 分钟 TTL，每次命中重新计时；Haiku 5.5 最小可缓存前缀 512 token，更短时不缓存也不报错）。只用于聊天请求，标题生成这类一次性请求不加。可在响应 `usage.cache_read_input_tokens` / `cache_creation_input_tokens` 确认命中（每个回答的合计记在 `chat.answer` 日志里，见 [deployment.md](deployment.md#函数时长与结构化日志)）。这次发言末尾的注记（本地时刻、提案状态）只在这一次发送、之后不进入历史，所以在它前面的最后一个块上另放一个显式断点：下一条消息的前缀到这里为止都相同，仍能读缓存。Haiku 使用自适应思考（`thinking.type: "adaptive"` + `output_config.effort`），不传采样参数（如 `temperature` / `top_p`）或思考预算（`budget_tokens`）。Haiku 5.5 的压缩 `trigger` 设为 75,000 输入 tokens（`tokenLimits.compactAt`：Haiku 输入超过 100K tokens 后单价变高，在那之前压缩）；没有 `compactAt` 的模型省略 `trigger`，用官方默认 150,000。不改摘要 `instructions`。`max_tokens` 是单次生成上限，不是上下文窗口。搜索带 `max_uses: 5`（每次请求的上限；一个回答在 `pause_turn` 续传之间合计 10 次后改为收尾），不发送位置或域名限制。`metadata.user_id` 是当前用户 ID 的 SHA-256（`anthropicUserId`），Anthropic 只看到不透明的值；标题等一次性请求也带。
+顶层 `cache_control` 开启自动提示缓存：API 把缓存点放在最后一个可缓存块上，工具循环的下一轮和同一会话的下一条消息复用此前的前缀（5 分钟 TTL，每次命中重新计时；Haiku 5.5 最小可缓存前缀 512 token，更短时不缓存也不报错）。只用于聊天请求，标题生成这类一次性请求不加。可在响应 `usage.cache_read_input_tokens` / `cache_creation_input_tokens` 确认命中（每个回答的合计记在 `chat.answer` 日志里，见 [deployment.md](deployment.md#函数时长与结构化日志)）。这次发言末尾的注记（本地时刻、提案状态）只在这一次发送、之后不进入历史，所以在它前面的最后一个块上另放一个显式断点：下一条消息的前缀到这里为止都相同，仍能读缓存。Haiku 使用自适应思考（`thinking.type: "adaptive"` + `output_config.effort`），不传采样参数（如 `temperature` / `top_p`）或思考预算（`budget_tokens`）。Haiku 5.5 的压缩 `trigger` 设为 75,000 输入 tokens（`tokenLimits.compactAt`：Haiku 输入超过 100K tokens 后单价变高，在那之前压缩）；没有 `compactAt` 的模型省略 `trigger`，用官方默认 150,000。不改摘要 `instructions`。`max_tokens` 是单次生成上限，不是上下文窗口。搜索带 `max_uses: 5`，不发送位置或域名限制。按[官方说明](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool#max-uses)，`max_uses` 管的是一个 turn：`pause_turn` 的续传和最后一条消息只有 `tool_result` 的请求（Notes 工具轮次，预算注记写在 `tool_result` 正文里，不另加文字块）都算同一个 turn，前面请求的搜索也计入，所以一个回答实际计费的搜索最多 5 次，超出的返回 `max_uses_exceeded`（出错的搜索不计费）。另外一个回答在 `pause_turn` 续传之间合计 10 个搜索块（含超限的）后改为收尾。`metadata.user_id` 是当前用户 ID 的 SHA-256（`anthropicUserId`），Anthropic 只看到不透明的值；标题等一次性请求也带。
 
 ## 笔记助手会话多出的指令
 
@@ -125,7 +125,10 @@ The user selected a specific excerpt in this note (quoted at the start of their 
 
 Claude 若返回 `pause_turn`，服务端将这轮原生 assistant blocks 原样追加到 `messages`，保留其余设置并将续传的 `tool_choice` 设为 `auto`，与 Notes 工具轮次合计最多 8 次上游请求。压缩摘要和签名不转发到浏览器。
 
-**收尾请求。** 每个回答的最后一次请求（第 8 次，或回答期限只剩 60 秒内，或 Claude 已经搜了 10 次）是不带工具的收尾：`tools` 照样发送（历史里的 `tool_use` / `function_call` 仍然合法），只把 `tool_choice` 改为 `{ "type": "none" }`（Claude）或 `"none"`（OpenAI / DeepSeek）。上一轮最后一个工具结果的正文末尾已经追加了 “This was your last tool step for this answer. Do not call tools again; …”；剩下不多时追加 “(Tool steps left in this answer: N)”。详见 [chat-flow.md](chat-flow.md#notes-工具三家模型共用)。
+**收尾请求。** 每个回答的最后一次请求（第 8 次，或回答期限只剩 60 秒内，或 Claude 已经搜了 10 次）是不带工具的收尾：`tools` 照样发送（历史里的 `tool_use` / `function_call` 仍然合法），只把 `tool_choice` 改为 `{ "type": "none" }`（Claude）或 `"none"`（OpenAI / DeepSeek）。期限在这一轮的工具执行完之后才判断，工具跑得久、执行完只剩不到 60 秒时，下一次请求也改为收尾。上一轮最后一个工具结果的正文末尾已经追加了 “This was your last tool step for this answer. Do not call tools again; …”；剩下不多时追加 “(Tool steps left in this answer: N)”。详见 [chat-flow.md](chat-flow.md#notes-工具三家模型共用)。
+
+- DeepSeek 的 Responses API 文档把 `tool_choice` 列为 `none` / `auto` / `required` 或指定 `function`（[create-response](https://api-docs.deepseek.com/api/create-response)），联网工具文档写明 `none` 会关掉全部工具（包括 `deepseek_web_search`），只是不能在 `tool_choice` 里点名 `deepseek_web_search` / `deepseek_read_url`（会返回 400）（[web_tools](https://api-docs.deepseek.com/guides/web_tools)）。所以收尾对 DeepSeek 同样发 `"none"`；上文“DeepSeek 只用 `auto`”只是指不能强制搜索。
+- Claude 的提示缓存按 `tools` → `system` → `messages` 分层，改 `tool_choice` 只让 messages 层失效（[官方说明](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)）。所以收尾请求读不到前几轮的 messages 缓存，会把整段历史按缓存写入价（基础输入价的 1.25 倍）重新写一次，而这份缓存下一条消息也用不上（那时 `tool_choice` 又是 `auto`）；`tools` 和 `system` 的缓存照常读取。每个回答最多发生一次，而且只在用完步数、接近期限或搜索达到上限时发生，与“继续 auto 让模型再调工具”相比，这个代价是有意接受的。
 
 Claude 若返回 `stop_reason: "tool_use"`（Notes 工具），服务端执行工具后追加两条消息再请求：原样的 assistant blocks，以及 `{ "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "…", "content": "…" }] }`；失败时带 `"is_error": true`。
 
@@ -141,7 +144,7 @@ GPT / DeepSeek 一轮输出含 `function_call` 时，服务端把该轮全部输
 
 - **分类**：HTTP 错误和流里的错误事件按状态码、`type` / `code` 和少数固定的错误文字分成 `busy`（529、503、overloaded）、`rate_limited`（429）、`server`（5xx、api_error）、`network`（408、断线、流中途中断、坏掉的 SSE 事件）、`timeout`、`context_too_long`（413、`context_length_exceeded` 等）、`refusal`、`config`（401/402/403/404、额度或余额不足）、`invalid`（400/422）和 `unknown`。用户只看到每类一句已注册的英文（`UPSTREAM_ERROR_SENTENCES`，作为失败元数据的 `detail` 在三端翻译）；上游的原始错误文字（可能包含组织 ID、余额）只写进服务端的 `upstream.error` 日志（最多 240 字符，连同 HTTP 状态、`type` / `code` 和 `request-id` / `x-request-id`）。
 - **请求级重试**：`busy` / `rate_limited` / `server` / `network` 最多发 3 次，等待 500 ms、1,500 ms（各加最多 25% 的随机量）；响应带 `retry-after-ms` / `retry-after` 时按它等，超过 10 秒就不等、直接失败；响应头 `x-should-retry: true/false` 优先于自己的判断（与官方 SDK 相同）。离回答期限不到 30 秒时不再重试。用户点停止时不重试。
-- **轮次级重试**：流已经开始、在中途断开或收到可重试的错误事件时，只要这一轮还没有把正文（文字增量或引用）发给浏览器，就用同一个请求体重发这一轮，每轮最多 2 次（`MAX_ROUND_RETRIES`），间隔 800 ms × 次数。已经流出正文后不重试（不能让用户看到重复的文字），按失败处理并保存已流出的部分。Claude 的流 90 秒没有任何数据时视为 `timeout`。
+- **轮次级重试**：流已经开始、在中途断开或收到可重试的错误事件时，只要这一轮还没有把正文（文字增量或引用）发给浏览器，就用同一个请求体重发这一轮，每轮最多 2 次（`MAX_ROUND_RETRIES`），间隔 800 ms × 次数。重发前，循环发一个内部事件 `notefable.discard_activity`（带失败那次已流出的推理摘要和搜索的途中经过 ID），路由把这些步骤从要保存的途中经过里去掉（不转发给浏览器；已经显示的照样显示），保存的回答里不会有两段推理或多数一次搜索。已经流出正文后不重试（不能让用户看到重复的文字），按失败处理并保存已流出的部分。Claude 的流 90 秒没有任何数据时视为 `timeout`。
 - 每次重试都记入 `chat.answer` 日志的 `retries`，见 [deployment.md](deployment.md#函数时长与结构化日志)。
 
 ## 首条消息的额外标题与图标请求

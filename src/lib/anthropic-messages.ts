@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { optionalEnv, requireEnv } from "@/lib/env";
 import { closeQuietly, consumeSseData } from "@/lib/sse";
+import { DISCARD_ACTIVITY_EVENT, retryableActivityId } from "@/lib/chat-activity";
 import { ANTHROPIC_HAIKU_LIMITS, type ReasoningEffort } from "@/lib/models";
 import type { WebSearchMode } from "@/lib/web-search";
 import {
@@ -87,7 +88,7 @@ export function buildAnthropicRequest({ model, instructions, input, effort, webS
     throw new Error("Unsupported Claude effort.");
   }
   const tools = [
-    // 1 回の要求で検索できる回数を抑える（超えた分は結果の代わりに max_uses_exceeded が返る）。
+    // 1 ターンで検索できる回数を抑える（pause_turn と tool_result の続きも同じターン。超えた分は結果の代わりに max_uses_exceeded が返り、課金されない）。
     ...(webSearchMode !== "off" ? [{ type: "web_search_20250305", name: "web_search", max_uses: MAX_WEB_SEARCHES_PER_REQUEST }] : []),
     ...customTools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })),
   ];
@@ -332,6 +333,8 @@ export async function createAnthropicStream(
             turn = new AnthropicStreamTurn(roundRetries ? `${attempt}-${roundRetries}` : String(attempt));
             // このラウンドで本文・出典を画面へ流したか。流したあとの失敗は送り直さない（同じ文が 2 度出るため）。
             let visible = false;
+            // この試行で流した推論・検索の途中経過の ID。送り直すときは、呼び出し側に保存から外させる（重複して残らないように）。
+            const shown = new Set<string>();
             try {
               if (!response.body) throw new Error(msg("Anthropic response has no stream body."));
               const reader = response.body.getReader();
@@ -351,6 +354,8 @@ export async function createAnthropicStream(
                       }
                       answerText += (event as { delta: string }).delta;
                     }
+                    const activityId = retryableActivityId(event as Parameters<typeof retryableActivityId>[0]);
+                    if (activityId) shown.add(activityId);
                     send(event);
                   }
                 }
@@ -380,6 +385,7 @@ export async function createAnthropicStream(
               const retry = !visible && failure.retryable && roundRetries < MAX_ROUND_RETRIES && hasTimeForRetry(deadlineAt, UPSTREAM_RETRY.roundBackoffMs);
               logUpstreamError(failure, { phase: "stream", round: attempt, retried: retry, requestId: response.headers.get("request-id") ?? undefined });
               if (!retry) throw failure;
+              if (shown.size) send({ type: DISCARD_ACTIVITY_EVENT, ids: [...shown] });
               roundRetries += 1;
               if (stats) stats.retries += 1;
               await sleepUnlessAborted(UPSTREAM_RETRY.roundBackoffMs * roundRetries, abort.signal);
@@ -402,9 +408,11 @@ export async function createAnthropicStream(
             if (!runTool || !calls.length) throw new Error(msg("Claude requested an unavailable tool. Please retry."));
             // ツールなしのまとめでもまだツールを求めた：結果をモデルに見せられないので実行しない（文脈も保存しない）。
             if (finalRequest || attempt >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
-            const wrapUp = attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
-            const runs = withBudgetNote(await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools }), { round: attempt, wrapUp });
+            const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
             if (abort.signal.aborted) return closeQuietly(controller);
+            // 期限はツールを実行したあとに見る（長いツールのあとに通常の要求を始めると、期限で切られるため）。
+            const wrapUp = attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
+            const runs = withBudgetNote(ran, { round: attempt, wrapUp });
             const toolMessage: Message = { role: "user", content: runs.map((run, index) => ({
               type: "tool_result", tool_use_id: calls[index].id, content: toAnthropicToolContent(run), ...(run.isError ? { is_error: true } : {}),
             })) };
@@ -414,6 +422,7 @@ export async function createAnthropicStream(
             })) });
             separateNextText = Boolean(answerText.trim());
             // まとめの要求も tools は送り続ける（履歴の tool_use を有効なままにするため）。選択だけを none にする。
+            // tool_choice を変えると messages のキャッシュは読めず、履歴を書き込み料金で 1 度書き直す（回答ごとに最大 1 回、承知の上）。
             body = { ...body, tool_choice: { type: wrapUp ? "none" : "auto" }, messages: [...body.messages, { role: "assistant", content }, toolMessage] };
             finalRequest = wrapUp;
             response = await request();

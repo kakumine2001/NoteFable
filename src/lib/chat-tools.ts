@@ -33,6 +33,7 @@ export const ANSWER_DEADLINE_MS = 270_000;
 export const WRAP_UP_MARGIN_MS = 60_000;
 // Web 検索の回数の上限。1 回の要求ごと（Claude の max_uses・OpenAI の max_tool_calls）と、1 回の回答の合計
 // （Claude は検索の続き（pause_turn）を、これに達したらツールなしのまとめにする）。
+// Claude の max_uses は 1 ターン単位で、pause_turn の続きと tool_result だけの続き（Notes ツールのラウンド）も同じターンに数えられる。
 export const MAX_WEB_SEARCHES_PER_REQUEST = 5;
 export const MAX_WEB_SEARCHES_PER_ANSWER = 10;
 
