@@ -44,6 +44,7 @@ export function fakeSlidesAdapter(): PageAdapter {
         if (!Array.isArray(ops) || !ops.length) throw new AdapterError("ops must be a non-empty array.");
         const slides = slidesOf(page.data).map((item) => ({ ...item, elements: item.elements.map((element) => ({ ...element })) }));
         const changes: ProposalChange[] = [];
+        const created: string[] = [];
         for (const raw of ops) {
           const op = object(raw);
           if (op.op === "set_title") {
@@ -54,6 +55,7 @@ export function fakeSlidesAdapter(): PageAdapter {
             changes.push({ op: "update", block: 0, target: { type: "slide", number: index + 1 }, before, after: String(op.text ?? "") });
           } else if (op.op === "add_slide") {
             slides.push(slide(`s${slides.length + 1}-${Date.now().toString(36)}`, String(op.text ?? "")));
+            created.push(slides[slides.length - 1].id);
             changes.push({ op: "add", block: 0, target: { type: "slide", number: slides.length }, after: String(op.text ?? "") });
           } else if (op.op === "delete_slide") {
             const index = slides.findIndex((item) => item.id === op.slideId);
@@ -68,6 +70,8 @@ export function fakeSlidesAdapter(): PageAdapter {
           changes,
           proposed: { title: page.title, data: { slides } },
           images: changes.map((_, index) => ({ change: index, side: "after" as const, ...image() })),
+          // 本物のアダプターと同じく、作ったスライドの ID を結果の要約で返す。
+          ...(created.length ? { summary: { created } } : {}),
         };
       },
     },

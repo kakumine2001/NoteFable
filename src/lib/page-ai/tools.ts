@@ -495,20 +495,26 @@ function proposalResult(kind: "edit" | "create", outcome: { applied: boolean; fa
 
 // アダプターの要約（draft.summary：新しいスライドの ID・枚数・注意など）と、適用したページの ID・今の版を、結果の JSON に欄として足す。
 // モデルが同じ答えの中で、正しい ID と版で続けて操作できるように（自動適用の後は版が進む）。proposalResult の文はそのまま残す。
-async function withResultDetails(ctx: ToolContext, content: string, summary: Record<string, unknown> | undefined, appliedPageId: string | null | undefined): Promise<string> {
-  if (!summary && !appliedPageId) return content;
+// 待確認の提案の要約にある ID は、利用者が適用するまでページに無い。そう書き添えて、同じ答えの続きの操作に使わせない。
+const PENDING_RESULT_NOTE = "This result describes the proposal: IDs in it exist on the page only after the user applies it, so do not use them in other edits now.";
+async function withResultDetails(ctx: ToolContext, content: string, summary: Record<string, unknown> | undefined, applied: boolean, appliedPageId: string | null | undefined): Promise<string> {
+  const pageId = applied ? appliedPageId : null;
+  if (!summary && !pageId) return content;
   let result: Record<string, unknown>;
   try {
     result = JSON.parse(content) as Record<string, unknown>;
   } catch {
     return content;
   }
-  if (appliedPageId) {
-    const page = await prisma.notePage.findFirst({ where: { id: appliedPageId, userId: ctx.userId, deletedAt: null }, select: { version: true } }).catch(() => null);
-    result.noteId = appliedPageId;
+  if (pageId) {
+    const page = await prisma.notePage.findFirst({ where: { id: pageId, userId: ctx.userId, deletedAt: null }, select: { version: true } }).catch(() => null);
+    result.noteId = pageId;
     if (typeof page?.version === "number") result.version = page.version;
   }
-  if (summary) result.result = summary;
+  if (summary) {
+    result.result = summary;
+    if (!applied) result.resultNote = PENDING_RESULT_NOTE;
+  }
   return JSON.stringify(result);
 }
 
@@ -546,7 +552,7 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
     : undefined;
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped);
   return {
-    content: await withResultDetails(ctx, proposalResult("edit", outcome), draft.summary, outcome.applied ? page.id : null),
+    content: await withResultDetails(ctx, proposalResult("edit", outcome), draft.summary, outcome.applied, page.id),
     label: outcome.applied ? fmt("Applied edits to “{title}”", { title: page.title }) : fmt("Proposed edits to “{title}”", { title: page.title }),
     events: [{ ...outcome.view, type: "notefable.proposal" }],
   };
@@ -588,7 +594,7 @@ async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext)
   const apply = direct || Boolean(ctx.autoApply && autoAllowed);
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "CREATE", pageKind: adapter.kind, draft, parentTitle: parent?.title }), draft.copiedFiles, apply, skipped);
   return {
-    content: await withResultDetails(ctx, proposalResult("create", outcome), draft.summary, outcome.applied ? outcome.view.appliedPageId : null),
+    content: await withResultDetails(ctx, proposalResult("create", outcome), draft.summary, outcome.applied, outcome.view.appliedPageId),
     label: outcome.applied ? fmt("Created page “{title}”", { title: draft.title })
       : adapter.kind === "note" ? fmt("Proposed new note “{title}”", { title: draft.title }) : fmt("Proposed new page “{title}”", { title: draft.title }),
     events: [{ ...outcome.view, type: "notefable.create_proposal" }],
