@@ -26,7 +26,7 @@ vi.mock("@/lib/note-embeddings", () => ({
 import { Prisma } from "@/generated/prisma/client";
 import { blocksToMarkdown, type NoteBlock } from "@/lib/note-markdown";
 import { MAX_READ_CHARS } from "@/lib/page-ai/adapter";
-import { readSlides, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
+import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { runPageTool } from "@/lib/page-ai/tools";
 import { applyPageEdits } from "@/lib/page-edit";
 import { applySlidesEdits, SlidesEditError } from "@/lib/slides/ai-edit";
@@ -38,7 +38,7 @@ import {
   matchesAnswerLanguage,
   resolveEngineWhiteboardColors,
 } from "./checks";
-import { findSlideElementId, makeNotePage, makeSlidesPage, makeWhiteboardPage } from "./fixtures";
+import { findSlideElementId, findWhiteboardElementIdByText, makeNotePage, makeSlidesPage, makeWhiteboardPage } from "./fixtures";
 import { renderMarkdownReport } from "./report";
 import {
   allowedLiveEnvNames,
@@ -804,13 +804,12 @@ describe("golden case fixture integrity & realism", () => {
     expect(renderedDeck).toContain("[Truncated:");
     expect(renderedDeck).not.toContain("performacne");
 
-    // 色変更ケースのホワイトボード ID は色名を含まない中立 ID であること。
+    // 色変更ケースのホワイトボード ID は色名を含まない中立 ID であること
+    // （色は読み取り結果の表示で伝わるべきもので、ID から推測できてはいけない）。
     const retro = getCase("whiteboard-recolour-by-color").pages[0];
-    const renderedWb = readWhiteboard(
-      { id: retro.id, kind: "whiteboard", title: retro.title, icon: null, version: 2, updatedAt: new Date(), blocks: [], data: retro.data },
-      MAX_READ_CHARS,
-    );
-    expect(renderedWb).not.toMatch(/red|blue|yellow|green/i);
+    for (const text of ["Flaky CI runner", "Fast onboarding", "Slow deploy queue", "Pair on migrations"]) {
+      expect(findWhiteboardElementIdByText(retro, text)).not.toMatch(/red|blue|yellow|green/i);
+    }
   });
 });
 
