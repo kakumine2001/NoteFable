@@ -3,6 +3,7 @@ import { restoreCompaction, serializeCompaction } from "./chat-compaction";
 import { AnthropicStreamTurn, anthropicMessagesUrl, anthropicUserId, buildAnthropicRequest, createAnthropicStream, extractAnthropicText, toAnthropicMessages } from "./anthropic-messages";
 import { MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE } from "./chat-tools";
 import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "./upstream-fetch";
+import { newAnswerStats } from "./answer-stats";
 
 const request = (webSearchMode: "off" | "auto" | "force" = "off") => buildAnthropicRequest({
   model: "claude-haiku-5-5", instructions: "shared prompt", input: [{ role: "user", content: "hello" }], effort: "medium", webSearchMode,
@@ -497,5 +498,47 @@ describe("Claude stream reliability and budget", () => {
     expect(output.filter((event) => event.type === "notefable.proposal")).toEqual([{ type: "notefable.proposal", id: "pr1" }]);
     expect(output.at(-1)).toEqual({ type: "response.completed" });
   });
-});
 
+  it("adds up usage (cache reads and writes included), requests, retries, request ids and tool outcomes for the answer log", async () => {
+    const started = (usage: object) => ({ type: "message_start", message: { usage } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("", { status: 529, headers: { "request-id": "req_busy" } }))
+      .mockResolvedValueOnce(new Response(sse([
+        started({ input_tokens: 10, cache_creation_input_tokens: 2000, cache_read_input_tokens: 0, output_tokens: 1 }),
+        { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "c0", name: "read_note", input: {} } },
+        { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"noteId":"p0"}' } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 40 } },
+        { type: "message_stop" },
+      ]).body, { headers: { "request-id": "req_1" } }))
+      .mockResolvedValueOnce(new Response(sse([
+        started({ input_tokens: 30, cache_creation_input_tokens: 100, cache_read_input_tokens: 2000, output_tokens: 1 }),
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Done." } },
+        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 12, server_tool_use: { web_search_requests: 0 } } },
+        { type: "message_stop" },
+      ]).body, { headers: { "request-id": "req_2" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const stats = newAnswerStats();
+    const runTool = vi.fn(async () => { throw Object.assign(new Error("Timed out fetching a new connection"), { code: "P2024", clientVersion: "7.0.0" }); });
+    await streamEvents(await createAnthropicStream(toolRequest(), undefined, runTool, undefined, { stats }));
+    expect(stats).toMatchObject({
+      requests: 2, retries: 1, requestIds: ["req_1", "req_2"],
+      usage: { input: 4140, cachedInput: 2000, cacheWrite: 2100, output: 52, reasoning: 0 },
+      tools: [{ name: "read_note", ok: false, code: "transient", ms: expect.any(Number) }],
+    });
+    expect(stats.failure).toBeUndefined();
+  });
+
+  it("records the failure category when the loop gives up", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(sse([
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Half" } },
+      { type: "error", error: { type: "overloaded_error", message: "Overloaded" } },
+    ]));
+    vi.stubGlobal("fetch", fetchMock);
+    const stats = newAnswerStats();
+    await streamEvents(await createAnthropicStream(request(), undefined, undefined, undefined, { stats }));
+    expect(stats.failure).toBe("busy");
+  });
+});

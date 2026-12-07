@@ -57,6 +57,17 @@ describe("fetchUpstream", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it("counts resends and reports the request id of the response that worked", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(500, { error: { type: "api_error", message: "boom" } }, { "request-id": "req_fail" }))
+      .mockResolvedValueOnce(new Response("data: {}\n\n", { status: 200, headers: { "x-request-id": "req_ok" } }));
+    const onRetry = vi.fn();
+    const onRequestId = vi.fn();
+    await post({ onRetry, onRequestId });
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(onRequestId.mock.calls).toEqual([["req_ok"]]);
+  });
+
   it("waits as long as retry-after asks when it is short", async () => {
     fetchMock.mockResolvedValueOnce(json(429, { error: { type: "rate_limit_error", message: "slow down" } }, { "retry-after": "2" })).mockResolvedValueOnce(ok());
     await post();

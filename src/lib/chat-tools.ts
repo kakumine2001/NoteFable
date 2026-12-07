@@ -4,6 +4,7 @@
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { msg } from "@/lib/i18n/translate";
 import { isTransientError } from "@/lib/transient-errors";
+import type { ToolOutcome, ToolOutcomeCode } from "@/lib/answer-stats";
 
 export type ToolDefinition = { name: string; description: string; parameters: Record<string, unknown> };
 // ツール結果に添える画像（ページの予覧）。base64 は data: を付けない本体。
@@ -11,7 +12,8 @@ export type ToolImage = { mimeType: "image/png" | "image/jpeg" | "image/webp"; b
 // label は進捗表示用の短い説明。content がモデルへ返すツール結果の本文になる。
 // events はモデルには見せず、画面へ流すだけの追加イベント（編集案など）。
 // images は結果の本文と一緒にモデルへ返す画像（Claude は tool_result の image、OpenAI・DeepSeek は function_call_output の input_image）。
-export type ToolRun = { content: string; isError?: boolean; label: string; events?: object[]; images?: ToolImage[] };
+// code はうまくいかなかった理由の種類。ログの集計にだけ使い、モデルにも画面にも送らない。
+export type ToolRun = { content: string; isError?: boolean; label: string; events?: object[]; images?: ToolImage[]; code?: ToolOutcomeCode };
 export type ToolRunner = (name: string, input: unknown) => Promise<ToolRun>;
 // argumentsError：引数が JSON として読めなかったときのパーサーの説明。ツールは実行せず、モデルに直させる。
 export type ToolCall = { id: string; name: string; input: unknown; argumentsError?: string };
@@ -120,10 +122,11 @@ const toolFailed = (call: ToolCall, error: unknown): ToolRun => {
       : "The tool failed. Tell the user it could not be completed.",
     isError: true,
     label: msg("Tool failed"),
+    code: transient ? "transient" : "threw",
   };
 };
 
-const skipped = (content: string): ToolRun => ({ content, isError: true, label: msg("Skipped tool call") });
+const skipped = (content: string, code: ToolOutcomeCode): ToolRun => ({ content, isError: true, label: msg("Skipped tool call"), code });
 
 // 読むだけのツールを、時間切れと停止で打ち切る。打ち切ったあとに終わった結果は使わない。
 function raceReadTool(run: Promise<ToolRun>, signal: AbortSignal | undefined, timeoutMs: number): Promise<ToolRun> {
@@ -136,11 +139,12 @@ function raceReadTool(run: Promise<ToolRun>, signal: AbortSignal | undefined, ti
       signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
-    const onAbort = () => finish(skipped("The answer was stopped before this tool finished."));
+    const onAbort = () => finish(skipped("The answer was stopped before this tool finished.", "stopped"));
     const timer = setTimeout(() => finish({
       content: `The tool did not finish within ${Math.round(timeoutMs / 1000)} seconds. You may call it once more, or answer without it.`,
       isError: true,
       label: msg("Tool timed out"),
+      code: "timeout",
     }), timeoutMs);
     if (signal?.aborted) return onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -153,22 +157,29 @@ function raceReadTool(run: Promise<ToolRun>, signal: AbortSignal | undefined, ti
 // ・まったく同じ呼び出し（名前と引数が同じ）は 1 回だけ実行し、2 つ目以降には短い注記だけを返す
 // ・引数が JSON として読めない呼び出しは実行せず、直して送り直すように返す
 // 途中経過は notefable.tool イベントとして送り、chat-activity.ts が表示用に変換する。
+// outcomes を渡すと、呼び出しごとの結果（名前・成否・理由の種類・かかった時間）を足す（ログ用。引数は入れない）。
 export async function runToolCalls(
   calls: ToolCall[],
   runTool: ToolRunner,
   send: (event: object) => void,
-  { signal, readTimeoutMs = READ_TOOL_TIMEOUT_MS }: { signal?: AbortSignal; readTimeoutMs?: number } = {},
+  { signal, readTimeoutMs = READ_TOOL_TIMEOUT_MS, outcomes }: { signal?: AbortSignal; readTimeoutMs?: number; outcomes?: ToolOutcome[] } = {},
 ): Promise<ToolRun[]> {
+  const record = (call: ToolCall, run: ToolRun, ms: number) => {
+    outcomes?.push({ name: call.name, ok: !run.isError, ...(run.isError ? { code: run.code ?? "error" } : {}), ms });
+  };
   const execute = async (call: ToolCall, readOnly: boolean): Promise<ToolRun> => {
     send({ type: "notefable.tool", id: call.id, name: call.name, status: "running" });
+    const startedAt = Date.now();
     const started = call.argumentsError !== undefined
       ? Promise.resolve<ToolRun>({
           content: `Your arguments were not valid JSON (${call.argumentsError}). Send the call again with valid JSON.`,
           isError: true,
           label: msg("Invalid tool arguments"),
+          code: "invalid_args",
         })
       : runTool(call.name, call.input).catch((error: unknown) => toolFailed(call, error));
     const raw = readOnly ? await raceReadTool(started, signal, readTimeoutMs) : await started;
+    record(call, raw, Date.now() - startedAt);
     // 壊れたサロゲート（単独の \uD800 など）は上流の JSON で弾かれることがあるので、送る前に直す。
     const result = { ...raw, content: raw.content.toWellFormed() };
     send({ type: "notefable.tool", id: call.id, name: call.name, status: "done", label: result.label });
@@ -181,18 +192,23 @@ export async function runToolCalls(
   let writes: Promise<unknown> = Promise.resolve();
   calls.forEach((call, index) => {
     if (index >= MAX_TOOL_CALLS_PER_ROUND) {
-      results.push(Promise.resolve(skipped(`Too many tool calls in one turn. Call at most ${MAX_TOOL_CALLS_PER_ROUND} tools at once.`)));
+      const run = skipped(`Too many tool calls in one turn. Call at most ${MAX_TOOL_CALLS_PER_ROUND} tools at once.`, "too_many");
+      record(call, run, 0);
+      results.push(Promise.resolve(run));
       return;
     }
     const key = `${call.name}\u0000${call.argumentsError ?? JSON.stringify(call.input)}`;
     const first = firstIndex.get(key);
     if (first !== undefined) {
       // 同じ結果をもう一度送ると文脈が倍になるので、注記だけにする。画面の途中経過にも出さない。
-      results.push(results[first].then((run) => ({
-        content: "This call is identical to an earlier call in this step, so it ran only once; use that call's result.",
-        isError: run.isError,
-        label: run.label,
-      })));
+      results.push(results[first].then((run) => {
+        outcomes?.push({ name: call.name, ok: !run.isError, code: "duplicate", ms: 0 });
+        return {
+          content: "This call is identical to an earlier call in this step, so it ran only once; use that call's result.",
+          isError: run.isError,
+          label: run.label,
+        };
+      }));
       return;
     }
     firstIndex.set(key, index);
@@ -201,7 +217,12 @@ export async function runToolCalls(
       results.push(execute(call, readOnly));
       return;
     }
-    const job = writes.then(() => (signal?.aborted ? skipped("The answer was stopped before this tool ran.") : execute(call, false)));
+    const job = writes.then(() => {
+      if (!signal?.aborted) return execute(call, false);
+      const run = skipped("The answer was stopped before this tool ran.", "stopped");
+      record(call, run, 0);
+      return run;
+    });
     writes = job;
     results.push(job);
   });

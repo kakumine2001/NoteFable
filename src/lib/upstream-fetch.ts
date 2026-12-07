@@ -219,6 +219,10 @@ export type UpstreamRequestOptions = {
   deadlineAt?: number;
   // 送る回数の上限（1 なら送り直さない。タイトル生成は 6 秒しか待たないので 1）。
   maxAttempts?: number;
+  // 送り直すとき（待つ前）に呼ぶ。回答の集計（answer-stats.ts）に数える。
+  onRetry?: () => void;
+  // 成功した応答の要求 ID（request-id / x-request-id）を渡す。
+  onRequestId?: (id: string) => void;
 };
 
 // 上流へ POST し、成功した Response を返す。失敗は分類した UpstreamError にする。停止（signal）の中断はそのまま投げる。
@@ -226,7 +230,7 @@ export async function fetchUpstream(
   provider: UpstreamProvider,
   url: string,
   init: Omit<RequestInit, "signal">,
-  { signal, deadlineAt, maxAttempts = 3, sleep = sleepUnlessAborted }: UpstreamRequestOptions & {
+  { signal, deadlineAt, maxAttempts = 3, sleep = sleepUnlessAborted, onRetry, onRequestId }: UpstreamRequestOptions & {
     signal?: AbortSignal;
     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   } = {},
@@ -236,7 +240,11 @@ export async function fetchUpstream(
     let headers: Headers | undefined;
     try {
       const response = await fetch(url, { ...init, signal });
-      if (response.ok) return response;
+      if (response.ok) {
+        const id = requestIdOf(response.headers);
+        if (id) onRequestId?.(id);
+        return response;
+      }
       headers = response.headers;
       failure = await upstreamHttpError(provider, response);
     } catch (error) {
@@ -252,6 +260,7 @@ export async function fetchUpstream(
     const base = UPSTREAM_RETRY.backoffMs[Math.min(attempt, UPSTREAM_RETRY.backoffMs.length) - 1] ?? 0;
     const wait = failure.retryAfterMs ?? Math.round(base * (1 + Math.random() * 0.25));
     if (!hasTimeForRetry(deadlineAt, wait)) throw failure;
+    onRetry?.();
     await sleep(wait, signal);
   }
 }

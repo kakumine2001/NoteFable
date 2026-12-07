@@ -8,6 +8,7 @@ import {
   toAnthropicToolContent, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { msg, fmt } from "@/lib/i18n/translate";
+import { addAnthropicUsage, failureKind, mergeAnthropicUsage, upstreamHooks, type AnswerStats, type AnthropicUsage } from "@/lib/answer-stats";
 import {
   UPSTREAM_RETRY, UpstreamError, fetchUpstream, hasTimeForRetry, logUpstreamError, parseStreamEvent, sleepUnlessAborted, upstreamNetworkError,
   upstreamStreamError, type UpstreamRequestOptions,
@@ -148,6 +149,9 @@ type Event = {
   content_block?: Block;
   delta?: { type?: string; text?: string; content?: string; thinking?: string; signature?: string; partial_json?: string; citation?: { type?: string; url?: string; title?: string }; stop_reason?: string; stop_details?: { category?: string | null } | null };
   error?: { type?: string; message?: string };
+  // message_start の message.usage と、message_delta の usage（どちらも累計）。
+  message?: { usage?: AnthropicUsage };
+  usage?: AnthropicUsage;
 };
 
 // Preserve native blocks for pause_turn continuation, while exposing only text, summaries and citations.
@@ -160,6 +164,8 @@ export class AnthropicStreamTurn {
   refusalCategory?: string;
   // 引数が JSON として読めなかった tool_use（id → パーサーの説明）。tool_use 自体は {} の入力のまま送り返す。
   argumentErrors = new Map<string, string>();
+  // この要求のトークン数（ログの集計用）。
+  usage: AnthropicUsage = {};
   private inputs = new Map<number, string>();
 
   push(event: Event): object[] {
@@ -167,6 +173,7 @@ export class AnthropicStreamTurn {
     if (event.type === "error") throw upstreamStreamError("anthropic", event);
     const index = event.index ?? 0;
     const output: object[] = [];
+    if (event.type === "message_start") this.usage = mergeAnthropicUsage(this.usage, event.message?.usage);
     if (event.type === "content_block_start" && event.content_block) {
       const block = structuredClone(event.content_block);
       this.blocks[index] = block;
@@ -217,6 +224,7 @@ export class AnthropicStreamTurn {
       if (parsed.error && typeof block.id === "string") this.argumentErrors.set(block.id, parsed.error);
     }
     if (event.type === "message_delta") {
+      this.usage = mergeAnthropicUsage(this.usage, event.usage);
       this.stopReason = event.delta?.stop_reason ?? this.stopReason;
       if (event.delta?.stop_details?.category) this.refusalCategory = event.delta.stop_details.category;
     }
@@ -258,6 +266,8 @@ export type AnthropicStreamOptions = {
   // 回答の期限（epoch ms）。近づいたらツールなしのまとめに入り、送り直しもしない。
   deadlineAt?: number;
   idleTimeoutMs?: number;
+  // 回答の集計（要求・送り直し・トークン・ツールの結果）。ループが書き込み、呼び出し側がログに書く。
+  stats?: AnswerStats;
 };
 
 // 次の chunk を読む。idleMs のあいだ何も届かなければ、一時的な失敗（timeout）として投げる。
@@ -291,13 +301,16 @@ export async function createAnthropicStream(
   onContext?: (items: Record<string, unknown>[]) => void,
   runTool?: ToolRunner,
   signal?: AbortSignal,
-  { deadlineAt, idleTimeoutMs = ANTHROPIC_IDLE_TIMEOUT_MS }: AnthropicStreamOptions = {},
+  { deadlineAt, idleTimeoutMs = ANTHROPIC_IDLE_TIMEOUT_MS, stats }: AnthropicStreamOptions = {},
 ) {
   const abort = new AbortController();
   // クライアントの切断でも、上流リクエストとツールループを止める。
   if (signal?.aborted) abort.abort();
   signal?.addEventListener("abort", () => abort.abort(), { once: true });
-  const request = () => requestAnthropic(body, abort.signal, { deadlineAt });
+  const request = () => {
+    if (stats) stats.requests += 1;
+    return requestAnthropic(body, abort.signal, { deadlineAt, ...upstreamHooks(stats) });
+  };
   let response = await request();
   const encoder = new TextEncoder();
   return new ReadableStream<Uint8Array>({
@@ -355,6 +368,8 @@ export async function createAnthropicStream(
               } finally {
                 await reader.cancel().catch(() => {});
                 reader.releaseLock();
+                // 途中で失敗した要求の分も、上流は数えている。
+                addAnthropicUsage(stats, turn.usage);
               }
               turn.finish();
               break;
@@ -366,11 +381,13 @@ export async function createAnthropicStream(
               logUpstreamError(failure, { phase: "stream", round: attempt, retried: retry, requestId: response.headers.get("request-id") ?? undefined });
               if (!retry) throw failure;
               roundRetries += 1;
+              if (stats) stats.retries += 1;
               await sleepUnlessAborted(UPSTREAM_RETRY.roundBackoffMs * roundRetries, abort.signal);
               response = await request();
             }
           }
           webSearches += turn.blocks.filter((block) => block?.type === "server_tool_use" && block.name === "web_search").length;
+          if (stats) stats.webSearches = webSearches;
           const compactIndex = turn.blocks.findLastIndex((block) => block?.type === "compaction");
           const reusable = turn.blocks.slice(compactIndex >= 0 ? compactIndex : 0)
             .filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking" && (block.type !== "text" || block.text?.trim()));
@@ -386,7 +403,7 @@ export async function createAnthropicStream(
             // ツールなしのまとめでもまだツールを求めた：結果をモデルに見せられないので実行しない（文脈も保存しない）。
             if (finalRequest || attempt >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
             const wrapUp = attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
-            const runs = withBudgetNote(await runToolCalls(calls, runTool, send, { signal: abort.signal }), { round: attempt, wrapUp });
+            const runs = withBudgetNote(await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools }), { round: attempt, wrapUp });
             if (abort.signal.aborted) return closeQuietly(controller);
             const toolMessage: Message = { role: "user", content: runs.map((run, index) => ({
               type: "tool_result", tool_use_id: calls[index].id, content: toAnthropicToolContent(run), ...(run.isError ? { is_error: true } : {}),
@@ -420,6 +437,7 @@ export async function createAnthropicStream(
       } catch (error) {
         if (abort.signal.aborted) return closeQuietly(controller);
         abort.abort();
+        if (stats) stats.failure = failureKind(error);
         controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", error: { message: error instanceof Error ? error.message : msg("Anthropic stream failed.") } })}\n\n`));
         controller.close();
       }

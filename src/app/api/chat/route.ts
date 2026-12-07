@@ -43,8 +43,11 @@ import { formatProjectContext, loadProjectContext, loadProjectInstructions, type
 import { AttachedNotesError, formatAttachedNotes, liveOwnedNoteIds, loadAttachedNotesContext, parseAttachedNoteIds, type AttachedContextNote } from "@/lib/chat-attached-notes";
 import { formatCustomInstructions } from "@/lib/custom-instructions";
 import { consumeSseData } from "@/lib/sse";
-import { ToolMarkupGuard } from "@/lib/tool-markup-guard";
+import { INVALID_TOOL_RESPONSE_MESSAGE, ToolMarkupGuard } from "@/lib/tool-markup-guard";
+import { AnswerImageGuard } from "@/lib/answer-image-guard";
+import { newAnswerStats, upstreamHooks } from "@/lib/answer-stats";
 import { sanitizeErrorMessage } from "@/lib/upstream-errors";
+import { UpstreamError } from "@/lib/upstream-fetch";
 import {
   buildDeepSeekResponsesRequest,
   deepSeekWebSearchTool,
@@ -306,6 +309,15 @@ function parseResponsesDelta(line: string) {
   if (data.type === "response.incomplete") throw new Error(msg("OpenAI stream ended before completion. Please retry."));
 
   return data.type === "response.output_text.delta" ? (data.delta ?? "") : "";
+}
+
+// ループの外（この route）で決めた失敗の種類。どれも自前の登録済みの文なので、文で見分けてよい。
+function routeFailureKind(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (message === INVALID_TOOL_RESPONSE_MESSAGE || message === msg("AI returned an incomplete tool response. Please retry.")) return "tool_markup";
+  if (message.includes("empty response")) return "empty";
+  if (message.includes("ended before completion") || message.includes("was incomplete")) return "incomplete";
+  return "other";
 }
 
 function getErrorMessage(error: unknown) {
@@ -1005,9 +1017,22 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       const close = () => {
         try { controller.close(); } catch { /* すでに閉じている */ }
       };
+      // 本文の差分を画面へ流し、保存する本文にも足す。
+      const forwardText = (delta: string) => {
+        if (!delta) return;
+        thinkingMs ??= Date.now() - streamStartedAt;
+        assistantText += delta;
+        emit(encodeTextStreamEvent(delta));
+        if (delta.trim()) delivered = true;
+      };
+      // ほかのサイトの画像はリンクにしてから流す（iOS と保存済みの本文も、表示しただけで外へ送らないように）。
+      const imageGuard = new AnswerImageGuard();
       // 回答の保存に入ったか・保存できたか。保存の失敗は Prisma の例外文ではなく登録済みの文で伝え、保存できた回答には失敗文を足さない。
       let savingAnswer = false;
       let answerSaved = false;
+      // 回答の集計（上流への要求・送り直し・トークン・ツールの結果）と、終わり方。最後に chat.answer のログ 1 行にする。
+      const stats = newAnswerStats();
+      let outcome = "completed";
       try {
         // 使ったプロジェクトの指示とノートを、最初の途中経過として流す。回答と一緒に保存され、再読み込み後も出典を見られる。
         const contextEvent = projectContext
@@ -1053,7 +1078,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                 const target = (args as { noteId?: unknown } | null)?.noteId;
                 const pageId = typeof target === "string" ? target.trim().slice(0, 200) : "";
                 if (pageId && pendingEditPages.has(pageId)) {
-                  return { content: PENDING_PROPOSAL_RESULT, isError: true, label: msg("Proposal already pending") };
+                  return { content: PENDING_PROPOSAL_RESULT, isError: true, label: msg("Proposal already pending"), code: "pending_proposal" as const };
                 }
               }
               const run = await runPageTool(name, args, {
@@ -1118,7 +1143,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                 turnNote: tail,
                 userId: user.id,
               }), (items) => { providerContext = serializeCompaction("anthropic", upstreamModel, items, coveredMessageIds); },
-              runTool, stop.signal, { deadlineAt })
+              runTool, stop.signal, { deadlineAt, stats })
             : modelOption.provider === "deepseek"
             ? await createResponsesToolStream({
                 body: {
@@ -1132,11 +1157,12 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                       }
                     : {}),
                 },
-                request: (body, signal) => requestDeepSeekResponses(body, signal, { deadlineAt }),
+                request: (body, signal) => requestDeepSeekResponses(body, signal, { deadlineAt, ...upstreamHooks(stats) }),
                 runTool,
                 signal: stop.signal,
                 provider: "deepseek",
                 deadlineAt,
+                stats,
               })
             : await createResponsesToolStream({
                 body: {
@@ -1166,12 +1192,13 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                   store: false,
                   stream: true,
                 } satisfies ResponsesStreamRequest,
-                request: (body, signal) => requestOpenAIResponses(body, signal, { deadlineAt }),
+                request: (body, signal) => requestOpenAIResponses(body, signal, { deadlineAt, ...upstreamHooks(stats) }),
                 runTool,
                 onContext: (items) => { providerContext = serializeCompaction("openai", upstreamModel, items, coveredMessageIds); },
                 signal: stop.signal,
                 provider: "openai",
                 deadlineAt,
+                stats,
               });
         if (isFirstMessage) {
           titleTask = saveGeneratedTitle({
@@ -1188,14 +1215,6 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         const guard = modelOption.provider === "deepseek" ? new ToolMarkupGuard() : null;
         let completed = false;
         const webCitations = new Map<string, string>();
-
-        const forwardText = (delta: string) => {
-          if (!delta) return;
-          thinkingMs ??= Date.now() - streamStartedAt;
-          assistantText += delta;
-          emit(encodeTextStreamEvent(delta));
-          if (delta.trim()) delivered = true;
-        };
 
         const forwardData = (data: string[]) => {
           for (const payload of data) {
@@ -1214,7 +1233,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                 ? parseDeepSeekResponsesDelta(payload)
                 : parseResponsesDelta(payload);
             if (JSON.parse(payload).type === "response.completed") completed = true;
-            forwardText(guard ? guard.push(delta) : delta);
+            forwardText(imageGuard.push(guard ? guard.push(delta) : delta));
           }
         };
 
@@ -1239,7 +1258,11 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
 
         if (guard) {
           if (!completed) throw new Error(msg("DeepSeek stream ended before completion. Please retry."));
-          forwardText(guard.finish());
+          forwardText(imageGuard.push(guard.finish()));
+        }
+        // 画像の書き方を決めるために待っていた末尾を流す（空かどうかの判定より前に）。
+        forwardText(imageGuard.finish());
+        if (guard) {
           // 本文が無くても、編集案・新規ページ案を出していれば正常な回答（Claude・GPT と同じ規則）。
           if (!assistantText.trim() && !proposalIds.length) throw new Error(msg("DeepSeek returned an empty response. Please retry."));
         }
@@ -1268,7 +1291,10 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
           close();
           return;
         }
+        // 画像の書き方を決めるために待っていた末尾も、届いた本文として流して残す（閉じていない書き方はリンク側に倒してある）。
+        forwardText(imageGuard.finish());
         if (userStopped) {
+          outcome = "stopped";
           // 利用者が「停止」を押した：届いた分だけを回答として残す。失敗ではないので、エラー文は足さない。
           // 何も届いていなければ何も保存せず、回数も戻す（再生成なら、元の回答が表示のまま残る）。
           if (!delivered) await refundUsage(usageTicket);
@@ -1284,6 +1310,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         // 途中本文があれば末尾にエラー文を追記し、画面表示と DB 履歴が同じ内容になるよう保存する。
         // 期限で打ち切ったときは、中断の例外ではなく期限切れの説明にする。
         const detail = deadlineReached ? DEADLINE_MESSAGE : savingAnswer ? SAVE_FAILED_MESSAGE : getErrorMessage(error);
+        // 読み手がいなくなった（切断）のは失敗ではないが、ほかと分けて数える。
+        outcome = deadlineReached ? "deadline" : savingAnswer ? "save_failed" : stop.signal.aborted ? "disconnected"
+          : `failed:${error instanceof UpstreamError ? error.category : stats.failure ?? routeFailureKind(error)}`;
         if (savingAnswer) logHarness("chat.save_failed", { phase: "answer", ...safeErrorFields(error) }, "error");
         if (deadlineReached) logHarness("chat.deadline", { provider: modelOption.provider, model, delivered, proposals: proposalIds.length });
         const errorText = fmt("Request failed: {detail}", { detail });
@@ -1306,6 +1335,14 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         await titleTask;
         close();
       } finally {
+        // 本文・タイトル・ツールの引数は書かない（数・ID・列挙値だけ）。
+        logHarness("chat.answer", {
+          sessionId: session.id, messageId: answerId, provider: modelOption.provider, model, upstreamModel, effort: reasoning,
+          panel: Boolean(noteId), outcome, requests: stats.requests, retries: stats.retries, webSearches: stats.webSearches,
+          toolCalls: stats.tools, usage: stats.usage, requestIds: stats.requestIds,
+          delivered, proposals: proposalIds.length, textChars: assistantText.length,
+          ttftMs: thinkingMs, totalMs: Date.now() - requestedAt.getTime(),
+        }, outcome.startsWith("failed") || outcome === "save_failed" || outcome === "deadline" ? "error" : "info");
         clearInterval(stopPoll);
         clearTimeout(deadlineTimer);
         reader?.releaseLock();

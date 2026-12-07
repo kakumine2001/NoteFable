@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE } from "./chat-tools";
 import { createResponsesToolStream, toResponsesTools } from "./responses-tool-loop";
 import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "./upstream-fetch";
+import { newAnswerStats } from "./answer-stats";
 
 const sse = (events: object[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")).body!;
 const call = (id: string, args = '{"noteId":"p1"}') => ({ type: "function_call", id: `fc_${id}`, call_id: id, name: "read_note", arguments: args, status: "completed" });
@@ -229,5 +230,47 @@ describe("Responses tool loop reliability and budget", () => {
     expect(request.mock.calls[1][0].tool_choice).toBe("none");
     expect(lastOutput(request.mock.calls[1][0])).toContain("This was your last tool step");
   });
-});
 
+  it("adds up usage, requests, retries, web searches and tool outcomes for the answer log", async () => {
+    const usage = (input: number, cached: number, output: number, reasoningTokens: number) => ({
+      input_tokens: input, input_tokens_details: { cached_tokens: cached }, output_tokens: output, output_tokens_details: { reasoning_tokens: reasoningTokens },
+    });
+    const search = { type: "web_search_call", id: "ws_1", status: "completed" };
+    const request = vi.fn()
+      .mockResolvedValueOnce(sse([{ type: "error", code: "server_error", message: "boom" }]))
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_item.done", item: call("c1") },
+        { type: "response.output_item.done", item: call("c2", "{broken") },
+        { type: "response.completed", response: { id: "resp_1", output: [search, call("c1"), call("c2", "{broken")], usage: usage(1000, 200, 50, 30) } },
+      ]))
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_text.delta", delta: "Done." },
+        // DeepSeek の形（cached_tokens の代わりに prompt_cache_hit_tokens）も読む。
+        { type: "response.completed", response: { id: "resp_2", output: [], usage: { input_tokens: 1500, prompt_cache_hit_tokens: 900, output_tokens: 20 } } },
+      ]));
+    const stats = newAnswerStats();
+    const runTool = vi.fn(async () => ({ content: "page", label: "Read" }));
+    await events(await createResponsesToolStream({ body: body(), request, runTool, stats }));
+    expect(stats).toMatchObject({
+      requests: 3, retries: 1, webSearches: 1, requestIds: ["resp_1", "resp_2"],
+      usage: { input: 2500, cachedInput: 1100, cacheWrite: 0, output: 70, reasoning: 30 },
+    });
+    expect(stats.tools).toEqual(expect.arrayContaining([
+      { name: "read_note", ok: true, ms: expect.any(Number) },
+      { name: "read_note", ok: false, code: "invalid_args", ms: expect.any(Number) },
+    ]));
+    expect(stats.failure).toBeUndefined();
+  });
+
+  it("records why the loop failed", async () => {
+    const stats = newAnswerStats();
+    const request = vi.fn().mockResolvedValueOnce(sse([{ type: "error", error: { type: "invalid_request_error", code: "context_length_exceeded", message: "too long" } }]));
+    await events(await createResponsesToolStream({ body: body(), request, stats }));
+    expect(stats.failure).toBe("context_too_long");
+    const limited = newAnswerStats();
+    const rounds = vi.fn();
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) rounds.mockResolvedValueOnce(roundWithCall(round));
+    await events(await createResponsesToolStream({ body: body(), request: rounds, runTool: async () => ({ content: "page", label: "Read" }), stats: limited }));
+    expect(limited.failure).toBe("step_limit");
+  });
+});

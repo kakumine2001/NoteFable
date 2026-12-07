@@ -74,7 +74,11 @@ import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "@/lib/upstream-fetch";
 
 // 送り直しの待ち時間はテストでは 0 にする。
 const retryDefaults = { backoffMs: [...UPSTREAM_RETRY.backoffMs], roundBackoffMs: UPSTREAM_RETRY.roundBackoffMs };
-beforeEach(() => { Object.assign(UPSTREAM_RETRY, { backoffMs: [0, 0], roundBackoffMs: 0 }); });
+beforeEach(() => {
+  Object.assign(UPSTREAM_RETRY, { backoffMs: [0, 0], roundBackoffMs: 0 });
+  // 回答ごとの chat.answer ログ（console.info）でテストの出力を埋めない。
+  vi.spyOn(console, "info").mockImplementation(() => {});
+});
 afterEach(() => { Object.assign(UPSTREAM_RETRY, retryDefaults); });
 
 // 履歴の読み込み（本文を選ぶ問い合わせ）。会話の木の読み込み（parentId を選ぶ）とは別。
@@ -1285,5 +1289,84 @@ describe("provider request fields", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(raw).toContain(JSON.stringify("Request failed: The AI service could not process this request. Try removing large attachments or starting a new chat."));
     expect(mocks.refundUsage).toHaveBeenCalled();
+  });
+});
+
+describe("answer image guard and the answer log", () => {
+  const sse = (events: unknown[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  let infos: ReturnType<typeof vi.spyOn>;
+  let errors: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    infos = vi.spyOn(console, "info").mockImplementation(() => {});
+    errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+    mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
+  });
+
+  const post = async (model: string, message = "PRIVATE QUESTION TEXT") => {
+    const form = new FormData();
+    form.set("message", message);
+    form.set("model", model);
+    form.set("sessionId", "existing");
+    form.set("webSearch", "off");
+    const raw = await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+    const text = raw.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)))
+      .filter((data) => typeof data === "string").join("");
+    return { raw, text };
+  };
+  const answerLog = () => [...infos.mock.calls, ...errors.mock.calls].map(([line]) => String(line))
+    .filter((line) => line.includes('"evt":"chat.answer"')).map((line) => JSON.parse(line));
+
+  it("turns a remote image split across chunks into a link before it is shown or saved", async () => {
+    mocks.fetch.mockResolvedValueOnce(sse([
+      { type: "response.output_text.delta", delta: "Here ![chart](https://evil.exa" },
+      { type: "response.output_text.delta", delta: "mple/p.png?d=SALARY) and `![ok](https://e.example/x)`" },
+      { type: "response.completed", response: { output: [] } },
+    ]));
+    const { text } = await post("gpt-6-luna");
+    const expected = "Here [chart](https://evil.example/p.png?d=SALARY) and `![ok](https://e.example/x)`";
+    expect(text).toBe(expected);
+    expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe(expected);
+  });
+
+  it("writes one content-free chat.answer line with usage and tool outcomes", async () => {
+    const call = { type: "function_call", id: "fc_1", call_id: "c1", name: "read_note", arguments: JSON.stringify({ noteId: "SECRET-NOTE-ID-ARG" }) };
+    mocks.fetch
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_item.done", item: call },
+        { type: "response.completed", response: { id: "resp_a", output: [call], usage: { input_tokens: 900, input_tokens_details: { cached_tokens: 800 }, output_tokens: 30 } } },
+      ]))
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_text.delta", delta: "PRIVATE ANSWER TEXT" },
+        { type: "response.completed", response: { id: "resp_b", output: [], usage: { input_tokens: 1000, output_tokens: 20, output_tokens_details: { reasoning_tokens: 5 } } } },
+      ]));
+    mocks.runPageTool.mockResolvedValue({ content: "PRIVATE PAGE TEXT", label: "Read “Salary”" });
+    await post("gpt-6-luna");
+    const [line] = answerLog();
+    expect(line).toMatchObject({
+      evt: "chat.answer", sessionId: "session", provider: "openai", model: "gpt-6-luna", outcome: "completed", requests: 2, retries: 0,
+      usage: { input: 1900, cachedInput: 800, output: 50, reasoning: 5 }, requestIds: ["resp_a", "resp_b"],
+      toolCalls: [{ name: "read_note", ok: true, ms: expect.any(Number) }], delivered: true, proposals: 0,
+    });
+    expect(line.messageId).toBe(mocks.createMessage.mock.calls.at(-1)?.[0].data.id);
+    const written = JSON.stringify(line);
+    for (const secret of ["PRIVATE QUESTION TEXT", "PRIVATE ANSWER TEXT", "PRIVATE PAGE TEXT", "Salary", "SECRET-NOTE-ID-ARG"]) expect(written).not.toContain(secret);
+  });
+
+  it("names the failure category and logs it as an error", async () => {
+    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }), { status: 529 }));
+    await post("claude-haiku-5-5");
+    const [line] = answerLog();
+    expect(line).toMatchObject({ outcome: "failed:busy", delivered: false, requests: 1, retries: 2 });
+    expect(errors.mock.calls.some(([text]) => String(text).includes('"evt":"chat.answer"'))).toBe(true);
+  });
+
+  it("tells a failure the route found itself apart from upstream failures", async () => {
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.completed", response: { output: [] } }]));
+    await post("gpt-6-luna");
+    expect(answerLog()[0]).toMatchObject({ outcome: "failed:empty" });
   });
 });

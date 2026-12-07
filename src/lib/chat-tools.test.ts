@@ -3,6 +3,7 @@ import {
   MAX_TOOL_CALLS_PER_ROUND, isNearDeadline, isReadOnlyTool, readToolArguments, runToolCalls, toolStepsLeft, withBudgetNote,
   type ToolCall, type ToolRun,
 } from "./chat-tools";
+import type { ToolOutcome } from "./answer-stats";
 
 const read = (id: string, input: unknown = { noteId: id }): ToolCall => ({ id, name: "read_note", input });
 const write = (id: string, input: unknown = { noteId: "p1", edit: id }): ToolCall => ({ id, name: "propose_note_edit", input });
@@ -127,6 +128,35 @@ describe("runToolCalls", () => {
     expect(runTool).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_ROUND);
     expect(runs.at(-1)).toMatchObject({ isError: true, label: "Skipped tool call" });
     expect(runs.at(-1)!.content).toContain("Too many tool calls");
+  });
+});
+
+describe("tool outcomes for the answer log", () => {
+  it("records each call's name, result kind and time, never its arguments", async () => {
+    const outcomes: ToolOutcome[] = [];
+    const runTool = vi.fn(async (_name: string, input: unknown) => {
+      const id = (input as { noteId?: string }).noteId;
+      if (id === "slow") return new Promise<ToolRun>(() => {});
+      if (id === "missing") return { content: "Page not found.", isError: true, label: "Page not found" };
+      return done();
+    });
+    await runToolCalls([
+      read("c1", { noteId: "SECRET-ARG" }),
+      read("c2", { noteId: "SECRET-ARG" }),
+      read("c3", { noteId: "missing" }),
+      read("c4", { noteId: "slow" }),
+      { id: "c5", name: "read_note", input: {}, argumentsError: "Unexpected token" },
+      read("c6", { noteId: "over the limit" }),
+    ], runTool, () => {}, { readTimeoutMs: 10, outcomes });
+    const byCode = (code?: string) => outcomes.filter((item) => item.code === code);
+    expect(outcomes).toHaveLength(6);
+    expect(byCode(undefined)).toEqual([{ name: "read_note", ok: true, ms: expect.any(Number) }]);
+    expect(byCode("duplicate")).toEqual([{ name: "read_note", ok: true, code: "duplicate", ms: 0 }]);
+    expect(byCode("error")).toHaveLength(1);
+    expect(byCode("timeout")).toHaveLength(1);
+    expect(byCode("invalid_args")).toHaveLength(1);
+    expect(byCode("too_many")).toHaveLength(1);
+    expect(JSON.stringify(outcomes)).not.toContain("SECRET-ARG");
   });
 });
 

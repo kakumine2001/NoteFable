@@ -4,6 +4,7 @@ import {
 } from "@/lib/chat-tools";
 import { closeQuietly, consumeSseData } from "@/lib/sse";
 import { msg } from "@/lib/i18n/translate";
+import { addResponsesUsage, failureKind, noteRequestId, type AnswerStats } from "@/lib/answer-stats";
 import {
   UPSTREAM_RETRY, UpstreamError, hasTimeForRetry, logUpstreamError, parseStreamEvent, sleepUnlessAborted, upstreamNetworkError, upstreamStreamError,
   type UpstreamProvider,
@@ -11,7 +12,7 @@ import {
 
 type Item = Record<string, unknown>;
 type ResponsesBody = { input: unknown[]; tools?: unknown[]; tool_choice?: unknown; [key: string]: unknown };
-type StreamEvent = { type?: string; delta?: string; item?: Item; response?: { output?: Item[] } };
+type StreamEvent = { type?: string; delta?: string; item?: Item; response?: { id?: string; output?: Item[]; usage?: unknown } };
 
 // 自前ツールを Responses API の function ツール形式にする。OpenAI と DeepSeek で共通。
 export function toResponsesTools(tools: ToolDefinition[]) {
@@ -39,6 +40,7 @@ export async function createResponsesToolStream({
   signal,
   provider = "openai",
   deadlineAt,
+  stats,
 }: {
   body: ResponsesBody;
   request: (body: ResponsesBody, signal: AbortSignal) => Promise<ReadableStream<Uint8Array>>;
@@ -49,11 +51,17 @@ export async function createResponsesToolStream({
   provider?: Extract<UpstreamProvider, "openai" | "deepseek">;
   // 回答の期限（epoch ms）。近づいたらツールなしのまとめに入り、送り直しもしない。
   deadlineAt?: number;
+  // 回答の集計（要求・送り直し・トークン・ツールの結果）。HTTP の送り直しと要求 ID は、呼び出し側が request に渡す口で数える。
+  stats?: AnswerStats;
 }) {
   const abort = new AbortController();
   if (signal?.aborted) abort.abort();
   signal?.addEventListener("abort", () => abort.abort(), { once: true });
-  let upstream = await request(body, abort.signal);
+  const post = (next: ResponsesBody) => {
+    if (stats) stats.requests += 1;
+    return request(next, abort.signal);
+  };
+  let upstream = await post(body);
   const encoder = new TextEncoder();
 
   return new ReadableStream<Uint8Array>({
@@ -81,6 +89,10 @@ export async function createResponsesToolStream({
                 const event = parseStreamEvent(provider, payload) as StreamEvent;
                 if (event.type === "error" || event.type === "response.failed") throw upstreamStreamError(provider, event);
                 if (event.type === "response.output_item.done" && event.item) got.items.push(event.item);
+                if (event.type === "response.incomplete" || event.type === "response.completed") {
+                  addResponsesUsage(stats, event.response?.usage);
+                  noteRequestId(stats, event.response?.id);
+                }
                 if (event.type === "response.incomplete") got.incomplete = true;
                 if (event.type === "response.completed") {
                   got.completed = payload;
@@ -127,8 +139,9 @@ export async function createResponsesToolStream({
               logUpstreamError(failure, { phase: "stream", round, retried: retry });
               if (!retry) throw failure;
               roundRetries += 1;
+              if (stats) stats.retries += 1;
               await sleepUnlessAborted(UPSTREAM_RETRY.roundBackoffMs * roundRetries, abort.signal);
-              upstream = await request(body, abort.signal);
+              upstream = await post(body);
             }
           }
           // 完了イベントがない場合（途中終了など）は、ここまでの内容だけを渡して呼び出し側に判定させる。
@@ -136,6 +149,7 @@ export async function createResponsesToolStream({
           if (!completed) return closeQuietly(controller);
 
           const roundItems = output?.length ? output : items;
+          if (stats) stats.webSearches += roundItems.filter((item) => item.type === "web_search_call").length;
           const compactIndex = roundItems.findLastIndex((item) => item.type === "compaction");
           if (compactIndex >= 0) context = roundItems.slice(compactIndex);
           else context?.push(...roundItems);
@@ -153,7 +167,7 @@ export async function createResponsesToolStream({
           // ツールなしのまとめでもまだツールを求めた：結果をモデルに見せられないので実行しない（文脈も保存しない）。
           if (finalRequest || round >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
           const wrapUp = round >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
-          const runs = withBudgetNote(await runToolCalls(calls, runTool, send, { signal: abort.signal }), { round, wrapUp });
+          const runs = withBudgetNote(await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools }), { round, wrapUp });
           if (abort.signal.aborted) return closeQuietly(controller);
           const results = runs.map((run, index) => ({ type: "function_call_output", call_id: calls[index].id, output: toResponsesToolOutput(run) }));
           // 再送時に function_call だけが残らないよう、コンテキストにも結果を組で入れる。保存する文脈には予覧の画像を残さない（本文だけ）。
@@ -162,11 +176,12 @@ export async function createResponsesToolStream({
           // まとめの要求も tools は送り続ける（履歴の function_call を有効なままにするため）。選択だけを none にする。
           body = { ...body, ...(body.tools ? { tool_choice: wrapUp ? "none" : "auto" } : {}), input: [...body.input, ...roundItems, ...results] };
           finalRequest = wrapUp;
-          upstream = await request(body, abort.signal);
+          upstream = await post(body);
         }
       } catch (error) {
         if (abort.signal.aborted) return closeQuietly(controller);
         abort.abort();
+        if (stats) stats.failure = failureKind(error);
         send({ type: "error", error: { message: error instanceof Error ? error.message : msg("Responses stream failed.") } });
         closeQuietly(controller);
       }
