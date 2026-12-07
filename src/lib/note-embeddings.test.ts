@@ -198,7 +198,8 @@ describe("note-embeddings", () => {
       .mockResolvedValueOnce({ version: 6 });
 
     const synced = await syncNoteEmbeddingsForIds("u1", ["same", "blank", "changed", "raced"]);
-    expect(synced).toBe(1);
+    // 本文が同じで版番号だけ進めた same も、今の版にそろったので数える（raced は版が進んだので数えない）。
+    expect(synced).toBe(2);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(mocks.transaction).toHaveBeenCalledTimes(4);
     expect(mocks.noteEmbeddingUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -380,5 +381,52 @@ describe("note-embeddings", () => {
     } finally {
       mocks.isThirdPartyAiOptedOut.mockResolvedValue(false);
     }
+  });
+
+  // 本文が同じで版番号だけが古い（カバー・アイコンだけ変えた）ノート。
+  function unchangedNote(id: string) {
+    const blocks = [{ id: "b1", type: "paragraph", content: [{ type: "text", text: "水电改造拍照留底" }] }];
+    const hash = computeContentHash("新房验收", extractNoteChunks("新房验收", blocks));
+    mocks.notePageFindMany.mockResolvedValue([{ id, kind: "note", title: "新房验收", blocks, version: 2, canvas: null }]);
+    mocks.noteEmbeddingFindMany.mockResolvedValue([{ noteId: id, contentHash: hash, model: "text-embedding-3-small", dimensions: EMBEDDING_DIMENSIONS, noteVersion: 1 }]);
+    mocks.notePageFindFirst.mockResolvedValue({ version: 2 });
+  }
+
+  it("searches at once when the first backfill only brings unchanged notes up to the current version", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const updatedAt = new Date("2026-11-01T00:00:00Z");
+    const fetchMock = vi.fn().mockResolvedValue(mockEmbeddingsResponse([makeUnitVector(0)]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    unchangedNote("n1");
+    mocks.queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "n1" }])
+      .mockResolvedValueOnce([{ id: "n1" }])
+      .mockResolvedValueOnce([{ noteId: "n1", chunkIndex: 0, blockId: "b1", noteVersion: 2, vector: encodeVector(normalizeVector(makeUnitVector(0))!), kind: "note", title: "新房验收", icon: null, updatedAt }]);
+
+    const result = await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 10 });
+    expect(mocks.noteEmbeddingUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { noteId: "n1", userId: "u1" }, data: expect.objectContaining({ noteVersion: 2 }) }));
+    expect(result.unavailable).toBeUndefined();
+    expect(result.hits.map((hit) => hit.id)).toEqual(["n1"]);
+    // 埋め込んだのは検索語だけ（本文が同じノートは埋め込み直さない）。
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the background backfill going when a round only brings unchanged notes up to the current version", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    mocks.afterTasks.length = 0;
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    unchangedNote("n0");
+    mocks.queryRaw
+      .mockResolvedValueOnce(Array.from({ length: 21 }, (_, index) => ({ id: `n${index}` })))
+      .mockResolvedValueOnce([]);
+
+    scheduleNoteEmbeddingBackfill("u1");
+    for (const task of mocks.afterTasks) await task();
+    expect(mocks.noteEmbeddingUpdateMany).toHaveBeenCalledTimes(1);
+    // 1 回目で古いノートがまだ残っている（hasMore）ので、2 回目を探しに行く。
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
