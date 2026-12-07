@@ -917,8 +917,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   const proposalIds: string[] = [];
   // 利用者が「停止」を押したとき、または読み手がいなくなった（切断）ときに、上流への要求と以後の処理を止める。
   const stop = new AbortController();
+  const stopOnDisconnect = () => stop.abort();
   if (request.signal.aborted) stop.abort();
-  else request.signal.addEventListener("abort", () => stop.abort(), { once: true });
+  else request.signal.addEventListener("abort", stopOnDisconnect, { once: true });
   // 「停止」を押して止まったか。切断とは扱いが違う：停止は届いた分をそのまま回答として残し、切断は途中で失敗した回答として残す。
   let userStopped = false;
   const stopBaseline = session.stopRequestedAt?.getTime() ?? 0;
@@ -1005,7 +1006,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         prisma.session.findUnique({ where: { id: session.id }, select: { stopRequestedAt: true } })
           .then((row) => {
             // 保存に入ったあとの停止は見ない（保存の失敗を停止として扱って、失敗文を隠さないように）。
-            if (savingAnswer || (row?.stopRequestedAt?.getTime() ?? 0) === stopBaseline) return;
+            // ほかの理由（期限・切断）で止めたあとに届いた停止も見ない。止めた理由は先に来た 1 つだけにする（期限の扱いと停止の扱いが混ざらないように）。
+            if (savingAnswer || stop.signal.aborted || (row?.stopRequestedAt?.getTime() ?? 0) === stopBaseline) return;
             userStopped = true;
             stop.abort();
           })
@@ -1025,11 +1027,15 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       // 保存を必ず終える）。提案のツールにも toolCutoff で知らせ、誰にも届かない提案を新しく保存・適用させない。
       const toolCutoff = new AbortController();
       let drainCut = false;
+      // 回答に付ける提案の一覧を締めたか（打ち切ったとき・失敗の処理に入ったとき）。締めたあとに終わった提案は一覧に足さない。
+      // 返金・保存・紐付け・ログが同じ一覧を見るようにする（打ち切りのあとに終わった提案は回答に付かない）。
+      let proposalsClosed = false;
       let drainTimer: ReturnType<typeof setTimeout> | undefined;
       const startDrainTimer = () => {
         const until = deadlineReached ? drainCutoffAt : Math.min(Date.now() + STOP_DRAIN_GRACE_MS, drainCutoffAt);
         drainTimer = setTimeout(() => {
           drainCut = true;
+          proposalsClosed = true;
           toolCutoff.abort();
           // 待っている読み取りを終わらせる（ツールのループのストリームを取り消す）。
           void reader?.cancel().catch(() => {});
@@ -1121,6 +1127,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                 ...(focusSelection ? { focusSelection } : {}),
                 signal: toolCutoff.signal,
               });
+              // 一覧を締めたあとに終わった提案は、回答に付けず数えない（画面にも届かない）。
+              if (proposalsClosed) return run;
               for (const event of run.events ?? []) {
                 const { id, type, pageId, status } = event as { id?: unknown; type?: unknown; pageId?: unknown; status?: unknown };
                 if (typeof id === "string") proposalIds.push(id);
@@ -1288,6 +1296,12 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
             try { event = JSON.parse(payload); } catch { continue; }
             const type = (event as { type?: unknown } | null)?.type;
             if (typeof type !== "string" || !type.startsWith("notefable.")) continue;
+            // 止める前に送り直しを決めていたラウンドの、失敗した試行の推論・検索は、ここでも保存から外す。
+            const kept = discardActivitySteps(activitySteps, event as { type?: unknown; ids?: unknown });
+            if (kept) {
+              activitySteps = kept;
+              continue;
+            }
             const activity = parseActivityEvent(event as Parameters<typeof parseActivityEvent>[0]);
             if (!activity) continue;
             activitySteps = applyActivityEvent(activitySteps, activity);
@@ -1361,6 +1375,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         await titleTask;
         close();
       } catch (error) {
+        // 回答に付ける提案の一覧を締める（読み取りを止めるのを待つ間に終わった提案も足さない）。
+        proposalsClosed = true;
         // 異常出力を検出したら上流の読み取りも止める。
         await reader?.cancel().catch(() => {});
         endDrainTimer();
@@ -1429,6 +1445,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         clearTimeout(deadlineTimer);
         endDrainTimer();
         reader?.releaseLock();
+        // 切断の見張りを外す。これは回答が終わるまで request を参照し続ける役目も持つ：Node の Request は、オブジェクトが
+        // 回収されると request.signal へ切断を伝えなくなる（参照がなくなると、途中の切断に気づけない）。
+        request.signal.removeEventListener("abort", stopOnDisconnect);
       }
     },
   });
