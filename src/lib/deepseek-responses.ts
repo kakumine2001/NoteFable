@@ -1,4 +1,6 @@
+import { optionalEnv, requireEnv } from "@/lib/env";
 import { msg } from "@/lib/i18n/translate";
+import { fetchUpstream, type UpstreamRequestOptions } from "@/lib/upstream-fetch";
 export type DeepSeekResponsesInput = {
   role: string;
   content: unknown;
@@ -84,4 +86,23 @@ export function parseDeepSeekResponsesDelta(line: string) {
 
   // 推論差分は本文に混ぜず（途中経過として chat-activity で別に扱う）、本文差分だけを返す。
   return data.type === "response.output_text.delta" ? (data.delta ?? "") : "";
+}
+
+// DeepSeek Responses API へストリームで要求し、SSE の本文を返す。失敗の扱いは OpenAI と同じ（fetchUpstream）。
+export async function requestDeepSeekResponses(body: object, signal: AbortSignal, options: UpstreamRequestOptions = {}) {
+  // DeepSeek-V4.1-Flash は Responses API の input_image パートを受け取れるため、
+  // OpenAI と同じ入力構造をそのまま渡す。画像をテキストへ潰すと視覚入力が失われる。
+  const apiKey = requireEnv("DEEPSEEK_API_KEY");
+  const baseURL = optionalEnv("DEEPSEEK_BASE_URL") || "https://api.deepseek.com";
+  const response = await fetchUpstream("deepseek", `${baseURL.replace(/\/$/, "")}/responses`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify(body),
+  }, { signal, ...options });
+  if (!response.body) throw new Error(msg("DeepSeek response did not include a stream body."));
+  return response.body;
 }

@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { restoreCompaction, serializeCompaction } from "./chat-compaction";
 import { AnthropicStreamTurn, anthropicMessagesUrl, buildAnthropicRequest, createAnthropicStream, extractAnthropicText, toAnthropicMessages } from "./anthropic-messages";
+import { MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE } from "./chat-tools";
+import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "./upstream-fetch";
 
 const request = (webSearchMode: "off" | "auto" | "force" = "off") => buildAnthropicRequest({
   model: "claude-haiku-5-5", instructions: "shared prompt", input: [{ role: "user", content: "hello" }], effort: "medium", webSearchMode,
@@ -208,7 +210,7 @@ describe("Claude Messages boundary", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "test-only");
     const calls = Array.from({ length: 6 }, (_, index) => [
       { type: "content_block_start", index, content_block: { type: "tool_use", id: `c${index}`, name: "read_note", input: {} } },
-      { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: "{broken" } },
+      { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: `{"noteId":"p${index}"}` } },
       { type: "content_block_stop", index },
     ]).flat();
     const fetchMock = vi.fn().mockResolvedValueOnce(sse([...calls, ...ending("tool_use")]));
@@ -216,10 +218,31 @@ describe("Claude Messages boundary", () => {
     const abort = new AbortController();
     const runTool = vi.fn(async () => { abort.abort(); return { content: "x", label: "Read" }; });
     await new Response(await createAnthropicStream(request(), undefined, runTool, abort.signal)).text();
-    // 壊れた引数 JSON は空オブジェクトとしてツールへ渡し、ツールの入力検証に任せる。
-    expect(runTool).toHaveBeenCalledWith("read_note", {});
+    // 読むだけのツールは並列に始まり、6 つ目は実行しない。停止したら続きを要求しない。
+    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "p0" });
     expect(runTool).toHaveBeenCalledTimes(5);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not run calls whose arguments are not valid JSON and asks Claude to resend them", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-only");
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sse([
+        { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "c0", name: "read_note", input: {} } },
+        { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{broken" } },
+        { type: "content_block_stop", index: 0 },
+        ...ending("tool_use"),
+      ]))
+      .mockResolvedValueOnce(sse([{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }, { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Fixed." } }, ...ending()]));
+    vi.stubGlobal("fetch", fetchMock);
+    const runTool = vi.fn();
+    await new Response(await createAnthropicStream(request(), undefined, runTool)).text();
+    expect(runTool).not.toHaveBeenCalled();
+    const next = JSON.parse(fetchMock.mock.calls[1][1].body);
+    // 送り返す tool_use の input はオブジェクトのまま（壊れた文字列は送らない）。
+    expect(next.messages.at(-2).content[0]).toMatchObject({ type: "tool_use", id: "c0", input: {} });
+    expect(next.messages.at(-1).content[0]).toMatchObject({ type: "tool_result", tool_use_id: "c0", is_error: true });
+    expect(next.messages.at(-1).content[0].content).toContain("not valid JSON");
   });
 
   it("drops blank text blocks while preserving image-only messages", () => {
@@ -227,3 +250,184 @@ describe("Claude Messages boundary", () => {
     expect(() => toAnthropicMessages([{ role: "user", content: "" }])).toThrow("no text or image");
   });
 });
+
+describe("Claude stream reliability and budget", () => {
+  const retryDefaults = { backoffMs: [...UPSTREAM_RETRY.backoffMs], roundBackoffMs: UPSTREAM_RETRY.roundBackoffMs };
+  let logs: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    Object.assign(UPSTREAM_RETRY, { backoffMs: [0, 0], roundBackoffMs: 0 });
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-only");
+    logs = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    Object.assign(UPSTREAM_RETRY, retryDefaults);
+    vi.restoreAllMocks();
+  });
+
+  const textTurn = (text: string) => sse([
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+    ...ending(),
+  ]);
+  // ラウンドごとに別の引数で呼ぶ（同じ呼び出しは 1 回にまとめられるため）。
+  const callTurn = (round: number) => sse([
+    { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: `c${round}`, name: "read_note", input: {} } },
+    { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: `{"noteId":"p${round}"}` } },
+    { type: "content_block_stop", index: 0 },
+    ...ending("tool_use"),
+  ]);
+  const pauseTurn = (round: number, pending: boolean) => sse([
+    { type: "content_block_start", index: 0, content_block: { type: "server_tool_use", id: `s${round}`, name: "web_search", input: {} } },
+    { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: `{"query":"q${round}"}` } },
+    { type: "content_block_stop", index: 0 },
+    ...(pending ? [] : [{ type: "content_block_start", index: 1, content_block: { type: "web_search_tool_result", tool_use_id: `s${round}`, content: [] } }]),
+    ...ending("pause_turn"),
+  ]);
+  const toolRequest = () => buildAnthropicRequest({
+    model: "claude-haiku-5-5", instructions: "p", input: [{ role: "user", content: "hi" }], effort: "medium",
+    customTools: [{ name: "read_note", description: "Read", parameters: { type: "object" } }],
+  });
+  const readTool = () => vi.fn(async () => ({ content: "page", label: "Read" }));
+  const bodies = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body));
+  const lastResult = (sent: { messages: { content: { type: string; content?: unknown }[] }[] }) => String(sent.messages.at(-1)?.content.at(-1)?.content);
+  const streamEvents = async (stream: ReadableStream<Uint8Array>) =>
+    (await new Response(stream).text()).split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)));
+
+  it("sends a round again when Claude is overloaded before any text, as a new turn", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sse([
+        { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Hmm" } },
+        { type: "error", error: { type: "overloaded_error", message: "Overloaded" } },
+      ]))
+      .mockResolvedValueOnce(new Response('data: {"type":\n\n'))
+      .mockResolvedValueOnce(sse([
+        { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Again" } },
+        { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Hi" } },
+        ...ending(),
+      ]));
+    vi.stubGlobal("fetch", fetchMock);
+    const output = await streamEvents(await createAnthropicStream(request()));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2][1].body).toBe(fetchMock.mock.calls[0][1].body);
+    expect(output.filter((event) => event.type === "error")).toEqual([]);
+    // 送り直した回の推論の要約は、別の ID で出す（前の分に続けない）。
+    expect([...new Set(output.filter((event) => event.item_id).map((event) => event.item_id))]).toEqual(["claude-thinking-0-0", "claude-thinking-0-2-0"]);
+    expect(output.at(-1)).toEqual({ type: "response.completed" });
+  });
+
+  it("does not send a round again after text was shown", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(sse([
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Half" } },
+      { type: "error", error: { type: "overloaded_error", message: "Overloaded" } },
+    ]));
+    vi.stubGlobal("fetch", fetchMock);
+    const output = await streamEvents(await createAnthropicStream(request()));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(output.at(-1)).toEqual({ type: "error", error: { message: UPSTREAM_ERROR_SENTENCES.busy } });
+  });
+
+  it("names a refusal and a full context window with their own sentences", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(sse([{ type: "message_delta", delta: { stop_reason: "refusal", stop_details: { category: "cyber" } } }, { type: "message_stop" }])));
+    let output = await streamEvents(await createAnthropicStream(request()));
+    expect(output.at(-1)).toEqual({ type: "error", error: { message: UPSTREAM_ERROR_SENTENCES.refusal } });
+    expect(logs.mock.calls.map(([line]) => String(line)).join("\n")).toContain('"code":"cyber"');
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(sse(ending("model_context_window_exceeded"))));
+    output = await streamEvents(await createAnthropicStream(request()));
+    expect(output.at(-1)).toEqual({ type: "error", error: { message: UPSTREAM_ERROR_SENTENCES.context_too_long } });
+  });
+
+  it("says the conversation is too long when Claude rejects the request for its size", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 210000 tokens > 200000 maximum" } }), { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(createAnthropicStream(request())).rejects.toThrow(UPSTREAM_ERROR_SENTENCES.context_too_long);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("gives up on a silent stream and sends the round again", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ start() {} })))
+      .mockResolvedValueOnce(textTurn("Hi"));
+    vi.stubGlobal("fetch", fetchMock);
+    const output = await streamEvents(await createAnthropicStream(request(), undefined, undefined, undefined, { idleTimeoutMs: 20 }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(output.at(-1)).toEqual({ type: "response.completed" });
+    expect(logs.mock.calls.map(([line]) => String(line)).join("\n")).toContain('"category":"timeout"');
+  });
+
+  it("counts down the tool steps and asks for an answer without tools on the last request", async () => {
+    const fetchMock = vi.fn();
+    for (let round = 0; round < MAX_TOOL_ROUNDS - 1; round++) fetchMock.mockResolvedValueOnce(callTurn(round));
+    fetchMock.mockResolvedValueOnce(textTurn("Summary."));
+    vi.stubGlobal("fetch", fetchMock);
+    const runTool = readTool();
+    const output = await streamEvents(await createAnthropicStream(toolRequest(), undefined, runTool));
+    expect(runTool).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS - 1);
+    const sent = bodies(fetchMock);
+    expect(sent).toHaveLength(MAX_TOOL_ROUNDS);
+    expect(lastResult(sent[5])).toBe("page\n\n(Tool steps left in this answer: 2)");
+    expect(sent[6].tool_choice).toEqual({ type: "auto" });
+    expect(sent[7].tool_choice).toEqual({ type: "none" });
+    expect(sent[7].tools).toEqual(toolRequest().tools);
+    expect(lastResult(sent[7])).toContain("This was your last tool step for this answer.");
+    expect(output.filter((event) => event.type === "error")).toEqual([]);
+    expect(output.at(-1)).toEqual({ type: "response.completed" });
+  });
+
+  it("fails with the step-limit sentence, without running tools, when Claude still calls them on the last request", async () => {
+    const fetchMock = vi.fn();
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) fetchMock.mockResolvedValueOnce(callTurn(round));
+    vi.stubGlobal("fetch", fetchMock);
+    const runTool = readTool();
+    const onContext = vi.fn();
+    const output = await streamEvents(await createAnthropicStream(toolRequest(), onContext, runTool));
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS);
+    expect(runTool).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS - 1);
+    expect(onContext).not.toHaveBeenCalled();
+    expect(output.at(-1)).toEqual({ type: "error", error: { message: STEP_LIMIT_MESSAGE } });
+  });
+
+  it("caps long web-search turns: wraps up without tools when no search is waiting", async () => {
+    const fetchMock = vi.fn();
+    for (let round = 0; round < MAX_TOOL_ROUNDS - 1; round++) fetchMock.mockResolvedValueOnce(pauseTurn(round, false));
+    fetchMock.mockResolvedValueOnce(textTurn("Found it."));
+    vi.stubGlobal("fetch", fetchMock);
+    const output = await streamEvents(await createAnthropicStream(request("auto")));
+    const sent = bodies(fetchMock);
+    expect(sent[6].tool_choice).toEqual({ type: "auto" });
+    expect(sent[7].tool_choice).toEqual({ type: "none" });
+    expect(output.at(-1)).toEqual({ type: "response.completed" });
+  });
+
+  it("caps long web-search turns: lets a waiting search finish, then fails with the step-limit sentence", async () => {
+    const fetchMock = vi.fn();
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) fetchMock.mockResolvedValueOnce(pauseTurn(round, true));
+    vi.stubGlobal("fetch", fetchMock);
+    const output = await streamEvents(await createAnthropicStream(request("auto")));
+    const sent = bodies(fetchMock);
+    expect(sent).toHaveLength(MAX_TOOL_ROUNDS);
+    expect(sent[7].tool_choice).toEqual({ type: "auto" });
+    expect(output.at(-1)).toEqual({ type: "error", error: { message: STEP_LIMIT_MESSAGE } });
+  });
+
+  it("wraps up early when the answer deadline is near", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(callTurn(0)).mockResolvedValueOnce(textTurn("Done."));
+    vi.stubGlobal("fetch", fetchMock);
+    await streamEvents(await createAnthropicStream(toolRequest(), undefined, readTool(), undefined, { deadlineAt: Date.now() + 30_000 }));
+    expect(bodies(fetchMock)[1].tool_choice).toEqual({ type: "none" });
+  });
+
+  it("completes an answer that only made a proposal, leaving the empty-answer rule to the chat route", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(callTurn(0)).mockResolvedValueOnce(sse(ending()));
+    vi.stubGlobal("fetch", fetchMock);
+    const runTool = vi.fn(async () => ({ content: "proposed", label: "Proposed", events: [{ type: "notefable.proposal", id: "pr1" }] }));
+    const output = await streamEvents(await createAnthropicStream(toolRequest(), undefined, runTool));
+    expect(output.filter((event) => event.type === "error")).toEqual([]);
+    expect(output.filter((event) => event.type === "notefable.proposal")).toEqual([{ type: "notefable.proposal", id: "pr1" }]);
+    expect(output.at(-1)).toEqual({ type: "response.completed" });
+  });
+});
+
