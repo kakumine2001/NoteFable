@@ -1,4 +1,5 @@
 import { msg, type Translate, type TranslateVars } from "@/lib/i18n/translate";
+import { clipWithEllipsis } from "@/lib/page-ai/clip";
 import type { ProposalChange, ProposalTarget } from "@/lib/page-ai/types";
 
 // 白板の AI 提案の説明（改前・改後、対象の名前、新しい白板の概要）は、サーバー（whiteboard/ai-edit.ts と
@@ -76,11 +77,11 @@ function typeName(name: string, t: Translate) {
   return key ? t(key) : name;
 }
 
-// ai-edit.ts の shortLabel と同じ（1 行にして 48 文字まで）。対象の名前と本文の突き合わせに使う。
+// ai-layout.ts の shortLabel と同じ（1 行にして 48 文字まで。絵文字の途中では切らない）。対象の名前と本文の突き合わせに使う。
 function shortLabel(text: string, fallback: string) {
   const oneLine = text.replace(/\s+/g, " ").trim();
   if (!oneLine) return fallback;
-  return oneLine.length > 48 ? `${oneLine.slice(0, 47)}…` : oneLine;
+  return clipWithEllipsis(oneLine, 48);
 }
 
 function counted(count: string, one: string, many: string, t: Translate, vars: TranslateVars = {}) {

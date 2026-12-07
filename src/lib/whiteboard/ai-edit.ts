@@ -2,6 +2,7 @@ import { convertToExcalidrawElements } from "@excalidraw/element";
 import type { ExcalidrawElementSkeleton } from "@excalidraw/element/transform";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
+import { safeSlice } from "@/lib/page-ai/clip";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
 import { containerSizeForLabel, ensureTextMetrics, fitContainerLabel, fitFreeText, fitStickyNoteLabel, freeTextLayout } from "@/lib/whiteboard/ai-label";
@@ -9,7 +10,6 @@ import {
   addBoundRef,
   bindArrowEndpoints,
   bindingId,
-  boxOfIds,
   buildScopeIndex,
   buildUnitIndex,
   containsBox,
@@ -29,6 +29,7 @@ import {
   LayoutSession,
   MIN_FRAME_HEIGHT,
   MIN_FRAME_WIDTH,
+  quoteId,
   rowsOf,
   shortLabel,
   unionBoxes,
@@ -38,7 +39,7 @@ import {
   type LayoutUnit,
   type UnitIndex,
 } from "@/lib/whiteboard/ai-layout";
-import { AI_FONT_SIZES, FONT_SIZE_PX, NAMED_COLORS, STICKY_DEFAULT, type AiFontSize } from "@/lib/whiteboard/ai-style";
+import { AI_FONT_SIZES, FONT_SIZE_PX, HEX_COLOR, NAMED_COLORS, STICKY_DEFAULT, type AiFontSize } from "@/lib/whiteboard/ai-style";
 import { NUNITO_FONT_FAMILY, randomElementId } from "@/lib/whiteboard/mindmap/elements";
 import {
   addMindmapChild,
@@ -83,7 +84,6 @@ const BLOCK_GAP = 48;
 const INLINE_DATA = /^\s*data:/i;
 const FILE_URL = /^\s*\/api\/pages\/files\?/i;
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 export const AI_SHAPE_TYPES = ["rectangle", "ellipse", "diamond", "stickynote", "text"] as const;
 export type AiShapeType = (typeof AI_SHAPE_TYPES)[number];
@@ -101,7 +101,15 @@ function sanitizeText(raw: string, maxLength = MAX_AI_TEXT_LENGTH): string {
     : FILE_URL.test(cleaned)
       ? cleaned.replace(/files\?/i, "files ?")
       : cleaned;
-  return guarded.length > maxLength ? guarded.slice(0, maxLength).trimEnd() : guarded;
+  // 絵文字の途中では切らない（半分の絵文字は保存の検証で断られる）。
+  return guarded.length > maxLength ? safeSlice(guarded, maxLength).trimEnd() : guarded;
+}
+
+// 文字の大きさ・線の種類は名前の表にあるものだけ（スキーマを強制しない呼び出しでも、表に無い値を書き込んだり、大きさを決められずに
+// 図形の大きさが壊れたりしないよう、何かを変える前に断る）。
+function checkChoice(i: number, opName: string, field: string, value: unknown, allowed: readonly string[]) {
+  if (value === null || value === undefined || allowed.includes(value as string)) return;
+  throw new WhiteboardEditError(`Operation #${i + 1} (${opName}): invalid ${field} "${String(value)}". Use one of ${allowed.join(", ")}, or null.`);
 }
 
 function resolveColors(type: string, color: string | null | undefined): { strokeColor: string; backgroundColor: string } {
@@ -782,7 +790,7 @@ function readingOrder(units: readonly LayoutUnit[]): LayoutUnit[] {
 
 // 「まとめて整理」（新しい枠の名前を付けた arrange）を 1 回の呼び出しで何回もするとき、作る枠を、
 // 整理する要素全体の元の左上から 1 行（5 つ以上なら格子）に並べる。手を付けない要素には重ねない。
-type RegroupPlan = { pending: Set<string>; origin: { x: number; y: number } | null; cols: number; placed: number; rowX: number; rowY: number; rowBottom: number };
+type RegroupPlan = { origin: { x: number; y: number } | null; cols: number; placed: number; rowX: number; rowY: number; rowBottom: number };
 
 // 途中で投げたエラーには、何番目の操作だったかをログのために付ける（observability.ts の withOpIndex）。
 export function applyWhiteboardEdits(
@@ -925,12 +933,12 @@ function applyWhiteboardEditsAt(
   };
   // いちばん上の単位の箱（exclude の要素は除く）。枠は、除いた中身を数えない枠と残りの中身の箱にする
   // （枠から外へ動かす要素を数えると、その枠そのものが障害物から抜けてしまう）。
-  const topObstacles = (exclude: ReadonlySet<string>): Box[] => {
+  const topObstacles = (exclude: ReadonlySet<string>, index: UnitIndex = buildUnitIndex(elements)): Box[] => {
     const out: Box[] = [];
-    for (const unit of buildUnitIndex(elements).inScope(null)) {
+    for (const unit of index.inScope(null)) {
       const rest = unit.ids.filter((id) => !exclude.has(id));
       if (!rest.length || (!unit.frame && rest.length < unit.ids.length)) continue;
-      const box = unit.frame && rest.length < unit.ids.length ? boxOfIds(elements, rest) : unit.box;
+      const box = unit.frame && rest.length < unit.ids.length ? session.boxOf(rest) : unit.box;
       if (box) out.push(box);
     }
     return out;
@@ -1021,35 +1029,60 @@ function applyWhiteboardEditsAt(
     }
     return { height, count };
   };
+  // 枝（節と子孫の節、その文字、枝の中への線とその文字、畳んで預けた分）で鍵の掛かった要素が付いている節の ID。無ければ null。
+  // 節への線は、その節（線の子）のものとして数える（節を動かすと、親からの線も付け直す）。
+  const lockedInBranch = (start: SceneNode): string | null => {
+    const owner = new Map<string, string>();
+    const stack: SceneNode[] = [start];
+    while (stack.length) {
+      const current = stack.pop()!;
+      owner.set(current.id, current.id);
+      if ((current.data.stash ?? []).some((el) => el.locked === true)) return current.id;
+      stack.push(...current.children);
+    }
+    for (const el of elements) {
+      const data = el.isDeleted === true ? null : mindmapDataOf(el.customData);
+      if (data?.role === "edge" && owner.has(data.child)) owner.set(el.id, data.child);
+    }
+    for (const el of elements) {
+      if (el.isDeleted === true || el.locked !== true) continue;
+      const node = owner.get(el.id) ?? (isBoundText(el) ? owner.get(el.containerId as string) : undefined);
+      if (node) return node;
+    }
+    return null;
+  };
   const nodeName = (node: SceneNode) => shortLabel(getElementLabel(elements, node.element as unknown as WhiteboardElement), "topic");
 
-  // 新しい枠の名前を付けた arrange（枠を指定しないもの）をまとめて見ておく。
-  const regroup: RegroupPlan = (() => {
-    const pending = new Set<string>();
-    const index = buildUnitIndex(elements);
-    let count = 0;
-    const boxes: Box[] = [];
-    for (const raw of rawOps) {
-      const op = raw as WhiteboardEditOp | null;
-      if (!op || typeof op !== "object" || op.op !== "arrange") continue;
-      if (typeof op.text !== "string" || !op.text.trim() || (typeof op.frameId === "string" && op.frameId.trim())) continue;
-      count += 1;
-      for (const rawId of Array.isArray(op.elementIds) ? op.elementIds : []) {
-        if (typeof rawId !== "string") continue;
-        const el = resolveContainer(rawId.trim());
-        if (!el || el.type === "frame") continue;
-        const unit = index.unitOf(el.id);
-        if (!unit) continue;
-        for (const id of unit.ids) pending.add(id);
-        boxes.push(unit.box);
-      }
+  // 新しい枠の名前を付けた arrange（枠を指定しないもの）をまとめて見ておく。無ければ白板を分けない（大きな白板で毎回分けない）。
+  const regroupAt = rawOps.flatMap((raw, idx) => {
+    const op = raw as WhiteboardEditOp | null;
+    if (!op || typeof op !== "object" || op.op !== "arrange") return [];
+    if (typeof op.text !== "string" || !op.text.trim() || (typeof op.frameId === "string" && op.frameId.trim())) return [];
+    return [idx];
+  });
+  // その「まとめて整理」が動かす単位（今の白板で）。
+  const regroupUnits = (idx: number, index: UnitIndex): LayoutUnit[] => {
+    const op = rawOps[idx] as WhiteboardEditOp;
+    const out: LayoutUnit[] = [];
+    for (const rawId of Array.isArray(op.elementIds) ? op.elementIds : []) {
+      if (typeof rawId !== "string") continue;
+      const el = resolveContainer(rawId.trim());
+      if (!el || el.type === "frame") continue;
+      const unit = index.unitOf(el.id);
+      if (unit) out.push(unit);
     }
-    const union = unionBoxes(boxes);
+    return out;
+  };
+  const regroup: RegroupPlan = (() => {
+    const count = regroupAt.length;
+    const index = count ? buildUnitIndex(elements) : null;
+    const union = index ? unionBoxes(regroupAt.flatMap((idx) => regroupUnits(idx, index).map((unit) => unit.box))) : null;
     const origin = union ? { x: Math.round(union.x), y: Math.round(union.y) } : null;
-    return { pending, origin, cols: count <= 4 ? Math.max(1, count) : Math.ceil(Math.sqrt(count)), placed: 0, rowX: origin?.x ?? 0, rowY: origin?.y ?? 0, rowBottom: origin?.y ?? 0 };
+    return { origin, cols: count <= 4 ? Math.max(1, count) : Math.ceil(Math.sqrt(count)), placed: 0, rowX: origin?.x ?? 0, rowY: origin?.y ?? 0, rowBottom: origin?.y ?? 0 };
   })();
-  // 「まとめて整理」の次の枠の置き場所。
-  const placeRegroupBlock = (size: { width: number; height: number }, own: readonly LayoutUnit[]): { x: number; y: number } => {
+  // 「まとめて整理」の次の枠の置き場所。このあとの「まとめて整理」が動かす要素には重ねてよい（今の白板で数える：
+  // 前の操作でグループから外した要素は、もう一緒に動かないので、よける）。
+  const placeRegroupBlock = (i: number, size: { width: number; height: number }, own: readonly LayoutUnit[]): { x: number; y: number } => {
     const ownIds = new Set(own.flatMap((unit) => unit.ids));
     if (!regroup.origin) {
       const box = unionBoxes(own.map(currentBox))!;
@@ -1062,12 +1095,16 @@ function applyWhiteboardEditsAt(
       regroup.rowX = regroup.origin.x;
       regroup.rowY = regroup.rowBottom + BLOCK_GAP;
     }
-    const obstacles = topObstacles(new Set([...ownIds, ...regroup.pending]));
+    const index = buildUnitIndex(elements);
+    const pending = new Set(ownIds);
+    for (const idx of regroupAt) {
+      if (idx > i) for (const unit of regroupUnits(idx, index)) for (const id of unit.ids) pending.add(id);
+    }
+    const obstacles = topObstacles(pending, index);
     const pos = findFreeSpot({ x: regroup.rowX, y: regroup.rowY }, size, obstacles);
     regroup.placed += 1;
     regroup.rowX = pos.x + size.width + BLOCK_GAP;
     regroup.rowBottom = Math.max(regroup.rowBottom, pos.y + size.height);
-    for (const id of ownIds) regroup.pending.delete(id);
     return pos;
   };
 
@@ -1083,6 +1120,8 @@ function applyWhiteboardEditsAt(
       if (!op.elementType || !(AI_SHAPE_TYPES as readonly string[]).includes(op.elementType)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (add_element): elementType must be one of ${AI_SHAPE_TYPES.join(", ")}.`);
       }
+      checkChoice(i, "add_element", "fontSize", op.fontSize, AI_FONT_SIZES);
+      checkChoice(i, "add_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
       const text = typeof op.text === "string" ? sanitizeText(op.text) : "";
       const fSize = fontSizePx(op.fontSize, op.elementType === "stickynote" ? 18 : 20);
       const box = measureBox(op.elementType, text, fSize);
@@ -1100,7 +1139,7 @@ function applyWhiteboardEditsAt(
       if (hasNear && !anchor) throw notFound(i, "add_element", "nearId", op.nearId);
       // 思考マップの節の隣に置いた図形は、マップの節にならない（エラーにはせず、結果で知らせる）。
       if (anchor && mindmapDataOf(anchor.customData)?.role === "node") {
-        notes.push(`Operation #${i + 1} (add_element) placed a separate shape next to mind-map topic "${shortLabel(getElementLabel(elements, anchor), "topic")}"; it is not part of the mind map. To add a topic to the mind map, use add_mindmap_child or add_mindmap_sibling.`);
+        notes.push(`Operation #${i + 1} (add_element) placed a separate shape next to mind-map topic ${quoteId(anchor.id)}; it is not part of the mind map. To add a topic to the mind map, use add_mindmap_child or add_mindmap_sibling.`);
       }
       // 枠の中の要素の隣に置くなら、枠を指定しなくても同じ枠に入れる。
       if (!targetFrame && anchor && anchor.type !== "frame") targetFrame = frameOf(anchor);
@@ -1256,6 +1295,7 @@ function applyWhiteboardEditsAt(
       if (typeof op.fromId !== "string" || !op.fromId.trim() || typeof op.toId !== "string" || !op.toId.trim()) {
         throw new WhiteboardEditError(`Operation #${i + 1} (connect): fromId and toId are required.`);
       }
+      checkChoice(i, "connect", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
       const fromEl = resolveContainer(op.fromId.trim());
       const toEl = resolveContainer(op.toId.trim());
       if (!fromEl) throw notFound(i, "connect", "source element", op.fromId);
@@ -1271,7 +1311,7 @@ function applyWhiteboardEditsAt(
       const toNode = mindmapDataOf(toEl.customData)?.role === "node";
       if ((fromNode && !toNode && session.fresh.has(toEl.id)) || (toNode && !fromNode && session.fresh.has(fromEl.id))) {
         const node = fromNode ? fromEl : toEl;
-        notes.push(`Operation #${i + 1} (connect) drew a plain arrow between mind-map topic "${shortLabel(getElementLabel(elements, node), "topic")}" and a shape created in this call; that shape is not part of the mind map. To add a topic to the mind map, use add_mindmap_child or add_mindmap_sibling instead of add_element + connect.`);
+        notes.push(`Operation #${i + 1} (connect) drew a plain arrow between mind-map topic ${quoteId(node.id)} and a shape created in this call; that shape is not part of the mind map. To add a topic to the mind map, use add_mindmap_child or add_mindmap_sibling instead of add_element + connect.`);
       }
       const arrowId = newId();
       const label = typeof op.text === "string" && op.text.trim() ? sanitizeText(op.text, 200) : "";
@@ -1309,6 +1349,8 @@ function applyWhiteboardEditsAt(
       if (typeof op.elementId !== "string" || !op.elementId.trim()) {
         throw new WhiteboardEditError(`Operation #${i + 1} (update_element): elementId is required.`);
       }
+      checkChoice(i, "update_element", "fontSize", op.fontSize, AI_FONT_SIZES);
+      checkChoice(i, "update_element", "strokeStyle", op.strokeStyle, AI_STROKE_STYLES);
       const target = resolveContainer(op.elementId.trim());
       if (!target) throw notFound(i, "update_element", "element", op.elementId);
       if (target.locked === true) {
@@ -1334,6 +1376,8 @@ function applyWhiteboardEditsAt(
       // 図形の文字を合わせ直す。explicitPx は利用者が大きさを指定したとき（付箋はその大きさが入るまで縦に伸ばす）。
       const relabel = (label: WhiteboardElement, text: string, explicitPx: number | null) => {
         session.noteBefore(target);
+        // 文字も前の箱を覚える（矢印の文字は矢印の箱を変えずに大きくなる。鍵の掛かった枠からはみ出すかを、枠を合わせるときに見る）。
+        session.noteBefore(label);
         const fontSize = explicitPx ?? num(label.fontSize, target.type === "stickynote" ? 18 : 20);
         if (isMindmapNode) {
           const grown = measureBox("rectangle", text, fontSize);
@@ -1430,9 +1474,6 @@ function applyWhiteboardEditsAt(
       }
 
       if (op.strokeStyle !== null && op.strokeStyle !== undefined) {
-        if (!(AI_STROKE_STYLES as readonly string[]).includes(op.strokeStyle)) {
-          throw new WhiteboardEditError(`Operation #${i + 1}: invalid strokeStyle "${op.strokeStyle}".`);
-        }
         if (target.strokeStyle !== op.strokeStyle) {
           target.strokeStyle = op.strokeStyle;
           afterSummary.push(`style: ${op.strokeStyle}`);
@@ -1441,9 +1482,6 @@ function applyWhiteboardEditsAt(
       }
 
       if (op.fontSize !== null && op.fontSize !== undefined) {
-        if (!(AI_FONT_SIZES as readonly string[]).includes(op.fontSize)) {
-          throw new WhiteboardEditError(`Operation #${i + 1}: invalid fontSize "${op.fontSize}".`);
-        }
         const px = FONT_SIZE_PX[op.fontSize];
         const textTarget = textElementOf();
         if (textTarget && ceilingOf(textTarget) !== px) {
@@ -1500,13 +1538,13 @@ function applyWhiteboardEditsAt(
         }
       }
 
-      const deletedNames: string[] = [];
+      // カードに出す名前は最初の 6 つだけ（名前を引くたびに白板全体をなめるので、出さない分は引かない）。
+      const deletedNames = targets.slice(0, 6).map((target) => shortLabel(getElementLabel(elements, target), target.type));
       const mindmapIds: string[] = [];
       const regularIds = new Set<string>();
       const deletedFrameIds = new Set<string>();
 
       for (const target of targets) {
-        deletedNames.push(shortLabel(getElementLabel(elements, target), target.type));
         if (mindmapDataOf(target.customData)?.role === "node") {
           mindmapIds.push(target.id);
         } else {
@@ -1559,7 +1597,7 @@ function applyWhiteboardEditsAt(
         target: targets.length === 1
           ? { type: "elements", count: 1, name: deletedNames[0] }
           : { type: "elements", count: targets.length },
-        before: deletedNames.slice(0, 6).join(", ") + (deletedNames.length > 6 ? ` (+${deletedNames.length - 6})` : ""),
+        before: deletedNames.join(", ") + (targets.length > 6 ? ` (+${targets.length - 6})` : ""),
       });
       continue;
     }
@@ -1696,7 +1734,7 @@ function applyWhiteboardEditsAt(
           throw new WhiteboardEditError(`Operation #${i + 1} (arrange): a frame cannot be wrapped in another frame. To rename the frame, use update_element.`);
         }
         const units = readingOrder(index.inScope(frame.id));
-        if (!units.length) throw new WhiteboardEditError(`Operation #${i + 1} (arrange): frame "${shortLabel(getElementLabel(elements, frame), "Frame")}" has no elements to arrange.`);
+        if (!units.length) throw new WhiteboardEditError(`Operation #${i + 1} (arrange): frame ${quoteId(frame.id)} has no elements to arrange.`);
         if (units.some((unit) => unit.locked)) throw lockedError(i, "arrange");
         const fBox = elementBounds(frame);
         placeUnits(units, layout, fBox.x + FRAME_PADDING, fBox.y + FRAME_TOP_PADDING);
@@ -1726,7 +1764,7 @@ function applyWhiteboardEditsAt(
           const own = frameOf(el);
           if (own && listed.has(own.id)) continue;
           if (own) {
-            throw new WhiteboardEditError(`Operation #${i + 1} (arrange): "${shortLabel(getElementLabel(elements, el), el.type)}" is inside frame "${shortLabel(getElementLabel(elements, own), "Frame")}". Arrange whole frames together with loose elements, or arrange the elements of one frame on their own.`);
+            throw new WhiteboardEditError(`Operation #${i + 1} (arrange): element ${quoteId(el.id)} is inside frame ${quoteId(own.id)}. Arrange whole frames together with loose elements, or arrange the elements of one frame on their own.`);
           }
           loose.push(el);
         }
@@ -1801,7 +1839,7 @@ function applyWhiteboardEditsAt(
           width: Math.max(MIN_FRAME_WIDTH, Math.ceil(inner.width + FRAME_PADDING * 2)),
           height: Math.max(MIN_FRAME_HEIGHT, Math.ceil(inner.height + FRAME_TOP_PADDING + FRAME_PADDING)),
         };
-        const slot = placeRegroupBlock(frameSize, units);
+        const slot = placeRegroupBlock(i, frameSize, units);
         units.forEach((unit, idx) => moveUnitTo(unit, slot.x + FRAME_PADDING + rel[idx].x - inner.x, slot.y + FRAME_TOP_PADDING + rel[idx].y - inner.y));
         const frameId = newId();
         const [frameEl] = convertSkeletons([{
@@ -1838,8 +1876,8 @@ function applyWhiteboardEditsAt(
       for (const [scope, list] of byScope) {
         if (scope) {
           const frame = findLive(scope)!;
-          const all = index.inScope(scope);
-          if (all.every((unit) => list.includes(unit))) {
+          const listed = new Set(list);
+          if (index.inScope(scope).every((unit) => listed.has(unit))) {
             const fBox = elementBounds(frame);
             placeUnits(list, layout, fBox.x + FRAME_PADDING, fBox.y + FRAME_TOP_PADDING);
             session.growFrame(scope, { shrink: true });
@@ -1882,7 +1920,7 @@ function applyWhiteboardEditsAt(
         }
         const homes = [...new Set(targets.map((el) => frameOf(el)?.id ?? null))];
         if (homes.length > 1) {
-          const names = homes.map((id) => (id ? `frame "${shortLabel(getElementLabel(elements, findLive(id)!), "Frame")}"` : "outside any frame"));
+          const names = homes.map((id) => (id ? `frame ${quoteId(id)}` : "outside any frame"));
           throw new WhiteboardEditError(`Operation #${i + 1} (group_elements): the elements are in different places (${names.join(", ")}). Move them into the same frame first with set_frame, or take them out of their frames, then group them.`);
         }
       }
@@ -2008,8 +2046,13 @@ function applyWhiteboardEditsAt(
         if (!findLive(refMap.get(op.parentId.trim()) ?? op.parentId.trim())) throw notFound(i, name, "parent topic", op.parentId);
         throw new WhiteboardEditError(`Operation #${i + 1} (${name}): parentId "${op.parentId}" is not a mind-map topic. Use a topic ID from read_note's mind-map outline.`);
       }
-      if (found.node.element.locked === true) {
-        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic "${nodeName(found.node)}" is locked. Unlock it first.`);
+      // 枝ごと動くので、枝の中の節（とその文字・線）に 1 つでも鍵が掛かっていれば動かさない（鍵の掛かった要素は動かさない）。
+      const locked = lockedInBranch(found.node);
+      if (locked === found.node.id) {
+        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic ${quoteId(found.node.id)} (or its text or connector) is locked. Unlock it first.`);
+      }
+      if (locked) {
+        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic ${quoteId(found.node.id)} cannot be moved because its subtopic ${quoteId(locked)} (or that subtopic's text or connector) is locked, and a topic moves together with all of its subtopics. Unlock it first, or move other topics instead.`);
       }
       const inside = (() => {
         const stack = [found.node];
@@ -2021,20 +2064,20 @@ function applyWhiteboardEditsAt(
         return false;
       })();
       if (inside) {
-        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic "${nodeName(found.node)}" cannot be moved under itself or one of its own subtopics.`);
+        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic ${quoteId(found.node.id)} cannot be moved under itself or one of its own subtopics.`);
       }
       // すでにその親の下なら何もしない。
       if (found.node.parent?.id === target.node.id) continue;
       const shape = subtreeShape(found.node);
       if (target.node.depth + 1 + shape.height > MAX_MINDMAP_DEPTH) {
-        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): moving "${nodeName(found.node)}" there would make the mind map deeper than ${MAX_MINDMAP_DEPTH} levels below its central topic.`);
+        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): moving topic ${quoteId(found.node.id)} there would make the mind map deeper than ${MAX_MINDMAP_DEPTH} levels below its central topic.`);
       }
       if (found.tree.root.id !== target.tree.root.id && treeSize(target.tree) + shape.count > MAX_MINDMAP_NODES) {
         throw new WhiteboardEditError(`Operation #${i + 1} (${name}): the mind map would hold more than ${MAX_MINDMAP_NODES} topics.`);
       }
       const scene = elements as unknown as SceneElement[];
       const change = reparentMindmapNode(scene, found.node.id, target.node.id);
-      if (!change) throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic "${nodeName(found.node)}" cannot be moved there.`);
+      if (!change) throw new WhiteboardEditError(`Operation #${i + 1} (${name}): topic ${quoteId(found.node.id)} cannot be moved there.`);
       if (exceedsWhiteboardLimit(scene, change)) {
         throw new WhiteboardEditError(`Operation #${i + 1} (${name}): moving under this collapsed topic would expand it past the ${MAX_WHITEBOARD_ELEMENTS.toLocaleString("en-US")}-element whiteboard limit.`);
       }

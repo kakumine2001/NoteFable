@@ -189,7 +189,7 @@ describe("whiteboardAdapter", () => {
     const summary = edited.summary as { created: Record<string, string>; notes: string[] };
     expect(Object.keys(summary.created)).toEqual(["optics"]);
     expect(summary.notes).toHaveLength(1);
-    expect(summary.notes[0]).toContain('next to mind-map topic "Optics"');
+    expect(summary.notes[0]).toContain(`next to mind-map topic "${summary.created.optics}"`);
 
     const rejection = await whiteboardAdapter.edit!.propose(ctx, page, {
       noteId: "wb2",

@@ -160,6 +160,28 @@
     "target": {
      "type": "elements",
      "count": 1,
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    "after": "text: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more words after the cut"
+   },
+   "expected": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    "after": "‹‹Text›: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more words after the cut›"
+   }
+  },
+  {
+   "input": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
      "name": "Line one two"
     },
     "after": "ellipse: Line one\ntwo"
@@ -859,6 +881,30 @@
     },
     "before": "Old",
     "after": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx　  end of a long label that keeps going"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    "before": "Old",
+    "after": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more words after the cut · size: small"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    "before": "Old",
+    "after": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more words after the cut · ‹Text size: ‹Small››"
    }
   },
   {

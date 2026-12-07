@@ -108,12 +108,14 @@ enum WhiteboardProposalText {
         text.unicodeScalars.split(whereSeparator: isSpace).map { String($0) }.joined(separator: " ")
     }
 
-    // 和服务端 shortLabel 一样（并成一行，最多 48 个 UTF-16 单位）。
+    // 和服务端 shortLabel 一样（并成一行，最多 48 个 UTF-16 单位；不在表情符号中间切开）。
     private static func shortLabel(_ text: String, _ fallback: String) -> String {
         let oneLine = collapse(text)
         if oneLine.isEmpty { return fallback }
         let units = Array(oneLine.utf16)
-        return units.count > 48 ? String(decoding: units[0..<47], as: UTF16.self) + "…" : oneLine
+        if units.count <= 48 { return oneLine }
+        let end = UTF16.isLeadSurrogate(units[46]) ? 46 : 47
+        return String(decoding: units[0..<end], as: UTF16.self) + "…"
     }
 
     private static func counted(_ count: String, _ one: String, _ many: String, _ system: SystemTextTranslator, _ vars: [String: String] = [:]) -> String {

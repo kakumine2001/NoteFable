@@ -147,10 +147,12 @@ describe("AI whiteboard layout: frames", () => {
 
   it("explains how to proceed instead of pushing a locked frame", () => {
     const board = kanban();
-    frameNamed(board, "Done").locked = true;
+    const done = frameNamed(board, "Done");
+    done.locked = true;
     const todo = frameNamed(board, "To do");
+    // 枠は名前ではなく ID で指す（白板の文字をエラーの文に入れない）。
     expect(() => applyWhiteboardEdits(board, [{ op: "add_element", elementType: "stickynote", text: "Write tests", frameId: todo.id }], seq("b")))
-      .toThrow(/Frame "To do" has to grow.*"Done".*locked.*Unlock it/);
+      .toThrow(new RegExp(`Frame "${todo.id}" has to grow.*frame "${done.id}".*locked.*Unlock it`));
   });
 
   it("appends to a frame that already has members when arranging into it", () => {

@@ -61,7 +61,8 @@ const NAME_OF_COLOR = (() => {
   return map;
 })();
 
-const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/;
+// 色番号（小文字にしてから比べる）。読むときと書くとき（ai-edit.ts の color）で同じ形を受ける（透明度付きの 8 桁も）。
+export const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/;
 
 // 色の名前（書くときに渡せる名前）か、名前の無い色なら色番号。透明・色でない値は null。
 export function colorName(value: unknown): string | null {
@@ -70,7 +71,7 @@ export function colorName(value: unknown): string | null {
   if (!color || color === "transparent") return null;
   const named = NAME_OF_COLOR.get(color);
   if (named) return named;
-  return HEX.test(color) ? color : null;
+  return HEX_COLOR.test(color) ? color : null;
 }
 
 // 線の色が、何も選んでいない黒か。

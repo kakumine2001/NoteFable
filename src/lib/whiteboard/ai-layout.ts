@@ -1,3 +1,4 @@
+import { clipWithEllipsis } from "@/lib/page-ai/clip";
 import { EDGE_GAP } from "@/lib/whiteboard/mindmap/elements";
 import { mindmapDataOf } from "@/lib/whiteboard/mindmap/model";
 import type { WhiteboardElement } from "@/lib/whiteboard/scene";
@@ -577,10 +578,15 @@ export function getElementLabel(elements: readonly WhiteboardElement[], el: Whit
   return "";
 }
 
+// モデルへのエラー・注意の文で要素や枠を指すときの形。白板の文字（図形・節の文字、枠の名前）は指示に見せかけられるので
+// 文に入れず、ID を JSON の文字列で入れる（ID に引用符や改行があっても、文の形を崩さない）。
+export const quoteId = (id: string) => JSON.stringify(id);
+
+// 提案カードに出す短い名前（絵文字の途中では切らない：半分の絵文字は保存の JSON・モデルへの JSON を壊す）。
 export function shortLabel(text: string, fallback: string): string {
   const oneLine = text.replace(/\s+/g, " ").trim();
   if (!oneLine) return fallback;
-  return oneLine.length > 48 ? `${oneLine.slice(0, 47)}…` : oneLine;
+  return clipWithEllipsis(oneLine, 48);
 }
 
 // ---- 矢印 ----
@@ -1026,9 +1032,10 @@ export class LayoutSession {
         if (prev && (prev.count >= MAX_PUSHES_PER_UNIT || prev.dx * shift.dx < 0 || prev.dy * shift.dy < 0)) continue;
         if (unit.locked) {
           if (opts.locked === "skip") continue;
-          const first = all.find((el) => el.id === unit.ids[0]);
-          const name = first ? shortLabel(getElementLabel(all, first), first.type) : "an element";
-          throw new WhiteboardEditError(`${opts.reason ?? "This edit needs more room"}, which would move ${unit.frame ? "frame" : "element"} "${name}" out of the way, but it is locked (or contains a locked element). Unlock it, or put the new content somewhere else.`);
+          // 付いた文字ではなく、read_note に出る要素の ID（枠の単位なら枠、思考マップなら中心の節）。
+          const tree = unit.mindmap ? unit.ids.map((id) => mindmapDataOf(byId.get(id)?.customData)?.tree).find(Boolean) : undefined;
+          const shown = tree ?? unit.ids.find((id) => { const el = byId.get(id); return !!el && !isBoundText(el); }) ?? unit.ids[0];
+          throw new WhiteboardEditError(`${opts.reason ?? "This edit needs more room"}, which would move ${unit.frame ? "frame" : unit.mindmap ? "mind map" : "element"} ${quoteId(shown)} out of the way, but it is locked (or contains a locked element). Unlock it, or put the new content somewhere else.`);
         }
         const pin = pinnedBy.size ? unit.ids.find((id) => pinnedBy.has(id)) : undefined;
         if (pin !== undefined) {
@@ -1075,7 +1082,7 @@ export class LayoutSession {
     if (frame.locked === true) {
       const placed = members.filter((el) => this.fresh.has(el.id) || this.changed(el));
       if (placed.every((el) => containsBox(current, elementBounds(el)))) return null;
-      throw new WhiteboardEditError(`Frame "${shortLabel(getElementLabel(all, frame), "Frame")}" is locked, so it cannot be resized to fit its contents. Unlock the frame first, or leave its contents as they are.`);
+      throw new WhiteboardEditError(`Frame ${quoteId(frameId)} is locked, so it cannot be resized to fit its contents. Unlock the frame first, or leave its contents as they are.`);
     }
     let next: Box;
     if (opts.shrink) {
@@ -1142,11 +1149,9 @@ export class LayoutSession {
     const result = this.fitFrame(frameId, opts);
     if (!result) return false;
     if (!containsBox(result.before, result.after)) {
-      const all = this.elements();
-      const frame = all.find((el) => el.id === frameId)!;
       this.makeRoom(new Set([frameUnitKey(frameId)]), [result], null, {
         locked: "throw",
-        reason: `Frame "${shortLabel(getElementLabel(all, frame), "Frame")}" has to grow to fit its contents`,
+        reason: `Frame ${quoteId(frameId)} has to grow to fit its contents`,
       });
     }
     return true;
