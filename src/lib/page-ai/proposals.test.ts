@@ -205,9 +205,9 @@ describe("note proposals", () => {
   it("applies an edit once with a version bump, and a retry returns the same result without writing again", async () => {
     const view = await saveProposal("u1", "s1", edit(seedPage(), 3));
     const first = await applyProposal("u1", view.id);
-    expect(first).toMatchObject({ ok: true, status: "applied", kind: "edit", page: { title: "Renamed", version: 4 } });
+    expect(first).toMatchObject({ ok: true, status: "applied", kind: "edit", page: { title: "Renamed", version: 4 }, appliedVersion: 4 });
     const second = await applyProposal("u1", view.id);
-    expect(second).toMatchObject({ ok: true, page: { version: 4 } });
+    expect(second).toMatchObject({ ok: true, page: { version: 4 }, appliedVersion: 4 });
     expect(db.pages[0].version).toBe(4);
     expect(db.proposals[0].status).toBe("APPLIED");
   });

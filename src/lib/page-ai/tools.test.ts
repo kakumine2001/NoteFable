@@ -3,7 +3,7 @@ import { termMatcher } from "../search-fold";
 
 const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findProject: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), semanticSearch: vi.fn(), apply: vi.fn(), view: vi.fn(), sync: vi.fn(),
-  attachment: vi.fn(), session: vi.fn(), projectFile: vi.fn(),
+  attachment: vi.fn(), session: vi.fn(), projectFile: vi.fn(), findProposal: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
@@ -12,7 +12,7 @@ vi.mock("@/lib/prisma", () => ({
     notePage: { findFirst: mocks.findFirst, findMany: mocks.findMany },
     chatProject: { findFirst: mocks.findProject },
     noteCanvas: { findFirst: mocks.canvas },
-    noteProposal: { create: mocks.createProposal },
+    noteProposal: { create: mocks.createProposal, findFirst: mocks.findProposal },
     attachment: { findFirst: mocks.attachment },
     session: { findFirst: mocks.session },
     chatProjectFile: { findFirst: mocks.projectFile },
@@ -481,17 +481,26 @@ describe("page tools", () => {
 
     it("applies the proposal right away when the panel turned auto-apply on, and says so", async () => {
       mocks.findFirst.mockResolvedValue(stored());
-      mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "edit", page: { id: "p1" } });
+      mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "edit", page: { id: "p1" }, appliedVersion: 5 });
       mocks.view.mockResolvedValue({ kind: "proposal", id: "prop1", status: "applied", autoApplied: true, undoable: true, pageId: "p1", changes: [] });
       const result = await runPageTool("propose_note_edit", edit, { ...ctx, autoApply: true, panelPageId: "p1" });
       expect(mocks.apply).toHaveBeenCalledWith("mine", "prop1", { auto: true });
       // 手動の適用と同じく、意味検索の索引を書き直す。
       expect(mocks.sync).toHaveBeenCalledWith("mine", ["p1"]);
       expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true });
-      // 続けて編集できるよう、適用したページの ID と今の版を返す。
-      expect(JSON.parse(result.content)).toMatchObject({ noteId: "p1", version: expect.any(Number) });
+      // 続けて編集できるよう、適用したページの ID と適用で書いた版を返す。
+      expect(JSON.parse(result.content)).toMatchObject({ noteId: "p1", version: 5 });
       expect(result.label).toBe("Applied edits to “Notes”");
       expect(result.events).toEqual([expect.objectContaining({ type: "notefable.proposal", status: "applied", autoApplied: true, undoable: true })]);
+    });
+
+    it("reports the version the apply wrote, not a later save by the user", async () => {
+      // 適用の後、結果を作る前に利用者が保存して版が 9 に進んだ。モデルに 9 を渡すと、古い内容での続きの編集が通ってしまう。
+      mocks.findFirst.mockResolvedValueOnce(stored()).mockResolvedValue({ ...stored(), version: 9 });
+      mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "edit", page: { id: "p1", version: 9 }, appliedVersion: 5 });
+      mocks.view.mockResolvedValue({ kind: "proposal", id: "prop1", status: "applied", autoApplied: true, undoable: true, appliedPageId: "p1", changes: [] });
+      const result = await runPageTool("propose_note_edit", edit, { ...ctx, autoApply: true, panelPageId: "p1" });
+      expect(JSON.parse(result.content)).toMatchObject({ noteId: "p1", version: 5 });
     });
 
     it("leaves the proposal for the user when auto-apply fails, and never applies without auto-apply", async () => {
@@ -573,9 +582,11 @@ describe("page tools", () => {
       mocks.findFirst.mockResolvedValue(stored());
       mocks.apply.mockRejectedValue(new Error("connection reset after commit"));
       mocks.view.mockResolvedValue({ kind: "proposal", id: "prop1", status: "applied", autoApplied: true, undoable: true, pageId: "p1", appliedPageId: "p1", changes: [] });
+      mocks.findProposal.mockResolvedValue({ appliedVersion: 5 });
       vi.spyOn(console, "error").mockImplementation(() => {});
       const result = await runPageTool("propose_note_edit", edit, { ...ctx, autoApply: true, panelPageId: "p1" });
-      expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true });
+      // 版は提案の行に記録した、適用で書いた版。
+      expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true, noteId: "p1", version: 5 });
       expect(result.events).toEqual([expect.objectContaining({ type: "notefable.proposal", status: "applied" })]);
       expect(mocks.sync).toHaveBeenCalledWith("mine", ["p1"]);
     });

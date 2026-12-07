@@ -380,6 +380,8 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
   ]);
   let rows = initialRows;
   let hasMoreBackfill = staleIds.length > 0;
+  // 先に作ろうとした索引が 1 件もできなかった（API の失敗・予算切れ・期限切れ・別の処理が作成中）。
+  let backfillFailed = false;
 
   // すでに索引があるノートは待たずにそのまま検索する。初回で索引が 0 件の AI 検索だけ少量を先に作る。
   if (!rows.length && hasMoreBackfill && options.maxBackfillNotes && options.maxBackfillNotes > 0) {
@@ -387,12 +389,13 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
       signal: signalFor({ timeoutMs, signal: options.signal }, timeoutMs),
     }).catch(() => ({ synced: 0, hasMore: true }));
     hasMoreBackfill = backfill.hasMore;
+    backfillFailed = backfill.synced === 0;
     if (backfill.synced > 0) rows = await loadIndexedChunks(userId, config, options.kind, options.projectId);
   }
 
   // 検索できる通常のノートが 1 件も無ければ、埋め込み API を呼ばない（匿名検索での無駄な課金を防ぐ）。
-  // 索引がまだ作られていない（作りかけ）なら、意味の検索は使えなかったことにする。
-  if (!rows.length) return { hits: [], hasMoreBackfill, ...(hasMoreBackfill ? { unavailable: true as const } : {}) };
+  // 索引がまだ作られていない（作りかけ・先に作れなかった）なら、意味の検索は使えなかったことにする。
+  if (!rows.length) return { hits: [], hasMoreBackfill, ...(hasMoreBackfill || backfillFailed ? { unavailable: true as const } : {}) };
 
   const queryVector = await embedQuery(query, { userId, timeoutMs, signal: options.signal });
   if (!queryVector) return { hits: [], hasMoreBackfill, unavailable: true };
