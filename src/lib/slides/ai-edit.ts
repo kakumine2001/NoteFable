@@ -1404,8 +1404,13 @@ function applyContentUpdateToSlide(
   //    未変更の既存タイトル要素（ID・書式込み）を守りながら再レイアウトする。
   //    版式を替えるときは、元の版式の題名・本文の役目（quote の引用文と引用元、title の副題、fullImage の説明文など）も新しい題名・本文で置き換える（新しい本文の横に古い文を残さない）。
   const oldBodyRole = bodyRoleFor(slide.layout);
+  // 題名の置き場所が無い版式（fullImage）。題名を作り直すと applyLayout が置き場所の無い題名を自由な文字枠に落とし、元の題名と二重になる
+  // （重なれば断ることにもなる）。題名を指定しないときは題名を作らない：版式を替えるなら旧版式の題名も新しい本文で置き換え
+  // （quote へ替えるときと同じ）、替えないならスライドにある題名の枠をそのまま残す。空白の版式は作り直すときに版式を選び直すので除く。
+  const titleSlot = effectiveLayout === "blank" || layoutDefinition(effectiveLayout).placeholders.some((p) => p.role === headingRole);
+  const keepsTitleBox = !hasTitleUpdate && !titleSlot && !layoutChanged;
   const replacedRoles = new Set<Role>([
-    headingRole, bodyRole, ...(bodyRole === "body" ? ["body2" as Role] : []), ...(hasTitleUpdate ? ["title" as Role] : []),
+    ...(keepsTitleBox ? [] : [headingRole]), bodyRole, ...(bodyRole === "body" ? ["body2" as Role] : []), ...(hasTitleUpdate ? ["title" as Role] : []),
     ...(layoutChanged ? [slide.layout === "quote" ? "attribution" as Role : "title" as Role, oldBodyRole, ...(oldBodyRole === "body" ? ["body2" as Role] : [])] : []),
   ]);
   const keptRoleText = slide.elements.filter((el): el is TextElement => el.type === "text" && Boolean(el.role) && !replacedRoles.has(el.role!) && !isRichDocEmpty(el.doc));
@@ -1414,8 +1419,9 @@ function applyContentUpdateToSlide(
     ...keptRoleText,
   ];
   const existingTables = slide.elements.filter((el) => el.type === "table");
-  const existingTitleEl = slide.elements.find((el): el is TextElement => el.type === "text" && el.role === headingRole)
-    ?? (headingRole !== "attribution" ? slide.elements.find((el): el is TextElement => el.type === "text" && el.role === "title") : undefined);
+  // 置き場所が無い版式では元の題名を作り直しに使わない（下で元の題名の要素を差し込み直すこともない）。
+  const existingTitleEl = !titleSlot ? undefined : (slide.elements.find((el): el is TextElement => el.type === "text" && el.role === headingRole)
+    ?? (headingRole !== "attribution" ? slide.elements.find((el): el is TextElement => el.type === "text" && el.role === "title") : undefined));
   const keepExistingTitleVerbatim = !hasTitleUpdate && existingTitleEl !== undefined && !isRichDocEmpty(existingTitleEl.doc);
   const effectiveTitle = hasTitleUpdate ? updates.title! : (existingTitleEl ? oneLine(richDocText(existingTitleEl.doc)) : "");
 
