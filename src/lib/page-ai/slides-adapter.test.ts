@@ -28,6 +28,7 @@ const NULL_OP = {
   themeId: null,
   themeMode: null,
   slideLayouts: null,
+  imagePrompt: null,
 };
 
 // OpenAI / DeepSeek strict: true requires every object schema to set additionalProperties: false and list every property in required.

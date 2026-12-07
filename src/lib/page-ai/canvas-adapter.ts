@@ -4,6 +4,7 @@ import { MAX_READ_CHARS, MAX_READ_IDS, type AdapterPage, type PageAdapter } from
 import { clipWithEllipsis, safeSlice } from "@/lib/page-ai/clip";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { richDocToMarkdown } from "@/lib/slides/ai-edit";
+import { textOverflow } from "@/lib/slides/ai-fit";
 import { unwritableMarkTypes } from "@/lib/slides/ai-marks";
 import { normalizeDeck, slideRows, type ShapeElement, type Slide, type SlideElement, type TextElement } from "@/lib/slides/model";
 import { isRichDocEmpty, richDocText, type RichDoc } from "@/lib/slides/rich-text";
@@ -494,6 +495,9 @@ function styleNotes(element: TextElement | ShapeElement): string {
   const unwritable = unwritableMarkTypes(element.doc);
   if (unwritable.length) notes.push(`formatting not shown: ${unwritable.join(", ")}; kept on unchanged text`);
   if (element.type === "text" && isPinnedColor(element.style.color)) notes.push(`text color ${element.style.color}`);
+  // 見えて困るあふれ（スライドの端で切れる・塗りのある枠からはみ出す）。短くするか、スライドを分けるきっかけにする。
+  const overflow = element.type === "text" ? textOverflow(element) : null;
+  if (overflow) notes.push(overflow.cut ? `text runs past the slide edge and is cut off: needs about ${overflow.need}px` : `text spills out of its filled box: needs about ${overflow.need}px, box has ${overflow.have}px`);
   return notes.length ? ` [${notes.join("; ")}]` : "";
 }
 
@@ -519,8 +523,11 @@ function formatSlideElement(element: SlideElement): string {
       return `- table (id: ${element.id})${role}:\n${rows.join("\n")}`;
     }
     case "image":
-      // NoteCanvas の画像ファイルパス（src）は出さず、説明文だけを渡す。
-      return `- image (id: ${element.id})${role}: [Image: ${element.alt.trim() || "image"}]`;
+      // NoteCanvas の画像ファイルパス（src）は出さず、説明文だけを渡す。画像の無い置き場所は、作る予定の画像か空きかを分けて見せる。
+      if (element.src) return `- image (id: ${element.id})${role}: [Image: ${element.alt.trim() || "image"}]`;
+      return element.pendingImagePrompt?.trim()
+        ? `- image (id: ${element.id})${role}: [Image to generate after the user starts it in the editor: ${clipWithEllipsis(element.pendingImagePrompt.trim(), 200)}]`
+        : `- image (id: ${element.id})${role}: [Empty image slot: blank when presenting]`;
     case "whiteboard":
       return `- whiteboard (id: ${element.id})${role}: [Whiteboard frame: ${element.frameName.trim() || "whiteboard"}]`;
     case "line":

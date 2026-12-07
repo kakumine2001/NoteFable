@@ -76,7 +76,7 @@ const READ_TOOL: ToolDefinition = {
 
 const ATTACHMENTS_TOOL: ToolDefinition = {
   name: "list_chat_attachments",
-  description: "List the files the user has attached in this chat (newest first) with their attachment IDs. Use it when the user wants an image they sent put into a note: then write a line `![caption](attachment:ID)` in the markdown of propose_note_edit or propose_note_create. Only images can be placed in a note. For other files only their extracted text was kept, and the conversation may show only part of it (long files are cut, and files from earlier messages may no longer be shown); call read_file with the attachment ID to read it.",
+  description: "List the files the user has attached in this chat (newest first) with their attachment IDs. Use it when the user wants an image they sent put into a note or a slide: then write a line `![caption](attachment:ID)` in the markdown of propose_note_edit or propose_note_create, or in a slide body of propose_slides_edit or propose_slides_create. Only images can be placed in a page. For other files only their extracted text was kept, and the conversation may show only part of it (long files are cut, and files from earlier messages may no longer be shown); call read_file with the attachment ID to read it.",
   parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
 };
 

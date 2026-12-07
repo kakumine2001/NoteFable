@@ -318,7 +318,7 @@ describe("canvasTextAdapter structured slides read", () => {
                 id: "el_img",
                 type: "image",
                 role: "image",
-                src: "/api/pages/files?key=u1/private-secret.png",
+                src: "/api/pages/files?key=note-files/u1/123e4567-e89b-12d3-a456-426614174000.png&name=private-secret.png",
                 alt: "Architecture diagram",
                 generated: { prompt: "secret prompt" },
               },
@@ -565,7 +565,7 @@ describe("canvasTextAdapter structured slides read", () => {
 describe("canvasTextAdapter slides read formatting and metadata", () => {
   const adapter = canvasTextAdapter("slides");
   const textEl = (id: string, role: string | null, content: unknown[], style?: Record<string, unknown>) => ({
-    id, type: "text", ...(role ? { role } : {}), doc: { type: "doc", content }, ...(style ? { style } : {}),
+    id, type: "text", x: 120, y: 232, w: 1680, h: 600, ...(role ? { role } : {}), doc: { type: "doc", content }, ...(style ? { style } : {}),
   });
 
   it("shows marks, links and code languages as Markdown and escapes literal symbols", () => {
@@ -606,6 +606,24 @@ describe("canvasTextAdapter slides read formatting and metadata", () => {
     expect(result).toContain("## Slide 1 (id: s1, layout: bullets, section: Intro)");
     expect(result).toContain("## Slide 2 (id: s2, layout: blank, section: (unnamed break), transition: fade, background: #0b1f3a)");
     expect(result).toContain("- text (id: t2) [text color #ffffff]: Two");
+  });
+
+  it("tells a pending image from an empty image slot and flags text cut off at the slide edge", () => {
+    const result = adapter.read(page("slides", {
+      data: {
+        format: 1, theme: { id: "simple", mode: "light" },
+        slides: [{
+          id: "s1", layout: "imageText", elements: [
+            { id: "i1", type: "image", role: "image", x: 1000, y: 200, w: 700, h: 600, src: "", alt: "", pendingImagePrompt: "A lighthouse at dusk" },
+            { id: "i2", type: "image", x: 100, y: 900, w: 100, h: 100, src: "", alt: "" },
+            { ...textEl("long", "body", Array.from({ length: 30 }, (_, i) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${i}` }] }))), y: 700, h: 300 },
+          ],
+        }],
+      },
+    }));
+    expect(result).toContain("- image (id: i1) [role: image]: [Image to generate after the user starts it in the editor: A lighthouse at dusk]");
+    expect(result).toContain("- image (id: i2): [Empty image slot: blank when presenting]");
+    expect(result).toMatch(/- text \(id: long\) \[role: body\] \[text runs past the slide edge and is cut off: needs about \d+px\]/);
   });
 
   it("clips long speaker notes on a deck that does not fit so later slides stay readable", () => {

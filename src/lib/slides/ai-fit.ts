@@ -283,26 +283,26 @@ export function overflowProblems(before: Slide | null, after: Slide): SlideFitPr
   const prior = new Map((before?.elements ?? []).map((el) => [el.id, el]));
   const problems: SlideFitProblem[] = [];
   for (const el of after.elements) {
-    if (el.type !== "text" || isRichDocEmpty(el.doc)) continue;
+    if (el.type !== "text") continue;
     const old = prior.get(el.id);
     if (old?.type === "text" && old.x === el.x && old.y === el.y && old.w === el.w && old.h === el.h && sameJson(old.style, el.style) && sameJson(old.doc, el.doc)) continue;
-    const { requiredHeight, innerHeight } = measureRichDocHeight(el.doc, el);
-    const box = contentBox(el);
-    const offSlide = box.y < -2 || box.y + box.h > SLIDE_HEIGHT + 2;
-    const spills = !el.autoHeight && requiredHeight > innerHeight * FIT_TOLERANCE;
-    if (offSlide || (spills && el.fill)) {
-      const have = el.autoHeight ? Math.max(0, Math.floor(SLIDE_HEIGHT - el.y - 24)) : Math.floor(innerHeight);
-      problems.push({ kind: "overflow", id: el.id, role: el.role, need: Math.ceil(requiredHeight), have });
-    }
+    const overflow = textOverflow(el);
+    if (overflow) problems.push({ kind: "overflow", id: el.id, role: el.role, need: overflow.need, have: overflow.have });
   }
   return problems;
 }
 
-// 枠より文字が高い（read_note で知らせる。重ならず切れもしなければ編集は断らない）。
-export function textOverflow(el: TextElement): { need: number; have: number } | null {
-  if (el.autoHeight || isRichDocEmpty(el.doc)) return null;
+// 見えて困るあふれ：スライドの端で切れる文字と、塗りのある枠からはみ出す文字（read_note でも知らせる）。
+// 枠の下の空いた所へ少しはみ出すだけの文字は見えるので数えない。
+export function textOverflow(el: TextElement): { need: number; have: number; cut: boolean } | null {
+  if (isRichDocEmpty(el.doc)) return null;
   const { requiredHeight, innerHeight } = measureRichDocHeight(el.doc, el);
-  return requiredHeight > innerHeight * FIT_TOLERANCE ? { need: Math.ceil(requiredHeight), have: Math.floor(innerHeight) } : null;
+  const box = contentBox(el);
+  const cut = box.y < -2 || box.y + box.h > SLIDE_HEIGHT + 2;
+  const spills = !el.autoHeight && requiredHeight > innerHeight * FIT_TOLERANCE;
+  if (!cut && !(spills && el.fill)) return null;
+  const have = el.autoHeight ? Math.max(0, Math.floor(SLIDE_HEIGHT - el.y - 24)) : Math.floor(innerHeight);
+  return { need: Math.ceil(requiredHeight), have, cut };
 }
 
 // after で重なる中身のある要素の組のうち、before では重なっていなかった組（新しい要素はいつも数える）。
