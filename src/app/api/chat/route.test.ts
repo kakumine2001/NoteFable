@@ -729,7 +729,7 @@ describe("chats inside a project", () => {
     expect(prompt).not.toContain("Project instructions");
     expect(prompt).not.toContain("SECRET-BODY");
     expect(events.some((event) => typeof event !== "string")).toBe(false);
-    expect(console.error).toHaveBeenCalledWith("Failed to load project context", expect.any(String));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('"evt":"chat.project_context_unavailable"'));
     const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
     expect(saved.content).toBe("回答");
     expect(saved.activity).toBeUndefined();

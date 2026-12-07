@@ -355,7 +355,7 @@ async function saveGeneratedTitle({
   try {
     const generated = await generateChatTitle({ provider, model, message, userId });
     if (!generated?.title && !generated?.icon) {
-      console.error("Chat title response had no text; keeping the placeholder.");
+      logHarness("chat.title_empty", { provider });
       return;
     }
     if (generated.title) await prisma.session.updateMany({
@@ -365,7 +365,8 @@ async function saveGeneratedTitle({
     // タイトルの保存で更新日時が進むので、アイコンはその後に書く。
     if (generated.icon) await saveGeneratedIcon(sessionId, userId, generated.icon);
   } catch (error) {
-    console.error("Failed to generate chat title", getErrorMessage(error));
+    // 仮タイトルは最初の発言から作るので、Prisma の例外文（問い合わせの引数を含む）は書かない。
+    logHarness("chat.title_failed", { provider, ...safeErrorFields(error) }, "error");
   }
 }
 
@@ -597,7 +598,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     try {
       projectContext = await loadProjectContext(user.id, session.projectId);
     } catch (error) {
-      console.error("Failed to load project context", getErrorMessage(error));
+      logHarness("chat.project_context_unavailable", safeErrorFields(error), "error");
     }
   } else if (contextNote?.projectId) {
     // ページの AI パネル（とそこで始めた会話）では、ページが属するプロジェクトの共通指示だけを渡す（ページ・ファイルの本文は渡さない）。
@@ -755,7 +756,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       .map((item) => item.id);
     attachedNotes = await loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds);
   } catch (error) {
-    console.error("Failed to load attached notes", getErrorMessage(error));
+    logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
   }
 
   // 新規作成、または空の "New chat" に最初の発言が来たときだけ AI タイトルを作る。
@@ -1338,7 +1339,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         // 本文・タイトル・ツールの引数は書かない（数・ID・列挙値だけ）。
         logHarness("chat.answer", {
           sessionId: session.id, messageId: answerId, provider: modelOption.provider, model, upstreamModel, effort: reasoning,
-          panel: Boolean(noteId), outcome, requests: stats.requests, retries: stats.retries, webSearches: stats.webSearches,
+          panel: Boolean(noteId), outcome, compactionRestored: restored.items.length > 0, requests: stats.requests, retries: stats.retries, webSearches: stats.webSearches,
           toolCalls: stats.tools, usage: stats.usage, requestIds: stats.requestIds,
           delivered, proposals: proposalIds.length, textChars: assistantText.length,
           ttftMs: thinkingMs, totalMs: Date.now() - requestedAt.getTime(),
