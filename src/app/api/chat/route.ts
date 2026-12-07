@@ -29,7 +29,7 @@ import { generateChatTitle } from "@/lib/chat-title";
 import { buildAnthropicRequest, createAnthropicStream } from "@/lib/anthropic-messages";
 import { restoreCompaction, serializeCompaction } from "@/lib/chat-compaction";
 import { createResponsesToolStream, toResponsesTools } from "@/lib/responses-tool-loop";
-import { ANSWER_DEADLINE_MS, MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_REQUEST } from "@/lib/chat-tools";
+import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS, MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_REQUEST, STOP_DRAIN_GRACE_MS } from "@/lib/chat-tools";
 import {
   getModelOption,
   normalizeModel,
@@ -433,7 +433,10 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   // チャット送信の中心 API。
   // ここで添付検証、セッション所有者確認、履歴保存、上流 AI ストリームの中継をまとめて行う。
   // 回答の期限はリクエストの受け付けから数える（添付の準備にかかった時間も関数の実行時間に入るため）。
-  const deadlineAt = Date.now() + ANSWER_DEADLINE_MS;
+  const startedAt = Date.now();
+  const deadlineAt = startedAt + ANSWER_DEADLINE_MS;
+  // 止められたあとに、実行中の提案のツールを待つ最後の時刻（関数の上限までに保存とタイトルの分を残す）。
+  const drainCutoffAt = startedAt + DRAIN_CUTOFF_MS;
   // 今日の日付・今の時刻と、利用者の時間帯（Vercel が IP から付ける）と画面の言語。
   const requestedAt = new Date();
   const zone = resolveTimeZone(request.headers.get("x-vercel-ip-timezone"));
@@ -1017,19 +1020,47 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         deadlineReached = true;
         stop.abort();
       }, Math.max(0, deadlineAt - Date.now()));
-      // 読み手がいなくなったあとの書き込みは捨てる（閉じたストリームへの書き込みで保存処理まで止まらないように）。
+      // 止められたあと（停止・期限・切断）に、実行中の提案のツールを待つ上限。期限のときは drainCutoffAt まで、停止・切断のときは
+      // STOP_DRAIN_GRACE_MS だけ待つ（停止がすぐ効くように）。過ぎたら上流の読み取りを打ち切り、あるものを保存する（関数の上限までに
+      // 保存を必ず終える）。提案のツールにも toolCutoff で知らせ、誰にも届かない提案を新しく保存・適用させない。
+      const toolCutoff = new AbortController();
+      let drainCut = false;
+      let drainTimer: ReturnType<typeof setTimeout> | undefined;
+      const startDrainTimer = () => {
+        const until = deadlineReached ? drainCutoffAt : Math.min(Date.now() + STOP_DRAIN_GRACE_MS, drainCutoffAt);
+        drainTimer = setTimeout(() => {
+          drainCut = true;
+          toolCutoff.abort();
+          // 待っている読み取りを終わらせる（ツールのループのストリームを取り消す）。
+          void reader?.cancel().catch(() => {});
+        }, Math.max(0, until - Date.now()));
+      };
+      // 読み終えたら（保存に入る前に）呼ぶ。保存の途中で打ち切りが起きないようにする。
+      const endDrainTimer = () => {
+        stop.signal.removeEventListener("abort", startDrainTimer);
+        clearTimeout(drainTimer);
+      };
+      if (stop.signal.aborted) startDrainTimer();
+      else stop.signal.addEventListener("abort", startDrainTimer, { once: true });
+      // 読み手がいなくなったあとの書き込みは捨てる（閉じたストリームへの書き込みで保存処理まで止まらないように）。届いたら true。
       const emit = (chunk: string) => {
-        try { controller.enqueue(encoder.encode(chunk)); } catch { /* 読み手がいない */ }
+        try {
+          controller.enqueue(encoder.encode(chunk));
+          return true;
+        } catch {
+          // 読み手がいない
+          return false;
+        }
       };
       const close = () => {
         try { controller.close(); } catch { /* すでに閉じている */ }
       };
-      // 本文の差分を画面へ流し、保存する本文にも足す。
+      // 本文の差分を画面へ流し、保存する本文にも足す。画面へ流せなかった分は、見えていないので保存も数えもしない。
       const forwardText = (delta: string) => {
         if (!delta) return;
         thinkingMs ??= Date.now() - streamStartedAt;
+        if (!emit(encodeTextStreamEvent(delta))) return;
         assistantText += delta;
-        emit(encodeTextStreamEvent(delta));
         if (delta.trim()) delivered = true;
       };
       // ほかのサイトの画像はリンクにしてから流す（iOS と保存済みの本文も、表示しただけで外へ送らないように）。
@@ -1088,6 +1119,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
               const run = await runPageTool(name, args, {
                 userId: user.id, sessionId: session.id, excludeMessageIds: replacedIds, autoApply, panelPageId: noteId ?? undefined, vision: modelOption.supportsImageInput,
                 ...(focusSelection ? { focusSelection } : {}),
+                signal: toolCutoff.signal,
               });
               for (const event of run.events ?? []) {
                 const { id, type, pageId, status } = event as { id?: unknown; type?: unknown; pageId?: unknown; status?: unknown };
@@ -1232,8 +1264,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
             const activity = parseActivityEvent(JSON.parse(payload));
             if (activity) {
               activitySteps = applyActivityEvent(activitySteps, activity);
-              emit(encodeActivityStreamEvent(activity));
-              if (activity.type === "proposal" || activity.type === "create_proposal") delivered = true;
+              const sent = emit(encodeActivityStreamEvent(activity));
+              if (sent && (activity.type === "proposal" || activity.type === "create_proposal")) delivered = true;
             }
             const citation = getWebCitation(payload);
             if (citation) webCitations.set(citation.url, citation.title);
@@ -1248,7 +1280,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         };
 
         // 止められたあと（停止・期限・切断）の読み残し。本文は足さず、ツールの途中経過と提案だけを流す。
-        // 実行中だった提案のツール（propose_* など）は止めずに最後まで実行されるので、ループが閉じるまで読み切り、
+        // 実行中だった提案のツール（propose_* など）は止めずに実行させるので、ループが閉じるまで（待つ上限まで）読み、
         // できた提案を画面へ届けて回答に紐付ける（読み切らずに保存すると、提案だけが回答なしで残る）。
         const forwardToolActivity = (data: string[]) => {
           for (const payload of data) {
@@ -1259,8 +1291,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
             const activity = parseActivityEvent(event as Parameters<typeof parseActivityEvent>[0]);
             if (!activity) continue;
             activitySteps = applyActivityEvent(activitySteps, activity);
-            emit(encodeActivityStreamEvent(activity));
-            if (activity.type === "proposal" || activity.type === "create_proposal") delivered = true;
+            const sent = emit(encodeActivityStreamEvent(activity));
+            if (sent && (activity.type === "proposal" || activity.type === "create_proposal")) delivered = true;
           }
         };
         const drainAfterStop = async (first: Uint8Array | undefined) => {
@@ -1317,6 +1349,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         // 読み終えたので、保存の途中で期限や停止による打ち切りが起きないようにする。
         clearTimeout(deadlineTimer);
         clearInterval(stopPoll);
+        endDrainTimer();
         forwardText(formatWebCitations(webCitations));
 
         // ユーザーに実際に流した本文だけをアシスタント発言として保存する。
@@ -1330,13 +1363,15 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       } catch (error) {
         // 異常出力を検出したら上流の読み取りも止める。
         await reader?.cancel().catch(() => {});
+        endDrainTimer();
         if (answerSaved) {
           logHarness("chat.after_save_failed", safeErrorFields(error), "error");
           close();
           return;
         }
         // 画像の書き方を決めるために待っていた末尾も、届いた本文として流して残す（閉じていない書き方はリンク側に倒してある）。
-        forwardText(imageGuard.finish());
+        // 停止・切断のあとは流さない（停止のあとに本文を足さない。利用者に見えなかった末尾は保存も数えもしない）。期限は読み手がいるので流す。
+        if (!stop.signal.aborted || deadlineReached) forwardText(imageGuard.finish());
         if (userStopped) {
           outcome = "stopped";
           // 利用者が「停止」を押した：届いた分だけを回答として残す。失敗ではないので、エラー文は足さない。
@@ -1386,10 +1421,13 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
           panel: Boolean(noteId), outcome, compactionRestored: restored.items.length > 0, requests: stats.requests, retries: stats.retries, webSearches: stats.webSearches,
           toolCalls: stats.tools, usage: stats.usage, requestIds: stats.requestIds,
           delivered, proposals: proposalIds.length, textChars: assistantText.length,
+          // 止められたあと、実行中の提案のツールを待つ上限で打ち切ったか（そのあとに終わった提案は回答に付かない）。
+          ...(drainCut ? { drainCut: true } : {}),
           ttftMs: thinkingMs, totalMs: Date.now() - requestedAt.getTime(),
         }, outcome.startsWith("failed") || outcome === "save_failed" || outcome === "deadline" ? "error" : "info");
         clearInterval(stopPoll);
         clearTimeout(deadlineTimer);
+        endDrainTimer();
         reader?.releaseLock();
       }
     },

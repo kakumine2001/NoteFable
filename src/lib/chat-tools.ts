@@ -29,6 +29,12 @@ export const READ_TOOL_TIMEOUT_MS = 30_000;
 export const MAX_ROUND_RETRIES = 2;
 // 回答の期限（リクエストの開始から）。関数の上限（maxDuration = 300 秒）より前に終え、保存とタイトルの分を残す。
 export const ANSWER_DEADLINE_MS = 270_000;
+// 止められたあと（停止・期限・切断）に、実行中の提案のツールの終わりを待つのをやめる時刻（リクエストの開始から）。
+// 過ぎたら読むのをやめて、あるものを保存する。関数の上限（maxDuration = 300 秒）まで、保存とタイトルの分を必ず残す。
+export const SAVE_RESERVE_MS = 20_000;
+export const DRAIN_CUTOFF_MS = 300_000 - SAVE_RESERVE_MS;
+// 停止・切断のあとに、実行中の提案のツールを待つ上限（停止がすぐ効くように。Web は停止から 8 秒で自分から切る）。
+export const STOP_DRAIN_GRACE_MS = 5_000;
 // 期限までの残りがこれより短くなったら、新しいツールのラウンドを始めず、ツールなしのまとめに入る。
 export const WRAP_UP_MARGIN_MS = 60_000;
 // Web 検索の回数の上限。1 回の要求ごと（Claude の max_uses・OpenAI の max_tool_calls）と、1 回の回答の合計
@@ -107,8 +113,8 @@ export function withBudgetNote(runs: ToolRun[], { round, wrapUp }: { round: numb
 }
 
 // 読むだけのツール。並列に実行し、時間切れと「停止」で待つのをやめる。
-// それ以外（propose_* など、提案を作るツール）は 1 つずつ順に実行し、時間切れにせず、実行中なら停止でも最後まで待つ
-// （作った提案が必ず回答とカードに届くように）。
+// それ以外（propose_* など、提案を作るツール）は 1 つずつ順に実行し、時間切れにせず、実行中なら停止でも待つ
+// （作った提案が回答とカードに届くように）。待つ上限は chat route が決め、過ぎたら提案のツールも新しく保存・適用しない。
 export function isReadOnlyTool(name: string) {
   return /^(?:search_|list_|read_|preview_)/.test(name);
 }
