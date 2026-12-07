@@ -315,8 +315,9 @@ export type DeckReplyParse = {
 };
 
 // 全部の返事を大綱に合わせて読む。題名（と本文が要点をなぞる度合い）で順序を保って対応を取り、確かな対応の間は数が同じときだけ位置で
-// 組む（ずれたまま題名と本文を組まない）。大綱に無い塊は捨て、読めなかった枚は要点で埋める。読めた枚が 6 割未満なら null。
-export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { generateImages?: boolean }): DeckReplyParse | null {
+// 組む（ずれたまま題名と本文を組まない）。大綱に無い塊は捨て、読めなかった枚は要点で埋める。
+// 読めた枚が minShare（既定 6 割）未満なら null（読めなかった枚を書き直してもらってから判断するときは 0 を渡す）。
+export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { generateImages?: boolean; minShare?: number }): DeckReplyParse | null {
   const { blocks, ended } = deckBlocks(raw);
   const planned = outline.slides.slice(0, MAX_OUTLINE_SLIDES);
   if (!blocks.length || !planned.length) return null;
@@ -374,7 +375,7 @@ export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { 
     }
   }
 
-  if (pairs.size < Math.ceil(planned.length * MIN_PARSED_SHARE)) return null;
+  if (pairs.size < Math.ceil(planned.length * (options?.minShare ?? MIN_PARSED_SHARE))) return null;
   const keepImages = options?.generateImages === true;
   const missing: number[] = [];
   const slides = planned.map((slide, index): DeckReplySlide => {
@@ -395,6 +396,18 @@ export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { 
 
 function range(from: number, to: number) {
   return Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
+}
+
+// 返事から 1 枚も読めなかったときの、全部を大綱の要点だけで埋めた形（書き直しの前の出発点）。
+export function outlineDrafts(outline: SlidesOutline, ended = false): DeckReplyParse {
+  const planned = outline.slides.slice(0, MAX_OUTLINE_SLIDES);
+  return {
+    slides: planned.map((slide) => ({ title: slide.title, body: slide.points.map((point) => `- ${point}`).join("\n"), notes: "" })),
+    missing: planned.map((_, index) => index),
+    extra: 0,
+    blocks: 0,
+    ended,
+  };
 }
 
 // 読めなかった枚だけを書いてもらうときの大綱（同じ指示・同じ形式で、その枚だけ）。

@@ -124,17 +124,54 @@ describe("POST /api/pages/slides/deck", () => {
     expect(mocks.refund).toHaveBeenCalledTimes(1);
   });
 
+  // 2 枚の大綱で 1 枚しか読めず、読めなかった枚の書き直しも失敗したとき（6 割に届かない）。
+  const thenRepairFails = (text: string, cutOff = false) => () => mocks.generate.mockResolvedValueOnce({ text, cutOff }).mockRejectedValueOnce(new Error("busy"));
   it.each([
     ["an upstream error", () => mocks.generate.mockRejectedValue(new Error("boom"))],
-    ["a reply cut off by the output limit with too little left", () => mocks.generate.mockResolvedValue({ text: REPLY.slice(0, REPLY.indexOf("@@@SLIDE 暗反应") + 20), cutOff: true })],
-    ["a reply without the end marker", () => mocks.generate.mockResolvedValue({ text: REPLY.replace("@@@END", ""), cutOff: false })],
-    ["a reply with a slide missing", () => mocks.generate.mockResolvedValue({ text: "@@@SLIDE 光反应\n@@@BODY\nx\n@@@END", cutOff: false })],
+    ["a reply cut off by the output limit with too little left", thenRepairFails(REPLY.slice(0, REPLY.indexOf("@@@SLIDE 暗反应") + 20), true)],
+    ["a reply without the end marker", thenRepairFails(REPLY.replace("@@@END", ""))],
+    ["a reply with a slide missing", thenRepairFails("@@@SLIDE 光反应\n@@@BODY\nx\n@@@END")],
+    ["a reply with no slides at all", thenRepairFails("Sorry, I cannot help with that.")],
   ])("refunds after %s", async (_name, arrange) => {
     arrange();
     const response = await post(topicBody);
     expect([response.status, (await response.json()).error]).toEqual([502, "Could not generate slides. Try again."]);
     expect(mocks.refund).toHaveBeenCalledWith(ticket);
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("rewrites the unreadable slides once before giving up on a mostly unreadable reply", async () => {
+    mocks.generate
+      .mockResolvedValueOnce({ text: "Sorry, here it is:\n@@@SLIDE 光反应\n@@@BODY\n- 类囊体\n@@@END", cutOff: false })
+      .mockResolvedValueOnce({ text: "@@@SLIDE 暗反应\n@@@BODY\n- 基质与卡尔文循环\n@@@END", cutOff: false });
+    const response = await post(topicBody);
+    expect(response.status).toBe(201);
+    expect(await response.json()).not.toHaveProperty("partial");
+    expect(mocks.generate.mock.calls[1][0].input).toContain("<outline>\n# 光合作用\n## 暗反应\n- 基质\n</outline>");
+    expect(JSON.stringify(mocks.create.mock.calls[0][2].data.slides[2])).toContain("卡尔文循环");
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it("asks for the whole outline again when no slide could be read", async () => {
+    mocks.generate.mockResolvedValueOnce({ text: "I will write the slides now.", cutOff: false }).mockResolvedValueOnce({ text: REPLY, cutOff: false });
+    expect((await post(topicBody)).status).toBe(201);
+    expect(mocks.generate.mock.calls[1][0].input).toContain("<outline>\n# 光合作用\n## 光反应\n- 类囊体\n## 暗反应\n- 基质\n</outline>");
+  });
+
+  it("does not ask again when the function has too little time left", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // 最初の生成で 260 秒経った：残り 300 − 260 − 30 秒では書き直しを待てない。
+      mocks.generate.mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 260_000);
+        return { text: "@@@SLIDE 光反应\n@@@BODY\nx\n@@@END", cutOff: false };
+      });
+      expect((await post(topicBody)).status).toBe(502);
+      expect(mocks.generate).toHaveBeenCalledTimes(1);
+      expect(mocks.refund).toHaveBeenCalledWith(ticket);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe("salvaging a long deck", () => {
@@ -188,10 +225,10 @@ describe("POST /api/pages/slides/deck", () => {
 
   it("logs why a reply could not be parsed with counts only, never the reply text", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.generate.mockResolvedValue({ text: "@@@SLIDE 光反应\n@@@BODY\nSECRET\n@@@END", cutOff: false });
-    await post(topicBody);
+    mocks.generate.mockResolvedValueOnce({ text: "@@@SLIDE 光反应\n@@@BODY\nSECRET\n@@@END", cutOff: false }).mockRejectedValueOnce(new Error("busy"));
+    expect((await post(topicBody)).status).toBe(502);
     const line = String(warn.mock.calls.find(([value]) => String(value).includes("deck_parse.failed"))?.[0]);
-    expect(JSON.parse(line)).toMatchObject({ evt: "deck_parse.failed", code: "too_few_slides", counts: { slides: 1, outlineSlides: expect.any(Number), replyChars: expect.any(Number) } });
+    expect(JSON.parse(line)).toMatchObject({ evt: "deck_parse.failed", code: "too_few_slides", counts: { slides: 1, blocks: 1, outlineSlides: 2, missing: 1, repaired: 0, drafts: 1, replyChars: expect.any(Number) } });
     expect(line).not.toContain("SECRET");
     expect(line).not.toContain("光反应");
     warn.mockRestore();

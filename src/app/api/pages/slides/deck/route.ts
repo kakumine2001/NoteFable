@@ -15,7 +15,7 @@ import { logPageAiEvent } from "@/lib/page-ai/observability";
 import { aiRequestPageId, findRequestedPage, isDuplicateCreate } from "@/lib/page-ai/one-shot";
 import { prisma } from "@/lib/prisma";
 import { buildAiDeck, pendingSlideImageTasks } from "@/lib/slides/ai-build";
-import { deckInput, deckInstructions, deckReplyShape, missingSlidesOutline, parseDeckReply } from "@/lib/slides/ai-prompt";
+import { deckInput, deckInstructions, deckReplyShape, MIN_PARSED_SHARE, missingSlidesOutline, outlineDrafts, parseDeckReply } from "@/lib/slides/ai-prompt";
 import { generateSlidesReply, readSlidesMaterial, readSlidesRequest, SLIDES_FAILED, slidesModel } from "@/lib/slides/ai-server";
 import { parseOutline, type SlidesOutline } from "@/lib/slides/ai-wizard";
 import { normalizeDeck } from "@/lib/slides/model";
@@ -95,17 +95,12 @@ export async function POST(request: Request) {
       ...(timeoutMs ? { timeoutMs } : {}),
     });
     const reply = await writeSlides(outline);
-    // 大綱に合わせて読む（表紙などの余りは捨て、切れた返事は完全な枚だけを使う）。読めた枚が 6 割未満なら失敗。
-    const parsed = reply === null ? null : parseDeckReply(reply.text, outline, { generateImages });
-    if (!parsed) {
-      // 返答の形が崩れた：モデル・長さ・印の数だけを残す（返答の文字は残さない）。
-      if (reply !== null) {
-        const shape = deckReplyShape(reply.text);
-        logPageAiEvent({ evt: "deck_parse.failed", model: model.id, code: reply.cutOff ? "cut_off" : shape.ended ? "too_few_slides" : "no_end_marker", counts: { replyChars: reply.text.length, slides: shape.slides, outlineSlides: outline.slides.length } });
-      }
+    if (reply === null) {
       await refundUsage(ticket);
       return NextResponse.json({ error: SLIDES_FAILED }, { status: 502 });
     }
+    // 大綱に合わせて読む（表紙などの余りは捨て、切れた返事は完全な枚だけを使う）。1 枚も読めなければ全部が下書き。
+    const parsed = parseDeckReply(reply.text, outline, { generateImages, minShare: 0 }) ?? outlineDrafts(outline, deckReplyShape(reply.text).ended);
 
     // 読めなかった枚だけを、時間が残っていればもう 1 回書いてもらう。書けなかった枚は大綱の要点だけの下書きのまま（partial）。
     const slides = [...parsed.slides];
@@ -115,7 +110,7 @@ export async function POST(request: Request) {
       if (timeoutMs >= REPAIR_MIN_MS) {
         const missingOutline = missingSlidesOutline(outline, parsed.missing);
         const retry = await writeSlides(missingOutline, timeoutMs);
-        const fixed = retry === null ? null : parseDeckReply(retry.text, missingOutline, { generateImages });
+        const fixed = retry === null ? null : parseDeckReply(retry.text, missingOutline, { generateImages, minShare: 0 });
         if (fixed) {
           const stillMissing = new Set(fixed.missing);
           parsed.missing.forEach((index, k) => {
@@ -127,13 +122,15 @@ export async function POST(request: Request) {
       }
     }
     const drafts = parsed.missing.length - repaired;
-    if (parsed.missing.length || parsed.extra || !parsed.ended) {
-      logPageAiEvent({
-        evt: "deck_parse.salvaged", model: model.id,
-        code: !parsed.ended ? (reply?.cutOff ? "cut_off" : "no_end_marker") : parsed.missing.length ? "missing_slides" : "extra_blocks",
-        counts: { replyChars: reply?.text.length ?? 0, blocks: parsed.blocks, outlineSlides: outline.slides.length, missing: parsed.missing.length, extra: parsed.extra, repaired, drafts },
-      });
+    // 返答の形の数だけを残す（返答の文字は残さない）。読めた枚（書き直しを含む）が 6 割未満なら失敗にして戻す。
+    const counts = { replyChars: reply.text.length, slides: deckReplyShape(reply.text).slides, blocks: parsed.blocks, outlineSlides: slides.length, missing: parsed.missing.length, extra: parsed.extra, repaired, drafts };
+    const code = reply.cutOff ? "cut_off" : !parsed.blocks ? "no_slides" : !parsed.ended ? "no_end_marker" : parsed.missing.length ? "too_few_slides" : "extra_blocks";
+    if (slides.length - drafts < Math.ceil(slides.length * MIN_PARSED_SHARE)) {
+      logPageAiEvent({ evt: "deck_parse.failed", model: model.id, code, counts });
+      await refundUsage(ticket);
+      return NextResponse.json({ error: SLIDES_FAILED }, { status: 502 });
     }
+    if (parsed.missing.length || parsed.extra || !parsed.ended) logPageAiEvent({ evt: "deck_parse.salvaged", model: model.id, code, counts });
 
     const { deck, truncatedSlides } = buildAiDeck({ title: outline.title, slides, theme: options.theme });
     const imageTasks = generateImages ? pendingSlideImageTasks(deck) : [];

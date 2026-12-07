@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deckInput, deckInstructions, missingSlidesOutline, outlineInput, outlineInstructions, parseDeckReply, parseOutlineReply } from "./ai-prompt";
+import { deckInput, deckInstructions, missingSlidesOutline, outlineDrafts, outlineInput, outlineInstructions, parseDeckReply, parseOutlineReply } from "./ai-prompt";
 import { DEFAULT_SLIDES_OPTIONS, parseOutline, type SlidesOutline } from "./ai-wizard";
 
 const outline: SlidesOutline = { title: "Deck", slides: [{ title: "One", points: ["a", "b"] }, { title: "Two", points: [] }] };
@@ -253,6 +253,15 @@ describe("parseDeckReply salvage and alignment", () => {
     expect(parseDeckReply(raw, planned)).toBeNull();
     const six = `${planned.slides.slice(0, 6).map((slide) => block(slide.title, "- x")).join("\n")}\n@@@END`;
     expect(parseDeckReply(six, planned)?.missing).toEqual([6, 7, 8, 9]);
+    // 書き直しを頼んでから判断するときは、読めた枚が少なくても読めた分を返す。
+    expect(parseDeckReply(raw, planned, { minShare: 0 })).toMatchObject({ missing: [5, 6, 7, 8, 9], blocks: 5, ended: true });
+  });
+
+  it("fills every slide from the outline points when nothing could be read", () => {
+    expect(outlineDrafts(topics(2), true)).toEqual({
+      slides: [{ title: "Topic 1", body: "- point 1a\n- point 1b", notes: "" }, { title: "Topic 2", body: "- point 2a\n- point 2b", notes: "" }],
+      missing: [0, 1], extra: 0, blocks: 0, ended: true,
+    });
   });
 
   it("builds the outline for the missing slides only", () => {
