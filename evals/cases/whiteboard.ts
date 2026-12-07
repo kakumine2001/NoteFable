@@ -1,4 +1,4 @@
-import { makeNotePage, makeWhiteboardPage } from "../harness/fixtures";
+import { findWhiteboardElementIdByText, makeNotePage, makeWhiteboardPage } from "../harness/fixtures";
 import type { EvalCase } from "../harness/types";
 
 // ホワイトボード系のゴールデン評価ケース 3 件。
@@ -24,6 +24,23 @@ const NULL_WB_OP = {
 function wbOp(op: string, fields: Record<string, unknown>) {
   return { ...NULL_WB_OP, op, ...fields };
 }
+
+// 色名を含まない中立かつシャッフル順の ID を使い、readWhiteboard が色を返さない現状のギャップを隠さない。
+const WB_RETRO_PAGE = makeWhiteboardPage({
+  id: "wb-retro",
+  title: "Sprint Retro",
+  version: 2,
+  items: [
+    { id: "wb-n3", ref: "r1", type: "stickynote", text: "Flaky CI runner", color: "red", frameRef: null },
+    { id: "wb-n1", ref: "b1", type: "stickynote", text: "Fast onboarding", color: "blue", frameRef: null },
+    { id: "wb-n4", ref: "r2", type: "stickynote", text: "Slow deploy queue", color: "red", frameRef: null },
+    { id: "wb-n2", ref: "y1", type: "stickynote", text: "Pair on migrations", color: "yellow", frameRef: null },
+  ],
+});
+const RETRO_RED_1 = findWhiteboardElementIdByText(WB_RETRO_PAGE, "Flaky CI runner");
+const RETRO_BLUE_1 = findWhiteboardElementIdByText(WB_RETRO_PAGE, "Fast onboarding");
+const RETRO_RED_2 = findWhiteboardElementIdByText(WB_RETRO_PAGE, "Slow deploy queue");
+const RETRO_YELLOW_1 = findWhiteboardElementIdByText(WB_RETRO_PAGE, "Pair on migrations");
 
 export const WHITEBOARD_CASES: EvalCase[] = [
   {
@@ -58,10 +75,16 @@ export const WHITEBOARD_CASES: EvalCase[] = [
         min: 1,
         max: 1,
         pageId: "wb-arch",
-        opsInclude: ["add_element", "connect"],
         opsExclude: ["delete", "delete_elements"],
         untouchedIds: ["wb-client", "wb-db"],
         textIncludes: ["Add rate limiting"],
+        // 提案シーン上で、黄色の stickynote 要素が実際に作られ wb-api と矢印で結ばれていること。
+        whiteboardElements: [
+          { textIncludes: "Add rate limiting", type: "stickynote", color: "yellow" },
+        ],
+        whiteboardConnections: [
+          { fromText: "Add rate limiting", toId: "wb-api" },
+        ],
       },
       { type: "max_rounds", n: 4 },
       { type: "engine_valid" },
@@ -113,20 +136,8 @@ export const WHITEBOARD_CASES: EvalCase[] = [
     category: "whiteboard",
     description: "Recolour only the red sticky notes to green while keeping blue and yellow notes untouched.",
     knownIssue:
-      "On current main, readWhiteboard omits strokeColor and backgroundColor from read_note output, so live models cannot tell which sticky notes are red.",
-    pages: [
-      makeWhiteboardPage({
-        id: "wb-retro",
-        title: "Sprint Retro",
-        version: 2,
-        items: [
-          { id: "wb-red-1", ref: "r1", type: "stickynote", text: "Flaky CI runner", color: "red", frameRef: null },
-          { id: "wb-blue-1", ref: "b1", type: "stickynote", text: "Fast onboarding", color: "blue", frameRef: null },
-          { id: "wb-red-2", ref: "r2", type: "stickynote", text: "Slow deploy queue", color: "red", frameRef: null },
-          { id: "wb-yellow-1", ref: "y1", type: "stickynote", text: "Pair on migrations", color: "yellow", frameRef: null },
-        ],
-      }),
-    ],
+      "On current main, readWhiteboard omits strokeColor and backgroundColor from read_note output, so with neutral element IDs live models cannot tell which sticky notes are red.",
+    pages: [WB_RETRO_PAGE],
     panelPageId: "wb-retro",
     message: "Make the red sticky notes green and leave all other sticky notes unchanged.",
     checks: [
@@ -141,10 +152,10 @@ export const WHITEBOARD_CASES: EvalCase[] = [
         pageId: "wb-retro",
         opsInclude: ["update_element"],
         opsExclude: ["delete", "delete_elements"],
-        untouchedIds: ["wb-blue-1", "wb-yellow-1"],
+        untouchedIds: [RETRO_BLUE_1, RETRO_YELLOW_1],
         whiteboardColors: {
-          "wb-red-1": "green",
-          "wb-red-2": "green",
+          [RETRO_RED_1]: "green",
+          [RETRO_RED_2]: "green",
         },
       },
       { type: "max_rounds", n: 4 },
@@ -167,8 +178,8 @@ export const WHITEBOARD_CASES: EvalCase[] = [
                 version: 2,
                 title: null,
                 operations: [
-                  wbOp("update_element", { elementId: "wb-red-1", color: "green" }),
-                  wbOp("update_element", { elementId: "wb-red-2", color: "green" }),
+                  wbOp("update_element", { elementId: RETRO_RED_1, color: "green" }),
+                  wbOp("update_element", { elementId: RETRO_RED_2, color: "green" }),
                 ],
               },
             },
@@ -211,7 +222,23 @@ export const WHITEBOARD_CASES: EvalCase[] = [
         kind: "create",
         min: 1,
         max: 1,
-        textIncludes: ["Supervised Learning", "Unsupervised Learning", "Regression", "Clustering"],
+        titleMatches: "Machine Learning Mind Map",
+        textIncludes: [
+          "Supervised Learning",
+          "Unsupervised Learning",
+          "Regression",
+          "Classification",
+          "Clustering",
+          "Dimensionality Reduction",
+        ],
+        // 提案シーン上で親子ノードが実際に線で繋がり、2 つの大枝が共通ルートに接続されていること。
+        whiteboardConnections: [
+          { fromText: "Supervised Learning", toText: "Regression" },
+          { fromText: "Supervised Learning", toText: "Classification" },
+          { fromText: "Unsupervised Learning", toText: "Clustering" },
+          { fromText: "Unsupervised Learning", toText: "Dimensionality Reduction" },
+        ],
+        whiteboardSharedConnector: ["Supervised Learning", "Unsupervised Learning"],
       },
       { type: "max_rounds", n: 4 },
       { type: "engine_valid" },

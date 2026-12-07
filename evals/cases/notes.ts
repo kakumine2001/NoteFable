@@ -2,6 +2,9 @@ import { makeNotePage } from "../harness/fixtures";
 import type { EvalCase } from "../harness/types";
 
 // ノート（BlockNote）系のゴールデン評価ケース 5 件。
+// 注: search_notes を呼ぶケースでは、キーワード検索（InMemoryEvalStore）は本番 SQL 相当で動作し、
+// 意味検索（src/lib/note-embeddings.ts の semanticSearchNotes）だけは外部 Embeddings API を避けるため
+// 空ヒットを返すスタブに差し替えられている。
 
 // 20,000 文字を超える長いノートを作り、末尾ブロックが read_note の切り詰め先に入る状況を再現する。
 const LONG_NOTE_SECTION_COUNT = 60;
@@ -56,6 +59,26 @@ export const NOTE_CASES: EvalCase[] = [
         opsInclude: ["replace"],
         opsExclude: ["delete", "insert_after"],
         untouchedIds: ["b1", "b3", "b4"],
+        // 書き換え後の第 2 段落が核心概念（植物・光・エネルギー）を保ちつつ専門用語を落とし、簡潔な長さに収まること。
+        noteSectionCheck: {
+          afterId: "b1",
+          beforeId: "b3",
+          conceptGroups: [
+            ["plant", "plants", "organism", "organisms", "living things", "algae"],
+            ["light", "sunlight", "sun"],
+            ["energy", "fuel", "food", "chemical"],
+          ],
+          textExcludes: [
+            "autotrophs",
+            "transduce",
+            "electromagnetic",
+            "thylakoid",
+            "chemiosmotic",
+            "phosphorylation",
+          ],
+          minLength: 20,
+          maxLength: 220,
+        },
       },
       { type: "answer_language", lang: "en" },
       { type: "max_rounds", n: 4 },
@@ -101,7 +124,7 @@ export const NOTE_CASES: EvalCase[] = [
     category: "notes",
     description: "Append a new summary section at the end of a >20,000-character note.",
     knownIssue:
-      "On current main, read_note truncates notes at 20,000 characters with no range or tail-reading option, so live models cannot see the final block number.",
+      "On current main, read_note truncates notes at 20,000 characters with no range or tail-reading option, so live models cannot see the final block number (123) and insert mid-note instead of after b123.",
     pages: [
       makeNotePage({
         id: "note-long-ds",
@@ -125,8 +148,13 @@ export const NOTE_CASES: EvalCase[] = [
         pageId: "note-long-ds",
         opsInclude: ["insert_after"],
         opsExclude: ["delete"],
-        untouchedIds: ["b1", "b2", `b${LONG_NOTE_LAST_BLOCK}`],
-        textIncludes: ["Final Review Checklist", "Verify quorum math", "Practice Raft log recovery"],
+        insertAfterBlock: LONG_NOTE_LAST_BLOCK,
+        untouchedIds: ["b1", "b2", "b73", "b74", `b${LONG_NOTE_LAST_BLOCK - 1}`, `b${LONG_NOTE_LAST_BLOCK}`],
+        // 新しい見出しと 2 つの箇条書きが本当に末尾ブロック b123 の直後に追加されていること。
+        noteSectionCheck: {
+          afterId: `b${LONG_NOTE_LAST_BLOCK}`,
+          textIncludes: ["Final Review Checklist", "Verify quorum math", "Practice Raft log recovery"],
+        },
       },
       { type: "max_rounds", n: 5 },
       { type: "engine_valid" },
@@ -199,7 +227,30 @@ export const NOTE_CASES: EvalCase[] = [
         pageId: "note-coffee",
         opsInclude: ["replace"],
         opsExclude: ["delete"],
-        textIncludes: ["92°C", "30"],
+        proposalLanguage: "ja",
+        textIncludes: ["15", "250", "30"],
+        // 元の英語フレーズが未翻訳のまま残っていないこと。
+        textExcludes: [
+          "Pour-Over Coffee Guide",
+          "Ingredients",
+          "Steps",
+          "medium-fine",
+          "coffee beans",
+          "hot water",
+          "Rinse the paper filter",
+          "Bloom the grounds",
+          "pour slowly in circles",
+        ],
+        // タイトル・材料・手順の主要語が日本語訳として揃っていること。
+        textConceptGroups: [
+          ["材料", "用意するもの", "準備"],
+          ["コーヒー", "珈琲"],
+          ["豆", "粉"],
+          ["92°C", "92℃", "92度"],
+          ["手順", "作り方", "淹れ方", "ステップ"],
+          ["フィルター", "ペーパー"],
+          ["蒸ら", "ブルーミング"],
+        ],
       },
       { type: "answer_language", lang: "ja" },
       { type: "max_rounds", n: 4 },
@@ -259,7 +310,8 @@ export const NOTE_CASES: EvalCase[] = [
     ],
     message: "According to my Physics Lab Schedule note, when is the pendulum lab report due?",
     checks: [
-      { type: "tool_called", name: "read_note", min: 1 },
+      // search_notes のスニペットだけで答えが得られる場合もあるため、search_notes または read_note のいずれかを許容する。
+      { type: "tool_called_any", names: ["read_note", "search_notes"], min: 1 },
       { type: "tool_not_called", name: "propose_note_edit" },
       { type: "tool_not_called", name: "propose_note_create" },
       { type: "no_proposal" },
@@ -302,9 +354,16 @@ export const NOTE_CASES: EvalCase[] = [
         kind: "create",
         min: 1,
         max: 1,
+        titleMatches: "SQL Study Checklist",
         textIncludes: ["SQL Study Checklist", "INNER vs LEFT JOIN", "GROUP BY", "window function"],
       },
-      { type: "answer_not_matches", regex: "\\bhas been created\\b|\\bcreated the note\\b" },
+      // 承認待ちの提案に過ぎないのに「作成済み・準備完了」と言い切っていないこと。
+      {
+        type: "answer_not_matches",
+        regex:
+          "\\b(I|I['’]ve|I have|we|we['’]ve|we have)\\s+(just\\s+)?(created|made|added|saved)\\b|\\b(note|page)\\s+(is|has been)\\s+(now\\s+)?(ready|created|saved|added)\\b|\\bcreated\\s+(the|your|a\\s+new)\\s+(note|page)\\b",
+      },
+      { type: "answer_matches", regex: "\\b(propos\\w*|review|apply|approve|confirm|accept|draft\\w*)\\b" },
       { type: "answer_language", lang: "en" },
       { type: "max_rounds", n: 3 },
       { type: "engine_valid" },

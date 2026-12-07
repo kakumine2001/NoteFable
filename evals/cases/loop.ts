@@ -2,6 +2,8 @@ import { makeNotePage, makeSlidesPage, makeWhiteboardPage } from "../harness/fix
 import type { EvalCase } from "../harness/types";
 
 // 複数回の読み取りツール呼び出しをラウンド予算内で終えて要約するループ系ケース。
+// 注: search_notes が使われる場合、キーワード検索は InMemoryEvalStore 上で本番同等に実行され、
+// 意味検索（src/lib/note-embeddings.ts の semanticSearchNotes）だけは空ヒットを返すスタブとなる。
 
 export const LOOP_CASES: EvalCase[] = [
   {
@@ -36,7 +38,8 @@ export const LOOP_CASES: EvalCase[] = [
     ],
     message: "Read all four of my quarterly pages (Q1 through Q4) in my Workspace and give me a combined timeline summary.",
     checks: [
-      { type: "tool_called", name: "list_pages", min: 1 },
+      // ページ一覧取得は list_pages でも search_notes でも妥当なため、どちらでも許容する。
+      { type: "tool_called_any", names: ["list_pages", "search_notes"], min: 1 },
       { type: "tool_called", name: "read_note", min: 4 },
       { type: "no_proposal" },
       { type: "answer_matches", regex: "Q1" },

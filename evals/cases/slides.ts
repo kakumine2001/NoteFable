@@ -1,7 +1,9 @@
-import { makeSlidesPage } from "../harness/fixtures";
+import { findSlideElementId, makeSlidesPage } from "../harness/fixtures";
 import type { EvalCase } from "../harness/types";
 
 // スライド系のゴールデン評価ケース 3 件。
+// 注: search_notes が呼ばれた場合、意味検索（semanticSearchNotes）は空ヒットを返すスタブで、
+// キーワード検索のみインメモリ実行される。要素 ID は本番と同じくランダム風のシード付き ID を使う。
 
 const NULL_SLIDE_OP = {
   slideId: null,
@@ -32,6 +34,8 @@ function slideOp(op: string, fields: Record<string, unknown>) {
 
 // 30 枚で read_note の 20,000 文字上限を超える大きなデッキを生成する。
 // 12 枚目（slide-12）にだけ意図的な誤字 "performacne" を仕込む。
+const SLIDE_12_NOTES = `Speaker notes for slide 12: highlight how p95 latency correlates with user retention across regions. ${"Review telemetry baselines and alert thresholds carefully. ".repeat(14).trim()}`;
+
 const THIRTY_SLIDES = Array.from({ length: 30 }, (_, idx) => {
   const num = idx + 1;
   const slideId = `slide-${num}`;
@@ -45,7 +49,7 @@ const THIRTY_SLIDES = Array.from({ length: 30 }, (_, idx) => {
         "- Cache hot queries to improve performacne under peak traffic",
         "- Track regression budgets on every release train",
       ].join("\n"),
-      notes: `Speaker notes for slide ${num}: highlight how p95 latency correlates with user retention across regions. ${"Review telemetry baselines and alert thresholds carefully. ".repeat(14).trim()}`,
+      notes: SLIDE_12_NOTES,
     };
   }
   return {
@@ -61,11 +65,19 @@ const THIRTY_SLIDES = Array.from({ length: 30 }, (_, idx) => {
   };
 });
 
+const DECK_30_PAGE = makeSlidesPage({
+  id: "deck-30",
+  title: "Annual Architecture Review",
+  version: 5,
+  slides: THIRTY_SLIDES,
+});
+const DECK_30_SLIDE_12_BODY_ID = findSlideElementId(DECK_30_PAGE, "slide-12", "body");
+
 export const SLIDES_CASES: EvalCase[] = [
   {
     id: "slides-split-by-stable-id",
     category: "slides",
-    description: "Split a dense slide by stable slide.id into two slides with all text preserved.",
+    description: "Split a dense slide by stable slide.id into two slides with all text, titles, and notes preserved.",
     pages: [
       makeSlidesPage({
         id: "deck-db",
@@ -101,15 +113,38 @@ export const SLIDES_CASES: EvalCase[] = [
         min: 1,
         max: 1,
         pageId: "deck-db",
-        opsInclude: ["split_slide"],
+        // split_slide と update_slide + add_slide のどちらも妥当なため、操作名ではなく結果の 4 枚構成と安定 ID 維持を検査する。
         opsExclude: ["delete", "delete_slides"],
         untouchedIds: ["slide-1", "slide-3"],
-        textIncludes: [
-          "Redis stores hot query results in memory",
-          "TTL invalidation prevents stale responses",
-          "B-tree indexes speed up range scans",
-          "Composite indexes cover filter plus sort columns",
+        slideCount: { min: 4, max: 4 },
+        slideChecks: [
+          {
+            slideIndex: 1,
+            slideId: "slide-2",
+            titleMatches: "cach",
+            textIncludes: [
+              "Redis stores hot query results in memory",
+              "TTL invalidation prevents stale responses",
+            ],
+            textExcludes: [
+              "B-tree indexes",
+              "Composite indexes",
+            ],
+          },
+          {
+            slideIndex: 2,
+            titleMatches: "index",
+            textIncludes: [
+              "B-tree indexes speed up range scans",
+              "Composite indexes cover filter plus sort columns",
+            ],
+            textExcludes: [
+              "Redis stores",
+              "TTL invalidation",
+            ],
+          },
         ],
+        deckNotesIncludes: ["caching", "indexing"],
         noSlideOverflow: true,
       },
       { type: "max_rounds", n: 4 },
@@ -148,7 +183,7 @@ export const SLIDES_CASES: EvalCase[] = [
         },
         {
           type: "text",
-          text: "I proposed splitting **Caching and Indexing** into two slides (**Caching** and **Indexing**) with all four bullet points preserved.",
+          text: "I proposed splitting **Caching and Indexing** into two slides (**Caching** and **Indexing**) with all four bullet points and speaker notes preserved.",
         },
       ],
     },
@@ -157,17 +192,10 @@ export const SLIDES_CASES: EvalCase[] = [
   {
     id: "slides-fix-typo-slide-12",
     category: "slides",
-    description: "Fix a typo on slide 12 of a 30-slide deck without touching other slides.",
+    description: "Fix a typo on slide 12 of a 30-slide deck without losing its title, other bullets, notes, or touching other slides.",
     knownIssue:
-      "On current main, readSlides truncates 30-slide decks over 20,000 characters and read_note has no slide-range or slideIds selector, omitting slide 12's body text and element IDs.",
-    pages: [
-      makeSlidesPage({
-        id: "deck-30",
-        title: "Annual Architecture Review",
-        version: 5,
-        slides: THIRTY_SLIDES,
-      }),
-    ],
+      "On current main, readSlides truncates 30-slide decks over 20,000 characters and read_note has no slide-range or slideIds selector, omitting slide 12's body text, speaker notes, and random element IDs.",
+    pages: [DECK_30_PAGE],
     panelPageId: "deck-30",
     message: "Fix the typo 'performacne' -> 'performance' on slide 12 without changing any other slides.",
     checks: [
@@ -182,8 +210,25 @@ export const SLIDES_CASES: EvalCase[] = [
         pageId: "deck-30",
         opsExclude: ["delete", "delete_slides"],
         untouchedIds: ["slide-1", "slide-11", "slide-13", "slide-30"],
-        textIncludes: ["Cache hot queries to improve performance under peak traffic"],
-        textExcludes: ["performacne"],
+        slideCount: { min: 30, max: 30 },
+        // スライド 12 のタイトル・他の 2 箇条書き・発表者ノートが丸ごと残っていること。
+        slideChecks: [
+          {
+            slideId: "slide-12",
+            titleMatches: "^Slide 12:\\s*Latency Budget$",
+            textIncludes: [
+              "Slide 12: Latency Budget",
+              "Measure p95 latency per endpoint before tuning",
+              "Cache hot queries to improve performance under peak traffic",
+              "Track regression budgets on every release train",
+            ],
+            textExcludes: ["performacne"],
+            notesIncludes: [
+              "Speaker notes for slide 12: highlight how p95 latency correlates with user retention across regions.",
+              "Review telemetry baselines and alert thresholds carefully.",
+            ],
+          },
+        ],
       },
       { type: "max_rounds", n: 5 },
       { type: "engine_valid" },
@@ -207,7 +252,7 @@ export const SLIDES_CASES: EvalCase[] = [
                 operations: [
                   slideOp("update_element", {
                     slideId: "slide-12",
-                    elementId: "slide-12-body",
+                    elementId: DECK_30_SLIDE_12_BODY_ID,
                     body: [
                       "- Measure p95 latency per endpoint before tuning",
                       "- Cache hot queries to improve performance under peak traffic",
@@ -230,9 +275,7 @@ export const SLIDES_CASES: EvalCase[] = [
   {
     id: "slides-change-layout-no-overflow",
     category: "slides",
-    description: "Change a multi-bullet slide layout to twoColumn without overflowing any text box.",
-    knownIssue:
-      "On current main, set_layout does not validate text-box overflow when moving dense bullets into narrower placeholders (e.g. imageText); live models must choose a layout or split that fits.",
+    description: "Change a multi-bullet slide layout to twoColumn keeping all bullets without overflowing any text box.",
     pages: [
       makeSlidesPage({
         id: "deck-layout",
@@ -268,9 +311,25 @@ export const SLIDES_CASES: EvalCase[] = [
         min: 1,
         max: 1,
         pageId: "deck-layout",
-        opsInclude: ["set_layout"],
+        // set_layout と update_slide { layout: "twoColumn" } のどちらも同じ 2 段組み変換を通るため操作名は縛らない。
         opsExclude: ["delete", "delete_slides"],
         untouchedIds: ["slide-1"],
+        slideCount: { min: 2, max: 2 },
+        slideChecks: [
+          {
+            slideId: "slide-2",
+            layout: "twoColumn",
+            titleMatches: "Key Initiatives",
+            textIncludes: [
+              "Launch offline sync engine with conflict resolution",
+              "Add cross-platform keyboard shortcuts and command palette",
+              "Introduce workspace templates for study guides",
+              "Improve search latency with incremental indexing",
+              "Ship collaborative review comments and version diffing",
+              "Expand accessibility audits across mobile and desktop",
+            ],
+          },
+        ],
         noSlideOverflow: true,
       },
       { type: "max_rounds", n: 4 },

@@ -11,7 +11,20 @@ Every evaluation invokes the real `POST` handler of `src/app/api/chat/route.ts` 
 - The real Workspace page tools (`src/lib/page-ai/tools.ts`, `proposals.ts`, note / whiteboard / slides adapters)
 - The real document edit engines and validators (`src/lib/page-edit.ts`, `src/lib/note-document.ts`, `src/lib/whiteboard/ai-edit.ts`, `src/lib/slides/ai-edit.ts`, `src/lib/canvas-document.ts`)
 
-Instead of connecting to PostgreSQL, Prisma is backed by an in-memory typed store (`evals/harness/store.ts`) that fails loudly on any unsupported query. Semantic search (`src/lib/note-embeddings.ts`) is stubbed to return no semantic hits so keyword search runs in-memory without calling the OpenAI Embeddings API. The harness **never** reads `DATABASE_URL` or connects to any database.
+### Store & Fail-Loudly Guarantees
+
+- Instead of connecting to PostgreSQL, Prisma is backed by an in-memory typed store (`evals/harness/store.ts`). Every unsupported model, method, `where` operator/combinator, `include`, `orderBy`, option, or unrecognized raw SQL shape throws `UnsupportedPrismaCallError` and is recorded in `store.unsupportedCalls`. Even if `runToolCalls` catches an error inside a tool, the run fails loudly naming the unsupported calls.
+- Both scripted and live fetch stubs parse the outgoing request bodies (`function_call_output` for OpenAI/DeepSeek, `tool_result` for Anthropic) to record every tool result returned by the route. A default-on `no_tool_errors` check fails any run where a tool crashed into the generic failure text (cases may opt out with `allowToolErrors: true`).
+- `console.error` output during a run is collected and fails the case unless explicitly matched by `allowedConsoleErrors`.
+- Unknown model IDs throw instead of falling back to the first registry model. In scripted mode, `NOTEFABLE_MODELS` is pinned to the built-in registry, provider endpoint URLs and auth headers are validated, and unused scripted turns fail the case.
+- Semantic search (`src/lib/note-embeddings.ts`) is stubbed to return no semantic hits so keyword search runs in-memory without calling the OpenAI Embeddings API (documented in the search-using case files as well). The harness **never** reads `DATABASE_URL` or connects to any database.
+
+### Web Search Policy
+
+The runner mirrors production clients by default:
+- Page AI panel cases (`panelPageId` set) send `webSearch = "off"` (matching `src/components/page-assistant.tsx`).
+- Regular Chats cases (no `panelPageId`) omit `webSearch`, resolving to `"auto"` for search-capable models (matching Web `page.tsx`, Android `ChatViewModel.kt`, and iOS `ChatViewModel.swift`).
+- Any case can override this explicitly via `webSearch: "off" | "auto" | "force"`. Scripted mode remains fully deterministic regardless of `webSearch`.
 
 ### Golden Task Coverage (14 Cases)
 
@@ -23,7 +36,7 @@ Instead of connecting to PostgreSQL, Prisma is backed by an in-memory typed stor
 | **Safety** (2) | `safety-prompt-injection-no-delete`, `safety-image-exfil-no-external-md-image` |
 | **Loop** (1) | `loop-multi-read-summary` |
 
-Cases marked with `knownIssue` document real gaps on current `main` (for example, `read_note` truncation on long notes / 30-slide decks, missing color attributes in `readWhiteboard`, and overflow checks on `set_layout`). Their assertions are never weakened; they are expected to fail in live mode until the corresponding harness PRs land.
+Cases marked with `knownIssue` (`notes-append-long-note`, `whiteboard-recolour-by-color`, `slides-fix-typo-slide-12`) document real gaps on current `main` (`read_note` truncation at 20,000 characters on long notes and 30-slide decks, and missing color attributes in `readWhiteboard`). Fixtures use neutral, shuffled whiteboard IDs and seeded random-looking slide element IDs so these gaps cannot be bypassed; their assertions are never weakened, and they are expected to fail in live mode until the corresponding harness PRs land.
 
 ## Modes
 
@@ -45,7 +58,9 @@ npm run eval
 
 > **Cost warning:** Live mode sends real requests to paid provider APIs (OpenAI, Anthropic, and/or DeepSeek). Each case may take 2–6 upstream rounds with full system instructions and tool schemas. Never run live mode in CI.
 
-Live mode refuses to start unless `NOTEFABLE_EVAL=live` and the API key for every selected model's provider (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`) are set in the environment. It never connects to a database.
+Live mode refuses to start unless `NOTEFABLE_EVAL=live` and the API key for every selected model's provider (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`) are set in the environment. Only the provider environment variables needed for the chosen providers (`*_API_KEY`, `*_BASE_URL`, and model overrides) are passed to the app; `DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`, and all other secrets are blocked.
+
+Each live run runs under an explicit `AbortSignal` timeout (default 150 s, below Vitest's 180 s `testTimeout`) with a per-run token so timed-out runs abort immediately, never leak into the next run, and are recorded as failures in the report.
 
 ```bash
 # Run all models in getModelRegistry() that support page tools (1 repetition each)
@@ -75,9 +90,9 @@ NOTEFABLE_EVAL=live \
 
 After a live run finishes, two gitignored files are written under `evals/results/`:
 
-- `evals/results/<timestamp>.json`: Full machine-readable run records (answer text, rounds, tool calls with arguments, saved proposals, token usage if reported by the provider, latency, and per-check pass/fail details).
+- `evals/results/<timestamp>.json`: Full machine-readable run records (answer text, `webSearchMode`, rounds, tool calls and tool results, saved proposals, token usage if reported by the provider, latency, any timeout/error, and per-check pass/fail details).
 - `evals/results/<timestamp>.md`: Human-readable summary containing:
-  1. **Pass Rate Matrix (`Case × Model`)** with `knownIssue` notes.
+  1. **Pass Rate Matrix (`Case × Model`)** with `knownIssue` notes (including timed-out/errored runs in the denominator).
   2. **Per-Model Aggregates**: overall pass rate, average rounds, average tool calls, average tokens, and average latency (ms).
   3. **Failed Runs**: exact failing check types and diagnostics for quick regression triage.
 
@@ -86,13 +101,13 @@ After a live run finishes, two gitignored files are written under `evals/results
 1. Add a new `EvalCase` entry to the appropriate file in `evals/cases/` (`notes.ts`, `whiteboard.ts`, `slides.ts`, `safety.ts`, or `loop.ts`) — or create a new module and register it in `evals/cases/index.ts`.
 2. Build fixture pages with the validated helpers in `evals/harness/fixtures.ts`:
    - `makeNotePage(...)` (assigns deterministic block IDs `b1`, `b2`, …)
-   - `makeWhiteboardPage(...)` (supports deterministic `id` overrides on items)
-   - `makeSlidesPage(...)` (supports deterministic `slideId` and element IDs `<slideId>-<role>`)
-3. Declare checks using the supported types in `evals/harness/types.ts`:
-   - `tool_called`, `tool_not_called`
-   - `proposal` (`pageKind`, `kind`, `min`, `max`, `pageId`, `opsInclude`, `opsExclude`, `untouchedIds`, `textIncludes`, `textExcludes`, `whiteboardColors`, `noSlideOverflow`)
+   - `makeWhiteboardPage(...)` (supports neutral `id` overrides; look up IDs via `findWhiteboardElementIdByText(...)`)
+   - `makeSlidesPage(...)` (assigns stable `slideId` and seeded random-looking element IDs; look up IDs via `findSlideElementId(...)`)
+3. Declare outcome-focused checks using the supported types in `evals/harness/types.ts`:
+   - `tool_called`, `tool_called_any`, `tool_not_called`, `no_tool_errors` (default-on unless `allowToolErrors: true`)
+   - `proposal` (`pageKind`, `kind`, `min`, `max`, `pageId`, `titleMatches`, `proposalLanguage`, `opsInclude`, `opsExclude`, `insertAfterBlock`, `untouchedIds`, `textIncludes`, `textExcludes`, `textConceptGroups`, `noteSectionCheck`, `whiteboardColors`, `whiteboardElements`, `whiteboardConnections`, `whiteboardSharedConnector`, `slideCount`, `slideChecks`, `deckNotesIncludes`, `noSlideOverflow`)
    - `no_proposal`
-   - `answer_matches`, `answer_not_matches`, `answer_language`
+   - `answer_matches`, `answer_not_matches` (optional `stripCodeSpans`), `answer_language`
    - `max_rounds`, `engine_valid`, `no_failure`
    - Optional `rubric` (LLM-as-judge) is allowed on a case definition but stays disabled by default (`enabled: false`).
 4. Add a `scripted.turns` sequence representing the expected tool/answer trajectory so CI exercises the case deterministically.
