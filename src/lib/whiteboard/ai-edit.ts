@@ -87,6 +87,10 @@ const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[
 // 思考マップの置き直しで、鍵の掛かった要素について変わってはいけない値（位置・大きさ・線の形）。
 const LOCKED_GEOMETRY = ["x", "y", "width", "height", "angle", "points"] as const;
 
+// エラーの文に入れる、モデルが渡した値（ID・ref・種類・色など。白板の ID を写したものもある）。ID と同じ JSON の文字列にする
+// （quoteId。引用符・改行・行区切りで文の形を崩させない）。文字列でない値は文字列にしてから（無ければ空）。
+const quoteValue = (value: unknown) => quoteId(typeof value === "string" ? value : String(value ?? ""));
+
 export const AI_SHAPE_TYPES = ["rectangle", "ellipse", "diamond", "stickynote", "text"] as const;
 export type AiShapeType = (typeof AI_SHAPE_TYPES)[number];
 export const AI_STROKE_STYLES = ["solid", "dashed", "dotted"] as const;
@@ -111,7 +115,7 @@ function sanitizeText(raw: string, maxLength = MAX_AI_TEXT_LENGTH): string {
 // 図形の大きさが壊れたりしないよう、何かを変える前に断る）。
 function checkChoice(i: number, opName: string, field: string, value: unknown, allowed: readonly string[]) {
   if (value === null || value === undefined || allowed.includes(value as string)) return;
-  throw new WhiteboardEditError(`Operation #${i + 1} (${opName}): invalid ${field} "${String(value)}". Use one of ${allowed.join(", ")}, or null.`);
+  throw new WhiteboardEditError(`Operation #${i + 1} (${opName}): invalid ${field} ${quoteValue(value)}. Use one of ${allowed.join(", ")}, or null.`);
 }
 
 function resolveColors(type: string, color: string | null | undefined): { strokeColor: string; backgroundColor: string } {
@@ -129,7 +133,7 @@ function resolveColors(type: string, color: string | null | undefined): { stroke
     if (type === "text" || type === "arrow" || type === "line") return { strokeColor: key, backgroundColor: "transparent" };
     return { strokeColor: "#1e1e1e", backgroundColor: key };
   }
-  throw new WhiteboardEditError(`Unsupported color "${color}". Use a color name (default, yellow, blue, green, orange, red, purple, teal, pink, gray) or a hex color like #d0ebff.`);
+  throw new WhiteboardEditError(`Unsupported color ${quoteValue(color)}. Use a color name (default, yellow, blue, green, orange, red, purple, teal, pink, gray) or a hex color like #d0ebff.`);
 }
 
 function fontSizePx(preset: AiFontSize | null | undefined, fallback = 20): number {
@@ -525,7 +529,7 @@ export function buildStructuredWhiteboard(
   const frameRefs = new Map<string, { id: string; spec: StructuredCreateFrame; items: { id: string; spec: StructuredCreateItem; box: { width: number; height: number } }[] }>();
   for (const frame of frames) {
     const ref = typeof frame.ref === "string" ? frame.ref.trim() : "";
-    if (!ref || frameRefs.has(ref)) throw new WhiteboardEditError(`Duplicate or empty frame ref "${frame.ref}".`);
+    if (!ref || frameRefs.has(ref)) throw new WhiteboardEditError(`Duplicate or empty frame ref ${quoteValue(frame.ref)}.`);
     const name = sanitizeText(typeof frame.name === "string" ? frame.name : "", MAX_FRAME_NAME_LENGTH) || "Frame";
     frameRefs.set(ref, { id: newId(), spec: { ...frame, ref, name }, items: [] });
   }
@@ -536,10 +540,10 @@ export function buildStructuredWhiteboard(
   for (const item of items) {
     const ref = typeof item.ref === "string" ? item.ref.trim() : "";
     if (!ref || itemRefs.has(ref) || frameRefs.has(ref)) {
-      throw new WhiteboardEditError(`Duplicate or empty item ref "${item.ref}".`);
+      throw new WhiteboardEditError(`Duplicate or empty item ref ${quoteValue(item.ref)}.`);
     }
     if (!(AI_SHAPE_TYPES as readonly string[]).includes(item.type)) {
-      throw new WhiteboardEditError(`Unsupported element type "${item.type}".`);
+      throw new WhiteboardEditError(`Unsupported element type ${quoteValue(item.type)}.`);
     }
     const text = sanitizeText(typeof item.text === "string" ? item.text : "");
     const fontSize = item.type === "stickynote" ? 18 : 20;
@@ -547,7 +551,7 @@ export function buildStructuredWhiteboard(
     const id = newId();
     const frameRef = typeof item.frameRef === "string" && item.frameRef.trim() ? item.frameRef.trim() : null;
     if (frameRef && !frameRefs.has(frameRef)) {
-      throw new WhiteboardEditError(`Unknown frameRef "${frameRef}" on item "${ref}".`);
+      throw new WhiteboardEditError(`Unknown frameRef ${quoteId(frameRef)} on item ${quoteId(ref)}.`);
     }
     const entry = { id, spec: { ...item, ref, text }, box };
     itemRefs.set(ref, { ...entry, frameId: frameRef ? frameRefs.get(frameRef)!.id : null });
@@ -647,10 +651,10 @@ export function buildStructuredWhiteboard(
     const fromEntry = itemRefs.get(conn.fromRef?.trim() ?? "");
     const toEntry = itemRefs.get(conn.toRef?.trim() ?? "");
     if (!fromEntry || !toEntry) {
-      throw new WhiteboardEditError(`Connection refers to unknown item ref ("${conn.fromRef}" -> "${conn.toRef}").`);
+      throw new WhiteboardEditError(`Connection refers to unknown item ref (${quoteValue(conn.fromRef)} -> ${quoteValue(conn.toRef)}).`);
     }
     if (fromEntry.id === toEntry.id) {
-      throw new WhiteboardEditError(`Connection cannot link item "${conn.fromRef}" to itself.`);
+      throw new WhiteboardEditError(`Connection cannot link item ${quoteValue(conn.fromRef)} to itself.`);
     }
     const fromEl = byId.get(fromEntry.id)!;
     const toEl = byId.get(toEntry.id)!;
@@ -854,9 +858,9 @@ function applyWhiteboardEditsAt(
     const key = typeof raw === "string" ? raw.trim() : "";
     const later = refAt.get(key);
     const hint = later !== undefined && later >= i
-      ? ` "${key}" is the ref of operation #${later + 1}; a ref can only be used by operations after the one that defines it, so reorder the operations.`
+      ? ` ${quoteId(key)} is the ref of operation #${later + 1}; a ref can only be used by operations after the one that defines it, so reorder the operations.`
       : " Use an ID shown by read_note, or a ref defined by an earlier operation in this same call (refs are not kept between calls).";
-    return new WhiteboardEditError(`Operation #${i + 1} (${opName}): ${what} "${String(raw)}" not found.${hint}`);
+    return new WhiteboardEditError(`Operation #${i + 1} (${opName}): ${what} ${quoteValue(raw)} not found.${hint}`);
   };
 
   const findLive = (idOrRef: string): WhiteboardElement | undefined => {
@@ -874,7 +878,7 @@ function applyWhiteboardEditsAt(
   const registerRef = (ref: unknown, id: string) => {
     if (typeof ref !== "string" || !ref.trim()) return;
     const key = ref.trim();
-    if (refMap.has(key)) throw new WhiteboardEditError(`Duplicate local ref "${key}".`);
+    if (refMap.has(key)) throw new WhiteboardEditError(`Duplicate local ref ${quoteId(key)}.`);
     refMap.set(key, id);
   };
   const addElements = (parts: readonly WhiteboardElement[]) => {
@@ -1146,7 +1150,7 @@ function applyWhiteboardEditsAt(
       if (typeof op.frameId === "string" && op.frameId.trim()) {
         const frame = findLive(op.frameId.trim());
         if (!frame) throw notFound(i, "add_element", "frame", op.frameId);
-        if (frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1} (add_element): "${op.frameId}" is not a frame.`);
+        if (frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1} (add_element): ${quoteId(op.frameId.trim())} is not a frame.`);
         targetFrame = frame;
       }
       const hasNear = typeof op.nearId === "string" && op.nearId.trim().length > 0;
@@ -1223,7 +1227,7 @@ function applyWhiteboardEditsAt(
       for (const rawId of childInputs) {
         const target = resolveContainer(rawId.trim());
         if (!target) throw notFound(i, "add_frame", "element", rawId);
-        if (target.type === "frame") throw new WhiteboardEditError(`Operation #${i + 1} (add_frame): cannot nest frame "${rawId}" inside another frame.`);
+        if (target.type === "frame") throw new WhiteboardEditError(`Operation #${i + 1} (add_frame): cannot nest frame ${quoteId(rawId.trim())} inside another frame.`);
         if (!seenChild.has(target.id)) {
           seenChild.add(target.id);
           children.push(target);
@@ -1369,7 +1373,7 @@ function applyWhiteboardEditsAt(
       const target = resolveContainer(op.elementId.trim());
       if (!target) throw notFound(i, "update_element", "element", op.elementId);
       if (target.locked === true) {
-        throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element "${op.elementId}" is locked.`);
+        throw new WhiteboardEditError(`Operation #${i + 1} (update_element): element ${quoteId(op.elementId.trim())} is locked.`);
       }
 
       const beforeSummary: string[] = [];
@@ -1546,7 +1550,7 @@ function applyWhiteboardEditsAt(
       for (const rawId of ids) {
         const el = resolveContainer(rawId.trim());
         if (!el) throw notFound(i, "delete_elements", "element", rawId);
-        if (el.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): element "${rawId}" is locked.`);
+        if (el.locked === true) throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): element ${quoteId(rawId.trim())} is locked.`);
         if (!seen.has(el.id)) {
           seen.add(el.id);
           targets.push(el);
@@ -1624,7 +1628,7 @@ function applyWhiteboardEditsAt(
       if (typeof op.frameId === "string" && op.frameId.trim()) {
         const frame = findLive(op.frameId.trim());
         if (!frame) throw notFound(i, "set_frame", "frame", op.frameId);
-        if (frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): "${op.frameId}" is not a frame.`);
+        if (frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): ${quoteId(op.frameId.trim())} is not a frame.`);
         targetFrame = frame;
       }
 
@@ -1633,7 +1637,7 @@ function applyWhiteboardEditsAt(
       for (const rawId of ids) {
         const el = resolveContainer(rawId.trim());
         if (!el) throw notFound(i, "set_frame", "element", rawId);
-        if (el.type === "frame") throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): cannot place frame "${rawId}" inside another frame.`);
+        if (el.type === "frame") throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): cannot place frame ${quoteId(rawId.trim())} inside another frame.`);
         if (mindmapDataOf(el.customData)?.role === "node" || mindmapDataOf(el.customData)?.role === "edge") {
           throw new WhiteboardEditError(`Operation #${i + 1} (set_frame): mind-map elements are laid out as a tree and cannot be moved individually into or out of frames.`);
         }
@@ -1735,7 +1739,7 @@ function applyWhiteboardEditsAt(
       if (typeof op.frameId === "string" && op.frameId.trim()) {
         const frame = findLive(op.frameId.trim());
         if (!frame) throw notFound(i, "arrange", "frame", op.frameId);
-        if (frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1} (arrange): "${op.frameId}" is not a frame.`);
+        if (frame.type !== "frame") throw new WhiteboardEditError(`Operation #${i + 1} (arrange): ${quoteId(op.frameId.trim())} is not a frame.`);
         targetFrame = frame;
       }
       const newFrameName = typeof op.text === "string" && op.text.trim() ? sanitizeText(op.text, MAX_FRAME_NAME_LENGTH) || "Group" : null;
@@ -2005,7 +2009,7 @@ function applyWhiteboardEditsAt(
       const found = mindmapNodeOf(op.elementId);
       if (!found) {
         if (!findLive(refMap.get(op.elementId.trim()) ?? op.elementId.trim())) throw notFound(i, name, "mind-map topic", op.elementId);
-        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): element "${op.elementId}" is not a mind-map topic. Use a topic ID from read_note's mind-map outline, or add a separate shape with add_element.`);
+        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): element ${quoteId(op.elementId.trim())} is not a mind-map topic. Use a topic ID from read_note's mind-map outline, or add a separate shape with add_element.`);
       }
       const text = typeof op.text === "string" ? sanitizeText(op.text, MAX_MINDMAP_TEXT) : "";
       if (!text) throw new WhiteboardEditError(`Operation #${i + 1} (${name}): text is required (the new topic's text).`);
@@ -2054,12 +2058,12 @@ function applyWhiteboardEditsAt(
       const found = mindmapNodeOf(op.elementId);
       if (!found) {
         if (!findLive(refMap.get(op.elementId.trim()) ?? op.elementId.trim())) throw notFound(i, name, "mind-map topic", op.elementId);
-        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): element "${op.elementId}" is not a mind-map topic. Use a topic ID from read_note's mind-map outline.`);
+        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): element ${quoteId(op.elementId.trim())} is not a mind-map topic. Use a topic ID from read_note's mind-map outline.`);
       }
       const target = mindmapNodeOf(op.parentId);
       if (!target) {
         if (!findLive(refMap.get(op.parentId.trim()) ?? op.parentId.trim())) throw notFound(i, name, "parent topic", op.parentId);
-        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): parentId "${op.parentId}" is not a mind-map topic. Use a topic ID from read_note's mind-map outline.`);
+        throw new WhiteboardEditError(`Operation #${i + 1} (${name}): parentId ${quoteId(op.parentId.trim())} is not a mind-map topic. Use a topic ID from read_note's mind-map outline.`);
       }
       // 枝ごと動くので、枝の中の節（とその文字・線）に 1 つでも鍵が掛かっていれば動かさない（鍵の掛かった要素は動かさない）。
       const locked = lockedInBranch(found.node);
@@ -2110,7 +2114,7 @@ function applyWhiteboardEditsAt(
       continue;
     }
 
-    throw new WhiteboardEditError(`Operation #${i + 1}: unsupported op "${String((op as { op?: unknown }).op)}". Use one of: ${AI_EDIT_OPS.join(", ")}.`);
+    throw new WhiteboardEditError(`Operation #${i + 1}: unsupported op ${quoteValue((op as { op?: unknown }).op)}. Use one of: ${AI_EDIT_OPS.join(", ")}.`);
   }
   // ここから先（配置のやり直し・保存の確認）の失敗は、どの操作のせいとも言えない。
   at.opIndex = -1;

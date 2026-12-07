@@ -45,8 +45,8 @@ const frameIdOf = (el: WhiteboardElement) => (typeof el.frameId === "string" && 
 
 // 鍵の掛かった矢印（か文字に鍵の掛かった矢印）を動かすことになる編集のエラー。ページの文字は入れず、ID だけを挙げる。
 function lockedArrowError(arrowId: string, ends: readonly string[]) {
-  const connects = ends.length ? ` it connects (${ends.map((id) => JSON.stringify(id)).join(", ")})` : " it connects";
-  return new WhiteboardEditError(`Arrow ${JSON.stringify(arrowId)} is locked (or has a locked label), so it cannot follow the elements${connects}. Unlock the arrow first, or leave the elements it connects where they are and at their size.`);
+  const connects = ends.length ? ` it connects (${ends.map(quoteId).join(", ")})` : " it connects";
+  return new WhiteboardEditError(`Arrow ${quoteId(arrowId)} is locked (or has a locked label), so it cannot follow the elements${connects}. Unlock the arrow first, or leave the elements it connects where they are and at their size.`);
 }
 
 // ---- 箱 ----
@@ -711,8 +711,10 @@ export function getElementLabel(elements: readonly WhiteboardElement[], el: Whit
 }
 
 // モデルへのエラー・注意の文で要素や枠を指すときの形。白板の文字（図形・節の文字、枠の名前）は指示に見せかけられるので
-// 文に入れず、ID を JSON の文字列で入れる（ID に引用符や改行があっても、文の形を崩さない）。
-export const quoteId = (id: string) => JSON.stringify(id);
+// 文に入れず、ID を JSON の文字列で入れる（ID に引用符や改行があっても、文の形を崩さない）。JSON.stringify がそのまま
+// 残す行区切り（U+2028・U+2029）と C1 制御文字（NEL など）も \uXXXX にする（read_note の canvas-adapter.ts の quoted と同じ）。
+export const quoteId = (id: string) =>
+  JSON.stringify(id).replace(/[\u007f-\u009f\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 // 提案カードに出す短い名前（絵文字の途中では切らない：半分の絵文字は保存の JSON・モデルへの JSON を壊す）。
 export function shortLabel(text: string, fallback: string): string {
