@@ -366,7 +366,7 @@ READY / ERROR
 
 `POST /api/chat` 的函数上限是 `maxDuration = 300` 秒（`src/app/api/chat/route.ts`）。一个回答从请求开始最多 270 秒（`ANSWER_DEADLINE_MS`），剩下的约 30 秒留给保存回答、绑定提案和退还次数：到期后正在执行的提案工具最多再等到 280 秒（`DRAIN_CUTOFF_MS`），无论工具多慢，至少留 20 秒（`SAVE_RESERVE_MS`）给保存；剩下 60 秒时循环改为不带工具的收尾，离期限不到 30 秒时不再重试上游（见 [chat-flow.md](chat-flow.md#停止生成) 与 [provider-requests.md](provider-requests.md#失败的分类与重试srclibupstream-fetchts)）。把 `maxDuration` 调到 300 以上会增加 Vercel 的函数计算时间（费用），由 owner 决定；调整时同时改 `ANSWER_DEADLINE_MS` 和 `DRAIN_CUTOFF_MS`（`src/lib/chat-tools.ts`），保持约 30 秒的差和 20 秒的保存余量。
 
-聊天的服务端日志是一行一个 JSON（`src/lib/harness-log.ts` 的 `logHarness`），`evt` 是事件名，失败类为 `console.error`、其余为 `console.info`，在 Vercel 的 runtime logs 里可以按 `"evt":"…"` 搜。日志**不写**发言、回答、页面、文件的正文和工具参数；异常只写 `safeErrorFields`：错误名、代码、最多 3 个代码位置，非 Prisma 错误再加最多 240 字符的说明（说明和上游错误文字里引号中的内容、URL、data URL、邮箱地址先换成 `<value>` / `<url>` / `<data>` / `<email>`）。Prisma 错误的说明（会包含查询参数，也就是用户数据）从不写入。
+聊天的服务端日志是一行一个 JSON（`src/lib/harness-log.ts` 的 `logHarness`），`evt` 是事件名，失败类为 `console.error`、其余为 `console.info`，在 Vercel 的 runtime logs 里可以按 `"evt":"…"` 搜。日志**不写**发言、回答、页面、文件的正文和工具参数；异常只写 `safeErrorFields`：错误名、代码、最多 3 个代码位置，非 Prisma 错误再加最多 240 字符的说明（说明和上游错误文字先把从 data URL 起到末尾换成 `<data>`、从第一个引号（直 / 弯的单双引号、反引号、「」等；can't、it's、you're 这类英语缩写里的撇号不算）起到末尾换成 `<value>`，再把 URL 换成 `<url>`、`mailto:` 链接（连同参数）和邮箱地址（含非 ASCII 字符）换成 `<email>`；宁可多遮，不猜引号在哪里结束）。Prisma 错误的说明（会包含查询参数，也就是用户数据）从不写入。
 
 | 事件 | 时机 | 主要字段 |
 | --- | --- | --- |

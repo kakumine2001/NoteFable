@@ -15,16 +15,28 @@ const MAX_FRAMES = 3;
 
 // エラー文の中の、利用者のデータかもしれない部分（引用された値・URL・メールアドレス）を伏せる。
 // JSON の解析エラーは入力の一部を引用し、検証や上流のエラーは値を引用することがある。
-// 閉じていない引用（切れた断片）も最後まで伏せる。単語の中のアポストロフィ（can't）は引用として扱わない。
-// 引用の中でも、後ろに文字が続く ' / ’（Alice's）は閉じではなくアポストロフィとして扱う。
-// 引用を先に伏せる。URL を先に伏せると、URL が閉じの引用符まで食べて、後ろの引用が伏せられずに残る。
-const QUOTED = /"(?:[^"\\]|\\.)*"?|(?<![\p{L}\p{N}])'(?:[^'\\]|\\.|'(?=[\p{L}\p{N}]))*'?|`(?:[^`\\]|\\.)*`?|“[^”]*”?|(?<![\p{L}\p{N}])‘(?:[^’]|’(?=[\p{L}\p{N}]))*’?|「[^」]*」?/gu;
+// 引用の終わりを推測すると、エスケープ・所有格（users'）・入れ子の引用・E'…' のような前置きで必ず漏れるので、
+// 迷ったら多く伏せる：最初の引用符から最後まで、data URL から最後までを伏せる（説明が減っても漏らさない）。
+// 英語の短縮形（can't, it's, you're, we've, they'll, he'd, I'm）のアポストロフィだけは引用符として扱わない。
+// 1 文字の語の後ろ（I'm 以外）は短縮形ではなく E'…' / b'…' のようなリテラルとして扱う。
+const QUOTE_MARKS = /["'`‘’‚‛“”„‟«»‹›＂＇「」『』]/gu;
+const CONTRACTION = /(?<=\p{L}{2}|(?:^|[^\p{L}\p{N}])[Ii])['’](?:t|s|re|ve|ll|d|m)(?![\p{L}\p{N}])/iuy;
+function maskFromFirstQuote(text: string) {
+  for (const match of text.matchAll(QUOTE_MARKS)) {
+    CONTRACTION.lastIndex = match.index;
+    if (CONTRACTION.test(text)) continue;
+    return `${text.slice(0, match.index)}<value>`;
+  }
+  return text;
+}
+
+// data URL は空白を含みうるので最後まで、mailto はクエリごと伏せる。
+// 引用を URL より先に伏せる。URL を先に伏せると、URL が引用符まで食べて、引用の残りが伏せられずに残る。
 function scrubDetail(text: string) {
-  return text
-    .replace(QUOTED, "<value>")
+  return maskFromFirstQuote(text.replace(/\bdata:\S[\s\S]*$/i, "<data>"))
     .replace(/\b[a-z][a-z\d+.-]*:\/\/\S+/gi, "<url>")
-    .replace(/\bdata:[^\s,]*,\S*/gi, "<data>")
-    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<email>");
+    .replace(/\bmailto:\S*/gi, "<email>")
+    .replace(/[\p{L}\p{N}\p{M}!#$%&*+/=?^_{|}~.-]+@[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*/gu, "<email>");
 }
 
 // ログに書く短い説明。私的かもしれない部分を伏せ、空白をまとめ、長さを切る。
