@@ -1434,6 +1434,75 @@ describe("answer budget and failures in the chat route", () => {
     }
   });
 
+  // 失敗の処理に入ったあとに届いた停止・切断で、失敗を停止・切断に変えない（止めた理由は先に来た 1 つだけ）。
+  it.each(["stop", "disconnect"])("keeps a failure as the reason when a %s arrives while the failure is being handled", async (how) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const encoder = new TextEncoder();
+    const delta = (text: string) => encoder.encode(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: text })}\n\n`);
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    let started!: () => void;
+    const upstreamStarted = new Promise<void>((resolve) => { started = resolve; });
+    // 停止の確認は答えが返らないまま、失敗の処理が上流の読み取りを止めた瞬間に「停止が押されていた」と返る（または読み手が去る）。
+    let answerStopCheck: ((row: { stopRequestedAt: Date }) => void) | undefined;
+    mocks.findStop.mockImplementation(() => new Promise((resolve) => { answerStopCheck = resolve; }));
+    const leave = new AbortController();
+    mocks.fetch.mockImplementationOnce(async (_url: string, options: { signal: AbortSignal }) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      upstream = controller;
+      controller.enqueue(delta("Partial"));
+      options.signal.addEventListener("abort", () => {
+        if (how === "stop") answerStopCheck?.({ stopRequestedAt: new Date() });
+        else leave.abort();
+        controller.error(new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+      started();
+    } })));
+    const form = new FormData();
+    form.set("message", "edit my note");
+    form.set("model", "deepseek-flash");
+    form.set("sessionId", "existing");
+    form.set("webSearch", "off");
+    try {
+      const reading = POST(new Request("http://localhost/api/chat", { method: "POST", body: form, signal: leave.signal })).then((response) => response.text());
+      await upstreamStarted;
+      // 停止の確認を 1 度始めさせる（答えはまだ返らない）。
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(answerStopCheck).toBeDefined();
+      // 回答に壊れたツールの記法が出る：上流ではなく、経路の側で見つける失敗。
+      upstream.enqueue(delta("<｜"));
+      upstream.enqueue(delta("｜DSML｜｜ calls>"));
+      const raw = await reading;
+      expect(raw).toContain("Request failed:");
+      expect(raw).not.toContain("The connection was closed before the answer finished.");
+      const saved = assistantSaves();
+      expect(saved).toHaveLength(1);
+      expect(saved[0].content).toMatch(/^Partial\n\nRequest failed: /);
+      expect(saved[0].content).not.toContain("The connection was closed");
+      const answerLine = vi.mocked(console.error).mock.calls.map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+      expect(JSON.parse(answerLine!).outcome).toMatch(/^failed:/);
+    } finally {
+      mocks.findStop.mockReset();
+      mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
+    }
+  });
+
+  // 経路の側の失敗でも、実行中の提案のツールに待つのをやめたと知らせる（回答に付かない提案を保存・自動適用させない）。
+  it("tells a running proposal tool that nobody waits for it when the answer fails on the route's side", async () => {
+    const item = call("c1", "propose_note_create", { title: "New" });
+    // 経路が本文を読み進めるより先に、ツールのループが提案のツールを始める（本文の差分が多いので、経路の読み取りが遅れる）。
+    mocks.fetch.mockResolvedValueOnce(sse([
+      ...Array.from({ length: 200 }, () => ({ type: "response.output_text.delta", delta: "a" })),
+      { type: "response.output_text.delta", delta: "<｜｜DSML｜｜ calls>" },
+      { type: "response.output_item.done", item },
+      { type: "response.completed", response: { output: [item] } },
+    ]));
+    const tool = stalledProposal();
+    const raw = await post("deepseek-flash");
+    expect(mocks.runPageTool).toHaveBeenCalledOnce();
+    expect(tool.seen.signal?.aborted).toBe(true);
+    expect(raw).toContain("Request failed:");
+    expect(assistantSaves()).toHaveLength(1);
+  });
+
   it("still sends and saves the held-back image text at the deadline (the reader is still there)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     const encoder = new TextEncoder();

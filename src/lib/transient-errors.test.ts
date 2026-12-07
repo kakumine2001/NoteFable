@@ -194,15 +194,21 @@ describe("isTransientError with real Prisma 7 errors", () => {
     expect(isTransientError(new Prisma.PrismaClientUnknownRequestError("value 'Connection terminated unexpectedly' is invalid", { clientVersion: "7.8.0" }))).toBe(false);
   });
 
-  // Prisma は Unknown / Initialization の例外を投げ直すとき、文の頭に呼び出しの説明（と呼び出し位置・コードの抜粋）を付ける。元の文は最後の行。
-  it("reads pg's connection message from the last line of a Prisma invocation message", () => {
+  // Prisma は Unknown / Initialization の例外を投げ直すとき、文の頭に呼び出しの説明（と呼び出し位置・コードの抜粋）を付ける。
+  // その頭だけを外し、残りの文（元の文）全体を pg の決まった文と比べる。
+  it("compares the whole message after Prisma's invocation header with pg's connection messages", () => {
     const unknown = (message: string) => new Prisma.PrismaClientUnknownRequestError(message, { clientVersion: "7.8.0" });
     expect(isTransientError(unknown("\nInvalid `prisma.message.create()` invocation:\n\n\nConnection terminated unexpectedly"))).toBe(true);
     expect(isTransientError(unknown("\nInvalid `prisma.message.create()` invocation in\n/var/task/.next/server/chunks/1.js:1:2345\n\n  1 const a = 1\n→ 2 await prisma.message.create(\nConnection terminated unexpectedly"))).toBe(true);
+    expect(isTransientError(unknown("\nInvalid `prisma.message.create()` invocation in\n/var/task/.next/server/chunks/1.js:1:2345\n\n  1 const a = 1\n→ 2 await prisma.message.create(\n\nConnection terminated unexpectedly"))).toBe(true);
     expect(isTransientError(new Prisma.PrismaClientInitializationError("\n\u001b[31mInvalid \u001b[1m`prisma.user.findFirst()`\u001b[22m invocation:\u001b[39m\n\n\ntimeout exceeded when trying to connect", "7.8.0"))).toBe(true);
     // 最後の行がほかの文なら、途中に接続の失敗の言い回しがあっても一時的な失敗とみなさない。頭の説明が無い複数行の文も同じ。
     expect(isTransientError(unknown("\nInvalid `prisma.message.create()` invocation:\n\n\nConnection terminated unexpectedly\nvalue is invalid"))).toBe(false);
     expect(isTransientError(unknown("value 'x\nConnection terminated unexpectedly"))).toBe(false);
+    // 頭を外した残りが複数行（利用者の値を引用した文など）なら、最後の行が接続の失敗の言い回しでも一時的な失敗とみなさない。
+    expect(isTransientError(unknown("\nInvalid `prisma.message.create()` invocation:\n\n\nvalue 'x\nConnection terminated unexpectedly"))).toBe(false);
+    expect(isTransientError(unknown("\nInvalid `prisma.message.create()` invocation in\n/var/task/.next/server/chunks/1.js:1:2345\n\n  1 const a = 1\n→ 2 await prisma.message.create(\nvalue 'x\nConnection terminated"))).toBe(false);
+    expect(isTransientError(new Prisma.PrismaClientInitializationError("\nInvalid `prisma.user.findFirst()` invocation:\n\n\nname 'My Diary\ntimeout expired", "7.8.0"))).toBe(false);
   });
 
   it("retries a transaction that could not start in time, but no other transaction API error", async () => {
@@ -218,6 +224,8 @@ describe("isTransientError with real Prisma 7 errors", () => {
       "Transaction API error: Transaction already closed: A commit cannot be executed on an expired transaction. The timeout for this transaction was 5000 ms, however 5100 ms passed since the start of the transaction. Consider increasing the interactive transaction timeout or doing less work in the transaction.",
       "Transaction API error: Transaction not found. Transaction ID is invalid, refers to an old closed transaction Prisma doesn't have information about anymore, or was obtained before disconnecting.",
       "Transaction API error: Transaction already closed: A query cannot be executed on a committed transaction.",
+      // 文の全体が「始められなかった」の決まった文のときだけ送り直す（末尾が同じでも、ほかの文は送り直さない）。
+      "Transaction API error: Transaction already closed: Unable to start a transaction in the given time.",
     ]) {
       expect(isTransientError(new Prisma.PrismaClientKnownRequestError(message, { code: "P2028", clientVersion: "7.8.0" }))).toBe(false);
     }

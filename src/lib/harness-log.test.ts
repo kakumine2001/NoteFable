@@ -64,6 +64,18 @@ describe("harness log fields", () => {
     expect(shortDetail("Failed to fetch www.private.example/secret?token=abc")).toBe("Failed to fetch <url>");
     expect(shortDetail("bad url_https://private.example/secret?token=abc")).toBe("bad url_<url>");
     expect(shortDetail("bad url_mailto:alice@example.com?subject=MySecret")).toBe("bad url_<email>");
+    // 短縮形に見えても、後ろに句読点と値が続くもの（メールアドレスの一部）や、実際には無い形（i's、rb're）は引用として伏せる。
+    expect(shortDetail("Failed for alice.smith's.work@example.com")).toBe("Failed for <value>");
+    expect(shortDetail("Failed for john.smith’s.work@example.com")).toBe("Failed for <value>");
+    expect(shortDetail("Failed for john.smith's!work@example.com")).toBe("Failed for <value>");
+    expect(shortDetail("Failed for can't.stop@example.com")).toBe("Failed for <value>");
+    expect(shortDetail("Invalid syntax near rb're My Secret Diary'")).toBe("Invalid syntax near <value>");
+    expect(shortDetail("Invalid syntax near i's secret diary'")).toBe("Invalid syntax near <value>");
+    // 語の途中から始まる data URL、数字の後ろの file:///、sub.www. / a-www. で始まる URL も伏せる。
+    expect(shortDetail("bad img_data:text/plain,MySecretNote")).toBe("bad img_<data>");
+    expect(shortDetail("bad 1file:///Users/alice/MySecretDiary.md")).toBe("bad 1<url>");
+    expect(shortDetail("bad sub.www.private.example/secret?token=abc")).toBe("bad <url>");
+    expect(shortDetail("bad a-www.private.example/secret")).toBe("bad <url>");
     // 書名や見出しを囲む括弧・ほかの引用符も引用として伏せる。
     for (const [open, close] of [["《", "》"], ["〈", "〉"], ["〝", "〟"], ["｀", "｀"], ["❝", "❞"], ["❛", "❜"], ["﹁", "﹂"], ["﹃", "﹄"]]) {
       expect(shortDetail(`Invalid title ${open}My Secret Diary${close} here`)).toBe("Invalid title <value>");
@@ -93,6 +105,8 @@ describe("harness log fields", () => {
     expect(shortDetail("Prisma's query failed. It didn't retry; the pool's full!")).toBe("Prisma's query failed. It didn't retry; the pool's full!");
     expect(shortDetail("A path // with spaces stays")).toBe("A path // with spaces stays");
     expect(shortDetail("Invalid data: expected an object")).toBe("Invalid data: expected an object");
+    expect(shortDetail("Invalid metadata:text/plain value")).toBe("Invalid metadata:text/plain value");
+    expect(shortDetail("There's no row, so that'll fail. We'd retry; you'll see (it's fine). Couldn't connect, who've tried")).toBe("There's no row, so that'll fail. We'd retry; you'll see (it's fine). Couldn't connect, who've tried");
     expect(shortDetail("TypeError: Cannot read properties of undefined (reading 'id')")).toBe("TypeError: Cannot read properties of undefined (reading <value>");
   });
 
@@ -126,5 +140,25 @@ describe("harness log fields", () => {
     const fields = safeErrorFields(prisma);
     expect(JSON.stringify(fields)).not.toMatch(/secret|private/);
     expect((fields.frames as string[])[0]).toMatch(/harness-log\.test\.ts:\d+$/);
+  });
+
+  // V8 はスタックの頭にエラー文を（複数行でも）そのまま入れる。文の行が呼び出し位置そっくり（4 つの空白と「at 」）でも拾わない。
+  it("takes no frames from message lines shaped exactly like stack frames", () => {
+    const message = "Invalid `prisma.notePage.update()` invocation:\n\n  at MySecretProject_14:30:00\n    at https://private.example/MySecretNote:14:30\n    at alice@secret.com:10:20\n    at /home/alice/MySecretDiary.ts:3:4";
+    for (const error of [
+      Object.assign(new Error(message), { name: "PrismaClientKnownRequestError", code: "P2002", clientVersion: "7.8.0" }),
+      Object.assign(new Error(message), { name: "DriverAdapterError", cause: { kind: "postgres", code: "23505" } }),
+      new TypeError(message),
+    ]) {
+      const frames = safeErrorFields(error).frames as string[];
+      expect(JSON.stringify(frames)).not.toMatch(/secret|private|alice/i);
+      expect(frames[0]).toMatch(/harness-log\.test\.ts:\d+$/);
+    }
+    // 作ったあとで文を変えた（スタックの頭の文と合わない）ときも、ソースのファイルを指す行だけを拾う。
+    const changed = new Error("first\n    at MySecretNote:14:30\n    at alice@secret.com:10:20");
+    changed.message = "changed later";
+    const frames = safeErrorFields(changed).frames as string[];
+    expect(JSON.stringify(frames)).not.toMatch(/secret|alice/i);
+    expect(frames[0]).toMatch(/harness-log\.test\.ts:\d+$/);
   });
 });
