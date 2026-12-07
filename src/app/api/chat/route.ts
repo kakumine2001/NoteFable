@@ -29,7 +29,7 @@ import { generateChatTitle } from "@/lib/chat-title";
 import { buildAnthropicRequest, createAnthropicStream } from "@/lib/anthropic-messages";
 import { restoreCompaction, serializeCompaction } from "@/lib/chat-compaction";
 import { createResponsesToolStream, toResponsesTools } from "@/lib/responses-tool-loop";
-import { ANSWER_DEADLINE_MS, MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS } from "@/lib/chat-tools";
+import { ANSWER_DEADLINE_MS, MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_REQUEST } from "@/lib/chat-tools";
 import {
   getModelOption,
   normalizeModel,
@@ -247,6 +247,10 @@ type ResponsesStreamRequest = {
   tools?: unknown[];
   tool_choice?: "auto" | "required" | { type: "allowed_tools"; mode: "required"; tools: { type: "web_search" }[] };
   include?: ("web_search_call.action.sources" | "reasoning.encrypted_content")[];
+  // 1 回の応答で使える組み込みツール（Web 検索）の呼び出し回数の上限。function ツールには数えない。
+  max_tool_calls?: number;
+  // 同じ会話の要求を同じキャッシュへ寄せるためのキー（会話の ID）。
+  prompt_cache_key?: string;
   safety_identifier: string;
   store: false;
   stream: true;
@@ -1095,6 +1099,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                 customTools: pageTools,
                 cache: true,
                 turnNote: tail,
+                userId: user.id,
               }), (items) => { providerContext = serializeCompaction("anthropic", upstreamModel, items, coveredMessageIds); },
               runTool, stop.signal, { deadlineAt })
             : modelOption.provider === "deepseek"
@@ -1128,10 +1133,13 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                     ...(reasoning !== "none" ? { summary: "auto" as const } : {}),
                   },
                   safety_identifier: user.id,
+                  // 同じ会話の要求を同じキャッシュへ寄せる（会話の ID は利用者を特定しない）。
+                  prompt_cache_key: session.id,
                   include: ["reasoning.encrypted_content", ...(webSearchMode !== "off" ? ["web_search_call.action.sources" as const] : [])],
                   ...(webSearchMode !== "off" || pageTools.length
                     ? {
                         tools: [...(webSearchMode !== "off" ? [{ type: "web_search" }] : []), ...toResponsesTools(pageTools)],
+                        ...(webSearchMode !== "off" ? { max_tool_calls: MAX_WEB_SEARCHES_PER_REQUEST } : {}),
                         // force は Web 検索を必須にする。Pages ツールだけで required を満たさないよう、許可ツールを検索に絞る。
                         tool_choice: webSearchMode !== "force" ? "auto" as const
                           : pageTools.length ? { type: "allowed_tools" as const, mode: "required" as const, tools: [{ type: "web_search" as const }] }

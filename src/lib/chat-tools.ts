@@ -29,6 +29,10 @@ export const MAX_ROUND_RETRIES = 2;
 export const ANSWER_DEADLINE_MS = 270_000;
 // 期限までの残りがこれより短くなったら、新しいツールのラウンドを始めず、ツールなしのまとめに入る。
 export const WRAP_UP_MARGIN_MS = 60_000;
+// Web 検索の回数の上限。1 回の要求ごと（Claude の max_uses・OpenAI の max_tool_calls）と、1 回の回答の合計
+// （Claude は検索の続き（pause_turn）を、これに達したらツールなしのまとめにする）。
+export const MAX_WEB_SEARCHES_PER_REQUEST = 5;
+export const MAX_WEB_SEARCHES_PER_ANSWER = 10;
 
 // ツールなしのまとめの要求でもモデルがまだツールを求めたとき（実行はしない）の失敗文。
 export const STEP_LIMIT_MESSAGE = msg("The AI needed more steps than one answer allows. Ask it to continue.");

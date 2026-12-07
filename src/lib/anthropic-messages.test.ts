@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { restoreCompaction, serializeCompaction } from "./chat-compaction";
-import { AnthropicStreamTurn, anthropicMessagesUrl, buildAnthropicRequest, createAnthropicStream, extractAnthropicText, toAnthropicMessages } from "./anthropic-messages";
+import { AnthropicStreamTurn, anthropicMessagesUrl, anthropicUserId, buildAnthropicRequest, createAnthropicStream, extractAnthropicText, toAnthropicMessages } from "./anthropic-messages";
 import { MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE } from "./chat-tools";
 import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "./upstream-fetch";
 
@@ -48,8 +48,22 @@ describe("Claude Messages boundary", () => {
     expect(request()).not.toHaveProperty("tools");
     expect(request()).not.toHaveProperty("temperature");
     expect(request("auto").tool_choice).toEqual({ type: "auto" });
-    expect(request("auto").tools?.[0]).not.toHaveProperty("max_uses");
+    // 1 回の要求で検索できる回数を抑える。
+    expect(request("auto").tools?.[0]).toEqual({ type: "web_search_20250305", name: "web_search", max_uses: 5 });
     expect(request("force").tool_choice).toEqual({ type: "tool", name: "web_search" });
+  });
+
+  it("sends an opaque user id in metadata only when one is given", () => {
+    expect(request()).not.toHaveProperty("metadata");
+    const body = buildAnthropicRequest({ model: "claude-haiku-5-5", instructions: "p", input: [{ role: "user", content: "hi" }], effort: "medium", userId: "user-1" });
+    expect(body.metadata?.user_id).toMatch(/^[0-9a-f]{64}$/);
+    expect(body.metadata?.user_id).not.toContain("user-1");
+    expect(body.metadata?.user_id).toBe(anthropicUserId("user-1"));
+  });
+
+  it("says when a step hit the search limit instead of calling search unavailable", () => {
+    const [limit] = new AnthropicStreamTurn().push({ type: "content_block_start", index: 2, content_block: { type: "web_search_tool_result", tool_use_id: "s1", content: { type: "web_search_tool_result_error", error_code: "max_uses_exceeded" } } });
+    expect(limit).toMatchObject({ type: "response.reasoning_summary_text.delta", delta: "Reached the web search limit for this step; the answer uses the results found so far." });
   });
 
   it("enables automatic prompt caching only when asked", () => {
@@ -322,6 +336,24 @@ describe("Claude stream reliability and budget", () => {
   const lastResult = (sent: { messages: { content: { type: string; content?: unknown }[] }[] }) => String(sent.messages.at(-1)?.content.at(-1)?.content);
   const streamEvents = async (stream: ReadableStream<Uint8Array>) =>
     (await new Response(stream).text()).split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)));
+
+  it("stops continuing searches once an answer has used its search budget", async () => {
+    // 1 回の続き（pause_turn）で 5 回ずつ検索する。合計が 10 回に達したら、次の続きはツールなしのまとめにする。
+    const searches = (round: number) => sse([
+      ...Array.from({ length: 5 }, (_, index) => [
+        { type: "content_block_start", index: index * 2, content_block: { type: "server_tool_use", id: `s${round}-${index}`, name: "web_search", input: { query: `q${round}-${index}` } } },
+        { type: "content_block_start", index: index * 2 + 1, content_block: { type: "web_search_tool_result", tool_use_id: `s${round}-${index}`, content: [] } },
+      ]).flat(),
+      ...ending("pause_turn"),
+    ]);
+    const fetchMock = vi.fn().mockResolvedValueOnce(searches(0)).mockResolvedValueOnce(searches(1)).mockResolvedValueOnce(textTurn("Done"));
+    vi.stubGlobal("fetch", fetchMock);
+    await streamEvents(await createAnthropicStream(request("auto")));
+    const sent = bodies(fetchMock);
+    expect(sent.map((body) => body.tool_choice)).toEqual([{ type: "auto" }, { type: "auto" }, { type: "none" }]);
+    // ツールの一覧は変えない（履歴の検索の呼び出しを有効なままにする）。
+    expect(sent[2].tools).toEqual(sent[0].tools);
+  });
 
   it("sends a round again when Claude is overloaded before any text, as a new turn", async () => {
     const fetchMock = vi.fn()

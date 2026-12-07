@@ -1234,3 +1234,43 @@ describe("context lines and the per-turn note", () => {
     ]);
   });
 });
+
+describe("provider request fields", () => {
+  const sse = (events: unknown[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+  });
+
+  async function chat(model: string, webSearch: string, responses: Response[]) {
+    for (const response of responses) mocks.fetch.mockResolvedValueOnce(response);
+    const form = new FormData();
+    form.set("message", "hello");
+    form.set("model", model);
+    form.set("webSearch", webSearch);
+    await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+    return mocks.fetch.mock.calls.map(([, init]) => JSON.parse(init.body));
+  }
+
+  it("gives OpenAI the chat's cache key and caps built-in searches per response", async () => {
+    const [body] = await chat("gpt-6-luna", "auto", [sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }])]);
+    expect(body.prompt_cache_key).toBe("session");
+    expect(body.max_tool_calls).toBe(5);
+    mocks.fetch.mockReset();
+    const [plain] = await chat("gpt-6-luna", "off", [sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }])]);
+    expect(plain).not.toHaveProperty("max_tool_calls");
+  });
+
+  it("sends Claude an opaque user id on the chat and title requests", async () => {
+    const [body, title] = await chat("claude-haiku-5-5", "auto", [
+      sse([{ type: "content_block_start", index: 0, content_block: { type: "text", text: "ok" } }, { type: "message_delta", delta: { stop_reason: "end_turn" } }, { type: "message_stop" }]),
+      new Response(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: "Title" }] })),
+    ]);
+    expect(body.metadata.user_id).toMatch(/^[0-9a-f]{64}$/);
+    expect(body.tools[0]).toMatchObject({ name: "web_search", max_uses: 5 });
+    expect(title.metadata).toEqual(body.metadata);
+  });
+});

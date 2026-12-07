@@ -102,6 +102,7 @@ export async function generateChatTitle({
       effort: "low",
       stream: false,
       maxTokens: 2048,
+      userId,
     // タイトルは 6 秒しか待たず、失敗しても仮タイトルのままでよいので、送り直さない。
     }), signal, { maxAttempts: 1 });
     const data = await response.json();

@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { optionalEnv, requireEnv } from "@/lib/env";
 import { closeQuietly, consumeSseData } from "@/lib/sse";
 import { ANTHROPIC_HAIKU_LIMITS, type ReasoningEffort } from "@/lib/models";
 import type { WebSearchMode } from "@/lib/web-search";
 import {
-  MAX_ROUND_RETRIES, MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
+  MAX_ROUND_RETRIES, MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, MAX_WEB_SEARCHES_PER_REQUEST, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls, storedToolText,
   toAnthropicToolContent, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { msg, fmt } from "@/lib/i18n/translate";
@@ -56,7 +57,12 @@ export function toAnthropicMessages(input: Input[]): Message[] {
   });
 }
 
-export function buildAnthropicRequest({ model, instructions, input, effort, webSearchMode = "off", stream = true, maxTokens = ANTHROPIC_HAIKU_LIMITS.maxOutputTokens, compaction = false, nativeContext = [], customTools = [], cache = false, turnNote }: {
+// metadata.user_id に送る利用者の ID。Anthropic には中身の分からない値（利用者 ID の SHA-256）だけを渡す。
+export function anthropicUserId(userId: string) {
+  return createHash("sha256").update(`notefable:${userId}`).digest("hex");
+}
+
+export function buildAnthropicRequest({ model, instructions, input, effort, webSearchMode = "off", stream = true, maxTokens = ANTHROPIC_HAIKU_LIMITS.maxOutputTokens, compaction = false, nativeContext = [], customTools = [], cache = false, turnNote, userId }: {
   model: string;
   instructions: string;
   input: Input[];
@@ -71,12 +77,15 @@ export function buildAnthropicRequest({ model, instructions, input, effort, webS
   cache?: boolean;
   // 今回の発言の末尾にだけ付ける注記（時刻など、毎回変わる）。次の送信の履歴には入らないので、その手前にもキャッシュの区切りを置く。
   turnNote?: string;
+  // 要求した利用者（metadata.user_id に、ハッシュにして送る。不正利用の調査に Anthropic が使う）。
+  userId?: string;
 }) {
   if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) {
     throw new Error("Unsupported Claude effort.");
   }
   const tools = [
-    ...(webSearchMode !== "off" ? [{ type: "web_search_20250305", name: "web_search" }] : []),
+    // 1 回の要求で検索できる回数を抑える（超えた分は結果の代わりに max_uses_exceeded が返る）。
+    ...(webSearchMode !== "off" ? [{ type: "web_search_20250305", name: "web_search", max_uses: MAX_WEB_SEARCHES_PER_REQUEST }] : []),
     ...customTools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })),
   ];
   const messages = [...nativeContext as Message[], ...toAnthropicMessages(input)];
@@ -92,6 +101,7 @@ export function buildAnthropicRequest({ model, instructions, input, effort, webS
     system: instructions,
     messages,
     max_tokens: maxTokens,
+    ...(userId ? { metadata: { user_id: anthropicUserId(userId) } } : {}),
     // 自動キャッシュ: 最後のブロックに breakpoint を置き、ツールループの次ラウンドや次の発言で前回までの prefix を読む。
     ...(cache ? { cache_control: { type: "ephemeral" } } : {}),
     thinking: { type: "adaptive", display: "summarized" },
@@ -164,7 +174,13 @@ export class AnthropicStreamTurn {
       }
       if (block.type === "web_search_tool_result") {
         if (!Array.isArray(block.content)) {
-          output.push({ type: "response.reasoning_summary_text.delta", item_id: `claude-search-error-${this.turnId}-${index}`, delta: "Web search was unavailable; this answer may lack current verification." });
+          const code = (block.content as { error_code?: unknown } | null)?.error_code;
+          output.push({
+            type: "response.reasoning_summary_text.delta", item_id: `claude-search-error-${this.turnId}-${index}`,
+            delta: code === "max_uses_exceeded"
+              ? "Reached the web search limit for this step; the answer uses the results found so far."
+              : "Web search was unavailable; this answer may lack current verification.",
+          });
         }
         const tool = this.blocks.find((item) => item?.id === block.tool_use_id);
         output.push({ type: "response.output_item.done", item: {
@@ -291,6 +307,8 @@ export async function createAnthropicStream(
         let roundRetries = 0;
         // いまの要求がツールなしのまとめ（tool_choice none）か。
         let finalRequest = false;
+        // この回答で行った Web 検索の回数（上限に達したら、検索の続き（pause_turn）をツールなしのまとめにする）。
+        let webSearches = 0;
         const send = (event: object) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
         for (let attempt = 0; attempt < MAX_TOOL_ROUNDS; attempt++) {
           let turn!: AnthropicStreamTurn;
@@ -350,6 +368,7 @@ export async function createAnthropicStream(
               response = await request();
             }
           }
+          webSearches += turn.blocks.filter((block) => block?.type === "server_tool_use" && block.name === "web_search").length;
           const compactIndex = turn.blocks.findLastIndex((block) => block?.type === "compaction");
           const reusable = turn.blocks.slice(compactIndex >= 0 ? compactIndex : 0)
             .filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking" && (block.type !== "text" || block.text?.trim()));
@@ -389,9 +408,9 @@ export async function createAnthropicStream(
             return;
           }
           if (finalRequest || attempt >= MAX_TOOL_ROUNDS - 1) throw new Error(STEP_LIMIT_MESSAGE);
-          // 検索の続き（pause_turn）でも、最後の 1 回はツールなしのまとめにする。ただし結果待ちの検索が残っていれば、
+          // 検索の続き（pause_turn）でも、最後の 1 回と、回答の検索回数が上限に達したあとはツールなしのまとめにする。ただし結果待ちの検索が残っていれば、
           // サーバーがそれを実行できるよう選択は変えない（その要求でも終わらなければ、上の行で失敗にする）。
-          const wrapUp = (attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt)) && !hasPendingServerTool(content);
+          const wrapUp = (attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt) || webSearches >= MAX_WEB_SEARCHES_PER_ANSWER) && !hasPendingServerTool(content);
           body = { ...body, ...(body.tools ? { tool_choice: { type: wrapUp ? "none" : "auto" } } : {}), messages: [...body.messages, { role: "assistant", content }] };
           finalRequest = wrapUp;
           response = await request();

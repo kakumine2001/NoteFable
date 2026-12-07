@@ -38,6 +38,7 @@ export async function generateOneShotText({ provider, model, effort, instruction
       effort,
       stream: false,
       maxTokens: maxOutputTokens,
+      userId,
     }), signal);
     const data = await response.json();
     if (data.stop_reason !== "end_turn" && data.stop_reason !== "max_tokens") throw new OneShotGenerationError(`Claude stopped with ${String(data.stop_reason)}.`);
