@@ -478,6 +478,8 @@ describe("page tools", () => {
       // 手動の適用と同じく、意味検索の索引を書き直す。
       expect(mocks.sync).toHaveBeenCalledWith("mine", ["p1"]);
       expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true });
+      // 続けて編集できるよう、適用したページの ID と今の版を返す。
+      expect(JSON.parse(result.content)).toMatchObject({ noteId: "p1", version: expect.any(Number) });
       expect(result.label).toBe("Applied edits to “Notes”");
       expect(result.events).toEqual([expect.objectContaining({ type: "notefable.proposal", status: "applied", autoApplied: true, undoable: true })]);
     });
@@ -526,7 +528,7 @@ describe("page tools", () => {
       mocks.view.mockResolvedValue({ kind: "create_proposal", id: "prop1", status: "applied", autoApplied: true, undoable: true, appliedPageId: "new1" });
       const result = await runPageTool("propose_note_create", { title: "Cells", markdown: "x", icon: null }, { ...ctx, autoApply: true, panelPageId: "p1" });
       expect(mocks.apply).toHaveBeenCalledWith("mine", expect.any(String), { auto: true });
-      expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true });
+      expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true, noteId: "new1" });
     });
 
     it("creates sub-pages right away only inside the open page or its project; elsewhere they wait for the user", async () => {
@@ -656,7 +658,7 @@ describe("page tools", () => {
       expect(result.isError).toBe(true);
       const lines = warn.mock.calls.map(([line]) => String(line));
       expect(lines).toHaveLength(1);
-      expect(JSON.parse(lines[0])).toEqual({ evt: "page_tool.rejected", tool: "propose_slides_edit", pageKind: "slides", op: "update_slide", opIndex: 1, code: "slides_edit", counts: { operations: 2 } });
+      expect(JSON.parse(lines[0])).toEqual({ evt: "page_tool.rejected", tool: "propose_slides_edit", pageKind: "slides", op: "update_slide", opIndex: 1, code: "slides_edit", counts: { operations: 2, slides: 1 } });
       expect(lines[0]).not.toContain("SECRET");
       warn.mockRestore();
     });

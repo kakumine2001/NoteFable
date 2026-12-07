@@ -210,10 +210,15 @@ export const slidesAdapter: PageAdapter = {
           focusIds: result.focusIds,
           proposed: { title: checked.title, data: checked.data },
           unchanged: result.unchanged && !renamed,
+          summary: result.summary,
         };
       } catch (error) {
         if (error instanceof SlidesEditError || error instanceof NoteValidationError) {
-          throw new AdapterError(error.message, label, { code: error instanceof SlidesEditError ? "slides_edit" : "validation", opIndex: opIndexOf(error) });
+          const slides = (page.data as { slides?: unknown } | null | undefined)?.slides;
+          throw new AdapterError(error.message, label, {
+            code: error instanceof SlidesEditError ? "slides_edit" : "validation", opIndex: opIndexOf(error),
+            ...(Array.isArray(slides) ? { counts: { slides: slides.length } } : {}),
+          });
         }
         throw error;
       }
@@ -260,6 +265,7 @@ export const slidesAdapter: PageAdapter = {
           changes: built.changes,
           focusIds: built.focusIds,
           proposed: { title: checked.title, icon: checked.icon, data: checked.data },
+          summary: { slides: built.deck.slides.length },
         };
       } catch (error) {
         if (error instanceof SlidesEditError || error instanceof NoteValidationError) {

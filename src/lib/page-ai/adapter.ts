@@ -70,6 +70,8 @@ export type EditDraft = {
   copiedFiles?: string[];
   // 内容の変わらない編集案。モデルに作り直させる。
   unchanged?: boolean;
+  // ツールの結果でモデルに返す構造の要約（新しいスライドの ID・枚数・注意など。カードには出さない）。小さな JSON に保つ。
+  summary?: Record<string, unknown>;
 };
 
 export type CreateDraft = {
@@ -83,12 +85,15 @@ export type CreateDraft = {
   images?: ProposalImage[];
   focusIds?: string[];
   copiedFiles?: string[];
+  // ツールの結果でモデルに返す構造の要約（EditDraft と同じ）。
+  summary?: Record<string, unknown>;
 };
 
 // モデルが直せる誤り（引数の誤り・番号の範囲外など）。ツールのエラー結果としてモデルに返す。label は途中経過の表示。
-// meta はログのためだけ（observability.ts）：code はエラーの種類、opIndex は何番目の操作で断ったか。モデルへの文には出さない。
+// meta はログのためだけ（observability.ts）：code はエラーの種類、opIndex は何番目の操作で断ったか、counts はページの大きさ（スライドの枚数など）。
+// モデルへの文には出さない。
 export class AdapterError extends Error {
-  constructor(message: string, readonly label?: string, readonly meta?: { code?: string; opIndex?: number }) {
+  constructor(message: string, readonly label?: string, readonly meta?: { code?: string; opIndex?: number; counts?: Record<string, number> }) {
     super(message);
   }
 }

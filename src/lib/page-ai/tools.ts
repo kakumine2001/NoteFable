@@ -493,6 +493,25 @@ function proposalResult(kind: "edit" | "create", outcome: { applied: boolean; fa
   });
 }
 
+// アダプターの要約（draft.summary：新しいスライドの ID・枚数・注意など）と、適用したページの ID・今の版を、結果の JSON に欄として足す。
+// モデルが同じ答えの中で、正しい ID と版で続けて操作できるように（自動適用の後は版が進む）。proposalResult の文はそのまま残す。
+async function withResultDetails(ctx: ToolContext, content: string, summary: Record<string, unknown> | undefined, appliedPageId: string | null | undefined): Promise<string> {
+  if (!summary && !appliedPageId) return content;
+  let result: Record<string, unknown>;
+  try {
+    result = JSON.parse(content) as Record<string, unknown>;
+  } catch {
+    return content;
+  }
+  if (appliedPageId) {
+    const page = await prisma.notePage.findFirst({ where: { id: appliedPageId, userId: ctx.userId, deletedAt: null }, select: { version: true } }).catch(() => null);
+    result.noteId = appliedPageId;
+    if (typeof page?.version === "number") result.version = page.version;
+  }
+  if (summary) result.result = summary;
+  return JSON.stringify(result);
+}
+
 // 種類ごとの操作のツール。対象のページを読み、版を確かめてからアダプターに提案を作らせる。
 async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): Promise<ToolRun> {
   const tool = adapter.edit!.tool.name;
@@ -527,7 +546,7 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
     : undefined;
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped);
   return {
-    content: proposalResult("edit", outcome),
+    content: await withResultDetails(ctx, proposalResult("edit", outcome), draft.summary, outcome.applied ? page.id : null),
     label: outcome.applied ? fmt("Applied edits to “{title}”", { title: page.title }) : fmt("Proposed edits to “{title}”", { title: page.title }),
     events: [{ ...outcome.view, type: "notefable.proposal" }],
   };
@@ -569,7 +588,7 @@ async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext)
   const apply = direct || Boolean(ctx.autoApply && autoAllowed);
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "CREATE", pageKind: adapter.kind, draft, parentTitle: parent?.title }), draft.copiedFiles, apply, skipped);
   return {
-    content: proposalResult("create", outcome),
+    content: await withResultDetails(ctx, proposalResult("create", outcome), draft.summary, outcome.applied ? outcome.view.appliedPageId : null),
     label: outcome.applied ? fmt("Created page “{title}”", { title: draft.title })
       : adapter.kind === "note" ? fmt("Proposed new note “{title}”", { title: draft.title }) : fmt("Proposed new page “{title}”", { title: draft.title }),
     events: [{ ...outcome.view, type: "notefable.create_proposal" }],
@@ -653,7 +672,11 @@ function logToolError(name: string, value: unknown, error: unknown) {
     const known = parameters?.properties ?? {};
     const raw = args(value);
     // 配列の引数（operations・slides・items など）の長さ。名前はツールの定義にあるものだけ。
-    const counts = Object.fromEntries(Object.keys(known).filter((key) => Array.isArray(raw[key])).map((key) => [key, (raw[key] as unknown[]).length]));
+    const counts: Record<string, number> = {
+      ...Object.fromEntries(Object.keys(known).filter((key) => Array.isArray(raw[key])).map((key) => [key, (raw[key] as unknown[]).length])),
+      // アダプターが添えたページの大きさ（スライドの枚数など。数だけ）。
+      ...(error instanceof AdapterError ? error.meta?.counts : undefined),
+    };
     const opIndex = error instanceof AdapterError ? error.meta?.opIndex : opIndexOf(error);
     const rawOp = opIndex !== undefined && Array.isArray(raw.operations) ? (raw.operations[opIndex] as { op?: unknown } | undefined)?.op : undefined;
     const op = typeof rawOp === "string" && known.operations?.items?.properties?.op?.enum?.includes(rawOp) ? rawOp : undefined;

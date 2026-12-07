@@ -100,7 +100,19 @@ export type SlidesEditResult = {
   changes: ProposalChange[];
   focusIds: string[];
   unchanged: boolean;
+  summary: SlidesEditSummary;
 };
+
+// ツールの結果でモデルに返す、構造の変化の要約（提案カードの変更一覧とは別）。新しいスライドの ID・最終の枚数・注意だけで、短く保つ。
+export type SlidesEditSummary = {
+  slides: number;
+  created?: { id: string; slide: number; title: string; ref?: string }[];
+  moreCreated?: number;
+  deleted?: number;
+  warnings?: string[];
+};
+const MAX_SUMMARY_CREATED = 20;
+const MAX_SUMMARY_WARNINGS = 8;
 
 type Block = ReturnType<typeof markdownToBlocks>[number];
 
@@ -2037,6 +2049,14 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
       ...(elementIds.size ? { elementIds } : {}),
     });
   };
+  // 結果の要約に載せる注意（本文があふれて続きのスライドを足した、など）。スライドは番号ではなく ID で言う（番号は後の操作でずれる）。
+  const warnings: string[] = [];
+  const warn = (text: string) => {
+    if (warnings.length < MAX_SUMMARY_WARNINGS) warnings.push(text);
+  };
+  const warnContinuations = (slideId: string, count: number) => {
+    if (count > 0) warn(`The body of slide ${slideId} did not fit, so ${count} continuation slide${count === 1 ? " was" : "s were"} added after it.`);
+  };
 
   for (let opIndex = 0; opIndex < rawOperations.length; opIndex++) {
     at.opIndex = opIndex;
@@ -2101,6 +2121,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           knownSlideIds.add(extra.id);
           addFocus(extra.id);
         }
+        warnContinuations(updated.id, continuations.length);
 
         const metaNotes: string[] = [];
         if (layout && beforeSlide.layout !== updated.layout) metaNotes.push(`layout: ${updated.layout}`);
@@ -2347,6 +2368,8 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           knownSlideIds.add(s.id);
           addFocus(s.id);
         }
+        warnContinuations(firstSlide.id, firstRebuilt.length - 1);
+        warnContinuations(secondSlide.id, secondRebuilt.length - 1);
         changes.push({
           op: "update",
           block: 0,
@@ -2473,6 +2496,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           knownSlideIds.add(extra.id);
           addFocus(extra.id);
         }
+        warnContinuations(mergedSlide.id, extraSlides.length);
 
         changes.push({
           op: "update",
@@ -2526,6 +2550,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         }
         registerRef(refs, knownSlideIds, ref, created[0].id);
         for (const extra of created.slice(1)) knownSlideIds.add(extra.id);
+        warnContinuations(created[0].id, created.length - 1);
 
         const nextSlides = [...deck.slides];
         nextSlides.splice(insertAt, 0, ...created);
@@ -2784,11 +2809,31 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
   }
   const unchanged = JSON.stringify(initialDeck) === JSON.stringify(normalizedDeck);
 
+  // モデルに返す要約：新しくできたスライド（続きのスライド・追加・分割・複製）の ID と位置、消した枚数、最終の枚数、注意。
+  const initialIds = new Set(initialDeck.slides.map((slide) => slide.id));
+  const finalIds = new Set(normalizedDeck.slides.map((slide) => slide.id));
+  const refOf = new Map([...refs].map(([ref, id]) => [id, ref]));
+  const created = normalizedDeck.slides.flatMap((slide, index) => (initialIds.has(slide.id) ? [] : [{
+    id: slide.id, slide: index + 1, title: slideTitleOf(slide).slice(0, 60), ...(refOf.has(slide.id) ? { ref: refOf.get(slide.id)! } : {}),
+  }]));
+  const deleted = initialDeck.slides.filter((slide) => !finalIds.has(slide.id)).length;
+  if (changes.some((change) => change.dropsFormatting)) {
+    warn("Some underline, text color or text size formatting on rewritten text could not be kept; the card warns the user. Keep unchanged words as they are to keep it.");
+  }
+  const summary: SlidesEditSummary = {
+    slides: normalizedDeck.slides.length,
+    ...(created.length ? { created: created.slice(0, MAX_SUMMARY_CREATED) } : {}),
+    ...(created.length > MAX_SUMMARY_CREATED ? { moreCreated: created.length - MAX_SUMMARY_CREATED } : {}),
+    ...(deleted ? { deleted } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  };
+
   return {
     data,
     deck: normalizedDeck,
     changes,
     focusIds: focusIds.slice(0, 200),
     unchanged,
+    summary,
   };
 }
