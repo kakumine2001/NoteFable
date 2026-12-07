@@ -7,6 +7,7 @@ import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene
 // - 枠の中身はすべて枠の中にある
 // - 新しい重なりができない（枠どうし・動いた要素とほかの要素。グループの仲間・枠とその中身・矢印・手書きは除く）
 // - 両端の付いた矢印は付いたまま、端は図形のそばにあり、両端が同じだけ動いただけなら形を保つ
+// - 鍵の掛かったもの（矢印と矢印の文字も）は動かず、大きさも形も変わらない
 // - グループと手書きの絵は形（外接矩形の大きさと、中の要素どうしの位置）を保つ
 // - 思考マップの節の数は、足した節の数だけ増える（ここでは節を消さない）
 // - 保存する文（originalText）に改行が入らない
@@ -141,9 +142,15 @@ function makeBoard(r: Rand, mindmap: StoredWhiteboard): StoredWhiteboard {
     }
     extra.push(...tree);
   }
-  // ときどき 1 つに鍵を掛ける（鍵の掛かったものを動かす操作は、わかるエラーになるか、よけて進む）。
-  const lockable = live(data).filter((el) => el.type !== "arrow" && !isBoundText(el));
-  if (lockable.length && r() < 0.15) pick(r, lockable).locked = true;
+  // ときどき 1 つに鍵を掛ける（鍵の掛かったものを動かす操作は、わかるエラーになるか、よけて進む）。図形・矢印は Excalidraw と
+  // 同じく付いた文字ごと、矢印の文字はそれだけにも掛ける。
+  const containerOf = new Map(live(data).map((el) => [el.id, el]));
+  const lockable = live(data).filter((el) => !isBoundText(el) || containerOf.get(el.containerId as string)?.type === "arrow");
+  if (lockable.length && r() < 0.25) {
+    const target = pick(r, lockable);
+    target.locked = true;
+    for (const el of live(data)) if (el.containerId === target.id) el.locked = true;
+  }
   return { ...data, elements: [...data.elements, ...extra] };
 }
 
@@ -243,6 +250,14 @@ function violations(before: StoredWhiteboard, after: StoredWhiteboard, ctx: OpsC
     const frame = now.get(el.frameId);
     if (frame?.type !== "frame") continue;
     if (!inside(elementBounds(el), elementBounds(frame))) out.push(`${name(el)} sticks out of frame ${frame.id}`);
+  }
+
+  // 鍵の掛かったものは動かず、大きさも形も変わらない。
+  for (const old of was.values()) {
+    if (old.locked !== true) continue;
+    const el = now.get(old.id);
+    if (!el) continue;
+    if (!sameBox(elementBounds(old), elementBounds(el)) || JSON.stringify(old.points ?? null) !== JSON.stringify(el.points ?? null)) out.push(`locked ${name(el)} moved or changed shape`);
   }
 
   // 新しい重なり。鍵の掛かったもの（とそのグループ・枠）は押し出さずに重ねてよい。

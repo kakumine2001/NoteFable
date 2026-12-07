@@ -1,8 +1,8 @@
 import { getStickyNoteLayout } from "@excalidraw/element";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ensureTextMetrics, FREE_TEXT_MAX_WIDTH } from "@/lib/whiteboard/ai-label";
 import { applyWhiteboardEdits, buildStructuredWhiteboard, elementBounds, WhiteboardEditError } from "@/lib/whiteboard/ai-edit";
-import { LayoutSession } from "@/lib/whiteboard/ai-layout";
+import { buildScopeIndex, buildUnitIndex, LayoutSession } from "@/lib/whiteboard/ai-layout";
 import { diagramToWhiteboard } from "@/lib/whiteboard/diagram";
 import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene";
 import { withServerDom } from "@/lib/whiteboard/server-dom";
@@ -391,6 +391,69 @@ describe("AI whiteboard layout: growing labels", () => {
   });
 });
 
+describe("AI whiteboard layout: locked arrows", () => {
+  // 「Sign up」→「Verify」の矢印（文字「next」付き）と、つながっていない「Top」。
+  const pair = () => buildStructuredWhiteboard({
+    items: [
+      { ref: "a", type: "rectangle", text: "Sign up", color: null, frameRef: null },
+      { ref: "b", type: "rectangle", text: "Verify", color: null, frameRef: null },
+      { ref: "c", type: "rectangle", text: "Top", color: null, frameRef: null },
+    ],
+    connections: [{ fromRef: "a", toRef: "b", label: "next", color: null }],
+  }, seq("l")).data;
+  const arrowOf = (data: StoredWhiteboard) => live(data).find((el) => el.type === "arrow")!;
+  const arrowLabelOf = (data: StoredWhiteboard) => live(data).find((el) => el.containerId === arrowOf(data).id)!;
+  const geometry = (el: WhiteboardElement) => JSON.stringify([el.x, el.y, el.width, el.height, el.points ?? null]);
+
+  it("rejects moving or resizing a shape when that would move a locked arrow, naming the arrow only by ID", () => {
+    for (const lock of ["arrow", "label"] as const) {
+      const board = pair();
+      (lock === "arrow" ? arrowOf(board) : arrowLabelOf(board)).locked = true;
+      const a = shapeWithLabel(board, "Sign up");
+      const b = shapeWithLabel(board, "Verify");
+      for (const ops of [
+        [{ op: "arrange", elementIds: [a.id, b.id], layout: "column" }],
+        [{ op: "update_element", elementId: a.id, text: "Sign up with email, Google, Apple or a one-time code sent to the phone" }],
+        [{ op: "arrange", elementIds: [a.id], layout: "row", text: "Flow" }],
+      ]) {
+        let message = "";
+        try {
+          applyWhiteboardEdits(board, ops, seq("m"));
+        } catch (error) {
+          expect(error).toBeInstanceOf(WhiteboardEditError);
+          message = (error as Error).message;
+        }
+        expect(message, `${lock}: ${JSON.stringify(ops)}`).toContain(JSON.stringify(arrowOf(board).id));
+        expect(message).toMatch(/locked/);
+        for (const text of ["Sign up", "Verify", "next"]) expect(message).not.toContain(text);
+      }
+      // 何も動かない変更はそのまま通り、矢印は元のまま。
+      const colored = applyWhiteboardEdits(board, [{ op: "update_element", elementId: a.id, color: "blue" }], seq("n")).data;
+      expect(geometry(arrowOf(colored))).toBe(geometry(arrowOf(board)));
+      expect(geometry(arrowLabelOf(colored))).toBe(geometry(arrowLabelOf(board)));
+    }
+  });
+
+  it("does not push a shape held by a locked arrow out of the way of a growing label", () => {
+    const board = pair();
+    arrowOf(board).locked = true;
+    const a = shapeWithLabel(board, "Sign up");
+    const top = shapeWithLabel(board, "Top");
+    // 「Top」を「Sign up」の真上に置く（名前を長くすると下へ伸びて「Sign up」に重なる）。
+    const dx = Number(a.x) - Number(top.x);
+    const dy = Number(a.y) - 30 - Number(top.height) - Number(top.y);
+    for (const el of live(board)) {
+      if (el.id !== top.id && el.containerId !== top.id) continue;
+      el.x = Number(el.x) + dx;
+      el.y = Number(el.y) + dy;
+    }
+    const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: top.id, text: "Top of the funnel: every visitor who lands on the pricing page from an ad" }], seq("p")).data;
+    expect(elementBounds(byId(out, a.id))).toEqual(elementBounds(a));
+    expect(geometry(arrowOf(out))).toBe(geometry(arrowOf(board)));
+    expect(geometry(arrowLabelOf(out))).toBe(geometry(arrowLabelOf(board)));
+  });
+});
+
 describe("AI whiteboard layout: stored text", () => {
   it("stores labels without the line breaks it wraps them with", () => {
     const long = "Customer onboarding process with identity verification and welcome email";
@@ -480,6 +543,100 @@ describe("AI whiteboard layout: rigid units", () => {
     expect(after.map((s) => [Number(s.x) - box.x, Number(s.y) - box.y])).toEqual(offsets);
     expect(out.changes[0].after).toBe('Arrange 3 elements in grid inside frame "Sketch"');
     expectMembersInside(out.data);
+  });
+
+  it("moves every pen drawing on an image with the image, even drawings far apart", () => {
+    // 枠 F の画像（PDF のページなど）の上と下に、離れた 2 つの書き込み。右に空の枠 G。
+    const scene = () => {
+      const els = [
+        { id: "F", type: "frame", name: "Page", x: 0, y: 0, width: 700, height: 920 },
+        { id: "img", type: "image", frameId: "F", x: 40, y: 60, width: 600, height: 800 },
+        ...[0, 1, 2].map((i) => stroke(`top_${i}`, 100 + i * 20, 100 + i * 6, "F")),
+        ...[0, 1, 2].map((i) => stroke(`bottom_${i}`, 300 + i * 20, 760 + i * 6, "F")),
+        { id: "G", type: "frame", name: "Other", x: 900, y: 0, width: 400, height: 300 },
+      ] as WhiteboardElement[];
+      return { type: "excalidraw", version: 2, elements: els, appState: {}, files: {} } as StoredWhiteboard;
+    };
+    const board = scene();
+    const index = buildUnitIndex(board.elements);
+    const unit = index.unitOf("img")!;
+    expect([...unit.ids].sort()).toEqual(["bottom_0", "bottom_1", "bottom_2", "img", "top_0", "top_1", "top_2"]);
+    const locked = scene();
+    locked.elements.find((el) => el.id === "img")!.locked = true;
+    expect(buildUnitIndex(locked.elements).unitOf("bottom_0")!.locked).toBe(true);
+
+    const out = applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["img"], frameId: "G" }], seq("p")).data;
+    const offset = (data: StoredWhiteboard, id: string) => [Number(byId(data, id).x) - Number(byId(data, "img").x), Number(byId(data, id).y) - Number(byId(data, "img").y)];
+    for (const id of unit.ids) {
+      expect(offset(out, id), id).toEqual(offset(board, id));
+      expect(byId(out, id).frameId, id).toBe("G");
+    }
+    expectMembersInside(out);
+  });
+
+  it("moves a frame with the labels of its members, and a stale label only with its own shape", () => {
+    const scene = () => ({
+      type: "excalidraw", version: 2, appState: {}, files: {},
+      elements: [
+        { id: "F", type: "frame", name: "F", x: 0, y: 0, width: 300, height: 200 },
+        { id: "A", type: "rectangle", frameId: "F", x: 40, y: 60, width: 150, height: 64, boundElements: [{ id: "tA", type: "text" }] },
+        // A の文字だけが枠の外の扱い（frameId が null）。
+        { id: "tA", type: "text", frameId: null, containerId: "A", x: 50, y: 80, width: 130, height: 24, text: "a", originalText: "a" },
+        { id: "G", type: "frame", name: "G", x: 0, y: 400, width: 300, height: 200 },
+        { id: "C", type: "rectangle", frameId: "G", x: 40, y: 460, width: 150, height: 64 },
+        // B は枠の外なのに、B の文字だけが F の中の扱い。
+        { id: "B", type: "rectangle", frameId: null, x: 600, y: 0, width: 150, height: 64, boundElements: [{ id: "tB", type: "text" }] },
+        { id: "tB", type: "text", frameId: "F", containerId: "B", x: 610, y: 20, width: 130, height: 24, text: "b", originalText: "b" },
+      ] as WhiteboardElement[],
+    } as StoredWhiteboard);
+    const board = scene();
+    const frameUnit = buildUnitIndex(board.elements).unitOf("F")!;
+    expect(frameUnit.ids).toContain("tA");
+    expect(frameUnit.ids).not.toContain("tB");
+
+    const offset = (data: StoredWhiteboard, id: string, of: string) => [Number(byId(data, id).x) - Number(byId(data, of).x), Number(byId(data, id).y) - Number(byId(data, of).y)];
+    const frames2 = applyWhiteboardEdits(board, [{ op: "arrange", elementIds: ["G", "F"], layout: "row" }], seq("q")).data;
+    expect(offset(frames2, "tA", "A")).toEqual(offset(board, "tA", "A"));
+    expect([byId(frames2, "F").width, byId(frames2, "F").height]).toEqual([300, 200]);
+
+    const mixed = applyWhiteboardEdits(scene(), [{ op: "arrange", elementIds: ["B", "F"], layout: "column" }], seq("r")).data;
+    expect(offset(mixed, "tB", "B")).toEqual(offset(board, "tB", "B"));
+  });
+
+  it("keeps an arrow inside a group in a frame in the frame's unit when only the full board is indexed", () => {
+    const elements = [
+      { id: "F", type: "frame", x: 0, y: 0, width: 600, height: 300 },
+      { id: "A", type: "rectangle", frameId: "F", groupIds: ["g"], x: 40, y: 60, width: 120, height: 60 },
+      { id: "C", type: "rectangle", frameId: "F", groupIds: ["g"], x: 300, y: 60, width: 120, height: 60 },
+      { id: "arr", type: "arrow", frameId: null, locked: true, x: 160, y: 90, width: 140, height: 0, points: [[0, 0], [140, 0]], startBinding: { elementId: "A" }, endBinding: { elementId: "C" } },
+    ] as WhiteboardElement[];
+    const full = buildUnitIndex(elements);
+    expect(full.unitOf("F")!.ids).toContain("arr");
+    expect(full.unitOf("F")!.locked).toBe(true);
+    const scoped = buildScopeIndex(elements, "F").inScope("F").map((unit) => [unit.key, [...unit.ids].sort(), unit.locked]);
+    expect(scoped).toEqual(full.inScope("F").map((unit) => [unit.key, [...unit.ids].sort(), unit.locked]));
+  });
+
+  it("moves a mind map with a branch that spilled out of its frame as one piece when a frame above grows", async () => {
+    const { data } = await diagramToWhiteboard("mindmap\n  root((Plan))\n    Goals\n    Risks");
+    const mark = (el: WhiteboardElement) => (el.customData as { notefableMindmap?: { role?: string; parent?: string | null; child?: string } } | undefined)?.notefableMindmap;
+    const nodes = live(data).filter((el) => mark(el)?.role === "node");
+    const root = nodes.find((el) => mark(el)?.parent === null)!;
+    const risks = shapeWithLabel(data, "Risks");
+    const edge = live(data).find((el) => mark(el)?.role === "edge" && mark(el)?.child === risks.id)!;
+    // F2 は根と「Goals」だけを囲み、「Risks」とその線は枠の外（エディターが枠に入りきらない節を外したときの形）。
+    const spilled = (el: WhiteboardElement) => el.id === risks.id || el.containerId === risks.id || el.id === edge.id || el.containerId === edge.id;
+    const inner = unionOf(live(data).filter((el) => !spilled(el)));
+    const f2 = { id: "F2", type: "frame", name: "Map", x: inner.x - 44, y: inner.y - 52, width: inner.width + 88, height: inner.height + 96 };
+    for (const el of live(data)) el.frameId = spilled(el) ? null : "F2";
+    // F2 の真上の、余白の無い F1（中の「A」の名前を長くすると F1 が下へ伸びて F2 に重なる）。
+    const f1 = { id: "F1", type: "frame", name: "Top", x: f2.x, y: f2.y - 40 - 160, width: 300, height: 160 };
+    const a = { id: "A", type: "rectangle", frameId: "F1", x: f1.x + 44, y: f1.y + 52, width: 150, height: 64 };
+    const board = { ...data, elements: [f1, a, f2, ...data.elements] as WhiteboardElement[] };
+    const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "A", text: "A long description of the first step that wraps over several lines and grows the shape" }], seq("s")).data;
+    expect(Number(byId(out, "F2").y)).toBeGreaterThan(f2.y);
+    const offset = (d: StoredWhiteboard, id: string) => [Number(byId(d, id).x) - Number(byId(d, root.id).x), Number(byId(d, id).y) - Number(byId(d, root.id).y)].map((v) => Math.round(v));
+    for (const id of [risks.id, edge.id, live(data).find((el) => el.containerId === risks.id)!.id]) expect(offset(out, id), id).toEqual(offset(board, id));
   });
 });
 
@@ -699,6 +856,80 @@ describe("AI whiteboard layout: fitting frames", () => {
       const out = applyWhiteboardEdits(framed, [{ op: "add_mindmap_child", elementId: physics.id, text: "Optics" }], seq("g")).data;
       expect(elementBounds(byId(out, frame.id))).toEqual(elementBounds(frame));
       expect(live(out).filter(isNode)).toHaveLength(nodeIds.length + 1);
+    }
+  });
+
+  it("keeps a grown shape in its frame when it is grouped with arrows that leave the frame", () => {
+    const board = {
+      type: "excalidraw", version: 2, appState: {}, files: {},
+      elements: [
+        { id: "F", type: "frame", name: "F", x: 0, y: 0, width: 300, height: 200 },
+        // A とグループの矢印（配列で A より前）。もう片方の端の B は枠の外。
+        { id: "arr", type: "arrow", groupIds: ["g1"], frameId: null, x: 194, y: 84, width: 306, height: 0, points: [[0, 0], [306, 0]], startBinding: { elementId: "A" }, endBinding: { elementId: "B" } },
+        { id: "A", type: "rectangle", groupIds: ["g1"], frameId: "F", x: 44, y: 52, width: 150, height: 64, boundElements: [{ id: "tA", type: "text" }, { id: "arr", type: "arrow" }] },
+        { id: "tA", type: "text", groupIds: ["g1"], frameId: "F", containerId: "A", x: 54, y: 72, width: 130, height: 24, text: "A", originalText: "A" },
+        { id: "B", type: "rectangle", frameId: null, x: 500, y: 52, width: 150, height: 64, boundElements: [{ id: "arr", type: "arrow" }] },
+      ] as WhiteboardElement[],
+    } as StoredWhiteboard;
+    const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "A", text: "A long description of the first step that wraps over several lines and grows the shape" }], seq("w")).data;
+    expect(Number(byId(out, "A").height)).toBeGreaterThan(200);
+    expect(byId(out, "A").frameId).toBe("F");
+    expectMembersInside(out);
+  });
+
+  it("does not pull an arrow that runs outside a frame into it when a shape it connects is only relabelled", () => {
+    const scene = () => ({
+      type: "excalidraw", version: 2, appState: {}, files: {},
+      elements: [
+        { id: "G", type: "frame", name: "Above", x: 0, y: -400, width: 600, height: 300 },
+        { id: "F", type: "frame", name: "F", x: 0, y: 0, width: 600, height: 200 },
+        { id: "A", type: "rectangle", frameId: "F", x: 44, y: 60, width: 150, height: 64, boundElements: [{ id: "tA", type: "text" }, { id: "arc", type: "arrow" }, { id: "line", type: "arrow" }] },
+        { id: "tA", type: "text", frameId: "F", containerId: "A", x: 54, y: 80, width: 130, height: 24, text: "A", originalText: "A" },
+        { id: "B", type: "rectangle", frameId: "F", x: 400, y: 60, width: 150, height: 64, boundElements: [{ id: "arc", type: "arrow" }, { id: "line", type: "arrow" }] },
+        // F の上へ弧を描く矢印（どの枠にも入っていない）と、F の中に収まるまっすぐな矢印（同じく枠の外の扱い）。
+        { id: "arc", type: "arrow", frameId: null, x: 194, y: 80, width: 206, height: 150, points: [[0, 0], [103, -150], [206, 0]], startBinding: { elementId: "A" }, endBinding: { elementId: "B" } },
+        { id: "line", type: "arrow", frameId: null, x: 194, y: 100, width: 206, height: 0, points: [[0, 0], [206, 0]], startBinding: { elementId: "A" }, endBinding: { elementId: "B" } },
+        { id: "H", type: "frame", name: "Empty", x: 0, y: 400, width: 700, height: 300 },
+      ] as WhiteboardElement[],
+    } as StoredWhiteboard);
+    const board = scene();
+    const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "A", text: "A2" }], seq("x")).data;
+    expect(elementBounds(byId(out, "A"))).toEqual(elementBounds(byId(board, "A")));
+    expect(byId(out, "arc").frameId ?? null).toBeNull();
+    expect(elementBounds(byId(out, "F"))).toEqual(elementBounds(byId(board, "F")));
+    expect(elementBounds(byId(out, "G"))).toEqual(elementBounds(byId(board, "G")));
+    // 枠の中に収まる矢印は、これまでどおり両端と同じ枠に入る。
+    expect(byId(out, "line").frameId).toBe("F");
+    // 鍵の掛かった F でも、名前を変えるだけならエラーにならない。
+    const locked = scene();
+    locked.elements.find((el) => el.id === "F")!.locked = true;
+    expect(() => applyWhiteboardEdits(locked, [{ op: "update_element", elementId: "A", text: "A2" }], seq("y"))).not.toThrow();
+    // 両端をこの呼び出しで別の枠へ移したときは、弧の矢印もその枠に入る。
+    const moved = applyWhiteboardEdits(scene(), [{ op: "set_frame", elementIds: ["A", "B"], frameId: "H" }], seq("z")).data;
+    expect(byId(moved, "arc").frameId).toBe("H");
+    expectMembersInside(moved);
+  });
+
+  it("re-syncs arrows a bounded number of times when many frames are arranged", () => {
+    const els: Record<string, unknown>[] = [];
+    for (let f = 0; f < 40; f++) {
+      const x = (f % 8) * 600;
+      const y = Math.floor(f / 8) * 400;
+      els.push({ id: `F${f}`, type: "frame", name: `F${f}`, x, y, width: 500, height: 300 });
+      els.push({ id: `F${f}a`, type: "rectangle", frameId: `F${f}`, x: x + 44, y: y + 52, width: 120, height: 60 });
+      els.push({ id: `F${f}b`, type: "rectangle", frameId: `F${f}`, x: x + 300, y: y + 52, width: 120, height: 60 });
+      els.push({ id: `F${f}c`, type: "arrow", frameId: `F${f}`, x: x + 164, y: y + 82, width: 136, height: 0, points: [[0, 0], [136, 0]], startBinding: { elementId: `F${f}a` }, endBinding: { elementId: `F${f}b` } });
+    }
+    const board = { type: "excalidraw", version: 2, elements: els, appState: {}, files: {} };
+    const spy = vi.spyOn(LayoutSession.prototype, "syncArrows");
+    try {
+      const out = applyWhiteboardEdits(board, [{ op: "arrange", elementIds: Array.from({ length: 40 }, (_, f) => `F${f}`), layout: "grid" }], seq("s")).data;
+      expectMembersInside(out);
+      expectNoOverlap(out, frames(out));
+      // 枠ごとではなく、最後の整理の回数（1 回の整理で数回）だけ。
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(6);
+    } finally {
+      spy.mockRestore();
     }
   });
 
