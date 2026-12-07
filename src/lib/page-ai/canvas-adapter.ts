@@ -1,6 +1,7 @@
 import type { CanvasSegment } from "@/lib/canvas-document";
 import type { CanvasKind } from "@/lib/page-kinds";
 import { MAX_READ_CHARS, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
+import { clipWithEllipsis, safeSlice } from "@/lib/page-ai/clip";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { normalizeDeck, slideRows, type SlideElement } from "@/lib/slides/model";
 import { isRichDocEmpty, richDocText, type RichBlock, type RichDoc, type RichInline } from "@/lib/slides/rich-text";
@@ -20,13 +21,8 @@ const segmentText = (segment: CanvasSegment | undefined) => segment?.text.trim()
 
 const inlineLine = (value: string) => value.trim().replace(/\r?\n/g, " / ");
 
-// 1 行・1 ブロックが予算を超えるときだけ安全に切る。
-function clipToBudget(text: string, budget: number): string {
-  if (budget <= 0) return "";
-  if (text.length <= budget) return text;
-  if (budget <= 1) return "…";
-  return `${text.slice(0, budget - 1)}…`;
-}
+// 1 行・1 ブロックが予算を超えるときだけ安全に切る（絵文字の途中では切らない）。
+const clipToBudget = clipWithEllipsis;
 
 // ---- ホワイトボード ----
 
@@ -552,7 +548,7 @@ export function readSlides(page: AdapterPage, budget: number): string {
   const formatSlideBlock = (slide: (typeof deck.slides)[number], index: number, prioritizeElements: boolean, maxBlockBudget?: number) => {
     const rawSection = sectionOf.get(slide.id);
     const compactSection = rawSection
-      ? (prioritizeElements && rawSection.length > 24 ? `${rawSection.slice(0, 23)}…` : rawSection)
+      ? (prioritizeElements && rawSection.length > 24 ? `${safeSlice(rawSection, 23)}…` : rawSection)
       : undefined;
     const buildHeader = (sectionLabel?: string) => {
       const meta = [`id: ${slide.id}`, `layout: ${slide.layout}`, ...(sectionLabel ? [`section: ${sectionLabel}`] : [])].join(", ");
@@ -587,9 +583,9 @@ export function readSlides(page: AdapterPage, budget: number): string {
     const titleEl = slide.elements.find((element) => element.type === "text" && element.role === "title")
       ?? slide.elements.find((element) => element.type === "text" && element.role === "quote")
       ?? slide.elements.find((element) => element.type === "text" && !isRichDocEmpty(element.doc));
-    const shortTitle = titleEl?.type === "text" ? inlineLine(richDocText(titleEl.doc)).slice(0, 48) : "";
+    const shortTitle = titleEl?.type === "text" ? safeSlice(inlineLine(richDocText(titleEl.doc)), 48) : "";
     const section = sectionOf.get(slide.id);
-    const indexLine = `Slide ${index + 1} (id: ${slide.id}, layout: ${slide.layout}${section ? `, section: ${section.slice(0, 24)}` : ""}${slide.hidden ? ", hidden" : ""})${shortTitle ? `: ${shortTitle}` : ""}`;
+    const indexLine = `Slide ${index + 1} (id: ${slide.id}, layout: ${slide.layout}${section ? `, section: ${safeSlice(section, 24)}` : ""}${slide.hidden ? ", hidden" : ""})${shortTitle ? `: ${shortTitle}` : ""}`;
     return {
       slide,
       index,
@@ -655,7 +651,7 @@ export function readSlides(page: AdapterPage, budget: number): string {
       if (compact.length <= share) {
         block = compact;
       } else {
-        block = clipToBudget(compact, share) || compact.slice(0, share);
+        block = clipToBudget(compact, share) || safeSlice(compact, share);
         clippedAnyFocused = true;
       }
       prepared[item.idx] = { block, indexLine: item.entry.indexLine };
@@ -737,8 +733,8 @@ export function readSlides(page: AdapterPage, budget: number): string {
     const notice = `\n\n[Truncated: content exceeds ${MAX_READ_CHARS} characters.]`;
     if (joined.length + notice.length <= budget) return `${joined}${notice}`;
     const maxBody = Math.max(0, budget - notice.length);
-    const clippedBody = clipToBudget(joined, maxBody) || joined.slice(0, maxBody);
-    return clippedBody ? `${clippedBody}${notice}` : notice.trimStart().slice(0, budget);
+    const clippedBody = clipToBudget(joined, maxBody) || safeSlice(joined, maxBody);
+    return clippedBody ? `${clippedBody}${notice}` : safeSlice(notice.trimStart(), budget);
   }
   return joined;
 }

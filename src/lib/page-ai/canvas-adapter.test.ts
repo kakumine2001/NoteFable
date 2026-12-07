@@ -421,6 +421,22 @@ describe("canvasTextAdapter structured slides read", () => {
     expect(result).not.toContain("Omitted slides (stable IDs):");
   });
 
+  it("never leaves half an emoji in the omitted-slide index or in clipped section labels", () => {
+    // 題名の 48 文字目・章の 24 文字目に絵文字の前半が来る（そのまま切ると孤立したサロゲートが残る）。
+    const slides = Array.from({ length: 40 }, (_, idx) => ({
+      id: `e_${idx}`,
+      layout: "bullets",
+      section: `${"S".repeat(23)}🎉 section ${idx}`,
+      elements: [
+        { id: `et_${idx}`, type: "text", role: "title", doc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: `${"T".repeat(47)}🎉 title ${idx}` }] }] } },
+        { id: `eb_${idx}`, type: "text", role: "body", doc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "x".repeat(900) }] }] } },
+      ],
+    }));
+    const result = adapter.read(page("slides", { data: { format: 1, theme: { id: "simple", mode: "light" }, slides }, focusIds: ["e_39"] }));
+    expect(result).toContain("Omitted slides (stable IDs):");
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(result)).toBe(false);
+  });
+
   it("keeps actual element content on selected slides when 100 slides have 200-char section names", () => {
     const slides = Array.from({ length: 500 }, (_, idx) => ({
       id: `s500_${idx}`,
