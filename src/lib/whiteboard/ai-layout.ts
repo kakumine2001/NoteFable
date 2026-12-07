@@ -422,7 +422,7 @@ export function buildUnitIndex(elements: readonly WhiteboardElement[]): UnitInde
 }
 
 // scope（枠の ID か null = いちばん上）の単位だけを作る。枠の中なら、その枠と中身・中身が付いている先（枠の外の入れ物・
-// 矢印の端・思考マップの根）・中身に付いた矢印・根が中身の思考マップの木全体と、それらに付いた文字だけを見るので、大きな白板でも速い。
+// 矢印の端・思考マップの根）・根が中身の思考マップの木全体・中身と木の節に付いた矢印と、それらに付いた文字だけを見るので、大きな白板でも速い。
 // inScope(scope) の鍵と中身は白板全体で作ったときと同じ。
 export function buildScopeIndex(elements: readonly WhiteboardElement[], scope: string | null): UnitIndex {
   if (scope === null) return buildUnitIndex(elements);
@@ -442,12 +442,19 @@ export function buildScopeIndex(elements: readonly WhiteboardElement[], scope: s
       if (mm.tree === el.id) trees.add(el.id);
     }
   }
+  // 根が中身の木の節（枠の外へはみ出た節も。その節どうしをつなぐ矢印も木の単位に入る）。
+  const treeNodes = new Set<string>();
+  if (trees.size) {
+    for (const el of live) {
+      const mm = mindmapDataOf(el.customData);
+      if (mm && trees.has(mm.tree)) treeNodes.add(el.id);
+    }
+  }
   const extra = live.filter((el) => {
     if (ids.has(el.id) || el.id === scope) return false;
-    if (refs.has(el.id)) return true;
-    if ((el.type === "arrow" || el.type === "line") && [bindingId(el.startBinding), bindingId(el.endBinding)].some((end) => end !== null && ids.has(end))) return true;
-    const mm = trees.size ? mindmapDataOf(el.customData) : null;
-    return !!mm && trees.has(mm.tree);
+    if (refs.has(el.id) || treeNodes.has(el.id)) return true;
+    return (el.type === "arrow" || el.type === "line")
+      && [bindingId(el.startBinding), bindingId(el.endBinding)].some((end) => end !== null && (ids.has(end) || treeNodes.has(end)));
   });
   const extraIds = new Set(extra.map((el) => el.id));
   const texts = live.filter((el) => isBoundText(el) && !ids.has(el.id) && !extraIds.has(el.id)

@@ -617,6 +617,26 @@ describe("AI whiteboard layout: rigid units", () => {
     expect(scoped).toEqual(full.inScope("F").map((unit) => [unit.key, [...unit.ids].sort(), unit.locked]));
   });
 
+  it("indexes a frame's mind map the same way with an arrow between two branches that spilled out of the frame", async () => {
+    const { data } = await diagramToWhiteboard("mindmap\n  root((Plan))\n    Goals\n    Risks");
+    const mark = (el: WhiteboardElement) => (el.customData as { notefableMindmap?: { role?: string; parent?: string | null } } | undefined)?.notefableMindmap;
+    const nodes = live(data).filter((el) => mark(el)?.role === "node");
+    const branches = nodes.filter((el) => mark(el)?.parent !== null);
+    // 根だけが枠 F の中、2 つの枝（と枝への線・文字）は枠の外。枝どうしを鍵の掛かった矢印でつなぐ。
+    const spilled = new Set(branches.map((el) => el.id));
+    for (const el of live(data)) {
+      const child = (el.customData as { notefableMindmap?: { child?: string } } | undefined)?.notefableMindmap?.child;
+      el.frameId = spilled.has(el.id) || spilled.has(el.containerId as string) || (child && spilled.has(child)) ? null : "F";
+    }
+    const arrow = { id: "arr", type: "arrow", frameId: null, locked: true, x: 0, y: 0, width: 10, height: 10, points: [[0, 0], [10, 10]], startBinding: { elementId: branches[0].id }, endBinding: { elementId: branches[1].id } };
+    const elements = [{ id: "F", type: "frame", x: -2000, y: -2000, width: 5000, height: 5000 }, ...live(data), arrow] as WhiteboardElement[];
+    const full = buildUnitIndex(elements);
+    expect(full.unitOf("arr")!.mindmap).toBe(true);
+    expect(full.unitOf("arr")!.scope).toBe("F");
+    const view = (units: readonly { key: string; ids: string[]; locked: boolean; box: unknown }[]) => units.map((unit) => [unit.key, [...unit.ids].sort(), unit.locked, unit.box]);
+    expect(view(buildScopeIndex(elements, "F").inScope("F"))).toEqual(view(full.inScope("F")));
+  });
+
   it("moves a mind map with a branch that spilled out of its frame as one piece when a frame above grows", async () => {
     const { data } = await diagramToWhiteboard("mindmap\n  root((Plan))\n    Goals\n    Risks");
     const mark = (el: WhiteboardElement) => (el.customData as { notefableMindmap?: { role?: string; parent?: string | null; child?: string } } | undefined)?.notefableMindmap;
