@@ -200,6 +200,39 @@ describe("AI mind-map ops", () => {
     }
   });
 
+  it("does not push a shape that moves with a framed mind map, only what the tree grows into", async () => {
+    const data = await science();
+    const treeIds = nodes(data).map((el) => el.id);
+    // 枝の線の箱の中（節にはかからない所）に小さい図形を置き、木と同じ枠に入れる。
+    const placed = applyWhiteboardEdits(data, [
+      { op: "add_element", ref: "n", elementType: "rectangle" },
+      { op: "add_element", ref: "g", elementType: "rectangle", text: "Other" },
+    ], seq("a"));
+    const shape = byId(placed.data, placed.created.n);
+    const edgeBox = elementBounds(edges(placed.data)[0]);
+    Object.assign(shape, { width: 40, height: 20, x: edgeBox.x + edgeBox.width / 2 - 20, y: edgeBox.y + edgeBox.height / 2 - 10 });
+    for (const item of nodes(placed.data)) expect(overlap(elementBounds(item), elementBounds(shape))).toBe(false);
+    const framed = applyWhiteboardEdits(placed.data, [
+      { op: "add_frame", text: "F", elementIds: [...treeIds, shape.id], ref: "F" },
+      { op: "add_frame", text: "G", elementIds: [placed.created.g], ref: "G" },
+    ], seq("f"));
+    const { F, G } = framed.created;
+    const offset = (d: StoredWhiteboard) => {
+      const frame = elementBounds(byId(d, F));
+      const box = elementBounds(byId(d, shape.id));
+      return { x: box.x - frame.x, y: box.y - frame.y };
+    };
+    // 枠ごと動かしても、図形は枠の中の同じ場所に残る。
+    const moved = applyWhiteboardEdits(framed.data, [{ op: "arrange", elementIds: [G, F], layout: "column" }], seq("r")).data;
+    expect(elementBounds(byId(moved, F)).y).not.toBe(elementBounds(byId(framed.data, F)).y);
+    expect(offset(moved)).toEqual(offset(framed.data));
+    // 動かしたうえで木が広がって重なるなら、押し出す。
+    const ops = ["Organic", "Inorganic", "Physical", "Analytical", "Biochemistry", "Polymers"].map((text) => ({ op: "add_mindmap_child" as const, elementId: node(framed.data, "Physics").id, text }));
+    const grown = applyWhiteboardEdits(framed.data, [{ op: "arrange", elementIds: [G, F], layout: "column" }, ...ops], seq("s")).data;
+    for (const item of nodes(grown)) expect(overlap(elementBounds(item), elementBounds(byId(grown, shape.id))), String(labelOf(grown, item.id))).toBe(false);
+    expectNodesApart(grown);
+  });
+
   it("notes, without failing, when a plain shape is put next to or connected to a topic", async () => {
     const data = await science();
     const physics = node(data, "Physics");

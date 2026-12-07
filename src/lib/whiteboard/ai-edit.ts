@@ -2048,16 +2048,22 @@ function applyWhiteboardEditsAt(
     composeMindmap({ patches: new Map(), added: [], restored: [] }, roots);
     for (const root of roots) keepTreeInFrame(root);
     // 広がった木が新しく重なる隣の要素を押し出す（木そのものは根を動かさない）。新しい節と、ほかの木から移ってきた節は、
-    // 木の元の箱から広がったものとして数える（自分の元の場所から動いたものとしては数えない）。
+    // 木の元の箱から広がったものとして数える（自分の元の場所から動いたものとしては数えない）。木ごと（枠ごと）形を変えずに
+    // 動かした分は、元の箱もずらしてから比べる（一緒に動いた隣の要素を、置き直しで広がっていないのに押し出さない）。
     for (const root of roots) {
-      const before = treeBefore.get(root);
+      const rootEl = findLive(root);
+      const initial = treeBefore.get(root);
+      const rootMoved = rootEl ? session.translatedBox(rootEl) : null;
+      const rootInitial = rootEl ? session.originalBox(rootEl) : null;
+      const before = initial && rootMoved && rootInitial
+        ? { ...initial, x: initial.x + rootMoved.x - rootInitial.x, y: initial.y + rootMoved.y - rootInitial.y }
+        : initial;
       const now = treeElements(root);
       const after = unionBoxes(now.map(elementBounds));
       if (!before || !after || containsBox(before, after)) continue;
-      const rootEl = findLive(root);
       const scope = rootEl && typeof rootEl.frameId === "string" && findLive(rootEl.frameId)?.type === "frame" ? rootEl.frameId : null;
       const moves = now.map((el) => {
-        const original = session.originalBox(el);
+        const original = session.translatedBox(el);
         return { before: session.fresh.has(el.id) || !containsBox(before, original) ? before : original, after: elementBounds(el) };
       });
       session.makeRoom(new Set([`${scope ?? ""}|m:${root}`]), moves, scope, { locked: "skip" });

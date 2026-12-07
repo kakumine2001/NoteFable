@@ -644,7 +644,7 @@ export class LayoutSession {
   private readonly before = new Map<string, Box>();
   // 矢印の元の形（この呼び出しの前、または作ったとき）と、付いた文字の元の位置。
   private readonly origins = new Map<string, ArrowOrigin>();
-  // 単位ごと動かした矢印の、動かした量の合計。
+  // translate で動かした要素ごとの、動かした量の合計（矢印は形を保って平行移動した分）。
   private readonly shifted = new Map<string, { dx: number; dy: number }>();
   // この呼び出しで作った要素。
   readonly fresh = new Set<string>();
@@ -676,6 +676,13 @@ export class LayoutSession {
   // この呼び出しで動かす・大きさを変える前の箱（触っていなければ今の箱）。
   originalBox(el: WhiteboardElement): Box {
     return this.before.get(el.id) ?? elementBounds(el);
+  }
+
+  // 元の箱を、translate でまとめて動かした分だけずらした箱（形を変えずに動かしただけなら今の箱と同じ）。
+  translatedBox(el: WhiteboardElement): Box {
+    const box = this.originalBox(el);
+    const shift = this.shifted.get(el.id);
+    return shift ? { ...box, x: box.x + shift.dx, y: box.y + shift.dy } : box;
   }
 
   added(el: WhiteboardElement) {
@@ -722,10 +729,8 @@ export class LayoutSession {
       this.noteBefore(el);
       el.x = num(el.x) + dx;
       el.y = num(el.y) + dy;
-      if (el.type === "arrow") {
-        const prev = this.shifted.get(el.id) ?? { dx: 0, dy: 0 };
-        this.shifted.set(el.id, { dx: prev.dx + dx, dy: prev.dy + dy });
-      }
+      const prev = this.shifted.get(el.id) ?? { dx: 0, dy: 0 };
+      this.shifted.set(el.id, { dx: prev.dx + dx, dy: prev.dy + dy });
       const mm = mindmapDataOf(el.customData);
       if (mm) this.relayoutRoots.add(mm.tree);
     }
