@@ -193,4 +193,33 @@ describe("isTransientError with real Prisma 7 errors", () => {
     expect(isTransientError(new Prisma.PrismaClientUnknownRequestError("Connection terminated unexpectedly", { clientVersion: "7.8.0" }))).toBe(true);
     expect(isTransientError(new Prisma.PrismaClientUnknownRequestError("value 'Connection terminated unexpectedly' is invalid", { clientVersion: "7.8.0" }))).toBe(false);
   });
+
+  // Prisma は Unknown / Initialization の例外を投げ直すとき、文の頭に呼び出しの説明（と呼び出し位置・コードの抜粋）を付ける。元の文は最後の行。
+  it("reads pg's connection message from the last line of a Prisma invocation message", () => {
+    const unknown = (message: string) => new Prisma.PrismaClientUnknownRequestError(message, { clientVersion: "7.8.0" });
+    expect(isTransientError(unknown("\nInvalid `prisma.message.create()` invocation:\n\n\nConnection terminated unexpectedly"))).toBe(true);
+    expect(isTransientError(unknown("\nInvalid `prisma.message.create()` invocation in\n/var/task/.next/server/chunks/1.js:1:2345\n\n  1 const a = 1\n→ 2 await prisma.message.create(\nConnection terminated unexpectedly"))).toBe(true);
+    expect(isTransientError(new Prisma.PrismaClientInitializationError("\n\u001b[31mInvalid \u001b[1m`prisma.user.findFirst()`\u001b[22m invocation:\u001b[39m\n\n\ntimeout exceeded when trying to connect", "7.8.0"))).toBe(true);
+    // 最後の行がほかの文なら、途中に接続の失敗の言い回しがあっても一時的な失敗とみなさない。頭の説明が無い複数行の文も同じ。
+    expect(isTransientError(unknown("\nInvalid `prisma.message.create()` invocation:\n\n\nConnection terminated unexpectedly\nvalue is invalid"))).toBe(false);
+    expect(isTransientError(unknown("value 'x\nConnection terminated unexpectedly"))).toBe(false);
+  });
+
+  it("retries a transaction that could not start in time, but no other transaction API error", async () => {
+    // 接続が 1 本だけのプールで、その 1 本が使われたまま（プール側に待つ上限は無い）：トランザクションは始められずに maxWait を過ぎる。
+    const start = await thrownBy({ at: "query", action: "hang" }, (prisma) => {
+      void findUser(prisma).catch(() => {});
+      return prisma.$transaction((tx) => tx.user.findFirst({ where: { id: "user-1" } }), { maxWait: 200 });
+    }, { max: 1 });
+    expect(start).toMatchObject({ code: "P2028", message: expect.stringContaining("Unable to start a transaction in the given time.") });
+    expect(isTransientError(start)).toBe(true);
+    // 始めたあとのトランザクションの失敗（期限切れ・見つからない・閉じたあと）は、何かを実行したあとかもしれないので送り直さない。
+    for (const message of [
+      "Transaction API error: Transaction already closed: A commit cannot be executed on an expired transaction. The timeout for this transaction was 5000 ms, however 5100 ms passed since the start of the transaction. Consider increasing the interactive transaction timeout or doing less work in the transaction.",
+      "Transaction API error: Transaction not found. Transaction ID is invalid, refers to an old closed transaction Prisma doesn't have information about anymore, or was obtained before disconnecting.",
+      "Transaction API error: Transaction already closed: A query cannot be executed on a committed transaction.",
+    ]) {
+      expect(isTransientError(new Prisma.PrismaClientKnownRequestError(message, { code: "P2028", clientVersion: "7.8.0" }))).toBe(false);
+    }
+  });
 });

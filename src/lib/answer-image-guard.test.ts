@@ -208,6 +208,11 @@ describe("AnswerImageGuard", () => {
     // 外のサイトの URL と分かった時点で、閉じるのを待たずに流す。
     expect(guard.push(" ![a](ht")).toBe(" [a](ht");
     expect(guard.finish()).toBe("");
+    // ( の後ろのスペース・タブ以外の空白は、許す画像にならない。待たずに流す（CR は改行として扱われる）。
+    for (const space of [" ", "\v", "\f", " "]) {
+      const next = new AnswerImageGuard();
+      expect(next.push(`![a](${space}/api/attachments/a/image more`)).toBe(`[a](${space}/api/attachments/a/image more`);
+    }
   });
 
   it("gives up waiting on a very long unfinished construct", () => {
