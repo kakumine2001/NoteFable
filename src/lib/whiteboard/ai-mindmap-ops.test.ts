@@ -1,0 +1,212 @@
+import { describe, expect, it } from "vitest";
+import { MAX_WHITEBOARD_ELEMENTS } from "@/lib/canvas-document";
+import { applyWhiteboardEdits, elementBounds, WhiteboardEditError } from "@/lib/whiteboard/ai-edit";
+import { diagramToWhiteboard } from "@/lib/whiteboard/diagram";
+import { collapseMindmapNode, type SceneElement } from "@/lib/whiteboard/mindmap/editing";
+import { MAX_MINDMAP_DEPTH } from "@/lib/whiteboard/mindmap/model";
+import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene";
+
+// AI の思考マップの操作（add_mindmap_child / add_mindmap_sibling / move_mindmap_node）と、続けて編集するための結果（created・notes）。
+
+type Box = { x: number; y: number; width: number; height: number };
+type Mark = { role?: string; tree?: string; parent?: string | null; order?: number; collapsed?: true; stash?: unknown[] };
+
+function seq(prefix: string) {
+  let n = 1;
+  return () => `${prefix}_${n++}`;
+}
+
+const overlap = (a: Box, b: Box) =>
+  Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 1 && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 1;
+const inside = (inner: Box, outer: Box) =>
+  inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + inner.width <= outer.x + outer.width + 0.5 && inner.y + inner.height <= outer.y + outer.height + 0.5;
+const live = (data: StoredWhiteboard) => data.elements.filter((el) => el.isDeleted !== true);
+const markOf = (el: WhiteboardElement) => (el.customData as { notefableMindmap?: Mark } | undefined)?.notefableMindmap;
+const nodes = (data: StoredWhiteboard) => live(data).filter((el) => markOf(el)?.role === "node");
+const edges = (data: StoredWhiteboard) => live(data).filter((el) => markOf(el)?.role === "edge");
+const byId = (data: StoredWhiteboard, id: string) => live(data).find((el) => el.id === id)!;
+const labelOf = (data: StoredWhiteboard, id: string) => live(data).find((el) => el.containerId === id)?.originalText as string | undefined;
+const node = (data: StoredWhiteboard, text: string) => nodes(data).find((el) => labelOf(data, el.id) === text)!;
+
+function expectNodesApart(data: StoredWhiteboard) {
+  const list = nodes(data);
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      expect(overlap(elementBounds(list[i]), elementBounds(list[j])), `${labelOf(data, list[i].id)} x ${labelOf(data, list[j].id)}`).toBe(false);
+    }
+  }
+}
+
+const science = async () => (await diagramToWhiteboard("mindmap\n  root((Science))\n    Physics\n      Mechanics\n    Chemistry\n    Biology")).data;
+
+describe("AI mind-map ops", () => {
+  it("adds a child topic with its edge, sized like the editor, and returns its ref", async () => {
+    const data = await science();
+    const physics = node(data, "Physics");
+    const out = applyWhiteboardEdits(data, [{ op: "add_mindmap_child", elementId: physics.id, text: "Optics", ref: "optics" }], seq("a"));
+    const optics = node(out.data, "Optics");
+    expect(optics).toBeTruthy();
+    expect(markOf(optics)).toMatchObject({ role: "node", parent: physics.id, tree: markOf(physics)!.tree });
+    expect(nodes(out.data)).toHaveLength(nodes(data).length + 1);
+    expect(edges(out.data).some((edge) => (edge.customData as { notefableMindmap: { child: string } }).notefableMindmap.child === optics.id)).toBe(true);
+    expect(out.created).toEqual({ optics: optics.id });
+    expect(out.changes).toEqual([{ op: "add", block: 0, target: { type: "elements", count: 1, name: "Physics -> Optics" }, after: "Physics -> Optics" }]);
+    expect(out.focusIds).toContain(optics.id);
+    expectNodesApart(out.data);
+  });
+
+  it("adds a sibling right after the topic, and a child when the topic is the central one", async () => {
+    const data = await science();
+    const physics = node(data, "Physics");
+    const root = node(data, "Science");
+    const out = applyWhiteboardEdits(data, [
+      { op: "add_mindmap_sibling", elementId: physics.id, text: "Astronomy" },
+      { op: "add_mindmap_sibling", elementId: root.id, text: "Geology" },
+    ], seq("s"));
+    const astronomy = node(out.data, "Astronomy");
+    const geology = node(out.data, "Geology");
+    expect(markOf(astronomy)).toMatchObject({ parent: root.id, order: 1 });
+    expect(markOf(node(out.data, "Chemistry"))!.order).toBe(2);
+    expect(markOf(geology)!.parent).toBe(root.id);
+    expectNodesApart(out.data);
+  });
+
+  it("lets later operations in the same call use a new topic's ref", async () => {
+    const data = await science();
+    const out = applyWhiteboardEdits(data, [
+      { op: "add_mindmap_child", elementId: node(data, "Chemistry").id, text: "Organic", ref: "org" },
+      { op: "add_mindmap_child", elementId: "org", text: "Alkanes" },
+    ], seq("c"));
+    expect(markOf(node(out.data, "Alkanes"))!.parent).toBe(out.created.org);
+  });
+
+  it("moves a topic (with its subtopics) under another parent", async () => {
+    const data = await science();
+    const physics = node(data, "Physics");
+    const biology = node(data, "Biology");
+    const out = applyWhiteboardEdits(data, [{ op: "move_mindmap_node", elementId: physics.id, parentId: biology.id }], seq("m"));
+    expect(markOf(byId(out.data, physics.id))!.parent).toBe(biology.id);
+    expect(markOf(node(out.data, "Mechanics"))!.parent).toBe(physics.id);
+    const edgeTo = edges(out.data).filter((edge) => (edge.customData as { notefableMindmap: { child: string } }).notefableMindmap.child === physics.id);
+    expect(edgeTo).toHaveLength(1);
+    expect((edgeTo[0].customData as { notefableMindmap: { parent: string } }).notefableMindmap.parent).toBe(biology.id);
+    expect(out.changes).toEqual([{ op: "move", block: 0, target: { type: "elements", count: 1, name: "Physics" }, after: "Biology -> Physics" }]);
+    expectNodesApart(out.data);
+  });
+
+  it("rejects moving a topic under itself or its own subtopic, and skips a move to the current parent", async () => {
+    const data = await science();
+    const physics = node(data, "Physics");
+    const mechanics = node(data, "Mechanics");
+    expect(() => applyWhiteboardEdits(data, [{ op: "move_mindmap_node", elementId: physics.id, parentId: mechanics.id }], seq("x"))).toThrow(/under itself or one of its own subtopics/);
+    expect(() => applyWhiteboardEdits(data, [{ op: "move_mindmap_node", elementId: physics.id, parentId: physics.id }], seq("x"))).toThrow(WhiteboardEditError);
+    const same = applyWhiteboardEdits(data, [{ op: "move_mindmap_node", elementId: mechanics.id, parentId: physics.id }], seq("x"));
+    expect(same.unchanged).toBe(true);
+  });
+
+  it("rejects non-topics, unknown IDs and missing text with messages the model can act on", async () => {
+    const data = await science();
+    const placed = applyWhiteboardEdits(data, [{ op: "add_element", elementType: "rectangle", text: "Loose" }], seq("l")).data;
+    const loose = live(placed).find((el) => el.type === "rectangle" && labelOf(placed, el.id) === "Loose")!;
+    expect(() => applyWhiteboardEdits(placed, [{ op: "add_mindmap_child", elementId: loose.id, text: "x" }], seq("e"))).toThrow(/is not a mind-map topic/);
+    expect(() => applyWhiteboardEdits(placed, [{ op: "add_mindmap_child", elementId: "nope", text: "x" }], seq("e"))).toThrow(/mind-map topic "nope" not found\. Use an ID shown by read_note, or a ref defined by an earlier operation in this same call/);
+    expect(() => applyWhiteboardEdits(placed, [{ op: "add_mindmap_child", elementId: node(placed, "Physics").id, text: "  " }], seq("e"))).toThrow(/text is required/);
+    expect(() => applyWhiteboardEdits(placed, [{ op: "move_mindmap_node", elementId: node(placed, "Physics").id, parentId: null }], seq("e"))).toThrow(/parentId is required/);
+  });
+
+  it("says when a ref is used before the operation that defines it", async () => {
+    const data = await science();
+    expect(() => applyWhiteboardEdits(data, [
+      { op: "add_mindmap_child", elementId: "later", text: "Too early" },
+      { op: "add_mindmap_child", elementId: node(data, "Physics").id, text: "Defines", ref: "later" },
+    ], seq("r"))).toThrow(/"later" is the ref of operation #2; a ref can only be used by operations after the one that defines it/);
+  });
+
+  it(`stops at ${MAX_MINDMAP_DEPTH} levels below the central topic`, async () => {
+    const lines = ["mindmap", "  root((L0))"];
+    for (let depth = 1; depth <= MAX_MINDMAP_DEPTH; depth++) lines.push(`${"  ".repeat(depth + 1)}L${depth}`);
+    lines.push("    Side", "      Leaf");
+    const data = (await diagramToWhiteboard(lines.join("\n"))).data;
+    const deepest = node(data, `L${MAX_MINDMAP_DEPTH}`);
+    expect(() => applyWhiteboardEdits(data, [{ op: "add_mindmap_child", elementId: deepest.id, text: "Too deep" }], seq("d"))).toThrow(/at most 10 levels deep/);
+    // 兄弟なら同じ段なので足せる。
+    const ok = applyWhiteboardEdits(data, [{ op: "add_mindmap_sibling", elementId: deepest.id, text: "Same level" }], seq("d"));
+    expect(nodes(ok.data)).toHaveLength(MAX_MINDMAP_DEPTH + 4);
+    // 子のある枝（2 段）を動かすと、下の段まで数える：L9 の下では 11 段、L8 の下なら 10 段で足りる。
+    const side = node(data, "Side").id;
+    expect(() => applyWhiteboardEdits(data, [{ op: "move_mindmap_node", elementId: side, parentId: node(data, "L9").id }], seq("d"))).toThrow(/deeper than 10 levels/);
+    const moved = applyWhiteboardEdits(data, [{ op: "move_mindmap_node", elementId: side, parentId: node(data, "L8").id }], seq("d"));
+    expect(markOf(byId(moved.data, side))!.parent).toBe(node(data, "L8").id);
+  });
+
+  it("expands a collapsed topic before adding under it", async () => {
+    const data = await science();
+    const physics = node(data, "Physics");
+    const change = collapseMindmapNode(data.elements as unknown as SceneElement[], physics.id);
+    const collapsed: StoredWhiteboard = { ...data, elements: data.elements.map((el) => (change.patches.has(el.id) ? { ...el, ...change.patches.get(el.id) } as WhiteboardElement : el)) };
+    expect(node(collapsed, "Mechanics")).toBeUndefined();
+    const out = applyWhiteboardEdits(collapsed, [{ op: "add_mindmap_child", elementId: physics.id, text: "Optics" }], seq("e"));
+    expect(node(out.data, "Mechanics")).toBeTruthy();
+    expect(markOf(byId(out.data, physics.id))!.collapsed).toBeUndefined();
+    expectNodesApart(out.data);
+  });
+
+  it("refuses to expand a collapsed topic past the whiteboard element limit", async () => {
+    const data = await science();
+    const physics = node(data, "Physics");
+    const change = collapseMindmapNode(data.elements as unknown as SceneElement[], physics.id);
+    const collapsed = data.elements.map((el) => (change.patches.has(el.id) ? { ...el, ...change.patches.get(el.id) } as WhiteboardElement : el));
+    const liveCount = collapsed.filter((el) => el.isDeleted !== true).length;
+    // 上限の手前まで小さな線で埋める。
+    const filler = Array.from({ length: MAX_WHITEBOARD_ELEMENTS - liveCount - 2 }, (_, i) => ({
+      id: `fill_${i}`, type: "line", x: 5000 + (i % 100) * 10, y: 5000 + Math.floor(i / 100) * 10, width: 5, height: 0, points: [[0, 0], [5, 0]],
+      strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 1, strokeStyle: "solid", roughness: 0, opacity: 100,
+      angle: 0, groupIds: [], frameId: null, roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null,
+      updated: 1, link: null, locked: false, index: null,
+    }) as WhiteboardElement);
+    const full: StoredWhiteboard = { ...data, elements: [...collapsed, ...filler] };
+    expect(() => applyWhiteboardEdits(full, [{ op: "add_mindmap_child", elementId: physics.id, text: "Optics" }], seq("f"))).toThrow(/element whiteboard limit/);
+  });
+
+  it("pushes a loose shape away when a new topic grows the tree into it", async () => {
+    const data = await science();
+    const chemistry = node(data, "Chemistry");
+    const placed = applyWhiteboardEdits(data, [
+      { op: "add_element", ref: "n", elementType: "stickynote", text: "Loose note", nearId: chemistry.id, placement: "right" },
+    ], seq("p")).data;
+    const ops = ["Organic", "Inorganic", "Physical", "Analytical", "Biochemistry", "Polymers"].map((text) => ({ op: "add_mindmap_child" as const, elementId: chemistry.id, text }));
+    const out = applyWhiteboardEdits(placed, ops, seq("q")).data;
+    const note = live(out).find((el) => el.type === "stickynote")!;
+    for (const item of nodes(out)) expect(overlap(elementBounds(item), elementBounds(note)), String(labelOf(out, item.id))).toBe(false);
+    expectNodesApart(out);
+  });
+
+  it("keeps a framed mind map inside its frame when it grows", async () => {
+    const data = await science();
+    const treeIds = nodes(data).map((el) => el.id);
+    const framed = applyWhiteboardEdits(data, [{ op: "add_frame", text: "Map", elementIds: treeIds }], seq("f")).data;
+    const ops = ["Optics", "Acoustics", "Thermodynamics", "Quantum", "Relativity", "Electromagnetism", "Nuclear"].map((text) => ({ op: "add_mindmap_child" as const, elementId: node(framed, "Physics").id, text }));
+    const out = applyWhiteboardEdits(framed, ops, seq("g")).data;
+    const frame = live(out).find((el) => el.type === "frame")!;
+    for (const item of live(out).filter((el) => markOf(el))) {
+      expect(item.frameId, `${item.type} ${labelOf(out, item.id) ?? item.id}`).toBe(frame.id);
+      expect(inside(elementBounds(item), elementBounds(frame)), `${labelOf(out, item.id) ?? item.id} inside the frame`).toBe(true);
+    }
+  });
+
+  it("notes, without failing, when a plain shape is put next to or connected to a topic", async () => {
+    const data = await science();
+    const physics = node(data, "Physics");
+    const out = applyWhiteboardEdits(data, [
+      { op: "add_element", ref: "n", elementType: "rectangle", text: "Optics", nearId: physics.id, placement: "right" },
+      { op: "connect", fromId: physics.id, toId: "n" },
+    ], seq("h"));
+    expect(out.notes).toHaveLength(2);
+    expect(out.notes[0]).toMatch(/^Operation #1 \(add_element\) placed a separate shape next to mind-map topic "Physics"; it is not part of the mind map\. To add a topic to the mind map, use add_mindmap_child or add_mindmap_sibling\.$/);
+    expect(out.notes[1]).toMatch(/^Operation #2 \(connect\)/);
+    expect(nodes(out.data)).toHaveLength(nodes(data).length);
+    // 既にある図形どうしをつなぐのは、注意しない。
+    const plain = applyWhiteboardEdits(out.data, [{ op: "connect", fromId: physics.id, toId: out.created.n }], seq("k"));
+    expect(plain.notes).toEqual([]);
+  });
+});

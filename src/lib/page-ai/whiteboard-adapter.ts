@@ -8,6 +8,7 @@ import { readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { DiagramSourceError, diagramToWhiteboard } from "@/lib/whiteboard/diagram";
 import {
+  AI_EDIT_OPS,
   AI_FONT_SIZES,
   AI_LAYOUTS,
   AI_PLACEMENTS,
@@ -95,7 +96,7 @@ const WHITEBOARD_CREATE_TOOL = {
 const WHITEBOARD_EDIT_TOOL = {
   name: "propose_whiteboard_edit",
   description:
-    `Propose structured edits to an existing whiteboard (kind whiteboard only). This does NOT change the whiteboard unless auto-apply is on: the user reviews a before/after preview before applying, so never say the whiteboard was updated unless the tool result says it was applied. Call read_note first and pass its noteId and version. Never output pixel coordinates; positions and arrow bindings are computed automatically on the server. Up to ${MAX_AI_WHITEBOARD_OPS} operations per call; put all changes for one whiteboard in a single call (separate proposals for the same whiteboard are based on the same version, so only one of them could be applied). Supported ops: "add_element" (elementType, text, color, fontSize, frameId, nearId, placement, ref), "add_frame" (text=frame name, elementIds=optional existing items to wrap, nearId, placement, ref), "connect" (fromId, toId, text=optional label, color, strokeStyle, ref), "update_element" (elementId, text, color, strokeStyle, fontSize), "delete_elements" (elementIds; cascades bound text & mindmap subtrees), "set_frame" (elementIds, frameId or null to remove from frame), "arrange" (elementIds, layout=row|column|grid|cluster, optional frameId or text=new frame name, ref), "group_elements" (elementIds, ungroup=true|false). Use temporary \`ref\` strings on newly added elements/frames so later operations in the same call can reference them. Pass null for fields unused by an operation.`,
+    `Propose structured edits to an existing whiteboard (kind whiteboard only). This does NOT change the whiteboard unless auto-apply is on: the user reviews a before/after preview before applying, so never say the whiteboard was updated unless the tool result says it was applied. Call read_note first and pass its noteId and version. Never output pixel coordinates; positions, frame sizes, mind-map layout and arrow bindings are computed on the server. Put ALL operations for one request in a single call (up to ${MAX_AI_WHITEBOARD_OPS}): a second propose_whiteboard_edit on the same whiteboard in the same answer is based on the same version, so it becomes a separate proposal that cannot be applied after the first one. Supported ops: "add_element" (elementType, text, color, fontSize, frameId, nearId, placement, ref), "add_frame" (text=frame name, elementIds=optional existing items to wrap, nearId, placement, ref), "connect" (fromId, toId, text=optional label, color, strokeStyle, ref), "update_element" (elementId, text, color, strokeStyle, fontSize), "delete_elements" (elementIds; cascades bound text & mind-map subtrees), "set_frame" (elementIds, frameId or null to remove from frame), "arrange" (elementIds, layout=row|column|grid|cluster, optional frameId or text=new frame name, ref), "group_elements" (elementIds, ungroup=true|false), "add_mindmap_child" (elementId=parent topic, text, ref), "add_mindmap_sibling" (elementId=topic, text, ref; on the central topic it adds a child), "move_mindmap_node" (elementId=topic, parentId=new parent topic, in the same or another mind map). read_note shows mind maps as indented outlines; to grow one use the add_mindmap_* ops (add_element + connect next to a topic only draws a separate shape). Give new elements, frames and topics a temporary \`ref\` so later operations in the same call can use it; a ref works only in operations after the one that defines it and is not kept between calls. When the edit is applied, the result includes the new version and result.created (ref -> element ID) for follow-up edits; result.notes lists hints about the operations. Pass null for fields unused by an operation.`,
   parameters: {
     type: "object",
     properties: {
@@ -110,21 +111,12 @@ const WHITEBOARD_EDIT_TOOL = {
           properties: {
             op: {
               type: "string",
-              enum: [
-                "add_element",
-                "add_frame",
-                "connect",
-                "update_element",
-                "delete_elements",
-                "set_frame",
-                "arrange",
-                "group_elements",
-              ],
+              enum: [...AI_EDIT_OPS],
               description: "Operation type.",
             },
             ref: { type: ["string", "null"], description: "Temporary local ref ID for an element/frame created by this op, or null." },
             elementType: { type: ["string", "null"], enum: [...AI_SHAPE_TYPES, null], description: "For add_element: shape kind; null otherwise." },
-            elementId: { type: ["string", "null"], description: "For update_element: existing element ID or local ref; null otherwise." },
+            elementId: { type: ["string", "null"], description: "For update_element and the mind-map ops: existing element/topic ID or local ref; null otherwise." },
             elementIds: { type: ["array", "null"], items: { type: "string" }, description: "For delete_elements, set_frame, arrange, group_elements, or add_frame; null otherwise." },
             text: { type: ["string", "null"], description: "Label text, frame name, or arrow label (plain Unicode, no LaTeX), or null." },
             color: { type: ["string", "null"], description: "Color name (default, yellow, blue, green, orange, red, purple, teal, pink, gray) or hex color, or null." },
@@ -137,11 +129,12 @@ const WHITEBOARD_EDIT_TOOL = {
             placement: { type: ["string", "null"], enum: [...AI_PLACEMENTS, null], description: "Side relative to nearId (right, below, left, above), or null." },
             layout: { type: ["string", "null"], enum: [...AI_LAYOUTS, null], description: "For arrange: row, column, grid, or cluster; null otherwise." },
             ungroup: { type: ["boolean", "null"], description: "For group_elements: true to ungroup, false/null to group." },
+            parentId: { type: ["string", "null"], description: "For move_mindmap_node: the new parent topic ID or local ref; null otherwise." },
           },
           required: [
             "op", "ref", "elementType", "elementId", "elementIds", "text", "color",
             "strokeStyle", "fontSize", "fromId", "toId", "frameId", "nearId",
-            "placement", "layout", "ungroup",
+            "placement", "layout", "ungroup", "parentId",
           ],
           additionalProperties: false,
         },
@@ -154,6 +147,21 @@ const WHITEBOARD_EDIT_TOOL = {
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+// ツールの結果でモデルに返す要約：この呼び出しで作った要素の ref → ID（自動適用の後、同じ答えの中で続けて編集できるように）と、
+// 操作についての注意（思考マップの節の隣に普通の図形を置いた、など）。どちらも無ければ要約を付けない。
+const MAX_SUMMARY_CREATED = 100;
+function resultSummary(created: Record<string, string>, notes: readonly string[]): { summary: Record<string, unknown> } | null {
+  const entries = Object.entries(created);
+  if (!entries.length && !notes.length) return null;
+  return {
+    summary: {
+      ...(entries.length ? { created: Object.fromEntries(entries.slice(0, MAX_SUMMARY_CREATED)) } : {}),
+      ...(entries.length > MAX_SUMMARY_CREATED ? { moreCreated: entries.length - MAX_SUMMARY_CREATED } : {}),
+      ...(notes.length ? { notes: notes.slice(0, 20) } : {}),
+    },
+  };
 }
 
 // ログ（observability.ts）に残す、断った理由の種類。
@@ -197,6 +205,7 @@ export const whiteboardAdapter: PageAdapter = {
           focusIds: result.focusIds,
           proposed: { title: checked.title, data: checked.data },
           unchanged: result.unchanged && !renamed,
+          ...(resultSummary(result.created, result.notes) ?? {}),
         };
       } catch (error) {
         if (error instanceof WhiteboardEditError || error instanceof NoteValidationError) {
@@ -253,6 +262,7 @@ export const whiteboardAdapter: PageAdapter = {
         let data;
         let content = "";
         let focusIds: string[] = [];
+        let summary: { summary: Record<string, unknown> } | null = null;
 
         if (mermaid) {
           const converted = await diagramToWhiteboard(mermaid);
@@ -268,6 +278,7 @@ export const whiteboardAdapter: PageAdapter = {
           data = built.data;
           content = built.summaryLines.slice(0, 12).join("\n");
           focusIds = built.focusIds.slice(0, 200);
+          summary = resultSummary(built.created, []);
         } else {
           data = { elements: [] };
           content = "";
@@ -281,6 +292,7 @@ export const whiteboardAdapter: PageAdapter = {
           parentId,
           focusIds,
           proposed: { title: checked.title, icon: checked.icon, data: checked.data },
+          ...(summary ?? {}),
         };
       } catch (error) {
         if (error instanceof DiagramSourceError || error instanceof WhiteboardEditError || error instanceof NoteValidationError) {

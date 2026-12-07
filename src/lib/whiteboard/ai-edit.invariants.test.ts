@@ -8,7 +8,7 @@ import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene
 // - 新しい重なりができない（枠どうし・動いた要素とほかの要素。グループの仲間・枠とその中身・矢印・手書きは除く）
 // - 両端の付いた矢印は付いたまま、端は図形のそばにあり、両端が同じだけ動いただけなら形を保つ
 // - グループと手書きの絵は形（外接矩形の大きさと、中の要素どうしの位置）を保つ
-// - 思考マップの節の数は変わらない（ここでは節を消さない）
+// - 思考マップの節の数は、足した節の数だけ増える（ここでは節を消さない）
 // - 保存する文（originalText）に改行が入らない
 // 失敗したときは、種と操作をメッセージに出す（同じ種で再現できる）。
 
@@ -52,7 +52,7 @@ function seq(prefix: string) {
 
 const live = (data: StoredWhiteboard) => data.elements.filter((el) => el.isDeleted !== true);
 const isBoundText = (el: WhiteboardElement) => el.type === "text" && typeof el.containerId === "string" && el.containerId.length > 0;
-const mindmapRole = (el: WhiteboardElement) => (el.customData as { notefableMindmap?: { role?: string; tree?: string } } | undefined)?.notefableMindmap;
+const mindmapRole = (el: WhiteboardElement) => (el.customData as { notefableMindmap?: { role?: string; tree?: string; parent?: string | null } } | undefined)?.notefableMindmap;
 const outerGroup = (el: WhiteboardElement) => {
   const ids = Array.isArray(el.groupIds) ? (el.groupIds as string[]) : [];
   return ids.length ? ids[ids.length - 1] : null;
@@ -147,20 +147,28 @@ function makeBoard(r: Rand, mindmap: StoredWhiteboard): StoredWhiteboard {
   return { ...data, elements: [...data.elements, ...extra] };
 }
 
-type OpsContext = { resized: Set<string> };
+type OpsContext = { resized: Set<string>; addedNodes: number };
 
 function makeOps(r: Rand, data: StoredWhiteboard): { ops: WhiteboardEditOp[]; ctx: OpsContext } {
   const all = live(data);
   const frames = all.filter((el) => el.type === "frame");
   const nodes = all.filter((el) => mindmapRole(el)?.role === "node");
   const shapes = all.filter((el) => ["rectangle", "ellipse", "diamond", "stickynote", "text"].includes(el.type) && !isBoundText(el) && !mindmapRole(el));
-  const ctx: OpsContext = { resized: new Set() };
+  const ctx: OpsContext = { resized: new Set(), addedNodes: 0 };
   const ops: WhiteboardEditOp[] = [];
   const gone = new Set<string>();
   const alive = (list: readonly WhiteboardElement[]) => list.filter((el) => !gone.has(el.id));
+  // 節の親（customData の印）。動かす先が自分の子孫にならないように使う。
+  const parentOf = new Map(nodes.map((el) => [el.id, mindmapRole(el)?.parent ?? null]));
+  const underOrSelf = (id: string, top: string) => {
+    for (let cursor: string | null = id; cursor; cursor = parentOf.get(cursor) ?? null) if (cursor === top) return true;
+    return false;
+  };
   const count = int(r, 1, 4);
   for (let i = 0; i < count; i++) {
-    const kind = pick(r, ["add", "add", "update", "update", "set_frame", "arrange", "arrange", "add_frame", "connect", "delete", "group"] as const);
+    const kind = nodes.length
+      ? pick(r, ["add", "add", "update", "update", "set_frame", "arrange", "arrange", "add_frame", "connect", "delete", "group", "mindmap_child", "mindmap_sibling", "mindmap_move"] as const)
+      : pick(r, ["add", "add", "update", "update", "set_frame", "arrange", "arrange", "add_frame", "connect", "delete", "group"] as const);
     const pool = alive(shapes);
     if (kind === "add") {
       const near = r() < 0.4 ? pick(r, [...pool, ...nodes]) : undefined;
@@ -210,6 +218,14 @@ function makeOps(r: Rand, data: StoredWhiteboard): { ops: WhiteboardEditOp[]; ct
     } else if (kind === "group") {
       if (pool.length < 2) continue;
       ops.push({ op: "group_elements", elementIds: sample(r, pool, 2).map((el) => el.id) });
+    } else if (kind === "mindmap_child" || kind === "mindmap_sibling") {
+      ops.push({ op: kind === "mindmap_child" ? "add_mindmap_child" : "add_mindmap_sibling", elementId: pick(r, nodes).id, text: phrase(r, 1, 6) });
+      ctx.addedNodes += 1;
+    } else if (kind === "mindmap_move") {
+      const moving = pick(r, nodes.filter((el) => parentOf.get(el.id)));
+      const targets = moving ? nodes.filter((el) => !underOrSelf(el.id, moving.id) && parentOf.get(moving.id) !== el.id) : [];
+      if (!moving || !targets.length) continue;
+      ops.push({ op: "move_mindmap_node", elementId: moving.id, parentId: pick(r, targets).id });
     }
   }
   return { ops, ctx };
@@ -318,9 +334,9 @@ function violations(before: StoredWhiteboard, after: StoredWhiteboard, ctx: OpsC
     if (offsets(a, ua) !== offsets(b, ub)) out.push(`drawing ${prefix} was torn apart`);
   }
 
-  // 思考マップの節の数。
+  // 思考マップの節の数（足した分だけ増える）。
   const nodes = (list: Iterable<WhiteboardElement>) => [...list].filter((el) => mindmapRole(el)?.role === "node").length;
-  if (nodes(was.values()) !== nodes(now.values())) out.push(`mind-map node count ${nodes(was.values())} -> ${nodes(now.values())}`);
+  if (nodes(was.values()) + ctx.addedNodes !== nodes(now.values())) out.push(`mind-map node count ${nodes(was.values())} + ${ctx.addedNodes} -> ${nodes(now.values())}`);
 
   // 保存する文に改行が無い。
   for (const el of now.values()) {
@@ -338,6 +354,7 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
   it("holds for random operations on generated boards", () => {
     let applied = 0;
     let rejected = 0;
+    let mindmapApplied = 0;
     const failures: string[] = [];
     for (let seed = 1; seed <= 60; seed++) {
       const r = random(seed);
@@ -357,6 +374,7 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
           continue;
         }
         applied += 1;
+        if (ops.some((op) => op.op.includes("mindmap"))) mindmapApplied += 1;
         const found = violations(board, result.data, ctx);
         if (found.length) failures.push(`seed ${seed} run ${run}: ${found.join("; ")}\n${JSON.stringify(ops)}`);
       }
@@ -364,5 +382,6 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
     expect(failures.slice(0, 5).join("\n\n")).toBe("");
     // ほとんどの並びは適用できる（エラーばかりだと、何も確かめていないことになる）。
     expect(applied).toBeGreaterThan(rejected * 2);
+    expect(mindmapApplied).toBeGreaterThan(5);
   });
 });
