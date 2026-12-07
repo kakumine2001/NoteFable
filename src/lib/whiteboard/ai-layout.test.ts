@@ -534,6 +534,141 @@ describe("AI whiteboard layout: mind maps", () => {
   });
 });
 
+describe("AI whiteboard layout: fitting frames", () => {
+  const isNode = (el: WhiteboardElement) => (el.customData as { notefableMindmap?: { role?: string } } | undefined)?.notefableMindmap?.role === "node";
+  // エディターの「選択範囲を枠で囲む」と同じく 16px の余白で囲む。
+  const wrapTight = (data: StoredWhiteboard, frame: WhiteboardElement, padding = 16) => {
+    const box = unionOf(live(data).filter((el) => el.frameId === frame.id));
+    Object.assign(frame, { x: box.x - padding, y: box.y - padding, width: box.width + padding * 2, height: box.height + padding * 2 });
+  };
+  // 狭く囲んだ枠「Ideas」と、その 20px 右の枠「Neighbour」。
+  const tightBoard = () => {
+    const data = buildStructuredWhiteboard({
+      frames: [{ ref: "f", name: "Ideas", layout: "row" }, { ref: "g", name: "Neighbour", layout: "row" }],
+      items: [
+        { ref: "s1", type: "stickynote", text: "Alpha", color: null, frameRef: "f" },
+        { ref: "s2", type: "stickynote", text: "Beta", color: null, frameRef: "f" },
+        { ref: "n1", type: "stickynote", text: "Gamma", color: null, frameRef: "g" },
+      ],
+    }, seq("t")).data;
+    const f = frameNamed(data, "Ideas");
+    wrapTight(data, f);
+    const g = frameNamed(data, "Neighbour");
+    const dx = Number(f.x) + Number(f.width) + 20 - Number(g.x);
+    const dy = Number(f.y) - Number(g.y);
+    for (const el of live(data)) {
+      if (el.id !== g.id && el.frameId !== g.id) continue;
+      el.x = Number(el.x) + dx;
+      el.y = Number(el.y) + dy;
+    }
+    return data;
+  };
+  const relabelAlpha = (data: StoredWhiteboard) =>
+    applyWhiteboardEdits(data, [{ op: "update_element", elementId: shapeWithLabel(data, "Alpha").id, text: "Delta" }], seq("u")).data;
+
+  it("leaves a tightly wrapped frame and its neighbour alone when a relabel does not change any size", () => {
+    const board = tightBoard();
+    const f = frameNamed(board, "Ideas");
+    const g = frameNamed(board, "Neighbour");
+    const out = relabelAlpha(board);
+    expect(elementBounds(byId(out, f.id))).toEqual(elementBounds(f));
+    expect(elementBounds(byId(out, g.id))).toEqual(elementBounds(g));
+    const lockedNeighbour = tightBoard();
+    frameNamed(lockedNeighbour, "Neighbour").locked = true;
+    expect(() => relabelAlpha(lockedNeighbour)).not.toThrow();
+  });
+
+  it("never resizes a locked frame and rejects only content this edit puts outside it", () => {
+    const board = tightBoard();
+    frameNamed(board, "Ideas").locked = true;
+    expect(() => relabelAlpha(board)).not.toThrow();
+
+    // 触っていない付箋が前から枠の外へはみ出ていても、ほかの付箋の名前は変えられる。
+    const spill = buildStructuredWhiteboard({
+      frames: [{ ref: "f", name: "Ideas", layout: "row" }],
+      items: [
+        { ref: "s1", type: "stickynote", text: "Alpha", color: null, frameRef: "f" },
+        { ref: "s2", type: "stickynote", text: "Beta", color: null, frameRef: "f" },
+      ],
+    }, seq("t")).data;
+    const f = frameNamed(spill, "Ideas");
+    f.locked = true;
+    const beta = shapeWithLabel(spill, "Beta");
+    const dx = Number(f.x) + Number(f.width) + 30 - (Number(beta.x) + Number(beta.width));
+    for (const el of live(spill)) if (el.id === beta.id || el.containerId === beta.id) el.x = Number(el.x) + dx;
+    const out = relabelAlpha(spill);
+    expect(elementBounds(byId(out, f.id))).toEqual(elementBounds(f));
+
+    // 新しく足す中身は鍵の掛かった枠からはみ出るので、エラーにする。
+    expect(() => applyWhiteboardEdits(spill, [{ op: "add_element", elementType: "stickynote", text: "New", frameId: f.id }], seq("v")))
+      .toThrow(/is locked, so it cannot be resized/);
+  });
+
+  it("arranges a roomy locked frame without resizing it", () => {
+    const board = buildStructuredWhiteboard({
+      frames: [{ ref: "f", name: "Ideas", layout: "column" }],
+      items: ["One", "Two", "Three"].map((text, i) => ({ ref: `s${i}`, type: "stickynote" as const, text, color: null, frameRef: "f" })),
+    }, seq("t")).data;
+    const f = frameNamed(board, "Ideas");
+    f.width = Number(f.width) + 1000;
+    f.height = Number(f.height) + 200;
+    f.locked = true;
+    const out = applyWhiteboardEdits(board, [{ op: "arrange", elementIds: [f.id], layout: "row" }], seq("u")).data;
+    expect(elementBounds(byId(out, f.id))).toEqual(elementBounds(f));
+    expectMembersInside(out);
+  });
+
+  it("adds a topic to a mind map inside a locked frame without resizing the frame", async () => {
+    for (const padding of [16, null]) {
+      const { data } = await diagramToWhiteboard("mindmap\n  root((Science))\n    Physics\n      Mechanics\n    Chemistry\n    Biology");
+      const nodeIds = live(data).filter(isNode).map((el) => el.id);
+      const framed = applyWhiteboardEdits(data, [{ op: "add_frame", text: "Map", elementIds: nodeIds }], seq("f")).data;
+      const frame = frames(framed)[0];
+      if (padding !== null) wrapTight(framed, frame, padding);
+      frame.locked = true;
+      const physics = shapeWithLabel(framed, "Physics");
+      const out = applyWhiteboardEdits(framed, [{ op: "add_mindmap_child", elementId: physics.id, text: "Optics" }], seq("g")).data;
+      expect(elementBounds(byId(out, frame.id))).toEqual(elementBounds(frame));
+      expect(live(out).filter(isNode)).toHaveLength(nodeIds.length + 1);
+    }
+  });
+
+  // F1（A・B・C の列、A → B の矢印）と、その右の空の F2。
+  const arrowBoard = (label: string | null) => buildStructuredWhiteboard({
+    frames: [{ ref: "f1", name: "F1", layout: "column" }, { ref: "f2", name: "F2", layout: "row" }],
+    items: [
+      { ref: "a", type: "rectangle", text: "A", color: null, frameRef: "f1" },
+      { ref: "b", type: "rectangle", text: "B", color: null, frameRef: "f1" },
+      { ref: "c", type: "rectangle", text: "C", color: null, frameRef: "f1" },
+    ],
+    connections: [{ fromRef: "a", toRef: "b", label, color: null }],
+  }, seq("m")).data;
+  const moveAThenAdd = (board: StoredWhiteboard, order: "move-first" | "add-first") => {
+    const setFrame = { op: "set_frame", elementIds: [shapeWithLabel(board, "A").id], frameId: frameNamed(board, "F2").id };
+    const add = { op: "add_element", elementType: "stickynote", text: "New", frameId: frameNamed(board, "F1").id };
+    return applyWhiteboardEdits(board, order === "move-first" ? [setFrame, add] : [add, setFrame], seq("x")).data;
+  };
+
+  it("does not stretch a frame toward an arrow (or its label) whose shape left it earlier in the same call", () => {
+    for (const label of [null, "flows"]) {
+      const board = arrowBoard(label);
+      const f2 = frameNamed(board, "F2");
+      const arrow = live(board).find((el) => el.type === "arrow")!;
+      const out = moveAThenAdd(board, "move-first");
+      const reversed = moveAThenAdd(arrowBoard(label), "add-first");
+      expect(byId(out, arrow.id).frameId ?? null).toBeNull();
+      for (const el of live(out)) if (el.containerId === arrow.id) expect(el.frameId ?? null).toBeNull();
+      expect(elementBounds(byId(out, f2.id))).toEqual(elementBounds(f2));
+      expect(elementBounds(byId(out, frameNamed(board, "F1").id))).toEqual(elementBounds(byId(reversed, frameNamed(board, "F1").id)));
+      expect(overlap(elementBounds(byId(out, frameNamed(board, "F1").id)), elementBounds(f2))).toBe(false);
+
+      const locked = arrowBoard(label);
+      frameNamed(locked, "F2").locked = true;
+      expect(() => moveAThenAdd(locked, "move-first")).not.toThrow();
+    }
+  });
+});
+
 // 線分が箱（少し内側）を通るか（端点が箱の中、または箱の辺と交わる）。
 function segmentHitsBox(a: { x: number; y: number }, b: { x: number; y: number }, box: Box) {
   const inner = { x: box.x + 2, y: box.y + 2, width: box.width - 4, height: box.height - 4 };

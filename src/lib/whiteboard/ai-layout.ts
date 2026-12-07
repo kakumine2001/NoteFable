@@ -876,29 +876,79 @@ export class LayoutSession {
     }
   }
 
-  // 枠を、メンバー全部（矢印・線・手書き・画像・付いた文字も）が余白付きで入る大きさにする。広げるだけ。
-  // shrink のときは右と下を中身に合わせて縮める（枠の中を並べ直したとき）。変わったら前後の箱を返す。
+  // 枠を、メンバー全部（矢印・線・手書き・画像・付いた文字も）が入る大きさにする。広げるだけで、中身がはみ出た辺だけを
+  // 中身＋余白の位置まで広げる（はみ出ていない辺は動かさない。ユーザーが狭く囲んだ枠も、名前を変えただけで広がらない）。
+  // shrink のときは右と下を中身に合わせて縮める（枠の中を並べ直したとき）。鍵の掛かった枠は大きさを変えず、この呼び出しで
+  // 置いた・動かした・大きさを変えた中身がはみ出るときだけエラーにする。変わったら前後の箱を返す。
   fitFrame(frameId: string, opts: { shrink?: boolean } = {}): { before: Box; after: Box } | null {
     this.syncArrows();
     const all = this.elements();
     const frame = all.find((el) => el.id === frameId && el.isDeleted !== true && el.type === "frame");
     if (!frame) return null;
+    // 途中で別の枠へ移った図形に付いた矢印（と矢印の文字）を、中身に数える前に所属し直す（古い所属のまま枠を引き伸ばさない）。
+    this.rehomeConnectors();
     const members = all.filter((el) => el.isDeleted !== true && el.id !== frameId && el.frameId === frameId);
     const content = unionBoxes(members.map(elementBounds));
     if (!content) return null;
     const current = elementBounds(frame);
-    const left = Math.floor(Math.min(current.x, content.x - FRAME_PADDING));
-    const top = Math.floor(Math.min(current.y, content.y - FRAME_TOP_PADDING));
-    const right = Math.ceil(Math.max(content.x + content.width + FRAME_PADDING, opts.shrink ? left + MIN_FRAME_WIDTH : current.x + current.width));
-    const bottom = Math.ceil(Math.max(content.y + content.height + FRAME_PADDING, opts.shrink ? top + MIN_FRAME_HEIGHT : current.y + current.height));
-    const next = { x: left, y: top, width: right - left, height: bottom - top };
-    if (Math.abs(next.x - current.x) < 0.5 && Math.abs(next.y - current.y) < 0.5
-      && Math.abs(next.width - current.width) < 0.5 && Math.abs(next.height - current.height) < 0.5) return null;
     if (frame.locked === true) {
+      const placed = members.filter((el) => this.fresh.has(el.id) || this.changed(el));
+      if (placed.every((el) => containsBox(current, elementBounds(el)))) return null;
       throw new WhiteboardEditError(`Frame "${shortLabel(getElementLabel(all, frame), "Frame")}" is locked, so it cannot be resized to fit its contents. Unlock the frame first, or leave its contents as they are.`);
     }
+    let next: Box;
+    if (opts.shrink) {
+      const left = Math.floor(Math.min(current.x, content.x - FRAME_PADDING));
+      const top = Math.floor(Math.min(current.y, content.y - FRAME_TOP_PADDING));
+      const right = Math.ceil(Math.max(content.x + content.width + FRAME_PADDING, left + MIN_FRAME_WIDTH));
+      const bottom = Math.ceil(Math.max(content.y + content.height + FRAME_PADDING, top + MIN_FRAME_HEIGHT));
+      next = { x: left, y: top, width: right - left, height: bottom - top };
+    } else {
+      const slack = 0.5;
+      const right0 = current.x + current.width;
+      const bottom0 = current.y + current.height;
+      const left = content.x < current.x - slack ? Math.floor(content.x - FRAME_PADDING) : current.x;
+      const top = content.y < current.y - slack ? Math.floor(content.y - FRAME_TOP_PADDING) : current.y;
+      const right = content.x + content.width > right0 + slack ? Math.ceil(content.x + content.width + FRAME_PADDING) : right0;
+      const bottom = content.y + content.height > bottom0 + slack ? Math.ceil(content.y + content.height + FRAME_PADDING) : bottom0;
+      next = { x: left, y: top, width: right - left, height: bottom - top };
+    }
+    if (Math.abs(next.x - current.x) < 0.5 && Math.abs(next.y - current.y) < 0.5
+      && Math.abs(next.width - current.width) < 0.5 && Math.abs(next.height - current.height) < 0.5) return null;
     this.resize(frame, next);
     return { before: current, after: next };
+  }
+
+  // 触った矢印（か触った図形に付いた矢印）の枠の所属をそろえる：両端が同じ枠にあればその枠のもの、違えばどの枠のものでもない
+  // （枠の外へ出た図形に付いた矢印を元の枠に残すと、枠がそこまで広がってしまう）。片側だけ付いた矢印は、付いた図形と同じ枠に
+  // いるときだけその枠のまま（もう片方の端は動かないので、違う枠へは入れない）。矢印に付いた文字も矢印と同じ枠にする。
+  private rehomeConnectors() {
+    const map = this.liveMap();
+    const touched = this.touched();
+    const home = (el: WhiteboardElement) => (typeof el.frameId === "string" && map.get(el.frameId)?.type === "frame" ? el.frameId : null);
+    const labels = new Map<string, WhiteboardElement[]>();
+    for (const el of map.values()) {
+      if (!isBoundText(el)) continue;
+      const list = labels.get(el.containerId as string);
+      if (list) list.push(el);
+      else labels.set(el.containerId as string, [el]);
+    }
+    for (const arrow of map.values()) {
+      if (arrow.type !== "arrow" || mindmapDataOf(arrow.customData)) continue;
+      const startId = bindingId(arrow.startBinding);
+      const endId = bindingId(arrow.endBinding);
+      const ends = [startId ? map.get(startId) : undefined, endId ? map.get(endId) : undefined].filter((el): el is WhiteboardElement => !!el);
+      if (!ends.length || (!ends.some((el) => touched.has(el.id)) && !touched.has(arrow.id))) continue;
+      const homes = new Set(ends.map(home));
+      const want = homes.size === 1 && (ends.length === 2 || homes.has(home(arrow))) ? home(ends[0]) : null;
+      if (home(arrow) !== want) {
+        this.noteBefore(arrow);
+        arrow.frameId = want;
+      }
+      for (const label of labels.get(arrow.id) ?? []) {
+        if ((typeof label.frameId === "string" ? label.frameId : null) !== want) label.frameId = want;
+      }
+    }
   }
 
   // fitFrame のあと、広がった分が新しく重なる隣の枠・要素を押し出す（鍵の掛かったものはエラー）。
@@ -951,23 +1001,7 @@ export class LayoutSession {
     const map = this.liveMap();
     // 図形の枠の所属は、操作が決めたまま（枠の外へ押し出された中身は、下で枠を広げて入れる。見た目の位置で別の枠へ
     // 移すと、押し出しの途中でたまたま重なった枠に入ってしまう）。所属を直すのは、矢印・付いた文字・グループの仲間だけ。
-    // 両端の付いた矢印は、両端が同じ枠にあればその枠のもの、違えばどの枠のものでもない（枠の外へ出た図形に付いた矢印を、
-    // 元の枠に残すと、枠がそこまで広がってしまう）。
-    const touched = this.touched();
-    const home = (el: WhiteboardElement) => (typeof el.frameId === "string" && map.get(el.frameId)?.type === "frame" ? el.frameId : null);
-    for (const arrow of map.values()) {
-      if (arrow.type !== "arrow" || mindmapDataOf(arrow.customData)) continue;
-      const startId = bindingId(arrow.startBinding);
-      const endId = bindingId(arrow.endBinding);
-      const ends = [startId ? map.get(startId) : undefined, endId ? map.get(endId) : undefined].filter((el): el is WhiteboardElement => !!el);
-      if (!ends.length || (!ends.some((el) => touched.has(el.id)) && !touched.has(arrow.id))) continue;
-      // 片側だけ付いた矢印は、付いた図形と同じ枠にいるときだけその枠のまま（もう片方の端は動かないので、違う枠へは入れない）。
-      const homes = new Set(ends.map(home));
-      const want = homes.size === 1 && (ends.length === 2 || homes.has(home(arrow))) ? home(ends[0]) : null;
-      if (home(arrow) === want) continue;
-      this.noteBefore(arrow);
-      arrow.frameId = want;
-    }
+    this.rehomeConnectors();
     this.alignFrameIds(map);
     for (let pass = 0; pass < 3; pass++) {
       this.syncArrows();
