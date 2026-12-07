@@ -1281,6 +1281,76 @@ describe("answer budget and failures in the chat route", () => {
     }
   });
 
+  it("after the deadline, still waits past the stop grace for a proposal that finishes before the cutoff, and keeps it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    mocks.fetch.mockResolvedValueOnce(toolRound([call("c1", "propose_note_create", { title: "New" })]));
+    let finishTool!: () => void;
+    let running!: () => void;
+    const started = new Promise<void>((resolve) => { running = resolve; });
+    mocks.runPageTool.mockImplementationOnce(() => {
+      running();
+      return new Promise((resolve) => { finishTool = () => resolve(createdProposal); });
+    });
+    let finished = false;
+    const reading = post("gpt-6-luna").finally(() => { finished = true; });
+    await started;
+    // 期限から停止の猶予より長く過ぎても、待つ上限の前ならまだ待つ。
+    await vi.advanceTimersByTimeAsync(ANSWER_DEADLINE_MS + STOP_DRAIN_GRACE_MS + 2_000);
+    expect(finished).toBe(false);
+    finishTool();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(finished).toBe(true);
+    const raw = await reading;
+    expect(raw).toContain('"id":"pr1"');
+    expect(raw).toContain("This answer took too long and was stopped.");
+    expect(mocks.attachProposals).toHaveBeenCalledWith({ where: { id: { in: ["pr1"] }, userId: "user" }, data: { messageId: "message" } });
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
+    const answerLine = vi.mocked(console.error).mock.calls.map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+    expect(JSON.parse(answerLine!)).toMatchObject({ outcome: "deadline" });
+    expect(JSON.parse(answerLine!)).not.toHaveProperty("drainCut");
+  });
+
+  it("waits only a short grace for a stalled Claude proposal after stop and gives the send back when nothing was shown", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    mocks.fetch.mockResolvedValueOnce(claudeRounds()[0]);
+    const tool = stalledProposal();
+    let finished = false;
+    const reading = post("claude-haiku-5-5").finally(() => { finished = true; });
+    await tool.started;
+    try {
+      mocks.findStop.mockResolvedValue({ stopRequestedAt: new Date() });
+      await vi.advanceTimersByTimeAsync(1_000 + STOP_DRAIN_GRACE_MS + 500);
+      expect(finished).toBe(true);
+      expect(tool.seen.signal?.aborted).toBe(true);
+      await reading;
+      expect(assistantSaves()).toEqual([]);
+      expect(mocks.refundUsage).toHaveBeenCalledOnce();
+    } finally {
+      mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
+    }
+  });
+
+  it("still sends and saves the held-back image text at the deadline (the reader is still there)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const encoder = new TextEncoder();
+    let started!: () => void;
+    const upstreamStarted = new Promise<void>((resolve) => { started = resolve; });
+    mocks.fetch.mockImplementationOnce(async (_url: string, options: { signal: AbortSignal }) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Hello ![chart" })}\n\n`));
+      options.signal.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")), { once: true });
+      started();
+    } })));
+    const reading = post("gpt-6-luna");
+    await upstreamStarted;
+    await vi.advanceTimersByTimeAsync(ANSWER_DEADLINE_MS);
+    const raw = await reading;
+    const text = raw.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)))
+      .filter((data) => typeof data === "string").join("");
+    const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
+    expect(saved.content).toMatch(/^Hello .*chart\n\nRequest failed: This answer took too long/);
+    expect(text).toBe(saved.content);
+  });
+
   it.each([
     ["gpt-6-luna", () => toolRound([call("c1", "read_note", { noteId: "n1" }), call("c2", "propose_note_create", { title: "New" })])],
     ["claude-haiku-5-5", () => sse([
