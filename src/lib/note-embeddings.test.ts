@@ -250,6 +250,16 @@ describe("note-embeddings", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("reports semantic search as unavailable while the index is still being built", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    mocks.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "n1" }]);
+    const result = await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 0 });
+    expect(result).toEqual({ hits: [], hasMoreBackfill: true, unavailable: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("searches only the asked page kind and skips OpenAI when none of that kind is indexed", async () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-test");
     const fetchMock = vi.fn();
@@ -330,13 +340,13 @@ describe("note-embeddings", () => {
     const updatedAt = new Date("2026-11-01T00:00:00Z");
     const matchVec = encodeVector(normalizeVector(makeUnitVector(0))!);
 
-    expect(await semanticSearchNotes("u1", "a", { limit: 10, minSimilarity: 0.34 })).toEqual({ hits: [], hasMoreBackfill: false });
+    expect(await semanticSearchNotes("u1", "a", { limit: 10, minSimilarity: 0.34 })).toEqual({ hits: [], hasMoreBackfill: false, unavailable: true });
 
     mocks.queryRaw
       .mockResolvedValueOnce([{ noteId: "n1", chunkIndex: 0, blockId: "b1", noteVersion: 1, vector: matchVec, title: "新房验收", icon: null, updatedAt }])
       .mockResolvedValueOnce([]);
     globalThis.fetch = vi.fn().mockRejectedValue(new Error("network down")) as unknown as typeof fetch;
-    expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 0 })).toEqual({ hits: [], hasMoreBackfill: false });
+    expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 0 })).toEqual({ hits: [], hasMoreBackfill: false, unavailable: true });
   });
 
   it("skips semantic search and background embedding sync when third-party AI is opted out", async () => {
@@ -347,7 +357,7 @@ describe("note-embeddings", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     try {
-      expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34 })).toEqual({ hits: [], hasMoreBackfill: false });
+      expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34 })).toEqual({ hits: [], hasMoreBackfill: false, unavailable: true });
       scheduleNoteEmbeddingSync("u1", ["n1"]);
       scheduleNoteEmbeddingBackfill("u1");
       for (const task of mocks.afterTasks) await task();

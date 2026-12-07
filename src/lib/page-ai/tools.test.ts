@@ -76,6 +76,7 @@ describe("page tools", () => {
 
   it("searches only the requesting user's pages with spelling folding and returns snippets", async () => {
     mocks.queryRaw.mockResolvedValue([{ id: "p1", title: "Biology", updatedAt, body: "ＲＥＳＴ ＡＰＩ の でーた" }]);
+    mocks.findMany.mockResolvedValue([{ id: "p1", parentId: null, projectId: null, project: null, blocks: [], canvas: null }]);
     const result = await runPageTool("search_notes", { query: "api データ 期待値" }, ctx);
     const sql = mocks.queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
     expect(sql.sql).toContain('FROM "notefable"."NotePage"');
@@ -85,7 +86,7 @@ describe("page tools", () => {
     expect(sql.sql).toContain(`WHERE p."userId" = ? AND p."deletedAt" IS NULL`);
     expect(sql.sql).not.toMatch(/normalize\(|translate\(|lower\(/i);
     expect(sql.values).toEqual(expect.arrayContaining([termMatcher("api").regex, termMatcher("データ").regex, "%期待値%"]));
-    expect(JSON.parse(result.content).results).toEqual([{ id: "p1", kind: "note", title: "Biology", snippet: "ＲＥＳＴ ＡＰＩ の でーた", updatedAt: updatedAt.toISOString() }]);
+    expect(JSON.parse(result.content).results).toEqual([{ id: "p1", kind: "note", title: "Biology", project: null, projectId: null, parentId: null, snippet: "ＲＥＳＴ ＡＰＩ の でーた", updatedAt: updatedAt.toISOString() }]);
     expect(result.label).toBe("Searched pages for “api データ 期待値”");
   });
 
@@ -98,11 +99,32 @@ describe("page tools", () => {
       ],
       hasMoreBackfill: false,
     });
-    const result = await runPageTool("search_notes", { query: "装修坑" }, ctx);
-    expect(JSON.parse(result.content).results).toEqual([
-      { id: "p1", kind: "note", title: "装修清单", snippet: "装修坑汇总", updatedAt: updatedAt.toISOString() },
-      { id: "p2", kind: "slides", title: "新房验收踩雷记录", snippet: "水电改造一定要拍照留底", updatedAt: updatedAt.toISOString() },
+    mocks.findMany.mockResolvedValue([
+      { id: "p1", parentId: null, projectId: null, project: null, blocks: [{ id: "b0", type: "paragraph", content: [{ type: "text", text: "清单", styles: {} }], children: [] }, { id: "b1", type: "paragraph", content: [{ type: "text", text: "装修坑汇总", styles: {} }], children: [] }], canvas: null },
+      { id: "p2", parentId: "top", projectId: "home", project: { name: "Home" }, blocks: [], canvas: { segments: [{ id: "s0", text: "封面", index: 0 }, { id: "b2", text: "水电改造一定要拍照留底", index: 2 }] } },
     ]);
+    const result = await runPageTool("search_notes", { query: "装修坑" }, ctx);
+    expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ["p1", "p2"] }, userId: "mine", deletedAt: null } }));
+    // キーワードの一致は全語を含む最初のブロック、意味の一致は索引のブロック。ノートは read_note の番号、スライドは何枚目と ID。
+    expect(JSON.parse(result.content).results).toEqual([
+      { id: "p1", kind: "note", title: "装修清单", project: null, projectId: null, parentId: null, snippet: "装修坑汇总", match: { block: 2 }, updatedAt: updatedAt.toISOString() },
+      { id: "p2", kind: "slides", title: "新房验收踩雷记录", project: "Home", projectId: "home", parentId: "top", snippet: "水电改造一定要拍照留底", match: { slide: 3, slideId: "b2" }, updatedAt: updatedAt.toISOString() },
+    ]);
+  });
+
+  it("points a whiteboard match at its element and hints how to retry an empty multi-word search", async () => {
+    mocks.queryRaw.mockResolvedValue([{ id: "w1", kind: "whiteboard", title: "Board", updatedAt, body: "roadmap risks" }]);
+    mocks.findMany.mockResolvedValue([{ id: "w1", parentId: null, projectId: null, project: null, blocks: [], canvas: { segments: [{ id: "e1", text: "goals" }, { id: "e2", text: "Roadmap risks" }] } }]);
+    const board = JSON.parse((await runPageTool("search_notes", { query: "roadmap" }, ctx)).content);
+    expect(board.results[0].match).toEqual({ elementId: "e2" });
+    expect(board).not.toHaveProperty("semantic");
+
+    mocks.queryRaw.mockResolvedValue([]);
+    mocks.semanticSearch.mockResolvedValue({ hits: [], hasMoreBackfill: false, unavailable: true });
+    const empty = JSON.parse((await runPageTool("search_notes", { query: "quarterly budget forecast" }, ctx)).content);
+    expect(empty).toEqual({ results: [], note: expect.stringContaining("retry with 1–2 distinctive keywords"), semantic: "unavailable" });
+    mocks.semanticSearch.mockResolvedValue({ hits: [], hasMoreBackfill: false });
+    expect(JSON.parse((await runPageTool("search_notes", { query: "budget" }, ctx)).content)).toEqual({ results: [], note: "No matching pages." });
   });
 
   it("only reads pages owned by the requesting user", async () => {

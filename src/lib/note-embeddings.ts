@@ -346,6 +346,8 @@ export function scheduleNoteEmbeddingBackfill(userId: string) {
 
 export type SemanticNoteHit = { id: string; kind: PageKind; title: string; icon: string | null; projectId?: string | null; blockId: string | null; chunkText: string; score: number; updatedAt: Date };
 // kind・projectId を渡すとその種類・統一プロジェクトのページだけを探す（LIMIT の前に絞る）。
+// unavailable：意味の検索を行えなかった（未設定・短すぎる語・オプトアウト・失敗や期限切れ・索引の準備中）。0 件の「無かった」とは区別する。
+export type SemanticSearchResult = { hits: SemanticNoteHit[]; hasMoreBackfill: boolean; unavailable?: true };
 export type SemanticSearchOptions = { limit: number; minSimilarity: number; maxBackfillNotes?: number; timeoutMs?: number; signal?: AbortSignal; kind?: PageKind; projectId?: string | null };
 
 type ChunkRow = { noteId: string; chunkIndex: number; blockId: string | null; noteVersion: number; vector: Uint8Array; kind: string; title: string; icon: string | null; projectId?: string | null; updatedAt: Date | string };
@@ -370,7 +372,7 @@ async function loadIndexedChunks(userId: string, config: EmbeddingConfig, kind?:
     LIMIT ${MAX_SCANNED_CHUNKS}`);
 }
 
-async function runSemanticSearch(userId: string, query: string, config: EmbeddingConfig, options: SemanticSearchOptions): Promise<{ hits: SemanticNoteHit[]; hasMoreBackfill: boolean }> {
+async function runSemanticSearch(userId: string, query: string, config: EmbeddingConfig, options: SemanticSearchOptions): Promise<SemanticSearchResult> {
   const timeoutMs = options.timeoutMs ?? 2500;
   const [initialRows, staleIds] = await Promise.all([
     loadIndexedChunks(userId, config, options.kind, options.projectId),
@@ -389,10 +391,11 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
   }
 
   // 検索できる通常のノートが 1 件も無ければ、埋め込み API を呼ばない（匿名検索での無駄な課金を防ぐ）。
-  if (!rows.length) return { hits: [], hasMoreBackfill };
+  // 索引がまだ作られていない（作りかけ）なら、意味の検索は使えなかったことにする。
+  if (!rows.length) return { hits: [], hasMoreBackfill, ...(hasMoreBackfill ? { unavailable: true as const } : {}) };
 
   const queryVector = await embedQuery(query, { userId, timeoutMs, signal: options.signal });
-  if (!queryVector) return { hits: [], hasMoreBackfill };
+  if (!queryVector) return { hits: [], hasMoreBackfill, unavailable: true };
 
   const best = new Map<string, { id: string; kind: PageKind; title: string; icon: string | null; projectId: string | null; chunkIndex: number; blockId: string | null; noteVersion: number; score: number; updatedAt: Date }>();
   for (const row of rows) {
@@ -442,9 +445,9 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
 }
 
 // query に意味が近い通常のノートを、ノートごとに一番近いチャンクで返す。使えないとき・失敗したとき・期限を超えたときは空（キーワード検索に影響しない）。
-export async function semanticSearchNotes(userId: string, query: string, options: SemanticSearchOptions): Promise<{ hits: SemanticNoteHit[]; hasMoreBackfill: boolean }> {
+export async function semanticSearchNotes(userId: string, query: string, options: SemanticSearchOptions): Promise<SemanticSearchResult> {
   const config = embeddingConfig();
-  const none = { hits: [], hasMoreBackfill: false };
+  const none: SemanticSearchResult = { hits: [], hasMoreBackfill: false, unavailable: true };
   if (!config || query.replace(/\s+/g, "").length < MIN_QUERY_CHARS) return none;
   if (await isThirdPartyAiOptedOut()) return none;
   const deadline = options.timeoutMs ?? 2500;

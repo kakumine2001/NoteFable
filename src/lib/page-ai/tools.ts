@@ -1,14 +1,14 @@
 import { Prisma } from "@/generated/prisma/client";
 import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
-import { parseCanvasSegments } from "@/lib/canvas-document";
+import { parseCanvasSegments, searchableBlocks } from "@/lib/canvas-document";
 import { readCanvasData } from "@/lib/canvas-store";
 import { listChatAttachments } from "@/lib/note-attachments";
-import { blocksToMarkdown } from "@/lib/note-markdown";
+import { blocksToMarkdown, flattenBlocks } from "@/lib/note-markdown";
 import { loadEmbeddedWhiteboardMeta } from "@/lib/note-whiteboards";
 import { AI_SEMANTIC_THRESHOLD, scheduleNoteEmbeddingBackfill, scheduleNoteEmbeddingSync, semanticSearchNotes } from "@/lib/note-embeddings";
 import { databaseSchema, prisma } from "@/lib/prisma";
 import { isPageKind, PAGE_KINDS, pageKindOf, type PageKind } from "@/lib/page-kinds";
-import { canvasBodyValues, noteBodyValues, termHit } from "@/lib/search";
+import { canvasBodyValues, findMatchingBlock, noteBodyValues, termHit } from "@/lib/search";
 import { buildSearchSnippet, foldSearchText, likePattern } from "@/lib/search-fold";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
@@ -29,7 +29,7 @@ export { blocksToMarkdown, likePattern, MAX_READ_CHARS };
 
 const SEARCH_TOOL: ToolDefinition = {
   name: "search_notes",
-  description: "Search all of the user's pages in their NoteFable Workspace (notes, whiteboards and slide decks) by keywords and by meaning. Pages whose title or text contain every word (ignoring case, full-width/half-width and hiragana/katakana differences) come first, then pages with a similar meaning even when they use different wording or another language. Returns up to 10 matches with page IDs, their kind (note, whiteboard or slides), title, last update time and short snippets. An empty query lists the most recently edited pages.",
+  description: "Search all of the user's pages in their NoteFable Workspace (notes, whiteboards and slide decks) by keywords and by meaning. Pages whose title or text contain every word (ignoring case, full-width/half-width and hiragana/katakana differences) come first, then pages with a similar meaning even when they use different wording or another language. Returns up to 10 matches with page IDs, their kind (note, whiteboard or slides), title, project and project ID, parent page ID, last update time, a short snippet and, when known, where the match is: match.block is the note's block number as read_note shows it, match.slide and match.slideId point to a slide, and match.elementId to a whiteboard element (pass these IDs to read_note's ids to read that part first). An empty query lists the most recently edited pages.",
   parameters: {
     type: "object",
     properties: { query: { type: "string", description: "Words to look for in page titles and text. Use an empty string to list recent pages." } },
@@ -122,7 +122,14 @@ export function buildSnippet(body: string | null, terms: string[]) {
   return buildSearchSnippet(body, terms.map(foldSearchText));
 }
 
-type PageSearchResult = { id: string; kind: PageKind; title: string; snippet: string; updatedAt: string };
+// match：ページのどこで一致したか（ノートは read_note の [n] の番号、スライドは何枚目と ID、ホワイトボードは要素の ID）。
+type SearchMatch = { block: number } | { slide: number; slideId: string } | { elementId: string };
+type PageSearchResult = {
+  id: string; kind: PageKind; title: string; project?: string | null; projectId?: string | null; parentId?: string | null;
+  snippet: string; match?: SearchMatch; updatedAt: string;
+  // 一致した場所の手がかり（後で match に変える。結果には出さない）。
+  hitBlockId?: string | null;
+};
 
 // 所有者のページ（ゴミ箱のものを除く）を DB 側で検索する。全語を含むページだけを、タイトル一致の多い順、更新日の新しい順に返す。
 // 語は畳み込み（search-fold.ts）、DB 側は本文を畳み込まず語のほうを正規表現に広げる（サイト内検索と同じ）。
@@ -150,19 +157,58 @@ async function searchPagesByKeyword(userId: string, terms: string[]): Promise<Pa
   return rows.map((row) => ({ id: row.id, kind: pageKindOf(row), title: row.title, snippet: buildSearchSnippet(row.body, terms), updatedAt: new Date(row.updatedAt).toISOString() }));
 }
 
+// 一致したブロック・要素の ID を、モデルが read_note で使える場所に変える。
+function searchMatch(kind: PageKind, blockId: string | null | undefined, blocks: unknown, segments: unknown): SearchMatch | undefined {
+  if (!blockId) return undefined;
+  if (kind === "note") {
+    const index = flattenBlocks(blocks).findIndex((block) => block.id === blockId);
+    return index >= 0 ? { block: index + 1 } : undefined;
+  }
+  if (kind === "slides") {
+    // 何枚目かは保存した並び順（文字の無いスライドも数える）。古い保存は並べた順。
+    const parsed = parseCanvasSegments(segments);
+    const position = parsed.findIndex((segment) => segment.id === blockId);
+    return position >= 0 ? { slide: (parsed[position].index ?? position) + 1, slideId: blockId } : undefined;
+  }
+  return { elementId: blockId };
+}
+
+// 結果に、プロジェクト・親ページと一致した場所を足す（最大 10 件をまとめて 1 回で読む）。キーワードの一致は最初に全語を含むブロックを探す。
+async function enrichSearchResults(userId: string, results: PageSearchResult[], terms: string[]): Promise<PageSearchResult[]> {
+  if (!results.length) return results;
+  const rows = await prisma.notePage.findMany({
+    where: { id: { in: results.map((result) => result.id) }, userId, deletedAt: null },
+    select: { id: true, parentId: true, projectId: true, project: { select: { name: true } }, blocks: true, canvas: { select: { segments: true } } },
+  });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return results.map(({ hitBlockId, ...result }) => {
+    const row = byId.get(result.id);
+    if (!row) return { ...result, project: null, projectId: null, parentId: null };
+    const segments = row.canvas?.segments;
+    const blockId = hitBlockId !== undefined ? hitBlockId : terms.length ? findMatchingBlock(searchableBlocks(result.kind, row.blocks, segments), terms)?.blockId : undefined;
+    const match = searchMatch(result.kind, blockId, row.blocks, segments);
+    return {
+      id: result.id, kind: result.kind, title: result.title, project: row.project?.name ?? null, projectId: row.projectId ?? null, parentId: row.parentId,
+      snippet: result.snippet, ...(match ? { match } : {}), updatedAt: result.updatedAt,
+    };
+  });
+}
+
 // キーワード（表記ゆれを吸収した部分一致）で見つかったものを先に、枠が余っていれば意味が近いもの（別の言い回し・別の言語）を後ろに足す。
-export async function searchPages(userId: string, query: string): Promise<PageSearchResult[]> {
+// semanticUnavailable：意味の検索を試したが使えなかった（未設定・短すぎる語・オプトアウト・失敗・索引の準備中）。
+export async function searchPages(userId: string, query: string): Promise<{ results: PageSearchResult[]; terms: string[]; semanticUnavailable: boolean }> {
   const terms = parseSearchTerms(query);
-  if (!terms.length) return searchPagesByKeyword(userId, []);
+  if (!terms.length) return { results: await enrichSearchResults(userId, await searchPagesByKeyword(userId, []), []), terms, semanticUnavailable: false };
   const keyword = await searchPagesByKeyword(userId, terms);
-  if (keyword.length >= SEARCH_RESULT_LIMIT) return keyword;
+  if (keyword.length >= SEARCH_RESULT_LIMIT) return { results: await enrichSearchResults(userId, keyword, terms), terms, semanticUnavailable: false };
   const semantic = await semanticSearchNotes(userId, query, { limit: SEARCH_RESULT_LIMIT, minSimilarity: AI_SEMANTIC_THRESHOLD, maxBackfillNotes: 10, timeoutMs: 4000 });
   if (semantic.hasMoreBackfill) scheduleNoteEmbeddingBackfill(userId);
   const seen = new Set(keyword.map((page) => page.id));
-  const extra = semantic.hits
+  const extra: PageSearchResult[] = semantic.hits
     .filter((hit) => !seen.has(hit.id))
-    .map((hit) => ({ id: hit.id, kind: hit.kind, title: hit.title, snippet: buildSearchSnippet(hit.chunkText || hit.title, terms), updatedAt: hit.updatedAt.toISOString() }));
-  return [...keyword, ...extra].slice(0, SEARCH_RESULT_LIMIT);
+    .map((hit) => ({ id: hit.id, kind: hit.kind, title: hit.title, snippet: buildSearchSnippet(hit.chunkText || hit.title, terms), updatedAt: hit.updatedAt.toISOString(), hitBlockId: hit.blockId }));
+  const results = await enrichSearchResults(userId, [...keyword, ...extra].slice(0, SEARCH_RESULT_LIMIT), terms);
+  return { results, terms, semanticUnavailable: Boolean(semantic.unavailable) };
 }
 
 function args(value: unknown): Record<string, unknown> {
@@ -466,9 +512,15 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
     if (name === "search_notes") {
       const query = input(value, "query");
       if (query === null) return { content: "query must be a string.", isError: true, label: msg("Invalid page search") };
-      const results = await searchPages(ctx.userId, query);
+      const { results, terms, semanticUnavailable } = await searchPages(ctx.userId, query);
+      // 全語を含むページだけが一致するので、語が多いと 0 件になりやすい。言い直しの手がかりを返す。
+      const note = results.length
+        ? undefined
+        : terms.length > 1
+          ? "No matching pages. A page must contain every word, so retry with 1–2 distinctive keywords (or a synonym), or browse with list_pages."
+          : "No matching pages.";
       return {
-        content: JSON.stringify({ results, ...(results.length ? {} : { note: "No matching pages." }) }),
+        content: JSON.stringify({ results, ...(note ? { note } : {}), ...(semanticUnavailable ? { semantic: "unavailable" } : {}) }),
         label: query ? fmt("Searched pages for “{query}”", { query }) : msg("Listed recent pages"),
       };
     }
