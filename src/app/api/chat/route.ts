@@ -39,7 +39,7 @@ import {
 } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
 import { applyActivityEvent, contextActivityEvent, parseActivityEvent, parseStoredActivity, serializeActivity, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
-import { formatProjectContext, loadProjectContext, type ProjectContext } from "@/lib/chat-project-context";
+import { formatProjectContext, loadProjectContext, loadProjectInstructions, type ProjectContext } from "@/lib/chat-project-context";
 import { AttachedNotesError, formatAttachedNotes, liveOwnedNoteIds, loadAttachedNotesContext, parseAttachedNoteIds, type AttachedContextNote } from "@/lib/chat-attached-notes";
 import { formatCustomInstructions } from "@/lib/custom-instructions";
 import { consumeSseData } from "@/lib/sse";
@@ -532,7 +532,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
 
   // ノート用の送信なら、自分のノートかを確かめる（他人のノートや存在しないノートは使わせない）。
   const note = noteId
-    ? await prisma.notePage.findFirst({ where: { id: noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true } })
+    ? await prisma.notePage.findFirst({ where: { id: noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
     : null;
   if (noteId && !note) {
     return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
@@ -570,7 +570,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
 
   // ノートで始めた会話を Chats で続けるときも、どのノートの話かをモデルに伝える。ゴミ箱のノート・消えたノートなら普通のチャットとして続ける。
   const contextNote = note ?? (session.noteId
-    ? await prisma.notePage.findFirst({ where: { id: session.noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true } })
+    ? await prisma.notePage.findFirst({ where: { id: session.noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
     : null);
 
   // プロジェクトの会話なら、共通指示と参照ノートを毎回読み直して渡す（ノートの編集は次の送信から反映される）。
@@ -581,6 +581,13 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       projectContext = await loadProjectContext(user.id, session.projectId);
     } catch (error) {
       console.error("Failed to load project context", getErrorMessage(error));
+    }
+  } else if (contextNote?.projectId) {
+    // ページの AI パネル（とそこで始めた会話）では、ページが属するプロジェクトの共通指示だけを渡す（ページ・ファイルの本文は渡さない）。
+    try {
+      projectContext = await loadProjectInstructions(user.id, contextNote.projectId);
+    } catch (error) {
+      logHarness("chat.project_instructions_unavailable", safeErrorFields(error), "error");
     }
   }
 
