@@ -92,6 +92,10 @@ describe("ToolMarkupGuard", () => {
     ["CRLF bare fence", "```\r\n<tool_result>\r\n```\r\nDone.", false],
     ["CRLF tilde fence", "~~~\r\n</tool_result>\r\n~~~\r\n", false],
     ["mixed endings", "```xml\r\n<tool_result>\n```\r\nok\n~~~\n<tool_result>\r\n~~~", false],
+    // 開始行の言語名などの部分に \r や U+2028 があっても、開始行として扱う。
+    ["CR CR LF","```xml\r\r\n<tool_result>\r\r\n```\r\r\n", false],
+    ["lone CR in the opening line", "```xml\rnote\n<tool_result>\n```\n", false],
+    ["line separator in the info string", "```js \n<tool_result>\n```\n", false],
     ["CRLF outside a closed fence", "```\r\ncode\r\n```\r\n<tool_result>{}", true],
     ["CRLF text line", "Here.\r\n<tool_result>{}", true],
   ])("handles CRLF line endings around fences: %s", (_, text, blocked) => {

@@ -284,6 +284,36 @@ describe("Responses tool loop reliability and budget", () => {
     expect(steps.map((step) => (step.kind === "thought" ? step.text : step.kind))).toEqual(["Plan A", "tool", "Plan B"]);
   });
 
+  // 検索の ID が前のラウンドと同じでも、送り直しで外すのは失敗した試行の検索だけ（前のラウンドの完了した検索は残す）。
+  it("keeps an earlier round's web search when a failed try reuses its id", async () => {
+    const search = { type: "web_search_call", id: "ws_1", status: "completed", action: { type: "search", query: "q", sources: [{ url: "https://example.com/" }] } };
+    const request = vi.fn()
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_item.added", item: { type: "web_search_call", id: "ws_1" } },
+        { type: "response.output_item.done", item: search },
+        ...(await events(toolRound())),
+      ]))
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_item.added", item: { type: "web_search_call", id: "ws_1" } },
+        { type: "error", error: { type: "server_error", message: "boom" } },
+      ]))
+      .mockResolvedValueOnce(finalRound());
+    const output = await events(await createResponsesToolStream({ body: body(), request, runTool: async () => ({ content: "page", label: "Read" }) }));
+    expect(request).toHaveBeenCalledTimes(3);
+    let steps: ActivityStep[] = [];
+    for (const event of output) {
+      const kept = discardActivitySteps(steps, event);
+      if (kept) {
+        steps = kept;
+        continue;
+      }
+      const activity = parseActivityEvent(event);
+      if (activity) steps = applyActivityEvent(steps, activity);
+    }
+    expect(steps.map((step) => step.kind)).toEqual(["web", "tool"]);
+    expect(steps[0]).toMatchObject({ kind: "web", status: "done", action: { kind: "search", queries: ["q"], sources: ["https://example.com/"] } });
+  });
+
   it("adds up usage, requests, retries, web searches and tool outcomes for the answer log", async () => {
     const usage = (input: number, cached: number, output: number, reasoningTokens: number) => ({
       input_tokens: input, input_tokens_details: { cached_tokens: cached }, output_tokens: output, output_tokens_details: { reasoning_tokens: reasoningTokens },
