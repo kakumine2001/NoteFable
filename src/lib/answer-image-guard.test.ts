@@ -7,14 +7,25 @@ import { describe, expect, it } from "vitest";
 import { prepareMath } from "@/lib/math-markdown";
 import { AnswerImageGuard, isAllowedAnswerImageUrl, rewriteAnswerImages } from "./answer-image-guard";
 
-// 1 文字ずつ流したときと、あらゆる 2 分割で流したときの結果。どれも一度に流したときと同じでなければならない。
+// 1 文字ずつ流したとき、あらゆる 2 分割で流したとき、乱数で何か所にも切って流したときの結果。
+// どれも一度に流したときと同じでなければならない。
 function streamed(text: string) {
   const outputs = new Set<string>();
-  const single = new AnswerImageGuard();
-  outputs.add([...text].map((char) => single.push(char)).join("") + single.finish());
-  for (let cut = 0; cut <= text.length; cut += 1) {
+  const run = (pieces: string[]) => {
     const guard = new AnswerImageGuard();
-    outputs.add(guard.push(text.slice(0, cut)) + guard.push(text.slice(cut)) + guard.finish());
+    outputs.add(pieces.map((piece) => guard.push(piece)).join("") + guard.finish());
+  };
+  run([...text]);
+  for (let cut = 0; cut <= text.length; cut += 1) run([text.slice(0, cut), text.slice(cut)]);
+  // 決まった種の乱数（毎回同じ切り方になる）。
+  let seed = text.length + 1;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  for (let n = 0; n < 20; n += 1) {
+    const cuts = Array.from({ length: 1 + Math.floor(random() * 8) }, () => Math.floor(random() * (text.length + 1))).sort((a, b) => a - b);
+    run([0, ...cuts].map((start, index) => text.slice(start, [...cuts, text.length][index])));
   }
   return [...outputs];
 }
@@ -77,6 +88,64 @@ describe("AnswerImageGuard", () => {
     const outputs = streamed(text);
     expect(outputs).toHaveLength(1);
     expect(renderedImages(outputs[0]).filter((src) => src.includes("evil"))).toEqual([]);
+  });
+
+  // リンクの宛先・題・参照のラベル・脚注のラベルは、中のバッククォートをインラインコードより先に取る。
+  // 長い行（4,096 文字を超える）は、流し方しだいで途中までしか見えない。どれも、Markdown が実際に描く外の画像を残さないこと。
+  const evil = "![i](https://evil.example/p.png)";
+  it.each([
+    ["a backtick in a link destination", `[a](/x\`y) ${evil} \``],
+    ["a backtick in a double-quoted link title", `[a](/x "\`") ${evil} \``],
+    ["a backtick in a single-quoted link title", `[a](/x '\`') ${evil} \``],
+    ["a backtick in a parenthesized link title", `[a](/x (\`)) ${evil} \``],
+    ["a link destination on the next line", `[a](\n/x\`y) ${evil} \``],
+    ["a link title on the next line", `[a](/x\n"\`") ${evil} \``],
+    ["a rewritten image with a backtick in the title", `![a](/api/attachments/x/image "\`") ${evil} \``],
+    ["a backtick in a defined reference label", `[a][b\`c] ${evil} \`\n\n[b\`c]: /u`],
+    ["a backtick in a footnote call", `x [^a\`b] ${evil} \`\n\n[^a\`b]: note`],
+    ["a backtick in a footnote definition label", `x [^a\`b]\n\n[^a\`b]: ${evil} \``],
+    ["a long fence-like line closed by ``` later", "```" + "a".repeat(4093) + "```" + evil + "\n"],
+    ["a long fence-like line with a backtick after ~~~", "```" + "a".repeat(4093) + "~~~" + evil + "`\n"],
+    ["a long code span whose closing run grows later", "`" + "a".repeat(4094) + "```" + evil + "``"],
+  ])("rewrites images Markdown would draw next to unsure backticks: %s", (_name, text) => {
+    // 守りがなければ、Markdown は外の画像を描く（攻撃として成り立つ入力であること）。
+    expect(renderedImages(text).some((src) => src.includes("evil"))).toBe(true);
+    const outputs = streamed(text);
+    expect(outputs).toEqual([rewriteAnswerImages(text)]);
+    expect(renderedImages(outputs[0]).filter((src) => src.includes("evil"))).toEqual([]);
+  }, 60_000); // 4,096 文字を超える入力は、すべての位置で切ると数秒かかる。
+
+  it.each([
+    ["!![i](https://evil.example/p.png)", "!\\![i](https://evil.example/p.png)"],
+    ["Wow!!![i](https://evil.example/p.png) ok", "Wow!!\\![i](https://evil.example/p.png) ok"],
+    ["!![x][r]\n\n[r]: https://evil.example/ref.png", "!\\![x][r]\n\n[r]: https://evil.example/ref.png"],
+    ["\\!![i](https://evil.example/p.png)", "\\![i](https://evil.example/p.png)"],
+  ])("does not leave a ! in front of a rewritten image: %s", (text, expected) => {
+    // ! を外すだけだと、前の ! が [ とつながって、また画像になる。
+    expect(renderedImages(text).some((src) => src.includes("evil"))).toBe(true);
+    expect(streamed(text)).toEqual([expected]);
+    expect(renderedImages(expected).filter((src) => src.includes("evil"))).toEqual([]);
+  });
+
+  it("does not take a long ``` line as a fence opener before it ends", () => {
+    // 1 つ目の chunk が 4,096 文字ちょうどで、改行がまだ来ていない。
+    const first = "```" + "a".repeat(4093);
+    const second = "```![i](https://evil.example/p.png)\n";
+    const guard = new AnswerImageGuard();
+    const out = guard.push(first) + guard.push(second) + guard.finish();
+    expect(out).toBe(first + "```[i](https://evil.example/p.png)\n");
+    expect(out).toBe(rewriteAnswerImages(first + second));
+  });
+
+  it("still opens a fence on a long valid opener line", () => {
+    const opener = "```" + "a".repeat(5000);
+    const text = `${opener}\n![x](https://example.com/c.png)\n\`\`\`\nthen ![d](https://example.com/d.png)`;
+    const expected = `${opener}\n![x](https://example.com/c.png)\n\`\`\`\nthen [d](https://example.com/d.png)`;
+    expect(rewriteAnswerImages(text)).toBe(expected);
+    for (const cut of [1, 3, 4095, 4096, 4097, opener.length, opener.length + 1]) {
+      const guard = new AnswerImageGuard();
+      expect(guard.push(text.slice(0, cut)) + guard.push(text.slice(cut)) + guard.finish()).toBe(expected);
+    }
   });
 
   it("leaves fenced code blocks and inline code alone", () => {
