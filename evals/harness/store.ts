@@ -2,11 +2,17 @@ import type { CanvasData, CanvasSegment } from "@/lib/canvas-document";
 import { blockText, walkBlocks } from "@/lib/note-text";
 import type { PageKind } from "@/lib/page-kinds";
 import { canvasSegmentsFor } from "./fixtures";
-import type { EvalFixturePage, EvalFixtureProject, StoredEvalProposal } from "./types";
+import type {
+  EvalFixturePage,
+  EvalFixtureProject,
+  RecordedUnsupportedCall,
+  StoredEvalProposal,
+} from "./types";
 
 // 評価ハーネス用のインメモリ Prisma ダブル。
 // 実データベースには一切接続せず、POST /api/chat と src/lib/page-ai/tools.ts が実際に発行する
-// クエリだけを正確に再現する。未対応のモデル・メソッド・生 SQL が呼ばれた場合は即座に例外を投げる。
+// クエリだけを正確に再現する。未対応のモデル・メソッド・演算子・オプション・生 SQL が呼ばれた場合は
+// 呼び出しを unsupportedCalls へ記録した上で即座に例外を投げる。
 
 export class UnsupportedPrismaCallError extends Error {
   constructor(call: string, detail?: string) {
@@ -138,8 +144,194 @@ export type StoredFileRow = {
 type SqlLike = { strings?: readonly string[]; sql?: string; values?: readonly unknown[] };
 type WhereRecord = Record<string, unknown>;
 type OrderEntry = Record<string, "asc" | "desc" | Record<string, "asc" | "desc">>;
+type FailUnsupportedFn = (call: string, detail?: string) => never;
 
-// 汎用的な Prisma where 条件の評価（スカラー一致・in / notIn / not・日付比較・リレーション条件）。
+// 各モデルの許可フィールド一覧。空テーブルに対しても未対応の where / select / orderBy を即座に検出する。
+const MODEL_FIELDS = {
+  session: new Set([
+    "id", "userId", "title", "position", "icon", "pinned", "titleManual",
+    "projectId", "noteId", "stopRequestedAt", "createdAt", "updatedAt",
+  ]),
+  message: new Set([
+    "id", "sessionId", "role", "content", "model", "reasoningEffort",
+    "providerContext", "activity", "thinkingMs", "parentId", "selectedAt", "active", "createdAt",
+  ]),
+  attachment: new Set([
+    "id", "messageId", "filename", "mimeType", "size", "extractedText", "imageStoragePath", "createdAt",
+  ]),
+  messageNote: new Set(["messageId", "noteId", "position", "selectionIds"]),
+  chatProject: new Set(["id", "userId", "name", "instructions", "createdAt", "updatedAt"]),
+  notePage: new Set([
+    "id", "userId", "title", "position", "kind", "icon", "cover", "coverPosition", "blocks",
+    "version", "projectId", "deletedAt", "parentId", "favoritedAt", "fullWidth", "smallText",
+    "font", "locked", "shareToken", "shareEnabled", "shareIncludeSubpages", "shareExpiresAt",
+    "shareExcludeFromParent", "aiUpdatedAt", "createdAt", "updatedAt",
+  ]),
+  noteCanvas: new Set(["noteId", "data", "segments", "links", "hash", "size", "updatedAt"]),
+  noteProposal: new Set([
+    "id", "userId", "sessionId", "messageId", "kind", "status", "pageKind", "payload",
+    "appliedPageId", "autoApplied", "appliedVersion", "revisionId", "createdAt", "updatedAt",
+  ]),
+  noteRevision: new Set([
+    "id", "noteId", "userId", "reason", "title", "icon", "blocks", "data", "version", "createdAt",
+  ]),
+  storedFile: new Set(["path", "userId", "kind", "size", "releasedAt", "deletingAt", "createdAt"]),
+} as const;
+
+const SUPPORTED_FILTER_OPS = new Set(["equals", "in", "notIn", "not", "lt", "lte", "gt", "gte"]);
+const TITLE_LIKE_RE = /(?:^|[^\w"])p\."title"\s+LIKE\s*$/;
+const TITLE_REGEX_RE = /(?:^|[^\w"])p\."title"\s+~\s*$/;
+const BODY_LIKE_RE = /(?:^|[^\w"])t\."body"\s+LIKE\s*$/;
+const BODY_REGEX_RE = /(?:^|[^\w"])t\."body"\s+~\s*$/;
+
+type RelationWhereSchema = Record<string, { fields: ReadonlySet<string>; relations?: RelationWhereSchema }>;
+
+function validateArgs(
+  callSite: string,
+  args: Record<string, unknown> | undefined,
+  allowedKeys: readonly string[],
+  fail: FailUnsupportedFn,
+): void {
+  if (!args || typeof args !== "object") return;
+  const allowed = new Set(allowedKeys);
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined) continue;
+    if (!allowed.has(key)) {
+      fail(callSite, `unsupported option "${key}"`);
+    }
+  }
+}
+
+function validateCondition(
+  callSite: string,
+  field: string,
+  expected: unknown,
+  fail: FailUnsupportedFn,
+): void {
+  if (expected === undefined || expected === null || expected instanceof Date) return;
+  if (typeof expected !== "object") return;
+  if (Array.isArray(expected)) {
+    fail(callSite, `unsupported array filter on "${field}"`);
+  }
+  const entries = Object.entries(expected as Record<string, unknown>).filter(([, v]) => v !== undefined);
+  if (entries.length === 0) return;
+  for (const [op, val] of entries) {
+    if (!SUPPORTED_FILTER_OPS.has(op)) {
+      fail(callSite, `unsupported where operator "${op}" on "${field}"`);
+    }
+    if ((op === "in" || op === "notIn") && !Array.isArray(val)) {
+      fail(callSite, `operator "${op}" on "${field}" requires an array`);
+    }
+    if ((op === "lt" || op === "lte" || op === "gt" || op === "gte") && !(val instanceof Date || typeof val === "number")) {
+      fail(callSite, `operator "${op}" on "${field}" only supports Date or number`);
+    }
+    if (op === "equals" || op === "not") {
+      validateCondition(callSite, `${field}.${op}`, val, fail);
+    }
+  }
+}
+
+function validateWhere(
+  callSite: string,
+  where: WhereRecord | undefined,
+  fields: ReadonlySet<string>,
+  fail: FailUnsupportedFn,
+  relations?: RelationWhereSchema,
+): void {
+  if (!where) return;
+  if (typeof where !== "object" || Array.isArray(where)) {
+    fail(callSite, "where must be an object");
+  }
+  for (const [key, expected] of Object.entries(where)) {
+    if (expected === undefined) continue;
+    if (relations && key in relations) {
+      if (!expected || typeof expected !== "object" || Array.isArray(expected)) {
+        fail(callSite, `unsupported relation filter on "${key}"`);
+      }
+      validateWhere(callSite, expected as WhereRecord, relations[key].fields, fail, relations[key].relations);
+      continue;
+    }
+    if (!fields.has(key)) {
+      fail(callSite, `unsupported where field or combinator "${key}"`);
+    }
+    validateCondition(callSite, key, expected, fail);
+  }
+}
+
+function validateOrderBy(
+  callSite: string,
+  orderBy: OrderEntry | OrderEntry[] | undefined,
+  fields: ReadonlySet<string>,
+  fail: FailUnsupportedFn,
+  nestedRelations?: Record<string, ReadonlySet<string>>,
+): void {
+  if (!orderBy) return;
+  const specs = Array.isArray(orderBy) ? orderBy : [orderBy];
+  for (const spec of specs) {
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+      fail(callSite, "invalid orderBy entry");
+    }
+    for (const [field, dirOrNested] of Object.entries(spec)) {
+      if (typeof dirOrNested === "string") {
+        if (!fields.has(field)) {
+          fail(callSite, `unsupported orderBy field "${field}"`);
+        }
+        if (dirOrNested !== "asc" && dirOrNested !== "desc") {
+          fail(callSite, `unsupported orderBy direction "${dirOrNested}" on "${field}"`);
+        }
+      } else if (dirOrNested && typeof dirOrNested === "object" && !Array.isArray(dirOrNested)) {
+        const subFields = nestedRelations?.[field];
+        if (!subFields) {
+          fail(callSite, `unsupported nested orderBy "${field}"`);
+        }
+        for (const [subField, dir] of Object.entries(dirOrNested)) {
+          if (!subFields.has(subField)) {
+            fail(callSite, `unsupported nested orderBy field "${field}.${subField}"`);
+          }
+          if (dir !== "asc" && dir !== "desc") {
+            fail(callSite, `unsupported orderBy direction "${String(dir)}" on "${field}.${subField}"`);
+          }
+        }
+      } else {
+        fail(callSite, `unsupported orderBy spec for "${field}"`);
+      }
+    }
+  }
+}
+
+function validateSelect(
+  callSite: string,
+  select: Record<string, unknown> | undefined,
+  fields: ReadonlySet<string>,
+  fail: FailUnsupportedFn,
+  computedKeys?: ReadonlySet<string>,
+): void {
+  if (!select) return;
+  if (typeof select !== "object" || Array.isArray(select)) {
+    fail(callSite, "select must be an object");
+  }
+  for (const [key, spec] of Object.entries(select)) {
+    if (!spec) continue;
+    if (computedKeys?.has(key)) continue;
+    if (!fields.has(key)) {
+      fail(callSite, `unsupported select field "${key}"`);
+    }
+    if (spec !== true) {
+      fail(callSite, `unsupported nested select on scalar field "${key}"`);
+    }
+  }
+}
+
+function compareOrderable(actual: unknown, bound: Date | number): number | null {
+  if (bound instanceof Date) {
+    if (!(actual instanceof Date)) return null;
+    return actual.getTime() - bound.getTime();
+  }
+  if (typeof actual !== "number") return null;
+  return actual - bound;
+}
+
+// 検証済みの Prisma where 条件を評価する（スカラー一致・equals / in / notIn / not・lt / lte / gt / gte）。
 function matchesCondition(actual: unknown, expected: unknown): boolean {
   if (expected === undefined) return true;
   if (expected === null || typeof expected !== "object" || expected instanceof Date) {
@@ -147,20 +339,33 @@ function matchesCondition(actual: unknown, expected: unknown): boolean {
     return actual === expected;
   }
   const ops = expected as Record<string, unknown>;
+  if ("equals" in ops && ops.equals !== undefined) {
+    if (!matchesCondition(actual, ops.equals)) return false;
+  }
   if ("in" in ops && Array.isArray(ops.in)) {
     if (!ops.in.includes(actual)) return false;
   }
   if ("notIn" in ops && Array.isArray(ops.notIn)) {
     if (ops.notIn.includes(actual)) return false;
   }
-  if ("not" in ops) {
+  if ("not" in ops && ops.not !== undefined) {
     if (matchesCondition(actual, ops.not)) return false;
   }
-  if ("lte" in ops && ops.lte instanceof Date && actual instanceof Date) {
-    if (actual.getTime() > ops.lte.getTime()) return false;
+  if ("lt" in ops && ops.lt !== undefined) {
+    const cmp = compareOrderable(actual, ops.lt as Date | number);
+    if (cmp === null || cmp >= 0) return false;
   }
-  if ("gte" in ops && ops.gte instanceof Date && actual instanceof Date) {
-    if (actual.getTime() < ops.gte.getTime()) return false;
+  if ("lte" in ops && ops.lte !== undefined) {
+    const cmp = compareOrderable(actual, ops.lte as Date | number);
+    if (cmp === null || cmp > 0) return false;
+  }
+  if ("gt" in ops && ops.gt !== undefined) {
+    const cmp = compareOrderable(actual, ops.gt as Date | number);
+    if (cmp === null || cmp <= 0) return false;
+  }
+  if ("gte" in ops && ops.gte !== undefined) {
+    const cmp = compareOrderable(actual, ops.gte as Date | number);
+    if (cmp === null || cmp < 0) return false;
   }
   return true;
 }
@@ -182,10 +387,14 @@ function matchesRow<T extends Record<string, unknown>>(
   return true;
 }
 
+// PostgreSQL 既定の NULL 順序に合わせる（ASC は NULLS LAST、DESC は -cmp で NULLS FIRST）。
 function compareValues(a: unknown, b: unknown): number {
   if (a === b) return 0;
-  if (a === null || a === undefined) return -1;
-  if (b === null || b === undefined) return 1;
+  const aNull = a === null || a === undefined;
+  const bNull = b === null || b === undefined;
+  if (aNull && bNull) return 0;
+  if (aNull) return 1;
+  if (bNull) return -1;
   if (a instanceof Date && b instanceof Date) return a.getTime() - b.getTime();
   if (typeof a === "number" && typeof b === "number") return a - b;
   return String(a).localeCompare(String(b));
@@ -267,19 +476,6 @@ function pageSearchBody(page: StoredPage, canvas: StoredCanvas | undefined): str
   return parts.join(" ");
 }
 
-function wrapDelegate<T extends Record<string, unknown>>(modelName: string, impl: T): T {
-  return new Proxy(impl, {
-    get(target, prop, receiver) {
-      if (typeof prop === "symbol" || prop in target) {
-        return Reflect.get(target, prop, receiver);
-      }
-      return () => {
-        throw new UnsupportedPrismaCallError(`prisma.${modelName}.${String(prop)}`);
-      };
-    },
-  });
-}
-
 export class InMemoryEvalStore {
   sessions = new Map<string, StoredSession>();
   messages = new Map<string, StoredMessage>();
@@ -291,9 +487,16 @@ export class InMemoryEvalStore {
   proposals = new Map<string, StoredEvalProposal>();
   revisions = new Map<string, StoredRevision>();
   storedFiles = new Map<string, StoredFileRow>();
+  // 実行中に踏まれた未対応 Prisma 呼び出しをすべて記録する（ツール側で catch されても失われない）。
+  unsupportedCalls: RecordedUnsupportedCall[] = [];
 
   private seq = 0;
   private clock = Date.parse("2026-12-01T00:00:00.000Z");
+
+  private readonly failUnsupported: FailUnsupportedFn = (call: string, detail?: string): never => {
+    this.unsupportedCalls.push({ call, ...(detail ? { detail } : {}) });
+    throw new UnsupportedPrismaCallError(call, detail);
+  };
 
   // テスト間で時刻や ID が衝突しないよう単調増加で発行する。
   private nextId(prefix: string): string {
@@ -317,6 +520,7 @@ export class InMemoryEvalStore {
     this.proposals.clear();
     this.revisions.clear();
     this.storedFiles.clear();
+    this.unsupportedCalls = [];
     this.seq = 0;
     this.clock = Date.parse("2026-12-01T00:00:00.000Z");
   }
@@ -432,6 +636,17 @@ export class InMemoryEvalStore {
     this.storedFiles = snap.storedFiles;
   }
 
+  private wrapDelegate<T extends Record<string, unknown>>(modelName: string, impl: T): T {
+    return new Proxy(impl, {
+      get: (target, prop, receiver) => {
+        if (typeof prop === "symbol" || prop in target) {
+          return Reflect.get(target, prop, receiver);
+        }
+        return () => this.failUnsupported(`prisma.${modelName}.${String(prop)}`);
+      },
+    });
+  }
+
   private handleQueryRaw(query: SqlLike): unknown[] {
     const sqlText = typeof query?.sql === "string"
       ? query.sql
@@ -455,35 +670,63 @@ export class InMemoryEvalStore {
       return this.executeKeywordPageSearch(strings, values);
     }
 
-    throw new UnsupportedPrismaCallError("prisma.$queryRaw", sqlText.slice(0, 160));
+    return this.failUnsupported("prisma.$queryRaw", sqlText.slice(0, 160));
   }
 
   private executeKeywordPageSearch(strings: readonly string[], values: readonly unknown[]) {
+    const callSite = "prisma.$queryRaw (searchPagesByKeyword)";
     // WHERE p."userId" = ${userId} の直前のプレースホルダー位置を探す。
     const userIdx = strings.findIndex((chunk) => chunk.includes('WHERE p."userId" = '));
     if (userIdx < 0 || typeof values[userIdx] !== "string") {
-      throw new UnsupportedPrismaCallError("prisma.$queryRaw (searchPagesByKeyword)", "could not locate userId parameter");
+      this.failUnsupported(callSite, "could not locate userId parameter");
     }
     const userId = values[userIdx] as string;
 
-    const limitIdx = strings.findIndex((chunk) => chunk.includes("LIMIT "));
-    const limit = limitIdx >= 0 && typeof values[limitIdx] === "number" ? values[limitIdx] : 10;
-
-    // WHERE 句〜ORDER BY 句の間から termHit の条件（LIKE または ~）を取り出す。
     const orderIdx = strings.findIndex((chunk, idx) => idx > userIdx && chunk.includes("ORDER BY"));
-    const endWhere = orderIdx >= 0 ? orderIdx : limitIdx >= 0 ? limitIdx : values.length;
+    const limitIdx = strings.findIndex((chunk, idx) => idx > userIdx && chunk.includes("LIMIT "));
+    if (orderIdx < 0) {
+      this.failUnsupported(callSite, "missing ORDER BY clause");
+    }
+    if (limitIdx >= 0 && typeof values[limitIdx] !== "number") {
+      this.failUnsupported(callSite, "invalid LIMIT parameter");
+    }
+    const limit = limitIdx >= 0 ? (values[limitIdx] as number) : 10;
+
+    // WHERE 句〜ORDER BY 句の間の全パラメーターを厳密に検査し、未認識の述語があればフェイルクローズにする。
+    const endWhere = orderIdx;
+    const whereParamCount = endWhere - (userIdx + 1);
     const matchers: ((text: string) => boolean)[] = [];
-    for (let i = userIdx + 1; i < endWhere; i += 1) {
-      const chunk = strings[i] ?? "";
-      const param = values[i];
-      if (typeof param !== "string") continue;
-      // 1 語あたり (p."title" ... OR t."body" ...) の 2 箇所あるため、title 側だけを 1 回拾う。
-      if (chunk.includes('p."title" LIKE ')) {
-        const re = likePatternToRegExp(param);
-        matchers.push((text) => re.test(text));
-      } else if (chunk.includes('p."title" ~ ')) {
-        const re = new RegExp(param, "u");
-        matchers.push((text) => re.test(text));
+    let bodyPredicateCount = 0;
+
+    if (whereParamCount === 0) {
+      const whereTail = (strings[userIdx + 1] ?? "").split("ORDER BY")[0]?.replace(/\s+/g, " ").trim() ?? "";
+      if (whereTail !== 'AND p."deletedAt" IS NULL') {
+        this.failUnsupported(callSite, `unrecognized WHERE clause "${whereTail.slice(0, 120)}"`);
+      }
+    } else {
+      for (let i = userIdx + 1; i < endWhere; i += 1) {
+        const chunk = strings[i] ?? "";
+        const param = values[i];
+        if (typeof param !== "string") {
+          this.failUnsupported(callSite, `non-string WHERE parameter at index ${i}`);
+        }
+        if (TITLE_LIKE_RE.test(chunk)) {
+          const re = likePatternToRegExp(param);
+          matchers.push((text) => re.test(text));
+        } else if (TITLE_REGEX_RE.test(chunk)) {
+          const re = new RegExp(param, "u");
+          matchers.push((text) => re.test(text));
+        } else if (BODY_LIKE_RE.test(chunk) || BODY_REGEX_RE.test(chunk)) {
+          bodyPredicateCount += 1;
+        } else {
+          this.failUnsupported(callSite, `unrecognized term predicate "${chunk.trim().slice(-80)}"`);
+        }
+      }
+      if (matchers.length === 0 || matchers.length !== bodyPredicateCount || matchers.length + bodyPredicateCount !== whereParamCount) {
+        this.failUnsupported(
+          callSite,
+          `mismatched term predicates (title=${matchers.length}, body=${bodyPredicateCount}, params=${whereParamCount})`,
+        );
       }
     }
 
@@ -512,16 +755,32 @@ export class InMemoryEvalStore {
   }
 
   private createDelegates(): Record<string, unknown> {
-    const session = wrapDelegate("session", {
-      findFirst: async (args: { where?: WhereRecord; select?: Record<string, unknown> } = {}) => {
-        const found = [...this.sessions.values()].find((row) => matchesRow(row, args.where));
+    const fail = this.failUnsupported;
+
+    const session = this.wrapDelegate("session", {
+      findFirst: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.session.findFirst";
+        validateArgs(call, args, ["where", "orderBy", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.session, fail);
+        validateOrderBy(call, args.orderBy, MODEL_FIELDS.session, fail);
+        validateSelect(call, args.select, MODEL_FIELDS.session, fail);
+        const filtered = [...this.sessions.values()].filter((row) => matchesRow(row, args.where));
+        const sorted = sortRows(filtered, args.orderBy);
+        const found = sorted[0];
         return found ? pickFields(found, args.select) : null;
       },
       findUnique: async (args: { where?: { id?: string }; select?: Record<string, unknown> }) => {
-        const row = args.where?.id ? this.sessions.get(args.where.id) : undefined;
-        return row ? pickFields(row, args.select) : null;
+        const call = "prisma.session.findUnique";
+        validateArgs(call, args, ["where", "select"], fail);
+        validateWhere(call, args?.where, new Set(["id"]), fail);
+        validateSelect(call, args?.select, MODEL_FIELDS.session, fail);
+        const row = args?.where?.id ? this.sessions.get(args.where.id) : undefined;
+        return row ? pickFields(row, args?.select) : null;
       },
       create: async (args: { data: Partial<StoredSession> & { userId: string }; select?: Record<string, unknown> }) => {
+        const call = "prisma.session.create";
+        validateArgs(call, args, ["data", "select"], fail);
+        validateSelect(call, args.select, MODEL_FIELDS.session, fail);
         const now = this.nextTime();
         const row: StoredSession = {
           id: args.data.id ?? this.nextId("sess"),
@@ -541,12 +800,19 @@ export class InMemoryEvalStore {
         return pickFields(row, args.select);
       },
       update: async (args: { where: { id: string }; data: Partial<StoredSession>; select?: Record<string, unknown> }) => {
+        const call = "prisma.session.update";
+        validateArgs(call, args, ["where", "data", "select"], fail);
+        validateWhere(call, args.where, new Set(["id"]), fail);
+        validateSelect(call, args.select, MODEL_FIELDS.session, fail);
         const row = this.sessions.get(args.where.id);
         if (!row) throw new Error(`Session not found: ${args.where.id}`);
         Object.assign(row, args.data);
         return pickFields(row, args.select);
       },
       updateMany: async (args: { where?: WhereRecord; data: Partial<StoredSession> }) => {
+        const call = "prisma.session.updateMany";
+        validateArgs(call, args, ["where", "data"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.session, fail);
         let count = 0;
         for (const row of this.sessions.values()) {
           if (matchesRow(row, args.where)) {
@@ -558,7 +824,8 @@ export class InMemoryEvalStore {
       },
     });
 
-    const message = wrapDelegate("message", {
+    const messageComputed = new Set(["attachments", "notes"]);
+    const message = this.wrapDelegate("message", {
       create: async (args: {
         data: Partial<StoredMessage> & {
           sessionId: string;
@@ -569,6 +836,9 @@ export class InMemoryEvalStore {
         };
         select?: Record<string, unknown>;
       }) => {
+        const call = "prisma.message.create";
+        validateArgs(call, args, ["data", "select"], fail);
+        validateSelect(call, args.select, MODEL_FIELDS.message, fail);
         const now = this.nextTime();
         const id = args.data.id ?? this.nextId("msg");
         const row: StoredMessage = {
@@ -610,33 +880,60 @@ export class InMemoryEvalStore {
         }
         return pickFields(row, args.select);
       },
-      findMany: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; select?: Record<string, unknown> } = {}) => {
+      findMany: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; take?: number; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.message.findMany";
+        validateArgs(call, args, ["where", "orderBy", "take", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.message, fail);
+        validateOrderBy(call, args.orderBy, MODEL_FIELDS.message, fail);
+        validateSelect(call, args.select, MODEL_FIELDS.message, fail, messageComputed);
         const filtered = [...this.messages.values()].filter((row) => matchesRow(row, args.where));
         const sorted = sortRows(filtered, args.orderBy);
-        return sorted.map((row) =>
+        const limited = typeof args.take === "number" ? sorted.slice(0, args.take) : sorted;
+        return limited.map((row) =>
           pickFields(row, args.select, {
             attachments: (spec) => {
-              const sel = spec && typeof spec === "object" ? (spec as { select?: Record<string, unknown>; orderBy?: OrderEntry | OrderEntry[] }) : {};
-              const rows = sortRows([...this.attachments.values()].filter((a) => a.messageId === row.id), sel.orderBy);
-              return rows.map((a) => pickFields(a, sel.select));
+              const sel = spec && typeof spec === "object" ? (spec as Record<string, unknown>) : {};
+              validateArgs(`${call}.select.attachments`, sel, ["select", "orderBy"], fail);
+              validateOrderBy(`${call}.select.attachments`, sel.orderBy as OrderEntry | OrderEntry[] | undefined, MODEL_FIELDS.attachment, fail);
+              validateSelect(`${call}.select.attachments`, sel.select as Record<string, unknown> | undefined, MODEL_FIELDS.attachment, fail);
+              const rows = sortRows(
+                [...this.attachments.values()].filter((a) => a.messageId === row.id),
+                sel.orderBy as OrderEntry | OrderEntry[] | undefined,
+              );
+              return rows.map((a) => pickFields(a, sel.select as Record<string, unknown> | undefined));
             },
             notes: (spec) => {
-              const sel = spec && typeof spec === "object" ? (spec as { select?: Record<string, unknown> }) : {};
-              const rows = this.messageNotes.filter((n) => n.messageId === row.id).sort((a, b) => a.position - b.position);
-              return rows.map((n) => pickFields(n, sel.select));
+              const sel = spec && typeof spec === "object" ? (spec as Record<string, unknown>) : {};
+              validateArgs(`${call}.select.notes`, sel, ["select", "orderBy"], fail);
+              validateOrderBy(`${call}.select.notes`, sel.orderBy as OrderEntry | OrderEntry[] | undefined, MODEL_FIELDS.messageNote, fail);
+              validateSelect(`${call}.select.notes`, sel.select as Record<string, unknown> | undefined, MODEL_FIELDS.messageNote, fail);
+              const base = this.messageNotes.filter((n) => n.messageId === row.id);
+              const rows = sel.orderBy
+                ? sortRows(base, sel.orderBy as OrderEntry | OrderEntry[])
+                : base.sort((a, b) => a.position - b.position);
+              return rows.map((n) => pickFields(n, sel.select as Record<string, unknown> | undefined));
             },
           }),
         );
       },
       findFirst: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; select?: Record<string, unknown> } = {}) => {
-        const list = await message.findMany(args);
+        const call = "prisma.message.findFirst";
+        validateArgs(call, args, ["where", "orderBy", "select"], fail);
+        const list = await message.findMany({ ...args, take: 1 });
         return list[0] ?? null;
       },
       findUnique: async (args: { where: { id: string }; select?: Record<string, unknown> }) => {
+        const call = "prisma.message.findUnique";
+        validateArgs(call, args, ["where", "select"], fail);
+        validateWhere(call, args.where, new Set(["id"]), fail);
+        validateSelect(call, args.select, MODEL_FIELDS.message, fail);
         const row = this.messages.get(args.where.id);
         return row ? pickFields(row, args.select) : null;
       },
       updateMany: async (args: { where?: WhereRecord; data: Partial<StoredMessage> }) => {
+        const call = "prisma.message.updateMany";
+        validateArgs(call, args, ["where", "data"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.message, fail);
         let count = 0;
         for (const row of this.messages.values()) {
           if (matchesRow(row, args.where)) {
@@ -648,8 +945,20 @@ export class InMemoryEvalStore {
       },
     });
 
-    const messageNote = wrapDelegate("messageNote", {
+    const messageNoteRelationSchema: RelationWhereSchema = {
+      message: { fields: MODEL_FIELDS.message },
+      note: { fields: MODEL_FIELDS.notePage },
+    };
+    const messageNote = this.wrapDelegate("messageNote", {
       findMany: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; take?: number; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.messageNote.findMany";
+        validateArgs(call, args, ["where", "orderBy", "take", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.messageNote, fail, messageNoteRelationSchema);
+        validateOrderBy(call, args.orderBy, MODEL_FIELDS.messageNote, fail, {
+          message: MODEL_FIELDS.message,
+          note: MODEL_FIELDS.notePage,
+        });
+        validateSelect(call, args.select, MODEL_FIELDS.messageNote, fail);
         const filtered = this.messageNotes.filter((ref) => {
           const msg = this.messages.get(ref.messageId);
           const note = this.pages.get(ref.noteId);
@@ -668,8 +977,19 @@ export class InMemoryEvalStore {
       },
     });
 
-    const attachment = wrapDelegate("attachment", {
+    const attachmentRelationSchema: RelationWhereSchema = {
+      message: {
+        fields: MODEL_FIELDS.message,
+        relations: { session: { fields: MODEL_FIELDS.session } },
+      },
+    };
+    const attachment = this.wrapDelegate("attachment", {
       findMany: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; take?: number; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.attachment.findMany";
+        validateArgs(call, args, ["where", "orderBy", "take", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.attachment, fail, attachmentRelationSchema);
+        validateOrderBy(call, args.orderBy, MODEL_FIELDS.attachment, fail);
+        validateSelect(call, args.select, MODEL_FIELDS.attachment, fail);
         const filtered = [...this.attachments.values()].filter((att) => {
           const msg = this.messages.get(att.messageId);
           const sess = msg ? this.sessions.get(msg.sessionId) : undefined;
@@ -682,6 +1002,36 @@ export class InMemoryEvalStore {
         return limited.map((att) => pickFields(att, args.select));
       },
     });
+
+    const pageComputed = new Set(["project", "canvas", "_count"]);
+    const validatePageSelect = (call: string, select: Record<string, unknown> | undefined) => {
+      validateSelect(call, select, MODEL_FIELDS.notePage, fail, pageComputed);
+      if (!select) return;
+      if (select.project && typeof select.project === "object") {
+        const spec = select.project as Record<string, unknown>;
+        validateArgs(`${call}.select.project`, spec, ["select"], fail);
+        validateSelect(`${call}.select.project`, spec.select as Record<string, unknown> | undefined, MODEL_FIELDS.chatProject, fail);
+      }
+      if (select.canvas && typeof select.canvas === "object") {
+        const spec = select.canvas as Record<string, unknown>;
+        validateArgs(`${call}.select.canvas`, spec, ["select"], fail);
+        validateSelect(`${call}.select.canvas`, spec.select as Record<string, unknown> | undefined, MODEL_FIELDS.noteCanvas, fail);
+      }
+      if (select._count && typeof select._count === "object") {
+        const spec = select._count as { select?: Record<string, unknown> };
+        validateArgs(`${call}.select._count`, spec as Record<string, unknown>, ["select"], fail);
+        if (spec.select) {
+          for (const [k, v] of Object.entries(spec.select)) {
+            if (!v) continue;
+            if (k !== "children") fail(`${call}.select._count`, `unsupported count relation "${k}"`);
+            if (typeof v === "object") {
+              validateArgs(`${call}.select._count.children`, v as Record<string, unknown>, ["where"], fail);
+              validateWhere(`${call}.select._count.children`, (v as { where?: WhereRecord }).where, MODEL_FIELDS.notePage, fail);
+            }
+          }
+        }
+      }
+    };
 
     const projectPage = (page: StoredPage, select: Record<string, unknown> | undefined) =>
       pickFields(page, select, {
@@ -707,19 +1057,34 @@ export class InMemoryEvalStore {
         },
       });
 
-    const notePage = wrapDelegate("notePage", {
-      findFirst: async (args: { where?: WhereRecord; select?: Record<string, unknown> } = {}) => {
-        const found = [...this.pages.values()].find((page) => matchesRow(page, args.where));
+    const notePage = this.wrapDelegate("notePage", {
+      findFirst: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.notePage.findFirst";
+        validateArgs(call, args, ["where", "orderBy", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.notePage, fail);
+        validateOrderBy(call, args.orderBy, MODEL_FIELDS.notePage, fail);
+        validatePageSelect(call, args.select);
+        const filtered = [...this.pages.values()].filter((page) => matchesRow(page, args.where));
+        const sorted = sortRows(filtered, args.orderBy);
+        const found = sorted[0];
         if (!found) return null;
         return projectPage(found, args.select);
       },
       findMany: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; take?: number; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.notePage.findMany";
+        validateArgs(call, args, ["where", "orderBy", "take", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.notePage, fail);
+        validateOrderBy(call, args.orderBy, MODEL_FIELDS.notePage, fail);
+        validatePageSelect(call, args.select);
         const filtered = [...this.pages.values()].filter((page) => matchesRow(page, args.where));
         const sorted = sortRows(filtered, args.orderBy);
         const limited = typeof args.take === "number" ? sorted.slice(0, args.take) : sorted;
         return limited.map((page) => projectPage(page, args.select));
       },
       create: async (args: { data: Partial<StoredPage> & { userId: string }; select?: Record<string, unknown> }) => {
+        const call = "prisma.notePage.create";
+        validateArgs(call, args, ["data", "select"], fail);
+        validatePageSelect(call, args.select);
         const now = this.nextTime();
         const row: StoredPage = {
           id: args.data.id ?? this.nextId("page"),
@@ -753,10 +1118,16 @@ export class InMemoryEvalStore {
         return projectPage(row, args.select);
       },
       updateMany: async (args: { where?: WhereRecord; data: Record<string, unknown> }) => {
+        const call = "prisma.notePage.updateMany";
+        validateArgs(call, args, ["where", "data"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.notePage, fail);
         let count = 0;
         for (const page of this.pages.values()) {
           if (!matchesRow(page, args.where)) continue;
           for (const [key, val] of Object.entries(args.data)) {
+            if (!MODEL_FIELDS.notePage.has(key)) {
+              fail(call, `unsupported data field "${key}"`);
+            }
             if (key === "version" && val && typeof val === "object" && "increment" in val) {
               page.version += Number((val as { increment: number }).increment);
             } else {
@@ -770,8 +1141,15 @@ export class InMemoryEvalStore {
       },
     });
 
-    const noteCanvas = wrapDelegate("noteCanvas", {
+    const noteCanvasRelationSchema: RelationWhereSchema = {
+      note: { fields: MODEL_FIELDS.notePage },
+    };
+    const noteCanvas = this.wrapDelegate("noteCanvas", {
       findFirst: async (args: { where?: WhereRecord; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.noteCanvas.findFirst";
+        validateArgs(call, args, ["where", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.noteCanvas, fail, noteCanvasRelationSchema);
+        validateSelect(call, args.select, MODEL_FIELDS.noteCanvas, fail);
         const found = [...this.canvases.values()].find((canvas) => {
           const page = this.pages.get(canvas.noteId);
           return matchesRow(canvas, args.where, { note: (w) => Boolean(page && matchesRow(page, w)) });
@@ -779,30 +1157,42 @@ export class InMemoryEvalStore {
         return found ? pickFields(found, args.select) : null;
       },
       findUnique: async (args: { where: { noteId: string }; select?: Record<string, unknown> }) => {
+        const call = "prisma.noteCanvas.findUnique";
+        validateArgs(call, args, ["where", "select"], fail);
+        validateWhere(call, args.where, new Set(["noteId"]), fail);
+        validateSelect(call, args.select, MODEL_FIELDS.noteCanvas, fail);
         const row = this.canvases.get(args.where.noteId);
         return row ? pickFields(row, args.select) : null;
       },
-      upsert: async (args: { where: { noteId: string }; create: Omit<StoredCanvas, "updatedAt">; update: Partial<StoredCanvas> }) => {
+      upsert: async (args: { where: { noteId: string }; create: Omit<StoredCanvas, "updatedAt">; update: Partial<StoredCanvas>; select?: Record<string, unknown> }) => {
+        const call = "prisma.noteCanvas.upsert";
+        validateArgs(call, args, ["where", "create", "update", "select"], fail);
+        validateWhere(call, args.where, new Set(["noteId"]), fail);
+        validateSelect(call, args.select, MODEL_FIELDS.noteCanvas, fail);
         const now = this.nextTime();
         const existing = this.canvases.get(args.where.noteId);
         if (existing) {
           Object.assign(existing, structuredClone(args.update), { updatedAt: now });
-          return structuredClone(existing);
+          return pickFields(existing, args.select);
         }
         const created: StoredCanvas = { ...structuredClone(args.create), updatedAt: now };
         this.canvases.set(created.noteId, created);
-        return structuredClone(created);
+        return pickFields(created, args.select);
       },
     });
 
-    const chatProject = wrapDelegate("chatProject", {
+    const chatProject = this.wrapDelegate("chatProject", {
       findFirst: async (args: { where?: WhereRecord; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.chatProject.findFirst";
+        validateArgs(call, args, ["where", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.chatProject, fail);
+        validateSelect(call, args.select, MODEL_FIELDS.chatProject, fail);
         const found = [...this.projects.values()].find((proj) => matchesRow(proj, args.where));
         return found ? pickFields(found, args.select) : null;
       },
     });
 
-    const noteProposal = wrapDelegate("noteProposal", {
+    const noteProposal = this.wrapDelegate("noteProposal", {
       create: async (args: {
         data: {
           userId: string;
@@ -813,6 +1203,9 @@ export class InMemoryEvalStore {
         };
         select?: Record<string, unknown>;
       }) => {
+        const call = "prisma.noteProposal.create";
+        validateArgs(call, args, ["data", "select"], fail);
+        validateSelect(call, args.select, MODEL_FIELDS.noteProposal, fail);
         const now = this.nextTime();
         const row: StoredEvalProposal = {
           id: this.nextId("prop"),
@@ -833,17 +1226,31 @@ export class InMemoryEvalStore {
         this.proposals.set(row.id, row);
         return pickFields(row, args.select);
       },
-      findFirst: async (args: { where?: WhereRecord; select?: Record<string, unknown> } = {}) => {
-        const found = [...this.proposals.values()].find((row) => matchesRow(row, args.where));
+      findFirst: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.noteProposal.findFirst";
+        validateArgs(call, args, ["where", "orderBy", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.noteProposal, fail);
+        validateOrderBy(call, args.orderBy, MODEL_FIELDS.noteProposal, fail);
+        validateSelect(call, args.select, MODEL_FIELDS.noteProposal, fail);
+        const filtered = [...this.proposals.values()].filter((row) => matchesRow(row, args.where));
+        const sorted = sortRows(filtered, args.orderBy);
+        const found = sorted[0];
         return found ? pickFields(found, args.select) : null;
       },
       update: async (args: { where: { id: string }; data: Partial<StoredEvalProposal>; select?: Record<string, unknown> }) => {
+        const call = "prisma.noteProposal.update";
+        validateArgs(call, args, ["where", "data", "select"], fail);
+        validateWhere(call, args.where, new Set(["id"]), fail);
+        validateSelect(call, args.select, MODEL_FIELDS.noteProposal, fail);
         const row = this.proposals.get(args.where.id);
         if (!row) throw new Error(`Proposal not found: ${args.where.id}`);
         Object.assign(row, structuredClone(args.data), { updatedAt: this.nextTime() });
         return pickFields(row, args.select);
       },
       updateMany: async (args: { where?: WhereRecord; data: Partial<StoredEvalProposal> }) => {
+        const call = "prisma.noteProposal.updateMany";
+        validateArgs(call, args, ["where", "data"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.noteProposal, fail);
         let count = 0;
         for (const row of this.proposals.values()) {
           if (matchesRow(row, args.where)) {
@@ -855,8 +1262,11 @@ export class InMemoryEvalStore {
       },
     });
 
-    const noteRevision = wrapDelegate("noteRevision", {
+    const noteRevision = this.wrapDelegate("noteRevision", {
       create: async (args: { data: Omit<StoredRevision, "id" | "createdAt">; select?: Record<string, unknown> }) => {
+        const call = "prisma.noteRevision.create";
+        validateArgs(call, args, ["data", "select"], fail);
+        validateSelect(call, args.select, MODEL_FIELDS.noteRevision, fail);
         const row: StoredRevision = {
           id: this.nextId("rev"),
           ...structuredClone(args.data),
@@ -865,13 +1275,22 @@ export class InMemoryEvalStore {
         this.revisions.set(row.id, row);
         return pickFields(row, args.select);
       },
-      findMany: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; skip?: number; select?: Record<string, unknown> } = {}) => {
+      findMany: async (args: { where?: WhereRecord; orderBy?: OrderEntry | OrderEntry[]; skip?: number; take?: number; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.noteRevision.findMany";
+        validateArgs(call, args, ["where", "orderBy", "skip", "take", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.noteRevision, fail);
+        validateOrderBy(call, args.orderBy, MODEL_FIELDS.noteRevision, fail);
+        validateSelect(call, args.select, MODEL_FIELDS.noteRevision, fail);
         const filtered = [...this.revisions.values()].filter((row) => matchesRow(row, args.where));
         const sorted = sortRows(filtered, args.orderBy);
-        const sliced = typeof args.skip === "number" ? sorted.slice(args.skip) : sorted;
-        return sliced.map((row) => pickFields(row, args.select));
+        const afterSkip = typeof args.skip === "number" ? sorted.slice(args.skip) : sorted;
+        const limited = typeof args.take === "number" ? afterSkip.slice(0, args.take) : afterSkip;
+        return limited.map((row) => pickFields(row, args.select));
       },
-      deleteMany: async (args: { where?: WhereRecord }) => {
+      deleteMany: async (args: { where?: WhereRecord } = {}) => {
+        const call = "prisma.noteRevision.deleteMany";
+        validateArgs(call, args, ["where"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.noteRevision, fail);
         let count = 0;
         for (const [id, row] of this.revisions.entries()) {
           if (matchesRow(row, args.where)) {
@@ -883,12 +1302,19 @@ export class InMemoryEvalStore {
       },
     });
 
-    const storedFile = wrapDelegate("storedFile", {
+    const storedFile = this.wrapDelegate("storedFile", {
       findMany: async (args: { where?: WhereRecord; select?: Record<string, unknown> } = {}) => {
+        const call = "prisma.storedFile.findMany";
+        validateArgs(call, args, ["where", "select"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.storedFile, fail);
+        validateSelect(call, args.select, MODEL_FIELDS.storedFile, fail);
         const filtered = [...this.storedFiles.values()].filter((row) => matchesRow(row, args.where));
         return filtered.map((row) => pickFields(row, args.select));
       },
       updateMany: async (args: { where?: WhereRecord; data: Partial<StoredFileRow> }) => {
+        const call = "prisma.storedFile.updateMany";
+        validateArgs(call, args, ["where", "data"], fail);
+        validateWhere(call, args.where, MODEL_FIELDS.storedFile, fail);
         let count = 0;
         for (const row of this.storedFiles.values()) {
           if (matchesRow(row, args.where)) {
@@ -924,11 +1350,11 @@ export class InMemoryEvalStore {
     };
 
     const proxy = new Proxy(client, {
-      get(target, prop, receiver) {
+      get: (target, prop, receiver) => {
         if (typeof prop === "symbol" || prop in target) {
           return Reflect.get(target, prop, receiver);
         }
-        throw new UnsupportedPrismaCallError(`prisma.${String(prop)}`);
+        return this.failUnsupported(`prisma.${String(prop)}`);
       },
     });
 

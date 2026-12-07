@@ -1,8 +1,8 @@
 import type { ModelProvider } from "@/lib/models";
 import { consumeSseData } from "@/lib/sse";
-import type { RecordedToolCall, ScriptedTurn, TokenUsage } from "./types";
+import type { RecordedToolCall, RecordedToolResult, ScriptedTurn, TokenUsage } from "./types";
 
-// スクリプトモード向けのプロバイダー SSE エンコーダーと、ライブ／スクリプト共用の SSE テレメトリ解析器。
+// スクリプトモード向けのプロバイダー SSE エンコーダーと、ライブ／スクリプト共用の SSE・リクエスト解析器。
 // OpenAI / DeepSeek の Responses API 形式と Anthropic の Messages API 形式の両方を扱う。
 
 function formatSseEvents(events: object[]): string {
@@ -124,6 +124,78 @@ function safeParseObject(raw: unknown): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+function flattenToolOutputContent(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const part of content) {
+    if (!part || typeof part !== "object") continue;
+    const rec = part as { type?: unknown; text?: unknown };
+    if ((rec.type === "input_text" || rec.type === "text") && typeof rec.text === "string") {
+      parts.push(rec.text);
+    }
+  }
+  return parts.join("\n");
+}
+
+// ルートが上流 API へ送り返したリクエスト本文から、新たに増えたツール実行結果を抜き出す。
+// OpenAI / DeepSeek は input 配列の function_call_output、Anthropic は messages 内の tool_result ブロックを読む。
+export function extractToolResultsFromRequestBody(
+  provider: ModelProvider,
+  rawBody: string,
+  round: number,
+  seenCallIds: Set<string>,
+): RecordedToolResult[] {
+  if (!rawBody) return [];
+  let parsed: Record<string, unknown>;
+  try {
+    const raw = JSON.parse(rawBody);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+    parsed = raw as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+
+  const out: RecordedToolResult[] = [];
+  if (provider === "anthropic") {
+    const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+    for (const msg of messages) {
+      if (!msg || typeof msg !== "object") continue;
+      const content = (msg as { content?: unknown }).content;
+      if (!Array.isArray(content)) continue;
+      for (const block of content) {
+        if (!block || typeof block !== "object") continue;
+        const b = block as { type?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
+        if (b.type !== "tool_result" || typeof b.tool_use_id !== "string") continue;
+        if (seenCallIds.has(b.tool_use_id)) continue;
+        seenCallIds.add(b.tool_use_id);
+        out.push({
+          round,
+          callId: b.tool_use_id,
+          output: flattenToolOutputContent(b.content),
+          ...(b.is_error === true ? { isError: true } : {}),
+        });
+      }
+    }
+    return out;
+  }
+
+  const input = Array.isArray(parsed.input) ? parsed.input : [];
+  for (const item of input) {
+    if (!item || typeof item !== "object") continue;
+    const entry = item as { type?: unknown; call_id?: unknown; output?: unknown };
+    if (entry.type !== "function_call_output" || typeof entry.call_id !== "string") continue;
+    if (seenCallIds.has(entry.call_id)) continue;
+    seenCallIds.add(entry.call_id);
+    out.push({
+      round,
+      callId: entry.call_id,
+      output: flattenToolOutputContent(entry.output),
+    });
+  }
+  return out;
 }
 
 // 上流プロバイダー 1 ラウンド分の SSE から、呼び出されたツール一覧とトークン消費量を抜き出す。

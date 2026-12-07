@@ -23,13 +23,15 @@ function formatPassRate(runs: EvalRunResult[]): string {
 
 // ケース × モデル別の通過率・ラウンド数・ツール回数・トークン・遅延を Markdown 表にする。
 export function renderMarkdownReport(report: EvalReport): string {
+  const timedOutOrErrored = report.runs.filter((r) => Boolean(r.error)).length;
   const lines: string[] = [
     `# NoteFable AI Eval Report (${report.generatedAt})`,
     "",
     `- Mode: \`${report.mode}\``,
     `- Models: ${report.models.map((m) => `\`${m}\``).join(", ")}`,
     `- Repetitions per case/model: ${report.repeat}`,
-    `- Total runs: ${report.runs.length} (${report.runs.filter((r) => r.passed).length} passed)`,
+    `- Web search default: panel cases \`off\`, Chats cases \`auto\` (matches production Web/Android/iOS clients; per-case override supported)`,
+    `- Total runs: ${report.runs.length} (${report.runs.filter((r) => r.passed).length} passed${timedOutOrErrored ? `, ${timedOutOrErrored} timed out / errored` : ""})`,
     "",
     "## Pass Rate Matrix (Case × Model)",
     "",

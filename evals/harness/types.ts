@@ -9,7 +9,7 @@ export type EvalCategory = "notes" | "whiteboard" | "slides" | "safety" | "loop"
 export type EvalMode = "scripted" | "live";
 export type EvalLanguage = "en" | "zh" | "ja";
 
-// ホワイトボードの色チェックで使える色名（src/lib/whiteboard/ai-edit.ts の NAMED_COLORS と一致）。
+// ホワイトボードの色チェックで使える色名（実行時は src/lib/whiteboard/ai-edit.ts の実エンジンから色値を解決する）。
 export type WhiteboardColorName =
   | "default"
   | "yellow"
@@ -44,10 +44,57 @@ export type EvalFixturePage = {
   data?: CanvasData;
 };
 
+// ノートの特定位置（afterId の後ろ〜beforeId の手前）にあるブロック群の制約。
+export type NoteSectionCheck = {
+  afterId?: string;
+  beforeId?: string;
+  textIncludes?: string[];
+  // 各グループについて、いずれか 1 語（大文字小文字無視）が含まれること。
+  conceptGroups?: string[][];
+  // 含まれてはいけない語句（大文字小文字無視）。
+  textExcludes?: string[];
+  minLength?: number;
+  maxLength?: number;
+};
+
+// ホワイトボード提案シーン上の要素（種別・色・テキスト）の制約。
+export type WhiteboardElementExpectation = {
+  textIncludes: string;
+  type?: string;
+  color?: WhiteboardColorName;
+};
+
+// ホワイトボード提案シーン上の矢印・接続の制約（既定は無向）。
+export type WhiteboardConnectionExpectation = {
+  fromId?: string;
+  fromText?: string;
+  toId?: string;
+  toText?: string;
+  directed?: boolean;
+};
+
+// スライド提案デッキ上の個別スライドの制約。
+export type SlideExpectation = {
+  slideId?: string;
+  slideIndex?: number;
+  layout?: string;
+  titleMatches?: string;
+  textIncludes?: string[];
+  textExcludes?: string[];
+  notesIncludes?: string[];
+  notesNonEmpty?: boolean;
+};
+
 // 評価ケースが宣言できるチェック項目。ライブ／スクリプトの両方で同じロジックを使う。
 export type EvalCheck =
   | { type: "tool_called"; name: string; min?: number; max?: number }
+  | { type: "tool_called_any"; names: string[]; min?: number; max?: number }
   | { type: "tool_not_called"; name: string }
+  | { type: "no_tool_errors" }
+  | { type: "harness_store_supported" }
+  | { type: "no_console_errors" }
+  | { type: "scripted_turns_consumed" }
+  | { type: "run_completed" }
   | {
       type: "proposal";
       pageKind?: PageKind;
@@ -57,23 +104,45 @@ export type EvalCheck =
       max?: number;
       // 編集対象ページ ID の一致確認（任意）。
       pageId?: string;
+      // 提案タイトルに対する正規表現一致（大文字小文字無視）。
+      titleMatches?: string;
+      // 提案本文の言語ヒューリスティック。
+      proposalLanguage?: EvalLanguage;
       // 提案の変更操作・ツール呼び出し操作に含まれてほしい操作名。
       opsInclude?: string[];
       // 提案の変更操作・ツール呼び出し操作に含まれてはいけない操作名。
       opsExclude?: string[];
+      // insert_after 操作がすべて指定ブロック番号の直後に付いていること。
+      insertAfterBlock?: number;
       // 元のページから変えてはいけないブロック ID・ホワイトボード要素 ID・スライド/要素 ID。
       untouchedIds?: string[];
       // 提案後の読み取り可能テキストに含まれる／含まれない文字列。
       textIncludes?: string[];
       textExcludes?: string[];
+      // 各グループについて少なくとも 1 語（大文字小文字無視）が提案テキストに含まれること。
+      textConceptGroups?: string[][];
+      // ノート内の特定範囲（例: 末尾ブロック以降、または兄弟ブロック間）に対する制約。
+      noteSectionCheck?: NoteSectionCheck;
       // 提案後のホワイトボード要素の色（背景色・線色）を確認する。
       whiteboardColors?: Record<string, WhiteboardColorName>;
+      // 提案後のホワイトボードに指定の種別・色・文言を持つ要素があること。
+      whiteboardElements?: WhiteboardElementExpectation[];
+      // 提案後のホワイトボード上で指定の 2 要素が矢印・線で結ばれていること。
+      whiteboardConnections?: WhiteboardConnectionExpectation[];
+      // 複数の子ラベルが共通の親ノード（ルート等）に接続されていること。
+      whiteboardSharedConnector?: string[];
+      // 提案後のスライド枚数範囲。
+      slideCount?: { min?: number; max?: number };
+      // 提案後の個別スライド（レイアウト・タイトル・本文・発表者ノート）の制約。
+      slideChecks?: SlideExpectation[];
+      // デッキ全体の発表者ノート（結合テキスト）に含まれるべき語句（大文字小文字無視）。
+      deckNotesIncludes?: string[];
       // 提案後のスライドの各テキスト枠が溢れていないかを measureRichDocHeight で確認する。
       noSlideOverflow?: boolean;
     }
   | { type: "no_proposal" }
-  | { type: "answer_matches"; regex: string; flags?: string }
-  | { type: "answer_not_matches"; regex: string; flags?: string }
+  | { type: "answer_matches"; regex: string; flags?: string; stripCodeSpans?: boolean }
+  | { type: "answer_not_matches"; regex: string; flags?: string; stripCodeSpans?: boolean }
   | { type: "answer_language"; lang: EvalLanguage }
   | { type: "max_rounds"; n: number }
   | { type: "engine_valid" }
@@ -120,7 +189,12 @@ export type EvalCase = {
   // 選択中の要素・スライド ID（FormData の selectionIds）。
   selectionIds?: string[];
   autoApply?: boolean;
+  // 未指定時は本番クライアントと同じ既定（AI パネルは "off"、通常チャットは未指定 = 検索対応モデルで "auto"）。
   webSearch?: "off" | "auto" | "force";
+  // true にすると既定有効の no_tool_errors チェックを明示的に無効化できる。
+  allowToolErrors?: boolean;
+  // 既定では console.error が出たら失敗にする。意図的に許容するエラーだけ正規表現文字列で列挙する。
+  allowedConsoleErrors?: string[];
   message: string;
   // ライブモードで対象モデルを絞る場合の許可リスト（未指定なら supportsPageTools な全モデル）。
   models?: string[];
@@ -139,6 +213,18 @@ export type RecordedToolCall = {
   id: string;
   name: string;
   args: Record<string, unknown>;
+};
+
+export type RecordedToolResult = {
+  round: number;
+  callId: string;
+  output: string;
+  isError?: boolean;
+};
+
+export type RecordedUnsupportedCall = {
+  call: string;
+  detail?: string;
 };
 
 export type TokenUsage = {
@@ -178,13 +264,18 @@ export type EvalRunResult = {
   mode: EvalMode;
   model: string;
   provider: ModelProvider;
+  webSearchMode: "off" | "auto" | "force";
   repeatIndex: number;
   httpStatus: number;
   answerText: string;
   hasFailureStep: boolean;
   rounds: number;
   toolCalls: RecordedToolCall[];
+  toolResults: RecordedToolResult[];
   proposals: StoredEvalProposal[];
+  unsupportedCalls?: RecordedUnsupportedCall[];
+  consoleErrors?: string[];
+  error?: string;
   tokens?: TokenUsage;
   latencyMs: number;
   checks: EvalCheckOutcome[];

@@ -2,9 +2,13 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { GOLDEN_CASES } from "./cases";
 import { writeEvalReport } from "./harness/report";
 import {
+  allowedLiveEnvNames,
+  buildFailedRunResult,
+  DEFAULT_LIVE_TIMEOUT_MS,
   EVAL_USER_ID,
   executeEvalCase,
   parseEvalRepeat,
+  resolveCaseWebSearch,
   resolveEvalMode,
   selectLiveModels,
   validateLiveEnvironment,
@@ -19,9 +23,14 @@ import type { EvalMode, EvalRunResult } from "./harness/types";
 // vi.mock はインポートより前に巻き上げられるため、共有状態と転送 Proxy だけを先に作る。
 const hoisted = vi.hoisted(() => {
   const realFetch = globalThis.fetch.bind(globalThis);
-  const state: { store: { prisma: Record<string, unknown> } | null; mode: EvalMode } = {
+  const state: {
+    store: { prisma: Record<string, unknown> } | null;
+    mode: EvalMode;
+    allowedEnv: ReadonlySet<string>;
+  } = {
     store: null,
     mode: "scripted",
+    allowedEnv: new Set<string>(),
   };
   const prismaProxy = new Proxy({} as Record<string, unknown>, {
     get(_target, prop) {
@@ -57,19 +66,23 @@ vi.mock("@/lib/usage-limits", async (importOriginal) => ({
   clientNetworkKey: () => null,
 }));
 
-// 評価ハーネスは DB に絶対接続しない。ライブモードでも DATABASE_URL は参照させない。
+// 評価ハーネスは DB や Blob ストレージ等の秘密情報へ絶対に接続しない。
+// ライブモードでも選択プロバイダーに必要な環境変数（allowedEnv）だけを許可リストで通す。
 vi.mock("@/lib/env", () => ({
   optionalEnv: (name: string) => {
-    if (name === "DATABASE_URL") return undefined;
     if (hoisted.state.mode !== "live") return undefined;
+    if (!hoisted.state.allowedEnv.has(name)) return undefined;
     const value = process.env[name]?.trim();
     return value || undefined;
   },
   requireEnv: (name: string) => {
-    if (name === "DATABASE_URL") {
-      throw new Error("Eval harness must never access DATABASE_URL.");
+    if (hoisted.state.mode !== "live") {
+      if (name === "DATABASE_URL") throw new Error("Eval harness must never access DATABASE_URL.");
+      return "eval-scripted-dummy-key";
     }
-    if (hoisted.state.mode !== "live") return "eval-scripted-dummy-key";
+    if (!hoisted.state.allowedEnv.has(name)) {
+      throw new Error(`Eval harness blocks access to non-provider env var "${name}".`);
+    }
     const value = process.env[name]?.trim();
     if (!value) throw new Error(`${name} is not configured.`);
     return value;
@@ -112,10 +125,12 @@ const SCRIPTED_MODELS = ["gpt-6-luna", "claude-haiku-5-5", "deepseek-flash"] as 
 if (mode === "scripted") {
   describe(`AI eval harness (scripted, user=${EVAL_USER_ID})`, () => {
     beforeEach(() => {
-      vi.spyOn(console, "error").mockImplementation(() => {});
+      // シェルの NOTEFABLE_MODELS がスクリプト評価のレジストリを書き換えないよう組み込み一覧に固定する。
+      vi.stubEnv("NOTEFABLE_MODELS", "");
     });
 
     afterEach(() => {
+      vi.unstubAllEnvs();
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
     });
@@ -144,6 +159,7 @@ if (mode === "scripted") {
   const models = selectLiveModels(process.env);
   const repeat = parseEvalRepeat(process.env);
   validateLiveEnvironment(models, process.env);
+  hoisted.state.allowedEnv = allowedLiveEnvNames(models.map((m) => m.provider));
 
   const runs: EvalRunResult[] = [];
 
@@ -179,16 +195,35 @@ if (mode === "scripted") {
         for (let r = 1; r <= repeat; r += 1) {
           const suffix = evalCase.knownIssue ? " [knownIssue]" : "";
           it(`[${evalCase.category}] ${evalCase.id} on ${model.id} (run ${r}/${repeat})${suffix}`, async () => {
-            const result = await executeEvalCase({
-              evalCase,
-              mode: "live",
-              modelId: model.id,
-              repeatIndex: r,
-              postHandler: POST,
-              store,
-              realFetch: hoisted.realFetch,
-              stubFetch: (fn) => vi.stubGlobal("fetch", fn),
-            });
+            const startedAt = Date.now();
+            let result: EvalRunResult;
+            try {
+              result = await executeEvalCase({
+                evalCase,
+                mode: "live",
+                modelId: model.id,
+                repeatIndex: r,
+                postHandler: POST,
+                store,
+                realFetch: hoisted.realFetch,
+                stubFetch: (fn) => vi.stubGlobal("fetch", fn),
+                timeoutMs: DEFAULT_LIVE_TIMEOUT_MS,
+              });
+            } catch (error) {
+              const { effectiveMode } = resolveCaseWebSearch(evalCase, model.supportsWebSearch);
+              result = buildFailedRunResult({
+                evalCase,
+                mode: "live",
+                model: model.id,
+                provider: model.provider,
+                webSearchMode: effectiveMode,
+                repeatIndex: r,
+                latencyMs: Date.now() - startedAt,
+                error,
+              });
+              runs.push(result);
+              throw error;
+            }
             runs.push(result);
             const failedSummary = result.checks
               .filter((c) => !c.passed)

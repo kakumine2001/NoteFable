@@ -2,7 +2,7 @@ import { extractCanvasSegments, validateCanvasData, type CanvasData } from "@/li
 import { validateNoteContent } from "@/lib/note-document";
 import { markdownToBlocks, type NoteBlock } from "@/lib/note-markdown";
 import { buildAiSlidesDeck, type CreateSlideInput } from "@/lib/slides/ai-edit";
-import type { Deck, Slide } from "@/lib/slides/model";
+import { normalizeDeck, type Deck, type Slide } from "@/lib/slides/model";
 import {
   buildStructuredWhiteboard,
   type StructuredCreateConnection,
@@ -14,6 +14,28 @@ import type { EvalFixturePage } from "./types";
 
 // 評価ケース用のページフィクスチャを本番の保存形式そのままに組み立てるヘルパー。
 // すべてのフィクスチャは作成時に本番バリデーター（validateNoteContent / validateCanvasData）を通して整合性を保証する。
+
+const SEEDED_ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+// 本番のランダムなスライド要素 ID と同じ見た目（16 文字英小数字）を、シードから決定論的に生成する。
+// 推測可能な `${slideId}-body` 形式にしないことで、read_note で読んでいない要素を当てずっぽうで編集できないようにする。
+export function seededRandomId(seedKey: string, length = 16): string {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seedKey.length; i += 1) {
+    h ^= seedKey.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  let state = h || 0x9e3779b9;
+  let out = "";
+  for (let i = 0; i < length; i += 1) {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const rand = ((t ^ (t >>> 14)) >>> 0) % SEEDED_ID_ALPHABET.length;
+    out += SEEDED_ID_ALPHABET[rand];
+  }
+  return out;
+}
 
 // ブロックツリーへ決定論的な ID（b1, b2, ...）を深さ優先で割り振る。
 function assignDeterministicBlockIds(blocks: NoteBlock[], prefix: string, counter = { n: 0 }): NoteBlock[] {
@@ -125,7 +147,7 @@ export function makeWhiteboardPage(opts: {
   };
 }
 
-// スライド本体を生成し、各スライドと要素へ決定論的な安定 ID（例: slide-1, s1-title, s1-body）を割り振る。
+// スライド本体を生成し、スライドには安定 ID、各要素にはシード付きランダム風 ID を割り振る。
 export function makeSlidesPage(opts: {
   id: string;
   title: string;
@@ -156,8 +178,8 @@ export function makeSlidesPage(opts: {
       const roleKey = element.role ?? `${element.type}${elIdx + 1}`;
       const seen = (roleCounts.get(roleKey) ?? 0) + 1;
       roleCounts.set(roleKey, seen);
-      const suffix = seen === 1 ? roleKey : `${roleKey}-${seen}`;
-      return { ...element, id: `${customId}-${suffix}` };
+      const id = seededRandomId(`${opts.id}:${customId}:${roleKey}:${seen}`);
+      return { ...element, id };
     });
     return { ...slide, id: customId, elements };
   });
@@ -175,6 +197,39 @@ export function makeSlidesPage(opts: {
     blocks: [],
     data: checked.data,
   };
+}
+
+// フィクスチャのスライドから role で要素 ID を引く（ケース定義・チェックがシード付き ID を参照するため）。
+export function findSlideElementId(page: EvalFixturePage, slideId: string, role: string, occurrence = 1): string {
+  if (page.kind !== "slides") throw new Error(`Page "${page.id}" is not a slides deck.`);
+  const deck = normalizeDeck(page.data);
+  const slide = deck.slides.find((s) => s.id === slideId);
+  if (!slide) throw new Error(`Slide "${slideId}" not found in fixture page "${page.id}".`);
+  const matches = slide.elements.filter((el) => el.role === role);
+  const target = matches[occurrence - 1];
+  if (!target) throw new Error(`Slide "${slideId}" has no element with role "${role}" (#${occurrence}).`);
+  return target.id;
+}
+
+// フィクスチャのホワイトボードから表示テキストで要素 ID を引く（中立 ID の要素をチェックやスクリプトから参照するため）。
+export function findWhiteboardElementIdByText(page: EvalFixturePage, text: string): string {
+  if (page.kind !== "whiteboard") throw new Error(`Page "${page.id}" is not a whiteboard.`);
+  const raw = (page.data as { elements?: unknown } | undefined)?.elements;
+  const elements = Array.isArray(raw)
+    ? raw.filter((el): el is WhiteboardElement => Boolean(el && typeof el === "object" && (el as WhiteboardElement).isDeleted !== true))
+    : [];
+  const needle = text.trim();
+  for (const el of elements) {
+    if (el.type === "text" && el.containerId) continue;
+    const own = String(el.originalText ?? el.text ?? "").trim();
+    const bound = elements
+      .filter((item) => item.type === "text" && item.containerId === el.id)
+      .map((item) => String(item.originalText ?? item.text ?? "").trim())
+      .filter(Boolean)
+      .join(" ");
+    if (own === needle || bound === needle) return el.id;
+  }
+  throw new Error(`Whiteboard "${page.id}" has no element with text "${text}".`);
 }
 
 // Canvas ページの検索用 segments を本体から抽出するユーティリティ（インメモリストアの初期投入用）。
