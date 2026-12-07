@@ -353,4 +353,5 @@ export const hiServer: Record<string, string> = {
   "Invalid tool arguments": "टूल के आर्ग्युमेंट अमान्य हैं",
   "Proposal already pending": "एक प्रस्ताव पहले से लंबित है",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "AI ने अमान्य टूल प्रतिक्रिया लौटाई। फिर से कोशिश करें या किसी दूसरे मॉडल पर स्विच करें।",
+  "This answer could not be saved. Please try again.": "यह जवाब सहेजा नहीं जा सका। फिर से कोशिश करें।",
 };

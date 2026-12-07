@@ -353,4 +353,5 @@ export const ptBRServer: Record<string, string> = {
   "Invalid tool arguments": "Argumentos da ferramenta inválidos",
   "Proposal already pending": "Já há uma proposta pendente",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "A IA retornou uma resposta de ferramenta inválida. Tente de novo ou troque para outro modelo.",
+  "This answer could not be saved. Please try again.": "Não foi possível salvar esta resposta. Tente novamente.",
 };

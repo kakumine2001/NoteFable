@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser, isAccountUser } from "@/lib/auth";
@@ -55,6 +56,7 @@ import {
 } from "@/lib/web-search";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
+import { isTransientError } from "@/lib/transient-errors";
 import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
 import { subtreeIds } from "@/lib/chat-branches";
 import { loadActiveLeafId, loadBranchTree, lockSession } from "@/lib/chat-branch-store";
@@ -337,6 +339,13 @@ async function saveGeneratedIcon(sessionId: string, userId: string, icon: string
   }
 }
 
+// 回答の行の ID。ほかの発言の ID（cuid）と同じ「c + 英小文字と数字」の形にする。
+function newAnswerId() {
+  let id = "c";
+  for (const byte of randomBytes(24)) id += (byte % 36).toString(36);
+  return id;
+}
+
 // 失敗で終わった回答の、本文に付けた失敗文の位置と詳細。推論の要約も入る activity は、失敗の記録がある回答だけを読む。
 async function loadFailures(sessionId: string, assistantIds: string[]) {
   const failures = new Map<string, FailureInfo>();
@@ -368,6 +377,8 @@ export async function POST(request: Request) {
 const STOP_POLL_MS = 1000;
 // 回答の期限で打ち切ったときの失敗の説明。
 const DEADLINE_MESSAGE = msg("This answer took too long and was stopped. Ask for a smaller part, or try again.");
+// 回答を DB に保存できなかったときの失敗の説明（Prisma の例外文には問い合わせの引数が入るので、そのまま見せない）。
+const SAVE_FAILED_MESSAGE = msg("This answer could not be saved. Please try again.");
 // 同じページへの 2 つ目の編集案を止めたときにモデルへ返す説明（1 回の回答で適用できる編集案はページごとに 1 つ）。
 const PENDING_PROPOSAL_RESULT = "An earlier proposal for this page from this answer is still waiting for the user, and only one proposal per page can be applied from one answer. Do not propose changes to this page again in this answer; describe any further changes in your reply so the user can ask for them after applying the first proposal.";
 
@@ -854,8 +865,10 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   // ・答えた発言が表示中なら、その下に表示中のまま残っている回答とその先を隠してから保存する。再生成で置き換える版は
   //   ここで初めて隠れる（保存できたときにだけ入れ替わる）。同じ回答を同時に 2 つ作り直しても、表示中の版は 1 つだけになる。
   // ・生成中に別の版へ切り替えられて、答えた発言が隠れていたら、回答も隠れた枝のものとして保存する。
+  // 保存の 1 回目が DB に届いたのに応答だけ失われたとき、送り直しで同じ回答を 2 つ作らないよう、行の ID を先に決めておく。
+  const answerId = newAnswerId();
   const saveAssistant = async (content: string, options: { providerContext?: string; strictProposals?: boolean } = {}) => {
-    const saved = await prisma.$transaction(async (tx) => {
+    const write = () => prisma.$transaction(async (tx) => {
       await lockSession(tx, session.id);
       const tree = await loadBranchTree(session.id, tx);
       const shown = new Set(tree.order.filter((node) => node.active).map((node) => node.id));
@@ -866,6 +879,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       }
       const row = await tx.message.create({
         data: {
+          id: answerId,
           sessionId: session.id,
           role: "ASSISTANT",
           content,
@@ -882,9 +896,33 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       if (options.strictProposals) await attachProposals(user.id, proposalIds, row.id, tx);
       return row;
     });
-    if (!options.strictProposals) await attachProposals(user.id, proposalIds, saved.id).catch(() => {});
-    // 保存後に updatedAt を更新し、セッション一覧の並び順にも反映させる。
-    await prisma.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
+    let saved: { id: string };
+    try {
+      saved = await write();
+    } catch (error) {
+      // DB の一時的な失敗（接続の切断・混雑・書き込みの衝突）は 1 度だけ送り直す。
+      if (!isTransientError(error)) throw error;
+      logHarness("chat.save_retry", safeErrorFields(error), "error");
+      try {
+        saved = await write();
+      } catch (retryError) {
+        // 1 回目が保存できていた（同じ ID の行がある）なら、それを使う。
+        const existing = await prisma.message.findFirst({ where: { id: answerId, sessionId: session.id }, select: { id: true } }).catch(() => null);
+        if (!existing) throw retryError;
+        saved = existing;
+      }
+    }
+    if (!options.strictProposals) {
+      await attachProposals(user.id, proposalIds, saved.id).catch((error: unknown) => {
+        logHarness("chat.attach_proposals_failed", { proposals: proposalIds.length, ...safeErrorFields(error) }, "error");
+      });
+    }
+    // 保存後に updatedAt を更新し、セッション一覧の並び順にも反映させる。並び順だけの話なので、失敗しても回答の保存は失敗にしない。
+    try {
+      await prisma.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
+    } catch (error) {
+      logHarness("chat.session_touch_failed", safeErrorFields(error), "error");
+    }
     return saved;
   };
 
@@ -923,6 +961,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       const close = () => {
         try { controller.close(); } catch { /* すでに閉じている */ }
       };
+      // 回答の保存に入ったか・保存できたか。保存の失敗は Prisma の例外文ではなく登録済みの文で伝え、保存できた回答には失敗文を足さない。
+      let savingAnswer = false;
+      let answerSaved = false;
       try {
         // 使ったプロジェクトの指示とノートを、最初の途中経過として流す。回答と一緒に保存され、再読み込み後も出典を見られる。
         const contextEvent = projectContext
@@ -1143,19 +1184,29 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         forwardText(formatWebCitations(webCitations));
 
         // ユーザーに実際に流した本文だけをアシスタント発言として保存する。
+        savingAnswer = true;
         await saveAssistant(assistantText, { providerContext, strictProposals: true });
+        // 保存できた回答のあとで何かが失敗しても、保存済みの回答に失敗文は足さない。
+        answerSaved = true;
 
         await titleTask;
         close();
       } catch (error) {
         // 異常出力を検出したら上流の読み取りも止める。
         await reader?.cancel().catch(() => {});
+        if (answerSaved) {
+          logHarness("chat.after_save_failed", safeErrorFields(error), "error");
+          close();
+          return;
+        }
         if (userStopped) {
           // 利用者が「停止」を押した：届いた分だけを回答として残す。失敗ではないので、エラー文は足さない。
           // 何も届いていなければ何も保存せず、回数も戻す（再生成なら、元の回答が表示のまま残る）。
           if (!delivered) await refundUsage(usageTicket);
           thinkingMs ??= Date.now() - streamStartedAt;
-          if (assistantText.trim() || proposalIds.length) await saveAssistant(assistantText);
+          if (assistantText.trim() || proposalIds.length) {
+            await saveAssistant(assistantText).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "stopped", ...safeErrorFields(saveError) }, "error"));
+          }
           await titleTask;
           close();
           return;
@@ -1163,7 +1214,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         // 上流 API が途中で失敗しても、すでにユーザーへ返した本文は失わない。
         // 途中本文があれば末尾にエラー文を追記し、画面表示と DB 履歴が同じ内容になるよう保存する。
         // 期限で打ち切ったときは、中断の例外ではなく期限切れの説明にする。
-        const detail = deadlineReached ? DEADLINE_MESSAGE : getErrorMessage(error);
+        const detail = deadlineReached ? DEADLINE_MESSAGE : savingAnswer ? SAVE_FAILED_MESSAGE : getErrorMessage(error);
+        if (savingAnswer) logHarness("chat.save_failed", { phase: "answer", ...safeErrorFields(error) }, "error");
         if (deadlineReached) logHarness("chat.deadline", { provider: modelOption.provider, model, delivered, proposals: proposalIds.length });
         const errorText = fmt("Request failed: {detail}", { detail });
         // 本文も提案も返せなかった失敗は回数に数えない。
@@ -1179,7 +1231,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         emit(encodeTextStreamEvent(assistantText ? `\n\n${errorText}` : errorText));
         emit(encodeActivityStreamEvent(failure));
 
-        await saveAssistant(persistedText);
+        // 失敗の記録も保存できなければ、ログに残して閉じる（画面には失敗文まで流してある）。
+        await saveAssistant(persistedText).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "failure", ...safeErrorFields(saveError) }, "error"));
 
         await titleTask;
         close();

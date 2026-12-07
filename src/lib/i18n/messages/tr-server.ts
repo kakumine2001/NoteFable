@@ -353,4 +353,5 @@ export const trServer: Record<string, string> = {
   "Invalid tool arguments": "Geçersiz araç bağımsız değişkenleri",
   "Proposal already pending": "Bekleyen bir öneri zaten var",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "Yapay zeka geçersiz bir araç yanıtı döndürdü. Yeniden deneyin veya başka bir modele geçin.",
+  "This answer could not be saved. Please try again.": "Bu yanıt kaydedilemedi. Tekrar deneyin.",
 };

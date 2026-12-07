@@ -353,4 +353,5 @@ export const esServer: Record<string, string> = {
   "Invalid tool arguments": "Argumentos de herramienta no válidos",
   "Proposal already pending": "Ya hay una propuesta pendiente",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "La IA devolvió una respuesta de herramienta no válida. Vuelve a intentarlo o cambia a otro modelo.",
+  "This answer could not be saved. Please try again.": "No se pudo guardar esta respuesta. Inténtalo de nuevo.",
 };

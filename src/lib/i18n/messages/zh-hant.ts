@@ -1482,6 +1482,7 @@ export const zhHant: Record<string, string> = {
   "This PowerPoint file expands beyond the safety limit and cannot be imported.": "這個 PowerPoint 檔案解壓後超出安全上限，無法匯入。",
   "This PowerPoint file has no slides to import.": "這個 PowerPoint 檔案裡沒有可匯入的投影片。",
   "This PowerPoint file is too large to import (max 50 MB).": "這個 PowerPoint 檔案太大，無法匯入（最大 50 MB）。",
+  "This answer could not be saved. Please try again.": "無法儲存這條回答，請重試。",
   "This answer is no longer available.": "這條回答已經不存在。",
   "This answer is too large to save as a note.": "這條回答太長，無法儲存為筆記。",
   "This answer took too long and was stopped. Ask for a smaller part, or try again.": "這次回答用時太長，已被停止。請只要求其中一小部分，或重試。",

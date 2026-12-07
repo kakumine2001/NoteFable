@@ -353,4 +353,5 @@ export const viServer: Record<string, string> = {
   "Invalid tool arguments": "Đối số công cụ không hợp lệ",
   "Proposal already pending": "Đã có một đề xuất đang chờ",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "AI đã trả về phản hồi công cụ không hợp lệ. Hãy thử lại hoặc chuyển sang mô hình khác.",
+  "This answer could not be saved. Please try again.": "Không thể lưu câu trả lời này. Hãy thử lại.",
 };

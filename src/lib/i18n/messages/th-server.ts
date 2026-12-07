@@ -353,4 +353,5 @@ export const thServer: Record<string, string> = {
   "Invalid tool arguments": "อาร์กิวเมนต์ของเครื่องมือไม่ถูกต้อง",
   "Proposal already pending": "มีข้อเสนอที่รอการยืนยันอยู่แล้ว",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "AI ส่งคำตอบของเครื่องมือที่ไม่ถูกต้อง กรุณาลองอีกครั้งหรือเปลี่ยนไปใช้โมเดลอื่น",
+  "This answer could not be saved. Please try again.": "ไม่สามารถบันทึกคำตอบนี้ได้ กรุณาลองอีกครั้ง",
 };

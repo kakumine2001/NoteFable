@@ -353,4 +353,5 @@ export const zhServer: Record<string, string> = {
   "Invalid tool arguments": "工具参数无效",
   "Proposal already pending": "已有待确认的提案",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "AI 返回的工具结果无效。请重试或切换到其他模型。",
+  "This answer could not be saved. Please try again.": "无法保存这条回答，请重试。",
 };

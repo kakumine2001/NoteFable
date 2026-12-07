@@ -353,4 +353,5 @@ export const ruServer: Record<string, string> = {
   "Invalid tool arguments": "Недопустимые аргументы инструмента",
   "Proposal already pending": "Предложение уже ожидает подтверждения",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "ИИ вернул недопустимый ответ инструмента. Повторите попытку или переключитесь на другую модель.",
+  "This answer could not be saved. Please try again.": "Не удалось сохранить этот ответ. Попробуйте ещё раз.",
 };

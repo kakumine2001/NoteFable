@@ -353,4 +353,5 @@ export const arServer: Record<string, string> = {
   "Invalid tool arguments": "وسائط الأداة غير صالحة",
   "Proposal already pending": "يوجد اقتراح بانتظار المراجعة بالفعل",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "أعاد الذكاء الاصطناعي استجابة أداة غير صالحة. أعد المحاولة أو انتقل إلى نموذج آخر.",
+  "This answer could not be saved. Please try again.": "تعذّر حفظ هذه الإجابة. حاول مرة أخرى.",
 };

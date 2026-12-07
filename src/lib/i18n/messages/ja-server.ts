@@ -353,4 +353,5 @@ export const jaServer: Record<string, string> = {
   "Invalid tool arguments": "ツールの引数が正しくありません",
   "Proposal already pending": "提案はすでに確認待ちです",
   "The AI returned an invalid tool response. Please retry or switch to another model.": "AI のツール応答が無効でした。もう一度試すか、別のモデルに切り替えてください。",
+  "This answer could not be saved. Please try again.": "この回答を保存できませんでした。もう一度お試しください。",
 };

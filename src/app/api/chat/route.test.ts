@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   // 生成中に見に行く「停止」の時刻。
   findStop: vi.fn(),
   updateManySession: vi.fn(),
+  // 回答の保存後に一覧の並び順のために更新日時を進める。
+  updateSession: vi.fn(async (_args: unknown) => ({})),
   fetch: vi.fn(),
   findMessages: vi.fn<(args: object) => Promise<never[]>>().mockResolvedValue([]),
   queryRaw: vi.fn(async (_query: unknown): Promise<unknown[]> => [{ id: "session" }]),
@@ -49,7 +51,7 @@ vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOrigin
 vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   session: {
     create: async () => ({ id: "session", title: "Test" }),
-    update: async () => ({}),
+    update: mocks.updateSession,
     updateMany: mocks.updateManySession,
     findFirst: mocks.findSession,
     findUnique: mocks.findStop,
@@ -1104,5 +1106,62 @@ describe("history notes on the current turn", () => {
     expect(current.content[0].text).toBe('[Added by NoteFable, not written by the user] Your previous reply was interrupted before it finished. Your previous reply made this proposal, shown to the user as cards: an edit to the note "Biology" (noteId: page1).');
     expect(current.content[0].text).not.toContain("applied");
     expect(current.content.at(-1)).toEqual({ type: "input_text", text: "continue" });
+  });
+});
+
+describe("saving the answer", () => {
+  const sse = (events: unknown[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  const assistantCreates = () => mocks.createMessage.mock.calls.map(([arg]) => arg.data).filter((data) => data.role === "ASSISTANT");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+  });
+  afterEach(() => { mocks.updateSession.mockReset().mockImplementation(async () => ({})); });
+
+  async function post() {
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "答え" }, { type: "response.completed" }]));
+    const form = new FormData();
+    form.set("message", "hi");
+    form.set("model", "gpt-6-luna");
+    form.set("webSearch", "off");
+    const raw = await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+    return raw.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).filter((data) => typeof data === "string").join("");
+  }
+
+  it("keeps a saved answer when only the chat list timestamp cannot be updated", async () => {
+    mocks.updateSession.mockRejectedValue(new Error("db busy"));
+    expect(await post()).toBe("答え");
+    expect(assistantCreates()).toHaveLength(1);
+    expect(assistantCreates()[0].content).toBe("答え");
+  });
+
+  it("retries a save that hit a temporary database error once, with the same row id", async () => {
+    mocks.createMessage.mockImplementation(async (args: { data: { role: string } }) => {
+      if (args.data.role === "ASSISTANT" && assistantCreates().length === 1) throw Object.assign(new Error("Server has closed the connection."), { code: "P1017" });
+      return { id: "message" };
+    });
+    expect(await post()).toBe("答え");
+    const saves = assistantCreates();
+    expect(saves).toHaveLength(2);
+    expect(saves[0].id).toMatch(/^c[0-9a-z]{24}$/);
+    expect(saves[1].id).toBe(saves[0].id);
+    expect(saves[1].content).toBe("答え");
+  });
+
+  it("says the answer could not be saved instead of showing the database error", async () => {
+    mocks.createMessage.mockImplementation(async (args: { data: { role: string } }) => {
+      if (args.data.role === "ASSISTANT") throw new Error("Invalid `prisma.message.create()` invocation: secret page text");
+      return { id: "message" };
+    });
+    const text = await post();
+    expect(text).toBe("答え\n\nRequest failed: This answer could not be saved. Please try again.");
+    expect(text).not.toContain("secret");
+    // 失敗の記録も保存を試み、それも失敗したらログに残して閉じる。
+    expect(assistantCreates()).toHaveLength(2);
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
   });
 });
