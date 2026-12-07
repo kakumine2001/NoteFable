@@ -158,7 +158,9 @@ describe("edit history snapshot on save", () => {
 
   it("prunes old revisions only after a snapshot was actually inserted", async () => {
     mocks.raw.mockResolvedValue(1);
-    mocks.revisionFind.mockResolvedValueOnce([{ id: "old1" }]).mockResolvedValueOnce([{ id: "old2" }]);
+    // AI 編集・復元の直前の履歴は全部を新しい順に読み、上限（20 件）を超えた分を消す。
+    const marked = Array.from({ length: 21 }, (_, index) => ({ id: index === 20 ? "old2" : `m${index}`, reason: "RESTORE", createdAt: new Date(Date.UTC(2026, 10, 1, 0, 30 - index)) }));
+    mocks.revisionFind.mockResolvedValueOnce([{ id: "old1" }]).mockResolvedValueOnce(marked);
     mocks.update.mockResolvedValue({ count: 1 });
     mocks.find.mockResolvedValue(page);
     expect((await PATCH(request(1), context)).status).toBe(200);
