@@ -219,4 +219,15 @@ describe("whiteboardAdapter", () => {
     expect(Object.keys(summary.created).sort()).toEqual(["t1", "todo"]);
     expect(created.focusIds).toEqual(expect.arrayContaining(Object.values(summary.created)));
   });
+
+  it("arranges frames by frameLayout, and still accepts arguments written before frameLayout existed", async () => {
+    const frames = ["S", "W", "O", "T"].map((name) => ({ ref: name, name, layout: null }));
+    const base = { title: "SWOT", icon: null, parentId: null, mermaid: null, frames, items: null, connections: null };
+    const grid = await whiteboardAdapter.create!.propose(ctx, { ...base, frameLayout: "grid" });
+    const ys = (data: unknown) => new Set((data as { elements: { type: string; y: number }[] }).elements.filter((el) => el.type === "frame").map((el) => el.y));
+    expect(ys(grid.proposed.data).size).toBe(2);
+    const legacy = await whiteboardAdapter.create!.propose(ctx, base);
+    expect(ys(legacy.proposed.data).size).toBe(1);
+    await expect(whiteboardAdapter.create!.propose(ctx, { ...base, frameLayout: "circle" })).rejects.toThrow(/frameLayout must be one of row, column, grid, or null/);
+  });
 });

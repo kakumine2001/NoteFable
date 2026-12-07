@@ -50,7 +50,9 @@ function expectNoOverlap(data: StoredWhiteboard, list: readonly WhiteboardElemen
   }
 }
 
+// 3 枠の格子（2 列：「Done」が「To do」の下に来る。下の枠を押し出す場面を作るため）。
 const kanban = () => buildStructuredWhiteboard({
+  frameLayout: "grid",
   frames: [
     { ref: "todo", name: "To do", layout: "column" },
     { ref: "doing", name: "Doing", layout: "column" },
@@ -427,6 +429,87 @@ describe("AI whiteboard layout: rigid units", () => {
   });
 });
 
+describe("AI whiteboard layout: new structured boards", () => {
+  const columns = (frameLayout: "row" | "column" | "grid" | null, names: string[], perFrame: (name: string, index: number) => number) =>
+    buildStructuredWhiteboard({
+      frameLayout,
+      frames: names.map((name, index) => ({ ref: `f${index}`, name, layout: "column" as const })),
+      items: names.flatMap((name, index) => Array.from({ length: perFrame(name, index) }, (_, k) => ({
+        ref: `i${index}_${k}`, type: "stickynote" as const, text: `${name} card ${k + 1}`, color: null, frameRef: `f${index}`,
+      }))),
+    }, seq("n")).data;
+
+  it("puts up to five frames side by side with aligned tops and equal heights by default", () => {
+    const board = columns(null, ["To do", "Doing", "Review", "Done"], (_, index) => [3, 1, 2, 0][index]);
+    const list = ["To do", "Doing", "Review", "Done"].map((name) => elementBounds(frameNamed(board, name)));
+    for (const box of list) {
+      expect(box.y).toBe(list[0].y);
+      expect(box.height).toBe(list[0].height);
+    }
+    for (let i = 1; i < list.length; i++) expect(list[i].x).toBeGreaterThan(list[i - 1].x + list[i - 1].width);
+    expectMembersInside(board);
+    expectNoOverlap(board, frames(board));
+  });
+
+  it("uses a grid of equal cells when asked (or for more than five frames), and stacks frames for column", () => {
+    const swot = columns("grid", ["Strengths", "Weaknesses", "Opportunities", "Threats"], (_, index) => index + 1);
+    const [s, w, o, t] = ["Strengths", "Weaknesses", "Opportunities", "Threats"].map((name) => elementBounds(frameNamed(swot, name)));
+    expect([w.y, o.x, t.x, t.y]).toEqual([s.y, s.x, w.x, o.y]);
+    for (const box of [w, o, t]) expect([box.width, box.height]).toEqual([s.width, s.height]);
+    expectMembersInside(swot);
+    expectNoOverlap(swot, frames(swot));
+
+    const many = columns(null, ["A", "B", "C", "D", "E", "F"], () => 1);
+    const rows = new Set(frames(many).map((frame) => Number(frame.y)));
+    expect(rows.size).toBe(2);
+
+    const stacked = columns("column", ["Top", "Middle", "Bottom"], (_, index) => index + 1);
+    const [top, middle, bottom] = ["Top", "Middle", "Bottom"].map((name) => elementBounds(frameNamed(stacked, name)));
+    expect([middle.x, bottom.x, middle.width, bottom.width]).toEqual([top.x, top.x, top.width, top.width]);
+    expect(middle.y).toBeGreaterThan(top.y + top.height);
+    expect(bottom.y).toBeGreaterThan(middle.y + middle.height);
+  });
+
+  it("lays connected items out in left-to-right layers so arrows do not cross other items", () => {
+    const spokes = ["Marketing", "Sales", "Support", "Product", "Finance", "Legal"];
+    const board = buildStructuredWhiteboard({
+      items: [
+        { ref: "hub", type: "ellipse", text: "Company", color: null, frameRef: null },
+        ...spokes.map((text, index) => ({ ref: `s${index}`, type: "rectangle" as const, text, color: null, frameRef: null })),
+        { ref: "loose", type: "stickynote", text: "Unrelated note", color: null, frameRef: null },
+      ],
+      connections: spokes.map((_, index) => ({ fromRef: "hub", toRef: `s${index}`, label: null, color: null })),
+    }, seq("h")).data;
+    const hub = shapeWithLabel(board, "Company");
+    const spokeEls = spokes.map((text) => shapeWithLabel(board, text));
+    for (const spoke of spokeEls) {
+      expect(Number(spoke.x)).toBeGreaterThan(Number(hub.x) + Number(hub.width));
+      expect(Number(spoke.x)).toBe(Number(spokeEls[0].x));
+    }
+    const shapes = [hub, ...spokeEls, shapeWithLabel(board, "Unrelated note")];
+    expectNoOverlap(board, shapes);
+    for (const arrow of live(board).filter((el) => el.type === "arrow")) {
+      const ends = new Set([(arrow.startBinding as { elementId: string }).elementId, (arrow.endBinding as { elementId: string }).elementId]);
+      const points = (arrow.points as [number, number][]).map(([px, py]) => ({ x: Number(arrow.x) + px, y: Number(arrow.y) + py }));
+      for (const shape of shapes) {
+        if (ends.has(shape.id)) continue;
+        expect(segmentHitsBox(points[0], points[points.length - 1], elementBounds(shape)), `${arrow.id} crosses ${labelOf(board, shape.id)}`).toBe(false);
+      }
+    }
+  });
+
+  it("follows the arrows of a chain from left to right", () => {
+    const steps = ["Idea", "Draft", "Review", "Publish"];
+    const board = buildStructuredWhiteboard({
+      items: steps.map((text, index) => ({ ref: `p${index}`, type: "rectangle" as const, text, color: null, frameRef: null })).reverse(),
+      connections: steps.slice(1).map((_, index) => ({ fromRef: `p${index}`, toRef: `p${index + 1}`, label: "then", color: null })),
+    }, seq("c")).data;
+    const xs = steps.map((text) => Number(shapeWithLabel(board, text).x));
+    expect(xs).toEqual([...xs].sort((a, b) => a - b));
+    expect(new Set(xs).size).toBe(steps.length);
+  });
+});
+
 describe("AI whiteboard layout: mind maps", () => {
   it("pushes loose elements away when a renamed node makes its tree grow", async () => {
     const { data } = await diagramToWhiteboard("mindmap\n  root((Science))\n    Physics\n    Chemistry\n    Biology");
@@ -450,6 +533,22 @@ describe("AI whiteboard layout: mind maps", () => {
     expect(() => applyWhiteboardEdits(data, [{ op: "arrange", elementIds: [physics.id], layout: "row" }], seq("z"))).toThrow(WhiteboardEditError);
   });
 });
+
+// 線分が箱（少し内側）を通るか（端点が箱の中、または箱の辺と交わる）。
+function segmentHitsBox(a: { x: number; y: number }, b: { x: number; y: number }, box: Box) {
+  const inner = { x: box.x + 2, y: box.y + 2, width: box.width - 4, height: box.height - 4 };
+  const inside = (p: { x: number; y: number }) => p.x > inner.x && p.x < inner.x + inner.width && p.y > inner.y && p.y < inner.y + inner.height;
+  if (inside(a) || inside(b)) return true;
+  const corners = [
+    { x: inner.x, y: inner.y }, { x: inner.x + inner.width, y: inner.y },
+    { x: inner.x + inner.width, y: inner.y + inner.height }, { x: inner.x, y: inner.y + inner.height },
+  ];
+  const cross = (o: { x: number; y: number }, p: { x: number; y: number }, q: { x: number; y: number }) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+  return corners.some((c, i) => {
+    const d = corners[(i + 1) % 4];
+    return cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0;
+  });
+}
 
 function unionOf(list: readonly WhiteboardElement[]): Box {
   const boxes = list.map(elementBounds);

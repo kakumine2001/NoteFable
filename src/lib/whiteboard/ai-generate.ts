@@ -1,12 +1,14 @@
 import type { Locale } from "@/lib/i18n/locale";
 import type { WhiteboardGenerateStructure } from "@/lib/ai-generate";
 import {
+  AI_FRAME_LAYOUTS,
   AI_SHAPE_TYPES,
   buildStructuredWhiteboard,
   MAX_AI_CREATE_CONNECTIONS,
   MAX_AI_CREATE_FRAMES,
   MAX_AI_CREATE_ITEMS,
   WhiteboardEditError,
+  type AiFrameLayout,
   type AiShapeType,
   type StructuredCreateConnection,
   type StructuredCreateFrame,
@@ -89,6 +91,7 @@ export function whiteboardBoardInstructions(hasMaterial: boolean): string {
     "{",
     '  "title": "Short specific board title",',
     `  "frames": [{ "ref": "f1", "name": "Section name", "layout": "column" | "row" | "grid" }], // up to ${MAX_AI_CREATE_FRAMES} frames`,
+    '  "frameLayout": "row" | "column" | "grid" | null, // how frames are arranged; null = one row for up to 5 frames, a grid for more (use "grid" for quadrants like SWOT)',
     `  "items": [{ "ref": "n1", "type": "stickynote" | "rectangle" | "ellipse" | "diamond" | "text", "text": "Concise text", "color": "yellow" | "blue" | "green" | "purple" | "orange" | "pink" | "gray", "frameRef": "f1" }], // up to ${MAX_AI_CREATE_ITEMS} items`,
     `  "connections": [{ "fromRef": "n1", "toRef": "n2", "label": "Optional short label", "color": "blue" }] // optional, up to ${MAX_AI_CREATE_CONNECTIONS}`,
     "}",
@@ -205,6 +208,7 @@ export function parseStructuredBoardReply(raw: string): { title: string | null; 
     }
   }
 
-  const built = buildStructuredWhiteboard({ frames, items, connections });
+  const frameLayout = (AI_FRAME_LAYOUTS as readonly unknown[]).includes(obj.frameLayout) ? obj.frameLayout as AiFrameLayout : null;
+  const built = buildStructuredWhiteboard({ frames, items, connections, frameLayout });
   return { title, data: built.data };
 }

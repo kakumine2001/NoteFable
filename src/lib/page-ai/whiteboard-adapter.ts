@@ -10,6 +10,7 @@ import { DiagramSourceError, diagramToWhiteboard } from "@/lib/whiteboard/diagra
 import {
   AI_EDIT_OPS,
   AI_FONT_SIZES,
+  AI_FRAME_LAYOUTS,
   AI_LAYOUTS,
   AI_PLACEMENTS,
   AI_SHAPE_TYPES,
@@ -18,6 +19,7 @@ import {
   buildStructuredWhiteboard,
   MAX_AI_WHITEBOARD_OPS,
   WhiteboardEditError,
+  type AiFrameLayout,
   type StructuredCreateConnection,
   type StructuredCreateFrame,
   type StructuredCreateItem,
@@ -30,7 +32,7 @@ import {
 const WHITEBOARD_CREATE_TOOL = {
   name: "propose_whiteboard_create",
   description:
-    "Propose a brand-new whiteboard in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees a visual preview and must approve it, so never say the whiteboard was created unless the tool result says it was applied. Never output pixel coordinates; layout is computed automatically. Provide EITHER a `mermaid` diagram string (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, timeline, gantt, quadrantChart, or mindmap) OR structured `frames` / `items` / `connections` (or all null for an empty whiteboard). Use plain Unicode for math (no LaTeX). `icon` is a single emoji or null; `parentId` puts it inside another page or null for top-level.",
+    "Propose a brand-new whiteboard in the user's NoteFable Workspace. This does NOT create anything unless the user turned on auto-apply: the user sees a visual preview and must approve it, so never say the whiteboard was created unless the tool result says it was applied. Never output pixel coordinates; layout is computed automatically. Provide EITHER a `mermaid` diagram string (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, timeline, gantt, quadrantChart, or mindmap) OR structured `frames` / `items` / `connections` (or all null for an empty whiteboard). Structured boards are laid out for you: frames in a row (or `frameLayout` column/grid), items inside their frame, and connected items outside frames in left-to-right layers. Use plain Unicode for math (no LaTeX). `icon` is a single emoji or null; `parentId` puts it inside another page or null for top-level. When the board is created right away, the result includes its noteId, version and result.created (ref -> element ID) so you can edit it in the same answer.",
   parameters: {
     type: "object",
     properties: {
@@ -72,6 +74,11 @@ const WHITEBOARD_CREATE_TOOL = {
           additionalProperties: false,
         },
       },
+      frameLayout: {
+        type: ["string", "null"],
+        enum: [...AI_FRAME_LAYOUTS, null],
+        description: "How the frames are arranged: row (side by side with equal heights, e.g. Kanban columns), column (stacked with equal widths), or grid (equal cells, e.g. a 2x2 SWOT). null picks a row for up to 5 frames and a grid for more.",
+      },
       connections: {
         type: ["array", "null"],
         description: "Optional bound arrows linking items by their local ref IDs. Pass null if none.",
@@ -88,7 +95,7 @@ const WHITEBOARD_CREATE_TOOL = {
         },
       },
     },
-    required: ["title", "icon", "parentId", "mermaid", "frames", "items", "connections"],
+    required: ["title", "icon", "parentId", "mermaid", "frames", "frameLayout", "items", "connections"],
     additionalProperties: false,
   },
 };
@@ -259,6 +266,11 @@ export const whiteboardAdapter: PageAdapter = {
       if (value.connections !== null && value.connections !== undefined && !Array.isArray(value.connections)) {
         throw new AdapterError("connections must be an array or null.", label);
       }
+      // 古い呼び出し（圧縮した会話の中の引数）には frameLayout が無い。無い・null は自動。
+      if (value.frameLayout !== null && value.frameLayout !== undefined && !(AI_FRAME_LAYOUTS as readonly unknown[]).includes(value.frameLayout)) {
+        throw new AdapterError(`frameLayout must be one of ${AI_FRAME_LAYOUTS.join(", ")}, or null.`, label);
+      }
+      const frameLayout = (value.frameLayout ?? null) as AiFrameLayout | null;
 
       const hasStructured = Boolean(frames?.length || items?.length || connections?.length);
       if (mermaid && hasStructured) {
@@ -281,7 +293,7 @@ export const whiteboardAdapter: PageAdapter = {
             .map((el) => el.id)
             .slice(0, 200);
         } else if (hasStructured) {
-          const built = buildStructuredWhiteboard({ frames, items, connections });
+          const built = buildStructuredWhiteboard({ frames, items, connections, frameLayout });
           data = built.data;
           content = built.summaryLines.slice(0, 12).join("\n");
           focusIds = built.focusIds.slice(0, 200);

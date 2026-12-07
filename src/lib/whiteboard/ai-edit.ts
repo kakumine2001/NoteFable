@@ -339,11 +339,157 @@ export type StructuredCreateConnection = {
   color?: string | null;
 };
 
+export const AI_FRAME_LAYOUTS = ["row", "column", "grid"] as const;
+export type AiFrameLayout = (typeof AI_FRAME_LAYOUTS)[number];
+
 export type StructuredCreateInput = {
   frames?: StructuredCreateFrame[] | null;
   items?: StructuredCreateItem[] | null;
   connections?: StructuredCreateConnection[] | null;
+  // 枠どうしの並べ方。null なら 5 枠までは横一列、それより多ければ格子。
+  frameLayout?: AiFrameLayout | null;
 };
+
+// 新しいボードの枠どうしの間隔と、つながった要素の段（左から右）の間隔（矢印と矢印の文字が入る幅）、段の中の間隔。
+const CREATE_FRAME_GAP = 60;
+const CREATE_LAYER_GAP = 140;
+const CREATE_STACK_GAP = 40;
+// 枠の外の、まとまり（つながった要素・つながっていない要素）どうしの縦の間隔。
+const CREATE_BLOCK_GAP = 72;
+// 何枠までを既定で横一列に並べるか（それより多いと格子）。
+const CREATE_ROW_FRAMES = 5;
+
+// 枠どうしの並べ方：横一列は上をそろえて高さを同じに（かんばんの列）、縦一列は幅を同じに、格子はどの枠も同じ大きさ。
+function placeCreatedFrames(sizes: { width: number; height: number }[], layout: AiFrameLayout, originX: number, originY: number): { x: number; y: number }[] {
+  if (!sizes.length) return [];
+  const maxWidth = Math.max(...sizes.map((size) => size.width));
+  const maxHeight = Math.max(...sizes.map((size) => size.height));
+  if (layout === "row") {
+    let x = originX;
+    return sizes.map((size) => {
+      size.height = maxHeight;
+      const pos = { x, y: originY };
+      x += size.width + CREATE_FRAME_GAP;
+      return pos;
+    });
+  }
+  if (layout === "column") {
+    let y = originY;
+    return sizes.map((size) => {
+      size.width = maxWidth;
+      const pos = { x: originX, y };
+      y += size.height + CREATE_FRAME_GAP;
+      return pos;
+    });
+  }
+  const cols = Math.max(1, Math.ceil(Math.sqrt(sizes.length)));
+  return sizes.map((size, index) => {
+    size.width = maxWidth;
+    size.height = maxHeight;
+    return { x: originX + (index % cols) * (maxWidth + CREATE_FRAME_GAP), y: originY + Math.floor(index / cols) * (maxHeight + CREATE_FRAME_GAP) };
+  });
+}
+
+// 枠の外の要素の置き場所。矢印でつながった要素は、まとまりごとに左から右の段に並べる（矢印の元から幅優先でたどった段。
+// 段の中は前の段のつながる先の順）。段は左をそろえるので、隣の段どうしの矢印は要素の上を通らない。
+// つながっていない要素は、そのあとに格子で並べる。
+function layoutUnframedItems(
+  items: readonly { spec: StructuredCreateItem; box: { width: number; height: number } }[],
+  connections: readonly StructuredCreateConnection[],
+  originX: number,
+  originY: number,
+): { x: number; y: number }[] {
+  const count = items.length;
+  const indexOf = new Map(items.map((item, index) => [item.spec.ref, index]));
+  const next = items.map(() => [] as number[]);
+  const prev = items.map(() => [] as number[]);
+  const linked = items.map(() => new Set<number>());
+  for (const conn of connections) {
+    const a = indexOf.get(typeof conn.fromRef === "string" ? conn.fromRef.trim() : "");
+    const b = indexOf.get(typeof conn.toRef === "string" ? conn.toRef.trim() : "");
+    if (a === undefined || b === undefined || a === b || linked[a].has(b)) continue;
+    next[a].push(b);
+    prev[b].push(a);
+    linked[a].add(b);
+    linked[b].add(a);
+  }
+  const positions: { x: number; y: number }[] = new Array(count);
+  const seen = new Set<number>();
+  let y = originY;
+  for (let start = 0; start < count; start++) {
+    if (seen.has(start) || !linked[start].size) continue;
+    // つながったまとまり（入力の順）。
+    const members: number[] = [];
+    const queue = [start];
+    seen.add(start);
+    while (queue.length) {
+      const current = queue.shift()!;
+      members.push(current);
+      for (const other of linked[current]) {
+        if (!seen.has(other)) {
+          seen.add(other);
+          queue.push(other);
+        }
+      }
+    }
+    members.sort((a, b) => a - b);
+    // 段：入ってくる矢印の無い要素（無ければ最初の要素）から、矢印の向きに幅優先でたどる。たどれなかった要素は、
+    // つながる相手の段の隣に置いて、そこからまたたどる。
+    const layer = new Map<number, number>();
+    const walk = (roots: readonly number[]) => {
+      const pending = [...roots];
+      while (pending.length) {
+        const current = pending.shift()!;
+        for (const target of next[current]) {
+          if (layer.has(target)) continue;
+          layer.set(target, layer.get(current)! + 1);
+          pending.push(target);
+        }
+      }
+    };
+    const roots = members.filter((index) => !prev[index].length);
+    for (const root of roots.length ? roots : [members[0]]) layer.set(root, 0);
+    walk(roots.length ? roots : [members[0]]);
+    while (layer.size < members.length) {
+      const index = members.find((candidate) => !layer.has(candidate) && [...linked[candidate]].some((other) => layer.has(other)))!;
+      const before = prev[index].filter((other) => layer.has(other)).map((other) => layer.get(other)! + 1);
+      const after = next[index].filter((other) => layer.has(other)).map((other) => layer.get(other)! - 1);
+      layer.set(index, Math.max(0, before.length ? Math.max(...before) : Math.min(...after)));
+      walk([index]);
+    }
+    const layers: number[][] = [];
+    for (const index of members) (layers[layer.get(index)!] ??= []).push(index);
+    // 段の中の順：前の段でつながる要素の位置の平均（無ければ入力の順）。
+    const rank = new Map<number, number>();
+    layers.forEach((list, depth) => {
+      if (depth > 0) {
+        const score = (index: number) => {
+          const from = prev[index].filter((other) => rank.has(other) && layer.get(other) === depth - 1);
+          return from.length ? from.reduce((sum, other) => sum + rank.get(other)!, 0) / from.length : Number.POSITIVE_INFINITY;
+        };
+        list.sort((a, b) => score(a) - score(b) || a - b);
+      }
+      list.forEach((index, position) => rank.set(index, position));
+    });
+    const heights = layers.map((list) => (list ?? []).reduce((sum, index) => sum + items[index].box.height, 0) + CREATE_STACK_GAP * Math.max(0, (list ?? []).length - 1));
+    const tallest = Math.max(...heights);
+    let x = originX;
+    layers.forEach((list, depth) => {
+      if (!list) return;
+      let top = y + Math.round((tallest - heights[depth]) / 2);
+      for (const index of list) {
+        positions[index] = { x, y: top };
+        top += items[index].box.height + CREATE_STACK_GAP;
+      }
+      x += Math.max(...list.map((index) => items[index].box.width)) + CREATE_LAYER_GAP;
+    });
+    y += tallest + CREATE_BLOCK_GAP;
+  }
+  const loose = items.map((_, index) => index).filter((index) => !seen.has(index));
+  const grid = layoutBoxes(loose.map((index) => items[index].box), "grid", originX, y);
+  loose.forEach((index, position) => { positions[index] = grid[position]; });
+  return positions;
+}
 
 export function buildStructuredWhiteboard(
   input: StructuredCreateInput,
@@ -400,7 +546,7 @@ export function buildStructuredWhiteboard(
   const focusIds: string[] = [];
   const summaryLines: string[] = [];
 
-  // Place frames left-to-right (wrapping after 2 frames per row so boards stay balanced).
+  // 枠の中を並べてから、枠どうしを frameLayout（既定は 5 枠まで横一列、それより多ければ格子）で並べる。
   const frameEntries = [...frameRefs.values()];
   const framePlacedSizes: { entry: (typeof frameEntries)[number]; width: number; height: number; childPositions: { x: number; y: number }[] }[] = [];
   for (const entry of frameEntries) {
@@ -416,7 +562,10 @@ export function buildStructuredWhiteboard(
     framePlacedSizes.push({ entry, width, height, childPositions: relPositions });
   }
 
-  const frameOrigins = layoutBoxes(framePlacedSizes.map((f) => ({ width: f.width, height: f.height })), "grid", 80, 80);
+  const frameLayout: AiFrameLayout = input.frameLayout && (AI_FRAME_LAYOUTS as readonly string[]).includes(input.frameLayout)
+    ? input.frameLayout
+    : framePlacedSizes.length <= CREATE_ROW_FRAMES ? "row" : "grid";
+  const frameOrigins = placeCreatedFrames(framePlacedSizes, frameLayout, 80, 80);
   let maxBottom = 80;
   framePlacedSizes.forEach((fp, idx) => {
     const origin = frameOrigins[idx];
@@ -455,9 +604,8 @@ export function buildStructuredWhiteboard(
   });
 
   if (unframedItems.length) {
-    const startY = framePlacedSizes.length ? maxBottom + 72 : 80;
-    const layout: AiLayout = connections.length && unframedItems.length <= 6 ? "row" : "grid";
-    const positions = layoutBoxes(unframedItems.map((it) => it.box), layout, 80, startY);
+    const startY = framePlacedSizes.length ? maxBottom + CREATE_BLOCK_GAP : 80;
+    const positions = layoutUnframedItems(unframedItems, connections, 80, startY);
     unframedItems.forEach((it, idx) => {
       const pos = positions[idx];
       const fontSize = it.spec.type === "stickynote" ? 18 : 20;
