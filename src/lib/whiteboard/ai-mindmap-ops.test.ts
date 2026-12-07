@@ -159,12 +159,55 @@ describe("AI mind-map ops", () => {
       byId(board, locked.id).locked = true;
       expect(() => applyWhiteboardEdits(board, move, seq("l")), `${locked.type} ${locked.id}`).toThrow(/locked/);
     }
-    // 鍵の掛かった要素が枝の外（移る先・元の兄弟）なら動かせる。
+    // 鍵の掛かった要素が枝の外で、置き直しても動かないもの（中心の節）なら動かせる。
     const board = structuredClone(data);
-    byId(board, biology.id).locked = true;
-    byId(board, node(data, "Chemistry").id).locked = true;
+    const root = node(data, "Science");
+    byId(board, root.id).locked = true;
     const out = applyWhiteboardEdits(board, move, seq("m"));
     expect(markOf(byId(out.data, physics.id))!.parent).toBe(biology.id);
+    expect(elementBounds(byId(out.data, root.id))).toEqual(elementBounds(byId(board, root.id)));
+  });
+
+  it("does not re-lay out a mind map in a way that moves a locked topic, its text or connector outside the edited branch", async () => {
+    const data = await science();
+    const physics = node(data, "Physics");
+    const chemistry = node(data, "Chemistry");
+    const biology = node(data, "Biology");
+    const edgeTo = (id: string) => edges(data).find((edge) => (edge.customData as { notefableMindmap: { child: string } }).notefableMindmap.child === id)!;
+    const textOf = (id: string) => live(data).find((el) => el.containerId === id)!;
+    // 「Physics」を「Biology」の下へ移す・「Physics」に子を足す・「Physics」を消す・「Physics」の文字を長くする：どれも兄弟の「Chemistry」を
+    // 置き直しでずらす（鍵の掛かった要素は、置き直しでも動かさない）。
+    const edits: [string, Record<string, unknown>][] = [
+      ["move", { op: "move_mindmap_node", elementId: physics.id, parentId: biology.id }],
+      ["add child", { op: "add_mindmap_child", elementId: physics.id, text: "Optics" }],
+      ["add sibling", { op: "add_mindmap_sibling", elementId: physics.id, text: "Astronomy" }],
+      ["delete", { op: "delete_elements", elementIds: [physics.id] }],
+      ["relabel", { op: "update_element", elementId: physics.id, text: Array.from({ length: 30 }, (_, i) => `word${i}`).join(" ") }],
+    ];
+    for (const locked of [chemistry, textOf(chemistry.id), edgeTo(chemistry.id)]) {
+      const board = structuredClone(data);
+      byId(board, locked.id).locked = true;
+      for (const [label, op] of edits) {
+        let error: unknown = null;
+        let out: ReturnType<typeof applyWhiteboardEdits> | null = null;
+        try {
+          out = applyWhiteboardEdits(board, [op], seq("r"));
+        } catch (caught) {
+          error = caught;
+        }
+        if (out) {
+          // 置き直しで「Chemistry」が動かない編集なら通ってよい（そのときは鍵の掛かった要素がそのまま）。
+          expect(elementBounds(byId(out.data, locked.id)), `${label}: ${locked.type}`).toEqual(elementBounds(byId(board, locked.id)));
+          continue;
+        }
+        expect(error, `${label}: ${locked.type}`).toBeInstanceOf(WhiteboardEditError);
+        expect((error as Error).message, `${label}: ${locked.type}`).toMatch(new RegExp(`locked topic "${chemistry.id}"`));
+      }
+    }
+    // 少なくとも移動では「Chemistry」がずれるので、断る。
+    const board = structuredClone(data);
+    byId(board, chemistry.id).locked = true;
+    expect(() => applyWhiteboardEdits(board, [edits[0][1]], seq("x"))).toThrow(/Operation #1 \(move_mindmap_node\): .*locked topic/);
   });
 
   it(`stops a mind map at ${MAX_MINDMAP_NODES} topics when adding or moving a branch in from another map`, async () => {

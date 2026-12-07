@@ -84,6 +84,8 @@ const BLOCK_GAP = 48;
 const INLINE_DATA = /^\s*data:/i;
 const FILE_URL = /^\s*\/api\/pages\/files\?/i;
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+// 思考マップの置き直しで、鍵の掛かった要素について変わってはいけない値（位置・大きさ・線の形）。
+const LOCKED_GEOMETRY = ["x", "y", "width", "height", "angle", "points"] as const;
 
 export const AI_SHAPE_TYPES = ["rectangle", "ellipse", "diamond", "stickynote", "text"] as const;
 export type AiShapeType = (typeof AI_SHAPE_TYPES)[number];
@@ -975,11 +977,16 @@ function applyWhiteboardEditsAt(
   };
   // 思考マップの差分を当て、触れた木と roots の木を置き直し、線を節に結び付ける（エディターと同じ composeMindmapScene）。
   // 位置の変わる要素は前の箱を覚え（noteBefore）、新しい要素（足した節・線、畳みから戻した要素）は作ったものとして記録する。
-  const composeMindmap = (change: MindmapChange, roots: Iterable<string>) => {
+  // 置き直しで鍵の掛かった要素（節・節の文字・線）を動かす・大きさを変えるときは断る（by は「Operation #n (op)」、最後の置き直しは null）。
+  const composeMindmap = (change: MindmapChange, roots: Iterable<string>, by: string | null = null) => {
     const liveIds = new Set(elements.filter((el) => el.isDeleted !== true).map((el) => el.id));
+    let lockedMoved: SceneElement | null = null;
     const composed = composeMindmapScene(elements as unknown as SceneElement[], change, roots, {
       update: (el, values) => {
-        if (liveIds.has(el.id)) session.noteBefore(el as unknown as WhiteboardElement);
+        if (liveIds.has(el.id)) {
+          session.noteBefore(el as unknown as WhiteboardElement);
+          if (el.locked === true && !lockedMoved && LOCKED_GEOMETRY.some((key) => key in values && JSON.stringify(values[key]) !== JSON.stringify(el[key]))) lockedMoved = el;
+        }
         return { ...el, ...values, version: num(el.version, 1) + 1 };
       },
       // 線の下書きの start / end は、同じ下書きの中の図形にしか結び付かない（親の節は白板にある）。結び付きは置き直しが付ける。
@@ -989,6 +996,14 @@ function applyWhiteboardEditsAt(
         return rest;
       })) as unknown as SceneElement[],
     });
+    if (lockedMoved) {
+      // 節の文字・線は、その節（線なら子の節）で指す。
+      const moved = lockedMoved as SceneElement;
+      const owner = isBoundText(moved as unknown as WhiteboardElement) ? elements.find((el) => el.id === moved.containerId) ?? moved : moved;
+      const data = mindmapDataOf(owner.customData);
+      const topic = data?.role === "edge" ? data.child : owner.id;
+      throw new WhiteboardEditError(`${by ? `${by}: this` : "This"} edit re-lays out mind map ${quoteId(data?.tree ?? topic)}, which would move its locked topic ${quoteId(topic)} (or that topic's text or connector). Unlock it first, or leave that mind map as it is.`);
+    }
     if (!composed) return;
     elements = composed.elements as unknown as WhiteboardElement[];
     for (const el of elements) if (el.isDeleted !== true && !liveIds.has(el.id)) session.added(el);
@@ -2017,7 +2032,7 @@ function applyWhiteboardEditsAt(
       }
       const root = found.tree.root.id;
       rememberTree(root);
-      composeMindmap(change, [root]);
+      composeMindmap(change, [root], `Operation #${i + 1} (${name})`);
       keepTreeInFrame(root);
       session.relayoutRoots.add(root);
       registerRef(op.ref, id);
@@ -2085,7 +2100,7 @@ function applyWhiteboardEditsAt(
       for (const root of roots) rememberTree(root);
       const movedName = nodeName(found.node);
       const parentName = nodeName(target.node);
-      composeMindmap(change, roots);
+      composeMindmap(change, roots, `Operation #${i + 1} (${name})`);
       for (const root of roots) {
         keepTreeInFrame(root);
         session.relayoutRoots.add(root);
