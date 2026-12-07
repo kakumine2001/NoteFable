@@ -56,8 +56,7 @@ export function slidesModel(requested: unknown) {
   return { id, option: getModelOption(id, registry.options), upstream: upstreamModelFor(id, registry.options) };
 }
 
-// 1 回だけ非ストリームで要求する（検索もツールも使わない）。上流の失敗・時間切れ・途中で切れた返事・空の返事は null。
-export async function generateSlidesText({ model, instructions, input, userId, request, maxOutputTokens }: {
+type SlidesTextRequest = {
   model: ReturnType<typeof slidesModel>;
   instructions: string;
   input: string;
@@ -65,7 +64,13 @@ export async function generateSlidesText({ model, instructions, input, userId, r
   request: Request;
   // この用途の出力の上限。モデルの上限が小さければそちら。
   maxOutputTokens: number;
-}): Promise<string | null> {
+  // 待つ時間（既定は PAGE_TIMEOUT_MS）。読めなかった枚の書き直しは、関数の残り時間に合わせて短くする。
+  timeoutMs?: number;
+};
+
+// 1 回だけ非ストリームで要求する（検索もツールも使わない）。上流の失敗・時間切れ・空の返事は null。
+// 出力の上限で途中で切れた返事も返す（cutOff）：全部の返事は、切れる前の完全な枚を読める。
+export async function generateSlidesReply({ model, instructions, input, userId, request, maxOutputTokens, timeoutMs = PAGE_TIMEOUT_MS }: SlidesTextRequest): Promise<{ text: string; cutOff: boolean } | null> {
   try {
     const reply = await generateOneShotText({
       provider: model.option.provider,
@@ -74,16 +79,23 @@ export async function generateSlidesText({ model, instructions, input, userId, r
       instructions,
       input,
       userId,
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]),
       maxOutputTokens: Math.min(maxOutputTokens, model.option.tokenLimits?.maxOutputTokens || maxOutputTokens),
     });
-    if (reply.cutOff || !reply.text.trim()) {
+    if (!reply.text.trim()) {
       console.error("Slides generation stopped early", reply.cutOff ? "max output tokens" : "empty output");
       return null;
     }
-    return reply.text;
+    if (reply.cutOff) console.error("Slides generation stopped early", "max output tokens");
+    return { text: reply.text, cutOff: reply.cutOff };
   } catch (error) {
     console.error("Failed to generate slides", error instanceof Error ? error.message : error);
     return null;
   }
+}
+
+// 途中で切れた返事を使えない用途（大綱）：切れた返事も null。
+export async function generateSlidesText(request: SlidesTextRequest): Promise<string | null> {
+  const reply = await generateSlidesReply(request);
+  return reply && !reply.cutOff ? reply.text : null;
 }

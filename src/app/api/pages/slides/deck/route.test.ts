@@ -126,7 +126,7 @@ describe("POST /api/pages/slides/deck", () => {
 
   it.each([
     ["an upstream error", () => mocks.generate.mockRejectedValue(new Error("boom"))],
-    ["a reply cut off by the output limit", () => mocks.generate.mockResolvedValue({ text: REPLY, cutOff: true })],
+    ["a reply cut off by the output limit with too little left", () => mocks.generate.mockResolvedValue({ text: REPLY.slice(0, REPLY.indexOf("@@@SLIDE 暗反应") + 20), cutOff: true })],
     ["a reply without the end marker", () => mocks.generate.mockResolvedValue({ text: REPLY.replace("@@@END", ""), cutOff: false })],
     ["a reply with a slide missing", () => mocks.generate.mockResolvedValue({ text: "@@@SLIDE 光反应\n@@@BODY\nx\n@@@END", cutOff: false })],
   ])("refunds after %s", async (_name, arrange) => {
@@ -135,6 +135,55 @@ describe("POST /api/pages/slides/deck", () => {
     expect([response.status, (await response.json()).error]).toEqual([502, "Could not generate slides. Try again."]);
     expect(mocks.refund).toHaveBeenCalledWith(ticket);
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  describe("salvaging a long deck", () => {
+    const longOutline = { title: "Deck", slides: Array.from({ length: 5 }, (_, i) => ({ title: `Topic ${i + 1}`, points: [`point ${i + 1}`] })) };
+    const block = (i: number) => `@@@SLIDE Topic ${i}\n@@@BODY\n- body ${i}\n@@@NOTES\nnotes ${i}`;
+    const cutReply = `${[1, 2, 3, 4].map(block).join("\n")}\n@@@SLIDE Topic 5\n@@@BODY\n- half`;
+    const slideTexts = () => {
+      const slides = mocks.create.mock.calls[0][2].data.slides as { notes?: string; elements: { doc?: { content?: { content?: { content?: { text?: string }[] }[] }[] } }[] }[];
+      return slides.map((slide) => JSON.stringify(slide.elements));
+    };
+
+    it("keeps the complete slides of a cut-off reply and asks once more for the missing ones only", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      mocks.generate
+        .mockResolvedValueOnce({ text: cutReply, cutOff: true })
+        .mockResolvedValueOnce({ text: `${block(5)}\n@@@END`, cutOff: false });
+      const response = await post({ ...topicBody, outline: longOutline });
+      expect(response.status).toBe(201);
+      expect(await response.json()).not.toHaveProperty("partial");
+      expect(mocks.generate).toHaveBeenCalledTimes(2);
+      const retry = mocks.generate.mock.calls[1][0];
+      expect(retry.input).toContain("<outline>\n# Deck\n## Topic 5\n- point 5\n</outline>");
+      expect(retry.input).toContain("Number of slides: exactly 1.");
+      expect(slideTexts().slice(1).map((text) => /body (\d)/.exec(text)?.[1])).toEqual(["1", "2", "3", "4", "5"]);
+      const line = String(warn.mock.calls.find(([value]) => String(value).includes("deck_parse.salvaged"))?.[0]);
+      expect(JSON.parse(line)).toMatchObject({ evt: "deck_parse.salvaged", code: "cut_off", counts: { blocks: 4, outlineSlides: 5, missing: 1, extra: 0, repaired: 1, drafts: 0 } });
+      expect(line).not.toContain("Topic");
+      expect(mocks.refund).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it("saves the missing slides as outline drafts and says the deck is partial when the second try fails", async () => {
+      mocks.generate
+        .mockResolvedValueOnce({ text: cutReply, cutOff: true })
+        .mockRejectedValueOnce(new Error("busy"));
+      const response = await post({ ...topicBody, outline: longOutline });
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ partial: true });
+      expect(slideTexts()[5]).toContain("point 5");
+      expect(mocks.refund).not.toHaveBeenCalled();
+    });
+
+    it("drops an added cover block without a second request", async () => {
+      mocks.generate.mockResolvedValueOnce({ text: `@@@SLIDE Deck\n@@@BODY\nWelcome\n${[1, 2, 3, 4, 5].map(block).join("\n")}\n@@@END`, cutOff: false });
+      const response = await post({ ...topicBody, outline: longOutline });
+      expect(response.status).toBe(201);
+      expect(mocks.generate).toHaveBeenCalledTimes(1);
+      expect(slideTexts().slice(1).map((text) => /body (\d)/.exec(text)?.[1])).toEqual(["1", "2", "3", "4", "5"]);
+    });
   });
 
   it("logs why a reply could not be parsed with counts only, never the reply text", async () => {

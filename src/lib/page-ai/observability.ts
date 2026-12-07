@@ -3,7 +3,7 @@
 // ページの文字・タイトル・ツールの引数・エラーの文は決して入れない（既知の名前・番号・数だけ）。
 
 export type PageAiLogEvent = {
-  evt: "page_tool.rejected" | "page_tool.failed" | "deck_parse.failed";
+  evt: "page_tool.rejected" | "page_tool.failed" | "deck_parse.failed" | "deck_parse.salvaged";
   tool?: string;
   pageKind?: string;
   // 操作の種類はツールの定義にある名前のときだけ（モデルが書いた任意の文字は残さない）。

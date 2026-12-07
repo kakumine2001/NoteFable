@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
+import { PAGE_TIMEOUT_MS } from "@/lib/chat-page";
 import { validateCanvasPage } from "@/lib/canvas-document";
 import { readCanvasData } from "@/lib/canvas-store";
 import { msg } from "@/lib/i18n/translate";
@@ -14,9 +15,9 @@ import { logPageAiEvent } from "@/lib/page-ai/observability";
 import { aiRequestPageId, findRequestedPage, isDuplicateCreate } from "@/lib/page-ai/one-shot";
 import { prisma } from "@/lib/prisma";
 import { buildAiDeck, pendingSlideImageTasks } from "@/lib/slides/ai-build";
-import { deckInput, deckInstructions, deckReplyShape, parseDeckReply } from "@/lib/slides/ai-prompt";
-import { generateSlidesText, readSlidesMaterial, readSlidesRequest, SLIDES_FAILED, slidesModel } from "@/lib/slides/ai-server";
-import { parseOutline } from "@/lib/slides/ai-wizard";
+import { deckInput, deckInstructions, deckReplyShape, missingSlidesOutline, parseDeckReply } from "@/lib/slides/ai-prompt";
+import { generateSlidesReply, readSlidesMaterial, readSlidesRequest, SLIDES_FAILED, slidesModel } from "@/lib/slides/ai-server";
+import { parseOutline, type SlidesOutline } from "@/lib/slides/ai-wizard";
 import { normalizeDeck } from "@/lib/slides/model";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
 
@@ -26,6 +27,9 @@ export const maxDuration = 300;
 
 // 29 枚分の本文と演説者ノート（推論を含む）。モデルの上限がこれより小さければそちらに合わせる。
 const MAX_DECK_OUTPUT_TOKENS = 32_000;
+// 読めなかった枚だけをもう 1 回書いてもらうのは、関数の残り時間から保存の余裕を引いて、これ以上待てるときだけ。
+const REPAIR_MIN_MS = 45_000;
+const SAVE_MARGIN_MS = 30_000;
 
 function summary<T extends Record<string, unknown>>(page: T) {
   return pickPageSummary(page);
@@ -39,11 +43,12 @@ function placement(value: unknown): string | null | undefined {
 
 // 確かめた大綱から AI が全部のスライドを書き、1 つのスライドのページとして保存する（docs/architecture/slides.md の「AI 生成幻灯片」）。
 // body: { source, options, outline, model?, clientRequestId, groupId?, parentId? }
-// → 201 { page, partial? }（partial: 材料を上限で切った・枚数の上限で一部を落とした）
+// → 201 { page, partial? }（partial: 材料を上限で切った・枚数の上限で一部を落とした・返事から読めなかった枚を大綱の要点だけで埋めた）
 //   同じ clientRequestId で既に作ってあれば 200 { page }（生成も数え直しもしない）。
 // 作る場所は parentId、なければノート 1 つから作るときはそのノートの下、なければ groupId のプロジェクト、どれもなければ最上位。
 // 送信 1 回分（chat）として数え、作れなかったときは戻す。
 export async function POST(request: Request) {
+  const startedAt = Date.now();
   if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   const parsed = await readSlidesRequest(request);
   if (parsed instanceof Response) return parsed;
@@ -80,23 +85,54 @@ export async function POST(request: Request) {
     if (!usage.ok) return usageLimitResponse(usage, "chat");
     ticket = usage.ticket;
 
-    const reply = await generateSlidesText({
+    const writeSlides = (planned: SlidesOutline, timeoutMs?: number) => generateSlidesReply({
       model,
       instructions: deckInstructions(source.type, generateImages),
-      input: deckInput(material.text, outline, options, source.type, source.type === "notes" ? source.instructions : undefined),
+      input: deckInput(material.text, planned, options, source.type, source.type === "notes" ? source.instructions : undefined),
       userId: user.id,
       request,
       maxOutputTokens: MAX_DECK_OUTPUT_TOKENS,
+      ...(timeoutMs ? { timeoutMs } : {}),
     });
-    const slides = reply === null ? null : parseDeckReply(reply, outline, { generateImages });
-    if (!slides) {
+    const reply = await writeSlides(outline);
+    // 大綱に合わせて読む（表紙などの余りは捨て、切れた返事は完全な枚だけを使う）。読めた枚が 6 割未満なら失敗。
+    const parsed = reply === null ? null : parseDeckReply(reply.text, outline, { generateImages });
+    if (!parsed) {
       // 返答の形が崩れた：モデル・長さ・印の数だけを残す（返答の文字は残さない）。
       if (reply !== null) {
-        const shape = deckReplyShape(reply);
-        logPageAiEvent({ evt: "deck_parse.failed", model: model.id, code: shape.ended ? "too_few_slides" : "no_end_marker", counts: { replyChars: reply.length, slides: shape.slides, outlineSlides: outline.slides.length } });
+        const shape = deckReplyShape(reply.text);
+        logPageAiEvent({ evt: "deck_parse.failed", model: model.id, code: reply.cutOff ? "cut_off" : shape.ended ? "too_few_slides" : "no_end_marker", counts: { replyChars: reply.text.length, slides: shape.slides, outlineSlides: outline.slides.length } });
       }
       await refundUsage(ticket);
       return NextResponse.json({ error: SLIDES_FAILED }, { status: 502 });
+    }
+
+    // 読めなかった枚だけを、時間が残っていればもう 1 回書いてもらう。書けなかった枚は大綱の要点だけの下書きのまま（partial）。
+    const slides = [...parsed.slides];
+    let repaired = 0;
+    if (parsed.missing.length) {
+      const timeoutMs = Math.min(PAGE_TIMEOUT_MS, maxDuration * 1000 - (Date.now() - startedAt) - SAVE_MARGIN_MS);
+      if (timeoutMs >= REPAIR_MIN_MS) {
+        const missingOutline = missingSlidesOutline(outline, parsed.missing);
+        const retry = await writeSlides(missingOutline, timeoutMs);
+        const fixed = retry === null ? null : parseDeckReply(retry.text, missingOutline, { generateImages });
+        if (fixed) {
+          const stillMissing = new Set(fixed.missing);
+          parsed.missing.forEach((index, k) => {
+            if (stillMissing.has(k)) return;
+            slides[index] = fixed.slides[k];
+            repaired += 1;
+          });
+        }
+      }
+    }
+    const drafts = parsed.missing.length - repaired;
+    if (parsed.missing.length || parsed.extra || !parsed.ended) {
+      logPageAiEvent({
+        evt: "deck_parse.salvaged", model: model.id,
+        code: !parsed.ended ? (reply?.cutOff ? "cut_off" : "no_end_marker") : parsed.missing.length ? "missing_slides" : "extra_blocks",
+        counts: { replyChars: reply?.text.length ?? 0, blocks: parsed.blocks, outlineSlides: outline.slides.length, missing: parsed.missing.length, extra: parsed.extra, repaired, drafts },
+      });
     }
 
     const { deck, truncatedSlides } = buildAiDeck({ title: outline.title, slides, theme: options.theme });
@@ -122,7 +158,7 @@ export async function POST(request: Request) {
     scheduleNoteEmbeddingSync(user.id, [page.id]);
     return NextResponse.json({
       page: summary(page),
-      ...(material.truncated || truncatedSlides ? { partial: true } : {}),
+      ...(material.truncated || truncatedSlides || drafts ? { partial: true } : {}),
       ...(imageTasks.length ? { imageTasks } : {}),
     }, { status: 201 });
   } catch (error) {
