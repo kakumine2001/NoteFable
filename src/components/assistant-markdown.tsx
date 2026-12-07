@@ -26,6 +26,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components, type Options } fro
 import remarkGfm from "remark-gfm";
 import { hasDollarMath, prepareMath } from "@/lib/math-markdown";
 import { writeClipboardText } from "@/lib/clipboard";
+import { isAllowedAnswerImageUrl } from "@/lib/answer-image-guard";
 import { useT } from "@/components/i18n-provider";
 
 const highlightLanguages = [
@@ -241,6 +242,17 @@ const markdownComponents: Components = {
     if (typeof props.href === "string" && /^(page|date):/.test(props.href)) return <span className="markdown-mention">{props.children}</span>;
 
     return <a {...props} target="_blank" rel="noreferrer" />;
+  },
+  // 画像は、このサイトの /api/ と data:・blob: のものだけ読み込む。ほかのサイトの画像は表示しただけで URL が送られるので、
+  // 押したときだけ開くリンクにする（回答の本文に私的な内容を入れた URL を書かせる攻撃を防ぐ。サーバーの answer-image-guard.ts と同じ規則）。
+  img: ({ node, src, alt, ...props }) => {
+    void node;
+    if (typeof src === "string" && isAllowedAnswerImageUrl(src)) {
+      // eslint-disable-next-line @next/next/no-img-element -- 回答の Markdown の画像。大きさが分からないので next/image は使えない
+      return <img src={src} alt={alt ?? ""} {...props} />;
+    }
+    if (typeof src !== "string" || !src) return alt ? <span>{alt}</span> : null;
+    return <a href={src} target="_blank" rel="noreferrer">{alt || src}</a>;
   },
   pre: ({ node, children }) => {
     void node;
