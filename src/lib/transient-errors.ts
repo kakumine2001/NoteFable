@@ -24,6 +24,21 @@ const PG_CONNECTION_MESSAGES = new Set([
   "Client has encountered a connection error and is not queryable",
 ]);
 
+// P2028（トランザクションの API の失敗）のうち、始められなかった（接続を待つ上限 maxWait を過ぎた）もの。
+// 何も実行していないので送り直せる。ほかの P2028（期限切れ・見つからない・閉じたあと）は送り直さない。
+// 文は Prisma の決まった文で、問い合わせの値を含まない。
+const TRANSACTION_START_TIMEOUT = "Unable to start a transaction in the given time.";
+// Prisma は要求の失敗の文の頭に「Invalid `prisma.message.create()` invocation:」（と呼び出し位置・コードの抜粋）を付ける。元の文は最後の行。
+const PRISMA_INVOCATION_HEADER = /^Invalid `[^`\n]+` invocation(?::| in\n)/;
+// 色付けの制御文字（errorFormat が pretty のとき）。
+const ANSI_ESCAPES = /\u001b\[[\d;]*m/g;
+
+// pg の決まった文と比べる文。Prisma が頭に付けた呼び出しの説明は外し、最後の行（元の文）だけにする。
+function pgMessageOf(message: string) {
+  const plain = message.replace(ANSI_ESCAPES, "").trim();
+  return PRISMA_INVOCATION_HEADER.test(plain) ? plain.slice(plain.lastIndexOf("\n") + 1).trim() : plain;
+}
+
 // 例外の文の見方。any＝従来の言い回しの一致、pg＝pg / pg-pool の決まった文との全文一致だけ、none＝文を見ない。
 type MessageRule = "any" | "pg" | "none";
 const RULE_ORDER: MessageRule[] = ["any", "pg", "none"];
@@ -62,6 +77,7 @@ function check(error: unknown, depth: number, outerRule: MessageRule): boolean {
   const value = error as { name?: unknown; code?: unknown; errorCode?: unknown; message?: unknown; cause?: unknown; meta?: unknown; clientVersion?: unknown };
   const code = typeof value.code === "string" ? value.code : undefined;
   if (code && (TRANSIENT_PRISMA_CODES.has(code) || TRANSIENT_SQL_STATES.has(code) || TRANSIENT_NETWORK_CODES.has(code))) return true;
+  if (code === "P2028" && typeof value.message === "string" && value.message.replace(ANSI_ESCAPES, "").trimEnd().endsWith(TRANSACTION_START_TIMEOUT)) return true;
   // PrismaClientInitializationError はコードを errorCode に持つ。
   if (typeof value.errorCode === "string" && TRANSIENT_PRISMA_CODES.has(value.errorCode)) return true;
   const meta = value.meta && typeof value.meta === "object" ? value.meta as { driverAdapterError?: unknown } : undefined;
@@ -69,8 +85,7 @@ function check(error: unknown, depth: number, outerRule: MessageRule): boolean {
   const ownRule = messageRuleOf(typeof value.name === "string" ? value.name : "", code, value.clientVersion);
   const rule = RULE_ORDER[Math.max(RULE_ORDER.indexOf(outerRule), RULE_ORDER.indexOf(ownRule))];
   if (rule !== "none" && typeof value.message === "string") {
-    const message = value.message.trim();
-    if (rule === "pg" ? PG_CONNECTION_MESSAGES.has(message) : TRANSIENT_MESSAGE.test(message)) return true;
+    if (rule === "pg" ? PG_CONNECTION_MESSAGES.has(pgMessageOf(value.message)) : TRANSIENT_MESSAGE.test(value.message.trim())) return true;
   }
   return check(value.cause, depth + 1, rule);
 }
