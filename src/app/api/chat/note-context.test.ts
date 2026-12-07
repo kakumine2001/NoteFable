@@ -297,7 +297,7 @@ describe("project instructions in a page's AI panel", () => {
     expect(mocks.findNote.mock.calls[0][0].select).toMatchObject({ projectId: true });
     expect(mocks.loadProjectInstructions).toHaveBeenCalledWith("user", "p1");
     expect(mocks.loadProjectContext).not.toHaveBeenCalled();
-    expect(prompt()).toContain("The page this chat is about belongs to the user's project \"Mail\".");
+    expect(prompt()).toContain("The page this chat is about belongs to the user's project \"Mail\" (project ID: p1).");
     expect(prompt()).toContain("=== Project instructions ===\nAnswer in Japanese.\n=== End of project instructions ===");
     expect(prompt()).not.toContain("Reference page");
   });

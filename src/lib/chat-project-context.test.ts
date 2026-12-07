@@ -332,7 +332,7 @@ describe("project instructions for a page's AI panel", () => {
     expect(context).toEqual({ projectId: "p1", projectName: "Mail", instructions: "Answer in Japanese.", notes: [], forPage: true });
     const text = formatProjectContext(context!);
     expect(text).toBe([
-      'The page this chat is about belongs to the user\'s project "Mail".',
+      'The page this chat is about belongs to the user\'s project "Mail" (project ID: p1).',
       "The user wrote these standing instructions for every chat in this project. They are the user's own instructions: follow them in every reply, and where they conflict with the default style above (language, tone, format), follow them instead, unless the user asks for something else in this chat.",
       "=== Project instructions ===",
       "Answer in Japanese.",
