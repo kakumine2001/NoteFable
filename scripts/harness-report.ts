@@ -2,14 +2,35 @@
 // 既存の暗黙フィードバック（提案の適用・破棄・取消、回答の失敗率、通報件数）を
 // 本文列を一切読まずに集計する読み取り専用レポートスクリプト。
 //
-// 安全要件:
-//   1. 必ず PostgreSQL の読み取り専用ロール（SELECT のみ許可）の DATABASE_URL を使用すること。
+// 安全要件・ロール準備:
+//   1. 必ず PostgreSQL の読み取り専用ロール（default_transaction_read_only = on）の DATABASE_URL を使用すること。
+//      最小権限ロールの作成手順（Neon / PostgreSQL 18、schema: notefable）は docs/architecture/deployment.md を参照。
+//      概要:
+//        CREATE ROLE harness_report LOGIN PASSWORD '...';
+//        ALTER ROLE harness_report SET default_transaction_read_only = on;
+//        ALTER ROLE harness_report SET timezone = 'UTC';
+//        GRANT USAGE ON SCHEMA notefable TO harness_report;
+//        GRANT SELECT ("id","messageId","kind","status","pageKind","autoApplied","createdAt") ON "notefable"."NoteProposal" TO harness_report;
+//        GRANT SELECT ("id","messageId") ON "notefable"."Attachment" TO harness_report;
+//        -- 注: Message.activity には思考要約・検索語が含まれるため、厳格に本文・メタデータを隔離したい場合は
+//        --     (id, role, model, active, createdAt, failed) だけを返すビュー経由での権限付与を推奨。
+//        --     本スクリプトを直接実行する場合は content / providerContext を除いた列のみ GRANT する:
+//        GRANT SELECT ("id","role","model","active","createdAt","activity") ON "notefable"."Message" TO harness_report;
 //   2. 環境変数 HARNESS_REPORT_READONLY=1 を明示的に指定しない限り実行を拒否する。
-//   3. トランザクション内でも SET TRANSACTION READ ONLY を設定し、書き込みを二重に防ぐ。
+//   3. トランザクション内でも SET TRANSACTION READ ONLY / SET LOCAL TIME ZONE 'UTC' /
+//      SET LOCAL statement_timeout = '55s' を先頭で実行し、書き込み・タイムゾーンずれ・長時間占有を防ぐ。
+//
+// 集計上の注意:
+//   - 回答失敗率はプロジェクト不変条件に従い Message.active = true のみ対象とするため、
+//     ユーザーが再生成・編集して置き換えた失敗回答は含まれず低めに偏る。
+//   - クライアント切断も kind = 'failure' ステップとして保存されるため、ネットワーク切断分も含まれる。
+//   - 画像生成回答（Attachment を持つ ASSISTANT 行）はチャット失敗率の分母から除外する。
+//   - AnswerReport テーブルは現状存在しない（通報はメール送信のみ）。UsageCounter(kind='report') は
+//     ゲスト二重計上・5 種別混在・7 日保持のため誤解を招くので集計しない。
 //
 // 使い方:
-//   HARNESS_REPORT_READONLY=1 DATABASE_URL="postgresql://readonly_role:..." npx tsx scripts/harness-report.ts
-//   HARNESS_REPORT_READONLY=1 DATABASE_URL="postgresql://readonly_role:..." npx tsx scripts/harness-report.ts --weeks 8 --json
+//   HARNESS_REPORT_READONLY=1 DATABASE_URL="postgresql://harness_report:..." npx tsx scripts/harness-report.ts
+//   HARNESS_REPORT_READONLY=1 DATABASE_URL="postgresql://harness_report:..." npx tsx scripts/harness-report.ts --weeks 8 --json
 
 import { pathToFileURL } from "node:url";
 import { Prisma } from "@/generated/prisma/client";
@@ -19,7 +40,30 @@ const SAFE_SCHEMA = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const PENDING_STALE_DAYS = 7;
 const ANSWER_REPORT_TABLE = "AnswerReport";
 
+// レポート集計用の明示的トランザクション設定（Prisma 既定の 5s/2s では全期間集計やコールドスタートで切れやすいため）。
+export const REPORT_TX_MAX_WAIT_MS = 10_000;
+export const REPORT_TX_TIMEOUT_MS = 60_000;
+export const REPORT_STATEMENT_TIMEOUT = "55s";
+
+export const ANSWER_FAILURE_CAVEAT =
+  "Filtered to Message.active = true (project invariant): failures superseded by Regenerate/Edit are excluded, biasing rates low. Client disconnects also record kind='failure'. Image-generation answers (with Attachment) are excluded.";
+
+export const ABSENT_ANSWER_REPORT_NOTE =
+  "AnswerReport table not present (reports are emailed only; UsageCounter mixes all report kinds, double-counts guests, and keeps ~7 days, so no fallback counter is reported).";
+
 export type RawQueryFn = <T>(query: Prisma.Sql) => Promise<T>;
+
+export type ReadOnlyTx = {
+  $executeRaw: (query: Prisma.Sql) => Promise<unknown>;
+  $queryRaw: RawQueryFn;
+};
+
+export type ReadOnlyTransactionClient = {
+  $transaction: <T>(
+    fn: (tx: ReadOnlyTx) => Promise<T>,
+    options?: { maxWait?: number; timeout?: number },
+  ) => Promise<T>;
+};
 
 export type ProposalBucketRow = {
   isoWeek: string;
@@ -27,7 +71,9 @@ export type ProposalBucketRow = {
   pageKind: PageKind | string;
   proposalKind: "EDIT" | "CREATE" | string;
   created: number;
-  applied: number;
+  userApplied: number;
+  autoApplied: number;
+  stillApplied: number;
   discarded: number;
   undone: number;
   autoAppliedThenUndone: number;
@@ -42,8 +88,14 @@ export type AnswerFailureWeekRow = {
 };
 
 export type ProposalBucketSummary = ProposalBucketRow & {
-  applyRate: number;
+  // 手動承認対象（created - autoApplied）に対するユーザー承認率・破棄率。
+  userApplyRate: number;
   discardRate: number;
+  // 手動承認後に取り消された率（(undone - autoAppliedThenUndone) / userApplied）。
+  userUndoRate: number;
+  // 自動適用後に取り消された率（autoAppliedThenUndone / autoApplied）。
+  autoUndoRate: number;
+  // 適用全体（userApplied + autoApplied）に対する取消率。
   undoRate: number;
 };
 
@@ -57,7 +109,9 @@ export type ModelFailureSummary = {
 export type HarnessFeedbackReport = {
   generatedAt: string;
   since: string | null;
+  weeksRequested: number | null;
   pendingCutoff: string;
+  answerFailureCaveat: string;
   proposals: ProposalBucketSummary[];
   answerFailuresByModel: ModelFailureSummary[];
   answerFailuresByWeekModel: (AnswerFailureWeekRow & { failureRate: number })[];
@@ -65,7 +119,7 @@ export type HarnessFeedbackReport = {
     tableName: string;
     tableExists: boolean;
     count: number | null;
-    usageCounterReportTotal: number;
+    note?: string;
   };
 };
 
@@ -83,6 +137,18 @@ function safeSchemaIdent(schema: string): string {
 
 function tableSql(schema: string, table: string): Prisma.Sql {
   return Prisma.raw(`"${safeSchemaIdent(schema)}"."${table}"`);
+}
+
+// --weeks N の開始日時を ISO 週の境界（UTC 月曜 00:00:00）へ揃え、最古の週が途中欠けにならないようにする。
+export function computeAlignedSince(now: Date, weeks: number): Date {
+  const utcDay = now.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+  const daysSinceMonday = (utcDay + 6) % 7;
+  const currentMondayUtcMs = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() - daysSinceMonday,
+  );
+  return new Date(currentMondayUtcMs - (weeks - 1) * 7 * 24 * 60 * 60 * 1000);
 }
 
 // 必須ガード：HARNESS_REPORT_READONLY=1 と読み取り専用ロールの前提を満たさない実行を拒否する。
@@ -121,22 +187,28 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
 
 // ISO 週 × Message.model × pageKind × proposalKind ごとの提案集計 SQL。
 // NoteProposal.payload や Message.content などの本文列は一切参照しない。
+// createdAt は UTC 壁時計を格納した timestamp without time zone なので、
+// to_char(p."createdAt", ...) を直接呼びセッションの TimeZone に依存させない。
 export function buildProposalMetricsSql(schema: string, opts: { pendingCutoff: Date; since: Date | null }): Prisma.Sql {
   const proposalTable = tableSql(schema, "NoteProposal");
   const messageTable = tableSql(schema, "Message");
-  const sinceClause = opts.since ? Prisma.sql`WHERE p."createdAt" >= ${opts.since}` : Prisma.empty;
+  const sinceClause = opts.since
+    ? Prisma.sql`WHERE p."createdAt" >= (${opts.since}::timestamptz AT TIME ZONE 'UTC')`
+    : Prisma.empty;
   return Prisma.sql`
     SELECT
-      to_char(p."createdAt" AT TIME ZONE 'UTC', 'IYYY-"W"IW') AS "isoWeek",
+      to_char(p."createdAt", 'IYYY-"W"IW') AS "isoWeek",
       COALESCE(m."model", '(unknown)') AS "model",
       p."pageKind"::text AS "pageKind",
       p."kind"::text AS "proposalKind",
       COUNT(*)::int AS "created",
-      COUNT(*) FILTER (WHERE p."status" = 'APPLIED')::int AS "applied",
+      COUNT(*) FILTER (WHERE p."status" IN ('APPLIED', 'UNDONE') AND p."autoApplied" = false)::int AS "userApplied",
+      COUNT(*) FILTER (WHERE p."autoApplied" = true)::int AS "autoApplied",
+      COUNT(*) FILTER (WHERE p."status" = 'APPLIED')::int AS "stillApplied",
       COUNT(*) FILTER (WHERE p."status" = 'DISCARDED')::int AS "discarded",
       COUNT(*) FILTER (WHERE p."status" = 'UNDONE')::int AS "undone",
       COUNT(*) FILTER (WHERE p."status" = 'UNDONE' AND p."autoApplied" = true)::int AS "autoAppliedThenUndone",
-      COUNT(*) FILTER (WHERE p."status" = 'PENDING' AND p."createdAt" < ${opts.pendingCutoff})::int AS "pendingOver7Days"
+      COUNT(*) FILTER (WHERE p."status" = 'PENDING' AND p."createdAt" < (${opts.pendingCutoff}::timestamptz AT TIME ZONE 'UTC'))::int AS "pendingOver7Days"
     FROM ${proposalTable} p
     LEFT JOIN ${messageTable} m ON m."id" = p."messageId"
     ${sinceClause}
@@ -145,30 +217,48 @@ export function buildProposalMetricsSql(schema: string, opts: { pendingCutoff: D
   `;
 }
 
-// モデル別の回答失敗率 SQL。Message.content は一切読まず、Message.activity の JSON 配列から
-// kind = 'failure' マーカーの有無だけを DB 側で数える（テキストや detail は返さない）。
-// AGENTS.md の不変条件に従い active = true のアシスタント回答を対象にする。
+// モデル別の回答失敗率 SQL。Message.content は一切読まず、Message.activity の JSON 配列を
+// LATERAL で 1 回だけ jsonb 化し、kind = 'failure' マーカーの有無だけを DB 側で数える（テキストは返さない）。
+// AGENTS.md の不変条件に従い active = true を維持（再生成で隠れた失敗が抜ける偏りは出力とドキュメントに明記）。
+// 画像生成ルートが同じモデル名で保存する ASSISTANT 行（Attachment 付き）は分母から除外する。
 export function buildAnswerFailureSql(schema: string, opts: { since: Date | null }): Prisma.Sql {
   const messageTable = tableSql(schema, "Message");
-  const sinceClause = opts.since ? Prisma.sql`AND m."createdAt" >= ${opts.since}` : Prisma.empty;
+  const attachmentTable = tableSql(schema, "Attachment");
+  const sinceClause = opts.since
+    ? Prisma.sql`AND m."createdAt" >= (${opts.since}::timestamptz AT TIME ZONE 'UTC')`
+    : Prisma.empty;
   return Prisma.sql`
     SELECT
-      to_char(m."createdAt" AT TIME ZONE 'UTC', 'IYYY-"W"IW') AS "isoWeek",
+      to_char(m."createdAt", 'IYYY-"W"IW') AS "isoWeek",
       COALESCE(m."model", '(unknown)') AS "model",
       COUNT(*)::int AS "totalAnswers",
-      COUNT(*) FILTER (
-        WHERE m."activity" IS NOT NULL
-          AND pg_input_is_valid(m."activity", 'jsonb')
-          AND jsonb_typeof(m."activity"::jsonb) = 'array'
-          AND EXISTS (
-            SELECT 1
-            FROM jsonb_array_elements(m."activity"::jsonb) AS step
-            WHERE step->>'kind' = 'failure'
-          )
-      )::int AS "failedAnswers"
+      COUNT(*) FILTER (WHERE parsed."hasFailure")::int AS "failedAnswers"
     FROM ${messageTable} m
+    LEFT JOIN LATERAL (
+      SELECT
+        CASE
+          WHEN m."activity" IS NOT NULL AND pg_input_is_valid(m."activity", 'jsonb') THEN m."activity"::jsonb
+          ELSE NULL
+        END AS "steps"
+    ) act ON true
+    LEFT JOIN LATERAL (
+      SELECT (
+        act."steps" IS NOT NULL
+        AND jsonb_typeof(act."steps") = 'array'
+        AND EXISTS (
+          SELECT 1
+          FROM jsonb_array_elements(act."steps") AS step
+          WHERE step->>'kind' = 'failure'
+        )
+      ) AS "hasFailure"
+    ) parsed ON true
     WHERE m."role" = 'ASSISTANT'
       AND m."active" = true
+      AND NOT EXISTS (
+        SELECT 1
+        FROM ${attachmentTable} a
+        WHERE a."messageId" = m."id"
+      )
       ${sinceClause}
     GROUP BY 1, 2
     ORDER BY 1 DESC, 2 ASC
@@ -192,18 +282,6 @@ export function buildAnswerReportCountSql(schema: string): Prisma.Sql {
   return Prisma.sql`SELECT COUNT(*)::int AS "count" FROM ${reportTable}`;
 }
 
-// 通報は現状メール送信のみで DB テーブルを持たないため、レート制限用の UsageCounter (kind = 'report') の合計も併記する。
-export function buildUsageCounterReportsSql(schema: string, opts: { since: Date | null }): Prisma.Sql {
-  const usageTable = tableSql(schema, "UsageCounter");
-  const sinceClause = opts.since ? Prisma.sql`AND u."day" >= (${opts.since} AT TIME ZONE 'UTC')::date` : Prisma.empty;
-  return Prisma.sql`
-    SELECT COALESCE(SUM(u."count"), 0)::int AS "count"
-    FROM ${usageTable} u
-    WHERE u."kind" = 'report'
-      ${sinceClause}
-  `;
-}
-
 function roundRate(numerator: number, denominator: number): number {
   if (denominator <= 0) return 0;
   return Math.round((numerator / denominator) * 10000) / 10000;
@@ -213,12 +291,12 @@ function roundRate(numerator: number, denominator: number): number {
 export function aggregateFeedbackData(input: {
   now: Date;
   since: Date | null;
+  weeksRequested?: number | null;
   pendingCutoff: Date;
   proposalRows: readonly ProposalBucketRow[];
   failureRows: readonly AnswerFailureWeekRow[];
   answerReportTableExists: boolean;
   answerReportCount: number | null;
-  usageCounterReportTotal: number;
 }): HarnessFeedbackReport {
   const proposals: ProposalBucketSummary[] = [...input.proposalRows]
     .map((row) => ({
@@ -227,7 +305,9 @@ export function aggregateFeedbackData(input: {
       pageKind: row.pageKind,
       proposalKind: row.proposalKind,
       created: Number(row.created) || 0,
-      applied: Number(row.applied) || 0,
+      userApplied: Number(row.userApplied) || 0,
+      autoApplied: Number(row.autoApplied) || 0,
+      stillApplied: Number(row.stillApplied) || 0,
       discarded: Number(row.discarded) || 0,
       undone: Number(row.undone) || 0,
       autoAppliedThenUndone: Number(row.autoAppliedThenUndone) || 0,
@@ -239,12 +319,18 @@ export function aggregateFeedbackData(input: {
       || a.pageKind.localeCompare(b.pageKind)
       || a.proposalKind.localeCompare(b.proposalKind),
     )
-    .map((row) => ({
-      ...row,
-      applyRate: roundRate(row.applied, row.created),
-      discardRate: roundRate(row.discarded, row.created),
-      undoRate: roundRate(row.undone, row.applied + row.undone),
-    }));
+    .map((row) => {
+      const userCandidates = Math.max(0, row.created - row.autoApplied);
+      const userUndone = Math.max(0, row.undone - row.autoAppliedThenUndone);
+      return {
+        ...row,
+        userApplyRate: roundRate(row.userApplied, userCandidates),
+        discardRate: roundRate(row.discarded, userCandidates),
+        userUndoRate: roundRate(userUndone, row.userApplied),
+        autoUndoRate: roundRate(row.autoAppliedThenUndone, row.autoApplied),
+        undoRate: roundRate(row.undone, row.userApplied + row.autoApplied),
+      };
+    });
 
   const answerFailuresByWeekModel = [...input.failureRows]
     .map((row) => {
@@ -279,16 +365,24 @@ export function aggregateFeedbackData(input: {
   return {
     generatedAt: input.now.toISOString(),
     since: input.since ? input.since.toISOString() : null,
+    weeksRequested: input.weeksRequested ?? null,
     pendingCutoff: input.pendingCutoff.toISOString(),
+    answerFailureCaveat: ANSWER_FAILURE_CAVEAT,
     proposals,
     answerFailuresByModel,
     answerFailuresByWeekModel,
-    answerReports: {
-      tableName: ANSWER_REPORT_TABLE,
-      tableExists: input.answerReportTableExists,
-      count: input.answerReportTableExists ? (input.answerReportCount ?? 0) : null,
-      usageCounterReportTotal: Number(input.usageCounterReportTotal) || 0,
-    },
+    answerReports: input.answerReportTableExists
+      ? {
+          tableName: ANSWER_REPORT_TABLE,
+          tableExists: true,
+          count: input.answerReportCount ?? 0,
+        }
+      : {
+          tableName: ANSWER_REPORT_TABLE,
+          tableExists: false,
+          count: null,
+          note: ABSENT_ANSWER_REPORT_NOTE,
+        },
   };
 }
 
@@ -300,7 +394,7 @@ export async function collectHarnessReport(
   const schema = safeSchemaIdent(opts.schema ?? "notefable");
   const now = opts.now ?? new Date();
   const pendingCutoff = new Date(now.getTime() - PENDING_STALE_DAYS * 24 * 60 * 60 * 1000);
-  const since = opts.weeks ? new Date(now.getTime() - opts.weeks * 7 * 24 * 60 * 60 * 1000) : null;
+  const since = opts.weeks ? computeAlignedSince(now, opts.weeks) : null;
 
   const proposalRows = await queryRaw<ProposalBucketRow[]>(buildProposalMetricsSql(schema, { pendingCutoff, since }));
   const failureRows = await queryRaw<AnswerFailureWeekRow[]>(buildAnswerFailureSql(schema, { since }));
@@ -309,19 +403,33 @@ export async function collectHarnessReport(
   const answerReportCount = answerReportTableExists
     ? Number((await queryRaw<{ count: number }[]>(buildAnswerReportCountSql(schema)))[0]?.count ?? 0)
     : null;
-  const usageRows = await queryRaw<{ count: number }[]>(buildUsageCounterReportsSql(schema, { since }));
-  const usageCounterReportTotal = Number(usageRows[0]?.count ?? 0);
 
   return aggregateFeedbackData({
     now,
     since,
+    weeksRequested: opts.weeks ?? null,
     pendingCutoff,
     proposalRows,
     failureRows,
     answerReportTableExists,
     answerReportCount,
-    usageCounterReportTotal,
   });
+}
+
+// 読み取り専用トランザクション内でレポートを実行する（単体テストで実行順とタイムアウト設定を検証可能にする）。
+export async function runReadOnlyReport(
+  client: ReadOnlyTransactionClient,
+  opts: { schema?: string; now?: Date; weeks?: number | null } = {},
+): Promise<HarnessFeedbackReport> {
+  return client.$transaction(
+    async (tx) => {
+      await tx.$executeRaw(Prisma.sql`SET TRANSACTION READ ONLY`);
+      await tx.$executeRaw(Prisma.sql`SET LOCAL TIME ZONE 'UTC'`);
+      await tx.$executeRaw(Prisma.sql`SET LOCAL statement_timeout = ${Prisma.raw(`'${REPORT_STATEMENT_TIMEOUT}'`)}`);
+      return collectHarnessReport((sql) => tx.$queryRaw(sql), opts);
+    },
+    { maxWait: REPORT_TX_MAX_WAIT_MS, timeout: REPORT_TX_TIMEOUT_MS },
+  );
 }
 
 function pct(rate: number): string {
@@ -339,11 +447,15 @@ function renderTable(headers: readonly string[], rows: readonly (readonly string
 }
 
 export function formatHarnessReportTable(report: HarnessFeedbackReport): string {
+  const windowLabel = report.since
+    ? `since ${report.since}${report.weeksRequested ? ` (ISO-week aligned, ${report.weeksRequested}w)` : ""}`
+    : "all time";
   const lines: string[] = [
     `NoteFable Harness Implicit Feedback Report (${report.generatedAt})`,
-    `Window: ${report.since ? `since ${report.since}` : "all time"} | Pending > 7d cutoff: ${report.pendingCutoff}`,
+    `Window: ${windowLabel} | Pending > 7d cutoff: ${report.pendingCutoff}`,
     "",
     "=== Proposals (ISO Week x Model x PageKind x ProposalKind) ===",
+    "Note: UserApply% = userApplied / (created - autoApplied); AutoUndo% = autoAppliedThenUndone / autoApplied.",
   ];
 
   if (!report.proposals.length) {
@@ -351,25 +463,35 @@ export function formatHarnessReportTable(report: HarnessFeedbackReport): string 
   } else {
     lines.push(
       renderTable(
-        ["Week", "Model", "Page", "Kind", "Created", "Applied", "Discarded", "Undone", "Auto->Undone", "Pending>7d", "Apply%"],
+        [
+          "Week", "Model", "Page", "Kind", "Created", "UserApplied", "AutoApplied",
+          "StillApplied", "Discarded", "Undone", "Auto->Undone", "Pending>7d", "UserApply%", "AutoUndo%",
+        ],
         report.proposals.map((r) => [
           r.isoWeek,
           r.model,
           r.pageKind,
           r.proposalKind,
           String(r.created),
-          String(r.applied),
+          String(r.userApplied),
+          String(r.autoApplied),
+          String(r.stillApplied),
           String(r.discarded),
           String(r.undone),
           String(r.autoAppliedThenUndone),
           String(r.pendingOver7Days),
-          pct(r.applyRate),
+          pct(r.userApplyRate),
+          r.autoApplied > 0 ? pct(r.autoUndoRate) : "-",
         ]),
       ),
     );
   }
 
-  lines.push("", "=== Answer Failure Rate by Model (active assistant messages) ===");
+  lines.push(
+    "",
+    "=== Answer Failure Rate by Model (active chat answers only; image answers excluded) ===",
+    `Note: ${report.answerFailureCaveat}`,
+  );
   if (!report.answerFailuresByModel.length) {
     lines.push("(no assistant messages)");
   } else {
@@ -390,9 +512,7 @@ export function formatHarnessReportTable(report: HarnessFeedbackReport): string 
   if (report.answerReports.tableExists) {
     lines.push(`${report.answerReports.tableName} rows: ${report.answerReports.count}`);
   } else {
-    lines.push(
-      `${report.answerReports.tableName} table: not present (reports are emailed only); UsageCounter(kind='report') sum: ${report.answerReports.usageCounterReportTotal}`,
-    );
+    lines.push(`${report.answerReports.tableName} table: not present — ${report.answerReports.note ?? ABSENT_ANSWER_REPORT_NOTE}`);
   }
 
   return `${lines.join("\n")}\n`;
@@ -403,12 +523,9 @@ async function main() {
   const options = parseCliArgs(process.argv.slice(2));
   const { prisma, databaseSchema } = await import("@/lib/prisma");
   try {
-    const report = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw(Prisma.sql`SET TRANSACTION READ ONLY`);
-      return collectHarnessReport((sql) => tx.$queryRaw(sql), {
-        schema: databaseSchema,
-        weeks: options.weeks,
-      });
+    const report = await runReadOnlyReport(prisma as unknown as ReadOnlyTransactionClient, {
+      schema: databaseSchema,
+      weeks: options.weeks,
     });
     process.stdout.write(options.json ? `${JSON.stringify(report, null, 2)}\n` : formatHarnessReportTable(report));
   } finally {
