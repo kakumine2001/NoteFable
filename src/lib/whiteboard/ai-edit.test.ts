@@ -436,4 +436,29 @@ describe("applyWhiteboardEdits", () => {
     const label = data.elements.find((el) => el.type === "text" && el.containerId === rect.id)!;
     expect(label.fontSize).toBe(28);
   });
+
+  it("does not report a size change when a shrunk sticky note already has the requested base size", () => {
+    const created = buildStructuredWhiteboard({ items: [{ ref: "s", type: "stickynote", text: "Hi", color: "yellow", frameRef: null }] }, seqId()).data;
+    const sticky = created.elements.find((el) => el.type === "stickynote")!;
+    const label = created.elements.find((el) => el.type === "text" && el.containerId === sticky.id)!;
+    // 付箋は入りきらないと文字を縮める。利用者が決めた大きさは baseFontSize に残る。
+    label.baseFontSize = 20;
+    label.fontSize = 14;
+    const result = applyWhiteboardEdits(created, [{ op: "update_element", elementId: sticky.id, fontSize: "medium" }], seqId());
+    expect(result.unchanged).toBe(true);
+    expect(result.changes).toEqual([]);
+  });
+
+  it("rejects add_frame given only a connector arrow instead of creating an empty frame", () => {
+    const created = buildStructuredWhiteboard({
+      items: [
+        { ref: "a", type: "rectangle", text: "A", color: null, frameRef: null },
+        { ref: "b", type: "rectangle", text: "B", color: null, frameRef: null },
+      ],
+      connections: [{ fromRef: "a", toRef: "b", label: null, color: null }],
+    }, seqId()).data;
+    const arrow = created.elements.find((el) => el.type === "arrow")!;
+    expect(() => applyWhiteboardEdits(created, [{ op: "add_frame", elementIds: [arrow.id], text: "Flow" }], seqId()))
+      .toThrow(/pass the connected shapes/);
+  });
 });

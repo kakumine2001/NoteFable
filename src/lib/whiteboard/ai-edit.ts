@@ -1178,6 +1178,12 @@ function applyWhiteboardEditsAt(
       }
       // グループの仲間・付いた文字・同じ絵の線も一緒に枠に入れる。
       const childUnits = children.length ? unitsForSeeds(children, buildUnitIndex(elements)) : [];
+      // 図形どうしをつなぐ線だけを渡されたときは、囲む物が無い（線は両端の図形に付いて動く）。空の枠を作らずに断る。
+      if (children.length && !childUnits.length) {
+        throw new WhiteboardEditError(`Operation #${i + 1} (add_frame): connector arrows follow the shapes they connect; pass the connected shapes' ids in elementIds instead.`);
+      }
+      const framedIds = new Set(childUnits.flatMap((unit) => unit.ids));
+      const framedCount = children.filter((child) => framedIds.has(child.id)).length;
 
       let frameBox: Box;
       let contentBox: Box | null = null;
@@ -1242,7 +1248,7 @@ function applyWhiteboardEditsAt(
         op: "add",
         block: 0,
         target: { type: "elements", count: 1, name },
-        after: children.length ? `Frame "${name}" (${children.length} element${children.length === 1 ? "" : "s"})` : `Frame "${name}"`,
+        after: framedCount ? `Frame "${name}" (${framedCount} element${framedCount === 1 ? "" : "s"})` : `Frame "${name}"`,
       });
       continue;
     }
@@ -1318,7 +1324,9 @@ function applyWhiteboardEditsAt(
         ? target
         : elements.find((item) => item.isDeleted !== true && item.type === "text" && item.containerId === target.id);
       const textBefore = textElementOf();
-      const sizeBefore = textBefore?.fontSize;
+      // 付箋は入りきらないと文字を自動で縮めるので、利用者が決めた大きさ（baseFontSize）で比べる。
+      const ceilingOf = (el: WhiteboardElement) => (target.type === "stickynote" ? num(el.baseFontSize, num(el.fontSize)) : num(el.fontSize));
+      const sizeBefore = textBefore ? ceilingOf(textBefore) : undefined;
       const isMindmapNode = mindmapDataOf(target.customData)?.role === "node";
       // 文字で大きくなる図形は、その場で（左上を動かさずに）大きくし、新しく重なった隣をよける。思考マップの節は木の配置に任せる。
       const self = target.type === "frame" || target.type === "arrow" || target.type === "line" || isMindmapNode ? null : elementUnit(elements, target);
@@ -1439,7 +1447,6 @@ function applyWhiteboardEditsAt(
         }
         const px = FONT_SIZE_PX[op.fontSize];
         const textTarget = textElementOf();
-        const ceilingOf = (el: WhiteboardElement) => (target.type === "stickynote" ? num(el.baseFontSize, num(el.fontSize)) : num(el.fontSize));
         if (textTarget && ceilingOf(textTarget) !== px) {
           const currentText = typeof textTarget.originalText === "string" ? textTarget.originalText : typeof textTarget.text === "string" ? textTarget.text : "";
           if (target.type === "text") {
