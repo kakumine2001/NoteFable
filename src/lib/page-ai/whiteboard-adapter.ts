@@ -182,7 +182,14 @@ export const whiteboardAdapter: PageAdapter = {
   },
 
   readNote() {
-    return "This page is a whiteboard, not a note. You can read its structured frames, elements (with IDs, types, text, groups and page links) and arrow/line connections. To change it, use propose_whiteboard_edit with this noteId and version (never propose_note_edit).";
+    return [
+      "This page is a whiteboard, not a note. How to read it: frames and their contents are listed top to bottom, then left to right; \"@x,y WxH\" is a rough position and size on a 10px grid, shown for frames and top-level elements only.",
+      "Brackets list only non-default looks (color names you can pass to update_element, dashed/dotted, text size, locked, link), then groups and page links.",
+      "Arrows and lines show their ends by ID and direction: A -> B, A <- B, A <-> B, or A -- B without arrowheads.",
+      "Mind maps are indented outlines (\"mind map\" is the central topic, \"topic\" the others); change them with add_mindmap_child, add_mindmap_sibling and move_mindmap_node.",
+      "Freehand pen strokes are counted per frame or area; call read_note with the ID that line names in ids to list them.",
+      "To change the whiteboard, use propose_whiteboard_edit with this noteId and version (never propose_note_edit).",
+    ].join(" ");
   },
 
   edit: {

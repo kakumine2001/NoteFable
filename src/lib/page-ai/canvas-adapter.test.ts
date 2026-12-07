@@ -80,7 +80,7 @@ describe("canvasTextAdapter structured whiteboard read", () => {
   it("lists the text hidden in a collapsed mind map branch under its node, as a tree", () => {
     const result = adapter.read(page("whiteboard", { data: { elements: collapsedBranch("Water cycle") } }));
     expect(result).toContain([
-      '- rectangle (id: n1): "Water cycle"',
+      '- mind map (id: n1) [collapsed]: "Water cycle"',
       '  - hidden in collapsed branch: "Evaporation"',
       '    - hidden in collapsed branch: "Sun / heat"',
       '  - hidden in collapsed branch: "Rain"',
@@ -180,6 +180,126 @@ describe("canvasTextAdapter structured whiteboard read", () => {
     expect(result).toContain('- rectangle (id: box_start): "Start Service"');
     expect(result).toContain('- rectangle (id: box_end): "End Database"');
     expect(result).toMatch(/\[Truncated: .* omitted \(limit: 20000 characters\)\.\]/);
+  });
+});
+
+describe("canvasTextAdapter whiteboard read geometry and grouping", () => {
+  const adapter = canvasTextAdapter("whiteboard");
+  const at = (x: number, y: number, width = 100, height = 60) => ({ x, y, width, height });
+
+  it("shows rough positions only for top-level elements, non-default styles by name, frame bounds once and arrow directions", () => {
+    const result = adapter.read(page("whiteboard", {
+      data: {
+        elements: [
+          { id: "f1", type: "frame", name: "Plan", ...at(0, 0, 803, 497), locked: true },
+          { id: "in1", type: "rectangle", frameId: "f1", ...at(40, 80), backgroundColor: "#d0ebff", strokeColor: "#1971c2", strokeStyle: "dashed" },
+          { id: "in1_t", type: "text", containerId: "in1", frameId: "f1", text: "Inside", fontSize: 28 },
+          { id: "top1", type: "rectangle", ...at(1003, 47, 198, 82), backgroundColor: "#ffffff", strokeColor: "#1e1e1e", link: "https://example.com", locked: true },
+          { id: "top1_t", type: "text", containerId: "top1", text: "Outside" },
+          { id: "note", type: "stickynote", ...at(1003, 300), backgroundColor: "#fff3bf", strokeColor: "#e67700", text: "Default note", fontSize: 18 },
+          { id: "note2", type: "stickynote", ...at(1203, 300), backgroundColor: "#a5d8ff", text: "Blue note" },
+          { id: "red", type: "text", ...at(1003, 500), strokeColor: "#e03131", text: "Warning", fontSize: 16 },
+          { id: "odd", type: "ellipse", ...at(1203, 500), backgroundColor: "#123456", text: "" },
+          { id: "a_fwd", type: "arrow", startBinding: { elementId: "top1" }, endBinding: { elementId: "note" }, endArrowhead: "arrow", ...at(1003, 129) },
+          { id: "a_back", type: "arrow", startBinding: { elementId: "top1" }, endBinding: { elementId: "note" }, startArrowhead: "arrow", endArrowhead: null, ...at(1003, 129) },
+          { id: "a_both", type: "arrow", startBinding: { elementId: "top1" }, endBinding: { elementId: "note" }, startArrowhead: "triangle", endArrowhead: "arrow", ...at(1003, 129) },
+          { id: "l_plain", type: "line", startBinding: { elementId: "top1" }, endBinding: { elementId: "note" }, ...at(1003, 129) },
+        ],
+      },
+    }));
+    expect(result).toContain("## Frame: Plan (id: f1) @0,0 800x500 [locked]");
+    expect(result).toContain('- rectangle (id: in1) [blue, dashed, large text]: "Inside"');
+    expect(result).toContain('- rectangle (id: top1) @1000,50 200x80 [#ffffff, locked, link]: "Outside"');
+    expect(result).toContain('- stickynote (id: note) @1000,300 100x60: "Default note"');
+    expect(result).toContain('- stickynote (id: note2) @1200,300 100x60 [blue]: "Blue note"');
+    expect(result).toContain('- text (id: red) @1000,500 100x60 [red, small text]: "Warning"');
+    expect(result).toContain("- ellipse (id: odd) @1200,500 100x60 [#123456]");
+    expect(result).toContain("- arrow (id: a_fwd): top1 -> note");
+    expect(result).toContain("- arrow (id: a_back): top1 <- note");
+    expect(result).toContain("- arrow (id: a_both): top1 <-> note");
+    expect(result).toContain("- line (id: l_plain): top1 -- note");
+  });
+
+  it("orders frames and their contents top to bottom, then left to right, with text-bearing elements first", () => {
+    const result = adapter.read(page("whiteboard", {
+      data: {
+        elements: [
+          { id: "f_low", type: "frame", name: "Lower", ...at(0, 600, 400, 300) },
+          { id: "f_right", type: "frame", name: "Right", ...at(500, 0, 400, 300) },
+          { id: "f_left", type: "frame", name: "Left", ...at(0, 10, 400, 300) },
+          { id: "c", type: "stickynote", frameId: "f_left", ...at(20, 200), text: "C" },
+          { id: "blank", type: "rectangle", frameId: "f_left", ...at(20, 40) },
+          { id: "b", type: "stickynote", frameId: "f_left", ...at(200, 45), text: "B" },
+          { id: "a", type: "stickynote", frameId: "f_left", ...at(140, 40), text: "A" },
+        ],
+      },
+    }));
+    const order = (ids: string[]) => ids.map((id) => result.indexOf(id));
+    expect(order(["(id: f_left)", "(id: f_right)", "(id: f_low)"])).toEqual([...order(["(id: f_left)", "(id: f_right)", "(id: f_low)"])].sort((x, y) => x - y));
+    const left = order(["(id: a)", "(id: b)", "(id: c)", "(id: blank)"]);
+    expect(left).toEqual([...left].sort((x, y) => x - y));
+  });
+
+  it("collapses pen strokes per frame and per area, and lists them when their frame or a stroke is asked for", () => {
+    const pen = (id: string, x: number, y: number, frameId: string | null) => ({ id, type: "freedraw", x, y, width: 20, height: 8, points: [[0, 0], [20, 8]], frameId });
+    const elements = [
+      { id: "f1", type: "frame", name: "Sketch", ...at(0, 0, 600, 400) },
+      { id: "title", type: "text", frameId: "f1", ...at(20, 20), text: "Ideas" },
+      ...Array.from({ length: 23 }, (_, i) => pen(`p${i}`, 40 + (i % 5) * 30, 100 + Math.floor(i / 5) * 20, "f1")),
+      ...Array.from({ length: 6 }, (_, i) => pen(`u${i}`, 1000 + i * 25, 100, null)),
+      ...Array.from({ length: 5 }, (_, i) => pen(`w${i}`, 3000 + i * 25, 900, null)),
+      { id: "loose", type: "line", ...at(3000, 960, 50, 0), points: [[0, 0], [50, 0]], frameId: null },
+      ...Array.from({ length: 2 }, (_, i) => pen(`solo${i}`, 6000 + i * 25, 100, null)),
+    ];
+    const result = adapter.read(page("whiteboard", { data: { elements } }));
+    expect(result).toContain('- 23 pen strokes (read_note with ids: ["f1"] lists their IDs)');
+    expect(result).toContain('- 6 pen strokes @1000,100 150x10 (read_note with ids: ["u0"] lists their IDs)');
+    expect(result).toContain('- 5 pen strokes and 1 unconnected line @3000,900 120x60 (read_note with ids: ["w0"] lists their IDs)');
+    // 少ない線は 1 本ずつ。
+    expect(result).toContain("- freedraw (id: solo0) @6000,100 20x10");
+    expect(result).not.toContain("(id: p0)");
+    // 文字のある要素が先、線のまとめは最後。
+    expect(result.indexOf('"Ideas"')).toBeLessThan(result.indexOf("23 pen strokes"));
+
+    const frameAsked = adapter.read(page("whiteboard", { data: { elements }, focusIds: ["f1"] }));
+    expect(frameAsked).toContain("- freedraw (id: p0)");
+    expect(frameAsked).toContain("- freedraw (id: p22)");
+    expect(frameAsked).not.toContain("23 pen strokes");
+    expect(frameAsked).toContain("6 pen strokes");
+
+    const strokeAsked = adapter.read(page("whiteboard", { data: { elements }, focusIds: ["w0"] }));
+    expect(strokeAsked).toContain("- freedraw (id: w4) @3100,900 20x10");
+    expect(strokeAsked).toContain("- line (id: loose) @3000,960 50x10");
+    expect(strokeAsked).toContain("23 pen strokes");
+  });
+});
+
+describe("canvasTextAdapter whiteboard mind maps", () => {
+  const adapter = canvasTextAdapter("whiteboard");
+
+  it("reads a mind map as an indented outline of topic IDs without its branch lines", async () => {
+    const { diagramToWhiteboard } = await import("@/lib/whiteboard/diagram");
+    const { data } = await diagramToWhiteboard("mindmap\n  root((Science))\n    Physics\n      Mechanics\n    Chemistry");
+    const result = adapter.read(page("whiteboard", { data }));
+    const lines = result.split("\n").filter((line) => line.trim().startsWith("- "));
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toMatch(/^- mind map \(id: [^)]+\) @-?\d+,-?\d+ \d+x\d+: "Science"$/);
+    expect(lines[1]).toMatch(/^ {2}- topic \(id: [^)]+\): "Physics"$/);
+    expect(lines[2]).toMatch(/^ {4}- topic \(id: [^)]+\): "Mechanics"$/);
+    expect(lines[3]).toMatch(/^ {2}- topic \(id: [^)]+\): "Chemistry"$/);
+    expect(result).not.toContain("- line (");
+    expect(result).not.toContain("- arrow (");
+  });
+
+  it("names the mind map of a selected topic on a board too large to read whole", async () => {
+    const { diagramToWhiteboard } = await import("@/lib/whiteboard/diagram");
+    const { data } = await diagramToWhiteboard("mindmap\n  root((Science))\n    Physics\n    Chemistry");
+    const chemistry = (data.elements as { id: string; containerId?: string; originalText?: string }[]).find((el) => el.originalText === "Chemistry")!.containerId!;
+    const filler = Array.from({ length: 180 }, (_, i) => ({ id: `filler_${i}`, type: "text", x: 0, y: 2000 + i * 40, width: 400, height: 30, text: `Filler ${i} ${"x".repeat(120)}` }));
+    const root = (data.elements as { id: string; customData?: { notefableMindmap?: { role: string; parent: string | null } } }[])
+      .find((el) => el.customData?.notefableMindmap?.role === "node" && el.customData.notefableMindmap.parent === null)!.id;
+    const result = adapter.read(page("whiteboard", { data: { elements: [...filler, ...data.elements] }, focusIds: [chemistry] }));
+    expect(result).toContain(`## Selected\n- topic (id: ${chemistry}): "Chemistry" [in mind map: "Science" (${root})]`);
   });
 });
 
