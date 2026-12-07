@@ -1,7 +1,7 @@
 // ノートの Markdown（note-markdown.ts の markdownToBlocks）のコードの囲み（```）を 1 行ずつ追う規則。
-// チャットの画像の参照（note-attachments.ts の noteProseLines）も同じ規則で囲みの外だけを探す
+// チャットの画像の参照（note-attachments.ts の noteImageReferenceLines）も同じ規則で囲みの外だけを探す
 // （囲みの外の画像を落とさず、囲みの中の参照を写して容量を使わない）。
-// スライドの本文は prepareNoteMarkdown を通して読むので、そちらの判断を使う（slides/ai-edit.ts の slideBodyProseLines）。
+// スライドの本文は実際の本文の読み込みを通して判断する（slides/ai-edit.ts の slideBodyImageLines）。
 
 export type Fence = {
   char: string;

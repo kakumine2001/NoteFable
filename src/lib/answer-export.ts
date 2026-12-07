@@ -1,3 +1,4 @@
+import { NOTE_FENCES } from "@/lib/markdown-fences";
 import { MAX_NOTE_BYTES, MAX_NOTE_TITLE } from "@/lib/note-document";
 import { prepareMath } from "@/lib/math-markdown";
 import { MAX_PARSED_TABLE_CELLS, TABLE_SEPARATOR, escapeCellPipes, inlineMathEnd, markdownToBlocks, splitTableRow as splitRow } from "@/lib/note-markdown";
@@ -335,6 +336,38 @@ function rewriteLine(line: string, dropImages = false) {
   return out;
 }
 
+// バックスラッシュで退避されていない $$ が含まれるか（note-markdown.ts の複数行 $$ の開始判定と同じ）。
+function hasUnescapedDoubleDollar(text: string) {
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] === "\\") { index++; continue; }
+    if (text[index] === "$" && text[index + 1] === "$") return true;
+  }
+  return false;
+}
+
+// markdownToBlocks が複数行の $$ 数式ブロック（引用内の > $$ も含む）を開く行か。
+function opensNoteMathBlock(line: string) {
+  const text = line.trim();
+  const inner = text.startsWith(">") ? text.replace(/^(?:>\s?)+/, "").trim() : text;
+  return inner.startsWith("$$") && !hasUnescapedDoubleDollar(inner.slice(2));
+}
+
+// 1 行まるごとの本文（表のセル内ではない）を書き換える。
+// dropImages で行内の画像を落とした結果、元の行はそうでなかったのにコードの囲み（```）や複数行の $$ ブロックを開く行へ
+// 変わってしまったら、先頭の記号を \ で退避して段落（または引用）のまま保つ（後ろの本文や画像を飲み込ませない）。
+function rewriteProseLine(line: string, dropImages: boolean) {
+  const rewritten = rewriteLine(line, dropImages);
+  if (!dropImages || rewritten === line) return rewritten;
+  if (NOTE_FENCES.open(rewritten) && !NOTE_FENCES.open(line)) {
+    return rewritten.replace(/^(\s*)/, "$1\\");
+  }
+  if (opensNoteMathBlock(rewritten) && !opensNoteMathBlock(line)) {
+    return rewritten.replace(/^(\s*(?:>\s?)*\s*)(\$+)([\s\S]*)$/, (_match, prefix: string, dollars: string, rest: string) =>
+      `${prefix}${dollars.replace(/\$/g, "\\$")}${rest}`);
+  }
+  return rewritten;
+}
+
 function startsTable(lines: string[], index: number) {
   const header = lines[index];
   const separator = lines[index + 1];
@@ -451,7 +484,7 @@ function prepareMarkdown(markdown: string, { dropImages = false, listFences = fa
           continue;
         }
       }
-      out.push(rewriteLine(line, dropImages));
+      out.push(rewriteProseLine(line, dropImages));
     }
   };
   let afterBreak = true;
@@ -511,7 +544,7 @@ function prepareMarkdown(markdown: string, { dropImages = false, listFences = fa
       // 列をそろえた後のセル数が取り込み側の上限を超える表は、そろえずに元の行のまま渡す（取り込み側も表にしない）。
       // 先にそろえると、行数 × 見出しの列数のセルを作ってメモリを使い切る。
       if (rows.length * columns > MAX_PARSED_TABLE_CELLS) {
-        for (let at = start; at <= index; at++) out.push(rewriteLine(rawLines[at], dropImages));
+        for (let at = start; at <= index; at++) out.push(rewriteProseLine(rawLines[at], dropImages));
         afterBreak = false;
         continue;
       }

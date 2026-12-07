@@ -7,9 +7,11 @@ import {
   answerToNoteContent,
   conversationToMarkdownFile,
   isStoredMessageId,
+  prepareNoteMarkdown,
   type AnswerSource,
 } from "./answer-export";
 import { MAX_NOTE_BYTES, validateNoteContent } from "./note-document";
+import { markdownToBlocks } from "./note-markdown";
 
 const source: AnswerSource = {
   conversationTitle: "Weekly sync",
@@ -513,5 +515,55 @@ describe("answerToNoteContent", () => {
     expect(edgeCases.blocks[1].content).toEqual([{ type: "mathInline", props: { latex: "\\verb|a`b`|" } }]);
     expect(edgeCases.blocks[2].type).toBe("mathBlock");
     expect(edgeCases.blocks[2].props).toEqual({ latex: "x+1" });
+  });
+
+  it("prevents dropImages from creating new code fences or multi-line math blocks in prose and oversized table fallbacks", () => {
+    const parseDropped = (markdown: string) => markdownToBlocks(prepareNoteMarkdown(markdown, { dropImages: true, listFences: true })) as Node[];
+
+    // 行内の外部画像を落として残った ```・```js・$$・> $$ が、新しいコード囲みや複数行数式ブロックにならない。
+    const fence = parseDropped("![ext](https://example.com/a.png)```\nAfter");
+    expect(fence.map((b) => b.type)).toEqual(["paragraph", "paragraph"]);
+    expect(fence.map(textOf)).toEqual(["```", "After"]);
+
+    const langFence = parseDropped("![ext](https://example.com/a.png) ```js\nAfter\n```");
+    expect(langFence.slice(0, 2).map((b) => b.type)).toEqual(["paragraph", "paragraph"]);
+    expect(langFence.slice(0, 2).map(textOf)).toEqual(["```js", "After"]);
+
+    const displayMath = parseDropped("![ext](https://example.com/a.png)$$\n\nAfter\n$$");
+    expect(displayMath.map((b) => b.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    expect(displayMath.map(textOf)).toEqual(["$$", "After", "$$"]);
+
+    // 後ろに文字や数字前の $ が続くときも、先頭の $$ を両方退避して数式ブロックにも行内数式にもしない。
+    const withExpr = parseDropped("![ext](https://example.com/a.png)$$x = 1\n\nAfter\n$$");
+    expect(withExpr.map((b) => b.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    expect(withExpr.map(textOf)).toEqual(["$$x = 1", "After", "$$"]);
+
+    const trailingDollar = parseDropped("![ext](https://example.com/a.png)$$x$1\n\nAfter\n$$");
+    expect(trailingDollar.map((b) => b.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    expect(trailingDollar.map(textOf)).toEqual(["$$x$1", "After", "$$"]);
+    expect(inline(trailingDollar[0]).some((entry) => entry.type === "mathInline")).toBe(false);
+
+    const quotedMath = parseDropped("> ![ext](https://example.com/a.png)$$\n> \n> After\n> $$");
+    expect(quotedMath.every((b) => b.type === "quote")).toBe(true);
+    expect(quotedMath.map(textOf)).toEqual(["$$", "", "After", "$$"]);
+
+    // セル上限を超える表のフォールバック行でも同じ。
+    const cols = 201;
+    const header = `| ${Array.from({ length: cols }, (_, i) => `h${i}`).join(" | ")} |`;
+    const sep = `| ${Array.from({ length: cols }, () => "---").join(" | ")} |`;
+    const filler = Array.from({ length: 100 }, () => "| a |").join("\n");
+    const bigFenceTable = parseDropped(`${header}\n${sep}\n${filler}\n![a|b](https://example.com/a.png)\`\`\`\n\nAfter`);
+    expect(bigFenceTable.some((b) => b.type === "codeBlock")).toBe(false);
+    expect(textOf(bigFenceTable.at(-1)!)).toBe("After");
+
+    const bigMathTable = parseDropped(`${header}\n${sep}\n${filler}\n![a|b](https://example.com/a.png)$$\n\nAfter\n$$`);
+    expect(bigMathTable.some((b) => b.type === "mathBlock")).toBe(false);
+    expect(textOf(bigMathTable.at(-2)!)).toBe("After");
+
+    // ノート保存（dropImages: false）の既定動作は変わらない。
+    const kept = build("![ext](https://example.com/a.png)```\nAfter");
+    expectValid(kept);
+    expect(kept.blocks[0].type).toBe("paragraph");
+    expect(inline(kept.blocks[0])[0]).toMatchObject({ type: "link", href: "https://example.com/a.png" });
   });
 });

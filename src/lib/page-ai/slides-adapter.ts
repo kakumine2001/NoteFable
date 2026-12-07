@@ -9,7 +9,7 @@ import { opIndexOf } from "@/lib/page-ai/observability";
 import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { pendingSlideImageTasks } from "@/lib/slides/ai-build";
-import { MAX_SLIDE_IMAGE_PROMPT_CHARS } from "@/lib/slides/ai-wizard";
+import { cleanText, MAX_SLIDE_IMAGE_PROMPT_CHARS } from "@/lib/slides/ai-wizard";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { LAYOUT_IDS, SLIDE_TRANSITIONS } from "@/lib/slides/model";
 import { SLIDE_THEMES } from "@/lib/slides/themes";
@@ -20,7 +20,7 @@ import {
   MAX_AI_SLIDES_OPS,
   SLIDE_THEME_IDS,
   SLIDE_THEME_MODES,
-  slideBodyProseLines,
+  slideBodyImageLines,
   SlidesEditError,
   type CreateSlideInput,
 } from "@/lib/slides/ai-edit";
@@ -199,17 +199,24 @@ async function withSlideAttachments<T extends object>(
   keys: readonly string[],
   work: (resolved: unknown) => T,
 ): Promise<T & { copiedFiles?: string[] }> {
-  // 参照は、本文を読む parseBodyMarkdown（slides/ai-edit.ts）が本文（コードの外）として読む行からだけ探す。
-  const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds, slideBodyProseLines);
+  // 参照は、本文を読む parseBodyMarkdown（slides/ai-edit.ts）が画像として置く行からだけ探す。
+  const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds, slideBodyImageLines);
   try {
     let resolved = entries;
     if (Array.isArray(entries)) {
       const copies = entries.map((entry) => (entry && typeof entry === "object" && !Array.isArray(entry) ? { ...entry as Record<string, unknown> } : entry));
       const slots = copies.flatMap((entry) => (entry && typeof entry === "object"
-        ? keys.filter((key) => typeof (entry as Record<string, unknown>)[key] === "string" && ((entry as Record<string, unknown>)[key] as string).includes("attachment:")).map((key) => ({ entry: entry as Record<string, unknown>, key }))
+        ? keys.flatMap((key) => {
+          const raw = (entry as Record<string, unknown>)[key];
+          if (typeof raw !== "string") return [];
+          // 後段の検証（validateBodyText）と本文の読み込み（前後の空白を除く）と同じ文字にそろえてから参照を探す
+          // （先頭の行が全角空白などで始まっていても、参照探しと本文変換が同じ行を読む）。
+          const cleaned = cleanText(raw).trim();
+          return cleaned.includes("attachment:") ? [{ entry: entry as Record<string, unknown>, key, cleaned }] : [];
+        })
         : []));
       if (slots.length) {
-        const markdowns = await resolver(slots.map((slot) => slot.entry[slot.key] as string));
+        const markdowns = await resolver(slots.map((slot) => slot.cleaned));
         slots.forEach((slot, index) => { slot.entry[slot.key] = markdowns[index]; });
       }
       resolved = copies;

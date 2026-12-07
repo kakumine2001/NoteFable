@@ -7,6 +7,7 @@ import {
   validateCanvasData,
   type CanvasData,
 } from "@/lib/canvas-document";
+import { ATTACHMENT_IMAGE_LINE } from "@/lib/note-attachment-reference";
 import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
 import { safeSlice } from "@/lib/page-ai/clip";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
@@ -241,37 +242,87 @@ function sanitizeBodyBlocks(blocks: Block[]): NoteRawBlock[] {
 const NOTE_IMAGE_LINE = /^[ \t]*(!\[[^\]\n]*\]\((\/api\/pages\/files\?[^\s)]*)\))[ \t]*$/;
 
 // スライドの本文の読み方（作成・更新の本文と、チャットの画像の参照探しで同じ）。箇条書きの行で開く囲み（- ```）も囲みと読む
-// （ai-prompt.ts の openFence と同じ）。どの行がコード（囲み・4 スペース字下げ）・表・本文かは prepareNoteMarkdown だけが決める。
+// （ai-prompt.ts の openFence と同じ）。
 const SLIDE_BODY_MARKDOWN = { dropImages: true, listFences: true } as const;
 
-// スライドの本文 Markdown をブロックにする。画像は本文の行（コードの外）にある自分のファイルの画像の行だけを残し、ほかの画像は落とす。
-function parseBodyMarkdown(body: string): NoteRawBlock[] {
-  const images: string[] = [];
+type SlideBodyCandidate = {
+  // cleanText(body).trim() の中での行番号。
+  line: number;
+  kind: "attachment" | "file";
+  // 前後の空白を除いた元の行（自分のファイル画像ならブロック化に、未配置なら元の文字の復元に使う）。
+  trimmed: string;
+  placed: boolean;
+};
+
+function slideImageMarkIndex(block: Block, mark: string): number | null {
+  if (block.type !== "paragraph" || !Array.isArray(block.content) || block.content.length !== 1) return null;
+  const first = block.content[0] as { type?: unknown; text?: unknown; styles?: Record<string, unknown> };
+  if (first?.type !== "text" || typeof first.text !== "string") return null;
+  if (first.styles && Object.keys(first.styles).length > 0) return null;
+  if (!first.text.startsWith(mark)) return null;
+  const match = /^(\d+)X$/.exec(first.text.slice(mark.length));
+  return match ? Number(match[1]) : null;
+}
+
+// 本文を実際の経路（cleanText → trim → prepareNoteMarkdown → markdownToBlocks）で 1 回読み、
+// どの画像の行が独立した段落として残るか（＝スライドに画像として置かれるか）を決める。
+// 添付参照（attachment:ID）と解決後の自分のファイル画像（/api/pages/files?…）をどちらも候補にし、同じ印へ置き換えてから
+// 後ろの変換へ渡す。変換しても字下げと説明は変わらず、どちらも囲み・箇条書き囲み・表の区切りを開かず、| は説明にしか出ず、
+// 解決後の URL に |・`・$・\ は入らないため、参照探し（slideBodyImageLines）と本文変換（parseBodyMarkdown）で置かれる行が必ず一致する。
+function readSlideBody(body: string): { blocks: Block[]; mark: string; candidates: SlideBodyCandidate[]; leadingNewlines: number } {
+  const normalized = cleanText(body).replace(/\r\n?/g, "\n");
+  const trimmedStart = normalized.trimStart();
+  const leadingNewlines = normalized.slice(0, normalized.length - trimmedStart.length).split("\n").length - 1;
+  const text = trimmedStart.trimEnd();
   // 印には毎回ちがう文字を混ぜる（本文に元からある NFSLIDEIMAGE0X のような文字を画像に取り違えない）。
   const mark = `NFSLIDEIMAGE${newId()}N`;
-  const blocks = markdownToBlocks(prepareNoteMarkdown(body, {
+  if (!text) return { blocks: [], mark, candidates: [], leadingNewlines };
+  const candidates: SlideBodyCandidate[] = [];
+  const blocks = markdownToBlocks(prepareNoteMarkdown(text, {
     ...SLIDE_BODY_MARKDOWN,
-    proseLine: (line) => {
-      const match = NOTE_IMAGE_LINE.exec(line);
-      if (!match || !safeImageSrc(match[2])) return line;
-      images.push(match[1]);
-      return `\n${mark}${images.length - 1}X\n`;
+    proseLine: (line, index) => {
+      const fileMatch = NOTE_IMAGE_LINE.exec(line);
+      if (fileMatch && safeImageSrc(fileMatch[2])) {
+        candidates.push({ line: index, kind: "file", trimmed: fileMatch[1], placed: false });
+        return `${mark}${candidates.length - 1}X`;
+      }
+      if (ATTACHMENT_IMAGE_LINE.test(line)) {
+        candidates.push({ line: index, kind: "attachment", trimmed: line.trim(), placed: false });
+        return `${mark}${candidates.length - 1}X`;
+      }
+      return line;
     },
   }));
-  if (!images.length) return sanitizeBodyBlocks(blocks);
+  if (!candidates.length) return { blocks, mark, candidates, leadingNewlines };
+  const markPlaced = (list: readonly Block[]) => {
+    for (const block of list) {
+      const index = slideImageMarkIndex(block, mark);
+      if (index !== null && index < candidates.length) candidates[index].placed = true;
+      markPlaced(block.children);
+    }
+  };
+  markPlaced(blocks);
+  return { blocks, mark, candidates, leadingNewlines };
+}
+
+// スライドの本文 Markdown をブロックにする。画像は独立した段落として残る自分のファイルの画像の行だけを残し、ほかの画像は落とす。
+function parseBodyMarkdown(body: string): NoteRawBlock[] {
+  const { blocks, mark, candidates } = readSlideBody(body);
+  if (!candidates.length) return sanitizeBodyBlocks(blocks);
   const restore = (list: Block[]): Block[] => list.flatMap((block) => {
-    const content = Array.isArray(block.content) ? block.content as { type?: string; text?: string }[] : [];
-    const text = block.type === "paragraph" && content.length === 1 && content[0].type === "text" ? content[0].text?.trim() ?? "" : "";
-    const token = text.startsWith(mark) ? /^(\d+)X$/.exec(text.slice(mark.length)) : null;
-    // 守った画像の番号のときだけ戻す（範囲外の番号で落ちない）。印の行の下に字下げした行は印の子になるので、画像の後ろに残す。
-    const image = token ? images[Number(token[1])] : undefined;
-    if (image !== undefined) return [...markdownToBlocks(image).filter((parsed) => parsed.type === "image"), ...restore(block.children)];
+    const index = slideImageMarkIndex(block, mark);
+    const candidate = index !== null ? candidates[index] : undefined;
+    if (candidate) {
+      // 印の行の下に字下げした行は印の子になるので、画像の後ろ（未解決の添付参照ならそのまま同じ位置）に残す。
+      const image = candidate.kind === "file" ? markdownToBlocks(candidate.trimmed).filter((parsed) => parsed.type === "image") : [];
+      return [...image, ...restore(block.children)];
+    }
     return [{ ...block, children: restore(block.children) }];
   });
   // 1 つの段落として残らなかった印（複数行の $$ の数式の中など）は、元の画像の行の文字に戻す（内部の印を見せない）。
-  const leftover = new RegExp(`\\n?${mark}(\\d+)X\\n?`, "g");
+  const leftover = new RegExp(`${mark}(\\d+)X`, "g");
   const unmark = (value: unknown): unknown => {
-    if (typeof value === "string") return value.includes(mark) ? value.replace(leftover, (whole, n: string) => images[Number(n)] ?? whole) : value;
+    if (typeof value === "string") return value.includes(mark) ? value.replace(leftover, (whole, n: string) => candidates[Number(n)]?.trimmed ?? whole) : value;
     if (Array.isArray(value)) return value.map(unmark);
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, unmark(entry)]));
     return value;
@@ -279,11 +330,15 @@ function parseBodyMarkdown(body: string): NoteRawBlock[] {
   return sanitizeBodyBlocks(unmark(restore(blocks)) as Block[]);
 }
 
-// チャットの画像（![説明](attachment:ID)）を写す slides-adapter.ts が参照を探す行：parseBodyMarkdown が本文（コードの外）として読む行の番号。
-export function slideBodyProseLines(lines: string[]): Set<number> {
-  const prose = new Set<number>();
-  prepareNoteMarkdown(lines.join("\n"), { ...SLIDE_BODY_MARKDOWN, proseLine: (line, index) => { prose.add(index); return line; } });
-  return prose;
+// チャットの画像（![説明](attachment:ID)）を写す slides-adapter.ts が参照を探す行：
+// 実際の本文の読み込み（readSlideBody）で画像として置かれる行の、元の（trim 前の）行番号。
+export function slideBodyImageLines(lines: string[]): Set<number> {
+  const { candidates, leadingNewlines } = readSlideBody(lines.join("\n"));
+  const placed = new Set<number>();
+  for (const candidate of candidates) {
+    if (candidate.placed) placed.add(candidate.line + leadingNewlines);
+  }
+  return placed;
 }
 
 function headingBlockFor(title: string, titleInline?: readonly NoteRawInline[]): NoteRawBlock[] {
@@ -794,8 +849,7 @@ function buildSlidesFromContent(
   },
   theme: DeckTheme,
 ): Slide[] {
-  const body = input.body.trim();
-  const bodyParsed = body ? parseBodyMarkdown(body) : [];
+  const bodyParsed = parseBodyMarkdown(input.body);
   return buildSlidesFromParsedBlocks(
     {
       title: input.title,
@@ -924,9 +978,7 @@ function splitDocToFitBox(
 
 // 本文 Markdown が単一のリッチテキスト枠（表・コールアウト・複数カラム・あふれ無し）に収まるなら、その RichDoc を返す。
 function singleBodyRichDoc(body: string, theme: DeckTheme): RichDoc | null {
-  const trimmed = body.trim();
-  if (!trimmed) return richDocFromText("");
-  const parsed = parseBodyMarkdown(trimmed);
+  const parsed = parseBodyMarkdown(body);
   if (!blocksHaveVisibleContent(parsed)) return richDocFromText("");
   const { deck, truncatedSlides } = noteToDeckResult({ title: "", blocks: parsed, theme });
   if (truncatedSlides > 0 || deck.slides.length !== 1) return null;
@@ -1149,7 +1201,7 @@ function boldBlock(block: RichBlock): RichBlock {
 // 本文 Markdown 全体を、ページに分けずに 1 つの RichDoc にする（自由な文字枠をその場で書き換えるとき）。表と画像は文字枠に入らない。
 // 本文の見出しはページの題名の枠になるので、太字の行として枠に残す。続きのページで繰り返す同じ題名（「(2)」付き）は入れない。
 function bodyRichDocAll(body: string, theme: DeckTheme): { doc: RichDoc; hasNonText: boolean } {
-  const parsed = body.trim() ? parseBodyMarkdown(body.trim()) : [];
+  const parsed = parseBodyMarkdown(body);
   if (!blocksHaveVisibleContent(parsed)) return { doc: richDocFromText(""), hasNonText: false };
   const { deck } = noteToDeckResult({ title: "", blocks: parsed, theme });
   const blocks: RichBlock[] = [];

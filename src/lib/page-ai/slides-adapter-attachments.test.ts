@@ -173,4 +173,229 @@ describe("slides tools: chat images", () => {
     expect(mocks.write).toHaveBeenCalledTimes(1);
     expect(mocks.discard).toHaveBeenCalledWith([expect.stringMatching(/^note-files\/mine\//)]);
   });
+
+  it("matches trim and cleanText between attachment resolution and slide body parsing", async () => {
+    const propose = (body: string) => slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "Sales", body }],
+    });
+    const nonImageJson = (deck: unknown) => JSON.stringify(((deck as Deck).slides ?? []).flatMap((slide) => slide.elements).filter((el) => el.type !== "image"));
+
+    // 先頭の空白・空行・NUL を整えた後にコード囲みになる行では、画像を写さずコードの文字のまま残す。
+    for (const body of [
+      "    const a = 1;\n    ```\n\n![Chart](attachment:att1)",
+      "\n\n    const a = 1;\n    ```\n\n![Chart](attachment:att1)",
+      "\tconst a = 1;\n\t```\n\n![Chart](attachment:att1)",
+      "\u0000```\n![Chart](attachment:att1)\n```",
+      "Intro\n\n    \u0000\n    ```\n\n![Chart](attachment:att1)",
+    ]) {
+      mocks.write.mockClear();
+      mocks.findFirst.mockClear();
+      const draft = await propose(body);
+      expect(images(draft.proposed.data), body).toHaveLength(0);
+      expect(draft.copiedFiles?.length ?? 0, body).toBe(0);
+      expect(mocks.write, body).not.toHaveBeenCalled();
+      expect(mocks.findFirst, body).not.toHaveBeenCalled();
+      const saved = JSON.stringify(draft.proposed.data);
+      expect(saved, body).not.toContain("NFSLIDEIMAGE");
+      expect(saved, body).not.toContain("/api/pages/files");
+      expect(saved, body).toContain("![Chart](attachment:att1)");
+      expect(saved, body).toContain('"code_block"');
+    }
+
+    // 先頭の空白や NUL を整えた後に独立した画像の行になるものは、写して画像として置く。
+    for (const body of [
+      "    - ```\ncode\n```\n\n![Chart](attachment:att1)",
+      "    ![Chart](attachment:att1)",
+      "  \t![Chart](attachment:att1)\t  ",
+      "![Chart](attach\u0000ment:att1)",
+    ]) {
+      mocks.write.mockClear();
+      const draft = await propose(body);
+      expect(images(draft.proposed.data), body).toHaveLength(1);
+      expect(draft.copiedFiles?.length ?? 0, body).toBe(1);
+      expect(mocks.write, body).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(draft.proposed.data), body).not.toContain("NFSLIDEIMAGE");
+      expect(nonImageJson(draft.proposed.data), body).not.toContain("/api/pages/files");
+    }
+
+    // 新規デッキ作成でも同じく一致する。
+    mocks.write.mockClear();
+    const created = await slidesAdapter.create!.propose(ctx, {
+      title: "Deck", icon: null, parentId: null, theme: { themeId: null, mode: null },
+      slides: [
+        { title: "Trimmed code", body: "    const a = 1;\n    ```\n\n![Chart](attachment:att1)", notes: null, layout: null, section: null, imagePrompt: null },
+        { title: "Trimmed image", body: "    ![Chart](attachment:att1)", notes: null, layout: null, section: null, imagePrompt: null },
+      ],
+    });
+    expect(images(created.proposed.data)).toHaveLength(1);
+    expect(created.copiedFiles?.length ?? 0).toBe(1);
+    expect(nonImageJson(created.proposed.data)).not.toContain("/api/pages/files");
+    expect(JSON.stringify(created.proposed.data)).not.toContain("NFSLIDEIMAGE");
+  });
+
+  it("does not copy chat image references inside multi-line $$ or \\[...\\] display math blocks", async () => {
+    const propose = (body: string) => slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "Math", body }],
+    });
+    const cases = [
+      "$$\n![Chart](attachment:att1)\n$$",
+      "$$x = 1\n![Chart](attachment:att1)\ny = 2$$",
+      "$$\na + b\n\n![Chart](attachment:att1)\n\n$$",
+      "Note $x$\n$$\n![Chart](attachment:att1)\n$$",
+      "> $$\n> ![Chart](attachment:att1)\n> $$",
+      "\\[\n![Chart](attachment:att1)\n\\]",
+    ];
+    for (const body of cases) {
+      mocks.write.mockClear();
+      mocks.findFirst.mockClear();
+      const draft = await propose(body);
+      expect(images(draft.proposed.data), body).toHaveLength(0);
+      expect(draft.copiedFiles?.length ?? 0, body).toBe(0);
+      expect(mocks.write, body).not.toHaveBeenCalled();
+      expect(mocks.findFirst, body).not.toHaveBeenCalled();
+      const saved = JSON.stringify(draft.proposed.data);
+      expect(saved, body).not.toContain("NFSLIDEIMAGE");
+      expect(saved, body).not.toContain("/api/pages/files");
+      expect(saved, body).toContain('"math_block"');
+      expect(saved, body).toContain("![Chart](attachment:att1)");
+      if (body.includes("Note $x$")) expect(saved, body).toContain('"math_inline","attrs":{"latex":"x"}');
+    }
+
+    // update_element でも数式ブロックの中の参照はコピーせず、孤立ファイルを残さない。
+    const bulletsDeck: Deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide("bullets", { title: "Math", body: "Old" }), id: "s1" }] });
+    const bulletsPage = { id: "p1", kind: "slides", title: "Deck", icon: null, version: 1, updatedAt: new Date("2026-12-01T00:00:00Z"), data: bulletsDeck, locked: false } as unknown as AdapterPage;
+    const bodyEl = bulletsDeck.slides[0].elements.find((el) => el.role === "body")!;
+    mocks.write.mockClear();
+    const updated = await slidesAdapter.edit!.propose(ctx, bulletsPage, {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "update_element", slideId: "s1", elementId: bodyEl.id, body: "$$\n![Chart](attachment:att1)\n$$" }],
+    });
+    expect(updated.copiedFiles).toBeUndefined();
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(JSON.stringify(updated.proposed.data)).not.toContain("/api/pages/files");
+    expect(JSON.stringify(updated.proposed.data)).not.toContain("NFSLIDEIMAGE");
+    expect(JSON.stringify(updated.proposed.data)).toContain('"math_block"');
+  });
+
+  it("prevents dropped external images from turning following lines into code or math blocks", async () => {
+    const propose = (body: string) => slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "Mix", body }],
+    });
+    const nonImageJson = (deck: unknown) => JSON.stringify(((deck as Deck).slides ?? []).flatMap((slide) => slide.elements).filter((el) => el.type !== "image"));
+
+    // 外部画像を落とした後の ``` や空行つき $$ はコード囲みや数式ブロックにならないので、後ろの画像がそのまま置かれる。
+    for (const body of [
+      "![ext](https://example.com/a.png)```\n![Chart](attachment:att1)",
+      "![ext](https://example.com/a.png) ```js\n![Chart](attachment:att1)\n```",
+      "![ext](https://example.com/a.png)$$\n\n![Chart](attachment:att1)\n$$",
+      "> ![ext](https://example.com/a.png)$$\n> \n> after\n> $$\n\n![Chart](attachment:att1)",
+    ]) {
+      mocks.write.mockClear();
+      const draft = await propose(body);
+      expect(images(draft.proposed.data), body).toHaveLength(1);
+      expect(draft.copiedFiles?.length ?? 0, body).toBe(1);
+      expect(mocks.write, body).toHaveBeenCalledTimes(1);
+      const saved = JSON.stringify(draft.proposed.data);
+      expect(saved, body).not.toContain("NFSLIDEIMAGE");
+      expect(nonImageJson(draft.proposed.data), body).not.toContain("/api/pages/files");
+      expect(saved, body).not.toContain('"code_block"');
+      expect(saved, body).not.toContain('"math_block"');
+    }
+
+    // 空行の無い ![ext](...)$$\n...\n$$ は prepareMath が行内数式にまとめるため、コピー数・配置数とも 0 で一致する。
+    mocks.write.mockClear();
+    const inlineMath = await propose("![ext](https://example.com/a.png)$$\n![Chart](attachment:att1)\n$$");
+    expect(images(inlineMath.proposed.data)).toHaveLength(0);
+    expect(inlineMath.copiedFiles?.length ?? 0).toBe(0);
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(JSON.stringify(inlineMath.proposed.data)).not.toContain("/api/pages/files");
+    expect(JSON.stringify(inlineMath.proposed.data)).not.toContain("NFSLIDEIMAGE");
+  });
+
+  it("normalizes inline math on a 4-space or tab indented line right after a chat image", async () => {
+    const propose = (body: string) => slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "Formula", body }],
+    });
+    const baseline = await propose("Intro\n    \\(a+b\\)");
+    expect(JSON.stringify(baseline.proposed.data)).toContain('"math_inline","attrs":{"latex":"a+b"}');
+
+    for (const body of ["![Chart](attachment:att1)\n    \\(a+b\\)", "![Chart](attachment:att1)\n\t\\(a+b\\)"]) {
+      mocks.write.mockClear();
+      const draft = await propose(body);
+      expect(images(draft.proposed.data), body).toHaveLength(1);
+      expect(draft.copiedFiles?.length ?? 0, body).toBe(1);
+      const saved = JSON.stringify(draft.proposed.data);
+      expect(saved, body).toContain('"math_inline","attrs":{"latex":"a+b"}');
+      expect(saved, body).not.toContain("NFSLIDEIMAGE");
+    }
+  });
+
+  it("keeps copied files equal to placed images across randomized Markdown bodies", async () => {
+    mocks.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      /^att\d+$/.test(where.id) ? { filename: `${where.id}.png`, size: 1000, imageStoragePath: `images/2026/12/01/${where.id}.png` } : null);
+
+    let seed = 0x51a7e5;
+    const next = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T>(items: readonly T[]) => items[Math.floor(next() * items.length)];
+    const fragments = [
+      "", "   ", "\t", "Intro", "    const a = 1;", "\tconst a = 1;", "    ```",
+      "```", "```js", "```\u2028", "```x``` inline", "~~~", "~~~ a | b",
+      "- ```", "    - ```", "1. ~~~", "- item", "  - nested",
+      "| A | B |", "| --- | --- |", "| 1 | 2 |",
+      "$$", "$$x = 1", "y = 2$$", "Note $x$", "    \\(a+b\\)", "\\[", "\\]", "> $$", "> quote",
+      "![ext](https://example.com/a.png)```", "![ext](https://example.com/a.png) ```js",
+      "![ext](https://example.com/a.png)$$", "> ![ext](https://example.com/a.png)$$",
+      "\u0000```", "    \u0000", "\u2028",
+    ];
+    const attLines = [
+      (id: string) => `![Chart](attachment:${id})`,
+      (id: string) => `    ![Chart](attachment:${id})`,
+      (id: string) => `  \t![Chart](attachment:${id})\t  `,
+      (id: string) => `![Revenue (Q4)](attachment:${id})`,
+      (id: string) => `![a | b](attachment:${id})`,
+      (id: string) => `![Cost $5](attachment:${id})`,
+      (id: string) => `![Chart](attach\u0000ment:${id})`,
+      (id: string) => `> ![Chart](attachment:${id})`,
+    ];
+
+    let sawPlaced = 0;
+    let sawZero = 0;
+    for (let trial = 0; trial < 250; trial++) {
+      const count = 1 + Math.floor(next() * 8);
+      const lines: string[] = [];
+      let attSeq = 0;
+      for (let i = 0; i < count; i++) {
+        if (next() < 0.28 && attSeq < 5) lines.push(pick(attLines)(`att${attSeq++}`));
+        else lines.push(pick(fragments));
+      }
+      if (attSeq === 0) lines.push(pick(attLines)("att0"));
+      const body = lines.join(next() < 0.15 ? "\r\n" : "\n");
+
+      mocks.write.mockClear();
+      const draft = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+        noteId: "p1", version: 1, title: null,
+        operations: [{ ...NULL_OP, op: "add_slide", title: "Rand", body }],
+      });
+      const placed = images(draft.proposed.data);
+      const copied = draft.copiedFiles?.length ?? 0;
+      if (placed.length > 0) sawPlaced++; else sawZero++;
+      expect(copied, `trial ${trial}: ${JSON.stringify(body)}`).toBe(placed.length);
+      expect(mocks.write, `trial ${trial}`).toHaveBeenCalledTimes(copied);
+      const saved = JSON.stringify(draft.proposed.data);
+      expect(saved, `trial ${trial}`).not.toContain("NFSLIDEIMAGE");
+      const nonImage = JSON.stringify(((draft.proposed.data as Deck).slides ?? []).flatMap((slide) => slide.elements).filter((el) => el.type !== "image"));
+      expect(nonImage, `trial ${trial}: ${JSON.stringify(body)}`).not.toContain("/api/pages/files");
+    }
+    expect(sawPlaced).toBeGreaterThan(20);
+    expect(sawZero).toBeGreaterThan(20);
+  });
 });

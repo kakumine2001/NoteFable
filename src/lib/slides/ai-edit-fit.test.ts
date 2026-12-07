@@ -433,6 +433,42 @@ describe("slides engine: images", () => {
     expect(JSON.stringify(added)).not.toContain("NFSLIDEIMAGE");
   });
 
+  it("keeps display math intact around image lines, normalizes indented math under images, and guards dropped external images", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [createSlide("title", { title: "Deck" })] });
+    const add = (body: string) => applySlidesEdits(deck, [op({ op: "add_slide", title: "Slide", body })]).deck.slides.slice(1);
+
+    // 別の数式がある本文中の $$ や \[ ... \] に囲まれた画像行も、数式を壊さず画像のままにはしない。
+    for (const body of [`Note $x$\n$$\n![Sales](${IMAGE_SRC})\n$$`, `\\[\n![Sales](${IMAGE_SRC})\n\\]`, `$$\n![Chart](attachment:att1)\n$$`]) {
+      const added = add(body);
+      expect(added.flatMap((slide) => slide.elements).filter((el) => el.type === "image"), body).toHaveLength(0);
+      const saved = JSON.stringify(added);
+      expect(saved, body).toContain('"math_block"');
+      expect(saved, body).not.toContain("NFSLIDEIMAGE");
+      if (body.includes("Note $x$")) expect(saved, body).toContain('"math_inline","attrs":{"latex":"x"}');
+      if (body.includes("attachment:att1")) expect(saved, body).toContain("![Chart](attachment:att1)");
+    }
+
+    // 画像の直後に 4 スペース字下げした \(a+b\) も、通常の段落の後ろと同じく行内数式になる。
+    const withMath = add(`![Chart](${IMAGE_SRC})\n    \\(a+b\\)`);
+    expect(withMath.flatMap((slide) => slide.elements).filter((el) => el.type === "image")).toHaveLength(1);
+    expect(JSON.stringify(withMath)).toContain('"math_inline","attrs":{"latex":"a+b"}');
+
+    // 未解決の attachment 参照が単独の行なら画像だけ落とし、下の字下げ行は残す。
+    const unresolved = add("![Chart](attachment:att1)\n  - Kept child");
+    expect(unresolved.flatMap((slide) => slide.elements).filter((el) => el.type === "image")).toHaveLength(0);
+    expect(allText(unresolved)).toContain("Kept child");
+    expect(JSON.stringify(unresolved)).not.toContain("NFSLIDEIMAGE");
+
+    // 外部画像を落としても、同じ行の後ろの ``` や $$ が新しいコード・数式ブロックを開かない。
+    for (const body of [`![ext](https://example.com/a.png)\`\`\`\n![Sales](${IMAGE_SRC})`, `![ext](https://example.com/a.png)$$\n\n![Sales](${IMAGE_SRC})\n$$`]) {
+      const added = add(body);
+      expect(added.flatMap((slide) => slide.elements).filter((el) => el.type === "image"), body).toHaveLength(1);
+      expect(JSON.stringify(added), body).not.toContain('"code_block"');
+      expect(JSON.stringify(added), body).not.toContain('"math_block"');
+      expect(JSON.stringify(added), body).not.toContain("NFSLIDEIMAGE");
+    }
+  });
+
   it("does not lay title or body text over a chat image added to a slide whose layout has no image area", () => {
     const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide("bullets", { title: "Why", body: "Fast\nSimple" }), id: "w" }] });
     const body = `- Fast\n- Simple\n\n![Chart](${IMAGE_SRC})`;
