@@ -416,7 +416,7 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 
 `/api/chat` 在会话属于某个项目（`session.projectId`）且请求不是从页面 AI 面板发出（请求没有 `noteId`）时，**每次发送都**调用 `loadProjectContext(userId, projectId)`（`src/lib/chat-project-context.ts`）重新读取，所以对项目指示、项目文件、项目内页面或显式链接的修改（含新增、移动、移入 Trash、复原）从下一条消息起立即生效，不依赖会话创建时的快照。为避免每次发消息都拉取多达 21 篇页面的完整 `blocks` / `NoteCanvas.segments`，首条查询只为项目内页面取 `{ id, kind, title }`，随后仅在字符预算仍有剩余时按每批 5 篇（`CONTEXT_PAGE_BODY_BATCH_SIZE = 5`）分批读取正文和内嵌白板元数据；预算用尽即停止后续正文查询，剩余页面直接按标题列举。项目不存在或不属于该用户，或者既没有非空白指示、也没有活着的链接页面、项目内活页面或项目文件，返回 `null`，什么都不加。读取失败只记一行 `chat.project_context_unavailable` 日志（只有错误名、Prisma 代码和代码位置），聊天照常进行、不带项目文脉。
 
-页面 AI 面板发来的请求（带 `noteId`），以及在页面里开始、在 Chats 里继续的会话（`Session.noteId` 指向页面、会话本身不属于项目），在**页面**属于某个项目时，只带那个项目的共通指示（`loadProjectInstructions`；指示为空时什么都不加），开头一行改为 `The page this chat is about belongs to the user's project "<项目名>".`；项目的页面和文件正文不进入面板。读取失败记 `chat.project_instructions_unavailable`，照常回答。
+页面 AI 面板发来的请求（带 `noteId`），以及在页面里开始、在 Chats 里继续的会话（`Session.noteId` 指向页面、会话本身不属于项目），在**页面**属于某个项目时，只带那个项目的共通指示（`loadProjectInstructions`；指示为空时什么都不加），开头一行改为 `The page this chat is about belongs to the user's project "<项目名>".`（能调用工具时同样带 `(project ID: <id>)`）；项目的页面和文件正文不进入面板。读取失败记 `chat.project_instructions_unavailable`，照常回答。
 
 读到的内容由 `formatProjectContext()` 写成一段文字，放进**同一个** `buildInstructions()`（选项 `project`），位置在全部固定文字和用户的自定义指令之后（变化的部分放最后，前面的固定文字仍能命中提示缓存）；没有给 Anthropic 或 OpenAI 单独拼一份。这段文字包含：
 
