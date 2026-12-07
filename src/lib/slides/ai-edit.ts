@@ -51,7 +51,9 @@ import { SLIDE_THEMES } from "@/lib/slides/themes";
 // noteToDeckResult・applyLayout・normalizeDeck・validateCanvasData で安全な Deck を組み立てる。
 // prisma・DOM には依存しない純粋なモジュール。
 
-export const MAX_AI_SLIDES_OPS = 50;
+// 1 回の呼び出しの操作の数。1 つの操作はスライドを作り直したりデッキを写したりする（restyle_deck）ので、ホワイトボードより少なめ。
+// 1 つのデッキへの変更を 1 回に収められるよう、スライド 1 枚に 1 つ以上の操作を使っても足りる数にする（提案を分けると 1 つしか適用できない）。
+export const MAX_AI_SLIDES_OPS = 100;
 export const MAX_AI_CREATE_SLIDES = 100;
 export const MAX_SLIDE_BODY_CHARS = 60_000;
 export const MAX_SLIDE_TITLE_CHARS = 200;
@@ -1878,7 +1880,7 @@ export function applySlidesEdits(rawData: unknown, rawOperations: unknown): Slid
     throw new SlidesEditError("operations must be an array.");
   }
   if (rawOperations.length > MAX_AI_SLIDES_OPS) {
-    throw new SlidesEditError(`At most ${MAX_AI_SLIDES_OPS} operations are allowed per call.`);
+    throw new SlidesEditError(`At most ${MAX_AI_SLIDES_OPS} operations are allowed in one call (this call has ${rawOperations.length}). Put all changes for this slide deck in one call and combine operations (one update_slide per slide with all of its changed fields, one delete_slides or reorder_slides with many slideIds) to stay within the limit. Do not split the changes into several proposals: each proposal is based on the same version of the deck, so only one of them could be applied.`);
   }
 
   const initialDeck = JSON.parse(JSON.stringify(normalizeDeck(rawData))) as Deck;

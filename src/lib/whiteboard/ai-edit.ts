@@ -17,7 +17,9 @@ import { estimateLineWidth, wrapText } from "@/lib/whiteboard/text-measure";
 
 export class WhiteboardEditError extends Error {}
 
-export const MAX_AI_WHITEBOARD_OPS = 50;
+// 1 回の呼び出しの操作の数。費用は要素数（MAX_WHITEBOARD_ELEMENTS）と保存の大きさの上限で抑えているので、
+// 1 枚のボードへの変更を 1 回に収められるよう多めにする（同じボードへの提案を分けると、同じ版が元なので 1 つしか適用できない）。
+export const MAX_AI_WHITEBOARD_OPS = 200;
 export const MAX_AI_CREATE_ITEMS = 120;
 export const MAX_AI_CREATE_FRAMES = 24;
 export const MAX_AI_CREATE_CONNECTIONS = 150;
@@ -840,7 +842,7 @@ export function applyWhiteboardEdits(
     throw new WhiteboardEditError("operations must be an array.");
   }
   if (rawOps.length > MAX_AI_WHITEBOARD_OPS) {
-    throw new WhiteboardEditError(`At most ${MAX_AI_WHITEBOARD_OPS} operations are allowed in one call.`);
+    throw new WhiteboardEditError(`At most ${MAX_AI_WHITEBOARD_OPS} operations are allowed in one call (this call has ${rawOps.length}). Put all changes for this whiteboard in one call and combine operations (for example one delete_elements, set_frame or arrange with many elementIds) to stay within the limit. Do not split the changes into several proposals: each proposal is based on the same version of the whiteboard, so only one of them could be applied.`);
   }
 
   const initialScene = storedToScene(currentData);
