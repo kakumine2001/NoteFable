@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   findSession: vi.fn(),
+  findNote: vi.fn(),
   loadProjectContext: vi.fn(),
   loadAttachedNotesContext: vi.fn().mockResolvedValue([]),
   createMessage: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   },
   // 会話の行を押さえる問い合わせ（FOR UPDATE）と、回答が出した提案の読み込み。
   $queryRaw: mocks.queryRaw,
+  notePage: { findFirst: mocks.findNote },
   noteProposal: { updateMany: mocks.attachProposals },
 };
 prisma.$transaction = async (fn: (tx: unknown) => unknown) => fn(prisma);
@@ -70,6 +72,7 @@ return { prisma, databaseSchema: "notefable" }; });
 
 import { POST, maxDuration } from "./route";
 import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS, SAVE_RESERVE_MS, STOP_DRAIN_GRACE_MS } from "@/lib/chat-tools";
+import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
 import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "@/lib/upstream-fetch";
 
 // 送り直しの待ち時間はテストでは 0 にする。
@@ -1121,7 +1124,11 @@ describe("answer budget and failures in the chat route", () => {
     mocks.createMessage.mockResolvedValue({ id: "message" });
     mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
   });
-  afterEach(() => { vi.useRealTimers(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    mocks.runPageTool.mockReset();
+    mocks.findNote.mockReset();
+  });
 
   const sse = (events: unknown[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
   const call = (id: string, name: string, args: object) => ({ type: "function_call", id: `fc_${id}`, call_id: id, name, arguments: JSON.stringify(args) });
@@ -1467,9 +1474,8 @@ describe("answer budget and failures in the chat route", () => {
       // 停止の確認を 1 度始めさせる（答えはまだ返らない）。
       await vi.advanceTimersByTimeAsync(1_000);
       expect(answerStopCheck).toBeDefined();
-      // 回答に壊れたツールの記法が出る：上流ではなく、経路の側で見つける失敗。
-      upstream.enqueue(delta("<｜"));
-      upstream.enqueue(delta("｜DSML｜｜ calls>"));
+      // 未完了イベントが出る：ループではなく、経路の側で見つける失敗。
+      upstream.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "response.incomplete" })}\n\n`));
       const raw = await reading;
       expect(raw).toContain("Request failed:");
       expect(raw).not.toContain("The connection was closed before the answer finished.");
@@ -1491,7 +1497,7 @@ describe("answer budget and failures in the chat route", () => {
     // 経路が本文を読み進めるより先に、ツールのループが提案のツールを始める（本文の差分が多いので、経路の読み取りが遅れる）。
     mocks.fetch.mockResolvedValueOnce(sse([
       ...Array.from({ length: 200 }, () => ({ type: "response.output_text.delta", delta: "a" })),
-      { type: "response.output_text.delta", delta: "<｜｜DSML｜｜ calls>" },
+      { type: "response.incomplete" },
       { type: "response.output_item.done", item },
       { type: "response.completed", response: { output: [item] } },
     ]));
@@ -1501,6 +1507,108 @@ describe("answer budget and failures in the chat route", () => {
     expect(tool.seen.signal?.aborted).toBe(true);
     expect(raw).toContain("Request failed:");
     expect(assistantSaves()).toHaveLength(1);
+  });
+
+  // DeepSeek が同じラウンドで壊れたツール記法と提案のツールを出しても、提案のツール（保存・自動適用・紐付け）は一度も走らない。
+  it.each([
+    ["reasoning summary + propose_note_create", { kind: "reasoning", tool: "create", autoApply: false }],
+    ["text + propose_note_create", { kind: "text", tool: "create", autoApply: false }],
+    ["reasoning summary + propose_note_edit (autoApply)", { kind: "reasoning", tool: "edit", autoApply: true }],
+    ["text + propose_note_edit (autoApply)", { kind: "text", tool: "edit", autoApply: true }],
+  ] as const)("never runs a fast proposal tool in the same DeepSeek round as leaked DSML (%s)", async (_label, scenario) => {
+    const prefix = scenario.kind === "reasoning"
+      ? Array.from({ length: 200 }, (_, index) => ({ type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: `t${index}` }))
+      : Array.from({ length: 200 }, () => ({ type: "response.output_text.delta", delta: "a" }));
+    const item = scenario.tool === "create"
+      ? call("c1", "propose_note_create", { title: "New" })
+      : call("c1", "propose_note_edit", { noteId: "p1", version: 1, edits: "update" });
+    mocks.fetch.mockResolvedValueOnce(sse([
+      ...prefix,
+      { type: "response.output_text.delta", delta: "<｜｜DSML｜｜ calls>" },
+      { type: "response.output_item.done", item },
+      { type: "response.completed", response: { output: [item] } },
+    ]));
+    mocks.runPageTool.mockResolvedValue(scenario.tool === "create"
+      ? createdProposal
+      : { content: "applied", label: "Applied", events: [{ type: "notefable.proposal", id: "pr1", pageId: "p1", status: "applied" }] });
+    if (scenario.autoApply) mocks.findNote.mockResolvedValue({ id: "p1", title: "My note", kind: "note", projectId: null });
+    const form = new FormData();
+    form.set("message", "edit my note");
+    form.set("model", "deepseek-flash");
+    form.set("sessionId", "existing");
+    form.set("webSearch", "off");
+    if (scenario.autoApply) {
+      form.set("noteId", "p1");
+      form.set("autoApply", "1");
+    }
+    const raw = await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+    const text = raw.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)))
+      .filter((data) => typeof data === "string").join("");
+    const expectedError = `Request failed: ${INVALID_TOOL_RESPONSE_MESSAGE}`;
+    const expectedText = scenario.kind === "text" ? `${"a".repeat(200)}\n\n${expectedError}` : expectedError;
+    expect(mocks.runPageTool).not.toHaveBeenCalled();
+    expect(mocks.attachProposals).not.toHaveBeenCalled();
+    expect(raw).not.toContain('"id":"pr1"');
+    expect(raw).not.toContain("DSML");
+    expect(text).toBe(expectedText);
+    const saved = assistantSaves();
+    expect(saved).toHaveLength(1);
+    expect(saved[0].content).toBe(expectedText);
+    expect(JSON.parse(saved[0].activity).at(-1)).toMatchObject({ kind: "failure", detail: INVALID_TOOL_RESPONSE_MESSAGE });
+    if (scenario.kind === "reasoning") expect(mocks.refundUsage).toHaveBeenCalledOnce();
+    else expect(mocks.refundUsage).not.toHaveBeenCalled();
+    const answerLine = vi.mocked(console.error).mock.calls.map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+    expect(JSON.parse(answerLine!)).toMatchObject({
+      outcome: "failed:tool_markup",
+      delivered: scenario.kind === "text",
+      proposals: 0,
+    });
+  });
+
+  // 2 ラウンド目の先頭で（空行を挟んだ直後に）<tool_result> が出た場合も、そのラウンドの提案のツールを動かさずに失敗する。
+  it("stops a later DeepSeek round on line-start <tool_result> after the inter-round separator without running its proposal tool", async () => {
+    const readItem = call("c1", "read_note", { noteId: "p1" });
+    const proposeItem = call("c2", "propose_note_create", { title: "New" });
+    mocks.fetch
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_text.delta", delta: "Checking." },
+        { type: "response.output_item.done", item: readItem },
+        { type: "response.completed", response: { output: [readItem] } },
+      ]))
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_text.delta", delta: "<tool_result>leaked" },
+        { type: "response.output_item.done", item: proposeItem },
+        { type: "response.completed", response: { output: [proposeItem] } },
+      ]));
+    mocks.runPageTool.mockImplementation(async (name: string) => (name === "read_note" ? { content: "page", label: "Read" } : createdProposal));
+    const raw = await post("deepseek-flash");
+    const text = raw.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)))
+      .filter((data) => typeof data === "string").join("");
+    expect(mocks.runPageTool).toHaveBeenCalledOnce();
+    expect(mocks.attachProposals).not.toHaveBeenCalled();
+    expect(text).toBe(`Checking.\n\nRequest failed: ${INVALID_TOOL_RESPONSE_MESSAGE}`);
+    expect(assistantSaves()[0].content).toBe(text);
+    const answerLine = vi.mocked(console.error).mock.calls.map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+    expect(JSON.parse(answerLine!)).toMatchObject({ outcome: "failed:tool_markup", delivered: true, proposals: 0 });
+  });
+
+  // custom_tool_call が同じラウンドに混ざっていたら、OpenAI でも提案のツールを動かさずに tool_markup として失敗する。
+  it("rejects custom_tool_call on OpenAI before running a proposal tool in the same round", async () => {
+    const custom = { type: "custom_tool_call", id: "ct_1", call_id: "ct1", name: "custom", input: "x" };
+    const proposeItem = call("c1", "propose_note_create", { title: "New" });
+    mocks.fetch.mockResolvedValueOnce(sse([
+      { type: "response.output_item.done", item: custom },
+      { type: "response.output_item.done", item: proposeItem },
+      { type: "response.completed", response: { output: [custom, proposeItem] } },
+    ]));
+    mocks.runPageTool.mockResolvedValue(createdProposal);
+    const raw = await post("gpt-6-luna");
+    expect(mocks.runPageTool).not.toHaveBeenCalled();
+    expect(mocks.attachProposals).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledOnce();
+    expect(raw).toContain(INVALID_TOOL_RESPONSE_MESSAGE);
+    const answerLine = vi.mocked(console.error).mock.calls.map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+    expect(JSON.parse(answerLine!)).toMatchObject({ outcome: "failed:tool_markup", delivered: false, proposals: 0 });
   });
 
   it("still sends and saves the held-back image text at the deadline (the reader is still there)", async () => {

@@ -6,6 +6,7 @@ import { closeQuietly, consumeSseData } from "@/lib/sse";
 import { DISCARD_ACTIVITY_EVENT, retryableActivityId, scopeActivityEvent } from "@/lib/chat-activity";
 import { msg } from "@/lib/i18n/translate";
 import { addResponsesUsage, failureKind, noteRequestId, type AnswerStats } from "@/lib/answer-stats";
+import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
 import {
   UPSTREAM_RETRY, UpstreamError, hasTimeForRetry, logUpstreamError, parseStreamEvent, sleepUnlessAborted, upstreamNetworkError, upstreamStreamError,
   type UpstreamProvider,
@@ -38,6 +39,7 @@ export async function createResponsesToolStream({
   request,
   runTool,
   onContext,
+  checkText,
   signal,
   provider = "openai",
   deadlineAt,
@@ -48,6 +50,8 @@ export async function createResponsesToolStream({
   runTool?: ToolRunner;
   // サーバー側コンパクションの再利用用。最後の compaction 項目以降の項目を、ツール結果と組にして渡す。
   onContext?: (items: Item[]) => void;
+  // 本文を流す前の検査（DeepSeek の壊れたツール記法など）。ここで例外を投げると、そのラウンドのツールは実行せずに失敗する。
+  checkText?: (text: string) => void;
   signal?: AbortSignal;
   provider?: Extract<UpstreamProvider, "openai" | "deepseek">;
   // 回答の期限（epoch ms）。近づいたらツールなしのまとめに入り、送り直しもしない。
@@ -104,9 +108,15 @@ export async function createResponsesToolStream({
                 }
                 // notefable.* は自前のツール実行からだけ出す。上流からの同名イベントは通さない。
                 if (event.type?.startsWith("notefable.")) continue;
+                // このループは custom_tool_call へ返答できない。どのモデルでもツール実行の前に失敗にする。
+                if (event.item?.type === "custom_tool_call" || event.type?.startsWith("response.custom_tool_call")) {
+                  throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+                }
                 if (isFunctionCall(event.item) || event.type?.startsWith("response.function_call_arguments.")) continue;
                 if (event.type === "response.output_text.delta" || event.type === "response.output_text.annotation.added") visible = true;
                 if (event.type === "response.output_text.delta" && event.delta) {
+                  if (separateNextText) checkText?.("\n\n");
+                  checkText?.(event.delta);
                   if (separateNextText) send({ type: "response.output_text.delta", delta: "\n\n" });
                   separateNextText = false;
                   answered = true;
@@ -158,6 +168,8 @@ export async function createResponsesToolStream({
           if (!completed) return closeQuietly(controller);
 
           const roundItems = output?.length ? output : items;
+          // response.completed の output にだけ custom_tool_call が含まれる場合も、ツール実行の前に止める。
+          if (roundItems.some((item) => item.type === "custom_tool_call")) throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
           if (stats) stats.webSearches += roundItems.filter((item) => item.type === "web_search_call").length;
           const compactIndex = roundItems.findLastIndex((item) => item.type === "compaction");
           if (compactIndex >= 0) context = roundItems.slice(compactIndex);

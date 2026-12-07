@@ -59,10 +59,10 @@ describe("harness log fields", () => {
     expect(shortDetail("contact müller@example.com or mailto:alice@example.com?subject=MySecret")).toBe("contact <email> or <email>");
     // URL の中の対にならない引用符が、後ろの引用と組んで間の文字を残してはいけない（URL ごと伏せる）。
     expect(shortDetail('Invalid URL https://example.com/a?x="1 in note "My Secret Diary"')).toBe("Invalid URL <value>");
-    // スキームの無い URL、語の途中から始まる URL・mailto も伏せる。
+    // スキームの無い URL、語の途中や記号の後ろから始まる URL・mailto も伏せる。
     expect(shortDetail("Failed to fetch //private.example/secret?token=abc")).toBe("Failed to fetch <url>");
     expect(shortDetail("Failed to fetch www.private.example/secret?token=abc")).toBe("Failed to fetch <url>");
-    expect(shortDetail("bad url_https://private.example/secret?token=abc")).toBe("bad url_<url>");
+    expect(shortDetail("bad url_https://private.example/secret?token=abc")).toBe("bad <url>");
     expect(shortDetail("bad url_mailto:alice@example.com?subject=MySecret")).toBe("bad url_<email>");
     // 短縮形に見えても、後ろに句読点と値が続くもの（メールアドレスの一部）や、実際には無い形（i's、rb're）は引用として伏せる。
     expect(shortDetail("Failed for alice.smith's.work@example.com")).toBe("Failed for <value>");
@@ -71,11 +71,51 @@ describe("harness log fields", () => {
     expect(shortDetail("Failed for can't.stop@example.com")).toBe("Failed for <value>");
     expect(shortDetail("Invalid syntax near rb're My Secret Diary'")).toBe("Invalid syntax near <value>");
     expect(shortDetail("Invalid syntax near i's secret diary'")).toBe("Invalid syntax near <value>");
-    // 語の途中から始まる data URL、数字の後ろの file:///、sub.www. / a-www. で始まる URL も伏せる。
+    // 英語の n't / 3 文字以上の 's 以外の形や、=・_・.・-・:・数字・非 ASCII に続く形は短縮形にしない（引用として伏せる）。
+    for (const input of [
+      "Invalid syntax near rb's My Secret Diary'",
+      "Invalid syntax near id's My Secret Diary'",
+      "Invalid syntax near br's My Secret Diary'",
+      "Invalid syntax near in't My Secret Diary'",
+      "Invalid syntax near token't My Secret Diary'",
+      "Invalid syntax near user_i'd My Secret Diary'",
+      "Invalid syntax near foo.we've My Secret Diary'",
+      "Invalid syntax near alice.smith's My Secret Diary'",
+      "Invalid syntax near foo-it's My Secret Diary'",
+      "Invalid syntax near foo:don't My Secret Diary'",
+      "Invalid syntax near 1don't My Secret Diary'",
+      "Invalid syntax near äit's My Secret Diary'",
+    ]) {
+      expect(shortDetail(input)).toBe("Invalid syntax near <value>");
+    }
+    for (const input of [
+      "Invalid key=i'm My Secret Diary'",
+      "Invalid key=we're My Secret Diary'",
+      "Invalid key=it's My Secret Diary'",
+      "Invalid key=don't My Secret Diary'",
+      "Invalid key=we'll My Secret Diary'",
+    ]) {
+      expect(shortDetail(input)).toBe("Invalid <value>");
+    }
+    // 語の途中から始まる data URL、記号・数字・文字の前に付く :// や www. も語ごと伏せる。
     expect(shortDetail("bad img_data:text/plain,MySecretNote")).toBe("bad img_<data>");
-    expect(shortDetail("bad 1file:///Users/alice/MySecretDiary.md")).toBe("bad 1<url>");
-    expect(shortDetail("bad sub.www.private.example/secret?token=abc")).toBe("bad <url>");
-    expect(shortDetail("bad a-www.private.example/secret")).toBe("bad <url>");
+    for (const token of [
+      "-file:///Users/alice/MySecretDiary.md",
+      "1-file:///Users/alice/MySecretDiary.md",
+      "1.file:///Users/alice/MySecretDiary.md",
+      "+file:///Users/alice/MySecretDiary.md",
+      ".file:///Users/alice/MySecretDiary.md",
+      "1file:///Users/alice/MySecretDiary.md",
+      "key=https://private.example/secret?token=abc",
+      "sub.www.private.example/secret?token=abc",
+      "a-www.private.example/secret",
+      "1www.private.example/secret?token=abc",
+      "urlwww.private.example/secret?token=abc",
+      "key=www.private.example/secret",
+      "WWW.private.example/secret",
+    ]) {
+      expect(shortDetail(`bad ${token}`)).toBe("bad <url>");
+    }
     // 書名や見出しを囲む括弧・ほかの引用符も引用として伏せる。
     for (const [open, close] of [["《", "》"], ["〈", "〉"], ["〝", "〟"], ["｀", "｀"], ["❝", "❞"], ["❛", "❜"], ["﹁", "﹂"], ["﹃", "﹄"]]) {
       expect(shortDetail(`Invalid title ${open}My Secret Diary${close} here`)).toBe("Invalid title <value>");
@@ -85,9 +125,15 @@ describe("harness log fields", () => {
   // 上流の本文はいくらでも長くなりうる。空白の無い長い文字列（base64 など）でも、伏せる処理が詰まってはいけない。
   it("scrubs long unbroken text quickly", () => {
     const base64 = (length: number) => Array.from({ length }, (_, index) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[(index * 7919) % 64]).join("");
-    for (const text of [base64(20_000), "x".repeat(20_000), "a.".repeat(10_000), "a-".repeat(10_000)]) {
+    for (const text of [base64(20_000), "x".repeat(20_000), "a.".repeat(50_000), "a-".repeat(50_000)]) {
       const start = performance.now();
       expect(shortDetail(text)).toBe("...");
+      expect(performance.now() - start).toBeLessThan(500);
+    }
+    // 上限内（MAX_SCRUB_CHARS 以下）の長い繰り返しでも正規表現が線形時間で終わる。
+    for (const text of ["a.".repeat(999), "a-".repeat(999)]) {
+      const start = performance.now();
+      expect(shortDetail(text)).toBe(`${text.slice(0, 240)}...`);
       expect(performance.now() - start).toBeLessThan(500);
     }
     // 上限に収まる文はそのまま伏せて縮める。
@@ -107,6 +153,8 @@ describe("harness log fields", () => {
     expect(shortDetail("Invalid data: expected an object")).toBe("Invalid data: expected an object");
     expect(shortDetail("Invalid metadata:text/plain value")).toBe("Invalid metadata:text/plain value");
     expect(shortDetail("There's no row, so that'll fail. We'd retry; you'll see (it's fine). Couldn't connect, who've tried")).toBe("There's no row, so that'll fail. We'd retry; you'll see (it's fine). Couldn't connect, who've tried");
+    expect(shortDetail("It's, he's, she's, that's, there's, Prisma's, pool's, (it's fine), [it's fine], don't, can't, won't, I'm, we're, they've, I'd, we'll"))
+      .toBe("It's, he's, she's, that's, there's, Prisma's, pool's, (it's fine), [it's fine], don't, can't, won't, I'm, we're, they've, I'd, we'll");
     expect(shortDetail("TypeError: Cannot read properties of undefined (reading 'id')")).toBe("TypeError: Cannot read properties of undefined (reading <value>");
   });
 
@@ -154,11 +202,81 @@ describe("harness log fields", () => {
       expect(JSON.stringify(frames)).not.toMatch(/secret|private|alice/i);
       expect(frames[0]).toMatch(/harness-log\.test\.ts:\d+$/);
     }
-    // 作ったあとで文を変えた（スタックの頭の文と合わない）ときも、ソースのファイルを指す行だけを拾う。
-    const changed = new Error("first\n    at MySecretNote:14:30\n    at alice@secret.com:10:20");
-    changed.message = "changed later";
-    const frames = safeErrorFields(changed).frames as string[];
-    expect(JSON.stringify(frames)).not.toMatch(/secret|alice/i);
-    expect(frames[0]).toMatch(/harness-log\.test\.ts:\d+$/);
+    // V8 は最初の .stack 読み取り前に文を変えると新しい文でスタックを作る（元の文の行は入らない）。
+    const changedBeforeStack = new Error("first\n    at /home/alice/MySecretDiary.ts:3:4");
+    changedBeforeStack.message = "changed before stack";
+    const beforeFrames = safeErrorFields(changedBeforeStack).frames as string[];
+    expect(JSON.stringify(beforeFrames)).not.toMatch(/secret|alice/i);
+    expect(beforeFrames[0]).toMatch(/harness-log\.test\.ts:\d+$/);
+
+    // .stack を一度読んだあとで文を変えた（スタックの頭と今の文が合わない）ときは、どこまでが文か分からないのでフレームを返さない。
+    const stalePrisma = Object.assign(
+      new Error("Invalid `prisma.notePage.update()` invocation:\n\n    at /home/alice/MySecretDiary.ts:3:4\n    at https://private.example/src/alice@secret.com/note.js:14:30\n    at node:MySecretToken:1:2"),
+      { name: "PrismaClientKnownRequestError", code: "P2002", clientVersion: "7.8.0" },
+    );
+    void stalePrisma.stack;
+    stalePrisma.message = "changed later";
+    expect(safeErrorFields(stalePrisma).frames).toBeUndefined();
+
+    // 今の文が先頭のエラー名（"Error"）や、後ろの本物のフレームの一部（"node:internal"）と偶然一致しても拾わない。
+    const caseA = new Error("first\n    at /home/alice/MySecretDiary.ts:3:4");
+    void caseA.stack;
+    caseA.message = "Error";
+    expect(safeErrorFields(caseA).frames).toBeUndefined();
+
+    const caseB = new Error("original");
+    void caseB.stack;
+    caseB.message = "node:internal";
+    expect(safeErrorFields(caseB).frames).toBeUndefined();
+
+    // 文を空に書き換えた場合（先頭行に「: 」が残る）や、先頭行の一部だけに縮めた場合もフレームを返さない。
+    const emptied = new Error("first\n    at /home/alice/MySecretDiary.ts:3:4");
+    void emptied.stack;
+    emptied.message = "";
+    expect(safeErrorFields(emptied).frames).toBeUndefined();
+
+    const shortened = new Error("first secret\n    at /home/alice/MySecretDiary.ts:3:4");
+    void shortened.stack;
+    shortened.message = "first";
+    expect(safeErrorFields(shortened).frames).toBeUndefined();
+
+    // 改行始まりの文を空に書き換えた場合も、先頭行に「: 」が残るのでフレームを返さない。
+    const emptiedNewline = new Error("\n    at /home/alice/MySecretDiary.ts:3:4");
+    void emptiedNewline.stack;
+    emptiedNewline.message = "";
+    expect(safeErrorFields(emptiedNewline).frames).toBeUndefined();
+
+    // V8 の空メッセージのスタック（先頭行に「: 」がない "Error\n    at ..."）は通常どおりフレームを取り、
+    // 空メッセージなのに先頭行に「: 」があるスタックはフレームを返さない。
+    expect(safeErrorFields({
+      name: "Error",
+      message: "",
+      stack: "Error\n    at /app/src/lib/chat.ts:20:3",
+    }).frames).toEqual(["src/lib/chat.ts:20"]);
+    expect(safeErrorFields({
+      name: "Error",
+      message: "",
+      stack: "Error: \n    at /home/alice/MySecretDiary.ts:3:4\n    at /app/src/lib/chat.ts:20:3",
+    }).frames).toBeUndefined();
+  });
+
+  // パスに :// や @ を含むフレーム、組み込み・内部以外の node: フレームは SOURCE_FILE で弾く。
+  it("keeps only local source files and real node internal/builtin modules as stack frames", () => {
+    const synthetic = {
+      name: "Error",
+      message: "boom",
+      stack: [
+        "Error: boom",
+        "    at https://private.example/src/alice@secret.com/note.js:14:30",
+        "    at file:///Users/alice/MySecretDiary.ts:3:4",
+        "    at /home/alice@secret.com/note.ts:5:6",
+        "    at node:MySecretToken:1:2",
+        "    at node:internal/MySecret:1:2",
+        "    at run (node:internal/timers:512:7)",
+        "    at readFile (node:fs:10:2)",
+        "    at handler (/app/src/lib/chat.ts:20:3)",
+      ].join("\n"),
+    };
+    expect(safeErrorFields(synthetic).frames).toEqual(["timers:512", "node:fs:10", "src/lib/chat.ts:20"]);
   });
 });

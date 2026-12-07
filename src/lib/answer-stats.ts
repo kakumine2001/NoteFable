@@ -2,6 +2,7 @@
 // 回答の終わりに chat.answer のログ 1 行として書く（harness-log.ts）。数・ID・列挙値だけで、本文・ツールの引数は入れない。
 
 import { STEP_LIMIT_MESSAGE } from "@/lib/chat-tools";
+import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
 import { UpstreamError, type UpstreamCategory } from "@/lib/upstream-fetch";
 
 // input は入力の合計（キャッシュから読んだ分・書いた分を含む）。cachedInput と cacheWrite はその内訳。
@@ -22,8 +23,8 @@ export type AnswerStats = {
   tools: ToolOutcome[];
   // 上流の要求 ID（Anthropic の request-id、OpenAI の x-request-id、Responses の resp_…）。問い合わせに使う。
   requestIds: string[];
-  // ループが失敗で終わったときの種類（上流の失敗の分類、または step_limit）。
-  failure?: UpstreamCategory | "step_limit" | "other";
+  // ループが失敗で終わったときの種類（上流の失敗の分類、step_limit、tool_markup、その他）。
+  failure?: UpstreamCategory | "step_limit" | "tool_markup" | "other";
 };
 
 const MAX_REQUEST_IDS = 10;
@@ -43,10 +44,11 @@ export function noteRequestId(stats: AnswerStats | undefined, id: string | null 
   if (/^[\w.:-]{1,120}$/.test(id) && !stats.requestIds.includes(id)) stats.requestIds.push(id);
 }
 
-// ループを終わらせた失敗の種類。上流の失敗は分類、ツールの段数切れは step_limit、それ以外は other。
+// ループを終わらせた失敗の種類。上流の失敗は分類、ツールの段数切れは step_limit、壊れたツール応答は tool_markup、それ以外は other。
 export function failureKind(error: unknown): NonNullable<AnswerStats["failure"]> {
   if (error instanceof UpstreamError) return error.category;
   if (error instanceof Error && error.message === STEP_LIMIT_MESSAGE) return "step_limit";
+  if (error instanceof Error && error.message === INVALID_TOOL_RESPONSE_MESSAGE) return "tool_markup";
   return "other";
 }
 

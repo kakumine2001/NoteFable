@@ -1172,6 +1172,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         }
         const input = [...modelHistory, currentTurn];
         const inputWithTail = [...modelHistory, currentTurnWithTail];
+        // DeepSeek の壊れたツール記法は、同じラウンドのツール（編集案の保存・自動適用など）が動く前にループの中で止める。
+        // route 側の guard は本文の保留・末尾の判定にそのまま使う（どちらも同じ順に本文を見る）。
+        const deepSeekDetector = modelOption.provider === "deepseek" ? new ToolMarkupGuard() : null;
         const upstream =
           modelOption.provider === "anthropic"
             ? await createAnthropicStream(buildAnthropicRequest({
@@ -1206,6 +1209,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                 },
                 request: (body, signal) => requestDeepSeekResponses(body, signal, { deadlineAt, ...upstreamHooks(stats) }),
                 runTool,
+                checkText: (text) => { deepSeekDetector?.push(text); },
                 signal: stop.signal,
                 provider: "deepseek",
                 deadlineAt,

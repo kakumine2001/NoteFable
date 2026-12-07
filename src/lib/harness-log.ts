@@ -18,14 +18,15 @@ const MAX_FRAMES = 3;
 // 引用の終わりを推測すると、エスケープ・所有格（users'）・入れ子の引用・E'…' のような前置きで必ず漏れるので、
 // 迷ったら多く伏せる：最初の引用符から最後まで、data URL から最後までを伏せる（説明が減っても漏らさない）。
 // 英語の短縮形（can't, it's, you're, we've, they'll, he'd, I'm）のアポストロフィだけは引用符として扱わない。
-// 短縮形と見るのは、実際にある形だけ：'t は n't、's は英字 2 文字の後ろ（所有格・it's）、'm は I の後ろ、
+// 短縮形と見るのは、文頭・空白・「(」「[」の直後に置かれた実際にある形だけ：
+// 't は英語の n't の語、's は it / he / she または英字 3 文字以上の語、'm は I、
 // 're・'ve・'ll・'d は代名詞などの決まった語の後ろ。後ろは文の終わり・空白か、句読点のあとに文の終わり・空白が続くときだけ
-// （alice.smith's.work@… や 're: のように値が続くもの、E'…' / b'…' / rb'…' のようなリテラルは引用として扱う）。
+// （alice.smith's、key=it's、user_i'd、rb's / id's / E'…' / b'…' のようなリテラルや識別子は引用として扱う）。
 const QUOTE_MARKS = /["'`‘’‚‛“”„‟«»‹›＂＇｀「」『』《》〈〉〝〞〟❛❜❝❞﹁﹂﹃﹄]/gu;
-const WORD_START = "(?:^|[^A-Za-z0-9])";
+const WORD_START = "(?:^|[\\s(\\[])";
 const CONTRACTION = new RegExp(
-  "(?:(?<=[A-Za-z]n)['’]t"
-  + "|(?<=[A-Za-z]{2})['’]s"
+  `(?:(?<=${WORD_START}(?:can|won|don|doesn|didn|isn|aren|wasn|weren|hasn|haven|hadn|couldn|wouldn|shouldn|mustn|mightn|needn|shan|ain))['’]t`
+  + `|(?<=${WORD_START}(?:it|he|she|[A-Za-z]{3,}))['’]s`
   + `|(?<=${WORD_START}i)['’]m`
   + `|(?<=${WORD_START}(?:you|we|they|who|what|there|here|where|how|why|these|those))['’]re`
   + `|(?<=${WORD_START}(?:i|you|we|they|who|what|could|would|should|might|must))['’]ve`
@@ -45,15 +46,15 @@ function maskFromFirstQuote(text: string) {
   return text;
 }
 
-// data URL は空白を含みうるので最後まで、mailto はクエリごと伏せる。スキームの無い URL（//host/…、www.…、sub.www.…）も伏せる。
-// data URL・URL・mailto は語の途中（img_data:…、url_https://…、1file:///…、x_mailto:…）からでも伏せる（metadata: のような語は残す）。
+// data URL は空白を含みうるので最後まで、mailto はクエリごと伏せる。
+// 「://」または「www.」を含む語は語の先頭から丸ごと線形時間で伏せ、スキームの無い「//host/…」も伏せる。
+// data URL は語の途中（img_data:…）からでも伏せる（metadata: のような語は残す）。
 // 引用を URL より先に伏せる。URL を先に伏せると、URL が引用符まで食べて、引用の残りが伏せられずに残る。
 function scrubDetail(text: string) {
   return maskFromFirstQuote(text.replace(/(?<![a-z])data:\S[\s\S]*$/i, "<data>"))
-    .replace(/(?<![a-z+.-])[a-z][a-z\d+.-]*:\/\/\S+/gi, "<url>")
+    .replace(/(?<!\S)\S*:\/\/\S*/gi, "<url>")
     .replace(/(?<![\p{L}\p{N}/])\/\/[^\s/]\S*/gu, "<url>")
-    .replace(/(?<!\S)\S*[.-]www\.\S+/giu, "<url>")
-    .replace(/(?<![\p{L}\p{N}.-])www\.\S+/giu, "<url>")
+    .replace(/(?<!\S)\S*www\.\S*/giu, "<url>")
     .replace(/mailto:\S*/gi, "<email>")
     .replace(/[\p{L}\p{N}\p{M}!#$%&*+/=?^_{|}~.-]+@[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*/gu, "<email>");
 }
@@ -91,18 +92,42 @@ function adapterFields(error: { name?: unknown; cause?: unknown }): Record<strin
 }
 
 // スタックの上から数段を「ファイル:行」だけにする（引数や値は入らない）。
-// スタックの頭にはエラー文がそのまま（複数行でも）入るので、文の後ろだけを見る（文の行が「at …:12:34」でも拾わない）。
-// 文が見つからない（作ったあとに文を変えた）ときのためにも、V8 の呼び出し位置の形（4 つの空白と「at 」で始まり、
-// ソースのファイル（.js / .ts など）か node: の内部を指す行）だけを拾う。
-const SOURCE_FILE = /(?:\.[cm]?[jt]sx?|^node:[\w/.-]+)$/;
-function stackFrames(stack: unknown, message: unknown) {
+// V8 は最初の .stack 読み取り時に「<name>: <message>」（複数行可）を先頭へ書き込む。
+// 先頭行の最初の「: 」の直後から今の message が一致するときだけその後ろをフレームとして読み、
+// message が後から書き換わって先頭と合わないときは、文の終わりが分からないのでフレームを返さない。
+// 保険として、URL（://）やメールアドレス（@）を含むパスは弾き、ソースファイルか node: の組み込み・内部モジュールだけを拾う。
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
+const NODE_INTERNAL = /^node:internal\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/;
+// node: の組み込みモジュール名。node:module の isBuiltin は使わない（このファイルを読み込む側がブラウザ向けの束に入っても壊れないように）。
+const NODE_BUILTIN = /^node:(?:assert|async_hooks|buffer|child_process|cluster|console|crypto|dgram|diagnostics_channel|dns|domain|events|fs|http|http2|https|inspector|module|net|os|path|perf_hooks|process|punycode|querystring|readline|repl|sqlite|stream|string_decoder|test|timers|tls|trace_events|tty|url|util|v8|vm|wasi|worker_threads|zlib)(?:\/(?:promises|strict|posix|win32|web|types|consumers))?$/;
+function isSourceFile(file: string) {
+  if (file.includes("://") || file.includes("@")) return false;
+  if (file.startsWith("node:")) return NODE_INTERNAL.test(file) || NODE_BUILTIN.test(file);
+  return SOURCE_FILE.test(file);
+}
+function stackFrames(stack: unknown, message: unknown, errorName?: unknown) {
   if (typeof stack !== "string") return undefined;
   const text = typeof message === "string" ? message : "";
-  const at = text ? stack.indexOf(text) : -1;
-  const frames = (at >= 0 ? stack.slice(at + text.length) : stack).split("\n").slice(1)
+  const lineEnd = stack.indexOf("\n");
+  const sep = stack.indexOf(": ");
+  const hasSep = sep >= 0 && (lineEnd < 0 || sep < lineEnd);
+  let bodyStart: number;
+  if (!text) {
+    if (hasSep) return undefined;
+    const line0 = lineEnd >= 0 ? stack.slice(0, lineEnd) : stack;
+    if (typeof errorName === "string" && line0 !== errorName) return undefined;
+    bodyStart = lineEnd >= 0 ? lineEnd : stack.length;
+  } else {
+    if (!hasSep && typeof errorName === "string" && errorName !== "") return undefined;
+    const msgStart = hasSep ? sep + 2 : 0;
+    if (!stack.startsWith(text, msgStart)) return undefined;
+    bodyStart = msgStart + text.length;
+    if (bodyStart < stack.length && stack[bodyStart] !== "\n") return undefined;
+  }
+  const frames = stack.slice(bodyStart).split("\n").slice(1)
     .filter((line) => line.startsWith("    at "))
     .map((line) => /\(?([^()\s]+):(\d+):\d+\)?\s*$/.exec(line))
-    .filter((match): match is RegExpExecArray => match !== null && SOURCE_FILE.test(match[1]))
+    .filter((match): match is RegExpExecArray => match !== null && isSourceFile(match[1]))
     .map((match) => {
       const file = match[1].replace(/\\/g, "/");
       const src = file.lastIndexOf("/src/");
@@ -123,6 +148,6 @@ export function safeErrorFields(error: unknown): Record<string, LogValue> {
     ...(prisma && typeof value.clientVersion === "string" ? { clientVersion: value.clientVersion } : {}),
     ...adapterFields(value),
     ...(!prisma && typeof value.message === "string" ? { detail: shortDetail(value.message) } : {}),
-    frames: stackFrames(value.stack, value.message),
+    frames: stackFrames(value.stack, value.message, value.name),
   };
 }
