@@ -15,9 +15,9 @@ import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
 import { AdapterError, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
-import { safeSlice } from "@/lib/page-ai/clip";
+import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
-import { delimitPageContent } from "@/lib/page-ai/delimit";
+import { delimitFileContent, delimitPageContent } from "@/lib/page-ai/delimit";
 import { adapterFor, allAdapters } from "@/lib/page-ai/registry";
 
 export { blocksToMarkdown, likePattern, MAX_READ_CHARS };
@@ -26,6 +26,9 @@ export { blocksToMarkdown, likePattern, MAX_READ_CHARS };
 // 各プロバイダーの形式への変換は送信直前（anthropic-messages.ts / responses-tool-loop.ts）で行う。
 // 共通のツール（探す・一覧・読む・添付の一覧・予覧）はここ、種類ごとの操作のツール（propose_note_edit など）は各アダプターが持つ。
 // ツール名は会話の履歴に残るので、一度出したら変えない。
+
+// read_file が 1 回に返す文字数（read_note と同じくらい）。
+const FILE_CHUNK_CHARS = 20_000;
 
 const SEARCH_TOOL: ToolDefinition = {
   name: "search_notes",
@@ -71,8 +74,22 @@ const READ_TOOL: ToolDefinition = {
 
 const ATTACHMENTS_TOOL: ToolDefinition = {
   name: "list_chat_attachments",
-  description: "List the files the user has attached in this chat (newest first) with their attachment IDs. Use it when the user wants an image they sent put into a note: then write a line `![caption](attachment:ID)` in the markdown of propose_note_edit or propose_note_create. Only images can be placed in a note; for other files you already have their text in the conversation.",
+  description: "List the files the user has attached in this chat (newest first) with their attachment IDs. Use it when the user wants an image they sent put into a note: then write a line `![caption](attachment:ID)` in the markdown of propose_note_edit or propose_note_create. Only images can be placed in a note. For other files only their extracted text was kept, and the conversation may show only part of it (long files are cut, and files from earlier messages may no longer be shown); call read_file with the attachment ID to read it.",
   parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+};
+
+const FILE_TOOL: ToolDefinition = {
+  name: "read_file",
+  description: `Read the extracted text of a file: one the user attached in this chat (an ID from list_chat_attachments) or one uploaded to this chat's project (the id in its project file header). One read returns about ${FILE_CHUNK_CHARS.toLocaleString("en-US")} characters from fromChar; when the file is longer, the end of the result gives the fromChar that continues it. Images have no text here.`,
+  parameters: {
+    type: "object",
+    properties: {
+      fileId: { type: "string", description: "The attachment ID or project file ID." },
+      fromChar: { type: ["integer", "null"], description: "The character position to start from, as given at the end of the previous read_file result; null to start at the beginning." },
+    },
+    required: ["fileId", "fromChar"],
+    additionalProperties: false,
+  },
 };
 
 const PREVIEW_TOOL: ToolDefinition = {
@@ -94,7 +111,7 @@ const PREVIEW_TOOL: ToolDefinition = {
 export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {}): ToolDefinition[] {
   const adapters = allAdapters();
   return [
-    SEARCH_TOOL, LIST_TOOL, READ_TOOL, ATTACHMENTS_TOOL,
+    SEARCH_TOOL, LIST_TOOL, READ_TOOL, ATTACHMENTS_TOOL, FILE_TOOL,
     ...adapters.flatMap((adapter) => (adapter.edit ? [adapter.edit.tool] : [])),
     ...adapters.flatMap((adapter) => (adapter.create ? [adapter.create.tool] : [])),
     ...(vision && adapters.some((adapter) => adapter.preview) ? [PREVIEW_TOOL] : []),
@@ -251,6 +268,59 @@ async function loadPage(userId: string, pageId: string): Promise<{ page: Adapter
     page.embeddedWhiteboards = await loadEmbeddedWhiteboardMeta(userId, page.blocks);
   }
   return { page, adapter };
+}
+
+type ReadableFile = { id: string; filename: string; mimeType: string; text: string | null; source: "chat attachment" | "project file" };
+
+// 読めるファイル：このチャットの添付（list_chat_attachments と同じ範囲：本人のセッション・有効な枝・置き換え中の発言を除く）か、
+// このチャットが属するプロジェクトのファイル（ページの AI パネルからの依頼では、プロジェクトの文脈を渡していないので読まない）。
+async function findReadableFile(ctx: ToolContext, fileId: string): Promise<ReadableFile | null> {
+  const attachment = await prisma.attachment.findFirst({
+    where: {
+      id: fileId,
+      message: { active: true, ...(ctx.excludeMessageIds.length ? { id: { notIn: ctx.excludeMessageIds } } : {}), session: { id: ctx.sessionId, userId: ctx.userId } },
+    },
+    select: { id: true, filename: true, mimeType: true, extractedText: true },
+  });
+  if (attachment) return { id: attachment.id, filename: attachment.filename, mimeType: attachment.mimeType, text: attachment.extractedText, source: "chat attachment" };
+  if (ctx.panelPageId) return null;
+  const session = await prisma.session.findFirst({ where: { id: ctx.sessionId, userId: ctx.userId }, select: { projectId: true } });
+  if (!session?.projectId) return null;
+  const file = await prisma.chatProjectFile.findFirst({
+    where: { id: fileId, projectId: session.projectId, project: { userId: ctx.userId } },
+    select: { id: true, filename: true, mimeType: true, extractedText: true },
+  });
+  return file ? { id: file.id, filename: file.filename, mimeType: file.mimeType, text: file.extractedText, source: "project file" } : null;
+}
+
+// ファイルの文字を FILE_CHUNK_CHARS ずつ読む。絵文字（サロゲートペア）の途中では切らず、続きの位置を末尾で伝える。
+async function readFileText(ctx: ToolContext, value: unknown): Promise<ToolRun> {
+  const fileId = input(value, "fileId");
+  if (!fileId) return { content: "fileId must be a non-empty string.", isError: true, label: msg("Tool failed") };
+  const rawFrom = args(value).fromChar;
+  if (rawFrom !== null && rawFrom !== undefined && (!Number.isSafeInteger(rawFrom) || (rawFrom as number) < 0)) {
+    return { content: "fromChar must be a character position (0 or more) or null.", isError: true, label: msg("Tool failed") };
+  }
+  const file = await findReadableFile(ctx, fileId);
+  if (!file) return { content: "File not found. Use an attachment ID from list_chat_attachments or a project file id from this chat's project.", isError: true, label: msg("File not found.") };
+  const label = fmt("Read “{title}”", { title: file.filename });
+  const name = JSON.stringify(safeSlice(file.filename, 200));
+  const header = `fileId: ${file.id}\nfilename: ${name}\nsource: ${file.source}\nmimeType: ${file.mimeType}\n`;
+  const text = file.text ?? "";
+  if (!text.trim()) {
+    return { content: `${header}\n${file.mimeType.startsWith("image/") ? "This is an image; it has no extracted text." : "No text was extracted from this file."}`, label };
+  }
+  const from = typeof rawFrom === "number" ? rawFrom : 0;
+  if (from >= text.length) {
+    return { content: `fromChar ${from} is past the end of the file (${text.length} characters).`, isError: true, label: msg("Tool failed") };
+  }
+  const start = safeStart(text, from);
+  const chunk = safeSlice(text.slice(start), FILE_CHUNK_CHARS);
+  const end = start + chunk.length;
+  const footer = end < text.length
+    ? `[Showing characters ${start}–${end} of ${text.length}. Call read_file with fileId "${file.id}" and fromChar: ${end} to continue.]`
+    : `[Showing characters ${start}–${end} of ${text.length}; this is the end of the file.]`;
+  return { content: `${header}\n${delimitFileContent(chunk)}\n\n${footer}`, label };
 }
 
 // read_note の読み方：focusIds は先に載せる ID（利用者の選択と ids）、fromSlide はスライドの何枚目から全文を出すか。
@@ -539,6 +609,7 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
       const attachments = await listChatAttachments(ctx.userId, ctx.sessionId, ctx.excludeMessageIds);
       return { content: JSON.stringify({ attachments, ...(attachments.length ? {} : { note: "The user has not attached anything in this chat." }) }), label: msg("Listed attached files") };
     }
+    if (name === "read_file") return await readFileText(ctx, value);
     if (name === "preview_page") return await runPreview(value, ctx);
     for (const adapter of allAdapters()) {
       if (adapter.edit?.tool.name === name) return await runEdit(adapter, value, ctx);

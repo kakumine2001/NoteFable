@@ -29,7 +29,7 @@ export async function listChatAttachments(userId: string, sessionId: string, exc
   });
   return rows.map((row) => row.imageStoragePath
     ? { id: row.id, filename: row.filename, mimeType: row.mimeType, size: row.size, canInsertIntoNote: row.size <= MAX_NOTE_FILE_BYTES, kind: "image" }
-    : { id: row.id, filename: row.filename, mimeType: row.mimeType, size: row.size, canInsertIntoNote: false, kind: "file", note: "Only its text was kept, so it cannot be placed in a note as a file. Use the text in a note if needed." });
+    : { id: row.id, filename: row.filename, mimeType: row.mimeType, size: row.size, canInsertIntoNote: false, kind: "file", note: "Only its text was kept, so it cannot be placed in a note as a file. Read its text with read_file using this id, and use the text in a note if needed." });
 }
 
 type Reference = { line: number; indent: string; caption: string; id: string };
