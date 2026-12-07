@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ raw: vi.fn(), unsafe: vi.fn(), create: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ databaseSchema: "notefable", prisma: {} }));
 import {
-  AUTO_REVISION_INTERVAL_MS, AUTO_REVISION_MAX_AGE_MS, CANVAS_AUTO_REVISION_INTERVAL_MS, createRevision, MAX_AUTO_REVISIONS_PER_CANVAS, MAX_AUTO_REVISIONS_PER_NOTE, MAX_MARKED_REVISIONS_PER_CANVAS, MAX_MARKED_REVISIONS_PER_NOTE, MAX_REVISIONS_PER_NOTE, revisionLimits, snapshotBeforeSave, snapshotSql, toRevisionDetail, toRevisionSummary,
+  aiRunBaselines, AUTO_REVISION_INTERVAL_MS, AUTO_REVISION_MAX_AGE_MS, CANVAS_AUTO_REVISION_INTERVAL_MS, createRevision, MAX_AUTO_REVISIONS_PER_CANVAS, MAX_AUTO_REVISIONS_PER_NOTE, MAX_MARKED_REVISIONS_PER_CANVAS, MAX_MARKED_REVISIONS_PER_NOTE, MAX_REVISIONS_PER_NOTE, revisionLimits, snapshotBeforeSave, snapshotSql, toRevisionDetail, toRevisionSummary,
 } from "./note-revisions";
 
 const tx = { $executeRaw: mocks.raw, $executeRawUnsafe: mocks.unsafe, noteRevision: { create: mocks.create, findMany: mocks.findMany, deleteMany: mocks.deleteMany } } as unknown as Parameters<typeof snapshotBeforeSave>[0];
@@ -66,14 +66,16 @@ describe("snapshotBeforeSave and createRevision", () => {
 
   it("keeps separate budgets for auto-saves and for AI-edit / restore snapshots", async () => {
     mocks.raw.mockResolvedValue(1);
-    mocks.findMany.mockResolvedValueOnce([{ id: "a31" }]).mockResolvedValueOnce([{ id: "m21" }]);
+    const at = new Date("2026-11-01T00:00:00Z");
+    const markedRows = Array.from({ length: 21 }, (_, index) => ({ id: `m${index + 1}`, reason: "RESTORE", version: 100 - index, createdAt: at }));
+    mocks.findMany.mockResolvedValueOnce([{ id: "a31" }]).mockResolvedValueOnce(markedRows);
     expect(await snapshotBeforeSave(tx, input)).toBe(true);
     expect(MAX_AUTO_REVISIONS_PER_NOTE).toBe(30);
     expect(MAX_MARKED_REVISIONS_PER_NOTE).toBe(20);
     expect(MAX_REVISIONS_PER_NOTE).toBe(50);
     const order = [{ createdAt: "desc" }, { id: "desc" }];
     expect(mocks.findMany).toHaveBeenNthCalledWith(1, { where: { noteId: "n1", userId: "mine", reason: "AUTO" }, orderBy: order, skip: 30, select: { id: true } });
-    expect(mocks.findMany).toHaveBeenNthCalledWith(2, { where: { noteId: "n1", userId: "mine", reason: { not: "AUTO" } }, orderBy: order, skip: 20, select: { id: true } });
+    expect(mocks.findMany).toHaveBeenNthCalledWith(2, { where: { noteId: "n1", userId: "mine", reason: { not: "AUTO" } }, orderBy: order, select: { id: true, reason: true, createdAt: true } });
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["a31", "m21"] }, noteId: "n1", userId: "mine" } });
   });
 
@@ -86,7 +88,59 @@ describe("snapshotBeforeSave and createRevision", () => {
     await snapshotBeforeSave(tx, { ...input, kind: "whiteboard" });
     const order = [{ createdAt: "desc" }, { id: "desc" }];
     expect(mocks.findMany).toHaveBeenNthCalledWith(1, { where: { noteId: "n1", userId: "mine", reason: "AUTO" }, orderBy: order, skip: 5, select: { id: true } });
-    expect(mocks.findMany).toHaveBeenNthCalledWith(2, { where: { noteId: "n1", userId: "mine", reason: { not: "AUTO" } }, orderBy: order, skip: 5, select: { id: true } });
+    expect(mocks.findMany).toHaveBeenNthCalledWith(2, { where: { noteId: "n1", userId: "mine", reason: { not: "AUTO" } }, orderBy: order, select: { id: true, reason: true, createdAt: true } });
+  });
+
+  it("keeps the state before a chain of auto-applied AI edits even past the limit, so the pre-answer version can be restored", async () => {
+    // 1 つの回答が白板を 8 回続けて直した：版 10→18。上限 5 件でも、最初の直前（版 10）を残す。
+    const start = new Date("2026-11-01T00:00:00Z").getTime();
+    const chain = Array.from({ length: 8 }, (_, index) => ({ id: `ai${10 + index}`, reason: "AI_EDIT", version: 10 + index, createdAt: new Date(start + index * 20_000) })).reverse();
+    // 前の日の回答（2 回の適用）と、その前の復元。
+    const earlier = [
+      { id: "old6", reason: "AI_EDIT", version: 6, createdAt: new Date(start - 86_400_000 + 5_000) },
+      { id: "old5", reason: "AI_EDIT", version: 5, createdAt: new Date(start - 86_400_000) },
+      { id: "restore", reason: "RESTORE", version: 4, createdAt: new Date(start - 2 * 86_400_000) },
+    ];
+    mocks.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([...chain, ...earlier]);
+    await createRevision(tx, { noteId: "n1", userId: "mine", reason: "AI_EDIT", title: "Board", icon: null, blocks: [], data: {}, version: 17, kind: "whiteboard" });
+    const deleted = mocks.deleteMany.mock.calls[0][0].where.id.in as string[];
+    // 新しい 5 件（版 17〜13）と、2 つの一連の最初（版 10 と版 5）が残る。
+    expect(deleted.sort()).toEqual(["ai11", "ai12", "old6", "restore"].sort());
+  });
+
+  it("finds a chain of AI edits by short gaps between them, and a restore ends it", () => {
+    const at = (minutes: number) => new Date(Date.UTC(2026, 10, 1, 0, minutes));
+    // 間が 10 分以内なら、途中の履歴が消えて版が飛んでいても同じ一連。
+    expect([...aiRunBaselines([
+      { id: "c", reason: "AI_EDIT", createdAt: at(14) },
+      { id: "b", reason: "AI_EDIT", createdAt: at(5) },
+      { id: "a", reason: "AI_EDIT", createdAt: at(0) },
+    ])]).toEqual(["a"]);
+    // 間が長い → 別の一連。復元で切れる。守るのは新しい 2 つまで。
+    expect([...aiRunBaselines([
+      { id: "d", reason: "AI_EDIT", createdAt: at(200) },
+      { id: "c", reason: "AI_EDIT", createdAt: at(100) },
+      { id: "r", reason: "RESTORE", createdAt: at(99) },
+      { id: "b", reason: "AI_EDIT", createdAt: at(98) },
+    ])]).toEqual(["d", "c"]);
+    expect(aiRunBaselines([{ id: "r", reason: "RESTORE", createdAt: at(0) }]).size).toBe(0);
+  });
+
+  it("keeps the pre-answer state through many prunes of a long auto-applied chain", async () => {
+    // 1 つの回答が 12 回続けて直す（20 秒おき）。毎回の作成で上限まで消しても、最初の直前は残り続ける。
+    const rows: { id: string; reason: "AI_EDIT"; createdAt: Date }[] = [];
+    mocks.findMany.mockImplementation(async ({ where }: { where: { reason: unknown } }) => (where.reason === "AUTO" ? [] : [...rows].reverse()));
+    mocks.deleteMany.mockImplementation(async ({ where }: { where: { id?: { in: string[] } } }) => {
+      for (const id of where.id?.in ?? []) rows.splice(rows.findIndex((row) => row.id === id), 1);
+      return { count: 0 };
+    });
+    for (let step = 0; step < 12; step++) {
+      rows.push({ id: `r${step}`, reason: "AI_EDIT", createdAt: new Date(Date.UTC(2026, 10, 1, 0, 0, step * 20)) });
+      await createRevision(tx, { noteId: "n1", userId: "mine", reason: "AI_EDIT", title: "Board", icon: null, blocks: [], data: {}, version: step + 1, kind: "slides" });
+    }
+    expect(rows.map((row) => row.id)).toEqual(["r0", "r7", "r8", "r9", "r10", "r11"]);
+    mocks.findMany.mockReset();
+    mocks.deleteMany.mockReset();
   });
 
   it("stores the content of a whiteboard or slide deck in data and prunes with its limits", async () => {

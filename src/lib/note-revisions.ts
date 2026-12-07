@@ -61,16 +61,44 @@ export function snapshotSql({ noteId, userId, version }: { noteId: string; userI
     FOR UPDATE OF p`;
 }
 
+// 続けて適用された AI 編集（自動適用で 1 つの回答が何度も直す）の、一連の最初の直前の履歴（＝回答の前の状態）は、上限を超えても残す。
+// 一連とは、新しい順に並べて隣り合う AI_EDIT の履歴で、間が AI_RUN_GAP_MS 以内のもの（復元で切れる）。1 つの回答の中の適用は
+// 数分のうちに続くので、途中の履歴が消えても残った隣どうしの間は短いまま。版の連続では見ない（途中が消えると切れてしまう）。
+// 新しいほうから AI_PROTECTED_RUNS 個の一連の最初だけを守るので、残る件数は上限 + AI_PROTECTED_RUNS 件まで。
+export const AI_RUN_GAP_MS = 10 * 60 * 1000;
+export const AI_PROTECTED_RUNS = 2;
+
+type MarkedRow = { id: string; reason: NoteRevisionReason; createdAt: Date };
+
+// rows は新しい順。守る履歴の ID を返す。
+export function aiRunBaselines(rows: readonly MarkedRow[]): Set<string> {
+  const keep = new Set<string>();
+  const time = (row: MarkedRow) => (row.createdAt instanceof Date ? row.createdAt.getTime() : Number.NaN);
+  let index = 0;
+  while (index < rows.length && keep.size < AI_PROTECTED_RUNS) {
+    if (rows[index].reason !== "AI_EDIT") { index += 1; continue; }
+    let oldest = index;
+    while (oldest + 1 < rows.length && rows[oldest + 1].reason === "AI_EDIT" && time(rows[oldest]) - time(rows[oldest + 1]) <= AI_RUN_GAP_MS) oldest += 1;
+    keep.add(rows[oldest].id);
+    index = oldest + 1;
+  }
+  return keep;
+}
+
 // 自動保存の履歴は新しい順に上限件数、AI 編集・復元の直前の履歴も新しい順に上限件数だけ残し、自動保存は 90 日を過ぎたものも消す。
+// AI 編集・復元の直前の履歴は、上限を超えても、続けて適用された AI 編集の一連の最初（回答の前の状態）を残す（aiRunBaselines）。
 async function pruneRevisions(tx: RevisionClient, noteId: string, userId: string, kind: PageKind = "note") {
   const limits = revisionLimits(kind);
   const newestFirst = [{ createdAt: "desc" as const }, { id: "desc" as const }];
   const staleAuto = await tx.noteRevision.findMany({
     where: { noteId, userId, reason: "AUTO" }, orderBy: newestFirst, skip: limits.auto, select: { id: true },
   });
-  const staleMarked = await tx.noteRevision.findMany({
-    where: { noteId, userId, reason: { not: "AUTO" } }, orderBy: newestFirst, skip: limits.marked, select: { id: true },
+  // 毎回ここで上限まで消すので、行は多くても上限 + 守る分 + 今回の 1 件（本文は読まない）。
+  const marked = await tx.noteRevision.findMany({
+    where: { noteId, userId, reason: { not: "AUTO" } }, orderBy: newestFirst, select: { id: true, reason: true, createdAt: true },
   });
+  const baselines = aiRunBaselines(marked);
+  const staleMarked = marked.slice(limits.marked).filter((row) => !baselines.has(row.id));
   const stale = [...staleAuto, ...staleMarked];
   if (stale.length) await tx.noteRevision.deleteMany({ where: { id: { in: stale.map((row) => row.id) }, noteId, userId } });
   await tx.noteRevision.deleteMany({ where: { noteId, userId, reason: "AUTO", createdAt: { lt: new Date(Date.now() - AUTO_REVISION_MAX_AGE_MS) } } });
