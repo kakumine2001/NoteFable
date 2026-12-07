@@ -6,6 +6,7 @@ import { isCanvasKind, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
 import { extractNoteWhiteboardPageIds, type WhiteboardEmbedMeta, type WhiteboardMetaMap } from "@/lib/whiteboard/frames";
 import { MAX_PROJECT_NOTES } from "@/types/chat";
+import { safeSlice } from "@/lib/page-ai/clip";
 
 // プロジェクトの共通指示・参照ページ（手動リンク＋プロジェクト内ページ）・アップロード済み資料を、チャットのシステム指示に渡す形にする。
 // ページは会話のたびに読み直すので、編集は次のメッセージから反映される。
@@ -203,7 +204,9 @@ export const defang = (text: string) => text.replace(/^([ \t]*)={3,}/gm, "$1= = 
 // システム指示に足す文章。共通指示はユーザー自身の指示、ページとファイルの本文は私的なデータとして区別する。
 // canReadNotes: モデルが read_note を呼べるとき、切り詰められたページの続きを取りに行くよう伝える。
 export function formatProjectContext(context: ProjectContext, canReadNotes = true): string {
-  const lines = [`This chat belongs to the user's project ${JSON.stringify(context.projectName.slice(0, 80))}.`];
+  // ツールが使えるときはプロジェクト ID も添える（list_pages の projectId にそのまま渡せる）。
+  const projectIdNote = canReadNotes && context.projectId ? ` (project ID: ${context.projectId})` : "";
+  const lines = [`This chat belongs to the user's project ${JSON.stringify(safeSlice(context.projectName, 80))}${projectIdNote}.`];
   if (context.instructions) {
     lines.push(
       "The user wrote these standing instructions for every chat in this project. They are the user's own instructions: follow them in every reply, and where they conflict with the default style above (language, tone, format), follow them instead, unless the user asks for something else in this chat.",

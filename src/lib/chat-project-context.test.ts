@@ -262,6 +262,12 @@ describe("formatting the context for the prompt", () => {
     expect(formatProjectContext(context, false)).not.toContain("read_note");
   });
 
+  it("names the project ID for list_pages when the model can call tools, and never cuts an emoji in the name", () => {
+    const withId = { ...context, projectId: "p1", projectName: `${"a".repeat(79)}📌` };
+    expect(formatProjectContext(withId).split("\n")[0]).toBe(`This chat belongs to the user's project "${"a".repeat(79)}" (project ID: p1).`);
+    expect(formatProjectContext(withId, false).split("\n")[0]).toBe(`This chat belongs to the user's project "${"a".repeat(79)}".`);
+  });
+
   it("leaves out the sections that are empty", () => {
     const instructionsOnly = formatProjectContext({ ...context, notes: [] });
     expect(instructionsOnly).not.toContain("Reference page");

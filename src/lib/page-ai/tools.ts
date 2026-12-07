@@ -15,6 +15,7 @@ import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
 import { AdapterError, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
+import { safeSlice } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
 import { delimitPageContent } from "@/lib/page-ai/delimit";
 import { adapterFor, allAdapters } from "@/lib/page-ai/registry";
@@ -39,15 +40,16 @@ const SEARCH_TOOL: ToolDefinition = {
 
 const LIST_TOOL: ToolDefinition = {
   name: "list_pages",
-  description: "List the user's pages in their NoteFable Workspace with their IDs, kind (note, whiteboard or slides), title, project, parent page, number of sub-pages and last update time. Use parentId to list the sub-pages inside one page (in their order); otherwise it lists pages of any depth, most recently edited first. Use projectId to list only pages inside one project, and kind to list only notes, whiteboards or slide decks. Returns up to 50 pages.",
+  description: "List the user's pages in their NoteFable Workspace with their IDs, kind (note, whiteboard or slides), title, project and project ID, parent page, number of sub-pages and last update time. Use parentId to list the sub-pages inside one page (in their order); otherwise it lists pages of any depth, most recently edited first. Use projectId to list only pages inside one project, and kind to list only notes, whiteboards or slide decks. Returns up to 50 pages. When the result has more: true, call list_pages again with the same kind, parentId and projectId and with cursor set to its nextCursor to get the next pages, or narrow the list (kind, projectId, parentId) or use search_notes when you are looking for something specific.",
   parameters: {
     type: "object",
     properties: {
-      kind: { type: ["string", "null"], description: "\"note\", \"whiteboard\" or \"slides\" to list only that kind, or null for every kind." },
+      kind: { type: ["string", "null"], enum: ["note", "whiteboard", "slides", null], description: "\"note\", \"whiteboard\" or \"slides\" to list only that kind, or null for every kind." },
       parentId: { type: ["string", "null"], description: "A page ID to list the sub-pages inside it, or null." },
       projectId: { type: ["string", "null"], description: "A project ID to list only pages inside that project, or null." },
+      cursor: { type: ["string", "null"], description: "The nextCursor from the previous list_pages result to get the next pages, or null for the first pages." },
     },
-    required: ["kind", "parentId", "projectId"],
+    required: ["kind", "parentId", "projectId", "cursor"],
     additionalProperties: false,
   },
 };
@@ -185,7 +187,7 @@ async function loadPage(userId: string, pageId: string): Promise<{ page: Adapter
     where: { id: pageId, userId, deletedAt: null },
     select: {
       id: true, kind: true, title: true, icon: true, blocks: true, version: true, updatedAt: true, locked: true,
-      project: { select: { name: true } },
+      projectId: true, project: { select: { name: true } },
       canvas: { select: { segments: true } },
     },
   });
@@ -231,21 +233,59 @@ async function readPage(userId: string, pageId: string, options: ReadOptions = {
   const body = adapter.read(page);
   const content = body.length > MAX_READ_CHARS ? `${body.slice(0, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = adapter.readNote?.(page);
-  const projectLine = page.projectName ? `project: ${JSON.stringify(page.projectName.slice(0, 80))}\n` : "";
+  const projectLine = page.projectName ? `project: ${JSON.stringify(safeSlice(page.projectName, 80))}\n${page.projectId ? `projectId: ${page.projectId}\n` : ""}` : "";
   return {
     content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${projectLine}${note ? `\n${note}\n` : ""}\n${delimitPageContent(content)}`,
     label: fmt("Read “{title}”", { title: page.title }),
   };
 }
 
+// list_pages の続きの位置。並び順の最後の行の値をそのまま持つ（キーセット）ので、間にページが増減しても重複や抜けが起きにくい。
+// 中身はモデルに意味を持たせない（base64url の JSON）。u：更新日の新しい順、p：親の中の並び順。
+type ListCursor = { m: "u"; u: string; i: string } | { m: "p"; parent: string; p: number; c: string; i: string };
+
+function encodeListCursor(cursor: ListCursor): string {
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+function decodeListCursor(raw: string): ListCursor | null {
+  try {
+    const value = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Record<string, unknown>;
+    const isDate = (v: unknown) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+    if (value?.m === "u" && isDate(value.u) && typeof value.i === "string") return { m: "u", u: value.u as string, i: value.i };
+    if (value?.m === "p" && typeof value.parent === "string" && Number.isSafeInteger(value.p) && isDate(value.c) && typeof value.i === "string") {
+      return { m: "p", parent: value.parent, p: value.p as number, c: value.c as string, i: value.i };
+    }
+  } catch {
+    // 下で断る。
+  }
+  return null;
+}
+
+// カーソルより後ろの行だけを残す条件（並び順と同じ向き）。
+function afterCursor(cursor: ListCursor): Prisma.NotePageWhereInput {
+  if (cursor.m === "u") {
+    const updatedAt = new Date(cursor.u);
+    return { OR: [{ updatedAt: { lt: updatedAt } }, { updatedAt, id: { lt: cursor.i } }] };
+  }
+  const createdAt = new Date(cursor.c);
+  return { OR: [{ position: { gt: cursor.p } }, { position: cursor.p, createdAt: { lt: createdAt } }, { position: cursor.p, createdAt, id: { lt: cursor.i } }] };
+}
+
 async function listPages(userId: string, value: unknown): Promise<ToolRun> {
-  const { kind: rawKind, parentId: rawParent, projectId: rawProject } = args(value);
+  const { kind: rawKind, parentId: rawParent, projectId: rawProject, cursor: rawCursor } = args(value);
   if (rawKind !== null && rawKind !== undefined && !isPageKind(rawKind)) return { content: `kind must be one of ${PAGE_KINDS.join(", ")}, or null.`, isError: true, label: msg("Invalid page list") };
   if (rawParent !== null && rawParent !== undefined && typeof rawParent !== "string") return { content: "parentId must be a page ID or null.", isError: true, label: msg("Invalid page list") };
   if (rawProject !== null && rawProject !== undefined && typeof rawProject !== "string") return { content: "projectId must be a project ID or null.", isError: true, label: msg("Invalid page list") };
+  if (rawCursor !== null && rawCursor !== undefined && typeof rawCursor !== "string") return { content: "cursor must be the nextCursor from an earlier list_pages result, or null.", isError: true, label: msg("Invalid page list") };
   const kind = isPageKind(rawKind) ? rawKind : null;
   const parentId = typeof rawParent === "string" && rawParent.trim() ? rawParent.trim().slice(0, 200) : null;
   const projectId = typeof rawProject === "string" && rawProject.trim() ? rawProject.trim().slice(0, 200) : null;
+  const cursor = typeof rawCursor === "string" && rawCursor.trim() ? decodeListCursor(rawCursor.trim().slice(0, 1000)) : null;
+  // 別の並び（親の中の一覧と全体の一覧）のカーソルは位置の意味が違うので断る。
+  if (typeof rawCursor === "string" && rawCursor.trim() && (!cursor || (cursor.m === "p" ? cursor.parent !== parentId : parentId !== null))) {
+    return { content: "cursor must be the nextCursor from the previous list_pages result with the same parentId, or null.", isError: true, label: msg("Invalid page list") };
+  }
   if (parentId && !await prisma.notePage.findFirst({ where: { id: parentId, userId, deletedAt: null }, select: { id: true } })) {
     return { content: "Page not found.", isError: true, label: msg("Page not found") };
   }
@@ -253,20 +293,30 @@ async function listPages(userId: string, value: unknown): Promise<ToolRun> {
     return { content: "Project not found.", isError: true, label: msg("Project not found.") };
   }
   const rows = await prisma.notePage.findMany({
-    where: { userId, deletedAt: null, ...(kind ? { kind } : {}), ...(parentId ? { parentId } : {}), ...(projectId ? { projectId } : {}) },
+    where: {
+      userId, deletedAt: null, ...(kind ? { kind } : {}), ...(parentId ? { parentId } : {}), ...(projectId ? { projectId } : {}),
+      ...(cursor ? { AND: [afterCursor(cursor)] } : {}),
+    },
     orderBy: parentId ? [{ position: "asc" }, { createdAt: "desc" }, { id: "desc" }] : [{ updatedAt: "desc" }, { id: "desc" }],
     take: LIST_LIMIT + 1,
     select: {
-      id: true, kind: true, title: true, parentId: true, updatedAt: true, project: { select: { name: true } },
+      id: true, kind: true, title: true, parentId: true, projectId: true, position: true, createdAt: true, updatedAt: true, project: { select: { name: true } },
       _count: { select: { children: { where: { deletedAt: null } } } },
     },
   });
-  const pages = rows.slice(0, LIST_LIMIT).map((row) => ({
-    id: row.id, kind: pageKindOf(row), title: row.title, project: row.project?.name ?? null, parentId: row.parentId,
+  const shown = rows.slice(0, LIST_LIMIT);
+  const pages = shown.map((row) => ({
+    id: row.id, kind: pageKindOf(row), title: row.title, project: row.project?.name ?? null, projectId: row.projectId ?? null, parentId: row.parentId,
     subpages: row._count.children, updatedAt: row.updatedAt.toISOString(),
   }));
+  const last = shown[shown.length - 1];
+  const nextCursor = rows.length > LIST_LIMIT && last
+    ? encodeListCursor(parentId
+      ? { m: "p", parent: parentId, p: last.position, c: last.createdAt.toISOString(), i: last.id }
+      : { m: "u", u: last.updatedAt.toISOString(), i: last.id })
+    : null;
   return {
-    content: JSON.stringify({ pages, ...(rows.length > LIST_LIMIT ? { more: true } : {}), ...(pages.length ? {} : { note: "No pages." }) }),
+    content: JSON.stringify({ pages, ...(nextCursor ? { more: true, nextCursor } : {}), ...(pages.length ? {} : { note: cursor ? "No more pages." : "No pages." }) }),
     label: msg("Listed pages"),
   };
 }
