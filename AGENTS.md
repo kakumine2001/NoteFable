@@ -42,7 +42,7 @@ Match the effort to the change; run the full suite and review once per task at t
 | --- | --- | --- |
 | Docs and comments only | none | none: commit, PR, merge |
 | Dictionary text only | `npm run typecheck` | none: commit, PR, merge |
-| Other code | `npx vitest run <file>` while iterating; `npm test`, `npm run typecheck`, `npm run lint` once at the end | `high` |
+| Other code | `npx vitest run <file>` while iterating; `npm test`, `npm run eval:scripted`, `npm run typecheck`, `npm run lint` once at the end | `high` |
 | Auth, database/migrations, storage, API routes, usage limits, model routing | the same, plus `npx prisma validate` for schema changes | `xhigh` |
 
 Every task that needs review follows the same 4 steps:

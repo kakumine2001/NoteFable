@@ -1,42 +1,13 @@
 name: Web PR checks
 
-# 公开仓库的 GitHub Actions 免费。面向 main 的 PR 改动网页代码、配置、Prisma Schema、脚本、
-# 评估用例，或 Vitest 测试实际读取的移动端资源 / 同步校验文件时，自动执行类型检查、单元测试、脚本化 AI 评估与 Lint。
-# 不使用任何 Secrets，也不连接数据库或外部 AI 服务。
+# 公开仓库的 GitHub Actions 免费。面向 main 的每一个 PR 都自动执行类型检查、单元测试、脚本化 AI 评估与 Lint：
+# 不设触发级 paths 过滤，确保将该作业设为 main 分支的必需状态检查（Required status check）时不会卡住纯文档、
+# 移动端发版或根配置文件（如 postcss.config.mjs）PR。全程不使用任何 Secrets，也不连接数据库或外部 AI 服务。
 on:
   pull_request:
     # 不含 edited：修改 PR 标题或正文不会取消运行中的检查。将 PR 目标分支改为 main 后，推送或重新打开 PR 即可触发。
     types: [opened, synchronize, reopened]
     branches: [main]
-    paths:
-      - "src/**"
-      - "prisma/**"
-      - "scripts/**"
-      - "evals/**"
-      - "!evals/**/*.md"
-      - "public/**"
-      # 以下移动端路径均被 Vitest 单元测试读取（资源同步、多语言文案与字符/角色/商店种子一致性校验）。
-      - "mobile/android/app/src/main/assets/**"
-      - "mobile/android/app/src/main/res/values*/**"
-      - "mobile/android/app/src/main/res/xml/locales_config.xml"
-      - "mobile/android/app/src/main/java/com/kakumine/notefable/data/AppLanguage.kt"
-      - "mobile/android/app/src/main/java/com/kakumine/notefable/data/Characters.kt"
-      - "mobile/android/app/src/main/java/com/kakumine/notefable/ui/ProjectBadge.kt"
-      - "mobile/android/app/src/test/resources/*.json"
-      - "mobile/ios/NoteFable/**/*.swift"
-      - "mobile/ios/NoteFable/Resources/**/*.strings"
-      - "mobile/ios/Support/Info.plist"
-      - "mobile/ios/Tests/NoteFableCoreTests/Fixtures/*.json"
-      - "mobile/ios/app-store/seed/**"
-      - "mobile/ios/scripts/ci-store-server.sh"
-      - "package.json"
-      - "package-lock.json"
-      - "tsconfig.json"
-      - "vitest*.mts"
-      - "eslint.config.mjs"
-      - "next.config.ts"
-      - "prisma.config.ts"
-      - ".github/workflows/web-pr.yml"
 
 permissions:
   contents: read

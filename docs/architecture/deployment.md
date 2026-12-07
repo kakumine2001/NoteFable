@@ -135,18 +135,18 @@ Vercel 的 `vercel.json` build command 会先运行 `npm run prisma:migrate`，�
 
 ### Web PR 检查（`.github/workflows/web-pr.yml`）
 
-仓库为公开仓库，GitHub Actions 运行分钟免费。面向 `main` 的 PR（`opened` / `synchronize` / `reopened`）在改动 `src/**`、`prisma/**`、`scripts/**`、`evals/**`（不含 Markdown）、`public/**`、构建/测试配置文件，或 Vitest 同步校验测试实际读取的移动端资源与源码文件（如 Android `assets/` / `res/values*/` / `locales_config.xml` / `AppLanguage.kt` / `Characters.kt` / `ProjectBadge.kt`、iOS `NoteFable/**/*.swift` / `Localizable.strings` / `Info.plist` / `app-store/seed/` / `ci-store-server.sh` 及双端测试夹具 JSON）时触发 `Web PR checks`（作业名 `Typecheck, test and lint`，`ubuntu-latest`，20 分钟超时，按 PR 并发去重，`permissions: contents: read`）：
+仓库为公开仓库，GitHub Actions 运行分钟免费。面向 `main` 的**每一个** PR（`opened` / `synchronize` / `reopened`，不设触发级 `paths:` 过滤）都会触发 `Web PR checks`（作业名 `Typecheck, test and lint`，`ubuntu-latest`，20 分钟超时，按 PR 并发去重，`permissions: contents: read`），包括根配置文件（如 `postcss.config.mjs`）、文档与移动端发版 PR：
 
 1. 安装依赖（Node.js `24.x`，与 `package.json` 的 `engines.node` 一致；开启 npm 缓存）并执行 `npm ci`。
 2. `npx prisma generate`（`prisma.config.ts` 允许无 `DATABASE_URL` 生成客户端）。
 3. `npx tsc --noEmit`（TypeScript 类型检查）。
 4. `npm test`（完整 Vitest 单元测试；不依赖 `.env`，也不包含 `evals/**/*.eval.ts`）。
 5. `npm run eval:scripted`（确定性脚本化 AI 评估，走真实 `/api/chat` 与页面工具代码、内存 Prisma 替身和固定 SSE 夹具，不连数据库也不调外部模型）。
-6. `npm run lint`（ESLint 检查）。
+6. `npm run lint`（ESLint 检查，覆盖 `postcss.config.mjs` 等根配置与全部源码）。
 
 全程不使用任何 GitHub Secrets，不连接数据库，也不访问任何外部 AI 提供商；需要付费调用真实模型的实时评估（`NOTEFABLE_EVAL=live npm run eval`，见 `evals/README.md`）只在本地由仓库所有者手动触发，绝不在 CI 中运行。
 
-**必需状态检查（Owner 配置项）**：合并到 GitHub 后，建议在仓库 `main` 分支保护 / Ruleset 中将 `Typecheck, test and lint` 设为必需状态检查（Required status check）。注意该工作流带有 `paths:` 过滤：纯文档 PR 不会触发它；若直接在传统 Branch Protection 里设为必检，纯文档 PR 会处于等待状态，建议改用支持路径条件的 GitHub Ruleset，或在启用必检时调整触发策略。
+**必需状态检查（Owner 配置项）**：合并到 GitHub 后，由仓库所有者在 `Protect main` Ruleset（GitHub 仓库设置）中直接将 `Typecheck, test and lint` 设为必需状态检查（Required status check）。因为工作流不带 `paths:` 过滤、对所有 PR 都会上报状态，所以纯文档或移动端发版 PR 也不会卡在 Pending 状态。
 
 ### Migration
 
@@ -326,6 +326,49 @@ PostgreSQL -> 仅保存 storage path / 元数据
 Vercel 项目在 Production、Preview、Development 环境配置 `BLOB_READ_WRITE_TOKEN`（Preview 用单独的 store `notefable-preview`，见上面「Preview 数据库与图片」）。本地开发未配置该 token 时，Storage Layer 回退到 `NOTEFABLE_STORAGE_DIR`（未设时默认 `data/storage`），上传走 `PUT /api/uploads/local`；Vercel 环境缺少 token 会直接报错。
 
 每个文件登记在数据库的 `StoredFile`（存储上限与未引用文件的清理，[database.md](database.md#storedfile)）。清理**没有 Cron、不需要环境变量**：上传和打开设置的方案页之后（`after()`），每 6 小时最多运行一次（`MaintenanceJob` 租约，每次约 20 秒），依次删除超过 2 小时的临时上传、盘点旧文件、删除不再被引用 7 天的文件。Development 环境与 Production 共用 Blob store，所以本地开发带着这个 token 时（`VERCEL_ENV` 不是 production / preview）清理一律不运行，以免用本地数据库的引用删掉生产的文件；Preview 有自己的 store，照常运行（从生产分支来的行指向的文件在 Preview 的 store 里不存在，删除是空操作）。
+
+### 隐式反馈只读报告（本地按需运行，不部署到 Vercel）
+
+```text
+HARNESS_REPORT_READONLY=1
+DATABASE_URL   # 必须指向专用的 PostgreSQL 只读角色，不要复用生产读写角色
+```
+
+`scripts/harness-report.ts` 按 ISO 周 × `Message.model` × `pageKind` × `proposalKind` 聚合现有隐式反馈（提案创建 / 用户手动采纳 / 自动应用 / 仍处于已应用 / 丢弃 / 撤销 / 自动应用后撤销 / 超过 7 天未处理，以及按模型的回答失败率），不选择任何正文、`payload`、`providerContext` 或活动详情文本列。脚本要求同时设置 `HARNESS_REPORT_READONLY=1` 与 `DATABASE_URL`，否则直接拒绝启动；事务内显式配置 `maxWait: 10s`、`timeout: 60s`，并在首条语句执行 `SET TRANSACTION READ ONLY`、`SET LOCAL TIME ZONE 'UTC'` 与 `SET LOCAL statement_timeout = '55s'`。
+
+本地运行命令：
+
+```bash
+HARNESS_REPORT_READONLY=1 DATABASE_URL="postgresql://harness_report:<password>@<neon-host>/neondb?sslmode=verify-full" \
+  npx tsx scripts/harness-report.ts --weeks 8
+# 如需 JSON 输出，附加 --json（--weeks 会自动对齐到 UTC ISO 周一 00:00:00 边界）
+```
+
+**Neon 只读角色创建步骤（schema `notefable`，PostgreSQL 18）**：在 Neon 控制台或管理连接中创建专用角色并限制为只读与最小列权限，切勿使用应用读写账号运行该脚本：
+
+```sql
+CREATE ROLE harness_report LOGIN PASSWORD '<strong-random-password>';
+ALTER ROLE harness_report SET default_transaction_read_only = on;
+ALTER ROLE harness_report SET timezone = 'UTC';
+
+GRANT USAGE ON SCHEMA notefable TO harness_report;
+GRANT SELECT ("id", "messageId", "kind", "status", "pageKind", "autoApplied", "createdAt")
+  ON "notefable"."NoteProposal" TO harness_report;
+GRANT SELECT ("id", "messageId")
+  ON "notefable"."Attachment" TO harness_report;
+-- 本脚本直接运行时，仅授权以下非正文列（绝不授予 content / providerContext）：
+GRANT SELECT ("id", "role", "model", "active", "createdAt", "activity")
+  ON "notefable"."Message" TO harness_report;
+-- 说明：Message.activity 内含思考摘要、上下文标题与搜索词；若需要在数据库层彻底隔离这些元数据，
+-- 可改为只暴露 (id, role, model, active, createdAt, failed boolean) 的只读视图并仅向该视图授权。
+```
+
+**口径与已知偏差**：
+
+- **回答失败率保留 `Message.active = true` 过滤**（遵循项目不变条件）：用户点击“重新生成”或编辑提问后被替换掉的旧失败回答（`active = false`）不会被计入，因此失败率整体偏低；此外，客户端中途断连也会以 `kind = 'failure'` 写入 `Message.activity`，无法在不读详情文本的前提下与模型上游故障拆分。
+- **图片生成回答已从失败率分母中排除**：通过 `NOT EXISTS (... Attachment ...)` 剔除图片路由写入的 `ASSISTANT` 行，避免稀释聊天失败率。
+- **自动应用与用户采纳分开统计**：`UserApply% = userApplied / (created - autoApplied)`，`AutoUndo% = autoAppliedThenUndone / autoApplied`，避免 AI 面板自动应用拉高采纳率。
+- **回答举报（`AnswerReport`）**：当前未建库表（举报仅通过 Resend 发邮件）；`UsageCounter(kind = 'report')` 同时混计全部 5 种举报类型、对未登录访客重复计入 `user:` 与 `ip:` 两桶且仅保留约 7 天，因此脚本有意省略该计数器并在输出中明确说明。
 
 ## Production Debug Checklist
 
