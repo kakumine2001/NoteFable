@@ -1,0 +1,73 @@
+name: Web PR checks
+
+# 公开仓库的 GitHub Actions 免费。面向 main 的 PR 改动网页代码、配置、Prisma Schema、脚本、
+# 评估用例，或 Vitest 测试实际读取的移动端资源 / 同步校验文件时，自动执行类型检查、单元测试、脚本化 AI 评估与 Lint。
+# 不使用任何 Secrets，也不连接数据库或外部 AI 服务。
+on:
+  pull_request:
+    # 不含 edited：修改 PR 标题或正文不会取消运行中的检查。将 PR 目标分支改为 main 后，推送或重新打开 PR 即可触发。
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths:
+      - "src/**"
+      - "prisma/**"
+      - "scripts/**"
+      - "evals/**"
+      - "!evals/**/*.md"
+      - "public/**"
+      # 以下移动端路径均被 Vitest 单元测试读取（资源同步、多语言文案与字符/角色/商店种子一致性校验）。
+      - "mobile/android/app/src/main/assets/**"
+      - "mobile/android/app/src/main/res/values*/**"
+      - "mobile/android/app/src/main/res/xml/locales_config.xml"
+      - "mobile/android/app/src/main/java/com/kakumine/notefable/data/AppLanguage.kt"
+      - "mobile/android/app/src/main/java/com/kakumine/notefable/data/Characters.kt"
+      - "mobile/android/app/src/main/java/com/kakumine/notefable/ui/ProjectBadge.kt"
+      - "mobile/android/app/src/test/resources/*.json"
+      - "mobile/ios/NoteFable/**/*.swift"
+      - "mobile/ios/NoteFable/Resources/**/*.strings"
+      - "mobile/ios/Support/Info.plist"
+      - "mobile/ios/Tests/NoteFableCoreTests/Fixtures/*.json"
+      - "mobile/ios/app-store/seed/**"
+      - "mobile/ios/scripts/ci-store-server.sh"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "vitest*.mts"
+      - "eslint.config.mjs"
+      - "next.config.ts"
+      - "prisma.config.ts"
+      - ".github/workflows/web-pr.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Typecheck, test and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          # 与 package.json 的 engines.node 保持一致。
+          node-version: "24.x"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm test
+      - name: Scripted AI evals
+        run: npm run eval:scripted
+      - name: Lint
+        run: npm run lint
