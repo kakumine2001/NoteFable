@@ -145,15 +145,23 @@ export async function buildHistoryInput(
   const inputByMessageId = new Map<string, HistoryInput>();
   const replays = new Map<string, AssistantReplay>();
 
+  // 先に回答を分類し、断られた回答のすぐ前の発言（assemble() で一緒に外す）を決める。
+  // その発言の添付には上限を使わない（ストレージも読まない）。外さない古い発言の分を残すため。
+  const refusedRequests = new Set<string>();
+  newestFirstMessages.forEach((message, index) => {
+    if (message.role !== "ASSISTANT") return;
+    // 回答の添付（画像モードの生成画像）はモデルへ送らない。
+    const replay = classifyAssistantMessage(message, hygiene);
+    replays.set(message.id, replay);
+    const asked = newestFirstMessages[index + 1];
+    if (replay.kind === "refused" && asked && asked.role !== "ASSISTANT") refusedRequests.add(asked.id);
+  });
+
   for (const message of newestFirstMessages) {
-    if (message.role === "ASSISTANT") {
-      // 回答の添付（画像モードの生成画像）はモデルへ送らない。
-      replays.set(message.id, classifyAssistantMessage(message, hygiene));
-      continue;
-    }
+    if (message.role === "ASSISTANT") continue;
     const role = "user";
 
-    if (!message.attachments.length) {
+    if (!message.attachments.length || refusedRequests.has(message.id)) {
       inputByMessageId.set(message.id, { role, content: message.content });
       continue;
     }

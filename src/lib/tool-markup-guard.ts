@@ -7,9 +7,30 @@ const DSML_MARKERS = ["｜", "｜｜", "|", "||"].flatMap((bar) => [
   `</${bar}DSML${bar}`,
 ]);
 const LINE_MARKERS = ["<tool_result>", "</tool_result>"];
-// コードブロックの開始・終了の行（``` と ~~~）。
-const FENCE = /^(?:```|~~~)/;
-const LINE_HEADS = ["```", "~~~", ...LINE_MARKERS];
+
+// コードブロック（``` / ~~~）。answer-image-guard.ts と同じく、開始の文字と数を覚え、同じ文字が開始以上の数で、
+// 後ろが空白だけの行で閉じる（```js``` x のような行や、4 つの ```` の中の ``` で開閉を取り違えない）。
+// ここでは字下げしたコードブロック（リストの中など）も数える（行頭の空白は除いて見る）。
+type Fence = { char: string; size: number };
+
+function fenceOpener(head: string): Fence | null {
+  const match = /^(`{3,}|~{3,})(.*)$/.exec(head);
+  if (!match) return null;
+  // バッククォートの囲みは、言語名などの部分にバッククォートを含められない。
+  if (match[1][0] === "`" && match[2].includes("`")) return null;
+  return { char: match[1][0], size: match[1].length };
+}
+
+function closesFence(head: string, fence: Fence) {
+  const match = /^(`+|~+)[ \t\r]*$/.exec(head);
+  return match !== null && match[1][0] === fence.char && match[1].length >= fence.size;
+}
+
+// 1 行（行頭の空白を除いたもの）を読んだあとのコードブロックの状態。
+function nextFence(fence: Fence | null, head: string) {
+  if (fence) return closesFence(head, fence) ? null : fence;
+  return fenceOpener(head);
+}
 
 // 壊れたツール応答の失敗文（モデルを替えるか送り直せば直ることが多い）。
 export const INVALID_TOOL_RESPONSE_MESSAGE = msg("The AI returned an invalid tool response. Please retry or switch to another model.");
@@ -20,18 +41,18 @@ function hasDsml(text: string) {
 
 // 行頭の空白を除いた部分が、まだ印やコードブロックの始まりになりうるか（決めるには続きが要る）。
 function undecidedHead(head: string) {
-  return LINE_HEADS.some((marker) => head.length < marker.length && marker.startsWith(head));
+  return LINE_MARKERS.some((marker) => head.length < marker.length && marker.startsWith(head));
 }
 
 // 文全体に壊れたツール記法があるか。lineMarkers が false なら DSML の印だけを見る（DeepSeek 以外の回答の履歴）。
 export function hasToolMarkup(text: string, { lineMarkers = true }: { lineMarkers?: boolean } = {}) {
   if (hasDsml(text)) return true;
   if (!lineMarkers) return false;
-  let inFence = false;
+  let fence: Fence | null = null;
   for (const line of text.split("\n")) {
     const head = line.trimStart();
-    if (FENCE.test(head)) inFence = !inFence;
-    else if (!inFence && LINE_MARKERS.some((marker) => head.startsWith(marker))) return true;
+    if (!fence && LINE_MARKERS.some((marker) => head.startsWith(marker))) return true;
+    fence = nextFence(fence, head);
   }
   return false;
 }
@@ -39,8 +60,10 @@ export function hasToolMarkup(text: string, { lineMarkers = true }: { lineMarker
 export class ToolMarkupGuard {
   // まだ流していない分。行の先頭が決まるまでと、DSML の印の途中で切れた末尾をここに残す。
   private pending = "";
-  private inFence = false;
-  // pending の先頭の行が、印でもコードブロックの区切りでもないと決まったか。
+  // いまの行のうち、すでに流した分。コードブロックの開始・終了は行の終わりまで見ないと決まらないので、行末で判定する。
+  private line = "";
+  private fence: Fence | null = null;
+  // pending の先頭の行が、印ではないと決まったか。
   private lineDecided = false;
 
   push(delta: string) {
@@ -53,13 +76,14 @@ export class ToolMarkupGuard {
         const head = (newline < 0 ? this.pending : this.pending.slice(0, newline)).trimStart();
         // 行の先頭がまだ決まらない（空白だけ、または印の途中）。続きを待つ。
         if (newline < 0 && undecidedHead(head)) break;
-        if (FENCE.test(head)) this.inFence = !this.inFence;
-        else if (!this.inFence && LINE_MARKERS.some((marker) => head.startsWith(marker))) throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+        if (!this.fence && LINE_MARKERS.some((marker) => head.startsWith(marker))) throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
         this.lineDecided = true;
       }
       if (newline >= 0) {
+        this.fence = nextFence(this.fence, (this.line + this.pending.slice(0, newline)).trimStart());
         ready += this.pending.slice(0, newline + 1);
         this.pending = this.pending.slice(newline + 1);
+        this.line = "";
         this.lineDecided = false;
         continue;
       }
@@ -70,7 +94,9 @@ export class ToolMarkupGuard {
           if (this.pending.endsWith(marker.slice(0, size))) keep = Math.max(keep, size);
         }
       }
-      ready += this.pending.slice(0, this.pending.length - keep);
+      const flushed = this.pending.slice(0, this.pending.length - keep);
+      ready += flushed;
+      this.line += flushed;
       this.pending = this.pending.slice(this.pending.length - keep);
       break;
     }
@@ -86,7 +112,8 @@ export class ToolMarkupGuard {
       for (let size = 3; size < marker.length; size += 1) if (tail.endsWith(marker.slice(0, size))) return true;
       return false;
     });
-    const partialLine = !this.lineDecided && !this.inFence && head.length >= 3
+    this.line = "";
+    const partialLine = !this.lineDecided && !this.fence && head.length >= 3
       && LINE_MARKERS.some((marker) => head.length < marker.length && marker.startsWith(head));
     if (partialDsml || partialLine) throw new Error(msg("AI returned an incomplete tool response. Please retry."));
     return tail;

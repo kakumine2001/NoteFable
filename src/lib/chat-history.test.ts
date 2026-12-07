@@ -225,6 +225,28 @@ describe("history hygiene", () => {
     ]);
   });
 
+  // 断られた依頼の添付は送らないので、履歴の上限を使わず、ストレージも読まない（外さない古い発言の分を残す）。
+  it("does not spend the history attachment budgets on a refused request", async () => {
+    mocks.readStoredImage.mockReset();
+    mocks.readStoredImage.mockResolvedValue(Buffer.from("image"));
+    const refusal = failed("", UPSTREAM_ERROR_SENTENCES.refusal);
+    const messages: HistoryMessage[] = [
+      { id: "u1", role: "USER", content: "read", attachments: [textAttachment("old.txt", "o".repeat(1_000)), imageAttachment("old.png", "images/old.png")] },
+      assistant("a1", "ok"),
+      {
+        id: "u2", role: "USER", content: "bad",
+        attachments: [textAttachment("big.txt", "b".repeat(120_000)), imageAttachment("a.png", "images/a.png"), imageAttachment("b.png", "images/b.png"), imageAttachment("c.png", "images/c.png")],
+      },
+      assistant("a2", refusal.content, { failure: refusal.failure }),
+    ];
+    const input = await buildHistoryInput([...messages].reverse(), true);
+    expect(input.map((item) => item.role)).toEqual(["user", "assistant"]);
+    expect(JSON.stringify(input)).toContain("old.txt");
+    expect(JSON.stringify(input)).toContain("input_image");
+    expect(JSON.stringify(input)).not.toContain("big.txt");
+    expect(mocks.readStoredImage.mock.calls.map((call) => call[0])).toEqual(["images/old.png"]);
+  });
+
   it("moves the note about earlier proposals past a refused request to the next message", async () => {
     const refusal = failed("", UPSTREAM_ERROR_SENTENCES.refusal);
     const proposals = new Map([["a1", [fact()]]]);

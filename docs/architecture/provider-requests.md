@@ -142,9 +142,9 @@ GPT / DeepSeek 一轮输出含 `function_call` 时，服务端把该轮全部输
 
 聊天、Create page、画成图、AI 生成幻灯片和工作区 AI 生成都经 `fetchUpstream` 发请求（Claude 的聊天和一次性请求经 `anthropic-messages.ts`，同一个函数）：
 
-- **分类**：HTTP 错误和流里的错误事件按状态码、`type` / `code` 和少数固定的错误文字分成 `busy`（529、503、overloaded）、`rate_limited`（429）、`server`（5xx、api_error）、`network`（408、断线、流中途中断、坏掉的 SSE 事件）、`timeout`、`context_too_long`（413、`context_length_exceeded` 等）、`refusal`、`config`（401/402/403/404、额度或余额不足）、`invalid`（400/422）和 `unknown`。用户只看到每类一句已注册的英文（`UPSTREAM_ERROR_SENTENCES`，作为失败元数据的 `detail` 在三端翻译）；上游的原始错误文字（可能包含组织 ID、余额）只写进服务端的 `upstream.error` 日志（最多 240 字符，连同 HTTP 状态、`type` / `code` 和 `request-id` / `x-request-id`）。
+- **分类**：HTTP 错误和流里的错误事件按状态码、`type` / `code` 和少数固定的错误文字分成 `busy`（529、503、overloaded）、`rate_limited`（429）、`server`（5xx、api_error）、`network`（408、断线、流中途中断、坏掉的 SSE 事件）、`timeout`、`context_too_long`（413、`context_length_exceeded` 等）、`refusal`、`config`（401/402/403/404、额度或余额不足；Anthropic 的余额不足是 HTTP 400 的 `invalid_request_error`，按 “credit balance is too low” 等固定文字认出）、`invalid`（400/422）和 `unknown`。用户只看到每类一句已注册的英文（`UPSTREAM_ERROR_SENTENCES`，作为失败元数据的 `detail` 在三端翻译）；上游的原始错误文字（可能包含组织 ID、余额）只写进服务端的 `upstream.error` 日志（最多 240 字符，连同 HTTP 状态、`type` / `code` 和 `request-id` / `x-request-id`）。
 - **请求级重试**：`busy` / `rate_limited` / `server` / `network` 最多发 3 次，等待 500 ms、1,500 ms（各加最多 25% 的随机量）；响应带 `retry-after-ms` / `retry-after` 时按它等，超过 10 秒就不等、直接失败；响应头 `x-should-retry: true/false` 优先于自己的判断（与官方 SDK 相同）。离回答期限不到 30 秒时不再重试。用户点停止时不重试。
-- **轮次级重试**：流已经开始、在中途断开或收到可重试的错误事件时，只要这一轮还没有把正文（文字增量或引用）发给浏览器，就用同一个请求体重发这一轮，每轮最多 2 次（`MAX_ROUND_RETRIES`），间隔 800 ms × 次数。重发前，循环发一个内部事件 `notefable.discard_activity`（带失败那次已流出的推理摘要和搜索的途中经过 ID），路由把这些步骤从要保存的途中经过里去掉（不转发给浏览器；已经显示的照样显示），保存的回答里不会有两段推理或多数一次搜索。已经流出正文后不重试（不能让用户看到重复的文字），按失败处理并保存已流出的部分。Claude 的流 90 秒没有任何数据时视为 `timeout`。
+- **轮次级重试**：流已经开始、在中途断开或收到可重试的错误事件时，只要这一轮还没有把正文（文字增量或引用）发给浏览器，就用同一个请求体重发这一轮，整个回答（所有轮次合计）最多 2 次（`MAX_ROUND_RETRIES`），间隔 800 ms × 次数。重发前，循环发一个内部事件 `notefable.discard_activity`（带失败那次已流出的推理摘要和搜索的途中经过 ID），路由把这些步骤从要保存的途中经过里去掉（不转发给浏览器；已经显示的照样显示），保存的回答里不会有两段推理或多数一次搜索。已经流出正文后不重试（不能让用户看到重复的文字），按失败处理并保存已流出的部分。Claude 的流 90 秒没有任何数据时视为 `timeout`。
 - 每次重试都记入 `chat.answer` 日志的 `retries`，见 [deployment.md](deployment.md#函数时长与结构化日志)。
 
 ## 首条消息的额外标题与图标请求

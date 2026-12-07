@@ -18,6 +18,15 @@ export const HISTORY_DROP_CHUNK = 10;
 // 出力と、回答の中のツールのラウンド（ページの読み込みなど）で増える分として空けておくトークン数。
 export const OUTPUT_RESERVE_TOKENS = 128_000;
 export const TOOL_ROUND_RESERVE_TOKENS = 200_000;
+// 上の 2 つは 1M トークンのコンテキストを基準にした量。これより小さいモデル（NOTEFABLE_MODELS で足した 128K〜200K など）では
+// 比例して減らす（固定のままだと予算が 0 以下になり、どの発言も失敗する）。
+export const RESERVE_REFERENCE_WINDOW = 1_000_000;
+
+// 出力とツールのラウンドの分として空けておくトークン数の合計。
+export function reservedTokens(contextWindow: number, maxOutputTokens: number) {
+  const scale = Math.min(1, contextWindow / RESERVE_REFERENCE_WINDOW);
+  return Math.min(maxOutputTokens, Math.round(OUTPUT_RESERVE_TOKENS * scale)) + Math.round(TOOL_ROUND_RESERVE_TOKENS * scale);
+}
 
 export function estimateTokens(text: string) {
   let ascii = 0;
@@ -53,7 +62,7 @@ export function fitHistory({ history, current, fixedTokens, contextWindow, maxOu
   maxOutputTokens: number;
   provider: UpstreamProvider;
 }): { history: InputItem[]; dropped: number } {
-  const budget = contextWindow - Math.min(maxOutputTokens, OUTPUT_RESERVE_TOKENS) - TOOL_ROUND_RESERVE_TOKENS - fixedTokens;
+  const budget = contextWindow - reservedTokens(contextWindow, maxOutputTokens) - fixedTokens;
   const currentTokens = estimateItemTokens(current);
   if (currentTokens > budget) {
     // 今回の発言（大きな添付）だけで入りきらない。新しい会話にしても同じなので、添付を減らすよう伝える。

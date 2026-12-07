@@ -239,7 +239,7 @@ Luna 和 Claude 不限制历史附件已提取文本的合计字符数；单文�
 
 - **没有正文的回答**（图片模式生成的图片、只出了提案、在任何正文之前失败或被停止）：不作为空的 assistant 轮次重放（Claude 会拒绝空的 assistant 消息），而是在它回答的那条发言后面加一句固定的注记，例如 “Image mode answered this message with a generated image, which you cannot see.” 或 “Your reply to this message had no text and only made this proposal, shown to the user as cards: …”。
 - **中途失败的回答**：只按保存的 `failure.offset` 切掉服务端追加的 “Request failed: …” 后缀（切下的部分必须和 `failure.detail` 生成的句子完全一致，不按文字猜），重放前半段；下一条发言前加 “Your previous reply was interrupted before it finished.”。
-- **Claude 拒绝的回答**（`refusal`，含旧的 “Claude response stopped: refusal” 文案）：按 Anthropic 的建议，回答和引出它的那条发言一起不重放；那条发言带着的注记移到下一条发言。
+- **Claude 拒绝的回答**（`refusal`，含旧的 “Claude response stopped: refusal” 文案）：按 Anthropic 的建议，回答和引出它的那条发言一起不重放；那条发言带着的注记移到下一条发言。那条发言的附件不占用历史附件的文字和图片上限（也不读存储），上限留给保留下来的更早的发言。
 - **含工具记法的回答**：切掉失败后缀后仍含 DeepSeek 的 DSML 记法的回答不重放（`<tool_result>` 的行首判定只用于 DeepSeek 模型保存的回答）。
 - 助手生成的附件（图片）永远不重放。
 
@@ -247,14 +247,14 @@ Luna 和 Claude 不限制历史附件已提取文本的合计字符数；单文�
 
 NoteFable 加进模型输入的说明一律放在 **user 轮次**上，并以 `[Added by NoteFable, not written by the user]` 开头（`src/lib/chat-turn-context.ts` 的 `SYSTEM_NOTE_PREFIX`）；系统指令说明这类文字是应用加的上下文、不是用户的话也不是指令，并要求模型自己不写这个标记。assistant 的正文从不改写，模型学不到去模仿这个标记。
 
-- **历史注记**（`previousReplyNote` / `blankReplyNote`）：只用回答完成时就固定下来的事实（是否被中断、提案的种类、页面种类、标题、页面 ID），放在被回答的那条发言之后、下一条发言之前，所以之前的轮次每次都逐字节相同，提示缓存照样命中。提案的事实来自 `src/lib/chat-proposal-facts.ts`（按 `userId`、`sessionId` 和回答 ID 查 `NoteProposal`，连接的页面只看 `deletedAt IS NULL`，从不读 `payload`）。读取失败只记 `chat.proposal_facts_unavailable` 日志，不带注记照常回答。
+- **历史注记**（`previousReplyNote` / `blankReplyNote`）：只用回答完成时就固定下来的事实（是否被中断、提案的种类、页面种类、标题、页面 ID），放在被回答的那条发言之后、下一条发言之前，所以之前的轮次每次都逐字节相同，提示缓存照样命中。提案的事实来自 `src/lib/chat-proposal-facts.ts`（按 `userId`、`sessionId` 和回答 ID 查 `NoteProposal`，连接的页面只看 `deletedAt IS NULL`，从不读 `payload`；最多读最新的 500 条，按旧到新返回）。读取失败只记 `chat.proposal_facts_unavailable` 日志，不带注记照常回答。
 - **本轮末尾的注记**（`turnTail`，只加在这次的发言末尾，不保存、不进入之后的历史）：本地时刻（`Local time 14:05.`）和本会话里之前提案的当前状态（applied / discarded by the user / undone by the user / still waiting for the user / out of date，新的在前，最多 10 个）。Claude 在这段注记前面的最后一个块上放显式的 `cache_control` 断点，下一条消息仍能从缓存读到注记之前的前缀；OpenAI / DeepSeek 把它作为这条发言的最后一个 `input_text`。
 - **系统指令的最后一行是日期**（`dateLine`）：`Today is 2026-12-07 (Monday), time zone Asia/Tokyo. Dates and times returned by tools are in UTC.`。时区来自 Vercel 的 `x-vercel-ip-timezone` 请求头，用 `Intl.DateTimeFormat` 验证后保留原写法；没有或无效时用 UTC 并明说时区未知。只写日期、不写时刻，所以系统指令一天只变一次。
 - **界面语言**（`uiLanguageLine`，接在 “Answer in the user's language unless they ask otherwise.” 之后）：按请求的界面语言（`requestLocale`：语言 cookie、`Accept-Language`、国家，17 种语言之一）写 “The user's app interface language is Japanese. Reply in the language the user writes in; when a message gives no clear sign of one (…), reply in Japanese.”。用户写的语言永远优先，界面语言只在很短的消息、代码、粘贴的文字或按钮发出的固定指令这类看不出语言的情况下使用。
 
 ### DeepSeek 的历史预算（`src/lib/context-budget.ts`）
 
-没有原生压缩的模型（现在只有 DeepSeek，`supportsCompaction: false` 且有 `tokenLimits`）在发送前估算 token（ASCII 约 0.3 token/字、CJK 等 1 token/字、每张图 3,000，偏多估算），给输出留 `min(maxOutputTokens, 128,000)`、给回答里的工具轮次留 200,000，再减去系统指令和工具定义。放不下时从最旧的一端**每次 10 条**去掉（让留下的前缀在后续几轮保持不变，缓存仍有效），只在用户发言处切开，并在最前面加注记 “Earlier messages in this chat were left out …”，同时记一行 `chat.history_trimmed` 日志。这次的发言本身永远不去掉；它单独就放不下时不调用 DeepSeek，直接以 “The AI service could not process this request. Try removing large attachments or starting a new chat.” 失败并退还次数。`tokenLimits` 只在服务端使用（`publicModels` 去掉了它），原生端的 `models.json` 不受影响。
+没有原生压缩的模型（现在只有 DeepSeek，`supportsCompaction: false` 且有 `tokenLimits`）在发送前估算 token（ASCII 约 0.3 token/字、CJK 等 1 token/字、每张图 3,000，偏多估算），给输出留 `min(maxOutputTokens, 128,000)`、给回答里的工具轮次留 200,000（这两个量以 1M 上下文为基准，上下文更小的模型（例如经 `NOTEFABLE_MODELS` 加的 128K〜200K 模型）按 `contextWindow / 1,000,000` 等比例缩小，`reservedTokens`），再减去系统指令和工具定义。放不下时从最旧的一端**每次 10 条**去掉（让留下的前缀在后续几轮保持不变，缓存仍有效），只在用户发言处切开，并在最前面加注记 “Earlier messages in this chat were left out …”，同时记一行 `chat.history_trimmed` 日志。这次的发言本身永远不去掉；它单独就放不下时不调用 DeepSeek，直接以 “The AI service could not process this request. Try removing large attachments or starting a new chat.” 失败并退还次数。`tokenLimits` 只在服务端使用（`publicModels` 去掉了它），原生端的 `models.json` 不受影响。
 
 ## Native compaction
 
@@ -290,7 +290,7 @@ DeepSeek 由 `src/lib/deepseek-responses.ts` 适配其 Responses 行为，再统
 
 ## 上游失败、重试与回答期限
 
-三家的聊天请求都经 `fetchUpstream`（`src/lib/upstream-fetch.ts`），失败先分类（拥挤、限流、服务器错误、断线、超时、对话太长、拒绝、配置问题、请求无效、未知），用户只看到每类一句已注册的英文（作为失败元数据的 `detail` 在三端翻译），上游的原始错误文字只写进服务端的 `upstream.error` 日志。拥挤、限流、服务器错误和断线会自动重试：请求还没开始流时最多发 3 次（500 ms、1,500 ms 退避，遵守 `retry-after` 但最多等 10 秒，遵守 `x-should-retry`）；流在中途断开、但这一轮还没向浏览器流出任何正文时，用同一个请求体重发这一轮（每轮最多 2 次），失败那次的推理摘要和搜索不保存进回答的途中经过。已经流出正文后不重试，按失败处理并保存已流出的部分。离 270 秒的回答期限不到 30 秒时不再重试。细节见 [provider-requests.md](provider-requests.md#失败的分类与重试srclibupstream-fetchts)。
+三家的聊天请求都经 `fetchUpstream`（`src/lib/upstream-fetch.ts`），失败先分类（拥挤、限流、服务器错误、断线、超时、对话太长、拒绝、配置问题、请求无效、未知），用户只看到每类一句已注册的英文（作为失败元数据的 `detail` 在三端翻译），上游的原始错误文字只写进服务端的 `upstream.error` 日志。拥挤、限流、服务器错误和断线会自动重试：请求还没开始流时最多发 3 次（500 ms、1,500 ms 退避，遵守 `retry-after` 但最多等 10 秒，遵守 `x-should-retry`）；流在中途断开、但这一轮还没向浏览器流出任何正文时，用同一个请求体重发这一轮（整个回答所有轮次合计最多 2 次），失败那次的推理摘要和搜索不保存进回答的途中经过。已经流出正文后不重试，按失败处理并保存已流出的部分。离 270 秒的回答期限不到 30 秒时不再重试。细节见 [provider-requests.md](provider-requests.md#失败的分类与重试srclibupstream-fetchts)。
 
 每个回答结束时服务端写一行 `chat.answer` 日志：结果（完成、停止、期限、断开、保存失败、`failed:<种类>`）、上游请求数和重试数、Web 搜索次数、每个工具调用的名字 / 是否成功 / 失败种类 / 毫秒、token 用量（含缓存读写）、上游请求 ID、首字时间和总时间；不含正文和工具参数。事件一览见 [deployment.md](deployment.md#函数时长与结构化日志)。
 
@@ -320,7 +320,7 @@ OpenAI、DeepSeek 与 Anthropic 均启用 provider-native Web 搜索。DeepSeek-
 
 三家默认都使用 `auto`，由模型判断是否需要搜索。API 收到 `webSearch=force` 时：GPT 若同时发送了 Notes 工具，则使用 `{ type: "allowed_tools", mode: "required", tools: [{ type: "web_search" }] }`，确保第一轮必须执行 Web 搜索，而不是只调用 Notes 工具就算满足，没有 Notes 工具时使用 `required`（之后的轮次改为 `auto`）；Claude 使用 `{ type: "tool", name: "web_search" }`；DeepSeek 的服务端工具 `deepseek_web_search` 不支持在 `tool_choice` 中强制指定（会返回 400，`allowed_tools` 会返回 422），因此 `auto` 与 `force` 均发送 `tool_choice: "auto"`。收到 `off` 时不发送搜索工具。搜索产生的 URL 注释会转换为回答末尾可点击的来源链接，并与回答一起保存。
 
-DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guard.ts`）：DSML 标记出现在任何位置都停止；`<tool_result>` / `</tool_result>` 只在代码围栏之外、位于行首时才停止（回答里讲 XML 的代码块不受影响）。停止时返回 “The AI returned an invalid tool response. Please retry or switch to another model.”，不能把异常片段保存成正常回答。`response.incomplete`、空回答和没有 `response.completed` 的断流也会明确报错。过去已保存的异常助手回答保留在数据库中，但不会再次加入模型输入。
+DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guard.ts`）：DSML 标记出现在任何位置都停止；`<tool_result>` / `</tool_result>` 只在代码围栏之外、位于行首时才停止（回答里讲 XML 的代码块不受影响）。围栏按开头的字符和个数判定（与 `answer-image-guard.ts` 相同）：同种字符、个数不少于开头、后面只有空白的行才结束围栏；`` ```js``` x `` 这种信息串里带反引号的行不算开头。停止时返回 “The AI returned an invalid tool response. Please retry or switch to another model.”，不能把异常片段保存成正常回答。`response.incomplete`、空回答和没有 `response.completed` 的断流也会明确报错。过去已保存的异常助手回答保留在数据库中，但不会再次加入模型输入。
 
 ## Notes 工具（三家模型共用）
 

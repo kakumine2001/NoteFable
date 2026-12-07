@@ -83,6 +83,8 @@ const CONTEXT_CODES = /context_length_exceeded|model_context_window_exceeded|con
 // HTTP 400 の文で長すぎる入力を見分ける（生の fetch なので型付きの例外は無い。文は利用者に見せる文を選ぶためだけに使う）。
 const CONTEXT_MESSAGE = /prompt is too long|maximum context length|context (?:length|window)|too many tokens|input is too long/i;
 const QUOTA_MESSAGE = /credit balance|insufficient[_ ]quota|billing|exceeded your current quota/i;
+// Anthropic は残高不足を HTTP 400 の invalid_request_error で返す。400 では入力の誤りと混ざらないよう、決まった言い回しだけを見る。
+const CREDIT_MESSAGE_400 = /credit balance is too low|insufficient[_ ]quota|exceeded your current quota/i;
 
 type ErrorFields = { status?: number; type?: string; code?: string; message?: string };
 
@@ -92,7 +94,9 @@ function classify(fields: ErrorFields): { category: UpstreamCategory; retryable:
   if (CONTEXT_CODES.test(kind) || ((status === undefined || status < 500) && CONTEXT_MESSAGE.test(message))) {
     return { category: "context_too_long", retryable: false };
   }
-  if (QUOTA_CODES.test(kind) || (status === 429 && QUOTA_MESSAGE.test(message))) return { category: "config", retryable: false };
+  if (QUOTA_CODES.test(kind) || (status === 429 && QUOTA_MESSAGE.test(message)) || (status === 400 && CREDIT_MESSAGE_400.test(message))) {
+    return { category: "config", retryable: false };
+  }
   if (/overloaded|service_unavailable/i.test(kind)) return { category: "busy", retryable: true };
   if (/rate_limit/i.test(kind)) return { category: "rate_limited", retryable: true };
   if (/api_error|server_error|internal_error|timeout_error/i.test(kind)) return { category: "server", retryable: true };
