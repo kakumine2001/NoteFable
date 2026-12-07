@@ -168,6 +168,29 @@ describe("slidesAdapter", () => {
     expect((rejected as AdapterError).message).toMatch(/^operations\[1\] \(update_slide nonexistent\): Slide "nonexistent" was not found/);
   });
 
+  it("rejects another user's note file in a proposal instead of saving an un-applicable card", async () => {
+    const other = "/api/pages/files?key=note-files%2Fu2%2F123e4567-e89b-12d3-a456-426614174000.png&name=x.png";
+    const created = await slidesAdapter.create!.propose(ctx, {
+      title: "Deck", icon: null, parentId: null, theme: { themeId: null, mode: null },
+      slides: [{ title: "A", body: `![x](${other})`, notes: null, layout: null, section: null, imagePrompt: null }],
+    }).catch((error: unknown) => error);
+    expect(created).toBeInstanceOf(AdapterError);
+    expect((created as AdapterError).meta).toMatchObject({ code: "validation" });
+
+    const own = await slidesAdapter.create!.propose(ctx, {
+      title: "Deck", icon: null, parentId: null, theme: { themeId: null, mode: null },
+      slides: [{ title: "A", body: "Hello", notes: null, layout: null, section: null, imagePrompt: null }],
+    });
+    const slideId = (own.proposed.data as { slides: { id: string }[] }).slides[0].id;
+    const page: AdapterPage = { id: "deck1", kind: "slides", title: "Deck", icon: null, version: 1, updatedAt, blocks: [], data: own.proposed.data };
+    const edited = await slidesAdapter.edit!.propose(ctx, page, {
+      noteId: "deck1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "update_slide", slideId, body: `Hello\n\n![x](${other})` }],
+    }).catch((error: unknown) => error);
+    expect(edited).toBeInstanceOf(AdapterError);
+    expect((edited as AdapterError).meta).toMatchObject({ code: "validation" });
+  });
+
   it("returns a structural summary: new slide IDs with refs, final count and continuation warnings", async () => {
     const created = await slidesAdapter.create!.propose(ctx, {
       title: "Pitch", icon: null, parentId: null, theme: { themeId: "simple", mode: "light" },

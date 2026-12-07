@@ -1553,6 +1553,21 @@ describe("slides op contract (unused fields, op index, small ops)", () => {
     expect(slide.notes).toBe("Highlight latency improvements.");
   });
 
+  it("does not treat empty title / body or transition \"none\" fillers on a routed set_layout or update_element as clearing them", () => {
+    const faded = applySlidesEdits(sampleDeck(), [op({ op: "update_slide", slideId: "slide_goals", transition: "fade" })]).deck;
+    const textOf = (slide: Slide) => slide.elements.map((el) => (el.type === "text" ? richDocText(el.doc) : "")).join("\n");
+    const titled = applySlidesEdits(faded, [op({ op: "set_layout", slideId: "slide_goals", layout: "bullets", title: "New goals", body: "", transition: "none" })]).deck.slides[1];
+    expect(textOf(titled)).toContain("New goals");
+    expect(textOf(titled)).toContain("Improve speed");
+    expect(titled.transition).toBe("fade");
+    const bodied = applySlidesEdits(faded, [op({ op: "set_layout", slideId: "slide_goals", layout: "bullets", title: "", body: "- Ship v3" })]).deck.slides[1];
+    expect(textOf(bodied)).toContain("Key Goals");
+    expect(textOf(bodied)).toContain("Ship v3");
+    const body = faded.slides[1].elements.find((el) => el.type === "text" && el.role === "body")!;
+    const element = applySlidesEdits(faded, [op({ op: "update_element", slideId: "slide_goals", elementId: body.id, body: "- Ship v3", transition: "none" })]).deck.slides[1];
+    expect(element.transition).toBe("fade");
+  });
+
   it("rejects content in fields an operation would ignore, but accepts empty fillers", () => {
     expect(() => applySlidesEdits(sampleDeck(), [op({ op: "delete_slides", slideIds: ["slide_goals"], title: "New title" })]))
       .toThrow("operations[0] (delete_slides): delete_slides does not use title; pass null for them");

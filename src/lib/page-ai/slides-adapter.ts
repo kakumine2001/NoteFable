@@ -1,5 +1,5 @@
 import { isEmojiIcon } from "@/lib/emoji-icon";
-import { validateCanvasPage } from "@/lib/canvas-document";
+import { assertCanvasFilesOwner, validateCanvasPage } from "@/lib/canvas-document";
 import { createAttachmentResolver } from "@/lib/note-attachments";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
@@ -251,6 +251,7 @@ export const slidesAdapter: PageAdapter = {
           const requestedTitle = typeof value.title === "string" ? value.title.trim() : "";
           const nextTitle = requestedTitle || page.title;
           const checked = validateCanvasPage("slides", { title: nextTitle, icon: null, data: result.data });
+          assertCanvasFilesOwner(checked, ctx.userId);
           const renamed = checked.title !== page.title;
           return {
             ...(renamed ? { title: { before: page.title, after: checked.title } } : {}),
@@ -307,6 +308,7 @@ export const slidesAdapter: PageAdapter = {
             slides: slides as CreateSlideInput[],
           });
           const checked = validateCanvasPage("slides", { title, icon, data: built.data });
+          assertCanvasFilesOwner(checked, ctx.userId);
           const pendingImages = pendingSlideImageTasks(built.deck).length;
           return {
             title: checked.title,

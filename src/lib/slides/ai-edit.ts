@@ -2054,12 +2054,16 @@ function hasContent(field: string, value: unknown): boolean {
   return true;
 }
 
-// set_layout に題名か本文があれば、版式ごと書き換える update_slide として扱う（空の notes / section は消す指示と取らない）。
+// set_layout に題名か本文があれば、版式ごと書き換える update_slide として扱う
+// （空の title / body / notes / section と transition "none" は埋め草なので、消す指示と取らない）。
 function routeSlidesOp(rawOp: Record<string, unknown> & { op: string }): Record<string, unknown> & { op: string } {
   if (rawOp.op !== "set_layout" || !(hasContent("title", rawOp.title) || hasContent("body", rawOp.body))) return rawOp;
   return {
     ...rawOp,
     op: "update_slide",
+    title: hasContent("title", rawOp.title) ? rawOp.title : null,
+    body: hasContent("body", rawOp.body) ? rawOp.body : null,
+    transition: hasContent("transition", rawOp.transition) ? rawOp.transition : null,
     notes: hasContent("notes", rawOp.notes) ? rawOp.notes : null,
     section: hasContent("section", rawOp.section) ? rawOp.section : null,
   };
@@ -2323,10 +2327,10 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           }
         }
 
-        // 同じ操作に添えたスライドの発表者ノート・表示・切り替え・章名も反映する（空の notes / section は「使わない」と取る）。
+        // 同じ操作に添えたスライドの発表者ノート・表示・切り替え・章名も反映する（空の notes / section と transition "none" は「使わない」と取る）。
         const metaNotes = hasContent("notes", rawOp.notes) ? validateNotes(asOptionalString(rawOp.notes, "notes")) : null;
         const metaHidden = asOptionalBoolean(rawOp.hidden, "hidden");
-        const metaTransition = asOptionalTransition(rawOp.transition);
+        const metaTransition = hasContent("transition", rawOp.transition) ? asOptionalTransition(rawOp.transition) : null;
         const metaSection = hasContent("section", rawOp.section) ? validateSectionText(asOptionalString(rawOp.section, "section")) : null;
         exemptSlide(slideId, { notes: metaNotes !== null, section: metaSection !== null });
 
