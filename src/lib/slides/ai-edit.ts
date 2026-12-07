@@ -2527,7 +2527,8 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
             title: secondTitle ?? "",
             body: secondBody ?? "",
             notes: secondNotes,
-            layout: secondLayout ?? (beforeSlide.layout === "blank" ? null : beforeSlide.layout),
+            // 画像は 1 枚目に残るので、secondLayout を省いたときは画像の版式（と白紙）を引き継がず、内容から選ぶ（空の画像枠を作らない）。
+            layout: secondLayout ?? (beforeSlide.layout === "blank" || IMAGE_LAYOUTS.has(beforeSlide.layout) ? null : beforeSlide.layout),
             layoutPreferred: secondLayout === null,
             hidden: beforeSlide.hidden ?? null,
             transition: beforeSlide.transition ?? null,

@@ -665,6 +665,20 @@ describe("page tools", () => {
     });
   });
 
+  describe("propose_slides_edit no-op", () => {
+    it("tells the model why nothing changed when restyle_deck kept a layout", async () => {
+      const deck = { format: 1, theme: { id: "simple", mode: "light" }, slides: [{ id: "s1", layout: "bullets", elements: [] }] };
+      mocks.findFirst.mockResolvedValue({ id: "deck", kind: "slides", title: "Deck", version: 2, blocks: [], updatedAt, canvas: { segments: [] } });
+      mocks.canvas.mockResolvedValue({ data: deck });
+      const nulls = { slideId: null, elementId: null, slideIds: null, afterSlideId: null, atStart: null, ref: null, title: null, body: null, notes: null, layout: null, hidden: null, transition: null, section: null, secondTitle: null, secondBody: null, secondNotes: null, secondLayout: null, themeId: null, themeMode: null, slideLayouts: null };
+      const result = await runPageTool("propose_slides_edit", {
+        noteId: "deck", version: 2, title: null,
+        operations: [{ ...nulls, op: "restyle_deck", slideLayouts: [{ slideId: "s1", layout: "imageText" }] }],
+      }, ctx);
+      expect(result).toMatchObject({ isError: true, content: expect.stringMatching(/^The edits change nothing\. restyle_deck kept the current layout of slide s1/) });
+    });
+  });
+
   describe("logs", () => {
     it("logs a rejected canvas operation with its tool, kind, op and index but no page text", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

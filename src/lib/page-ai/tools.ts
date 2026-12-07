@@ -544,7 +544,9 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   const draft = await adapter.edit!.propose(ctx, page, value);
   if (draft.unchanged) {
     if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
-    return toolError("The edits change nothing.");
+    // 何も変わらなかった理由（restyle_deck が収まらない版式を見送った等）の注意は、モデルが直せるように添える。
+    const warnings = Array.isArray(draft.summary?.warnings) ? draft.summary.warnings.filter((item): item is string => typeof item === "string") : [];
+    return toolError(["The edits change nothing.", ...warnings].join(" "));
   }
   // 自動適用は、AI パネルのページそのもので、ロックしていないときだけ。ほかのページ・ロックしたページは待確認の提案のまま。
   const own = Boolean(ctx.autoApply && ctx.panelPageId === page.id);

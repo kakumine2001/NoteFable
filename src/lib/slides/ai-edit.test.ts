@@ -251,6 +251,17 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
     expect(() => validateCanvasData("slides", res.data)).not.toThrow();
   });
 
+  it("does not give split_slide's second slide an image or blank layout it would inherit when secondLayout is null", () => {
+    for (const layout of ["imageText", "fullImage"] as const) {
+      const slide: Slide = { ...createSlide(layout, { title: "Vision", body: "a\nb" }), id: "slide_img" };
+      const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [slide] });
+      const res = applySlidesEdits(deck, [op({ op: "split_slide", slideId: "slide_img", title: "A", body: "a", secondTitle: "B", secondBody: "b" })]);
+      expect(res.deck.slides[0].layout).toBe(layout);
+      expect(["imageText", "fullImage", "blank"]).not.toContain(res.deck.slides[1].layout);
+      expect(res.deck.slides[1].elements.some((el) => el.type === "image")).toBe(false);
+    }
+  });
+
   it("supports merge_slides, combining slides cleanly and preserving media from all merged slides", () => {
     const deck = sampleDeck();
     const imgFromThird: ImageElement = {
