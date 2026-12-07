@@ -529,6 +529,34 @@ describe("page tools", () => {
       expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true });
     });
 
+    it("creates sub-pages right away only inside the open page or its project; elsewhere they wait for the user", async () => {
+      mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "create", page: { id: "new1" } });
+      mocks.view.mockResolvedValue({ kind: "create_proposal", id: "prop1", status: "applied", autoApplied: true, undoable: true, appliedPageId: "new1" });
+      const create = (parentId: string) => runPageTool("propose_note_create", { title: "Cells", markdown: "x", icon: null, parentId }, { ...ctx, autoApply: true, panelPageId: "panel" });
+
+      // パネルのページの直下。
+      mocks.findFirst.mockResolvedValueOnce({ id: "panel", title: "Open", projectId: null });
+      expect(JSON.parse((await create("panel")).content)).toMatchObject({ status: "applied" });
+      // パネルのページの孫。
+      mocks.findFirst.mockResolvedValueOnce({ id: "grandchild", title: "Deep", projectId: null }).mockResolvedValueOnce({ projectId: null });
+      mocks.queryRaw.mockResolvedValueOnce([{ id: "child" }, { id: "grandchild" }]);
+      expect(JSON.parse((await create("grandchild")).content)).toMatchObject({ status: "applied" });
+      // 同じプロジェクトのほかのページ。
+      mocks.findFirst.mockResolvedValueOnce({ id: "sibling", title: "Sibling", projectId: "proj" }).mockResolvedValueOnce({ projectId: "proj" });
+      expect(JSON.parse((await create("sibling")).content)).toMatchObject({ status: "applied" });
+      expect(mocks.apply).toHaveBeenCalledTimes(3);
+
+      // 関係のないページの下は、待確認の提案のまま。
+      mocks.apply.mockClear();
+      mocks.view.mockResolvedValue(null);
+      mocks.findFirst.mockResolvedValueOnce({ id: "elsewhere", title: "Elsewhere", projectId: "other" }).mockResolvedValueOnce({ projectId: "proj" });
+      mocks.queryRaw.mockResolvedValueOnce([{ id: "child" }]);
+      const outside = await create("elsewhere");
+      expect(mocks.apply).not.toHaveBeenCalled();
+      expect(JSON.parse(outside.content)).toMatchObject({ status: "proposed", applied: false, autoApplyFailed: expect.stringContaining("inside the page the user has open") });
+      expect(outside.label).toBe("Proposed new note “Cells”");
+    });
+
     it("treats a change that was written but could not be read back as applied", async () => {
       mocks.findFirst.mockResolvedValue(stored());
       mocks.apply.mockRejectedValue(new Error("connection reset after commit"));

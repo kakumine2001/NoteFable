@@ -10,6 +10,7 @@ import { databaseSchema, prisma } from "@/lib/prisma";
 import { isPageKind, PAGE_KINDS, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { canvasBodyValues, findMatchingBlock, noteBodyValues, termHit } from "@/lib/search";
 import { buildSearchSnippet, foldSearchText, likePattern } from "@/lib/search-fold";
+import { descendantIds } from "@/lib/note-tree-server";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
@@ -121,7 +122,7 @@ export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {
 // ツールを実行するときの文脈。userId・sessionId はサーバーのセッションのもので、モデルの入力からは決して取らない。
 // autoApply は AI パネルの「自動適用」（提案をすぐ適用する）。vision はモデルが画像を読めるか。
 // autoApply は AI パネルの「自動適用」。編集はそのパネルのページ（panelPageId）だけ、ロックしていなければすぐ適用する。
-// ほかのページへの編集は、自動適用のときも待確認の提案のまま。新しいページは自動適用ならすぐ作る。
+// ほかのページへの編集は、自動適用のときも待確認の提案のまま。新しいページは、最上位かパネルのページの中・そのプロジェクトの中ならすぐ作る。
 export type ToolContext = AdapterContext & {
   autoApply?: boolean;
   panelPageId?: string;
@@ -531,23 +532,41 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   };
 }
 
+// 自動適用で新しいページを作ってよい場所：最上位か、利用者が開いているページ（AI パネル）の中（子孫を含む）か、そのページと同じプロジェクトの中。
+// ほかのページの下に作るのは、待確認の提案のまま（開いていないページの中身を、確かめないまま増やさない）。
+async function autoApplyCreateAllowed(ctx: ToolContext, parent: { id: string; projectId: string | null } | null): Promise<boolean> {
+  if (!parent) return true;
+  if (!ctx.panelPageId) return false;
+  if (parent.id === ctx.panelPageId) return true;
+  const panel = await prisma.notePage.findFirst({ where: { id: ctx.panelPageId, userId: ctx.userId, deletedAt: null }, select: { projectId: true } });
+  if (!panel) return false;
+  if (panel.projectId && parent.projectId === panel.projectId) return true;
+  return (await descendantIds(prisma, ctx.userId, ctx.panelPageId)).includes(parent.id);
+}
+
 async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext): Promise<ToolRun> {
   const draft = await adapter.create!.propose(ctx, value);
+  const direct = Boolean(adapter.create!.direct);
+  const discardOnError = async (error: unknown): Promise<never> => {
+    if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
+    throw error;
+  };
   // サブページの親は、自分のゴミ箱に入っていないページだけ（作るときにもう一度確かめる）。
-  let parentTitle: string | undefined;
+  let parent: { id: string; title: string; projectId: string | null } | null = null;
   if (draft.parentId) {
-    const parent = await prisma.notePage.findFirst({ where: { id: draft.parentId, userId: ctx.userId, deletedAt: null }, select: { title: true } })
-      .catch(async (error) => {
-        if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
-        throw error;
-      });
+    parent = await prisma.notePage.findFirst({ where: { id: draft.parentId, userId: ctx.userId, deletedAt: null }, select: { id: true, title: true, projectId: true } })
+      .catch(discardOnError);
     if (!parent) {
       if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
       return toolError("The parent page was not found. Use an ID from search_notes or list_pages, or null.", adapter.kind === "note" ? msg("Note proposal rejected") : msg("Page proposal rejected"));
     }
-    parentTitle = parent.title;
   }
-  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "CREATE", pageKind: adapter.kind, draft, parentTitle }), draft.copiedFiles, Boolean(ctx.autoApply || adapter.create!.direct));
+  const autoAllowed = ctx.autoApply && !direct ? await autoApplyCreateAllowed(ctx, parent).catch(discardOnError) : true;
+  const skipped = ctx.autoApply && !direct && !autoAllowed
+    ? "Auto-apply only creates pages at the top level or inside the page the user has open (or its project), so this new page waits for the user to apply it."
+    : undefined;
+  const apply = direct || Boolean(ctx.autoApply && autoAllowed);
+  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "CREATE", pageKind: adapter.kind, draft, parentTitle: parent?.title }), draft.copiedFiles, apply, skipped);
   return {
     content: proposalResult("create", outcome),
     label: outcome.applied ? fmt("Created page “{title}”", { title: draft.title })
