@@ -1,5 +1,6 @@
 import { isEmojiIcon } from "@/lib/emoji-icon";
 import { assertCanvasFilesOwner, validateCanvasPage } from "@/lib/canvas-document";
+import { SLIDE_BODY_FENCES } from "@/lib/markdown-fences";
 import { createAttachmentResolver } from "@/lib/note-attachments";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
@@ -198,7 +199,8 @@ async function withSlideAttachments<T extends object>(
   keys: readonly string[],
   work: (resolved: unknown) => T,
 ): Promise<T & { copiedFiles?: string[] }> {
-  const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds);
+  // 本文のコードの囲みは、本文を読む parseBodyMarkdown（slides/ai-edit.ts）と同じ規則で見る。
+  const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds, SLIDE_BODY_FENCES);
   try {
     let resolved = entries;
     if (Array.isArray(entries)) {

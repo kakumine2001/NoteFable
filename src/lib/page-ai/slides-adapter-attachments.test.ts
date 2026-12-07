@@ -59,6 +59,42 @@ describe("slides tools: chat images", () => {
     expect(draft.copiedFiles).toHaveLength(1);
   });
 
+  it("finds chat images outside code fences the same way the slide body is read, and never copies one inside a fence", async () => {
+    const propose = (body: string) => slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "Sales", body }],
+    });
+    // 同じ行で閉じるインラインのコード・箇条書きの行で開く囲み・~~~ の囲みの後ろの画像も、写してスライドに置く。
+    for (const body of [
+      "```x``` is inline code.\n\n![Sales](attachment:att1)",
+      "- ```\n  const a = 1;\n  ```\n\n![Sales](attachment:att1)",
+      "~~~\nconst a = 1;\n~~~\n\n![Sales](attachment:att1)",
+    ]) {
+      mocks.write.mockClear();
+      const draft = await propose(body);
+      expect(images(draft.proposed.data)).toHaveLength(1);
+      expect(draft.copiedFiles).toHaveLength(1);
+      expect(mocks.write).toHaveBeenCalledTimes(1);
+      const saved = JSON.stringify(draft.proposed.data);
+      expect(saved).not.toContain("attachment:att1");
+      expect(saved).not.toContain("NFSLIDEIMAGE");
+      if (body.includes("const a")) expect(saved).toMatch(/"code_block","content":\[\{"type":"text","text":"const a = 1;"/);
+    }
+    // 囲み（~~~ も）の中の参照は写さず、コードの文字のまま残す。
+    for (const body of ["~~~\n![example](attachment:att1)\n~~~", "- ```\n  ![example](attachment:att1)\n  ```"]) {
+      mocks.write.mockClear();
+      mocks.findFirst.mockClear();
+      const draft = await propose(body);
+      expect(mocks.findFirst).not.toHaveBeenCalled();
+      expect(mocks.write).not.toHaveBeenCalled();
+      expect(draft.copiedFiles).toBeUndefined();
+      expect(images(draft.proposed.data)).toHaveLength(0);
+      const saved = JSON.stringify(draft.proposed.data);
+      expect(saved).toContain("![example](attachment:att1)");
+      expect(saved).not.toContain("/api/pages/files");
+    }
+  });
+
   it("rejects an unknown attachment and removes copies when the edit itself fails", async () => {
     await expect(slidesAdapter.edit!.propose(ctx, deckPage(), {
       noteId: "p1", version: 1, title: null,

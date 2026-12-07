@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { NOTE_FENCES, type Fence, type FenceRules } from "@/lib/markdown-fences";
 import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, isNoteImageUrl, noteFileUrl, safeFileName, sniffImage } from "@/lib/note-file-keys";
 import { PageEditError } from "@/lib/page-edit";
 import { prisma } from "@/lib/prisma";
@@ -17,7 +18,6 @@ const URL_BUDGET = 560;
 
 // 1 行がまるごと画像の参照になっている行だけを対象にする（本文中の文字としては扱わない）。
 const REFERENCE = /^([ \t]*)!\[([^\]\n]*)\]\(attachment:([A-Za-z0-9_-]{1,64})\)[ \t]*$/;
-const FENCE = /^\s*(`{3,})/;
 
 // excludeMessageIds は、再生成で置き換えられる発言（保存するまでは表示中のまま残っている）。その添付は見せない。
 export async function listChatAttachments(userId: string, sessionId: string, excludeMessageIds: string[] = []) {
@@ -34,17 +34,18 @@ export async function listChatAttachments(userId: string, sessionId: string, exc
 
 type Reference = { line: number; indent: string; caption: string; id: string };
 
-// markdown を行ごとに見て、コードの囲み（```）の外にある画像参照だけを集める。
-function findReferences(lines: string[]) {
+// markdown を行ごとに見て、コードの囲みの外にある画像参照だけを集める。囲みは、その markdown を読む側と同じ規則で見る
+// （ノートは NOTE_FENCES、スライドの本文は SLIDE_BODY_FENCES）。囲みの外の参照を落とさず、中の参照は写さない。
+function findReferences(lines: string[], fences: FenceRules) {
   const found: Reference[] = [];
-  let fence = 0;
+  let fence: Fence | null = null;
   lines.forEach((line, index) => {
-    const opening = FENCE.exec(line);
     if (fence) {
-      if (opening && opening[1].length >= fence && line.trim() === opening[1]) fence = 0;
+      if (fences.closes(line, fence)) fence = null;
       return;
     }
-    if (opening) { fence = opening[1].length; return; }
+    const opening = fences.open(line);
+    if (opening) { fence = opening; return; }
     const match = REFERENCE.exec(line);
     if (match) found.push({ line: index, indent: match[1], caption: match[2], id: match[3] });
   });
@@ -67,11 +68,12 @@ function fitName(path: string, name: string, extension: string) {
 // 1) 参照を全部集めて検証し（画像を書く前に失敗できる）、2) まとめてコピーし、3) 参照を URL に置き換える。
 // 同じ添付は 1 回だけコピーし、1 回の提案で使える画像は MAX_ATTACHMENT_IMAGES_PER_PROPOSAL 枚まで。
 // copied はコピーしたファイル。提案を保存できなかったら、呼び出し側が discardStoredFiles で消す（容量を占めたままにしない）。
-export function createAttachmentResolver(userId: string, sessionId: string, excludeMessageIds: string[] = []) {
+// fences は markdown を読む側のコードの囲みの規則（既定はノート）。
+export function createAttachmentResolver(userId: string, sessionId: string, excludeMessageIds: string[] = [], fences: FenceRules = NOTE_FENCES) {
   const copied: string[] = [];
   const resolve = async function resolve(markdowns: string[]): Promise<string[]> {
     const split = markdowns.map((markdown) => markdown.replace(/\r\n?/g, "\n").split("\n"));
-    const references = split.map(findReferences);
+    const references = split.map((lines) => findReferences(lines, fences));
     const ids = [...new Set(references.flatMap((list) => list.map((reference) => reference.id)))];
     if (!ids.length) return markdowns;
     if (ids.length > MAX_ATTACHMENT_IMAGES_PER_PROPOSAL) {
