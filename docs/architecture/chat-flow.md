@@ -672,7 +672,7 @@ ASSISTANT Message
 
 如果上游中途失败，已经向用户流出的文本会连同英文错误信息一起保存，尽量让 UI 展示与 DB 历史保持一致。
 
-保存本身也要能经得住失败（`saveAssistant`）：回答行的 ID 在请求开始时就决定（cuid 形状的 `newAnswerId()`）；遇到数据库的暂时错误（断线、拥挤、写冲突，`isTransientError`）时用同一个 ID 再存一次，第二次也失败时按这个 ID 查一下第一次是否其实已经写入，避免同一条回答存两遍。仍然存不进去时，界面得到的是已注册的句子 “This answer could not be saved. Please try again.”，而不是 Prisma 的错误文（会包含查询参数）。已经保存成功的回答，之后再出错也不会追加失败文字。失败路径、停止路径的保存失败只记日志（`chat.save_failed`）。会话 `updatedAt` 的更新只影响列表排序，失败也不影响回答（`chat.session_touch_failed`）；失败或停止的回答绑定提案失败时记 `chat.attach_proposals_failed`。服务端在现有 `Message.activity` JSON 和 SSE 里另加 `failure` 元数据（错误文的 `offset` 与 `detail`）；客户端只据此翻译系统追加的错误后缀，不改写正常 AI 正文。该元数据不进入可视时间线，不回传给模型；没有元数据的旧记录显示原文，复制与导出也保留原文。
+保存本身也要能经得住失败（`saveAssistant`）：回答行的 ID 在请求开始时就决定（cuid 形状的 `newAnswerId()`）；遇到数据库的暂时错误（断线、连接超时、连接数已满、写冲突或死锁、管理员断开，`isTransientError`）时用同一个 ID 再存一次，第二次也失败时按这个 ID 查一下第一次是否其实已经写入，避免同一条回答存两遍。是否暂时错误按 Prisma 代码、驱动适配器记下的失败种类（生 SQL 的 P2010 看 `meta.driverAdapterError`）和 SQLSTATE 判断；Prisma 抛出的错误只在错误文与 pg / pg-pool 自己的几句固定连接失败文完全一致时才按文判断（Prisma 7 把这类失败原样抛出），因为 Prisma 和数据库的错误文可能引用查询里的值。仍然存不进去时，界面得到的是已注册的句子 “This answer could not be saved. Please try again.”，而不是 Prisma 的错误文（会包含查询参数）。已经保存成功的回答，之后再出错也不会追加失败文字。失败路径、停止路径的保存失败只记日志（`chat.save_failed`）。会话 `updatedAt` 的更新只影响列表排序，失败也不影响回答（`chat.session_touch_failed`）；失败或停止的回答绑定提案失败时记 `chat.attach_proposals_failed`。服务端在现有 `Message.activity` JSON 和 SSE 里另加 `failure` 元数据（错误文的 `offset` 与 `detail`）；客户端只据此翻译系统追加的错误后缀，不改写正常 AI 正文。该元数据不进入可视时间线，不回传给模型；没有元数据的旧记录显示原文，复制与导出也保留原文。
 
 ## 系统分享接收（Web / Android / iOS）
 
