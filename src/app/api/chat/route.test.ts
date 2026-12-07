@@ -12,10 +12,10 @@ const mocks = vi.hoisted(() => ({
   findStop: vi.fn(),
   updateManySession: vi.fn(),
   // 回答の保存後に一覧の並び順のために更新日時を進める。
-  updateSession: vi.fn(async (_args: unknown) => ({})),
+  updateSession: vi.fn<(args: unknown) => Promise<object>>(async () => ({})),
   fetch: vi.fn(),
   findMessages: vi.fn<(args: object) => Promise<never[]>>().mockResolvedValue([]),
-  queryRaw: vi.fn(async (_query: unknown): Promise<unknown[]> => [{ id: "session" }]),
+  queryRaw: vi.fn<(query: unknown) => Promise<unknown[]>>(async () => [{ id: "session" }]),
   runPageTool: vi.fn(),
   attachProposals: vi.fn().mockResolvedValue({ count: 0 }),
   consumeUsage: vi.fn().mockResolvedValue({ ok: true, ticket: { buckets: [{ key: "user:user", kind: "chat", day: "2026-01-01" }] } }),
