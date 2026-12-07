@@ -31,8 +31,9 @@ function couldBeAllowed(partial: string) {
 }
 
 // 1 行の完全なインライン画像 ![alt](url "title")。代替テキストや題に括弧・バッククォート・\・<・$ があるものは扱わない
-// （エスケープや HTML・数式で Markdown の区切りがずれうる。書き換える）。
-const INLINE_IMAGE = /^!\[[^[\]`\\<$\n]*\]\(\s*(?:<([^<>\n]*)>|([^\s()<>`]+))(?:\s+"[^"`\\<$\n]*")?\s*\)/;
+// （エスケープや HTML・数式で Markdown の区切りがずれうる。書き換える）。( の中の区切りはスペースとタブだけ認める
+// （改行をまたぐと、流し方で結果が変わり、続きの行の頭を取り違える。ほかの空白は Markdown では区切りにならない）。
+const INLINE_IMAGE = /^!\[[^[\]`\\<$\n]*\]\([ \t]*(?:<([^<>\n]*)>|([^\s()<>`]+))(?:[ \t]+"[^"`\\<$\n]*")?[ \t]*\)/;
 // 書きかけのインライン画像（代替テキストの途中、] のあと、URL の途中）。
 const PARTIAL_IMAGE = /^!\[[^[\]`\\<$\n]*(?:\](?:\(\s*<?([^\s>]*)[^\n]*)?)?$/;
 
@@ -71,8 +72,9 @@ function closesFence(line: string, fence: Fence) {
 // どれも Markdown（と数式の拡張）では、中の ``` がコードブロックにならなかったり、終わりの位置がずれたりする。
 const UNSURE_BLOCK = /^[\s>*+\-.)\d]*(?:```|~~~|<|\[)|\$\$|\\\[/;
 // これを含む行のあと（同じ段落の中）では、インラインコードを信じない。HTML・数式（$ と \( \[）は行をまたいで
-// バッククォートを取りうる。URL（GFM の自動リンク）はバッククォートを含んで伸びる。
-const UNSURE_CODE = /[<$]|\\[([]|:\/\/|www\./i;
+// バッククォートを取りうる。URL（GFM の自動リンク）はバッククォートを含んで伸びる。リンクの宛先と題（](…)）、
+// 参照のラベル（][…]）、脚注のラベル（[^…]）も、中のバッククォートをインラインコードより先に取る（相対パスでも、次の行に続いても）。
+const UNSURE_CODE = /[<$]|\\[([]|:\/\/|www\.|\]\(|\]\[|\[\^/i;
 
 export class AnswerImageGuard {
   // まだ流していない分（決まるまで待っている書き方）。
@@ -87,6 +89,8 @@ export class AnswerImageGuard {
   private trustCode = true;
   // いまの行の頭（コードブロックの開始か）をもう調べたか。
   private headChecked = false;
+  // 最後に流した文字が、エスケープされていない、画像の頭にならなかった ! か。
+  private afterBang = false;
 
   push(delta: string) {
     this.pending += delta;
@@ -129,13 +133,13 @@ export class AnswerImageGuard {
     let i = 0;
     const put = (text: string) => {
       out += text;
+      this.afterBang = false;
       const parts = text.split("\n");
       this.line += parts[0];
       for (const part of parts.slice(1)) {
         this.endLine();
         this.line = part;
-      }
-    };
+      }    };
     while (i < s.length) {
       if (this.fence) {
         // コードブロックの中は書き換えない。行の終わりで閉じたかを見る。
@@ -153,7 +157,10 @@ export class AnswerImageGuard {
           const newline = s.indexOf("\n", i);
           if (newline < 0 && !final && rest.length < MAX_HOLD) break;
           const lineText = newline < 0 ? rest : s.slice(i, newline);
-          if (fenceOpener(lineText)) {
+          // 待ちきれない長さ（MAX_HOLD 以上）の行は、開始の行と決めずにふつうの行として書き換える。行の残りにバッククォートが来ると
+          // 開始の行にならず、中の画像が描かれるため。一度に受け取ったときも同じにする（流し方で結果を変えない）。
+          // 行が終わって開始の行と分かれば、endLine でコードブロックに入る。
+          if (lineText.length < MAX_HOLD && fenceOpener(lineText)) {
             // 開始の行（言語名など）は描かれないので、そのまま流す。
             put(newline < 0 ? rest : s.slice(i, newline + 1));
             i = newline < 0 ? s.length : newline + 1;
@@ -188,11 +195,13 @@ export class AnswerImageGuard {
         // 閉じる候補が受け取った分の末尾にある（まだ伸びるかもしれない）か、閉じる前に切れている。続きを待つ。
         const atEdge = close >= 0 && close + size >= s.length && newline < 0;
         if (!final && newline < 0 && (close < 0 || atEdge) && s.length - i < MAX_HOLD) break;
-        // インラインコードとして守るのは、同じ行で閉じ、段落のそれまでにも中にも表・数式・HTML・URL の印がないものだけ
+        // インラインコードとして守るのは、同じ行で、開始から MAX_HOLD 文字までに閉じ（閉じる並びのすぐ後ろまで見えていること。
+        // 待ちきれずに決めるときに、閉じる並びが後から伸びて閉じなくなることがないように。一度に受け取ったときも同じ範囲だけ見る）、
+        // 段落のそれまでにも中にも表・数式・HTML・URL・リンクの印がないものだけ
         // （それらが先にバッククォートを取ると、Markdown ではコードにならない）。守れなかったバッククォートは、
         // Markdown では別の組み合わせになりうるので、段落の残りのインラインコードも信じない。
         const content = close >= 0 ? s.slice(end, close) : "";
-        const code = close >= 0 && this.trustCode && !UNSURE_CODE.test(this.line) && !/[|<$]/.test(content);
+        const code = close >= 0 && close + size - i < MAX_HOLD && this.trustCode && !UNSURE_CODE.test(this.line) && !/[|<$]/.test(content);
         if (!code) this.trustCode = false;
         const stop = code ? close + size : end;
         put(s.slice(i, stop));
@@ -203,6 +212,7 @@ export class AnswerImageGuard {
         if (i + 1 >= s.length && !final) break;
         if (s[i + 1] !== "[") {
           put("!");
+          this.afterBang = true;
           i += 1;
           continue;
         }
@@ -211,7 +221,8 @@ export class AnswerImageGuard {
         if (decision === "wait") break;
         if (decision === "rewrite") {
           // ! を外して、画像をリンクにする（参照形式の ![alt][ref] も同じ）。
-          put("[");
+          // すぐ前が ! だと、外しても前の ! と [ でまた画像になる（!![x](…)）。そのときは ! をエスケープして残す。
+          put(this.afterBang ? "\\![" : "[");
           i += 2;
           continue;
         }

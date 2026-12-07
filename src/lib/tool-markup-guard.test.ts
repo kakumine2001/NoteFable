@@ -86,6 +86,32 @@ describe("ToolMarkupGuard", () => {
     else expect(runSingle()).toBe(text);
   });
 
+  // CRLF の行でも、開始行・終了行の末尾の \r を空白と同じに扱い、LF と同じように開閉する（チャンクの境目で \r と \n が分かれても同じ）。
+  it.each([
+    ["CRLF", "```xml\r\n<tool_result>\r\n</tool_result>\r\n```\r\n", false],
+    ["CRLF bare fence", "```\r\n<tool_result>\r\n```\r\nDone.", false],
+    ["CRLF tilde fence", "~~~\r\n</tool_result>\r\n~~~\r\n", false],
+    ["mixed endings", "```xml\r\n<tool_result>\n```\r\nok\n~~~\n<tool_result>\r\n~~~", false],
+    // 開始行の言語名などの部分に \r や U+2028 があっても、開始行として扱う。
+    ["CR CR LF","```xml\r\r\n<tool_result>\r\r\n```\r\r\n", false],
+    ["lone CR in the opening line", "```xml\rnote\n<tool_result>\n```\n", false],
+    ["line separator in the info string", "```js \n<tool_result>\n```\n", false],
+    ["CRLF outside a closed fence", "```\r\ncode\r\n```\r\n<tool_result>{}", true],
+    ["CRLF text line", "Here.\r\n<tool_result>{}", true],
+  ])("handles CRLF line endings around fences: %s", (_, text, blocked) => {
+    expect(hasToolMarkup(text)).toBe(blocked);
+    for (let cut = 0; cut <= text.length; cut += 1) {
+      const guard = new ToolMarkupGuard();
+      const run = () => guard.push(text.slice(0, cut)) + guard.push(text.slice(cut)) + guard.finish();
+      if (blocked) expect(run).toThrow("invalid tool response");
+      else expect(run()).toBe(text);
+    }
+    const single = new ToolMarkupGuard();
+    const runSingle = () => [...text].map((c) => single.push(c)).join("") + single.finish();
+    if (blocked) expect(runSingle).toThrow("invalid tool response");
+    else expect(runSingle()).toBe(text);
+  });
+
   it("uses a sentence that tells the user what to do", () => {
     const guard = new ToolMarkupGuard();
     expect(() => guard.push("<|DSML|x")).toThrow("The AI returned an invalid tool response. Please retry or switch to another model.");

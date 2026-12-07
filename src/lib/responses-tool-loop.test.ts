@@ -3,6 +3,7 @@ import { MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE } from ".
 import { createResponsesToolStream, toResponsesTools } from "./responses-tool-loop";
 import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "./upstream-fetch";
 import { newAnswerStats } from "./answer-stats";
+import { applyActivityEvent, discardActivitySteps, parseActivityEvent, type ActivityStep } from "./chat-activity";
 
 const sse = (events: object[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")).body!;
 const call = (id: string, args = '{"noteId":"p1"}') => ({ type: "function_call", id: `fc_${id}`, call_id: id, name: "read_note", arguments: args, status: "completed" });
@@ -253,8 +254,64 @@ describe("Responses tool loop reliability and budget", () => {
       .mockResolvedValueOnce(finalRound());
     const output = await events(await createResponsesToolStream({ body: body(), request }));
     expect(request).toHaveBeenCalledTimes(2);
-    expect(output.filter((event) => event.type === "notefable.discard_activity")).toEqual([{ type: "notefable.discard_activity", ids: ["rs_1:0", "ws_1"] }]);
+    const shownIds = output.map((event) => parseActivityEvent(event)?.id).filter(Boolean);
+    expect(shownIds).toHaveLength(2);
+    expect(output.filter((event) => event.type === "notefable.discard_activity")).toEqual([{ type: "notefable.discard_activity", ids: shownIds }]);
     expect(output.at(-1)).toMatchObject({ type: "response.completed" });
+  });
+
+  // DeepSeek の推論本文は item_id を持たないことがある（ID は "reasoning:0" に落ちる）。送り直しで外すのは失敗した試行の分だけで、
+  // 前のラウンドで保存する推論は残す。ラウンドごとの推論も、画面でひとつにつながらない。
+  it("drops only the failed try's reasoning when the provider omits item_id, keeping earlier rounds", async () => {
+    const thought = (delta: string) => ({ type: "response.reasoning_text.delta", content_index: 0, delta });
+    const request = vi.fn()
+      .mockResolvedValueOnce(sse([thought("Plan A"), ...(await events(toolRound()))]))
+      .mockResolvedValueOnce(sse([thought("Lost"), { type: "error", error: { type: "server_error", message: "boom" } }]))
+      .mockResolvedValueOnce(sse([thought("Plan B"), ...(await events(finalRound()))]));
+    const output = await events(await createResponsesToolStream({ body: body(), request, runTool: async () => ({ content: "page", label: "Read" }), provider: "deepseek" }));
+    expect(request).toHaveBeenCalledTimes(3);
+    // 呼び出し側（chat route）と同じ順で、途中経過を積み上げ、送り直しの指示で外す。
+    let steps: ActivityStep[] = [];
+    for (const event of output) {
+      const kept = discardActivitySteps(steps, event);
+      if (kept) {
+        steps = kept;
+        continue;
+      }
+      const activity = parseActivityEvent(event);
+      if (activity) steps = applyActivityEvent(steps, activity);
+    }
+    expect(steps.map((step) => (step.kind === "thought" ? step.text : step.kind))).toEqual(["Plan A", "tool", "Plan B"]);
+  });
+
+  // 検索の ID が前のラウンドと同じでも、送り直しで外すのは失敗した試行の検索だけ（前のラウンドの完了した検索は残す）。
+  it("keeps an earlier round's web search when a failed try reuses its id", async () => {
+    const search = { type: "web_search_call", id: "ws_1", status: "completed", action: { type: "search", query: "q", sources: [{ url: "https://example.com/" }] } };
+    const request = vi.fn()
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_item.added", item: { type: "web_search_call", id: "ws_1" } },
+        { type: "response.output_item.done", item: search },
+        ...(await events(toolRound())),
+      ]))
+      .mockResolvedValueOnce(sse([
+        { type: "response.output_item.added", item: { type: "web_search_call", id: "ws_1" } },
+        { type: "error", error: { type: "server_error", message: "boom" } },
+      ]))
+      .mockResolvedValueOnce(finalRound());
+    const output = await events(await createResponsesToolStream({ body: body(), request, runTool: async () => ({ content: "page", label: "Read" }) }));
+    expect(request).toHaveBeenCalledTimes(3);
+    let steps: ActivityStep[] = [];
+    for (const event of output) {
+      const kept = discardActivitySteps(steps, event);
+      if (kept) {
+        steps = kept;
+        continue;
+      }
+      const activity = parseActivityEvent(event);
+      if (activity) steps = applyActivityEvent(steps, activity);
+    }
+    expect(steps.map((step) => step.kind)).toEqual(["web", "tool"]);
+    expect(steps[0]).toMatchObject({ kind: "web", status: "done", action: { kind: "search", queries: ["q"], sources: ["https://example.com/"] } });
   });
 
   it("adds up usage, requests, retries, web searches and tool outcomes for the answer log", async () => {
