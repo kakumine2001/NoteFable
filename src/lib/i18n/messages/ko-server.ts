@@ -352,4 +352,5 @@ export const koServer: Record<string, string> = {
   "Tool timed out": "도구 시간 초과",
   "Invalid tool arguments": "잘못된 도구 인수",
   "Proposal already pending": "이미 확인 대기 중인 제안이 있음",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "AI가 잘못된 도구 응답을 반환했습니다. 다시 시도하거나 다른 모델로 전환해 주세요.",
 };

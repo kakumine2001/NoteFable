@@ -352,4 +352,5 @@ export const idServer: Record<string, string> = {
   "Tool timed out": "Waktu alat habis",
   "Invalid tool arguments": "Argumen alat tidak valid",
   "Proposal already pending": "Sudah ada usulan yang menunggu",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "AI mengembalikan respons alat yang tidak valid. Coba lagi atau beralih ke model lain.",
 };

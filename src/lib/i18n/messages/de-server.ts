@@ -352,4 +352,5 @@ export const deServer: Record<string, string> = {
   "Tool timed out": "Zeitüberschreitung beim Tool",
   "Invalid tool arguments": "Ungültige Tool-Argumente",
   "Proposal already pending": "Ein Vorschlag wartet bereits",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "Die KI hat eine ungültige Tool-Antwort geliefert. Versuche es erneut oder wechsle zu einem anderen Modell.",
 };

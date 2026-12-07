@@ -352,4 +352,5 @@ export const zhServer: Record<string, string> = {
   "Tool timed out": "工具超时",
   "Invalid tool arguments": "工具参数无效",
   "Proposal already pending": "已有待确认的提案",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "AI 返回的工具结果无效。请重试或切换到其他模型。",
 };

@@ -352,4 +352,5 @@ export const frServer: Record<string, string> = {
   "Tool timed out": "Délai de l’outil dépassé",
   "Invalid tool arguments": "Arguments de l’outil non valides",
   "Proposal already pending": "Une proposition est déjà en attente",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "L’IA a renvoyé une réponse d’outil non valide. Réessayez ou passez à un autre modèle.",
 };

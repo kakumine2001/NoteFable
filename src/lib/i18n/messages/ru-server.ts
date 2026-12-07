@@ -352,4 +352,5 @@ export const ruServer: Record<string, string> = {
   "Tool timed out": "Время ожидания инструмента истекло",
   "Invalid tool arguments": "Недопустимые аргументы инструмента",
   "Proposal already pending": "Предложение уже ожидает подтверждения",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "ИИ вернул недопустимый ответ инструмента. Повторите попытку или переключитесь на другую модель.",
 };

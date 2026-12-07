@@ -352,4 +352,5 @@ export const ptBRServer: Record<string, string> = {
   "Tool timed out": "Tempo limite da ferramenta esgotado",
   "Invalid tool arguments": "Argumentos da ferramenta inválidos",
   "Proposal already pending": "Já há uma proposta pendente",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "A IA retornou uma resposta de ferramenta inválida. Tente de novo ou troque para outro modelo.",
 };

@@ -352,4 +352,5 @@ export const jaServer: Record<string, string> = {
   "Tool timed out": "ツールがタイムアウトしました",
   "Invalid tool arguments": "ツールの引数が正しくありません",
   "Proposal already pending": "提案はすでに確認待ちです",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "AI のツール応答が無効でした。もう一度試すか、別のモデルに切り替えてください。",
 };

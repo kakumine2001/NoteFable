@@ -352,4 +352,5 @@ export const arServer: Record<string, string> = {
   "Tool timed out": "انتهت مهلة الأداة",
   "Invalid tool arguments": "وسائط الأداة غير صالحة",
   "Proposal already pending": "يوجد اقتراح بانتظار المراجعة بالفعل",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "أعاد الذكاء الاصطناعي استجابة أداة غير صالحة. أعد المحاولة أو انتقل إلى نموذج آخر.",
 };

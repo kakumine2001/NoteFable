@@ -1446,6 +1446,7 @@ export const zhHant: Record<string, string> = {
   "That photo is too large.": "這張照片太大了。",
   "That photo is too small. Choose one that is at least {size} × {size} pixels.": "這張照片太小，請選擇至少 {size} × {size} 畫素的照片。",
   "The AI needed more steps than one answer allows. Ask it to continue.": "AI 需要的步驟超過了一次回答的上限。請讓它繼續。",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "AI 返回的工具結果無效。請重試或切換到其他模型。",
   "The AI service could not process this request. Try removing large attachments or starting a new chat.": "AI 服務無法處理這個請求。請試著移除較大的附件，或開始新的對話。",
   "The AI service had a temporary problem. Please try again.": "AI 服務出現了臨時問題，請重試。",
   "The AI service is busy right now. Please try again in a moment.": "AI 服務現在很忙，請稍後再試。",

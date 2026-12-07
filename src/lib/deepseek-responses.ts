@@ -1,5 +1,6 @@
 import { optionalEnv, requireEnv } from "@/lib/env";
 import { msg } from "@/lib/i18n/translate";
+import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
 import { fetchUpstream, type UpstreamRequestOptions } from "@/lib/upstream-fetch";
 export type DeepSeekResponsesInput = {
   role: string;
@@ -81,7 +82,7 @@ export function parseDeepSeekResponsesDelta(line: string) {
   }
 
   if (data.item?.type === "function_call" || data.item?.type === "custom_tool_call") {
-    throw new Error(msg("DeepSeek requested an unavailable tool. Use GPT for web search."));
+    throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
   }
 
   // 推論差分は本文に混ぜず（途中経過として chat-activity で別に扱う）、本文差分だけを返す。

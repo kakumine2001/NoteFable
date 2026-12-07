@@ -352,4 +352,5 @@ export const itServer: Record<string, string> = {
   "Tool timed out": "Tempo scaduto per lo strumento",
   "Invalid tool arguments": "Argomenti dello strumento non validi",
   "Proposal already pending": "C’è già una proposta in attesa",
+  "The AI returned an invalid tool response. Please retry or switch to another model.": "L’IA ha restituito una risposta dello strumento non valida. Riprova o passa a un altro modello.",
 };
