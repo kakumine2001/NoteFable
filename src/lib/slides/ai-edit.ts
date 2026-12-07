@@ -8,6 +8,7 @@ import {
   type CanvasData,
 } from "@/lib/canvas-document";
 import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
+import { safeSlice } from "@/lib/page-ai/clip";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
 import {
@@ -536,8 +537,13 @@ function placeBuiltInLayout(first: Slide, layout: LayoutId): { slide: Slide; ove
 }
 
 // 画像の置き場所に、まだ作っていない画像の説明（pendingImagePrompt）を入れる。画像はエディターの帯で利用者が「Resume」を押したときに作る（その時に画像の回数を使う）。
+// 画像の版式なのに置き場所が無い（delete_element で画像ごと消した）ときは、版式の空の置き場所を奥に作り直す。
 function placePendingImage(slide: Slide, prompt: string): Slide {
   const slot = slide.elements.find((el): el is ImageElement => el.type === "image" && el.role === "image");
+  if (!slot && IMAGE_LAYOUTS.has(slide.layout)) {
+    const emptySlot = createSlide(slide.layout).elements.find((el): el is ImageElement => el.type === "image" && el.role === "image");
+    if (emptySlot) return { ...slide, elements: [{ ...emptySlot, pendingImagePrompt: prompt }, ...slide.elements] };
+  }
   if (!slot) throw new SlidesEditError(`Slide ${slide.id} has no image slot for imagePrompt; use layout imageText or fullImage.`);
   if (slot.src) {
     throw new SlidesEditError(`Slide ${slide.id} already has an image in its image slot ("${slot.id}"). Remove it with delete_element first (in the same call) to replace it with a generated image.`);
@@ -764,7 +770,7 @@ function slideTitleOf(slide: Slide): string {
   const titleEl = slide.elements.find((el) => el.type === "text" && el.role === "title")
     ?? slide.elements.find((el) => el.type === "text" && el.role === "quote")
     ?? slide.elements.find((el) => el.type === "text" && !isRichDocEmpty(el.doc));
-  return titleEl?.type === "text" ? oneLine(richDocText(titleEl.doc)).slice(0, 120) : "";
+  return titleEl?.type === "text" ? safeSlice(oneLine(richDocText(titleEl.doc)), 120) : "";
 }
 
 function slideSummary(slide: Slide): string {
@@ -783,10 +789,10 @@ function slideSummary(slide: Slide): string {
     }
   }
   if (slide.notes?.trim()) {
-    parts.push(`Notes: ${oneLine(slide.notes).slice(0, 140)}`);
+    parts.push(`Notes: ${safeSlice(oneLine(slide.notes), 140)}`);
   }
   const joined = parts.join("\n").trim();
-  if (joined.length > 360) return `${joined.slice(0, 359)}…`;
+  if (joined.length > 360) return `${safeSlice(joined, 359)}…`;
   return joined || `(${slide.layout})`;
 }
 
@@ -1080,17 +1086,38 @@ function dominantFreeText(candidates: readonly TextElement[], area: Frame): Text
 
 const quoteIds = (ids: readonly string[]) => ids.map((id) => `"${id}"`).join(", ");
 
+// 段落の文字を太字にする（題名の枠から本文の枠へ移す見出し用。色・大きさは枠の書式のまま）。
+function boldBlock(block: RichBlock): RichBlock {
+  if (block.type !== "paragraph" || !block.content) return block;
+  return {
+    ...block,
+    content: block.content.map((node) => (node.type === "text" && !node.marks?.some((mark) => mark.type === "strong")
+      ? { ...node, marks: [...(node.marks ?? []), { type: "strong" as const }] }
+      : node)),
+  };
+}
+
 // 本文 Markdown 全体を、ページに分けずに 1 つの RichDoc にする（自由な文字枠をその場で書き換えるとき）。表と画像は文字枠に入らない。
+// 本文の見出しはページの題名の枠になるので、太字の行として枠に残す。続きのページで繰り返す同じ題名（「(2)」付き）は入れない。
 function bodyRichDocAll(body: string, theme: DeckTheme): { doc: RichDoc; hasNonText: boolean } {
   const parsed = body.trim() ? parseBodyMarkdown(body.trim()) : [];
   if (!blocksHaveVisibleContent(parsed)) return { doc: richDocFromText(""), hasNonText: false };
   const { deck } = noteToDeckResult({ title: "", blocks: parsed, theme });
   const blocks: RichBlock[] = [];
   let hasNonText = false;
+  let lastTitle: string | null = null;
   for (const slide of deck.slides) {
     for (const el of slide.elements) {
       if (el.type === "text") {
-        if (el.role !== "title" && !isRichDocEmpty(el.doc)) blocks.push(...el.doc.content);
+        if (el.role === "title") {
+          const plain = oneLine(richDocText(el.doc));
+          const repeated = lastTitle !== null && plain.startsWith(lastTitle) && /^ \(\d+\)$/.test(plain.slice(lastTitle.length));
+          if (repeated || isRichDocEmpty(el.doc)) continue;
+          lastTitle = plain;
+          blocks.push(...el.doc.content.map(boldBlock));
+        } else if (!isRichDocEmpty(el.doc)) {
+          blocks.push(...el.doc.content);
+        }
       } else {
         hasNonText = true;
       }
@@ -1276,7 +1303,13 @@ function applyContentUpdateToSlide(
       simpleBody.content[0].content.length >= 2)
   );
 
-  if (!layoutChanged && simpleBody && existingBody && !hasExtraBody2 && !bodyOverlapsTable && !wantsTwoColumnSplit && fitsInTextBox(simpleBody, existingBody)) {
+  // 本文の置き場所が空（役目のある本文が無い）のに、自由な文字枠が本文の範囲にあるスライド（PowerPoint から取り込んだものなど）。
+  // 本文はその枠に入っているので、空の置き場所に新しい本文を入れると枠と重なって二重になる。下の自由な文字枠の書き換えを先に使う。
+  const hasRoleBody = Boolean(existingBody && !isRichDocEmpty(existingBody.doc));
+  const area = existingBody ?? bodyAreaFor(effectiveLayout === "blank" ? "bullets" : effectiveLayout);
+  const freeBodies = hasRoleBody ? [] : freeTextInArea(slide, area);
+
+  if (!layoutChanged && simpleBody && existingBody && !freeBodies.length && !hasExtraBody2 && !bodyOverlapsTable && !wantsTwoColumnSplit && fitsInTextBox(simpleBody, existingBody)) {
     const existingBodyId = existingBody.id;
     if (hasTitleUpdate) replaceTitle(elements, updates.title!, effectiveLayout, true);
     // タイトルを先頭に差し込んでもズレないよう、必ず要素 ID で本文枠を探して書き換える。
@@ -1288,12 +1321,8 @@ function applyContentUpdateToSlide(
     return { primary: withSlideColors({ ...slide, elements }), continuations: [] };
   }
 
-  // 本文の置き場所が空（役目のある本文が無い）のに、自由な文字枠が本文の範囲にあるスライド（PowerPoint から取り込んだものなど）。
-  // 本文はその枠に入っているので、新しい本文を別に置くと二重になる。重なりの一番大きい枠をその場で書き換え（座標・書式・色を保ち、
+  // 本文が自由な文字枠にあるスライド：新しい本文を別に置くと二重になる。重なりの一番大きい枠をその場で書き換え（座標・書式・色を保ち、
   // 入り切らない分は続きのスライドへ）、どれか決められないときや版式も替えるときは、枠の ID を挙げて断る。
-  const hasRoleBody = Boolean(existingBody && !isRichDocEmpty(existingBody.doc));
-  const area = existingBody ?? bodyAreaFor(effectiveLayout === "blank" ? "bullets" : effectiveLayout);
-  const freeBodies = hasRoleBody ? [] : freeTextInArea(slide, area);
   if (freeBodies.length) {
     const target = layoutChanged ? null : dominantFreeText(freeBodies, area);
     if (!target) {
@@ -1330,7 +1359,12 @@ function applyContentUpdateToSlide(
   // 3. 表・複数要素・あふれ・版式変更・2段組み振り分けを含む本文更新、または既存本文枠が無いスライド：
   //    画像・ホワイトボード枠・図形・線・自由テキスト枠・本文で置き換えない役目の文字（副題・説明文など）・（新しい本文に表が無い場合の）既存表と、
   //    未変更の既存タイトル要素（ID・書式込み）を守りながら再レイアウトする。
-  const replacedRoles = new Set<Role>([headingRole, bodyRole, ...(bodyRole === "body" ? ["body2" as Role] : []), ...(hasTitleUpdate ? ["title" as Role] : [])]);
+  //    版式を替えるときは、元の版式の題名・本文の役目（quote の引用文と引用元、title の副題、fullImage の説明文など）も新しい題名・本文で置き換える（新しい本文の横に古い文を残さない）。
+  const oldBodyRole = bodyRoleFor(slide.layout);
+  const replacedRoles = new Set<Role>([
+    headingRole, bodyRole, ...(bodyRole === "body" ? ["body2" as Role] : []), ...(hasTitleUpdate ? ["title" as Role] : []),
+    ...(layoutChanged ? [slide.layout === "quote" ? "attribution" as Role : "title" as Role, oldBodyRole, ...(oldBodyRole === "body" ? ["body2" as Role] : [])] : []),
+  ]);
   const keptRoleText = slide.elements.filter((el): el is TextElement => el.type === "text" && Boolean(el.role) && !replacedRoles.has(el.role!) && !isRichDocEmpty(el.doc));
   const preservedBase = [
     ...slide.elements.filter((el) => isNonBodyDecoration(el) || isPreservedFreeText(el)),
@@ -2097,8 +2131,8 @@ function assertReadableSlide(before: Slide | null, after: Slide): void {
 function withOpContext(error: unknown, rawOperations: unknown, opIndex: number): unknown {
   if (!(error instanceof SlidesEditError) || opIndex < 0 || error.message.startsWith("operations[") || !Array.isArray(rawOperations)) return error;
   const rawOp = rawOperations[opIndex];
-  const op = isObject(rawOp) && typeof rawOp.op === "string" ? oneLine(rawOp.op).slice(0, 40) : "?";
-  const slideId = isObject(rawOp) && typeof rawOp.slideId === "string" && rawOp.slideId.trim() ? ` ${oneLine(rawOp.slideId).slice(0, 80)}` : "";
+  const op = isObject(rawOp) && typeof rawOp.op === "string" ? safeSlice(oneLine(rawOp.op), 40) : "?";
+  const slideId = isObject(rawOp) && typeof rawOp.slideId === "string" && rawOp.slideId.trim() ? ` ${safeSlice(oneLine(rawOp.slideId), 80)}` : "";
   return new SlidesEditError(`operations[${opIndex}] (${op}${slideId}): ${error.message}`);
 }
 
@@ -2202,9 +2236,9 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         }
 
         const beforeSummary = slideSummary(beforeSlide);
-        // 生成待ちの画像を足すのに画像の置き場所が無ければ、画像の版式（指定が無ければ imageText）にする。
+        // 生成待ちの画像を足すのに画像の版式でなければ、imageText にする（画像の版式で置き場所だけ消したときは placePendingImage が作り直す）。
         const hasImageSlot = beforeSlide.elements.some((el) => el.type === "image" && el.role === "image");
-        const imageLayout = layout ?? (imagePrompt && !hasImageSlot ? "imageText" : null);
+        const imageLayout = layout ?? (imagePrompt && !hasImageSlot && !IMAGE_LAYOUTS.has(beforeSlide.layout) ? "imageText" : null);
         const { primary, continuations } = applyContentUpdateToSlide(beforeSlide, { title, body, targetLayout: imageLayout }, deck.theme);
         const initLayout = initialLayoutById.get(slideId);
         if (initLayout) {
@@ -2965,7 +2999,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
   const finalIds = new Set(normalizedDeck.slides.map((slide) => slide.id));
   const refOf = new Map([...refs].map(([ref, id]) => [id, ref]));
   const created = normalizedDeck.slides.flatMap((slide, index) => (initialIds.has(slide.id) ? [] : [{
-    id: slide.id, slide: index + 1, title: slideTitleOf(slide).slice(0, 60), ...(refOf.has(slide.id) ? { ref: refOf.get(slide.id)! } : {}),
+    id: slide.id, slide: index + 1, title: safeSlice(slideTitleOf(slide), 60), ...(refOf.has(slide.id) ? { ref: refOf.get(slide.id)! } : {}),
   }]));
   const deleted = initialDeck.slides.filter((slide) => !finalIds.has(slide.id)).length;
   const pendingImages = pendingImageSlides.filter((id) => normalizedDeck.slides.some((slide) => slide.id === id && slide.elements.some((el) => el.type === "image" && Boolean(el.pendingImagePrompt))));

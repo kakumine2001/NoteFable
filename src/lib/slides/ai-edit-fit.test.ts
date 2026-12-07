@@ -108,6 +108,42 @@ describe("slides engine: imported slides keep their text and colors", () => {
     expect(slide.elements.some((el) => el.type === "text" && el.role === "body")).toBe(false);
   });
 
+  it("keeps a leading heading as a bold line when rewriting a free-text body, without repeating it on continuation pages", () => {
+    const deck = importedDeck([{
+      id: "content",
+      elements: [
+        text("c_title", { x: 120, y: 80, w: 1680, h: 140 }, "Market Overview", { role: "title", size: 56, valign: "bottom" }),
+        text("c_box", { x: 120, y: 260, w: 1680, h: 600 }, "Old point one\nOld point two", { color: "#e6edf5" }),
+      ],
+    }]);
+    const res = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "content", body: "### Summary\n- alpha\n- beta" })]);
+    const box = res.deck.slides[0].elements.find((el) => el.id === "c_box") as TextElement;
+    expect(richDocText(box.doc)).toBe("Summary\nalpha\nbeta");
+    const heading = box.doc.content[0];
+    expect(heading.type === "paragraph" ? heading.content?.[0] : null).toMatchObject({ text: "Summary", marks: [{ type: "strong" }] });
+
+    const long = `### Summary\n${Array.from({ length: 16 }, (_, i) => `- Item ${i + 1} with enough words to take most of a line`).join("\n")}`;
+    const longRes = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "content", body: long })]);
+    const textAll = allText(longRes.deck.slides);
+    expect(textAll.match(/Summary/g)).toHaveLength(1);
+    for (let i = 1; i <= 16; i++) expect(textAll).toContain(`Item ${i} `);
+  });
+
+  it("rewrites the free-text body in place when the body placeholder is empty", () => {
+    const base = createSlide("bullets", { title: "Market" });
+    const deck = normalizeDeck({
+      format: DECK_FORMAT,
+      theme: { id: "simple", mode: "light" },
+      slides: [{ ...base, id: "d", elements: [...base.elements, text("d_box", { x: 120, y: 260, w: 1680, h: 600 }, "Old one\nOld two", { color: "#111111" })] }],
+    });
+    const res = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "d", body: "- New A\n- New B" })]);
+    const slide = res.deck.slides[0];
+    expect(richDocText((slide.elements.find((el) => el.id === "d_box") as TextElement).doc)).toBe("New A\nNew B");
+    const body = slide.elements.find((el): el is TextElement => el.type === "text" && el.role === "body");
+    expect(body ? richDocText(body.doc).trim() : "").toBe("");
+    expect(allText([slide])).not.toContain("Old one");
+  });
+
   it("rejects an ambiguous free-text body and names the boxes", () => {
     const deck = importedDeck([{
       id: "two",
@@ -198,6 +234,21 @@ describe("slides engine: layouts are checked for fit", () => {
     for (let i = 1; i <= 12; i++) expect(allText(created)).toContain(`Item ${i} `);
   });
 
+  it("update_slide with a new layout replaces the old layout's quote, attribution and subtitle text", () => {
+    const quoteDeck = () => normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide("quote", { quote: "Stay hungry", attribution: "Steve Jobs" }), id: "q" }] });
+    for (const title of ["Lessons", null]) {
+      const res = applySlidesEdits(quoteDeck(), [op({ op: "update_slide", slideId: "q", layout: "bullets", title, body: "- one\n- two" })]);
+      const slideText = allText(res.deck.slides);
+      expect(slideText).toContain("one");
+      expect(slideText).not.toContain("Stay hungry");
+      expect(slideText).not.toContain("Steve Jobs");
+    }
+    const cover = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide("title", { title: "Deck", subtitle: "By me" }), id: "t" }] });
+    const res = applySlidesEdits(cover, [op({ op: "update_slide", slideId: "t", layout: "bullets", body: "- one\n- two" })]);
+    expect(allText(res.deck.slides)).toContain("Deck");
+    expect(allText(res.deck.slides)).not.toContain("By me");
+  });
+
   it("update_element rejects text that would grow into another element", () => {
     const deck = importedDeck([{
       id: "e",
@@ -241,6 +292,29 @@ describe("slides engine: images", () => {
     slot.src = IMAGE_SRC;
     expect(() => applySlidesEdits(deck, [op({ op: "update_slide", slideId: "p", imagePrompt: "x" })])).toThrow(/already has an image.*delete_element/);
     expect(() => applySlidesEdits(deck, [op({ op: "set_layout", slideId: "p", layout: "quote", imagePrompt: "x" })])).toThrow(/imagePrompt needs layout/);
+  });
+
+  it("replaces a deleted image with a generated one by re-adding the layout's image slot", () => {
+    for (const layout of ["imageText", "fullImage"] as const) {
+      const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide(layout, { title: "Pic", body: "Text", caption: "Cap" }), id: "p" }] });
+      const slot = deck.slides[0].elements.find((el): el is ImageElement => el.type === "image")!;
+      slot.src = IMAGE_SRC;
+      const res = applySlidesEdits(deck, [
+        op({ op: "delete_element", slideId: "p", elementId: slot.id }),
+        op({ op: "update_slide", slideId: "p", imagePrompt: "A cat" }),
+      ]);
+      const slide = res.deck.slides[0];
+      expect(slide.layout).toBe(layout);
+      const images = slide.elements.filter((el): el is ImageElement => el.type === "image");
+      expect(images).toHaveLength(1);
+      expect(images[0]).toMatchObject({ role: "image", src: "", pendingImagePrompt: "A cat" });
+    }
+  });
+
+  it("does not cut an emoji in half in the created slide titles of the summary", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [createSlide("title", { title: "Deck" })] });
+    const res = applySlidesEdits(deck, [op({ op: "add_slide", title: `${"a".repeat(59)}\u{1F600}x`, body: "- x" })]);
+    expect(res.summary.created?.[0]?.title).toBe("a".repeat(59));
   });
 
   it("puts a chat image line from the body on the slide", () => {
