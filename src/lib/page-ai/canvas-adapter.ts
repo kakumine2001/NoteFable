@@ -601,13 +601,27 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
     selectedIds.add(element.id);
     selectedElements.push(element);
   };
+  const pickStrokes = (strokes: readonly RawElement[]) => {
+    for (const { element } of inReadingOrder(strokes.map((element) => ({ box: boundsOf(element), element })))) pick(element);
+  };
   for (const frame of orderedFrames) {
     const frameSelected = focus.has(frame.id);
     const children = members.get(frame.id) ?? [];
     if (frameSelected && !children.length && !(treesIn.get(frame.id) ?? []).length) selectedEmptyFrames.push(frame);
-    for (const child of children) if (frameSelected || focus.has(child.id)) pick(child);
+    for (const child of children) if (!isStroke(child) && (frameSelected || focus.has(child.id))) pick(child);
+    // 線のかたまりは通常の読み取りと同じく、1 本でも選ばれていれば枠内の線をすべて載せる。
+    const strokes = children.filter(isStroke);
+    if (frameSelected || strokes.some((element) => focus.has(element.id))) pickStrokes(strokes);
   }
-  for (const element of members.get(null) ?? []) if (focus.has(element.id)) pick(element);
+  const unframed = members.get(null) ?? [];
+  for (const element of unframed) if (!isStroke(element) && focus.has(element.id)) pick(element);
+  // 枠の外の線は、通常の読み取りと同じまとまりで分け、選んだ線を含むまとまりを丸ごと載せる（残りが別の ID で要約し直されないように）。
+  const looseStrokes = unframed.filter(isStroke);
+  if (looseStrokes.some((element) => focus.has(element.id))) {
+    for (const group of clusterByDistance(looseStrokes, boundsOf, STROKE_GROUP_GAP)) {
+      if (group.some((element) => focus.has(element.id))) pickStrokes(group);
+    }
+  }
   // 思考マップは、根か根の枠を選んでいれば目次ごと、ほかは選んだ節だけ。
   const selectedTrees: SceneTree[] = [];
   const selectedTopics: SceneNode[] = [];
@@ -636,6 +650,11 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
   };
 
   // 選んだ矢印・線が指す先の要素も添え、ラベルのない矢印でも両端の意味が分かるようにする。
+  // 「Selected」に目次や節として既に出した思考マップの節は、接続先として重ねて出さない。
+  const shownNodeIds = new Set<string>([
+    ...selectedTrees.flatMap((tree) => [...tree.nodes.keys()]),
+    ...selectedTopics.map((node) => node.id),
+  ]);
   const endpointIds = new Set<string>();
   for (const element of selectedElements) {
     if (element.type !== "arrow" && element.type !== "line") continue;
@@ -643,7 +662,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
       if (!target) continue;
       const canonical = boundContainerOf.get(target) ?? target;
       const resolved = liveById.get(canonical);
-      if (resolved && resolved.type !== "frame" && !selectedIds.has(resolved.id)) endpointIds.add(resolved.id);
+      if (resolved && resolved.type !== "frame" && !selectedIds.has(resolved.id) && !shownNodeIds.has(resolved.id)) endpointIds.add(resolved.id);
     }
   }
   const endpointElements = live.filter((element) => endpointIds.has(element.id));

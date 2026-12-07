@@ -272,6 +272,41 @@ describe("canvasTextAdapter whiteboard read geometry and grouping", () => {
     expect(strokeAsked).toContain("- line (id: loose) @3000,960 50x10");
     expect(strokeAsked).toContain("23 pen strokes");
   });
+
+  it("lists a whole stroke cluster when one of its strokes is asked for on a board too large to read whole", () => {
+    const pen = (id: string, x: number, y: number, frameId: string | null = null) => ({ id, type: "freedraw", x, y, width: 20, height: 8, points: [[0, 0], [20, 8]], frameId });
+    const cluster = Array.from({ length: 20 }, (_, i) => pen(`s${i}`, 5000 + (i % 5) * 30, 5000 + Math.floor(i / 5) * 20));
+    const filler = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `filler_${i}`, type: "text", x: 0, y: i * 40, width: 400, height: 30, text: `Filler ${i} ${"x".repeat(120)}` }));
+    const listed = (text: string) => cluster.filter((stroke) => text.includes(`- freedraw (id: ${stroke.id})`)).map((stroke) => stroke.id);
+
+    // 一覧の手がかり（ids: ["s0"]）をたどると、まとまり全体が出て、残りが別の ID で要約し直されない。
+    let n = -1;
+    for (let k = 80; k < 200 && n < 0; k++) {
+      const elements = [...filler(k), ...cluster];
+      const plain = adapter.read(page("whiteboard", { data: { elements } }));
+      const asked = adapter.read(page("whiteboard", { data: { elements }, focusIds: ["s0"] }));
+      if (!plain.includes("[Truncated") && asked.includes("## Selected")) n = k;
+    }
+    expect(n).toBeGreaterThan(0);
+    const windowElements = [...filler(n), ...cluster];
+    expect(adapter.read(page("whiteboard", { data: { elements: windowElements } }))).toContain('- 20 pen strokes @5000,5000 140x70 (read_note with ids: ["s0"] lists their IDs)');
+    const followed = adapter.read(page("whiteboard", { data: { elements: windowElements }, focusIds: ["s0"] }));
+    expect(listed(followed)).toHaveLength(20);
+    expect(followed).not.toContain("pen strokes");
+
+    const oversized = [...filler(180), ...cluster];
+    const asked = adapter.read(page("whiteboard", { data: { elements: oversized }, focusIds: ["s7"] }));
+    expect(asked.length).toBeLessThanOrEqual(MAX_READ_CHARS);
+    expect(asked).toContain("## Selected\n- freedraw (id: s0) @5000,5000 20x10");
+    expect(listed(asked.split("## Selected")[1].split("\n## ")[0])).toHaveLength(20);
+
+    // 枠の中の線も、1 本選べば枠内の線をすべて載せる（通常の読み取りと同じ）。
+    const frame = { id: "f1", type: "frame", name: "Sketch", x: 4900, y: 4900, width: 400, height: 300 };
+    const framed = [...filler(180), frame, ...cluster.map((stroke) => ({ ...stroke, frameId: "f1" }))];
+    const framedAsked = adapter.read(page("whiteboard", { data: { elements: framed }, focusIds: ["s3"] }));
+    expect(listed(framedAsked)).toHaveLength(20);
+    expect(framedAsked).not.toContain("pen strokes");
+  });
 });
 
 describe("canvasTextAdapter whiteboard mind maps", () => {
@@ -300,6 +335,43 @@ describe("canvasTextAdapter whiteboard mind maps", () => {
       .find((el) => el.customData?.notefableMindmap?.role === "node" && el.customData.notefableMindmap.parent === null)!.id;
     const result = adapter.read(page("whiteboard", { data: { elements: [...filler, ...data.elements] }, focusIds: [chemistry] }));
     expect(result).toContain(`## Selected\n- topic (id: ${chemistry}): "Chemistry" [in mind map: "Science" (${root})]`);
+  });
+
+  it("does not list a topic already shown under Selected again as connected to a selected arrow", async () => {
+    type El = { id: string; x: number; y: number; width: number; height: number; containerId?: string; originalText?: string; customData?: { notefableMindmap?: { role: string; parent: string | null } } };
+    const { diagramToWhiteboard } = await import("@/lib/whiteboard/diagram");
+    const { data } = await diagramToWhiteboard("mindmap\n  root((Science))\n    Physics\n    Chemistry");
+    const map = data.elements as unknown as El[];
+    const chem = map.find((el) => el.originalText === "Chemistry")!.containerId!;
+    const root = map.find((el) => el.customData?.notefableMindmap?.role === "node" && el.customData.notefableMindmap.parent === null)!.id;
+    const minX = Math.min(...map.map((el) => el.x));
+    const minY = Math.min(...map.map((el) => el.y));
+    const maxX = Math.max(...map.map((el) => el.x + el.width));
+    const maxY = Math.max(...map.map((el) => el.y + el.height));
+    // 枠「Map」に思考マップ・四角形「Lab」・Lab から Chemistry への矢印。枠の外の詰め物で出力上限を超えさせる。
+    const elements = [
+      { id: "F", type: "frame", name: "Map", x: minX - 40, y: minY - 40, width: maxX - minX + 400, height: maxY - minY + 80 },
+      ...map.map((el) => ({ ...el, frameId: "F" })),
+      { id: "lab", type: "rectangle", frameId: "F", x: maxX + 150, y: minY, width: 120, height: 60 },
+      { id: "lab_t", type: "text", containerId: "lab", frameId: "F", x: maxX + 160, y: minY + 20, width: 100, height: 20, text: "Lab", originalText: "Lab" },
+      { id: "a_lab", type: "arrow", frameId: "F", x: maxX + 150, y: minY + 30, width: 100, height: 0, points: [[0, 0], [-100, 0]], startBinding: { elementId: "lab" }, endBinding: { elementId: chem } },
+      ...Array.from({ length: 180 }, (_, i) => ({ id: `filler_${i}`, type: "text", x: 0, y: 3000 + i * 40, width: 400, height: 30, text: `Filler ${i} ${"x".repeat(120)}` })),
+    ];
+    const count = (text: string, needle: string) => text.split(needle).length - 1;
+
+    const frameAsked = adapter.read(page("whiteboard", { data: { elements }, focusIds: ["F"] }));
+    expect(frameAsked).toContain("## Selected");
+    expect(frameAsked).not.toContain("## Connected to selected");
+    expect(count(frameAsked, `(id: ${chem})`)).toBe(1);
+
+    const rootAsked = adapter.read(page("whiteboard", { data: { elements }, focusIds: [root, "a_lab"] }));
+    expect(count(rootAsked, `(id: ${chem})`)).toBe(1);
+    expect(rootAsked.split("## Connected to selected")[1].split("\n## ")[0]).toContain("- rectangle (id: lab)");
+
+    const topicAsked = adapter.read(page("whiteboard", { data: { elements }, focusIds: [chem, "a_lab"] }));
+    const connected = topicAsked.split("## Connected to selected")[1].split("\n## ")[0];
+    expect(connected).toContain("- rectangle (id: lab)");
+    expect(connected).not.toContain(`(id: ${chem})`);
   });
 });
 
