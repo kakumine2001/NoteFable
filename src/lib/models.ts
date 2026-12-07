@@ -21,6 +21,14 @@ export type ModelProvider = "openai" | "deepseek" | "anthropic";
 
 // Claude Models API: max_input_tokens / max_tokens (decimal token counts).
 export const ANTHROPIC_HAIKU_LIMITS = { contextWindow: 1_000_000, maxOutputTokens: 128_000 } as const;
+// Claude Haiku 5.5 の圧縮（compact_20260112）を始める入力トークン数。API の既定は 150,000、最小は 50,000。
+// Haiku 5.5 の料金は入力の長さで 2 段階あり、100K トークン以下なら $0.10 / $0.50、超えると $0.50 / $2.50（入力 / 出力、
+// 100 万トークンあたり。Claude API の Haiku 5.5 の移行ガイド「Pricing has two rate cards, chosen by prompt length」）。
+// 既定の 150K まで待つと長い会話の要求が高い方の料金になるので、1 ラウンド分（ページの読み込みなど）の増加を見込んで 75K で圧縮する。
+export const HAIKU_COMPACT_AT = 75_000;
+// DeepSeek-V4.1-Flash（deepseek-flash）のコンテキスト長と最大出力（DeepSeek API ドキュメントのモデルと料金の表）。
+// 圧縮が無いので、履歴が収まらないときは古い方から外す（src/lib/context-budget.ts）。
+export const DEEPSEEK_FLASH_LIMITS = { contextWindow: 1_000_000, maxOutputTokens: 384_000 } as const;
 
 export type ModelOption = {
   // フロントエンドと API 間でやり取りする内部 ID。
@@ -42,7 +50,8 @@ export type ModelOption = {
   reasoningEfforts: readonly ReasoningEffort[];
   // 推論強度が未指定または非対応値だった場合の初期値。
   defaultReasoning: ReasoningEffort;
-  tokenLimits?: { contextWindow: number; maxOutputTokens: number };
+  // サーバーだけが使うトークンの上限（GET /api/models・ネイティブには出さない）。compactAt は Claude の圧縮を始める入力トークン数。
+  tokenLimits?: { contextWindow: number; maxOutputTokens: number; compactAt?: number };
 };
 
 // NoteFable で選択可能なモデル定義。UI 表示と API 側の検証で同じ配列を使う。
@@ -69,7 +78,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
     supportsPageTools: true,
     reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
     defaultReasoning: "medium",
-    tokenLimits: ANTHROPIC_HAIKU_LIMITS,
+    tokenLimits: { ...ANTHROPIC_HAIKU_LIMITS, compactAt: HAIKU_COMPACT_AT },
   },
   {
     // DeepSeek の現行モデル名。上流も同じ名前を受け付ける。
@@ -84,6 +93,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
     // 推論強度は low / high / max に対応し、既定値は high。
     reasoningEfforts: ["low", "high", "max"],
     defaultReasoning: "high",
+    tokenLimits: DEEPSEEK_FLASH_LIMITS,
   },
 ] as const;
 

@@ -66,6 +66,12 @@ describe("Claude Messages boundary", () => {
     expect(limit).toMatchObject({ type: "response.reasoning_summary_text.delta", delta: "Reached the web search limit for this step; the answer uses the results found so far." });
   });
 
+  it("starts compaction at the model's trigger when one is set", () => {
+    const base = { model: "claude-haiku-5-5", instructions: "p", input: [{ role: "user", content: "hi" }], effort: "medium" as const, compaction: true };
+    expect(buildAnthropicRequest({ ...base, compactAt: 75000 }).context_management).toEqual({ edits: [{ type: "compact_20260112", trigger: { type: "input_tokens", value: 75000 } }] });
+    expect(buildAnthropicRequest(base).context_management).toEqual({ edits: [{ type: "compact_20260112" }] });
+  });
+
   it("enables automatic prompt caching only when asked", () => {
     expect(request()).not.toHaveProperty("cache_control");
     expect(buildAnthropicRequest({ model: "claude-haiku-5-5", instructions: "p", input: [{ role: "user", content: "hi" }], effort: "medium", cache: true }).cache_control).toEqual({ type: "ephemeral" });

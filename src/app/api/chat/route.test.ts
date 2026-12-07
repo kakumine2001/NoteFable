@@ -1272,5 +1272,18 @@ describe("provider request fields", () => {
     expect(body.metadata.user_id).toMatch(/^[0-9a-f]{64}$/);
     expect(body.tools[0]).toMatchObject({ name: "web_search", max_uses: 5 });
     expect(title.metadata).toEqual(body.metadata);
+    // Haiku 5.5 は高い料金になる 100K トークンの手前で圧縮を始める。
+    expect(body.context_management).toEqual({ edits: [{ type: "compact_20260112", trigger: { type: "input_tokens", value: 75000 } }] });
+  });
+
+  it("fails without calling DeepSeek when the message alone cannot fit its context, and gives the send back", async () => {
+    const form = new FormData();
+    form.set("message", "字".repeat(700_000));
+    form.set("model", "deepseek-flash");
+    form.set("webSearch", "off");
+    const raw = await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(raw).toContain(JSON.stringify("Request failed: The AI service could not process this request. Try removing large attachments or starting a new chat."));
+    expect(mocks.refundUsage).toHaveBeenCalled();
   });
 });

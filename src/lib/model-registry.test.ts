@@ -41,6 +41,14 @@ describe("model registry", () => {
     expect(registry.options[0].tokenLimits).toEqual({ contextWindow: 200000, maxOutputTokens: 8192 });
   });
 
+  it("keeps a valid compaction trigger and the built-in Haiku trigger below the higher price tier", () => {
+    const registry = parseModelRegistry(JSON.stringify([{ id: "claude-haiku-5-5", tokenLimits: { contextWindow: 200000, maxOutputTokens: 8192, compactAt: 60000 } }]));
+    expect(registry.options[0].tokenLimits).toEqual({ contextWindow: 200000, maxOutputTokens: 8192, compactAt: 60000 });
+    const haiku = MODEL_OPTIONS.find((option) => option.id === "claude-haiku-5-5")!;
+    expect(haiku.tokenLimits?.compactAt).toBe(75000);
+    expect(MODEL_OPTIONS.find((option) => option.id === "deepseek-flash")?.tokenLimits).toEqual({ contextWindow: 1000000, maxOutputTokens: 384000 });
+  });
+
   it.each([
     ["not JSON", "{oops"],
     ["not an array", '{"id":"gpt-6-luna"}'],
@@ -51,6 +59,8 @@ describe("model registry", () => {
     ["a reasoning level the provider rejects", '[{"id":"claude-haiku-5-5","reasoningEfforts":["none","low"],"defaultReasoning":"low"}]'],
     ["token limits that are not an object", '[{"id":"claude-haiku-5-5","tokenLimits":null}]'],
     ["token limits that are not positive integers", '[{"id":"claude-haiku-5-5","tokenLimits":{"contextWindow":-1,"maxOutputTokens":"many"}}]'],
+    ["a compaction trigger below the API minimum", '[{"id":"claude-haiku-5-5","tokenLimits":{"contextWindow":200000,"maxOutputTokens":8192,"compactAt":10000}}]'],
+    ["a compaction trigger beyond the context window", '[{"id":"claude-haiku-5-5","tokenLimits":{"contextWindow":200000,"maxOutputTokens":8192,"compactAt":200000}}]'],
     ["every model switched off", '[{"id":"gpt-6-luna","enabled":false}]'],
   ])("falls back to the built-in list for %s, without throwing", (_name, raw) => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});

@@ -62,7 +62,7 @@ export function anthropicUserId(userId: string) {
   return createHash("sha256").update(`notefable:${userId}`).digest("hex");
 }
 
-export function buildAnthropicRequest({ model, instructions, input, effort, webSearchMode = "off", stream = true, maxTokens = ANTHROPIC_HAIKU_LIMITS.maxOutputTokens, compaction = false, nativeContext = [], customTools = [], cache = false, turnNote, userId }: {
+export function buildAnthropicRequest({ model, instructions, input, effort, webSearchMode = "off", stream = true, maxTokens = ANTHROPIC_HAIKU_LIMITS.maxOutputTokens, compaction = false, compactAt, nativeContext = [], customTools = [], cache = false, turnNote, userId }: {
   model: string;
   instructions: string;
   input: Input[];
@@ -71,6 +71,8 @@ export function buildAnthropicRequest({ model, instructions, input, effort, webS
   stream?: boolean;
   maxTokens?: number;
   compaction?: boolean;
+  // 圧縮を始める入力トークン数（未指定なら API の既定）。
+  compactAt?: number;
   nativeContext?: Record<string, unknown>[];
   customTools?: ToolDefinition[];
   // 会話の続きで同じ prefix を再送するリクエストだけ有効にする。単発のタイトル生成では書き込み料金が無駄になる。
@@ -106,7 +108,7 @@ export function buildAnthropicRequest({ model, instructions, input, effort, webS
     ...(cache ? { cache_control: { type: "ephemeral" } } : {}),
     thinking: { type: "adaptive", display: "summarized" },
     output_config: { effort },
-    ...(compaction ? { context_management: { edits: [{ type: "compact_20260112" }] } } : {}),
+    ...(compaction ? { context_management: { edits: [{ type: "compact_20260112", ...(compactAt ? { trigger: { type: "input_tokens", value: compactAt } } : {}) }] } } : {}),
     ...(tools.length ? {
       tools,
       tool_choice: webSearchMode === "force" ? { type: "tool", name: "web_search" } : { type: "auto" },

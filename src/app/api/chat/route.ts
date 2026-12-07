@@ -59,6 +59,7 @@ import {
 import { msg, fmt } from "@/lib/i18n/translate";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { isTransientError } from "@/lib/transient-errors";
+import { estimateTokens, fitHistory } from "@/lib/context-budget";
 import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
 import { subtreeIds } from "@/lib/chat-branches";
 import { loadActiveLeafId, loadBranchTree, lockSession } from "@/lib/chat-branch-store";
@@ -872,11 +873,10 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     role: "user",
     content: withNotes(rerun ? rerunContent ?? message : currentUserContent, { before: previousReply }),
   };
-  const input: { role: string; content: unknown }[] = [...historyInput, currentTurn];
   // 今回の発言の末尾にだけ付ける注記（今の時刻と、この会話で出した提案の今の状態）。保存も履歴への再送もしない。
   // Claude には別に渡し、注記の手前にキャッシュの区切りを置く（buildAnthropicRequest の turnNote）。
   const tail = turnTail({ localTime: localTime(requestedAt, zone), proposals: proposalFacts });
-  const inputWithTail: { role: string; content: unknown }[] = [...historyInput, { ...currentTurn, content: withNotes(currentTurn.content, { after: tail }) }];
+  const currentTurnWithTail = { ...currentTurn, content: withNotes(currentTurn.content, { after: tail }) };
   // 上流 API の byte stream を文字列として読むためのデコーダー。
   const decoder = new TextDecoder();
   // クライアントへ返す text/plain stream を byte stream に戻すためのエンコーダー。
@@ -1084,6 +1084,22 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
           now: requestedAt,
           zone,
         });
+        // 圧縮の無いモデル（DeepSeek）は、コンテキストに収まるよう古い履歴を外す。今回の発言だけで収まらなければ失敗にする。
+        let modelHistory: { role: string; content: unknown }[] = historyInput;
+        if (!modelOption.supportsCompaction && modelOption.tokenLimits) {
+          const fitted = fitHistory({
+            history: historyInput,
+            current: currentTurnWithTail,
+            fixedTokens: estimateTokens(instructions) + estimateTokens(JSON.stringify(pageTools)),
+            contextWindow: modelOption.tokenLimits.contextWindow,
+            maxOutputTokens: modelOption.tokenLimits.maxOutputTokens,
+            provider: modelOption.provider,
+          });
+          if (fitted.dropped) logHarness("chat.history_trimmed", { provider: modelOption.provider, model, dropped: fitted.dropped, kept: historyInput.length - fitted.dropped });
+          modelHistory = fitted.history;
+        }
+        const input = [...modelHistory, currentTurn];
+        const inputWithTail = [...modelHistory, currentTurnWithTail];
         const upstream =
           modelOption.provider === "anthropic"
             ? await createAnthropicStream(buildAnthropicRequest({
@@ -1095,6 +1111,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                 // 出力上限はモデルごと。指定のないモデルは Haiku の値を使う。
                 maxTokens: modelOption.tokenLimits?.maxOutputTokens,
                 compaction: modelOption.supportsCompaction,
+                compactAt: modelOption.tokenLimits?.compactAt,
                 nativeContext: restored.items,
                 customTools: pageTools,
                 cache: true,
