@@ -225,6 +225,11 @@ function stylesToMarks(styles: Record<string, unknown> | undefined): RichMark[] 
   return marks;
 }
 
+// BlockNote の行内（Markdown を読んだ結果を含む）を、スライドの書式つき文字にする。AI の題名（ai-edit.ts の titleDoc）でも使う。
+export function noteInlineToRich(content: unknown): RichInline[] {
+  return inlineToRich(content);
+}
+
 function inlineToRich(content: unknown, inheritedMarks: RichMark[] = []): RichInline[] {
   if (!Array.isArray(content)) return [];
   const out: RichInline[] = [];

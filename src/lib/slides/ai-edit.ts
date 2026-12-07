@@ -7,9 +7,10 @@ import {
   validateCanvasData,
   type CanvasData,
 } from "@/lib/canvas-document";
-import { markdownToBlocks } from "@/lib/note-markdown";
+import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
+import { dropsUnwritableFormatting, transferUnwritableMarks } from "@/lib/slides/ai-marks";
 import { cleanText, oneLine } from "@/lib/slides/ai-wizard";
 import { applyLayout, createSlide, layoutDefinition, placeholderHasContent } from "@/lib/slides/layouts";
 import {
@@ -27,6 +28,7 @@ import {
   type DeckTheme,
   type ImageElement,
   type LayoutId,
+  type Role,
   type Slide,
   type SlideElement,
   type SlideTransition,
@@ -34,7 +36,7 @@ import {
   type ThemeMode,
   type WhiteboardElement,
 } from "@/lib/slides/model";
-import { blocksHaveVisibleContent, noteToDeckResult } from "@/lib/slides/note-to-deck";
+import { blocksHaveVisibleContent, noteInlineToRich, noteToDeckResult } from "@/lib/slides/note-to-deck";
 import { deleteSlides } from "@/lib/slides/ops";
 import {
   isRichDocEmpty,
@@ -204,6 +206,34 @@ function headingBlockFor(title: string, titleInline?: readonly NoteRawInline[]):
   const parsed = markdownToBlocks(prepareNoteMarkdown(`## ${title}`, { dropImages: true })).slice(0, 1);
   if (blocksHaveVisibleContent(parsed)) return parsed;
   return [{ id: "", type: "heading", props: { level: 2 }, content: [{ type: "text", text: title, styles: {} }], children: [] }];
+}
+
+// AI が書いた題名を 1 段落の RichDoc にする。どの経路（作成・題名だけの更新・その場の更新・題名/章/引用の版式）でも、
+// 本文と同じく Markdown の行内書式と数式（$…$）を読む（文字としての $ や * は \$・\* で書く。read_note もそう見せる）。
+export function titleDoc(title: string, align: string | null = null): RichDoc {
+  const text = oneLine(title);
+  if (!/[\\`*_~[\]$<]/.test(text)) return richDocFromText(text, align);
+  const heading = markdownToBlocks(prepareNoteMarkdown(`## ${text}`, { dropImages: true }))[0];
+  const content = heading?.type === "heading" ? noteInlineToRich(heading.content) : [];
+  if (!content.length) return richDocFromText(text, align);
+  return { type: "doc", content: [{ type: "paragraph", attrs: { align }, content }] };
+}
+
+// createSlide で文字のまま入れた題名系の置き場所（title / attribution / quote など）を、titleDoc で読み直す。
+function withTitleDocs(slide: Slide, texts: Partial<Record<Role, string>>): Slide {
+  return {
+    ...slide,
+    elements: slide.elements.map((el) => {
+      const text = el.role ? texts[el.role] : undefined;
+      return el.type === "text" && text ? { ...el, doc: titleDoc(text, el.style.align) } : el;
+    }),
+  };
+}
+
+// スライドの書式つき文字を、本文の Markdown（markdownToBlocks がそのまま読み戻せる形）にする。read_note が使う。
+// 太字・斜体・取り消し線・コード・リンク・数式・コードの言語を書き、文字としての記号（* ` [ ] $ \ など）は \ で退避する。
+export function richDocToMarkdown(doc: RichDoc): string {
+  return blocksToMarkdown(richBlocksToNoteBlocks(doc.content));
 }
 
 function isSimpleBodyBlocks(blocks: readonly NoteRawBlock[], maxChars: number): string | null {
@@ -382,7 +412,7 @@ function buildSlidesFromParsedBlocks(
   if (input.layout === "title" && !hasRichTitle) {
     const simpleSub = isSimpleBodyBlocks(bodyParsed, 320);
     if (simpleSub !== null) {
-      const slide = createSlide("title", { ...(title ? { title } : {}), ...(simpleSub ? { subtitle: simpleSub } : {}) });
+      const slide = withTitleDocs(createSlide("title", { ...(title ? { title } : {}), ...(simpleSub ? { subtitle: simpleSub } : {}) }), { title });
       if (!simpleSub) slide.elements = slide.elements.filter((el) => el.role !== "subtitle");
       return [applyMetadata(slide, { notes: input.notes, hidden: input.hidden, transition: input.transition, section: input.section })];
     }
@@ -390,7 +420,7 @@ function buildSlidesFromParsedBlocks(
   if (input.layout === "section" && !hasRichTitle) {
     const simpleSub = isSimpleBodyBlocks(bodyParsed, 240);
     if (simpleSub !== null) {
-      const slide = createSlide("section", { ...(title ? { title } : {}), ...(simpleSub ? { subtitle: simpleSub } : {}) });
+      const slide = withTitleDocs(createSlide("section", { ...(title ? { title } : {}), ...(simpleSub ? { subtitle: simpleSub } : {}) }), { title });
       if (!simpleSub) slide.elements = slide.elements.filter((el) => el.role !== "subtitle");
       return [applyMetadata(slide, { notes: input.notes, hidden: input.hidden, transition: input.transition, section: input.section })];
     }
@@ -401,7 +431,8 @@ function buildSlidesFromParsedBlocks(
       const hasAttr = Boolean(simpleBody && (title || hasTitleDoc));
       const quoteText = simpleBody || title;
       const attribution = hasAttr ? title : "";
-      const slide = createSlide("quote", { quote: quoteText, ...(attribution ? { attribution } : {}) });
+      // 本文が無いときは題名が引用文になる（その引用文も、引用元も題名として読む）。
+      const slide = withTitleDocs(createSlide("quote", { quote: quoteText, ...(attribution ? { attribution } : {}) }), simpleBody ? { attribution } : { quote: quoteText });
       if (hasTitleDoc && input.titleDoc) {
         const targetRole = hasAttr ? "attribution" : "quote";
         const idx = slide.elements.findIndex((el) => el.type === "text" && el.role === targetRole);
@@ -426,7 +457,8 @@ function buildSlidesFromParsedBlocks(
   }
   const built = deck.slides.map(stripSection);
   if (!built.length) {
-    const fallback = createSlide(input.layout ?? "blank", title ? (isQuoteRichBody ? { attribution: title } : { title }) : {});
+    const fallbackTexts = title ? (isQuoteRichBody ? { attribution: title } : { title }) : {};
+    const fallback = withTitleDocs(createSlide(input.layout ?? "blank", fallbackTexts), fallbackTexts);
     if (hasTitleDoc && input.titleDoc) {
       const targetRole = isQuoteRichBody ? "attribution" : "title";
       const idx = fallback.elements.findIndex((el) => el.type === "text" && el.role === targetRole);
@@ -455,7 +487,7 @@ function buildSlidesFromParsedBlocks(
           ...attrEl,
           doc: hasTitleDoc && input.titleDoc
             ? normalizeRichDoc(alignRichDoc(input.titleDoc, attrEl.style.align))
-            : richDocFromText(title, attrEl.style.align),
+            : titleDoc(title, attrEl.style.align),
         };
       } else {
         const addedAttr = createHeadingElement("quote", "attribution", title);
@@ -548,6 +580,16 @@ function slideSummary(slide: Slide): string {
   const joined = parts.join("\n").trim();
   if (joined.length > 360) return `${joined.slice(0, 359)}…`;
   return joined || `(${slide.layout})`;
+}
+
+// スライドの文字の文書（文字枠と図形）。書き直しで書式が外れたかを比べるときに使う。
+function slideTextDocs(slides: readonly Slide[]): RichDoc[] {
+  return slides.flatMap((slide) => slide.elements.flatMap((el) => (el.type === "text" || el.type === "shape" ? [el.doc] : [])));
+}
+
+// 書き直しで、残った文字から Markdown で書けない書式が外れるなら、カードで警告する（ノートと同じ dropsFormatting）。
+function formattingFlag(before: readonly Slide[], after: readonly Slide[]): { dropsFormatting?: true } {
+  return dropsUnwritableFormatting(slideTextDocs(before), slideTextDocs(after)) ? { dropsFormatting: true } : {};
 }
 
 // 既存の画像・ホワイトボード枠など、本文の書き換えで消してはならない要素。
@@ -987,7 +1029,7 @@ function tableElementToNoteBlock(el: Extract<SlideElement, { type: "table" }>): 
 function createHeadingElement(layout: LayoutId, headingRole: "title" | "attribution", text: string): TextElement | undefined {
   const hasRole = layoutDefinition(layout).placeholders.some((p) => p.role === headingRole);
   const fallbackLayout: LayoutId = hasRole ? layout : headingRole === "attribution" ? "quote" : "bullets";
-  const created = createSlide(fallbackLayout, { [headingRole]: text });
+  const created = withTitleDocs(createSlide(fallbackLayout, { [headingRole]: text }), { [headingRole]: text });
   return created.elements.find((el): el is TextElement => el.type === "text" && el.role === headingRole);
 }
 
@@ -1022,7 +1064,7 @@ function applyContentUpdateToSlide(
     const headingIdx = elements.findIndex((el) => el.type === "text" && el.role === headingRole);
     if (headingIdx >= 0) {
       const existing = elements[headingIdx] as TextElement;
-      elements[headingIdx] = { ...existing, doc: richDocFromText(newTitle, existing.style.align) };
+      elements[headingIdx] = { ...existing, doc: transferUnwritableMarks(existing.doc, titleDoc(newTitle, existing.style.align)) };
       return { primary: { ...baseSlide, elements }, continuations: [] };
     }
     if (newTitle) {
@@ -1064,7 +1106,7 @@ function applyContentUpdateToSlide(
       const titleIdx = elements.findIndex((el) => el.type === "text" && el.role === headingRole);
       if (titleIdx >= 0) {
         const existingTitle = elements[titleIdx] as TextElement;
-        elements[titleIdx] = { ...existingTitle, doc: richDocFromText(updates.title!, existingTitle.style.align) };
+        elements[titleIdx] = { ...existingTitle, doc: transferUnwritableMarks(existingTitle.doc, titleDoc(updates.title!, existingTitle.style.align)) };
       } else if (updates.title) {
         const addedTitle = createHeadingElement(effectiveLayout, headingRole, updates.title);
         if (addedTitle) elements.unshift(addedTitle);
@@ -1074,7 +1116,7 @@ function applyContentUpdateToSlide(
     const bodyIdx = elements.findIndex((el) => el.id === existingBodyId);
     if (bodyIdx >= 0) {
       const targetBody = elements[bodyIdx] as TextElement;
-      elements[bodyIdx] = { ...targetBody, doc: simpleBody };
+      elements[bodyIdx] = { ...targetBody, doc: transferUnwritableMarks(targetBody.doc, simpleBody) };
     }
     return { primary: { ...slide, elements }, continuations: [] };
   }
@@ -1089,9 +1131,12 @@ function applyContentUpdateToSlide(
   const keepExistingTitleVerbatim = !hasTitleUpdate && existingTitleEl !== undefined && !isRichDocEmpty(existingTitleEl.doc);
   const effectiveTitle = hasTitleUpdate ? updates.title! : (existingTitleEl ? oneLine(richDocText(existingTitleEl.doc)) : "");
 
+  // 題名を変えないときは、元の題名の書式つき文字をそのまま使う（文字に戻して読み直すと、文字としての $ や * が数式・太字に化ける）。
+  const keptTitleInline = keepExistingTitleVerbatim && existingTitleEl ? richDocToHeadingInline(existingTitleEl.doc) : undefined;
   const rebuilt = buildSlidesFromContent(
     {
       title: effectiveTitle,
+      ...(keptTitleInline?.length ? { titleInline: keptTitleInline } : {}),
       body: updates.body!,
       notes: null,
       layout: effectiveLayout === "blank" ? null : effectiveLayout,
@@ -1244,6 +1289,7 @@ function applyContentUpdateToSlide(
       continuationSlides = buildSlidesFromParsedBlocks(
         {
           title: effectiveTitle,
+          ...(keptTitleInline?.length ? { titleInline: keptTitleInline } : {}),
           bodyBlocks: tailBlocks,
           notes: null,
           layout: null,
@@ -1254,6 +1300,7 @@ function applyContentUpdateToSlide(
       const prepended = buildSlidesFromParsedBlocks(
         {
           title: effectiveTitle,
+          ...(keptTitleInline?.length ? { titleInline: keptTitleInline } : {}),
           bodyBlocks: richBlocksToNoteBlocks(overflowBlocks),
           notes: null,
           layout: null,
@@ -1994,6 +2041,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           target: { type: "slide", number: idx + 1 },
           before: beforeSummary,
           after: afterText,
+          ...formattingFlag([beforeSlide], [updated, ...continuations]),
         });
         for (let c = 0; c < continuations.length; c++) {
           changes.push({
@@ -2029,10 +2077,14 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
         }
         exemptSlide(slideId, { elementId });
 
-        const nextDoc = singleBodyRichDoc(body, deck.theme);
-        if (!nextDoc) {
+        const parsedDoc = singleBodyRichDoc(body, deck.theme);
+        if (!parsedDoc) {
           throw new SlidesEditError("update_element body must fit in a single text box without tables or multi-slide overflow. Shorten the text or use update_slide.");
         }
+        // 題名の置き場所は、ほかの経路と同じく titleDoc で読む（1 行の題名に箇条書きの記号などを付けない）。
+        const titleLike = targetEl.type === "text" && (targetEl.role === "title" || targetEl.role === "attribution") && !body.includes("\n");
+        // 変わっていない文字には、Markdown で書けない元の書式（下線・文字色・文字サイズ）と段落の配置を残す。
+        const nextDoc = transferUnwritableMarks(targetEl.doc, titleLike ? titleDoc(body, targetEl.style.align) : parsedDoc);
 
         let updatedEl: SlideElement = { ...targetEl, doc: nextDoc };
         if (targetEl.type === "shape") {
@@ -2069,6 +2121,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           target: { type: "slide", number: idx + 1 },
           before: beforeText,
           after: afterText,
+          ...(dropsUnwritableFormatting([targetEl.doc], [nextDoc]) ? { dropsFormatting: true as const } : {}),
         });
         break;
       }
@@ -2219,6 +2272,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           target: { type: "slide", number: idx + 1 },
           before: slideSummary(beforeSlide),
           after: slideSummary(replacement[0]),
+          ...formattingFlag([beforeSlide], replacement),
         });
         for (let r = 1; r < replacement.length; r++) {
           changes.push({
@@ -2340,6 +2394,7 @@ function applySlidesEditsAt(rawData: unknown, rawOperations: unknown, at: OpCurs
           target: { type: "slide", number: newPrimaryIdx + 1 },
           before: orderedTargets.map((entry) => `Slide ${entry.idx + 1}: ${slideTitleOf(entry.slide) || slideSummary(entry.slide)}`).join("\n"),
           after: slideSummary(mergedSlide),
+          ...formattingFlag(orderedTargets.map((entry) => entry.slide), [mergedSlide, ...extraSlides]),
         });
         for (let c = 0; c < extraSlides.length; c++) {
           changes.push({

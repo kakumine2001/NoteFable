@@ -3,8 +3,11 @@ import type { CanvasKind } from "@/lib/page-kinds";
 import { MAX_READ_CHARS, MAX_READ_IDS, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
 import { clipWithEllipsis, safeSlice } from "@/lib/page-ai/clip";
 import { canvasStorage } from "@/lib/page-ai/storage";
-import { normalizeDeck, slideRows, type SlideElement } from "@/lib/slides/model";
-import { isRichDocEmpty, richDocText, type RichBlock, type RichDoc, type RichInline } from "@/lib/slides/rich-text";
+import { richDocToMarkdown } from "@/lib/slides/ai-edit";
+import { unwritableMarkTypes } from "@/lib/slides/ai-marks";
+import { normalizeDeck, slideRows, type ShapeElement, type Slide, type SlideElement, type TextElement } from "@/lib/slides/model";
+import { isRichDocEmpty, richDocText, type RichDoc } from "@/lib/slides/rich-text";
+import { slideTheme } from "@/lib/slides/themes";
 import { formulaDataOf } from "@/lib/whiteboard/formula";
 import { pageCardOf } from "@/lib/whiteboard/links";
 import { mindmapIndent, mindmapStashOutline } from "@/lib/whiteboard/mindmap/model";
@@ -26,6 +29,8 @@ const clipToBudget = clipWithEllipsis;
 
 // 切り詰めた読み取りの末尾に添える「続きの読み方」の行のための枠（文字数）。
 const READ_MORE_RESERVE = 200;
+// 全部は入らないデッキで、選んでいないスライドの発表者ノートを見せる長さ（文字数）。
+const NOTES_PREVIEW_CHARS = 400;
 
 // 省略したスライドを読む呼び方。モデルがそのまま呼べるよう、引数の名前と値を書く。
 function readMoreSlidesLine(nextSlide: number) {
@@ -463,50 +468,39 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
 
 // ---- スライド ----
 
-function formatRichInline(content: RichInline[] | undefined): string {
-  return (content ?? [])
-    .map((node) => (node.type === "text" ? node.text : node.type === "hard_break" ? "\n" : `$${node.attrs.latex}$`))
-    .join("");
-}
-
-function formatRichBlocks(blocks: RichBlock[], indent = ""): string[] {
+// 文字は、編集の body / title と同じ Markdown で見せる（太字・斜体・取り消し線・コード・リンク・数式・コードの言語。
+// 文字としての * ` [ ] $ \ は \ で退避）。そのまま書き戻せば書式が残る。空の段落の行は出さない（コードの中は残す）。
+function formatRichLines(doc: RichDoc): string[] {
   const lines: string[] = [];
-  for (const block of blocks) {
-    if (block.type === "paragraph") {
-      const text = formatRichInline(block.content).trim();
-      if (text) lines.push(`${indent}${text.replace(/\r?\n/g, `\n${indent}`)}`);
-    } else if (block.type === "code_block") {
-      const code = (block.content?.[0]?.text ?? "").replace(/\s+$/, "");
-      if (code) lines.push(`${indent}\`\`\`\n${code.split(/\r?\n/).map((line) => `${indent}${line}`).join("\n")}\n${indent}\`\`\``);
-    } else if (block.type === "math_block") {
-      const latex = block.attrs.latex.trim();
-      if (latex) lines.push(`${indent}$$${latex}$$`);
-    } else if (block.type === "bullet_list") {
-      for (const item of block.content) {
-        const inner = formatRichBlocks(item.content, `${indent}  `);
-        if (inner.length) {
-          lines.push(`${indent}- ${inner[0].trimStart()}`);
-          lines.push(...inner.slice(1));
-        }
-      }
-    } else if (block.type === "ordered_list") {
-      block.content.forEach((item, index) => {
-        const inner = formatRichBlocks(item.content, `${indent}   `);
-        if (inner.length) {
-          lines.push(`${indent}${index + 1}. ${inner[0].trimStart()}`);
-          lines.push(...inner.slice(1));
-        }
-      });
-    }
+  let inFence = false;
+  for (const line of richDocToMarkdown(doc).split("\n")) {
+    if (/^\s*```/.test(line)) inFence = !inFence;
+    if (!inFence && !line.trim()) continue;
+    lines.push(line.replace(/\s+$/, ""));
   }
   return lines;
 }
 
 function formatSlideRichDoc(doc: RichDoc): string {
-  const lines = formatRichBlocks(doc.content);
+  const lines = formatRichLines(doc);
   if (!lines.length) return "";
-  if (lines.length === 1 && !lines[0].includes("\n")) return lines[0];
-  return `\n${lines.map((line) => `  ${line.replace(/\n/g, "\n  ")}`).join("\n")}`;
+  if (lines.length === 1) return lines[0];
+  return `\n${lines.map((line) => `  ${line}`).join("\n")}`;
+}
+
+// Markdown で書けない書式（下線・文字色・文字サイズ）と、固定した文字色（取り込んだスライドなど）を見出しに添える。
+function styleNotes(element: TextElement | ShapeElement): string {
+  const notes: string[] = [];
+  const unwritable = unwritableMarkTypes(element.doc);
+  if (unwritable.length) notes.push(`formatting not shown: ${unwritable.join(", ")}; kept on unchanged text`);
+  if (element.type === "text" && isPinnedColor(element.style.color)) notes.push(`text color ${element.style.color}`);
+  return notes.length ? ` [${notes.join("; ")}]` : "";
+}
+
+const isPinnedColor = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+
+function slideHasPinnedColors(slide: Slide): boolean {
+  return isPinnedColor(slide.background) || slide.elements.some((el) => el.type === "text" && isPinnedColor(el.style.color));
 }
 
 function formatSlideElement(element: SlideElement): string {
@@ -514,11 +508,11 @@ function formatSlideElement(element: SlideElement): string {
   switch (element.type) {
     case "text": {
       const content = formatSlideRichDoc(element.doc);
-      return `- text (id: ${element.id})${role}${content ? (content.startsWith("\n") ? `:${content}` : `: ${content}`) : ""}`;
+      return `- text (id: ${element.id})${role}${styleNotes(element)}${content ? (content.startsWith("\n") ? `:${content}` : `: ${content}`) : ""}`;
     }
     case "shape": {
       const content = formatSlideRichDoc(element.doc);
-      return `- shape/${element.shape} (id: ${element.id})${role}${content ? (content.startsWith("\n") ? `:${content}` : `: ${content}`) : ""}`;
+      return `- shape/${element.shape} (id: ${element.id})${role}${styleNotes(element)}${content ? (content.startsWith("\n") ? `:${content}` : `: ${content}`) : ""}`;
     }
     case "table": {
       const rows = element.rows.map((row) => `  ${row.cells.map((cell) => cell.text.replace(/\r?\n/g, " ").trim()).join(" | ")}`);
@@ -585,28 +579,41 @@ export function readSlides(page: AdapterPage, budget: number): string {
   const segmentById = new Map((page.segments ?? []).map((segment) => [segment.id, segmentText(segment)]));
   const rows = slideRows(deck.slides);
   const sectionOf = new Map<string, string>();
-  rows.forEach((row) => row.slides.forEach((slide) => {
+  // 名前の無い章の区切り（2 行目以降の行の先頭）。update_slide の section: "" で外せる。
+  const unnamedBreaks = new Set<string>();
+  rows.forEach((row, rowIndex) => row.slides.forEach((slide, slideIndex) => {
     if (row.title.trim()) sectionOf.set(slide.id, row.title.trim());
+    else if (rowIndex > 0 && slideIndex === 0) unnamedBreaks.add(slide.id);
   }));
   const namedSections = rows.map((row) => row.title.trim()).filter(Boolean);
 
   // 末尾の告知（省略の行と、続きを読む呼び方の行）のための枠。
   const noticeReserve = 120 + READ_MORE_RESERVE;
-  const metaLines = [`Theme: ${deck.theme.id} (${deck.theme.mode})`];
+  // 主題は ID と画面での名前（例：grotesk は「Bold」）。
+  const metaLines = [`Theme: ${deck.theme.id} "${slideTheme(deck.theme.id).name}" (${deck.theme.mode})`];
+  const pinned = deck.slides.filter(slideHasPinnedColors).length;
+  if (pinned) {
+    metaLines.push(`Fixed colors: ${pinned} slide${pinned === 1 ? " uses" : "s use"} fixed background or text colors (e.g. imported from PowerPoint); changing the theme or light/dark mode does not recolor them.`);
+  }
   if (namedSections.length) {
-    const sectionsLine = clipToBudget(`Sections: ${namedSections.join(" | ")}`, Math.min(1000, Math.max(0, budget - metaLines[0].length - noticeReserve - 1)));
+    const sectionsLine = clipToBudget(`Sections: ${namedSections.join(" | ")}`, Math.min(1000, Math.max(0, budget - metaLines.join("\n").length - noticeReserve - 1)));
     if (sectionsLine) metaLines.push(sectionsLine);
   }
   const metaHeader = clipToBudget(metaLines.join("\n"), Math.max(0, budget - noticeReserve));
   const focus = focusIdSet(page.focusIds);
 
-  const formatSlideBlock = (slide: (typeof deck.slides)[number], index: number, prioritizeElements: boolean, maxBlockBudget?: number) => {
-    const rawSection = sectionOf.get(slide.id);
+  // clipNotes：大きなデッキでは、1 枚の長い発表者ノートがほかのスライドを押し出さないよう、ノートを先頭だけにする。
+  const formatSlideBlock = (slide: (typeof deck.slides)[number], index: number, prioritizeElements: boolean, maxBlockBudget?: number, clipNotes = false) => {
+    const rawSection = sectionOf.get(slide.id) ?? (unnamedBreaks.has(slide.id) ? "(unnamed break)" : undefined);
     const compactSection = rawSection
       ? (prioritizeElements && rawSection.length > 24 ? `${safeSlice(rawSection, 23)}…` : rawSection)
       : undefined;
     const buildHeader = (sectionLabel?: string) => {
-      const meta = [`id: ${slide.id}`, `layout: ${slide.layout}`, ...(sectionLabel ? [`section: ${sectionLabel}`] : [])].join(", ");
+      const meta = [
+        `id: ${slide.id}`, `layout: ${slide.layout}`, ...(sectionLabel ? [`section: ${sectionLabel}`] : []),
+        ...(slide.transition && slide.transition !== "none" ? [`transition: ${slide.transition}`] : []),
+        ...(slide.background ? [`background: ${slide.background}`] : []),
+      ].join(", ");
       return `## Slide ${index + 1} (${meta})${slide.hidden ? " [hidden]" : ""}`;
     };
     let headerLine = buildHeader(compactSection);
@@ -628,8 +635,12 @@ export function readSlides(page: AdapterPage, budget: number): string {
       else if (!slide.notes?.trim()) lines.push("(no text)");
     }
 
-    if (slide.notes?.trim()) {
-      lines.push(`Notes: ${slide.notes.trim()}`);
+    const notes = slide.notes?.trim();
+    if (notes) {
+      // 短く切っても大して減らないノート（2 倍未満）はそのまま出す。
+      lines.push(clipNotes && notes.length > NOTES_PREVIEW_CHARS * 2
+        ? `Notes (clipped, ${notes.length} chars; ids: ["${slide.id}"] reads all): ${clipWithEllipsis(notes, NOTES_PREVIEW_CHARS)}`
+        : `Notes: ${notes}`);
     }
     return lines.join("\n");
   };
@@ -649,6 +660,12 @@ export function readSlides(page: AdapterPage, budget: number): string {
       block: formatSlideBlock(slide, index, false),
     };
   });
+  // 全部は入らないデッキでは、選んでいないスライドの発表者ノートを先頭だけにしてから、入るかどうかを決める。
+  if (metaHeader.length + slideEntries.reduce((sum, entry) => sum + 2 + entry.block.length, 0) > budget) {
+    for (const entry of slideEntries) {
+      if (!entry.focused) entry.block = formatSlideBlock(entry.slide, entry.index, false, undefined, true);
+    }
+  }
   type OrderedEntry = { block: string; indexLine: string; index: number };
   const ordered = (entry: (typeof slideEntries)[number]): OrderedEntry => ({ block: entry.block, indexLine: entry.indexLine, index: entry.index });
 

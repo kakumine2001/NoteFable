@@ -352,7 +352,7 @@ describe("canvasTextAdapter structured slides read", () => {
     }));
 
     expect(result).toContain("# Quarterly Review");
-    expect(result).toContain("Theme: editorial (dark)");
+    expect(result).toContain('Theme: editorial "Editorial" (dark)');
     expect(result).toContain("Sections: Opening");
     expect(result).toContain("## Slide 1 (id: s1, layout: title, section: Opening)");
     expect(result).toContain("- text (id: el_title) [role: title]:");
@@ -559,5 +559,70 @@ describe("canvasTextAdapter structured slides read", () => {
     expect(result.length).toBeLessThanOrEqual(MAX_READ_CHARS);
     expect(result).toContain("ElementBody-0 Key point");
     expect(result).toContain("ElementBody-99 Key point");
+  });
+});
+
+describe("canvasTextAdapter slides read formatting and metadata", () => {
+  const adapter = canvasTextAdapter("slides");
+  const textEl = (id: string, role: string | null, content: unknown[], style?: Record<string, unknown>) => ({
+    id, type: "text", ...(role ? { role } : {}), doc: { type: "doc", content }, ...(style ? { style } : {}),
+  });
+
+  it("shows marks, links and code languages as Markdown and escapes literal symbols", () => {
+    const result = adapter.read(page("slides", {
+      data: {
+        format: 1, theme: { id: "grotesk", mode: "light" },
+        slides: [{
+          id: "s1", layout: "bullets", elements: [
+            textEl("t1", "title", [{ type: "paragraph", content: [{ type: "text", text: "Energy: " }, { type: "math_inline", attrs: { latex: "E=mc^2" } }, { type: "text", text: " is " }, { type: "text", text: "key", marks: [{ type: "strong" }] }] }]),
+            textEl("b1", "body", [
+              { type: "paragraph", content: [{ type: "text", text: "See " }, { type: "text", text: "the docs", marks: [{ type: "link", attrs: { href: "https://example.com/docs" } }] }, { type: "text", text: " for $5–$10 * fees" }] },
+              { type: "paragraph", content: [{ type: "text", text: "warning", marks: [{ type: "em" }, { type: "color", attrs: { color: "#dc2626" } }] }, { type: "text", text: " and " }, { type: "text", text: "npm run x", marks: [{ type: "code" }] }] },
+              { type: "code_block", attrs: { language: "ts" }, content: [{ type: "text", text: "const a = 1;" }] },
+            ]),
+          ],
+        }],
+      },
+    }));
+    expect(result).toContain('Theme: grotesk "Bold" (light)');
+    expect(result).toContain("- text (id: t1) [role: title]: Energy: $E=mc^2$ is **key**");
+    expect(result).toContain("See [the docs](https://example.com/docs) for \\$5–\\$10 \\* fees");
+    expect(result).toContain("*warning* and `npm run x`");
+    expect(result).toContain("```ts\n  const a = 1;\n  ```");
+    expect(result).toContain("- text (id: b1) [role: body] [formatting not shown: color; kept on unchanged text]:");
+  });
+
+  it("shows transitions, backgrounds, fixed colors and unnamed section breaks", () => {
+    const result = adapter.read(page("slides", {
+      data: {
+        format: 1, theme: { id: "simple", mode: "light" },
+        slides: [
+          { id: "s1", layout: "bullets", section: "Intro", elements: [textEl("t1", "title", [{ type: "paragraph", content: [{ type: "text", text: "One" }] }])] },
+          { id: "s2", layout: "blank", section: "", transition: "fade", background: "#0b1f3a", elements: [textEl("t2", null, [{ type: "paragraph", content: [{ type: "text", text: "Two" }] }], { color: "#ffffff" })] },
+        ],
+      },
+    }));
+    expect(result).toContain("Fixed colors: 1 slide uses fixed background or text colors");
+    expect(result).toContain("## Slide 1 (id: s1, layout: bullets, section: Intro)");
+    expect(result).toContain("## Slide 2 (id: s2, layout: blank, section: (unnamed break), transition: fade, background: #0b1f3a)");
+    expect(result).toContain("- text (id: t2) [text color #ffffff]: Two");
+  });
+
+  it("clips long speaker notes on a deck that does not fit so later slides stay readable", () => {
+    const slides = Array.from({ length: 8 }, (_, i) => ({
+      id: `s_${i}`, layout: "bullets",
+      ...(i === 0 ? { notes: `Opening notes ${"long ".repeat(3900)}` } : {}),
+      elements: [textEl(`t_${i}`, "title", [{ type: "paragraph", content: [{ type: "text", text: `Slide title ${i}` }] }])],
+    }));
+    const data = { format: 1, theme: { id: "simple", mode: "light" }, slides };
+    const result = adapter.read(page("slides", { data }));
+    expect(result.length).toBeLessThanOrEqual(MAX_READ_CHARS);
+    expect(result).not.toContain("[Truncated");
+    expect(result).toContain("## Slide 8 (id: s_7, layout: bullets)");
+    expect(result).toMatch(/Notes \(clipped, 19\d{3} chars; ids: \["s_0"\] reads all\): Opening notes long/);
+    // ids で読んだスライドのノートは全部見せる（ほかのスライドは索引に回る）。
+    const focused = adapter.read(page("slides", { data, focusIds: ["s_0"] }));
+    expect(focused).toContain("Notes: Opening notes long");
+    expect(focused).not.toContain("Notes (clipped");
   });
 });

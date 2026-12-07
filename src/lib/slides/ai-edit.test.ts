@@ -10,6 +10,7 @@ import {
   extractDeckTextInventory,
   MAX_AI_SLIDES_OPS,
   measureRichDocHeight,
+  richDocToMarkdown,
   SLIDE_THEME_IDS,
   SlidesEditError,
 } from "@/lib/slides/ai-edit";
@@ -1453,5 +1454,66 @@ describe("applySlidesEdits (propose_slides_edit)", () => {
     expect(replacedPrimary.elements.some((el) => el.id === "free_footnote")).toBe(true);
     expect(replacedPrimary.elements.some((el) => el.id === "existing_tbl")).toBe(false);
     expect(replacedPrimary.elements.some((el) => el.type === "table" && el.rows[1]?.cells[1]?.text === "$12M")).toBe(true);
+  });
+});
+
+describe("slide text round trips (read Markdown → edit)", () => {
+  const formattedDeck = () => {
+    const slide = { ...createSlide("bullets", { title: "Energy" }), id: "s1" };
+    const body = slide.elements.find((el) => el.type === "text" && el.role === "body");
+    if (body?.type === "text") {
+      body.doc = {
+        type: "doc",
+        content: [
+          { type: "paragraph", attrs: { align: null }, content: [{ type: "text", text: "See " }, { type: "text", text: "the docs", marks: [{ type: "link", attrs: { href: "https://example.com/docs" } }] }, { type: "text", text: " for $5–$10" }] },
+          { type: "paragraph", attrs: { align: null }, content: [{ type: "text", text: "Revenue", marks: [{ type: "strong" }, { type: "color", attrs: { color: "#dc2626" } }] }, { type: "text", text: " grew 1O%" }] },
+        ],
+      };
+    }
+    return normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [slide] });
+  };
+  const bodyOf = (deck: Deck) => deck.slides[0].elements.find((el) => el.type === "text" && el.role === "body")!;
+  const titleOf = (deck: Deck, index = 0) => deck.slides[index].elements.find((el) => el.type === "text" && el.role === "title")!;
+
+  it("keeps links, emphasis, literal dollars and color when the model echoes the read text with a typo fixed", () => {
+    const deck = formattedDeck();
+    const body = bodyOf(deck);
+    const read = body.type === "text" ? richDocToMarkdown(body.doc) : "";
+    expect(read).toBe("See [the docs](https://example.com/docs) for \\$5–\\$10\n**Revenue** grew 1O%");
+    const res = applySlidesEdits(deck, [op({ op: "update_element", slideId: "s1", elementId: body.id, body: read.replace("1O%", "10%") })]);
+    const after = bodyOf(res.deck);
+    expect(after.type === "text" ? after.doc.content : null).toEqual([
+      { type: "paragraph", attrs: { align: null }, content: [{ type: "text", text: "See " }, { type: "text", text: "the docs", marks: [{ type: "link", attrs: { href: "https://example.com/docs" } }] }, { type: "text", text: " for $5–$10" }] },
+      { type: "paragraph", attrs: { align: null }, content: [{ type: "text", text: "Revenue", marks: [{ type: "strong" }, { type: "color", attrs: { color: "#dc2626" } }] }, { type: "text", text: " grew 10%" }] },
+    ]);
+    expect(res.changes[0].dropsFormatting).toBeUndefined();
+  });
+
+  it("warns on the card when rewritten text keeps its words but loses its color", () => {
+    const deck = formattedDeck();
+    const res = applySlidesEdits(deck, [op({ op: "update_element", slideId: "s1", elementId: bodyOf(deck).id, body: "Our Revenue grew a lot\nSee the docs" })]);
+    expect(res.changes[0].dropsFormatting).toBe(true);
+  });
+
+  it("reads titles as Markdown and math on every path", () => {
+    const title = "Energy: $E=mc^2$ is **key**";
+    const expected = [{ type: "text", text: "Energy: " }, { type: "math_inline", attrs: { latex: "E=mc^2" } }, { type: "text", text: " is " }, { type: "text", text: "key", marks: [{ type: "strong" }] }];
+    const inlineOf = (el: ReturnType<typeof titleOf>) => (el.type === "text" && el.doc.content[0].type === "paragraph" ? el.doc.content[0].content : null);
+
+    const deck = sampleDeck();
+    const titleOnly = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "slide_goals", title })]);
+    expect(inlineOf(titleOf(titleOnly.deck, 1))).toEqual(expected);
+    const inPlace = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "slide_goals", title, body: "- Ship v3" })]);
+    expect(inlineOf(titleOf(inPlace.deck, 1))).toEqual(expected);
+    const cover = applySlidesEdits(deck, [op({ op: "add_slide", title, layout: "title" })]);
+    expect(inlineOf(titleOf(cover.deck, cover.deck.slides.length - 1))).toEqual(expected);
+    const section = applySlidesEdits(deck, [op({ op: "add_slide", title, layout: "section", body: "Part two" })]);
+    expect(inlineOf(titleOf(section.deck, section.deck.slides.length - 1))).toEqual(expected);
+    const created = buildAiSlidesDeck({ title: "Deck", slides: [{ title, body: "- a", layout: null, notes: null, section: null }] });
+    expect(inlineOf(created.deck.slides[0].elements.find((el) => el.type === "text" && el.role === "title")!)).toEqual(expected);
+
+    // 文字としての $ と * は \ で書けば、そのまま残る。
+    const literal = titleOf(applySlidesEdits(deck, [op({ op: "update_slide", slideId: "slide_goals", title: "Price \\$5 \\*" })]).deck, 1);
+    expect(literal.type === "text" ? richDocText(literal.doc) : "").toBe("Price $5 *");
   });
 });
