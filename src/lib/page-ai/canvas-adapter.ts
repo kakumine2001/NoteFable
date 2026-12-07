@@ -1,6 +1,6 @@
 import type { CanvasSegment } from "@/lib/canvas-document";
 import type { CanvasKind } from "@/lib/page-kinds";
-import { MAX_READ_CHARS, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
+import { MAX_READ_CHARS, MAX_READ_IDS, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
 import { clipWithEllipsis, safeSlice } from "@/lib/page-ai/clip";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { normalizeDeck, slideRows, type SlideElement } from "@/lib/slides/model";
@@ -23,6 +23,14 @@ const inlineLine = (value: string) => value.trim().replace(/\r?\n/g, " / ");
 
 // 1 行・1 ブロックが予算を超えるときだけ安全に切る（絵文字の途中では切らない）。
 const clipToBudget = clipWithEllipsis;
+
+// 切り詰めた読み取りの末尾に添える「続きの読み方」の行のための枠（文字数）。
+const READ_MORE_RESERVE = 200;
+
+// 省略したスライドを読む呼び方。モデルがそのまま呼べるよう、引数の名前と値を書く。
+function readMoreSlidesLine(nextSlide: number) {
+  return `To read omitted slides in full, call read_note again with fromSlide: ${nextSlide} (full slides from slide ${nextSlide} on) or with ids: ["<slide id>", …] (up to ${MAX_READ_IDS} slide or element IDs).`;
+}
 
 // ---- ホワイトボード ----
 
@@ -108,6 +116,10 @@ function whiteboardElementLines(element: RawElement, boundTexts: string[]): stri
 type WhiteboardSection = {
   heading?: string;
   isFrame: boolean;
+  // 枠の節なら、その枠の ID と名前（省略したときに「名前 (id)」で知らせる）。
+  frame?: { id: string; name: string };
+  // 枠の外の要素の節（省略しても ID で読み直せない）。
+  unframed?: boolean;
   lines: string[];
 };
 
@@ -159,33 +171,76 @@ function readWhiteboardSegments(segments: CanvasSegment[], budget: number, focus
   return out.join("\n");
 }
 
+// 省略した枠を「名前 (id)」で並べる（room 文字に収まる分だけ。収まらない分は数だけ）。
+function omittedFramesLine(frames: readonly { id: string; name: string; partial: boolean }[], room: number): string {
+  const label = "\nOmitted frames: ";
+  if (!frames.length || room < label.length + 24) return "";
+  let line = label;
+  let listed = 0;
+  for (const frame of frames) {
+    const item = `${listed ? "; " : ""}${clipToBudget(frame.name, 40)} (${frame.id})${frame.partial ? " [partly shown]" : ""}`;
+    const moreReserve = listed + 1 < frames.length ? 18 : 0;
+    if (line.length + item.length + moreReserve > room) break;
+    line += item;
+    listed++;
+  }
+  if (!listed) return "";
+  return listed < frames.length ? `${line}; … (+${frames.length - listed} more)` : line;
+}
+
 function renderWhiteboardSections(sections: WhiteboardSection[], budget: number): { text: string; truncated: boolean } {
-  const noticeReserve = 140;
+  // 全部が入るなら、告知の枠を取らずにそのまま返す（下の繰り返しと同じ並べ方）。
+  const whole: string[] = [];
+  for (const section of sections) {
+    if (section.heading) {
+      whole.push(`${whole.length ? "\n" : ""}${section.heading}`);
+      if (!section.lines.length) whole.push("- (empty)");
+    }
+    whole.push(...section.lines);
+  }
+  const wholeText = whole.join("\n");
+  if (wholeText.length <= budget) return { text: wholeText, truncated: false };
+
+  // 枠のあるボードは、省略した枠の「名前 (id)」の一覧と続きの読み方を載せる枠を取る。
+  const noticeReserve = sections.some((section) => section.isFrame) ? 900 : 140 + READ_MORE_RESERVE;
   const output: string[] = [];
   let used = 0;
 
-  const remainingCounts = (sectionIdx: number, lineIdx: number, includeCurrentFrame: boolean) => {
+  // sectionIdx の節の lineIdx 行目から後ろが省略される。includeCurrentFrame は、その節の枠の見出しも出せなかったか。
+  const remaining = (sectionIdx: number, lineIdx: number, includeCurrentFrame: boolean) => {
     let omittedElements = 0;
     let omittedFrames = 0;
+    let unframedOmitted = false;
+    const frames: { id: string; name: string; partial: boolean }[] = [];
     for (let s = sectionIdx; s < sections.length; s++) {
       const sec = sections[s];
-      if (s === sectionIdx) {
-        if (includeCurrentFrame && sec.isFrame) omittedFrames++;
-        omittedElements += Math.max(0, sec.lines.length - lineIdx);
-      } else {
-        if (sec.isFrame) omittedFrames++;
-        omittedElements += sec.lines.length;
-      }
+      const from = s === sectionIdx ? lineIdx : 0;
+      const whollyOmitted = s !== sectionIdx || includeCurrentFrame;
+      const lost = Math.max(0, sec.lines.length - from);
+      omittedElements += lost;
+      if (sec.isFrame && whollyOmitted) omittedFrames++;
+      if (sec.frame && (whollyOmitted || lost > 0)) frames.push({ ...sec.frame, partial: !whollyOmitted });
+      if (sec.unframed && lost > 0) unframedOmitted = true;
     }
-    return { omittedElements, omittedFrames };
+    return { omittedElements, omittedFrames, frames, unframedOmitted };
   };
 
-  const formatNotice = (omittedElements: number, omittedFrames: number) => {
+  const formatNotice = ({ omittedElements, omittedFrames, frames, unframedOmitted }: ReturnType<typeof remaining>) => {
     const pieces: string[] = [];
     if (omittedElements > 0) pieces.push(`${omittedElements} more element${omittedElements === 1 ? "" : "s"}`);
     if (omittedFrames > 0) pieces.push(`${omittedFrames} more frame${omittedFrames === 1 ? "" : "s"}`);
-    if (!pieces.length) return `\n\n[Truncated: content exceeds ${MAX_READ_CHARS} characters.]`;
-    return `\n\n[Truncated: ${pieces.join(" and ")} omitted (limit: ${MAX_READ_CHARS} characters).]`;
+    const base = pieces.length
+      ? `[Truncated: ${pieces.join(" and ")} omitted (limit: ${MAX_READ_CHARS} characters).]`
+      : `[Truncated: content exceeds ${MAX_READ_CHARS} characters.]`;
+    // 枠は ids で先に読める。枠の外の要素は ID を並べられないので、利用者に選んでもらう。
+    const readFrames = frames.length
+      ? `\nTo read omitted frames, call read_note again with ids: ["<frame id>", …] (up to ${MAX_READ_IDS} frame or element IDs); their elements are shown first.`
+      : "";
+    const readUnframed = unframedOmitted
+      ? "\nOmitted elements outside frames cannot be listed here; if the user needs them, ask them to select those elements and ask again."
+      : "";
+    const room = Math.max(0, budget - output.join("\n").length - 2 - base.length - readFrames.length - readUnframed.length);
+    return `\n\n${base}${omittedFramesLine(frames, room)}${readFrames}${readUnframed}`;
   };
 
   const appendBlock = (block: string, isAbsoluteLast: boolean): boolean => {
@@ -206,13 +261,11 @@ function renderWhiteboardSections(sections: WhiteboardSection[], budget: number)
       const headingBlock = `${sectionSep}${section.heading}`;
       const isLastBlock = !hasMoreAfterSection && section.lines.length === 0;
       if (!appendBlock(headingBlock, isLastBlock)) {
-        const { omittedElements, omittedFrames } = remainingCounts(s, 0, true);
         if (!output.length) {
           output.push(clipToBudget(section.heading, Math.max(0, budget - noticeReserve)));
-          const after = remainingCounts(s, 0, false);
-          return { text: `${output.join("\n")}${formatNotice(after.omittedElements, after.omittedFrames)}`, truncated: true };
+          return { text: `${output.join("\n")}${formatNotice(remaining(s, 0, false))}`, truncated: true };
         }
-        return { text: `${output.join("\n")}${formatNotice(omittedElements, omittedFrames)}`, truncated: true };
+        return { text: `${output.join("\n")}${formatNotice(remaining(s, 0, true))}`, truncated: true };
       }
       if (section.lines.length === 0) {
         appendBlock("- (empty)", !hasMoreAfterSection);
@@ -226,18 +279,15 @@ function renderWhiteboardSections(sections: WhiteboardSection[], budget: number)
         // 直前に枠見出しだけ積んで 1 件目も入らなかった場合（かつ前に別コンテンツがある）は、空見出しを戻して枠境界で切る。
         if (l === 0 && section.heading && output.length > 1) {
           output.pop();
-          const { omittedElements, omittedFrames } = remainingCounts(s, 0, true);
-          return { text: `${output.join("\n")}${formatNotice(omittedElements, omittedFrames)}`, truncated: true };
+          return { text: `${output.join("\n")}${formatNotice(remaining(s, 0, true))}`, truncated: true };
         }
         if (!output.length || (output.length === 1 && section.heading)) {
           const remainingBudget = Math.max(0, budget - used - (output.length ? 1 : 0) - noticeReserve);
           const clipped = clipToBudget(line, remainingBudget);
           if (clipped) output.push(clipped);
-          const { omittedElements, omittedFrames } = remainingCounts(s, l + 1, false);
-          return { text: `${output.join("\n")}${formatNotice(omittedElements, omittedFrames)}`, truncated: true };
+          return { text: `${output.join("\n")}${formatNotice(remaining(s, l + 1, false))}`, truncated: true };
         }
-        const { omittedElements, omittedFrames } = remainingCounts(s, l, false);
-        return { text: `${output.join("\n")}${formatNotice(omittedElements, omittedFrames)}`, truncated: true };
+        return { text: `${output.join("\n")}${formatNotice(remaining(s, l, false))}`, truncated: true };
       }
     }
   }
@@ -297,6 +347,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
     sections.push({
       heading: `## Frame: ${frameNameOf(frame)} (id: ${frame.id})`,
       isFrame: true,
+      frame: { id: frame.id, name: frameNameOf(frame) },
       lines: children.flatMap((child) => whiteboardElementLines(child, boundTextByContainer.get(child.id) ?? [])),
     });
   }
@@ -304,6 +355,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
     sections.push({
       heading: frames.length ? "## Unframed" : undefined,
       isFrame: false,
+      unframed: true,
       lines: unframed.flatMap((element) => whiteboardElementLines(element, boundTextByContainer.get(element.id) ?? [])),
     });
   }
@@ -392,6 +444,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
     prioritized.push({
       heading: `## Frame: ${frameNameOf(frame)} (id: ${frame.id})`,
       isFrame: true,
+      frame: { id: frame.id, name: frameNameOf(frame) },
       lines: remainingChildren.flatMap((child) => whiteboardElementLines(child, boundTextByContainer.get(child.id) ?? [])),
     });
   }
@@ -400,6 +453,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
     prioritized.push({
       heading: "## Unframed",
       isFrame: false,
+      unframed: true,
       lines: remainingUnframed.flatMap((element) => whiteboardElementLines(element, boundTextByContainer.get(element.id) ?? [])),
     });
   }
@@ -536,7 +590,8 @@ export function readSlides(page: AdapterPage, budget: number): string {
   }));
   const namedSections = rows.map((row) => row.title.trim()).filter(Boolean);
 
-  const noticeReserve = 120;
+  // 末尾の告知（省略の行と、続きを読む呼び方の行）のための枠。
+  const noticeReserve = 120 + READ_MORE_RESERVE;
   const metaLines = [`Theme: ${deck.theme.id} (${deck.theme.mode})`];
   if (namedSections.length) {
     const sectionsLine = clipToBudget(`Sections: ${namedSections.join(" | ")}`, Math.min(1000, Math.max(0, budget - metaLines[0].length - noticeReserve - 1)));
@@ -594,31 +649,41 @@ export function readSlides(page: AdapterPage, budget: number): string {
       block: formatSlideBlock(slide, index, false),
     };
   });
+  type OrderedEntry = { block: string; indexLine: string; index: number };
+  const ordered = (entry: (typeof slideEntries)[number]): OrderedEntry => ({ block: entry.block, indexLine: entry.indexLine, index: entry.index });
 
-  const fullLength = metaHeader.length + slideEntries.reduce((sum, entry) => sum + 2 + entry.block.length, 0);
-  // 20,000 文字を超える大きなデッキでは、省略されたスライドの安定 ID 一覧を残すための枠を先に確保する。
+  // read_note の fromSlide（1 から）：その枚目から全文を出す。それより前のスライドは（選んだものを除き）索引だけにする。
+  // デッキ全体が 1 回に収まるときは fromSlide を使わず、全部を出す（続きを読む必要がない）。
+  const wholeLength = metaHeader.length + slideEntries.reduce((sum, entry) => sum + 2 + entry.block.length, 0);
+  const start = wholeLength <= budget ? 0 : Math.min(Math.max(1, Math.trunc(page.fromSlide ?? 1) || 1), deck.slides.length) - 1;
+  // fromSlide より前の（選んでいない）スライドは索引だけに出し、全文の候補から外す。
+  const skippedEntries = slideEntries.filter((entry) => entry.index < start && !entry.focused);
+  const candidateEntries = start > 0 ? slideEntries.filter((entry) => entry.index >= start || entry.focused) : slideEntries;
+  const fullLength = metaHeader.length + candidateEntries.reduce((sum, entry) => sum + 2 + entry.block.length, 0);
+  const overBudget = fullLength > budget;
+  // 20,000 文字を超える大きなデッキ（と fromSlide で前を飛ばしたとき）は、省略されたスライドの安定 ID 一覧を残すための枠を先に確保する。
   // 先に確保してから選択スライドに配分することで、索引枠によって選択済みスライドが追い出されるのを防ぐ。
-  const indexReserve = fullLength > budget ? Math.min(2400, Math.max(noticeReserve, Math.floor(budget * 0.14))) : noticeReserve;
-  const focusedEntries = slideEntries.filter((entry) => entry.focused);
-  const unfocusedEntries = slideEntries.filter((entry) => !entry.focused);
-  const focusedReserve = unfocusedEntries.length > 0 ? indexReserve : noticeReserve;
+  const indexReserve = overBudget || skippedEntries.length > 0 ? Math.min(2400, Math.max(noticeReserve, Math.floor(budget * 0.14))) : noticeReserve;
+  const focusedEntries = candidateEntries.filter((entry) => entry.focused);
+  const unfocusedEntries = candidateEntries.filter((entry) => !entry.focused);
+  const focusedReserve = unfocusedEntries.length > 0 || skippedEntries.length > 0 ? indexReserve : noticeReserve;
   let clippedAnyFocused = false;
   let usedFocusedFairShare = false;
 
   // 複数枚が選ばれているときは、先頭の 1 枚（長い発表者ノートなど）が枠を使い切らないよう短い選択スライドをそのまま残し、
   // 余った枠を長い選択スライドへ均等に配分してから残りを未選択スライドに回す。
-  const orderedEntries: { block: string; indexLine: string }[] = (() => {
-    if (fullLength <= budget || !focusedEntries.length) {
-      return slideEntries.map((entry) => ({ block: entry.block, indexLine: entry.indexLine }));
+  const orderedEntries: OrderedEntry[] = (() => {
+    if (!overBudget || !focusedEntries.length) {
+      return candidateEntries.map(ordered);
     }
     const availableForFocused = Math.max(0, budget - metaHeader.length - focusedReserve);
     const minEqualShare = Math.floor(availableForFocused / focusedEntries.length) - 2;
     if (minEqualShare < 140) {
-      return [...focusedEntries, ...unfocusedEntries].map((entry) => ({ block: entry.block, indexLine: entry.indexLine }));
+      return [...focusedEntries, ...unfocusedEntries].map(ordered);
     }
     usedFocusedFairShare = true;
 
-    const prepared = new Array<{ block: string; indexLine: string }>(focusedEntries.length);
+    const prepared = new Array<OrderedEntry>(focusedEntries.length);
     let remainingBudget = availableForFocused;
     let unresolved = focusedEntries.map((entry, idx) => ({ idx, entry }));
 
@@ -628,7 +693,7 @@ export function readSlides(page: AdapterPage, budget: number): string {
       let consumed = false;
       for (const item of unresolved) {
         if (item.entry.block.length <= share) {
-          prepared[item.idx] = { block: item.entry.block, indexLine: item.entry.indexLine };
+          prepared[item.idx] = ordered(item.entry);
           remainingBudget -= item.entry.block.length + 2;
           consumed = true;
         } else {
@@ -654,39 +719,51 @@ export function readSlides(page: AdapterPage, budget: number): string {
         block = clipToBudget(compact, share) || safeSlice(compact, share);
         clippedAnyFocused = true;
       }
-      prepared[item.idx] = { block, indexLine: item.entry.indexLine };
+      prepared[item.idx] = { block, indexLine: item.entry.indexLine, index: item.entry.index };
       remainingBudget = Math.max(0, remainingBudget - (block.length + 2));
     }
 
     return [
       ...prepared,
-      ...(clippedAnyFocused ? [] : unfocusedEntries.map((entry) => ({ block: entry.block, indexLine: entry.indexLine }))),
+      ...(clippedAnyFocused ? [] : unfocusedEntries.map(ordered)),
     ];
   })();
 
-  const buildTruncationSuffix = (omittedEntries: readonly { indexLine: string }[], maxSuffixBudget: number): string => {
-    const omittedCount = omittedEntries.length;
-    if (omittedCount <= 0) return `[Truncated: content exceeds ${MAX_READ_CHARS} characters.]`;
-    const baseNotice = `[Truncated: ${omittedCount} more slide${omittedCount === 1 ? "" : "s"} omitted (limit: ${MAX_READ_CHARS} characters).]`;
+  // limitOmitted は上限で全文を出せなかったスライド。fromSlide で飛ばしたスライドと合わせて、デッキの順に索引へ並べ、
+  // 最後に続きを読む呼び方（fromSlide と ids）を必ず添える。
+  const buildTruncationSuffix = (limitOmitted: readonly { indexLine: string; index: number }[], maxSuffixBudget: number): string => {
+    const omitted = [...skippedEntries, ...limitOmitted].sort((a, b) => a.index - b.index);
+    if (!omitted.length) return `[Truncated: content exceeds ${MAX_READ_CHARS} characters.]`;
+    const notices: string[] = [];
+    if (limitOmitted.length) {
+      notices.push(`[Truncated: ${limitOmitted.length} more slide${limitOmitted.length === 1 ? "" : "s"} omitted (limit: ${MAX_READ_CHARS} characters).]`);
+    }
+    if (skippedEntries.length) notices.push(`[Slides before slide ${start + 1} are listed by ID only because fromSlide is ${start + 1}.]`);
+    const baseNotice = notices.join("\n");
+    // 続きは、上限で落ちたうち fromSlide 以降で最初のスライドから（無ければ省略した中で最初のスライドから）。
+    let next = Infinity;
+    for (const entry of limitOmitted) if (entry.index >= start && entry.index < next) next = entry.index;
+    if (next === Infinity) for (const entry of omitted) if (entry.index < next) next = entry.index;
+    const footer = `\n${readMoreSlidesLine(next + 1)}`;
     const header = "\nOmitted slides (stable IDs):";
-    if (maxSuffixBudget < baseNotice.length + header.length + 24) return baseNotice;
+    const listBudget = maxSuffixBudget - footer.length;
+    if (listBudget < baseNotice.length + header.length + 24) return `${baseNotice}${footer}`;
     const lines: string[] = [baseNotice + header];
     let len = lines[0].length;
     let listed = 0;
-    for (const entry of omittedEntries) {
+    for (const entry of omitted) {
       const line = `\n- ${entry.indexLine}`;
-      const tailReserve = listed + 1 < omittedCount ? 28 : 0;
-      if (len + line.length + tailReserve > maxSuffixBudget) break;
+      const tailReserve = listed + 1 < omitted.length ? 28 : 0;
+      if (len + line.length + tailReserve > listBudget) break;
       lines.push(line);
       len += line.length;
       listed++;
     }
-    if (listed < omittedCount) {
-      const remaining = omittedCount - listed;
-      const more = `\n- … (+${remaining} more)`;
-      if (len + more.length <= maxSuffixBudget) lines.push(more);
+    if (listed < omitted.length) {
+      const more = `\n- … (+${omitted.length - listed} more)`;
+      if (len + more.length <= listBudget) lines.push(more);
     }
-    return listed > 0 ? lines.join("") : baseNotice;
+    return `${listed > 0 ? lines.join("") : baseNotice}${footer}`;
   };
 
   const out: string[] = metaHeader ? [metaHeader] : [];
@@ -697,7 +774,7 @@ export function readSlides(page: AdapterPage, budget: number): string {
     const sep = out.length ? 2 : 0; // "\n\n"
     const isLast = i === orderedEntries.length - 1;
     const reserve = isLast
-      ? (clippedAnyFocused ? noticeReserve : 0)
+      ? (clippedAnyFocused ? noticeReserve : skippedEntries.length ? indexReserve : 0)
       : (i < focusedEntries.length && usedFocusedFairShare ? focusedReserve : indexReserve);
     const limit = Math.max(0, budget - reserve);
     if (used + sep + block.length <= limit) {
@@ -706,7 +783,7 @@ export function readSlides(page: AdapterPage, budget: number): string {
     } else {
       if (i === 0) {
         const omittedEntries = orderedEntries.slice(1);
-        const remaining = Math.max(0, budget - used - sep - (omittedEntries.length ? indexReserve : noticeReserve));
+        const remaining = Math.max(0, budget - used - sep - (omittedEntries.length || skippedEntries.length ? indexReserve : noticeReserve));
         const clipped = clipToBudget(block, remaining);
         if (clipped) {
           out.push(clipped);
@@ -723,18 +800,19 @@ export function readSlides(page: AdapterPage, budget: number): string {
 
   const joined = out.join("\n\n");
   if (clippedAnyFocused) {
-    if (unfocusedEntries.length > 0) {
-      const suffix = buildTruncationSuffix(
-        unfocusedEntries.map((entry) => ({ indexLine: entry.indexLine })),
-        Math.max(noticeReserve, budget - used - (out.length ? 2 : 0)),
-      );
+    if (unfocusedEntries.length > 0 || skippedEntries.length > 0) {
+      const suffix = buildTruncationSuffix(unfocusedEntries.map(ordered), Math.max(noticeReserve, budget - used - (out.length ? 2 : 0)));
       return out.length ? `${joined}\n\n${suffix}` : suffix;
     }
-    const notice = `\n\n[Truncated: content exceeds ${MAX_READ_CHARS} characters.]`;
+    const notice = `\n\n[Truncated: content exceeds ${MAX_READ_CHARS} characters.]\nSome selected slides were shortened to fit; call read_note again with fewer ids to read them in full.`;
     if (joined.length + notice.length <= budget) return `${joined}${notice}`;
     const maxBody = Math.max(0, budget - notice.length);
     const clippedBody = clipToBudget(joined, maxBody) || safeSlice(joined, maxBody);
     return clippedBody ? `${clippedBody}${notice}` : safeSlice(notice.trimStart(), budget);
+  }
+  if (skippedEntries.length) {
+    const suffix = buildTruncationSuffix([], Math.max(noticeReserve, budget - used - (out.length ? 2 : 0)));
+    return out.length ? `${joined}\n\n${suffix}` : suffix;
   }
   return joined;
 }

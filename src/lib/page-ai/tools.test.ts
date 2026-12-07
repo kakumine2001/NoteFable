@@ -185,6 +185,38 @@ describe("page tools", () => {
     expect(bigRead.content).toContain("id: big_30");
   });
 
+  it("reads a long deck in parts with fromSlide and puts ids and the user's selection first", async () => {
+    const slides = Array.from({ length: 40 }, (_, i) => ({
+      id: `d_${i + 1}`,
+      layout: "bullets",
+      elements: [{ id: `de_${i + 1}`, type: "text", role: "body", doc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: `Slide ${i + 1} `.padEnd(1000, "x") }] }] } }],
+    }));
+    mocks.findFirst.mockResolvedValue({ id: "deck", kind: "slides", title: "Deck", version: 3, blocks: [], updatedAt, canvas: { segments: [] } });
+    mocks.canvas.mockResolvedValue({ data: { format: 1, theme: { id: "simple", mode: "light" }, slides } });
+    const first = await runPageTool("read_note", { noteId: "deck", ids: null, fromSlide: null }, ctx);
+    const next = Number(/fromSlide: (\d+) \(full slides/.exec(first.content)?.[1]);
+    expect(next).toBeGreaterThan(1);
+    const second = await runPageTool("read_note", { noteId: "deck", ids: null, fromSlide: next }, ctx);
+    expect(second.content).toContain(`## Slide ${next} (id: d_${next}`);
+    expect(second.content).not.toContain("## Slide 1 (id: d_1");
+    expect(second.content).toContain("- Slide 1 (id: d_1, layout: bullets)");
+
+    // ids と利用者の選択（同じページのとき）は、どちらも全文で先に載る。
+    const withSelection = { ...ctx, focusSelection: { pageId: "deck", ids: ["d_39"] } };
+    const focused = await runPageTool("read_note", { noteId: "deck", ids: ["d_38", " d_38 "], fromSlide: null }, withSelection);
+    expect(focused.content).toContain("## Slide 38 (id: d_38");
+    expect(focused.content).toContain("## Slide 39 (id: d_39");
+    // 別のページの選択は混ぜない。
+    const other = await runPageTool("read_note", { noteId: "deck", ids: null, fromSlide: null }, { ...ctx, focusSelection: { pageId: "elsewhere", ids: ["d_39"] } });
+    expect(other.content).not.toContain("## Slide 39 (id: d_39");
+
+    // 不正な値は分かる言葉で断る。
+    expect(await runPageTool("read_note", { noteId: "deck", ids: Array.from({ length: 31 }, (_, i) => `x${i}`), fromSlide: null }, ctx)).toMatchObject({ isError: true, content: expect.stringContaining("at most 30") });
+    expect(await runPageTool("read_note", { noteId: "deck", ids: "d_1", fromSlide: null }, ctx)).toMatchObject({ isError: true });
+    expect(await runPageTool("read_note", { noteId: "deck", ids: null, fromSlide: 0 }, ctx)).toMatchObject({ isError: true });
+    expect(await runPageTool("read_note", { noteId: "deck", ids: null, fromSlide: 2.5 }, ctx)).toMatchObject({ isError: true });
+  });
+
   it("numbers blocks, shows the kind, version, and unified project when present, and wraps content in unguessable delimiters", async () => {
     mocks.findFirst.mockResolvedValue({
       id: "p1", title: "Notes", version: 4, project: { name: "Research" },

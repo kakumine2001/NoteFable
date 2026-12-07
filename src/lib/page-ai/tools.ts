@@ -14,7 +14,7 @@ import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
-import { AdapterError, MAX_READ_CHARS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
 import { delimitPageContent } from "@/lib/page-ai/delimit";
 import { adapterFor, allAdapters } from "@/lib/page-ai/registry";
@@ -54,11 +54,15 @@ const LIST_TOOL: ToolDefinition = {
 
 const READ_TOOL: ToolDefinition = {
   name: "read_note",
-  description: "Read one of the user's pages in their NoteFable Workspace. Use an ID returned by search_notes or list_pages. Shows the page kind and version. A note comes back as Markdown where every block starts with its number like [3]; propose_note_edit refers to blocks by these numbers and needs the version shown here. A whiteboard comes back with its frames, elements (with IDs, types, text, groups, page links) and arrow/line connections; a slide deck comes back with its theme, sections, slides (with stable slide IDs, layouts, elements with IDs/roles, tables, image descriptions and speaker notes).",
+  description: `Read one of the user's pages in their NoteFable Workspace. Use an ID returned by search_notes or list_pages. Shows the page kind, version and project. A note comes back as Markdown where every block starts with its number like [3]; propose_note_edit refers to blocks by these numbers and needs the version shown here. A whiteboard comes back with its frames, elements (with IDs, types, text, groups, page links) and arrow/line connections; a slide deck comes back with its theme, sections, slides (with stable slide IDs, layouts, elements with IDs/roles, tables, image descriptions and speaker notes). One read returns about ${MAX_READ_CHARS.toLocaleString("en-US")} characters; when a page is longer, the end of the result says exactly how to read the rest. For a slide deck, fromSlide reads full slides from that slide number on, and ids reads the listed slides first; for a whiteboard, ids reads the listed frames or elements first. Pass null for both to read from the start.`,
   parameters: {
     type: "object",
-    properties: { noteId: { type: "string", description: "The page ID from search_notes or list_pages." } },
-    required: ["noteId"],
+    properties: {
+      noteId: { type: "string", description: "The page ID from search_notes or list_pages." },
+      ids: { type: ["array", "null"], items: { type: "string" }, description: `Up to ${MAX_READ_IDS} slide, frame or element IDs (from an earlier read_note or search_notes) to read first on a whiteboard or slide deck, or null.` },
+      fromSlide: { type: ["integer", "null"], description: "For a slide deck: the slide number (1 = first slide) to start the full read from; earlier slides are listed by ID only. null to start from the first slide." },
+    },
+    required: ["noteId", "ids", "fromSlide"],
     additionalProperties: false,
   },
 };
@@ -201,11 +205,29 @@ async function loadPage(userId: string, pageId: string): Promise<{ page: Adapter
   return { page, adapter };
 }
 
-async function readPage(userId: string, pageId: string, focusIds?: readonly string[]): Promise<ToolRun> {
+// read_note の読み方：focusIds は先に載せる ID（利用者の選択と ids）、fromSlide はスライドの何枚目から全文を出すか。
+type ReadOptions = { focusIds?: readonly string[]; fromSlide?: number };
+
+// read_note の ids / fromSlide を確かめる。どちらも省略（null）できる（圧縮の記録に残った古い呼び出しにも無い）。
+function readOptions(value: unknown): { ids: string[]; fromSlide?: number } | { error: string } {
+  const { ids: rawIds, fromSlide: rawFrom } = args(value);
+  if (rawIds !== null && rawIds !== undefined && (!Array.isArray(rawIds) || rawIds.some((id) => typeof id !== "string"))) {
+    return { error: "ids must be an array of slide, frame or element IDs, or null." };
+  }
+  const ids = [...new Set(((rawIds ?? []) as string[]).map((id) => id.trim()).filter((id) => id && id.length <= 120))];
+  if (ids.length > MAX_READ_IDS) return { error: `ids can hold at most ${MAX_READ_IDS} IDs; read the rest with another read_note call.` };
+  if (rawFrom !== null && rawFrom !== undefined && (!Number.isSafeInteger(rawFrom) || (rawFrom as number) < 1)) {
+    return { error: "fromSlide must be a slide number (1 or more) or null." };
+  }
+  return { ids, ...(typeof rawFrom === "number" ? { fromSlide: rawFrom } : {}) };
+}
+
+async function readPage(userId: string, pageId: string, options: ReadOptions = {}): Promise<ToolRun> {
   const loaded = await loadPage(userId, pageId);
   if (!loaded) return { content: "Page not found.", isError: true, label: msg("Page not found") };
   const { page, adapter } = loaded;
-  if (focusIds?.length) page.focusIds = focusIds;
+  if (options.focusIds?.length) page.focusIds = options.focusIds;
+  if (options.fromSlide !== undefined) page.fromSlide = options.fromSlide;
   const body = adapter.read(page);
   const content = body.length > MAX_READ_CHARS ? `${body.slice(0, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = adapter.readNote?.(page);
@@ -404,8 +426,12 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
     if (name === "read_note") {
       const pageId = input(value, "noteId");
       if (!pageId) return { content: "noteId must be a non-empty string.", isError: true, label: msg("Invalid page read") };
-      const focusIds = ctx.focusSelection?.pageId === pageId ? ctx.focusSelection.ids : undefined;
-      return await readPage(ctx.userId, pageId, focusIds);
+      const options = readOptions(value);
+      if ("error" in options) return { content: options.error, isError: true, label: msg("Invalid page read") };
+      // モデルが ids で求めたものと、利用者がこのページで選んだものを、どちらも先に載せる。
+      const selected = ctx.focusSelection?.pageId === pageId ? ctx.focusSelection.ids : [];
+      const focusIds = [...new Set([...options.ids, ...selected])];
+      return await readPage(ctx.userId, pageId, { focusIds, fromSlide: options.fromSlide });
     }
     if (name === "list_chat_attachments") {
       const attachments = await listChatAttachments(ctx.userId, ctx.sessionId, ctx.excludeMessageIds);
