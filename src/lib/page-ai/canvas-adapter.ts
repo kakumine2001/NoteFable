@@ -181,7 +181,9 @@ function formatWhiteboardElement(element: RawElement, labels: readonly RawElemen
   if (element.type === "image") {
     const formula = formulaDataOf(element.customData);
     if (formula) {
-      line += `: [Formula] $${inlineLine(formula.latex)}$`;
+      // TeX に $ があると $…$ の外に出られるので、そのときは JSON の文字列で書く。
+      const tex = inlineLine(formula.latex);
+      line += tex.includes("$") ? `: [Formula] ${quoted(tex)}` : `: [Formula] $${tex}$`;
     } else {
       line += ": [Image]";
     }
