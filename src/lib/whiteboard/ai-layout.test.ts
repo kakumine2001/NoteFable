@@ -577,7 +577,7 @@ describe("AI whiteboard layout: rigid units", () => {
   });
 
   it("keeps a pen stroke longer than the clustering grid in one drawing with the strokes at its far end", () => {
-    // 20,000px の線（格子の升目 64 個を超える）と、その右端に重ねた短い線。
+    // 20,000px の線（いちばん細かい升目よりずっと長い）と、その右端に重ねた短い線。
     const long = { ...stroke("long", 0, 0, null), width: 20_000, height: 8, points: [[0, 0], [20_000, 8]] } as WhiteboardElement;
     const elements = [long, stroke("tip", 19_990, 0, null), stroke("far", 30_000, 0, null)];
     const index = buildUnitIndex(elements);
@@ -585,16 +585,28 @@ describe("AI whiteboard layout: rigid units", () => {
     expect([...index.unitOf("far")!.ids]).toEqual(["far"]);
   });
 
+  // 縦横とも gap まで近ければつなぐ（inclusive はちょうど gap 離れたものも、gap が負ならその分だけ食い込んだものだけ）。
+  const near = (gap: number, inclusive = false) => (p: Box, q: Box) => inclusive
+    ? p.x <= q.x + q.width + gap && q.x <= p.x + p.width + gap && p.y <= q.y + q.height + gap && q.y <= p.y + p.height + gap
+    : p.x < q.x + q.width + gap && q.x < p.x + p.width + gap && p.y < q.y + q.height + gap && q.y < p.y + p.height + gap;
+  // clusterBoxes を、linked を呼んだ回数と一緒に返す。
+  const clusterCounting = (boxes: readonly Box[], reach: number, linked: (p: Box, q: Box) => boolean) => {
+    let calls = 0;
+    const groups = clusterBoxes(boxes, (box) => box, reach, (p, q) => {
+      calls++;
+      return linked(p, q);
+    });
+    return { groups, calls };
+  };
+
   it("clusters boxes exactly like comparing every pair", () => {
-    // 決まった乱数（毎回同じ盤面）。小さな箱・ちょうど gap 離れた箱・格子より大きな箱・負の座標を混ぜる。
+    // 決まった乱数（毎回同じ盤面）。
     let state = 12345;
     const random = () => {
       state = (state * 1103515245 + 12345) % 2147483648;
       return state / 2147483648;
     };
-    const gap = 24;
-    const strict = (p: Box, q: Box) => p.x < q.x + q.width + gap && q.x < p.x + p.width + gap && p.y < q.y + q.height + gap && q.y < p.y + p.height + gap;
-    const inclusive = (p: Box, q: Box) => p.x <= q.x + q.width + gap && q.x <= p.x + p.width + gap && p.y <= q.y + q.height + gap && q.y <= p.y + p.height + gap;
+    const pick = <V,>(list: readonly V[]) => list[Math.floor(random() * list.length)];
     const bruteForce = (boxes: readonly Box[], linked: (p: Box, q: Box) => boolean) => {
       const parent = boxes.map((_, i) => i);
       const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
@@ -603,27 +615,137 @@ describe("AI whiteboard layout: rigid units", () => {
       boxes.forEach((_, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), i]));
       return [...groups.values()];
     };
-    for (let round = 0; round < 60; round++) {
-      const boxes: Box[] = [];
-      const spread = round % 3 === 0 ? 600 : round % 3 === 1 ? 6000 : 40_000;
-      for (let i = 0; i < 150; i++) {
+    // 前の箱から、ちょうど d だけ右（または下）に離れた箱。
+    const besides = (prev: Box, d: number, width: number, height: number): Box => random() < 0.5
+      ? { x: prev.x + prev.width + d, y: prev.y, width, height }
+      : { x: prev.x, y: prev.y + prev.height + d, width, height };
+    const families: Record<string, (boxes: readonly Box[], round: number) => Box> = {
+      // 小さな箱・ちょうど gap 離れた箱・格子より大きな箱・負の座標。
+      mixed: (boxes, round) => {
+        const spread = round % 3 === 0 ? 600 : round % 3 === 1 ? 6000 : 40_000;
         const kind = random();
         const x = Math.round((random() - 0.3) * spread);
         const y = Math.round((random() - 0.3) * spread);
-        if (kind < 0.05) boxes.push({ x, y, width: 17_000 + Math.round(random() * 9000), height: Math.round(random() * 40) });
-        else if (kind < 0.25 && boxes.length) {
-          // 前の箱からちょうど gap だけ右（または下）に離れた箱。
-          const prev = boxes[Math.floor(random() * boxes.length)];
-          boxes.push(random() < 0.5
-            ? { x: prev.x + prev.width + gap, y: prev.y, width: 30, height: 8 }
-            : { x: prev.x, y: prev.y + prev.height + gap, width: 30, height: 8 });
-        } else boxes.push({ x, y, width: Math.round(random() * 80), height: Math.round(random() * 80) });
+        if (kind < 0.05) return { x, y, width: 17_000 + Math.round(random() * 9000), height: Math.round(random() * 40) };
+        if (kind < 0.25 && boxes.length) return besides(pick(boxes), pick([24, 80, 0, -1]), 30, 8);
+        return { x, y, width: Math.round(random() * 80), height: Math.round(random() * 80) };
+      },
+      // 長い線（横と縦）。前の線と平行に少しずらして並べたもの（つながるものもつながらないものも）と、交わるもの。
+      thin: (boxes) => {
+        if (boxes.length && random() < 0.6) {
+          const prev = pick(boxes);
+          const d = pick([24, 25, 80, 81, 0, 1, -1, 300]);
+          return prev.width >= prev.height
+            ? { x: prev.x + (random() - 0.5) * 2000, y: prev.y + prev.height + d, width: prev.width, height: prev.height }
+            : { x: prev.x + prev.width + d, y: prev.y + (random() - 0.5) * 2000, width: prev.width, height: prev.height };
+        }
+        const long = 10_000 + random() * 1_000_000;
+        const across = random() * 3;
+        const x = (random() - 0.5) * 2_000_000;
+        const y = (random() - 0.5) * 2_000_000;
+        return random() < 0.5 ? { x, y, width: long, height: across } : { x, y, width: across, height: long };
+      },
+      // 大きな箱ばかり（重なるもの・ちょうど gap 離れたものも）。
+      large: (boxes) => {
+        const size = () => 15_000 + random() * 60_000;
+        if (boxes.length && random() < 0.3) return besides(pick(boxes), pick([24, 80, 0, -1]), size(), size());
+        return { x: (random() - 0.5) * 600_000, y: (random() - 0.5) * 600_000, width: size(), height: size() };
+      },
+      // 整数を正しく数えられない（2^53 を超える）遠さの座標、足すと無限大になる箱、無限大や数でない箱。
+      huge: () => {
+        const base = pick([3e18, -(2 ** 61 + 1024), 2 ** 61, 2 ** 53 - 1, -(2 ** 53), 1e300, -1e300, Number.MAX_VALUE / 2, Number.MAX_VALUE]);
+        const kind = random();
+        if (kind < 0.04) return { x: base, y: 0, width: Infinity, height: 10 };
+        if (kind < 0.08) return { x: Number.NaN, y: 0, width: 10, height: 10 };
+        const size = pick([0, 8, 300, 1024, Math.abs(base) / 1e3, Math.abs(base)]);
+        return { x: base + pick([0, 30, 512, 1024, -512, 4096]), y: pick([0, 40, base]), width: size, height: pick([0, 8, size]) };
+      },
+      // 半端な座標と大きさ（升目の境 256 の前後）、幅や高さが負の箱。
+      fractional: (boxes) => {
+        if (boxes.length && random() < 0.2) return besides(pick(boxes), pick([24, 80, 0, -1, 0.5]), 0.5, 1.25);
+        const at = () => pick([255.5, 256, 255.75, 511.5, -0.5, -256.5, 0]) + Math.round((random() - 0.5) * 3000) / pick([1, 2, 4, 10]);
+        const size = () => (random() < 0.15 ? -1 : 1) * Math.round(random() * 600) / pick([1, 2, 4]);
+        return { x: at(), y: at(), width: size(), height: size() };
+      },
+    };
+    // reach と、それより離れた箱は決してつながない linked の組。
+    const rules: [number, (p: Box, q: Box) => boolean][] = [
+      [24, near(24)], [24, near(24, true)], [24, near(-1)], [80, near(80, true)], [0, near(0)], [0, near(0, true)], [-1, near(-1)], [-1, near(-1, true)],
+    ];
+    for (const [family, make] of Object.entries(families)) {
+      let merged = 0;
+      for (let round = 0; round < 24; round++) {
+        const boxes: Box[] = [];
+        for (let i = 0; i < 120; i++) boxes.push(make(boxes, round));
+        for (const [reach, linked] of rules) {
+          const expected = bruteForce(boxes, linked);
+          expect(clusterBoxes(boxes, (box) => box, reach, linked), `${family} round ${round} reach ${reach}`).toEqual(expected);
+          merged += boxes.length - expected.length;
+        }
       }
-      for (const linked of [strict, inclusive]) {
-        const got = clusterBoxes(boxes, (box) => box, gap, linked);
-        expect(got, `round ${round}`).toEqual(bruteForce(boxes, linked));
-      }
+      // どの盤面でも、つながる箱とつながらない箱の両方を試している。
+      expect(merged, family).toBeGreaterThan(0);
     }
+  });
+
+  it("clusters boxes past the safe-integer range without looping forever", () => {
+    // 2^53 を超えると升目の番号に 1 を足しても変わらず、以前は抜けられなかった（3e18 の手書き 1 本で止まった）。
+    const boxes: Box[] = [
+      { x: 3e18, y: 0, width: 20, height: 8 },
+      { x: 3e18 + 30, y: 4, width: 20, height: 8 },
+      { x: 2 ** 61, y: 0, width: 20, height: 8 },
+      { x: -(2 ** 61 + 1024), y: 0, width: 20, height: 8 },
+      { x: 0, y: 0, width: 20, height: 8 },
+    ];
+    // この遠さでは 3e18 + 30 も 3e18 になり、ちょうど触れる箱になる（ちょうど gap 離れたものも含む近さでつながる）。
+    expect(clusterBoxes(boxes, (box) => box, 24, near(24, true))).toEqual([[0, 1], [2], [3], [4]]);
+    const index = buildUnitIndex([stroke("far", 3e18, 0, null), stroke("home", 0, 0, null)]);
+    expect([...index.unitOf("far")!.ids]).toEqual(["far"]);
+    expect([...index.unitOf("home")!.ids]).toEqual(["home"]);
+  });
+
+  it("finds overlaps when reach is negative or a box has a negative size", () => {
+    // 以前は負の reach で箱を縮めて升目を選び、升目の境（256）をまたぐ 1px の箱、幅が負の箱がどの升目にも入らなかった。
+    expect(clusterBoxes([{ x: 0, y: 0, width: 500, height: 10 }, { x: 255.5, y: 0, width: 1, height: 10 }], (box) => box, -1, near(-1))).toEqual([[0, 1]]);
+    expect(clusterBoxes([{ x: 0, y: 0, width: 500, height: 10 }, { x: 300, y: 0, width: -100, height: 10 }], (box) => box, 0, near(0, true))).toEqual([[0, 1]]);
+  });
+
+  it("keeps the clustering grid small for many big boxes far apart", () => {
+    // 以前は大きな箱を細かい升目すべて（1 つで 62×62 升）に入れ、1,000 個で数秒かかった。今は数ミリ秒（余裕を見た上限）。
+    const boxes = Array.from({ length: 1000 }, (_, i) => ({ x: i * 20_000, y: 0, width: 15_800, height: 15_800 }));
+    const started = performance.now();
+    const { groups } = clusterCounting(boxes, 24, near(24));
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(groups).toHaveLength(1000);
+  });
+
+  it("compares long strokes in parallel or crossing about linearly", () => {
+    // 以前は大きな箱をほかのすべてと比べ、線の数の 2 乗だけ比べた。
+    const n = 3000;
+    // 横に長い線を 100px おき、1,000,000px の線を 25px おき（縦にも横にも）。どれもつながらない。
+    const stacked = Array.from({ length: n }, (_, i) => ({ x: 0, y: i * 100, width: 17_000, height: 1 }));
+    const rows = Array.from({ length: n }, (_, i) => ({ x: 0, y: i * 25, width: 1_000_000, height: 1 }));
+    const columns = rows.map((row) => ({ x: row.y, y: row.x, width: row.height, height: row.width }));
+    for (const boxes of [stacked, rows, columns]) {
+      const { groups, calls } = clusterCounting(boxes, 24, near(24));
+      expect(groups).toHaveLength(n);
+      expect(calls).toBeLessThan(n * 10);
+    }
+    // 交わる線は 1 つにまとまる。
+    const mesh = clusterCounting([...rows.slice(0, n / 2), ...columns.slice(0, n / 2)], 24, near(24));
+    expect(mesh.groups).toHaveLength(1);
+    expect(mesh.calls).toBeLessThan(n * 10);
+  });
+
+  it("compares a dense pen drawing about linearly", () => {
+    // 2 万本が 1 か所に重なった手書き（readWhiteboard と同じ箱と近さ：80px 以内、ちょうど 80 も含む）。
+    const n = 20_000;
+    const boxes = Array.from({ length: n }, (_, i) => elementBounds({
+      id: `s${i}`, type: "freedraw", x: (i * 7) % 400, y: (i * 13) % 400, width: 30, height: 30, points: [[0, 0], [30, 30]],
+    } as WhiteboardElement));
+    const { groups, calls } = clusterCounting(boxes, 80, near(80, true));
+    expect(groups).toEqual([boxes.map((_, i) => i)]);
+    expect(calls).toBeLessThan(n * 5);
   });
 
   it("moves a frame with the labels of its members, and a stale label only with its own shape", () => {

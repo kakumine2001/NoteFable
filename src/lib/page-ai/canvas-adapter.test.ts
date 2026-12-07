@@ -284,25 +284,20 @@ describe("canvasTextAdapter whiteboard read geometry and grouping", () => {
     expect(apart).toContain('- 4 pen strokes @180,0 100x10 (read_note with ids: ["b0"] lists their IDs)');
   });
 
-  it("groups a dense pen drawing in roughly linear time", () => {
-    // 1 か所に重なった手書き（どの線も横の範囲が重なる）。以前は線どうしを全部比べ、2 万本で 1 秒近くかかった。
-    const scribble = (n: number) => Array.from({ length: n }, (_, i) => ({
+  it("sums up a dense pen drawing of 20,000 strokes as one drawing", () => {
+    // 1 か所に重なった手書き（比べる回数は ai-layout.test.ts で数える）。
+    const elements = Array.from({ length: 20_000 }, (_, i) => ({
       id: `s${i}`, type: "freedraw", x: (i * 7) % 400, y: (i * 13) % 400, width: 30, height: 30, points: [[0, 0], [30, 30]], frameId: null,
     }));
-    const time = (n: number) => {
-      const data = { elements: scribble(n) };
-      const started = performance.now();
-      const text = readWhiteboard(page("whiteboard", { data }), MAX_READ_CHARS);
-      const elapsed = performance.now() - started;
-      expect(text).toContain(`- ${n} pen strokes @0,0 430x430`);
-      return elapsed;
-    };
-    time(1000);
-    const small = time(5000);
-    const large = time(20_000);
-    expect(large).toBeLessThan(3000);
-    // 4 倍の線で 10 倍以上かかるなら二乗に近い（小さい側が速すぎて比が暴れる場合は絶対値だけを見る）。
-    if (small > 20) expect(large / small).toBeLessThan(10);
+    expect(readWhiteboard(page("whiteboard", { data: { elements } }), MAX_READ_CHARS)).toContain("- 20000 pen strokes @0,0 430x430");
+  });
+
+  it("reads pen strokes at enormous coordinates", () => {
+    // 2^53 を超える座標の手書きで、以前はまとめる処理が終わらなかった。
+    const pen = (id: string, x: number) => ({ id, type: "freedraw", x, y: 0, width: 20, height: 8, points: [[0, 0], [20, 8]], frameId: null });
+    const text = readWhiteboard(page("whiteboard", { data: { elements: [pen("far", 3e18), pen("home", 0)] } }), MAX_READ_CHARS);
+    expect(text).toContain("(id: far)");
+    expect(text).toContain("(id: home)");
   });
 
   it("lists a whole stroke cluster when one of its strokes is asked for on a board too large to read whole", () => {

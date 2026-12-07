@@ -495,13 +495,36 @@ function clusterItems(items: readonly { id: string; box: Box; image: boolean }[]
 }
 
 const CLUSTER_CELL = 256;
-const CLUSTER_MAX_CELLS = 64;
+// 段ごとの升目の一辺（段が 1 つ上がるごとに 4 倍。数が無限大にならない大きさまで）。
+const CLUSTER_SIZES: number[] = [];
+for (let size = CLUSTER_CELL; Number.isFinite(size); size *= 4) CLUSTER_SIZES.push(size);
+const CLUSTER_LEVELS = 1024;
 
-// linked でつながるものをまとめたかたまり（items の添字。かたまりは最初の要素の順、中も items の順）。linked は対称で、
-// 箱どうしが reach より離れていれば必ず false であること。格子で近くのものだけ比べる。升目ごとに、同じかたまりと分かったものを
-// まとめて持ち、新しいものと同じかたまりのまとまりは比べず、ほかのまとまりも 1 つつながれば残りは比べない（密な手書きで、
-// 升目の中を毎回全部比べない）。縦か横に升目 64 個を超える大きな箱（と数でない箱）は格子に入れず、ほかのすべてと比べる。
+// lo〜hi が升目 2 つ以内に収まり、升目の番号を整数として正しく数えられる（2^53 未満）いちばん細かい段。無ければ -1。
+function clusterLevel(lo: number, hi: number): number {
+  const need = Math.max((hi - lo) / CLUSTER_CELL, Math.max(Math.abs(lo), Math.abs(hi)) / CLUSTER_CELL / Number.MAX_SAFE_INTEGER, 1);
+  for (let level = Math.max(0, Math.floor(Math.log2(need) / 2) - 1); level < CLUSTER_SIZES.length; level++) {
+    const first = Math.floor(lo / CLUSTER_SIZES[level]);
+    const last = Math.floor(hi / CLUSTER_SIZES[level]);
+    if (last - first <= 1 && Number.isSafeInteger(first) && Number.isSafeInteger(last)) return level;
+  }
+  return -1;
+}
+
+// 段の組（横, 縦）ごとの格子：升目の横の番号 → 縦の番号 → その升目にあるまとまり（同じかたまりと分かったものの添字）。
+type ClusterGrid = Map<number, Map<number, Map<number, number[][]>>>;
+
+// linked でつながるものをまとめたかたまり（items の添字。かたまりは最初の要素の順、中も items の順。全部の組を比べたのと同じ）。
+// linked は対称で、つながるなら縦横どちらでも「一方の始まり ≤ もう一方の終わり（x + width）+ reach」であること。
+// 格子で近くのものだけ比べる。箱を reach だけ広げ（reach が負でも狭めない）、縦と横で別々に、升目 2 つ以内に収まる細かさの
+// 段を選ぶ（細長い箱は細長い升目に入るので、平行に並んだ長い線どうしを全部比べない）。2 つの箱は、横は粗いほうの段・縦も粗いほうの
+// 段の格子で必ず同じ升目に入る。縦の粗い箱から順に入れ、あとの箱がその格子を調べる（そのために箱は、同じ縦の段で横だけ粗い段にも
+// 写しておく）。升目ごとに、同じかたまりと分かったものをまとめて持ち、新しいものと同じかたまりのまとまりは比べず、ほかのまとまりも
+// 1 つつながれば残りは比べない（密な手書きで、升目の中を毎回全部比べない）。同じ組は別の升目で比べ直さない。幅や高さが負の箱、
+// 数でない箱、升目に収まらないほど大きい箱は格子に入れず、最後にほかのすべてと比べる（全部が 1 つにまとまったらやめる）。
+// 縦の長い線と横の長い線が、触れずに同じ大きな升目へ多く入るときだけは、その組を全部比べる。
 export function clusterBoxes<T>(items: readonly T[], boxOf: (item: T) => Box, reach: number, linked: (a: T, b: T) => boolean): number[][] {
+  const n = items.length;
   const parent = items.map((_, i) => i);
   const find = (i: number): number => {
     while (parent[i] !== i) {
@@ -510,62 +533,153 @@ export function clusterBoxes<T>(items: readonly T[], boxOf: (item: T) => Box, re
     }
     return i;
   };
-  const grid = new Map<string, number[][]>();
-  const large: number[] = [];
+  let components = n;
+  const join = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    parent[ra] = rb;
+    components--;
+  };
+
+  const pad = reach > 0 ? reach : 0;
+  // 広げた箱（左・右・上・下）と、横・縦の段。
+  const span = new Float64Array(n * 4);
+  const levelX = new Int32Array(n);
+  const levelY = new Int32Array(n);
+  const order: number[] = [];
+  const odd: number[] = [];
   items.forEach((item, i) => {
-    const b = boxOf(item);
-    const x0 = Math.floor((b.x - reach) / CLUSTER_CELL);
-    const y0 = Math.floor((b.y - reach) / CLUSTER_CELL);
-    const x1 = Math.floor((b.x + b.width + reach) / CLUSTER_CELL);
-    const y1 = Math.floor((b.y + b.height + reach) / CLUSTER_CELL);
-    if (!(x1 - x0 < CLUSTER_MAX_CELLS && y1 - y0 < CLUSTER_MAX_CELLS)) {
-      large.push(i);
+    const box = boxOf(item);
+    const x0 = box.x - pad;
+    const x1 = box.x + box.width + pad;
+    const y0 = box.y - pad;
+    const y1 = box.y + box.height + pad;
+    const lx = box.width >= 0 && Number.isFinite(x0) && Number.isFinite(x1) ? clusterLevel(x0, x1) : -1;
+    const ly = box.height >= 0 && Number.isFinite(y0) && Number.isFinite(y1) ? clusterLevel(y0, y1) : -1;
+    if (lx < 0 || ly < 0) {
+      odd.push(i);
       return;
     }
-    for (let cx = x0; cx <= x1; cx++) {
+    span[i * 4] = x0;
+    span[i * 4 + 1] = x1;
+    span[i * 4 + 2] = y0;
+    span[i * 4 + 3] = y1;
+    levelX[i] = lx;
+    levelY[i] = ly;
+    order.push(i);
+  });
+
+  // 縦の段ごとに、その段にある箱の横の段（ownX）と、その段か縦がもっと細かい箱の横の段（finerX、写す先）。
+  const xsAt = new Map<number, Set<number>>();
+  for (const i of order) {
+    const xs = xsAt.get(levelY[i]);
+    if (xs) xs.add(levelX[i]);
+    else xsAt.set(levelY[i], new Set([levelX[i]]));
+  }
+  const levelsY = [...xsAt.keys()].sort((a, b) => b - a);
+  const ownX = new Map<number, number[]>();
+  const finerX = new Map<number, number[]>();
+  const seenX = new Set<number>();
+  for (const ly of [...levelsY].reverse()) {
+    const xs = xsAt.get(ly)!;
+    ownX.set(ly, [...xs]);
+    for (const lx of xs) seenX.add(lx);
+    finerX.set(ly, [...seenX]);
+  }
+  order.sort((a, b) => levelY[b] - levelY[a] || a - b);
+
+  const own: ClusterGrid = new Map();
+  const copies: ClusterGrid = new Map();
+  // compared[q] === p + 1：p と q はもう比べて、つながらなかった（同じ組を別の升目で比べ直さない）。
+  const compared = new Int32Array(n);
+  // p を段 (ax, ay) の格子で調べる。"insert" は比べて升目に入れる、"query" は比べるだけ、"copy" は比べずに入れる。
+  const visit = (grid: ClusterGrid, ax: number, ay: number, p: number, mode: "insert" | "query" | "copy") => {
+    let cells = grid.get(ax * CLUSTER_LEVELS + ay);
+    if (!cells) {
+      if (mode === "query") return;
+      cells = new Map();
+      grid.set(ax * CLUSTER_LEVELS + ay, cells);
+    }
+    const sx = CLUSTER_SIZES[ax];
+    const sy = CLUSTER_SIZES[ay];
+    const x1 = Math.floor(span[p * 4 + 1] / sx);
+    const y0 = Math.floor(span[p * 4 + 2] / sy);
+    const y1 = Math.floor(span[p * 4 + 3] / sy);
+    for (let cx = Math.floor(span[p * 4] / sx); cx <= x1; cx++) {
+      let column = cells.get(cx);
+      if (!column) {
+        if (mode === "query") continue;
+        column = new Map();
+        cells.set(cx, column);
+      }
       for (let cy = y0; cy <= y1; cy++) {
-        const cell = `${cx},${cy}`;
-        const cellGroups = grid.get(cell);
-        if (!cellGroups) {
-          grid.set(cell, [[i]]);
+        const groups = column.get(cy);
+        if (!groups) {
+          if (mode !== "query") column.set(cy, [[p]]);
           continue;
         }
-        const joined: number[] = [];
-        cellGroups.forEach((group, g) => {
-          if (find(group[0]) === find(i)) {
-            joined.push(g);
-            return;
+        if (mode === "copy") {
+          const last = groups[groups.length - 1];
+          if (find(last[0]) === find(p)) last.push(p);
+          else groups.push([p]);
+          continue;
+        }
+        let joined: number[] | null = null;
+        for (let g = 0; g < groups.length; g++) {
+          const group = groups[g];
+          if (find(group[0]) === find(p)) {
+            (joined ??= []).push(g);
+            continue;
           }
           // 新しく描いたものほど近くにあるので、後ろから比べる。
           for (let k = group.length - 1; k >= 0; k--) {
-            if (!linked(item, items[group[k]])) continue;
-            parent[find(i)] = find(group[k]);
-            joined.push(g);
+            const q = group[k];
+            if (compared[q] === p + 1) continue;
+            compared[q] = p + 1;
+            if (!linked(items[p], items[q])) continue;
+            join(p, q);
+            (joined ??= []).push(g);
             break;
           }
-        });
-        if (!joined.length) {
-          cellGroups.push([i]);
+        }
+        if (!joined) {
+          if (mode === "insert") groups.push([p]);
           continue;
         }
-        // i とつながったまとまりを 1 つにまとめる（大きいほうへ小さいほうを足す）。
-        let into = cellGroups[joined[0]];
+        // p とつながったまとまりを 1 つにまとめる（大きいほうへ小さいほうを足す）。
+        let into = groups[joined[0]];
         for (const g of joined.slice(1)) {
-          let from = cellGroups[g];
+          let from = groups[g];
           if (from.length > into.length) [into, from] = [from, into];
           for (const j of from) into.push(j);
         }
-        into.push(i);
+        if (mode === "insert") into.push(p);
         if (joined.length > 1) {
           const drop = new Set(joined);
-          grid.set(cell, [...cellGroups.filter((_, g) => !drop.has(g)), into]);
+          column.set(cy, [...groups.filter((_, g) => !drop.has(g)), into]);
         }
       }
     }
-  });
-  for (const i of large) {
-    for (let j = 0; j < items.length; j++) {
-      if (j !== i && find(i) !== find(j) && linked(items[i], items[j])) parent[find(i)] = find(j);
+  };
+  for (const p of order) {
+    if (components === 1) break;
+    const lx = levelX[p];
+    const ly = levelY[p];
+    for (const by of levelsY) {
+      if (by < ly) break;
+      // 横が同じ段では、その段の箱と、横の細かい箱を写したものを調べる。横の粗い段では、その段の箱だけ
+      // （横の細かい箱は、写したものを横が同じ段で見つける）。
+      visit(own, lx, by, p, by === ly ? "insert" : "query");
+      visit(copies, lx, by, p, "query");
+      for (const ax of ownX.get(by)!) if (ax > lx) visit(own, ax, by, p, "query");
+    }
+    // 縦が同じか細かい箱が、自分の横の段でこの箱を見つけられるように写す。
+    for (const ax of finerX.get(ly)!) if (ax > lx) visit(copies, ax, ly, p, "copy");
+  }
+  for (const i of odd) {
+    for (let j = 0; j < n && components > 1; j++) {
+      if (j !== i && find(i) !== find(j) && linked(items[i], items[j])) join(i, j);
     }
   }
   const groups = new Map<number, number[]>();
