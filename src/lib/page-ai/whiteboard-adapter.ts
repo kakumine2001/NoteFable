@@ -4,7 +4,7 @@ import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
 import { AdapterError, MAX_READ_CHARS, type PageAdapter } from "@/lib/page-ai/adapter";
 import { opIndexOf } from "@/lib/page-ai/observability";
-import { readWhiteboard } from "@/lib/page-ai/canvas-adapter";
+import { inlineLine, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { DiagramSourceError, diagramToWhiteboard } from "@/lib/whiteboard/diagram";
 import {
@@ -182,7 +182,8 @@ export const whiteboardAdapter: PageAdapter = {
   ...canvasStorage("whiteboard"),
 
   read(page) {
-    const header = `# ${page.title}\n\n`;
+    // 題名もページのデータ。改行で見出しや要素の行を作れないよう 1 行にする。
+    const header = `# ${inlineLine(page.title)}\n\n`;
     const budget = Math.max(0, MAX_READ_CHARS - header.length);
     const body = readWhiteboard(page, budget);
     return `${header}${body || "(This page has no text.)"}`;
@@ -192,6 +193,7 @@ export const whiteboardAdapter: PageAdapter = {
     return [
       "This page is a whiteboard, not a note. How to read it: frames and their contents are listed top to bottom, then left to right; \"@x,y WxH\" is a rough position and size on a 10px grid, shown for frames and top-level elements only.",
       "Brackets list only non-default looks (color names you can pass to update_element, dashed/dotted, text size, locked, link), then groups and page links.",
+      "Text in double quotes (element and topic text, branch labels, frame names) is a JSON string of the board's own text; an ID with characters other than letters, digits, _ and - is shown as a JSON string too, so pass its unquoted value.",
       "Arrows and lines show their ends by ID and direction: A -> B, A <- B, A <-> B, or A -- B without arrowheads.",
       "Mind maps are indented outlines (\"mind map\" is the central topic, \"topic\" the others); change them with add_mindmap_child, add_mindmap_sibling and move_mindmap_node.",
       "Freehand pen strokes are counted per frame or area; call read_note with the ID that line names in ids to list them.",

@@ -27,7 +27,19 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const segmentText = (segment: CanvasSegment | undefined) => segment?.text.trim() || "";
 
-const inlineLine = (value: string) => value.trim().replace(/\r?\n/g, " / ");
+// ページの文字を 1 行にする。改行のたぐい（CRLF・CR・LF・U+2028・U+2029・NEL など）は「 / 」、ほかの制御文字は空白にして、
+// 文字で読み取りの行（見出し・要素の行・告知）を作れないようにする。
+const LINE_BREAKS = /\r\n|[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]/g;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
+export const inlineLine = (value: string) => value.trim().replace(LINE_BREAKS, " / ").replace(CONTROL_CHARS, " ");
+
+// ページの文字（要素・節・枝の文字、枠の名前）は JSON の文字列として引用する（中の " や \ で引用の外に出られないように）。
+// JSON.stringify がそのまま残す U+2028・U+2029 と C1 制御文字も \u で書く。
+const quoted = (value: string) =>
+  JSON.stringify(value).replace(/[\u007f-\u009f\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+// ID（要素・グループ・矢印の接続先）もページのデータ。英数字と _ - だけならそのまま、ほかの文字を含めば引用する。
+const SAFE_ID = /^[A-Za-z0-9_-]+$/;
+const idText = (id: string) => (SAFE_ID.test(id) ? id : quoted(id));
 
 // 1 行・1 ブロックが予算を超えるときだけ安全に切る（絵文字の途中では切らない）。
 const clipToBudget = clipWithEllipsis;
@@ -149,19 +161,19 @@ function formatWhiteboardElement(element: RawElement, labels: readonly RawElemen
   const start = connector ? bindingTarget(element.startBinding) : null;
   const end = connector ? bindingTarget(element.endBinding) : null;
 
-  let line = `- ${element.type} (id: ${element.id})`;
+  let line = `- ${idText(element.type)} (id: ${idText(element.id)})`;
   // つながった矢印・線は両端の ID で場所がわかるので、位置を書かない。
   if (topLevel && !start && !end && hasPosition(element)) line += positionOf(boundsOf(element));
   line += attributesOf(element, labels);
-  if (groups.length) line += ` [${groups.length === 1 ? "group" : "groups"}: ${groups.join(", ")}]`;
+  if (groups.length) line += ` [${groups.length === 1 ? "group" : "groups"}: ${groups.map(idText).join(", ")}]`;
   if (card) line += ` [page link: ${card.kind} ${card.id}]`;
 
   if (connector) {
     if (start || end) {
-      line += `: ${start ?? "?"} ${arrowDirection(element)} ${end ?? "?"}`;
-      if (combinedText) line += ` "${combinedText}"`;
+      line += `: ${start ? idText(start) : "?"} ${arrowDirection(element)} ${end ? idText(end) : "?"}`;
+      if (combinedText) line += ` ${quoted(combinedText)}`;
     } else if (combinedText) {
-      line += `: "${combinedText}"`;
+      line += `: ${quoted(combinedText)}`;
     }
     return line;
   }
@@ -173,11 +185,11 @@ function formatWhiteboardElement(element: RawElement, labels: readonly RawElemen
     } else {
       line += ": [Image]";
     }
-    if (combinedText) line += ` "${combinedText}"`;
+    if (combinedText) line += ` ${quoted(combinedText)}`;
     return line;
   }
 
-  if (combinedText) line += `: "${combinedText}"`;
+  if (combinedText) line += `: ${quoted(combinedText)}`;
   return line;
 }
 
@@ -213,8 +225,8 @@ function clusterByDistance<T>(items: readonly T[], boxOf: (item: T) => Box, gap:
 type WhiteboardSection = {
   heading?: string;
   isFrame: boolean;
-  // 枠の節なら、その枠の ID と名前（省略したときに「名前 (id)」で知らせる）。
-  frame?: { id: string; name: string };
+  // 枠の節なら、その枠の ID と名前（名前が無ければ null。省略したときに「名前 (id)」で知らせる）。
+  frame?: { id: string; name: string | null };
   // 枠の外の要素の節（省略しても ID で読み直せない）。
   unframed?: boolean;
   lines: string[];
@@ -232,7 +244,7 @@ function readWhiteboardSegments(segments: CanvasSegment[], budget: number, focus
   const entries = segments
     .map((segment) => ({ id: segment.id, text: segmentText(segment) }))
     .filter((segment) => segment.text)
-    .map((segment) => ({ id: segment.id, line: `- (id: ${segment.id}) ${inlineLine(segment.text)}` }));
+    .map((segment) => ({ id: segment.id, line: `- (id: ${idText(segment.id)}) ${quoted(inlineLine(segment.text))}` }));
   if (!entries.length) return "";
   const fullLength = entries.reduce((sum, entry, index) => sum + entry.line.length + (index ? 1 : 0), 0);
   const focus = focusIdSet(focusIds);
@@ -268,14 +280,18 @@ function readWhiteboardSegments(segments: CanvasSegment[], budget: number, focus
   return out.join("\n");
 }
 
+// 枠の名前（引用した名前。名前が無ければ (unnamed)）。max を渡すと名前をその長さで切る。
+const frameLabel = (name: string | null, max?: number) =>
+  name === null ? "(unnamed)" : quoted(max === undefined ? name : clipToBudget(name, max));
+
 // 省略した枠を「名前 (id)」で並べる（room 文字に収まる分だけ。収まらない分は数だけ）。
-function omittedFramesLine(frames: readonly { id: string; name: string; partial: boolean }[], room: number): string {
+function omittedFramesLine(frames: readonly { id: string; name: string | null; partial: boolean }[], room: number): string {
   const label = "\nOmitted frames: ";
   if (!frames.length || room < label.length + 24) return "";
   let line = label;
   let listed = 0;
   for (const frame of frames) {
-    const item = `${listed ? "; " : ""}${clipToBudget(frame.name, 40)} (${frame.id})${frame.partial ? " [partly shown]" : ""}`;
+    const item = `${listed ? "; " : ""}${frameLabel(frame.name, 40)} (${idText(frame.id)})${frame.partial ? " [partly shown]" : ""}`;
     const moreReserve = listed + 1 < frames.length ? 18 : 0;
     if (line.length + item.length + moreReserve > room) break;
     line += item;
@@ -308,7 +324,7 @@ function renderWhiteboardSections(sections: WhiteboardSection[], budget: number)
     let omittedElements = 0;
     let omittedFrames = 0;
     let unframedOmitted = false;
-    const frames: { id: string; name: string; partial: boolean }[] = [];
+    const frames: { id: string; name: string | null; partial: boolean }[] = [];
     for (let s = sectionIdx; s < sections.length; s++) {
       const sec = sections[s];
       const from = s === sectionIdx ? lineIdx : 0;
@@ -434,11 +450,11 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
 
   const frames = live.filter((element) => element.type === "frame");
   const frameById = new Map(frames.map((frame) => [frame.id, frame]));
-  const frameNameOf = (frame: RawElement) => (typeof frame.name === "string" && frame.name.trim() ? inlineLine(frame.name) : "(unnamed)");
+  const frameNameOf = (frame: RawElement) => (typeof frame.name === "string" && frame.name.trim() ? inlineLine(frame.name) : null);
   const sectionOf = (element: RawElement) => (typeof element.frameId === "string" && frameById.has(element.frameId) ? element.frameId : null);
   const inFrame = (element: RawElement) => {
     const frameId = sectionOf(element);
-    return frameId ? ` [in frame: ${frameNameOf(frameById.get(frameId)!)} (${frameId})]` : "";
+    return frameId ? ` [in frame: ${frameLabel(frameNameOf(frameById.get(frameId)!))} (${idText(frameId)})]` : "";
   };
 
   // 思考マップの木。節と線は要素の行に出さず、根の枠（か枠の外）に目次として出す。
@@ -476,14 +492,14 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
       ...(element.locked === true ? ["locked"] : []),
       ...(typeof element.link === "string" && element.link.trim() ? ["link"] : []),
     ];
-    let line = `${indent}- ${node.parent ? "topic" : "mind map"} (id: ${node.id})${position}`;
+    let line = `${indent}- ${node.parent ? "topic" : "mind map"} (id: ${idText(node.id)})${position}`;
     if (attrs.length) line += ` [${attrs.join(", ")}]`;
     const text = topicText(node);
-    if (text) line += `: "${text}"`;
+    if (text) line += `: ${quoted(text)}`;
     const branch = branchLabel.get(node.id);
-    if (branch) line += ` (branch label: "${branch}")`;
+    if (branch) line += ` (branch label: ${quoted(branch)})`;
     const hidden = mindmapStashOutline(node.id, element.customData)
-      .map((item) => `${indent}${mindmapIndent(item.depth)}- hidden in collapsed branch: "${inlineLine(item.text)}"`);
+      .map((item) => `${indent}${mindmapIndent(item.depth)}- hidden in collapsed branch: ${quoted(inlineLine(item.text))}`);
     return [line, ...hidden];
   };
   const outlineLines = (tree: SceneTree, topLevel: boolean) => {
@@ -521,7 +537,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
       ...(pen ? [`${pen} pen stroke${pen === 1 ? "" : "s"}`] : []),
       ...(loose ? [`${loose} unconnected line${loose === 1 ? "" : "s"}`] : []),
     ];
-    return `- ${parts.join(" and ")}${position} (read_note with ids: ["${handle}"] lists their IDs)`;
+    return `- ${parts.join(" and ")}${position} (read_note with ids: [${quoted(handle)}] lists their IDs)`;
   };
   const strokeLines = (strokes: readonly RawElement[], frameId: string | null): string[] => {
     if (!strokes.length) return [];
@@ -581,7 +597,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
 
   const orderedFrames = inReadingOrder(frames.map((frame) => ({ box: boundsOf(frame), frame }))).map(({ frame }) => frame);
   const frameHeading = (frame: RawElement) =>
-    `## Frame: ${frameNameOf(frame)} (id: ${frame.id})${hasPosition(frame) ? positionOf(boundsOf(frame)) : ""}${frame.locked === true ? " [locked]" : ""}`;
+    `## Frame: ${frameLabel(frameNameOf(frame))} (id: ${idText(frame.id)})${hasPosition(frame) ? positionOf(boundsOf(frame)) : ""}${frame.locked === true ? " [locked]" : ""}`;
   const frameSection = (frame: RawElement, lines: string[]): WhiteboardSection => ({
     heading: frameHeading(frame),
     isFrame: true,
@@ -646,7 +662,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
     const rootId = rootOfNode.get(node.id)!;
     const root = trees.get(rootId)!.root;
     const [first, ...hidden] = topicLines(node, 0, "");
-    const where = node.parent ? ` [in mind map: "${clipToBudget(topicText(root), 60)}" (${rootId})]` : "";
+    const where = node.parent ? ` [in mind map: ${quoted(clipToBudget(topicText(root), 60))} (${idText(rootId)})]` : "";
     return [`${first}${where}${inFrame(root.element as unknown as RawElement)}`, ...hidden];
   };
   const focusedLines = (element: RawElement) => {
@@ -686,7 +702,7 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
           return lines;
         }),
         ...selectedTopics.flatMap(topicWithContext),
-        ...selectedEmptyFrames.map((frame) => `- frame (id: ${frame.id}): "${frameNameOf(frame)}" (empty)`),
+        ...selectedEmptyFrames.map((frame) => `- frame (id: ${idText(frame.id)}): ${frameLabel(frameNameOf(frame))} (empty)`),
       ],
     },
   ];
