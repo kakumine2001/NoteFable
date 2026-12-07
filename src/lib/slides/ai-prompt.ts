@@ -67,7 +67,7 @@ export function deckInstructions(type: SourceType, generateImages = false) {
 
 // 利用者が書いた短い文（聴衆の説明、大綱、補足指示）が区切りタグを作れないようにする。
 function neutralize(text: string) {
-  return text.replace(/<(\/?)(material|settings|outline|topic|conversation|user_instructions)\b/gi, "‹$1$2");
+  return text.replace(/<(\/?)(material|settings|outline|topic|conversation|user_instructions|instructions)(?![\w-])/gi, "‹$1$2");
 }
 
 function settingsBlock(options: SlidesOptions, type: SourceType, count: string, includeImageSetting = false) {

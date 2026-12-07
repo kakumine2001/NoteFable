@@ -108,7 +108,7 @@
 
 
 - **形状与上限**（`src/lib/slides/ai-wizard.ts`，画面和服务端共用，不依赖 prisma / DOM）：
-  - 来源 `source`：`{ type: "topic", topic }`（1–2,000 字符，`MAX_TOPIC_CHARS`，换行并成空格）、`{ type: "notes", pageIds, instructions? }`（1–5 篇，`MAX_MESSAGE_NOTES`；可选额外 `instructions` ≤ 2,000 字符，在提示词里置于 `<instructions>`，与 `<material>` 内的私有笔记严格隔离）、`{ type: "chat", sessionId }`。
+  - 来源 `source`：`{ type: "topic", topic }`（1–2,000 字符，`MAX_TOPIC_CHARS`，换行并成空格）、`{ type: "notes", pageIds, instructions? }`（1–5 篇，`MAX_MESSAGE_NOTES`；可选额外 `instructions` ≤ 2,000 字符，在提示词里置于 `<user_instructions>`，与 `<material>` 内的私有笔记严格隔离）、`{ type: "chat", sessionId }`。
   - 选项 `options`（省略的项取默认值，值不对返回 400）：`pageCount`（`"auto"` 或含封面的总页数 3–30）、`tone`（auto / professional / casual / academic / persuasive）、`audience`（一行，≤ 200）、`language`（`"auto"`＝跟随材料或主题，或 17 种界面语言代码）、`wording`（condense 精简 / keep 保留原文）、`theme`（8 个主题之一 + light / dark）、`generateImages`（布尔值，默认 `false`）。
   - 大纲 `outline`：`{ title, slides: [{ title, points }] }`，不含封面；1–29 页，标题 1–200，每页最多 12 条要点、每条 ≤ 500（空要点丢弃）。
 - **接口**（`runtime = "nodejs"`，`maxDuration = 300`，请求体 ≤ 1 MiB；`model` 经 `normalizeModel`）：
