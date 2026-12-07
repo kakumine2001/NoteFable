@@ -56,6 +56,10 @@ describe("AnswerImageGuard", () => {
     "![x](blob:https://notefable.app/1234)",
     "![x](/api/auth/apple/start)",
     "![x](/api/search?q=secret)",
+    // ( の中の改行や、スペース・タブ以外の空白（Markdown では宛先の一部になる）を挟んだものは、許す画像と見なさない。
+    "![x](/api/attachments/abc/image\n)",
+    "![x]( /api/attachments/abc/image)",
+    '![x](/api/attachments/abc/image "t")',
   ])("rewrites data, blob and other app routes: %s", (text) => {
     expect(streamed(text)).toEqual([text.slice(1)]);
   });
@@ -107,6 +111,10 @@ describe("AnswerImageGuard", () => {
     ["a long fence-like line closed by ``` later", "```" + "a".repeat(4093) + "```" + evil + "\n"],
     ["a long fence-like line with a backtick after ~~~", "```" + "a".repeat(4093) + "~~~" + evil + "`\n"],
     ["a long code span whose closing run grows later", "`" + "a".repeat(4094) + "```" + evil + "``"],
+    // ( の中で改行する許す画像は、流し方で結果を変えず（書き換える）、続きの行の ``` / ~~~ をコードブロックの開始と取り違えないこと。
+    ["``` after an allowed image broken before )", "![a](/api/attachments/x/image\n)```" + evil + "\n"],
+    ["~~~ after an allowed image broken before its URL", "![a](\n/api/attachments/x/image)~~~" + evil + "`\n"],
+    ["``` after an allowed image with its title on the next line", '![a](/api/attachments/x/image\n"t")```' + evil + "\n"],
   ])("rewrites images Markdown would draw next to unsure backticks: %s", (_name, text) => {
     // 守りがなければ、Markdown は外の画像を描く（攻撃として成り立つ入力であること）。
     expect(renderedImages(text).some((src) => src.includes("evil"))).toBe(true);

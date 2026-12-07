@@ -31,8 +31,9 @@ function couldBeAllowed(partial: string) {
 }
 
 // 1 行の完全なインライン画像 ![alt](url "title")。代替テキストや題に括弧・バッククォート・\・<・$ があるものは扱わない
-// （エスケープや HTML・数式で Markdown の区切りがずれうる。書き換える）。
-const INLINE_IMAGE = /^!\[[^[\]`\\<$\n]*\]\(\s*(?:<([^<>\n]*)>|([^\s()<>`]+))(?:\s+"[^"`\\<$\n]*")?\s*\)/;
+// （エスケープや HTML・数式で Markdown の区切りがずれうる。書き換える）。( の中の区切りはスペースとタブだけ認める
+// （改行をまたぐと、流し方で結果が変わり、続きの行の頭を取り違える。ほかの空白は Markdown では区切りにならない）。
+const INLINE_IMAGE = /^!\[[^[\]`\\<$\n]*\]\([ \t]*(?:<([^<>\n]*)>|([^\s()<>`]+))(?:[ \t]+"[^"`\\<$\n]*")?[ \t]*\)/;
 // 書きかけのインライン画像（代替テキストの途中、] のあと、URL の途中）。
 const PARTIAL_IMAGE = /^!\[[^[\]`\\<$\n]*(?:\](?:\(\s*<?([^\s>]*)[^\n]*)?)?$/;
 
@@ -138,8 +139,7 @@ export class AnswerImageGuard {
       for (const part of parts.slice(1)) {
         this.endLine();
         this.line = part;
-      }
-    };
+      }    };
     while (i < s.length) {
       if (this.fence) {
         // コードブロックの中は書き換えない。行の終わりで閉じたかを見る。
