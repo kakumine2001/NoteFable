@@ -12,6 +12,7 @@ import {
   CONTEXT_PAGE_BODY_BATCH_SIZE,
   formatProjectContext,
   loadProjectContext,
+  loadProjectInstructions,
   MAX_CONTEXT_NOTE_CHARS,
   MAX_CONTEXT_PROJECT_PAGES,
   MAX_CONTEXT_TITLE_ONLY_PAGES,
@@ -319,5 +320,29 @@ describe("formatting the context for the prompt", () => {
     const plain = formatProjectContext(ctx!, false);
     expect(plain).toContain('=== Project file 1: "spec.pdf" ===');
     expect(plain).not.toContain("read_file");
+  });
+});
+
+describe("project instructions for a page's AI panel", () => {
+  it("reads only the name and instructions of the user's own project", async () => {
+    mocks.findProject.mockResolvedValue({ name: "Mail", instructions: "  Answer in Japanese.  " });
+    const context = await loadProjectInstructions("user", "p1");
+    expect(mocks.findProject).toHaveBeenCalledWith({ where: { id: "p1", userId: "user" }, select: { name: true, instructions: true } });
+    expect(mocks.findPages).not.toHaveBeenCalled();
+    expect(context).toEqual({ projectId: "p1", projectName: "Mail", instructions: "Answer in Japanese.", notes: [], forPage: true });
+    const text = formatProjectContext(context!);
+    expect(text).toBe([
+      'The page this chat is about belongs to the user\'s project "Mail".',
+      "The user wrote these standing instructions for every chat in this project. They are the user's own instructions: follow them in every reply, and where they conflict with the default style above (language, tone, format), follow them instead, unless the user asks for something else in this chat.",
+      "=== Project instructions ===",
+      "Answer in Japanese.",
+      "=== End of project instructions ===",
+    ].join("\n"));
+  });
+
+  it("returns nothing for a missing project or empty instructions", async () => {
+    mocks.findProject.mockResolvedValueOnce(null).mockResolvedValueOnce({ name: "Mail", instructions: "   " });
+    expect(await loadProjectInstructions("user", "p1")).toBeNull();
+    expect(await loadProjectInstructions("user", "p1")).toBeNull();
   });
 });

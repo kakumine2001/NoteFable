@@ -10,7 +10,7 @@ vi.mock("@/lib/env", () => ({
   optionalEnv: envMock.optionalEnv,
 }));
 
-import { createImageApiEdit, createImageApiGeneration, findGeneratedImage } from "./image-generation";
+import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, ImageApiError, isRetryableImageError } from "./image-generation";
 
 describe("image-generation", () => {
   const fetchMock = vi.fn();
@@ -77,6 +77,19 @@ describe("image-generation", () => {
     await expect(createImageApiEdit("sketch", "1024x1024", "auto", [
       { filename: "sketch.png", mimeType: "image/png", buffer: Buffer.from("x") },
     ])).rejects.toThrow("OpenAI returned an HTML error page. Try again later.");
+  });
+
+  it("keeps the HTTP status and error code so callers resend only failures worth resending", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Blocked", code: "moderation_blocked" } }), { status: 400 }));
+    const blocked = await createImageApiGeneration("x", "1024x1024", "auto").catch((error: unknown) => error);
+    expect(blocked).toBeInstanceOf(ImageApiError);
+    expect(blocked).toMatchObject({ status: 400, code: "moderation_blocked", message: "Blocked" });
+    expect(isRetryableImageError(blocked)).toBe(false);
+    expect(isRetryableImageError(new ImageApiError("busy", 503))).toBe(true);
+    expect(isRetryableImageError(new ImageApiError("slow down", 429, "rate_limit_exceeded"))).toBe(true);
+    expect(isRetryableImageError(new ImageApiError("no credit", 429, "insufficient_quota"))).toBe(false);
+    // 通信の失敗や時間切れは送り直す。
+    expect(isRetryableImageError(new TypeError("fetch failed"))).toBe(true);
   });
 
   it("posts JSON to /images/generations for text-only generation", async () => {

@@ -10,7 +10,11 @@ vi.mock("@/lib/storage", () => ({
   readStoredImage: mocks.readStoredImage,
 }));
 
-import { buildHistoryInput, type HistoryMessage } from "./chat-history";
+import { buildHistoryInput, currentTurnNote, type HistoryHygiene, type HistoryMessage } from "./chat-history";
+import { buildAnthropicRequest } from "./anthropic-messages";
+import { SYSTEM_NOTE_PREFIX, type ProposalFact } from "./chat-turn-context";
+import { failureText } from "./failure-text";
+import { UPSTREAM_ERROR_SENTENCES } from "./upstream-fetch";
 
 function textAttachment(filename: string, extractedText: string) {
   return {
@@ -148,5 +152,149 @@ describe("buildHistoryInput", () => {
     const input = await buildHistoryInput([{ id: "user", role: "USER", content: "previous image", attachments: [imageAttachment("large.png", "images/large.png", 7 * 1024 * 1024)] }], true, 5 * 1024 * 1024, 120_000, 15 * 1024 * 1024, true);
     expect(mocks.prepareClaudeImage).toHaveBeenCalled();
     expect(JSON.stringify(input)).toContain("data:image/jpeg;base64,");
+  });
+});
+
+describe("history hygiene", () => {
+  const fact = (overrides: Partial<ProposalFact> = {}): ProposalFact => ({
+    id: "pr1", messageId: "a1", kind: "EDIT", pageKind: "note", title: "Biology", pageId: "page1",
+    status: "PENDING", stale: false, appliedPageId: null, ...overrides,
+  });
+  const user = (id: string, content: string): HistoryMessage => ({ id, role: "USER", content, attachments: [] });
+  const assistant = (id: string, content: string, extra: Partial<HistoryMessage> = {}): HistoryMessage => ({ id, role: "ASSISTANT", content, attachments: [], ...extra });
+  const failed = (partial: string, detail: string) => {
+    const errorText = failureText(detail);
+    const content = partial ? `${partial}\n\n${errorText}` : errorText;
+    return { content, failure: { offset: content.length - errorText.length, detail } };
+  };
+  const isDeepSeekModel = (model: string) => model.startsWith("deepseek");
+  // 新しい順に渡す（route.ts の問い合わせと同じ）。
+  const build = (oldestFirst: HistoryMessage[], hygiene: HistoryHygiene = {}) => buildHistoryInput([...oldestFirst].reverse(), false, undefined, undefined, undefined, false, false, { isDeepSeekModel, ...hygiene });
+  const texts = (content: unknown) => typeof content === "string" ? [content] : (content as { text: string }[]).map((part) => part.text);
+
+  it("treats a line-start <tool_result> as broken markup only in DeepSeek answers and only outside code fences", async () => {
+    const xml = "Here is the format:\n<tool_result>{}</tool_result>";
+    const fenced = "```xml\n<tool_result>{}</tool_result>\n```";
+    const input = await build([
+      user("u1", "q1"), assistant("a1", xml, { model: "gpt-6-luna" }),
+      user("u2", "q2"), assistant("a2", xml, { model: "deepseek-flash" }),
+      user("u3", "q3"), assistant("a3", fenced, { model: "deepseek-flash" }),
+      user("u4", "q4"), assistant("a4", xml, { model: null }),
+    ]);
+    expect(input.filter((item) => item.role === "assistant").map((item) => item.content)).toEqual([xml, fenced, xml]);
+  });
+
+  it("cuts the stored failure sentence and tells the next turn that the answer was interrupted", async () => {
+    const { content, failure } = failed("Half an answer", UPSTREAM_ERROR_SENTENCES.network);
+    const input = await build([user("u1", "q1"), assistant("a1", content, { failure }), user("u2", "go on")]);
+    expect(input[1]).toEqual({ role: "assistant", content: "Half an answer" });
+    expect(texts(input[2].content)).toEqual([
+      `${SYSTEM_NOTE_PREFIX} Your previous reply was interrupted before it finished.`,
+      "go on",
+    ]);
+    expect(JSON.stringify(input)).not.toContain("Request failed");
+  });
+
+  it("keeps text that only looks like a failure when the stored offset does not match", async () => {
+    const content = "Quote: Request failed: something";
+    const input = await build([user("u1", "q1"), assistant("a1", content, { failure: { offset: 0, detail: "something" } })]);
+    expect(input[1]).toEqual({ role: "assistant", content });
+  });
+
+  it("skips a failure-only answer and notes it after the message it answered", async () => {
+    const { content, failure } = failed("", UPSTREAM_ERROR_SENTENCES.server);
+    const input = await build([user("u1", "q1"), assistant("a1", content, { failure }), user("u2", "again")]);
+    expect(input.map((item) => item.role)).toEqual(["user", "user"]);
+    expect(texts(input[0].content)).toEqual(["q1", `${SYSTEM_NOTE_PREFIX} Your reply to this message failed before showing any text.`]);
+    expect(input[1].content).toBe("again");
+  });
+
+  it("leaves out a refused request together with the refusal, current and legacy", async () => {
+    const refusal = failed("Partial", UPSTREAM_ERROR_SENTENCES.refusal);
+    const legacy = failed("", "Claude response stopped: refusal. Please retry.");
+    const input = await build([
+      user("u1", "hello"), assistant("a1", "hi", { failure: null }),
+      user("u2", "bad request"), assistant("a2", refusal.content, { failure: refusal.failure }),
+      user("u3", "another bad one"), assistant("a3", legacy.content, { failure: legacy.failure }),
+      user("u4", "next"),
+    ]);
+    expect(input).toEqual([
+      { role: "user", content: "hello" },
+      { role: "assistant", content: "hi" },
+      { role: "user", content: "next" },
+    ]);
+  });
+
+  it("moves the note about earlier proposals past a refused request to the next message", async () => {
+    const refusal = failed("", UPSTREAM_ERROR_SENTENCES.refusal);
+    const proposals = new Map([["a1", [fact()]]]);
+    const rows = [user("u1", "edit"), assistant("a1", "Done.", { failure: null }), user("u2", "bad"), assistant("a2", refusal.content, { failure: refusal.failure })];
+    const input = await build([...rows, user("u3", "next")], { proposals });
+    expect(texts(input[2].content)[0]).toContain('an edit to the note "Biology" (noteId: page1)');
+    expect(texts(input[2].content)[1]).toBe("next");
+    // 今回の発言の前が断られた依頼なら、その前の回答の注記が今回の発言に付く。
+    expect(currentTurnNote([...rows].reverse(), { isDeepSeekModel, proposals })).toContain("(noteId: page1)");
+  });
+
+  it("replaces a blank image-mode answer with a note on the request", async () => {
+    const input = await build([
+      user("u1", "draw a cat"),
+      assistant("a1", "", { attachments: [imageAttachment("generated-image.png", "images/cat.png")] }),
+      user("u2", "make it blue"),
+    ]);
+    expect(input.map((item) => item.role)).toEqual(["user", "user"]);
+    expect(texts(input[0].content)[1]).toBe(`${SYSTEM_NOTE_PREFIX} Image mode answered this message with a generated image, which you cannot see.`);
+  });
+
+  it("describes a proposal-only answer by its fixed facts, never by its status", async () => {
+    const proposals = new Map([["a1", [fact(), fact({ id: "pr2", kind: "CREATE", pageKind: "whiteboard", title: "Plan", pageId: null })]]]);
+    const rows = [user("u1", "make changes"), assistant("a1", ""), user("u2", "thanks")];
+    const pending = await build(rows, { proposals });
+    expect(texts(pending[0].content)[1]).toBe(
+      `${SYSTEM_NOTE_PREFIX} Your reply to this message had no text and only made these proposals, shown to the user as cards: an edit to the note "Biology" (noteId: page1); a new whiteboard "Plan".`,
+    );
+    // 適用・破棄で状態が変わっても、履歴の文は変わらない（キャッシュを崩さない）。
+    const applied = await build(rows, { proposals: new Map([["a1", proposals.get("a1")!.map((item) => ({ ...item, status: "APPLIED" as const, stale: true }))]]) });
+    expect(applied).toEqual(pending);
+  });
+
+  it("adds a stable note about proposals to the message after an answer with text", async () => {
+    const proposals = new Map([["a1", [fact({ title: "x".repeat(200) })]]]);
+    const rows = [user("u1", "edit"), assistant("a1", "I proposed an edit."), user("u2", "ok")];
+    const input = await build(rows, { proposals });
+    expect(input[1]).toEqual({ role: "assistant", content: "I proposed an edit." });
+    const note = texts(input[2].content)[0];
+    expect(note).toBe(`${SYSTEM_NOTE_PREFIX} Your previous reply made this proposal, shown to the user as cards: an edit to the note "${"x".repeat(80)}" (noteId: page1).`);
+    expect(texts(input[2].content)[1]).toBe("ok");
+    // 今回の発言に付けた注記は、次の送信で履歴として送り直すときも同じ文になる。
+    expect(currentTurnNote([...rows.slice(0, 2)].reverse(), { isDeepSeekModel, proposals })).toBe(note);
+  });
+
+  it("gives the current turn a note only when the newest row is an answer with something to say", () => {
+    expect(currentTurnNote([user("u1", "q")])).toBeNull();
+    expect(currentTurnNote([assistant("a1", "plain"), user("u1", "q")])).toBeNull();
+    expect(currentTurnNote([assistant("a1", ""), user("u1", "q")])).toBeNull();
+    const { content, failure } = failed("part", UPSTREAM_ERROR_SENTENCES.timeout);
+    expect(currentTurnNote([assistant("a1", content, { failure }), user("u1", "q")])).toBe(`${SYSTEM_NOTE_PREFIX} Your previous reply was interrupted before it finished.`);
+  });
+
+  it("builds a Claude request after a stopped proposal-only answer", async () => {
+    const input = await build([user("u1", "edit"), assistant("a1", ""), user("u2", "and now?")], { proposals: new Map([["a1", [fact()]]]) });
+    const body = buildAnthropicRequest({ model: "claude-haiku-5-5", instructions: "x", effort: "low", input: [...input, { role: "user", content: "current" }] });
+    expect(body.messages.map((message) => message.role)).toEqual(["user", "user", "user"]);
+  });
+});
+
+describe("uploaded files in history", () => {
+  it("frames stored file text with markers and marks text cut by the history budget", async () => {
+    const input = await buildHistoryInput([
+      { id: "newer", role: "USER", content: "Newer", attachments: [textAttachment("a.txt", "a".repeat(100))] },
+      { id: "older", role: "USER", content: "Older", attachments: [textAttachment("b.txt", "b".repeat(100))] },
+    ], false, undefined, 150);
+    const older = (input[0].content as { text: string }[])[0].text;
+    const newer = (input[1].content as { text: string }[])[0].text;
+    expect(newer).toContain('=== Uploaded file 1: "a.txt" (text/plain) ===');
+    expect(newer).not.toContain("[truncated");
+    expect(older).toContain(`${"b".repeat(50)}\n[truncated: only the first 50 characters of this file are shown]\n=== End of uploaded file 1 ===`);
   });
 });
