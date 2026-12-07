@@ -834,8 +834,8 @@ describe("AI whiteboard layout: placing many units in a frame", () => {
       { op: "add_frame", ref: "f", text: "All" },
       { op: "set_frame", elementIds: ids, frameId: "f" },
     ], seq("big"));
-    // 以前は 10 秒を超えた（遅い CI でも余裕を持たせる）。
-    expect(performance.now() - started).toBeLessThan(5_000);
+    // 以前は 10 秒を超えた。手元では 1〜1.3 秒。並列実行の遅い CI でも落ちないよう上限は 8 秒にする。
+    expect(performance.now() - started).toBeLessThan(8_000);
     const frame = frameNamed(result.data, "All");
     expect(live(result.data).filter((el) => el.frameId === frame.id && el.type === "rectangle")).toHaveLength(2000);
     expectMembersInside(result.data);
