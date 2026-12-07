@@ -9,7 +9,7 @@ import { isTransientError } from "./transient-errors";
 type Behavior =
   | { at: "startup"; action: "drop" | "hang" }
   | { at: "startup"; action: "error"; code: string; message: string }
-  | { at: "query"; failAt?: number; action: "drop" | "hang" }
+  | { at: "query"; failAt?: number; action: "drop" | "hang" | "reset" }
   | { at: "query"; failAt?: number; action: "error"; code: string; message: string; fatal?: boolean };
 
 function packet(type: string, body: Buffer) {
@@ -59,6 +59,8 @@ async function fakePostgres(behavior: Behavior) {
         }
         if (behavior.action !== "error") {
           if (behavior.action === "drop") socket.destroy();
+          // RST で切る（相手側では ECONNRESET になる）。
+          if (behavior.action === "reset") socket.resetAndDestroy();
           return;
         }
         if (behavior.fatal) return void socket.end(errorResponse(behavior.code, behavior.message, "FATAL"));
@@ -146,6 +148,30 @@ describe("isTransientError with real Prisma 7 errors", () => {
     const unreachable = await thrownBy("unreachable", findUser);
     expect(unreachable).toMatchObject({ code: "P1001" });
     expect(isTransientError(unreachable)).toBe(true);
+  });
+
+  it("retries a reset connection in a raw query, a write conflict at commit and a broken batch transaction", async () => {
+    const reset = await thrownBy({ at: "query", failAt: 1, action: "reset" }, inTransaction(lockRow));
+    expect(reset).toMatchObject({ code: "P2010", meta: { driverAdapterError: { cause: { kind: "ConnectionClosed" } } } });
+    expect(isTransientError(reset)).toBe(true);
+    // COMMIT（BEGIN・行ロックの次の 3 件目）での直列化の失敗は、Prisma の型に包まれない DriverAdapterError のまま届く。
+    const commit = await thrownBy({ at: "query", failAt: 2, action: "error", code: "40001", message: "could not serialize access" }, inTransaction(lockRow));
+    expect(commit).toMatchObject({ name: "DriverAdapterError", cause: { kind: "TransactionWriteConflict" } });
+    expect(isTransientError(commit)).toBe(true);
+    const batch = await thrownBy({ at: "query", failAt: 1, action: "drop" }, (prisma) => prisma.$transaction([findUser(prisma), findUser(prisma)]));
+    expect(batch).toMatchObject({ message: "Client has encountered a connection error and is not queryable", clientVersion: expect.any(String) });
+    expect(isTransientError(batch)).toBe(true);
+  });
+
+  // 外側の例外が Prisma を通らないものでも、cause の Prisma の例外の文で一時的な失敗とみなさない（たどった先で緩めない）。
+  it("does not loosen message matching while following the cause chain", async () => {
+    const unique = await thrownBy({ at: "query", action: "error", code: "23505", message: "duplicate key value violates unique constraint \"User_pkey\"" }, findUser);
+    Object.assign(unique as Error, { message: "fetch failed: Connection terminated unexpectedly" });
+    expect(isTransientError(new Error("tool failed", { cause: unique }))).toBe(false);
+    const quoted = Object.assign(new Error("value 'fetch failed' is invalid"), { clientVersion: "7.8.0" });
+    expect(isTransientError(new Error("tool failed", { cause: quoted }))).toBe(false);
+    expect(isTransientError(Object.assign(new Error("Connection terminated unexpectedly"), { clientVersion: "7.8.0", cause: new Error("fetch failed") }))).toBe(true);
+    expect(isTransientError(Object.assign(new Error("query failed"), { clientVersion: "7.8.0", cause: new Error("fetch failed") }))).toBe(false);
   });
 
   // 失敗の文が利用者の値を引用していても、接続の失敗の言い回しだけでは一時的な失敗とみなさない。
