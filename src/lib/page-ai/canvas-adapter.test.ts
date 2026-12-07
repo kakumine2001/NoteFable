@@ -445,6 +445,21 @@ describe("readWhiteboard output limits and page data", () => {
     ];
     for (let budget = 1150; budget < 1350; budget++) emptyShownOrListed(readWhiteboard(board(last), budget));
   });
+
+  it("reads a sticky note's text size from the size the user chose, not the auto-shrunk size", () => {
+    // 付箋は入りきらない文字を自動で縮める（fontSize）。update_element と同じく baseFontSize で読む。
+    const text = readWhiteboard(board([
+      { id: "shrunk", type: "stickynote", ...box(0, 0) },
+      { id: "shrunk_t", type: "text", containerId: "shrunk", text: "Long", fontSize: 14, baseFontSize: 20 },
+      { id: "big", type: "stickynote", ...box(200, 0) },
+      { id: "big_t", type: "text", containerId: "big", text: "Big", fontSize: 20, baseFontSize: 28 },
+      { id: "plain", type: "stickynote", ...box(400, 0) },
+      { id: "plain_t", type: "text", containerId: "plain", text: "Plain", fontSize: 16 },
+    ]), MAX_READ_CHARS);
+    expect(text).toContain('- stickynote (id: shrunk) @0,0 100x100: "Long"');
+    expect(text).toContain('- stickynote (id: big) @200,0 100x100 [large text]: "Big"');
+    expect(text).toContain('- stickynote (id: plain) @400,0 100x100 [small text]: "Plain"');
+  });
 });
 
 describe("canvasTextAdapter slides read paging", () => {

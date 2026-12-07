@@ -100,7 +100,11 @@ function colorOf(element: RawElement): string | null {
 function textSizeOf(element: RawElement, labels: readonly RawElement[]): string | null {
   if (element.type === "arrow" || element.type === "line") return null;
   const source = element.type === "text" ? element : labels[0];
-  const preset = source ? fontSizePreset(source.fontSize) : null;
+  // 付箋は入りきらない文字を自動で縮めるので、update_element と同じく利用者が決めた大きさ（baseFontSize）で読む。
+  const chosen = element.type === "stickynote" && typeof source?.baseFontSize === "number" && Number.isFinite(source.baseFontSize)
+    ? source.baseFontSize
+    : source?.fontSize;
+  const preset = source ? fontSizePreset(chosen) : null;
   return preset && preset !== "medium" ? `${preset} text` : null;
 }
 
