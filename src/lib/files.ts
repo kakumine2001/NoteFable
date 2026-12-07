@@ -2,6 +2,7 @@ import { isSupportedImageMimeType } from "@/lib/image-types";
 import { MAX_UPLOAD_FILES, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES, MAX_MULTIPART_REQUEST_BYTES } from "@/lib/upload-limits";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { defangDelimiters } from "@/lib/context-markers";
+import { safeErrorFields } from "@/lib/harness-log";
 export { MAX_UPLOAD_FILES, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES, MAX_MULTIPART_REQUEST_BYTES } from "@/lib/upload-limits";
 
 export type PreparedAttachment = {
@@ -171,12 +172,13 @@ export async function prepareAttachments(files: File[], claudeImageMaxBytes?: nu
       if (owner) {
         // 記録のある画像は、ファイルと行を一緒に片付ける（消せなければ後片付けがやり直す）。
         const { discardStoredFiles } = await import("@/lib/stored-files");
-        await discardStoredFiles(savedImagePaths).catch((reason: unknown) => console.error("Failed to clean up uncommitted attachment images.", reason));
+        // 保存先のエラー文には保存場所（利用者 ID を含むパス）が入るので、ログには種類と位置だけを書く。
+        await discardStoredFiles(savedImagePaths).catch((reason: unknown) => console.error("Failed to clean up uncommitted attachment images.", safeErrorFields(reason)));
       } else {
         const { deleteStoredImage } = await import("@/lib/storage");
         const cleanup = await Promise.allSettled(savedImagePaths.map((storagePath) => deleteStoredImage(storagePath)));
         for (const result of cleanup) {
-          if (result.status === "rejected") console.error("Failed to clean up an uncommitted attachment image.", result.reason);
+          if (result.status === "rejected") console.error("Failed to clean up an uncommitted attachment image.", safeErrorFields(result.reason));
         }
       }
     }

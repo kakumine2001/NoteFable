@@ -13,9 +13,21 @@ export function logHarness(event: string, fields: Record<string, LogValue>, leve
 const MAX_DETAIL_CHARS = 240;
 const MAX_FRAMES = 3;
 
-// ログに書く短い説明。空白をまとめ、長さを切る。
+// エラー文の中の、利用者のデータかもしれない部分（引用された値・URL・メールアドレス）を伏せる。
+// JSON の解析エラーは入力の一部を引用し、検証や上流のエラーは値を引用することがある。
+// 閉じていない引用（切れた断片）も最後まで伏せる。単語の中のアポストロフィ（can't）は引用として扱わない。
+const QUOTED = /"(?:[^"\\]|\\.)*"?|(?<![\p{L}\p{N}])'(?:[^'\\]|\\.)*'?|`(?:[^`\\]|\\.)*`?|“[^”]*”?|(?<![\p{L}\p{N}])‘[^’]*’?|「[^」]*」?/gu;
+function scrubDetail(text: string) {
+  return text
+    .replace(/\b[a-z][a-z\d+.-]*:\/\/\S+/gi, "<url>")
+    .replace(/\bdata:[^\s,]*,\S*/gi, "<data>")
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<email>")
+    .replace(QUOTED, "<value>");
+}
+
+// ログに書く短い説明。私的かもしれない部分を伏せ、空白をまとめ、長さを切る。
 export function shortDetail(text: string | undefined | null) {
-  const compact = (text ?? "").replace(/\s+/g, " ").trim();
+  const compact = scrubDetail(text ?? "").replace(/\s+/g, " ").trim();
   if (!compact) return undefined;
   return compact.length > MAX_DETAIL_CHARS ? `${compact.slice(0, MAX_DETAIL_CHARS)}...` : compact;
 }
