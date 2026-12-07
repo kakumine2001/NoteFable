@@ -372,23 +372,66 @@ describe("OpenAI web search", () => {
     expect(JSON.parse(saved.activity).map((step: { id: string }) => step.id)).toEqual(["0-1:rs_2:0", "0-1:ws_2"]);
   });
 
-  it("does not save the failed try's reasoning when the reader leaves while the round waits to be sent again", async () => {
-    // 送り直しの合図は、送り直す前の待ちに入る前に出る。切断はその待ちの間に来る。
-    Object.assign(UPSTREAM_RETRY, { roundBackoffMs: 200 });
-    const abort = new AbortController();
-    mocks.fetch.mockImplementationOnce(async () => {
-      setTimeout(() => abort.abort(), 50);
-      return new Response([
+  // 1 回目の試行：推論を流してから失敗する。本文は閉じない（失敗のあとにループが読み取りを取り消す）。取り消されたら onCancel を呼ぶ。
+  const failingTry = (onCancel: () => void = () => {}) => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode([
         { type: "response.reasoning_summary_text.delta", item_id: "rs_1", summary_index: 0, delta: "First try" },
         { type: "error", error: { type: "server_error", message: "boom" } },
-      ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
-    });
+      ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")));
+    },
+    cancel: onCancel,
+  }));
+  const postLeaving = (signal: AbortSignal) => {
     const form = new FormData();
     form.set("message", "search it");
     form.set("model", "gpt-6-luna");
     form.set("sessionId", "existing");
     form.set("webSearch", "auto");
-    await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form, signal: abort.signal }))).text();
+    return POST(new Request("http://localhost/api/chat", { method: "POST", body: form, signal }));
+  };
+
+  it("does not save the failed try's reasoning when the reader leaves while the round waits to be sent again", async () => {
+    // 送り直しの合図は、送り直す前の待ちに入る前に出る。切断はその待ちの間に来る：失敗した試行の取り消しから、
+    // 待ちに入るまでは同じ流れ（タイマーをはさまない）なので、取り消しの直後のタイマーで切れば待ちの間になる。
+    Object.assign(UPSTREAM_RETRY, { roundBackoffMs: 60_000 });
+    const abort = new AbortController();
+    // ほかのテストが積んだ応答を使わない。2 回目の要求は来ないはず（来たら失敗させる）。
+    mocks.fetch.mockReset();
+    mocks.fetch.mockRejectedValue(new Error("unexpected second request"));
+    // 切る前にメモリを回収させる。request はテストの側で持たないので、ルートが回答の終わりまで request を持っていないと、
+    // Node の Request は回収されて request.signal へ切断を伝えなくなる（送り直しの待ちが続いて時間切れになる）。
+    const { setFlagsFromString } = await import("node:v8");
+    const { runInNewContext } = await import("node:vm");
+    setFlagsFromString("--expose-gc");
+    const collectGarbage = runInNewContext("gc") as () => void;
+    mocks.fetch.mockResolvedValueOnce(failingTry(() => {
+      setTimeout(async () => {
+        for (let i = 0; i < 3; i++) {
+          collectGarbage();
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        abort.abort();
+      }, 0);
+    }));
+    await (await postLeaving(abort.signal)).text();
+    expect(mocks.fetch).toHaveBeenCalledOnce();
+    const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
+    expect(saved.content).toBe("Request failed: The connection was closed before the answer finished.");
+    expect(JSON.parse(saved.activity).map((step: { id: string }) => step.id)).toEqual(["request-failure"]);
+  });
+
+  it("drops the failed try's reasoning even when the reader leaves before the route reads the discard", async () => {
+    // 送り直しを決めたログ（送り直しの合図の直前）で切る：合図は、止めたあとの読み残しとして届く。
+    Object.assign(UPSTREAM_RETRY, { roundBackoffMs: 60_000 });
+    const abort = new AbortController();
+    vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+      if (typeof line === "string" && line.includes('"evt":"upstream.error"') && line.includes('"retried":true')) abort.abort();
+    });
+    mocks.fetch.mockReset();
+    mocks.fetch.mockRejectedValue(new Error("unexpected second request"));
+    mocks.fetch.mockResolvedValueOnce(failingTry());
+    await (await postLeaving(abort.signal)).text();
     expect(mocks.fetch).toHaveBeenCalledOnce();
     const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
     expect(saved.content).toBe("Request failed: The connection was closed before the answer finished.");
@@ -1327,6 +1370,66 @@ describe("answer budget and failures in the chat route", () => {
       expect(assistantSaves()).toEqual([]);
       expect(mocks.refundUsage).toHaveBeenCalledOnce();
     } finally {
+      mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
+    }
+  });
+
+  it("does not bind or count a proposal that finishes only after the wait for it was cut off", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    mocks.fetch.mockResolvedValueOnce(toolRound([call("c1", "propose_note_create", { title: "New" })]));
+    // 保存の途中で打ち切られ、打ち切りの直後に保存が終わる提案のツール。
+    let running!: () => void;
+    const started = new Promise<void>((resolve) => { running = resolve; });
+    mocks.runPageTool.mockImplementationOnce((_name: string, _args: unknown, ctx: { signal: AbortSignal }) => {
+      running();
+      return new Promise((resolve) => { ctx.signal.addEventListener("abort", () => resolve(createdProposal), { once: true }); });
+    });
+    let finished = false;
+    const reading = post("gpt-6-luna").finally(() => { finished = true; });
+    await started;
+    try {
+      mocks.findStop.mockResolvedValue({ stopRequestedAt: new Date() });
+      await vi.advanceTimersByTimeAsync(1_000 + STOP_DRAIN_GRACE_MS + 500);
+      expect(finished).toBe(true);
+      const raw = await reading;
+      // 打ち切りのあとに終わった提案は、画面にも回答にも付かない。何も届かなかったので回数を戻し、何も保存しない。
+      expect(raw).not.toContain('"id":"pr1"');
+      expect(mocks.attachProposals).not.toHaveBeenCalled();
+      expect(assistantSaves()).toEqual([]);
+      expect(mocks.refundUsage).toHaveBeenCalledOnce();
+      const answerLine = vi.mocked(console.error).mock.calls.concat(vi.mocked(console.info).mock.calls)
+        .map(([line]) => String(line)).find((line) => line.includes('"evt":"chat.answer"'));
+      expect(JSON.parse(answerLine!)).toMatchObject({ outcome: "stopped", proposals: 0, drainCut: true });
+    } finally {
+      mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
+    }
+  });
+
+  it("keeps the deadline as the reason when a stop check already under way answers only after the deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const encoder = new TextEncoder();
+    let started!: () => void;
+    const upstreamStarted = new Promise<void>((resolve) => { started = resolve; });
+    // 停止の確認は期限まで答えが返らず、期限で止めた瞬間に「停止が押されていた」と返る。
+    let answerStopCheck: ((row: { stopRequestedAt: Date }) => void) | undefined;
+    mocks.findStop.mockImplementation(() => new Promise((resolve) => { answerStopCheck = resolve; }));
+    mocks.fetch.mockImplementationOnce(async (_url: string, options: { signal: AbortSignal }) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Partial" })}\n\n`));
+      options.signal.addEventListener("abort", () => {
+        answerStopCheck?.({ stopRequestedAt: new Date() });
+        controller.error(new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+      started();
+    } })));
+    try {
+      const reading = post("gpt-6-luna");
+      await upstreamStarted;
+      await vi.advanceTimersByTimeAsync(ANSWER_DEADLINE_MS);
+      expect(answerStopCheck).toBeDefined();
+      expect(await reading).toContain("This answer took too long and was stopped.");
+      expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toMatch(/^Partial\n\n.*This answer took too long/);
+    } finally {
+      mocks.findStop.mockReset();
       mocks.findStop.mockResolvedValue({ stopRequestedAt: null });
     }
   });
