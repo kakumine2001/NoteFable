@@ -92,7 +92,10 @@ vi.mock("@/lib/env", () => ({
   },
 }));
 
-vi.mock("@/lib/files", () => ({
+// 添付と履歴は、評価で使う関数だけを差し替え、ほかの公開物は本物のまま残す
+// （チャットのルートが新しい関数を読み込んでも、モックに無いせいで評価が全部落ちないように）。
+vi.mock("@/lib/files", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   AttachmentValidationError: class extends Error {},
   buildAttachmentPrompt: () => "",
   isImageFile: () => false,
@@ -101,7 +104,8 @@ vi.mock("@/lib/files", () => ({
   validateMultipartRequestSize: () => {},
 }));
 
-vi.mock("@/lib/chat-history", () => ({
+vi.mock("@/lib/chat-history", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   buildHistoryInput: async () => [],
 }));
 

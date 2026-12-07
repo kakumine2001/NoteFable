@@ -29,7 +29,7 @@ import { MAX_READ_CHARS } from "@/lib/page-ai/adapter";
 import { readSlides, readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { runPageTool } from "@/lib/page-ai/tools";
 import { applyPageEdits } from "@/lib/page-edit";
-import { applySlidesEdits } from "@/lib/slides/ai-edit";
+import { applySlidesEdits, SlidesEditError } from "@/lib/slides/ai-edit";
 import { applyWhiteboardEdits, buildStructuredWhiteboard } from "@/lib/whiteboard/ai-edit";
 import { GOLDEN_CASES } from "../cases";
 import {
@@ -1100,9 +1100,16 @@ describe("strengthened golden case negative probes", () => {
     const page = evalCase.pages[0];
 
     for (const badLayout of ["title", "section", "blank"] as const) {
-      const bad = applySlidesEdits(page.data as Parameters<typeof applySlidesEdits>[0], [
-        { op: "set_layout", slideId: "slide-2", layout: badLayout },
-      ]);
+      let bad: ReturnType<typeof applySlidesEdits>;
+      try {
+        bad = applySlidesEdits(page.data as Parameters<typeof applySlidesEdits>[0], [
+          { op: "set_layout", slideId: "slide-2", layout: badLayout },
+        ]);
+      } catch (error) {
+        // スライドの収まりを確かめるエンジンは、本文が収まらない版式をこの時点で拒む。それも「悪い版式は通らない」ことになる。
+        expect(error, `layout=${badLayout}`).toBeInstanceOf(SlidesEditError);
+        continue;
+      }
       const res = evaluateChecks({
         evalCase,
         httpStatus: 200,
