@@ -11,7 +11,7 @@ import { isRichDocEmpty, richDocText, type RichDoc } from "@/lib/slides/rich-tex
 import { slideTheme } from "@/lib/slides/themes";
 import { formulaDataOf } from "@/lib/whiteboard/formula";
 import { pageCardOf } from "@/lib/whiteboard/links";
-import { elementBounds, rowsOf, unionBoxes, type Box } from "@/lib/whiteboard/ai-layout";
+import { clusterBoxes, elementBounds, rowsOf, unionBoxes, type Box } from "@/lib/whiteboard/ai-layout";
 import { colorName, fontSizePreset, isPlainStroke } from "@/lib/whiteboard/ai-style";
 import { readMindmapTrees, type SceneElement, type SceneNode, type SceneTree } from "@/lib/whiteboard/mindmap/editing";
 import { MAX_MINDMAP_DEPTH, mindmapDataOf, mindmapIndent, mindmapStashOutline } from "@/lib/whiteboard/mindmap/model";
@@ -195,33 +195,16 @@ function formatWhiteboardElement(element: RawElement, labels: readonly RawElemen
   return line;
 }
 
-// 近くにある箱どうし（gap 以内）をまとめる。x の順に見て、横に離れたものは比べない。
+// 近くにある箱どうし（縦横とも gap 以内。ちょうど gap 離れたものも含む）をまとめる（かたまりは最初の要素の順、中も items の順）。
+// 格子で近くのものだけ比べる（AI の編集で手書きをまとめるのと同じ仕組み）。
 function clusterByDistance<T>(items: readonly T[], boxOf: (item: T) => Box, gap: number): T[][] {
-  const order = items.map((item, index) => ({ index, box: boxOf(item) })).sort((a, b) => a.box.x - b.box.x);
-  const parent = items.map((_, index) => index);
-  const find = (index: number): number => {
-    let cursor = index;
-    while (parent[cursor] !== cursor) {
-      parent[cursor] = parent[parent[cursor]];
-      cursor = parent[cursor];
-    }
-    return cursor;
+  const boxes = items.map(boxOf);
+  const near = (a: number, b: number) => {
+    const p = boxes[a];
+    const q = boxes[b];
+    return q.x <= p.x + p.width + gap && p.x <= q.x + q.width + gap && q.y <= p.y + p.height + gap && p.y <= q.y + q.height + gap;
   };
-  for (let a = 0; a < order.length; a++) {
-    const p = order[a].box;
-    for (let b = a + 1; b < order.length && order[b].box.x <= p.x + p.width + gap; b++) {
-      const q = order[b].box;
-      if (q.y <= p.y + p.height + gap && p.y <= q.y + q.height + gap) parent[find(order[a].index)] = find(order[b].index);
-    }
-  }
-  const groups = new Map<number, T[]>();
-  items.forEach((item, index) => {
-    const root = find(index);
-    const list = groups.get(root) ?? [];
-    list.push(item);
-    groups.set(root, list);
-  });
-  return [...groups.values()];
+  return clusterBoxes(boxes.map((_, index) => index), (index) => boxes[index], gap, near).map((group) => group.map((index) => items[index]));
 }
 
 type WhiteboardSection = {

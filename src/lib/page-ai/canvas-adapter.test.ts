@@ -273,6 +273,38 @@ describe("canvasTextAdapter whiteboard read geometry and grouping", () => {
     expect(strokeAsked).toContain("23 pen strokes");
   });
 
+  it("groups pen strokes exactly 80px apart into one drawing and strokes 81px apart into two", () => {
+    const pen = (id: string, x: number) => ({ id, type: "freedraw", x, y: 0, width: 20, height: 8, points: [[0, 0], [20, 8]], frameId: null });
+    // 左の 4 本の右端は 95。右の 4 本は、その右端からちょうど gap（80）か 81 離して置く。
+    const board = (gap: number) => [0, 1, 2, 3].flatMap((i) => [pen(`a${i}`, i * 25), pen(`b${i}`, 95 + gap + i * 25)]);
+    const touching = adapter.read(page("whiteboard", { data: { elements: board(80) } }));
+    expect(touching).toContain('- 8 pen strokes @0,0 270x10 (read_note with ids: ["a0"] lists their IDs)');
+    const apart = adapter.read(page("whiteboard", { data: { elements: board(81) } }));
+    expect(apart).toContain('- 4 pen strokes @0,0 100x10 (read_note with ids: ["a0"] lists their IDs)');
+    expect(apart).toContain('- 4 pen strokes @180,0 100x10 (read_note with ids: ["b0"] lists their IDs)');
+  });
+
+  it("groups a dense pen drawing in roughly linear time", () => {
+    // 1 か所に重なった手書き（どの線も横の範囲が重なる）。以前は線どうしを全部比べ、2 万本で 1 秒近くかかった。
+    const scribble = (n: number) => Array.from({ length: n }, (_, i) => ({
+      id: `s${i}`, type: "freedraw", x: (i * 7) % 400, y: (i * 13) % 400, width: 30, height: 30, points: [[0, 0], [30, 30]], frameId: null,
+    }));
+    const time = (n: number) => {
+      const data = { elements: scribble(n) };
+      const started = performance.now();
+      const text = readWhiteboard(page("whiteboard", { data }), MAX_READ_CHARS);
+      const elapsed = performance.now() - started;
+      expect(text).toContain(`- ${n} pen strokes @0,0 430x430`);
+      return elapsed;
+    };
+    time(1000);
+    const small = time(5000);
+    const large = time(20_000);
+    expect(large).toBeLessThan(3000);
+    // 4 倍の線で 10 倍以上かかるなら二乗に近い（小さい側が速すぎて比が暴れる場合は絶対値だけを見る）。
+    if (small > 20) expect(large / small).toBeLessThan(10);
+  });
+
   it("lists a whole stroke cluster when one of its strokes is asked for on a board too large to read whole", () => {
     const pen = (id: string, x: number, y: number, frameId: string | null = null) => ({ id, type: "freedraw", x, y, width: 20, height: 8, points: [[0, 0], [20, 8]], frameId });
     const cluster = Array.from({ length: 20 }, (_, i) => pen(`s${i}`, 5000 + (i % 5) * 30, 5000 + Math.floor(i / 5) * 20));

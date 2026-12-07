@@ -2,7 +2,7 @@ import { getStickyNoteLayout } from "@excalidraw/element";
 import { describe, expect, it, vi } from "vitest";
 import { ensureTextMetrics, FREE_TEXT_MAX_WIDTH } from "@/lib/whiteboard/ai-label";
 import { applyWhiteboardEdits, buildStructuredWhiteboard, elementBounds, WhiteboardEditError } from "@/lib/whiteboard/ai-edit";
-import { buildScopeIndex, buildUnitIndex, LayoutSession } from "@/lib/whiteboard/ai-layout";
+import { buildScopeIndex, buildUnitIndex, clusterBoxes, LayoutSession } from "@/lib/whiteboard/ai-layout";
 import { diagramToWhiteboard } from "@/lib/whiteboard/diagram";
 import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene";
 import { withServerDom } from "@/lib/whiteboard/server-dom";
@@ -574,6 +574,56 @@ describe("AI whiteboard layout: rigid units", () => {
       expect(byId(out, id).frameId, id).toBe("G");
     }
     expectMembersInside(out);
+  });
+
+  it("keeps a pen stroke longer than the clustering grid in one drawing with the strokes at its far end", () => {
+    // 20,000px の線（格子の升目 64 個を超える）と、その右端に重ねた短い線。
+    const long = { ...stroke("long", 0, 0, null), width: 20_000, height: 8, points: [[0, 0], [20_000, 8]] } as WhiteboardElement;
+    const elements = [long, stroke("tip", 19_990, 0, null), stroke("far", 30_000, 0, null)];
+    const index = buildUnitIndex(elements);
+    expect([...index.unitOf("tip")!.ids].sort()).toEqual(["long", "tip"]);
+    expect([...index.unitOf("far")!.ids]).toEqual(["far"]);
+  });
+
+  it("clusters boxes exactly like comparing every pair", () => {
+    // 決まった乱数（毎回同じ盤面）。小さな箱・ちょうど gap 離れた箱・格子より大きな箱・負の座標を混ぜる。
+    let state = 12345;
+    const random = () => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return state / 2147483648;
+    };
+    const gap = 24;
+    const strict = (p: Box, q: Box) => p.x < q.x + q.width + gap && q.x < p.x + p.width + gap && p.y < q.y + q.height + gap && q.y < p.y + p.height + gap;
+    const inclusive = (p: Box, q: Box) => p.x <= q.x + q.width + gap && q.x <= p.x + p.width + gap && p.y <= q.y + q.height + gap && q.y <= p.y + p.height + gap;
+    const bruteForce = (boxes: readonly Box[], linked: (p: Box, q: Box) => boolean) => {
+      const parent = boxes.map((_, i) => i);
+      const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (linked(boxes[i], boxes[j])) parent[find(i)] = find(j);
+      const groups = new Map<number, number[]>();
+      boxes.forEach((_, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), i]));
+      return [...groups.values()];
+    };
+    for (let round = 0; round < 60; round++) {
+      const boxes: Box[] = [];
+      const spread = round % 3 === 0 ? 600 : round % 3 === 1 ? 6000 : 40_000;
+      for (let i = 0; i < 150; i++) {
+        const kind = random();
+        const x = Math.round((random() - 0.3) * spread);
+        const y = Math.round((random() - 0.3) * spread);
+        if (kind < 0.05) boxes.push({ x, y, width: 17_000 + Math.round(random() * 9000), height: Math.round(random() * 40) });
+        else if (kind < 0.25 && boxes.length) {
+          // 前の箱からちょうど gap だけ右（または下）に離れた箱。
+          const prev = boxes[Math.floor(random() * boxes.length)];
+          boxes.push(random() < 0.5
+            ? { x: prev.x + prev.width + gap, y: prev.y, width: 30, height: 8 }
+            : { x: prev.x, y: prev.y + prev.height + gap, width: 30, height: 8 });
+        } else boxes.push({ x, y, width: Math.round(random() * 80), height: Math.round(random() * 80) });
+      }
+      for (const linked of [strict, inclusive]) {
+        const got = clusterBoxes(boxes, (box) => box, gap, linked);
+        expect(got, `round ${round}`).toEqual(bruteForce(boxes, linked));
+      }
+    }
   });
 
   it("moves a frame with the labels of its members, and a stale label only with its own shape", () => {

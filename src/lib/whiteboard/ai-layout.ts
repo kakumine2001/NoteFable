@@ -487,10 +487,21 @@ export function boxOfIds(elements: readonly WhiteboardElement[], ids: Iterable<s
 }
 
 // 手書きと画像をつないだかたまり（ID の並び、items の順）。手書きどうしは gap まで近ければ、手書きと画像は重なっていれば
-// つなぐ（画像どうしはつながない。同じ画像に重なる手書きは、離れていても画像を通して 1 つになる）。格子で近くのものだけ比べる。
-// 升目ごとに、同じかたまりと分かったものをまとめて持ち、新しいものと同じかたまりのまとまりは比べず、ほかのまとまりも
-// 1 つつながれば残りは比べない（密な手書きで、升目の中を毎回全部比べない）。
+// つなぐ（画像どうしはつながない。同じ画像に重なる手書きは、離れていても画像を通して 1 つになる）。
 function clusterItems(items: readonly { id: string; box: Box; image: boolean }[], gap: number): string[][] {
+  const linked = (a: (typeof items)[number], b: (typeof items)[number]) =>
+    a.image ? !b.image && intersects(a.box, b.box) : b.image ? intersects(a.box, b.box) : boxesOverlap(a.box, b.box, gap);
+  return clusterBoxes(items, (item) => item.box, gap, linked).map((group) => group.map((i) => items[i].id));
+}
+
+const CLUSTER_CELL = 256;
+const CLUSTER_MAX_CELLS = 64;
+
+// linked でつながるものをまとめたかたまり（items の添字。かたまりは最初の要素の順、中も items の順）。linked は対称で、
+// 箱どうしが reach より離れていれば必ず false であること。格子で近くのものだけ比べる。升目ごとに、同じかたまりと分かったものを
+// まとめて持ち、新しいものと同じかたまりのまとまりは比べず、ほかのまとまりも 1 つつながれば残りは比べない（密な手書きで、
+// 升目の中を毎回全部比べない）。縦か横に升目 64 個を超える大きな箱（と数でない箱）は格子に入れず、ほかのすべてと比べる。
+export function clusterBoxes<T>(items: readonly T[], boxOf: (item: T) => Box, reach: number, linked: (a: T, b: T) => boolean): number[][] {
   const parent = items.map((_, i) => i);
   const find = (i: number): number => {
     while (parent[i] !== i) {
@@ -499,16 +510,18 @@ function clusterItems(items: readonly { id: string; box: Box; image: boolean }[]
     }
     return i;
   };
-  const linked = (a: (typeof items)[number], b: (typeof items)[number]) =>
-    a.image ? !b.image && intersects(a.box, b.box) : b.image ? intersects(a.box, b.box) : boxesOverlap(a.box, b.box, gap);
-  const CELL = 256;
   const grid = new Map<string, number[][]>();
+  const large: number[] = [];
   items.forEach((item, i) => {
-    const b = item.box;
-    const x0 = Math.floor((b.x - gap) / CELL);
-    const y0 = Math.floor((b.y - gap) / CELL);
-    const x1 = Math.min(x0 + 63, Math.floor((b.x + b.width + gap) / CELL));
-    const y1 = Math.min(y0 + 63, Math.floor((b.y + b.height + gap) / CELL));
+    const b = boxOf(item);
+    const x0 = Math.floor((b.x - reach) / CLUSTER_CELL);
+    const y0 = Math.floor((b.y - reach) / CLUSTER_CELL);
+    const x1 = Math.floor((b.x + b.width + reach) / CLUSTER_CELL);
+    const y1 = Math.floor((b.y + b.height + reach) / CLUSTER_CELL);
+    if (!(x1 - x0 < CLUSTER_MAX_CELLS && y1 - y0 < CLUSTER_MAX_CELLS)) {
+      large.push(i);
+      return;
+    }
     for (let cx = x0; cx <= x1; cx++) {
       for (let cy = y0; cy <= y1; cy++) {
         const cell = `${cx},${cy}`;
@@ -550,12 +563,17 @@ function clusterItems(items: readonly { id: string; box: Box; image: boolean }[]
       }
     }
   });
-  const groups = new Map<number, string[]>();
-  items.forEach((item, i) => {
+  for (const i of large) {
+    for (let j = 0; j < items.length; j++) {
+      if (j !== i && find(i) !== find(j) && linked(items[i], items[j])) parent[find(i)] = find(j);
+    }
+  }
+  const groups = new Map<number, number[]>();
+  items.forEach((_, i) => {
     const root = find(i);
     const list = groups.get(root);
-    if (list) list.push(item.id);
-    else groups.set(root, [item.id]);
+    if (list) list.push(i);
+    else groups.set(root, [i]);
   });
   return [...groups.values()];
 }
