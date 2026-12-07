@@ -460,6 +460,35 @@ describe("readWhiteboard output limits and page data", () => {
     expect(text).toContain('- stickynote (id: big) @200,0 100x100 [large text]: "Big"');
     expect(text).toContain('- stickynote (id: plain) @400,0 100x100 [small text]: "Plain"');
   });
+
+  it("indents every live mind-map level up to 10 and keeps hidden branches deeper than their collapsed topic", () => {
+    // 根 L0 から L{levels} までの 1 本の枝。collapsed を渡すと最後の節を畳み、その下に預かった文字を持たせる。
+    const chain = (levels: number, stash?: Record<string, unknown>[]) => Array.from({ length: levels + 1 }, (_, depth) => {
+      const id = `L${depth}`;
+      const mark = { v: 1, role: "node", tree: "L0", parent: depth ? `L${depth - 1}` : null, order: 0, ...(stash && depth === levels ? { collapsed: true, stash } : {}) };
+      return [
+        { id, type: "rectangle", ...box(depth * 150, 0, 100, 40), customData: { notefableMindmap: mark } },
+        { id: `${id}_t`, type: "text", containerId: id, text: id, originalText: id },
+      ];
+    }).flat();
+    const indentOf = (text: string, needle: string) => {
+      const line = text.split("\n").find((item) => item.includes(needle));
+      expect(line).toBeDefined();
+      return line!.indexOf("- ");
+    };
+
+    const live = readWhiteboard(board(chain(10)), MAX_READ_CHARS);
+    for (let depth = 0; depth <= 10; depth++) expect(indentOf(live, `(id: L${depth})`)).toBe(depth * 2);
+
+    const hiddenNode = (id: string, parent: string, label: string) => [
+      { id, type: "rectangle", customData: { notefableMindmap: { v: 1, role: "node", tree: "L0", parent, order: 0 } } },
+      { id: `${id}_t`, type: "text", containerId: id, text: label, originalText: label },
+    ];
+    const collapsed = readWhiteboard(board(chain(8, [...hiddenNode("H1", "L8", "Hidden child"), ...hiddenNode("H2", "H1", "Hidden grandchild")])), MAX_READ_CHARS);
+    expect(indentOf(collapsed, "(id: L8)")).toBe(16);
+    expect(indentOf(collapsed, '"Hidden child"')).toBe(18);
+    expect(indentOf(collapsed, '"Hidden grandchild"')).toBe(20);
+  });
 });
 
 describe("canvasTextAdapter slides read paging", () => {

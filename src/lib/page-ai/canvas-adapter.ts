@@ -14,7 +14,7 @@ import { pageCardOf } from "@/lib/whiteboard/links";
 import { elementBounds, rowsOf, unionBoxes, type Box } from "@/lib/whiteboard/ai-layout";
 import { colorName, fontSizePreset, isPlainStroke } from "@/lib/whiteboard/ai-style";
 import { readMindmapTrees, type SceneElement, type SceneNode, type SceneTree } from "@/lib/whiteboard/mindmap/editing";
-import { mindmapDataOf, mindmapIndent, mindmapStashOutline } from "@/lib/whiteboard/mindmap/model";
+import { MAX_MINDMAP_DEPTH, mindmapDataOf, mindmapIndent, mindmapStashOutline } from "@/lib/whiteboard/mindmap/model";
 import type { WhiteboardElement } from "@/lib/whiteboard/scene";
 
 // ホワイトボード・スライドのアダプター（構造化して読む）。編集（edit / create）と予覧（preview）は #153・#150 の後続 PR で足す。
@@ -467,21 +467,23 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
   const treeBox = (tree: SceneTree) => unionBoxes([...tree.nodes.values()].map((node) => boundsOf(node.element as unknown as RawElement)))!;
   const topicText = (node: SceneNode) => textOf(node.element as unknown as RawElement, labels(node.id));
   // 節の行（depth は字下げ）と、畳んでいれば隠れている文字の行。根の行は「mind map」、ほかは「topic」。
+  // 白板の上の節は思考マップの深さの上限（10 段）まで字下げし、隠れた文字はいつも畳んだ節より深く（その下に最大 8 段）字下げする。
   const topicLines = (node: SceneNode, depth: number, position: string) => {
+    const indent = "  ".repeat(Math.min(depth, MAX_MINDMAP_DEPTH));
     const element = node.element as unknown as RawElement;
     const attrs = [
       ...(node.data.collapsed ? ["collapsed"] : []),
       ...(element.locked === true ? ["locked"] : []),
       ...(typeof element.link === "string" && element.link.trim() ? ["link"] : []),
     ];
-    let line = `${mindmapIndent(depth)}- ${node.parent ? "topic" : "mind map"} (id: ${node.id})${position}`;
+    let line = `${indent}- ${node.parent ? "topic" : "mind map"} (id: ${node.id})${position}`;
     if (attrs.length) line += ` [${attrs.join(", ")}]`;
     const text = topicText(node);
     if (text) line += `: "${text}"`;
     const branch = branchLabel.get(node.id);
     if (branch) line += ` (branch label: "${branch}")`;
     const hidden = mindmapStashOutline(node.id, element.customData)
-      .map((item) => `${mindmapIndent(depth + item.depth)}- hidden in collapsed branch: "${inlineLine(item.text)}"`);
+      .map((item) => `${indent}${mindmapIndent(item.depth)}- hidden in collapsed branch: "${inlineLine(item.text)}"`);
     return [line, ...hidden];
   };
   const outlineLines = (tree: SceneTree, topLevel: boolean) => {
