@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { noteApiError } from "@/lib/note-api";
-import { MAX_REVISIONS_PER_NOTE, REVISION_SUMMARY_SELECT, toRevisionSummary } from "@/lib/note-revisions";
+import { MAX_LISTED_REVISIONS, REVISION_SUMMARY_SELECT, toRevisionSummary } from "@/lib/note-revisions";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
 
@@ -15,7 +15,7 @@ export async function GET(_request: Request, context: Context) {
     const [note, rows] = await Promise.all([
       prisma.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: { id: true } }),
       prisma.noteRevision.findMany({
-        where: { noteId: pageId, userId: user.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: MAX_REVISIONS_PER_NOTE, select: REVISION_SUMMARY_SELECT,
+        where: { noteId: pageId, userId: user.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: MAX_LISTED_REVISIONS, select: REVISION_SUMMARY_SELECT,
       }),
     ]);
     if (!note) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });

@@ -28,6 +28,7 @@ const NULL_OP = {
   themeId: null,
   themeMode: null,
   slideLayouts: null,
+  imagePrompt: null,
 };
 
 // OpenAI / DeepSeek strict: true requires every object schema to set additionalProperties: false and list every property in required.
@@ -58,6 +59,10 @@ describe("slidesAdapter", () => {
 
     assertStrictSchema(slidesAdapter.create!.tool.parameters);
     assertStrictSchema(slidesAdapter.edit!.tool.parameters);
+  });
+
+  it("names both inline and display math in the create tool description", () => {
+    expect(slidesAdapter.create!.tool.description).toContain("LaTeX math $...$ / $$...$$");
   });
 
   it("proposes creating a slide deck with theme, slides, icon, and parentId, and rejects bad inputs", async () => {
@@ -155,5 +160,66 @@ describe("slidesAdapter", () => {
         operations: [{ ...NULL_OP, op: "update_slide", slideId: "nonexistent", title: "X" }],
       }),
     ).rejects.toThrow(AdapterError);
+
+    // ログのために、何番目の操作で断ったかと種類を持つ（モデルへの文には出さない）。
+    const rejected = await slidesAdapter.edit!.propose(ctx, page, {
+      noteId: "deck1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "update_slide", slideId: slides[1].id, title: "Fine" }, { ...NULL_OP, op: "update_slide", slideId: "nonexistent", title: "X" }],
+    }).catch((error: unknown) => error);
+    expect(rejected).toBeInstanceOf(AdapterError);
+    expect((rejected as AdapterError).meta).toEqual({ code: "slides_edit", opIndex: 1, counts: { slides: 2 } });
+    // モデルへの文は、直す操作の位置と対象のスライドから始まる。
+    expect((rejected as AdapterError).message).toMatch(/^operations\[1\] \(update_slide nonexistent\): Slide "nonexistent" was not found/);
+  });
+
+  it("rejects another user's note file in a proposal instead of saving an un-applicable card", async () => {
+    const other = "/api/pages/files?key=note-files%2Fu2%2F123e4567-e89b-12d3-a456-426614174000.png&name=x.png";
+    const created = await slidesAdapter.create!.propose(ctx, {
+      title: "Deck", icon: null, parentId: null, theme: { themeId: null, mode: null },
+      slides: [{ title: "A", body: `![x](${other})`, notes: null, layout: null, section: null, imagePrompt: null }],
+    }).catch((error: unknown) => error);
+    expect(created).toBeInstanceOf(AdapterError);
+    expect((created as AdapterError).meta).toMatchObject({ code: "validation" });
+
+    const own = await slidesAdapter.create!.propose(ctx, {
+      title: "Deck", icon: null, parentId: null, theme: { themeId: null, mode: null },
+      slides: [{ title: "A", body: "Hello", notes: null, layout: null, section: null, imagePrompt: null }],
+    });
+    const slideId = (own.proposed.data as { slides: { id: string }[] }).slides[0].id;
+    const page: AdapterPage = { id: "deck1", kind: "slides", title: "Deck", icon: null, version: 1, updatedAt, blocks: [], data: own.proposed.data };
+    const edited = await slidesAdapter.edit!.propose(ctx, page, {
+      noteId: "deck1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "update_slide", slideId, body: `Hello\n\n![x](${other})` }],
+    }).catch((error: unknown) => error);
+    expect(edited).toBeInstanceOf(AdapterError);
+    expect((edited as AdapterError).meta).toMatchObject({ code: "validation" });
+  });
+
+  it("returns a structural summary: new slide IDs with refs, final count and continuation warnings", async () => {
+    const created = await slidesAdapter.create!.propose(ctx, {
+      title: "Pitch", icon: null, parentId: null, theme: { themeId: "simple", mode: "light" },
+      slides: [
+        { title: "Pitch", body: "Seed Round", notes: null, layout: "title", section: null },
+        { title: "Problem", body: "- Slow workflows", notes: null, layout: "bullets", section: null },
+      ],
+    });
+    expect(created.summary).toEqual({ slides: 2 });
+    const slides = (created.proposed.data as { slides: { id: string }[] }).slides;
+    const page: AdapterPage = { id: "deck1", kind: "slides", title: "Pitch", icon: null, version: 1, updatedAt, blocks: [], data: created.proposed.data };
+    const longBody = Array.from({ length: 16 }, (_, i) => `- Point ${i + 1} with enough words to take a full line`).join("\n");
+    const edited = await slidesAdapter.edit!.propose(ctx, page, {
+      noteId: "deck1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, op: "update_slide", slideId: slides[1].id, body: longBody },
+        { ...NULL_OP, op: "add_slide", afterSlideId: slides[0].id, title: "Agenda", body: "- One", ref: "agenda" },
+        { ...NULL_OP, op: "delete_slides", slideIds: [slides[0].id] },
+      ],
+    });
+    const summary = edited.summary as { slides: number; created: { id: string; slide: number; title: string; ref?: string }[]; deleted: number; warnings: string[] };
+    expect(summary.deleted).toBe(1);
+    expect(summary.created[0]).toMatchObject({ slide: 1, title: "Agenda", ref: "agenda" });
+    expect(summary.created.length).toBeGreaterThan(1);
+    expect(summary.slides).toBe(1 + 1 + summary.created.length - 1);
+    expect(summary.warnings).toEqual([expect.stringContaining(`The body of slide ${slides[1].id} did not fit`)]);
   });
 });

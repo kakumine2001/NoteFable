@@ -10,6 +10,7 @@ vi.mock("@/lib/prisma", () => {
   const tx = { notePage, noteRevision, $executeRaw: mocks.raw, $executeRawUnsafe: vi.fn() };
   return { databaseSchema: "notefable", prisma: { notePage, noteRevision, $transaction: async (fn: (tx: unknown) => unknown) => fn(tx) } };
 });
+import { AI_PROTECTED_RUNS, MAX_LISTED_REVISIONS, MAX_REVISIONS_PER_NOTE } from "@/lib/note-revisions";
 import { GET as listRevisions } from "./route";
 import { GET as readRevision } from "./[revisionId]/route";
 import { POST as restore } from "./[revisionId]/restore/route";
@@ -39,6 +40,9 @@ describe("GET /api/pages/:id/revisions", () => {
     expect(query.where).toEqual({ noteId: "n1", userId: "mine" });
     expect(query.orderBy).toEqual([{ createdAt: "desc" }, { id: "desc" }]);
     expect(query.select).toEqual({ id: true, reason: true, title: true, version: true, createdAt: true });
+    // 上限（自動 30 + AI 編集・復元 20）の外に残した回答の前の状態も一覧から落とさない。
+    expect(query.take).toBe(MAX_LISTED_REVISIONS);
+    expect(query.take).toBeGreaterThan(MAX_REVISIONS_PER_NOTE + AI_PROTECTED_RUNS);
   });
 
   it("answers 404 for another user's note and for a trashed note", async () => {

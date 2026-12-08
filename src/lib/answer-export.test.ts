@@ -7,9 +7,11 @@ import {
   answerToNoteContent,
   conversationToMarkdownFile,
   isStoredMessageId,
+  prepareNoteMarkdown,
   type AnswerSource,
 } from "./answer-export";
 import { MAX_NOTE_BYTES, validateNoteContent } from "./note-document";
+import { markdownToBlocks } from "./note-markdown";
 
 const source: AnswerSource = {
   conversationTitle: "Weekly sync",
@@ -253,6 +255,25 @@ describe("answerToNoteContent", () => {
     expect(table.rows[3].cells[0].content[0]).toMatchObject({ text: "Bold", styles: { bold: true } });
   });
 
+  it("ends a table at a code fence line even when the fence's info string has a |, and opens fences that end in a line separator", () => {
+    for (const fence of ["~~~ a | b", "```js | ts"]) {
+      const result = build(["| A | B |", "| --- | --- |", "| 1 | 2 |", fence, "code", fence.slice(0, 3), "", "After"].join("\n"));
+      expectValid(result);
+      // 後ろの区切り線と段落は、回答の出典の行。
+      expect(result.blocks.map((block) => block.type), fence).toEqual(["table", "codeBlock", "paragraph", "divider", "paragraph"]);
+      expect(textOf(result.blocks[2]), fence).toBe("After");
+      expect(textOf(result.blocks[1]), fence).toBe("code");
+      expect((result.blocks[0].content as unknown as { rows: unknown[] }).rows, fence).toHaveLength(2);
+    }
+    for (const separator of [" ", " "]) {
+      const result = build([`\`\`\`js${separator}`, "const a = 1;", "```", "", "After"].join("\n"));
+      expectValid(result);
+      expect(result.blocks.map((block) => block.type)).toEqual(["codeBlock", "paragraph", "divider", "paragraph"]);
+      expect(textOf(result.blocks[0])).toBe("const a = 1;");
+      expect(textOf(result.blocks[1])).toBe("After");
+    }
+  });
+
   it("keeps a very wide table as a table", () => {
     const wide = Array.from({ length: 60 }, (_, index) => `c${index}`);
     const result = build([`| ${wide.join(" | ")} |`, `| ${wide.map(() => "---").join(" | ")} |`, `| ${wide.join(" | ")} |`].join("\n"));
@@ -494,5 +515,81 @@ describe("answerToNoteContent", () => {
     expect(edgeCases.blocks[1].content).toEqual([{ type: "mathInline", props: { latex: "\\verb|a`b`|" } }]);
     expect(edgeCases.blocks[2].type).toBe("mathBlock");
     expect(edgeCases.blocks[2].props).toEqual({ latex: "x+1" });
+  });
+
+  it("prevents dropImages from creating new code fences or multi-line math blocks in prose and oversized table fallbacks", () => {
+    const parseDropped = (markdown: string) => markdownToBlocks(prepareNoteMarkdown(markdown, { dropImages: true, listFences: true })) as Node[];
+
+    // 行内の外部画像を落として残った ```・```js・$$・> $$ が、新しいコード囲みや複数行数式ブロックにならない。
+    const fence = parseDropped("![ext](https://example.com/a.png)```\nAfter");
+    expect(fence.map((b) => b.type)).toEqual(["paragraph", "paragraph"]);
+    expect(fence.map(textOf)).toEqual(["```", "After"]);
+
+    const langFence = parseDropped("![ext](https://example.com/a.png) ```js\nAfter\n```");
+    expect(langFence.slice(0, 2).map((b) => b.type)).toEqual(["paragraph", "paragraph"]);
+    expect(langFence.slice(0, 2).map(textOf)).toEqual(["```js", "After"]);
+
+    const displayMath = parseDropped("![ext](https://example.com/a.png)$$\n\nAfter\n$$");
+    expect(displayMath.map((b) => b.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    expect(displayMath.map(textOf)).toEqual(["$$", "After", "$$"]);
+
+    // 後ろに文字や数字前の $ が続くときも、先頭の $$ を両方退避して数式ブロックにも行内数式にもしない。
+    const withExpr = parseDropped("![ext](https://example.com/a.png)$$x = 1\n\nAfter\n$$");
+    expect(withExpr.map((b) => b.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    expect(withExpr.map(textOf)).toEqual(["$$x = 1", "After", "$$"]);
+
+    const trailingDollar = parseDropped("![ext](https://example.com/a.png)$$x$1\n\nAfter\n$$");
+    expect(trailingDollar.map((b) => b.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    expect(trailingDollar.map(textOf)).toEqual(["$$x$1", "After", "$$"]);
+    expect(inline(trailingDollar[0]).some((entry) => entry.type === "mathInline")).toBe(false);
+
+    const quotedMath = parseDropped("> ![ext](https://example.com/a.png)$$\n> \n> After\n> $$");
+    expect(quotedMath.every((b) => b.type === "quote")).toBe(true);
+    expect(quotedMath.map(textOf)).toEqual(["$$", "", "After", "$$"]);
+
+    // セル上限を超える表のフォールバック行でも同じ。
+    const cols = 201;
+    const header = `| ${Array.from({ length: cols }, (_, i) => `h${i}`).join(" | ")} |`;
+    const sep = `| ${Array.from({ length: cols }, () => "---").join(" | ")} |`;
+    const filler = Array.from({ length: 100 }, () => "| a |").join("\n");
+    const bigFenceTable = parseDropped(`${header}\n${sep}\n${filler}\n![a|b](https://example.com/a.png)\`\`\`\n\nAfter`);
+    expect(bigFenceTable.some((b) => b.type === "codeBlock")).toBe(false);
+    expect(textOf(bigFenceTable.at(-1)!)).toBe("After");
+
+    const bigMathTable = parseDropped(`${header}\n${sep}\n${filler}\n![a|b](https://example.com/a.png)$$\n\nAfter\n$$`);
+    expect(bigMathTable.some((b) => b.type === "mathBlock")).toBe(false);
+    expect(textOf(bigMathTable.at(-2)!)).toBe("After");
+
+    // ノート保存（dropImages: false）の既定動作は変わらない。
+    const kept = build("![ext](https://example.com/a.png)```\nAfter");
+    expectValid(kept);
+    expect(kept.blocks[0].type).toBe("paragraph");
+    expect(inline(kept.blocks[0])[0]).toMatchObject({ type: "link", href: "https://example.com/a.png" });
+  });
+
+  it("preserves prepareMath list tracking when proseLine removes indentation without changing non-hook callers", () => {
+    // proseLine が字下げを外しても、後続の 4 スペース／タブ字下げの数式は元の字下げどおりリスト内として読む。
+    const withHook = prepareNoteMarkdown("- item\n  ![Chart](attachment:att1)\n\n    \\(a+b\\)", {
+      dropImages: true,
+      listFences: true,
+      proseLine: (line) => (line.includes("attachment:") ? "MARK0X" : line),
+    });
+    expect(withHook).toContain("    $a+b$");
+
+    const withHookDisplay = prepareNoteMarkdown("- item\n  ![Chart](attachment:att1)\n\n    \\[\n    x = 1\n    \\]", {
+      dropImages: true,
+      listFences: true,
+      proseLine: (line) => (line.includes("attachment:") ? "MARK0X" : line),
+    });
+    expect(withHookDisplay).toContain("    $$\n    x = 1\n    $$");
+
+    // proseLine を使わない呼び出し（ノート保存・取り込み・ウィザード等）の出力は変わらない。
+    for (const md of [
+      "- item\n```js\nconst a = 1;\n```\n    \\(x + 1\\)",
+      "- item\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n    \\(x + 1\\)",
+      "| A | B |\n| --- | --- |\n| 1 | 2 |\n    \\(x + 1\\)",
+    ]) {
+      expect(prepareNoteMarkdown(md), md).not.toContain("$x + 1$");
+    }
   });
 });

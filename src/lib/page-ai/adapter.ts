@@ -13,6 +13,8 @@ export type Tx = Prisma.TransactionClient;
 
 // read_note が 1 回に返す本文の上限（文字数）。超えた分は枠・スライド・末尾の区切りで切る。
 export const MAX_READ_CHARS = 20_000;
+// read_note の ids（先に読むスライド・枠・要素の ID）の上限。
+export const MAX_READ_IDS = 30;
 
 // 枠組みがアダプターに渡すページ（持ち主を確かめ、ゴミ箱のものは除いたもの）。
 export type AdapterPage = {
@@ -29,10 +31,14 @@ export type AdapterPage = {
   segments?: CanvasSegment[];
   // ページの「ロック」（誤って変えないための画面の保護）。AI パネルの「自動適用」は、ロックしたページには書かない。
   locked?: boolean;
-  // 所属する統一プロジェクト名（read_note の見出しに添える。プロジェクトなしは null / 未設定）。
+  // 所属する統一プロジェクトの名前と ID（read_note の見出しに添える。プロジェクトなしは null / 未設定）。
   projectName?: string | null;
-  // 今回のターンで利用者が選んだ要素・スライドの ID。大きなボード・スライドで出力上限に達するとき、選んだ対象を優先して載せる。
+  projectId?: string | null;
+  // 先に載せる要素・スライド・枠の ID：今回のターンで利用者が選んだものと、read_note の ids。
+  // 大きなボード・スライドで出力上限に達するとき、これらを優先して載せる。
   focusIds?: readonly string[];
+  // read_note の fromSlide（1 から）。スライドだけが使う：その枚目から全文を出し、それより前は索引だけにする。
+  fromSlide?: number;
   // ノートに埋め込まれたホワイトボード（生きている自分のホワイトボードのみ）の題名と枠名。read_note で人間が読める名前を出す。
   embeddedWhiteboards?: WhiteboardMetaMap;
 };
@@ -64,6 +70,8 @@ export type EditDraft = {
   copiedFiles?: string[];
   // 内容の変わらない編集案。モデルに作り直させる。
   unchanged?: boolean;
+  // ツールの結果でモデルに返す構造の要約（新しいスライドの ID・枚数・注意など。カードには出さない）。小さな JSON に保つ。
+  summary?: Record<string, unknown>;
 };
 
 export type CreateDraft = {
@@ -77,11 +85,15 @@ export type CreateDraft = {
   images?: ProposalImage[];
   focusIds?: string[];
   copiedFiles?: string[];
+  // ツールの結果でモデルに返す構造の要約（EditDraft と同じ）。
+  summary?: Record<string, unknown>;
 };
 
 // モデルが直せる誤り（引数の誤り・番号の範囲外など）。ツールのエラー結果としてモデルに返す。label は途中経過の表示。
+// meta はログのためだけ（observability.ts）：code はエラーの種類、opIndex は何番目の操作で断ったか、counts はページの大きさ（スライドの枚数など）。
+// モデルへの文には出さない。
 export class AdapterError extends Error {
-  constructor(message: string, readonly label?: string) {
+  constructor(message: string, readonly label?: string, readonly meta?: { code?: string; opIndex?: number; counts?: Record<string, number> }) {
     super(message);
   }
 }

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { NOTE_FENCES, type Fence } from "@/lib/markdown-fences";
+import { ATTACHMENT_IMAGE_LINE } from "@/lib/note-attachment-reference";
 import { MAX_NOTE_FILE_BYTES, NOTE_IMAGE_EXTENSIONS, isNoteImageUrl, noteFileUrl, safeFileName, sniffImage } from "@/lib/note-file-keys";
 import { PageEditError } from "@/lib/page-edit";
 import { prisma } from "@/lib/prisma";
@@ -15,10 +17,6 @@ const LIST_LIMIT = 30;
 // URL 全体の上限（parseNoteFileUrl の 600 文字）に収まるよう、ファイル名を縮める時の目標。
 const URL_BUDGET = 560;
 
-// 1 行がまるごと画像の参照になっている行だけを対象にする（本文中の文字としては扱わない）。
-const REFERENCE = /^([ \t]*)!\[([^\]\n]*)\]\(attachment:([A-Za-z0-9_-]{1,64})\)[ \t]*$/;
-const FENCE = /^\s*(`{3,})/;
-
 // excludeMessageIds は、再生成で置き換えられる発言（保存するまでは表示中のまま残っている）。その添付は見せない。
 export async function listChatAttachments(userId: string, sessionId: string, excludeMessageIds: string[] = []) {
   const rows = await prisma.attachment.findMany({
@@ -29,24 +27,37 @@ export async function listChatAttachments(userId: string, sessionId: string, exc
   });
   return rows.map((row) => row.imageStoragePath
     ? { id: row.id, filename: row.filename, mimeType: row.mimeType, size: row.size, canInsertIntoNote: row.size <= MAX_NOTE_FILE_BYTES, kind: "image" }
-    : { id: row.id, filename: row.filename, mimeType: row.mimeType, size: row.size, canInsertIntoNote: false, kind: "file", note: "Only its text was kept, so it cannot be placed in a note as a file. Use the text in a note if needed." });
+    : { id: row.id, filename: row.filename, mimeType: row.mimeType, size: row.size, canInsertIntoNote: false, kind: "file", note: "Only its text was kept, so it cannot be placed in a note as a file. Read its text with read_file using this id, and use the text in a note if needed." });
 }
 
-type Reference = { line: number; indent: string; caption: string; id: string };
+type Reference = { line: number; indent: string; caption: string; id: string; trail: string };
 
-// markdown を行ごとに見て、コードの囲み（```）の外にある画像参照だけを集める。
-function findReferences(lines: string[]) {
-  const found: Reference[] = [];
-  let fence = 0;
+// markdown の行のうち、読む側が画像の参照を画像として読む行の番号。参照はこの行からだけ探す
+// （置かれる参照を落とさず、コードや数式ブロックの中などの参照は写さない）。
+export type ImageReferenceLines = (lines: string[]) => Set<number>;
+
+// ノート（markdownToBlocks）の読み方。コードの囲みは NOTE_FENCES。
+export function noteImageReferenceLines(lines: string[]): Set<number> {
+  const allowed = new Set<number>();
+  let fence: Fence | null = null;
   lines.forEach((line, index) => {
-    const opening = FENCE.exec(line);
     if (fence) {
-      if (opening && opening[1].length >= fence && line.trim() === opening[1]) fence = 0;
+      if (NOTE_FENCES.closes(line, fence)) fence = null;
       return;
     }
-    if (opening) { fence = opening[1].length; return; }
-    const match = REFERENCE.exec(line);
-    if (match) found.push({ line: index, indent: match[1], caption: match[2], id: match[3] });
+    const opening = NOTE_FENCES.open(line);
+    if (opening) { fence = opening; return; }
+    allowed.add(index);
+  });
+  return allowed;
+}
+
+function findReferences(lines: string[], imageReferenceLines: ImageReferenceLines) {
+  const found: Reference[] = [];
+  const allowed = imageReferenceLines(lines);
+  lines.forEach((line, index) => {
+    const match = allowed.has(index) ? ATTACHMENT_IMAGE_LINE.exec(line) : null;
+    if (match) found.push({ line: index, indent: match[1], caption: match[2], id: match[3], trail: match[4] });
   });
   return found;
 }
@@ -67,11 +78,12 @@ function fitName(path: string, name: string, extension: string) {
 // 1) 参照を全部集めて検証し（画像を書く前に失敗できる）、2) まとめてコピーし、3) 参照を URL に置き換える。
 // 同じ添付は 1 回だけコピーし、1 回の提案で使える画像は MAX_ATTACHMENT_IMAGES_PER_PROPOSAL 枚まで。
 // copied はコピーしたファイル。提案を保存できなかったら、呼び出し側が discardStoredFiles で消す（容量を占めたままにしない）。
-export function createAttachmentResolver(userId: string, sessionId: string, excludeMessageIds: string[] = []) {
+// imageReferenceLines は markdown のどの行の参照を画像として読むか（既定はノート。スライドの本文は slides/ai-edit.ts の slideBodyImageLines）。
+export function createAttachmentResolver(userId: string, sessionId: string, excludeMessageIds: string[] = [], imageReferenceLines: ImageReferenceLines = noteImageReferenceLines) {
   const copied: string[] = [];
   const resolve = async function resolve(markdowns: string[]): Promise<string[]> {
     const split = markdowns.map((markdown) => markdown.replace(/\r\n?/g, "\n").split("\n"));
-    const references = split.map(findReferences);
+    const references = split.map((lines) => findReferences(lines, imageReferenceLines));
     const ids = [...new Set(references.flatMap((list) => list.map((reference) => reference.id)))];
     if (!ids.length) return markdowns;
     if (ids.length > MAX_ATTACHMENT_IMAGES_PER_PROPOSAL) {
@@ -122,7 +134,7 @@ export function createAttachmentResolver(userId: string, sessionId: string, excl
     }
 
     return split.map((lines, index) => {
-      for (const reference of references[index]) lines[reference.line] = `${reference.indent}![${reference.caption}](${urls.get(reference.id)})`;
+      for (const reference of references[index]) lines[reference.line] = `${reference.indent}![${reference.caption}](${urls.get(reference.id)})${reference.trail}`;
       return references[index].length ? lines.join("\n") : markdowns[index];
     });
   };

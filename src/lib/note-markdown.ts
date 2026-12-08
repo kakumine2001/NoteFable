@@ -1,4 +1,5 @@
 import { isEmojiIcon } from "@/lib/emoji-icon";
+import { NOTE_FENCES } from "@/lib/markdown-fences";
 import { MAX_MATH_LATEX } from "@/lib/note-document";
 import { isNoteImageUrl, noteFileUrlName } from "@/lib/note-file-keys";
 import { mentionFromHref, mentionHref, mentionText, type MentionProps } from "@/lib/note-mention";
@@ -766,8 +767,6 @@ function stripIndent(line: string, width: number) {
   return line.slice(index);
 }
 
-const FENCE = /^(`{3,})([\w+#.-]*)\s*$/;
-
 // 1 行 1 ブロック。行頭の記号で種類を決め、半角 2 スペース（またはタブ）のインデントで入れ子にする。
 // 対応: # ～ ###、- / 1. / - [ ]、>、``` コード、---、▸ トグル（# ▸ はトグル見出し）、> [!絵文字] コールアウト、GFM の表、複数行 $$ 数式。
 // 連続する通常の行はそれぞれ別の段落になる。1 行の $$…$$ は行内数式（段落）のまま保つ（独立数式は複数行 $$ で表すため往返が曖昧にならない）。
@@ -790,16 +789,16 @@ export function markdownToBlocks(markdown: string): NewBlock[] {
       return block;
     };
 
-    const fence = FENCE.exec(text);
+    // コードの囲みの規則は markdown-fences.ts（チャットの画像の参照を探す note-attachments.ts も同じ規則を使う）。
+    const fence = NOTE_FENCES.open(text);
     if (fence) {
-      const close = new RegExp(`^\`{${fence[1].length},}\\s*$`);
       const code: string[] = [];
-      while (++index < lines.length && !close.test(lines[index].trim())) code.push(stripIndent(lines[index], indent));
+      while (++index < lines.length && !NOTE_FENCES.closes(lines[index], fence)) code.push(stripIndent(lines[index], indent));
       const body = code.join("\n");
       // ```math は数式のブロック（モデルが書く）。空・長すぎるものは、書かれたとおりコードブロックにする。
       const latex = body.trim();
-      if (fence[2].toLowerCase() === "math" && latex && latex.length <= MAX_MATH_LATEX) add("mathBlock", { latex });
-      else add("codeBlock", fence[2] ? { language: fence[2].slice(0, 80) } : {}, body ? [{ type: "text", text: body, styles: {} }] : []);
+      if (fence.info.toLowerCase() === "math" && latex && latex.length <= MAX_MATH_LATEX) add("mathBlock", { latex });
+      else add("codeBlock", fence.info ? { language: fence.info.slice(0, 80) } : {}, body ? [{ type: "text", text: body, styles: {} }] : []);
       continue;
     }
     // ブロックの数式: $$ で始まり別行の $$ で閉じる複数行ブロック。1 行の $$…$$ は行内数式として段落に任せる。
@@ -815,7 +814,7 @@ export function markdownToBlocks(markdown: string): NewBlock[] {
           // コードフェンスの開始に当たったら閉じ探しを打ち切る（未閉じの $$ が後ろのコードブロックを巻き込まない）。
           // 閉じた $$ の中の空行はそのまま保つ（KaTeX は空行を含んでいても 1 つの数式として描画できる）。
           if (!next) { body.push(""); continue; }
-          if (FENCE.test(next)) break;
+          if (NOTE_FENCES.open(next)) break;
           const close = findUnescaped(next, "$$", 0);
           if (close < 0) { body.push(stripIndent(lines[k], indent).trimEnd()); continue; }
           if (close + 2 === next.length) {
@@ -911,7 +910,7 @@ export function markdownToBlocks(markdown: string): NewBlock[] {
             if (stripped === null) break;
             const next = stripped.trim();
             if (!next) { body.push(""); continue; }
-            if (FENCE.test(next)) break;
+            if (NOTE_FENCES.open(next)) break;
             const close = findUnescaped(next, "$$", 0);
             if (close < 0) { body.push(stripped.trimEnd()); continue; }
             if (close + 2 === next.length) {

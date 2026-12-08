@@ -192,18 +192,27 @@ async function mutateNoteIndexIfCurrent(
 
 // pageIds のうち、利用者本人の通常のノート（ゴミ箱を除く）の索引を、本文が変わっているものだけ作り直す。
 // すべての更新（削除・版番号の付け替え・作り直し）で排他ロックと版番号の確認を行い、新しい版の索引を古い処理が壊さないようにする。
+// 返すのは索引を今の版にそろえたノートの数（作り直したものと、本文が同じで版番号だけ進めたもの）。途中で失敗しても、そろえた分は数える。
 export async function syncNoteEmbeddingsForIds(userId: string, pageIds: string[], options: { signal?: AbortSignal } = {}): Promise<number> {
+  return (await syncNotes(userId, pageIds, options)).synced;
+}
+
+// synced はそろえたノートの数。incomplete は、そろえられなかったノートが残ったか（予算切れ・埋め込みの失敗・別の処理が作成中・
+// 途中で版が変わった）。後から作り直す分がまだあるかの判断に使う。
+async function syncNotes(userId: string, pageIds: string[], options: { signal?: AbortSignal }): Promise<{ synced: number; incomplete: boolean }> {
   const config = embeddingConfig();
-  if (!config) return 0;
+  if (!config) return { synced: 0, incomplete: false };
   const ids = [...new Set(pageIds)].filter(Boolean);
-  if (!ids.length) return 0;
+  if (!ids.length) return { synced: 0, incomplete: false };
   const claimedKeys: string[] = [];
+  let synced = 0;
+  let incomplete = false;
   try {
     const notes = await prisma.notePage.findMany({
       where: { id: { in: ids }, userId, deletedAt: null },
       select: { id: true, kind: true, title: true, blocks: true, version: true, canvas: { select: { segments: true } } },
     });
-    if (!notes.length) return 0;
+    if (!notes.length) return { synced: 0, incomplete: false };
     const existing = await prisma.noteEmbedding.findMany({
       where: { noteId: { in: notes.map((note) => note.id) }, userId },
       select: { noteId: true, contentHash: true, model: true, dimensions: true, noteVersion: true },
@@ -217,10 +226,11 @@ export async function syncNoteEmbeddingsForIds(userId: string, pageIds: string[]
       const chunks = extractNoteChunks(note.title, searchableBlocks(pageKindOf(note), note.blocks, note.canvas?.segments));
       if (!chunks.length) {
         if (rows.length) {
-          await mutateNoteIndexIfCurrent(userId, note.id, note.version, async (tx) => {
+          const removed = await mutateNoteIndexIfCurrent(userId, note.id, note.version, async (tx) => {
             await tx.noteEmbedding.deleteMany({ where: { noteId: note.id, userId } });
             return true;
           });
+          if (!removed) incomplete = true;
         }
         continue;
       }
@@ -229,7 +239,7 @@ export async function syncNoteEmbeddingsForIds(userId: string, pageIds: string[]
       if (sameContent) {
         // 本文は同じ（カバー変更など）。ロックの下でハッシュと版番号を再確認してから版番号だけ進める。
         if (rows.some((row) => row.noteVersion !== note.version)) {
-          await mutateNoteIndexIfCurrent(userId, note.id, note.version, async (tx) => {
+          const refreshed = await mutateNoteIndexIfCurrent(userId, note.id, note.version, async (tx) => {
             const currentRows = await tx.noteEmbedding.findMany({
               where: { noteId: note.id, userId },
               select: { contentHash: true, model: true, dimensions: true },
@@ -240,23 +250,27 @@ export async function syncNoteEmbeddingsForIds(userId: string, pageIds: string[]
             await tx.noteEmbedding.updateMany({ where: { noteId: note.id, userId }, data: { noteVersion: note.version, updatedAt: new Date() } });
             return true;
           });
+          if (refreshed) synced++;
+          else incomplete = true;
         }
         continue;
       }
       // 同じノートの同じ版を並行処理で二重に埋め込まない。
       const key = `${note.id}:${note.version}`;
-      if (inFlightNoteVersions.has(key)) continue;
+      if (inFlightNoteVersions.has(key)) {
+        incomplete = true;
+        continue;
+      }
       inFlightNoteVersions.add(key);
       claimedKeys.push(key);
       pending.push({ id: note.id, version: note.version, hash, chunks });
     }
-    if (!pending.length) return 0;
+    if (!pending.length) return { synced, incomplete };
 
-    if (!(await consumeEmbeddingBudget(userId, "embed:index", EMBED_INDEX_DAILY_LIMIT))) return 0;
+    if (!(await consumeEmbeddingBudget(userId, "embed:index", EMBED_INDEX_DAILY_LIMIT))) return { synced, incomplete: true };
 
     const vectors = await embedTexts(pending.flatMap((note) => note.chunks.map((chunk) => chunk.embedInput)), { signal: options.signal });
     let offset = 0;
-    let written = 0;
     for (const note of pending) {
       const noteVectors = vectors.slice(offset, offset + note.chunks.length);
       offset += note.chunks.length;
@@ -270,12 +284,13 @@ export async function syncNoteEmbeddingsForIds(userId: string, pageIds: string[]
         });
         return true;
       });
-      if (saved) written++;
+      if (saved) synced++;
+      else incomplete = true;
     }
-    return written;
+    return { synced, incomplete };
   } catch (error) {
     console.error("Failed to update note embeddings", error instanceof Error ? error.message : error);
-    return 0;
+    return { synced, incomplete: true };
   } finally {
     for (const key of claimedKeys) inFlightNoteVersions.delete(key);
   }
@@ -302,14 +317,15 @@ async function findStaleNoteIds(userId: string, config: EmbeddingConfig, limit: 
   return rows.map((row) => row.id);
 }
 
-// 索引が無い・版が古い通常のノートを新しい順に maxNotes 件だけ作り直す。まだ残りがあれば hasMore。
+// 索引が無い・版が古い通常のノートを新しい順に maxNotes 件だけ作り直す。まだ残りがあれば hasMore
+// （今回の分に入らなかったノートと、今回の分でそろえられなかったノートのどちらも、残りに数える）。
 export async function backfillStaleNoteEmbeddings(userId: string, maxNotes: number, options: { signal?: AbortSignal } = {}): Promise<{ synced: number; hasMore: boolean }> {
   const config = embeddingConfig();
   if (!config || maxNotes <= 0) return { synced: 0, hasMore: false };
   const ids = await findStaleNoteIds(userId, config, maxNotes + 1);
   if (!ids.length) return { synced: 0, hasMore: false };
-  const synced = await syncNoteEmbeddingsForIds(userId, ids.slice(0, maxNotes), options);
-  return { synced, hasMore: ids.length > maxNotes };
+  const { synced, incomplete } = await syncNotes(userId, ids.slice(0, maxNotes), options);
+  return { synced, hasMore: ids.length > maxNotes || incomplete };
 }
 
 function runAfterResponse(task: () => Promise<unknown>) {
@@ -346,6 +362,8 @@ export function scheduleNoteEmbeddingBackfill(userId: string) {
 
 export type SemanticNoteHit = { id: string; kind: PageKind; title: string; icon: string | null; projectId?: string | null; blockId: string | null; chunkText: string; score: number; updatedAt: Date };
 // kind・projectId を渡すとその種類・統一プロジェクトのページだけを探す（LIMIT の前に絞る）。
+// unavailable：意味の検索を行えなかった（未設定・短すぎる語・オプトアウト・失敗や期限切れ・索引の準備中）。0 件の「無かった」とは区別する。
+export type SemanticSearchResult = { hits: SemanticNoteHit[]; hasMoreBackfill: boolean; unavailable?: true };
 export type SemanticSearchOptions = { limit: number; minSimilarity: number; maxBackfillNotes?: number; timeoutMs?: number; signal?: AbortSignal; kind?: PageKind; projectId?: string | null };
 
 type ChunkRow = { noteId: string; chunkIndex: number; blockId: string | null; noteVersion: number; vector: Uint8Array; kind: string; title: string; icon: string | null; projectId?: string | null; updatedAt: Date | string };
@@ -370,7 +388,7 @@ async function loadIndexedChunks(userId: string, config: EmbeddingConfig, kind?:
     LIMIT ${MAX_SCANNED_CHUNKS}`);
 }
 
-async function runSemanticSearch(userId: string, query: string, config: EmbeddingConfig, options: SemanticSearchOptions): Promise<{ hits: SemanticNoteHit[]; hasMoreBackfill: boolean }> {
+async function runSemanticSearch(userId: string, query: string, config: EmbeddingConfig, options: SemanticSearchOptions): Promise<SemanticSearchResult> {
   const timeoutMs = options.timeoutMs ?? 2500;
   const [initialRows, staleIds] = await Promise.all([
     loadIndexedChunks(userId, config, options.kind, options.projectId),
@@ -378,6 +396,9 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
   ]);
   let rows = initialRows;
   let hasMoreBackfill = staleIds.length > 0;
+  // 先に作ろうとした索引が 1 件も今の版にそろわなかった（API の失敗・予算切れ・期限切れ・別の処理が作成中）。
+  // 本文が同じで版番号だけ進めたノートは、そろったと数える（索引は今の版なので、そのまま検索する）。
+  let backfillFailed = false;
 
   // すでに索引があるノートは待たずにそのまま検索する。初回で索引が 0 件の AI 検索だけ少量を先に作る。
   if (!rows.length && hasMoreBackfill && options.maxBackfillNotes && options.maxBackfillNotes > 0) {
@@ -385,14 +406,16 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
       signal: signalFor({ timeoutMs, signal: options.signal }, timeoutMs),
     }).catch(() => ({ synced: 0, hasMore: true }));
     hasMoreBackfill = backfill.hasMore;
+    backfillFailed = backfill.synced === 0;
     if (backfill.synced > 0) rows = await loadIndexedChunks(userId, config, options.kind, options.projectId);
   }
 
   // 検索できる通常のノートが 1 件も無ければ、埋め込み API を呼ばない（匿名検索での無駄な課金を防ぐ）。
-  if (!rows.length) return { hits: [], hasMoreBackfill };
+  // 索引がまだ作られていない（作りかけ・先に作れなかった）なら、意味の検索は使えなかったことにする。
+  if (!rows.length) return { hits: [], hasMoreBackfill, ...(hasMoreBackfill || backfillFailed ? { unavailable: true as const } : {}) };
 
   const queryVector = await embedQuery(query, { userId, timeoutMs, signal: options.signal });
-  if (!queryVector) return { hits: [], hasMoreBackfill };
+  if (!queryVector) return { hits: [], hasMoreBackfill, unavailable: true };
 
   const best = new Map<string, { id: string; kind: PageKind; title: string; icon: string | null; projectId: string | null; chunkIndex: number; blockId: string | null; noteVersion: number; score: number; updatedAt: Date }>();
   for (const row of rows) {
@@ -442,9 +465,9 @@ async function runSemanticSearch(userId: string, query: string, config: Embeddin
 }
 
 // query に意味が近い通常のノートを、ノートごとに一番近いチャンクで返す。使えないとき・失敗したとき・期限を超えたときは空（キーワード検索に影響しない）。
-export async function semanticSearchNotes(userId: string, query: string, options: SemanticSearchOptions): Promise<{ hits: SemanticNoteHit[]; hasMoreBackfill: boolean }> {
+export async function semanticSearchNotes(userId: string, query: string, options: SemanticSearchOptions): Promise<SemanticSearchResult> {
   const config = embeddingConfig();
-  const none = { hits: [], hasMoreBackfill: false };
+  const none: SemanticSearchResult = { hits: [], hasMoreBackfill: false, unavailable: true };
   if (!config || query.replace(/\s+/g, "").length < MIN_QUERY_CHARS) return none;
   if (await isThirdPartyAiOptedOut()) return none;
   const deadline = options.timeoutMs ?? 2500;

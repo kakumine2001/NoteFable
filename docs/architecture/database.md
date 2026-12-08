@@ -462,7 +462,7 @@ User 1 -> N StoredFile（SetNull）
 | `AI_EDIT` | 适用 AI 编辑提案（`POST /api/proposals/:id/apply`，或 AI 面板开着“自动应用”时在 `/api/chat` 里直接适用）、覆盖页面之前，写在适用提案的同一个事务里；写入失败整体回滚时这份历史一起消失，重试不会重复 |
 | `RESTORE` | 从历史恢复（`POST /api/pages/:id/revisions/:revisionId/restore`）或撤销 AI 的编辑提案（`POST /api/proposals/:id/undo`）、覆盖页面之前，写“恢复前”的当前状态，所以恢复本身也可以再恢复回去；与恢复写入在同一事务，版本被抢先修改（409）时一起回滚 |
 
-**保留：** 白板 / 幻灯片每页最多 10 份（自动保存 5 份、`AI_EDIT` / `RESTORE` 5 份，自动快照最短间隔 30 分钟，`revisionLimits`），因为一份最多 2 MB。笔记每篇最多 50 份（`MAX_REVISIONS_PER_NOTE`），按类别分开计数：`AUTO` 最新 30 份（`MAX_AUTO_REVISIONS_PER_NOTE`，超过 90 天的也删除），`AI_EDIT` / `RESTORE` 合计最新 20 份（`MAX_MARKED_REVISIONS_PER_NOTE`），写入后按 `createdAt` 从旧到新裁剪，所以连续的自动保存不会把“AI 编辑前”的快照挤出去。自动快照在 `PATCH /api/pages/:id` 的事务里用 SAVEPOINT 包裹，失败时回滚到保存点并只记录日志，保存本身照常成功。历史随页面走：页面放进 Trash 时历史保留，复原后继续可用；页面被永久删除时历史级联删除。历史读取接口只给“活着的”页面（Trash 里的页面返回 404）。快照 SQL 使用 `gen_random_uuid()`（PostgreSQL 13+，Neon 与本地 18 均满足），并明确限定 schema（`notefable`）。
+**保留：** 白板 / 幻灯片每页最多 10 份（自动保存 5 份、`AI_EDIT` / `RESTORE` 5 份，自动快照最短间隔 30 分钟，`revisionLimits`），因为一份最多 2 MB。笔记每篇最多 50 份（`MAX_REVISIONS_PER_NOTE`），按类别分开计数：`AUTO` 最新 30 份（`MAX_AUTO_REVISIONS_PER_NOTE`，超过 90 天的也删除），`AI_EDIT` / `RESTORE` 合计最新 20 份（`MAX_MARKED_REVISIONS_PER_NOTE`），写入后按 `createdAt` 从旧到新裁剪，所以连续的自动保存不会把“AI 编辑前”的快照挤出去；相邻间隔不超过 10 分钟的一串 `AI_EDIT`（连续的 AI 编辑，`RESTORE` 打断）中最早那份即使超出上限也保留，最新两串各一份；串是按留下的相邻两份之间的间隔判断的，所以裁剪中间时还留下把间隔连到 10 分钟以内所需的几份（合计最多 4 份，`AI_RUN_MAX_BRIDGES`）和结束这串的那份 `RESTORE`，免得一串被切开或两串被并成一串（`revisionsKeptPastLimit`，见 [notes-flow.md](notes-flow.md)），所以这一类最多多 8 份。历史列表（`GET /api/pages/:id/revisions`）最多返回 58 条（`MAX_LISTED_REVISIONS`，即笔记最多能留下的份数），超出上限保留的这几份也列得出来。自动快照在 `PATCH /api/pages/:id` 的事务里用 SAVEPOINT 包裹，失败时回滚到保存点并只记录日志，保存本身照常成功。历史随页面走：页面放进 Trash 时历史保留，复原后继续可用；页面被永久删除时历史级联删除。历史读取接口只给“活着的”页面（Trash 里的页面返回 404）。快照 SQL 使用 `gen_random_uuid()`（PostgreSQL 13+，Neon 与本地 18 均满足），并明确限定 schema（`notefable`）。
 
 ### NoteProposal
 
@@ -634,7 +634,7 @@ StoredFileKind
 | 数据 | 保留规则 | 删除时的级联 |
 | --- | --- | --- |
 | Trash 里的页面（`NotePage.deletedAt`） | 30 天。期内可复原；超期的页面不再列出，复原被拒绝（404），并在下一次惰性清理时永久删除 | 永久删除一个页面会级联删除它的 `NoteRevision`、`NoteCanvas`、`NoteEmbedding`、`ChatProjectNote`、`MessageNote`；在这个页面里开始的 `Session` 保留（`noteId` 置空），仍在 Chats 里 |
-| 编辑历史（`NoteRevision`） | 每篇笔记最多 50 份（`AUTO` 30 份且不超过 90 天，`AI_EDIT` / `RESTORE` 合计 20 份）；自动快照最短间隔 10 分钟；白板 / 幻灯片最多 10 份（5 + 5），间隔 30 分钟；超出时删最旧的 | 随页面或用户级联删除 |
+| 编辑历史（`NoteRevision`） | 每篇笔记最多 50 份（`AUTO` 30 份且不超过 90 天，`AI_EDIT` / `RESTORE` 合计 20 份）；自动快照最短间隔 10 分钟；白板 / 幻灯片最多 10 份（5 + 5），间隔 30 分钟；超出时删最旧的（连续 AI 编辑开始前的那份等除外，最多多 8 份） | 随页面或用户级联删除 |
 | 白板 / 幻灯片的本体（`NoteCanvas`） | 每页一行，随保存覆盖；Trash 里的页面保留 | 随页面的永久删除、用户删除级联删除 |
 | 项目参考页面（`ChatProjectNote`） | 每个项目最多 5 篇；Trash 里的页面保留关联但不使用 | 随项目、随页面的永久删除级联删除 |
 | 发言附加的页面（`MessageNote`） | 每条发言最多 5 篇；Trash 里的页面保留关联但不使用、不显示 | 随消息（会话）、随页面的永久删除级联删除 |

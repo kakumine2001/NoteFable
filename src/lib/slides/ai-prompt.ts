@@ -67,7 +67,7 @@ export function deckInstructions(type: SourceType, generateImages = false) {
 
 // 利用者が書いた短い文（聴衆の説明、大綱、補足指示）が区切りタグを作れないようにする。
 function neutralize(text: string) {
-  return text.replace(/<(\/?)(material|settings|outline|topic|conversation|user_instructions)\b/gi, "‹$1$2");
+  return text.replace(/<(\/?)(material|settings|outline|topic|conversation|user_instructions|instructions)(?![\w-])/gi, "‹$1$2");
 }
 
 function settingsBlock(options: SlidesOptions, type: SourceType, count: string, includeImageSetting = false) {
@@ -168,8 +168,9 @@ function sanitizeImagePrompt(lines: string[]): string | undefined {
 type Fence = { char: string; length: number };
 
 function openFence(line: string): Fence | null {
-  // 箇条書きの行で開くコードの囲みも数える（閉じる行を、開く行と取り違えないように）。
-  const match = /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})(.*)$/.exec(line);
+  // 箇条書きの行で開くコードの囲みも数える（閉じる行を、開く行と取り違えないように）。本文を読む prepareNoteMarkdown の
+  // listFences と同じ形（後ろの [\s\S] は行の中の U+2028/U+2029 も含める）。
+  const match = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(`{3,}|~{3,})([\s\S]*)$/.exec(line);
   // ``` の後ろに ` があるのは、同じ行で閉じるインラインのコード。
   if (!match || (match[1][0] === "`" && match[2].includes("`"))) return null;
   return { char: match[1][0], length: match[1].length };
@@ -195,10 +196,32 @@ function withoutRepeatedTitle(lines: string[], title: string) {
   return heading && label(heading[1]).toLowerCase() === title.toLowerCase() ? trimLines(lines.slice(1)) : lines;
 }
 
-// 全部の返事（@@@SLIDE / @@@BODY / @@@IMAGE? / @@@NOTES … @@@END）。コードの囲みの中の印はただの文字。
-// 最後の @@@END が無い（途中で切れた）か、大綱の枚数に足りないときは null。
-export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { generateImages?: boolean }): DeckReplySlide[] | null {
-  const blocks: { title: string; body: string[]; image: string[]; notes: string[] }[] = [];
+// 印の行（@@@SLIDE / @@@BODY / @@@IMAGE / @@@NOTES / @@@END）。大文字小文字・印の後ろのコロン・余分な空白は許す。
+const MARKER = /^@@@\s*(SLIDE|BODY|IMAGE|NOTES|END)\b\s*:?\s*(.*)$/i;
+
+function markerOf(text: string): { kind: "SLIDE" | "BODY" | "IMAGE" | "NOTES" | "END"; rest: string } | null {
+  const match = MARKER.exec(text);
+  return match ? { kind: match[1].toUpperCase() as "SLIDE" | "BODY" | "IMAGE" | "NOTES" | "END", rest: match[2].trim() } : null;
+}
+
+// 返答の形の数（ログのため）：@@@SLIDE の数と @@@END があったか。
+export function deckReplyShape(raw: string): { slides: number; ended: boolean } {
+  let slides = 0;
+  let ended = false;
+  for (const line of raw.replace(/\r\n?/g, "\n").split("\n")) {
+    const marker = markerOf(line.trim());
+    if (marker?.kind === "SLIDE") slides += 1;
+    else if (marker?.kind === "END") ended = true;
+  }
+  return { slides, ended };
+}
+
+type DeckBlock = { title: string; body: string[]; image: string[]; notes: string[] };
+
+// 全部の返事を枚ごとの塊に分ける。コードの囲みの中の印はただの文字。@@@END が無い（途中で切れた）返事の最後の塊は、
+// 途中で切れているかもしれないので捨てる。
+function deckBlocks(raw: string): { blocks: DeckBlock[]; ended: boolean } {
+  const blocks: DeckBlock[] = [];
   let target: string[] | null = null;
   let fence: Fence | null = null;
   let ended = false;
@@ -208,10 +231,9 @@ export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { 
       if (closesFence(line, fence)) fence = null;
       continue;
     }
-    const text = line.trim();
-    const start = /^@@@SLIDE(?:\s+(.*))?$/.exec(text);
-    if (start) {
-      const block = { title: start[1] ?? "", body: [] as string[], image: [] as string[], notes: [] as string[] };
+    const marker = markerOf(line.trim());
+    if (marker?.kind === "SLIDE") {
+      const block: DeckBlock = { title: marker.rest, body: [], image: [], notes: [] };
       blocks.push(block);
       target = block.body;
       continue;
@@ -219,28 +241,187 @@ export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { 
     // 最初の印より前の前置きは読み飛ばす。
     if (!target) continue;
     const block = blocks[blocks.length - 1];
-    if (text === "@@@BODY") target = block.body;
-    else if (text === "@@@IMAGE") target = block.image;
-    else if (text === "@@@NOTES") target = block.notes;
-    else if (text === "@@@END") {
+    if (marker?.kind === "END") {
       ended = true;
       break;
-    } else {
-      fence = openFence(line);
-      target.push(line);
+    }
+    if (marker) {
+      target = marker.kind === "IMAGE" ? block.image : marker.kind === "NOTES" ? block.notes : block.body;
+      if (marker.rest) target.push(marker.rest);
+      continue;
+    }
+    fence = openFence(line);
+    target.push(line);
+  }
+  if (!ended) blocks.pop();
+  return { blocks, ended };
+}
+
+// ---- 大綱との対応 ----
+
+// 比べるための形：小文字・全角半角をそろえ、記号・空白・頭の「Slide 3:」を除く。
+function normalizeTitle(text: string) {
+  return label(text).normalize("NFKC").toLowerCase()
+    .replace(/^(?:slide|スライド|幻灯片)\s*\d+\s*[:：.)\-–—]\s*/u, "")
+    .replace(/[\p{P}\p{S}\s]+/gu, "");
+}
+
+function bigrams(text: string): Set<string> {
+  const chars = [...text];
+  const grams = new Set<string>();
+  if (chars.length === 1) grams.add(chars[0]);
+  for (let i = 0; i + 1 < chars.length; i++) grams.add(chars[i] + chars[i + 1]);
+  return grams;
+}
+
+// 題名の近さ（0〜1）。同じなら 1、片方がもう片方を含めば 0.9、ほかは 2 文字ずつの重なり（Dice）。
+function titleSimilarity(a: string, b: string) {
+  const x = normalizeTitle(a);
+  const y = normalizeTitle(b);
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  if (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x))) return 0.9;
+  const gx = bigrams(x);
+  const gy = bigrams(y);
+  let shared = 0;
+  for (const gram of gx) if (gy.has(gram)) shared += 1;
+  return (2 * shared) / (gx.size + gy.size);
+}
+
+// 3 文字ずつ（3 文字未満ならそのまま）。2 文字ずつだと英文の長い本文はたまたま要点の半分以上を含んでしまうので、本文との比べには
+// こちらを使う。
+function trigrams(text: string): Set<string> {
+  const chars = [...text];
+  const grams = new Set<string>();
+  if (chars.length && chars.length < 3) grams.add(text);
+  for (let i = 0; i + 2 < chars.length; i++) grams.add(chars[i] + chars[i + 1] + chars[i + 2]);
+  return grams;
+}
+
+// 大綱の要点が本文にどれだけ出てくるか（0〜1：要点の 3 文字ずつ want のうち本文の 3 文字ずつ have にある割合）。
+function gramsCoverage(want: Set<string>, have: Set<string>) {
+  if (!want.size) return 0;
+  let found = 0;
+  for (const gram of want) if (have.has(gram)) found += 1;
+  return found / want.size;
+}
+
+// 対応を確かなものとみなす点数（題名がほぼ同じか、題名が近く本文が要点をなぞっている）。
+const ANCHOR_SCORE = 0.6;
+// 題名が言い換え・翻訳されていても、本文が要点をほぼそのままなぞっていれば確かな対応とみなす割合。要点が短すぎると
+// たまたま重なるので、要点の 3 文字ずつが COVERAGE_ANCHOR_GRAMS 個以上のときだけ。
+const COVERAGE_ANCHOR = 0.8;
+const COVERAGE_ANCHOR_GRAMS = 6;
+// 確かな対応の間で数が違うとき、組むのに要る最低の点数。手がかりの無い塊は組まず、その枚は読めなかった枚にする
+// （もう 1 回書いてもらう）。
+const MIN_PAIR_SCORE = 0.4;
+
+// 順序を保つ対応（重みつきの最長共通部分列）。weight が null の組は使わず、点数の合計がいちばん高い組み方を返す。
+function matchInOrder(rows: readonly number[], cols: readonly number[], weight: (i: number, j: number) => number | null): [number, number][] {
+  const best = Array.from({ length: rows.length + 1 }, () => new Array<number>(cols.length + 1).fill(0));
+  for (let a = 1; a <= rows.length; a++) {
+    for (let b = 1; b <= cols.length; b++) {
+      const w = weight(rows[a - 1], cols[b - 1]);
+      best[a][b] = Math.max(best[a - 1][b], best[a][b - 1], w === null ? -Infinity : best[a - 1][b - 1] + w);
     }
   }
-  if (!ended || blocks.length < outline.slides.length) return null;
-  const kept = blocks.slice(0, MAX_OUTLINE_SLIDES);
-  // 枚数が合っていれば、利用者が確かめた大綱の題名をそのまま使う。
-  const aligned = kept.length === outline.slides.length;
+  const pairs: [number, number][] = [];
+  for (let a = rows.length, b = cols.length; a > 0 && b > 0;) {
+    const w = weight(rows[a - 1], cols[b - 1]);
+    if (w !== null && best[a][b] === best[a - 1][b - 1] + w) {
+      pairs.unshift([rows[a - 1], cols[b - 1]]);
+      a--; b--;
+    } else if (best[a][b] === best[a - 1][b]) a--;
+    else b--;
+  }
+  return pairs;
+}
+// 大綱の枚のうち、返答から読めた割合がこれ未満なら失敗にする（残りを要点だけで埋めると、ほとんどが下書きになる）。
+export const MIN_PARSED_SHARE = 0.6;
+
+export type DeckReplyParse = {
+  // 大綱の順の枚（読めなかった枚は要点の箇条書きで埋め、notes は空）。
+  slides: DeckReplySlide[];
+  // 返答から読めず要点で埋めた枚（大綱の位置）。
+  missing: number[];
+  // 大綱に無い塊（表紙・おまけなど）で、捨てた数。
+  extra: number;
+  // 返答の塊の数（切れた最後の塊は除く）と、@@@END があったか。
+  blocks: number;
+  ended: boolean;
+};
+
+// 全部の返事を大綱に合わせて読む。題名（と本文が要点をなぞる度合い）で順序を保って確かな対応（錨）を取り、錨の間は数が同じときだけ
+// 位置で組む。数が違うときは順序を保ったまま MIN_PAIR_SCORE 以上の組だけを組む（ずれたまま題名と本文を組まない）。
+// 大綱に無い塊は捨て、読めなかった枚は要点で埋める。
+// 読めた枚が minShare（既定 6 割）未満なら null（読めなかった枚を書き直してもらってから判断するときは 0 を渡す）。
+export function parseDeckReply(raw: string, outline: SlidesOutline, options?: { generateImages?: boolean; minShare?: number }): DeckReplyParse | null {
+  const { blocks, ended } = deckBlocks(raw);
+  const planned = outline.slides.slice(0, MAX_OUTLINE_SLIDES);
+  if (!blocks.length || !planned.length) return null;
+  const bodies = blocks.map((block) => trimLines(block.body).join("\n"));
+  const bodyGrams = bodies.map((body) => trigrams(normalizeTitle(body)));
+  const pointGrams = planned.map((slide) => trigrams(normalizeTitle(slide.points.join(" "))));
+  const coverage = planned.map((_, i) => bodyGrams.map((have) => gramsCoverage(pointGrams[i], have)));
+  const score = planned.map((slide, i) => blocks.map((block, j) => titleSimilarity(slide.title, block.title) + 0.5 * coverage[i][j]));
+  const anchored = (i: number, j: number) =>
+    score[i][j] >= ANCHOR_SCORE || (pointGrams[i].size >= COVERAGE_ANCHOR_GRAMS && coverage[i][j] >= COVERAGE_ANCHOR);
+
+  // 順序を保つ対応のうち、確かな対応だけを錨にする。
+  const rows = planned.length;
+  const cols = blocks.length;
+  const anchors = matchInOrder(range(0, rows), range(0, cols), (i, j) => (anchored(i, j) ? score[i][j] : null));
+
+  // 錨の間（とその前後）の残り。数が同じなら位置で組む。違えば、順序を保ったまま点数が MIN_PAIR_SCORE 以上の組だけを、
+  // 合計がいちばん高くなるように組む（手がかりの無い塊は組まず、組めなかった枚は読めなかった枚としてもう 1 回書いてもらう）。
+  const pairs = new Map<number, number>(anchors);
+  const bounds: [number, number][] = [[-1, -1], ...anchors, [rows, cols]];
+  for (let k = 0; k + 1 < bounds.length; k++) {
+    const outlineGap = range(bounds[k][0] + 1, bounds[k + 1][0]);
+    const blockGap = range(bounds[k][1] + 1, bounds[k + 1][1]);
+    if (!outlineGap.length || !blockGap.length) continue;
+    const gapPairs = outlineGap.length === blockGap.length
+      ? outlineGap.map((i, t): [number, number] => [i, blockGap[t]])
+      : matchInOrder(outlineGap, blockGap, (i, j) => (score[i][j] >= MIN_PAIR_SCORE ? score[i][j] : null));
+    for (const [i, j] of gapPairs) pairs.set(i, j);
+  }
+
+  if (pairs.size < Math.ceil(planned.length * (options?.minShare ?? MIN_PARSED_SHARE))) return null;
   const keepImages = options?.generateImages === true;
-  return kept.map((block, index) => {
-    const planned = outline.slides[index];
-    const title = aligned ? planned.title : cut(label(block.title), MAX_SLIDE_TITLE_CHARS) || planned?.title || "";
-    const body = withoutRepeatedTitle(trimLines(block.body), title).join("\n")
-      || (planned?.points ?? []).map((point) => `- ${point}`).join("\n");
+  const missing: number[] = [];
+  const slides = planned.map((slide, index): DeckReplySlide => {
+    const points = slide.points.map((point) => `- ${point}`).join("\n");
+    const j = pairs.get(index);
+    if (j === undefined) {
+      missing.push(index);
+      return { title: slide.title, body: points, notes: "" };
+    }
+    // 利用者が確かめた大綱の題名を使う。
+    const block = blocks[j];
+    const body = withoutRepeatedTitle(trimLines(block.body), slide.title).join("\n") || points;
     const imagePrompt = keepImages ? sanitizeImagePrompt(block.image) : undefined;
-    return { title, body, notes: trimLines(block.notes).join("\n"), ...(imagePrompt ? { imagePrompt } : {}) };
+    return { title: slide.title, body, notes: trimLines(block.notes).join("\n"), ...(imagePrompt ? { imagePrompt } : {}) };
   });
+  return { slides, missing, extra: blocks.length - pairs.size, blocks: blocks.length, ended };
+}
+
+function range(from: number, to: number) {
+  return Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
+}
+
+// 返事から 1 枚も読めなかったときの、全部を大綱の要点だけで埋めた形（書き直しの前の出発点）。
+export function outlineDrafts(outline: SlidesOutline, ended = false): DeckReplyParse {
+  const planned = outline.slides.slice(0, MAX_OUTLINE_SLIDES);
+  return {
+    slides: planned.map((slide) => ({ title: slide.title, body: slide.points.map((point) => `- ${point}`).join("\n"), notes: "" })),
+    missing: planned.map((_, index) => index),
+    extra: 0,
+    blocks: 0,
+    ended,
+  };
+}
+
+// 読めなかった枚だけを書いてもらうときの大綱（同じ指示・同じ形式で、その枚だけ）。
+export function missingSlidesOutline(outline: SlidesOutline, missing: readonly number[]): SlidesOutline {
+  return { title: outline.title, slides: missing.map((index) => outline.slides[index]).filter(Boolean) };
 }

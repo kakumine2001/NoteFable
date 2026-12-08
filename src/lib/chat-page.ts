@@ -32,7 +32,7 @@ export class PageGenerationError extends OneShotGenerationError {}
 
 // 会話の区切りに使うタグを本文が閉じたり開いたりできないよう、そのような並びだけ無害な文字に替える。
 function neutralizeTags(text: string) {
-  return text.replace(/<(\/?)(conversation|user|assistant)\b/gi, "‹$1$2");
+  return text.replace(/<(\/?)(conversation|user|assistant|user_instructions|instructions)(?![\w-])/gi, "‹$1$2");
 }
 
 function clip(text: string, limit: number) {

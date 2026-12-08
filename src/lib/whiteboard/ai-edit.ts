@@ -2,6 +2,7 @@ import { convertToExcalidrawElements, setCustomTextMetricsProvider } from "@exca
 import type { ExcalidrawElementSkeleton } from "@excalidraw/element/transform";
 import { MAX_CANVAS_BYTES, MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
+import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
 import type { ProposalChange } from "@/lib/page-ai/types";
 import { EDGE_GAP, NUNITO_FONT_FAMILY, randomElementId } from "@/lib/whiteboard/mindmap/elements";
 import { deleteMindmapNodes, mindmapFinder, readMindmapTrees, relayoutMindmaps, type MindmapChange, type SceneElement } from "@/lib/whiteboard/mindmap/editing";
@@ -17,7 +18,9 @@ import { estimateLineWidth, wrapText } from "@/lib/whiteboard/text-measure";
 
 export class WhiteboardEditError extends Error {}
 
-export const MAX_AI_WHITEBOARD_OPS = 50;
+// 1 回の呼び出しの操作の数。費用は要素数（MAX_WHITEBOARD_ELEMENTS）と保存の大きさの上限で抑えているので、
+// 1 枚のボードへの変更を 1 回に収められるよう多めにする（同じボードへの提案を分けると、同じ版が元なので 1 つしか適用できない）。
+export const MAX_AI_WHITEBOARD_OPS = 200;
 export const MAX_AI_CREATE_ITEMS = 120;
 export const MAX_AI_CREATE_FRAMES = 24;
 export const MAX_AI_CREATE_CONNECTIONS = 150;
@@ -831,16 +834,26 @@ function syncBoundArrowsFor(elements: WhiteboardElement[], movedIds: ReadonlySet
   }
 }
 
+// 途中で投げたエラーには、何番目の操作だったかをログのために付ける（observability.ts の withOpIndex）。
 export function applyWhiteboardEdits(
   currentData: unknown,
   rawOps: unknown,
   rawNewId: () => string = randomElementId,
 ): WhiteboardEditResult {
+  return withOpIndex((at) => applyWhiteboardEditsAt(currentData, rawOps, rawNewId, at));
+}
+
+function applyWhiteboardEditsAt(
+  currentData: unknown,
+  rawOps: unknown,
+  rawNewId: () => string,
+  at: OpCursor,
+): WhiteboardEditResult {
   if (!Array.isArray(rawOps)) {
     throw new WhiteboardEditError("operations must be an array.");
   }
   if (rawOps.length > MAX_AI_WHITEBOARD_OPS) {
-    throw new WhiteboardEditError(`At most ${MAX_AI_WHITEBOARD_OPS} operations are allowed in one call.`);
+    throw new WhiteboardEditError(`At most ${MAX_AI_WHITEBOARD_OPS} operations are allowed in one call (this call has ${rawOps.length}). Put all changes for this whiteboard in one call and combine operations (for example one delete_elements, set_frame or arrange with many elementIds) to stay within the limit. Do not split the changes into several proposals: each proposal is based on the same version of the whiteboard, so only one of them could be applied.`);
   }
 
   const initialScene = storedToScene(currentData);
@@ -906,6 +919,7 @@ export function applyWhiteboardEdits(
   };
 
   for (let i = 0; i < rawOps.length; i++) {
+    at.opIndex = i;
     const raw = rawOps[i];
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       throw new WhiteboardEditError(`Operation #${i + 1} must be an object.`);
@@ -1610,6 +1624,8 @@ export function applyWhiteboardEdits(
 
     throw new WhiteboardEditError(`Operation #${i + 1}: unsupported op "${String((op as { op?: unknown }).op)}".`);
   }
+  // ここから先（配置のやり直し・保存の確認）の失敗は、どの操作のせいとも言えない。
+  at.opIndex = -1;
 
   // Relayout any mindmap trees that had nodes resized or deleted.
   if (relayoutRoots.size) {

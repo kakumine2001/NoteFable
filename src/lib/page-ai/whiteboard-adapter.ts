@@ -3,6 +3,7 @@ import { validateCanvasPage } from "@/lib/canvas-document";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
 import { AdapterError, MAX_READ_CHARS, type PageAdapter } from "@/lib/page-ai/adapter";
+import { opIndexOf } from "@/lib/page-ai/observability";
 import { readWhiteboard } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { DiagramSourceError, diagramToWhiteboard } from "@/lib/whiteboard/diagram";
@@ -94,7 +95,7 @@ const WHITEBOARD_CREATE_TOOL = {
 const WHITEBOARD_EDIT_TOOL = {
   name: "propose_whiteboard_edit",
   description:
-    `Propose structured edits to an existing whiteboard (kind whiteboard only). This does NOT change the whiteboard unless auto-apply is on: the user reviews a before/after preview before applying, so never say the whiteboard was updated unless the tool result says it was applied. Call read_note first and pass its noteId and version. Never output pixel coordinates; positions and arrow bindings are computed automatically on the server. Up to ${MAX_AI_WHITEBOARD_OPS} operations per call. Supported ops: "add_element" (elementType, text, color, fontSize, frameId, nearId, placement, ref), "add_frame" (text=frame name, elementIds=optional existing items to wrap, nearId, placement, ref), "connect" (fromId, toId, text=optional label, color, strokeStyle, ref), "update_element" (elementId, text, color, strokeStyle, fontSize), "delete_elements" (elementIds; cascades bound text & mindmap subtrees), "set_frame" (elementIds, frameId or null to remove from frame), "arrange" (elementIds, layout=row|column|grid|cluster, optional frameId or text=new frame name, ref), "group_elements" (elementIds, ungroup=true|false). Use temporary \`ref\` strings on newly added elements/frames so later operations in the same call can reference them. Pass null for fields unused by an operation.`,
+    `Propose structured edits to an existing whiteboard (kind whiteboard only). This does NOT change the whiteboard unless auto-apply is on: the user reviews a before/after preview before applying, so never say the whiteboard was updated unless the tool result says it was applied. Call read_note first and pass its noteId and version. Never output pixel coordinates; positions and arrow bindings are computed automatically on the server. Up to ${MAX_AI_WHITEBOARD_OPS} operations per call; put all changes for one whiteboard in a single call (separate proposals for the same whiteboard are based on the same version, so only one of them could be applied). Supported ops: "add_element" (elementType, text, color, fontSize, frameId, nearId, placement, ref), "add_frame" (text=frame name, elementIds=optional existing items to wrap, nearId, placement, ref), "connect" (fromId, toId, text=optional label, color, strokeStyle, ref), "update_element" (elementId, text, color, strokeStyle, fontSize), "delete_elements" (elementIds; cascades bound text & mindmap subtrees), "set_frame" (elementIds, frameId or null to remove from frame), "arrange" (elementIds, layout=row|column|grid|cluster, optional frameId or text=new frame name, ref), "group_elements" (elementIds, ungroup=true|false). Use temporary \`ref\` strings on newly added elements/frames so later operations in the same call can reference them. Pass null for fields unused by an operation.`,
   parameters: {
     type: "object",
     properties: {
@@ -103,7 +104,7 @@ const WHITEBOARD_EDIT_TOOL = {
       title: { type: ["string", "null"], description: "New whiteboard title, or null to keep the current title." },
       operations: {
         type: "array",
-        description: `Ordered list of structured whiteboard operations (at most ${MAX_AI_WHITEBOARD_OPS} per call).`,
+        description: `Ordered list of structured whiteboard operations (at most ${MAX_AI_WHITEBOARD_OPS} per call; put every change for this whiteboard here).`,
         items: {
           type: "object",
           properties: {
@@ -155,6 +156,11 @@ function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+// ログ（observability.ts）に残す、断った理由の種類。
+function rejectionCode(error: Error) {
+  return error instanceof WhiteboardEditError ? "whiteboard_edit" : error instanceof DiagramSourceError ? "diagram_source" : "validation";
+}
+
 export const whiteboardAdapter: PageAdapter = {
   kind: "whiteboard",
   needsData: true,
@@ -194,7 +200,7 @@ export const whiteboardAdapter: PageAdapter = {
         };
       } catch (error) {
         if (error instanceof WhiteboardEditError || error instanceof NoteValidationError) {
-          throw new AdapterError(error.message, label);
+          throw new AdapterError(error.message, label, { code: rejectionCode(error), opIndex: opIndexOf(error) });
         }
         throw error;
       }
@@ -278,7 +284,7 @@ export const whiteboardAdapter: PageAdapter = {
         };
       } catch (error) {
         if (error instanceof DiagramSourceError || error instanceof WhiteboardEditError || error instanceof NoteValidationError) {
-          throw new AdapterError(error.message, label);
+          throw new AdapterError(error.message, label, { code: rejectionCode(error), opIndex: opIndexOf(error) });
         }
         throw error;
       }

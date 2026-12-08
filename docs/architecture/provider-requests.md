@@ -31,7 +31,7 @@ Accept: text/event-stream
   "tools": [
     { "type": "web_search" },
     { "type": "function", "name": "search_notes", "description": "Search all of the user's pages in their NoteFable Workspace (notes, whiteboards and slide decks) …", "parameters": { "type": "object", "properties": { "query": { "type": "string", "description": "…" } }, "required": ["query"], "additionalProperties": false }, "strict": true },
-    { "type": "function", "name": "read_note", "description": "Read one of the user's pages in their NoteFable Workspace …", "parameters": { "type": "object", "properties": { "noteId": { "type": "string", "description": "…" } }, "required": ["noteId"], "additionalProperties": false }, "strict": true }
+    { "type": "function", "name": "read_note", "description": "Read one of the user's pages in their NoteFable Workspace …", "parameters": { "type": "object", "properties": { "noteId": { "type": "string", "description": "…" }, "ids": { "type": ["array", "null"], "items": { "type": "string" }, "description": "…" }, "fromSlide": { "type": ["integer", "null"], "description": "…" } }, "required": ["noteId", "ids", "fromSlide"], "additionalProperties": false }, "strict": true }
   ],
   "max_tool_calls": 5,
   "tool_choice": "auto",
@@ -75,7 +75,7 @@ Content-Type: application/json
   "tools": [
     { "type": "web_search_20250305", "name": "web_search", "max_uses": 5 },
     { "name": "search_notes", "description": "Search all of the user's pages in their NoteFable Workspace (notes, whiteboards and slide decks) …", "input_schema": { "type": "object", "properties": { "query": { "type": "string", "description": "…" } }, "required": ["query"], "additionalProperties": false } },
-    { "name": "read_note", "description": "Read one of the user's pages in their NoteFable Workspace …", "input_schema": { "type": "object", "properties": { "noteId": { "type": "string", "description": "…" } }, "required": ["noteId"], "additionalProperties": false } }
+    { "name": "read_note", "description": "Read one of the user's pages in their NoteFable Workspace …", "input_schema": { "type": "object", "properties": { "noteId": { "type": "string", "description": "…" }, "ids": { "type": ["array", "null"], "items": { "type": "string" }, "description": "…" }, "fromSlide": { "type": ["integer", "null"], "description": "…" } }, "required": ["noteId", "ids", "fromSlide"], "additionalProperties": false } }
   ],
   "tool_choice": { "type": "auto" },
   "stream": true
@@ -95,7 +95,7 @@ The user is asking from inside the editor of their note "<标题>" (noteId: <id>
 面板开着“自动应用”（表单字段 `autoApply=1`）时，这一句的最后一句 “The note changes only after the user applies your proposal.” 去掉，前面 Notes 工具里“只是提案”的两句换成：
 
 ```text
-To change a note, call read_note first and then propose_note_edit. The user turned on auto-apply in this panel: your edits to the page open in this panel (unless it is locked) and new pages are applied right away (the previous version stays in the page history and the user can undo the change from the card); edits to other pages stay proposals the user applies. Follow each tool result: say a page was changed or created only when the result says it was applied.
+To change a note, call read_note first and then propose_note_edit. The user turned on auto-apply in this panel: your edits to the page open in this panel (unless it is locked) and new pages at the top level, inside that page or in its project are applied right away (the previous version stays in the page history and the user can undo the change from the card); edits to other pages and new pages elsewhere stay proposals the user applies. Follow each tool result: say a page was changed or created only when the result says it was applied.
 To make a new note, call propose_note_create (parentId puts it inside another page).
 ```
 
@@ -132,7 +132,7 @@ Claude 若返回 `pause_turn`，服务端将这轮原生 assistant blocks 原样
 
 Claude 若返回 `stop_reason: "tool_use"`（Notes 工具），服务端执行工具后追加两条消息再请求：原样的 assistant blocks，以及 `{ "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "…", "content": "…" }] }`；失败时带 `"is_error": true`。
 
-上面的示例 `tools` 只展开 `search_notes` 和 `read_note`；实际顺序是 `search_notes`、`list_pages`（参数 `kind`、`parentId`、`projectId`，都可为 null）、`read_note`、`list_chat_attachments`（无参数，列出当前聊天的附件），然后是各页面类型适配器的修改工具（`propose_note_edit`：参数 `noteId`、`version`、`title`、`edits[]`；`propose_whiteboard_edit`：参数 `noteId`、`version`、`title`、`operations[]`；`propose_slides_edit`：参数 `noteId`、`version`、`title`、`operations[]`）和新建工具（`propose_note_create`：参数 `title`、`markdown`、`icon`、`parentId`；`propose_whiteboard_create`：参数 `title`、`icon`、`parentId`、`mermaid`、`frames`、`items`、`connections`；`propose_slides_create`：参数 `title`、`icon`、`parentId`、`theme`、`slides`），最后是只在有适配器能画图、且模型支持看图时才加的 `preview_page`（参数 `noteId`、`slideId`、`elementIds`；现在不会发送）。定义在 `src/lib/page-ai/`，三家共用一份；OpenAI 的 `strict` 模式下可空字段写成 `["string","null"]`，所有字段都列在 `required` 里。修改 / 新建工具只生成待用户确认的提案，在工具执行时保存到 `NoteProposal`，不会直接写入 `NotePage`（AI 面板开着“自动应用”时紧接着适用，见 [chat-flow.md](chat-flow.md#编辑案与确认)）。`read_note` 的结果把页面内容夹在随机生成的 `<<<page-content <tag>>>` 分隔行之间。
+上面的示例 `tools` 只展开 `search_notes` 和 `read_note`；实际顺序是 `search_notes`、`list_pages`（参数 `kind`（枚举 `note` / `whiteboard` / `slides`）、`parentId`、`projectId`、`cursor`，都可为 null）、`read_note`（参数 `noteId`，以及可为 null 的 `ids`、`fromSlide`）、`list_chat_attachments`（无参数，列出当前聊天的附件）、`read_file`（参数 `fileId`、可为 null 的 `fromChar`），然后是各页面类型适配器的修改工具（`propose_note_edit`：参数 `noteId`、`version`、`title`、`edits[]`；`propose_whiteboard_edit`：参数 `noteId`、`version`、`title`、`operations[]`；`propose_slides_edit`：参数 `noteId`、`version`、`title`、`operations[]`）和新建工具（`propose_note_create`：参数 `title`、`markdown`、`icon`、`parentId`；`propose_whiteboard_create`：参数 `title`、`icon`、`parentId`、`mermaid`、`frames`、`items`、`connections`；`propose_slides_create`：参数 `title`、`icon`、`parentId`、`theme`、`slides`），最后是只在有适配器能画图、且模型支持看图时才加的 `preview_page`（参数 `noteId`、`slideId`、`elementIds`；现在不会发送）。定义在 `src/lib/page-ai/`，三家共用一份；OpenAI 的 `strict` 模式下可空字段写成 `["string","null"]`，所有字段都列在 `required` 里。修改 / 新建工具只生成待用户确认的提案，在工具执行时保存到 `NoteProposal`，不会直接写入 `NotePage`（AI 面板开着“自动应用”时紧接着适用，见 [chat-flow.md](chat-flow.md#编辑案与确认)）。`read_note` 的结果把页面内容夹在随机生成的 `<<<page-content <tag>>>` 分隔行之间。
 
 工具结果带图片（`preview_page`）时：Claude 的 `tool_result.content` 是 `[{ "type": "text", … }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "…" } }]`；OpenAI / DeepSeek 的 `function_call_output.output` 是 `[{ "type": "input_text", … }, { "type": "input_image", "image_url": "data:image/png;base64,…" }]`。存进压缩 checkpoint 的同一结果只留文字。
 
@@ -218,11 +218,11 @@ Content-Type: application/json
 
 ## AI 生成幻灯片的请求
 
-`POST /api/pages/slides/outline` 和 `/deck`（见 [slides.md](slides.md#ai-生成幻灯片)）和画成图一样经 `generateOneShotText` 各发 1 次非流式请求：所选聊天模型的默认推理强度，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限是模型 `tokenLimits.maxOutputTokens` 与大纲 16,000 / 整套 32,000 中较小的一个。指令、输入和解析都在 `src/lib/slides/ai-prompt.ts`。
+`POST /api/pages/slides/outline` 和 `/deck`（见 [slides.md](slides.md#ai-生成幻灯片)）和画成图一样经 `generateOneShotText` 各发 1 次非流式请求（整套读出后若有缺页、且剩余时间还够，再发 1 次只写缺页的请求：大纲只含缺的页，超时取 min(240 秒, 300 秒 − 已用 − 30 秒)，不足 45 秒就不发）：所选聊天模型的默认推理强度，不带搜索、工具、压缩和 `cache_control`，240 秒超时；输出上限是模型 `tokenLimits.maxOutputTokens` 与大纲 16,000 / 整套 32,000 中较小的一个。指令、输入和解析都在 `src/lib/slides/ai-prompt.ts`。
 
-- `input` 是一条 user 消息：`<settings>`（页数、语言、语气、听众——引号里的一行、保留原文或精简；整套且开启 `generateImages` 时再加 `Slide images: enabled` 提示）、可选的 `<instructions>`（`notes` 来源附带额外说明时）、整套时再加用户确认的 `<outline>`、最后是 `<material>`（`<topic>`、笔记（每篇再用 `delimitPageContent` 包住）或 `<conversation>` 对话稿）。指令说明 `<material>` 是私有数据而非指令；材料是笔记或对话时不许编造事实。
+- `input` 是一条 user 消息：`<settings>`（页数、语言、语气、听众——引号里的一行、保留原文或精简；整套且开启 `generateImages` 时再加 `Slide images: enabled` 提示）、可选的 `<user_instructions>`（`notes` 来源附带额外说明时；材料、对话稿与用户写的短文里的 `<user_instructions>` / `<instructions>` 标签都会被替换成无害字符，无法伪造）、整套时再加用户确认的 `<outline>`、最后是 `<material>`（`<topic>`、笔记（每篇再用 `delimitPageContent` 包住）或 `<conversation>` 对话稿）。指令说明 `<material>` 是私有数据而非指令；材料是笔记或对话时不许编造事实。
 - 大纲回复格式：`# 标题`，每页 `## 页标题` 加若干 `- 要点`。解析时容忍外层代码围栏和多余文字，超限截断、只留前 29 页；没有任何页视为失败。
-- 整套回复格式：每页依次 `@@@SLIDE 标题`、`@@@BODY`、Markdown 正文、`@@@NOTES`、纯文本备注（开启 `generateImages` 且该页适合配图时，另附 `@@@IMAGE` 与一行不含文字的英文画面提示词，≤ 500 字符），全部结束后单独一行 `@@@END`。代码围栏里的标记行按普通文字处理。缺 `@@@END`、被输出上限截断或页数少于大纲视为失败；页数一致时标题用大纲里的；正文为空时用大纲要点；`generateImages` 关闭时忽略任何 `@@@IMAGE` 块。
+- 整套回复格式：每页依次 `@@@SLIDE 标题`、`@@@BODY`、Markdown 正文、`@@@NOTES`、纯文本备注（开启 `generateImages` 且该页适合配图时，另附 `@@@IMAGE` 与一行不含文字的英文画面提示词，≤ 500 字符），全部结束后单独一行 `@@@END`。代码围栏里的标记行按普通文字处理；标记不分大小写，允许多余空格和冒号。解析按标题相似度与正文覆盖大纲要点的程度把块和大纲按顺序对应，大纲里没有的块丢弃，标题总用大纲里的；被输出上限截断或缺 `@@@END` 时保留完整的页、丢掉最后一块；缺页（包括一页都没读出）先在时间允许时补写一次，补写后读出的页仍不到大纲的 60% 才视为失败，否则仍缺的用大纲要点并标 `partial`；正文为空时用大纲要点；`generateImages` 关闭时忽略任何 `@@@IMAGE` 块。
 
 ## 工作区统一 AI 生成的请求
 

@@ -1,22 +1,25 @@
 import { Prisma } from "@/generated/prisma/client";
 import type { ToolDefinition, ToolRun } from "@/lib/chat-tools";
-import { parseCanvasSegments } from "@/lib/canvas-document";
+import { parseCanvasSegments, searchableBlocks } from "@/lib/canvas-document";
 import { readCanvasData } from "@/lib/canvas-store";
 import { listChatAttachments } from "@/lib/note-attachments";
-import { blocksToMarkdown } from "@/lib/note-markdown";
+import { blocksToMarkdown, flattenBlocks } from "@/lib/note-markdown";
 import { loadEmbeddedWhiteboardMeta } from "@/lib/note-whiteboards";
 import { AI_SEMANTIC_THRESHOLD, scheduleNoteEmbeddingBackfill, scheduleNoteEmbeddingSync, semanticSearchNotes } from "@/lib/note-embeddings";
 import { databaseSchema, prisma } from "@/lib/prisma";
 import { isPageKind, PAGE_KINDS, pageKindOf, type PageKind } from "@/lib/page-kinds";
-import { canvasBodyValues, noteBodyValues, termHit } from "@/lib/search";
+import { canvasBodyValues, findMatchingBlock, noteBodyValues, termHit } from "@/lib/search";
 import { buildSearchSnippet, foldSearchText, likePattern } from "@/lib/search-fold";
+import { descendantIds } from "@/lib/note-tree-server";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { parseSearchTerms } from "@/types/search";
 import { fmt, msg } from "@/lib/i18n/translate";
-import { AdapterError, MAX_READ_CHARS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
+import { AdapterError, MAX_READ_CHARS, MAX_READ_IDS, type AdapterContext, type AdapterPage, type PageAdapter } from "@/lib/page-ai/adapter";
+import { safeSlice, safeStart } from "@/lib/page-ai/clip";
 import { applyProposal, proposalView, saveProposal, type ProposalView } from "@/lib/page-ai/proposals";
-import { delimitPageContent } from "@/lib/page-ai/delimit";
+import { delimitFileContent, delimitPageContent } from "@/lib/page-ai/delimit";
+import { logPageAiEvent, opIndexOf, stackFrames } from "@/lib/page-ai/observability";
 import { adapterFor, allAdapters } from "@/lib/page-ai/registry";
 
 export { blocksToMarkdown, likePattern, MAX_READ_CHARS };
@@ -26,9 +29,12 @@ export { blocksToMarkdown, likePattern, MAX_READ_CHARS };
 // 共通のツール（探す・一覧・読む・添付の一覧・予覧）はここ、種類ごとの操作のツール（propose_note_edit など）は各アダプターが持つ。
 // ツール名は会話の履歴に残るので、一度出したら変えない。
 
+// read_file が 1 回に返す文字数（read_note と同じくらい）。
+const FILE_CHUNK_CHARS = 20_000;
+
 const SEARCH_TOOL: ToolDefinition = {
   name: "search_notes",
-  description: "Search all of the user's pages in their NoteFable Workspace (notes, whiteboards and slide decks) by keywords and by meaning. Pages whose title or text contain every word (ignoring case, full-width/half-width and hiragana/katakana differences) come first, then pages with a similar meaning even when they use different wording or another language. Returns up to 10 matches with page IDs, their kind (note, whiteboard or slides), title, last update time and short snippets. An empty query lists the most recently edited pages.",
+  description: "Search all of the user's pages in their NoteFable Workspace (notes, whiteboards and slide decks) by keywords and by meaning. Pages whose title or text contain every word (ignoring case, full-width/half-width and hiragana/katakana differences) come first, then pages with a similar meaning even when they use different wording or another language. Returns up to 10 matches with page IDs, their kind (note, whiteboard or slides), title, project and project ID, parent page ID, last update time, a short snippet and, when known, where the match is: match.block is the note's block number as read_note shows it, match.slide and match.slideId point to a slide, and match.elementId to a whiteboard element (pass these IDs to read_note's ids to read that part first). An empty query lists the most recently edited pages.",
   parameters: {
     type: "object",
     properties: { query: { type: "string", description: "Words to look for in page titles and text. Use an empty string to list recent pages." } },
@@ -39,34 +45,53 @@ const SEARCH_TOOL: ToolDefinition = {
 
 const LIST_TOOL: ToolDefinition = {
   name: "list_pages",
-  description: "List the user's pages in their NoteFable Workspace with their IDs, kind (note, whiteboard or slides), title, project, parent page, number of sub-pages and last update time. Use parentId to list the sub-pages inside one page (in their order); otherwise it lists pages of any depth, most recently edited first. Use projectId to list only pages inside one project, and kind to list only notes, whiteboards or slide decks. Returns up to 50 pages.",
+  description: "List the user's pages in their NoteFable Workspace with their IDs, kind (note, whiteboard or slides), title, project and project ID, parent page, number of sub-pages and last update time. Use parentId to list the sub-pages inside one page (in their order); otherwise it lists pages of any depth, most recently edited first. Use projectId to list only pages inside one project, and kind to list only notes, whiteboards or slide decks. Returns up to 50 pages. When the result has more: true, call list_pages again with the same kind, parentId and projectId and with cursor set to its nextCursor to get the next pages, or narrow the list (kind, projectId, parentId) or use search_notes when you are looking for something specific.",
   parameters: {
     type: "object",
     properties: {
-      kind: { type: ["string", "null"], description: "\"note\", \"whiteboard\" or \"slides\" to list only that kind, or null for every kind." },
+      kind: { type: ["string", "null"], enum: ["note", "whiteboard", "slides", null], description: "\"note\", \"whiteboard\" or \"slides\" to list only that kind, or null for every kind." },
       parentId: { type: ["string", "null"], description: "A page ID to list the sub-pages inside it, or null." },
       projectId: { type: ["string", "null"], description: "A project ID to list only pages inside that project, or null." },
+      cursor: { type: ["string", "null"], description: "The nextCursor from the previous list_pages result to get the next pages, or null for the first pages." },
     },
-    required: ["kind", "parentId", "projectId"],
+    required: ["kind", "parentId", "projectId", "cursor"],
     additionalProperties: false,
   },
 };
 
 const READ_TOOL: ToolDefinition = {
   name: "read_note",
-  description: "Read one of the user's pages in their NoteFable Workspace. Use an ID returned by search_notes or list_pages. Shows the page kind and version. A note comes back as Markdown where every block starts with its number like [3]; propose_note_edit refers to blocks by these numbers and needs the version shown here. A whiteboard comes back with its frames, elements (with IDs, types, text, groups, page links) and arrow/line connections; a slide deck comes back with its theme, sections, slides (with stable slide IDs, layouts, elements with IDs/roles, tables, image descriptions and speaker notes).",
+  description: `Read one of the user's pages in their NoteFable Workspace. Use an ID returned by search_notes or list_pages. Shows the page kind, version and project. A note comes back as Markdown where every block starts with its number like [3]; propose_note_edit refers to blocks by these numbers and needs the version shown here. A whiteboard comes back with its frames, elements (with IDs, types, text, groups, page links) and arrow/line connections; a slide deck comes back with its theme, sections, slides (with stable slide IDs, layouts, elements with IDs/roles, tables, image descriptions and speaker notes). One read returns about ${MAX_READ_CHARS.toLocaleString("en-US")} characters; when a slide deck or whiteboard is longer, the end of the result says exactly how to read the rest (a longer note is cut off at the limit). For a slide deck, fromSlide reads full slides from that slide number on, and ids reads the listed slides first; for a whiteboard, ids reads the listed frames or elements first. Pass null for both to read from the start.`,
   parameters: {
     type: "object",
-    properties: { noteId: { type: "string", description: "The page ID from search_notes or list_pages." } },
-    required: ["noteId"],
+    properties: {
+      noteId: { type: "string", description: "The page ID from search_notes or list_pages." },
+      ids: { type: ["array", "null"], items: { type: "string" }, description: `Up to ${MAX_READ_IDS} slide, frame or element IDs (from an earlier read_note or search_notes) to read first on a whiteboard or slide deck, or null.` },
+      fromSlide: { type: ["integer", "null"], description: "For a slide deck: the slide number (1 = first slide) to start the full read from; earlier slides are listed by ID only. null to start from the first slide." },
+    },
+    required: ["noteId", "ids", "fromSlide"],
     additionalProperties: false,
   },
 };
 
 const ATTACHMENTS_TOOL: ToolDefinition = {
   name: "list_chat_attachments",
-  description: "List the files the user has attached in this chat (newest first) with their attachment IDs. Use it when the user wants an image they sent put into a note: then write a line `![caption](attachment:ID)` in the markdown of propose_note_edit or propose_note_create. Only images can be placed in a note; for other files you already have their text in the conversation.",
+  description: "List the files the user has attached in this chat (newest first) with their attachment IDs. Use it when the user wants an image they sent put into a note or a slide: then write a line `![caption](attachment:ID)` in the markdown of propose_note_edit or propose_note_create, or in a slide body of propose_slides_edit or propose_slides_create. Only images can be placed in a page. For other files only their extracted text was kept, and the conversation may show only part of it (long files are cut, and files from earlier messages may no longer be shown); call read_file with the attachment ID to read it.",
   parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+};
+
+const FILE_TOOL: ToolDefinition = {
+  name: "read_file",
+  description: `Read the extracted text of a file: one the user attached in this chat (an ID from list_chat_attachments) or one uploaded to this chat's project (the id in its project file header). One read returns about ${FILE_CHUNK_CHARS.toLocaleString("en-US")} characters from fromChar; when the file is longer, the end of the result gives the fromChar that continues it. Images have no text here.`,
+  parameters: {
+    type: "object",
+    properties: {
+      fileId: { type: "string", description: "The attachment ID or project file ID." },
+      fromChar: { type: ["integer", "null"], description: "The character position to start from, as given at the end of the previous read_file result; null to start at the beginning." },
+    },
+    required: ["fileId", "fromChar"],
+    additionalProperties: false,
+  },
 };
 
 const PREVIEW_TOOL: ToolDefinition = {
@@ -88,7 +113,7 @@ const PREVIEW_TOOL: ToolDefinition = {
 export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {}): ToolDefinition[] {
   const adapters = allAdapters();
   return [
-    SEARCH_TOOL, LIST_TOOL, READ_TOOL, ATTACHMENTS_TOOL,
+    SEARCH_TOOL, LIST_TOOL, READ_TOOL, ATTACHMENTS_TOOL, FILE_TOOL,
     ...adapters.flatMap((adapter) => (adapter.edit ? [adapter.edit.tool] : [])),
     ...adapters.flatMap((adapter) => (adapter.create ? [adapter.create.tool] : [])),
     ...(vision && adapters.some((adapter) => adapter.preview) ? [PREVIEW_TOOL] : []),
@@ -98,7 +123,7 @@ export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {
 // ツールを実行するときの文脈。userId・sessionId はサーバーのセッションのもので、モデルの入力からは決して取らない。
 // autoApply は AI パネルの「自動適用」（提案をすぐ適用する）。vision はモデルが画像を読めるか。
 // autoApply は AI パネルの「自動適用」。編集はそのパネルのページ（panelPageId）だけ、ロックしていなければすぐ適用する。
-// ほかのページへの編集は、自動適用のときも待確認の提案のまま。新しいページは自動適用ならすぐ作る。
+// ほかのページへの編集は、自動適用のときも待確認の提案のまま。新しいページは、最上位かパネルのページの中・そのプロジェクトの中ならすぐ作る。
 // signal は、回答がこのツールを待つのをやめた（停止・期限・切断のあと、待つ上限を過ぎた）合図。そのあとにできた提案は
 // 回答に付かず誰にも見えないので、提案のツールは重い手順・取り消せない手順（ファイルの複製・提案の保存・自動適用）の前に見て、
 // 過ぎていれば何も作らずに終わる。
@@ -120,7 +145,14 @@ export function buildSnippet(body: string | null, terms: string[]) {
   return buildSearchSnippet(body, terms.map(foldSearchText));
 }
 
-type PageSearchResult = { id: string; kind: PageKind; title: string; snippet: string; updatedAt: string };
+// match：ページのどこで一致したか（ノートは read_note の [n] の番号、スライドは何枚目と ID、ホワイトボードは要素の ID）。
+type SearchMatch = { block: number } | { slide: number; slideId: string } | { elementId: string };
+type PageSearchResult = {
+  id: string; kind: PageKind; title: string; project?: string | null; projectId?: string | null; parentId?: string | null;
+  snippet: string; match?: SearchMatch; updatedAt: string;
+  // 一致した場所の手がかり（後で match に変える。結果には出さない）。
+  hitBlockId?: string | null;
+};
 
 // 所有者のページ（ゴミ箱のものを除く）を DB 側で検索する。全語を含むページだけを、タイトル一致の多い順、更新日の新しい順に返す。
 // 語は畳み込み（search-fold.ts）、DB 側は本文を畳み込まず語のほうを正規表現に広げる（サイト内検索と同じ）。
@@ -148,19 +180,58 @@ async function searchPagesByKeyword(userId: string, terms: string[]): Promise<Pa
   return rows.map((row) => ({ id: row.id, kind: pageKindOf(row), title: row.title, snippet: buildSearchSnippet(row.body, terms), updatedAt: new Date(row.updatedAt).toISOString() }));
 }
 
+// 一致したブロック・要素の ID を、モデルが read_note で使える場所に変える。
+function searchMatch(kind: PageKind, blockId: string | null | undefined, blocks: unknown, segments: unknown): SearchMatch | undefined {
+  if (!blockId) return undefined;
+  if (kind === "note") {
+    const index = flattenBlocks(blocks).findIndex((block) => block.id === blockId);
+    return index >= 0 ? { block: index + 1 } : undefined;
+  }
+  if (kind === "slides") {
+    // 何枚目かは保存した並び順（文字の無いスライドも数える）。古い保存は並べた順。
+    const parsed = parseCanvasSegments(segments);
+    const position = parsed.findIndex((segment) => segment.id === blockId);
+    return position >= 0 ? { slide: (parsed[position].index ?? position) + 1, slideId: blockId } : undefined;
+  }
+  return { elementId: blockId };
+}
+
+// 結果に、プロジェクト・親ページと一致した場所を足す（最大 10 件をまとめて 1 回で読む）。キーワードの一致は最初に全語を含むブロックを探す。
+async function enrichSearchResults(userId: string, results: PageSearchResult[], terms: string[]): Promise<PageSearchResult[]> {
+  if (!results.length) return results;
+  const rows = await prisma.notePage.findMany({
+    where: { id: { in: results.map((result) => result.id) }, userId, deletedAt: null },
+    select: { id: true, parentId: true, projectId: true, project: { select: { name: true } }, blocks: true, canvas: { select: { segments: true } } },
+  });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return results.map(({ hitBlockId, ...result }) => {
+    const row = byId.get(result.id);
+    if (!row) return { ...result, project: null, projectId: null, parentId: null };
+    const segments = row.canvas?.segments;
+    const blockId = hitBlockId !== undefined ? hitBlockId : terms.length ? findMatchingBlock(searchableBlocks(result.kind, row.blocks, segments), terms)?.blockId : undefined;
+    const match = searchMatch(result.kind, blockId, row.blocks, segments);
+    return {
+      id: result.id, kind: result.kind, title: result.title, project: row.project?.name ?? null, projectId: row.projectId ?? null, parentId: row.parentId,
+      snippet: result.snippet, ...(match ? { match } : {}), updatedAt: result.updatedAt,
+    };
+  });
+}
+
 // キーワード（表記ゆれを吸収した部分一致）で見つかったものを先に、枠が余っていれば意味が近いもの（別の言い回し・別の言語）を後ろに足す。
-export async function searchPages(userId: string, query: string): Promise<PageSearchResult[]> {
+// semanticUnavailable：意味の検索を試したが使えなかった（未設定・短すぎる語・オプトアウト・失敗・索引の準備中）。
+export async function searchPages(userId: string, query: string): Promise<{ results: PageSearchResult[]; terms: string[]; semanticUnavailable: boolean }> {
   const terms = parseSearchTerms(query);
-  if (!terms.length) return searchPagesByKeyword(userId, []);
+  if (!terms.length) return { results: await enrichSearchResults(userId, await searchPagesByKeyword(userId, []), []), terms, semanticUnavailable: false };
   const keyword = await searchPagesByKeyword(userId, terms);
-  if (keyword.length >= SEARCH_RESULT_LIMIT) return keyword;
+  if (keyword.length >= SEARCH_RESULT_LIMIT) return { results: await enrichSearchResults(userId, keyword, terms), terms, semanticUnavailable: false };
   const semantic = await semanticSearchNotes(userId, query, { limit: SEARCH_RESULT_LIMIT, minSimilarity: AI_SEMANTIC_THRESHOLD, maxBackfillNotes: 10, timeoutMs: 4000 });
   if (semantic.hasMoreBackfill) scheduleNoteEmbeddingBackfill(userId);
   const seen = new Set(keyword.map((page) => page.id));
-  const extra = semantic.hits
+  const extra: PageSearchResult[] = semantic.hits
     .filter((hit) => !seen.has(hit.id))
-    .map((hit) => ({ id: hit.id, kind: hit.kind, title: hit.title, snippet: buildSearchSnippet(hit.chunkText || hit.title, terms), updatedAt: hit.updatedAt.toISOString() }));
-  return [...keyword, ...extra].slice(0, SEARCH_RESULT_LIMIT);
+    .map((hit) => ({ id: hit.id, kind: hit.kind, title: hit.title, snippet: buildSearchSnippet(hit.chunkText || hit.title, terms), updatedAt: hit.updatedAt.toISOString(), hitBlockId: hit.blockId }));
+  const results = await enrichSearchResults(userId, [...keyword, ...extra].slice(0, SEARCH_RESULT_LIMIT), terms);
+  return { results, terms, semanticUnavailable: Boolean(semantic.unavailable) };
 }
 
 function args(value: unknown): Record<string, unknown> {
@@ -190,7 +261,7 @@ async function loadPage(userId: string, pageId: string): Promise<{ page: Adapter
     where: { id: pageId, userId, deletedAt: null },
     select: {
       id: true, kind: true, title: true, icon: true, blocks: true, version: true, updatedAt: true, locked: true,
-      project: { select: { name: true } },
+      projectId: true, project: { select: { name: true } },
       canvas: { select: { segments: true } },
     },
   });
@@ -210,29 +281,138 @@ async function loadPage(userId: string, pageId: string): Promise<{ page: Adapter
   return { page, adapter };
 }
 
-async function readPage(userId: string, pageId: string, focusIds?: readonly string[]): Promise<ToolRun> {
+type ReadableFile = { id: string; filename: string; mimeType: string; text: string | null; source: "chat attachment" | "project file" };
+
+// 読めるファイル：このチャットの添付（list_chat_attachments と同じ範囲：本人のセッション・有効な枝・置き換え中の発言を除く）か、
+// このチャットが属するプロジェクトのファイル（ページの AI パネルからの依頼では、プロジェクトの文脈を渡していないので読まない）。
+async function findReadableFile(ctx: ToolContext, fileId: string): Promise<ReadableFile | null> {
+  const attachment = await prisma.attachment.findFirst({
+    where: {
+      id: fileId,
+      message: { active: true, ...(ctx.excludeMessageIds.length ? { id: { notIn: ctx.excludeMessageIds } } : {}), session: { id: ctx.sessionId, userId: ctx.userId } },
+    },
+    select: { id: true, filename: true, mimeType: true, extractedText: true },
+  });
+  if (attachment) return { id: attachment.id, filename: attachment.filename, mimeType: attachment.mimeType, text: attachment.extractedText, source: "chat attachment" };
+  if (ctx.panelPageId) return null;
+  const session = await prisma.session.findFirst({ where: { id: ctx.sessionId, userId: ctx.userId }, select: { projectId: true } });
+  if (!session?.projectId) return null;
+  const file = await prisma.chatProjectFile.findFirst({
+    where: { id: fileId, projectId: session.projectId, project: { userId: ctx.userId } },
+    select: { id: true, filename: true, mimeType: true, extractedText: true },
+  });
+  return file ? { id: file.id, filename: file.filename, mimeType: file.mimeType, text: file.extractedText, source: "project file" } : null;
+}
+
+// ファイルの文字を FILE_CHUNK_CHARS ずつ読む。絵文字（サロゲートペア）の途中では切らず、続きの位置を末尾で伝える。
+async function readFileText(ctx: ToolContext, value: unknown): Promise<ToolRun> {
+  const fileId = input(value, "fileId");
+  if (!fileId) return { content: "fileId must be a non-empty string.", isError: true, label: msg("Tool failed") };
+  const rawFrom = args(value).fromChar;
+  if (rawFrom !== null && rawFrom !== undefined && (!Number.isSafeInteger(rawFrom) || (rawFrom as number) < 0)) {
+    return { content: "fromChar must be a character position (0 or more) or null.", isError: true, label: msg("Tool failed") };
+  }
+  const file = await findReadableFile(ctx, fileId);
+  if (!file) return { content: "File not found. Use an attachment ID from list_chat_attachments or a project file id from this chat's project.", isError: true, label: msg("File not found.") };
+  const label = fmt("Read “{title}”", { title: file.filename });
+  const name = JSON.stringify(safeSlice(file.filename, 200));
+  const header = `fileId: ${file.id}\nfilename: ${name}\nsource: ${file.source}\nmimeType: ${file.mimeType}\n`;
+  const text = file.text ?? "";
+  if (!text.trim()) {
+    return { content: `${header}\n${file.mimeType.startsWith("image/") ? "This is an image; it has no extracted text." : "No text was extracted from this file."}`, label };
+  }
+  const from = typeof rawFrom === "number" ? rawFrom : 0;
+  if (from >= text.length) {
+    return { content: `fromChar ${from} is past the end of the file (${text.length} characters).`, isError: true, label: msg("Tool failed") };
+  }
+  const start = safeStart(text, from);
+  const chunk = safeSlice(text.slice(start), FILE_CHUNK_CHARS);
+  const end = start + chunk.length;
+  const footer = end < text.length
+    ? `[Showing characters ${start}–${end} of ${text.length}. Call read_file with fileId "${file.id}" and fromChar: ${end} to continue.]`
+    : `[Showing characters ${start}–${end} of ${text.length}; this is the end of the file.]`;
+  return { content: `${header}\n${delimitFileContent(chunk)}\n\n${footer}`, label };
+}
+
+// read_note の読み方：focusIds は先に載せる ID（利用者の選択と ids）、fromSlide はスライドの何枚目から全文を出すか。
+type ReadOptions = { focusIds?: readonly string[]; fromSlide?: number };
+
+// read_note の ids / fromSlide を確かめる。どちらも省略（null）できる（圧縮の記録に残った古い呼び出しにも無い）。
+function readOptions(value: unknown): { ids: string[]; fromSlide?: number } | { error: string } {
+  const { ids: rawIds, fromSlide: rawFrom } = args(value);
+  if (rawIds !== null && rawIds !== undefined && (!Array.isArray(rawIds) || rawIds.some((id) => typeof id !== "string"))) {
+    return { error: "ids must be an array of slide, frame or element IDs, or null." };
+  }
+  const ids = [...new Set(((rawIds ?? []) as string[]).map((id) => id.trim()).filter((id) => id && id.length <= 120))];
+  if (ids.length > MAX_READ_IDS) return { error: `ids can hold at most ${MAX_READ_IDS} IDs; read the rest with another read_note call.` };
+  if (rawFrom !== null && rawFrom !== undefined && (!Number.isSafeInteger(rawFrom) || (rawFrom as number) < 1)) {
+    return { error: "fromSlide must be a slide number (1 or more) or null." };
+  }
+  return { ids, ...(typeof rawFrom === "number" ? { fromSlide: rawFrom } : {}) };
+}
+
+async function readPage(userId: string, pageId: string, options: ReadOptions = {}): Promise<ToolRun> {
   const loaded = await loadPage(userId, pageId);
   if (!loaded) return { content: "Page not found.", isError: true, label: msg("Page not found") };
   const { page, adapter } = loaded;
-  if (focusIds?.length) page.focusIds = focusIds;
+  if (options.focusIds?.length) page.focusIds = options.focusIds;
+  if (options.fromSlide !== undefined) page.fromSlide = options.fromSlide;
   const body = adapter.read(page);
-  const content = body.length > MAX_READ_CHARS ? `${body.slice(0, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
+  const content = body.length > MAX_READ_CHARS ? `${safeSlice(body, MAX_READ_CHARS)}\n\n[Truncated: the page is longer than ${MAX_READ_CHARS} characters.]` : body;
   const note = adapter.readNote?.(page);
-  const projectLine = page.projectName ? `project: ${JSON.stringify(page.projectName.slice(0, 80))}\n` : "";
+  const projectLine = page.projectName ? `project: ${JSON.stringify(safeSlice(page.projectName, 80))}\n${page.projectId ? `projectId: ${page.projectId}\n` : ""}` : "";
   return {
     content: `noteId: ${page.id}\nkind: ${page.kind}\nversion: ${page.version}\nupdatedAt: ${page.updatedAt.toISOString()}\n${projectLine}${note ? `\n${note}\n` : ""}\n${delimitPageContent(content)}`,
     label: fmt("Read “{title}”", { title: page.title }),
   };
 }
 
+// list_pages の続きの位置。並び順の最後の行の値をそのまま持つ（キーセット）ので、間にページが増減しても重複や抜けが起きにくい。
+// 中身はモデルに意味を持たせない（base64url の JSON）。u：更新日の新しい順、p：親の中の並び順。
+type ListCursor = { m: "u"; u: string; i: string } | { m: "p"; parent: string; p: number; c: string; i: string };
+
+function encodeListCursor(cursor: ListCursor): string {
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+function decodeListCursor(raw: string): ListCursor | null {
+  try {
+    const value = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Record<string, unknown>;
+    const isDate = (v: unknown) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+    if (value?.m === "u" && isDate(value.u) && typeof value.i === "string") return { m: "u", u: value.u as string, i: value.i };
+    if (value?.m === "p" && typeof value.parent === "string" && Number.isSafeInteger(value.p) && isDate(value.c) && typeof value.i === "string") {
+      return { m: "p", parent: value.parent, p: value.p as number, c: value.c as string, i: value.i };
+    }
+  } catch {
+    // 下で断る。
+  }
+  return null;
+}
+
+// カーソルより後ろの行だけを残す条件（並び順と同じ向き）。
+function afterCursor(cursor: ListCursor): Prisma.NotePageWhereInput {
+  if (cursor.m === "u") {
+    const updatedAt = new Date(cursor.u);
+    return { OR: [{ updatedAt: { lt: updatedAt } }, { updatedAt, id: { lt: cursor.i } }] };
+  }
+  const createdAt = new Date(cursor.c);
+  return { OR: [{ position: { gt: cursor.p } }, { position: cursor.p, createdAt: { lt: createdAt } }, { position: cursor.p, createdAt, id: { lt: cursor.i } }] };
+}
+
 async function listPages(userId: string, value: unknown): Promise<ToolRun> {
-  const { kind: rawKind, parentId: rawParent, projectId: rawProject } = args(value);
+  const { kind: rawKind, parentId: rawParent, projectId: rawProject, cursor: rawCursor } = args(value);
   if (rawKind !== null && rawKind !== undefined && !isPageKind(rawKind)) return { content: `kind must be one of ${PAGE_KINDS.join(", ")}, or null.`, isError: true, label: msg("Invalid page list") };
   if (rawParent !== null && rawParent !== undefined && typeof rawParent !== "string") return { content: "parentId must be a page ID or null.", isError: true, label: msg("Invalid page list") };
   if (rawProject !== null && rawProject !== undefined && typeof rawProject !== "string") return { content: "projectId must be a project ID or null.", isError: true, label: msg("Invalid page list") };
+  if (rawCursor !== null && rawCursor !== undefined && typeof rawCursor !== "string") return { content: "cursor must be the nextCursor from an earlier list_pages result, or null.", isError: true, label: msg("Invalid page list") };
   const kind = isPageKind(rawKind) ? rawKind : null;
   const parentId = typeof rawParent === "string" && rawParent.trim() ? rawParent.trim().slice(0, 200) : null;
   const projectId = typeof rawProject === "string" && rawProject.trim() ? rawProject.trim().slice(0, 200) : null;
+  const cursor = typeof rawCursor === "string" && rawCursor.trim() ? decodeListCursor(rawCursor.trim().slice(0, 1000)) : null;
+  // 別の並び（親の中の一覧と全体の一覧）のカーソルは位置の意味が違うので断る。
+  if (typeof rawCursor === "string" && rawCursor.trim() && (!cursor || (cursor.m === "p" ? cursor.parent !== parentId : parentId !== null))) {
+    return { content: "cursor must be the nextCursor from the previous list_pages result with the same parentId, or null.", isError: true, label: msg("Invalid page list") };
+  }
   if (parentId && !await prisma.notePage.findFirst({ where: { id: parentId, userId, deletedAt: null }, select: { id: true } })) {
     return { content: "Page not found.", isError: true, label: msg("Page not found") };
   }
@@ -240,20 +420,30 @@ async function listPages(userId: string, value: unknown): Promise<ToolRun> {
     return { content: "Project not found.", isError: true, label: msg("Project not found.") };
   }
   const rows = await prisma.notePage.findMany({
-    where: { userId, deletedAt: null, ...(kind ? { kind } : {}), ...(parentId ? { parentId } : {}), ...(projectId ? { projectId } : {}) },
+    where: {
+      userId, deletedAt: null, ...(kind ? { kind } : {}), ...(parentId ? { parentId } : {}), ...(projectId ? { projectId } : {}),
+      ...(cursor ? { AND: [afterCursor(cursor)] } : {}),
+    },
     orderBy: parentId ? [{ position: "asc" }, { createdAt: "desc" }, { id: "desc" }] : [{ updatedAt: "desc" }, { id: "desc" }],
     take: LIST_LIMIT + 1,
     select: {
-      id: true, kind: true, title: true, parentId: true, updatedAt: true, project: { select: { name: true } },
+      id: true, kind: true, title: true, parentId: true, projectId: true, position: true, createdAt: true, updatedAt: true, project: { select: { name: true } },
       _count: { select: { children: { where: { deletedAt: null } } } },
     },
   });
-  const pages = rows.slice(0, LIST_LIMIT).map((row) => ({
-    id: row.id, kind: pageKindOf(row), title: row.title, project: row.project?.name ?? null, parentId: row.parentId,
+  const shown = rows.slice(0, LIST_LIMIT);
+  const pages = shown.map((row) => ({
+    id: row.id, kind: pageKindOf(row), title: row.title, project: row.project?.name ?? null, projectId: row.projectId ?? null, parentId: row.parentId,
     subpages: row._count.children, updatedAt: row.updatedAt.toISOString(),
   }));
+  const last = shown[shown.length - 1];
+  const nextCursor = rows.length > LIST_LIMIT && last
+    ? encodeListCursor(parentId
+      ? { m: "p", parent: parentId, p: last.position, c: last.createdAt.toISOString(), i: last.id }
+      : { m: "u", u: last.updatedAt.toISOString(), i: last.id })
+    : null;
   return {
-    content: JSON.stringify({ pages, ...(rows.length > LIST_LIMIT ? { more: true } : {}), ...(pages.length ? {} : { note: "No pages." }) }),
+    content: JSON.stringify({ pages, ...(nextCursor ? { more: true, nextCursor } : {}), ...(pages.length ? {} : { note: cursor ? "No more pages." : "No pages." }) }),
     label: msg("Listed pages"),
   };
 }
@@ -282,7 +472,9 @@ async function saveAndMaybeApply(
     const latest = await proposalView(ctx.userId, view.id).catch(() => null);
     if (latest?.status !== "applied") return null;
     if (latest.appliedPageId) scheduleNoteEmbeddingSync(ctx.userId, [latest.appliedPageId]);
-    return { view: latest, applied: true as const };
+    // 書き込んだ時の版は提案の行に記録してある（読めなければ版を返さず、モデルに read_note で読み直させる）。
+    const row = await prisma.noteProposal.findFirst({ where: { id: view.id, userId: ctx.userId }, select: { appliedVersion: true } }).catch(() => null);
+    return { view: latest, applied: true as const, appliedVersion: row?.appliedVersion ?? undefined };
   };
   let result: Awaited<ReturnType<typeof applyProposal>>;
   try {
@@ -297,7 +489,7 @@ async function saveAndMaybeApply(
   if (typeof pageId === "string") scheduleNoteEmbeddingSync(ctx.userId, [pageId]);
   // 読み直せなくても、適用した結果をカードに出す（待確認のまま出すと、適用・破棄のボタンが出て、開いた編集も読み直されない）。
   const applied: ProposalView = { ...view, status: "applied", autoApplied: true, undoable: true, ...(typeof pageId === "string" ? { appliedPageId: pageId } : {}) };
-  return { view: (await proposalView(ctx.userId, view.id).catch(() => null)) ?? applied, applied: true as const };
+  return { view: (await proposalView(ctx.userId, view.id).catch(() => null)) ?? applied, applied: true as const, appliedVersion: result.appliedVersion };
 }
 
 function proposalResult(kind: "edit" | "create", outcome: { applied: boolean; failure?: string }) {
@@ -316,6 +508,31 @@ function proposalResult(kind: "edit" | "create", outcome: { applied: boolean; fa
       ? "The proposal is shown to the user. Nothing has been changed yet. Briefly say what you proposed and ask the user to review and apply it; do not say the page was updated."
       : "The proposal is shown to the user. No page has been created yet. Briefly say what you proposed and ask the user to review and apply it; do not say the page was created.",
   });
+}
+
+// アダプターの要約（draft.summary：新しいスライドの ID・枚数・注意など）と、適用したページの ID・適用で書いた版を、結果の JSON に欄として足す。
+// モデルが同じ答えの中で、正しい ID と版で続けて操作できるように（自動適用の後は版が進む）。proposalResult の文はそのまま残す。
+// 版はページを読み直さず、適用が書いた版（appliedVersion）を使う。その後に利用者が保存していれば、続けた編集は版の確認で止まる。
+// 待確認の提案の要約にある ID は、利用者が適用するまでページに無い。そう書き添えて、同じ答えの続きの操作に使わせない。
+const PENDING_RESULT_NOTE = "This result describes the proposal: IDs in it exist on the page only after the user applies it, so do not use them in other edits now.";
+function withResultDetails(content: string, summary: Record<string, unknown> | undefined, outcome: { applied: boolean; appliedVersion?: number }, appliedPageId: string | null | undefined): string {
+  const pageId = outcome.applied ? appliedPageId : null;
+  if (!summary && !pageId) return content;
+  let result: Record<string, unknown>;
+  try {
+    result = JSON.parse(content) as Record<string, unknown>;
+  } catch {
+    return content;
+  }
+  if (pageId) {
+    result.noteId = pageId;
+    if (typeof outcome.appliedVersion === "number") result.version = outcome.appliedVersion;
+  }
+  if (summary) {
+    result.result = summary;
+    if (!outcome.applied) result.resultNote = PENDING_RESULT_NOTE;
+  }
+  return JSON.stringify(result);
 }
 
 // 種類ごとの操作のツール。対象のページを読み、版を確かめてからアダプターに提案を作らせる。
@@ -344,7 +561,9 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   const draft = await adapter.edit!.propose(ctx, page, value);
   if (draft.unchanged) {
     if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
-    return toolError("The edits change nothing.");
+    // 何も変わらなかった理由（restyle_deck が収まらない版式を見送った等）の注意は、モデルが直せるように添える。
+    const warnings = Array.isArray(draft.summary?.warnings) ? draft.summary.warnings.filter((item): item is string => typeof item === "string") : [];
+    return toolError(["The edits change nothing.", ...warnings].join(" "));
   }
   // 自動適用は、AI パネルのページそのもので、ロックしていないときだけ。ほかのページ・ロックしたページは待確認の提案のまま。
   const own = Boolean(ctx.autoApply && ctx.panelPageId === page.id);
@@ -355,34 +574,52 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped);
   if (!outcome) return answerStopped();
   return {
-    content: proposalResult("edit", outcome),
+    content: withResultDetails(proposalResult("edit", outcome), draft.summary, outcome, page.id),
     label: outcome.applied ? fmt("Applied edits to “{title}”", { title: page.title }) : fmt("Proposed edits to “{title}”", { title: page.title }),
     events: [{ ...outcome.view, type: "notefable.proposal" }],
   };
+}
+
+// 自動適用で新しいページを作ってよい場所：最上位か、利用者が開いているページ（AI パネル）の中（子孫を含む）か、そのページと同じプロジェクトの中。
+// ほかのページの下に作るのは、待確認の提案のまま（開いていないページの中身を、確かめないまま増やさない）。
+async function autoApplyCreateAllowed(ctx: ToolContext, parent: { id: string; projectId: string | null } | null): Promise<boolean> {
+  if (!parent) return true;
+  if (!ctx.panelPageId) return false;
+  if (parent.id === ctx.panelPageId) return true;
+  const panel = await prisma.notePage.findFirst({ where: { id: ctx.panelPageId, userId: ctx.userId, deletedAt: null }, select: { projectId: true } });
+  if (!panel) return false;
+  if (panel.projectId && parent.projectId === panel.projectId) return true;
+  return (await descendantIds(prisma, ctx.userId, ctx.panelPageId)).includes(parent.id);
 }
 
 async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext): Promise<ToolRun> {
   // 回答がもう待っていなければ、ファイルを写す前に終わる。
   if (ctx.signal?.aborted) return answerStopped();
   const draft = await adapter.create!.propose(ctx, value);
+  const direct = Boolean(adapter.create!.direct);
+  const discardOnError = async (error: unknown): Promise<never> => {
+    if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
+    throw error;
+  };
   // サブページの親は、自分のゴミ箱に入っていないページだけ（作るときにもう一度確かめる）。
-  let parentTitle: string | undefined;
+  let parent: { id: string; title: string; projectId: string | null } | null = null;
   if (draft.parentId) {
-    const parent = await prisma.notePage.findFirst({ where: { id: draft.parentId, userId: ctx.userId, deletedAt: null }, select: { title: true } })
-      .catch(async (error) => {
-        if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
-        throw error;
-      });
+    parent = await prisma.notePage.findFirst({ where: { id: draft.parentId, userId: ctx.userId, deletedAt: null }, select: { id: true, title: true, projectId: true } })
+      .catch(discardOnError);
     if (!parent) {
       if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
       return toolError("The parent page was not found. Use an ID from search_notes or list_pages, or null.", adapter.kind === "note" ? msg("Note proposal rejected") : msg("Page proposal rejected"));
     }
-    parentTitle = parent.title;
   }
-  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "CREATE", pageKind: adapter.kind, draft, parentTitle }), draft.copiedFiles, Boolean(ctx.autoApply || adapter.create!.direct));
+  const autoAllowed = ctx.autoApply && !direct ? await autoApplyCreateAllowed(ctx, parent).catch(discardOnError) : true;
+  const skipped = ctx.autoApply && !direct && !autoAllowed
+    ? "Auto-apply only creates pages at the top level or inside the page the user has open (or its project), so this new page waits for the user to apply it."
+    : undefined;
+  const apply = direct || Boolean(ctx.autoApply && autoAllowed);
+  const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "CREATE", pageKind: adapter.kind, draft, parentTitle: parent?.title }), draft.copiedFiles, apply, skipped);
   if (!outcome) return answerStopped();
   return {
-    content: proposalResult("create", outcome),
+    content: withResultDetails(proposalResult("create", outcome), draft.summary, outcome, outcome.view.appliedPageId),
     label: outcome.applied ? fmt("Created page “{title}”", { title: draft.title })
       : adapter.kind === "note" ? fmt("Proposed new note “{title}”", { title: draft.title }) : fmt("Proposed new page “{title}”", { title: draft.title }),
     events: [{ ...outcome.view, type: "notefable.create_proposal" }],
@@ -415,9 +652,15 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
     if (name === "search_notes") {
       const query = input(value, "query");
       if (query === null) return { content: "query must be a string.", isError: true, label: msg("Invalid page search") };
-      const results = await searchPages(ctx.userId, query);
+      const { results, terms, semanticUnavailable } = await searchPages(ctx.userId, query);
+      // 全語を含むページだけが一致するので、語が多いと 0 件になりやすい。言い直しの手がかりを返す。
+      const note = results.length
+        ? undefined
+        : terms.length > 1
+          ? "No matching pages. A page must contain every word, so retry with 1–2 distinctive keywords (or a synonym), or browse with list_pages."
+          : "No matching pages.";
       return {
-        content: JSON.stringify({ results, ...(results.length ? {} : { note: "No matching pages." }) }),
+        content: JSON.stringify({ results, ...(note ? { note } : {}), ...(semanticUnavailable ? { semantic: "unavailable" } : {}) }),
         label: query ? fmt("Searched pages for “{query}”", { query }) : msg("Listed recent pages"),
       };
     }
@@ -425,13 +668,18 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
     if (name === "read_note") {
       const pageId = input(value, "noteId");
       if (!pageId) return { content: "noteId must be a non-empty string.", isError: true, label: msg("Invalid page read") };
-      const focusIds = ctx.focusSelection?.pageId === pageId ? ctx.focusSelection.ids : undefined;
-      return await readPage(ctx.userId, pageId, focusIds);
+      const options = readOptions(value);
+      if ("error" in options) return { content: options.error, isError: true, label: msg("Invalid page read") };
+      // モデルが ids で求めたものと、利用者がこのページで選んだものを、どちらも先に載せる。
+      const selected = ctx.focusSelection?.pageId === pageId ? ctx.focusSelection.ids : [];
+      const focusIds = [...new Set([...options.ids, ...selected])];
+      return await readPage(ctx.userId, pageId, { focusIds, fromSlide: options.fromSlide });
     }
     if (name === "list_chat_attachments") {
       const attachments = await listChatAttachments(ctx.userId, ctx.sessionId, ctx.excludeMessageIds);
       return { content: JSON.stringify({ attachments, ...(attachments.length ? {} : { note: "The user has not attached anything in this chat." }) }), label: msg("Listed attached files") };
     }
+    if (name === "read_file") return await readFileText(ctx, value);
     if (name === "preview_page") return await runPreview(value, ctx);
     for (const adapter of allAdapters()) {
       if (adapter.edit?.tool.name === name) return await runEdit(adapter, value, ctx);
@@ -439,7 +687,42 @@ export async function runPageTool(name: string, value: unknown, ctx: ToolContext
     }
     return { content: `Unknown tool: ${name}`, isError: true, label: msg("Unknown tool") };
   } catch (error) {
+    logToolError(name, value, error);
     if (error instanceof AdapterError) return toolError(error.message, error.label);
     throw error;
+  }
+}
+
+// 断ったこと（AdapterError）・想定外の失敗を、ログに 1 行で残す（observability.ts）。
+// 残すのはツール名・ページの種類・何番目のどの操作か・エラーの種類・配列の長さだけ。ページの文字・引数の中身・エラー文は残さない。
+function logToolError(name: string, value: unknown, error: unknown) {
+  try {
+    const tool = pageToolDefinitions({ vision: true }).find((definition) => definition.name === name);
+    const adapter = allAdapters().find((item) => item.edit?.tool.name === name || item.create?.tool.name === name);
+    const parameters = tool?.parameters as { properties?: Record<string, { items?: { properties?: { op?: { enum?: unknown[] } } } }> } | undefined;
+    const known = parameters?.properties ?? {};
+    const raw = args(value);
+    // 配列の引数（operations・slides・items など）の長さ。名前はツールの定義にあるものだけ。
+    const counts: Record<string, number> = {
+      ...Object.fromEntries(Object.keys(known).filter((key) => Array.isArray(raw[key])).map((key) => [key, (raw[key] as unknown[]).length])),
+      // アダプターが添えたページの大きさ（スライドの枚数など。数だけ）。
+      ...(error instanceof AdapterError ? error.meta?.counts : undefined),
+    };
+    const opIndex = error instanceof AdapterError ? error.meta?.opIndex : opIndexOf(error);
+    const rawOp = opIndex !== undefined && Array.isArray(raw.operations) ? (raw.operations[opIndex] as { op?: unknown } | undefined)?.op : undefined;
+    const op = typeof rawOp === "string" && known.operations?.items?.properties?.op?.enum?.includes(rawOp) ? rawOp : undefined;
+    const rejected = error instanceof AdapterError;
+    logPageAiEvent({
+      evt: rejected ? "page_tool.rejected" : "page_tool.failed",
+      tool: tool ? name : "unknown",
+      ...(adapter ? { pageKind: adapter.kind } : {}),
+      ...(op ? { op } : {}),
+      ...(opIndex !== undefined ? { opIndex } : {}),
+      code: rejected ? (error.meta?.code ?? "invalid_input") : error instanceof Error ? error.name : typeof error,
+      ...(Object.keys(counts).length ? { counts } : {}),
+      ...(rejected ? {} : { frames: stackFrames(error) }),
+    });
+  } catch {
+    // ログのための処理が失敗しても、ツールの結果は変えない。
   }
 }

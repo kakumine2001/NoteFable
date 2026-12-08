@@ -37,7 +37,7 @@ describe("AI harness framework with a fake slides adapter", () => {
 
   it("defines every tool once: the shared ones, then each adapter's edit and create tools, and the preview tool only for vision models", () => {
     const names = (vision: boolean) => pageToolDefinitions({ vision }).map((tool) => tool.name);
-    expect(names(false)).toEqual(["search_notes", "list_pages", "read_note", "list_chat_attachments", "propose_note_edit", "propose_fake_slides_edit", "propose_note_create", "propose_fake_slides_create"]);
+    expect(names(false)).toEqual(["search_notes", "list_pages", "read_note", "list_chat_attachments", "read_file", "propose_note_edit", "propose_fake_slides_edit", "propose_note_create", "propose_fake_slides_create"]);
     expect(names(true)).toEqual([...names(false), "preview_page"]);
     for (const tool of pageToolDefinitions({ vision: true })) {
       expect(tool.parameters).toMatchObject({ type: "object", additionalProperties: false });
@@ -66,6 +66,18 @@ describe("AI harness framework with a fake slides adapter", () => {
 
     expect(await runPageTool("propose_fake_slides_edit", { noteId: "deck", version: 1, ops: [{ op: "add_slide", text: "x" }] }, ctx)).toMatchObject({ isError: true, content: expect.stringContaining("version 2") });
     expect(await runPageTool("propose_fake_slides_edit", { noteId: "deck", version: 2, ops: [{ op: "set_title", slideId: "nope", text: "x" }] }, ctx)).toMatchObject({ isError: true, content: "Slide nope not found." });
+  });
+
+  it("says a pending proposal's new IDs are not on the page yet, and returns the new version after auto-apply", async () => {
+    const add = { noteId: "deck", version: 2, ops: [{ op: "add_slide", text: "New" }] };
+    const pending = JSON.parse((await runPageTool("propose_fake_slides_edit", add, ctx)).content);
+    expect(pending).toMatchObject({ status: "proposed", result: { created: [expect.any(String)] }, resultNote: expect.stringContaining("only after the user applies") });
+    expect(pending.noteId).toBeUndefined();
+    mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "edit", page: { id: "deck" }, appliedVersion: 3 });
+    mocks.view.mockResolvedValue(null);
+    const applied = JSON.parse((await runPageTool("propose_fake_slides_edit", add, { ...ctx, autoApply: true, panelPageId: "deck" })).content);
+    expect(applied).toMatchObject({ status: "applied", noteId: "deck", version: 3, result: { created: [expect.any(String)] } });
+    expect(applied.resultNote).toBeUndefined();
   });
 
   it("points the model at the right tool for the page's kind", async () => {

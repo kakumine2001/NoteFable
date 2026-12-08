@@ -198,7 +198,8 @@ describe("note-embeddings", () => {
       .mockResolvedValueOnce({ version: 6 });
 
     const synced = await syncNoteEmbeddingsForIds("u1", ["same", "blank", "changed", "raced"]);
-    expect(synced).toBe(1);
+    // 本文が同じで版番号だけ進めた same も、今の版にそろったので数える（raced は版が進んだので数えない）。
+    expect(synced).toBe(2);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(mocks.transaction).toHaveBeenCalledTimes(4);
     expect(mocks.noteEmbeddingUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -248,6 +249,75 @@ describe("note-embeddings", () => {
     const result = await semanticSearchNotes("anon", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 0 });
     expect(result).toEqual({ hits: [], hasMoreBackfill: false });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports semantic search as unavailable while the index is still being built", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    mocks.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "n1" }]);
+    const result = await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 0 });
+    expect(result).toEqual({ hits: [], hasMoreBackfill: true, unavailable: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports semantic search as unavailable when the first backfill indexes nothing", async () => {
+    // 残りの古いノートが先に作る数以下でも、1 件も作れなければ意味の検索は行っていない。作れなかったノートは残りに数える。
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response("err", { status: 500 })) as unknown as typeof fetch;
+    mocks.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "n1" }]).mockResolvedValueOnce([{ id: "n1" }]);
+    mocks.notePageFindMany.mockResolvedValue([{ id: "n1", title: "装修", blocks: [{ id: "b1", type: "paragraph", content: [{ type: "text", text: "水电" }] }], version: 1 }]);
+    mocks.noteEmbeddingFindMany.mockResolvedValue([]);
+    const result = await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 10 });
+    expect(result).toEqual({ hits: [], hasMoreBackfill: true, unavailable: true });
+  });
+
+  // n1 は本文が同じで版番号だけ古い（そろえられる）。n2 は新しいホワイトボードで、埋め込みが失敗する（そろえられない）。
+  function partlyIndexable() {
+    const blocks = [{ id: "b1", type: "paragraph", content: [{ type: "text", text: "水电改造拍照留底" }] }];
+    const hash = computeContentHash("新房验收", extractNoteChunks("新房验收", blocks));
+    mocks.notePageFindMany.mockResolvedValue([
+      { id: "n1", kind: "note", title: "新房验收", blocks, version: 2, canvas: null },
+      { id: "n2", kind: "whiteboard", title: "厨房", blocks: [], version: 1, canvas: { segments: [{ id: "f1", text: "橱柜布局" }] } },
+    ]);
+    mocks.noteEmbeddingFindMany.mockResolvedValue([{ noteId: "n1", contentHash: hash, model: "text-embedding-3-small", dimensions: EMBEDDING_DIMENSIONS, noteVersion: 1 }]);
+    mocks.notePageFindFirst.mockResolvedValue({ version: 2 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("err", { status: 500 }))
+      .mockResolvedValue(mockEmbeddingsResponse([makeUnitVector(0)]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  it("keeps the backfill going when part of the first backfill could not be indexed", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const updatedAt = new Date("2026-11-01T00:00:00Z");
+    partlyIndexable();
+    mocks.queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "n1" }])
+      .mockResolvedValueOnce([{ id: "n1" }, { id: "n2" }])
+      .mockResolvedValueOnce([{ noteId: "n1", chunkIndex: 0, blockId: "b1", noteVersion: 2, vector: encodeVector(normalizeVector(makeUnitVector(0))!), kind: "note", title: "新房验收", icon: null, updatedAt }]);
+    const result = await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 10 });
+    expect(result.hits.map((hit) => hit.id)).toEqual(["n1"]);
+    // n2 はまだ索引が無いので、残りがあるとして後から作り直す。
+    expect(result.hasMoreBackfill).toBe(true);
+  });
+
+  it("reports semantic search as unavailable when the asked kind's only page could not be indexed in the first backfill", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const fetchMock = partlyIndexable();
+    mocks.queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "n1" }])
+      .mockResolvedValueOnce([{ id: "n1" }, { id: "n2" }])
+      .mockResolvedValueOnce([]);
+    const result = await semanticSearchNotes("u1", "橱柜", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 10, kind: "whiteboard" });
+    expect(result).toEqual({ hits: [], hasMoreBackfill: true, unavailable: true });
+    // 探せるホワイトボードが無いので、検索語は埋め込まない（埋め込んだのは n2 の索引の 1 回だけ）。
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("searches only the asked page kind and skips OpenAI when none of that kind is indexed", async () => {
@@ -330,13 +400,13 @@ describe("note-embeddings", () => {
     const updatedAt = new Date("2026-11-01T00:00:00Z");
     const matchVec = encodeVector(normalizeVector(makeUnitVector(0))!);
 
-    expect(await semanticSearchNotes("u1", "a", { limit: 10, minSimilarity: 0.34 })).toEqual({ hits: [], hasMoreBackfill: false });
+    expect(await semanticSearchNotes("u1", "a", { limit: 10, minSimilarity: 0.34 })).toEqual({ hits: [], hasMoreBackfill: false, unavailable: true });
 
     mocks.queryRaw
       .mockResolvedValueOnce([{ noteId: "n1", chunkIndex: 0, blockId: "b1", noteVersion: 1, vector: matchVec, title: "新房验收", icon: null, updatedAt }])
       .mockResolvedValueOnce([]);
     globalThis.fetch = vi.fn().mockRejectedValue(new Error("network down")) as unknown as typeof fetch;
-    expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 0 })).toEqual({ hits: [], hasMoreBackfill: false });
+    expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 0 })).toEqual({ hits: [], hasMoreBackfill: false, unavailable: true });
   });
 
   it("skips semantic search and background embedding sync when third-party AI is opted out", async () => {
@@ -347,7 +417,7 @@ describe("note-embeddings", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     try {
-      expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34 })).toEqual({ hits: [], hasMoreBackfill: false });
+      expect(await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34 })).toEqual({ hits: [], hasMoreBackfill: false, unavailable: true });
       scheduleNoteEmbeddingSync("u1", ["n1"]);
       scheduleNoteEmbeddingBackfill("u1");
       for (const task of mocks.afterTasks) await task();
@@ -358,5 +428,52 @@ describe("note-embeddings", () => {
     } finally {
       mocks.isThirdPartyAiOptedOut.mockResolvedValue(false);
     }
+  });
+
+  // 本文が同じで版番号だけが古い（カバー・アイコンだけ変えた）ノート。
+  function unchangedNote(id: string) {
+    const blocks = [{ id: "b1", type: "paragraph", content: [{ type: "text", text: "水电改造拍照留底" }] }];
+    const hash = computeContentHash("新房验收", extractNoteChunks("新房验收", blocks));
+    mocks.notePageFindMany.mockResolvedValue([{ id, kind: "note", title: "新房验收", blocks, version: 2, canvas: null }]);
+    mocks.noteEmbeddingFindMany.mockResolvedValue([{ noteId: id, contentHash: hash, model: "text-embedding-3-small", dimensions: EMBEDDING_DIMENSIONS, noteVersion: 1 }]);
+    mocks.notePageFindFirst.mockResolvedValue({ version: 2 });
+  }
+
+  it("searches at once when the first backfill only brings unchanged notes up to the current version", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const updatedAt = new Date("2026-11-01T00:00:00Z");
+    const fetchMock = vi.fn().mockResolvedValue(mockEmbeddingsResponse([makeUnitVector(0)]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    unchangedNote("n1");
+    mocks.queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "n1" }])
+      .mockResolvedValueOnce([{ id: "n1" }])
+      .mockResolvedValueOnce([{ noteId: "n1", chunkIndex: 0, blockId: "b1", noteVersion: 2, vector: encodeVector(normalizeVector(makeUnitVector(0))!), kind: "note", title: "新房验收", icon: null, updatedAt }]);
+
+    const result = await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 10 });
+    expect(mocks.noteEmbeddingUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { noteId: "n1", userId: "u1" }, data: expect.objectContaining({ noteVersion: 2 }) }));
+    expect(result.unavailable).toBeUndefined();
+    expect(result.hits.map((hit) => hit.id)).toEqual(["n1"]);
+    // 埋め込んだのは検索語だけ（本文が同じノートは埋め込み直さない）。
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the background backfill going when a round only brings unchanged notes up to the current version", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    mocks.afterTasks.length = 0;
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    unchangedNote("n0");
+    mocks.queryRaw
+      .mockResolvedValueOnce(Array.from({ length: 21 }, (_, index) => ({ id: `n${index}` })))
+      .mockResolvedValueOnce([]);
+
+    scheduleNoteEmbeddingBackfill("u1");
+    for (const task of mocks.afterTasks) await task();
+    expect(mocks.noteEmbeddingUpdateMany).toHaveBeenCalledTimes(1);
+    // 1 回目で古いノートがまだ残っている（hasMore）ので、2 回目を探しに行く。
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
