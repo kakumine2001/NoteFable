@@ -409,28 +409,53 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
 
   it("keeps every locked element unchanged across random operation sequences (seeded)", () => {
     // 矢印・付いた文字・枠・線・手書きはすべての保存項目が完全一致。
-    // Excalidraw で矢印を結び付けられる種類（図形・付箋・画像・自由文字・思考マップの節）も、新しく結んだ／消した
-    // 鍵なしの矢印の boundElements 参照（とそれに伴う版番号）以外のすべての保存項目が完全一致。
+    // Excalidraw で矢印を結び付けられる種類（図形・付箋・画像・自由文字・思考マップの節）も、
+    // ステップ A.4 の完全な規則（余計なキー無し・重複無し・並び替え無し・無変更時は表現と版番号も不変）で検証する。
     const bindableTypes: ReadonlySet<string> =
       (aiLayout as { ARROW_BINDABLE_TYPES?: ReadonlySet<string> }).ARROW_BINDABLE_TYPES
       ?? new Set(["rectangle", "diamond", "ellipse", "stickynote", "image", "text"]);
     const isBindable = (el: WhiteboardElement) => bindableTypes.has(el.type) && !isBoundText(el);
+    const canon = (value: unknown): unknown => {
+      if (value === null || typeof value !== "object") return value;
+      if (Array.isArray(value)) return value.map(canon);
+      const obj = value as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(obj).sort()) {
+        if (obj[key] !== undefined) out[key] = canon(obj[key]);
+      }
+      return out;
+    };
+    const canonEq = (a: unknown, b: unknown) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+    const isArrowEntry = (entry: unknown): entry is { id: string; type: "arrow"; [k: string]: unknown } =>
+      !!entry && typeof entry === "object" && !Array.isArray(entry)
+      && typeof (entry as { id?: unknown }).id === "string"
+      && (entry as { type?: unknown }).type === "arrow";
+    const isCleanArrow = (entry: unknown): entry is { id: string; type: "arrow" } => {
+      if (!isArrowEntry(entry) || !entry.id.length) return false;
+      const keys = Object.keys(entry).filter((k) => entry[k] !== undefined);
+      return keys.length === 2 && keys.includes("id") && keys.includes("type");
+    };
 
     const lockViolation = (
       before: StoredWhiteboard,
       after: StoredWhiteboard,
     ): string[] => {
       const was = new Map(live(before).map((el) => [el.id, el]));
-      const now = new Map(live(after).map((el) => [el.id, el]));
+      const now = new Map<string, WhiteboardElement>();
+      const dupNow = new Set<string>();
+      for (const el of live(after)) {
+        if (now.has(el.id)) dupNow.add(el.id);
+        else now.set(el.id, el);
+      }
       const diffs: string[] = [];
       for (const old of was.values()) {
         if (old.locked !== true) continue;
         const next = now.get(old.id);
-        if (!next) {
-          diffs.push(`locked ${old.type} ${old.id} was deleted`);
+        if (!next || dupNow.has(old.id)) {
+          diffs.push(`locked ${old.type} ${old.id} was deleted or duplicated`);
           continue;
         }
-        if (JSON.stringify(old) === JSON.stringify(next)) continue;
+        if (canonEq(old, next)) continue;
         if (!isBindable(old)) {
           diffs.push(`locked ${old.type} ${old.id} changed: ${JSON.stringify(old)} -> ${JSON.stringify(next)}`);
           continue;
@@ -440,31 +465,72 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
           void _b; void _v; void _vn; void _u;
           return rest;
         };
-        if (JSON.stringify(strip(old)) !== JSON.stringify(strip(next))) {
+        if (!canonEq(strip(old), strip(next))) {
           diffs.push(`locked ${old.type} ${old.id} changed stored fields beyond arrow back-refs`);
           continue;
         }
-        const refsOf = (el: WhiteboardElement) => (Array.isArray(el.boundElements) ? (el.boundElements as { id: string; type: string }[]) : []);
-        const oldRefs = refsOf(old);
-        const nextRefs = refsOf(next);
-        const nonArrow = (list: { id: string; type: string }[]) => list.filter((ref) => ref.type !== "arrow");
-        if (JSON.stringify(nonArrow(oldRefs)) !== JSON.stringify(nonArrow(nextRefs))) {
-          diffs.push(`locked ${old.type} ${old.id} changed non-arrow boundElements`);
+        if (
+          (old.boundElements !== null && old.boundElements !== undefined && !Array.isArray(old.boundElements))
+          || (next.boundElements !== null && next.boundElements !== undefined && !Array.isArray(next.boundElements))
+        ) {
+          diffs.push(`locked ${old.type} ${old.id} has invalid boundElements shape`);
           continue;
         }
-        const oldArrows = new Set(oldRefs.filter((ref) => ref.type === "arrow").map((ref) => ref.id));
-        const nextArrows = new Set(nextRefs.filter((ref) => ref.type === "arrow").map((ref) => ref.id));
-        const validAdded = [...nextArrows].every((id) => {
-          if (oldArrows.has(id)) return true;
-          const arrow = now.get(id);
-          return !!arrow && arrow.type === "arrow" && arrow.locked !== true
-            && (bindingId(arrow.startBinding) === old.id || bindingId(arrow.endBinding) === old.id);
-        });
-        const validRemoved = [...oldArrows].every((id) => nextArrows.has(id) || (!now.has(id) && was.get(id)?.locked !== true));
-        const boundChanged = JSON.stringify(oldRefs) !== JSON.stringify(nextRefs);
-        const metaChanged = old.version !== next.version || old.versionNonce !== next.versionNonce || old.updated !== next.updated;
-        if (!validAdded || !validRemoved || (!boundChanged && metaChanged)) {
-          diffs.push(`locked ${old.type} ${old.id} had unexpected boundElements/version change`);
+        const oldArr = Array.isArray(old.boundElements) ? (old.boundElements as unknown[]) : [];
+        const nextArr = Array.isArray(next.boundElements) ? (next.boundElements as unknown[]) : [];
+        const oldArrowIds = new Set(oldArr.filter(isArrowEntry).map((ref) => ref.id));
+        const addedArrowIds = new Set<string>();
+        let oldCursor = 0;
+        let addedCount = 0;
+        let removedCount = 0;
+        let ok = true;
+        const canRemove = (skipped: unknown) => {
+          if (!isArrowEntry(skipped)) return false;
+          const prevArrow = was.get(skipped.id);
+          if (!prevArrow || prevArrow.type !== "arrow" || prevArrow.locked === true) return false;
+          const curArrow = now.get(skipped.id);
+          return !curArrow || curArrow.type !== "arrow"
+            || (bindingId(curArrow.startBinding) !== old.id && bindingId(curArrow.endBinding) !== old.id);
+        };
+        for (const nextEntry of nextArr) {
+          let match = -1;
+          for (let j = oldCursor; j < oldArr.length; j++) {
+            if (canonEq(oldArr[j], nextEntry)) {
+              match = j;
+              break;
+            }
+          }
+          if (match !== -1) {
+            for (let k = oldCursor; k < match; k++) {
+              if (!canRemove(oldArr[k])) { ok = false; break; }
+              removedCount++;
+            }
+            if (!ok) break;
+            oldCursor = match + 1;
+            continue;
+          }
+          if (!isCleanArrow(nextEntry) || oldArrowIds.has(nextEntry.id) || addedArrowIds.has(nextEntry.id)) {
+            ok = false;
+            break;
+          }
+          const arrow = now.get(nextEntry.id);
+          if (!arrow || arrow.type !== "arrow" || arrow.locked === true
+            || (bindingId(arrow.startBinding) !== old.id && bindingId(arrow.endBinding) !== old.id)) {
+            ok = false;
+            break;
+          }
+          addedArrowIds.add(nextEntry.id);
+          addedCount++;
+        }
+        if (ok) {
+          for (let k = oldCursor; k < oldArr.length; k++) {
+            if (!canRemove(oldArr[k])) { ok = false; break; }
+            removedCount++;
+          }
+        }
+        // 矢印参照が 1 件も増減していないのにここへ到達したなら、並び替え・表現変更（undefined/null/[]）・版番号のみ変更の違反。
+        if (!ok || (addedCount === 0 && removedCount === 0)) {
+          diffs.push(`locked ${old.type} ${old.id} violated strict boundElements/representation rule: ${JSON.stringify(old.boundElements)} -> ${JSON.stringify(next.boundElements)}`);
         }
       }
       return diffs;
@@ -478,6 +544,25 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
       if (el.type === "arrow" || el.type === "line" || el.type === "freedraw" || el.type === "image" || el.type === "frame") return el.type;
       return "shape";
     };
+
+    const ALL_KINDS = ["shape", "arrow", "line", "freedraw", "image", "frame", "free_text", "bound_text", "mindmap_node", "mindmap_edge"] as const;
+    const LOCK_STATES = ["locked", "unlocked"] as const;
+    const GENERAL_OPS = ["update_element", "set_frame", "add_frame", "arrange", "connect", "delete_elements", "group_elements", "ungroup"] as const;
+    const MINDMAP_OPS = ["add_mindmap_child", "add_mindmap_sibling", "move_mindmap_node"] as const;
+    const ALL_OP_CLASSES = ["add_element", ...GENERAL_OPS, ...MINDMAP_OPS] as const;
+
+    // 発生し得ない (op, kind, locked) クラスを明示する：
+    // - add_element は frameId として枠（frame）だけを取る（他種別は frameId に渡す対象ではない）。
+    // - add_mindmap_child / add_mindmap_sibling / move_mindmap_node は思考マップの節（mindmap_node）だけを対象に生成する。
+    const CANNOT_OCCUR = new Set<string>();
+    for (const kind of ALL_KINDS) {
+      for (const lockTag of LOCK_STATES) {
+        if (kind !== "frame") CANNOT_OCCUR.add(`add_element:${kind}:${lockTag}`);
+        if (kind !== "mindmap_node") {
+          for (const mmOp of MINDMAP_OPS) CANNOT_OCCUR.add(`${mmOp}:${kind}:${lockTag}`);
+        }
+      }
+    }
 
     const makeLine = (id: string, x: number, y: number, locked: boolean): WhiteboardElement => ({
       id, type: "line", x, y, width: 80, height: 0, points: [[0, 0], [80, 0]],
@@ -520,23 +605,44 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
     let applied = 0;
     let rejected = 0;
     const failures: string[] = [];
-    const opTargeted = new Set<string>();
-    const kindLockTargeted = new Set<string>();
+    const opKindLockHits = new Map<string, number>();
+    const refChainHits = new Map<string, number>();
     let bothOrderOps = 0;
     let multiSiblingDeleteOps = 0;
+    let deeperMindmapOps = 0;
+    let lockedMindmapSiblingOps = 0;
+    let lockedMindmapMoveOps = 0;
+    let connectAppliedOnLocked = 0;
+    let refChainAppliedLocked = 0;
 
     // both 方向の 4 子思考マップになっていることを先に確認する。
     const bothRoot = live(bothMindmap).find((el) => mindmapRole(el)?.role === "node" && mindmapRole(el)?.parent === null)!;
     expect((bothRoot.customData as { notefableMindmap?: { direction?: string } }).notefableMindmap?.direction).toBe("both");
 
-    for (let seed = 101; seed <= 220; seed++) {
+    for (let seed = 101; seed <= 200; seed++) {
       const r = random(seed);
       const rawBoard = makeBoard(r, bothMindmap);
-      // すべての要素種別（arrow, line, freedraw, image, frame, free/bound text, both 思考マップの節・線）を
-      // ロックあり・なし両方で盤面に揃え、偏りなく操作の標的にする。
+      // すべての要素種別（shape, arrow, line, freedraw, image, frame, free_text, bound_text, both 思考マップの節・線）を
+      // ロックあり・なし両方で盤面に揃え、boundElements 表現（キー無し・[]・null）と余裕あるロック枠も混ぜる。
       const baseBox = unionOf(live(rawBoard));
       const padY = baseBox.y + baseBox.height + 120;
+      const bareLockedShape: WhiteboardElement = {
+        id: `sh_l_${seed}`, type: "rectangle", x: baseBox.x - 160, y: padY, width: 110, height: 60,
+        frameId: null, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid",
+        roughness: 0, opacity: 100, angle: 0, groupIds: [], roundness: null, seed: 1, version: 2, versionNonce: 1, isDeleted: false,
+        updated: 1, link: null, locked: true, index: null,
+      } as WhiteboardElement;
+      if (seed % 3 === 1) bareLockedShape.boundElements = [];
+      else if (seed % 3 === 2) bareLockedShape.boundElements = null;
+      const unlockedShape: WhiteboardElement = {
+        id: `sh_u_${seed}`, type: "rectangle", x: baseBox.x - 300, y: padY, width: 110, height: 60,
+        frameId: null, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid",
+        roughness: 0, opacity: 100, angle: 0, groupIds: [], roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false,
+        boundElements: null, updated: 1, link: null, locked: false, index: null,
+      } as WhiteboardElement;
       const extras: WhiteboardElement[] = [
+        bareLockedShape,
+        unlockedShape,
         makeLine(`ln_u_${seed}`, baseBox.x, padY, false),
         makeLine(`ln_l_${seed}`, baseBox.x + 120, padY, true),
         makeImage(`im_u_${seed}`, baseBox.x + 240, padY, false),
@@ -547,16 +653,11 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
         makeFreeText(`ft_l_${seed}`, baseBox.x + 800, padY, true),
         ...makeArrowWithLabel(`ar_u_${seed}`, `al_l_${seed}`, baseBox.x, padY + 110, false, true),
         ...makeArrowWithLabel(`ar_l_${seed}`, `al_u_${seed}`, baseBox.x + 150, padY + 110, true, false),
+        // 余裕のある未ロック枠・ロック枠（add_element -> delete_elements の枠内 ref 連鎖が成功するサイズ）。
+        { id: `fr_u_${seed}`, type: "frame", name: "UF", x: baseBox.x + 320, y: padY + 100, width: 520, height: 320, locked: false } as WhiteboardElement,
+        { id: `fr_l_${seed}`, type: "frame", name: "LF", x: baseBox.x + 900, y: padY + 100, width: 520, height: 320, locked: true } as WhiteboardElement,
       ];
-      if (!live(rawBoard).some((el) => el.type === "frame")) {
-        extras.push(
-          { id: `fr_u_${seed}`, type: "frame", name: "UF", x: baseBox.x + 320, y: padY + 100, width: 220, height: 140, locked: false } as WhiteboardElement,
-          { id: `fr_l_${seed}`, type: "frame", name: "LF", x: baseBox.x + 580, y: padY + 100, width: 220, height: 140, locked: true } as WhiteboardElement,
-        );
-      } else if (!live(rawBoard).some((el) => el.type === "frame" && el.locked === true)) {
-        extras.push({ id: `fr_l_${seed}`, type: "frame", name: "LF", x: baseBox.x + 580, y: padY + 100, width: 220, height: 140, locked: true } as WhiteboardElement);
-      }
-      // both 方向の 4+ 子思考マップを必ず 1 つ載せ、片側の節（Delta）と枝の線をロックする。
+      // both 方向の 4+ 子思考マップを必ず 1 つ載せる。
       if (!live(rawBoard).some((el) => mindmapRole(el)?.role === "node")) {
         const tree = JSON.parse(JSON.stringify(bothMindmap.elements)) as WhiteboardElement[];
         const treeBox = unionOf(tree);
@@ -571,10 +672,10 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
       rawBoard.elements = [...rawBoard.elements, ...extras];
 
       const allRaw = live(rawBoard);
-      const extraLocks = sample(r, allRaw, int(r, 1, 3));
+      const extraLocks = sample(r, allRaw, int(r, 1, 2));
       for (const target of extraLocks) target.locked = true;
 
-      // both 思考マップの左側の子（Delta）と、1 本の思考マップエッジに鍵を掛ける（一部ではエッジに stale な tree も試す）。
+      // both 思考マップの左側の子（Delta）と枝の線に鍵を掛け、さらに種に応じて根（Hub）や深い節（G2）にも鍵を掛ける。
       const mmNodes = allRaw.filter((el) => mindmapRole(el)?.role === "node");
       const mmEdges = allRaw.filter((el) => mindmapRole(el)?.role === "edge");
       const textByContainer = new Map(allRaw.filter(isBoundText).map((el) => [el.containerId as string, el]));
@@ -587,6 +688,14 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
           if (seed % 5 === 0) (deltaEdge.customData as { notefableMindmap: { tree: string } }).notefableMindmap.tree = "stale_tree";
         }
       }
+      const hubNode = mmNodes.find((el) => mindmapRole(el)?.parent === null);
+      if (hubNode && seed % 3 === 0) {
+        hubNode.locked = true;
+        hubNode.version = 4;
+      }
+      const g2Node = mmNodes.find((el) => textByContainer.get(el.id)?.originalText === "G2");
+      if (g2Node && seed % 2 === 0) g2Node.locked = true;
+
       // 一部の思考マップは畳んだ子の預かり分にも鍵を掛ける。
       if (mmNodes.length >= 2 && r() < 0.25) {
         const parentNode = mmNodes.find((el) => el.locked !== true && mmNodes.some((child) => mindmapRole(child)?.parent === el.id && child.locked !== true));
@@ -609,20 +718,69 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
       const board = sceneToStored({ elements: rawBoard.elements, files: rawBoard.files ?? {}, appState: rawBoard.appState ?? {} }).data;
       const all = live(board);
       const fr = all.filter((el) => el.type === "frame");
+      const lockedFrames = fr.filter((el) => el.locked === true);
+      const unlockedFrames = fr.filter((el) => el.locked !== true);
       const nodes = all.filter((el) => mindmapRole(el)?.role === "node");
+      const lockedNodes = nodes.filter((el) => el.locked === true);
+      const unlockedNodes = nodes.filter((el) => el.locked !== true);
       const rootNode = nodes.find((el) => mindmapRole(el)?.parent === null);
       const rootChildren = rootNode ? nodes.filter((el) => mindmapRole(el)?.parent === rootNode.id) : [];
       const unlockedRootChildren = rootChildren.filter((el) => el.locked !== true);
+      const deeperNodes = nodes.filter((el) => {
+        const p = mindmapRole(el)?.parent;
+        return !!p && p !== rootNode?.id;
+      });
+      const bindables = all.filter(isBindable);
+      const lockedBindables = bindables.filter((el) => el.locked === true);
+      const unlockedBindables = bindables.filter((el) => el.locked !== true);
+
+      // 種別とロック有無の偏りを防ぐため、要素種別×ロック状態ごとのバケットを用意する。
+      const buckets = new Map<string, WhiteboardElement[]>();
+      for (const el of all) {
+        const key = `${kindOf(el)}:${el.locked === true ? "locked" : "unlocked"}`;
+        const list = buckets.get(key);
+        if (list) list.push(el);
+        else buckets.set(key, [el]);
+      }
+      const bucketKeys = [...buckets.keys()];
+      const pickBalanced = (opKey: string): WhiteboardElement => {
+        if (bucketKeys.length) {
+          const cold = bucketKeys.filter((bk) => (opKindLockHits.get(`${opKey}:${bk}`) ?? 0) === 0);
+          if (cold.length && r() < 0.6) return pick(r, buckets.get(pick(r, cold))!);
+          if (r() < 0.85) return pick(r, buckets.get(pick(r, bucketKeys))!);
+        }
+        return pick(r, all);
+      };
       const recordTarget = (opKey: string, els: readonly WhiteboardElement[]) => {
         for (const el of els) {
-          const lockTag = el.locked === true ? "locked" : "unlocked";
-          opTargeted.add(`${opKey}:${lockTag}`);
-          kindLockTargeted.add(`${kindOf(el)}:${lockTag}`);
+          const k = `${opKey}:${kindOf(el)}:${el.locked === true ? "locked" : "unlocked"}`;
+          opKindLockHits.set(k, (opKindLockHits.get(k) ?? 0) + 1);
         }
       };
 
+      const runSequence = (runTag: string, ops: WhiteboardEditOp[], onApplied?: () => void) => {
+        if (!ops.length) return;
+        let result;
+        try {
+          result = applyWhiteboardEdits(board, ops, seq(`lk${seed}${runTag}`));
+        } catch (error) {
+          if (!(error instanceof WhiteboardEditError)) {
+            failures.push(`seed ${seed} ${runTag}: ${(error as Error).stack}\n${JSON.stringify(ops)}`);
+            return;
+          }
+          rejected += 1;
+          return;
+        }
+        applied += 1;
+        onApplied?.();
+        const found = lockViolation(board, result.data);
+        if (found.length) failures.push(`seed ${seed} ${runTag}: ${found.join("; ")}\n${JSON.stringify(ops)}`);
+      };
+
+      // 1. 通常のランダム操作列（全種別×ロック状態を均等に標的化 + 深い節・ロック節への思考マップ操作）。
       for (let run = 0; run < 4; run++) {
         const ops: WhiteboardEditOp[] = [];
+        let hasLockedConnect = false;
         for (let k = 0; k < int(r, 1, 3); k++) {
           const kind = pick(r, [
             "add", "update_element", "set_frame", "arrange", "add_frame", "connect",
@@ -630,29 +788,43 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
             "add_mindmap_child", "add_mindmap_sibling", "move_mindmap_node",
           ] as const);
           if (kind === "add") {
-            ops.push({ op: "add_element", elementType: pick(r, SHAPES), text: phrase(r, 1, 6), frameId: fr.length && r() < 0.5 ? pick(r, fr).id : null });
+            const targetFrame = fr.length && r() < 0.65 ? pick(r, fr) : null;
+            if (targetFrame) recordTarget("add_element", [targetFrame]);
+            ops.push({ op: "add_element", elementType: pick(r, SHAPES), text: phrase(r, 1, 4), frameId: targetFrame?.id ?? null });
           } else if (kind === "update_element" && all.length) {
-            const target = pick(r, all);
+            const target = pickBalanced("update_element");
             recordTarget("update_element", [target]);
             ops.push({ op: "update_element", elementId: target.id, text: r() < 0.6 ? phrase(r, 1, 8) : null, fontSize: r() < 0.4 ? pick(r, FONT_SIZES) : null, color: r() < 0.3 ? "#11223380" : null, strokeStyle: r() < 0.2 ? "dashed" : null });
           } else if (kind === "set_frame" && all.length) {
-            const targets = sample(r, all, int(r, 1, 2));
+            const targets = [pickBalanced("set_frame"), ...(r() < 0.5 ? [pickBalanced("set_frame")] : [])];
             recordTarget("set_frame", targets);
             ops.push({ op: "set_frame", elementIds: targets.map((el) => el.id), frameId: fr.length && r() < 0.7 ? pick(r, fr).id : null });
           } else if (kind === "arrange" && all.length >= 2) {
-            const targets = sample(r, all, 2);
+            const a = pickBalanced("arrange");
+            const b = pickBalanced("arrange");
+            const targets = a.id === b.id ? sample(r, all, 2) : [a, b];
             recordTarget("arrange", targets);
             ops.push({ op: "arrange", elementIds: targets.map((el) => el.id), layout: pick(r, LAYOUTS), text: r() < 0.3 ? `G${k}` : null });
           } else if (kind === "add_frame" && all.length) {
-            const targets = sample(r, all, int(r, 1, 2));
+            const targets = [pickBalanced("add_frame"), ...(r() < 0.5 ? [pickBalanced("add_frame")] : [])];
             recordTarget("add_frame", targets);
             ops.push({ op: "add_frame", text: `F${k}`, elementIds: targets.map((el) => el.id) });
           } else if (kind === "connect" && all.length >= 2) {
-            const ends = sample(r, all, 2);
-            recordTarget("connect", ends);
-            ops.push({ op: "connect", fromId: ends[0].id, toId: ends[1].id, text: r() < 0.3 ? pick(r, WORDS) : null });
+            let fromEl: WhiteboardElement;
+            let toEl: WhiteboardElement;
+            if (r() < 0.4 && lockedBindables.length && unlockedBindables.length) {
+              fromEl = pick(r, unlockedBindables);
+              toEl = pick(r, lockedBindables);
+              hasLockedConnect = true;
+            } else {
+              fromEl = pickBalanced("connect");
+              toEl = pickBalanced("connect");
+              if (fromEl.id === toEl.id) toEl = pick(r, all);
+            }
+            recordTarget("connect", [fromEl, toEl]);
+            ops.push({ op: "connect", fromId: fromEl.id, toId: toEl.id, text: r() < 0.3 ? pick(r, WORDS) : null });
           } else if (kind === "delete_elements" && all.length) {
-            const target = pick(r, all);
+            const target = pickBalanced("delete_elements");
             recordTarget("delete_elements", [target]);
             ops.push({ op: "delete_elements", elementIds: [target.id] });
           } else if (kind === "delete_multi_siblings" && unlockedRootChildren.length >= 2) {
@@ -662,56 +834,160 @@ describe("AI whiteboard edits keep the board's layout invariants", () => {
             bothOrderOps += 1;
             ops.push({ op: "delete_elements", elementIds: siblings.map((el) => el.id) });
           } else if (kind === "group_elements" && all.length >= 2) {
-            const targets = sample(r, all, 2);
+            const a = pickBalanced("group_elements");
+            const b = pickBalanced("group_elements");
+            const targets = a.id === b.id ? sample(r, all, 2) : [a, b];
             recordTarget("group_elements", targets);
             ops.push({ op: "group_elements", elementIds: targets.map((el) => el.id) });
           } else if (kind === "ungroup" && all.length) {
-            const target = pick(r, all);
+            const target = pickBalanced("ungroup");
             recordTarget("ungroup", [target]);
             ops.push({ op: "group_elements", elementIds: [target.id], ungroup: true });
           } else if (kind === "add_mindmap_child" && nodes.length) {
-            const target = pick(r, nodes);
+            const target = r() < 0.5 && lockedNodes.length ? pick(r, lockedNodes) : pick(r, nodes);
+            recordTarget("add_mindmap_child", [target]);
+            if (deeperNodes.includes(target)) deeperMindmapOps += 1;
             ops.push({ op: "add_mindmap_child", elementId: target.id, text: phrase(r, 1, 4) });
-          } else if (kind === "add_mindmap_sibling" && unlockedRootChildren.length) {
-            const target = pick(r, unlockedRootChildren);
-            bothOrderOps += 1;
+          } else if (kind === "add_mindmap_sibling" && nodes.length) {
+            const target = r() < 0.35 && lockedNodes.length
+              ? pick(r, lockedNodes)
+              : r() < 0.35 && deeperNodes.length
+                ? pick(r, deeperNodes)
+                : pick(r, nodes);
+            recordTarget("add_mindmap_sibling", [target]);
+            if (target.locked === true) lockedMindmapSiblingOps += 1;
+            if (deeperNodes.includes(target)) deeperMindmapOps += 1;
+            if (rootChildren.includes(target)) bothOrderOps += 1;
             ops.push({ op: "add_mindmap_sibling", elementId: target.id, text: phrase(r, 1, 4) });
-          } else if (kind === "move_mindmap_node" && unlockedRootChildren.length >= 2) {
-            const [a, b] = sample(r, unlockedRootChildren, 2);
-            bothOrderOps += 1;
-            ops.push({ op: "move_mindmap_node", elementId: a.id, parentId: b.id });
+          } else if (kind === "move_mindmap_node" && nodes.length >= 2) {
+            const moving = r() < 0.35 && lockedNodes.length
+              ? pick(r, lockedNodes)
+              : r() < 0.35 && deeperNodes.length
+                ? pick(r, deeperNodes)
+                : pick(r, nodes);
+            const others = nodes.filter((el) => el.id !== moving.id);
+            const dest = r() < 0.4 && lockedNodes.some((el) => el.id !== moving.id)
+              ? pick(r, lockedNodes.filter((el) => el.id !== moving.id))
+              : pick(r, others);
+            recordTarget("move_mindmap_node", [moving, dest]);
+            if (moving.locked === true || dest.locked === true) lockedMindmapMoveOps += 1;
+            if (deeperNodes.includes(moving) || deeperNodes.includes(dest)) deeperMindmapOps += 1;
+            if (rootChildren.includes(moving)) bothOrderOps += 1;
+            ops.push({ op: "move_mindmap_node", elementId: moving.id, parentId: dest.id });
           }
         }
-        if (!ops.length) continue;
-        let result;
-        try {
-          result = applyWhiteboardEdits(board, ops, seq(`lk${seed}r${run}`));
-        } catch (error) {
-          if (!(error instanceof WhiteboardEditError)) {
-            failures.push(`seed ${seed} run ${run}: ${(error as Error).stack}\n${JSON.stringify(ops)}`);
-            continue;
+        runSequence(`r${run}`, ops, () => {
+          if (hasLockedConnect) connectAppliedOnLocked += 1;
+        });
+      }
+
+      // 2. 同一呼び出し内で先の操作の ref を後の操作が使う複数操作チェーン（ロックあり・なし両方）。
+      const chainKinds = [
+        "mm_create_delete",
+        "mm_create_reparent",
+        "connect_delete_arrow",
+        "connect_delete_endpoint",
+        "add_to_frame_delete",
+      ] as const;
+      for (const lockTarget of [true, false]) {
+        const chainKind = chainKinds[(seed + (lockTarget ? 0 : 2)) % chainKinds.length];
+        const tag = `${chainKind}:${lockTarget ? "locked" : "unlocked"}`;
+        let chainOps: WhiteboardEditOp[] = [];
+        if (chainKind === "mm_create_delete") {
+          const pool = lockTarget ? lockedNodes : unlockedNodes;
+          if (pool.length) {
+            const target = pick(r, pool);
+            recordTarget("add_mindmap_child", [target]);
+            chainOps = [
+              { op: "add_mindmap_child", ref: "tmp_mm", elementId: target.id, text: "TempTopic" },
+              { op: "delete_elements", elementIds: ["tmp_mm"] },
+            ];
           }
-          rejected += 1;
-          continue;
+        } else if (chainKind === "mm_create_reparent") {
+          const pool = lockTarget ? lockedNodes : unlockedNodes;
+          if (pool.length && nodes.length >= 2) {
+            const target = pick(r, pool);
+            const destPool = nodes.filter((el) => el.id !== target.id);
+            const dest = pick(r, destPool);
+            recordTarget("add_mindmap_child", [target]);
+            recordTarget("move_mindmap_node", [dest]);
+            chainOps = [
+              { op: "add_mindmap_child", ref: "tmp_mm", elementId: target.id, text: "MoveTopic" },
+              { op: "move_mindmap_node", elementId: "tmp_mm", parentId: dest.id },
+            ];
+          }
+        } else if (chainKind === "connect_delete_arrow") {
+          const pool = lockTarget ? lockedBindables : unlockedBindables;
+          if (pool.length && unlockedBindables.length) {
+            const target = pick(r, pool);
+            const other = pick(r, unlockedBindables.filter((el) => el.id !== target.id).length ? unlockedBindables.filter((el) => el.id !== target.id) : unlockedBindables);
+            if (other.id !== target.id) {
+              recordTarget("connect", [other, target]);
+              chainOps = [
+                { op: "connect", ref: "tmp_ar", fromId: other.id, toId: target.id, text: r() < 0.4 ? "edge" : null },
+                { op: "delete_elements", elementIds: ["tmp_ar"] },
+              ];
+            }
+          }
+        } else if (chainKind === "connect_delete_endpoint") {
+          const pool = lockTarget ? lockedBindables : unlockedBindables;
+          if (pool.length) {
+            const target = pick(r, pool);
+            recordTarget("connect", [target]);
+            chainOps = [
+              { op: "add_element", ref: "tmp_ep", elementType: "rectangle", text: "TempEnd" },
+              { op: "connect", ref: "tmp_ar", fromId: "tmp_ep", toId: target.id },
+              { op: "delete_elements", elementIds: ["tmp_ep"] },
+            ];
+          }
+        } else if (chainKind === "add_to_frame_delete") {
+          const pool = lockTarget ? lockedFrames : unlockedFrames;
+          if (pool.length) {
+            const target = pick(r, pool);
+            recordTarget("add_element", [target]);
+            chainOps = [
+              { op: "add_element", ref: "tmp_in", elementType: "rectangle", text: "Hi", frameId: target.id },
+              { op: "delete_elements", elementIds: ["tmp_in"] },
+            ];
+          }
         }
-        applied += 1;
-        const found = lockViolation(board, result.data);
-        if (found.length) failures.push(`seed ${seed} run ${run}: ${found.join("; ")}\n${JSON.stringify(ops)}`);
+        if (chainOps.length) {
+          refChainHits.set(tag, (refChainHits.get(tag) ?? 0) + 1);
+          runSequence(`c_${chainKind}_${lockTarget ? "l" : "u"}`, chainOps, () => {
+            if (lockTarget) {
+              refChainAppliedLocked += 1;
+              if (chainKind === "connect_delete_arrow" || chainKind === "connect_delete_endpoint") connectAppliedOnLocked += 1;
+            }
+          });
+        }
       }
     }
     expect(failures.slice(0, 5).join("\n\n")).toBe("");
-    expect(applied).toBeGreaterThan(20);
-    expect(rejected).toBeGreaterThan(20);
-    // すべての操作クラスでロックあり・なし両方を、すべての要素種別でロックあり・なし両方を最低 1 回は試していること。
-    for (const opKey of ["connect", "set_frame", "add_frame", "arrange", "group_elements", "ungroup", "update_element", "delete_elements"]) {
-      expect(opTargeted.has(`${opKey}:locked`), `${opKey}:locked`).toBe(true);
-      expect(opTargeted.has(`${opKey}:unlocked`), `${opKey}:unlocked`).toBe(true);
+    expect(applied).toBeGreaterThan(40);
+    expect(rejected).toBeGreaterThan(40);
+    // 発生し得るすべての (op, element kind, locked) クラスを最低 1 回は踏んでいること。
+    const missingClasses: string[] = [];
+    for (const opKey of ALL_OP_CLASSES) {
+      for (const kind of ALL_KINDS) {
+        for (const lockTag of LOCK_STATES) {
+          const key = `${opKey}:${kind}:${lockTag}`;
+          if (CANNOT_OCCUR.has(key)) continue;
+          if ((opKindLockHits.get(key) ?? 0) < 1) missingClasses.push(key);
+        }
+      }
     }
-    for (const kind of ["arrow", "line", "freedraw", "image", "frame", "free_text", "bound_text", "mindmap_node", "mindmap_edge"]) {
-      expect(kindLockTargeted.has(`${kind}:locked`), `${kind}:locked`).toBe(true);
-      expect(kindLockTargeted.has(`${kind}:unlocked`), `${kind}:unlocked`).toBe(true);
+    expect(missingClasses, "uncovered (op, kind, locked) classes").toEqual([]);
+    // すべての ref 連鎖パターンがロックあり・なし両方で実行されていること。
+    for (const chainKind of ["mm_create_delete", "mm_create_reparent", "connect_delete_arrow", "connect_delete_endpoint", "add_to_frame_delete"]) {
+      expect(refChainHits.get(`${chainKind}:locked`) ?? 0, `${chainKind}:locked`).toBeGreaterThan(0);
+      expect(refChainHits.get(`${chainKind}:unlocked`) ?? 0, `${chainKind}:unlocked`).toBeGreaterThan(0);
     }
     expect(bothOrderOps).toBeGreaterThan(20);
     expect(multiSiblingDeleteOps).toBeGreaterThan(5);
-  });
+    expect(deeperMindmapOps).toBeGreaterThan(10);
+    expect(lockedMindmapSiblingOps).toBeGreaterThan(10);
+    expect(lockedMindmapMoveOps).toBeGreaterThan(10);
+    expect(connectAppliedOnLocked).toBeGreaterThan(20);
+    expect(refChainAppliedLocked).toBeGreaterThan(20);
+  }, 30_000);
 });

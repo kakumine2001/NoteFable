@@ -513,9 +513,10 @@ function createActiveYTree(
   n: number,
   strict: boolean,
   find: (i: number) => number,
+  yRankBuf?: Int32Array,
 ) {
   const m = yOrder.length;
-  const yRank = new Int32Array(n);
+  const yRank = yRankBuf ?? new Int32Array(n);
   const y0Sorted = new Float64Array(m);
   for (let r = 0; r < m; r++) {
     const id = yOrder[r];
@@ -650,7 +651,7 @@ function clusterItems(items: readonly { id: string; box: Box; image: boolean }[]
     for (let k = 1; k < group.length; k++) join(first, strokes[group[k]]);
   }
 
-  // 2. 画像と重なる手書きをつなぐ（画像どうしは比べない。X の開始位置の前後で 2 方向を走査する）。
+  // 2. 画像と重なる手書きをつなぐ（画像どうしは比べない。intersects の正確な上端 x + width - 1 / y + height - 1 で走査する）。
   if (images.length) {
     const x0 = new Float64Array(n);
     const x1 = new Float64Array(n);
@@ -662,9 +663,9 @@ function clusterItems(items: readonly { id: string; box: Box; image: boolean }[]
       for (const id of ids) {
         const box = items[id].box;
         const bx0 = box.x;
-        const bx1 = box.x + box.width;
+        const bx1 = box.x + box.width - 1;
         const by0 = box.y;
-        const by1 = box.y + box.height;
+        const by1 = box.y + box.height - 1;
         if (box.width < 0 || box.height < 0 || !Number.isFinite(bx0) || !Number.isFinite(bx1) || !Number.isFinite(by0) || !Number.isFinite(by1)) {
           odd.push(id);
           continue;
@@ -679,27 +680,21 @@ function clusterItems(items: readonly { id: string; box: Box; image: boolean }[]
     };
     const strokePart = classify(strokes);
     const imagePart = classify(images);
+    const sharedYRank = new Int32Array(n);
 
-    const linkBipartite = (regTree: readonly number[], regQuery: readonly number[], allowEqualX0: boolean) => {
-      const m = regTree.length;
-      if (!m || !regQuery.length || components <= 1) return;
-      const tStart = Int32Array.from(regTree).sort((a, b) => (x0[a] < x0[b] ? -1 : x0[a] > x0[b] ? 1 : a - b));
-      const tEnd = Int32Array.from(regTree).sort((a, b) => (x1[a] < x1[b] ? -1 : x1[a] > x1[b] ? 1 : a - b));
-      const tY = Int32Array.from(regTree).sort((a, b) => (y0[a] < y0[b] ? -1 : y0[a] > y0[b] ? 1 : a - b));
-      const qOrder = Int32Array.from(regQuery).sort((a, b) => (x0[a] < x0[b] ? -1 : x0[a] > x0[b] ? 1 : a - b));
-      const tree = createActiveYTree(tY, y0, n, true, find);
+    // すでにすべての (a ∈ aX1Desc, b ∈ bSlice) が x0[a] < x1[b] を満たす組について、x1[a] > x0[b] かつ Y 重なりの対だけをつなぐ。
+    const linkRightX = (aX1Desc: Int32Array, aY: Int32Array, bSlice: Int32Array) => {
+      if (!aX1Desc.length || !bSlice.length || components <= 1) return;
+      const bOrder = Int32Array.from(bSlice).sort((a, b) => (x0[a] > x0[b] ? -1 : x0[a] < x0[b] ? 1 : a - b));
+      if (x1[aX1Desc[0]] <= x0[bOrder[bOrder.length - 1]]) return;
+      const tree = createActiveYTree(aY, y0, n, true, find, sharedYRank);
       let ins = 0;
-      let ev = 0;
-      for (let qi = 0; qi < qOrder.length && components > 1; qi++) {
-        const b = qOrder[qi];
+      for (let qi = 0; qi < bOrder.length && components > 1; qi++) {
+        const b = bOrder[qi];
         const bx0 = x0[b];
-        while (ins < m && (allowEqualX0 ? x0[tStart[ins]] <= bx0 : x0[tStart[ins]] < bx0)) {
-          const a = tStart[ins++];
-          if (x1[a] > bx0) tree.set(a, y1[a], find(a));
-        }
-        while (ev < m && x1[tEnd[ev]] <= bx0) {
-          const a = tEnd[ev++];
-          if (tree.isActive(a)) tree.set(a, -Infinity, -1);
+        while (ins < aX1Desc.length && x1[aX1Desc[ins]] > bx0) {
+          const a = aX1Desc[ins++];
+          tree.set(a, y1[a], find(a));
         }
         tree.query(b, y0[b], y1[b], () => components === 1, (a) => {
           if (!intersects(items[b].box, items[a].box)) return false;
@@ -709,18 +704,105 @@ function clusterItems(items: readonly { id: string; box: Box; image: boolean }[]
       }
     };
 
+    // 幅 1px 以下で x1[b] <= x0[b] となるクエリ箱は、x1[b] の中央値で分割統治し、x0[a] < x1[b] かつ x1[a] > x0[b] を偽一致なしで引く。
+    const solveSubX = (aX1Desc: Int32Array, aY: Int32Array, bSorted: Int32Array) => {
+      if (!aX1Desc.length || !bSorted.length || components <= 1) return;
+      const pivot = x1[bSorted[bSorted.length >> 1]];
+      let ltEnd = 0;
+      while (ltEnd < bSorted.length && x1[bSorted[ltEnd]] < pivot) ltEnd++;
+      let gtStart = ltEnd;
+      while (gtStart < bSorted.length && x1[bSorted[gtStart]] === pivot) gtStart++;
+
+      let lowCount = 0;
+      for (let i = 0; i < aX1Desc.length; i++) if (x0[aX1Desc[i]] < pivot) lowCount++;
+      const highCount = aX1Desc.length - lowCount;
+      const aLowX1Desc = new Int32Array(lowCount);
+      const aHighX1Desc = new Int32Array(highCount);
+      const aLowY = new Int32Array(lowCount);
+      const aHighY = new Int32Array(highCount);
+      let li = 0;
+      let hi = 0;
+      for (let i = 0; i < aX1Desc.length; i++) {
+        const a = aX1Desc[i];
+        if (x0[a] < pivot) aLowX1Desc[li++] = a;
+        else aHighX1Desc[hi++] = a;
+      }
+      li = 0;
+      hi = 0;
+      for (let i = 0; i < aY.length; i++) {
+        const a = aY[i];
+        if (x0[a] < pivot) aLowY[li++] = a;
+        else aHighY[hi++] = a;
+      }
+
+      if (lowCount > 0 && ltEnd < bSorted.length) linkRightX(aLowX1Desc, aLowY, bSorted.subarray(ltEnd));
+      if (lowCount > 0 && ltEnd > 0) solveSubX(aLowX1Desc, aLowY, bSorted.subarray(0, ltEnd));
+      if (highCount > 0 && gtStart < bSorted.length) solveSubX(aHighX1Desc, aHighY, bSorted.subarray(gtStart));
+    };
+
+    const linkBipartite = (regTree: readonly number[], regQuery: readonly number[], allowEqualX0: boolean) => {
+      if (!regTree.length || !regQuery.length || components <= 1) return;
+      // x1 <= x0 の箱どうしは交わらず、片方だけ x1 <= x0 の組はもう一方のパス（広い側が木、狭い側がクエリ）で必ず拾う。
+      const treeNormal = regTree.filter((id) => x0[id] < x1[id]);
+      const m = treeNormal.length;
+      if (!m) return;
+      const qNormal: number[] = [];
+      const qSubX: number[] = [];
+      for (const id of regQuery) {
+        if (x0[id] < x1[id]) qNormal.push(id);
+        else qSubX.push(id);
+      }
+      const tY = Int32Array.from(treeNormal).sort((a, b) => (y0[a] < y0[b] ? -1 : y0[a] > y0[b] ? 1 : a - b));
+      if (qNormal.length) {
+        const tStart = Int32Array.from(treeNormal).sort((a, b) => (x0[a] < x0[b] ? -1 : x0[a] > x0[b] ? 1 : a - b));
+        const tEnd = Int32Array.from(treeNormal).sort((a, b) => (x1[a] < x1[b] ? -1 : x1[a] > x1[b] ? 1 : a - b));
+        const qOrder = Int32Array.from(qNormal).sort((a, b) => (x0[a] < x0[b] ? -1 : x0[a] > x0[b] ? 1 : a - b));
+        const tree = createActiveYTree(tY, y0, n, true, find, sharedYRank);
+        let ins = 0;
+        let ev = 0;
+        for (let qi = 0; qi < qOrder.length && components > 1; qi++) {
+          const b = qOrder[qi];
+          const bx0 = x0[b];
+          while (ins < m && (allowEqualX0 ? x0[tStart[ins]] <= bx0 : x0[tStart[ins]] < bx0)) {
+            const a = tStart[ins++];
+            if (x1[a] > bx0) tree.set(a, y1[a], find(a));
+          }
+          while (ev < m && x1[tEnd[ev]] <= bx0) {
+            const a = tEnd[ev++];
+            if (tree.isActive(a)) tree.set(a, -Infinity, -1);
+          }
+          tree.query(b, y0[b], y1[b], () => components === 1, (a) => {
+            if (!intersects(items[b].box, items[a].box)) return false;
+            join(b, a);
+            return true;
+          });
+        }
+      }
+      if (qSubX.length && components > 1) {
+        const aX1Desc = Int32Array.from(treeNormal).sort((a, b) => (x1[a] > x1[b] ? -1 : x1[a] < x1[b] ? 1 : a - b));
+        const bSorted = Int32Array.from(qSubX).sort((a, b) => (x1[a] < x1[b] ? -1 : x1[a] > x1[b] ? 1 : a - b));
+        solveSubX(aX1Desc, tY, bSorted);
+      }
+    };
+
     linkBipartite(strokePart.reg, imagePart.reg, true);
     linkBipartite(imagePart.reg, strokePart.reg, false);
     for (const a of strokePart.odd) {
       for (const b of images) {
         if (components === 1) break;
-        if (find(a) !== find(b) && intersects(items[a].box, items[b].box)) join(a, b);
+        if (find(a) !== find(b)) {
+          lastClusterChecks++;
+          if (intersects(items[a].box, items[b].box)) join(a, b);
+        }
       }
     }
     for (const b of imagePart.odd) {
       for (const a of strokes) {
         if (components === 1) break;
-        if (find(a) !== find(b) && intersects(items[a].box, items[b].box)) join(a, b);
+        if (find(a) !== find(b)) {
+          lastClusterChecks++;
+          if (intersects(items[a].box, items[b].box)) join(a, b);
+        }
       }
     }
   }
@@ -747,7 +829,8 @@ export function __clusterChecksForTest(): number {
 // （部分木の最大 Y 終端と、全員が同じかたまりならその代表 ID）で持つ。メモリは常に O(N) で、座標の大きさに依存する
 // ループは持たない。Y が重なり、まだ別のかたまりの相手だけに linked を呼ぶ。幅や高さが負の箱、NaN・無限大を含む箱、
 // reach が有限でない場合は、最後にほかのすべてと比べる（全部が 1 つにまとまったらやめる）。
-// 結果は常に全組比較と一致し、仕事量は近傍の組の数に応じて増え、白板の要素数上限（MAX_WHITEBOARD_ELEMENTS）で抑えられる。
+// 結果は常に全組比較と一致する。非負の reach では仕事量が近傍の組の数に応じて増え、白板の要素数上限（MAX_WHITEBOARD_ELEMENTS）で抑えられる。
+// 負の reach は探索用の余白を 0 として扱う（結果は全組比較と一致するが、仕事量の上界は適用されない）。
 export function clusterBoxes<T>(items: readonly T[], boxOf: (item: T) => Box, reach: number, linked: (a: T, b: T) => boolean): number[][] {
   return clusterBoxesCore(items, boxOf, reach, linked, false);
 }
@@ -1130,6 +1213,14 @@ export class LayoutSession {
     return new Set([...this.before.keys(), ...this.fresh]);
   }
 
+  // 最終整合で無変更へ戻した鍵付き要素をセッションの記録から外す。
+  untouch(id: string) {
+    this.before.delete(id);
+    this.shifted.delete(id);
+    this.origins.delete(id);
+    this.fresh.delete(id);
+  }
+
   private changed(el: WhiteboardElement) {
     const before = this.before.get(el.id);
     if (!before) return false;
@@ -1450,14 +1541,15 @@ export class LayoutSession {
       const ends = [startId ? map.get(startId) : undefined, endId ? map.get(endId) : undefined].filter((el): el is WhiteboardElement => !!el);
       if (!ends.length || (!ends.some((el) => touched.has(el.id)) && !touched.has(arrow.id))) continue;
       const homes = new Set(ends.map(home));
-      let want = homes.size === 1 && (ends.length === 2 || homes.has(home(arrow))) ? home(ends[0]) : null;
-      if (want !== null && home(arrow) === null) {
+      const currentHome = home(arrow);
+      let want = homes.size === 1 && (ends.length === 2 || homes.has(currentHome)) ? home(ends[0]) : null;
+      if (want !== null && currentHome !== want) {
         const frame = map.get(want)!;
         const frameBox = elementBounds(frame);
         const fits = containsBox(frameBox, elementBounds(arrow)) && arrowLabels.every((label) => containsBox(frameBox, elementBounds(label)));
-        if (!fits && (frame.locked === true || (!reframed(arrow) && !ends.some(reframed)))) want = null;
+        if (!fits && (frame.locked === true || (currentHome === null && !reframed(arrow) && !ends.some(reframed)))) want = null;
       }
-      const arrowMovedFrame = home(arrow) !== want;
+      const arrowMovedFrame = currentHome !== want;
       if (arrowMovedFrame) {
         this.noteBefore(arrow);
         arrow.frameId = want;
@@ -1467,8 +1559,14 @@ export class LayoutSession {
       for (const label of arrowLabels) {
         const labelFrame = typeof label.frameId === "string" ? label.frameId : null;
         if (labelFrame === want) continue;
-        // 矢印本体は前からその鍵付き枠にいて、はみ出たラベルだけが外にあった場合は鍵付き枠へ引き込まない。
-        if (!arrowMovedFrame && targetFrame?.locked === true && targetFrameBox && !containsBox(targetFrameBox, elementBounds(label))) continue;
+        // 矢印本体は前からその鍵付き枠にいて、はみ出たラベルだけが外（または別枠）にあった場合は鍵付き枠へ引き込まない。
+        // 別枠にいたラベルは端の無い元の枠にも残さず無所属にする。
+        if (!arrowMovedFrame && targetFrame?.locked === true && targetFrameBox && !containsBox(targetFrameBox, elementBounds(label))) {
+          if (labelFrame === null) continue;
+          this.noteBefore(label);
+          label.frameId = null;
+          continue;
+        }
         this.noteBefore(label);
         label.frameId = want;
       }

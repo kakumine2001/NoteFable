@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { MAX_WHITEBOARD_ELEMENTS } from "@/lib/canvas-document";
+import * as aiEditModule from "@/lib/whiteboard/ai-edit";
 import { applyWhiteboardEdits, elementBounds, WhiteboardEditError } from "@/lib/whiteboard/ai-edit";
 import { diagramToWhiteboard } from "@/lib/whiteboard/diagram";
-import { collapseMindmapNode, type SceneElement } from "@/lib/whiteboard/mindmap/editing";
+import { addMindmapChild, collapseMindmapNode, composeMindmapScene, type SceneElement } from "@/lib/whiteboard/mindmap/editing";
 import { MAX_MINDMAP_DEPTH, MAX_MINDMAP_NODES } from "@/lib/whiteboard/mindmap/model";
 import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene";
 
@@ -569,6 +570,239 @@ describe("AI mind-map ops", () => {
       (a.customData as { notefableMindmap: Record<string, unknown> }).notefableMindmap.stash = [];
       expect(() => applyWhiteboardEdits(board, [{ op: "add_mindmap_child", elementId: a.id, text: "Child" }], seq("ce")))
         .toThrow(new RegExp(`locked topic ${JSON.stringify(a.id)}`));
+    }
+  });
+
+  it("reconciles arrow back-references and restores version when multi-op calls leave a locked topic unchanged", async () => {
+    const base = (await diagramToWhiteboard("mindmap\n  root((Root))\n    A\n    B")).data;
+    const root = node(base, "Root");
+    const nodeA = node(base, "A");
+    root.locked = true;
+    root.version = 4;
+    const beforeRoot = structuredClone(root);
+
+    // 1. 鍵付き根に子を追加して同じ呼び出しで削除：壊れた矢印逆参照も版番号の増加も残さない。
+    const delOut = applyWhiteboardEdits(structuredClone(base), [
+      { op: "add_mindmap_child", ref: "tmp", elementId: root.id, text: "Temp" },
+      { op: "delete_elements", elementIds: ["tmp"] },
+    ], seq("f1a"));
+    expect(byId(delOut.data, root.id)).toEqual(beforeRoot);
+
+    // 2. 鍵付き根に子を追加して同じ呼び出しで別の親へ移す：移った線の逆参照も版番号の増加も残さない。
+    const moveOut = applyWhiteboardEdits(structuredClone(base), [
+      { op: "add_mindmap_child", ref: "tmp", elementId: root.id, text: "Temp" },
+      { op: "move_mindmap_node", elementId: "tmp", parentId: nodeA.id },
+    ], seq("f1b"));
+    expect(markOf(node(moveOut.data, "Temp"))!.parent).toBe(nodeA.id);
+    expect(byId(moveOut.data, root.id)).toEqual(beforeRoot);
+
+    // 3. 兄弟ケース：2 つ追加して片方だけ消した場合、残る子の線だけ逆参照を残し、消えた線の参照は落とす。
+    const partialOut = applyWhiteboardEdits(structuredClone(base), [
+      { op: "add_mindmap_child", ref: "tmp1", elementId: root.id, text: "DropMe" },
+      { op: "add_mindmap_child", ref: "tmp2", elementId: root.id, text: "KeepMe" },
+      { op: "delete_elements", elementIds: ["tmp1"] },
+    ], seq("f1c"));
+    const afterRoot = byId(partialOut.data, root.id);
+    const keepEdge = edges(partialOut.data).find((e) => (e.customData as { notefableMindmap: { child: string } }).notefableMindmap.child === partialOut.created.tmp2)!;
+    const liveIds = new Set(live(partialOut.data).map((e) => e.id));
+    const arrowRefs = (afterRoot.boundElements as { id: string; type: string }[]).filter((r) => r.type === "arrow");
+    expect(arrowRefs.every((r) => liveIds.has(r.id))).toBe(true);
+    expect(arrowRefs.some((r) => r.id === keepEdge.id)).toBe(true);
+    expect(arrowRefs).toHaveLength((beforeRoot.boundElements as { id: string; type: string }[]).filter((r) => r.type === "arrow").length + 1);
+  });
+
+  it("refuses expanding a collapsed topic whose stash collides with any live element ID (and end-of-call guard catches it too)", async () => {
+    const base = (await diagramToWhiteboard("mindmap\n  root((Root))\n    P\n      Sub\n        Deep")).data;
+    const pId = node(base, "P").id;
+    const subId = node(base, "Sub").id;
+    const deepId = node(base, "Deep").id;
+    const rootId = node(base, "Root").id;
+
+    // 1. Sub が P の預かり分にあり、白板上に同じ ID のロック済み矩形が生きている場合：展開前に拒否する。
+    const collapseP = collapseMindmapNode(base.elements as unknown as SceneElement[], pId);
+    const collapsedElements: WhiteboardElement[] = base.elements
+      .map((el) => (collapseP.patches.has(el.id) ? { ...el, ...collapseP.patches.get(el.id) } as WhiteboardElement : el))
+      .filter((el) => el.isDeleted !== true);
+    const liveLockedCollision: WhiteboardElement = {
+      id: subId,
+      type: "rectangle",
+      locked: true,
+      x: 5000,
+      y: 5000,
+      width: 120,
+      height: 60,
+      strokeColor: "#ff0000",
+      backgroundColor: "transparent",
+      fillStyle: "solid",
+      strokeWidth: 2,
+      strokeStyle: "solid",
+      roughness: 0,
+      opacity: 100,
+      angle: 0,
+      groupIds: [],
+      frameId: null,
+      roundness: null,
+      seed: 1,
+      version: 1,
+      versionNonce: 1,
+      isDeleted: false,
+      boundElements: null,
+      updated: 1,
+      link: null,
+      index: null,
+    };
+    const lockedBoard: StoredWhiteboard = { elements: [...structuredClone(collapsedElements), structuredClone(liveLockedCollision)] };
+    expect(() => applyWhiteboardEdits(structuredClone(lockedBoard), [{ op: "add_mindmap_child", elementId: pId, text: "NewSub" }], seq("f2a")))
+      .toThrow(new RegExp(JSON.stringify(subId)));
+
+    // 2. move_mindmap_node で畳まれた P の下に移動する経路でも同じく拒否する。
+    const siblingBase = (await diagramToWhiteboard("mindmap\n  root((Root))\n    P\n      Sub\n    Q")).data;
+    const spId = node(siblingBase, "P").id;
+    const ssubId = node(siblingBase, "Sub").id;
+    const sqId = node(siblingBase, "Q").id;
+    const cp2 = collapseMindmapNode(siblingBase.elements as unknown as SceneElement[], spId);
+    const movBoard: StoredWhiteboard = {
+      elements: [
+        ...siblingBase.elements
+          .map((el) => (cp2.patches.has(el.id) ? { ...el, ...cp2.patches.get(el.id) } as WhiteboardElement : el))
+          .filter((el) => el.isDeleted !== true),
+        { ...structuredClone(liveLockedCollision), id: ssubId },
+      ],
+    };
+    expect(() => applyWhiteboardEdits(movBoard, [{ op: "move_mindmap_node", elementId: sqId, parentId: spId }], seq("f2m")))
+      .toThrow(new RegExp(JSON.stringify(ssubId)));
+
+    // 3. 衝突相手の生きている要素が未ロックであっても拒否する（重複 ID による上書きを許さない）。
+    const unlockedBoard: StoredWhiteboard = {
+      elements: [...structuredClone(collapsedElements), { ...structuredClone(liveLockedCollision), locked: false }],
+    };
+    expect(() => applyWhiteboardEdits(unlockedBoard, [{ op: "add_mindmap_child", elementId: pId, text: "NewSub" }], seq("f2u")))
+      .toThrow(new RegExp(JSON.stringify(subId)));
+
+    // 4. 入れ子の預かり分（Sub を畳んだ状態でさらに P を畳み、Deep の ID が生きている要素と衝突）でも拒否する。
+    const collapseSub = collapseMindmapNode(base.elements as unknown as SceneElement[], subId);
+    const afterSub: WhiteboardElement[] = base.elements
+      .map((el) => (collapseSub.patches.has(el.id) ? { ...el, ...collapseSub.patches.get(el.id) } as WhiteboardElement : el))
+      .filter((el) => el.isDeleted !== true);
+    const collapseNestedP = collapseMindmapNode(afterSub as unknown as SceneElement[], pId);
+    const nestedBoard: StoredWhiteboard = {
+      elements: [
+        ...afterSub
+          .map((el) => (collapseNestedP.patches.has(el.id) ? { ...el, ...collapseNestedP.patches.get(el.id) } as WhiteboardElement : el))
+          .filter((el) => el.isDeleted !== true),
+        { ...structuredClone(liveLockedCollision), id: deepId },
+      ],
+    };
+    expect(() => applyWhiteboardEdits(nestedBoard, [{ op: "add_mindmap_child", elementId: pId, text: "NewSub" }], seq("f2n")))
+      .toThrow(new RegExp(JSON.stringify(deepId)));
+
+    // 5. 最終防衛網（reconcileAndGuardLockedElements）単体でも、composeMindmapScene の上書き・ロック解除を確実に拒否する。
+    const guard = (aiEditModule as {
+      reconcileAndGuardLockedElements?: (
+        elements: WhiteboardElement[],
+        initialLocked: ReadonlyMap<string, WhiteboardElement>,
+        initialById: ReadonlyMap<string, WhiteboardElement>,
+      ) => void;
+    }).reconcileAndGuardLockedElements;
+    expect(typeof guard).toBe("function");
+    const rawElements = structuredClone(lockedBoard.elements);
+    const initialLocked = new Map([[subId, structuredClone(liveLockedCollision)]]);
+    const initialById = new Map(rawElements.map((el) => [el.id, structuredClone(el)]));
+    const mmChange = addMindmapChild(rawElements as unknown as SceneElement[], pId, "NewSub", seq("f2g"));
+    const composed = composeMindmapScene(rawElements as unknown as SceneElement[], mmChange, [rootId], {
+      update: (el, values) => ({ ...el, ...values, version: Number(el.version ?? 1) + 1 }),
+      create: (skeletons) => skeletons.map((s) => ({ ...s, x: Number(s.x ?? 0), y: Number(s.y ?? 0), width: Number(s.width ?? 100), height: Number(s.height ?? 40) } as unknown as SceneElement)),
+    })!;
+    expect(() => guard!(composed.elements as unknown as WhiteboardElement[], initialLocked, initialById))
+      .toThrow(new RegExp(JSON.stringify(subId)));
+  });
+
+  it("does not write to or refuse because of locked elements in unrelated mind maps or pre-existing locked edges", async () => {
+    const m1 = (await diagramToWhiteboard("mindmap\n  root((R1))\n    A1")).data;
+    const m2 = (await diagramToWhiteboard("mindmap\n  root((R2))\n    B1")).data;
+    for (const el of m2.elements) el.x = Number(el.x) + 1200;
+    const r1Id = node(m1, "R1").id;
+    const r2Id = node(m2, "R2").id;
+    const b1Id = node(m2, "B1").id;
+    const e2Id = edges(m2)[0].id;
+
+    // 1. 無関係な木 M2 で R2 ロック・E2 ロック（または startBinding null）かつ R2.boundElements から E2 欠落：M1 の編集は成功し M2 は無変更。
+    for (const variant of ["locked-edge", "null-binding"] as const) {
+      const board: StoredWhiteboard = { elements: structuredClone([...m1.elements, ...m2.elements]) };
+      const r2 = byId(board, r2Id);
+      const e2 = byId(board, e2Id);
+      r2.locked = true;
+      r2.version = 3;
+      r2.boundElements = (r2.boundElements as { id: string; type: string }[]).filter((b) => b.id !== e2Id);
+      e2.locked = true;
+      if (variant === "null-binding") e2.startBinding = null;
+      const beforeR2 = structuredClone(r2);
+      const beforeE2 = structuredClone(e2);
+
+      const out = applyWhiteboardEdits(board, [{ op: "add_mindmap_child", elementId: r1Id, text: "A2" }], seq("f4a")).data;
+      expect(node(out, "A2"), variant).toBeTruthy();
+      expect(byId(out, r2Id), `${variant}: R2`).toEqual(beforeR2);
+      expect(byId(out, e2Id), `${variant}: E2`).toEqual(beforeE2);
+    }
+
+    // 2. 無関係な木 M2 で R2 ロック・E2 未ロック（R2 へ結び付き済み、R2.boundElements から欠落）：M1 の編集は成功し R2 は無変更。
+    {
+      const board: StoredWhiteboard = { elements: structuredClone([...m1.elements, ...m2.elements]) };
+      const r2 = byId(board, r2Id);
+      r2.locked = true;
+      r2.version = 3;
+      r2.boundElements = (r2.boundElements as { id: string; type: string }[]).filter((b) => b.id !== e2Id);
+      const beforeR2 = structuredClone(r2);
+
+      const out = applyWhiteboardEdits(board, [{ op: "add_mindmap_child", elementId: r1Id, text: "A2" }], seq("f4b")).data;
+      expect(node(out, "A2")).toBeTruthy();
+      expect(byId(out, r2Id)).toEqual(beforeR2);
+    }
+
+    // 3. 兄弟ケース：M2 の子節 B1 だけロックで E2 欠落（R2 は未ロック）：M1 の編集は B1 に触れず、未ロック R2 は従来どおり。
+    {
+      const board: StoredWhiteboard = { elements: structuredClone([...m1.elements, ...m2.elements]) };
+      const b1 = byId(board, b1Id);
+      b1.locked = true;
+      b1.version = 5;
+      b1.boundElements = (b1.boundElements as { id: string; type: string }[]).filter((b) => b.id !== e2Id);
+      const beforeB1 = structuredClone(b1);
+
+      const out = applyWhiteboardEdits(board, [{ op: "add_mindmap_child", elementId: r1Id, text: "A2" }], seq("f4c")).data;
+      expect(byId(out, b1Id)).toEqual(beforeB1);
+    }
+
+    // 4. 同じ木の中での既存のロック済み矢印：Root と片側の枝（Delta + edgeDelta）がロック、edgeDelta は正しく結び付いているが
+    //    Root.boundElements から欠落している盤面で、反対側の Alpha に子を追加しても拒否せずロック要素を無変更に保つ。
+    {
+      const both = (await diagramToWhiteboard("mindmap\n  root((Hub))\n    Alpha\n    Beta\n    Gamma\n    Delta")).data;
+      const hub = byId(both, node(both, "Hub").id);
+      const alpha = byId(both, node(both, "Alpha").id);
+      const delta = byId(both, node(both, "Delta").id);
+      const edgeDelta = edges(both).find((e) => (e.customData as { notefableMindmap: { child: string } }).notefableMindmap.child === delta.id)!;
+      hub.locked = true;
+      hub.version = 7;
+      delta.locked = true;
+      edgeDelta.locked = true;
+      hub.boundElements = (hub.boundElements as { id: string; type: string }[]).filter((b) => b.id !== edgeDelta.id);
+      const beforeHub = structuredClone(hub);
+      const beforeDelta = structuredClone(delta);
+      const beforeEdge = structuredClone(edgeDelta);
+
+      const out = applyWhiteboardEdits(both, [{ op: "add_mindmap_child", elementId: alpha.id, text: "Alpha1" }], seq("f4d")).data;
+      expect(node(out, "Alpha1")).toBeTruthy();
+      expect(byId(out, hub.id)).toEqual(beforeHub);
+      expect(byId(out, delta.id)).toEqual(beforeDelta);
+      expect(byId(out, edgeDelta.id)).toEqual(beforeEdge);
+    }
+
+    // 5. ロック無しの盤面（M2 の未ロック R2 から E2 欠落）は従来どおり E2 が結ばれる。
+    {
+      const board: StoredWhiteboard = { elements: structuredClone([...m1.elements, ...m2.elements]) };
+      const r2 = byId(board, r2Id);
+      r2.boundElements = (r2.boundElements as { id: string; type: string }[]).filter((b) => b.id !== e2Id);
+      const out = applyWhiteboardEdits(board, [{ op: "add_mindmap_child", elementId: r1Id, text: "A2" }], seq("f4u")).data;
+      expect((byId(out, r2Id).boundElements as { id: string; type: string }[]).some((b) => b.id === e2Id)).toBe(true);
     }
   });
 });

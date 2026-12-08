@@ -2,7 +2,7 @@ import { getStickyNoteLayout } from "@excalidraw/element";
 import { describe, expect, it, vi } from "vitest";
 import { ensureTextMetrics, FREE_TEXT_MAX_WIDTH } from "@/lib/whiteboard/ai-label";
 import { applyWhiteboardEdits, buildStructuredWhiteboard, elementBounds, WhiteboardEditError } from "@/lib/whiteboard/ai-edit";
-import { buildScopeIndex, buildUnitIndex, clusterBoxes, LayoutSession } from "@/lib/whiteboard/ai-layout";
+import { boxesOverlap, buildScopeIndex, buildUnitIndex, clusterBoxes, intersects, LayoutSession } from "@/lib/whiteboard/ai-layout";
 import * as aiLayoutModule from "@/lib/whiteboard/ai-layout";
 import { diagramToWhiteboard } from "@/lib/whiteboard/diagram";
 import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene";
@@ -960,6 +960,168 @@ describe("AI whiteboard layout: rigid units", () => {
     expect(buildUnitIndex(manyImages).units.size).toBe(5_001);
   });
 
+  it("clusters strokes and images exactly like comparing every pair, including sub-pixel, negative, huge, and equal coordinates", () => {
+    let state = 54321;
+    const random = () => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return state / 2147483648;
+    };
+    const pick = <V,>(list: readonly V[]) => list[Math.floor(random() * list.length)];
+    let totalMerges = 0;
+
+    for (let round = 0; round < 300; round++) {
+      const mode = round % 6;
+      const nStrokes = 1 + Math.floor(random() * 20);
+      const nImages = 1 + Math.floor(random() * 20);
+      const mkBox = (): Box => {
+        if (mode === 0) {
+          // 0..1 px の極小幅・極小高さと通常の箱の混在（x1 <= x0 / y1 <= y0 の反転区間を含む）。
+          return {
+            x: Math.round(random() * 40) / 4,
+            y: Math.round(random() * 40) / 4,
+            width: random() < 0.6 ? random() * 1.2 : random() * 20,
+            height: random() < 0.6 ? random() * 1.2 : random() * 20,
+          };
+        }
+        if (mode === 1) {
+          // ちょうど 1px だけ重なる境界（intersects が false になる臨界値）と 1px 超の重なり。
+          return {
+            x: pick([0, 1, 9, 9.5, 10, 10.5, 11, 20]),
+            y: pick([0, 1, 9, 9.5, 10, 10.5, 11, 20]),
+            width: pick([0, 0.25, 0.5, 0.99, 1, 1.01, 10, 20]),
+            height: pick([0, 0.25, 0.5, 0.99, 1, 1.01, 10, 20]),
+          };
+        }
+        if (mode === 2) {
+          // 巨大座標（1e16・2^53・2^61）。
+          const base = pick([1e16, -1e16, 2 ** 53, -(2 ** 53), 2 ** 61, 0]);
+          return {
+            x: base + pick([0, 0.5, 1, 2, 10, 100]),
+            y: pick([0, 1, 2, base]),
+            width: pick([0, 0.5, 1, 2, 10, 100]),
+            height: pick([0, 0.5, 1, 2, 10, 100]),
+          };
+        }
+        if (mode === 3) {
+          // 負の幅・高さや NaN・Infinity の混在。
+          if (random() < 0.15) return { x: random() * 30, y: random() * 30, width: -random() * 10, height: random() * 10 };
+          if (random() < 0.05) return { x: Number.NaN, y: 0, width: 10, height: 10 };
+          if (random() < 0.05) return { x: 0, y: 0, width: Infinity, height: 10 };
+          return { x: random() * 50, y: random() * 50, width: random() * 15, height: random() * 15 };
+        }
+        if (mode === 4) {
+          // 同一座標に重なる極小〜通常の箱。
+          return {
+            x: pick([0, 5, 10]),
+            y: pick([0, 5, 10]),
+            width: pick([0, 0.1, 0.5, 1, 5, 10]),
+            height: pick([0, 0.1, 0.5, 1, 5, 10]),
+          };
+        }
+        return {
+          x: (random() - 0.5) * 100,
+          y: (random() - 0.5) * 100,
+          width: random() < 0.3 ? random() * 1.5 : random() < 0.6 ? random() * 200 : random() * 10,
+          height: random() < 0.3 ? random() * 1.5 : random() < 0.6 ? random() * 200 : random() * 10,
+        };
+      };
+      const els: WhiteboardElement[] = [
+        ...Array.from({ length: nStrokes }, (_, i) => ({ id: `s${i}`, type: "freedraw", ...mkBox(), frameId: null }) as WhiteboardElement),
+        ...Array.from({ length: nImages }, (_, i) => ({ id: `im${i}`, type: "image", ...mkBox(), frameId: null }) as WhiteboardElement),
+      ];
+      const idx = buildUnitIndex(els);
+      const actual = [...idx.units.values()].map((u) => [...u.ids].sort()).sort((a, b) => a[0].localeCompare(b[0]));
+
+      const boxes = els.map(elementBounds);
+      const parent = els.map((_, i) => i);
+      const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+      for (let i = 0; i < els.length; i++) {
+        for (let j = i + 1; j < els.length; j++) {
+          const si = els[i].type !== "image";
+          const sj = els[j].type !== "image";
+          if (si && sj ? boxesOverlap(boxes[i], boxes[j], 24) : si !== sj && intersects(boxes[i], boxes[j])) {
+            parent[find(i)] = find(j);
+          }
+        }
+      }
+      const groups = new Map<number, string[]>();
+      for (let i = 0; i < els.length; i++) groups.set(find(i), [...(groups.get(find(i)) ?? []), els[i].id]);
+      const expected = [...groups.values()].map((g) => g.sort()).sort((a, b) => a[0].localeCompare(b[0]));
+      totalMerges += els.length - expected.length;
+      expect(actual, `round ${round} mode ${mode}`).toEqual(expected);
+    }
+    expect(totalMerges).toBeGreaterThan(500);
+  });
+
+  it("avoids quadratic work on 1px-overlapping and sub-pixel stroke-image boards and stays accurate at full size", () => {
+    const clusterChecks = () => {
+      const fn = (aiLayoutModule as { __clusterChecksForTest?: () => number }).__clusterChecksForTest;
+      return typeof fn === "function" ? fn() : null;
+    };
+
+    const makeInput1 = (n: number): WhiteboardElement[] => [
+      ...Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: "freedraw", x: 0, y: i * 30, width: 10, height: 1, points: [[0, 0], [10, 1]], frameId: null }) as WhiteboardElement),
+      ...Array.from({ length: n }, (_, i) => ({ id: `im${i}`, type: "image", x: 9, y: 0, width: 100, height: n * 30, frameId: null }) as WhiteboardElement),
+    ];
+    const makeInput2 = (n: number): WhiteboardElement[] => [
+      ...Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: "freedraw", x: 0, y: i * 30, width: 1, height: 1, points: [[0, 0], [1, 1]], frameId: null }) as WhiteboardElement),
+      ...Array.from({ length: n }, (_, i) => ({ id: `im${i}`, type: "image", x: 0, y: 0, width: 100, height: n * 30, frameId: null }) as WhiteboardElement),
+    ];
+    const makeInput3 = (n: number): WhiteboardElement[] => [
+      ...Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: "freedraw", x: i * 40, y: 0, width: 10, height: 10, points: [[0, 0], [10, 10]], frameId: null }) as WhiteboardElement),
+      ...Array.from({ length: n }, (_, i) => ({ id: `im${i}`, type: "image", x: 0, y: 9, width: n * 40, height: 100, frameId: null }) as WhiteboardElement),
+    ];
+    const makeInput4 = (n: number): WhiteboardElement[] => [
+      ...Array.from({ length: n }, (_, i) => ({ id: `im${i}`, type: "image", x: 0, y: i * 30, width: 10, height: 10, frameId: null }) as WhiteboardElement),
+      ...Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: "freedraw", x: 9, y: 0, width: 10, height: n * 30, points: [[0, 0], [10, n * 30]], frameId: null }) as WhiteboardElement),
+    ];
+    // 極小幅（0 / 0.5px）の画像が 1px 未満だけ重なる意地悪な盤面（分割統治が 2 次にならないことも確認）。
+    // 手書き間隔は SKETCH_GAP（24px）超の 40px にして手書き同士の結合を避け、手書き-画像パスの仕事量だけを見る。
+    const makeSubPixel = (n: number): WhiteboardElement[] => [
+      ...Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: "freedraw", x: 0, y: i * 40, width: 10.5, height: 10, frameId: null }) as WhiteboardElement),
+      ...Array.from({ length: n }, (_, i) => ({ id: `im${i}`, type: "image", x: 10 + (i % 5) * 0.01, y: 0, width: 0, height: n * 40, frameId: null }) as WhiteboardElement),
+    ];
+
+    // 縮小サイズ n=400 と倍の 2n=800 で仕事量（壁時計ではない）を確認：2 次なら 4 倍かつ数十万〜百万回になる。
+    for (const [label, make, expectedUnits] of [
+      ["input1", makeInput1, (n: number) => 2 * n],
+      ["input2", makeInput2, (n: number) => 2 * n],
+      ["input3", makeInput3, (n: number) => 2 * n],
+      ["subPixel", makeSubPixel, (n: number) => 2 * n],
+    ] as const) {
+      const smallIdx = buildUnitIndex(make(400));
+      const smallChecks = clusterChecks();
+      const largeIdx = buildUnitIndex(make(800));
+      const largeChecks = clusterChecks();
+      expect(smallIdx.units.size, `${label} n=400`).toBe(expectedUnits(400));
+      expect(largeIdx.units.size, `${label} n=800`).toBe(expectedUnits(800));
+      if (smallChecks !== null && largeChecks !== null) {
+        expect(smallChecks, `${label} smallChecks`).toBe(0);
+        expect(largeChecks, `${label} largeChecks`).toBe(0);
+      }
+    }
+    // input4 は 9,000 本の縦長手書き同士が互いに重なるため手書き同士のパスで O(n log n) 回の探索が走るが、
+    // 手書き-画像パスは 0 回で 2 次にならない。
+    {
+      const smallIdx = buildUnitIndex(makeInput4(400));
+      const smallChecks = clusterChecks();
+      const largeIdx = buildUnitIndex(makeInput4(800));
+      const largeChecks = clusterChecks();
+      expect(smallIdx.units.size).toBe(401);
+      expect(largeIdx.units.size).toBe(801);
+      if (smallChecks !== null && largeChecks !== null) {
+        expect(largeChecks).toBeLessThan(800 * 40);
+        expect(largeChecks / Math.max(1, smallChecks)).toBeLessThan(2.6);
+      }
+    }
+
+    // ログの 4 入力をフルサイズ（各 18,000 要素）で正確にクラスタリングできること。
+    expect(buildUnitIndex(makeInput1(9_000)).units.size).toBe(18_000);
+    expect(buildUnitIndex(makeInput2(9_000)).units.size).toBe(18_000);
+    expect(buildUnitIndex(makeInput3(9_000)).units.size).toBe(18_000);
+    expect(buildUnitIndex(makeInput4(9_000)).units.size).toBe(9_001);
+  });
+
   it("moves a frame with the labels of its members, and a stale label only with its own shape", () => {
     const scene = () => ({
       type: "excalidraw", version: 2, appState: {}, files: {},
@@ -1410,7 +1572,7 @@ describe("AI whiteboard layout: fitting frames", () => {
       expectMembersInside(out);
     }
 
-    // 3. 別の枠 f0 にいたはみ出し矢印が、座標を変えずに鍵付き枠 f1 に移るときは fitFrame が拒否する。
+    // 3. 別の枠 f0 にいたはみ出し矢印は、両端が鍵付き枠 f1 へ移っても f1 には引き込まず、無所属（null）にする。
     {
       const board: StoredWhiteboard = {
         elements: [
@@ -1421,8 +1583,13 @@ describe("AI whiteboard layout: fitting frames", () => {
           { id: "ar1", type: "arrow", frameId: "f0", x: 150, y: 90, width: 100, height: 200, points: [[0, 0], [50, -200], [100, 0]], startBinding: { elementId: "e1" }, endBinding: { elementId: "e2" } },
         ] as WhiteboardElement[],
       };
-      expect(() => applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["e1", "e2"], frameId: "f1" }], seq("lk3")))
-        .toThrow(/Frame "f1" is locked, so it cannot be resized/);
+      const beforeF1 = structuredClone(byId(board, "f1"));
+      const out = applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["e1", "e2"], frameId: "f1" }], seq("lk3")).data;
+      expect(byId(out, "e1").frameId).toBe("f1");
+      expect(byId(out, "e2").frameId).toBe("f1");
+      expect(byId(out, "ar1").frameId ?? null).toBeNull();
+      expect(byId(out, "f1")).toEqual(beforeF1);
+      expectMembersInside(out);
     }
 
     // 4. alignFrameIds でも、鍵付き枠に一部だけ重なってはみ出すグループ仲間を引き込まない。
@@ -1538,6 +1705,119 @@ describe("AI whiteboard layout: fitting frames", () => {
       };
       const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "s1", text: "B" }], seq("lk7")).data;
       expect(byId(out, "al1").frameId ?? null).toBeNull();
+    }
+  });
+
+  it("does not pull an overflowing arrow or label from another frame into a locked frame", () => {
+    // 1. ログ F5 入力 A：s1・s2 は鍵付き枠 f1 内、曲線矢印 ar1 だけ古い frameId "f2" で f1 の外へはみ出す。
+    //    s1 の文字変更で ar1 を f1 へ入れず無所属（null）にし、f1 は一切変えない。
+    const makeBoardA = (lockF1: boolean): StoredWhiteboard => ({
+      elements: [
+        { id: "f1", type: "frame", name: "F1", locked: lockF1, x: 0, y: 0, width: 400, height: 200 },
+        { id: "f2", type: "frame", name: "F2", locked: false, x: 500, y: 0, width: 200, height: 200 },
+        { id: "s1", type: "rectangle", frameId: "f1", x: 40, y: 60, width: 80, height: 50, boundElements: [{ id: "st1", type: "text" }, { id: "ar1", type: "arrow" }] },
+        { id: "st1", type: "text", frameId: "f1", containerId: "s1", x: 50, y: 73, width: 60, height: 24, text: "A", originalText: "A", fontSize: 20 },
+        { id: "s2", type: "rectangle", frameId: "f1", x: 260, y: 60, width: 80, height: 50, boundElements: [{ id: "ar1", type: "arrow" }] },
+        { id: "ar1", type: "arrow", frameId: "f2", x: 120, y: 85, width: 140, height: 150, points: [[0, 0], [70, -150], [140, 0]], startBinding: { elementId: "s1" }, endBinding: { elementId: "s2" } },
+      ] as WhiteboardElement[],
+    });
+    {
+      const board = makeBoardA(true);
+      const beforeF1 = structuredClone(byId(board, "f1"));
+      const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "s1", text: "B" }], seq("f5a")).data;
+      expect(byId(out, "ar1").frameId ?? null).toBeNull();
+      expect(byId(out, "f1")).toEqual(beforeF1);
+      expectMembersInside(out);
+
+      // ロック無しの f1 では従来どおり ar1 が f1 に入り、f1 が広がる。
+      const unlockedOut = applyWhiteboardEdits(makeBoardA(false), [{ op: "update_element", elementId: "s1", text: "B" }], seq("f5au")).data;
+      expect(byId(unlockedOut, "ar1").frameId).toBe("f1");
+      expectMembersInside(unlockedOut);
+    }
+
+    // 2. ログ F5 入力 B：s1・s2・ar1 すべて f2 所属、set_frame で s1・s2 を鍵付き枠 f1 へ移す。
+    const makeBoardB = (lockF1: boolean): StoredWhiteboard => ({
+      elements: [
+        { id: "f1", type: "frame", name: "F1", locked: lockF1, x: 0, y: 0, width: 400, height: 200 },
+        { id: "f2", type: "frame", name: "F2", locked: false, x: 500, y: 0, width: 200, height: 200 },
+        { id: "s1", type: "rectangle", frameId: "f2", x: 40, y: 60, width: 80, height: 50, boundElements: [{ id: "ar1", type: "arrow" }] },
+        { id: "s2", type: "rectangle", frameId: "f2", x: 260, y: 60, width: 80, height: 50, boundElements: [{ id: "ar1", type: "arrow" }] },
+        { id: "ar1", type: "arrow", frameId: "f2", x: 120, y: 85, width: 140, height: 150, points: [[0, 0], [70, -150], [140, 0]], startBinding: { elementId: "s1" }, endBinding: { elementId: "s2" } },
+      ] as WhiteboardElement[],
+    });
+    {
+      const board = makeBoardB(true);
+      const beforeF1 = structuredClone(byId(board, "f1"));
+      const out = applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["s1", "s2"], frameId: "f1" }], seq("f5b")).data;
+      expect(byId(out, "s1").frameId).toBe("f1");
+      expect(byId(out, "s2").frameId).toBe("f1");
+      expect(byId(out, "ar1").frameId ?? null).toBeNull();
+      expect(byId(out, "f1")).toEqual(beforeF1);
+      expectMembersInside(out);
+
+      const unlockedOut = applyWhiteboardEdits(makeBoardB(false), [{ op: "set_frame", elementIds: ["s1", "s2"], frameId: "f1" }], seq("f5bu")).data;
+      expect(byId(unlockedOut, "ar1").frameId).toBe("f1");
+      expectMembersInside(unlockedOut);
+    }
+
+    // 3. 兄弟ケース：別枠 f2 から来る矢印本体は f1 に収まるが、矢印ラベルが f1 の外にはみ出すときも f1 へ入れず無所属にする。
+    {
+      const board: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "f2", type: "frame", name: "F2", locked: false, x: 500, y: 0, width: 200, height: 200 },
+          { id: "s1", type: "rectangle", frameId: "f2", x: 40, y: 60, width: 80, height: 50, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "s2", type: "rectangle", frameId: "f2", x: 260, y: 60, width: 80, height: 50, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", frameId: "f2", x: 120, y: 85, width: 140, height: 0, points: [[0, 0], [140, 0]], startBinding: { elementId: "s1" }, endBinding: { elementId: "s2" }, boundElements: [{ id: "al1", type: "text" }] },
+          { id: "al1", type: "text", frameId: "f2", containerId: "ar1", x: 170, y: -40, width: 40, height: 20, text: "out", originalText: "out", fontSize: 16 },
+        ] as WhiteboardElement[],
+      };
+      const beforeF1 = structuredClone(byId(board, "f1"));
+      const out = applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["s1", "s2"], frameId: "f1" }], seq("f5c")).data;
+      expect(byId(out, "ar1").frameId ?? null).toBeNull();
+      expect(byId(out, "al1").frameId ?? null).toBeNull();
+      expect(byId(out, "f1")).toEqual(beforeF1);
+      expectMembersInside(out);
+    }
+
+    // 4. 兄弟ケース：矢印本体は前から鍵付き枠 f1 にいて、はみ出た矢印ラベルだけ別枠 f2 にいた場合は f1 へ引き込まず無所属にする。
+    {
+      const board: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "f2", type: "frame", name: "F2", locked: false, x: 500, y: 0, width: 200, height: 200 },
+          { id: "s1", type: "rectangle", frameId: "f1", x: 40, y: 60, width: 80, height: 50, boundElements: [{ id: "st1", type: "text" }, { id: "ar1", type: "arrow" }] },
+          { id: "st1", type: "text", frameId: "f1", containerId: "s1", x: 50, y: 73, width: 60, height: 24, text: "A", originalText: "A", fontSize: 20 },
+          { id: "s2", type: "rectangle", frameId: "f1", x: 260, y: 60, width: 80, height: 50, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", frameId: "f1", x: 120, y: 85, width: 140, height: 0, points: [[0, 0], [140, 0]], startBinding: { elementId: "s1" }, endBinding: { elementId: "s2" }, boundElements: [{ id: "al1", type: "text" }] },
+          { id: "al1", type: "text", frameId: "f2", containerId: "ar1", x: 170, y: -40, width: 40, height: 20, text: "out", originalText: "out", fontSize: 16 },
+        ] as WhiteboardElement[],
+      };
+      const beforeF1 = structuredClone(byId(board, "f1"));
+      const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "s1", text: "B" }], seq("f5d")).data;
+      expect(byId(out, "ar1").frameId).toBe("f1");
+      expect(byId(out, "al1").frameId ?? null).toBeNull();
+      expect(byId(out, "f1")).toEqual(beforeF1);
+    }
+
+    // 5. 兄弟ケース：別枠 f2 から来る矢印もラベルも鍵付き枠 f1 に収まるときは、従来どおり f1 に入る。
+    {
+      const board: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "f2", type: "frame", name: "F2", locked: false, x: 500, y: 0, width: 200, height: 200 },
+          { id: "s1", type: "rectangle", frameId: "f2", x: 40, y: 60, width: 80, height: 50, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "s2", type: "rectangle", frameId: "f2", x: 260, y: 60, width: 80, height: 50, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", frameId: "f2", x: 120, y: 85, width: 140, height: 0, points: [[0, 0], [140, 0]], startBinding: { elementId: "s1" }, endBinding: { elementId: "s2" }, boundElements: [{ id: "al1", type: "text" }] },
+          { id: "al1", type: "text", frameId: "f2", containerId: "ar1", x: 170, y: 75, width: 40, height: 20, text: "in", originalText: "in", fontSize: 16 },
+        ] as WhiteboardElement[],
+      };
+      const beforeF1 = structuredClone(byId(board, "f1"));
+      const out = applyWhiteboardEdits(board, [{ op: "set_frame", elementIds: ["s1", "s2"], frameId: "f1" }], seq("f5e")).data;
+      expect(byId(out, "ar1").frameId).toBe("f1");
+      expect(byId(out, "al1").frameId).toBe("f1");
+      expect(byId(out, "f1")).toEqual(beforeF1);
+      expectMembersInside(out);
     }
   });
 });

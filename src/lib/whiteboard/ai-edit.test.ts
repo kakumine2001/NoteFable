@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_WHITEBOARD_ELEMENTS, validateCanvasData } from "@/lib/canvas-document";
 import { diagramToWhiteboard } from "@/lib/whiteboard/diagram";
+import * as aiEditModule from "@/lib/whiteboard/ai-edit";
 import {
   applyWhiteboardEdits,
   buildStructuredWhiteboard,
@@ -9,6 +10,7 @@ import {
   WhiteboardEditError,
 } from "@/lib/whiteboard/ai-edit";
 import { colorName } from "@/lib/whiteboard/ai-style";
+import type { WhiteboardElement } from "@/lib/whiteboard/scene";
 
 function seqId() {
   let n = 1;
@@ -939,5 +941,110 @@ describe("applyWhiteboardEdits: locked bound text, mind-map cascades, and struct
       { op: "update_element", elementId: "s1", text: "A much longer text that grows s1 vertically so syncArrows rebinds ar_rebind" },
     ], seqId()).data;
     expect(afterSibling.elements.find((el) => el.id === "ln_corrupt")).toEqual(beforeCorruptLine);
+  });
+
+  it("preserves exact boundElements representation on connect+delete and enforces strict locked boundElements rules", () => {
+    // 1. F6.2: boundElements キーが無い（および [] / null の）ロック済み図形に connect してから同じ呼び出しで矢印を削除すると、
+    //    元の表現（キー不在 / [] / null）と版番号がそのまま復元される。
+    for (const [label, extra] of [
+      ["missing key", {}],
+      ["empty array", { boundElements: [] }],
+      ["null", { boundElements: null }],
+    ] as [string, Record<string, unknown>][]) {
+      const lockedRect: Record<string, unknown> = {
+        id: "r2", type: "rectangle", locked: true, x: 300, y: 0, width: 100, height: 60, version: 3, ...extra,
+      };
+      const board = {
+        type: "excalidraw", version: 2, appState: {}, files: {},
+        elements: [
+          { id: "r1", type: "rectangle", x: 0, y: 0, width: 100, height: 60 },
+          structuredClone(lockedRect),
+        ],
+      };
+      const out = applyWhiteboardEdits(board, [
+        { op: "connect", ref: "c1", fromId: "r1", toId: "r2" },
+        { op: "delete_elements", elementIds: ["c1"] },
+      ], seqId()).data;
+      const afterR2 = out.elements.find((el) => el.id === "r2")!;
+      expect("boundElements" in afterR2, label).toBe("boundElements" in lockedRect);
+      expect(afterR2, label).toEqual(lockedRect);
+    }
+
+    // 2. F6.1: isAllowedLockedBoundElementsChange は並び替え・重複・余計なキー・壊れた項目削除・増減なしの表現変更を拒否する。
+    const check = (aiEditModule as {
+      isAllowedLockedBoundElementsChange?: (el: WhiteboardElement, nextValue: unknown) => boolean;
+    }).isAllowedLockedBoundElementsChange;
+    expect(typeof check).toBe("function");
+    const mkRect = (boundElements?: unknown): WhiteboardElement => {
+      const el: WhiteboardElement = { id: "r", type: "rectangle", locked: true, x: 0, y: 0, width: 100, height: 60 };
+      if (boundElements !== undefined) el.boundElements = boundElements;
+      return el;
+    };
+    expect(check!(mkRect([{ id: "t1", type: "text" }, { id: "a1", type: "arrow" }]), [{ id: "a1", type: "arrow" }, { id: "t1", type: "text" }])).toBe(false);
+    expect(check!(mkRect([{ id: "a1", type: "arrow" }, { id: "a2", type: "arrow" }]), [{ id: "a2", type: "arrow" }, { id: "a1", type: "arrow" }])).toBe(false);
+    expect(check!(mkRect([{ id: "a1", type: "arrow" }]), [{ id: "a1", type: "arrow" }, { id: "a1", type: "arrow" }])).toBe(false);
+    expect(check!(mkRect([]), [{ id: "a2", type: "arrow" }, { id: "a2", type: "arrow" }])).toBe(false);
+    expect(check!(mkRect([]), [{ id: "a2", type: "arrow", extra: 1 }])).toBe(false);
+    expect(check!(mkRect([{ bad: 1 }]), [])).toBe(false);
+    expect(check!(mkRect(undefined), null)).toBe(false);
+    expect(check!(mkRect(null), [])).toBe(false);
+    expect(check!(mkRect([]), null)).toBe(false);
+    expect(check!({ id: "f", type: "frame", locked: true, x: 0, y: 0, width: 200, height: 100 }, [{ id: "a1", type: "arrow" }])).toBe(false);
+    expect(check!(mkRect([{ id: "t1", type: "text" }]), [{ id: "t1", type: "text" }, { id: "a1", type: "arrow" }])).toBe(true);
+    expect(check!(mkRect([{ id: "t1", type: "text" }, { id: "a1", type: "arrow" }]), [{ id: "t1", type: "text" }])).toBe(true);
+
+    // 3. 最終防衛網（reconcileAndGuardLockedElements）の単体検証：
+    //    削除・重複・非接続要素の変更・誤削除した矢印参照の元位置復元・既存 stale 参照の温存・並び替え/余計なキーの拒否。
+    const guard = (aiEditModule as {
+      reconcileAndGuardLockedElements?: (
+        elements: WhiteboardElement[],
+        initialLocked: ReadonlyMap<string, WhiteboardElement>,
+        initialById: ReadonlyMap<string, WhiteboardElement>,
+        onRestored?: (id: string) => void,
+      ) => void;
+    }).reconcileAndGuardLockedElements;
+    expect(typeof guard).toBe("function");
+
+    const boundArrow: WhiteboardElement = { id: "a1", type: "arrow", locked: false, startBinding: { elementId: "r" }, endBinding: { elementId: "other" } };
+    const newArrow: WhiteboardElement = { id: "a2", type: "arrow", locked: false, startBinding: { elementId: "r" }, endBinding: { elementId: "other" } };
+    const snapRect: WhiteboardElement = {
+      id: "r", type: "rectangle", locked: true, x: 0, y: 0, width: 100, height: 60, version: 4,
+      boundElements: [{ id: "t1", type: "text" }, { id: "a1", type: "arrow" }, { id: "stale0", type: "arrow" }],
+    };
+    const initLocked = new Map([["r", structuredClone(snapRect)]]);
+    const initById = new Map<string, WhiteboardElement>([["r", structuredClone(snapRect)], ["a1", structuredClone(boundArrow)]]);
+
+    // 削除されたロック要素は拒否。
+    expect(() => guard!([{ ...structuredClone(snapRect), isDeleted: true }], initLocked, initById)).toThrow(/"r"/);
+    // 重複して生きているロック要素は拒否。
+    expect(() => guard!([structuredClone(snapRect), structuredClone(snapRect)], initLocked, initById)).toThrow(/"r"/);
+    // 並び替え・余計なキー・重複矢印は拒否。
+    expect(() => guard!([
+      { ...structuredClone(snapRect), boundElements: [{ id: "a1", type: "arrow" }, { id: "t1", type: "text" }, { id: "stale0", type: "arrow" }] },
+      structuredClone(boundArrow),
+    ], initLocked, initById)).toThrow(/"r"/);
+    expect(() => guard!([
+      { ...structuredClone(snapRect), boundElements: [...(snapRect.boundElements as unknown[]), { id: "a2", type: "arrow", extra: true }] },
+      structuredClone(boundArrow),
+      structuredClone(newArrow),
+    ], initLocked, initById)).toThrow(/"r"/);
+    expect(() => guard!([
+      { ...structuredClone(snapRect), boundElements: [...(snapRect.boundElements as unknown[]), { id: "a2", type: "arrow" }, { id: "a2", type: "arrow" }] },
+      structuredClone(boundArrow),
+      structuredClone(newArrow),
+    ], initLocked, initById)).toThrow(/"r"/);
+    // 矢印を結び付けられない種類（frame）の版番号だけ変更しても拒否。
+    const snapFrame: WhiteboardElement = { id: "f1", type: "frame", locked: true, x: 0, y: 0, width: 200, height: 100, version: 2 };
+    expect(() => guard!([{ ...structuredClone(snapFrame), version: 3 }], new Map([["f1", snapFrame]]), new Map([["f1", snapFrame]]))).toThrow(/"f1"/);
+
+    // まだ生きている a1 の参照と既存 stale0 の参照が誤って外されていても元の位置に復元され、結果が無変更なら版番号ごとスナップショットへ戻る。
+    const restoredIds: string[] = [];
+    const mutated: WhiteboardElement[] = [
+      { ...structuredClone(snapRect), version: 9, boundElements: [{ id: "t1", type: "text" }, { id: "dangling_new", type: "arrow" }] },
+      structuredClone(boundArrow),
+    ];
+    guard!(mutated, initLocked, initById, (id) => restoredIds.push(id));
+    expect(mutated[0]).toEqual(snapRect);
+    expect(restoredIds).toEqual(["r"]);
   });
 });

@@ -336,18 +336,252 @@ function storedEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
+type BoundRefLike = { id: string; type: string; [key: string]: unknown };
+
+function isArrowRefLike(entry: unknown): entry is BoundRefLike {
+  return !!entry && typeof entry === "object" && !Array.isArray(entry)
+    && typeof (entry as BoundRefLike).id === "string"
+    && (entry as BoundRefLike).type === "arrow";
+}
+
+// 新たに追加する矢印の逆参照は、余計なキーの無い { id, type: "arrow" }（空でない ID）だけ。
+function isCleanArrowRef(entry: unknown): entry is { id: string; type: "arrow" } {
+  if (!isArrowRefLike(entry) || !entry.id.length) return false;
+  const keys = Object.keys(entry).filter((k) => entry[k] !== undefined);
+  return keys.length === 2 && keys.includes("id") && keys.includes("type");
+}
+
+function isLiveUnlockedBoundArrow(
+  finalById: ReadonlyMap<string, WhiteboardElement>,
+  arrowId: string,
+  targetId: string,
+): boolean {
+  const arrow = finalById.get(arrowId);
+  return !!arrow && arrow.isDeleted !== true && arrow.type === "arrow" && arrow.locked !== true
+    && (bindingId(arrow.startBinding) === targetId || bindingId(arrow.endBinding) === targetId);
+}
+
+function isAcceptedArrowRemoval(
+  initialById: ReadonlyMap<string, WhiteboardElement>,
+  finalById: ReadonlyMap<string, WhiteboardElement>,
+  arrowId: string,
+  targetId: string,
+): boolean {
+  const before = initialById.get(arrowId);
+  if (!before || before.type !== "arrow" || before.locked === true) return false;
+  const after = finalById.get(arrowId);
+  return !after || after.isDeleted === true || after.type !== "arrow"
+    || (bindingId(after.startBinding) !== targetId && bindingId(after.endBinding) !== targetId);
+}
+
+type LockedBoundElementsReality = {
+  initialById: ReadonlyMap<string, WhiteboardElement>;
+  finalById: ReadonlyMap<string, WhiteboardElement>;
+};
+
 // 鍵の掛かった要素の boundElements の変更が、矢印を結び付けられる種類での「矢印の逆参照だけの追加・削除」か確かめる。
-function isAllowedLockedBoundElementsChange(el: WhiteboardElement, nextValue: unknown): boolean {
+// 矢印以外の項目や壊れた項目の変更・削除、既存項目の並び替え、重複する矢印参照、余計なキーを持つ新規矢印参照、
+// 矢印の増減を伴わない undefined / null / [] の表現変更はすべて拒否する。
+export function isAllowedLockedBoundElementsChange(
+  el: WhiteboardElement,
+  nextValue: unknown,
+  reality?: LockedBoundElementsReality,
+): boolean {
   if (!isArrowBindableElement(el)) return false;
+  if (el.boundElements !== null && el.boundElements !== undefined && !Array.isArray(el.boundElements)) return false;
   if (nextValue !== null && nextValue !== undefined && !Array.isArray(nextValue)) return false;
-  const refsOf = (raw: unknown): { id: string; type: string }[] =>
-    Array.isArray(raw) ? (raw as { id: string; type: string }[]).filter((item) => item && typeof item.id === "string" && typeof item.type === "string") : [];
-  const prevRefs = refsOf(el.boundElements);
-  const nextRefs = refsOf(nextValue);
-  if (Array.isArray(nextValue) && nextRefs.length !== nextValue.length) return false;
-  const prevOther = prevRefs.filter((ref) => ref.type !== "arrow");
-  const nextOther = nextRefs.filter((ref) => ref.type !== "arrow");
-  return storedEqual(prevOther, nextOther);
+  const prevArr = Array.isArray(el.boundElements) ? (el.boundElements as unknown[]) : [];
+  const nextArr = Array.isArray(nextValue) ? (nextValue as unknown[]) : [];
+
+  const prevArrowIds = new Set<string>();
+  for (const entry of prevArr) {
+    if (isArrowRefLike(entry)) prevArrowIds.add(entry.id);
+  }
+
+  let prevCursor = 0;
+  let addedCount = 0;
+  let removedCount = 0;
+  const addedArrowIds = new Set<string>();
+
+  for (const nextEntry of nextArr) {
+    let match = -1;
+    for (let j = prevCursor; j < prevArr.length; j++) {
+      if (storedEqual(prevArr[j], nextEntry)) {
+        match = j;
+        break;
+      }
+    }
+    if (match !== -1) {
+      for (let k = prevCursor; k < match; k++) {
+        const skipped = prevArr[k];
+        if (!isArrowRefLike(skipped)) return false;
+        if (reality && !isAcceptedArrowRemoval(reality.initialById, reality.finalById, skipped.id, el.id)) return false;
+        removedCount++;
+      }
+      prevCursor = match + 1;
+      continue;
+    }
+    if (!isCleanArrowRef(nextEntry)) return false;
+    if (prevArrowIds.has(nextEntry.id) || addedArrowIds.has(nextEntry.id)) return false;
+    if (reality && !isLiveUnlockedBoundArrow(reality.finalById, nextEntry.id, el.id)) return false;
+    addedArrowIds.add(nextEntry.id);
+    addedCount++;
+  }
+  for (let k = prevCursor; k < prevArr.length; k++) {
+    const skipped = prevArr[k];
+    if (!isArrowRefLike(skipped)) return false;
+    if (reality && !isAcceptedArrowRemoval(reality.initialById, reality.finalById, skipped.id, el.id)) return false;
+    removedCount++;
+  }
+  return addedCount > 0 || removedCount > 0;
+}
+
+const LOCKED_META_KEYS = new Set(["boundElements", "version", "versionNonce", "updated"]);
+
+function storedEqualIgnoringBoundAndMeta(a: WhiteboardElement, b: WhiteboardElement): boolean {
+  const keysA = Object.keys(a).filter((k) => !LOCKED_META_KEYS.has(k) && a[k] !== undefined);
+  const keysB = Object.keys(b).filter((k) => !LOCKED_META_KEYS.has(k) && b[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || b[key] === undefined) return false;
+    if (!storedEqual(a[key], b[key])) return false;
+  }
+  return true;
+}
+
+// 呼び出し開始時に鍵が掛かっていたすべての要素について、最終シーンとスナップショットを突き合わせて整合・検証する最終防衛網。
+// 1. 存在し生きていること（重複 ID も拒否）。
+// 2. この呼び出しで追加・削除された矢印の逆参照を最終シーンの実態に合わせて整合する（最初から壊れていた参照には触れない）。
+// 3. 整合後の boundElements がスナップショットと値一致なら、版番号や未設定/null/[] の表現ごとスナップショットを戻す。
+// 4. それ以外は矢印を結び付けられる種類で、許容された矢印逆参照の変化だけであることを確認し、違反があれば呼び出し全体を拒否する。
+export function reconcileAndGuardLockedElements(
+  elements: WhiteboardElement[],
+  initialLocked: ReadonlyMap<string, WhiteboardElement>,
+  initialById: ReadonlyMap<string, WhiteboardElement>,
+  onRestored?: (id: string) => void,
+): void {
+  if (!initialLocked.size) return;
+  const finalById = new Map<string, WhiteboardElement>();
+  const finalIndexById = new Map<string, number>();
+  const duplicateLiveIds = new Set<string>();
+  for (let idx = 0; idx < elements.length; idx++) {
+    const el = elements[idx];
+    if (el.isDeleted === true) continue;
+    if (finalById.has(el.id)) duplicateLiveIds.add(el.id);
+    else {
+      finalById.set(el.id, el);
+      finalIndexById.set(el.id, idx);
+    }
+  }
+
+  for (const [id, snap] of initialLocked) {
+    const cur = finalById.get(id);
+    const curIdx = finalIndexById.get(id);
+    if (!cur || curIdx === undefined || duplicateLiveIds.has(id)) {
+      throw new WhiteboardEditError(`This edit would delete or corrupt locked element ${quoteId(id)}. Unlock it first.`);
+    }
+    if (!isArrowBindableElement(snap)) {
+      if (!storedEqual(snap, cur)) {
+        throw new WhiteboardEditError(`This edit would modify locked element ${quoteId(id)}. Unlock it first.`);
+      }
+      continue;
+    }
+    if (!storedEqualIgnoringBoundAndMeta(snap, cur)) {
+      throw new WhiteboardEditError(`This edit would modify locked element ${quoteId(id)}. Unlock it first.`);
+    }
+    if (cur.boundElements !== null && cur.boundElements !== undefined && !Array.isArray(cur.boundElements)) {
+      throw new WhiteboardEditError(`This edit would modify locked element ${quoteId(id)}. Unlock it first.`);
+    }
+
+    const snapArr = Array.isArray(snap.boundElements) ? (snap.boundElements as unknown[]) : [];
+    const curArr = Array.isArray(cur.boundElements) ? (cur.boundElements as unknown[]) : [];
+    const snapArrowIds = new Set<string>();
+    for (const entry of snapArr) {
+      if (isArrowRefLike(entry)) snapArrowIds.add(entry.id);
+    }
+
+    const usedSnap = new Uint8Array(snapArr.length);
+    const matchedSnapIdx = new Int32Array(curArr.length).fill(-1);
+    for (let j = 0; j < curArr.length; j++) {
+      for (let s = 0; s < snapArr.length; s++) {
+        if (!usedSnap[s] && storedEqual(snapArr[s], curArr[j])) {
+          usedSnap[s] = 1;
+          matchedSnapIdx[j] = s;
+          break;
+        }
+      }
+    }
+
+    const reconciled: { entry: unknown; snapIdx: number }[] = [];
+    const seenAddedArrowIds = new Set<string>();
+    for (let j = 0; j < curArr.length; j++) {
+      if (matchedSnapIdx[j] !== -1) {
+        reconciled.push({ entry: curArr[j], snapIdx: matchedSnapIdx[j] });
+        continue;
+      }
+      const entry = curArr[j];
+      // 今回新たに追加されたきれいな重複なしの矢印参照だけ、最終シーンで生きている未ロック矢印が結び付いているか確認して整合する。
+      if (isCleanArrowRef(entry) && !snapArrowIds.has(entry.id) && !seenAddedArrowIds.has(entry.id)) {
+        seenAddedArrowIds.add(entry.id);
+        if (isLiveUnlockedBoundArrow(finalById, entry.id, id)) {
+          reconciled.push({ entry, snapIdx: -1 });
+        }
+        continue;
+      }
+      reconciled.push({ entry, snapIdx: -1 });
+    }
+
+    for (let s = 0; s < snapArr.length; s++) {
+      if (usedSnap[s]) continue;
+      const removed = snapArr[s];
+      if (!isArrowRefLike(removed)) continue;
+      if (isAcceptedArrowRemoval(initialById, finalById, removed.id, id)) continue;
+      let insertAt = reconciled.findIndex((item) => item.snapIdx > s);
+      if (insertAt === -1) {
+        let lastBefore = -1;
+        for (let r = reconciled.length - 1; r >= 0; r--) {
+          if (reconciled[r].snapIdx >= 0 && reconciled[r].snapIdx < s) {
+            lastBefore = r;
+            break;
+          }
+        }
+        insertAt = lastBefore === -1 ? 0 : lastBefore + 1;
+      }
+      reconciled.splice(insertAt, 0, { entry: JSON.parse(JSON.stringify(removed)), snapIdx: s });
+    }
+
+    const reconciledArr = reconciled.map((item) => item.entry);
+    if (storedEqual(snapArr, reconciledArr)) {
+      elements[curIdx] = JSON.parse(JSON.stringify(snap)) as WhiteboardElement;
+      onRestored?.(id);
+      continue;
+    }
+
+    const nextBound = reconciledArr.length ? reconciledArr : null;
+    if (!isAllowedLockedBoundElementsChange(snap, nextBound, { initialById, finalById })) {
+      throw new WhiteboardEditError(`This edit would modify locked element ${quoteId(id)}. Unlock it first.`);
+    }
+    if (!storedEqual(cur.boundElements, nextBound)) {
+      cur.boundElements = nextBound;
+    }
+  }
+}
+
+// 預かり分（入れ子も含む）の中に、白板上で生きている要素と同じ ID のものがあれば最初の 1 つを返す。
+function findCollidingInStash(
+  items: readonly StashedElement[] | undefined,
+  liveIds: ReadonlySet<string>,
+): StashedElement | null {
+  if (!items?.length) return null;
+  for (const item of items) {
+    if (liveIds.has(item.id)) return item;
+    const data = mindmapDataOf(item.customData);
+    if (data?.role === "node" && data.stash?.length) {
+      const nested = findCollidingInStash(data.stash, liveIds);
+      if (nested) return nested;
+    }
+  }
+  return null;
 }
 
 // 預かり分（入れ子も含む）の中に鍵の掛かった要素があれば、最初の 1 つを返す。
@@ -804,6 +1038,13 @@ export type WhiteboardEditResult = {
 };
 
 function applyMindmapChangeToArray(elements: WhiteboardElement[], change: MindmapChange): WhiteboardElement[] {
+  const liveIds = new Set(elements.filter((el) => el.isDeleted !== true).map((el) => el.id));
+  const collidingRestored = findCollidingInStash(change.restored, liveIds);
+  if (collidingRestored) {
+    const existing = elements.find((el) => el.isDeleted !== true && el.id === collidingRestored.id);
+    const kind = existing?.locked === true ? "locked element" : "element";
+    throw new WhiteboardEditError(`Mind-map edit cannot expand because stashed element ${quoteId(collidingRestored.id)} collides with existing ${kind} ${quoteId(collidingRestored.id)}.`);
+  }
   const lockedRestored = findLockedInStash(change.restored);
   if (lockedRestored) {
     throw new WhiteboardEditError(`Mind-map edit would restore locked element ${quoteId(lockedRestored.id)}. Unlock it first.`);
@@ -908,6 +1149,29 @@ function applyWhiteboardEditsAt(
   let elements: WhiteboardElement[] = JSON.parse(JSON.stringify(initialScene.elements)) as WhiteboardElement[];
   const files = initialScene.files;
   const appState = initialScene.appState;
+
+  // 呼び出し開始時に鍵が掛かっていた要素の深い写しを取る（鍵の掛かった要素が無い白板では何もしない）。
+  const initialLocked = new Map<string, WhiteboardElement>();
+  const initialLockedRefIds = new Set<string>();
+  for (const el of elements) {
+    if (el.isDeleted === true || el.locked !== true) continue;
+    if (!initialLocked.has(el.id)) {
+      initialLocked.set(el.id, JSON.parse(JSON.stringify(el)) as WhiteboardElement);
+      if (Array.isArray(el.boundElements)) {
+        for (const entry of el.boundElements as unknown[]) {
+          if (isArrowRefLike(entry)) initialLockedRefIds.add(entry.id);
+        }
+      }
+    }
+  }
+  const initialLockedRefElements = new Map<string, WhiteboardElement>();
+  if (initialLockedRefIds.size) {
+    for (const el of elements) {
+      if (el.isDeleted !== true && initialLockedRefIds.has(el.id) && !initialLockedRefElements.has(el.id)) {
+        initialLockedRefElements.set(el.id, JSON.parse(JSON.stringify(el)) as WhiteboardElement);
+      }
+    }
+  }
 
   const usedIds = new Set<string>(elements.map((el) => el.id));
   const newId = (): string => {
@@ -1083,15 +1347,70 @@ function applyWhiteboardEditsAt(
   // 保存項目（位置・大きさ・文字・customData の order/tree/collapsed・startBinding/endBinding・frameId・削除など）が
   // 1 つでも変わるときは断る（同じ値の書き戻しは無視し、版番号も上げない）。by は「Operation #n (op)」、最後の置き直しは null。
   const composeMindmap = (change: MindmapChange, roots: Iterable<string>, by: string | null = null) => {
+    const beforeScene = elements as unknown as SceneElement[];
     const liveIds = new Set(elements.filter((el) => el.isDeleted !== true).map((el) => el.id));
+    const collidingRestored = findCollidingInStash(change.restored, liveIds);
+    if (collidingRestored) {
+      const existing = findLive(collidingRestored.id);
+      const kind = existing?.locked === true ? "locked element" : "element";
+      throw new WhiteboardEditError(`${by ? `${by}: ` : ""}cannot expand collapsed topic because stashed element ${quoteId(collidingRestored.id)} collides with existing ${kind} ${quoteId(collidingRestored.id)}.`);
+    }
     const lockedBefore = new Map(elements.filter((el) => el.isDeleted !== true && el.locked === true).map((el) => [el.id, el]));
     const restoredIds = new Set(change.restored.map((item) => item.id));
+    // 今回の変更が触れる木（渡された roots と、change に含まれる要素が属する木）。
+    // 触れていない別の思考マップの鍵付き要素には自動修復（bindMindmapEdges など）を適用せず、エラーにもしない。
+    const touchedIds = new Set<string>([
+      ...change.patches.keys(),
+      ...change.added.map((item) => item.id),
+      ...change.restored.map((item) => item.id),
+    ]);
+    const beforeTrees = lockedBefore.size ? readMindmapTrees(beforeScene) : null;
+    const touchedRoots = new Set<string>(roots);
+    const findBeforeNode = beforeTrees ? mindmapFinder(beforeScene, beforeTrees) : null;
+    if (findBeforeNode) {
+      for (const id of touchedIds) {
+        const found = findBeforeNode(id);
+        if (found) touchedRoots.add(found.tree.root.id);
+      }
+      for (const item of change.added) {
+        const data = mindmapDataOf(item.customData);
+        if (data) touchedRoots.add(data.tree);
+      }
+      for (const item of change.restored) {
+        const data = mindmapDataOf(item.customData);
+        if (data) touchedRoots.add(data.tree);
+      }
+      for (const values of change.patches.values()) {
+        const data = mindmapDataOf(values.customData);
+        if (data) touchedRoots.add(data.tree);
+      }
+    }
+    const isInTouchedTree = (el: SceneElement): boolean => {
+      if (touchedIds.has(el.id) || touchedRoots.has(el.id)) return true;
+      const found = findBeforeNode?.(el.id);
+      if (found) return touchedRoots.has(found.tree.root.id);
+      const owner = isBoundText(el as unknown as WhiteboardElement)
+        ? findLive(el.containerId as string) as unknown as SceneElement | undefined
+        : el;
+      const data = mindmapDataOf(owner?.customData);
+      if (!data) return false;
+      if (touchedRoots.has(data.tree)) return true;
+      if (data.role === "edge") {
+        const pTree = findBeforeNode?.(data.parent)?.tree.root.id;
+        const cTree = findBeforeNode?.(data.child)?.tree.root.id;
+        return (!!pTree && touchedRoots.has(pTree)) || (!!cTree && touchedRoots.has(cTree));
+      }
+      return false;
+    };
+
     let lockedViolation: SceneElement | null = findLockedInStash(change.restored) as unknown as SceneElement | null;
     const composed = lockedViolation
       ? null
-      : composeMindmapScene(elements as unknown as SceneElement[], change, roots, {
+      : composeMindmapScene(beforeScene, change, roots, {
         update: (el, values) => {
           if (el.locked === true && (liveIds.has(el.id) || restoredIds.has(el.id))) {
+            // 触れていない木の鍵付き要素への修復は適用せず、そのまま残す（未ロック要素は従来どおり）。
+            if (liveIds.has(el.id) && !isInTouchedTree(el)) return el;
             const changed = Object.entries(values).filter(([key, val]) => !storedEqual(el[key], val));
             if (!changed.length) return el;
             const disallowed = changed.filter(([key, val]) => !(key === "boundElements" && isAllowedLockedBoundElementsChange(el as unknown as WhiteboardElement, val)));
@@ -1099,7 +1418,7 @@ function applyWhiteboardEditsAt(
               if (!lockedViolation) lockedViolation = el;
               return el;
             }
-            if (liveIds.has(el.id)) session.noteBefore(el as unknown as WhiteboardElement);
+            // 鍵付き要素の boundElements だけの変更は位置・枠を変えないので session.noteBefore に載せない。
             return { ...el, ...Object.fromEntries(changed), version: num(el.version, 1) + 1 };
           }
           if (liveIds.has(el.id)) session.noteBefore(el as unknown as WhiteboardElement);
@@ -1112,8 +1431,12 @@ function applyWhiteboardEditsAt(
           return rest;
         })) as unknown as SceneElement[],
       });
-    if (!lockedViolation && composed) {
+    if (!lockedViolation && composed && lockedBefore.size) {
       const afterById = new Map(composed.elements.filter((el) => el.isDeleted !== true).map((el) => [el.id, el]));
+      const afterIndexById = new Map<string, number>();
+      composed.elements.forEach((el, idx) => {
+        if (el.isDeleted !== true && !afterIndexById.has(el.id)) afterIndexById.set(el.id, idx);
+      });
       for (const [id, beforeEl] of lockedBefore) {
         const afterEl = afterById.get(id);
         if (!afterEl) {
@@ -1121,24 +1444,45 @@ function applyWhiteboardEditsAt(
           break;
         }
         if (storedEqual(beforeEl.boundElements, afterEl.boundElements)) continue;
-        // 新しく付いた矢印の逆参照は、鍵の掛かっていない生きている矢印がこの要素へ結び付いているときだけ許す。
+        // 新しく付いた矢印の逆参照を検証する。
+        // 既存のロック済み矢印（すでにこの節に結び付いていたもの）への修復は拒否せず取り下げ、実態の無い参照だけ拒否する。
         const beforeArrows = new Set(
-          (Array.isArray(beforeEl.boundElements) ? (beforeEl.boundElements as { id: string; type: string }[]) : [])
-            .filter((ref) => ref && ref.type === "arrow")
+          (Array.isArray(beforeEl.boundElements) ? (beforeEl.boundElements as unknown[]) : [])
+            .filter(isArrowRefLike)
             .map((ref) => ref.id),
         );
-        const afterArrows = (Array.isArray(afterEl.boundElements) ? (afterEl.boundElements as { id: string; type: string }[]) : [])
-          .filter((ref) => ref && ref.type === "arrow")
-          .map((ref) => ref.id);
-        const badRef = afterArrows.some((arrowId) => {
-          if (beforeArrows.has(arrowId)) return false;
-          const arrow = afterById.get(arrowId);
-          return !arrow || arrow.type !== "arrow" || arrow.locked === true
-            || (bindingId(arrow.startBinding) !== id && bindingId(arrow.endBinding) !== id);
-        });
+        const afterBound = Array.isArray(afterEl.boundElements) ? (afterEl.boundElements as unknown[]) : [];
+        let droppedLockedArrow = false;
+        let badRef = false;
+        const filtered: unknown[] = [];
+        for (const entry of afterBound) {
+          if (isCleanArrowRef(entry) && !beforeArrows.has(entry.id)) {
+            const arrow = afterById.get(entry.id);
+            const reallyBinds = !!arrow && arrow.type === "arrow"
+              && (bindingId(arrow.startBinding) === id || bindingId(arrow.endBinding) === id);
+            if (!reallyBinds) {
+              badRef = true;
+              break;
+            }
+            if (arrow.locked === true) {
+              droppedLockedArrow = true;
+              continue;
+            }
+          }
+          filtered.push(entry);
+        }
         if (badRef) {
           lockedViolation = beforeEl as unknown as SceneElement;
           break;
+        }
+        if (droppedLockedArrow) {
+          const idx = afterIndexById.get(id)!;
+          const beforeArr = Array.isArray(beforeEl.boundElements) ? (beforeEl.boundElements as unknown[]) : [];
+          if (storedEqual(beforeArr, filtered)) {
+            composed.elements[idx] = beforeEl as unknown as SceneElement;
+          } else {
+            composed.elements[idx] = { ...afterEl, boundElements: filtered.length ? (filtered as SceneElement["boundElements"]) : null };
+          }
         }
       }
     }
@@ -2416,6 +2760,9 @@ function applyWhiteboardEditsAt(
 
   // 枠の所属・枠の大きさ・矢印を最後にそろえる（ai-layout.ts の LayoutSession.finish）。
   session.finish();
+
+  // 呼び出し開始時に鍵が掛かっていたすべての要素を最終シーンと照合・整合する（全経路の最終防衛網）。
+  reconcileAndGuardLockedElements(elements, initialLocked, initialLockedRefElements, (id) => session.untouch(id));
 
   const data = finalizeWhiteboard(elements, files, appState);
   const unchanged = JSON.stringify(data) === beforeJson && !changes.length;
