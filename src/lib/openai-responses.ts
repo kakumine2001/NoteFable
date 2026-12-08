@@ -1,7 +1,14 @@
+import { createHash } from "node:crypto";
 import { optionalEnv, requireEnv } from "@/lib/env";
 import { msg } from "@/lib/i18n/translate";
 import { stringifyJsonForProxy } from "@/lib/proxy-json";
 import { fetchUpstream, type UpstreamRequestOptions } from "@/lib/upstream-fetch";
+
+// OpenAI Responses API の prompt_cache_key・safety_identifier は最大 64 文字。
+// 64 バイト以下（通常の cuid 等）はそのまま送り、超える ID だけ SHA-256（64 桁の 16 進数）へ畳む。
+export function openaiShortKey(value: string): string {
+  return Buffer.byteLength(value, "utf8") <= 64 ? value : createHash("sha256").update(value).digest("hex");
+}
 
 // OpenAI Responses API へストリームで要求し、SSE の本文を返す。
 // 一時的な失敗（429・5xx・接続の切断）は fetchUpstream が待ってから送り直し、それ以外は分類した UpstreamError を投げる。

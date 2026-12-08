@@ -68,6 +68,40 @@ describe("fetchUpstream", () => {
     await expect(post()).rejects.toMatchObject({ category: "invalid" });
   });
 
+  it("classifies string_above_max_length as context_too_long only for prompt fields, not short request parameters", async () => {
+    fetchMock.mockResolvedValueOnce(json(400, {
+      error: {
+        type: "invalid_request_error",
+        code: "string_above_max_length",
+        param: "prompt_cache_key",
+        message: "Invalid 'prompt_cache_key': string too long. Expected a string with maximum length 64, but got a string with length 70 instead.",
+      },
+    }));
+    await expect(fetchUpstream("openai", "https://api.example.test/v1/responses", { method: "POST" }, { sleep }))
+      .rejects.toMatchObject({ category: "invalid", retryable: false, code: "string_above_max_length" });
+
+    fetchMock.mockResolvedValueOnce(json(400, {
+      error: {
+        type: "invalid_request_error",
+        code: "string_above_max_length",
+        param: "input[0].content[0].text",
+        message: "Invalid 'input[0].content[0].text': string too long.",
+      },
+    }));
+    await expect(fetchUpstream("openai", "https://api.example.test/v1/responses", { method: "POST" }, { sleep }))
+      .rejects.toMatchObject({ category: "context_too_long", retryable: false, code: "string_above_max_length" });
+
+    fetchMock.mockResolvedValueOnce(json(400, {
+      error: {
+        type: "invalid_request_error",
+        code: "string_above_max_length",
+        message: "string too long.",
+      },
+    }));
+    await expect(fetchUpstream("openai", "https://api.example.test/v1/responses", { method: "POST" }, { sleep }))
+      .rejects.toMatchObject({ category: "context_too_long", retryable: false, code: "string_above_max_length" });
+  });
+
   it("counts resends and reports the request id of the response that worked", async () => {
     fetchMock
       .mockResolvedValueOnce(json(500, { error: { type: "api_error", message: "boom" } }, { "request-id": "req_fail" }))

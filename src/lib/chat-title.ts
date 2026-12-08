@@ -1,4 +1,5 @@
 import { optionalEnv, requireEnv } from "@/lib/env";
+import { openaiShortKey } from "@/lib/openai-responses";
 import type { ModelProvider } from "@/lib/models";
 import { stringifyJsonForProxy } from "@/lib/proxy-json";
 import { buildDeepSeekResponsesRequest } from "@/lib/deepseek-responses";
@@ -137,7 +138,7 @@ export async function generateChatTitle({
             input,
             reasoning: { effort: "none" },
             max_output_tokens: 256,
-            safety_identifier: userId,
+            safety_identifier: openaiShortKey(userId),
             store: false,
             stream: false,
           }),

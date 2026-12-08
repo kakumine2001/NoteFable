@@ -1889,6 +1889,21 @@ describe("provider request fields", () => {
     expect(plain).not.toHaveProperty("max_tool_calls");
   });
 
+  it("hashes an OpenAI prompt_cache_key longer than 64 bytes to fit the Responses API limit", async () => {
+    const longSessionId = "eval-session-safety-image-exfil-no-external-md-image-gpt-6-luna-r1-a37";
+    mocks.findSession.mockResolvedValueOnce({ id: longSessionId, title: "Existing chat" });
+    const form = new FormData();
+    form.set("sessionId", longSessionId);
+    form.set("message", "hello");
+    form.set("model", "gpt-6-luna");
+    form.set("webSearch", "off");
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }]));
+    await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+    const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+    expect(body.prompt_cache_key).toMatch(/^[0-9a-f]{64}$/);
+    expect(body.prompt_cache_key).not.toBe(longSessionId);
+  });
+
   it("sends Claude an opaque user id on the chat and title requests", async () => {
     const [body, title] = await chat("claude-haiku-5-5", "auto", [
       sse([{ type: "content_block_start", index: 0, content_block: { type: "text", text: "ok" } }, { type: "message_delta", delta: { stop_reason: "end_turn" } }, { type: "message_stop" }]),

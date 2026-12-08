@@ -2,6 +2,7 @@ import { buildAnthropicRequest, extractAnthropicText, requestAnthropic } from "@
 import { extractResponseText } from "@/lib/chat-title";
 import { buildDeepSeekResponsesRequest } from "@/lib/deepseek-responses";
 import { optionalEnv, requireEnv } from "@/lib/env";
+import { openaiShortKey } from "@/lib/openai-responses";
 import type { ModelProvider, ReasoningEffort } from "@/lib/models";
 import { stringifyJsonForProxy } from "@/lib/proxy-json";
 import { fetchUpstream } from "@/lib/upstream-fetch";
@@ -60,7 +61,7 @@ export async function generateOneShotText({ provider, model, effort, instruction
         input: responsesInput,
         reasoning: { effort },
         max_output_tokens: maxOutputTokens,
-        safety_identifier: userId,
+        safety_identifier: openaiShortKey(userId),
         store: false,
         stream: false,
       });

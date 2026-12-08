@@ -79,19 +79,26 @@ export const UPSTREAM_RETRY = {
 };
 
 const QUOTA_CODES = /insufficient_quota|billing|spend_limit|credit/i;
-const CONTEXT_CODES = /context_length_exceeded|model_context_window_exceeded|context_window|string_above_max_length/i;
+const CONTEXT_CODES = /context_length_exceeded|model_context_window_exceeded|context_window/i;
+// OpenAI の string_above_max_length は長すぎる入力本文だけでなく、prompt_cache_key など短い設定値の上限超過でも返る。
+const STRING_TOO_LONG_CODE = /string_above_max_length/i;
+const PROMPT_LENGTH_PARAM = /^(?:input|instructions|messages)(?:$|[\[.])/i;
 // HTTP 400 の文で長すぎる入力を見分ける（生の fetch なので型付きの例外は無い。文は利用者に見せる文を選ぶためだけに使う）。
 const CONTEXT_MESSAGE = /prompt is too long|maximum context length|context (?:length|window)|too many tokens|input is too long/i;
 const QUOTA_MESSAGE = /credit balance|insufficient[_ ]quota|billing|exceeded your current quota/i;
 // Anthropic は残高不足を HTTP 400 の invalid_request_error で返す。400 では入力の誤りと混ざらないよう、決まった言い回しだけを見る。
 const CREDIT_MESSAGE_400 = /credit balance is too low|insufficient[_ ]quota|exceeded your current quota/i;
 
-type ErrorFields = { status?: number; type?: string; code?: string; message?: string };
+type ErrorFields = { status?: number; type?: string; code?: string; param?: string; message?: string };
 
 function classify(fields: ErrorFields): { category: UpstreamCategory; retryable: boolean } {
-  const { status, type = "", code = "", message = "" } = fields;
+  const { status, type = "", code = "", param = "", message = "" } = fields;
   const kind = `${type} ${code}`;
-  if (CONTEXT_CODES.test(kind) || ((status === undefined || status < 500) && CONTEXT_MESSAGE.test(message))) {
+  const isPromptLengthError =
+    CONTEXT_CODES.test(kind)
+    || (STRING_TOO_LONG_CODE.test(kind) && (!param || PROMPT_LENGTH_PARAM.test(param)))
+    || ((status === undefined || status < 500) && CONTEXT_MESSAGE.test(message));
+  if (isPromptLengthError) {
     return { category: "context_too_long", retryable: false };
   }
   if (QUOTA_CODES.test(kind) || (status === 429 && QUOTA_MESSAGE.test(message)) || (status === 400 && CREDIT_MESSAGE_400.test(message))) {
@@ -126,6 +133,7 @@ function errorFields(value: unknown): ErrorFields {
   return {
     type: text(source.type === "error" ? undefined : source.type),
     code: text(source.code) ?? text(details?.error_code),
+    param: text(source.param),
     message: text(source.message),
   };
 }

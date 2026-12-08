@@ -54,7 +54,7 @@ import {
   parseDeepSeekResponsesDelta,
   requestDeepSeekResponses,
 } from "@/lib/deepseek-responses";
-import { requestOpenAIResponses } from "@/lib/openai-responses";
+import { openaiShortKey, requestOpenAIResponses } from "@/lib/openai-responses";
 import {
   normalizeWebSearchMode,
   type WebSearchMode,
@@ -1226,9 +1226,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                     // 推論要約は途中経過の表示に使う。推論しない none では求めない。
                     ...(reasoning !== "none" ? { summary: "auto" as const } : {}),
                   },
-                  safety_identifier: user.id,
-                  // 同じ会話の要求を同じキャッシュへ寄せる（会話の ID は利用者を特定しない）。
-                  prompt_cache_key: session.id,
+                  safety_identifier: openaiShortKey(user.id),
+                  // 同じ会話の要求を同じキャッシュへ寄せる（会話の ID は利用者を特定しない。OpenAI の 64 文字上限を超える場合は SHA-256 に畳む）。
+                  prompt_cache_key: openaiShortKey(session.id),
                   include: ["reasoning.encrypted_content", ...(webSearchMode !== "off" ? ["web_search_call.action.sources" as const] : [])],
                   ...(webSearchMode !== "off" || pageTools.length
                     ? {
