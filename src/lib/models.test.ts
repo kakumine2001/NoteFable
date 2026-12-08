@@ -29,11 +29,11 @@ describe("model configuration", () => {
 
   it("keeps the full model names in the selector", () => {
     expect(MODEL_OPTIONS.map((model) => model.label)).toEqual([
+      "Gemini 4 Hydrogen",
+      "Gemini 4 Neon",
       "GPT-6 Luna",
       "Claude Haiku 5.5",
       "DeepSeek-V4.1-Flash",
-      "Gemini 4 Hydrogen",
-      "Gemini 4 Neon",
     ]);
   });
 
@@ -45,6 +45,8 @@ describe("model configuration", () => {
     expect(normalizeModel(null)).toBe(DEFAULT_MODEL);
     expect(getModelOption("gpt-5.5").id).toBe(DEFAULT_MODEL);
     expect(getModelOption("unknown-model").id).toBe(DEFAULT_MODEL);
+    expect(getModelOption("unknown-model", [...MODEL_OPTIONS], DEFAULT_MODEL).id).toBe(DEFAULT_MODEL);
+    expect(getModelOption("unknown-model", [MODEL_OPTIONS[0]]).id).toBe("gemini-4-hydrogen");
   });
 
   it("uses Claude's official five effort levels and capabilities", () => {
