@@ -5,8 +5,8 @@ import { useT } from "@/components/i18n-provider";
 import type { CharacterState } from "@/lib/characters";
 import { msg } from "@/lib/i18n/translate";
 
-// スマホのホーム画面では、上端に Chat / Notes の切替を出し、見出しは余白の中央に置く（会話を始めると空状態ごと消える）。
-// 見出しの上に選んだ AI キャラクターを置く。state に応じて待機・入力中・思考・エラーなどを表現する。
+// スマホのホーム画面では、上端に Chat / Notes の切替を出し、左揃えの見出し行の横に AI キャラクターを並べる（会話を始めると空状態ごと消える）。
+// パソコン幅では見出しの上に選んだ AI キャラクターを中央揃えで置く。state に応じて待機・入力中・思考・エラーなどを表現する。
 // loading（開いた会話の履歴を読んでいるあいだ）は絵を出さず、場所だけ空けておく。
 export function EmptyConversation({ title, hasDraft, characterState, loading, onWorkspaceChange }: {
   title?: string;
@@ -20,10 +20,12 @@ export function EmptyConversation({ title, hasDraft, characterState, loading, on
     <>
       <div className="notion-home-switch lg:hidden"><WorkspaceSwitch view="chat" onChange={onWorkspaceChange} /></div>
       <header className="notion-page-title notion-empty-title motion-page-enter">
-        <div className="nf-mascot-stage">
-          {!loading && <Mascot state={characterState ?? (hasDraft ? "typing" : "idle")} lookDown={hasDraft} />}
+        <div className="nf-empty-heading">
+          <div className="nf-mascot-stage">
+            {!loading && <Mascot state={characterState ?? (hasDraft ? "typing" : "idle")} lookDown={hasDraft} />}
+          </div>
+          <h1>{title ?? t("New chat")}</h1>
         </div>
-        <h1>{title ?? t("New chat")}</h1>
         <p>{t("Ask a question, work through your Workspace, or bring in a file.")}</p>
       </header>
     </>

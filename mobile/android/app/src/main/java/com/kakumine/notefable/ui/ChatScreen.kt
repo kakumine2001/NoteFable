@@ -105,7 +105,6 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -701,7 +700,7 @@ private fun ScrollToBottomButton(visible: Boolean, modifier: Modifier = Modifier
     }
 }
 
-// 空白首页：居中的"AI 角色 + 32sp 粗体标题 + 17sp 灰色说明"，整体在可用区域里垂直居中。
+// 空白首页：左对齐的"AI 角色（48×51）+ 32sp 粗体标题"同行排布，下面一行 17sp 灰色说明，整体在可用区域里垂直居中。
 // 网页的消息列容器自带 48 的底部内边距，居中的是"标题块 + 48"；手机宽度（< 640）下输入栏区顶部那一行"滚动到底部"
 // （40 + 8）在空白首页也只是透明、照样占位（只有 ≥ 640 才 display: none）。所以这里底部留 48 + 48，标题的位置才和网页一致。
 @Composable
@@ -715,27 +714,29 @@ private fun EmptyState(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Column(
         Modifier.fillMaxWidth().padding(start = PageGutter, end = PageGutter, bottom = if (reserveBottomSpace) ListBottomPadding else 0.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        // 标题上方的 AI 角色（网页 .nf-mascot-stage：64 × 68，下距 14.4）；跟随真实输入与会话状态反馈。
-        if (showMascot) Mascot(lookDown = hasDraft, state = characterState, modifier = Modifier.padding(bottom = 14.4.dp))
-        Text(
-            title ?: stringResource(R.string.new_chat),
-            color = Sm.Ink,
-            fontSize = 32.sp,
-            lineHeight = 36.8.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = if (rtl) 0.sp else (-1.28).sp,
-            textAlign = TextAlign.Center,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 与标题同行的 AI 角色（网页手机端 .nf-mascot-stage：48 × 51，右距 10）；跟随真实输入与会话状态反馈。
+            if (showMascot) {
+                Mascot(lookDown = hasDraft, state = characterState, size = 48.dp)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                title ?: stringResource(R.string.new_chat),
+                color = Sm.Ink,
+                fontSize = 32.sp,
+                lineHeight = 36.8.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = if (rtl) 0.sp else (-1.28).sp,
+            )
+        }
         Text(
             stringResource(R.string.empty_hint),
             modifier = Modifier.padding(top = 8.8.dp),
             color = Sm.Muted,
             fontSize = 17.sp,
             lineHeight = 27.2.sp,
-            textAlign = TextAlign.Center,
         )
     }
 }

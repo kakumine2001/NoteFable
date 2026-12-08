@@ -57,21 +57,23 @@ struct AppIconView: View {
     }
 }
 
-/// 空白聊天首页的主视觉角色（网页 src/components/mascot.tsx，Android Mascot）：64×68，跟着真实的聊天状态动。
+/// 空白聊天首页的主视觉角色（网页 src/components/mascot.tsx，Android Mascot）：默认 64×68（同行时可传 48 → 48×51），跟着真实的聊天状态动。
 /// 不传 `state` 时按 `lookDown`：true -> typing，false -> idle。
 struct Mascot: View {
     private let icon: AppIconValue?
     private let lookDown: Bool
     private let state: CharacterState?
+    private let size: CGFloat
 
-    init(icon: AppIconValue?, lookDown: Bool = false, state: CharacterState? = nil) {
+    init(icon: AppIconValue?, lookDown: Bool = false, state: CharacterState? = nil, size: CGFloat = 64) {
         self.icon = icon
         self.lookDown = lookDown
         self.state = state
+        self.size = size
     }
 
     var body: some View {
-        AppIconView(icon: icon, state: state ?? (lookDown ? .typing : .idle), size: 64, hero: true, animated: true)
+        AppIconView(icon: icon, state: state ?? (lookDown ? .typing : .idle), size: size, hero: true, animated: true)
     }
 }
 
