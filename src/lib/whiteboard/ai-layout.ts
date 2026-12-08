@@ -686,14 +686,17 @@ function clusterItems(items: readonly { id: string; box: Box; image: boolean }[]
     const linkRightX = (aX1Desc: Int32Array, aY: Int32Array, bSlice: Int32Array) => {
       if (!aX1Desc.length || !bSlice.length || components <= 1) return;
       const bOrder = Int32Array.from(bSlice).sort((a, b) => (x0[a] > x0[b] ? -1 : x0[a] < x0[b] ? 1 : a - b));
+      lastClusterSteps += bOrder.length;
       if (x1[aX1Desc[0]] <= x0[bOrder[bOrder.length - 1]]) return;
       const tree = createActiveYTree(aY, y0, n, true, find, sharedYRank);
+      lastClusterSteps += aY.length;
       let ins = 0;
       for (let qi = 0; qi < bOrder.length && components > 1; qi++) {
         const b = bOrder[qi];
         const bx0 = x0[b];
         while (ins < aX1Desc.length && x1[aX1Desc[ins]] > bx0) {
           const a = aX1Desc[ins++];
+          lastClusterSteps++;
           tree.set(a, y1[a], find(a));
         }
         tree.query(b, y0[b], y1[b], () => components === 1, (a) => {
@@ -707,6 +710,7 @@ function clusterItems(items: readonly { id: string; box: Box; image: boolean }[]
     // 幅 1px 以下で x1[b] <= x0[b] となるクエリ箱は、x1[b] の中央値で分割統治し、x0[a] < x1[b] かつ x1[a] > x0[b] を偽一致なしで引く。
     const solveSubX = (aX1Desc: Int32Array, aY: Int32Array, bSorted: Int32Array) => {
       if (!aX1Desc.length || !bSorted.length || components <= 1) return;
+      lastClusterSteps += aX1Desc.length + bSorted.length;
       const pivot = x1[bSorted[bSorted.length >> 1]];
       let ltEnd = 0;
       while (ltEnd < bSorted.length && x1[bSorted[ltEnd]] < pivot) ltEnd++;
@@ -822,6 +826,11 @@ let lastClusterChecks = 0;
 export function __clusterChecksForTest(): number {
   return lastClusterChecks;
 }
+// 同じくテスト専用：幅 1px 以下の箱の分割統治（solveSubX / linkRightX）で分けた・並べた・木に入れた箱の延べ数。
+let lastClusterSteps = 0;
+export function __clusterStepsForTest(): number {
+  return lastClusterSteps;
+}
 
 // linked でつながるものをまとめたかたまり（items の添字。かたまりは最初の要素の順、中も items の順。全部の組を比べたのと同じ）。
 // linked は対称で、つながるなら縦横どちらでも「一方の始まり ≤ もう一方の終わり（x + width）+ reach」であること。
@@ -843,6 +852,7 @@ function clusterBoxesCore<T>(
   strict: boolean,
 ): number[][] {
   lastClusterChecks = 0;
+  lastClusterSteps = 0;
   const n = items.length;
   if (n === 0) return [];
   const parent = new Int32Array(n);
@@ -1213,14 +1223,6 @@ export class LayoutSession {
     return new Set([...this.before.keys(), ...this.fresh]);
   }
 
-  // 最終整合で無変更へ戻した鍵付き要素をセッションの記録から外す。
-  untouch(id: string) {
-    this.before.delete(id);
-    this.shifted.delete(id);
-    this.origins.delete(id);
-    this.fresh.delete(id);
-  }
-
   private changed(el: WhiteboardElement) {
     const before = this.before.get(el.id);
     if (!before) return false;
@@ -1560,13 +1562,9 @@ export class LayoutSession {
         const labelFrame = typeof label.frameId === "string" ? label.frameId : null;
         if (labelFrame === want) continue;
         // 矢印本体は前からその鍵付き枠にいて、はみ出たラベルだけが外（または別枠）にあった場合は鍵付き枠へ引き込まない。
-        // 別枠にいたラベルは端の無い元の枠にも残さず無所属にする。
-        if (!arrowMovedFrame && targetFrame?.locked === true && targetFrameBox && !containsBox(targetFrameBox, elementBounds(label))) {
-          if (labelFrame === null) continue;
-          this.noteBefore(label);
-          label.frameId = null;
-          continue;
-        }
+        // ラベルの frameId は元のまま（付いた文字は入れ物の枠で数えるので、古い frameId は枠の大きさに影響しない。
+        // ここで書き換えると「この呼び出しで置いたもの」に数えられ、鍵付き枠に収まらないとして編集が断られる）。
+        if (!arrowMovedFrame && targetFrame?.locked === true && targetFrameBox && !containsBox(targetFrameBox, elementBounds(label))) continue;
         this.noteBefore(label);
         label.frameId = want;
       }

@@ -1047,4 +1047,24 @@ describe("applyWhiteboardEdits: locked bound text, mind-map cascades, and struct
     expect(mutated[0]).toEqual(snapRect);
     expect(restoredIds).toEqual(["r"]);
   });
+
+  it("does not refuse an edit of another element because an untouched locked element has a malformed boundElements value", () => {
+    // 保存できてしまう形の崩れた値（配列でない boundElements）を持つ鍵付き要素は、触らない限りそのまま通す。
+    for (const type of ["rectangle", "diamond", "ellipse", "text", "frame", "line"]) {
+      for (const bound of [{}, "bad", 123, true]) {
+        const label = `${type} ${JSON.stringify(bound)}`;
+        const locked: WhiteboardElement = {
+          id: "L", type, locked: true, x: 300, y: 0, width: 100, height: 60, version: 3, boundElements: bound,
+          ...(type === "text" ? { text: "t", originalText: "t", fontSize: 20 } : {}),
+          ...(type === "line" ? { points: [[0, 0], [100, 60]] } : {}),
+        };
+        const board = {
+          type: "excalidraw", version: 2, appState: {}, files: {},
+          elements: [{ id: "r1", type: "rectangle", x: 0, y: 0, width: 100, height: 60 }, structuredClone(locked)],
+        };
+        const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "r1", color: "blue" }], seqId()).data;
+        expect(out.elements.find((el) => el.id === "L"), label).toEqual(locked);
+      }
+    }
+  });
 });

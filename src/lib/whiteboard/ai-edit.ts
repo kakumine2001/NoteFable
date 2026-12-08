@@ -480,11 +480,10 @@ export function reconcileAndGuardLockedElements(
     if (!cur || curIdx === undefined || duplicateLiveIds.has(id)) {
       throw new WhiteboardEditError(`This edit would delete or corrupt locked element ${quoteId(id)}. Unlock it first.`);
     }
+    // 何も変わっていない要素はそのまま通す（最初から boundElements が配列でないなど、形の崩れた保存データでも断らない）。
+    if (storedEqual(snap, cur)) continue;
     if (!isArrowBindableElement(snap)) {
-      if (!storedEqual(snap, cur)) {
-        throw new WhiteboardEditError(`This edit would modify locked element ${quoteId(id)}. Unlock it first.`);
-      }
-      continue;
+      throw new WhiteboardEditError(`This edit would modify locked element ${quoteId(id)}. Unlock it first.`);
     }
     if (!storedEqualIgnoringBoundAndMeta(snap, cur)) {
       throw new WhiteboardEditError(`This edit would modify locked element ${quoteId(id)}. Unlock it first.`);
@@ -565,6 +564,21 @@ export function reconcileAndGuardLockedElements(
       cur.boundElements = nextBound;
     }
   }
+}
+
+// boundElements の変更が「変更前から白板にある矢印の逆参照を末尾に足すだけ」か（前からの項目は同じ順でそのまま）。
+function addsOnlyExistingArrowRefs(el: { boundElements?: unknown }, next: unknown, liveIds: ReadonlySet<string>): boolean {
+  if (!Array.isArray(next)) return false;
+  const prev = Array.isArray(el.boundElements) ? (el.boundElements as unknown[]) : [];
+  if (next.length <= prev.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    if (!storedEqual(prev[i], next[i])) return false;
+  }
+  for (let i = prev.length; i < next.length; i++) {
+    const entry: unknown = next[i];
+    if (!isArrowRefLike(entry) || !liveIds.has(entry.id)) return false;
+  }
+  return true;
 }
 
 // 預かり分（入れ子も含む）の中に、白板上で生きている要素と同じ ID のものがあれば最初の 1 つを返す。
@@ -1409,10 +1423,13 @@ function applyWhiteboardEditsAt(
       : composeMindmapScene(beforeScene, change, roots, {
         update: (el, values) => {
           if (el.locked === true && (liveIds.has(el.id) || restoredIds.has(el.id))) {
-            // 触れていない木の鍵付き要素への修復は適用せず、そのまま残す（未ロック要素は従来どおり）。
-            if (liveIds.has(el.id) && !isInTouchedTree(el)) return el;
             const changed = Object.entries(values).filter(([key, val]) => !storedEqual(el[key], val));
             if (!changed.length) return el;
+            // 触れていない木の鍵付き要素に、前からあった線の逆参照を足すだけの補修は適用せず、そのまま残す。
+            // 位置・思考マップの印など、ほかの項目が変わるとき（置き直しがこの要素を今回の木につないだとき）や、
+            // 今回作った・戻した線の逆参照は、下の通常の検査に回す（黙って飛ばすと、文字や線だけが動いて要素から離れる）。
+            if (liveIds.has(el.id) && changed.length === 1 && changed[0][0] === "boundElements"
+              && addsOnlyExistingArrowRefs(el, changed[0][1], liveIds) && !isInTouchedTree(el)) return el;
             const disallowed = changed.filter(([key, val]) => !(key === "boundElements" && isAllowedLockedBoundElementsChange(el as unknown as WhiteboardElement, val)));
             if (disallowed.length) {
               if (!lockedViolation) lockedViolation = el;
@@ -2762,7 +2779,7 @@ function applyWhiteboardEditsAt(
   session.finish();
 
   // 呼び出し開始時に鍵が掛かっていたすべての要素を最終シーンと照合・整合する（全経路の最終防衛網）。
-  reconcileAndGuardLockedElements(elements, initialLocked, initialLockedRefElements, (id) => session.untouch(id));
+  reconcileAndGuardLockedElements(elements, initialLocked, initialLockedRefElements);
 
   const data = finalizeWhiteboard(elements, files, appState);
   const unchanged = JSON.stringify(data) === beforeJson && !changes.length;

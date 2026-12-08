@@ -805,4 +805,70 @@ describe("AI mind-map ops", () => {
       expect((byId(out, r2Id).boundElements as { id: string; type: string }[]).some((b) => b.id === e2Id)).toBe(true);
     }
   });
+
+  it("refuses at the operation when the relayout would move a locked topic that belonged to no tree before the edit", async () => {
+    // X <-> L は互いを親にした輪で、編集前はどの木にも入っていない（L は鍵付き）。X を R1 の下へ移すと L も R1 の木に
+    // つながり、置き直しが L を動かそうとする：L を飛ばして文字や線だけ動かさず、その操作（Operation #1）で断る。
+    const base = (await diagramToWhiteboard("mindmap\n  root((R1))\n    A")).data;
+    const r1Id = node(base, "R1").id;
+    const mark = (tree: string, parent: string) => ({ notefableMindmap: { v: 1, role: "node", tree, parent, order: 0 } });
+    const extra: WhiteboardElement[] = [
+      { id: "cyc_x", type: "rectangle", locked: false, x: 500, y: 500, width: 100, height: 44, boundElements: [{ id: "cyc_xt", type: "text" }], customData: mark("cyc_x", "cyc_l") },
+      { id: "cyc_xt", type: "text", locked: false, containerId: "cyc_x", x: 510, y: 510, width: 80, height: 24, text: "X", originalText: "X", fontSize: 16 },
+      { id: "cyc_l", type: "rectangle", locked: true, x: 700, y: 500, width: 100, height: 44, boundElements: [{ id: "cyc_lt", type: "text" }], customData: mark("cyc_l", "cyc_x") },
+      { id: "cyc_lt", type: "text", locked: false, containerId: "cyc_l", x: 710, y: 510, width: 80, height: 24, text: "L", originalText: "L", fontSize: 16 },
+    ];
+    for (const ops of [
+      [{ op: "move_mindmap_node", elementId: "cyc_x", parentId: r1Id }],
+      [{ op: "move_mindmap_node", elementId: "cyc_x", parentId: r1Id }, { op: "delete_elements", elementIds: ["cyc_x"] }],
+    ] as const) {
+      const board: StoredWhiteboard = { elements: structuredClone([...base.elements, ...extra]) };
+      let error: unknown = null;
+      try {
+        applyWhiteboardEdits(board, ops as never, seq("f3"));
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error, `${ops.length} ops`).toBeInstanceOf(WhiteboardEditError);
+      expect((error as Error).message, `${ops.length} ops`).toMatch(/^Operation #1 \(move_mindmap_node\): /);
+      expect((error as Error).message, `${ops.length} ops`).toContain("\"cyc_l\"");
+    }
+  });
+
+  it("refuses expanding a collapsed topic when that would attach and relay out a locked topic left on the board", async () => {
+    // 畳んだ P の預かり分に Sub があり、Sub の子 Leaf（鍵付き）とその文字だけが白板に残っている。P を広げると Leaf が
+    // 木につながって置き直される：Leaf を飛ばして文字だけ動かす（文字が節から離れる）ことなく、その操作で断る。
+    // Sub が預かり分の中で別の木の根になっている形（detached）でも同じ。
+    for (const variant of ["attached", "detached"] as const) {
+      const tree = (await diagramToWhiteboard("mindmap\n  root((Root))\n    P\n      Sub\n        Leaf")).data;
+      const pId = node(tree, "P").id;
+      const subId = node(tree, "Sub").id;
+      const leaf = node(tree, "Leaf");
+      const leafText = live(tree).find((el) => el.containerId === leaf.id)!;
+      const leafEdge = edges(tree).find((el) => (markOf(el) as { child?: string }).child === leaf.id)!;
+      const collapsed = collapseMindmapNode(tree.elements as unknown as SceneElement[], pId);
+      const afterCollapse = tree.elements
+        .map((el) => (collapsed.patches.has(el.id) ? ({ ...el, ...collapsed.patches.get(el.id) } as WhiteboardElement) : el))
+        .filter((el) => el.isDeleted !== true);
+      const pMark = markOf(afterCollapse.find((el) => el.id === pId)!) as { stash: WhiteboardElement[] };
+      pMark.stash = pMark.stash.filter((item) => item.id !== leaf.id && item.id !== leafText.id && item.id !== leafEdge.id);
+      if (variant === "detached") {
+        const stashedSub = pMark.stash.find((item) => item.id === subId)!;
+        Object.assign(markOf(stashedSub) as Mark, { parent: null, tree: subId });
+      }
+      const liveLeaf = { ...structuredClone(leaf), locked: true, x: Number(leaf.x) + 300, y: Number(leaf.y) + 300, boundElements: [{ id: leafText.id, type: "text" }] };
+      if (variant === "detached") Object.assign(markOf(liveLeaf) as Mark, { tree: subId });
+      const liveLeafText = { ...structuredClone(leafText), x: Number(leafText.x) + 300, y: Number(leafText.y) + 300 };
+      const board: StoredWhiteboard = { elements: [...afterCollapse, liveLeaf, liveLeafText] };
+      let error: unknown = null;
+      try {
+        applyWhiteboardEdits(board, [{ op: "add_mindmap_child", elementId: pId, text: "NewChild" }], seq("f3s"));
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error, variant).toBeInstanceOf(WhiteboardEditError);
+      expect((error as Error).message, variant).toMatch(/^Operation #1 \(add_mindmap_child\): /);
+      expect((error as Error).message, variant).toContain(JSON.stringify(leaf.id));
+    }
+  });
 });

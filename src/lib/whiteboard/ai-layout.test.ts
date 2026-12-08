@@ -1115,6 +1115,30 @@ describe("AI whiteboard layout: rigid units", () => {
       }
     }
 
+    // 幅 0.5px の手書きがすべて違う X にあり、どの画像とも X が重なる盤面：分割統治が実際に木を作って引く。
+    // 仕事量（分けた・並べた・木に入れた箱の延べ数）は n log n で、n を倍にしても 4 倍にならない。
+    // apart は Y が離れていてどれもつながらない、joined は Y が重なって全部が 1 つになる。
+    const clusterSteps = () => (aiLayoutModule as { __clusterStepsForTest?: () => number }).__clusterStepsForTest?.() ?? null;
+    for (const [label, strokeY, expectedUnits] of [
+      ["apart", 500, (n: number) => 2 * n],
+      ["joined", 2, () => 1],
+    ] as const) {
+      const make = (n: number): WhiteboardElement[] => [
+        ...Array.from({ length: n }, (_, i) => ({ id: `im${i}`, type: "image", x: 0, y: 0, width: 1e7, height: 10, frameId: null }) as WhiteboardElement),
+        ...Array.from({ length: n }, (_, i) => ({ id: `s${i}`, type: "freedraw", x: 100 + i * 100, y: strokeY, width: 0.5, height: 10, frameId: null }) as WhiteboardElement),
+      ];
+      const smallIdx = buildUnitIndex(make(400));
+      const smallSteps = clusterSteps();
+      const largeIdx = buildUnitIndex(make(800));
+      const largeSteps = clusterSteps();
+      expect(smallIdx.units.size, `${label} n=400`).toBe(expectedUnits(400));
+      expect(largeIdx.units.size, `${label} n=800`).toBe(expectedUnits(800));
+      expect(smallSteps, `${label}: the divide-and-conquer path is counted`).not.toBeNull();
+      if (label === "apart") expect(smallSteps!, `${label} smallSteps`).toBeGreaterThan(400 * 4);
+      expect(largeSteps!, `${label} largeSteps`).toBeLessThan(800 * 60);
+      expect(largeSteps! / Math.max(1, smallSteps!), `${label} growth`).toBeLessThan(2.6);
+    }
+
     // ログの 4 入力をフルサイズ（各 18,000 要素）で正確にクラスタリングできること。
     expect(buildUnitIndex(makeInput1(9_000)).units.size).toBe(18_000);
     expect(buildUnitIndex(makeInput2(9_000)).units.size).toBe(18_000);
@@ -1780,8 +1804,9 @@ describe("AI whiteboard layout: fitting frames", () => {
       expectMembersInside(out);
     }
 
-    // 4. 兄弟ケース：矢印本体は前から鍵付き枠 f1 にいて、はみ出た矢印ラベルだけ別枠 f2 にいた場合は f1 へ引き込まず無所属にする。
-    {
+    // 4. 兄弟ケース：矢印本体は前から鍵付き枠 f1 にいて、はみ出た矢印ラベルだけ別枠 f2 にいた場合は f1 へ引き込まない
+    //    （ラベルの frameId は元のまま）。s1 が大きくなって矢印とラベルが少し動いても、編集は断られない。
+    for (const text of ["B", "A\nB", "WideWord"]) {
       const board: StoredWhiteboard = {
         elements: [
           { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
@@ -1794,10 +1819,10 @@ describe("AI whiteboard layout: fitting frames", () => {
         ] as WhiteboardElement[],
       };
       const beforeF1 = structuredClone(byId(board, "f1"));
-      const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "s1", text: "B" }], seq("f5d")).data;
-      expect(byId(out, "ar1").frameId).toBe("f1");
-      expect(byId(out, "al1").frameId ?? null).toBeNull();
-      expect(byId(out, "f1")).toEqual(beforeF1);
+      const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "s1", text }], seq("f5d")).data;
+      expect(byId(out, "ar1").frameId, text).toBe("f1");
+      expect(byId(out, "al1").frameId, text).not.toBe("f1");
+      expect(byId(out, "f1"), text).toEqual(beforeF1);
     }
 
     // 5. 兄弟ケース：別枠 f2 から来る矢印もラベルも鍵付き枠 f1 に収まるときは、従来どおり f1 に入る。
