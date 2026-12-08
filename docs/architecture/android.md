@@ -19,7 +19,7 @@
 
 **暂停：用户说恢复之前，不要下载 Play 签名的通用 APK，也不要往 Drive 上传任何 APK（暂时不执行“Drive 规则”）；也不要把它当作下一步提出来。** 用户解除暂停后，删掉这一段。
 
-封闭测试人员通过 Play 的 alpha 测试邀请安装，使用 Play 签名并支持 Google 登录。Drive 交付恢复后，从 Play Console 的 App bundle explorer 下载该版本的 Play 签名通用 APK，再按下方规则上传。侧载的 APK 不支持 Play 购买。
+测试人员通过 Play 的测试轨道（内部测试 / alpha / 开放测试）安装，使用 Play 签名并支持 Google 登录。Drive 交付恢复后，从 Play Console 的 App bundle explorer 下载该版本的 Play 签名通用 APK，再按下方规则上传。侧载的 APK 不支持 Play 购买。
 
 Drive 规则：
 
@@ -37,7 +37,7 @@ Drive 规则：
 - **何时发测试版**：凡是涉及 Android 端 UI 改动（或明确需要发版）并合入 `main` 的 PR，都在同一次 PR 中提高 `mobile/android/app/build.gradle.kts` 的 `versionCode`、更新 `versionName`，并在 PR 描述标明会发布到内部测试、alpha 和开放测试（beta），合并后即自动构建发布以尽早反映改动；仅涉及非 UI / 内部实现的改动且不需要发版时保持 `versionCode` 不变。选用 Play 中尚未使用且高于上一个已发布版本的 versionCode。
 - **自动发布**：`main` 收到推送后，发布工作流先核实该提交确实是合入 `main` 的已合并 PR（`scripts/release/verify-merged-pr.sh`，非 PR 直接推送直接跳过，接口异常则失败），再比较合并提交与它的第一父提交。若发布合并提交因包含 `[skip ci]` 等标记未自动触发，可在 `main` 上通过手动触发（`workflow_dispatch`，可选填 `main` 第一父提交线上的 40 位合并提交 SHA）按同一套已合并 PR、版本号与防覆盖校验补发。versionCode 未变就跳过；版本号降低、格式无效、上调 versionCode 却未更改 versionName，或 PR 改了 versionCode 但 main 已经被别的 PR 升到同一个值时失败。最后这种情况：如果 PR 最后一次推送时 main 已经是那个值，PR 检查就会报错；main 是在那之后才升上去的，PR 检查不会重跑，只有合并后的发布会失败，这时另开 PR 再往上调。仓库只允许 merge commit 合并（squash 和 rebase 已在仓库设置里关掉），不是 merge commit 时工作流直接失败。PR 改了目标分支后，推一次或关掉再打开 PR，Android 检查才会重跑。versionCode 上调时，对这个合并提交跑测试、签名构建一个 AAB，在同一次 Play 编辑里同时发布到内部测试（internal）、alpha 封闭测试和开放测试（beta）轨道。修改其他分支、直接推送、打标签和关闭未合并的 PR 都不会触发发布。发布任务串行执行，排队期间如果 main 已有更高的 versionCode，就跳过旧任务。Play Console 显示审核和可用状态。R8 的 mapping 已打包在 AAB 里，Play 自动取出来还原崩溃堆栈，不要另外上传（重复上传会被 Play 拒收）。
 - **凭据**：GitHub Environment play-publish 的部署规则只允许 main 分支，ALPHA_KEYSTORE_B64、ALPHA_KEYSTORE_PASSWORD、ALPHA_KEY_ALIAS、ALPHA_KEY_PASSWORD 和 ALPHA_PLAY_SERVICE_ACCOUNT_JSON 是这个 Environment 的 Secrets；仓库级没有 Android 签名或 Play 发布的 Secrets。发布和商店资料用服务账号 `play-release`（`ALPHA_PLAY_SERVICE_ACCOUNT_JSON` 是它的 JSON 密钥），在 Play Console 里只给此应用这几项权限：查看应用信息、发布到测试轨道（覆盖内部测试、封闭测试和开放测试）、管理测试人员、管理商店展示；没有发布正式版的权限。订阅结算用另一个服务账号 `play-billing`（见 [billing.md](billing.md#配置google-play)）。服务账号密钥的存放位置（仅记位置，不入库）：Notion `API Keys` 数据库的 `ALPHA_PLAY_SERVICE_ACCOUNT_JSON`（发布与商店资料）和 `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`（Play 订阅结算）。Console 里封闭测试轨道显示为「クローズド テスト - Alpha」。应用已不是草稿应用（内部测试和 Alpha 都完全发布过），所以工作流直接以 completed 状态上传。如果 internal、alpha 或 beta 已收到 AAB 但工作流报错，先核对 Console 的版本再重试，Play 不接受重复的 versionCode。可选版本说明取 mobile/android/play-store/release-notes.txt（en-US），只在这次发布的 PR 改了它时才上传，没改就不带说明。
-- **正式版权限与开放测试**：Google Play 正式版发布权限已获批（2026-12-09 确认）。开放测试（`beta`）轨道已在 Play Console 完成初始设置（全部 178 个国家/地区、测试人数不限、反馈邮箱 `kakumine0824@gmail.com`），后续提高 `versionCode` 的 PR 合入 `main` 时由自动发布工作流一并发布到开放测试并送审；正式版（production）待准备就绪后另行发布。
+- **正式版权限与开放测试**：Google Play 正式版发布权限已获批（2026-12-09 确认）。开放测试（`beta`）轨道已在 Play Console 完成初始设置（全部 178 个国家/地区、测试人数不限、反馈邮箱同 `LEGAL_CONTACT_EMAIL`），后续提高 `versionCode` 的 PR 合入 `main` 时由自动发布工作流一并发布到开放测试并送审；正式版（production）待准备就绪后另行发布。
 
 - **Play 应用签名**：Play 用自己保管的应用签名密钥（Google 生成，私钥不给开发者）重新签名后分发。Google Cloud 的 Android OAuth 客户端一个只能填一个 SHA-1，所以只登记这一把：`NoteFable-Android`（包名 `com.kakumine.notefable`，SHA-1 取自 Play Console → 应用完整性 → アプリ署名鍵）。Google Cloud 里另有网页用的 `NoteFable-Web` 和 iPhone 用的 `NoteFable-iOS`，没有别的 Android 客户端；以前登记 debug 签名和上传密钥的客户端已删除。不用“鍵を変更”把应用签名密钥换成上传密钥：一把密钥兼任上传和签发，泄露后无法重置上传密钥。OAuth 同意屏幕已经是“正式版 / 外部”，任何 Google 账号都能登录。
 - **商店资料**：文字和 Console 表单答案在 [docs/play-store/](../play-store/listing.md)，图片在 `mobile/android/play-store/`；用工作流写到 Google Play，见下面“Google Play 商店资料写入”。

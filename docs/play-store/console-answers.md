@@ -95,7 +95,7 @@ Google Play 的 AI 生成内容政策要求能在应用内举报冒犯性的 AI 
 
 已完成（2026-11-17）：开发者账号、创建应用（NoteFable，`com.kakumine.notefable`）、订阅商品 `notefable_pro` 的创建、RTDN 和服务端环境变量（见 [billing.md](../architecture/billing.md#配置google-play)）、商店文字和图片、隐私政策 / 服务条款 / 特商法页面里的订阅说明。
 
-已完成（2026-11-20–12-09）：1.0.12（versionCode 22）起在内部测试和封闭测试（Alpha 轨道）完全发布，Play 上的实际版本以 Console 为准；订阅 `notefable_pro` 的基础方案 `monthly` 与 30 天免费试用 `free-trial-30d` 已启用；Play Console 的应用内容声明和商店介绍已填写（商店文字与多语言截图已同步）；14 天封闭测试已完成，Google Play 正式版发布权限已获批；开放测试（beta）已在 Play Console 完成初始设置（全部 178 个国家/地区、不限人数、反馈邮箱 `kakumine0824@gmail.com`）。之后提高 versionCode 的 PR 合入 main 时，GitHub Actions 自动同时发布到内部测试、Alpha 和开放测试（beta）（见 [android.md](../architecture/android.md#正式签名与-google-play)），不用再手动上传 AAB。
+已完成（2026-11-20–12-09）：1.0.12（versionCode 22）起在内部测试和封闭测试（Alpha 轨道）完全发布，Play 上的实际版本以 Console 为准；订阅 `notefable_pro` 的基础方案 `monthly` 与 30 天免费试用 `free-trial-30d` 已启用；Play Console 的应用内容声明和商店介绍已填写（商店文字与多语言截图已同步）；14 天封闭测试已完成，Google Play 正式版发布权限已获批；开放测试（beta）已在 Play Console 完成初始设置（全部 178 个国家/地区、不限人数、反馈邮箱同 `LEGAL_CONTACT_EMAIL`）。之后提高 versionCode 的 PR 合入 main 时，GitHub Actions 自动同时发布到内部测试、Alpha 和开放测试（beta）（见 [android.md](../architecture/android.md#正式签名与-google-play)），不用再手动上传 AAB。
 
 剩下的（都要在 Play Console 上由所有者操作）：
 
