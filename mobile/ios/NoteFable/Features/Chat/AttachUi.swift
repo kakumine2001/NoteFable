@@ -203,6 +203,7 @@ struct FileTypeBadge: View {
     let size: CGFloat
     let cornerRadius: CGFloat
     let fontSize: CGFloat
+    var accessibilityHidden: Bool = true
 
     private var foreground: Color {
         switch info.kind {
@@ -237,7 +238,7 @@ struct FileTypeBadge: View {
             }
         }
         .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        .accessibilityHidden(accessibilityHidden)
     }
 }
 
@@ -276,12 +277,13 @@ struct PendingFiles: View {
                 } label: {
                     LucideIcon(Lucide.x, size: 14, color: .white)
                         .frame(width: 24, height: 24)
+                        .background(Color(argb: 0x99000000), in: Circle())
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.pressable(background: Color(argb: 0x99000000), pressedBackground: nil, cornerRadius: 12, scale: 0.94))
+                .buttonStyle(.pressable(background: .clear, pressedBackground: nil, cornerRadius: 18, scale: 0.94))
                 .disabled(!enabled)
                 .accessibilityLabel(L("remove_image"))
-                .padding(.top, 6)
-                .padding(.trailing, 6)
             }
     }
 
@@ -325,12 +327,13 @@ struct PendingFiles: View {
             } label: {
                 LucideIcon(Lucide.x, size: 13, color: enabled ? Sm.muted : Sm.faint)
                     .frame(width: 24, height: 24)
+                    .background(removeBg, in: Circle())
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.pressable(background: removeBg, pressedBackground: nil, cornerRadius: 12, scale: 0.94))
+            .buttonStyle(.pressable(background: .clear, pressedBackground: nil, cornerRadius: 18, scale: 0.94))
             .disabled(!enabled)
             .accessibilityLabel(L("sb_remove_title", file.name))
-            .padding(.top, 6)
-            .padding(.trailing, 6)
         }
     }
 }

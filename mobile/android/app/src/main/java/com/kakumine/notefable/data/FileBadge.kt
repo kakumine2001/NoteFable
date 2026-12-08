@@ -32,6 +32,7 @@ private val CODE_EXTENSION_LABELS = mapOf(
     "rs" to "RS",
     "java" to "JAVA",
     "kt" to "KT",
+    // 5-char extension exceeds the 4-char square badge; use generic "CODE" instead of ambiguous "SWF".
     "swift" to "CODE",
     "c" to "C",
     "cpp" to "CPP",
@@ -106,6 +107,6 @@ fun fileBadgeInfo(filename: String, mimeType: String? = null, isImage: Boolean =
     return FileBadgeInfo(FileBadgeKind.Text, "TXT")
 }
 
-/** Subtitle line for non-image file cards: e.g. `PDF · 128 KiB`, or `PDF` if size is absent. */
+/** Subtitle line for non-image file cards: e.g. `PDF · 42 KiB`, or `PDF` if size is absent. */
 fun formatFileMeta(label: String, size: Long): String =
     if (size > 0L) "$label · ${formatUploadSize(size)}" else label

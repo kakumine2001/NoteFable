@@ -32,6 +32,7 @@ private let codeExtensionLabels: [String: String] = [
     "rs": "RS",
     "java": "JAVA",
     "kt": "KT",
+    // 5-char extension exceeds the 4-char square badge; use generic "CODE" instead of ambiguous "SWF".
     "swift": "CODE",
     "c": "C",
     "cpp": "CPP",
@@ -119,7 +120,7 @@ func fileBadgeInfo(filename: String, mimeType: String? = nil, isImage: Bool = fa
     return FileBadgeInfo(kind: .text, label: "TXT")
 }
 
-/// Subtitle line for non-image file cards: e.g. `PDF · 128 KiB`, or `PDF` if size is absent.
+/// Subtitle line for non-image file cards: e.g. `PDF · 42 KiB`, or `PDF` if size is absent.
 func formatFileMeta(label: String, size: Int) -> String {
     size > 0 ? "\(label) · \(formatUploadSize(size))" : label
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { X } from "lucide-react";
+import { Image as ImageIcon, X } from "lucide-react";
 import { formatFileMeta, getFileBadgeInfo, type FileBadgeKind } from "@/lib/file-badge";
 import { useT } from "@/components/i18n-provider";
 
@@ -17,7 +17,7 @@ export function FileTypeBadge({
 }) {
   return (
     <span className={`file-type-badge is-${kind} is-${size}`} aria-hidden="true">
-      {label}
+      {kind === "image" ? <ImageIcon size={size === "sm" ? 11 : 14} aria-hidden="true" /> : label}
     </span>
   );
 }

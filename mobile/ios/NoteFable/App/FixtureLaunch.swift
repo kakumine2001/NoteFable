@@ -124,8 +124,12 @@ final class FixtureLaunch {
         }
         let pdfURL = dataDirectory.appendingPathComponent("Export repro.pdf")
         if let pdfData = "%PDF-1.4\n%%EOF\n".data(using: .utf8) {
-            try? pdfData.write(to: pdfURL, options: .atomic)
-            samplePdfURL = pdfURL
+            do {
+                try pdfData.write(to: pdfURL, options: .atomic)
+                samplePdfURL = pdfURL
+            } catch {
+                Self.writeStderr("NF_FIXTURE_PDF_WRITE_FAILED \(error.localizedDescription)\n")
+            }
         }
 
         let modelsData = AppEnvironment.resourceData("models", "json", in: .main)

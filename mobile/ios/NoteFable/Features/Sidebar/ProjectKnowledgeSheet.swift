@@ -630,7 +630,8 @@ func projectFileKindBadge(_ file: ChatProjectFileSummary) -> some View {
         info: fileBadgeInfo(filename: file.filename, mimeType: file.mimeType, isImage: file.isImage),
         size: 32,
         cornerRadius: 8,
-        fontSize: 9.5
+        fontSize: 9.5,
+        accessibilityHidden: false
     )
 }
 

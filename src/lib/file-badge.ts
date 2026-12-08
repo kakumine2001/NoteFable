@@ -26,6 +26,7 @@ const CODE_EXTENSION_LABELS: Record<string, string> = {
   rs: "RS",
   java: "JAVA",
   kt: "KT",
+  // 5-char extension exceeds the 4-char square badge; use generic "CODE" instead of ambiguous "SWF".
   swift: "CODE",
   c: "C",
   cpp: "CPP",
@@ -107,7 +108,7 @@ export function getFileBadgeInfo(file: {
   return { kind: "text", label: "TXT" };
 }
 
-/** Subtitle line for non-image file cards: e.g. `PDF · 128 KiB`, or `PDF` if size is absent. */
+/** Subtitle line for non-image file cards: e.g. `PDF · 42 KiB`, or `PDF` if size is absent. */
 export function formatFileMeta(label: string, size?: number | null): string {
   if (typeof size === "number" && Number.isFinite(size) && size > 0) {
     return `${label} · ${formatUploadSize(size)}`;
