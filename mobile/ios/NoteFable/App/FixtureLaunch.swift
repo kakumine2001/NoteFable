@@ -26,6 +26,8 @@ final class FixtureLaunch {
     let editorCookie: String?
     private var sampleImageURL: URL?
     private var sampleImageSize = 0
+    private var samplePdfURL: URL?
+    private let samplePdfSize = 131_072
 
     var scene: ScreenshotScene { scenes[0] }
 
@@ -119,6 +121,11 @@ final class FixtureLaunch {
             sampleImageSize = sampleImage.count
         } catch {
             Self.writeStderr("NF_FIXTURE_IMAGE_WRITE_FAILED \(error.localizedDescription)\n")
+        }
+        let pdfURL = dataDirectory.appendingPathComponent("Export repro.pdf")
+        if let pdfData = "%PDF-1.4\n%%EOF\n".data(using: .utf8) {
+            try? pdfData.write(to: pdfURL, options: .atomic)
+            samplePdfURL = pdfURL
         }
 
         let modelsData = AppEnvironment.resourceData("models", "json", in: .main)
@@ -216,6 +223,9 @@ final class FixtureLaunch {
             app.chat.setAttachedPages([])
             if let sampleImageURL {
                 app.chat.removeFile(sampleImageURL.absoluteString)
+            }
+            if let samplePdfURL {
+                app.chat.removeFile(samplePdfURL.absoluteString)
             }
             app.chat.updateDraft("")
         }
@@ -374,6 +384,7 @@ final class FixtureLaunch {
         case .chatComposer:
             guard await openKyoto(app: app, router: router, deadline: deadline),
                   let sampleImageURL,
+                  let samplePdfURL,
                   let page = FixtureCatalog.editorPages[FixtureCatalog.IDs.glassPage]
             else { return false }
             app.chat.setAttachedPages([
@@ -381,10 +392,11 @@ final class FixtureLaunch {
             ])
             app.chat.addFiles([
                 LocalFile(uri: sampleImageURL.absoluteString, name: sampleImageURL.lastPathComponent, mimeType: "image/png", size: sampleImageSize),
+                LocalFile(uri: samplePdfURL.absoluteString, name: samplePdfURL.lastPathComponent, mimeType: "application/pdf", size: samplePdfSize),
             ])
             app.chat.updateDraft("Check the walking route against this sketch.\nKeep Day 2 flexible in case it rains.")
             return await poll(until: deadline) {
-                app.chat.state.files.count == 1 && app.chat.state.attachedPages.count == 1
+                app.chat.state.files.count == 2 && app.chat.state.attachedPages.count == 1
             }
 
         case .chatKeyboard:

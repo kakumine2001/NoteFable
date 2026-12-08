@@ -7,6 +7,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, PROJECT_FILE_ACCEPT } from "@/lib/chat-project-meta";
 import { formatUploadSize } from "@/lib/client-files";
+import { getFileBadgeInfo } from "@/lib/file-badge";
 import { getCachedWorkspacePages, getDialogCacheEpoch, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { pageProjectId } from "@/lib/list-order";
@@ -24,9 +25,7 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 }
 
 export function projectFileTag(file: ChatProjectFileSummary) {
-  if (file.isImage) return { label: "IMG", kind: "image" as const };
-  if (file.mimeType === "application/pdf" || file.filename.toLowerCase().endsWith(".pdf")) return { label: "PDF", kind: "pdf" as const };
-  return { label: "TXT", kind: "text" as const };
+  return getFileBadgeInfo({ filename: file.filename, mimeType: file.mimeType, isImage: file.isImage });
 }
 
 function formatShortTime(iso: string | undefined, localeTag: string) {

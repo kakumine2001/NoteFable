@@ -1,8 +1,9 @@
 "use client";
 
 import Image from "next/image";
-import { Download, ImagePlus, Paperclip } from "lucide-react";
+import { Download, ImagePlus } from "lucide-react";
 import { memo, useState } from "react";
+import { SentFileCard } from "@/components/file-attachment";
 import { ImageViewer, type ViewerImage } from "@/components/image-viewer";
 import { AnswerActions, ReportAnswerButton, isSavedMessageId } from "@/components/answer-actions";
 import { UserMessageEditor, UserTurnActions, VersionNav, type TurnActions } from "@/components/turn-actions";
@@ -302,21 +303,20 @@ export const ChatMessage = memo(function ChatMessage({
           (attachment) =>
             message.role === "ASSISTANT" || !isImageMimeType(attachment.mimeType),
         ) && (
-          // 画像以外のユーザー添付と、アシスタント側の通常添付はファイルチップとして表示する。
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          // 画像以外のユーザー添付と、アシスタント側の通常添付は統一ファイルカードとして表示する。
+          <div className="mt-3 flex flex-wrap gap-2">
             {message.attachments
               .filter(
                 (attachment) =>
                   message.role === "ASSISTANT" || !isImageMimeType(attachment.mimeType),
               )
               .map((attachment) => (
-                <span
+                <SentFileCard
                   key={attachment.id}
-                  className="inline-flex max-w-full items-center gap-1 rounded border border-[var(--notion-border)] bg-[var(--notion-sidebar)] px-2 py-1 text-xs text-[var(--notion-muted)]"
-                >
-                  <Paperclip size={12} />
-                  <span className="truncate">{attachment.filename}</span>
-                </span>
+                  filename={attachment.filename}
+                  mimeType={attachment.mimeType}
+                  size={attachment.size}
+                />
               ))}
           </div>
         )}

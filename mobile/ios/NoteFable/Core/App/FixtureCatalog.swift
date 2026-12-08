@@ -628,6 +628,12 @@ struct FixtureCatalog: Sendable {
                             "size": 48213,
                             "dataUrl": .string("/api/attachments/\(IDs.routeAttachment)/image"),
                         ],
+                        [
+                            "id": "fx-att-kyoto-pdf",
+                            "filename": "kyoto-transit-guide.pdf",
+                            "mimeType": "application/pdf",
+                            "size": 131072,
+                        ],
                     ],
                     "pages": [
                         [

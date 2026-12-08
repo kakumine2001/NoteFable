@@ -854,13 +854,13 @@ private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
             }
         }
         if (files.isNotEmpty()) {
-            // 非图片附件：块下方 12 处的文件标签（12 灰字、回形针 12、浅底 + 1px 描边、圆角 4、内边距 8×4）。
+            // 非图片附件：块下方 12 处的统一文件卡片（语义徽章 + 文件名 + 类型与大小）。
             FlowRow(
                 Modifier.padding(top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                files.forEach { file -> FileChip(file.filename) }
+                files.forEach { file -> SentFileCard(file) }
             }
         }
         if (message.pages.isNotEmpty()) {
@@ -880,19 +880,6 @@ private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
         if (actions != null && !editing && !message.id.startsWith("local-")) {
             UserTurnActions(message, actions, canEdit, onEdit = { editing = true })
         }
-    }
-}
-
-@Composable
-private fun FileChip(name: String) {
-    val shape = RoundedCornerShape(4.dp)
-    Row(
-        Modifier.clip(shape).background(Sm.Sidebar).border(1.dp, Sm.Border, shape).padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        LucideIcon(Lucide.Paperclip, 12.dp, Sm.Muted)
-        Text(name, color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

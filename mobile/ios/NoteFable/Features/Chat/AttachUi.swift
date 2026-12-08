@@ -197,7 +197,52 @@ struct PageChip: View {
     }
 }
 
-/// 选好的附件：图片是 96 的缩略图（圆角 14、右上角圆形移除键），其他文件是胶囊标签；间距 8，下距 12。
+/// 语义文件类型徽章（与网页 globals.css / 项目知识库、Android FileTypeBadge 共享红、绿、琥珀、蓝四色体系）。
+struct FileTypeBadge: View {
+    let info: FileBadgeInfo
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    let fontSize: CGFloat
+
+    private var foreground: Color {
+        switch info.kind {
+        case .pdf: Color(light: 0xFFDC2626, dark: 0xFFF87171)
+        case .image, .spreadsheet: Color(light: 0xFF059669, dark: 0xFF34D399)
+        case .code: Color(light: 0xFFD97706, dark: 0xFFFBBF24)
+        case .text: Color(light: 0xFF2563EB, dark: 0xFF60A5FA)
+        }
+    }
+
+    private var background: Color {
+        switch info.kind {
+        case .pdf: Color(light: 0x21EF4444, dark: 0x2EF87171)
+        case .image, .spreadsheet: Color(light: 0x2410B981, dark: 0x2E34D399)
+        case .code: Color(light: 0x21D97706, dark: 0x2EFBBF24)
+        case .text: Color(light: 0x1F2563EB, dark: 0x2E60A5FA)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(background)
+            if info.kind == .image {
+                LucideIcon(Lucide.image, size: 15, color: foreground)
+            } else {
+                Text(info.label)
+                    .font(.nf(fontSize, weight: 700))
+                    .tracking(-0.2)
+                    .foregroundStyle(foreground)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 选好的附件（与网页 Option A 对齐）：图片 96×96、连续圆角 14、右上角圆形移除键；
+/// 其他文件是等高 96pt、宽 174pt 的同构卡片（左上语义徽章、右上独立圆形移除键、底部单行省略文件名 + 类型与大小）。
 struct PendingFiles: View {
     let files: [LocalFile]
     let enabled: Bool
@@ -211,7 +256,7 @@ struct PendingFiles: View {
                 if file.isImage {
                     imageTile(file)
                 } else {
-                    fileChip(file)
+                    fileCard(file)
                 }
             }
         }
@@ -240,52 +285,106 @@ struct PendingFiles: View {
             }
     }
 
-    /// 文件胶囊标签：回形针 13 + 文件名 12 灰 + ✕ 13；点一下移除。
-    private func fileChip(_ file: LocalFile) -> some View {
-        let bg = chromePath == .native ? Color.primary.opacity(0.065) : Sm.sidebar
-        return Button {
-            onRemove(file.uri)
-        } label: {
-            HStack(spacing: 8) {
-                LucideIcon(Lucide.paperclip, size: 13, color: Sm.muted)
+    /// 非图片文件卡片：与图片缩略图同高 96pt、同 14pt 连续圆角、右上独立圆形移除键。
+    private func fileCard(_ file: LocalFile) -> some View {
+        let badge = fileBadgeInfo(filename: file.name, mimeType: file.mimeType)
+        let meta = formatFileMeta(label: badge.label, size: file.size)
+        let cardBg: Color = chromePath == .native ? Color.primary.opacity(0.055) : Sm.codeBackground
+        let removeBg: Color = chromePath == .native
+            ? Color.primary.opacity(0.09)
+            : Color(light: 0x14141417, dark: 0x24F5F5F7)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            FileTypeBadge(info: badge, size: 30, cornerRadius: 8, fontSize: 9)
+            Spacer(minLength: 4)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(file.name)
-                    .font(.nf(12))
+                    .font(.nf(12.5, weight: 600))
+                    .foregroundStyle(Sm.ink)
+                    .lineLimit(1)
+                Text(meta)
+                    .font(.nf(11))
                     .foregroundStyle(Sm.muted)
                     .lineLimit(1)
-                LucideIcon(Lucide.x, size: 13, color: Sm.muted)
-            }
-            .frame(minHeight: 16)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .overlay {
-                if chromePath == .solid {
-                    Capsule().strokeBorder(Sm.border, lineWidth: 1)
-                }
             }
         }
-        .buttonStyle(.pressable(background: bg, cornerRadius: 999))
-        .disabled(!enabled)
-        .accessibilityLabel(L("sb_remove_title", file.name))
+        .padding(.leading, 11)
+        .padding(.trailing, 11)
+        .padding(.top, 9)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(idealWidth: 174, maxWidth: 174, minHeight: 96, maxHeight: 96, alignment: .topLeading)
+        .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Sm.border, lineWidth: 1)
+        }
+        .overlay(alignment: .topTrailing) {
+            Button {
+                onRemove(file.uri)
+            } label: {
+                LucideIcon(Lucide.x, size: 13, color: enabled ? Sm.muted : Sm.faint)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.pressable(background: removeBg, pressedBackground: nil, cornerRadius: 12, scale: 0.94))
+            .disabled(!enabled)
+            .accessibilityLabel(L("sb_remove_title", file.name))
+            .padding(.top, 6)
+            .padding(.trailing, 6)
+        }
     }
 }
 
-/// 发言下面的文件标签（非图片附件）：12 灰字、回形针 12、浅底 + 1px 描边、圆角 4、内边距 8×4、间距 4。
+/// 限制子视图最大宽度而不强行撑宽短内容（配合 ChatFlowLayout 让已发送文件卡片随文字自适应，最长 240pt）。
+private struct MaxWidthCapLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let width = min(proposal.width ?? maxWidth, maxWidth)
+        return subview.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
+/// 发言下面的非图片文件卡片（与网页 SentFileCard / Android SentFileCard 对齐）：28pt 语义徽章 + 文件名与类型/大小。
 struct ChatFileChip: View {
-    let name: String
+    let attachment: AttachmentDto
 
     var body: some View {
-        HStack(spacing: 4) {
-            LucideIcon(Lucide.paperclip, size: 12, color: Sm.muted)
-            Text(name)
-                .font(.nf(12))
-                .foregroundStyle(Sm.muted)
-                .lineLimit(1)
+        let badge = fileBadgeInfo(filename: attachment.filename, mimeType: attachment.mimeType)
+        let meta = formatFileMeta(label: badge.label, size: attachment.size)
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+
+        MaxWidthCapLayout(maxWidth: 240) {
+            HStack(spacing: 8) {
+                FileTypeBadge(info: badge, size: 28, cornerRadius: 6, fontSize: 8.5)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(attachment.filename)
+                        .font(.nf(12, weight: 550))
+                        .foregroundStyle(Sm.ink)
+                        .lineLimit(1)
+                    Text(meta)
+                        .font(.nf(10.5))
+                        .foregroundStyle(Sm.muted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.leading, 7)
+            .padding(.trailing, 10)
+            .padding(.vertical, 6)
+            .background(Sm.surface, in: shape)
+            .overlay { shape.strokeBorder(Sm.border, lineWidth: 1) }
         }
-        .frame(minHeight: 16)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Sm.sidebar, in: RoundedRectangle(cornerRadius: 4))
-        .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Sm.border, lineWidth: 1) }
+        .accessibilityElement(children: .combine)
     }
 }
 
