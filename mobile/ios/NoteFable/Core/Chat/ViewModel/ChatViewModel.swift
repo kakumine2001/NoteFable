@@ -52,10 +52,6 @@ final class ChatViewModel {
     /// 回答正常结束后用服务器版本对账的请求，按会话 ID 各一个。
     @ObservationIgnored private var reconcileJobs: [String: ChatJob] = [:]
 
-    /// 还没有会话 ID 的新聊天先选的图标（网页 draftIcon），按新聊天的本机键存：发出去后用户去了别的聊天，
-    /// 拿到 X-Session-Id 时图标仍跟着这次发送迁过去并保存（网页 send 里的 sentIcon / latestIcon）。
-    @ObservationIgnored private var draftIcons: [String: String] = [:]
-
     private let iconSync: SessionIconSync
 
     /// 一个聊天的图标写入服务端之后（开着的笔记要重读反向链接）。App 装配时设置。
@@ -221,11 +217,6 @@ final class ChatViewModel {
         setCached(sessionId, messages)
     }
 
-    /// 界面上的草稿图标只属于当前新聊天；打开的是已保存的聊天时为空。
-    private func syncDraftIcon() {
-        update { $0.draftIcon = $0.activeSessionId == nil ? draftIcons[newChatKey] : nil }
-    }
-
     /// `ChatUiState.sending` 只看当前聊天；`ChatUiState.generatingSessionIds` 是所有在发送的聊天。
     private func syncBusy() {
         let generating = Set(streams.keys.filter { !$0.hasPrefix(Self.NEW_CHAT_PREFIX) })
@@ -317,18 +308,9 @@ final class ChatViewModel {
 
     /// 刚在项目里建好的空聊天：放到列表最前并打开（网页 createSession(projectId)）。别的聊天的回答照常继续。
     func openCreatedSession(_ session: SessionSummary) {
-        // 从还没发过东西的新聊天过来：先选的图标带到建好的聊天上（网页 createEmptySession(carriedIcon, projectId)）。
-        // 已经发出去、还在等会话 ID 的新聊天的图标属于那次发送，不带走。附件还在上传（缓存里还没有消息）的不算发出去：
-        // 离开后这次上传不会发出（见 send），图标也跟着到建好的聊天上。
-        let from = keyOf(state)
-        let carried = state.activeSessionId == nil && (cache[from] ?? []).isEmpty ? draftIcons.removeValue(forKey: from) : nil
-        var created = session
-        created.icon = session.icon ?? carried
         cache[session.id] = []
-        // 先把带图标的聊天放进列表再打开、再保存：保存时先显示的那一步要能找到这一行。
-        update { $0.sessions = [created] + $0.sessions.filter { $0.id != session.id } }
+        update { $0.sessions = [session] + $0.sessions.filter { $0.id != session.id } }
         show(session.id)
-        if let carried, session.icon == nil { saveCreatedIcon(session.id, carried) }
         // 进行中的刷新可能读到建好之前的列表，回来会把新聊天盖掉：让它重读。
         if sessionsJob?.isActive == true { refreshSessions() }
     }
@@ -368,7 +350,6 @@ final class ChatViewModel {
         prefetchJobs = [:]
         prefetching.forEach { $0.job.cancel() }
         cache = [:]
-        draftIcons = [:]
         loadJob?.cancel()
         let flashing = Array(outcomeJobs.values)
         outcomeJobs = [:]
@@ -394,23 +375,18 @@ final class ChatViewModel {
             $0.storageLimit = nil
             $0.reveal = nil
             $0.rejectedEdit = nil
-            $0.draftIcon = nil
             $0.characterOutcome = nil
         }
         syncBusy()
         refreshSessions()
     }
 
-    // MARK: - 聊天图标（网页 changeSessionIcon / changeDraftIcon）
+    // MARK: - 聊天图标（网页 changeSessionIcon）
 
-    /// 顶栏或空白页标题旁的图标：已保存的聊天直接保存；还没保存的新聊天先记成草稿。
+    /// 顶栏菜单里的改图标：仅对已保存的聊天保存。
     func changeIcon(_ icon: String?) {
-        if let id = state.activeSessionId {
-            changeSessionIcon(id, icon)
-            return
-        }
-        draftIcons[newChatKey] = icon
-        syncDraftIcon()
+        guard let id = state.activeSessionId else { return }
+        changeSessionIcon(id, icon)
     }
 
     /// 先显示，保存按聊天排队；失败时退回最后保存成功的图标并在输入栏上方提示。
@@ -442,11 +418,6 @@ final class ChatViewModel {
         }
     }
 
-    /// 新聊天在服务端建好了：把草稿图标存上去（原生的会话由 /api/chat 建，建的时候不带图标）。
-    private func saveCreatedIcon(_ sessionId: String, _ icon: String) {
-        saveIcon(sessionId, icon, current: nil)
-    }
-
     // MARK: - 切换聊天
 
     /// 换到另一个聊天：先显示它缓存里的消息（生成中的回答也在里面）。
@@ -454,11 +425,9 @@ final class ChatViewModel {
         navigationCount += 1
         loadJob?.cancel()
         let previous = keyOf(state)
-        // 离开的是不在发送中的新聊天：没有会话 ID，之后再也回不来，缓存和草稿图标都不再有用
-        // （打开别的聊天时丢掉草稿图标，网页 loadMessages 里的 changeDraftIcon(null)）。
+        // 离开的是不在发送中的新聊天：没有会话 ID，之后再也回不来，缓存不再有用。
         if previous.hasPrefix(Self.NEW_CHAT_PREFIX), streams[previous] == nil {
             cache[previous] = nil
-            draftIcons[previous] = nil
             outcomeJobs.removeValue(forKey: previous)?.cancel()
             outcomes[previous] = nil
         }
@@ -479,7 +448,6 @@ final class ChatViewModel {
             $0.characterOutcome = outcomes[key]
             $0.conversationId = navigationCount
         }
-        syncDraftIcon()
         syncBusy()
     }
 
@@ -973,11 +941,10 @@ final class ChatViewModel {
         }
     }
 
-    /// 没发出去的新聊天，而用户已经离开它：再也回不来，它的缓存和草稿图标都不留。
+    /// 没发出去的新聊天，而用户已经离开它：再也回不来，它的缓存不留。
     private func dropLeftNewChat(_ key: String) {
         if !key.hasPrefix(Self.NEW_CHAT_PREFIX) || key == keyOf(state) { return }
         cache[key] = nil
-        draftIcons[key] = nil
     }
 
     /// 一次发送所属的聊天。新聊天拿到会话 ID 后 `key` 换成它（`migrate`）。
@@ -1073,9 +1040,6 @@ final class ChatViewModel {
             }
         }
         setCached(sessionId, moved + later)
-        // 草稿图标跟着这次发送走，用户已经去了别的聊天也一样（网页 send 里的 sentIcon / latestIcon）。
-        if let icon = draftIcons.removeValue(forKey: from) { saveCreatedIcon(sessionId, icon) }
-        syncDraftIcon()
         syncBusy()
     }
 
@@ -1711,8 +1675,8 @@ final class ChatViewModel {
         ApiText.isBlank(typedMeanwhile) ? rejected : ChatText.trimEnd(rejected) + "\n\n" + typedMeanwhile
     }
 
-    /// 测试用：按聊天存的表（缓存、草稿图标）里还留着的新聊天本机键。没有再也打不开的新聊天时为空。
+    /// 测试用：缓存里还留着的新聊天本机键。没有再也打不开的新聊天时为空。
     var leftoverNewChats: [String] {
-        Set(cache.keys).union(draftIcons.keys).filter { $0.hasPrefix(Self.NEW_CHAT_PREFIX) }.sorted()
+        cache.keys.filter { $0.hasPrefix(Self.NEW_CHAT_PREFIX) }.sorted()
     }
 }

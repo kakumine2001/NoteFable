@@ -507,31 +507,6 @@ class ChatViewModelBackgroundTest {
     }
 
     @Test
-    fun `a draft icon follows its send to the session id after the user left that new chat`() = test {
-        val backend = Backend()
-        val saved = mutableListOf<Pair<String, String?>>()
-        val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10, saveIcon = { id, icon -> saved += id to icon; true })
-        created += vm
-        advanceUntilIdle()
-
-        vm.changeIcon("🧪")
-        vm.send("q")
-        runCurrent()
-        vm.newChat()
-        // 新开的聊天没有草稿图标；它自己的草稿不影响前一个聊天。
-        assertNull(vm.state.value.draftIcon)
-        vm.changeIcon("🎒")
-        backend.streams[0].send(ChatStreamEvent.Started("s1"))
-        settle()
-
-        assertEquals(listOf("s1" to "🧪"), saved)
-        assertNull(vm.state.value.activeSessionId)
-        assertEquals("🎒", vm.state.value.draftIcon)
-        backend.streams[0].close()
-        advanceUntilIdle()
-    }
-
-    @Test
     fun `revealing a hit missing from a cached background chat waits for the reload`() = test {
         val backend = Backend()
         val vm = newViewModel(backend)
@@ -563,7 +538,7 @@ class ChatViewModelBackgroundTest {
         assertEquals("db-1", vm.state.value.reveal!!.messageId)
         advanceUntilIdle()
     }
-    /** 私有的按聊天存的表（cache、draftIcons）里现有的键：确认没有留下再也打不开的新聊天。 */
+    /** 私有的缓存表（cache）里现有的键：确认没有留下再也打不开的新聊天。 */
     private fun ChatViewModel.privateKeys(field: String): Set<String> {
         val f = ChatViewModel::class.java.getDeclaredField(field)
         f.isAccessible = true
@@ -571,42 +546,13 @@ class ChatViewModelBackgroundTest {
     }
 
     private fun ChatViewModel.leftoverNewChats() =
-        (privateKeys("cache") + privateKeys("draftIcons")).filter { it.startsWith("new-chat:") }
+        privateKeys("cache").filter { it.startsWith("new-chat:") }
 
     @Test
-    fun `a new chat in a project takes the draft icon of a new chat still uploading its first send`() = test {
-        val backend = Backend()
-        val saved = mutableListOf<Pair<String, String?>>()
-        val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10, saveIcon = { id, icon -> saved += id to icon; true })
-        created += vm
-        advanceUntilIdle()
-
-        vm.changeIcon("🧪")
-        vm.addFiles(listOf(LocalFile("content://notes", "notes.txt", "text/plain", 1200)))
-        vm.updateDraft("with file")
-        vm.send("with file")
-        settle()
-        assertTrue(vm.state.value.sending)
-        // 上传还没完就在项目里新建：这次上传不会发出，草稿图标带到建好的聊天上。
-        vm.openCreatedSession(SessionSummary("p1", "New chat", projectId = "proj"))
-        settle()
-        assertEquals("p1", vm.state.value.activeSessionId)
-        assertEquals("🧪", vm.state.value.activeIcon)
-        assertEquals(listOf("p1" to "🧪"), saved)
-
-        backend.uploadGate.complete(Unit)
-        advanceUntilIdle()
-        assertTrue(backend.requests.isEmpty())
-        assertEquals("with file", vm.draft)
-        assertEquals(emptyList<String>(), vm.leftoverNewChats())
-    }
-
-    @Test
-    fun `a discarded upload of a new chat the user left leaves no cache or draft icon`() = test {
+    fun `a discarded upload of a new chat the user left leaves no cache`() = test {
         val backend = Backend()
         val vm = newViewModel(backend)
 
-        vm.changeIcon("🧪")
         vm.addFiles(listOf(LocalFile("content://notes", "notes.txt", "text/plain", 1200)))
         vm.send("with file")
         settle()
@@ -624,7 +570,6 @@ class ChatViewModelBackgroundTest {
         backend.stored["s9"] = listOf(MessageDto("o-1", "USER", "other chat"))
         val vm = newViewModel(backend)
 
-        vm.changeIcon("🧪")
         vm.updateDraft("over")
         vm.send("over")
         runCurrent()

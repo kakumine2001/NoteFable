@@ -86,50 +86,15 @@ class ChatIconTest {
     }
 
     @Test
-    fun `a draft icon on an unsaved chat is saved to the session the first reply creates`() = runTest(dispatcher) {
+    fun `changeIcon on an unsaved new chat does not save or set activeIcon`() = runTest(dispatcher) {
         val backend = Backend()
-        // 保存成功后服务端的列表里就有这个图标。
-        val saver = Saver().apply { onSaved = { id, icon -> backend.sessions = backend.sessions.map { if (it.id == id) it.copy(icon = icon) else it } } }
+        val saver = Saver()
         val vm = newViewModel(backend, saver)
 
         vm.changeIcon("🧪")
-        assertEquals("🧪", vm.state.value.draftIcon)
-        assertEquals("🧪", vm.state.value.activeIcon)
-        assertEquals(emptyList<Pair<String, String?>>(), saver.calls)
-
-        backend.sessions = listOf(SessionSummary("s1", "New chat"))
-        vm.send("hi")
-        // 回答没结束时刷新定时器一直在排队；无论断言成败都要结束这条流，测试才能收尾。
-        try {
-            backend.events.send(ChatStreamEvent.Started("s1"))
-            advanceTimeBy(100); runCurrent()
-
-            assertEquals(listOf("s1" to "🧪"), saver.calls)
-            assertNull(vm.state.value.draftIcon)
-            // 刷新回来的列表里还没有图标，但保存过的值不会被冲掉。
-            assertEquals("🧪", vm.state.value.sessions.single { it.id == "s1" }.icon)
-        } finally {
-            backend.events.close()
-        }
-    }
-
-    @Test
-    fun `a chat made from a project keeps the carried draft icon from the first frame`() = runTest(dispatcher) {
-        val backend = Backend()
-        val saver = Saver().apply { gate = CompletableDeferred() }
-        val vm = newViewModel(backend, saver)
-        vm.changeIcon("📚")
-
-        vm.openCreatedSession(SessionSummary("p1", "New chat"))
-        // 保存还没开始（也还没结束），新行和标题已经是带过来的图标。
-        assertEquals("📚", vm.state.value.sessions.single { it.id == "p1" }.icon)
-        assertEquals("📚", vm.state.value.activeIcon)
-        assertNull(vm.state.value.draftIcon)
-
-        saver.gate!!.complete(Unit)
         advanceUntilIdle()
-        assertEquals(listOf("p1" to "📚"), saver.calls)
-        assertEquals("📚", vm.state.value.activeIcon)
+        assertNull(vm.state.value.activeIcon)
+        assertEquals(emptyList<Pair<String, String?>>(), saver.calls)
     }
 
     @Test
@@ -148,16 +113,6 @@ class ChatIconTest {
         advanceUntilIdle()
         vm.newChat()
         assertNull(vm.state.value.notice)
-    }
-
-    @Test
-    fun `opening another chat drops the draft icon`() = runTest(dispatcher) {
-        val backend = Backend().apply { sessions = listOf(SessionSummary("old", "Old")) }
-        val vm = newViewModel(backend, Saver())
-        vm.changeIcon("🎒")
-        vm.openSession("old")
-        advanceUntilIdle()
-        assertNull(vm.state.value.draftIcon)
     }
 
     @Test

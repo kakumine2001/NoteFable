@@ -156,8 +156,6 @@ struct ChatUiState: Equatable, Sendable {
     var notice: ComposerNotice? = nil
     /// 每成功发出一条消息加一；输入栏据此清空草稿（上传失败时不清，文字还在）。
     var sentCount = 0
-    /// 当前（还没保存的）新聊天里先选的图标（网页 draftIcon）：会话建好后再保存到它上面。
-    var draftIcon: String? = nil
     /// 等消息读完后要定位的消息。
     var reveal: MessageReveal? = nil
     /// 未登录用户撞到当日上限（429 usage_limit、tier = guest）时是 "chat" 或 "image"：
@@ -226,9 +224,9 @@ struct ChatUiState: Equatable, Sendable {
 
     var activeTitle: String? { sessions.first { $0.id == activeSessionId }?.title }
 
-    /// 当前聊天的图标；还没保存的新聊天是草稿图标。
+    /// 当前聊天的图标。
     var activeIcon: String? {
-        activeSessionId == nil ? draftIcon : sessions.first { $0.id == activeSessionId }?.icon
+        sessions.first { $0.id == activeSessionId }?.icon
     }
 }
 

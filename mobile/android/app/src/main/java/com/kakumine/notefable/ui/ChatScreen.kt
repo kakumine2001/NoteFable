@@ -147,7 +147,7 @@ fun ChatScreen(
     onRemoveFile: (String) -> Unit,
     onImageMode: (Boolean) -> Unit,
     onSwitchWorkspace: (Workspace) -> Unit,
-    /** 改当前聊天的图标（还没保存的新聊天是草稿图标）。 */
+    /** 改当前聊天的图标。 */
     onChangeIcon: (String?) -> Unit,
     account: AccountUiState = AccountUiState(),
     onSignIn: () -> Unit = {},
