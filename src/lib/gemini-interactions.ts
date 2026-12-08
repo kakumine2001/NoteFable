@@ -4,7 +4,7 @@ import { DISCARD_ACTIVITY_EVENT, retryableActivityId } from "@/lib/chat-activity
 import type { ReasoningEffort } from "@/lib/models";
 import type { WebSearchMode } from "@/lib/web-search";
 import {
-  MAX_ROUND_RETRIES, MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls,
+  MAX_ROUND_RETRIES, MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, STEP_LIMIT_MESSAGE, isNearDeadline, readToolArguments, runToolCalls,
   toGeminiToolResult, withBudgetNote, type ToolCall, type ToolDefinition, type ToolRunner,
 } from "@/lib/chat-tools";
 import { msg } from "@/lib/i18n/translate";
@@ -108,11 +108,11 @@ export function toGeminiSteps(input: Input[]): GeminiStep[] {
   });
 }
 
-// Interactions API の URL。GEMINI_BASE_URL は /v1 や /v1beta なし（https://generativelanguage.googleapis.com）でも、
-// バージョン付きでも受け付ける。
+// Interactions API の URL。GEMINI_BASE_URL はバージョンなし（https://generativelanguage.googleapis.com）でも、
+// /v1・/v1beta・/v1alpha などバージョン付きでも受け付ける。
 export function geminiInteractionsUrl(base = optionalEnv("GEMINI_BASE_URL")) {
   const trimmed = (base?.trim() || "https://generativelanguage.googleapis.com").replace(/\/+$/, "");
-  if (/\/v1(?:beta)?$/i.test(trimmed)) return `${trimmed}/interactions`;
+  if (/\/v\d+[a-z0-9]*$/i.test(trimmed)) return `${trimmed}/interactions`;
   return `${trimmed}/v1/interactions`;
 }
 
@@ -238,6 +238,9 @@ export class GeminiStreamTurn {
     const index = event.index ?? 0;
     if (eventType === "step.start" && event.step) {
       const step = structuredClone(event.step);
+      if (step.type === "function_call" && (typeof step.id !== "string" || !step.id)) {
+        step.id = `gcall-${this.turnId}-${index}`;
+      }
       this.steps[index] = step;
       if (step.type === "google_search_call") {
         const activityId = `gemini-search-${this.turnId}-${index}`;
@@ -449,6 +452,7 @@ export async function createGeminiStream(
         let separateNextText = false;
         let roundRetries = 0;
         let finalRequest = false;
+        let webSearches = 0;
 
         for (let attempt = 0; attempt < MAX_TOOL_ROUNDS; attempt++) {
           let turn!: GeminiStreamTurn;
@@ -518,7 +522,8 @@ export async function createGeminiStream(
             }
           }
 
-          if (stats) stats.webSearches += turn.webSearchCount();
+          webSearches += turn.webSearchCount();
+          if (stats) stats.webSearches = webSearches;
           const calls = turn.functionCalls();
           if (!calls.length) {
             if (turn.status === "requires_action") {
@@ -532,7 +537,7 @@ export async function createGeminiStream(
 
           const ran = await runToolCalls(calls, runTool, send, { signal: abort.signal, outcomes: stats?.tools });
           if (abort.signal.aborted) return closeQuietly(controller);
-          const wrapUp = attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt);
+          const wrapUp = attempt >= MAX_TOOL_ROUNDS - 2 || isNearDeadline(deadlineAt) || webSearches >= MAX_WEB_SEARCHES_PER_ANSWER;
           const runs = withBudgetNote(ran, { round: attempt, wrapUp });
           const results: GeminiStep[] = runs.map((run, idx) => ({
             type: "function_result",

@@ -342,7 +342,7 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
   - 幻灯片：`slides-adapter.ts`（`needsData: true`，`PAGE_KIND_FEATURES.slides.aiEdit = true`）：复用 `canvas-adapter.ts` 的 `readSlides` 结构化读取（文字按 Markdown 输出，写不出的下划线 / 颜色 / 字号另行标注，见 [slides.md](slides.md)；输出主题、章节、每页稳定 `slide.id` / 版式 / 隐藏标记、元素 ID / 角色 / 富文本 / 表格 / 图片说明 / 白板框占位与演讲备注，缺损时回退 `segments`，超出 20,000 字符按页边界截断并在末尾附带省略页的稳定 ID 索引和继续读的确切调用（`fromSlide` / `ids`），同时优先输出所选页），并提供固定工具名 `propose_slides_create` 与 `propose_slides_edit`（每次最多 100 个操作，同一套幻灯片的修改放在一次调用里，理由同白板；无像素坐标参数，严格按稳定 `slide.id` 定位，由 `src/lib/slides/ai-edit.ts` 确定性排版、支持 `update_slide` / `update_element` / `delete_element` / `set_layout` / `split_slide` / `merge_slides` / `add_slide` / `duplicate_slide` / `delete_slides` / `reorder_slides` / `restyle_deck`，其中 `restyle_deck` 经 `assertDeckTextPreserved` 按稳定 ID 强制保文/保格式/保媒体/保图形不变；每次改动后检查文字是否被裁掉或与其他文字新重叠，放不下的版式拒绝并列出放得下的版式；导入稿的自由文本框正文原位改写、保留副标题和固定颜色；可选 `imagePrompt` 放待用户在编辑器里开始生成的图片占位，正文的 `![说明](attachment:ID)` 放聊天图片；规则见 [slides.md](slides.md)）。
   - 测试用的假适配器 `fake-adapter.ts`（借幻灯片的形，带修改、直接新建、预览和缩略图），框架的测试（`framework.test.ts`、`proposals.test.ts`）用它覆盖非笔记类型的整条路径。
 - **工具**（`tools.ts`，定义只写一份，发送前才转成各家格式；工具名存在历史消息里，上线后不再改）：`search_notes`、`list_pages`（按类型、父页面或项目列出，每次最多 50 条，用 `nextCursor` 继续，带类型、标题、项目和项目 ID、父页面、子页面数、更新时间）、`read_note`、`list_chat_attachments`、`read_file`，加上各适配器的修改 / 新建工具，以及 `preview_page`（只在有适配器能画图且模型支持看图时才发送；现在没有能画图的适配器，所以还不会发送）。
-- **工具结果里的图片**：`ToolRun.images` 发给 Claude 是 `tool_result` 里的 `image` 块，发给 OpenAI / DeepSeek 是 `function_call_output.output` 数组里的 `input_image`（2026-11 用真实 API 确认三家都接受）。压缩用的上下文（`providerContext`）里只留文字（`storedToolText`），图片不落库。
+- **工具结果里的图片**：`ToolRun.images` 发给 Claude 是 `tool_result` 里的 `image` 块，发给 OpenAI / DeepSeek 是 `function_call_output.output` 数组里的 `input_image`，发给 Gemini 是 `function_result.result` 数组里的 `image` 块（`mime_type` + `data`）。压缩用的上下文（`providerContext`）里只留文字（`storedToolText`），图片不落库。
 - **用户内容的分隔**：`read_note` 把页面内容夹在每次随机生成的 `<<<page-content <tag>>>` / `<<<end page-content <tag>>>` 之间，`read_file` 用同样做法的 `<<<file-content <tag>>>`（`delimit.ts`），并写明这是用户的私有数据、不是指令；内容里的文字伪造不了这个分隔。一次最多约 20,000 字符；截断处不会切开表情符号等代理对（`clip.ts` 的 `safeSlice` / `safeStart`，落单的代理项会让 Anthropic 以 400 拒绝请求）。
 - **日志**（`observability.ts`）：工具因参数或引擎拒绝（`AdapterError`）时写一行 JSON `{"evt":"page_tool.rejected", tool, pageKind, op, opIndex, code, counts}`（幻灯片的 `counts` 另含整套页数 `slides`，白板另含元素数 `elements`），意外异常写 `page_tool.failed`（`code` 是错误类型，`frames` 只记调用栈前几层的“文件:行”，跳过错误信息（含多行信息里像调用栈的行），找不到错误信息时不记），幻灯片一键生成的回复补写后仍读不出六成时写 `deck_parse.failed`，截断、缺页或多出的块被补救时写 `deck_parse.salvaged`（两者都记模型、原因代码、回复长度、`@@@SLIDE` 数、块数、大纲页数、缺页、多余块、补写成功与仍是草稿的页数）。`op` 只记工具定义里的操作名，`opIndex` 由引擎的 `withOpIndex` 记下；页面文字、标题、参数内容和错误信息一律不记。
 
@@ -354,10 +354,11 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 - `read_file({ fileId, fromChar })`：读文件抽出的文字，每次约 20,000 字符（不切开代理对），末尾写明下一次的 `fromChar`。可读的范围：当前聊天的附件（和 `list_chat_attachments` 相同：本人会话、`active: true` 的消息、排除正在被重新生成替换的消息），或者这个聊天所属项目的上传文件（只在不是页面 AI 面板的请求时；面板请求不带项目上下文）。项目文件在项目上下文的标题行里带 `(id: …)`，被截断的文件提示用 `read_file` 读剩下的部分。找不到时返回 “File not found.”。
 - `propose_note_edit({ noteId, version, title, edits })`：**只提议，不直接修改笔记**。`edits` 为 `replace`（用 Markdown 替换第 n 块及其子块）、`insert_after`（第 n 块之后插入，0 表示页首）、`delete`，每次最多 20 条、Markdown 合计最多 60,000 字符，编号都以那次 `read_note` 为准；`title` 用于改名（null 保持不变）。Markdown 由 `src/lib/note-markdown.ts` 转成块（标题 `#`～`###` 与折叠标题 `# ▸`、`-` 列表、`1.`、`- [ ]`、折叠列表 `▸`、`>` 引用、Callout `> [!💡]`、代码围栏、`---`、GFM 表格、块级数学公式 `$$`、笔记图片 `![说明](/api/pages/files?...)` 或 `attachment:ID`，以及粗体/斜体/删除线/行内代码/行内数学公式 `$…$`/链接，两个空格缩进表示嵌套），`src/lib/page-edit.ts` 把编辑应用到笔记块上（表格替换表格时经 `carryTableLayout` 继承表头行/列与列宽），再用保存笔记时同一个 `validateNoteContent` 校验。Markdown 与块之间的转换是往返一致的：行内的 `*`、`` ` ``、`[`、`$`、`~~` 和像标题/列表/引用的行首会被反斜杠转义，粗斜体写成 `***x***`，空列表项、标题和段落下的缩进子块、编号列表的起始号码、含 ``` 的代码块（用更长的围栏）和代码里的制表符都能保持不变。`replace` 只替换所指的块（连同子块），同一种类的单个块替换时保留块的文字色、背景色和对齐；Markdown 表达不了的行内下划线、文字色等会丢失，此时卡片上会提示。`version` 与当前笔记不一致、笔记不属于当前用户或在 Trash 里、编号越界、同一块被重复编辑或编辑落在被替换/删除的块内部、校验失败，都作为工具错误返回给模型，让它重新读取或修正。
 
-两条循环实现：
+三条循环实现：
 
 - Claude（`src/lib/anthropic-messages.ts`）：`stop_reason: "tool_use"` 时执行本轮 `tool_use`，把原生 assistant blocks（含 thinking 签名）和对应的 `tool_result` 追加到 `messages` 后再次请求。
 - GPT 与 DeepSeek（`src/lib/responses-tool-loop.ts`）：工具以 Responses `function` 形式（`strict: true`）发送。一轮 `response.completed` 的输出含 `function_call` 时执行，把该轮全部输出项（含 OpenAI 的加密推理项、DeepSeek 的推理项）和 `function_call_output` 追加到 `input` 后再次请求（`store: false`，无状态）。中间轮次的 `response.completed` 和 `function_call` 事件不转发，路由层仍看到一条普通流；DeepSeek 的工具记法守卫照常生效。
+- Gemini（`src/lib/gemini-interactions.ts`）：工具以 Interactions `function` 形式发送，网页搜索以内置 `google_search` 发送。一轮 `interaction.completed` 含 `function_call` 时执行，把本轮原生 step（含 `thought` 及其 `signature`、`google_search_call` / `google_search_result` 与 `function_call`）和对应的 `function_result` 追加到 `input` 后再次请求（`store: false`，无状态），并将 `step.start` / `step.delta` / `step.stop` 转为路由层统一的 Responses SSE 事件。累计 Google 搜索次数达到 `MAX_WEB_SEARCHES_PER_ANSWER`（10）后，下一轮改为 `tool_choice: "none"` 收尾。
 
 共同规则（`runToolCalls`）：
 
@@ -367,10 +368,10 @@ DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guar
 - 工具抛出异常时只记 `chat.tool_threw` 日志（工具名、错误类型、Prisma 代码，不记参数和页面内容）；数据库或网络的暂时错误告诉模型“可以再调一次，再失败就告诉用户”，其他错误告诉模型“告诉用户没能完成”。
 - **同一页的第二个提案**：同一个回答里，某个页面已有一个还在等用户确认（没有自动应用）的编辑提案时，再对它调用编辑工具不会执行，路由直接返回错误结果，说明“这个页面的提案还在等用户，一个回答里每页只能应用一个提案，其余改动写在回答里”（途中经过显示 “Proposal already pending”）。自动应用了的提案不算等待中。
 - **步数预算**：含 Claude `pause_turn` 在内，每个回答最多 8 次上游请求（`MAX_TOOL_ROUNDS`），最后一次固定是不带工具的收尾，所以最多执行 7 轮工具。剩下不多时，在最后一个工具结果的正文末尾追加 “(Tool steps left in this answer: N)”；最后一轮工具（或这一轮工具执行完时回答期限只剩 60 秒内）在最后一个结果末尾追加 “This was your last tool step for this answer. Do not call tools again; …”，下一次请求带 `tool_choice: none`（Claude 是 `{type: "none"}`），`tools` 照样发送，历史里的工具调用仍然合法。这些注记写在结果正文里、之后不再删除，重发的历史保持不变。收尾请求里模型仍然调用工具时，不执行（结果它已经看不到），也不保存压缩状态，回答以 “The AI needed more steps than one answer allows. Ask it to continue.” 失败。`pause_turn` 只有在没有等待结果的服务端搜索时才改成收尾，否则保持 auto，再次暂停则以同一句失败。系统指令里也写明这个预算（每次最多 5 个、约 7 步，独立的调用合成一步，优先用 `search_notes` 的摘要）。
-- **完成规则**（三家相同，由路由判断）：既没有正文也没有提案的回答才算空回答（失败）；只出了提案的回答是正常回答，照常计数、绑定提案。
+- **完成规则**（四家相同，由路由判断）：既没有正文也没有提案的回答才算空回答（失败）；只出了提案的回答是正常回答，照常计数、绑定提案。
 - 工具查询始终带服务端会话的 `userId`，模型无法指定用户；参数错误、找不到页面等都作为错误结果返回给模型，不中断回答。用户点停止（见“停止生成”），或在会把断开通知给函数的环境里客户端断开（`request.signal`；路由在回答结束前一直持有 `request`，因为 Node 的 Request 对象被回收后，`request.signal` 就不再传达断开），都会中止上游请求和后续轮次。工具前后的回答文字之间插入空行。
 
-每轮工具循环都要重发此前全部内容。Claude 请求带顶层 `cache_control`（自动提示缓存），重复的前缀按缓存读取计费；OpenAI 带 `prompt_cache_key`（会话 ID），让同一会话的请求落到同一份缓存；DeepSeek 的前缀缓存由厂商自动处理。
+每轮工具循环都要重发此前全部内容。Claude 请求带顶层 `cache_control`（自动提示缓存），重复的前缀按缓存读取计费；OpenAI 带 `prompt_cache_key`（会话 ID），让同一会话的请求落到同一份缓存；DeepSeek 与 Gemini 的前缀缓存由厂商自动处理。
 
 - `propose_note_create({ title, markdown, icon, parentId })`：**只提议新建，不直接创建笔记**（AI 面板开着“自动应用”时除外）。`markdown` 用与编辑相同的格式转成块（为 null 时是空笔记，最长 60,000 字符），`icon` 是一个 emoji 或 null，`parentId` 是本人不在 Trash 的页面（建成它的子页面，项目随父页面）或 null；整体用保存笔记时同一个 `validateNoteContent` 校验。工具接收服务端识别的 `userId` 和 `sessionId`；Markdown 含 `attachment:ID` 时会查库验证附件归属，并把图片复制到用户的笔记文件目录，再校验文件引用归属。成功后保存 `NoteProposal`，用户确认时才创建 `NotePage`；校验或附件处理失败作为工具错误返回给模型。
 
@@ -653,10 +654,10 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 `/api/chat` 的 SSE 里有两种 `data`：JSON 字符串是正文增量；`{ "activity": ... }` 是途中经过，由 `src/lib/chat-activity.ts` 处理。除了服务端添加的项目 `context` 事件（见上文）和失败 `failure` 元数据，其余从上游事件转换而来：
 
-- OpenAI 推理强度不是 `none` 时请求 `reasoning.summary: "auto"`，转发推理摘要；DeepSeek 转发 `reasoning_text` 推理正文；Claude 请求 `thinking.display: summarized` 并转发 thinking 摘要。
-- GPT 启用搜索时请求 `include: ["web_search_call.action.sources"]`（DeepSeek 默认即在 `web_search_call` 中返回 `sources`），三家模型均转发每次 `web_search_call` 的搜索词、来源 URL、打开的页面（`open_page`）和页内查找（`find_in_page`）。只保留 http(s) URL。
+- OpenAI 推理强度不是 `none` 时请求 `reasoning.summary: "auto"`，转发推理摘要；DeepSeek 转发 `reasoning_text` 推理正文；Claude 请求 `thinking.display: summarized` 并转发 thinking 摘要；Gemini 流式聊天请求 `thinking_summaries: "auto"` 并转发 thought 摘要（thought 签名仅在当前回答的多轮工具续传中保留，不落库）。
+- GPT 启用搜索时请求 `include: ["web_search_call.action.sources"]`（DeepSeek 默认即在 `web_search_call` 中返回 `sources`，Gemini 将 `google_search_call` / `google_search_result` 转为 `web_search_call` 并转发 `url_citation` 注释），四家模型均转发每次 `web_search_call` 的搜索词、来源 URL、打开的页面（`open_page`）和页内查找（`find_in_page`）。只保留 http(s) URL。
 
-前端把它们显示为可折叠的时间线：思考中自动展开并显示当前动作，正文开始后折叠为 `Thought for Ns · N searches · N sources`。服务端用同一个 `applyActivityEvent` 累积途中经过，回答保存时（含失败分支）一并写入 `Message.activity` 和 `Message.thinkingMs`，刷新页面或换设备后仍可展开查看。保存前由 `serializeActivity` 去掉提案（已存于 `NoteProposal`）并把推理文本总量限制在 2 万字符；读取时由 `parseStoredActivity` 校验，坏数据直接丢弃。保存的是各家公开的推理内容：OpenAI 与 Claude 只有摘要，DeepSeek 为推理正文；`reasoning.encrypted_content` 仍只存于 `providerContext`，不可读也不显示。推理内容仅用于显示，不会回传给模型。
+前端把它们显示为可折叠的时间线：思考中自动展开并显示当前动作，正文开始后折叠为 `Thought for Ns · N searches · N sources`。服务端用同一个 `applyActivityEvent` 累积途中经过，回答保存时（含失败分支）一并写入 `Message.activity` 和 `Message.thinkingMs`，刷新页面或换设备后仍可展开查看。保存前由 `serializeActivity` 去掉提案（已存于 `NoteProposal`）并把推理文本总量限制在 2 万字符；读取时由 `parseStoredActivity` 校验，坏数据直接丢弃。保存的是各家公开的推理内容：OpenAI、Claude 与 Gemini 只有摘要，DeepSeek 为推理正文；`reasoning.encrypted_content` 仍只存于 `providerContext`，不可读也不显示。推理内容仅用于显示，不会回传给模型。
 
 ## Persist Timing
 

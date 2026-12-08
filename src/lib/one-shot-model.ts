@@ -57,6 +57,9 @@ export async function generateOneShotText({ provider, model, effort, instruction
     }), signal);
     const data = await response.json();
     if (data.status !== "completed" && data.status !== "incomplete") throw new OneShotGenerationError(`Gemini stopped with ${String(data.status)}.`);
+    if (data.status === "incomplete" && Array.isArray(data.errors) && data.errors.length) {
+      throw new OneShotGenerationError("Gemini interaction incomplete with errors.");
+    }
     return { text: extractGeminiText(data), cutOff: data.status === "incomplete" };
   }
   const deepseek = provider === "deepseek";

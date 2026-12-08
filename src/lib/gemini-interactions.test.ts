@@ -7,7 +7,7 @@ import {
   geminiInteractionsUrl,
   toGeminiSteps,
 } from "./gemini-interactions";
-import { MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE } from "./chat-tools";
+import { MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_ANSWER, STEP_LIMIT_MESSAGE } from "./chat-tools";
 import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "./upstream-fetch";
 import { newAnswerStats } from "./answer-stats";
 import { generateOneShotText, OneShotGenerationError } from "./one-shot-model";
@@ -45,6 +45,8 @@ describe("geminiInteractionsUrl", () => {
     ["https://generativelanguage.googleapis.com/v1", "https://generativelanguage.googleapis.com/v1/interactions"],
     ["https://generativelanguage.googleapis.com/v1/", "https://generativelanguage.googleapis.com/v1/interactions"],
     ["https://generativelanguage.googleapis.com/v1beta", "https://generativelanguage.googleapis.com/v1beta/interactions"],
+    ["https://generativelanguage.googleapis.com/v1alpha", "https://generativelanguage.googleapis.com/v1alpha/interactions"],
+    ["https://generativelanguage.googleapis.com/v2", "https://generativelanguage.googleapis.com/v2/interactions"],
     ["https://proxy.example.com/gemini", "https://proxy.example.com/gemini/v1/interactions"],
   ])("maps %j to %s", (base, url) => {
     expect(geminiInteractionsUrl(base)).toBe(url);
@@ -179,6 +181,11 @@ describe("Gemini Interactions boundary", () => {
         status: "incomplete",
         steps: [{ type: "model_output", content: [{ type: "text", text: "Partial" }] }],
       }))
+      .mockResolvedValueOnce(Response.json({
+        status: "incomplete",
+        errors: [{ code: "safety", message: "Stopped" }],
+        steps: [{ type: "model_output", content: [{ type: "text", text: "Blocked" }] }],
+      }))
       .mockResolvedValueOnce(Response.json({ status: "failed", steps: [] }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -191,6 +198,10 @@ describe("Gemini Interactions boundary", () => {
     expect(await generateOneShotText({
       provider: "gemini", model: "gemini-4-neon", effort: "high", instructions: "sys", input: [{ role: "user", content: "q" }], userId: "u1", signal, maxOutputTokens: 4096,
     })).toEqual({ text: "Partial", cutOff: true });
+
+    await expect(generateOneShotText({
+      provider: "gemini", model: "gemini-4-neon", effort: "low", instructions: "sys", input: "q", userId: "u1", signal, maxOutputTokens: 4096,
+    })).rejects.toBeInstanceOf(OneShotGenerationError);
 
     await expect(generateOneShotText({
       provider: "gemini", model: "gemini-4-hydrogen", effort: "low", instructions: "sys", input: "q", userId: "u1", signal, maxOutputTokens: 4096,
@@ -374,5 +385,49 @@ describe("Gemini stream tool loop, retries, and budget", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(callTurn(0)));
     const events = await streamEvents(await createGeminiStream(request()));
     expect(events.at(-1)).toMatchObject({ type: "error", error: { message: expect.stringContaining("unavailable tool") } });
+  });
+
+  it("synthesizes a matching fallback id when Gemini emits a function_call without an id", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sse([
+        { event_type: "step.start", index: 0, step: { type: "function_call", name: "read_note" } },
+        { event_type: "step.delta", index: 0, delta: { type: "arguments_delta", arguments: '{"noteId":"n1"}' } },
+        { event_type: "step.stop", index: 0 },
+        completed("requires_action"),
+      ]))
+      .mockResolvedValueOnce(textTurn("Done."));
+    vi.stubGlobal("fetch", fetchMock);
+    const runTool = vi.fn(async () => ({ content: "note text", label: "Read" }));
+
+    const events = await streamEvents(await createGeminiStream(toolRequest(), runTool));
+    expect(runTool).toHaveBeenCalledWith("read_note", { noteId: "n1" });
+    expect(events.at(-1)).toEqual({ type: "response.completed" });
+    const second = bodies(fetchMock)[1];
+    expect(second.input.at(-2)).toMatchObject({ type: "function_call", id: "gcall-0-0", name: "read_note" });
+    expect(second.input.at(-1)).toMatchObject({ type: "function_result", call_id: "gcall-0-0", name: "read_note" });
+  });
+
+  it("wraps up with tool_choice none once cumulative Google searches reach MAX_WEB_SEARCHES_PER_ANSWER", async () => {
+    const searchAndCallTurn = sse([
+      { event_type: "step.start", index: 0, step: { type: "google_search_call", id: "gs_1" } },
+      { event_type: "step.stop", index: 0 },
+      { event_type: "step.start", index: 1, step: { type: "function_call", id: "c0", name: "read_note" } },
+      { event_type: "step.delta", index: 1, delta: { type: "arguments_delta", arguments: '{"noteId":"p0"}' } },
+      { event_type: "step.stop", index: 1 },
+      completed("requires_action", {
+        grounding_tool_count: [{ type: "google_search", count: MAX_WEB_SEARCHES_PER_ANSWER }],
+      }),
+    ]);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(searchAndCallTurn)
+      .mockResolvedValueOnce(textTurn("Wrapped up."));
+    vi.stubGlobal("fetch", fetchMock);
+    const stats = newAnswerStats();
+    const runTool = vi.fn(async () => ({ content: "page", label: "Read" }));
+
+    const events = await streamEvents(await createGeminiStream(toolRequest(), runTool, undefined, { stats }));
+    expect(events.at(-1)).toEqual({ type: "response.completed" });
+    expect(stats.webSearches).toBe(MAX_WEB_SEARCHES_PER_ANSWER);
+    expect(bodies(fetchMock)[1].generation_config.tool_choice).toBe("none");
   });
 });

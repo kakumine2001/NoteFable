@@ -85,7 +85,10 @@ const STRING_TOO_LONG_CODE = /string_above_max_length/i;
 const PROMPT_LENGTH_PARAM = /^(?:input|instructions|messages)(?:$|[\[.])/i;
 // HTTP 400 の文で長すぎる入力を見分ける（生の fetch なので型付きの例外は無い。文は利用者に見せる文を選ぶためだけに使う）。
 const CONTEXT_MESSAGE = /prompt is too long|maximum context length|context (?:length|window)|too many tokens|input is too long|input token count exceeds/i;
-const QUOTA_MESSAGE = /credit balance|insufficient[_ ]quota|billing|exceeded your current quota|prepaid credits/i;
+const QUOTA_MESSAGE = /credit balance|insufficient[_ ]quota|billing|exceeded your current quota/i;
+// Google Gemini は通常の RPM / TPM の 429 RESOURCE_EXHAUSTED でも "You exceeded your current quota, please check your plan and billing details..." と返す。
+// 課金・残高不足や上限 0 だけを設定エラー（再送なし）とし、通常のレート制限は一時的な 429 として再送する。
+const GEMINI_HARD_QUOTA_MESSAGE = /prepaid credits|billing account|limit:\s*0\b/i;
 // Anthropic は残高不足を HTTP 400 の invalid_request_error で返す。400 では入力の誤りと混ざらないよう、決まった言い回しだけを見る。
 const CREDIT_MESSAGE_400 = /credit balance is too low|insufficient[_ ]quota|exceeded your current quota/i;
 // Google API は無効な API キーを HTTP 400 INVALID_ARGUMENT + API_KEY_INVALID で返す。
@@ -93,7 +96,7 @@ const INVALID_KEY_400 = /api[_ ]key[_ ]not[_ ]valid|api_key_invalid/i;
 
 type ErrorFields = { status?: number; type?: string; code?: string; param?: string; message?: string };
 
-function classify(fields: ErrorFields): { category: UpstreamCategory; retryable: boolean } {
+function classify(provider: UpstreamProvider, fields: ErrorFields): { category: UpstreamCategory; retryable: boolean } {
   const { status, type = "", code = "", param = "", message = "" } = fields;
   const kind = `${type} ${code}`;
   const isPromptLengthError =
@@ -103,7 +106,12 @@ function classify(fields: ErrorFields): { category: UpstreamCategory; retryable:
   if (isPromptLengthError) {
     return { category: "context_too_long", retryable: false };
   }
-  if (QUOTA_CODES.test(kind) || ((status === 429 || status === undefined) && QUOTA_MESSAGE.test(message)) || (status === 400 && CREDIT_MESSAGE_400.test(message))) {
+  const isQuotaError =
+    QUOTA_CODES.test(kind)
+    || (provider === "gemini"
+      ? (status === 429 || status === undefined) && GEMINI_HARD_QUOTA_MESSAGE.test(message)
+      : (status === 429 && QUOTA_MESSAGE.test(message)) || (status === 400 && CREDIT_MESSAGE_400.test(message)));
+  if (isQuotaError) {
     return { category: "config", retryable: false };
   }
   if (/overloaded|service_unavailable|\bunavailable\b/i.test(kind)) return { category: "busy", retryable: true };
@@ -173,7 +181,7 @@ export async function upstreamHttpError(provider: UpstreamProvider, response: Re
   const looksHtml = /<\/?[a-z][\s\S]*>/i.test(raw);
   return new UpstreamError({
     provider,
-    ...classify(fields),
+    ...classify(provider, fields),
     status: response.status,
     type: fields.type,
     code: fields.code,
@@ -191,7 +199,7 @@ export function upstreamStreamError(provider: UpstreamProvider, event: unknown):
   const fields = root.type === "response.failed" ? errorFields(response?.error ? { error: response.error } : undefined)
     : root.error && typeof root.error === "object" ? errorFields(root)
     : errorFields({ error: root });
-  return new UpstreamError({ provider, ...classify(fields), type: fields.type, code: fields.code, raw: fields.message });
+  return new UpstreamError({ provider, ...classify(provider, fields), type: fields.type, code: fields.code, raw: fields.message });
 }
 
 // ネットワークの失敗（fetch failed・接続のリセット・ストリームの途中切断）を UpstreamError にする。それ以外は null。
