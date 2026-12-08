@@ -368,5 +368,6 @@ npm run prisma:migrate    # 部署迁移（内部仅运行 prisma migrate deploy
 npm run typecheck
 npm run lint
 npm test
+npm run eval:scripted
 npx prisma validate
 ```

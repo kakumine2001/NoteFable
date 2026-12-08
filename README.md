@@ -368,5 +368,6 @@ npm run prisma:migrate    # Deploy migrations (runs only prisma migrate deploy i
 npm run typecheck
 npm run lint
 npm test
+npm run eval:scripted
 npx prisma validate
 ```
