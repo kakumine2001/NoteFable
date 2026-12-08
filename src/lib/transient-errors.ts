@@ -28,15 +28,16 @@ const PG_CONNECTION_MESSAGES = new Set([
 // 何も実行していないので送り直せる。ほかの P2028（期限切れ・見つからない・閉じたあと）は送り直さない。
 // 文は Prisma の決まった文で、問い合わせの値を含まない。
 const TRANSACTION_START_TIMEOUT = "Unable to start a transaction in the given time.";
-// Prisma は要求の失敗の文の頭に「Invalid `prisma.message.create()` invocation:」（と呼び出し位置・コードの抜粋）を付ける。元の文は最後の行。
-const PRISMA_INVOCATION_HEADER = /^Invalid `[^`\n]+` invocation(?::| in\n)/;
+// Prisma は要求の失敗の文の頭に、呼び出しの説明を付ける（@prisma/client の runtime の書式）。本番は
+// 「Invalid `prisma.message.create()` invocation:」と空行 2 つ、開発中は呼び出し位置とコードの抜粋（行番号付きの行と、→ の付いた行）。
+// この頭だけを外し、残りの文（元の文。複数行のこともある）を丸ごと比べる。引数の一覧が付いた形などは外さない（一致しないので送り直さない）。
+const PRISMA_INVOCATION_HEADER = /^Invalid `[^`\n]+` invocation(?::\n\n\n| in\n[^\n]+\n\n(?:(?: *\d+ [^\n]*\n)*→ *\d+ [^\n]*\n\n?|\n))/;
 // 色付けの制御文字（errorFormat が pretty のとき）。
 const ANSI_ESCAPES = /\u001b\[[\d;]*m/g;
 
-// pg の決まった文と比べる文。Prisma が頭に付けた呼び出しの説明は外し、最後の行（元の文）だけにする。
+// pg の決まった文と比べる文。Prisma が頭に付けた呼び出しの説明だけを外す。
 function pgMessageOf(message: string) {
-  const plain = message.replace(ANSI_ESCAPES, "").trim();
-  return PRISMA_INVOCATION_HEADER.test(plain) ? plain.slice(plain.lastIndexOf("\n") + 1).trim() : plain;
+  return message.replace(ANSI_ESCAPES, "").trim().replace(PRISMA_INVOCATION_HEADER, "").trim();
 }
 
 // 例外の文の見方。any＝従来の言い回しの一致、pg＝pg / pg-pool の決まった文との全文一致だけ、none＝文を見ない。
@@ -77,7 +78,7 @@ function check(error: unknown, depth: number, outerRule: MessageRule): boolean {
   const value = error as { name?: unknown; code?: unknown; errorCode?: unknown; message?: unknown; cause?: unknown; meta?: unknown; clientVersion?: unknown };
   const code = typeof value.code === "string" ? value.code : undefined;
   if (code && (TRANSIENT_PRISMA_CODES.has(code) || TRANSIENT_SQL_STATES.has(code) || TRANSIENT_NETWORK_CODES.has(code))) return true;
-  if (code === "P2028" && typeof value.message === "string" && value.message.replace(ANSI_ESCAPES, "").trimEnd().endsWith(TRANSACTION_START_TIMEOUT)) return true;
+  if (code === "P2028" && typeof value.message === "string" && pgMessageOf(value.message) === `Transaction API error: ${TRANSACTION_START_TIMEOUT}`) return true;
   // PrismaClientInitializationError はコードを errorCode に持つ。
   if (typeof value.errorCode === "string" && TRANSIENT_PRISMA_CODES.has(value.errorCode)) return true;
   const meta = value.meta && typeof value.meta === "object" ? value.meta as { driverAdapterError?: unknown } : undefined;

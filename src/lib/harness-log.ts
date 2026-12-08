@@ -18,10 +18,24 @@ const MAX_FRAMES = 3;
 // 引用の終わりを推測すると、エスケープ・所有格（users'）・入れ子の引用・E'…' のような前置きで必ず漏れるので、
 // 迷ったら多く伏せる：最初の引用符から最後まで、data URL から最後までを伏せる（説明が減っても漏らさない）。
 // 英語の短縮形（can't, it's, you're, we've, they'll, he'd, I'm）のアポストロフィだけは引用符として扱わない。
-// 短縮形と見るのは、前が英字 2 文字（I'm は I 1 文字）で、後ろが文の終わり・空白・句読点のときだけ。
-// 1 文字の語の後ろ（I'm 以外）は E'…' / b'…' のようなリテラル、's@ や 're: のように値が続くものは引用として扱う。
+// 短縮形と見るのは、文頭・空白・「(」「[」の直後に置かれた実際にある形だけ：
+// 't は英語の n't の語、's は it / he / she または英字 3 文字以上の語、'm は I、
+// 're・'ve・'ll・'d は代名詞などの決まった語の後ろ。後ろは文の終わり・空白か、句読点のあとに文の終わり・空白が続くときだけ
+// （alice.smith's、key=it's、user_i'd、rb's / id's / E'…' / b'…' のようなリテラルや識別子は引用として扱う）。
 const QUOTE_MARKS = /["'`‘’‚‛“”„‟«»‹›＂＇｀「」『』《》〈〉〝〞〟❛❜❝❞﹁﹂﹃﹄]/gu;
-const CONTRACTION = /(?<=[A-Za-z]{2}|(?:^|[^A-Za-z0-9])[Ii])['’](?:t|s|re|ve|ll|d|m)(?=$|[\s,.;!?)])/iuy;
+const WORD_START = "(?:^|[\\s(\\[])";
+const CONTRACTION = new RegExp(
+  `(?:(?<=${WORD_START}(?:can|won|don|doesn|didn|isn|aren|wasn|weren|hasn|haven|hadn|couldn|wouldn|shouldn|mustn|mightn|needn|shan|ain))['’]t`
+  + `|(?<=${WORD_START}(?:it|he|she|[A-Za-z]{3,}))['’]s`
+  + `|(?<=${WORD_START}i)['’]m`
+  + `|(?<=${WORD_START}(?:you|we|they|who|what|there|here|where|how|why|these|those))['’]re`
+  + `|(?<=${WORD_START}(?:i|you|we|they|who|what|could|would|should|might|must))['’]ve`
+  + `|(?<=${WORD_START}(?:i|you|he|she|it|we|they|that|there|this|who|what|where|these|those))['’]ll`
+  + `|(?<=${WORD_START}(?:i|you|he|she|it|we|they|that|there|who|what|where|how|why))['’]d`
+  + ")(?=$|\\s|[,.;!?)\\]]+(?:$|\\s))",
+  // u は付けない（/iu の大文字小文字の畳み込みで、ſ（U+017F）が s として通ってしまう）。
+  "iy",
+);
 function maskFromFirstQuote(text: string) {
   for (const match of text.matchAll(QUOTE_MARKS)) {
     CONTRACTION.lastIndex = match.index;
@@ -33,14 +47,15 @@ function maskFromFirstQuote(text: string) {
   return text;
 }
 
-// data URL は空白を含みうるので最後まで、mailto はクエリごと伏せる。スキームの無い URL（//host/…、www.…）も伏せる。
-// URL と mailto は語の途中（url_https://…、x_mailto:…）からでも伏せる。
+// data URL は空白を含みうるので最後まで、mailto はクエリごと伏せる。
+// 「://」または「www.」を含む語は語の先頭から丸ごと線形時間で伏せ、スキームの無い「//host/…」も伏せる。
+// data URL は語の途中（img_data:…）からでも伏せる（metadata: のような語は残す）。
 // 引用を URL より先に伏せる。URL を先に伏せると、URL が引用符まで食べて、引用の残りが伏せられずに残る。
 function scrubDetail(text: string) {
-  return maskFromFirstQuote(text.replace(/\bdata:\S[\s\S]*$/i, "<data>"))
-    .replace(/(?<![a-z\d+.-])[a-z][a-z\d+.-]*:\/\/\S+/gi, "<url>")
+  return maskFromFirstQuote(text.replace(/(?<![a-z])data:\S[\s\S]*$/i, "<data>"))
+    .replace(/(?<!\S)\S*:\/\/\S*/gi, "<url>")
     .replace(/(?<![\p{L}\p{N}/])\/\/[^\s/]\S*/gu, "<url>")
-    .replace(/(?<![\p{L}\p{N}.-])www\.\S+/giu, "<url>")
+    .replace(/(?<!\S)\S*www\.\S*/giu, "<url>")
     .replace(/mailto:\S*/gi, "<email>")
     .replace(/[\p{L}\p{N}\p{M}!#$%&*+/=?^_{|}~.-]+@[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*/gu, "<email>");
 }
@@ -78,18 +93,56 @@ function adapterFields(error: { name?: unknown; cause?: unknown }): Record<strin
 }
 
 // スタックの上から数段を「ファイル:行」だけにする（引数や値は入らない）。
-// 「at 」で始まる行だけを見る（複数行のエラー文の行が「…:12:34」で終わっても、呼び出し位置として拾わない）。
-function stackFrames(stack: unknown) {
+// V8 は最初の .stack 読み取り時に、頭へ「<name>: <message>」（複数行可。name が空なら message だけ、message が空なら name だけ、
+// Node のコード付きエラーは「<name> [CODE]: <message>」）を書き込む。頭が今の name と message からできる形と一致するときだけ、
+// その後ろをフレームとして読む。message や name が後から書き換わって頭と合わないときは、文の終わりが分からないのでフレームを返さない。
+// 保険として、URL（://。ESM の file:/// だけは普通のパスとして読む）やメールアドレスのような @ を含むパスは弾き
+// （node_modules/@scope/ の @ は別）、ソースファイルか node: の組み込み・内部モジュールだけを拾う。
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
+const NODE_INTERNAL = /^node:internal\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/;
+// node: の組み込みモジュール名。node:module の isBuiltin は使わない（このファイルを読み込む側がブラウザ向けの束に入っても壊れないように）。
+const NODE_BUILTIN = /^node:(?:assert|async_hooks|buffer|child_process|cluster|console|constants|crypto|dgram|diagnostics_channel|dns|domain|events|fs|http|http2|https|inspector|module|net|os|path|perf_hooks|process|punycode|querystring|readline|repl|sea|sqlite|stream|string_decoder|sys|test|timers|tls|trace_events|tty|url|util|v8|vm|wasi|worker_threads|zlib)(?:\/(?:promises|strict|posix|win32|web|types|consumers|reporters))?$/;
+const SCOPED_PACKAGE = /\/node_modules\/@[a-z0-9._-]+\//g;
+// フレームのファイルを、ログに書いてよい形（/ 区切りのパスか node: の名前）にする。書けないものは null。
+function sourcePath(raw: string) {
+  const file = raw.replace(/\\/g, "/").replace(/^file:\/\/\//, "/");
+  if (file.includes("://") || file.replace(SCOPED_PACKAGE, "/").includes("@")) return null;
+  if (file.startsWith("node:")) return NODE_INTERNAL.test(file) || NODE_BUILTIN.test(file) ? file : null;
+  return SOURCE_FILE.test(file) ? file : null;
+}
+// スタックの頭（エラー文）の終わりの位置。頭が name と message からできる形でなければ -1。
+// name は、スタックを作ったあとで付け替えるクラスもあるので、今の name のほかに Error も試す。
+function stackHeaderEnd(stack: string, text: string, errorName: unknown) {
+  const name = typeof errorName === "string" ? errorName : "Error";
+  for (const prefix of new Set([name, "Error"])) {
+    let end = -1;
+    if (!prefix) {
+      if (text && stack.startsWith(text)) end = text.length;
+    } else if (stack.startsWith(prefix)) {
+      const code = /^ \[[A-Z][A-Z0-9_]*\]/.exec(stack.slice(prefix.length, prefix.length + 80))?.[0].length ?? 0;
+      const at = prefix.length + code;
+      if (!text) end = at;
+      else if (stack.startsWith(`: ${text}`, at)) end = at + 2 + text.length;
+    }
+    if (end >= 0 && (end === stack.length || stack[end] === "\n")) return end;
+  }
+  return -1;
+}
+function stackFrames(stack: unknown, message: unknown, errorName?: unknown) {
   if (typeof stack !== "string") return undefined;
-  const frames = stack.split("\n").slice(1)
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("at "))
-    .map((line) => /\(?([^()\s]+):(\d+):\d+\)?\s*$/.exec(line))
-    .filter((match): match is RegExpExecArray => Boolean(match))
-    .map((match) => {
-      const file = match[1].replace(/\\/g, "/");
+  const bodyStart = stackHeaderEnd(stack, typeof message === "string" ? message : "", errorName);
+  if (bodyStart < 0) return undefined;
+  const frames = stack.slice(bodyStart).split("\n").slice(1)
+    .filter((line) => line.startsWith("    at "))
+    .map((line) => {
+      const match = /\(?([^()\s]+):(\d+):\d+\)?\s*$/.exec(line);
+      const file = match ? sourcePath(match[1]) : null;
+      return file && match ? { file, line: match[2] } : null;
+    })
+    .filter((frame): frame is { file: string; line: string } => frame !== null)
+    .map(({ file, line }) => {
       const src = file.lastIndexOf("/src/");
-      return `${src >= 0 ? file.slice(src + 1) : file.split("/").pop()}:${match[2]}`;
+      return `${src >= 0 ? file.slice(src + 1) : file.split("/").pop()}:${line}`;
     })
     .slice(0, MAX_FRAMES);
   return frames.length ? frames : undefined;
@@ -106,6 +159,6 @@ export function safeErrorFields(error: unknown): Record<string, LogValue> {
     ...(prisma && typeof value.clientVersion === "string" ? { clientVersion: value.clientVersion } : {}),
     ...adapterFields(value),
     ...(!prisma && typeof value.message === "string" ? { detail: shortDetail(value.message) } : {}),
-    frames: stackFrames(value.stack),
+    frames: stackFrames(value.stack, value.message, value.name),
   };
 }

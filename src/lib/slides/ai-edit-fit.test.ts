@@ -275,6 +275,31 @@ describe("slides engine: layouts are checked for fit", () => {
     }
   });
 
+  it("replaces the old title when a title-only update moves a titled slide to a layout without a title place", () => {
+    // fullImage と blank には題名の置き場所が無い。題名だけを指定して替えるとき、旧題名を自由な文字枠に落として新しい題名と二重にしない。
+    const cases: [Parameters<typeof createSlide>[0], Parameters<typeof createSlide>[1]][] = [
+      ["title", { title: "Old title", subtitle: "By me" }],
+      ["section", { title: "Old title", subtitle: "Intro" }],
+      ["bullets", { title: "Old title", body: "Point" }],
+      ["twoColumn", { title: "Old title", body: "Left", body2: "Right" }],
+      ["imageText", { title: "Old title", body: "Text" }],
+    ];
+    for (const [layout, content] of cases) {
+      for (const target of ["fullImage", "blank"] as const) {
+        for (const title of ["New title", ""]) {
+          const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [{ ...createSlide(layout, content), id: "s" }] });
+          const label = `${layout} -> ${target} with title "${title}"`;
+          const slide = applySlidesEdits(deck, [op({ op: "update_slide", slideId: "s", layout: target, title, body: null })]).deck.slides[0];
+          expect(slide.layout, label).toBe(target);
+          const texts = slide.elements.flatMap((el) => (el.type === "text" && richDocText(el.doc).trim() ? [richDocText(el.doc).trim()] : []));
+          expect(texts, label).not.toContain("Old title");
+          expect(texts.filter((value) => value === "New title"), label).toHaveLength(title ? 1 : 0);
+          expect(slide.elements.filter((el) => el.type === "text" && el.role === "title"), label).toHaveLength(title ? 1 : 0);
+        }
+      }
+    }
+  });
+
   it("keeps a title box already on a fullImage slide once, in place, when its caption is rewritten", () => {
     const base = createSlide("fullImage", { caption: "Old caption" });
     const stray = { ...createSlide("bullets", { title: "Kept title" }).elements[0], id: "stray_title" } as TextElement;
@@ -377,6 +402,70 @@ describe("slides engine: images", () => {
       const added = applySlidesEdits(deck, [op({ op: "add_slide", title: "Chart", body })]).deck.slides.slice(1);
       expect(added.flatMap((slide) => slide.elements).filter((el) => el.type === "image" && el.src === IMAGE_SRC)).toHaveLength(1);
       if (body.startsWith("NFSLIDEIMAGE")) expect(allText(added)).toMatch(/NFSLIDEIMAGE99X[\s\S]*NFSLIDEIMAGE0X/);
+    }
+  });
+
+  it("reads image lines in the body only outside code, the same way the chat image scan does", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [createSlide("title", { title: "Deck" })] });
+    const placed = (body: string) => applySlidesEdits(deck, [op({ op: "add_slide", title: "Chart", body })]).deck.slides.slice(1);
+    // 字下げしたコードの後ろ・表の後ろで閉じた囲みの後ろ・U+2028 で終わる囲みの後ろの画像は画像のまま。
+    for (const body of [
+      `Intro\n\n    const a = 1;\n    \`\`\`\n\n![Sales](${IMAGE_SRC})`,
+      `| A | B |\n| --- | --- |\n| 1 | 2 |\n~~~ a | b\ncode\n~~~\n\n![Sales](${IMAGE_SRC})`,
+      `\`\`\` \ncode\n\`\`\`\n\n![Sales](${IMAGE_SRC})`,
+    ]) {
+      const added = placed(body);
+      expect(added.flatMap((slide) => slide.elements).filter((el) => el.type === "image" && el.src === IMAGE_SRC), body).toHaveLength(1);
+      expect(JSON.stringify(added), body).not.toContain("NFSLIDEIMAGE");
+    }
+    // コードの中の画像の行はコードの文字のまま。
+    for (const body of [`Intro\n\n    ![Sales](${IMAGE_SRC})`, `\`\`\` \n![Sales](${IMAGE_SRC})\n\`\`\``]) {
+      const added = placed(body);
+      expect(added.flatMap((slide) => slide.elements).some((el) => el.type === "image"), body).toBe(false);
+      expect(JSON.stringify(added), body).toContain("![Sales](/api/pages/files");
+      expect(JSON.stringify(added), body).not.toContain("NFSLIDEIMAGE");
+    }
+  });
+
+  it("never shows the internal image mark when a multi-line $$ formula takes in an image line", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [createSlide("title", { title: "Deck" })] });
+    const added = applySlidesEdits(deck, [op({ op: "add_slide", title: "Math", body: `$$\n![Sales](${IMAGE_SRC})\n$$` })]).deck.slides.slice(1);
+    expect(JSON.stringify(added)).not.toContain("NFSLIDEIMAGE");
+  });
+
+  it("keeps display math intact around image lines, normalizes indented math under images, and guards dropped external images", () => {
+    const deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides: [createSlide("title", { title: "Deck" })] });
+    const add = (body: string) => applySlidesEdits(deck, [op({ op: "add_slide", title: "Slide", body })]).deck.slides.slice(1);
+
+    // 別の数式がある本文中の $$ や \[ ... \] に囲まれた画像行も、数式を壊さず画像のままにはしない。
+    for (const body of [`Note $x$\n$$\n![Sales](${IMAGE_SRC})\n$$`, `\\[\n![Sales](${IMAGE_SRC})\n\\]`, `$$\n![Chart](attachment:att1)\n$$`]) {
+      const added = add(body);
+      expect(added.flatMap((slide) => slide.elements).filter((el) => el.type === "image"), body).toHaveLength(0);
+      const saved = JSON.stringify(added);
+      expect(saved, body).toContain('"math_block"');
+      expect(saved, body).not.toContain("NFSLIDEIMAGE");
+      if (body.includes("Note $x$")) expect(saved, body).toContain('"math_inline","attrs":{"latex":"x"}');
+      if (body.includes("attachment:att1")) expect(saved, body).toContain("![Chart](attachment:att1)");
+    }
+
+    // 画像の直後に 4 スペース字下げした \(a+b\) も、通常の段落の後ろと同じく行内数式になる。
+    const withMath = add(`![Chart](${IMAGE_SRC})\n    \\(a+b\\)`);
+    expect(withMath.flatMap((slide) => slide.elements).filter((el) => el.type === "image")).toHaveLength(1);
+    expect(JSON.stringify(withMath)).toContain('"math_inline","attrs":{"latex":"a+b"}');
+
+    // 未解決の attachment 参照が単独の行なら画像だけ落とし、下の字下げ行は残す。
+    const unresolved = add("![Chart](attachment:att1)\n  - Kept child");
+    expect(unresolved.flatMap((slide) => slide.elements).filter((el) => el.type === "image")).toHaveLength(0);
+    expect(allText(unresolved)).toContain("Kept child");
+    expect(JSON.stringify(unresolved)).not.toContain("NFSLIDEIMAGE");
+
+    // 外部画像を落としても、同じ行の後ろの ``` や $$ が新しいコード・数式ブロックを開かない。
+    for (const body of [`![ext](https://example.com/a.png)\`\`\`\n![Sales](${IMAGE_SRC})`, `![ext](https://example.com/a.png)$$\n\n![Sales](${IMAGE_SRC})\n$$`]) {
+      const added = add(body);
+      expect(added.flatMap((slide) => slide.elements).filter((el) => el.type === "image"), body).toHaveLength(1);
+      expect(JSON.stringify(added), body).not.toContain('"code_block"');
+      expect(JSON.stringify(added), body).not.toContain('"math_block"');
+      expect(JSON.stringify(added), body).not.toContain("NFSLIDEIMAGE");
     }
   });
 

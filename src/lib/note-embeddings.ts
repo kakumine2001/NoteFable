@@ -194,18 +194,25 @@ async function mutateNoteIndexIfCurrent(
 // すべての更新（削除・版番号の付け替え・作り直し）で排他ロックと版番号の確認を行い、新しい版の索引を古い処理が壊さないようにする。
 // 返すのは索引を今の版にそろえたノートの数（作り直したものと、本文が同じで版番号だけ進めたもの）。途中で失敗しても、そろえた分は数える。
 export async function syncNoteEmbeddingsForIds(userId: string, pageIds: string[], options: { signal?: AbortSignal } = {}): Promise<number> {
+  return (await syncNotes(userId, pageIds, options)).synced;
+}
+
+// synced はそろえたノートの数。incomplete は、そろえられなかったノートが残ったか（予算切れ・埋め込みの失敗・別の処理が作成中・
+// 途中で版が変わった）。後から作り直す分がまだあるかの判断に使う。
+async function syncNotes(userId: string, pageIds: string[], options: { signal?: AbortSignal }): Promise<{ synced: number; incomplete: boolean }> {
   const config = embeddingConfig();
-  if (!config) return 0;
+  if (!config) return { synced: 0, incomplete: false };
   const ids = [...new Set(pageIds)].filter(Boolean);
-  if (!ids.length) return 0;
+  if (!ids.length) return { synced: 0, incomplete: false };
   const claimedKeys: string[] = [];
   let synced = 0;
+  let incomplete = false;
   try {
     const notes = await prisma.notePage.findMany({
       where: { id: { in: ids }, userId, deletedAt: null },
       select: { id: true, kind: true, title: true, blocks: true, version: true, canvas: { select: { segments: true } } },
     });
-    if (!notes.length) return 0;
+    if (!notes.length) return { synced: 0, incomplete: false };
     const existing = await prisma.noteEmbedding.findMany({
       where: { noteId: { in: notes.map((note) => note.id) }, userId },
       select: { noteId: true, contentHash: true, model: true, dimensions: true, noteVersion: true },
@@ -219,10 +226,11 @@ export async function syncNoteEmbeddingsForIds(userId: string, pageIds: string[]
       const chunks = extractNoteChunks(note.title, searchableBlocks(pageKindOf(note), note.blocks, note.canvas?.segments));
       if (!chunks.length) {
         if (rows.length) {
-          await mutateNoteIndexIfCurrent(userId, note.id, note.version, async (tx) => {
+          const removed = await mutateNoteIndexIfCurrent(userId, note.id, note.version, async (tx) => {
             await tx.noteEmbedding.deleteMany({ where: { noteId: note.id, userId } });
             return true;
           });
+          if (!removed) incomplete = true;
         }
         continue;
       }
@@ -243,19 +251,23 @@ export async function syncNoteEmbeddingsForIds(userId: string, pageIds: string[]
             return true;
           });
           if (refreshed) synced++;
+          else incomplete = true;
         }
         continue;
       }
       // 同じノートの同じ版を並行処理で二重に埋め込まない。
       const key = `${note.id}:${note.version}`;
-      if (inFlightNoteVersions.has(key)) continue;
+      if (inFlightNoteVersions.has(key)) {
+        incomplete = true;
+        continue;
+      }
       inFlightNoteVersions.add(key);
       claimedKeys.push(key);
       pending.push({ id: note.id, version: note.version, hash, chunks });
     }
-    if (!pending.length) return synced;
+    if (!pending.length) return { synced, incomplete };
 
-    if (!(await consumeEmbeddingBudget(userId, "embed:index", EMBED_INDEX_DAILY_LIMIT))) return synced;
+    if (!(await consumeEmbeddingBudget(userId, "embed:index", EMBED_INDEX_DAILY_LIMIT))) return { synced, incomplete: true };
 
     const vectors = await embedTexts(pending.flatMap((note) => note.chunks.map((chunk) => chunk.embedInput)), { signal: options.signal });
     let offset = 0;
@@ -273,11 +285,12 @@ export async function syncNoteEmbeddingsForIds(userId: string, pageIds: string[]
         return true;
       });
       if (saved) synced++;
+      else incomplete = true;
     }
-    return synced;
+    return { synced, incomplete };
   } catch (error) {
     console.error("Failed to update note embeddings", error instanceof Error ? error.message : error);
-    return synced;
+    return { synced, incomplete: true };
   } finally {
     for (const key of claimedKeys) inFlightNoteVersions.delete(key);
   }
@@ -304,14 +317,15 @@ async function findStaleNoteIds(userId: string, config: EmbeddingConfig, limit: 
   return rows.map((row) => row.id);
 }
 
-// 索引が無い・版が古い通常のノートを新しい順に maxNotes 件だけ作り直す。まだ残りがあれば hasMore。
+// 索引が無い・版が古い通常のノートを新しい順に maxNotes 件だけ作り直す。まだ残りがあれば hasMore
+// （今回の分に入らなかったノートと、今回の分でそろえられなかったノートのどちらも、残りに数える）。
 export async function backfillStaleNoteEmbeddings(userId: string, maxNotes: number, options: { signal?: AbortSignal } = {}): Promise<{ synced: number; hasMore: boolean }> {
   const config = embeddingConfig();
   if (!config || maxNotes <= 0) return { synced: 0, hasMore: false };
   const ids = await findStaleNoteIds(userId, config, maxNotes + 1);
   if (!ids.length) return { synced: 0, hasMore: false };
-  const synced = await syncNoteEmbeddingsForIds(userId, ids.slice(0, maxNotes), options);
-  return { synced, hasMore: ids.length > maxNotes };
+  const { synced, incomplete } = await syncNotes(userId, ids.slice(0, maxNotes), options);
+  return { synced, hasMore: ids.length > maxNotes || incomplete };
 }
 
 function runAfterResponse(task: () => Promise<unknown>) {

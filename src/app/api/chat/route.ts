@@ -998,6 +998,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       // 回答の保存に入ったか・保存できたか。保存の失敗は Prisma の例外文ではなく登録済みの文で伝え、保存できた回答には失敗文を足さない。
       let savingAnswer = false;
       let answerSaved = false;
+      // 失敗の処理に入ったか。入ったあとに届いた停止・期限・切断は、回答の扱い（失敗・停止・期限・切断）を変えない。
+      let settled = false;
       // 「停止」は別のリクエストで会話に書かれる。値が変わったら止める。
       let checkingStop = false;
       const stopPoll = setInterval(() => {
@@ -1006,8 +1008,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         prisma.session.findUnique({ where: { id: session.id }, select: { stopRequestedAt: true } })
           .then((row) => {
             // 保存に入ったあとの停止は見ない（保存の失敗を停止として扱って、失敗文を隠さないように）。
-            // ほかの理由（期限・切断）で止めたあとに届いた停止も見ない。止めた理由は先に来た 1 つだけにする（期限の扱いと停止の扱いが混ざらないように）。
-            if (savingAnswer || stop.signal.aborted || (row?.stopRequestedAt?.getTime() ?? 0) === stopBaseline) return;
+            // ほかの理由（期限・切断）で止めたあと、失敗の処理に入ったあとに届いた停止も見ない。
+            // 止めた理由は先に来た 1 つだけにする（期限・失敗の扱いと停止の扱いが混ざらないように）。
+            if (settled || savingAnswer || stop.signal.aborted || (row?.stopRequestedAt?.getTime() ?? 0) === stopBaseline) return;
             userStopped = true;
             stop.abort();
           })
@@ -1169,6 +1172,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         }
         const input = [...modelHistory, currentTurn];
         const inputWithTail = [...modelHistory, currentTurnWithTail];
+        // DeepSeek の壊れたツール記法は、同じラウンドのツール（編集案の保存・自動適用など）が動く前にループの中で止める。
+        // route 側の guard は本文の保留・末尾の判定にそのまま使う（どちらも同じ順に本文を見る）。
+        const deepSeekDetector = modelOption.provider === "deepseek" ? new ToolMarkupGuard() : null;
         const upstream =
           modelOption.provider === "anthropic"
             ? await createAnthropicStream(buildAnthropicRequest({
@@ -1203,6 +1209,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                 },
                 request: (body, signal) => requestDeepSeekResponses(body, signal, { deadlineAt, ...upstreamHooks(stats) }),
                 runTool,
+                checkText: (text) => { deepSeekDetector?.push(text); },
                 signal: stop.signal,
                 provider: "deepseek",
                 deadlineAt,
@@ -1375,11 +1382,21 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         await titleTask;
         close();
       } catch (error) {
+        // 回答の扱いをここで決める。このあとに届いた停止・期限・切断では変えない（止めた理由は先に来た 1 つだけ）。
+        settled = true;
+        clearInterval(stopPoll);
+        clearTimeout(deadlineTimer);
+        request.signal.removeEventListener("abort", stopOnDisconnect);
+        endDrainTimer();
+        const userStoppedFirst = userStopped;
+        const deadlineFirst = deadlineReached;
+        const abortedFirst = stop.signal.aborted;
         // 回答に付ける提案の一覧を締める（読み取りを止めるのを待つ間に終わった提案も足さない）。
+        // 実行中の提案のツールにも知らせ、締めたあとに保存・自動適用させない（カードも元に戻すも無い変更を残さない）。
         proposalsClosed = true;
+        toolCutoff.abort();
         // 異常出力を検出したら上流の読み取りも止める。
         await reader?.cancel().catch(() => {});
-        endDrainTimer();
         if (answerSaved) {
           logHarness("chat.after_save_failed", safeErrorFields(error), "error");
           close();
@@ -1387,8 +1404,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         }
         // 画像の書き方を決めるために待っていた末尾も、届いた本文として流して残す（閉じていない書き方はリンク側に倒してある）。
         // 停止・切断のあとは流さない（停止のあとに本文を足さない。利用者に見えなかった末尾は保存も数えもしない）。期限は読み手がいるので流す。
-        if (!stop.signal.aborted || deadlineReached) forwardText(imageGuard.finish());
-        if (userStopped) {
+        if (!abortedFirst || deadlineFirst) forwardText(imageGuard.finish());
+        if (userStoppedFirst) {
           outcome = "stopped";
           // 利用者が「停止」を押した：届いた分だけを回答として残す。失敗ではないので、エラー文は足さない。
           // 何も届いていなければ何も保存せず、回数も戻す（再生成なら、元の回答が表示のまま残る）。提案を作っていれば回答に残すので戻さない。
@@ -1404,13 +1421,13 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         // 上流 API が途中で失敗しても、すでにユーザーへ返した本文は失わない。
         // 途中本文があれば末尾にエラー文を追記し、画面表示と DB 履歴が同じ内容になるよう保存する。
         // 期限で打ち切ったときは、中断の例外ではなく期限切れの説明にする。切断も中断の例外文（翻訳できない）ではなく登録済みの文にする。
-        const detail = deadlineReached ? DEADLINE_MESSAGE : savingAnswer ? SAVE_FAILED_MESSAGE
-          : stop.signal.aborted ? CONNECTION_CLOSED_MESSAGE : getErrorMessage(error);
+        const detail = deadlineFirst ? DEADLINE_MESSAGE : savingAnswer ? SAVE_FAILED_MESSAGE
+          : abortedFirst ? CONNECTION_CLOSED_MESSAGE : getErrorMessage(error);
         // 読み手がいなくなった（切断）のは失敗ではないが、ほかと分けて数える。
-        outcome = deadlineReached ? "deadline" : savingAnswer ? "save_failed" : stop.signal.aborted ? "disconnected"
+        outcome = deadlineFirst ? "deadline" : savingAnswer ? "save_failed" : abortedFirst ? "disconnected"
           : `failed:${error instanceof UpstreamError ? error.category : stats.failure ?? routeFailureKind(error)}`;
         if (savingAnswer) logHarness("chat.save_failed", { phase: "answer", ...safeErrorFields(error) }, "error");
-        if (deadlineReached) logHarness("chat.deadline", { provider: modelOption.provider, model, delivered, proposals: proposalIds.length });
+        if (deadlineFirst) logHarness("chat.deadline", { provider: modelOption.provider, model, delivered, proposals: proposalIds.length });
         const errorText = fmt("Request failed: {detail}", { detail });
         // 本文も提案も返せなかった失敗は回数に数えない（作った提案は回答に紐付けて残すので数える）。
         if (!delivered && !proposalIds.length) await refundUsage(usageTicket);

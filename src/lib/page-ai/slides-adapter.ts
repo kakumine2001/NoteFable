@@ -1,6 +1,5 @@
 import { isEmojiIcon } from "@/lib/emoji-icon";
 import { assertCanvasFilesOwner, validateCanvasPage } from "@/lib/canvas-document";
-import { SLIDE_BODY_FENCES } from "@/lib/markdown-fences";
 import { createAttachmentResolver } from "@/lib/note-attachments";
 import { NoteValidationError } from "@/lib/note-document";
 import { msg } from "@/lib/i18n/translate";
@@ -10,7 +9,7 @@ import { opIndexOf } from "@/lib/page-ai/observability";
 import { readSlides } from "@/lib/page-ai/canvas-adapter";
 import { canvasStorage } from "@/lib/page-ai/storage";
 import { pendingSlideImageTasks } from "@/lib/slides/ai-build";
-import { MAX_SLIDE_IMAGE_PROMPT_CHARS } from "@/lib/slides/ai-wizard";
+import { cleanText, MAX_SLIDE_IMAGE_PROMPT_CHARS } from "@/lib/slides/ai-wizard";
 import { discardStoredFiles } from "@/lib/stored-files";
 import { LAYOUT_IDS, SLIDE_TRANSITIONS } from "@/lib/slides/model";
 import { SLIDE_THEMES } from "@/lib/slides/themes";
@@ -19,8 +18,10 @@ import {
   buildAiSlidesDeck,
   MAX_AI_CREATE_SLIDES,
   MAX_AI_SLIDES_OPS,
+  MAX_SLIDE_BODY_CHARS,
   SLIDE_THEME_IDS,
   SLIDE_THEME_MODES,
+  slideBodyImageLines,
   SlidesEditError,
   type CreateSlideInput,
 } from "@/lib/slides/ai-edit";
@@ -191,31 +192,51 @@ function asObject(value: unknown): Record<string, unknown> {
 }
 
 // 本文の「![説明](attachment:ID)」（チャットの画像）をノート用のファイルに写して、その URL の行に置き換えた入力を作る。
-// 写したファイルは提案と一緒に返し（保存できなければ枠組みが消す）、提案を作れなかったときはここで消す（容量を占めたままにしない）。
+// 写したファイルのうち最終のデッキに残ったものだけを提案と一緒に返し（保存できなければ枠組みが消す）、
+// 使われずに終わったファイルや提案を作れなかったときのファイルはここで消す（容量を占めたままにしない）。
 async function withSlideAttachments<T extends object>(
   ctx: AdapterContext,
   label: string,
   entries: unknown,
   keys: readonly string[],
-  work: (resolved: unknown) => T,
+  work: (resolved: unknown) => { draft: T; filePaths: readonly string[] },
 ): Promise<T & { copiedFiles?: string[] }> {
-  // 本文のコードの囲みは、本文を読む parseBodyMarkdown（slides/ai-edit.ts）と同じ規則で見る。
-  const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds, SLIDE_BODY_FENCES);
+  // 参照は、本文を読む parseBodyMarkdown（slides/ai-edit.ts）が画像として置く行からだけ探す。
+  const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds, slideBodyImageLines);
   try {
     let resolved = entries;
     if (Array.isArray(entries)) {
       const copies = entries.map((entry) => (entry && typeof entry === "object" && !Array.isArray(entry) ? { ...entry as Record<string, unknown> } : entry));
       const slots = copies.flatMap((entry) => (entry && typeof entry === "object"
-        ? keys.filter((key) => typeof (entry as Record<string, unknown>)[key] === "string" && ((entry as Record<string, unknown>)[key] as string).includes("attachment:")).map((key) => ({ entry: entry as Record<string, unknown>, key }))
+        ? keys.flatMap((key) => {
+          const raw = (entry as Record<string, unknown>)[key];
+          if (typeof raw !== "string") return [];
+          // 後段の検証（validateBodyText）と本文の読み込み（前後の空白を除く）と同じ文字にそろえてから参照を探す
+          // （先頭の行が全角空白などで始まっていても、参照探しと本文変換が同じ行を読む）。
+          // 長すぎる本文は参照を探さず、そのまま検証に断らせる（画像を写す前に。前後の空白を除いた後の長さで上限をすり抜けさせない）。
+          const full = cleanText(raw);
+          if (full.length > MAX_SLIDE_BODY_CHARS) return [];
+          const cleaned = full.trim();
+          return cleaned.includes("attachment:") ? [{ entry: entry as Record<string, unknown>, key, cleaned }] : [];
+        })
         : []));
       if (slots.length) {
-        const markdowns = await resolver(slots.map((slot) => slot.entry[slot.key] as string));
-        slots.forEach((slot, index) => { slot.entry[slot.key] = markdowns[index]; });
+        const markdowns = await resolver(slots.map((slot) => slot.cleaned));
+        // 実際に参照を置き換えた欄だけを書き戻す（参照が無かった欄の元の前後空白や改行を変えない）。
+        slots.forEach((slot, index) => {
+          if (markdowns[index] !== slot.cleaned) slot.entry[slot.key] = markdowns[index];
+        });
       }
       resolved = copies;
     }
-    const draft = work(resolved);
-    return resolver.copied.length ? { ...draft, copiedFiles: [...resolver.copied] } : draft;
+    const { draft, filePaths } = work(resolved);
+    if (!resolver.copied.length) return draft;
+    const used = new Set(filePaths);
+    const kept: string[] = [];
+    const unused: string[] = [];
+    for (const path of resolver.copied) (used.has(path) ? kept : unused).push(path);
+    if (unused.length) await discardStoredFiles(unused);
+    return kept.length ? { ...draft, copiedFiles: kept } : draft;
   } catch (error) {
     await discardStoredFiles(resolver.copied);
     if (error instanceof PageEditError) throw new AdapterError(error.message, label, { code: "attachment" });
@@ -256,12 +277,15 @@ export const slidesAdapter: PageAdapter = {
           assertCanvasFilesOwner(checked, ctx.userId);
           const renamed = checked.title !== page.title;
           return {
-            ...(renamed ? { title: { before: page.title, after: checked.title } } : {}),
-            changes: result.changes,
-            focusIds: result.focusIds,
-            proposed: { title: checked.title, data: checked.data },
-            unchanged: result.unchanged && !renamed,
-            summary: result.summary,
+            draft: {
+              ...(renamed ? { title: { before: page.title, after: checked.title } } : {}),
+              changes: result.changes,
+              focusIds: result.focusIds,
+              proposed: { title: checked.title, data: checked.data },
+              unchanged: result.unchanged && !renamed,
+              summary: result.summary,
+            },
+            filePaths: checked.filePaths,
           };
         } catch (error) {
           if (error instanceof SlidesEditError || error instanceof NoteValidationError) {
@@ -313,17 +337,20 @@ export const slidesAdapter: PageAdapter = {
           assertCanvasFilesOwner(checked, ctx.userId);
           const pendingImages = pendingSlideImageTasks(built.deck).length;
           return {
-            title: checked.title,
-            icon: checked.icon,
-            content: built.content,
-            parentId,
-            changes: built.changes,
-            focusIds: built.focusIds,
-            proposed: { title: checked.title, icon: checked.icon, data: checked.data },
-            summary: {
-              slides: built.deck.slides.length,
-              ...(pendingImages ? { warnings: [`${pendingImages} image${pendingImages === 1 ? " is" : "s are"} queued to generate. They are created only after the user applies the proposal and taps Resume in the editor's banner (it uses their image allowance), so say so instead of saying the images exist.`] } : {}),
+            draft: {
+              title: checked.title,
+              icon: checked.icon,
+              content: built.content,
+              parentId,
+              changes: built.changes,
+              focusIds: built.focusIds,
+              proposed: { title: checked.title, icon: checked.icon, data: checked.data },
+              summary: {
+                slides: built.deck.slides.length,
+                ...(pendingImages ? { warnings: [`${pendingImages} image${pendingImages === 1 ? " is" : "s are"} queued to generate. They are created only after the user applies the proposal and taps Resume in the editor's banner (it uses their image allowance), so say so instead of saying the images exist.`] } : {}),
+              },
             },
+            filePaths: checked.filePaths,
           };
         } catch (error) {
           if (error instanceof SlidesEditError || error instanceof NoteValidationError) {

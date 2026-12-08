@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addAnthropicUsage, addResponsesUsage, failureKind, mergeAnthropicUsage, newAnswerStats, noteRequestId } from "./answer-stats";
 import { STEP_LIMIT_MESSAGE } from "./chat-tools";
+import { INVALID_TOOL_RESPONSE_MESSAGE } from "./tool-markup-guard";
 import { UpstreamError } from "./upstream-fetch";
 
 describe("answer stats", () => {
@@ -35,6 +36,7 @@ describe("answer stats", () => {
   it("names why a loop failed", () => {
     expect(failureKind(new UpstreamError({ provider: "openai", category: "rate_limited", retryable: true }))).toBe("rate_limited");
     expect(failureKind(new Error(STEP_LIMIT_MESSAGE))).toBe("step_limit");
+    expect(failureKind(new Error(INVALID_TOOL_RESPONSE_MESSAGE))).toBe("tool_markup");
     expect(failureKind(new Error("anything else"))).toBe("other");
   });
 });

@@ -43,6 +43,19 @@ describe("buildAiDeck", () => {
     expect(() => validateCanvasData("slides", deck)).not.toThrow();
   });
 
+  it("reads a code fence opened on a list line as code, the way the reply was split into slides", () => {
+    const { deck } = buildAiDeck({
+      title: "Deck",
+      theme,
+      slides: [{ title: "Steps", body: "- Step one\n- ```js\n  const a = 1;\n  ```\n- Step two", notes: "" }],
+    });
+    const doc = JSON.stringify(deck.slides[1].elements);
+    // 囲みの中身だけがコードになり、閉じる行の後ろの項目はコードに飲み込まれない。
+    expect(doc).toMatch(/"code_block","attrs":\{[^}]*\},"content":\[\{"type":"text","text":"const a = 1;"\}\]/);
+    expect(doc).not.toMatch(/"code_block"[^\]]*Step two/);
+    expect(textOf(deck)).toContain("Step two");
+  });
+
   it("drops images, rules and tables of contents, and keeps level-1 headings smaller than the slide title", () => {
     const { deck } = buildAiDeck({
       title: "T",
@@ -76,6 +89,26 @@ describe("buildAiDeck", () => {
     expect(textOf({ slides: [deck.slides[2]] })).toContain("▸");
     expect(textOf({ slides: [deck.slides[2]] })).not.toContain("Untitled");
     expect(() => validateCanvasData("slides", deck)).not.toThrow();
+  });
+
+  it("does not let a dropped external image turn following slide text into a code block or math block", () => {
+    const cases = [
+      { body: "![ext](https://example.com/a.png)```\nAfter text", marker: "```" },
+      { body: "![ext](https://example.com/a.png) ```js\nAfter text\n```", marker: "```js" },
+      { body: "![ext](https://example.com/a.png)$$\nAfter text\n$$", marker: null },
+      { body: "![ext](https://example.com/a.png)$$\n\nAfter text\n$$", marker: "$$" },
+      { body: "> ![ext](https://example.com/a.png)$$\n> \n> After text\n> $$", marker: "$$" },
+    ];
+    for (const { body, marker } of cases) {
+      const { deck } = buildAiDeck({ title: "Deck", theme, slides: [{ title: "Slide", body, notes: "" }] });
+      const slide = deck.slides[1];
+      const serialized = JSON.stringify(slide.elements);
+      expect(serialized, body).not.toContain('"code_block"');
+      expect(serialized, body).not.toContain('"math_block"');
+      expect(textOf({ slides: [slide] }), body).toContain("After text");
+      if (marker) expect(textOf({ slides: [slide] }), body).toContain(marker);
+      expect(() => validateCanvasData("slides", deck)).not.toThrow();
+    }
   });
 
   it("continues long slides and puts the speaker notes on the first of them only", () => {

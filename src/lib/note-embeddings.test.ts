@@ -262,7 +262,7 @@ describe("note-embeddings", () => {
   });
 
   it("reports semantic search as unavailable when the first backfill indexes nothing", async () => {
-    // 残りの古いノートが先に作る数以下（hasMore が false）でも、1 件も作れなければ意味の検索は行っていない。
+    // 残りの古いノートが先に作る数以下でも、1 件も作れなければ意味の検索は行っていない。作れなかったノートは残りに数える。
     vi.stubEnv("OPENAI_API_KEY", "sk-test");
     vi.spyOn(console, "error").mockImplementation(() => {});
     globalThis.fetch = vi.fn().mockResolvedValue(new Response("err", { status: 500 })) as unknown as typeof fetch;
@@ -270,7 +270,54 @@ describe("note-embeddings", () => {
     mocks.notePageFindMany.mockResolvedValue([{ id: "n1", title: "装修", blocks: [{ id: "b1", type: "paragraph", content: [{ type: "text", text: "水电" }] }], version: 1 }]);
     mocks.noteEmbeddingFindMany.mockResolvedValue([]);
     const result = await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 10 });
-    expect(result).toEqual({ hits: [], hasMoreBackfill: false, unavailable: true });
+    expect(result).toEqual({ hits: [], hasMoreBackfill: true, unavailable: true });
+  });
+
+  // n1 は本文が同じで版番号だけ古い（そろえられる）。n2 は新しいホワイトボードで、埋め込みが失敗する（そろえられない）。
+  function partlyIndexable() {
+    const blocks = [{ id: "b1", type: "paragraph", content: [{ type: "text", text: "水电改造拍照留底" }] }];
+    const hash = computeContentHash("新房验收", extractNoteChunks("新房验收", blocks));
+    mocks.notePageFindMany.mockResolvedValue([
+      { id: "n1", kind: "note", title: "新房验收", blocks, version: 2, canvas: null },
+      { id: "n2", kind: "whiteboard", title: "厨房", blocks: [], version: 1, canvas: { segments: [{ id: "f1", text: "橱柜布局" }] } },
+    ]);
+    mocks.noteEmbeddingFindMany.mockResolvedValue([{ noteId: "n1", contentHash: hash, model: "text-embedding-3-small", dimensions: EMBEDDING_DIMENSIONS, noteVersion: 1 }]);
+    mocks.notePageFindFirst.mockResolvedValue({ version: 2 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("err", { status: 500 }))
+      .mockResolvedValue(mockEmbeddingsResponse([makeUnitVector(0)]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  it("keeps the backfill going when part of the first backfill could not be indexed", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const updatedAt = new Date("2026-11-01T00:00:00Z");
+    partlyIndexable();
+    mocks.queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "n1" }])
+      .mockResolvedValueOnce([{ id: "n1" }, { id: "n2" }])
+      .mockResolvedValueOnce([{ noteId: "n1", chunkIndex: 0, blockId: "b1", noteVersion: 2, vector: encodeVector(normalizeVector(makeUnitVector(0))!), kind: "note", title: "新房验收", icon: null, updatedAt }]);
+    const result = await semanticSearchNotes("u1", "装修坑", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 10 });
+    expect(result.hits.map((hit) => hit.id)).toEqual(["n1"]);
+    // n2 はまだ索引が無いので、残りがあるとして後から作り直す。
+    expect(result.hasMoreBackfill).toBe(true);
+  });
+
+  it("reports semantic search as unavailable when the asked kind's only page could not be indexed in the first backfill", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const fetchMock = partlyIndexable();
+    mocks.queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "n1" }])
+      .mockResolvedValueOnce([{ id: "n1" }, { id: "n2" }])
+      .mockResolvedValueOnce([]);
+    const result = await semanticSearchNotes("u1", "橱柜", { limit: 10, minSimilarity: 0.34, maxBackfillNotes: 10, kind: "whiteboard" });
+    expect(result).toEqual({ hits: [], hasMoreBackfill: true, unavailable: true });
+    // 探せるホワイトボードが無いので、検索語は埋め込まない（埋め込んだのは n2 の索引の 1 回だけ）。
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("searches only the asked page kind and skips OpenAI when none of that kind is indexed", async () => {

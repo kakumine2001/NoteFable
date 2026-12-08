@@ -121,6 +121,15 @@ describe("parseDeckReply", () => {
     expect(parseDeckReply(raw, outline)?.slides.map((slide) => slide.title)).toEqual(["One", "Two"]);
   });
 
+  it("opens a code fence whose line ends in a line or paragraph separator", () => {
+    for (const separator of [" ", " "]) {
+      const raw = `@@@SLIDE One\n@@@BODY\n\`\`\`js${separator}\n@@@SLIDE not a marker\n\`\`\`\n@@@SLIDE Two\n@@@BODY\nb\n@@@END`;
+      const slides = parseDeckReply(raw, outline)?.slides;
+      expect(slides?.map((slide) => slide.title)).toEqual(["One", "Two"]);
+      expect(slides?.[0].body).toContain("@@@SLIDE not a marker");
+    }
+  });
+
   it("returns an outline reply that the deck request accepts unchanged", () => {
     const parsed = parseOutlineReply(`# ${"t".repeat(300)}\n## ${"s ".repeat(200)}\n- ${"p ".repeat(400)}\n## **B**\n- \n## ** **\n- ** **\n## ** Padded **\n- ** Item **`, "x")!;
     expect(parseOutline(parsed)).toEqual(parsed);
