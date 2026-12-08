@@ -86,7 +86,6 @@ import com.kakumine.notefable.data.ATTACHMENT_PICKER_TYPES
 import com.kakumine.notefable.data.AttachError
 import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.LocalFile
-import com.kakumine.notefable.data.MAX_UPLOAD_FILES
 import com.kakumine.notefable.data.MAX_UPLOAD_FILE_BYTES
 import com.kakumine.notefable.data.formatUploadSize
 import com.kakumine.notefable.data.isSupportedAttachment
@@ -377,22 +376,15 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
     }
 }
 
-/** 输入栏下方的小字（上距 8、左右 4、12 灰）：已附上的数量和总大小，上传时是进度。 */
+/** 输入栏下方的小字（上距 8、左右 4、12 灰）：上传时的进度。 */
 @Composable
-fun ComposerStatus(files: List<LocalFile>, upload: UploadProgress?, modifier: Modifier = Modifier) {
-    val lines = buildList {
-        if (files.isNotEmpty()) {
-            add(stringResource(R.string.attached_count, files.size, MAX_UPLOAD_FILES) + " · " + formatUploadSize(files.sumOf { it.size }))
-        }
-        when (upload) {
-            UploadProgress.Preparing -> add(stringResource(R.string.upload_preparing))
-            is UploadProgress.Uploading -> add(stringResource(R.string.upload_progress, upload.index, upload.total, upload.name, upload.percent))
-            null -> Unit
-        }
+fun ComposerStatus(upload: UploadProgress?, modifier: Modifier = Modifier) {
+    val line = when (upload) {
+        UploadProgress.Preparing -> stringResource(R.string.upload_preparing)
+        is UploadProgress.Uploading -> stringResource(R.string.upload_progress, upload.index, upload.total, upload.name, upload.percent)
+        null -> return
     }
-    lines.forEach { line ->
-        Text(line, modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp)
-    }
+    Text(line, modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp)
 }
 
 /** 「生成图片」模式打开时，输入框上方的可点掉的标记（.image-mode-chip）：高 32、浅蓝底、蓝字 14。 */

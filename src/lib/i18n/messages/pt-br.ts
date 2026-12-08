@@ -694,7 +694,6 @@ export const ptBR: Record<string, string> = {
   "{count} results.": "{count} resultados.",
   "{count} searches": "{count} pesquisas",
   "{count} sources": "{count} fontes",
-  "{count}/{max} attached": "{count}/{max} anexadas",
   "{op} · block {block}": "{op} · bloco {block}",
   "{op} · start of note": "{op} · início da nota",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. Ao restaurar, a versão atual é mantida no histórico.",
