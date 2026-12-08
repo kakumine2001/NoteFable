@@ -160,6 +160,28 @@
     "target": {
      "type": "elements",
      "count": 1,
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    "after": "text: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more words after the cut"
+   },
+   "expected": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    "after": "‹‹Text›: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more words after the cut›"
+   }
+  },
+  {
+   "input": {
+    "op": "add",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
      "name": "Line one two"
     },
     "after": "ellipse: Line one\ntwo"
@@ -642,6 +664,140 @@
      "count": 1,
      "name": "ellipse"
     },
+    "after": "color: #abc"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "‹Ellipse›"
+    },
+    "after": "‹Color: #abc›"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "ellipse"
+    },
+    "after": "color: #11223380"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "‹Ellipse›"
+    },
+    "after": "‹Color: #11223380›"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "ellipse"
+    },
+    "after": "color: #112233AA · style: dashed"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "‹Ellipse›"
+    },
+    "after": "‹Color: #112233AA› · ‹Line style: ‹Dashed››"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Hello"
+    },
+    "before": "Old",
+    "after": "Hello · color: #11223380"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Hello"
+    },
+    "before": "Old",
+    "after": "Hello · ‹Color: #11223380›"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Goal"
+    },
+    "after": "color: #1234"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Goal"
+    },
+    "after": "color: #1234"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Goal"
+    },
+    "after": "color: #123456789"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "Goal"
+    },
+    "after": "color: #123456789"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "ellipse"
+    },
     "after": "color:  Grey  "
    },
    "expected": {
@@ -859,6 +1015,30 @@
     },
     "before": "Old",
     "after": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx　  end of a long label that keeps going"
+   }
+  },
+  {
+   "input": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    "before": "Old",
+    "after": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more words after the cut · size: small"
+   },
+   "expected": {
+    "op": "update",
+    "block": 0,
+    "target": {
+     "type": "elements",
+     "count": 1,
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    "before": "Old",
+    "after": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more words after the cut · ‹Text size: ‹Small››"
    }
   },
   {

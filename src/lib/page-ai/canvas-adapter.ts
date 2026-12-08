@@ -11,7 +11,11 @@ import { isRichDocEmpty, richDocText, type RichDoc } from "@/lib/slides/rich-tex
 import { slideTheme } from "@/lib/slides/themes";
 import { formulaDataOf } from "@/lib/whiteboard/formula";
 import { pageCardOf } from "@/lib/whiteboard/links";
-import { mindmapIndent, mindmapStashOutline } from "@/lib/whiteboard/mindmap/model";
+import { clusterBoxes, elementBounds, rowsOf, unionBoxes, type Box } from "@/lib/whiteboard/ai-layout";
+import { colorName, fontSizePreset, isPlainStroke } from "@/lib/whiteboard/ai-style";
+import { readMindmapTrees, type SceneElement, type SceneNode, type SceneTree } from "@/lib/whiteboard/mindmap/editing";
+import { MAX_MINDMAP_DEPTH, mindmapDataOf, mindmapIndent, mindmapStashOutline } from "@/lib/whiteboard/mindmap/model";
+import type { WhiteboardElement } from "@/lib/whiteboard/scene";
 
 // ホワイトボード・スライドのアダプター（構造化して読む）。編集（edit / create）と予覧（preview）は #153・#150 の後続 PR で足す。
 // 適用（validate / write / createPage / snapshot）は保存と同じ検証で、元に戻す・テストの偽アダプターでも使う。
@@ -23,7 +27,19 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const segmentText = (segment: CanvasSegment | undefined) => segment?.text.trim() || "";
 
-const inlineLine = (value: string) => value.trim().replace(/\r?\n/g, " / ");
+// ページの文字を 1 行にする。改行のたぐい（CRLF・CR・LF・U+2028・U+2029・NEL など）は「 / 」、ほかの制御文字は空白にして、
+// 文字で読み取りの行（見出し・要素の行・告知）を作れないようにする。
+const LINE_BREAKS = /\r\n|[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]/g;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
+export const inlineLine = (value: string) => value.trim().replace(LINE_BREAKS, " / ").replace(CONTROL_CHARS, " ");
+
+// ページの文字（要素・節・枝の文字、枠の名前）は JSON の文字列として引用する（中の " や \ で引用の外に出られないように）。
+// JSON.stringify がそのまま残す U+2028・U+2029 と C1 制御文字も \u で書く。
+const quoted = (value: string) =>
+  JSON.stringify(value).replace(/[\u007f-\u009f\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+// ID（要素・グループ・矢印の接続先）もページのデータ。英数字と _ - だけならそのまま、ほかの文字を含めば引用する。
+const SAFE_ID = /^[A-Za-z0-9_-]+$/;
+const idText = (id: string) => (SAFE_ID.test(id) ? id : quoted(id));
 
 // 1 行・1 ブロックが予算を超えるときだけ安全に切る（絵文字の途中では切らない）。
 const clipToBudget = clipWithEllipsis;
@@ -70,29 +86,94 @@ function groupList(value: unknown): string[] {
   return out;
 }
 
-function formatWhiteboardElement(element: RawElement, boundTexts: string[]): string {
+// 大まかな位置と大きさ（10px 単位）。いちばん上の要素・思考マップ・手書きのまとまりと枠の見出しだけに付ける（枠の中は枠の位置で足りる）。
+const boundsOf = (element: RawElement): Box => elementBounds(element as unknown as WhiteboardElement);
+const round10 = (value: number) => Math.round(value / 10) * 10 || 0;
+const hasPosition = (element: RawElement) =>
+  typeof element.x === "number" && Number.isFinite(element.x) && typeof element.y === "number" && Number.isFinite(element.y);
+const positionOf = (box: Box) => ` @${round10(box.x)},${round10(box.y)} ${Math.max(10, round10(box.width))}x${Math.max(10, round10(box.height))}`;
+
+const FILLED_TYPES = new Set(["rectangle", "ellipse", "diamond", "stickynote"]);
+const STROKED_TYPES = new Set(["text", "arrow", "line", "freedraw"]);
+
+// 色の名前（update_element の color にそのまま渡せる名前。名前の無い色は色番号）。何も選んでいない色は出さない。
+// 図形は塗りの色（無ければ線の色）、文字・線・手書きは線の色。付箋のいつもの黄色は出さない。
+function colorOf(element: RawElement): string | null {
+  if (FILLED_TYPES.has(element.type)) {
+    const fill = colorName(element.backgroundColor);
+    if (fill) return element.type === "stickynote" && fill === "yellow" ? null : fill;
+  } else if (!STROKED_TYPES.has(element.type)) {
+    return null;
+  }
+  return isPlainStroke(element.strokeColor) ? null : colorName(element.strokeColor);
+}
+
+// 文字の大きさの名前（いつもの medium は出さない）。図形は中の文字の大きさ。矢印の文字はいつも小さいので出さない。
+function textSizeOf(element: RawElement, labels: readonly RawElement[]): string | null {
+  if (element.type === "arrow" || element.type === "line") return null;
+  const source = element.type === "text" ? element : labels[0];
+  // 付箋は入りきらない文字を自動で縮めるので、update_element と同じく利用者が決めた大きさ（baseFontSize）で読む。
+  const chosen = element.type === "stickynote" && typeof source?.baseFontSize === "number" && Number.isFinite(source.baseFontSize)
+    ? source.baseFontSize
+    : source?.fontSize;
+  const preset = source ? fontSizePreset(chosen) : null;
+  return preset && preset !== "medium" ? `${preset} text` : null;
+}
+
+// 角かっこの中の、いつもと違う見た目（色・線の形・文字の大きさ・鍵・リンク）。
+function attributesOf(element: RawElement, labels: readonly RawElement[], extra: readonly string[] = []): string {
+  const attrs: string[] = [];
+  const color = colorOf(element);
+  if (color) attrs.push(color);
+  if (element.strokeStyle === "dashed" || element.strokeStyle === "dotted") attrs.push(element.strokeStyle);
+  const size = textSizeOf(element, labels);
+  if (size) attrs.push(size);
+  attrs.push(...extra);
+  if (element.locked === true) attrs.push("locked");
+  if (typeof element.link === "string" && element.link.trim()) attrs.push("link");
+  return attrs.length ? ` [${attrs.join(", ")}]` : "";
+}
+
+// 矢印の向き（始点 → 終点）。矢印は終点の矢じりが無指定ならある（Excalidraw の既定）、線は無指定なら無い。
+function arrowDirection(element: RawElement): string {
+  const start = Boolean(element.startArrowhead);
+  const end = element.type === "arrow" && element.endArrowhead === undefined ? true : Boolean(element.endArrowhead);
+  return start && end ? "<->" : start ? "<-" : end ? "->" : "--";
+}
+
+// 要素の文字（自分の文字と、中に結び付いた文字）。
+function textOf(element: RawElement, labels: readonly RawElement[]): string {
   const parts: string[] = [];
   const own = elementOwnText(element);
   if (own) parts.push(own);
-  for (const bound of boundTexts) {
-    if (bound && !parts.includes(bound)) parts.push(bound);
+  for (const label of labels) {
+    const text = elementOwnText(label);
+    if (text && !parts.includes(text)) parts.push(text);
   }
-  const combinedText = parts.join(" / ");
+  return parts.join(" / ");
+}
+
+function formatWhiteboardElement(element: RawElement, labels: readonly RawElement[], topLevel: boolean): string {
+  const combinedText = textOf(element, labels);
   const groups = groupList(element.groupIds);
   const card = pageCardOf(element.customData);
+  const connector = element.type === "arrow" || element.type === "line";
+  const start = connector ? bindingTarget(element.startBinding) : null;
+  const end = connector ? bindingTarget(element.endBinding) : null;
 
-  let line = `- ${element.type} (id: ${element.id})`;
-  if (groups.length) line += ` [${groups.length === 1 ? "group" : "groups"}: ${groups.join(", ")}]`;
+  let line = `- ${idText(element.type)} (id: ${idText(element.id)})`;
+  // つながった矢印・線は両端の ID で場所がわかるので、位置を書かない。
+  if (topLevel && !start && !end && hasPosition(element)) line += positionOf(boundsOf(element));
+  line += attributesOf(element, labels);
+  if (groups.length) line += ` [${groups.length === 1 ? "group" : "groups"}: ${groups.map(idText).join(", ")}]`;
   if (card) line += ` [page link: ${card.kind} ${card.id}]`;
 
-  if (element.type === "arrow" || element.type === "line") {
-    const start = bindingTarget(element.startBinding);
-    const end = bindingTarget(element.endBinding);
+  if (connector) {
     if (start || end) {
-      line += `: ${start ?? "?"} -> ${end ?? "?"}`;
-      if (combinedText) line += ` "${combinedText}"`;
+      line += `: ${start ? idText(start) : "?"} ${arrowDirection(element)} ${end ? idText(end) : "?"}`;
+      if (combinedText) line += ` ${quoted(combinedText)}`;
     } else if (combinedText) {
-      line += `: "${combinedText}"`;
+      line += `: ${quoted(combinedText)}`;
     }
     return line;
   }
@@ -100,30 +181,37 @@ function formatWhiteboardElement(element: RawElement, boundTexts: string[]): str
   if (element.type === "image") {
     const formula = formulaDataOf(element.customData);
     if (formula) {
-      line += `: [Formula] $${inlineLine(formula.latex)}$`;
+      // TeX に $ があると $…$ の外に出られるので、そのときは JSON の文字列で書く。
+      const tex = inlineLine(formula.latex);
+      line += tex.includes("$") ? `: [Formula] ${quoted(tex)}` : `: [Formula] $${tex}$`;
     } else {
       line += ": [Image]";
     }
-    if (combinedText) line += ` "${combinedText}"`;
+    if (combinedText) line += ` ${quoted(combinedText)}`;
     return line;
   }
 
-  if (combinedText) line += `: "${combinedText}"`;
+  if (combinedText) line += `: ${quoted(combinedText)}`;
   return line;
 }
 
-// 要素の行と、思考マップで畳んでいる節ならその下に隠れている文字の行（1 行ずつなので、読む上限は行の切れ目で効く）。
-function whiteboardElementLines(element: RawElement, boundTexts: string[]): string[] {
-  const hidden = mindmapStashOutline(element.id, element.customData)
-    .map(({ depth, text }) => `${mindmapIndent(depth)}- hidden in collapsed branch: "${inlineLine(text)}"`);
-  return [formatWhiteboardElement(element, boundTexts), ...hidden];
+// 近くにある箱どうし（縦横とも gap 以内。ちょうど gap 離れたものも含む）をまとめる（かたまりは最初の要素の順、中も items の順）。
+// 格子で近くのものだけ比べる（AI の編集で手書きをまとめるのと同じ仕組み）。
+function clusterByDistance<T>(items: readonly T[], boxOf: (item: T) => Box, gap: number): T[][] {
+  const boxes = items.map(boxOf);
+  const near = (a: number, b: number) => {
+    const p = boxes[a];
+    const q = boxes[b];
+    return q.x <= p.x + p.width + gap && p.x <= q.x + q.width + gap && q.y <= p.y + p.height + gap && p.y <= q.y + q.height + gap;
+  };
+  return clusterBoxes(boxes.map((_, index) => index), (index) => boxes[index], gap, near).map((group) => group.map((index) => items[index]));
 }
 
 type WhiteboardSection = {
   heading?: string;
   isFrame: boolean;
-  // 枠の節なら、その枠の ID と名前（省略したときに「名前 (id)」で知らせる）。
-  frame?: { id: string; name: string };
+  // 枠の節なら、その枠の ID と名前（名前が無ければ null。省略したときに「名前 (id)」で知らせる）。
+  frame?: { id: string; name: string | null };
   // 枠の外の要素の節（省略しても ID で読み直せない）。
   unframed?: boolean;
   lines: string[];
@@ -141,7 +229,7 @@ function readWhiteboardSegments(segments: CanvasSegment[], budget: number, focus
   const entries = segments
     .map((segment) => ({ id: segment.id, text: segmentText(segment) }))
     .filter((segment) => segment.text)
-    .map((segment) => ({ id: segment.id, line: `- (id: ${segment.id}) ${inlineLine(segment.text)}` }));
+    .map((segment) => ({ id: segment.id, line: `- (id: ${idText(segment.id)}) ${quoted(inlineLine(segment.text))}` }));
   if (!entries.length) return "";
   const fullLength = entries.reduce((sum, entry, index) => sum + entry.line.length + (index ? 1 : 0), 0);
   const focus = focusIdSet(focusIds);
@@ -177,14 +265,18 @@ function readWhiteboardSegments(segments: CanvasSegment[], budget: number, focus
   return out.join("\n");
 }
 
+// 枠の名前（引用した名前。名前が無ければ (unnamed)）。max を渡すと名前をその長さで切る。
+const frameLabel = (name: string | null, max?: number) =>
+  name === null ? "(unnamed)" : quoted(max === undefined ? name : clipToBudget(name, max));
+
 // 省略した枠を「名前 (id)」で並べる（room 文字に収まる分だけ。収まらない分は数だけ）。
-function omittedFramesLine(frames: readonly { id: string; name: string; partial: boolean }[], room: number): string {
+function omittedFramesLine(frames: readonly { id: string; name: string | null; partial: boolean }[], room: number): string {
   const label = "\nOmitted frames: ";
   if (!frames.length || room < label.length + 24) return "";
   let line = label;
   let listed = 0;
   for (const frame of frames) {
-    const item = `${listed ? "; " : ""}${clipToBudget(frame.name, 40)} (${frame.id})${frame.partial ? " [partly shown]" : ""}`;
+    const item = `${listed ? "; " : ""}${frameLabel(frame.name, 40)} (${idText(frame.id)})${frame.partial ? " [partly shown]" : ""}`;
     const moreReserve = listed + 1 < frames.length ? 18 : 0;
     if (line.length + item.length + moreReserve > room) break;
     line += item;
@@ -217,7 +309,7 @@ function renderWhiteboardSections(sections: WhiteboardSection[], budget: number)
     let omittedElements = 0;
     let omittedFrames = 0;
     let unframedOmitted = false;
-    const frames: { id: string; name: string; partial: boolean }[] = [];
+    const frames: { id: string; name: string | null; partial: boolean }[] = [];
     for (let s = sectionIdx; s < sections.length; s++) {
       const sec = sections[s];
       const from = s === sectionIdx ? lineIdx : 0;
@@ -264,17 +356,16 @@ function renderWhiteboardSections(sections: WhiteboardSection[], budget: number)
     const sectionSep = output.length && section.heading ? "\n" : "";
 
     if (section.heading) {
-      const headingBlock = `${sectionSep}${section.heading}`;
-      const isLastBlock = !hasMoreAfterSection && section.lines.length === 0;
-      if (!appendBlock(headingBlock, isLastBlock)) {
+      // 空の節は見出しと「- (empty)」を 1 つのまとまりとして積む（見出しだけが残らないように）。
+      const empty = section.lines.length === 0;
+      const heading = empty ? `${section.heading}\n- (empty)` : section.heading;
+      const isLastBlock = !hasMoreAfterSection && empty;
+      if (!appendBlock(`${sectionSep}${heading}`, isLastBlock)) {
         if (!output.length) {
-          output.push(clipToBudget(section.heading, Math.max(0, budget - noticeReserve)));
+          output.push(clipToBudget(heading, Math.max(0, budget - noticeReserve)));
           return { text: `${output.join("\n")}${formatNotice(remaining(s, 0, false))}`, truncated: true };
         }
         return { text: `${output.join("\n")}${formatNotice(remaining(s, 0, true))}`, truncated: true };
-      }
-      if (section.lines.length === 0) {
-        appendBlock("- (empty)", !hasMoreAfterSection);
       }
     }
 
@@ -301,6 +392,18 @@ function renderWhiteboardSections(sections: WhiteboardSection[], budget: number)
   return { text: output.join("\n"), truncated: false };
 }
 
+// 手書きの線をまとめずに 1 本ずつ並べる数（これ以下ならそのまま並べる）と、枠の外でまとめて書く場所の数。
+const STROKES_LISTED = 3;
+const MAX_STROKE_GROUPS = 8;
+// 枠の外の手書きの線を 1 つの場所にまとめる距離（px）。
+const STROKE_GROUP_GAP = 80;
+
+// 読む形（docs/architecture/whiteboard.md の「AI が読む形」）：
+// - 枠ごと（上から下、左から右の順）に見出し「## Frame: 名前 (id: …) @x,y WxH」、中身も同じ順。文字のある要素、文字の無い要素、矢印・線の順。
+// - 要素の行は「- 種類 (id: …)」、いちばん上の要素だけ大まかな位置、角かっこにいつもと違う見た目・グループ・ページのリンク、最後に文字。
+// - 思考マップは根から字下げした目次（節の ID つき）。線は書かない。
+// - 手書きの線（と、どこにもつながらない文字の無い線・矢印）は、枠ごと（枠の外は近いまとまりごと）に数だけ書き、
+//   read_note の ids に枠（まとまりの最初の線）の ID を渡すと 1 本ずつ並べる。
 export function readWhiteboard(page: AdapterPage, budget: number): string {
   if (!isRecord(page.data) || !Array.isArray(page.data.elements)) {
     return readWhiteboardSegments(page.segments ?? [], budget, page.focusIds);
@@ -317,89 +420,248 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
   const liveById = new Map(live.map((element) => [element.id, element]));
   const boundTextIds = new Set<string>();
   const boundContainerOf = new Map<string, string>();
-  const boundTextByContainer = new Map<string, string[]>();
+  const labelsOf = new Map<string, RawElement[]>();
   for (const element of live) {
     if (element.type !== "text" || typeof element.containerId !== "string" || !element.containerId) continue;
     const container = liveById.get(element.containerId);
     if (!container || container.type === "frame") continue;
     boundTextIds.add(element.id);
     boundContainerOf.set(element.id, container.id);
-    const label = elementOwnText(element);
-    if (!label) continue;
-    const list = boundTextByContainer.get(container.id) ?? [];
-    list.push(label);
-    boundTextByContainer.set(container.id, list);
+    const list = labelsOf.get(container.id) ?? [];
+    list.push(element);
+    labelsOf.set(container.id, list);
   }
+  const labels = (id: string) => labelsOf.get(id) ?? [];
 
   const frames = live.filter((element) => element.type === "frame");
   const frameById = new Map(frames.map((frame) => [frame.id, frame]));
-  const frameNameOf = (frame: RawElement) => (typeof frame.name === "string" && frame.name.trim() ? inlineLine(frame.name) : "(unnamed)");
-  const frameChildren = new Map<string, RawElement[]>(frames.map((frame) => [frame.id, []]));
-  const unframed: RawElement[] = [];
+  const frameNameOf = (frame: RawElement) => (typeof frame.name === "string" && frame.name.trim() ? inlineLine(frame.name) : null);
+  const sectionOf = (element: RawElement) => (typeof element.frameId === "string" && frameById.has(element.frameId) ? element.frameId : null);
+  const inFrame = (element: RawElement) => {
+    const frameId = sectionOf(element);
+    return frameId ? ` [in frame: ${frameLabel(frameNameOf(frameById.get(frameId)!))} (${idText(frameId)})]` : "";
+  };
 
-  for (const element of live) {
-    if (element.type === "frame" || boundTextIds.has(element.id)) continue;
-    const frameId = typeof element.frameId === "string" ? element.frameId : null;
-    if (frameId && frameById.has(frameId)) {
-      frameChildren.get(frameId)!.push(element);
-    } else {
-      unframed.push(element);
+  // 思考マップの木。節と線は要素の行に出さず、根の枠（か枠の外）に目次として出す。
+  const trees = readMindmapTrees(live as unknown as SceneElement[]);
+  const treeMembers = new Set<string>();
+  const rootOfNode = new Map<string, string>();
+  for (const [rootId, tree] of trees) {
+    for (const id of tree.nodes.keys()) {
+      treeMembers.add(id);
+      rootOfNode.set(id, rootId);
     }
   }
-
-  const sections: WhiteboardSection[] = [];
-  for (const frame of frames) {
-    const children = frameChildren.get(frame.id) ?? [];
-    sections.push({
-      heading: `## Frame: ${frameNameOf(frame)} (id: ${frame.id})`,
-      isFrame: true,
-      frame: { id: frame.id, name: frameNameOf(frame) },
-      lines: children.flatMap((child) => whiteboardElementLines(child, boundTextByContainer.get(child.id) ?? [])),
-    });
+  const branchLabel = new Map<string, string>();
+  for (const element of live) {
+    const mark = mindmapDataOf(element.customData);
+    if (mark?.role !== "edge" || !rootOfNode.has(mark.child)) continue;
+    treeMembers.add(element.id);
+    const text = textOf(element, labels(element.id));
+    if (text) branchLabel.set(mark.child, text);
   }
-  if (unframed.length) {
-    sections.push({
-      heading: frames.length ? "## Unframed" : undefined,
-      isFrame: false,
-      unframed: true,
-      lines: unframed.flatMap((element) => whiteboardElementLines(element, boundTextByContainer.get(element.id) ?? [])),
-    });
+  const treesIn = new Map<string | null, SceneTree[]>();
+  for (const tree of trees.values()) {
+    const key = sectionOf(tree.root.element as unknown as RawElement);
+    treesIn.set(key, [...(treesIn.get(key) ?? []), tree]);
+  }
+  const treeBox = (tree: SceneTree) => unionBoxes([...tree.nodes.values()].map((node) => boundsOf(node.element as unknown as RawElement)))!;
+  const topicText = (node: SceneNode) => textOf(node.element as unknown as RawElement, labels(node.id));
+  // 節の行（depth は字下げ）と、畳んでいれば隠れている文字の行。根の行は「mind map」、ほかは「topic」。
+  // 白板の上の節は思考マップの深さの上限（10 段）まで字下げし、隠れた文字はいつも畳んだ節より深く（その下に最大 8 段）字下げする。
+  const topicLines = (node: SceneNode, depth: number, position: string) => {
+    const indent = "  ".repeat(Math.min(depth, MAX_MINDMAP_DEPTH));
+    const element = node.element as unknown as RawElement;
+    const attrs = [
+      ...(node.data.collapsed ? ["collapsed"] : []),
+      ...(element.locked === true ? ["locked"] : []),
+      ...(typeof element.link === "string" && element.link.trim() ? ["link"] : []),
+    ];
+    let line = `${indent}- ${node.parent ? "topic" : "mind map"} (id: ${idText(node.id)})${position}`;
+    if (attrs.length) line += ` [${attrs.join(", ")}]`;
+    const text = topicText(node);
+    if (text) line += `: ${quoted(text)}`;
+    const branch = branchLabel.get(node.id);
+    if (branch) line += ` (branch label: ${quoted(branch)})`;
+    const hidden = mindmapStashOutline(node.id, element.customData)
+      .map((item) => `${indent}${mindmapIndent(item.depth)}- hidden in collapsed branch: ${quoted(inlineLine(item.text))}`);
+    return [line, ...hidden];
+  };
+  const outlineLines = (tree: SceneTree, topLevel: boolean) => {
+    const out: string[] = [];
+    const stack: SceneNode[] = [tree.root];
+    while (stack.length) {
+      const node = stack.pop()!;
+      const position = node === tree.root && topLevel && hasPosition(node.element as unknown as RawElement) ? positionOf(treeBox(tree)) : "";
+      out.push(...topicLines(node, node.depth - tree.root.depth, position));
+      for (let index = node.children.length - 1; index >= 0; index--) stack.push(node.children[index]);
+    }
+    return out;
+  };
+
+  // 枠ごとの要素（枠そのもの・結び付いた文字・思考マップの節と線を除く）。
+  const members = new Map<string | null, RawElement[]>([[null, []], ...frames.map((frame) => [frame.id, []] as [string, RawElement[]])]);
+  for (const element of live) {
+    if (element.type === "frame" || boundTextIds.has(element.id) || treeMembers.has(element.id)) continue;
+    members.get(sectionOf(element))!.push(element);
+  }
+
+  const focus = new Set<string>();
+  for (const id of focusIdSet(page.focusIds)) focus.add(boundContainerOf.get(id) ?? id);
+
+  const isStroke = (element: RawElement) => element.type === "freedraw"
+    || ((element.type === "line" || element.type === "arrow") && !bindingTarget(element.startBinding) && !bindingTarget(element.endBinding) && !textOf(element, labels(element.id)));
+  const hasContent = (element: RawElement) => Boolean(textOf(element, labels(element.id)) || formulaDataOf(element.customData) || pageCardOf(element.customData));
+  const inReadingOrder = <T extends { box: Box }>(items: readonly T[]) => rowsOf(items).flat();
+  const listStrokes = (strokes: readonly RawElement[], topLevel: boolean) =>
+    inReadingOrder(strokes.map((element) => ({ box: boundsOf(element), element }))).map(({ element }) => formatWhiteboardElement(element, labels(element.id), topLevel));
+  const strokeSummary = (strokes: readonly RawElement[], handle: string, position: string) => {
+    const pen = strokes.filter((element) => element.type === "freedraw").length;
+    const loose = strokes.length - pen;
+    const parts = [
+      ...(pen ? [`${pen} pen stroke${pen === 1 ? "" : "s"}`] : []),
+      ...(loose ? [`${loose} unconnected line${loose === 1 ? "" : "s"}`] : []),
+    ];
+    return `- ${parts.join(" and ")}${position} (read_note with ids: [${quoted(handle)}] lists their IDs)`;
+  };
+  const strokeLines = (strokes: readonly RawElement[], frameId: string | null): string[] => {
+    if (!strokes.length) return [];
+    if (frameId !== null) {
+      if (strokes.length <= STROKES_LISTED || focus.has(frameId) || strokes.some((element) => focus.has(element.id))) return listStrokes(strokes, false);
+      return [strokeSummary(strokes, frameId, "")];
+    }
+    const groups = inReadingOrder(clusterByDistance(strokes, boundsOf, STROKE_GROUP_GAP)
+      .map((group) => ({ group, box: unionBoxes(group.map(boundsOf))! })));
+    const out: string[] = [];
+    let summarized = 0;
+    let restStrokes = 0;
+    let restPlaces = 0;
+    for (const { group, box } of groups) {
+      if (group.length <= STROKES_LISTED || group.some((element) => focus.has(element.id))) {
+        out.push(...listStrokes(group, true));
+      } else if (summarized < MAX_STROKE_GROUPS) {
+        out.push(strokeSummary(group, group[0].id, group.every(hasPosition) ? positionOf(box) : ""));
+        summarized++;
+      } else {
+        restStrokes += group.length;
+        restPlaces++;
+      }
+    }
+    if (restStrokes) out.push(`- ${restStrokes} more drawn strokes in ${restPlaces} other place${restPlaces === 1 ? "" : "s"} outside frames (ask the user to select them if needed)`);
+    return out;
+  };
+
+  // 枠（null は枠の外）の行。skip の要素と、目次を出し終えた（shownTrees に根がある）思考マップは出さない。
+  // 根が矢印の接続先として 1 行だけ出た思考マップは、木の残りを落とさないよう目次ごと出す。
+  const sectionLines = (frameId: string | null, skip: ReadonlySet<string> = new Set(), shownTrees: ReadonlySet<string> = new Set()): string[] => {
+    const topLevel = frameId === null;
+    const list = (members.get(frameId) ?? []).filter((element) => !skip.has(element.id));
+    type Item = { box: Box; lines: () => string[] };
+    const withText: Item[] = [];
+    const withoutText: Item[] = [];
+    const connectors: Item[] = [];
+    const strokes: RawElement[] = [];
+    for (const element of list) {
+      if (isStroke(element)) {
+        strokes.push(element);
+        continue;
+      }
+      const item = { box: boundsOf(element), lines: () => [formatWhiteboardElement(element, labels(element.id), topLevel)] };
+      if (element.type === "arrow" || element.type === "line") connectors.push(item);
+      else if (hasContent(element)) withText.push(item);
+      else withoutText.push(item);
+    }
+    for (const tree of treesIn.get(frameId) ?? []) {
+      if (!shownTrees.has(tree.root.id)) withText.push({ box: treeBox(tree), lines: () => outlineLines(tree, topLevel) });
+    }
+    return [
+      ...[...inReadingOrder(withText), ...inReadingOrder(withoutText), ...inReadingOrder(connectors)].flatMap((item) => item.lines()),
+      ...strokeLines(strokes, frameId),
+    ];
+  };
+
+  const orderedFrames = inReadingOrder(frames.map((frame) => ({ box: boundsOf(frame), frame }))).map(({ frame }) => frame);
+  const frameHeading = (frame: RawElement) =>
+    `## Frame: ${frameLabel(frameNameOf(frame))} (id: ${idText(frame.id)})${hasPosition(frame) ? positionOf(boundsOf(frame)) : ""}${frame.locked === true ? " [locked]" : ""}`;
+  const frameSection = (frame: RawElement, lines: string[]): WhiteboardSection => ({
+    heading: frameHeading(frame),
+    isFrame: true,
+    frame: { id: frame.id, name: frameNameOf(frame) },
+    lines,
+  });
+
+  const sections: WhiteboardSection[] = orderedFrames.map((frame) => frameSection(frame, sectionLines(frame.id)));
+  const unframedLines = sectionLines(null);
+  if (unframedLines.length) {
+    sections.push({ heading: frames.length ? "## Unframed" : undefined, isFrame: false, unframed: true, lines: unframedLines });
   }
 
   const normal = renderWhiteboardSections(sections, budget);
-  const focus = focusIdSet(page.focusIds);
   if (!normal.truncated || !focus.size) return normal.text;
 
   // 大きなボードで出力上限に引っかかるときは、選んだ要素（枠の中身・矢印の接続先を含む）を先頭に載せて読み落とさないようにする。
-  const normalizedFocus = new Set<string>();
-  for (const id of focus) {
-    normalizedFocus.add(boundContainerOf.get(id) ?? id);
-  }
   const selectedIds = new Set<string>();
   const selectedElements: RawElement[] = [];
   const selectedEmptyFrames: RawElement[] = [];
-  for (const frame of frames) {
-    const frameSelected = normalizedFocus.has(frame.id);
-    const children = frameChildren.get(frame.id) ?? [];
-    if (frameSelected && children.length === 0) selectedEmptyFrames.push(frame);
-    for (const child of children) {
-      if (frameSelected || normalizedFocus.has(child.id)) {
-        if (!selectedIds.has(child.id)) {
-          selectedIds.add(child.id);
-          selectedElements.push(child);
-        }
-      }
+  const pick = (element: RawElement) => {
+    if (selectedIds.has(element.id)) return;
+    selectedIds.add(element.id);
+    selectedElements.push(element);
+  };
+  const pickStrokes = (strokes: readonly RawElement[]) => {
+    for (const { element } of inReadingOrder(strokes.map((element) => ({ box: boundsOf(element), element })))) pick(element);
+  };
+  for (const frame of orderedFrames) {
+    const frameSelected = focus.has(frame.id);
+    const children = members.get(frame.id) ?? [];
+    if (frameSelected && !children.length && !(treesIn.get(frame.id) ?? []).length) selectedEmptyFrames.push(frame);
+    for (const child of children) if (!isStroke(child) && (frameSelected || focus.has(child.id))) pick(child);
+    // 線のかたまりは通常の読み取りと同じく、1 本でも選ばれていれば枠内の線をすべて載せる。
+    const strokes = children.filter(isStroke);
+    if (frameSelected || strokes.some((element) => focus.has(element.id))) pickStrokes(strokes);
+  }
+  const unframed = members.get(null) ?? [];
+  for (const element of unframed) if (!isStroke(element) && focus.has(element.id)) pick(element);
+  // 枠の外の線は、通常の読み取りと同じまとまりで分け、選んだ線を含むまとまりを丸ごと載せる（残りが別の ID で要約し直されないように）。
+  const looseStrokes = unframed.filter(isStroke);
+  if (looseStrokes.some((element) => focus.has(element.id))) {
+    for (const group of clusterByDistance(looseStrokes, boundsOf, STROKE_GROUP_GAP)) {
+      if (group.some((element) => focus.has(element.id))) pickStrokes(group);
     }
   }
-  for (const element of unframed) {
-    if (normalizedFocus.has(element.id) && !selectedIds.has(element.id)) {
-      selectedIds.add(element.id);
-      selectedElements.push(element);
+  // 思考マップは、根か根の枠を選んでいれば目次ごと、ほかは選んだ節だけ。
+  const selectedTrees: SceneTree[] = [];
+  const selectedTopics: SceneNode[] = [];
+  for (const tree of trees.values()) {
+    const frameId = sectionOf(tree.root.element as unknown as RawElement);
+    if (focus.has(tree.root.id) || (frameId && focus.has(frameId))) {
+      selectedTrees.push(tree);
+      selectedIds.add(tree.root.id);
+      continue;
     }
+    for (const node of tree.nodes.values()) if (focus.has(node.id)) selectedTopics.push(node);
   }
-  if (!selectedElements.length && !selectedEmptyFrames.length) return normal.text;
+  if (!selectedElements.length && !selectedEmptyFrames.length && !selectedTrees.length && !selectedTopics.length) return normal.text;
+
+  const topicWithContext = (node: SceneNode) => {
+    const rootId = rootOfNode.get(node.id)!;
+    const root = trees.get(rootId)!.root;
+    const [first, ...hidden] = topicLines(node, 0, "");
+    const where = node.parent ? ` [in mind map: ${quoted(clipToBudget(topicText(root), 60))} (${idText(rootId)})]` : "";
+    return [`${first}${where}${inFrame(root.element as unknown as RawElement)}`, ...hidden];
+  };
+  const focusedLines = (element: RawElement) => {
+    const rootId = rootOfNode.get(element.id);
+    if (rootId) return topicWithContext(trees.get(rootId)!.nodes.get(element.id)!);
+    return [`${formatWhiteboardElement(element, labels(element.id), sectionOf(element) === null)}${inFrame(element)}`];
+  };
 
   // 選んだ矢印・線が指す先の要素も添え、ラベルのない矢印でも両端の意味が分かるようにする。
+  // 「Selected」に目次や節として既に出した思考マップの節は、接続先として重ねて出さない。
+  const shownNodeIds = new Set<string>([
+    ...selectedTrees.flatMap((tree) => [...tree.nodes.keys()]),
+    ...selectedTopics.map((node) => node.id),
+  ]);
   const endpointIds = new Set<string>();
   for (const element of selectedElements) {
     if (element.type !== "arrow" && element.type !== "line") continue;
@@ -407,61 +669,43 @@ export function readWhiteboard(page: AdapterPage, budget: number): string {
       if (!target) continue;
       const canonical = boundContainerOf.get(target) ?? target;
       const resolved = liveById.get(canonical);
-      if (resolved && resolved.type !== "frame" && !selectedIds.has(resolved.id)) {
-        endpointIds.add(resolved.id);
-      }
+      if (resolved && resolved.type !== "frame" && !selectedIds.has(resolved.id) && !shownNodeIds.has(resolved.id)) endpointIds.add(resolved.id);
     }
   }
-  const endpointElements: RawElement[] = [];
-  for (const element of live) {
-    if (endpointIds.has(element.id)) endpointElements.push(element);
-  }
-
-  const formatFocusedLines = (element: RawElement) => {
-    const [base, ...hidden] = whiteboardElementLines(element, boundTextByContainer.get(element.id) ?? []);
-    const frameId = typeof element.frameId === "string" ? element.frameId : null;
-    const frame = frameId ? frameById.get(frameId) : undefined;
-    return [frame ? `${base} [in frame: ${frameNameOf(frame)} (${frame.id})]` : base, ...hidden];
-  };
+  const endpointElements = live.filter((element) => endpointIds.has(element.id));
 
   const emittedIds = new Set<string>([...selectedIds, ...endpointIds]);
-  const emittedEmptyFrameIds = new Set<string>(selectedEmptyFrames.map((frame) => frame.id));
   const prioritized: WhiteboardSection[] = [
     {
       heading: "## Selected",
       isFrame: false,
       lines: [
-        ...selectedElements.flatMap(formatFocusedLines),
-        ...selectedEmptyFrames.map((frame) => `- frame (id: ${frame.id}): "${frameNameOf(frame)}" (empty)`),
+        ...selectedElements.flatMap(focusedLines),
+        ...selectedTrees.flatMap((tree) => {
+          const lines = outlineLines(tree, sectionOf(tree.root.element as unknown as RawElement) === null);
+          lines[0] += inFrame(tree.root.element as unknown as RawElement);
+          return lines;
+        }),
+        ...selectedTopics.flatMap(topicWithContext),
+        ...selectedEmptyFrames.map((frame) => `- frame (id: ${idText(frame.id)}): ${frameLabel(frameNameOf(frame))} (empty)`),
       ],
     },
   ];
   if (endpointElements.length) {
-    prioritized.push({
-      heading: "## Connected to selected",
-      isFrame: false,
-      lines: endpointElements.flatMap(formatFocusedLines),
-    });
+    prioritized.push({ heading: "## Connected to selected", isFrame: false, lines: endpointElements.flatMap(focusedLines) });
   }
-  for (const frame of frames) {
-    if (emittedEmptyFrameIds.has(frame.id)) continue;
-    const remainingChildren = (frameChildren.get(frame.id) ?? []).filter((child) => !emittedIds.has(child.id));
-    if (!remainingChildren.length && (frameChildren.get(frame.id) ?? []).length > 0) continue;
-    prioritized.push({
-      heading: `## Frame: ${frameNameOf(frame)} (id: ${frame.id})`,
-      isFrame: true,
-      frame: { id: frame.id, name: frameNameOf(frame) },
-      lines: remainingChildren.flatMap((child) => whiteboardElementLines(child, boundTextByContainer.get(child.id) ?? [])),
-    });
+  const emptyShown = new Set(selectedEmptyFrames.map((frame) => frame.id));
+  const shownTrees = new Set(selectedTrees.map((tree) => tree.root.id));
+  for (const frame of orderedFrames) {
+    if (emptyShown.has(frame.id)) continue;
+    const lines = sectionLines(frame.id, emittedIds, shownTrees);
+    const hadContent = (members.get(frame.id) ?? []).length > 0 || (treesIn.get(frame.id) ?? []).length > 0;
+    if (!lines.length && hadContent) continue;
+    prioritized.push(frameSection(frame, lines));
   }
-  const remainingUnframed = unframed.filter((element) => !emittedIds.has(element.id));
+  const remainingUnframed = sectionLines(null, emittedIds, shownTrees);
   if (remainingUnframed.length) {
-    prioritized.push({
-      heading: "## Unframed",
-      isFrame: false,
-      unframed: true,
-      lines: remainingUnframed.flatMap((element) => whiteboardElementLines(element, boundTextByContainer.get(element.id) ?? [])),
-    });
+    prioritized.push({ heading: "## Unframed", isFrame: false, unframed: true, lines: remainingUnframed });
   }
 
   return renderWhiteboardSections(prioritized, budget).text;

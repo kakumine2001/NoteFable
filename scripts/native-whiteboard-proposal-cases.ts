@@ -19,12 +19,16 @@ const change = (op: ProposalOp, target: ProposalTarget | undefined, values: { be
 // 48 文字で切る名前（サロゲートペアをまたがない位置と、全角の空白をまとめる場合）。
 const LONG = `${"x".repeat(45)}　  end of a long label that keeps going`;
 const LONG_NAME = `${`${"x".repeat(45)} end of a long label that keeps going`.slice(0, 47)}…`;
+// 切る位置に絵文字がかかるときは、絵文字の前で切る（半分の絵文字を残さない）。
+const EMOJI_CUT = `${"x".repeat(46)}😀 and more words after the cut`;
+const EMOJI_CUT_NAME = `${"x".repeat(46)}…`;
 
 const CHANGES: ProposalChange[] = [
   change("add", one("Interview users"), { after: "stickynote: Interview users" }),
   change("add", one("rectangle"), { after: "rectangle: (empty)" }),
   change("add", one("(empty)"), { after: "text: (empty)" }),
   change("add", one(LONG_NAME), { after: `stickynote: ${LONG}` }),
+  change("add", one(EMOJI_CUT_NAME), { after: `text: ${EMOJI_CUT}` }),
   change("add", one("Line one two"), { after: "ellipse: Line one\ntwo" }),
   change("add", one("Next"), { after: 'Frame "Next" (2 elements)' }),
   change("add", one("Next"), { after: 'Frame "Next" (1 element)' }),
@@ -47,6 +51,13 @@ const CHANGES: ProposalChange[] = [
   change("update", one("rectangle"), { before: "Old", after: "(empty)" }),
   change("update", one("color: red"), { after: "color: red" }),
   change("update", one("ellipse"), { after: "color: #D0EBFF" }),
+  change("update", one("ellipse"), { after: "color: #abc" }),
+  change("update", one("ellipse"), { after: "color: #11223380" }),
+  change("update", one("ellipse"), { after: "color: #112233AA · style: dashed" }),
+  change("update", one("Hello"), { before: "Old", after: "Hello · color: #11223380" }),
+  // 4 桁・9 桁の色番号は編集ツールが受けないので、色設定として扱わない。
+  change("update", one("Goal"), { after: "color: #1234" }),
+  change("update", one("Goal"), { after: "color: #123456789" }),
   change("update", one("ellipse"), { after: "color:  Grey  " }),
   change("update", one("ellipse"), { after: "color: " }),
   change("update", one("Goal"), { after: "color: chartreuse" }),
@@ -58,6 +69,7 @@ const CHANGES: ProposalChange[] = [
   change("update", one(LONG_NAME), { before: "Old", after: `${LONG} · color: red · style: dashed · size: large` }),
   change("update", one(LONG_NAME), { before: "Old", after: `${LONG} · size: small` }),
   change("update", one(LONG_NAME), { before: "Old", after: LONG }),
+  change("update", one(EMOJI_CUT_NAME), { before: "Old", after: `${EMOJI_CUT} · size: small` }),
   change("move", one("diamond"), { after: 'Move into frame "Plan"' }),
   change("move", one(undefined, 3), { after: 'Move into frame "A "quoted" name"' }),
   change("move", one("Ship"), { after: "Remove from frame" }),

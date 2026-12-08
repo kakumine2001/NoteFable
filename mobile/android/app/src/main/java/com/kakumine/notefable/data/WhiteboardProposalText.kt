@@ -36,7 +36,7 @@ object WhiteboardProposalText {
     private val sizeSegment = Regex("""size: (small|medium|large|xl)""")
     private val styleSegment = Regex("""style: (solid|dashed|dotted)""")
     private val colorSegment = Regex("""color: ([^\n\r  ]*)""")
-    private val hexColor = Regex("""#(?:[0-9a-f]{3}|[0-9a-f]{6})""")
+    private val hexColor = Regex("""#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})""")
     private val groupText = Regex("""(Group|Ungroup) ([0-9]+) elements?""")
     private val moveText = Regex("""Move into frame "([\s\S]*)"""")
     private val arrangeText = Regex("""Arrange ([0-9]+) elements? in (row|column|grid|cluster)(?: inside frame "([\s\S]*)")?""")
@@ -49,11 +49,12 @@ object WhiteboardProposalText {
     // 用户起名 "Frame" 的框（或文字是 "Frame" 的元素）和没有名字的框也分不清，一样翻译。
     private fun typeName(name: String, t: SystemTextTranslator) = elementTypes[name]?.let { t.t(it) } ?: name
 
-    // 和服务端 shortLabel 一样（并成一行，最多 48 个 UTF-16 单位）。
+    // 和服务端 shortLabel 一样（并成一行，最多 48 个 UTF-16 单位；不在表情符号中间切开）。
     private fun shortLabel(text: String, fallback: String): String {
         val oneLine = jsSpaces.replace(text, " ").trim(' ')
         if (oneLine.isEmpty()) return fallback
-        return if (oneLine.length > 48) oneLine.substring(0, 47) + "…" else oneLine
+        if (oneLine.length <= 48) return oneLine
+        return oneLine.substring(0, if (oneLine[46].isHighSurrogate()) 46 else 47) + "…"
     }
 
     private fun counted(count: String, one: String, many: String, t: SystemTextTranslator, vars: Map<String, String> = emptyMap()) =

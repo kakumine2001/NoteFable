@@ -183,7 +183,7 @@ describe("page tools", () => {
     expect(board.content).toContain("kind: whiteboard");
     expect(board.content).toContain("This page is a whiteboard, not a note.");
     expect(board.content).toContain("propose_whiteboard_edit");
-    expect(board.content).toContain("## Frame: Roadmap (id: f1)");
+    expect(board.content).toContain('## Frame: "Roadmap" (id: f1)');
     expect(board.content).toContain('- rectangle (id: e1): "Goal"');
     expect(board.content).not.toContain("(id: t1)");
     expect(board.content).toContain("- arrow (id: a1): e1 -> e2");
