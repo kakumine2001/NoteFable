@@ -227,10 +227,11 @@ function validateSectionText(raw: string | null): string | null {
 
 // 本文中の区切り線・目次と、自分のファイル（note-files）でない画像は取り除き（子は残す）、H1 は小見出しに落として 1 枚分の意図しない分割を防ぐ。
 // 自分のファイルの画像は、チャットの画像（![説明](attachment:ID)）を写したもの（slides-adapter.ts が URL に置き換える）。
-function sanitizeBodyBlocks(blocks: Block[]): NoteRawBlock[] {
+// 入れ子になった画像は note-to-deck.ts では画像要素にならないので、最上位の画像ブロックだけを残す。
+function sanitizeBodyBlocks(blocks: Block[], topLevel = true): NoteRawBlock[] {
   return blocks.flatMap((block) => {
-    const children = sanitizeBodyBlocks(block.children);
-    if (block.type === "image" && safeImageSrc(block.props.url)) return [{ ...block, children: [] }, ...children];
+    const children = sanitizeBodyBlocks(block.children, false);
+    if (topLevel && block.type === "image" && safeImageSrc(block.props.url)) return [{ ...block, children: [] }, ...children];
     if (block.type === "image" || block.type === "divider" || block.type === "tableOfContents") return children;
     const props = block.type === "heading" && block.props.level === 1 ? { ...block.props, level: 3 } : block.props;
     return [{ ...block, props, children }];
@@ -239,7 +240,8 @@ function sanitizeBodyBlocks(blocks: Block[]): NoteRawBlock[] {
 
 // 1 行まるごとの自分のファイルの画像（コードの囲みの外）。prepareNoteMarkdown は画像をリンクにするか落とすので、先に印に置き換えて守る。
 // URL は直接取り出す（説明に「(」があっても URL を取り違えない。URL の括弧は noteFileUrl が %28/%29 にしている）。
-const NOTE_IMAGE_LINE = /^[ \t]*(!\[[^\]\n]*\]\((\/api\/pages\/files\?[^\s)]*)\))[ \t]*$/;
+// 前後の空白は ATTACHMENT_IMAGE_LINE・markdownToBlocks の trim() とそろえる（改行以外の空白文字）。
+const NOTE_IMAGE_LINE = /^[^\S\r\n]*(!\[[^\]\n]*\]\((\/api\/pages\/files\?[^\s)]*)\))[^\S\r\n]*$/;
 
 // スライドの本文の読み方（作成・更新の本文と、チャットの画像の参照探しで同じ）。箇条書きの行で開く囲み（- ```）も囲みと読む
 // （ai-prompt.ts の openFence と同じ）。
@@ -294,32 +296,30 @@ function readSlideBody(body: string): { blocks: Block[]; mark: string; candidate
     },
   }));
   if (!candidates.length) return { blocks, mark, candidates, leadingNewlines };
-  const markPlaced = (list: readonly Block[]) => {
-    for (const block of list) {
-      const index = slideImageMarkIndex(block, mark);
-      if (index !== null && index < candidates.length) candidates[index].placed = true;
-      markPlaced(block.children);
-    }
-  };
-  markPlaced(blocks);
+  // 印は字下げ無しで書き出すため、独立した画像として置かれるのは最上位のブロックだけ。
+  // displayMath が字下げを戻したなどで子ブロックに潜った印は置かず、下の unmark で元の文字へ戻す。
+  for (const block of blocks) {
+    const index = slideImageMarkIndex(block, mark);
+    if (index !== null && index < candidates.length) candidates[index].placed = true;
+  }
   return { blocks, mark, candidates, leadingNewlines };
 }
 
-// スライドの本文 Markdown をブロックにする。画像は独立した段落として残る自分のファイルの画像の行だけを残し、ほかの画像は落とす。
+// スライドの本文 Markdown をブロックにする。画像は最上位の独立した段落として残る自分のファイルの画像の行だけを残し、ほかの画像は落とす。
 function parseBodyMarkdown(body: string): NoteRawBlock[] {
   const { blocks, mark, candidates } = readSlideBody(body);
   if (!candidates.length) return sanitizeBodyBlocks(blocks);
-  const restore = (list: Block[]): Block[] => list.flatMap((block) => {
+  const restored = blocks.flatMap((block) => {
     const index = slideImageMarkIndex(block, mark);
     const candidate = index !== null ? candidates[index] : undefined;
     if (candidate) {
       // 印の行の下に字下げした行は印の子になるので、画像の後ろ（未解決の添付参照ならそのまま同じ位置）に残す。
       const image = candidate.kind === "file" ? markdownToBlocks(candidate.trimmed).filter((parsed) => parsed.type === "image") : [];
-      return [...image, ...restore(block.children)];
+      return [...image, ...block.children];
     }
-    return [{ ...block, children: restore(block.children) }];
+    return [block];
   });
-  // 1 つの段落として残らなかった印（複数行の $$ の数式の中など）は、元の画像の行の文字に戻す（内部の印を見せない）。
+  // 最上位の 1 段落として残らなかった印（複数行の $$ の数式の中や、子ブロックに潜った印）は、元の画像の行の文字に戻す（内部の印を見せない）。
   const leftover = new RegExp(`${mark}(\\d+)X`, "g");
   const unmark = (value: unknown): unknown => {
     if (typeof value === "string") return value.includes(mark) ? value.replace(leftover, (whole, n: string) => candidates[Number(n)]?.trimmed ?? whole) : value;
@@ -327,7 +327,7 @@ function parseBodyMarkdown(body: string): NoteRawBlock[] {
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, unmark(entry)]));
     return value;
   };
-  return sanitizeBodyBlocks(unmark(restore(blocks)) as Block[]);
+  return sanitizeBodyBlocks(unmark(restored) as Block[]);
 }
 
 // チャットの画像（![説明](attachment:ID)）を写す slides-adapter.ts が参照を探す行：

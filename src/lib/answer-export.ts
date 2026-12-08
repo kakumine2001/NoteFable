@@ -462,10 +462,21 @@ function prepareMarkdown(markdown: string, { dropImages = false, listFences = fa
   const opensFence = (line: string) => Boolean(openFence(line) || (listFences && openListFence(line)));
   const out: string[] = [];
   let prose: string[] = [];
+  // proseLine が行を書き換えた（字下げを外した等）ときだけ、prepareMath のリスト・字下げ判定に渡す元の行も並べて持つ。
+  let proseSource: string[] | null = null;
+  const pushProse = (emitted: string, source = emitted) => {
+    if (emitted !== source && !proseSource) proseSource = [...prose];
+    prose.push(emitted);
+    if (proseSource) proseSource.push(source);
+  };
   const flushProse = () => {
     if (!prose.length) return;
-    const prepared = prepareMath(prose.join("\n"), { doubleBeforeDigit: true }).text.split("\n");
+    const prepared = prepareMath(
+      prose.join("\n"),
+      proseSource ? { doubleBeforeDigit: true, trackLines: proseSource } : { doubleBeforeDigit: true },
+    ).text.split("\n");
     prose = [];
+    proseSource = null;
     for (let i = 0; i < prepared.length; i++) {
       const line = prepared[i];
       // 「$$ だけの行」または引用内の「> $$」で囲まれたブロックの数式は、そのまま通す（空行やコード囲みで打ち切る）。
@@ -523,7 +534,7 @@ function prepareMarkdown(markdown: string, { dropImages = false, listFences = fa
     if (listFence) {
       const item = listFence.indent.trimEnd();
       trackList(item);
-      prose.push(item);
+      pushProse(item);
       flushProse();
       const body: string[] = [];
       while (++index < rawLines.length && !closesFence(rawLines[index], listFence)) body.push(rawLines[index]);
@@ -560,7 +571,7 @@ function prepareMarkdown(markdown: string, { dropImages = false, listFences = fa
     }
     trackList(line);
     afterBreak = line.trim() === "";
-    prose.push(proseLine ? proseLine(line, index) : line);
+    pushProse(proseLine ? proseLine(line, index) : line, line);
   }
   flushProse();
   return out.join("\n");

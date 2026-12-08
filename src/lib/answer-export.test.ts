@@ -566,4 +566,30 @@ describe("answerToNoteContent", () => {
     expect(kept.blocks[0].type).toBe("paragraph");
     expect(inline(kept.blocks[0])[0]).toMatchObject({ type: "link", href: "https://example.com/a.png" });
   });
+
+  it("preserves prepareMath list tracking when proseLine removes indentation without changing non-hook callers", () => {
+    // proseLine が字下げを外しても、後続の 4 スペース／タブ字下げの数式は元の字下げどおりリスト内として読む。
+    const withHook = prepareNoteMarkdown("- item\n  ![Chart](attachment:att1)\n\n    \\(a+b\\)", {
+      dropImages: true,
+      listFences: true,
+      proseLine: (line) => (line.includes("attachment:") ? "MARK0X" : line),
+    });
+    expect(withHook).toContain("    $a+b$");
+
+    const withHookDisplay = prepareNoteMarkdown("- item\n  ![Chart](attachment:att1)\n\n    \\[\n    x = 1\n    \\]", {
+      dropImages: true,
+      listFences: true,
+      proseLine: (line) => (line.includes("attachment:") ? "MARK0X" : line),
+    });
+    expect(withHookDisplay).toContain("    $$\n    x = 1\n    $$");
+
+    // proseLine を使わない呼び出し（ノート保存・取り込み・ウィザード等）の出力は変わらない。
+    for (const md of [
+      "- item\n```js\nconst a = 1;\n```\n    \\(x + 1\\)",
+      "- item\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n    \\(x + 1\\)",
+      "| A | B |\n| --- | --- |\n| 1 | 2 |\n    \\(x + 1\\)",
+    ]) {
+      expect(prepareNoteMarkdown(md), md).not.toContain("$x + 1$");
+    }
+  });
 });

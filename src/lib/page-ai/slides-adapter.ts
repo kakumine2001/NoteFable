@@ -191,13 +191,14 @@ function asObject(value: unknown): Record<string, unknown> {
 }
 
 // 本文の「![説明](attachment:ID)」（チャットの画像）をノート用のファイルに写して、その URL の行に置き換えた入力を作る。
-// 写したファイルは提案と一緒に返し（保存できなければ枠組みが消す）、提案を作れなかったときはここで消す（容量を占めたままにしない）。
+// 写したファイルのうち最終のデッキに残ったものだけを提案と一緒に返し（保存できなければ枠組みが消す）、
+// 使われずに終わったファイルや提案を作れなかったときのファイルはここで消す（容量を占めたままにしない）。
 async function withSlideAttachments<T extends object>(
   ctx: AdapterContext,
   label: string,
   entries: unknown,
   keys: readonly string[],
-  work: (resolved: unknown) => T,
+  work: (resolved: unknown) => { draft: T; filePaths: readonly string[] },
 ): Promise<T & { copiedFiles?: string[] }> {
   // 参照は、本文を読む parseBodyMarkdown（slides/ai-edit.ts）が画像として置く行からだけ探す。
   const resolver = createAttachmentResolver(ctx.userId, ctx.sessionId, ctx.excludeMessageIds, slideBodyImageLines);
@@ -217,12 +218,21 @@ async function withSlideAttachments<T extends object>(
         : []));
       if (slots.length) {
         const markdowns = await resolver(slots.map((slot) => slot.cleaned));
-        slots.forEach((slot, index) => { slot.entry[slot.key] = markdowns[index]; });
+        // 実際に参照を置き換えた欄だけを書き戻す（参照が無かった欄の元の前後空白や改行を変えない）。
+        slots.forEach((slot, index) => {
+          if (markdowns[index] !== slot.cleaned) slot.entry[slot.key] = markdowns[index];
+        });
       }
       resolved = copies;
     }
-    const draft = work(resolved);
-    return resolver.copied.length ? { ...draft, copiedFiles: [...resolver.copied] } : draft;
+    const { draft, filePaths } = work(resolved);
+    if (!resolver.copied.length) return draft;
+    const used = new Set(filePaths);
+    const kept: string[] = [];
+    const unused: string[] = [];
+    for (const path of resolver.copied) (used.has(path) ? kept : unused).push(path);
+    if (unused.length) await discardStoredFiles(unused);
+    return kept.length ? { ...draft, copiedFiles: kept } : draft;
   } catch (error) {
     await discardStoredFiles(resolver.copied);
     if (error instanceof PageEditError) throw new AdapterError(error.message, label, { code: "attachment" });
@@ -263,12 +273,15 @@ export const slidesAdapter: PageAdapter = {
           assertCanvasFilesOwner(checked, ctx.userId);
           const renamed = checked.title !== page.title;
           return {
-            ...(renamed ? { title: { before: page.title, after: checked.title } } : {}),
-            changes: result.changes,
-            focusIds: result.focusIds,
-            proposed: { title: checked.title, data: checked.data },
-            unchanged: result.unchanged && !renamed,
-            summary: result.summary,
+            draft: {
+              ...(renamed ? { title: { before: page.title, after: checked.title } } : {}),
+              changes: result.changes,
+              focusIds: result.focusIds,
+              proposed: { title: checked.title, data: checked.data },
+              unchanged: result.unchanged && !renamed,
+              summary: result.summary,
+            },
+            filePaths: checked.filePaths,
           };
         } catch (error) {
           if (error instanceof SlidesEditError || error instanceof NoteValidationError) {
@@ -320,17 +333,20 @@ export const slidesAdapter: PageAdapter = {
           assertCanvasFilesOwner(checked, ctx.userId);
           const pendingImages = pendingSlideImageTasks(built.deck).length;
           return {
-            title: checked.title,
-            icon: checked.icon,
-            content: built.content,
-            parentId,
-            changes: built.changes,
-            focusIds: built.focusIds,
-            proposed: { title: checked.title, icon: checked.icon, data: checked.data },
-            summary: {
-              slides: built.deck.slides.length,
-              ...(pendingImages ? { warnings: [`${pendingImages} image${pendingImages === 1 ? " is" : "s are"} queued to generate. They are created only after the user applies the proposal and taps Resume in the editor's banner (it uses their image allowance), so say so instead of saying the images exist.`] } : {}),
+            draft: {
+              title: checked.title,
+              icon: checked.icon,
+              content: built.content,
+              parentId,
+              changes: built.changes,
+              focusIds: built.focusIds,
+              proposed: { title: checked.title, icon: checked.icon, data: checked.data },
+              summary: {
+                slides: built.deck.slides.length,
+                ...(pendingImages ? { warnings: [`${pendingImages} image${pendingImages === 1 ? " is" : "s are"} queued to generate. They are created only after the user applies the proposal and taps Resume in the editor's banner (it uses their image allowance), so say so instead of saying the images exist.`] } : {}),
+              },
             },
+            filePaths: checked.filePaths,
           };
         } catch (error) {
           if (error instanceof SlidesEditError || error instanceof NoteValidationError) {

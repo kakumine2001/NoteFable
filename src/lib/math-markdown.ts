@@ -100,10 +100,16 @@ const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const INDENTED = /^(?: {4,}| {0,3}\t)\s*\S/;
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
 
-export function prepareMath(markdown: string, options?: { doubleBeforeDigit?: boolean; inlineOnly?: boolean }): PreparedMath {
+export function prepareMath(
+  markdown: string,
+  options?: { doubleBeforeDigit?: boolean; inlineOnly?: boolean; trackLines?: readonly string[] },
+): PreparedMath {
   if (!/\$|\\\(|\\\[|^ {0,3}(?:`{3,}|~{3,})\s*math\b/m.test(markdown)) return { text: markdown, hasMath: false };
   const doubleBeforeDigit = options?.doubleBeforeDigit === true;
   const inlineOnly = options?.inlineOnly === true;
+  const lines = markdown.split("\n");
+  // proseLine で字下げを外した行でも、リストの継続や字下げコードの判定は元の行の字下げで行う（answer-export.ts）。
+  const trackLines = options?.trackLines && options.trackLines.length === lines.length ? options.trackLines : null;
   const found = { math: false };
   const output: string[] = [];
   let pending: string[] = [];
@@ -116,27 +122,29 @@ export function prepareMath(markdown: string, options?: { doubleBeforeDigit?: bo
   let afterBreak = true;
   let inList = false;
   let indentedCode = false;
-  for (const line of markdown.split("\n")) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const track = trackLines ? trackLines[i] : line;
     if (fence) {
       output.push(line);
-      const closing = line.trim();
+      const closing = track.trim();
       if (closing.length >= fence.length && [...closing].every((char) => char === fence!.char)) {
         fence = null;
         afterBreak = true;
       }
       continue;
     }
-    const blank = line.trim() === "";
+    const blank = track.trim() === "";
     if (indentedCode) {
       // 空行をはさんでも、字下げが続くかぎりコード。
-      if (blank || INDENTED.test(line)) {
+      if (blank || INDENTED.test(track)) {
         output.push(line);
         continue;
       }
       indentedCode = false;
       afterBreak = true;
     }
-    const open = FENCE_OPEN.exec(line);
+    const open = FENCE_OPEN.exec(track);
     if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
       flush();
       fence = { char: open[1][0], length: open[1].length };
@@ -145,14 +153,14 @@ export function prepareMath(markdown: string, options?: { doubleBeforeDigit?: bo
       output.push(line);
       continue;
     }
-    if (afterBreak && !inList && INDENTED.test(line)) {
+    if (afterBreak && !inList && INDENTED.test(track)) {
       flush();
       indentedCode = true;
       output.push(line);
       continue;
     }
-    if (LIST_ITEM.test(line)) inList = true;
-    else if (/^ ?\S/.test(line)) inList = false;
+    if (LIST_ITEM.test(track)) inList = true;
+    else if (/^ ?\S/.test(track)) inList = false;
     afterBreak = blank;
     pending.push(line);
   }

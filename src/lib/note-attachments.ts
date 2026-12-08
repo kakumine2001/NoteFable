@@ -30,7 +30,7 @@ export async function listChatAttachments(userId: string, sessionId: string, exc
     : { id: row.id, filename: row.filename, mimeType: row.mimeType, size: row.size, canInsertIntoNote: false, kind: "file", note: "Only its text was kept, so it cannot be placed in a note as a file. Read its text with read_file using this id, and use the text in a note if needed." });
 }
 
-type Reference = { line: number; indent: string; caption: string; id: string };
+type Reference = { line: number; indent: string; caption: string; id: string; trail: string };
 
 // markdown の行のうち、読む側が画像の参照を画像として読む行の番号。参照はこの行からだけ探す
 // （置かれる参照を落とさず、コードや数式ブロックの中などの参照は写さない）。
@@ -57,7 +57,7 @@ function findReferences(lines: string[], imageReferenceLines: ImageReferenceLine
   const allowed = imageReferenceLines(lines);
   lines.forEach((line, index) => {
     const match = allowed.has(index) ? ATTACHMENT_IMAGE_LINE.exec(line) : null;
-    if (match) found.push({ line: index, indent: match[1], caption: match[2], id: match[3] });
+    if (match) found.push({ line: index, indent: match[1], caption: match[2], id: match[3], trail: match[4] });
   });
   return found;
 }
@@ -134,7 +134,7 @@ export function createAttachmentResolver(userId: string, sessionId: string, excl
     }
 
     return split.map((lines, index) => {
-      for (const reference of references[index]) lines[reference.line] = `${reference.indent}![${reference.caption}](${urls.get(reference.id)})`;
+      for (const reference of references[index]) lines[reference.line] = `${reference.indent}![${reference.caption}](${urls.get(reference.id)})${reference.trail}`;
       return references[index].length ? lines.join("\n") : markdowns[index];
     });
   };

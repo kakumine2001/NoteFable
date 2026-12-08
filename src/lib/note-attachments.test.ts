@@ -197,4 +197,36 @@ describe("chat attachments in the note tools", () => {
     expect(result).toMatchObject({ isError: true, content: expect.stringContaining("not yours") });
     expect(mocks.createProposal).not.toHaveBeenCalled();
   });
+
+  it("places chat images wrapped in NBSP, full-width space or other non-linebreak whitespace and preserves the surrounding whitespace", async () => {
+    const { createAttachmentResolver } = await import("./note-attachments");
+    const spaces = ["\u00A0", "\u3000", "\uFEFF", "\u2028"];
+    for (const sp of spaces) {
+      const variants = [
+        `${sp}![Chart](attachment:att1)\nAfter`,
+        `![Chart](attachment:att1)${sp}\nAfter`,
+        `Intro\n${sp}![Chart](attachment:att1)\nAfter`,
+        `Intro\n![Chart](attachment:att1)${sp}\nAfter`,
+        `Intro\n${sp}![Chart](attachment:att1)${sp}\nAfter`,
+        `Intro\n${sp}![Chart](attachment:att1)`,
+        `Intro\n![Chart](attachment:att1)${sp}`,
+      ];
+      for (const markdown of variants) {
+        mocks.write.mockClear();
+        const result = await runPageTool("propose_note_create", { title: "t", markdown, icon: null }, ctx);
+        expect(result.isError, JSON.stringify(markdown)).toBeUndefined();
+        expect(mocks.write, JSON.stringify(markdown)).toHaveBeenCalledTimes(1);
+        const blocks = proposedBlocks();
+        const imgs = blocks.filter((b) => b.type === "image");
+        expect(imgs, JSON.stringify(markdown)).toHaveLength(1);
+        expect(imgs[0].props.caption, JSON.stringify(markdown)).toBe("Chart");
+      }
+    }
+
+    // 書き換え後の行は元の前後の空白を保つ。
+    mocks.write.mockClear();
+    const resolver = createAttachmentResolver("mine", "s1");
+    const [rewritten] = await resolver(["Intro\n\u3000![Chart](attachment:att1)\u00A0\nAfter"]);
+    expect(rewritten).toMatch(/^Intro\n\u3000!\[Chart\]\(\/api\/pages\/files\?[^\s)]*\)\u00A0\nAfter$/);
+  });
 });

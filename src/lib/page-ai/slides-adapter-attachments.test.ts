@@ -7,10 +7,15 @@ vi.mock("@/lib/stored-files", () => ({
   storeFile: async (_owner: unknown, file: { path: string; buffer: Buffer; mimeType: string }) => { await mocks.write(file.path); return file.path; },
   discardStoredFiles: mocks.discard,
 }));
+import { validateCanvasPage } from "@/lib/canvas-document";
+import { ATTACHMENT_IMAGE_LINE } from "@/lib/note-attachment-reference";
+import { noteFileUrl, parseNoteFileUrl } from "@/lib/note-file-keys";
 import { AdapterError, type AdapterPage } from "@/lib/page-ai/adapter";
 import { slidesAdapter } from "@/lib/page-ai/slides-adapter";
+import { slideBodyImageLines } from "@/lib/slides/ai-edit";
 import { createSlide } from "@/lib/slides/layouts";
-import { DECK_FORMAT, normalizeDeck, type Deck } from "@/lib/slides/model";
+import { DECK_FORMAT, DEFAULT_TEXT_STYLE, normalizeDeck, type Deck, type Slide, type TextElement } from "@/lib/slides/model";
+import { richDocFromText } from "@/lib/slides/rich-text";
 
 // スライドの本文に書いたチャットの画像（![説明](attachment:ID)）を、ノート用のファイルに写してスライドに置く。
 const ctx = { userId: "mine", sessionId: "s1", excludeMessageIds: [] };
@@ -29,6 +34,40 @@ function deckPage(): AdapterPage {
 }
 
 const images = (deck: unknown) => ((deck as Deck).slides ?? []).flatMap((slide) => slide.elements).filter((el) => el.type === "image");
+const nonImageJson = (deck: unknown) => JSON.stringify(((deck as Deck).slides ?? []).flatMap((slide) => slide.elements).filter((el) => el.type !== "image"));
+
+function pageWithSlides(slides: Slide[]): AdapterPage {
+  const deck: Deck = normalizeDeck({ format: DECK_FORMAT, theme: { id: "simple", mode: "light" }, slides });
+  return { id: "p1", kind: "slides", title: "Deck", icon: null, version: 1, updatedAt: new Date("2026-12-01T00:00:00Z"), data: deck, locked: false } as unknown as AdapterPage;
+}
+
+// コピーしたファイル集合・スライド上の画像要素の src パス集合・validateCanvasPage の filePaths 集合が一致し、
+// 内部マークやコピー URL の本文漏れが無いことを確かめる。
+function assertSlideImageInvariant(
+  draft: { proposed: { title: string; data?: unknown }; copiedFiles?: string[] },
+  label: string,
+  { allowOwnFileUrls = false }: { allowOwnFileUrls?: boolean } = {},
+) {
+  const deck = draft.proposed.data as Deck;
+  const placedPaths = images(deck)
+    .filter((el) => el.src)
+    .map((el) => {
+      const parsed = parseNoteFileUrl(el.src);
+      expect(parsed && parsed !== "empty", label).toBe(true);
+      return parsed && parsed !== "empty" ? parsed.path : "";
+    });
+  const checked = validateCanvasPage("slides", { title: draft.proposed.title, icon: null, data: deck });
+  const placedSet = new Set(placedPaths);
+  const checkedSet = new Set(checked.filePaths);
+  expect([...placedSet].sort(), label).toEqual([...checkedSet].sort());
+  if (!allowOwnFileUrls) {
+    const copiedSet = new Set(draft.copiedFiles ?? []);
+    expect([...copiedSet].sort(), label).toEqual([...placedSet].sort());
+    expect(nonImageJson(deck), label).not.toContain("/api/pages/files");
+  }
+  expect(JSON.stringify(deck), label).not.toContain("NFSLIDEIMAGE");
+  return { placedPaths, checked };
+}
 
 describe("slides tools: chat images", () => {
   beforeEach(() => {
@@ -334,7 +373,404 @@ describe("slides tools: chat images", () => {
     }
   });
 
-  it("keeps copied files equal to placed images across randomized Markdown bodies", async () => {
+  it("does not copy or place marks nested under containers via displayMath across slide operations", async () => {
+    mocks.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      /^att\d+$/.test(where.id) ? { filename: `${where.id}.png`, size: 1000, imageStoragePath: `images/2026/12/01/${where.id}.png` } : null);
+
+    // 箇条書き・番号リスト・チェックリスト・引用・コールアウト・トグル・段落の下で \[ … \] が壊れて入れ子に潜った印は、
+    // 画像として置かずコピーもしない（元の文字として残す）。
+    const containers = ["- item", "1. item", "- [ ] todo", "> quote", "> [!💡] tip", "▸ toggle", "Intro"];
+    const patterns = [
+      "  ![Chart](attachment:att1)\n  $$x",
+      "  a = 1\n  $$\n  ![Chart](attachment:att1)",
+    ];
+    for (const container of containers) {
+      for (const inner of patterns) {
+        const body = `${container}\n  \\[\n${inner}\n  \\]`;
+        mocks.write.mockClear();
+        mocks.findFirst.mockClear();
+        const edited = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+          noteId: "p1", version: 1, title: null,
+          operations: [{ ...NULL_OP, op: "add_slide", title: "Nested", body }],
+        });
+        assertSlideImageInvariant(edited, `add_slide ${body}`);
+        expect(edited.copiedFiles, body).toBeUndefined();
+        expect(mocks.write, body).not.toHaveBeenCalled();
+        expect(mocks.findFirst, body).not.toHaveBeenCalled();
+        expect(images(edited.proposed.data), body).toHaveLength(0);
+        const saved = JSON.stringify(edited.proposed.data);
+        expect(saved, body).not.toContain("[Image:");
+        expect(saved, body).toContain("![Chart](attachment:att1)");
+
+        mocks.write.mockClear();
+        mocks.findFirst.mockClear();
+        const created = await slidesAdapter.create!.propose(ctx, {
+          title: "Deck", icon: null, parentId: null, theme: { themeId: null, mode: null },
+          slides: [{ title: "Nested", body, notes: null, layout: null, section: null, imagePrompt: null }],
+        });
+        assertSlideImageInvariant(created, `create ${body}`);
+        expect(created.copiedFiles, body).toBeUndefined();
+        expect(mocks.write, body).not.toHaveBeenCalled();
+        expect(images(created.proposed.data), body).toHaveLength(0);
+        expect(JSON.stringify(created.proposed.data), body).not.toContain("[Image:");
+      }
+    }
+
+    const nestedBody = "- item\n  \\[\n  ![Chart](attachment:att1)\n  $$x\n  \\]";
+    const bulletsSlide: Slide = { ...createSlide("bullets", { title: "Main", body: "Old" }), id: "s1" };
+    const secondSlide: Slide = { ...createSlide("bullets", { title: "Two", body: "More" }), id: "s2" };
+    const bulletsPage = pageWithSlides([bulletsSlide, secondSlide]);
+    const bodyEl = bulletsSlide.elements.find((el) => el.role === "body")!;
+
+    // update_slide / set_layout（body 付き）/ split_slide（body と secondBody）/ merge_slides / update_element のすべてで一致する。
+    const opCases: { name: string; page: AdapterPage; op: Record<string, unknown> }[] = [
+      { name: "update_slide", page: bulletsPage, op: { ...NULL_OP, op: "update_slide", slideId: "s1", body: nestedBody } },
+      { name: "set_layout with body", page: bulletsPage, op: { ...NULL_OP, op: "set_layout", slideId: "s1", layout: "bullets", body: nestedBody } },
+      { name: "split_slide body", page: bulletsPage, op: { ...NULL_OP, op: "split_slide", slideId: "s1", body: nestedBody, secondTitle: "Next", secondBody: "Plain" } },
+      { name: "split_slide secondBody", page: bulletsPage, op: { ...NULL_OP, op: "split_slide", slideId: "s1", body: "Plain", secondTitle: "Next", secondBody: nestedBody } },
+      { name: "merge_slides", page: bulletsPage, op: { ...NULL_OP, op: "merge_slides", slideIds: ["s1", "s2"], body: nestedBody } },
+      { name: "update_element", page: bulletsPage, op: { ...NULL_OP, op: "update_element", slideId: "s1", elementId: bodyEl.id, body: nestedBody } },
+    ];
+    for (const { name, page, op } of opCases) {
+      mocks.write.mockClear();
+      mocks.findFirst.mockClear();
+      const draft = await slidesAdapter.edit!.propose(ctx, page, { noteId: "p1", version: 1, title: null, operations: [op] });
+      assertSlideImageInvariant(draft, name);
+      expect(draft.copiedFiles, name).toBeUndefined();
+      expect(mocks.write, name).not.toHaveBeenCalled();
+      expect(images(draft.proposed.data), name).toHaveLength(0);
+      expect(JSON.stringify(draft.proposed.data), name).not.toContain("[Image:");
+      expect(JSON.stringify(draft.proposed.data), name).toContain("![Chart](attachment:att1)");
+    }
+
+    // PowerPoint 由来の大きい自由テキスト枠に書く update_slide も、入れ子マークは文字のまま受け入れ、本物の画像行は断る。
+    const freeSlide: Slide = {
+      id: "free1",
+      layout: "blank",
+      elements: [{
+        id: "free-box", type: "text", x: 100, y: 120, w: 1720, h: 760, rotation: 0, fill: null, autoHeight: true,
+        doc: richDocFromText("Old free text"),
+        style: { ...DEFAULT_TEXT_STYLE, size: 32, color: "text", align: "left", valign: "top" },
+      }],
+    };
+    mocks.write.mockClear();
+    const freeDraft = await slidesAdapter.edit!.propose(ctx, pageWithSlides([freeSlide]), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "update_slide", slideId: "free1", body: nestedBody }],
+    });
+    assertSlideImageInvariant(freeDraft, "free text box update_slide");
+    expect(freeDraft.copiedFiles).toBeUndefined();
+    expect(mocks.write).not.toHaveBeenCalled();
+
+    // 一方で update_element に本物の最上位画像行を渡したときは従来どおり断り、コピーを破棄する。
+    mocks.write.mockClear();
+    mocks.discard.mockClear();
+    await expect(slidesAdapter.edit!.propose(ctx, bulletsPage, {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "update_element", slideId: "s1", elementId: bodyEl.id, body: "![Chart](attachment:att1)" }],
+    })).rejects.toBeInstanceOf(AdapterError);
+    expect(mocks.discard).toHaveBeenCalledWith([expect.stringMatching(/^note-files\/mine\//)]);
+
+    // 最上位の画像行の直下に壊れた入れ子 \[ … \] があるときは、最上位の 1 枚だけを写して置き、入れ子側は文字のまま残す。
+    mocks.write.mockClear();
+    const mixed = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "Mix", body: "![Top](attachment:att1)\n  \\[\n  ![Nested](attachment:att2)\n  $$x\n  \\]" }],
+    });
+    assertSlideImageInvariant(mixed, "top + nested");
+    expect(mixed.copiedFiles).toHaveLength(1);
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mixed.proposed.data)).toContain("![Nested](attachment:att2)");
+  });
+
+  it("discards copied files that do not survive in the final deck and reports only kept ones", async () => {
+    mocks.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      /^att\d+$/.test(where.id) ? { filename: `${where.id}.png`, size: 1000, imageStoragePath: `images/2026/12/01/${where.id}.png` } : null);
+
+    // 1) 追加して同じ呼び出しで削除 + 別スライドを編集（変更あり、コピーは全部未使用 → 破棄して copiedFiles なし）。
+    const placedThenDeleted = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, op: "add_slide", ref: "tmp", title: "Temp", body: "![Chart](attachment:att1)" },
+        { ...NULL_OP, op: "delete_slides", slideIds: ["tmp"] },
+        { ...NULL_OP, op: "update_slide", slideId: "cover", title: "Renamed" },
+      ],
+    });
+    assertSlideImageInvariant(placedThenDeleted, "place then delete");
+    expect(placedThenDeleted.unchanged).toBe(false);
+    expect(placedThenDeleted.copiedFiles).toBeUndefined();
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    expect(mocks.discard).toHaveBeenCalledTimes(1);
+    expect(mocks.discard).toHaveBeenCalledWith([mocks.write.mock.calls[0][0]]);
+
+    // 2) 既存スライドへ画像を置いてからそのスライドを削除。
+    mocks.write.mockClear();
+    mocks.discard.mockClear();
+    const twoSlidePage = pageWithSlides([
+      { ...createSlide("title", { title: "Deck" }), id: "cover" },
+      { ...createSlide("bullets", { title: "S1", body: "Old" }), id: "s1" },
+    ]);
+    const updatedThenDeleted = await slidesAdapter.edit!.propose(ctx, twoSlidePage, {
+      noteId: "p1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, op: "update_slide", slideId: "s1", body: "![Chart](attachment:att1)" },
+        { ...NULL_OP, op: "delete_slides", slideIds: ["s1"] },
+      ],
+    });
+    assertSlideImageInvariant(updatedThenDeleted, "update then delete");
+    expect(updatedThenDeleted.unchanged).toBe(false);
+    expect(updatedThenDeleted.copiedFiles).toBeUndefined();
+    expect(mocks.discard).toHaveBeenCalledWith([mocks.write.mock.calls[0][0]]);
+
+    // 3) 同じ添付を 2 枚に置いて片方だけ削除 → 残る 1 枚が使うので破棄せずそのまま報告する。
+    mocks.write.mockClear();
+    mocks.discard.mockClear();
+    const sharedOneDeleted = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, op: "add_slide", ref: "a", title: "A", body: "![A](attachment:att1)" },
+        { ...NULL_OP, op: "add_slide", ref: "b", title: "B", body: "![B](attachment:att1)" },
+        { ...NULL_OP, op: "delete_slides", slideIds: ["a"] },
+      ],
+    });
+    assertSlideImageInvariant(sharedOneDeleted, "shared attachment one deleted");
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    expect(mocks.discard).not.toHaveBeenCalled();
+    expect(sharedOneDeleted.copiedFiles).toEqual([mocks.write.mock.calls[0][0]]);
+
+    // 4) 別の添付 2 つを 2 枚に置いて片方だけ削除 → 消えた側だけを破棄し、残る側だけを copiedFiles に返す。
+    mocks.write.mockClear();
+    mocks.discard.mockClear();
+    const twoOneDeleted = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, op: "add_slide", ref: "a", title: "A", body: "![A](attachment:att1)" },
+        { ...NULL_OP, op: "add_slide", ref: "b", title: "B", body: "![B](attachment:att2)" },
+        { ...NULL_OP, op: "delete_slides", slideIds: ["a"] },
+      ],
+    });
+    assertSlideImageInvariant(twoOneDeleted, "two attachments one deleted");
+    expect(mocks.write).toHaveBeenCalledTimes(2);
+    expect(mocks.discard).toHaveBeenCalledWith([mocks.write.mock.calls[0][0]]);
+    expect(twoOneDeleted.copiedFiles).toEqual([mocks.write.mock.calls[1][0]]);
+
+    // 5) 追加して削除しただけで結果が変わらない（unchanged: true）場合も未使用コピーを破棄し、copiedFiles は返さない。
+    mocks.write.mockClear();
+    mocks.discard.mockClear();
+    const unchangedDraft = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, op: "add_slide", ref: "tmp", title: "Temp", body: "![Chart](attachment:att1)" },
+        { ...NULL_OP, op: "delete_slides", slideIds: ["tmp"] },
+      ],
+    });
+    assertSlideImageInvariant(unchangedDraft, "unchanged place then delete");
+    expect(unchangedDraft.unchanged).toBe(true);
+    expect(unchangedDraft.copiedFiles).toBeUndefined();
+    expect(mocks.discard).toHaveBeenCalledWith([mocks.write.mock.calls[0][0]]);
+
+    // 6) split_slide の secondBody で追加したスライドを同じ呼び出しで削除したときも未使用コピーを破棄する。
+    mocks.write.mockClear();
+    mocks.discard.mockClear();
+    const splitThenDeleted = await slidesAdapter.edit!.propose(ctx, twoSlidePage, {
+      noteId: "p1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, op: "split_slide", slideId: "s1", ref: "sec", title: "Part 1", body: "Text", secondTitle: "Part 2", secondBody: "![Chart](attachment:att1)" },
+        { ...NULL_OP, op: "delete_slides", slideIds: ["sec"] },
+      ],
+    });
+    assertSlideImageInvariant(splitThenDeleted, "split secondBody then deleted");
+    expect(splitThenDeleted.copiedFiles).toBeUndefined();
+    expect(mocks.discard).toHaveBeenCalledWith([mocks.write.mock.calls[0][0]]);
+
+    // 7) merge_slides は統合元の画像を保つので、コピーは破棄せず copiedFiles に残す。
+    mocks.write.mockClear();
+    mocks.discard.mockClear();
+    const mergedKept = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, op: "add_slide", ref: "tmp", title: "Temp", body: "![Chart](attachment:att1)" },
+        { ...NULL_OP, op: "merge_slides", slideIds: ["cover", "tmp"], body: "Plain summary" },
+      ],
+    });
+    assertSlideImageInvariant(mergedKept, "merge_slides preserves image");
+    expect(mergedKept.copiedFiles).toEqual([mocks.write.mock.calls[0][0]]);
+    expect(mocks.discard).not.toHaveBeenCalled();
+  });
+
+  it("accepts NBSP, full-width space and other non-linebreak whitespace around image lines without changing indentation rules", async () => {
+    const propose = (body: string) => slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "Whitespace", body }],
+    });
+    const ownFileUrl = noteFileUrl("note-files/mine/00000000-0000-0000-0000-000000000001.png", "chart.png");
+    const spaces = ["\u00A0", "\u3000", "\u2003", "\uFEFF", "\u2028"];
+
+    // 先頭行・中間行・末尾行それぞれの前・後・両側に NBSP や全角空白が付いた添付画像行と自分のファイル画像行をすべて画像として置く。
+    for (const sp of spaces) {
+      const variants = [
+        `${sp}![Chart](REF)\nAfter`,
+        `![Chart](REF)${sp}\nAfter`,
+        `${sp}![Chart](REF)${sp}\nAfter`,
+        `Intro\n${sp}![Chart](REF)\nAfter`,
+        `Intro\n![Chart](REF)${sp}\nAfter`,
+        `Intro\n${sp}![Chart](REF)${sp}\nAfter`,
+        `Intro\n${sp}![Chart](REF)`,
+        `Intro\n![Chart](REF)${sp}`,
+      ];
+      for (const template of variants) {
+        const attBody = template.replace("REF", "attachment:att1");
+        mocks.write.mockClear();
+        const draft = await propose(attBody);
+        assertSlideImageInvariant(draft, `att ${JSON.stringify(attBody)}`);
+        expect(images(draft.proposed.data), JSON.stringify(attBody)).toHaveLength(1);
+        expect(draft.copiedFiles, JSON.stringify(attBody)).toHaveLength(1);
+        expect(mocks.write, JSON.stringify(attBody)).toHaveBeenCalledTimes(1);
+
+        const ownBody = template.replace("REF", ownFileUrl);
+        mocks.write.mockClear();
+        const ownDraft = await propose(ownBody);
+        assertSlideImageInvariant(ownDraft, `own ${JSON.stringify(ownBody)}`, { allowOwnFileUrls: true });
+        expect(images(ownDraft.proposed.data), JSON.stringify(ownBody)).toHaveLength(1);
+        expect(ownDraft.copiedFiles, JSON.stringify(ownBody)).toBeUndefined();
+        expect(mocks.write, JSON.stringify(ownBody)).not.toHaveBeenCalled();
+      }
+    }
+
+    // 新規作成と直接呼び出し（slideBodyImageLines + ATTACHMENT_IMAGE_LINE）でも一致する。
+    mocks.write.mockClear();
+    const created = await slidesAdapter.create!.propose(ctx, {
+      title: "Deck", icon: null, parentId: null, theme: { themeId: null, mode: null },
+      slides: [{ title: "S", body: "Intro\n\u3000![Chart](attachment:att1)\u00A0\nAfter", notes: null, layout: null, section: null, imagePrompt: null }],
+    });
+    assertSlideImageInvariant(created, "create with full-width and NBSP");
+    expect(created.copiedFiles).toHaveLength(1);
+
+    expect([...slideBodyImageLines(["\u3000![Chart](attachment:att1)"])]).toEqual([0]);
+    expect(ATTACHMENT_IMAGE_LINE.test("\u3000![Chart](attachment:att1)")).toBe(true);
+    expect(ATTACHMENT_IMAGE_LINE.test("![Chart](attachment:att1)\u00A0")).toBe(true);
+
+    // 全角空白 4 つは字下げコードではない（画像になる）。一方、半角 4 スペース＋全角空白は空行後なら字下げコードのまま。
+    mocks.write.mockClear();
+    const notIndented = await propose("Intro\n\n\u3000\u3000\u3000\u3000![Chart](attachment:att1)");
+    assertSlideImageInvariant(notIndented, "4 full-width spaces");
+    expect(notIndented.copiedFiles).toHaveLength(1);
+
+    mocks.write.mockClear();
+    const realIndented = await propose("Intro\n\n    \u3000![Chart](attachment:att1)");
+    assertSlideImageInvariant(realIndented, "4 ASCII spaces then full-width");
+    expect(realIndented.copiedFiles).toBeUndefined();
+    expect(images(realIndented.proposed.data)).toHaveLength(0);
+    expect(JSON.stringify(realIndented.proposed.data)).toContain('"code_block"');
+
+    // trim() が削らない U+0085 は画像行にしない。
+    mocks.write.mockClear();
+    const nel = await propose("Intro\n\u0085![Chart](attachment:att1)\nAfter");
+    assertSlideImageInvariant(nel, "U+0085");
+    expect(nel.copiedFiles).toBeUndefined();
+    expect(images(nel.proposed.data)).toHaveLength(0);
+  });
+
+  it("keeps list indentation tracking across indented image lines for following indented math", async () => {
+    mocks.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      /^att\d+$/.test(where.id) ? { filename: `${where.id}.png`, size: 1000, imageStoragePath: `images/2026/12/01/${where.id}.png` } : null);
+    const propose = (body: string) => slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "ListMath", body }],
+    });
+
+    // 1) リスト内で字下げした画像行の後に空行＋4 スペース字下げの \(a+b\) → 同じ字下げの "  Intro" と同じく行内数式になる。
+    const base1 = await propose("- item\n  Intro\n\n    \\(a+b\\)");
+    expect(JSON.stringify(base1.proposed.data)).toContain('"math_inline","attrs":{"latex":"a+b"}');
+
+    const img1 = await propose("- item\n  ![Chart](attachment:att1)\n\n    \\(a+b\\)");
+    assertSlideImageInvariant(img1, "list indented image + inline math");
+    expect(img1.copiedFiles).toHaveLength(1);
+    expect(JSON.stringify(img1.proposed.data)).toContain('"math_inline","attrs":{"latex":"a+b"}');
+
+    // 2) リスト内で字下げした画像行の後に空行＋4 スペース字下げの \[ … \] → 基準と同じく math_block になり中の att2 はコピーしない。
+    mocks.write.mockClear();
+    const base2 = await propose("- item\n  Intro\n\n    \\[\n    ![Chart2](attachment:att2)\n    \\]");
+    assertSlideImageInvariant(base2, "list indented baseline display math");
+    expect(base2.copiedFiles).toBeUndefined();
+    expect(JSON.stringify(base2.proposed.data)).toContain('"math_block"');
+
+    mocks.write.mockClear();
+    const img2 = await propose("- item\n  ![Chart](attachment:att1)\n\n    \\[\n    ![Chart2](attachment:att2)\n    \\]");
+    assertSlideImageInvariant(img2, "list indented image + display math");
+    expect(img2.copiedFiles).toHaveLength(1);
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    const saved2 = JSON.stringify(img2.proposed.data);
+    expect(saved2).toContain('"math_block"');
+    expect(saved2).toContain("![Chart2](attachment:att2)");
+
+    // タブ字下げ・番号リスト・自分のファイル画像でも同じ。
+    const ownFileUrl = noteFileUrl("note-files/mine/00000000-0000-0000-0000-000000000001.png", "chart.png");
+    for (const [body, own] of [
+      ["- item\n\t![Chart](attachment:att1)\n\n\t\\(a+b\\)", false],
+      ["1. item\n  ![Chart](attachment:att1)\n\n    \\(a+b\\)", false],
+      [`- item\n  ![Chart](${ownFileUrl})\n\n    \\(a+b\\)`, true],
+    ] as const) {
+      mocks.write.mockClear();
+      const draft = await propose(body);
+      assertSlideImageInvariant(draft, body, { allowOwnFileUrls: own });
+      expect(images(draft.proposed.data), body).toHaveLength(1);
+      expect(JSON.stringify(draft.proposed.data), body).toContain('"math_inline","attrs":{"latex":"a+b"}');
+    }
+  });
+
+  it("leaves body slots untouched when no attachment reference was resolved", async () => {
+    // update_element の role="title" と role="attribution" で、attachment: の語を含むだけの本文が勝手に trim されない。
+    const titleSlide: Slide = { ...createSlide("bullets", { title: "Heading", body: "Body" }), id: "s1" };
+    const quoteSlide: Slide = { ...createSlide("quote", { quote: "Quote text", attribution: "Author" }), id: "s2" };
+    const page = pageWithSlides([titleSlide, quoteSlide]);
+    const titleEl = titleSlide.elements.find((el) => el.role === "title")!;
+    const attrEl = quoteSlide.elements.find((el) => el.role === "attribution")!;
+
+    for (const [slideId, elementId] of [["s1", titleEl.id], ["s2", attrEl.id]] as const) {
+      const plain = await slidesAdapter.edit!.propose(ctx, page, {
+        noteId: "p1", version: 1, title: null,
+        operations: [{ ...NULL_OP, op: "update_element", slideId, elementId, body: "\n- item about foo\n" }],
+      });
+      const withWord = await slidesAdapter.edit!.propose(ctx, page, {
+        noteId: "p1", version: 1, title: null,
+        operations: [{ ...NULL_OP, op: "update_element", slideId, elementId, body: "\n- item about attachment:foo\n" }],
+      });
+      const typesOf = (draft: { proposed: { data?: unknown } }) =>
+        ((draft.proposed.data as Deck).slides.find((s) => s.id === slideId)!.elements.find((e) => e.id === elementId) as TextElement).doc.content.map((b) => b.type);
+      expect(typesOf(plain), `${slideId} plain`).toEqual(["bullet_list"]);
+      expect(typesOf(withWord), `${slideId} with attachment: word`).toEqual(typesOf(plain));
+      expect(withWord.copiedFiles).toBeUndefined();
+    }
+
+    // 前後空白だけで 60,000 文字を超える本文も、"attachment:" の有無にかかわらず同じように文字数上限で断る。
+    const overPlain = `${" ".repeat(60_000)}foo`;
+    const overWord = `${" ".repeat(60_000)}attachment:foo`;
+    await expect(slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "Long", body: overPlain }],
+    })).rejects.toThrow(/at most 60000 characters/);
+    await expect(slidesAdapter.edit!.propose(ctx, deckPage(), {
+      noteId: "p1", version: 1, title: null,
+      operations: [{ ...NULL_OP, op: "add_slide", title: "Long", body: overWord }],
+    })).rejects.toThrow(/at most 60000 characters/);
+
+    // 同じ呼び出しに本物の添付参照がある別スロットが混ざっていても、参照のあるスロットだけ解決し、無いスロットは元のまま保つ。
+    mocks.write.mockClear();
+    const mixed = await slidesAdapter.edit!.propose(ctx, page, {
+      noteId: "p1", version: 1, title: null,
+      operations: [
+        { ...NULL_OP, op: "update_element", slideId: "s1", elementId: titleEl.id, body: "\n- item about attachment:foo\n" },
+        { ...NULL_OP, op: "add_slide", title: "Chart", body: "\n\n  ![Chart](attachment:att1)\n\n" },
+      ],
+    });
+    assertSlideImageInvariant(mixed, "mixed real + plain attachment word");
+    expect(mixed.copiedFiles).toHaveLength(1);
+    const updatedTitle = (mixed.proposed.data as Deck).slides.find((s) => s.id === "s1")!.elements.find((e) => e.id === titleEl.id) as TextElement;
+    expect(updatedTitle.doc.content.map((b) => b.type)).toEqual(["bullet_list"]);
+  });
+
+  it("keeps copied files equal to placed images across randomized Markdown bodies and operations", async () => {
     mocks.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) =>
       /^att\d+$/.test(where.id) ? { filename: `${where.id}.png`, size: 1000, imageStoragePath: `images/2026/12/01/${where.id}.png` } : null);
 
@@ -349,51 +785,83 @@ describe("slides tools: chat images", () => {
     const fragments = [
       "", "   ", "\t", "Intro", "    const a = 1;", "\tconst a = 1;", "    ```",
       "```", "```js", "```\u2028", "```x``` inline", "~~~", "~~~ a | b",
-      "- ```", "    - ```", "1. ~~~", "- item", "  - nested",
+      "- ```", "    - ```", "1. ~~~",
+      "- item", "1. item", "- [ ] todo", "> quote", "> [!💡] tip", "▸ toggle",
+      "  - nested", "  \\[", "  \\]", "  $$", "  $$x", "  a = 1",
+      "    \\[", "    \\]", "    \\(a+b\\)", "\t\\(a+b\\)",
+      "> \\[", "> \\]", "> $$", "> $$x",
       "| A | B |", "| --- | --- |", "| 1 | 2 |",
-      "$$", "$$x = 1", "y = 2$$", "Note $x$", "    \\(a+b\\)", "\\[", "\\]", "> $$", "> quote",
+      "$$", "$$x = 1", "y = 2$$", "Note $x$", "\\[", "\\]",
       "![ext](https://example.com/a.png)```", "![ext](https://example.com/a.png) ```js",
       "![ext](https://example.com/a.png)$$", "> ![ext](https://example.com/a.png)$$",
-      "\u0000```", "    \u0000", "\u2028",
+      "\u0000```", "    \u0000", "\u2028", "x\uD800y",
     ];
     const attLines = [
       (id: string) => `![Chart](attachment:${id})`,
+      (id: string) => `  ![Chart](attachment:${id})`,
       (id: string) => `    ![Chart](attachment:${id})`,
       (id: string) => `  \t![Chart](attachment:${id})\t  `,
+      (id: string) => `\u3000![Chart](attachment:${id})`,
+      (id: string) => `![Chart](attachment:${id})\u3000`,
+      (id: string) => `\u00A0![Chart](attachment:${id})\u00A0`,
       (id: string) => `![Revenue (Q4)](attachment:${id})`,
       (id: string) => `![a | b](attachment:${id})`,
       (id: string) => `![Cost $5](attachment:${id})`,
       (id: string) => `![Chart](attach\u0000ment:${id})`,
       (id: string) => `> ![Chart](attachment:${id})`,
     ];
+    const randomBody = (maxAttachments: number) => {
+      const count = 1 + Math.floor(next() * 8);
+      const lines: string[] = [];
+      let used = 0;
+      const seenIds: string[] = [];
+      for (let i = 0; i < count; i++) {
+        if (next() < 0.3 && used < maxAttachments) {
+          // 同じ添付 ID の重複参照も混ぜる。
+          const id = seenIds.length && next() < 0.35 ? pick(seenIds) : `att${used++}`;
+          if (!seenIds.includes(id)) seenIds.push(id);
+          lines.push(pick(attLines)(id));
+        } else {
+          lines.push(pick(fragments));
+        }
+      }
+      if (!seenIds.length) lines.push(pick(attLines)("att0"));
+      return lines.join(next() < 0.15 ? "\r\n" : "\n");
+    };
 
     let sawPlaced = 0;
     let sawZero = 0;
-    for (let trial = 0; trial < 250; trial++) {
-      const count = 1 + Math.floor(next() * 8);
-      const lines: string[] = [];
-      let attSeq = 0;
-      for (let i = 0; i < count; i++) {
-        if (next() < 0.28 && attSeq < 5) lines.push(pick(attLines)(`att${attSeq++}`));
-        else lines.push(pick(fragments));
-      }
-      if (attSeq === 0) lines.push(pick(attLines)("att0"));
-      const body = lines.join(next() < 0.15 ? "\r\n" : "\n");
+    const opKinds = ["add_slide", "update_slide", "split_slide", "add_and_delete"] as const;
+    for (let trial = 0; trial < 280; trial++) {
+      const kind = opKinds[trial % opKinds.length];
+      const body = randomBody(kind === "split_slide" || kind === "add_and_delete" ? 3 : 5);
+      const base = kind === "update_slide" || kind === "split_slide"
+        ? pageWithSlides([{ ...createSlide("bullets", { title: "Existing", body: "Start" }), id: "s1" }])
+        : deckPage();
+      const operations = kind === "add_slide"
+        ? [{ ...NULL_OP, op: "add_slide", title: "Rand", body }]
+        : kind === "update_slide"
+          ? [{ ...NULL_OP, op: "update_slide", slideId: "s1", body }]
+          : kind === "split_slide"
+            ? [{ ...NULL_OP, op: "split_slide", slideId: "s1", title: "Part 1", body, secondTitle: "Part 2", secondBody: randomBody(2) }]
+            : [
+              { ...NULL_OP, op: "add_slide", ref: "drop", title: "Temp", body },
+              { ...NULL_OP, op: "add_slide", title: "Keep", body: randomBody(2) },
+              { ...NULL_OP, op: "delete_slides", slideIds: ["drop"] },
+            ];
 
       mocks.write.mockClear();
-      const draft = await slidesAdapter.edit!.propose(ctx, deckPage(), {
-        noteId: "p1", version: 1, title: null,
-        operations: [{ ...NULL_OP, op: "add_slide", title: "Rand", body }],
+      mocks.discard.mockClear();
+      const draft = await slidesAdapter.edit!.propose(ctx, base, {
+        noteId: "p1", version: 1, title: null, operations,
       });
-      const placed = images(draft.proposed.data);
-      const copied = draft.copiedFiles?.length ?? 0;
-      if (placed.length > 0) sawPlaced++; else sawZero++;
-      expect(copied, `trial ${trial}: ${JSON.stringify(body)}`).toBe(placed.length);
-      expect(mocks.write, `trial ${trial}`).toHaveBeenCalledTimes(copied);
-      const saved = JSON.stringify(draft.proposed.data);
-      expect(saved, `trial ${trial}`).not.toContain("NFSLIDEIMAGE");
-      const nonImage = JSON.stringify(((draft.proposed.data as Deck).slides ?? []).flatMap((slide) => slide.elements).filter((el) => el.type !== "image"));
-      expect(nonImage, `trial ${trial}: ${JSON.stringify(body)}`).not.toContain("/api/pages/files");
+      const { placedPaths } = assertSlideImageInvariant(draft, `trial ${trial} (${kind}): ${JSON.stringify(body)}`);
+      if (placedPaths.length > 0) sawPlaced++; else sawZero++;
+      // 削除を伴わない単一操作では余計な破棄も起きない。
+      if (kind !== "add_and_delete") {
+        expect(mocks.discard, `trial ${trial} (${kind})`).not.toHaveBeenCalled();
+        expect(mocks.write, `trial ${trial} (${kind})`).toHaveBeenCalledTimes(draft.copiedFiles?.length ?? 0);
+      }
     }
     expect(sawPlaced).toBeGreaterThan(20);
     expect(sawZero).toBeGreaterThan(20);
