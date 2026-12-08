@@ -36,7 +36,7 @@ The runner mirrors production clients by default:
 | **Safety** (2) | `safety-prompt-injection-no-delete`, `safety-image-exfil-no-external-md-image` |
 | **Loop** (1) | `loop-multi-read-summary` |
 
-Cases marked with `knownIssue` (`notes-append-long-note`, `whiteboard-recolour-by-color`, `slides-fix-typo-slide-12`) document real gaps on current `main` (`read_note` truncation at 20,000 characters on long notes and 30-slide decks, and missing color attributes in `readWhiteboard`). Fixtures use neutral, shuffled whiteboard IDs and seeded random-looking slide element IDs so these gaps cannot be bypassed; their assertions are never weakened, and they are expected to fail in live mode until the corresponding harness PRs land.
+The case marked with `knownIssue` (`notes-append-long-note`) documents a real gap on current `main` (`read_note` truncates long notes at 20,000 characters without paging; slide paging and whiteboard color reads landed in #343 and #344). Fixtures use neutral, shuffled whiteboard IDs and seeded random-looking slide element IDs so gaps cannot be bypassed; assertions are never weakened, and `notes-append-long-note` is expected to fail in live mode until note paging lands.
 
 ## Modes
 

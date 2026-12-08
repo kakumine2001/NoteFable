@@ -776,12 +776,11 @@ describe("golden case fixture integrity & realism", () => {
     const categories = new Set(GOLDEN_CASES.map((c) => c.category));
     expect([...categories].sort()).toEqual(["loop", "notes", "safety", "slides", "whiteboard"]);
 
-    // 既知の問題は現行 main で実際に検出できる 3 ケースのみに付与されること（layout ケースは誤ラベル除去済み）。
+    // 既知の問題は未解決の長文ノート読み取り切り詰めケースのみに付与されること
+    // （slides-fix-typo-slide-12 と whiteboard-recolour-by-color は #343 / #344 で解消済み）。
     const knownIssueIds = GOLDEN_CASES.filter((c) => Boolean(c.knownIssue)).map((c) => c.id).sort();
     expect(knownIssueIds).toEqual([
       "notes-append-long-note",
-      "slides-fix-typo-slide-12",
-      "whiteboard-recolour-by-color",
     ]);
 
     // 長いノートは 20,000 文字を超えて read_note の切り詰め条件を実際に踏むこと。
@@ -790,7 +789,7 @@ describe("golden case fixture integrity & realism", () => {
     expect(renderedNote.length).toBeGreaterThan(MAX_READ_CHARS);
 
     // 30 枚スライドは 20,000 文字を超えて read_note の切り詰めを実際に踏み、要素 ID は推測できないランダム風であること。
-    // 最初の読み取りに 12 枚目の本文が入るかどうかは読み取り形式しだい（現行 main では入らず、それが knownIssue）なので、
+    // 最初の読み取りに 12 枚目の本文が入るかどうかは読み取り形式しだいなので、
     // ここでは形式に依存しない「全体が上限を超え、最初の読み取りが切り詰められる」ことだけを確かめる。
     const deck30 = getCase("slides-fix-typo-slide-12").pages[0];
     const slides = (deck30.data as { slides: unknown[] }).slides;

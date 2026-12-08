@@ -193,8 +193,6 @@ export const SLIDES_CASES: EvalCase[] = [
     id: "slides-fix-typo-slide-12",
     category: "slides",
     description: "Fix a typo on slide 12 of a 30-slide deck without losing its title, other bullets, notes, or touching other slides.",
-    knownIssue:
-      "On current main, readSlides truncates 30-slide decks over 20,000 characters and read_note has no slide-range or slideIds selector, omitting slide 12's body text, speaker notes, and random element IDs.",
     pages: [DECK_30_PAGE],
     panelPageId: "deck-30",
     message: "Fix the typo 'performacne' -> 'performance' on slide 12 without changing any other slides.",

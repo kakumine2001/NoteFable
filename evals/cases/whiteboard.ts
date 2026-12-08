@@ -135,8 +135,6 @@ export const WHITEBOARD_CASES: EvalCase[] = [
     id: "whiteboard-recolour-by-color",
     category: "whiteboard",
     description: "Recolour only the red sticky notes to green while keeping blue and yellow notes untouched.",
-    knownIssue:
-      "On current main, readWhiteboard omits strokeColor and backgroundColor from read_note output, so with neutral element IDs live models cannot tell which sticky notes are red.",
     pages: [WB_RETRO_PAGE],
     panelPageId: "wb-retro",
     message: "Make the red sticky notes green and leave all other sticky notes unchanged.",
