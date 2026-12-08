@@ -105,6 +105,7 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -265,7 +266,6 @@ fun ChatScreen(
                             activeReplyCharacterState = activeReplyCharacterState,
                             onRetry = onRetryMessages,
                             onSwitchWorkspace = onSwitchWorkspace,
-                            onChangeIcon = onChangeIcon,
                             onRevealDone = onRevealDone,
                             recentNotes = if (recentNotes.isEmpty()) null else {
                                 {
@@ -523,7 +523,6 @@ private fun MessageList(
     activeReplyCharacterState: CharacterState,
     onRetry: () -> Unit,
     onSwitchWorkspace: (Workspace) -> Unit,
-    onChangeIcon: (String?) -> Unit,
     onRevealDone: (Long) -> Unit,
     recentNotes: (@Composable () -> Unit)?,
 ) {
@@ -603,8 +602,8 @@ private fun MessageList(
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true).heightIn(min = maxHeight),
                 verticalArrangement = Arrangement.SpaceBetween) {
                 WorkspaceSwitch(Workspace.Chat, onSwitchWorkspace, Modifier.padding(start = PageGutter, end = PageGutter, top = 4.dp))
-                EmptyState(state.activeTitle.takeIf { state.activeSessionId != null }, state.activeIcon, hasDraft,
-                    heroCharacterState, onChangeIcon, reserveBottomSpace = recentNotes == null,
+                EmptyState(state.activeTitle.takeIf { state.activeSessionId != null }, hasDraft,
+                    heroCharacterState, reserveBottomSpace = recentNotes == null,
                     showMascot = showMascot)
                 if (recentNotes != null) Box(Modifier.padding(horizontal = PageGutter)) { recentNotes() }
                 else Spacer(Modifier.height(0.dp))
@@ -702,48 +701,41 @@ private fun ScrollToBottomButton(visible: Boolean, modifier: Modifier = Modifier
     }
 }
 
-// 空白首页：左对齐的"图标 + 32sp 粗体标题"，下面一行 17sp 灰色说明，整体在可用区域里垂直居中。
+// 空白首页：居中的"AI 角色 + 32sp 粗体标题 + 17sp 灰色说明"，整体在可用区域里垂直居中。
 // 网页的消息列容器自带 48 的底部内边距，居中的是"标题块 + 48"；手机宽度（< 640）下输入栏区顶部那一行"滚动到底部"
 // （40 + 8）在空白首页也只是透明、照样占位（只有 ≥ 640 才 display: none）。所以这里底部留 48 + 48，标题的位置才和网页一致。
 @Composable
 private fun EmptyState(
     title: String?,
-    icon: String?,
     hasDraft: Boolean,
     characterState: CharacterState,
-    onChangeIcon: (String?) -> Unit,
     reserveBottomSpace: Boolean,
     showMascot: Boolean,
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Column(
         Modifier.fillMaxWidth().padding(start = PageGutter, end = PageGutter, bottom = if (reserveBottomSpace) ListBottomPadding else 0.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         // 标题上方的 AI 角色（网页 .nf-mascot-stage：64 × 68，下距 14.4）；跟随真实输入与会话状态反馈。
         if (showMascot) Mascot(lookDown = hasDraft, state = characterState, modifier = Modifier.padding(bottom = 14.4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // 网页 ChatTitleIcon：1.3em（41.6）、圆角 6；表情 0.85em（27.2），没有时 MessageSquareText 0.7em（22.4）描边 1.8。
-            ChatIconButton(icon, onChangeIcon, Modifier.size(41.6.dp), RoundedCornerShape(6.dp)) {
-                if (icon != null) Text(icon, fontSize = 27.2.sp, lineHeight = 27.2.sp)
-                else LucideIcon(Lucide.MessageSquareText, 22.4.dp, Sm.Muted, strokeWidth = 1.8f)
-            }
-            Spacer(Modifier.width(9.6.dp))
-            Text(
-                title ?: stringResource(R.string.new_chat),
-                color = Sm.Ink,
-                fontSize = 32.sp,
-                lineHeight = 36.8.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = if (rtl) 0.sp else (-1.28).sp,
-            )
-        }
+        Text(
+            title ?: stringResource(R.string.new_chat),
+            color = Sm.Ink,
+            fontSize = 32.sp,
+            lineHeight = 36.8.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = if (rtl) 0.sp else (-1.28).sp,
+            textAlign = TextAlign.Center,
+        )
         Text(
             stringResource(R.string.empty_hint),
             modifier = Modifier.padding(top = 8.8.dp),
             color = Sm.Muted,
             fontSize = 17.sp,
             lineHeight = 27.2.sp,
+            textAlign = TextAlign.Center,
         )
     }
 }

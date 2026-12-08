@@ -1697,7 +1697,8 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 @media (max-width: 639px) { .sidebar-settings-trigger { width: 2.625rem; height: 2.625rem; } }
 /* 切り替えに失敗したとき、ボタンの後ろに出す一言（行が足りなければ次の行へ回る）。 */
 .language-menu-error { flex-basis: 100%; color: #b91c1c; }
-.notion-empty-title #chat-heading-text { min-width: 0; overflow-wrap: anywhere; }
+.notion-empty-title { text-align: center; }
+.notion-empty-title h1 { overflow-wrap: anywhere; }
 .chat-project-options { margin-top: .75rem; max-height: 40dvh; overflow-y: auto; }
 @media (max-width: 639px) { .chat-more-button { width: 2.5rem; height: 2.5rem; } .chat-menu-item { min-height: 44px; } }
 
@@ -1879,7 +1880,6 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .notion-chat-workspace.is-empty .notion-chat-scroll { position: static; flex: none; overflow: visible; }
   .notion-chat-workspace.is-empty .notion-chat-scroll > .notion-page-column { min-height: 0; padding-bottom: 0; }
   .notion-chat-workspace.is-empty .notion-page-title { padding-top: 0; text-align: center; }
-  .notion-chat-workspace.is-empty .notion-page-title h1 { display: flex; align-items: center; justify-content: center; }
   .notion-chat-workspace.is-empty .notion-composer-wrap { padding-top: 1.5rem; padding-bottom: 0; background: none; }
   .notion-chat-workspace.is-empty .notion-scroll-bottom { display: none; }
 }
@@ -1897,7 +1897,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 
 /* AI キャラクター（src/components/character-avatar.tsx / mascot.tsx）。SVG の中なので transform の px は viewBox の単位。 */
-.nf-mascot-stage { display: flex; height: 68px; margin-bottom: 0.9rem; }
+.nf-mascot-stage { display: flex; justify-content: center; height: 68px; margin-bottom: 0.9rem; }
 .nf-mascot-custom-wrap { display: inline-grid; place-items: center; }
 .nf-mascot-custom { display: block; border-radius: 22%; object-fit: cover; box-shadow: 0 6px 18px rgba(12, 23, 48, 0.12); }
 
@@ -2080,7 +2080,6 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .nf-starters { display: none; }
 
 @media (min-width: 640px) {
-  .notion-chat-workspace.is-empty .nf-mascot-stage { justify-content: center; }
   .nf-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 1rem; transition: opacity 160ms ease; }
   .nf-starters[data-hidden] { opacity: 0; }
   .nf-starters li { animation: nf-starter-enter 320ms ease-out both; animation-delay: calc(var(--i) * 50ms + 260ms); }

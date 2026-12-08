@@ -27,7 +27,6 @@ struct ChatEmptyState: View {
                     ChatHero(
                         // 还没保存的新聊天叫"新聊天"。
                         title: state.activeSessionId != nil ? state.activeTitle : nil,
-                        icon: state.activeIcon,
                         hasDraft: hasDraft,
                         characterState: heroState,
                         reserveBottomSpace: !showRecent,
@@ -59,12 +58,11 @@ struct ChatEmptyState: View {
     }
 }
 
-/// 空白首页的标题块：行首对齐的"图标 + 32 粗体标题"，下面一行 17 灰色说明。
+/// 空白首页的标题块：居中的"AI 角色 + 32 粗体标题 + 17 灰色说明"。
 /// 网页的消息列容器自带 48 的底部内边距，居中的是"标题块 + 48"；手机宽度下输入栏区顶部那一行"滚动到底部"（40 + 8）
 /// 在空白首页也只是透明、照样占位。所以没有「最近编辑」时底部留 48 + 48，标题的位置才和网页一致。
 private struct ChatHero: View {
     let title: String?
-    let icon: String?
     let hasDraft: Bool
     let characterState: CharacterState
     let reserveBottomSpace: Bool
@@ -74,34 +72,32 @@ private struct ChatHero: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .center, spacing: 0) {
             // 标题上方的 AI 角色（网页 .nf-mascot-stage：64 × 68，下距 14.4）；跟着真实的输入与会话状态动。
             if showMascot {
                 Mascot(icon: app.appIcon.icon, lookDown: hasDraft, state: characterState)
                     .padding(.bottom, 14.4)
             }
-            HStack(alignment: .center, spacing: 9.6) {
-                // 网页 ChatTitleIcon：1.3em（41.6）、圆角 6；表情 0.85em（27.2），没有时 MessageSquareText 0.7em（22.4）描边 1.8。
-                ChatIconButton(icon: icon, box: 41.6, cornerRadius: 6, emojiSize: 27.2, glyphSize: 22.4, strokeWidth: 1.8)
-                Text(title ?? L("new_chat"))
-                    .font(.nf(32, weight: 700))
-                    // 字距 -.04em；从右到左的文字（阿拉伯语）不收紧，连写不能断。
-                    .tracking(layoutDirection == .rightToLeft ? 0 : -1.28)
-                    .nfLineHeight(36.8, fontSize: 32)
-                    .foregroundStyle(Sm.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("chat.emptyTitle")
-            }
+            Text(title ?? L("new_chat"))
+                .font(.nf(32, weight: 700))
+                // 字距 -.04em；从右到左的文字（阿拉伯语）不收紧，连写不能断。
+                .tracking(layoutDirection == .rightToLeft ? 0 : -1.28)
+                .nfLineHeight(36.8, fontSize: 32)
+                .foregroundStyle(Sm.ink)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("chat.emptyTitle")
             Text(L("empty_hint"))
                 .font(.nf(17))
                 .nfLineHeight(27.2, fontSize: 17)
                 .foregroundStyle(Sm.muted)
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8.8)
         }
         .padding(.horizontal, ChatMetrics.pageGutter)
         .padding(.bottom, reserveBottomSpace ? ChatMetrics.listBottomPadding : 0)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 }
