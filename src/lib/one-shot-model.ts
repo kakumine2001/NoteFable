@@ -1,4 +1,5 @@
 import { buildAnthropicRequest, extractAnthropicText, requestAnthropic } from "@/lib/anthropic-messages";
+import { buildGeminiRequest, extractGeminiText, requestGemini } from "@/lib/gemini-interactions";
 import { extractResponseText } from "@/lib/chat-title";
 import { buildDeepSeekResponsesRequest } from "@/lib/deepseek-responses";
 import { optionalEnv, requireEnv } from "@/lib/env";
@@ -9,7 +10,7 @@ import { fetchUpstream } from "@/lib/upstream-fetch";
 
 // 1 回きりの生成（Create page・画成図など、チャットの流れの外で選択中のモデルに 1 度だけ頼むもの）の要求。
 // 検索・Notes のツール・圧縮・キャッシュは使わず、非ストリームで本文の文字だけを受け取る。プロバイダーごとの違いはここだけに置く
-// （OpenAI / DeepSeek は Responses API、Anthropic は Messages API。docs/architecture/provider-requests.md）。
+// （OpenAI / DeepSeek は Responses API、Anthropic は Messages API、Gemini は Interactions API。docs/architecture/provider-requests.md）。
 // 一時的な失敗（429・5xx・接続の切断）は、どのプロバイダーも fetchUpstream が待ってから送り直す。
 
 export class OneShotGenerationError extends Error {}
@@ -44,6 +45,19 @@ export async function generateOneShotText({ provider, model, effort, instruction
     const data = await response.json();
     if (data.stop_reason !== "end_turn" && data.stop_reason !== "max_tokens") throw new OneShotGenerationError(`Claude stopped with ${String(data.stop_reason)}.`);
     return { text: extractAnthropicText(data), cutOff: data.stop_reason === "max_tokens" };
+  }
+  if (provider === "gemini") {
+    const response = await requestGemini(buildGeminiRequest({
+      model,
+      instructions,
+      input: turns,
+      effort,
+      stream: false,
+      maxOutputTokens,
+    }), signal);
+    const data = await response.json();
+    if (data.status !== "completed" && data.status !== "incomplete") throw new OneShotGenerationError(`Gemini stopped with ${String(data.status)}.`);
+    return { text: extractGeminiText(data), cutOff: data.status === "incomplete" };
   }
   const deepseek = provider === "deepseek";
   const url = deepseek

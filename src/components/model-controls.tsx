@@ -429,7 +429,20 @@ function DesktopModelSelect({
                               className="codex-reasoning-particle-path"
                               style={particleStyle}
                             >
-                              <i />
+                              {currentModel.provider === "gemini" ? (
+                                <svg
+                                  className="codex-reasoning-star"
+                                  viewBox="0 0 16 16"
+                                  aria-hidden="true"
+                                >
+                                  <path
+                                    fill="currentColor"
+                                    d="M8 0C8 4.42 11.58 8 16 8C11.58 8 8 11.58 8 16C8 11.58 4.42 8 0 8C4.42 8 8 4.42 8 0Z"
+                                  />
+                                </svg>
+                              ) : (
+                                <i />
+                              )}
                             </span>
                           );
                         })}

@@ -178,6 +178,32 @@ describe("fetchUpstream", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it("extracts x-goog-request-id and classifies Gemini RPC errors", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(503, { error: { code: 503, status: "UNAVAILABLE", message: "High demand" } }, { "x-goog-request-id": "goog_1" }))
+      .mockResolvedValueOnce(new Response("data: {}\n\n", { status: 200, headers: { "x-goog-request-id": "goog_ok" } }));
+    const onRequestId = vi.fn();
+    await fetchUpstream("gemini", "https://generativelanguage.googleapis.com/v1/interactions", { method: "POST" }, { sleep, onRequestId });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onRequestId).toHaveBeenCalledWith("goog_ok");
+
+    fetchMock.mockResolvedValueOnce(json(400, { error: { status: "INVALID_ARGUMENT", message: "The input token count exceeds the maximum number of tokens allowed" } }));
+    await expect(fetchUpstream("gemini", "https://generativelanguage.googleapis.com/v1/interactions", { method: "POST" }, { sleep }))
+      .rejects.toMatchObject({ provider: "gemini", category: "context_too_long", retryable: false });
+
+    fetchMock.mockResolvedValueOnce(json(429, { error: { status: "RESOURCE_EXHAUSTED", message: "Quota exceeded for prepaid credits" } }));
+    await expect(fetchUpstream("gemini", "https://generativelanguage.googleapis.com/v1/interactions", { method: "POST" }, { sleep }))
+      .rejects.toMatchObject({ provider: "gemini", category: "config", retryable: false });
+
+    fetchMock.mockResolvedValueOnce(json(429, { error: { status: "RESOURCE_EXHAUSTED", message: "Rate limit exceeded" } }));
+    await expect(fetchUpstream("gemini", "https://generativelanguage.googleapis.com/v1/interactions", { method: "POST" }, { sleep, maxAttempts: 1 }))
+      .rejects.toMatchObject({ provider: "gemini", category: "rate_limited", retryable: true });
+
+    fetchMock.mockResolvedValueOnce(json(400, { error: { code: 400, status: "INVALID_ARGUMENT", message: "API key not valid. Please pass a valid API key.", details: [{ reason: "API_KEY_INVALID" }] } }));
+    await expect(fetchUpstream("gemini", "https://generativelanguage.googleapis.com/v1/interactions", { method: "POST" }, { sleep }))
+      .rejects.toMatchObject({ provider: "gemini", category: "config", retryable: false, code: "API_KEY_INVALID" });
+  });
+
   it("does not show an HTML error page to the user", async () => {
     fetchMock.mockImplementation(async () => new Response("<html><body>Bad gateway</body></html>", { status: 502 }));
     const error = await post({ maxAttempts: 1 }).catch((caught: unknown) => caught) as UpstreamError;
@@ -194,6 +220,8 @@ describe("upstream error classification", () => {
     ["Responses nested context error", { type: "error", error: { type: "invalid_request_error", code: "context_length_exceeded", message: "too long" } }, "context_too_long", false],
     ["Responses response.failed rate limit", { type: "response.failed", response: { error: { code: "rate_limit_exceeded", message: "slow" } } }, "rate_limited", true],
     ["Anthropic prompt too long in the stream", { type: "error", error: { type: "invalid_request_error", message: "prompt is too long" } }, "context_too_long", false],
+    ["Gemini UNAVAILABLE in stream", { event_type: "error", error: { status: "UNAVAILABLE", message: "overloaded" } }, "busy", true],
+    ["Gemini DEADLINE_EXCEEDED in stream", { event_type: "error", error: { status: "DEADLINE_EXCEEDED", message: "deadline" } }, "timeout", true],
     ["unknown error", { type: "error", error: { message: "weird" } }, "unknown", false],
   ])("classifies %s", (_, event, category, retryable) => {
     expect(upstreamStreamError("openai", event)).toMatchObject({ category, retryable });

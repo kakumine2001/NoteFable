@@ -33,6 +33,7 @@ flowchart LR
     OpenAI["OpenAI APIs"]
     DeepSeek["DeepSeek API"]
     Anthropic["Anthropic API"]
+    Gemini["Google Gemini API"]
 
     Browser --> App
     App --> Neon
@@ -40,6 +41,7 @@ flowchart LR
     App --> OpenAI
     App --> DeepSeek
     App --> Anthropic
+    App --> Gemini
 ```
 
 If the project has gone unmaintained for a few months and you need to understand it again, start here:
@@ -171,16 +173,18 @@ The data for these three features only adds tables and nullable columns, deploye
 | Model | Core capabilities | Reasoning levels | Notes |
 | --- | --- | --- | --- |
 | **GPT-6 Luna** | Image input, web search, Notes tools | `none / low / medium / high / xhigh / max` | OpenAI Responses API; native automatic compaction |
-| **Claude Haiku 5.5** | Image input, native web search, Notes tools | `low / medium / high / xhigh / max` (default `medium`) | Anthropic Messages API; adaptive thinking; warm-colored reasoning slider (the others are blue) |
+| **Claude Haiku 5.5** | Image input, native web search, Notes tools | `low / medium / high / xhigh / max` (default `medium`) | Anthropic Messages API; adaptive thinking; warm-colored reasoning slider |
 | **DeepSeek-V4.1-Flash** | Image input, built-in web search (`deepseek_web_search`), Notes tools | `low / high / max` (default `high`) | DeepSeek Responses API |
+| **Gemini 4 Hydrogen** | Image input, native Google Search (`google_search`), Notes tools | `low / medium / high / xhigh` (default `medium`) | Google Gemini Interactions API; subtle starlight reasoning slider |
+| **Gemini 4 Neon** | Image input, native Google Search (`google_search`), Notes tools | `low / medium / high / xhigh` (default `medium`) | Google Gemini Interactions API; subtle starlight reasoning slider |
 
 - **Image generation**: independent of the current chat model. Create an image can be opened under any model, `/api/images` always calls the OpenAI image API, and the selected chat model is only recorded on the message.
-- **Notes tools and the proposal system**: all three models can read the current user's pages (except Trash) with `search_notes` / `list_pages` / `read_note`, look up the current chat's attachments with `list_chat_attachments`, propose editing or creating a note with `propose_note_edit` / `propose_note_create` (eligible chat images can be placed into the note), propose editing or creating a whiteboard with `propose_whiteboard_edit` / `propose_whiteboard_create`, and propose editing (including edits by stable `slide.id`, split / merge, reorder, and `restyle_deck`, which restyles the whole deck without changing text) or creating slides with `propose_slides_edit` / `propose_slides_create` (every card shows before / after thumbnails and a summary). Proposals are stored in the `NoteProposal` table; by default a card awaiting confirmation is shown, and it takes effect, once only, after Apply / Create note / Create whiteboard / Create slides is clicked; when "Auto-apply" is on in the AI panel of a note, whiteboard or slides, edits to the current unlocked page and newly created pages are saved immediately (other pages still need confirmation). An applied proposal can be undone in one click (an edit is rolled back, a new page moves to Trash), and proposal cards and pages AI has written to can be reported. See [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158).
+- **Notes tools and the proposal system**: all four providers' models can read the current user's pages (except Trash) with `search_notes` / `list_pages` / `read_note`, look up the current chat's attachments with `list_chat_attachments`, propose editing or creating a note with `propose_note_edit` / `propose_note_create` (eligible chat images can be placed into the note), propose editing or creating a whiteboard with `propose_whiteboard_edit` / `propose_whiteboard_create`, and propose editing (including edits by stable `slide.id`, split / merge, reorder, and `restyle_deck`, which restyles the whole deck without changing text) or creating slides with `propose_slides_edit` / `propose_slides_create` (every card shows before / after thumbnails and a summary). Proposals are stored in the `NoteProposal` table; by default a card awaiting confirmation is shown, and it takes effect, once only, after Apply / Create note / Create whiteboard / Create slides is clicked; when "Auto-apply" is on in the AI panel of a note, whiteboard or slides, edits to the current unlocked page and newly created pages are saved immediately (other pages still need confirmation). An applied proposal can be undone in one click (an edit is rolled back, a new page moves to Trash), and proposal cards and pages AI has written to can be reported. See [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158).
 - **Long context and native automatic compaction**:
   - Claude defaults to `max_tokens: 128000` (thinking and answer included) with a 1,000,000-token context; it uses the `compact-2026-01-12` beta with `compact_20260112` (triggered at the official default of 150,000 input tokens). GPT-6 Luna requests `context_management: [{type: "compaction"}]` (keeping the official default trigger). A triggered summary incurs extra usage.
-  - Both send the last compaction state plus all later text history, and the full text history before the first compaction (no longer truncated to 30 messages or 120,000 characters of past attachments; DeepSeek also sends the full text history, with past attachment text still capped at 120,000 characters in total); per-file extraction and past-image limits remain. `Message.providerContext` keeps the server-side compaction state separately per provider and upstream model and is never returned to the browser. Exceeding the upstream hard limit still fails; live chat does not call the Batch API. See [OpenAI compaction](https://developers.openai.com/api/docs/guides/compaction) and [Claude compaction](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold).
-- **Server-side native web search**: uses OpenAI `web_search`, DeepSeek `deepseek_web_search` (it cannot be forced in `tool_choice`, which is fixed to `"auto"`; that model ignores `web_search`) and Anthropic `web_search_20250305` (`max_uses` omitted, default `"auto"`; on `pause_turn` the native blocks are kept and the turn continues, with at most 8 upstream continuation requests combined with Notes tools). Citations from all three are saved as clickable links. See the [DeepSeek search guide](https://api-docs.deepseek.com/guides/web_search) and the [Claude search guide](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool).
-- **Per-provider details**: Claude goes through `/v1/messages` with `ANTHROPIC_API_KEY` (billed separately from subscriptions); specs are in the [official Haiku specs](https://platform.claude.com/docs/en/models/haiku-5-5/overview) and the [effort guide](https://platform.claude.com/docs/en/build-with-claude/effort); code execution / structured output are not enabled, PDFs go through the shared text extraction, and thinking blocks are not saved. For DeepSeek, `response.output_text.delta` is checked for DSML / tool-result markers; a hit, a stream error or an empty answer is treated as a failure, and the abnormal text is no longer sent into later context, though the original record is kept.
+  - Both send the last compaction state plus all later text history, and the full text history before the first compaction (no longer truncated to 30 messages or 120,000 characters of past attachments; DeepSeek and Gemini 4 also send the full text history within their context budgets, with past attachment text still capped at 120,000 characters in total); per-file extraction and past-image limits remain. `Message.providerContext` keeps the server-side compaction state separately per provider and upstream model and is never returned to the browser. Exceeding the upstream hard limit still fails; live chat does not call the Batch API. See [OpenAI compaction](https://developers.openai.com/api/docs/guides/compaction) and [Claude compaction](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold).
+- **Server-side native web search**: uses OpenAI `web_search`, DeepSeek `deepseek_web_search` (it cannot be forced in `tool_choice`, which is fixed to `"auto"`; that model ignores `web_search`), Anthropic `web_search_20250305` (`max_uses: 5`, default `"auto"`; on `pause_turn` the native blocks are kept and the turn continues, with at most 8 upstream continuation requests combined with Notes tools), and Google Gemini `google_search` (like DeepSeek, `tool_choice` stays `"auto"`). Citations from all four providers are saved as clickable links. See the [DeepSeek search guide](https://api-docs.deepseek.com/guides/web_search) and the [Claude search guide](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool).
+- **Per-provider details**: Claude goes through `/v1/messages` with `ANTHROPIC_API_KEY` (billed separately from subscriptions); specs are in the [official Haiku specs](https://platform.claude.com/docs/en/models/haiku-5-5/overview) and the [effort guide](https://platform.claude.com/docs/en/build-with-claude/effort); code execution / structured output are not enabled, PDFs go through the shared text extraction, and thinking blocks are not saved. Google Gemini 4 goes through `/v1/interactions` (`store: false`) with `GEMINI_API_KEY`, preserving thought / search signatures server-side for stateless tool loops and optimizing inline images to stay within Gemini's 20 MB request cap. For DeepSeek, `response.output_text.delta` is checked for DSML / tool-result markers; a hit, a stream error or an empty answer is treated as a failure, and the abnormal text is no longer sent into later context, though the original record is kept.
 
 ### Upload limits and file storage
 
@@ -238,7 +242,7 @@ When a guest hits a limit, an animated sign-in prompt appears above the input; a
 
 - **Frontend and full stack**: Next.js 16 App Router · React 19 · Tailwind CSS v4
 - **Data and storage**: Prisma 7 · Neon PostgreSQL 18 · Private Vercel Blob
-- **Model APIs**: OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API
+- **Model APIs**: OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API · Google Gemini Interactions API
 - **Deployment and observability**: Vercel (auto-deploys from GitHub `main`) · `@vercel/analytics` · `@vercel/speed-insights` (enabled in `src/app/layout.tsx`; not sent from public share pages `/s/…` or the editor page `/note-embed` embedded in the native apps)
 
 ### Production deployment overview
@@ -316,12 +320,16 @@ DEEPSEEK_API_KEY="sk-..."
 DEEPSEEK_BASE_URL="https://api.deepseek.com"
 ANTHROPIC_API_KEY="sk-ant-..."
 ANTHROPIC_BASE_URL="https://api.anthropic.com"
+GEMINI_API_KEY="AIza..."
+GEMINI_BASE_URL="https://generativelanguage.googleapis.com"
 
 # Optional model and storage overrides
 OPENAI_IMAGE_MODEL="gpt-image-2.6-sunburst"
 OPENAI_TEXT_MODEL="gpt-6-luna"
 DEEPSEEK_FLASH_MODEL="deepseek-flash"
 ANTHROPIC_HAIKU_MODEL="claude-haiku-5-5"
+GEMINI_HYDROGEN_MODEL="gemini-4-hydrogen"
+GEMINI_NEON_MODEL="gemini-4-neon"
 # Which models are offered (JSON array, format in docs/architecture/deployment.md); all built-in models when unset
 NOTEFABLE_MODELS='[{"id":"gpt-6-luna"},{"id":"claude-haiku-5-5"}]'
 NOTEFABLE_STORAGE_DIR="data/storage"

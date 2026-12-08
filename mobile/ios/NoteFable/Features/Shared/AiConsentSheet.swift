@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// App Store Review Guideline 5.1.2(i): explicit disclosure and opt-in consent sheet shown before
-/// sending any user content to third-party AI providers (OpenAI, Anthropic, DeepSeek).
+/// sending any user content to third-party AI providers (OpenAI, Anthropic, Google, DeepSeek).
 struct AiConsentSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.openURL) private var openURL

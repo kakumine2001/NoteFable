@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addAnthropicUsage, addResponsesUsage, failureKind, mergeAnthropicUsage, newAnswerStats, noteRequestId } from "./answer-stats";
+import { addAnthropicUsage, addGeminiUsage, addResponsesUsage, failureKind, mergeAnthropicUsage, newAnswerStats, noteRequestId } from "./answer-stats";
 import { STEP_LIMIT_MESSAGE } from "./chat-tools";
 import { INVALID_TOOL_RESPONSE_MESSAGE } from "./tool-markup-guard";
 import { UpstreamError } from "./upstream-fetch";
@@ -20,6 +20,13 @@ describe("answer stats", () => {
     addResponsesUsage(stats, { input_tokens: "9", output_tokens: -3 });
     addResponsesUsage(stats, { input_tokens: 10, output_tokens: 4 });
     expect(stats.usage).toEqual({ input: 10, cachedInput: 0, cacheWrite: 0, output: 4, reasoning: 0 });
+  });
+
+  it("adds Gemini Interactions usage with thought tokens included in output", () => {
+    const stats = newAnswerStats();
+    addGeminiUsage(stats, undefined);
+    addGeminiUsage(stats, { total_input_tokens: 120, total_cached_tokens: 30, total_output_tokens: 25, total_thought_tokens: 40 });
+    expect(stats.usage).toEqual({ input: 120, cachedInput: 30, cacheWrite: 0, output: 65, reasoning: 40 });
   });
 
   it("keeps only plain request ids, once each, and at most ten", () => {

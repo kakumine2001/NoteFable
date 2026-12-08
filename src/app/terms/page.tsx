@@ -100,7 +100,7 @@ export default function TermsPage() {
 
       <LegalSection title="7. Third-party services">
         <p>
-          NoteFable relies on third parties — OpenAI, Anthropic, DeepSeek, Google (including Google Play), Apple, Stripe, Resend, Vercel and Neon. Their own terms apply to their services, and their outages or changes can affect NoteFable.
+          NoteFable relies on third parties — OpenAI, Anthropic, DeepSeek, Google (including Gemini and Google Play), Apple, Stripe, Resend, Vercel and Neon. Their own terms apply to their services, and their outages or changes can affect NoteFable.
         </p>
       </LegalSection>
 

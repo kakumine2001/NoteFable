@@ -19,7 +19,7 @@
 1. 本文件 — 系统有哪些组件
 2. [chat-flow.md](chat-flow.md) — 用户发一句话之后到底发生什么；也包含项目的共通指示与参考页面、跨 Chats / Pages 搜索（关键词 + 页面语义检索）、回答的复制 / 保存为笔记 / Markdown 导出与会话链接、画成图、系统分享接收、桌面端聊天与页面分屏
 3. [image-flow.md](image-flow.md) — 图片上传、AI 生成图片、图片保存
-4. [provider-requests.md](provider-requests.md) — 三家模型的上游请求结构、工具循环与压缩续传
+4. [provider-requests.md](provider-requests.md) — 四家模型的上游请求结构、工具循环与压缩续传
 5. [database.md](database.md) — Neon 里有哪些表、关系是什么
 6. [deployment.md](deployment.md) — GitHub、Vercel、Neon 如何组合；Google / 邮箱登录配置
 7. [notes-flow.md](notes-flow.md) — 站内页面、区块编辑、自动保存与冲突恢复、Trash 与编辑历史、Markdown 导出 / 导入、反向链接、页面里的 AI 助手（选中文字提问与对话恢复）
@@ -50,6 +50,7 @@ flowchart LR
     OpenAI["OpenAI APIs"]
     DeepSeek["DeepSeek API"]
     Anthropic["Anthropic Messages API"]
+    Gemini["Google Gemini Interactions API"]
     External["Stripe / Google Play / App Store / Apple 登录 / Resend"]
 
     Browser --> App
@@ -64,6 +65,7 @@ flowchart LR
     Chat --> OpenAI
     Chat --> DeepSeek
     Chat --> Anthropic
+    Chat --> Gemini
     Chat --> Blob
     Images --> OpenAI
     Images --> Neon
@@ -121,7 +123,7 @@ flowchart LR
 | `src/lib/storage.ts` | Vercel Blob 图片存储（本地开发可回退到文件系统） |
 | `src/lib/stored-files.ts` | 文件仓库的登记（`StoredFile`）：按套餐的存储上限、引用的认领、未引用文件的清理与盘点（[database.md](database.md#storedfile)） |
 | `src/lib/prisma.ts` | Prisma + PostgreSQL adapter、schema 选择 |
-| `src/lib/anthropic-messages.ts`、`src/lib/deepseek-responses.ts` | Anthropic Messages API 与 DeepSeek Responses 兼容处理 |
+| `src/lib/anthropic-messages.ts`、`src/lib/gemini-interactions.ts`、`src/lib/deepseek-responses.ts` | Anthropic Messages API、Google Gemini Interactions API 与 DeepSeek Responses 兼容处理 |
 | `prisma/schema.prisma` | 数据模型 |
 | `prisma/migrations/` | 数据库变更历史 |
 

@@ -125,8 +125,8 @@ const mode = resolveEvalMode(process.env, viteMode === "scripted" ? "scripted" :
 hoisted.state.resolveStore = () => getActiveEvalRunStore() ?? hoisted.state.store;
 hoisted.state.mode = mode;
 
-// スクリプトモードでは 3 プロバイダーの SSE／ループ実装をすべて通す。
-const SCRIPTED_MODELS = ["gpt-6-luna", "claude-haiku-5-5", "deepseek-flash"] as const;
+// スクリプトモードでは 4 プロバイダーの SSE／ループ実装をすべて通す。
+const SCRIPTED_MODELS = ["gpt-6-luna", "claude-haiku-5-5", "deepseek-flash", "gemini-4-hydrogen"] as const;
 
 if (mode === "scripted") {
   describe(`AI eval harness (scripted, user=${EVAL_USER_ID})`, () => {

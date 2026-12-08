@@ -48,6 +48,7 @@ const PROVIDER_KEY_ENV: Record<ModelProvider, string> = {
   openai: "OPENAI_API_KEY",
   anthropic: "ANTHROPIC_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",
+  gemini: "GEMINI_API_KEY",
 };
 
 // ライブモードで選択プロバイダーごとに許可する環境変数（Blob トークン・DB URL・認証シークレット等は一切渡さない）。
@@ -55,6 +56,7 @@ const PROVIDER_ALLOWED_ENV: Record<ModelProvider, readonly string[]> = {
   openai: ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_TEXT_MODEL"],
   anthropic: ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_HAIKU_MODEL"],
   deepseek: ["DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_FLASH_MODEL"],
+  gemini: ["GEMINI_API_KEY", "GEMINI_BASE_URL", "GEMINI_HYDROGEN_MODEL", "GEMINI_NEON_MODEL"],
 };
 
 export function allowedLiveEnvNames(providers: Iterable<ModelProvider>): ReadonlySet<string> {
@@ -172,9 +174,11 @@ export function validateScriptedProviderRequest(provider: ModelProvider, url: st
   const expectedUrl =
     provider === "anthropic"
       ? "https://api.anthropic.com/v1/messages"
-      : provider === "deepseek"
-        ? "https://api.deepseek.com/responses"
-        : "https://api.openai.com/v1/responses";
+      : provider === "gemini"
+        ? "https://generativelanguage.googleapis.com/v1/interactions"
+        : provider === "deepseek"
+          ? "https://api.deepseek.com/responses"
+          : "https://api.openai.com/v1/responses";
 
   if (url !== expectedUrl) {
     throw new Error(`Scripted eval expected ${provider} endpoint "${expectedUrl}", got "${url}".`);
@@ -184,6 +188,9 @@ export function validateScriptedProviderRequest(provider: ModelProvider, url: st
     const version = headers.get("anthropic-version")?.trim();
     if (!apiKey) throw new Error(`Scripted eval (${provider}) missing x-api-key header.`);
     if (!version) throw new Error(`Scripted eval (${provider}) missing anthropic-version header.`);
+  } else if (provider === "gemini") {
+    const apiKey = headers.get("x-goog-api-key")?.trim();
+    if (!apiKey) throw new Error(`Scripted eval (${provider}) missing x-goog-api-key header.`);
   } else {
     const auth = headers.get("authorization")?.trim() ?? "";
     if (!/^Bearer\s+\S+/i.test(auth)) {
@@ -408,7 +415,9 @@ export async function executeEvalCase(opts: ExecuteEvalCaseOptions): Promise<Eva
         return new Response(
           provider === "anthropic"
             ? JSON.stringify({ content: [{ type: "text", text: "📝 Eval" }], stop_reason: "end_turn" })
-            : JSON.stringify({ output_text: "📝 Eval" }),
+            : provider === "gemini"
+              ? JSON.stringify({ status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "📝 Eval" }] }] })
+              : JSON.stringify({ output_text: "📝 Eval" }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }

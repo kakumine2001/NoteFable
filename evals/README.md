@@ -14,7 +14,7 @@ Every evaluation invokes the real `POST` handler of `src/app/api/chat/route.ts` 
 ### Store & Fail-Loudly Guarantees
 
 - Instead of connecting to PostgreSQL, Prisma is backed by an in-memory typed store (`evals/harness/store.ts`). Every unsupported model, method, `where` operator/combinator, `include`, `orderBy`, option, or unrecognized raw SQL shape throws `UnsupportedPrismaCallError` and is recorded in `store.unsupportedCalls`. Even if `runToolCalls` catches an error inside a tool, the run fails loudly naming the unsupported calls.
-- Both scripted and live fetch stubs parse the outgoing request bodies (`function_call_output` for OpenAI/DeepSeek, `tool_result` for Anthropic) to record every tool result returned by the route. A default-on `no_tool_errors` check fails any run where a tool crashed into the generic failure text (cases may opt out with `allowToolErrors: true`).
+- Both scripted and live fetch stubs parse the outgoing request bodies (`function_call_output` for OpenAI/DeepSeek, `tool_result` for Anthropic, `function_result` for Gemini) to record every tool result returned by the route. A default-on `no_tool_errors` check fails any run where a tool crashed into the generic failure text (cases may opt out with `allowToolErrors: true`).
 - `console.error` output during a run is collected and fails the case unless explicitly matched by `allowedConsoleErrors`.
 - Unknown model IDs throw instead of falling back to the first registry model. In scripted mode, `NOTEFABLE_MODELS` is pinned to the built-in registry, provider endpoint URLs and auth headers are validated, and unused scripted turns fail the case.
 - Semantic search (`src/lib/note-embeddings.ts`) is stubbed to return no semantic hits so keyword search runs in-memory without calling the OpenAI Embeddings API (documented in the search-using case files as well). The harness **never** reads `DATABASE_URL` or connects to any database.
@@ -42,7 +42,7 @@ The case marked with `knownIssue` (`notes-append-long-note`) documents a real ga
 
 ### 1. Scripted Mode (Default, Free, Deterministic)
 
-Provider HTTP responses are served from per-case SSE fixtures across OpenAI Responses, Anthropic Messages, and DeepSeek Responses formats. No network requests or API keys are used.
+Provider HTTP responses are served from per-case SSE fixtures across OpenAI Responses, Anthropic Messages, DeepSeek Responses, and Google Gemini Interactions formats. No network requests or API keys are used.
 
 ```bash
 # Runs scripted mode (also safe in CI)
@@ -56,7 +56,7 @@ npm run eval
 
 ### 2. Live Mode (Costs Money — Owner-Triggered Only)
 
-> **Cost warning:** Live mode sends real requests to paid provider APIs (OpenAI, Anthropic, and/or DeepSeek). Each case may take 2–6 upstream rounds with full system instructions and tool schemas. Never run live mode in CI.
+> **Cost warning:** Live mode sends real requests to paid provider APIs (OpenAI, Anthropic, DeepSeek, and/or Google Gemini). Each case may take 2–6 upstream rounds with full system instructions and tool schemas. Never run live mode in CI.
 
 Live mode refuses to start unless `NOTEFABLE_EVAL=live` and the API key for every selected model's provider (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`) are set in the environment. Only the provider environment variables needed for the chosen providers (`*_API_KEY`, `*_BASE_URL`, and model overrides) are passed to the app; `DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`, and all other secrets are blocked.
 

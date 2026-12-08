@@ -177,7 +177,7 @@ title = message 前部生成（仅作临时标题）
 
 ### AI 标题
 
-新建 Session，或给空的 `New chat` 发送第一条消息时，服务端在上游流开始后追加一次非流式请求（`src/lib/chat-title.ts`），只根据用户第一条消息（前 2,000 字符，不含附件和回答）生成简短标题，并在同一次请求里让模型在标题前给一个贴合话题的 emoji 作为会话图标（输出形如“🍳 标题”，`parseTitleOutput` 拆开；开头不是单个合法 emoji 时只取标题）：使用当前所选模型的最低推理强度（OpenAI `none`，DeepSeek / Claude `low`），不带搜索工具。
+新建 Session，或给空的 `New chat` 发送第一条消息时，服务端在上游流开始后追加一次非流式请求（`src/lib/chat-title.ts`），只根据用户第一条消息（前 2,000 字符，不含附件和回答）生成简短标题，并在同一次请求里让模型在标题前给一个贴合话题的 emoji 作为会话图标（输出形如“🍳 标题”，`parseTitleOutput` 拆开；开头不是单个合法 emoji 时只取标题）：使用当前所选模型的最低推理强度（OpenAI `none`，DeepSeek / Claude / Gemini `low`），不带搜索工具。
 
 只有标题仍是临时标题时才写入，期间被改过的标题不会被覆盖；图标在标题之后写入，只在会话还没有图标时写入，用户已选的图标不会被覆盖，并保持 `updatedAt` 不变（不影响列表排序）。请求失败、超时（6 秒）或返回空文本时保留临时标题，不影响聊天本身。服务端在关闭流之前等待该请求，所以客户端在流结束后重新取得会话列表时已能看到新标题。后续消息不再生成标题。图片生成路径（`/api/images`）仍使用截取的标题。
 
@@ -223,7 +223,7 @@ Image
 
 ## History
 
-Luna 和 Claude 从当前会话最新的同厂商、同实际上游模型压缩状态继续，附加其后的文字历史；DeepSeek 没有压缩状态，每次读取当前会话的全部文字历史，再按下文“DeepSeek 的历史预算”从最旧的一端去掉放不下的部分。没有可用压缩状态时同样读取全部文字历史；Luna 和 Claude 不设置消息条数截断。
+Luna 和 Claude 从当前会话最新的同厂商、同实际上游模型压缩状态继续，附加其后的文字历史；DeepSeek 和 Gemini 没有压缩状态，每次读取当前会话的全部文字历史，再按下文“无原生压缩模型的历史预算”从最旧的一端去掉放不下的部分。没有可用压缩状态时同样读取全部文字历史；Luna 和 Claude 不设置消息条数截断。
 
 然后重新组装：
 
@@ -235,7 +235,7 @@ Luna 和 Claude 不限制历史附件已提取文本的合计字符数；单文�
 
 ### 重放前的整理（`src/lib/chat-history.ts`）
 
-历史里的回答按 `classifyAssistantMessage` 分成几类再交给模型，三家共用同一套规则。历史查询会读 `activity`（只在服务端用来找失败元数据，`loadFailures`；推理内容不回传模型）：
+历史里的回答按 `classifyAssistantMessage` 分成几类再交给模型，四家共用同一套规则。历史查询会读 `activity`（只在服务端用来找失败元数据，`loadFailures`；推理内容不回传模型）：
 
 - **没有正文的回答**（图片模式生成的图片、只出了提案、在任何正文之前失败或被停止）：不作为空的 assistant 轮次重放（Claude 会拒绝空的 assistant 消息），而是在它回答的那条发言后面加一句固定的注记，例如 “Image mode answered this message with a generated image, which you cannot see.” 或 “Your reply to this message had no text and only made this proposal, shown to the user as cards: …”。
 - **中途失败的回答**：只按保存的 `failure.offset` 切掉服务端追加的 “Request failed: …” 后缀（切下的部分必须和 `failure.detail` 生成的句子完全一致，不按文字猜），重放前半段；下一条发言前加 “Your previous reply was interrupted before it finished.”。
@@ -252,9 +252,9 @@ NoteFable 加进模型输入的说明一律放在 **user 轮次**上，并以 `[
 - **系统指令的最后一行是日期**（`dateLine`）：`Today is 2026-12-07 (Monday), time zone Asia/Tokyo. Dates and times returned by tools are in UTC.`。时区来自 Vercel 的 `x-vercel-ip-timezone` 请求头，用 `Intl.DateTimeFormat` 验证后保留原写法；没有或无效时用 UTC 并明说时区未知。只写日期、不写时刻，所以系统指令一天只变一次。
 - **界面语言**（`uiLanguageLine`，接在 “Answer in the user's language unless they ask otherwise.” 之后）：按请求的界面语言（`requestLocale`：语言 cookie、`Accept-Language`、国家，17 种语言之一）写 “The user's app interface language is Japanese. Reply in the language the user writes in; when a message gives no clear sign of one (…), reply in Japanese.”。用户写的语言永远优先，界面语言只在很短的消息、代码、粘贴的文字或按钮发出的固定指令这类看不出语言的情况下使用。
 
-### DeepSeek 的历史预算（`src/lib/context-budget.ts`）
+### 无原生压缩模型的历史预算（`src/lib/context-budget.ts`）
 
-没有原生压缩的模型（现在只有 DeepSeek，`supportsCompaction: false` 且有 `tokenLimits`）在发送前估算 token（ASCII 约 0.3 token/字、CJK 等 1 token/字、每张图 3,000，偏多估算），给输出留 `min(maxOutputTokens, 128,000)`、给回答里的工具轮次留 200,000（这两个量以 1M 上下文为基准，上下文更小的模型（例如经 `NOTEFABLE_MODELS` 加的 128K〜200K 模型）按 `contextWindow / 1,000,000` 等比例缩小，`reservedTokens`），再减去系统指令和工具定义。放不下时从最旧的一端**每次 10 条**去掉（让留下的前缀在后续几轮保持不变，缓存仍有效），只在用户发言处切开，并在最前面加注记 “Earlier messages in this chat were left out …”，同时记一行 `chat.history_trimmed` 日志。这次的发言本身永远不去掉；它单独就放不下时不调用 DeepSeek，直接以 “The AI service could not process this request. Try removing large attachments or starting a new chat.” 失败并退还次数。`tokenLimits` 只在服务端使用（`publicModels` 去掉了它），原生端的 `models.json` 不受影响。
+没有原生压缩的模型（DeepSeek 与 Gemini，`supportsCompaction: false` 且有 `tokenLimits`）在发送前估算 token（ASCII 约 0.3 token/字、CJK 等 1 token/字、每张图 3,000，偏多估算），给输出留 `min(maxOutputTokens, 128,000)`、给回答里的工具轮次留 200,000（这两个量以 1M 上下文为基准，上下文更小的模型（例如经 `NOTEFABLE_MODELS` 加的 128K〜200K 模型）按 `contextWindow / 1,000,000` 等比例缩小，`reservedTokens`），再减去系统指令和工具定义。放不下时从最旧的一端**每次 10 条**去掉（让留下的前缀在后续几轮保持不变，缓存仍有效），只在用户发言处切开，并在最前面加注记 “Earlier messages in this chat were left out …”，同时记一行 `chat.history_trimmed` 日志。这次的发言本身永远不去掉；它单独就放不下时不调用上游，直接以 “The AI service could not process this request. Try removing large attachments or starting a new chat.” 失败并退还次数。`tokenLimits` 只在服务端使用（`publicModels` 去掉了它），原生端的 `models.json` 不受影响。
 
 ## Native compaction
 
@@ -275,9 +275,11 @@ flowchart LR
     Provider -->|OpenAI| OpenAI["OpenAI response stream"]
     Provider -->|DeepSeek| DeepSeek["DeepSeek response stream"]
     Provider -->|Anthropic| Claude["Claude Messages stream"]
+    Provider -->|Google Gemini| Gemini["Gemini Interactions stream"]
     OpenAI --> Client["Browser SSE"]
     DeepSeek --> Client
     Claude --> Client
+    Gemini --> Client
 ```
 
 ### OpenAI
@@ -288,9 +290,13 @@ flowchart LR
 
 DeepSeek 由 `src/lib/deepseek-responses.ts` 适配其 Responses 行为，再统一转换为前端需要的文本增量。
 
+### Google Gemini
+
+Gemini 4 Hydrogen 与 Gemini 4 Neon 由 `src/lib/gemini-interactions.ts` 走 Interactions API（`POST /v1/interactions`，`store: false`），将 `step.start` / `step.delta` / `step.stop` / `interaction.completed` 转换为统一的 Responses SSE 事件；思考摘要与搜索进度流向活动条，签名保留在服务端用于同轮无状态工具续传，不发给浏览器。内联图片通过共享的 `prepareClaudeImage` 优化，单张 ≤ 5 MiB、当前与历史合计 ≤ 12 MiB 未编码字节（避免 Base64 编码后超过 Gemini 的 20 MB 内联请求体上限）。
+
 ## 上游失败、重试与回答期限
 
-三家的聊天请求都经 `fetchUpstream`（`src/lib/upstream-fetch.ts`），失败先分类（拥挤、限流、服务器错误、断线、超时、对话太长、拒绝、配置问题、请求无效、未知），用户只看到每类一句已注册的英文（作为失败元数据的 `detail` 在三端翻译），上游的原始错误文字只写进服务端的 `upstream.error` 日志。拥挤、限流、服务器错误和断线会自动重试：请求还没开始流时最多发 3 次（500 ms、1,500 ms 退避，遵守 `retry-after` 但最多等 10 秒，遵守 `x-should-retry`）；流在中途断开、但这一轮还没向浏览器流出任何正文时，用同一个请求体重发这一轮（整个回答所有轮次合计最多 2 次），失败那次的推理摘要和搜索不保存进回答的途中经过。已经流出正文后不重试，按失败处理并保存已流出的部分。离 270 秒的回答期限不到 30 秒时不再重试。细节见 [provider-requests.md](provider-requests.md#失败的分类与重试srclibupstream-fetchts)。
+四家的聊天请求都经 `fetchUpstream`（`src/lib/upstream-fetch.ts`），失败先分类（拥挤、限流、服务器错误、断线、超时、对话太长、拒绝、配置问题、请求无效、未知），用户只看到每类一句已注册的英文（作为失败元数据的 `detail` 在三端翻译），上游的原始错误文字只写进服务端的 `upstream.error` 日志。拥挤、限流、服务器错误和断线会自动重试：请求还没开始流时最多发 3 次（500 ms、1,500 ms 退避，遵守 `retry-after` 但最多等 10 秒，遵守 `x-should-retry`）；流在中途断开、但这一轮还没向浏览器流出任何正文时，用同一个请求体重发这一轮（整个回答所有轮次合计最多 2 次），失败那次的推理摘要和搜索不保存进回答的途中经过。已经流出正文后不重试，按失败处理并保存已流出的部分。离 270 秒的回答期限不到 30 秒时不再重试。细节见 [provider-requests.md](provider-requests.md#失败的分类与重试srclibupstream-fetchts)。
 
 每个回答结束时服务端写一行 `chat.answer` 日志：结果（完成、停止、期限、断开、保存失败、`failed:<种类>`）、上游请求数和重试数、Web 搜索次数、每个工具调用的名字 / 是否成功 / 失败种类 / 毫秒、token 用量（含缓存读写）、上游请求 ID、首字时间和总时间；不含正文和工具参数。事件一览见 [deployment.md](deployment.md#函数时长与结构化日志)。
 
@@ -316,13 +322,13 @@ provider-native web_search
 模型自行决定是否搜索
 ```
 
-OpenAI、DeepSeek 与 Anthropic 均启用 provider-native Web 搜索。DeepSeek-V4.1-Flash（`deepseek-flash`）的 Responses API 会忽略 `{ type: "web_search" }`（仅 `deepseek-v4-pro` 支持），必须声明 `{ type: "deepseek_web_search" }`（[官方说明](https://api-docs.deepseek.com/guides/web_search)），开启思考时会在服务端自动执行多步搜索与网页读取（返回 `web_search_call` 的 `search` / `open_page` 动作及 `url_citation` 引用），并可与 Notes 的 `function` 工具同时声明。
+OpenAI、DeepSeek、Anthropic 与 Google Gemini 均启用 provider-native Web 搜索。DeepSeek-V4.1-Flash（`deepseek-flash`）的 Responses API 会忽略 `{ type: "web_search" }`（仅 `deepseek-v4-pro` 支持），必须声明 `{ type: "deepseek_web_search" }`（[官方说明](https://api-docs.deepseek.com/guides/web_search)），开启思考时会在服务端自动执行多步搜索与网页读取（返回 `web_search_call` 的 `search` / `open_page` 动作及 `url_citation` 引用），并可与 Notes 的 `function` 工具同时声明；Gemini 4 通过 Interactions API 的 `{ type: "google_search" }` 执行 Google Search grounding，流式返回 `google_search_call` / `google_search_result` 与 `text_annotation_delta`（`url_citation`）。
 
-三家默认都使用 `auto`，由模型判断是否需要搜索。API 收到 `webSearch=force` 时：GPT 若同时发送了 Notes 工具，则使用 `{ type: "allowed_tools", mode: "required", tools: [{ type: "web_search" }] }`，确保第一轮必须执行 Web 搜索，而不是只调用 Notes 工具就算满足，没有 Notes 工具时使用 `required`（之后的轮次改为 `auto`）；Claude 使用 `{ type: "tool", name: "web_search" }`；DeepSeek 的服务端工具 `deepseek_web_search` 不支持在 `tool_choice` 中强制指定（会返回 400，`allowed_tools` 会返回 422），因此 `auto` 与 `force` 均发送 `tool_choice: "auto"`。收到 `off` 时不发送搜索工具。搜索产生的 URL 注释会转换为回答末尾可点击的来源链接，并与回答一起保存。
+四家默认都使用 `auto`，由模型判断是否需要搜索。API 收到 `webSearch=force` 时：GPT 若同时发送了 Notes 工具，则使用 `{ type: "allowed_tools", mode: "required", tools: [{ type: "web_search" }] }`，确保第一轮必须执行 Web 搜索，而不是只调用 Notes 工具就算满足，没有 Notes 工具时使用 `required`（之后的轮次改为 `auto`）；Claude 使用 `{ type: "tool", name: "web_search" }`；DeepSeek 的 `deepseek_web_search` 与 Gemini 的 `google_search` 均不支持在 `tool_choice` 中强制指定，因此 `auto` 与 `force` 均发送 `tool_choice: "auto"`。收到 `off` 时不发送搜索工具。搜索产生的 URL 注释会转换为回答末尾可点击的来源链接，并与回答一起保存。
 
 DeepSeek 正文通过跨 chunk 的工具记法检查（`src/lib/tool-markup-guard.ts`）：DSML 标记出现在任何位置都停止；`<tool_result>` / `</tool_result>` 只在代码围栏之外、位于行首时才停止（回答里讲 XML 的代码块不受影响）。这项检查同时在工具循环内、每段正文（含轮次间插入的空行）入队前同步运行，因此只要该轮正文出现工具记法便会立刻按失败结束，不会执行同一轮的任何工具（包括保存或自动应用提案）；工具循环对所有模型也都会在执行工具前直接拒绝无法应答的 `custom_tool_call`。围栏按开头的字符和个数判定（与 `answer-image-guard.ts` 相同）：同种字符、个数不少于开头、后面只有空白的行才结束围栏；`` ```js``` x `` 这种信息串里带反引号的行不算开头。停止时返回 “The AI returned an invalid tool response. Please retry or switch to another model.”（`chat.answer` 记为 `failed:tool_markup`），不能把异常片段保存成正常回答。`response.incomplete`、空回答和没有 `response.completed` 的断流也会明确报错。过去已保存的异常助手回答保留在数据库中，但不会再次加入模型输入。
 
-## Notes 工具（三家模型共用）
+## Notes 工具（四家模型共用）
 
 所有聊天模型都可以通过 NoteFable 自己执行的工具读取当前用户的工作区页面（笔记、白板、幻灯片），并提议修改或新建笔记、白板和幻灯片。能力开关为 `src/lib/models.ts` 的 `supportsPageTools`；工具与提案在 `src/lib/page-ai/`（AI 操控底座，见下），执行顺序、超时、单轮上限、轮次预算和参数解析在 `src/lib/chat-tools.ts`，均与 provider 无关。
 

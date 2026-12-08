@@ -715,9 +715,9 @@
 "attach_source_files" = "파일 선택";
 "photos_access_denied" = "설정에서 NoteFable이 사진을 추가하도록 허용한 다음 다시 시도하세요.";
 "ios_ai_consent_title" = "서드파티 AI에 데이터를 전송할까요?";
-"ios_ai_consent_body" = "답변·이미지 생성, 페이지 편집 제안 및 의미 기반 검색을 제공하기 위해 NoteFable은 사용하는 기능과 선택한 모델에 따라 메시지, 첨부 파일, 맞춤 지침, 참조하거나 저장한 워크스페이스 내용을 OpenAI, Anthropic 또는 DeepSeek으로 전송합니다.";
+"ios_ai_consent_body" = "답변·이미지 생성, 페이지 편집 제안 및 의미 기반 검색을 제공하기 위해 NoteFable은 사용하는 기능과 선택한 모델에 따라 메시지, 첨부 파일, 맞춤 지침, 참조하거나 저장한 워크스페이스 내용을 OpenAI, Anthropic, Google 또는 DeepSeek으로 전송합니다.";
 "ios_ai_consent_revoke_hint" = "설정 → 일반에서 언제든지 변경할 수 있습니다.";
 "ios_ai_consent_allow" = "동의하고 계속";
 "ios_ai_consent_decline" = "나중에";
 "ios_ai_consent_setting_title" = "서드파티 AI 데이터 공유";
-"ios_ai_consent_setting_help" = "AI 기능과 의미 기반 검색을 위해 메시지, 첨부 파일 및 워크스페이스 내용을 OpenAI, Anthropic 또는 DeepSeek으로 전송하도록 허용합니다.";
+"ios_ai_consent_setting_help" = "AI 기능과 의미 기반 검색을 위해 메시지, 첨부 파일 및 워크스페이스 내용을 OpenAI, Anthropic, Google 또는 DeepSeek으로 전송하도록 허용합니다.";

@@ -303,7 +303,14 @@ describe("eval mode, env allow-list, webSearch, request validation, and timeout 
     expect(anthropicOnly.has("OPENAI_API_KEY")).toBe(false);
     expect(anthropicOnly.has("DEEPSEEK_API_KEY")).toBe(false);
 
-    const allProviders = allowedLiveEnvNames(["openai", "anthropic", "deepseek"]);
+    const geminiOnly = allowedLiveEnvNames(["gemini"]);
+    expect(geminiOnly.has("GEMINI_API_KEY")).toBe(true);
+    expect(geminiOnly.has("GEMINI_BASE_URL")).toBe(true);
+    expect(geminiOnly.has("GEMINI_HYDROGEN_MODEL")).toBe(true);
+    expect(geminiOnly.has("GEMINI_NEON_MODEL")).toBe(true);
+    expect(geminiOnly.has("OPENAI_API_KEY")).toBe(false);
+
+    const allProviders = allowedLiveEnvNames(["openai", "anthropic", "deepseek", "gemini"]);
     for (const secret of ["DATABASE_URL", "BLOB_READ_WRITE_TOKEN", "AUTH_SECRET", "COOKIE_SECRET", "STRIPE_SECRET_KEY", "RESEND_API_KEY"]) {
       expect(allProviders.has(secret)).toBe(false);
     }
@@ -348,6 +355,12 @@ describe("eval mode, env allow-list, webSearch, request validation, and timeout 
     expect(() =>
       validateScriptedProviderRequest("deepseek", "https://api.deepseek.com/responses", new Headers({ Authorization: "Bearer k" })),
     ).not.toThrow();
+    expect(() =>
+      validateScriptedProviderRequest("gemini", "https://generativelanguage.googleapis.com/v1/interactions", new Headers({ "x-goog-api-key": "k" })),
+    ).not.toThrow();
+    expect(() =>
+      validateScriptedProviderRequest("gemini", "https://generativelanguage.googleapis.com/v1/interactions", new Headers()),
+    ).toThrow(/x-goog-api-key/);
 
     // スクリプトターンが余った場合、scripted_turns_consumed チェックが必ず落ちる。
     const store = new InMemoryEvalStore();
@@ -418,6 +431,21 @@ describe("eval mode, env allow-list, webSearch, request validation, and timeout 
     );
     expect(anthropicResults).toEqual([
       { round: 2, callId: "tu_1", output: GENERIC_TOOL_FAILURE_TEXT, isError: true },
+    ]);
+
+    const seenGemini = new Set<string>();
+    const geminiResults = extractToolResultsFromRequestBody(
+      "gemini",
+      JSON.stringify({
+        input: [
+          { type: "function_result", call_id: "g_1", name: "read_note", result: [{ type: "text", text: GENERIC_TOOL_FAILURE_TEXT }], is_error: true },
+        ],
+      }),
+      2,
+      seenGemini,
+    );
+    expect(geminiResults).toEqual([
+      { round: 2, callId: "g_1", output: GENERIC_TOOL_FAILURE_TEXT, isError: true },
     ]);
 
     // ツール内部で UnsupportedPrismaCallError が握りつぶされ console.error も出た場合、すべて検出して失敗する。

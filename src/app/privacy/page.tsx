@@ -105,7 +105,8 @@ export default function PrivacyPage() {
             <strong>AI model providers.</strong> To answer you, the text of your message, earlier messages in that chat, and any attached images or extracted file
             text are sent to the provider of the model you select —
             {" "}<a href="https://openai.com/policies/privacy-policy">OpenAI</a>,{" "}
-            <a href="https://www.anthropic.com/legal/privacy">Anthropic</a> or{" "}
+            <a href="https://www.anthropic.com/legal/privacy">Anthropic</a>,{" "}
+            <a href="https://ai.google.dev/gemini-api/terms">Google (Gemini API)</a> or{" "}
             <a href="https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html">DeepSeek</a> (DeepSeek is operated from China).
             When the assistant looks at your Workspace pages (notes, slide decks and whiteboards), the text it reads goes to that same provider; if the reply uses web search, that search also runs at
             that provider. Image generation and image editing always go to OpenAI, whichever chat model is selected.
@@ -117,7 +118,7 @@ export default function PrivacyPage() {
             and provides analytics; <a href="https://neon.tech/privacy-policy">Neon</a> hosts the PostgreSQL database. The app and the database run in the United States (US East).
           </li>
           <li>
-            <strong>Google</strong>, only for signing in, if you choose to.
+            <strong>Google</strong>, for signing in if you choose to, and when you select a Google Gemini chat model (as described under AI model providers above).
           </li>
           <li>
             <strong>Payment providers</strong>, if you buy Pro: <a href="https://stripe.com/privacy">Stripe</a> for website purchases (when you start a purchase we

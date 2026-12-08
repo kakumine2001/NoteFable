@@ -13,11 +13,11 @@ import { optionalEnv } from "@/lib/env";
 //
 // NOTEFABLE_MODELS は JSON の配列で、書いたモデルだけが使える（書かなかった組み込みモデルは無効）。順番がそのまま選択肢の順。
 //   組み込みと同じ id → 組み込みの設定を土台に、書いた項目だけ上書き。例: {"id":"gpt-6-luna","label":"GPT-6","upstreamModel":"gpt-6-2026-11"}
-//   新しい id        → 全項目を書く（provider は openai / anthropic / deepseek のどれか。接続先のコードは provider ごとに決まっている）。
+//   新しい id        → 全項目を書く（provider は openai / anthropic / deepseek / gemini のどれか。接続先のコードは provider ごとに決まっている）。
 //   "enabled": false で一時的に外せる。先頭の有効なモデルが既定。
 // 読めない・不正な内容のときはログに出して組み込みの一覧へ戻る（設定ミスで本番のモデル選択を壊さない）。
 
-const PROVIDERS: readonly ModelProvider[] = ["openai", "anthropic", "deepseek"];
+const PROVIDERS: readonly ModelProvider[] = ["openai", "anthropic", "deepseek", "gemini"];
 
 type Entry = Record<string, unknown>;
 
@@ -152,5 +152,7 @@ export function upstreamModelFor(model: string, options: readonly ModelOption[])
   if (model === "gpt-6-luna") return optionalEnv("OPENAI_TEXT_MODEL") || model;
   if (model === "deepseek-flash") return optionalEnv("DEEPSEEK_FLASH_MODEL") || model;
   if (model === "claude-haiku-5-5") return optionalEnv("ANTHROPIC_HAIKU_MODEL") || model;
+  if (model === "gemini-4-hydrogen") return optionalEnv("GEMINI_HYDROGEN_MODEL") || model;
+  if (model === "gemini-4-neon") return optionalEnv("GEMINI_NEON_MODEL") || model;
   return model;
 }

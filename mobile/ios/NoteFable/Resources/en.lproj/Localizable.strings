@@ -715,9 +715,9 @@
 "attach_source_files" = "Choose Files";
 "photos_access_denied" = "Allow NoteFable to add to your photo library in Settings, then try again.";
 "ios_ai_consent_title" = "Share data with third-party AI?";
-"ios_ai_consent_body" = "To generate replies, images, and page edits, and to power meaning-based search, NoteFable sends your messages, attachments, custom instructions, and referenced or saved Workspace content to OpenAI, Anthropic, or DeepSeek depending on the feature and model you choose.";
+"ios_ai_consent_body" = "To generate replies, images, and page edits, and to power meaning-based search, NoteFable sends your messages, attachments, custom instructions, and referenced or saved Workspace content to OpenAI, Anthropic, Google, or DeepSeek depending on the feature and model you choose.";
 "ios_ai_consent_revoke_hint" = "You can change this anytime in Settings → General.";
 "ios_ai_consent_allow" = "Agree & continue";
 "ios_ai_consent_decline" = "Not now";
 "ios_ai_consent_setting_title" = "Third-party AI data sharing";
-"ios_ai_consent_setting_help" = "Allows sending messages, attachments, and Workspace content to OpenAI, Anthropic, or DeepSeek for AI features and meaning-based search.";
+"ios_ai_consent_setting_help" = "Allows sending messages, attachments, and Workspace content to OpenAI, Anthropic, Google, or DeepSeek for AI features and meaning-based search.";

@@ -715,9 +715,9 @@
 "attach_source_files" = "Escolher Arquivos";
 "photos_access_denied" = "Permita que o NoteFable adicione fotos nos Ajustes e tente novamente.";
 "ios_ai_consent_title" = "Compartilhar dados com IA de terceiros?";
-"ios_ai_consent_body" = "Para gerar respostas, imagens e edições de páginas, além de oferecer busca semântica, o NoteFable envia suas mensagens, anexos, instruções personalizadas e conteúdos referenciados ou salvos do Workspace para a OpenAI, Anthropic ou DeepSeek, conforme o recurso e o modelo escolhidos.";
+"ios_ai_consent_body" = "Para gerar respostas, imagens e edições de páginas, além de oferecer busca semântica, o NoteFable envia suas mensagens, anexos, instruções personalizadas e conteúdos referenciados ou salvos do Workspace para a OpenAI, Anthropic, Google ou DeepSeek, conforme o recurso e o modelo escolhidos.";
 "ios_ai_consent_revoke_hint" = "Você pode alterar isso a qualquer momento em Configurações → Geral.";
 "ios_ai_consent_allow" = "Concordar e continuar";
 "ios_ai_consent_decline" = "Agora não";
 "ios_ai_consent_setting_title" = "Compartilhamento com IA de terceiros";
-"ios_ai_consent_setting_help" = "Permite enviar mensagens, anexos e conteúdo do Workspace para a OpenAI, Anthropic ou DeepSeek para recursos de IA e busca semântica.";
+"ios_ai_consent_setting_help" = "Permite enviar mensagens, anexos e conteúdo do Workspace para a OpenAI, Anthropic, Google ou DeepSeek para recursos de IA e busca semântica.";

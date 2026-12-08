@@ -6,7 +6,7 @@ import { INVALID_TOOL_RESPONSE_MESSAGE } from "@/lib/tool-markup-guard";
 import { UpstreamError, type UpstreamCategory } from "@/lib/upstream-fetch";
 
 // input は入力の合計（キャッシュから読んだ分・書いた分を含む）。cachedInput と cacheWrite はその内訳。
-// reasoning は output の内訳（OpenAI / DeepSeek だけが返す）。
+// reasoning は output の内訳（OpenAI / DeepSeek / Gemini が返す）。
 export type AnswerUsage = { input: number; cachedInput: number; cacheWrite: number; output: number; reasoning: number };
 // ツール 1 回の結果。code はうまくいかなかった理由の種類（ok のときは無し）。
 export type ToolOutcome = { name: string; ok: boolean; code?: ToolOutcomeCode; ms: number };
@@ -105,4 +105,21 @@ export function addResponsesUsage(stats: AnswerStats | undefined, usage: unknown
   stats.usage.cachedInput += count(value.input_tokens_details?.cached_tokens ?? value.prompt_cache_hit_tokens);
   stats.usage.output += count(value.output_tokens);
   stats.usage.reasoning += count(value.output_tokens_details?.reasoning_tokens);
+}
+
+// 1 回の Gemini Interactions の要求（interaction.completed の interaction.usage）を足す。
+// Gemini の total_output_tokens には total_thought_tokens が含まれないため、output は合算して他社とそろえる。
+export function addGeminiUsage(stats: AnswerStats | undefined, usage: unknown) {
+  if (!stats || !usage || typeof usage !== "object") return;
+  const value = usage as {
+    total_input_tokens?: number;
+    total_cached_tokens?: number;
+    total_output_tokens?: number;
+    total_thought_tokens?: number;
+  };
+  const thought = count(value.total_thought_tokens);
+  stats.usage.input += count(value.total_input_tokens);
+  stats.usage.cachedInput += count(value.total_cached_tokens);
+  stats.usage.output += count(value.total_output_tokens) + thought;
+  stats.usage.reasoning += thought;
 }

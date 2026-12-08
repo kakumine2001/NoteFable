@@ -715,9 +715,9 @@
 "attach_source_files" = "選擇檔案";
 "photos_access_denied" = "請在「設定」中允許 NoteFable 將照片加入照片圖庫，然後再試一次。";
 "ios_ai_consent_title" = "允許向第三方 AI 傳送內容？";
-"ios_ai_consent_body" = "為了產生回答、圖片與頁面編輯建議，以及提供語意搜尋功能，NoteFable 會根據你使用的功能與選擇的模型，將你的訊息、附件、自訂指令以及引用或儲存的工作區內容傳送給 OpenAI、Anthropic 或 DeepSeek。";
+"ios_ai_consent_body" = "為了產生回答、圖片與頁面編輯建議，以及提供語意搜尋功能，NoteFable 會根據你使用的功能與選擇的模型，將你的訊息、附件、自訂指令以及引用或儲存的工作區內容傳送給 OpenAI、Anthropic、Google 或 DeepSeek。";
 "ios_ai_consent_revoke_hint" = "你可以隨時在「設定 → 一般」中變更此選項。";
 "ios_ai_consent_allow" = "同意並繼續";
 "ios_ai_consent_decline" = "暫不使用";
 "ios_ai_consent_setting_title" = "向第三方 AI 傳送資料";
-"ios_ai_consent_setting_help" = "允許為 AI 功能與語意搜尋將訊息、附件與工作區內容傳送給 OpenAI、Anthropic 或 DeepSeek。";
+"ios_ai_consent_setting_help" = "允許為 AI 功能與語意搜尋將訊息、附件與工作區內容傳送給 OpenAI、Anthropic、Google 或 DeepSeek。";

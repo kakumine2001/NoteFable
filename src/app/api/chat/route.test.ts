@@ -471,11 +471,26 @@ describe("Pages tools across providers", () => {
       { type: "message_delta", delta: { stop_reason: "end_turn" } }, { type: "message_stop" },
     ]),
   ];
+  const geminiRounds = () => [
+    sse([
+      { event_type: "step.start", index: 0, step: { type: "function_call", id: "g1", name: "read_note" } },
+      { event_type: "step.delta", index: 0, delta: { type: "arguments_delta", arguments: '{"noteId":"p1","userId":"other"}' } },
+      { event_type: "step.stop", index: 0 },
+      { event_type: "interaction.completed", interaction: { id: "v1_1", status: "requires_action" } },
+    ]),
+    sse([
+      { event_type: "step.start", index: 0, step: { type: "model_output" } },
+      { event_type: "step.delta", index: 0, delta: { type: "text", text: "It says hi." } },
+      { event_type: "step.stop", index: 0 },
+      { event_type: "interaction.completed", interaction: { id: "v1_2", status: "completed" } },
+    ]),
+  ];
 
   it.each([
     ["gpt-6-luna", responsesRounds],
     ["deepseek-flash", responsesRounds],
     ["claude-haiku-5-5", claudeRounds],
+    ["gemini-4-hydrogen", geminiRounds],
   ])("%s runs page tools as the session owner and saves only the answer", async (model, rounds) => {
     for (const response of rounds()) mocks.fetch.mockResolvedValueOnce(response);
     const form = new FormData();
@@ -487,7 +502,8 @@ describe("Pages tools across providers", () => {
     expect(mocks.runPageTool).toHaveBeenCalledWith("read_note", { noteId: "p1", userId: "other" }, expect.objectContaining({ userId: "user", sessionId: "session", excludeMessageIds: [], autoApply: false }));
     expect(raw).toContain('"activity":{"type":"tool","id"');
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.content).toBe("It says hi.");
-    expect(JSON.parse(mocks.fetch.mock.calls[0][1].body).instructions ?? JSON.parse(mocks.fetch.mock.calls[0][1].body).system).toContain("search_notes");
+    const sentBody = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+    expect(sentBody.instructions ?? sentBody.system ?? sentBody.system_instruction).toContain("search_notes");
   });
 });
 
@@ -686,6 +702,98 @@ describe("Claude chat response boundary", () => {
     expect(titleBody).not.toHaveProperty("tools");
     expect(titleBody).not.toHaveProperty("cache_control");
     expect(mocks.updateManySession).toHaveBeenCalledWith({ where: { id: "session", userId: "user", title: "Claudeの確認", titleManual: false }, data: { title: "Claude確認" } });
+  });
+});
+
+describe("Gemini chat response boundary", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+  });
+
+  it("routes to Gemini Interactions and saves visible text, search activity, and citations without leaking signatures", async () => {
+    mocks.fetch.mockResolvedValueOnce(new Response([
+      { event_type: "interaction.created", interaction: { id: "v1_g1" } },
+      { event_type: "step.start", index: 0, step: { type: "thought" } },
+      { event_type: "step.delta", index: 0, delta: { type: "thought_summary", content: { type: "text", text: "Checking sources" } } },
+      { event_type: "step.delta", index: 0, delta: { type: "thought_signature", signature: "secret-thought-sig" } },
+      { event_type: "step.stop", index: 0 },
+      { event_type: "step.start", index: 1, step: { type: "google_search_call", id: "gs_1" } },
+      { event_type: "step.delta", index: 1, delta: { type: "google_search_call", arguments: { queries: ["gemini news"] }, signature: "secret-search-sig" } },
+      { event_type: "step.stop", index: 1 },
+      { event_type: "step.start", index: 2, step: { type: "google_search_result", call_id: "gs_1" } },
+      { event_type: "step.delta", index: 2, delta: { type: "google_search_result", result: [{ search_suggestions: "<div/>" }], is_error: false } },
+      { event_type: "step.stop", index: 2 },
+      { event_type: "step.start", index: 3, step: { type: "model_output" } },
+      { event_type: "step.delta", index: 3, delta: { type: "text", text: "Gemini回答" } },
+      { event_type: "step.delta", index: 3, delta: { type: "text_annotation_delta", annotations: [{ type: "url_citation", url: "https://example.com/gemini", title: "Gemini Docs" }] } },
+      { event_type: "step.stop", index: 3 },
+      { event_type: "interaction.completed", interaction: { id: "v1_g1", status: "completed", usage: { total_input_tokens: 100, total_output_tokens: 10, total_thought_tokens: 20 } } },
+    ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")));
+    const form = new FormData();
+    form.set("message", "最新ニュースは？");
+    form.set("model", "gemini-4-neon");
+    form.set("reasoning", "xhigh");
+    form.set("sessionId", "existing");
+    const response = await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
+    const raw = await response.text();
+    expect(mocks.fetch.mock.calls[0][0]).toBe("https://generativelanguage.googleapis.com/v1/interactions");
+    expect(mocks.fetch.mock.calls[0][1].headers["x-goog-api-key"]).toBe("test-key");
+    expect(JSON.parse(mocks.fetch.mock.calls[0][1].body)).toMatchObject({
+      model: "gemini-4-neon",
+      store: false,
+      stream: true,
+      generation_config: { thinking_level: "xhigh", thinking_summaries: "auto", tool_choice: "auto" },
+    });
+    expect(raw).not.toContain("secret-thought-sig");
+    expect(raw).not.toContain("secret-search-sig");
+    const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
+    expect(saved.content).toBe("Gemini回答\n\nSources:\n- [Gemini Docs](<https://example.com/gemini>)");
+    expect(saved.model).toBe("gemini-4-neon");
+    expect(saved.reasoningEffort).toBe("XHIGH");
+    expect(JSON.parse(saved.activity)).toEqual([
+      { id: "gemini-thought-0-0:0", kind: "thought", text: "Checking sources" },
+      { id: "gemini-search-0-1", kind: "web", status: "done", action: { kind: "search", queries: ["gemini news"], sources: [] } },
+    ]);
+  });
+
+  it("uses Gemini low thinking level for title generation without search", async () => {
+    mocks.fetch
+      .mockResolvedValueOnce(new Response([
+        { event_type: "step.start", index: 0, step: { type: "model_output" } },
+        { event_type: "step.delta", index: 0, delta: { type: "text", text: "回答" } },
+        { event_type: "step.stop", index: 0 },
+        { event_type: "interaction.completed", interaction: { id: "v1_g2", status: "completed" } },
+      ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")))
+      .mockResolvedValueOnce(Response.json({
+        status: "completed",
+        steps: [
+          { type: "thought", summary: [{ type: "text", text: "hidden" }] },
+          { type: "model_output", content: [{ type: "text", text: "✨ Gemini確認" }] },
+        ],
+      }));
+    const form = new FormData();
+    form.set("message", "Geminiの確認");
+    form.set("model", "gemini-4-hydrogen");
+    const response = await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
+    await response.text();
+    const titleBody = JSON.parse(mocks.fetch.mock.calls[1][1].body);
+    expect(titleBody).toMatchObject({
+      model: "gemini-4-hydrogen",
+      store: false,
+      stream: false,
+      generation_config: { thinking_level: "low", max_output_tokens: 2048 },
+    });
+    expect(titleBody).not.toHaveProperty("tools");
+    expect(mocks.updateManySession).toHaveBeenCalledWith({
+      where: { id: "session", userId: "user", title: "Geminiの確認", titleManual: false },
+      data: { title: "Gemini確認" },
+    });
+    expect(mocks.updateManySession).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "session", userId: "user", icon: null }),
+      data: expect.objectContaining({ icon: "✨" }),
+    }));
   });
 });
 

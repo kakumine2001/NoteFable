@@ -4,6 +4,7 @@ import type { ModelProvider } from "@/lib/models";
 import { stringifyJsonForProxy } from "@/lib/proxy-json";
 import { buildDeepSeekResponsesRequest } from "@/lib/deepseek-responses";
 import { buildAnthropicRequest, extractAnthropicText, requestAnthropic } from "@/lib/anthropic-messages";
+import { buildGeminiRequest, extractGeminiText, requestGemini } from "@/lib/gemini-interactions";
 import { isEmojiIcon } from "@/lib/emoji-icon";
 
 // タイトル生成は本文の返答より先に終わる想定。長引いても返答の完了を待たせすぎない。
@@ -109,6 +110,21 @@ export async function generateChatTitle({
     const data = await response.json();
     if (data.stop_reason !== "end_turn") return null;
     return parseTitleOutput(extractAnthropicText(data));
+  }
+
+  if (provider === "gemini") {
+    const response = await requestGemini(buildGeminiRequest({
+      model,
+      instructions: TITLE_INSTRUCTIONS,
+      input: [{ role: "user", content: input }],
+      effort: "low",
+      stream: false,
+      // Gemini 4 も推論を無効にできず思考トークンが上限に含まれるため、Claude / DeepSeek と同じく 2048 とする。
+      maxOutputTokens: 2048,
+    }), signal, { maxAttempts: 1 });
+    const data = await response.json();
+    if (data.status !== "completed") return null;
+    return parseTitleOutput(extractGeminiText(data));
   }
 
   const request =

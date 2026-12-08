@@ -44,6 +44,34 @@
         "max"
       ],
       "defaultReasoning": "high"
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "label": "Gemini 4 Hydrogen",
+      "provider": "gemini",
+      "supportsImageInput": true,
+      "supportsWebSearch": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoning": "medium"
+    },
+    {
+      "id": "gemini-4-neon",
+      "label": "Gemini 4 Neon",
+      "provider": "gemini",
+      "supportsImageInput": true,
+      "supportsWebSearch": true,
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "defaultReasoning": "medium"
     }
   ]
 }

@@ -13,6 +13,8 @@ describe("model configuration", () => {
     expect(getModelOption("deepseek-flash").supportsWebSearch).toBe(true);
     expect(getModelOption("gpt-6-luna").supportsWebSearch).toBe(true);
     expect(getModelOption("claude-haiku-5-5").supportsWebSearch).toBe(true);
+    expect(getModelOption("gemini-4-hydrogen").supportsWebSearch).toBe(true);
+    expect(getModelOption("gemini-4-neon").supportsWebSearch).toBe(true);
   });
   it("keeps one DeepSeek model that accepts image input", () => {
     const openAI = getModelOption("gpt-6-luna");
@@ -30,6 +32,8 @@ describe("model configuration", () => {
       "GPT-6 Luna",
       "Claude Haiku 5.5",
       "DeepSeek-V4.1-Flash",
+      "Gemini 4 Hydrogen",
+      "Gemini 4 Neon",
     ]);
   });
 
@@ -75,6 +79,23 @@ describe("model configuration", () => {
     expect(normalizeReasoning("medium", "deepseek-flash")).toBe("high");
     expect(normalizeReasoning("max", "deepseek-flash")).toBe("max");
     expect(normalizeReasoning(null, "deepseek-flash")).toBe("high");
+  });
+
+  it("uses Gemini 4's four thinking levels and capabilities for both Hydrogen and Neon", () => {
+    const gemini = MODEL_OPTIONS.filter((model) => model.provider === "gemini");
+    expect(gemini.map((model) => model.id)).toEqual(["gemini-4-hydrogen", "gemini-4-neon"]);
+    for (const model of gemini) {
+      expect(model.supportsImageInput).toBe(true);
+      expect(model.supportsWebSearch).toBe(true);
+      expect(model.supportsCompaction).toBe(false);
+      expect(model.supportsPageTools).toBe(true);
+      expect(model.reasoningEfforts).toEqual(["low", "medium", "high", "xhigh"]);
+      expect(model.defaultReasoning).toBe("medium");
+      expect(normalizeReasoning("none", model.id)).toBe("medium");
+      expect(normalizeReasoning("max", model.id)).toBe("medium");
+      expect(normalizeReasoning(null, model.id)).toBe("medium");
+      for (const effort of model.reasoningEfforts) expect(normalizeReasoning(effort, model.id)).toBe(effort);
+    }
   });
 
   it("maps reasoning values to Prisma enum values", () => {
