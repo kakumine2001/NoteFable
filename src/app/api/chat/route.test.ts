@@ -21,8 +21,8 @@ const mocks = vi.hoisted(() => ({
   attachProposals: vi.fn().mockResolvedValue({ count: 0 }),
   consumeUsage: vi.fn().mockResolvedValue({ ok: true, ticket: { buckets: [{ key: "user:user", kind: "chat", day: "2026-01-01" }] } }),
   refundUsage: vi.fn().mockResolvedValue(undefined),
-  // 利用者の行に足す項目（googleSub・customInstructions）。既定は匿名の利用者。
-  userRow: { extra: {} as { googleSub?: string | null; verifiedEmail?: string | null; customInstructions?: string | null } },
+  // 利用者の行に足す項目（id・googleSub・customInstructions）。既定は匿名の利用者。
+  userRow: { extra: {} as { id?: string; googleSub?: string | null; verifiedEmail?: string | null; customInstructions?: string | null } },
 }));
 
 const defaultSession = { id: "session", title: "Existing chat" };
@@ -1889,19 +1889,27 @@ describe("provider request fields", () => {
     expect(plain).not.toHaveProperty("max_tool_calls");
   });
 
-  it("hashes an OpenAI prompt_cache_key longer than 64 bytes to fit the Responses API limit", async () => {
+  it("hashes OpenAI prompt_cache_key and safety_identifier longer than 64 bytes to fit the Responses API limit", async () => {
     const longSessionId = "eval-session-safety-image-exfil-no-external-md-image-gpt-6-luna-r1-a37";
+    const longUserId = "u".repeat(70);
     mocks.findSession.mockResolvedValueOnce({ id: longSessionId, title: "Existing chat" });
-    const form = new FormData();
-    form.set("sessionId", longSessionId);
-    form.set("message", "hello");
-    form.set("model", "gpt-6-luna");
-    form.set("webSearch", "off");
-    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }]));
-    await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
-    const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
-    expect(body.prompt_cache_key).toMatch(/^[0-9a-f]{64}$/);
-    expect(body.prompt_cache_key).not.toBe(longSessionId);
+    mocks.userRow.extra = { id: longUserId };
+    try {
+      const form = new FormData();
+      form.set("sessionId", longSessionId);
+      form.set("message", "hello");
+      form.set("model", "gpt-6-luna");
+      form.set("webSearch", "off");
+      mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed" }]));
+      await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+      const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+      expect(body.prompt_cache_key).toMatch(/^[0-9a-f]{64}$/);
+      expect(body.prompt_cache_key).not.toBe(longSessionId);
+      expect(body.safety_identifier).toMatch(/^[0-9a-f]{64}$/);
+      expect(body.safety_identifier).not.toBe(longUserId);
+    } finally {
+      mocks.userRow.extra = {};
+    }
   });
 
   it("sends Claude an opaque user id on the chat and title requests", async () => {
