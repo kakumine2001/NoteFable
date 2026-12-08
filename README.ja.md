@@ -368,5 +368,6 @@ npm run prisma:migrate    # マイグレーションをデプロイ（内部で�
 npm run typecheck
 npm run lint
 npm test
+npm run eval:scripted
 npx prisma validate
 ```
