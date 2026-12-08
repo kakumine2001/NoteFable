@@ -39,7 +39,7 @@ Android 目前的界面全部按网页量的值写（下面各条和表格）；
 |---|---|---|
 | 顶栏 | 高 56，左右 10.4；图标按钮 40×40、图标 20、圆角 4.8；标题 14 灰 | `TopBar` |
 | 空白首页 | 左右 24，整体左对齐、垂直居中；无聊天图标按钮，改为 AI 角色形象 48 × 51（默认 Quill 或所选角色 / 静态上传图片；角色按 `idle / typing / thinking / responding / completed / error / hidden` 状态机驱动出场、浮动、眨眼与视线反馈，系统关掉动画或退到后台时静止；网页的"眼睛跟鼠标"触屏没有）+ 间距 10 + 标题 32 粗体、字距 −0.04em、行高 36.8 同行排布；说明 17 / 27.2 灰，上距 8.8。网页桌面端（≥ 640）仍保持角色在标题上方居中与起手提示，手机宽度和原生都没有起手提示 | `EmptyState`、`Mascot` |
-| 提问气泡 | 上方没有标签；气泡圆角 14、`#F3F5F9`、内边距 12×16、字 **15 / 行高 28**；图片缩略图 128、圆角 4，在文字上方；非图片附件是块下方的文件标签 | `UserTurn` |
+| 提问气泡 | 上方没有标签；气泡圆角 14、`#F3F5F9`、内边距 12×16、字 **15 / 行高 28**；图片缩略图 128、圆角 4，在文字上方；非图片附件是块下方的紧凑横向文件卡（圆角 9、白/面底 + 1px 描边、左 28 语义类型徽章 + 右文件名与格式/大小） | `UserTurn`、`SentFileCard` |
 | 提问的操作行 | 上距 6.4、整体左移 10.4；依次是版本切换、复制、编辑，按钮 36×36、圆角 4.8、间距 2、图标 16（线宽 1.9）灰色；只给已保存的提问显示，生成图片的那一轮没有编辑 | `UserTurnActions` |
 | 版本切换 | `‹ 2/3 ›`：两个 36 的箭头按钮（ChevronLeft / ChevronRight 16）夹着 13 号灰色数字（最小宽 28、居中）；到头或聊天在生成时箭头是 `.36` 灰、不能点 | `VersionNav` |
 | 改写提问 | 在气泡里直接编辑：文字 15 / 28、透明底、最高 40% 屏高；下面靠右“取消”“发送”两个按钮（`.notion-button` / `.notion-button-primary`），上距 8、间距 8；返回键取消 | `UserMessageEditor` |
@@ -47,7 +47,7 @@ Android 目前的界面全部按网页量的值写（下面各条和表格）；
 | 输入栏 | 外边距 10.4、上 12、下 max(16, 安全区)；白底、1px `rgba(55,53,47,.18)`、圆角 16、内边距 10、浮起阴影；聚焦时描边变蓝并带 3px 浅蓝光圈；输入框最小高 40，字 16/24 | `Composer` |
 | 输入栏的 ＋ | 40×40 图标按钮、圆角 4.8、图标 18（描边 1.8）灰色；右边 6 处接模型按钮 | `Composer` |
 | ＋ 抽屉 | 与模型抽屉同款外框；行高 ≥60、圆角 11.2、内边距 6.4×13.6、图标 22、间距 14.4；标题 17 半粗、说明 14 灰；打开「生成图片」时该行灰底加 ✓ | `AttachSheet` |
-| 待发送附件 | 输入栏上方，间距 8、下距 12；图片 96×96、圆角 6、1px 描边，右上 6 处 24×24 半透明黑底移除键（✕ 15）；其他文件是 12 灰字标签（回形针 13 + 文件名 + ✕ 13，内边距 10×6），点一下移除 | `PendingFiles` |
+| 待发送附件 | 输入栏上方，间距 8、下距 12；图片与非图片文件均为等宽等高的 96×96 正方形瓷砖（圆角 10、1px 描边、右上 22 圆形移除键）；非图片卡片采用浅暖底/深色面底，左上 26 语义类型徽章［PDF 红 / CSV·TSV 绿 / JSON·代码琥珀 / MD·TXT 蓝］、底部最多两行文件名与紧凑体积 | `PendingFiles`、`FileTypeBadge` |
 | 附件状态行 | 输入栏下方 8 处、12 灰字：上传时显示进度（已附数量与总大小不再显示，仍保留 10 个附件上限校验） | `ComposerStatus` |
 | 提示条 | 输入栏上方、下距 12；浅红底 `rgba(255,226,221,.65)`、字 12.8 `#933b34`、圆角 4.8、内边距 8.8×10.4 | `ComposerError` |
 | 生成图片标记 | 输入框上方、高 32、全圆角、浅蓝底 `rgba(35,131,226,.12)`、蓝字 14/500，图标 16 + 文字 + ✕ 14，点一下关闭 | `ImageModeChip` |
@@ -174,7 +174,7 @@ mobile/android/
 
 新对话输入框上方的“最近编辑”通过 `GET /api/pages?recent=1` 读取最近 4 个页面，普通页面列表与“添加页面”仍读完整列表。点卡片复用输入栏的待附加页面，↗ 打开编辑器，“全部页面”进入列表。Web 在 412×915 下的实测尺寸为卡片固定 152×108（有没有封面、哪种页面都一样大）、圆角 14.4、卡间距 8；顶部 32 的封面条（没有封面时是页面类型色的渐变），32 的图标格压在封面条下沿，打开按钮是封面条上 26 的圆钮、触控区 48×48。卡片随空状态内容滚动，输入框贴近键盘。显示卡片时，剩余聊天区高度不足 400 dp 就收起角色图，给页面标题留出空间。
 
-**添加页面**（网页 `attach-page-dialog.tsx`，规则见 [chat-flow.md](chat-flow.md#发言附加的页面)）：“＋”抽屉里在“添加文件或照片”下面多一行“添加页面”，先关抽屉再开 `ui/AttachPagesDialog.kt`。窗口复用项目设置参考页面那一栏的部件（计数 n/5、已选标签、筛选、最多列 100 篇），打开时读 `GET /api/pages`，之前选的换成现在的标题、进了回收站的去掉（`refreshAttachedPages`）。选好的页面在输入栏上方、附件上面（`PendingPages`，和文件标签同样式），点一下移除，上传附件期间不能改。发送时表单多一个 `pages`（ID 的 JSON 数组）；生成图片模式下带着页面、或放回后超过 5 篇时不发送，输入栏上方提示（`ComposerNotice.PagesInImageMode` / `TooManyPages`）。上限拒绝时页面和文字、附件一起放回，排在等待期间新选的前面（`mergeRestoredPages`）。发言下面是可点的页面标签（`MessageDto.pages`），点了打开那一页；登录 / 退出时清掉待发送的页面。
+**添加页面**（网页 `attach-page-dialog.tsx`，规则见 [chat-flow.md](chat-flow.md#发言附加的页面)）：“＋”抽屉里在“添加文件或照片”下面多一行“添加页面”，先关抽屉再开 `ui/AttachPagesDialog.kt`。窗口复用项目设置参考页面那一栏的部件（计数 n/5、已选标签、筛选、最多列 100 篇），打开时读 `GET /api/pages`，之前选的换成现在的标题、进了回收站的去掉（`refreshAttachedPages`）。选好的页面在输入栏上方、附件上面（`PendingPages`，可点掉的浅底圆角标签），点一下移除，上传附件期间不能改。发送时表单多一个 `pages`（ID 的 JSON 数组）；生成图片模式下带着页面、或放回后超过 5 篇时不发送，输入栏上方提示（`ComposerNotice.PagesInImageMode` / `TooManyPages`）。上限拒绝时页面和文字、附件一起放回，排在等待期间新选的前面（`mergeRestoredPages`）。发言下面是可点的页面标签（`MessageDto.pages`），点了打开那一页；登录 / 退出时清掉待发送的页面。
 
 ## 整理成笔记
 
@@ -193,7 +193,7 @@ mobile/android/
 
 ## 输入栏与使用上限
 
-- **上限（429 `usage_limit`）**：和网页 `page.tsx` 的 `UsageLimitError` 分支一样，被拒的原文和附件放回输入栏（`ChatViewModel.restoreRejected`）：等待期间又写了字就把原文放前面、空一行接上（`mergeRejectedDraft`），附件排在新加的前面；已发出的提问气泡去掉本机图片预览（变成文件标签）。草稿在 ViewModel 里（`SavedStateHandle`），登录、退出后仍在；附件和网页一样不跨登录保留（网页登录会重载页面），所以 `onIdentityChanged` 清掉待发送附件。
+- **上限（429 `usage_limit`）**：和网页 `page.tsx` 的 `UsageLimitError` 分支一样，被拒的原文和附件放回输入栏（`ChatViewModel.restoreRejected`）：等待期间又写了字就把原文放前面、空一行接上（`mergeRejectedDraft`），附件排在新加的前面；已发出的提问气泡去掉本机图片预览（退回为 `SentFileCard` 文件卡片）。草稿在 ViewModel 里（`SavedStateHandle`），登录、退出后仍在；附件和网页一样不跨登录保留（网页登录会重载页面），所以 `onIdentityChanged` 清掉待发送附件。
 - **登录窗口**（`ui/SignInDialog.kt`，网页 `sign-in-dialog.tsx`、`.signin-*`）：侧栏底部和上限提示都只放一个"登录"按钮（`SignInButton`，高 44、圆角 6、深色底白字 15/600），点了打开窗口（宽 374、内边距 32 / 28 / 24、右上关闭键）。窗口只列服务端开着的方式（`GET /api/account` 的 `google` / `email`，旧服务端不返回时 Google 算开、邮箱算关）："使用 Google 继续"走原来的 Credential Manager 流程；邮箱是两步，`POST /api/auth/email/start`（带界面语言 `AppLanguage.uiLocale`）发 6 位验证码，`POST /api/auth/email/verify` 核对后 Cookie 里就有登录会话，然后和 Google 登录一样先把打开的页面存掉、重新读账号、通知换了身份。失败显示服务端原句（经系统文词典翻译）或网页的两句兜底文（`SignInError`）；发送 / 核对期间窗口不能关；登录成功后窗口自动关闭。在模拟器上看过第一屏（线上没开邮箱登录，所以只有 Google）；邮箱的两步只有单元测试，没有用真实邮箱跑过。
 - **存储空间不够**（413 `storage_limit`，网页 `StorageLimitPrompt`）：`ApiException` 带 `used` / `limit`（字节，`Long`），`isStorageLimit` 判断；`storageLimitInfo()` 转成 `StorageLimitInfo`。上传附件（准备凭证）被拒时文字和附件留在输入栏，不显示“检查网络”的上传失败，而是在 `ChatUiState.storageLimit` 记下档位和用量；发送或生成图片时被拒（并发或图片生成前的检查）和次数上限一样放回原文和附件（`restoreRejected`），气泡里是服务端的说明。输入栏上方的 `StorageLimitPrompt`（`ui/StorageLimitPrompt.kt`）优先于登录 / 升级提示：外框沿用 `GuestLimitPrompt`（图标换成 HardDrive），说明“已使用 X / 共 Y”和“删除不需要的文件”；游客且服务端开了登录时有登录按钮（并写“登录后可使用 500 MB”）；免费用户能读到 Play 商品时是 Play 的升级按钮（`UpgradeLimitPrompt` 的存储版，写“Pro 可使用 10 GB”）；Pro 或买不了时只说明原因（`showActions = false`）。页面编辑器（WebView）里的上传被拒时，网页经桥发 `storageLimit`（App 用 `canShowStorageLimit()` 声明能处理），`NoteFableRoot` 在编辑器顶栏下面显示同一个提示。容量用 `formatStorageSize`（`data/Attachments.kt`，1024 进制、KB / MB / GB、向下取整，和网页相同）。
 - **编辑器使用次数上限桥接**（429 `usage_limit`）：页面编辑器 WebView 里的 AI 面板或工作区 AI 生图撞上限时，App 用 `NoteEmbedBridge.canShowUsageLimit()` 声明能接管，接收 `EmbedMessage.UsageLimit(tier, kind, pageId?)` 后核对当前打开的编辑器与 `pageId`（过滤切页后晚到的旧页面响应），由 `NoteFableRoot` 在编辑器顶栏下面（与 `StorageLimitPrompt` 共用并互斥）显示原生 `GuestLimitPrompt`（游客打开原生 `SignInDialog`）或 `UpgradeLimitPrompt`（免费会员打开 Play 升级），关闭、切换编辑器或身份变化时自动清除。被拒草稿由网页持久化到 WebView `localStorage`，登录重建 WebView 后重开原页面自动恢复。

@@ -51,6 +51,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -78,15 +80,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.kakumine.notefable.R
 import com.kakumine.notefable.data.ATTACHMENT_PICKER_TYPES
 import com.kakumine.notefable.data.AttachError
+import com.kakumine.notefable.data.AttachmentDto
 import com.kakumine.notefable.data.ChatProjectNote
+import com.kakumine.notefable.data.FileBadgeInfo
+import com.kakumine.notefable.data.FileBadgeKind
 import com.kakumine.notefable.data.LocalFile
 import com.kakumine.notefable.data.MAX_UPLOAD_FILE_BYTES
+import com.kakumine.notefable.data.fileBadgeInfo
+import com.kakumine.notefable.data.formatFileMeta
 import com.kakumine.notefable.data.formatUploadSize
 import com.kakumine.notefable.data.isSupportedAttachment
 import kotlinx.coroutines.Dispatchers
@@ -332,7 +340,54 @@ fun ComposerError(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 选好的附件：图片是 96 的缩略图（圆角 6、右上角 24 的移除键），其他文件是可点掉的标签；间距 8，下距 12。 */
+/** 语义文件类型徽章配色（直接复用项目知识库 / 网页的红、绿、琥珀、蓝四色体系）。 */
+internal fun fileBadgeColors(kind: FileBadgeKind): Pair<Color, Color> = when (kind) {
+    FileBadgeKind.Pdf ->
+        if (Sm.isDark) Color(0xFFF87171) to Color(0x2EF87171) else Color(0xFFDC2626) to Color(0x21EF4444)
+    FileBadgeKind.Image, FileBadgeKind.Spreadsheet ->
+        if (Sm.isDark) Color(0xFF34D399) to Color(0x2E34D399) else Color(0xFF059669) to Color(0x2410B981)
+    FileBadgeKind.Code ->
+        if (Sm.isDark) Color(0xFFFBBF24) to Color(0x2EFBBF24) else Color(0xFFD97706) to Color(0x21D97706)
+    FileBadgeKind.Text ->
+        if (Sm.isDark) Color(0xFF60A5FA) to Color(0x2E60A5FA) else Color(0xFF2563EB) to Color(0x1F2563EB)
+}
+
+@Composable
+internal fun FileTypeBadge(
+    info: FileBadgeInfo,
+    size: androidx.compose.ui.unit.Dp,
+    cornerRadius: androidx.compose.ui.unit.Dp,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+) {
+    val (fg, bg) = fileBadgeColors(info.kind)
+    val density = LocalDensity.current
+    // 徽章是固定尺寸的图形标记，不随系统大字号放大以免四字母标签（JSON/YAML 等）在方框内被截断。
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+        Box(
+            Modifier.size(size).clip(RoundedCornerShape(cornerRadius)).background(bg),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (info.kind == FileBadgeKind.Image) {
+                LucideIcon(Lucide.Image, 15.dp, fg)
+            } else {
+                Text(
+                    info.label,
+                    color = fg,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 选好的附件：图片与非图片文件均采用等宽等高的 96×96 正方形瓷砖（圆角 10、右上 22 圆形移除键）；
+ * 非图片卡片左上放 26dp 语义徽章，底部最多两行文件名与紧凑体积。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) -> Unit, modifier: Modifier = Modifier) {
@@ -343,35 +398,129 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
     ) {
         files.forEach { file ->
             if (file.isImage) {
-                val shape = RoundedCornerShape(6.dp)
+                val shape = RoundedCornerShape(10.dp)
                 Box(Modifier.size(96.dp).clip(shape).border(1.dp, Sm.Border, shape)) {
                     AsyncImage(file.uri, file.name, Modifier.fillMaxWidth().fillMaxHeight(), contentScale = ContentScale.Crop)
                     val label = stringResource(R.string.remove_image)
                     Box(
-                        Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).size(24.dp).clip(RoundedCornerShape(4.dp))
-                            .background(Color(0x8C000000)).clickable(enabled) { onRemove(file.uri) }
+                        Modifier.align(Alignment.TopEnd).size(34.dp)
+                            .clickable(enabled) { onRemove(file.uri) }
                             .semantics { contentDescription = label; role = Role.Button },
                         Alignment.Center,
                     ) {
-                        LucideIcon(Lucide.X, 15.dp, Color.White)
+                        Box(
+                            Modifier.size(22.dp).clip(CircleShape).background(Color(0x8C000000)),
+                            Alignment.Center,
+                        ) {
+                            LucideIcon(Lucide.X, 13.dp, Color.White)
+                        }
                     }
                 }
             } else {
-                val shape = RoundedCornerShape(4.dp)
-                Row(
-                    Modifier.clip(shape).background(Sm.Sidebar).border(1.dp, Sm.Border, shape)
-                        .clickable(enabled) { onRemove(file.uri) }.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                val badge = fileBadgeInfo(file.name, file.mimeType)
+                val sizeText = if (file.size > 0L) formatUploadSize(file.size) else ""
+                val shape = RoundedCornerShape(10.dp)
+                val cardBg = Sm.pick(Sm.Sidebar, Sm.Surface)
+                val removeLabel = stringResource(R.string.sb_remove_title, file.name)
+                val density = LocalDensity.current
+                Box(
+                    Modifier
+                        .size(96.dp)
+                        .clip(shape)
+                        .background(cardBg)
+                        .border(1.dp, Sm.Border, shape),
                 ) {
-                    LucideIcon(Lucide.Paperclip, 13.dp, Sm.Muted)
-                    Text(
-                        file.name, Modifier.weight(1f, fill = false),
-                        color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    LucideIcon(Lucide.X, 13.dp, Sm.Muted)
+                    // 固定 96×96 瓷砖内限制字体缩放上限，避免系统大字号把两行文件名和大小挤出裁切边。
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(density.density, fontScale = minOf(density.fontScale, 1.1f)),
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight()
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            FileTypeBadge(badge, size = 26.dp, cornerRadius = 6.dp, fontSize = 8.sp)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    file.name,
+                                    color = Sm.Ink,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 14.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (sizeText.isNotEmpty()) {
+                                    Text(
+                                        sizeText,
+                                        color = Sm.Muted,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .size(34.dp)
+                            .clickable(enabled) { onRemove(file.uri) }
+                            .semantics { contentDescription = removeLabel; role = Role.Button },
+                        Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.size(22.dp).clip(CircleShape).background(Sm.Ink.copy(alpha = if (Sm.isDark) 0.14f else 0.08f)),
+                            Alignment.Center,
+                        ) {
+                            LucideIcon(Lucide.X, 13.dp, if (enabled) Sm.Muted else Sm.Faint)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+/** 发言下方的非图片文件卡片（与网页 SentFileCard 对齐）：28dp 语义徽章 + 文件名与类型/大小。 */
+@Composable
+fun SentFileCard(attachment: AttachmentDto, modifier: Modifier = Modifier) {
+    val badge = fileBadgeInfo(attachment.filename, attachment.mimeType)
+    val meta = formatFileMeta(badge.label, attachment.size)
+    val shape = RoundedCornerShape(9.dp)
+    Row(
+        modifier
+            .widthIn(max = 240.dp)
+            .clip(shape)
+            .background(Sm.Surface)
+            .border(1.dp, Sm.Border, shape)
+            .padding(start = 7.dp, top = 6.dp, end = 10.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FileTypeBadge(badge, size = 28.dp, cornerRadius = 6.dp, fontSize = 8.5.sp)
+        Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                attachment.filename,
+                color = Sm.Ink,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                meta,
+                color = Sm.Muted,
+                fontSize = 10.5.sp,
+                lineHeight = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

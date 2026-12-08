@@ -31,6 +31,7 @@ import { ProjectsOverview } from "@/components/projects-overview";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { TopbarPageTitle } from "@/components/topbar-page-title";
 import { ChatMessage } from "@/components/chat-message";
+import { ComposerFileCard } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
 import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
@@ -3369,10 +3370,10 @@ export default function Home() {
             )}
             {!!files.length && (
               // 文字の大きさはページのチップと同じ理由で親に付ける。
-              <div className="mb-3 flex flex-wrap gap-2 text-xs">
+              <div className="mb-3 flex flex-wrap items-start gap-2 text-xs">
                 {files.map(({ id, file, previewUrl }) =>
                   previewUrl ? (
-                    <div key={id} className="group motion-menu relative h-24 w-24 overflow-hidden rounded-md border border-[var(--notion-border)]">
+                    <div key={id} className="group motion-menu relative h-24 w-24 overflow-hidden rounded-[10px] border border-[var(--notion-border)]">
                       <Image
                         src={previewUrl}
                         alt={file.name}
@@ -3385,24 +3386,21 @@ export default function Home() {
                         type="button"
                         onClick={() => removeUploadFile(id)}
                         disabled={Boolean(uploadProgress)}
-                        className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/70 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                        className="absolute end-1.5 top-1.5 grid h-[22px] w-[22px] place-items-center rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/70 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                         aria-label={t("Remove image")}
                       >
-                        <X size={15} />
+                        <X size={13} strokeWidth={2.2} />
                       </button>
                     </div>
                   ) : (
-                    <button
+                    <ComposerFileCard
                       key={id}
-                      type="button"
-                      onClick={() => removeUploadFile(id)}
+                      filename={file.name}
+                      mimeType={file.type}
+                      size={file.size}
                       disabled={Boolean(uploadProgress)}
-                      className="motion-menu inline-flex max-w-full items-center gap-2 rounded border border-[var(--notion-border)] bg-[var(--notion-sidebar)] px-2.5 py-1.5 text-[var(--notion-muted)] hover:bg-[var(--notion-hover)]"
-                    >
-                      <Paperclip size={13} />
-                      <span className="truncate">{file.name}</span>
-                      <X size={13} />
-                    </button>
+                      onRemove={() => removeUploadFile(id)}
+                    />
                   ),
                 )}
               </div>

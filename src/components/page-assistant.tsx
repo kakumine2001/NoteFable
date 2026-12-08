@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, History, Image as ImageIcon, Paperclip, SquarePen, X } from "lucide-react";
+import { ArrowUp, History, Image as ImageIcon, SquarePen, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type UIEvent } from "react";
 import { createPortal } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
@@ -8,6 +8,8 @@ import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
 import { AttachPageDialog } from "@/components/attach-page-dialog";
 import { AttachMenu } from "@/components/attach-sheet";
 import { ChatMessage } from "@/components/chat-message";
+import { FileTypeBadge } from "@/components/file-attachment";
+import { getFileBadgeInfo } from "@/lib/file-badge";
 import { ModelSelect } from "@/components/model-controls";
 import { useModels } from "@/components/models-provider";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
@@ -1157,16 +1159,19 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
                 </button>
               </li>
             ))}
-            {files.map(({ id, file, previewUrl }) => (
-              <li key={id}>
-                <button type="button" className="note-ai-attachment" disabled={busy} aria-label={t("Remove {title}", { title: file.name })} onClick={() => removeFile(id)}>
-                  {/* eslint-disable-next-line @next/next/no-img-element -- 選んだ画像のその場のプレビュー（blob: URL）。 */}
-                  {previewUrl ? <img src={previewUrl} alt="" className="note-ai-attachment-thumb" /> : <Paperclip size={13} aria-hidden="true" />}
-                  <span className="truncate">{file.name}</span>
-                  <X size={13} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
+            {files.map(({ id, file, previewUrl }) => {
+              const badge = previewUrl ? null : getFileBadgeInfo({ filename: file.name, mimeType: file.type });
+              return (
+                <li key={id}>
+                  <button type="button" className="note-ai-attachment" disabled={busy} title={file.name} aria-label={t("Remove {title}", { title: file.name })} onClick={() => removeFile(id)}>
+                    {/* eslint-disable-next-line @next/next/no-img-element -- 選んだ画像のその場のプレビュー（blob: URL）。 */}
+                    {previewUrl ? <img src={previewUrl} alt="" className="note-ai-attachment-thumb" /> : badge && <FileTypeBadge kind={badge.kind} label={badge.label} size="sm" />}
+                    <span className="truncate">{file.name}</span>
+                    <X size={13} className="note-ai-attachment-x" aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
         <div className="note-ai-composer">

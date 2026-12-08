@@ -219,10 +219,12 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 .note-ai-attachments { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
 .note-ai-attachments li { min-width: 0; max-width: 100%; }
 .note-ai-attachment {
-  display: inline-flex; max-width: 100%; align-items: center; gap: 0.4rem; border-radius: 0.4rem; border: 1px solid var(--notion-border);
-  padding: 0.3rem 0.5rem; font-size: 0.75rem; color: var(--notion-muted); background: var(--notion-sidebar);
+  display: inline-flex; max-width: 100%; align-items: center; gap: 0.4rem; border-radius: 0.45rem; border: 1px solid var(--notion-border);
+  padding: 0.25rem 0.5rem 0.25rem 0.35rem; font-size: 0.75rem; color: var(--nf-ink); background: var(--notion-sidebar);
 }
+:root[data-theme="dark"] .note-ai-attachment { background: var(--notion-surface); }
 .note-ai-attachment:hover:not(:disabled) { background: var(--notion-hover); }
+.note-ai-attachment-x { color: var(--notion-muted); flex: none; }
 .note-ai-attachment-thumb { width: 1.25rem; height: 1.25rem; flex: none; border-radius: 0.25rem; object-fit: cover; }
 .note-ai-progress { padding: 0 0.25rem; font-size: 0.75rem; color: var(--notion-muted); }
 .note-ai-send {

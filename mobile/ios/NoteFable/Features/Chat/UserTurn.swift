@@ -87,9 +87,9 @@ struct UserTurn: View {
                 .background(Sm.userBubble, in: bubble)
             }
             if !files.isEmpty {
-                ChatFlowLayout(spacing: 6, lineSpacing: 6) {
+                ChatFlowLayout(spacing: 8, lineSpacing: 8) {
                     ForEach(files) { file in
-                        ChatFileChip(name: file.filename)
+                        ChatFileChip(attachment: file)
                     }
                 }
                 .padding(.top, 12)

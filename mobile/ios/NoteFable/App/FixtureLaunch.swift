@@ -26,6 +26,10 @@ final class FixtureLaunch {
     let editorCookie: String?
     private var sampleImageURL: URL?
     private var sampleImageSize = 0
+    private var samplePdfURL: URL?
+    private let samplePdfSize = 131_072
+    private var sampleCsvURL: URL?
+    private let sampleCsvSize = 43_008
 
     var scene: ScreenshotScene { scenes[0] }
 
@@ -119,6 +123,24 @@ final class FixtureLaunch {
             sampleImageSize = sampleImage.count
         } catch {
             Self.writeStderr("NF_FIXTURE_IMAGE_WRITE_FAILED \(error.localizedDescription)\n")
+        }
+        let pdfURL = dataDirectory.appendingPathComponent("Export repro.pdf")
+        if let pdfData = "%PDF-1.4\n%%EOF\n".data(using: .utf8) {
+            do {
+                try pdfData.write(to: pdfURL, options: .atomic)
+                samplePdfURL = pdfURL
+            } catch {
+                Self.writeStderr("NF_FIXTURE_PDF_WRITE_FAILED \(error.localizedDescription)\n")
+            }
+        }
+        let csvURL = dataDirectory.appendingPathComponent("Q4_metrics_summary_2026.csv")
+        if let csvData = "month,revenue\n2026-10,124000\n".data(using: .utf8) {
+            do {
+                try csvData.write(to: csvURL, options: .atomic)
+                sampleCsvURL = csvURL
+            } catch {
+                Self.writeStderr("NF_FIXTURE_CSV_WRITE_FAILED \(error.localizedDescription)\n")
+            }
         }
 
         let modelsData = AppEnvironment.resourceData("models", "json", in: .main)
@@ -216,6 +238,12 @@ final class FixtureLaunch {
             app.chat.setAttachedPages([])
             if let sampleImageURL {
                 app.chat.removeFile(sampleImageURL.absoluteString)
+            }
+            if let samplePdfURL {
+                app.chat.removeFile(samplePdfURL.absoluteString)
+            }
+            if let sampleCsvURL {
+                app.chat.removeFile(sampleCsvURL.absoluteString)
             }
             app.chat.updateDraft("")
         }
@@ -379,12 +407,19 @@ final class FixtureLaunch {
             app.chat.setAttachedPages([
                 ChatProjectNote(id: FixtureCatalog.IDs.glassPage, title: page.title, icon: page.icon, kind: page.kind),
             ])
-            app.chat.addFiles([
+            var files = [
                 LocalFile(uri: sampleImageURL.absoluteString, name: sampleImageURL.lastPathComponent, mimeType: "image/png", size: sampleImageSize),
-            ])
+            ]
+            if let samplePdfURL {
+                files.append(LocalFile(uri: samplePdfURL.absoluteString, name: samplePdfURL.lastPathComponent, mimeType: "application/pdf", size: samplePdfSize))
+            }
+            if let sampleCsvURL {
+                files.append(LocalFile(uri: sampleCsvURL.absoluteString, name: sampleCsvURL.lastPathComponent, mimeType: "text/csv", size: sampleCsvSize))
+            }
+            app.chat.addFiles(files)
             app.chat.updateDraft("Check the walking route against this sketch.\nKeep Day 2 flexible in case it rains.")
             return await poll(until: deadline) {
-                app.chat.state.files.count == 1 && app.chat.state.attachedPages.count == 1
+                app.chat.state.files.count == files.count && app.chat.state.attachedPages.count == 1
             }
 
         case .chatKeyboard:
