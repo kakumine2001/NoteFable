@@ -526,7 +526,6 @@ export const ja: Record<string, string> = {
   "{count} results.": "{count}件見つかりました。",
   "{count} searches": "検索{count}回",
   "{count} sources": "参照元{count}件",
-  "{count}/{max} attached": "{count}/{max}件を添付済み",
   "{op} · block {block}": "{op}・ブロック {block}",
   "{op} · start of note": "{op}・ノートの先頭",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason}・{time}。復元する前の内容も履歴に残ります。",

@@ -694,7 +694,6 @@ export const ar: Record<string, string> = {
   "{count} results.": "{count} من النتائج.",
   "{count} searches": "{count} من عمليات البحث",
   "{count} sources": "{count} من المصادر",
-  "{count}/{max} attached": "تم إرفاق {count}/{max}",
   "{op} · block {block}": "{op} · الكتلة {block}",
   "{op} · start of note": "{op} · بداية الملاحظة",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. عند الاستعادة، تبقى نسختك الحالية محفوظة في السجل.",

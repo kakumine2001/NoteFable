@@ -57,7 +57,6 @@
     <string name="remove_image">إزالة الصورة</string>
     <string name="generating_image">جارٍ إنشاء الصورة</string>
     <string name="generating_image_wait">قد يستغرق ذلك لحظات</string>
-    <string name="attached_count">تم إرفاق %1$d/%2$d</string>
     <string name="upload_preparing">جارٍ تجهيز المرفقات…</string>
     <string name="upload_progress">جارٍ الرفع %1$d/%2$d · %3$s · %4$d%%</string>
     <string name="upload_failed">تعذّر رفع المرفقات. تحقق من اتصالك بالإنترنت وحاول الإرسال مرة أخرى.</string>

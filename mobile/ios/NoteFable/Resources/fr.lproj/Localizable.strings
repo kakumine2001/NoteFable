@@ -57,7 +57,6 @@
 "remove_image" = "Retirer l’image";
 "generating_image" = "Génération de l’image";
 "generating_image_wait" = "Cela peut prendre un moment";
-"attached_count" = "%1$d/%2$d jointes";
 "upload_preparing" = "Préparation des pièces jointes…";
 "upload_progress" = "Importation %1$d/%2$d · %3$s · %4$d%%";
 "upload_failed" = "Impossible d’importer les pièces jointes. Vérifiez votre connexion et essayez de renvoyer le message.";

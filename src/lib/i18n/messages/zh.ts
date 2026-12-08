@@ -590,7 +590,6 @@ export const zh: Record<string, string> = {
   "{count} results.": "{count} 条结果。",
   "{count} searches": "搜索了 {count} 次",
   "{count} sources": "{count} 个来源",
-  "{count}/{max} attached": "已附上 {count}/{max} 篇",
   "{op} · block {block}": "{op} · 块 {block}",
   "{op} · start of note": "{op} · 笔记开头",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}。还原时会将当前版本保留在历史记录中。",

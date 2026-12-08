@@ -57,7 +57,6 @@
 "remove_image" = "이미지 제거";
 "generating_image" = "이미지 생성 중";
 "generating_image_wait" = "잠시 시간이 걸릴 수 있어요";
-"attached_count" = "%1$d/%2$d개 첨부됨";
 "upload_preparing" = "첨부 파일 준비 중…";
 "upload_progress" = "업로드 중 %1$d/%2$d · %3$s · %4$d%%";
 "upload_failed" = "첨부 파일을 업로드하지 못했어요. 네트워크 연결을 확인한 후 다시 전송해 주세요.";

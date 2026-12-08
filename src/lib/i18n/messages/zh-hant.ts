@@ -1803,7 +1803,6 @@ export const zhHant: Record<string, string> = {
   "{count} slide images left to generate (up to {count} image credits).": "還有 {count} 張投影片配圖待生成（最多消耗 {count} 次生圖額度）。",
   "{count} slides": "{count} 頁",
   "{count} sources": "{count} 個來源",
-  "{count}/{max} attached": "已附上 {count}/{max} 篇",
   "{error} No new files were added.": "{error}沒有新增新檔案。",
   "{files} files · {pages} pages": "{files} 個檔案 · {pages} 個頁面",
   "{item} (static preview placed)": "{item}（已放置靜態預覽圖）",

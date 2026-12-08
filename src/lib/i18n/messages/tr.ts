@@ -694,7 +694,6 @@ export const tr: Record<string, string> = {
   "{count} results.": "{count} sonuç.",
   "{count} searches": "{count} arama",
   "{count} sources": "{count} kaynak",
-  "{count}/{max} attached": "{count}/{max} eklendi",
   "{op} · block {block}": "{op} · blok {block}",
   "{op} · start of note": "{op} · notun başı",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. Geri yükleme işlemi mevcut sürümünüzü geçmişte korur.",

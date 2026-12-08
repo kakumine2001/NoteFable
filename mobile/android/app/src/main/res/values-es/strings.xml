@@ -57,7 +57,6 @@
     <string name="remove_image">Quitar imagen</string>
     <string name="generating_image">Generando imagen</string>
     <string name="generating_image_wait">Esto puede tardar unos instantes</string>
-    <string name="attached_count">%1$d/%2$d adjuntas</string>
     <string name="upload_preparing">Preparando archivos adjuntos…</string>
     <string name="upload_progress">Subiendo %1$d/%2$d · %3$s · %4$d%%</string>
     <string name="upload_failed">No se pudieron subir los archivos adjuntos. Comprueba tu conexión e intenta enviarlos de nuevo.</string>
