@@ -866,4 +866,44 @@ describe("slides tools: chat images", () => {
     expect(sawPlaced).toBeGreaterThan(20);
     expect(sawZero).toBeGreaterThan(20);
   });
+
+  // 長さの上限は、画像の参照があっても無くても同じ文字（モデルが渡した本文）で測る。長すぎる本文は画像を写す前に断る。
+  it("rejects an over-long body before copying, also when it holds a real image reference", async () => {
+    for (const body of [
+      `${" ".repeat(60_000)}![Chart](attachment:att1)`,
+      `![Chart](attachment:att1)${"\n".repeat(60_000)}`,
+      `Intro${"\r\n".repeat(30_000)}![Chart](attachment:att1)`,
+    ]) {
+      await expect(slidesAdapter.edit!.propose(ctx, deckPage(), {
+        noteId: "p1", version: 1, title: null,
+        operations: [{ ...NULL_OP, op: "add_slide", title: "Long", body }],
+      })).rejects.toThrow(/at most 60000 characters/);
+      await expect(slidesAdapter.create!.propose(ctx, {
+        title: "Deck", icon: null, parentId: null, theme: { themeId: null, mode: null },
+        slides: [{ title: "Long", body, notes: null, layout: null, section: null, imagePrompt: null }],
+      })).rejects.toThrow(/at most 60000 characters/);
+    }
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+  });
+
+  // 自分のファイルでも画像でないもの（PDF など）の行は画像の行として数えない（画像にならないのに、下の行を箇条書きから外さない）。
+  it("does not read an own-file line that is not an image as an image line", async () => {
+    const pdfUrl = noteFileUrl("note-files/mine/00000000-0000-0000-0000-000000000002.pdf", "report.pdf");
+    const pngUrl = noteFileUrl("note-files/mine/00000000-0000-0000-0000-000000000001.png", "chart.png");
+    expect([...slideBodyImageLines(["- item", `  ![Report](${pdfUrl})`, "  nested child"])]).toEqual([]);
+    expect([...slideBodyImageLines(["- item", `  ![Chart](${pngUrl})`, "  nested child"])]).toEqual([1]);
+    const bodyDoc = async (line: string) => {
+      const draft = await slidesAdapter.edit!.propose(ctx, deckPage(), {
+        noteId: "p1", version: 1, title: null,
+        operations: [{ ...NULL_OP, op: "add_slide", title: "Files", body: `- item\n  ${line}\n  nested child` }],
+      });
+      expect(images(draft.proposed.data)).toHaveLength(0);
+      const texts = ((draft.proposed.data as Deck).slides.at(-1)?.elements ?? []).filter((el): el is TextElement => el.type === "text" && el.role === "body");
+      // ブロックの ID は毎回ちがうので、形だけを比べる。
+      return JSON.stringify(texts.map((el) => el.doc), (key, value) => (key === "id" ? undefined : value));
+    };
+    // 外部の画像の行（落とされる）と同じ形になる：下の行は箇条書きの中に残る。
+    expect(await bodyDoc(`![Report](${pdfUrl})`)).toBe(await bodyDoc("![Report](https://example.com/report.pdf)"));
+  });
 });

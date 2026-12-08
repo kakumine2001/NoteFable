@@ -416,6 +416,7 @@ export type PrepareNoteMarkdownOptions = {
   listFences?: boolean;
   // コードの外の本文の行（表の行は含まない）を、書き出す前に置き換える。index は元の markdown の行番号。
   // どの行が本文かはここでだけ決めるので、同じ markdown の本文の行を知りたい側（チャットの画像の参照探し）もこれを使う。
+  // 返すのは 1 行（改行を入れない。数式の読み取りは、元の行と書き出す行を 1 対 1 で見比べる）。
   proseLine?: (line: string, index: number) => string;
 };
 

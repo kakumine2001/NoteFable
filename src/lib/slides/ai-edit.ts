@@ -8,6 +8,7 @@ import {
   type CanvasData,
 } from "@/lib/canvas-document";
 import { ATTACHMENT_IMAGE_LINE } from "@/lib/note-attachment-reference";
+import { isNoteImageUrl } from "@/lib/note-file-keys";
 import { blocksToMarkdown, markdownToBlocks } from "@/lib/note-markdown";
 import { safeSlice } from "@/lib/page-ai/clip";
 import { withOpIndex, type OpCursor } from "@/lib/page-ai/observability";
@@ -284,7 +285,8 @@ function readSlideBody(body: string): { blocks: Block[]; mark: string; candidate
     ...SLIDE_BODY_MARKDOWN,
     proseLine: (line, index) => {
       const fileMatch = NOTE_IMAGE_LINE.exec(line);
-      if (fileMatch && safeImageSrc(fileMatch[2])) {
+      // 画像の拡張子のファイルだけ（markdownToBlocks が画像のブロックにするのと同じ。PDF などは画像にならないので候補にしない）。
+      if (fileMatch && safeImageSrc(fileMatch[2]) && isNoteImageUrl(fileMatch[2])) {
         candidates.push({ line: index, kind: "file", trimmed: fileMatch[1], placed: false });
         return `${mark}${candidates.length - 1}X`;
       }

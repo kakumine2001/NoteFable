@@ -18,6 +18,7 @@ import {
   buildAiSlidesDeck,
   MAX_AI_CREATE_SLIDES,
   MAX_AI_SLIDES_OPS,
+  MAX_SLIDE_BODY_CHARS,
   SLIDE_THEME_IDS,
   SLIDE_THEME_MODES,
   slideBodyImageLines,
@@ -212,7 +213,10 @@ async function withSlideAttachments<T extends object>(
           if (typeof raw !== "string") return [];
           // 後段の検証（validateBodyText）と本文の読み込み（前後の空白を除く）と同じ文字にそろえてから参照を探す
           // （先頭の行が全角空白などで始まっていても、参照探しと本文変換が同じ行を読む）。
-          const cleaned = cleanText(raw).trim();
+          // 長すぎる本文は参照を探さず、そのまま検証に断らせる（画像を写す前に。前後の空白を除いた後の長さで上限をすり抜けさせない）。
+          const full = cleanText(raw);
+          if (full.length > MAX_SLIDE_BODY_CHARS) return [];
+          const cleaned = full.trim();
           return cleaned.includes("attachment:") ? [{ entry: entry as Record<string, unknown>, key, cleaned }] : [];
         })
         : []));
