@@ -100,7 +100,7 @@ Google 登录时：Google 从 App 上的章算出编号，和 Google Cloud 里 N
 - **APK**：手机能直接安装的文件，像电脑上的 `.exe` 安装包。
 - **AAB**：专门交给 Play 的打包文件，手机不能直接装。Play 按每台手机的型号把它做成 APK，顺便盖上 Google 的章。
 
-普通改动可以直接通过 PR 合入 main。需要发封闭测试时，在 PR 中提高 versionCode（Play 使用的版本流水号）并更新 versionName（给用户看的版本号）。合并后，GitHub Actions 构建签名 AAB 并同时发布到 Play 的内部测试和 alpha 封闭测试轨道。测试人员收到邀请后从 Play 安装。
+普通改动可以直接通过 PR 合入 main。需要发测试版时，在 PR 中提高 versionCode（Play 使用的版本流水号）并更新 versionName（给用户看的版本号）。合并后，GitHub Actions 构建签名 AAB 并同时发布到 Play 的内部测试、alpha 封闭测试和开放测试（beta）轨道。测试人员从 Play 安装。
 
 Drive 安装包交付当前暂停。Android 发布条件和 Play 签名规则见 [Android 应用](architecture/android.md)；iOS 端在 PR 中调高 `mobile/ios/project.yml` 的 `CURRENT_PROJECT_VERSION`，合入 `main` 后由 GitHub Actions 通过 Apple 云端签名自动打包上传到 App Store Connect（TestFlight），详见 [iOS 发布与 CI](architecture/ios.md)。
 
@@ -139,19 +139,19 @@ Pro 每月 ¥500（含税），只提高使用上限和文件存储容量（单�
 | Vercel | 网站运行、密钥等环境变量 | 分域（`notefable.com` / `app.notefable.com`）、Stripe 3 项、Google Play 3 项均已设置 |
 | Stripe | 网页收款 | 本人确认（KYC）完成，收款和打款有效；解约用到月底；4 个网址已填 |
 | Google Cloud | Google 登录、Play 通知的传递 | OAuth 客户端 3 个（Web + Android + iOS）；Pub/Sub 已接到 `app.notefable.com` |
-| Play Console | 上架、App 内收款 | 应用签名已启用；订阅商品 `notefable_pro`（`monthly` + 30 天免费试用）已启用；调高 versionCode 的 PR 合入后自动发布到内部测试和 Alpha 封闭测试（仓库当前版本 1.0.29，versionCode 39；Play 上的状态以 Console 为准）；通过 Testers Community 开展 16 天封闭测试（2026-11-22 启动） |
+| Play Console | 上架、App 内收款 | 应用签名已启用；订阅商品 `notefable_pro`（`monthly` + 30 天免费试用）已启用；正式版发布权限已获批；开放测试（beta）已完成初始设置（178 个国家/地区、不限人数），调高 versionCode 的 PR 合入后自动发布到内部测试、Alpha 和开放测试（Play 上的状态以 Console 为准） |
 
 Stripe 还有 4 项没亲眼确认（商品价格、Webhook、扣款失败后的处理、网站连的是不是正式账户）。最省事的确认办法：用自己的卡真买一次 Pro，确认变成 Pro 后解约，再在 Stripe 退款。
 
 ## 上架进度
 
-网站、Stripe、签名、登录和 Play 封闭测试都已推进中；安卓侧等 14 天封闭测试满期后即可申请正式版；iOS 侧 TestFlight 已能自动上传并装到真机，内购、Sign in with Apple 和通用链接都已接好，上架前要做真机验收。
+网站、Stripe、签名、登录和 Play 测试链路都已跑通；安卓侧 14 天封闭测试已完成、正式版权限已获批，下一步先随版本更新自动开启开放测试；iOS 侧 TestFlight 已能自动上传并装到真机，内购、Sign in with Apple 和通用链接都已接好，上架前要做真机验收。
 
 - [x] Play Console 启用订阅 `notefable_pro`（`monthly` 与 30 天免费试用）
 - [x] 填 Play Console 的应用内容声明和商店介绍（答案在 [docs/play-store/](play-store/console-answers.md)）
-- [x] 启动 14 天封闭测试（2026-11-22 起通过 Testers Community 在 Alpha 轨道进行；仓库当前版本 1.0.29（versionCode 39）；期间再发 2–3 次更新）
+- [x] 完成 14 天封闭测试并获批 Google Play 正式版发布权限（开放测试初始设置已完成，随下一次版本 PR 自动送审）
 - [ ] 从 Play 测试轨道在真机走完 Google 登录与购买/取消/删号全流程验证
-- [ ] 封闭测试满 14 天后在 Play Console 申请正式上架
+- [ ] 在 Play Console 提交正式版上架
 - [x] （iOS）注册 Apple Developer 账号并配置 `appstore-publish` 密钥，发 TestFlight 真机验证（2026-11-24 build 2 已装到真机）
 
 ## 术语表

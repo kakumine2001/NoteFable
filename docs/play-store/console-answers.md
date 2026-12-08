@@ -95,7 +95,7 @@ Google Play 的 AI 生成内容政策要求能在应用内举报冒犯性的 AI 
 
 已完成（2026-11-17）：开发者账号、创建应用（NoteFable，`com.kakumine.notefable`）、订阅商品 `notefable_pro` 的创建、RTDN 和服务端环境变量（见 [billing.md](../architecture/billing.md#配置google-play)）、商店文字和图片、隐私政策 / 服务条款 / 特商法页面里的订阅说明。
 
-已完成（2026-11-20–22）：1.0.12（versionCode 22）起在内部测试和封闭测试（Alpha 轨道）完全发布，仓库当前版本为 1.0.29（versionCode 39），Play 上的实际版本以 Console 为准；订阅 `notefable_pro` 的基础方案 `monthly` 与 30 天免费试用 `free-trial-30d` 已启用；Play Console 的应用内容声明和商店介绍已填写；封闭测试已于 2026-11-22 通过 Testers Community 启动（15 名测试人员，16 天，见 `AGENTS.md`）。之后提高 versionCode 的 PR 合入 main 时，GitHub Actions 自动同时发布到内部测试和 Alpha（见 [android.md](../architecture/android.md#正式签名与-google-play)），不用再手动上传 AAB。
+已完成（2026-11-20–12-09）：1.0.12（versionCode 22）起在内部测试和封闭测试（Alpha 轨道）完全发布，Play 上的实际版本以 Console 为准；订阅 `notefable_pro` 的基础方案 `monthly` 与 30 天免费试用 `free-trial-30d` 已启用；Play Console 的应用内容声明和商店介绍已填写（商店文字与多语言截图已同步）；14 天封闭测试已完成，Google Play 正式版发布权限已获批；开放测试（beta）已在 Play Console 完成初始设置（全部 178 个国家/地区、不限人数、反馈邮箱同 `LEGAL_CONTACT_EMAIL`）。之后提高 versionCode 的 PR 合入 main 时，GitHub Actions 自动同时发布到内部测试、Alpha 和开放测试（beta）（见 [android.md](../architecture/android.md#正式签名与-google-play)），不用再手动上传 AAB。
 
 剩下的（都要在 Play Console 上由所有者操作）：
 
@@ -104,5 +104,5 @@ Google Play 的 AI 生成内容政策要求能在应用内举报冒犯性的 AI 
 3. ~~启用订阅 `notefable_pro` 的基础方案 `monthly`~~：已完成（连同 `free-trial-30d` 优惠一并启用）。
 4. ~~填写应用内容声明与商店信息~~：已完成。之后文字或图片的改动（[listing.md](listing.md) 和 `mobile/android/play-store/`）随功能 PR 一起改；Play Console 的商店信息分批同步：进行中的功能都进了 Google Play 的版本（或所有者要求）后，一次把 Console 改成和仓库一致（见 `AGENTS.md`）：商店文字和图片用 GitHub Actions 的 `Google Play store listing` 工作流写入（先 dry run，再 apply；见 [android.md](../architecture/android.md#google-play-商店资料写入)）。应用内容声明、订阅商品和价格不分批，随需要它们的版本一起更新（工作流不碰这些，仍在 Console 里改）。
 5. 把测试账号加到"许可测试"，从测试轨道安装 App，真机走一遍：购买 → 报告（设置里变成 Pro）→ RTDN 到达 → 在 Play 里取消（到期前仍是 Pro）→ 删除账号停止续费。许可测试的订阅按几分钟一个周期续订，便于看续费和到期。
-6. 封闭测试进行中（2026-11-22 启动，目标满足 12 名以上测试人员连续 14 天；期间按计划向 Alpha 发 2–3 次更新）。
-7. 正式版：封闭测试满 14 天后在 Play Console（Reports → Production Access Report）申请正式版权限，选择国家 / 地区并提交审核。
+6. ~~封闭测试与正式版权限申请~~：已完成，Google Play 正式版发布权限已获批；开放测试（beta）已完成初始设置（178 个国家/地区、不限人数），下一次提高 versionCode 的 PR 合入后自动送审开启。
+7. 正式版：权限已获批，待准备就绪后在 Play Console 选择国家 / 地区并提交正式版审核。
