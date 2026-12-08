@@ -402,21 +402,24 @@ final class FixtureLaunch {
         case .chatComposer:
             guard await openKyoto(app: app, router: router, deadline: deadline),
                   let sampleImageURL,
-                  let samplePdfURL,
-                  let sampleCsvURL,
                   let page = FixtureCatalog.editorPages[FixtureCatalog.IDs.glassPage]
             else { return false }
             app.chat.setAttachedPages([
                 ChatProjectNote(id: FixtureCatalog.IDs.glassPage, title: page.title, icon: page.icon, kind: page.kind),
             ])
-            app.chat.addFiles([
+            var files = [
                 LocalFile(uri: sampleImageURL.absoluteString, name: sampleImageURL.lastPathComponent, mimeType: "image/png", size: sampleImageSize),
-                LocalFile(uri: samplePdfURL.absoluteString, name: samplePdfURL.lastPathComponent, mimeType: "application/pdf", size: samplePdfSize),
-                LocalFile(uri: sampleCsvURL.absoluteString, name: sampleCsvURL.lastPathComponent, mimeType: "text/csv", size: sampleCsvSize),
-            ])
+            ]
+            if let samplePdfURL {
+                files.append(LocalFile(uri: samplePdfURL.absoluteString, name: samplePdfURL.lastPathComponent, mimeType: "application/pdf", size: samplePdfSize))
+            }
+            if let sampleCsvURL {
+                files.append(LocalFile(uri: sampleCsvURL.absoluteString, name: sampleCsvURL.lastPathComponent, mimeType: "text/csv", size: sampleCsvSize))
+            }
+            app.chat.addFiles(files)
             app.chat.updateDraft("Check the walking route against this sketch.\nKeep Day 2 flexible in case it rains.")
             return await poll(until: deadline) {
-                app.chat.state.files.count == 3 && app.chat.state.attachedPages.count == 1
+                app.chat.state.files.count == files.count && app.chat.state.attachedPages.count == 1
             }
 
         case .chatKeyboard:

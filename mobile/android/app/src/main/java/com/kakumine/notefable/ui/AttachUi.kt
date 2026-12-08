@@ -51,6 +51,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -78,6 +80,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -357,21 +360,26 @@ internal fun FileTypeBadge(
     fontSize: androidx.compose.ui.unit.TextUnit,
 ) {
     val (fg, bg) = fileBadgeColors(info.kind)
-    Box(
-        Modifier.size(size).clip(RoundedCornerShape(cornerRadius)).background(bg),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (info.kind == FileBadgeKind.Image) {
-            LucideIcon(Lucide.Image, 15.dp, fg)
-        } else {
-            Text(
-                info.label,
-                color = fg,
-                fontSize = fontSize,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.2).sp,
-                maxLines = 1,
-            )
+    val density = LocalDensity.current
+    // 徽章是固定尺寸的图形标记，不随系统大字号放大以免四字母标签（JSON/YAML 等）在方框内被截断。
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+        Box(
+            Modifier.size(size).clip(RoundedCornerShape(cornerRadius)).background(bg),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (info.kind == FileBadgeKind.Image) {
+                LucideIcon(Lucide.Image, 15.dp, fg)
+            } else {
+                Text(
+                    info.label,
+                    color = fg,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -414,6 +422,7 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
                 val shape = RoundedCornerShape(10.dp)
                 val cardBg = Sm.pick(Sm.Sidebar, Sm.Surface)
                 val removeLabel = stringResource(R.string.sb_remove_title, file.name)
+                val density = LocalDensity.current
                 Box(
                     Modifier
                         .size(96.dp)
@@ -421,33 +430,38 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
                         .background(cardBg)
                         .border(1.dp, Sm.Border, shape),
                 ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
+                    // 固定 96×96 瓷砖内限制字体缩放上限，避免系统大字号把两行文件名和大小挤出裁切边。
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(density.density, fontScale = minOf(density.fontScale, 1.1f)),
                     ) {
-                        FileTypeBadge(badge, size = 26.dp, cornerRadius = 6.dp, fontSize = 8.sp)
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                file.name,
-                                color = Sm.Ink,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                lineHeight = 14.5.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (sizeText.isNotEmpty()) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight()
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            FileTypeBadge(badge, size = 26.dp, cornerRadius = 6.dp, fontSize = 8.sp)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    sizeText,
-                                    color = Sm.Muted,
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
-                                    maxLines = 1,
+                                    file.name,
+                                    color = Sm.Ink,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 14.5.sp,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (sizeText.isNotEmpty()) {
+                                    Text(
+                                        sizeText,
+                                        color = Sm.Muted,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

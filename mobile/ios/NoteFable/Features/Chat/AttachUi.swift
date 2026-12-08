@@ -235,9 +235,11 @@ struct FileTypeBadge: View {
                     .tracking(-0.2)
                     .foregroundStyle(foreground)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
         .frame(width: size, height: size)
+        .dynamicTypeSize(.medium)
         .accessibilityHidden(accessibilityHidden)
     }
 }
@@ -314,6 +316,7 @@ struct PendingFiles: View {
         }
         .padding(8)
         .frame(width: 96, height: 96, alignment: .topLeading)
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
