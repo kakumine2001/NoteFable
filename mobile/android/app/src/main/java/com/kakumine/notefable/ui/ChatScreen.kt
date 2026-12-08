@@ -1045,7 +1045,7 @@ private fun Composer(
                 )
             }
         }
-        ComposerStatus(files, upload)
+        ComposerStatus(upload)
     }
 }
 

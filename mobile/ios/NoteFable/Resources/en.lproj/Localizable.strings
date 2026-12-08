@@ -57,7 +57,6 @@
 "remove_image" = "Remove image";
 "generating_image" = "Generating image";
 "generating_image_wait" = "This may take a moment";
-"attached_count" = "%1$d/%2$d attached";
 "upload_preparing" = "Preparing attachments…";
 "upload_progress" = "Uploading %1$d/%2$d · %3$s · %4$d%%";
 "upload_failed" = "Unable to upload attachments. Check your connection and try sending again.";

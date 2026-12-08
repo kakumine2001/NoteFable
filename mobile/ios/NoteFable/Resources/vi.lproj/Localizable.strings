@@ -57,7 +57,6 @@
 "remove_image" = "Gỡ hình ảnh";
 "generating_image" = "Đang tạo hình ảnh";
 "generating_image_wait" = "Việc này có thể mất một chút thời gian";
-"attached_count" = "Đã đính kèm %1$d/%2$d";
 "upload_preparing" = "Đang chuẩn bị tệp đính kèm…";
 "upload_progress" = "Đang tải lên %1$d/%2$d · %3$s · %4$d%%";
 "upload_failed" = "Không thể tải tệp đính kèm lên. Hãy kiểm tra kết nối mạng và thử gửi lại.";

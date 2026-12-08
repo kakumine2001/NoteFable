@@ -694,7 +694,6 @@ export const id: Record<string, string> = {
   "{count} results.": "{count} hasil.",
   "{count} searches": "{count} pencarian",
   "{count} sources": "{count} sumber",
-  "{count}/{max} attached": "{count}/{max} terlampir",
   "{op} · block {block}": "{op} · blok {block}",
   "{op} · start of note": "{op} · awal catatan",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. Memulihkan versi ini tetap menyimpan versi Anda saat ini di riwayat.",

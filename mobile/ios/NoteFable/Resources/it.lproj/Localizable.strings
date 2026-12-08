@@ -57,7 +57,6 @@
 "remove_image" = "Rimuovi immagine";
 "generating_image" = "Generazione immagine in corso";
 "generating_image_wait" = "Potrebbe volerci un momento";
-"attached_count" = "%1$d/%2$d allegate";
 "upload_preparing" = "Preparazione allegati…";
 "upload_progress" = "Caricamento %1$d/%2$d · %3$s · %4$d%%";
 "upload_failed" = "Impossibile caricare gli allegati. Controlla la connessione e prova a inviare di nuovo.";

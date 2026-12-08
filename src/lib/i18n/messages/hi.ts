@@ -694,7 +694,6 @@ export const hi: Record<string, string> = {
   "{count} results.": "{count} परिणाम।",
   "{count} searches": "{count} खोजें",
   "{count} sources": "{count} स्रोत",
-  "{count}/{max} attached": "{count}/{max} अटैच किए गए",
   "{op} · block {block}": "{op} · ब्लॉक {block}",
   "{op} · start of note": "{op} · नोट की शुरुआत",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}। पुनर्स्थापित करने पर आपका वर्तमान वर्ज़न भी इतिहास में सुरक्षित रहता है।",

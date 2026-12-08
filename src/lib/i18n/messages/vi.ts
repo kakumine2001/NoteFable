@@ -694,7 +694,6 @@ export const vi: Record<string, string> = {
   "{count} results.": "{count} kết quả.",
   "{count} searches": "{count} lần tìm kiếm",
   "{count} sources": "{count} nguồn",
-  "{count}/{max} attached": "Đã đính kèm {count}/{max}",
   "{op} · block {block}": "{op} · khối {block}",
   "{op} · start of note": "{op} · đầu ghi chú",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. Khi khôi phục, phiên bản hiện tại của bạn vẫn được giữ lại trong lịch sử.",

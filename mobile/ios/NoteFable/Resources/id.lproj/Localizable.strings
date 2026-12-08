@@ -57,7 +57,6 @@
 "remove_image" = "Hapus gambar";
 "generating_image" = "Membuat gambar";
 "generating_image_wait" = "Ini mungkin memerlukan sedikit waktu";
-"attached_count" = "%1$d/%2$d terlampir";
 "upload_preparing" = "Menyiapkan lampiran…";
 "upload_progress" = "Mengunggah %1$d/%2$d · %3$s · %4$d%%";
 "upload_failed" = "Tidak dapat mengunggah lampiran. Periksa koneksi Anda lalu coba kirim lagi.";

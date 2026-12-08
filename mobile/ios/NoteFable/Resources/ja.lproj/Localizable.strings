@@ -57,7 +57,6 @@
 "remove_image" = "画像を削除";
 "generating_image" = "画像を生成中";
 "generating_image_wait" = "少し時間がかかることがあります";
-"attached_count" = "%1$d/%2$d件を添付済み";
 "upload_preparing" = "添付ファイルを準備中…";
 "upload_progress" = "アップロード中 %1$d/%2$d・%3$s・%4$d%%";
 "upload_failed" = "添付ファイルをアップロードできませんでした。接続を確認して、もう一度送信してください。";

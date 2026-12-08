@@ -694,7 +694,6 @@ export const th: Record<string, string> = {
   "{count} results.": "ผลลัพธ์ {count} รายการ",
   "{count} searches": "ค้นหา {count} ครั้ง",
   "{count} sources": "แหล่งข้อมูล {count} รายการ",
-  "{count}/{max} attached": "แนบแล้ว {count}/{max}",
   "{op} · block {block}": "{op} · บล็อก {block}",
   "{op} · start of note": "{op} · ต้นโน้ต",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time} การกู้คืนจะยังคงเก็บเวอร์ชันปัจจุบันของคุณไว้ในประวัติ",
