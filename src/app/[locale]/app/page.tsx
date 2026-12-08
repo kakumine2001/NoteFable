@@ -786,15 +786,6 @@ export default function Home() {
     window.addEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
     return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
   }, [refreshChatProjects]);
-  // まだ会話が保存されていない新規チャットで先に選んだアイコン。最初の送信で会話を作るときに一緒に保存する。
-  const [draftIcon, setDraftIcon] = useState<string | null>(null);
-  const draftIconRef = useRef<string | null>(null);
-  // 別の会話を開くたびに進める。最初の送信の途中で移動したかを見分ける。
-  const draftEpochRef = useRef(0);
-  const changeDraftIcon = (icon: string | null) => {
-    draftIconRef.current = icon;
-    setDraftIcon(icon);
-  };
   // 現在表示しているセッション ID。未保存の新規チャットでは null になる。
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   // 画面中央に表示する会話メッセージ。送信直後の楽観表示もここに入る。
@@ -1406,13 +1397,12 @@ export default function Home() {
     }
   }
 
-  async function createEmptySession(icon: string | null = null, projectId: string | null = null) {
+  async function createEmptySession(projectId: string | null = null) {
     try {
-      // アイコンとプロジェクトは、あるものだけ本文に入れる（どちらも無ければ本文なしの従来の呼び出し）。
-      const payload = { ...(icon ? { icon } : {}), ...(projectId ? { projectId } : {}) };
+      // プロジェクトがあるときだけ本文に入れる（無ければ本文なしの従来の呼び出し）。
       const response = await fetch("/api/sessions", {
         method: "POST",
-        ...(Object.keys(payload).length ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
+        ...(projectId ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId }) } : {}),
       });
       const data = await readJsonObject(response);
       if (!response.ok) {
@@ -1437,8 +1427,6 @@ export default function Home() {
   async function loadMessages(sessionId: string) {
     cancelReveal();
     updateProjectSurface(null);
-    draftEpochRef.current += 1;
-    changeDraftIcon(null);
     const intent = sessionNavigationIntentRef.current + 1;
     sessionNavigationIntentRef.current = intent;
     sessionLoadAbortRef.current?.abort();
@@ -1550,9 +1538,7 @@ export default function Home() {
     const intent = sessionNavigationIntentRef.current + 1;
     sessionNavigationIntentRef.current = intent;
     sessionLoadAbortRef.current?.abort();
-    // まだ保存されていない新規チャットで先に選んだアイコンは、作る会話へ引き継ぐ。
-    const carriedIcon = activeSessionId ? null : draftIconRef.current;
-    const { error, session } = await createEmptySession(carriedIcon, projectId);
+    const { error, session } = await createEmptySession(projectId);
     if (!session) {
       setSendError(error || msg("Database is unavailable. Start local PostgreSQL and try again."));
       return;
@@ -1561,10 +1547,6 @@ export default function Home() {
     setSessions((current) => [session, ...current]);
     replaceCachedMessages(session.id, []);
     if (sessionNavigationIntentRef.current !== intent) return;
-    if (!activeSessionId) {
-      draftEpochRef.current += 1;
-      changeDraftIcon(null);
-    }
 
     activeSessionIdRef.current = session.id;
     setActiveSessionId(session.id);
@@ -1603,8 +1585,6 @@ export default function Home() {
     cancelReveal();
     sessionNavigationIntentRef.current += 1;
     sessionLoadAbortRef.current?.abort();
-    draftEpochRef.current += 1;
-    changeDraftIcon(null);
     activeSessionIdRef.current = null;
     setActiveSessionId(null);
     setMessages([]);
@@ -2020,10 +2000,8 @@ export default function Home() {
     if (!requestSessionId) {
       // 未保存の新規チャットは送信開始前に実セッション化する。
       // 画像生成も完了待ちにならず、他セッションと同じ単位で並行管理できる。
-      const sentIcon = draftIconRef.current;
-      const draftEpoch = draftEpochRef.current;
       const hubProjectId = projectSurfaceRef.current?.kind === "hub" ? projectSurfaceRef.current.projectId : null;
-      const { error, session } = await createEmptySession(sentIcon, hubProjectId);
+      const { error, session } = await createEmptySession(hubProjectId);
       navigatedAway = navigationIntent !== sessionNavigationIntentRef.current;
       if (!session) {
         releaseSelectionPreview();
@@ -2046,16 +2024,6 @@ export default function Home() {
       setSessions((current) =>
         current.some((item) => item.id === session.id) ? current : [session, ...current],
       );
-      // 作成を待っている間に選び直したアイコンは、会話ができたあとで保存する（そのまま消えないように）。
-      // 作成の途中で別の会話へ移っていたら、移動側が下書きを片付け済み。ここでは何も触らない。
-      const latestIcon = draftEpochRef.current === draftEpoch ? draftIconRef.current : sentIcon;
-      if (draftEpochRef.current === draftEpoch) changeDraftIcon(null);
-      if (latestIcon !== sentIcon) {
-        const created = session.id;
-        void iconSync.change(created, latestIcon, sentIcon,
-          (value) => setSessions((list) => list.map((item) => (item.id === created ? { ...item, icon: value } : item))),
-          () => setSendError(msg("Failed to change the chat icon.")));
-      }
       // 別の会話へ移っていたら、作った会話は一覧に足すだけで開かない（返答は裏で届き、一覧から開ける）。
       if (!navigatedAway) {
         updateProjectSurface(null);
@@ -3266,8 +3234,6 @@ export default function Home() {
                   hasDraft={hasDraft}
                   characterState={heroCharacterState}
                   loading={historyPending}
-                  icon={activeSession ? (activeSession.icon ?? null) : draftIcon}
-                  onIconChange={(icon) => (activeSession ? changeSessionIcon(activeSession.id, icon) : changeDraftIcon(icon))}
                   onWorkspaceChange={changeWorkspace}
                 />
                 {isNarrowScreen && recentNoteCards}

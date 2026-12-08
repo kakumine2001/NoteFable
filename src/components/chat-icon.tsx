@@ -28,7 +28,7 @@ export function ChatTopbarIcon({ icon, onChange }: ChatIconProps) {
   );
 }
 
-// 見出しの左に出すアイコン。未設定のときは既定の吹き出しを出し、最初の送信前でも押して変えられる。
+// 会話ページ見出しの左に出すアイコン。未設定のときは既定の吹き出しを出し、押して絵文字を変えられる。
 // 見出しの文字サイズに合わせて大きさが変わるので、<h1> の中の先頭に置く。
 export function ChatTitleIcon({ icon, onChange }: ChatIconProps) {
   const t = useT();
