@@ -33,6 +33,7 @@ flowchart LR
     OpenAI["OpenAI APIs"]
     DeepSeek["DeepSeek API"]
     Anthropic["Anthropic API"]
+    Gemini["Google Gemini API"]
 
     Browser --> App
     App --> Neon
@@ -40,6 +41,7 @@ flowchart LR
     App --> OpenAI
     App --> DeepSeek
     App --> Anthropic
+    App --> Gemini
 ```
 
 几个月没维护、需要重新理解项目时，从这里开始：
@@ -171,16 +173,18 @@ flowchart LR
 | 模型 | 核心能力 | 推理强度档位 | 备注 |
 | --- | --- | --- | --- |
 | **GPT-6 Luna** | 图片输入、Web 搜索、Notes 工具 | `none / low / medium / high / xhigh / max` | OpenAI Responses API；原生自动压缩 |
-| **Claude Haiku 5.5** | 图片输入、原生 Web 搜索、Notes 工具 | `low / medium / high / xhigh / max`（默认 `medium`） | Anthropic Messages API；adaptive thinking；推理滑杆暖色（其余蓝色） |
+| **Claude Haiku 5.5** | 图片输入、原生 Web 搜索、Notes 工具 | `low / medium / high / xhigh / max`（默认 `medium`） | Anthropic Messages API；adaptive thinking；推理滑杆暖色 |
 | **DeepSeek-V4.1-Flash** | 图片输入、内置 Web 搜索（`deepseek_web_search`）、Notes 工具 | `low / high / max`（默认 `high`） | DeepSeek Responses API |
+| **Gemini 4 Hydrogen** | 图片输入、原生 Google 搜索（`google_search`）、Notes 工具 | `low / medium / high / xhigh`（默认 `medium`） | Google Gemini Interactions API；推理滑杆星光粒子 |
+| **Gemini 4 Neon** | 图片输入、原生 Google 搜索（`google_search`）、Notes 工具 | `low / medium / high / xhigh`（默认 `medium`） | Google Gemini Interactions API；推理滑杆星光粒子 |
 
 - **图片生成**：独立于当前聊天模型，任何模型下均可打开 Create an image，`/api/images` 固定调用 OpenAI 图片接口，所选聊天模型仅记录在消息上。
-- **Notes 工具与提案系统**：三家模型均可用 `search_notes` / `list_pages` / `read_note` 读当前用户页面（Trash 除外），用 `list_chat_attachments` 查当前聊天附件，用 `propose_note_edit` / `propose_note_create` 提议修改或新建笔记（可将符合条件的聊天图片放进笔记），用 `propose_whiteboard_edit` / `propose_whiteboard_create` 提议修改或新建白板，用 `propose_slides_edit` / `propose_slides_create` 提议修改（含按稳定 `slide.id` 编辑、拆分/合并、重排与不改文字的全套换风格 `restyle_deck`）或新建幻灯片（卡片均看改前 / 改后缩略图与摘要）。提案存 `NoteProposal` 表，默认显示待确认卡片、点 Apply / Create note / Create whiteboard / Create slides 后生效且仅生效一次；笔记、白板和幻灯片的 AI 面板开启“自动应用”时，对所在未锁定页面的修改与新建页面会立即保存（对其他页面仍需确认）。已应用提案可一键撤销（编辑回滚，新建移入 Trash），提案卡片与 AI 写过的页面支持举报。详见 [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158)。
+- **Notes 工具与提案系统**：四家模型均可用 `search_notes` / `list_pages` / `read_note` 读当前用户页面（Trash 除外），用 `list_chat_attachments` 查当前聊天附件，用 `propose_note_edit` / `propose_note_create` 提议修改或新建笔记（可将符合条件的聊天图片放进笔记），用 `propose_whiteboard_edit` / `propose_whiteboard_create` 提议修改或新建白板，用 `propose_slides_edit` / `propose_slides_create` 提议修改（含按稳定 `slide.id` 编辑、拆分/合并、重排与不改文字的全套换风格 `restyle_deck`）或新建幻灯片（卡片均看改前 / 改后缩略图与摘要）。提案存 `NoteProposal` 表，默认显示待确认卡片、点 Apply / Create note / Create whiteboard / Create slides 后生效且仅生效一次；笔记、白板和幻灯片的 AI 面板开启“自动应用”时，对所在未锁定页面的修改与新建页面会立即保存（对其他页面仍需确认）。已应用提案可一键撤销（编辑回滚，新建移入 Trash），提案卡片与 AI 写过的页面支持举报。详见 [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158)。
 - **长上下文与原生自动压缩**：
   - Claude 默认 `max_tokens: 128000`（含思考与回答）、1,000,000 token 上下文；使用 `compact-2026-01-12` Beta 与 `compact_20260112`（官方默认 150,000 输入 token 触发）。GPT-6 Luna 请求 `context_management: [{type: "compaction"}]`（沿用官方默认触发值）。触发摘要会产生额外用量。
-  - 两者均发送上次压缩状态与后续全部文字历史，首次压缩前发送全部文字历史（不再按 30 条或历史附件 120,000 字符截断；DeepSeek 同样发送全部文字历史，历史附件文本合计仍限 120,000 字符），单文件提取与历史图片限制保留。`Message.providerContext` 按 provider 与上游 model 隔离保存服务端压缩状态，不返回浏览器。超上游硬限仍会报错；实时聊天不调用 Batch API。参见 [OpenAI 压缩](https://developers.openai.com/api/docs/guides/compaction) 与 [Claude 压缩](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold)。
-- **服务端原生 Web 搜索**：分别使用 OpenAI `web_search`、DeepSeek `deepseek_web_search`（不可在 `tool_choice` 中强制指定，固定 `"auto"`；该模型忽略 `web_search`）与 Anthropic `web_search_20250305`（省略 `max_uses`，默认 `"auto"`；遇 `pause_turn` 保留原生块继续，与 Notes 工具合计最多 8 次上游续接请求）。三家引用均转可点击链接保存。参见 [DeepSeek 搜索说明](https://api-docs.deepseek.com/guides/web_search) 与 [Claude 搜索说明](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)。
-- **各家接入细项**：Claude 经 `ANTHROPIC_API_KEY` 走 `/v1/messages`（与订阅计费分开），规格见 [Haiku 官方规格](https://platform.claude.com/docs/en/models/haiku-5-5/overview) 与 [effort 说明](https://platform.claude.com/docs/en/build-with-claude/effort)，代码执行/结构化输出未开放，PDF 走统一文本提取，思考块不保存。DeepSeek 对 `response.output_text.delta` 检查 DSML/工具结果标记，命中或流异常/空回答均按失败处理，异常文本不再送入后续上下文但保留原记录。
+  - 两者均发送上次压缩状态与后续全部文字历史，首次压缩前发送全部文字历史（不再按 30 条或历史附件 120,000 字符截断；DeepSeek 与 Gemini 4 同样在上下文预算内发送全部文字历史，历史附件文本合计仍限 120,000 字符），单文件提取与历史图片限制保留。`Message.providerContext` 按 provider 与上游 model 隔离保存服务端压缩状态，不返回浏览器。超上游硬限仍会报错；实时聊天不调用 Batch API。参见 [OpenAI 压缩](https://developers.openai.com/api/docs/guides/compaction) 与 [Claude 压缩](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold)。
+- **服务端原生 Web 搜索**：分别使用 OpenAI `web_search`、DeepSeek `deepseek_web_search`（不可在 `tool_choice` 中强制指定，固定 `"auto"`；该模型忽略 `web_search`）、Anthropic `web_search_20250305`（`max_uses: 5`，默认 `"auto"`；遇 `pause_turn` 保留原生块继续，与 Notes 工具合计最多 8 次上游续接请求）与 Google Gemini `google_search`（与 DeepSeek 相同，`tool_choice` 保持 `"auto"`）。四家引用均转可点击链接保存。参见 [DeepSeek 搜索说明](https://api-docs.deepseek.com/guides/web_search) 与 [Claude 搜索说明](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)。
+- **各家接入细项**：Claude 经 `ANTHROPIC_API_KEY` 走 `/v1/messages`（与订阅计费分开），规格见 [Haiku 官方规格](https://platform.claude.com/docs/en/models/haiku-5-5/overview) 与 [effort 说明](https://platform.claude.com/docs/en/build-with-claude/effort)，代码执行/结构化输出未开放，PDF 走统一文本提取，思考块不保存。Google Gemini 4 经 `GEMINI_API_KEY` 走 `/v1/interactions`（`store: false`），在服务端保留思考与搜索签名以支持无状态工具循环，并自动优化内联图片体积以不超 20 MB 请求上限。DeepSeek 对 `response.output_text.delta` 检查 DSML/工具结果标记，命中或流异常/空回答均按失败处理，异常文本不再送入后续上下文但保留原记录。
 
 ### 上传限制与文件存储
 
@@ -238,7 +242,7 @@ flowchart LR
 
 - **前端与全栈**：Next.js 16 App Router · React 19 · Tailwind CSS v4
 - **数据与存储**：Prisma 7 · Neon PostgreSQL 18 · Private Vercel Blob
-- **模型接口**：OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API
+- **模型接口**：OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API · Google Gemini Interactions API
 - **部署与观测**：Vercel（GitHub `main` 联动自动部署）· `@vercel/analytics` · `@vercel/speed-insights`（已在 `src/app/layout.tsx` 启用；公开分享页 `/s/…` 和原生 App 内嵌的编辑页 `/note-embed` 不发送）
 
 ### 线上部署概览
@@ -316,12 +320,16 @@ DEEPSEEK_API_KEY="sk-..."
 DEEPSEEK_BASE_URL="https://api.deepseek.com"
 ANTHROPIC_API_KEY="sk-ant-..."
 ANTHROPIC_BASE_URL="https://api.anthropic.com"
+GEMINI_API_KEY="AIza..."
+GEMINI_BASE_URL="https://generativelanguage.googleapis.com"
 
 # 可选模型与存储覆盖
 OPENAI_IMAGE_MODEL="gpt-image-2.6-sunburst"
 OPENAI_TEXT_MODEL="gpt-6-luna"
 DEEPSEEK_FLASH_MODEL="deepseek-flash"
 ANTHROPIC_HAIKU_MODEL="claude-haiku-5-5"
+GEMINI_HYDROGEN_MODEL="gemini-4-hydrogen"
+GEMINI_NEON_MODEL="gemini-4-neon"
 # 开放哪些模型（JSON 数组，格式见 docs/architecture/deployment.md）；不设置则使用全部内置模型
 NOTEFABLE_MODELS='[{"id":"gpt-6-luna"},{"id":"claude-haiku-5-5"}]'
 NOTEFABLE_STORAGE_DIR="data/storage"

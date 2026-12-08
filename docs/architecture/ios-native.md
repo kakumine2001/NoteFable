@@ -77,7 +77,7 @@ Google 登录：Google Cloud 里给 `com.kakumine.notefable` 登记的 iOS OAuth
 - **Sign in with Apple**。生产服务端已配置；服务端配置齐全时登录弹窗显示原生 Apple 按钮。服务端绑定一次性授权码和设备 nonce，按 Apple 账号 ID 延续同一账户。Apple 登录入口在 iOS；网页与 Android 继续提供原有登录选项。真机仍需验收。
 - **购买**。设置按当前窗口宽度切换单栏或侧栏加详情两栏，选中项和设置草稿跟随同一份状态。方案卡片显示店面月价，可购买、恢复及打开 App Store 订阅管理。购买、续费、退款都由服务端验证并同步，见 [billing.md](billing.md)。TestFlight 与 App Review 的 Apple 签名沙盒购买由服务端直接核验并同步，见 [deployment.md](deployment.md)。
 - **通用链接**。`Support/NoteFable.entitlements` 声明了 `applinks:app.notefable.com`，网站已提供 `public/.well-known/apple-app-site-association`（仅匹配 `/c/?*` 分享链接，由 `next.config.ts` 返回 `Content-Type: application/json`），待真机实测验证。
-- **第三方 AI 数据共享同意（指南 5.1.2(i)）**。默认未同意（存在设备 `UserDefaults` 的 `notefable.ai_consent.v1`）。首次触发任意 AI 功能（聊天发送 / 重生 / 编辑重发、生图、整理成笔记、画成图、AI 生成、幻灯片向导，以及内嵌 `/note-embed` 网页编辑器里的页面 AI 助手与生图）前弹出 `AiConsentSheet`，明确告知数据将发给 OpenAI、Anthropic 或 DeepSeek 并附隐私政策链接，提供「同意并继续」与「暂不使用」；用户可在「设置 → 通用」随时开关撤回。未同意期间原生请求带 `X-NoteFable-AI-Consent: denied` 头、内嵌 WebView 带 `notefable_ai_consent=denied` Cookie，服务端除硬性拦截第三方 AI 接口（返回 403 `ai_consent_required`）外，还会跳过面向 OpenAI 的语义搜索索引与向量检索（保留本地关键词搜索）。
+- **第三方 AI 数据共享同意（指南 5.1.2(i)）**。默认未同意（存在设备 `UserDefaults` 的 `notefable.ai_consent.v2`）。首次触发任意 AI 功能（聊天发送 / 重生 / 编辑重发、生图、整理成笔记、画成图、AI 生成、幻灯片向导，以及内嵌 `/note-embed` 网页编辑器里的页面 AI 助手与生图）前弹出 `AiConsentSheet`，明确告知数据将发给 OpenAI、Anthropic、Google 或 DeepSeek 并附隐私政策链接，提供「同意并继续」与「暂不使用」；用户可在「设置 → 通用」随时开关撤回。未同意期间原生请求带 `X-NoteFable-AI-Consent: denied` 头、内嵌 WebView 带 `notefable_ai_consent=denied` Cookie，服务端除硬性拦截第三方 AI 接口（返回 403 `ai_consent_required`）外，还会跳过面向 OpenAI 的语义搜索索引与向量检索（保留本地关键词搜索）。
 
 ## 结构
 

@@ -26,6 +26,6 @@ export function useModels() {
   return {
     options: registry.options,
     defaultModel: registry.defaultModel,
-    getModelOption: (id: string) => pickModelOption(id, registry.options),
+    getModelOption: (id: string) => pickModelOption(id, registry.options, registry.defaultModel),
   };
 }

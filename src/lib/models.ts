@@ -17,7 +17,7 @@ export const REASONING_EFFORTS = [
 
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 // モデルをどの上流 API へ送るかを表す分類。
-export type ModelProvider = "openai" | "deepseek" | "anthropic";
+export type ModelProvider = "openai" | "deepseek" | "anthropic" | "gemini";
 
 // Claude Models API: max_input_tokens / max_tokens (decimal token counts).
 export const ANTHROPIC_HAIKU_LIMITS = { contextWindow: 1_000_000, maxOutputTokens: 128_000 } as const;
@@ -29,6 +29,9 @@ export const HAIKU_COMPACT_AT = 75_000;
 // DeepSeek-V4.1-Flash（deepseek-flash）のコンテキスト長と最大出力（DeepSeek API ドキュメントのモデルと料金の表）。
 // 圧縮が無いので、履歴が収まらないときは古い方から外す（src/lib/context-budget.ts）。
 export const DEEPSEEK_FLASH_LIMITS = { contextWindow: 1_000_000, maxOutputTokens: 384_000 } as const;
+// Gemini 4（gemini-4-hydrogen / gemini-4-neon）の統一コンテキスト長と同期呼び出し時の既定最大出力（公式仕様）。
+// 圧縮が無いので、履歴が収まらないときは古い方から外す（src/lib/context-budget.ts）。
+export const GEMINI_4_LIMITS = { contextWindow: 1_048_576, maxOutputTokens: 65_536 } as const;
 
 export type ModelOption = {
   // フロントエンドと API 間でやり取りする内部 ID。
@@ -57,6 +60,30 @@ export type ModelOption = {
 // NoteFable で選択可能なモデル定義。UI 表示と API 側の検証で同じ配列を使う。
 // 表示名はここに固定で書き、環境変数では上書きしない。
 export const MODEL_OPTIONS: readonly ModelOption[] = [
+  {
+    id: "gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen",
+    provider: "gemini",
+    supportsImageInput: true,
+    supportsWebSearch: true,
+    supportsCompaction: false,
+    supportsPageTools: true,
+    reasoningEfforts: ["low", "medium", "high", "xhigh"],
+    defaultReasoning: "medium",
+    tokenLimits: GEMINI_4_LIMITS,
+  },
+  {
+    id: "gemini-4-neon",
+    label: "Gemini 4 Neon",
+    provider: "gemini",
+    supportsImageInput: true,
+    supportsWebSearch: true,
+    supportsCompaction: false,
+    supportsPageTools: true,
+    reasoningEfforts: ["low", "medium", "high", "xhigh"],
+    defaultReasoning: "medium",
+    tokenLimits: GEMINI_4_LIMITS,
+  },
   {
     id: "gpt-6-luna",
     label: "GPT-6 Luna",
@@ -103,9 +130,18 @@ export type ModelRegistry = { options: readonly ModelOption[]; defaultModel: str
 
 export const BUILTIN_REGISTRY: ModelRegistry = { options: MODEL_OPTIONS, defaultModel: DEFAULT_MODEL };
 
-export function getModelOption(model: string, options: readonly ModelOption[] = MODEL_OPTIONS) {
-  // 未知のモデル ID が来た場合は先頭の標準モデルへ倒し、呼び出し側の undefined 分岐を減らす。
-  return options.find((option) => option.id === model) ?? options[0];
+export function getModelOption(
+  model: string,
+  options: readonly ModelOption[] = MODEL_OPTIONS,
+  fallbackModel?: string,
+) {
+  // 未知のモデル ID が来た場合は既定モデルへ倒し、呼び出し側の undefined 分岐を減らす。
+  const fallbackId = fallbackModel ?? (options === MODEL_OPTIONS ? DEFAULT_MODEL : undefined);
+  return (
+    options.find((option) => option.id === model)
+    ?? (fallbackId ? options.find((option) => option.id === fallbackId) : undefined)
+    ?? options[0]
+  );
 }
 
 export function normalizeModel(value: FormDataEntryValue | null, registry: ModelRegistry = BUILTIN_REGISTRY) {

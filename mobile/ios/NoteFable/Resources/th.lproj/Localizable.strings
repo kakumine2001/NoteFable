@@ -714,9 +714,9 @@
 "attach_source_files" = "เลือกไฟล์";
 "photos_access_denied" = "อนุญาตให้ NoteFable เพิ่มรูปภาพในการตั้งค่า แล้วลองอีกครั้ง";
 "ios_ai_consent_title" = "แชร์ข้อมูลกับ AI ของบุคคลที่สามหรือไม่?";
-"ios_ai_consent_body" = "เพื่อสร้างคำตอบ รูปภาพ การแก้ไขหน้า และรองรับการค้นหาตามความหมาย NoteFable จะส่งข้อความ ไฟล์แนบ คำสั่งกำหนดเอง และเนื้อหาใน Workspace ที่อ้างอิงหรือบันทึกไว้ไปยัง OpenAI, Anthropic หรือ DeepSeek ตามฟีเจอร์และโมเดลที่คุณเลือก";
+"ios_ai_consent_body" = "เพื่อสร้างคำตอบ รูปภาพ การแก้ไขหน้า และรองรับการค้นหาตามความหมาย NoteFable จะส่งข้อความ ไฟล์แนบ คำสั่งกำหนดเอง และเนื้อหาใน Workspace ที่อ้างอิงหรือบันทึกไว้ไปยัง OpenAI, Anthropic, Google หรือ DeepSeek ตามฟีเจอร์และโมเดลที่คุณเลือก";
 "ios_ai_consent_revoke_hint" = "คุณสามารถเปลี่ยนการตั้งค่านี้ได้ทุกเมื่อที่ การตั้งค่า → ทั่วไป";
 "ios_ai_consent_allow" = "ยอมรับและดำเนินการต่อ";
 "ios_ai_consent_decline" = "ยังไม่ใช่ตอนนี้";
 "ios_ai_consent_setting_title" = "การแชร์ข้อมูลกับ AI ของบุคคลที่สาม";
-"ios_ai_consent_setting_help" = "อนุญาตให้ส่งข้อความ ไฟล์แนบ และเนื้อหา Workspace ไปยัง OpenAI, Anthropic หรือ DeepSeek สำหรับฟีเจอร์ AI และการค้นหาตามความหมาย";
+"ios_ai_consent_setting_help" = "อนุญาตให้ส่งข้อความ ไฟล์แนบ และเนื้อหา Workspace ไปยัง OpenAI, Anthropic, Google หรือ DeepSeek สำหรับฟีเจอร์ AI และการค้นหาตามความหมาย";

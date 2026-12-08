@@ -2287,6 +2287,10 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   --reasoning-accent: #d97757;
 }
 
+.codex-reasoning-slider[data-provider="gemini"] {
+  --reasoning-accent: linear-gradient(90deg, #4f8ef7 0%, #7277f1 62%, #9a74d8 100%);
+}
+
 .codex-reasoning-slider[data-dragging="true"] {
   --reasoning-motion-duration: 150ms;
   cursor: grabbing;
@@ -2350,6 +2354,18 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   background: rgba(255, 255, 255, 0.72);
   box-shadow: 0 0 5px rgba(255, 255, 255, 0.34);
   opacity: var(--particle-opacity);
+  transform: translate(-50%, -50%) scale(var(--particle-scale));
+}
+
+.codex-reasoning-particle-path .codex-reasoning-star {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  color: rgba(255, 255, 255, 0.86);
+  filter: drop-shadow(0 0 2.5px rgba(255, 255, 255, 0.42));
+  opacity: calc(var(--particle-opacity) * 0.85);
   transform: translate(-50%, -50%) scale(var(--particle-scale));
 }
 

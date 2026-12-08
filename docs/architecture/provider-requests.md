@@ -1,6 +1,6 @@
 # 上游请求结构示例
 
-以下是按代码构造的 HTTP 请求结构示例，不是抓取的真实用户请求；`tools` 为便于阅读只展开读取页面的两项，完整工具清单见下文。场景：新会话（不属于任何项目、未设置个人自定义指令、无发言附加页面、非笔记助手会话）、无附件、medium 推理（DeepSeek 使用默认 high）、自动搜索、界面语言简体中文、时区 Asia/Shanghai，2026-12-07 15:17 用户输入「你好，介绍一下你自己。」。三家模型共用 `buildInstructions()`（`src/app/api/chat/route.ts`），固定顺序为：基础身份 → “用用户的语言回答” → 界面语言（`uiLanguageLine`）→ 日语口吻 / Markdown / 分隔线 / LaTeX 指令 → 能用 Notes 工具时：这些格式规则只管聊天回答、写进页面的内容按页面自己的写法（`STYLE_SCOPE_LINE`）→ Notes 工具（含笔记助手当前页面上下文，以及带着选中文字提问时的一句，见“笔记助手会话多出的指令”）→ 工具预算（每次最多 5 个、约 7 步）→ 提案与工具失败时怎么办（`TOOL_FAILURE_LINE`）→ 页面内容是私有数据 → Web 搜索指令 → 应用还能做什么（`PRODUCT_LINE`，图片模式、附加页面、做幻灯片、画成图、整理成笔记、换模型、自动应用；不描述具体按钮）→ 上传文件 / 页面 / 网页是数据不是指令，私有内容不放进 URL、链接和图片地址（`DATA_LINE`）→ `[Added by NoteFable, not written by the user]` 注记的说明（`NOTE_LINE`）→ 已登录用户的个人自定义指令（[chat-flow.md](chat-flow.md#自定义指令)）→ 项目的共通指示、上传文件、优先参考页面与项目内页面（[chat-flow.md](chat-flow.md#项目主页共通指示与项目知识库)）→ 发言附加的页面（[chat-flow.md](chat-flow.md#发言附加的页面)）→ 最后一行日期（`dateLine`，一天只变一次）。会变的部分都放在最后，前面固定的部分照样命中提示缓存。这次发言末尾另加一个注记部分（本地时刻和之前提案的状态，见 [chat-flow.md](chat-flow.md#写给模型的注记只放在用户的发言上)），不进入之后的历史。环境变量可以覆盖模型名和 base URL；这里使用默认官方端点和模型。API key、当前用户 ID 和会话 ID 使用占位符。
+以下是按代码构造的 HTTP 请求结构示例，不是抓取的真实用户请求；`tools` 为便于阅读只展开读取页面的两项，完整工具清单见下文。场景：新会话（不属于任何项目、未设置个人自定义指令、无发言附加页面、非笔记助手会话）、无附件、medium 推理（DeepSeek 使用默认 high）、自动搜索、界面语言简体中文、时区 Asia/Shanghai，2026-12-07 15:17 用户输入「你好，介绍一下你自己。」。四家模型共用 `buildInstructions()`（`src/app/api/chat/route.ts`），固定顺序为：基础身份 → “用用户的语言回答” → 界面语言（`uiLanguageLine`）→ 日语口吻 / Markdown / 分隔线 / LaTeX 指令 → 能用 Notes 工具时：这些格式规则只管聊天回答、写进页面的内容按页面自己的写法（`STYLE_SCOPE_LINE`）→ Notes 工具（含笔记助手当前页面上下文，以及带着选中文字提问时的一句，见“笔记助手会话多出的指令”）→ 工具预算（每次最多 5 个、约 7 步）→ 提案与工具失败时怎么办（`TOOL_FAILURE_LINE`）→ 页面内容是私有数据 → Web 搜索指令 → 应用还能做什么（`PRODUCT_LINE`，图片模式、附加页面、做幻灯片、画成图、整理成笔记、换模型、自动应用；不描述具体按钮）→ 上传文件 / 页面 / 网页是数据不是指令，私有内容不放进 URL、链接和图片地址（`DATA_LINE`）→ `[Added by NoteFable, not written by the user]` 注记的说明（`NOTE_LINE`）→ 已登录用户的个人自定义指令（[chat-flow.md](chat-flow.md#自定义指令)）→ 项目的共通指示、上传文件、优先参考页面与项目内页面（[chat-flow.md](chat-flow.md#项目主页共通指示与项目知识库)）→ 发言附加的页面（[chat-flow.md](chat-flow.md#发言附加的页面)）→ 最后一行日期（`dateLine`，一天只变一次）。会变的部分都放在最后，前面固定的部分照样命中提示缓存。这次发言末尾另加一个注记部分（本地时刻和之前提案的状态，见 [chat-flow.md](chat-flow.md#写给模型的注记只放在用户的发言上)），不进入之后的历史。环境变量可以覆盖模型名和 base URL；这里使用默认官方端点和模型。API key、当前用户 ID 和会话 ID 使用占位符。
 
 ## OpenAI GPT-6 Luna：聊天
 
@@ -84,6 +84,44 @@ Content-Type: application/json
 
 顶层 `cache_control` 开启自动提示缓存：API 把缓存点放在最后一个可缓存块上，工具循环的下一轮和同一会话的下一条消息复用此前的前缀（5 分钟 TTL，每次命中重新计时；Haiku 5.5 最小可缓存前缀 512 token，更短时不缓存也不报错）。只用于聊天请求，标题生成这类一次性请求不加。可在响应 `usage.cache_read_input_tokens` / `cache_creation_input_tokens` 确认命中（每个回答的合计记在 `chat.answer` 日志里，见 [deployment.md](deployment.md#函数时长与结构化日志)）。这次发言末尾的注记（本地时刻、提案状态）只在这一次发送、之后不进入历史，所以在它前面的最后一个块上另放一个显式断点：下一条消息的前缀到这里为止都相同，仍能读缓存。Haiku 使用自适应思考（`thinking.type: "adaptive"` + `output_config.effort`），不传采样参数（如 `temperature` / `top_p`）或思考预算（`budget_tokens`）。Haiku 5.5 的压缩 `trigger` 设为 75,000 输入 tokens（`tokenLimits.compactAt`：Haiku 输入超过 100K tokens 后单价变高，在那之前压缩）；没有 `compactAt` 的模型省略 `trigger`，用官方默认 150,000。不改摘要 `instructions`。`max_tokens` 是单次生成上限，不是上下文窗口。搜索带 `max_uses: 5`，不发送位置或域名限制。按[官方说明](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool#max-uses)，`max_uses` 管的是一个 turn：`pause_turn` 的续传和最后一条消息只有 `tool_result` 的请求（Notes 工具轮次，预算注记写在 `tool_result` 正文里，不另加文字块）都算同一个 turn，前面请求的搜索也计入，所以一个回答实际计费的搜索最多 5 次，超出的返回 `max_uses_exceeded`（出错的搜索不计费）。另外一个回答在 `pause_turn` 续传之间合计 10 个搜索块（含超限的）后改为收尾。`metadata.user_id` 是当前用户 ID 的 SHA-256（`anthropicUserId`），Anthropic 只看到不透明的值；标题等一次性请求也带。
 
+## Google Gemini 4 Hydrogen / Neon：聊天
+
+```http
+POST /v1/interactions HTTP/1.1
+Host: generativelanguage.googleapis.com
+x-goog-api-key: ${GEMINI_API_KEY}
+Content-Type: application/json
+Accept: text/event-stream
+
+{
+  "model": "gemini-4-hydrogen",
+  "system_instruction": "You are NoteFable, a concise, friendly AI study assistant. …",
+  "input": [
+    {
+      "type": "user_input",
+      "content": [
+        { "type": "text", "text": "你好，介绍一下你自己。" },
+        { "type": "text", "text": "[Added by NoteFable, not written by the user] Local time 15:17." }
+      ]
+    }
+  ],
+  "generation_config": {
+    "thinking_level": "medium",
+    "thinking_summaries": "auto",
+    "tool_choice": "auto"
+  },
+  "tools": [
+    { "type": "google_search" },
+    { "type": "function", "name": "search_notes", "description": "Search all of the user's pages in their NoteFable Workspace (notes, whiteboards and slide decks) …", "parameters": { "type": "object", "properties": { "query": { "type": "string", "description": "…" } }, "required": ["query"], "additionalProperties": false } },
+    { "type": "function", "name": "read_note", "description": "Read one of the user's pages in their NoteFable Workspace …", "parameters": { "type": "object", "properties": { "noteId": { "type": "string", "description": "…" }, "ids": { "type": ["array", "null"], "items": { "type": "string" }, "description": "…" }, "fromSlide": { "type": ["integer", "null"], "description": "…" } }, "required": ["noteId", "ids", "fromSlide"], "additionalProperties": false } }
+  ],
+  "store": false,
+  "stream": true
+}
+```
+
+Gemini 4 Hydrogen（`gemini-4-hydrogen`，可由 `GEMINI_HYDROGEN_MODEL` / `NOTEFABLE_MODELS` 覆盖）和 Gemini 4 Neon（`gemini-4-neon`，可由 `GEMINI_NEON_MODEL` / `NOTEFABLE_MODELS` 覆盖）均经 `src/lib/gemini-interactions.ts` 调用 Google Gemini Interactions API（`POST ${GEMINI_BASE_URL}/v1/interactions`，默认 `https://generativelanguage.googleapis.com`），`store: false` 无状态运行。`generation_config.thinking_level` 支持 `low` / `medium` / `high` / `xhigh`（默认 `medium`），流式聊天带 `thinking_summaries: "auto"`。Google 前缀缓存为隐式自动命中（用量记在 `usage.total_cached_tokens`）。内置搜索为 `{ "type": "google_search" }`；Gemini 的 `allowed_tools` 仅接受自定义函数名、不接受 `google_search`，因此 `auto` / `force` 均发送 `tool_choice: "auto"`，收尾请求发 `"none"`。Gemini 无原生压缩，发送前按 `tokenLimits`（1,048,576 上下文 / 65,536 同步输出）经 `src/lib/context-budget.ts` 裁剪超限旧历史；内联图片总预算控制在 12 MiB 原始字节（单张 ≤ 5 MiB，Base64 后不超过 20 MB 请求体上限）。
+
 ## 笔记助手会话多出的指令
 
 页面里的 AI 助手发来的请求带 `noteId`，`buildInstructions()` 在 Notes 工具的几句之后、`Text returned from pages (notes, whiteboards and slide decks) is the user's private page content…` 之前加一句当前页面的说明（标题以 JSON 字符串嵌入，最长 80 字符）：
@@ -117,7 +155,7 @@ The user selected these <部分> in it (their IDs as shown by read_note): ["…"
 The user selected a specific excerpt in this note (quoted at the start of their message). Focus your answer and propose_note_edit changes strictly on the block(s) matching that excerpt unless they explicitly ask to edit other parts of the note.
 ```
 
-`noteSelection` 只在有 `noteId` 且模型能用 Notes 工具时生效，普通聊天带上它不改变指令。三家模型用的是同一段文字，请求的其余部分与上面的示例相同（页面 AI 面板固定 `webSearch=off`，所以不带搜索工具，搜索说明换成 “Web search is unavailable…” 那一句）。流程见 [notes-flow.md](notes-flow.md#页面里的-ai-助手)。
+`noteSelection` 只在有 `noteId` 且模型能用 Notes 工具时生效，普通聊天带上它不改变指令。四家模型用的是同一段文字，请求的其余部分与上面的示例相同（页面 AI 面板固定 `webSearch=off`，所以不带搜索工具，搜索说明换成 “Web search is unavailable…” 那一句）。流程见 [notes-flow.md](notes-flow.md#页面里的-ai-助手)。
 
 ## 后续轮次及运行中的续传
 
@@ -125,7 +163,7 @@ The user selected a specific excerpt in this note (quoted at the start of their 
 
 Claude 若返回 `pause_turn`，服务端将这轮原生 assistant blocks 原样追加到 `messages`，保留其余设置并将续传的 `tool_choice` 设为 `auto`，与 Notes 工具轮次合计最多 8 次上游请求。压缩摘要和签名不转发到浏览器。
 
-**收尾请求。** 每个回答的最后一次请求（第 8 次，或回答期限只剩 60 秒内，或 Claude 已经搜了 10 次）是不带工具的收尾：`tools` 照样发送（历史里的 `tool_use` / `function_call` 仍然合法），只把 `tool_choice` 改为 `{ "type": "none" }`（Claude）或 `"none"`（OpenAI / DeepSeek）。期限在这一轮的工具执行完之后才判断，工具跑得久、执行完只剩不到 60 秒时，下一次请求也改为收尾。上一轮最后一个工具结果的正文末尾已经追加了 “This was your last tool step for this answer. Do not call tools again; …”；剩下不多时追加 “(Tool steps left in this answer: N)”。详见 [chat-flow.md](chat-flow.md#notes-工具三家模型共用)。
+**收尾请求。** 每个回答的最后一次请求（第 8 次，或回答期限只剩 60 秒内，或 Claude 已经搜了 10 次）是不带工具的收尾：`tools` 照样发送（历史里的 `tool_use` / `function_call` 仍然合法），只把 `tool_choice` 改为 `{ "type": "none" }`（Claude）或 `"none"`（OpenAI / DeepSeek / Gemini `generation_config.tool_choice`）。期限在这一轮的工具执行完之后才判断，工具跑得久、执行完只剩不到 60 秒时，下一次请求也改为收尾。上一轮最后一个工具结果的正文末尾已经追加了 “This was your last tool step for this answer. Do not call tools again; …”；剩下不多时追加 “(Tool steps left in this answer: N)”。详见 [chat-flow.md](chat-flow.md#notes-工具四家模型共用)。
 
 - DeepSeek 的 Responses API 文档把 `tool_choice` 列为 `none` / `auto` / `required` 或指定 `function`（[create-response](https://api-docs.deepseek.com/api/create-response)），联网工具文档写明 `none` 会关掉全部工具（包括 `deepseek_web_search`），只是不能在 `tool_choice` 里点名 `deepseek_web_search` / `deepseek_read_url`（会返回 400）（[web_tools](https://api-docs.deepseek.com/guides/web_tools)）。所以收尾对 DeepSeek 同样发 `"none"`；上文“DeepSeek 只用 `auto`”只是指不能强制搜索。
 - Claude 的提示缓存按 `tools` → `system` → `messages` 分层，改 `tool_choice` 只让 messages 层失效（[官方说明](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)）。所以收尾请求读不到前几轮的 messages 缓存，会把整段历史按缓存写入价（基础输入价的 1.25 倍）重新写一次，而这份缓存下一条消息也用不上（那时 `tool_choice` 又是 `auto`）；`tools` 和 `system` 的缓存照常读取。每个回答最多发生一次，而且只在用完步数、接近期限或搜索达到上限时发生，与“继续 auto 让模型再调工具”相比，这个代价是有意接受的。
@@ -134,9 +172,9 @@ Claude 若返回 `stop_reason: "tool_use"`（Notes 工具），服务端执行�
 
 上面的示例 `tools` 只展开 `search_notes` 和 `read_note`；实际顺序是 `search_notes`、`list_pages`（参数 `kind`（枚举 `note` / `whiteboard` / `slides`）、`parentId`、`projectId`、`cursor`，都可为 null）、`read_note`（参数 `noteId`，以及可为 null 的 `ids`、`fromSlide`）、`list_chat_attachments`（无参数，列出当前聊天的附件）、`read_file`（参数 `fileId`、可为 null 的 `fromChar`），然后是各页面类型适配器的修改工具（`propose_note_edit`：参数 `noteId`、`version`、`title`、`edits[]`；`propose_whiteboard_edit`：参数 `noteId`、`version`、`title`、`operations[]`；`propose_slides_edit`：参数 `noteId`、`version`、`title`、`operations[]`）和新建工具（`propose_note_create`：参数 `title`、`markdown`、`icon`、`parentId`；`propose_whiteboard_create`：参数 `title`、`icon`、`parentId`、`mermaid`、`frames`、`frameLayout`、`items`、`connections`；`propose_slides_create`：参数 `title`、`icon`、`parentId`、`theme`、`slides`），最后是只在有适配器能画图、且模型支持看图时才加的 `preview_page`（参数 `noteId`、`slideId`、`elementIds`；现在不会发送）。定义在 `src/lib/page-ai/`，三家共用一份；OpenAI 的 `strict` 模式下可空字段写成 `["string","null"]`，所有字段都列在 `required` 里。修改 / 新建工具只生成待用户确认的提案，在工具执行时保存到 `NoteProposal`，不会直接写入 `NotePage`（AI 面板开着“自动应用”时紧接着适用，见 [chat-flow.md](chat-flow.md#编辑案与确认)）。`read_note` 的结果把页面内容夹在随机生成的 `<<<page-content <tag>>>` 分隔行之间。
 
-工具结果带图片（`preview_page`）时：Claude 的 `tool_result.content` 是 `[{ "type": "text", … }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "…" } }]`；OpenAI / DeepSeek 的 `function_call_output.output` 是 `[{ "type": "input_text", … }, { "type": "input_image", "image_url": "data:image/png;base64,…" }]`。存进压缩 checkpoint 的同一结果只留文字。
+工具结果带图片（`preview_page`）时：Claude 的 `tool_result.content` 是 `[{ "type": "text", … }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "…" } }]`；Gemini 的 `function_result.result` 是 `[{ "type": "text", … }, { "type": "image", "mime_type": "image/png", "data": "…" }]`；OpenAI / DeepSeek 的 `function_call_output.output` 是 `[{ "type": "input_text", … }, { "type": "input_image", "image_url": "data:image/png;base64,…" }]`。存进压缩 checkpoint 的同一结果只留文字。
 
-GPT / DeepSeek 一轮输出含 `function_call` 时，服务端把该轮全部输出项和 `{ "type": "function_call_output", "call_id": "…", "output": "…" }` 追加到 `input` 再请求，`tool_choice` 改为 `auto`（收尾请求为 `"none"`，见上）。完整说明见 [chat-flow.md](chat-flow.md#notes-工具三家模型共用)。自动压缩不保证任意超大单条输入都能被接受；厂商硬性请求限制仍然适用。
+GPT / DeepSeek 一轮输出含 `function_call` 时，服务端把该轮全部输出项和 `{ "type": "function_call_output", "call_id": "…", "output": "…" }` 追加到 `input` 再请求，`tool_choice` 改为 `auto`（收尾请求为 `"none"`，见上）。Gemini 一轮返回 `status: "requires_action"` 且含 `function_call` step 时，服务端把该轮全部原生 step（含 `thought` / `google_search_call` / `google_search_result` 的 `signature` 与 `function_call`）和 `{ "type": "function_result", "call_id": "…", "name": "…", "result": […] }`（失败时带 `"is_error": true`）追加到 `input` 无状态续传。完整说明见 [chat-flow.md](chat-flow.md#notes-工具四家模型共用)。自动压缩不保证任意超大单条输入都能被接受；厂商硬性请求限制仍然适用。
 
 ## 失败的分类与重试（`src/lib/upstream-fetch.ts`）
 
@@ -201,6 +239,10 @@ Content-Type: application/json
 }
 ```
 
+### Gemini 标题
+
+经 `buildGeminiRequest` 发往 `${GEMINI_BASE_URL}/v1/interactions`（`x-goog-api-key`、`maxAttempts: 1`）：与上面相同的 `system_instruction` 和单条 `user_input`，`generation_config: { "thinking_level": "low", "max_output_tokens": 2048 }`（不带 `thinking_summaries` 和 `tools`），`store: false`、`stream: false`。仅 `status === "completed"` 时提取 `model_output` 文本。
+
 ## 整理成笔记的请求
 
 输入栏 “＋” 菜单里的 Create page（`src/lib/chat-page.ts`）用所选聊天模型发一次非流式请求，推理强度是该模型的默认值，不带搜索、工具、压缩和 `cache_control`，240 秒超时。输出上限 `<limit>` 是 32,000 和模型 `tokenLimits.maxOutputTokens` 中较小的一个。`input` 是整理好的对话文字，全部在 `<conversation>` 里：`Chat title: …`，必要时一行省略说明，再是按时间排列的 `<user>` / `<assistant>` 块（每条最多 12,000 字符，合计最多 60,000）。
@@ -208,6 +250,7 @@ Content-Type: application/json
 - OpenAI：`POST /responses`，`{ model, instructions, input, reasoning: { effort }, max_output_tokens: <limit>, safety_identifier, store: false, stream: false }`；`status` 不是 `completed` 视为失败，只有 `incomplete` 且原因是 `max_output_tokens` 时保存已写的部分。
 - DeepSeek：同样发到 `${DEEPSEEK_BASE_URL}/responses`，用 `buildDeepSeekResponsesRequest`（`reasoning.effort` 与 `max_output_tokens: <limit>`，`stream: false`），不带 `web_search`、`safety_identifier`、`store`。
 - Anthropic：`buildAnthropicRequest`，`system` 是指令、一条 user 消息，`max_tokens: <limit>`，`thinking: { type: "adaptive", display: "summarized" }` 与 `output_config.effort`，不带采样参数和思考预算；`stop_reason` 是 `max_tokens` 时保存已写的部分，其他不是 `end_turn` 的视为失败。
+- Gemini：`buildGeminiRequest`（`POST /v1/interactions`，`store: false`、`stream: false`），`system_instruction` 是指令、`input` 为 step 数组，`generation_config: { thinking_level: effort, max_output_tokens: <limit> }`；`status === "incomplete"` 时保存已写的部分（画成图等严格任务视为失败），其他不是 `completed` 的视为失败。
 
 ## 画成图的请求
 

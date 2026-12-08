@@ -6,7 +6,7 @@ App Store Connect 里提交审核前要填、又能用 API 写入的内容：年
 
 ## 年龄分级
 
-App Store Connect → App 信息 → 年龄分级。频率只用 `NONE`、`INFREQUENT`、`FREQUENT`。AI 能按要求写出和画出各种题材，Apple 要求把 AI 功能产生敏感内容的可能算进频率：App 自己没有内容过滤，靠 OpenAI / Anthropic / DeepSeek 的安全过滤，所以提供商允许的温和题材按 `INFREQUENT` 填，提供商拒绝的露骨内容按 `NONE`。`kidsAgeBand` 和各种分级覆盖项不写。
+App Store Connect → App 信息 → 年龄分级。频率只用 `NONE`、`INFREQUENT`、`FREQUENT`。AI 能按要求写出和画出各种题材，Apple 要求把 AI 功能产生敏感内容的可能算进频率：App 自己没有内容过滤，靠 OpenAI / Anthropic / Google（Gemini）/ DeepSeek 的安全过滤，所以提供商允许的温和题材按 `INFREQUENT` 填，提供商拒绝的露骨内容按 `NONE`。`kidsAgeBand` 和各种分级覆盖项不写。
 
 | 字段 | 值 | 依据 |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ IN-APP PURCHASE
 NoteFable Pro is a monthly auto-renewing subscription (com.kakumine.notefable.pro.monthly). Sign in (Sign in with Apple works with your own Apple ID), then open Settings > Plan > Upgrade to Pro. The same screen has Restore Purchases and links to the Terms of Use and Privacy Policy. Pro raises the AI usage limits and file storage; it does not unlock other features.
 
 AI CONTENT
-Chat replies come from the OpenAI, Anthropic or DeepSeek model the user selects, and images come from OpenAI. Before sending any content to third-party AI providers, the app asks for explicit user consent naming OpenAI, Anthropic and DeepSeek, and users can revoke this consent at any time in Settings > General. These providers apply their own safety filters. Supported models can search the web; source links open in the browser. Users can report AI content inside the app: "Report answer" in the menu of an answer, "Report AI content" on AI page proposals and on pages the AI wrote.
+Chat replies come from the OpenAI, Anthropic, Google (Gemini) or DeepSeek model the user selects, and images come from OpenAI. Before sending any content to third-party AI providers, the app asks for explicit user consent naming OpenAI, Anthropic, Google and DeepSeek, and users can revoke this consent at any time in Settings > General. These providers apply their own safety filters. Supported models can search the web; source links open in the browser. Users can report AI content inside the app: "Report answer" in the menu of an answer, "Report AI content" on AI page proposals and on pages the AI wrote.
 
 SHARING
 A user can publish a note, slide deck or whiteboard to a read-only web link and unpublish it at any time. There is no feed, directory, comments or messaging between users.
@@ -114,7 +114,7 @@ Please try asking questions, attaching photos or PDFs, saving answers as notes, 
 - `userGeneratedContent`：只读链接算不算 Apple 说的“大范围分发”没有明确答案。填 true 不抬高分级，但审核可能按指南 1.2 要求过滤、举报、拉黑和联系方式；公开页面目前没有举报入口。
 - 各项频率：Apple 没有给 AI 助手单独的问题和频率标准。`medicalOrTreatmentInformation` 和 `sexualContentOrNudity` 填 `INFREQUENT` 预计让分级到 13+ 左右（以 App Store Connect 算出的结果为准）。
 - `healthOrWellnessTopics`：App 没有健康功能，只因为 AI 会回答这类问题而填 true。
-- `sexualContentGraphicAndNudity` 和 `violenceRealisticProlongedGraphicOrSadistic` 填 `NONE`，这两项不确定：只靠 OpenAI / Anthropic / DeepSeek 自己的过滤（强度没有实测），App 没有内容过滤；用户上传的图片、文件和自己写的文字完全不经过滤，也能出现在公开只读链接里。
+- `sexualContentGraphicAndNudity` 和 `violenceRealisticProlongedGraphicOrSadistic` 填 `NONE`，这两项不确定：只靠 OpenAI / Anthropic / Google（Gemini）/ DeepSeek 自己的过滤（强度没有实测），App 没有内容过滤；用户上传的图片、文件和自己写的文字完全不经过滤，也能出现在公开只读链接里。
 - Play 的内容分级问卷对暴力、性、粗俗语言等全部填“否”（[console-answers.md](../play-store/console-answers.md)），和这里的口径不同。
 
 ## 工具不写的项目

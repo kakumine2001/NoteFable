@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODEL_OPTIONS } from "@/lib/models";
-import { getModelRegistry, parseModelRegistry, publicModels } from "./model-registry";
+import { getModelRegistry, parseModelRegistry, publicModels, upstreamModelFor } from "./model-registry";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -57,6 +57,7 @@ describe("model registry", () => {
     ["a default reasoning outside the supported list", '[{"id":"gpt-6-luna","reasoningEfforts":["low"],"defaultReasoning":"high"}]'],
     ["a reasoning level that cannot be stored", '[{"id":"gpt-6-luna","reasoningEfforts":["minimal"],"defaultReasoning":"minimal"}]'],
     ["a reasoning level the provider rejects", '[{"id":"claude-haiku-5-5","reasoningEfforts":["none","low"],"defaultReasoning":"low"}]'],
+    ["a reasoning level Gemini rejects", '[{"id":"gemini-4-hydrogen","reasoningEfforts":["none","low"],"defaultReasoning":"low"}]'],
     ["token limits that are not an object", '[{"id":"claude-haiku-5-5","tokenLimits":null}]'],
     ["token limits that are not positive integers", '[{"id":"claude-haiku-5-5","tokenLimits":{"contextWindow":-1,"maxOutputTokens":"many"}}]'],
     ["a compaction trigger below the API minimum", '[{"id":"claude-haiku-5-5","tokenLimits":{"contextWindow":200000,"maxOutputTokens":8192,"compactAt":10000}}]'],
@@ -68,12 +69,21 @@ describe("model registry", () => {
     expect(error).toHaveBeenCalled();
   });
 
+  it("supports Gemini env upstream overrides and falls back to model ids", () => {
+    expect(upstreamModelFor("gemini-4-hydrogen", MODEL_OPTIONS)).toBe("gemini-4-hydrogen");
+    expect(upstreamModelFor("gemini-4-neon", MODEL_OPTIONS)).toBe("gemini-4-neon");
+    vi.stubEnv("GEMINI_HYDROGEN_MODEL", "gemini-4-hydrogen-preview");
+    vi.stubEnv("GEMINI_NEON_MODEL", "gemini-4-neon-preview");
+    expect(upstreamModelFor("gemini-4-hydrogen", MODEL_OPTIONS)).toBe("gemini-4-hydrogen-preview");
+    expect(upstreamModelFor("gemini-4-neon", MODEL_OPTIONS)).toBe("gemini-4-neon-preview");
+  });
+
   it("re-reads the variable when it changes and never exposes server-only fields", () => {
     vi.stubEnv("NOTEFABLE_MODELS", '[{"id":"gpt-6-luna","upstreamModel":"secret-upstream"}]');
     expect(getModelRegistry().options).toHaveLength(1);
     expect(JSON.stringify(publicModels())).not.toContain("secret-upstream");
     expect(JSON.stringify(publicModels())).not.toContain("tokenLimits");
     vi.stubEnv("NOTEFABLE_MODELS", "");
-    expect(getModelRegistry().options).toHaveLength(3);
+    expect(getModelRegistry().options).toHaveLength(5);
   });
 });

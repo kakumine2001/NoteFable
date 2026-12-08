@@ -33,6 +33,7 @@ flowchart LR
     OpenAI["OpenAI APIs"]
     DeepSeek["DeepSeek API"]
     Anthropic["Anthropic API"]
+    Gemini["Google Gemini API"]
 
     Browser --> App
     App --> Neon
@@ -40,6 +41,7 @@ flowchart LR
     App --> OpenAI
     App --> DeepSeek
     App --> Anthropic
+    App --> Gemini
 ```
 
 数か月メンテナンスしておらず、プロジェクトを理解し直す必要があるときは、ここから始める：
@@ -171,16 +173,18 @@ flowchart LR
 | モデル | 主な機能 | 推論強度の段階 | 備考 |
 | --- | --- | --- | --- |
 | **GPT-6 Luna** | 画像入力、Web 検索、Notes ツール | `none / low / medium / high / xhigh / max` | OpenAI Responses API。ネイティブの自動圧縮 |
-| **Claude Haiku 5.5** | 画像入力、ネイティブ Web 検索、Notes ツール | `low / medium / high / xhigh / max`（既定 `medium`） | Anthropic Messages API。adaptive thinking。推論スライダーは暖色（ほかは青） |
+| **Claude Haiku 5.5** | 画像入力、ネイティブ Web 検索、Notes ツール | `low / medium / high / xhigh / max`（既定 `medium`） | Anthropic Messages API。adaptive thinking。推論スライダーは暖色 |
 | **DeepSeek-V4.1-Flash** | 画像入力、内蔵 Web 検索（`deepseek_web_search`）、Notes ツール | `low / high / max`（既定 `high`） | DeepSeek Responses API |
+| **Gemini 4 Hydrogen** | 画像入力、ネイティブ Google 検索（`google_search`）、Notes ツール | `low / medium / high / xhigh`（既定 `medium`） | Google Gemini Interactions API。推論スライダーは星光パーティクル |
+| **Gemini 4 Neon** | 画像入力、ネイティブ Google 検索（`google_search`）、Notes ツール | `low / medium / high / xhigh`（既定 `medium`） | Google Gemini Interactions API。推論スライダーは星光パーティクル |
 
 - **画像生成**：現在のチャットモデルとは独立している。どのモデルでも Create an image を開け、`/api/images` は常に OpenAI の画像 API を呼び出し、選択中のチャットモデルはメッセージに記録されるだけである。
-- **Notes ツールと提案システム**：3 社のモデルはいずれも、`search_notes` / `list_pages` / `read_note` で現在のユーザーのページを読み（Trash を除く）、`list_chat_attachments` で現在のチャットの添付を調べ、`propose_note_edit` / `propose_note_create` でノートの修正または新規作成を提案し（条件を満たすチャットの画像をノートに入れられる）、`propose_whiteboard_edit` / `propose_whiteboard_create` でホワイトボードの修正または新規作成を提案し、`propose_slides_edit` / `propose_slides_create` でスライドの修正（安定した `slide.id` による編集、分割 / 結合、並べ替え、文字を変えずに全体のスタイルを変える `restyle_deck` を含む）または新規作成を提案できる（どのカードでも変更前 / 変更後のサムネイルと要約を見られる）。提案は `NoteProposal` テーブルに保存され、既定では確認待ちのカードを表示し、Apply / Create note / Create whiteboard / Create slides を押した後に 1 回だけ反映される。ノート、ホワイトボード、スライドの AI パネルで「自動適用」をオンにすると、開いているロックされていないページへの修正と新規ページの作成は即時に保存される（ほかのページへの変更は引き続き確認が必要）。適用済みの提案はワンクリックで取り消せ（編集は巻き戻し、新規作成は Trash に移る）、提案カードと AI が書き込んだページは報告できる。詳しくは [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158) を参照。
+- **Notes ツールと提案システム**：4 社のモデルはいずれも、`search_notes` / `list_pages` / `read_note` で現在のユーザーのページを読み（Trash を除く）、`list_chat_attachments` で現在のチャットの添付を調べ、`propose_note_edit` / `propose_note_create` でノートの修正または新規作成を提案し（条件を満たすチャットの画像をノートに入れられる）、`propose_whiteboard_edit` / `propose_whiteboard_create` でホワイトボードの修正または新規作成を提案し、`propose_slides_edit` / `propose_slides_create` でスライドの修正（安定した `slide.id` による編集、分割 / 結合、並べ替え、文字を変えずに全体のスタイルを変える `restyle_deck` を含む）または新規作成を提案できる（どのカードでも変更前 / 変更後のサムネイルと要約を見られる）。提案は `NoteProposal` テーブルに保存され、既定では確認待ちのカードを表示し、Apply / Create note / Create whiteboard / Create slides を押した後に 1 回だけ反映される。ノート、ホワイトボード、スライドの AI パネルで「自動適用」をオンにすると、開いているロックされていないページへの修正と新規ページの作成は即時に保存される（ほかのページへの変更は引き続き確認が必要）。適用済みの提案はワンクリックで取り消せ（編集は巻き戻し、新規作成は Trash に移る）、提案カードと AI が書き込んだページは報告できる。詳しくは [chat-flow.md](docs/architecture/chat-flow.md#ai-操控底座框架--各类型适配器158) を参照。
 - **長いコンテキストとネイティブの自動圧縮**：
   - Claude は既定で `max_tokens: 128000`（思考と回答を含む）、1,000,000 トークンのコンテキスト。`compact-2026-01-12` ベータと `compact_20260112` を使う（公式の既定である入力 150,000 トークンで発動）。GPT-6 Luna は `context_management: [{type: "compaction"}]` をリクエストする（公式の既定の発動値をそのまま使う）。要約が発動すると追加の使用量が発生する。
-  - どちらも前回の圧縮状態とそれ以降のすべてのテキスト履歴を送信し、最初の圧縮の前はすべてのテキスト履歴を送信する（30 件や過去の添付 120,000 文字での切り捨ては行わない。DeepSeek も同様にすべてのテキスト履歴を送信するが、過去の添付テキストは合計 120,000 文字までに制限される）。ファイル単位の抽出と過去の画像の制限は残る。`Message.providerContext` は provider と上流の model ごとに分けてサーバー側の圧縮状態を保存し、ブラウザには返さない。上流のハードリミットを超えた場合はエラーになる。リアルタイムのチャットは Batch API を呼び出さない。[OpenAI の圧縮](https://developers.openai.com/api/docs/guides/compaction)と [Claude の圧縮](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold)を参照。
-- **サーバー側のネイティブ Web 検索**：それぞれ OpenAI `web_search`、DeepSeek `deepseek_web_search`（`tool_choice` で強制指定できず、`"auto"` に固定。このモデルは `web_search` を無視する）、Anthropic `web_search_20250305`（`max_uses` を省略し、既定の `"auto"`。`pause_turn` のときはネイティブブロックを保持して続行し、Notes ツールと合わせて上流への継続リクエストは最大 8 回）を使う。3 社の引用はいずれもクリック可能なリンクに変換して保存する。[DeepSeek の検索の説明](https://api-docs.deepseek.com/guides/web_search)と [Claude の検索の説明](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)を参照。
-- **各社の接続の詳細**：Claude は `ANTHROPIC_API_KEY` で `/v1/messages` を使う（サブスクリプションの課金とは別）。仕様は [Haiku の公式仕様](https://platform.claude.com/docs/en/models/haiku-5-5/overview)と [effort の説明](https://platform.claude.com/docs/en/build-with-claude/effort)を参照。コード実行 / 構造化出力は開放しておらず、PDF は共通のテキスト抽出を通し、思考ブロックは保存しない。DeepSeek は `response.output_text.delta` に DSML / ツール結果のマーカーがないか検査し、該当した場合、ストリームの異常、空の回答はいずれも失敗として扱う。異常なテキストは以降のコンテキストに送らないが、元の記録は残す。
+  - どちらも前回の圧縮状態とそれ以降のすべてのテキスト履歴を送信し、最初の圧縮の前はすべてのテキスト履歴を送信する（30 件や過去の添付 120,000 文字での切り捨ては行わない。DeepSeek と Gemini 4 も同様にコンテキスト予算内ですべてのテキスト履歴を送信するが、過去の添付テキストは合計 120,000 文字までに制限される）。ファイル単位の抽出と過去の画像の制限は残る。`Message.providerContext` は provider と上流の model ごとに分けてサーバー側の圧縮状態を保存し、ブラウザには返さない。上流のハードリミットを超えた場合はエラーになる。リアルタイムのチャットは Batch API を呼び出さない。[OpenAI の圧縮](https://developers.openai.com/api/docs/guides/compaction)と [Claude の圧縮](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold)を参照。
+- **サーバー側のネイティブ Web 検索**：それぞれ OpenAI `web_search`、DeepSeek `deepseek_web_search`（`tool_choice` で強制指定できず、`"auto"` に固定。このモデルは `web_search` を無視する）、Anthropic `web_search_20250305`（`max_uses: 5`、既定の `"auto"`。`pause_turn` のときはネイティブブロックを保持して続行し、Notes ツールと合わせて上流への継続リクエストは最大 8 回）、Google Gemini `google_search`（DeepSeek と同じく `tool_choice` は `"auto"`）を使う。4 社の引用はいずれもクリック可能なリンクに変換して保存する。[DeepSeek の検索の説明](https://api-docs.deepseek.com/guides/web_search)と [Claude の検索の説明](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)を参照。
+- **各社の接続の詳細**：Claude は `ANTHROPIC_API_KEY` で `/v1/messages` を使う（サブスクリプションの課金とは別）。仕様は [Haiku の公式仕様](https://platform.claude.com/docs/en/models/haiku-5-5/overview)と [effort の説明](https://platform.claude.com/docs/en/build-with-claude/effort)を参照。コード実行 / 構造化出力は開放しておらず、PDF は共通のテキスト抽出を通し、思考ブロックは保存しない。Google Gemini 4 は `GEMINI_API_KEY` で `/v1/interactions`（`store: false`）を使い、ステートレスなツールループのために思考・検索の署名をサーバー側で保持し、インライン画像は 20 MB のリクエスト上限内に収まるよう最適化する。DeepSeek は `response.output_text.delta` に DSML / ツール結果のマーカーがないか検査し、該当した場合、ストリームの異常、空の回答はいずれも失敗として扱う。異常なテキストは以降のコンテキストに送らないが、元の記録は残す。
 
 ### アップロードの制限とファイルストレージ
 
@@ -238,7 +242,7 @@ flowchart LR
 
 - **フロントエンドとフルスタック**：Next.js 16 App Router · React 19 · Tailwind CSS v4
 - **データとストレージ**：Prisma 7 · Neon PostgreSQL 18 · Private Vercel Blob
-- **モデル API**：OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API
+- **モデル API**：OpenAI Responses API / Images API · DeepSeek Responses API · Anthropic Messages API · Google Gemini Interactions API
 - **デプロイと計測**：Vercel（GitHub `main` と連動して自動デプロイ）· `@vercel/analytics` · `@vercel/speed-insights`（`src/app/layout.tsx` で有効化済み。公開共有ページ `/s/…` とネイティブアプリに埋め込む編集ページ `/note-embed` からは送信しない）
 
 ### 本番デプロイの概要
@@ -316,12 +320,16 @@ DEEPSEEK_API_KEY="sk-..."
 DEEPSEEK_BASE_URL="https://api.deepseek.com"
 ANTHROPIC_API_KEY="sk-ant-..."
 ANTHROPIC_BASE_URL="https://api.anthropic.com"
+GEMINI_API_KEY="AIza..."
+GEMINI_BASE_URL="https://generativelanguage.googleapis.com"
 
 # 任意のモデルとストレージの上書き
 OPENAI_IMAGE_MODEL="gpt-image-2.6-sunburst"
 OPENAI_TEXT_MODEL="gpt-6-luna"
 DEEPSEEK_FLASH_MODEL="deepseek-flash"
 ANTHROPIC_HAIKU_MODEL="claude-haiku-5-5"
+GEMINI_HYDROGEN_MODEL="gemini-4-hydrogen"
+GEMINI_NEON_MODEL="gemini-4-neon"
 # どのモデルを提供するか（JSON 配列。形式は docs/architecture/deployment.md を参照）。未設定なら内蔵モデルをすべて使う
 NOTEFABLE_MODELS='[{"id":"gpt-6-luna"},{"id":"claude-haiku-5-5"}]'
 NOTEFABLE_STORAGE_DIR="data/storage"

@@ -714,9 +714,9 @@
 "attach_source_files" = "Pilih File";
 "photos_access_denied" = "Izinkan NoteFable menambahkan foto di Pengaturan, lalu coba lagi.";
 "ios_ai_consent_title" = "Bagikan data ke AI pihak ketiga?";
-"ios_ai_consent_body" = "Untuk membuat jawaban, gambar, dan suntingan halaman, serta mendukung pencarian berbasis makna, NoteFable mengirim pesan, lampiran, instruksi khusus, dan konten Workspace yang dirujuk atau disimpan ke OpenAI, Anthropic, atau DeepSeek sesuai fitur dan model yang Anda pilih.";
+"ios_ai_consent_body" = "Untuk membuat jawaban, gambar, dan suntingan halaman, serta mendukung pencarian berbasis makna, NoteFable mengirim pesan, lampiran, instruksi khusus, dan konten Workspace yang dirujuk atau disimpan ke OpenAI, Anthropic, Google, atau DeepSeek sesuai fitur dan model yang Anda pilih.";
 "ios_ai_consent_revoke_hint" = "Anda dapat mengubahnya kapan saja di Pengaturan → Umum.";
 "ios_ai_consent_allow" = "Setuju & lanjutkan";
 "ios_ai_consent_decline" = "Nanti saja";
 "ios_ai_consent_setting_title" = "Berbagi data dengan AI pihak ketiga";
-"ios_ai_consent_setting_help" = "Mengizinkan pengiriman pesan, lampiran, dan konten Workspace ke OpenAI, Anthropic, atau DeepSeek untuk fitur AI dan pencarian berbasis makna.";
+"ios_ai_consent_setting_help" = "Mengizinkan pengiriman pesan, lampiran, dan konten Workspace ke OpenAI, Anthropic, Google, atau DeepSeek untuk fitur AI dan pencarian berbasis makna.";

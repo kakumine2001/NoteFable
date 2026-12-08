@@ -3,7 +3,7 @@ import { consumeSseData } from "@/lib/sse";
 import type { RecordedToolCall, RecordedToolResult, ScriptedTurn, TokenUsage } from "./types";
 
 // スクリプトモード向けのプロバイダー SSE エンコーダーと、ライブ／スクリプト共用の SSE・リクエスト解析器。
-// OpenAI / DeepSeek の Responses API 形式と Anthropic の Messages API 形式の両方を扱う。
+// OpenAI / DeepSeek の Responses API 形式、Anthropic の Messages API 形式、Gemini の Interactions API 形式を扱う。
 
 function formatSseEvents(events: object[]): string {
   return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
@@ -109,10 +109,57 @@ export function encodeAnthropicSse(turn: ScriptedTurn, roundIndex: number): stri
   return formatSseEvents(events);
 }
 
+// 抽象ターン 1 回分を Gemini Interactions API の SSE テキストに変換する。
+export function encodeGeminiSse(turn: ScriptedTurn, roundIndex: number): string {
+  const events: object[] = [
+    { event_type: "interaction.created", interaction: { object: "interaction" } },
+  ];
+  let stepIndex = 0;
+  if (turn.thought) {
+    events.push({ event_type: "step.start", index: stepIndex, step: { type: "thought" } });
+    events.push({ event_type: "step.delta", index: stepIndex, delta: { type: "thought_summary", content: { type: "text", text: turn.thought } } });
+    events.push({ event_type: "step.delta", index: stepIndex, delta: { type: "thought_signature", signature: `sig_${roundIndex}` } });
+    events.push({ event_type: "step.stop", index: stepIndex });
+    stepIndex += 1;
+  }
+  const usage = turn.usage
+    ? {
+        total_input_tokens: turn.usage.inputTokens,
+        total_output_tokens: turn.usage.outputTokens,
+        total_thought_tokens: 0,
+        total_tokens: turn.usage.inputTokens + turn.usage.outputTokens,
+      }
+    : undefined;
+
+  if (turn.type === "tool_calls") {
+    turn.calls.forEach((call, idx) => {
+      const id = call.id ?? `gcall_${roundIndex}_${idx}`;
+      events.push({ event_type: "step.start", index: stepIndex, step: { type: "function_call", id, name: call.name, arguments: {} } });
+      events.push({ event_type: "step.delta", index: stepIndex, delta: { type: "arguments_delta", arguments: JSON.stringify(call.args) } });
+      events.push({ event_type: "step.stop", index: stepIndex });
+      stepIndex += 1;
+    });
+    events.push({
+      event_type: "interaction.completed",
+      interaction: { status: "requires_action", ...(usage ? { usage } : {}) },
+    });
+    return formatSseEvents(events);
+  }
+
+  events.push({ event_type: "step.start", index: stepIndex, step: { type: "model_output" } });
+  events.push({ event_type: "step.delta", index: stepIndex, delta: { type: "text", text: turn.text } });
+  events.push({ event_type: "step.stop", index: stepIndex });
+  events.push({
+    event_type: "interaction.completed",
+    interaction: { status: "completed", ...(usage ? { usage } : {}) },
+  });
+  return formatSseEvents(events);
+}
+
 export function encodeTurnForProvider(provider: ModelProvider, turn: ScriptedTurn, roundIndex: number): string {
-  return provider === "anthropic"
-    ? encodeAnthropicSse(turn, roundIndex)
-    : encodeResponsesSse(turn, roundIndex);
+  if (provider === "anthropic") return encodeAnthropicSse(turn, roundIndex);
+  if (provider === "gemini") return encodeGeminiSse(turn, roundIndex);
+  return encodeResponsesSse(turn, roundIndex);
 }
 
 function safeParseObject(raw: unknown): Record<string, unknown> {
@@ -178,6 +225,24 @@ export function extractToolResultsFromRequestBody(
           ...(b.is_error === true ? { isError: true } : {}),
         });
       }
+    }
+    return out;
+  }
+
+  if (provider === "gemini") {
+    const input = Array.isArray(parsed.input) ? parsed.input : [];
+    for (const item of input) {
+      if (!item || typeof item !== "object") continue;
+      const entry = item as { type?: unknown; call_id?: unknown; result?: unknown; is_error?: unknown };
+      if (entry.type !== "function_result" || typeof entry.call_id !== "string") continue;
+      if (seenCallIds.has(entry.call_id)) continue;
+      seenCallIds.add(entry.call_id);
+      out.push({
+        round,
+        callId: entry.call_id,
+        output: flattenToolOutputContent(entry.result),
+        ...(entry.is_error === true ? { isError: true } : {}),
+      });
     }
     return out;
   }
@@ -254,6 +319,46 @@ export function extractTelemetryFromUpstreamSse(
         if (entry) {
           const args = entry.inputJson ? safeParseObject(entry.inputJson) : (entry.initialInput ?? {});
           toolCalls.push({ round, id: entry.id, name: entry.name, args });
+        }
+      }
+    }
+  } else if (provider === "gemini") {
+    const steps = new Map<number, { id: string; name: string; argsJson: string; initialArgs?: Record<string, unknown> }>();
+    for (const payload of data) {
+      let event: Record<string, unknown>;
+      try { event = JSON.parse(payload) as Record<string, unknown>; } catch { continue; }
+      const type = event.event_type ?? event.type;
+      if (type === "step.start") {
+        const index = typeof event.index === "number" ? event.index : 0;
+        const step = event.step as { type?: unknown; id?: unknown; name?: unknown; arguments?: unknown } | undefined;
+        if (step?.type === "function_call" && typeof step.name === "string") {
+          steps.set(index, {
+            id: typeof step.id === "string" ? step.id : `gcall_${round}_${index}`,
+            name: step.name,
+            argsJson: "",
+            initialArgs: safeParseObject(step.arguments),
+          });
+        }
+      } else if (type === "step.delta") {
+        const index = typeof event.index === "number" ? event.index : 0;
+        const delta = event.delta as { type?: unknown; arguments?: unknown } | undefined;
+        const entry = steps.get(index);
+        if (entry && delta?.type === "arguments_delta" && typeof delta.arguments === "string") {
+          entry.argsJson += delta.arguments;
+        }
+      } else if (type === "step.stop") {
+        const index = typeof event.index === "number" ? event.index : 0;
+        const entry = steps.get(index);
+        if (entry) {
+          const args = entry.argsJson ? safeParseObject(entry.argsJson) : (entry.initialArgs ?? {});
+          toolCalls.push({ round, id: entry.id, name: entry.name, args });
+        }
+      } else if (type === "interaction.completed") {
+        const usage = (event.interaction as { usage?: { total_input_tokens?: unknown; total_output_tokens?: unknown; total_thought_tokens?: unknown } } | undefined)?.usage;
+        if (usage) {
+          if (typeof usage.total_input_tokens === "number") { inputTokens += usage.total_input_tokens; sawUsage = true; }
+          if (typeof usage.total_output_tokens === "number") { outputTokens += usage.total_output_tokens; sawUsage = true; }
+          if (typeof usage.total_thought_tokens === "number") { outputTokens += usage.total_thought_tokens; sawUsage = true; }
         }
       }
     }

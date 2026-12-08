@@ -105,6 +105,7 @@ flowchart LR
     Vercel --> OpenAI["OpenAI"]
     Vercel --> DeepSeek["DeepSeek"]
     Vercel --> Anthropic["Anthropic API"]
+    Vercel --> Gemini["Google Gemini API"]
     Vercel --> External["Google / Apple / Stripe / Resend"]
 ```
 
@@ -295,6 +296,17 @@ ANTHROPIC_HAIKU_MODEL
 
 启用 Claude 必须配置服务端密钥。默认接入点 `https://api.anthropic.com`；`ANTHROPIC_BASE_URL` 和官方 SDK 一样可以不带 `/v1`，带不带都行（末尾不是 `/v1` 时自动补上，见 `anthropicMessagesUrl`）；模型 `claude-haiku-5-5`，调用 Messages API；后两项可省略。API 独立计费。修改 Vercel 环境变量后重新部署生效，密钥不得进入客户端或 Git。
 
+### Google Gemini
+
+```text
+GEMINI_API_KEY
+GEMINI_BASE_URL
+GEMINI_HYDROGEN_MODEL
+GEMINI_NEON_MODEL
+```
+
+启用 Gemini 4 Hydrogen / Neon 必须配置服务端密钥（通过 `x-goog-api-key` 请求头发送）。默认接入点 `https://generativelanguage.googleapis.com`；`GEMINI_BASE_URL` 带不带 `/v1` 或 `/v1beta` 都行（末尾未带版本时自动补 `/v1/interactions`，见 `geminiInteractionsUrl`）；默认上游模型为 `gemini-4-hydrogen` 与 `gemini-4-neon`，调用 Interactions API（`POST /v1/interactions`）；后三项可省略。修改 Vercel 环境变量后重新部署生效，密钥不得进入客户端或 Git。
+
 ### 可用模型（`NOTEFABLE_MODELS`，可选）
 
 `src/lib/models.ts` 定义内置模型和每个模型的能力；服务器用 `NOTEFABLE_MODELS` 决定现在开放哪些，网页、Android 和 iOS 都从服务器拿这份结果（`src/lib/model-registry.ts`、`GET /api/models`）。修改 `src/lib/models.ts` 后，运行 `npx tsx scripts/gen-native-models.ts` 重新生成两端原生共用的兜底清单 `mobile/android/app/src/main/assets/models.json`。不设置时使用全部内置模型。
@@ -307,7 +319,7 @@ NOTEFABLE_MODELS=[{"id":"gpt-6-luna"},{"id":"claude-haiku-5-5","label":"Claude",
 
 - 内置 id：以内置设置为底，只覆盖写出的字段（`label`、`upstreamModel`、能力开关、推理档位、`tokenLimits`）。
 - 推理档位只能用同一 provider 的内置模型已有的档位；`tokenLimits` 是 `{"contextWindow":正整数,"maxOutputTokens":正整数}`，Anthropic 请求的 `max_tokens` 取其中的 `maxOutputTokens`（不写则用 Haiku 的上限）。`"enabled": false` 可以临时下架。
-- 新 id：必须写全 `label`、`provider`（`openai` / `anthropic` / `deepseek`）、`supportsImageInput`、`supportsWebSearch`、`supportsCompaction`、`supportsPageTools`、`reasoningEfforts`、`defaultReasoning`。每个 provider 的接入代码是固定的，新 id 只能复用已有的三种。
+- 新 id：必须写全 `label`、`provider`（`openai` / `anthropic` / `deepseek` / `gemini`）、`supportsImageInput`、`supportsWebSearch`、`supportsCompaction`、`supportsPageTools`、`reasoningEfforts`、`defaultReasoning`。每个 provider 的接入代码是固定的，新 id 只能复用已有的四种。
 - 上游模型名的优先级：`upstreamModel` > 旧的单模型变量（`OPENAI_TEXT_MODEL` 等）> id 本身。
 - 内容无法解析或不合法时，服务器记一条日志并退回内置列表，不会让模型选择器失效。
 - `/`、`/app` 和 `/note-embed` 是静态页面，模型列表在构建时确定；修改这个变量后必须重新部署。
@@ -419,6 +431,7 @@ READY / ERROR
 - OpenAI
 - DeepSeek
 - Anthropic
+- Google Gemini
 
 ## 函数时长与结构化日志
 
@@ -432,7 +445,7 @@ READY / ERROR
 | `upstream.error` | 上游每次失败（含随后会重试的） | `provider`、`category`、`retryable`、`status`、`type`、`code`、`requestId`、`detail`（上游错误文字前 240 字符）、`phase`（`request` / `stream`）、`attempt` 或 `round`、`retried` |
 | `chat.deadline` | 回答到了 270 秒期限 | `provider`、`model`、`delivered`、`proposals` |
 | `chat.tool_threw` | 工具抛出异常 | `tool`、`transient` 和错误字段 |
-| `chat.history_trimmed` | DeepSeek 的历史超出预算、去掉了旧消息 | `provider`、`model`、`dropped`（去掉的条数）、`kept` |
+| `chat.history_trimmed` | DeepSeek / Gemini 的历史超出预算、去掉了旧消息 | `provider`、`model`、`dropped`（去掉的条数）、`kept` |
 | `chat.save_retry` / `chat.save_failed` | 保存回答遇到暂时错误而重存 / 最终没能保存 | 错误字段 |
 | `chat.attach_proposals_failed` | 失败或停止的回答绑定提案失败 | 错误字段 |
 | `chat.session_touch_failed` / `chat.after_save_failed` | 保存后更新会话排序时间 / 保存后的收尾失败（回答本身已保存） | 错误字段 |

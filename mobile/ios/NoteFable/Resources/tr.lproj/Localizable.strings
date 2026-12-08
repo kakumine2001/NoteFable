@@ -714,9 +714,9 @@
 "attach_source_files" = "Dosya Seç";
 "photos_access_denied" = "Ayarlar’dan NoteFable’ın fotoğraf eklemesine izin verin, sonra yeniden deneyin.";
 "ios_ai_consent_title" = "Üçüncü taraf yapay zeka ile veri paylaşılsın mı?";
-"ios_ai_consent_body" = "Yanıtlar, görseller ve sayfa düzenlemeleri oluşturmak ile anlam tabanlı aramayı çalıştırmak için NoteFable; seçtiğiniz özellik ve modele göre mesajlarınızı, eklerinizi, özel talimatlarınızı ve referans verilen ya da kaydedilen Workspace içeriklerinizi OpenAI, Anthropic veya DeepSeek’e gönderir.";
+"ios_ai_consent_body" = "Yanıtlar, görseller ve sayfa düzenlemeleri oluşturmak ile anlam tabanlı aramayı çalıştırmak için NoteFable; seçtiğiniz özellik ve modele göre mesajlarınızı, eklerinizi, özel talimatlarınızı ve referans verilen ya da kaydedilen Workspace içeriklerinizi OpenAI, Anthropic, Google veya DeepSeek’e gönderir.";
 "ios_ai_consent_revoke_hint" = "Bunu dilediğiniz zaman Ayarlar → Genel bölümünden değiştirebilirsiniz.";
 "ios_ai_consent_allow" = "Kabul et ve devam et";
 "ios_ai_consent_decline" = "Şimdi değil";
 "ios_ai_consent_setting_title" = "Üçüncü taraf yapay zeka veri paylaşımı";
-"ios_ai_consent_setting_help" = "Yapay zeka özellikleri ve anlam tabanlı arama için mesajların, eklerin ve Workspace içeriklerinin OpenAI, Anthropic veya DeepSeek’e gönderilmesine izin verir.";
+"ios_ai_consent_setting_help" = "Yapay zeka özellikleri ve anlam tabanlı arama için mesajların, eklerin ve Workspace içeriklerinin OpenAI, Anthropic, Google veya DeepSeek’e gönderilmesine izin verir.";

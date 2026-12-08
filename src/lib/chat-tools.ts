@@ -86,6 +86,14 @@ export function toAnthropicToolContent(run: ToolRun): string | object[] {
   ];
 }
 
+// Interactions API（Gemini）の function_result.result。本文と画像（あれば）を Content ブロック配列で返す。
+export function toGeminiToolResult(run: ToolRun): object[] {
+  return [
+    { type: "text", text: run.content },
+    ...(run.images ?? []).map((image) => ({ type: "image", mime_type: image.mimeType, data: image.base64 })),
+  ];
+}
+
 // 会話の文脈（圧縮のチェックポイント）に保存するツール結果。予覧の画像は保存しない（モデルはその回で見ている）。
 export function storedToolText(run: ToolRun): string {
   if (!run.images?.length) return run.content;

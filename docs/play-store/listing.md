@@ -19,7 +19,7 @@ Play Console → 发布 → 商店展示 → 主要商店详情。默认语言�
 NoteFable puts AI chat and your Workspace in one place. Keep answers as notes, build slide decks and think on whiteboards, so what you learn doesn't get lost in a chat history.
 
 ASK ANYTHING
-• Chat with several AI models (OpenAI GPT, Anthropic Claude and DeepSeek) and pick how hard each one thinks.
+• Chat with several AI models (OpenAI GPT, Anthropic Claude, Google Gemini and DeepSeek) and pick how hard each one thinks.
 • Built-in web search automatically pulls in up-to-date answers with sources when needed (supported models).
 • Attach photos, PDFs and text files and ask about them.
 • Create and edit images from a text description.
@@ -69,7 +69,7 @@ Privacy policy: https://notefable.com/privacy
 NoteFable 把 AI 对话和你的工作区放在一起：把回答存成笔记，做幻灯片，在白板上整理思路，学到的东西不会埋没在聊天记录里。
 
 随时提问
-• 可以和多个 AI 模型对话（OpenAI GPT、Anthropic Claude、DeepSeek），还能选择思考强度。
+• 可以和多个 AI 模型对话（OpenAI GPT、Anthropic Claude、Google Gemini、DeepSeek），还能选择思考强度。
 • 支持的模型会在需要时自动联网搜索，提供带来源的最新回答。
 • 添加照片、PDF 和文本文件，直接针对内容提问。
 • 用文字描述生成或修改图片。
@@ -119,7 +119,7 @@ NoteFable 把 AI 对话和你的工作区放在一起：把回答存成笔记，
 NoteFable 把 AI 對話和你的工作區放在一起：把回答存成筆記，做投影片，在白板上整理思緒，學到的東西不會埋沒在聊天紀錄裡。
 
 隨時提問
-• 可以和多個 AI 模型對話（OpenAI GPT、Anthropic Claude、DeepSeek），還能選擇思考強度。
+• 可以和多個 AI 模型對話（OpenAI GPT、Anthropic Claude、Google Gemini、DeepSeek），還能選擇思考強度。
 • 支援的模型會在需要時自動進行網路搜尋，提供附來源的最新回答。
 • 加入照片、PDF 和文字檔，直接針對內容提問。
 • 用文字描述產生或修改圖片。
@@ -169,7 +169,7 @@ NoteFable 把 AI 對話和你的工作區放在一起：把回答存成筆記，
 NoteFable は AI チャットとワークスペースをひとつにまとめたアプリです。答えをノートに残し、スライドを作り、ホワイトボードで考えを整理できるので、学んだことがチャット履歴に埋もれません。
 
 なんでも質問
-• 複数の AI モデル（OpenAI GPT、Anthropic Claude、DeepSeek）とチャットでき、考える深さも選べます。
+• 複数の AI モデル（OpenAI GPT、Anthropic Claude、Google Gemini、DeepSeek）とチャットでき、考える深さも選べます。
 • 対応モデルが必要なときに自動で Web 検索を行い、出典つきの最新の回答を届けます。
 • 写真・PDF・テキストファイルを添付して、その内容について質問できます。
 • テキストから画像を生成・編集できます。
@@ -219,7 +219,7 @@ AI が手伝う
 NoteFable은 AI 채팅과 워크스페이스를 한곳에 모았습니다. 답변을 노트로 남기고, 슬라이드를 만들고, 화이트보드에서 생각을 정리하세요. 배운 내용이 채팅 기록에 묻히지 않아요.
 
 무엇이든 질문하기
-• 여러 AI 모델(OpenAI GPT, Anthropic Claude, DeepSeek)과 대화하고, 모델마다 얼마나 깊이 생각할지 고를 수 있어요.
+• 여러 AI 모델(OpenAI GPT, Anthropic Claude, Google Gemini, DeepSeek)과 대화하고, 모델마다 얼마나 깊이 생각할지 고를 수 있어요.
 • 필요할 때 웹 검색이 자동으로 실행되어 출처가 있는 최신 답변을 알려 줍니다(지원 모델).
 • 사진, PDF, 텍스트 파일을 첨부하고 그 내용에 대해 질문하세요.
 • 텍스트 설명으로 이미지를 만들고 편집할 수 있어요.
@@ -269,7 +269,7 @@ AI가 도와줘요
 NoteFable reúne el chat con IA y tu Espacio en un solo lugar. Guarda respuestas como notas, crea presentaciones y piensa en pizarras, para que lo que aprendes no se pierda en el historial de chats.
 
 PREGUNTA LO QUE QUIERAS
-• Chatea con varios modelos de IA (OpenAI GPT, Anthropic Claude y DeepSeek) y elige cuánto razona cada uno.
+• Chatea con varios modelos de IA (OpenAI GPT, Anthropic Claude, Google Gemini y DeepSeek) y elige cuánto razona cada uno.
 • La búsqueda web integrada aporta respuestas actualizadas con fuentes cuando hace falta (modelos compatibles).
 • Adjunta fotos, PDF y archivos de texto y pregunta sobre ellos.
 • Crea y edita imágenes a partir de una descripción.
@@ -319,7 +319,7 @@ Política de privacidad: https://notefable.com/privacy
 NoteFable réunit chat IA et Espace au même endroit. Gardez vos réponses en notes, créez des présentations et pensez sur des tableaux blancs pour ne rien perdre dans l'historique.
 
 POSEZ VOS QUESTIONS
-• Discutez avec plusieurs modèles d'IA (OpenAI GPT, Anthropic Claude et DeepSeek) et choisissez leur niveau de réflexion.
+• Discutez avec plusieurs modèles d'IA (OpenAI GPT, Anthropic Claude, Google Gemini et DeepSeek) et choisissez leur niveau de réflexion.
 • Recherche web intégrée avec sources à jour si besoin (modèles compatibles).
 • Joignez des photos, des PDF et des fichiers texte, et posez des questions dessus.
 • Créez et modifiez des images à partir d'une description.
@@ -369,7 +369,7 @@ Politique de confidentialité : https://notefable.com/privacy
 NoteFable vereint KI-Chat und Arbeitsbereich. Halte Antworten als Notizen fest, erstelle Folien und denk auf Whiteboards weiter, ohne Wissen im Chat zu verlieren.
 
 FRAG, WAS DU WILLST
-• Chatte mit mehreren KI-Modellen (OpenAI GPT, Anthropic Claude und DeepSeek) und wähle, wie gründlich jedes nachdenkt.
+• Chatte mit mehreren KI-Modellen (OpenAI GPT, Anthropic Claude, Google Gemini und DeepSeek) und wähle, wie gründlich jedes nachdenkt.
 • Die integrierte Websuche liefert bei Bedarf automatisch aktuelle Antworten mit Quellen (unterstützte Modelle).
 • Hänge Fotos, PDFs und Textdateien an und stelle Fragen dazu.
 • Erstelle und bearbeite Bilder anhand einer Beschreibung.
@@ -419,7 +419,7 @@ Datenschutzerklärung: https://notefable.com/privacy
 O NoteFable reúne o chat com IA e o seu Espaço em um só lugar. Guarde respostas como notas, monte apresentações e pense em quadros brancos, para que o que você aprende não se perca no histórico de conversas.
 
 PERGUNTE O QUE QUISER
-• Converse com vários modelos de IA (OpenAI GPT, Anthropic Claude e DeepSeek) e escolha o quanto cada um pensa.
+• Converse com vários modelos de IA (OpenAI GPT, Anthropic Claude, Google Gemini e DeepSeek) e escolha o quanto cada um pensa.
 • A busca na web integrada traz respostas atualizadas com fontes quando necessário (modelos compatíveis).
 • Anexe fotos, PDFs e arquivos de texto e faça perguntas sobre eles.
 • Crie e edite imagens a partir de uma descrição.
@@ -469,7 +469,7 @@ Política de privacidade: https://notefable.com/privacy
 NoteFable riunisce la chat con l'IA e il tuo Spazio in un unico posto. Conserva le risposte come note, crea presentazioni e ragiona sulle lavagne, così ciò che impari non si perde nella cronologia delle chat.
 
 CHIEDI QUALSIASI COSA
-• Chatta con diversi modelli di IA (OpenAI GPT, Anthropic Claude e DeepSeek) e scegli quanto ragiona ciascuno.
+• Chatta con diversi modelli di IA (OpenAI GPT, Anthropic Claude, Google Gemini e DeepSeek) e scegli quanto ragiona ciascuno.
 • La ricerca web integrata fornisce risposte aggiornate con le fonti quando serve (modelli supportati).
 • Allega foto, PDF e file di testo e fai domande sul loro contenuto.
 • Crea e modifica immagini a partire da una descrizione.
@@ -519,7 +519,7 @@ Informativa sulla privacy: https://notefable.com/privacy
 NoteFable menyatukan chat AI dan Ruang kerja Anda di satu tempat. Simpan jawaban sebagai catatan, buat presentasi, dan susun ide di papan tulis, sehingga apa yang Anda pelajari tidak tenggelam di riwayat chat.
 
 TANYA APA SAJA
-• Chat dengan beberapa model AI (OpenAI GPT, Anthropic Claude, dan DeepSeek) dan pilih seberapa dalam masing-masing berpikir.
+• Chat dengan beberapa model AI (OpenAI GPT, Anthropic Claude, Google Gemini, dan DeepSeek) dan pilih seberapa dalam masing-masing berpikir.
 • Penelusuran web bawaan otomatis memberi jawaban terbaru beserta sumbernya saat diperlukan (model yang didukung).
 • Lampirkan foto, PDF, dan file teks, lalu tanyakan isinya.
 • Buat dan edit gambar dari deskripsi teks.
@@ -569,7 +569,7 @@ Kebijakan privasi: https://notefable.com/privacy
 NoteFable gom chat AI và Không gian của bạn về một nơi. Lưu câu trả lời thành ghi chú, tạo bản trình chiếu và sắp xếp ý tưởng trên bảng trắng, để những gì bạn học không bị chìm trong lịch sử trò chuyện.
 
 HỎI BẤT CỨ ĐIỀU GÌ
-• Trò chuyện với nhiều mô hình AI (OpenAI GPT, Anthropic Claude và DeepSeek) và chọn mức độ suy nghĩ của từng mô hình.
+• Trò chuyện với nhiều mô hình AI (OpenAI GPT, Anthropic Claude, Google Gemini và DeepSeek) và chọn mức độ suy nghĩ của từng mô hình.
 • Tìm kiếm web tích hợp tự động mang lại câu trả lời mới nhất kèm nguồn khi cần (các mô hình được hỗ trợ).
 • Đính kèm ảnh, PDF và tệp văn bản rồi hỏi về nội dung.
 • Tạo và chỉnh sửa hình ảnh từ mô tả bằng chữ.
@@ -619,7 +619,7 @@ Chính sách quyền riêng tư: https://notefable.com/privacy
 NoteFable รวมแชท AI และพื้นที่ทำงานของคุณไว้ในที่เดียว เก็บคำตอบเป็นโน้ต สร้างชุดสไลด์ และเรียบเรียงความคิดบนไวท์บอร์ด สิ่งที่คุณเรียนรู้จะไม่จมหายไปในประวัติแชท
 
 ถามได้ทุกเรื่อง
-• แชทกับโมเดล AI หลายตัว (OpenAI GPT, Anthropic Claude และ DeepSeek) และเลือกได้ว่าแต่ละตัวจะคิดลึกแค่ไหน
+• แชทกับโมเดล AI หลายตัว (OpenAI GPT, Anthropic Claude, Google Gemini และ DeepSeek) และเลือกได้ว่าแต่ละตัวจะคิดลึกแค่ไหน
 • การค้นหาเว็บในตัวจะดึงคำตอบล่าสุดพร้อมแหล่งที่มาให้อัตโนมัติเมื่อจำเป็น (เฉพาะโมเดลที่รองรับ)
 • แนบรูปภาพ PDF และไฟล์ข้อความ แล้วถามเกี่ยวกับเนื้อหาได้เลย
 • สร้างและแก้ไขรูปภาพจากคำอธิบาย
@@ -669,7 +669,7 @@ NoteFable รวมแชท AI และพื้นที่ทำงานข
 NoteFable AI चैट और आपके वर्कस्पेस को एक ही जगह रखता है। जवाबों को नोट्स में सहेजें, स्लाइड डेक बनाएँ और व्हाइटबोर्ड पर अपने विचार व्यवस्थित करें, ताकि आपने जो सीखा वह चैट हिस्ट्री में खो न जाए।
 
 कुछ भी पूछें
-• कई AI मॉडल (OpenAI GPT, Anthropic Claude और DeepSeek) से चैट करें और चुनें कि हर मॉडल कितना गहराई से सोचे।
+• कई AI मॉडल (OpenAI GPT, Anthropic Claude, Google Gemini और DeepSeek) से चैट करें और चुनें कि हर मॉडल कितना गहराई से सोचे।
 • ज़रूरत पड़ने पर बिल्ट-इन वेब सर्च अपने-आप स्रोतों के साथ ताज़ा जवाब लाता है (समर्थित मॉडल)।
 • फ़ोटो, PDF और टेक्स्ट फ़ाइलें जोड़ें और उनके बारे में सवाल पूछें।
 • टेक्स्ट में बताकर इमेज बनाएं और बदलें।
@@ -719,7 +719,7 @@ AI संदेशों और इमेज की दैनिक और म�
 يجمع NoteFable دردشة الذكاء الاصطناعي ومساحة العمل في مكان واحد. احفظ الإجابات كملاحظات، وأنشئ مجموعات شرائح، ورتّب أفكارك على السبورات، فلا يضيع ما تتعلمه في سجل المحادثات.
 
 اسأل عن أي شيء
-• تحدّث مع عدة نماذج ذكاء اصطناعي (OpenAI GPT وAnthropic Claude وDeepSeek) واختر مدى عمق تفكير كل منها.
+• تحدّث مع عدة نماذج ذكاء اصطناعي (OpenAI GPT وAnthropic Claude وGoogle Gemini وDeepSeek) واختر مدى عمق تفكير كل منها.
 • يجلب البحث المدمج على الويب تلقائيًا إجابات حديثة مع مصادرها عند الحاجة (النماذج المدعومة).
 • أرفق صورًا وملفات PDF وملفات نصية واسأل عن محتواها.
 • أنشئ الصور وعدّلها من وصف نصي.
@@ -769,7 +769,7 @@ AI संदेशों और इमेज की दैनिक और म�
 NoteFable yapay zekâ sohbetini ve Çalışma alanını tek bir yerde toplar. Yanıtları not olarak sakla, slayt desteleri hazırla ve beyaz tahtalarda fikirlerini düzenle; öğrendiklerin sohbet geçmişinde kaybolmaz.
 
 HER ŞEYİ SOR
-• Birden fazla yapay zekâ modeliyle (OpenAI GPT, Anthropic Claude ve DeepSeek) sohbet et ve her birinin ne kadar derin düşüneceğini seç.
+• Birden fazla yapay zekâ modeliyle (OpenAI GPT, Anthropic Claude, Google Gemini ve DeepSeek) sohbet et ve her birinin ne kadar derin düşüneceğini seç.
 • Yerleşik web araması gerektiğinde kaynaklarıyla birlikte güncel yanıtlar getirir (desteklenen modeller).
 • Fotoğraf, PDF ve metin dosyası ekleyip içerikleri hakkında soru sor.
 • Metin açıklamasından görsel oluştur ve düzenle.
@@ -819,7 +819,7 @@ Gizlilik politikası: https://notefable.com/privacy
 NoteFable объединяет ИИ-чат и ваше «Пространство» в одном месте. Сохраняйте ответы как заметки, создавайте презентации и раскладывайте идеи на досках, чтобы узнанное не терялось в истории переписки.
 
 СПРАШИВАЙТЕ О ЧЁМ УГОДНО
-• Общайтесь с несколькими ИИ-моделями (OpenAI GPT, Anthropic Claude и DeepSeek) и выбирайте, насколько глубоко каждая рассуждает.
+• Общайтесь с несколькими ИИ-моделями (OpenAI GPT, Anthropic Claude, Google Gemini и DeepSeek) и выбирайте, насколько глубоко каждая рассуждает.
 • Встроенный веб-поиск при необходимости сам находит актуальные ответы с источниками (поддерживаемые модели).
 • Прикрепляйте фото, PDF и текстовые файлы и задавайте вопросы по ним.
 • Создавайте и редактируйте изображения по текстовому описанию.

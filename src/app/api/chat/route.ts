@@ -11,7 +11,7 @@ import {
   validateAttachmentFiles,
   validateMultipartRequestSize,
 } from "@/lib/files";
-import { MAX_CLAUDE_IMAGE_BYTES, MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
+import { MAX_CLAUDE_IMAGE_BYTES, MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_TOTAL_BYTES, MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
 import { storageLimitResponse } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
@@ -27,6 +27,7 @@ import type { Locale } from "@/lib/i18n/locale";
 import { isFailureInfo, type FailureInfo } from "@/lib/failure-text";
 import { generateChatTitle } from "@/lib/chat-title";
 import { buildAnthropicRequest, createAnthropicStream } from "@/lib/anthropic-messages";
+import { buildGeminiRequest, createGeminiStream } from "@/lib/gemini-interactions";
 import { restoreCompaction, serializeCompaction } from "@/lib/chat-compaction";
 import { createResponsesToolStream, toResponsesTools } from "@/lib/responses-tool-loop";
 import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS, MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_REQUEST, STOP_DRAIN_GRACE_MS } from "@/lib/chat-tools";
@@ -615,15 +616,23 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   }
 
   // 添付ファイルを、DB 保存用のメタ情報とモデル入力用の抽出テキスト/画像 data URL に変換する。
-  const isClaude = modelOption.provider === "anthropic";
+  const inlineImageTotalBytes =
+    modelOption.provider === "anthropic"
+      ? MAX_CLAUDE_IMAGE_TOTAL_BYTES
+      : modelOption.provider === "gemini"
+        ? MAX_GEMINI_IMAGE_TOTAL_BYTES
+        : undefined;
+  const optimizeInlineImages = inlineImageTotalBytes !== undefined;
   const imageCount = files.filter(isImageFile).length;
   // Reserve half the image budget for older turns; divide current-turn budget
   // across every image so a batch of ten can still be sent together.
-  const claudeImageBudget = isClaude ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((MAX_CLAUDE_IMAGE_TOTAL_BYTES / 2) / Math.max(1, imageCount))) : undefined;
+  const inlineImageBudget = optimizeInlineImages
+    ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((inlineImageTotalBytes / 2) / Math.max(1, imageCount)))
+    : undefined;
   let attachments: Awaited<ReturnType<typeof prepareAttachments>>;
   try {
     // 画像は持ち主の容量に数えて保存する（入らなければ 413、この送信は数えない）。
-    attachments = await prepareAttachments(files, claudeImageBudget, user);
+    attachments = await prepareAttachments(files, inlineImageBudget, user);
   } catch (error) {
     await refundUsage(usageTicket);
     if (error instanceof StorageLimitError) return storageLimitResponse(error);
@@ -858,11 +867,13 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   const historyInput = await buildHistoryInput(
     historyRows,
     modelOption.supportsImageInput,
-    modelOption.provider === "anthropic" ? MAX_CLAUDE_IMAGE_BYTES : undefined,
+    optimizeInlineImages ? MAX_CLAUDE_IMAGE_BYTES : undefined,
     modelOption.supportsCompaction ? Infinity : undefined,
     // 編集・再生成では今回の発言の画像を保存済みの添付から読み直すので、履歴には半分を残す。
-    isClaude ? (rerun ? MAX_CLAUDE_IMAGE_TOTAL_BYTES / 2 : Math.max(0, MAX_CLAUDE_IMAGE_TOTAL_BYTES - attachments.reduce((sum, item) => sum + (item.imageInputBytes ?? 0), 0))) : undefined,
-    isClaude,
+    optimizeInlineImages
+      ? (rerun ? inlineImageTotalBytes / 2 : Math.max(0, inlineImageTotalBytes - attachments.reduce((sum, item) => sum + (item.imageInputBytes ?? 0), 0)))
+      : undefined,
+    optimizeInlineImages,
     false,
     hygiene,
   );
@@ -878,10 +889,10 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       const [rebuilt] = await buildHistoryInput(
         [prompt],
         modelOption.supportsImageInput,
-        isClaude ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((MAX_CLAUDE_IMAGE_TOTAL_BYTES / 2) / Math.max(1, promptImages))) : MAX_UPLOAD_FILE_BYTES,
+        optimizeInlineImages ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((inlineImageTotalBytes / 2) / Math.max(1, promptImages))) : MAX_UPLOAD_FILE_BYTES,
         Infinity,
-        isClaude ? MAX_CLAUDE_IMAGE_TOTAL_BYTES / 2 : Infinity,
-        isClaude,
+        optimizeInlineImages ? inlineImageTotalBytes / 2 : Infinity,
+        optimizeInlineImages,
         true,
       );
       rerunContent = rebuilt?.content ?? prompt.content;
@@ -1194,6 +1205,16 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
                 userId: user.id,
               }), (items) => { providerContext = serializeCompaction("anthropic", upstreamModel, items, coveredMessageIds); },
               runTool, stop.signal, { deadlineAt, stats })
+            : modelOption.provider === "gemini"
+            ? await createGeminiStream(buildGeminiRequest({
+                model: upstreamModel,
+                instructions,
+                input: inputWithTail,
+                effort: reasoning,
+                webSearchMode,
+                customTools: pageTools,
+                stream: true,
+              }), runTool, stop.signal, { deadlineAt, stats })
             : modelOption.provider === "deepseek"
             ? await createResponsesToolStream({
                 body: {
