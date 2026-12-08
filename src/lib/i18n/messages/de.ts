@@ -694,7 +694,6 @@ export const de: Record<string, string> = {
   "{count} results.": "{count} Ergebnisse.",
   "{count} searches": "{count} Suchen",
   "{count} sources": "{count} Quellen",
-  "{count}/{max} attached": "{count}/{max} angehängt",
   "{op} · block {block}": "{op} · Block {block}",
   "{op} · start of note": "{op} · Notizanfang",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. Beim Wiederherstellen bleibt deine aktuelle Version im Verlauf erhalten.",

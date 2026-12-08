@@ -694,7 +694,6 @@ export const ru: Record<string, string> = {
   "{count} results.": "Результатов: {count}.",
   "{count} searches": "Поисковых запросов: {count}",
   "{count} sources": "Источников: {count}",
-  "{count}/{max} attached": "Прикреплено: {count}/{max}",
   "{op} · block {block}": "{op} · блок {block}",
   "{op} · start of note": "{op} · начало заметки",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. При восстановлении текущая версия сохранится в истории.",

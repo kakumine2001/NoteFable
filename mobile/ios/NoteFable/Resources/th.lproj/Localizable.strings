@@ -57,7 +57,6 @@
 "remove_image" = "นำรูปภาพออก";
 "generating_image" = "กำลังสร้างรูปภาพ";
 "generating_image_wait" = "อาจใช้เวลาสักครู่";
-"attached_count" = "แนบแล้ว %1$d/%2$d";
 "upload_preparing" = "กำลังเตรียมไฟล์แนบ…";
 "upload_progress" = "กำลังอัปโหลด %1$d/%2$d · %3$s · %4$d%%";
 "upload_failed" = "ไม่สามารถอัปโหลดไฟล์แนบได้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองส่งอีกครั้ง";

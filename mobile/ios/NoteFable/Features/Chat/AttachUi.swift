@@ -289,43 +289,31 @@ struct ChatFileChip: View {
     }
 }
 
-/// 输入卡片控件下方的小字（上距 8、左右 4、12 灰 / 行高 16）：已附上的数量和总大小，上传时是进度。
+/// 输入卡片控件下方的小字（上距 8、左右 4、12 灰 / 行高 16）：上传时的进度。
 struct ComposerStatus: View {
-    let files: [LocalFile]
     let upload: ChatUploadProgress?
 
     var body: some View {
-        let lines = statusLines
-        if !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.nf(12))
-                        .nfLineHeight(16, fontSize: 12)
-                        .foregroundStyle(Sm.muted)
-                        .padding(.top, 8)
-                        .padding(.horizontal, 4)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        if let line = statusLine {
+            Text(line)
+                .font(.nf(12))
+                .nfLineHeight(16, fontSize: 12)
+                .foregroundStyle(Sm.muted)
+                .padding(.top, 8)
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var statusLines: [String] {
-        var lines: [String] = []
-        if !files.isEmpty {
-            let total = files.reduce(0) { $0 + $1.size }
-            lines.append(L("attached_count", files.count, MAX_UPLOAD_FILES) + " · " + formatUploadSize(total))
-        }
+    private var statusLine: String? {
         switch upload {
         case .preparing:
-            lines.append(L("upload_preparing"))
+            return L("upload_preparing")
         case .uploading(let index, let total, let name, let percent):
-            lines.append(L("upload_progress", index, total, name, percent))
+            return L("upload_progress", index, total, name, percent)
         case nil:
-            break
+            return nil
         }
-        return lines
     }
 }
 

@@ -57,7 +57,6 @@
     <string name="remove_image">Hapus gambar</string>
     <string name="generating_image">Membuat gambar</string>
     <string name="generating_image_wait">Ini mungkin memerlukan sedikit waktu</string>
-    <string name="attached_count">%1$d/%2$d terlampir</string>
     <string name="upload_preparing">Menyiapkan lampiran…</string>
     <string name="upload_progress">Mengunggah %1$d/%2$d · %3$s · %4$d%%</string>
     <string name="upload_failed">Tidak dapat mengunggah lampiran. Periksa koneksi Anda lalu coba kirim lagi.</string>

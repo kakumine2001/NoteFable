@@ -57,7 +57,6 @@
     <string name="remove_image">Görseli kaldır</string>
     <string name="generating_image">Görsel oluşturuluyor</string>
     <string name="generating_image_wait">Bu işlem biraz sürebilir</string>
-    <string name="attached_count">%1$d/%2$d eklendi</string>
     <string name="upload_preparing">Ekler hazırlanıyor…</string>
     <string name="upload_progress">Yükleniyor %1$d/%2$d · %3$s · %%%4$d</string>
     <string name="upload_failed">Ekler yüklenemedi. Bağlantınızı kontrol edip yeniden göndermeyi deneyin.</string>

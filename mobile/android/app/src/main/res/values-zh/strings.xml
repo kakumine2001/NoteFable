@@ -61,7 +61,6 @@
     <string name="remove_image">移除图片</string>
     <string name="generating_image">正在生成图片</string>
     <string name="generating_image_wait">可能需要一点时间</string>
-    <string name="attached_count">已附上 %1$d/%2$d 篇</string>
     <string name="upload_preparing">正在准备附件…</string>
     <string name="upload_progress">正在上传 %1$d/%2$d · %3$s · %4$d%%</string>
     <string name="upload_failed">无法上传附件，请检查网络连接后重新发送。</string>
