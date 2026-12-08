@@ -39,6 +39,18 @@ export function bindingId(binding: unknown): string | null {
 }
 
 export const isBoundText = (el: WhiteboardElement) => el.type === "text" && typeof el.containerId === "string" && el.containerId.length > 0;
+// Excalidraw の isBindableElement と同じ、矢印の両端に結び付けられる要素の種類（枠は AI の connect では直接つながない。
+// 埋め込み・iframe・magicframe は白板に置けない。text は図形や矢印に付いていない自由文字だけ）。
+export const ARROW_BINDABLE_TYPES: ReadonlySet<string> = new Set([
+  "rectangle",
+  "diamond",
+  "ellipse",
+  "stickynote",
+  "image",
+  "text",
+]);
+export const isArrowBindableElement = (el: WhiteboardElement): boolean =>
+  ARROW_BINDABLE_TYPES.has(el.type) && !isBoundText(el);
 // 図形どうしをつなぐ矢印・線（ほかの要素の上を横切るのは普通なので、重なりには数えない）。
 const isConnector = (el: WhiteboardElement) => (el.type === "arrow" || el.type === "line") && (bindingId(el.startBinding) !== null || bindingId(el.endBinding) !== null);
 const frameIdOf = (el: WhiteboardElement) => (typeof el.frameId === "string" && el.frameId ? el.frameId : null);
@@ -346,9 +358,15 @@ export function buildUnitIndex(elements: readonly WhiteboardElement[]): UnitInde
   for (const scopePrefix of new Set([...sketches.keys(), ...images.keys()])) {
     const scope = scopePrefix === "|" ? null : scopePrefix.slice(0, -1);
     const strokes = sketches.get(scopePrefix) ?? [];
+    const imgs = images.get(scopePrefix) ?? [];
+    // 画像どうしはつながないので、手書きが無い枠は画像をそのまま単独の単位にする。
+    if (!strokes.length) {
+      for (const el of imgs) assign(el, `${scopePrefix}e:${el.id}`, scope);
+      continue;
+    }
     const items = [
       ...strokes.map((el) => ({ id: el.id, box: elementBounds(el), image: false })),
-      ...(images.get(scopePrefix) ?? []).map((el) => ({ id: el.id, box: elementBounds(el), image: true })),
+      ...imgs.map((el) => ({ id: el.id, box: elementBounds(el), image: true })),
     ];
     for (const members of clusterItems(items, SKETCH_GAP)) {
       const key = byId.get(members[0])!.type === "image" ? `${scopePrefix}e:${members[0]}` : `${scopePrefix}s:${members[0]}`;
@@ -487,46 +505,123 @@ export function boxOfIds(elements: readonly WhiteboardElement[], ids: Iterable<s
   return unionBoxes(elements.filter((el) => el.isDeleted !== true && wanted.has(el.id)).map(elementBounds));
 }
 
+// X の走査中に有効な箱を Y の始端順で管理する静的な完全二分木。
+// 各節は有効な葉の最大 Y 終端（maxY1）と、全員が同じ union-find かたまりならその代表（空 -1、混在 -2）を持つ。
+function createActiveYTree(
+  yOrder: Int32Array,
+  y0: Float64Array,
+  n: number,
+  strict: boolean,
+  find: (i: number) => number,
+) {
+  const m = yOrder.length;
+  const yRank = new Int32Array(n);
+  const y0Sorted = new Float64Array(m);
+  for (let r = 0; r < m; r++) {
+    const id = yOrder[r];
+    yRank[id] = r;
+    y0Sorted[r] = y0[id];
+  }
+  let size = 1;
+  while (size < m) size <<= 1;
+  const maxY1 = new Float64Array(size * 2);
+  maxY1.fill(-Infinity);
+  const comp = new Int32Array(size * 2);
+  comp.fill(-1);
+
+  const mergeComp = (lc: number, rc: number): number => {
+    if (lc === -1) return rc;
+    if (rc === -1) return lc;
+    if (lc >= 0 && rc >= 0) {
+      const fl = find(lc);
+      return fl === find(rc) ? fl : -2;
+    }
+    return -2;
+  };
+
+  const set = (id: number, y1Val: number, compVal: number) => {
+    let node = size + yRank[id];
+    maxY1[node] = y1Val;
+    comp[node] = compVal;
+    for (node >>= 1; node >= 1; node >>= 1) {
+      const left = node << 1;
+      const right = left | 1;
+      const lm = maxY1[left];
+      const rm = maxY1[right];
+      maxY1[node] = lm >= rm ? lm : rm;
+      comp[node] = mergeComp(comp[left], comp[right]);
+    }
+  };
+
+  const isActive = (id: number) => maxY1[size + yRank[id]] > -Infinity;
+
+  const upperBoundY0 = (limitY: number): number => {
+    let lo = 0;
+    let hi = m;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (strict ? y0Sorted[mid] < limitY : y0Sorted[mid] <= limitY) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo - 1;
+  };
+
+  const query = (
+    boxId: number,
+    minY1: number,
+    maxY0: number,
+    shouldStop: () => boolean,
+    tryLink: (a: number) => boolean,
+  ) => {
+    const limit = upperBoundY0(maxY0);
+    if (limit < 0 || (strict ? maxY1[1] <= minY1 : maxY1[1] < minY1)) return;
+    let queryRoot = find(boxId);
+    const visit = (node: number, lo: number, hi: number) => {
+      lastClusterChecks++;
+      if (lo > limit || (strict ? maxY1[node] <= minY1 : maxY1[node] < minY1)) return;
+      const c = comp[node];
+      if (c >= 0) {
+        const fc = find(c);
+        if (fc === queryRoot) return;
+        comp[node] = fc;
+      }
+      if (lo === hi) {
+        const a = yOrder[lo];
+        if (tryLink(a)) {
+          queryRoot = find(boxId);
+          comp[node] = queryRoot;
+        }
+        return;
+      }
+      const mid = (lo + hi) >> 1;
+      const left = node << 1;
+      visit(left, lo, mid);
+      if (shouldStop()) return;
+      if (mid < limit) visit(left | 1, mid + 1, hi);
+      comp[node] = mergeComp(comp[left], comp[left | 1]);
+    };
+    visit(1, 0, size - 1);
+  };
+
+  return { set, isActive, query };
+}
+
 // 手書きと画像をつないだかたまり（ID の並び、items の順）。手書きどうしは gap まで近ければ、手書きと画像は重なっていれば
 // つなぐ（画像どうしはつながない。同じ画像に重なる手書きは、離れていても画像を通して 1 つになる）。
 function clusterItems(items: readonly { id: string; box: Box; image: boolean }[], gap: number): string[][] {
-  const linked = (a: (typeof items)[number], b: (typeof items)[number]) =>
-    a.image ? !b.image && intersects(a.box, b.box) : b.image ? intersects(a.box, b.box) : boxesOverlap(a.box, b.box, gap);
-  return clusterBoxes(items, (item) => item.box, gap, linked).map((group) => group.map((i) => items[i].id));
-}
-
-const CLUSTER_CELL = 256;
-// 段ごとの升目の一辺（段が 1 つ上がるごとに 4 倍。数が無限大にならない大きさまで）。
-const CLUSTER_SIZES: number[] = [];
-for (let size = CLUSTER_CELL; Number.isFinite(size); size *= 4) CLUSTER_SIZES.push(size);
-const CLUSTER_LEVELS = 1024;
-
-// lo〜hi が升目 2 つ以内に収まり、升目の番号を整数として正しく数えられる（2^53 未満）いちばん細かい段。無ければ -1。
-function clusterLevel(lo: number, hi: number): number {
-  const need = Math.max((hi - lo) / CLUSTER_CELL, Math.max(Math.abs(lo), Math.abs(hi)) / CLUSTER_CELL / Number.MAX_SAFE_INTEGER, 1);
-  for (let level = Math.max(0, Math.floor(Math.log2(need) / 2) - 1); level < CLUSTER_SIZES.length; level++) {
-    const first = Math.floor(lo / CLUSTER_SIZES[level]);
-    const last = Math.floor(hi / CLUSTER_SIZES[level]);
-    if (last - first <= 1 && Number.isSafeInteger(first) && Number.isSafeInteger(last)) return level;
-  }
-  return -1;
-}
-
-// 段の組（横, 縦）ごとの格子：升目の横の番号 → 縦の番号 → その升目にあるまとまり（同じかたまりと分かったものの添字）。
-type ClusterGrid = Map<number, Map<number, Map<number, number[][]>>>;
-
-// linked でつながるものをまとめたかたまり（items の添字。かたまりは最初の要素の順、中も items の順。全部の組を比べたのと同じ）。
-// linked は対称で、つながるなら縦横どちらでも「一方の始まり ≤ もう一方の終わり（x + width）+ reach」であること。
-// 格子で近くのものだけ比べる。箱を reach だけ広げ（reach が負でも狭めない）、縦と横で別々に、升目 2 つ以内に収まる細かさの
-// 段を選ぶ（細長い箱は細長い升目に入るので、平行に並んだ長い線どうしを全部比べない）。2 つの箱は、横は粗いほうの段・縦も粗いほうの
-// 段の格子で必ず同じ升目に入る。縦の粗い箱から順に入れ、あとの箱がその格子を調べる（そのために箱は、同じ縦の段で横だけ粗い段にも
-// 写しておく）。升目ごとに、同じかたまりと分かったものをまとめて持ち、新しいものと同じかたまりのまとまりは比べず、ほかのまとまりも
-// 1 つつながれば残りは比べない（密な手書きで、升目の中を毎回全部比べない）。同じ組は別の升目で比べ直さない。幅や高さが負の箱、
-// 数でない箱、升目に収まらないほど大きい箱は格子に入れず、最後にほかのすべてと比べる（全部が 1 つにまとまったらやめる）。
-// 縦の長い線と横の長い線が、触れずに同じ大きな升目へ多く入るときだけは、その組を全部比べる。
-export function clusterBoxes<T>(items: readonly T[], boxOf: (item: T) => Box, reach: number, linked: (a: T, b: T) => boolean): number[][] {
   const n = items.length;
-  const parent = items.map((_, i) => i);
+  if (n === 0) return [];
+  const strokes: number[] = [];
+  const images: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (items[i].image) images.push(i);
+    else strokes.push(i);
+  }
+  if (!strokes.length) return items.map((item) => [item.id]);
+
+  // 1. 手書きどうしだけを集める（boxesOverlap は厳密不等号なので strict = true で境界の偽一致を省く）。
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
   const find = (i: number): number => {
     while (parent[i] !== i) {
       parent[i] = parent[parent[i]];
@@ -543,153 +638,226 @@ export function clusterBoxes<T>(items: readonly T[], boxOf: (item: T) => Box, re
     components--;
   };
 
-  const pad = reach > 0 ? reach : 0;
-  // 広げた箱（左・右・上・下）と、横・縦の段。
-  const span = new Float64Array(n * 4);
-  const levelX = new Int32Array(n);
-  const levelY = new Int32Array(n);
-  const order: number[] = [];
-  const odd: number[] = [];
-  items.forEach((item, i) => {
-    const box = boxOf(item);
-    const x0 = box.x - pad;
-    const x1 = box.x + box.width + pad;
-    const y0 = box.y - pad;
-    const y1 = box.y + box.height + pad;
-    const lx = box.width >= 0 && Number.isFinite(x0) && Number.isFinite(x1) ? clusterLevel(x0, x1) : -1;
-    const ly = box.height >= 0 && Number.isFinite(y0) && Number.isFinite(y1) ? clusterLevel(y0, y1) : -1;
-    if (lx < 0 || ly < 0) {
-      odd.push(i);
-      return;
-    }
-    span[i * 4] = x0;
-    span[i * 4 + 1] = x1;
-    span[i * 4 + 2] = y0;
-    span[i * 4 + 3] = y1;
-    levelX[i] = lx;
-    levelY[i] = ly;
-    order.push(i);
-  });
-
-  // 縦の段ごとに、その段にある箱の横の段（ownX）と、その段か縦がもっと細かい箱の横の段（finerX、写す先）。
-  const xsAt = new Map<number, Set<number>>();
-  for (const i of order) {
-    const xs = xsAt.get(levelY[i]);
-    if (xs) xs.add(levelX[i]);
-    else xsAt.set(levelY[i], new Set([levelX[i]]));
+  const strokeGroups = clusterBoxesCore(
+    strokes,
+    (idx) => items[idx].box,
+    gap,
+    (a, b) => boxesOverlap(items[a].box, items[b].box, gap),
+    true,
+  );
+  for (const group of strokeGroups) {
+    const first = strokes[group[0]];
+    for (let k = 1; k < group.length; k++) join(first, strokes[group[k]]);
   }
-  const levelsY = [...xsAt.keys()].sort((a, b) => b - a);
-  const ownX = new Map<number, number[]>();
-  const finerX = new Map<number, number[]>();
-  const seenX = new Set<number>();
-  for (const ly of [...levelsY].reverse()) {
-    const xs = xsAt.get(ly)!;
-    ownX.set(ly, [...xs]);
-    for (const lx of xs) seenX.add(lx);
-    finerX.set(ly, [...seenX]);
-  }
-  order.sort((a, b) => levelY[b] - levelY[a] || a - b);
 
-  const own: ClusterGrid = new Map();
-  const copies: ClusterGrid = new Map();
-  // compared[q] === p + 1：p と q はもう比べて、つながらなかった（同じ組を別の升目で比べ直さない）。
-  const compared = new Int32Array(n);
-  // p を段 (ax, ay) の格子で調べる。"insert" は比べて升目に入れる、"query" は比べるだけ、"copy" は比べずに入れる。
-  const visit = (grid: ClusterGrid, ax: number, ay: number, p: number, mode: "insert" | "query" | "copy") => {
-    let cells = grid.get(ax * CLUSTER_LEVELS + ay);
-    if (!cells) {
-      if (mode === "query") return;
-      cells = new Map();
-      grid.set(ax * CLUSTER_LEVELS + ay, cells);
-    }
-    const sx = CLUSTER_SIZES[ax];
-    const sy = CLUSTER_SIZES[ay];
-    const x1 = Math.floor(span[p * 4 + 1] / sx);
-    const y0 = Math.floor(span[p * 4 + 2] / sy);
-    const y1 = Math.floor(span[p * 4 + 3] / sy);
-    for (let cx = Math.floor(span[p * 4] / sx); cx <= x1; cx++) {
-      let column = cells.get(cx);
-      if (!column) {
-        if (mode === "query") continue;
-        column = new Map();
-        cells.set(cx, column);
+  // 2. 画像と重なる手書きをつなぐ（画像どうしは比べない。X の開始位置の前後で 2 方向を走査する）。
+  if (images.length) {
+    const x0 = new Float64Array(n);
+    const x1 = new Float64Array(n);
+    const y0 = new Float64Array(n);
+    const y1 = new Float64Array(n);
+    const classify = (ids: readonly number[]) => {
+      const reg: number[] = [];
+      const odd: number[] = [];
+      for (const id of ids) {
+        const box = items[id].box;
+        const bx0 = box.x;
+        const bx1 = box.x + box.width;
+        const by0 = box.y;
+        const by1 = box.y + box.height;
+        if (box.width < 0 || box.height < 0 || !Number.isFinite(bx0) || !Number.isFinite(bx1) || !Number.isFinite(by0) || !Number.isFinite(by1)) {
+          odd.push(id);
+          continue;
+        }
+        x0[id] = bx0;
+        x1[id] = bx1;
+        y0[id] = by0;
+        y1[id] = by1;
+        reg.push(id);
       }
-      for (let cy = y0; cy <= y1; cy++) {
-        const groups = column.get(cy);
-        if (!groups) {
-          if (mode !== "query") column.set(cy, [[p]]);
-          continue;
+      return { reg, odd };
+    };
+    const strokePart = classify(strokes);
+    const imagePart = classify(images);
+
+    const linkBipartite = (regTree: readonly number[], regQuery: readonly number[], allowEqualX0: boolean) => {
+      const m = regTree.length;
+      if (!m || !regQuery.length || components <= 1) return;
+      const tStart = Int32Array.from(regTree).sort((a, b) => (x0[a] < x0[b] ? -1 : x0[a] > x0[b] ? 1 : a - b));
+      const tEnd = Int32Array.from(regTree).sort((a, b) => (x1[a] < x1[b] ? -1 : x1[a] > x1[b] ? 1 : a - b));
+      const tY = Int32Array.from(regTree).sort((a, b) => (y0[a] < y0[b] ? -1 : y0[a] > y0[b] ? 1 : a - b));
+      const qOrder = Int32Array.from(regQuery).sort((a, b) => (x0[a] < x0[b] ? -1 : x0[a] > x0[b] ? 1 : a - b));
+      const tree = createActiveYTree(tY, y0, n, true, find);
+      let ins = 0;
+      let ev = 0;
+      for (let qi = 0; qi < qOrder.length && components > 1; qi++) {
+        const b = qOrder[qi];
+        const bx0 = x0[b];
+        while (ins < m && (allowEqualX0 ? x0[tStart[ins]] <= bx0 : x0[tStart[ins]] < bx0)) {
+          const a = tStart[ins++];
+          if (x1[a] > bx0) tree.set(a, y1[a], find(a));
         }
-        if (mode === "copy") {
-          const last = groups[groups.length - 1];
-          if (find(last[0]) === find(p)) last.push(p);
-          else groups.push([p]);
-          continue;
+        while (ev < m && x1[tEnd[ev]] <= bx0) {
+          const a = tEnd[ev++];
+          if (tree.isActive(a)) tree.set(a, -Infinity, -1);
         }
-        let joined: number[] | null = null;
-        for (let g = 0; g < groups.length; g++) {
-          const group = groups[g];
-          if (find(group[0]) === find(p)) {
-            (joined ??= []).push(g);
-            continue;
-          }
-          // 新しく描いたものほど近くにあるので、後ろから比べる。
-          for (let k = group.length - 1; k >= 0; k--) {
-            const q = group[k];
-            if (compared[q] === p + 1) continue;
-            compared[q] = p + 1;
-            if (!linked(items[p], items[q])) continue;
-            join(p, q);
-            (joined ??= []).push(g);
-            break;
-          }
-        }
-        if (!joined) {
-          if (mode === "insert") groups.push([p]);
-          continue;
-        }
-        // p とつながったまとまりを 1 つにまとめる（大きいほうへ小さいほうを足す）。
-        let into = groups[joined[0]];
-        for (const g of joined.slice(1)) {
-          let from = groups[g];
-          if (from.length > into.length) [into, from] = [from, into];
-          for (const j of from) into.push(j);
-        }
-        if (mode === "insert") into.push(p);
-        if (joined.length > 1) {
-          const drop = new Set(joined);
-          column.set(cy, [...groups.filter((_, g) => !drop.has(g)), into]);
-        }
+        tree.query(b, y0[b], y1[b], () => components === 1, (a) => {
+          if (!intersects(items[b].box, items[a].box)) return false;
+          join(b, a);
+          return true;
+        });
+      }
+    };
+
+    linkBipartite(strokePart.reg, imagePart.reg, true);
+    linkBipartite(imagePart.reg, strokePart.reg, false);
+    for (const a of strokePart.odd) {
+      for (const b of images) {
+        if (components === 1) break;
+        if (find(a) !== find(b) && intersects(items[a].box, items[b].box)) join(a, b);
       }
     }
+    for (const b of imagePart.odd) {
+      for (const a of strokes) {
+        if (components === 1) break;
+        if (find(a) !== find(b) && intersects(items[a].box, items[b].box)) join(a, b);
+      }
+    }
+  }
+
+  const groups = new Map<number, string[]>();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    const list = groups.get(root);
+    if (list) list.push(items[i].id);
+    else groups.set(root, [items[i].id]);
+  }
+  return [...groups.values()];
+}
+
+// テスト専用の仕事量カウンタ（直前の clusterBoxes で辿った節と組の数。公開 API ではない）。
+let lastClusterChecks = 0;
+export function __clusterChecksForTest(): number {
+  return lastClusterChecks;
+}
+
+// linked でつながるものをまとめたかたまり（items の添字。かたまりは最初の要素の順、中も items の順。全部の組を比べたのと同じ）。
+// linked は対称で、つながるなら縦横どちらでも「一方の始まり ≤ もう一方の終わり（x + width）+ reach」であること。
+// 通常の箱は X の始端順に並べて走査し、有効な箱（終端 + reach がまだ過ぎていない箱）を Y の始端順の静的な二分木
+// （部分木の最大 Y 終端と、全員が同じかたまりならその代表 ID）で持つ。メモリは常に O(N) で、座標の大きさに依存する
+// ループは持たない。Y が重なり、まだ別のかたまりの相手だけに linked を呼ぶ。幅や高さが負の箱、NaN・無限大を含む箱、
+// reach が有限でない場合は、最後にほかのすべてと比べる（全部が 1 つにまとまったらやめる）。
+// 結果は常に全組比較と一致し、仕事量は近傍の組の数に応じて増え、白板の要素数上限（MAX_WHITEBOARD_ELEMENTS）で抑えられる。
+export function clusterBoxes<T>(items: readonly T[], boxOf: (item: T) => Box, reach: number, linked: (a: T, b: T) => boolean): number[][] {
+  return clusterBoxesCore(items, boxOf, reach, linked, false);
+}
+
+function clusterBoxesCore<T>(
+  items: readonly T[],
+  boxOf: (item: T) => Box,
+  reach: number,
+  linked: (a: T, b: T) => boolean,
+  strict: boolean,
+): number[][] {
+  lastClusterChecks = 0;
+  const n = items.length;
+  if (n === 0) return [];
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
   };
-  for (const p of order) {
-    if (components === 1) break;
-    const lx = levelX[p];
-    const ly = levelY[p];
-    for (const by of levelsY) {
-      if (by < ly) break;
-      // 横が同じ段では、その段の箱と、横の細かい箱を写したものを調べる。横の粗い段では、その段の箱だけ
-      // （横の細かい箱は、写したものを横が同じ段で見つける）。
-      visit(own, lx, by, p, by === ly ? "insert" : "query");
-      visit(copies, lx, by, p, "query");
-      for (const ax of ownX.get(by)!) if (ax > lx) visit(own, ax, by, p, "query");
+  let components = n;
+  const join = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    parent[ra] = rb;
+    components--;
+  };
+
+  const finiteReach = Number.isFinite(reach);
+  const pad = finiteReach && reach > 0 ? reach : 0;
+  const x0 = new Float64Array(n);
+  const x1p = new Float64Array(n);
+  const y0 = new Float64Array(n);
+  const y1p = new Float64Array(n);
+  const regular: number[] = [];
+  const odd: number[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const box = boxOf(items[i]);
+    const bx0 = box.x;
+    const bx1p = box.x + box.width + pad;
+    const by0 = box.y;
+    const by1p = box.y + box.height + pad;
+    if (
+      !finiteReach
+      || box.width < 0
+      || box.height < 0
+      || !Number.isFinite(bx0)
+      || !Number.isFinite(bx1p)
+      || !Number.isFinite(by0)
+      || !Number.isFinite(by1p)
+    ) {
+      odd.push(i);
+      continue;
     }
-    // 縦が同じか細かい箱が、自分の横の段でこの箱を見つけられるように写す。
-    for (const ax of finerX.get(ly)!) if (ax > lx) visit(copies, ax, ly, p, "copy");
+    x0[i] = bx0;
+    x1p[i] = bx1p;
+    y0[i] = by0;
+    y1p[i] = by1p;
+    regular.push(i);
   }
+
+  const m = regular.length;
+  if (m > 1) {
+    const xStart = Int32Array.from(regular).sort((a, b) => (x0[a] < x0[b] ? -1 : x0[a] > x0[b] ? 1 : a - b));
+    const xEnd = Int32Array.from(regular).sort((a, b) => (x1p[a] < x1p[b] ? -1 : x1p[a] > x1p[b] ? 1 : a - b));
+    const yOrder = Int32Array.from(regular).sort((a, b) => (y0[a] < y0[b] ? -1 : y0[a] > y0[b] ? 1 : a - b));
+    const tree = createActiveYTree(yOrder, y0, n, strict, find);
+
+    let evictPtr = 0;
+    for (let s = 0; s < m && components > 1; s++) {
+      const b = xStart[s];
+      const bx0 = x0[b];
+      while (evictPtr < m && (strict ? x1p[xEnd[evictPtr]] <= bx0 : x1p[xEnd[evictPtr]] < bx0)) {
+        const a = xEnd[evictPtr++];
+        if (tree.isActive(a)) tree.set(a, -Infinity, -1);
+      }
+      tree.query(b, y0[b], y1p[b], () => components === 1, (a) => {
+        if (!linked(items[b], items[a])) return false;
+        join(b, a);
+        return true;
+      });
+      if (!strict || x1p[b] > bx0) tree.set(b, y1p[b], find(b));
+    }
+  }
+
+  // 変な箱どうしの組は 1 回だけ比べる（linked は対称。添字の小さいほうの番で比べ済み）。
+  const isOdd = new Uint8Array(n);
+  for (const i of odd) isOdd[i] = 1;
   for (const i of odd) {
+    if (components === 1) break;
     for (let j = 0; j < n && components > 1; j++) {
-      if (j !== i && find(i) !== find(j) && linked(items[i], items[j])) join(i, j);
+      if (j !== i && !(isOdd[j] && j < i) && find(i) !== find(j)) {
+        lastClusterChecks++;
+        if (linked(items[i], items[j])) join(i, j);
+      }
     }
   }
+
   const groups = new Map<number, number[]>();
-  items.forEach((_, i) => {
+  for (let i = 0; i < n; i++) {
     const root = find(i);
     const list = groups.get(root);
     if (list) list.push(i);
     else groups.set(root, [i]);
-  });
+  }
   return [...groups.values()];
 }
 
@@ -788,8 +956,8 @@ export function bindArrowEndpoints(arrow: WhiteboardElement, from: WhiteboardEle
   arrow.points = geom.points;
   arrow.startBinding = { ...(arrow.startBinding as Record<string, unknown> | null ?? {}), elementId: from.id, fixedPoint: geom.startFixedPoint, mode: "orbit" };
   arrow.endBinding = { ...(arrow.endBinding as Record<string, unknown> | null ?? {}), elementId: to.id, fixedPoint: geom.endFixedPoint, mode: "orbit" };
-  addBoundRef(from, { id: arrow.id, type: "arrow" });
-  addBoundRef(to, { id: arrow.id, type: "arrow" });
+  if (isArrowBindableElement(from)) addBoundRef(from, { id: arrow.id, type: "arrow" });
+  if (isArrowBindableElement(to)) addBoundRef(to, { id: arrow.id, type: "arrow" });
 }
 
 // 図形の箱が before から after に変わったとき、その図形に付いた点を同じ側・同じ割合の位置へ移す（辺の外の点は辺からの距離を保つ）。
@@ -1224,7 +1392,10 @@ export class LayoutSession {
       const placed = members.filter((el) => {
         const container = isBoundText(el) ? this.live(el.containerId as string) : undefined;
         const owner = container ?? el;
-        return this.fresh.has(el.id) || this.changed(el) || (this.initialFrames.get(owner.id) ?? null) !== frameId;
+        return this.fresh.has(el.id)
+          || this.changed(el)
+          || (this.initialFrames.get(owner.id) ?? null) !== frameId
+          || (el.frameId === frameId && (this.initialFrames.get(el.id) ?? null) !== frameId);
       });
       if (placed.every((el) => containsBox(current, elementBounds(el)))) return null;
       throw new WhiteboardEditError(`Frame ${quoteId(frameId)} is locked, so it cannot be resized to fit its contents. Unlock the frame first, or leave its contents as they are.`);
@@ -1286,12 +1457,20 @@ export class LayoutSession {
         const fits = containsBox(frameBox, elementBounds(arrow)) && arrowLabels.every((label) => containsBox(frameBox, elementBounds(label)));
         if (!fits && (frame.locked === true || (!reframed(arrow) && !ends.some(reframed)))) want = null;
       }
-      if (home(arrow) !== want) {
+      const arrowMovedFrame = home(arrow) !== want;
+      if (arrowMovedFrame) {
         this.noteBefore(arrow);
         arrow.frameId = want;
       }
+      const targetFrame = want ? map.get(want) ?? null : null;
+      const targetFrameBox = targetFrame ? elementBounds(targetFrame) : null;
       for (const label of arrowLabels) {
-        if ((typeof label.frameId === "string" ? label.frameId : null) !== want) label.frameId = want;
+        const labelFrame = typeof label.frameId === "string" ? label.frameId : null;
+        if (labelFrame === want) continue;
+        // 矢印本体は前からその鍵付き枠にいて、はみ出たラベルだけが外にあった場合は鍵付き枠へ引き込まない。
+        if (!arrowMovedFrame && targetFrame?.locked === true && targetFrameBox && !containsBox(targetFrameBox, elementBounds(label))) continue;
+        this.noteBefore(label);
+        label.frameId = want;
       }
     }
   }
@@ -1433,11 +1612,18 @@ export class LayoutSession {
         if (el.locked === true) continue;
         const current = frameOf(el);
         if (current === target) continue;
+        const texts = this.boundTexts(el.id);
+        // 鍵の掛かった文字が付いている要素は枠を変えない（鍵付き枠に鍵付き文字を出入りさせず、文字と入れ物を分離しない）。
+        if (texts.some((bt) => bt.locked === true)) continue;
         // 見た目と合わない所属にはしない（離れた枠に入れると枠がそこまで広がり、枠の上の要素を外すと中身に見えなくなる）。
-        // 鍵の掛かった枠には、全体が収まる仲間だけを入れる。
+        // 鍵の掛かった枠には、本体と付いた文字の全体が収まる仲間だけを入れる。
         const box = elementBounds(el);
-        if (targetBox ? (targetFrame?.locked === true ? !containsBox(targetBox, box) : !intersects(box, targetBox))
+        if (targetBox
+          ? (targetFrame?.locked === true
+            ? (!containsBox(targetBox, box) || texts.some((bt) => !containsBox(targetBox, elementBounds(bt))))
+            : !intersects(box, targetBox))
           : current && containsBox(elementBounds(map.get(current)!), box)) continue;
+        this.noteBefore(el);
         el.frameId = target;
         touched.add(el.id);
       }
@@ -1447,8 +1633,20 @@ export class LayoutSession {
       const container = map.get(el.containerId as string);
       if (!container || (!touched.has(container.id) && !touched.has(el.id))) continue;
       if (mindmapDataOf(container.customData)) continue;
-      const want = typeof container.frameId === "string" ? container.frameId : null;
-      if ((typeof el.frameId === "string" ? el.frameId : null) !== want) el.frameId = want;
+      const want = frameOf(container);
+      const current = typeof el.frameId === "string" ? el.frameId : null;
+      if (current === want) continue;
+      // コンテナが前から鍵付き枠にいて、はみ出た文字だけが外にあった場合は鍵付き枠へ引き込まない。
+      if (want !== null) {
+        const wantFrame = map.get(want);
+        if (
+          wantFrame?.locked === true
+          && (this.initialFrames.get(container.id) ?? null) === want
+          && !containsBox(elementBounds(wantFrame), elementBounds(el))
+        ) continue;
+      }
+      this.noteBefore(el);
+      el.frameId = want;
     }
   }
 }

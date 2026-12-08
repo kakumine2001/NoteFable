@@ -847,4 +847,97 @@ describe("applyWhiteboardEdits: locked bound text, mind-map cascades, and struct
     expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "group_elements", elementIds: ["r_bt"], ungroup: true }], seqId()), "r_bt", "t_bt");
     expectRefusedWithIds(() => applyWhiteboardEdits(board, [{ op: "arrange", elementIds: ["r_bt", "other"], layout: "row" }], seqId()), "t_bt");
   });
+
+  it("restricts connect to Excalidraw bindable endpoints and keeps locked back-reference writes within the lock rule", async () => {
+    const mm = (await diagramToWhiteboard("mindmap\n  root((Root))\n    Topic")).data;
+    const topicText = mm.elements.find((el) => el.type === "text" && el.originalText === "Topic")!;
+    const topicId = topicText.containerId as string;
+
+    const baseBoard = {
+      type: "excalidraw", version: 2, appState: {}, files: {},
+      elements: [
+        { id: "r1", type: "rectangle", x: 0, y: 0, width: 100, height: 60, boundElements: [{ id: "rt1", type: "text" }] },
+        { id: "rt1", type: "text", containerId: "r1", locked: true, x: 10, y: 18, width: 80, height: 24, text: "Locked lbl", originalText: "Locked lbl", fontSize: 20 },
+        { id: "d1", type: "diamond", locked: true, x: 200, y: 0, width: 100, height: 60, boundElements: null },
+        { id: "e1", type: "ellipse", locked: true, x: 400, y: 0, width: 100, height: 60, boundElements: null },
+        { id: "sn1", type: "stickynote", locked: true, x: 600, y: 0, width: 140, height: 100, boundElements: null },
+        { id: "img1", type: "image", locked: true, x: 800, y: 0, width: 120, height: 80, boundElements: null },
+        { id: "fm1", type: "image", locked: true, x: 1000, y: 0, width: 120, height: 60, boundElements: null, customData: { notefableFormula: { v: 1, latex: "x^2" } } },
+        { id: "ft1", type: "text", locked: true, x: 1200, y: 0, width: 100, height: 28, text: "Free", originalText: "Free", fontSize: 20, boundElements: null },
+        { id: "f1", type: "frame", name: "F", locked: true, x: 0, y: 200, width: 300, height: 200 },
+        { id: "ar_lock", type: "arrow", locked: true, x: 400, y: 200, width: 100, height: 0, points: [[0, 0], [100, 0]] },
+        { id: "ar_open", type: "arrow", locked: false, x: 400, y: 260, width: 100, height: 0, points: [[0, 0], [100, 0]], boundElements: [{ id: "al_lock", type: "text" }] },
+        { id: "al_lock", type: "text", containerId: "ar_open", locked: true, x: 440, y: 250, width: 20, height: 20, text: "L", originalText: "L", fontSize: 16 },
+        { id: "ln_lock", type: "line", locked: true, x: 600, y: 200, width: 100, height: 0, points: [[0, 0], [100, 0]] },
+        { id: "ln_open", type: "line", locked: false, x: 600, y: 260, width: 100, height: 0, points: [[0, 0], [100, 0]] },
+        { id: "fd_lock", type: "freedraw", locked: true, x: 800, y: 200, width: 50, height: 20, points: [[0, 0], [50, 20]] },
+        { id: "fd_open", type: "freedraw", locked: false, x: 800, y: 260, width: 50, height: 20, points: [[0, 0], [50, 20]] },
+        { id: "orphan_bt", type: "text", containerId: "f1", locked: true, x: 20, y: 220, width: 60, height: 20, text: "Orphan", originalText: "Orphan", fontSize: 16 },
+        ...mm.elements.map((el) => ({ ...el, y: Number(el.y) + 600, ...(el.id === topicId ? { locked: true } : {}) })),
+      ],
+    };
+
+    // 1. 結び付けられない種類（frame / arrow / line / freedraw / 矢印のラベル / 孤立した結合文字）はロック有無にかかわらず拒否する。
+    const rejected: [string, string][] = [
+      ["ar_lock", "ar_lock"],
+      ["ar_open", "ar_open"],
+      ["al_lock", "ar_open"],
+      ["ln_lock", "ln_lock"],
+      ["ln_open", "ln_open"],
+      ["fd_lock", "fd_lock"],
+      ["fd_open", "fd_open"],
+      ["orphan_bt", "orphan_bt"],
+      ["f1", "f1"],
+    ];
+    for (const [targetId, expectedNamedId] of rejected) {
+      for (const op of [
+        { op: "connect", fromId: "r1", toId: targetId },
+        { op: "connect", fromId: targetId, toId: "r1" },
+      ]) {
+        expect(() => applyWhiteboardEdits(structuredClone(baseBoard), [op], seqId()), `${op.fromId}->${op.toId}`)
+          .toThrow(new RegExp(`cannot connect .*${JSON.stringify(expectedNamedId)}`));
+      }
+    }
+
+    // 2. Excalidraw で結び付けられる全種類（図形・付箋・画像・数式画像・自由文字・思考マップの節）はロック中でも
+    //    boundElements の矢印逆参照だけを追加でき、ほかの保存項目は完全一致のまま。
+    const bindableTargets = ["d1", "e1", "sn1", "img1", "fm1", "ft1", topicId];
+    for (const targetId of bindableTargets) {
+      const beforeTarget = structuredClone(baseBoard.elements.find((el) => el.id === targetId)!);
+      const beforeLockedLabel = structuredClone(baseBoard.elements.find((el) => el.id === "rt1")!);
+      // rt1（r1 の鍵付き文字）を fromId に指定しても、入れ物 r1 に結び付き、rt1 は一切書き換えない。
+      const out = applyWhiteboardEdits(structuredClone(baseBoard), [{ op: "connect", ref: "c", fromId: "rt1", toId: targetId }], seqId());
+      const arrowId = out.created.c;
+      const afterTarget = out.data.elements.find((el) => el.id === targetId)!;
+      const { boundElements: _b1, ...restBefore } = beforeTarget as Record<string, unknown>;
+      const { boundElements: _b2, ...restAfter } = afterTarget as Record<string, unknown>;
+      void _b1; void _b2;
+      expect(restAfter, targetId).toEqual(restBefore);
+      expect((afterTarget.boundElements as { id: string; type: string }[])).toContainEqual({ id: arrowId, type: "arrow" });
+      expect(out.data.elements.find((el) => el.id === "rt1"), `${targetId}: rt1 untouched`).toEqual(beforeLockedLabel);
+
+      // 3. その鍵なし矢印を delete_elements で消すと、ロック済み端点の boundElements からその矢印だけ外れて元に戻る。
+      const removed = applyWhiteboardEdits(out.data, [{ op: "delete_elements", elementIds: [arrowId] }], seqId()).data;
+      expect(removed.elements.find((el) => el.id === targetId), `${targetId}: restored after delete`).toEqual(beforeTarget);
+    }
+
+    // 4. 兄弟経路：delete_elements の removeBoundRefs や syncArrows の rebind でも、ロック済みの非接続要素の boundElements を書き換えない。
+    const siblingBoard = {
+      type: "excalidraw", version: 2, appState: {}, files: {},
+      elements: [
+        { id: "s1", type: "rectangle", x: 0, y: 0, width: 100, height: 60, boundElements: [{ id: "st1", type: "text" }, { id: "ar_rebind", type: "arrow" }] },
+        { id: "st1", type: "text", containerId: "s1", x: 10, y: 18, width: 80, height: 24, text: "A", originalText: "A", fontSize: 20 },
+        // 既存データに壊れた結び付き（鍵なし矢印がロック済み線・ロック済み矢印を指す）がある想定。
+        { id: "ln_corrupt", type: "line", locked: true, x: 300, y: 0, width: 100, height: 0, points: [[0, 0], [100, 0]], boundElements: [{ id: "ar_del", type: "arrow" }] },
+        { id: "ar_rebind", type: "arrow", x: 106, y: 30, width: 188, height: 0, points: [[0, 0], [188, 0]], startBinding: { elementId: "s1" }, endBinding: { elementId: "ln_corrupt" } },
+        { id: "ar_del", type: "arrow", x: 106, y: 40, width: 188, height: 0, points: [[0, 0], [188, 0]], startBinding: { elementId: "s1" }, endBinding: { elementId: "ln_corrupt" } },
+      ],
+    };
+    const beforeCorruptLine = structuredClone(siblingBoard.elements.find((el) => el.id === "ln_corrupt")!);
+    const afterSibling = applyWhiteboardEdits(siblingBoard, [
+      { op: "delete_elements", elementIds: ["ar_del"] },
+      { op: "update_element", elementId: "s1", text: "A much longer text that grows s1 vertically so syncArrows rebinds ar_rebind" },
+    ], seqId()).data;
+    expect(afterSibling.elements.find((el) => el.id === "ln_corrupt")).toEqual(beforeCorruptLine);
+  });
 });

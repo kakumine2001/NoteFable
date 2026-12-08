@@ -457,4 +457,118 @@ describe("AI mind-map ops", () => {
     expect(() => applyWhiteboardEdits(lockedCollapsed, [{ op: "add_mindmap_child", elementId: physics.id, text: "Optics" }], seq("lc")))
       .toThrow(new RegExp(`locked topic ${JSON.stringify(physics.id)}`));
   });
+
+  it("refuses mind-map bookkeeping changes (order, tree, bindings, frameId) on locked topics and edges, while allowing edits that keep them identical", async () => {
+    // 1. 3 子の木で真ん中 C2 をロックし、両脇 C1・C3 を同時削除：C2 の座標は動かなくても order 1 -> 0 になるため拒否する。
+    {
+      const base = (await diagramToWhiteboard("mindmap\n  root((R))\n    C1\n    C2\n    C3")).data;
+      const c1 = node(base, "C1");
+      const c2 = node(base, "C2");
+      const c3 = node(base, "C3");
+      // ロックなしならこれまでどおり成功する。
+      const unlockedOut = applyWhiteboardEdits(structuredClone(base), [{ op: "delete_elements", elementIds: [c1.id, c3.id] }], seq("mm1u")).data;
+      expect(markOf(byId(unlockedOut, c2.id))!.order).toBe(0);
+
+      const lockedBoard = structuredClone(base);
+      byId(lockedBoard, c2.id).locked = true;
+      expect(() => applyWhiteboardEdits(lockedBoard, [{ op: "delete_elements", elementIds: [c1.id, c3.id] }], seq("mm1l")))
+        .toThrow(new RegExp(`locked topic ${JSON.stringify(c2.id)}`));
+    }
+
+    // 2. 4 子の both 方向の木（右側 A, B / 左側 C(C1..C3), D）：左側の D をロックすると、右側の編集で D の座標は動かなくても
+    //    order が変わる（3 -> 4 や 3 -> 2）ため拒否する。
+    const bothTree = (await diagramToWhiteboard("mindmap\n  root((R))\n    A\n    B\n    C\n      C1\n      C2\n      C3\n    D")).data;
+    const edgeTo = (board: StoredWhiteboard, childId: string) =>
+      edges(board).find((edge) => (edge.customData as { notefableMindmap: { child: string } }).notefableMindmap.child === childId)!;
+
+    {
+      const a = node(bothTree, "A");
+      const b = node(bothTree, "B");
+      const d = node(bothTree, "D");
+      const ops: [string, Record<string, unknown>][] = [
+        ["add_mindmap_sibling", { op: "add_mindmap_sibling", elementId: a.id, text: "A2" }],
+        ["move_mindmap_node", { op: "move_mindmap_node", elementId: a.id, parentId: b.id }],
+        ["delete_elements", { op: "delete_elements", elementIds: [a.id] }],
+      ];
+      for (const [label, op] of ops) {
+        // ロックなしなら成功する。
+        const ok = applyWhiteboardEdits(structuredClone(bothTree), [op], seq("bu")).data;
+        expect(byId(ok, d.id), `unlocked ${label}`).toBeTruthy();
+
+        const lockedBoard = structuredClone(bothTree);
+        byId(lockedBoard, d.id).locked = true;
+        expect(() => applyWhiteboardEdits(lockedBoard, [op], seq("bl")), `locked D ${label}`)
+          .toThrow(new RegExp(`locked topic ${JSON.stringify(d.id)}`));
+      }
+    }
+
+    // 3. ロック済みエッジの customData（stale な tree）や startBinding / endBinding を書き換える場合も拒否する。
+    {
+      const a = node(bothTree, "A");
+      const d = node(bothTree, "D");
+      const staleTreeBoard = structuredClone(bothTree);
+      const edgeD = edgeTo(staleTreeBoard, d.id);
+      edgeD.locked = true;
+      (edgeD.customData as { notefableMindmap: { tree: string } }).notefableMindmap.tree = "stale_tree";
+      expect(() => applyWhiteboardEdits(staleTreeBoard, [{ op: "add_mindmap_sibling", elementId: a.id, text: "A2" }], seq("et")))
+        .toThrow(new RegExp(`locked element ${JSON.stringify(edgeD.id)}`));
+
+      const staleBindBoard = structuredClone(bothTree);
+      const edgeD2 = edgeTo(staleBindBoard, d.id);
+      edgeD2.locked = true;
+      edgeD2.startBinding = { elementId: "wrong_parent", fixedPoint: [0, 0.5], mode: "orbit" };
+      expect(() => applyWhiteboardEdits(staleBindBoard, [{ op: "add_mindmap_sibling", elementId: a.id, text: "A2" }], seq("eb")))
+        .toThrow(new RegExp(`locked element ${JSON.stringify(edgeD2.id)}`));
+    }
+
+    // 4. ロック済み節の frameId が根の枠とずれていて relayout が書き換えようとする場合も拒否する。
+    {
+      const framed = applyWhiteboardEdits(structuredClone(bothTree), [
+        { op: "add_frame", text: "Map", elementIds: nodes(bothTree).map((el) => el.id) },
+      ], seq("mf")).data;
+      const a = node(framed, "A");
+      const d = node(framed, "D");
+      const lockedFrameMismatch = structuredClone(framed);
+      const lockedA = byId(lockedFrameMismatch, a.id);
+      lockedA.locked = true;
+      lockedA.frameId = null;
+      expect(() => applyWhiteboardEdits(lockedFrameMismatch, [{ op: "add_mindmap_child", elementId: d.id, text: "D1" }], seq("mfl")))
+        .toThrow(new RegExp(`locked topic ${JSON.stringify(a.id)}`));
+    }
+
+    // 5. ロック済み節・エッジの保存項目（位置・order・customData・version すべて）が一切変わらない編集は通る。
+    {
+      const board = structuredClone(bothTree);
+      const a = byId(board, node(board, "A").id);
+      const edgeA = edgeTo(board, a.id);
+      const d = byId(board, node(board, "D").id);
+      const c1 = byId(board, node(board, "C1").id);
+      a.locked = true;
+      edgeA.locked = true;
+      const beforeA = structuredClone(a);
+      const beforeEdgeA = structuredClone(edgeA);
+
+      for (const [label, op] of [
+        ["add sibling after locked", { op: "add_mindmap_sibling", elementId: d.id, text: "E" }],
+        ["add child on other side", { op: "add_mindmap_child", elementId: d.id, text: "D1" }],
+        ["edit text on other side", { op: "update_element", elementId: c1.id, text: "C1-new" }],
+        ["delete leaf on other side", { op: "delete_elements", elementIds: [c1.id] }],
+      ] as [string, Record<string, unknown>][]) {
+        const out = applyWhiteboardEdits(structuredClone(board), [op], seq("ok")).data;
+        expect(byId(out, a.id), `${label}: locked A`).toEqual(beforeA);
+        expect(byId(out, edgeA.id), `${label}: locked edgeA`).toEqual(beforeEdgeA);
+      }
+    }
+
+    // 6. 畳まれたロック済み節（預かり分が空でも）を展開して customData を書き換える操作は拒否する。
+    {
+      const board = structuredClone(bothTree);
+      const a = byId(board, node(board, "A").id);
+      a.locked = true;
+      (a.customData as { notefableMindmap: Record<string, unknown> }).notefableMindmap.collapsed = true;
+      (a.customData as { notefableMindmap: Record<string, unknown> }).notefableMindmap.stash = [];
+      expect(() => applyWhiteboardEdits(board, [{ op: "add_mindmap_child", elementId: a.id, text: "Child" }], seq("ce")))
+        .toThrow(new RegExp(`locked topic ${JSON.stringify(a.id)}`));
+    }
+  });
 });

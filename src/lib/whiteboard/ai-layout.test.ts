@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ensureTextMetrics, FREE_TEXT_MAX_WIDTH } from "@/lib/whiteboard/ai-label";
 import { applyWhiteboardEdits, buildStructuredWhiteboard, elementBounds, WhiteboardEditError } from "@/lib/whiteboard/ai-edit";
 import { buildScopeIndex, buildUnitIndex, clusterBoxes, LayoutSession } from "@/lib/whiteboard/ai-layout";
+import * as aiLayoutModule from "@/lib/whiteboard/ai-layout";
 import { diagramToWhiteboard } from "@/lib/whiteboard/diagram";
 import type { StoredWhiteboard, WhiteboardElement } from "@/lib/whiteboard/scene";
 import { withServerDom } from "@/lib/whiteboard/server-dom";
@@ -825,6 +826,140 @@ describe("AI whiteboard layout: rigid units", () => {
     expect(calls).toBeLessThan(n * 5);
   });
 
+  it("avoids quadratic work on wide-plus-small, multi-scale huge-coordinate, and non-crossing H+V shapes", () => {
+    // 時間ではなく仕事量（linked 呼び出し回数と内部探索回数）を縮小サイズ n と倍の 2n で測り、2 次増加しないことを確かめる。
+    const clusterChecks = () => {
+      const fn = (aiLayoutModule as { __clusterChecksForTest?: () => number }).__clusterChecksForTest;
+      return typeof fn === "function" ? fn() : null;
+    };
+
+    // 1. ログ F4 の形：小箱 n 個 + 離れた横長の箱 n 個（reach 80 / 24 の両方）。2 次なら 2n で 4 倍かつ数十万回になる。
+    for (const [reach, inclusive, step, wideY] of [[80, true, 82, 170], [24, false, 26, 200]] as const) {
+      const run = (n: number) => {
+        const boxes: Box[] = [
+          ...Array.from({ length: n }, (_, i) => ({ x: i * step, y: 0, width: 1, height: 1 })),
+          ...Array.from({ length: n }, () => ({ x: 0, y: wideY, width: n * step + 200, height: 1 })),
+        ];
+        const res = clusterCounting(boxes, reach, near(reach, inclusive));
+        return { ...res, checks: clusterChecks() };
+      };
+      const small = run(400);
+      const large = run(800);
+      expect(small.groups, `F4 reach=${reach} n=400`).toHaveLength(401);
+      expect(large.groups, `F4 reach=${reach} n=800`).toHaveLength(801);
+      expect(small.calls, `F4 reach=${reach} n=400 calls`).toBeLessThan(400 * 4);
+      expect(large.calls, `F4 reach=${reach} n=800 calls`).toBeLessThan(800 * 4);
+      expect(large.calls / Math.max(1, small.calls), `F4 reach=${reach} ratio`).toBeLessThan(2.5);
+      if (small.checks !== null && large.checks !== null) {
+        expect(large.checks, `F4 reach=${reach} checks`).toBeLessThan(800 * 80);
+        expect(large.checks / Math.max(1, small.checks), `F4 reach=${reach} checks ratio`).toBeLessThan(2.6);
+      }
+    }
+
+    // 2. ログ F3 の多段スケール（通常 n 個 + 幅 256 * 4^k の横長 240 個）：旧格子では copies 展開と走査で O(n * levels) になった。
+    for (const [reach, inclusive] of [[80, true], [24, false]] as const) {
+      const run = (n: number) => {
+        const boxes: Box[] = [
+          ...Array.from({ length: n }, (_, i) => ({ x: i * 100, y: 0, width: 1, height: 1 })),
+          ...Array.from({ length: 240 }, (_, k) => ({ x: 0, y: 170, width: 256 * 4 ** k, height: 1 })),
+        ];
+        const res = clusterCounting(boxes, reach, near(reach, inclusive));
+        return { ...res, checks: clusterChecks() };
+      };
+      const small = run(400);
+      const large = run(800);
+      expect(small.groups, `F3-wide reach=${reach} n=400`).toHaveLength(401);
+      expect(large.groups, `F3-wide reach=${reach} n=800`).toHaveLength(801);
+      expect(small.calls, `F3-wide reach=${reach} n=400 calls`).toBeLessThan((400 + 240) * 4);
+      expect(large.calls, `F3-wide reach=${reach} n=800 calls`).toBeLessThan((800 + 240) * 4);
+      if (small.checks !== null && large.checks !== null) {
+        expect(large.checks, `F3-wide reach=${reach} checks`).toBeLessThan((800 + 240) * 60);
+      }
+    }
+
+    // 3. ログ F3 の巨大座標（通常 n 個 + 2^61 * 4^k を 480 個）と、交わらない横長 + 縦長（n + n 個）。
+    {
+      const runHuge = (n: number) => {
+        const boxes: Box[] = [
+          ...Array.from({ length: n }, (_, i) => ({ x: i * 100, y: 0, width: 1, height: 1 })),
+          ...Array.from({ length: 480 }, (_, k) => ({ x: 2 ** 61 * 4 ** k, y: 0, width: 1, height: 1 })),
+        ];
+        const res = clusterCounting(boxes, 80, near(80, true));
+        return { ...res, checks: clusterChecks() };
+      };
+      const s = runHuge(400);
+      const l = runHuge(800);
+      expect(s.groups).toHaveLength(880);
+      expect(l.groups).toHaveLength(1280);
+      expect(s.calls).toBe(0);
+      expect(l.calls).toBe(0);
+      if (l.checks !== null) expect(l.checks).toBe(0);
+
+      const nonCross = (n: number) => {
+        const boxes: Box[] = [
+          ...Array.from({ length: n }, (_, i) => ({ x: 0, y: i * 100, width: 1_000_000, height: 1 })),
+          ...Array.from({ length: n }, (_, i) => ({ x: i * 100, y: n * 100 + 1000, width: 1, height: 1_000_000 })),
+        ];
+        const res = clusterCounting(boxes, 24, near(24));
+        return { ...res, checks: clusterChecks() };
+      };
+      const nc = nonCross(800);
+      expect(nc.groups).toHaveLength(1600);
+      expect(nc.calls).toBe(0);
+      if (nc.checks !== null) expect(nc.checks).toBe(0);
+    }
+  });
+
+  it("clusters the full-size F3, F4, boundary-gap, and overlapping-image board inputs accurately", () => {
+    // 1. ログ F3 フルサイズ（18,000 通常 + 480 巨大座標）。
+    const f3Els = [
+      ...Array.from({ length: 18_000 }, (_, i) => ({
+        id: `s${i}`, type: "freedraw", x: i * 100, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], frameId: null,
+      }) as WhiteboardElement),
+      ...Array.from({ length: 480 }, (_, k) => ({
+        id: `h${k}`, type: "freedraw", x: 2 ** 61 * 4 ** k, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], frameId: null,
+      }) as WhiteboardElement),
+    ];
+    expect(clusterBoxes(f3Els, elementBounds, 80, (a, b) => near(80, true)(elementBounds(a), elementBounds(b)))).toHaveLength(18_480);
+    expect(buildUnitIndex(f3Els).units.size).toBe(18_480);
+
+    // 2. ログ F4 フルサイズ（9,000 小 + 9,000 横長、reach 80 / 24 と buildUnitIndex）。
+    const f4Boxes80: Box[] = [
+      ...Array.from({ length: 9_000 }, (_, i) => ({ x: i * 82, y: 0, width: 1, height: 1 })),
+      ...Array.from({ length: 9_000 }, () => ({ x: 0, y: 170, width: 740_000, height: 1 })),
+    ];
+    expect(clusterBoxes(f4Boxes80, (b) => b, 80, near(80, true))).toHaveLength(9_001);
+
+    const f4Els24 = [
+      ...Array.from({ length: 9_000 }, (_, i) => ({
+        id: `s${i}`, type: "freedraw", x: i * 26, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], frameId: null,
+      }) as WhiteboardElement),
+      ...Array.from({ length: 9_000 }, (_, i) => ({
+        id: `w${i}`, type: "freedraw", x: 0, y: 200, width: 240_000, height: 1, points: [[0, 0], [240_000, 1]], frameId: null,
+      }) as WhiteboardElement),
+    ];
+    expect(buildUnitIndex(f4Els24).units.size).toBe(9_001);
+
+    // 3. ちょうど SKETCH_GAP（24px）離れた境界（厳密不等号でつながらない）と、重なる画像多数 + 離れた手書き。
+    const boundaryEls = [
+      ...Array.from({ length: 4_000 }, (_, i) => ({
+        id: `b${i}`, type: "freedraw", x: i * 26, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], frameId: null,
+      }) as WhiteboardElement),
+      ...Array.from({ length: 4_000 }, (_, i) => ({
+        id: `bw${i}`, type: "freedraw", x: 0, y: 25, width: 120_000, height: 1, points: [[0, 0], [120_000, 1]], frameId: null,
+      }) as WhiteboardElement),
+    ];
+    expect(buildUnitIndex(boundaryEls).units.size).toBe(4_001);
+
+    const manyImages = [
+      ...Array.from({ length: 5_000 }, (_, i) => ({
+        id: `img${i}`, type: "image", x: 0, y: 0, width: 100, height: 100, frameId: null,
+      }) as WhiteboardElement),
+      { id: "far_s", type: "freedraw", x: 1000, y: 1000, width: 10, height: 10, points: [[0, 0], [10, 10]], frameId: null } as WhiteboardElement,
+    ];
+    expect(buildUnitIndex(manyImages).units.size).toBe(5_001);
+  });
+
   it("moves a frame with the labels of its members, and a stale label only with its own shape", () => {
     const scene = () => ({
       type: "excalidraw", version: 2, appState: {}, files: {},
@@ -1306,6 +1441,103 @@ describe("AI whiteboard layout: fitting frames", () => {
       expect(byId(out, "g3").frameId ?? null).toBeNull();
       expect(byId(out, "f1")).toEqual(beforeFrame);
       expectMembersInside(out);
+    }
+
+    // 5. alignFrameIds：本体は鍵付き枠に収まるが結合文字がはみ出す仲間（別枠編集 / 同枠編集の両方）を引き込まない。
+    {
+      const withF2: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "f2", type: "frame", name: "F2", locked: false, x: 500, y: 0, width: 200, height: 200 },
+          { id: "g1", type: "rectangle", frameId: "f2", groupIds: ["grp"], x: 540, y: 60, width: 80, height: 50, boundElements: [{ id: "gt1", type: "text" }] },
+          { id: "gt1", type: "text", frameId: "f2", containerId: "g1", groupIds: ["grp"], x: 550, y: 73, width: 60, height: 24, text: "A", originalText: "A", fontSize: 20 },
+          { id: "g2", type: "rectangle", frameId: "f1", groupIds: ["grp"], x: 40, y: 60, width: 80, height: 50 },
+          { id: "g3", type: "rectangle", frameId: "f1", groupIds: ["grp"], x: 150, y: 60, width: 80, height: 50 },
+          { id: "g4", type: "rectangle", frameId: null, groupIds: ["grp"], x: 310, y: 60, width: 80, height: 50, boundElements: [{ id: "gt4", type: "text" }] },
+          { id: "gt4", type: "text", frameId: null, containerId: "g4", groupIds: ["grp"], x: 310, y: 73, width: 150, height: 24, text: "overflows", originalText: "overflows", fontSize: 20 },
+        ] as WhiteboardElement[],
+      };
+      const beforeF1 = structuredClone(byId(withF2, "f1"));
+      const out1 = applyWhiteboardEdits(structuredClone(withF2), [{ op: "update_element", elementId: "g1", text: "B" }], seq("lk5a")).data;
+      expect(byId(out1, "g4").frameId ?? null).toBeNull();
+      expect(byId(out1, "gt4").frameId ?? null).toBeNull();
+      expect(byId(out1, "f1")).toEqual(beforeF1);
+      expectMembersInside(out1);
+
+      // f1 がロックでなければ、alignFrameIds が noteBefore で f1 を fit 対象に入れ、gt4 を含むよう f1 が広がる。
+      const unlockedF1 = structuredClone(withF2);
+      byId(unlockedF1, "f1").locked = false;
+      const outUnlocked = applyWhiteboardEdits(unlockedF1, [{ op: "update_element", elementId: "g1", text: "B" }], seq("lk5u")).data;
+      expect(byId(outUnlocked, "g4").frameId).toBe("f1");
+      expect(byId(outUnlocked, "gt4").frameId).toBe("f1");
+      expectMembersInside(outUnlocked);
+
+      // f2 なしで f1 内の g1 をそのまま編集しても、g4+gt4 を引き込んで fitFrame が誤拒否しない。
+      const insideF1: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "g1", type: "rectangle", frameId: "f1", groupIds: ["grp"], x: 40, y: 60, width: 80, height: 50, boundElements: [{ id: "gt1", type: "text" }] },
+          { id: "gt1", type: "text", frameId: "f1", containerId: "g1", groupIds: ["grp"], x: 50, y: 73, width: 60, height: 24, text: "A", originalText: "A", fontSize: 20 },
+          { id: "g2", type: "rectangle", frameId: "f1", groupIds: ["grp"], x: 150, y: 60, width: 80, height: 50 },
+          { id: "g4", type: "rectangle", frameId: null, groupIds: ["grp"], x: 310, y: 60, width: 80, height: 50, boundElements: [{ id: "gt4", type: "text" }] },
+          { id: "gt4", type: "text", frameId: null, containerId: "g4", groupIds: ["grp"], x: 310, y: 73, width: 150, height: 24, text: "overflows", originalText: "overflows", fontSize: 20 },
+        ] as WhiteboardElement[],
+      };
+      const out2 = applyWhiteboardEdits(insideF1, [{ op: "update_element", elementId: "g1", text: "B" }], seq("lk5b")).data;
+      expect(byId(out2, "g4").frameId ?? null).toBeNull();
+      expect(byId(out2, "gt4").frameId ?? null).toBeNull();
+      expect(byId(out2, "f1")).toEqual(beforeF1);
+      expectMembersInside(out2);
+    }
+
+    // 6. alignFrameIds：鍵付き結合文字を持つグループ仲間は、鍵付き枠に収まっていても鍵付き枠へ出し入れしない。
+    {
+      const board: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "g1", type: "rectangle", frameId: "f1", groupIds: ["grp"], x: 40, y: 60, width: 80, height: 50, boundElements: [{ id: "gt1", type: "text" }] },
+          { id: "gt1", type: "text", frameId: "f1", containerId: "g1", groupIds: ["grp"], x: 50, y: 73, width: 60, height: 24, text: "A", originalText: "A", fontSize: 20 },
+          { id: "g2", type: "rectangle", frameId: "f1", groupIds: ["grp"], x: 150, y: 60, width: 80, height: 50 },
+          { id: "g4", type: "rectangle", frameId: null, groupIds: ["grp"], x: 260, y: 60, width: 80, height: 50, boundElements: [{ id: "gt4", type: "text" }] },
+          { id: "gt4", type: "text", frameId: null, containerId: "g4", locked: true, groupIds: ["grp"], x: 270, y: 73, width: 60, height: 24, text: "Keep", originalText: "Keep", fontSize: 20 },
+        ] as WhiteboardElement[],
+      };
+      const beforeGt4 = structuredClone(byId(board, "gt4"));
+      const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "g1", text: "B" }], seq("lk6")).data;
+      expect(byId(out, "g4").frameId ?? null).toBeNull();
+      expect(byId(out, "gt4")).toEqual(beforeGt4);
+
+      // 逆に鍵付き結合文字ごと鍵付き枠に収まっている要素も、外が多数派のときに鍵付き枠から抜かない。
+      const leaveBoard: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "g1", type: "rectangle", frameId: null, groupIds: ["grp"], x: 500, y: 60, width: 80, height: 50, boundElements: [{ id: "gt1", type: "text" }] },
+          { id: "gt1", type: "text", frameId: null, containerId: "g1", groupIds: ["grp"], x: 510, y: 73, width: 60, height: 24, text: "A", originalText: "A", fontSize: 20 },
+          { id: "g2", type: "rectangle", frameId: null, groupIds: ["grp"], x: 620, y: 60, width: 80, height: 50 },
+          { id: "g4", type: "rectangle", frameId: "f1", groupIds: ["grp"], x: 350, y: 60, width: 80, height: 50, boundElements: [{ id: "gt4", type: "text" }] },
+          { id: "gt4", type: "text", frameId: "f1", containerId: "g4", locked: true, groupIds: ["grp"], x: 360, y: 73, width: 60, height: 24, text: "Stay", originalText: "Stay", fontSize: 20 },
+        ] as WhiteboardElement[],
+      };
+      const beforeStay = structuredClone(byId(leaveBoard, "gt4"));
+      const outLeave = applyWhiteboardEdits(leaveBoard, [{ op: "update_element", elementId: "g1", text: "B" }], seq("lk6b")).data;
+      expect(byId(outLeave, "g4").frameId).toBe("f1");
+      expect(byId(outLeave, "gt4")).toEqual(beforeStay);
+    }
+
+    // 7. 鍵付き枠に本体だけ前から入っていて、はみ出た結合文字（または矢印ラベル）が frameId: null のとき、鍵付き枠へ引き込まない。
+    {
+      const board: StoredWhiteboard = {
+        elements: [
+          { id: "f1", type: "frame", name: "F1", locked: true, x: 0, y: 0, width: 400, height: 200 },
+          { id: "s1", type: "rectangle", frameId: "f1", x: 40, y: 60, width: 100, height: 60, boundElements: [{ id: "st1", type: "text" }, { id: "ar1", type: "arrow" }] },
+          { id: "st1", type: "text", frameId: "f1", containerId: "s1", x: 50, y: 78, width: 80, height: 24, text: "A", originalText: "A", fontSize: 20 },
+          { id: "s2", type: "rectangle", frameId: "f1", x: 260, y: 60, width: 100, height: 60, boundElements: [{ id: "ar1", type: "arrow" }] },
+          { id: "ar1", type: "arrow", frameId: "f1", x: 140, y: 90, width: 120, height: 0, points: [[0, 0], [120, 0]], startBinding: { elementId: "s1" }, endBinding: { elementId: "s2" }, boundElements: [{ id: "al1", type: "text" }] },
+          { id: "al1", type: "text", frameId: null, containerId: "ar1", x: 180, y: -40, width: 40, height: 20, text: "outside", originalText: "outside", fontSize: 16 },
+        ] as WhiteboardElement[],
+      };
+      const out = applyWhiteboardEdits(board, [{ op: "update_element", elementId: "s1", text: "B" }], seq("lk7")).data;
+      expect(byId(out, "al1").frameId ?? null).toBeNull();
     }
   });
 });

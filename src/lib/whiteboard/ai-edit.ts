@@ -24,6 +24,7 @@ import {
   getElementLabel,
   inferFlow,
   intersects,
+  isArrowBindableElement,
   isBoundText,
   layoutBoxes,
   LayoutSession,
@@ -56,7 +57,7 @@ import {
   type SceneTree,
 } from "@/lib/whiteboard/mindmap/editing";
 import { mindmapNodeBox } from "@/lib/whiteboard/mindmap/layout";
-import { MAX_MINDMAP_DEPTH, MAX_MINDMAP_NODES, MAX_MINDMAP_TEXT, mindmapDataOf } from "@/lib/whiteboard/mindmap/model";
+import { MAX_MINDMAP_DEPTH, MAX_MINDMAP_NODES, MAX_MINDMAP_TEXT, mindmapDataOf, type StashedElement } from "@/lib/whiteboard/mindmap/model";
 import { sceneToStored, storedSize, storedToScene, type StoredWhiteboard, type WhiteboardElement } from "@/lib/whiteboard/scene";
 import { withServerDom } from "@/lib/whiteboard/server-dom";
 import { estimateLineWidth, wrapText } from "@/lib/whiteboard/text-measure";
@@ -84,8 +85,6 @@ const BLOCK_GAP = 48;
 const INLINE_DATA = /^\s*data:/i;
 const FILE_URL = /^\s*\/api\/pages\/files\?/i;
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-// 思考マップの置き直しで、鍵の掛かった要素について変わってはいけない値（位置・大きさ・線の形）。
-const LOCKED_GEOMETRY = ["x", "y", "width", "height", "angle", "points"] as const;
 
 // エラーの文に入れる、モデルが渡した値（ID・ref・種類・色など。白板の ID を写したものもある）。ID と同じ JSON の文字列にする
 // （quoteId。引用符・改行・行区切りで文の形を崩させない）。文字列でない値は文字列にしてから（無ければ空）。
@@ -303,8 +302,75 @@ function convertSkeletons(skeletons: readonly Record<string, unknown>[]): Whiteb
 
 function removeBoundRefs(el: WhiteboardElement, removedIds: ReadonlySet<string>) {
   if (!Array.isArray(el.boundElements)) return;
-  const filtered = (el.boundElements as { id: string; type: string }[]).filter((item) => item && !removedIds.has(item.id));
+  if (el.locked === true && !isArrowBindableElement(el)) return;
+  const existing = el.boundElements as { id: string; type: string }[];
+  const filtered = existing.filter((item) => {
+    if (!item || !removedIds.has(item.id)) return true;
+    // 鍵の掛かった要素で外せるのは矢印の逆参照だけ。
+    if (el.locked === true && item.type !== "arrow") return true;
+    return false;
+  });
+  if (filtered.length === existing.length) return;
   el.boundElements = filtered.length ? filtered : null;
+}
+
+// 保存される値どうしの深い一致（JSON で消える undefined の項目やキーの順は無視する）。
+function storedEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a === "number" && typeof b === "number") return Number.isNaN(a) && Number.isNaN(b);
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!storedEqual(a[i], b[i])) return false;
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+  const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(objB, key) || objB[key] === undefined) return false;
+    if (!storedEqual(objA[key], objB[key])) return false;
+  }
+  return true;
+}
+
+// 鍵の掛かった要素の boundElements の変更が、矢印を結び付けられる種類での「矢印の逆参照だけの追加・削除」か確かめる。
+function isAllowedLockedBoundElementsChange(el: WhiteboardElement, nextValue: unknown): boolean {
+  if (!isArrowBindableElement(el)) return false;
+  if (nextValue !== null && nextValue !== undefined && !Array.isArray(nextValue)) return false;
+  const refsOf = (raw: unknown): { id: string; type: string }[] =>
+    Array.isArray(raw) ? (raw as { id: string; type: string }[]).filter((item) => item && typeof item.id === "string" && typeof item.type === "string") : [];
+  const prevRefs = refsOf(el.boundElements);
+  const nextRefs = refsOf(nextValue);
+  if (Array.isArray(nextValue) && nextRefs.length !== nextValue.length) return false;
+  const prevOther = prevRefs.filter((ref) => ref.type !== "arrow");
+  const nextOther = nextRefs.filter((ref) => ref.type !== "arrow");
+  return storedEqual(prevOther, nextOther);
+}
+
+// 預かり分（入れ子も含む）の中に鍵の掛かった要素があれば、最初の 1 つを返す。
+function findLockedInStash(items: readonly StashedElement[] | undefined): StashedElement | null {
+  if (!items?.length) return null;
+  for (const item of items) {
+    if (item.locked === true) return item;
+    const data = mindmapDataOf(item.customData);
+    if (data?.role === "node" && data.stash?.length) {
+      const nested = findLockedInStash(data.stash);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function collectStashedPool(items: readonly StashedElement[] | undefined, out: SceneElement[]) {
+  if (!items?.length) return;
+  for (const item of items) {
+    out.push(item as unknown as SceneElement);
+    const data = mindmapDataOf(item.customData);
+    if (data?.role === "node" && data.stash?.length) collectStashedPool(data.stash, out);
+  }
 }
 
 const TEXT_CONTAINER_TYPES = new Set(["rectangle", "ellipse", "diamond", "stickynote", "arrow"]);
@@ -738,9 +804,23 @@ export type WhiteboardEditResult = {
 };
 
 function applyMindmapChangeToArray(elements: WhiteboardElement[], change: MindmapChange): WhiteboardElement[] {
+  const lockedRestored = findLockedInStash(change.restored);
+  if (lockedRestored) {
+    throw new WhiteboardEditError(`Mind-map edit would restore locked element ${quoteId(lockedRestored.id)}. Unlock it first.`);
+  }
   const next = elements.map((el) => {
     const patch = change.patches.get(el.id);
-    return patch ? { ...el, ...patch } : el;
+    if (!patch) return el;
+    if (el.locked === true) {
+      const changed = Object.entries(patch).filter(([key, val]) => !storedEqual(el[key], val));
+      if (!changed.length) return el;
+      const disallowed = changed.filter(([key, val]) => !(key === "boundElements" && isAllowedLockedBoundElementsChange(el, val)));
+      if (disallowed.length) {
+        throw new WhiteboardEditError(`Mind-map edit would modify locked element ${quoteId(el.id)}. Unlock it first.`);
+      }
+      return { ...el, ...Object.fromEntries(changed) };
+    }
+    return { ...el, ...patch };
   });
   if (change.added.length) {
     const created = convertSkeletons(change.added as Record<string, unknown>[]);
@@ -999,66 +1079,83 @@ function applyWhiteboardEditsAt(
   };
   // 思考マップの差分を当て、触れた木と roots の木を置き直し、線を節に結び付ける（エディターと同じ composeMindmapScene）。
   // 位置の変わる要素は前の箱を覚え（noteBefore）、新しい要素（足した節・線、畳みから戻した要素）は作ったものとして記録する。
-  // 置き直しで鍵の掛かった要素（節・節の文字・線、畳みから戻す要素も）を動かす・大きさを変える・消す・展開するときは断る（by は「Operation #n (op)」、最後の置き直しは null）。
+  // 鍵の掛かった要素（節・節の文字・線・枝ラベル、畳みから戻す要素も）について、矢印の逆参照（boundElements）以外の
+  // 保存項目（位置・大きさ・文字・customData の order/tree/collapsed・startBinding/endBinding・frameId・削除など）が
+  // 1 つでも変わるときは断る（同じ値の書き戻しは無視し、版番号も上げない）。by は「Operation #n (op)」、最後の置き直しは null。
   const composeMindmap = (change: MindmapChange, roots: Iterable<string>, by: string | null = null) => {
     const liveIds = new Set(elements.filter((el) => el.isDeleted !== true).map((el) => el.id));
+    const lockedBefore = new Map(elements.filter((el) => el.isDeleted !== true && el.locked === true).map((el) => [el.id, el]));
     const restoredIds = new Set(change.restored.map((item) => item.id));
-    let lockedMoved: SceneElement | null = null;
-    const nodeMarkOf = (customData: unknown) => {
-      const data = mindmapDataOf(customData);
-      return data?.role === "node" ? data : null;
-    };
-    const composed = composeMindmapScene(elements as unknown as SceneElement[], change, roots, {
-      update: (el, values) => {
-        if (liveIds.has(el.id)) session.noteBefore(el as unknown as WhiteboardElement);
-        if (el.locked === true && (liveIds.has(el.id) || restoredIds.has(el.id))) {
-          const wasCollapsed = nodeMarkOf(el.customData)?.collapsed === true;
-          const uncollapsed = wasCollapsed && "customData" in values && nodeMarkOf(values.customData)?.collapsed !== true;
-          if (!lockedMoved && (
-            values.isDeleted === true
-            || uncollapsed
-            || LOCKED_GEOMETRY.some((key) => key in values && JSON.stringify(values[key]) !== JSON.stringify(el[key]))
-          )) lockedMoved = el;
-          // 鍵の掛かった思考マップ要素の枠の所属は書き換えない。
-          if ("frameId" in values) {
-            const { frameId: _ignored, ...rest } = values;
-            void _ignored;
-            if (!Object.keys(rest).length) return el;
-            return { ...el, ...rest, version: num(el.version, 1) + 1 };
+    let lockedViolation: SceneElement | null = findLockedInStash(change.restored) as unknown as SceneElement | null;
+    const composed = lockedViolation
+      ? null
+      : composeMindmapScene(elements as unknown as SceneElement[], change, roots, {
+        update: (el, values) => {
+          if (el.locked === true && (liveIds.has(el.id) || restoredIds.has(el.id))) {
+            const changed = Object.entries(values).filter(([key, val]) => !storedEqual(el[key], val));
+            if (!changed.length) return el;
+            const disallowed = changed.filter(([key, val]) => !(key === "boundElements" && isAllowedLockedBoundElementsChange(el as unknown as WhiteboardElement, val)));
+            if (disallowed.length) {
+              if (!lockedViolation) lockedViolation = el;
+              return el;
+            }
+            if (liveIds.has(el.id)) session.noteBefore(el as unknown as WhiteboardElement);
+            return { ...el, ...Object.fromEntries(changed), version: num(el.version, 1) + 1 };
           }
+          if (liveIds.has(el.id)) session.noteBefore(el as unknown as WhiteboardElement);
+          return { ...el, ...values, version: num(el.version, 1) + 1 };
+        },
+        // 線の下書きの start / end は、同じ下書きの中の図形にしか結び付かない（親の節は白板にある）。結び付きは置き直しが付ける。
+        create: (skeletons) => convertSkeletons(skeletons.map((skeleton) => {
+          const { start: _start, end: _end, ...rest } = skeleton;
+          void _start; void _end;
+          return rest;
+        })) as unknown as SceneElement[],
+      });
+    if (!lockedViolation && composed) {
+      const afterById = new Map(composed.elements.filter((el) => el.isDeleted !== true).map((el) => [el.id, el]));
+      for (const [id, beforeEl] of lockedBefore) {
+        const afterEl = afterById.get(id);
+        if (!afterEl) {
+          lockedViolation = beforeEl as unknown as SceneElement;
+          break;
         }
-        return { ...el, ...values, version: num(el.version, 1) + 1 };
-      },
-      // 線の下書きの start / end は、同じ下書きの中の図形にしか結び付かない（親の節は白板にある）。結び付きは置き直しが付ける。
-      create: (skeletons) => convertSkeletons(skeletons.map((skeleton) => {
-        const { start: _start, end: _end, ...rest } = skeleton;
-        void _start; void _end;
-        return rest;
-      })) as unknown as SceneElement[],
-    });
-    if (!lockedMoved) {
-      // 畳んだ節の預かり分に鍵の掛かった要素があるときは、展開して白板に戻さない（lockedInBranch とそろえる）。
-      for (const item of change.restored) {
-        if (item.locked === true) { lockedMoved = item as unknown as SceneElement; break; }
-        const nested = (nodeMarkOf(item.customData)?.stash ?? []).find((stashed) => stashed.locked === true);
-        if (nested) { lockedMoved = nested as unknown as SceneElement; break; }
+        if (storedEqual(beforeEl.boundElements, afterEl.boundElements)) continue;
+        // 新しく付いた矢印の逆参照は、鍵の掛かっていない生きている矢印がこの要素へ結び付いているときだけ許す。
+        const beforeArrows = new Set(
+          (Array.isArray(beforeEl.boundElements) ? (beforeEl.boundElements as { id: string; type: string }[]) : [])
+            .filter((ref) => ref && ref.type === "arrow")
+            .map((ref) => ref.id),
+        );
+        const afterArrows = (Array.isArray(afterEl.boundElements) ? (afterEl.boundElements as { id: string; type: string }[]) : [])
+          .filter((ref) => ref && ref.type === "arrow")
+          .map((ref) => ref.id);
+        const badRef = afterArrows.some((arrowId) => {
+          if (beforeArrows.has(arrowId)) return false;
+          const arrow = afterById.get(arrowId);
+          return !arrow || arrow.type !== "arrow" || arrow.locked === true
+            || (bindingId(arrow.startBinding) !== id && bindingId(arrow.endBinding) !== id);
+        });
+        if (badRef) {
+          lockedViolation = beforeEl as unknown as SceneElement;
+          break;
+        }
       }
     }
-    if (lockedMoved) {
+    if (lockedViolation) {
       // 節の文字・線は、その節（線なら子の節）で指す。畳みから戻す要素の入れ物も探す。
-      const moved = lockedMoved as SceneElement;
-      const pool: readonly SceneElement[] = [
+      const moved = lockedViolation as SceneElement;
+      const pool: SceneElement[] = [
         ...(composed ? composed.elements : (elements as unknown as readonly SceneElement[])),
-        ...(change.restored as unknown as readonly SceneElement[]),
-        ...change.restored.flatMap((item) => (nodeMarkOf(item.customData)?.stash ?? []) as unknown as SceneElement[]),
       ];
+      collectStashedPool(change.restored, pool);
       const owner = isBoundText(moved as unknown as WhiteboardElement)
         ? pool.find((el) => el.id === moved.containerId) ?? moved
         : moved;
       const data = mindmapDataOf(owner.customData);
       const topic = data?.role === "edge" ? data.child : owner.id;
       const detail = moved.id === topic ? "(or that topic's text or connector)" : `(locked element ${quoteId(moved.id)})`;
-      throw new WhiteboardEditError(`${by ? `${by}: this` : "This"} edit re-lays out mind map ${quoteId(data?.tree ?? topic)}, which would move its locked topic ${quoteId(topic)} ${detail}. Unlock it first, or leave that mind map as it is.`);
+      throw new WhiteboardEditError(`${by ? `${by}: this` : "This"} edit updates mind map ${quoteId(data?.tree ?? topic)}, which would modify its locked topic ${quoteId(topic)} ${detail}. Unlock it first, or leave that mind map as it is.`);
     }
     if (!composed) return;
     elements = composed.elements as unknown as WhiteboardElement[];
@@ -1108,7 +1205,7 @@ function applyWhiteboardEditsAt(
     while (stack.length) {
       const current = stack.pop()!;
       owner.set(current.id, current.id);
-      const stashed = (current.data.stash ?? []).find((el) => el.locked === true);
+      const stashed = findLockedInStash(current.data.stash);
       if (stashed) return { topicId: current.id, elementId: stashed.id };
       stack.push(...current.children);
     }
@@ -1377,8 +1474,14 @@ function applyWhiteboardEditsAt(
       const toEl = resolveContainer(op.toId.trim());
       if (!fromEl) throw notFound(i, "connect", "source element", op.fromId);
       if (!toEl) throw notFound(i, "connect", "target element", op.toId);
-      if (fromEl.type === "frame" || toEl.type === "frame") {
-        throw new WhiteboardEditError(`Operation #${i + 1} (connect): cannot connect a frame directly; connect elements instead.`);
+      for (const end of [fromEl, toEl]) {
+        if (end.type === "frame") {
+          throw new WhiteboardEditError(`Operation #${i + 1} (connect): cannot connect frame ${quoteId(end.id)} directly; connect elements instead.`);
+        }
+        if (!isArrowBindableElement(end)) {
+          const kind = isBoundText(end) ? "bound text" : end.type;
+          throw new WhiteboardEditError(`Operation #${i + 1} (connect): cannot connect ${kind} ${quoteId(end.id)}; arrows can only connect shapes, sticky notes, images, or free text.`);
+        }
       }
       if (fromEl.id === toEl.id) {
         throw new WhiteboardEditError(`Operation #${i + 1} (connect): cannot connect an element to itself.`);
@@ -1701,11 +1804,21 @@ function applyWhiteboardEditsAt(
         for (const [patchId, patchValues] of mmChange.patches) {
           const el = findLive(patchId);
           if (!el || el.locked !== true) continue;
-          if (patchValues.isDeleted === true) {
+          const changed = Object.entries(patchValues).filter(([key, val]) => !storedEqual(el[key], val));
+          if (!changed.length) continue;
+          if (changed.some(([key, val]) => key === "isDeleted" && val === true)) {
             throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): element ${quoteId(el.id)} is locked and cannot be deleted. Unlock it first.`);
           }
-          if ("startBinding" in patchValues || "endBinding" in patchValues) {
+          if (changed.some(([key]) => key === "startBinding" || key === "endBinding")) {
             throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): locked arrow ${quoteId(el.id)} is connected to a topic being deleted. Unlock it first, or leave that topic in place.`);
+          }
+          const disallowed = changed.filter(([key, val]) => !(key === "boundElements" && isAllowedLockedBoundElementsChange(el, val)));
+          if (disallowed.length) {
+            const owner = isBoundText(el) ? findLive(el.containerId as string) ?? el : el;
+            const data = mindmapDataOf(owner.customData);
+            const topic = data?.role === "edge" ? data.child : owner.id;
+            const detail = el.id === topic ? "" : ` (locked element ${quoteId(el.id)})`;
+            throw new WhiteboardEditError(`Operation #${i + 1} (delete_elements): deleting the selected topics would modify locked topic ${quoteId(topic)}${detail}. Unlock it first, or leave those topics as they are.`);
           }
         }
       }

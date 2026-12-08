@@ -300,6 +300,36 @@ describe("canvasTextAdapter whiteboard read geometry and grouping", () => {
     expect(text).toContain("(id: home)");
   });
 
+  it("reads full-size multi-scale huge-coordinate and wide-plus-small stroke boards cleanly", () => {
+    // ログ F3 フルサイズ（18,000 本の通常手書き + 480 本の 2^61 * 4^k 手書き）。
+    const f3Elements = [
+      ...Array.from({ length: 18_000 }, (_, i) => ({ id: `s${i}`, type: "freedraw", x: i * 100, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], frameId: null })),
+      ...Array.from({ length: 480 }, (_, k) => ({ id: `h${k}`, type: "freedraw", x: 2 ** 61 * 4 ** k, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], frameId: null })),
+    ];
+    const f3Text = readWhiteboard(page("whiteboard", { data: { elements: f3Elements } }), MAX_READ_CHARS);
+    expect(f3Text).toContain("- freedraw (id: s0)");
+    expect(f3Text.length).toBeLessThanOrEqual(MAX_READ_CHARS);
+
+    // ログ F4 フルサイズ（9,000 本の小手書き + 9,000 本の横長手書き：9,000 本の横長は 1 塊にまとまり、小手書きと混ざらない）。
+    const f4Elements = [
+      ...Array.from({ length: 9_000 }, (_, i) => ({ id: `s${i}`, type: "freedraw", x: i * 82, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], frameId: null })),
+      ...Array.from({ length: 9_000 }, (_, i) => ({ id: `w${i}`, type: "freedraw", x: 0, y: 170, width: 740_000, height: 1, points: [[0, 0], [740_000, 1]], frameId: null })),
+    ];
+    const f4Text = readWhiteboard(page("whiteboard", { data: { elements: f4Elements } }), MAX_READ_CHARS);
+    expect(f4Text).toContain("- freedraw (id: s0)");
+    // 9,000 本の横長は 1 行にまとまるため、全体は 9,001 行（表示された s0..s537 の 538 行 + 省略 8,463 行）。
+    expect(f4Text).toContain("[Truncated: 8463 more elements omitted");
+
+    // 横長が上（y = -170）にある場合も同様に 1 塊として先頭に要約される。
+    const f4TopWide = [
+      ...Array.from({ length: 9_000 }, (_, i) => ({ id: `w${i}`, type: "freedraw", x: 0, y: -170, width: 740_000, height: 1, points: [[0, 0], [740_000, 1]], frameId: null })),
+      ...Array.from({ length: 9_000 }, (_, i) => ({ id: `s${i}`, type: "freedraw", x: i * 82, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], frameId: null })),
+    ];
+    const f4TopText = readWhiteboard(page("whiteboard", { data: { elements: f4TopWide } }), MAX_READ_CHARS);
+    expect(f4TopText).toContain('- 9000 pen strokes @0,-170 740000x10 (read_note with ids: ["w0"] lists their IDs)');
+    expect(f4TopText).toContain("- freedraw (id: s0)");
+  });
+
   it("lists a whole stroke cluster when one of its strokes is asked for on a board too large to read whole", () => {
     const pen = (id: string, x: number, y: number, frameId: string | null = null) => ({ id, type: "freedraw", x, y, width: 20, height: 8, points: [[0, 0], [20, 8]], frameId });
     const cluster = Array.from({ length: 20 }, (_, i) => pen(`s${i}`, 5000 + (i % 5) * 30, 5000 + Math.floor(i / 5) * 20));
