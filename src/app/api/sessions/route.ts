@@ -43,7 +43,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   // ユーザーが「New chat」を押した時点では、まだ本文がない。
   // 仮タイトルの空セッションを作り、最初の送信時にメッセージ内容からタイトルを付け直す。
-  // 最初の送信前に選んだアイコンを、会話の作成と同時に保存できる。本文なし（従来の呼び出し）は icon なし。
+  // 互換性のため任意の icon（単一絵文字）も引き続き受け付ける。本文なし（従来の呼び出し）は icon なし。
   const body = await request.json().catch(() => null);
   const icon = body && typeof body === "object" && "icon" in body ? (body as { icon: unknown }).icon : null;
   if (icon !== null && !isEmojiIcon(icon)) {

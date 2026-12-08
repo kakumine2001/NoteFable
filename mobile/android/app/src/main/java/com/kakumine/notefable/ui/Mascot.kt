@@ -495,6 +495,7 @@ internal fun computeCharacterDrawPose(
 fun Mascot(
     lookDown: Boolean = false,
     state: CharacterState? = null,
+    size: Dp = 64.dp,
     modifier: Modifier = Modifier,
 ) {
     val resolved = resolveAppIcon(currentAppIcon())
@@ -504,12 +505,12 @@ fun Mascot(
         is ResolvedAppIcon.Image -> {
             val bitmap = rememberAppIconImage(resolved.dataUrl)
             if (bitmap != null) {
-                Box(modifier.size(64.dp, 68.dp), Alignment.Center) {
+                Box(modifier.size(size, size * 1.0625f), Alignment.Center) {
                     val shape = RoundedCornerShape(percent = 22)
                     Image(
                         bitmap = bitmap,
                         contentDescription = null,
-                        modifier = Modifier.size(60.dp).shadow(6.dp, shape).clip(shape),
+                        modifier = Modifier.size(size * (60f / 64f)).shadow(6.dp, shape).clip(shape),
                         contentScale = ContentScale.Crop,
                         filterQuality = FilterQuality.Medium,
                     )
@@ -517,7 +518,7 @@ fun Mascot(
             } else {
                 CharacterGraphic(
                     characterId = CharacterId.Default,
-                    size = 64.dp,
+                    size = size,
                     state = effectiveState,
                     hero = true,
                     animated = true,
@@ -528,7 +529,7 @@ fun Mascot(
         is ResolvedAppIcon.Character -> {
             CharacterGraphic(
                 characterId = resolved.characterId,
-                size = 64.dp,
+                size = size,
                 state = effectiveState,
                 hero = true,
                 animated = true,

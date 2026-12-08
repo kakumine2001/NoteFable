@@ -5,7 +5,7 @@ import FoundationNetworking
 #endif
 @testable import NoteFableCore
 
-/// 聊天图标（草稿图标、保存排队、失败退回）。Android `ChatIconTest` 里 ViewModel 的部分
+/// 聊天图标（保存排队、失败退回）。Android `ChatIconTest` 里 ViewModel 的部分
 /// （表情选择器的排版在界面层，不在 Core）。
 final class ChatIconTests: XCTestCase {
     @MainActor
@@ -40,60 +40,16 @@ final class ChatIconTests: XCTestCase {
     }
 
     @MainActor
-    func testADraftIconOnAnUnsavedChatIsSavedToTheSessionTheFirstReplyCreates() async {
-        let clock = ChatTestClock()
-        let sessions = ChatTestBox<[SessionSummary]>([])
-        let backend = newBackend(sessions)
-        // 保存成功后服务端的列表里就有这个图标。
-        let saver = Saver()
-        saver.onSaved = { id, icon in
-            sessions.value = sessions.value.map { session in
-                guard session.id == id else { return session }
-                var saved = session
-                saved.icon = icon
-                return saved
-            }
-        }
-        let vm = await newViewModel(backend, saver, clock)
-
-        vm.changeIcon("🧪")
-        XCTAssertEqual(vm.state.draftIcon, "🧪")
-        XCTAssertEqual(vm.state.activeIcon, "🧪")
-        XCTAssertEqual(saver.calls, [])
-
-        sessions.value = [SessionSummary(id: "s1", title: "New chat")]
-        vm.send("hi")
-        backend.events.send(.started(sessionId: "s1"))
-        await clock.advance(by: 100)
-
-        XCTAssertEqual(saver.calls, [["s1", "🧪"]])
-        XCTAssertNil(vm.state.draftIcon)
-        // 刷新回来的列表里保存过的值不会被冲掉。
-        XCTAssertEqual(vm.state.sessions.filter { $0.id == "s1" }.map(\.icon), ["🧪"])
-        backend.events.close()
-        await clock.advanceUntilIdle()
-    }
-
-    @MainActor
-    func testAChatMadeFromAProjectKeepsTheCarriedDraftIconFromTheFirstFrame() async {
+    func testChangeIconOnUnsavedNewChatDoesNotSaveOrSetActiveIcon() async {
         let clock = ChatTestClock()
         let backend = newBackend(ChatTestBox([]))
         let saver = Saver()
-        let gate = ChatDeferred<Void>()
-        saver.gate = gate
         let vm = await newViewModel(backend, saver, clock)
-        vm.changeIcon("📚")
 
-        vm.openCreatedSession(SessionSummary(id: "p1", title: "New chat"))
-        // 保存还没开始（也还没结束），新行和标题已经是带过来的图标。
-        XCTAssertEqual(vm.state.sessions.filter { $0.id == "p1" }.map(\.icon), ["📚"])
-        XCTAssertEqual(vm.state.activeIcon, "📚")
-        XCTAssertNil(vm.state.draftIcon)
-
-        gate.complete()
+        vm.changeIcon("🧪")
         await clock.advanceUntilIdle()
-        XCTAssertEqual(saver.calls, [["p1", "📚"]])
-        XCTAssertEqual(vm.state.activeIcon, "📚")
+        XCTAssertNil(vm.state.activeIcon)
+        XCTAssertEqual(saver.calls, [])
     }
 
     @MainActor
@@ -114,17 +70,6 @@ final class ChatIconTests: XCTestCase {
         await clock.advanceUntilIdle()
         vm.newChat()
         XCTAssertNil(vm.state.notice)
-    }
-
-    @MainActor
-    func testOpeningAnotherChatDropsTheDraftIcon() async {
-        let clock = ChatTestClock()
-        let backend = newBackend(ChatTestBox([SessionSummary(id: "old", title: "Old")]))
-        let vm = await newViewModel(backend, Saver(), clock)
-        vm.changeIcon("🎒")
-        vm.openSession("old")
-        await clock.advanceUntilIdle()
-        XCTAssertNil(vm.state.draftIcon)
     }
 
     @MainActor

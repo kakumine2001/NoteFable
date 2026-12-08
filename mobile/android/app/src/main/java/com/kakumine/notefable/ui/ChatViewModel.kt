@@ -167,8 +167,6 @@ data class ChatUiState(
     val notice: ComposerNotice? = null,
     /** 每成功发出一条消息加一；输入栏据此清空草稿（上传失败时不清，文字还在）。 */
     val sentCount: Int = 0,
-    /** 当前（还没保存的）新聊天里先选的图标（网页 draftIcon）：会话建好后再保存到它上面。 */
-    val draftIcon: String? = null,
     /** 等消息读完后要定位的消息（Batch 4）。 */
     val reveal: MessageReveal? = null,
     /**
@@ -243,9 +241,9 @@ data class ChatUiState(
     val activeTitle: String?
         get() = sessions.firstOrNull { it.id == activeSessionId }?.title
 
-    /** 当前聊天的图标；还没保存的新聊天是草稿图标。 */
+    /** 当前聊天的图标。 */
     val activeIcon: String?
-        get() = if (activeSessionId == null) draftIcon else sessions.firstOrNull { it.id == activeSessionId }?.icon
+        get() = sessions.firstOrNull { it.id == activeSessionId }?.icon
 }
 
 /** 被拒绝的改写：哪条提问、写了什么。 */
@@ -344,12 +342,6 @@ class ChatViewModel(
     /** 回答正常结束后用服务器版本对账的请求，按会话 ID 各一个。 */
     private val reconcileJobs = mutableMapOf<String, Job>()
 
-    /**
-     * 还没有会话 ID 的新聊天先选的图标（网页 draftIcon），按新聊天的本机键存：发出去后用户去了别的聊天，
-     * 拿到 X-Session-Id 时图标仍跟着这次发送迁过去并保存（网页 send 里的 sentIcon / latestIcon）。
-     */
-    private val draftIcons = mutableMapOf<String, String>()
-
     private val iconSync = SessionIconSync(saveIcon)
 
     /** 登录 / 退出后加一：旧身份下还在收尾的回答不再写进缓存。 */
@@ -400,11 +392,6 @@ class ChatViewModel(
         val messages = carryLocalKeys(old, list.map(::toUiMessage))
         replacedLocalIds(old, messages).forEach { (from, to) -> onMessageIdChanged(sessionId, from, to) }
         setCached(sessionId, messages)
-    }
-
-    /** 界面上的草稿图标只属于当前新聊天；打开的是已保存的聊天时为空。 */
-    private fun syncDraftIcon() {
-        _state.update { it.copy(draftIcon = if (it.activeSessionId == null) draftIcons[newChatKey] else null) }
     }
 
     /** [ChatUiState.sending] 只看当前聊天；[ChatUiState.generatingSessionIds] 是所有在发送的聊天。 */
@@ -493,17 +480,9 @@ class ChatViewModel(
 
     /** 刚在项目里建好的空聊天：放到列表最前并打开（网页 createSession(projectId)）。别的聊天的回答照常继续。 */
     fun openCreatedSession(session: SessionSummary) {
-        // 从还没发过东西的新聊天过来：先选的图标带到建好的聊天上（网页 createEmptySession(carriedIcon, projectId)）。
-        // 已经发出去、还在等会话 ID 的新聊天的图标属于那次发送，不带走。附件还在上传（缓存里还没有消息）的不算发出去：
-        // 离开后这次上传不会发出（见 send），图标也跟着到建好的聊天上。
-        val from = keyOf(_state.value)
-        val carried = if (_state.value.activeSessionId == null && cache[from].isNullOrEmpty()) draftIcons.remove(from) else null
-        val icon = session.icon ?: carried
         cache[session.id] = emptyList()
-        // 先把带图标的聊天放进列表再打开、再保存：保存时先显示的那一步要能找到这一行。
-        _state.update { it.copy(sessions = listOf(session.copy(icon = icon)) + it.sessions.filterNot { s -> s.id == session.id }) }
+        _state.update { it.copy(sessions = listOf(session) + it.sessions.filterNot { s -> s.id == session.id }) }
         show(session.id)
-        if (carried != null && session.icon == null) saveCreatedIcon(session.id, carried)
         // 进行中的刷新可能读到建好之前的列表，回来会把新聊天盖掉：让它重读。
         if (sessionsJob?.isActive == true) refreshSessions()
     }
@@ -540,7 +519,6 @@ class ChatViewModel(
         prefetchJobs.values.toList().forEach { it.job.cancel() }
         prefetchJobs.clear()
         cache.clear()
-        draftIcons.clear()
         loadJob?.cancel()
         outcomeJobs.values.toList().forEach { it.cancel() }
         outcomeJobs.clear()
@@ -554,21 +532,19 @@ class ChatViewModel(
                 activeSessionId = null, messages = emptyList(), messagesLoading = false, messagesFailed = false,
                 files = if (it.upload == null) emptyList() else it.files, attachedPages = emptyList(),
                 notice = null, guestLimit = null, upgradeLimit = null, storageLimit = null, reveal = null, rejectedEdit = null,
-                draftIcon = null, characterOutcome = null,
+                characterOutcome = null,
             )
         }
         syncBusy()
         refreshSessions()
     }
 
-    // ---- 聊天图标（网页 changeSessionIcon / changeDraftIcon） ----
+    // ---- 聊天图标（网页 changeSessionIcon） ----
 
-    /** 顶栏或空白页标题旁的图标：已保存的聊天直接保存；还没保存的新聊天先记成草稿。 */
+    /** 顶栏标题旁的图标：仅对已保存的聊天保存。 */
     fun changeIcon(icon: String?) {
-        val id = _state.value.activeSessionId
-        if (id != null) return changeSessionIcon(id, icon)
-        if (icon == null) draftIcons.remove(newChatKey) else draftIcons[newChatKey] = icon
-        syncDraftIcon()
+        val id = _state.value.activeSessionId ?: return
+        changeSessionIcon(id, icon)
     }
 
     /** 先显示，保存按聊天排队；失败时退回最后保存成功的图标并在输入栏上方提示。 */
@@ -583,14 +559,6 @@ class ChatViewModel(
     private fun showIcon(sessionId: String, icon: String?) =
         _state.update { it.copy(sessions = it.sessions.map { s -> if (s.id == sessionId) s.copy(icon = icon) else s }) }
 
-    /** 新聊天在服务端建好了：把草稿图标存上去（原生的会话由 /api/chat 建，建的时候不带图标）。 */
-    private fun saveCreatedIcon(sessionId: String, icon: String) {
-        viewModelScope.launch {
-            iconSync.change(sessionId, icon, null, show = { value -> showIcon(sessionId, value) },
-                fail = { _state.update { it.copy(notice = ComposerNotice.IconFailed) } })
-        }
-    }
-
     /** 每次换到别的聊天（新聊天、打开历史聊天、打开刚建的聊天）加一，用来判断慢请求回来时用户是否已经去了别处。 */
     var navigationCount = 0L
         private set
@@ -600,11 +568,9 @@ class ChatViewModel(
         navigationCount++
         loadJob?.cancel()
         val previous = keyOf(_state.value)
-        // 离开的是不在发送中的新聊天：没有会话 ID，之后再也回不来，缓存和草稿图标都不再有用
-        // （打开别的聊天时丢掉草稿图标，网页 loadMessages 里的 changeDraftIcon(null)）。
+        // 离开的是不在发送中的新聊天：没有会话 ID，之后再也回不来，缓存不再有用。
         if (previous.startsWith(NEW_CHAT_PREFIX) && previous !in streams) {
             cache.remove(previous)
-            draftIcons.remove(previous)
             outcomeJobs.remove(previous)?.cancel()
             outcomes.remove(previous)
         }
@@ -618,7 +584,6 @@ class ChatViewModel(
                 characterOutcome = outcomes[key],
             )
         }
-        syncDraftIcon()
         syncBusy()
     }
 
@@ -1084,11 +1049,10 @@ class ChatViewModel(
         }
     }
 
-    /** 没发出去的新聊天，而用户已经离开它：再也回不来，它的缓存和草稿图标都不留。 */
+    /** 没发出去的新聊天，而用户已经离开它：再也回不来，它的缓存不留。 */
     private fun dropLeftNewChat(key: String) {
         if (!key.startsWith(NEW_CHAT_PREFIX) || key == keyOf(_state.value)) return
         cache.remove(key)
-        draftIcons.remove(key)
     }
 
     /** 一次发送所属的聊天。新聊天拿到会话 ID 后 [key] 换成它（[migrate]）。 */
@@ -1172,9 +1136,6 @@ class ChatViewModel(
             _state.update { it.copy(messagesLoading = false, messagesFailed = false) }
         }
         setCached(sessionId, moved + later)
-        // 草稿图标跟着这次发送走，用户已经去了别的聊天也一样（网页 send 里的 sentIcon / latestIcon）。
-        draftIcons.remove(from)?.let { saveCreatedIcon(sessionId, it) }
-        syncDraftIcon()
         syncBusy()
     }
 

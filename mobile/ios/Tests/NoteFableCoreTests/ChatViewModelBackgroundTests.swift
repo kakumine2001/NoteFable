@@ -440,34 +440,6 @@ final class ChatViewModelBackgroundTests: XCTestCase {
     }
 
     @MainActor
-    func testADraftIconFollowsItsSendToTheSessionIdAfterTheUserLeftThatNewChat() async {
-        let clock = ChatTestClock()
-        let backend = newBackend()
-        let saved = ChatTestBox<[[String?]]>([])
-        let vm = makeChatViewModel(backend, clock: clock, saveIcon: { id, icon in
-            saved.value.append([id, icon])
-            return true
-        })
-        await clock.advanceUntilIdle()
-
-        vm.changeIcon("🧪")
-        vm.send("q")
-        await clock.runCurrent()
-        vm.newChat()
-        // 新开的聊天没有草稿图标；它自己的草稿不影响前一个聊天。
-        XCTAssertNil(vm.state.draftIcon)
-        vm.changeIcon("🎒")
-        backend.streams[0].send(.started(sessionId: "s1"))
-        await clock.settle()
-
-        XCTAssertEqual(saved.value, [["s1", "🧪"]])
-        XCTAssertNil(vm.state.activeSessionId)
-        XCTAssertEqual(vm.state.draftIcon, "🎒")
-        backend.streams[0].close()
-        await clock.advanceUntilIdle()
-    }
-
-    @MainActor
     func testRevealingAHitMissingFromACachedBackgroundChatWaitsForTheReload() async {
         let clock = ChatTestClock()
         let backend = newBackend()
@@ -502,47 +474,13 @@ final class ChatViewModelBackgroundTests: XCTestCase {
     }
 
     @MainActor
-    func testANewChatInAProjectTakesTheDraftIconOfANewChatStillUploadingItsFirstSend() async {
-        let clock = ChatTestClock()
-        let backend = newBackend()
-        let uploadGate = ChatDeferred<Void>()
-        backend.uploadHandler = { try await uploadGate.value() }
-        let saved = ChatTestBox<[[String?]]>([])
-        let vm = makeChatViewModel(backend, clock: clock, saveIcon: { id, icon in
-            saved.value.append([id, icon])
-            return true
-        })
-        await clock.advanceUntilIdle()
-
-        vm.changeIcon("🧪")
-        vm.addFiles([notes])
-        vm.updateDraft("with file")
-        vm.send("with file")
-        await clock.settle()
-        XCTAssertTrue(vm.state.sending)
-        // 上传还没完就在项目里新建：这次上传不会发出，草稿图标带到建好的聊天上。
-        vm.openCreatedSession(SessionSummary(id: "p1", title: "New chat", projectId: "proj"))
-        await clock.settle()
-        XCTAssertEqual(vm.state.activeSessionId, "p1")
-        XCTAssertEqual(vm.state.activeIcon, "🧪")
-        XCTAssertEqual(saved.value, [["p1", "🧪"]])
-
-        uploadGate.complete()
-        await clock.advanceUntilIdle()
-        XCTAssertTrue(backend.requests.isEmpty)
-        XCTAssertEqual(vm.draft, "with file")
-        XCTAssertEqual(vm.leftoverNewChats, [])
-    }
-
-    @MainActor
-    func testADiscardedUploadOfANewChatTheUserLeftLeavesNoCacheOrDraftIcon() async {
+    func testADiscardedUploadOfANewChatTheUserLeftLeavesNoCache() async {
         let clock = ChatTestClock()
         let backend = newBackend()
         let uploadGate = ChatDeferred<Void>()
         backend.uploadHandler = { try await uploadGate.value() }
         let vm = await newViewModel(backend, clock)
 
-        vm.changeIcon("🧪")
         vm.addFiles([notes])
         vm.send("with file")
         await clock.settle()
@@ -561,7 +499,6 @@ final class ChatViewModelBackgroundTests: XCTestCase {
         backend.storedBySession?["s9"] = [chatDto("o-1", "USER", "other chat")]
         let vm = await newViewModel(backend, clock)
 
-        vm.changeIcon("🧪")
         vm.updateDraft("over")
         vm.send("over")
         await clock.runCurrent()
