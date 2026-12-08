@@ -7,7 +7,7 @@ import Observation
 /// 占位符保留 Android 的写法（`%1$s`、`%2$d`、`%%`），由 `L10n.format` 自己替换，不走 `String(format:)`：
 /// 这样 Linux 上的测试和 App 里的结果相同，也不用把 `%s` 改成 `%@`。
 ///
-/// 用法：`L("send")`、`L("attached_count", 2, 10)`。
+/// 用法：`L("send")`、`L("upload_progress", 1, 3, "a.png", 42)`。
 /// 在 SwiftUI 的 body 里调用会登记对当前语言的依赖，换语言时用到文案的视图自动重绘，不用重建界面。
 func L(_ key: String, _ args: Any...) -> String {
     let template = L10n.shared.template(key)

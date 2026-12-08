@@ -42,7 +42,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -90,7 +89,6 @@ import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.FileBadgeInfo
 import com.kakumine.notefable.data.FileBadgeKind
 import com.kakumine.notefable.data.LocalFile
-import com.kakumine.notefable.data.MAX_UPLOAD_FILES
 import com.kakumine.notefable.data.MAX_UPLOAD_FILE_BYTES
 import com.kakumine.notefable.data.fileBadgeInfo
 import com.kakumine.notefable.data.formatFileMeta
@@ -379,8 +377,8 @@ internal fun FileTypeBadge(
 }
 
 /**
- * 选好的附件（与网页 Option A 对齐）：图片 96×96、圆角 10、右上 22 圆形移除键；
- * 非图片文件是等高 96dp、宽 174dp 的同构卡片（左上语义徽章、右上独立圆形移除键、底部单行省略文件名 + 类型与大小）。
+ * 选好的附件：图片与非图片文件均采用等宽等高的 96×96 正方形瓷砖（圆角 10、右上 22 圆形移除键）；
+ * 非图片卡片左上放 26dp 语义徽章，底部最多两行文件名与紧凑体积。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -412,14 +410,13 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
                 }
             } else {
                 val badge = fileBadgeInfo(file.name, file.mimeType)
-                val meta = formatFileMeta(badge.label, file.size)
+                val sizeText = if (file.size > 0L) formatUploadSize(file.size) else ""
                 val shape = RoundedCornerShape(10.dp)
                 val cardBg = Sm.pick(Sm.Sidebar, Sm.Surface)
                 val removeLabel = stringResource(R.string.sb_remove_title, file.name)
                 Box(
                     Modifier
-                        .width(174.dp)
-                        .height(96.dp)
+                        .size(96.dp)
                         .clip(shape)
                         .background(cardBg)
                         .border(1.dp, Sm.Border, shape),
@@ -428,28 +425,30 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
                         Modifier
                             .fillMaxWidth()
                             .fillMaxHeight()
-                            .padding(start = 11.dp, top = 9.dp, end = 11.dp, bottom = 10.dp),
+                            .padding(8.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        FileTypeBadge(badge, size = 30.dp, cornerRadius = 7.dp, fontSize = 9.sp)
+                        FileTypeBadge(badge, size = 26.dp, cornerRadius = 6.dp, fontSize = 8.sp)
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 file.name,
                                 color = Sm.Ink,
-                                fontSize = 12.5.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                lineHeight = 16.sp,
-                                maxLines = 1,
+                                lineHeight = 14.5.sp,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                meta,
-                                color = Sm.Muted,
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (sizeText.isNotEmpty()) {
+                                Text(
+                                    sizeText,
+                                    color = Sm.Muted,
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                     Box(
@@ -512,22 +511,15 @@ fun SentFileCard(attachment: AttachmentDto, modifier: Modifier = Modifier) {
     }
 }
 
-/** 输入栏下方的小字（上距 8、左右 4、12 灰）：已附上的数量和总大小，上传时是进度。 */
+/** 输入栏下方的小字（上距 8、左右 4、12 灰）：上传时的进度。 */
 @Composable
-fun ComposerStatus(files: List<LocalFile>, upload: UploadProgress?, modifier: Modifier = Modifier) {
-    val lines = buildList {
-        if (files.isNotEmpty()) {
-            add(stringResource(R.string.attached_count, files.size, MAX_UPLOAD_FILES) + " · " + formatUploadSize(files.sumOf { it.size }))
-        }
-        when (upload) {
-            UploadProgress.Preparing -> add(stringResource(R.string.upload_preparing))
-            is UploadProgress.Uploading -> add(stringResource(R.string.upload_progress, upload.index, upload.total, upload.name, upload.percent))
-            null -> Unit
-        }
+fun ComposerStatus(upload: UploadProgress?, modifier: Modifier = Modifier) {
+    val line = when (upload) {
+        UploadProgress.Preparing -> stringResource(R.string.upload_preparing)
+        is UploadProgress.Uploading -> stringResource(R.string.upload_progress, upload.index, upload.total, upload.name, upload.percent)
+        null -> return
     }
-    lines.forEach { line ->
-        Text(line, modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp)
-    }
+    Text(line, modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp)
 }
 
 /** 「生成图片」模式打开时，输入框上方的可点掉的标记（.image-mode-chip）：高 32、浅蓝底、蓝字 14。 */

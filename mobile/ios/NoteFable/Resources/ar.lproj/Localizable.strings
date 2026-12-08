@@ -57,7 +57,6 @@
 "remove_image" = "إزالة الصورة";
 "generating_image" = "جارٍ إنشاء الصورة";
 "generating_image_wait" = "قد يستغرق ذلك لحظات";
-"attached_count" = "تم إرفاق %1$d/%2$d";
 "upload_preparing" = "جارٍ تجهيز المرفقات…";
 "upload_progress" = "جارٍ الرفع %1$d/%2$d · %3$s · %4$d%%";
 "upload_failed" = "تعذّر رفع المرفقات. تحقق من اتصالك بالإنترنت وحاول الإرسال مرة أخرى.";

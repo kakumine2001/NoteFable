@@ -66,7 +66,7 @@ struct ChatComposer: View {
                     PendingFiles(files: state.files, enabled: !uploading) { uri in app.chat.removeFile(uri) }
                 }
                 inputControls(state, uploading: uploading)
-                ComposerStatus(files: state.files, upload: state.upload)
+                ComposerStatus(upload: state.upload)
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)

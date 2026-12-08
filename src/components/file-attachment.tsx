@@ -1,10 +1,11 @@
 "use client";
 
 import { Image as ImageIcon, X } from "lucide-react";
+import { formatUploadSize } from "@/lib/client-files";
 import { formatFileMeta, getFileBadgeInfo, type FileBadgeKind } from "@/lib/file-badge";
 import { useT } from "@/components/i18n-provider";
 
-type BadgeSize = "sm" | "md" | "lg";
+type BadgeSize = "sm" | "tile" | "md" | "lg";
 
 export function FileTypeBadge({
   kind,
@@ -17,15 +18,15 @@ export function FileTypeBadge({
 }) {
   return (
     <span className={`file-type-badge is-${kind} is-${size}`} aria-hidden="true">
-      {kind === "image" ? <ImageIcon size={size === "sm" ? 11 : 14} aria-hidden="true" /> : label}
+      {kind === "image" ? <ImageIcon size={size === "sm" ? 11 : size === "tile" ? 13 : 14} aria-hidden="true" /> : label}
     </span>
   );
 }
 
 /**
- * Option A cohesive file tile for the chat composer: fixed 96px height (flush with
- * image thumbnails), fixed max width with single-line ellipsis, semantic format badge,
- * and an independent top-right remove button.
+ * Square file tile for the chat composer: exact 96x96 dimensions (flush with
+ * 96x96 image thumbnails), top-start semantic format badge, independent top-end
+ * circular remove button, up to 2-line truncated filename, and compact file size.
  */
 export function ComposerFileCard({
   filename,
@@ -42,12 +43,12 @@ export function ComposerFileCard({
 }) {
   const t = useT();
   const badge = getFileBadgeInfo({ filename, mimeType });
-  const meta = formatFileMeta(badge.label, size);
+  const sizeText = typeof size === "number" && Number.isFinite(size) && size > 0 ? formatUploadSize(size) : "";
 
   return (
     <div className="composer-file-card motion-menu" title={filename}>
       <div className="composer-file-card-top">
-        <FileTypeBadge kind={badge.kind} label={badge.label} size="lg" />
+        <FileTypeBadge kind={badge.kind} label={badge.label} size="tile" />
         <button
           type="button"
           onClick={onRemove}
@@ -60,7 +61,7 @@ export function ComposerFileCard({
       </div>
       <div className="composer-file-card-body">
         <div className="composer-file-card-name">{filename}</div>
-        <div className="composer-file-card-meta">{meta}</div>
+        {sizeText && <div className="composer-file-card-meta">{sizeText}</div>}
       </div>
     </div>
   );

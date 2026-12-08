@@ -694,7 +694,6 @@ export const ko: Record<string, string> = {
   "{count} results.": "결과 {count}개.",
   "{count} searches": "검색 {count}회",
   "{count} sources": "출처 {count}개",
-  "{count}/{max} attached": "{count}/{max}개 첨부됨",
   "{op} · block {block}": "{op} · 블록 {block}",
   "{op} · start of note": "{op} · 노트 시작 부분",
   "{reason} · {time}. Restoring keeps your current version in the history.": "{reason} · {time}. 복원하더라도 현재 버전은 버전 기록에 남습니다.",

@@ -28,6 +28,8 @@ final class FixtureLaunch {
     private var sampleImageSize = 0
     private var samplePdfURL: URL?
     private let samplePdfSize = 131_072
+    private var sampleCsvURL: URL?
+    private let sampleCsvSize = 43_008
 
     var scene: ScreenshotScene { scenes[0] }
 
@@ -131,6 +133,15 @@ final class FixtureLaunch {
                 Self.writeStderr("NF_FIXTURE_PDF_WRITE_FAILED \(error.localizedDescription)\n")
             }
         }
+        let csvURL = dataDirectory.appendingPathComponent("Q4_metrics_summary_2026.csv")
+        if let csvData = "month,revenue\n2026-10,124000\n".data(using: .utf8) {
+            do {
+                try csvData.write(to: csvURL, options: .atomic)
+                sampleCsvURL = csvURL
+            } catch {
+                Self.writeStderr("NF_FIXTURE_CSV_WRITE_FAILED \(error.localizedDescription)\n")
+            }
+        }
 
         let modelsData = AppEnvironment.resourceData("models", "json", in: .main)
         let kindsData = AppEnvironment.resourceData("page-kinds", "json", in: .main)
@@ -230,6 +241,9 @@ final class FixtureLaunch {
             }
             if let samplePdfURL {
                 app.chat.removeFile(samplePdfURL.absoluteString)
+            }
+            if let sampleCsvURL {
+                app.chat.removeFile(sampleCsvURL.absoluteString)
             }
             app.chat.updateDraft("")
         }
@@ -389,6 +403,7 @@ final class FixtureLaunch {
             guard await openKyoto(app: app, router: router, deadline: deadline),
                   let sampleImageURL,
                   let samplePdfURL,
+                  let sampleCsvURL,
                   let page = FixtureCatalog.editorPages[FixtureCatalog.IDs.glassPage]
             else { return false }
             app.chat.setAttachedPages([
@@ -397,10 +412,11 @@ final class FixtureLaunch {
             app.chat.addFiles([
                 LocalFile(uri: sampleImageURL.absoluteString, name: sampleImageURL.lastPathComponent, mimeType: "image/png", size: sampleImageSize),
                 LocalFile(uri: samplePdfURL.absoluteString, name: samplePdfURL.lastPathComponent, mimeType: "application/pdf", size: samplePdfSize),
+                LocalFile(uri: sampleCsvURL.absoluteString, name: sampleCsvURL.lastPathComponent, mimeType: "text/csv", size: sampleCsvSize),
             ])
             app.chat.updateDraft("Check the walking route against this sketch.\nKeep Day 2 flexible in case it rains.")
             return await poll(until: deadline) {
-                app.chat.state.files.count == 2 && app.chat.state.attachedPages.count == 1
+                app.chat.state.files.count == 3 && app.chat.state.attachedPages.count == 1
             }
 
         case .chatKeyboard:

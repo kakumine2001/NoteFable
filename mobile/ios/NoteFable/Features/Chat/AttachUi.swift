@@ -242,8 +242,8 @@ struct FileTypeBadge: View {
     }
 }
 
-/// 选好的附件（与网页 Option A 对齐）：图片 96×96、连续圆角 14、右上角圆形移除键；
-/// 其他文件是等高 96pt、宽 174pt 的同构卡片（左上语义徽章、右上独立圆形移除键、底部单行省略文件名 + 类型与大小）。
+/// 选好的附件：图片与非图片文件均采用等宽等高的 96×96 正方形瓷砖（连续圆角 14、右上角圆形移除键）；
+/// 非图片卡片左上放 26pt 语义徽章，底部最多两行文件名与紧凑体积。
 struct PendingFiles: View {
     let files: [LocalFile]
     let enabled: Bool
@@ -287,35 +287,33 @@ struct PendingFiles: View {
             }
     }
 
-    /// 非图片文件卡片：与图片缩略图同高 96pt、同 14pt 连续圆角、右上独立圆形移除键。
+    /// 非图片文件卡片：与图片缩略图等宽等高（96×96pt）、同 14pt 连续圆角、右上独立圆形移除键。
     private func fileCard(_ file: LocalFile) -> some View {
         let badge = fileBadgeInfo(filename: file.name, mimeType: file.mimeType)
-        let meta = formatFileMeta(label: badge.label, size: file.size)
+        let sizeText = file.size > 0 ? formatUploadSize(file.size) : ""
         let cardBg: Color = chromePath == .native ? Color.primary.opacity(0.055) : Sm.codeBackground
         let removeBg: Color = chromePath == .native
             ? Color.primary.opacity(0.09)
             : Color(light: 0x14141417, dark: 0x24F5F5F7)
 
         return VStack(alignment: .leading, spacing: 0) {
-            FileTypeBadge(info: badge, size: 30, cornerRadius: 8, fontSize: 9)
+            FileTypeBadge(info: badge, size: 26, cornerRadius: 7, fontSize: 8)
             Spacer(minLength: 4)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name)
-                    .font(.nf(12.5, weight: 600))
+                    .font(.nf(11.5, weight: 600))
                     .foregroundStyle(Sm.ink)
-                    .lineLimit(1)
-                Text(meta)
-                    .font(.nf(11))
-                    .foregroundStyle(Sm.muted)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                if !sizeText.isEmpty {
+                    Text(sizeText)
+                        .font(.nf(10))
+                        .foregroundStyle(Sm.muted)
+                        .lineLimit(1)
+                }
             }
         }
-        .padding(.leading, 11)
-        .padding(.trailing, 11)
-        .padding(.top, 9)
-        .padding(.bottom, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .frame(idealWidth: 174, maxWidth: 174, minHeight: 96, maxHeight: 96, alignment: .topLeading)
+        .padding(8)
+        .frame(width: 96, height: 96, alignment: .topLeading)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -391,43 +389,31 @@ struct ChatFileChip: View {
     }
 }
 
-/// 输入卡片控件下方的小字（上距 8、左右 4、12 灰 / 行高 16）：已附上的数量和总大小，上传时是进度。
+/// 输入卡片控件下方的小字（上距 8、左右 4、12 灰 / 行高 16）：上传时的进度。
 struct ComposerStatus: View {
-    let files: [LocalFile]
     let upload: ChatUploadProgress?
 
     var body: some View {
-        let lines = statusLines
-        if !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.nf(12))
-                        .nfLineHeight(16, fontSize: 12)
-                        .foregroundStyle(Sm.muted)
-                        .padding(.top, 8)
-                        .padding(.horizontal, 4)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        if let line = statusLine {
+            Text(line)
+                .font(.nf(12))
+                .nfLineHeight(16, fontSize: 12)
+                .foregroundStyle(Sm.muted)
+                .padding(.top, 8)
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var statusLines: [String] {
-        var lines: [String] = []
-        if !files.isEmpty {
-            let total = files.reduce(0) { $0 + $1.size }
-            lines.append(L("attached_count", files.count, MAX_UPLOAD_FILES) + " · " + formatUploadSize(total))
-        }
+    private var statusLine: String? {
         switch upload {
         case .preparing:
-            lines.append(L("upload_preparing"))
+            return L("upload_preparing")
         case .uploading(let index, let total, let name, let percent):
-            lines.append(L("upload_progress", index, total, name, percent))
+            return L("upload_progress", index, total, name, percent)
         case nil:
-            break
+            return nil
         }
-        return lines
     }
 }
 

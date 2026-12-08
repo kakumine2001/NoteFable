@@ -62,7 +62,6 @@
     <string name="remove_image">Remove image</string>
     <string name="generating_image">Generating image</string>
     <string name="generating_image_wait">This may take a moment</string>
-    <string name="attached_count">%1$d/%2$d attached</string>
     <string name="upload_preparing">Preparing attachments…</string>
     <string name="upload_progress">Uploading %1$d/%2$d · %3$s · %4$d%%</string>
     <string name="upload_failed">Unable to upload attachments. Check your connection and try sending again.</string>
