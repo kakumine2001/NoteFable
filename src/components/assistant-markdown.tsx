@@ -19,13 +19,14 @@ import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
-import { isValidElement, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, isValidElement, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { msg } from "@/lib/i18n/translate";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { hasDollarMath, prepareMath } from "@/lib/math-markdown";
 import { writeClipboardText } from "@/lib/clipboard";
+import { isAllowedAnswerImageUrl } from "@/lib/answer-image-guard";
 import { useT } from "@/components/i18n-provider";
 
 const highlightLanguages = [
@@ -232,6 +233,21 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
   );
 }
 
+// リンクの中か（[![x](…)](…) の画像を、リンクの中のリンクにしないため）。
+const InsideLink = createContext(false);
+
+function AnswerImage({ src, alt, ...props }: ComponentProps<"img">) {
+  const insideLink = useContext(InsideLink);
+  if (typeof src === "string" && isAllowedAnswerImageUrl(src)) {
+    // eslint-disable-next-line @next/next/no-img-element -- 回答の Markdown の画像。大きさが分からないので next/image は使えない
+    return <img src={src} alt={alt ?? ""} {...props} />;
+  }
+  if (typeof src !== "string" || !src) return alt ? <span>{alt}</span> : null;
+  // 外のリンクの中では文字だけにする（押すと外のリンクが開く）。
+  if (insideLink) return <span>{alt || src}</span>;
+  return <a href={src} target="_blank" rel="noreferrer">{alt || src}</a>;
+}
+
 const markdownComponents: Components = {
   // 回答中の HTML は ReactMarkdown 側で無効化し、必要な要素だけ表示を差し替える。
   // 外部リンクは新規タブ、コードはインライン/ブロックで別スタイルにする。
@@ -240,7 +256,13 @@ const markdownComponents: Components = {
     // ノートの「@」メンション（[@タイトル](page:ID)・[@日付](date:…)）。履歴のプレビューや、ノートを読んだ回答に出る。リンクにはしない。
     if (typeof props.href === "string" && /^(page|date):/.test(props.href)) return <span className="markdown-mention">{props.children}</span>;
 
-    return <a {...props} target="_blank" rel="noreferrer" />;
+    return <InsideLink.Provider value><a {...props} target="_blank" rel="noreferrer" /></InsideLink.Provider>;
+  },
+  // 画像は、このサイトの読み取り専用の画像（添付・提案の縮小画像・ノートのファイル）だけ読み込む。ほかの画像は表示しただけで URL が送られるので、
+  // 押したときだけ開くリンクにする（回答の本文に私的な内容を入れた URL を書かせる攻撃を防ぐ。サーバーの answer-image-guard.ts と同じ規則）。
+  img: ({ node, ...props }) => {
+    void node;
+    return <AnswerImage {...props} />;
   },
   pre: ({ node, children }) => {
     void node;

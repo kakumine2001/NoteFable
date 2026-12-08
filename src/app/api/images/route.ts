@@ -24,7 +24,7 @@ import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
 import { sanitizeErrorMessage } from "@/lib/upstream-errors";
 import { msg } from "@/lib/i18n/translate";
 import { getModelRegistry } from "@/lib/model-registry";
-import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, type ImageApiResponse } from "@/lib/image-generation";
+import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, isRetryableImageError, type ImageApiResponse } from "@/lib/image-generation";
 
 // 生成画像の取り出しは共通のモジュール（src/lib/image-generation.ts）。テストからはここ経由でも読める。
 export { findGeneratedImage };
@@ -339,6 +339,8 @@ export async function POST(request: Request) {
           hasReferenceImages: context.images.length > 0,
           error: getErrorMessage(error),
         });
+        // 拒否や入力の誤り（4xx）は送り直しても同じ結果なので、もう一度は頼まない。
+        if (!isRetryableImageError(error)) break;
       }
     }
 

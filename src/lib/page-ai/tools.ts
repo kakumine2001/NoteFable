@@ -99,11 +99,15 @@ export function pageToolDefinitions({ vision = false }: { vision?: boolean } = {
 // autoApply は AI パネルの「自動適用」（提案をすぐ適用する）。vision はモデルが画像を読めるか。
 // autoApply は AI パネルの「自動適用」。編集はそのパネルのページ（panelPageId）だけ、ロックしていなければすぐ適用する。
 // ほかのページへの編集は、自動適用のときも待確認の提案のまま。新しいページは自動適用ならすぐ作る。
+// signal は、回答がこのツールを待つのをやめた（停止・期限・切断のあと、待つ上限を過ぎた）合図。そのあとにできた提案は
+// 回答に付かず誰にも見えないので、提案のツールは重い手順・取り消せない手順（ファイルの複製・提案の保存・自動適用）の前に見て、
+// 過ぎていれば何も作らずに終わる。
 export type ToolContext = AdapterContext & {
   autoApply?: boolean;
   panelPageId?: string;
   vision?: boolean;
   focusSelection?: { pageId: string; ids: readonly string[] };
+  signal?: AbortSignal;
 };
 
 const SEARCH_RESULT_LIMIT = 10;
@@ -170,6 +174,11 @@ function input(value: unknown, key: string) {
 
 function toolError(content: string, label: string = msg("Edit proposal rejected")): ToolRun {
   return { content, isError: true, label };
+}
+
+// 回答がもうこのツールを待っていないときの結果（モデルにも画面にも届かない。ログの理由だけ）。
+function answerStopped(): ToolRun {
+  return { content: "The answer was stopped before this tool finished.", isError: true, label: msg("Skipped tool call"), code: "stopped" };
 }
 
 // ページの内容を区切る印は delimit.ts（画成図など、ツールの外の 1 回きりの生成も同じ印を使う）。
@@ -250,9 +259,15 @@ async function listPages(userId: string, value: unknown): Promise<ToolRun> {
 }
 
 // 提案を保存し、apply（自動適用の対象・確認なしに作るアダプター）ならすぐ適用する。保存できなかったら、提案のために写したファイルを消す。
+// 回答がもう待っていなければ（ctx.signal）、保存せずに写したファイルを消して null を返す。保存のあいだに待つのをやめられたら、
+// 自動適用もしない（回答に付かない提案のために、元に戻すカードのないままページを変えない）。
 async function saveAndMaybeApply(
   ctx: ToolContext, save: () => Promise<ProposalView>, copiedFiles: string[] | undefined, apply: boolean, skipped?: string,
 ) {
+  if (ctx.signal?.aborted) {
+    if (copiedFiles?.length) await discardStoredFiles(copiedFiles);
+    return null;
+  }
   let view: ProposalView;
   try {
     view = await save();
@@ -260,7 +275,7 @@ async function saveAndMaybeApply(
     if (copiedFiles?.length) await discardStoredFiles(copiedFiles);
     throw error;
   }
-  if (!apply) return { view, applied: false as const, ...(skipped ? { failure: skipped } : {}) };
+  if (!apply || ctx.signal?.aborted) return { view, applied: false as const, ...(skipped ? { failure: skipped } : {}) };
   // 適用に失敗しても（DB の一時的な失敗を含む）、保存した提案はカードとして出し、利用者が自分で適用・破棄できるようにする。
   // ただし、書き込みは済んだ後の読み直しで失敗したときは、適用済みとして扱う（待確認として出すと、モデルも画面も食い違う）。
   const committed = async () => {
@@ -324,6 +339,8 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
   if (page.version !== raw.version) {
     return toolError(`The page changed after you read it (it is now version ${page.version}). Call read_note again and redo the edits.`, kind === "note" ? msg("Note changed since it was read") : msg("Page changed since it was read"));
   }
+  // 回答がもう待っていなければ、ファイルを写す前に終わる。
+  if (ctx.signal?.aborted) return answerStopped();
   const draft = await adapter.edit!.propose(ctx, page, value);
   if (draft.unchanged) {
     if (draft.copiedFiles?.length) await discardStoredFiles(draft.copiedFiles);
@@ -336,6 +353,7 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
       : page.locked ? "The page is locked, so the edit was not applied automatically and waits for the user to apply it." : undefined)
     : undefined;
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "EDIT", pageKind: kind, page, draft }), draft.copiedFiles, own && !page.locked, skipped);
+  if (!outcome) return answerStopped();
   return {
     content: proposalResult("edit", outcome),
     label: outcome.applied ? fmt("Applied edits to “{title}”", { title: page.title }) : fmt("Proposed edits to “{title}”", { title: page.title }),
@@ -344,6 +362,8 @@ async function runEdit(adapter: PageAdapter, value: unknown, ctx: ToolContext): 
 }
 
 async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext): Promise<ToolRun> {
+  // 回答がもう待っていなければ、ファイルを写す前に終わる。
+  if (ctx.signal?.aborted) return answerStopped();
   const draft = await adapter.create!.propose(ctx, value);
   // サブページの親は、自分のゴミ箱に入っていないページだけ（作るときにもう一度確かめる）。
   let parentTitle: string | undefined;
@@ -360,6 +380,7 @@ async function runCreate(adapter: PageAdapter, value: unknown, ctx: ToolContext)
     parentTitle = parent.title;
   }
   const outcome = await saveAndMaybeApply(ctx, () => saveProposal(ctx.userId, ctx.sessionId, { kind: "CREATE", pageKind: adapter.kind, draft, parentTitle }), draft.copiedFiles, Boolean(ctx.autoApply || adapter.create!.direct));
+  if (!outcome) return answerStopped();
   return {
     content: proposalResult("create", outcome),
     label: outcome.applied ? fmt("Created page “{title}”", { title: draft.title })

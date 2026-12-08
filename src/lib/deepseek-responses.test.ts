@@ -17,7 +17,7 @@ describe("DeepSeek Responses API helpers", () => {
     expect(() => parseDeepSeekResponsesDelta(JSON.stringify({ type: "response.incomplete" }))).toThrow("incomplete");
     expect(() => parseDeepSeekResponsesDelta(JSON.stringify({
       type: "response.output_item.added", item: { type: "function_call" },
-    }))).toThrow("unavailable tool");
+    }))).toThrow("invalid tool response");
   });
   it("builds a Responses request without Chat Completions fields", () => {
     const request = buildDeepSeekResponsesRequest({

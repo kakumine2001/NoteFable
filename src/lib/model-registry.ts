@@ -27,13 +27,24 @@ function allowedEfforts(provider: ModelProvider) {
   return new Set(MODEL_OPTIONS.filter((option) => option.provider === provider).flatMap((option) => option.reasoningEfforts));
 }
 
+// Claude の圧縮を始められる最小の入力トークン数（compact_20260112 の trigger の下限）。
+const MIN_COMPACT_AT = 50_000;
+
 function asTokenLimits(value: unknown, id: string): NonNullable<ModelOption["tokenLimits"]> {
-  const limits = value as { contextWindow?: unknown; maxOutputTokens?: unknown } | null;
+  const limits = value as { contextWindow?: unknown; maxOutputTokens?: unknown; compactAt?: unknown } | null;
   const valid = (count: unknown) => Number.isSafeInteger(count) && (count as number) > 0;
   if (!limits || typeof limits !== "object" || !valid(limits.contextWindow) || !valid(limits.maxOutputTokens)) {
     throw new Error(`${id}: "tokenLimits" needs positive integers "contextWindow" and "maxOutputTokens"`);
   }
-  return { contextWindow: limits.contextWindow as number, maxOutputTokens: limits.maxOutputTokens as number };
+  const contextWindow = limits.contextWindow as number;
+  if (limits.compactAt !== undefined && (!valid(limits.compactAt) || (limits.compactAt as number) < MIN_COMPACT_AT || (limits.compactAt as number) >= contextWindow)) {
+    throw new Error(`${id}: "tokenLimits.compactAt" must be an integer from ${MIN_COMPACT_AT} up to below "contextWindow"`);
+  }
+  return {
+    contextWindow,
+    maxOutputTokens: limits.maxOutputTokens as number,
+    ...(limits.compactAt !== undefined ? { compactAt: limits.compactAt as number } : {}),
+  };
 }
 
 function asString(value: unknown, field: string, id: string) {

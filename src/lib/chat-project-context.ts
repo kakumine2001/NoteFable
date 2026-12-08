@@ -31,6 +31,8 @@ export type ProjectContext = {
   notes: ProjectContextNote[];
   hasMorePages?: boolean;
   files?: ProjectContextFile[];
+  // 会話ではなく、話題のページ（ページの AI パネル）がプロジェクトに属する。共通指示だけを渡す（loadProjectInstructions）。
+  forPage?: boolean;
 };
 
 // ページをモデルに渡す文字にする。ノートは Markdown、ホワイトボード・スライドは保存時に取り出した文字（本体は読まない）。
@@ -197,13 +199,23 @@ export async function loadProjectContext(userId: string, projectId: string): Pro
   };
 }
 
+// ページの AI パネル（とそこで始めた会話）で、ページが属するプロジェクトの共通指示だけを読む。
+// ページやファイルの本文はパネルには渡さない。自分のプロジェクトで、共通指示が空でないときだけ返す。
+export async function loadProjectInstructions(userId: string, projectId: string): Promise<ProjectContext | null> {
+  const project = await prisma.chatProject.findFirst({ where: { id: projectId, userId }, select: { name: true, instructions: true } });
+  const instructions = project?.instructions?.trim();
+  if (!project || !instructions) return null;
+  return { projectId, projectName: project.name, instructions, notes: [], forPage: true };
+}
+
 // 本文の行が区切り行（=== ...）に見えると、終わりと誤読されうる。区切りに見える行頭だけ崩す。
 export const defang = (text: string) => text.replace(/^([ \t]*)={3,}/gm, "$1= = =");
 
 // システム指示に足す文章。共通指示はユーザー自身の指示、ページとファイルの本文は私的なデータとして区別する。
 // canReadNotes: モデルが read_note を呼べるとき、切り詰められたページの続きを取りに行くよう伝える。
 export function formatProjectContext(context: ProjectContext, canReadNotes = true): string {
-  const lines = [`This chat belongs to the user's project ${JSON.stringify(context.projectName.slice(0, 80))}.`];
+  const name = JSON.stringify(context.projectName.slice(0, 80));
+  const lines = [context.forPage ? `The page this chat is about belongs to the user's project ${name}.` : `This chat belongs to the user's project ${name}.`];
   if (context.instructions) {
     lines.push(
       "The user wrote these standing instructions for every chat in this project. They are the user's own instructions: follow them in every reply, and where they conflict with the default style above (language, tone, format), follow them instead, unless the user asks for something else in this chat.",

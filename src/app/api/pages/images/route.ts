@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser } from "@/lib/auth";
 import { AttachmentValidationError, validateMultipartRequestSize } from "@/lib/files";
-import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, type GenerationSize, type ImageEditInput } from "@/lib/image-generation";
+import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, ImageApiError, isRetryableImageError, type GenerationSize, type ImageEditInput } from "@/lib/image-generation";
 import { msg } from "@/lib/i18n/translate";
 import { noteApiError } from "@/lib/note-api";
 import sharp from "sharp";
@@ -150,11 +150,14 @@ export async function POST(request: Request) {
         image = findGeneratedImage(upstream);
       } catch (error) {
         lastError = error;
+        // 拒否や入力の誤り（4xx）は送り直しても同じ結果なので、もう一度は頼まない。
+        if (!isRetryableImageError(error)) break;
       }
     }
     if (!image) {
       console.error("Workspace image generation failed", {
         hasReferenceImage: Boolean(referenceImage),
+        ...(lastError instanceof ImageApiError ? { status: lastError.status, code: lastError.code } : {}),
         error: lastError instanceof Error ? lastError.message : String(lastError ?? "no image"),
       });
       await refundUsage(ticket);

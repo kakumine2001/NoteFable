@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: mocks.getOrCreateUser }));
-vi.mock("@/lib/image-generation", () => ({
+vi.mock("@/lib/image-generation", async (load) => ({
+  ...await load<object>(),
   createImageApiGeneration: mocks.createImageApiGeneration,
   createImageApiEdit: mocks.createImageApiEdit,
   findGeneratedImage: mocks.findGeneratedImage,
@@ -31,6 +32,7 @@ vi.mock("@/lib/usage-limits", () => ({
   usageLimitResponse: mocks.usageLimitResponse,
 }));
 
+import { ImageApiError } from "@/lib/image-generation";
 import { POST } from "./route";
 
 // Minimal valid 1x1 PNG header bytes that pass sniffImage.
@@ -194,5 +196,25 @@ describe("POST /api/pages/images", () => {
     expect(mocks.createImageApiEdit).toHaveBeenCalledTimes(2);
     expect(mocks.refundUsage).toHaveBeenCalledTimes(1);
     expect(mocks.refundUsage).toHaveBeenCalledWith({ id: "ticket-2" });
+  });
+
+  it("does not resend a request the image API rejected, and refunds the quota", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sketch = new File([SAMPLE_PNG_BYTES], "sketch.png", { type: "image/png" });
+    mocks.createImageApiEdit.mockRejectedValue(new ImageApiError("Your request was rejected by the safety system.", 400, "moderation_blocked"));
+    const rejected = await POST(makeMultipartRequest({ prompt: "clean diagram", referenceImage: sketch }));
+    expect(rejected.status).toBe(502);
+    expect(mocks.createImageApiEdit).toHaveBeenCalledTimes(1);
+    expect(mocks.refundUsage).toHaveBeenCalledTimes(1);
+
+    mocks.createImageApiEdit.mockClear();
+    mocks.createImageApiEdit.mockRejectedValue(new ImageApiError("You exceeded your current quota.", 429, "insufficient_quota"));
+    await POST(makeMultipartRequest({ prompt: "clean diagram", referenceImage: sketch }));
+    expect(mocks.createImageApiEdit).toHaveBeenCalledTimes(1);
+
+    mocks.createImageApiEdit.mockClear();
+    mocks.createImageApiEdit.mockRejectedValue(new ImageApiError("Rate limit reached.", 429, "rate_limit_exceeded"));
+    await POST(makeMultipartRequest({ prompt: "clean diagram", referenceImage: sketch }));
+    expect(mocks.createImageApiEdit).toHaveBeenCalledTimes(2);
   });
 });

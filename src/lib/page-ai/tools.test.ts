@@ -3,6 +3,7 @@ import { termMatcher } from "../search-fold";
 
 const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findProject: vi.fn(), canvas: vi.fn(), createProposal: vi.fn(), semanticSearch: vi.fn(), apply: vi.fn(), view: vi.fn(), sync: vi.fn(),
+  discard: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/prisma", () => ({
   databaseSchema: "notefable",
@@ -22,7 +23,10 @@ vi.mock("@/lib/note-embeddings", () => ({
   scheduleNoteEmbeddingSync: mocks.sync,
   semanticSearchNotes: mocks.semanticSearch,
 }));
+// 提案のために写したファイルを消したかだけを見る。
+vi.mock("@/lib/stored-files", async (load) => ({ ...await load<object>(), discardStoredFiles: mocks.discard }));
 import { buildAnthropicRequest } from "../anthropic-messages";
+import { PAGE_ADAPTERS } from "./registry";
 import { toResponsesTools } from "../responses-tool-loop";
 import { blocksToMarkdown, buildSnippet, likePattern, MAX_READ_CHARS, pageToolDefinitions, runPageTool } from "./tools";
 
@@ -443,6 +447,52 @@ describe("page tools", () => {
       expect(JSON.parse(result.content)).toMatchObject({ status: "applied", applied: true });
       expect(result.events).toEqual([expect.objectContaining({ type: "notefable.proposal", status: "applied" })]);
       expect(mocks.sync).toHaveBeenCalledWith("mine", ["p1"]);
+    });
+  });
+
+  // 回答が待つのをやめた（停止・期限・切断から待つ上限を過ぎた）あとは、誰にも届かない提案を作らない。
+  describe("after the answer stopped waiting for the tool", () => {
+    const stored = () => ({ id: "p1", title: "Notes", version: 4, blocks: [block("paragraph", [text("b")])] });
+    const edit = { noteId: "p1", version: 4, title: null, edits: [{ op: "replace", block: 1, markdown: "new" }] };
+
+    it("saves no proposal once the answer no longer waits", async () => {
+      const cut = new AbortController();
+      cut.abort();
+      mocks.findFirst.mockResolvedValue(stored());
+      const edited = await runPageTool("propose_note_edit", edit, { ...ctx, signal: cut.signal });
+      const created = await runPageTool("propose_note_create", { title: "Cells", markdown: "x", icon: null }, { ...ctx, signal: cut.signal });
+      for (const result of [edited, created]) {
+        expect(result).toMatchObject({ isError: true, code: "stopped" });
+        expect(result.events).toBeUndefined();
+      }
+      expect(mocks.createProposal).not.toHaveBeenCalled();
+    });
+
+    it("discards the files a proposal copied when the answer stops waiting before it is saved", async () => {
+      const cut = new AbortController();
+      const create = PAGE_ADAPTERS.note.create!;
+      vi.spyOn(create, "propose").mockImplementationOnce(async () => {
+        cut.abort();
+        return { title: "Cells", blocks: [], copiedFiles: ["user/mine/notes/copied.png"] } as unknown as Awaited<ReturnType<typeof create.propose>>;
+      });
+      const result = await runPageTool("propose_note_create", { title: "Cells", markdown: "x", icon: null }, { ...ctx, signal: cut.signal });
+      expect(result).toMatchObject({ isError: true, code: "stopped" });
+      expect(mocks.createProposal).not.toHaveBeenCalled();
+      expect(mocks.discard).toHaveBeenCalledWith(["user/mine/notes/copied.png"]);
+    });
+
+    it("does not auto-apply a proposal whose save finished after the answer stopped waiting", async () => {
+      const cut = new AbortController();
+      mocks.findFirst.mockResolvedValue(stored());
+      mocks.apply.mockResolvedValue({ ok: true, status: "applied", kind: "edit", page: { id: "p1" } });
+      const saveRow = mocks.createProposal.getMockImplementation()!;
+      mocks.createProposal.mockImplementationOnce(async (args: never) => {
+        cut.abort();
+        return saveRow(args);
+      });
+      await runPageTool("propose_note_edit", edit, { ...ctx, autoApply: true, panelPageId: "p1", signal: cut.signal });
+      expect(mocks.createProposal).toHaveBeenCalledOnce();
+      expect(mocks.apply).not.toHaveBeenCalled();
     });
   });
 

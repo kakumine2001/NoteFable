@@ -192,6 +192,35 @@ export function parseActivityEvent(event: UpstreamEvent & Record<string, unknown
   return null;
 }
 
+// ラウンドを送り直すとき、失敗した試行で流した推論・検索の途中経過を保存から外すよう、ループが出す内部イベント。
+// 画面へは流さない（流した分はそのまま見えている）。保存する途中経過だけから、送り直した分の重複を除く。
+export const DISCARD_ACTIVITY_EVENT = "notefable.discard_activity";
+
+// この途中経過が、送り直したときに保存から外す対象（推論・検索）なら、その ID を返す。
+export function retryableActivityId(event: UpstreamEvent & Record<string, unknown>): string | null {
+  const activity = parseActivityEvent(event);
+  return activity?.type === "thought" || activity?.type === "web" ? activity.id : null;
+}
+
+// 推論・検索の上流イベントの ID に、ラウンドと試行ごとの印（scope）を付けたものを返す。対象外ならそのまま返す。
+// 上流が item_id を省いたり（DeepSeek の推論本文は "reasoning:0" に落ちる）使い回したりしても、前のラウンドの推論に
+// 続けて表示したり、送り直しのときに前のラウンドで保存する分まで外したりしないように。同じ試行の中では ID は変わらない。
+export function scopeActivityEvent<T extends UpstreamEvent & Record<string, unknown>>(event: T, scope: string): T {
+  const activity = parseActivityEvent(event);
+  if (activity?.type === "thought") {
+    return { ...event, item_id: `${scope}:${typeof event.item_id === "string" ? event.item_id : "reasoning"}` };
+  }
+  if (activity?.type === "web") return { ...event, item: { ...event.item, id: `${scope}:${activity.id}` } };
+  return event;
+}
+
+// DISCARD_ACTIVITY_EVENT を受けて、指定された推論・検索のステップを除く。対象外のイベントなら null。
+export function discardActivitySteps(steps: ActivityStep[], event: { type?: unknown; ids?: unknown } | null): ActivityStep[] | null {
+  if (event?.type !== DISCARD_ACTIVITY_EVENT) return null;
+  const ids = new Set(Array.isArray(event.ids) ? event.ids.filter((id): id is string => typeof id === "string") : []);
+  return steps.filter((step) => !((step.kind === "thought" || step.kind === "web") && ids.has(step.id)));
+}
+
 // 途中経過イベントを、id 単位で既存ステップへ反映する。
 export function applyActivityEvent(steps: ActivityStep[], event: ActivityEvent): ActivityStep[] {
   const index = steps.findIndex((step) => step.id === event.id);
