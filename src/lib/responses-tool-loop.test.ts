@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, STEP_LIMIT_MESSAGE } from "./chat-tools";
 import { createResponsesToolStream, toResponsesTools } from "./responses-tool-loop";
+import { INVALID_TOOL_RESPONSE_MESSAGE } from "./tool-markup-guard";
 import { UPSTREAM_ERROR_SENTENCES, UPSTREAM_RETRY } from "./upstream-fetch";
 import { newAnswerStats } from "./answer-stats";
 import { applyActivityEvent, discardActivitySteps, parseActivityEvent, type ActivityStep } from "./chat-activity";
@@ -355,5 +356,86 @@ describe("Responses tool loop reliability and budget", () => {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) rounds.mockResolvedValueOnce(roundWithCall(round));
     await events(await createResponsesToolStream({ body: body(), request: rounds, runTool: async () => ({ content: "page", label: "Read" }), stats: limited }));
     expect(limited.failure).toBe("step_limit");
+  });
+
+  // 本文の検査が例外を投げたら、そのチャンクは流さず、同じラウンドのツールも実行せず、送り直しもしない。
+  it("fails before running tools when checkText rejects a round's text", async () => {
+    const fn = call("c1", '{"title":"New"}');
+    const request = vi.fn().mockResolvedValueOnce(sse([
+      { type: "response.output_text.delta", delta: "ok " },
+      { type: "response.output_text.delta", delta: "<｜｜DSML｜｜ calls>" },
+      { type: "response.output_item.done", item: fn },
+      { type: "response.completed", response: { output: [fn] } },
+    ]));
+    const runTool = vi.fn();
+    const stats = newAnswerStats();
+    const seen: string[] = [];
+    const output = await events(await createResponsesToolStream({
+      body: body(),
+      request,
+      runTool,
+      provider: "deepseek",
+      stats,
+      checkText: (text) => {
+        seen.push(text);
+        if (text.includes("DSML")) throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+      },
+    }));
+    expect(seen).toEqual(["ok ", "<｜｜DSML｜｜ calls>"]);
+    expect(runTool).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledOnce();
+    expect(stats.failure).toBe("tool_markup");
+    expect(output.filter((event) => event.type === "response.output_text.delta").map((event) => event.delta)).toEqual(["ok "]);
+    expect(output.at(-1)).toEqual({ type: "error", error: { message: INVALID_TOOL_RESPONSE_MESSAGE } });
+  });
+
+  // ラウンド間の空行（"\n\n"）も checkText へ渡し、そこで例外が出たら後ろの本文もそのラウンドのツールも走らせない。
+  it("passes the inter-round separator to checkText and aborts before running later-round tools if it throws", async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(toolRound([call("c1", '{"noteId":"p1"}')]))
+      .mockResolvedValueOnce(toolRound([call("c2", '{"noteId":"p2"}')]));
+    const runTool = vi.fn().mockResolvedValue({ content: "page", label: "Read" });
+    const stats = newAnswerStats();
+    const seen: string[] = [];
+    const output = await events(await createResponsesToolStream({
+      body: body(),
+      request,
+      runTool,
+      provider: "deepseek",
+      stats,
+      checkText: (text) => {
+        seen.push(text);
+        if (text === "\n\n") throw new Error(INVALID_TOOL_RESPONSE_MESSAGE);
+      },
+    }));
+    expect(seen).toEqual(["Checking.", "\n\n"]);
+    expect(runTool).toHaveBeenCalledOnce();
+    expect(stats.failure).toBe("tool_markup");
+    expect(output.filter((event) => event.type === "response.output_text.delta").map((event) => event.delta)).toEqual(["Checking."]);
+    expect(output.at(-1)).toEqual({ type: "error", error: { message: INVALID_TOOL_RESPONSE_MESSAGE } });
+  });
+
+  // custom_tool_call はどのモデルでも応答できない。同じラウンドに function_call があっても実行しない。
+  it.each([
+    ["openai", "streamed item", (custom: object, fn: object) => sse([
+      { type: "response.output_item.done", item: custom },
+      { type: "response.output_item.done", item: fn },
+      { type: "response.completed", response: { output: [custom, fn] } },
+    ])],
+    ["deepseek", "completed output only", (custom: object, fn: object) => sse([
+      { type: "response.output_item.done", item: fn },
+      { type: "response.completed", response: { output: [custom, fn] } },
+    ])],
+  ] as const)("rejects a %s round containing custom_tool_call (%s) before running any function_call", async (provider, _shape, makeStream) => {
+    const custom = { type: "custom_tool_call", id: "ct_1", call_id: "ct1", name: "custom", input: "x" };
+    const fn = call("c1", '{"noteId":"p1"}');
+    const request = vi.fn().mockResolvedValueOnce(makeStream(custom, fn));
+    const runTool = vi.fn();
+    const stats = newAnswerStats();
+    const output = await events(await createResponsesToolStream({ body: body(), request, runTool, provider, stats }));
+    expect(runTool).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledOnce();
+    expect(stats.failure).toBe("tool_markup");
+    expect(output.at(-1)).toEqual({ type: "error", error: { message: INVALID_TOOL_RESPONSE_MESSAGE } });
   });
 });
