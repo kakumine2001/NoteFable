@@ -6,13 +6,13 @@ import java.io.IOException
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.kakumine.notefable.data.AccountApi
 import com.kakumine.notefable.data.AppIconStore
 import com.kakumine.notefable.data.AppThemeStore
 import com.kakumine.notefable.data.AppIconSync
 import com.kakumine.notefable.data.AppIconSyncMemory
 import com.kakumine.notefable.data.IdentityMemory
+import com.kakumine.notefable.data.ImageCaches
 import com.kakumine.notefable.data.PersistentCache
 import com.kakumine.notefable.data.PersistentCookieJar
 import com.kakumine.notefable.data.ProposalApi
@@ -51,6 +51,16 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
     val dataCache: PersistentCache by lazy {
         val gate = api.identityGate
         PersistentCache(java.io.File(noBackupFilesDir, "data-cache"), identity = gate::snapshot, scope = scope)
+            // /api/account 说账号不同而清掉这里时，图片缓存先一起清。建的时候就接上：之后任何一次清都不会漏。
+            .also { imageCaches.follow(it) }
+    }
+
+    /**
+     * 图片的磁盘缓存和 Coil 内存缓存的身份范围（data/ImageCaches.kt）：本站图片的原始字节按身份分区存在 cacheDir
+     * （不进云备份，空间不够时系统可以清），换身份（NoteFableRoot 的 onIdentityChanged）和账号对不上时磁盘、内存一起清。
+     */
+    val imageCaches: ImageCaches by lazy {
+        ImageCaches(cacheDir, BuildConfig.BASE_URL, identity = { api.identityGate.snapshot() }, scope = scope)
     }
 
     /** AI 笔记提案的应用 / 放弃状态（按提案 ID，跨界面重建保留；网页 page-proposal.tsx 的 states）。 */
@@ -112,9 +122,7 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
             .getOrDefault(SystemText.Empty)
     }
 
-    // 附件图片要带登录 Cookie 才能读（服务端校验归属），所以让 Coil 复用同一个 OkHttp 客户端。
+    // 附件图片要带登录 Cookie 才能读（服务端校验归属），所以让 Coil 复用同一个 OkHttp 客户端；缓存按身份分区（NoteFableImageLoader.kt）。
     override fun newImageLoader(context: PlatformContext): ImageLoader =
-        ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { api.httpClient })) }
-            .build()
+        newNoteFableImageLoader(this, imageCaches) { imageCaches.httpClient(api.httpClient) }
 }

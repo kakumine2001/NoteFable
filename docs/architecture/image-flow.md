@@ -156,7 +156,11 @@ sequenceDiagram
 - **签名 URL 复用**：签发单图读取权限要往返一次 Blob API（`issueSignedToken`），所以同一存储路径（规范化后的 pathname）的签名 URL 在本实例内存里复用：有效期仍是 5 分钟，只在剩余 ≥ 90 秒（签发后 210 秒内）时复用；同时发起的同一张只签发一次；最多 500 条，超出时先丢不能再复用的、再按最久未用丢弃；`deleteStoredImage` / `deleteStoredPrefix`（含签发中的）立刻作废对应条目。缓存的只是“这一张图”的签名 URL，从不签发通配符权限；归属检查在每次请求、签发或复用之前都会执行。
 - **浏览器私有缓存**：302 的 `Cache-Control` 是 `private, max-age=<N>`，`N = min(240, 签名 URL 剩余秒数 − 60)`（全新签发时 240；剩余不足 60 秒时退回 `private, no-store`），所以同一会话里反复渲染同一张图不再每次往返服务器、数据库和 Blob，而浏览器也不会在签名过期后还沿用缓存的跳转。带 `Vary: Cookie`（登录、退出、切换账号后 Cookie 变化，不复用旧身份缓存的跳转，重新走归属检查）和 `Referrer-Policy: no-referrer`。绝不使用 `public` / `s-maxage`，CDN 等共享缓存不会保存。本地文件存储模式仍直接返回字节（`private, max-age=3600`）。
 
-iOS 另有内容不变图片的磁盘缓存（`Core/Support/ImageDiskCache.swift`，见 [ios-native.md](ios-native.md)）：只存原始字节，按身份分区，换身份时整个清空。
+原生客户端另有内容由地址决定的本站图片的磁盘缓存（iOS `Core/Support/ImageDiskCache.swift`，见 [ios-native.md](ios-native.md)；Android `data/ImageDiskCache.kt`，见 [android-native.md](android-native.md#图片缓存磁盘与内存)），两端同一套规则：
+
+- 只存图片的原始字节，键是本站的那个稳定地址（`/api/attachments/<id>/image`、`/api/proposals/<id>/image?change=&side=` 存 7 天；`/api/pages/covers?key=`、`/api/pages/files?key=`、带 `v` 的 `/api/account/avatar` 存 30 天）。302 转去的短时签名地址只在那一次请求里用，从不落盘，也不需要通配符读取权限：命中时不发请求，过期后重新走本站接口的归属检查、拿新的签名地址。
+- 没带版本的头像、外站图片、`data:` 和本机文件地址、非 200、不是图片或超过 16 MB 的不存；总上限 100 MB。
+- 按身份分区（对应 `Vary: Cookie`）：换身份（登录、退出、切换账号、删除账号）时磁盘上的整个清空，内存里解好的图片也不再命中；换身份之前发出的请求回来后写不进新身份的缓存。放在系统的缓存目录，不进备份。
 
 ### 聊天图片卡片与全屏查看器（Web / Android / iOS）
 
