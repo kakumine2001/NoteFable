@@ -1605,7 +1605,7 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
   return (
     // ツールバー・パネル・ズームのボタンを押してもフォーカスを画布から移さない。Excalidraw はキー（Delete・Ctrl+Z・矢印など）と貼り付けを
     // 自分の入れ物にフォーカスがある時だけ受けるので、ボタンがフォーカスを取ると、画布を押し直すまで効かなくなる。入力欄は除く。
-    <div ref={containerRef} className={`whiteboard${embedded ? " is-embedded" : ""}${showTitle ? " has-title" : ""}${editable ? "" : " is-readonly"}${compact ? " is-compact" : narrow ? " is-narrow" : ""}${tight ? " is-tight" : ""}`} data-theme={theme}
+    <div ref={containerRef} className={`whiteboard${embedded ? " is-embedded" : ""}${showTitle ? " has-title" : ""}${props.aiSlot ? " has-ai-slot" : ""}${editable ? "" : " is-readonly"}${compact ? " is-compact" : narrow ? " is-narrow" : ""}${tight ? " is-tight" : ""}`} data-theme={theme}
       onPointerDown={(event) => {
         if (editable) return;
         const target = event.target as HTMLElement;
