@@ -291,6 +291,47 @@ enum Activity {
         return steps
     }
 
+    /// 本机收完的过程写回历史里保存的形状（[parseStored] 读得回来），磁盘缓存（PersistentCache）存回答完成的那一回合用。
+    /// 还原不了的（没完成的搜索、失败、提案）返回 nil，调用方就不存这一回合。
+    static func encodeStored(_ steps: [ActivityStep]) -> JSONValue? {
+        if steps.isEmpty { return nil }
+        var items: [JSONValue] = []
+        for step in steps {
+            switch step {
+            case .thought(let id, let text):
+                items.append(.object(["id": .string(id), "kind": .string("thought"), "text": .string(text)]))
+            case .web(let id, _, let action):
+                guard let action else { return nil }
+                let encoded: JSONValue
+                switch action {
+                case .search(let queries, let sources):
+                    encoded = .object(["kind": .string("search"), "queries": .array(queries.map(JSONValue.string)), "sources": .array(sources.map(JSONValue.string))])
+                case .openPage(let url):
+                    encoded = .object(["kind": .string("open_page"), "url": .string(url)])
+                case .findInPage(let url, let pattern):
+                    encoded = .object(["kind": .string("find_in_page"), "url": .string(url), "pattern": .string(pattern)])
+                }
+                items.append(.object(["id": .string(id), "kind": .string("web"), "action": encoded]))
+            case .context(let id, let info):
+                items.append(.object([
+                    "id": .string(id),
+                    "kind": .string("context"),
+                    "projectName": .string(info.projectName),
+                    "hasInstructions": .bool(info.hasInstructions),
+                    "notes": .array(info.notes.map { .object(["id": .string($0.id), "title": .string($0.title), "truncated": .bool($0.truncated)]) }),
+                    "files": .array(info.files.map { .object(["id": .string($0.id), "filename": .string($0.filename), "truncated": .bool($0.truncated)]) }),
+                ]))
+            case .tool(let id, _, let name, let label):
+                var object: [String: JSONValue] = ["id": .string(id), "kind": .string("tool"), "name": .string(name)]
+                if let label { object["label"] = .string(label) }
+                items.append(.object(object))
+            case .failure, .proposal:
+                return nil
+            }
+        }
+        return .array(items)
+    }
+
     /// 同上，读 JSON 字符串（与网页 parseStoredActivity 的入参一致，便于对照测试）。
     static func parseStored(raw: String?) -> [ActivityStep] {
         guard let raw, !raw.isEmpty else { return [] }

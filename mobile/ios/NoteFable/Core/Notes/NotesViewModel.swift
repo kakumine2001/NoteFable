@@ -147,10 +147,20 @@ final class NotesViewModel {
         onPagesTrashedSidebar?(Array(removed))
     }
 
+    /// 工作区页面列表的磁盘缓存（Core/Support/PersistentCache.swift）；nil 时不用（测试、截图）。页面正文由网页编辑器自己缓存。
+    @ObservationIgnored private let dataCache: PersistentCache?
+    /// 页面列表是否已从服务端读到过（磁盘缓存来的不算）。
+    @ObservationIgnored private var pagesFromServer = false
+    /// 最近一次从服务端读到列表时的缓存凭证：之后本机的改动带着它存。
+    @ObservationIgnored private var pagesCacheToken: PersistentCache.Token?
+    /// 这个身份下是否已经试过从磁盘缓存读列表（只在第一次刷新时读）。
+    @ObservationIgnored private var hydrationTried = false
+
     init(
         backend: NotesBackend, prefs: NotesPrefs = MemoryNotesPrefs(), noteIcons: NoteIconBackend = MissingNoteIconBackend(),
-        exportFiles: ExportFileAssembler = ExportFileAssembler()
+        exportFiles: ExportFileAssembler = ExportFileAssembler(), dataCache: PersistentCache? = nil
     ) {
+        self.dataCache = dataCache
         self.backend = backend
         self.prefs = prefs
         self.noteIcons = noteIcons
@@ -159,6 +169,37 @@ final class NotesViewModel {
             collapsed: prefs.collapsedGroups, expanded: prefs.expandedPages,
             collapsedSections: Set(prefs.collapsedSections.compactMap(PageKind.init(rawValue:)))
         )
+        dataCache?.addWipeListener { [weak self] in self?.onCacheWiped() }
+    }
+
+    /// 冷启动：服务端的列表回来之前先显示磁盘缓存里的（属于现在这个身份时）。刷新照常进行，回来后换成服务端的。
+    private func hydratePages(_ dataCache: PersistentCache) {
+        let owner = identity
+        Task { @MainActor [weak self] in
+            let stored = await dataCache.load(.lists, PersistentCache.pagesKey, as: [NotePageSummary].self)
+            guard let self, let stored, owner == self.identity, !self.pagesFromServer, !self.state.loaded else { return }
+            self.update {
+                $0.pages = stored
+                $0.loading = false
+                $0.loaded = true
+            }
+        }
+    }
+
+    /// 服务端读到过列表之后，本机的改动（新建、改名、移动、删除）也存进磁盘缓存。
+    private func persistPages() {
+        guard let dataCache, pagesFromServer, let token = pagesCacheToken else { return }
+        dataCache.store(.lists, PersistentCache.pagesKey, state.pages, token: token)
+    }
+
+    /// /api/account 说的账号和缓存存的时候不同，磁盘缓存清掉了：磁盘来的列表不再显示，重新读。
+    private func onCacheWiped() {
+        guard !pagesFromServer, state.loaded else { return }
+        update {
+            $0.pages = []
+            $0.loaded = false
+        }
+        refresh()
     }
 
     /// 几个字段一起改时只发一次变更通知（Kotlin 的 `_state.update { it.copy(…) }`）。
@@ -208,7 +249,9 @@ final class NotesViewModel {
             next.pptxImport = nil
             next.pptxImportStorageLimit = nil
         }
+        let pagesChanged = next.pages != state.pages
         state = next
+        if pagesChanged { persistPages() }
     }
 
     /// 正在收的和 [state] 里收齐了还没存的导出文件都删掉（状态由调用的地方清）。
@@ -237,10 +280,16 @@ final class NotesViewModel {
             $0.loading = !$0.loaded
             $0.error = nil
         }
+        if let dataCache, !hydrationTried, !state.loaded {
+            hydrationTried = true
+            hydratePages(dataCache)
+        }
         loadTask = Task {
             var result: Result<NotesList, Error>
+            var cacheToken: PersistentCache.Token?
             while true {
                 let seen = mutations
+                cacheToken = dataCache?.token()
                 do {
                     result = .success(try await backend.notes())
                 } catch {
@@ -254,6 +303,8 @@ final class NotesViewModel {
             case .success(let list):
                 // 页面类型的功能表（分区、新建菜单的开关）：服务端发来就用服务端的（网页 PAGE_KIND_FEATURES）。
                 if let kinds = list.kinds { PageKindTable.shared.update(kinds) }
+                pagesFromServer = true
+                pagesCacheToken = cacheToken
                 update {
                     if let kinds = list.kinds { $0.kindFeatures = kinds }
                     $0.pages = list.pages
@@ -304,6 +355,9 @@ final class NotesViewModel {
         trashCache = nil
         trashMutationSeq += 1
         pickerPagesCache = nil
+        pagesFromServer = false
+        pagesCacheToken = nil
+        hydrationTried = false
         state = NotesUiState(workspace: state.workspace, collapsed: state.collapsed, expanded: state.expanded, collapsedSections: state.collapsedSections)
         if state.workspace == .notes { refresh() }
     }

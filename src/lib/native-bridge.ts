@@ -91,6 +91,8 @@ export type NativeHost = {
   postMessage: (json: string) => void; appIcon?: () => string; language?: () => string; theme?: () => string; canOpenPage?: () => boolean; canShowStorageLimit?: () => boolean;
   canShowUsageLimit?: () => boolean; canPresent?: () => boolean; canSaveFile?: () => boolean; canShowSlidesWizard?: () => boolean; canOpenChat?: () => boolean; canShowPptxImport?: () => boolean; canShowAiGenerate?: () => boolean; canShowEditBar?: () => boolean; canEditPageMeta?: () => boolean;
   canRequestAiConsent?: () => boolean; aiConsent?: () => boolean;
+  // ページ本文の端末キャッシュの範囲（persistent-cache.ts）。識別子の指紋とアプリ側のキャッシュの名前空間。空なら使わない。
+  cacheScope?: () => string;
 };
 // アプリ → web。アプリは evaluateJavascript で window.notefableEmbed.flush("<requestId>") などを呼ぶ。
 // pageUpdated はアプリのチャットで編集案を適用したときに、サーバーが返した新しいページ（JSON 文字列かオブジェクト）を渡す。

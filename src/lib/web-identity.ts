@@ -8,6 +8,7 @@
 // 識別子を確立した目印（IDENTITY_HINT_KEY）があれば最初から並行に送る。ログイン・ログアウト・削除（この・別のタブ）で閂を閉じ直し、目印も消す。
 
 import { discardEarlyWorkspace, earlyIdentityRequest, IDENTITY_HINT_KEY, takeEarlyWorkspaceResponse } from "@/lib/early-workspace";
+import { wipePersistentCache } from "@/lib/persistent-cache";
 
 export const IDENTITY_CHANGE_STORAGE_KEY = "notefable:identity-change:v1";
 export const AUTH_REDIRECT_PENDING_KEY = "notefable:auth-redirect:v1";
@@ -121,6 +122,8 @@ function onStorageEvent(event: StorageEvent) {
   // （変更前に開始していた応答が後から確立済みへ書き戻さないようにする）。
   identityRevision += 1;
   closeGate();
+  // 残しておいた一覧・会話・ページ（persistent-cache.ts）は知らせたタブが消している。このタブは書くのをやめ、まだ確かめていない表示を外す。
+  wipePersistentCache({ shared: false });
   const wasReady = established;
   established = false;
   if (wasReady) emitReady();
@@ -168,7 +171,11 @@ export function markIdentityEstablished(expectedRevision?: number) {
 // このタブの閂と先取りした応答はそのまま使い、別タブにだけ知らせる。
 export function notifyOtherTabsIdentityChanged(options: { thisTabIsCurrent?: boolean } = {}) {
   // ふつうは、このタブも次に識別子を発行しうる要求を 1 本だけで送る（目印も消すので、次の読み込みも 1 本目を待つ）。
-  if (!options.thisTabIsCurrent) closeGate();
+  // 残しておいた一覧・会話・ページ（persistent-cache.ts）も消す。
+  if (!options.thisTabIsCurrent) {
+    closeGate();
+    wipePersistentCache();
+  }
   if (typeof localStorage === "undefined") return;
   try {
     changeCounter += 1;
@@ -180,6 +187,8 @@ export function notifyOtherTabsIdentityChanged(options: { thisTabIsCurrent?: boo
 
 // Google / Apple の外部リダイレクト認証を開始する前に印を付け、復帰後に別タブの未使用先読み一覧を破棄させる。
 export function markAuthRedirectPending() {
+  // 戻ってきたときは別の識別子：残しておいた一覧・会話・ページ（persistent-cache.ts）を出る前に消す。
+  wipePersistentCache();
   if (typeof sessionStorage === "undefined") return;
   try {
     sessionStorage.setItem(AUTH_REDIRECT_PENDING_KEY, "1");

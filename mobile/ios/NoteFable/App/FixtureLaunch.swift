@@ -172,7 +172,9 @@ final class FixtureLaunch {
             resources: .main,
             defaults: defaults,
             dataDirectory: dataDirectory,
-            transport: transport
+            transport: transport,
+            // 假数据不进磁盘缓存（截图、UI 测试）。
+            persistData: false
         )
     }
 

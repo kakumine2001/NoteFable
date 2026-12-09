@@ -166,6 +166,18 @@ import {
   type ProjectsChangedDetail,
 } from "./dialog-cache";
 import { hasEstablishedIdentity, IDENTITY_CHANGE_STORAGE_KEY, markIdentityEstablished, resetWebIdentityForTests } from "./web-identity";
+import { IDENTITY_HINT_KEY } from "./early-workspace";
+import {
+  cacheToken,
+  flushPersistentCacheForTests,
+  memoryCacheBackend,
+  PAGES_CACHE_KEY,
+  pageCacheKey,
+  readCached,
+  resetPersistentCacheForTests,
+  verifyPersistentCacheAccount,
+  writeCached,
+} from "./persistent-cache";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
 function deferred<T>(): Deferred<T> {
@@ -2108,5 +2120,266 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(getCachedProjectDetail("proj-a")).toBeNull();
     expect(hook.current.pages.find((p) => p.id === "p1")).toMatchObject({ groupId: null, projectId: null });
     expect(hook.current.pages.find((p) => p.id === "p2")).toMatchObject({ groupId: "proj-b", projectId: "proj-b" });
+  });
+});
+
+describe("useNotePages persistent cache (stale-while-revalidate)", () => {
+  let backend = memoryCacheBackend();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    preloadPageEditor.mockClear();
+    sheetCleanupMock.isCleanup = false;
+    resetWebIdentityForTests();
+    resetDialogCaches();
+    hookRuntime.reset();
+    backend = memoryCacheBackend();
+    resetPersistentCacheForTests({ backend });
+  });
+
+  afterEach(() => {
+    hookRuntime.reset();
+    resetDialogCaches();
+    resetWebIdentityForTests();
+    resetPersistentCacheForTests();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  async function seed(key: string, value: unknown, version?: number) {
+    await writeCached(key, value, cacheToken(), version === undefined ? {} : { version });
+    await flushPersistentCacheForTests();
+  }
+
+  async function settle(rounds = 4) {
+    for (let i = 0; i < rounds; i += 1) {
+      await flushMicrotasks(20);
+      await flushPersistentCacheForTests();
+    }
+  }
+
+  it("shows the cached list and the cached page of a cold link before the server answers, then applies the newer version", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages&page=a");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    const pageA = makePage("a", "Alpha (cached)", 1);
+    await seed(PAGES_CACHE_KEY, [makeSummary(pageA)]);
+    await seed(pageCacheKey("a"), pageA, 1);
+    const list = deferred<Response>();
+    const fetchMock = vi.fn((url: string) => {
+      if (url === "/api/pages?include=a") return list.promise;
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(hook.current.pages.map((page) => page.id)).toEqual(["a"]);
+    expect(hook.current.listLoaded).toBe(true);
+    expect(hook.current.activeId).toBe("a");
+    expect(hook.current.active?.content.title).toBe("Alpha (cached)");
+
+    // The single include request doubles as the revalidation: no second GET for the page body.
+    const fresh = makePage("a", "Alpha v2", 2);
+    list.resolve(jsonResponse({ pages: [makeSummary(fresh)], groups: [], page: fresh }));
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(hook.current.active?.content.title).toBe("Alpha v2");
+    expect(hook.current.active?.version).toBe(2);
+    expect(hook.current.pages[0].version).toBe(2);
+    vi.advanceTimersByTime(400);
+    await settle();
+    expect(await readCached(pageCacheKey("a"))).toMatchObject({ version: 2, title: "Alpha v2" });
+    expect(await readCached(PAGES_CACHE_KEY)).toMatchObject([{ id: "a", version: 2 }]);
+  });
+
+  it("does not open a cached page when a local draft exists, so a recovered draft never shows a false conflict", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    const cached = makePage("a", "Alpha (cached)", 1);
+    await seed(pageCacheKey("a"), cached, 1);
+    browser.storage.set("notefable:page-draft:v1:a", JSON.stringify({ title: "Draft", icon: null, blocks: [], version: 2 }));
+    const server = makePage("a", "Alpha v2", 2);
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(server)], groups: [] }));
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: server }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("a", "push");
+    await settle();
+    expect(hook.current.active?.content.title).toBe("Draft");
+    expect(hook.current.active?.status).not.toBe("conflict");
+  });
+
+  it("raises the existing conflict when the user edited a cached page that changed on another device", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    const cached = makePage("a", "Alpha (cached)", 1);
+    await seed(PAGES_CACHE_KEY, [makeSummary(cached)]);
+    await seed(pageCacheKey("a"), cached, 1);
+    const pageFetch = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return new Promise<Response>(() => undefined);
+      if (url === "/api/pages/a") return pageFetch.promise;
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("a", "push");
+    await settle();
+    expect(hook.current.active?.content.title).toBe("Alpha (cached)");
+    hook.current.active!.edit({ ...hook.current.active!.content, title: "Edited locally" });
+    pageFetch.resolve(jsonResponse({ page: makePage("a", "Changed elsewhere", 2) }));
+    await settle();
+    expect(hook.current.active?.status).toBe("conflict");
+    expect(hook.current.active?.content.title).toBe("Edited locally");
+  });
+
+  it("evicts a cached page the server reports missing (404)", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    const cached = makePage("a", "Alpha (cached)", 1);
+    await seed(pageCacheKey("a"), cached, 1);
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(cached)], groups: [] }));
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ error: "Page not found." }, 404));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("a", "push");
+    await settle();
+    expect(hook.current.activeId).toBeNull();
+    expect(backend.entries.has(pageCacheKey("a"))).toBe(false);
+  });
+
+  it("drops a cached list and an unconfirmed cached page when the account turns out to differ", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages&page=a");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    verifyPersistentCacheAccount("user:0000000000000001");
+    const cached = makePage("a", "Someone else's page", 1);
+    await seed(PAGES_CACHE_KEY, [makeSummary(cached)]);
+    await seed(pageCacheKey("a"), cached, 1);
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(hook.current.activeId).toBe("a");
+    expect(verifyPersistentCacheAccount("guest")).toBe(true);
+    await settle();
+    expect(hook.current.pages).toEqual([]);
+    expect(hook.current.activeId).toBeNull();
+    expect(backend.entries.size).toBe(0);
+  });
+
+  it("opens a cached page with the list's current favorite, display, lock and share settings (they change without a version bump)", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    const cached = makePage("a", "Alpha (cached)", 1);
+    await seed(pageCacheKey("a"), cached, 1);
+    const summary: NotePageSummary = { ...makeSummary(cached), locked: true, fullWidth: true, favoritedAt: "2026-12-01T00:00:00.000Z", shareEnabled: true, shareExpiresAt: null };
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [summary], groups: [] }));
+      if (url === "/api/pages/a") return new Promise<Response>(() => undefined);
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("a", "push");
+    await settle();
+    expect(hook.current.active?.page.title).toBe("Alpha (cached)");
+    expect(hook.current.active?.page).toMatchObject({ locked: true, fullWidth: true, favoritedAt: "2026-12-01T00:00:00.000Z", shareEnabled: true });
+    expect(hook.current.pages.find((page) => page.id === "a")).toMatchObject({ locked: true, fullWidth: true, favoritedAt: "2026-12-01T00:00:00.000Z", shareEnabled: true });
+  });
+
+  it("treats a page as opening while its cached copy is read, so Back cancels it", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    const cached = makePage("a", "Alpha (cached)", 1);
+    await seed(pageCacheKey("a"), cached, 1);
+    let releaseRead = () => undefined as void;
+    const readGate = new Promise<void>((resolve) => { releaseRead = resolve; });
+    resetPersistentCacheForTests({ backend: { ...backend, read: async (key) => { await readGate; return backend.read(key); } } });
+    const pageFetch = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(cached)], groups: [] }));
+      if (url === "/api/pages/a") return pageFetch.promise;
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    const opening = hook.current.select("a", "push");
+    await settle();
+    expect(hook.current.openingId).toBe("a");
+    hook.current.cancelPending();
+    releaseRead();
+    await opening;
+    await settle();
+    expect(hook.current.activeId).toBeNull();
+    expect(hook.current.openingId).toBeNull();
+    pageFetch.resolve(jsonResponse({ page: cached }));
+    await settle();
+    expect(hook.current.activeId).toBeNull();
+  });
+
+  it("does not wait for a stalled cache read when the server answers first", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    const server = makePage("a", "Alpha (server)", 2);
+    resetPersistentCacheForTests({ backend: { ...backend, read: () => new Promise(() => undefined) } });
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(server)], groups: [] }));
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: server }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await expect(hook.current.select("a", "push")).resolves.toBe(true);
+    await settle();
+    expect(hook.current.active?.page.title).toBe("Alpha (server)");
+  });
+
+  it("still revalidates a cold link opened from the cache when the list request fails", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages&page=a");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    const cached = makePage("a", "Alpha (cached)", 1);
+    await seed(PAGES_CACHE_KEY, [makeSummary(cached)]);
+    await seed(pageCacheKey("a"), cached, 1);
+    const fresh = makePage("a", "Alpha v2", 2);
+    const listFailure = deferred<Response>();
+    const fetchMock = vi.fn((url: string) => {
+      if (url === "/api/pages?include=a" || url === "/api/pages") return listFailure.promise;
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: fresh }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    expect(hook.current.active?.page.title).toBe("Alpha (cached)");
+    listFailure.resolve(jsonResponse({ error: "Server error" }, 500));
+    await settle(8);
+    expect(fetchMock).toHaveBeenCalledWith("/api/pages/a", expect.anything());
+    expect(hook.current.active?.page.title).toBe("Alpha v2");
+    expect(hook.current.active?.version).toBe(2);
+  });
+
+  it("keeps the cache fresh after a save so reopening right away shows the saved version", async () => {
+    const browser = createFakeBrowser("https://app.notefable.com/app?view=pages");
+    browser.storage.set(IDENTITY_HINT_KEY, "1");
+    const pageA = makePage("a", "Alpha", 1);
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+      if (url === "/api/pages/a" && init?.method === "PATCH") return Promise.resolve(jsonResponse({ version: 2, page: { ...makeSummary(pageA), title: "Renamed", version: 2 } }));
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: pageA }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await settle();
+    await hook.current.select("a", "push");
+    await settle();
+    hook.current.active!.edit({ ...hook.current.active!.content, title: "Renamed" });
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+    expect(await readCached(pageCacheKey("a"))).toMatchObject({ version: 2, title: "Renamed" });
   });
 });

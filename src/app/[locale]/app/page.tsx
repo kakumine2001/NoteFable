@@ -85,6 +85,20 @@ import {
 } from "@/lib/chat-prefetch";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
+import {
+  cacheToken,
+  evictCached,
+  messagesCacheKey,
+  persistableMessages,
+  PROJECTS_CACHE_KEY,
+  pruneCachedMessages,
+  isCachedRow,
+  readCached,
+  SESSIONS_CACHE_KEY,
+  subscribePersistentCacheWipe,
+  writeCached,
+  type CacheToken,
+} from "@/lib/persistent-cache";
 import { applyActivityEvent } from "@/lib/chat-activity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
@@ -189,7 +203,16 @@ function readErrorMessage(data: Record<string, unknown>, fallback: string) {
   return typeof data.error === "string" && data.error ? data.error : fallback;
 }
 
+// 会話の発言を端末に残す（persistent-cache.ts）。手元だけの仮の発言・生成中のものが混じっていれば残さない。
+function persistSessionMessages(sessionId: string, messages: readonly Message[], token: CacheToken) {
+  if (!sessionId || sessionId === NEW_SESSION_MESSAGES_KEY) return;
+  const clean = persistableMessages(messages);
+  if (clean) void writeCached(messagesCacheKey(sessionId), clean, token);
+}
+
 async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
+  // 取得を始める前の世代。取得中に識別子が変わったら、この応答は端末に残さない。
+  const token = cacheToken();
   try {
     // 冷たい ?chat= のリンクでも、識別子の確立前に別の匿名 ID を発行させない（identityFetch）。
     const response = await identityFetch(`/api/sessions/${sessionId}/messages`, {
@@ -198,11 +221,16 @@ async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
     });
 
     // 存在しない・他人の会話（404）は、一時的な失敗と区別する。呼び出し側が、消えた会話に入力欄を結びつけたままにしないため。
-    if (response.status === 404) return "missing" as const;
+    if (response.status === 404) {
+      void evictCached(messagesCacheKey(sessionId));
+      return "missing" as const;
+    }
     if (!response.ok) return null;
 
     const data = await readJsonObject(response);
-    return Array.isArray(data.messages) ? (data.messages as Message[]) : [];
+    const messages = Array.isArray(data.messages) ? (data.messages as Message[]) : [];
+    persistSessionMessages(sessionId, messages, token);
+    return messages;
   } catch {
     return null;
   }
@@ -645,6 +673,11 @@ export default function Home() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const sessionsRef = useRef<Session[]>([]);
   useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  // サーバーから一覧を読めたか（端末に残した一覧を出している間は false）と、その取得を始めたときの世代（persistent-cache.ts）。
+  const sessionsFromServerRef = useRef(false);
+  const sessionsCacheTokenRef = useRef<CacheToken | null>(null);
+  // 端末に残した発言を出していて、まだサーバーで確かめていない会話。
+  const diskMessagesRef = useRef(new Set<string>());
   const chatPrefetchRef = useRef<ChatPrefetchCoordinator<Message> | null>(null);
   const ensureChatPrefetch = useCallback(() => {
     if (!chatPrefetchRef.current) {
@@ -687,6 +720,9 @@ export default function Home() {
   useEffect(() => { chatProjectsRef.current = chatProjects; }, [chatProjects]);
   const [chatProjectsLoaded, setChatProjectsLoaded] = useState(false);
   const chatProjectsLoadedRef = useRef(false);
+  // 端末に残したプロジェクト一覧を出している（サーバーから読むまで）。表示だけに使い、処理の判断は chatProjectsLoaded で行う。
+  const [chatProjectsHydrated, setChatProjectsHydrated] = useState(false);
+  const chatProjectsCacheTokenRef = useRef<CacheToken | null>(null);
   const knownChatProjectIds = useMemo(
     () => (chatProjectsLoaded ? new Set(chatProjects.map((project) => project.id)) : null),
     [chatProjectsLoaded, chatProjects],
@@ -721,6 +757,7 @@ export default function Home() {
       setChatProjectError("");
       setChatProjectsLoading(true);
     }
+    const token = cacheToken();
     const request = identityFetch("/api/chat-projects", { signal: options?.signal, cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error();
@@ -728,6 +765,7 @@ export default function Home() {
         if (!Array.isArray(data.projects)) throw new Error();
         const reconciled = projectSync.current.applyRefresh(data.projects, ticket) as ChatProjectSummary[] | null;
         if (!reconciled) return null;
+        chatProjectsCacheTokenRef.current = token;
         chatProjectsRef.current = reconciled;
         chatProjectsLoadedRef.current = true;
         setChatProjects(reconciled);
@@ -776,6 +814,55 @@ export default function Home() {
     void loadChatProjects({ signal: controller.signal, initial: true });
     return () => controller.abort();
   }, [loadChatProjects]);
+  // 端末に残した会話一覧・プロジェクト一覧（persistent-cache.ts）を、サーバーの応答より先に出す。サーバーの応答が先なら使わない。
+  useEffect(() => {
+    let cancelled = false;
+    void readCached<Session[]>(SESSIONS_CACHE_KEY).then((cached) => {
+      if (cancelled || !Array.isArray(cached) || !cached.every(isCachedRow) || sessionsFromServerRef.current || sessionsRef.current.length > 0) return;
+      sessionsRef.current = cached;
+      setSessions(cached);
+      setSessionsReady(true);
+    });
+    void readCached<ChatProjectSummary[]>(PROJECTS_CACHE_KEY).then((cached) => {
+      if (cancelled || !Array.isArray(cached) || !cached.every(isCachedRow) || chatProjectsLoadedRef.current || chatProjectsRef.current.length > 0) return;
+      chatProjectsRef.current = cached;
+      setChatProjects(cached);
+      setChatProjectsHydrated(true);
+    });
+    return () => { cancelled = true; };
+  }, []);
+  // サーバーから読んだ一覧と、その後の手元の変更（作成・名前・削除・並べ替え・ピン留め・完了イベント）を少し待って端末に残す。
+  useEffect(() => {
+    const token = sessionsCacheTokenRef.current;
+    if (!sessionsLoaded || !token) return;
+    const timer = setTimeout(() => { void writeCached(SESSIONS_CACHE_KEY, sessions, token); }, 300);
+    return () => clearTimeout(timer);
+  }, [sessions, sessionsLoaded]);
+  useEffect(() => {
+    const token = chatProjectsCacheTokenRef.current;
+    if (!chatProjectsLoaded || !token) return;
+    const timer = setTimeout(() => { void writeCached(PROJECTS_CACHE_KEY, chatProjects, token); }, 300);
+    return () => clearTimeout(timer);
+  }, [chatProjects, chatProjectsLoaded]);
+  // 端末に残したものが別のアカウントのものだった（GET /api/account）・別のタブで識別子が変わった：まだサーバーで確かめていない表示を外す。
+  useEffect(() => subscribePersistentCacheWipe(() => {
+    if (!sessionsFromServerRef.current) {
+      sessionsRef.current = [];
+      setSessions([]);
+    }
+    if (!chatProjectsLoadedRef.current) {
+      chatProjectsRef.current = [];
+      setChatProjects([]);
+    }
+    setChatProjectsHydrated(false);
+    const unconfirmed = [...diskMessagesRef.current];
+    diskMessagesRef.current.clear();
+    if (unconfirmed.length === 0) return;
+    const next = { ...sessionMessagesRef.current };
+    for (const id of unconfirmed) delete next[id];
+    sessionMessagesRef.current = next;
+    if (activeSessionIdRef.current && unconfirmed.includes(activeSessionIdRef.current)) setMessages([]);
+  }), []);
   // 一覧の件数だけを取り直す（ノートをゴミ箱へ入れた・戻した・移動したあと用）。最新リクエストのみ反映し、既に読み込み済みなら失敗しても今の表示は変えない。
   const refreshChatProjects = useCallback(() => {
     void loadChatProjects({ background: true });
@@ -1029,6 +1116,7 @@ export default function Home() {
 
   function applyFetchedMessages(sessionKey: string, fetchedMessages: Message[], handoffIds?: readonly string[]) {
     bumpSessionSyncSeq(sessionKey);
+    diskMessagesRef.current.delete(sessionKey);
     replaceCachedMessages(
       sessionKey,
       reconcileFetchedMessages(sessionMessagesRef.current[sessionKey] ?? [], fetchedMessages, handoffIds),
@@ -1139,11 +1227,13 @@ export default function Home() {
     sessionKey: string,
     local: { userId: string; assistantId: string },
     done: ChatStreamDone,
-    marks: { icon: number; organization: number },
+    marks: { icon: number; organization: number; cache: CacheToken },
   ) {
     const reconciled = reconcileTurnIds(sessionMessagesRef.current[sessionKey] ?? [], local, done);
     if (!reconciled) return false;
     replaceCachedMessages(sessionKey, reconciled);
+    // 保存済みの ID に替わった会話を端末にも残す（仮の発言が残っていれば persistableMessages が断る）。
+    persistSessionMessages(sessionKey, reconciled, marks.cache);
     const patched = patchSessionsWithDone(sessionsRef.current, done);
     // 一覧にまだ無い（読み込み前など）ときだけ、一覧は読み直す。
     if (!patched) {
@@ -1448,6 +1538,7 @@ export default function Home() {
       const organizationMark = organizationSync.current.mark();
       const doneMark = donePatches.current.mark();
       const identityRev = getIdentityRevision();
+      const token = cacheToken();
       // 最初の 1 回は /app の HTML が先に始めた取得（early-workspace.ts）を受け取る。識別子を確立する 1 本目でもある。
       const response = await identityFetch("/api/sessions", { cache: "no-store" });
       if (!response.ok) return false;
@@ -1461,8 +1552,12 @@ export default function Home() {
       const fetched = donePatches.current.reconcile(data.sessions as Session[], doneMark);
       const reconciled = organizationSync.current.reconcile(iconSync.reconcile(fetched, startedAt), organizationMark);
       sessionsRef.current = reconciled;
+      sessionsFromServerRef.current = true;
+      sessionsCacheTokenRef.current = token;
       setSessions(reconciled);
       setSessionsLoaded(true);
+      // 一覧から消えた会話（別の端末で削除など）の発言は端末からも外す。
+      void pruneCachedMessages(reconciled.map((session) => session.id), token);
       return true;
     } catch {
       // 一時的な同期失敗では、現在表示している一覧を消さない。
@@ -1526,21 +1621,39 @@ export default function Home() {
     const adopted = !cachedMessages
       ? chatPrefetchRef.current?.adoptInflight(sessionId, controller.signal) ?? null
       : null;
-    let fetchedMessages: Message[] | "missing" | null;
-    if (adopted) {
+    let networkSettled = false;
+    const network: Promise<Message[] | "missing" | null> = (async () => {
+      if (!adopted) return fetchSessionMessages(sessionId, controller.signal);
       const adoptedResult = await adopted;
-      if (adoptedResult === null) {
-        fetchedMessages = null;
-      } else if (adoptedResult.status === "aborted") {
-        fetchedMessages = controller.signal.aborted
-          ? null
-          : await fetchSessionMessages(sessionId, controller.signal);
-      } else {
-        fetchedMessages = adoptedResult.value;
+      if (adoptedResult === null) return null;
+      if (adoptedResult.status === "aborted") {
+        return controller.signal.aborted ? null : fetchSessionMessages(sessionId, controller.signal);
       }
-    } else {
-      fetchedMessages = await fetchSessionMessages(sessionId, controller.signal);
+      return adoptedResult.value;
+    })().finally(() => { networkSettled = true; });
+    if (!cachedMessages) {
+      // 端末に残した発言（persistent-cache.ts）があれば先に出し、サーバーの応答で置き換える。
+      // 端末の読み出しが遅い・止まったときはサーバーの応答を待たせない。
+      const stored = await Promise.race([
+        readCached<Message[]>(messagesCacheKey(sessionId)).catch(() => null),
+        network.then(() => null, () => null),
+      ]);
+      if (
+        Array.isArray(stored) &&
+        stored.every(isCachedRow) &&
+        !networkSettled &&
+        !controller.signal.aborted &&
+        sessionNavigationIntentRef.current === intent &&
+        activeSessionIdRef.current === sessionId &&
+        !sessionMessagesRef.current[sessionId] &&
+        !streamingSessionsRef.current[sessionId]
+      ) {
+        diskMessagesRef.current.add(sessionId);
+        replaceCachedMessages(sessionId, stored);
+        setHistoryPendingId((current) => (current === sessionId ? null : current));
+      }
     }
+    const fetchedMessages = await network;
     // 別の会話へ移っていたら、その会話の読み込みが自分の ID を入れているので触らない。
     setHistoryPendingId((current) => (current === sessionId ? null : current));
     if (
@@ -1550,6 +1663,11 @@ export default function Home() {
       activeSessionIdRef.current === sessionId
     ) {
       // 開こうとした会話が無い（消えた・他人のもの）：そのまま新しいチャットとして使えるよう、結びつけを外してエラーだけ出す。
+      if (diskMessagesRef.current.delete(sessionId)) {
+        const next = { ...sessionMessagesRef.current };
+        delete next[sessionId];
+        sessionMessagesRef.current = next;
+      }
       activeSessionIdRef.current = null;
       setActiveSessionId(null);
       setMessages([]);
@@ -1837,6 +1955,8 @@ export default function Home() {
     const nextMessagesBySession = { ...sessionMessagesRef.current };
     delete nextMessagesBySession[sessionId];
     sessionMessagesRef.current = nextMessagesBySession;
+    diskMessagesRef.current.delete(sessionId);
+    void evictCached(messagesCacheKey(sessionId));
     if (activeSessionIdRef.current === sessionId) {
       // 表示中のセッションを削除した場合は、新規チャット状態へ戻す。
       sessionNavigationIntentRef.current += 1;
@@ -2264,7 +2384,7 @@ export default function Home() {
       // 普通の送信は、最後の完了イベントで発言の ID と一覧を合わせる（読み直さない）。添付・別の版・提案・失敗・停止があるときは、
       // DB 側で採番された添付 ID や保存画像 URL、版の数字を、入力欄を使えるようにしてから裏で読み直す。
       chatController = new AbortController();
-      const doneMarks = { icon: iconSync.mark(), organization: organizationSync.current.mark() };
+      const doneMarks = { icon: iconSync.mark(), organization: organizationSync.current.mark(), cache: cacheToken() };
       const { sessionId: resolvedSessionId, streamFailed, done } = await streamChatInto({
         body,
         sessionKey: requestSessionKey,
@@ -2985,7 +3105,7 @@ export default function Home() {
       onImportPptx={(placement) => { setSidebarOpen(false); importPptx(placement); }} onSearch={() => setSearchOpen(true)} onSelect={(id) => { setSidebarOpen(false); openNote(id); }}
       onPrefetch={notes.prefetch} onCancelPrefetch={notes.cancelPrefetch}
       onDelete={deleteNote} deleteError={notes.trashError} onClose={closeSidebar} onWorkspaceChange={changeWorkspace}
-      projects={chatProjects} projectsLoaded={chatProjectsLoaded} projectsLoading={chatProjectsLoading}
+      projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated}
       projectError={chatProjectError} listLoaded={notes.listLoaded} listLoading={notes.listLoading} listError={notes.error}
       onRetryWorkspace={() => {
         if (!notes.listLoaded || notes.error) void notes.load();
@@ -3303,7 +3423,7 @@ export default function Home() {
 
         <div className={workspaceView === "pages" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
           {/* 分割表示の間は右側のペインが同じノートを開く。隠れたこちらにも編集画面を作ると、同じブロックが 2 つでき、検索結果の強調が見えない方に当たる。 */}
-          {!splitActive && <NotesWorkspace notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded} projectsLoading={chatProjectsLoading} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
+          {!splitActive && <NotesWorkspace notes={notes} projects={chatProjects} projectsLoaded={chatProjectsLoaded || chatProjectsHydrated} projectsLoading={chatProjectsLoading && !chatProjectsHydrated} projectError={chatProjectError} onRetryProjects={() => void loadChatProjects()} onCreateProject={createChatProjectFromEditor} onOpenProject={(projectId) => openProjectHub(projectId)} listMode={notesList} model={model} reasoning={reasoning} onModelChange={changeModel} onReasoningChange={changeReasoning} onOpen={openNote}
             onOpenChat={(id, messageId) => void openChatFromLink(id, messageId)} onCreate={(request) => createNote(request)} onGenerate={(opts) => generatePage(opts)} onImportPptx={() => importPptx()} onImport={(files) => void importMarkdownFiles(files)} onWorkspaceChange={changeWorkspace} />}
         </div>
 

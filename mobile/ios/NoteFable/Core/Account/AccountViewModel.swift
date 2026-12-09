@@ -83,6 +83,8 @@ final class AccountViewModel {
     static let appleNonceTtlSeconds: TimeInterval = 180
 
     @ObservationIgnored private let backend: AccountBackend
+    /// 侧栏列表和聊天历史的磁盘缓存（Core/Support/PersistentCache.swift）：/api/account 说的账号和存的时候不同就清掉。
+    @ObservationIgnored private let dataCache: PersistentCache?
     @ObservationIgnored private let profile: AccountProfileBackend
     @ObservationIgnored private let requestGoogleIdToken: GoogleIdTokenRequest?
     @ObservationIgnored private let sleep: (Int) async throws -> Void
@@ -145,8 +147,10 @@ final class AccountViewModel {
         profile: AccountProfileBackend,
         requestGoogleIdToken: GoogleIdTokenRequest? = nil,
         sleep: @escaping (Int) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max($0, 0)) * 1_000_000) },
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        dataCache: PersistentCache? = nil
     ) {
+        self.dataCache = dataCache
         self.backend = backend
         self.profile = profile
         self.requestGoogleIdToken = requestGoogleIdToken
@@ -203,10 +207,21 @@ final class AccountViewModel {
     }
 
     func refresh() {
+        let cacheToken = dataCache?.token()
         work.launch { [weak self] in
             guard let self, let response = try? await self.backend.account() else { return }
             self.applyAccount(response)
+            // 登录过期、账号在别处删了（user 变成 nil）或换了账号：上一个账号的缓存不再给出。
+            if let dataCache = self.dataCache, let cacheToken {
+                await dataCache.verifyAccount(PersistentCache.accountTag(Self.cacheAccountKey(response.user)), token: cacheToken)
+            }
         }
+    }
+
+    /// 磁盘缓存记的账号（不随头像、显示名变）：未登录为 nil。
+    private static func cacheAccountKey(_ user: AccountUser?) -> String? {
+        guard let user else { return nil }
+        return "user:\(user.email ?? user.googleName ?? "")"
     }
 
     private func isFreshAppleNonce(_ fetchedAt: Date) -> Bool {

@@ -806,3 +806,67 @@ final class SidebarViewModelTests: XCTestCase {
         XCTAssertEqual(loaded?.map(\.id), ["p1", "p2"])
     }
 }
+
+/// 项目列表接上磁盘缓存：冷启动先显示、服务端回来后换掉并写回、本机改动写回、账号不同时丢掉。
+final class SidebarPersistentCacheTests: XCTestCase {
+    private var root: URL!
+
+    override func setUp() {
+        super.setUp()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("sidebar-disk-cache-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: root)
+        super.tearDown()
+    }
+
+    @MainActor
+    func testProjectsHydrateFromDiskThenTheServerReplacesAndLocalChangesAreStored() async {
+        let seeded = makeTestDataCache(root, CacheTestIdentity())
+        seeded.store(.lists, PersistentCache.projectsKey, [ChatProjectSummary(id: "p0", name: "Cached")], token: seeded.token())
+        seeded.waitForWrites()
+
+        let cache = makeTestDataCache(root, CacheTestIdentity())
+        let projectsApi = FakeProjects([ChatProjectSummary(id: "p1", name: "One"), ChatProjectSummary(id: "p2", name: "Two")])
+        let gate = TestGate()
+        projectsApi.gate = gate
+        let sidebar = SidebarViewModel(sessions: FakeSessions(), projectsApi: projectsApi, chat: FakeChat([]), dataCache: cache)
+        await waitForCache { sidebar.state.projects.map(\.id) == ["p0"] }
+        XCTAssertTrue(sidebar.state.projectsLoaded)
+
+        gate.open()
+        await sidebar.idle()
+        XCTAssertEqual(sidebar.state.projects.map(\.id), ["p1", "p2"])
+        cache.waitForWrites()
+        XCTAssertEqual(cache.read(.lists, PersistentCache.projectsKey, as: [ChatProjectSummary].self)?.map(\.id), ["p1", "p2"])
+
+        sidebar.projectSaved(ChatProjectSummary(id: "p1", name: "Renamed"))
+        cache.waitForWrites()
+        XCTAssertEqual(cache.read(.lists, PersistentCache.projectsKey, as: [ChatProjectSummary].self)?.first?.name, "Renamed")
+    }
+
+    @MainActor
+    func testAnAccountMismatchDropsDiskProjectsUntilTheServerAnswers() async {
+        let seeded = makeTestDataCache(root, CacheTestIdentity())
+        _ = await seeded.verifyAccount(PersistentCache.accountTag("user:a"), token: seeded.token())
+        seeded.store(.lists, PersistentCache.projectsKey, [ChatProjectSummary(id: "p0", name: "Cached")], token: seeded.token())
+        seeded.waitForWrites()
+
+        let cache = makeTestDataCache(root, CacheTestIdentity())
+        let projectsApi = FakeProjects([])
+        let gate = TestGate()
+        projectsApi.gate = gate
+        let sidebar = SidebarViewModel(sessions: FakeSessions(), projectsApi: projectsApi, chat: FakeChat([]), dataCache: cache)
+        await waitForCache { sidebar.state.projects.map(\.id) == ["p0"] }
+
+        let wiped = await cache.verifyAccount(PersistentCache.accountTag("user:b"), token: cache.token())
+        XCTAssertTrue(wiped)
+        XCTAssertTrue(sidebar.state.projects.isEmpty)
+        XCTAssertFalse(sidebar.state.projectsLoaded)
+        gate.open()
+        await sidebar.idle()
+        XCTAssertTrue(sidebar.state.projectsLoaded)
+        XCTAssertTrue(sidebar.state.projects.isEmpty)
+    }
+}

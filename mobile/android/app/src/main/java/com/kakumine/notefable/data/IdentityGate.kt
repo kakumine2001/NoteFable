@@ -49,6 +49,14 @@ class IdentityGate(
 
     val isSettled: Boolean get() = settled
 
+    /**
+     * 现在的身份代数（每次 [reset] 加一）和已确定的身份指纹（没确定、或确定时没记下指纹时为 null）。
+     * 磁盘缓存（[PersistentCache]）按指纹分区，并用代数判断请求期间是否换过身份；/note-embed 的网页缓存也按它分区（NoteFableNative.cacheScope）。
+     */
+    fun snapshot(): IdentitySnapshot = synchronized(stateLock) {
+        IdentitySnapshot(epoch, if (settled) memory?.settledIdentity else null)
+    }
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         if (settled || request.url.host != host || request.url.encodedPath in IDENTITY_FREE_PATHS) return chain.proceed(request)

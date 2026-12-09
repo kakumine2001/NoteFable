@@ -730,9 +730,23 @@ ASSISTANT Message
 
 ## 对话历史内存预读（Web / Android / iOS）
 
-为减少首次点开近期对话时的加载等待，三端均复用既有 `GET /api/sessions/:id/messages`（保持归属与 `active: true` 约束不变）在**纯内存**中进行对话历史预读（不写入磁盘、localStorage、IndexedDB、DataStore 或 UserDefaults）：
+为减少首次点开近期对话时的加载等待，三端均复用既有 `GET /api/sessions/:id/messages`（保持归属与 `active: true` 约束不变）进行对话历史预读：结果放进内存缓存，并和普通读取一样写进下一节的持久缓存（同样受身份凭证守卫；不写 localStorage、DataStore 或 UserDefaults）。磁盘缓存来的会话列表还没被服务端确认时不开始空闲期预读：
 
 - **启动空闲期顺序预读（三端）**：会话列表加载完成后待界面空闲（Web 复用 `src/lib/idle-preload.ts` 的 `scheduleIdleTask`，Android / iOS 在列表返回后延迟 400ms），按侧栏聊天区实际展示的列表顺序（先 `Pinned` 置顶会话，再 `Chats` 中不属于已知项目的未置顶会话，同组内按 `position` 升序、`updatedAt` 降序；项目列表尚未返回前跳过带 `projectId` 的未置顶会话，避免把名额耗在项目内不可见行上）取前 3 条会话逐条顺序拉取，跳过已有缓存条目（**空会话缓存同样算命中**，Android / iOS 同步修复并保留 `openSessionAt` 对未命中目标消息的等待加载）、当前打开、正在生成/发送或已在预读中的会话，不阻塞任何首屏启动请求。
 - **侧栏悬停 / 聚焦预读（仅桌面非触屏 Web）**：`ChatSidebar` 通过 `ReorderRowButton` 接入指针移入（80ms 防抖、移出取消，避免扫过列表突发请求）与键盘聚焦（立即触发，限 2 路并发），触屏主设备（`isTouchPrimaryDevice`）跳过。
 - **在途请求复用与独立生命周期**：打开正在预读中的会话时复用该在途请求结果，不重复发第二次请求，并完整保持成功、失败重试与 404 解绑状态；若被复用的在途预读被外部取消（如跨标签页切号）而当前会话仍未切换，三端均回退为常规加载（真实网络失败仍按原失败态处理）。预读任务独立于活跃会话的常规加载（不复用原生 `loadJob` 或 Web `sessionLoadAbortRef`），互相不取消、不覆盖。
 - **网络约束与写回守卫**：离线或省流量状态下跳过全部预读（Web：`isDataSaverConnection`；Android：`ConnectivityManager` 联网检测 + `RESTRICT_BACKGROUND_STATUS_ENABLED`；iOS：`NWPathMonitor` 联网检测 + `isConstrained` 低数据模式，首条路径上报前按未就绪跳过并在首条路径到达时补一次调度，低数据模式与离线仍保持关闭）。预读绝不触碰界面状态，失败或 404 静默忽略且不改缓存；结果到达时仅在同身份（Web `getIdentityRevision()`；`subscribeCrossTabIdentityChange` 除取消在途预读外，同时从 `sessionMessagesRef` 清掉非当前活跃且非生成/发送中的会话缓存，避免未打开过的预读内容跨账号残留；Android / iOS 在 `onIdentityChanged()` 中递增 `epoch` 并取消在途预读）、会话仍在列表中、尚无缓存条目、未在生成/发送且非当前活跃会话时静默写入内存缓存。纯策略与单测位于 `src/lib/chat-prefetch.ts`（`chat-prefetch.test.ts`）、Android `data/ChatPrefetchPolicy.kt`（`ChatPrefetchPolicyTest`、`ChatViewModelPrefetchTest`）与 iOS `Core/Chat/ChatPrefetchPolicy.swift`（`ChatPrefetchTests`）。
+
+## 列表与聊天历史的持久缓存（Web / Android / iOS）
+
+冷启动、刷新和打开最近的聊天时不再先空白等网络：三端把服务端正常返回的列表和最近的聊天历史留在本机，先显示它，同时**一定**照常向服务端读，读到后换成服务端的版本（stale-while-revalidate）。工作区页面列表和页面正文的部分见 [notes-flow.md](notes-flow.md#页面列表与正文的持久缓存web--android--ios)。
+
+- **存什么**：会话列表（`GET /api/sessions`）、项目列表（`GET /api/chat-projects`）、页面列表（`GET /api/pages`），以及最近的聊天历史（`GET /api/sessions/:id/messages`，按最近使用最多 24 个、12 MB；列表类最多 8 个、4 MB；单个条目超过 8 MB 不存；Web 按 JSON 的字符数（UTF-16 码元）算，原生按文件字节数算）。都是服务端已经筛过的应答（`active: true`、`deletedAt: null`，没有 `providerContext`）；不存 Cookie、令牌，也不存回答中的、本机先放上的（临时 ID）、失败或停止后还没重读的消息。
+- **放在哪**：Web 是 IndexedDB `notefable-data-cache`（`src/lib/persistent-cache.ts`），范围标记 `notefable:data-cache-scope:v1` 同步放在 localStorage；Android 是 `noBackupFilesDir/data-cache`（`data/PersistentCache.kt`，kotlinx.serialization 写临时文件再改名，按调用顺序在 `Dispatchers.IO` 上写）；iOS 是 `Caches/NoteFableDataCache`（`Core/Support/PersistentCache.swift`，不进备份，Codable，串行队列上 `rename(2)` 原子替换）。读不出来的条目删掉当没有。截图和 UI 测试的假数据不存（iOS `persistData: false`）。
+- **按身份隔离（不会把登录账号的数据给别人看）**：
+  - Web：没有“这个浏览器已经确立过身份”的标记（`IDENTITY_HINT_KEY`）时启动即全部清掉、什么都不显示；本标签页或别的标签页登录、退出、删号时先同步删范围标记再清 IndexedDB，并递增世代（`web-identity.ts`）；`GET /api/account` 的账号（只存散列 `accountCacheTag`）和存的时候不同（Cookie 过期、在别处删号或切换）时立即清掉，并把还没被服务端确认的列表、消息、页面从画面上拿掉（`subscribePersistentCacheWipe`）。
+  - Android / iOS：缓存放在以 `IdentityGate` 确定的身份指纹（Cookie 的散列）命名的范围里；冷启动时存盘的 Cookie 和记下的指纹对不上（或还没确定）就整个移走、不读。登录、退出、切换、删号时（`onIdentityChanged`）先 `removeAll()`：换新的命名空间，旧目录改名后在后台删。`/api/account` 返回 `user: null` 或别的账号时 `verifyAccount` 清掉并通知各 ViewModel 丢掉磁盘来的、还没被服务端确认的内容后重读。
+  - 登录账号的缓存超过 365 天没被 `/api/account` 确认过就不用（Auth.js 会话的最长期限）。
+- **写入守卫**：每个请求发出前先拿凭证（Web `cacheToken()`，原生 `token()`：缓存世代、身份闸门的代数和当时确定的指纹），结果回来后带着它写；期间换过身份就不写。Web 在本标签页清过、或别的标签页换了身份后，这个标签页在重新读之前不再写。
+- **什么时候写**：服务端的读取（列表、打开 / 预读 / 后台对账 / 切换版本后的历史）；本机改动成功后的列表（改名、置顶、移动、排序、删除、图标，Web / Android 防抖 300 ms）；会话列表读到后删掉已经不在列表里的聊天历史；`404` 或删除时删掉那一份。完成事件按上一节本机对上的普通回合，把这一回合（提问、回答、思考时长、模型、可还原的途中经过）接在**服务端版本**后面存（前面接不上，或这一回合有失败、图片、提案、附件时不存，下次照常重读）。
+- **显示**：磁盘来的会话列表、项目列表先显示（列表不再是 `Loading…`）；打开没有内存缓存的聊天时，网络请求先发出，再读磁盘（Web 的读不排在写入后面，读得慢就不等），网络还没回来就先显示磁盘里的历史。形状不对（没有 `id` 的行）的条目不用。服务端的版本回来后照常替换；读取失败时保留磁盘内容并显示读取失败提示；`404` 时和以前一样解除绑定。正在回答、本机先放上的消息、用户刚改的名字 / 排序不会被磁盘或旧应答盖掉。

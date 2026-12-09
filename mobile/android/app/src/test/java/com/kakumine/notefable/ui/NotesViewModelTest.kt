@@ -1674,4 +1674,60 @@ class NotesViewModelTest {
         advanceUntilIdle()
         assertNull(vm.state.value.aiGenerate)
     }
+
+    @Test
+    fun `the cached page list shows before the server answers, then the server list replaces and is stored`() = runTest(dispatcher) {
+        val root = java.nio.file.Files.createTempDirectory("notes-cache").toFile()
+        try {
+            val seed = testDataCache(root)
+            seed.store(
+                com.kakumine.notefable.data.PersistentCache.Kind.Lists, com.kakumine.notefable.data.PersistentCache.PAGES_KEY,
+                NotesList(listOf(NotePageSummary("cached", "Cached page", null))), NotesList.serializer(), seed.token(),
+            )
+            seed.awaitWrites()
+            val cache = testDataCache(root)
+            val backend = FakeNotes()
+            val hold = CompletableDeferred<Unit>()
+            backend.holds["notes"] = hold
+            val vm = NotesViewModel(backend, MemoryPrefs(), dataCache = cache)
+            vm.preloadList()
+            advanceUntilIdle()
+            assertTrue(vm.state.value.loaded)
+            assertEquals(listOf("cached"), vm.state.value.pages.map { it.id })
+
+            hold.complete(Unit)
+            advanceUntilIdle()
+            testScheduler.advanceTimeBy(1_000)
+            advanceUntilIdle()
+            assertEquals(listOf("a", "b"), vm.state.value.pages.map { it.id })
+            assertEquals(
+                listOf("a", "b"),
+                cache.read(com.kakumine.notefable.data.PersistentCache.Kind.Lists, com.kakumine.notefable.data.PersistentCache.PAGES_KEY, NotesList.serializer())?.pages?.map { it.id },
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a cached page list from another identity is never shown`() = runTest(dispatcher) {
+        val root = java.nio.file.Files.createTempDirectory("notes-cache").toFile()
+        try {
+            val seed = testDataCache(root) { com.kakumine.notefable.data.IdentitySnapshot(0, "fp-other") }
+            seed.store(
+                com.kakumine.notefable.data.PersistentCache.Kind.Lists, com.kakumine.notefable.data.PersistentCache.PAGES_KEY,
+                NotesList(listOf(NotePageSummary("theirs", "Their page", null))), NotesList.serializer(), seed.token(),
+            )
+            seed.awaitWrites()
+            val backend = FakeNotes()
+            backend.holds["notes"] = CompletableDeferred()
+            val vm = NotesViewModel(backend, MemoryPrefs(), dataCache = testDataCache(root))
+            vm.preloadList()
+            advanceUntilIdle()
+            assertFalse(vm.state.value.loaded)
+            assertTrue(vm.state.value.pages.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

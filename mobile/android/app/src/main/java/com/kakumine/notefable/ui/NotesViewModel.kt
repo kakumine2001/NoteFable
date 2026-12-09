@@ -20,6 +20,7 @@ import com.kakumine.notefable.data.NotesBackend
 import com.kakumine.notefable.data.NotesList
 import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PageKindTable
+import com.kakumine.notefable.data.PersistentCache
 import com.kakumine.notefable.data.PptxImportTarget
 import com.kakumine.notefable.data.SlidesWizardSource
 import kotlinx.coroutines.CancellationException
@@ -31,6 +32,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.sync.withLock
 
 /** 抽屉和首页在看聊天还是笔记（网页的 Chat / Note 切换）。 */
@@ -286,6 +292,9 @@ data class NotesUiState(
 /** 工作区列表的渲染阶段（页面与共享项目列表共同决定）。 */
 enum class WorkspaceLoadPhase { Loading, Error, Empty, Ready }
 
+/** 本机改了页面列表后，等这么久没再改才写磁盘缓存。 */
+private const val PERSIST_DEBOUNCE_MS = 300L
+
 /** 一个分区（网页 WorkspaceSection）：类型、最上层的页面（列表顺序）、含子页面的数量。 */
 data class WorkspaceSection(val kind: PageKind, val roots: List<NotePageSummary>, val count: Int)
 
@@ -340,6 +349,8 @@ class NotesViewModel(
     private val prefs: NotesPrefs,
     /** 侧栏里改没打开的笔记的图标（PUT /api/pages/:id/icon）。 */
     private val noteIcons: com.kakumine.notefable.data.NoteIconBackend = com.kakumine.notefable.data.NoteIconBackend { _, _ -> error("no icon backend") },
+    /** 工作区页面列表的磁盘缓存（data/PersistentCache.kt）；null 时不用（测试）。页面正文的缓存在 /note-embed 的网页里。 */
+    private val dataCache: PersistentCache? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         NotesUiState(
@@ -410,6 +421,59 @@ class NotesViewModel(
     /** 每完成一次改动（新建、移动、删除…）加一。刷新期间有改动完成的话，刷新读到的可能是改动前的列表，要重读。 */
     private var mutations = 0
 
+    /** 页面列表是否已从服务端读到过（磁盘缓存来的不算）。 */
+    private var pagesFromServer = false
+
+    /** 最近一次从服务端读到页面列表时的缓存凭证：之后本机的改动带着它存；还没读到时为 null。 */
+    private var pagesCacheToken: PersistentCache.Token? = null
+
+    /** 服务端最近给的页面类型功能表（和列表一起存进磁盘缓存）。 */
+    private var pageKinds: JsonElement? = null
+
+    /** 这个身份下已经试过从磁盘缓存显示列表。 */
+    private var hydrationTried = false
+
+    private val removeWipeListener: (() -> Unit)? = dataCache?.addWipeListener { onCacheWiped() }
+
+    init {
+        if (dataCache != null) persistPages(dataCache)
+    }
+
+    /** 服务端读到过列表之后，本机的改动（新建、改名、移动、排序、删除）也存进磁盘缓存。 */
+    @OptIn(FlowPreview::class)
+    private fun persistPages(dataCache: PersistentCache) {
+        viewModelScope.launch {
+            _state.map { it.pages }.distinctUntilChanged().debounce(PERSIST_DEBOUNCE_MS).collect { pages ->
+                val token = pagesCacheToken ?: return@collect
+                if (pagesFromServer) dataCache.store(PersistentCache.Kind.Lists, PersistentCache.PAGES_KEY, NotesList(pages, kinds = pageKinds), NotesList.serializer(), token)
+            }
+        }
+    }
+
+    /** 服务端的列表回来之前先显示磁盘缓存里的（属于现在这个身份时）。 */
+    private fun hydratePages(dataCache: PersistentCache) {
+        val owner = identity
+        viewModelScope.launch {
+            val stored = dataCache.read(PersistentCache.Kind.Lists, PersistentCache.PAGES_KEY, NotesList.serializer()) ?: return@launch
+            if (owner != identity || pagesFromServer || _state.value.loaded) return@launch
+            PageKindTable.update(stored.kinds)
+            pageKinds = stored.kinds
+            _state.update { it.copy(pages = stored.pages, loaded = true, loading = false) }
+        }
+    }
+
+    /** 账号和缓存存的时候不同、缓存清掉了：磁盘来的列表不再显示，重新读。 */
+    private fun onCacheWiped() {
+        if (pagesFromServer || !_state.value.loaded) return
+        _state.update { it.copy(pages = emptyList(), loaded = false, loading = true) }
+        refresh()
+    }
+
+    override fun onCleared() {
+        removeWipeListener?.invoke()
+        super.onCleared()
+    }
+
     // 仅内存 SWR 缓存：分享设置、回收站列表、未进工作区时的页面列表兜底缓存。换身份立即清空。
     private val shareCache = LinkedHashMap<String, com.kakumine.notefable.data.NoteShareState>()
     private var shareMutationSeq = 0
@@ -478,17 +542,26 @@ class NotesViewModel(
     fun refresh() {
         onEnsureWorkspaceProjects?.invoke()
         loadJob?.cancel()
+        if (dataCache != null && !hydrationTried && !_state.value.loaded) {
+            hydrationTried = true
+            hydratePages(dataCache)
+        }
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = !it.loaded, error = null) }
             var result: Result<NotesList>
+            var cacheToken: PersistentCache.Token?
             while (true) {
                 val seen = mutations
+                cacheToken = dataCache?.token()
                 result = runCatching { backend.notes() }
                 ensureActive()
                 if (result.isFailure || seen == mutations) break
             }
             result
                 .onSuccess { list ->
+                    pagesFromServer = true
+                    pagesCacheToken = cacheToken
+                    pageKinds = list.kinds
                     // 页面类型的功能表（分区、新建菜单的开关）：服务端发来就用服务端的（网页 PAGE_KIND_FEATURES）。
                     PageKindTable.update(list.kinds)
                     _state.update { it.copy(pages = list.pages, loading = false, loaded = true, error = null) }
@@ -507,6 +580,10 @@ class NotesViewModel(
     /** 登录或退出后身份变了：清掉列表和打开的笔记，按新身份重新读。 */
     fun onIdentityChanged() {
         identity++
+        pagesFromServer = false
+        pagesCacheToken = null
+        pageKinds = null
+        hydrationTried = false
         // 旧身份的图标写入不再算数：等着它的打开操作放行，新身份同一篇笔记的选择重新排队。
         iconWrites.values.forEach { it.done.complete(false) }
         iconWrites.clear()
@@ -1754,7 +1831,7 @@ class NotesViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
                 val app = extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NoteFableApp
-                return NotesViewModel(app.api, PrefsNotesPrefs(app), com.kakumine.notefable.data.NoteIconApi(app.api.http)) as T
+                return NotesViewModel(app.api, PrefsNotesPrefs(app), com.kakumine.notefable.data.NoteIconApi(app.api.http), app.dataCache) as T
             }
         }
     }

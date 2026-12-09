@@ -494,4 +494,34 @@ class SidebarViewModelTest {
         assertEquals(listOf("p1", "p2"), ensured.await()?.map { it.id })
         assertTrue(chat.state.value.sessions.isEmpty())
     }
+
+    @Test
+    fun `cached projects show before the server answers and the server list is stored`() = runTest(dispatcher) {
+        val root = java.nio.file.Files.createTempDirectory("sidebar-cache").toFile()
+        try {
+            val projectList = kotlinx.serialization.builtins.ListSerializer(ChatProjectSummary.serializer())
+            val seed = testDataCache(root)
+            seed.store(com.kakumine.notefable.data.PersistentCache.Kind.Lists, com.kakumine.notefable.data.PersistentCache.PROJECTS_KEY, listOf(p1), projectList, seed.token())
+            seed.awaitWrites()
+            val cache = testDataCache(root)
+            val chat = ChatViewModel(Chat(emptyList()), MemorySettings(), flushIntervalMs = 10)
+            projectsApi = Projects(listOf(p1, p2)).apply { gate = CompletableDeferred() }
+            val sidebar = SidebarViewModel(Sessions(), projectsApi, chat, dataCache = cache)
+            advanceUntilIdle()
+            assertEquals(listOf("p1"), sidebar.state.value.projects.map { it.id })
+            assertTrue(sidebar.state.value.projectsLoaded)
+
+            projectsApi.gate!!.complete(Unit)
+            advanceUntilIdle()
+            testScheduler.advanceTimeBy(1_000)
+            advanceUntilIdle()
+            assertEquals(listOf("p1", "p2"), sidebar.state.value.projects.map { it.id })
+            assertEquals(
+                listOf("p1", "p2"),
+                cache.read(com.kakumine.notefable.data.PersistentCache.Kind.Lists, com.kakumine.notefable.data.PersistentCache.PROJECTS_KEY, projectList)?.map { it.id },
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
