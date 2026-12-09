@@ -116,6 +116,9 @@ function makeDocument(next: () => number) {
   return next() < 0.5 ? text : `${text}\n`;
 }
 
+// 描画して比べる数が多いので、全体のテストを並べて走らせても時間切れにならないよう余裕を持たせる。
+const FUZZ_TIMEOUT_MS = 60_000;
+
 describe("splitMarkdownBlocks", () => {
   it("splits paragraphs and headings at blank lines, starting each later block with the blank lines before it", () => {
     expect(blocksOf("# Title\n\nFirst paragraph.\n\n\nSecond paragraph.")).toEqual(withBlankLinesMoved(["# Title\n\n", "First paragraph.\n\n\n", "Second paragraph."]));
@@ -209,7 +212,7 @@ describe("splitMarkdownBlocks", () => {
       const text = makeDocument(next);
       expectSameRender(text, index % 2 === 0);
     }
-  });
+  }, FUZZ_TIMEOUT_MS);
 
   it("renders every streamed prefix like the whole prefix, and resuming matches a fresh split", () => {
     const next = random(42);
@@ -229,7 +232,7 @@ describe("splitMarkdownBlocks", () => {
         previous = resumed;
       }
     }
-  });
+  }, FUZZ_TIMEOUT_MS);
 
   it("rescans from scratch when the text is not a continuation", () => {
     const first = splitMarkdownBlocks("a\n\nb\n\nc");
