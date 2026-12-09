@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
-import { parseSearchTerms, searchChats, searchNotes } from "@/lib/search";
-import { MAX_SEARCH_QUERY_CHARS, SEARCH_PROJECT_ID_PATTERN, SEARCH_SCOPES, type SearchScope } from "@/types/search";
+import { parseSearchTerms, searchChats, searchNotes, searchNotesByKeywordOnly, searchNotesBySemantic } from "@/lib/search";
+import { MAX_SEARCH_QUERY_CHARS, SEARCH_MODES, SEARCH_PROJECT_ID_PATTERN, SEARCH_SCOPES, type SearchMode, type SearchScope } from "@/types/search";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { isPageKind } from "@/lib/page-kinds";
 
@@ -30,11 +30,24 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: msg("Unknown page kind.") }, { status: 400, headers });
   }
 
+  // mode は検索の段階（types/search.ts の SEARCH_MODES）。省略は all（キーワードと意味検索をまとめて返す、古いアプリ向け）。
+  const mode = params.get("mode") ?? "all";
+  if (!SEARCH_MODES.includes(mode as SearchMode)) {
+    // アプリが送る値は決まっているので、新しい文言は足さず既存の「不正なリクエスト」で返す。
+    return NextResponse.json({ error: msg("Invalid request.") }, { status: 400, headers });
+  }
+
   try {
     const user = await getOrCreateUser();
     const terms = parseSearchTerms(query);
+    const noteOptions = { rawQuery: query, signal: request.signal, kind, projectId };
+    if (mode === "semantic") {
+      // 意味が近いノートだけ。会話は keyword の段階で返しているので探さない。
+      const notes = scope === "chats" ? [] : await searchNotesBySemantic(user.id, terms, noteOptions);
+      return NextResponse.json({ query, notes, chats: [] }, { headers });
+    }
     const [notes, chats] = await Promise.all([
-      scope === "chats" ? [] : searchNotes(user.id, terms, { rawQuery: query, signal: request.signal, kind, projectId }),
+      scope === "chats" ? [] : mode === "keyword" ? searchNotesByKeywordOnly(user.id, terms, noteOptions) : searchNotes(user.id, terms, noteOptions),
       scope === "notes" ? [] : searchChats(user.id, terms, { projectId }),
     ]);
     return NextResponse.json({ query, notes, chats }, { headers });

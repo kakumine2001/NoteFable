@@ -3,6 +3,8 @@ import UIKit
 
 // 本站的图片（附件、生成的图片、头像、回答里的插图）：服务端只把它们给主人，所以要带着 App 的 Cookie 读
 // （`AppEnvironment.fetchData`，Android 让 Coil 复用同一个 OkHttp 客户端）。刚生成的图片是 data: 地址，直接解码。
+// 内容不会变的本站图片另外存进磁盘缓存（`AppEnvironment.imageDiskCache`，规则见 `ImageDiskCachePolicy`），冷启动后不用再下载；
+// 换身份时整个清掉。
 
 /// 读图片并解码。解码放在后台线程（大图解码要几十毫秒），解好的留在内存里，同一张图再出现时不闪。
 enum RemoteImageLoader {
@@ -22,14 +24,28 @@ enum RemoteImageLoader {
         let key = cacheKey(path, generation: generation)
         if let cached = cache.object(forKey: key) { return cached }
         let data: Data
+        // 从磁盘缓存读到的（解不出来就删掉），和读完后要存进磁盘缓存的。
+        var fromDisk: String?
+        var toDisk: (url: String, maxAge: TimeInterval, token: ImageDiskCache.Token)?
         if path.hasPrefix("data:") {
             guard let bytes = dataUrlBytes(path) else { return nil }
             data = bytes
         } else {
             switch source(path, baseURL: app.config.baseURL) {
             case .app:
-                guard let bytes = try? await app.fetchData(path) else { return nil }
-                data = bytes
+                // 截图用的样例数据不进磁盘缓存（每次都一样，也不留到正式使用）。
+                let url = app.absoluteUrl(path)
+                let diskMaxAge = ScreenshotHooks.isActive ? nil : ImageDiskCachePolicy.maxAge(for: url)
+                if diskMaxAge != nil, let bytes = await app.imageDiskCache.loadData(for: url) {
+                    data = bytes
+                    fromDisk = url
+                } else {
+                    // 凭证在发请求之前拿：读的途中换了身份，这张就不存（`ImageDiskCache.removeAll`）。
+                    let token = app.imageDiskCache.token()
+                    guard let bytes = try? await app.fetchData(path) else { return nil }
+                    data = bytes
+                    if let diskMaxAge { toDisk = (url, diskMaxAge, token) }
+                }
             case .external(let url):
                 if ScreenshotHooks.isActive { return nil }
                 guard let bytes = await fetchExternal(url) else { return nil }
@@ -43,8 +59,14 @@ enum RemoteImageLoader {
             // 先在后台把位图解出来，第一次画的时候主线程不用再解码。
             return image.preparingForDisplay() ?? image
         }.value
+        if decoded == nil, let fromDisk, app.identityGeneration == generation {
+            let disk = app.imageDiskCache
+            DispatchQueue.global(qos: .utility).async { disk.remove(fromDisk) }
+        }
         // 读的途中换了身份：这是上一个身份的图片，不交给调用方（视图的 .task 要到下一次重绘才取消，可能还没来得及）。
         guard let decoded, app.identityGeneration == generation else { return nil }
+        // 解得出来的图片才存。
+        if let toDisk { app.imageDiskCache.storeInBackground(data, for: toDisk.url, maxAge: toDisk.maxAge, token: toDisk.token) }
         cache.setObject(decoded, forKey: key, cost: cost(of: decoded))
         return decoded
     }

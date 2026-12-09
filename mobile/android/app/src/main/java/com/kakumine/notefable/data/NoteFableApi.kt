@@ -56,8 +56,10 @@ class NoteFableApi(
     private val cookieJar: CookieJar,
     /** 按 content:// 地址打开附件。由 Application 提供，单元测试里不需要。 */
     private val openFile: (String) -> InputStream = { throw IOException("no file access") },
+    /** 上次身份确定时的指纹（见 [IdentityGate]）。由 Application 提供；单元测试里不传，每次都从"未确定"开始。 */
+    identityMemory: IdentityMemory? = null,
 ) : ChatBackend, AccountBackend, NotesBackend {
-    internal val http = NoteFableHttp(baseUrl, cookieJar)
+    internal val http = NoteFableHttp(baseUrl, cookieJar, identityMemory)
     private val client: OkHttpClient get() = http.client
     private val streamClient: OkHttpClient get() = http.streamClient
     private val uploadClient: OkHttpClient get() = http.uploadClient

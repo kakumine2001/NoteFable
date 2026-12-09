@@ -80,6 +80,12 @@ final class FixtureTransportTests: XCTestCase {
         XCTAssertFalse(searchNotesOnly.notes.isEmpty)
         XCTAssertTrue(searchNotesOnly.chats.isEmpty)
 
+        // 先关键词、后语义：样例的结果都在关键词阶段，语义阶段不再重复给。
+        let searchKeyword = try await searchApi.search(query: "kyoto", scope: .all, projectId: nil, kind: nil, mode: .keyword)
+        XCTAssertEqual(searchKeyword, searchAll)
+        let searchSemantic = try await searchApi.search(query: "kyoto", scope: .all, projectId: nil, kind: nil, mode: .semantic)
+        XCTAssertEqual(searchSemantic, SearchResponse(query: "kyoto"))
+
         let plan = try await accountApi.plan()
         XCTAssertEqual(plan.plan, "free")
         XCTAssertNotNil(plan.storage)

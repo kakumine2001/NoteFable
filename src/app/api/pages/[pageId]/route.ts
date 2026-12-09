@@ -15,7 +15,8 @@ import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { snapshotBeforeSave } from "@/lib/note-revisions";
 import { tryPurgeExpiredNotes } from "@/lib/note-trash";
 import { NOTE_ONLY_ACTION_ERRORS, pageKindRejection } from "@/lib/page-kind-errors";
-import { descendantIds, lockNoteOrder, PAGE_FULL_SELECT, PAGE_SUMMARY_SELECT, serializePageRow } from "@/lib/note-tree-server";
+import { descendantIds, lockNoteOrder, PAGE_FULL_SELECT, PAGE_SUMMARY_SELECT, pickPageSummary, serializePageRow } from "@/lib/note-tree-server";
+import { prefersMinimalReturn, PREFERENCE_APPLIED_MINIMAL } from "@/lib/note-save-response";
 import { isCanvasKind, pageKindOf, type CanvasKind } from "@/lib/page-kinds";
 import { prisma } from "@/lib/prisma";
 import { msg } from "@/lib/i18n/translate";
@@ -36,6 +37,9 @@ export async function GET(_request: Request, context: Context) {
 
 // 保存。ページの種類で本文の形が違う：ノートは { title, icon?, cover?, coverPosition?, blocks, version }、
 // ホワイトボード・スライドは { title, icon?, data?, version }（saveCanvas）。種類は作った後は変わらないので、先に読んだ種類で分ける。
+// ノートの成功応答は既定では { page }（本文 blocks を含む全項目）。今の画面（use-note-pages.ts）は Prefer: return=minimal を付けて送り、
+// { version, page }（page は一覧の 1 件で本文なし。ホワイトボード・スライドと同じ形）を受け取る（1 秒ごとの自動保存で本文を送り返さない）。
+// 付けない古い画面・アプリには従来どおり全項目を返す。409 はどちらでも最新の全項目（競合の解決に本文が要る）。
 export async function PATCH(request: Request, context: Context) {
   try {
     const user = await getOrCreateUser();
@@ -49,6 +53,7 @@ export async function PATCH(request: Request, context: Context) {
       if (body && typeof body === "object" && "blocks" in body) return pageKindRejection(request, NOTE_ONLY_ACTION_ERRORS.save, kind);
       return await saveCanvas(body, user.id, pageId, kind);
     }
+    const minimal = prefersMinimalReturn(request);
     const update = validateNoteUpdate(await readNoteRequest(request));
     assertCoverOwner(update.cover, user.id);
     assertCoverOwner(update.icon, user.id, "icon");
@@ -70,6 +75,11 @@ export async function PATCH(request: Request, context: Context) {
         where: { id: pageId, userId: user.id, version: update.version, deletedAt: null },
         data: { title: update.title, ...Object.fromEntries(update.present.map((key) => [key, update[key]])), blocks: update.blocks as unknown as Prisma.InputJsonValue, version: { increment: 1 } },
       });
+      // 書けたうえで本文を返さなくてよいなら、一覧の 1 件だけを読む（本文を DB から読み直さない）。
+      if (changed.count && minimal) {
+        const summary = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_SUMMARY_SELECT });
+        return { page: summary ? serializePageRow(summary) : null, conflict: false, changed: true };
+      }
       const rawPage = await tx.notePage.findFirst({ where: { id: pageId, userId: user.id, deletedAt: null }, select: PAGE_FULL_SELECT });
       const page = rawPage ? serializePageRow(rawPage) : null;
       // 応答だけ失われた保存の再送は、本文が一致する時に限り成功扱いにする。
@@ -79,6 +89,13 @@ export async function PATCH(request: Request, context: Context) {
     if (!result.page) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
     if (result.conflict) return NextResponse.json({ error: msg("This page was changed in another tab."), page: result.page }, { status: 409 });
     if (result.changed) scheduleNoteEmbeddingSync(user.id, [result.page.id]);
+    if (minimal) {
+      // 応答だけ失われた保存の再送（alreadySaved）も、読んだ全項目から一覧の 1 件だけを返す。
+      return NextResponse.json(
+        { version: result.page.version, page: pickPageSummary(result.page) },
+        { headers: { "Preference-Applied": PREFERENCE_APPLIED_MINIMAL } },
+      );
+    }
     return NextResponse.json({ page: result.page });
   } catch (error) { return noteApiError(error); }
 }

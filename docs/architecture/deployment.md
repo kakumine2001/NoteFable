@@ -50,6 +50,7 @@ NEXT_PUBLIC_APP_ORIGIN=https://app.notefable.com
 | 两个主机的 `/c/<会话>?message=…` | 会话的分享链接（保存到笔记、导出的 Markdown 里写的），转到工作区 `app.notefable.com/?chat=…&message=…`；其中 `app.notefable.com/c/…` 在装了 Android App 时由 App Links 直接在 App 里打开（`public/.well-known/assetlinks.json`，`AndroidManifest.xml` 仅匹配工作区主机），在装了 iOS App 时由 Universal Links 直接在 App 里打开（`public/.well-known/apple-app-site-association`，`next.config.ts` 为该无扩展名路径设置 `Content-Type: application/json`，`Support/NoteFable.entitlements` 仅声明 `applinks:app.notefable.com`） |
 | `notefable.com/{locale}/app` | 转到 `app.notefable.com/`，保留查询参数 |
 | `app.notefable.com/app` | 转到 `app.notefable.com/`（Stripe 付款后的返回地址 `/app?billing=…` 走这里） |
+| `app.notefable.com/manifest.webmanifest` | PWA 清单换成 `public/workspace.webmanifest`（`start_url` 是 `/`，装好的 PWA 打开时不经过上面那次 307；`id` 与原清单同为 `/app`）。规则是 `next.config.ts` 的 `beforeFiles` rewrite（`workspaceManifestRewrites`，`src/lib/hosts.ts`），按主机名匹配，只在分域时生效；没分域的环境（本地、`*.vercel.app`）照旧用 `start_url: /app` 的 `public/manifest.webmanifest`。分享接收的跳转见 [chat-flow.md](chat-flow.md#系统分享接收web--android--ios) |
 | `app.notefable.com/api/*` | 接口只在工作区主机提供。Android App 的 `BASE_URL`、iOS App 的 `NOTEFABLE_BASE_URL`、Stripe Webhook、Google Play RTDN（Pub/Sub push 和 `GOOGLE_PLAY_PUSH_AUDIENCE`）都登记这个主机（[billing.md](billing.md)） |
 | `notefable.com/api/*` | 421（JSON，`code: "wrong_host"`；不跳转：Webhook 和 App 不跟随跳转，登记错了要马上看得出来；不用 404，因为界面把 404 当成“页面或会话已删除”）。例外只有 `/api/i18n`（介绍页的语言菜单取词典）；介绍页的语言菜单在这个主机上不向账号保存（没有登录，选择靠共用的语言 Cookie 带到工作区）。规则是 `next.config.ts` 的 rewrite（`siteApiBlockRewrites`，`src/lib/hosts.ts`），按主机名匹配，转到 `/api/unavailable`；没分域的环境、两个主机名相同只差端口的配置和 `*.vercel.app` 别名不受影响 |
 
@@ -331,7 +332,7 @@ NOTEFABLE_MODELS=[{"id":"gpt-6-luna"},{"id":"claude-haiku-5-5","label":"Claude",
 ```text
 Client -> POST /api/uploads -> @vercel/blob/client 直传临时附件（chat-uploads/）
 Vercel Function -> @vercel/blob (put / get / head / list / del) -> Private Vercel Blob
-/api/attachments/[id]/image -> getStoredImageReadUrl()（5 分钟单图签名 URL 302 重定向）
+/api/attachments/[id]/image -> getStoredImageReadGrant() + storedImageRedirect()（5 分钟单图签名 URL，同一实例内残余 ≥90 秒时复用；302 为 private, max-age ≤240、Vary: Cookie，见 image-flow.md）
 PostgreSQL -> 仅保存 storage path / 元数据
 ```
 

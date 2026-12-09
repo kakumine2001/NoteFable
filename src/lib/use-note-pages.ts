@@ -14,6 +14,7 @@ import { CANVAS_DRAFT_PREFIX, canvasSaveBody, canvasSavedPage, newPageBody, pars
 import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, type PagesWillTrashDetail } from "@/lib/proposal-sync";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { takeEarlyPage } from "@/lib/early-page";
+import { MINIMAL_SAVE_HEADERS, noteSavedPage } from "@/lib/note-save-response";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import {
   dispatchProjectsChanged,
@@ -26,7 +27,7 @@ import {
   type ProjectsChangedDetail,
 } from "@/lib/dialog-cache";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
-import { getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
+import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import type { Locale } from "@/lib/i18n/locale";
 import type { NoteContent, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -109,14 +110,19 @@ async function readPageResponse(response: Response) {
   return data;
 }
 
-async function pageRequest(url: string, method = "GET", body?: unknown) {
+async function pageRequest(url: string, method = "GET", body?: unknown, headers?: Readonly<Record<string, string>>) {
   const response = await fetch(url, {
     method, cache: "no-store",
-    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }),
   });
   const data = await response.json();
   if (!response.ok) throw new NoteSaveError(data.error || msg("Page request failed. Your draft has been kept."), response.status, data.page);
   return data;
+}
+
+// ページ一覧の取得。識別子の確立前は 1 本ずつ送り、/app の HTML が先に始めた同じ URL の取得（early-workspace.ts）があればそれを使う。
+async function listRequest(url: string) {
+  return readPageResponse(await identityFetch(url, { cache: "no-store" }));
 }
 
 // /note-embed の HTML が JS より先に始めていた取得（early-page.ts）があればそれを使う。届かなかった・壊れていたら取り直す。
@@ -401,13 +407,14 @@ export function useNotePages(
           dispatchBacklinksStale(page.id);
           return canvasSavedPage(queue.page, data, content, saved);
         }
-        const data = await pageRequest(`/api/pages/${page.id}`, "PATCH", { ...content, version });
+        // 応答は版と一覧の 1 件だけにしてもらう（本文を毎回送り返させない。note-save-response.ts）。本文は送ったものを使う。
+        const data = await pageRequest(`/api/pages/${page.id}`, "PATCH", { ...content, version }, MINIMAL_SAVE_HEADERS);
         // 保存の間にこの画面でロックなどを変えていたら、応答の（変更前かもしれない）値で戻さない。変えていなければ別のタブ・アプリでの変更を拾う。
         // 送っている間にゴミ箱へ移った（キューを捨てた）ページは、一覧に戻さない。
         if (queues.current.get(page.id) === queue) upsertSummary(data.page, { since: started });
         // 開いている別のページのバックリンクを読み直してもらう（メンションを書いてすぐ移った先でも、保存の後に出る）。
         dispatchBacklinksStale(page.id);
-        return data.page;
+        return noteSavedPage(queue.page, data, content);
       } catch (caught) {
         if (caught instanceof NoteSaveError && (caught.status === 409 || caught.status === 423) && caught.latest && queues.current.get(page.id) === queue) {
           syncQueueMeta(queues.current, caught.latest);
@@ -680,12 +687,12 @@ export function useNotePages(
       const includeSeq = includeId ? (invalidationSeq.current.get(includeId) ?? 0) : 0;
       let data: Awaited<ReturnType<typeof pageRequest>>;
       try {
-        data = await pageRequest(includeId ? `/api/pages?include=${encodeURIComponent(includeId)}` : "/api/pages");
+        data = await listRequest(includeId ? `/api/pages?include=${encodeURIComponent(includeId)}` : "/api/pages");
       } catch (caught) {
         if (!includeId) throw caught;
         // まとめ取得だけが失敗する場合（本文が大きすぎる等）に Retry が同じ失敗を繰り返さないよう、一覧だけで 1 回やり直す
         // （本文は main と同じく select が別に読む）。
-        data = await pageRequest("/api/pages");
+        data = await listRequest("/api/pages");
       }
       // 未使用の空き時間先読み中に別タブで認証状態が変わっていたら結果を破棄する。
       if (requestEpoch !== preloadEpoch.current) return;

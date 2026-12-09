@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSearchShortcut, nextSearchTabScope, orderProjects, splitHighlight } from "./search-dialog";
+import { activeAfterNotesAppended, isSearchShortcut, nextSearchTabScope, orderProjects, splitHighlight } from "./search-dialog";
 
 describe("splitHighlight", () => {
   it("marks every occurrence of every term, case-insensitively, keeping the original text", () => {
@@ -106,5 +106,28 @@ describe("nextSearchTabScope", () => {
     expect(nextSearchTabScope(2, "ArrowRight", "rtl")).toBe("chats");
     expect(nextSearchTabScope(1, "ArrowRight", "rtl")).toBe("all");
     expect(nextSearchTabScope(0, "ArrowRight", "rtl")).toBe("notes");
+  });
+});
+
+describe("activeAfterNotesAppended", () => {
+  it("keeps the same row selected when the user had moved to it and semantic notes are appended before the chats (pages view)", () => {
+    const layout = { moved: true, notesFirst: true, keywordNotes: 2, chats: 3, added: 4 };
+    // ノートの中を選んでいた：足したノートはその後ろなので、そのまま。
+    expect(activeAfterNotesAppended(1, layout)).toBe(1);
+    // ノートの後ろの会話を選んでいた：足した分だけ下がる。
+    expect(activeAfterNotesAppended(2, layout)).toBe(6);
+    expect(activeAfterNotesAppended(4, layout)).toBe(8);
+    // 何も無かった（行が無い）ときは動かさない。
+    expect(activeAfterNotesAppended(0, { moved: true, notesFirst: true, keywordNotes: 0, chats: 0, added: 3 })).toBe(0);
+  });
+
+  it("keeps the top row when the user never moved the selection, so Enter opens the first result", () => {
+    // キーワードでは会話だけ（先頭が会話）→ 足したノートが上に来ても、選択は一番上のまま。
+    expect(activeAfterNotesAppended(0, { moved: false, notesFirst: true, keywordNotes: 0, chats: 2, added: 12 })).toBe(0);
+  });
+
+  it("does not move the selection when notes come last (chat view) or nothing was added", () => {
+    expect(activeAfterNotesAppended(4, { moved: true, notesFirst: false, keywordNotes: 2, chats: 3, added: 4 })).toBe(4);
+    expect(activeAfterNotesAppended(3, { moved: true, notesFirst: true, keywordNotes: 2, chats: 3, added: 0 })).toBe(3);
   });
 });
