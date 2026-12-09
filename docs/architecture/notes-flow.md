@@ -363,7 +363,7 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 
 手机上编辑笔记时，书写格式、插入块、块操作都由 App 自己画的编辑栏负责（iOS 是键盘上方的 Liquid Glass 胶囊，Android 是键盘上方的 Material 3 工具栏），网页只负责正文。声明了 `window.NoteFableNative.canShowEditBar()` 的 App 里：
 
-- 网页不显示文字的浮动格式工具栏（`NoteFormattingToolbar`）和块选择的浮动栏（`NoteBlockSelectionOverlay` 的 `nativeBar`，只读的页面照旧显示，那时编辑栏不出现）。两种情况网页的工具栏照旧出现在键盘上方：选中图片 / 文件块时那一组文件操作，表格里选中了多个单元格时的“合并单元格”（`NativeMediaToolbar`），编辑栏都没有对应的按钮。
+- 网页不显示文字的浮动格式工具栏（`NoteFormattingToolbar`）和块选择的浮动栏（`NoteBlockSelectionOverlay` 的 `nativeBar`，只读的页面照旧显示，那时编辑栏不出现）。两种情况网页的工具栏照旧出现在键盘上方：桌面/外接键盘选中图片 / 文件块时那一组文件操作，表格里选中了多个单元格时的“合并单元格”（`NativeMediaToolbar`），编辑栏都没有对应的按钮。移动端纯触控点按已加载的图片 / 文件块时不聚焦 `contenteditable` 正文（不弹出软键盘，已展开的键盘也会收起），改为由 `note-media-interaction.tsx` 给该块加 `[data-media-selected="true"]` 选框并在块附近浮出独立的媒体操作栏（`.notes-media-toolbar`：说明、替换、重命名、下载、预览切换、删除；只有点“说明 / 重命名”聚焦弹窗输入框时才弹键盘，关闭后不把焦点还给正文）；同时 `nodeSelectionInputGuard` 拦截 `NodeSelection` 下的 `beforeinput` / `composition*` / `handleTextInput` 及对应事务，防止中 / 日 / 韩等输入法或虚拟键盘输入把选中的图片 / 文件块覆盖掉。
 - 编辑栏显示着的时候（`context` 不是 `none`）`<html>` 带 `nf-edit-bar-on`：右下角的 AI 按钮隐藏（每种状态的编辑栏都有 AI 入口；AI 面板开着时不受影响），网页留在键盘上方的图片 / 文件工具栏、合并单元格按钮往上让出编辑栏的高度。
 - App 报来的编辑栏高度（`editBar(height)`）除了做正文末尾的留白和滚动容器（`html`、`.notes-workspace`）的 `scroll-padding-bottom`，还加到 ProseMirror 的 `scrollThreshold` / `scrollMargin` 的下边（在 BlockNote 原来的值上加，去掉时还原）：打字、回车时光标停在编辑栏上面，不钻到栏下面（CSS 的 `scroll-padding` 管不到 ProseMirror 自己的滚动）。高度变大时（编辑栏出现、键盘升起）编辑器有焦点就马上把光标滚出来。
 - 没声明的旧版 App 和浏览器一切照旧。网页的浮动格式工具栏在窄屏上横向滚动、不压缩（iOS WebKit 里以前会挤在一起重叠）。
