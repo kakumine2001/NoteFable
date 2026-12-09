@@ -198,6 +198,7 @@ export const whiteboardAdapter: PageAdapter = {
       "Mind maps are indented outlines (\"mind map\" is the central topic, \"topic\" the others); change them with add_mindmap_child, add_mindmap_sibling and move_mindmap_node.",
       "Freehand pen strokes are counted per frame or area; call read_note with the ID that line names in ids to list them.",
       "To change the whiteboard, use propose_whiteboard_edit with this noteId and version (never propose_note_edit).",
+      "Keep the @x,y WxH tags, IDs, version header, and raw type names above internal per your system instructions (only quote the board's own text).",
     ].join(" ");
   },
 

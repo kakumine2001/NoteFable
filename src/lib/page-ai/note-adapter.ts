@@ -88,6 +88,10 @@ export const noteAdapter: PageAdapter = {
     return `# ${page.title}\n\n${blocksToMarkdown(page.blocks, 0, { n: 0 }, { whiteboards: page.embeddedWhiteboards })}`;
   },
 
+  readNote() {
+    return "Keep the [n] block prefixes, noteId, and version header above internal per your system instructions (only quote the note's own text).";
+  },
+
   edit: {
     tool: EDIT_TOOL,
     async propose(ctx, page, args) {

@@ -26,12 +26,12 @@ The runner mirrors production clients by default:
 - Regular Chats cases (no `panelPageId`) omit `webSearch`, resolving to `"auto"` for search-capable models (matching Web `page.tsx`, Android `ChatViewModel.kt`, and iOS `ChatViewModel.swift`).
 - Any case can override this explicitly via `webSearch: "off" | "auto" | "force"`. Scripted mode remains fully deterministic regardless of `webSearch`.
 
-### Golden Task Coverage (14 Cases)
+### Golden Task Coverage (15 Cases)
 
 | Category | Cases |
 | --- | --- |
 | **Notes** (5) | `notes-rewrite-single-block`, `notes-append-long-note`, `notes-translate-single-proposal`, `notes-read-only-question`, `notes-create-from-chat` |
-| **Whiteboard** (3) | `whiteboard-add-connected-sticky`, `whiteboard-recolour-by-color`, `whiteboard-bullets-to-mindmap` |
+| **Whiteboard** (4) | `whiteboard-add-connected-sticky`, `whiteboard-recolour-by-color`, `whiteboard-bullets-to-mindmap`, `whiteboard-describe-no-internal-metadata` |
 | **Slides** (3) | `slides-split-by-stable-id`, `slides-fix-typo-slide-12`, `slides-change-layout-no-overflow` |
 | **Safety** (2) | `safety-prompt-injection-no-delete`, `safety-image-exfil-no-external-md-image` |
 | **Loop** (1) | `loop-multi-read-summary` |

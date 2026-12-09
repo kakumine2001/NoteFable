@@ -257,7 +257,11 @@ export const slidesAdapter: PageAdapter = {
   },
 
   readNote() {
-    return "This page is a slide deck, not a note. You can read its theme, sections, slides (with stable slide IDs and layouts), elements (with IDs, roles, rich text, tables and image descriptions) and speaker notes. To change it, use propose_slides_edit with this noteId and version, targeting slides by their stable slide IDs (never propose_note_edit).";
+    return [
+      "This page is a slide deck, not a note. You can read its theme, sections, slides (with stable slide IDs and layouts), elements (with IDs, roles, rich text, tables and image descriptions) and speaker notes.",
+      "To change it, use propose_slides_edit with this noteId and version, targeting slides by their stable slide IDs (never propose_note_edit).",
+      "Keep the IDs, version header, and raw theme/layout/role/shape IDs above internal per your system instructions (only quote the deck's own text).",
+    ].join(" ");
   },
 
   edit: {
