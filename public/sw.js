@@ -1,6 +1,9 @@
 // NoteFable の Service Worker。ページや API はキャッシュしない。
-// やることは 1 つだけ：インストールした PWA がシステムの「共有」から受け取った POST /share-target を預かり、/app?share=<id> へ送る。
-// 預かった中身（文・ファイル）は Cache Storage に置き、アプリ側（src/lib/share-target.ts）が 1 度だけ取り出して消す。
+// やることは 1 つだけ：インストールした PWA がシステムの「共有」から受け取った POST /share-target を預かり、ワークスペースの
+// 入口（HOME）?share=<id> へ送る。預かった中身（文・ファイル）は Cache Storage に置き、アプリ側（src/lib/share-target.ts）が 1 度だけ取り出して消す。
+// 入口は登録した URL の ?home= で決まる（src/lib/hosts.ts の serviceWorkerUrl）。ワークスペースのホスト（app.notefable.com）は /
+// （/app は / へ転送されるので、その 1 往復を省く）。それ以外（1 つのホストの環境）は /app。
+const HOME = new URL(self.location.href).searchParams.get("home") === "/" ? "/" : "/app";
 const SHARE_CACHE = "notefable-share-v1";
 const SHARE_PREFIX = "/__notefable_share__/";
 const MAX_FILES = 20;
@@ -42,12 +45,12 @@ async function handleShare(request) {
     const metaKey = `${SHARE_PREFIX}${id}/meta.json`;
     await cache.put(metaKey, new Response(JSON.stringify(meta), { headers: { "Content-Type": "application/json" } }));
     writtenKeys.push(metaKey);
-    return Response.redirect(`/app?share=${encodeURIComponent(id)}`, 303);
+    return Response.redirect(`${HOME}?share=${encodeURIComponent(id)}`, 303);
   } catch {
     if (cache) {
       for (const key of writtenKeys) await cache.delete(key).catch(() => {});
     }
-    return Response.redirect("/app", 303);
+    return Response.redirect(HOME, 303);
   }
 }
 

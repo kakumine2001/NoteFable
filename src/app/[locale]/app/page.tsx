@@ -36,6 +36,7 @@ import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
 import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
+import { serviceWorkerUrl } from "@/lib/hosts";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
 import { TurnBusyContext, type TurnActions } from "@/components/turn-actions";
 import { AccountAppIconSync, AccountLocaleSync } from "@/components/account-button";
@@ -83,7 +84,7 @@ import {
   type ChatPrefetchCoordinator,
 } from "@/lib/chat-prefetch";
 import { isPageEditorPreloaded, preloadPageEditor } from "@/lib/preload-editor";
-import { getIdentityRevision, hasEstablishedIdentity, markIdentityEstablished, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
+import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange, subscribeIdentityReady } from "@/lib/web-identity";
 import { applyActivityEvent } from "@/lib/chat-activity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
@@ -189,7 +190,8 @@ function readErrorMessage(data: Record<string, unknown>, fallback: string) {
 
 async function fetchSessionMessages(sessionId: string, signal?: AbortSignal) {
   try {
-    const response = await fetch(`/api/sessions/${sessionId}/messages`, {
+    // 冷たい ?chat= のリンクでも、識別子の確立前に別の匿名 ID を発行させない（identityFetch）。
+    const response = await identityFetch(`/api/sessions/${sessionId}/messages`, {
       cache: "no-store",
       signal,
     });
@@ -718,7 +720,7 @@ export default function Home() {
       setChatProjectError("");
       setChatProjectsLoading(true);
     }
-    const request = fetch("/api/chat-projects", { signal: options?.signal, cache: "no-store" })
+    const request = identityFetch("/api/chat-projects", { signal: options?.signal, cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error();
         const data = await response.json();
@@ -1145,7 +1147,8 @@ export default function Home() {
     const { assistantMessageId, startedAt, controller } = options;
     let { sessionKey } = options;
     registerStop(sessionKey, controller);
-    const response = await fetch("/api/chat", {
+    // 初めてのブラウザでは、起動時の一覧の応答（識別子の確立）を待ってから送る（web-identity.ts の閂）。
+    const response = await identityFetch("/api/chat", {
       method: "POST",
       body: options.body,
       signal: controller.signal,
@@ -1377,7 +1380,8 @@ export default function Home() {
       const startedAt = iconSync.mark();
       const organizationMark = organizationSync.current.mark();
       const identityRev = getIdentityRevision();
-      const response = await fetch("/api/sessions", { cache: "no-store" });
+      // 最初の 1 回は /app の HTML が先に始めた取得（early-workspace.ts）を受け取る。識別子を確立する 1 本目でもある。
+      const response = await identityFetch("/api/sessions", { cache: "no-store" });
       if (!response.ok) return false;
       markIdentityEstablished(identityRev);
 
@@ -1401,7 +1405,7 @@ export default function Home() {
   async function createEmptySession(projectId: string | null = null) {
     try {
       // プロジェクトがあるときだけ本文に入れる（無ければ本文なしの従来の呼び出し）。
-      const response = await fetch("/api/sessions", {
+      const response = await identityFetch("/api/sessions", {
         method: "POST",
         ...(projectId ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId }) } : {}),
       });
@@ -2793,7 +2797,8 @@ export default function Home() {
   // インストールした PWA がシステムの「共有」から受け取った内容（?share=<id>、public/sw.js が預かったもの）を、新しいチャットの入力欄へ入れる。
   // 送信はしない。Android PWA は同じタブを遷移させるので、離れる前の下書きを退避し、共有で戻ったときだけ引き継いで後ろへ足す。
   useEffect(() => {
-    if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    // 共有を預かった後の送り先（入口）を URL で渡す（ワークスペースのホストは /、それ以外は /app。src/lib/hosts.ts）。
+    if ("serviceWorker" in navigator) void navigator.serviceWorker.register(serviceWorkerUrl(), { scope: "/" }).catch(() => {});
     void pruneExpiredWebShares().catch(() => {});
     // 上限後のログイン復帰で下書きがすでに預けられる場合は重複保存しない。
     const onPageHide = () => {

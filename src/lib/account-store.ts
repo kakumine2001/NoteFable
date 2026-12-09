@@ -73,7 +73,7 @@ export function loadAccount(attempt = 0) {
       // ログイン済みの応答なら Auth.js セッションが確定しているため、空き時間の先読みを有効にできる。
       // 未ログインの GET /api/account は匿名 Cookie を発行しないため、ここでは立てない。
       if (data.user) markIdentityEstablished(revision);
-      if (consumeAuthRedirectPending() && data.user) notifyOtherTabsIdentityChanged();
+      if (consumeAuthRedirectPending() && data.user) notifyOtherTabsIdentityChanged({ thisTabIsCurrent: true });
       publish();
     })
     .catch(retry);

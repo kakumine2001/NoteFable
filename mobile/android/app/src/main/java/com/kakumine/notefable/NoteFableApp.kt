@@ -12,6 +12,7 @@ import com.kakumine.notefable.data.AppIconStore
 import com.kakumine.notefable.data.AppThemeStore
 import com.kakumine.notefable.data.AppIconSync
 import com.kakumine.notefable.data.AppIconSyncMemory
+import com.kakumine.notefable.data.IdentityMemory
 import com.kakumine.notefable.data.PersistentCookieJar
 import com.kakumine.notefable.data.ProposalApi
 import com.kakumine.notefable.data.ProposalStore
@@ -30,9 +31,16 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
 
     val cookieJar: PersistentCookieJar by lazy { PersistentCookieJar(this) }
     val api: NoteFableApi by lazy {
+        // 身份闸门记下的"上次确定的身份"（只存散列）。和 Cookie 一样存在应用私有目录，清除应用数据时一起清掉。
+        val identityPrefs = getSharedPreferences("identity_gate", MODE_PRIVATE)
+        val identityMemory = object : IdentityMemory {
+            override var settledIdentity: String?
+                get() = identityPrefs.getString("settled", null)
+                set(value) { identityPrefs.edit().apply { if (value != null) putString("settled", value) else remove("settled") }.apply() }
+        }
         NoteFableApi(BuildConfig.BASE_URL, cookieJar, openFile = { uri ->
             contentResolver.openInputStream(Uri.parse(uri)) ?: throw IOException("cannot open $uri")
-        })
+        }, identityMemory = identityMemory)
     }
 
     /** AI 笔记提案的应用 / 放弃状态（按提案 ID，跨界面重建保留；网页 page-proposal.tsx 的 states）。 */

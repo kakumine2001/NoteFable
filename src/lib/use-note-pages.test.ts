@@ -1318,6 +1318,66 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hook.current.active?.page.locked).toBe(false);
   });
 
+  it("asks for a slim save response and keeps the blocks it sent", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=a");
+    const pageA = makePage("a", "Alpha", 1);
+    const patches: RequestInit[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=a") return Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [] }));
+      if (url === "/api/pages/a" && init?.method === "PATCH") {
+        patches.push(init);
+        return Promise.resolve(jsonResponse({ version: 2, page: { ...makeSummary(pageA), title: "Renamed", version: 2 } }));
+      }
+      if (url === "/api/pages/a") return Promise.resolve(jsonResponse({ page: pageA }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const blocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "hello", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+    hook.current.active!.edit({ ...hook.current.active!.content, title: " Renamed ", blocks });
+    await hook.current.active!.flush();
+    await flushMicrotasks();
+
+    expect(patches).toHaveLength(1);
+    expect((patches[0].headers as Record<string, string>).Prefer).toBe("return=minimal");
+    expect(JSON.parse(String(patches[0].body))).toMatchObject({ title: " Renamed ", blocks, version: 1 });
+    const active = hook.current.active!;
+    expect(active.status).toBe("saved");
+    expect(active.dirty).toBe(false);
+    expect(active.version).toBe(2);
+    expect(active.page.version).toBe(2);
+    // 本文は送り返されないので、送ったものがそのまま保存済みの本文になる。題名はサーバーが整えた値。
+    expect(active.page.blocks).toBe(blocks);
+    expect(active.content.blocks).toBe(blocks);
+    expect(active.content.title).toBe("Renamed");
+    expect(hook.current.pages.find((page) => page.id === "a")?.title).toBe("Renamed");
+    expect(hook.current.pages.find((page) => page.id === "a")?.version).toBe(2);
+  });
+
+  it("uses the page list the /app HTML already started for a cold ?view=pages&page= link", async () => {
+    const { fakeWindow } = createFakeBrowser("https://app.notefable.com/app?view=pages&page=a");
+    const pageA = makePage("a", "Alpha", 1);
+    const at = Date.now();
+    const sessions = Promise.resolve(jsonResponse({ sessions: [] }));
+    const list = Promise.resolve(jsonResponse({ pages: [makeSummary(pageA)], groups: [], page: pageA }));
+    Object.assign(fakeWindow, {
+      __nfEarlyWorkspace: { at, identity: sessions, requests: [{ url: "/api/sessions", at, response: sessions }, { url: "/api/pages?include=a", at, response: list }] },
+    });
+    const fetchMock = vi.fn((url: string) => url === "/api/pages/a"
+      ? Promise.resolve(jsonResponse({ page: pageA }))
+      : Promise.reject(new Error(`unexpected ${url}`)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("a");
+    expect(hook.current.active?.page.title).toBe("Alpha");
+    expect(hook.current.pages.map((page) => page.id)).toEqual(["a"]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain("/api/pages?include=a");
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain("/api/pages");
+  });
+
   it("merges detached functional updates onto latest queue data while guarding generation, locked, gone, conflict, and deleted targets", () => {
     const initialDeck = normalizeDeck({
       format: DECK_FORMAT,

@@ -54,13 +54,15 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
     ///   - transport: 网络传输；测试里换成假的。
     ///   - acceptLanguage: 每次请求的 `Accept-Language`，和界面语言一致。
     ///   - openFile: 按 [LocalFile.uri] 给出要上传的内容（文件地址或字节）。由 App 提供，单元测试里不需要。
+    ///   - identityMemory: 上次身份确定时的指纹（见 [IdentityGate]）。由 App 提供；单元测试里不传，每次都从"未确定"开始。
     init(
         baseUrl: String,
         cookieStore: CookieStore,
         transport: HTTPTransport = URLSessionTransport(),
         acceptLanguage: @escaping @Sendable () -> String,
         aiConsentGranted: @escaping @Sendable () -> Bool = { true },
-        openFile: @escaping @Sendable (String) throws -> HTTPBody = { _ in throw URLError(.fileDoesNotExist) }
+        openFile: @escaping @Sendable (String) throws -> HTTPBody = { _ in throw URLError(.fileDoesNotExist) },
+        identityMemory: IdentityMemory? = nil
     ) {
         self.baseUrl = baseUrl
         self.cookieStore = cookieStore
@@ -70,7 +72,8 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
             transport: transport,
             cookieStore: cookieStore,
             acceptLanguage: acceptLanguage,
-            aiConsentGranted: aiConsentGranted
+            aiConsentGranted: aiConsentGranted,
+            identityMemory: identityMemory
         )
     }
 

@@ -16,6 +16,7 @@ vi.mock("@/lib/prisma", () => {
   return { databaseSchema: "notefable", prisma: { notePage, $queryRaw: mocks.queryRaw, $transaction: async (fn: (tx: unknown) => unknown) => fn(tx) } };
 });
 import { DELETE, GET, PATCH } from "./route";
+import { PAGE_FULL_SELECT, PAGE_SUMMARY_SELECT } from "@/lib/note-tree-server";
 
 const context = { params: Promise.resolve({ pageId: "p1" }) };
 const page = { id: "p1", title: "Saved", icon: null, cover: null, coverPosition: null, blocks: [], version: 2 };
@@ -87,8 +88,62 @@ describe("page ownership and save concurrency", () => {
   it("updates title and blocks together", async () => {
     mocks.update.mockResolvedValue({ count: 1 });
     mocks.find.mockResolvedValue(page);
-    expect((await PATCH(request(), context)).status).toBe(200);
+    const response = await PATCH(request(), context);
+    expect(response.status).toBe(200);
     expect(mocks.update.mock.calls[0][0].data).toEqual({ title: "Mine", blocks: [], version: { increment: 1 } });
+    // Prefer を付けない古い画面・アプリには、今までどおり本文を含む全項目を返す。
+    expect(await response.json()).toEqual({ page });
+    expect(response.headers.get("Preference-Applied")).toBeNull();
+    expect(mocks.find.mock.calls.at(-1)![0].select).toEqual(PAGE_FULL_SELECT);
+  });
+});
+
+describe("slim note save response (Prefer: return=minimal)", () => {
+  beforeEach(() => { vi.clearAllMocks(); mocks.raw.mockResolvedValue(0); mocks.purge.mockResolvedValue({ count: 0 }); mocks.revisionFind.mockResolvedValue([]); });
+  const minimal = (version = 1, title = "Mine", blocks: unknown[] = []) => new Request("http://localhost/api/pages/p1", {
+    method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ title, blocks, version }),
+  });
+  const summary = { id: "p1", kind: "note", title: "Mine", icon: null, cover: null, coverPosition: null, version: 2, projectId: null, locked: false };
+
+  it("answers a successful save with the version and the list row only, reading no blocks back", async () => {
+    mocks.update.mockResolvedValue({ count: 1 });
+    mocks.find.mockResolvedValueOnce({ kind: "note" }).mockResolvedValueOnce(summary);
+    const response = await PATCH(minimal(), context);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Preference-Applied")).toBe("return=minimal");
+    const body = await response.json();
+    expect(body).toEqual({ version: 2, page: { ...summary, groupId: null, projectId: null } });
+    expect(body.page).not.toHaveProperty("blocks");
+    expect(mocks.find.mock.calls[1][0].select).toEqual(PAGE_SUMMARY_SELECT);
+  });
+
+  it("answers an identical retry after a lost response without echoing the blocks", async () => {
+    const blocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "hi", styles: {} }], children: [] }];
+    mocks.update.mockResolvedValue({ count: 0 });
+    mocks.find.mockResolvedValue({ ...page, title: "Mine", blocks, shareToken: "secret", userId: "mine", deletedAt: null });
+    const response = await PATCH(minimal(1, "Mine", blocks), context);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.version).toBe(2);
+    expect(body.page).not.toHaveProperty("blocks");
+    expect(body.page).not.toHaveProperty("shareToken");
+    expect(body.page).not.toHaveProperty("userId");
+    expect(body.page).toMatchObject({ id: "p1", title: "Mine", version: 2 });
+  });
+
+  it("still answers a conflict with the full latest page so the conflict can be resolved", async () => {
+    mocks.update.mockResolvedValue({ count: 0 });
+    mocks.find.mockResolvedValue(page);
+    const response = await PATCH(minimal(1, "Different"), context);
+    expect(response.status).toBe(409);
+    expect((await response.json()).page).toEqual(page);
+    expect(mocks.find.mock.calls.at(-1)![0].select).toEqual(PAGE_FULL_SELECT);
+  });
+
+  it("still answers 404 when the page disappeared during the save", async () => {
+    mocks.update.mockResolvedValue({ count: 1 });
+    mocks.find.mockResolvedValueOnce({ kind: "note" }).mockResolvedValueOnce(null);
+    expect((await PATCH(minimal(), context)).status).toBe(404);
   });
 });
 
