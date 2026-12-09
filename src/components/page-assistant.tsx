@@ -284,7 +284,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   // 「＋」メニューからページの画像生成ダイアログを開く（編集できるときだけ渡す）。
   onGenerateImage?: () => void;
 }) {
-  const { t, tag } = useI18n();
+  const { t, tag, dir } = useI18n();
   // 提案カードに、このパネルのページを伝える（そのページへの「開く」は出さない）。
   // アプリ（/note-embed）の中のカードの「開く」は、アプリにページを開いてもらう。開けない古いアプリでは出さない（ブラウザに飛ばさない）。
   const proposalHost = useMemo<ProposalHost>(() => embedded
@@ -317,11 +317,6 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const selectionIds = liveSelectionIds.length ? liveSelectionIds : restoredSelectionIds;
   const hasSelection = Boolean(selectionText || selectionIds.length);
   const [open, setOpen] = useState(false);
-  // アプリの編集バーに、パネルが開いている間は出ないよう知らせる（src/lib/note-edit-bridge.ts）。
-  useEffect(() => {
-    setAiPanelOpen(open);
-    return () => setAiPanelOpen(false);
-  }, [open]);
   const [messages, setMessages] = useState<Message[]>([]);
   // このノートで始めた会話の一覧（新しい順）と、いま開いている会話。会話はサーバーに保存され、Chats の一覧にも出る。
   const [chats, setChats] = useState<NoteChat[] | null>(null);
@@ -628,7 +623,22 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   useEffect(() => () => window.clearTimeout(perkTimerRef.current), []);
 
   // PC では、動かしたボタンのそばにパネルを開く。動かしていなければ CSS の既定位置（右下）のまま。
-  const panelStyle = fab && !phone ? panelPlacement(fab, fabSize, Math.min(26 * viewport.rem, viewport.width - 2.5 * viewport.rem), viewport.width, viewport.height) : undefined;
+  const panelWidth = Math.min(26 * viewport.rem, viewport.width - 2.5 * viewport.rem);
+  const panelStyle = fab && !phone ? panelPlacement(fab, fabSize, panelWidth, viewport.width, viewport.height) : undefined;
+  // 広い画面の白板スタイルパネル（終了側 12px + 幅 244px）と AI パネルが水平方向に重なるか。
+  // ユーザーが AI ボタンを反対側へドラッグした場合は重ならないので、スタイルパネルを隠さない。
+  const aiPanelCoversEnd = !phone && (
+    !panelStyle
+      ? true
+      : dir === "rtl"
+        ? viewport.width - panelStyle.right - panelWidth < 268
+        : panelStyle.right < 268
+  );
+  // アプリの編集バーや白板の右側スタイルパネルに、AI パネルの開閉と終了側の重なりを知らせる（src/lib/note-edit-bridge.ts）。
+  useEffect(() => {
+    setAiPanelOpen(open && !hidden, aiPanelCoversEnd);
+    return () => setAiPanelOpen(false);
+  }, [open, hidden, aiPanelCoversEnd]);
 
   // スマホではシートとして開き、端末の「戻る」で閉じられるようにする。
   useBackToClose(open && phone, close);

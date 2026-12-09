@@ -20,6 +20,9 @@
     <string name="model">모델</string>
     <string name="model_and_reasoning">모델 및 추론</string>
     <string name="reasoning">추론</string>
+    <string name="reasoning_effort">추론 강도</string>
+    <string name="reasoning_faster">더 빠르게</string>
+    <string name="reasoning_smarter">더 깊이 생각</string>
     <string name="done">완료</string>
     <string name="reasoning_none">없음</string>
     <string name="reasoning_minimal">최소</string>

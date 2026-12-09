@@ -139,18 +139,26 @@ export const EDIT_BAR_INSET_VAR = "--nf-edit-bar-inset";
 export const EDIT_BAR_INSET_MAX = 400;
 
 // ページの AI パネルが開いている間は、アプリの編集バーを出さない（スマホではパネルが画面の下を覆い、バーがその入力欄に重なる）。
-// PageAssistant が開閉を知らせ、編集バーのフックが聞く。
+// 広い画面の白板では、AI パネルが終了側（LTR は右・RTL は左）に重なる位置にある間だけスタイルパネルを一時的に隠す。
+// PageAssistant が開閉と位置を知らせ、編集バーや白板が聞く。
 export const AI_PANEL_EVENT = "notefable:ai-panel";
 let aiPanelOpen = false;
+let aiPanelCoversEnd = false;
 
-export function setAiPanelOpen(open: boolean) {
-  if (open === aiPanelOpen) return;
+export function setAiPanelOpen(open: boolean, coversEnd = open) {
+  const nextCoversEnd = open && coversEnd;
+  if (open === aiPanelOpen && nextCoversEnd === aiPanelCoversEnd) return;
   aiPanelOpen = open;
+  aiPanelCoversEnd = nextCoversEnd;
   if (typeof window !== "undefined") window.dispatchEvent(new Event(AI_PANEL_EVENT));
 }
 
 export function isAiPanelOpen(): boolean {
   return aiPanelOpen;
+}
+
+export function isAiPanelCoveringEnd(): boolean {
+  return aiPanelCoversEnd;
 }
 
 // 今のバーの高さと、変わった時に知らせる先（エディターがカーソルをバーの上に保つのに使う）。

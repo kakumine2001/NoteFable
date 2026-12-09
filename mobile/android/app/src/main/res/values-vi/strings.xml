@@ -20,6 +20,9 @@
     <string name="model">Mô hình</string>
     <string name="model_and_reasoning">Mô hình và suy luận</string>
     <string name="reasoning">Suy luận</string>
+    <string name="reasoning_effort">Mức độ suy luận</string>
+    <string name="reasoning_faster">Nhanh hơn</string>
+    <string name="reasoning_smarter">Sâu sắc hơn</string>
     <string name="done">Xong</string>
     <string name="reasoning_none">Tắt</string>
     <string name="reasoning_minimal">Tối thiểu</string>

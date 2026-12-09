@@ -20,6 +20,9 @@
 "model" = "Modelo";
 "model_and_reasoning" = "Modelo y razonamiento";
 "reasoning" = "Razonamiento";
+"reasoning_effort" = "Nivel de razonamiento";
+"reasoning_faster" = "Más rápido";
+"reasoning_smarter" = "Más inteligente";
 "done" = "Listo";
 "reasoning_none" = "Ninguno";
 "reasoning_minimal" = "Mínimo";

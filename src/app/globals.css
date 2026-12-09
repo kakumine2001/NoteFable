@@ -1276,13 +1276,24 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   border-radius: 0.65rem; padding: 0 0.85rem; font-size: 1.0625rem; color: var(--notion-text); text-align: start;
 }
 .model-sheet-row.is-selected { background: var(--notion-hover); font-weight: 600; }
-.model-sheet-efforts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
-.model-sheet-effort {
-  min-height: 2.9rem; border: 1px solid var(--notion-border-strong); border-radius: 0.65rem;
-  font-size: 0.9375rem; color: var(--notion-text);
+.model-sheet-reasoning { margin-top: 0.75rem; }
+.model-sheet-reasoning-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem;
+  margin: 0 0.25rem 0.2rem;
 }
-.model-sheet-effort[aria-checked="true"] { border-color: var(--notion-blue); background: var(--notion-blue); color: #fff; font-weight: 600; }
-.model-sheet-hint { margin: 0.65rem 0.25rem 0; font-size: 0.875rem; color: var(--notion-muted); }
+.model-sheet-reasoning-head .model-sheet-title { margin: 0; }
+.model-sheet-reasoning-value {
+  font-size: 0.9375rem; font-weight: 600; color: var(--notion-text);
+}
+.model-sheet-hint { margin: 0 0.25rem 0.5rem; font-size: 0.875rem; line-height: 1.35; color: var(--notion-muted); }
+.model-sheet-slider-box { direction: ltr; padding-inline: 0.125rem; }
+.model-sheet-slider-endpoints {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 0.125rem; padding-inline: 0.125rem;
+  font-size: 0.75rem; line-height: 1rem; color: var(--notion-faint);
+  transition: color 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.model-sheet-reasoning[data-dragging="true"] .model-sheet-slider-endpoints { color: var(--notion-muted); }
 .model-sheet-done {
   width: 100%; min-height: 3rem; margin-top: 1rem; border-radius: 0.75rem; background: var(--notion-text);
   color: var(--nf-on-ink); font-size: 1rem; font-weight: 600;
@@ -2420,6 +2431,43 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .codex-reasoning-slider:hover .codex-reasoning-thumb,
 .codex-reasoning-slider[data-dragging="true"] .codex-reasoning-thumb {
   transform: translate(-50%, -50%) scale(1.142857);
+}
+
+.codex-reasoning-slider--sheet {
+  height: 2.75rem;
+  margin-inline: 0;
+  touch-action: pan-y;
+}
+
+.codex-reasoning-slider--sheet .codex-reasoning-track {
+  inset: 0.5rem 0;
+  height: 1.75rem;
+  border-radius: 999px;
+}
+
+.codex-reasoning-slider--sheet .codex-reasoning-track-fill {
+  border-radius: 999px 0 0 999px;
+}
+
+.codex-reasoning-slider--sheet .codex-reasoning-ticks i {
+  width: 4.5px;
+  height: 4.5px;
+}
+
+.codex-reasoning-slider--sheet .codex-reasoning-thumb {
+  width: 2rem;
+  height: 2rem;
+  box-shadow:
+    0 1px 4px rgba(15, 15, 15, 0.16),
+    0 0 1px rgba(15, 15, 15, 0.1);
+}
+
+.codex-reasoning-slider--sheet:hover .codex-reasoning-thumb {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.codex-reasoning-slider--sheet[data-dragging="true"] .codex-reasoning-thumb {
+  transform: translate(-50%, -50%) scale(1.12);
 }
 
 .codex-model-options {
@@ -3644,6 +3692,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .codex-model-chevron,
   .codex-model-menu,
   .codex-slider-endpoints,
+  .model-sheet-slider-endpoints,
   .codex-reasoning-track-fill,
   .codex-reasoning-particle-clip,
   .codex-reasoning-ticks i,
@@ -5458,6 +5507,17 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 :root[data-theme="dark"] .model-sheet-grab,
 :root[data-theme="dark"] .notes-menu-switch:not([data-on="true"]) {
   background: rgba(255, 255, 255, 0.24);
+}
+:root[data-theme="dark"] .codex-reasoning-track {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+:root[data-theme="dark"] .codex-reasoning-ticks i {
+  background: rgba(255, 255, 255, 0.34);
+}
+:root[data-theme="dark"] .codex-reasoning-thumb {
+  border-color: rgba(0, 0, 0, 0.28);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 :root[data-theme="dark"] .chat-quote {
   background: var(--notion-sidebar);

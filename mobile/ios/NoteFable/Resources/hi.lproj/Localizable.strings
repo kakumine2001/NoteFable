@@ -20,6 +20,9 @@
 "model" = "मॉडल";
 "model_and_reasoning" = "मॉडल और सोचने की गहराई";
 "reasoning" = "सोचने की गहराई";
+"reasoning_effort" = "सोचने की गहराई";
+"reasoning_faster" = "तेज़";
+"reasoning_smarter" = "अधिक गहन";
 "done" = "पूर्ण";
 "reasoning_none" = "बंद";
 "reasoning_minimal" = "न्यूनतम";

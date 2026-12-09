@@ -20,6 +20,9 @@
 "model" = "模型";
 "model_and_reasoning" = "模型與思考";
 "reasoning" = "思考";
+"reasoning_effort" = "思考深度";
+"reasoning_faster" = "更快";
+"reasoning_smarter" = "更深入";
 "done" = "完成";
 "reasoning_none" = "關閉";
 "reasoning_minimal" = "極低";

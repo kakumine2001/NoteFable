@@ -20,6 +20,9 @@
     <string name="model">النموذج</string>
     <string name="model_and_reasoning">النموذج وعمق التفكير</string>
     <string name="reasoning">التفكير</string>
+    <string name="reasoning_effort">عمق التفكير</string>
+    <string name="reasoning_faster">أسرع</string>
+    <string name="reasoning_smarter">أعمق</string>
     <string name="done">تم</string>
     <string name="reasoning_none">بدون</string>
     <string name="reasoning_minimal">أدنى</string>

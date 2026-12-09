@@ -20,6 +20,9 @@
 "model" = "モデル";
 "model_and_reasoning" = "モデルと思考の深さ";
 "reasoning" = "思考の深さ";
+"reasoning_effort" = "思考の深さ";
+"reasoning_faster" = "速く";
+"reasoning_smarter" = "深く考える";
 "done" = "完了";
 "reasoning_none" = "なし";
 "reasoning_minimal" = "最小";

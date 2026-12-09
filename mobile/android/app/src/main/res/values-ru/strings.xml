@@ -20,6 +20,9 @@
     <string name="model">Модель</string>
     <string name="model_and_reasoning">Модель и размышление</string>
     <string name="reasoning">Размышление</string>
+    <string name="reasoning_effort">Уровень размышления</string>
+    <string name="reasoning_faster">Быстрее</string>
+    <string name="reasoning_smarter">Глубже</string>
     <string name="done">Готово</string>
     <string name="reasoning_none">Выкл.</string>
     <string name="reasoning_minimal">Минимальный</string>

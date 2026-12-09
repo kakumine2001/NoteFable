@@ -20,6 +20,9 @@
     <string name="model">Modell</string>
     <string name="model_and_reasoning">Modell und Denktiefe</string>
     <string name="reasoning">Denktiefe</string>
+    <string name="reasoning_effort">Denktiefe</string>
+    <string name="reasoning_faster">Schneller</string>
+    <string name="reasoning_smarter">Gründlicher</string>
     <string name="done">Fertig</string>
     <string name="reasoning_none">Aus</string>
     <string name="reasoning_minimal">Minimal</string>

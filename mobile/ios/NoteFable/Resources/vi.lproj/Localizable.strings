@@ -20,6 +20,9 @@
 "model" = "Mô hình";
 "model_and_reasoning" = "Mô hình và suy luận";
 "reasoning" = "Suy luận";
+"reasoning_effort" = "Mức độ suy luận";
+"reasoning_faster" = "Nhanh hơn";
+"reasoning_smarter" = "Sâu sắc hơn";
 "done" = "Xong";
 "reasoning_none" = "Tắt";
 "reasoning_minimal" = "Tối thiểu";

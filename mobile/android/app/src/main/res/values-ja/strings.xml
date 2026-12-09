@@ -22,6 +22,9 @@
     <string name="model">モデル</string>
     <string name="model_and_reasoning">モデルと思考の深さ</string>
     <string name="reasoning">思考の深さ</string>
+    <string name="reasoning_effort">思考の深さ</string>
+    <string name="reasoning_faster">速く</string>
+    <string name="reasoning_smarter">深く考える</string>
     <string name="done">完了</string>
     <string name="reasoning_none">なし</string>
     <string name="reasoning_minimal">最小</string>

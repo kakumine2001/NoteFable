@@ -20,6 +20,9 @@
 "model" = "Model";
 "model_and_reasoning" = "Model dan penalaran";
 "reasoning" = "Penalaran";
+"reasoning_effort" = "Tingkat penalaran";
+"reasoning_faster" = "Lebih cepat";
+"reasoning_smarter" = "Lebih mendalam";
 "done" = "Selesai";
 "reasoning_none" = "Tidak ada";
 "reasoning_minimal" = "Minimal";

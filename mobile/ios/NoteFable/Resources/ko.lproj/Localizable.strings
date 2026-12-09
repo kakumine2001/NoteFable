@@ -20,6 +20,9 @@
 "model" = "모델";
 "model_and_reasoning" = "모델 및 추론";
 "reasoning" = "추론";
+"reasoning_effort" = "추론 강도";
+"reasoning_faster" = "더 빠르게";
+"reasoning_smarter" = "더 깊이 생각";
 "done" = "완료";
 "reasoning_none" = "없음";
 "reasoning_minimal" = "최소";

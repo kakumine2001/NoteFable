@@ -20,6 +20,9 @@
     <string name="model">मॉडल</string>
     <string name="model_and_reasoning">मॉडल और सोचने की गहराई</string>
     <string name="reasoning">सोचने की गहराई</string>
+    <string name="reasoning_effort">सोचने की गहराई</string>
+    <string name="reasoning_faster">तेज़</string>
+    <string name="reasoning_smarter">अधिक गहन</string>
     <string name="done">पूर्ण</string>
     <string name="reasoning_none">बंद</string>
     <string name="reasoning_minimal">न्यूनतम</string>

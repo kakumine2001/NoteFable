@@ -1131,40 +1131,42 @@ private fun ModelSheet(
             }
 
             if (selected != null && selected.reasoningEfforts.size > 1) {
-                SheetTitle(stringResource(R.string.reasoning))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    selected.reasoningEfforts.chunked(3).forEach { rowEfforts ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowEfforts.forEach { effort ->
-                                val isSelected = effort == current
-                                Box(
-                                    Modifier.weight(1f).heightIn(min = 46.4.dp).clip(RoundedCornerShape(10.4.dp))
-                                        .background(if (isSelected) Sm.Blue else Color.Transparent)
-                                        .border(1.dp, if (isSelected) Sm.Blue else Sm.BorderStrong, RoundedCornerShape(10.4.dp))
-                                        .clickable { onSelectReasoning(effort) },
-                                    Alignment.Center,
-                                ) {
-                                    Text(
-                                        reasoningLabel(effort),
-                                        color = if (isSelected) Color.White else Sm.Text,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                }
-                            }
-                            // 最后一行不足三个时补空位，保证列宽一致。
-                            repeat(3 - rowEfforts.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                }
-                current?.let {
+                val activeEffort = current?.takeIf { it in selected.reasoningEfforts } ?: selected.defaultReasoning
+                val activeLabel = reasoningLabel(activeEffort)
+                val activeDesc = reasoningDescription(activeEffort)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        reasoningDescription(it),
-                        modifier = Modifier.padding(start = 4.dp, top = 10.4.dp),
+                        stringResource(R.string.reasoning),
                         color = Sm.Muted,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        activeLabel,
+                        color = Sm.Text,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
+                Text(
+                    activeDesc,
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+                    color = Sm.Muted,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                )
+                ReasoningSlider(
+                    provider = selected.provider,
+                    efforts = selected.reasoningEfforts,
+                    current = activeEffort,
+                    currentLabel = activeLabel,
+                    currentDescription = activeDesc,
+                    onSelect = onSelectReasoning,
+                )
             }
 
             Box(

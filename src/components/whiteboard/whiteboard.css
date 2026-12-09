@@ -181,18 +181,22 @@
 }
 button.whiteboard-zoom-value:hover { background: var(--notion-hover); }
 
-/* ---- 見た目のパネル（開始側、上から） ---- */
+/* ---- 見た目のパネル（終了側、右上の取り消し・拡大縮小・メニューの下） ---- */
 .whiteboard-panel {
   position: absolute;
-  top: 12px;
-  inset-inline-start: 12px;
+  top: 64px;
+  inset-inline-end: 12px;
   z-index: 5;
   width: 244px;
-  max-height: calc(100% - 84px);
+  max-height: calc(100% - 120px - var(--wb-bottom));
   padding: 10px 10px 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+}
+/* 右下に AI ボタン（52px）があるときは、ボタンの上までで止めて重ならないようにする。 */
+.whiteboard.has-ai-slot:not(.is-compact) .whiteboard-panel {
+  max-height: calc(100% - 128px - var(--wb-bottom));
 }
 .whiteboard-panel-head {
   display: grid;
@@ -639,7 +643,6 @@ button.whiteboard-mindmap-badge:hover { background: var(--notion-hover); color: 
 .whiteboard.is-compact .whiteboard-ai-slot { bottom: var(--wb-bottom); inset-inline-end: 8px; }
 
 /* ---- 古いネイティブアプリ互換（canEditPageMeta 未対応時のみキャンバス内に題名バーを出す） ---- */
-.whiteboard.has-title:not(.is-compact) .whiteboard-panel { top: 64px; max-height: calc(100% - 136px); }
 .whiteboard.is-compact.has-title .whiteboard-zoombar { top: 54px; inset-inline-start: 8px; padding: 0; max-width: none; overflow-x: visible; }
 .whiteboard.is-compact.has-title .whiteboard-zoombar .whiteboard-group { height: auto; }
 .whiteboard.is-compact.has-title .whiteboard-zoombar .whiteboard-tool { width: 36px; height: 36px; }

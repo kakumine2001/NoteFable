@@ -20,6 +20,9 @@
 "model" = "النموذج";
 "model_and_reasoning" = "النموذج وعمق التفكير";
 "reasoning" = "التفكير";
+"reasoning_effort" = "عمق التفكير";
+"reasoning_faster" = "أسرع";
+"reasoning_smarter" = "أعمق";
 "done" = "تم";
 "reasoning_none" = "بدون";
 "reasoning_minimal" = "أدنى";

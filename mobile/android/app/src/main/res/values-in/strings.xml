@@ -20,6 +20,9 @@
     <string name="model">Model</string>
     <string name="model_and_reasoning">Model dan penalaran</string>
     <string name="reasoning">Penalaran</string>
+    <string name="reasoning_effort">Tingkat penalaran</string>
+    <string name="reasoning_faster">Lebih cepat</string>
+    <string name="reasoning_smarter">Lebih mendalam</string>
     <string name="done">Selesai</string>
     <string name="reasoning_none">Tidak ada</string>
     <string name="reasoning_minimal">Minimal</string>
