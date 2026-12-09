@@ -168,7 +168,9 @@ final class AppEnvironment {
             openFile: { uri in
                 guard let url = URL(string: uri), url.isFileURL else { throw URLError(.fileDoesNotExist) }
                 return .file(url)
-            }
+            },
+            // 身份闸门记下的"上次确定的身份"（只存散列）：和这组 Cookie 一致时，冷启动的列表请求并行发出。
+            identityMemory: UserDefaultsIdentityMemory(defaults: defaults)
         )
         self.api = api
         let accountApi = AccountApi(http: api.http)

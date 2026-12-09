@@ -82,3 +82,32 @@ export function siteApiBlockRewrites(hosts = splitHosts()) {
 // ワークスペースへ送る。中身は "1" だけで、本人確認には使わない（ログインや端末の識別は各ホストの Cookie の役目）。
 export const RETURNING_HINT_COOKIE = "notefable_app";
 export const RETURNING_HINT_MAX_AGE = 60 * 60 * 24 * 400;
+
+// ワークスペースの入口のパス。ワークスペースのホストでは /（/app は proxy が / へ 307 で送る）。それ以外（1 つのホストの環境、
+// Preview、*.vercel.app の別名）は /app。currentHost を省くとブラウザの今のホスト（ポートも含めて比べる。proxy の振り分けと同じ）。
+export function workspaceHomePath(hosts = splitHosts(), currentHost = typeof window === "undefined" ? null : window.location.host) {
+  return hosts && currentHost === hosts.appHost ? "/" : "/app";
+}
+
+// PWA の Service Worker（public/sw.js）の URL。共有を預かった後に送る先（入口）を ?home= で渡す。/app のときは付けない
+// （1 つのホストの環境では今までと同じ URL のまま、登録し直しにならない）。
+export function serviceWorkerUrl(home = workspaceHomePath()) {
+  return home === "/" ? "/sw.js?home=%2F" : "/sw.js";
+}
+
+// PWA のマニフェスト。ページ（src/app/[locale]/app/layout.tsx）はどのホストでも /manifest.webmanifest を指す（静的なページなので
+// ホストで書き分けられない）。ワークスペースのホストでは、同じ URL で start_url が / の public/workspace.webmanifest を返し、
+// 起動のたびの /app → / の転送を省く。1 つのホストの環境は public/manifest.webmanifest（start_url: /app）のまま。
+// どちらも id は /app（インストール済みの PWA を別のアプリとみなさせない）。next.config.ts の rewrites（beforeFiles）に入れる。
+export const MANIFEST_PATH = "/manifest.webmanifest";
+export const WORKSPACE_HOST_MANIFEST_PATH = "/workspace.webmanifest";
+
+export function workspaceManifestRewrites(hosts = splitHosts()) {
+  // ホスト名が同じでポートだけ違う構成（手元）は Next.js の host 条件で見分けられないので、何もしない（/app の転送が 1 回残るだけ）。
+  if (!hosts || !siteApiBlocked(hosts)) return [];
+  return [{
+    source: MANIFEST_PATH,
+    has: [{ type: "host" as const, value: escapeRegex(new URL(hosts.app).hostname) }],
+    destination: WORKSPACE_HOST_MANIFEST_PATH,
+  }];
+}

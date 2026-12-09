@@ -127,14 +127,21 @@ final class NoteFableHttp: @unchecked Sendable {
         transport: HTTPTransport,
         cookieStore: CookieStore,
         acceptLanguage: @escaping @Sendable () -> String,
-        aiConsentGranted: @escaping @Sendable () -> Bool = { true }
+        aiConsentGranted: @escaping @Sendable () -> Bool = { true },
+        identityMemory: IdentityMemory? = nil
     ) {
         self.baseUrl = baseUrl
         self.transport = transport
         self.cookieStore = cookieStore
         self.acceptLanguage = acceptLanguage
         self.aiConsentGranted = aiConsentGranted
-        identityGate = IdentityGate(host: URL(string: baseUrl)?.host ?? "")
+        // 存盘的身份 Cookie 和上次确定时记下的一致，冷启动时闸门直接放开（见 IdentityGate）。
+        let site = URL(string: baseUrl)
+        identityGate = IdentityGate(
+            host: site?.host ?? "",
+            currentIdentity: { site.flatMap { IdentityGate.fingerprint(cookieStore, url: $0) } },
+            memory: identityMemory
+        )
     }
 
     func absoluteUrl(_ path: String) -> String {
@@ -215,7 +222,7 @@ final class NoteFableHttp: @unchecked Sendable {
         first.setHeader("User-Agent", Self.USER_AGENT)
         first.setHeader("Accept-Language", acceptLanguage())
         let prepared = first
-        return try await identityGate.run(for: prepared.url) {
+        return try await identityGate.run(for: prepared.url, succeeded: { (200..<300).contains(response($0).statusCode) }) {
             var current = prepared
             var redirects = 0
             while true {

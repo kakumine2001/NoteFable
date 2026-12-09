@@ -9,6 +9,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { NOTE_COVERS, coverImageUrl, isPresetCover } from "@/lib/note-document";
 import { pageKindOf } from "@/lib/page-kinds";
+import { identityFetch } from "@/lib/web-identity";
 
 type RecentNote = AttachedPage & { cover?: string | null; coverPosition?: number | null; updatedAt: string };
 
@@ -39,7 +40,7 @@ export function ChatRecentNotes({ selected, disabled, lastEditor, onToggle, onOp
       // Leaving the editor can start a save. Fetch after it so the edited note ranks first.
       if (lastEditor) await lastEditor.flush();
       if (controller.signal.aborted) return;
-      const response = await fetch("/api/pages?recent=1", { cache: "no-store", signal: controller.signal });
+      const response = await identityFetch("/api/pages?recent=1", { cache: "no-store", signal: controller.signal });
       if (!response.ok) return;
       const data = await response.json();
       if (!controller.signal.aborted && Array.isArray(data.pages)) setPages(recentPages<RecentNote>(data.pages, CHAT_RECENT_COUNT));
