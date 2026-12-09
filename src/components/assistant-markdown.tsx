@@ -19,12 +19,13 @@ import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
-import { createContext, isValidElement, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, Fragment, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { msg } from "@/lib/i18n/translate";
 import type { ComponentProps, ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { hasDollarMath, prepareMath } from "@/lib/math-markdown";
+import { createMarkdownBlockSplitter } from "@/lib/markdown-blocks";
 import { writeClipboardText } from "@/lib/clipboard";
 import { isAllowedAnswerImageUrl } from "@/lib/answer-image-guard";
 import { useT } from "@/components/i18n-provider";
@@ -344,6 +345,26 @@ function loadMathPlugins() {
 
 const plainRemarkPlugins = [remarkGfm];
 
+// 回答の 1 ブロック（markdown-blocks.ts）。文字とプラグインが同じなら描き直さない：生成中は伸びている最後のブロックだけを
+// 読み直し、書き終わったブロックの Markdown の読み取り・コードの色付け・数式の描画はやり直さない。
+const MarkdownBlock = memo(function MarkdownBlock({ text, remarkPlugins, rehypePlugins }: {
+  text: string;
+  remarkPlugins: Options["remarkPlugins"];
+  rehypePlugins: Options["rehypePlugins"];
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={markdownComponents}
+      urlTransform={keepMentionUrls}
+      skipHtml
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
+
 // math:
 // - true（既定）: チャットの回答用。prepareMath で \( \)・\[ \] も $…$・$$ ブロックにそろえて描く。
 // - "dollars": ノートの履歴プレビュー用。ノートの Markdown は [ や ( を \[ \( とエスケープし、数式だけを $…$ と $$ ブロックで書くので、
@@ -366,17 +387,21 @@ export function AssistantMarkdown({ content, math: mathEnabled = true }: { conte
     if (useMath) window.dispatchEvent(new Event(ANSWER_RESIZED_EVENT));
   }, [useMath]);
 
-  return (
-    <ReactMarkdown
-      remarkPlugins={useMath ? math.remark : plainRemarkPlugins}
-      rehypePlugins={useMath ? math.rehype : undefined}
-      components={markdownComponents}
-      urlTransform={keepMentionUrls}
-      skipHtml
-    >
-      {useMath && prepared ? prepared.text : content}
-    </ReactMarkdown>
-  );
+  // 上のレベルのブロックごとに描く。前に分けた結果を覚えておき、伸びた回答は終わりの方だけ分け直す。
+  const [splitBlocks] = useState(createMarkdownBlockSplitter);
+  const text = useMath && prepared ? prepared.text : content;
+  const { blocks } = useMemo(() => splitBlocks(text, useMath), [splitBlocks, text, useMath]);
+  const remarkPlugins = useMath ? math.remark : plainRemarkPlugins;
+  const rehypePlugins = useMath ? math.rehype : undefined;
+
+  // ブロックは包まずに並べる（.markdown-body > :first-child などの規則はそのまま効く）。間の改行は、全体を一度に描いたときに
+  // react-markdown がブロックの間に入れる改行と同じもの。
+  return blocks.map((block, index) => (
+    <Fragment key={index}>
+      {index > 0 && "\n"}
+      <MarkdownBlock text={block} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
+    </Fragment>
+  ));
 }
 
 // 既定の変換は page: / date: を空にするので、メンションと見分けられるよう残す（a で文字として描く）。
