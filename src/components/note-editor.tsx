@@ -33,6 +33,7 @@ import { COLORS_DEFAULT } from "@blocknote/core";
 import type { PageSelection } from "@/lib/page-ai/types";
 import { nativeCanShowEditBar } from "@/lib/native-bridge";
 import { useNativeEditBar } from "@/components/note-native-edit-bar";
+import { TouchMediaToolbar, mediaSelectionDecorationExtension, nodeSelectionInputGuard, useTouchMediaSelection } from "@/components/note-media-interaction";
 import type { NoteContent } from "@/types/notes";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { cachedBlockNoteDictionary, fallbackBlockNoteDictionary, loadBlockNoteDictionary } from "@/lib/i18n/blocknote-locales";
@@ -708,7 +709,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
   const uploadEditorRef = useRef<{ getBlock: (id: string) => { props: unknown } | undefined; removeBlocks: (ids: string[]) => unknown } | null>(null);
   const editor = useCreateBlockNote({
     schema,
-    extensions: [syntaxHighlighter, externalFilesGuard, blockSelectionExtension()],
+    extensions: [syntaxHighlighter, externalFilesGuard, blockSelectionExtension(), nodeSelectionInputGuard(), mediaSelectionDecorationExtension()],
     tabBehavior: "prefer-indent",
     // 表: 見出しの行・列、セルの結合と分割、セルごとの文字色・背景色（いずれも BlockNote の既定では無効）。
     tables: { headers: true, splitCells: true, cellBackgroundColor: true, cellTextColor: true },
@@ -777,6 +778,16 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     selectBlocks: selectNoteBlocks,
     startSelectedBlocksDrag,
   } = blockSelection;
+  const {
+    selectedMediaId,
+    clearMediaSelection,
+  } = useTouchMediaSelection({
+    editor: editor as NoteBlockEditorLike,
+    editable,
+    editorWrapRef,
+    selectedBlockIds,
+    clearBlockSelection,
+  });
   const blockSelectionCtx = useMemo<BlockSelectionCtx>(() => ({
     selectedIds: selectedBlockIds,
     selectedIdSet: selectedBlockIdSet,
@@ -839,7 +850,8 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
       const target = editor.getBlock(activeImageGenTarget.blockId);
       if (target && target.type === "image") {
         editor.updateBlock(target, { props: imageProps });
-        editor.focus();
+        // タッチ選択からの差し替えではフォーカスを戻さない（ソフトキーボードを出さない）。
+        if (selectedMediaId !== target.id) editor.focus();
         return;
       }
     }
@@ -863,7 +875,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     } else {
       editor.focus();
     }
-  }, [editable, editor, activeImageGenTarget]);
+  }, [editable, editor, activeImageGenTarget, selectedMediaId]);
 
   useImperativeHandle(editorRef, () => ({ focusStart, focusEnd, openImageGenerator }));
 
@@ -1039,7 +1051,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
   const nativeEditBar = embedded && nativeCanShowEditBar();
   useNativeEditBar({
     enabled: nativeEditBar, editor: editor as NoteBlockEditorLike, editable,
-    selectedBlockIds, selectBlocks: selectNoteBlocks, clearBlockSelection, onAskAi,
+    selectedBlockIds, selectBlocks: selectNoteBlocks, clearBlockSelection, clearMediaSelection, onAskAi,
     insertItems: () => slashItems("").flatMap((item) => item.key ? [{ key: item.key, title: item.title, group: item.group ?? "", aliases: item.aliases ?? [], run: () => item.onItemClick() }] : []),
     insertMath: () => {
       // コードブロックの中など、インライン数式を置けない場所では何もしない。
@@ -1073,6 +1085,15 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
       <SideMenuController sideMenu={NoteSideMenu} floatingUIOptions={sideMenuFloatingOptions} />
       <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu} getItems={async (query): Promise<SlashItem[]> => slashItems(query)} />
       <SuggestionMenuController triggerCharacter="@" suggestionMenuComponent={MentionMenu} getItems={async (query) => mentionItems(query)} />
+      <TouchMediaToolbar
+        editor={editor as NoteBlockEditorLike}
+        editable={editable}
+        blockId={selectedMediaId}
+        editorWrapRef={editorWrapRef}
+        workspaceRef={workspaceRef}
+        onClear={clearMediaSelection}
+        renderFilePanel={(blockId, onUploaded) => <NoteUploadTab blockId={blockId} onUploaded={onUploaded} />}
+      />
     </BlockNoteView>
     </NoteWhiteboardProvider>
     </MathEditorProvider>

@@ -29,6 +29,7 @@ type Options = {
   selectedBlockIds: string[];
   selectBlocks: (ids: string[], anchor?: string | null) => void;
   clearBlockSelection: () => void;
+  clearMediaSelection?: () => void;
   onAskAi?: (selection: PageSelection) => void;
   // 「＋」の一覧（スラッシュメニューと同じ項目）。
   insertItems: () => InsertItem[];
@@ -112,12 +113,12 @@ function readState(editor: NoteBlockEditorLike, editable: boolean, selectedBlock
   };
 }
 
-export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath }: Options) {
+export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, selectBlocks, clearBlockSelection, clearMediaSelection, onAskAi, insertItems, insertMath }: Options) {
   // 操作の処理は登録を 1 回で済ませ、最新の値は参照で読む。
   const t = useT();
-  const latest = useRef({ editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath, t });
+  const latest = useRef({ editable, selectedBlockIds, selectBlocks, clearBlockSelection, clearMediaSelection, onAskAi, insertItems, insertMath, t });
   useEffect(() => {
-    latest.current = { editable, selectedBlockIds, selectBlocks, clearBlockSelection, onAskAi, insertItems, insertMath, t };
+    latest.current = { editable, selectedBlockIds, selectBlocks, clearBlockSelection, clearMediaSelection, onAskAi, insertItems, insertMath, t };
   });
   const sent = useRef<EditState>(EMPTY_EDIT_STATE);
   const publishRef = useRef<() => void>(() => {});
@@ -202,9 +203,10 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
     const run = (command: EditCommand) => {
       const now = latest.current;
       if (command.action === "blur") {
-        // 焦点を外し、ブロックの選択も外す（ページ内検索を開いた時など、後ろのブロックにバーの操作が効かないように）。
+        // 焦点を外し、ブロック・メディアの選択も外す（ページ内検索を開いた時など、後ろのブロックにバーの操作が効かないように）。
         (document.activeElement as HTMLElement | null)?.blur?.();
         latest.current.clearBlockSelection();
+        latest.current.clearMediaSelection?.();
         return;
       }
       if (command.action === "menus") {
@@ -226,6 +228,7 @@ export function useNativeEditBar({ enabled, editor, editable, selectedBlockIds, 
           : { text: normalizeQuote(editor.getSelectedText() || "") };
         // 本文の焦点を外してから開く（スマホではパネルが本文を覆い、隠れた本文にキーボードの入力が入ってしまう）。
         (document.activeElement as HTMLElement | null)?.blur?.();
+        latest.current.clearMediaSelection?.();
         if (payload) now.onAskAi?.(payload);
         return;
       }

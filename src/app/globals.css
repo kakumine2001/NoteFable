@@ -6509,6 +6509,119 @@ body.notes-block-dragging * {
 :root[data-theme="dark"] .notes-block-editor .bn-block-outer[data-block-selected="true"]::after {
   background: rgba(59, 130, 246, 0.24);
 }
+/* モバイルのタッチで画像・ファイルを選んだ時の選択枠（contenteditable にフォーカスを当てずに強調表示）。 */
+.notes-block-editor .bn-block-outer[data-media-selected="true"] .bn-block-content > * {
+  position: relative;
+}
+.notes-block-editor .bn-block-outer[data-media-selected="true"] .bn-block-content > *::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  background: rgba(100, 160, 255, 0.08);
+  box-shadow: inset 0 0 0 3px rgba(100, 160, 255, 0.45);
+  pointer-events: none;
+}
+.notes-media-toolbar {
+  position: fixed;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--notion-border-strong);
+  background: var(--notion-surface);
+  color: var(--notion-text);
+  box-shadow: rgba(15, 15, 15, 0.08) 0 0 0 1px, rgba(15, 15, 15, 0.14) 0 6px 20px;
+  font-family: var(--font-ui);
+  overflow-x: auto;
+  scrollbar-width: none;
+  animation: motion-fade-in 120ms ease-out both;
+}
+.notes-media-toolbar::-webkit-scrollbar { display: none; }
+:root[data-theme="dark"] .notes-media-toolbar {
+  box-shadow: var(--notes-menu-shadow);
+}
+.notes-media-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--notion-text);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.notes-media-toolbar-btn:hover,
+.notes-media-toolbar-btn.is-active {
+  background: var(--notion-hover);
+}
+.notes-media-toolbar-btn.is-active {
+  color: var(--nf-accent);
+}
+.notes-media-toolbar-btn.is-danger:hover {
+  background: var(--nf-error-bg);
+  color: var(--nf-error-text);
+}
+.notes-media-popover {
+  position: fixed;
+  z-index: 41;
+  width: min(280px, calc(100vw - 24px));
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--notion-border-strong);
+  background: var(--notion-surface);
+  color: var(--notion-text);
+  box-shadow: rgba(15, 15, 15, 0.08) 0 0 0 1px, rgba(15, 15, 15, 0.16) 0 8px 24px;
+  font-family: var(--font-ui);
+  overflow-y: auto;
+  animation: motion-fade-in 120ms ease-out both;
+}
+:root[data-theme="dark"] .notes-media-popover {
+  box-shadow: var(--notes-menu-shadow);
+}
+.notes-media-popover-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.notes-media-popover-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding-inline: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--notion-border-strong);
+  background: var(--notion-bg);
+  color: var(--notion-text);
+  font-size: 16px;
+  outline: none;
+}
+.notes-media-popover-input:focus {
+  border-color: var(--nf-accent);
+}
+.notes-media-popover-done {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--nf-ink);
+  color: var(--nf-on-ink);
+  cursor: pointer;
+}
+.notes-media-popover-done:hover {
+  background: var(--nf-ink-hover);
+}
 .notes-block-bar {
   position: fixed;
   z-index: 35;
@@ -6715,7 +6828,9 @@ body.notes-block-dragging * {
   font-weight: 600;
 }
 @media (prefers-reduced-motion: reduce) {
-  .notes-block-bar { animation: none; }
+  .notes-block-bar,
+  .notes-media-toolbar,
+  .notes-media-popover { animation: none; }
 }
 
 /* 「AI でスライドを作る」の窓（src/components/slides-wizard.tsx）。パソコンは小窓、スマホ幅は全画面。
