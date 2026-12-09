@@ -88,6 +88,10 @@ export const noteAdapter: PageAdapter = {
     return `# ${page.title}\n\n${blocksToMarkdown(page.blocks, 0, { n: 0 }, { whiteboards: page.embeddedWhiteboards })}`;
   },
 
+  readNote() {
+    return "In your reply to the user, never show [n] block numbers, noteId, version numbers, internal image/whiteboard/attachment syntax, or tool names—refer to parts of the note by headings, order, or quoted text.";
+  },
+
   edit: {
     tool: EDIT_TOOL,
     async propose(ctx, page, args) {
