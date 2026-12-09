@@ -508,7 +508,7 @@ struct ChatAttachButton: View {
                     longPressHandled = true
                     pressing = false
                     menuOpen = false
-                    Haptics.medium()
+                    Haptics.dragStart()
                     onToggleRecentPhotos()
                 }
             )
@@ -532,7 +532,13 @@ struct ChatAttachButton: View {
             .accessibilityActions {
                 Button(L("attach_source_photos")) {
                     guard enabled else { return }
-                    onToggleRecentPhotos()
+                    if recentPhotosOpen {
+                        recentPhotosOpen = false
+                        onWillPresent()
+                        onPickSource(.photos)
+                    } else {
+                        onToggleRecentPhotos()
+                    }
                 }
             }
             .nfPopover(

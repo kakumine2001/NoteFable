@@ -1,6 +1,7 @@
 package com.kakumine.notefable.ui
 
 import android.content.ClipData
+import android.util.LruCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,12 +92,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -858,6 +857,20 @@ private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
     }
 }
 
+/** 跨 LazyColumn 复用保留已解码单图的自然宽高，避免向上翻回或本地→服务端切址时回退 200×200 造成列表跳动。 */
+private object UserImageSizeCache {
+    private val cache = LruCache<String, Pair<Int, Int>>(128)
+
+    fun get(id: String, url: String): Pair<Int, Int>? = synchronized(cache) {
+        cache.get(url) ?: cache.get(id)
+    }
+
+    fun put(id: String, url: String, size: Pair<Int, Int>) = synchronized(cache) {
+        cache.put(url, size)
+        cache.put(id, size)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UserTurnImages(
@@ -875,7 +888,7 @@ private fun UserTurnImages(
     if (images.size == 1) {
         val image = images.first()
         val url = image.dataUrl ?: return
-        var naturalSize by remember(url) { mutableStateOf<Pair<Int, Int>?>(null) }
+        var naturalSize by remember(image.id) { mutableStateOf(UserImageSizeCache.get(image.id, url)) }
         val cardSize = UserAttachmentLayout.singleImageSizeDp(naturalSize?.first, naturalSize?.second, columnWidthDp)
         val shape = RoundedCornerShape(cornerRadius)
         AsyncImage(
@@ -885,7 +898,9 @@ private fun UserTurnImages(
             onSuccess = { success ->
                 val img = success.result.image
                 if (img.width > 0 && img.height > 0) {
-                    naturalSize = img.width to img.height
+                    val resolved = img.width to img.height
+                    UserImageSizeCache.put(image.id, url, resolved)
+                    naturalSize = resolved
                 }
             },
             modifier = Modifier
@@ -1071,16 +1086,12 @@ private fun Composer(
             // 左端是「＋」（40 的图标按钮，图标 18、描边 1.8），右边 6 处是模型按钮（按内容宽度，最多到发送键左边 6 处）；发送键固定在右端。
             Box(Modifier.fillMaxWidth()) {
                 val addLabel = stringResource(R.string.attach_add)
-                val haptic = LocalHapticFeedback.current
                 Box(
                     Modifier.align(Alignment.CenterStart).size(40.dp).clip(RoundedCornerShape(4.8.dp))
                         .combinedClickable(
                             enabled = upload == null,
                             onClick = onAddClick,
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onLongAddClick()
-                            },
+                            onLongClick = onLongAddClick,
                         )
                         .semantics { contentDescription = addLabel; role = Role.Button },
                     Alignment.Center,

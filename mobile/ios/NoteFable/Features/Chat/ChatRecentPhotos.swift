@@ -88,7 +88,7 @@ final class RecentPhotosLoader {
     func requestThumbnail(
         for asset: PHAsset,
         targetSize: CGSize,
-        resultHandler: @escaping @MainActor (UIImage?) -> Void
+        resultHandler: @escaping @MainActor (UIImage?, Bool) -> Void
     ) -> PHImageRequestID {
         let options = PHImageRequestOptions()
         options.deliveryMode = .opportunistic
@@ -99,9 +99,10 @@ final class RecentPhotosLoader {
             targetSize: targetSize,
             contentMode: .aspectFill,
             options: options
-        ) { image, _ in
+        ) { image, info in
+            let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
             Task { @MainActor in
-                resultHandler(image)
+                resultHandler(image, isDegraded)
             }
         }
     }
@@ -324,6 +325,7 @@ private struct RecentPhotoTile: View {
 
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
+    @State private var hasFinalImage = false
     @State private var requestID: PHImageRequestID = PHInvalidImageRequestID
 
     private let tileShape = RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -349,10 +351,14 @@ private struct RecentPhotoTile: View {
         .buttonStyle(.pressable(pressedBackground: nil, cornerRadius: 15, scale: 0.96))
         .accessibilityLabel(L("sb_image_label"))
         .onAppear {
-            guard item.previewImage == nil, image == nil, let asset = item.asset else { return }
+            guard item.previewImage == nil, !hasFinalImage, let asset = item.asset else { return }
             let target = CGSize(width: 86 * max(1, displayScale) * 1.5, height: 106 * max(1, displayScale) * 1.5)
-            requestID = loader.requestThumbnail(for: asset, targetSize: target) { loaded in
-                if let loaded { image = loaded }
+            requestID = loader.requestThumbnail(for: asset, targetSize: target) { loaded, isDegraded in
+                guard let loaded else { return }
+                // 避免并发回传乱序导致低清预览覆盖已完成的高清缩略图。
+                if isDegraded && hasFinalImage { return }
+                image = loaded
+                if !isDegraded { hasFinalImage = true }
             }
         }
         .onDisappear {

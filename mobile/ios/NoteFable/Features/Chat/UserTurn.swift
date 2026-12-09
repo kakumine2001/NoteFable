@@ -161,7 +161,26 @@ struct UserTurn: View {
     }
 }
 
+/// 本机单图缩略图内存缓存（按身份代际 + 地址），避免滚动复用或刚发完的本机图片回退成占位方框。
+@MainActor
+private enum UserSingleImageCache {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 48
+        return cache
+    }()
+
+    static func get(key: String, generation: Int) -> UIImage? {
+        cache.object(forKey: "\(generation)|\(key)" as NSString)
+    }
+
+    static func set(_ image: UIImage, key: String, generation: Int) {
+        cache.setObject(image, forKey: "\(generation)|\(key)" as NSString)
+    }
+}
+
 /// 单张用户图片独立卡片：保留原图宽高比并限宽限高，未加载完成时以柔和占位撑开，点击打开全屏查看器。
+/// 同一身份下刚发送的本机 file:// 切换到服务端 /api/attachments/… 地址时，保留旧图直到新地址解码完成，避免闪白或高度跳动。
 @MainActor
 private struct UserSingleImageCard: View {
     let image: AttachmentDto
@@ -171,16 +190,21 @@ private struct UserSingleImageCard: View {
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.displayScale) private var displayScale
-    @State private var loaded: (source: String, generation: Int, image: UIImage)?
+    @State private var loaded: (image: UIImage, generation: Int)?
 
     private var source: String { image.dataUrl ?? "" }
 
     private var currentImage: UIImage? {
-        if let loaded, loaded.source == source, loaded.generation == app.identityGeneration {
-            return loaded.image
+        if !isLocalFile, let remote = RemoteImageLoader.cachedImage(source, app: app) {
+            return remote
         }
-        if !isLocalFile {
-            return RemoteImageLoader.cachedImage(source, app: app)
+        if let cached = UserSingleImageCache.get(key: source, generation: app.identityGeneration)
+            ?? UserSingleImageCache.get(key: image.id, generation: app.identityGeneration)
+        {
+            return cached
+        }
+        if let loaded, loaded.generation == app.identityGeneration {
+            return loaded.image
         }
         return nil
     }
@@ -220,6 +244,7 @@ private struct UserSingleImageCard: View {
         .accessibilityIdentifier("user-image.open.\(image.id)")
         .task(id: RemoteImageRequest(path: source, generation: app.identityGeneration)) {
             guard !source.isEmpty else { return }
+            let generation = app.identityGeneration
             let result: UIImage?
             if let url = URL(string: source), url.isFileURL {
                 let pixels = Int((260 * max(1, displayScale)).rounded(.up))
@@ -227,8 +252,10 @@ private struct UserSingleImageCard: View {
             } else {
                 result = await RemoteImageLoader.image(source, app: app)
             }
-            if !Task.isCancelled, let result {
-                loaded = (source, app.identityGeneration, result)
+            if !Task.isCancelled, let result, app.identityGeneration == generation {
+                UserSingleImageCache.set(result, key: source, generation: generation)
+                UserSingleImageCache.set(result, key: image.id, generation: generation)
+                loaded = (result, generation)
             }
         }
     }

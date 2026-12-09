@@ -85,6 +85,20 @@ type ChatMessageProps = {
 const noLiveReply = () => undefined;
 const unsubscribeNothing = () => {};
 
+// 単一ユーザー画像の自然アスペクト比を保持し、スクロール復帰やローカル→サーバー URL 切替時のリフローを防ぐ。
+const singleImageAspectCache = new Map<string, number>();
+
+function rememberSingleImageAspect(id: string, src: string, width: number, height: number) {
+  if (width <= 0 || height <= 0) return;
+  const ratio = width / height;
+  if (singleImageAspectCache.size > 256) {
+    const oldest = singleImageAspectCache.keys().next().value;
+    if (oldest !== undefined) singleImageAspectCache.delete(oldest);
+  }
+  singleImageAspectCache.set(id, ratio);
+  singleImageAspectCache.set(src, ratio);
+}
+
 // 生成中の回答なら、届いた分を発言に重ねる。届いた分が変わったときだけ描き直す。
 function useLiveMessage(message: Message, live: boolean) {
   const stream = useContext(ChatStreamContext);
@@ -301,6 +315,10 @@ export const ChatMessage = memo(function ChatMessage({
                 {userImages.map((attachment) => {
                   // 送信直後は previewUrl、履歴取得後はサーバーの dataUrl を使う。
                   const imageUrl = attachment.previewUrl ?? attachment.dataUrl!;
+                  const cachedAspect =
+                    userImages.length === 1
+                      ? (singleImageAspectCache.get(attachment.id) ?? singleImageAspectCache.get(imageUrl))
+                      : undefined;
                   return (
                     <button
                       key={attachment.id}
@@ -328,6 +346,15 @@ export const ChatMessage = memo(function ChatMessage({
                         height={560}
                         unoptimized
                         className={`user-image-thumb ${userImageLayoutClass}`}
+                        style={cachedAspect ? { aspectRatio: cachedAspect } : undefined}
+                        onLoad={
+                          userImages.length === 1
+                            ? (event) => {
+                                const img = event.currentTarget;
+                                rememberSingleImageAspect(attachment.id, imageUrl, img.naturalWidth, img.naturalHeight);
+                              }
+                            : undefined
+                        }
                       />
                     </button>
                   );
