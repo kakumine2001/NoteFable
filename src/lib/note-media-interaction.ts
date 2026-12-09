@@ -12,12 +12,15 @@ const BLOCKED_NODE_SELECTION_INPUT_TYPES = new Set([
   "insertFromComposition",
   "insertFromYank",
   "insertTranspose",
-  "insertLineBreak",
-  "insertParagraph",
   "insertOrderedList",
   "insertUnorderedList",
   "insertHorizontalRule",
 ]);
+
+/** NodeSelection 中に改行（Enter）を意図する beforeinput inputType かどうか。 */
+export function isNodeSelectionEnterInputType(inputType: string | null | undefined): boolean {
+  return inputType === "insertParagraph" || inputType === "insertLineBreak";
+}
 
 /** NodeSelection 中にブロックを文字で上書きする beforeinput inputType かどうか。削除・Undo/Redo・貼り付け・ドロップは許可する。 */
 export function isBlockedNodeSelectionInputType(inputType: string | null | undefined): boolean {
@@ -49,10 +52,8 @@ export function shouldRejectNodeSelectionTransaction(
     const selFrom = state.selection.from;
     const selTo = state.selection.to;
     for (const step of tr.steps) {
-      if (step instanceof ReplaceStep && step.from <= selFrom && step.to >= selTo && step.slice.size > 0) {
-        return true;
-      }
-      if (guardActive && step instanceof ReplaceStep && step.slice.size > 0) {
+      // 選択中のノード範囲と実際に重なる上書き ReplaceStep のみ弾く（後続段落への Enter 挿入や他ブロックへの編集は通す）。
+      if (step instanceof ReplaceStep && step.from < selTo && step.to > selFrom && step.slice.size > 0) {
         return true;
       }
     }
@@ -80,7 +81,7 @@ export function findTouchMediaBlockId(target: EventTarget | null, editorWrap: HT
 /** 選択中のメディアブロック自身、またはそのツールバー・ポップオーバー・ダイアログ内の操作かどうか。 */
 export function isInsideMediaInteractionUi(target: EventTarget | null, selectedBlockId: string | null): boolean {
   if (!(target instanceof Element)) return false;
-  if (target.closest('.notes-media-toolbar, .notes-media-popover, .bn-popover-content, [role="dialog"]')) return true;
+  if (target.closest('.notes-media-toolbar, .notes-media-popover, .bn-popover-content, dialog, [role="dialog"]')) return true;
   if (!selectedBlockId) return false;
   const container = target.closest<HTMLElement>('[data-node-type="blockContainer"][data-id]');
   return container?.getAttribute("data-id") === selectedBlockId;

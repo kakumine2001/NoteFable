@@ -7,6 +7,7 @@ import {
   findTouchMediaBlockId,
   isBlockedNodeSelectionInputType,
   isInsideMediaInteractionUi,
+  isNodeSelectionEnterInputType,
   isNodeSelectionLike,
   sanitizeMediaUrl,
   shouldRejectNodeSelectionTransaction,
@@ -29,16 +30,19 @@ function fakeTr({
 }
 
 describe("note-media-interaction: NodeSelection input & IME guards", () => {
-  it("blocks text/IME insertion inputTypes while allowing deletion, history, paste, and drop", () => {
+  it("blocks text/IME insertion inputTypes while allowing Enter, deletion, history, paste, and drop", () => {
     for (const blocked of [
       "insertText",
       "insertCompositionText",
       "insertReplacementText",
       "insertFromComposition",
-      "insertLineBreak",
-      "insertParagraph",
     ]) {
       expect(isBlockedNodeSelectionInputType(blocked)).toBe(true);
+    }
+
+    for (const enterType of ["insertParagraph", "insertLineBreak"]) {
+      expect(isNodeSelectionEnterInputType(enterType)).toBe(true);
+      expect(isBlockedNodeSelectionInputType(enterType)).toBe(false);
     }
 
     for (const allowed of [
@@ -54,6 +58,7 @@ describe("note-media-interaction: NodeSelection input & IME guards", () => {
       undefined,
     ]) {
       expect(isBlockedNodeSelectionInputType(allowed)).toBe(false);
+      expect(isNodeSelectionEnterInputType(allowed)).toBe(false);
     }
   });
 
@@ -88,10 +93,16 @@ describe("note-media-interaction: NodeSelection input & IME guards", () => {
     Object.assign(deleteStep, { from: 4, to: 6, slice: Slice.empty });
     expect(shouldRejectNodeSelectionTransaction(fakeTr({ meta: { uiEvent: "input" }, steps: [deleteStep] }), nodeState)).toBe(false);
 
-    // Inserting a paragraph after the selected node (Enter)
+    // Inserting a paragraph after the selected node (Enter) — must pass even while IME guard is armed
     const afterStep = Object.create(ReplaceStep.prototype) as ReplaceStep;
     Object.assign(afterStep, { from: 6, to: 6, slice: { size: 2 } as Slice });
     expect(shouldRejectNodeSelectionTransaction(fakeTr({ meta: { uiEvent: "input" }, steps: [afterStep] }), nodeState)).toBe(false);
+    expect(shouldRejectNodeSelectionTransaction(fakeTr({ meta: {}, steps: [afterStep] }), nodeState, true)).toBe(false);
+
+    // Programmatic edit elsewhere in the document must not be dropped while guard is armed
+    const elsewhereStep = Object.create(ReplaceStep.prototype) as ReplaceStep;
+    Object.assign(elsewhereStep, { from: 12, to: 14, slice: { size: 5 } as Slice });
+    expect(shouldRejectNodeSelectionTransaction(fakeTr({ meta: {}, steps: [elsewhereStep] }), nodeState, true)).toBe(false);
 
     // Undo / Redo, Paste, Drop, programmatic updateBlock
     expect(shouldRejectNodeSelectionTransaction(fakeTr({ meta: { history$: { redo: false } } }), nodeState)).toBe(false);
@@ -237,10 +248,14 @@ describe("note-media-interaction: touch target detection & URL sanitization", ()
       expect(findTouchMediaBlockId(addBtn as unknown as EventTarget, wrap as unknown as HTMLElement)).toBeNull();
       expect(findTouchMediaBlockId(emptyContent as unknown as EventTarget, wrap as unknown as HTMLElement)).toBeNull();
 
-      // Toolbar / popover / dialog taps stay inside media UI
+      // Toolbar / popover / native <dialog> taps stay inside media UI
       const toolbar = new FakeElement("div", {}, ["notes-media-toolbar"]);
       const toolbarBtn = toolbar.append(new FakeElement("button"));
       expect(isInsideMediaInteractionUi(toolbarBtn as unknown as EventTarget, "img-1")).toBe(true);
+
+      const nativeDialog = new FakeElement("dialog", {}, ["ws-image-dialog"]);
+      const dialogInput = nativeDialog.append(new FakeElement("input"));
+      expect(isInsideMediaInteractionUi(dialogInput as unknown as EventTarget, "img-1")).toBe(true);
     } finally {
       globalThis.Element = prevElement;
     }

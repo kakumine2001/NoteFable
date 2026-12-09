@@ -110,7 +110,7 @@ type Editor = BlockNoteEditor<typeof schema.blockSchema, typeof schema.inlineCon
 type NotePartialBlock = PartialBlock<typeof schema.blockSchema, typeof schema.inlineContentSchema, typeof schema.styleSchema>;
 export type NoteEditorHandle = { focusStart: () => void; focusEnd: () => void; openImageGenerator: () => void };
 
-const NoteImageGenContext = createContext<((blockId: string) => void) | null>(null);
+const NoteImageGenContext = createContext<((blockId: string, fromTouch?: boolean) => void) | null>(null);
 
 type BlockSelectionCtx = {
   selectedIds: string[];
@@ -417,7 +417,7 @@ function NoteFilePanel({ onUploaded, ...props }: FilePanelProps & { onUploaded?:
 }
 
 // ブラウザ標準の「Choose File」ではなく、アプリの見た目のボタンで選ばせる。進行中と失敗も画面に出す。
-function NoteUploadTab({ blockId, onUploaded }: FilePanelProps & { onUploaded?: () => void }) {
+function NoteUploadTab({ blockId, onUploaded, fromTouch = false }: FilePanelProps & { onUploaded?: () => void; fromTouch?: boolean }) {
   const t = useT();
   const editor = useBlockNoteEditor(schema);
   const openImageGenForBlock = useContext(NoteImageGenContext);
@@ -464,7 +464,7 @@ function NoteUploadTab({ blockId, onUploaded }: FilePanelProps & { onUploaded?: 
           disabled={state.phase === "uploading"}
           onClick={() => {
             onUploaded?.();
-            openImageGenForBlock(blockId);
+            openImageGenForBlock(blockId, fromTouch);
           }}
         >
           <ImagePlus size={15} aria-hidden="true" />
@@ -780,6 +780,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
   } = blockSelection;
   const {
     selectedMediaId,
+    selectedMediaSeq,
     clearMediaSelection,
   } = useTouchMediaSelection({
     editor: editor as NoteBlockEditorLike,
@@ -819,10 +820,10 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     editor.focus();
     editor.setTextCursorPosition(last, "end");
   }
-  const [imageGenTarget, setImageGenTarget] = useState<{ kind: "new"; anchorBlockId: string | null } | { kind: "block"; blockId: string } | null>(null);
+  const [imageGenTarget, setImageGenTarget] = useState<{ kind: "new"; anchorBlockId: string | null } | { kind: "block"; blockId: string; fromTouch?: boolean } | null>(null);
   // 初期値を 0 にすることで、動的読み込み中に AI パネルから送られた要求もマウント直後に開ける。
   const [dismissedGenerateSignal, setDismissedGenerateSignal] = useState(0);
-  const activeImageGenTarget = useMemo<{ kind: "new"; anchorBlockId: string | null } | { kind: "block"; blockId: string } | null>(() => {
+  const activeImageGenTarget = useMemo<{ kind: "new"; anchorBlockId: string | null } | { kind: "block"; blockId: string; fromTouch?: boolean } | null>(() => {
     if (imageGenTarget && (imageGenTarget.kind === "new" || imageGenTarget.kind === "block")) return imageGenTarget;
     if (editable && generateImageSignal > dismissedGenerateSignal) return { kind: "new", anchorBlockId: null };
     return null;
@@ -838,9 +839,9 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     setImageGenTarget({ kind: "new", anchorBlockId: anchor });
   }, [editable, editor]);
 
-  const openImageGenForBlock = useCallback((blockId: string) => {
+  const openImageGenForBlock = useCallback((blockId: string, fromTouch = false) => {
     if (!editable) return;
-    setImageGenTarget({ kind: "block", blockId });
+    setImageGenTarget({ kind: "block", blockId, fromTouch });
   }, [editable]);
 
   const insertGeneratedImage = useCallback((image: PageImage) => {
@@ -851,7 +852,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
       if (target && target.type === "image") {
         editor.updateBlock(target, { props: imageProps });
         // タッチ選択からの差し替えではフォーカスを戻さない（ソフトキーボードを出さない）。
-        if (selectedMediaId !== target.id) editor.focus();
+        if (!activeImageGenTarget.fromTouch && selectedMediaId !== target.id) editor.focus();
         return;
       }
     }
@@ -1089,10 +1090,11 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
         editor={editor as NoteBlockEditorLike}
         editable={editable}
         blockId={selectedMediaId}
+        selectionSeq={selectedMediaSeq}
         editorWrapRef={editorWrapRef}
         workspaceRef={workspaceRef}
         onClear={clearMediaSelection}
-        renderFilePanel={(blockId, onUploaded) => <NoteUploadTab blockId={blockId} onUploaded={onUploaded} />}
+        renderFilePanel={(blockId, onUploaded) => <NoteUploadTab blockId={blockId} onUploaded={onUploaded} fromTouch />}
       />
     </BlockNoteView>
     </NoteWhiteboardProvider>

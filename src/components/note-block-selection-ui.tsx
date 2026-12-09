@@ -572,7 +572,7 @@ export function useNoteBlockSelection({
       if (!target) return;
 
       // フローティングバーや AI パネル・メニュー操作では選択を解除しない。
-      if (target.closest(".notes-block-bar, .notes-media-toolbar, .notes-media-popover, .bn-menu-dropdown, .bn-popover-content, .bn-side-menu, .note-ai-fab, .note-ai-panel, .notes-math-popover, [role='menu'], [role='dialog']")) {
+      if (target.closest(".notes-block-bar, .notes-media-toolbar, .notes-media-popover, .bn-menu-dropdown, .bn-popover-content, .bn-side-menu, .note-ai-fab, .note-ai-panel, .notes-math-popover, dialog, [role='menu'], [role='dialog']")) {
         return;
       }
 

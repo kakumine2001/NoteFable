@@ -6509,11 +6509,11 @@ body.notes-block-dragging * {
 :root[data-theme="dark"] .notes-block-editor .bn-block-outer[data-block-selected="true"]::after {
   background: rgba(59, 130, 246, 0.24);
 }
-/* モバイルのタッチで画像・ファイルを選んだ時の選択枠（contenteditable にフォーカスを当てずに強調表示）。 */
-.notes-block-editor .bn-block-outer[data-media-selected="true"] .bn-block-content > * {
+/* モバイルのタッチで画像・ファイルを選んだ時の選択枠（contenteditable にフォーカスを当てずに強調表示。入れ子の子ブロックには広げない）。 */
+.notes-block-editor .bn-block-outer[data-media-selected="true"] > .bn-block > .bn-block-content > * {
   position: relative;
 }
-.notes-block-editor .bn-block-outer[data-media-selected="true"] .bn-block-content > *::after {
+.notes-block-editor .bn-block-outer[data-media-selected="true"] > .bn-block > .bn-block-content > *::after {
   content: "";
   position: absolute;
   inset: 0;

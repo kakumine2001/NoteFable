@@ -2,7 +2,7 @@
 
 import { createExtension, getNodeById } from "@blocknote/core";
 import { useDictionary } from "@blocknote/react";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { Captions, Check, Download, Image as ImageIcon, ImageOff, Trash2, Type, Upload } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -17,6 +17,7 @@ import {
   findTouchMediaBlockId,
   isBlockedNodeSelectionInputType,
   isInsideMediaInteractionUi,
+  isNodeSelectionEnterInputType,
   isNodeSelectionLike,
   sanitizeMediaUrl,
   shouldRejectNodeSelectionTransaction,
@@ -65,7 +66,21 @@ export const nodeSelectionInputGuard = createExtension(() => {
           handleDOMEvents: {
             beforeinput(view, event) {
               if (!isNodeSelectionLike(view.state.selection)) return false;
-              if (!isBlockedNodeSelectionInputType((event as InputEvent).inputType)) return false;
+              const inputType = (event as InputEvent).inputType;
+              // 仮想キーボード（Android Gboard 等）の Enter は keydown で keyCode 229 になることがあり、
+              // beforeinput(insertParagraph / insertLineBreak) のみ届く。BlockNote の Enter と同様に直後へ段落を挿入する。
+              if (isNodeSelectionEnterInputType(inputType)) {
+                const paragraph = view.state.schema.nodes.paragraph;
+                if (paragraph) {
+                  event.preventDefault();
+                  const insertPos = view.state.selection.$to.after();
+                  const tr = view.state.tr.insert(insertPos, paragraph.createChecked());
+                  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, insertPos + 1)).scrollIntoView());
+                  return true;
+                }
+                return false;
+              }
+              if (!isBlockedNodeSelectionInputType(inputType)) return false;
               armGuard(250);
               event.preventDefault();
               return true;
@@ -193,8 +208,9 @@ export function useTouchMediaSelection({
   selectedBlockIds,
   clearBlockSelection,
 }: TouchMediaOptions) {
-  const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
+  const [selectedMedia, setSelectedMedia] = useState<{ id: string; seq: number } | null>(null);
   const selectedMediaIdRef = useRef<string | null>(null);
+  const selectionSeqRef = useRef(0);
   const clearBlockSelectionRef = useRef(clearBlockSelection);
   useEffect(() => { clearBlockSelectionRef.current = clearBlockSelection; }, [clearBlockSelection]);
 
@@ -209,7 +225,12 @@ export function useTouchMediaSelection({
 
   const selectMedia = useCallback((id: string | null) => {
     selectedMediaIdRef.current = id;
-    setSelectedMediaId(id);
+    if (id) {
+      selectionSeqRef.current += 1;
+      setSelectedMedia({ id, seq: selectionSeqRef.current });
+    } else {
+      setSelectedMedia(null);
+    }
     applyDecoration(id);
   }, [applyDecoration]);
 
@@ -228,7 +249,7 @@ export function useTouchMediaSelection({
       if (selectedMediaIdRef.current !== null) {
         selectedMediaIdRef.current = null;
         applyDecoration(null);
-        const frame = requestAnimationFrame(() => setSelectedMediaId(null));
+        const frame = requestAnimationFrame(() => setSelectedMedia(null));
         return () => cancelAnimationFrame(frame);
       }
     }
@@ -350,8 +371,9 @@ export function useTouchMediaSelection({
   }, [editor, editable, editorWrapRef, selectMedia]);
 
   // メディア外をタップしたとき、またはマウス操作に切り替えたときに選択を解除する。
+  const activeMediaId = selectedMedia?.id ?? null;
   useEffect(() => {
-    if (!selectedMediaId) return;
+    if (!activeMediaId) return;
     const onDocumentPointerDown = (event: PointerEvent) => {
       const current = selectedMediaIdRef.current;
       if (!current) return;
@@ -360,7 +382,7 @@ export function useTouchMediaSelection({
         return;
       }
       // iPad でマウス・トラックパッドに持ち替えて画像をクリックした場合はデスクトップ選択へ譲る。
-      if (event.pointerType !== "touch" && !(event.target instanceof Element && event.target.closest('.notes-media-toolbar, .notes-media-popover, .bn-popover-content, [role="dialog"]'))) {
+      if (event.pointerType !== "touch" && !(event.target instanceof Element && event.target.closest('.notes-media-toolbar, .notes-media-popover, .bn-popover-content, dialog, [role="dialog"]'))) {
         selectMedia(null);
       }
     };
@@ -375,10 +397,12 @@ export function useTouchMediaSelection({
       document.removeEventListener("pointerdown", onDocumentPointerDown, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [selectedMediaId, selectMedia]);
+  }, [activeMediaId, selectMedia]);
 
+  const liveMedia = editable && selectedBlockIds.length === 0 ? selectedMedia : null;
   return {
-    selectedMediaId: editable && selectedBlockIds.length === 0 ? selectedMediaId : null,
+    selectedMediaId: liveMedia?.id ?? null,
+    selectedMediaSeq: liveMedia?.seq ?? 0,
     clearMediaSelection,
   };
 }
@@ -400,6 +424,7 @@ type TouchMediaToolbarProps = {
   editor: NoteBlockEditorLike;
   editable: boolean;
   blockId: string | null;
+  selectionSeq: number;
   editorWrapRef: RefObject<HTMLDivElement | null>;
   workspaceRef?: RefObject<HTMLDivElement | null>;
   onClear: () => void;
@@ -429,6 +454,7 @@ export function TouchMediaToolbar({
   editor,
   editable,
   blockId,
+  selectionSeq,
   editorWrapRef,
   workspaceRef,
   onClear,
@@ -436,11 +462,13 @@ export function TouchMediaToolbar({
 }: TouchMediaToolbarProps) {
   const t = useT();
   const dict = useDictionary();
-  const [popoverState, setPopoverState] = useState<{ blockId: string; kind: Exclude<SubPopover, null> } | null>(null);
-  const popover: SubPopover = blockId && popoverState?.blockId === blockId ? popoverState.kind : null;
+  // selectionSeq に紐づけることで、blur / AI パネル等で一旦解除された後に同じ画像を再選択しても
+  // 以前の Caption / Rename / Replace ポップオーバーが勝手に復活しないようにする。
+  const [popoverState, setPopoverState] = useState<{ seq: number; kind: Exclude<SubPopover, null> } | null>(null);
+  const popover: SubPopover = blockId && selectionSeq > 0 && popoverState?.seq === selectionSeq ? popoverState.kind : null;
   const setPopover = useCallback((kind: SubPopover) => {
-    setPopoverState(kind && blockId ? { blockId, kind } : null);
-  }, [blockId]);
+    setPopoverState(kind && blockId && selectionSeq > 0 ? { seq: selectionSeq, kind } : null);
+  }, [blockId, selectionSeq]);
   const [, setVersion] = useState(0);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -466,7 +494,7 @@ export function TouchMediaToolbar({
   useEffect(() => {
     if (!popover) return;
     const onOutsidePopover = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest('.notes-media-toolbar, .notes-media-popover, .bn-popover-content, [role="dialog"]')) {
+      if (event.target instanceof Element && event.target.closest('.notes-media-toolbar, .notes-media-popover, .bn-popover-content, dialog, [role="dialog"]')) {
         return;
       }
       closePopover();
@@ -585,7 +613,7 @@ export function TouchMediaToolbar({
     };
     const resolver = (editor as { resolveFileUrl?: (url: string) => Promise<string> }).resolveFileUrl;
     if (resolver) {
-      void resolver(block.props.url).then(open);
+      void resolver(block.props.url).then(open).catch(() => { /* URL 解決失敗時は未処理リジェクションにせず終了 */ });
     } else {
       open(block.props.url);
     }
