@@ -467,9 +467,14 @@ data: {"activity":{"type":"context","id":"project-context","projectName":"…","
 
 ## 跨 Chats / Pages 搜索
 
-`GET /api/search?q=<文字>&scope=all|chats|notes[&projectId=<项目 ID>][&kind=note|slides|whiteboard]`（`src/app/api/search/route.ts`，查询在 `src/lib/search.ts`，表记折叠在 `src/lib/search-fold.ts`，共享类型在 `src/types/search.ts`）。
+`GET /api/search?q=<文字>&scope=all|chats|notes[&projectId=<项目 ID>][&kind=note|slides|whiteboard][&mode=all|keyword|semantic]`（`src/app/api/search/route.ts`，查询在 `src/lib/search.ts`，表记折叠在 `src/lib/search-fold.ts`，共享类型在 `src/types/search.ts`）。
 
 - `scope` 缺省是 `all`，存在但为空或未知的值返回 400。
+- `mode` 是检索的阶段（`SEARCH_MODES`），存在但为空或未知的值返回 400 “Invalid request.”：
+  - 缺省或 `all`：关键词与语义检索一起返回（下文“页面”一节的完整行为；不带 `mode` 的旧版 App 照旧）。
+  - `keyword`：只返回关键词命中的页面（`searchNotesByKeywordOnly`）和聊天，不调用嵌入接口，立即返回。
+  - `semantic`：只返回语义检索命中的页面（`searchNotesBySemantic`，同样只看活页面、遵守 `kind` / `projectId`、阈值、2.5 秒超时、每日额度、第三方 AI 关闭与请求中止），`chats` 恒为空数组；`scope=chats` 时什么都不查，返回空结果。
+  - 三端的检索面板（网页 `search-dialog.tsx` + `src/lib/progressive-search.ts`、Android `SearchViewModel.kt`、iOS `SearchViewModel.swift`）都是两段式：输入停 250ms 后先请求 `mode=keyword` 并立即显示；只有在不是只搜 Chats、关键词命中的页面不满 15 条、查询去掉空白后至少 2 个字符时（`wantsSemanticNotes`，与服务端 `mode=all` 的条件相同，所以嵌入接口的调用次数不变），再在后台请求 `mode=semantic`，把去重后的语义命中接在关键词页面后面（`mergeSemanticNotes`，最多 15 条）。条件变了、面板关了就取消或丢掉晚到的结果；后接时不清空画面、不重置高亮的行（网页在 Pages 在前的界面里把选中的聊天行顺移，保持选中同一条）；关键词没有结果、还在等语义时显示“检索中…”而不是“没有结果”，输入框里的转圈持续到语义结果到达；语义请求失败时保留关键词结果，不显示错误。
 - `kind` 只对页面结果生效：关键词检索在 SQL 里加 `p."kind"::text = <kind>`，语义检索读已索引的块时也在 SQL 里按类型筛选（在最多 2,000 块的上限之前，没有这个类型的已索引块时不调用嵌入接口）；空是不筛选，未知的值 400 “Unknown page kind.”。三端的检索面板在 Pages 标签页、能新建的类型有两种以上时显示类型筛选（[notes-flow.md](notes-flow.md#分区与新建168)）。
 - `q` 去掉首尾空白后必须是 1–100 字符。先按下文“表记折叠”折叠，再按空白（含全角空格）切成词，去重后最多 8 个，**所有词**都要命中。`%`、`_` 按字面处理：折叠发生在 LIKE 转义之前，所以全角 `％` 先变成 `%`。NUL 会被去掉，否则 PostgreSQL 会报错。
 - `projectId` 可省略，同时对 Chats（`Session.projectId`）和 Pages（`NotePage.projectId`，含关键词 SQL 与语义检索 `LIMIT` 前的块过滤及活页复核）生效。空串等于不过滤；其他值必须匹配 `/^[A-Za-z0-9_-]{1,64}$/`（`SEARCH_PROJECT_ID_PATTERN`），否则 400 `Project id is not valid.`。不属于当前用户的项目 ID 不报错，只是没有命中。
@@ -488,7 +493,7 @@ data: {"activity":{"type":"context","id":"project-context","projectName":"…","
 
 只搜活着的页面（`"deletedAt" IS NULL`，Trash 里的不会出现）。每个词须出现在标题或正文里（正文取 inline 的 `text` 以及 `mathBlock`/`mathInline` 的 `props.latex`，与 `search_notes` 同一套 JSONPath，按文本节点分别匹配，所以被加粗等样式拆开的词 DB 匹配不到）。按标题命中词数、更新时间排序。SQL 只对命中的这最多 15 篇带回 `blocks`，再在 JS 里按文档顺序（父、子、下一个兄弟）找出**自身文字**含不同词最多的块（同数取靠前的），得到 `blockId` 和以它为中心的 `snippet`；只有标题命中时 `blockId` 为 `null`，片段取页面开头。
 
-当配置了 `OPENAI_API_KEY`（且未通过 `NOTEFABLE_SEMANTIC_SEARCH=false` 关闭）、查询去掉空白后至少 2 个字符且关键词命中未满 15 条时，`searchNotes` 会继续执行语义检索（`src/lib/note-embeddings.ts`，阈值 0.34，总超时 2.5 秒，每次最多扫当前用户最近 2,000 个与当前 `NotePage.version` 一致的块；若当前用户尚无已索引的活页面则跳过外部嵌入调用，未索引或旧版页面仅在响应后通过 `after()` 后台补齐，不阻塞站内搜索响应；检索与索引调用均通过 `UsageCounter` 按用户共享每日上限各 200 次，且搜索词不跨请求缓存；页面新建、保存、恢复历史、套用提案、复制、从 Trash 复原也在响应后经 `after()` 增量更新索引）。结果按“关键词命中在前、语义命中去重后在后”合并，最多 15 条；语义命中按命中的 `chunkIndex` 从对应页面当前的内容（笔记是 `blocks`，白板 / 幻灯片是保存时取出的文字）实时重建该段摘录并带回 `blockId`。外部嵌入接口失败、超时、超额或未配置时静默降级为纯关键词搜索，不影响搜索接口可用性。Web、Android、iOS 共用 `GET /api/search`，三端同步生效。
+当配置了 `OPENAI_API_KEY`（且未通过 `NOTEFABLE_SEMANTIC_SEARCH=false` 关闭）、查询去掉空白后至少 2 个字符且关键词命中未满 15 条时，`searchNotes` 会继续执行语义检索（`src/lib/note-embeddings.ts`，阈值 0.34，总超时 2.5 秒，每次最多扫当前用户最近 2,000 个与当前 `NotePage.version` 一致的块；若当前用户尚无已索引的活页面则跳过外部嵌入调用，未索引或旧版页面仅在响应后通过 `after()` 后台补齐，不阻塞站内搜索响应；检索与索引调用均通过 `UsageCounter` 按用户共享每日上限各 200 次，且搜索词不跨请求缓存；页面新建、保存、恢复历史、套用提案、复制、从 Trash 复原也在响应后经 `after()` 增量更新索引）。结果按“关键词命中在前、语义命中去重后在后”合并，最多 15 条；语义命中按命中的 `chunkIndex` 从对应页面当前的内容（笔记是 `blocks`，白板 / 幻灯片是保存时取出的文字）实时重建该段摘录并带回 `blockId`。外部嵌入接口失败、超时、超额或未配置时静默降级为纯关键词搜索，不影响搜索接口可用性。Web、Android、iOS 共用 `GET /api/search`，三端同步生效；三端的面板按上面的 `mode` 分两段请求，关键词结果不再等嵌入接口。
 
 ### Chats
 

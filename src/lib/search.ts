@@ -7,7 +7,7 @@ import { blockText, leadingText, walkBlocks, type NoteTextOptions } from "@/lib/
 import { loadEmbeddedWhiteboardMeta } from "@/lib/note-whiteboards";
 import { buildSearchSnippet, countMatchedTerms, foldSearchText, likePattern, termMatcher } from "@/lib/search-fold";
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
-import { MAX_SEARCH_TERMS, parseSearchTerms, SEARCH_RESULT_LIMIT, type ChatSearchResult, type NoteSearchResult } from "@/types/search";
+import { MAX_SEARCH_TERMS, mergeSemanticNotes, parseSearchTerms, SEARCH_RESULT_LIMIT, type ChatSearchResult, type NoteSearchResult } from "@/types/search";
 
 export { parseSearchTerms };
 
@@ -166,33 +166,44 @@ export type NoteSearchOptions = {
   projectId?: string | null;
 };
 
-// キーワードで見つかったノートを先に（順序・移動先・抜粋はそのまま）、枠が余っていれば意味が近いノートを後ろに足す。
-export async function searchNotes(userId: string, terms: string[], options: NoteSearchOptions = {}): Promise<NoteSearchResult[]> {
+// キーワードで一致したノートだけ（mode=keyword）。埋め込み API は呼ばない。
+export async function searchNotesByKeywordOnly(userId: string, terms: string[], options: NoteSearchOptions = {}): Promise<NoteSearchResult[]> {
+  const needles = prepareTerms(terms);
+  return needles.length ? searchNotesByKeyword(userId, needles, options.kind, options.projectId) : [];
+}
+
+// 意味が近いノートだけ（mode=semantic と、mode=all の後半）。ごみ箱・種類・プロジェクトの絞り込み、類似度の下限、
+// 埋め込みの予算・外部 AI の利用停止・時間切れ・中止は semanticSearchNotes がそのまま守る。キーワードとの重複は呼び出し側が除く。
+export async function searchNotesBySemantic(userId: string, terms: string[], options: NoteSearchOptions = {}): Promise<NoteSearchResult[]> {
   const needles = prepareTerms(terms);
   const rawQuery = options.rawQuery?.trim() || needles.join(" ");
-  if (!needles.length && !rawQuery) return [];
-  const keyword = needles.length ? await searchNotesByKeyword(userId, needles, options.kind, options.projectId) : [];
-  // キーワード一致だけで上限件数が埋まっていれば、意味検索（外部 API）を待たずにそのまま返す。
-  if (keyword.length >= SEARCH_RESULT_LIMIT) return keyword;
+  if (!rawQuery) return [];
   const semantic = await semanticSearchNotes(userId, rawQuery, {
     limit: SEARCH_RESULT_LIMIT, minSimilarity: UI_SEMANTIC_THRESHOLD, maxBackfillNotes: 0, timeoutMs: 2500, signal: options.signal, kind: options.kind, projectId: options.projectId,
   });
   if (semantic.hasMoreBackfill) scheduleNoteEmbeddingBackfill(userId);
-  const seen = new Set(keyword.map((note) => note.id));
-  const extra: NoteSearchResult[] = semantic.hits
-    .filter((hit) => !seen.has(hit.id))
-    .map((hit) => ({
-      kind: "note",
-      id: hit.id,
-      pageKind: hit.kind,
-      title: hit.title,
-      icon: hit.icon,
-      snippet: hit.chunkText ? buildSearchSnippet(hit.chunkText, needles) : "",
-      blockId: hit.blockId,
-      projectId: hit.projectId ?? null,
-      updatedAt: toIso(hit.updatedAt),
-    }));
-  return [...keyword, ...extra].slice(0, SEARCH_RESULT_LIMIT);
+  return semantic.hits.map((hit) => ({
+    kind: "note",
+    id: hit.id,
+    pageKind: hit.kind,
+    title: hit.title,
+    icon: hit.icon,
+    snippet: hit.chunkText ? buildSearchSnippet(hit.chunkText, needles) : "",
+    blockId: hit.blockId,
+    projectId: hit.projectId ?? null,
+    updatedAt: toIso(hit.updatedAt),
+  }));
+}
+
+// キーワードで見つかったノートを先に（順序・移動先・抜粋はそのまま）、枠が余っていれば意味が近いノートを後ろに足す（mode=all）。
+export async function searchNotes(userId: string, terms: string[], options: NoteSearchOptions = {}): Promise<NoteSearchResult[]> {
+  const needles = prepareTerms(terms);
+  const rawQuery = options.rawQuery?.trim() || needles.join(" ");
+  if (!needles.length && !rawQuery) return [];
+  const keyword = await searchNotesByKeywordOnly(userId, terms, options);
+  // キーワード一致だけで上限件数が埋まっていれば、意味検索（外部 API）を待たずにそのまま返す。
+  if (keyword.length >= SEARCH_RESULT_LIMIT) return keyword;
+  return mergeSemanticNotes(keyword, await searchNotesBySemantic(userId, terms, { ...options, rawQuery }));
 }
 
 // ---- Chats ----

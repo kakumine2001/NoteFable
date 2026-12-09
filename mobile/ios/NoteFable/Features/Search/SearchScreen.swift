@@ -139,7 +139,7 @@ private struct SearchPanel: View {
                 }
                 GlassSearchField(
                     text: Binding(get: { model.state.input }, set: { model.setInput($0) }),
-                    loading: view.loading
+                    loading: view.loading || view.semanticPending
                 ) {
                     // 网页的 Enter：结果是当前条件的才打开高亮的那一行。
                     if let hit = view.submitTarget(state.active) { select(hit) }

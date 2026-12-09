@@ -131,7 +131,7 @@ class PageKindTest {
                 {"kind":"note","id":"old","title":"Old server","icon":null,"snippet":"","blockId":null,"updatedAt":""},
                 {"kind":"note","pageKind":"timeline","id":"future","title":"Future","icon":null,"snippet":"","blockId":null,"updatedAt":""}
             ],"chats":[]}"""))
-            val notes = SearchApi(server.api().http).search("x", SearchScope.Notes, null, null).notes
+            val notes = SearchApi(server.api().http).search("x", SearchScope.Notes, null, null, SearchMode.All).notes
             assertEquals(listOf(Slides, Whiteboard, Note, Note), notes.map { it.pageKind })
             assertEquals("slide-2", notes.first().blockId)
         }

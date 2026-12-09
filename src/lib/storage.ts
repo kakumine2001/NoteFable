@@ -142,6 +142,7 @@ export async function readStoredImage(storagePath: string, maxBytes?: number) {
 export async function deleteStoredImage(storagePath: string) {
   // 参照されなくなった画像を消す。既に存在しない場合も成功として扱う。
   const safePath = normalizeStoragePath(storagePath).replace(/\\/g, "/");
+  forgetReadGrants(safePath);
 
   if (hasVercelBlobToken()) {
     const { del } = await import("@vercel/blob");
@@ -159,6 +160,7 @@ export async function deleteStoredPrefix(prefix: string) {
   const safePrefix = normalizeStoragePath(prefix).replace(/\\/g, "/");
   if (!prefix.endsWith("/") || safePrefix.split("/").filter(Boolean).length < 2) throw new Error("Invalid storage prefix.");
   const folder = safePrefix.endsWith("/") ? safePrefix : `${safePrefix}/`;
+  forgetReadGrants(folder, true);
 
   if (hasVercelBlobToken()) {
     const { del, list } = await import("@vercel/blob");
@@ -175,15 +177,102 @@ export async function deleteStoredPrefix(prefix: string) {
   await rm(path.join(/*turbopackIgnore: true*/ getStorageRoot(), folder), { recursive: true, force: true });
 }
 
+// ---- 1 枚だけを読める短い期限の URL（Private Blob の署名付き URL）----
+// 署名の発行は Blob API への往復（issueSignedToken）なので、同じ画像の URL はしばらく使い回す（このインスタンスのメモリだけ）。
+// 期限は 5 分のまま。使い回すのは残りが十分ある間（発行から 210 秒まで、残り 90 秒以上）だけ。
+// 鍵は保存先のパスで、所有者の確認は呼び出し側（各ルート）が毎回これより前に行う。ワイルドカードの読み取りは発行しない。
+const READ_URL_TTL_MS = 5 * 60 * 1000;
+const READ_URL_REUSE_MIN_REMAINING_MS = 90 * 1000;
+const READ_URL_CACHE_MAX_ENTRIES = 500;
+// 転送（302）をブラウザが覚えてよい時間の上限と、URL の期限までに残しておく余裕。
+export const READ_REDIRECT_MAX_AGE_SECONDS = 240;
+const READ_REDIRECT_EXPIRY_MARGIN_MS = 60 * 1000;
+
+export type StoredImageReadGrant = { url: string; expiresAt: number };
+
+// 古いものから消す（Map は入れた順。使ったら入れ直して最後へ）。
+const readGrants = new Map<string, StoredImageReadGrant>();
+const pendingGrants = new Map<string, Promise<StoredImageReadGrant>>();
+
+function rememberReadGrant(pathname: string, grant: StoredImageReadGrant, now: number) {
+  readGrants.delete(pathname);
+  readGrants.set(pathname, grant);
+  if (readGrants.size <= READ_URL_CACHE_MAX_ENTRIES) return;
+  // もう使い回せないものを先に捨て、まだ多ければ古い順に捨てる。
+  for (const [key, value] of readGrants) {
+    if (value.expiresAt - now < READ_URL_REUSE_MIN_REMAINING_MS) readGrants.delete(key);
+  }
+  for (const key of readGrants.keys()) {
+    if (readGrants.size <= READ_URL_CACHE_MAX_ENTRIES) break;
+    readGrants.delete(key);
+  }
+}
+
+// 消した画像（とフォルダ）の URL は使い回さない。発行中のものも、出来上がっても覚えない。
+function forgetReadGrants(pathname: string, isPrefix = false) {
+  const matches = (key: string) => (isPrefix ? key.startsWith(pathname) : key === pathname);
+  for (const key of [...readGrants.keys()]) if (matches(key)) readGrants.delete(key);
+  for (const key of [...pendingGrants.keys()]) if (matches(key)) pendingGrants.delete(key);
+}
+
+async function issueReadGrant(pathname: string): Promise<StoredImageReadGrant> {
+  const { issueSignedToken, presignUrl } = await import("@vercel/blob");
+  const validUntil = Date.now() + READ_URL_TTL_MS;
+  const token = await issueSignedToken({ pathname, operations: ["get"], validUntil });
+  const { presignedUrl } = await presignUrl(token, { operation: "get", pathname, access: "private", validUntil });
+  return { url: presignedUrl, expiresAt: validUntil };
+}
+
 // Call only after ownership has been checked. Scope the read grant to one image.
-export async function getStoredImageReadUrl(storagePath: string) {
+// 同じ画像の、残りが十分ある URL があればそれを返す（同時の発行は 1 回にまとめる）。ローカルの保存先では null。
+export async function getStoredImageReadGrant(storagePath: string): Promise<StoredImageReadGrant | null> {
   if (!hasVercelBlobToken()) return null;
   const pathname = normalizeStoragePath(storagePath).replace(/\\/g, "/");
   if (pathname.includes("*")) throw new Error("Wildcard image reads are not allowed.");
-  const { issueSignedToken, presignUrl } = await import("@vercel/blob");
-  const validUntil = Date.now() + 5 * 60 * 1000;
-  const token = await issueSignedToken({ pathname, operations: ["get"], validUntil });
-  return (await presignUrl(token, { operation: "get", pathname, access: "private", validUntil })).presignedUrl;
+  const now = Date.now();
+  const cached = readGrants.get(pathname);
+  if (cached && cached.expiresAt - now >= READ_URL_REUSE_MIN_REMAINING_MS) {
+    rememberReadGrant(pathname, cached, now);
+    return cached;
+  }
+  if (cached) readGrants.delete(pathname);
+  const pending = pendingGrants.get(pathname);
+  if (pending) return pending;
+  const issuing = issueReadGrant(pathname);
+  pendingGrants.set(pathname, issuing);
+  try {
+    const grant = await issuing;
+    // 発行中に消された（forgetReadGrants）なら覚えない。
+    if (pendingGrants.get(pathname) === issuing) rememberReadGrant(pathname, grant, Date.now());
+    return grant;
+  } finally {
+    if (pendingGrants.get(pathname) === issuing) pendingGrants.delete(pathname);
+  }
+}
+
+export async function getStoredImageReadUrl(storagePath: string) {
+  return (await getStoredImageReadGrant(storagePath))?.url ?? null;
+}
+
+// 所有者を確かめたあとの、その 1 枚への転送。ブラウザ自身のキャッシュにだけ（private）、URL の期限の 60 秒前まで
+// （最長 240 秒）覚えさせ、Cookie（身元）が変われば使わせない（Vary: Cookie）。共有キャッシュ（public / s-maxage）には載せない。
+export function storedImageRedirect(grant: StoredImageReadGrant, now = Date.now()) {
+  const maxAge = Math.min(READ_REDIRECT_MAX_AGE_SECONDS, Math.floor((grant.expiresAt - now - READ_REDIRECT_EXPIRY_MARGIN_MS) / 1000));
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: grant.url,
+      "Cache-Control": maxAge > 0 ? `private, max-age=${maxAge}` : "private, no-store",
+      Vary: "Cookie",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
+}
+
+// テスト用：使い回しの URL を全部忘れる。
+export function resetStoredImageReadGrants() {
+  readGrants.clear();
+  pendingGrants.clear();
 }
 
 // Blob のトークンがあるのに Vercel の本番・プレビュー以外で動いている（ローカル開発が本番と同じファイル置き場を使っている）。

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getStoredImageReadUrl, readStoredImage } from "@/lib/storage";
+import { getStoredImageReadGrant, readStoredImage, storedImageRedirect } from "@/lib/storage";
 import { msg } from "@/lib/i18n/translate";
 
 export const runtime = "nodejs";
@@ -40,8 +40,9 @@ export async function GET(_request: Request, context: RouteContext) {
   }
 
   try {
-    const readUrl = await getStoredImageReadUrl(attachment.imageStoragePath);
-    if (readUrl) return new Response(null, { status: 302, headers: { Location: readUrl, "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" } });
+    // 所有者を確かめたあとだけ、その 1 枚を読める短い期限の URL へ転送する（ブラウザのキャッシュにだけ少しの間残す）。
+    const grant = await getStoredImageReadGrant(attachment.imageStoragePath);
+    if (grant) return storedImageRedirect(grant);
     // DB に保存された相対パスを使って、実ファイルを保存領域から読む。
     const image = await readStoredImage(attachment.imageStoragePath);
 

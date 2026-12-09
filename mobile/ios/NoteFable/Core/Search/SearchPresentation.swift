@@ -8,7 +8,7 @@ enum SearchContent: Equatable, Sendable {
     case idle
     /// 检索失败：search_unavailable_title / search_unavailable_body + "重试"（search_try_again）。
     case failed
-    /// 第一次检索、还没有可以先显示的旧结果：转圈 + search_searching。
+    /// 第一次检索、还没有可以先显示的旧结果（或者关键词没有结果、还在等意思相近的笔记）：转圈 + search_searching。
     case searching
     /// 没有结果：search_no_results（带检索词）+ search_no_results_body。
     case noResults(query: String)
@@ -21,7 +21,7 @@ extension SearchView {
         if idle { return .idle }
         if failed { return .failed }
         let empty = rows.isEmpty
-        if loading && empty { return .searching }
+        if (loading || semanticPending) && empty { return .searching }
         if empty { return .noResults(query: data?.query ?? query) }
         return .results
     }

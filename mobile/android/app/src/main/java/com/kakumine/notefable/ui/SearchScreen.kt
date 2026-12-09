@@ -203,7 +203,7 @@ fun SearchScreen(
                     }
                 },
             )
-            if (view.loading) Spinner()
+            if (view.loading || view.semanticPending) Spinner()
             val closeLabel = stringResource(R.string.search_close)
             Box(
                 Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onClose)
@@ -258,7 +258,7 @@ fun SearchScreen(
                         Alignment.Center,
                     ) { Text(stringResource(R.string.search_try_again), color = Sm.Text, fontSize = 12.8.sp, fontWeight = FontWeight.Medium) }
                 }
-                view.loading && view.rows.isEmpty() -> Row(
+                (view.loading || view.semanticPending) && view.rows.isEmpty() -> Row(
                     Modifier.padding(start = 6.4.dp, end = 6.4.dp, top = 5.6.dp).padding(horizontal = 12.8.dp, vertical = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

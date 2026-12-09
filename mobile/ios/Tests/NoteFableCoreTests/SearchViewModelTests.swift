@@ -11,8 +11,17 @@ private final class FakeSearch: SearchBackend {
         var projectId: String?
     }
 
+    /// 关键词阶段（`mode=keyword`）的请求。
     var calls: [Call] = []
+    /// 语义阶段（`mode=semantic`）的请求（检索词）。
+    var semanticCalls: [String] = []
     var fail = false
+    /// 语义阶段的回答；nil 是失败。
+    var semanticResponse: SearchResponse? = SearchResponse()
+    /// 设了以后语义阶段的请求在这个门口等。
+    var semanticGate: TestGate?
+    /// 关键词阶段回答的笔记（nil 是 [response] 的默认）。
+    var keywordNotes: [NoteSearchResult]?
     /// 设了以后每个检索词的请求在自己的门口等。
     var gated = false
     private var gates: [String: TestGate] = [:]
@@ -32,11 +41,22 @@ private final class FakeSearch: SearchBackend {
         )
     }
 
-    func search(query: String, scope: SearchScope, projectId: String?, kind: String?) async throws -> SearchResponse {
+    func search(query: String, scope: SearchScope, projectId: String?, kind: String?, mode: SearchMode) async throws -> SearchResponse {
+        if mode == .semantic {
+            semanticCalls.append(query)
+            if let semanticGate { await semanticGate.pass() }
+            try Task.checkCancellation()
+            guard var response = semanticResponse else { throw TestIOError(message: "semantic down") }
+            response.query = query
+            return response
+        }
+        XCTAssertEqual(mode, .keyword)
         calls.append(Call(query: query, scope: scope, projectId: projectId))
         if gated { await gate(query).pass() }
         if fail { throw TestIOError(message: "down") }
-        return Self.response(query)
+        var response = Self.response(query)
+        if let keywordNotes { response.notes = keywordNotes }
+        return response
     }
 }
 
@@ -108,6 +128,113 @@ final class SearchViewModelTests: XCTestCase {
         backend.gate("abc").open()
         await vm.job?.value
         XCTAssertEqual(vm.state.view(projects, nil, true).data?.query, "abc")
+    }
+
+    @MainActor
+    func testShowsKeywordResultsFirstThenAppendsDeduplicatedSemanticNotesWithoutResettingTheHighlight() async {
+        let backend = FakeSearch()
+        backend.keywordNotes = [NoteSearchResult(id: "a"), NoteSearchResult(id: "b")]
+        let gate = TestGate()
+        backend.semanticGate = gate
+        backend.semanticResponse = SearchResponse(notes: [NoteSearchResult(id: "b"), NoteSearchResult(id: "c")])
+        let clock = ManualClock()
+        let vm = model(backend, clock)
+        vm.setInput("plan")
+        await clock.registered(1)
+        clock.advance(251)
+        await gate.entered()
+        let first = vm.state.view(projects, nil, true)
+        XCTAssertFalse(first.loading)
+        XCTAssertTrue(first.semanticPending)
+        XCTAssertEqual(first.content, .results)
+        XCTAssertEqual(first.rows.map(\.key), ["chat:c1", "note:a", "note:b"])
+        XCTAssertNotNil(first.submitTarget(0), "keyword results open on the Search key while semantic notes are pending")
+        vm.setActive(2)
+        gate.open()
+        await vm.job?.value
+        let merged = vm.state.view(projects, nil, true)
+        XCTAssertFalse(merged.semanticPending)
+        XCTAssertEqual(merged.rows.map(\.key), ["chat:c1", "note:a", "note:b", "note:c"])
+        XCTAssertEqual(vm.state.active, 2)
+        XCTAssertEqual(backend.semanticCalls, ["plan"])
+    }
+
+    @MainActor
+    func testAsksForSemanticNotesOnlyWhenNotesAreNotFullTheQueryIsLongEnoughAndPagesAreSearched() async {
+        let backend = FakeSearch()
+        let clock = ManualClock()
+        let vm = model(backend, clock)
+        vm.setInput("a")
+        await clock.registered(1)
+        clock.advance(251)
+        await vm.job?.value
+        backend.keywordNotes = (1...15).map { NoteSearchResult(id: "n\($0)") }
+        vm.setInput("full")
+        await clock.registered(2)
+        clock.advance(251)
+        await vm.job?.value
+        backend.keywordNotes = nil
+        vm.setScope(.chats)
+        vm.setInput("plan")
+        await clock.registered(3)
+        clock.advance(251)
+        await vm.job?.value
+        XCTAssertEqual(backend.calls.map(\.query), ["a", "full", "plan"])
+        XCTAssertEqual(backend.semanticCalls, [])
+        XCTAssertFalse(vm.state.view(projects, nil, true).semanticPending)
+    }
+
+    @MainActor
+    func testKeepsTheKeywordResultsWhenTheSemanticSearchFailsAndSearchesWhileOnlySemanticNotesArePending() async {
+        let backend = FakeSearch()
+        backend.semanticResponse = nil
+        let clock = ManualClock()
+        let vm = model(backend, clock)
+        vm.setInput("plan")
+        await clock.registered(1)
+        clock.advance(251)
+        await vm.job?.value
+        let kept = vm.state.view(projects, nil, true)
+        XCTAssertFalse(kept.failed)
+        XCTAssertFalse(kept.semanticPending)
+        XCTAssertEqual(kept.rows.map(\.key), ["chat:c1", "note:n1"])
+
+        // 关键词没有结果、还在等语义：显示"检索中"，不先闪一下"没有结果"。
+        backend.keywordNotes = []
+        let gate = TestGate()
+        backend.semanticGate = gate
+        backend.semanticResponse = SearchResponse(notes: [NoteSearchResult(id: "s")])
+        vm.setScope(.notes)
+        await clock.registered(2)
+        clock.advance(251)
+        await gate.entered()
+        XCTAssertEqual(vm.state.view(projects, nil, true).content, .searching)
+        gate.open()
+        await vm.job?.value
+        XCTAssertEqual(vm.state.view(projects, nil, true).rows.map(\.key), ["note:s"])
+    }
+
+    @MainActor
+    func testALateSemanticAnswerForAnOldQueryIsDropped() async {
+        let backend = FakeSearch()
+        let gate = TestGate()
+        backend.semanticGate = gate
+        backend.semanticResponse = SearchResponse(notes: [NoteSearchResult(id: "late")])
+        let clock = ManualClock()
+        let vm = model(backend, clock)
+        vm.setInput("tree")
+        await clock.registered(1)
+        clock.advance(251)
+        await gate.entered()
+        let abandoned = vm.job
+        backend.semanticGate = nil
+        backend.semanticResponse = SearchResponse()
+        vm.setInput("treehouse")
+        gate.open()
+        await abandoned?.value
+        XCTAssertFalse(vm.state.view(projects, nil, true).rows.contains { $0.id == "late" })
+        vm.close()
+        XCTAssertFalse(vm.state.view(projects, nil, true).rows.contains { $0.id == "late" })
     }
 
     @MainActor

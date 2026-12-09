@@ -6,6 +6,14 @@ import type { PageKind } from "@/lib/page-kinds";
 export const SEARCH_SCOPES = ["all", "chats", "notes"] as const;
 export type SearchScope = (typeof SEARCH_SCOPES)[number];
 
+// 検索の段階（GET /api/search の mode）。all（省略時）は従来どおりキーワードと意味検索をまとめて返す（古いアプリ向け）。
+// keyword はキーワード一致のノートと会話だけをすぐ返し（埋め込み API を待たない）、semantic は意味が近いノートだけを返す（chats は空）。
+// 画面は keyword を先に出し、ノートが上限に届かなければ semantic を後から足す（wantsSemanticNotes / mergeSemanticNotes）。
+export const SEARCH_MODES = ["all", "keyword", "semantic"] as const;
+export type SearchMode = (typeof SEARCH_MODES)[number];
+// 意味検索をする検索語の最短の長さ（空白を除いた文字数。note-embeddings.ts もこれを使う）。
+export const SEMANTIC_MIN_QUERY_CHARS = 2;
+
 export const MAX_SEARCH_QUERY_CHARS = 100;
 export const MAX_SEARCH_TERMS = 8;
 export const SEARCH_RESULT_LIMIT = 15;
@@ -50,4 +58,21 @@ export type SearchResponse = { query: string; notes: NoteSearchResult[]; chats: 
 // 全部の語が一致したものだけを返す。LIKE のエスケープより前に畳み込むこと（全角の ％ が % になる）。
 export function parseSearchTerms(query: string): string[] {
   return [...new Set(foldSearchText(query).split(/\s+/).filter(Boolean))].slice(0, MAX_SEARCH_TERMS);
+}
+
+// キーワード検索の結果を見て、意味検索（mode=semantic）を後から頼むか。Chats だけの検索、上限まで埋まった、検索語が短すぎるときは頼まない
+// （mode=all のサーバー側と同じ条件なので、埋め込み API の呼び出しは増えない）。
+export function wantsSemanticNotes(scope: SearchScope, query: string, keywordNoteCount: number): boolean {
+  return scope !== "chats" && keywordNoteCount < SEARCH_RESULT_LIMIT && query.replace(/\s+/g, "").length >= SEMANTIC_MIN_QUERY_CHARS;
+}
+
+// キーワードで見つかったノートを先に（順序はそのまま）、意味が近いノートのうちまだ無いものを後ろに足して、上限件数で切る。
+export function mergeSemanticNotes(keyword: NoteSearchResult[], semantic: NoteSearchResult[]): NoteSearchResult[] {
+  const seen = new Set(keyword.map((note) => note.id));
+  const extra = semantic.filter((note) => {
+    if (seen.has(note.id)) return false;
+    seen.add(note.id);
+    return true;
+  });
+  return [...keyword, ...extra].slice(0, SEARCH_RESULT_LIMIT);
 }

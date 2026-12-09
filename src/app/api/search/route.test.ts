@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { termMatcher } from "@/lib/search-fold";
 
-const mocks = vi.hoisted(() => ({ queryRaw: vi.fn() }));
+const mocks = vi.hoisted(() => ({ queryRaw: vi.fn(), semanticSearch: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 vi.mock("@/lib/prisma", () => ({ databaseSchema: "notefable", prisma: { $queryRaw: mocks.queryRaw } }));
+vi.mock("@/lib/note-embeddings", () => ({ UI_SEMANTIC_THRESHOLD: 0.34, scheduleNoteEmbeddingBackfill: vi.fn(), semanticSearchNotes: mocks.semanticSearch }));
 import { GET } from "./route";
 
 const updatedAt = new Date("2026-10-01T00:00:00Z");
@@ -16,6 +17,7 @@ const regexOf = (term: string) => termMatcher(term).regex;
 describe("GET /api/search", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.semanticSearch.mockResolvedValue({ hits: [], hasMoreBackfill: false });
     // SQL の対象テーブルで、ノートの行と会話の行を出し分ける。
     mocks.queryRaw.mockImplementation(async (query: { sql: string }) => query.sql.includes('"NotePage"')
       ? [{ id: "n1", title: "Biology", icon: "🧬", projectId: "p1", updatedAt, blocks: [{ id: "b1", type: "paragraph", props: {}, content: [text("Mitosis notes")], children: [] }] }]
@@ -156,6 +158,59 @@ describe("GET /api/search", () => {
     it("accepts ids made of letters, digits, hyphens and underscores up to 64 characters", async () => {
       expect((await get(`?q=x&projectId=${"p".repeat(64)}`)).status).toBe(200);
       expect((await get("?q=x&projectId=clx9_a-Z0")).status).toBe(200);
+    });
+  });
+
+  describe("mode (progressive search)", () => {
+    const semanticHit = { id: "n2", kind: "note", title: "Cells", icon: null, blockId: "c1", chunkText: "cell division", score: 0.7, projectId: null, updatedAt };
+
+    it("omitted or all keeps the combined answer for older apps, semantic matches included", async () => {
+      mocks.semanticSearch.mockResolvedValue({ hits: [semanticHit], hasMoreBackfill: false });
+      for (const query of ["?q=mitosis", "?q=mitosis&mode=all"]) {
+        const body = await (await get(query)).json();
+        expect(body.notes.map((note: { id: string }) => note.id)).toEqual(["n1", "n2"]);
+        expect(body.chats).toHaveLength(1);
+      }
+      expect(mocks.semanticSearch).toHaveBeenCalledTimes(2);
+    });
+
+    it("keyword returns keyword notes and chats at once without calling the embedding API", async () => {
+      const response = await get("?q=mitosis&mode=keyword");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      const body = await response.json();
+      expect(body.notes.map((note: { id: string }) => note.id)).toEqual(["n1"]);
+      expect(body.chats).toHaveLength(1);
+      expect(mocks.semanticSearch).not.toHaveBeenCalled();
+    });
+
+    it("semantic returns only semantic notes, with the page kind and project filters, and no chats", async () => {
+      mocks.semanticSearch.mockResolvedValue({ hits: [semanticHit], hasMoreBackfill: false });
+      const response = await get("?q=mitosis&mode=semantic&kind=note&projectId=cproj123");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.json()).toEqual({
+        query: "mitosis",
+        notes: [{ kind: "note", id: "n2", pageKind: "note", title: "Cells", icon: null, snippet: "cell division", blockId: "c1", projectId: null, updatedAt: updatedAt.toISOString() }],
+        chats: [],
+      });
+      expect(mocks.queryRaw).not.toHaveBeenCalled();
+      expect(mocks.semanticSearch).toHaveBeenCalledWith("mine", "mitosis", expect.objectContaining({ kind: "note", projectId: "cproj123", minSimilarity: 0.34, limit: 15 }));
+    });
+
+    it("semantic with scope=chats does nothing", async () => {
+      expect(await (await get("?q=mitosis&mode=semantic&scope=chats")).json()).toEqual({ query: "mitosis", notes: [], chats: [] });
+      expect(mocks.semanticSearch).not.toHaveBeenCalled();
+      expect(mocks.queryRaw).not.toHaveBeenCalled();
+    });
+
+    it.each([["?q=x&mode=fast"], ["?q=x&mode="], ["?q=x&mode=KEYWORD"]])("rejects an unknown mode: %s", async (query) => {
+      const response = await get(query);
+      expect(response.status).toBe(400);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.json()).toEqual({ error: expect.any(String) });
+      expect(mocks.queryRaw).not.toHaveBeenCalled();
+      expect(mocks.semanticSearch).not.toHaveBeenCalled();
     });
   });
 
