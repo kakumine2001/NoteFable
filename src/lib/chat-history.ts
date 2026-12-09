@@ -12,6 +12,8 @@ import { blankReplyNote, previousReplyNote, withNotes, type ProposalFact } from 
 const MAX_HISTORY_ATTACHMENT_TEXT_CHARS = 120_000;
 const MAX_HISTORY_IMAGE_FILES = 3;
 const MAX_HISTORY_IMAGE_BYTES = 15 * 1024 * 1024;
+// 履歴の画像をストレージから並行して読む最大数（元画像は 1 枚最大 20 MiB なので、メモリに抱える量もこれで抑える）。
+const HISTORY_IMAGE_READ_AHEAD = 4;
 
 type HistoryAttachment = {
   filename: string;
@@ -157,6 +159,45 @@ export async function buildHistoryInput(
     if (replay.kind === "refused" && asked && asked.role !== "ASSISTANT") refusedRequests.add(asked.id);
   });
 
+  // 今の残りの容量に入るか（枚数を除く）。残りは減る一方なので、今入らない画像はこの先も入らない。
+  const fitsImageBudget = (attachment: HistoryAttachment) =>
+    optimizeClaudeImages
+      ? remainingImageBytes >= 1024 && attachment.size <= MAX_UPLOAD_FILE_BYTES
+      : attachment.size <= remainingImageBytes && attachment.size <= maxImageBytes;
+  // 履歴の画像は、下のループと同じ順（新しい発言から、発言の中は添付の順）で、送る候補になりうるものを並べておく。
+  const isImageCandidate = (attachment: HistoryAttachment) =>
+    supportsImageInput && Boolean(attachment.imageStoragePath) && isSupportedImageMimeType(attachment.mimeType);
+  const imageCandidates = newestFirstMessages.flatMap((message) =>
+    message.role === "ASSISTANT" || refusedRequests.has(message.id) ? [] : message.attachments.filter(isImageCandidate),
+  );
+  // 下のループで次に出会う候補の番号（imageCandidates と同じ順に数える）。
+  let nextCandidate = 0;
+  // ストレージからの読み込みは、残りの枚数ぶん（最大 HISTORY_IMAGE_READ_AHEAD 枚）先まで並行して始める。
+  // 縮小・採否・予算の計算は、これまでどおり 1 枚ずつ順番に行う（縮小の目標は前の画像の大きさで決まるため）。
+  // 読めなかった画像は null（これまでどおり飛ばす）。使い終わった読み込みは手放す。
+  const readLimit = optimizeClaudeImages ? MAX_UPLOAD_FILE_BYTES : undefined;
+  const reads = new Map<number, Promise<Buffer | null>>();
+  const readCandidate = (index: number) => {
+    let pending = reads.get(index);
+    if (!pending) {
+      pending = readStoredImage(imageCandidates[index].imageStoragePath!, readLimit).then((buffer) => buffer, () => null);
+      reads.set(index, pending);
+    }
+    return pending;
+  };
+  const readAheadFrom = (index: number) => {
+    const window = Math.min(remainingImageFiles, HISTORY_IMAGE_READ_AHEAD);
+    // 縮小しないときは元の大きさがそのまま予算を使うので、先に読む分も残りの予算から差し引き、入らない画像は読まない。
+    let projectedBytes = remainingImageBytes;
+    for (let next = index, started = 0; next < imageCandidates.length && started < window; next++) {
+      const candidate = imageCandidates[next];
+      if (optimizeClaudeImages ? !fitsImageBudget(candidate) : candidate.size > projectedBytes || candidate.size > maxImageBytes) continue;
+      if (!optimizeClaudeImages) projectedBytes -= candidate.size;
+      void readCandidate(next);
+      started += 1;
+    }
+  };
+
   for (const message of newestFirstMessages) {
     if (message.role === "ASSISTANT") continue;
     const role = "user";
@@ -182,17 +223,17 @@ export async function buildHistoryInput(
         });
       }
 
-      if (
-        remainingImageFiles <= 0 ||
-        !attachment.imageStoragePath ||
-        !isSupportedImageMimeType(attachment.mimeType) ||
-        (optimizeClaudeImages ? remainingImageBytes < 1024 || attachment.size > MAX_UPLOAD_FILE_BYTES : attachment.size > remainingImageBytes || attachment.size > maxImageBytes)
-      ) {
+      const index = isImageCandidate(attachment) ? nextCandidate++ : undefined;
+      if (index === undefined || remainingImageFiles <= 0 || !fitsImageBudget(attachment)) {
+        if (index !== undefined) reads.delete(index);
         continue;
       }
 
       try {
-        const original = await readStoredImage(attachment.imageStoragePath, optimizeClaudeImages ? MAX_UPLOAD_FILE_BYTES : undefined);
+        readAheadFrom(index);
+        const original = await readCandidate(index);
+        reads.delete(index);
+        if (!original) continue;
         const prepared = optimizeClaudeImages
           ? await prepareClaudeImage(original, attachment.mimeType, Math.min(maxImageBytes, Math.floor(remainingImageBytes / remainingImageFiles)))
           : { buffer: original, mimeType: attachment.mimeType };
