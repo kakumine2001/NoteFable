@@ -321,6 +321,7 @@ describe("note-document runtime module dependency graph", () => {
       "lib/note-share-server.ts",
       "lib/whiteboard/embed-id.ts",
       "lib/whiteboard/frames.ts",
+      "lib/whiteboard/preview-cache.ts",
       "lib/whiteboard/render-frame.ts",
       "lib/whiteboard/scene.ts",
       "lib/slides/whiteboard-embed.tsx",
@@ -337,6 +338,54 @@ describe("note-document runtime module dependency graph", () => {
     for (const rel of entries) {
       const cycle = findRuntimeCycleFrom(path.join(srcRoot, rel), sharedImportCache, visited);
       expect(cycle?.map((p) => path.relative(srcRoot, p)), `runtime cycle from ${rel}`).toBeUndefined();
+    }
+  }, 15_000);
+
+  // 共有の白板キャッシュ（preview-cache.ts）はノートのエディターが静的に読む。Excalidraw を読む描画モジュールや
+  // サムネイル・ピッカーを静的に引き込むと、/app や /note-embed の最初のバンドルに Excalidraw が入ってしまう。
+  it("keeps Excalidraw out of the static imports of the note whiteboard block and the shared preview cache", () => {
+    const staticExcalidrawImports = (filePath: string): string[] => {
+      const source = fs.readFileSync(filePath, "utf8");
+      const kind = filePath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+      const ast = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, false, kind);
+      const found: string[] = [];
+      for (const stmt of ast.statements) {
+        if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+        if (!stmt.moduleSpecifier.text.startsWith("@excalidraw/")) continue;
+        const clause = stmt.importClause;
+        const bindings = clause?.namedBindings;
+        const runtime = !clause || (!clause.isTypeOnly && (
+          Boolean(clause.name) || (bindings ? ts.isNamespaceImport(bindings) || bindings.elements.some((el) => !el.isTypeOnly) : false)
+        ));
+        if (runtime) found.push(stmt.moduleSpecifier.text);
+      }
+      return found;
+    };
+
+    const lazyOnly = [
+      "lib/whiteboard/render-frame.ts",
+      "components/whiteboard/whiteboard-thumbnail.tsx",
+      "components/whiteboard/whiteboard-frame-picker.tsx",
+    ].map((rel) => path.normalize(path.join(srcRoot, rel)));
+    // 描画モジュールは Excalidraw を静的に読む（この検査が実際に Excalidraw を見つけられることの確認）。
+    expect(staticExcalidrawImports(lazyOnly[0])).toContain("@excalidraw/excalidraw");
+
+    for (const rel of ["lib/whiteboard/preview-cache.ts", "components/note-whiteboard.tsx", "components/whiteboard/register-slides-embed.tsx"]) {
+      const entry = path.normalize(path.join(srcRoot, rel));
+      const closure = new Set<string>([entry]);
+      const queue = [entry];
+      while (queue.length) {
+        const cur = queue.pop()!;
+        for (const dep of runtimeImportsOf(cur, sharedImportCache)) {
+          if (!closure.has(dep)) {
+            closure.add(dep);
+            queue.push(dep);
+          }
+        }
+      }
+      for (const file of lazyOnly) expect(closure.has(file), `${rel} statically imports ${path.relative(srcRoot, file)}`).toBe(false);
+      const offenders = [...closure].filter((file) => staticExcalidrawImports(file).length > 0).map((file) => path.relative(srcRoot, file));
+      expect(offenders, `${rel} statically reaches Excalidraw`).toEqual([]);
     }
   }, 15_000);
 });
