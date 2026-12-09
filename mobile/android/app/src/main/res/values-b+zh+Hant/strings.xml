@@ -23,6 +23,9 @@
     <string name="model">模型</string>
     <string name="model_and_reasoning">模型與思考</string>
     <string name="reasoning">思考</string>
+    <string name="reasoning_effort">思考深度</string>
+    <string name="reasoning_faster">更快</string>
+    <string name="reasoning_smarter">更深入</string>
     <string name="done">完成</string>
     <string name="reasoning_none">關閉</string>
     <string name="reasoning_minimal">極低</string>

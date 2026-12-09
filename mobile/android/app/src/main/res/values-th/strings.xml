@@ -20,6 +20,9 @@
     <string name="model">โมเดล</string>
     <string name="model_and_reasoning">โมเดลและการคิดวิเคราะห์</string>
     <string name="reasoning">การคิดวิเคราะห์</string>
+    <string name="reasoning_effort">ระดับการคิดวิเคราะห์</string>
+    <string name="reasoning_faster">เร็วขึ้น</string>
+    <string name="reasoning_smarter">ฉลาดและลึกซึ้งขึ้น</string>
     <string name="done">เสร็จสิ้น</string>
     <string name="reasoning_none">ปิด</string>
     <string name="reasoning_minimal">น้อยที่สุด</string>

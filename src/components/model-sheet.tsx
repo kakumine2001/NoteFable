@@ -5,13 +5,13 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { type ReasoningEffort } from "@/lib/models";
 import { useModels } from "@/components/models-provider";
+import { ReasoningSlider } from "@/components/reasoning-slider";
 import { reasoningDescriptions, reasoningLabels } from "@/lib/reasoning-labels";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
 import { useT } from "@/components/i18n-provider";
 
-// スマホ用のモデル・推論強度の選択。小さなピルから開く 2 段の小窓ではなく、画面下から出るシートにして、
-// 行を大きくし、推論強度はドラッグ式のスライダーではなく 1 回押すだけのボタンにする。
+// スマホ用のモデル・推論強度の選択。画面下から出るシートで、上にモデル一覧、下にデスクトップと同じスライダーを置く。
 export function ModelSheetSelect({
   value,
   reasoning,
@@ -25,17 +25,20 @@ export function ModelSheetSelect({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [sliderDragging, setSliderDragging] = useState(false);
   const { options: modelOptions, getModelOption } = useModels();
   const model = getModelOption(value);
   const efforts = model.reasoningEfforts;
-  const current = efforts.includes(reasoning as ReasoningEffort) ? reasoning : model.defaultReasoning;
+  const current = efforts.includes(reasoning as ReasoningEffort)
+    ? (reasoning as ReasoningEffort)
+    : model.defaultReasoning;
 
   function close() {
+    setSliderDragging(false);
     setOpen(false);
   }
   useBackToClose(open, close);
   const { attach, bind } = useSwipeDismiss<HTMLDivElement>({ axis: "y", direction: 1, onDismiss: close, focusOnAttach: true });
-
 
   function openSheet() {
     // 画面キーボードが出ていると、シートがキーボードの上に浮いてしまう。先に閉じる。
@@ -87,24 +90,30 @@ export function ModelSheetSelect({
               </div>
 
               {efforts.length > 1 && (
-                <>
-                  <h2 className="model-sheet-title">{t("Reasoning")}</h2>
-                  <div className="model-sheet-efforts" role="radiogroup" aria-label={t("Reasoning effort")}>
-                    {efforts.map((effort) => (
-                      <button
-                        key={effort}
-                        type="button"
-                        role="radio"
-                        aria-checked={effort === current}
-                        className="model-sheet-effort"
-                        onClick={() => onReasoningChange(effort)}
-                      >
-                        {t(reasoningLabels[effort] ?? effort)}
-                      </button>
-                    ))}
+                <div className="model-sheet-reasoning" data-dragging={sliderDragging}>
+                  <div className="model-sheet-reasoning-head">
+                    <h2 className="model-sheet-title">{t("Reasoning")}</h2>
+                    <span className="model-sheet-reasoning-value">
+                      {t(reasoningLabels[current] ?? current)}
+                    </span>
                   </div>
                   <p className="model-sheet-hint">{t(reasoningDescriptions[current])}</p>
-                </>
+                  <div className="model-sheet-slider-box" dir="ltr">
+                    <ReasoningSlider
+                      provider={model.provider}
+                      efforts={efforts}
+                      value={current}
+                      defaultEffort={model.defaultReasoning}
+                      onChange={onReasoningChange}
+                      variant="sheet"
+                      onDraggingChange={setSliderDragging}
+                    />
+                    <div className="model-sheet-slider-endpoints" aria-hidden="true">
+                      <span>{t("Faster")}</span>
+                      <span>{t("Smarter")}</span>
+                    </div>
+                  </div>
+                </div>
               )}
 
               <button type="button" className="model-sheet-done" onClick={close}>

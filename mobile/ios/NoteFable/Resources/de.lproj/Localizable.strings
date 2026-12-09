@@ -20,6 +20,9 @@
 "model" = "Modell";
 "model_and_reasoning" = "Modell und Denktiefe";
 "reasoning" = "Denktiefe";
+"reasoning_effort" = "Denktiefe";
+"reasoning_faster" = "Schneller";
+"reasoning_smarter" = "Gründlicher";
 "done" = "Fertig";
 "reasoning_none" = "Aus";
 "reasoning_minimal" = "Minimal";

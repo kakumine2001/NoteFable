@@ -20,6 +20,9 @@
 "model" = "Model";
 "model_and_reasoning" = "Model ve akıl yürütme";
 "reasoning" = "Akıl yürütme";
+"reasoning_effort" = "Akıl yürütme düzeyi";
+"reasoning_faster" = "Daha hızlı";
+"reasoning_smarter" = "Daha derin";
 "done" = "Bitti";
 "reasoning_none" = "Yok";
 "reasoning_minimal" = "Minimum";
