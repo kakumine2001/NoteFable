@@ -308,11 +308,11 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const selectionIds = liveSelectionIds.length ? liveSelectionIds : restoredSelectionIds;
   const hasSelection = Boolean(selectionText || selectionIds.length);
   const [open, setOpen] = useState(false);
-  // アプリの編集バーに、パネルが開いている間は出ないよう知らせる（src/lib/note-edit-bridge.ts）。
+  // アプリの編集バーや白板の右側スタイルパネルに、AI パネルが開いている間は重ならないよう知らせる（src/lib/note-edit-bridge.ts）。
   useEffect(() => {
-    setAiPanelOpen(open);
+    setAiPanelOpen(open && !hidden);
     return () => setAiPanelOpen(false);
-  }, [open]);
+  }, [open, hidden]);
   const [messages, setMessages] = useState<Message[]>([]);
   // このノートで始めた会話の一覧（新しい順）と、いま開いている会話。会話はサーバーに保存され、Chats の一覧にも出る。
   const [chats, setChats] = useState<NoteChat[] | null>(null);

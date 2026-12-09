@@ -4,13 +4,14 @@ import {
   Circle, Diamond, Ellipsis, Eraser, FileDown, FileUp, Frame, Grid3x3, Hand, Highlighter, ImagePlus, Lasso, LocateFixed, Magnet, Map as MapIcon,
   Maximize, Minus, MousePointer2, MoveUpRight, Pen, Redo2, Sigma, Square, StickyNote, Type, Undo2, Upload, Wand2, ZoomIn, ZoomOut, Link2, PenTool, Palette, LockOpen,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AnswerMenu } from "@/components/answer-actions";
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { msg } from "@/lib/i18n/translate";
+import { AI_PANEL_EVENT, isAiPanelOpen } from "@/lib/note-edit-bridge";
 import type { WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
 import type { PageCardPreview } from "@/lib/whiteboard/links";
 import { WhiteboardStylePanel, type WhiteboardMindmapPanel, type WhiteboardStyle } from "@/components/whiteboard/whiteboard-style-panel";
@@ -123,9 +124,15 @@ export type WhiteboardChromeProps = {
   minimap?: ReactNode;
 };
 
+function subscribeAiPanel(onStoreChange: () => void) {
+  window.addEventListener(AI_PANEL_EVENT, onStoreChange);
+  return () => window.removeEventListener(AI_PANEL_EVENT, onStoreChange);
+}
+
 export function WhiteboardChrome(props: WhiteboardChromeProps) {
   const { ui, editable, compact } = props;
   const t = useT();
+  const aiPanelOpen = useSyncExternalStore(subscribeAiPanel, isAiPanelOpen, () => false);
   // 描く道具を選んだまま同じボタンをもう一度押すと、見た目のパネルを畳む（もう一度で戻す）。道具を替えたら元に戻す。
   const activeTool = activeToolOf(ui, props.drawMode);
   const [panelHiddenFor, setPanelHiddenFor] = useState<WhiteboardTool | null>(null);
@@ -137,9 +144,11 @@ export function WhiteboardChrome(props: WhiteboardChromeProps) {
     }
     props.onSelectTool(tool);
   };
+  // 広い画面では右側に AI パネルが出るため、開いている間は右側のスタイルパネルを一時的に隠して重なりを防ぐ。
+  const hideSidePanel = !compact && aiPanelOpen;
   const toolPanel = isDrawingTool(ui.tool) && !(panelHiddenFor && panelHiddenFor === activeTool);
-  const showEditablePanel = editable && (ui.selectedCount > 0 || toolPanel) && !ui.editingText;
-  const reportOnlyImageId = !showEditablePanel && !ui.editingText
+  const showEditablePanel = !hideSidePanel && editable && (ui.selectedCount > 0 || toolPanel) && !ui.editingText;
+  const reportOnlyImageId = !hideSidePanel && !showEditablePanel && !ui.editingText
     ? (ui.reportableImageId ?? (!editable ? props.readonlyReportImageId ?? null : null))
     : null;
   return <>
@@ -155,7 +164,7 @@ export function WhiteboardChrome(props: WhiteboardChromeProps) {
     {reportOnlyImageId && props.onReportImage && <WhiteboardStylePanel ui={ui} drawMode={props.drawMode} compact={compact} theme={props.theme}
       actions={props.actions} onLink={props.onLink} onOpenLink={props.onOpenLink}
       reportImageId={reportOnlyImageId} onReportImage={props.onReportImage} reportOnly />}
-    {editable && ui.editingText && <WhiteboardStylePanel ui={ui} drawMode={props.drawMode} compact={compact} theme={props.theme} actions={props.actions} onLink={props.onLink} onOpenLink={props.onOpenLink} textOnly />}
+    {!hideSidePanel && editable && ui.editingText && <WhiteboardStylePanel ui={ui} drawMode={props.drawMode} compact={compact} theme={props.theme} actions={props.actions} onLink={props.onLink} onOpenLink={props.onOpenLink} textOnly />}
     <WhiteboardZoomBar {...props} />
     {props.minimapOpen && props.minimap}
     {editable && ui.lockedTarget && <button type="button" className="whiteboard-unlock" onClick={() => props.onUnlock(ui.lockedTarget!)}>
