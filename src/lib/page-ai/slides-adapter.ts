@@ -260,7 +260,7 @@ export const slidesAdapter: PageAdapter = {
     return [
       "This page is a slide deck, not a note. You can read its theme, sections, slides (with stable slide IDs and layouts), elements (with IDs, roles, rich text, tables and image descriptions) and speaker notes.",
       "To change it, use propose_slides_edit with this noteId and version, targeting slides by their stable slide IDs (never propose_note_edit).",
-      "In your reply to the user, never show slide/element IDs, internal theme/layout/role/shape IDs (use the quoted theme display name and plain words), version numbers, pixel overflow counts, or tool/operation names—refer to slides by their number or title.",
+      "Keep the IDs, version header, and raw theme/layout/role/shape IDs above internal per your system instructions (only quote the deck's own text).",
     ].join(" ");
   },
 

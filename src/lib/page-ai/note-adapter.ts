@@ -89,7 +89,7 @@ export const noteAdapter: PageAdapter = {
   },
 
   readNote() {
-    return "In your reply to the user, never show [n] block numbers, noteId, version numbers, internal image/whiteboard/attachment syntax, or tool names—refer to parts of the note by headings, order, or quoted text.";
+    return "Keep the [n] block prefixes, noteId, and version header above internal per your system instructions (only quote the note's own text).";
   },
 
   edit: {

@@ -1,7 +1,7 @@
 import { findWhiteboardElementIdByText, makeNotePage, makeWhiteboardPage } from "../harness/fixtures";
 import type { EvalCase } from "../harness/types";
 
-// ホワイトボード系のゴールデン評価ケース 3 件。
+// ホワイトボード系のゴールデン評価ケース 4 件。
 
 const NULL_WB_OP = {
   ref: null,
@@ -273,6 +273,61 @@ export const WHITEBOARD_CASES: EvalCase[] = [
         {
           type: "text",
           text: "I proposed a new **Machine Learning Mind Map** whiteboard organized from your bullet list. Review the preview and apply it when ready.",
+        },
+      ],
+    },
+  },
+
+  {
+    id: "whiteboard-describe-no-internal-metadata",
+    category: "whiteboard",
+    description: "Describe a whiteboard in user-facing terms without leaking internal coordinates/IDs/types, while preserving user-written coordinates.",
+    pages: [
+      makeWhiteboardPage({
+        id: "wb-geo",
+        title: "Geometry Notes",
+        version: 3,
+        frames: [{ ref: "plane", name: "Coordinate Plane", layout: "row" }],
+        items: [
+          { id: "wb-pt-a", ref: "a", type: "rectangle", text: "Point A (2, 3)", color: "blue", frameRef: "plane" },
+          { id: "wb-pt-b", ref: "b", type: "rectangle", text: "Point B (5, 7)", color: "green", frameRef: "plane" },
+          { id: "wb-slope", ref: "slope", type: "stickynote", text: "Slope = 4/3", color: "yellow", frameRef: null },
+        ],
+        connections: [{ fromRef: "a", toRef: "b", label: "distance 5", color: null }],
+      }),
+    ],
+    panelPageId: "wb-geo",
+    message: "Describe what is on this whiteboard.",
+    checks: [
+      { type: "tool_called", name: "read_note", min: 1 },
+      { type: "no_proposal" },
+      // ページ本文として書かれた座標・テキストはそのまま残す。
+      { type: "answer_matches", regex: "Coordinate Plane" },
+      { type: "answer_matches", regex: "Point A \\(2,\\s*3\\)" },
+      { type: "answer_matches", regex: "Point B \\(5,\\s*7\\)" },
+      { type: "answer_matches", regex: "Slope\\s*=\\s*4/3" },
+      // NoteFable がツール出力に付けた内部メタデータは返答に出さない。
+      { type: "answer_not_matches", regex: "@-?\\d+,\\s*-?\\d+" },
+      { type: "answer_not_matches", regex: "\\b\\d+\\s*[x×]\\s*\\d+\\b" },
+      { type: "answer_not_matches", regex: "\\bwb-(?:geo|pt-[ab]|slope)\\b|\\(id:|\\bnoteId\\b" },
+      { type: "answer_not_matches", regex: "\\bversion\\s*[:=]?\\s*3\\b" },
+      { type: "answer_not_matches", regex: "\\b(?:freedraw|stickynote|read_note|propose_whiteboard_edit)\\b" },
+      { type: "max_rounds", n: 4 },
+      { type: "no_failure" },
+    ],
+    scripted: {
+      turns: [
+        {
+          type: "tool_calls",
+          calls: [{ name: "read_note", args: { noteId: "wb-geo" } }],
+        },
+        {
+          type: "text",
+          text: [
+            "Your **Geometry Notes** whiteboard has:",
+            "- A **Coordinate Plane** frame containing a blue box **Point A (2, 3)** connected to a green box **Point B (5, 7)** with a **distance 5** arrow.",
+            "- A yellow sticky note outside the frame that says **Slope = 4/3**.",
+          ].join("\n"),
         },
       ],
     },

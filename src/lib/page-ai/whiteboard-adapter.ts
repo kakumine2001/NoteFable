@@ -198,7 +198,7 @@ export const whiteboardAdapter: PageAdapter = {
       "Mind maps are indented outlines (\"mind map\" is the central topic, \"topic\" the others); change them with add_mindmap_child, add_mindmap_sibling and move_mindmap_node.",
       "Freehand pen strokes are counted per frame or area; call read_note with the ID that line names in ids to list them.",
       "To change the whiteboard, use propose_whiteboard_edit with this noteId and version (never propose_note_edit).",
-      "In your reply to the user, never show canvas coordinates, numeric positions, or pixel sizes (such as @x,y, (x, y), or WxH), element/frame/group IDs, version numbers, raw element type names (like freedraw or stickynote), or tool/operation names—describe items naturally using their text, frame names, colors, rough relative position/size, and everyday words in the user's language.",
+      "Keep the @x,y WxH tags, IDs, version header, and raw type names above internal per your system instructions (only quote the board's own text).",
     ].join(" ");
   },
 
