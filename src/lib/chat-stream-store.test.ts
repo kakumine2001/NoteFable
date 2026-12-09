@@ -9,7 +9,6 @@ import {
 } from "./chat-stream-store";
 import type { Message } from "@/types/chat";
 
-const user: Message = { id: "u1", role: "USER", content: "Hi" };
 const assistant: Message = { id: "a1", role: "ASSISTANT", content: "", model: "m" };
 
 function frame(store: ReturnType<typeof createChatStreamStore>, sessionKey: string, messageId: string, chunk: string, elapsedMs = 100) {
@@ -83,20 +82,6 @@ describe("createChatStreamStore", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
-  it("merges live replies into the session's messages and returns the same array when there is nothing to merge", () => {
-    const store = createChatStreamStore();
-    const messages = [user, assistant];
-    expect(store.merge("s1", messages)).toBe(messages);
-    frame(store, "s1", "a1", "Answer", 700);
-    const merged = store.merge("s1", messages);
-    expect(merged).not.toBe(messages);
-    expect(merged[0]).toBe(user);
-    expect(merged[1]).toEqual({ ...assistant, content: "Answer", activity: undefined, thinkingMs: 700 });
-    expect(messages[1]).toBe(assistant);
-    // ほかの会話の一覧には重ねない。
-    expect(store.merge("s2", messages)).toBe(messages);
-  });
-
   it("commits by removing the entry and notifying the subscriber", () => {
     const store = createChatStreamStore();
     frame(store, "s1", "a1", "Answer");
@@ -107,8 +92,7 @@ describe("createChatStreamStore", () => {
     expect(store.remove("s1", "a1")?.content).toBe("Answer");
     expect(listener).toHaveBeenCalledTimes(1);
     expect(store.find("a1")).toBeUndefined();
-    expect(store.hasSession("s1")).toBe(false);
-    expect(store.merge("s1", [assistant])).toEqual([assistant]);
+    expect(store.get("s1", "a1")).toBeUndefined();
     expect(store.remove("s1", "a1")).toBeUndefined();
   });
 
@@ -120,7 +104,6 @@ describe("createChatStreamStore", () => {
     store.subscribe("a1", listener);
     store.migrate("__new__", "session-1");
     expect(store.get("__new__", "a1")).toBeUndefined();
-    expect(store.hasSession("__new__")).toBe(false);
     expect(store.get("session-1", "a1")).toBe(before);
     expect(store.find("a1")).toBe(before);
     expect(listener).not.toHaveBeenCalled();
@@ -132,19 +115,22 @@ describe("createChatStreamStore", () => {
     // 何も無い会話・同じキーへの移動は何もしない。
     store.migrate("missing", "session-2");
     store.migrate("session-1", "session-1");
-    expect(store.hasSession("session-2")).toBe(false);
+    expect(store.get("session-2", "a1")).toBeUndefined();
+    expect(store.find("a1")).toBeUndefined();
   });
 
   it("keeps background sessions independent", () => {
     const store = createChatStreamStore();
     frame(store, "s1", "a1", "first");
     frame(store, "s2", "b1", "second");
-    expect(store.hasSession("s1")).toBe(true);
-    expect(store.hasSession("s2")).toBe(true);
-    store.remove("s1", "a1");
-    expect(store.hasSession("s1")).toBe(false);
+    expect(store.get("s1", "a1")?.content).toBe("first");
     expect(store.get("s2", "b1")?.content).toBe("second");
-    expect(store.merge("s2", [{ ...assistant, id: "b1" }])[0].content).toBe("second");
+    // 会話のキーが違えば読めない。
+    expect(store.get("s1", "b1")).toBeUndefined();
+    store.remove("s1", "a1");
+    expect(store.find("a1")).toBeUndefined();
+    expect(store.get("s2", "b1")?.content).toBe("second");
+    expect(store.find("b1")?.content).toBe("second");
   });
 
   it("moves an entry when the same message is updated under another session key", () => {
@@ -152,8 +138,8 @@ describe("createChatStreamStore", () => {
     frame(store, "s1", "a1", "x");
     store.update("s2", "a1", (current) => current ?? { content: "fresh", activity: undefined, thinkingMs: undefined });
     expect(store.get("s1", "a1")).toBeUndefined();
-    expect(store.hasSession("s1")).toBe(false);
     expect(store.get("s2", "a1")?.content).toBe("fresh");
+    expect(store.find("a1")?.content).toBe("fresh");
   });
 
   it("drops listener sets when the last subscriber leaves", () => {

@@ -242,6 +242,24 @@ describe("splitMarkdownBlocks", () => {
     expect(otherMode.blocks).toEqual(withBlankLinesMoved(["$$\n\n$$\n\n", "c"]));
   });
 
+  it("does not reuse a boundary when text after it changed (switching between note revisions)", () => {
+    // 前の切れ目より後ろが書き換わると、その切れ目を決めた行（段落の続き・表の行・リストの項目）も変わりうる。
+    const cases: [string, string][] = [
+      ["X\n\nY\n\nZ\n\nW", "X\n\nY\nmore\n\nZ"],
+      ["X\n\n| h |\n|---|\n\nP\n\nQ", "X\n\n| h |\n|---|\n| 1 |\n\nQ"],
+      ["X\n\n- a\n\nP\n\nQ", "X\n\n- a\n- b\n\nQ"],
+      ["X\n\nY\n\nZ\n\nW", "X\n\nY"],
+    ];
+    for (const [before, after] of cases) {
+      const changed = splitMarkdownBlocks(after, { previous: splitMarkdownBlocks(before) });
+      expect(changed).toEqual(splitMarkdownBlocks(after));
+      expectSameRender(after, false);
+    }
+    const split = createMarkdownBlockSplitter();
+    split("X\n\nY\n\nZ\n\nW", false);
+    expect(split("X\n\nY\nmore\n\nZ", false).blocks).toEqual(splitMarkdownBlocks("X\n\nY\nmore\n\nZ").blocks);
+  });
+
   it("keeps earlier block strings when the last block grows", () => {
     const split = createMarkdownBlockSplitter();
     const first = split("Para one.\n\nPara two", false);

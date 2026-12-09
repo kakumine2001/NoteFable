@@ -478,6 +478,12 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     () => (liveReplyId ? liveReplyHasOutput(chatStream.store.find(liveReplyId)) : false),
     () => false,
   );
+  // 回答の本文が届き始めたか。届いた後は待機の秒数を出さない（考えていた時間を出す）ので、秒数の更新を止める。
+  const liveReplyWriting = useSyncExternalStore(
+    subscribeLiveOutput,
+    () => (liveReplyId ? Boolean(chatStream.store.find(liveReplyId)?.content) : false),
+    () => false,
+  );
   const phone = useMediaQuery("(max-width: 639px)");
   const close = () => setOpen(false);
 
@@ -645,11 +651,11 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   }, [noteId, hidden]);
 
   useEffect(() => {
-    if (!streaming) return;
+    if (!streaming || liveReplyWriting) return;
     const started = Date.now();
     const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500);
     return () => window.clearInterval(timer);
-  }, [streaming]);
+  }, [streaming, liveReplyWriting]);
 
   async function loadChats() {
     const patchMark = chatsPatchRef.current;

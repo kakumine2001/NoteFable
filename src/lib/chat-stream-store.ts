@@ -27,10 +27,6 @@ export type ChatStreamStore = {
   remove(sessionKey: string, messageId: string): LiveReply | undefined;
   // 会話のキーが変わったとき（新しいチャットの会話 ID が決まった）、その会話の分をすべて新しいキーへ移す。
   migrate(fromKey: string, toKey: string): void;
-  // その会話に生成中の分があるか。
-  hasSession(sessionKey: string): boolean;
-  // 発言の一覧に、その会話の届いた分を重ねたもの。重ねるものが無ければ同じ配列を返す。元の配列と発言は変えない。
-  merge(sessionKey: string, messages: Message[]): Message[];
   // 発言の ID ごとの購読。その発言の値が変わったときだけ呼ばれる。
   subscribe(messageId: string, listener: () => void): () => void;
 };
@@ -126,21 +122,6 @@ export function createChatStreamStore(): ChatStreamStore {
         owners.set(messageId, toKey);
       }
       // 発言の ID で読む側の値は変わらないので、知らせない（描き直さない）。
-    },
-    hasSession(sessionKey) {
-      return (sessions.get(sessionKey)?.size ?? 0) > 0;
-    },
-    merge(sessionKey, messages) {
-      const entries = sessions.get(sessionKey);
-      if (!entries?.size) return messages;
-      let changed = false;
-      const merged = messages.map((message) => {
-        const live = entries.get(message.id);
-        if (!live) return message;
-        changed = true;
-        return withLiveReply(message, live);
-      });
-      return changed ? merged : messages;
     },
     subscribe(messageId, listener) {
       let set = listeners.get(messageId);

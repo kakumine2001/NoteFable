@@ -144,27 +144,26 @@ function single(text: string, math: boolean): MarkdownBlockSplit {
   return { text, math, blocks: [text], starts: [0] };
 }
 
-// Markdown をブロックに分ける。previous（同じ math で前に分けた結果）があり、text がその続きなら、最後から 2 つ目のブロックから読み直す。
+// Markdown をブロックに分ける。previous（同じ math で前に分けた結果）があり、text がその後ろに書き足しただけのものなら、最後から 2 つ目のブロックから読み直す。
 // 最後のブロックの前で切るかどうかは、その最初の行（書きかけかもしれない。「10」の後に「.」が届くとリストの項目になる）で決めたので、
 // そこから読み直す。それより前の切れ目は、書き終わった行だけで決めたので変わらない。
+// 書き足しでない（途中が変わった・短くなった）ときは、切れ目を決めた行も変わりうるので最初から分け直す。
 export function splitMarkdownBlocks(text: string, options: { math?: boolean; previous?: MarkdownBlockSplit | null } = {}): MarkdownBlockSplit {
   const math = options.math === true;
   // \r の改行（CRLF）は行の数え方が変わるので、分けない。
   if (text.includes("\r")) return single(text, math);
   const previous = options.previous;
   const resumeIndex = previous ? previous.starts.length - 2 : -1;
-  if (previous && previous.math === math && resumeIndex >= 1) {
+  if (previous && previous.math === math && resumeIndex >= 1 && text.startsWith(previous.text)) {
     const resumeAt = previous.starts[resumeIndex];
-    if (text.length >= resumeAt && text.slice(0, resumeAt) === previous.text.slice(0, resumeAt)) {
-      const tail = scanBlocks(text, resumeAt, math);
-      if (!tail) return single(text, math);
-      return {
-        text,
-        math,
-        blocks: [...previous.blocks.slice(0, resumeIndex), ...toBlocks(text, tail)],
-        starts: [...previous.starts.slice(0, resumeIndex), ...tail],
-      };
-    }
+    const tail = scanBlocks(text, resumeAt, math);
+    if (!tail) return single(text, math);
+    return {
+      text,
+      math,
+      blocks: [...previous.blocks.slice(0, resumeIndex), ...toBlocks(text, tail)],
+      starts: [...previous.starts.slice(0, resumeIndex), ...tail],
+    };
   }
   const starts = scanBlocks(text, 0, math);
   if (!starts) return single(text, math);
