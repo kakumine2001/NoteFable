@@ -170,6 +170,43 @@ class PersistentCacheTest {
     }
 
     @Test
+    fun `wipe hooks run on the spot before the wipe, and not for the same account or an identity change`() = runBlocking {
+        val cache = cache()
+        // 钩子在清之前调：那一刻旧的命名空间还在原处（之后才移走）。
+        val seen = mutableListOf<List<String>>()
+        cache.addWipeHook { seen += namespaces().map { it.name } }
+        // 抛出来的错不拦住清。
+        cache.addWipeHook { error("hook failed") }
+        cache.verifyAccount(PersistentCache.accountTag("me@example.com"), cache.token())
+        cache.store(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, list("s1"), sessions, cache.token())
+        cache.awaitWrites()
+        val before = namespaces().single().name
+
+        assertFalse(cache.verifyAccount(PersistentCache.accountTag("me@example.com"), cache.token()))
+        cache.removeAll()
+        assertTrue(seen.isEmpty())
+
+        cache.verifyAccount(PersistentCache.accountTag("me@example.com"), cache.token())
+        cache.store(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, list("s2"), sessions, cache.token())
+        cache.awaitWrites()
+        val current = namespaces().single().name
+        assertNotEquals(before, current)
+
+        assertTrue(cache.verifyAccount(PersistentCache.accountTag("other@example.com"), cache.token()))
+        assertEquals(listOf(listOf(current)), seen)
+        assertNotEquals(current, namespaces().single().name)
+        assertNull(cache.read(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, sessions))
+
+        // 写入时发现存着的是别的指纹的（不该出现）：也先调钩子。
+        cache.store(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, list("s3"), sessions, cache.token())
+        cache.awaitWrites()
+        identity = IdentitySnapshot(epoch = 0, fingerprint = "fp-b")
+        cache.store(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, list("s4"), sessions, cache.token())
+        cache.awaitWrites()
+        assertEquals(2, seen.size)
+    }
+
+    @Test
     fun `an account check from before an identity change is ignored`() = runBlocking {
         val cache = cache()
         cache.verifyAccount(PersistentCache.accountTag("a@example.com"), cache.token())

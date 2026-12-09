@@ -393,6 +393,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         identityTick++
         // 上一个身份存下的列表和聊天历史不再给出（在各个 ViewModel 重新读之前清，之后拿的凭证才属于新身份）。
         app.dataCache.removeAll()
+        // 图片也一样：磁盘和内存里上一个身份的图片都清掉，还在路上的请求回来后写不进新身份的缓存。
+        app.imageCaches.clear()
         noteEmbedHost.destroy()
         viewModel.onIdentityChanged()
         notesViewModel.onIdentityChanged()
