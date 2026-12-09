@@ -975,7 +975,10 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     if (!willCapture) setUploadProgress(null);
     if (!prepared.ok) {
       setUploadProgress(null);
-      if (prepared.reason === "failed") setError(msg("Attachment upload failed. Please try again."));
+      // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない。
+      if (prepared.reason === "failed" && !failedStorageLimit(sentIdList.map((id) => uploads.get(id)))) {
+        setError(msg("Attachment upload failed. Please try again."));
+      }
       setActiveTurnAssistantId(null);
       flashOutcome("error");
       if (continued) notePanelTurns.delete(continued);

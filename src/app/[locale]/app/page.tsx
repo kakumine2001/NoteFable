@@ -2219,8 +2219,11 @@ export default function Home() {
       const prepared = await uploads.prepareSend(submittedIdList);
       if (!prepared.ok) {
         // 待つ間に失敗した・外された添付があった。本文と残りの添付は入力欄にある。
+        // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない（Android / iOS と同じ）。
         if (prepared.reason === "failed" && navigationIntent === sessionNavigationIntentRef.current) {
-          setSendError(msg("Attachment upload failed. Please try again."));
+          if (!failedStorageLimit(submittedIdList.map((id) => uploads.get(id)))) {
+            setSendError(msg("Attachment upload failed. Please try again."));
+          }
           flashCharacterOutcome(requestSessionKey, "error");
         }
         submittingSessionKeysRef.current.delete(initialRequestSessionKey);
