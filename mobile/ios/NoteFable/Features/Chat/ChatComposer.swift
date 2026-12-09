@@ -16,13 +16,14 @@ struct ChatComposer: View {
     let onModelClick: () -> Void
     /// 「＋」菜单里要弹出选择器或窗口的项在动作前调用（收起键盘）。
     let onWillPresent: () -> Void
-    let onPickFiles: () -> Void
+    let onPickSource: (ChatAttachmentPickerSource) -> Void
     let onAttachPages: () -> Void
+    @Binding var recentPhotosOpen: Bool
+    let recentPhotosLoader: RecentPhotosLoader
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nfChromePath) private var chromePath
-    @Environment(\.layoutDirection) private var layoutDirection
     @State private var focused = false
     @State private var columnMaxWidth: CGFloat = 760
 
@@ -30,10 +31,31 @@ struct ChatComposer: View {
         let state = app.chat.state
         // 发送前重传快过期的附件时发出的内容已定：文字、引用、笔记不能再改（附件随时可以点掉，会取消这次发送）。
         let uploading = state.upload != nil
+        let trayAnimation = NFMotion.unlessReduced(NFMotion.spring(0.32), reduceMotion)
         VStack(alignment: .leading, spacing: 0) {
             limitPrompt(state)
+            if recentPhotosOpen, !uploading {
+                ChatRecentPhotosTray(
+                    loader: recentPhotosLoader,
+                    onSelectAsset: { asset in
+                        withAnimation(trayAnimation) { recentPhotosOpen = false }
+                        app.chat.importFiles { await ChatAttachmentFiles.loadAsset(asset) }
+                    },
+                    onOpenPhotoLibrary: {
+                        withAnimation(trayAnimation) { recentPhotosOpen = false }
+                        onWillPresent()
+                        onPickSource(.photos)
+                    },
+                    onDismiss: {
+                        withAnimation(trayAnimation) { recentPhotosOpen = false }
+                    }
+                )
+                .padding(.bottom, 8)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
             composerCard(state, uploading: uploading)
         }
+        .animation(trayAnimation, value: recentPhotosOpen)
         .frame(maxWidth: columnMaxWidth)
         .padding(.horizontal, 10.4)
         .padding(.top, 8)
@@ -45,6 +67,11 @@ struct ChatComposer: View {
             return width >= 1440 ? min(880, max(800, width * 0.48)) : 760
         } action: { maxWidth in
             columnMaxWidth = maxWidth
+        }
+        .onChange(of: uploading) { _, nowUploading in
+            if nowUploading && recentPhotosOpen {
+                recentPhotosOpen = false
+            }
         }
     }
 
@@ -87,26 +114,6 @@ struct ChatComposer: View {
                 }
             }
         }
-        // 「＋」的系统菜单叠在占位上、放在 GlassEffectContainer 外面：容器里的 Menu 收起时会闪（FORUM 826863）。
-        // 上传附件期间不能再加；外观不变（Android 同样）。
-        // 量位置的这一层固定从左到右：从右到左的界面里锚点和 `.position` 的横坐标方向不一致，「＋」会跑到另一边。
-        .overlayPreferenceValue(ChatAttachAnchorKey.self) { anchor in
-            GeometryReader { proxy in
-                if let anchor {
-                    let rect = proxy[anchor]
-                    ChatAttachMenu(
-                        enabled: !uploading,
-                        onWillPresent: onWillPresent,
-                        onPickFiles: onPickFiles,
-                        onAttachPages: onAttachPages
-                    )
-                    .environment(\.layoutDirection, layoutDirection)
-                    .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
-                }
-            }
-            .environment(\.layoutDirection, .leftToRight)
-        }
     }
 
     /// 存储空间不够（网页 StorageLimitPrompt）优先：总要说明原因；未登录时给登录入口。
@@ -146,6 +153,9 @@ struct ChatComposer: View {
                 onTextChange: { text in app.chat.updateDraft(text) },
                 onFocusChange: { value in
                     focused = value
+                    if value && recentPhotosOpen {
+                        recentPhotosOpen = false
+                    }
                     onFocusChange(value)
                 },
                 // 粘贴的图片或文件先拷进缓存再走附件的校验；拷贝期间不能发送（ChatViewModel.importFiles）。
@@ -154,10 +164,18 @@ struct ChatComposer: View {
                 }
             )
             HStack(spacing: 0) {
-                // 「＋」的位置：菜单本身画在玻璃容器外面（见 composerCard），这里只占位并报出位置。
-                Color.clear
-                    .frame(width: 40, height: 40)
-                    .anchorPreference(key: ChatAttachAnchorKey.self, value: .bounds) { $0 }
+                ChatAttachButton(
+                    enabled: !uploading,
+                    recentPhotosOpen: $recentPhotosOpen,
+                    onWillPresent: onWillPresent,
+                    onPickSource: onPickSource,
+                    onAttachPages: onAttachPages,
+                    onToggleRecentPhotos: {
+                        let next = !recentPhotosOpen
+                        if next { onWillPresent() }
+                        recentPhotosOpen = next
+                    }
+                )
                 if let model = state.selectedModel {
                     ChatModelPill(
                         label: model.label,
@@ -183,15 +201,6 @@ struct ChatComposer: View {
                 }
             }
         }
-    }
-}
-
-/// 输入卡里「＋」占位的位置。
-private struct ChatAttachAnchorKey: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
-
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
     }
 }
 

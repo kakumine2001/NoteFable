@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "拍摄照片或视频，用于添加到消息或页面中。";
 "NSMicrophoneUsageDescription" = "为添加到页面的视频录制声音。";
 "NSPhotoLibraryAddUsageDescription" = "将生成的图片保存到你的照片图库。";
+"NSPhotoLibraryUsageDescription" = "显示你最近的照片，以便快速添加到消息中。";

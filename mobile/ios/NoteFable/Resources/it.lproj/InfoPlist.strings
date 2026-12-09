@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "Scatta foto o registra video da allegare ai messaggi o aggiungere alle tue pagine.";
 "NSMicrophoneUsageDescription" = "Registra l’audio dei video che aggiungi alle tue pagine.";
 "NSPhotoLibraryAddUsageDescription" = "Salva le immagini generate nella tua libreria foto.";
+"NSPhotoLibraryUsageDescription" = "Mostra le tue foto recenti per allegarle rapidamente ai messaggi.";

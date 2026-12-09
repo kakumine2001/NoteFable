@@ -11,6 +11,7 @@ import android.util.Base64
 import android.view.inputmethod.InputContentInfo
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -93,6 +94,7 @@ import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.FileBadgeInfo
 import com.kakumine.notefable.data.FileBadgeKind
 import com.kakumine.notefable.data.LocalFile
+import com.kakumine.notefable.data.MAX_UPLOAD_FILES
 import com.kakumine.notefable.data.MAX_UPLOAD_FILE_BYTES
 import com.kakumine.notefable.data.fileBadgeInfo
 import com.kakumine.notefable.data.formatFileMeta
@@ -150,6 +152,30 @@ fun rememberFilePicker(onImport: (suspend () -> List<LocalFile>) -> Unit): () ->
         val chooser = Intent.createChooser(documents, null)
         if (cameras.isNotEmpty()) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, cameras.toTypedArray())
         runCatching { launcher.launch(chooser) }
+    }
+}
+
+/**
+ * 长按「＋」直达的免权限 Android 系统照片选择器（PickMultipleVisualMedia，自动弹出底部最近照片网格，
+ * 无需申请 READ_MEDIA_IMAGES，完全符合 Google Play 照片与视频权限政策）。
+ */
+@Composable
+fun rememberQuickPhotoPicker(onImport: (suspend () -> List<LocalFile>) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_UPLOAD_FILES),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        onImport {
+            withContext(Dispatchers.IO) {
+                uris.mapNotNull { readLocalFile(context, it) }
+            }
+        }
+    }
+    return {
+        runCatching {
+            launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
     }
 }
 

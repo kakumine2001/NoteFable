@@ -100,7 +100,12 @@ describe("iOS .strings files", { timeout: 60_000 }, () => {
   it("localizes every permission prompt of Info.plist in all 17 languages", () => {
     const plist = read("mobile/ios/Support/Info.plist");
     const prompts = new Map([...plist.matchAll(/<key>(NS\w+UsageDescription)<\/key>\s*<string>([^<]+)<\/string>/g)].map((match) => [match[1], match[2]]));
-    expect([...prompts.keys()].sort()).toEqual(["NSCameraUsageDescription", "NSMicrophoneUsageDescription", "NSPhotoLibraryAddUsageDescription"]);
+    expect([...prompts.keys()].sort()).toEqual([
+      "NSCameraUsageDescription",
+      "NSMicrophoneUsageDescription",
+      "NSPhotoLibraryAddUsageDescription",
+      "NSPhotoLibraryUsageDescription",
+    ]);
     expect(Object.keys(INFO_PLIST_STRINGS).sort()).toEqual([...prompts.keys()].sort());
     for (const locale of LOCALES) {
       const strings = parseStringsFile(read(iosInfoPlistStringsPath(locale)), `${IOS_LPROJ[locale]}.lproj/InfoPlist`);

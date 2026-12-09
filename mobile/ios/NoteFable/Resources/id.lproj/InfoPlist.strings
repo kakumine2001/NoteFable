@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "Ambil foto atau video untuk dilampirkan ke pesan atau ditambahkan ke halaman Anda.";
 "NSMicrophoneUsageDescription" = "Rekam suara untuk video yang Anda tambahkan ke halaman Anda.";
 "NSPhotoLibraryAddUsageDescription" = "Simpan gambar yang dibuat ke perpustakaan foto Anda.";
+"NSPhotoLibraryUsageDescription" = "Tampilkan foto terbaru Anda agar dapat dilampirkan dengan cepat ke pesan.";

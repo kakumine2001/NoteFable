@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "ถ่ายรูปหรือวิดีโอเพื่อแนบกับข้อความหรือเพิ่มลงในหน้าของคุณ";
 "NSMicrophoneUsageDescription" = "บันทึกเสียงสำหรับวิดีโอที่คุณเพิ่มลงในหน้าของคุณ";
 "NSPhotoLibraryAddUsageDescription" = "บันทึกรูปภาพที่สร้างขึ้นลงในคลังรูปภาพของคุณ";
+"NSPhotoLibraryUsageDescription" = "แสดงรูปภาพล่าสุดของคุณเพื่อแนบไปกับข้อความได้อย่างรวดเร็ว";

@@ -82,6 +82,10 @@
 	<string>Record sound for the videos you add to your pages.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save generated images to your photo library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Show your recent photos for quick attachment to messages.</string>
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
 	<key>NoteFableBaseURL</key>
 	<string>$(NOTEFABLE_BASE_URL)</string>
 	<key>NoteFableSiteURL</key>

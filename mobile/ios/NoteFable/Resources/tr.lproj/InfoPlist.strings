@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "Mesajlarınıza eklemek veya sayfalarınıza koymak için fotoğraf ya da video çekin.";
 "NSMicrophoneUsageDescription" = "Sayfalarınıza eklediğiniz videoların sesini kaydedin.";
 "NSPhotoLibraryAddUsageDescription" = "Oluşturulan görselleri fotoğraf arşivinize kaydedin.";
+"NSPhotoLibraryUsageDescription" = "Mesajlara hızlıca eklemek için son fotoğraflarınızı gösterir.";

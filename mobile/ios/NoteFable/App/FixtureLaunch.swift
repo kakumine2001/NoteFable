@@ -276,7 +276,7 @@ final class FixtureLaunch {
             ToastCenter.shared.hide()
         }
         let overlayScenes: Set<ScreenshotScene> = [
-            .modelSheet, .emojiPicker, .toast, .settingsPage, .storeModels, .projectKnowledge, .editorInsert, .editorTurnInto,
+            .modelSheet, .chatQuickPhotos, .emojiPicker, .toast, .settingsPage, .storeModels, .projectKnowledge, .editorInsert, .editorTurnInto,
         ]
         if overlayScenes.contains(previous) {
             ScreenshotHooks.dismissOverlays()
@@ -424,6 +424,12 @@ final class FixtureLaunch {
                 app.chat.state.files.count == files.count
                     && app.chat.state.attachedPages.count == 1
                     && !app.chat.state.uploadsPending
+            }
+
+        case .chatQuickPhotos:
+            guard await openKyoto(app: app, router: router, deadline: deadline) else { return false }
+            return await awaitHook(.chatQuickPhotos, deadline: deadline) {
+                kyotoShown(app: app, router: router)
             }
 
         case .chatKeyboard:

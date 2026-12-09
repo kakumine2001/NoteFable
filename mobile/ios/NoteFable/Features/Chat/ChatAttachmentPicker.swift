@@ -1,13 +1,24 @@
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
 // 「添加文件或照片」（Android AttachUi.kt 的 rememberFilePicker、copyPastedImage、readLocalFile）。
-// Android 是一个系统选择器里既能选文件也能拍照；iOS 没有合在一起的选择器，所以先出系统的操作表（和手机 Safari 里
-// 网页的文件选择框一样三项：照片图库、拍照、选取文件），再打开对应的系统界面。
+// iOS 支持两种入口：
+// 1. 点按「＋」弹出的原生液态玻璃菜单顶部一键直达：照片图库、拍照、选取文件（不再多弹一层确认表）；
+// 2. 长按「＋」在输入栏上方弹出最近相册照片快速选择条（PHPhotoLibrary），轻点照片立即附上，点「照片图库」打开完整系统选择器。
 // 选好的东西都先拷进 App 的缓存目录（`Caches/attachments/<UUID>/<文件名>`）：原地址的读取权限是临时的，剪贴板也会变。
 // 拷贝在后台线程做，期间 `ChatViewModel.importFiles` 不让发送。
+
+/// 直接唤起的系统附件来源（照片图库 / 相机 / 文件 App）。
+enum ChatAttachmentPickerSource: Equatable, Identifiable {
+    case photos
+    case camera
+    case files
+
+    var id: Self { self }
+}
 
 // MARK: - 缓存目录里的附件副本
 
@@ -102,6 +113,30 @@ enum ChatAttachmentFiles {
         return files
     }
 
+    /// 从长按「＋」最近照片条点选的一张系统相册资源（支持 iCloud 照片下载与 HEIC 自动转 JPEG）。
+    static func loadAsset(_ asset: PHAsset) async -> [LocalFile] {
+        let data: Data? = await withCheckedContinuation { continuation in
+            let lock = NSLock()
+            var resumed = false
+            let options = PHImageRequestOptions()
+            options.isNetworkAccessAllowed = true
+            options.deliveryMode = .highQualityFormat
+            options.version = .current
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { imageData, _, _, _ in
+                lock.lock()
+                defer { lock.unlock() }
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: imageData)
+            }
+        }
+        guard let data else { return [] }
+        let saved = await Task.detached(priority: .userInitiated) { () -> LocalFile? in
+            savePhoto(data, index: 0)
+        }.value
+        return saved.map { [$0] } ?? []
+    }
+
     /// 文件选择器里选的：拷进缓存，读出文件名、类型和大小。
     static func copyPicked(_ urls: [URL]) async -> [LocalFile] {
         await Task.detached(priority: .userInitiated) { () -> [LocalFile] in
@@ -192,14 +227,14 @@ enum ChatAttachmentFiles {
 // MARK: - 选择器
 
 extension View {
-    /// 「添加文件或照片」的几个系统界面。把 `isChoosing` 设成 true 就先问从哪里选。
-    func chatAttachmentPicker(isChoosing: Binding<Bool>) -> some View {
-        modifier(ChatAttachmentPickerModifier(isChoosing: isChoosing))
+    /// 「添加文件或照片」的几个系统界面：把 `source` 设成 `.photos` / `.camera` / `.files` 直接打开对应的系统选择器。
+    func chatAttachmentPicker(source: Binding<ChatAttachmentPickerSource?>) -> some View {
+        modifier(ChatAttachmentPickerModifier(source: source))
     }
 }
 
 private struct ChatAttachmentPickerModifier: ViewModifier {
-    @Binding var isChoosing: Bool
+    @Binding var source: ChatAttachmentPickerSource?
 
     @Environment(AppEnvironment.self) private var app
     @State private var photosOpen = false
@@ -209,13 +244,19 @@ private struct ChatAttachmentPickerModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog(L("attach_files"), isPresented: $isChoosing, titleVisibility: .hidden) {
-                Button(L("attach_source_photos")) { presentLater { photosOpen = true } }
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button(L("attach_source_camera")) { presentLater { cameraOpen = true } }
+            .onChange(of: source) { _, next in
+                guard let next else { return }
+                source = nil
+                switch next {
+                case .photos:
+                    photosOpen = true
+                case .camera:
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        cameraOpen = true
+                    }
+                case .files:
+                    filesOpen = true
                 }
-                Button(L("attach_source_files")) { presentLater { filesOpen = true } }
-                Button(L("cancel"), role: .cancel) {}
             }
             // 三个系统界面各挂在自己的视图上，互不影响。
             .background {
@@ -253,15 +294,6 @@ private struct ChatAttachmentPickerModifier: ViewModifier {
                 app.chat.importFiles { await ChatAttachmentFiles.loadPhotos(items) }
             }
     }
-
-    /// 操作表收起后再打开下一个界面（两个系统界面不能同时在切换）。
-    private func presentLater(_ present: @escaping () -> Void) {
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            present()
-        }
-    }
-
 }
 
 /// 系统相机（UIImagePickerController）。拍好给出照片，取消给 nil；关掉由外面负责。

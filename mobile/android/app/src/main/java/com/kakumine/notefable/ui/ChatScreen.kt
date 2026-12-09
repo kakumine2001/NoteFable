@@ -1,9 +1,11 @@
 package com.kakumine.notefable.ui
 
 import android.content.ClipData
+import android.util.LruCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -199,6 +201,7 @@ fun ChatScreen(
         if (hubFocusTick > 0L) runCatching { composerFocus.requestFocus() }
     }
     val pickFiles = rememberFilePicker(onImportFiles)
+    val pickQuickPhotos = rememberQuickPhotoPicker(onImportFiles)
     val context = LocalContext.current
     val pasteFiles: (List<android.net.Uri>, TransferableContent) -> Unit = { uris, content ->
         onImportFiles {
@@ -350,6 +353,7 @@ fun ChatScreen(
                 onStop = onStop,
                 onModelClick = { sheetOpen = true },
                 onAddClick = { attachOpen = true },
+                onLongAddClick = pickQuickPhotos,
                 onRemoveFile = onRemoveFile,
                 onRetryUpload = onRetryUpload,
                 onRemovePage = onRemovePage,
@@ -773,109 +777,185 @@ internal fun roleLabelStyle(text: String): TextStyle {
 @Composable
 private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
     // 提问上方没有标签（网页只给回答显示"NoteFable · 模型名"）。
+    // 与网页 / iOS 及主流 AI 客户端一致：整体靠行尾对齐，图片/文件/页面独立排在文字气泡上方，纯图不出空气泡。
     val actions = LocalTurnActions.current
     // 正在这条提问里直接改写（网页 chat-message.tsx 的 editing）。
     // 被拒绝的改写（editDraft）回来时，编辑框带着那段文字重新打开。
     var editing by rememberSaveable(message.key, editDraft) { mutableStateOf(editDraft != null) }
-    Column(Modifier.fillMaxWidth()) {
-        val images = message.attachments.filter { it.dataUrl != null && it.mimeType.startsWith("image/") }
-        val files = message.attachments.filterNot { it in images }
-        if (editing && actions != null) {
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Sm.UserBubble)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                UserMessageEditor(
-                    editDraft ?: message.content,
-                    busy = actions.busy,
-                    onCancel = {
-                        editing = false
-                        if (editDraft != null) actions.dismissEditDraft()
-                    },
-                ) { text ->
-                    editing = false
-                    actions.edit(message.id, text)
+    val images = message.attachments.filter { it.dataUrl != null && it.mimeType.startsWith("image/") }
+    val files = message.attachments.filterNot { it in images }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columnWidthDp = maxWidth.value
+        val bubbleMaxWidth = UserAttachmentLayout.bubbleMaxWidthDp(columnWidthDp).dp
+        val attachMaxWidth = minOf(maxWidth * 0.88f, 560.dp)
+
+        Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (images.isNotEmpty()) {
+                UserTurnImages(images, columnWidthDp, attachMaxWidth)
+            }
+            if (files.isNotEmpty()) {
+                FlowRow(
+                    Modifier.widthIn(max = attachMaxWidth),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    files.forEach { file -> SentFileCard(file) }
                 }
             }
-        } else if (images.isNotEmpty() || message.content.isNotEmpty()) {
-            // 提问块（.notion-user-block）：圆角 14、内边距 12×16；图片缩略图 128、圆角 4，在文字上方，间距 8，下距 12。
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Sm.UserBubble)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                if (images.isNotEmpty()) {
-                    val openViewer = LocalOpenImageViewer.current
-                    val openImageLabel = stringResource(R.string.image_open)
-                    val imageLabel = stringResource(R.string.sb_image_label)
-                    FlowRow(
-                        Modifier.padding(bottom = if (message.content.isNotEmpty()) 12.dp else 0.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        images.forEach { image ->
-                            val url = image.dataUrl ?: return@forEach
-                            AsyncImage(
-                                model = remember(url) { imageModel(url) },
-                                contentDescription = image.filename.ifBlank { openImageLabel },
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(128.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .clickable(role = Role.Button) {
-                                        openViewer(
-                                            ViewerImage(
-                                                id = image.id,
-                                                dataUrl = url,
-                                                mimeType = image.mimeType,
-                                                // 没有文件名的图片读成"图片"（不是"生成的图片"：这是用户自己附的）。
-                                                alt = image.filename.ifBlank { imageLabel },
-                                            ),
-                                        )
-                                    }
-                                    .semantics { contentDescription = openImageLabel },
-                            )
-                        }
+            if (message.pages.isNotEmpty()) {
+                val label = stringResource(R.string.attached_pages)
+                val openNote = LocalOpenNote.current
+                FlowRow(
+                    Modifier.widthIn(max = attachMaxWidth).semantics { contentDescription = label },
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    message.pages.forEach { page -> PageChip(page, removable = false) { openNote(page.id) } }
+                }
+            }
+            if (editing && actions != null) {
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Sm.UserBubble)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    UserMessageEditor(
+                        editDraft ?: message.content,
+                        busy = actions.busy,
+                        onCancel = {
+                            editing = false
+                            if (editDraft != null) actions.dismissEditDraft()
+                        },
+                    ) { text ->
+                        editing = false
+                        actions.edit(message.id, text)
                     }
                 }
-                if (message.content.isNotEmpty()) {
-                    // 回答里引用来问的提问：开头的引用和提问分开，引用灰字在上（网页 chat-message.tsx）。
-                    val (quote, body) = remember(message.content) { ChatQuote.split(message.content) }
+            } else if (message.content.isNotEmpty()) {
+                // 提问文字气泡：按内容自适应宽度（上限 82% / 560dp）、20dp 圆角、内边距 10×16、字 15 / 行高 28。
+                val (quote, body) = remember(message.content) { ChatQuote.split(message.content) }
+                Column(
+                    Modifier
+                        .widthIn(max = bubbleMaxWidth)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Sm.UserBubble)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
                     SelectionContainer {
                         Column {
                             if (quote != null) QuoteText(quote, Modifier.padding(bottom = 8.dp), maxLines = Int.MAX_VALUE)
-                            // 网页提问文字是 15px / 行高 28（leading-7），不是回答正文的 16。
                             Text(body, color = Sm.Text, fontSize = 15.sp, lineHeight = 28.sp)
                         }
                     }
                 }
             }
-        }
-        if (files.isNotEmpty()) {
-            // 非图片附件：块下方 12 处的统一文件卡片（语义徽章 + 文件名 + 类型与大小）。
-            FlowRow(
-                Modifier.padding(top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                files.forEach { file -> SentFileCard(file) }
+            // 复制、编辑、版本切换：已经保存到服务端的提问才有（网页 isSavedMessageId），靠行尾排在气泡下方。
+            if (actions != null && !editing && !message.id.startsWith("local-")) {
+                UserTurnActions(message, actions, canEdit, onEdit = { editing = true })
             }
         }
-        if (message.pages.isNotEmpty()) {
-            // 添加的笔记（网页 chat-message.tsx）：上 8、间距 6；标签 12 灰字、浅底 + 1px 描边、圆角 4、内边距 8×4、间距 4，
-            // 图标是表情或 FileText 12。点一下打开那篇笔记。
-            val label = stringResource(R.string.attached_pages)
-            val openNote = LocalOpenNote.current
-            FlowRow(
-                Modifier.padding(top = 8.dp).semantics { contentDescription = label },
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                message.pages.forEach { page -> PageChip(page, removable = false) { openNote(page.id) } }
+    }
+}
+
+/** 跨 LazyColumn 复用保留已解码单图的自然宽高，避免向上翻回或本地→服务端切址时回退 200×200 造成列表跳动。 */
+private object UserImageSizeCache {
+    private val cache = LruCache<String, Pair<Int, Int>>(128)
+
+    fun get(id: String, url: String): Pair<Int, Int>? = synchronized(cache) {
+        cache.get(url) ?: cache.get(id)
+    }
+
+    fun put(id: String, url: String, size: Pair<Int, Int>) = synchronized(cache) {
+        cache.put(url, size)
+        cache.put(id, size)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UserTurnImages(
+    images: List<com.kakumine.notefable.data.AttachmentDto>,
+    columnWidthDp: Float,
+    attachMaxWidth: androidx.compose.ui.unit.Dp,
+) {
+    val openViewer = LocalOpenImageViewer.current
+    val openImageLabel = stringResource(R.string.image_open)
+    val imageLabel = stringResource(R.string.sb_image_label)
+    val cornerRadius = UserAttachmentLayout.imageCornerRadiusDp(images.size).dp
+    val hairline = Sm.pick(Color(0x0F0F172A), Color(0x1AFFFFFF))
+    val placeholder = Sm.pick(Color(0xFFFCFCFC), Color(0xFF202020))
+
+    if (images.size == 1) {
+        val image = images.first()
+        val url = image.dataUrl ?: return
+        var naturalSize by remember(image.id) { mutableStateOf(UserImageSizeCache.get(image.id, url)) }
+        val cardSize = UserAttachmentLayout.singleImageSizeDp(naturalSize?.first, naturalSize?.second, columnWidthDp)
+        val shape = RoundedCornerShape(cornerRadius)
+        AsyncImage(
+            model = remember(url) { imageModel(url) },
+            contentDescription = image.filename.ifBlank { openImageLabel },
+            contentScale = ContentScale.Crop,
+            onSuccess = { success ->
+                val img = success.result.image
+                if (img.width > 0 && img.height > 0) {
+                    val resolved = img.width to img.height
+                    UserImageSizeCache.put(image.id, url, resolved)
+                    naturalSize = resolved
+                }
+            },
+            modifier = Modifier
+                .size(width = cardSize.widthDp.dp, height = cardSize.heightDp.dp)
+                .clip(shape)
+                .background(placeholder)
+                .border(1.dp, hairline, shape)
+                .clickable(role = Role.Button) {
+                    openViewer(
+                        ViewerImage(
+                            id = image.id,
+                            dataUrl = url,
+                            mimeType = image.mimeType,
+                            alt = image.filename.ifBlank { imageLabel },
+                        ),
+                    )
+                }
+                .semantics { contentDescription = openImageLabel },
+        )
+    } else {
+        val side = UserAttachmentLayout.multiImageSideDp(images.size, columnWidthDp).dp
+        val shape = RoundedCornerShape(cornerRadius)
+        FlowRow(
+            Modifier.widthIn(max = attachMaxWidth),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            images.forEach { image ->
+                val url = image.dataUrl ?: return@forEach
+                AsyncImage(
+                    model = remember(url) { imageModel(url) },
+                    contentDescription = image.filename.ifBlank { openImageLabel },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(side)
+                        .clip(shape)
+                        .background(placeholder)
+                        .border(1.dp, hairline, shape)
+                        .clickable(role = Role.Button) {
+                            openViewer(
+                                ViewerImage(
+                                    id = image.id,
+                                    dataUrl = url,
+                                    mimeType = image.mimeType,
+                                    alt = image.filename.ifBlank { imageLabel },
+                                ),
+                            )
+                        }
+                        .semantics { contentDescription = openImageLabel },
+                )
             }
-        }
-        // 复制、编辑、版本切换：已经保存到服务端的提问才有（网页 isSavedMessageId）。
-        if (actions != null && !editing && !message.id.startsWith("local-")) {
-            UserTurnActions(message, actions, canEdit, onEdit = { editing = true })
         }
     }
 }
@@ -907,6 +987,7 @@ private fun Composer(
     onStop: () -> Unit,
     onModelClick: () -> Unit,
     onAddClick: () -> Unit,
+    onLongAddClick: () -> Unit = {},
     onRemoveFile: (String) -> Unit,
     onRetryUpload: (String) -> Unit,
     onRemovePage: (String) -> Unit,
@@ -1013,7 +1094,11 @@ private fun Composer(
                 val addLabel = stringResource(R.string.attach_add)
                 Box(
                     Modifier.align(Alignment.CenterStart).size(40.dp).clip(RoundedCornerShape(4.8.dp))
-                        .clickable(enabled = upload == null, onClick = onAddClick)
+                        .combinedClickable(
+                            enabled = upload == null,
+                            onClick = onAddClick,
+                            onLongClick = onLongAddClick,
+                        )
                         .semantics { contentDescription = addLabel; role = Role.Button },
                     Alignment.Center,
                 ) {

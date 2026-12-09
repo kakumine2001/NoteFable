@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "Chụp ảnh hoặc quay video để đính kèm vào tin nhắn hoặc thêm vào trang của bạn.";
 "NSMicrophoneUsageDescription" = "Ghi âm cho video bạn thêm vào trang của mình.";
 "NSPhotoLibraryAddUsageDescription" = "Lưu hình ảnh đã tạo vào thư viện ảnh của bạn.";
+"NSPhotoLibraryUsageDescription" = "Hiển thị ảnh gần đây của bạn để đính kèm nhanh vào tin nhắn.";

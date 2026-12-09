@@ -94,11 +94,23 @@
   color: var(--nf-error-text, #933b34);
 }
 
+.answer-actions.user-turn-actions {
+  justify-content: flex-end;
+  margin-block: 0;
+  margin-inline-start: 0;
+  margin-inline-end: -0.5rem;
+}
+
 /* スマホでもコピーと「…」を押しやすい大きさにする。メニューの文字は省略しない。 */
 @media (max-width: 639px) {
   .answer-actions {
     /* 押しやすい幅（36px）の中央にアイコンが来るので、そのぶん開始端へ寄せる。 */
     margin-inline-start: -0.65rem;
+  }
+
+  .answer-actions.user-turn-actions {
+    margin-inline-start: 0;
+    margin-inline-end: -0.65rem;
   }
 
   .answer-actions .answer-action {
@@ -145,11 +157,11 @@
 
 /* マウスのある端末では、コピーと編集は発言に乗せたとき（またはキーボードで来たとき）だけ見せる。触る端末では常に出す。 */
 @media (hover: hover) {
-  /* 行の高さ（0.25rem + 2rem）を次の発言との間隔（2.25rem）に重ね、ふだん見えない操作のぶんだけ間が広がらないようにする。 */
+  /* 行の高さ（2rem）を次の発言との間隔（2.25rem）に重ね、ふだん見えない操作のぶんだけ間が広がらないようにする。 */
   .answer-actions.user-turn-actions {
     position: relative;
-    margin-top: 0.25rem;
-    margin-bottom: -2.25rem;
+    margin-top: -0.25rem;
+    margin-bottom: -2rem;
   }
 
   .user-turn-actions .answer-action.is-on-hover {
