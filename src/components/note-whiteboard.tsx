@@ -4,15 +4,18 @@ import type { BlockNoteEditor } from "@blocknote/core";
 import { createReactBlockSpec } from "@blocknote/react";
 import { ArrowUpRight, Shapes } from "lucide-react";
 import dynamic from "next/dynamic";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import type { MentionPage } from "@/components/note-mention";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { listWhiteboardFrames } from "@/lib/whiteboard/frames";
+import { ensureWhiteboardPreview, syncWhiteboardPreviewsWithPages, useWhiteboardPreview } from "@/lib/whiteboard/preview-cache";
 
 // ノートにホワイトボード（全体または指定の 1 枠）を埋め込むカスタムブロック（note-math.tsx と同じ構成）。
 // 保存する props は pageId と任意の frameId のみ。プレビューは表示時に最新の白板からオフスクリーン描画し、複製を持たない。
+// 白板のデータは枠ピッカーと共有のメモリキャッシュ（src/lib/whiteboard/preview-cache.ts）から読む：同じ白板の複数枠は
+// GET /api/pages/:id を 1 回にまとめ、フォーカス・ページ更新イベントで最新内容へ再検証し、識別子が変わったら全部消える。
 
 const DynamicWhiteboardThumbnail = dynamic(
   () => import("@/components/whiteboard/whiteboard-thumbnail"),
@@ -29,169 +32,6 @@ let pendingNewWhiteboardBlock = false;
 
 export function markNextWhiteboardBlockAutoOpen() {
   pendingNewWhiteboardBlock = true;
-}
-
-// ---- 白板データのクライアント共有キャッシュ ----
-// 同じノートに同じ白板の複数枠が埋め込まれている場合、GET /api/pages/:id を 1 回にまとめる。
-// 別のタブ・ページで白板を編集して戻った時は、画面のフォーカス・ページ更新イベントで最新内容へ再検証する。
-type CachedWhiteboard =
-  | { status: "loading"; fetchedAt: number }
-  | { status: "ready"; title: string; icon: string | null; version: number; data: unknown; fetchedAt: number }
-  | { status: "missing"; fetchedAt: number }
-  | { status: "error"; fetchedAt: number };
-
-const cache = new Map<string, CachedWhiteboard>();
-const inflight = new Map<string, Promise<void>>();
-const subscribers = new Map<string, Set<() => void>>();
-let globalListenersAttached = false;
-
-function notify(pageId: string) {
-  subscribers.get(pageId)?.forEach((listener) => listener());
-}
-
-function setEntry(pageId: string, entry: CachedWhiteboard) {
-  cache.set(pageId, entry);
-  notify(pageId);
-}
-
-function fetchWhiteboard(pageId: string, force = false) {
-  if (!pageId) return;
-  if (inflight.has(pageId)) return;
-  const current = cache.get(pageId);
-  if (!force && current && current.status === "ready" && Date.now() - current.fetchedAt < 1500) return;
-  if (!current) setEntry(pageId, { status: "loading", fetchedAt: Date.now() });
-
-  const job = fetch(`/api/pages/${encodeURIComponent(pageId)}`, { cache: "no-store" })
-    .then(async (response) => {
-      if (response.status === 404) {
-        setEntry(pageId, { status: "missing", fetchedAt: Date.now() });
-        return;
-      }
-      if (!response.ok) {
-        if (!cache.get(pageId) || cache.get(pageId)?.status === "loading") {
-          setEntry(pageId, { status: "error", fetchedAt: Date.now() });
-        }
-        return;
-      }
-      const payload = await response.json().catch(() => null) as {
-        page?: { id: string; kind?: string; title?: string; icon?: string | null; version?: number; data?: unknown };
-      } | null;
-      const page = payload?.page;
-      if (!page || page.kind !== "whiteboard") {
-        setEntry(pageId, { status: "missing", fetchedAt: Date.now() });
-        return;
-      }
-      setEntry(pageId, {
-        status: "ready",
-        title: typeof page.title === "string" ? page.title : "",
-        icon: page.icon ?? null,
-        version: typeof page.version === "number" ? page.version : 0,
-        data: page.data ?? { elements: [] },
-        fetchedAt: Date.now(),
-      });
-    })
-    .catch(() => {
-      const existing = cache.get(pageId);
-      if (!existing || existing.status === "loading") {
-        setEntry(pageId, { status: "error", fetchedAt: Date.now() });
-      }
-    })
-    .finally(() => {
-      inflight.delete(pageId);
-    });
-  inflight.set(pageId, job);
-}
-
-function revalidateActive() {
-  for (const [pageId, set] of subscribers) {
-    if (set.size > 0) fetchWhiteboard(pageId, true);
-  }
-}
-
-function attachGlobalListeners() {
-  if (globalListenersAttached || typeof window === "undefined") return;
-  globalListenersAttached = true;
-
-  window.addEventListener("notefable:page-updated", (event) => {
-    const detail = (event as CustomEvent<{ id?: string; kind?: string; title?: string; icon?: string | null; version?: number; data?: unknown } | undefined>).detail;
-    const id = detail?.id;
-    if (id && subscribers.get(id)?.size) {
-      if (detail.kind === "whiteboard" && detail.data !== undefined) {
-        const current = cache.get(id);
-        setEntry(id, {
-          status: "ready",
-          title: typeof detail.title === "string" ? detail.title : (current?.status === "ready" ? current.title : ""),
-          icon: detail.icon !== undefined ? detail.icon : (current?.status === "ready" ? current.icon : null),
-          version: typeof detail.version === "number" ? detail.version : (current?.status === "ready" ? current.version : 0),
-          data: detail.data,
-          fetchedAt: Date.now(),
-        });
-      } else {
-        fetchWhiteboard(id, true);
-      }
-    } else if (!id) {
-      revalidateActive();
-    }
-  });
-
-  window.addEventListener("notefable:page-meta", (event) => {
-    const detail = (event as CustomEvent<{ id?: string; title?: string; icon?: string | null } | undefined>).detail;
-    if (!detail?.id) return;
-    const current = cache.get(detail.id);
-    if (current?.status === "ready") {
-      setEntry(detail.id, {
-        ...current,
-        title: typeof detail.title === "string" ? detail.title : current.title,
-        icon: detail.icon !== undefined ? detail.icon : current.icon,
-      });
-    }
-  });
-
-  window.addEventListener("notefable:pages-trashed", (event) => {
-    const detail = (event as CustomEvent<{ ids?: string[] } | string[] | undefined>).detail;
-    const ids = Array.isArray(detail) ? detail : Array.isArray(detail?.ids) ? detail.ids : [];
-    for (const id of ids) {
-      if (subscribers.get(id)?.size || cache.has(id)) {
-        setEntry(id, { status: "missing", fetchedAt: Date.now() });
-      }
-    }
-  });
-
-  window.addEventListener("notefable:page-created", (event) => {
-    const detail = (event as CustomEvent<{ id?: string } | undefined>).detail;
-    if (detail?.id && subscribers.get(detail.id)?.size) fetchWhiteboard(detail.id, true);
-  });
-
-  window.addEventListener("focus", revalidateActive);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") revalidateActive();
-  });
-}
-
-const EMPTY_ENTRY: CachedWhiteboard = { status: "loading", fetchedAt: 0 };
-
-function useWhiteboardEmbedData(pageId: string): CachedWhiteboard {
-  const subscribe = useCallback((listener: () => void) => {
-    if (!pageId) return () => {};
-    attachGlobalListeners();
-    let set = subscribers.get(pageId);
-    if (!set) {
-      set = new Set();
-      subscribers.set(pageId, set);
-    }
-    set.add(listener);
-    fetchWhiteboard(pageId, false);
-    return () => {
-      set.delete(listener);
-      if (!set.size) subscribers.delete(pageId);
-    };
-  }, [pageId]);
-
-  return useSyncExternalStore(
-    subscribe,
-    () => (pageId ? cache.get(pageId) ?? EMPTY_ENTRY : EMPTY_ENTRY),
-    () => EMPTY_ENTRY,
-  );
 }
 
 // ---- エディター単位のコンテキスト（ピッカー・遷移・ページ一覧） ----
@@ -226,30 +66,7 @@ export function NoteWhiteboardProvider({
 
   // 親から渡された一覧（NotesWorkspace の notes.pages）で白板の版・削除を検知して即座に同期する。
   useEffect(() => {
-    if (!pages || !pages.length) return;
-    const byId = new Map(pages.map((page) => [page.id, page as MentionPage & { version?: number }]));
-    for (const [pageId, set] of subscribers) {
-      if (!set.size) continue;
-      const summary = byId.get(pageId);
-      const existing = cache.get(pageId);
-      if (!summary || summary.kind !== "whiteboard") {
-        if (existing?.status !== "missing") setEntry(pageId, { status: "missing", fetchedAt: Date.now() });
-        continue;
-      }
-      if (existing?.status === "missing") {
-        fetchWhiteboard(pageId, true);
-      } else if (existing?.status === "ready") {
-        if (typeof summary.version === "number" && summary.version !== existing.version) {
-          fetchWhiteboard(pageId, true);
-        } else if ((typeof summary.title === "string" && summary.title !== existing.title) || (summary.icon !== undefined && summary.icon !== existing.icon)) {
-          setEntry(pageId, {
-            ...existing,
-            title: typeof summary.title === "string" ? summary.title : existing.title,
-            icon: summary.icon !== undefined ? summary.icon : existing.icon,
-          });
-        }
-      }
-    }
+    syncWhiteboardPreviewsWithPages(pages);
   }, [pages]);
 
   const openPicker = useCallback((blockId: string, pageId: string, frameId: string) => {
@@ -274,7 +91,7 @@ export function NoteWhiteboardProvider({
         props: { pageId: choice.pageId, frameId: choice.frameId },
       });
     }
-    fetchWhiteboard(choice.pageId, true);
+    // ピッカーが同じ共有キャッシュを読み直したばかりなので、ここでは取り直さない。
     setSession(null);
   }, [activeSession, editor]);
 
@@ -316,7 +133,7 @@ export const createWhiteboardBlockSpec = createReactBlockSpec(
       const ctx = useContext(NoteWhiteboardContext);
       const pageId = block.props.pageId.trim();
       const frameId = block.props.frameId.trim();
-      const entry = useWhiteboardEmbedData(pageId);
+      const entry = useWhiteboardPreview(pageId);
       const autoOpenedRef = useRef(false);
 
       useEffect(() => {
@@ -457,7 +274,7 @@ export const createWhiteboardBlockSpec = createReactBlockSpec(
                   className="note-whiteboard-embed-action"
                   onClick={(event) => {
                     event.stopPropagation();
-                    fetchWhiteboard(pageId, true);
+                    ensureWhiteboardPreview(pageId, { force: true });
                   }}
                 >
                   {t("Retry")}
@@ -469,6 +286,7 @@ export const createWhiteboardBlockSpec = createReactBlockSpec(
                 frameId={frameId || null}
                 fileUrlMode="owner"
                 canvasBackgroundColor={false}
+                cacheKey={`${pageId}:${entry.version}`}
                 ariaLabel={frameLabel ? `${displayTitle} / ${frameLabel}` : displayTitle}
                 className="is-embed"
               />
