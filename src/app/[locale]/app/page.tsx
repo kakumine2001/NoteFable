@@ -103,6 +103,8 @@ import {
 import { applyActivityEvent } from "@/lib/chat-activity";
 import { appendLiveReply, createChatStreamStore, liveReplyHasOutput, liveReplyOf, withLiveReply } from "@/lib/chat-stream-store";
 import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
+import { ComposerDraft, ComposerTextarea } from "@/components/composer-input";
+import { createComposerTextStore } from "@/lib/composer-text-store";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
@@ -887,8 +889,10 @@ export default function Home() {
   // 履歴をまだ読んでいる会話の ID。そのあいだは空の会話の絵と書き出しの候補を出さない（読み終わると消えて、ちらつくため）。
   const [historyFailedId, setHistoryFailedId] = useState<string | null>(null);
   const [historyPendingId, setHistoryPendingId] = useState<string | null>(null);
-  // 入力欄のテキスト。送信時に trim して API へ渡す。
-  const [input, setInput] = useState("");
+  // 入力欄のテキスト（とフォーカス）。送信時に trim して API へ渡す。
+  // 1 文字ごとにこの画面全体を描き直さないよう state の外に置き、入力欄・送信ボタン・空の会話の絵だけが読む（composer-input.tsx）。
+  const [composerText] = useState(createComposerTextStore);
+  const setInput = composerText.set;
   // 回答から選んで「NoteFable に聞く」で取り込んだ引用。送るときに本文の先頭へ引用ブロックとして付ける（lib/chat-quote.ts）。
   const [quote, setQuote] = useState<string | null>(null);
   const quoteRef = useRef<string | null>(null);
@@ -945,12 +949,10 @@ export default function Home() {
   };
   // 一度でも未ログインの上限に達したら、以後ページを離れるとき（サイドバーからのログインも含む）入力欄の本文を預ける。
   const guestLimitHitRef = useRef(false);
-  // 入力欄の要素は画面から外れると先に null になるので、最後の入力値も state 側から持っておく。
-  const composerTextRef = useRef("");
   // 断られた発言の書き直し（下の rejectedEdit）。ページを離れるときに入力欄が空なら、これを預ける。
   const rejectedEditRef = useRef<{ messageId: string; text: string } | null>(null);
   const composerMountedRef = useKeepDraftOnLeave("chat", () => (guestLimitHitRef.current
-    ? withComposerQuote(inputRef.current?.value ?? composerTextRef.current) || rejectedEditRef.current?.text || ""
+    ? withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditRef.current?.text || ""
     : null));
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   // 現在選択中のモデル ID。API へそのまま渡し、サーバー側で再検証する。
@@ -1074,7 +1076,6 @@ export default function Home() {
   const stopRequestedRef = useRef<Set<string>>(new Set());
   // AI キャラクターの入力フォーカス・完了・エラーの一時状態（会話ごとに独立したタイマーで管理）。
   const docHidden = useDocumentHidden();
-  const [composerFocused, setComposerFocused] = useState(false);
   const [characterOutcomes, setCharacterOutcomes] = useState<Record<string, CharacterTurnOutcome>>({});
   const outcomeStoreRef = useRef<ReturnType<typeof createSessionOutcomeStore> | null>(null);
   function flashCharacterOutcome(sessionKey: string, kind: CharacterTurnOutcome | null) {
@@ -1121,7 +1122,8 @@ export default function Home() {
     claudeImages: !imageGenerationMode && selectedModel.provider === "anthropic",
   };
   const uploadError = getUploadValidationError(files.map(({ file }) => file), uploadOptions, t);
-  const canSend = input.trim().length > 0 && !isActiveSessionStreaming && !uploadError && !uploadProgress;
+  // 本文があるか（送信ボタンで ComposerDraft が読む）を除いた送信可能条件。
+  const sendReady = !isActiveSessionStreaming && !uploadError && !uploadProgress;
   // 狭い画面（スマホ）では、提示文が折り返して切れないよう短くする。
   const isNarrowScreen = useMediaQuery("(max-width: 639px)");
   const inputPlaceholder = imageGenerationMode
@@ -2078,7 +2080,7 @@ export default function Home() {
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
 
-    const submittedInputValue = inputRef.current?.value ?? input;
+    const submittedInputValue = inputRef.current?.value ?? composerText.get();
     const submittedQuote = submittedInputValue.trim() ? quoteRef.current : null;
     const userContent = composeQuotedMessage(submittedQuote, submittedInputValue);
     const submittedPages = attachedPages;
@@ -2307,7 +2309,7 @@ export default function Home() {
         isImageTurn: imageGenerationMode,
       },
     ]);
-    const liveInputValue = inputRef.current?.value ?? input;
+    const liveInputValue = inputRef.current?.value ?? composerText.get();
     const remainingInput = remainingComposerText(liveInputValue, submittedInputValue);
     // 送った本文が入力欄に残っているときだけ外す。別の下書きに書き換わっていたら触らない
     // （値を入れ直すとカーソルや変換中の文字が崩れ、復元ガードが同じ文字の入力を消してしまう）。
@@ -2725,9 +2727,9 @@ export default function Home() {
     // 引用を付けた本文なら、引用は入力欄の上へ戻す。
     queueMicrotask(() => {
       if (inputRef.current?.value) return;
-      setInput(restoreComposerText(pending));
+      composerText.set(restoreComposerText(pending));
     });
-  }, []);
+  }, [composerText]);
 
   useEffect(() => {
     // 初回表示時は会話本文を読み込まず、サイドバーのセッション一覧だけ取得する。
@@ -2744,10 +2746,6 @@ export default function Home() {
   useEffect(() => {
     filesRef.current = files;
   }, [files]);
-
-  useEffect(() => {
-    composerTextRef.current = input;
-  }, [input]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -2856,10 +2854,12 @@ export default function Home() {
     if (scroller) scroller.scrollTop = followBottomRef.current ? scroller.scrollHeight : top;
   }
   const fitComposerHeightRef = useRef(fitComposerHeight);
+  // 本文が変わったときは入力欄（ComposerTextarea）が呼ぶ。ここでは幅や画面が変わったときに合わせ直す。
+  const fitComposer = useCallback(() => fitComposerHeightRef.current(), []);
   useLayoutEffect(() => {
     fitComposerHeightRef.current = fitComposerHeight;
     fitComposerHeight();
-  }, [input, isNarrowScreen, workspaceView]);
+  }, [isNarrowScreen, workspaceView]);
 
   useEffect(() => {
     const element = inputRef.current;
@@ -3055,7 +3055,7 @@ export default function Home() {
     void pruneExpiredWebShares().catch(() => {});
     // 上限後のログイン復帰で下書きがすでに預けられる場合は重複保存しない。
     const onPageHide = () => {
-      if (!guestLimitHitRef.current) saveShareDraft(composerTextRef.current);
+      if (!guestLimitHitRef.current) saveShareDraft(composerText.get());
     };
     window.addEventListener("pagehide", onPageHide);
     let cancelled = false;
@@ -3090,7 +3090,7 @@ export default function Home() {
       void consumeWebShare(shareId).then((shared) => {
         if (cancelled || !shared || sessionNavigationIntentRef.current !== shareIntent || activeSessionIdRef.current !== null) return;
         const combined = mergeDraftWithShare(savedDraft, shared.text);
-        if (combined) setInput((current) => mergeDraftWithShare(current, combined));
+        if (combined) composerText.set((current) => mergeDraftWithShare(current, combined));
         if (shared.files.length) addUploadFilesRef.current(shared.files);
         inputRef.current?.focus();
       });
@@ -3099,7 +3099,7 @@ export default function Home() {
       cancelled = true;
       window.removeEventListener("pagehide", onPageHide);
     };
-  }, []);
+  }, [composerText]);
 
   // ヘッダーに表示するタイトル。未選択または新規チャット中は固定文言にする。
   const activeSession = sessions.find((session) => session.id === activeSessionId);
@@ -3213,7 +3213,6 @@ export default function Home() {
       }}
       onOpen={openNoteFromLink} onViewAll={() => changeWorkspace("pages")} />
   );
-  const hasDraft = Boolean(input.trim());
   const activeOutcome = characterOutcomes[activeSessionKey] ?? null;
   const lastMessage = lastMessageEntry;
   const hasActiveTurnOutput = liveReplyStarted || Boolean(
@@ -3225,12 +3224,13 @@ export default function Home() {
     ),
   );
   const chatHidden = docHidden || workspaceView !== "chat";
-  const heroCharacterState = deriveTurnCharacterState({
+  // 空の会話の AI キャラクター。入力中（フォーカス・本文あり）かは入力欄の入れ物から読む（ComposerDraft）。
+  const heroCharacterState = (isTyping: boolean) => deriveTurnCharacterState({
     isBusy: isActiveSessionBusy,
     isStopping: activeStopState === "stopping",
     hasOutput: hasActiveTurnOutput,
     outcome: activeOutcome,
-    isTyping: composerFocused || hasDraft,
+    isTyping,
     hidden: chatHidden,
   });
   const activeReplyCharacterState = deriveTurnCharacterState({
@@ -3482,13 +3482,17 @@ export default function Home() {
               />
             ) : emptyState ? (
               <>
-                <EmptyConversation
-                  title={activeTitle}
-                  hasDraft={hasDraft}
-                  characterState={heroCharacterState}
-                  loading={historyPending}
-                  onWorkspaceChange={changeWorkspace}
-                />
+                <ComposerDraft store={composerText}>
+                  {({ hasDraft, focused }) => (
+                    <EmptyConversation
+                      title={activeTitle}
+                      hasDraft={hasDraft}
+                      characterState={heroCharacterState(focused || hasDraft)}
+                      loading={historyPending}
+                      onWorkspaceChange={changeWorkspace}
+                    />
+                  )}
+                </ComposerDraft>
                 {isNarrowScreen && recentNoteCards}
               </>
             ) : (
@@ -3560,17 +3564,17 @@ export default function Home() {
           <BillingReturnNotice />
           {upgradeLimit && (
             <UpgradePrompt kind={upgradeLimit} onClose={() => setUpgradeLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
-              onBeforeUpgrade={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? input) || rejectedEdit?.text || "")} />
+              onBeforeUpgrade={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")} />
           )}
           {storageLimit && (
             <StorageLimitPrompt limit={storageLimit} onClose={() => setStorageLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
-              onBeforeSignIn={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? input) || rejectedEdit?.text || "")}
-              onBeforeUpgrade={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? input) || rejectedEdit?.text || "")} />
+              onBeforeSignIn={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")}
+              onBeforeUpgrade={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")} />
           )}
           {guestLimit && (
             <GuestLimitPrompt kind={guestLimit} onClose={() => setGuestLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
               // 入力欄が空で、断られた書き直しがあるときは、その文を預ける（ログイン後に入力欄へ戻る）。
-              onBeforeSignIn={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? input) || rejectedEdit?.text || "")} />
+              onBeforeSignIn={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")} />
           )}
           {(uploadError || sendError) && (
             <div
@@ -3704,12 +3708,13 @@ export default function Home() {
                   </button>
                 )}
                 <div className="flex items-center">
-                <textarea
+                <ComposerTextarea
+                  store={composerText}
+                  onLayout={fitComposer}
                   readOnly={Boolean(uploadProgress)}
                   ref={inputRef}
-                  value={input}
-                  onFocus={() => setComposerFocused(true)}
-                  onBlur={() => setComposerFocused(false)}
+                  onFocus={() => composerText.setFocused(true)}
+                  onBlur={() => composerText.setFocused(false)}
                   onChange={(event) => changeInput(event.target.value, event.currentTarget)}
                   onPaste={(event) => {
                     const pastedFiles = getClipboardFiles(event.clipboardData.items, event.clipboardData.files);
@@ -3776,28 +3781,36 @@ export default function Home() {
                   <Square size={16} strokeWidth={0} fill="currentColor" />
                 </button>
               ) : (
-                <button
-                  type="submit"
-                  disabled={!canSend}
-                  className="notion-send col-start-3 row-start-2"
-                  aria-label={t("Send message")}
-                >
-                  <ArrowUp size={24} strokeWidth={2.1} />
-                </button>
+                <ComposerDraft store={composerText}>
+                  {({ hasDraft }) => (
+                    <button
+                      type="submit"
+                      disabled={!(hasDraft && sendReady)}
+                      className="notion-send col-start-3 row-start-2"
+                      aria-label={t("Send message")}
+                    >
+                      <ArrowUp size={24} strokeWidth={2.1} />
+                    </button>
+                  )}
+                </ComposerDraft>
               )}
             </div>
             {uploadProgress && <div role="status" className="mt-2 px-1 text-xs text-[var(--notion-muted)]">{typeof uploadProgress === "string" ? t(uploadProgress) : t(uploadProgress.key, uploadProgress.vars)}</div>}
           </form>
           {emptyState && (
-            <StarterPrompts
-              hidden={hasDraft || imageGenerationMode || historyPending || Boolean(uploadProgress)}
-              onPick={(text) => {
-                const element = inputRef.current;
-                if (!element) return;
-                changeInput(text, element);
-                element.focus();
-              }}
-            />
+            <ComposerDraft store={composerText}>
+              {({ hasDraft }) => (
+                <StarterPrompts
+                  hidden={hasDraft || imageGenerationMode || historyPending || Boolean(uploadProgress)}
+                  onPick={(text) => {
+                    const element = inputRef.current;
+                    if (!element) return;
+                    changeInput(text, element);
+                    element.focus();
+                  }}
+                />
+              )}
+            </ComposerDraft>
           )}
           {!isNarrowScreen && recentNoteCards}
           <AttachSheet
