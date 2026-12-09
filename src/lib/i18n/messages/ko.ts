@@ -495,6 +495,7 @@ export const ko: Record<string, string> = {
   "Restore “{title}”": "“{title}” 복원",
   "Restoring…": "복원 중…",
   "Retry": "다시 시도",
+  "Retry upload": "업로드 다시 시도",
   "Retry save": "다시 저장",
   "Retry saving to page": "노트로 다시 저장",
   "Save": "저장",

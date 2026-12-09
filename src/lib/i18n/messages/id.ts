@@ -495,6 +495,7 @@ export const id: Record<string, string> = {
   "Restore “{title}”": "Pulihkan “{title}”",
   "Restoring…": "Memulihkan…",
   "Retry": "Coba lagi",
+  "Retry upload": "Coba unggah lagi",
   "Retry save": "Coba simpan lagi",
   "Retry saving to page": "Coba simpan lagi sebagai catatan",
   "Save": "Simpan",

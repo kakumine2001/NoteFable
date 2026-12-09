@@ -28,7 +28,7 @@ struct ChatComposer: View {
 
     var body: some View {
         let state = app.chat.state
-        // 上传附件时发出的内容已定：文字、引用、笔记、附件都不能再改。
+        // 发送前重传快过期的附件时发出的内容已定：文字、引用、笔记不能再改（附件随时可以点掉，会取消这次发送）。
         let uploading = state.upload != nil
         VStack(alignment: .leading, spacing: 0) {
             limitPrompt(state)
@@ -63,7 +63,12 @@ struct ChatComposer: View {
                     PendingPages(pages: state.attachedPages, enabled: !uploading) { id in app.chat.removeAttachedPage(id) }
                 }
                 if !state.files.isEmpty {
-                    PendingFiles(files: state.files, enabled: !uploading) { uri in app.chat.removeFile(uri) }
+                    PendingFiles(
+                        files: state.files,
+                        uploads: state.uploads,
+                        onRemove: { uri in app.chat.removeFile(uri) },
+                        onRetry: { uri in app.chat.retryUpload(uri) }
+                    )
                 }
                 inputControls(state, uploading: uploading)
                 ComposerStatus(upload: state.upload)
@@ -123,9 +128,9 @@ struct ChatComposer: View {
 
     private func inputControls(_ state: ChatUiState, uploading: Bool) -> some View {
         let draft = app.chat.draft
-        // 历史还没读到、附件不合格、附件还在上传或拷贝时不能发送。
+        // 历史还没读到、附件不合格、附件还在上传（或失败）或拷贝时不能发送。
         let canSend = !state.messagesLoading && !state.messagesFailed && state.filesError == nil
-            && state.upload == nil && state.importing == 0
+            && state.upload == nil && state.importing == 0 && !state.uploadsPending
         // 已经按了停止、在等回答结束时不能再点。
         let sendEnabled = state.sending ? !state.stopping : (canSend && !sendingOverride && !ApiText.isBlank(draft))
         let placeholder = state.imageMode ? L("image_hint") : (placeholderOverride ?? L("message_hint"))

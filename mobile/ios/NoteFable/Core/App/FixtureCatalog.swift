@@ -275,7 +275,18 @@ struct FixtureCatalog: Sendable {
              ("POST", "/api/reports"):
             return jsonReply(["ok": true])
 
-        case ("POST", "/api/uploads"), ("POST", "/api/images"):
+        case ("POST", "/api/uploads"):
+            // 输入栏添加附件后立即在后台上传（EagerUploads）；样例模式走 local 模式直接完成，让 chat-composer 截图显示就绪瓷砖。
+            let count = max(1, JSONValue.parse(bodyData(request.body))?["files"]?.arrayValue?.count ?? 1)
+            let uploads = (0..<count).map { index -> JSONValue in
+                ["path": .string("fx-upload/\(index)"), "ticket": .string("fx-ticket-\(index)")]
+            }
+            return jsonReply(["mode": "local", "uploads": .array(uploads)])
+
+        case ("PUT", "/api/uploads/local"), ("DELETE", "/api/uploads"):
+            return jsonReply(["ok": true])
+
+        case ("POST", "/api/images"):
             return jsonReply(["error": "Disabled in fixture mode."], status: 503)
 
         default:

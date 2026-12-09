@@ -4,7 +4,7 @@ vi.mock("@vercel/blob", () => ({ head: mocks.head, list: vi.fn(), del: vi.fn() }
 vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.read, deleteStoredImage: mocks.remove }));
 vi.mock("@/lib/env", () => ({ optionalEnv: mocks.optionalEnv, getCookieSecret: () => "upload-test-secret" }));
 import { issueUploadTicket } from "@/lib/chat-upload-ticket";
-import { loadChatUploads, parseUploadReferences, removeChatUploads } from "@/lib/chat-uploads";
+import { CHAT_UPLOAD_READ_CONCURRENCY, loadChatUploads, mapWithConcurrency, parseUploadReferences, removeChatUploads } from "@/lib/chat-uploads";
 
 describe("private attachment resolution", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.optionalEnv.mockReturnValue("configured"); mocks.remove.mockResolvedValue(undefined); });
@@ -40,5 +40,54 @@ describe("private attachment resolution", () => {
     mocks.head.mockResolvedValue({ size: 8, contentType: "text/plain" });
     mocks.read.mockResolvedValue(Buffer.from("short"));
     await expect(loadChatUploads([ticket], "owner")).rejects.toThrow("Incomplete");
+  });
+});
+
+describe("parallel attachment reads", () => {
+  beforeEach(() => { vi.clearAllMocks(); mocks.optionalEnv.mockReturnValue("configured"); mocks.remove.mockResolvedValue(undefined); });
+
+  it("reads several uploads at once (at most 4) and keeps their order", async () => {
+    const issued = await Promise.all(Array.from({ length: 6 }, (_, index) => issueUploadTicket("owner", { name: `f${index}.txt`, type: "text/plain", size: 2 })));
+    let inFlight = 0;
+    let peak = 0;
+    const gates = new Map<string, () => void>();
+    mocks.head.mockImplementation(async () => ({ size: 2, contentType: "text/plain" }));
+    mocks.read.mockImplementation((path: string) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      return new Promise<Buffer>((resolve) => {
+        gates.set(path, () => { inFlight -= 1; resolve(Buffer.from(String(issued.findIndex((item) => item.path === path)).padStart(2, "0"))); });
+      });
+    });
+    const loading = loadChatUploads(issued.map((item) => item.ticket), "owner", [new File(["legacy"], "legacy.txt", { type: "text/plain" })]);
+    await vi.waitFor(() => expect(gates.size).toBe(4));
+    // 後ろのものから終わっても、順番は送られた順。
+    for (const path of [...gates.keys()].reverse()) gates.get(path)!();
+    await vi.waitFor(() => expect(gates.size).toBe(6));
+    for (const item of issued.slice(4).reverse()) gates.get(item.path)!();
+    const files = await loading;
+    expect(peak).toBe(CHAT_UPLOAD_READ_CONCURRENCY);
+    expect(files.map((file) => file.name)).toEqual(["legacy.txt", "f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt", "f5.txt"]);
+    expect(await Promise.all(files.slice(1).map((file) => file.text()))).toEqual(["00", "01", "02", "03", "04", "05"]);
+    expect(mocks.remove).toHaveBeenCalledTimes(6);
+  });
+
+  it("stops starting new reads after a failure and still removes every temporary upload", async () => {
+    const issued = await Promise.all(Array.from({ length: 6 }, (_, index) => issueUploadTicket("owner", { name: `f${index}.txt`, type: "text/plain", size: 2 })));
+    mocks.head.mockImplementation(async () => ({ size: 2, contentType: "text/plain" }));
+    mocks.read.mockImplementation(async (path: string) => {
+      if (path === issued[1].path) throw new Error("blob read failed");
+      return Buffer.from("ok");
+    });
+    await expect(loadChatUploads(issued.map((item) => item.ticket), "owner")).rejects.toThrow("blob read failed");
+    expect(mocks.read.mock.calls.length).toBeLessThan(6);
+    expect(mocks.remove).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe("mapWithConcurrency", () => {
+  it("returns results in input order and handles empty input", async () => {
+    expect(await mapWithConcurrency([], 4, async () => 1)).toEqual([]);
+    expect(await mapWithConcurrency([30, 10, 20], 2, (value) => new Promise((resolve) => setTimeout(() => resolve(value / 10), value)))).toEqual([3, 1, 2]);
   });
 });

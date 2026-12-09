@@ -62,7 +62,10 @@
     <string name="generating_image_wait">Cela peut prendre un moment</string>
     <string name="upload_preparing">Préparation des pièces jointes…</string>
     <string name="upload_progress">Importation %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">Impossible d’importer les pièces jointes. Vérifiez votre connexion et essayez de renvoyer le message.</string>
+    <string name="upload_uploading">Importation…</string>
+    <string name="upload_retry">Réessayer l’importation</string>
+    <string name="upload_tile_failed">Échec de l’importation. Réessayez.</string>
+    <string name="upload_attachment_failed">Échec de l’importation de la pièce jointe. Veuillez réessayer.</string>
     <string name="err_too_many">Vous pouvez joindre jusqu’à %1$d fichiers par message. Retirez-en %2$d pour continuer.</string>
     <string name="err_empty">« %1$s » est vide. Choisissez un fichier contenant des données.</string>
     <string name="err_name_long">Le nom de la pièce jointe est trop long. Renommez le fichier et réessayez.</string>

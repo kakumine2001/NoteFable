@@ -62,7 +62,10 @@
     <string name="generating_image_wait">Это может занять некоторое время</string>
     <string name="upload_preparing">Подготовка вложений…</string>
     <string name="upload_progress">Загрузка %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">Не удалось загрузить вложения. Проверьте подключение и попробуйте отправить ещё раз.</string>
+    <string name="upload_uploading">Загрузка…</string>
+    <string name="upload_retry">Повторить загрузку</string>
+    <string name="upload_tile_failed">Ошибка загрузки. Попробуйте ещё раз.</string>
+    <string name="upload_attachment_failed">Не удалось загрузить вложение. Пожалуйста, попробуйте ещё раз.</string>
     <string name="err_too_many">К сообщению можно прикрепить не более %1$d файлов. Уберите лишние (%2$d), чтобы продолжить.</string>
     <string name="err_empty">Файл «%1$s» пуст. Выберите файл с содержимым.</string>
     <string name="err_name_long">Имя прикреплённого файла слишком длинное. Переименуйте файл и попробуйте ещё раз.</string>

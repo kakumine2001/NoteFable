@@ -495,6 +495,7 @@ export const it: Record<string, string> = {
   "Restore “{title}”": "Ripristina “{title}”",
   "Restoring…": "Ripristino…",
   "Retry": "Riprova",
+  "Retry upload": "Riprova il caricamento",
   "Retry save": "Riprova a salvare",
   "Retry saving to page": "Riprova a salvare come nota",
   "Save": "Salva",

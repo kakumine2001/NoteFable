@@ -495,6 +495,7 @@ export const vi: Record<string, string> = {
   "Restore “{title}”": "Khôi phục “{title}”",
   "Restoring…": "Đang khôi phục…",
   "Retry": "Thử lại",
+  "Retry upload": "Thử tải lên lại",
   "Retry save": "Thử lưu lại",
   "Retry saving to page": "Thử lưu lại thành ghi chú",
   "Save": "Lưu",

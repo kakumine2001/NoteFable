@@ -62,7 +62,10 @@
     <string name="generating_image_wait">Esto puede tardar unos instantes</string>
     <string name="upload_preparing">Preparando archivos adjuntos…</string>
     <string name="upload_progress">Subiendo %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">No se pudieron subir los archivos adjuntos. Comprueba tu conexión e intenta enviarlos de nuevo.</string>
+    <string name="upload_uploading">Subiendo…</string>
+    <string name="upload_retry">Reintentar la subida</string>
+    <string name="upload_tile_failed">Error al subir el archivo. Inténtalo de nuevo.</string>
+    <string name="upload_attachment_failed">No se pudo subir el archivo adjunto. Inténtalo de nuevo.</string>
     <string name="err_too_many">Puedes adjuntar hasta %1$d archivos por mensaje. Quita %2$d para continuar.</string>
     <string name="err_empty">“%1$s” está vacío. Elige un archivo con contenido.</string>
     <string name="err_name_long">El nombre del archivo adjunto es demasiado largo. Cámbiale el nombre e inténtalo de nuevo.</string>

@@ -18,12 +18,13 @@ sequenceDiagram
     participant PrivateBlob
     participant Provider
 
-    User->>Browser: Send message and optional files
-    opt Files attached
-        Browser->>UploadAPI: Request owner-bound upload tickets
-        UploadAPI-->>Browser: Short-lived restricted tickets
-        Browser->>PrivateBlob: Direct binary upload with progress
+    opt Files attached (upload starts on attach, up to 3 at once)
+        User->>Browser: Attach files
+        Browser->>UploadAPI: Request owner-bound upload ticket per file
+        UploadAPI-->>Browser: Short-lived restricted ticket
+        Browser->>PrivateBlob: Direct binary upload with per-tile progress
     end
+    User->>Browser: Send message (enabled once every file is ready)
     Browser->>ChatAPI: Submit text and signed upload references
     ChatAPI->>Auth: Resolve device or signed-in account user
     Auth->>Database: Find or create user
@@ -47,7 +48,7 @@ sequenceDiagram
 
 ## 前端发送的数据
 
-附件里的图片会留在文件仓库，计入用户的文件存储（[database.md](database.md#storedfile)）：`POST /api/uploads` 发上传凭证前先检查这批图片放不放得下（文本、PDF 只取文字，不算），放不下返回 413 `{ error, code: "storage_limit", tier, used, limit }`；`/api/chat` 保存图片时再逐张检查（并发时的最后一道），放不下时退还这次次数并返回同样的 413。网页（`/app` 和页面 AI 面板）收到时不发送，文字和附件留在输入栏，输入栏上方显示 `StorageLimitPrompt`（用量、游客的登录按钮、免费用户的 Pro 升级按钮、“删除不需要的文件”）；Android / iOS 相同（iOS 的升级按钮只在开放 App Store 购买时给已登录的免费用户显示，点了打开设置的方案页）。
+附件里的图片会留在文件仓库，计入用户的文件存储（[database.md](database.md#storedfile)）：`POST /api/uploads` 发上传凭证前先检查这批图片放不放得下（文本、PDF 只取文字，不算），放不下返回 413 `{ error, code: "storage_limit", tier, used, limit }`；`/api/chat` 保存图片时再逐张检查（并发时的最后一道），放不下时退还这次次数并返回同样的 413。附件一选上就上传，所以这个 413 通常在添加时就来：那张附件的缩略图变成失败（红色，可以重试或 ×），网页（`/app` 和页面 AI 面板）在输入栏上方显示 `StorageLimitPrompt`；带着这样的附件按发送时不发送，再显示一次这个提示。`/api/chat` 的 413 同样不发送，文字和附件留在输入栏，显示 `StorageLimitPrompt`（用量、游客的登录按钮、免费用户的 Pro 升级按钮、“删除不需要的文件”）；Android / iOS 相同（iOS 的升级按钮只在开放 App Store 购买时给已登录的免费用户显示，点了打开设置的方案页）。
 
 `/api/chat` 在调用模型前预占一次聊天额度（未登录与免费登录按天计，Pro 按账期计），页面里的 AI 助手、“整理成笔记”（Create page，见下文）、画成图和 AI 生成幻灯片（大纲、整套各 1 次）也使用同一份额度。满额时返回 `429`（`{ error, code: "usage_limit", tier, kind }`）；游客看到可关闭的登录引导（`GuestLimitPrompt`，点开与侧栏相同的 Google / 邮箱登录弹窗），已登录免费用户在启用订阅时看到升级引导（`UpgradePrompt`）。流式回答必须正常完成；失败或取消且没有交付正文或编辑提案时退还次数，已经交付的部分正文或提案仍计数。具体档位、并发控制与重置时间见[用量计数](database.md#usagecounter)与[付费方案](billing.md)。
 
@@ -90,6 +91,20 @@ POST /api/chat
 - 输入框的文字和焦点放在 `src/lib/composer-text-store.ts` 的外部容器里（不是页面的 state）。打字时只有输入框（`src/components/composer-input.tsx` 的 `ComposerTextarea`）重画；发送按钮、空对话首页的角色和起手提示经 `ComposerDraft` 只在“有没有正文 / 有没有焦点”变化时重画。会话列表、页面侧栏、工作区和消息列表打字时都不重画。下稿保存与恢复、被拒下稿恢复、分享接收都直接读写这个容器。
 - 已完成的消息没有加 `content-visibility: auto`：屏幕外的消息会跳过布局、高度变成估计值，跟随最下面、打开会话时固定到最下面、搜索跳转（`revealChatMessage` 用 `scrollIntoView` 定位）和回答操作菜单（按按钮的 `getBoundingClientRect` 定位）都会算错位置，估计高度还会让滚动条跳动。收益不抵风险，不使用。
 - 请求中途失败时，已经收到的回答正文保留，失败文字接在后面（`failure` 的 `offset` 指向失败文字的开头）。
+
+### 附件的后台上传
+
+和 ChatGPT 一样，附件在加进输入栏的那一刻（“＋”选择、粘贴、拖放、系统分享）就在后台上传，发送时只交出已经拿到的凭证。网页是 `src/lib/eager-uploads.ts`（`/app` 和页面 AI 面板共用），Android `ui/EagerUploads.kt`、iOS `Core/Chat/EagerUploads.swift` 规则相同：
+
+- **每个文件单独上传**，同时最多 3 个（`EAGER_UPLOAD_CONCURRENCY`），其余排队。每个文件各自请求一次 `POST /api/uploads` 换凭证，再直传 Blob。
+- **状态在缩略图上**：上传中（半透明遮罩 + 进度环；拿到凭证前、或不回报进度的小文件转圈，系统“减少动态效果”时不转）、完成、失败（红色描边和底色，中间是 `RotateCw` 的重试按钮，读屏为 “Retry upload”）。右上角 × 一直可点：上传中的会中止并删掉已发的凭证，已上传的在后台删掉。输入框、引用、附加页面都不再因为上传而锁住，也没有全局的“上传中”状态行。
+- **发送**：有文件还在上传或失败时发送按钮不可点（Enter 同样不发；网页粘贴后马上按 Enter 时例外，等刚粘贴的文件传完再发）；带着失败的文件发送时提示 “Attachment upload failed. Please try again.”，失败原因是存储不够时改为再显示一次存储提示。全部完成就立即发出。等待上传期间移除了这次的附件就不发（文字和其余附件留在输入栏）；网页交出凭证之后（建会话、截选区图期间）× 不再移除这次发送的附件（内容已定）。凭证有效 1 小时，上传超过 45 分钟（`EAGER_UPLOAD_MAX_AGE_MS`）的文件在发送时重新上传（这时缩略图又显示进度，输入栏下方显示“正在准备附件…”）。
+- **模型不能读图**时图片不上传（照旧提示不能附图），换到能读图的模型或打开「生成图片」后才开始上传。
+- **发送被拒、回到输入栏的附件**（429、413、会话建不起来等）：服务端已经用掉了那些凭证，所以回到输入栏后重新上传。还没真正发出（例如准备期间换了聊天）时凭证原样还给输入栏，不重新上传。
+- **身份变了**（登录、退出、换账号，网页另有跨标签页的身份变化）或离开页面：中止所有上传、删掉已上传的临时文件；网页跨标签页变化后用新身份重新上传输入栏里的附件，原生清空输入栏的附件（和清空草稿一致）。
+- **网页的请求**：换凭证的 `POST /api/uploads` 走 `identityFetch`（第一次访问、身份还没确定时一次只发一个，免得几个文件同时上传各自建出不同的匿名用户）；30 秒期限和 × 的中止一直管到读完回应正文。网页分屏 / 页面 AI 面板发送时截的选区图另带 `pendingImageBytes`（这次发送里已上传图片的大小），和它们合起来放不下时只去掉选区图、照常发出。
+
+- **服务端**：`POST /api/uploads` 在回应之后（`after()`）才清理过期的临时上传，不再拖慢凭证，同一个用户 5 分钟最多清理一次（Blob 的 `list` 收费，现在是每个文件一次请求）；有 `pendingImageBytes`（只在这批有图片时，最多算 100 MiB）时存储检查把它加进去；`/api/chat` 和 `/api/images` 读临时文件时最多 4 个并行（保持顺序，读完照旧全部删除）。凭证仍是绑定本人的 HS256 JWT、1 小时有效、放在 `chat-uploads/<userId>/`；发凭证前照旧先检查存储空间（413 `storage_limit`）。
 
 ## 停止、编辑、重新生成与分支
 
@@ -574,14 +589,14 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 - **发送格式**：不加新字段，也不改服务端。`composeQuotedMessage`（`src/lib/chat-quote.ts`）把引用写成 Markdown 引用块放在提问前面：`> 每一行` + 空行 + 提问，作为普通的 `message` 发出、原样保存，模型看到的就是这段文字。只有引用没有提问时不能发送（与空输入相同）。
 - **显示**：`splitQuotedMessage` 只在发言开头是引用块、后面隔一个空行还有正文时才分开；提问气泡里引用灰字在上（全文，不折叠），正文在下。自己手写的引用开头的发言也会这样显示。编辑发言时编辑框里是完整原文（含 `> `）。服务端的临时标题（`/api/chat` 与 `/api/images` 的 `makeTitle`）用引用后面的提问。
-- **上传附件期间**：引用不能移除或替换（发出的内容已定）。
+- **发送准备期间**（重新上传过期附件、截取选区图）：引用可以照常移除或替换；这次发送用按下发送时的内容。
 - **被拒绝时**：放回输入框的是提问，引用回到输入框上方（等待期间已经选了别的引用时保留它，被拒的提问连同引用块整段放回输入框）；没有引用时放回打的原文；登录前暂存的草稿（`savePendingDraft`）带着引用块，回来时同样拆开。
 - **同一格式的其他用法**：笔记编辑器里选中文字的 “Ask NoteFable” 也用 `normalizeQuote` 和 `composeQuotedMessage`。在笔记助手面板里发送时另带 `noteSelection=1`（[notes-flow.md](notes-flow.md#页面里的-ai-助手)）；在桌面分屏的页面面板里则直接成为聊天输入框上方的引用条，按普通发言发送（见“聊天与页面分屏”）。
 - Android：`ui/QuoteSelection.kt`，见 [android-native.md](android-native.md#回答体验)。
 
 ## 拖放添加文件
 
-有鼠标的设备上，把文件拖到聊天视图（`.notion-page` 整块，含顶栏和输入框）时显示虚线框的 “Drop files to attach”，放下后与 “＋” 选择文件、粘贴图片走同一个 `addUploadFiles`（同样的数量、大小、类型校验和错误提示）。只处理拖进来的是文件（`dataTransfer.types` 含 `Files`）的情况，拖文字不受影响；上传中不接收。拖到受理范围外（侧栏等）放下时，窗口级的 `dragover` / `drop` 只阻止浏览器打开文件、离开页面。Android 不适用。
+有鼠标的设备上，把文件拖到聊天视图（`.notion-page` 整块，含顶栏和输入框）时显示虚线框的 “Drop files to attach”，放下后与 “＋” 选择文件、粘贴图片走同一个 `addUploadFiles`（同样的数量、大小、类型校验和错误提示），放下就开始上传（见“附件的后台上传”）。只处理拖进来的是文件（`dataTransfer.types` 含 `Files`）的情况，拖文字不受影响；别的附件还在上传时也照样接收。拖到受理范围外（侧栏等）放下时，窗口级的 `dragover` / `drop` 只阻止浏览器打开文件、离开页面。Android 不适用。
 
 ## 聊天与页面分屏
 
@@ -634,7 +649,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 整理成笔记（Create page）
 
-“Save to page” 只把一条回答原样存成笔记；**Create page** 让 AI 把整段对话改写成一篇条理清晰、可以复习的笔记（类似 Perplexity 的 Create Page）。入口在输入栏的 “＋” 菜单（桌面 `AttachMenu`、手机 `AttachSheet`，`src/components/attach-sheet.tsx`，图标 `FilePlus`，文案 “Create page” / “Create a page from this chat”）：只在 Chat 视图、会话已保存且有消息时显示，当前会话正在上传附件或生成回答时不可点（最后一条回答还没入库），窗口里的 Create page 按钮也一样。页面里的 AI 助手会话复用 `AttachMenu` 但不传该回调，没有这个入口；服务端也拒绝它们。同一处紧挨着还有 “Generate slides”（[AI 生成幻灯片](slides.md#ai-生成幻灯片)，材料是这段对话），显示和禁用条件相同。
+“Save to page” 只把一条回答原样存成笔记；**Create page** 让 AI 把整段对话改写成一篇条理清晰、可以复习的笔记（类似 Perplexity 的 Create Page）。入口在输入栏的 “＋” 菜单（桌面 `AttachMenu`、手机 `AttachSheet`，`src/components/attach-sheet.tsx`，图标 `FilePlus`，文案 “Create page” / “Create a page from this chat”）：只在 Chat 视图、会话已保存且有消息时显示，当前会话正在准备发送（重新上传过期附件、截取选区图）或生成回答时不可点（最后一条回答还没入库），窗口里的 Create page 按钮也一样。页面里的 AI 助手会话复用 `AttachMenu` 但不传该回调，没有这个入口；服务端也拒绝它们。同一处紧挨着还有 “Generate slides”（[AI 生成幻灯片](slides.md#ai-生成幻灯片)，材料是这段对话），显示和禁用条件相同。
 
 点图标打开确认窗口（`src/components/create-page-dialog.tsx`），说明会用当前选择的模型改写这段对话、很长的对话会被缩短（优先保留最近的消息）、计入当天 1 次聊天额度。点 Create page 后请求 `POST /api/sessions/:sessionId/page`（body `{ model, savedOn }`，`savedOn` 是浏览器的本地日期，用于来源段落）。生成可能要几十秒：窗口显示进度，可以关闭，请求继续；完成后派发 `notefable:page-created`（新笔记加入侧栏），窗口里出现 **Open page**（省略了较早的消息或截断了过长的消息时，`partial` 为 true，窗口另外说明省略了一部分），点击派发 `notefable:open-note` 打开它。状态按会话 ID 放在组件外的 Map，重新打开窗口时进行中的请求不会再发一次；关闭窗口时忘掉已结束的结果，之后可以从继续过的对话再生成一篇。错误显示在窗口里（`localizeSystemText`），可以重试：429 / 400 / 413 显示服务端原句（游客的上限句子里带登录提示），404 显示 “Session not found.”，其余显示 “Could not create a page from this chat. Try again.”。
 

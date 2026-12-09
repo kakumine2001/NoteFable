@@ -495,6 +495,7 @@ export const ru: Record<string, string> = {
   "Restore “{title}”": "Восстановить «{title}»",
   "Restoring…": "Восстановление…",
   "Retry": "Повторить",
+  "Retry upload": "Повторить загрузку",
   "Retry save": "Повторить сохранение",
   "Retry saving to page": "Повторить сохранение в виде заметки",
   "Save": "Сохранить",

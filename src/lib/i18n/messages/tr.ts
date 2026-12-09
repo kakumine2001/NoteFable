@@ -495,6 +495,7 @@ export const tr: Record<string, string> = {
   "Restore “{title}”": "“{title}” sayfasını geri yükle",
   "Restoring…": "Geri yükleniyor…",
   "Retry": "Tekrar dene",
+  "Retry upload": "Yüklemeyi tekrar dene",
   "Retry save": "Kaydetmeyi tekrar dene",
   "Retry saving to page": "Not olarak kaydetmeyi tekrar dene",
   "Save": "Kaydet",

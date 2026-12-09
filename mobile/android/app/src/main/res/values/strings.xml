@@ -67,7 +67,10 @@
     <string name="generating_image_wait">This may take a moment</string>
     <string name="upload_preparing">Preparing attachments…</string>
     <string name="upload_progress">Uploading %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">Unable to upload attachments. Check your connection and try sending again.</string>
+    <string name="upload_uploading">Uploading…</string>
+    <string name="upload_retry">Retry upload</string>
+    <string name="upload_tile_failed">Upload failed. Try again.</string>
+    <string name="upload_attachment_failed">Attachment upload failed. Please try again.</string>
     <string name="err_too_many">You can attach up to %1$d files per message. Remove %2$d to continue.</string>
     <string name="err_empty">“%1$s” is empty. Choose a file with content.</string>
     <string name="err_name_long">The attachment filename is too long. Rename the file and try again.</string>

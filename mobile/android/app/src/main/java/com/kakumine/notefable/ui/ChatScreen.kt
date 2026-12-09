@@ -146,6 +146,8 @@ fun ChatScreen(
     onRemoveFile: (String) -> Unit,
     onImageMode: (Boolean) -> Unit,
     onSwitchWorkspace: (Workspace) -> Unit,
+    /** 上传失败的附件点了重试。 */
+    onRetryUpload: (String) -> Unit = {},
     /** 改当前聊天的图标。 */
     onChangeIcon: (String?) -> Unit,
     account: AccountUiState = AccountUiState(),
@@ -317,10 +319,11 @@ fun ChatScreen(
                 sending = state.sending,
                 stopping = state.stopping,
                 canSend = !state.messagesLoading && !state.messagesFailed && state.filesError == null && state.upload == null &&
-                    state.importing == 0,
+                    state.importing == 0 && !state.uploadsPending,
                 modelLabel = state.selectedModel?.label,
                 effortLabel = state.selectedReasoning?.let { reasoningLabel(it) },
                 files = state.files,
+                uploads = state.uploads,
                 pages = state.attachedPages,
                 quote = state.quote,
                 onRemoveQuote = onRemoveQuote,
@@ -331,7 +334,7 @@ fun ChatScreen(
                 },
                 error = state.filesError?.let { attachErrorText(it) } ?: when (val notice = state.notice) {
                     is ComposerNotice.Rejected -> attachErrorText(notice.error)
-                    ComposerNotice.UploadFailed -> stringResource(R.string.upload_failed)
+                    ComposerNotice.UploadFailed -> stringResource(R.string.upload_attachment_failed)
                     ComposerNotice.LoadFailed -> stringResource(R.string.messages_load_failed)
                     ComposerNotice.IconFailed -> stringResource(R.string.em_chat_icon_failed)
                     ComposerNotice.LinkFailed -> stringResource(R.string.messages_load_failed)
@@ -348,6 +351,7 @@ fun ChatScreen(
                 onModelClick = { sheetOpen = true },
                 onAddClick = { attachOpen = true },
                 onRemoveFile = onRemoveFile,
+                onRetryUpload = onRetryUpload,
                 onRemovePage = onRemovePage,
                 onImageModeOff = { onImageMode(false) },
                 onPasteFiles = pasteFiles,
@@ -891,6 +895,7 @@ private fun Composer(
     modelLabel: String?,
     effortLabel: String?,
     files: List<LocalFile>,
+    uploads: Map<String, FileUpload>,
     pages: List<ChatProjectNote>,
     quote: String?,
     onRemoveQuote: () -> Unit,
@@ -903,6 +908,7 @@ private fun Composer(
     onModelClick: () -> Unit,
     onAddClick: () -> Unit,
     onRemoveFile: (String) -> Unit,
+    onRetryUpload: (String) -> Unit,
     onRemovePage: (String) -> Unit,
     onImageModeOff: () -> Unit,
     onPasteFiles: (List<android.net.Uri>, TransferableContent) -> Unit,
@@ -942,10 +948,10 @@ private fun Composer(
     ) {
         prompt?.invoke()
         if (error != null) ComposerError(error)
-        // 网页：引用在最上面，笔记在附件上面；上传附件时不能移除。
+        // 网页：引用在最上面，笔记在附件上面；发送前准备附件时引用和笔记不能移除。附件随时可以点掉（上传中的会停掉）。
         if (quote != null) ComposerQuote(quote, enabled = upload == null, onRemove = onRemoveQuote)
         if (pages.isNotEmpty()) PendingPages(pages, enabled = upload == null, onRemove = onRemovePage)
-        if (files.isNotEmpty()) PendingFiles(files, enabled = upload == null, onRemove = onRemoveFile)
+        if (files.isNotEmpty()) PendingFiles(files, uploads = uploads, onRemove = onRemoveFile, onRetry = onRetryUpload)
         Column(
             Modifier.fillMaxWidth()
                 .shadow(8.dp, shape, ambientColor = Sm.ComposerShadow, spotColor = Sm.ComposerShadow)

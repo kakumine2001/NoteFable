@@ -154,7 +154,7 @@ private fun DrawScope.drawLayers(layers: List<ParsedLayer>, alpha: Float) {
 }
 
 @Composable
-private fun rememberReducedMotion(): Boolean {
+internal fun rememberReducedMotion(): Boolean {
     val context = LocalContext.current
     return remember(context) {
         runCatching {

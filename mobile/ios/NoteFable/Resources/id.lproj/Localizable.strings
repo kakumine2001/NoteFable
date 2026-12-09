@@ -62,7 +62,10 @@
 "generating_image_wait" = "Ini mungkin memerlukan sedikit waktu";
 "upload_preparing" = "Menyiapkan lampiran…";
 "upload_progress" = "Mengunggah %1$d/%2$d · %3$s · %4$d%%";
-"upload_failed" = "Tidak dapat mengunggah lampiran. Periksa koneksi Anda lalu coba kirim lagi.";
+"upload_uploading" = "Mengunggah…";
+"upload_retry" = "Coba unggah lagi";
+"upload_tile_failed" = "Gagal mengunggah. Coba lagi.";
+"upload_attachment_failed" = "Gagal mengunggah lampiran. Silakan coba lagi.";
 "err_too_many" = "Anda dapat melampirkan maksimal %1$d file per pesan. Hapus %2$d file untuk melanjutkan.";
 "err_empty" = "“%1$s” kosong. Pilih file yang memiliki isi.";
 "err_name_long" = "Nama file lampiran terlalu panjang. Ganti nama file lalu coba lagi.";

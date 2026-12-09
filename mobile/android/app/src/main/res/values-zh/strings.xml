@@ -66,7 +66,10 @@
     <string name="generating_image_wait">可能需要一点时间</string>
     <string name="upload_preparing">正在准备附件…</string>
     <string name="upload_progress">正在上传 %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">无法上传附件，请检查网络连接后重新发送。</string>
+    <string name="upload_uploading">正在上传…</string>
+    <string name="upload_retry">重试上传</string>
+    <string name="upload_tile_failed">上传失败，请重试。</string>
+    <string name="upload_attachment_failed">附件上传失败，请重试。</string>
     <string name="err_too_many">每条消息最多附加 %1$d 个文件。请移除 %2$d 个后再继续。</string>
     <string name="err_empty">“%1$s”是空文件。请选择有内容的文件。</string>
     <string name="err_name_long">附件文件名太长。请重命名后再试。</string>
