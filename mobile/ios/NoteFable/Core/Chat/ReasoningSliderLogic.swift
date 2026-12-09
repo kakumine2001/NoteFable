@@ -15,10 +15,24 @@ struct ReasoningParticleFrame: Equatable, Sendable {
     let alphaScale: Double
 }
 
+enum ReasoningDragStart: Equatable, Sendable {
+    case undecided
+    case begin
+    case fail
+}
+
 /// 推理强度滑块的纯数学计算（对应网页 `src/lib/reasoning-slider.ts` 与 Android `ReasoningSlider.kt`）。
 enum ReasoningSliderLogic {
     static let particleCount = 14
     static let particleTravelSeconds = 1.9
+    static let dragThreshold: Double = 6.0
+
+    static func evaluateDragStart(dx: Double, dy: Double) -> ReasoningDragStart {
+        let adx = abs(dx)
+        let ady = abs(dy)
+        guard max(adx, ady) >= dragThreshold else { return .undecided }
+        return adx >= ady ? .begin : .fail
+    }
 
     static let particles: [ReasoningParticleSpec] = (0..<particleCount).map { index in
         let speedScale = 1.0 + (seededFraction(index: index, seed: 21) - 0.5) * 0.4

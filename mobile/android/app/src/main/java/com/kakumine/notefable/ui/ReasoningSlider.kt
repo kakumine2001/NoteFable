@@ -224,10 +224,11 @@ internal fun ReasoningSlider(
                     }
                     .pointerInput(Unit) {
                         val thumbDiameterPx = 30.dp.toPx()
+                        val touchSlop = viewConfiguration.touchSlop
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            down.consume()
-                            dragging = true
+                            val start = down.position
+                            var committed = false
                             var lastEmitted = latestCurrent
 
                             fun emitAt(xPx: Float) {
@@ -240,18 +241,35 @@ internal fun ReasoningSlider(
                                 }
                             }
 
-                            emitAt(down.position.x)
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) {
-                                        emitAt(change.position.x)
-                                        change.consume()
+                                        if (committed || !change.isConsumed) {
+                                            emitAt(change.position.x)
+                                            change.consume()
+                                        }
                                         break
                                     }
-                                    emitAt(change.position.x)
-                                    change.consume()
+                                    if (!committed) {
+                                        if (change.isConsumed) break
+                                        val dx = abs(change.position.x - start.x)
+                                        val dy = abs(change.position.y - start.y)
+                                        if (dy > touchSlop && dy > dx) {
+                                            // 纵向滑动让给外层 ScrollView / 底部抽屉下滑关闭，不误改推理强度。
+                                            break
+                                        }
+                                        if (dx > touchSlop && dx >= dy) {
+                                            committed = true
+                                            dragging = true
+                                            emitAt(change.position.x)
+                                            change.consume()
+                                        }
+                                    } else {
+                                        emitAt(change.position.x)
+                                        change.consume()
+                                    }
                                 }
                             } finally {
                                 dragging = false

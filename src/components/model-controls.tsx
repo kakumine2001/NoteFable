@@ -29,7 +29,7 @@ function DesktopModelSelect({
   const t = useT();
   // モデル選択と推論強度を同じピルから別々に開く。
   const [openPanel, setOpenPanel] = useState<"models" | "reasoning" | null>(null);
-  const [visualEffortOverride, setVisualEffortOverride] = useState<ReasoningEffort | null>(null);
+  const [previewEffort, setPreviewEffort] = useState<ReasoningEffort | null>(null);
   const [pointerDown, setPointerDown] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -42,14 +42,14 @@ function DesktopModelSelect({
     ? (reasoning as ReasoningEffort)
     : currentModel.defaultReasoning;
   const visualEffort =
-    visualEffortOverride && supportedEfforts.includes(visualEffortOverride)
-      ? visualEffortOverride
+    previewEffort && supportedEfforts.includes(previewEffort)
+      ? previewEffort
       : fallbackEffort;
 
   useEffect(() => {
     function resetAndClose() {
       setPointerDown(false);
-      setVisualEffortOverride(null);
+      setPreviewEffort(null);
       setOpenPanel(null);
     }
 
@@ -92,13 +92,13 @@ function DesktopModelSelect({
 
   function closePanels() {
     setPointerDown(false);
-    setVisualEffortOverride(null);
+    setPreviewEffort(null);
     setOpenPanel(null);
   }
 
   function togglePanel(panel: "models" | "reasoning") {
     setPointerDown(false);
-    setVisualEffortOverride(null);
+    setPreviewEffort(null);
     setOpenPanel(openPanel === panel ? null : panel);
   }
 
@@ -200,7 +200,7 @@ function DesktopModelSelect({
                 variant="desktop"
                 enableWheel
                 onDraggingChange={setPointerDown}
-                onVisualEffortChange={setVisualEffortOverride}
+                onPreviewEffortChange={setPreviewEffort}
               />
             </div>
           ) : (

@@ -2436,6 +2436,7 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .codex-reasoning-slider--sheet {
   height: 2.75rem;
   margin-inline: 0;
+  touch-action: pan-y;
 }
 
 .codex-reasoning-slider--sheet .codex-reasoning-track {

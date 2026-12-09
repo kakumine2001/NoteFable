@@ -42,6 +42,15 @@ final class ReasoningSliderLogicTests: XCTestCase {
         XCTAssertNil(ReasoningSliderLogic.step(current: "low", efforts: [], delta: 1))
     }
 
+    func testEvaluatesHorizontalVsVerticalDragStart() {
+        XCTAssertEqual(ReasoningSliderLogic.evaluateDragStart(dx: 3, dy: 2), .undecided)
+        XCTAssertEqual(ReasoningSliderLogic.evaluateDragStart(dx: 6, dy: 2), .begin)
+        XCTAssertEqual(ReasoningSliderLogic.evaluateDragStart(dx: -8, dy: 4), .begin)
+        XCTAssertEqual(ReasoningSliderLogic.evaluateDragStart(dx: 6, dy: 6), .begin)
+        XCTAssertEqual(ReasoningSliderLogic.evaluateDragStart(dx: 2, dy: 6), .fail)
+        XCTAssertEqual(ReasoningSliderLogic.evaluateDragStart(dx: 4, dy: -9), .fail)
+    }
+
     func testParticlesAreDeterministicAndNormalized() {
         XCTAssertEqual(ReasoningSliderLogic.particles.count, 14)
         for spec in ReasoningSliderLogic.particles {

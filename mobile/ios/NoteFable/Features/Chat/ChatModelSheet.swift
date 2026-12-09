@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 // 模型与推理强度的底部抽屉里的内容（网页 src/components/model-sheet.tsx 的 .model-sheet，Android ChatScreen.kt 的 `ModelSheet`）。
 // 外框（把手、圆角、遮罩、下拉关闭、超高时在里面滚动）是 DesignSystem 的 `.nfSheet`；这里只排内容：
@@ -211,7 +212,7 @@ private struct ChatReasoningSlider: View {
                         .position(x: thumbCenterX, y: centerY)
                         .animation(motionAnimation, value: sliderPosition)
 
-                    // UIControl 触摸层：点按与拖动立即响应，同时阻止父 ScrollView 和 sheet 下拉抢走横向拖动。
+                    // 触摸层：轻点立即切换，横向超过阈值时接管拖动，纵向立即让位给 ScrollView / sheet 下拉。
                     ChatReasoningSliderControl(
                         efforts: efforts,
                         current: current,
@@ -364,11 +365,11 @@ private struct ChatReasoningSliderControl: UIViewRepresentable {
     let onDragChange: (Bool) -> Void
     let onSelect: (String) -> Void
 
-    func makeUIView(context: Context) -> ReasoningSliderTouchControl {
-        ReasoningSliderTouchControl()
+    func makeUIView(context: Context) -> ReasoningSliderGestureView {
+        ReasoningSliderGestureView()
     }
 
-    func updateUIView(_ uiView: ReasoningSliderTouchControl, context: Context) {
+    func updateUIView(_ uiView: ReasoningSliderGestureView, context: Context) {
         uiView.efforts = efforts
         uiView.current = current
         uiView.onDragChange = onDragChange
@@ -376,50 +377,134 @@ private struct ChatReasoningSliderControl: UIViewRepresentable {
     }
 }
 
-private final class ReasoningSliderTouchControl: UIControl {
+/// 仅响应横向拖动的手势识别器：纵向移动超过阈值时立即失败，把滚动和下拉关闭还给父容器。
+private final class ReasoningSliderHorizontalDragRecognizer: UIGestureRecognizer {
+    private var trackedTouch: UITouch?
+    private var startInWindow: CGPoint?
+    private(set) var currentX: CGFloat = 0
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard trackedTouch == nil, let touch = touches.first, let view else {
+            state = .failed
+            return
+        }
+        trackedTouch = touch
+        startInWindow = touch.location(in: nil)
+        currentX = touch.location(in: view).x
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let touch = trackedTouch, touches.contains(touch), let view else { return }
+        currentX = touch.location(in: view).x
+
+        if state == .possible {
+            let now = touch.location(in: nil)
+            let start = startInWindow ?? now
+            switch ReasoningSliderLogic.evaluateDragStart(
+                dx: Double(now.x - start.x),
+                dy: Double(now.y - start.y)
+            ) {
+            case .begin:
+                state = .began
+            case .fail:
+                state = .failed
+            case .undecided:
+                break
+            }
+        } else if state == .began || state == .changed {
+            state = .changed
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        if let view {
+            currentX = touch.location(in: view).x
+        }
+        if state == .began || state == .changed {
+            state = .ended
+        } else {
+            state = .failed
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        if state == .began || state == .changed {
+            state = .cancelled
+        } else {
+            state = .failed
+        }
+    }
+
+    override func reset() {
+        super.reset()
+        trackedTouch = nil
+        startInWindow = nil
+        currentX = 0
+    }
+}
+
+private final class ReasoningSliderGestureView: UIView, UIGestureRecognizerDelegate {
     var efforts: [String] = []
     var current: String = ""
     var onDragChange: ((Bool) -> Void)?
     var onSelect: ((String) -> Void)?
     private var lastEmitted: String = ""
+    private lazy var dragRecognizer = ReasoningSliderHorizontalDragRecognizer(target: self, action: #selector(handleDrag(_:)))
+    private lazy var tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         isExclusiveTouch = true
+        dragRecognizer.delegate = self
+        dragRecognizer.cancelsTouchesInView = false
+        tapRecognizer.delegate = self
+        tapRecognizer.require(toFail: dragRecognizer)
+        addGestureRecognizer(dragRecognizer)
+        addGestureRecognizer(tapRecognizer)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer is UIPanGestureRecognizer {
-            return false
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        if gestureRecognizer === dragRecognizer && otherGestureRecognizer is UIPanGestureRecognizer {
+            return true
         }
-        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        return false
     }
 
-    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
         lastEmitted = current
-        onDragChange?(true)
-        emit(at: touch.location(in: self).x)
-        return true
+        emit(at: recognizer.location(in: self).x)
     }
 
-    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        emit(at: touch.location(in: self).x)
-        return true
-    }
-
-    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-        if let touch {
-            emit(at: touch.location(in: self).x)
+    @objc private func handleDrag(_ recognizer: ReasoningSliderHorizontalDragRecognizer) {
+        switch recognizer.state {
+        case .began:
+            lastEmitted = current
+            onDragChange?(true)
+            emit(at: recognizer.currentX)
+        case .changed:
+            emit(at: recognizer.currentX)
+        case .ended:
+            emit(at: recognizer.currentX)
+            onDragChange?(false)
+        case .cancelled:
+            onDragChange?(false)
+        default:
+            break
         }
-        onDragChange?(false)
-    }
-
-    override func cancelTracking(with event: UIEvent?) {
-        onDragChange?(false)
     }
 
     private func emit(at x: CGFloat) {

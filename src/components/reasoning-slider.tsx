@@ -20,6 +20,7 @@ const PARTICLE_COUNT = 14;
 const PARTICLE_TRAVEL_SECONDS = 1.9;
 const WHEEL_STEP_THRESHOLD = 30;
 const WHEEL_RESET_MS = 160;
+const TOUCH_DRAG_SLOP_PX = 6;
 
 function seededFraction(index: number, seed: number) {
   const value = Math.sin((index + 1) * 12.9898 + seed * 78.233) * 43758.5453;
@@ -49,7 +50,7 @@ export function ReasoningSlider({
   variant = "desktop",
   enableWheel = false,
   onDraggingChange,
-  onVisualEffortChange,
+  onPreviewEffortChange,
 }: {
   provider: ModelProvider;
   efforts: readonly ReasoningEffort[];
@@ -59,12 +60,18 @@ export function ReasoningSlider({
   variant?: "desktop" | "sheet";
   enableWheel?: boolean;
   onDraggingChange?: (dragging: boolean) => void;
-  onVisualEffortChange?: (effort: ReasoningEffort) => void;
+  onPreviewEffortChange?: (effort: ReasoningEffort | null) => void;
 }) {
   const t = useT();
   const sliderRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLSpanElement | null>(null);
   const pointerActiveRef = useRef(false);
+  const touchGestureRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    committed: boolean;
+  } | null>(null);
   const wheelStateRef = useRef({ accumulatedDelta: 0, lastEventTime: 0 });
   const fallbackEffort = efforts.includes(value as ReasoningEffort)
     ? (value as ReasoningEffort)
@@ -79,7 +86,7 @@ export function ReasoningSlider({
   const pointerThumbDiameter = variant === "sheet" ? 30 : 28;
   const sliderPositions = getReasoningSliderPositions(efforts);
   const sliderPosition = sliderPositions[visualEffort];
-  const thumbEdgeOffset = edgeInset - sliderPosition * (edgeInset * 2 / 100);
+  const thumbEdgeOffset = edgeInset - sliderPosition * ((edgeInset * 2) / 100);
   const fillSize = `calc(${sliderPosition}% + ${thumbEdgeOffset}px)`;
   const reasoningStyle = {
     "--reasoning-progress": `${sliderPosition}%`,
@@ -90,26 +97,20 @@ export function ReasoningSlider({
   const latestEffortRef = useRef<ReasoningEffort>(fallbackEffort);
   const effortsRef = useRef(efforts);
   const onChangeRef = useRef(onChange);
+  const onDraggingChangeRef = useRef(onDraggingChange);
 
   useEffect(() => {
     latestEffortRef.current = visualEffort;
     effortsRef.current = efforts;
     onChangeRef.current = onChange;
-  }, [efforts, onChange, visualEffort]);
-
-  useEffect(() => {
-    onVisualEffortChange?.(visualEffort);
-  }, [onVisualEffortChange, visualEffort]);
-
-  useEffect(() => {
-    onDraggingChange?.(pointerDown);
-  }, [onDraggingChange, pointerDown]);
+    onDraggingChangeRef.current = onDraggingChange;
+  }, [efforts, onChange, onDraggingChange, visualEffort]);
 
   useEffect(() => {
     return () => {
-      onDraggingChange?.(false);
+      onDraggingChangeRef.current?.(false);
     };
-  }, [onDraggingChange]);
+  }, []);
 
   useEffect(() => {
     if (!enableWheel) return;
@@ -164,6 +165,11 @@ export function ReasoningSlider({
     return () => slider.removeEventListener("wheel", handleWheel);
   }, [enableWheel]);
 
+  function setDraggingState(dragging: boolean) {
+    setPointerDown(dragging);
+    onDraggingChange?.(dragging);
+  }
+
   function emitReasoning(effort: ReasoningEffort) {
     if (latestEffortRef.current === effort) return;
     latestEffortRef.current = effort;
@@ -184,14 +190,17 @@ export function ReasoningSlider({
     const nextEffort = snapReasoningEffort(position, efforts, sliderPositions);
     if (nextEffort) {
       setPreviewEffort(nextEffort);
+      onPreviewEffortChange?.(nextEffort);
       emitReasoning(nextEffort);
     }
   }
 
   function finishPointerInteraction() {
     pointerActiveRef.current = false;
-    setPointerDown(false);
+    touchGestureRef.current = null;
+    setDraggingState(false);
     setPreviewEffort(null);
+    onPreviewEffortChange?.(null);
   }
 
   return (
@@ -211,19 +220,60 @@ export function ReasoningSlider({
       aria-valuetext={`${t(reasoningLabels[visualEffort] ?? visualEffort)}: ${t(reasoningDescriptions[visualEffort])}`}
       title={`${t(reasoningLabels[visualEffort] ?? visualEffort)} — ${t(reasoningDescriptions[visualEffort])}`}
       onPointerDown={(event) => {
+        if (variant === "sheet" && event.pointerType === "touch") {
+          // シート内のタッチでは縦スクロールを妨げないよう、横ドラッグ確定かタップ完了まで選択を保留する。
+          touchGestureRef.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            committed: false,
+          };
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         event.currentTarget.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
         pointerActiveRef.current = true;
-        setPointerDown(true);
+        setDraggingState(true);
         selectReasoningFromPointer(event.clientX);
       }}
       onPointerMove={(event) => {
+        const touch = touchGestureRef.current;
+        if (touch && touch.pointerId === event.pointerId) {
+          if (!touch.committed) {
+            const dx = Math.abs(event.clientX - touch.startX);
+            const dy = Math.abs(event.clientY - touch.startY);
+            if (dy >= TOUCH_DRAG_SLOP_PX && dy > dx) {
+              touchGestureRef.current = null;
+              return;
+            }
+            if (dx >= TOUCH_DRAG_SLOP_PX && dx >= dy) {
+              touch.committed = true;
+              pointerActiveRef.current = true;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              setDraggingState(true);
+              selectReasoningFromPointer(event.clientX);
+            }
+            return;
+          }
+          selectReasoningFromPointer(event.clientX);
+          return;
+        }
         if (!pointerActiveRef.current) return;
         selectReasoningFromPointer(event.clientX);
       }}
       onPointerUp={(event) => {
+        const touch = touchGestureRef.current;
+        if (touch && touch.pointerId === event.pointerId) {
+          // タップ（未確定）または確定済みの横ドラッグ終了時に位置を反映する。
+          selectReasoningFromPointer(event.clientX);
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+          finishPointerInteraction();
+          return;
+        }
         if (!pointerActiveRef.current) return;
         selectReasoningFromPointer(event.clientX);
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -294,7 +344,7 @@ export function ReasoningSlider({
         <span className="codex-reasoning-ticks">
           {efforts.map((effort) => {
             const position = sliderPositions[effort];
-            const offset = edgeInset - position * (edgeInset * 2 / 100);
+            const offset = edgeInset - position * ((edgeInset * 2) / 100);
 
             return (
               <i
