@@ -495,6 +495,7 @@ export const th: Record<string, string> = {
   "Restore “{title}”": "กู้คืน “{title}”",
   "Restoring…": "กำลังกู้คืน…",
   "Retry": "ลองใหม่",
+  "Retry upload": "ลองอัปโหลดอีกครั้ง",
   "Retry save": "ลองบันทึกใหม่",
   "Retry saving to page": "ลองบันทึกเป็นโน้ตอีกครั้ง",
   "Save": "บันทึก",

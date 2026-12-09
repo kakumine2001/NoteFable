@@ -146,6 +146,7 @@ class ChatViewModelUsageLimitTest {
         advanceUntilIdle()
 
         vm.addFiles(listOf(photo))
+        advanceUntilIdle()
         vm.send("look")
         settle()
         assertTrue(vm.state.value.files.isEmpty())
@@ -154,6 +155,9 @@ class ChatViewModelUsageLimitTest {
         advanceUntilIdle()
 
         assertEquals(listOf(photo, notes), vm.state.value.files)
+        // 被拒的附件的凭证已经被服务端用掉：放回输入栏后重新上传，传好就能再发。
+        assertTrue(vm.state.value.uploads[photo.uri] is FileUpload.Ready)
+        assertTrue(vm.state.value.uploads[notes.uri] is FileUpload.Ready)
         val sent = vm.state.value.messages.first { it.role == MessageRole.User }
         assertNull(sent.attachments.single().dataUrl)
         // 已登录用户撞到上限不显示登录提示。
@@ -178,6 +182,7 @@ class ChatViewModelUsageLimitTest {
 
         backend.release = CompletableDeferred()
         vm.addFiles(listOf(photo))
+        advanceUntilIdle()
         vm.send(vm.draft)
         backend.release.complete(Unit)
         advanceUntilIdle()
@@ -224,12 +229,19 @@ class ChatViewModelUsageLimitTest {
 
         vm.updateDraft("look at this")
         vm.addFiles(listOf(photo))
+        advanceUntilIdle()
+        // 附件一加进来就上传：存储空间不够时立即显示提示，那个附件标成失败。
+        val full = StorageLimitInfo("member", 500L * 1024 * 1024, 500L * 1024 * 1024)
+        assertEquals(full, vm.state.value.storageLimit)
+        assertEquals(FileUpload.Failed(full), vm.state.value.uploads[photo.uri])
+        vm.dismissStorageLimit()
         vm.send(vm.draft)
         advanceUntilIdle()
 
         assertEquals("look at this", vm.draft)
         assertEquals(listOf(photo), vm.state.value.files)
-        assertEquals(StorageLimitInfo("member", 500L * 1024 * 1024, 500L * 1024 * 1024), vm.state.value.storageLimit)
+        // 再按发送：重新显示存储提示，而不是"上传失败"。
+        assertEquals(full, vm.state.value.storageLimit)
         // 不是网络问题，不显示"检查网络"的上传失败。
         assertNull(vm.state.value.notice)
         assertTrue(vm.state.value.messages.isEmpty())

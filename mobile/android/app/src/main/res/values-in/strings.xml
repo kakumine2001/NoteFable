@@ -59,7 +59,10 @@
     <string name="generating_image_wait">Ini mungkin memerlukan sedikit waktu</string>
     <string name="upload_preparing">Menyiapkan lampiran…</string>
     <string name="upload_progress">Mengunggah %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">Tidak dapat mengunggah lampiran. Periksa koneksi Anda lalu coba kirim lagi.</string>
+    <string name="upload_uploading">Mengunggah…</string>
+    <string name="upload_retry">Coba unggah lagi</string>
+    <string name="upload_tile_failed">Gagal mengunggah. Coba lagi.</string>
+    <string name="upload_attachment_failed">Gagal mengunggah lampiran. Silakan coba lagi.</string>
     <string name="err_too_many">Anda dapat melampirkan maksimal %1$d file per pesan. Hapus %2$d file untuk melanjutkan.</string>
     <string name="err_empty">“%1$s” kosong. Pilih file yang memiliki isi.</string>
     <string name="err_name_long">Nama file lampiran terlalu panjang. Ganti nama file lalu coba lagi.</string>

@@ -59,7 +59,10 @@
     <string name="generating_image_wait">อาจใช้เวลาสักครู่</string>
     <string name="upload_preparing">กำลังเตรียมไฟล์แนบ…</string>
     <string name="upload_progress">กำลังอัปโหลด %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">ไม่สามารถอัปโหลดไฟล์แนบได้ กรุณาตรวจสอบการเชื่อมต่อแล้วลองส่งอีกครั้ง</string>
+    <string name="upload_uploading">กำลังอัปโหลด…</string>
+    <string name="upload_retry">ลองอัปโหลดอีกครั้ง</string>
+    <string name="upload_tile_failed">อัปโหลดไม่สำเร็จ กรุณาลองอีกครั้ง</string>
+    <string name="upload_attachment_failed">อัปโหลดไฟล์แนบไม่สำเร็จ กรุณาลองอีกครั้ง</string>
     <string name="err_too_many">แนบไฟล์ได้สูงสุด %1$d ไฟล์ต่อข้อความ กรุณานำออก %2$d ไฟล์เพื่อดำเนินการต่อ</string>
     <string name="err_empty">“%1$s” เป็นไฟล์ว่าง กรุณาเลือกไฟล์ที่มีเนื้อหา</string>
     <string name="err_name_long">ชื่อไฟล์แนบยาวเกินไป กรุณาเปลี่ยนชื่อไฟล์แล้วลองอีกครั้ง</string>

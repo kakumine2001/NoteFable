@@ -2,6 +2,8 @@ import { upload } from "@vercel/blob/client";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { StorageLimitError, storageLimitErrorFrom } from "@/lib/usage-plans";
+import { identityFetch } from "@/lib/web-identity";
+import { isSupportedImageMimeType } from "@/lib/image-types";
 
 const PREPARE_TIMEOUT_MS = 30_000;
 const LOCAL_UPLOAD_TIMEOUT_MS = 60_000;
@@ -34,6 +36,22 @@ function isRetryableStreamUploadError(error: unknown, timedOut: boolean) {
   return false;
 }
 
+// 利用者が × で外したときの中止（外からの signal）を、タイムアウト用の controller へつなぐ。
+function linkAbort(external: AbortSignal | undefined, controller: AbortController) {
+  if (!external) return () => {};
+  if (external.aborted) {
+    controller.abort();
+    return () => {};
+  }
+  const onAbort = () => controller.abort();
+  external.addEventListener("abort", onAbort, { once: true });
+  return () => external.removeEventListener("abort", onAbort);
+}
+
+function cancelledError() {
+  return new DOMException("Upload cancelled.", "AbortError");
+}
+
 function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     promise.catch(() => undefined);
@@ -58,19 +76,40 @@ function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> 
   });
 }
 
-async function prepareUploadSlots(files: File[]): Promise<{ mode: string; uploads: PreparedUploadSlot[] }> {
-  const response = await fetch("/api/uploads", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ files: files.map((file) => ({ name: file.name, type: file.type, size: file.size })) }),
-    signal: AbortSignal.timeout(PREPARE_TIMEOUT_MS),
-  }).catch(() => { throw new Error(msg("Unable to upload attachments. Check your connection and try sending again.")); });
-  const body = await response.json().catch(() => ({ error: msg("Unable to prepare attachments. Try sending again.") }));
-  // 容量が足りないときは StorageLimitError（画面がログインやアップグレードを勧める）。
-  if (!response.ok) throw storageLimitErrorFrom(response.status, body) ?? new Error(body.error ?? msg("Unable to start attachment upload."));
-  const uploads = body.uploads as PreparedUploadSlot[];
-  if (!Array.isArray(uploads) || uploads.length !== files.length) throw new Error(msg("Invalid upload response."));
-  return { mode: body.mode, uploads };
+// pendingImageBytes：同じ送信で一緒に保存される、上げ済みの画像の大きさ（まだ容量に数えられていない）。合わせて入るかを確かめる。
+async function prepareUploadSlots(files: File[], cancel?: AbortSignal, pendingImageBytes = 0): Promise<{ mode: string; uploads: PreparedUploadSlot[] }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PREPARE_TIMEOUT_MS);
+  const unlink = linkAbort(cancel, controller);
+  // 制限時間と × での中止は、応答の本文を読み終えるまで効かせる（ヘッダーだけ届いて本文が止まっても、いつまでも待たない）。
+  try {
+    // 識別子を発行しうる要求なので、確立前は 1 本ずつ送る（web-identity.ts）。初めての訪問で何件も同時に上げても、
+    // それぞれが別の匿名の利用者を作って凭证の持ち主が食い違わないようにする。
+    const response = await identityFetch("/api/uploads", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        files: files.map((file) => ({ name: file.name, type: file.type, size: file.size })),
+        ...(pendingImageBytes > 0 ? { pendingImageBytes } : {}),
+      }),
+      signal: controller.signal,
+    }).catch(() => {
+      if (cancel?.aborted) throw cancelledError();
+      throw new Error(msg("Unable to upload attachments. Check your connection and try sending again."));
+    });
+    const body = await response.json().catch(() => {
+      if (cancel?.aborted) throw cancelledError();
+      return { error: msg("Unable to prepare attachments. Try sending again.") };
+    });
+    // 容量が足りないときは StorageLimitError（画面がログインやアップグレードを勧める）。
+    if (!response.ok) throw storageLimitErrorFrom(response.status, body) ?? new Error(body.error ?? msg("Unable to start attachment upload."));
+    const uploads = body.uploads as PreparedUploadSlot[];
+    if (!Array.isArray(uploads) || uploads.length !== files.length) throw new Error(msg("Invalid upload response."));
+    return { mode: body.mode, uploads };
+  } finally {
+    clearTimeout(timer);
+    unlink();
+  }
 }
 
 async function uploadToVercelBlob(
@@ -78,6 +117,7 @@ async function uploadToVercelBlob(
   file: File,
   onPercentage: (percentage: number) => void,
   onReplacementSlot: (replacement: PreparedUploadSlot) => void,
+  cancel?: AbortSignal,
 ) {
   const contentType = file.type || "application/octet-stream";
   const multipart = file.size > MULTIPART_THRESHOLD_BYTES;
@@ -85,6 +125,7 @@ async function uploadToVercelBlob(
   const runPlainUpload = async (target: PreparedUploadSlot, timeoutMs: number) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const unlink = linkAbort(cancel, controller);
     try {
       await raceWithAbort(
         upload(target.path, file, {
@@ -99,7 +140,9 @@ async function uploadToVercelBlob(
       );
     } finally {
       clearTimeout(timer);
+      unlink();
     }
+    if (cancel?.aborted) throw cancelledError();
   };
 
   if (file.size <= PROGRESS_THRESHOLD_BYTES) {
@@ -122,6 +165,7 @@ async function uploadToVercelBlob(
       controller.abort();
     }, ms);
   };
+  const unlink = linkAbort(cancel, controller);
 
   try {
     await raceWithAbort(
@@ -148,10 +192,13 @@ async function uploadToVercelBlob(
   } catch (error) {
     active = false;
     clearTimeout(timer);
+    unlink();
+    // 利用者が外した（中止した）ときは、取り直さずにそのまま終える。
+    if (cancel?.aborted) throw cancelledError();
     if (!isRetryableStreamUploadError(error, timedOut)) throw error;
     if (maxLoaded > 0) onPercentage(0);
     // 1 回目が Blob 側で遅れて完了していても allowOverwrite: false に衝突しないよう、新しいアップロード先を取り直す。
-    const prepared = await prepareUploadSlots([file]);
+    const prepared = await prepareUploadSlots([file], cancel);
     const replacement = prepared.uploads[0];
     onReplacementSlot(replacement);
     await runPlainUpload(replacement, plainUploadTimeoutMs(file.size));
@@ -159,7 +206,9 @@ async function uploadToVercelBlob(
   } finally {
     active = false;
     clearTimeout(timer);
+    unlink();
   }
+  if (cancel?.aborted) throw cancelledError();
 }
 
 export async function cleanupClientUploads(tickets: string[]) {
@@ -182,70 +231,61 @@ export async function cleanupClientUploads(tickets: string[]) {
   );
 }
 
-export async function uploadChatFiles(files: File[], onProgress: (name: string, index: number, total: number, percentage: number) => void): Promise<string[]> {
-  if (!files.length) return [];
-  const { mode, uploads } = await prepareUploadSlots(files);
-  const tickets = uploads.map((item) => item.ticket);
-  const supersededTickets: string[] = [];
+// 入力欄で添付した 1 件を、送信を待たずに上げる（eager-uploads.ts から呼ぶ）。凭证の取得から Blob への送信までを 1 件ずつ行うので、
+// 何件かを同時に上げられ、1 件だけをやり直せる。signal で中止すると（× で外した）、取得済みの一時ファイルも片付けて AbortError を投げる。
+export async function uploadChatFile(
+  file: File,
+  { signal, onProgress, pendingImageBytes }: { signal?: AbortSignal; onProgress?: (percentage: number) => void; pendingImageBytes?: number } = {},
+): Promise<{ ticket: string; path: string }> {
+  if (signal?.aborted) throw cancelledError();
+  const { mode, uploads } = await prepareUploadSlots([file], signal, pendingImageBytes);
+  let slot = uploads[0];
+  const superseded: string[] = [];
   let settled = false;
-  const reportProgress = (name: string, index: number, total: number, percentage: number) => {
-    if (settled) return;
-    onProgress(name, index, total, percentage);
+  const report = (percentage: number) => {
+    if (!settled && !signal?.aborted) onProgress?.(percentage);
   };
   try {
-    for (let index = 0; index < files.length; index++) {
-      const file = files[index];
-      reportProgress(file.name, index + 1, files.length, 0);
-      if (mode === "local") {
-        const result = await fetch(`/api/uploads/local?ticket=${encodeURIComponent(uploads[index].ticket)}`, {
-          method: "PUT",
-          body: file,
-          signal: AbortSignal.timeout(LOCAL_UPLOAD_TIMEOUT_MS),
-        });
+    if (signal?.aborted) throw cancelledError();
+    if (mode === "local") {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), LOCAL_UPLOAD_TIMEOUT_MS);
+      const unlink = linkAbort(signal, controller);
+      try {
+        const result = await fetch(`/api/uploads/local?ticket=${encodeURIComponent(slot.ticket)}`, { method: "PUT", body: file, signal: controller.signal });
         if (!result.ok) throw new Error(fmt("Upload failed: {name}. Please try again.", { name: file.name }));
-      } else {
-        await uploadToVercelBlob(
-          uploads[index],
-          file,
-          (percentage) => {
-            reportProgress(file.name, index + 1, files.length, percentage);
-          },
-          (replacement) => {
-            supersededTickets.push(tickets[index]);
-            tickets[index] = replacement.ticket;
-          },
-        );
+      } finally {
+        clearTimeout(timer);
+        unlink();
       }
-      reportProgress(file.name, index + 1, files.length, 100);
+    } else {
+      await uploadToVercelBlob(slot, file, report, (replacement) => {
+        superseded.push(slot.ticket);
+        slot = replacement;
+      }, signal);
     }
+    if (signal?.aborted) throw cancelledError();
     settled = true;
-    if (supersededTickets.length) void cleanupClientUploads(supersededTickets);
-    return tickets;
+    if (superseded.length) void cleanupClientUploads(superseded);
+    return { ticket: slot.ticket, path: slot.path };
   } catch (error) {
     settled = true;
-    await cleanupClientUploads([...tickets, ...supersededTickets]);
+    // 行き違いで上がり終わっていても使われないので、取得した一時ファイルはすべて片付ける。
+    void cleanupClientUploads([slot.ticket, ...superseded]);
+    if (signal?.aborted) throw cancelledError();
     if (error instanceof StorageLimitError) throw error;
     throw new Error(msg("Unable to upload attachments. Check your connection and try sending again."));
   }
 }
 
-// 利用者の添付ファイルと自動キャプチャした選区画像をまとめて 1 回の容量チェック・アップロードに掛ける。
-// 合算すると容量上限やアップロード失敗に引っかかるときは選区画像だけを外し、利用者の添付だけで送り直す。
-export async function uploadChatFilesWithSelection(
-  files: File[],
-  selectionFile: File | null,
-  onProgress: (name: string, index: number, total: number, percentage: number) => void,
-): Promise<{ tickets: string[]; selectionDropped: boolean }> {
-  if (!selectionFile) {
-    return { tickets: await uploadChatFiles(files, onProgress), selectionDropped: false };
-  }
+// 送信のときに自動で撮った選区画像を上げる（利用者の添付は入力欄ですでに上がっている）。容量が足りない・上げられないときは
+// 画像だけをあきらめ（null）、文字と利用者の添付で送る。sentFiles はこの送信の添付：その画像と合わせて容量に入るかを確かめる
+// （入らなければ選区画像だけを外す。送ってから /api/chat に断られて、発言ごと戻らないように）。
+export async function uploadOptionalChatFile(file: File, sentFiles: readonly File[] = []): Promise<string | null> {
+  const pendingImageBytes = sentFiles.filter((item) => isSupportedImageMimeType(item.type)).reduce((sum, item) => sum + item.size, 0);
   try {
-    const tickets = await uploadChatFiles([...files, selectionFile], onProgress);
-    return { tickets, selectionDropped: false };
+    return (await uploadChatFile(file, { pendingImageBytes })).ticket;
   } catch {
-    return {
-      tickets: files.length ? await uploadChatFiles(files, onProgress) : [],
-      selectionDropped: true,
-    };
+    return null;
   }
 }

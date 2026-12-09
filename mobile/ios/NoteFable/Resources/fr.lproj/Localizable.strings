@@ -59,7 +59,10 @@
 "generating_image_wait" = "Cela peut prendre un moment";
 "upload_preparing" = "Préparation des pièces jointes…";
 "upload_progress" = "Importation %1$d/%2$d · %3$s · %4$d%%";
-"upload_failed" = "Impossible d’importer les pièces jointes. Vérifiez votre connexion et essayez de renvoyer le message.";
+"upload_uploading" = "Importation…";
+"upload_retry" = "Réessayer l’importation";
+"upload_tile_failed" = "Échec de l’importation. Réessayez.";
+"upload_attachment_failed" = "Échec de l’importation de la pièce jointe. Veuillez réessayer.";
 "err_too_many" = "Vous pouvez joindre jusqu’à %1$d fichiers par message. Retirez-en %2$d pour continuer.";
 "err_empty" = "« %1$s » est vide. Choisissez un fichier contenant des données.";
 "err_name_long" = "Le nom de la pièce jointe est trop long. Renommez le fichier et réessayez.";

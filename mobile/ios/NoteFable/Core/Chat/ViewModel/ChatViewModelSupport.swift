@@ -148,7 +148,7 @@ func composerErrorText(filesError: AttachError?, notice: ComposerNotice?, system
     guard let notice else { return nil }
     switch notice {
     case .rejected(let error): return attachErrorText(error)
-    case .uploadFailed: return L("upload_failed")
+    case .uploadFailed: return L("upload_attachment_failed")
     case .loadFailed, .linkFailed: return L("messages_load_failed")
     case .iconFailed: return L("em_chat_icon_failed")
     case .pagesInImageMode: return L("err_pages_image_mode")

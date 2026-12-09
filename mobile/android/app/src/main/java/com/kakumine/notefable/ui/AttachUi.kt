@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -385,26 +386,37 @@ internal fun FileTypeBadge(
 }
 
 /**
- * 选好的附件：图片与非图片文件均采用等宽等高的 96×96 正方形瓷砖（圆角 10、右上 22 圆形移除键）；
- * 非图片卡片左上放 26dp 语义徽章，底部最多两行文件名与紧凑体积。
+ * 输入栏上方待发送的附件（96×96 瓷砖，网页 .composer-file-card）。加进来就在后台上传（[EagerUploads]）：
+ * 上传中盖一层半透明并显示进度环（不知道进度时转圈，系统关掉动画时静止），失败时整块泛红、中间是重试键；
+ * 右上角的 ✕ 一直可点（上传中的会停掉）。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) -> Unit, modifier: Modifier = Modifier) {
+fun PendingFiles(
+    files: List<LocalFile>,
+    uploads: Map<String, FileUpload>,
+    onRemove: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     FlowRow(
         modifier.fillMaxWidth().padding(bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         files.forEach { file ->
+            val upload = uploads[file.uri]
+            val failed = upload is FileUpload.Failed
+            val shape = RoundedCornerShape(10.dp)
+            val borderColor = if (failed) Sm.pick(Color(0x80DC2626), Color(0x99F87171)) else Sm.Border
             if (file.isImage) {
-                val shape = RoundedCornerShape(10.dp)
-                Box(Modifier.size(96.dp).clip(shape).border(1.dp, Sm.Border, shape)) {
+                Box(Modifier.size(96.dp).clip(shape).border(1.dp, borderColor, shape)) {
                     AsyncImage(file.uri, file.name, Modifier.fillMaxWidth().fillMaxHeight(), contentScale = ContentScale.Crop)
+                    UploadTileOverlay(upload, file.name) { onRetry(file.uri) }
                     val label = stringResource(R.string.remove_image)
                     Box(
                         Modifier.align(Alignment.TopEnd).size(34.dp)
-                            .clickable(enabled) { onRemove(file.uri) }
+                            .clickable { onRemove(file.uri) }
                             .semantics { contentDescription = label; role = Role.Button },
                         Alignment.Center,
                     ) {
@@ -419,7 +431,6 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
             } else {
                 val badge = fileBadgeInfo(file.name, file.mimeType)
                 val sizeText = if (file.size > 0L) formatUploadSize(file.size) else ""
-                val shape = RoundedCornerShape(10.dp)
                 val cardBg = Sm.pick(Sm.Sidebar, Sm.Surface)
                 val removeLabel = stringResource(R.string.sb_remove_title, file.name)
                 val density = LocalDensity.current
@@ -428,7 +439,7 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
                         .size(96.dp)
                         .clip(shape)
                         .background(cardBg)
-                        .border(1.dp, Sm.Border, shape),
+                        .border(1.dp, borderColor, shape),
                 ) {
                     // 固定 96×96 瓷砖内限制字体缩放上限，避免系统大字号把两行文件名和大小挤出裁切边。
                     CompositionLocalProvider(
@@ -465,11 +476,12 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
                             }
                         }
                     }
+                    UploadTileOverlay(upload, file.name) { onRetry(file.uri) }
                     Box(
                         Modifier
                             .align(Alignment.TopEnd)
                             .size(34.dp)
-                            .clickable(enabled) { onRemove(file.uri) }
+                            .clickable { onRemove(file.uri) }
                             .semantics { contentDescription = removeLabel; role = Role.Button },
                         Alignment.Center,
                     ) {
@@ -477,12 +489,84 @@ fun PendingFiles(files: List<LocalFile>, enabled: Boolean, onRemove: (String) ->
                             Modifier.size(22.dp).clip(CircleShape).background(Sm.Ink.copy(alpha = if (Sm.isDark) 0.14f else 0.08f)),
                             Alignment.Center,
                         ) {
-                            LucideIcon(Lucide.X, 13.dp, if (enabled) Sm.Muted else Sm.Faint)
+                            LucideIcon(Lucide.X, 13.dp, Sm.Muted)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** 附件瓷砖上的上传状态（网页 UploadTileStatus）：上传中是半透明遮罩 + 进度环，失败是泛红 + 重试键，传好了什么都不盖。 */
+@Composable
+private fun UploadTileOverlay(upload: FileUpload?, name: String, onRetry: () -> Unit) {
+    when (upload) {
+        is FileUpload.Uploading -> {
+            val uploading = stringResource(R.string.upload_uploading)
+            val label = upload.progress?.let { "$uploading $it%" } ?: uploading
+            Box(
+                Modifier.fillMaxWidth().fillMaxHeight()
+                    .background(Sm.pick(Color(0x94FFFFFF), Color(0x7A000000)))
+                    .semantics { contentDescription = "$name, $label" },
+                Alignment.Center,
+            ) {
+                UploadProgressRing(upload.progress)
+            }
+        }
+        is FileUpload.Failed -> {
+            val retry = stringResource(R.string.upload_retry)
+            val failedText = stringResource(R.string.upload_tile_failed)
+            val tintLine = Sm.pick(Color(0x8CDC2626), Color(0x99F87171))
+            Box(
+                Modifier.fillMaxWidth().fillMaxHeight()
+                    .background(Sm.pick(Color(0x14DC2626), Color(0x1FF87171)))
+                    .border(1.5.dp, tintLine, RoundedCornerShape(10.dp)),
+                Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(34.dp)
+                        .shadow(2.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color(0xAD111111))
+                        .clickable(onClick = onRetry)
+                        .semantics { contentDescription = "$retry: $name. $failedText"; role = Role.Button },
+                    Alignment.Center,
+                ) {
+                    LucideIcon(Lucide.RotateCw, 16.dp, Color.White)
+                }
+            }
+        }
+        is FileUpload.Ready, null -> Unit
+    }
+}
+
+/**
+ * 上传进度环（网页 UploadProgressRing）：灰色底圈 + 墨色弧。知道进度时按百分比画（至少 4%），
+ * 不知道时画 28% 的弧转圈；系统关掉了动画（无障碍）时不转。
+ */
+@Composable
+internal fun UploadProgressRing(progress: Int?, size: androidx.compose.ui.unit.Dp = 30.dp, modifier: Modifier = Modifier) {
+    val reduced = rememberReducedMotion()
+    val track = Sm.Ink.copy(alpha = 0.16f)
+    val arc = Sm.Ink
+    val rotation = if (progress == null && !reduced) {
+        val spin by rememberInfiniteTransition(label = "upload-ring").animateFloat(
+            0f, 360f, infiniteRepeatable(androidx.compose.animation.core.tween(900, easing = LinearEasing), RepeatMode.Restart), label = "upload-ring",
+        )
+        spin
+    } else 0f
+    val sweep = if (progress == null) 0.28f else (progress.coerceIn(0, 100) / 100f).coerceAtLeast(0.04f)
+    androidx.compose.foundation.Canvas(modifier.size(size).rotate(rotation)) {
+        val stroke = size.toPx() * 0.1f
+        val inset = stroke / 2
+        val arcSize = androidx.compose.ui.geometry.Size(this.size.width - stroke, this.size.height - stroke)
+        val topLeft = Offset(inset, inset)
+        drawArc(track, 0f, 360f, false, topLeft, arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+        drawArc(
+            arc, -90f, sweep * 360f, false, topLeft, arcSize,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+        )
     }
 }
 
@@ -530,7 +614,6 @@ fun SentFileCard(attachment: AttachmentDto, modifier: Modifier = Modifier) {
 fun ComposerStatus(upload: UploadProgress?, modifier: Modifier = Modifier) {
     val line = when (upload) {
         UploadProgress.Preparing -> stringResource(R.string.upload_preparing)
-        is UploadProgress.Uploading -> stringResource(R.string.upload_progress, upload.index, upload.total, upload.name, upload.percent)
         null -> return
     }
     Text(line, modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp), color = Sm.Muted, fontSize = 12.sp, lineHeight = 16.sp)

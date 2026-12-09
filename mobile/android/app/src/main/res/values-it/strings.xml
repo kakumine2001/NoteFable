@@ -59,7 +59,10 @@
     <string name="generating_image_wait">Potrebbe volerci un momento</string>
     <string name="upload_preparing">Preparazione allegati…</string>
     <string name="upload_progress">Caricamento %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">Impossibile caricare gli allegati. Controlla la connessione e prova a inviare di nuovo.</string>
+    <string name="upload_uploading">Caricamento…</string>
+    <string name="upload_retry">Riprova il caricamento</string>
+    <string name="upload_tile_failed">Caricamento non riuscito. Riprova.</string>
+    <string name="upload_attachment_failed">Caricamento dell’allegato non riuscito. Riprova.</string>
     <string name="err_too_many">Puoi allegare fino a %1$d file per messaggio. Rimuovine %2$d per continuare.</string>
     <string name="err_empty">“%1$s” è vuoto. Scegli un file con del contenuto.</string>
     <string name="err_name_long">Il nome del file allegato è troppo lungo. Rinomina il file e riprova.</string>

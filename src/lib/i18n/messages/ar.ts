@@ -495,6 +495,7 @@ export const ar: Record<string, string> = {
   "Restore “{title}”": "استعادة «{title}»",
   "Restoring…": "جارٍ الاستعادة…",
   "Retry": "إعادة المحاولة",
+  "Retry upload": "إعادة محاولة الرفع",
   "Retry save": "إعادة محاولة الحفظ",
   "Retry saving to page": "إعادة محاولة الحفظ كملاحظة",
   "Save": "حفظ",

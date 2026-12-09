@@ -246,10 +246,13 @@ struct FileTypeBadge: View {
 
 /// 选好的附件：图片与非图片文件均采用等宽等高的 96×96 正方形瓷砖（连续圆角 14、右上角圆形移除键）；
 /// 非图片卡片左上放 26pt 语义徽章，底部最多两行文件名与紧凑体积。
+/// 加进来就在后台上传（`EagerUploads`）：上传中盖一层半透明并显示进度环，失败时整块泛红、中间是重试键；
+/// 右上角的 ✕ 一直可点（上传中的会停掉）。
 struct PendingFiles: View {
     let files: [LocalFile]
-    let enabled: Bool
+    let uploads: [String: FileUpload]
     let onRemove: (String) -> Void
+    let onRetry: (String) -> Void
 
     @Environment(\.nfChromePath) private var chromePath
 
@@ -269,10 +272,11 @@ struct PendingFiles: View {
 
     private func imageTile(_ file: LocalFile) -> some View {
         ChatAttachmentThumbnail(source: file.uri, side: 96, cornerRadius: 14)
-            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Sm.border, lineWidth: 1) }
+            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(tileBorder(file), lineWidth: 1) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(file.name)
             .accessibilityAddTraits(.isImage)
+            .overlay { UploadTileStatus(upload: uploads[file.uri], filename: file.name) { onRetry(file.uri) } }
             .overlay(alignment: .topTrailing) {
                 Button {
                     onRemove(file.uri)
@@ -284,9 +288,12 @@ struct PendingFiles: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.pressable(background: .clear, pressedBackground: nil, cornerRadius: 18, scale: 0.94))
-                .disabled(!enabled)
                 .accessibilityLabel(L("remove_image"))
             }
+    }
+
+    private func tileBorder(_ file: LocalFile) -> Color {
+        uploads[file.uri]?.isFailed == true ? Color(light: 0x80DC2626, dark: 0x99F87171) : Sm.border
     }
 
     /// 非图片文件卡片：与图片缩略图等宽等高（96×96pt）、同 14pt 连续圆角、右上独立圆形移除键。
@@ -320,22 +327,95 @@ struct PendingFiles: View {
         .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Sm.border, lineWidth: 1)
+                .strokeBorder(tileBorder(file), lineWidth: 1)
         }
+        .overlay { UploadTileStatus(upload: uploads[file.uri], filename: file.name) { onRetry(file.uri) } }
         .overlay(alignment: .topTrailing) {
             Button {
                 onRemove(file.uri)
             } label: {
-                LucideIcon(Lucide.x, size: 13, color: enabled ? Sm.muted : Sm.faint)
+                LucideIcon(Lucide.x, size: 13, color: Sm.muted)
                     .frame(width: 24, height: 24)
                     .background(removeBg, in: Circle())
                     .frame(width: 36, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.pressable(background: .clear, pressedBackground: nil, cornerRadius: 18, scale: 0.94))
-            .disabled(!enabled)
             .accessibilityLabel(L("sb_remove_title", file.name))
         }
+    }
+}
+
+/// 附件瓷砖上的上传状态（网页 UploadTileStatus，Android UploadTileOverlay）：上传中是半透明遮罩 + 进度环，
+/// 失败是泛红 + 重试键，传好了什么都不盖。
+struct UploadTileStatus: View {
+    let upload: FileUpload?
+    let filename: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        switch upload {
+        case let .uploading(progress):
+            let status = progress.map { "\(L("upload_uploading")) \($0)%" } ?? L("upload_uploading")
+            let label: String = "\(filename), \(status)"
+            shape
+                .fill(Color(light: 0x94FFFFFF, dark: 0x7A000000))
+                .overlay { UploadProgressRing(progress: progress) }
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+        case .failed:
+            let retryLabel: String = "\(L("upload_retry")): \(filename)"
+            shape
+                .fill(Color(light: 0x14DC2626, dark: 0x1FF87171))
+                .overlay { shape.strokeBorder(Color(light: 0x8CDC2626, dark: 0x99F87171), lineWidth: 1.5) }
+                .overlay {
+                    Button(action: onRetry) {
+                        LucideIcon(Lucide.rotateCw, size: 16, color: .white)
+                            .frame(width: 34, height: 34)
+                            .background(Color(argb: 0xAD111111), in: Circle())
+                            .shadow(color: Color(argb: 0x2E000000), radius: 2, y: 1)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.pressable(background: .clear, pressedBackground: nil, cornerRadius: 22, scale: 0.94))
+                    .accessibilityLabel(retryLabel)
+                    .accessibilityHint(L("upload_tile_failed"))
+                }
+        case .ready, nil:
+            EmptyView()
+        }
+    }
+}
+
+/// 上传进度环（网页 UploadProgressRing）：灰色底圈 + 墨色弧。知道进度时按百分比画（至少 4%），
+/// 不知道时画 28% 的弧转圈；系统打开了「减少动态效果」时不转。
+struct UploadProgressRing: View {
+    let progress: Int?
+    var size: CGFloat = 30
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinning = false
+
+    var body: some View {
+        let line = size * 0.1
+        let sweep: CGFloat = progress.map { max(0.04, CGFloat(min(100, max(0, $0))) / 100) } ?? 0.28
+        let indeterminate = progress == nil && !reduceMotion
+        ZStack {
+            Circle().stroke(Sm.ink.opacity(0.16), lineWidth: line)
+            Circle()
+                .trim(from: 0, to: sweep)
+                .stroke(Sm.ink, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: sweep)
+        }
+        .padding(line / 2)
+        .frame(width: size, height: size)
+        .rotationEffect(.degrees(indeterminate && spinning ? 360 : 0))
+        .animation(indeterminate ? .linear(duration: 0.9).repeatForever(autoreverses: false) : nil, value: spinning)
+        .onAppear { spinning = true }
+        .accessibilityHidden(true)
     }
 }
 
@@ -392,7 +472,7 @@ struct ChatFileChip: View {
     }
 }
 
-/// 输入卡片控件下方的小字（上距 8、左右 4、12 灰 / 行高 16）：上传时的进度。
+/// 输入卡片控件下方的小字（上距 8、左右 4、12 灰 / 行高 16）：发送前重传快过期附件时的 "Preparing attachments…"。
 struct ComposerStatus: View {
     let upload: ChatUploadProgress?
 
@@ -412,8 +492,6 @@ struct ComposerStatus: View {
         switch upload {
         case .preparing:
             return L("upload_preparing")
-        case .uploading(let index, let total, let name, let percent):
-            return L("upload_progress", index, total, name, percent)
         case nil:
             return nil
         }

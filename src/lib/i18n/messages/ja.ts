@@ -340,6 +340,7 @@ export const ja: Record<string, string> = {
   "Restore “{title}”": "「{title}」を復元",
   "Restoring…": "復元中…",
   "Retry": "再試行",
+  "Retry upload": "アップロードを再試行",
   "Retry save": "保存を再試行",
   "Retry saving to page": "ノートとしての保存を再試行",
   "Save": "保存",

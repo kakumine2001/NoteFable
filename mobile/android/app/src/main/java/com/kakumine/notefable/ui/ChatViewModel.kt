@@ -117,10 +117,12 @@ data class UiMessage(
         get() = imageTurn || generatingImage || images.isNotEmpty()
 }
 
-/** 发送前上传附件的进度（网页输入栏下方的那一行）。 */
+/**
+ * 发送前的准备阶段（网页输入栏下方的 "Preparing attachments…"）。附件加进来就在后台上传（[EagerUploads]），
+ * 只有凭证快过期、要在发送前重传时才会进入这一步。
+ */
 sealed interface UploadProgress {
     data object Preparing : UploadProgress
-    data class Uploading(val index: Int, val total: Int, val name: String, val percent: Int) : UploadProgress
 }
 
 /** 输入栏上方的提示。 */
@@ -173,6 +175,8 @@ data class ChatUiState(
     /** 「生成图片」模式：下一条消息交给图片接口。 */
     val imageMode: Boolean = false,
     val upload: UploadProgress? = null,
+    /** 输入栏里每个附件（按 uri）的后台上传状态。没有状态的附件还没开始传（例如当前模型用不了）。 */
+    val uploads: Map<String, FileUpload> = emptyMap(),
     val notice: ComposerNotice? = null,
     /** 每成功发出一条消息加一；输入栏据此清空草稿（上传失败时不清，文字还在）。 */
     val sentCount: Int = 0,
@@ -236,6 +240,14 @@ data class ChatUiState(
     val filesError: AttachError?
         get() = attachmentError(files, supportsImages)
 
+    /** 还有附件没传好（上传中、失败或还没开始）：发送键不可用。 */
+    val uploadsPending: Boolean
+        get() = files.any { uploads[it.uri] !is FileUpload.Ready }
+
+    /** 有附件上传失败了：要先重试或移除它。 */
+    val uploadFailed: Boolean
+        get() = files.any { uploads[it.uri] is FileUpload.Failed }
+
     val selectedModel: ModelInfo?
         get() = models.firstOrNull { it.id == chosenModelId }
             ?: models.firstOrNull { it.id == defaultModelId }
@@ -296,12 +308,25 @@ class ChatViewModel(
     private val prefetchDelayMs: Long = IDLE_CHAT_PREFETCH_DELAY_MS,
     /** 会话列表和最近聊天历史的磁盘缓存（data/PersistentCache.kt）；null 时不用（测试）。 */
     private val dataCache: PersistentCache? = null,
+    /** 判断附件凭证是否快过期用的时钟；测试中可调整。 */
+    private val uploadClock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         // 引用和草稿一起存进 SavedStateHandle：进程被系统回收后（比如登录时离开了 App），提问和它引用的文字一起回来。
         ChatUiState(chosenModelId = settings.modelId, chosenReasoning = settings.reasoning, quote = savedState.get<String>(QUOTE_KEY)),
     )
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
+
+    /** 输入栏附件的后台上传（加进来就传，发送时只交凭证）。 */
+    private val uploads = EagerUploads(
+        scope = viewModelScope,
+        backend = backend,
+        now = uploadClock,
+        beforeUpload = { awaitSessionsRequest() },
+        // 存储空间不够：说明原因并给登录 / 升级的入口（网页 StorageLimitPrompt）；那个附件标成失败。
+        onStorageLimit = { info -> _state.update { it.copy(storageLimit = info) } },
+        onChange = { snapshot -> _state.update { it.copy(uploads = snapshot) } },
+    )
 
     /**
      * 输入栏里还没发出的文字。放在 ViewModel 里，切到笔记再切回来、换屏幕方向都还在。
@@ -453,6 +478,7 @@ class ChatViewModel(
 
     override fun onCleared() {
         removeWipeListener?.invoke()
+        uploads.dispose()
         super.onCleared()
     }
 
@@ -622,6 +648,8 @@ class ChatViewModel(
         _state.value.rejectedEdit?.let { if (draft.isBlank()) updateDraft(it.text) }
         streams.values.flatten().forEach { it.cancel() }
         streams.clear()
+        // 附件不跨登录保留：停掉后台上传、删掉传好的临时文件。
+        uploads.dispose()
         // 取消可能同步触发完成回调、从 map 里删掉自己：先拷一份再取消。
         reconcileJobs.values.toList().forEach { it.cancel() }
         reconcileJobs.clear()
@@ -646,7 +674,7 @@ class ChatViewModel(
             it.copy(
                 sessions = emptyList(), sessionsLoading = true, sessionsFailed = false,
                 activeSessionId = null, messages = emptyList(), messagesLoading = false, messagesFailed = false,
-                files = if (it.upload == null) emptyList() else it.files, attachedPages = emptyList(),
+                files = emptyList(), attachedPages = emptyList(), upload = null,
                 notice = null, guestLimit = null, upgradeLimit = null, storageLimit = null, reveal = null, rejectedEdit = null,
                 characterOutcome = null,
             )
@@ -971,6 +999,7 @@ class ChatViewModel(
     private suspend fun loadModels() {
         val response = runCatching { backend.models() }.getOrNull() ?: runCatching { bundledModels() }.getOrNull() ?: return
         _state.update { it.copy(models = response.models, defaultModelId = response.defaultModel) }
+        syncUploads()
     }
 
     fun selectModel(id: String) {
@@ -980,6 +1009,8 @@ class ChatViewModel(
         val reasoning = _state.value.selectedReasoning
         settings.reasoning = reasoning
         _state.update { it.copy(chosenReasoning = reasoning) }
+        // 换成能读图的模型后，之前不能传的图片现在开始上传。
+        syncUploads()
     }
 
     fun selectReasoning(effort: String) {
@@ -991,6 +1022,7 @@ class ChatViewModel(
 
     fun addFiles(incoming: List<LocalFile>) {
         _state.update { withFiles(it, incoming) }
+        syncUploads()
     }
 
     /**
@@ -1009,23 +1041,43 @@ class ChatViewModel(
                 // 读不出来的附件当作没选（和读取函数里返回 null 的情况一样）。
             } finally {
                 _state.update { withFiles(it.copy(importing = (it.importing - 1).coerceAtLeast(0)), files) }
+                syncUploads()
             }
         }
     }
 
     private fun withFiles(state: ChatUiState, incoming: List<LocalFile>): ChatUiState {
         if (incoming.isEmpty() || state.upload != null) return state
-        val error = selectionError(state.files, incoming, state.supportsImages)
+        // 附件按 uri 上传：同一个文件再选一次不重复添加。
+        val added = incoming.distinctBy { it.uri }.filter { file -> state.files.none { it.uri == file.uri } }
+        if (added.isEmpty()) return state.copy(notice = null)
+        val error = selectionError(state.files, added, state.supportsImages)
         return if (error != null) state.copy(notice = ComposerNotice.Rejected(error))
-        else state.copy(files = state.files + incoming, notice = null)
+        else state.copy(files = state.files + added, notice = null)
     }
 
+    /** 点掉一个附件（随时可点）：上传中的停掉，传好的删掉临时文件。 */
     fun removeFile(uri: String) {
-        _state.update { state ->
-            if (state.upload != null) state
-            else state.copy(files = state.files.filterNot { it.uri == uri }, notice = null)
-        }
+        _state.update { state -> state.copy(files = state.files.filterNot { it.uri == uri }, notice = null) }
+        uploads.remove(uri)
     }
+
+    /** 上传失败的附件点了重试。 */
+    fun retryUpload(uri: String) {
+        if (_state.value.files.none { it.uri == uri }) return
+        uploads.retry(uri)
+        _state.update { if (it.notice == ComposerNotice.UploadFailed) it.copy(notice = null) else it }
+    }
+
+    /**
+     * 加进输入栏的附件立刻在后台上传，不等发送（网页 EagerUploads）。附件或模型变了之后调用：
+     * 不在输入栏的停掉，新加的开始传；当前模型读不了的图片先不传。
+     */
+    private fun syncUploads() {
+        val state = _state.value
+        uploads.sync(state.files) { state.supportsImages || !it.isImage }
+    }
+
 
     /** 添加笔记窗口点了「添加」：换成选好的这组（网页 setAttachedPages），清掉输入栏上方的提示。上传中不改。 */
     fun setAttachedPages(pages: List<ChatProjectNote>) {
@@ -1080,6 +1132,7 @@ class ChatViewModel(
     fun setImageMode(on: Boolean) {
         // 关掉「生成图片」正是"带着笔记不能生成图片"提示要用户做的事：提示随之消失。
         _state.update { it.copy(imageMode = on, notice = if (!on && it.notice == ComposerNotice.PagesInImageMode) null else it.notice) }
+        syncUploads()
     }
 
     // ---- 发送 ----
@@ -1131,6 +1184,15 @@ class ChatViewModel(
         if (prompt.isEmpty() || current.sending || current.messagesLoading || current.messagesFailed) return
         if (current.upload != null || current.filesError != null || current.importing > 0) return
         val key = keyOf(current)
+        // 附件在后台上传：有失败的先提示（重试或移除），还在传的等传完（发送键这时本来就不可用）。
+        if (current.uploadFailed) {
+            // 存储空间不够而失败的：再显示一次存储提示（重试没用，要先腾出空间或升级），而不是"上传失败"。
+            val storage = current.files.firstNotNullOfOrNull { (current.uploads[it.uri] as? FileUpload.Failed)?.storageLimit }
+            _state.update { if (storage != null) it.copy(storageLimit = storage) else it.copy(notice = ComposerNotice.UploadFailed) }
+            flashOutcome(key, CharacterOutcome.Error)
+            return
+        }
+        if (current.uploadsPending) return
         // 图片接口只收文字和参考图，不读笔记：不悄悄丢掉，提示用户（网页同样）。
         if (current.imageMode && current.attachedPages.isNotEmpty()) {
             _state.update { it.copy(notice = ComposerNotice.PagesInImageMode) }
@@ -1173,24 +1235,42 @@ class ChatViewModel(
             return
         }
 
-        // 和网页一样先上传、成功后才把这条消息放进对话；上传失败时文字和附件都留在输入栏。
+        val uris = files.map { it.uri }
+        // 附件都已经在后台传好：立即发出，凭证交给这次发送（服务端用完删掉）。
+        if (uploads.freshTickets(uris) != null) {
+            val tickets = uploads.detach(uris)
+            val run = TurnRun(key, epoch)
+            val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
+            launchTurn(run) { runTurn(run, turn, request.copy(uploads = tickets), imageMode) }
+            return
+        }
+
+        // 有凭证快过期（附件放了 45 分钟以上）：先重传它们再发（网页 prepareSend）。
+        // 这期间输入栏不能改；失败或被移除时文字和附件都留在输入栏。
         _state.update { it.copy(upload = UploadProgress.Preparing, notice = null) }
         val navigation = navigationCount
         val run = TurnRun(key, epoch)
         launchTurn(run) {
-            val tickets = uploadFiles(files, navigation)
-            if (tickets == null) {
-                dropLeftNewChat(run.key)
-                return@launchTurn null
+            val tickets = try {
+                uploads.prepareSend(uris)
+            } catch (cancelled: CancellationException) {
+                _state.update { it.copy(upload = null) }
+                flushRestores()
+                throw cancelled
             }
-            // 上传期间去了别的聊天：和网页一样不发了，清掉传上去的文件；文字和附件还在输入栏。
-            if (navigation != navigationCount) {
+            // 期间去了别的聊天：和网页一样不发了；附件还在输入栏，传好的留着下次用。
+            if (tickets == null || navigation != navigationCount) {
+                val report = tickets == null && navigation == navigationCount &&
+                    uris.none { uri -> (uploads.state(uri) as? FileUpload.Failed)?.storageLimit != null } &&
+                    uris.any { uploads.state(it) is FileUpload.Failed }
+                _state.update { it.copy(upload = null, notice = if (report) ComposerNotice.UploadFailed else it.notice) }
+                if (report) flashOutcome(keyOf(_state.value), CharacterOutcome.Error)
                 flushRestores()
                 dropLeftNewChat(run.key)
-                withContext(NonCancellable) { backend.discardUploads(tickets) }
                 return@launchTurn null
             }
-            // 上传期间笔记不能改（按钮不可用），所以发的还是开始上传时的这组。
+            uploads.detach(uris)
+            // 准备期间笔记不能改（按钮不可用），所以发的还是按下发送时的这组。
             val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
             runTurn(run, turn, request.copy(uploads = tickets), imageMode)
         }
@@ -1339,46 +1419,9 @@ class ChatViewModel(
         saveQuote()
         // 消息真正发出去之后才清空草稿：附件上传失败时文字还留在输入栏里。
         updateDraft("")
-        // 上传期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
+        // 准备附件期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
         flushRestores()
         return Turn(assistantId, userId, rawText, files, pages, titleMark = titleEditSeq, cacheToken = dataCache?.token())
-    }
-
-    /** 逐个上传附件，返回凭证；失败或被取消时清掉已上传的文件并返回 null（被取消时向上抛出）。 */
-    private suspend fun uploadFiles(files: List<LocalFile>, navigation: Long): List<String>? {
-        var tickets = emptyList<String>()
-        try {
-            awaitSessionsRequest()
-            val plan = backend.prepareUploads(files)
-            tickets = plan.uploads.map { it.ticket }
-            files.forEachIndexed { index, file ->
-                fun report(percent: Int) = _state.update {
-                    it.copy(upload = UploadProgress.Uploading(index + 1, files.size, file.name, percent))
-                }
-                report(0)
-                backend.uploadFile(plan.uploads[index], plan.mode, file, ::report)
-                report(100)
-            }
-            _state.update { it.copy(upload = null) }
-            return tickets
-        } catch (error: Throwable) {
-            withContext(NonCancellable) { backend.discardUploads(tickets) }
-            // 用户已经去了别的聊天：不在那边的输入栏报错（网页只在 navigationIntent 没变时 setSendError）。
-            val report = error !is CancellationException && navigation == navigationCount
-            // 存储空间不够：不是网络问题，说明原因并给登录 / 升级的入口（文字和附件还在输入栏）。
-            val storage = error.storageLimitInfo()
-            _state.update {
-                it.copy(
-                    upload = null,
-                    notice = if (report && storage == null) ComposerNotice.UploadFailed else it.notice,
-                    storageLimit = if (report && storage != null) storage else it.storageLimit,
-                )
-            }
-            if (report) flashOutcome(keyOf(_state.value), CharacterOutcome.Error)
-            flushRestores()
-            if (error is CancellationException) throw error
-            return null
-        }
     }
 
     private suspend fun runTurn(run: TurnRun, turn: Turn, request: ChatRequest, imageMode: Boolean): TurnOutcome =
@@ -1496,7 +1539,7 @@ class ChatViewModel(
     private class Restore(val text: String, val files: List<LocalFile>, val pages: List<ChatProjectNote>)
 
     /**
-     * 当前聊天正在上传附件时退回来的提问：上传成功后 [beginTurn] 会清空输入栏，现在放回去会被一起清掉，
+     * 当前聊天正在发送前重传附件（[UploadProgress.Preparing]）时退回来的提问：之后 [beginTurn] 会清空输入栏，现在放回去会被一起清掉，
      * 所以等上传结束（发出、失败或离开后不发）再放。
      */
     private val pendingRestores = mutableListOf<Restore>()
@@ -1524,9 +1567,11 @@ class ChatViewModel(
             )
         }
         saveQuote()
+        // 放回来的附件的凭证已经被这次发送用掉（服务端处理完就删）：重新上传。
+        syncUploads()
     }
 
-    /** 上传结束了：放回等着的提问和排队中的系统分享。 */
+    /** 准备阶段结束了：放回等着的提问和排队中的系统分享。 */
     private fun flushRestores() {
         if (_state.value.upload != null) return
         if (pendingRestores.isNotEmpty()) {

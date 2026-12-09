@@ -1,2 +1,4 @@
-New editing bar above the keyboard: format text, insert blocks, add links and colors, and move, duplicate or delete blocks with one tap.
-Fixes and polish.
+Faster startup with on-device caching, so recent chats and notes open instantly.
+Keyword search now shows results as you type.
+Smoother scrolling and streaming in long chats.
+Attachments start uploading in the background as soon as you add them, with progress, cancel and retry on each file.

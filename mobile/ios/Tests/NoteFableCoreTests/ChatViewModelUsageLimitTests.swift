@@ -90,6 +90,7 @@ final class ChatViewModelUsageLimitTests: XCTestCase {
         let vm = await newViewModel(limitedBackend(chatUsageLimit(tier: "member"), release), clock)
 
         vm.addFiles([photo])
+        await clock.advanceUntilIdle()
         vm.send("look")
         await clock.settle()
         XCTAssertTrue(vm.state.files.isEmpty)
@@ -99,6 +100,9 @@ final class ChatViewModelUsageLimitTests: XCTestCase {
         await clock.advanceUntilIdle()
 
         XCTAssertEqual(vm.state.files, [photo, notes])
+        // 被拒的附件的凭证已经被服务端用掉：放回输入栏后重新上传，传好就能再发。
+        XCTAssertNotNil(vm.state.uploads[photo.uri]?.ticket)
+        XCTAssertNotNil(vm.state.uploads[notes.uri]?.ticket)
         let sent = vm.state.messages.first { $0.role == .user }
         XCTAssertEqual(sent?.attachments.count, 1)
         XCTAssertNil(sent?.attachments.first?.dataUrl)
@@ -124,6 +128,7 @@ final class ChatViewModelUsageLimitTests: XCTestCase {
 
         release.value = ChatDeferred<Void>()
         vm.addFiles([photo])
+        await clock.advanceUntilIdle()
         vm.send(vm.draft)
         release.value.complete()
         await clock.advanceUntilIdle()

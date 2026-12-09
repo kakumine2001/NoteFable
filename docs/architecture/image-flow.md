@@ -20,7 +20,9 @@ sequenceDiagram
     participant Provider
 
     User->>Browser: Select image
-    Browser->>Storage: Direct upload to private Blob with restricted ticket
+    Browser->>ChatAPI: POST /api/uploads (storage check, owner-bound ticket)
+    Browser->>Storage: Direct upload to private Blob right away, in the background
+    User->>Browser: Send once the tile is ready
     Browser->>ChatAPI: Text and signed upload references
     ChatAPI->>Storage: Verify owner and actual size/type, read and remove temporary original
     ChatAPI->>Files: Prepare attachment
@@ -32,6 +34,8 @@ sequenceDiagram
     Provider-->>ChatAPI: Stream answer
     ChatAPI-->>Browser: Stream answer
 ```
+
+图片（和其他附件）一选上就在后台上传，同时最多 3 个，缩略图上显示进度、失败时可以重试；发送时只交出凭证，「生成图片」模式发给 `/api/images` 的参考图也一样。当前模型不能读图时图片先不上传，换到能读图的模型或打开「生成图片」后才开始。规则见 [chat-flow.md](chat-flow.md#附件的后台上传)。服务端读临时原图时最多 4 个并行，保持顺序。
 
 ### 为什么有两份表示
 

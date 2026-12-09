@@ -59,7 +59,10 @@
 "generating_image_wait" = "Việc này có thể mất một chút thời gian";
 "upload_preparing" = "Đang chuẩn bị tệp đính kèm…";
 "upload_progress" = "Đang tải lên %1$d/%2$d · %3$s · %4$d%%";
-"upload_failed" = "Không thể tải tệp đính kèm lên. Hãy kiểm tra kết nối mạng và thử gửi lại.";
+"upload_uploading" = "Đang tải lên…";
+"upload_retry" = "Thử tải lên lại";
+"upload_tile_failed" = "Tải lên thất bại. Hãy thử lại.";
+"upload_attachment_failed" = "Tải tệp đính kèm lên thất bại. Vui lòng thử lại.";
 "err_too_many" = "Mỗi tin nhắn chỉ đính kèm được tối đa %1$d tệp. Hãy gỡ bớt %2$d tệp để tiếp tục.";
 "err_empty" = "“%1$s” đang trống. Hãy chọn tệp có nội dung.";
 "err_name_long" = "Tên tệp đính kèm quá dài. Hãy đổi tên tệp và thử lại.";

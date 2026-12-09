@@ -59,7 +59,10 @@
 "generating_image_wait" = "This may take a moment";
 "upload_preparing" = "Preparing attachments…";
 "upload_progress" = "Uploading %1$d/%2$d · %3$s · %4$d%%";
-"upload_failed" = "Unable to upload attachments. Check your connection and try sending again.";
+"upload_uploading" = "Uploading…";
+"upload_retry" = "Retry upload";
+"upload_tile_failed" = "Upload failed. Try again.";
+"upload_attachment_failed" = "Attachment upload failed. Please try again.";
 "err_too_many" = "You can attach up to %1$d files per message. Remove %2$d to continue.";
 "err_empty" = "“%1$s” is empty. Choose a file with content.";
 "err_name_long" = "The attachment filename is too long. Rename the file and try again.";

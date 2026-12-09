@@ -3415,6 +3415,84 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   text-overflow: ellipsis;
 }
 
+/* 入力欄の添付タイルを送信を待たずに上げている間・失敗したときの表示（タイル自身の × はこの上に出て、いつでも押せる）。 */
+.composer-file-card-remove {
+  z-index: 2;
+}
+.composer-file-card.is-upload-failed {
+  border-color: rgba(220, 38, 38, 0.5);
+}
+.upload-tile-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.upload-tile-overlay.is-uploading {
+  background: rgba(255, 255, 255, 0.58);
+}
+.upload-tile-overlay.is-failed {
+  background: rgba(220, 38, 38, 0.08);
+  box-shadow: inset 0 0 0 1.5px rgba(220, 38, 38, 0.55);
+}
+:root[data-theme="dark"] .upload-tile-overlay.is-uploading {
+  background: rgba(0, 0, 0, 0.48);
+}
+:root[data-theme="dark"] .upload-tile-overlay.is-failed {
+  background: rgba(248, 113, 113, 0.12);
+  box-shadow: inset 0 0 0 1.5px rgba(248, 113, 113, 0.6);
+}
+.upload-tile-retry {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: rgba(17, 17, 17, 0.68);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+.upload-tile-retry:hover {
+  background: rgba(17, 17, 17, 0.82);
+}
+.upload-tile-retry:active {
+  transform: scale(0.94);
+}
+.upload-tile-retry:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: 2px;
+}
+.upload-ring {
+  display: block;
+  flex: none;
+  transform-origin: 50% 50%;
+}
+.upload-ring-track {
+  stroke: rgba(var(--notion-ink-rgb), 0.16);
+}
+.upload-ring-arc {
+  stroke: var(--nf-ink);
+  transition: stroke-dashoffset 200ms ease;
+}
+.upload-ring.is-indeterminate {
+  animation: upload-ring-spin 0.9s linear infinite;
+}
+@keyframes upload-ring-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .upload-ring.is-indeterminate { animation: none; }
+  .upload-ring-arc { transition: none; }
+}
+
 .sent-file-card {
   display: inline-flex;
   align-items: center;

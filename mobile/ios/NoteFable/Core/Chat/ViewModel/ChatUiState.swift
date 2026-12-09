@@ -87,10 +87,10 @@ struct UiMessage: Equatable, Sendable {
     var isImageAnswer: Bool { imageTurn || generatingImage || !images.isEmpty }
 }
 
-/// 发送前上传附件的进度（网页输入栏下方的那一行）。Android 端叫 UploadProgress；这边 NoteFableApi.swift 里已有同名的私有类型。
+/// 发送前的准备阶段（网页输入栏下方的 "Preparing attachments…"）。Android 端叫 UploadProgress；这边 NoteFableApi.swift 里已有同名的私有类型。
+/// 附件加进来就在后台上传（`EagerUploads`），只有凭证快过期、要在发送前重传时才会进入这一步。
 enum ChatUploadProgress: Equatable, Sendable {
     case preparing
-    case uploading(index: Int, total: Int, name: String, percent: Int)
 }
 
 /// 输入栏上方的提示。
@@ -153,6 +153,8 @@ struct ChatUiState: Equatable, Sendable {
     /// 「生成图片」模式：下一条消息交给图片接口。
     var imageMode = false
     var upload: ChatUploadProgress? = nil
+    /// 输入栏里每个附件（按 uri）的后台上传状态。没有状态的附件还没开始传（例如当前模型用不了）。
+    var uploads: [String: FileUpload] = [:]
     var notice: ComposerNotice? = nil
     /// 每成功发出一条消息加一；输入栏据此清空草稿（上传失败时不清，文字还在）。
     var sentCount = 0
@@ -211,6 +213,12 @@ struct ChatUiState: Equatable, Sendable {
 
     /// 当前这组附件不能发送的原因（例如换成了不能读图的模型）。
     var filesError: AttachError? { attachmentError(files, supportsImages: supportsImages) }
+
+    /// 还有附件没传好（上传中、失败或还没开始）：发送键不可用。
+    var uploadsPending: Bool { files.contains { uploads[$0.uri]?.isReady != true } }
+
+    /// 有附件上传失败了：要先重试或移除它。
+    var uploadFailed: Bool { files.contains { uploads[$0.uri]?.isFailed == true } }
 
     var selectedModel: ModelInfo? {
         models.first { $0.id == chosenModelId } ?? models.first { $0.id == defaultModelId } ?? models.first

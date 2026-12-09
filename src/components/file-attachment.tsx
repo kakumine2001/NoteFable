@@ -1,7 +1,8 @@
 "use client";
 
-import { Image as ImageIcon, X } from "lucide-react";
+import { Image as ImageIcon, RotateCw, X } from "lucide-react";
 import { formatUploadSize } from "@/lib/client-files";
+import type { EagerUploadState } from "@/lib/eager-uploads";
 import { formatFileMeta, getFileBadgeInfo, type FileBadgeKind } from "@/lib/file-badge";
 import { useT } from "@/components/i18n-provider";
 
@@ -24,6 +25,76 @@ export function FileTypeBadge({
 }
 
 /**
+ * Circular upload progress ring. A determinate arc when the percentage is known,
+ * otherwise a spinning quarter arc (static under prefers-reduced-motion).
+ */
+export function UploadProgressRing({ progress, size = 30 }: { progress: number | null; size?: number }) {
+  const stroke = size >= 24 ? 2.5 : 2;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const known = typeof progress === "number";
+  // 0% のままでも動いていると分かるよう、確定値の弧は最低 4% だけ描く。
+  const fraction = known ? Math.max(0.04, Math.min(1, progress / 100)) : 0.28;
+  return (
+    <svg
+      className={`upload-ring ${known ? "is-determinate" : "is-indeterminate"}`}
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      aria-hidden="true"
+    >
+      <circle className="upload-ring-track" cx={size / 2} cy={size / 2} r={radius} strokeWidth={stroke} fill="none" />
+      <circle
+        className="upload-ring-arc"
+        cx={size / 2}
+        cy={size / 2}
+        r={radius}
+        strokeWidth={stroke}
+        fill="none"
+        strokeLinecap="round"
+        strokeDasharray={circumference}
+        strokeDashoffset={circumference * (1 - fraction)}
+        transform={`rotate(-90 ${size / 2} ${size / 2})`}
+      />
+    </svg>
+  );
+}
+
+/**
+ * Overlay for a 96x96 composer tile while its file uploads in the background
+ * (soft scrim + centered progress ring) or after the upload failed (red tint +
+ * centered retry button). Ready tiles render nothing. The tile's own remove
+ * button stays above this overlay and clickable in every state.
+ */
+export function UploadTileStatus({ upload, filename, onRetry }: { upload?: EagerUploadState; filename: string; onRetry: () => void }) {
+  const t = useT();
+  if (upload?.status === "uploading") {
+    const label = upload.progress === null ? t("Uploading…") : `${t("Uploading…")} ${upload.progress}%`;
+    return (
+      <div className="upload-tile-overlay is-uploading" role="status" aria-label={label} title={filename}>
+        <UploadProgressRing progress={upload.progress} />
+      </div>
+    );
+  }
+  if (upload?.status === "failed") {
+    return (
+      <div className="upload-tile-overlay is-failed">
+        <button
+          type="button"
+          className="upload-tile-retry"
+          onClick={onRetry}
+          aria-label={t("Retry upload")}
+          title={`${t("Upload failed. Try again.")}`}
+        >
+          <RotateCw size={16} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+  return null;
+}
+
+/**
  * Square file tile for the chat composer: exact 96x96 dimensions (flush with
  * 96x96 image thumbnails), top-start semantic format badge, independent top-end
  * circular remove button, up to 2-line truncated filename, and compact file size.
@@ -33,20 +104,25 @@ export function ComposerFileCard({
   mimeType,
   size,
   disabled,
+  upload,
   onRemove,
+  onRetry,
 }: {
   filename: string;
   mimeType?: string | null;
   size?: number | null;
   disabled?: boolean;
+  upload?: EagerUploadState;
   onRemove: () => void;
+  onRetry?: () => void;
 }) {
   const t = useT();
   const badge = getFileBadgeInfo({ filename, mimeType });
   const sizeText = typeof size === "number" && Number.isFinite(size) && size > 0 ? formatUploadSize(size) : "";
 
   return (
-    <div className="composer-file-card motion-menu" title={filename}>
+    <div className={`composer-file-card motion-menu ${upload?.status === "failed" ? "is-upload-failed" : ""}`} title={filename}>
+      {onRetry && <UploadTileStatus upload={upload} filename={filename} onRetry={onRetry} />}
       <div className="composer-file-card-top">
         <FileTypeBadge kind={badge.kind} label={badge.label} size="tile" />
         <button

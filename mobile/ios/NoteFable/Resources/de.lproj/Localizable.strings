@@ -59,7 +59,10 @@
 "generating_image_wait" = "Das kann einen Moment dauern";
 "upload_preparing" = "Anhänge werden vorbereitet…";
 "upload_progress" = "Wird hochgeladen %1$d/%2$d · %3$s · %4$d%%";
-"upload_failed" = "Anhänge konnten nicht hochgeladen werden. Prüfe deine Verbindung und versuche es erneut.";
+"upload_uploading" = "Wird hochgeladen…";
+"upload_retry" = "Hochladen erneut versuchen";
+"upload_tile_failed" = "Hochladen fehlgeschlagen. Versuche es erneut.";
+"upload_attachment_failed" = "Anhang konnte nicht hochgeladen werden. Bitte versuche es erneut.";
 "err_too_many" = "Du kannst bis zu %1$d Dateien pro Nachricht anhängen. Entferne %2$d, um fortzufahren.";
 "err_empty" = "„%1$s“ ist leer. Wähle eine Datei mit Inhalt aus.";
 "err_name_long" = "Der Dateiname des Anhangs ist zu lang. Benenne die Datei um und versuche es erneut.";

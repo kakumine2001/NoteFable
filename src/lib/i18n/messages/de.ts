@@ -495,6 +495,7 @@ export const de: Record<string, string> = {
   "Restore “{title}”": "„{title}“ wiederherstellen",
   "Restoring…": "Wird wiederhergestellt…",
   "Retry": "Erneut versuchen",
+  "Retry upload": "Hochladen erneut versuchen",
   "Retry save": "Speichern wiederholen",
   "Retry saving to page": "Erneut als Notiz speichern",
   "Save": "Speichern",

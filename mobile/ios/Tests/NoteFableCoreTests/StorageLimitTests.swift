@@ -97,12 +97,18 @@ final class StorageLimitTests: XCTestCase {
         vm.updateDraft("look at this")
         vm.addFiles([photo])
         await clock.advanceUntilIdle()
+        // 附件一加进来就上传：存储空间不够时立即显示提示，那个附件标成失败。
+        let full = StorageLimitInfo(tier: "member", used: 500 * 1024 * 1024, limit: 500 * 1024 * 1024)
+        XCTAssertEqual(vm.state.storageLimit, full)
+        XCTAssertEqual(vm.state.uploads[photo.uri], .failed(storageLimit: full))
+        vm.dismissStorageLimit()
         vm.send(vm.draft)
         await clock.advanceUntilIdle()
 
         XCTAssertEqual(vm.draft, "look at this")
         XCTAssertEqual(vm.state.files, [photo])
-        XCTAssertEqual(vm.state.storageLimit, StorageLimitInfo(tier: "member", used: 500 * 1024 * 1024, limit: 500 * 1024 * 1024))
+        // 再按发送：重新显示存储提示，而不是"上传失败"。
+        XCTAssertEqual(vm.state.storageLimit, full)
         XCTAssertNil(vm.state.notice)
         XCTAssertTrue(vm.state.messages.isEmpty)
 
