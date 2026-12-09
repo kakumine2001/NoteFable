@@ -13,6 +13,7 @@ import com.kakumine.notefable.data.AppThemeStore
 import com.kakumine.notefable.data.AppIconSync
 import com.kakumine.notefable.data.AppIconSyncMemory
 import com.kakumine.notefable.data.IdentityMemory
+import com.kakumine.notefable.data.PersistentCache
 import com.kakumine.notefable.data.PersistentCookieJar
 import com.kakumine.notefable.data.ProposalApi
 import com.kakumine.notefable.data.ProposalStore
@@ -41,6 +42,15 @@ class NoteFableApp : Application(), SingletonImageLoader.Factory {
         NoteFableApi(BuildConfig.BASE_URL, cookieJar, openFile = { uri ->
             contentResolver.openInputStream(Uri.parse(uri)) ?: throw IOException("cannot open $uri")
         }, identityMemory = identityMemory)
+    }
+
+    /**
+     * 侧栏列表和最近聊天历史的磁盘缓存（data/PersistentCache.kt）：按身份闸门确定的身份分区，换身份时清掉。
+     * 放在 noBackupFilesDir：不进云备份（换机恢复后 Cookie 不在，内容也不该在）。
+     */
+    val dataCache: PersistentCache by lazy {
+        val gate = api.identityGate
+        PersistentCache(java.io.File(noBackupFilesDir, "data-cache"), identity = gate::snapshot, scope = scope)
     }
 
     /** AI 笔记提案的应用 / 放弃状态（按提案 ID，跨界面重建保留；网页 page-proposal.tsx 的 states）。 */

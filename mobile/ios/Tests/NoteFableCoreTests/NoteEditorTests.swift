@@ -379,6 +379,21 @@ final class NoteEditorTests: XCTestCase {
         XCTAssertTrue(NoteEmbedScripts.bootstrap(handler: "h", appIcon: "character:piko", language: "en").contains(#"var icon="character:piko""#))
     }
 
+    func testBootstrapHandsTheWebPageCacheScopeAndCanUpdateItLive() {
+        // 默认空分区：网页不用自己的页面缓存。
+        XCTAssertTrue(NoteEmbedScripts.bootstrap(handler: "h", appIcon: nil, language: "en").contains(#"scope="""#))
+        let script = NoteEmbedScripts.bootstrap(handler: "h", appIcon: nil, language: "en", cacheScope: "fp:ns-1")
+        XCTAssertTrue(script.contains(#"scope="fp:ns-1""#))
+        XCTAssertTrue(script.contains("cacheScope:function(){return scope}"))
+        // 推新范围时通知网页马上重新确认（src/lib/persistent-cache.ts 的 NATIVE_CACHE_SCOPE_EVENT）。
+        XCTAssertTrue(script.contains("window.dispatchEvent(new Event('notefable:cache-scope'))"))
+        // 换身份、App 清了缓存：开着的网页换成新的分区（引号转义，不会跑出字符串）。
+        XCTAssertEqual(
+            NoteEmbedScripts.cacheScope("fp:\"ns-2"),
+            #"(function(){var n=window.NoteFableNative;if(n&&typeof n._setCacheScope==='function')n._setCacheScope("fp:\"ns-2")})()"#
+        )
+    }
+
     // ---- 拖动 ----
 
     func testDragStateFindsTheTargetUnderTheFingerAndScrollsNearTheEdges() {

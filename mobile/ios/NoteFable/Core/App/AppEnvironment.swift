@@ -25,6 +25,9 @@ final class AppEnvironment {
     let cookieJar: PersistentCookieJar
     /// 本站图片的磁盘缓存（`RemoteImageLoader` 用）；换身份时整个清掉（[onIdentityChanged]）。
     let imageDiskCache: ImageDiskCache
+    /// 侧栏列表（聊天、项目、工作区页面）和最近聊天历史的磁盘缓存（stale-while-revalidate）；按身份闸门确定的指纹分区，
+    /// 换身份时整个清掉（[onIdentityChanged]）。截图和 UI 测试的假数据不存（`persistData: false`）。
+    let dataCache: PersistentCache
     let transport: HTTPTransport
     let api: NoteFableApi
     let accountApi: AccountApi
@@ -101,6 +104,9 @@ final class AppEnvironment {
     /// 常驻 WebView 池的缓存更新入口（即使当前没有打开笔记也能把聊天提案的改动同步进热缓存）。界面层在根视图绑定。
     @ObservationIgnored var warmPageUpdated: (@MainActor (String) -> Void)?
 
+    /// 磁盘缓存换了分区（换身份、/api/account 说账号不同而清掉）：笔记编辑器的网页据此换掉自己的页面缓存分区。界面层绑定。
+    @ObservationIgnored var onDataCacheScopeChanged: (@MainActor () -> Void)?
+
     /// 每换一次身份（登录、退出、删除账号）加一。界面用它清掉自己手上属于旧身份的状态（比如开着的「整理成笔记」窗口）。
     private(set) var identityGeneration = 0
     private(set) var appleBillingGeneration = 0
@@ -144,7 +150,8 @@ final class AppEnvironment {
         dataDirectory: URL? = nil,
         transport: HTTPTransport = URLSessionTransport(),
         systemLanguages: @escaping () -> [String] = { Locale.preferredLanguages },
-        l10n: L10n = .shared
+        l10n: L10n = .shared,
+        persistData: Bool = true
     ) {
         self.config = config
         self.resources = resources
@@ -176,6 +183,14 @@ final class AppEnvironment {
             identityMemory: UserDefaultsIdentityMemory(defaults: defaults)
         )
         self.api = api
+        let identityGate = api.identityGate
+        let dataCache = persistData
+            ? PersistentCache(
+                root: dataDirectory.map { $0.appendingPathComponent("data-cache", isDirectory: true) } ?? PersistentCache.defaultRoot(),
+                identity: { identityGate.snapshot() }
+            )
+            : PersistentCache.disabled()
+        self.dataCache = dataCache
         let accountApi = AccountApi(http: api.http)
         let sessionsApi = SessionsApi(http: api.http)
         let projectsApi = ProjectsApi(http: api.http)
@@ -237,7 +252,8 @@ final class AppEnvironment {
             savedState: UserDefaultsChatSavedState(defaults: defaults),
             saveIcon: { sessionId, icon in (try? await sessionsApi.updateSessionIcon(id: sessionId, icon: icon)) ?? false },
             onMessageIdChanged: { sessionId, from, to in answerExports.rename(sessionId: sessionId, from: from, to: to) },
-            allowPrefetch: { [weak networkMonitor] in networkMonitor?.allowsPrefetch() ?? false }
+            allowPrefetch: { [weak networkMonitor] in networkMonitor?.allowsPrefetch() ?? false },
+            dataCache: dataCache
         )
         self.chat = chat
         // GoogleSignIn 在界面层，这时还没接上：给 AccountViewModel 一个转到 [requestGoogleIdToken] 的闭包。
@@ -249,15 +265,19 @@ final class AppEnvironment {
             return try await request(clientId, nonce)
         }
         account = AccountViewModel(
-            backend: api, profile: accountApi, requestGoogleIdToken: config.googleIOSClientId == nil ? nil : forward
+            backend: api, profile: accountApi, requestGoogleIdToken: config.googleIOSClientId == nil ? nil : forward,
+            dataCache: dataCache
         )
-        let notes = NotesViewModel(backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi)
+        let notes = NotesViewModel(
+            backend: api, prefs: UserDefaultsNotesPrefs(defaults: defaults), noteIcons: noteIconApi, dataCache: dataCache
+        )
         self.notes = notes
         let sidebar = SidebarViewModel(
             sessions: sessionsApi,
             projectsApi: projectsApi,
             chat: chat,
-            workspacePages: { [weak notes] in notes?.cachedPickerPages() }
+            workspacePages: { [weak notes] in notes?.cachedPickerPages() },
+            dataCache: dataCache
         )
         self.sidebar = sidebar
         chat.knownProjectIds = { [weak sidebar] in
@@ -284,6 +304,8 @@ final class AppEnvironment {
         chat.onSessionIconSaved = { [weak self] in self?.editorBridge?.refreshBacklinks() }
         // 常驻侧栏里给聊天改名或删除时不会关闭抽屉，写入成功后直接让打开着的笔记重读反向链接。
         sidebar.onSessionMutated = { [weak self] in self?.editorBridge?.refreshBacklinks() }
+        // /api/account 说账号不同、磁盘缓存清掉了：笔记编辑器的网页也换掉自己的页面缓存分区。
+        dataCache.addWipeListener { [weak self] in self?.onDataCacheScopeChanged?() }
     }
 
     /// 全屏检索的 ViewModel：每次打开检索建一个（Android 的 SearchViewModel.Factory）。
@@ -333,6 +355,8 @@ final class AppEnvironment {
 
     /// 登录、退出、删除账号成功之后调用：聊天、笔记、侧栏按新身份重新加载。
     func onIdentityChanged() {
+        // 旧身份存下的列表、聊天历史先清掉（之前拿的写入凭证一并作废），再让各个 ViewModel 按新身份重读。
+        dataCache.removeAll()
         account.clearSettingsCache()
         chat.onIdentityChanged()
         notes.onIdentityChanged()
@@ -346,6 +370,7 @@ final class AppEnvironment {
         imageCache.removeAll()
         imageLoads.removeAll()
         identityGeneration += 1
+        onDataCacheScopeChanged?()
     }
 
     /// 登录窗口里"使用 Google 继续"（NoteFableRoot.kt 的 signIn）。草稿在 ChatViewModel 里，换身份后仍在。

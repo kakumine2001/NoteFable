@@ -38,6 +38,7 @@ import com.kakumine.notefable.data.FailureInfo
 import com.kakumine.notefable.data.Proposal
 import com.kakumine.notefable.data.GeneratedImageDto
 import com.kakumine.notefable.data.MessageDto
+import com.kakumine.notefable.data.PersistentCache
 import com.kakumine.notefable.data.MessageVersions
 import com.kakumine.notefable.data.ModelInfo
 import com.kakumine.notefable.data.SessionSummary
@@ -61,6 +62,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -287,6 +294,8 @@ class ChatViewModel(
     private val allowPrefetch: () -> Boolean = { true },
     /** 会话列表返回后等待界面空闲的延迟；测试中可调整。 */
     private val prefetchDelayMs: Long = IDLE_CHAT_PREFETCH_DELAY_MS,
+    /** 会话列表和最近聊天历史的磁盘缓存（data/PersistentCache.kt）；null 时不用（测试）。 */
+    private val dataCache: PersistentCache? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         // 引用和草稿一起存进 SavedStateHandle：进程被系统回收后（比如登录时离开了 App），提问和它引用的文字一起回来。
@@ -346,6 +355,20 @@ class ChatViewModel(
 
     private val iconSync = SessionIconSync(saveIcon)
 
+    /** 每个聊天最近一次的服务端版本（原样的 DTO）：回答完成、本机对上后把这一回合接在后面存进磁盘缓存。 */
+    private val serverMessages = mutableMapOf<String, List<MessageDto>>()
+
+    /** 正在显示磁盘缓存里的版本、服务端还没确认的聊天。 */
+    private val diskShown = mutableSetOf<String>()
+
+    /** 会话列表是否已从服务端读到过（磁盘缓存来的不算）。 */
+    private var sessionsFromServer = false
+
+    /** 最近一次从服务端读到会话列表时的缓存凭证：之后本机的改动带着它存；还没读到时为 null（磁盘来的列表不回写）。 */
+    private var sessionsCacheToken: PersistentCache.Token? = null
+
+    private val removeWipeListener: (() -> Unit)? = dataCache?.addWipeListener { onCacheWiped() }
+
     /** 登录 / 退出后加一：旧身份下还在收尾的回答不再写进缓存。 */
     private var epoch = 0L
 
@@ -368,7 +391,8 @@ class ChatViewModel(
 
     /** 项目列表加载或更新后补一次空闲预读调度（无新增候选时为空操作）。 */
     internal fun onKnownProjectsUpdated() {
-        if (!_state.value.sessionsLoading && _state.value.sessions.isNotEmpty()) {
+        // 磁盘缓存来的列表还没被服务端确认：等服务端的列表回来再预读。
+        if (sessionsFromServer && !_state.value.sessionsLoading && _state.value.sessions.isNotEmpty()) {
             scheduleIdlePrefetch()
         }
     }
@@ -389,12 +413,49 @@ class ChatViewModel(
      * 服务器版本换掉某个聊天的缓存（打开时的读取、重试、检索前补读、回答结束后的对账，前台后台都一样）：
      * 沿用本地 key 并报告换掉的 ID，行不会重建，"已存到笔记"也不会挂在旧 ID 上。
      */
-    private fun applyLoaded(sessionId: String, list: List<MessageDto>) {
+    private fun applyLoaded(sessionId: String, list: List<MessageDto>, cacheToken: PersistentCache.Token? = null) {
         val old = cache[sessionId].orEmpty()
         val messages = carryLocalKeys(old, list.map(::toUiMessage))
         replacedLocalIds(old, messages).forEach { (from, to) -> onMessageIdChanged(sessionId, from, to) }
         setCached(sessionId, messages)
+        rememberServer(sessionId, list, cacheToken)
     }
+
+    /** 记下服务端版本，并存进磁盘缓存（[cacheToken] 是发请求前拿的；期间换过身份就不存）。 */
+    private fun rememberServer(sessionId: String, list: List<MessageDto>, cacheToken: PersistentCache.Token?) {
+        serverMessages[sessionId] = list
+        diskShown -= sessionId
+        if (cacheToken != null) dataCache?.store(PersistentCache.Kind.Messages, sessionId, list, MESSAGE_LIST, cacheToken)
+    }
+
+    /**
+     * /api/account 说的账号和缓存存的时候不同，磁盘缓存清掉了：还没被服务端确认的（磁盘来的会话列表、聊天历史）不再显示，重新读。
+     */
+    private fun onCacheWiped() {
+        if (diskShown.isNotEmpty()) {
+            val active = _state.value.activeSessionId
+            for (id in diskShown) {
+                cache.remove(id)
+                serverMessages.remove(id)
+            }
+            val reload = active != null && active in diskShown
+            diskShown.clear()
+            if (reload && active != null) {
+                _state.update { it.copy(messages = emptyList()) }
+                loadMessages(active)
+            }
+        }
+        if (!sessionsFromServer && _state.value.sessions.isNotEmpty()) {
+            _state.update { it.copy(sessions = emptyList(), sessionsLoading = true) }
+            refreshSessions()
+        }
+    }
+
+    override fun onCleared() {
+        removeWipeListener?.invoke()
+        super.onCleared()
+    }
+
 
     /** [ChatUiState.sending] 只看当前聊天；[ChatUiState.generatingSessionIds] 是所有在发送的聊天。 */
     private fun syncBusy() {
@@ -438,7 +499,32 @@ class ChatViewModel(
 
     init {
         viewModelScope.launch { loadModels() }
+        if (dataCache != null) {
+            hydrateSessions(dataCache)
+            persistSessions(dataCache)
+        }
         refreshSessions()
+    }
+
+    /** 冷启动：服务端的列表回来之前先显示磁盘缓存里的（属于现在这个身份时）。 */
+    private fun hydrateSessions(dataCache: PersistentCache) {
+        val started = epoch
+        viewModelScope.launch {
+            val stored = dataCache.read(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, SESSION_LIST) ?: return@launch
+            if (started != epoch || sessionsFromServer || _state.value.sessions.isNotEmpty()) return@launch
+            _state.update { it.copy(sessions = stored, sessionsLoading = false, sessionsFailed = false) }
+        }
+    }
+
+    /** 服务端读到过列表之后，本机的改动（改名、置顶、移动、删除、完成事件）也存进磁盘缓存。 */
+    @OptIn(FlowPreview::class)
+    private fun persistSessions(dataCache: PersistentCache) {
+        viewModelScope.launch {
+            _state.map { it.sessions }.distinctUntilChanged().debounce(PERSIST_DEBOUNCE_MS).collect { list ->
+                val token = sessionsCacheToken ?: return@collect
+                if (sessionsFromServer) dataCache.store(PersistentCache.Kind.Lists, PersistentCache.SESSIONS_KEY, list, SESSION_LIST, token)
+            }
+        }
     }
 
     // ---- 聊天列表 ----
@@ -449,13 +535,18 @@ class ChatViewModel(
         sessionsJob = viewModelScope.launch {
             _state.update { it.copy(sessionsLoading = it.sessions.isEmpty(), sessionsFailed = false) }
             val iconMark = iconSync.mark()
+            val cacheToken = dataCache?.token()
             val result = runCatching { backend.sessions() }
             ensureActive()
             result
                 .onSuccess { fetched ->
                     // 读列表期间改过（或还在保存）的图标盖回去，旧列表不能把刚选的图标冲掉。
                     val list = iconSync.reconcile(fetched, iconMark)
+                    sessionsFromServer = true
+                    sessionsCacheToken = cacheToken
                     _state.update { it.copy(sessions = list, sessionsLoading = false, sessionsFailed = false) }
+                    // 已经不在列表里的聊天（别处删了）的历史不再留在磁盘上。
+                    if (cacheToken != null) dataCache?.retain(PersistentCache.Kind.Messages, list.mapTo(HashSet()) { it.id }, cacheToken)
                     scheduleIdlePrefetch()
                 }
                 .onFailure { _state.update { s -> s.copy(sessionsLoading = false, sessionsFailed = s.sessions.isEmpty()) } }
@@ -490,6 +581,9 @@ class ChatViewModel(
     fun onSessionDeleted(id: String) {
         prefetchJobs.remove(id)?.job?.cancel()
         cache.remove(id)
+        serverMessages.remove(id)
+        diskShown.remove(id)
+        dataCache?.evict(PersistentCache.Kind.Messages, id)
         outcomeJobs.remove(id)?.cancel()
         outcomes.remove(id)
         if (_state.value.activeSessionId == id) newChat()
@@ -537,6 +631,10 @@ class ChatViewModel(
         prefetchJobs.values.toList().forEach { it.job.cancel() }
         prefetchJobs.clear()
         cache.clear()
+        serverMessages.clear()
+        diskShown.clear()
+        sessionsFromServer = false
+        sessionsCacheToken = null
         loadJob?.cancel()
         outcomeJobs.values.toList().forEach { it.cancel() }
         outcomeJobs.clear()
@@ -717,26 +815,55 @@ class ChatViewModel(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (!quiet) _state.update { it.copy(messagesLoading = true, messagesFailed = false) }
+            val cacheToken = dataCache?.token()
             val adopted = if (adoptPrefetch) prefetchJobs[sessionId]?.takeIf { it.epoch == epoch } else null
-            val result = if (adopted != null) {
-                try {
-                    adopted.deferred.await()
-                } catch (_: CancellationException) {
-                    ensureActive()
+            val network = async {
+                if (adopted != null) {
+                    try {
+                        adopted.deferred.await()
+                    } catch (_: CancellationException) {
+                        ensureActive()
+                        runCatching { backend.messages(sessionId) }
+                    }
+                } else {
                     runCatching { backend.messages(sessionId) }
                 }
-            } else {
-                runCatching { backend.messages(sessionId) }
             }
+            // 内存里没有：服务端的回来之前先显示磁盘缓存里的（回来后照常换成服务端的版本）。
+            var fromDisk = false
+            if (!quiet && dataCache != null && sessionId !in cache) {
+                val stored = dataCache.read(PersistentCache.Kind.Messages, sessionId, MESSAGE_LIST)
+                ensureActive()
+                if (
+                    stored != null && !network.isCompleted && _state.value.activeSessionId == sessionId &&
+                    sessionId !in streams && sessionId !in cache
+                ) {
+                    setCached(sessionId, stored.map(::toUiMessage))
+                    serverMessages[sessionId] = stored
+                    diskShown += sessionId
+                    fromDisk = true
+                    _state.update { if (it.activeSessionId == sessionId) it.copy(messagesLoading = false) else it }
+                }
+            }
+            val result = network.await()
             // 在途请求被取消（切换会话、开始发送）后不能再写回界面。
             ensureActive()
             val current = _state.value.activeSessionId == sessionId && sessionId !in streams
             result
                 .onSuccess { list ->
-                    if (current) applyLoaded(sessionId, list)
+                    if (current) {
+                        applyLoaded(sessionId, list, cacheToken)
+                    } else if (cacheToken != null && sessionId !in streams) {
+                        dataCache?.store(PersistentCache.Kind.Messages, sessionId, list, MESSAGE_LIST, cacheToken)
+                    }
                     _state.update { if (it.activeSessionId == sessionId) it.copy(messagesLoading = false, messagesFailed = false) else it }
                 }
                 .onFailure { error ->
+                    if (error is ApiException && error.status == 404) {
+                        serverMessages.remove(sessionId)
+                        diskShown.remove(sessionId)
+                        dataCache?.evict(PersistentCache.Kind.Messages, sessionId)
+                    }
                     when {
                         !current -> _state.update { it.copy(messagesLoading = false) }
                         // 会话已不存在（别处删了）：和网页一样解除绑定，当作新聊天用，并提示读取失败。
@@ -745,8 +872,8 @@ class ChatViewModel(
                             show(null)
                             _state.update { it.copy(notice = ComposerNotice.LoadFailed) }
                         }
-                        // 已显示缓存：保留它，只在输入栏上方提示（网页 setSendError）。
-                        quiet -> _state.update { it.copy(messagesLoading = false, notice = ComposerNotice.LoadFailed) }
+                        // 已显示缓存（内存或磁盘里的）：保留它，只在输入栏上方提示（网页 setSendError）。
+                        quiet || fromDisk -> _state.update { it.copy(messagesLoading = false, notice = ComposerNotice.LoadFailed) }
                         else -> _state.update { it.copy(messagesLoading = false, messagesFailed = true) }
                     }
                 }
@@ -805,6 +932,7 @@ class ChatViewModel(
     private fun startPrefetch(sessionId: String, startedEpoch: Long): InflightPrefetch {
         val deferred = CompletableDeferred<Result<List<MessageDto>>>()
         lateinit var entry: InflightPrefetch
+        val cacheToken = dataCache?.token()
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = runCatching { backend.messages(sessionId) }
@@ -824,6 +952,7 @@ class ChatViewModel(
                         )
                     ) {
                         cache[sessionId] = list.map(::toUiMessage)
+                        rememberServer(sessionId, list, cacheToken)
                     }
                 }
             } finally {
@@ -1178,6 +1307,8 @@ class ChatViewModel(
         val edit: RejectedEdit? = null,
         /** 发送开始时的改名序号：之后改过名的聊天，完成事件不写标题。 */
         val titleMark: Long = 0,
+        /** 发送开始时拿的磁盘缓存凭证：完成后把这一回合存进缓存时用（期间换过身份就不存）。 */
+        val cacheToken: PersistentCache.Token? = null,
     )
 
     /** 把提问和等待中的回答放进对话，并清空输入栏里的附件和笔记。 */
@@ -1210,7 +1341,7 @@ class ChatViewModel(
         updateDraft("")
         // 上传期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
         flushRestores()
-        return Turn(assistantId, userId, rawText, files, pages, titleMark = titleEditSeq)
+        return Turn(assistantId, userId, rawText, files, pages, titleMark = titleEditSeq, cacheToken = dataCache?.token())
     }
 
     /** 逐个上传附件，返回凭证；失败或被取消时清掉已上传的文件并返回 null（被取消时向上抛出）。 */
@@ -1426,13 +1557,14 @@ class ChatViewModel(
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             for (wait in STOP_SYNC_WAITS) {
                 delay(wait)
+                val cacheToken = dataCache?.token()
                 val list = runCatching { backend.messages(finished) }.getOrNull()
                 ensureActive()
                 if (finished in streams) return@launch
                 if (list == null) continue
                 val last = list.lastOrNull()
                 if (!(last != null && last.role.equals("ASSISTANT", ignoreCase = true) && last.id !in known)) continue
-                applyLoaded(finished, list)
+                applyLoaded(finished, list, cacheToken)
                 break
             }
         }
@@ -1506,6 +1638,7 @@ class ChatViewModel(
         _state.update { it.copy(notice = null, reveal = null) }
         val identity = epoch
         versionJob = viewModelScope.launch {
+            val cacheToken = dataCache?.token()
             val result = runCatching {
                 backend.showVersion(sessionId, messageId)
                 backend.messages(sessionId)
@@ -1513,7 +1646,7 @@ class ChatViewModel(
             ensureActive()
             if (identity != epoch) return@launch
             result
-                .onSuccess { list -> if (sessionId !in streams) applyLoaded(sessionId, list) }
+                .onSuccess { list -> if (sessionId !in streams) applyLoaded(sessionId, list, cacheToken) }
                 .onFailure { error ->
                     val detail = (error as? ApiException)?.message ?: VERSION_SWITCH_FAILED
                     _state.update { if (it.activeSessionId == sessionId) it.copy(notice = ComposerNotice.Failed(detail)) else it }
@@ -1566,7 +1699,7 @@ class ChatViewModel(
         val before = if (userIndex > 0) list[userIndex - 1].id else ROOT_PARENT_ID
         if (done.parentId == null || before != done.parentId) return false
         reconcileJobs.remove(key)?.cancel()
-        setCached(key, list.map { message ->
+        val reconciled = list.map { message ->
             when (message.id) {
                 turn.userId -> message.copy(id = done.userMessageId)
                 turn.assistantId -> message.copy(
@@ -1576,11 +1709,42 @@ class ChatViewModel(
                 )
                 else -> message
             }
-        })
+        }
+        setCached(key, reconciled)
         onMessageIdChanged(key, turn.userId, done.userMessageId)
         onMessageIdChanged(key, turn.assistantId, done.assistantMessageId)
+        persistDoneTurn(key, done, turn, userIndex, reconciled)
         applyDoneToSessions(done, turn.titleMark)
         return true
+    }
+
+    /**
+     * 本机对上了的这一回合接在服务端版本后面，记下并存进磁盘缓存（网页 applyTurnDone 之后的写入），下次打开时不用等网络。
+     * 前面接不上（不是服务端的版本）、或这一回合有本机还原不了的东西（失败、图片、提案）时不存，下次打开照常重读。
+     */
+    private fun persistDoneTurn(key: String, done: ChatStreamDone, turn: Turn, userIndex: Int, messages: List<UiMessage>) {
+        val user = messages.getOrNull(userIndex)?.takeIf { it.id == done.userMessageId }
+        val assistant = messages.firstOrNull { it.id == done.assistantMessageId }
+        val prior = if (userIndex == 0) emptyList() else serverMessages[key]?.takeIf { it.size == userIndex && it.last().id == done.parentId }
+        val activity = assistant?.activity?.takeIf { it.isNotEmpty() }?.let { Activity.encodeStored(it) }
+        if (
+            user == null || assistant == null || prior == null || user.attachments.isNotEmpty() ||
+            (assistant.activity.isNotEmpty() && activity == null) ||
+            assistant.errorDetail != null || assistant.failure != null || assistant.usageLimit || assistant.isImageAnswer || assistant.proposals.isNotEmpty()
+        ) {
+            serverMessages.remove(key)
+            return
+        }
+        val list = prior +
+            MessageDto(id = done.userMessageId, role = "USER", content = user.content, pages = user.pages) +
+            MessageDto(
+                id = done.assistantMessageId, role = "ASSISTANT", content = assistant.content,
+                model = assistant.modelId, thinkingMs = assistant.thinkingMs, activity = activity,
+            )
+        serverMessages[key] = list
+        diskShown -= key
+        val token = turn.cacheToken ?: return
+        dataCache?.store(PersistentCache.Kind.Messages, key, list, MESSAGE_LIST, token)
     }
 
     /** 列表里这一行换成完成事件的标题、更新时间（还没有图标时才用 AI 选的图标）。列表里还没有这个聊天时重读列表。 */
@@ -1612,10 +1776,11 @@ class ChatViewModel(
         if (!completed) return
         reconcileJobs.remove(finished)?.cancel()
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val cacheToken = dataCache?.token()
             val list = runCatching { backend.messages(finished) }.getOrNull()
             ensureActive()
             // 这期间又在这个聊天里发了新消息：快照是旧的，不用；空列表也不冲掉本机已收到的回答。
-            if (!list.isNullOrEmpty() && finished !in streams) applyLoaded(finished, list)
+            if (!list.isNullOrEmpty() && finished !in streams) applyLoaded(finished, list, cacheToken)
         }
         reconcileJobs[finished] = job
         job.invokeOnCompletion { if (reconcileJobs[finished] === job) reconcileJobs.remove(finished) }
@@ -1742,6 +1907,12 @@ class ChatViewModel(
 
     companion object {
         private const val DRAFT_KEY = "draft"
+
+        private val SESSION_LIST = ListSerializer(SessionSummary.serializer())
+        private val MESSAGE_LIST = ListSerializer(MessageDto.serializer())
+
+        /** 本机改了会话列表后，等这么久没再改才写磁盘缓存。 */
+        private const val PERSIST_DEBOUNCE_MS = 300L
         private const val QUOTE_KEY = "quote"
 
         /** 还没有会话 ID 的新聊天的本机键前缀（服务端的 ID 不会这样开头）。 */
@@ -1785,6 +1956,7 @@ class ChatViewModel(
                     saveIcon = com.kakumine.notefable.data.SessionsApi(app.api.http)::updateSessionIcon,
                     onMessageIdChanged = app.answerExports()::rename,
                     allowPrefetch = { isPrefetchAllowedOnDevice(app) },
+                    dataCache = app.dataCache,
                 ) as T
             }
         }

@@ -4,6 +4,7 @@ import { applyProfileEdit, profileEditChanges, type AccountUser, type ProfileEdi
 import { onSiteHost } from "@/lib/hosts";
 import type { LocalePreference } from "@/lib/i18n/locale";
 import { msg } from "@/lib/i18n/translate";
+import { accountCacheTag, verifyPersistentCacheAccount } from "@/lib/persistent-cache";
 import { consumeAuthRedirectPending, getIdentityRevision, markIdentityEstablished, notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
 
 export type Account = {
@@ -69,6 +70,9 @@ export function loadAccount(attempt = 0) {
     .then((data: Account | null) => {
       if (!data) return retry();
       syncDialogCacheIdentity(accountIdentityKey(data.user));
+      // 残しておいた一覧・会話・ページ（persistent-cache.ts）が別のアカウントのもの（Cookie の期限切れ、別の端末での削除・
+      // 切り替え）なら、すぐ消して画面からも外す。
+      verifyPersistentCacheAccount(accountCacheTag(accountIdentityKey(data.user)));
       confirmed = data;
       // ログイン済みの応答なら Auth.js セッションが確定しているため、空き時間の先読みを有効にできる。
       // 未ログインの GET /api/account は匿名 Cookie を発行しないため、ここでは立てない。

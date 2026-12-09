@@ -203,6 +203,16 @@ mobile/ios/
 - **编辑页的保存状态**在标题下面（网页和 Android 是顶栏按钮中间的一个胶囊）。
 - **提示条的位置**：Android 用系统的 Toast；iOS 的提示条画在独立窗口里，放在当前标签页量到的底部遮挡上方 8（标签栏、浮动底栏和 Home 指示条，聊天里包括输入栏；`NFBottomChrome`），键盘开着时在键盘上方 12，没有标签栏时离底 16，还没量到时离底 84（`toastBottomClearance`）。
 
+## 磁盘缓存（列表与聊天历史）
+
+和网页、Android 一样做 stale-while-revalidate（规则见 [chat-flow.md](chat-flow.md#列表与聊天历史的持久缓存web--android--ios)）：`Core/Support/PersistentCache.swift`（`AppEnvironment.dataCache`，`Caches/NoteFableDataCache`，不进备份）存会话列表、项目列表、页面列表和最近 24 个聊天的历史。结构照 `ImageDiskCache`：命名空间目录、改名到 `trash-*` 后在后台删、代数凭证、读写都不在主线程上。
+
+- 身份：`scope.json` 记着写入时 `IdentityGate.snapshot()` 确定的指纹和 `/api/account` 的账号标记（散列）。冷启动时对不上、还没确定或登录账号超过 365 天没确认就整个移走不读；`AppEnvironment.onIdentityChanged` 最先调 `removeAll()`；`AccountViewModel.refresh` 后 `verifyAccount`，不同就清掉并通知各 ViewModel 丢掉磁盘来的内容后重读。
+- 写入：请求前拿 `token()`，回来后带着它 `store`（串行队列，`rename(2)` 原子替换）；期间换过身份就不写。截图、UI 测试（`FixtureLaunch`，`persistData: false`）不存。
+- `ChatViewModel` 与 Android 相同（`serverMessages`、`diskShown`、`persistDoneTurn`、`Activity.encodeStored`）。和 Android 不同：页面列表只存 `[NotePageSummary]`，不存服务端的页面类型功能表（`NotesList.kinds` 不编码），磁盘来的列表先按安装包里（或这次启动已读到）的功能表显示，服务端的列表回来后照常更新。
+- `/note-embed`：注入脚本里的 `cacheScope()` 是加载前算好的 `PersistentCache.webScope()`；开着的网页在换身份、因账号不同清缓存后（`AppEnvironment.onDataCacheScopeChanged`）和每次 `openPage` 前由 `NoteEditorController.syncCacheScope` 推新的值（`window.NoteFableNative._setCacheScope`，同时发 `notefable:cache-scope` 事件，网页马上清掉对不上的）。
+- 测试：`PersistentCacheTests`、`PersistentCacheViewModelTests`、`SidebarPersistentCacheTests`、`NoteEditorTests` 的 `cacheScope`。Linux（Docker `swift:6.0-jammy`）上 XCTest 发现不了 `@MainActor` 的测试方法，本地跑时要在副本上包一层；CI 的 macOS 照常。
+
 ## 生成的文件
 
 这些文件由脚本从 Android / 网页的源头生成，不手改。除 `AppIcon-1024.png` 外都有 vitest 测试，生成物过期时失败；改了 `src/app/icon.svg` 要自己重跑图标脚本。

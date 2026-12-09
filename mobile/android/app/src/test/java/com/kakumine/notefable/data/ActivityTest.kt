@@ -319,4 +319,24 @@ class ActivityTest {
         assertEquals("example.com", Activity.hostOf("https://www.example.com/a"))
         assertEquals("not a url", Activity.hostOf("not a url"))
     }
+
+    @Test
+    fun `a finished turn's steps encode back to the stored shape and parse to the same steps`() {
+        val steps = listOf(
+            ActivityStep.Thought("t1", "**Plan** Look it up"),
+            ActivityStep.Web("w1", true, WebAction.Search(listOf("kotlin"), listOf("https://kotlinlang.org/"))),
+            ActivityStep.Web("w2", true, WebAction.OpenPage("https://example.com/a")),
+            ActivityStep.Web("w3", true, WebAction.FindInPage("https://example.com/b", "needle")),
+            ActivityStep.Context(Activity.CONTEXT_STEP_ID, ContextInfo("Biology", true, listOf(ContextNote("n1", "Cells", true)), listOf(ContextFile("f1", "a.pdf")))),
+            ActivityStep.Tool("x1", true, "search_notes", "Searching notes"),
+        )
+        assertEquals(steps, Activity.parseStored(Activity.encodeStored(steps)))
+    }
+
+    @Test
+    fun `steps that cannot be restored from local state are not encoded`() {
+        assertEquals(null, Activity.encodeStored(listOf(ActivityStep.Web("w", false, null))))
+        assertEquals(null, Activity.encodeStored(listOf(ActivityStep.Failure("f", FailureInfo(0, "boom")))))
+        assertEquals(null, Activity.encodeStored(emptyList()))
+    }
 }

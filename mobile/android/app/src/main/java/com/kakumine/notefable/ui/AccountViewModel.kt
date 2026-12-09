@@ -91,6 +91,8 @@ fun checkPickedPhoto(mimeType: String?, size: Long?): PhotoError? = when {
 class AccountViewModel(
     private val backend: AccountBackend,
     private val profile: AccountProfileBackend,
+    /** 侧栏列表和聊天历史的磁盘缓存：/api/account 说的账号和缓存存的时候不同就清掉（data/PersistentCache.kt）。 */
+    private val dataCache: com.kakumine.notefable.data.PersistentCache? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(AccountUiState())
     val state: StateFlow<AccountUiState> = _state.asStateFlow()
@@ -166,8 +168,13 @@ class AccountViewModel(
 
     fun refresh() {
         viewModelScope.launch {
+            val cacheToken = dataCache?.token()
             runCatching { backend.account() }.onSuccess { response ->
                 applyAccount(response)
+                // 登录过期、账号在别处删了（user 变成 null）或换了账号：上一个账号的缓存不再给出。
+                if (cacheToken != null) {
+                    dataCache?.verifyAccount(com.kakumine.notefable.data.PersistentCache.accountTag(response.user?.let(::identityKeyOf)), cacheToken)
+                }
             }
         }
     }
@@ -441,7 +448,7 @@ class AccountViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
                 val app = extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NoteFableApp
-                return AccountViewModel(app.api, AccountApi(app.api.http)) as T
+                return AccountViewModel(app.api, AccountApi(app.api.http), app.dataCache) as T
             }
         }
     }

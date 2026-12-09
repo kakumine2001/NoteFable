@@ -70,6 +70,10 @@ final class NoteEditorPool {
         app.aiConsent.onChange = { [weak self] granted in
             self?.controller?.syncAiConsent(granted)
         }
+        app.onDataCacheScopeChanged = { [weak self] in
+            guard let controller = self?.controller else { return }
+            Task { @MainActor in await controller.syncCacheScope() }
+        }
         app.notes.pushOpenPageIcon = { [weak self] pageId, icon in
             guard let controller = self?.controller, controller.isLoaded else { return false }
             return await controller.pageIcon(icon, pageId: pageId)
@@ -1073,6 +1077,9 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             openTask = Task { @MainActor [weak self] in
                 // 还没轮到执行就已经离开、换了另一篇或网页进程没了：不再发 openPage（否则会在 close 之后把编辑器重新挂上）。
                 guard let self, !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
+                // 网页先用现在的页面缓存分区（停着的时候换过身份的话，旧身份存的页面不给新身份看）。
+                await self.syncCacheScope()
+                guard !Task.isCancelled, self.showEpoch == epoch, self.activeEditor == open.editor else { return }
                 var handled = await self.bridge.openPage(id: open.id, reveal: useReveal, model: model, reasoning: reasoning)
                 // 预热的网页壳还在加载（`window.notefableEmbed` 还没有）：等它挂好再切页（最多 3 秒），不把快加载完的页面丢掉重来。
                 // 已经回应过的网页不等：那是旧版服务端没有 openPage。
@@ -1198,17 +1205,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         loadRun += 1
         let current = loadRun
 
-        let content = webView.configuration.userContentController
-        content.removeAllUserScripts()
-        content.addUserScript(WKUserScript(
-            source: NoteEmbedScripts.bootstrap(
-                handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme,
-                aiConsent: app.aiConsent.granted
-            ),
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        installBootstrap(webView)
 
         let previous = Self.cookieChain
         Self.cookieChain = Task { @MainActor [weak self] in
@@ -1219,7 +1216,9 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             // 没有身份 Cookie 就不预热：留着没加载的 WebView，第一次打开页面时照常带 Cookie 整页加载。
             guard !identityCookies.isEmpty else { return }
             await NoteEditorController.replaceCookies(self.webViewCookies())
+            let cacheScope = await self.app.dataCache.webScope()
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == nil, let webView = self.webView else { return }
+            self.installBootstrap(webView, cacheScope: cacheScope)
             self.isLoaded = true
             self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
             webView.load(URLRequest(url: url))
@@ -1272,17 +1271,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         loadRun += 1
         let current = loadRun
 
-        let content = webView.configuration.userContentController
-        content.removeAllUserScripts()
-        content.addUserScript(WKUserScript(
-            source: NoteEmbedScripts.bootstrap(
-                handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme,
-                aiConsent: app.aiConsent.granted
-            ),
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        installBootstrap(webView)
 
         let previous = Self.cookieChain
         Self.cookieChain = Task { @MainActor [weak self] in
@@ -1290,7 +1279,9 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             guard let self, self.loadRun == current, self.activeEditor == Self.slidesWizardEditorId, self.webView != nil else { return }
             let identity = self.app.identityGeneration
             await NoteEditorController.replaceCookies(self.webViewCookies())
+            let cacheScope = await self.app.dataCache.webScope()
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.slidesWizardEditorId, let webView = self.webView else { return }
+            self.installBootstrap(webView, cacheScope: cacheScope)
             self.isLoaded = true
             self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
             webView.load(URLRequest(url: url))
@@ -1302,17 +1293,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         loadRun += 1
         let current = loadRun
 
-        let content = webView.configuration.userContentController
-        content.removeAllUserScripts()
-        content.addUserScript(WKUserScript(
-            source: NoteEmbedScripts.bootstrap(
-                handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme,
-                aiConsent: app.aiConsent.granted
-            ),
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        installBootstrap(webView)
 
         let previous = Self.cookieChain
         Self.cookieChain = Task { @MainActor [weak self] in
@@ -1320,7 +1301,9 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             guard let self, self.loadRun == current, self.activeEditor == Self.aiGenerateEditorId, self.webView != nil else { return }
             let identity = self.app.identityGeneration
             await NoteEditorController.replaceCookies(self.webViewCookies())
+            let cacheScope = await self.app.dataCache.webScope()
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.aiGenerateEditorId, let webView = self.webView else { return }
+            self.installBootstrap(webView, cacheScope: cacheScope)
             self.isLoaded = true
             self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
             webView.load(URLRequest(url: url))
@@ -1332,17 +1315,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         loadRun += 1
         let current = loadRun
 
-        let content = webView.configuration.userContentController
-        content.removeAllUserScripts()
-        content.addUserScript(WKUserScript(
-            source: NoteEmbedScripts.bootstrap(
-                handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme,
-                aiConsent: app.aiConsent.granted
-            ),
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        installBootstrap(webView)
 
         let previous = Self.cookieChain
         Self.cookieChain = Task { @MainActor [weak self] in
@@ -1350,7 +1323,9 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             guard let self, self.loadRun == current, self.activeEditor == Self.pptxImportEditorId, self.webView != nil else { return }
             let identity = self.app.identityGeneration
             await NoteEditorController.replaceCookies(self.webViewCookies())
+            let cacheScope = await self.app.dataCache.webScope()
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.pptxImportEditorId, let webView = self.webView else { return }
+            self.installBootstrap(webView, cacheScope: cacheScope)
             self.isLoaded = true
             self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
             webView.load(URLRequest(url: url))
@@ -1366,17 +1341,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         let current = loadRun
 
         // `NoteFableNative.appIcon()` / `language()` / `theme()` 要同步返回，值写在脚本里：每次加载前用当时的值重新生成。
-        let content = webView.configuration.userContentController
-        content.removeAllUserScripts()
-        content.addUserScript(WKUserScript(
-            source: NoteEmbedScripts.bootstrap(
-                handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
-                theme: pushedTheme.isEmpty ? nil : pushedTheme,
-                aiConsent: app.aiConsent.granted
-            ),
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
+        installBootstrap(webView)
 
         #if DEBUG
         if ScreenshotHooks.isActive {
@@ -1405,8 +1370,10 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             guard let self, self.loadRun == current, self.activeEditor != nil, self.webView != nil else { return }
             let identity = self.app.identityGeneration
             await NoteEditorController.replaceCookies(self.webViewCookies())
+            let cacheScope = await self.app.dataCache.webScope()
             // 换 Cookie 的途中换了身份或已离开笔记：不再带着旧 Cookie 去加载。
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor != nil, let webView = self.webView else { return }
+            self.installBootstrap(webView, cacheScope: cacheScope)
             self.isLoaded = true
             if replaceHistory, let currentUrl = webView.url, self.isSameSite(currentUrl) {
                 // replace 换掉的是现在这一项，前面的历史项（上一篇）还在：记下来，返回不退到那里。
@@ -1459,6 +1426,31 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         }
     }
     #endif
+
+    /// 装好 `window.NoteFableNative`（页面开始加载前注入）。[cacheScope] 在换好 Cookie、真正加载前算好再装一次；
+    /// 之前先装的空分区只是兜底（空分区时网页不用自己的页面缓存）。
+    private func installBootstrap(_ webView: WKWebView, cacheScope: String = "") {
+        let content = webView.configuration.userContentController
+        content.removeAllUserScripts()
+        content.addUserScript(WKUserScript(
+            source: NoteEmbedScripts.bootstrap(
+                handler: Self.handlerName, appIcon: app.appIcon.icon, language: app.language.uiLocale,
+                theme: pushedTheme.isEmpty ? nil : pushedTheme,
+                aiConsent: app.aiConsent.granted,
+                cacheScope: cacheScope
+            ),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+    }
+
+    /// 开着的网页的页面缓存分区换成现在的（换身份、App 清了缓存之后；切页前也对一次）。
+    func syncCacheScope() async {
+        let scope = await app.dataCache.webScope()
+        guard isLoaded, let webView else { return }
+        // 脚本按调用顺序执行：之后发的 openPage 一定在换好分区以后。
+        webView.evaluateJavaScript(NoteEmbedScripts.cacheScope(scope), completionHandler: nil)
+    }
 
     /// 组装交给 WebView 的 Cookie：在 App 身份 Cookie 之外，未同意第三方 AI 时附带 `notefable_ai_consent=denied`。
     private func webViewCookies() -> [HTTPCookie] {

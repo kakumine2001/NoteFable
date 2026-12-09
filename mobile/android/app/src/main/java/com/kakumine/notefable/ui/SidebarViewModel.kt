@@ -12,6 +12,7 @@ import com.kakumine.notefable.data.ChatProjectDetail
 import com.kakumine.notefable.data.ChatProjectFileSummary
 import com.kakumine.notefable.data.ChatProjectNote
 import com.kakumine.notefable.data.ChatProjectSummary
+import com.kakumine.notefable.data.PersistentCache
 import com.kakumine.notefable.data.ProjectChange
 import com.kakumine.notefable.data.ProjectsApi
 import com.kakumine.notefable.data.ProjectsBackend
@@ -26,6 +27,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
 
 /**
  * 侧栏里显示的错误。[detail] 是服务端的英文原句（显示前用系统文词典翻译）；没有时显示 [fallback]，
@@ -140,6 +146,11 @@ fun projectSettingsAttention(attention: Int, dirty: Boolean): Int = if (dirty) a
 
 private const val MAX_CACHED_PROJECT_DETAILS = 40
 
+private val PROJECT_LIST = ListSerializer(ChatProjectSummary.serializer())
+
+/** 本机改了项目列表后，等这么久没再改才写磁盘缓存。 */
+private const val PERSIST_DEBOUNCE_MS = 300L
+
 /**
  * 侧栏的聊天整理：置顶、改名、移到项目、删除、拖动排序，以及聊天项目（新建、改名、删除、设置）。
  * 接口在 [SessionsBackend] / [ProjectsBackend]；会话列表本身仍在 [ChatViewModel]，成功后通过它的几个小入口更新。
@@ -149,8 +160,18 @@ class SidebarViewModel(
     private val projectsApi: ProjectsBackend,
     private val chat: ChatViewModel,
     private val workspacePages: () -> List<ChatProjectNote>? = { null },
+    /** 项目列表的磁盘缓存（data/PersistentCache.kt）；null 时不用（测试）。 */
+    private val dataCache: PersistentCache? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SidebarUiState())
+
+    /** 项目列表是否已从服务端读到过（磁盘缓存来的不算）。 */
+    private var projectsFromServer = false
+
+    /** 最近一次从服务端读到项目列表时的缓存凭证：之后本机的改动带着它存；还没读到时为 null。 */
+    private var projectsCacheToken: PersistentCache.Token? = null
+
+    private val removeWipeListener: (() -> Unit)? = dataCache?.addWipeListener { onCacheWiped() }
     val state: StateFlow<SidebarUiState> = _state.asStateFlow()
 
     private var projectsJob: Job? = null
@@ -166,7 +187,44 @@ class SidebarViewModel(
     private var pickerPagesCache: List<ChatProjectNote>? = null
 
     init {
+        if (dataCache != null) {
+            hydrateProjects(dataCache)
+            persistProjects(dataCache)
+        }
         refreshProjects()
+    }
+
+    /** 冷启动：服务端的项目列表回来之前先显示磁盘缓存里的（属于现在这个身份时）。 */
+    private fun hydrateProjects(dataCache: PersistentCache) {
+        val gen = generation
+        viewModelScope.launch {
+            val stored = dataCache.read(PersistentCache.Kind.Lists, PersistentCache.PROJECTS_KEY, PROJECT_LIST) ?: return@launch
+            if (gen != generation || projectsFromServer || _state.value.projects.isNotEmpty()) return@launch
+            _state.update { it.copy(projects = orderedProjects(stored), projectsLoaded = true) }
+        }
+    }
+
+    /** 服务端读到过项目列表之后，本机的改动（新建、改名、删除、排序）也存进磁盘缓存。 */
+    @OptIn(FlowPreview::class)
+    private fun persistProjects(dataCache: PersistentCache) {
+        viewModelScope.launch {
+            _state.map { it.projects }.distinctUntilChanged().debounce(PERSIST_DEBOUNCE_MS).collect { list ->
+                val token = projectsCacheToken ?: return@collect
+                if (projectsFromServer) dataCache.store(PersistentCache.Kind.Lists, PersistentCache.PROJECTS_KEY, list, PROJECT_LIST, token)
+            }
+        }
+    }
+
+    /** 账号和缓存存的时候不同、缓存清掉了：磁盘来的项目列表不再显示，重新读。 */
+    private fun onCacheWiped() {
+        if (projectsFromServer || _state.value.projects.isEmpty()) return
+        _state.update { it.copy(projects = emptyList(), projectsLoaded = false) }
+        refreshProjects()
+    }
+
+    override fun onCleared() {
+        removeWipeListener?.invoke()
+        super.onCleared()
     }
 
     fun cachedProjectDetail(id: String): ChatProjectDetail? = projectDetailCache[id]
@@ -236,12 +294,17 @@ class SidebarViewModel(
         projectsJob?.cancel()
         val gen = generation
         _state.update { it.copy(projectsLoading = true, projectsFailed = false) }
+        val cacheToken = dataCache?.token()
         projectsJob = viewModelScope.launch {
             val result = runCatching { projectsApi.projects() }
             ensureActive()
             if (gen != generation) return@launch
             result
-                .onSuccess { list -> _state.update { it.copy(projects = orderedProjects(list), projectsFailed = false, projectsLoaded = true, projectsLoading = false) } }
+                .onSuccess { list ->
+                    projectsFromServer = true
+                    projectsCacheToken = cacheToken
+                    _state.update { it.copy(projects = orderedProjects(list), projectsFailed = false, projectsLoaded = true, projectsLoading = false) }
+                }
                 .onFailure { error -> if (error !is CancellationException) _state.update { it.copy(projectsFailed = true, projectsLoading = false) } }
         }
     }
@@ -276,6 +339,8 @@ class SidebarViewModel(
 
     fun onIdentityChanged() {
         generation++
+        projectsFromServer = false
+        projectsCacheToken = null
         projectDetailCache.clear()
         pickerPagesCache = null
         _state.value = SidebarUiState()
@@ -657,7 +722,7 @@ class SidebarViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
                 val app = extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NoteFableApp
-                return SidebarViewModel(SessionsApi(app.api.http), ProjectsApi(app.api.http), chat, workspacePages) as T
+                return SidebarViewModel(SessionsApi(app.api.http), ProjectsApi(app.api.http), chat, workspacePages, app.dataCache) as T
             }
         }
     }

@@ -208,10 +208,18 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     // 退到后台保留约 5 分钟宽限期，换身份、系统内存压力或界面销毁时立刻释放，前台停靠超过 30 分钟换一个新的。
     val iconStore = appIconStore()
     val noteEmbedHost = remember(app, activity) {
-        NoteEmbedHost(cacheDir = activity.cacheDir, hostScope = scope, currentIcon = { iconStore?.icon?.value })
+        NoteEmbedHost(
+            cacheDir = activity.cacheDir, hostScope = scope, currentIcon = { iconStore?.icon?.value },
+            cacheScope = app.dataCache::webScope,
+        )
     }
     DisposableEffect(noteEmbedHost) {
         onDispose { noteEmbedHost.destroy() }
+    }
+    // App 因账号对不上清了磁盘缓存：常驻 WebView 里网页存的页面正文也马上清（不等下次加载）。
+    DisposableEffect(app, noteEmbedHost) {
+        val remove = app.dataCache.addWipeListener { scope.launch { noteEmbedHost.cacheScopeChanged() } }
+        onDispose { remove() }
     }
     DisposableEffect(notesViewModel, noteEmbedHost) {
         noteEmbedHost.onPagesChanged = notesViewModel::refresh
@@ -383,6 +391,8 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     }
     val onIdentityChanged = {
         identityTick++
+        // 上一个身份存下的列表和聊天历史不再给出（在各个 ViewModel 重新读之前清，之后拿的凭证才属于新身份）。
+        app.dataCache.removeAll()
         noteEmbedHost.destroy()
         viewModel.onIdentityChanged()
         notesViewModel.onIdentityChanged()

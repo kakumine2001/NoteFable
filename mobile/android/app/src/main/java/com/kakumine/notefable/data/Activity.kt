@@ -6,6 +6,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -205,6 +207,56 @@ object Activity {
             }
         }
         return steps
+    }
+
+    /**
+     * 本机收完的过程写回历史里保存的形状（[parseStored] 读得回来），磁盘缓存（PersistentCache）存回答完成的那一回合用。
+     * 还原不了的（没完成的搜索、失败、提案）返回 null，调用方就不存这一回合。
+     */
+    fun encodeStored(steps: List<ActivityStep>): JsonElement? {
+        if (steps.isEmpty()) return null
+        val items = mutableListOf<JsonElement>()
+        for (step in steps) {
+            items += when (step) {
+                is ActivityStep.Thought -> buildJsonObject { put("id", step.id); put("kind", "thought"); put("text", step.text) }
+                is ActivityStep.Web -> {
+                    val action = step.action ?: return null
+                    buildJsonObject {
+                        put("id", step.id)
+                        put("kind", "web")
+                        put("action", when (action) {
+                            is WebAction.Search -> buildJsonObject {
+                                put("kind", "search")
+                                put("queries", JsonArray(action.queries.map(::JsonPrimitive)))
+                                put("sources", JsonArray(action.sources.map(::JsonPrimitive)))
+                            }
+                            is WebAction.OpenPage -> buildJsonObject { put("kind", "open_page"); put("url", action.url) }
+                            is WebAction.FindInPage -> buildJsonObject { put("kind", "find_in_page"); put("url", action.url); put("pattern", action.pattern) }
+                        })
+                    }
+                }
+                is ActivityStep.Context -> buildJsonObject {
+                    put("id", step.id)
+                    put("kind", "context")
+                    put("projectName", step.info.projectName)
+                    put("hasInstructions", step.info.hasInstructions)
+                    put("notes", JsonArray(step.info.notes.map { note ->
+                        buildJsonObject { put("id", note.id); put("title", note.title); put("truncated", note.truncated) }
+                    }))
+                    put("files", JsonArray(step.info.files.map { file ->
+                        buildJsonObject { put("id", file.id); put("filename", file.filename); put("truncated", file.truncated) }
+                    }))
+                }
+                is ActivityStep.Tool -> buildJsonObject {
+                    put("id", step.id)
+                    put("kind", "tool")
+                    put("name", step.name)
+                    step.label?.let { put("label", it) }
+                }
+                is ActivityStep.Failure, is ActivityStep.ProposalStep -> return null
+            }
+        }
+        return JsonArray(items)
     }
 
     /** 同上，读 JSON 字符串（与网页 parseStoredActivity 的入参一致，便于对照测试）。 */

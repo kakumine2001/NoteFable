@@ -133,6 +133,8 @@ import kotlin.coroutines.resume
 class NoteEmbedBridge(
     /** 设置里现在选的图标（null 是默认标志）。会在 WebView 的 JS 线程上调用，所以要能在任何线程读。 */
     private val currentIcon: () -> String? = { null },
+    /** 身份闸门确定的身份指纹（没确定时是空字符串）：网页的页面缓存按它分区。会在 JS 线程上调用。 */
+    private val currentCacheScope: () -> String = { "" },
     /** 网页导出的文件（fileStart / fileChunk / fileEnd / fileAbort）就在 JS 线程上写进这里的临时文件，不占主线程。 */
     private val exports: ExportFileAssembler,
     /** 导出的文件拼好了（fileEnd）：在主线程上调用。null 是没拼成（类型、大小、顺序不对或写不进去），要提示保存失败。 */
@@ -192,6 +194,14 @@ class NoteEmbedBridge(
 
     @JavascriptInterface
     fun language(): String = AppLanguage.uiLocale
+
+    /**
+     * 网页的页面缓存（IndexedDB，src/lib/persistent-cache.ts）按它分区（[PersistentCache.webScope]）：和存的时候不同（换了身份、App 清了缓存）
+     * 或是空的（身份还没确定）时清掉不用。
+     * 旧版 App 没有这个方法，网页就不用页面缓存。在 WebView 的 JS 线程上调用。
+     */
+    @JavascriptInterface
+    fun cacheScope(): String = currentCacheScope()
 
     /** 网页据此知道这个 App 会处理 `openPage`（笔记里的页面提及 / 页面链接）；旧版 App 没有这个方法，网页就照旧用新窗口打开链接。 */
     @JavascriptInterface
@@ -445,6 +455,11 @@ class NoteEmbedBridge(
         webView?.evaluateJavascript(script, null)
     }
 
+    /** [cacheScope] 换了（App 清了缓存）：让开着的网页马上重新读，对不上就清掉网页自己存的页面（不等下次加载）。 */
+    fun cacheScopeChanged() {
+        webView?.evaluateJavascript(CACHE_SCOPE_CHANGED_SCRIPT, null)
+    }
+
     fun openHistory() {
         webView?.evaluateJavascript("(function(){var e=window.notefableEmbed;if(e&&typeof e.openHistory==='function')e.openHistory()})()", null)
     }
@@ -632,6 +647,10 @@ class NoteEmbedBridge(
         const val CLOSE_SCRIPT =
             "(function(){var e=window.notefableEmbed;if(e&&typeof e.close==='function')return e.close()===true;return false})()"
 
+        /** 网页的页面缓存（src/lib/persistent-cache.ts）收到它就重新读 cacheScope()。旧版网页不认，什么都不做。 */
+        const val CACHE_SCOPE_CHANGED_SCRIPT =
+            "(function(){try{window.dispatchEvent(new Event('notefable:cache-scope'))}catch(e){}})()"
+
         /** 在常驻 WebView 里就地切页的脚本（window.notefableEmbed.openPage）；id 不合法时返回 null。 */
         fun openPageScript(
             id: String,
@@ -746,6 +765,8 @@ class NoteEmbedHost(
     cacheDir: File,
     private val hostScope: CoroutineScope,
     currentIcon: () -> String?,
+    /** 网页页面缓存的分区（[NoteEmbedBridge.cacheScope]）。 */
+    private val cacheScope: () -> String = { "" },
 ) {
     var onMessage: (String, EmbedMessage) -> Unit = { _, _ -> }
     var onPagesChanged: () -> Unit = {}
@@ -859,6 +880,7 @@ class NoteEmbedHost(
 
     val bridge: NoteEmbedBridge = NoteEmbedBridge(
         currentIcon = currentIcon,
+        currentCacheScope = cacheScope,
         exports = ExportFileAssembler(File(cacheDir, ExportFileAssembler.DIR_NAME)),
         onExportFile = { file -> onExportFile(file) },
     ) { message ->
@@ -1696,6 +1718,11 @@ class NoteEmbedHost(
     /** 页面移进回收站：从热缓存里清掉。 */
     fun pageTrashed(ids: Collection<String>) {
         if (loadedForIdentity && webView != null) bridge.pageTrashed(ids)
+    }
+
+    /** App 清了磁盘缓存（/api/account 说账号对不上）：开着的网页也马上清掉自己存的页面正文。 */
+    fun cacheScopeChanged() {
+        if (webView != null) bridge.cacheScopeChanged()
     }
 
     companion object {

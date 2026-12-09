@@ -85,6 +85,15 @@ class NoteEmbedBridgeTest {
     }
 
     @Test
+    fun `a cache wipe tells the open page to recheck its cache scope`() {
+        // 和网页 src/lib/persistent-cache.ts 的 NATIVE_CACHE_SCOPE_EVENT 同名。
+        assertEquals(
+            "(function(){try{window.dispatchEvent(new Event('notefable:cache-scope'))}catch(e){}})()",
+            NoteEmbedBridge.CACHE_SCOPE_CHANGED_SCRIPT,
+        )
+    }
+
+    @Test
     fun `the slides wizard opens from a chat, a note or a new page`() {
         fun script(request: String) =
             "(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.slidesWizard!=='function')return 'unsupported';" +

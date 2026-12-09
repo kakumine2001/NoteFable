@@ -206,16 +206,54 @@ final class SidebarViewModel {
     /// 项目列表加载完成后通知聊天预读按最新已知项目对齐侧栏可见会话。
     @ObservationIgnored var onProjectsLoaded: (@MainActor () -> Void)?
 
+    /// 项目列表的磁盘缓存（Core/Support/PersistentCache.swift）；nil 时不用（测试、截图）。
+    @ObservationIgnored private let dataCache: PersistentCache?
+    /// 项目列表是否已从服务端读到过（磁盘缓存来的不算）。
+    @ObservationIgnored private var projectsFromServer = false
+    /// 最近一次从服务端读到项目列表时的缓存凭证：之后本机的改动带着它存。
+    @ObservationIgnored private var projectsCacheToken: PersistentCache.Token?
+
     init(
         sessions: SessionsBackend,
         projectsApi: ProjectsBackend,
         chat: SidebarChatHost,
-        workspacePages: @escaping @MainActor () -> [ChatProjectNote]? = { nil }
+        workspacePages: @escaping @MainActor () -> [ChatProjectNote]? = { nil },
+        dataCache: PersistentCache? = nil
     ) {
         self.sessions = sessions
         self.projectsApi = projectsApi
         self.chat = chat
         self.workspacePages = workspacePages
+        self.dataCache = dataCache
+        if let dataCache {
+            dataCache.addWipeListener { [weak self] in self?.onCacheWiped() }
+            hydrateProjects(dataCache)
+        }
+        refreshProjects()
+    }
+
+    /// 冷启动：服务端的项目列表回来之前先显示磁盘缓存里的（属于现在这个身份时）。读不到时照常显示读取失败。
+    private func hydrateProjects(_ dataCache: PersistentCache) {
+        let gen = generation
+        work.launch { [weak self] in
+            let stored = await dataCache.load(.lists, PersistentCache.projectsKey, as: [ChatProjectSummary].self)
+            guard let self, let stored, gen == self.generation, !self.projectsFromServer, !self.state.projectsLoaded else { return }
+            self.state.projects = orderedProjects(stored)
+            self.state.projectsLoaded = true
+        }
+    }
+
+    /// 服务端读到过列表之后，本机的改动（新建、改名、排序、删除）也存进磁盘缓存。
+    private func persistProjects() {
+        guard let dataCache, projectsFromServer, let token = projectsCacheToken else { return }
+        dataCache.store(.lists, PersistentCache.projectsKey, state.projects, token: token)
+    }
+
+    /// /api/account 说的账号和缓存存的时候不同，磁盘缓存清掉了：磁盘来的项目列表不再显示，重新读。
+    private func onCacheWiped() {
+        guard !projectsFromServer, state.projectsLoaded else { return }
+        state.projects = []
+        state.projectsLoaded = false
         refreshProjects()
     }
 
@@ -288,6 +326,7 @@ final class SidebarViewModel {
     /// 本地改过项目列表后，正在进行的刷新可能是改之前读的：重新刷一次（和 ChatViewModel.patchSessions 一样）。
     private func patchProjects(_ change: (inout SidebarUiState) -> Void) {
         change(&state)
+        persistProjects()
         if state.projectsLoading { refreshProjects() }
     }
 
@@ -299,6 +338,7 @@ final class SidebarViewModel {
         let gen = generation
         state.projectsLoading = true
         state.projectsFailed = false
+        let cacheToken = dataCache?.token()
         projectsJob = work.launch { [weak self] in
             guard let self else { return }
             let result: Result<[ChatProjectSummary], Error>
@@ -316,6 +356,9 @@ final class SidebarViewModel {
                 self.state.projects = orderedProjects(list)
                 self.state.projectsLoaded = true
                 self.state.projectsFailed = false
+                self.projectsFromServer = true
+                self.projectsCacheToken = cacheToken
+                self.persistProjects()
                 self.onProjectsLoaded?()
             case .failure(let error):
                 if !(error is CancellationError) { self.state.projectsFailed = true }
@@ -353,6 +396,8 @@ final class SidebarViewModel {
         projectDetailCache.removeAll()
         projectDetailOrder.removeAll()
         pickerPagesCache = nil
+        projectsFromServer = false
+        projectsCacheToken = nil
         state = SidebarUiState()
         refreshProjects()
     }

@@ -57,6 +57,12 @@ final class IdentityGate: @unchecked Sendable {
 
     var isSettled: Bool { lock.withLock { settled } }
 
+    /// 现在的身份代数（每次 [reset] 加一）和已确定的身份指纹（没确定、或确定时没记下指纹时为 nil）。
+    /// 磁盘缓存（[PersistentCache]）按指纹分区，并用代数判断请求期间是否换过身份；/note-embed 的网页缓存也按它分区（cacheScope）。
+    func snapshot() -> IdentitySnapshot {
+        lock.withLock { IdentitySnapshot(epoch: epoch, fingerprint: settled ? memory?.settledIdentity : nil) }
+    }
+
     /// 经过闸门执行一次请求。[operation] 正常返回＝拿到了响应（不论状态码），这时 Set-Cookie 已经处理完；
     /// 抛出＝网络错误或被取消，没有 Cookie，身份仍未确定，下一个请求再单独走。
     func run<T>(for url: URL, _ operation: () async throws -> T) async throws -> T {

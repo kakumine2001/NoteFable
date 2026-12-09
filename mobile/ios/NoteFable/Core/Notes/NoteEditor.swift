@@ -332,15 +332,25 @@ enum NoteEmbedScripts {
     /// `canShowSlidesWizard()` 告诉网页这个 App 会处理 AI 生成幻灯片的向导（`slidesWizard`；旧版没有，AI 面板不显示「生成幻灯片」）。
     /// `canShowEditBar()` 告诉网页这个 App 自己画编辑栏（`editState` / `editMenus`；网页不再显示浮动格式工具栏和块选择的浮动栏）。
     /// `canEditPageMeta()` 告诉网页这个 App 可以在原生顶栏直接修改页面标题和图标（白板不再在画布左上角重复显示浮动标题条）。
-    static func bootstrap(handler: String, appIcon: String?, language: String, theme: String? = nil, aiConsent: Bool = true) -> String {
-        "(function(){var icon=\(quote(appIcon ?? "")),lang=\(quote(language));window.NoteFableNative={" +
+    /// `cacheScope()` 是网页页面缓存（IndexedDB，src/lib/persistent-cache.ts）的分区（`PersistentCache.webScope`）：和存的时候不同
+    /// （换了身份、App 清了缓存）或是空的（身份还没确定）时网页清掉不用。开着的时候变了走 [cacheScope] 推过去。
+    static func bootstrap(
+        handler: String, appIcon: String?, language: String, theme: String? = nil, aiConsent: Bool = true, cacheScope: String = ""
+    ) -> String {
+        "(function(){var icon=\(quote(appIcon ?? "")),lang=\(quote(language)),scope=\(quote(cacheScope));window.NoteFableNative={" +
             "postMessage:function(json){window.webkit.messageHandlers[\(quote(handler))].postMessage(String(json))}," +
             "appIcon:function(){return icon},language:function(){return lang},canOpenPage:function(){return true}," +
             "canShowStorageLimit:function(){return true},canShowUsageLimit:function(){return true},canPresent:function(){return true},canSaveFile:function(){return true}," +
             "canOpenChat:function(){return true},canShowSlidesWizard:function(){return true},canShowAiGenerate:function(){return true},canShowPptxImport:function(){return true},canShowEditBar:function(){return true},canEditPageMeta:function(){return true}," +
-            "canRequestAiConsent:function(){return true},aiConsent:function(){return \(aiConsent ? "true" : "false")}" +
+            "canRequestAiConsent:function(){return true},aiConsent:function(){return \(aiConsent ? "true" : "false")}," +
+            "cacheScope:function(){return scope},_setCacheScope:function(v){scope=String(v);try{window.dispatchEvent(new Event('notefable:cache-scope'))}catch(e){}}" +
             (theme.map { ",theme:function(){return \(quote($0))}" } ?? "") +
             "}})()"
+    }
+
+    /// 开着的网页的页面缓存分区换了（换身份、App 清了缓存）：之后网页读到的 `cacheScope()` 是新的。
+    static func cacheScope(_ scope: String) -> String {
+        "(function(){var n=window.NoteFableNative;if(n&&typeof n._setCacheScope==='function')n._setCacheScope(\(quote(scope)))})()"
     }
 
     /// 把第三方 AI 同意状态推给网页编辑器（同意、拒绝或在设置里切换时）。
