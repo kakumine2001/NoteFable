@@ -22,6 +22,7 @@ import {
 import Image from "next/image";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
+import { flushSync } from "react-dom";
 import type { ChatProject } from "@/components/chat-actions";
 import { ChatSidebar } from "@/components/chat-sidebar";
 import { ProjectBadge } from "@/components/project-badge";
@@ -100,6 +101,8 @@ import {
   type CacheToken,
 } from "@/lib/persistent-cache";
 import { applyActivityEvent } from "@/lib/chat-activity";
+import { appendLiveReply, createChatStreamStore, liveReplyHasOutput, liveReplyOf, withLiveReply } from "@/lib/chat-stream-store";
+import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
@@ -966,8 +969,6 @@ export default function Home() {
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
   // 会話ごとのストリーム開始時刻。複数会話を並行生成できるよう、会話キー別に持つ。
   const [streamingSessions, setStreamingSessions] = useState<Record<string, number>>({});
-  // 経過秒数を再計算するための現在時刻。ストリーミング中だけ interval で更新する。
-  const [now, setNow] = useState(() => Date.now());
   // モバイル表示でサイドバーのオーバーレイを開いているかどうか。
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -1030,6 +1031,25 @@ export default function Home() {
   const sessionMessagesRef = useRef<Record<string, Message[]>>({});
   // 会話ごとの生成状態。切り替え時にDB履歴で上書きしないために使う。
   const streamingSessionsRef = useRef<Record<string, number>>({});
+  // 生成中の回答の届いた分（chat-stream-store.ts）。届くたびに会話の state を書き換えると画面全体が描き直されるので、外に置く。
+  // 描き直すのは、生成中の 1 件の発言（ChatMessage の live）だけ。回答が終わったら発言の一覧へ移す（commitLiveReply）。
+  const [chatStream] = useState<ChatStreamContextValue>(() => {
+    let bottomCheckFrame: number | null = null;
+    return {
+      store: createChatStreamStore(),
+      onLiveRender: () => {
+        // 回答が届いている間、最下部を見ているなら最下部に付いていく。描画の前に寄せるので、伸びた分が一瞬はみ出して見えることもない。
+        const scroller = chatScrollRef.current;
+        if (scroller && followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
+        // 「最下部へ」ボタンの出し入れは、次のフレームでまとめて測り直す。
+        if (bottomCheckFrame !== null) return;
+        bottomCheckFrame = window.requestAnimationFrame(() => {
+          bottomCheckFrame = null;
+          updateChatBottomState();
+        });
+      },
+    };
+  });
   // 会話ごとの通し番号。送信・作り直しを始めたとき、サーバーの発言を反映したときに進める。回答のあとに裏で読んだ発言は、
   // 読み始めてから番号が進んでいたら（次の送信が始まった・もっと新しい読み直しが反映された）古いので使わない。
   const sessionSyncSeqRef = useRef<Record<string, number>>({});
@@ -1077,6 +1097,19 @@ export default function Home() {
   const activeSessionKey = getMessagesKey(activeSessionId);
   const activeStreamStartedAt = streamingSessions[activeSessionKey] ?? null;
   const isActiveSessionStreaming = activeStreamStartedAt !== null;
+  // 表示中の会話で生成中の回答（最後の発言）。届いた分は入れ物にあり、messages には無い。
+  const lastMessageEntry = messages.at(-1);
+  const liveReplyId = isActiveSessionStreaming && lastMessageEntry?.role === "ASSISTANT" ? lastMessageEntry.id : null;
+  // 生成中の回答が何か出し始めたか。届くたびではなく、出し始めたときに 1 回だけ描き直す（AI キャラクターの「考え中」→「返答中」）。
+  const subscribeLiveOutput = useCallback(
+    (listener: () => void) => (liveReplyId ? chatStream.store.subscribe(liveReplyId, listener) : () => {}),
+    [chatStream, liveReplyId],
+  );
+  const liveReplyStarted = useSyncExternalStore(
+    subscribeLiveOutput,
+    () => (liveReplyId ? liveReplyHasOutput(chatStream.store.find(liveReplyId)) : false),
+    () => false,
+  );
   // 送信の途中（アップロード中を含む）か返答中。Create page は最後の回答が保存されるまで待つ。
   const isActiveSessionBusy = isActiveSessionStreaming || uploadProgress !== null;
   // 表示中の会話の返答を止められるか（チャットの返答中だけ）。
@@ -1163,6 +1196,7 @@ export default function Home() {
 
     const cachedMessages = sessionMessagesRef.current[fromKey];
     if (!cachedMessages) return;
+    chatStream.store.migrate(fromKey, toSessionId);
 
     const nextMessagesBySession = {
       ...sessionMessagesRef.current,
@@ -1329,26 +1363,33 @@ export default function Home() {
 
     // SSE ストリームを最後まで読み、本文差分と途中経過（途中で上流が失敗したときの failure を含む）を反映する。
     // 差分はほぼ 1 フレームに 1 回にまとめて届く（Markdown の描き直しを減らす）。終わったとき・止めたときは残さず届く。
-    const { streamFailed, done } = await readChatEventStream(response.body, (chunk, activityEvents, receivedAt) => {
-      updateCachedMessages(sessionKey, (current) =>
-        current.map((message) => {
-          if (message.id !== assistantMessageId) return message;
+    // 届いた分は会話の state ではなく入れ物（chatStream）に足し、生成中の発言だけを描き直す。
+    // 終わり方（完了・失敗・停止）を問わず、呼び出し側が続きを処理する前に発言の一覧へ移す。
+    try {
+      const { streamFailed, done } = await readChatEventStream(response.body, (chunk, activityEvents, receivedAt) => {
+        chatStream.store.update(sessionKey, assistantMessageId, (current) => {
+          const base = current
+            ?? liveReplyOf((sessionMessagesRef.current[sessionKey] ?? []).find((message) => message.id === assistantMessageId));
           // chunk は AI が追加で生成した本文の差分。既存 content の末尾へ連結する。
-          return {
-            ...message,
-            content: message.content + chunk,
-            activity: activityEvents.length
-              ? activityEvents.reduce(applyActivityEvent, message.activity ?? [])
-              : message.activity,
-            // 本文が届き始めた時点までを「考えていた時間」として残す。
-            thinkingMs:
-              message.thinkingMs ?? (chunk ? receivedAt - startedAt : undefined),
-          };
-        }),
-      );
-    });
+          return appendLiveReply(base, chunk, activityEvents, receivedAt - startedAt);
+        });
+      });
+      return { sessionId: resolvedSessionId, streamFailed, done };
+    } finally {
+      commitLiveReply(sessionKey, assistantMessageId);
+    }
+  }
 
-    return { sessionId: resolvedSessionId, streamFailed, done };
+  // 生成中の回答の届いた分を、発言の一覧（sessionMessagesRef と表示中の messages）へ移してから、入れ物から消す。
+  // 表示中の会話なら、一覧を画面に反映し終えてから消す（先に消すと、届いた分が 1 フレームだけ消えて見える）。
+  function commitLiveReply(sessionKey: string, messageId: string) {
+    const live = chatStream.store.get(sessionKey, messageId);
+    if (!live) return;
+    const commit = () => updateCachedMessages(sessionKey, (current) =>
+      current.map((message) => (message.id === messageId ? withLiveReply(message, live) : message)));
+    if (getMessagesKey(activeSessionIdRef.current) === sessionKey) flushSync(commit);
+    else commit();
+    chatStream.store.remove(sessionKey, messageId);
   }
 
   // こちらから接続を切って止めたあとの片付け（サーバーに停止を伝えられなかったときの予備の経路）。
@@ -2845,18 +2886,6 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    // アシスタント本文がまだ空の間、待機表示の秒数を更新する。
-    // 通常時は interval を作らず、ストリーミング中だけ最小限の再描画にする。
-    if (Object.keys(streamingSessions).length === 0) return;
-
-    const interval = window.setInterval(() => {
-      setNow(Date.now());
-    }, 250);
-
-    return () => window.clearInterval(interval);
-  }, [streamingSessions]);
-
-  useEffect(() => {
     function toggleSidebarShortcut(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "b") {
         return;
@@ -3075,12 +3104,6 @@ export default function Home() {
   // ヘッダーに表示するタイトル。未選択または新規チャット中は固定文言にする。
   const activeSession = sessions.find((session) => session.id === activeSessionId);
   const activeTitle = activeSession?.title ?? t("New chat");
-  // Thinking 表示に出す秒数。0 秒表示を避けるため、ストリーム中は最低 1 秒に丸める。
-  const thinkingSeconds =
-    activeStreamStartedAt === null
-      ? 0
-      : Math.max(1, Math.round((now - activeStreamStartedAt) / 1000));
-
   // ワークスペースの統合「AI で生成」（ノート・ホワイトボード・スライド）。作り先・種別・入力済みプロンプトを引き継ぐ。
   const generatePage = (opts?: { kind?: PageKind; groupId?: string; parentId?: string; prompt?: string; autoStart?: boolean }) =>
     openAiGenerate({ ...opts, model });
@@ -3192,8 +3215,8 @@ export default function Home() {
   );
   const hasDraft = Boolean(input.trim());
   const activeOutcome = characterOutcomes[activeSessionKey] ?? null;
-  const lastMessage = messages.at(-1);
-  const hasActiveTurnOutput = Boolean(
+  const lastMessage = lastMessageEntry;
+  const hasActiveTurnOutput = liveReplyStarted || Boolean(
     lastMessage?.role === "ASSISTANT" && (
       lastMessage.content.length > 0 ||
       lastMessage.generatedImages?.length ||
@@ -3477,6 +3500,7 @@ export default function Home() {
                   </h1>
                 </header>
                 <TurnBusyContext.Provider value={isActiveSessionBusy}>
+                <ChatStreamContext.Provider value={chatStream}>
                 <div className="space-y-9">
                   {messages.map((message, index) => {
                     const isWaitingAssistant =
@@ -3494,9 +3518,9 @@ export default function Home() {
                         key={message.renderKey ?? message.id}
                         message={message}
                         isStreaming={isActiveSessionStreaming && isWaitingAssistant}
-                        thinkingSeconds={
-                          isActiveSessionStreaming && isWaitingAssistant ? thinkingSeconds : 0
-                        }
+                        thinkingSeconds={0}
+                        thinkingStartedAt={isActiveSessionStreaming && isWaitingAssistant ? activeStreamStartedAt : undefined}
+                        live={message.id === liveReplyId}
                         isGenerating={isActiveSessionStreaming && index === messages.length - 1}
                         sessionId={activeSessionId}
                         conversationTitle={activeTitle}
@@ -3508,6 +3532,7 @@ export default function Home() {
                     );
                   })}
                 </div>
+                </ChatStreamContext.Provider>
                 </TurnBusyContext.Provider>
               </>
             )}

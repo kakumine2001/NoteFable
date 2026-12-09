@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { Download, ImagePlus } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { SentFileCard } from "@/components/file-attachment";
 import { ImageViewer, type ViewerImage } from "@/components/image-viewer";
 import { AnswerActions, ReportAnswerButton, isSavedMessageId } from "@/components/answer-actions";
@@ -21,6 +21,8 @@ import { localizeFailureText } from "@/lib/failure-text";
 import { splitQuotedMessage } from "@/lib/chat-quote";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { ChatStreamContext } from "@/components/chat-stream-context";
+import { withLiveReply, type LiveReply } from "@/lib/chat-stream-store";
 
 function GeneratingImagePreview() {
   const t = useT();
@@ -58,6 +60,11 @@ type ChatMessageProps = {
   isStreaming: boolean;
   // 待機中の途中経過ヘッダーに出す経過秒数。
   thinkingSeconds: number;
+  // 送信を始めた時刻（ミリ秒）。渡すと、待機中の秒数をこの発言だけで数える（親の画面を毎秒描き直さない）。thinkingSeconds より優先する。
+  thinkingStartedAt?: number;
+  // 生成中の回答か。true のとき、届いた分を入れ物（ChatStreamContext）から読んで message に重ねる。
+  // 届くたびに描き直すのはこの発言だけで、親の画面（会話の一覧）は描き直さない。
+  live?: boolean;
   // この回答がまだ生成中か（最後のメッセージで、会話が応答を待っている間）。生成中は回答の操作を出さない。
   isGenerating?: boolean;
   // 回答の操作（コピー・ノートに保存・Markdown）が元の会話を指すための情報。sessionId が無ければ操作は出さない。
@@ -75,10 +82,48 @@ type ChatMessageProps = {
   characterSize?: number;
 };
 
+const noLiveReply = () => undefined;
+const unsubscribeNothing = () => {};
+
+// 生成中の回答なら、届いた分を発言に重ねる。届いた分が変わったときだけ描き直す。
+function useLiveMessage(message: Message, live: boolean) {
+  const stream = useContext(ChatStreamContext);
+  const store = live ? stream?.store : undefined;
+  const messageId = message.id;
+  const subscribe = useCallback(
+    (listener: () => void) => (store ? store.subscribe(messageId, listener) : unsubscribeNothing),
+    [store, messageId],
+  );
+  const getSnapshot = useCallback((): LiveReply | undefined => store?.find(messageId), [store, messageId]);
+  const reply = useSyncExternalStore(subscribe, getSnapshot, noLiveReply);
+  const merged = useMemo(() => (reply ? withLiveReply(message, reply) : message), [message, reply]);
+  const onLiveRender = stream?.onLiveRender;
+  // 届いた分を描いた直後、画面に出る前に知らせる（最下部に付いていく）。
+  useLayoutEffect(() => {
+    if (reply) onLiveRender?.();
+  }, [reply, onLiveRender]);
+  return merged;
+}
+
+// 待機中の秒数を、この発言の中だけで数える（startedAt が無ければ数えない）。
+function useThinkingSeconds(startedAt: number | undefined, ticking: boolean, fallback: number) {
+  const [now, setNow] = useState(() => Date.now());
+  const counting = ticking && startedAt !== undefined;
+  useEffect(() => {
+    if (!counting) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(interval);
+  }, [counting]);
+  // 0 秒の表示を避けるため、最低 1 秒に丸める。
+  return counting ? Math.max(1, Math.round((now - startedAt) / 1000)) : fallback;
+}
+
 export const ChatMessage = memo(function ChatMessage({
-  message,
+  message: baseMessage,
   isStreaming,
-  thinkingSeconds,
+  thinkingSeconds: thinkingSecondsProp,
+  thinkingStartedAt,
+  live = false,
   isGenerating = false,
   sessionId = null,
   conversationTitle = "",
@@ -89,6 +134,7 @@ export const ChatMessage = memo(function ChatMessage({
   characterSize = 32,
 }: ChatMessageProps) {
   const t = useT();
+  const message = useLiveMessage(baseMessage, live);
   // 自分の発言をその場で書き直している間。断られた書き直しが戻ってきたときは、開いた状態から始める。
   const [editing, setEditing] = useState(editDraft !== undefined);
   const [viewerState, setViewerState] = useState<{ image: ViewerImage; opener: HTMLElement | null } | null>(null);
@@ -103,6 +149,7 @@ export const ChatMessage = memo(function ChatMessage({
     message.role === "ASSISTANT" &&
     !message.content &&
     !hasGeneratedImages;
+  const thinkingSeconds = useThinkingSeconds(thinkingStartedAt, shouldShowThinking, thinkingSecondsProp);
   const steps = message.activity ?? [];
   // 編集案は進捗の一覧ではなく、回答の下に承認カードとして出す。
   const activity = steps.filter((step): step is ProgressStep => step.kind !== "proposal" && step.kind !== "create_proposal" && step.kind !== "failure");
@@ -357,9 +404,13 @@ export const ChatMessage = memo(function ChatMessage({
 function areChatMessagePropsEqual(previous: ChatMessageProps, next: ChatMessageProps) {
   // 大きな Markdown や画像を含むメッセージは再描画コストが高い。
   // 通常は message オブジェクトが変わった時だけ描画し、待機中アシスタントだけ秒数更新で再描画する。
+  // 生成中に届いた分（live）は、この比較を通らずに発言の中で読む。
   if (
     previous.message !== next.message ||
     previous.isStreaming !== next.isStreaming ||
+    previous.live !== next.live ||
+    previous.thinkingStartedAt !== next.thinkingStartedAt ||
+    previous.characterSize !== next.characterSize ||
     previous.isGenerating !== next.isGenerating ||
     previous.sessionId !== next.sessionId ||
     previous.conversationTitle !== next.conversationTitle ||
