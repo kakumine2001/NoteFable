@@ -1183,7 +1183,7 @@ export class LayoutSession {
     return (this.index().texts.get(containerId) ?? []).filter((el) => el.isDeleted !== true && el.containerId === containerId);
   }
 
-  // ID の並びの今ある要素を囲む箱（boxOfIds と同じ。白板全体をなめない）。
+  // ID の並びの今ある要素を囲む箱（白板全体をなめずに索引から引く）。
   boxOf(ids: Iterable<string>): Box | null {
     const boxes: Box[] = [];
     for (const id of new Set(ids)) {

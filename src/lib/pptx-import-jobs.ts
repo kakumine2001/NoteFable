@@ -1,7 +1,7 @@
 import { msg } from "@/lib/i18n/translate";
 import { postToNative } from "@/lib/native-bridge";
 import type { PptxImportProgress, PptxImportResult } from "@/lib/slides/pptx-import";
-import { PptxImportError } from "@/lib/slides/pptx/types";
+import { PPTX_ERROR_MESSAGES, PptxImportError } from "@/lib/slides/pptx/types";
 import type { StorageLimitDetail } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 
@@ -164,7 +164,7 @@ export async function startPptxImport(file: File, selectedGroupId?: string | nul
       throw new Error(PPTX_IMPORT_FAILED);
     });
     if (controller.signal.aborted) {
-      throw new PptxImportError("aborted", "Import cancelled.");
+      throw new PptxImportError("aborted", PPTX_ERROR_MESSAGES.aborted);
     }
     const result = await importPptxFile(file, {
       groupId,

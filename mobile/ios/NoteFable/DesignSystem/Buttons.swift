@@ -148,7 +148,7 @@ enum NotionButtonKind {
     case primary
     /// 红字 `#b91c1c`（`.notes-delete`）。“删除”“移到回收站”。
     case danger
-    /// `.notion-button-quiet`：白底 + 1px 深描边。
+    /// 白底 + 1px 深描边的次要按钮样式。
     case quiet
 }
 

@@ -2429,7 +2429,7 @@ private fun DialogButtons(content: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) { content() }
 }
 
-/** 新建 / 重命名项目或页面（网页 GroupNameDialog / RenamePageDialog）。[onSubmit] 成功返回 true 时关闭。 */
+/** 新建 / 重命名项目或页面。[onSubmit] 成功返回 true 时关闭。 */
 @Composable
 fun GroupNameDialog(
     title: String,

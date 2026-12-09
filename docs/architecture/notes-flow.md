@@ -160,7 +160,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 | `GET /api/pages/:id` | 读取拥有的页面（Trash 里的页面返回 404）。白板 / 幻灯片的 `page` 另带本体 `data` |
 | `GET /api/pages/:id/backlinks` | 反向链接（见“反向链接”）：`{ pages: [{ id, kind, title, icon }], chats: [{ id, title, icon, messageId }] }`，都按最近更新排序、各最多 50 条；`messageId` 是最近一条附上这一篇的发言（只在 AI 面板里开始的会话为 `null`）。`Cache-Control: no-store`；不是本人的或在 Trash 里返回 404 |
 | `PATCH /api/pages/:id` | 原子保存 `{ title, icon, cover, coverPosition, blocks, version }`，版本递增；同一事务内按需先写一份 `AUTO` 历史（见“编辑历史与恢复”）。默认返回整页 `{ page }`；请求带 `Prefer: return=minimal`（RFC 7240，网页的自动保存这样发）时成功只回 `{ version, page }`（`page` 是一览的摘要，不含 `blocks`），并带 `Preference-Applied: return=minimal`，浏览器把摘要和自己发出的正文合成队列里的页面（`src/lib/note-save-response.ts` 的 `noteSavedPage`；响应里有 `blocks` 时直接用整页，兼容还没部署的服务端）；409 冲突仍返回整页（“载入最新版”要用）。不带这个头的旧客户端照旧拿到整页。Trash 里的页面返回 404。白板 / 幻灯片收 `{ title, icon?, data?, version }`，只回 `{ version, page }`（见“页面类型”） |
-| `DELETE /api/pages/:id` | **移入 Trash**（软删除）：给这篇和全部子页面写同一个 `deletedAt`，响应 `{ ok: true, ids }`；不是永久删除。成功后顺带尽力清理本人超期的 Trash 页面 |
+| `DELETE /api/pages/:id` | **移入 Trash**（软删除）：给这篇和全部子页面写同一个 `deletedAt`，响应 `{ ok: true, ids }`；不是永久删除。成功后在响应之后经 `after()` 异步清理本人超期的 Trash 页面（`schedulePurgeExpiredNotes`） |
 | `GET /api/pages/trash` | 返回 `{ pages: NoteTrashItem[] }`（`id`、`kind`、`title`、`icon`、`deletedAt`、`purgeAt`），最近放入的在前。查询仅返回保留期内的页面，并在响应之后经 `after()` 异步清理本人超期页面；`Cache-Control: no-store` |
 | `DELETE /api/pages/trash[?before=<ISO 时间>]` | 清空 Trash：永久删除本人 Trash 里的页面，返回 `{ ok: true, count }`。带 `before` 时只删除不晚于该时间放进 Trash 的页面（界面用确认时看到的最新一条的时间，避免删掉确认期间别的标签页刚丢进来、用户没看到的页面）；时间无法解析返回 400 |
 | `POST /api/pages/trash/:id` | 复原一个页面及一起移入的子页面（保留期内才行），返回与 `GET /api/pages` 单项同形的 `{ page }` 和全部复原页面的 `pages`；不在 Trash、不是本人的、已过期的返回 404 `Page not found in the trash.` |
@@ -197,7 +197,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 - **入口与保留期。** 工作区侧栏的 Trash 按钮打开 `NoteTrashDialog`；删除页面的确认框写明“移入 Trash，30 天内可复原”。保留期 30 天（`TRASH_RETENTION_DAYS`，`src/types/notes.ts`）；列表里每项带 `purgeAt = deletedAt + 30 天`，对话框显示“Deleted N days ago · M days left”。
 - **复原**（`POST /api/pages/trash/:id`）把 `deletedAt` 清空，页面保留原来的 `position` 值和分组（分组在此期间被删，则回到“无项目”；列表顺序见“页面排序”）。只在保留期内才允许，边界与清理共用 `trashCutoff()`。对话框随后派发 `notefable:page-created`（detail 是返回的摘要），`useNotePages` 据此把它加进侧栏列表，不需要重新拉取列表。复原不弹确认，因为它可逆。
 - **永久删除**有三条路径：单篇“Delete forever”、“Empty trash”（两者都有行内二次确认）和超期清理。永久删除会级联删除这个页面的编辑历史和项目参考关联，不可恢复；在这个页面的 AI 面板里开始的聊天保留在 Chats 里（只解除与页面的关联）。
-- **没有定时清理。** 超期页面在三个时机被删：打开 Trash 列表时、把另一个页面放进 Trash 时（尽力而为，失败只记日志、不影响删除本身）、清空 Trash 时。超期页面在被真正删除之前也不会在任何接口里出现，复原会被拒绝。
+- **没有定时清理。** 超期页面在三个时机被删：打开 Trash 列表时、把另一个页面放进 Trash 时（两者均在响应后经 `after()` 异步调用 `schedulePurgeExpiredNotes`，失败只记日志、不影响原操作）、清空 Trash 时。超期页面在被真正删除之前也不会在任何接口里出现，复原会被拒绝。
 - 放进 Trash 前，`remove()` 先把该页面的未保存编辑 flush；flush 失败则不删除，并提示先处理未保存草稿。成功后丢弃该页的本地队列和 `notefable:page-draft:v1:<pageId>` 草稿缓存，所以复原后看到的是服务端保存的正文，不会被旧草稿覆盖。
 - Trash 里的页面仍引用它的上传封面和文件，因此保留期内它们不会被回收（见 [database.md](database.md#storedfile)）。
 
