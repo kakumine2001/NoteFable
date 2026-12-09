@@ -343,6 +343,25 @@ describe("product-wide character touchpoints & AI reply de-branding", () => {
     expect(streamingDelta.noteCharacterState).toBe("responding");
     expect(streamingDelta.replyCharacterState).toBe("responding");
 
+    // While streaming, the delta lives in the live store (messages still hold the empty placeholder).
+    const liveDelta = deriveNoteAssistantCharacterStates({
+      messages: [
+        ...previousTurnMessages,
+        { id: "u2", role: "USER", content: "Now add bullet points" },
+        { id: "a2", role: "ASSISTANT", content: "", model: "gpt-6-luna" },
+      ],
+      activeTurnAssistantId: "a2",
+      liveOutput: true,
+      busy: true,
+      streaming: true,
+      outcome: null,
+      isTyping: false,
+      hidden: false,
+    });
+    expect(liveDelta.hasTurnOutput).toBe(true);
+    expect(liveDelta.noteCharacterState).toBe("responding");
+    expect(liveDelta.replyCharacterState).toBe("responding");
+
     // Stream fails after partial output -> outcome="error" drives error state, never completed.
     const failedMidStream = deriveNoteAssistantCharacterStates({
       messages: [
