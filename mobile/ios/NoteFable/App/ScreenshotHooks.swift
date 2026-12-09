@@ -11,6 +11,8 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case chatImageViewer = "chat-image-viewer"
     case chatStreaming = "chat-streaming"
     case chatComposer = "chat-composer"
+    /// 长按「＋」弹出的最近相册照片快速选择条。
+    case chatQuickPhotos = "chat-quick-photos"
     case chatKeyboard = "chat-keyboard"
     case chatStreamed = "chat-streamed"
     /// 很长的最后回答停在底部时重新生成（iOS 27 上消息区整个空白的回归检查，见 ChatListRepair）。

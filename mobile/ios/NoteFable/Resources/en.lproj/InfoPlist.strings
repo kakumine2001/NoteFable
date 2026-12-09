@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "Take photos or videos to attach to your messages or add to your pages.";
 "NSMicrophoneUsageDescription" = "Record sound for the videos you add to your pages.";
 "NSPhotoLibraryAddUsageDescription" = "Save generated images to your photo library.";
+"NSPhotoLibraryUsageDescription" = "Show your recent photos for quick attachment to messages.";

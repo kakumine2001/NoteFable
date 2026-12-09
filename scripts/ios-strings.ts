@@ -437,6 +437,25 @@ export const INFO_PLIST_STRINGS: Record<string, Record<Locale, string>> = {
     tr: "Oluşturulan görselleri fotoğraf arşivinize kaydedin.",
     ru: "Сохраняйте созданные изображения в медиатеку.",
   },
+  NSPhotoLibraryUsageDescription: {
+    en: "Show your recent photos for quick attachment to messages.",
+    zh: "显示你最近的照片，以便快速添加到消息中。",
+    "zh-Hant": "顯示你最近的照片，方便快速加入訊息中。",
+    ja: "メッセージにすばやく添付できるよう、最近の写真を表示します。",
+    ko: "메시지에 빠르게 첨부할 수 있도록 최근 사진을 표시합니다.",
+    es: "Muestra tus fotos recientes para adjuntarlas rápidamente a los mensajes.",
+    fr: "Affiche vos photos récentes pour les joindre rapidement aux messages.",
+    de: "Zeigt deine letzten Fotos zum schnellen Anhängen an Nachrichten an.",
+    "pt-BR": "Mostra suas fotos recentes para anexá-las rapidamente às mensagens.",
+    it: "Mostra le tue foto recenti per allegarle rapidamente ai messaggi.",
+    id: "Tampilkan foto terbaru Anda agar dapat dilampirkan dengan cepat ke pesan.",
+    vi: "Hiển thị ảnh gần đây của bạn để đính kèm nhanh vào tin nhắn.",
+    th: "แสดงรูปภาพล่าสุดของคุณเพื่อแนบไปกับข้อความได้อย่างรวดเร็ว",
+    hi: "संदेशों में तुरंत अटैच करने के लिए आपकी हाल की फ़ोटो दिखाता है।",
+    ar: "عرض صورك الأخيرة لإرفاقها بسرعة في الرسائل.",
+    tr: "Mesajlara hızlıca eklemek için son fotoğraflarınızı gösterir.",
+    ru: "Показывает ваши недавние фото для быстрого прикрепления к сообщениям.",
+  },
 };
 
 function readLocaleEntries(locale: Locale): Map<string, Map<string, AndroidStringEntry>> {

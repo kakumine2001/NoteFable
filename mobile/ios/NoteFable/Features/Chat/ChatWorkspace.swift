@@ -22,7 +22,9 @@ struct ChatWorkspace: View {
 
     @State private var modelSheetOpen = false
     @State private var pagesOpen = false
-    @State private var pickingFiles = false
+    @State private var pickerSource: ChatAttachmentPickerSource? = nil
+    @State private var recentPhotosOpen = false
+    @State private var recentPhotosLoader = RecentPhotosLoader()
     @State private var composerFocused = false
     /// 每加一就聚焦输入框一次（引用了回答、点了最近的笔记、项目快捷开聊）。
     @State private var focusRequest = 0
@@ -72,6 +74,15 @@ struct ChatWorkspace: View {
                 maxEditorHeight: windowHeight * 0.4
             )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
+                    // 最近相册条打开时，轻点上方消息区立即收起。
+                    if recentPhotosOpen {
+                        Color.black.opacity(0.06)
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                            .onTapGesture { recentPhotosOpen = false }
+                    }
+                }
                 // 在两条浮动栏里面量，让 toast 按输入栏和标签栏合计的遮挡高度摆放。
                 .nfReportsBottomChrome(.chat)
                 .nfFloatingHeader(edge: .top) {
@@ -99,12 +110,21 @@ struct ChatWorkspace: View {
                             onModelClick: {
                                 // 键盘开着时抽屉会浮在键盘上面：先收起（网页 openSheet 的 blur）。
                                 hideKeyboard()
+                                recentPhotosOpen = false
                                 modelSheetOpen = true
                             },
                             // 键盘开着时选择器和窗口会浮在键盘上面：先收起。
                             onWillPresent: { hideKeyboard() },
-                            onPickFiles: { pickingFiles = true },
-                            onAttachPages: { pagesOpen = true }
+                            onPickSource: { source in
+                                recentPhotosOpen = false
+                                pickerSource = source
+                            },
+                            onAttachPages: {
+                                recentPhotosOpen = false
+                                pagesOpen = true
+                            },
+                            recentPhotosOpen: $recentPhotosOpen,
+                            recentPhotosLoader: recentPhotosLoader
                         )
                     }
                 }
@@ -118,6 +138,10 @@ struct ChatWorkspace: View {
         }
         .onChange(of: app.identityGeneration) { _, _ in
             hubSending = false
+            recentPhotosOpen = false
+        }
+        .onChange(of: state.activeSessionId) { _, _ in
+            recentPhotosOpen = false
         }
         // 回答里选中文字点了「问 NoteFable」：引用放到输入栏上方后聚焦输入框，接着打提问（Android composerFocus.requestFocus()）。
         .onChange(of: state.quote) { old, new in
@@ -146,15 +170,20 @@ struct ChatWorkspace: View {
         }
         .attachPagesDialog(isPresented: $pagesOpen)
         .createPageDialog()
-        .chatAttachmentPicker(isChoosing: $pickingFiles)
+        .chatAttachmentPicker(source: $pickerSource)
         .onChange(of: ScreenshotHooks.dismissTick) { _, _ in
             modelSheetOpen = false
+            recentPhotosOpen = false
         }
         .task(id: "\(ScreenshotHooks.sceneTick)-\(!state.messages.isEmpty)-\(!state.models.isEmpty)") {
             guard ScreenshotHooks.isActive, !state.messages.isEmpty, !state.models.isEmpty else { return }
             if ScreenshotHooks.consume(.modelSheet) {
                 modelSheetOpen = true
                 ScreenshotHooks.markReady(.modelSheet)
+            } else if ScreenshotHooks.consume(.chatQuickPhotos) {
+                await recentPhotosLoader.load()
+                recentPhotosOpen = true
+                ScreenshotHooks.markReady(.chatQuickPhotos)
             }
         }
     }

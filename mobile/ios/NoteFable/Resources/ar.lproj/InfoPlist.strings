@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "التقط صورًا أو مقاطع فيديو لإرفاقها برسائلك أو إضافتها إلى صفحاتك.";
 "NSMicrophoneUsageDescription" = "سجّل صوت مقاطع الفيديو التي تضيفها إلى صفحاتك.";
 "NSPhotoLibraryAddUsageDescription" = "احفظ الصور المُنشأة في مكتبة الصور.";
+"NSPhotoLibraryUsageDescription" = "عرض صورك الأخيرة لإرفاقها بسرعة في الرسائل.";

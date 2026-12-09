@@ -1,2 +1,2 @@
-New editing bar above the keyboard: format text, insert blocks, add links and colors, and move, duplicate or delete blocks with one tap.
-Fixes and polish.
+Redesigned user message bubbles and image attachments: images now appear cleanly above compact right-aligned text bubbles.
+Long-press the + button in chat to quickly pick recent photos.

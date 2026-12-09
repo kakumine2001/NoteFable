@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "Nimm Fotos oder Videos auf, um sie an Nachrichten anzuhängen oder zu deinen Seiten hinzuzufügen.";
 "NSMicrophoneUsageDescription" = "Nimm den Ton für Videos auf, die du zu deinen Seiten hinzufügst.";
 "NSPhotoLibraryAddUsageDescription" = "Speichere generierte Bilder in deiner Fotomediathek.";
+"NSPhotoLibraryUsageDescription" = "Zeigt deine letzten Fotos zum schnellen Anhängen an Nachrichten an.";

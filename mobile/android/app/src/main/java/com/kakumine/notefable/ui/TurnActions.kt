@@ -114,7 +114,7 @@ internal fun UserTurnActions(message: UiMessage, actions: TurnActions, canEdit: 
     val copyLabel = stringResource(R.string.copy_message)
     val copiedLabel = stringResource(R.string.answer_copied)
     Row(
-        Modifier.padding(top = 6.4.dp).offset(x = (-10.4).dp),
+        Modifier.offset(x = 10.4.dp, y = (-2).dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -6,6 +6,12 @@ import type { Message } from "@/types/chat";
 // 生成中の回答の描き直し（届いた分は入れ物から読む）を、実際に DOM へ描いて確かめる。
 // 重い部品は中身を確かめないので、描いた回数と渡された値だけを残す軽いものに替える。
 const markdownRenders: string[] = [];
+vi.mock("next/image", () => ({
+  default: ({ alt, src, className }: { alt: string; src: string; className?: string }) => (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img alt={alt} src={src} className={className} />
+  ),
+}));
 vi.mock("@/components/i18n-provider", () => ({ useT: () => (text: string) => text }));
 vi.mock("@/components/models-provider", () => ({ useModels: () => ({ options: [] }) }));
 vi.mock("@/components/app-icon", () => ({ AppIcon: () => null }));
@@ -154,6 +160,51 @@ describe("ChatMessage live replies", () => {
     // 本文が届いたら待機表示は消え、途中経過も無いので何も出さない。
     expect(view.container.querySelector(".activity")).toBeNull();
     expect(view.container.querySelector(".md")?.textContent).toBe("Hi");
+    await view.unmount();
+  });
+
+  it("renders user image attachments outside the text bubble and omits the bubble for image-only messages", async () => {
+    const view = mount();
+    const withText: Message = {
+      id: "u-img-1",
+      role: "USER",
+      content: "What is this?",
+      attachments: [
+        {
+          id: "att-1",
+          filename: "puppy.jpg",
+          mimeType: "image/jpeg",
+          size: 4096,
+          dataUrl: "/api/attachments/att-1/image",
+        },
+      ],
+    };
+    await view.render(<ChatMessage message={withText} isStreaming={false} thinkingSeconds={0} />);
+    const turn = view.container.querySelector('[data-message-id="u-img-1"]');
+    expect(turn?.className).toContain("is-user");
+    const imagesContainer = turn?.querySelector(".user-image-attachments.is-single");
+    const textBubble = turn?.querySelector(".notion-user-block");
+    expect(imagesContainer).not.toBeNull();
+    expect(textBubble).not.toBeNull();
+    // 画像は吹き出しの内側には入れない。
+    expect(textBubble?.querySelector(".user-image-thumb-trigger")).toBeNull();
+    expect(imagesContainer?.querySelector(".user-image-thumb-trigger.is-single")).not.toBeNull();
+    expect(textBubble?.textContent).toContain("What is this?");
+
+    // 画像のみの発言は空のテキスト吹き出しを出さない。
+    const imageOnly: Message = {
+      id: "u-img-2",
+      role: "USER",
+      content: "",
+      attachments: [
+        { id: "att-2", filename: "a.png", mimeType: "image/png", size: 100, dataUrl: "/api/attachments/att-2/image" },
+        { id: "att-3", filename: "b.png", mimeType: "image/png", size: 100, dataUrl: "/api/attachments/att-3/image" },
+      ],
+    };
+    await view.render(<ChatMessage message={imageOnly} isStreaming={false} thinkingSeconds={0} />);
+    const imageOnlyTurn = view.container.querySelector('[data-message-id="u-img-2"]');
+    expect(imageOnlyTurn?.querySelector(".user-image-attachments.is-pair")).not.toBeNull();
+    expect(imageOnlyTurn?.querySelector(".notion-user-block")).toBeNull();
     await view.unmount();
   });
 });

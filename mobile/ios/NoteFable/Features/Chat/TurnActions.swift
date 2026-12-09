@@ -64,8 +64,8 @@ struct UserTurnActions: View {
                     .disabled(busy)
             }
         }
-        .padding(.top, 6.4)
-        .padding(.leading, -10.4)
+        .padding(.top, -2)
+        .padding(.trailing, -10.4)
         .task(id: copiedTick) {
             guard copiedTick > 0 else { return }
             try? await Task.sleep(nanoseconds: 2_000_000_000)

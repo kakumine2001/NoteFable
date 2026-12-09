@@ -18,7 +18,7 @@ struct ChatAttachmentThumbnail: View {
         Color.clear
             .frame(width: side, height: side)
             .overlay { picture }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
     @ViewBuilder
@@ -447,78 +447,296 @@ struct ImageModeChip: View {
     }
 }
 
-// MARK: - 「＋」菜单
+// MARK: - 「＋」按钮与原生液态玻璃菜单
 
-/// 输入栏的「＋」和它点开的系统原生菜单（iOS 26+ Liquid Glass；项目和网页 attach-sheet.tsx 的抽屉相同）：
-/// 添加文件或照片、添加页面、切换「生成图片」（开着的打勾），已保存且有消息的聊天还有「整理成笔记」和「生成幻灯片」
-/// （当前聊天在发送或上传附件时不能点：最后的回答还没存下）。自己读聊天状态，菜单开着时也跟着变。
-/// `enabled` 为 false 时（上传附件期间）整个按钮不能点。
+/// 输入栏的「＋」按钮：
+/// - 轻点：打开锚定在「＋」上的系统原生 Liquid Glass `.nfPopover`（顶部一键直达照片图库 / 拍照 / 选取文件，下方为附加页面、生成图片、整理成笔记、生成幻灯片）；
+/// - 长按（0.35s）：触发触感反馈并在输入栏上方弹出最近相册照片快速选择条；
+/// - 快速相册条打开期间：「＋」平滑旋转 45° 变为「×」，轻点即收起。
 @MainActor
-struct ChatAttachMenu: View {
+struct ChatAttachButton: View {
     let enabled: Bool
+    @Binding var recentPhotosOpen: Bool
     /// 要弹出选择器或窗口的项在动作前调用（收起键盘）；切换「生成图片」不调用，可以接着打字。
     let onWillPresent: () -> Void
-    let onPickFiles: () -> Void
+    let onPickSource: (ChatAttachmentPickerSource) -> Void
     let onAttachPages: () -> Void
+    let onToggleRecentPhotos: () -> Void
 
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nfChromePath) private var chromePath
+    @State private var menuOpen = false
+    @State private var pressing = false
+    @State private var longPressHandled = false
+    @State private var pendingAfterDismiss: (() -> Void)? = nil
+
+    var body: some View {
+        let iconColor: Color = {
+            if !enabled { return Sm.faint }
+            if recentPhotosOpen { return chromePath == .native ? chromePath.primaryInk : Sm.ink }
+            return chromePath == .native ? chromePath.secondaryInk : Sm.muted
+        }()
+        let activeFill: Color = {
+            if recentPhotosOpen {
+                return chromePath == .native ? Color.primary.opacity(0.09) : Sm.active
+            }
+            return pressing ? Sm.hover : .clear
+        }()
+
+        LucideIcon(Lucide.plus, size: 18, strokeWidth: recentPhotosOpen ? 2 : 1.8, color: iconColor)
+            .rotationEffect(.degrees(recentPhotosOpen ? 45 : 0))
+            .animation(NFMotion.unlessReduced(NFMotion.spring(0.28), reduceMotion), value: recentPhotosOpen)
+            .frame(width: 40, height: 40)
+            .background(activeFill, in: Circle())
+            .scaleEffect(pressing && !reduceMotion ? 0.92 : 1)
+            .animation(NFMotion.unlessReduced(NFMotion.cssEase(0.12), reduceMotion), value: pressing)
+            .contentShape(Circle())
+            .allowsHitTesting(enabled)
+            .onLongPressGesture(
+                minimumDuration: RecentPhotosTrayPolicy.longPressDuration,
+                maximumDistance: 16,
+                pressing: { isPressing in
+                    pressing = enabled && isPressing
+                    if isPressing {
+                        longPressHandled = false
+                    }
+                },
+                perform: {
+                    guard enabled else { return }
+                    longPressHandled = true
+                    pressing = false
+                    menuOpen = false
+                    Haptics.medium()
+                    onToggleRecentPhotos()
+                }
+            )
+            .onTapGesture {
+                guard enabled else { return }
+                if longPressHandled {
+                    longPressHandled = false
+                    return
+                }
+                Haptics.light()
+                if recentPhotosOpen {
+                    onToggleRecentPhotos()
+                } else {
+                    menuOpen = true
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(L(recentPhotosOpen ? "close" : "attach_add"))
+            .accessibilityIdentifier("composer.attach")
+            .accessibilityActions {
+                Button(L("attach_source_photos")) {
+                    guard enabled else { return }
+                    onToggleRecentPhotos()
+                }
+            }
+            .nfPopover(
+                isPresented: $menuOpen,
+                width: 296,
+                adaptCompactToSheet: false,
+                contentInsets: EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10),
+                onDismiss: {
+                    if let action = pendingAfterDismiss {
+                        pendingAfterDismiss = nil
+                        action()
+                    }
+                }
+            ) {
+                ChatAttachPopoverContent(
+                    onPickSource: { source in
+                        scheduleAfterDismiss {
+                            onWillPresent()
+                            onPickSource(source)
+                        }
+                    },
+                    onAttachPages: {
+                        scheduleAfterDismiss {
+                            onWillPresent()
+                            onAttachPages()
+                        }
+                    },
+                    onToggleImageMode: {
+                        Haptics.selection()
+                        app.chat.setImageMode(!app.chat.state.imageMode)
+                        menuOpen = false
+                    },
+                    onCreatePage: { sessionId in
+                        scheduleAfterDismiss {
+                            onWillPresent()
+                            router.createPageSessionId = sessionId
+                        }
+                    },
+                    onGenerateSlides: { sessionId in
+                        scheduleAfterDismiss {
+                            onWillPresent()
+                            router.openSlidesWizard(.chat(sessionId: sessionId))
+                        }
+                    }
+                )
+            }
+            .onChange(of: enabled) { _, nowEnabled in
+                if !nowEnabled { menuOpen = false }
+            }
+            .onChange(of: ScreenshotHooks.dismissTick) { _, _ in
+                menuOpen = false
+            }
+    }
+
+    private func scheduleAfterDismiss(_ action: @escaping () -> Void) {
+        pendingAfterDismiss = action
+        menuOpen = false
+    }
+}
+
+/// 点按「＋」展开的原生液态玻璃弹出菜单：顶部一键直达照片 / 相机 / 文件，下方为页面、图片生成与聊天整理操作。
+@MainActor
+private struct ChatAttachPopoverContent: View {
+    let onPickSource: (ChatAttachmentPickerSource) -> Void
+    let onAttachPages: () -> Void
+    let onToggleImageMode: () -> Void
+    let onCreatePage: (String) -> Void
+    let onGenerateSlides: (String) -> Void
+
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.nfChromePath) private var chromePath
 
     var body: some View {
         let state = app.chat.state
-        let chat = app.chat
-        let router = self.router
         let imageMode = state.imageMode
         // 「整理成笔记」「生成幻灯片」：有消息的已保存聊天才有（读历史中 / 失败时也算有，和 Android 的 isEmptyChat 一样）。
         let isEmptyChat = state.messages.isEmpty && !state.messagesLoading && !state.messagesFailed
         let sessionId = isEmptyChat ? nil : state.activeSessionId
         let createPageEnabled = !state.sending && state.upload == nil
-        NFIconMenu(
-            Lucide.plus,
-            label: L("attach_add"),
-            iconSize: 18,
-            strokeWidth: 1.8,
-            disabledColor: Sm.muted
-        ) {
-            NFMenuSection {
-                NFMenuItem(L("attach_files"), icon: Lucide.paperclip, action: present(onPickFiles))
-                NFMenuItem(L("attach_pages"), subtitle: L("attach_pages_desc"), icon: Lucide.fileText, action: present(onAttachPages))
-                NFMenuItem(
-                    L("create_image"),
-                    subtitle: L(imageMode ? "create_image_on" : "create_image_desc"),
-                    icon: Lucide.imagePlus,
-                    isOn: imageMode
-                ) {
-                    chat.setImageMode(!chat.state.imageMode)
+        let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
+
+        VStack(alignment: .leading, spacing: 6) {
+            // 顶部快捷瓷砖行（对齐 ChatGPT / Claude / Gemini iOS）：一键直达照片图库、拍照、选取文件。
+            HStack(spacing: 6) {
+                quickTile(icon: Lucide.image, title: L("attach_source_photos")) {
+                    onPickSource(.photos)
+                }
+                if hasCamera {
+                    quickTile(icon: Lucide.camera, title: L("attach_source_camera")) {
+                        onPickSource(.camera)
+                    }
+                }
+                quickTile(icon: Lucide.paperclip, title: L("attach_source_files")) {
+                    onPickSource(.files)
                 }
             }
+
+            NFDivider()
+                .padding(.vertical, 2)
+
+            actionRow(
+                icon: Lucide.fileText,
+                title: L("attach_pages"),
+                subtitle: L("attach_pages_desc"),
+                action: onAttachPages
+            )
+
+            actionRow(
+                icon: Lucide.imagePlus,
+                title: L("create_image"),
+                subtitle: L(imageMode ? "create_image_on" : "create_image_desc"),
+                checked: imageMode,
+                action: onToggleImageMode
+            )
+
             if let sessionId {
-                NFMenuSection {
-                    NFMenuItem(
-                        L("create_page"),
-                        subtitle: L("create_page_title"),
-                        icon: Lucide.filePlus,
-                        isEnabled: createPageEnabled,
-                        action: present { router.createPageSessionId = sessionId }
-                    )
-                    NFMenuItem(
-                        L("slides_generate"),
-                        subtitle: L("slides_generate_from_chat"),
-                        icon: Lucide.presentation,
-                        isEnabled: createPageEnabled,
-                        action: present { router.openSlidesWizard(.chat(sessionId: sessionId)) }
-                    )
+                NFDivider()
+                    .padding(.vertical, 2)
+
+                actionRow(
+                    icon: Lucide.filePlus,
+                    title: L("create_page"),
+                    subtitle: L("create_page_title"),
+                    enabled: createPageEnabled
+                ) {
+                    onCreatePage(sessionId)
+                }
+
+                actionRow(
+                    icon: Lucide.presentation,
+                    title: L("slides_generate"),
+                    subtitle: L("slides_generate_from_chat"),
+                    enabled: createPageEnabled
+                ) {
+                    onGenerateSlides(sessionId)
                 }
             }
         }
-        .disabled(!enabled)
     }
 
-    private func present(_ action: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
-        let onWillPresent = self.onWillPresent
-        return {
-            onWillPresent()
+    private func quickTile(icon: [String], title: String, action: @escaping () -> Void) -> some View {
+        let tileBg: Color = chromePath == .native ? Color.primary.opacity(0.06) : Sm.hover
+        return Button {
+            Haptics.light()
             action()
+        } label: {
+            VStack(spacing: 6) {
+                LucideIcon(icon, size: 20, strokeWidth: 1.85, color: Sm.ink)
+                Text(title)
+                    .font(.nf(11.5, weight: 550))
+                    .foregroundStyle(Sm.text)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.82)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 10)
         }
+        .buttonStyle(.pressable(background: tileBg, pressedBackground: Sm.active, cornerRadius: 14, scale: 0.97))
+    }
+
+    private func actionRow(
+        icon: [String],
+        title: String,
+        subtitle: String?,
+        checked: Bool = false,
+        enabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        let rowBg: Color = checked
+            ? (chromePath == .native ? Color.primary.opacity(0.065) : Sm.hover)
+            : .clear
+        return Button {
+            Haptics.light()
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                LucideIcon(icon, size: 18, strokeWidth: 1.85, color: enabled ? (checked ? Sm.blue : Sm.ink) : Sm.faint)
+                    .frame(width: 24, height: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.nf(14.5, weight: 550))
+                        .foregroundStyle(enabled ? Sm.ink : Sm.faint)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.nf(12))
+                            .foregroundStyle(enabled ? Sm.muted : Sm.faint)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 4)
+                if checked {
+                    LucideIcon(Lucide.check, size: 16, strokeWidth: 2.2, color: Sm.blue)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.pressable(background: rowBg, pressedBackground: Sm.hover, cornerRadius: 12, scale: 0.98))
+        .disabled(!enabled)
     }
 }

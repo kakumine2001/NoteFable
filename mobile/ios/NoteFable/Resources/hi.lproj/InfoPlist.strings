@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "अपने संदेशों में अटैच करने या अपने पेजों में जोड़ने के लिए फ़ोटो या वीडियो लें।";
 "NSMicrophoneUsageDescription" = "अपने पेजों में जोड़े जाने वाले वीडियो की आवाज़ रिकॉर्ड करें।";
 "NSPhotoLibraryAddUsageDescription" = "बनाई गई इमेज को अपनी फ़ोटो लाइब्रेरी में सेव करें।";
+"NSPhotoLibraryUsageDescription" = "संदेशों में तुरंत अटैच करने के लिए आपकी हाल की फ़ोटो दिखाता है।";

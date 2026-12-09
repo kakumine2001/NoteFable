@@ -196,9 +196,31 @@ export const ChatMessage = memo(function ChatMessage({
     ? modelOptions.find((option) => option.id === message.model)?.label
     : undefined;
 
+  const userImages =
+    message.role === "USER"
+      ? (message.attachments ?? []).filter(
+          (attachment) => isImageMimeType(attachment.mimeType) && Boolean(attachment.previewUrl ?? attachment.dataUrl),
+        )
+      : [];
+  const userFiles =
+    message.role === "USER"
+      ? (message.attachments ?? []).filter((attachment) => !isImageMimeType(attachment.mimeType))
+      : [];
+  const assistantFiles =
+    message.role === "ASSISTANT" ? (message.attachments ?? []) : [];
+  const userImageLayoutClass =
+    userImages.length === 1
+      ? "is-single"
+      : userImages.length === 2
+        ? "is-pair"
+        : "is-grid";
+
   return (
-    <article className="notion-turn motion-page-enter" data-message-id={message.id}>
-      <div className="w-full min-w-0">
+    <article
+      className={message.role === "USER" ? "notion-turn is-user motion-page-enter" : "notion-turn motion-page-enter"}
+      data-message-id={message.id}
+    >
+      <div className={message.role === "USER" ? "user-turn-column w-full min-w-0" : "w-full min-w-0"}>
         {/* 自分の発言にはラベルを付けない。回答の上は製品名を繰り返さず、選んだ AI キャラクターと必要なモデル名だけを出す。 */}
         {message.role === "ASSISTANT" && (
           <div className="notion-role-label is-assistant">
@@ -271,68 +293,95 @@ export const ChatMessage = memo(function ChatMessage({
             )}
             {proposals.map((proposal) => <PageProposal key={proposal.id} proposal={proposal} />)}
           </div>
-        ) : editing && actions ? (
-          <div className="notion-user-block">
-            <UserMessageEditor initial={editDraft ?? message.content}
-              onCancel={() => { setEditing(false); if (editDraft !== undefined) actions.dismissEditDraft(); }}
-              onSubmit={(text) => { setEditing(false); actions.edit(message.id, text); }} />
-          </div>
         ) : (
-          <div className="notion-user-block">
-            {!!message.attachments?.some((attachment) =>
-              isImageMimeType(attachment.mimeType),
-            ) && (
-              // ユーザーが添付した画像は、本文吹き出しの上にサムネイルとして並べる。
-              <div className="mb-3 flex flex-wrap gap-2">
-                {message.attachments
-                  .filter((attachment) => isImageMimeType(attachment.mimeType))
-                  .map((attachment) => {
-                    // 送信直後は previewUrl、履歴取得後はサーバーの dataUrl を使う。
-                    const imageUrl = attachment.previewUrl ?? attachment.dataUrl;
-
-                    return imageUrl ? (
-                      <button
-                        key={attachment.id}
-                        type="button"
-                        className="user-image-thumb-trigger"
-                        aria-label={t("Open image")}
-                        title={attachment.filename}
-                        onClick={(event) =>
-                          setViewerState({
-                            image: {
-                              id: attachment.id,
-                              src: imageUrl,
-                              alt: attachment.filename || t("Image"),
-                              mimeType: attachment.mimeType,
-                              downloadName: attachment.filename || `notefable-${attachment.id}.png`,
-                            },
-                            opener: event.currentTarget,
-                          })
-                        }
-                      >
-                        <Image
-                          src={imageUrl}
-                          alt={attachment.filename}
-                          width={144}
-                          height={144}
-                          unoptimized
-                          className="h-32 w-32 rounded object-cover"
-                        />
-                      </button>
-                    ) : null;
-                  })}
+          <>
+            {userImages.length > 0 && (
+              // 添付画像は本文吹き出しの外に独立して並べ、テキスト吹き出しと分離する（ChatGPT / Gemini / Claude と同型）。
+              <div className={`user-image-attachments ${userImageLayoutClass}`}>
+                {userImages.map((attachment) => {
+                  // 送信直後は previewUrl、履歴取得後はサーバーの dataUrl を使う。
+                  const imageUrl = attachment.previewUrl ?? attachment.dataUrl!;
+                  return (
+                    <button
+                      key={attachment.id}
+                      type="button"
+                      className={`user-image-thumb-trigger ${userImageLayoutClass}`}
+                      aria-label={t("Open image")}
+                      title={attachment.filename}
+                      onClick={(event) =>
+                        setViewerState({
+                          image: {
+                            id: attachment.id,
+                            src: imageUrl,
+                            alt: attachment.filename || t("Image"),
+                            mimeType: attachment.mimeType,
+                            downloadName: attachment.filename || `notefable-${attachment.id}.png`,
+                          },
+                          opener: event.currentTarget,
+                        })
+                      }
+                    >
+                      <Image
+                        src={imageUrl}
+                        alt={attachment.filename}
+                        width={560}
+                        height={560}
+                        unoptimized
+                        className={`user-image-thumb ${userImageLayoutClass}`}
+                      />
+                    </button>
+                  );
+                })}
               </div>
             )}
-            {message.content && (
-              <div className="text-[15px] leading-7 text-[var(--notion-text)]">
-                {userQuote.quote && (
-                  // 回答から引用して聞いた発言は、先頭の引用を本文と分けて灰色で出す（省略せず全文）。
-                  <div className="chat-quote is-sent mb-2"><span className="chat-quote-text">{userQuote.quote}</span></div>
-                )}
-                <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{userQuote.body}</div>
+            {userFiles.length > 0 && (
+              <div className="user-file-attachments">
+                {userFiles.map((attachment) => (
+                  <SentFileCard
+                    key={attachment.id}
+                    filename={attachment.filename}
+                    mimeType={attachment.mimeType}
+                    size={attachment.size}
+                  />
+                ))}
               </div>
             )}
-          </div>
+            {!!message.pages?.length && (
+              // 発言に添付したノート。押すとそのノートを開く（ゴミ箱に入ったノートはサーバーが返さない）。
+              // 文字の大きさは ul に付ける（globals.css の button { font: inherit } がレイヤー外で、button の text-xs より強いため）。
+              <ul className="user-page-attachments text-xs" aria-label={t("Attached pages")}>
+                {message.pages.map((page) => (
+                  <li key={page.id} className="min-w-0 max-w-full">
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: page.id } }))}
+                      className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[var(--notion-border)] bg-[var(--notion-sidebar)] px-2.5 py-1 text-[var(--notion-muted)] hover:bg-[var(--notion-hover)]"
+                    >
+                      {page.icon ? <span aria-hidden="true"><NoteIcon icon={page.icon} /></span> : <PageKindIcon kind={page.kind} size={12} aria-hidden="true" />}
+                      <span className="truncate">{page.title || t("Untitled")}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {editing && actions ? (
+              <div className="notion-user-block is-editing">
+                <UserMessageEditor initial={editDraft ?? message.content}
+                  onCancel={() => { setEditing(false); if (editDraft !== undefined) actions.dismissEditDraft(); }}
+                  onSubmit={(text) => { setEditing(false); actions.edit(message.id, text); }} />
+              </div>
+            ) : message.content ? (
+              <div className="notion-user-block">
+                <div className="text-[15px] leading-7 text-[var(--notion-text)]">
+                  {userQuote.quote && (
+                    // 回答から引用して聞いた発言は、先頭の引用を本文と分けて灰色で出す（省略せず全文）。
+                    <div className="chat-quote is-sent mb-2"><span className="chat-quote-text">{userQuote.quote}</span></div>
+                  )}
+                  <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{userQuote.body}</div>
+                </div>
+              </div>
+            ) : null}
+          </>
         )}
         {shouldShowAnswerActions && sessionId && (
           <AnswerActions messageId={message.id} content={message.content} sessionId={sessionId} conversationTitle={conversationTitle}
@@ -346,44 +395,18 @@ export const ChatMessage = memo(function ChatMessage({
           <div className="answer-actions"><VersionNav versions={message.versions} onShow={actions.showVersion} /></div>
         )}
         {shouldShowReportOnly && <ReportAnswerButton messageId={message.id} />}
-        {!!message.attachments?.some(
-          (attachment) =>
-            message.role === "ASSISTANT" || !isImageMimeType(attachment.mimeType),
-        ) && (
-          // 画像以外のユーザー添付と、アシスタント側の通常添付は統一ファイルカードとして表示する。
+        {assistantFiles.length > 0 && (
+          // アシスタント側の通常添付は統一ファイルカードとして表示する。
           <div className="mt-3 flex flex-wrap gap-2">
-            {message.attachments
-              .filter(
-                (attachment) =>
-                  message.role === "ASSISTANT" || !isImageMimeType(attachment.mimeType),
-              )
-              .map((attachment) => (
-                <SentFileCard
-                  key={attachment.id}
-                  filename={attachment.filename}
-                  mimeType={attachment.mimeType}
-                  size={attachment.size}
-                />
-              ))}
-          </div>
-        )}
-        {message.role === "USER" && !!message.pages?.length && (
-          // 発言に添付したノート。押すとそのノートを開く（ゴミ箱に入ったノートはサーバーが返さない）。
-          // 文字の大きさは ul に付ける（globals.css の button { font: inherit } がレイヤー外で、button の text-xs より強いため）。
-          <ul className="mt-2 flex flex-wrap gap-1.5 text-xs" aria-label={t("Attached pages")}>
-            {message.pages.map((page) => (
-              <li key={page.id} className="min-w-0 max-w-full">
-                <button
-                  type="button"
-                  onClick={() => window.dispatchEvent(new CustomEvent("notefable:open-note", { detail: { id: page.id } }))}
-                  className="inline-flex max-w-full items-center gap-1 rounded border border-[var(--notion-border)] bg-[var(--notion-sidebar)] px-2 py-1 text-[var(--notion-muted)] hover:bg-[var(--notion-hover)]"
-                >
-                  {page.icon ? <span aria-hidden="true"><NoteIcon icon={page.icon} /></span> : <PageKindIcon kind={page.kind} size={12} aria-hidden="true" />}
-                  <span className="truncate">{page.title || t("Untitled")}</span>
-                </button>
-              </li>
+            {assistantFiles.map((attachment) => (
+              <SentFileCard
+                key={attachment.id}
+                filename={attachment.filename}
+                mimeType={attachment.mimeType}
+                size={attachment.size}
+              />
             ))}
-          </ul>
+          </div>
         )}
         {message.role === "USER" && actions && !editing && isSavedMessageId(message.id) && (
           <UserTurnActions content={message.content} versions={message.versions} canEdit={canEdit}

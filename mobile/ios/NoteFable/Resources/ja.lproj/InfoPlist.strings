@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "メッセージに添付したりページに追加したりする写真や動画を撮影します。";
 "NSMicrophoneUsageDescription" = "ページに追加する動画の音声を録音します。";
 "NSPhotoLibraryAddUsageDescription" = "生成した画像を写真ライブラリに保存します。";
+"NSPhotoLibraryUsageDescription" = "メッセージにすばやく添付できるよう、最近の写真を表示します。";

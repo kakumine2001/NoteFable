@@ -3,3 +3,4 @@
 "NSCameraUsageDescription" = "Tire fotos ou grave vídeos para anexar às suas mensagens ou adicionar às suas páginas.";
 "NSMicrophoneUsageDescription" = "Grave o som dos vídeos que você adicionar às suas páginas.";
 "NSPhotoLibraryAddUsageDescription" = "Salve imagens geradas na sua fototeca.";
+"NSPhotoLibraryUsageDescription" = "Mostra suas fotos recentes para anexá-las rapidamente às mensagens.";

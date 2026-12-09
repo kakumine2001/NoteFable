@@ -1855,11 +1855,48 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .notion-role-label.is-assistant svg { flex: none; color: var(--nf-ink); }
 .notion-role-model { font-size: 0.8125rem; font-weight: 500; }
 
-/* 自分の発言。枠線なしの淡い面にして、回答本文（白地）と区別する。 */
+/* 自分の発言。末尾寄せのコンパクトな吹き出しにし、画像・ファイル・ページは独立して上に並べる。 */
+.user-turn-column {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
 .notion-user-block {
-  border-radius: 0.875rem;
+  width: fit-content;
+  max-width: min(82%, 35rem);
+  border-radius: 1.25rem;
   background: var(--nf-user-bubble);
+  padding: 0.625rem 1rem;
+  text-align: start;
+}
+
+.notion-user-block.is-editing {
+  width: 100%;
+  max-width: 100%;
+  border-radius: 1.125rem;
   padding: 0.75rem 1rem;
+}
+
+.user-image-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.375rem;
+  max-width: min(86%, 35rem);
+}
+
+.user-file-attachments,
+.user-page-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.375rem;
+  max-width: min(88%, 35rem);
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 .notion-composer-wrap {
@@ -3298,13 +3335,98 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 
 .user-image-thumb-trigger {
+  position: relative;
   display: block;
+  overflow: hidden;
   padding: 0;
   border: 0;
-  border-radius: 0.25rem;
-  background: transparent;
+  border-radius: 1rem;
+  background: #fcfcfc;
   cursor: pointer;
   line-height: 0;
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 140ms ease;
+}
+
+.user-image-thumb-trigger::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  pointer-events: none;
+}
+
+:root[data-theme="dark"] .user-image-thumb-trigger {
+  background: #202020;
+}
+
+:root[data-theme="dark"] .user-image-thumb-trigger::after {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.user-image-thumb-trigger.is-single {
+  border-radius: 1.125rem;
+  max-width: min(17.5rem, 100%);
+}
+
+.user-image-thumb-trigger.is-pair {
+  border-radius: 1rem;
+}
+
+.user-image-thumb-trigger.is-grid {
+  border-radius: 0.875rem;
+}
+
+.user-image-thumb {
+  display: block;
+  object-fit: cover;
+}
+
+.user-image-thumb.is-single {
+  width: auto;
+  height: auto;
+  min-width: 7.5rem;
+  min-height: 7.5rem;
+  max-width: min(17.5rem, 100%);
+  max-height: 17.5rem;
+}
+
+.user-image-thumb.is-pair {
+  width: 8.5rem;
+  height: 8.5rem;
+}
+
+.user-image-thumb.is-grid {
+  width: 6.5rem;
+  height: 6.5rem;
+}
+
+@media (max-width: 639px) {
+  .user-image-thumb-trigger.is-single,
+  .user-image-thumb.is-single {
+    max-width: min(15rem, 100%);
+    max-height: 16.5rem;
+  }
+
+  .user-image-thumb.is-pair {
+    width: 7.75rem;
+    height: 7.75rem;
+  }
+
+  .user-image-thumb.is-grid {
+    width: 6rem;
+    height: 6rem;
+  }
+}
+
+@media (hover: hover) {
+  .user-image-thumb-trigger:hover {
+    opacity: 0.94;
+  }
+}
+
+.user-image-thumb-trigger:active {
+  transform: scale(0.985);
 }
 
 .user-image-thumb-trigger:focus-visible {
