@@ -43,3 +43,30 @@ describe("AssistantMarkdown images", () => {
     expect(html).toContain('<a href="https://example.com" target="_blank" rel="noreferrer"><span>chart</span></a>');
   });
 });
+
+describe("AssistantMarkdown blocks", () => {
+  // 定義が 1 つでもあると、回答は 1 つのブロックとして描かれる（markdown-blocks.ts）。使われない定義は何も描かないので、
+  // 同じ回答を「ブロックに分けて描いたもの」と「全体を一度に描いたもの」で比べられる。
+  const wholeRender = (content: string) =>
+    renderToStaticMarkup(<AssistantMarkdown content={`${content}\n\n[zz-unused]: https://example.com`} math={false} />);
+  const strip = (html: string) => html.replace(/<link rel="preload"[^>]*\/>/g, "");
+
+  it("renders split answers exactly like the whole answer, including code blocks, mentions and images", () => {
+    const content = [
+      "# Title",
+      "Intro with a [@Page](page:abc123) mention and `inline` code.",
+      "```python\ndef f():\n\n    return 1\n```",
+      "- one\n- two\n\n- three",
+      "![chart](/api/attachments/a1/image)",
+      "| a | b |\n|---|---|\n| 1 | 2 |",
+      "> quoted\n> text",
+      "Last paragraph.",
+    ].join("\n\n");
+    expect(strip(renderToStaticMarkup(<AssistantMarkdown content={content} math={false} />))).toBe(strip(wholeRender(content)));
+  });
+
+  it("puts the blocks directly in the container without wrappers", () => {
+    const html = renderToStaticMarkup(<div className="markdown-body"><AssistantMarkdown content={"First.\n\nSecond."} math={false} /></div>);
+    expect(html).toBe('<div class="markdown-body"><p>First.</p>\n<p>Second.</p></div>');
+  });
+});

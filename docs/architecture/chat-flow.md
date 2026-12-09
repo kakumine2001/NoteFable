@@ -85,6 +85,10 @@ POST /api/chat
 - Enter 发送、Shift+Enter 换行。触摸为主的设备（`(hover: none) and (pointer: coarse)`）没有 Shift+Enter，所以 Enter 换行，用发送按钮发送；外接键盘可用 Ctrl/Cmd+Enter 发送。IME 确定用的 Enter 不发送。
 - 发送后滚到最下面，回答流式到达期间跟随最下面（`followBottomRef`）。用户向上滚（滚轮向上、手指拖动，或离底部超过 48px）就停止跟随，回到底部后恢复。从搜索结果跳到某条消息时不跟随。
 - 流式正文按帧合并后再交给界面（`readChatEventStream`，`/app` 和页面 AI 面板共用）：距上次交出不到 32ms（`STREAM_FLUSH_INTERVAL_MS`）时先攒着，到时在下一帧（`requestAnimationFrame`）把这段时间的正文增量和途中经过一次交出，Markdown 不必每个增量都重画。标签页在后台、没有 `requestAnimationFrame`（Node 测试）或这一帧迟迟不来时由定时器交出（最多再等 120ms）。流正常结束、出错或被停止（中止）时，剩下的立即交出，不丢最后一段。思考时长按这一批里第一段正文**到达**的时刻算，不是交出的时刻。提案的自动应用照旧在事件到达时立即同步。Android / iOS 原本就按 40ms 合并（`flushIntervalMs`）。
+- 交出的正文增量不写进页面的 `messages`（state），而是放进 `src/lib/chat-stream-store.ts` 的外部容器（按“会话键 + 消息 ID”存正文、途中经过、思考时长）。只有正在生成的那一条 `ChatMessage`（`live`）用 `useSyncExternalStore` 订阅并重画，并在画出前让会话跟随最下面（`onLiveRender`）；侧栏、其他消息、输入栏每帧都不重画。AI 角色的“思考中 → 回答中”只在第一次有输出时让页面重画一次。新聊天拿到会话 ID 时，容器随 `migrateCachedMessages` 一起迁移；切到别的会话时后台继续写入容器，切回来时那条回答直接读到。回答结束（完成、失败、停止）时，`streamChatInto` 先把容器里的内容写回 `sessionMessagesRef` / `messages`（显示中的会话用 `flushSync` 当场画出），再从容器删除，所以不会少一帧或丢字；之后的完成事件换 ID、接失败文字、停止后的整理都读写回后的消息。等待秒数由这条消息自己计时（`thinkingStartedAt`），页面不再每 250ms 重画。页面 AI 面板（`page-assistant.tsx`）用同样的容器。
+- 回答的 Markdown 按块渲染：`src/lib/markdown-blocks.ts` 只在顶层空行之后切块，不切进代码块、`$$` 公式、表格、引用、列表和链接定义；有引用式链接定义或脚注时整段算一块。`assistant-markdown.tsx` 每块一个 memo 的 `ReactMarkdown`，流式时只有最后一块（正在增长的）重新解析。块与块之间放一个换行文字节点，画出的 DOM 与整段一次渲染完全相同（单元测试逐一对照，含随机文档与每个流式前缀）。
+- 输入框的文字和焦点放在 `src/lib/composer-text-store.ts` 的外部容器里（不是页面的 state）。打字时只有输入框（`src/components/composer-input.tsx` 的 `ComposerTextarea`）重画；发送按钮、空对话首页的角色和起手提示经 `ComposerDraft` 只在“有没有正文 / 有没有焦点”变化时重画。会话列表、页面侧栏、工作区和消息列表打字时都不重画。下稿保存与恢复、被拒下稿恢复、分享接收都直接读写这个容器。
+- 已完成的消息没有加 `content-visibility: auto`：屏幕外的消息会跳过布局、高度变成估计值，跟随最下面、打开会话时固定到最下面、搜索跳转（`revealChatMessage` 用 `scrollIntoView` 定位）和回答操作菜单（按按钮的 `getBoundingClientRect` 定位）都会算错位置，估计高度还会让滚动条跳动。收益不抵风险，不使用。
 - 请求中途失败时，已经收到的回答正文保留，失败文字接在后面（`failure` 的 `offset` 指向失败文字的开头）。
 
 ## 停止、编辑、重新生成与分支

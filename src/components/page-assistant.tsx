@@ -1,13 +1,15 @@
 "use client";
 
 import { ArrowUp, History, Image as ImageIcon, SquarePen, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type UIEvent } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type PointerEvent, type UIEvent } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
 import { AttachPageDialog } from "@/components/attach-page-dialog";
 import { AttachMenu } from "@/components/attach-sheet";
 import { ChatMessage } from "@/components/chat-message";
+import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
+import { appendLiveReply, createChatStreamStore, liveReplyHasOutput, liveReplyOf, withLiveReply } from "@/lib/chat-stream-store";
 import { FileTypeBadge } from "@/components/file-attachment";
 import { getFileBadgeInfo } from "@/lib/file-badge";
 import { ModelSelect } from "@/components/model-controls";
@@ -176,6 +178,9 @@ export function restoreNoteChatMessages(messages: Message[], t: (key: string) =>
 }
 
 // 固定配置（position: fixed）の基準になる画面の大きさ。window.innerWidth と違い、スクロールバーの幅を含まない。rem は 1rem の px（ボタンとパネルの大きさは CSS で rem 指定なので、ブラウザーの文字サイズ設定に合わせる）。
+// パネルの会話は 1 つずつなので、入れ物の会話のキーは固定でよい。
+const PANEL_STREAM_KEY = "panel";
+
 const viewportSize = () => ({ width: document.documentElement.clientWidth, height: document.documentElement.clientHeight, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16 });
 
 export function hasAssistantMessageOutput(message: Message | undefined): boolean {
@@ -192,6 +197,8 @@ export function hasAssistantMessageOutput(message: Message | undefined): boolean
 export function deriveNoteAssistantCharacterStates(input: {
   messages: readonly Message[];
   activeTurnAssistantId: string | null;
+  // 生成中の回答が、入れ物（chat-stream-store.ts）の中で何か出し始めたか（messages にはまだ無い）。
+  liveOutput?: boolean;
   busy: boolean;
   streaming: boolean;
   outcome: "completed" | "error" | null;
@@ -201,7 +208,7 @@ export function deriveNoteAssistantCharacterStates(input: {
   const currentTurnAssistant = input.activeTurnAssistantId
     ? input.messages.find((message) => message.id === input.activeTurnAssistantId)
     : undefined;
-  const hasTurnOutput = hasAssistantMessageOutput(currentTurnAssistant);
+  const hasTurnOutput = Boolean(input.liveOutput) || hasAssistantMessageOutput(currentTurnAssistant);
   return {
     hasTurnOutput,
     noteCharacterState: deriveTurnCharacterState({
@@ -451,6 +458,32 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const stick = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  // 生成中の回答の届いた分（chat-stream-store.ts）。届くたびにパネル全体を描き直さないよう、state の外に置く。
+  // 描き直すのは生成中の 1 件の発言だけ。終わったら発言の一覧へ移す（commitLiveReply）。
+  const [chatStream] = useState<ChatStreamContextValue>(() => ({
+    store: createChatStreamStore(),
+    onLiveRender: () => {
+      const list = listRef.current;
+      if (list && stick.current) list.scrollTop = list.scrollHeight;
+    },
+  }));
+  // 生成中の回答が何か出し始めたか。届くたびではなく、出し始めたときに 1 回だけ描き直す（AI キャラクターの「考え中」→「返答中」）。
+  const liveReplyId = streaming ? activeTurnAssistantId : null;
+  const subscribeLiveOutput = useCallback(
+    (listener: () => void) => (liveReplyId ? chatStream.store.subscribe(liveReplyId, listener) : () => {}),
+    [chatStream, liveReplyId],
+  );
+  const liveReplyStarted = useSyncExternalStore(
+    subscribeLiveOutput,
+    () => (liveReplyId ? liveReplyHasOutput(chatStream.store.find(liveReplyId)) : false),
+    () => false,
+  );
+  // 回答の本文が届き始めたか。届いた後は待機の秒数を出さない（考えていた時間を出す）ので、秒数の更新を止める。
+  const liveReplyWriting = useSyncExternalStore(
+    subscribeLiveOutput,
+    () => (liveReplyId ? Boolean(chatStream.store.find(liveReplyId)?.content) : false),
+    () => false,
+  );
   const phone = useMediaQuery("(max-width: 639px)");
   const close = () => setOpen(false);
 
@@ -618,11 +651,11 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   }, [noteId, hidden]);
 
   useEffect(() => {
-    if (!streaming) return;
+    if (!streaming || liveReplyWriting) return;
     const started = Date.now();
     const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500);
     return () => window.clearInterval(timer);
-  }, [streaming]);
+  }, [streaming, liveReplyWriting]);
 
   async function loadChats() {
     const patchMark = chatsPatchRef.current;
@@ -965,13 +998,9 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
             setAttachedPages((list) => list.filter((page) => !sentPages.includes(page)));
           }
         },
-        (chunk, activity, elapsedMs) => setMessages((current) => current.map((message) => message.id !== assistantId ? message : {
-          ...message,
-          content: message.content + chunk,
-          activity: activity.length ? activity.reduce(applyActivityEvent, message.activity ?? []) : message.activity,
-          thinkingMs: message.thinkingMs ?? (chunk ? elapsedMs : undefined),
-        })),
-      );
+        (chunk, activity, elapsedMs) => chatStream.store.update(PANEL_STREAM_KEY, assistantId, (current) =>
+          appendLiveReply(current ?? liveReplyOf(undefined), chunk, activity, elapsedMs)),
+      ).finally(() => commitLiveReply(assistantId));
       flashOutcome(streamFailed ? "error" : "completed");
       if (done && !streamFailed && done.sessionId === savedId) {
         turnDone = done;
@@ -1046,6 +1075,15 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     }
   }
 
+  // 生成中の回答の届いた分を発言の一覧へ移し、画面に反映し終えてから入れ物から消す（先に消すと 1 フレームだけ消えて見える）。
+  // 終わり方（完了・失敗・停止）を問わず、続きの処理（保存済みの ID への置き換え・失敗の文）の前に呼ぶ。
+  function commitLiveReply(assistantId: string) {
+    const live = chatStream.store.get(PANEL_STREAM_KEY, assistantId);
+    if (!live) return;
+    flushSync(() => setMessages((current) => current.map((message) => (message.id === assistantId ? withLiveReply(message, live) : message))));
+    chatStream.store.remove(PANEL_STREAM_KEY, assistantId);
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     void send(input);
@@ -1063,6 +1101,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const { noteCharacterState, replyCharacterState } = deriveNoteAssistantCharacterStates({
     messages,
     activeTurnAssistantId,
+    liveOutput: liveReplyStarted,
     busy,
     streaming,
     outcome,
@@ -1125,10 +1164,11 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
                 aria-haspopup="dialog" onClick={() => openSlidesWizard({ entry: { type: "note", pageId: noteId, title: noteTitle }, model })}>{t("Generate slides")}</button>}
             </div>}
           </div>
-        ) : <ProposalHostContext.Provider value={proposalHost}>{messages.map((message) => (
+        ) : <ProposalHostContext.Provider value={proposalHost}><ChatStreamContext.Provider value={chatStream}>{messages.map((message) => (
           <ChatMessage key={message.renderKey ?? message.id} message={message} isStreaming={streaming && message.id === activeTurnAssistantId} thinkingSeconds={seconds}
+            live={streaming && message.id === activeTurnAssistantId}
             characterState={message.id === activeTurnAssistantId ? replyCharacterState : undefined} characterSize={24} />
-        ))}</ProposalHostContext.Provider>}
+        ))}</ChatStreamContext.Provider></ProposalHostContext.Provider>}
       </div>
       )}
 
