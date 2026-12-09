@@ -20,6 +20,7 @@ import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraft
 import "@/components/note-assistant.css";
 import { applyActivityEvent, type ActivityEvent } from "@/lib/chat-activity";
 import { readChatEventStream } from "@/lib/chat-stream";
+import { reconcileTurnIds, upsertChatRowWithDone, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { deriveTurnCharacterState } from "@/lib/characters";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
@@ -219,12 +220,13 @@ export function deriveNoteAssistantCharacterStates(input: {
   };
 }
 
-// /api/chat に送り、届いた本文の差分と途中経過を順に渡す。セッション ID はレスポンスヘッダーから受け取る。
+// /api/chat に送り、届いた本文の差分と途中経過を順に渡す（ほぼ 1 フレームに 1 回にまとめる）。セッション ID はレスポンスヘッダーから受け取る。
+// done は回答を保存できたときの完了イベント（保存済みの ID・題名・更新日時）。
 async function streamChat(
   body: FormData,
   onSession: (id: string) => void,
   onChunk: (chunk: string, activity: ActivityEvent[], elapsedMs: number) => void,
-): Promise<{ streamFailed: boolean }> {
+): Promise<{ streamFailed: boolean; done: ChatStreamDone | null }> {
   const startedAt = Date.now();
   const response = await fetch("/api/chat", { method: "POST", body });
   if (!response.ok || !response.body) {
@@ -314,6 +316,10 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const [messages, setMessages] = useState<Message[]>([]);
   // このノートで始めた会話の一覧（新しい順）と、いま開いている会話。会話はサーバーに保存され、Chats の一覧にも出る。
   const [chats, setChats] = useState<NoteChat[] | null>(null);
+  // 送信の終わり（非同期の続き）から今の一覧を読むための写し。setChats と一緒に更新する。
+  const chatsRef = useRef<NoteChat[] | null>(null);
+  // 完了イベントで一覧を直した回数。直す前に読み始めた一覧が後から届いても、直した一覧を古いもので戻さない。
+  const chatsPatchRef = useRef(0);
   const [chatId, setChatId] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyOpenedAt, setHistoryOpenedAt] = useState(0);
@@ -619,11 +625,14 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   }, [streaming]);
 
   async function loadChats() {
+    const patchMark = chatsPatchRef.current;
     try {
       const response = await fetch(`/api/sessions?noteId=${encodeURIComponent(noteId)}`, { cache: "no-store" });
       const data = response.ok ? await response.json().catch(() => null) : null;
       if (!data || !Array.isArray(data.sessions)) { setChatsFailed(true); return null; }
+      if (chatsPatchRef.current !== patchMark && chatsRef.current) return chatsRef.current;
       const list = (data.sessions as NoteChat[]).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
+      chatsRef.current = list;
       setChats(list);
       setChatsFailed(false);
       return list;
@@ -934,8 +943,10 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     // サーバーが発言を受け付けたか。受け付ける前に断られたら、添付は入力欄に残し、上げたファイルは片付ける。
     let accepted = false;
     let savedId = "";
+    // 回答を保存できたときの完了イベント。一覧（このパネルと Chats）を読み直さずに合わせる。
+    let turnDone: ChatStreamDone | null = null;
     try {
-      const { streamFailed } = await streamChat(
+      const { streamFailed, done } = await streamChat(
         body,
         (id) => {
           sessionId.current = id;
@@ -962,6 +973,12 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
         })),
       );
       flashOutcome(streamFailed ? "error" : "completed");
+      if (done && !streamFailed && done.sessionId === savedId) {
+        turnDone = done;
+        // 手元の発言と回答を保存済みの ID に替える（表示の key は仮の ID のまま。開き直したときと同じ操作が使える）。
+        setMessages((current) => reconcileTurnIds(current, { userId: userMessageId, assistantId }, done) ?? current);
+        setActiveTurnAssistantId((current) => (current === assistantId ? done.assistantMessageId : current));
+      }
     } catch (caught) {
       flashOutcome("error");
       const detail = caught instanceof Error ? caught.message : msg("Unknown error.");
@@ -1013,9 +1030,18 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
       if (continued) notePanelTurns.delete(continued);
       if (savedId) notePanelTurns.delete(savedId);
       // 会話ができた・進んだので、パネルの履歴と Chats の一覧を合わせる（題名は回答のあとに付く）。
+      // 完了イベントがあれば、その題名と更新日時で一覧を直し、読み直さない。
       if (accepted) {
-        void loadChats();
-        window.dispatchEvent(new CustomEvent(NOTE_CHAT_SAVED_EVENT, { detail: { id: savedId } }));
+        const done = turnDone;
+        const patched = done && chatsRef.current ? upsertChatRowWithDone(chatsRef.current, done) : null;
+        if (patched) {
+          chatsPatchRef.current += 1;
+          chatsRef.current = patched;
+          setChats(patched);
+        } else {
+          void loadChats();
+        }
+        window.dispatchEvent(new CustomEvent(NOTE_CHAT_SAVED_EVENT, { detail: { id: savedId, ...(done ? { done } : {}) } }));
       }
     }
   }

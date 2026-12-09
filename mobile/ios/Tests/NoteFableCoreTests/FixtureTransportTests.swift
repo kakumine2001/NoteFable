@@ -268,6 +268,8 @@ final class FixtureTransportTests: XCTestCase {
                     sawActivity = true
                 case .delta(let chunk):
                     text += chunk
+                case .done:
+                    break
                 }
             }
             streamFinished = true

@@ -90,3 +90,107 @@ describe("readChatEventStream", () => {
     expect(content).toBe("Hello world");
   });
 });
+
+describe("readChatEventStream coalescing and completion", () => {
+  // 手で流す時を決めるスケジューラー（テストでは flush を呼ぶまで流さない）。
+  function manualScheduler() {
+    const queued: (() => void)[] = [];
+    return {
+      schedule: (flush: () => void) => {
+        queued.push(flush);
+        return () => { const index = queued.indexOf(flush); if (index >= 0) queued.splice(index, 1); };
+      },
+      runAll: () => { for (const flush of queued.splice(0)) flush(); },
+      get pending() { return queued.length; },
+    };
+  }
+
+  function controlledStream() {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(c) { controller = c; } });
+    return {
+      stream,
+      push: (text: string) => controller.enqueue(encoder.encode(text)),
+      close: () => controller.close(),
+      error: (reason: unknown) => controller.error(reason),
+    };
+  }
+
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("merges many network chunks into one render per scheduled frame and records when text first arrived", async () => {
+    const scheduler = manualScheduler();
+    const source = controlledStream();
+    let clock = 1_000;
+    const batches: { chunk: string; activity: number; receivedAt: number }[] = [];
+    const reading = readChatEventStream(source.stream, (chunk, activity, receivedAt) => {
+      batches.push({ chunk, activity: activity.length, receivedAt });
+    }, { schedule: scheduler.schedule, now: () => clock });
+
+    source.push(`data: ${JSON.stringify({ activity: { type: "thinking", id: "r1", delta: "…" } })}\n\n`);
+    await tick();
+    clock = 1_250;
+    source.push(`data: "Hel"\n\n`);
+    await tick();
+    clock = 1_260;
+    source.push(`data: "lo"\n\ndata: " world"\n\n`);
+    await tick();
+    expect(batches).toEqual([]);
+    expect(scheduler.pending).toBe(1);
+
+    scheduler.runAll();
+    expect(batches).toEqual([{ chunk: "Hello world", activity: 1, receivedAt: 1_250 }]);
+
+    clock = 1_400;
+    source.push(`data: "!"\n\n`);
+    await tick();
+    source.close();
+    await reading;
+    // The tail is flushed right away when the stream ends, without waiting for another frame.
+    expect(batches.at(-1)).toEqual({ chunk: "!", activity: 0, receivedAt: 1_400 });
+    expect(scheduler.pending).toBe(0);
+  });
+
+  it("flushes the pending text before rethrowing when the read is aborted (stop fallback)", async () => {
+    const scheduler = manualScheduler();
+    const source = controlledStream();
+    let content = "";
+    const reading = readChatEventStream(source.stream, (chunk) => { content += chunk; }, { schedule: scheduler.schedule });
+    source.push(`data: "partial answer"\n\n`);
+    await tick();
+    expect(content).toBe("");
+    source.error(new DOMException("aborted", "AbortError"));
+    await expect(reading).rejects.toThrow("aborted");
+    expect(content).toBe("partial answer");
+    expect(scheduler.pending).toBe(0);
+  });
+
+  it("stops reading and rejects when rendering a scheduled batch throws", async () => {
+    const scheduler = manualScheduler();
+    const source = controlledStream();
+    const reading = readChatEventStream(source.stream, () => { throw new Error("render failed"); }, { schedule: scheduler.schedule });
+    source.push(`data: "Hel"\n\n`);
+    await tick();
+    expect(() => scheduler.runAll()).not.toThrow();
+    await expect(reading).rejects.toThrow("render failed");
+  });
+
+  it("returns the completion event and ignores it as text, while older streams without it return null", async () => {
+    const done = {
+      sessionId: "s1", userMessageId: "cuser000000000000000000", assistantMessageId: "cansw000000000000000000",
+      active: true, versions: false, attachments: false, proposals: 0, thinkingMs: 1200, updatedAt: "2026-12-09T00:00:00.000Z", title: "Plan",
+    };
+    let content = "";
+    const result = await readChatEventStream(sseStreamFrom([`data: "Hi"\n\ndata: ${JSON.stringify({ done })}\n\n`]), (chunk) => { content += chunk; });
+    expect(content).toBe("Hi");
+    expect(result).toEqual({ streamFailed: false, done });
+    expect(parseChatStreamLine(`data: ${JSON.stringify({ done })}`)).toBeNull();
+
+    const older = await readChatEventStream(sseStreamFrom([`data: "Hi"\n\n`]), () => {});
+    expect(older.done).toBeNull();
+    // An incomplete completion event is ignored rather than trusted.
+    const broken = await readChatEventStream(sseStreamFrom([`data: {"done":{"sessionId":"s1"}}\n\n`]), () => {});
+    expect(broken).toEqual({ streamFailed: false, done: null });
+  });
+});

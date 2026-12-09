@@ -51,6 +51,9 @@ final class ChatViewModel {
 
     /// 回答正常结束后用服务器版本对账的请求，按会话 ID 各一个。
     @ObservationIgnored private var reconcileJobs: [String: ChatJob] = [:]
+    /// 每个聊天最后一次在本机改标题（改名、完成事件）的序号。发送开始后改过名的聊天，完成事件不再写标题（网页 organizationSync）。
+    @ObservationIgnored private var titleEdits: [String: Int] = [:]
+    @ObservationIgnored private var titleEditSeq = 0
 
     private let iconSync: SessionIconSync
 
@@ -292,8 +295,21 @@ final class ChatViewModel {
 
     /// 服务端已保存的改动写进本地列表。进行中的刷新可能读到改动前的列表，所以让它重读一次。
     func patchSessions(_ transform: ([SessionSummary]) -> [SessionSummary]) {
-        update { $0.sessions = transform($0.sessions) }
+        let before = state.sessions
+        let next = transform(before)
+        markRenamed(before, next)
+        update { $0.sessions = next }
         if sessionsJob?.isActive == true { refreshSessions() }
+    }
+
+    private func markRenamed(_ before: [SessionSummary], _ after: [SessionSummary]) {
+        var titles: [String: String] = [:]
+        for row in before { titles[row.id] = row.title }
+        for row in after {
+            guard let old = titles[row.id], old != row.title else { continue }
+            titleEditSeq += 1
+            titleEdits[row.id] = titleEditSeq
+        }
     }
 
     /// 聊天已删除：从列表去掉；删的是正在看的聊天时回到新聊天（网页 deleteSession）。
@@ -972,6 +988,9 @@ final class ChatViewModel {
         var resync = false
         /// 编辑 / 重新生成开始前就已经保存在服务端的消息 ID：对账时不能把它们当成"新存下的回答"。
         var knownBefore: Set<String> = []
+        /// 服务端保存回答后发来的完成事件（旧服务端、失败、停止时为 nil）和这一回合本机的两条消息。
+        var done: ChatStreamDone? = nil
+        var turn: Turn? = nil
     }
 
     /// 登记这个聊天的发送任务再启动，结束（完成、失败、停止）后注销并对账。
@@ -993,6 +1012,8 @@ final class ChatViewModel {
             }
             if outcome.stopped {
                 reconcileStopped(outcome.sessionId, hasAnswer: outcome.hasAnswer, knownBefore: outcome.knownBefore)
+            } else if outcome.completed && !outcome.streamFailed && !stopRequested && applyDone(run.key, outcome) {
+                // 普通发送用完成事件对上本机显示，不再重读；做不到（附件、别的版本、提案、失败、停止）时在后台重读。
             } else {
                 reconcile(outcome.sessionId, completed: outcome.completed || outcome.resync)
             }
@@ -1054,6 +1075,8 @@ final class ChatViewModel {
         var before: [UiMessage]? = nil
         /// 编辑：改写的是哪条提问、改成了什么。被拒绝时把这段文字放回那条提问的编辑框。
         var edit: RejectedEdit? = nil
+        /// 发送开始时的改名序号：之后改过名的聊天，完成事件不写标题。
+        var titleMark = 0
     }
 
     /// 把提问和等待中的回答放进对话，并清空输入栏里的附件和笔记。
@@ -1095,7 +1118,7 @@ final class ChatViewModel {
         updateDraft("")
         // 上传期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
         flushRestores()
-        return Turn(assistantId: assistantId, userId: userId, rawText: rawText, files: files, pages: pages)
+        return Turn(assistantId: assistantId, userId: userId, rawText: rawText, files: files, pages: pages, titleMark: titleEditSeq)
     }
 
     private enum UploadResult {
@@ -1485,6 +1508,54 @@ final class ChatViewModel {
         }
     }
 
+    /// 回答正常结束、服务端发来完成事件时：普通发送（没有附件、没有别的版本、没有提案、存在显示中的分支上）直接把本机的
+    /// 两条消息换成服务端 ID（key 不变，行不重建；"存到笔记"跟着换 ID），并更新列表里这一行（标题、图标、更新时间），
+    /// 不再重读消息和会话列表（网页 applyTurnDone）。做不到时返回 false，由 `reconcile` 在后台重读。
+    private func applyDone(_ key: String, _ outcome: TurnOutcome) -> Bool {
+        guard let done = outcome.done, let turn = outcome.turn else { return false }
+        guard done.reconcilesLocally, turn.files.isEmpty, turn.before == nil, done.sessionId == key,
+              let list = cache[key], let userIndex = list.firstIndex(where: { $0.id == turn.userId }),
+              list.contains(where: { $0.id == turn.assistantId }) else { return false }
+        // 提问前面那条要和服务端的父节点一致：前一回合的对账被取消（还是本机 ID）、别的设备加了消息时就重读。
+        let before = userIndex > 0 ? list[userIndex - 1].id : ChatStreamDone.rootParentId
+        guard let parentId = done.parentId, parentId == before else { return false }
+        reconcileJobs.removeValue(forKey: key)?.cancel()
+        setCached(key, list.map { message in
+            var changed = message
+            if message.id == turn.userId {
+                changed.id = done.userMessageId
+            } else if message.id == turn.assistantId {
+                changed.id = done.assistantMessageId
+                if let thinkingMs = done.thinkingMs { changed.thinkingMs = thinkingMs }
+                if let model = done.model { changed.modelId = model }
+            }
+            return changed
+        })
+        onMessageIdChanged(key, turn.userId, done.userMessageId)
+        onMessageIdChanged(key, turn.assistantId, done.assistantMessageId)
+        applyDoneToSessions(done, titleMark: turn.titleMark)
+        return true
+    }
+
+    /// 列表里这一行换成完成事件的标题、更新时间（还没有图标时才用 AI 选的图标）。列表里还没有这个聊天时重读列表。
+    private func applyDoneToSessions(_ done: ChatStreamDone, titleMark: Int) {
+        guard state.sessions.contains(where: { $0.id == done.sessionId }) else {
+            refreshSessions()
+            return
+        }
+        patchSessions { list in
+            list.map { row in
+                guard row.id == done.sessionId else { return row }
+                var patched = row
+                // 发送开始后用户改过名就不覆盖（服务端读标题之后才保存的改名）。
+                if let title = done.title, (titleEdits[row.id] ?? -1) <= titleMark { patched.title = title }
+                if patched.icon == nil, let icon = done.icon { patched.icon = icon }
+                if let updatedAt = done.updatedAt { patched.updatedAt = updatedAt }
+                return patched
+            }
+        }
+    }
+
     /// 正常结束时用服务器上保存的版本对账（拿到真实 ID、生成的图片、思考时长），只换这个聊天自己的缓存，
     /// 不管用户现在看的是哪个聊天（网页 refreshSessionMessages）。
     /// 被停止时走 `reconcileStopped`：要等服务端把半截回答存好，换早了屏幕上的文字会凭空消失。
@@ -1546,6 +1617,7 @@ final class ChatViewModel {
         var streamFailed = false
         var completed = false
         var stopped = false
+        var done: ChatStreamDone?
         let startedAt = now()
         updateAssistant(run, assistantId) { $0.startedAt = startedAt }
 
@@ -1575,6 +1647,9 @@ final class ChatViewModel {
                         streamFailed = true
                         updateAssistant(run, assistantId) { $0.failure = info }
                     }
+                case .done(let info):
+                    // 回答已保存：服务端 ID、标题和更新时间，结束后用来对上本机显示。
+                    done = info
                 }
             }
             // 读流的任务被取消时流直接结束、不抛错（见 ChatBackend.streamChat）。
@@ -1601,7 +1676,7 @@ final class ChatViewModel {
         let resync = failure != nil && turn.before != nil && shown?.contains { $0.id == assistantId } == false
         return TurnOutcome(
             sessionId: sessionId, completed: completed, streamFailed: streamFailed, stopped: stopped, hasAnswer: hasAnswer,
-            resync: resync, knownBefore: Set((turn.before ?? []).map(\.id))
+            resync: resync, knownBefore: Set((turn.before ?? []).map(\.id)), done: done, turn: turn
         )
     }
 

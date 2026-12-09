@@ -84,6 +84,7 @@ POST /api/chat
 - 输入框高度随行数增长，上限是 CSS 的 `max-h-40`，超过后在框内滚动；宽度变化时重新计算。
 - Enter 发送、Shift+Enter 换行。触摸为主的设备（`(hover: none) and (pointer: coarse)`）没有 Shift+Enter，所以 Enter 换行，用发送按钮发送；外接键盘可用 Ctrl/Cmd+Enter 发送。IME 确定用的 Enter 不发送。
 - 发送后滚到最下面，回答流式到达期间跟随最下面（`followBottomRef`）。用户向上滚（滚轮向上、手指拖动，或离底部超过 48px）就停止跟随，回到底部后恢复。从搜索结果跳到某条消息时不跟随。
+- 流式正文按帧合并后再交给界面（`readChatEventStream`，`/app` 和页面 AI 面板共用）：距上次交出不到 32ms（`STREAM_FLUSH_INTERVAL_MS`）时先攒着，到时在下一帧（`requestAnimationFrame`）把这段时间的正文增量和途中经过一次交出，Markdown 不必每个增量都重画。标签页在后台、没有 `requestAnimationFrame`（Node 测试）或这一帧迟迟不来时由定时器交出（最多再等 120ms）。流正常结束、出错或被停止（中止）时，剩下的立即交出，不丢最后一段。思考时长按这一批里第一段正文**到达**的时刻算，不是交出的时刻。提案的自动应用照旧在事件到达时立即同步。Android / iOS 原本就按 40ms 合并（`flushIntervalMs`）。
 - 请求中途失败时，已经收到的回答正文保留，失败文字接在后面（`failure` 的 `offset` 指向失败文字的开头）。
 
 ## 停止、编辑、重新生成与分支
@@ -110,7 +111,7 @@ POST /api/chat
    - 停下时正在执行的提案工具（`propose_*` 等）不中断：服务端继续读工具循环的输出，等这些工具执行完、循环关闭；这段时间不再追加正文，只转发工具进度和提案卡片，所以提案能到达回答和界面（不会留下没有回答、也没有 Undo 卡片的提案）。但最多只等 5 秒（`STOP_DRAIN_GRACE_MS`，`src/lib/chat-tools.ts`；停止要尽快生效，网页在停止 8 秒后会自己中止请求），连接断开时也一样；回答期限到期时最多等到请求开始后 280 秒（`DRAIN_CUTOFF_MS`，到函数上限 300 秒至少留 20 秒 `SAVE_RESERVE_MS` 给保存和标题）。过了上限就不再读，按下面的规则保存已有的内容，同时通知提案工具（`ToolContext.signal`）：工具在复制文件、保存提案、自动应用之前检查它，过了上限就什么都不做（已复制的文件删掉）。剩下的窗口：上限之前已经开始保存（或自动应用）、上限之后才完成的提案不会绑定到回答，也不显示卡片（没有 `messageId` 的提案哪里都不显示），也不算进退还次数的判断和 `chat.answer` 的 `proposals`（不再等的那一刻就把回答的提案列表定下来，退还、保存、绑定、日志都看这一份）；自动应用已经开始的，页面的修改留下（修改前的版本在页面历史里），但没有 Undo 卡片。打断等待时 `chat.answer` 日志带 `drainCut: true`。回答出错（上游失败、工具循环内拦下的异常输出，或路由自己发现的失败）时不等：开始按失败处理的那一刻就定下提案列表，并同样通知正在执行的提案工具，之后不再保存或自动应用新的提案（剩下的窗口和上面相同）。
    - 已经有正文或提案：把停下时的正文**原样存成一条回答**（不加 “Request failed”，没有 `failure` 元数据，不存 `providerContext`），提案照常绑定。只存已经流到界面的正文：为判断图片写法而暂存、还没流出的末尾，停止后不再发送，也不保存，不算送达。这次发送计数（产生过提案就计数）。
    - 什么都还没送达、也没有产生提案：不保存回答，退还次数。
-3. 服务端保存完才关闭响应流。界面不中止请求，等流自己结束，然后和正常完成一样重新读取消息，所以停下的回答马上就有保存后的 ID，可以接着重新生成或分支。等待期间停止键是禁用状态（通常 1–2 秒，提案工具卡住时最多约 6 秒）。
+3. 服务端保存完才关闭响应流。界面不中止请求，等流自己结束，然后在后台重新读取消息（停下的回答没有完成事件，见“完成事件”；输入栏不等读取），所以停下的回答马上就有保存后的 ID，可以接着重新生成或分支。等待期间停止键是禁用状态（通常 1–2 秒，提案工具卡住时最多约 6 秒）。
 
 后备路径：停止请求没成功、或 8 秒内流没有结束时，界面才自己中止请求。这时不知道服务端存了什么：已经收到的正文留在屏幕上，随后读几次消息（500 / 1000 / 2000 ms），等到一条新回答出现才换成服务端的版本；什么都没收到时不改画面（重新生成则退回原来的回答）。
 
@@ -179,7 +180,7 @@ title = message 前部生成（仅作临时标题）
 
 新建 Session，或给空的 `New chat` 发送第一条消息时，服务端在上游流开始后追加一次非流式请求（`src/lib/chat-title.ts`），只根据用户第一条消息（前 2,000 字符，不含附件和回答）生成简短标题，并在同一次请求里让模型在标题前给一个贴合话题的 emoji 作为会话图标（输出形如“🍳 标题”，`parseTitleOutput` 拆开；开头不是单个合法 emoji 时只取标题）：使用当前所选模型的最低推理强度（OpenAI `none`，DeepSeek / Claude / Gemini `low`），不带搜索工具。
 
-只有标题仍是临时标题时才写入，期间被改过的标题不会被覆盖；图标在标题之后写入，只在会话还没有图标时写入，用户已选的图标不会被覆盖，并保持 `updatedAt` 不变（不影响列表排序）。请求失败、超时（6 秒）或返回空文本时保留临时标题，不影响聊天本身。服务端在关闭流之前等待该请求，所以客户端在流结束后重新取得会话列表时已能看到新标题。后续消息不再生成标题。图片生成路径（`/api/images`）仍使用截取的标题。
+只有标题仍是临时标题时才写入，期间被改过的标题不会被覆盖；图标在标题之后写入，只在会话还没有图标时写入，用户已选的图标不会被覆盖，并保持 `updatedAt` 不变（不影响列表排序）。请求失败、超时（6 秒）或返回空文本时保留临时标题，不影响聊天本身。服务端在关闭流之前等待该请求，把这次真正写入的标题和图标放进完成事件（见“完成事件”），客户端不用重新取得会话列表就能显示新标题；需要重新取得列表的回合（见同一节）也已能读到新标题。后续消息不再生成标题。图片生成路径（`/api/images`）仍使用截取的标题。
 
 ## Attachment 进入模型的方式
 
@@ -230,6 +231,8 @@ Luna 和 Claude 从当前会话最新的同厂商、同实际上游模型压缩�
 - message text
 - extracted attachment text
 - 如果模型支持 vision，则恢复历史图片输入
+
+历史图片从存储并行读取（`buildHistoryInput`）：按“新的发言在前、发言内按附件顺序”的同一顺序，最多同时预读接下来 4 张（`HISTORY_IMAGE_READ_AHEAD`，且不超过剩余张数）放得进剩余预算的图片（不缩小的模型按原大小把预读的图片先从剩余字节预算里扣掉，放不下的不下载）；缩小（`prepareClaudeImage` 的目标大小取决于前面图片用掉的预算）、取舍和张数 / 字节预算仍按原顺序一张一张算，结果与逐张读取相同。读不到的图片（存储里已没有）照旧跳过，跳过和用完的读取随即丢弃。
 
 Luna 和 Claude 不限制历史附件已提取文本的合计字符数；单文件提取和历史图片限制保留。Claude 普通聊天的 `max_tokens` 默认为官方最大值 128,000；标题生成仍是独立的短输出请求，不启用压缩。当前未实现 Batch API 的 300,000 token 输出。
 
@@ -657,12 +660,30 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 回答前的途中经过
 
-`/api/chat` 的 SSE 里有两种 `data`：JSON 字符串是正文增量；`{ "activity": ... }` 是途中经过，由 `src/lib/chat-activity.ts` 处理。除了服务端添加的项目 `context` 事件（见上文）和失败 `failure` 元数据，其余从上游事件转换而来：
+`/api/chat` 的 SSE 里有三种 `data`：JSON 字符串是正文增量；`{ "done": ... }` 是回答保存后的完成事件（见下文“完成事件”）；`{ "activity": ... }` 是途中经过，由 `src/lib/chat-activity.ts` 处理。除了服务端添加的项目 `context` 事件（见上文）和失败 `failure` 元数据，其余从上游事件转换而来：
 
 - OpenAI 推理强度不是 `none` 时请求 `reasoning.summary: "auto"`，转发推理摘要；DeepSeek 转发 `reasoning_text` 推理正文；Claude 请求 `thinking.display: summarized` 并转发 thinking 摘要；Gemini 流式聊天请求 `thinking_summaries: "auto"` 并转发 thought 摘要（thought 签名仅在当前回答的多轮工具续传中保留，不落库）。
 - GPT 启用搜索时请求 `include: ["web_search_call.action.sources"]`（DeepSeek 默认即在 `web_search_call` 中返回 `sources`，Gemini 将 `google_search_call` / `google_search_result` 转为 `web_search_call` 并转发 `url_citation` 注释），四家模型均转发每次 `web_search_call` 的搜索词、来源 URL、打开的页面（`open_page`）和页内查找（`find_in_page`）。只保留 http(s) URL。
 
 前端把它们显示为可折叠的时间线：思考中自动展开并显示当前动作，正文开始后折叠为 `Thought for Ns · N searches · N sources`。服务端用同一个 `applyActivityEvent` 累积途中经过，回答保存时（含失败分支）一并写入 `Message.activity` 和 `Message.thinkingMs`，刷新页面或换设备后仍可展开查看。保存前由 `serializeActivity` 去掉提案（已存于 `NoteProposal`）并把推理文本总量限制在 2 万字符；读取时由 `parseStoredActivity` 校验，坏数据直接丢弃。保存的是各家公开的推理内容：OpenAI、Claude 与 Gemini 只有摘要，DeepSeek 为推理正文；`reasoning.encrypted_content` 仍只存于 `providerContext`，不可读也不显示。推理内容仅用于显示，不会回传给模型。
+
+## 完成事件
+
+回答保存成功后（会话的第一条消息还要等 AI 标题写完），`/api/chat` 在关闭流之前最后发一次 `done`（组装与解析在 `src/lib/chat-turn-done.ts`）：
+
+```text
+data: {"done":{"sessionId":"…","userMessageId":"…","assistantMessageId":"…","parentId":"root","active":true,"versions":false,"attachments":false,"proposals":0,"thinkingMs":1200,"model":"gpt-6-luna","reasoningEffort":"MEDIUM","updatedAt":"2026-12-09T03:00:00.000Z","title":"…","icon":"🍳"}}
+```
+
+- `userMessageId` / `assistantMessageId`：这次回答的提问（普通发送和编辑是这次存的提问，重新生成是原来的提问）和保存的回答。`parentId`：提问在消息树里的父节点（前一条回答，会话开头是 `"root"`）。`model` / `reasoningEffort`：保存的模型和推理强度（`reasoningEffort` 是数据库的大写值；发来的值不能用、服务端换成默认值时与发送时不同）。`active`：回答存在显示中的枝上（生成期间别处切换了版本时是 false）。`versions`：提问或回答在同一位置有别的版本（界面的 `‹ 2/3 ›` 要从服务端读）；保存的重试路径（第一次其实已写入，按 ID 取回）不看树，固定为 true。`attachments`：这次发言带了文件。`proposals`：绑定到回答的提案数。
+- `updatedAt` 是会话行这次更新后的时间（更新失败时省略）。`title` 只在第一条消息时有：发送前一刻重新读会话行的标题（AI 标题、临时标题，或生成期间用户改的名字；读取失败时用写入时的值）。`icon` 只在这次真的写入了 AI 图标时有。
+- 停止、失败、保存失败时不发。旧客户端只认 JSON 字符串和 `{ activity }`，其它对象一直是直接忽略（网页 `parseChatStreamLine`、Android / iOS `ChatStreamParser`），所以加这个事件不用版本协商；新客户端收不到 `done`（旧服务端）时按下面的“其它回合”处理。缺少标志的 `done` 一律按需要重读解读。
+
+客户端收到后：
+
+- **普通回合**（`active`、没有别的版本、没有文件、没有提案，网页 `canReconcileTurnLocally`，Android / iOS `reconcilesLocally` 且本机这次没上传文件、不是编辑 / 重新生成），并且本机提问前面那条消息的 ID 等于 `parentId`（第一条消息时提问前面什么都没有）：把本机的两条临时 ID 换成保存后的 ID（网页 `renderKey`、原生 `key` 不变，行不重建；按 ID 记的“存到笔记”等跟着换，`onMessageIdChanged`），回答的思考时长、模型（网页还有推理强度）换成服务端的值；会话列表里这一行直接改 `updatedAt`（排序随之更新）、有 `title` 时改标题、这一行还没有图标时用 `icon`。**不再读消息和会话列表。** 列表里还没有这个会话时只重读列表。`parentId` 对不上说明本机显示和服务端不一致（前一回合的后台重读被新的发送作废、还是临时 ID，停止或失败后还没重读，打开时的重读因开始发送而作废，或别的设备加了消息），这时按下面的“其它回合”整段重读。发送开始后用户改过名的会话不写 `title`：网页用发送开始时的标记把期间改过的标题、图标、整理（`SessionOrganizationSync`、`SessionIconSync`）盖回去，并把 AI 标题记成已保存，进行中的旧列表读取不会把它换回临时标题；Android / iOS 在 `patchSessions` 里记下每个会话最后一次改标题的序号，发送开始后改过的就不写。网页还记下完成事件改过的行：这之前开始、之后才回来的会话列表读取，把这些行（`updatedAt` 比读到的新时）重新改回来，AI 图标和排序不会被旧列表冲掉。
+- **其它回合**（有文件、编辑 / 重新生成或有别的版本、有提案、失败、停止、收不到 `done`，以及图片生成）：和以前一样从服务端重读，但放到后台：输入栏立即解锁，不等读取。网页把会话列表和消息**同时**读（`syncSessionAfterTurn`），结果到达前这个会话又开始了发送或重新生成、或已经套用了更新的服务端快照时丢弃结果（每个会话一个同步序号，发送开始和套用服务端消息时递增；另查发送中状态）；Android / iOS 的对账任务原本就在同一会话再次发送时作废。被作废的重读由下一回合补上（下一回合的 `parentId` 对不上，整段重读）。送出的文件预览（object URL）在这个会话下一次套用服务端消息时释放（这次的重读被作废时，就等下一次重读或重新打开）。
+- **页面 AI 面板**：回答正常结束、`done` 属于这个对话且 `parentId` 对得上时，同样把两条临时 ID 换成保存后的 ID（对不上时保持临时 ID，和以前一样），并用 `done` 改面板的对话列表（这一行还不在列表里时，有标题就插到最前，否则重读列表；改过之后，之前开始的列表读取回来时不再套用）。之后 `NOTE_CHAT_SAVED_EVENT` 把 `done` 一起交给 `/app`：第二条以后的消息且列表里已有这个会话时只改 `updatedAt`，第一条消息（带标题 / 图标）仍重读列表，免得面板发送期间在 Chats 里改的名字被临时标题盖掉；这个会话在 Chats 的消息缓存里时照旧重读它的消息。
 
 ## Persist Timing
 

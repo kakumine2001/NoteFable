@@ -13,6 +13,27 @@ final class ChatStreamParserTests: XCTestCase {
         XCTAssertEqual(payload["type"]?.stringValue, "thought")
     }
 
+    func testDoneObjectIsSurfacedWithItsIdsAndIncompleteOnesAreIgnored() {
+        let line = #"data: {"done":{"sessionId":"s1","userMessageId":"u1","assistantMessageId":"a1","parentId":"root","active":true,"versions":false,"attachments":false,"proposals":0,"thinkingMs":1200,"model":"gpt-6-luna","reasoningEffort":"MEDIUM","updatedAt":"2026-12-09T00:00:00.000Z","title":"Hi","icon":"👋"}}"#
+        guard case .done(let done)? = ChatStreamParser.parseLine(line) else { return XCTFail("expected a done event") }
+        XCTAssertEqual(done, ChatStreamDone(
+            sessionId: "s1", userMessageId: "u1", assistantMessageId: "a1", parentId: "root", active: true, versions: false, attachments: false,
+            proposals: 0, thinkingMs: 1200, model: "gpt-6-luna", reasoningEffort: "MEDIUM", updatedAt: "2026-12-09T00:00:00.000Z",
+            title: "Hi", icon: "👋"
+        ))
+        XCTAssertTrue(done.reconcilesLocally)
+
+        // 缺少的标志按"需要重读"处理。
+        guard case .done(let partial)? = ChatStreamParser.parseLine(#"data: {"done":{"sessionId":"s1","userMessageId":"u1","assistantMessageId":"a1"}}"#) else {
+            return XCTFail("expected a done event")
+        }
+        XCTAssertFalse(partial.reconcilesLocally)
+
+        for line in [#"data: {"done":{"sessionId":"s1","userMessageId":"u1"}}"#, #"data: {"done":true}"#, #"data: {"done":{"sessionId":"","userMessageId":"u1","assistantMessageId":"a1"}}"#] {
+            XCTAssertNil(ChatStreamParser.parseLine(line), "'\(line)' should be ignored")
+        }
+    }
+
     func testDoneMarkerBlankLinesCommentsAndNonDataLinesAreIgnored() {
         for line in ["data: [DONE]", "", "   ", ": keep-alive", "event: message", "data:"] {
             XCTAssertNil(ChatStreamParser.parseLine(line), "'\(line)' should be ignored")

@@ -55,6 +55,130 @@ final class ChatViewModelTests: XCTestCase {
         XCTAssertEqual(state.messages.last?.streaming, false)
     }
 
+    @MainActor
+    func testAPlainTurnAdoptsTheSavedIdsAndListRowFromTheDoneEventWithoutReloading() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let sessionCalls = ChatTestBox(0)
+        backend.sessionsHandler = { call in
+            sessionCalls.value = call
+            return call == 1 ? [] : [SessionSummary(id: "s1", title: "hi", updatedAt: "2026-12-09T00:00:00.000Z")]
+        }
+        let renames = ChatTestBox<[[String]]>([])
+        let vm = makeChatViewModel(backend, clock: clock, onMessageIdChanged: { session, from, to in renames.value.append([session, from, to]) })
+        await clock.advanceUntilIdle()
+
+        vm.send("hi")
+        backend.events.send(.started(sessionId: "s1"))
+        backend.events.send(.delta(text: "Hello"))
+        await clock.settle()
+        let localIds = vm.state.messages.map(\.id)
+        XCTAssertEqual(localIds.count, 2)
+        let callsBeforeEnd = sessionCalls.value
+        backend.events.send(.done(ChatStreamDone(
+            sessionId: "s1", userMessageId: "cuser", assistantMessageId: "canswer", parentId: "root", active: true, versions: false,
+            attachments: false, proposals: 0, thinkingMs: 900, model: "saved-model", updatedAt: "2026-12-09T00:00:05.000Z",
+            title: "Greeting", icon: "👋"
+        )))
+        backend.events.close()
+        await clock.advanceUntilIdle()
+
+        let state = vm.state
+        XCTAssertFalse(state.sending)
+        XCTAssertEqual(state.messages.map(\.id), ["cuser", "canswer"])
+        // 行的 key 不变（不重建），"存到笔记"跟着换 ID。
+        XCTAssertEqual(state.messages.map(\.key), localIds)
+        XCTAssertEqual(state.messages.last?.thinkingMs, 900)
+        XCTAssertEqual(state.messages.last?.modelId, "saved-model")
+        XCTAssertEqual(state.messages.last?.content, "Hello")
+        XCTAssertEqual(renames.value, [["s1", localIds[0], "cuser"], ["s1", localIds[1], "canswer"]])
+        // 没有重读消息和列表。
+        XCTAssertTrue(backend.messageCalls.isEmpty)
+        XCTAssertEqual(sessionCalls.value, callsBeforeEnd)
+        XCTAssertEqual(state.sessions.count, 1)
+        XCTAssertEqual(state.sessions.first?.title, "Greeting")
+        XCTAssertEqual(state.sessions.first?.icon, "👋")
+        XCTAssertEqual(state.sessions.first?.updatedAt, "2026-12-09T00:00:05.000Z")
+    }
+
+    @MainActor
+    func testTurnsWithVersionsOrNoDoneEventStillReloadInTheBackground() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        backend.sessionsHandler = { _ in [SessionSummary(id: "s1", title: "hi")] }
+        let vm = await newViewModel(backend, clock)
+        vm.openSession("s1")
+        await clock.advanceUntilIdle()
+        backend.messageCalls = []
+
+        // 回答有别的版本：完成事件说要重读。
+        vm.send("again")
+        backend.events.send(.delta(text: "Sure"))
+        backend.events.send(.done(ChatStreamDone(
+            sessionId: "s1", userMessageId: "cu2", assistantMessageId: "ca2", versions: true, attachments: false, proposals: 0
+        )))
+        backend.stored = [chatDto("cu2", "USER", "again"), chatDto("ca2", "ASSISTANT", "Sure")]
+        backend.events.close()
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(backend.messageCalls, ["s1"])
+        XCTAssertEqual(vm.state.messages.map(\.id), ["cu2", "ca2"])
+
+        // 旧服务端：没有完成事件。
+        backend.messageCalls = []
+        backend.events = ChatEventChannel()
+        vm.send("third")
+        backend.events.send(.delta(text: "Ok"))
+        backend.stored += [chatDto("cu3", "USER", "third"), chatDto("ca3", "ASSISTANT", "Ok")]
+        backend.events.close()
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(backend.messageCalls, ["s1"])
+        XCTAssertEqual(vm.state.messages.map(\.id), ["cu2", "ca2", "cu3", "ca3"])
+    }
+
+    @MainActor
+    func testTheDoneEventKeepsARenameMadeMeanwhileAndIsNotTrustedWhenWhatComesBeforeTheTurnChanged() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        backend.sessionsHandler = { call in call == 1 ? [] : [SessionSummary(id: "s1", title: "hi")] }
+        let vm = await newViewModel(backend, clock)
+
+        // 发送中改了名：完成事件的标题不覆盖。
+        vm.send("hi")
+        backend.events.send(.started(sessionId: "s1"))
+        backend.events.send(.delta(text: "Hello"))
+        await clock.settle()
+        vm.patchSessions { list in list.map { row in
+            var renamed = row
+            renamed.title = "Mine"
+            return renamed
+        } }
+        backend.events.send(.done(ChatStreamDone(
+            sessionId: "s1", userMessageId: "cu1", assistantMessageId: "ca1", parentId: "root", versions: false, attachments: false,
+            proposals: 0, title: "Greeting"
+        )))
+        backend.events.close()
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.state.sessions.map(\.title), ["Mine"])
+        XCTAssertEqual(vm.state.messages.map(\.id), ["cu1", "ca1"])
+        XCTAssertTrue(backend.messageCalls.isEmpty)
+
+        // 别的设备加了消息：服务端的父节点不是本机提问前面那条，重读。
+        backend.events = ChatEventChannel()
+        vm.send("next")
+        backend.events.send(.delta(text: "Sure"))
+        backend.events.send(.done(ChatStreamDone(
+            sessionId: "s1", userMessageId: "cu3", assistantMessageId: "ca3", parentId: "cother", versions: false, attachments: false, proposals: 0
+        )))
+        backend.stored = [
+            chatDto("cu1", "USER", "hi"), chatDto("ca1", "ASSISTANT", "Hello"), chatDto("cu2", "USER", "elsewhere"),
+            chatDto("cother", "ASSISTANT", "there"), chatDto("cu3", "USER", "next"), chatDto("ca3", "ASSISTANT", "Sure"),
+        ]
+        backend.events.close()
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(backend.messageCalls, ["s1"])
+        XCTAssertEqual(vm.state.messages.map(\.id), ["cu1", "ca1", "cu2", "cother", "cu3", "ca3"])
+    }
+
     // ---- 添加页面（网页 attachedPages） ----
 
     @MainActor

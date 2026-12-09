@@ -124,6 +124,7 @@ mobile/android/
 - `ChatUiState.generatingSessionIds` 是所有在发送的聊天；侧栏据此不让删生成中的聊天（网页同样只禁止删除，侧栏不显示"生成中"标记，所以原生版也不显示）。
 - 登录 / 退出时停掉所有聊天的回答并清空缓存，旧身份的半截回答不会再写进来。
 - 任何一次用服务器版本替换某个聊天缓存（打开时的读取、重试、检索前补读、回答结束后的对账，前台后台都一样）都走 `carryLocalKeys` / `replacedLocalIds`，并调用 `onMessageIdChanged`：后台答完的聊天，“存到笔记”的状态同样搬到服务端 ID 下。
+- 回答结束的对账先看流里最后的完成事件（`ChatStreamEvent.Done`，规则见 [chat-flow.md](chat-flow.md#完成事件)）：普通发送（`ChatStreamDone.reconcilesLocally`、本机这次没上传文件、不是编辑 / 重新生成，且提问前面那条的 ID 等于 `parentId`）直接把两条本机 ID 换成服务端 ID（`key` 不变，同样调用 `onMessageIdChanged`；回答的模型换成服务端保存的），用 `patchSessions` 改列表这一行的标题（发送开始后改过名就不改）、`updatedAt`、（还没有时的）图标，不再读消息和会话列表；其它情况（以及旧服务端没有完成事件时）照旧在后台对账。
 - 检索 / 链接定位（`openSessionAt`）在那个聊天自己的缓存里找；没有这条就保持“读取中”，等读到服务器版本再定位（刚打开的聊天本来就在静默读，本来开着的补读一次），生成中的聊天不重读。
 
 ## 界面语言

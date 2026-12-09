@@ -146,6 +146,84 @@ describe("buildHistoryInput", () => {
     expect(input).toEqual([{ role: "user", content: "previous image" }]);
     expect(mocks.readStoredImage).not.toHaveBeenCalled();
   });
+  it("starts reading the images that can still fit at the same time, then adds them newest first", async () => {
+    const pending = new Map<string, (buffer: Buffer) => void>();
+    mocks.readStoredImage.mockImplementation((path: string) => new Promise<Buffer>((resolve) => pending.set(path, resolve)));
+    const messages: HistoryMessage[] = [
+      { id: "u3", role: "USER", content: "newest", attachments: [imageAttachment("c.png", "images/c.png"), imageAttachment("d.png", "images/d.png")] },
+      { id: "u2", role: "USER", content: "middle", attachments: [imageAttachment("b.png", "images/b.png")] },
+      { id: "u1", role: "USER", content: "oldest", attachments: [imageAttachment("a.png", "images/a.png")] },
+    ];
+    const building = buildHistoryInput(messages, true);
+    await vi.waitFor(() => expect(pending.size).toBe(3));
+    // Only the three newest images can be sent (MAX_HISTORY_IMAGE_FILES), so the oldest one is never read.
+    expect([...pending.keys()]).toEqual(["images/c.png", "images/d.png", "images/b.png"]);
+    // Finishing out of order still assembles the newest-first selection in order.
+    pending.get("images/b.png")!(Buffer.from("B"));
+    pending.get("images/d.png")!(Buffer.from("D"));
+    pending.get("images/c.png")!(Buffer.from("C"));
+    const input = await building;
+    const images = (turn: number) => (input[turn].content as { type: string; image_url?: string }[])
+      .filter((part) => part.type === "input_image")
+      .map((part) => Buffer.from(part.image_url!.split(",")[1], "base64").toString());
+    expect(input[0].content).toBe("oldest");
+    expect(images(1)).toEqual(["B"]);
+    expect(images(2)).toEqual(["C", "D"]);
+    expect(mocks.readStoredImage).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads further back when a newer image is missing or no longer fits, keeping the byte budget", async () => {
+    mocks.readStoredImage.mockImplementation(async (path: string) => {
+      if (path === "images/missing.png") throw new Error("missing");
+      return Buffer.from(path === "images/big.png" ? "x".repeat(8) : "ok");
+    });
+    const messages: HistoryMessage[] = [
+      { id: "u3", role: "USER", content: "newest", attachments: [imageAttachment("missing.png", "images/missing.png"), imageAttachment("big.png", "images/big.png", 8)] },
+      { id: "u2", role: "USER", content: "middle", attachments: [imageAttachment("fits.png", "images/fits.png", 2)] },
+      { id: "u1", role: "USER", content: "oldest", attachments: [imageAttachment("old.png", "images/old.png", 2)] },
+    ];
+    // 10 bytes in total: big (8) fits first, fits (2) uses up the rest, old is never sent.
+    const input = await buildHistoryInput(messages, true, 10, 120_000, 10);
+    const sent = input.flatMap((turn) => Array.isArray(turn.content)
+      ? (turn.content as { type: string; image_url?: string }[]).filter((part) => part.type === "input_image").map((part) => Buffer.from(part.image_url!.split(",")[1], "base64").toString())
+      : []);
+    expect(sent).toEqual(["ok", "x".repeat(8)]);
+    expect(input[0].content).toBe("oldest");
+    // Reading ahead counts the newer images against the budget first: big.png (8) would not fit after missing.png (3),
+    // so it is read only once missing.png turns out to be gone.
+    expect(mocks.readStoredImage.mock.calls.map((call) => call[0])).toEqual(["images/missing.png", "images/fits.png", "images/old.png", "images/big.png"]);
+  });
+
+  it("does not download images that the byte budget will turn away", async () => {
+    mocks.readStoredImage.mockImplementation(async () => Buffer.from("x".repeat(10)));
+    const messages: HistoryMessage[] = [
+      { id: "u3", role: "USER", content: "newest", attachments: [imageAttachment("a.png", "images/a.png", 10)] },
+      { id: "u2", role: "USER", content: "middle", attachments: [imageAttachment("b.png", "images/b.png", 10)] },
+      { id: "u1", role: "USER", content: "oldest", attachments: [imageAttachment("c.png", "images/c.png", 10)] },
+    ];
+    // 15 bytes in total: only the newest 10-byte image fits.
+    await buildHistoryInput(messages, true, 15, 120_000, 15);
+    expect(mocks.readStoredImage.mock.calls.map((call) => call[0])).toEqual(["images/a.png"]);
+  });
+
+  it("never reads more than four images ahead when rebuilding a turn with many images", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    mocks.readStoredImage.mockImplementation(async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return Buffer.from("img");
+    });
+    const attachments = Array.from({ length: 10 }, (_, index) => imageAttachment(`${index}.png`, `images/${index}.png`));
+    const [turn] = await buildHistoryInput([{ id: "prompt", role: "USER", content: "ten images", attachments }], true, 1024, Infinity, Infinity, false, true);
+    expect((turn.content as { type: string }[]).filter((part) => part.type === "input_image")).toHaveLength(10);
+    expect(mocks.readStoredImage.mock.calls.map((call) => call[0])).toEqual(attachments.map((item) => item.imageStoragePath));
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(4);
+  });
+
   it("optimizes historical Claude originals instead of dropping images over five MiB", async () => {
     mocks.readStoredImage.mockResolvedValue(Buffer.from("large original"));
     mocks.prepareClaudeImage.mockResolvedValue({ buffer: Buffer.from("small copy"), mimeType: "image/jpeg" });

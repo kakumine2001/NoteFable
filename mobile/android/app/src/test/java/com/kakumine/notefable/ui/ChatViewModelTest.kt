@@ -167,6 +167,143 @@ class ChatViewModelTest {
         assertFalse(state.messages.last().streaming)
     }
 
+    @Test
+    fun `a plain turn adopts the saved ids and list row from the done event without reloading`() = runTest(dispatcher) {
+        val backend = FakeBackend()
+        var sessionCalls = 0
+        backend.sessionsHandler = { call ->
+            sessionCalls = call
+            if (call == 1) emptyList() else listOf(SessionSummary("s1", "hi", updatedAt = "2026-12-09T00:00:00.000Z"))
+        }
+        val messageCalls = mutableListOf<String>()
+        backend.messagesHandler = { id -> messageCalls += id; backend.stored }
+        val renamed = mutableListOf<Pair<String, String>>()
+        val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10, onMessageIdChanged = { _, from, to -> renamed += from to to })
+        advanceUntilIdle()
+
+        vm.send("hi")
+        backend.events.send(ChatStreamEvent.Started("s1"))
+        backend.events.send(ChatStreamEvent.Delta("Hello"))
+        advanceTimeBy(100)
+        runCurrent()
+        val keys = vm.state.value.messages.map { it.key }
+        val callsBeforeEnd = sessionCalls
+        backend.events.send(
+            ChatStreamEvent.Done(
+                com.kakumine.notefable.data.ChatStreamDone(
+                    sessionId = "s1", userMessageId = "cuser", assistantMessageId = "canswer", parentId = "root", active = true, versions = false,
+                    attachments = false, proposals = 0, thinkingMs = 900, model = "saved-model", updatedAt = "2026-12-09T00:00:05.000Z",
+                    title = "Greeting", icon = "👋",
+                ),
+            ),
+        )
+        backend.events.close()
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertFalse(state.sending)
+        assertEquals(listOf("cuser", "canswer"), state.messages.map { it.id })
+        // 行的 key 不变（不重建），"存到笔记"跟着换 ID。
+        assertEquals(keys, state.messages.map { it.key })
+        assertEquals(900L, state.messages.last().thinkingMs)
+        assertEquals("saved-model", state.messages.last().modelId)
+        assertEquals("Hello", state.messages.last().content)
+        assertEquals(2, renamed.size)
+        assertEquals(listOf("cuser", "canswer"), renamed.map { it.second })
+        // 没有重读消息和列表。
+        assertTrue(messageCalls.isEmpty())
+        assertEquals(callsBeforeEnd, sessionCalls)
+        val row = state.sessions.single()
+        assertEquals("Greeting", row.title)
+        assertEquals("👋", row.icon)
+        assertEquals("2026-12-09T00:00:05.000Z", row.updatedAt)
+    }
+
+    @Test
+    fun `turns with attachments, versions or no done event still reload in the background`() = runTest(dispatcher) {
+        val backend = FakeBackend()
+        backend.sessionsHandler = { listOf(SessionSummary("s1", "hi")) }
+        val messageCalls = mutableListOf<String>()
+        backend.messagesHandler = { id -> messageCalls += id; backend.stored }
+        val vm = newViewModel(backend)
+        vm.openSession("s1")
+        advanceUntilIdle()
+        messageCalls.clear()
+
+        // 回答有别的版本：完成事件说要重读。
+        vm.send("again")
+        backend.events.send(ChatStreamEvent.Delta("Sure"))
+        backend.events.send(
+            ChatStreamEvent.Done(com.kakumine.notefable.data.ChatStreamDone("s1", "cu2", "ca2", versions = true, attachments = false, proposals = 0)),
+        )
+        backend.stored = listOf(MessageDto("cu2", "USER", "again"), MessageDto("ca2", "ASSISTANT", "Sure"))
+        backend.events.close()
+        advanceUntilIdle()
+        assertEquals(listOf("s1"), messageCalls)
+        assertEquals(listOf("cu2", "ca2"), vm.state.value.messages.map { it.id })
+
+        // 旧服务端：没有完成事件。
+        messageCalls.clear()
+        backend.events = Channel(Channel.UNLIMITED)
+        vm.send("third")
+        backend.events.send(ChatStreamEvent.Delta("Ok"))
+        backend.stored = backend.stored + listOf(MessageDto("cu3", "USER", "third"), MessageDto("ca3", "ASSISTANT", "Ok"))
+        backend.events.close()
+        advanceUntilIdle()
+        assertEquals(listOf("s1"), messageCalls)
+        assertEquals(listOf("cu2", "ca2", "cu3", "ca3"), vm.state.value.messages.map { it.id })
+    }
+
+    @Test
+    fun `the done event keeps a rename made meanwhile and is not trusted when what comes before the turn changed`() = runTest(dispatcher) {
+        val backend = FakeBackend()
+        backend.sessionsHandler = { call -> if (call == 1) emptyList() else listOf(SessionSummary("s1", "hi")) }
+        val messageCalls = mutableListOf<String>()
+        backend.messagesHandler = { id -> messageCalls += id; backend.stored }
+        val vm = newViewModel(backend)
+        advanceUntilIdle()
+
+        // 发送中改了名：完成事件的标题不覆盖。
+        vm.send("hi")
+        backend.events.send(ChatStreamEvent.Started("s1"))
+        backend.events.send(ChatStreamEvent.Delta("Hello"))
+        advanceTimeBy(100)
+        runCurrent()
+        vm.patchSessions { list -> list.map { it.copy(title = "Mine") } }
+        backend.events.send(
+            ChatStreamEvent.Done(
+                com.kakumine.notefable.data.ChatStreamDone(
+                    "s1", "cu1", "ca1", parentId = "root", versions = false, attachments = false, proposals = 0, title = "Greeting",
+                ),
+            ),
+        )
+        backend.events.close()
+        advanceUntilIdle()
+        assertEquals("Mine", vm.state.value.sessions.single().title)
+        assertEquals(listOf("cu1", "ca1"), vm.state.value.messages.map { it.id })
+        assertTrue(messageCalls.isEmpty())
+
+        // 别的设备加了消息：服务端的父节点不是本机提问前面那条，重读。
+        backend.events = Channel(Channel.UNLIMITED)
+        vm.send("next")
+        backend.events.send(ChatStreamEvent.Delta("Sure"))
+        backend.events.send(
+            ChatStreamEvent.Done(
+                com.kakumine.notefable.data.ChatStreamDone(
+                    "s1", "cu3", "ca3", parentId = "cother", versions = false, attachments = false, proposals = 0,
+                ),
+            ),
+        )
+        backend.stored = listOf(
+            MessageDto("cu1", "USER", "hi"), MessageDto("ca1", "ASSISTANT", "Hello"), MessageDto("cu2", "USER", "elsewhere"),
+            MessageDto("cother", "ASSISTANT", "there"), MessageDto("cu3", "USER", "next"), MessageDto("ca3", "ASSISTANT", "Sure"),
+        )
+        backend.events.close()
+        advanceUntilIdle()
+        assertEquals(listOf("s1"), messageCalls)
+        assertEquals(listOf("cu1", "ca1", "cu2", "cother", "cu3", "ca3"), vm.state.value.messages.map { it.id })
+    }
+
     // ---- 添加页面（网页 attachedPages） ----
 
     private val planNote = com.kakumine.notefable.data.ChatProjectNote("n1", "Plan", "📘")

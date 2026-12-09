@@ -25,6 +25,8 @@ import com.kakumine.notefable.data.IncomingShareRequest
 import com.kakumine.notefable.data.mergeDraftWithShare
 import com.kakumine.notefable.data.MAX_MESSAGE_NOTES
 import com.kakumine.notefable.data.ChatRequest
+import com.kakumine.notefable.data.ChatStreamDone
+import com.kakumine.notefable.data.ROOT_PARENT_ID
 import com.kakumine.notefable.data.ChatStreamEvent
 import com.kakumine.notefable.data.Activity
 import com.kakumine.notefable.data.ActivityEvent
@@ -464,8 +466,24 @@ class ChatViewModel(
 
     /** 服务端已保存的改动写进本地列表。进行中的刷新可能读到改动前的列表，所以让它重读一次。 */
     fun patchSessions(transform: (List<SessionSummary>) -> List<SessionSummary>) {
-        _state.update { it.copy(sessions = transform(it.sessions)) }
+        _state.update { current ->
+            val next = transform(current.sessions)
+            markRenamed(current.sessions, next)
+            current.copy(sessions = next)
+        }
         if (sessionsJob?.isActive == true) refreshSessions()
+    }
+
+    /** 每个聊天最后一次在本机改标题（改名、完成事件）的序号。发送开始后改过名的聊天，完成事件不再写标题（网页 organizationSync）。 */
+    private val titleEdits = mutableMapOf<String, Long>()
+    private var titleEditSeq = 0L
+
+    private fun markRenamed(before: List<SessionSummary>, after: List<SessionSummary>) {
+        val titles = before.associate { it.id to it.title }
+        for (row in after) {
+            val old = titles[row.id] ?: continue
+            if (old != row.title) titleEdits[row.id] = ++titleEditSeq
+        }
     }
 
     /** 聊天已删除：从列表去掉；删的是正在看的聊天时回到新聊天（网页 deleteSession）。 */
@@ -1074,6 +1092,9 @@ class ChatViewModel(
         val resync: Boolean = false,
         /** 编辑 / 重新生成开始前就已经保存在服务端的消息 ID：对账时不能把它们当成"新存下的回答"。 */
         val knownBefore: Set<String> = emptySet(),
+        /** 服务端保存回答后发来的完成事件（旧服务端、失败、停止时为 null）和这一回合本机的两条消息。 */
+        val done: ChatStreamDone? = null,
+        val turn: Turn? = null,
     )
 
     /** 登记这个聊天的发送任务再启动，结束（完成、失败、停止）后注销并对账。 */
@@ -1094,7 +1115,12 @@ class ChatViewModel(
                     it.streamFailed -> flashOutcome(run.key, CharacterOutcome.Error)
                     it.completed && !it.stopped && !stopRequested -> flashOutcome(run.key, CharacterOutcome.Completed)
                 }
-                if (it.stopped) reconcileStopped(it.sessionId, it.hasAnswer, it.knownBefore) else reconcile(it.sessionId, it.completed || it.resync)
+                when {
+                    it.stopped -> reconcileStopped(it.sessionId, it.hasAnswer, it.knownBefore)
+                    // 普通发送用完成事件对上本机显示，不再重读；做不到（附件、别的版本、提案、失败、停止）时在后台重读。
+                    it.completed && !it.streamFailed && !stopRequested && applyDone(run.key, it) -> Unit
+                    else -> reconcile(it.sessionId, it.completed || it.resync)
+                }
             }
         }
         addStream(run.key, run.job)
@@ -1150,6 +1176,8 @@ class ChatViewModel(
         val before: List<UiMessage>? = null,
         /** 编辑：改写的是哪条提问、改成了什么。被拒绝时把这段文字放回那条提问的编辑框。 */
         val edit: RejectedEdit? = null,
+        /** 发送开始时的改名序号：之后改过名的聊天，完成事件不写标题。 */
+        val titleMark: Long = 0,
     )
 
     /** 把提问和等待中的回答放进对话，并清空输入栏里的附件和笔记。 */
@@ -1182,7 +1210,7 @@ class ChatViewModel(
         updateDraft("")
         // 上传期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
         flushRestores()
-        return Turn(assistantId, userId, rawText, files, pages)
+        return Turn(assistantId, userId, rawText, files, pages, titleMark = titleEditSeq)
     }
 
     /** 逐个上传附件，返回凭证；失败或被取消时清掉已上传的文件并返回 null（被取消时向上抛出）。 */
@@ -1523,6 +1551,57 @@ class ChatViewModel(
     }
 
     /**
+     * 回答正常结束、服务端发来完成事件时：普通发送（没有附件、没有别的版本、没有提案、存在显示中的分支上）直接把本机的
+     * 两条消息换成服务端 ID（key 不变，行不重建；"存到笔记"跟着换 ID），并更新列表里这一行（标题、图标、更新时间），
+     * 不再重读消息和会话列表（网页 applyTurnDone）。做不到时返回 false，由 [reconcile] 在后台重读。
+     */
+    private fun applyDone(key: String, outcome: TurnOutcome): Boolean {
+        val done = outcome.done ?: return false
+        val turn = outcome.turn ?: return false
+        if (!done.reconcilesLocally || turn.files.isNotEmpty() || turn.before != null || done.sessionId != key) return false
+        val list = cache[key] ?: return false
+        val userIndex = list.indexOfFirst { it.id == turn.userId }
+        if (userIndex < 0 || list.none { it.id == turn.assistantId }) return false
+        // 提问前面那条要和服务端的父节点一致：前一回合的对账被取消（还是本机 ID）、别的设备加了消息时就重读。
+        val before = if (userIndex > 0) list[userIndex - 1].id else ROOT_PARENT_ID
+        if (done.parentId == null || before != done.parentId) return false
+        reconcileJobs.remove(key)?.cancel()
+        setCached(key, list.map { message ->
+            when (message.id) {
+                turn.userId -> message.copy(id = done.userMessageId)
+                turn.assistantId -> message.copy(
+                    id = done.assistantMessageId,
+                    thinkingMs = done.thinkingMs ?: message.thinkingMs,
+                    modelId = done.model ?: message.modelId,
+                )
+                else -> message
+            }
+        })
+        onMessageIdChanged(key, turn.userId, done.userMessageId)
+        onMessageIdChanged(key, turn.assistantId, done.assistantMessageId)
+        applyDoneToSessions(done, turn.titleMark)
+        return true
+    }
+
+    /** 列表里这一行换成完成事件的标题、更新时间（还没有图标时才用 AI 选的图标）。列表里还没有这个聊天时重读列表。 */
+    private fun applyDoneToSessions(done: ChatStreamDone, titleMark: Long) {
+        if (_state.value.sessions.none { it.id == done.sessionId }) {
+            refreshSessions()
+            return
+        }
+        patchSessions { list ->
+            list.map { row ->
+                if (row.id != done.sessionId) row else row.copy(
+                    // 发送开始后用户改过名就不覆盖（服务端读标题之后才保存的改名）。
+                    title = done.title?.takeIf { (titleEdits[row.id] ?: -1L) <= titleMark } ?: row.title,
+                    icon = if (row.icon == null && done.icon != null) done.icon else row.icon,
+                    updatedAt = done.updatedAt ?: row.updatedAt,
+                )
+            }
+        }
+    }
+
+    /**
      * 正常结束时用服务器上保存的版本对账（拿到真实 ID、生成的图片、思考时长），只换这个聊天自己的缓存，
      * 不管用户现在看的是哪个聊天（网页 refreshSessionMessages）。
      * 被停止时走 [reconcileStopped]：要等服务端把半截回答存好，换早了屏幕上的文字会凭空消失。
@@ -1553,6 +1632,7 @@ class ChatViewModel(
         var streamFailed = false
         var completed = false
         var stopped = false
+        var done: ChatStreamDone? = null
         val startedAt = System.currentTimeMillis()
         updateAssistant(run, assistantId) { it.copy(startedAt = startedAt) }
 
@@ -1604,6 +1684,8 @@ class ChatViewModel(
                                     updateAssistant(run, assistantId) { it.copy(failure = failureInfo) }
                                 }
                             }
+                            // 回答已保存：服务端 ID、标题和更新时间，结束后用来对上本机显示。
+                            is ChatStreamEvent.Done -> done = event.info
                         }
                     }
                 } finally {
@@ -1630,6 +1712,7 @@ class ChatViewModel(
         return TurnOutcome(
             sessionId, completed, streamFailed = streamFailed, stopped = stopped, hasAnswer = hasAnswer, resync = resync,
             knownBefore = turn.before.orEmpty().mapTo(mutableSetOf()) { it.id },
+            done = done, turn = turn,
         )
     }
 
