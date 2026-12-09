@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
-import { getDialogCacheEpoch } from "@/lib/dialog-cache";
+import { clearDialogCaches, getDialogCacheEpoch } from "@/lib/dialog-cache";
 import { NATIVE_CACHE_SCOPE_EVENT, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
 import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 
@@ -101,16 +101,25 @@ export function clearWhiteboardPreviewCaches() {
   queueAfterWipe();
 }
 
+// /note-embed でアプリが cacheScope() を替えた（あるいは永続キャッシュが消えた）とき、
+// ダイアログ共有キャッシュ（workspacePages / noteRevisions 等）も一緒に消さないと、
+// WebView を作り直さずに開いた枠ピッカーが前の識別子の白板一覧を初期表示してしまう。
+function clearForIdentityChange() {
+  clearDialogCaches();
+  dialogEpoch = getDialogCacheEpoch();
+  clearWhiteboardPreviewCaches();
+}
+
 function bindIdentitySources() {
   if (identityBound || typeof window === "undefined") return;
   identityBound = true;
   // 別のタブでログイン・ログアウト・アカウント削除。
   unsubscribeCrossTab = subscribeCrossTabIdentityChange(clearWhiteboardPreviewCaches);
   // このタブでのログイン・ログアウト、GET /api/account が別のアカウントだと分かったとき、アプリが範囲を替えたとき。
-  unsubscribePersistentWipe = subscribePersistentCacheWipe(clearWhiteboardPreviewCaches);
+  unsubscribePersistentWipe = subscribePersistentCacheWipe(clearForIdentityChange);
   // /note-embed：アプリが cacheScope() を替えた（ログイン・ログアウト・アカウント削除）。
   if (typeof window.addEventListener === "function") {
-    window.addEventListener(NATIVE_CACHE_SCOPE_EVENT, clearWhiteboardPreviewCaches);
+    window.addEventListener(NATIVE_CACHE_SCOPE_EVENT, clearForIdentityChange);
   }
 }
 
@@ -334,8 +343,11 @@ function onPageUpdated(event: Event) {
   if (!watched && !store.has(id)) return;
   if (detail?.kind === "whiteboard" && detail.data !== undefined && typeof detail.version === "number") {
     if (isNewerThan(id, detail.version)) return;
+    const current = store.get(id)?.entry;
     const next = readyFromPage(detail, id);
-    setEntry(id, { status: "ready", title: next.title, icon: next.icon, version: next.version, data: next.data, fetchedAt: Date.now() });
+    const title = typeof detail.title === "string" ? detail.title : (current?.status === "ready" ? current.title : next.title);
+    const icon = detail.icon !== undefined ? next.icon : (current?.status === "ready" ? current.icon : null);
+    setEntry(id, { status: "ready", title, icon, version: next.version, data: next.data, fetchedAt: Date.now() });
   } else if (watched) {
     void revalidateWhiteboardPreview(id);
   } else {
@@ -497,7 +509,7 @@ export function resetWhiteboardPreviewCachesForTests() {
   unsubscribePersistentWipe?.();
   unsubscribePersistentWipe = null;
   if (identityBound && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
-    window.removeEventListener(NATIVE_CACHE_SCOPE_EVENT, clearWhiteboardPreviewCaches);
+    window.removeEventListener(NATIVE_CACHE_SCOPE_EVENT, clearForIdentityChange);
   }
   identityBound = false;
   unbindPageEvents?.();

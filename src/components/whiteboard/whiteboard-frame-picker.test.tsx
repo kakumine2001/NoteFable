@@ -371,4 +371,33 @@ describe("WhiteboardFramePicker board selection", () => {
     expect(view.cards()).toEqual([]);
     await view.unmount();
   });
+
+  it("aborts slide snapshot upload if identity changes mid-capture", async () => {
+    replies.set("/api/pages/b1", { body: board("b1", 1) });
+    await previewCache.revalidateWhiteboardPreview("b1");
+    let finishSnapshot: (result: { ok: true; blob: { size: number }; width: number; height: number; frameName: null }) => void = () => {};
+    renderWhiteboardSnapshot.mockImplementationOnce(() => new Promise((resolve) => { finishSnapshot = resolve; }));
+    const onPickSnapshot = vi.fn();
+    const onClose = vi.fn();
+    const view = mount();
+    view.renderSync(<WhiteboardFramePicker mode="snapshot" onPickSnapshot={onPickSnapshot} onClose={onClose} initialPageId="b1" pages={[summary("b1", "whiteboard", "Board b1")]} />);
+
+    await view.click(".whiteboard-picker-card");
+    await settle();
+    expect(renderWhiteboardSnapshot).toHaveBeenCalledTimes(1);
+
+    // スナップショット描画中に別アカウントへ切り替わった：新しいアカウントへアップロードしない。
+    replies.set("/api/pages/b1", { status: 404, body: { error: "Page not found." } });
+    replies.set("/api/pages", { body: { pages: [] } });
+    await act(async () => {
+      previewCache.clearWhiteboardPreviewCaches();
+      finishSnapshot({ ok: true, blob: { size: 1 }, width: 400, height: 300, frameName: null });
+      for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(uploadImageBlob).not.toHaveBeenCalled();
+    expect(onPickSnapshot).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    await view.unmount();
+  });
 });

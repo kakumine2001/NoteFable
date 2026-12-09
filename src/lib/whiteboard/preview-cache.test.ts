@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearDialogCaches, resetDialogCaches } from "@/lib/dialog-cache";
+import { clearDialogCaches, getCachedWorkspacePages, resetDialogCaches, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { NATIVE_CACHE_SCOPE_EVENT, wipePersistentCache } from "@/lib/persistent-cache";
 import { IDENTITY_CHANGE_STORAGE_KEY, resetWebIdentityForTests } from "@/lib/web-identity";
 import {
@@ -361,6 +361,10 @@ describe("shared whiteboard scene cache", () => {
     browser.fire("notefable:page-meta", { id: "b1", title: "Renamed", icon: "🧪" });
     expect(peekWhiteboardPreview("b1")).toMatchObject({ status: "ready", title: "Renamed", icon: "🧪", version: 3 });
 
+    // title や icon を省いた更新では、覚えているタイトル・アイコンを消さない。
+    browser.fire("notefable:page-updated", { id: "b1", kind: "whiteboard", version: 4, data: { elements: [{ id: "b1-el-4", type: "rectangle" }] } });
+    expect(peekWhiteboardPreview("b1")).toMatchObject({ status: "ready", title: "Renamed", icon: "🧪", version: 4 });
+
     // ゴミ箱へ：すぐ「利用できません」。取得中だった応答が後から届いても戻さない。
     browser.hold();
     ensureWhiteboardPreview("b1", { force: true });
@@ -494,5 +498,18 @@ describe("identity isolation", () => {
     expect(await before).toEqual({ status: "stale" });
     await settle();
     expect(peekWhiteboardPreview("b1")).toMatchObject({ status: "ready", title: "New account board", version: 1 });
+  });
+
+  it("clears the shared dialog workspace-pages cache on native cache-scope change", async () => {
+    const browser = installBrowser();
+    browser.reply("b1", { body: board("b1", 1) });
+    await revalidateWhiteboardPreview("b1");
+    setCachedWorkspacePages([{ id: "b1", kind: "whiteboard", title: "Old account board", icon: null }]);
+    expect(getCachedWorkspacePages()).toHaveLength(1);
+
+    browser.fire(NATIVE_CACHE_SCOPE_EVENT);
+
+    expect(peekWhiteboardPreview("b1").status).toBe("loading");
+    expect(getCachedWorkspacePages()).toBeNull();
   });
 });

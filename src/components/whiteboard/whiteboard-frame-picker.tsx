@@ -221,13 +221,15 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
       return;
     }
     const key = frameId || "__whole__";
+    const startedGeneration = generation;
+    const isStale = () => !openRef.current || getWhiteboardPreviewGeneration() !== startedGeneration;
     setCapturingKey(key);
     setCaptureError("");
     try {
       // スライドに残る静止画は、キャッシュの中身ではなく、いま読み直した最新の白板から作る
       // （画面にはキャッシュをすぐ出しているので、裏の読み直しが終わる前に押されることがある）。
       const latest = await revalidateWhiteboardPreview(activeLoaded.id);
-      if (!openRef.current) return;
+      if (isStale()) return;
       if (latest.status !== "ready") {
         setCaptureError(
           latest.status === "missing"
@@ -237,7 +239,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
         return;
       }
       const snapshot = await renderWhiteboardSnapshot(latest.data, { frameId: frameId || null });
-      if (!openRef.current) return;
+      if (isStale()) return;
       if (!snapshot.ok) {
         setCaptureError(
           snapshot.reason === "missing-frame"
@@ -253,7 +255,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
         ? (snapshot.frameName || frame.name || t("Frame {number}", { number: index + 1 }))
         : fallbackTitle;
       const uploaded = await uploadImageBlob(snapshot.blob, frameId ? `whiteboard-frame-${frameId.slice(0, 12)}` : `whiteboard-${activeLoaded.id.slice(0, 12)}`);
-      if (!openRef.current) return;
+      if (isStale()) return;
       props.onPickSnapshot({
         pageId: activeLoaded.id,
         frameId,
