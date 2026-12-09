@@ -6,16 +6,25 @@ import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import WhiteboardThumbnail from "@/components/whiteboard/whiteboard-thumbnail";
+import { getCachedWorkspacePages, getDialogCacheEpoch, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import type { WhiteboardFrame, WhiteboardPickerPage } from "@/lib/slides/whiteboard-embed";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { listWhiteboardFrames, toRenderableScene, type WhiteboardFrameInfo } from "@/lib/whiteboard/frames";
+import {
+  getWhiteboardPreviewGeneration,
+  revalidateWhiteboardPreview,
+  useWhiteboardPreview,
+  useWhiteboardPreviewGeneration,
+} from "@/lib/whiteboard/preview-cache";
 import { renderWhiteboardSnapshot } from "@/lib/whiteboard/render-frame";
 import { uploadImageBlob } from "@/lib/whiteboard/upload";
 
 // 2 段階ピッカー（白板を選ぶ → 全体または枠を選ぶ）。
 // ノート埋め込み（mode="embed"）と、スライドへの静止画スナップショット挿入（mode="snapshot"）で共用する。
+// 一覧は親の pages か、ダイアログ共有のページ一覧（dialog-cache.ts）からすぐ出し、裏で GET /api/pages を読み直す。
+// 白板の中身はノートの埋め込みと共有のメモリキャッシュ（preview-cache.ts）から読む：前に読んだ白板はすぐ出し、裏で読み直す。
 
 export type WhiteboardFramePickerProps =
   | {
@@ -45,17 +54,19 @@ type LoadedBoard = {
   hasContent: boolean;
 };
 
-type BoardItem = { id: string; title: string; icon: string | null; updatedAt?: string };
+type BoardItem = { id: string; title: string; icon: string | null; updatedAt?: string; version?: number };
 
 // 枠の多い白板で画面外のカードまで一斉にオフスクリーン描画しないよう、スクロール範囲に近づいた時だけ描画する。
 function LazyPickerThumbnail({
   data,
+  cacheKey,
   frameId,
   padding,
   ariaLabel,
   eager = false,
 }: {
   data: unknown;
+  cacheKey?: string;
   frameId?: string | null;
   padding?: number;
   ariaLabel: string;
@@ -87,17 +98,23 @@ function LazyPickerThumbnail({
   return (
     <div ref={hostRef} className="flex h-full w-full items-center justify-center">
       {visible ? (
-        <WhiteboardThumbnail data={data} frameId={frameId} padding={padding} ariaLabel={ariaLabel} />
+        <WhiteboardThumbnail data={data} cacheKey={cacheKey} frameId={frameId} padding={padding} ariaLabel={ariaLabel} />
       ) : null}
     </div>
   );
 }
 
-function filterWhiteboards(list: WhiteboardPickerPage[] | undefined): BoardItem[] {
+function filterWhiteboards(list: readonly WhiteboardPickerPage[] | null | undefined): BoardItem[] {
   if (!list) return [];
   return list
     .filter((page) => page.kind === "whiteboard")
-    .map((page) => ({ id: page.id, title: page.title, icon: page.icon, updatedAt: page.updatedAt }));
+    .map((page) => ({
+      id: page.id,
+      title: page.title,
+      icon: page.icon,
+      updatedAt: page.updatedAt,
+      ...(typeof page.version === "number" ? { version: page.version } : {}),
+    }));
 }
 
 export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps) {
@@ -106,23 +123,47 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
   const dialogRef = useRef<HTMLDialogElement>(null);
   const openRef = useRef(true);
 
-  const initialBoards = useMemo(() => filterWhiteboards(pages), [pages]);
-  const [boards, setBoards] = useState<BoardItem[] | null>(() => (pages ? initialBoards : null));
+  // 識別子の世代。変わったら（別のタブでのログイン・ログアウトなど）、前の識別子で読んだ一覧は出さずに読み直す。
+  const generation = useWhiteboardPreviewGeneration();
+  // 親の pages が無い場面（一部の埋め込み）でも、ほかのダイアログが読んだページ一覧があればすぐ出す。
+  const [boardsState, setBoardsState] = useState<{ generation: number; list: BoardItem[] | null }>(() => {
+    const seed = pages ?? getCachedWorkspacePages();
+    return { generation, list: seed ? filterWhiteboards(seed) : null };
+  });
+  const boards = boardsState.generation === generation ? boardsState.list : null;
   const [listError, setListError] = useState("");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(initialPageId?.trim() || null);
-  const [loaded, setLoaded] = useState<LoadedBoard | null>(null);
-  const [boardErrorState, setBoardErrorState] = useState<{ id: string; message: string } | null>(null);
   const [capturingKey, setCapturingKey] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState("");
-  const activeLoaded = selectedId && loaded?.id === selectedId ? loaded : null;
-  const boardError = selectedId && boardErrorState?.id === selectedId ? boardErrorState.message : "";
-  const boardLoading = Boolean(selectedId && !activeLoaded && !boardError);
+
+  const selectedSummary = useMemo(
+    () => (selectedId ? boards?.find((item) => item.id === selectedId) ?? null : null),
+    [boards, selectedId],
+  );
+  // 選んだ白板の本体。共有キャッシュにあればすぐ出て、裏で読み直す（一覧の版と同じなら読み直さない）。
+  const entry = useWhiteboardPreview(selectedId ?? "", selectedSummary?.version);
+  const activeLoaded = useMemo<LoadedBoard | null>(() => {
+    if (!selectedId || entry.status !== "ready") return null;
+    return {
+      id: selectedId,
+      title: entry.title,
+      icon: entry.icon,
+      version: entry.version,
+      data: entry.data,
+      frames: listWhiteboardFrames(entry.data),
+      hasContent: toRenderableScene(entry.data, { fileUrlMode: "owner" }).elements.length > 0,
+    };
+  }, [selectedId, entry]);
+  // 読み直しでゴミ箱・削除済み・白板でないと分かったら、キャッシュの中身は捨てられ、ここに理由が出る。
+  const boardError = selectedId && (entry.status === "missing" || entry.status === "error")
+    ? entry.message || t("This whiteboard is no longer available.")
+    : "";
+  const boardLoading = Boolean(selectedId) && entry.status === "loading";
 
   const selectBoard = (nextId: string | null) => {
     setSelectedId(nextId);
     setCaptureError("");
-    setBoardErrorState(null);
   };
 
   useEffect(() => {
@@ -135,62 +176,34 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
   // スマホの戻るキーでピッカーだけを閉じる（アップロード中は閉じない）。
   useBackToClose(true, () => (capturingKey ? false : onClose()));
 
-  // 最新の一覧を取得する（/note-embed や新しく作った白板も確実に並ぶ）。
+  // 最新の一覧を取得する（/note-embed や新しく作った白板も確実に並ぶ）。すでに一覧を出していても裏で必ず読み直す。
   useEffect(() => {
     let cancelled = false;
+    const epoch = getDialogCacheEpoch();
+    // 取得中に識別子が変わったら、その応答は使わない（世代が変わるのでこの effect が読み直す）。
+    const stale = () => cancelled || getWhiteboardPreviewGeneration() !== generation;
     fetch("/api/pages", { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json().catch(() => null) as { pages?: WhiteboardPickerPage[]; error?: string } | null;
         if (!response.ok) throw new Error(data?.error || t("Could not load whiteboards."));
-        if (cancelled) return;
+        if (stale()) return;
+        if (Array.isArray(data?.pages)) {
+          setCachedWorkspacePages(data.pages as Parameters<typeof setCachedWorkspacePages>[0], epoch);
+        }
         const next = filterWhiteboards(data?.pages ?? []);
-        setBoards(next);
+        setBoardsState({ generation, list: next });
         setListError("");
         // 既存の埋め込み元がすでにゴミ箱・削除済みなら、一覧画面へ戻す。
         setSelectedId((current) => (current && !next.some((item) => item.id === current) ? null : current));
       })
       .catch((caught) => {
-        if (cancelled) return;
-        if (!boards) setBoards([]);
+        if (stale()) return;
+        setBoardsState((current) => (current.generation === generation && current.list ? current : { generation, list: [] }));
         setListError(caught instanceof Error ? caught.message : t("Could not load whiteboards."));
       });
     return () => { cancelled = true; };
-    // 初回マウント時だけ一覧を読む（親の pages は初期値として使う）。
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 選んだ白板の本体と枠一覧を取得する。
-  useEffect(() => {
-    if (!selectedId) return;
-    let cancelled = false;
-    fetch(`/api/pages/${encodeURIComponent(selectedId)}`, { cache: "no-store" })
-      .then(async (response) => {
-        const data = await response.json().catch(() => null) as { page?: { id: string; kind?: string; title: string; icon: string | null; version: number; data?: unknown }; error?: string } | null;
-        if (!response.ok || !data?.page || data.page.kind !== "whiteboard") {
-          throw new Error(data?.error || t("This whiteboard is no longer available."));
-        }
-        if (cancelled) return;
-        const scene = toRenderableScene(data.page.data, { fileUrlMode: "owner" });
-        setBoardErrorState(null);
-        setLoaded({
-          id: data.page.id,
-          title: data.page.title,
-          icon: data.page.icon ?? null,
-          version: typeof data.page.version === "number" ? data.page.version : 0,
-          data: data.page.data ?? { elements: [] },
-          frames: listWhiteboardFrames(data.page.data),
-          hasContent: scene.elements.length > 0,
-        });
-      })
-      .catch((caught) => {
-        if (!cancelled) {
-          setBoardErrorState({
-            id: selectedId,
-            message: caught instanceof Error ? caught.message : t("This whiteboard is no longer available."),
-          });
-        }
-      });
-    return () => { cancelled = true; };
-  }, [selectedId, t]);
+    // マウント時と識別子が変わった時だけ一覧を読む（親の pages は初期値として使う）。
+  }, [generation]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredBoards = useMemo(() => {
     const list = boards ?? [];
@@ -198,11 +211,6 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
     if (!q) return list;
     return list.filter((board) => (board.title.trim() || t("Untitled")).toLowerCase().includes(q));
   }, [boards, query, t]);
-
-  const selectedSummary = useMemo(
-    () => (selectedId ? boards?.find((item) => item.id === selectedId) ?? null : null),
-    [boards, selectedId],
-  );
 
   async function pickChoice(frame: WhiteboardFrameInfo | null, index: number) {
     if (!activeLoaded || capturingKey) return;
@@ -213,11 +221,25 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
       return;
     }
     const key = frameId || "__whole__";
+    const startedGeneration = generation;
+    const isStale = () => !openRef.current || getWhiteboardPreviewGeneration() !== startedGeneration;
     setCapturingKey(key);
     setCaptureError("");
     try {
-      const snapshot = await renderWhiteboardSnapshot(activeLoaded.data, { frameId: frameId || null });
-      if (!openRef.current) return;
+      // スライドに残る静止画は、キャッシュの中身ではなく、いま読み直した最新の白板から作る
+      // （画面にはキャッシュをすぐ出しているので、裏の読み直しが終わる前に押されることがある）。
+      const latest = await revalidateWhiteboardPreview(activeLoaded.id);
+      if (isStale()) return;
+      if (latest.status !== "ready") {
+        setCaptureError(
+          latest.status === "missing"
+            ? latest.message || t("This whiteboard is no longer available.")
+            : t("Could not capture the whiteboard."),
+        );
+        return;
+      }
+      const snapshot = await renderWhiteboardSnapshot(latest.data, { frameId: frameId || null });
+      if (isStale()) return;
       if (!snapshot.ok) {
         setCaptureError(
           snapshot.reason === "missing-frame"
@@ -228,21 +250,21 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
         );
         return;
       }
-      const fallbackTitle = activeLoaded.title.trim() || t("Untitled");
+      const fallbackTitle = latest.title.trim() || t("Untitled");
       const frameName = frame
         ? (snapshot.frameName || frame.name || t("Frame {number}", { number: index + 1 }))
         : fallbackTitle;
       const uploaded = await uploadImageBlob(snapshot.blob, frameId ? `whiteboard-frame-${frameId.slice(0, 12)}` : `whiteboard-${activeLoaded.id.slice(0, 12)}`);
-      if (!openRef.current) return;
+      if (isStale()) return;
       props.onPickSnapshot({
         pageId: activeLoaded.id,
         frameId,
         frameName,
-        boardTitle: activeLoaded.title,
+        boardTitle: latest.title,
         src: uploaded.url,
         width: snapshot.width,
         height: snapshot.height,
-        sourceVersion: activeLoaded.version,
+        sourceVersion: latest.version,
       });
       onClose();
     } catch (caught) {
@@ -259,6 +281,8 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
 
   const dialogTitle = mode === "snapshot" ? t("Insert whiteboard frame") : t("Embed whiteboard");
   const currentTitle = activeLoaded?.title.trim() || selectedSummary?.title.trim() || t("Untitled");
+  // 同じ白板・同じ版なら、読み直しで data が別のオブジェクトになっても描画済みの絵を使う。
+  const thumbnailCacheKey = activeLoaded ? `${activeLoaded.id}:${activeLoaded.version}` : undefined;
 
   return (
     <dialog
@@ -369,7 +393,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
                 onClick={() => void pickChoice(null, -1)}
               >
                 <div className="whiteboard-picker-thumb">
-                  <LazyPickerThumbnail data={activeLoaded.data} padding={12} ariaLabel={t("Whole whiteboard")} eager />
+                  <LazyPickerThumbnail data={activeLoaded.data} cacheKey={thumbnailCacheKey} padding={12} ariaLabel={t("Whole whiteboard")} eager />
                   {capturingKey === "__whole__" && (
                     <span className="whiteboard-picker-busy">
                       <LoaderCircle size={20} className="animate-spin" aria-hidden="true" />
@@ -394,7 +418,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
                     onClick={() => void pickChoice(frame, index)}
                   >
                     <div className="whiteboard-picker-thumb">
-                      <LazyPickerThumbnail data={activeLoaded.data} frameId={frame.id} ariaLabel={label} eager={index < 5} />
+                      <LazyPickerThumbnail data={activeLoaded.data} cacheKey={thumbnailCacheKey} frameId={frame.id} ariaLabel={label} eager={index < 5} />
                       {capturingKey === frame.id && (
                         <span className="whiteboard-picker-busy">
                           <LoaderCircle size={20} className="animate-spin" aria-hidden="true" />
