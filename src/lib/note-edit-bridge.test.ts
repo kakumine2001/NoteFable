@@ -106,8 +106,8 @@ describe("edit bar inset store", () => {
 });
 
 describe("ai panel state", () => {
-  it("tracks open state and dispatches only on transitions", async () => {
-    const { AI_PANEL_EVENT, isAiPanelOpen, setAiPanelOpen } = await import("@/lib/note-edit-bridge");
+  it("tracks open and end-side overlap state and dispatches only on transitions", async () => {
+    const { AI_PANEL_EVENT, isAiPanelCoveringEnd, isAiPanelOpen, setAiPanelOpen } = await import("@/lib/note-edit-bridge");
     const events: string[] = [];
     const prevWindow = globalThis.window;
     globalThis.window = {
@@ -116,12 +116,18 @@ describe("ai panel state", () => {
     try {
       setAiPanelOpen(false);
       expect(isAiPanelOpen()).toBe(false);
+      expect(isAiPanelCoveringEnd()).toBe(false);
       setAiPanelOpen(true);
-      setAiPanelOpen(true);
+      setAiPanelOpen(true, true);
       expect(isAiPanelOpen()).toBe(true);
-      setAiPanelOpen(false);
+      expect(isAiPanelCoveringEnd()).toBe(true);
+      setAiPanelOpen(true, false);
+      expect(isAiPanelOpen()).toBe(true);
+      expect(isAiPanelCoveringEnd()).toBe(false);
+      setAiPanelOpen(false, true);
       expect(isAiPanelOpen()).toBe(false);
-      expect(events).toEqual([AI_PANEL_EVENT, AI_PANEL_EVENT]);
+      expect(isAiPanelCoveringEnd()).toBe(false);
+      expect(events).toEqual([AI_PANEL_EVENT, AI_PANEL_EVENT, AI_PANEL_EVENT]);
     } finally {
       setAiPanelOpen(false);
       globalThis.window = prevWindow;

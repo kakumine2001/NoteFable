@@ -11,7 +11,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
 import { msg } from "@/lib/i18n/translate";
-import { AI_PANEL_EVENT, isAiPanelOpen } from "@/lib/note-edit-bridge";
+import { AI_PANEL_EVENT, isAiPanelCoveringEnd } from "@/lib/note-edit-bridge";
 import type { WhiteboardActions } from "@/lib/whiteboard/excalidraw-bridge";
 import type { PageCardPreview } from "@/lib/whiteboard/links";
 import { WhiteboardStylePanel, type WhiteboardMindmapPanel, type WhiteboardStyle } from "@/components/whiteboard/whiteboard-style-panel";
@@ -132,7 +132,7 @@ function subscribeAiPanel(onStoreChange: () => void) {
 export function WhiteboardChrome(props: WhiteboardChromeProps) {
   const { ui, editable, compact } = props;
   const t = useT();
-  const aiPanelOpen = useSyncExternalStore(subscribeAiPanel, isAiPanelOpen, () => false);
+  const aiPanelCoversEnd = useSyncExternalStore(subscribeAiPanel, isAiPanelCoveringEnd, () => false);
   // 描く道具を選んだまま同じボタンをもう一度押すと、見た目のパネルを畳む（もう一度で戻す）。道具を替えたら元に戻す。
   const activeTool = activeToolOf(ui, props.drawMode);
   const [panelHiddenFor, setPanelHiddenFor] = useState<WhiteboardTool | null>(null);
@@ -144,8 +144,8 @@ export function WhiteboardChrome(props: WhiteboardChromeProps) {
     }
     props.onSelectTool(tool);
   };
-  // 広い画面では右側に AI パネルが出るため、開いている間は右側のスタイルパネルを一時的に隠して重なりを防ぐ。
-  const hideSidePanel = !compact && aiPanelOpen;
+  // 広い画面では終了側（LTR は右・RTL は左）に AI パネルが重なる位置で開いている間だけスタイルパネルを一時的に隠す。
+  const hideSidePanel = !compact && aiPanelCoversEnd;
   const toolPanel = isDrawingTool(ui.tool) && !(panelHiddenFor && panelHiddenFor === activeTool);
   const showEditablePanel = !hideSidePanel && editable && (ui.selectedCount > 0 || toolPanel) && !ui.editingText;
   const reportOnlyImageId = !hideSidePanel && !showEditablePanel && !ui.editingText
