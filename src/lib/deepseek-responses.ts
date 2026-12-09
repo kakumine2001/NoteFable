@@ -18,7 +18,7 @@ export type DeepSeekResponsesRequest = {
   stream: boolean;
 };
 
-type DeepSeekResponsesEvent = {
+export type DeepSeekResponsesEvent = {
   type?: string;
   delta?: string | null;
   error?: {
@@ -66,9 +66,7 @@ export function buildDeepSeekResponsesRequest({
   };
 }
 
-export function parseDeepSeekResponsesDelta(line: string) {
-  const data = JSON.parse(line) as DeepSeekResponsesEvent;
-
+export function parseDeepSeekResponsesDeltaFromEvent(data: DeepSeekResponsesEvent) {
   if (data.type === "error" || data.type === "response.failed") {
     throw new Error(
       data.error?.message ??
@@ -87,6 +85,10 @@ export function parseDeepSeekResponsesDelta(line: string) {
 
   // 推論差分は本文に混ぜず（途中経過として chat-activity で別に扱う）、本文差分だけを返す。
   return data.type === "response.output_text.delta" ? (data.delta ?? "") : "";
+}
+
+export function parseDeepSeekResponsesDelta(line: string) {
+  return parseDeepSeekResponsesDeltaFromEvent(JSON.parse(line) as DeepSeekResponsesEvent);
 }
 
 // DeepSeek Responses API へストリームで要求し、SSE の本文を返す。失敗の扱いは OpenAI と同じ（fetchUpstream）。

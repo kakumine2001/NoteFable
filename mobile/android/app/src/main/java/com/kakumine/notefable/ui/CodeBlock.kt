@@ -217,11 +217,17 @@ object CodeHighlighter {
         return aliases[normalized] ?: normalized
     }
 
+    private val pythonDefRegex = Regex("""^\s*(def|class)\s+\w+""", RegexOption.MULTILINE)
+    private val pythonImportRegex = Regex("""^\s*(from|import)\s+\w+""", RegexOption.MULTILINE)
+    private val pythonCallRegex = Regex("""\b(input|print)\s*\(""")
+    private val identifierRegex = Regex("""[A-Za-z_][A-Za-z0-9_]*""")
+    private val whitespaceRegex = Regex("\\s+")
+
     /** 网页 guessLanguage：只认 Python。 */
     fun guess(code: String): String? {
-        val python = Regex("""^\s*(def|class)\s+\w+""", RegexOption.MULTILINE).containsMatchIn(code) ||
-            Regex("""^\s*(from|import)\s+\w+""", RegexOption.MULTILINE).containsMatchIn(code) ||
-            Regex("""\b(input|print)\s*\(""").containsMatchIn(code)
+        val python = pythonDefRegex.containsMatchIn(code) ||
+            pythonImportRegex.containsMatchIn(code) ||
+            pythonCallRegex.containsMatchIn(code)
         return if (python) "python" else null
     }
 
@@ -235,10 +241,11 @@ object CodeHighlighter {
 
     /** 自动识别：按各语言的特征计分，取最高且不低于 2 的。 */
     fun detect(code: String): String? {
+        val words = identifierRegex.findAll(code).map { it.value }.toSet()
         var best: String? = null
         var bestScore = 1
         for (language in languages) {
-            val score = relevance(code, language)
+            val score = relevance(code, words, language)
             if (score > bestScore) {
                 best = language
                 bestScore = score
@@ -247,11 +254,10 @@ object CodeHighlighter {
         return best
     }
 
-    private fun relevance(code: String, language: String): Int {
+    private fun relevance(code: String, words: Set<String>, language: String): Int {
         val spec = specs[language] ?: return 0
         var score = 0
         spec.signatures.forEach { if (it.containsMatchIn(code)) score += 2 }
-        val words = Regex("""[A-Za-z_][A-Za-z0-9_]*""").findAll(code).map { it.value }.toSet()
         score += words.count { word -> (if (spec.caseInsensitive) word.lowercase() else word).let { it in spec.keywords && it !in commonWords } }
         return score
     }
@@ -290,7 +296,7 @@ object CodeHighlighter {
         val signatures: List<Regex> = emptyList(),
     )
 
-    private fun words(text: String) = text.trim().split(Regex("\\s+")).toSet()
+    private fun words(text: String) = text.trim().split(whitespaceRegex).toSet()
 
     private val cTypes = words("int char void short long float double signed unsigned bool size_t const static struct union enum auto")
 

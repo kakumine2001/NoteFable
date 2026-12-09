@@ -762,17 +762,6 @@ internal val RoleLabelBase get() = TextStyle(
 // 回答头部的模型名：网页 .notion-role-model，正文字体 13px、500、无字距、灰色。
 internal val AssistantModelLabel get() = RoleLabelBase.copy(fontFamily = FontFamily.Default, fontSize = 13.sp, letterSpacing = 0.sp)
 
-// 网页的等宽字体（Geist Mono）没有非拉丁字形，这些字回落到普通 UI 字体；原生版的系统等宽字体回落时会出现倾斜字形，
-// 且阿拉伯字母有非零字距时会断开连写，因此非拉丁脚本用默认字体，阿拉伯字母字距归零。
-internal fun roleLabelStyle(text: String): TextStyle {
-    val nonMonospace = text.any { it.code >= 0x0590 }
-    val arabic = text.any { it.code in 0x0600..0x08FF || it.code in 0xFB50..0xFDFF || it.code in 0xFE70..0xFEFF }
-    return RoleLabelBase.copy(
-        fontFamily = if (nonMonospace) FontFamily.Default else RoleLabelBase.fontFamily,
-        letterSpacing = if (arabic) 0.sp else RoleLabelBase.letterSpacing,
-    )
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {

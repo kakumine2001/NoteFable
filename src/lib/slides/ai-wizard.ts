@@ -30,8 +30,6 @@ export type SlidesOptions = {
   generateImages?: boolean;
 };
 
-export type SlidesWizardOptions = SlidesOptions;
-
 // 表紙は slides に含めない。
 export type SlidesOutline = { title: string; slides: { title: string; points: string[] }[] };
 

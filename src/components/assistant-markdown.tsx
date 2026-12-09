@@ -1,62 +1,17 @@
 "use client";
 
 import { Check, Code2, Copy } from "lucide-react";
-import hljs from "highlight.js/lib/core";
-import bash from "highlight.js/lib/languages/bash";
-import c from "highlight.js/lib/languages/c";
-import cpp from "highlight.js/lib/languages/cpp";
-import csharp from "highlight.js/lib/languages/csharp";
-import css from "highlight.js/lib/languages/css";
-import java from "highlight.js/lib/languages/java";
-import javascript from "highlight.js/lib/languages/javascript";
-import json from "highlight.js/lib/languages/json";
-import markdown from "highlight.js/lib/languages/markdown";
-import php from "highlight.js/lib/languages/php";
-import python from "highlight.js/lib/languages/python";
-import ruby from "highlight.js/lib/languages/ruby";
-import rust from "highlight.js/lib/languages/rust";
-import sql from "highlight.js/lib/languages/sql";
-import typescript from "highlight.js/lib/languages/typescript";
-import xml from "highlight.js/lib/languages/xml";
-import yaml from "highlight.js/lib/languages/yaml";
 import { createContext, Fragment, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { msg } from "@/lib/i18n/translate";
 import type { ComponentProps, ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { HighlightedCode } from "@/lib/code-highlight";
 import { hasDollarMath, prepareMath } from "@/lib/math-markdown";
 import { createMarkdownBlockSplitter } from "@/lib/markdown-blocks";
 import { writeClipboardText } from "@/lib/clipboard";
 import { isAllowedAnswerImageUrl } from "@/lib/answer-image-guard";
 import { useT } from "@/components/i18n-provider";
-
-const highlightLanguages = [
-  ["bash", bash],
-  ["c", c],
-  ["cpp", cpp],
-  ["csharp", csharp],
-  ["css", css],
-  ["java", java],
-  ["javascript", javascript],
-  ["json", json],
-  ["markdown", markdown],
-  ["php", php],
-  ["python", python],
-  ["ruby", ruby],
-  ["rust", rust],
-  ["sql", sql],
-  ["typescript", typescript],
-  ["xml", xml],
-  ["yaml", yaml],
-] as const;
-
-for (const [language, definition] of highlightLanguages) {
-  if (!hljs.getLanguage(language)) {
-    hljs.registerLanguage(language, definition);
-  }
-}
-
-const highlightLanguageIds = highlightLanguages.map(([language]) => language);
 
 const languageAliases: Record<string, string> = {
   "c++": "cpp",
@@ -149,41 +104,31 @@ function guessLanguage(code: string) {
   return null;
 }
 
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
+// コードの色付け（highlight.js + 17 言語）は大きいので、コードブロックが出たときに初めて読み込む（KaTeX と同じ方式）。
+// 読み込みが済むまではそのままの文字を出し、済んだら表示中のすべてのコードブロックを色付けし直す。
+type CodeHighlighter = (code: string, guessedLanguage: string | null) => HighlightedCode;
+let codeHighlighter: CodeHighlighter | null = null;
+let codeHighlighterLoading: Promise<void> | null = null;
+const codeHighlighterListeners = new Set<() => void>();
+
+function subscribeCodeHighlighter(listener: () => void) {
+  codeHighlighterListeners.add(listener);
+  return () => { codeHighlighterListeners.delete(listener); };
 }
 
-function highlightCode(code: string, language: string | null) {
-  const explicitLanguage = normalizeLanguage(language);
-  const guessedLanguage = explicitLanguage ?? guessLanguage(code);
-
-  if (guessedLanguage && hljs.getLanguage(guessedLanguage)) {
-    const result = hljs.highlight(code, {
-      language: guessedLanguage,
-      ignoreIllegals: true,
+function loadCodeHighlighter() {
+  if (codeHighlighter || codeHighlighterLoading) return;
+  codeHighlighterLoading = import("@/lib/code-highlight")
+    .then(({ highlightCodeWithHljs }) => {
+      codeHighlighter = highlightCodeWithHljs;
+      codeHighlighterListeners.forEach((listener) => listener());
+    })
+    .catch(() => {
+      codeHighlighterLoading = null;
+      if (codeHighlighterListeners.size) {
+        window.setTimeout(() => { if (codeHighlighterListeners.size) loadCodeHighlighter(); }, 5000);
+      }
     });
-
-    return {
-      html: result.value,
-      language: guessedLanguage,
-      label: languageLabels[guessedLanguage] ?? guessedLanguage,
-    };
-  }
-
-  const result = hljs.highlightAuto(code, highlightLanguageIds);
-  const detectedLanguage =
-    result.language && result.relevance >= 2 ? result.language : "plaintext";
-
-  return {
-    html: detectedLanguage === "plaintext" ? escapeHtml(code) : result.value,
-    language: detectedLanguage,
-    label: languageLabels[detectedLanguage] ?? detectedLanguage,
-  };
 }
 
 function MarkdownCodeBlock({ children }: { children: ReactNode }) {
@@ -193,7 +138,28 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
   const [copied, setCopied] = useState(false);
   // children から抽出したコード文字列。コピー時にこの値をクリップボードへ渡す。
   const code = getNodeText(children);
-  const highlighted = highlightCode(code, getNodeLanguage(children));
+  const rawLanguage = getNodeLanguage(children);
+  const highlighter = useSyncExternalStore(subscribeCodeHighlighter, () => codeHighlighter, () => null);
+  useEffect(() => {
+    if (!highlighter) loadCodeHighlighter();
+  }, [highlighter]);
+  const highlighted = useMemo(() => {
+    const guessedLanguage = normalizeLanguage(rawLanguage) ?? guessLanguage(code);
+    if (highlighter) {
+      const result = highlighter(code, guessedLanguage);
+      return {
+        html: result.html,
+        language: result.language,
+        label: languageLabels[result.language] ?? result.language,
+      };
+    }
+    const fallbackLanguage = guessedLanguage && Object.hasOwn(languageLabels, guessedLanguage) ? guessedLanguage : "plaintext";
+    return {
+      html: null as string | null,
+      language: fallbackLanguage,
+      label: languageLabels[fallbackLanguage] ?? fallbackLanguage,
+    };
+  }, [code, rawLanguage, highlighter]);
 
   async function copyCode() {
     // 空のコードブロックではクリップボード操作を行わない。
@@ -225,10 +191,16 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
         </button>
       </div>
       <pre>
-        <code
-          className={`hljs language-${highlighted.language}`}
-          dangerouslySetInnerHTML={{ __html: highlighted.html }}
-        />
+        {highlighted.html !== null ? (
+          <code
+            className={`hljs language-${highlighted.language}`}
+            dangerouslySetInnerHTML={{ __html: highlighted.html }}
+          />
+        ) : (
+          <code className={`hljs language-${highlighted.language}`}>
+            {code}
+          </code>
+        )}
       </pre>
     </div>
   );

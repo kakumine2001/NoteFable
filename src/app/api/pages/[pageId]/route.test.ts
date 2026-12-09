@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  find: vi.fn(), update: vi.fn(), purge: vi.fn(), raw: vi.fn(), unsafe: vi.fn(), queryRaw: vi.fn(), revisionFind: vi.fn(), revisionDelete: vi.fn(),
+  find: vi.fn(), update: vi.fn(), purge: vi.fn(), raw: vi.fn(), unsafe: vi.fn(), queryRaw: vi.fn(), revisionFind: vi.fn(), revisionDelete: vi.fn(), after: vi.fn(),
 }));
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return { ...actual, after: mocks.after };
+});
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "mine" }) }));
 // サブページの探索（再帰の SQL）は note-tree-server に任せる。ここでは子が 1 つあるものとして扱う。
 vi.mock("@/lib/note-tree-server", async (importOriginal) => {
@@ -37,7 +41,8 @@ describe("page ownership and save concurrency", () => {
     expect(query.sql).toContain('p."deletedAt" IS NULL');
     expect(query.values).toEqual(["p1", "mine"]);
     expect(mocks.update).toHaveBeenCalledWith({ where: { id: { in: ["p1", "c1"] }, userId: "mine", deletedAt: null }, data: { deletedAt: expect.any(Date) } });
-    // 何も捨てていないなら、掃除もしない。
+    // 何も捨てていないなら、掃除も予約しない。
+    expect(mocks.after).not.toHaveBeenCalled();
     expect(mocks.purge).not.toHaveBeenCalled();
   });
 
@@ -150,7 +155,7 @@ describe("slim note save response (Prefer: return=minimal)", () => {
 describe("trashed notes", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.raw.mockResolvedValue(0); mocks.purge.mockResolvedValue({ count: 0 }); mocks.revisionFind.mockResolvedValue([]); });
 
-  it("moves a note and its sub-pages to the trash by stamping one deletedAt, leaving position and group alone, and then purges expired notes", async () => {
+  it("moves a note and its sub-pages to the trash by stamping one deletedAt, leaving position and group alone, and schedules expired-trash purge via after()", async () => {
     mocks.update.mockResolvedValue({ count: 2 });
     const before = Date.now();
     const response = await DELETE(request(), context);
@@ -160,6 +165,11 @@ describe("trashed notes", () => {
     expect(where).toEqual({ id: { in: ["p1", "c1"] }, userId: "mine", deletedAt: null });
     expect(Object.keys(data)).toEqual(["deletedAt"]);
     expect((data.deletedAt as Date).getTime()).toBeGreaterThanOrEqual(before);
+    // 掃除は応答を待たずに after() へ積まれる。
+    expect(mocks.purge).not.toHaveBeenCalled();
+    expect(mocks.after).toHaveBeenCalledTimes(1);
+    const task = mocks.after.mock.calls[0][0] as () => Promise<number>;
+    await task();
     // 保持期間（30 日）より前に捨てた、自分のノートだけを消す。
     const purge = mocks.purge.mock.calls[0][0].where;
     expect(purge.userId).toBe("mine");
@@ -168,10 +178,15 @@ describe("trashed notes", () => {
     expect(mocks.purge).toHaveBeenCalledTimes(1);
   });
 
-  it("still succeeds when purging expired notes fails", async () => {
+  it("still succeeds when scheduling or running the expired-notes purge fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.update.mockResolvedValue({ count: 1 });
     mocks.purge.mockRejectedValue(new Error("db hiccup"));
+    expect((await DELETE(request(), context)).status).toBe(200);
+    const task = mocks.after.mock.calls[0][0] as () => Promise<number>;
+    expect(await task()).toBe(0);
+
+    mocks.after.mockImplementationOnce(() => { throw new Error("outside request scope"); });
     expect((await DELETE(request(), context)).status).toBe(200);
   });
 

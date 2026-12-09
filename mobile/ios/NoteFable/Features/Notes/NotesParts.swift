@@ -242,37 +242,6 @@ struct NotesSectionHeading: View {
     }
 }
 
-struct NoteRowActionLabel: View {
-    let icon: [String]
-    let iconSize: CGFloat
-
-    var body: some View {
-        LucideIcon(icon, size: iconSize, strokeWidth: 2, color: Sm.muted)
-            .frame(width: 25.6, height: 25.6)
-            .contentShape(Rectangle())
-            .padding(.trailing, 3.2)
-    }
-}
-
-struct NoteRowAction: View {
-    private let icon: [String]
-    private let iconSize: CGFloat
-    private let label: String
-    private let action: () -> Void
-
-    init(icon: [String], iconSize: CGFloat, label: String, action: @escaping () -> Void) {
-        self.icon = icon
-        self.iconSize = iconSize
-        self.label = label
-        self.action = action
-    }
-
-    var body: some View {
-        NFIconButton(icon, label: label, size: 25.6, iconSize: iconSize, cornerRadius: 4, action: action)
-            .padding(.trailing, 3.2)
-    }
-}
-
 /// `.notion-sidebar-action.is-subtle`（手机）：侧栏最下面工具区的回收站行。
 /// 高 40、圆角 8、左右内边距 10、图标 15 + 间距 8.8 + 14 / 500 灰字。
 struct NotesSidebarActionRow: View {
@@ -301,36 +270,6 @@ struct NotesSidebarActionRow: View {
             .frame(height: 40)
         }
         .buttonStyle(.pressable(cornerRadius: 10, scale: 0.98))
-    }
-}
-
-/// `.notes-empty-new`：圆角 8、墨色底、左右 12、图标 16 + 间距 6、14 / 550 白字。首页的“新笔记”高 40，空状态里高 32。
-struct NotesInkButton: View {
-    private let title: String
-    private let height: CGFloat
-    private let icon: [String]
-    private let action: () -> Void
-
-    init(_ title: String, height: CGFloat, icon: [String] = Lucide.plus, action: @escaping () -> Void) {
-        self.title = title
-        self.height = height
-        self.icon = icon
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                LucideIcon(icon, size: 16, color: Sm.onInk)
-                Text(title)
-                    .font(.nf(14, weight: 550))
-                    .foregroundStyle(Sm.onInk)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: height)
-        }
-        .buttonStyle(.pressable(background: Sm.ink, pressedBackground: Sm.inkHover, cornerRadius: 8, scale: 0.97))
     }
 }
 

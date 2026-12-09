@@ -27,7 +27,6 @@
 /* ピンチで拡大縮小・2 本指で移動するので、ブラウザー自身のスクロールや拡大はさせない */
 .whiteboard, .whiteboard .excalidraw { touch-action: none; overscroll-behavior: none; }
 
-.whiteboard-floating,
 .whiteboard-title,
 .whiteboard-topbar-end > .whiteboard-tool,
 .whiteboard-toolbar,

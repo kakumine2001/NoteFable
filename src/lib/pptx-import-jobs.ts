@@ -1,6 +1,7 @@
 import { msg } from "@/lib/i18n/translate";
 import { postToNative } from "@/lib/native-bridge";
-import { importPptxFile, PptxImportError, type PptxImportProgress, type PptxImportResult } from "@/lib/slides/pptx-import";
+import type { PptxImportProgress, PptxImportResult } from "@/lib/slides/pptx-import";
+import { PptxImportError } from "@/lib/slides/pptx/types";
 import type { StorageLimitDetail } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 
@@ -32,6 +33,24 @@ let generation = 0;
 let state: PptxImportView | null = null;
 let activeController: AbortController | null = null;
 const listeners = new Set<() => void>();
+
+type ImportPptxFile = typeof import("@/lib/slides/pptx-import").importPptxFile;
+let cachedImporter: ImportPptxFile | null = null;
+let loadingImporter: Promise<ImportPptxFile> | null = null;
+
+function loadPptxImporter(): Promise<ImportPptxFile> {
+  if (cachedImporter) return Promise.resolve(cachedImporter);
+  if (loadingImporter) return loadingImporter;
+  loadingImporter = import("@/lib/slides/pptx-import")
+    .then((mod) => {
+      cachedImporter = mod.importPptxFile;
+      return mod.importPptxFile;
+    })
+    .finally(() => {
+      loadingImporter = null;
+    });
+  return loadingImporter;
+}
 
 function emit() {
   listeners.forEach((listener) => listener());
@@ -68,6 +87,8 @@ export function openPptxImport(placement: PptxImportPlacement = {}) {
     error: null,
   };
   emit();
+  // ダイアログを開いている間（ファイル選択中）にパーサーと JSZip を裏で先読みする（初期バンドルには入れない）。
+  void loadPptxImporter().catch(() => {});
 }
 
 export function closePptxImport(): boolean {
@@ -139,6 +160,12 @@ export async function startPptxImport(file: File, selectedGroupId?: string | nul
   const live = () => runGeneration === generation && state?.key === runKey && activeController === controller;
 
   try {
+    const importPptxFile = cachedImporter ?? await loadPptxImporter().catch(() => {
+      throw new Error(PPTX_IMPORT_FAILED);
+    });
+    if (controller.signal.aborted) {
+      throw new PptxImportError("aborted", "Import cancelled.");
+    }
     const result = await importPptxFile(file, {
       groupId,
       parentId,

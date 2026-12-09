@@ -13,7 +13,7 @@ import { NoteValidationError, readNoteRequest, validateNoteUpdate } from "@/lib/
 import { extractNoteWhiteboardPageIds } from "@/lib/whiteboard/frames";
 import { scheduleNoteEmbeddingSync } from "@/lib/note-embeddings";
 import { snapshotBeforeSave } from "@/lib/note-revisions";
-import { tryPurgeExpiredNotes } from "@/lib/note-trash";
+import { schedulePurgeExpiredNotes } from "@/lib/note-trash";
 import { NOTE_ONLY_ACTION_ERRORS, pageKindRejection } from "@/lib/page-kind-errors";
 import { descendantIds, lockNoteOrder, PAGE_FULL_SELECT, PAGE_SUMMARY_SELECT, pickPageSummary, serializePageRow } from "@/lib/note-tree-server";
 import { prefersMinimalReturn, PREFERENCE_APPLIED_MINIMAL } from "@/lib/note-save-response";
@@ -161,8 +161,8 @@ export async function DELETE(_request: Request, context: Context) {
       return result.count && subtree;
     });
     if (!ids) return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
-    // 期限切れのゴミ箱の掃除は、この操作の成否に影響させない。
-    await tryPurgeExpiredNotes(user.id);
+    // 期限切れのゴミ箱の掃除は応答後に回し、この操作の応答時間と成否に影響させない。
+    schedulePurgeExpiredNotes(user.id);
     return NextResponse.json({ ok: true, ids });
   } catch (error) { return noteApiError(error); }
 }

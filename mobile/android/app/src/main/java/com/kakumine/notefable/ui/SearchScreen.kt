@@ -625,24 +625,6 @@ internal fun Modifier.revealFlash(flash: RevealFlash?): Modifier {
 }
 
 /**
- * 侧栏的 Search 行（网页 .notion-sidebar-action.sidebar-search-trigger，手机）：紧接在"新建"按钮下面，
- * 与主操作同款无边框扁平行（高 44、圆角 10、搜索图标 16 + 间距 10 + 15sp/480 字）。
- */
-@Composable
-internal fun SidebarSearchRow(onClick: () -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
-    Row(
-        Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(44.dp).clip(shape)
-            .clickable(onClick = onClick).semantics { role = Role.Button }.padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        LucideIcon(Lucide.Search, 16.dp, Sm.Muted)
-        Text(stringResource(R.string.search), color = Sm.Text, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight(480))
-    }
-}
-
-/**
  * 打开聊天链接（笔记里的链接、检索结果、外部 VIEW intent）：和网页一样先切到聊天；ID 形式不对时回到新聊天并提示读不到。
  * 笔记存不上、留在笔记里时不动聊天（不停掉后台在生成的回答、不换会话）。
  */

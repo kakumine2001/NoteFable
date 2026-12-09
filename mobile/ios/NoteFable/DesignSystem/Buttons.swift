@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 网页里到处用的按钮和行（globals.css 的 .notion-icon-button / .notion-button / .sidebar-primary-action、
+// 网页里到处用的按钮和行（globals.css 的 .notion-icon-button / .notion-button、
 // settings-dialog.css 的 .settings-chip、.notes-dialog-option / .model-sheet-row），数值是手机宽度（< 640）下的。
 // 按下的手感照 motion.css：`:active { transform: scale(.97) }`，140ms、--ease-out；“减弱动态效果”时不缩放。
 
@@ -274,49 +274,6 @@ struct NotionButton: View {
             }
         }
         .buttonStyle(.notion(kind, large: large))
-    }
-}
-
-// MARK: - 侧栏的主按钮
-
-/// `.sidebar-primary-action`（手机）：侧栏最上面的“新聊天 / 新笔记”。整行宽、高 44、圆角 8、墨色底、左对齐，
-/// 图标 16 + 间距 8 + 16 / 550 白字，左右 11.2，阴影 0 1 2 rgba(12,23,48,.12)；按下缩到 .97，不可用 .6。
-///
-/// ```swift
-/// SidebarPrimaryButton(L("new_chat")) { newChat() }
-/// ```
-struct SidebarPrimaryButton: View {
-    private let title: String
-    private let icon: [String]
-    private let trailingIcon: [String]?
-    private let action: () -> Void
-
-    init(_ title: String, icon: [String] = Lucide.plus, trailingIcon: [String]? = nil, action: @escaping () -> Void) {
-        self.title = title
-        self.icon = icon
-        self.trailingIcon = trailingIcon
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                LucideIcon(icon, size: 16, color: Sm.onInk)
-                Text(title)
-                    .font(.nf(15, weight: 560))
-                    .foregroundStyle(Sm.onInk)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if let trailingIcon {
-                    LucideIcon(trailingIcon, size: 14, color: Sm.onInk.opacity(0.65))
-                }
-            }
-            .padding(.horizontal, 11.2)
-            .frame(maxWidth: .infinity)
-            .frame(height: 42)
-        }
-        .buttonStyle(.pressable(background: Sm.ink, pressedBackground: Sm.inkHover, cornerRadius: 9, scale: 0.97, disabledOpacity: 0.6))
-        .shadow(color: Sm.primaryShadow, radius: 1, x: 0, y: 1)
     }
 }
 

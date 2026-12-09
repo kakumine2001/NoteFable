@@ -180,32 +180,3 @@ private struct NoteImportTargetDialog: View {
         }
     }
 }
-
-/// `.notion-button.notes-home-new-group`（笔记首页和空状态里的"新项目""导入 Markdown"）：高 40、左右 12、圆角 4.8、
-/// 图标 16 + 间距 6.4 + 12.8 / 500 正文色；按下灰底并缩到 .97。
-struct NotesHomeTextButton: View {
-    private let icon: [String]
-    private let title: String
-    private let action: () -> Void
-
-    init(icon: [String], title: String, action: @escaping () -> Void) {
-        self.icon = icon
-        self.title = title
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6.4) {
-                LucideIcon(icon, size: 16, color: Sm.text)
-                Text(title)
-                    .font(.nf(12.8, weight: 500))
-                    .foregroundStyle(Sm.text)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
-        }
-        .buttonStyle(.pressable(scale: 0.97))
-    }
-}

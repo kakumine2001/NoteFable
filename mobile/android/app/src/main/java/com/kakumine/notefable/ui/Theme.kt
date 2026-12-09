@@ -1,6 +1,5 @@
 package com.kakumine.notefable.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -289,10 +288,6 @@ internal fun currentThemePreference(): ThemePreference {
     val pref by store.preference.collectAsState()
     return pref
 }
-
-/** 现在实际是不是深色：选了"跟随系统"时看系统设置（系统切换时 Activity 的配置跟着变，这里随之重组）。 */
-@Composable
-internal fun isAppDarkTheme(): Boolean = currentThemePreference().resolveDark(isSystemInDarkTheme())
 
 @Composable
 fun NoteFableTheme(darkTheme: Boolean = false, content: @Composable () -> Unit) {
