@@ -61,6 +61,8 @@ enum SearchHit: Equatable, Sendable, Identifiable {
 struct SearchLoaded: Equatable, Sendable {
     var key: String
     var data: SearchResponse?
+    /// 关键词的结果已经显示，还在等意思相近的笔记（`mode=semantic`）接在后面。
+    var semanticPending = false
 }
 
 struct SearchUiState: Equatable, Sendable {
@@ -93,6 +95,8 @@ struct SearchView: Equatable, Sendable {
     var idle: Bool
     var failed: Bool
     var loading: Bool
+    /// 关键词的结果已经出来，还在等意思相近的笔记（检索框里继续转圈；没有结果时显示"检索中"而不是"没有结果"）。
+    var semanticPending = false
     var data: SearchResponse?
     var terms: [String]
     var groups: [SearchGroup]
@@ -130,6 +134,7 @@ extension SearchUiState {
         let current = loaded.flatMap { !idle && $0.key == key ? $0 : nil }
         let failed = current != nil && current?.data == nil
         let loading = !idle && current == nil
+        let semanticPending = current?.semanticPending == true
         // 检索中保留上一次的结果（淡显），输入时画面不会一下子变空。
         let data = idle || failed ? nil : (current ?? loaded)?.data
         let terms = data.map { SearchFold.parseSearchTerms($0.query) } ?? []
@@ -140,7 +145,7 @@ extension SearchUiState {
         let ordered = chatFirst ? [chatGroup, noteGroup] : [noteGroup, chatGroup]
         return SearchView(
             query: query, projectId: projectId, kind: kind, kindOptions: kinds.count > 1 ? kinds : [],
-            key: key, idle: idle, failed: failed, loading: loading, data: data,
+            key: key, idle: idle, failed: failed, loading: loading, semanticPending: semanticPending, data: data,
             terms: terms, groups: ordered.filter { !$0.results.isEmpty }, projectOptions: options
         )
     }
@@ -148,6 +153,8 @@ extension SearchUiState {
 
 /// 全屏检索的状态（网页 SearchPanel）。每次打开检索时新建一个，和网页一样打开时输入、标签和结果都是空的。
 /// 输入停 250ms 后检索；条件变了就取消上一次请求，晚到的旧结果丢掉。关掉检索时调 [close]（Android 是界面的协程作用域结束）。
+/// 先用 `mode=keyword` 马上显示关键词命中的笔记和聊天；笔记没满、检索词够长、不是只搜聊天时，再用 `mode=semantic`
+/// 把意思相近的笔记接在后面（网页 src/lib/progressive-search.ts）。语义检索失败时保留关键词的结果，高亮的行不变。
 @MainActor
 @Observable
 final class SearchViewModel {
@@ -258,16 +265,35 @@ final class SearchViewModel {
             do {
                 try await sleep(debounceMs)
                 try Task.checkCancellation()
-                result = try await backend.search(query: query, scope: searchScope, projectId: projectId, kind: kind)
+                result = try await backend.search(query: query, scope: searchScope, projectId: projectId, kind: kind, mode: .keyword)
             } catch is CancellationError {
                 return
             } catch {
                 result = nil
             }
-            // 被取消的请求即使晚到也不写回。
+            let keyword: SearchResponse
+            do {
+                // 被取消的请求即使晚到也不写回。self 只在这个块里留住（等语义检索时不拖住已经关掉的检索）。
+                guard let self, !Task.isCancelled, self.scheduledKey == key else { return }
+                let pending = result.map { SearchStages.wantsSemanticNotes(searchScope, query, $0.notes.count) } ?? false
+                self.state.loaded = SearchLoaded(key: key, data: result, semanticPending: pending)
+                if result != nil { self.state.active = 0 }
+                guard let result, pending else { return }
+                keyword = result
+            }
+            let semantic: SearchResponse?
+            do {
+                semantic = try await backend.search(query: query, scope: searchScope, projectId: projectId, kind: kind, mode: .semantic)
+            } catch is CancellationError {
+                return
+            } catch {
+                semantic = nil
+            }
             guard let self, !Task.isCancelled, self.scheduledKey == key else { return }
-            self.state.loaded = SearchLoaded(key: key, data: result)
-            if result != nil { self.state.active = 0 }
+            var merged = keyword
+            if let semantic { merged.notes = SearchStages.mergeSemanticNotes(keyword.notes, semantic.notes) }
+            // 接在关键词的笔记后面；画面不清空，高亮的行也不重置。
+            self.state.loaded = SearchLoaded(key: key, data: merged, semanticPending: false)
         }
     }
 }

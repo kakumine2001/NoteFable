@@ -23,6 +23,8 @@ final class AppEnvironment {
 
     /// 身份所在的 Cookie 存储（`<Application Support>/cookies.json`）。
     let cookieJar: PersistentCookieJar
+    /// 本站图片的磁盘缓存（`RemoteImageLoader` 用）；换身份时整个清掉（[onIdentityChanged]）。
+    let imageDiskCache: ImageDiskCache
     let transport: HTTPTransport
     let api: NoteFableApi
     let accountApi: AccountApi
@@ -155,6 +157,7 @@ final class AppEnvironment {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let cookieJar = PersistentCookieJar(fileURL: directory.appendingPathComponent("cookies.json"))
         self.cookieJar = cookieJar
+        imageDiskCache = ImageDiskCache(root: dataDirectory.map { $0.appendingPathComponent("image-cache", isDirectory: true) } ?? ImageDiskCache.defaultRoot())
         let aiConsent = AiConsentStore(defaults: defaults)
         self.aiConsent = aiConsent
         let aiConsentFlag = aiConsent.flag
@@ -337,6 +340,7 @@ final class AppEnvironment {
         diagrams.clearJobs()
         // 图片按归属校验：旧身份读到的不留给新身份，还在路上的回来也不存。
         imageGeneration += 1
+        imageDiskCache.removeAll()
         imageCache.removeAll()
         imageLoads.removeAll()
         identityGeneration += 1

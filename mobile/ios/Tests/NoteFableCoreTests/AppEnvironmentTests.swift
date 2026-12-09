@@ -193,6 +193,24 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertEqual(log.count(image), 2, "the other identity's images are not reused")
     }
 
+    func testIdentityChangeWipesTheImageDiskCache() async throws {
+        let environment = try makeEnvironment()
+        let cache = environment.imageDiskCache
+        // 放在 App 的数据目录里（测试的临时目录），不碰真正的 Caches。
+        XCTAssertTrue(cache.root.path.hasPrefix(directory.path))
+        let cover = environment.absoluteUrl("/api/pages/covers?key=page-covers%2Fu1%2Fa.png")
+        let before = cache.token()
+        XCTAssertTrue(cache.store(Data("cover".utf8), for: cover, maxAge: 60, token: before))
+        XCTAssertEqual(cache.data(for: cover), Data("cover".utf8))
+
+        environment.onIdentityChanged()
+        XCTAssertNil(cache.data(for: cover), "an account's images are never served after sign-out or to another account")
+        XCTAssertFalse(cache.store(Data("late".utf8), for: cover, maxAge: 60, token: before), "a read started before the change is not kept")
+        cache.waitForCleanup()
+        // 下次启动（新的 AppEnvironment）也读不到。
+        XCTAssertNil(try makeEnvironment().imageDiskCache.data(for: cover))
+    }
+
     func testFailedImageReadsAreNotCached() async throws {
         let environment = try makeEnvironment()
         for _ in 0..<2 {

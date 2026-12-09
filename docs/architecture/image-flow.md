@@ -134,8 +134,8 @@ sequenceDiagram
     Browser->>ImageRoute: Request image
     ImageRoute->>Database: Check ownership
     alt Private Blob
-        ImageRoute->>Storage: Create single-image read URL (5 minutes)
-        ImageRoute-->>Browser: 302 redirect (private, no-store)
+        ImageRoute->>Storage: Create or reuse single-image read URL (5 minutes)
+        ImageRoute-->>Browser: 302 redirect (private, max-age up to 240, Vary Cookie)
         Browser->>Storage: Fetch image with short-lived URL
         Storage-->>Browser: Return image bytes
     else Local file storage
@@ -146,6 +146,13 @@ sequenceDiagram
 ```
 
 该 API 先检查当前用户归属，再签发单张图片的短时读取权限。Blob 模式下浏览器会看到签名后的读取 URL，但拿不到 Blob 写入密钥或其他图片的访问权限；本地模式直接返回文件字节。
+
+`/api/attachments/:id/image` 与 `/api/proposals/:id/image` 共用 `src/lib/storage.ts` 的 `getStoredImageReadGrant` + `storedImageRedirect`：
+
+- **签名 URL 复用**：签发单图读取权限要往返一次 Blob API（`issueSignedToken`），所以同一存储路径（规范化后的 pathname）的签名 URL 在本实例内存里复用：有效期仍是 5 分钟，只在剩余 ≥ 90 秒（签发后 210 秒内）时复用；同时发起的同一张只签发一次；最多 500 条，超出时先丢不能再复用的、再按最久未用丢弃；`deleteStoredImage` / `deleteStoredPrefix`（含签发中的）立刻作废对应条目。缓存的只是“这一张图”的签名 URL，从不签发通配符权限；归属检查在每次请求、签发或复用之前都会执行。
+- **浏览器私有缓存**：302 的 `Cache-Control` 是 `private, max-age=<N>`，`N = min(240, 签名 URL 剩余秒数 − 60)`（全新签发时 240；剩余不足 60 秒时退回 `private, no-store`），所以同一会话里反复渲染同一张图不再每次往返服务器、数据库和 Blob，而浏览器也不会在签名过期后还沿用缓存的跳转。带 `Vary: Cookie`（登录、退出、切换账号后 Cookie 变化，不复用旧身份缓存的跳转，重新走归属检查）和 `Referrer-Policy: no-referrer`。绝不使用 `public` / `s-maxage`，CDN 等共享缓存不会保存。本地文件存储模式仍直接返回字节（`private, max-age=3600`）。
+
+iOS 另有内容不变图片的磁盘缓存（`Core/Support/ImageDiskCache.swift`，见 [ios-native.md](ios-native.md)）：只存原始字节，按身份分区，换身份时整个清空。
 
 ### 聊天图片卡片与全屏查看器（Web / Android / iOS）
 
@@ -252,6 +259,8 @@ deleteStoredImage(storagePath): Promise<void>
 deleteStoredPrefix(prefix): Promise<void>
 listStoredFiles(prefix, cursor?, limit?): Promise<{ files, cursor? }>
 getStoredImageReadUrl(storagePath): Promise<string | null>
+getStoredImageReadGrant(storagePath): Promise<{ url, expiresAt } | null>
+storedImageRedirect(grant, now?): Response
 sharesForeignStorage(): boolean
 ```
 

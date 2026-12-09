@@ -8,6 +8,7 @@ import { pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { excerptFromBlock, extractNoteChunks, type NoteTextChunk } from "@/lib/note-text";
 import { databaseSchema, prisma } from "@/lib/prisma";
 import { usageDay } from "@/lib/usage-limits";
+import { SEMANTIC_MIN_QUERY_CHARS } from "@/types/search";
 
 // ノートの意味検索（セマンティック検索）。ノート本文をチャンクに分け、埋め込み（意味を表すベクトル）にして NoteEmbedding に持つ。
 // 本文のコピーは索引に持たず、NotePage.version と一致するチャンクだけを使って、一致した上位ノートの現在の本文から抜粋を作る。
@@ -25,7 +26,8 @@ export const AI_SEMANTIC_THRESHOLD = 0.32;
 const MAX_TEXTS_PER_REQUEST = 64;
 const INDEX_TIMEOUT_MS = 10_000;
 const MAX_SCANNED_CHUNKS = 2000;
-const MIN_QUERY_CHARS = 2;
+// 画面が mode=semantic を頼むかの判断（wantsSemanticNotes）と同じ最短の長さ。
+const MIN_QUERY_CHARS = SEMANTIC_MIN_QUERY_CHARS;
 const BACKGROUND_BACKFILL_NOTES = 20;
 const BACKGROUND_BACKFILL_ROUNDS = 5;
 // インスタンスをまたいで共有する 1 日あたりの埋め込み上限（UsageCounter を使う）。

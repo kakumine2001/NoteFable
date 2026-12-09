@@ -331,7 +331,7 @@ NOTEFABLE_MODELS=[{"id":"gpt-6-luna"},{"id":"claude-haiku-5-5","label":"Claude",
 ```text
 Client -> POST /api/uploads -> @vercel/blob/client 直传临时附件（chat-uploads/）
 Vercel Function -> @vercel/blob (put / get / head / list / del) -> Private Vercel Blob
-/api/attachments/[id]/image -> getStoredImageReadUrl()（5 分钟单图签名 URL 302 重定向）
+/api/attachments/[id]/image -> getStoredImageReadGrant() + storedImageRedirect()（5 分钟单图签名 URL，同一实例内残余 ≥90 秒时复用；302 为 private, max-age ≤240、Vary: Cookie，见 image-flow.md）
 PostgreSQL -> 仅保存 storage path / 元数据
 ```
 

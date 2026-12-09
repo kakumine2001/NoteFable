@@ -6,7 +6,8 @@ import { createPortal } from "react-dom";
 import "@/components/search-dialog.css";
 import { findTermRanges } from "@/lib/search-fold";
 import { useBackToClose } from "@/lib/use-back-to-close";
-import { MAX_SEARCH_QUERY_CHARS, parseSearchTerms, type ChatSearchResult, type NoteSearchResult, type SearchResponse, type SearchScope } from "@/types/search";
+import { runProgressiveSearch } from "@/lib/progressive-search";
+import { MAX_SEARCH_QUERY_CHARS, parseSearchTerms, type ChatSearchResult, type NoteSearchResult, type SearchMode, type SearchResponse, type SearchScope } from "@/types/search";
 import { useI18n } from "@/components/i18n-provider";
 import type { TextDirection } from "@/lib/i18n/locale";
 import { msg } from "@/lib/i18n/translate";
@@ -16,7 +17,8 @@ import { creatablePageKinds, isCanvasKind, PAGE_KIND_LABELS, PAGE_KIND_SECTION_L
 
 type Result = NoteSearchResult | ChatSearchResult;
 // key は「どの検索条件の結果か」。data が null なら、その条件の検索に失敗した。
-type Loaded = { key: string; data: SearchResponse | null };
+// semanticPending は、キーワードの結果を出したあと、意味が近いノート（mode=semantic）をまだ待っている。
+type Loaded = { key: string; data: SearchResponse | null; semanticPending?: boolean };
 export type SearchProject = { id: string; name: string };
 
 const DEBOUNCE_MS = 250;
@@ -40,6 +42,14 @@ export function splitHighlight(text: string, terms: string[]): { text: string; m
   }
   if (last < text.length) parts.push({ text: text.slice(last), match: false });
   return parts;
+}
+
+// 意味が近いノートを後から足したとき、選んでいた行がずれないようにする。利用者が選び直していなければ（矢印キー・マウス）
+// 先頭のまま（Enter はいつも一番上を開く。アプリと同じ）。選び直していて、ノートが先に並ぶ画面（pages）で、選んでいたのが
+// ノートの後ろの会話なら、足した件数だけ下げる。ノートの中か、ノートが後ろの画面（chat）なら、そのまま。
+export function activeAfterNotesAppended(active: number, { moved, notesFirst, keywordNotes, chats, added }: { moved: boolean; notesFirst: boolean; keywordNotes: number; chats: number; added: number }) {
+  if (!moved || !notesFirst || added <= 0) return active;
+  return active >= keywordNotes && active < keywordNotes + chats ? active + added : active;
 }
 
 // 絞り込みの選択肢。いま開いている会話のプロジェクトを先頭に、あとは渡された順。
@@ -143,6 +153,9 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const inputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // 今の結果で利用者が行を選び直したか（矢印キー・マウス）。後から足した行で選択を動かしたら、その行を見える所へ出す。
+  const movedRef = useRef(false);
+  const revealActiveRef = useRef(false);
   const baseId = useId();
 
   const projectOptions = orderProjects(projects ?? [], currentProjectId);
@@ -157,27 +170,44 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
   useEffect(() => {
     if (!query) return;
     // 入力が止まってから検索する。条件が変わったら前のリクエストは中止し、遅れて届いた古い結果は捨てる。
+    // まずキーワード一致（mode=keyword、埋め込み API を待たない）を出し、ノートが上限に届かなければ意味が近いノート（mode=semantic）を後ろに足す。
     const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const params = new URLSearchParams({ q: query, scope });
-        if (projectId) params.set("projectId", projectId);
-        if (kind) params.set("kind", kind);
-        const response = await fetch(`/api/search?${params}`, { signal: controller.signal, cache: "no-store" });
-        if (!response.ok) throw new Error(`Search failed with ${response.status}`);
-        const data = await response.json() as SearchResponse;
-        if (controller.signal.aborted) return;
-        setLoaded({ key, data });
-        setActive(0);
-      } catch {
-        if (!controller.signal.aborted) setLoaded({ key, data: null });
-      }
+    const fetchMode = async (mode: SearchMode) => {
+      const params = new URLSearchParams({ q: query, scope, mode });
+      if (projectId) params.set("projectId", projectId);
+      if (kind) params.set("kind", kind);
+      const response = await fetch(`/api/search?${params}`, { signal: controller.signal, cache: "no-store" });
+      if (!response.ok) throw new Error(`Search failed with ${response.status}`);
+      return await response.json() as SearchResponse;
+    };
+    const timer = setTimeout(() => {
+      let keywordNotes = 0;
+      void runProgressiveSearch({ scope, query, signal: controller.signal, fetchMode }, {
+        onKeyword: (data, semanticPending) => {
+          keywordNotes = data.notes.length;
+          setLoaded({ key, data, semanticPending });
+          movedRef.current = false;
+          setActive(0);
+        },
+        // 後から足すときは画面を空にせず、選んでいる行も戻さない（ずれる分だけ動かす）。
+        onSemantic: (data, added) => {
+          setLoaded({ key, data, semanticPending: false });
+          const chats = scope === "notes" ? 0 : data.chats.length;
+          const moved = movedRef.current;
+          setActive((current) => {
+            const next = activeAfterNotesAppended(current, { moved, notesFirst: view === "pages", keywordNotes, chats, added });
+            if (next !== current) revealActiveRef.current = true;
+            return next;
+          });
+        },
+        onError: () => setLoaded({ key, data: null }),
+      });
     }, DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [key, query, scope, projectId, kind]);
+  }, [key, query, scope, projectId, kind, view]);
 
   // 開いたら入力欄にフォーカスし、閉じたら開く前にいた場所へ戻す（画面から消えた要素は無視する）。
   useEffect(() => {
@@ -191,6 +221,8 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
   const current = !idle && loaded?.key === key ? loaded : null;
   const failed = current !== null && current.data === null;
   const loading = !idle && current === null;
+  // キーワードの結果は出ていて、意味が近いノートを後から足すのを待っている。
+  const semanticPending = current?.semanticPending === true;
   // 検索中は直前の結果を薄く出したままにする（入力のたびに画面が空にならない）。
   const data = idle || failed ? null : (current ?? loaded)?.data ?? null;
   const terms = data ? parseSearchTerms(data.query) : [];
@@ -204,6 +236,17 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
   const activeIndex = Math.min(active, rows.length - 1);
   const listId = `${baseId}-list`;
   const optionId = (index: number) => `${baseId}-option-${index}`;
+
+  useEffect(() => {
+    if (!revealActiveRef.current) return;
+    revealActiveRef.current = false;
+    bodyRef.current?.querySelector(`[data-index="${activeIndex}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
+  function pick(index: number) {
+    movedRef.current = true;
+    setActive(index);
+  }
 
   function select(result: Result) {
     // 先に閉じてから移動する（移動の履歴操作は、シートを閉じる処理より前に走らせる）。
@@ -220,7 +263,7 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
       if (!rows.length) return;
       event.preventDefault();
       const next = (activeIndex + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length;
-      setActive(next);
+      pick(next);
       bodyRef.current?.querySelector(`[data-index="${next}"]`)?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter" && current && rows[activeIndex]) {
       event.preventDefault();
@@ -288,7 +331,7 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
         <button type="button" className="notion-button" onClick={() => setRetry((count) => count + 1)}>{t("Try again")}</button>
       </div>
     );
-  } else if (loading && !rows.length) {
+  } else if ((loading || semanticPending) && !rows.length) {
     body = <div className="search-empty search-loading" role="status"><Loader2 size={16} className="search-spinner" aria-hidden="true" />{t("Searching…")}</div>;
   } else if (!rows.length) {
     body = (
@@ -308,7 +351,7 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
               const rowIndex = index++;
               const projectName = result.projectId ? projectNames.get(result.projectId) : undefined;
               return <ResultRow key={`${result.kind}:${result.id}`} id={optionId(rowIndex)} index={rowIndex} result={result} terms={terms} projectName={projectName}
-                active={rowIndex === activeIndex} onHover={setActive} onSelect={select} />;
+                active={rowIndex === activeIndex} onHover={pick} onSelect={select} />;
             })}
           </div>
         ))}
@@ -316,7 +359,7 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
     );
   }
 
-  const status = idle ? "" : failed ? t("Search is unavailable.") : loading ? t("Searching.") : (rows.length === 1 ? t("1 result.") : t("{count} results.", { count: rows.length }));
+  const status = idle ? "" : failed ? t("Search is unavailable.") : loading || (semanticPending && !rows.length) ? t("Searching.") : (rows.length === 1 ? t("1 result.") : t("{count} results.", { count: rows.length }));
   const listboxShown = rows.length > 0 && !failed;
 
   return (
@@ -327,10 +370,10 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
           <Search size={18} aria-hidden="true" className="search-field-icon" />
           <input ref={inputRef} value={input} maxLength={MAX_SEARCH_QUERY_CHARS} type="text" inputMode="search" enterKeyHint="search"
             autoComplete="off" autoCorrect="off" spellCheck={false} placeholder={t("Search chats and pages")} aria-label={t("Search chats and pages")} className="search-input"
-            role="combobox" aria-expanded={listboxShown} aria-controls={listboxShown ? listId : undefined} aria-autocomplete="list" aria-busy={loading}
+            role="combobox" aria-expanded={listboxShown} aria-controls={listboxShown ? listId : undefined} aria-autocomplete="list" aria-busy={loading || semanticPending}
             aria-activedescendant={listboxShown && !loading ? optionId(activeIndex) : undefined}
             onChange={(event) => { setInput(event.target.value); setActive(0); }} onKeyDown={onInputKeyDown} />
-          {loading && <Loader2 size={16} className="search-spinner" aria-hidden="true" />}
+          {(loading || semanticPending) && <Loader2 size={16} className="search-spinner" aria-hidden="true" />}
           <button type="button" className="search-close" aria-label={t("Close search")} onClick={onClose}><X size={18} /></button>
         </div>
         <div className="search-toolbar">

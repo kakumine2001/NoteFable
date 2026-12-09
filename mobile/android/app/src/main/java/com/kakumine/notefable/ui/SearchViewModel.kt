@@ -7,8 +7,11 @@ import com.kakumine.notefable.data.PageKind
 import com.kakumine.notefable.data.PageKindTable
 import com.kakumine.notefable.data.SearchBackend
 import com.kakumine.notefable.data.SearchFold
+import com.kakumine.notefable.data.SearchMode
 import com.kakumine.notefable.data.SearchResponse
 import com.kakumine.notefable.data.SearchScope
+import com.kakumine.notefable.data.mergeSemanticNotes
+import com.kakumine.notefable.data.wantsSemanticNotes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -44,8 +47,11 @@ sealed interface SearchHit {
     }
 }
 
-/** 哪个检索条件的结果；data 为 null 表示这次检索失败。 */
-data class SearchLoaded(val key: String, val data: SearchResponse?)
+/**
+ * 哪个检索条件的结果；data 为 null 表示这次检索失败。
+ * [semanticPending]：关键词的结果已经显示，还在等意思相近的笔记（`mode=semantic`）接在后面。
+ */
+data class SearchLoaded(val key: String, val data: SearchResponse?, val semanticPending: Boolean = false)
 
 data class SearchUiState(
     val input: String = "",
@@ -74,6 +80,8 @@ data class SearchView(
     val idle: Boolean,
     val failed: Boolean,
     val loading: Boolean,
+    /** 关键词的结果已经出来，还在等意思相近的笔记（输入框里继续转圈；没有结果时显示"检索中"而不是"没有结果"）。 */
+    val semanticPending: Boolean,
     val data: SearchResponse?,
     val terms: List<String>,
     val groups: List<SearchGroup>,
@@ -104,18 +112,21 @@ fun SearchUiState.view(projects: List<ChatProjectSummary>, currentProjectId: Str
     val current = loaded?.takeIf { !idle && it.key == key }
     val failed = current != null && current.data == null
     val loading = !idle && current == null
+    val semanticPending = current?.semanticPending == true
     // 检索中保留上一次的结果（淡显），输入时画面不会一下子变空。
     val data = if (idle || failed) null else (current ?: loaded)?.data
     val terms = data?.let { SearchFold.parseSearchTerms(it.query) } ?: emptyList()
     val chats = if (scope == SearchScope.Notes) emptyList() else data?.chats.orEmpty().map { SearchHit.Chat(it) }
     val notes = if (scope == SearchScope.Chats) emptyList() else data?.notes.orEmpty().map { SearchHit.Note(it) }
     val ordered = if (chatFirst) listOf(SearchGroup(true, chats), SearchGroup(false, notes)) else listOf(SearchGroup(false, notes), SearchGroup(true, chats))
-    return SearchView(query, projectId, kind, if (kinds.size > 1) kinds else emptyList(), key, idle, failed, loading, data, terms, ordered.filter { it.results.isNotEmpty() }, options)
+    return SearchView(query, projectId, kind, if (kinds.size > 1) kinds else emptyList(), key, idle, failed, loading, semanticPending, data, terms, ordered.filter { it.results.isNotEmpty() }, options)
 }
 
 /**
  * 全屏检索的状态（网页 SearchPanel）。每次打开检索时新建一个，和网页一样打开时输入、标签和结果都是空的。
  * 输入停 250ms 后检索；条件变了就取消上一次请求，晚到的旧结果丢掉。
+ * 先用 `mode=keyword` 马上显示关键词命中的笔记和聊天；笔记没满、检索词够长、不是只搜聊天时，再用 `mode=semantic`
+ * 把意思相近的笔记接在后面（网页 src/lib/progressive-search.ts）。语义检索失败时保留关键词的结果，高亮的行不变。
  */
 class SearchViewModel(
     private val scope: CoroutineScope,
@@ -179,17 +190,27 @@ class SearchViewModel(
         if (view.idle) return
         val key = view.key
         val searchScope = _state.value.scope
+        val projectId = view.projectId.ifEmpty { null }
+        val kind = view.kind.ifEmpty { null }
         job = scope.launch {
             delay(debounceMs)
-            val result = try {
-                backend.search(view.query, searchScope, view.projectId.ifEmpty { null }, view.kind.ifEmpty { null })
+            suspend fun search(mode: SearchMode): SearchResponse? = try {
+                backend.search(view.query, searchScope, projectId, kind, mode)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
                 null
             }
+            val result = search(SearchMode.Keyword)
             if (scheduledKey != key) return@launch
-            _state.update { it.copy(loaded = SearchLoaded(key, result), active = if (result != null) 0 else it.active) }
+            val pending = result != null && wantsSemanticNotes(searchScope, view.query, result.notes.size)
+            _state.update { it.copy(loaded = SearchLoaded(key, result, pending), active = if (result != null) 0 else it.active) }
+            if (result == null || !pending) return@launch
+            val semantic = search(SearchMode.Semantic)
+            if (scheduledKey != key) return@launch
+            val notes = semantic?.let { mergeSemanticNotes(result.notes, it.notes) } ?: result.notes
+            // 接在关键词的笔记后面；画面不清空，高亮的行也不重置。
+            _state.update { it.copy(loaded = SearchLoaded(key, result.copy(notes = notes), false)) }
         }
     }
 

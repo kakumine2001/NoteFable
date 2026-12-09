@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { proposalImage } from "@/lib/page-ai/proposals";
-import { getStoredImageReadUrl, readStoredImage } from "@/lib/storage";
+import { getStoredImageReadGrant, readStoredImage, storedImageRedirect } from "@/lib/storage";
 import { msg } from "@/lib/i18n/translate";
 
 type Context = { params: Promise<{ proposalId: string }> };
@@ -21,8 +21,9 @@ export async function GET(request: NextRequest, context: Context) {
     const { proposalId } = await context.params;
     const image = await proposalImage(user.id, proposalId, change, side);
     if (!image) return NextResponse.json({ error: msg("Proposal not found.") }, { status: 404 });
-    const readUrl = await getStoredImageReadUrl(image.path);
-    if (readUrl) return new Response(null, { status: 302, headers: { Location: readUrl, "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" } });
+    // 所有者を確かめたあとだけ、その 1 枚を読める短い期限の URL へ転送する（ブラウザのキャッシュにだけ少しの間残す）。
+    const grant = await getStoredImageReadGrant(image.path);
+    if (grant) return storedImageRedirect(grant);
     const bytes = await readStoredImage(image.path).catch(() => null);
     if (!bytes) return NextResponse.json({ error: msg("Proposal not found.") }, { status: 404 });
     return new NextResponse(new Uint8Array(bytes), {

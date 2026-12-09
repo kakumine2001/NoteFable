@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // 提案の「元に戻す」・縮小画像・改前/改後コンテンツ取得エンドポイント（処理そのものは src/lib/page-ai/proposals.test.ts）。
 const mocks = vi.hoisted(() => ({ undo: vi.fn(), image: vi.fn(), content: vi.fn(), sync: vi.fn(), readUrl: vi.fn(), read: vi.fn() }));
-vi.mock("@/lib/storage", () => ({ getStoredImageReadUrl: mocks.readUrl, readStoredImage: mocks.read }));
+// 転送の作り方（storedImageRedirect）は本物を使い、署名付き URL の発行と読み出しだけ差し替える。
+vi.mock("@/lib/storage", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/storage")>()), getStoredImageReadGrant: mocks.readUrl, readStoredImage: mocks.read }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "u1" }) }));
 vi.mock("@/lib/note-embeddings", () => ({ scheduleNoteEmbeddingSync: mocks.sync }));
 vi.mock("@/lib/page-ai/proposals", () => ({ undoProposal: mocks.undo, proposalImage: mocks.image, proposalContent: mocks.content }));
@@ -54,13 +55,23 @@ describe("GET /api/proposals/:id/image", () => {
 
   it("sends the owner's thumbnail through a short-lived link to that one file, like chat images", async () => {
     mocks.image.mockResolvedValue({ mimeType: "image/png", path: "proposal-images/u1/a.png" });
-    mocks.readUrl.mockResolvedValue("https://blob.example/proposal-images/u1/a.png?token=short");
+    mocks.readUrl.mockResolvedValue({ url: "https://blob.example/proposal-images/u1/a.png?token=short", expiresAt: Date.now() + 5 * 60 * 1000 });
     const response = await get("?change=0&side=after");
     expect(mocks.image).toHaveBeenCalledWith("u1", "prop1", 0, "after");
     expect(mocks.readUrl).toHaveBeenCalledWith("proposal-images/u1/a.png");
+    expect(mocks.image.mock.invocationCallOrder[0]).toBeLessThan(mocks.readUrl.mock.invocationCallOrder[0]);
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe("https://blob.example/proposal-images/u1/a.png?token=short");
-    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    // ブラウザ自身のキャッシュにだけ、URL の期限より前まで（最長 240 秒）。共有キャッシュには載せない。
+    expect(response.headers.get("Cache-Control")).toMatch(/^private, max-age=(23\d|240)$/);
+    expect(response.headers.get("Vary")).toBe("Cookie");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  });
+
+  it("never issues a read link for someone else's or a missing proposal image", async () => {
+    mocks.image.mockResolvedValue(null);
+    expect((await get("?change=0&side=after")).status).toBe(404);
+    expect(mocks.readUrl).not.toHaveBeenCalled();
   });
 
   it("returns the bytes with safe headers when the files are stored locally", async () => {

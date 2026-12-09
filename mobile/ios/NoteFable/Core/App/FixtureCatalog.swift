@@ -223,6 +223,10 @@ struct FixtureCatalog: Sendable {
         case ("GET", "/api/search"):
             let q = query.first(where: { $0.name == "q" })?.value ?? ""
             let scope = query.first(where: { $0.name == "scope" })?.value ?? "all"
+            // mode=semantic：样例里没有另外的意思相近的笔记（关键词的结果已经在 mode=keyword 里给了）。
+            if query.first(where: { $0.name == "mode" })?.value == "semantic" {
+                return jsonReply(["query": .string(q), "notes": .array([]), "chats": .array([])])
+            }
             return jsonReply(searchPayload(query: q, scope: scope))
 
         case ("GET", "/api/billing"):

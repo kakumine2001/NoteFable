@@ -8,7 +8,7 @@ vi.mock("@/lib/note-embeddings", () => ({
   scheduleNoteEmbeddingBackfill: vi.fn(),
   semanticSearchNotes: mocks.semanticSearch,
 }));
-import { findMatchingBlock, parseSearchTerms, searchChats, searchNotes } from "./search";
+import { findMatchingBlock, parseSearchTerms, searchChats, searchNotes, searchNotesByKeywordOnly, searchNotesBySemantic } from "./search";
 
 const text = (value: string, styles = {}) => ({ type: "text", text: value, styles });
 const link = (...content: unknown[]) => ({ type: "link", href: "https://example.com", content });
@@ -280,6 +280,44 @@ describe("searchNotes", () => {
       { kind: "note", id: "n1", pageKind: "note", title: "装修坑", icon: null, projectId: null, snippet: "装修坑记录", blockId: "p1", updatedAt: updatedAt.toISOString() },
       { kind: "note", id: "n2", pageKind: "whiteboard", title: "新房验收踩雷记录", icon: "🏠", projectId: null, snippet: "水电改造一定要拍照留底", blockId: "b2", updatedAt: updatedAt.toISOString() },
     ]);
+  });
+});
+
+describe("searchNotes in stages (mode=keyword / mode=semantic)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.semanticSearch.mockResolvedValue({ hits: [], hasMoreBackfill: false });
+  });
+
+  it("keyword-only search never waits for the embedding API", async () => {
+    mocks.queryRaw.mockResolvedValue([{ id: "n1", title: "Plan", icon: null, updatedAt, blocks: [block("p1", "paragraph", [text("plan")])] }]);
+    const results = await searchNotesByKeywordOnly("mine", ["plan"], { rawQuery: "plan", kind: "note", projectId: "proj-1" });
+    expect(results.map((note) => note.id)).toEqual(["n1"]);
+    expect(mocks.semanticSearch).not.toHaveBeenCalled();
+    const { sql, values } = lastSql();
+    expect(sql).toContain('p."deletedAt" IS NULL');
+    expect(values).toEqual(expect.arrayContaining(["mine", "note", "proj-1"]));
+    expect(await searchNotesByKeywordOnly("mine", [])).toEqual([]);
+  });
+
+  it("semantic-only search keeps the same filters, threshold and deadline, and never queries keyword matches", async () => {
+    const controller = new AbortController();
+    mocks.semanticSearch.mockResolvedValue({
+      hits: [{ id: "n2", kind: "slides", title: "Deck", icon: null, blockId: "s1", chunkText: "a plan for spring", score: 0.6, projectId: "proj-1", updatedAt }],
+      hasMoreBackfill: false,
+    });
+    const results = await searchNotesBySemantic("mine", ["plan"], { rawQuery: " plan ", kind: "slides", projectId: "proj-1", signal: controller.signal });
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(mocks.semanticSearch).toHaveBeenCalledWith("mine", "plan", {
+      limit: 15, minSimilarity: 0.34, maxBackfillNotes: 0, timeoutMs: 2500, signal: controller.signal, kind: "slides", projectId: "proj-1",
+    });
+    expect(results).toEqual([{ kind: "note", id: "n2", pageKind: "slides", title: "Deck", icon: null, projectId: "proj-1", snippet: "a plan for spring", blockId: "s1", updatedAt: updatedAt.toISOString() }]);
+  });
+
+  it("mode=all still skips the embedding API once keyword matches fill the list", async () => {
+    mocks.queryRaw.mockResolvedValue(Array.from({ length: 15 }, (_, index) => ({ id: `n${index}`, title: "plan", icon: null, updatedAt, blocks: [] })));
+    expect(await searchNotes("mine", ["plan"], { rawQuery: "plan" })).toHaveLength(15);
+    expect(mocks.semanticSearch).not.toHaveBeenCalled();
   });
 });
 
