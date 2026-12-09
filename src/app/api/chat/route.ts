@@ -40,6 +40,7 @@ import {
 } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
 import { applyActivityEvent, contextActivityEvent, discardActivitySteps, parseActivityEvent, parseStoredActivity, serializeActivity, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
+import { chatStreamDone, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { formatProjectContext, loadProjectContext, loadProjectInstructions, type ProjectContext } from "@/lib/chat-project-context";
 import { AttachedNotesError, formatAttachedNotes, liveOwnedNoteIds, loadAttachedNotesContext, parseAttachedNoteIds, type AttachedContextNote } from "@/lib/chat-attached-notes";
 import { formatCustomInstructions } from "@/lib/custom-instructions";
@@ -336,8 +337,14 @@ function encodeActivityStreamEvent(activity: ActivityEvent) {
   return `data: ${JSON.stringify({ activity })}\n\n`;
 }
 
+function encodeDoneStreamEvent(done: ChatStreamDone) {
+  // 回答を保存できたときだけ、閉じる直前に 1 回送る。古いクライアントは { activity } 以外のオブジェクトを読み飛ばす。
+  return `data: ${JSON.stringify({ done })}\n\n`;
+}
+
 // 最初のメッセージから AI タイトルとアイコン（絵文字）を作って保存する。失敗しても仮タイトルのままにするため、例外は投げない。
 // タイトルは仮タイトルのままのときだけ更新し、その間に変わったタイトルは上書きしない。
+// 戻り値は、ここで実際に書き込んだタイトルとアイコン（書かなかったものは無い）。完了イベントで画面へ伝える。
 async function saveGeneratedTitle({
   sessionId,
   userId,
@@ -352,23 +359,28 @@ async function saveGeneratedTitle({
   provider: ModelProvider;
   model: string;
   message: string;
-}) {
+}): Promise<{ title?: string; icon?: string }> {
+  const written: { title?: string; icon?: string } = {};
   try {
     const generated = await generateChatTitle({ provider, model, message, userId });
     if (!generated?.title && !generated?.icon) {
       logHarness("chat.title_empty", { provider });
-      return;
+      return written;
     }
-    if (generated.title) await prisma.session.updateMany({
-      where: { id: sessionId, userId, title: placeholder, titleManual: false },
-      data: { title: generated.title },
-    });
+    if (generated.title) {
+      const saved = await prisma.session.updateMany({
+        where: { id: sessionId, userId, title: placeholder, titleManual: false },
+        data: { title: generated.title },
+      });
+      if (saved.count) written.title = generated.title;
+    }
     // タイトルの保存で更新日時が進むので、アイコンはその後に書く。
-    if (generated.icon) await saveGeneratedIcon(sessionId, userId, generated.icon);
+    if (generated.icon && await saveGeneratedIcon(sessionId, userId, generated.icon)) written.icon = generated.icon;
   } catch (error) {
     // 仮タイトルは最初の発言から作るので、Prisma の例外文（問い合わせの引数を含む）は書かない。
     logHarness("chat.title_failed", { provider, ...safeErrorFields(error) }, "error");
   }
+  return written;
 }
 
 // AI が選んだアイコンは、まだアイコンが無いときだけ付ける（ユーザーが選んだアイコンは上書きしない）。
@@ -376,13 +388,14 @@ async function saveGeneratedTitle({
 async function saveGeneratedIcon(sessionId: string, userId: string, icon: string) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const current = await prisma.session.findFirst({ where: { id: sessionId, userId, icon: null }, select: { updatedAt: true } });
-    if (!current) return;
+    if (!current) return false;
     const saved = await prisma.session.updateMany({
       where: { id: sessionId, userId, icon: null, updatedAt: current.updatedAt },
       data: { icon, updatedAt: current.updatedAt },
     });
-    if (saved.count) return;
+    if (saved.count) return true;
   }
+  return false;
 }
 
 // 回答の行の ID。ほかの発言の ID（cuid）と同じ「c + 英小文字と数字」の形にする。
@@ -916,8 +929,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   let delivered = false;
   // SSE の 1 行が chunk の境界で分断されることがあるため、未処理の末尾を保持する。
   let buffer = "";
-  // AI タイトル生成の完了待ち。ストリームを閉じる前に待ち、クライアントの一覧再取得に間に合わせる。
-  let titleTask: Promise<void> = Promise.resolve();
+  // AI タイトル生成の完了待ち。ストリームを閉じる前に待ち、完了イベント（とクライアントの一覧再取得）に間に合わせる。
+  let titleTask: Promise<{ title?: string; icon?: string }> = Promise.resolve({});
   let providerContext: string | undefined;
   // 回答前の推論要約・検索・ツールの途中経過。画面と同じ形で積み上げ、回答と一緒に保存して再読み込み後も見られるようにする。
   let activitySteps: ActivityStep[] = [];
@@ -947,6 +960,9 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       const tree = await loadBranchTree(session.id, tx);
       const shown = new Set(tree.order.filter((node) => node.active).map((node) => node.id));
       const active = tree.order.find((node) => node.id === userMessage.id)?.active ?? true;
+      // 発言か回答に別の版（同じ親の下の兄弟）があるか。あれば画面は「‹ 2/3 ›」のために読み直す。
+      const promptSiblings = tree.children.get(tree.parent.get(userMessage.id) ?? "")?.length ?? 1;
+      const versions = promptSiblings > 1 || (tree.children.get(userMessage.id)?.length ?? 0) > 0;
       if (active) {
         const replaced = (tree.children.get(userMessage.id) ?? []).flatMap((id) => subtreeIds(tree, id)).filter((id) => shown.has(id));
         if (replaced.length) await tx.message.updateMany({ where: { sessionId: session.id, id: { in: replaced } }, data: { active: false } });
@@ -968,9 +984,10 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       });
       // 正常に終わった回答では、提案の紐付けも同じトランザクションで行う（片方だけ成功して提案が履歴から消えるのを防ぐ）。
       if (options.strictProposals) await attachProposals(user.id, proposalIds, row.id, tx);
-      return row;
+      // 発言の親（前の回答、先頭なら root）。画面は手元の直前の発言と比べ、違えば（前の回が手元の ID のまま・別の端末の発言がある）読み直す。
+      return { id: row.id, active, versions, parentId: tree.parent.get(userMessage.id) };
     });
-    let saved: { id: string };
+    let saved: { id: string; active?: boolean; versions?: boolean; parentId?: string };
     try {
       saved = await write();
     } catch (error) {
@@ -992,12 +1009,14 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       });
     }
     // 保存後に updatedAt を更新し、セッション一覧の並び順にも反映させる。並び順だけの話なので、失敗しても回答の保存は失敗にしない。
+    // 更新した行のタイトルと更新日時は完了イベントで画面へ渡す（一覧を読み直さずに済むように）。
+    let touched: { title: string; updatedAt: Date } | null = null;
     try {
-      await prisma.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
+      touched = await prisma.session.update({ where: { id: session.id }, data: { updatedAt: new Date() }, select: { title: true, updatedAt: true } });
     } catch (error) {
       logHarness("chat.session_touch_failed", safeErrorFields(error), "error");
     }
-    return saved;
+    return { ...saved, touched };
   };
 
   const stream = new ReadableStream({
@@ -1396,11 +1415,43 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
 
         // ユーザーに実際に流した本文だけをアシスタント発言として保存する。
         savingAnswer = true;
-        await saveAssistant(assistantText, { providerContext, strictProposals: true });
+        const saved = await saveAssistant(assistantText, { providerContext, strictProposals: true });
         // 保存できた回答のあとで何かが失敗しても、保存済みの回答に失敗文は足さない。
         answerSaved = true;
 
-        await titleTask;
+        const titled = await titleTask;
+        // 題名は、この送信で付けたとき（最初の発言）だけ送る。送る直前の行の題名を読み、生成中に利用者が付けた名前を
+        // 古い題名で戻させない。読めなければ書いたときの値（AI の題名、無ければ仮題名）。
+        let title: string | undefined;
+        if (isFirstMessage) {
+          try {
+            const row = await prisma.session.findFirst({ where: { id: session.id, userId: user.id }, select: { title: true } });
+            title = row?.title;
+          } catch {
+            // 題名が読めなくても回答は保存済み。完了イベントは書いたときの値で送る。
+          }
+          title ??= titled.title ?? saved.touched?.title;
+        }
+        // 保存した発言と回答の ID、会話の題名と更新日時を最後に 1 回だけ送る。画面はこれで手元の表示を保存済みに合わせ、
+        // 添付・別の版・提案が無い普通の送信なら、一覧と発言を読み直さない（docs/architecture/chat-flow.md「完成事件」）。
+        emit(encodeDoneStreamEvent(chatStreamDone({
+          sessionId: session.id,
+          userMessageId: userMessage.id,
+          assistantMessageId: saved.id,
+          parentId: saved.parentId,
+          active: saved.active ?? true,
+          // 取り直した行（同じ ID で保存済みだった）では木を見ていないので、読み直してもらう。
+          versions: saved.versions ?? true,
+          attachments: attachments.length > 0,
+          proposals: proposalIds.length,
+          thinkingMs,
+          // 保存したモデルと推論の強さ（送った値が使えず既定に戻ったときも、画面の表示を保存済みに合わせる）。
+          model,
+          reasoningEffort: toDbReasoning(reasoning),
+          updatedAt: saved.touched?.updatedAt,
+          title,
+          icon: titled.icon,
+        })));
         close();
       } catch (error) {
         // 回答の扱いをここで決める。このあとに届いた停止・期限・切断では変えない（止めた理由は先に来た 1 つだけ）。

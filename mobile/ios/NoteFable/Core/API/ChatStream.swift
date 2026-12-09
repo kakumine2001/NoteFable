@@ -10,10 +10,65 @@ enum ChatStreamEvent: Equatable, Sendable {
 
     /// 推理摘要、联网搜索、笔记工具的过程事件（`{"activity":{…}}` 里的那个对象，原样保留，由 Activity 解析）。
     case activity(payload: JSONValue)
+
+    /// 回答已保存（流关闭前最后一条 `{"done":{…}}`）。旧服务端、失败或停止时没有。
+    case done(ChatStreamDone)
+}
+
+/// `/api/chat` 保存回答后发来的完成事件（网页 `src/lib/chat-turn-done.ts` 的 ChatStreamDone）。
+/// 普通发送（没有附件、没有别的版本、没有提案、存在显示中的分支上）据此把本机 ID 换成服务端 ID、更新列表里这一行，
+/// 不再重读消息和会话列表。缺少的标志按"需要重读"处理。
+struct ChatStreamDone: Equatable, Sendable {
+    /// 会话第一条消息的 parentId（网页 `ROOT_PARENT`）。
+    static let rootParentId = "root"
+
+    var sessionId: String
+    var userMessageId: String
+    var assistantMessageId: String
+    /// 提问的父节点（前一条回答，会话开头是 "root"）。和本机提问前面那条比，对不上（前一回合还是本机 ID、别的设备加了消息）就重读。
+    var parentId: String? = nil
+    var active = true
+    var versions = true
+    var attachments = true
+    var proposals = 1
+    var thinkingMs: Int? = nil
+    /// 服务端保存的模型（发来的模型不能用、换成默认时，显示也跟着换）。
+    var model: String? = nil
+    var reasoningEffort: String? = nil
+    var updatedAt: String? = nil
+    var title: String? = nil
+    var icon: String? = nil
+
+    /// 不用服务端才有的东西（附件 ID 与图片地址、「‹ 2/3 ›」、已保存的提案卡片）就能对上本机显示。
+    var reconcilesLocally: Bool { active && !versions && !attachments && proposals == 0 }
+}
+
+extension ChatStreamDone {
+    /// 读 `{"done":{…}}` 里的对象；缺少三个 ID 之一时返回 nil。
+    init?(_ value: JSONValue) {
+        func text(_ key: String) -> String? {
+            guard let raw = value[key]?.stringValue, !raw.isEmpty else { return nil }
+            return raw
+        }
+        guard let sessionId = text("sessionId"), let userMessageId = text("userMessageId"),
+              let assistantMessageId = text("assistantMessageId") else { return nil }
+        self.init(sessionId: sessionId, userMessageId: userMessageId, assistantMessageId: assistantMessageId)
+        parentId = text("parentId")
+        active = value["active"]?.boolValue ?? true
+        versions = value["versions"]?.boolValue ?? true
+        attachments = value["attachments"]?.boolValue ?? true
+        proposals = value["proposals"]?.intValue ?? 1
+        thinkingMs = value["thinkingMs"]?.intValue
+        model = text("model")
+        reasoningEffort = text("reasoningEffort")
+        updatedAt = text("updatedAt")
+        title = text("title")
+        icon = text("icon")
+    }
 }
 
 enum ChatStreamParser {
-    /// 解析一行 SSE。`data: "文本"` 是正文增量，`data: {"activity":{...}}` 是过程事件，
+    /// 解析一行 SSE。`data: "文本"` 是正文增量，`data: {"activity":{...}}` 是过程事件，`data: {"done":{...}}` 是回答已保存，
     /// `[DONE]`、注释行、空行和读不懂的内容都返回 nil（与网页端一致，宁可忽略也不中断回答）。
     static func parseLine(_ line: String) -> ChatStreamEvent? {
         let trimmed = ApiText.trim(line)
@@ -26,8 +81,9 @@ enum ChatStreamParser {
         case .string(let text):
             return .delta(text: text)
         case .object(let fields):
-            guard case .object? = fields["activity"], let activity = fields["activity"] else { return nil }
-            return .activity(payload: activity)
+            if case .object? = fields["activity"], let activity = fields["activity"] { return .activity(payload: activity) }
+            if case .object? = fields["done"], let raw = fields["done"], let done = ChatStreamDone(raw) { return .done(done) }
+            return nil
         default:
             return nil
         }

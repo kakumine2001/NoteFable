@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   findMessage: vi.fn(),
   // 生成中に見に行く「停止」の時刻。
   findStop: vi.fn(),
-  updateManySession: vi.fn(),
+  updateManySession: vi.fn().mockResolvedValue({ count: 1 }),
   // 回答の保存後に一覧の並び順のために更新日時を進める。
   updateSession: vi.fn<(args: unknown) => Promise<object>>(async () => ({})),
   fetch: vi.fn(),
@@ -327,7 +327,7 @@ describe("OpenAI web search", () => {
 
     expect(body.reasoning).toEqual({ effort: "high", summary: "auto" });
     expect(body.include).toEqual(["reasoning.encrypted_content", "web_search_call.action.sources"]);
-    expect(events.filter((event) => typeof event !== "string").map((event) => event.activity)).toEqual([
+    expect(events.filter((event) => typeof event !== "string" && "activity" in event).map((event) => event.activity)).toEqual([
       { type: "thought", id: "0-0:rs_1:0", delta: "**Checking**" },
       { type: "web", id: "0-0:ws_1", status: "running" },
       { type: "web", id: "0-0:ws_1", status: "done",
@@ -991,7 +991,7 @@ describe("chats inside a project", () => {
     const { prompt, events } = await chat("gpt-6-luna", answer());
     expect(prompt).not.toContain("Project instructions");
     expect(prompt).not.toContain("SECRET-BODY");
-    expect(events.some((event) => typeof event !== "string")).toBe(false);
+    expect(events.some((event) => typeof event !== "string" && "activity" in event)).toBe(false);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('"evt":"chat.project_context_unavailable"'));
     const saved = mocks.createMessage.mock.calls.at(-1)?.[0].data;
     expect(saved.content).toBe("回答");
@@ -1002,7 +1002,7 @@ describe("chats inside a project", () => {
     mocks.loadProjectContext.mockResolvedValue(null);
     const { prompt, events } = await chat("gpt-6-luna", answer());
     expect(prompt).not.toContain("project");
-    expect(events.some((event) => typeof event !== "string")).toBe(false);
+    expect(events.some((event) => typeof event !== "string" && "activity" in event)).toBe(false);
     expect(mocks.createMessage.mock.calls.at(-1)?.[0].data.activity).toBeUndefined();
   });
 
@@ -1037,7 +1037,7 @@ describe("chats inside a project", () => {
       mocks.userRow.extra = { googleSub: "g1", customInstructions: "Call me Mine." };
       const { prompt, events } = await chat("gpt-6-luna", answer());
       expect(prompt).toContain("Call me Mine.");
-      expect(events.some((event) => typeof event !== "string")).toBe(false);
+      expect(events.some((event) => typeof event !== "string" && "activity" in event)).toBe(false);
     });
 
     it("applies them for an account that signed in by email", async () => {
@@ -1898,6 +1898,73 @@ describe("saving the answer", () => {
     // 失敗の記録も保存を試み、それも失敗したらログに残して閉じる。
     expect(assistantCreates()).toHaveLength(2);
     expect(mocks.refundUsage).not.toHaveBeenCalled();
+  });
+
+  // 回答を保存できたときだけ、閉じる直前に 1 回送る完了イベント（docs/architecture/chat-flow.md「完成事件」）。
+  async function postEvents(fields: Record<string, string> = {}) {
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: "response.output_text.delta", delta: "答え" }, { type: "response.completed" }]));
+    const form = new FormData();
+    form.set("message", "hi");
+    form.set("model", "gpt-6-luna");
+    form.set("webSearch", "off");
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    const raw = await (await POST(new Request("http://localhost/api/chat", { method: "POST", body: form }))).text();
+    return raw.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)) as unknown);
+  }
+  const doneEvents = (events: unknown[]) =>
+    events.filter((data): data is { done: Record<string, unknown> } => typeof data === "object" && data !== null && "done" in data);
+
+  it("ends a saved first answer with one done event carrying the saved ids, the order and the title as it is just before sending", async () => {
+    mocks.updateSession.mockResolvedValue({ title: "hi", updatedAt: new Date("2026-12-09T00:00:05.000Z") });
+    // 生成中に利用者が名前を変えた：送る直前に読んだ題名を送る。
+    mocks.findSession.mockImplementation(async (args?: { select?: { title?: boolean } }) => (args?.select?.title ? { title: "Renamed meanwhile" } : defaultSession));
+    // 会話の木：今回の発言は会話の先頭。
+    mocks.findMessages.mockImplementation(async (args: { select?: Record<string, unknown> }) => (
+      args.select && "parentId" in args.select
+        ? [{ id: "message", parentId: "root", active: true, role: "USER", createdAt: new Date("2026-12-09T00:00:00.000Z"), selectedAt: null }] as never[]
+        : []
+    ));
+    try {
+      const events = await postEvents();
+      const done = doneEvents(events);
+      expect(done).toHaveLength(1);
+      expect(events.at(-1)).toBe(done[0]);
+      expect(done[0].done).toEqual({
+        sessionId: "session",
+        userMessageId: "message",
+        assistantMessageId: "message",
+        parentId: "root",
+        active: true,
+        versions: false,
+        attachments: false,
+        proposals: 0,
+        thinkingMs: expect.any(Number),
+        model: "gpt-6-luna",
+        reasoningEffort: expect.stringMatching(/^[A-Z]+$/),
+        updatedAt: "2026-12-09T00:00:05.000Z",
+        title: "Renamed meanwhile",
+      });
+    } finally {
+      mocks.findSession.mockReset().mockResolvedValue(defaultSession);
+      mocks.findMessages.mockReset().mockResolvedValue([]);
+    }
+  });
+
+  it("leaves the title out of the done event for later messages", async () => {
+    mocks.updateSession.mockResolvedValue({ title: "Existing chat", updatedAt: new Date("2026-12-09T00:00:05.000Z") });
+    const done = doneEvents(await postEvents({ sessionId: "session" }));
+    expect(done).toHaveLength(1);
+    expect(done[0].done).not.toHaveProperty("title");
+    expect(done[0].done).not.toHaveProperty("icon");
+    expect(done[0].done.updatedAt).toBe("2026-12-09T00:00:05.000Z");
+  });
+
+  it("sends no done event when the answer could not be saved", async () => {
+    mocks.createMessage.mockImplementation(async (args: { data: { role: string } }) => {
+      if (args.data.role === "ASSISTANT") throw new Error("Invalid `prisma.message.create()` invocation: secret page text");
+      return { id: "message" };
+    });
+    expect(doneEvents(await postEvents())).toHaveLength(0);
   });
 });
 

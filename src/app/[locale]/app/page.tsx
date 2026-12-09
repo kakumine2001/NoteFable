@@ -93,6 +93,7 @@ import { ChatProjectSync, detachSessionsFromProject, SessionOrganizationSync, so
 import { SessionIconSync } from "@/lib/session-icon-sync";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { reconcileFetchedMessages } from "@/lib/chat-message-sync";
+import { canReconcileTurnLocally, parseChatStreamDone, patchSessionsWithDone, reconcileTurnIds, SessionDonePatches, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { createSessionOutcomeStore, deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/characters";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
@@ -940,6 +941,14 @@ export default function Home() {
   const sessionMessagesRef = useRef<Record<string, Message[]>>({});
   // 会話ごとの生成状態。切り替え時にDB履歴で上書きしないために使う。
   const streamingSessionsRef = useRef<Record<string, number>>({});
+  // 会話ごとの通し番号。送信・作り直しを始めたとき、サーバーの発言を反映したときに進める。回答のあとに裏で読んだ発言は、
+  // 読み始めてから番号が進んでいたら（次の送信が始まった・もっと新しい読み直しが反映された）古いので使わない。
+  const sessionSyncSeqRef = useRef<Record<string, number>>({});
+  // 送ったファイルのプレビュー（object URL）の片付け。回答のあとの読み直しが捨てられても、その会話にサーバーの発言を
+  // 反映したとき（次の読み直し・開き直し）に片付ける。
+  const pendingPreviewReleasesRef = useRef<Record<string, Array<() => void>>>({});
+  // 完了イベントで直した一覧の行。直す前に読み始めた一覧が後から届いても、その行（題名・アイコン・並び）を戻さない。
+  const donePatches = useRef(new SessionDonePatches());
   // アンマウント時のクリーンアップで最新の添付一覧を参照するための ref。
   const filesRef = useRef<UploadFile[]>([]);
   const mountedRef = useRef(true);
@@ -1012,11 +1021,22 @@ export default function Home() {
     }
   }
 
+  function bumpSessionSyncSeq(sessionKey: string) {
+    sessionSyncSeqRef.current[sessionKey] = (sessionSyncSeqRef.current[sessionKey] ?? 0) + 1;
+  }
+
   function applyFetchedMessages(sessionKey: string, fetchedMessages: Message[], handoffIds?: readonly string[]) {
+    bumpSessionSyncSeq(sessionKey);
     replaceCachedMessages(
       sessionKey,
       reconcileFetchedMessages(sessionMessagesRef.current[sessionKey] ?? [], fetchedMessages, handoffIds),
     );
+    // 手元のプレビューを出していた発言はサーバーの発言に替わったので、待っていたプレビューを片付ける。
+    const releases = pendingPreviewReleasesRef.current[sessionKey];
+    if (releases) {
+      delete pendingPreviewReleasesRef.current[sessionKey];
+      for (const release of releases) release();
+    }
   }
 
   function updateCachedMessages(
@@ -1030,6 +1050,7 @@ export default function Home() {
   }
 
   function startStreamingSession(sessionKey: string, startedAt: number) {
+    bumpSessionSyncSeq(sessionKey);
     const nextStreamingSessions = {
       ...streamingSessionsRef.current,
       [sessionKey]: startedAt,
@@ -1090,6 +1111,51 @@ export default function Home() {
     if (fetchedMessages.length === 0 && (sessionMessagesRef.current[sessionId]?.length ?? 0) > 0) return false;
 
     applyFetchedMessages(sessionId, fetchedMessages, handoffIds);
+    return true;
+  }
+
+  // 回答のあとに、一覧と発言をサーバーの状態へ合わせる（2 つを並行して読む）。入力欄はもう使える状態にしてから呼び、待たせない。
+  // 読む間にこの会話で次の送信・作り直しが始まった、または別の読み直しが先に反映されたら、古い発言で上書きしない。
+  async function syncSessionAfterTurn(sessionId: string, handoffIds?: readonly string[]) {
+    const seq = sessionSyncSeqRef.current[sessionId] ?? 0;
+    const [, fetchedMessages] = await Promise.all([loadSessions(), fetchSessionMessages(sessionId)]);
+    if (!fetchedMessages || fetchedMessages === "missing") return false;
+    if (
+      (sessionSyncSeqRef.current[sessionId] ?? 0) !== seq ||
+      streamingSessionsRef.current[sessionId] ||
+      submittingSessionKeysRef.current.has(sessionId)
+    ) return false;
+    if (fetchedMessages.length === 0 && (sessionMessagesRef.current[sessionId]?.length ?? 0) > 0) return false;
+    applyFetchedMessages(sessionId, fetchedMessages, handoffIds);
+    return true;
+  }
+
+  // 完了イベント（回答の保存）で、手元の発言と回答を保存済みの ID に替え、一覧の題名・アイコン・並びを直す。読み直さない。
+  // marks は送信を始めたときの印：それ以降に利用者が変えた題名・アイコンは、完了イベントの値で戻さない。
+  // 手元の発言が見つからなければ false（呼び出し側が読み直す）。
+  function applyTurnDone(
+    sessionKey: string,
+    local: { userId: string; assistantId: string },
+    done: ChatStreamDone,
+    marks: { icon: number; organization: number },
+  ) {
+    const reconciled = reconcileTurnIds(sessionMessagesRef.current[sessionKey] ?? [], local, done);
+    if (!reconciled) return false;
+    replaceCachedMessages(sessionKey, reconciled);
+    const patched = patchSessionsWithDone(sessionsRef.current, done);
+    // 一覧にまだ無い（読み込み前など）ときだけ、一覧は読み直す。
+    if (!patched) {
+      void loadSessions();
+      return true;
+    }
+    const next = organizationSync.current.reconcile(iconSync.reconcile(patched, marks.icon), marks.organization);
+    // 付いた題名は、すでに読みに行っている古い一覧で仮題名に戻らないよう、整理の変更と同じく覚えておく。
+    if (done.title && next.find((session) => session.id === done.sessionId)?.title === done.title) {
+      organizationSync.current.saved(done.sessionId, { title: done.title });
+    }
+    donePatches.current.remember(done);
+    sessionsRef.current = next;
+    setSessions(next);
     return true;
   }
 
@@ -1169,7 +1235,8 @@ export default function Home() {
     }
 
     // SSE ストリームを最後まで読み、本文差分と途中経過（途中で上流が失敗したときの failure を含む）を反映する。
-    const { streamFailed } = await readChatEventStream(response.body, (chunk, activityEvents, receivedAt) => {
+    // 差分はほぼ 1 フレームに 1 回にまとめて届く（Markdown の描き直しを減らす）。終わったとき・止めたときは残さず届く。
+    const { streamFailed, done } = await readChatEventStream(response.body, (chunk, activityEvents, receivedAt) => {
       updateCachedMessages(sessionKey, (current) =>
         current.map((message) => {
           if (message.id !== assistantMessageId) return message;
@@ -1188,7 +1255,7 @@ export default function Home() {
       );
     });
 
-    return { sessionId: resolvedSessionId, streamFailed };
+    return { sessionId: resolvedSessionId, streamFailed, done };
   }
 
   // こちらから接続を切って止めたあとの片付け（サーバーに停止を伝えられなかったときの予備の経路）。
@@ -1376,6 +1443,7 @@ export default function Home() {
     try {
       const startedAt = iconSync.mark();
       const organizationMark = organizationSync.current.mark();
+      const doneMark = donePatches.current.mark();
       const identityRev = getIdentityRevision();
       const response = await fetch("/api/sessions", { cache: "no-store" });
       if (!response.ok) return false;
@@ -1385,7 +1453,9 @@ export default function Home() {
       if (!Array.isArray(data.sessions)) return false;
 
       // 取得中に変えたアイコンが古い一覧で巻き戻らないよう、動いたものを重ねる。
-      const reconciled = organizationSync.current.reconcile(iconSync.reconcile(data.sessions as Session[], startedAt), organizationMark);
+      // 取得中に完了イベントで直した行（AI のアイコン・並び）も重ねる。
+      const fetched = donePatches.current.reconcile(data.sessions as Session[], doneMark);
+      const reconciled = organizationSync.current.reconcile(iconSync.reconcile(fetched, startedAt), organizationMark);
       sessionsRef.current = reconciled;
       setSessions(reconciled);
       setSessionsLoaded(true);
@@ -2111,6 +2181,8 @@ export default function Home() {
 
     // 送信完了後にサーバー履歴へ差し替えられた時だけ、楽観表示用 previewUrl を解放する。
     let shouldCleanupSubmittedPreviews = false;
+    // 回答のあとに裏で読み直す会話（入力欄を使えるようにしてから読む）。完了イベントで合わせられた普通の送信では読まない。
+    let postTurnSync: { sessionId: string; handoffIds: string[] } | null = null;
     // チャットの返答を止めるためのもの（画像の作成では使わない）。
     let chatController: AbortController | null = null;
     let pendingOutcome: CharacterTurnOutcome | null = null;
@@ -2177,18 +2249,19 @@ export default function Home() {
           ),
         );
 
-        await loadSessions();
-        if (completedSessionId) {
-          shouldCleanupSubmittedPreviews = await refreshSessionMessages(completedSessionId, [localUserMessage.id, assistantMessageId]);
-        }
+        // 保存された画像の URL と発言の ID は、入力欄を使えるようにしてから裏で読み直す。
+        if (completedSessionId) postTurnSync = { sessionId: completedSessionId, handoffIds: [localUserMessage.id, assistantMessageId] };
+        else void loadSessions();
         pendingOutcome = "completed";
         return;
       }
 
       // 通常チャットは SSE のストリームを受け取り、到着した chunk を本文末尾に追記する。
-      // 最後に履歴を再取得して、DB 側で採番された添付 ID や保存画像 URL とローカル表示を同期する。
+      // 普通の送信は、最後の完了イベントで発言の ID と一覧を合わせる（読み直さない）。添付・別の版・提案・失敗・停止があるときは、
+      // DB 側で採番された添付 ID や保存画像 URL、版の数字を、入力欄を使えるようにしてから裏で読み直す。
       chatController = new AbortController();
-      const { sessionId: resolvedSessionId, streamFailed } = await streamChatInto({
+      const doneMarks = { icon: iconSync.mark(), organization: organizationSync.current.mark() };
+      const { sessionId: resolvedSessionId, streamFailed, done } = await streamChatInto({
         body,
         sessionKey: requestSessionKey,
         sessionId: requestSessionId,
@@ -2198,13 +2271,19 @@ export default function Home() {
         onSessionKey: (sessionKey) => { requestSessionKey = sessionKey; },
       });
 
-      await loadSessions();
-      if (resolvedSessionId) {
-        shouldCleanupSubmittedPreviews = await refreshSessionMessages(resolvedSessionId, [localUserMessage.id, assistantMessageId]);
+      const stopped = stopRequestedRef.current.has(requestSessionKey);
+      const reconciled = Boolean(
+        done && !streamFailed && !stopped && done.sessionId === resolvedSessionId &&
+        canReconcileTurnLocally(done, { uploads: allSubmittedFiles.length > 0 }) &&
+        applyTurnDone(requestSessionKey, { userId: localUserMessage.id, assistantId: assistantMessageId }, done, doneMarks),
+      );
+      if (!reconciled) {
+        if (resolvedSessionId) postTurnSync = { sessionId: resolvedSessionId, handoffIds: [localUserMessage.id, assistantMessageId] };
+        else void loadSessions();
       }
       if (streamFailed) {
         pendingOutcome = "error";
-      } else if (!stopRequestedRef.current.has(requestSessionKey)) {
+      } else if (!stopped) {
         pendingOutcome = "completed";
       }
     } catch (error) {
@@ -2274,14 +2353,16 @@ export default function Home() {
         ),
       );
     } finally {
-      if (shouldCleanupSubmittedPreviews) {
-        // DB から再取得した添付情報に置き換わったので、送信前 previewUrl は不要になる。
+      const sessionKeyAtEnd = requestSessionKey;
+      // DB から再取得した添付情報に置き換わったので、送信前 previewUrl は不要になる。
+      const releaseSubmittedPreviews = () => {
         revokeUploadPreviews(submittedFiles);
         releaseSelectionPreview();
-        updateCachedMessages(requestSessionKey, (current) =>
+        updateCachedMessages(sessionKeyAtEnd, (current) =>
           current.map(stripAttachmentPreviewUrls),
         );
-      }
+      };
+      if (shouldCleanupSubmittedPreviews) releaseSubmittedPreviews();
       stopRequestedRef.current.delete(requestSessionKey);
       registerStop(requestSessionKey, null);
       finishStreamingSession(requestSessionKey);
@@ -2291,6 +2372,15 @@ export default function Home() {
       // 手放した新規チャットのロックは、その後に新規チャットから始めた別の送信のものなので触らない。
       if (holdsInitialKey) submittingSessionKeysRef.current.delete(initialRequestSessionKey);
       submittingSessionKeysRef.current.delete(requestSessionKey);
+      // 読み直しは入力欄を使えるようにしたあとで、待たずに裏で行う（一覧と発言を並行して読む）。
+      if (postTurnSync) {
+        const { sessionId: syncSessionId, handoffIds } = postTurnSync;
+        // プレビューは、この会話にサーバーの発言を反映したとき（この読み直しが捨てられたら、次の読み直しや開き直し）に片付ける。
+        if (submittedFiles.length > 0 || selectionUpload) {
+          (pendingPreviewReleasesRef.current[syncSessionId] ??= []).push(releaseSubmittedPreviews);
+        }
+        void syncSessionAfterTurn(syncSessionId, handoffIds);
+      }
       await cleanupClientUploads(uploadedTickets);
     }
   }
@@ -2335,10 +2425,11 @@ export default function Home() {
     if (kind === "edit") body.append("message", content);
 
     let pendingRerunOutcome: CharacterTurnOutcome | null = null;
+    // 作り直しでは版の数字（‹ 2/3 ›）が変わるので、終わったら必ず読み直す。入力欄を使えるようにしてから裏で読む。
+    let syncAfterRerun = false;
     try {
       const { streamFailed } = await streamChatInto({ body, sessionKey: sessionId, sessionId, assistantMessageId, startedAt, controller });
-      await loadSessions();
-      await refreshSessionMessages(sessionId, rerunHandoffIds);
+      syncAfterRerun = true;
       if (streamFailed) {
         pendingRerunOutcome = "error";
       } else if (!stopRequestedRef.current.has(sessionId)) {
@@ -2383,6 +2474,7 @@ export default function Home() {
       finishStreamingSession(sessionId);
       if (pendingRerunOutcome) flashCharacterOutcome(sessionId, pendingRerunOutcome);
       submittingSessionKeysRef.current.delete(sessionId);
+      if (syncAfterRerun) void syncSessionAfterTurn(sessionId, rerunHandoffIds);
     }
   }
 
@@ -2694,8 +2786,18 @@ export default function Home() {
   // プロジェクトの参照ノートのチップなどが投げる "notefable:open-note" / "notefable:open-chat" を、検索結果と同じ開き方に流す。
   // ノートの AI パネルで会話が増えた・進んだとき。一覧を読み直し、その会話をここでも開いていたら（読み込み済みなら）発言も読み直す。
   // 読み直している間にここから送り始めたら、古い一覧で送信中の表示を上書きしない。
-  async function refreshAfterNoteChat(sessionId?: string) {
-    void loadSessions();
+  // done は、ページの AI パネルの回答が保存されたときの完了イベント。2 回目以降の発言で一覧にその会話があれば、更新日時（並び）だけ直して
+  // 一覧は読み直さない。題名・アイコンが付く最初の発言は読み直す（パネルの送信中にここで変えた題名・アイコンを、古い題名で戻さないため）。
+  async function refreshAfterNoteChat(sessionId?: string, done?: ChatStreamDone) {
+    const patched = done && done.sessionId === sessionId && !done.title && !done.icon ? patchSessionsWithDone(sessionsRef.current, done) : null;
+    if (patched && done) {
+      donePatches.current.remember(done);
+      sessionsRef.current = patched;
+      setSessions(patched);
+    } else {
+      void loadSessions();
+    }
+    // Chats で開いたことのある会話だけ、手元の発言にこの回答を足すために読み直す。
     if (!sessionId || !sessionMessagesRef.current[sessionId]) return;
     const busy = () => Boolean(streamingSessionsRef.current[sessionId] || submittingSessionKeysRef.current.has(sessionId) || streamAbortsRef.current[sessionId]);
     if (busy()) return;
@@ -2704,9 +2806,9 @@ export default function Home() {
     applyFetchedMessages(sessionId, fetched);
   }
 
-  const linkOpenersRef = useRef({ note: openNoteFromLink, chat: openChatFromLink, projects: refreshChatProjects, sessions: (id?: string) => void refreshAfterNoteChat(id), notesList: syncNotesList });
+  const linkOpenersRef = useRef({ note: openNoteFromLink, chat: openChatFromLink, projects: refreshChatProjects, sessions: (id?: string, done?: ChatStreamDone) => void refreshAfterNoteChat(id, done), notesList: syncNotesList });
   useEffect(() => {
-    linkOpenersRef.current = { note: openNoteFromLink, chat: openChatFromLink, projects: refreshChatProjects, sessions: (id?: string) => void refreshAfterNoteChat(id), notesList: syncNotesList };
+    linkOpenersRef.current = { note: openNoteFromLink, chat: openChatFromLink, projects: refreshChatProjects, sessions: (id?: string, done?: ChatStreamDone) => void refreshAfterNoteChat(id, done), notesList: syncNotesList };
   });
   useEffect(() => {
     function detailOf(event: Event) {
@@ -2732,8 +2834,10 @@ export default function Home() {
       queueMicrotask(() => afterSheetHistory(() => linkOpenersRef.current.notesList()));
     }
     function onNoteChatSaved(event: Event) {
-      const id = detailOf(event)?.id;
-      linkOpenersRef.current.sessions(typeof id === "string" ? id : undefined);
+      const detail = detailOf(event);
+      const id = detail?.id;
+      const done = detail?.done ? parseChatStreamDone(detail.done) ?? undefined : undefined;
+      linkOpenersRef.current.sessions(typeof id === "string" ? id : undefined, done);
     }
     window.addEventListener("notefable:open-note", onOpenNote);
     window.addEventListener("notefable:open-chat", onOpenChat);
