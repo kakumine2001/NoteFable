@@ -20,6 +20,9 @@
     <string name="model">Model</string>
     <string name="model_and_reasoning">Model ve akıl yürütme</string>
     <string name="reasoning">Akıl yürütme</string>
+    <string name="reasoning_effort">Akıl yürütme düzeyi</string>
+    <string name="reasoning_faster">Daha hızlı</string>
+    <string name="reasoning_smarter">Daha derin</string>
     <string name="done">Bitti</string>
     <string name="reasoning_none">Yok</string>
     <string name="reasoning_minimal">Minimum</string>

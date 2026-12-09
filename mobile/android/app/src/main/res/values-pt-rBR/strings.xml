@@ -20,6 +20,9 @@
     <string name="model">Modelo</string>
     <string name="model_and_reasoning">Modelo e raciocínio</string>
     <string name="reasoning">Raciocínio</string>
+    <string name="reasoning_effort">Nível de raciocínio</string>
+    <string name="reasoning_faster">Mais rápido</string>
+    <string name="reasoning_smarter">Mais inteligente</string>
     <string name="done">Concluído</string>
     <string name="reasoning_none">Nenhum</string>
     <string name="reasoning_minimal">Mínimo</string>

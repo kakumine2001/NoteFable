@@ -23,6 +23,9 @@
     <string name="model">Model</string>
     <string name="model_and_reasoning">Model and reasoning</string>
     <string name="reasoning">Reasoning</string>
+    <string name="reasoning_effort">Reasoning effort</string>
+    <string name="reasoning_faster">Faster</string>
+    <string name="reasoning_smarter">Smarter</string>
     <string name="done">Done</string>
     <string name="reasoning_none">None</string>
     <string name="reasoning_minimal">Minimal</string>

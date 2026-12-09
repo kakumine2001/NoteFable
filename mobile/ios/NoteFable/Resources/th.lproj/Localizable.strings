@@ -20,6 +20,9 @@
 "model" = "โมเดล";
 "model_and_reasoning" = "โมเดลและการคิดวิเคราะห์";
 "reasoning" = "การคิดวิเคราะห์";
+"reasoning_effort" = "ระดับการคิดวิเคราะห์";
+"reasoning_faster" = "เร็วขึ้น";
+"reasoning_smarter" = "ฉลาดและลึกซึ้งขึ้น";
 "done" = "เสร็จสิ้น";
 "reasoning_none" = "ปิด";
 "reasoning_minimal" = "น้อยที่สุด";

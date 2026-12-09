@@ -20,6 +20,9 @@
 "model" = "Модель";
 "model_and_reasoning" = "Модель и размышление";
 "reasoning" = "Размышление";
+"reasoning_effort" = "Уровень размышления";
+"reasoning_faster" = "Быстрее";
+"reasoning_smarter" = "Глубже";
 "done" = "Готово";
 "reasoning_none" = "Выкл.";
 "reasoning_minimal" = "Минимальный";
