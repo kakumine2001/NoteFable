@@ -62,7 +62,10 @@
 "generating_image_wait" = "Bu işlem biraz sürebilir";
 "upload_preparing" = "Ekler hazırlanıyor…";
 "upload_progress" = "Yükleniyor %1$d/%2$d · %3$s · %%%4$d";
-"upload_failed" = "Ekler yüklenemedi. Bağlantınızı kontrol edip yeniden göndermeyi deneyin.";
+"upload_uploading" = "Yükleniyor…";
+"upload_retry" = "Yüklemeyi tekrar dene";
+"upload_tile_failed" = "Yükleme başarısız oldu. Tekrar deneyin.";
+"upload_attachment_failed" = "Ek yüklenemedi. Lütfen tekrar deneyin.";
 "err_too_many" = "Mesaj başına en fazla %1$d dosya ekleyebilirsiniz. Devam etmek için %2$d dosyayı kaldırın.";
 "err_empty" = "“%1$s” boş. İçeriği olan bir dosya seçin.";
 "err_name_long" = "Ek dosya adı çok uzun. Dosyayı yeniden adlandırıp tekrar deneyin.";

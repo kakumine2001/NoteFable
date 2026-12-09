@@ -401,6 +401,7 @@ export const zh: Record<string, string> = {
   "Restore “{title}”": "恢复“{title}”",
   "Restoring…": "正在恢复…",
   "Retry": "重试",
+  "Retry upload": "重试上传",
   "Retry save": "重新保存",
   "Retry saving to page": "重新保存为笔记",
   "SCATTERING AND THE COLOUR OF…": "散射与颜色…",

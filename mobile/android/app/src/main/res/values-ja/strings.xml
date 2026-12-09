@@ -66,7 +66,10 @@
     <string name="generating_image_wait">少し時間がかかることがあります</string>
     <string name="upload_preparing">添付ファイルを準備中…</string>
     <string name="upload_progress">アップロード中 %1$d/%2$d・%3$s・%4$d%%</string>
-    <string name="upload_failed">添付ファイルをアップロードできませんでした。接続を確認して、もう一度送信してください。</string>
+    <string name="upload_uploading">アップロード中…</string>
+    <string name="upload_retry">アップロードを再試行</string>
+    <string name="upload_tile_failed">アップロードできませんでした。もう一度お試しください。</string>
+    <string name="upload_attachment_failed">添付ファイルをアップロードできませんでした。もう一度お試しください。</string>
     <string name="err_too_many">1 つのメッセージに添付できるのは %1$d 個までです。%2$d 個外してから続けてください。</string>
     <string name="err_empty">「%1$s」は空です。中身のあるファイルを選んでください。</string>
     <string name="err_name_long">添付ファイルの名前が長すぎます。名前を変えてからもう一度お試しください。</string>

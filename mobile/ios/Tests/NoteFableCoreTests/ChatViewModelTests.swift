@@ -647,27 +647,85 @@ final class ChatViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testUploadsAttachmentsFirstThenSendsTheirTicketsAndClearsTheComposer() async {
+    func testAttachmentsUploadAsSoonAsTheyAreAddedAndSendingHandsOverTheirTicketsAtOnce() async {
         let clock = ChatTestClock()
         let backend = newBackend()
         let vm = await newViewModel(backend, clock)
         vm.addFiles([notes])
+        XCTAssertEqual(vm.state.uploads[notes.uri], .uploading(progress: nil))
+        XCTAssertTrue(vm.state.uploadsPending)
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(backend.uploaded, ["ticket-0"])
+        XCTAssertEqual(vm.state.uploads[notes.uri]?.ticket, "ticket-0")
+        XCTAssertFalse(vm.state.uploadsPending)
 
+        // 已经传好：按下发送立即发出，不再有"准备附件"的等待。
         vm.send("summarise")
+        XCTAssertNil(vm.state.upload)
+        XCTAssertEqual(vm.state.sentCount, 1)
         await clock.settle()
 
-        XCTAssertEqual(backend.uploaded, ["ticket-0"])
         XCTAssertEqual(backend.requests.count, 1)
         XCTAssertEqual(backend.requests.first?.uploads, ["ticket-0"])
         XCTAssertTrue(vm.state.files.isEmpty)
-        XCTAssertNil(vm.state.upload)
-        XCTAssertEqual(vm.state.sentCount, 1)
+        XCTAssertTrue(vm.state.uploads.isEmpty)
+        // 凭证交给了这次发送（服务端用完删掉），这边不删。
+        XCTAssertTrue(backend.discarded.isEmpty)
         XCTAssertEqual(vm.state.messages.first?.attachments.map(\.filename), ["notes.txt"])
 
         backend.events.close()
         await clock.advanceUntilIdle()
-        // 迟到的上传进度不会把"上传中"再显示出来。
         XCTAssertNil(vm.state.upload)
+    }
+
+    @MainActor
+    func testRemovingAnUploadedAttachmentDeletesItsUploadAndTheSameFileIsNotAddedTwice() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await newViewModel(backend, clock)
+        vm.addFiles([notes])
+        vm.addFiles([notes, notes])
+        XCTAssertEqual(vm.state.files, [notes])
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(backend.uploaded, ["ticket-0"])
+
+        vm.removeFile(notes.uri)
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(vm.state.files.isEmpty)
+        XCTAssertTrue(vm.state.uploads.isEmpty)
+        XCTAssertEqual(backend.discarded, ["ticket-0"])
+    }
+
+    @MainActor
+    func testRemovingAnAttachmentWhileItUploadsCancelsItAndDeletesItsTicket() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let gate = ChatDeferred<Void>()
+        backend.uploadHandler = { try await gate.value() }
+        let vm = await newViewModel(backend, clock)
+        vm.addFiles([notes])
+        await clock.runCurrent()
+
+        vm.removeFile(notes.uri)
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(vm.state.uploads.isEmpty)
+        XCTAssertTrue(backend.uploaded.isEmpty)
+        XCTAssertEqual(backend.discarded, ["ticket-0"])
+    }
+
+    @MainActor
+    func testSigningInOrOutDropsAttachmentsAndDeletesWhatTheyAlreadyUploaded() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let vm = await newViewModel(backend, clock)
+        vm.addFiles([notes])
+        await clock.advanceUntilIdle()
+
+        vm.onIdentityChanged()
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(vm.state.files.isEmpty)
+        XCTAssertTrue(vm.state.uploads.isEmpty)
+        XCTAssertEqual(backend.discarded, ["ticket-0"])
     }
 
     @MainActor
@@ -716,23 +774,38 @@ final class ChatViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testAFailedUploadKeepsTheFilesAndTheDraftRemovesWhatWasUploadedAndSendsNothing() async {
+    func testAFailedUploadMarksTheTileBlocksSendingUntilARetrySucceedsAndKeepsTheDraft() async {
         let clock = ChatTestClock()
         let backend = newBackend()
         backend.uploadError = ChatTestError("offline")
         let vm = await newViewModel(backend, clock)
         vm.addFiles([notes])
+        await clock.advanceUntilIdle()
 
+        XCTAssertEqual(vm.state.uploads[notes.uri], .failed(storageLimit: nil))
+        XCTAssertEqual(backend.discarded, ["ticket-0"])
         vm.send("summarise")
         await clock.advanceUntilIdle()
 
         XCTAssertTrue(backend.requests.isEmpty)
-        XCTAssertEqual(backend.discarded, ["ticket-0"])
         XCTAssertEqual(vm.state.files, [notes])
         XCTAssertEqual(vm.state.notice, .uploadFailed)
         XCTAssertFalse(vm.state.sending)
         XCTAssertEqual(vm.state.sentCount, 0)
         XCTAssertTrue(vm.state.messages.isEmpty)
+
+        // 重试只重传这一个；提示随之消失，传好后可以发送。
+        backend.uploadError = nil
+        vm.retryUpload(notes.uri)
+        XCTAssertNil(vm.state.notice)
+        XCTAssertEqual(vm.state.uploads[notes.uri], .uploading(progress: nil))
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.state.uploads[notes.uri]?.ticket, "ticket-0")
+        vm.send("summarise")
+        await clock.settle()
+        XCTAssertEqual(backend.requests.first?.uploads, ["ticket-0"])
+        backend.events.close()
+        await clock.advanceUntilIdle()
     }
 
     @MainActor
@@ -836,11 +909,14 @@ final class ChatViewModelTests: XCTestCase {
         XCTAssertEqual(vm.draft, "half-written question")
 
         vm.addFiles([notes])
+        await clock.advanceUntilIdle()
         vm.send(vm.draft)
         await clock.advanceUntilIdle()
         XCTAssertEqual(vm.draft, "half-written question")
 
         backend.uploadError = nil
+        vm.retryUpload(notes.uri)
+        await clock.advanceUntilIdle()
         vm.send(vm.draft)
         await clock.settle()
         XCTAssertEqual(vm.draft, "")

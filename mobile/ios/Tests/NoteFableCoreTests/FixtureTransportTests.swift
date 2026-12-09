@@ -98,6 +98,15 @@ final class FixtureTransportTests: XCTestCase {
         XCTAssertEqual(fetched.data, Self.samplePNG)
         XCTAssertEqual(fetched.mimeType, "image/png")
 
+        // 附件后台上传：样例模式能完整走通申请凭证、上传与清理（chat-composer 截图不显示失败红框）。
+        let sampleFile = LocalFile(uri: "fixture://sample.png", name: "sample.png", mimeType: "image/png", size: Self.samplePNG.count)
+        let uploadApi = makeApi(transport, baseUrl: FixtureMode.baseURL, openFile: { _ in .data(Self.samplePNG) })
+        let uploadPlan = try await uploadApi.prepareUploads([sampleFile])
+        XCTAssertEqual(uploadPlan.mode, "local")
+        XCTAssertEqual(uploadPlan.uploads.count, 1)
+        try await uploadApi.uploadFile(slot: uploadPlan.uploads[0], mode: uploadPlan.mode, file: sampleFile) { _ in }
+        await uploadApi.discardUploads([uploadPlan.uploads[0].ticket])
+
         // 日期都能解析、ID 符合链接与定位规则。
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

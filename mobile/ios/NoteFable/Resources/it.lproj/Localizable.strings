@@ -62,7 +62,10 @@
 "generating_image_wait" = "Potrebbe volerci un momento";
 "upload_preparing" = "Preparazione allegati…";
 "upload_progress" = "Caricamento %1$d/%2$d · %3$s · %4$d%%";
-"upload_failed" = "Impossibile caricare gli allegati. Controlla la connessione e prova a inviare di nuovo.";
+"upload_uploading" = "Caricamento…";
+"upload_retry" = "Riprova il caricamento";
+"upload_tile_failed" = "Caricamento non riuscito. Riprova.";
+"upload_attachment_failed" = "Caricamento dell’allegato non riuscito. Riprova.";
 "err_too_many" = "Puoi allegare fino a %1$d file per messaggio. Rimuovine %2$d per continuare.";
 "err_empty" = "“%1$s” è vuoto. Scegli un file con del contenuto.";
 "err_name_long" = "Il nome del file allegato è troppo lungo. Rinomina il file e riprova.";

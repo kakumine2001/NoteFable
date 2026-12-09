@@ -62,7 +62,10 @@
     <string name="generating_image_wait">Isso pode levar um instante</string>
     <string name="upload_preparing">Preparando anexos…</string>
     <string name="upload_progress">Enviando %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">Não foi possível enviar os anexos. Verifique sua conexão e tente enviar novamente.</string>
+    <string name="upload_uploading">Enviando…</string>
+    <string name="upload_retry">Tentar enviar novamente</string>
+    <string name="upload_tile_failed">Falha no envio. Tente novamente.</string>
+    <string name="upload_attachment_failed">Falha ao enviar o anexo. Tente novamente.</string>
     <string name="err_too_many">Você pode anexar até %1$d arquivos por mensagem. Remova %2$d para continuar.</string>
     <string name="err_empty">“%1$s” está vazio. Escolha um arquivo com conteúdo.</string>
     <string name="err_name_long">O nome do arquivo anexo é longo demais. Renomeie o arquivo e tente novamente.</string>

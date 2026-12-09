@@ -495,6 +495,7 @@ export const hi: Record<string, string> = {
   "Restore “{title}”": "“{title}” को पुनर्स्थापित करें",
   "Restoring…": "पुनर्स्थापित हो रहा है…",
   "Retry": "पुनः प्रयास करें",
+  "Retry upload": "अपलोड फिर से करें",
   "Retry save": "फिर से सेव करें",
   "Retry saving to page": "नोट के रूप में सेव करने का पुनः प्रयास करें",
   "Save": "सेव करें",

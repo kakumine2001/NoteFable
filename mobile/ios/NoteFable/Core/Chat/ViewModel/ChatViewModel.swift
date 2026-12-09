@@ -117,9 +117,12 @@ final class ChatViewModel {
     @ObservationIgnored private var outcomes: [String: CharacterOutcome] = [:]
     @ObservationIgnored private var outcomeJobs: [String: ChatJob] = [:]
 
-    /// 当前聊天正在上传附件时退回来的提问：上传成功后 `beginTurn` 会清空输入栏，现在放回去会被一起清掉，
-    /// 所以等上传结束（发出、失败或离开后不发）再放。
+    /// 当前聊天正在发送前重传附件（`ChatUploadProgress.preparing`）时退回来的提问：之后 `beginTurn` 会清空输入栏，
+    /// 现在放回去会被一起清掉，所以等准备结束（发出、失败或离开后不发）再放。
     @ObservationIgnored private var pendingRestores: [Restore] = []
+
+    /// 输入栏附件的后台上传（加进来就传，发送时只交凭证）。在 init 的最后建好。
+    @ObservationIgnored private var uploads: EagerUploads!
 
     /// 每次换到别的聊天（新聊天、打开历史聊天、打开刚建的聊天）加一，用来判断慢请求回来时用户是否已经去了别处。
     @ObservationIgnored private(set) var navigationCount = 0
@@ -162,6 +165,14 @@ final class ChatViewModel {
         // 引用和草稿一起存下：进程被系统回收后（比如登录时离开了 App），提问和它引用的文字一起回来。
         self.state = ChatUiState(chosenModelId: settings.modelId, chosenReasoning: settings.reasoning, quote: savedState.quote)
         self.draft = savedState.draft ?? ""
+        self.uploads = EagerUploads(
+            backend: backend,
+            now: now,
+            beforeUpload: { [weak self] in await self?.awaitSessionsRequest() },
+            // 存储空间不够：说明原因并给登录 / 升级的入口（网页 StorageLimitPrompt）；那个附件标成失败。
+            onStorageLimit: { [weak self] info in self?.update { $0.storageLimit = info } },
+            onChange: { [weak self] snapshot in self?.update { $0.uploads = snapshot } }
+        )
 
         ChatJob.launch { [self] in await loadModels() }
         if let dataCache {
@@ -437,6 +448,8 @@ final class ChatViewModel {
         let running = streams.values.flatMap { $0 }
         streams = [:]
         running.forEach { $0.cancel() }
+        // 附件不跨登录保留：停掉后台上传、删掉传好的临时文件。
+        uploads.dispose()
         let reconciling = Array(reconcileJobs.values)
         reconcileJobs = [:]
         reconciling.forEach { $0.cancel() }
@@ -468,7 +481,8 @@ final class ChatViewModel {
             $0.messages = []
             $0.messagesLoading = false
             $0.messagesFailed = false
-            if $0.upload == nil { $0.files = [] }
+            $0.files = []
+            $0.upload = nil
             $0.attachedPages = []
             $0.notice = nil
             $0.guestLimit = nil
@@ -841,6 +855,7 @@ final class ChatViewModel {
             $0.models = response.models
             $0.defaultModelId = response.defaultModel
         }
+        syncUploads()
     }
 
     func selectModel(_ id: String) {
@@ -850,6 +865,8 @@ final class ChatViewModel {
         let reasoning = state.selectedReasoning
         settings.reasoning = reasoning
         update { $0.chosenReasoning = reasoning }
+        // 换成能读图的模型后，之前不能传的图片现在开始上传。
+        syncUploads()
     }
 
     func selectReasoning(_ effort: String) {
@@ -861,6 +878,7 @@ final class ChatViewModel {
 
     func addFiles(_ incoming: [LocalFile]) {
         update { $0 = Self.withFiles($0, incoming) }
+        syncUploads()
     }
 
     /// 附件要先在后台读出来（拷贝粘贴的图片、读文件名和大小）：读的期间 `ChatUiState.importing` 加一，发送键不可用；
@@ -875,27 +893,50 @@ final class ChatViewModel {
                 $0.importing = max(0, $0.importing - 1)
                 $0 = Self.withFiles($0, files)
             }
+            syncUploads()
         }
     }
 
     private static func withFiles(_ state: ChatUiState, _ incoming: [LocalFile]) -> ChatUiState {
         if incoming.isEmpty || state.upload != nil { return state }
         var next = state
-        if let error = selectionError(current: state.files, incoming: incoming, supportsImages: state.supportsImages) {
+        // 附件按 uri 上传：同一个文件再选一次不重复添加。
+        var seen = Set(state.files.map(\.uri))
+        let added = incoming.filter { seen.insert($0.uri).inserted }
+        if added.isEmpty {
+            next.notice = nil
+            return next
+        }
+        if let error = selectionError(current: state.files, incoming: added, supportsImages: state.supportsImages) {
             next.notice = .rejected(error)
         } else {
-            next.files = state.files + incoming
+            next.files = state.files + added
             next.notice = nil
         }
         return next
     }
 
+    /// 点掉一个附件（随时可点）：上传中的停掉，传好的删掉临时文件。
     func removeFile(_ uri: String) {
         update {
-            guard $0.upload == nil else { return }
             $0.files = $0.files.filter { $0.uri != uri }
             $0.notice = nil
         }
+        uploads.remove(uri)
+    }
+
+    /// 上传失败的附件点了重试。
+    func retryUpload(_ uri: String) {
+        guard state.files.contains(where: { $0.uri == uri }) else { return }
+        uploads.retry(uri)
+        update { if $0.notice == .uploadFailed { $0.notice = nil } }
+    }
+
+    /// 加进输入栏的附件立刻在后台上传，不等发送（网页 EagerUploads）。附件或模型变了之后调用：
+    /// 不在输入栏的停掉，新加的开始传；当前模型读不了的图片先不传。
+    private func syncUploads() {
+        let current = state
+        uploads.sync(current.files) { current.supportsImages || !$0.isImage }
     }
 
     /// 添加笔记窗口点了「添加」：换成选好的这组（网页 setAttachedPages），清掉输入栏上方的提示。上传中不改。
@@ -966,6 +1007,7 @@ final class ChatViewModel {
             $0.imageMode = on
             if !on, $0.notice == .pagesInImageMode { $0.notice = nil }
         }
+        syncUploads()
     }
 
     // MARK: - 发送
@@ -1015,6 +1057,20 @@ final class ChatViewModel {
         if prompt.isEmpty || current.sending || current.messagesLoading || current.messagesFailed { return }
         if current.upload != nil || current.filesError != nil || current.importing > 0 { return }
         let key = keyOf(current)
+        // 附件在后台上传：有失败的先提示（重试或移除），还在传的等传完（发送键这时本来就不可用）。
+        if current.uploadFailed {
+            // 存储空间不够而失败的：再显示一次存储提示（重试没用，要先腾出空间或升级），而不是"上传失败"。
+            let storage = current.files.lazy.compactMap { file -> StorageLimitInfo? in
+                if case let .failed(storage?) = current.uploads[file.uri] { return storage }
+                return nil
+            }.first
+            update {
+                if let storage { $0.storageLimit = storage } else { $0.notice = .uploadFailed }
+            }
+            flashOutcome(key, .error)
+            return
+        }
+        if current.uploadsPending { return }
         // 图片接口只收文字和参考图，不读笔记：不悄悄丢掉，提示用户（网页同样）。
         if current.imageMode && !current.attachedPages.isEmpty {
             update { $0.notice = .pagesInImageMode }
@@ -1057,7 +1113,20 @@ final class ChatViewModel {
             return
         }
 
-        // 和网页一样先上传、成功后才把这条消息放进对话；上传失败时文字和附件都留在输入栏。
+        let uris = files.map(\.uri)
+        // 附件都已经在后台传好：立即发出，凭证交给这次发送（服务端用完删掉）。
+        if uploads.freshTickets(uris) != nil {
+            var withUploads = request
+            withUploads.uploads = uploads.detach(uris)
+            let sending = withUploads
+            let run = TurnRun(key: key, epoch: epoch)
+            let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
+            launchTurn(run) { [self] in await runTurn(run, turn, sending, imageMode: imageMode) }
+            return
+        }
+
+        // 有凭证快过期（附件放了 45 分钟以上）：先重传它们再发（网页 prepareSend）。
+        // 这期间输入栏不能改；失败或被移除时文字和附件都留在输入栏。
         update {
             $0.upload = .preparing
             $0.notice = nil
@@ -1065,24 +1134,28 @@ final class ChatViewModel {
         let navigation = navigationCount
         let run = TurnRun(key: key, epoch: epoch)
         launchTurn(run) { [self] in
-            let tickets: [String]
-            switch await uploadFiles(files, navigation: navigation) {
-            case .cancelled:
+            let tickets = await uploads.prepareSend(uris)
+            if Task.isCancelled {
+                update { $0.upload = nil }
+                flushRestores()
                 return nil
-            case .failed:
-                dropLeftNewChat(run.key)
-                return nil
-            case .uploaded(let uploaded):
-                tickets = uploaded
             }
-            // 上传期间去了别的聊天：和网页一样不发了，清掉传上去的文件；文字和附件还在输入栏。
-            if navigation != navigationCount {
+            // 期间去了别的聊天：和网页一样不发了；附件还在输入栏，传好的留着下次用。
+            guard let tickets, navigation == navigationCount else {
+                let failed = uris.compactMap { uploads.state($0) }.filter(\.isFailed)
+                let storage = failed.contains { if case .failed(.some) = $0 { return true } else { return false } }
+                let report = tickets == nil && navigation == navigationCount && !failed.isEmpty && !storage
+                update {
+                    $0.upload = nil
+                    if report { $0.notice = .uploadFailed }
+                }
+                if report { flashOutcome(keyOf(state), .error) }
                 flushRestores()
                 dropLeftNewChat(run.key)
-                await backend.discardUploads(tickets)
                 return nil
             }
-            // 上传期间笔记不能改（按钮不可用），所以发的还是开始上传时的这组。
+            uploads.detach(uris)
+            // 准备期间笔记不能改（按钮不可用），所以发的还是按下发送时的这组。
             let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
             var withUploads = request
             withUploads.uploads = tickets
@@ -1251,71 +1324,12 @@ final class ChatViewModel {
         saveQuote()
         // 消息真正发出去之后才清空草稿：附件上传失败时文字还留在输入栏里。
         updateDraft("")
-        // 上传期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
+        // 准备附件期间别的聊天退回来的提问，等这里清空输入栏后再放回去。
         flushRestores()
         return Turn(
             assistantId: assistantId, userId: userId, rawText: rawText, files: files, pages: pages,
             titleMark: titleEditSeq, cacheToken: dataCache?.token()
         )
-    }
-
-    private enum UploadResult {
-        case uploaded([String])
-        case failed
-        case cancelled
-    }
-
-    /// 上传进度从后台线程报回来，要晚一拍才到主线程：只收当前这个文件的，上传结束后迟到的不收。
-    @MainActor
-    private final class UploadReporter {
-        var index = -1
-    }
-
-    /// 逐个上传附件，返回凭证；失败或被取消时清掉已上传的文件。
-    private func uploadFiles(_ files: [LocalFile], navigation: Int) async -> UploadResult {
-        var tickets: [String] = []
-        let reporter = UploadReporter()
-        do {
-            await awaitSessionsRequest()
-            try Task.checkCancellation()
-            let plan = try await backend.prepareUploads(files)
-            tickets = plan.uploads.map(\.ticket)
-            guard plan.uploads.count >= files.count else { throw ChatTurnError("Upload slots are missing.") }
-            for (index, file) in files.enumerated() {
-                try Task.checkCancellation()
-                reporter.index = index
-                let report: @MainActor (Int) -> Void = { [weak self] percent in
-                    guard let self, reporter.index == index else { return }
-                    self.update { $0.upload = .uploading(index: index + 1, total: files.count, name: file.name, percent: percent) }
-                }
-                report(0)
-                try await backend.uploadFile(slot: plan.uploads[index], mode: plan.mode, file: file) { percent in
-                    Task { @MainActor in report(percent) }
-                }
-                try Task.checkCancellation()
-                report(100)
-            }
-            reporter.index = -1
-            update { $0.upload = nil }
-            return .uploaded(tickets)
-        } catch {
-            reporter.index = -1
-            await backend.discardUploads(tickets)
-            let cancelled = error is CancellationError || Task.isCancelled
-            // 用户已经去了别的聊天：不在那边的输入栏报错（网页只在 navigationIntent 没变时 setSendError）。
-            let report = !cancelled && navigation == navigationCount
-            // 存储空间不够：不是网络问题，说明原因并给登录的入口（文字和附件还在输入栏）。
-            let storage = (error as? ApiException)?.storageLimitInfo
-            update {
-                $0.upload = nil
-                if report {
-                    if let storage { $0.storageLimit = storage } else { $0.notice = .uploadFailed }
-                }
-            }
-            if report { flashOutcome(keyOf(state), .error) }
-            flushRestores()
-            return cancelled ? .cancelled : .failed
-        }
     }
 
     private func runTurn(_ run: TurnRun, _ turn: Turn, _ request: ChatRequest, imageMode: Bool) async -> TurnOutcome {
@@ -1479,9 +1493,11 @@ final class ChatViewModel {
             state.attachedPages = Self.mergeRestoredPages(restore.pages, state.attachedPages)
         }
         saveQuote()
+        // 放回来的附件的凭证已经被这次发送用掉（服务端处理完就删）：重新上传。
+        syncUploads()
     }
 
-    /// 上传结束了：放回等着的提问。
+    /// 准备阶段结束了：放回等着的提问和排队中的系统分享。
     private func flushRestores() {
         if state.upload != nil { return }
         if !pendingRestores.isEmpty {

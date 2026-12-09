@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, History, Image as ImageIcon, SquarePen, X } from "lucide-react";
+import { ArrowUp, History, Image as ImageIcon, RotateCw, SquarePen, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type PointerEvent, type UIEvent } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
@@ -10,12 +10,14 @@ import { AttachMenu } from "@/components/attach-sheet";
 import { ChatMessage } from "@/components/chat-message";
 import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
 import { appendLiveReply, createChatStreamStore, liveReplyHasOutput, liveReplyOf, withLiveReply } from "@/lib/chat-stream-store";
-import { FileTypeBadge } from "@/components/file-attachment";
+import { FileTypeBadge, UploadProgressRing } from "@/components/file-attachment";
 import { getFileBadgeInfo } from "@/lib/file-badge";
 import { ModelSelect } from "@/components/model-controls";
 import { useModels } from "@/components/models-provider";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
-import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
+import { cleanupClientUploads, uploadChatFile, uploadOptionalChatFile } from "@/lib/client-chat-upload";
+import { EagerUploads, failedStorageLimit, hasPendingUploads } from "@/lib/eager-uploads";
+import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, useKeepDraftOnLeave } from "@/lib/pending-draft";
@@ -366,12 +368,52 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   const pendingPastesRef = useRef<Set<Promise<UploadFile[]>>>(new Set());
   const [attachedPages, setAttachedPages] = useState<AttachedPage[]>([]);
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
+  // 送信のときに選区画像を撮って上げている間（ふつうの添付は選んだ時点で上げ始め、タイルに進み具合が出る）。
   const [uploadProgress, setUploadProgress] = useState<{ key: string; vars?: Record<string, string | number> } | null>(null);
   const { getModelOption } = useModels();
   const modelOption = getModelOption(model);
   const uploadOptions = { supportsImages: modelOption.supportsImageInput, claudeImages: modelOption.provider === "anthropic" };
   // モデルを変えたあとに、添付済みのファイルが使えなくなったときの知らせ。
   const uploadError = getUploadValidationError(files.map(({ file }) => file), uploadOptions, t);
+  // 添付は選んだ・貼った時点で裏で上げる（eager-uploads.ts、チャットの入力欄と同じ）。送信は上がった凭证を渡すだけ。
+  const storageLimitHandlerRef = useRef<(error: StorageLimitError) => void>(() => {});
+  const [uploads] = useState(() => new EagerUploads({
+    upload: (file, options) => uploadChatFile(file, options),
+    cleanup: (tickets) => { void cleanupClientUploads(tickets); },
+    onStorageLimit: (error) => storageLimitHandlerRef.current(error),
+  }));
+  const uploadStates = useSyncExternalStore(uploads.subscribe, uploads.getSnapshot, EagerUploads.emptySnapshot);
+  const uploadsPending = hasPendingUploads(uploadStates, files.map(({ id }) => id));
+  const uploadsSupportImages = modelOption.supportsImageInput;
+  const uploadEligible = useCallback(
+    (file: File) => !getUploadValidationError([file], { supportsImages: uploadsSupportImages, claudeImages: false }),
+    [uploadsSupportImages],
+  );
+  // 別のタブでログイン・ログアウトしたとき、上げ直すきっかけ（凭证は前の身元のもの）。
+  const [uploadsEpoch, setUploadsEpoch] = useState(0);
+  useEffect(() => {
+    uploads.activate();
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) uploads.dispose();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    // 入力欄で上げ終わった添付は前の身元の凭证なので、片付けて新しい身元で上げ直す（/app の入力欄と同じ）。
+    const unsubscribe = subscribeCrossTabIdentityChange(() => {
+      uploads.dispose();
+      uploads.activate();
+      setUploadsEpoch((current) => current + 1);
+    });
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      unsubscribe();
+      uploads.dispose();
+    };
+  }, [uploads]);
+  // 外れた添付は片付け、まだ上げていない添付は上げる（読めないモデルのときに付けた画像は、読めるモデルに戻したら上げる。
+  // 別タブのログインで片付けた添付も）。
+  useEffect(() => {
+    uploads.sync(files, uploadEligible);
+  }, [uploads, files, uploadEligible, uploadsEpoch]);
   // 作ったプレビュー用の URL（発言の中のサムネイルもこの URL を使う）。外したファイルの分はその場で、残りはノートを離れるときに解放する。
   // File そのものは持たない（外したファイルの中身をメモリに残さない）。
   const previewUrlsRef = useRef(new Set<string>());
@@ -401,6 +443,10 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     }
     showLimitPrompt({ storage: error });
   };
+  // 上げる途中で容量が足りないと分かったら、送ったときと同じ案内を出す（タイルは失敗の表示になる）。
+  useEffect(() => {
+    storageLimitHandlerRef.current = (error) => showStorageLimit(error, { inline: true });
+  });
   const showUsageLimit = (limitError: UsageLimitError) => {
     if (limitError.tier !== "pro") guestLimitHitRef.current = true;
     if (embedded) {
@@ -807,6 +853,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     const next = [...filesRef.current, ...added];
     filesRef.current = next;
     setFiles(next);
+    // 送信を待たずに、その場で上げ始める。
+    for (const item of added) uploads.start(item.id, item.file);
     return added;
   }
   const addFilesRef = useRef(addFiles);
@@ -830,6 +878,8 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
   function removeFile(id: string) {
     if (busy) return;
     setError("");
+    // 上げている途中なら止め、上がっていれば一時ファイルを裏で消す。
+    uploads.remove(id);
     const current = filesRef.current;
     const removed = current.filter((item) => item.id === id);
     for (const { previewUrl } of removed) if (previewUrl) previewUrlsRef.current.delete(previewUrl);
@@ -869,6 +919,19 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     const problem = getUploadValidationError(rawFiles, uploadOptions, t) || getUploadRequestError(rawFiles, payloadText, t)
       || (sentPages.length > MAX_MESSAGE_NOTES ? t("You can attach up to 5 pages to a message.") : "");
     if (problem) { setError(problem); flashOutcome("error"); return; }
+    // 添付が上がり終わるまで送らない（送信ボタンも止まっている）。失敗した添付はタイルの再試行か × で直してもらう。
+    // ただし貼り付けてすぐ Enter を押した分（送信が貼り付けを待った分）は、上がり終わるのを待って送る。
+    const sentIdList = sentFiles.map(({ id }) => id);
+    const pastedIds = new Set(addedByPending.map(({ id }) => id));
+    if (sentIdList.some((id) => uploads.get(id)?.status === "failed")) {
+      // 容量不足で断られた添付は、再試行しても通らない：「失敗」ではなく容量の案内をもう一度出す。
+      const storageLimit = failedStorageLimit(sentIdList.map((id) => uploads.get(id)));
+      if (storageLimit) showStorageLimit(storageLimit, { inline: true });
+      else setError(msg("Attachment upload failed. Please try again."));
+      flashOutcome("error");
+      return;
+    }
+    if (!uploads.allReady(sentIdList.filter((id) => !pastedIds.has(id)))) return;
     // この会話が Chats で回答を待っている間は、ここからは送らない（2 つの発言が同じ枝で重なる）。
     if (sessionId.current && chatsTurns.has(sessionId.current)) { setError(msg("Wait for the current reply to finish.")); flashOutcome("error"); return; }
     if (!(await ensureNativeAiConsent())) return;
@@ -896,7 +959,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
 
     // 選区画像（D5）：画像対応モデルのときだけ PNG を作って標準のアップロード経路に乗せる。
     // 非画像モデルでは呼ばず、キャプチャやアップロードに失敗しても送信を止めず文字だけで続行する。
-    // キャプチャ中も入力欄をロック（uploadProgress）し、送信待ちの間に入力した文字が消えないようにする。
+    // 撮って上げている間は入力欄の下に「準備中」を出す（入力欄はロックしない。送信待ちの間に書き足した文字は残る）。
     let selectionUpload: UploadFile | null = null;
     const releaseSelectionPreview = () => {
       if (!selectionUpload?.previewUrl) return;
@@ -905,50 +968,57 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
     };
     const willCapture = Boolean(activeCapture && modelOption.supportsImageInput);
     let tickets: string[] = [];
-    try {
-      if (willCapture || rawFiles.length) setUploadProgress({ key: msg("Preparing attachments…") });
-      if (willCapture && activeCapture) {
-        try {
-          const blob = await activeCapture();
-          if (blob && blob.size > 0) {
-            const imageFile = new File([blob], "selection.png", { type: "image/png" });
-            const candidateFiles = [...rawFiles, imageFile];
-            const selectionProblem = getUploadValidationError(candidateFiles, uploadOptions, t) || getUploadRequestError(candidateFiles, payloadText, t);
-            if (!selectionProblem) {
-              selectionUpload = createUploadFile(imageFile);
-              if (selectionUpload.previewUrl) previewUrlsRef.current.add(selectionUpload.previewUrl);
-            } else {
-              setNotice(msg("Could not attach the selection screenshot this time."));
-            }
-          } else {
-            setNotice(msg("Could not attach the selection screenshot this time."));
-          }
-        } catch {
-          setNotice(msg("Could not attach the selection screenshot this time."));
-        }
+    // 古くなった凭证だけ、ここで上げ直す（タイルに進み具合が出る）。待つ間に失敗・外された添付があれば送らない。
+    // 待つあいだは入力欄の下に「準備中」を出す。
+    if (uploads.needsWait(sentIdList)) setUploadProgress({ key: msg("Preparing attachments…") });
+    const prepared = await uploads.prepareSend(sentIdList);
+    if (!willCapture) setUploadProgress(null);
+    if (!prepared.ok) {
+      setUploadProgress(null);
+      // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない。
+      if (prepared.reason === "failed" && !failedStorageLimit(sentIdList.map((id) => uploads.get(id)))) {
+        setError(msg("Attachment upload failed. Please try again."));
       }
-      if (rawFiles.length || selectionUpload) {
-        const uploaded = await uploadChatFilesWithSelection(rawFiles, selectionUpload?.file ?? null, (name, index, total, percentage) => {
-          setUploadProgress({ key: msg("Uploading {index}/{total} · {name} · {percentage}%"), vars: { index, total, name, percentage } });
-        });
-        tickets = uploaded.tickets;
-        if (uploaded.selectionDropped && selectionUpload) {
-          releaseSelectionPreview();
-          selectionUpload = null;
-          setNotice(msg("Could not attach the selection screenshot this time."));
-        }
-      }
-    } catch (caught) {
-      releaseSelectionPreview();
-      if (caught instanceof StorageLimitError) showStorageLimit(caught, { inline: true });
-      else setError(caught instanceof Error ? caught.message : msg("Attachment upload failed. Please try again."));
       setActiveTurnAssistantId(null);
       flashOutcome("error");
       if (continued) notePanelTurns.delete(continued);
       sending.current = false;
       setBusy(false);
       return;
-    } finally {
+    }
+    // 凭证は送信が持っていく（受け付けられたら添付は入力欄から消え、断られたら入力欄に残った添付を上げ直す）。
+    uploads.detach(sentIdList);
+    tickets = prepared.tickets;
+    if (willCapture && activeCapture) {
+      setUploadProgress({ key: msg("Preparing attachments…") });
+      try {
+        const blob = await activeCapture();
+        if (blob && blob.size > 0) {
+          const imageFile = new File([blob], "selection.png", { type: "image/png" });
+          const candidateFiles = [...rawFiles, imageFile];
+          const selectionProblem = getUploadValidationError(candidateFiles, uploadOptions, t) || getUploadRequestError(candidateFiles, payloadText, t);
+          if (!selectionProblem) {
+            selectionUpload = createUploadFile(imageFile);
+            if (selectionUpload.previewUrl) previewUrlsRef.current.add(selectionUpload.previewUrl);
+          } else {
+            setNotice(msg("Could not attach the selection screenshot this time."));
+          }
+        } else {
+          setNotice(msg("Could not attach the selection screenshot this time."));
+        }
+      } catch {
+        setNotice(msg("Could not attach the selection screenshot this time."));
+      }
+      // 選区画像は送信のときに撮るので、ここで上げる。容量が足りない・上げられないときは画像だけあきらめて送る。
+      if (selectionUpload) {
+        const selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawFiles);
+        if (selectionTicket) tickets = [...tickets, selectionTicket];
+        else {
+          releaseSelectionPreview();
+          selectionUpload = null;
+          setNotice(msg("Could not attach the selection screenshot this time."));
+        }
+      }
       setUploadProgress(null);
     }
     stick.current = true;
@@ -1066,6 +1136,9 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
       setStreaming(false);
       sending.current = false;
       setBusy(false);
+      // 送った凭证はサーバーが使って消した（断られたときも、上の片付けで消した）。入力欄に残った添付は上げ直す。
+      uploads.release(sentIdList);
+      if (!accepted) uploads.sync(filesRef.current, uploadEligible);
       if (continued) notePanelTurns.delete(continued);
       if (savedId) notePanelTurns.delete(savedId);
       // 会話ができた・進んだので、パネルの履歴と Chats の一覧を合わせる（題名は回答のあとに付く）。
@@ -1237,21 +1310,30 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
             ))}
             {files.map(({ id, file, previewUrl }) => {
               const badge = previewUrl ? null : getFileBadgeInfo({ filename: file.name, mimeType: file.type });
+              const upload = uploadStates.get(id);
               return (
-                <li key={id}>
-                  <button type="button" className="note-ai-attachment" disabled={busy} title={file.name} aria-label={t("Remove {title}", { title: file.name })} onClick={() => removeFile(id)}>
+                <li key={id} className={upload?.status === "failed" ? "has-upload-status" : undefined}>
+                  <button type="button" className={`note-ai-attachment ${upload?.status === "failed" ? "is-upload-failed" : ""}`} disabled={busy} title={file.name} aria-label={t("Remove {title}", { title: file.name })} onClick={() => removeFile(id)}>
+                    {/* 裏で上げている間は小さな進み具合の輪（チャットの入力欄のタイルと同じ）。 */}
+                    {upload?.status === "uploading" && <span role="status" aria-label={t("Uploading…")}><UploadProgressRing progress={upload.progress} size={14} /></span>}
                     {/* eslint-disable-next-line @next/next/no-img-element -- 選んだ画像のその場のプレビュー（blob: URL）。 */}
                     {previewUrl ? <img src={previewUrl} alt="" className="note-ai-attachment-thumb" /> : badge && <FileTypeBadge kind={badge.kind} label={badge.label} size="sm" />}
                     <span className="truncate">{file.name}</span>
                     <X size={13} className="note-ai-attachment-x" aria-hidden="true" />
                   </button>
+                  {upload?.status === "failed" && (
+                    <button type="button" className="note-ai-attachment-retry" disabled={busy} onClick={() => { setError(""); uploads.retry(id); }}
+                      aria-label={t("Retry upload")} title={t("Upload failed. Try again.")}>
+                      <RotateCw size={13} strokeWidth={2.2} aria-hidden="true" />
+                    </button>
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
         <div className="note-ai-composer">
-          <textarea ref={inputRef} value={input} rows={1} readOnly={Boolean(uploadProgress)}
+          <textarea ref={inputRef} value={input} rows={1}
             onFocus={() => setInputFocused(true)} onBlur={() => setInputFocused(false)}
             onChange={(event) => { setInput(event.target.value); if (outcome === "error") flashOutcome(null); }} onKeyDown={onKeyDown}
             onPaste={(event) => {
@@ -1283,7 +1365,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
                 </span>
               </button>
             )}
-            <button type="submit" className="note-ai-send" disabled={busy || loadingChat || !input.trim() || Boolean(uploadError)} aria-label={t("Send")}><ArrowUp size={16} /></button>
+            <button type="submit" className="note-ai-send" disabled={busy || loadingChat || !input.trim() || Boolean(uploadError) || uploadsPending} aria-label={t("Send")}><ArrowUp size={16} /></button>
           </div>
         </div>
         {uploadProgress && <div role="status" className="note-ai-progress">{t(uploadProgress.key, uploadProgress.vars)}</div>}

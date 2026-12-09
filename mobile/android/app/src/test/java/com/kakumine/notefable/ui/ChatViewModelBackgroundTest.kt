@@ -81,7 +81,7 @@ class ChatViewModelBackgroundTest {
         }
         override suspend fun prepareUploads(files: List<LocalFile>) =
             UploadPlan(files.indices.map { UploadSlot("path-$it", "ticket-$it") }, "local")
-        val uploadGate = CompletableDeferred<Unit>()
+        var uploadGate = CompletableDeferred<Unit>()
         val discarded = mutableListOf<String>()
         override suspend fun uploadFile(slot: UploadSlot, mode: String, file: LocalFile, onProgress: (Int) -> Unit) {
             uploadGate.await()
@@ -98,8 +98,8 @@ class ChatViewModelBackgroundTest {
 
     private val created = mutableListOf<ChatViewModel>()
 
-    private fun TestScope.newViewModel(backend: Backend): ChatViewModel {
-        val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10)
+    private fun TestScope.newViewModel(backend: Backend, clock: () -> Long = { 0L }): ChatViewModel {
+        val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10, uploadClock = clock)
         created += vm
         advanceUntilIdle()
         return vm
@@ -254,27 +254,36 @@ class ChatViewModelBackgroundTest {
     }
 
     @Test
-    fun `leaving a chat while its attachments upload cancels nothing else and sends nothing`() = test {
+    fun `attachments keep uploading in the composer while the user switches chats, then send right away`() = test {
         val backend = Backend()
         val vm = newViewModel(backend)
         val notes = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
 
         vm.addFiles(listOf(notes))
         vm.updateDraft("with file")
+        // 还在上传：发送键不可用，按了也不发、不锁输入栏。
         vm.send("with file")
         settle()
-        assertTrue(vm.state.value.sending)
+        assertTrue(vm.state.value.uploadsPending)
+        assertFalse(vm.state.value.sending)
+        assertNull(vm.state.value.upload)
         vm.openSession("s7")
         backend.uploadGate.complete(Unit)
         advanceUntilIdle()
 
-        // 和网页一样：上传期间去了别处就不发，清掉传上去的文件，文字和附件留在输入栏。
+        // 附件属于输入栏，不属于哪个聊天：换了聊天也照样传完，不删。
         assertTrue(backend.requests.isEmpty())
-        assertEquals(listOf("ticket-0"), backend.discarded)
+        assertTrue(backend.discarded.isEmpty())
         assertEquals(listOf(notes), vm.state.value.files)
+        assertTrue(vm.state.value.uploads[notes.uri] is FileUpload.Ready)
         assertEquals("with file", vm.draft)
-        assertNull(vm.state.value.upload)
-        assertFalse(vm.state.value.sending)
+
+        vm.send(vm.draft)
+        settle()
+        assertEquals("s7", backend.requests.single().sessionId)
+        assertEquals(listOf("ticket-0"), backend.requests.single().uploads)
+        backend.streams[0].close()
+        advanceUntilIdle()
     }
 
     @Test
@@ -409,10 +418,11 @@ class ChatViewModelBackgroundTest {
         val notes = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
 
         vm.addFiles(listOf(notes))
-        vm.send("with file")
         settle()
         vm.newChat()
         backend.uploadGate.complete(Unit)
+        settle()
+        vm.send("with file")
         settle()
 
         assertEquals(1, backend.requests.size)
@@ -586,10 +596,11 @@ class ChatViewModelBackgroundTest {
     }
 
     @Test
-    fun `a prompt put back while the open chat uploads survives that send`() = test {
+    fun `a prompt put back while stale attachments re-upload survives that send`() = test {
         val backend = Backend()
         backend.stored["s9"] = listOf(MessageDto("o-1", "USER", "other chat"))
-        val vm = newViewModel(backend)
+        var now = 0L
+        val vm = newViewModel(backend) { now }
         val notes = LocalFile("content://notes", "notes.txt", "text/plain", 1200)
 
         vm.updateDraft("lost?")
@@ -598,10 +609,17 @@ class ChatViewModelBackgroundTest {
         vm.openSession("s9")
         settle()
         vm.addFiles(listOf(notes))
+        backend.uploadGate.complete(Unit)
+        settle()
+        assertTrue(vm.state.value.uploads[notes.uri] is FileUpload.Ready)
+        // 附件放了 45 分钟以上：凭证快过期，发送前先重传（这期间输入栏不能改）。
+        now = EAGER_UPLOAD_MAX_AGE_MS + 1
+        backend.uploadGate = CompletableDeferred()
         vm.updateDraft("with file")
         vm.send("with file")
         settle()
         assertTrue(vm.state.value.upload != null)
+        assertEquals(listOf("ticket-0"), backend.discarded)
         // 后台的新聊天失败：现在放回去会被这次发送清掉，等上传结束再放。
         backend.streams[0].close(java.io.IOException("boom"))
         settle()

@@ -495,6 +495,7 @@ export const ptBR: Record<string, string> = {
   "Restore “{title}”": "Restaurar “{title}”",
   "Restoring…": "Restaurando…",
   "Retry": "Tentar novamente",
+  "Retry upload": "Tentar enviar novamente",
   "Retry save": "Tentar salvar novamente",
   "Retry saving to page": "Tentar salvar como nota novamente",
   "Save": "Salvar",

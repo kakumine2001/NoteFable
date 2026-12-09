@@ -733,19 +733,29 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun `uploads attachments first, then sends their tickets and clears the composer`() = runTest(dispatcher) {
+    fun `attachments upload as soon as they are added, and sending hands over their tickets at once`() = runTest(dispatcher) {
         val backend = FakeBackend()
         val vm = newViewModel(backend)
         vm.addFiles(listOf(notes))
+        assertEquals(FileUpload.Uploading(), vm.state.value.uploads[notes.uri])
+        assertTrue(vm.state.value.uploadsPending)
+        advanceUntilIdle()
+        assertEquals(listOf("ticket-0"), backend.uploaded)
+        assertTrue(vm.state.value.uploads[notes.uri] is FileUpload.Ready)
+        assertFalse(vm.state.value.uploadsPending)
 
+        // 已经传好：按下发送立即发出，不再有"准备附件"的等待。
         vm.send("summarise")
+        assertNull(vm.state.value.upload)
+        assertEquals(1, vm.state.value.sentCount)
         settle()
 
         assertEquals(listOf("ticket-0"), backend.uploaded)
         assertEquals(listOf("ticket-0"), backend.requests.single().uploads)
         assertTrue(vm.state.value.files.isEmpty())
-        assertNull(vm.state.value.upload)
-        assertEquals(1, vm.state.value.sentCount)
+        assertTrue(vm.state.value.uploads.isEmpty())
+        // 凭证交给了这次发送（服务端用完删掉），这边不删。
+        assertTrue(backend.discarded.isEmpty())
         assertEquals("notes.txt", vm.state.value.messages.first().attachments.single().filename)
 
         // 结束这次回答，否则刷新定时器会一直排队。
@@ -796,21 +806,86 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun `a failed upload keeps the files and the draft, removes what was uploaded and sends nothing`()= runTest(dispatcher) {
+    fun `a failed upload marks the tile, blocks sending until a retry succeeds and keeps the draft`()= runTest(dispatcher) {
         val backend = FakeBackend().apply { uploadError = IOException("offline") }
         val vm = newViewModel(backend)
         vm.addFiles(listOf(notes))
+        advanceUntilIdle()
 
+        assertEquals(FileUpload.Failed(), vm.state.value.uploads[notes.uri])
+        assertEquals(listOf("ticket-0"), backend.discarded)
         vm.send("summarise")
         advanceUntilIdle()
 
         assertTrue(backend.requests.isEmpty())
-        assertEquals(listOf("ticket-0"), backend.discarded)
         assertEquals(listOf(notes), vm.state.value.files)
         assertEquals(ComposerNotice.UploadFailed, vm.state.value.notice)
         assertFalse(vm.state.value.sending)
         assertEquals(0, vm.state.value.sentCount)
         assertTrue(vm.state.value.messages.isEmpty())
+
+        // 重试只重传这一个；提示随之消失，传好后可以发送。
+        backend.uploadError = null
+        vm.retryUpload(notes.uri)
+        assertNull(vm.state.value.notice)
+        assertEquals(FileUpload.Uploading(), vm.state.value.uploads[notes.uri])
+        advanceUntilIdle()
+        assertTrue(vm.state.value.uploads[notes.uri] is FileUpload.Ready)
+        vm.send("summarise")
+        settle()
+        assertEquals(listOf("ticket-0"), backend.requests.single().uploads)
+        backend.events.close()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `removing an uploaded attachment deletes its upload, and the same file is not added twice`() = runTest(dispatcher) {
+        val backend = FakeBackend()
+        val vm = newViewModel(backend)
+        vm.addFiles(listOf(notes))
+        vm.addFiles(listOf(notes, notes))
+        assertEquals(listOf(notes), vm.state.value.files)
+        advanceUntilIdle()
+        assertEquals(listOf("ticket-0"), backend.uploaded)
+
+        vm.removeFile(notes.uri)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.files.isEmpty())
+        assertTrue(vm.state.value.uploads.isEmpty())
+        assertEquals(listOf("ticket-0"), backend.discarded)
+    }
+
+    @Test
+    fun `signing in or out drops attachments and deletes what they already uploaded`() = runTest(dispatcher) {
+        val backend = FakeBackend()
+        val vm = newViewModel(backend)
+        vm.addFiles(listOf(notes))
+        advanceUntilIdle()
+
+        vm.onIdentityChanged()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.files.isEmpty())
+        assertTrue(vm.state.value.uploads.isEmpty())
+        assertEquals(listOf("ticket-0"), backend.discarded)
+    }
+
+    @Test
+    fun `an attachment refused for storage shows the storage prompt and blocks sending`() = runTest(dispatcher) {
+        val backend = FakeBackend().apply {
+            uploadError = ApiException(413, "Storage is full.", code = ApiException.STORAGE_LIMIT_CODE, tier = "guest", used = 5, limit = 5)
+        }
+        val vm = newViewModel(backend)
+        vm.addFiles(listOf(notes))
+        advanceUntilIdle()
+
+        val info = StorageLimitInfo("guest", 5, 5)
+        assertEquals(info, vm.state.value.storageLimit)
+        assertEquals(FileUpload.Failed(info), vm.state.value.uploads[notes.uri])
+        assertTrue(vm.state.value.uploadsPending)
+        vm.send("hi")
+        advanceUntilIdle()
+        assertTrue(backend.requests.isEmpty())
+        assertEquals(listOf(notes), vm.state.value.files)
     }
 
     @Test
@@ -913,11 +988,14 @@ class ChatViewModelTest {
         assertEquals("half-written question", vm.draft)
 
         vm.addFiles(listOf(notes))
+        advanceUntilIdle()
         vm.send(vm.draft)
         advanceUntilIdle()
         assertEquals("half-written question", vm.draft)
 
         backend.uploadError = null
+        vm.retryUpload(notes.uri)
+        advanceUntilIdle()
         vm.send(vm.draft)
         settle()
         assertEquals("", vm.draft)

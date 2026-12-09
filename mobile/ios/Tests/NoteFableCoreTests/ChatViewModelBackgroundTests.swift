@@ -172,7 +172,7 @@ final class ChatViewModelBackgroundTests: XCTestCase {
     }
 
     @MainActor
-    func testLeavingAChatWhileItsAttachmentsUploadCancelsNothingElseAndSendsNothing() async {
+    func testAttachmentsKeepUploadingInTheComposerWhileTheUserSwitchesChatsThenSendRightAway() async {
         let clock = ChatTestClock()
         let backend = newBackend()
         let uploadGate = ChatDeferred<Void>()
@@ -181,20 +181,29 @@ final class ChatViewModelBackgroundTests: XCTestCase {
 
         vm.addFiles([notes])
         vm.updateDraft("with file")
+        // 还在上传：发送键不可用，按了也不发、不锁输入栏。
         vm.send("with file")
         await clock.settle()
-        XCTAssertTrue(vm.state.sending)
+        XCTAssertTrue(vm.state.uploadsPending)
+        XCTAssertFalse(vm.state.sending)
+        XCTAssertNil(vm.state.upload)
         vm.openSession("s7")
         uploadGate.complete()
         await clock.advanceUntilIdle()
 
-        // 和网页一样：上传期间去了别处就不发，清掉传上去的文件，文字和附件留在输入栏。
+        // 附件属于输入栏，不属于哪个聊天：换了聊天也照样传完，不删。
         XCTAssertTrue(backend.requests.isEmpty)
-        XCTAssertEqual(backend.discarded, ["ticket-0"])
+        XCTAssertTrue(backend.discarded.isEmpty)
         XCTAssertEqual(vm.state.files, [notes])
+        XCTAssertEqual(vm.state.uploads[notes.uri]?.ticket, "ticket-0")
         XCTAssertEqual(vm.draft, "with file")
-        XCTAssertNil(vm.state.upload)
-        XCTAssertFalse(vm.state.sending)
+
+        vm.send(vm.draft)
+        await clock.settle()
+        XCTAssertEqual(backend.requests.first?.sessionId, "s7")
+        XCTAssertEqual(backend.requests.first?.uploads, ["ticket-0"])
+        backend.streams[0].close()
+        await clock.advanceUntilIdle()
     }
 
     @MainActor
@@ -336,10 +345,11 @@ final class ChatViewModelBackgroundTests: XCTestCase {
         let vm = await newViewModel(backend, clock)
 
         vm.addFiles([notes])
-        vm.send("with file")
         await clock.settle()
         vm.newChat()
         uploadGate.complete()
+        await clock.settle()
+        vm.send("with file")
         await clock.settle()
 
         XCTAssertEqual(backend.requests.count, 1)
@@ -515,11 +525,11 @@ final class ChatViewModelBackgroundTests: XCTestCase {
     }
 
     @MainActor
-    func testAPromptPutBackWhileTheOpenChatUploadsSurvivesThatSend() async {
+    func testAPromptPutBackWhileStaleAttachmentsReUploadSurvivesThatSend() async {
         let clock = ChatTestClock()
         let backend = newBackend()
         backend.storedBySession?["s9"] = [chatDto("o-1", "USER", "other chat")]
-        let uploadGate = ChatDeferred<Void>()
+        var uploadGate = ChatDeferred<Void>()
         backend.uploadHandler = { try await uploadGate.value() }
         let vm = await newViewModel(backend, clock)
 
@@ -529,10 +539,17 @@ final class ChatViewModelBackgroundTests: XCTestCase {
         vm.openSession("s9")
         await clock.settle()
         vm.addFiles([notes])
+        uploadGate.complete()
+        await clock.settle()
+        XCTAssertEqual(vm.state.uploads[notes.uri]?.ticket, "ticket-0")
+        // 附件放了 45 分钟以上：凭证快过期，发送前先重传（这期间输入栏不能改）。
+        uploadGate = ChatDeferred<Void>()
+        await clock.advance(by: EAGER_UPLOAD_MAX_AGE_MS + 1)
         vm.updateDraft("with file")
         vm.send("with file")
         await clock.settle()
         XCTAssertNotNil(vm.state.upload)
+        XCTAssertEqual(backend.discarded, ["ticket-0"])
         // 后台的新聊天失败：现在放回去会被这次发送清掉，等上传结束再放。
         backend.streams[0].close(ChatTestError("boom"))
         await clock.settle()

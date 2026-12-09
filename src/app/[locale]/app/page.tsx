@@ -32,7 +32,7 @@ import { ProjectsOverview } from "@/components/projects-overview";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { TopbarPageTitle } from "@/components/topbar-page-title";
 import { ChatMessage } from "@/components/chat-message";
-import { ComposerFileCard } from "@/components/file-attachment";
+import { ComposerFileCard, UploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
 import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
@@ -106,7 +106,8 @@ import { ChatStreamContext, type ChatStreamContextValue } from "@/components/cha
 import { ComposerDraft, ComposerTextarea } from "@/components/composer-input";
 import { createComposerTextStore } from "@/lib/composer-text-store";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
-import { cleanupClientUploads, uploadChatFilesWithSelection } from "@/lib/client-chat-upload";
+import { cleanupClientUploads, uploadChatFile, uploadOptionalChatFile } from "@/lib/client-chat-upload";
+import { EagerUploads, failedStorageLimit, hasPendingUploads, type DetachedUploads } from "@/lib/eager-uploads";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import type { ReorderRequest } from "@/lib/list-order";
 import { ChatProjectSync, detachSessionsFromProject, SessionOrganizationSync, sortProjects } from "@/lib/session-organization-sync";
@@ -131,7 +132,7 @@ import { keepRejectedDraft, savePendingDraft, takePendingDraft, useKeepDraftOnLe
 import { consumeWebShare, mergeDraftWithShare, pruneExpiredWebShares, saveShareDraft, takeShareDraft } from "@/lib/share-target";
 import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ChatProjectSummary, type ImageGenerationResult, type Message, type Session, type UploadFile } from "@/types/chat";
 import { useI18n } from "@/components/i18n-provider";
-import { localizeSystemText, msg, type Translate, type TranslateVars } from "@/lib/i18n/translate";
+import { localizeSystemText, msg, type Translate } from "@/lib/i18n/translate";
 import { failureText } from "@/lib/failure-text";
 import { NoteIcon, PageTopbarIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -147,7 +148,6 @@ const REVEAL_TTL_MS = 10000;
 // 会話・メッセージへのリンク（?chat= / &message=）の ID の形。DB の ID は英数字だけ。
 const LINK_ID = /^[\w-]{1,64}$/;
 type ErrorText = string | ((t: Translate) => string);
-type UploadProgress = string | { key: string; vars: TranslateVars };
 type RevealTarget =
   | { kind: "chat"; sessionId: string; messageId: string }
   | { kind: "note"; noteId: string; blockId: string };
@@ -707,8 +707,22 @@ export default function Home() {
     }
     return chatPrefetchRef.current;
   }, []);
+  // 添付は選んだ（貼った・落とした・共有で受け取った）時点で裏で上げ始める（eager-uploads.ts）。送信は上がった凭证を渡すだけ。
+  const storageLimitHandlerRef = useRef<(error: StorageLimitError) => void>(() => {});
+  const [uploads] = useState(() => new EagerUploads({
+    upload: (file, options) => uploadChatFile(file, options),
+    cleanup: (tickets) => { void cleanupClientUploads(tickets); },
+    onStorageLimit: (error) => storageLimitHandlerRef.current(error),
+  }));
+  const uploadStates = useSyncExternalStore(uploads.subscribe, uploads.getSnapshot, EagerUploads.emptySnapshot);
+  // 別のタブでログイン・ログアウトしたとき、上げ直すきっかけ（凭证は前の身元のもの）。
+  const [uploadsEpoch, setUploadsEpoch] = useState(0);
   useEffect(() => subscribeCrossTabIdentityChange(() => {
     chatPrefetchRef.current?.cancelAll();
+    // 入力欄で上げ終わった添付は前の身元の凭证なので、片付けて新しい身元で上げ直す。
+    uploads.dispose();
+    uploads.activate();
+    setUploadsEpoch((current) => current + 1);
     sessionMessagesRef.current = pruneCachedMessagesOnIdentityChange(sessionMessagesRef.current, {
       activeSessionKey: getMessagesKey(activeSessionIdRef.current),
       isBusy: (key) => Boolean(
@@ -717,7 +731,7 @@ export default function Home() {
         notePanelTurns.has(key),
       ),
     });
-  }), []);
+  }), [uploads]);
   // 会話の一覧が変わった（送信・名前の変更・削除など）ら、開いているノートのバックリンク（このページを使った会話）を読み直す。
   useEffect(() => { dispatchBacklinksStale(); }, [sessions]);
   const [chatProjects, setChatProjects] = useState<ChatProjectSummary[]>([]);
@@ -954,7 +968,9 @@ export default function Home() {
   const composerMountedRef = useKeepDraftOnLeave("chat", () => (guestLimitHitRef.current
     ? withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditRef.current?.text || ""
     : null));
-  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  // 送信を押してから送り出すまで（古い凭证の上げ直し・選区画像の撮影）。入力欄はロックせず、二重送信だけを止める。
+  const [sendPreparing, setSendPreparing] = useState(false);
+  const sendPreparingRef = useRef(false);
   // 現在選択中のモデル ID。API へそのまま渡し、サーバー側で再検証する。
   const [model, setModel] = useState(defaultModel);
   // 推論強度の UI 選択値。モデルごとに選べる値が違うため、changeModel で補正する。
@@ -1112,7 +1128,7 @@ export default function Home() {
     () => false,
   );
   // 送信の途中（アップロード中を含む）か返答中。Create page は最後の回答が保存されるまで待つ。
-  const isActiveSessionBusy = isActiveSessionStreaming || uploadProgress !== null;
+  const isActiveSessionBusy = isActiveSessionStreaming || sendPreparing;
   // 表示中の会話の返答を止められるか（チャットの返答中だけ）。
   const activeStopState = isActiveSessionStreaming ? stopStates[activeSessionKey] ?? null : null;
   const selectedModel = getModelOption(model);
@@ -1122,8 +1138,10 @@ export default function Home() {
     claudeImages: !imageGenerationMode && selectedModel.provider === "anthropic",
   };
   const uploadError = getUploadValidationError(files.map(({ file }) => file), uploadOptions, t);
+  // 上げている途中・失敗した添付があるあいだは送れない（タイルで進み具合を見せ、失敗はタイルの再試行か × で直す）。
+  const uploadsPending = hasPendingUploads(uploadStates, files.map(({ id }) => id));
   // 本文があるか（送信ボタンで ComposerDraft が読む）を除いた送信可能条件。
-  const sendReady = !isActiveSessionStreaming && !uploadError && !uploadProgress;
+  const sendReady = !isActiveSessionStreaming && !uploadError && !uploadsPending && !sendPreparing;
   // 狭い画面（スマホ）では、提示文が折り返して切れないよう短くする。
   const isNarrowScreen = useMediaQuery("(max-width: 639px)");
   const inputPlaceholder = imageGenerationMode
@@ -1438,8 +1456,6 @@ export default function Home() {
   }
 
   function quoteSelection(text: string) {
-    // 添付の送信中は入力欄も引用も変えられない（送る中身は確定済み）。
-    if (uploadProgress) return;
     setSplitSelection(null);
     setQuote(text);
     setSendError("");
@@ -1450,8 +1466,6 @@ export default function Home() {
 
   // 分割表示の右側ページで「Ask AI」を押したとき：選択抜粋を左チャットの引用に入れ、そのページと選区（要素 ID・画像キャプチャ）も渡す。
   function askSplitNoteSelectionInChat(selection: PageSelection) {
-    // 添付の送信中は引用も入らない（quoteSelection）。ノートだけ添付に足さない。
-    if (uploadProgress) return;
     const id = notes.activeId;
     const summary = id ? notes.pages.find((page) => page.id === id) : undefined;
     const title = notes.active?.content.title.trim() || summary?.title || t("Untitled");
@@ -1489,12 +1503,12 @@ export default function Home() {
       if (!hasDraggedFiles(event)) return;
       event.preventDefault();
       fileDragDepthRef.current += 1;
-      if (!uploadProgress) setFileDragActive(true);
+      setFileDragActive(true);
     },
     onDragOver: (event: React.DragEvent) => {
       if (!hasDraggedFiles(event)) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = uploadProgress ? "none" : "copy";
+      event.dataTransfer.dropEffect = "copy";
     },
     onDragLeave: (event: React.DragEvent) => {
       if (!hasDraggedFiles(event)) return;
@@ -1512,7 +1526,6 @@ export default function Home() {
   };
 
   function addUploadFiles(incoming: File[]): UploadFile[] {
-    if (uploadProgress) return [];
     if (!incoming.length) return [];
     const current = filesRef.current;
     const fileList = current.map(({ file }) => file);
@@ -1524,11 +1537,13 @@ export default function Home() {
     const next = [...current, ...added];
     filesRef.current = next;
     setFiles(next);
+    // 送信を待たずに、その場で上げ始める。
+    for (const item of added) uploads.start(item.id, item.file);
     return added;
   }
 
   function handlePasteFiles(pastedFiles: File[]) {
-    if (uploadProgress || !pastedFiles.length) return;
+    if (!pastedFiles.length) return;
     // メモリへ複製する前に枚数・容量・形式の上限を確認し、拒否される大きな貼り付けを読み込まない。
     const fileList = filesRef.current.map(({ file }) => file);
     const error = getUploadSelectionError(fileList, pastedFiles, uploadOptions);
@@ -2012,8 +2027,11 @@ export default function Home() {
   }
 
   function removeUploadFile(fileId: string) {
-    if (uploadProgress) return;
+    // 送信が凭证を持っていった添付は、送る中身が決まっているので外さない（プレビューの URL も発言で使う）。
+    if (uploads.isSending(fileId)) return;
     setSendError("");
+    // 上げている途中なら止め、上がっていれば一時ファイルを裏で消す。
+    uploads.remove(fileId);
     const current = filesRef.current;
     revokeUploadPreviews(current.filter((item) => item.id === fileId));
     const next = current.filter((item) => item.id !== fileId);
@@ -2091,7 +2109,7 @@ export default function Home() {
     let holdsInitialKey = true;
     if (
       !userContent ||
-      uploadProgress ||
+      sendPreparingRef.current ||
       streamingSessionsRef.current[requestSessionKey] ||
       submittingSessionKeysRef.current.has(requestSessionKey)
     ) {
@@ -2148,6 +2166,19 @@ export default function Home() {
       flashCharacterOutcome(requestSessionKey, "error");
       return;
     }
+    // 送信ボタンは上がり終わるまで押せない。Enter で送ろうとしたときも同じ：上げている途中なら何もせず、失敗した添付は直してもらう。
+    // ただし貼り付けてすぐ Enter を押した分（送信が貼り付けを待った分）は、上がり終わるのを待って送る。
+    const submittedIdList = submittedFiles.map(({ id }) => id);
+    const pastedIds = new Set(addedByPending.map(({ id }) => id));
+    if (submittedIdList.some((id) => uploads.get(id)?.status === "failed")) {
+      // 容量不足で断られた添付は、再試行しても通らない：「失敗」ではなく容量の案内をもう一度出す。
+      const storageLimit = failedStorageLimit(submittedIdList.map((id) => uploads.get(id)));
+      if (storageLimit) storageLimitHandlerRef.current(storageLimit);
+      else setSendError(msg("Attachment upload failed. Please try again."));
+      flashCharacterOutcome(requestSessionKey, "error");
+      return;
+    }
+    if (!uploads.allReady(submittedIdList.filter((id) => !pastedIds.has(id)))) return;
 
     setSendError("");
     setSendNotice("");
@@ -2176,10 +2207,33 @@ export default function Home() {
     };
     const rawSubmittedFiles = submittedFiles.map(({ file }) => file);
     const willCaptureSelection = Boolean(activeSplitSelection?.captureImage && selectedModel.supportsImageInput);
+    // 添付はもう上がっている（凭证を渡すだけ）。古くなった凭证だけ、ここで上げ直す（タイルに進み具合が出る）。
     let uploadedTickets: string[] = [];
+    // 送信が持っていった凭证。送る前にやめたら入力欄の添付へ戻す（reattach）。
+    let detachedUploads: DetachedUploads = new Map();
+    let selectionTicket: string | null = null;
+    sendPreparingRef.current = true;
     try {
-      if (willCaptureSelection || rawSubmittedFiles.length) setUploadProgress(msg("Preparing attachments…"));
+      // 上げ終わるのを待つ・古い凭证を上げ直すあいだは、入力欄の下に「準備中」を出す。
+      if (uploads.needsWait(submittedIdList)) setSendPreparing(true);
+      const prepared = await uploads.prepareSend(submittedIdList);
+      if (!prepared.ok) {
+        // 待つ間に失敗した・外された添付があった。本文と残りの添付は入力欄にある。
+        // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない（Android / iOS と同じ）。
+        if (prepared.reason === "failed" && navigationIntent === sessionNavigationIntentRef.current) {
+          if (!failedStorageLimit(submittedIdList.map((id) => uploads.get(id)))) {
+            setSendError(msg("Attachment upload failed. Please try again."));
+          }
+          flashCharacterOutcome(requestSessionKey, "error");
+        }
+        submittingSessionKeysRef.current.delete(initialRequestSessionKey);
+        return;
+      }
+      // 待ち終わったその場で凭证を受け取る（この間に × で外されても、送る凭证は消されない）。
+      detachedUploads = uploads.detach(submittedIdList);
+      uploadedTickets = prepared.tickets;
       if (willCaptureSelection && activeSplitSelection?.captureImage) {
+        setSendPreparing(true);
         try {
           const blob = await activeSplitSelection.captureImage();
           if (blob && blob.size > 0) {
@@ -2198,38 +2252,27 @@ export default function Home() {
         } catch {
           setSendNotice(msg("Could not attach the selection screenshot this time."));
         }
-      }
-      const uploaded = await uploadChatFilesWithSelection(rawSubmittedFiles, selectionUpload?.file ?? null, (name, index, total, percentage) => {
-        setUploadProgress({ key: msg("Uploading {index}/{total} · {name} · {percentage}%"), vars: { index, total, name, percentage } });
-      });
-      uploadedTickets = uploaded.tickets;
-      if (uploaded.selectionDropped && selectionUpload) {
-        releaseSelectionPreview();
-        selectionUpload = null;
-        setSendNotice(msg("Could not attach the selection screenshot this time."));
+        // 選区画像は送信のときに撮るので、ここで上げる。容量が足りない・上げられないときは画像だけあきらめて送る。
+        if (selectionUpload) {
+          selectionTicket = await uploadOptionalChatFile(selectionUpload.file, rawSubmittedFiles);
+          if (!selectionTicket) {
+            releaseSelectionPreview();
+            selectionUpload = null;
+            setSendNotice(msg("Could not attach the selection screenshot this time."));
+          }
+        }
       }
       if (navigationIntent !== sessionNavigationIntentRef.current) {
         releaseSelectionPreview();
-        await cleanupClientUploads(uploadedTickets);
+        if (selectionTicket) void cleanupClientUploads([selectionTicket]);
+        uploads.reattach(detachedUploads, (id) => filesRef.current.some((item) => item.id === id));
         submittingSessionKeysRef.current.delete(initialRequestSessionKey);
         return;
       }
-    } catch (error) {
-      releaseSelectionPreview();
-      if (navigationIntent === sessionNavigationIntentRef.current) {
-        if (error instanceof StorageLimitError) {
-          // 本文と添付は入力欄に残っている（まだ何も送っていない）。ログインや申し込みから戻っても本文が残るようにする。
-          if (error.tier !== "pro") guestLimitHitRef.current = true;
-          showLimitPrompt({ storage: error });
-        } else {
-          setSendError(error instanceof Error ? error.message : msg("Attachment upload failed. Please try again."));
-        }
-        flashCharacterOutcome(requestSessionKey, "error");
-      }
-      submittingSessionKeysRef.current.delete(initialRequestSessionKey);
-      return;
+      if (selectionTicket) uploadedTickets = [...uploadedTickets, selectionTicket];
     } finally {
-      setUploadProgress(null);
+      sendPreparingRef.current = false;
+      setSendPreparing(false);
     }
 
     // 会話を作るのを待つ間に、利用者が別の会話へ移ったか。移っていたら、送信は裏で続けるが（返答中の会話から移ったときと同じ）、
@@ -2243,7 +2286,9 @@ export default function Home() {
       navigatedAway = navigationIntent !== sessionNavigationIntentRef.current;
       if (!session) {
         releaseSelectionPreview();
-        await cleanupClientUploads(uploadedTickets);
+        // 何も送っていないので、上がった凭证は入力欄に残っている添付へ戻す（外された分と選区画像は片付ける）。
+        if (selectionTicket) void cleanupClientUploads([selectionTicket]);
+        uploads.reattach(detachedUploads, (id) => filesRef.current.some((item) => item.id === id));
         // 何も送っていないので、本文と添付は入力欄に残っている。別の会話を見ているなら、そこへ失敗を出さない。
         if (!navigatedAway) {
           setSendError(error || msg("Database is unavailable. Start local PostgreSQL and try again."));
@@ -2491,6 +2536,8 @@ export default function Home() {
         if (!composerMountedRef.current) keepRejectedDraft("chat", rejectedText);
         setInput(restored);
         if (inputRef.current) inputRef.current.value = restored;
+        // 戻した添付の凭证はもう使えない（サーバーが受け取って消した）。入力欄に戻ったら上げ直す（sync）。
+        uploads.release(submittedIdList);
         if (submittedFiles.length) setFiles((current) => [...submittedFiles, ...current.filter((item) => !submittedFiles.some((sent) => sent.id === item.id))]);
         // 合わせて上限を超えても切り捨てない（送る前に知らせて、利用者に外してもらう）。
         if (submittedPages.length) setAttachedPages((current) => [...submittedPages, ...current.filter((item) => !submittedPages.some((sent) => sent.id === item.id))]);
@@ -2548,6 +2595,7 @@ export default function Home() {
         }
         void syncSessionAfterTurn(syncSessionId, handoffIds);
       }
+      uploads.release(submittedIdList);
       await cleanupClientUploads(uploadedTickets);
     }
   }
@@ -2556,7 +2604,7 @@ export default function Home() {
   // いま選んでいるモデルと推論強度で作り直す（別のモデルで試すときは、先にモデルを選び直す）。
   async function rerunTurn(kind: "regenerate" | "edit", messageId: string, text = "") {
     const sessionId = activeSessionIdRef.current;
-    if (!sessionId || uploadProgress || streamingSessionsRef.current[sessionId] || submittingSessionKeysRef.current.has(sessionId)) return;
+    if (!sessionId || sendPreparingRef.current || streamingSessionsRef.current[sessionId] || submittingSessionKeysRef.current.has(sessionId)) return;
     if (notePanelTurns.has(sessionId)) { setSendError(msg("Wait for the current reply to finish.")); return; }
     const before = sessionMessagesRef.current[sessionId] ?? [];
     const index = before.findIndex((message) => message.id === messageId);
@@ -2746,6 +2794,35 @@ export default function Home() {
   useEffect(() => {
     filesRef.current = files;
   }, [files]);
+
+  // 画面を離れる・ページを閉じる（ログイン・ログアウトの再読み込みを含む）ときは、上げている途中のものを止め、上がった一時ファイルを消す。
+  // bfcache に入るだけのとき（persisted）は残す（戻ってきたら、古くなった凭证は送る前に上げ直す）。
+  useEffect(() => {
+    uploads.activate();
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) uploads.dispose();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      uploads.dispose();
+    };
+  }, [uploads]);
+
+  // 入力欄の添付と上げる処理を合わせる：外れた添付は片付け、まだ上げていない添付は上げ始める（断られて戻ってきた添付、
+  // 別タブのログインで上げ直す添付も）。今のモデルで読めない画像は上げず、読めるモデル・画像の作成へ切り替えたら上げる。
+  const uploadsSupportImages = uploadOptions.supportsImages;
+  useEffect(() => {
+    uploads.sync(files, (file) => !getUploadValidationError([file], { supportsImages: uploadsSupportImages, claudeImages: false }));
+  }, [uploads, files, uploadsSupportImages, uploadsEpoch]);
+
+  // 上げる途中で容量が足りないと分かったら、送ったときと同じ案内を出す（タイルは失敗の表示になる）。
+  useEffect(() => {
+    storageLimitHandlerRef.current = (error) => {
+      if (error.tier !== "pro") guestLimitHitRef.current = true;
+      showLimitPrompt({ storage: error });
+    };
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -3205,7 +3282,7 @@ export default function Home() {
   const historyPending = historyPendingId !== null && historyPendingId === activeSessionId;
   const historyReady = !historyPending && (!activeSessionId || activeSessionId !== historyFailedId);
   const recentNoteCards = workspaceView === "chat" && emptyState && historyReady && sessionsReady && (
-    <ChatRecentNotes selected={attachedPages} disabled={Boolean(uploadProgress)} lastEditor={notes.active}
+    <ChatRecentNotes selected={attachedPages} disabled={false} lastEditor={notes.active}
       onToggle={(page) => {
         setAttachedPages((list) => toggleAttachedPage(list, page));
         setSendError("");
@@ -3452,7 +3529,7 @@ export default function Home() {
 
         <div className={workspaceView === "chat" ? `notion-chat-workspace${emptyState ? " is-empty" : ""}` : "hidden"}
         >
-        <QuoteSelectionButton container={chatScrollRef} disabled={workspaceView !== "chat" || Boolean(uploadProgress)} onQuote={quoteSelection} />
+        <QuoteSelectionButton container={chatScrollRef} disabled={workspaceView !== "chat"} onQuote={quoteSelection} />
         <div ref={chatScrollRef} className="notion-chat-scroll relative z-0 flex-1 overflow-y-auto">
           <div
             className="notion-page-column flex min-h-full flex-col px-6 pb-12 sm:px-12"
@@ -3595,7 +3672,7 @@ export default function Home() {
               // 回答から取り込んだ引用。送ると発言の先頭に引用として付く。× で外す。
               <div className="chat-quote mb-3" role="group" aria-label={t("Quote")}>
                 <span className="chat-quote-text">{quote}</span>
-                <button type="button" className="chat-quote-remove" onClick={() => { setQuote(null); setSplitSelection(null); }} disabled={Boolean(uploadProgress)}
+                <button type="button" className="chat-quote-remove" onClick={() => { setQuote(null); setSplitSelection(null); }}
                   aria-label={t("Remove quote")} title={t("Remove quote")}>
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -3614,7 +3691,6 @@ export default function Home() {
                         setAttachedPages((current) => current.filter((item) => item.id !== page.id));
                         setSplitSelection((current) => (current?.pageId === page.id ? null : current));
                       }}
-                      disabled={Boolean(uploadProgress)}
                       aria-label={t("Remove {title}", { title: page.title || t("Untitled") })}
                       className="motion-menu inline-flex max-w-full items-center gap-2 rounded border border-[var(--notion-border)] bg-[var(--notion-sidebar)] px-2.5 py-1.5 text-[var(--notion-muted)] hover:bg-[var(--notion-hover)]"
                     >
@@ -3640,11 +3716,12 @@ export default function Home() {
                         unoptimized
                         className="h-full w-full object-cover"
                       />
+                      {/* 裏で上げている間は進み具合の輪、失敗したら再試行。× はその上に出て、いつでも外せる。 */}
+                      <UploadTileStatus upload={uploadStates.get(id)} filename={file.name} onRetry={() => { setSendError(""); uploads.retry(id); }} />
                       <button
                         type="button"
                         onClick={() => removeUploadFile(id)}
-                        disabled={Boolean(uploadProgress)}
-                        className="absolute end-1.5 top-1.5 grid h-[22px] w-[22px] place-items-center rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/70 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                        className="absolute end-1.5 top-1.5 z-[2] grid h-[22px] w-[22px] place-items-center rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/70 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                         aria-label={t("Remove image")}
                       >
                         <X size={13} strokeWidth={2.2} />
@@ -3656,8 +3733,9 @@ export default function Home() {
                       filename={file.name}
                       mimeType={file.type}
                       size={file.size}
-                      disabled={Boolean(uploadProgress)}
+                      upload={uploadStates.get(id)}
                       onRemove={() => removeUploadFile(id)}
+                      onRetry={() => { setSendError(""); uploads.retry(id); }}
                     />
                   ),
                 )}
@@ -3675,13 +3753,12 @@ export default function Home() {
                   }}
                   aria-haspopup="dialog"
                   aria-label={t("Add")}
-                  disabled={Boolean(uploadProgress)}
                 >
                   <Plus size={18} strokeWidth={1.8} />
                 </button>
               ) : (
                 <AttachMenu
-                  disabled={Boolean(uploadProgress)}
+                  disabled={false}
                   onFilesChange={handleFileSelect}
                   imageMode={imageGenerationMode}
                   onToggleImageMode={() => {
@@ -3711,7 +3788,6 @@ export default function Home() {
                 <ComposerTextarea
                   store={composerText}
                   onLayout={fitComposer}
-                  readOnly={Boolean(uploadProgress)}
                   ref={inputRef}
                   onFocus={() => composerText.setFocused(true)}
                   onBlur={() => composerText.setFocused(false)}
@@ -3759,7 +3835,6 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setPageDialogOpen(true)}
-                  disabled={Boolean(uploadProgress)}
                   className={`notion-composer-control composer-page-button shrink-0 ${attachedPages.length ? "is-active" : ""}`}
                   aria-haspopup="dialog"
                 >
@@ -3795,13 +3870,14 @@ export default function Home() {
                 </ComposerDraft>
               )}
             </div>
-            {uploadProgress && <div role="status" className="mt-2 px-1 text-xs text-[var(--notion-muted)]">{typeof uploadProgress === "string" ? t(uploadProgress) : t(uploadProgress.key, uploadProgress.vars)}</div>}
+            {/* 選区画像を撮って上げている間だけ（ふつうの添付はタイルに進み具合が出る）。 */}
+            {sendPreparing && <div role="status" className="mt-2 px-1 text-xs text-[var(--notion-muted)]">{t("Preparing attachments…")}</div>}
           </form>
           {emptyState && (
             <ComposerDraft store={composerText}>
               {({ hasDraft }) => (
                 <StarterPrompts
-                  hidden={hasDraft || imageGenerationMode || historyPending || Boolean(uploadProgress)}
+                  hidden={hasDraft || imageGenerationMode || historyPending || sendPreparing}
                   onPick={(text) => {
                     const element = inputRef.current;
                     if (!element) return;

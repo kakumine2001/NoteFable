@@ -62,7 +62,10 @@
 "generating_image_wait" = "可能需要一點時間";
 "upload_preparing" = "正在準備附件…";
 "upload_progress" = "正在上傳 %1$d/%2$d · %3$s · %4$d%%";
-"upload_failed" = "無法上傳附件，請檢查網路連線後重新發送。";
+"upload_uploading" = "正在上傳…";
+"upload_retry" = "重試上傳";
+"upload_tile_failed" = "上傳失敗，請重試。";
+"upload_attachment_failed" = "附件上傳失敗，請重試。";
 "err_too_many" = "每條訊息最多附加 %1$d 個檔案。請移除 %2$d 個後再繼續。";
 "err_empty" = "“%1$s”是空檔案。請選擇有內容的檔案。";
 "err_name_long" = "附件檔名太長。請重新命名後再試。";

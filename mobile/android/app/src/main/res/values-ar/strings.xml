@@ -62,7 +62,10 @@
     <string name="generating_image_wait">قد يستغرق ذلك لحظات</string>
     <string name="upload_preparing">جارٍ تجهيز المرفقات…</string>
     <string name="upload_progress">جارٍ الرفع %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">تعذّر رفع المرفقات. تحقق من اتصالك بالإنترنت وحاول الإرسال مرة أخرى.</string>
+    <string name="upload_uploading">جارٍ الرفع…</string>
+    <string name="upload_retry">إعادة محاولة الرفع</string>
+    <string name="upload_tile_failed">فشل الرفع. حاول مرة أخرى.</string>
+    <string name="upload_attachment_failed">تعذّر رفع المرفق. يرجى المحاولة مرة أخرى.</string>
     <string name="err_too_many">يمكنك إرفاق ما يصل إلى %1$d من الملفات لكل رسالة. أزِل %2$d للمتابعة.</string>
     <string name="err_empty">الملف «%1$s» فارغ. اختر ملفاً يحتوي على بيانات.</string>
     <string name="err_name_long">اسم ملف المرفق طويل جداً. أعد تسمية الملف وحاول مرة أخرى.</string>

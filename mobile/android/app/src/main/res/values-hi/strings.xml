@@ -62,7 +62,10 @@
     <string name="generating_image_wait">इसमें थोड़ा समय लग सकता है</string>
     <string name="upload_preparing">अटैचमेंट तैयार किए जा रहे हैं…</string>
     <string name="upload_progress">अपलोड हो रहा है %1$d/%2$d · %3$s · %4$d%%</string>
-    <string name="upload_failed">अटैचमेंट अपलोड नहीं किए जा सके। अपना कनेक्शन जाँचें और फिर से भेजने का प्रयास करें।</string>
+    <string name="upload_uploading">अपलोड हो रहा है…</string>
+    <string name="upload_retry">अपलोड फिर से करें</string>
+    <string name="upload_tile_failed">अपलोड विफल रहा। फिर से प्रयास करें।</string>
+    <string name="upload_attachment_failed">अटैचमेंट अपलोड नहीं हो सका। कृपया फिर से प्रयास करें।</string>
     <string name="err_too_many">प्रति संदेश अधिकतम %1$d फ़ाइलें अटैच की जा सकती हैं। आगे बढ़ने के लिए %2$d फ़ाइलें हटाएँ।</string>
     <string name="err_empty">“%1$s” खाली है। सामग्री वाली फ़ाइल चुनें।</string>
     <string name="err_name_long">अटैचमेंट फ़ाइल का नाम बहुत लंबा है। फ़ाइल का नाम बदलकर फिर से प्रयास करें।</string>

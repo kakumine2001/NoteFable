@@ -1,2 +1,3 @@
 Redesigned user message bubbles and image attachments: images now appear cleanly above compact right-aligned text bubbles.
 Long-press the + button in chat to quickly pick recent photos.
+Faster startup, smoother scrolling, and background attachment uploads with progress and retry.

@@ -1221,6 +1221,7 @@ export const zhHant: Record<string, string> = {
   "Retry": "重試",
   "Retry save": "重新儲存",
   "Retry saving to page": "重新儲存為筆記",
+  "Retry upload": "重試上傳",
   "Review outline": "檢視大綱",
   "Review the outline, then generate the slides.": "先檢查大綱，再生成投影片。",
   "Revise": "修改",

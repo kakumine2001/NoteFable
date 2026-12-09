@@ -421,7 +421,9 @@ final class FixtureLaunch {
             app.chat.addFiles(files)
             app.chat.updateDraft("Check the walking route against this sketch.\nKeep Day 2 flexible in case it rains.")
             return await poll(until: deadline) {
-                app.chat.state.files.count == files.count && app.chat.state.attachedPages.count == 1
+                app.chat.state.files.count == files.count
+                    && app.chat.state.attachedPages.count == 1
+                    && !app.chat.state.uploadsPending
             }
 
         case .chatQuickPhotos:
