@@ -30,6 +30,7 @@ import { localizeSystemText } from "@/lib/i18n/translate";
 import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { nativeCanPresent, nativeCanShowPptxImport, nativeCanShowUsageLimit, postToNative } from "@/lib/native-bridge";
 import { openPptxImport } from "@/lib/pptx-import-jobs";
+import { AI_CREATION_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
 import { takeCanvasReveal } from "@/lib/search-reveal";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
@@ -54,7 +55,8 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { announceStorageLimit } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { PAGE_FIND_ELEMENT_CLASS, pageFindMatches, registerPageFind } from "@/lib/page-find";
-import { registerSlidesCommandHost, SLIDES_EVENTS, slidesContextText, slidesSelectionIds, type SlidesSelectionDetail } from "@/lib/slides/ai-context";
+import { registerSlidesCommandHost, SLIDES_EVENTS, type SlidesSelectionDetail } from "@/lib/slides/ai-context";
+import { slidesContextText, slidesSelectionIds } from "@/lib/slides/context-text";
 import { captureSlideSelectionPng } from "@/lib/slides/selection-capture";
 import {
   dismissSlideImageJob, getSlideImageJob, registerSlideImageEditor, resumeSlideImageJob, stopSlideImageJob, subscribeSlideImageJobs,
@@ -1231,7 +1233,7 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
       </button>
     )}
     {(!embedded || nativeCanShowPptxImport()) && (
-      <button type="button" className="slides-tool" aria-haspopup="dialog" onClick={() => openPptxImport()} aria-label={t("Import PowerPoint")} title={t("Import PowerPoint")}>
+      <button type="button" className="slides-tool" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => openPptxImport()} aria-label={t("Import PowerPoint")} title={t("Import PowerPoint")}>
         <Upload size={18} />
       </button>
     )}

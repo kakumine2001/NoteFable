@@ -1,5 +1,6 @@
 import { msg } from "@/lib/i18n/translate";
 import { isColorRef, type ColorRef, type ColorToken, type DeckTheme, type FontRole } from "@/lib/slides/model";
+import type { SlideThemeId } from "@/lib/slides/theme-ids";
 
 // スライドの主題：見出しと本文の書体の組み合わせ + 浅色・深色の配色。主題を替えると、主題の色名（ColorToken）と書体の役目
 // （heading / body / mono）を使っている要素がそろって替わる。#rrggbb で直接指定した色はそのまま。
@@ -25,7 +26,7 @@ export const SLIDE_FONTS = {
 export type SlideFontId = keyof typeof SLIDE_FONTS;
 
 export type Palette = Record<ColorToken, `#${string}`>;
-export type SlideTheme = { id: string; name: string; heading: SlideFontId; body: SlideFontId; light: Palette; dark: Palette };
+export type SlideTheme = { id: SlideThemeId; name: string; heading: SlideFontId; body: SlideFontId; light: Palette; dark: Palette };
 
 const palette = (background: string, surface: string, text: string, muted: string, heading: string, accent: string, accent2: string, accent3: string, line: string) =>
   ({ background, surface, text, muted, heading, accent, accent2, accent3, line }) as Palette;

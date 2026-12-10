@@ -39,6 +39,7 @@ import {
 } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { isDataSaverConnection, isTouchPrimaryDevice, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
+import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { creatablePageKinds, PAGE_KIND_LABELS, PAGE_KIND_NEW_LABELS, type PageKind } from "@/lib/page-kinds";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
@@ -599,11 +600,13 @@ export function ProjectHub({
               aria-expanded={Boolean(activeAddMenu)}
               aria-controls={activeAddMenu ? addMenuId : undefined}
               onClick={(event) => {
+                if (onCreatePage && (onGeneratePage || showImportPptx)) void preloadAiCreationDialogs();
                 setAddMenu({ projectId: project.id, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false });
               }}
               onKeyDown={(event) => {
                 if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
                 event.preventDefault();
+                if (onCreatePage && (onGeneratePage || showImportPptx)) void preloadAiCreationDialogs();
                 setAddMenu({ projectId: project.id, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
               }}
             >
@@ -643,6 +646,7 @@ export function ProjectHub({
                         role="menuitem"
                         className="chat-menu-item"
                         aria-haspopup="dialog"
+                        {...AI_CREATION_INTENT_HANDLERS}
                         onClick={() => { closeAddMenu(); onGeneratePage({ groupId: project.id }); }}
                       >
                         <AppIcon size={16} />
@@ -655,6 +659,7 @@ export function ProjectHub({
                         role="menuitem"
                         className="chat-menu-item"
                         aria-haspopup="dialog"
+                        {...AI_CREATION_INTENT_HANDLERS}
                         onClick={() => { closeAddMenu(); onImportPptx!({ groupId: project.id }); }}
                       >
                         <Upload size={16} aria-hidden="true" />

@@ -1,7 +1,7 @@
 import { isLocale, type Locale } from "@/lib/i18n/locale";
 import { isRecordId } from "@/lib/page-ai/ids";
 import type { DeckTheme } from "@/lib/slides/model";
-import { SLIDE_THEMES } from "@/lib/slides/themes";
+import { isSlideThemeId } from "@/lib/slides/theme-ids";
 import { MAX_MESSAGE_NOTES } from "@/types/chat";
 
 // 「AI でスライドを作る」の、画面（ウィザード）とサーバーが共有する形と上限（docs/architecture/slides.md の「AI 生成幻灯片」）。
@@ -103,7 +103,7 @@ export function parseOptions(value: unknown): SlidesOptions | null {
   if (typeof generateImages !== "boolean") return null;
   if (!object(theme)) return null;
   const { id = DEFAULT_SLIDES_OPTIONS.theme.id, mode = DEFAULT_SLIDES_OPTIONS.theme.mode } = theme;
-  if (!SLIDE_THEMES.some((entry) => entry.id === id) || (mode !== "light" && mode !== "dark")) return null;
+  if (!isSlideThemeId(id) || (mode !== "light" && mode !== "dark")) return null;
   return {
     pageCount: pageCount as SlidesOptions["pageCount"], tone: tone as SlidesTone, audience: oneLine(audience), language,
     wording: wording as SlidesWording, theme: { id: id as string, mode }, generateImages,

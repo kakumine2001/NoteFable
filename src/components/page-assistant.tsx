@@ -49,6 +49,7 @@ import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page
 import { loadAutoApply, saveAutoApply } from "@/lib/ai-auto-apply";
 import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
 import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
+import { AI_CREATION_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
 
 type QuickAction = { label: string; prompt: string };
 
@@ -1240,11 +1241,12 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
               ))}
               {/* 「画成図」はチャットへの頼み事ではない：ノートを保存してから、ノートの「…」と同じ要求と窓（DrawDiagramHost）を使う。 */}
               {pageKind === "note" && <button type="button" className="note-ai-chip" disabled={busy || loadingChat}
+                {...AI_CREATION_INTENT_HANDLERS}
                 onClick={() => void drawNoteDiagram(noteId, model, flush)}>{t("Draw as diagram")}</button>}
               {/* このノートを材料にした AI のスライド生成の窓（SlidesWizardHost）。保存は窓が要求の前に行う。
                   アプリの中では、窓を出し入れできるアプリにだけ出す（古いアプリは窓から戻れない）。 */}
               {pageKind === "note" && (!embedded || nativeCanShowSlidesWizard()) && <button type="button" className="note-ai-chip" disabled={busy || loadingChat}
-                aria-haspopup="dialog" onClick={() => openSlidesWizard({ entry: { type: "note", pageId: noteId, title: noteTitle }, model })}>{t("Generate slides")}</button>}
+                aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => openSlidesWizard({ entry: { type: "note", pageId: noteId, title: noteTitle }, model })}>{t("Generate slides")}</button>}
             </div>}
           </div>
         ) : <ProposalHostContext.Provider value={proposalHost}><ChatStreamContext.Provider value={chatStream}>{messages.map((message) => (

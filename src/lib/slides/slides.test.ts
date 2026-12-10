@@ -214,7 +214,7 @@ describe("themes", () => {
   });
 });
 
-import { slidesContextText, slidesSelectionIds } from "@/lib/slides/ai-context";
+import { slidesContextText, slidesSelectionIds } from "@/lib/slides/context-text";
 import { generateSlideImage } from "@/lib/slides/images";
 import { captureSlideSelectionPng, MAX_SLIDE_SELECTION_SIDE, scaledSlideDimensions, slideSelectionCropRect } from "@/lib/slides/selection-capture";
 import { UsageLimitError } from "@/lib/usage-plans";

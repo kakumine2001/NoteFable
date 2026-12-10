@@ -1,0 +1,560 @@
+import { Component, type ComponentType, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { useBackToClose } from "@/lib/use-back-to-close";
+import { createLazyModule, createLazyUi, LAZY_UI_INDICATOR_DELAY_MS } from "./lazy-ui";
+
+vi.mock("@/components/i18n-provider", () => ({
+  useT: () => (key: string) => key,
+}));
+
+type Deferred<T> = {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+};
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("lazy-ui server rendering", () => {
+  it("renders nothing on the server and never calls the loader", () => {
+    expect(typeof window).toBe("undefined");
+    const loader = vi.fn(async () => ({ default: () => <div>Server body</div> }));
+    const Lazy = createLazyUi(loader);
+    const html = renderToStaticMarkup(<Lazy />);
+    expect(html).toBe("");
+    expect(loader).not.toHaveBeenCalled();
+  });
+});
+
+describe("lazy-ui client state machine", () => {
+  let act: typeof import("react").act;
+  let createRoot: typeof import("react-dom/client").createRoot;
+  let win: Window;
+  let doc: Document;
+  let activeEl: HTMLElement;
+  let stack: Array<{ state: unknown }>;
+  let historyIndex: number;
+  let pushCount: number;
+  let backCount: number;
+  let online = true;
+  let reloadMock: ReturnType<typeof vi.fn>;
+
+  function resetEnv() {
+    doc.body.innerHTML = "";
+    activeEl = doc.body as unknown as HTMLElement;
+    stack = [{ state: null }];
+    historyIndex = 0;
+    pushCount = 0;
+    backCount = 0;
+    online = true;
+    reloadMock.mockClear();
+  }
+
+  function makeEvent(type: string, init?: EventInit) {
+    const WinEvent = (win as unknown as { Event: typeof Event }).Event;
+    return new WinEvent(type, init);
+  }
+
+  function triggerUserBack() {
+    if (historyIndex === 0) return;
+    historyIndex -= 1;
+    const event = makeEvent("popstate");
+    Object.defineProperty(event, "isTrusted", { value: true });
+    win.dispatchEvent(event);
+  }
+
+  function triggerEscape() {
+    const event = makeEvent("keydown", { cancelable: true });
+    Object.defineProperties(event, {
+      key: { value: "Escape" },
+      isComposing: { value: false },
+      keyCode: { value: 27 },
+    });
+    win.dispatchEvent(event);
+    return event;
+  }
+
+  beforeAll(async () => {
+    const dom = parseHTML("<!doctype html><html><body></body></html>");
+    win = dom.window as unknown as Window;
+    doc = dom.document as unknown as Document;
+    activeEl = doc.body as unknown as HTMLElement;
+    stack = [{ state: null }];
+    historyIndex = 0;
+    pushCount = 0;
+    backCount = 0;
+    reloadMock = vi.fn();
+
+    const history = {
+      get state() { return stack[historyIndex]?.state ?? null; },
+      get length() { return stack.length; },
+      pushState(state: unknown) {
+        pushCount += 1;
+        stack.splice(historyIndex + 1);
+        stack.push({ state });
+        historyIndex = stack.length - 1;
+      },
+      replaceState(state: unknown) {
+        stack[historyIndex] = { state };
+      },
+      back() {
+        backCount += 1;
+        if (historyIndex === 0) return;
+        historyIndex -= 1;
+        setTimeout(() => {
+          const event = makeEvent("popstate");
+          Object.defineProperty(event, "isTrusted", { value: true });
+          win.dispatchEvent(event);
+        }, 0);
+      },
+    };
+
+    Object.defineProperty(win, "history", { value: history, configurable: true });
+    Object.defineProperty(win, "location", {
+      value: { href: "https://app.notefable.test/en/app", reload: reloadMock },
+      configurable: true,
+    });
+
+    const proto = dom.window.HTMLElement.prototype as unknown as {
+      showModal?: () => void;
+      close?: () => void;
+      open?: boolean;
+      focus?: (options?: FocusOptions) => void;
+    };
+    Object.defineProperty(doc, "activeElement", {
+      get: () => activeEl,
+      configurable: true,
+    });
+    proto.focus = function focus() {
+      activeEl = this as unknown as HTMLElement;
+    };
+    proto.showModal = function showModal() {
+      (this as unknown as HTMLElement).setAttribute("open", "");
+      Object.defineProperty(this, "open", { value: true, configurable: true, writable: true });
+    };
+    proto.close = function close() {
+      (this as unknown as HTMLElement).removeAttribute("open");
+      Object.defineProperty(this, "open", { value: false, configurable: true, writable: true });
+    };
+
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("document", doc);
+    vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
+    vi.stubGlobal("Node", dom.window.Node);
+    vi.stubGlobal("navigator", {
+      userAgent: "",
+      get onLine() { return online; },
+    });
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+    ({ act } = await import("react"));
+    ({ createRoot } = await import("react-dom/client"));
+  });
+
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetEnv();
+  });
+
+  afterEach(() => {
+    vi.runAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function mount(node: ReactNode) {
+    const container = doc.createElement("div");
+    doc.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(node);
+    });
+    return {
+      container,
+      rerender: async (next: ReactNode) => {
+        await act(async () => {
+          root.render(next);
+        });
+      },
+      unmount: async () => {
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      },
+    };
+  }
+
+  it("renders a preloaded component synchronously in the very first commit with no fallback or extra history entry", async () => {
+    function RealDialog({ label, onClose }: { label: string; onClose: () => void }) {
+      useBackToClose(true, onClose);
+      return <dialog open data-testid="real-dialog">{label}</dialog>;
+    }
+    const loader = vi.fn(async () => ({ default: RealDialog }));
+    const Lazy = createLazyUi(loader);
+
+    await Lazy.preload();
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(Lazy.peek()).toBe(RealDialog);
+
+    const onClose = vi.fn();
+    const mounted = await mount(<Lazy label="Instant" onClose={onClose} onLazyDismiss={onClose} />);
+    expect(mounted.container.innerHTML).toContain("Instant");
+    expect(mounted.container.innerHTML).not.toContain("Loading…");
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(pushCount).toBe(1);
+
+    await mounted.unmount();
+  });
+
+  it("shows nothing before 150ms, then shows the status indicator, then replaces with the component at once", async () => {
+    const d = deferred<{ default: ComponentType<{ name: string; onClose: () => void }> }>();
+    function RealDialog({ name, onClose }: { name: string; onClose: () => void }) {
+      useBackToClose(true, onClose);
+      return <dialog open data-testid="real-dialog">Loaded {name}</dialog>;
+    }
+    const Lazy = createLazyUi(() => d.promise);
+    const onClose = vi.fn();
+
+    const opener = doc.createElement("button");
+    doc.body.appendChild(opener);
+    opener.focus();
+
+    const mounted = await mount(<Lazy name="Studio" onClose={onClose} onLazyDismiss={onClose} />);
+    // 150ms 未満は何も表示しない。
+    expect(mounted.container.innerHTML).toBe("");
+    await act(async () => {
+      vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS - 1);
+    });
+    expect(mounted.container.innerHTML).toBe("");
+
+    // 150ms 経過で status インジケーターを表示し、フォーカスは dialog 内に移る。
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    const status = mounted.container.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("Loading…");
+    expect(doc.activeElement).not.toBe(doc.body);
+    expect(pushCount).toBe(1);
+
+    // ダウンロード完了で即座に本体へ切り替わる（追加の 300ms 待ちなし、履歴は二重に積まれない）。
+    await act(async () => {
+      d.resolve({ default: RealDialog });
+      await Promise.resolve();
+    });
+    expect(mounted.container.textContent).toContain("Loaded Studio");
+    expect(mounted.container.querySelector('[role="status"]')).toBeNull();
+    expect(pushCount).toBe(1);
+    expect(backCount).toBe(0);
+
+    // 本体が開いた後の Back キー 1 回で閉じる。
+    await act(async () => {
+      triggerUserBack();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(historyIndex).toBe(0);
+
+    await mounted.unmount();
+  });
+
+  it("never shows the loading indicator when the download completes before 150ms", async () => {
+    const d = deferred<{ default: ComponentType<{ ok: boolean }> }>();
+    const Lazy = createLazyUi(() => d.promise);
+
+    const mounted = await mount(<Lazy ok />);
+    expect(mounted.container.innerHTML).toBe("");
+
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+      d.resolve({ default: () => <div data-fast="1">Fast</div> });
+      await Promise.resolve();
+    });
+    expect(mounted.container.textContent).toContain("Fast");
+    expect(mounted.container.querySelector('[role="status"]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it("shares one download across concurrent preloads and opens (including shared multi-component modules)", async () => {
+    const d = deferred<{ A: ComponentType; B: ComponentType }>();
+    const loader = vi.fn(() => d.promise);
+    const mod = createLazyModule(loader);
+    const LazyA = createLazyUi(mod, (m) => m.A);
+    const LazyB = createLazyUi(mod, (m) => m.B);
+
+    const p1 = LazyA.preload();
+    const p2 = LazyB.preload();
+    const mountedA = await mount(<LazyA />);
+    const mountedB = await mount(<LazyB />);
+
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      d.resolve({ A: () => <span>CompA</span>, B: () => <span>CompB</span> });
+      await Promise.all([p1, p2]);
+    });
+    expect(mountedA.container.textContent).toContain("CompA");
+    expect(mountedB.container.textContent).toContain("CompB");
+
+    await mountedA.unmount();
+    await mountedB.unmount();
+  });
+
+  it("shows a retryable failure state without caching the failure, offers Reload only after an online retry fails, and recovers on retry", async () => {
+    let call = 0;
+    const loader = vi.fn(() => {
+      call += 1;
+      if (call <= 2) return Promise.reject(new Error(`ChunkLoadError #${call}`));
+      return Promise.resolve({ default: () => <div data-ok="1">Recovered</div> });
+    });
+    const Lazy = createLazyUi(loader);
+    const onClose = vi.fn();
+
+    const mounted = await mount(<Lazy onLazyDismiss={onClose} />);
+    await act(async () => { await Promise.resolve(); });
+
+    // 初回失敗: Reload page は出さず、Try again と Close だけを出す。
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection and try again.");
+    const buttons1 = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
+    expect(buttons1).toContain("Try again");
+    expect(buttons1).toContain("Close");
+    expect(buttons1).not.toContain("Reload page");
+    expect(Lazy.peek()).toBeNull();
+
+    // 1 回目の再試行がオンラインで失敗 → Reload page も出す。
+    const retryBtn1 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
+    await act(async () => {
+      retryBtn1.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(loader).toHaveBeenCalledTimes(2);
+    const buttons2 = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
+    expect(buttons2).toContain("Reload page");
+    expect(buttons2).toContain("Try again");
+
+    const reloadBtn = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Reload page")!;
+    reloadBtn.click();
+    expect(reloadMock).toHaveBeenCalledTimes(1);
+
+    // 3 回目の再試行で成功し、本体を描画する。
+    const retryBtn2 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
+    await act(async () => {
+      retryBtn2.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(loader).toHaveBeenCalledTimes(3);
+    expect(mounted.container.textContent).toContain("Recovered");
+
+    await mounted.unmount();
+  });
+
+  it("does not offer Reload page when retry fails while offline", async () => {
+    online = false;
+    const loader = vi.fn(() => Promise.reject(new Error("offline")));
+    const Lazy = createLazyUi(loader);
+
+    const mounted = await mount(<Lazy onLazyDismiss={vi.fn()} />);
+    await act(async () => { await Promise.resolve(); });
+    const retryBtn = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
+    await act(async () => {
+      retryBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const buttons = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
+    expect(buttons).toContain("Try again");
+    expect(buttons).not.toContain("Reload page");
+
+    await mounted.unmount();
+  });
+
+  it("cancels cleanly on Back/Escape during download with no late dialog, returns focus to opener, and leaves history clean", async () => {
+    const d = deferred<{ default: ComponentType }>();
+    const Lazy = createLazyUi(() => d.promise);
+
+    const opener = doc.createElement("button");
+    doc.body.appendChild(opener);
+    opener.focus();
+
+    let open = true;
+    const close = vi.fn(() => { open = false; });
+    const mounted = await mount(<Lazy onLazyDismiss={close} />);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    expect(mounted.container.querySelector('[role="status"]')).not.toBeNull();
+    expect(doc.activeElement).not.toBe(opener);
+    expect(historyIndex).toBe(1);
+
+    // Back キーでキャンセル。
+    await act(async () => { triggerUserBack(); });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(open).toBe(false);
+    expect(historyIndex).toBe(0);
+
+    await mounted.rerender(null);
+    // 元のボタンへフォーカスが戻る。
+    expect(doc.activeElement).toBe(opener);
+
+    // 遅れて解決してもエラーや再表示は起きない。
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    await act(async () => {
+      d.resolve({ default: () => <div>Late</div> });
+      await Promise.resolve();
+    });
+    expect(mounted.container.innerHTML).toBe("");
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    // Esc キーでキャンセルできることも確認（別の未読み込みインスタンス）。
+    const d2 = deferred<{ default: ComponentType }>();
+    const Lazy2 = createLazyUi(() => d2.promise);
+    const close2 = vi.fn();
+    const mounted2 = await mount(<Lazy2 onLazyDismiss={close2} />);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    await act(async () => { triggerEscape(); });
+    expect(close2).toHaveBeenCalledTimes(1);
+
+    await mounted.unmount();
+    await mounted2.unmount();
+  });
+
+  it("swallows preload failures silently and does not remember them", async () => {
+    let count = 0;
+    const loader = vi.fn(() => {
+      count += 1;
+      if (count === 1) return Promise.reject(new Error("transient network error"));
+      return Promise.resolve({ default: () => <div>OK</div> });
+    });
+    const Lazy = createLazyUi(loader);
+
+    await expect(Lazy.preload()).resolves.toBeNull();
+    expect(Lazy.peek()).toBeNull();
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    const loaded = await Lazy.preload();
+    expect(loaded).not.toBeNull();
+    expect(Lazy.peek()).toBe(loaded);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets render errors of a successfully loaded dialog propagate normally", async () => {
+    function BrokenDialog(): ReactNode {
+      throw new Error("Render crash inside dialog");
+    }
+    const Lazy = createLazyUi(async () => ({ default: BrokenDialog }));
+    await Lazy.preload();
+
+    const caught: Error[] = [];
+    class CatchBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+      state = { failed: false };
+      static getDerivedStateFromError() { return { failed: true }; }
+      componentDidCatch(error: Error) { caught.push(error); }
+      render() { return this.state.failed ? <div>Caught boundary</div> : this.props.children; }
+    }
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const mounted = await mount(<CatchBoundary><Lazy /></CatchBoundary>);
+    expect(caught.map((e) => e.message)).toContain("Render crash inside dialog");
+    expect(mounted.container.textContent).toContain("Caught boundary");
+    errorSpy.mockRestore();
+    await mounted.unmount();
+  });
+
+  it("supports inline mode without touching history", async () => {
+    const d = deferred<{ default: ComponentType }>();
+    const Lazy = createLazyUi(() => d.promise, { kind: "inline" });
+
+    const mounted = await mount(<Lazy />);
+    expect(pushCount).toBe(0);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain("Loading…");
+    expect(mounted.container.querySelector("dialog")).toBeNull();
+
+    await act(async () => {
+      d.resolve({ default: () => <section>Inline Ready</section> });
+      await Promise.resolve();
+    });
+    expect(mounted.container.textContent).toContain("Inline Ready");
+    expect(pushCount).toBe(0);
+
+    await mounted.unmount();
+  });
+
+  it("dismisses the loading indicator on backdrop click without dismissing on clicks inside the dialog", async () => {
+    const d = deferred<{ default: ComponentType }>();
+    const Lazy = createLazyUi(() => d.promise);
+    const onDismiss = vi.fn();
+
+    const mounted = await mount(<Lazy onLazyDismiss={onDismiss} />);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+
+    const dialog = mounted.container.querySelector("dialog")!;
+    Object.defineProperty(dialog, "getBoundingClientRect", {
+      value: () => ({ left: 100, right: 300, top: 100, bottom: 200 }),
+    });
+
+    // ダイアログの内側をクリックしても閉じない。
+    await act(async () => {
+      const inside = makeEvent("click", { bubbles: true });
+      Object.defineProperties(inside, { clientX: { value: 150 }, clientY: { value: 150 } });
+      dialog.dispatchEvent(inside);
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // 背景（ダイアログ矩形の外側）をクリックすると閉じる。
+    await act(async () => {
+      const outside = makeEvent("click", { bubbles: true });
+      Object.defineProperties(outside, { clientX: { value: 20 }, clientY: { value: 20 } });
+      dialog.dispatchEvent(outside);
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    await mounted.unmount();
+  });
+
+  it("supports inline retry and keeps focus off body when an inline retry fails", async () => {
+    let calls = 0;
+    const loader = vi.fn(() => {
+      calls += 1;
+      if (calls <= 2) return Promise.reject(new Error("inline chunk failed"));
+      return Promise.resolve({ default: () => <section>Inline Recovered</section> });
+    });
+    const Lazy = createLazyUi(loader, { kind: "inline" });
+
+    const mounted = await mount(<Lazy />);
+    await act(async () => { await Promise.resolve(); });
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection and try again.");
+
+    const retry1 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
+    activeEl = doc.body as unknown as HTMLElement;
+    await act(async () => {
+      retry1.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mounted.container.textContent).toContain("Reload page");
+    expect(doc.activeElement).not.toBe(doc.body);
+
+    const retry2 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
+    await act(async () => {
+      retry2.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mounted.container.textContent).toContain("Inline Recovered");
+    await mounted.unmount();
+  });
+});

@@ -7,8 +7,14 @@ import {
   type SlidesDraft, type SlidesEntry, type WizardNote,
 } from "@/lib/slides-wizard-draft";
 import {
-  isAnySlideImageJobWorking, isSlideImageJobWorking, parseSlideImageTasks, resetSlideImageJobs, startSlideImageJob, subscribeSlideImageJobs,
-} from "@/lib/slides-image-jobs";
+  isAnySlideImageJobWorkingOnUse as isAnySlideImageJobWorking,
+  isSlideImageJobWorkingOnUse as isSlideImageJobWorking,
+  parseSlideImageTasks,
+  preloadSlideImageJobs,
+  resetSlideImageJobsOnUse as resetSlideImageJobs,
+  startSlideImageJobOnUse as startSlideImageJob,
+  subscribeSlideImageJobsOnUse as subscribeSlideImageJobs,
+} from "@/lib/slides-image-jobs-client";
 import { usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
 import type { NotePageSummary } from "@/types/notes";
 
@@ -295,6 +301,8 @@ export async function requestSlides(stage: SlidesStage, { flush, fresh = false }
   const clientRequestId = !fresh && previous?.stage === stage && previous.key === bodyKey ? previous.clientRequestId : crypto.randomUUID();
   session.draft = { ...session.draft, request: { stage, clientRequestId, key: bodyKey } };
   persist(key, session);
+
+  if (stage === "deck" && input.options.generateImages) void preloadSlideImageJobs();
 
   try {
     const response = await fetch(`/api/pages/slides/${stage}`, {

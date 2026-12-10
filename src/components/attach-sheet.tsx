@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
 import { ATTACHMENT_ACCEPT } from "@/lib/client-files";
+import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { useT } from "@/components/i18n-provider";
 
 // スマホで「＋」を押したときに画面下から出るシート。ファイルを足すか、自分のノートを添付するか、画像を作るモードに切り替えるか、会話をノート・スライドにまとめるかを選ぶ。
@@ -37,6 +38,9 @@ export function AttachSheet({
   const t = useT();
   useBackToClose(open, onClose);
   const { attach, bind } = useSwipeDismiss<HTMLDivElement>({ axis: "y", direction: 1, onDismiss: onClose, focusOnAttach: true });
+  useEffect(() => {
+    if (open && onGenerateSlides) void preloadAiCreationDialogs();
+  }, [open, onGenerateSlides]);
 
   if (!open) return null;
 
@@ -123,6 +127,7 @@ export function AttachSheet({
             className="attach-row"
             aria-haspopup="dialog"
             disabled={createPageDisabled}
+            {...AI_CREATION_INTENT_HANDLERS}
             onClick={() => {
               onClose();
               onGenerateSlides();
@@ -185,6 +190,7 @@ export function AttachMenu({
 
   useEffect(() => {
     if (!shown) return;
+    if (onGenerateSlides) void preloadAiCreationDialogs();
 
     function closeOnOutsideClick(event: MouseEvent) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
@@ -206,7 +212,7 @@ export function AttachMenu({
       document.removeEventListener("mousedown", closeOnOutsideClick);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [shown]);
+  }, [shown, onGenerateSlides]);
 
   function moveFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
     const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
@@ -353,6 +359,7 @@ export function AttachMenu({
               aria-haspopup="dialog"
               className="attach-row"
               disabled={createPageDisabled}
+              {...AI_CREATION_INTENT_HANDLERS}
               onClick={() => {
                 setOpen(false);
                 onGenerateSlides();
