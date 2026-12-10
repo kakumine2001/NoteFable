@@ -107,20 +107,19 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
     const detailRequest = fetch(`/api/chat-projects/${project.id}`, { signal: controller.signal, cache: "no-store" })
       .then(async (response) => ({ response, data: await readJson(response) }));
     const pagesRequest = fetchWorkspacePageList({ signal: controller.signal }).then(
-      (result) => ({ ok: true as const, result }),
+      (result) => result,
       (caught: unknown) => {
         // 通信エラー（fetch の失敗）は Promise.all で即座に失敗させる。HTTP 失敗は詳細の成否を先に確認する。
         if (!(caught instanceof WorkspacePageListError)) throw caught;
-        return { ok: false as const, error: caught };
+        return { status: "error" as const, error: caught };
       },
     );
     void Promise.all([detailRequest, pagesRequest]).then(([{ response: detailResponse, data: detailData }, pagesOutcome]) => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || pagesOutcome.status === "stale") return;
       if (!detailResponse.ok || !detailData.project) throw new Error(errorOf(detailData, msg("Could not load the project settings.")));
-      if (!pagesOutcome.ok) throw new Error(workspacePageListErrorMessage(pagesOutcome.error, msg("Could not load your pages.")));
-      if (pagesOutcome.result.status !== "ok") return;
+      if (pagesOutcome.status === "error") throw new Error(workspacePageListErrorMessage(pagesOutcome.error, msg("Could not load your pages.")));
       const initial = detailData.project as ChatProjectDetail;
-      const rawPages = pagesOutcome.result.pages;
+      const rawPages = pagesOutcome.pages;
       setCachedProjectDetail(initial, epoch);
       setCachedWorkspacePages(rawPages, epoch);
       setLoaded({

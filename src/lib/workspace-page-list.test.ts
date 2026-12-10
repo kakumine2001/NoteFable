@@ -88,7 +88,7 @@ describe("workspace-page-list", () => {
 
   it("joins overlapping calls into a single GET /api/pages request with cache: no-store", async () => {
     const first = deferred<ReturnType<typeof mockResponse>>();
-    const fetchMock = vi.fn((_url: string, _init?: RequestInit) => first.promise);
+    const fetchMock = vi.fn(() => first.promise);
     vi.stubGlobal("fetch", fetchMock);
 
     const p1 = fetchWorkspacePageList();
