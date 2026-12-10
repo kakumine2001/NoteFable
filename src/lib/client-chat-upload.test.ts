@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 const sdk = vi.hoisted(() => ({ upload: vi.fn() }));
 vi.mock("@vercel/blob/client", () => ({ upload: sdk.upload }));
-import { cleanupClientUploads, uploadChatFile, uploadOptionalChatFile } from "./client-chat-upload";
+import { cleanupClientUploads, setBlobClientLoaderForTests, uploadChatFile, uploadOptionalChatFile } from "./client-chat-upload";
 import { StorageLimitError } from "./usage-plans";
 
 describe("direct client attachment uploads", () => {
@@ -276,5 +276,111 @@ describe("uploadOptionalChatFile", () => {
     await uploadOptionalChatFile(makeFile(40), sent);
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body.pendingImageBytes).toBe(30);
+  });
+});
+
+describe("lazy @vercel/blob/client loading", () => {
+  afterEach(() => {
+    setBlobClientLoaderForTests();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it("loads the upload client once across concurrent uploads and starts it in parallel with slot preparation", async () => {
+    let resolveSlot1!: (res: Response) => void;
+    let resolveSlot2!: (res: Response) => void;
+    let slotCall = 0;
+    const fetchMock = vi.fn(() => {
+      slotCall += 1;
+      return new Promise<Response>((resolve) => {
+        if (slotCall === 1) resolveSlot1 = resolve;
+        else resolveSlot2 = resolve;
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    let resolveModule!: (mod: { upload: typeof sdk.upload }) => void;
+    const loader = vi.fn(() => new Promise<{ upload: typeof sdk.upload }>((resolve) => { resolveModule = resolve; }));
+    setBlobClientLoaderForTests(loader);
+    sdk.upload.mockResolvedValue({});
+
+    const uploadA = uploadChatFile(new File(["a"], "a.txt", { type: "text/plain" }));
+    const uploadB = uploadChatFile(new File(["b"], "b.txt", { type: "text/plain" }));
+
+    // 両方のスロット確保が完了する前から 1 回だけ読み込みが始まっている。
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    resolveSlot1(Response.json({ mode: "blob", uploads: [{ path: "private/a", ticket: "ticket-a" }] }));
+    resolveSlot2(Response.json({ mode: "blob", uploads: [{ path: "private/b", ticket: "ticket-b" }] }));
+    resolveModule({ upload: sdk.upload });
+
+    await expect(Promise.all([uploadA, uploadB])).resolves.toEqual([
+      { ticket: "ticket-a", path: "private/a" },
+      { ticket: "ticket-b", path: "private/b" },
+    ]);
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(sdk.upload).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears the cached promise on load failure, surfaces the existing upload error, and retries loading on the next upload", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/first", ticket: "ticket-first" }] }))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/second", ticket: "ticket-second" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const loader = vi.fn<() => Promise<{ upload: typeof sdk.upload }>>()
+      .mockRejectedValueOnce(new Error("ChunkLoadError: failed to fetch"))
+      .mockResolvedValueOnce({ upload: sdk.upload });
+    setBlobClientLoaderForTests(loader);
+    sdk.upload.mockResolvedValue({});
+
+    await expect(uploadChatFile(new File(["a"], "a.txt", { type: "text/plain" }))).rejects.toThrow("try sending again");
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(sdk.upload).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/uploads",
+      expect.objectContaining({ method: "DELETE", body: JSON.stringify({ uploads: ["ticket-first"] }) }),
+    );
+
+    // 失敗を記憶しないので、次の試行で再度読み込みが走って成功する。
+    await expect(uploadChatFile(new File(["a"], "a.txt", { type: "text/plain" }))).resolves.toEqual({
+      ticket: "ticket-second",
+      path: "private/second",
+    });
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(sdk.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts cleanly while the upload client module is still loading and does not load when already aborted", async () => {
+    const loader = vi.fn(() => new Promise<{ upload: typeof sdk.upload }>(() => {}));
+    setBlobClientLoaderForTests(loader);
+
+    // すでに中止済みならモジュール読み込み自体を始めない。
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(uploadChatFile(new File(["a"], "a.txt", { type: "text/plain" }), { signal: preAborted.signal }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(loader).not.toHaveBeenCalled();
+
+    // スロット確保後、モジュール読み込み待ち中に中止しても即座に AbortError で終わり、取得済みチケットを片付ける。
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/wait", ticket: "ticket-wait" }] }))
+      .mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const controller = new AbortController();
+    const promise = uploadChatFile(new File(["a"], "a.txt", { type: "text/plain" }), { signal: controller.signal });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    controller.abort();
+
+    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    expect(sdk.upload).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/uploads",
+      expect.objectContaining({ method: "DELETE", body: JSON.stringify({ uploads: ["ticket-wait"] }) }),
+    );
   });
 });

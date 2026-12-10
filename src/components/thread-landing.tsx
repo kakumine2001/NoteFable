@@ -13,7 +13,7 @@ import { DEFAULT_CHARACTER_ID } from "@/lib/characters";
 import { LOCALES, type Locale, type LocalePreference } from "@/lib/i18n/locale";
 import { LANDING_HERO, landingTitle } from "@/lib/i18n/landing-meta";
 import { INTRO_HREF, landingPath } from "@/lib/i18n/routing";
-import { saveLocaleIfSignedIn } from "@/lib/account-store";
+import { saveLocaleIfSignedIn } from "@/lib/account-locale-save";
 import { afterSheetHistory } from "@/lib/use-back-to-close";
 import { useT } from "@/components/i18n-provider";
 

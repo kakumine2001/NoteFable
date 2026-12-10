@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { BACKLINKS_STALE_EVENT, dispatchBacklinksStale, extractCanvasLinks, MAX_CANVAS_LINKS, parseNoteBacklinks } from "@/lib/note-backlinks";
+import { extractCanvasLinks } from "@/lib/canvas-backlinks";
+import { BACKLINKS_STALE_EVENT, dispatchBacklinksStale, MAX_CANVAS_LINKS, parseNoteBacklinks } from "@/lib/note-backlinks";
 
 const pageLink = "/app?view=pages&page=target";
 const element = (overrides: Record<string, unknown>) => ({ id: "e", type: "rectangle", ...overrides });

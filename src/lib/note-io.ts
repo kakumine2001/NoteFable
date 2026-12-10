@@ -5,17 +5,13 @@ import { mentionText } from "@/lib/note-mention";
 import type { WhiteboardMetaMap } from "@/lib/whiteboard/frames";
 import type { NoteContent } from "@/types/notes";
 
-// 1 回の取り込みで受け付ける Markdown ファイル数と容量の上限（Vercel の 4.5 MB リクエスト上限の内側に収める）。
-export const MAX_IMPORT_FILES = 20;
-export const MAX_IMPORT_FILE_BYTES = 1024 * 1024;
-export const MAX_IMPORT_TOTAL_BYTES = 4 * 1024 * 1024;
-
-export const IMPORT_FILE_EXTENSIONS = [".md", ".markdown", ".txt"] as const;
-
-export function isImportableMarkdownFile(name: string) {
-  const lower = name.trim().toLowerCase();
-  return IMPORT_FILE_EXTENSIONS.some((ext) => lower.endsWith(ext));
-}
+export {
+  IMPORT_FILE_EXTENSIONS,
+  isImportableMarkdownFile,
+  MAX_IMPORT_FILE_BYTES,
+  MAX_IMPORT_FILES,
+  MAX_IMPORT_TOTAL_BYTES,
+} from "@/lib/note-import-limits";
 
 // ファイル名から拡張子を取り除いてフォールバックの題名にする。
 export function titleFromFileName(name: string) {

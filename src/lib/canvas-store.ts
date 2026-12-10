@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Prisma, type NotePage } from "@/generated/prisma/client";
 import { emptyCanvasData, extractCanvasSegments, type CanvasData, type CanvasSegment } from "@/lib/canvas-document";
-import { extractCanvasLinks } from "@/lib/note-backlinks";
+import { extractCanvasLinks } from "@/lib/canvas-backlinks";
 import { serializePageRow } from "@/lib/note-tree-server";
 import { isCanvasKind, pageKindOf, type CanvasKind } from "@/lib/page-kinds";
 import { databaseSchema, prisma } from "@/lib/prisma";

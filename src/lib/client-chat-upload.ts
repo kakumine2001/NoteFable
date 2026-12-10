@@ -1,9 +1,32 @@
-import { upload } from "@vercel/blob/client";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { StorageLimitError, storageLimitErrorFrom } from "@/lib/usage-plans";
 import { identityFetch } from "@/lib/web-identity";
 import { isSupportedImageMimeType } from "@/lib/image-types";
+
+type BlobClientModule = Pick<typeof import("@vercel/blob/client"), "upload">;
+const defaultImportBlobClient = (): Promise<BlobClientModule> => import("@vercel/blob/client");
+let importBlobClient: () => Promise<BlobClientModule> = defaultImportBlobClient;
+let blobClientPromise: Promise<BlobClientModule> | null = null;
+
+// @vercel/blob/client は初回アップロードまで読み込まず、同時アップロードでは 1 本の Promise を共有する。
+// 読み込みに失敗したらキャッシュを消し、次の再試行で取り直せるようにする。
+function loadBlobClient(): Promise<BlobClientModule> {
+  if (!blobClientPromise) {
+    const pending = importBlobClient().catch((error) => {
+      if (blobClientPromise === pending) blobClientPromise = null;
+      throw error;
+    });
+    blobClientPromise = pending;
+  }
+  return blobClientPromise;
+}
+
+// テスト用: 動的読み込みの差し替えとキャッシュ初期化。
+export function setBlobClientLoaderForTests(loader?: () => Promise<BlobClientModule>) {
+  importBlobClient = loader ?? defaultImportBlobClient;
+  blobClientPromise = null;
+}
 
 const PREPARE_TIMEOUT_MS = 30_000;
 const LOCAL_UPLOAD_TIMEOUT_MS = 60_000;
@@ -117,8 +140,11 @@ async function uploadToVercelBlob(
   file: File,
   onPercentage: (percentage: number) => void,
   onReplacementSlot: (replacement: PreparedUploadSlot) => void,
+  blobClient: Promise<BlobClientModule>,
   cancel?: AbortSignal,
 ) {
+  const { upload } = await (cancel ? raceWithAbort(blobClient, cancel) : blobClient);
+  if (cancel?.aborted) throw cancelledError();
   const contentType = file.type || "application/octet-stream";
   const multipart = file.size > MULTIPART_THRESHOLD_BYTES;
 
@@ -238,6 +264,10 @@ export async function uploadChatFile(
   { signal, onProgress, pendingImageBytes }: { signal?: AbortSignal; onProgress?: (percentage: number) => void; pendingImageBytes?: number } = {},
 ): Promise<{ ticket: string; path: string }> {
   if (signal?.aborted) throw cancelledError();
+  // アップロード枠の確保（POST /api/uploads）と並行して @vercel/blob/client の読み込みを始める。
+  // 枠の確保が失敗・中止・local モードで終わった場合に未処理の rejection にならないよう受け口だけ置く。
+  const blobClient = loadBlobClient();
+  blobClient.catch(() => undefined);
   const { mode, uploads } = await prepareUploadSlots([file], signal, pendingImageBytes);
   let slot = uploads[0];
   const superseded: string[] = [];
@@ -262,7 +292,7 @@ export async function uploadChatFile(
       await uploadToVercelBlob(slot, file, report, (replacement) => {
         superseded.push(slot.ticket);
         slot = replacement;
-      }, signal);
+      }, blobClient, signal);
     }
     if (signal?.aborted) throw cancelledError();
     settled = true;
