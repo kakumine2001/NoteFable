@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 private enum HubTab: Equatable {
     case chats
@@ -35,6 +36,11 @@ struct ProjectHubView: View {
     @State private var sheet: HubSheet? = nil
     @State private var confirmDelete = false
     @State private var pinBusy = false
+    @State private var fileImporterOpen = false
+    @State private var uploading = false
+    @State private var deletingFileId: String? = nil
+    @State private var savingNotes = false
+    @State private var knowledgeError: String? = nil
 
     var body: some View {
         let untitled = L("sb_untitled")
@@ -100,23 +106,15 @@ struct ProjectHubView: View {
                         .accessibilityLabel(L(project.pinned ? "sb_unpin" : "sb_pin"))
 
                         Menu {
-                            Button { sheet = .edit } label: {
+                            Button {
+                                _ = Task { @MainActor in sheet = .edit }
+                            } label: {
                                 NFMenuLabel(title: L("sb_edit_project"), icon: Lucide.pencil)
                             }
-                            Button {
-                                if detail != nil { sheet = .instructions }
-                            } label: {
-                                NFMenuLabel(title: L("sb_instructions"), icon: Lucide.slidersHorizontal)
-                            }
-                            .disabled(detail == nil)
-                            Button {
-                                if detail != nil { sheet = .knowledge }
-                            } label: {
-                                NFMenuLabel(title: L("sb_project_knowledge"), icon: Lucide.bookOpen)
-                            }
-                            .disabled(detail == nil)
                             Divider()
-                            Button(role: .destructive) { confirmDelete = true } label: {
+                            Button(role: .destructive) {
+                                _ = Task { @MainActor in confirmDelete = true }
+                            } label: {
                                 NFMenuLabel(title: L("delete_project"), icon: Lucide.trash2)
                             }
                         } label: {
@@ -125,6 +123,7 @@ struct ProjectHubView: View {
                                 .background(Sm.surface, in: Circle())
                                 .overlay(Circle().strokeBorder(Sm.border, lineWidth: 1))
                         }
+                        .menuOrder(.fixed)
                         .accessibilityLabel(L("sb_actions_for_project", project.name))
                     }
                 }
@@ -147,50 +146,33 @@ struct ProjectHubView: View {
 
                 // Segmented Tabs
                 VStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        tabPill(title: L("chats"), count: projectSessions.count, active: tab == .chats) {
-                            tab = .chats
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            tabPill(title: L("chats"), count: projectSessions.count, active: tab == .chats) {
+                                tab = .chats
+                            }
+                            tabPill(title: L("sb_knowledge"), count: knowledgeCount, active: tab == .knowledge) {
+                                tab = .knowledge
+                            }
+                            Spacer(minLength: 6)
+                            if tab == .knowledge {
+                                knowledgeAddMenu(kinds: kinds, notesBusy: notesBusy, filesCount: files.count)
+                            }
                         }
-                        tabPill(title: L("sb_knowledge"), count: knowledgeCount, active: tab == .knowledge) {
-                            tab = .knowledge
-                        }
-                        Spacer(minLength: 0)
-                        if tab == .knowledge {
-                            HStack(spacing: 4) {
-                                NewPageMenuAnchor(
-                                    kinds: kinds,
-                                    label: L("ws_new_page"),
-                                    onCreate: { kind in router.createNote(kind: kind, groupId: project.id) },
-                                    onGenerate: { router.openAiGenerate(AiGenerateTarget(groupId: project.id)) },
-                                    onImportPptx: kinds.contains(.slides) ? { router.openPptxImport(PptxImportTarget(groupId: project.id)) } : nil
-                                ) {
-                                    HStack(spacing: 4) {
-                                        LucideIcon(Lucide.filePlus2, size: 14, color: Sm.muted)
-                                        Text(L("ws_new_page"))
-                                            .font(.nf(12.5, weight: 550))
-                                            .foregroundStyle(Sm.muted)
-                                            .lineLimit(1)
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                tabPill(title: L("chats"), count: projectSessions.count, active: tab == .chats) {
+                                    tab = .chats
                                 }
-                                .disabled(notesBusy)
-
-                                if detail != nil {
-                                    Button {
-                                        sheet = .knowledge
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            LucideIcon(Lucide.plus, size: 14, color: Sm.muted)
-                                            Text(L("attach_add"))
-                                                .font(.nf(12.5, weight: 550))
-                                                .foregroundStyle(Sm.muted)
-                                                .lineLimit(1)
-                                        }
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 6)
-                                    }
-                                    .buttonStyle(.pressable(cornerRadius: 8))
+                                tabPill(title: L("sb_knowledge"), count: knowledgeCount, active: tab == .knowledge) {
+                                    tab = .knowledge
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            if tab == .knowledge {
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    knowledgeAddMenu(kinds: kinds, notesBusy: notesBusy, filesCount: files.count)
                                 }
                             }
                         }
@@ -247,6 +229,11 @@ struct ProjectHubView: View {
                         }
                     }
                 } else {
+                    if let knowledgeError {
+                        Text(knowledgeError)
+                            .font(.nf(13))
+                            .foregroundStyle(Sm.danger)
+                    }
                     if loading && detail == nil {
                         Spinner(size: 18)
                             .frame(maxWidth: .infinity)
@@ -254,71 +241,68 @@ struct ProjectHubView: View {
                     } else if detail == nil {
                         EmptyView()
                     } else if files.isEmpty && projectPages.isEmpty && externalNotes.isEmpty {
-                        VStack(spacing: 12) {
-                            Text(L("sb_knowledge_empty_hint"))
-                                .font(.nf(14))
-                                .foregroundStyle(Sm.muted)
-                                .multilineTextAlignment(.center)
-                            HStack(spacing: 8) {
-                                NewPageMenuAnchor(
-                                    kinds: kinds,
-                                    label: L("ws_new_page"),
-                                    onCreate: { kind in router.createNote(kind: kind, groupId: project.id) },
-                                    onGenerate: { router.openAiGenerate(AiGenerateTarget(groupId: project.id)) },
-                                    onImportPptx: kinds.contains(.slides) ? { router.openPptxImport(PptxImportTarget(groupId: project.id)) } : nil
-                                ) {
-                                    HStack(spacing: 6) {
-                                        LucideIcon(Lucide.filePlus2, size: 15, color: Sm.text)
-                                        Text(L("ws_new_page"))
-                                            .font(.nf(14, weight: 600))
-                                            .foregroundStyle(Sm.text)
-                                            .lineLimit(1)
-                                    }
-                                    .padding(.horizontal, 16)
-                                    .frame(minHeight: 38)
-                                    .background(Sm.hover, in: Capsule())
-                                }
-                                .disabled(notesBusy)
-
-                                NotionButton(L("attach_add")) {
-                                    sheet = .knowledge
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
+                        Text(L("sb_knowledge_empty_hint"))
+                            .font(.nf(14))
+                            .foregroundStyle(Sm.muted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .multilineTextAlignment(.center)
+                            .padding(.vertical, 24)
                     } else {
                         VStack(alignment: .leading, spacing: 14) {
                             if !files.isEmpty {
-                                knowledgeSectionHeader(title: L("sb_uploaded_files"), subtitle: nil)
+                                knowledgeSectionHeader(
+                                    title: L("sb_uploaded_files"),
+                                    subtitle: "\(files.count)/\(MAX_PROJECT_FILES)"
+                                )
                                 VStack(spacing: 2) {
                                     ForEach(files) { file in
                                         let sizeText = formatBytesCompact(file.size)
                                         let downloadUrl = "/api/chat-projects/\(ApiUrl.encode(project.id))/files/\(ApiUrl.encode(file.id))?name=\(ApiUrl.encode(file.filename))"
-                                        Button {
-                                            NoteFileDownloader.download(downloadUrl, app: app, anchor: nil)
-                                        } label: {
-                                            HStack(spacing: 10) {
-                                                projectFileKindBadge(file)
-                                                VStack(alignment: .leading, spacing: 1) {
-                                                    Text(file.filename)
-                                                        .font(.nf(15, weight: 500))
-                                                        .foregroundStyle(Sm.ink)
-                                                        .lineLimit(1)
-                                                    Text(file.isImage ? "\(sizeText) · \(L("sb_image_label"))" : sizeText)
-                                                        .font(.nf(12))
-                                                        .foregroundStyle(Sm.muted)
-                                                        .lineLimit(1)
+                                        let deleting = deletingFileId == file.id
+                                        HStack(spacing: 4) {
+                                            Button {
+                                                NoteFileDownloader.download(downloadUrl, app: app, anchor: nil)
+                                            } label: {
+                                                HStack(spacing: 10) {
+                                                    projectFileKindBadge(file)
+                                                    VStack(alignment: .leading, spacing: 1) {
+                                                        Text(file.filename)
+                                                            .font(.nf(15, weight: 500))
+                                                            .foregroundStyle(Sm.ink)
+                                                            .lineLimit(1)
+                                                        Text(file.isImage ? "\(sizeText) · \(L("sb_image_label"))" : sizeText)
+                                                            .font(.nf(12))
+                                                            .foregroundStyle(Sm.muted)
+                                                            .lineLimit(1)
+                                                    }
+                                                    Spacer(minLength: 0)
+                                                    LucideIcon(Lucide.download, size: 14, color: Sm.faint)
                                                 }
-                                                Spacer(minLength: 0)
-                                                LucideIcon(Lucide.download, size: 14, color: Sm.faint)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 10)
+                                                .contentShape(Rectangle())
                                             }
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 10)
-                                            .contentShape(Rectangle())
+                                            .buttonStyle(.pressable(cornerRadius: 11))
+                                            .disabled(deletingFileId != nil)
+                                            .accessibilityLabel(L("sb_download_name", file.filename))
+
+                                            Button {
+                                                removeFile(file.id)
+                                            } label: {
+                                                Group {
+                                                    if deleting {
+                                                        Spinner(size: 14)
+                                                    } else {
+                                                        LucideIcon(Lucide.trash2, size: 15, color: detailVerified ? Sm.faint : Sm.faint.opacity(0.45))
+                                                    }
+                                                }
+                                                .frame(width: 34, height: 34)
+                                                .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.pressable(cornerRadius: 9))
+                                            .disabled(!detailVerified || deletingFileId != nil)
+                                            .accessibilityLabel(L("sb_remove_title", file.filename))
                                         }
-                                        .buttonStyle(.pressable(cornerRadius: 11))
-                                        .accessibilityLabel(L("sb_download_name", file.filename))
                                     }
                                 }
                             }
@@ -327,10 +311,12 @@ struct ProjectHubView: View {
                                 knowledgeSectionHeader(title: L("sb_pages_in_project"), subtitle: L("sb_included_automatically"))
                                 VStack(spacing: 2) {
                                     ForEach(projectPages) { page in
+                                        let alwaysIncluded = linkedIds.contains(page.id)
                                         hubKnowledgePageRow(
                                             page,
                                             untitled: untitled,
-                                            alwaysIncluded: linkedIds.contains(page.id)
+                                            showAlwaysIncludedPill: alwaysIncluded,
+                                            onRemove: alwaysIncluded ? { removeLinkedNote(page.id) } : nil
                                         )
                                     }
                                 }
@@ -343,7 +329,8 @@ struct ProjectHubView: View {
                                         hubKnowledgePageRow(
                                             note,
                                             untitled: untitled,
-                                            alwaysIncluded: true
+                                            showAlwaysIncludedPill: false,
+                                            onRemove: { removeLinkedNote(note.id) }
                                         )
                                     }
                                 }
@@ -368,6 +355,11 @@ struct ProjectHubView: View {
                 tab = .chats
                 sheet = nil
                 confirmDelete = false
+                fileImporterOpen = false
+                uploading = false
+                deletingFileId = nil
+                savingNotes = false
+                knowledgeError = nil
                 loading = cached == nil
                 loadError = nil
             } else if detail == nil {
@@ -443,8 +435,7 @@ struct ProjectHubView: View {
                             let updated = transform(detail ?? current)
                             detail = updated
                             app.sidebar.cacheProjectDetail(updated)
-                        },
-                        onOpenNote: { id in router.openNote(id) }
+                        }
                     )
                 }
             case .edit:
@@ -489,61 +480,257 @@ struct ProjectHubView: View {
         } message: {
             Text(L("sb_project_delete_body", project.name))
         }
+        .background {
+            Color.clear.fileImporter(
+                isPresented: $fileImporterOpen,
+                allowedContentTypes: projectKnowledgeAllowedTypes,
+                allowsMultipleSelection: false
+            ) { result in
+                handlePickedFile(result)
+            }
+        }
+    }
+
+    private func knowledgeAddMenu(kinds: [PageKind], notesBusy: Bool, filesCount: Int) -> some View {
+        let showImportPptx = kinds.contains(.slides)
+        let filesFull = filesCount >= MAX_PROJECT_FILES
+        return Menu {
+            ForEach(kinds, id: \.self) { kind in
+                Button {
+                    _ = Task { @MainActor in router.createNote(kind: kind, groupId: project.id) }
+                } label: {
+                    NFMenuLabel(title: L(kinds.count > 1 ? pageKindLabel(kind) : pageKindNewLabel(kind)), icon: pageKindIcon(kind))
+                }
+                .disabled(notesBusy)
+            }
+            Divider()
+            Button {
+                _ = Task { @MainActor in router.openAiGenerate(AiGenerateTarget(groupId: project.id)) }
+            } label: {
+                NFMascotMenuLabel(title: L("slides_generate_with_ai"), icon: app.appIcon.icon)
+            }
+            .disabled(notesBusy)
+            if showImportPptx {
+                Button {
+                    _ = Task { @MainActor in router.openPptxImport(PptxImportTarget(groupId: project.id)) }
+                } label: {
+                    NFMenuLabel(title: L("slides_import_pptx"), icon: Lucide.upload)
+                }
+                .disabled(notesBusy)
+            }
+            if detail != nil {
+                Divider()
+                Button {
+                    if detailVerified {
+                        _ = Task { @MainActor in fileImporterOpen = true }
+                    }
+                } label: {
+                    NFMenuLabel(title: L("sb_upload_file"), icon: Lucide.paperclip)
+                }
+                .disabled(!detailVerified || uploading || filesFull)
+                Button {
+                    _ = Task { @MainActor in sheet = .knowledge }
+                } label: {
+                    NFMenuLabel(title: L("sb_add_from_workspace"), icon: Lucide.link)
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if uploading {
+                    Spinner(size: 13)
+                } else {
+                    LucideIcon(Lucide.plus, size: 14, strokeWidth: 2.1, color: Sm.ink)
+                }
+                Text(L(uploading ? "sb_uploading" : "attach_add"))
+                    .font(.nf(13, weight: 600))
+                    .foregroundStyle(Sm.ink)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Sm.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(Sm.border, lineWidth: 1))
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .menuOrder(.fixed)
+        .disabled(uploading)
+        .accessibilityLabel(L(uploading ? "sb_uploading" : "attach_add"))
+    }
+
+    private func handlePickedFile(_ result: Result<[URL], Error>) {
+        guard detailVerified, case .success(let urls) = result, let url = urls.first else { return }
+        let targetProjectId = project.id
+        if (detail?.files.count ?? 0) >= MAX_PROJECT_FILES {
+            knowledgeError = L("sb_project_files_limit", MAX_PROJECT_FILES)
+            return
+        }
+        uploading = true
+        knowledgeError = nil
+        Task {
+            let loaded: (name: String, mime: String, data: Data)? = await Task.detached(priority: .userInitiated) {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                return (url.lastPathComponent, mime, data)
+            }.value
+            guard project.id == targetProjectId else { return }
+            guard let loaded else {
+                uploading = false
+                knowledgeError = L("sb_err_upload_project_file")
+                return
+            }
+            if loaded.data.count > MAX_PROJECT_FILE_BYTES {
+                uploading = false
+                knowledgeError = L("sb_file_too_large")
+                return
+            }
+            let uploaded = await app.sidebar.uploadProjectFile(
+                projectId: targetProjectId,
+                filename: loaded.name,
+                mimeType: loaded.mime,
+                data: loaded.data
+            )
+            guard project.id == targetProjectId else { return }
+            uploading = false
+            if let file = uploaded.file {
+                if var current = detail {
+                    current.files = current.files.filter { $0.id != file.id } + [file]
+                    detail = current
+                    app.sidebar.cacheProjectDetail(current)
+                }
+            } else if let err = uploaded.error {
+                knowledgeError = sidebarErrorText(err, app.systemText)
+            }
+        }
+    }
+
+    private func removeFile(_ fileId: String) {
+        guard detailVerified, deletingFileId == nil else { return }
+        let targetProjectId = project.id
+        deletingFileId = fileId
+        knowledgeError = nil
+        Task {
+            let err = await app.sidebar.deleteProjectFile(projectId: targetProjectId, fileId: fileId)
+            guard project.id == targetProjectId else { return }
+            deletingFileId = nil
+            if let err {
+                knowledgeError = sidebarErrorText(err, app.systemText)
+            } else if var current = detail {
+                current.files = current.files.filter { $0.id != fileId }
+                detail = current
+                app.sidebar.cacheProjectDetail(current)
+            }
+        }
+    }
+
+    private func removeLinkedNote(_ noteId: String) {
+        guard detailVerified, !savingNotes, let current = detail else { return }
+        let targetProjectId = project.id
+        let nextNotes = current.notes.filter { $0.id != noteId }
+        savingNotes = true
+        knowledgeError = nil
+        Task {
+            let err = await app.sidebar.saveProjectSettings(
+                targetProjectId,
+                ProjectSettingsChanges(instructions: nil, noteIds: nextNotes.map(\.id))
+            )
+            guard project.id == targetProjectId else { return }
+            savingNotes = false
+            if let err {
+                knowledgeError = sidebarErrorText(err, app.systemText)
+            } else if var latest = detail {
+                latest.notes = nextNotes
+                detail = latest
+                app.sidebar.cacheProjectDetail(latest)
+            }
+        }
     }
 
     private func knowledgeSectionHeader(title: String, subtitle: String?) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Text(title)
                 .font(.nf(12.5, weight: 620))
                 .foregroundStyle(Sm.muted)
                 .lineLimit(1)
+            Spacer(minLength: 4)
             if let subtitle, !subtitle.isEmpty {
-                Text("· \(subtitle)")
-                    .font(.nf(12))
+                Text(subtitle)
+                    .font(.nf(12).monospacedDigit())
                     .foregroundStyle(Sm.faint)
                     .lineLimit(1)
             }
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 4)
         .padding(.top, 2)
     }
 
-    private func hubKnowledgePageRow(_ page: ChatProjectNote, untitled: String, alwaysIncluded: Bool) -> some View {
+    private func hubKnowledgePageRow(
+        _ page: ChatProjectNote,
+        untitled: String,
+        showAlwaysIncludedPill: Bool,
+        onRemove: (() -> Void)?
+    ) -> some View {
         let kindLabel = L(pageKindLabel(page.kind))
         let ago = formatShortRelativeTime(page.updatedAt)
-        return Button {
-            router.openNote(page.id, title: page.title, icon: page.icon, kind: page.kind)
-        } label: {
-            HStack(spacing: 10) {
-                projectPageKindBadge(page.kind, icon: page.icon)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(page.title.isEmpty ? untitled : page.title)
-                        .font(.nf(15, weight: 500))
-                        .foregroundStyle(Sm.ink)
-                        .lineLimit(1)
-                    Text(ago.isEmpty ? kindLabel : "\(kindLabel) · \(ago)")
-                        .font(.nf(12))
-                        .foregroundStyle(Sm.muted)
-                        .lineLimit(1)
+        let titleText = page.title.isEmpty ? untitled : page.title
+        return HStack(spacing: 4) {
+            Button {
+                router.openNote(page.id, title: page.title, icon: page.icon, kind: page.kind)
+            } label: {
+                HStack(spacing: 10) {
+                    projectPageKindBadge(page.kind, icon: page.icon)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(titleText)
+                            .font(.nf(15, weight: 500))
+                            .foregroundStyle(Sm.ink)
+                            .lineLimit(1)
+                        Text(ago.isEmpty ? kindLabel : "\(kindLabel) · \(ago)")
+                            .font(.nf(12))
+                            .foregroundStyle(Sm.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
                 }
-                Spacer(minLength: 8)
-                if alwaysIncluded {
-                    Text(L("sb_always_included"))
-                        .font(.nf(11, weight: 550))
-                        .foregroundStyle(Sm.blue)
-                        .lineLimit(1)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Sm.accentSoft, in: Capsule())
-                        .layoutPriority(1)
-                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
+            .buttonStyle(.pressable(cornerRadius: 11))
+
+            if showAlwaysIncludedPill, let onRemove {
+                let alwaysLabel = L("sb_always_included")
+                Button(action: onRemove) {
+                    HStack(spacing: 4) {
+                        Text(alwaysLabel)
+                            .font(.nf(11, weight: 550))
+                            .lineLimit(1)
+                        LucideIcon(Lucide.x, size: 10.5, strokeWidth: 2.4, color: Sm.blue)
+                    }
+                    .foregroundStyle(Sm.blue)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Sm.accentSoft, in: Capsule())
+                    .opacity((detailVerified && !savingNotes) ? 1 : 0.5)
+                    .padding(.vertical, 7)
+                    .contentShape(Rectangle())
+                    .layoutPriority(1)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .disabled(!detailVerified || savingNotes)
+                .accessibilityLabel(L("sb_remove_title", alwaysLabel))
+            } else if let onRemove {
+                Button(action: onRemove) {
+                    LucideIcon(Lucide.x, size: 14, color: (detailVerified && !savingNotes) ? Sm.faint : Sm.faint.opacity(0.45))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable(cornerRadius: 9))
+                .disabled(!detailVerified || savingNotes)
+                .accessibilityLabel(L("sb_remove_title", titleText))
+            }
         }
-        .buttonStyle(.pressable(cornerRadius: 11))
     }
 
     private func instructionsCard(preview: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -582,13 +769,16 @@ struct ProjectHubView: View {
                 Text(title)
                     .font(.nf(14, weight: 600))
                     .foregroundStyle(active ? Sm.ink : Sm.muted)
+                    .lineLimit(1)
                 Text(String(count))
                     .font(.nf(12, weight: 500))
                     .foregroundStyle(active ? Sm.ink.opacity(0.72) : Sm.faint)
+                    .lineLimit(1)
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 7)
             .background(active ? Sm.activeRow : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])

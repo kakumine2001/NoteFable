@@ -1,29 +1,33 @@
 "use client";
 
 import {
-  BookOpen,
   ChevronRight,
   Download,
-  FilePlus2,
   Image as ImageIcon,
+  Link,
   LoaderCircle,
   MessageSquareText,
   MoreHorizontal,
+  Paperclip,
   Pencil,
   Pin,
   PinOff,
   Plus,
   SlidersHorizontal,
   Trash2,
+  Upload,
+  X,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AnswerMenu } from "@/components/answer-actions";
+import { AppIcon } from "@/components/app-icon";
 import { useI18n, useT } from "@/components/i18n-provider";
-import { NewPageButton } from "@/components/new-page-button";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { projectFileTag, ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
+import { MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, PROJECT_FILE_ACCEPT } from "@/lib/chat-project-meta";
 import { formatUploadSize } from "@/lib/client-files";
 import {
   getCachedProjectDetail,
@@ -34,13 +38,20 @@ import {
   type ProjectsChangedDetail,
 } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
-import { creatablePageKinds } from "@/lib/page-kinds";
+import { isDataSaverConnection, isTouchPrimaryDevice, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
+import { creatablePageKinds, PAGE_KIND_LABELS, PAGE_KIND_NEW_LABELS, type PageKind } from "@/lib/page-kinds";
+import { preloadPageEditor } from "@/lib/preload-editor";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { projectDetailKnowledge, projectKnowledgeCount } from "@/lib/session-organization-sync";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import type { NewPageRequest } from "@/lib/workspace-sections";
-import { MAX_PROJECT_INSTRUCTIONS, type ChatProjectDetail, type ChatProjectSummary, type Session } from "@/types/chat";
+import { MAX_PROJECT_INSTRUCTIONS, type ChatProjectDetail, type ChatProjectFileSummary, type ChatProjectSummary, type Session } from "@/types/chat";
 import "@/components/project-hub.css";
+
+async function readJson(response: Response): Promise<Record<string, unknown>> {
+  const data: unknown = await response.json().catch(() => null);
+  return data && typeof data === "object" ? data as Record<string, unknown> : {};
+}
 
 function relativeTime(iso: string | undefined, localeTag: string) {
   if (!iso) return "";
@@ -224,6 +235,7 @@ export function ProjectHub({
   onOpenOverview: () => void;
 }) {
   const { t, tag } = useI18n();
+  const addMenuId = useId();
   const [loadedDetail, setLoadedDetail] = useState<ChatProjectDetail | null>(() => getCachedProjectDetail(project.id));
   const [verifiedProjectId, setVerifiedProjectId] = useState<string | null>(null);
   const [loadFailure, setLoadFailure] = useState<{ projectId: string; message: string } | null>(null);
@@ -231,17 +243,39 @@ export function ProjectHub({
   const [tab, setTab] = useState<"chats" | "knowledge">("chats");
   const [sheet, setSheet] = useState<null | "instructions" | "knowledge" | "edit" | "delete">(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [addMenu, setAddMenu] = useState<{ projectId: string; anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [uploadingProjectId, setUploadingProjectId] = useState<string | null>(null);
+  const [deletingFile, setDeletingFile] = useState<{ projectId: string; fileId: string } | null>(null);
+  const [savingNotesProjectId, setSavingNotesProjectId] = useState<string | null>(null);
+  const [knowledgeError, setKnowledgeError] = useState<{ projectId: string; message: string } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const projectIdRef = useRef(project.id);
   const loadedDetailRef = useRef<ChatProjectDetail | null>(loadedDetail);
   const verifiedProjectIdRef = useRef<string | null>(verifiedProjectId);
   const detailMutationSeqRef = useRef(0);
   useEffect(() => {
+    projectIdRef.current = project.id;
     loadedDetailRef.current = loadedDetail;
     verifiedProjectIdRef.current = verifiedProjectId;
-  }, [loadedDetail, verifiedProjectId]);
+  }, [project.id, loadedDetail, verifiedProjectId]);
   const kinds = creatablePageKinds();
+  const kindsKey = kinds.join(",");
+  const activeAddMenu = addMenu?.projectId === project.id ? addMenu : null;
+  const uploading = uploadingProjectId === project.id;
+  const deletingFileId = deletingFile?.projectId === project.id ? deletingFile.fileId : null;
+  const savingNotes = savingNotesProjectId === project.id;
+  const closeAddMenu = useCallback(() => setAddMenu(null), []);
+  useEffect(() => {
+    if (!activeAddMenu || !onCreatePage || !isTouchPrimaryDevice()) return;
+    const targets = kindsKey ? kindsKey.split(",") as PageKind[] : [];
+    return scheduleStaggeredIdleTasks(
+      targets.map((kind) => () => preloadPageEditor(kind)),
+      { delayMs: 150, staggerMs: 1000, timeoutMs: 3000, fallbackDelayMs: 600 },
+    );
+  }, [activeAddMenu, onCreatePage, kindsKey]);
 
   const loadError = loadFailure?.projectId === project.id ? loadFailure.message : "";
   const detail = loadError ? null : (loadedDetail?.id === project.id ? loadedDetail : getCachedProjectDetail(project.id));
@@ -333,6 +367,105 @@ export function ProjectHub({
   const knowledgeCount = knowledge ? knowledge.knowledgeCount : projectKnowledgeCount(project);
   const hasAnyKnowledge = files.length > 0 || inProjectPages.length > 0 || externalLinkedPages.length > 0;
   const instructionsText = detail?.instructions ?? null;
+  const filesFull = files.length >= MAX_PROJECT_FILES;
+  const activeKnowledgeError = knowledgeError?.projectId === project.id ? knowledgeError.message : "";
+  const pageKindLabels = kinds.length > 1 ? PAGE_KIND_LABELS : PAGE_KIND_NEW_LABELS;
+  const showImportPptx = Boolean(onImportPptx && kinds.includes("slides"));
+  const canAddKnowledge = Boolean(onCreatePage || detail);
+
+  async function handleFileUpload(fileList: FileList | null) {
+    if (!detailVerified) return;
+    const file = fileList?.[0];
+    if (!file) return;
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    const targetProjectId = project.id;
+    if (file.size > MAX_PROJECT_FILE_BYTES) {
+      setKnowledgeError({ projectId: targetProjectId, message: msg("Files must be 4 MB or smaller.") });
+      return;
+    }
+    if (filesFull) {
+      setKnowledgeError({ projectId: targetProjectId, message: t("Projects can have at most {max} files.", { max: MAX_PROJECT_FILES }) });
+      return;
+    }
+    const epoch = getDialogCacheEpoch();
+    setUploadingProjectId(targetProjectId);
+    setKnowledgeError(null);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch(`/api/chat-projects/${targetProjectId}/files`, { method: "POST", body: form });
+      const data = await readJson(res);
+      if (projectIdRef.current !== targetProjectId) return;
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not upload the file. Please try again."));
+      const created = data.file as ChatProjectFileSummary;
+      updateDetail((prev) => ({ ...prev, files: [...(prev.files ?? []).filter((item) => item.id !== created.id), created] }), epoch);
+      if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
+    } catch (reason) {
+      if (projectIdRef.current === targetProjectId) {
+        setKnowledgeError({
+          projectId: targetProjectId,
+          message: reason instanceof Error && reason.message ? reason.message : msg("Could not upload the file. Please try again."),
+        });
+      }
+    } finally {
+      setUploadingProjectId((cur) => (cur === targetProjectId ? null : cur));
+    }
+  }
+
+  async function handleRemoveFile(fileId: string) {
+    if (!detailVerified || deletingFileId) return;
+    const targetProjectId = project.id;
+    const epoch = getDialogCacheEpoch();
+    setDeletingFile({ projectId: targetProjectId, fileId });
+    setKnowledgeError(null);
+    try {
+      const res = await fetch(`/api/chat-projects/${targetProjectId}/files/${fileId}`, { method: "DELETE" });
+      const data = await readJson(res);
+      if (projectIdRef.current !== targetProjectId) return;
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not remove the file."));
+      updateDetail((prev) => ({ ...prev, files: (prev.files ?? []).filter((item) => item.id !== fileId) }), epoch);
+      if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
+    } catch (reason) {
+      if (projectIdRef.current === targetProjectId) {
+        setKnowledgeError({
+          projectId: targetProjectId,
+          message: reason instanceof Error && reason.message ? reason.message : msg("Could not remove the file."),
+        });
+      }
+    } finally {
+      setDeletingFile((cur) => (cur?.projectId === targetProjectId && cur.fileId === fileId ? null : cur));
+    }
+  }
+
+  async function handleRemoveLinkedNote(noteId: string) {
+    if (!detail || !detailVerified || savingNotes) return;
+    const targetProjectId = project.id;
+    const nextNotes = detail.notes.filter((item) => item.id !== noteId);
+    const epoch = getDialogCacheEpoch();
+    setSavingNotesProjectId(targetProjectId);
+    setKnowledgeError(null);
+    try {
+      const res = await fetch(`/api/chat-projects/${targetProjectId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ noteIds: nextNotes.map((n) => n.id) }),
+      });
+      const data = await readJson(res);
+      if (projectIdRef.current !== targetProjectId) return;
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project settings. Please try again."));
+      updateDetail((prev) => ({ ...prev, notes: nextNotes }), epoch);
+      if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
+    } catch (reason) {
+      if (projectIdRef.current === targetProjectId) {
+        setKnowledgeError({
+          projectId: targetProjectId,
+          message: reason instanceof Error && reason.message ? reason.message : msg("Could not save the project settings. Please try again."),
+        });
+      }
+    } finally {
+      setSavingNotesProjectId((cur) => (cur === targetProjectId ? null : cur));
+    }
+  }
 
   async function togglePin() {
     if (pinBusy) return;
@@ -401,12 +534,6 @@ export function ProjectHub({
                 <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { setMenuOpen(false); setSheet("edit"); }}>
                   <Pencil size={15} />{t("Edit project")}
                 </button>
-                <button type="button" role="menuitem" className="chat-menu-item" disabled={!detail} onClick={() => { if (detail) { setMenuOpen(false); setSheet("instructions"); } }}>
-                  <SlidersHorizontal size={15} />{t("Instructions")}
-                </button>
-                <button type="button" role="menuitem" className="chat-menu-item" disabled={!detail} onClick={() => { if (detail) { setMenuOpen(false); setSheet("knowledge"); } }}>
-                  <BookOpen size={15} />{t("Project knowledge")}
-                </button>
                 <hr className="chat-menu-divider" />
                 <button type="button" role="menuitem" className="chat-menu-item is-danger" onClick={() => { setMenuOpen(false); setSheet("delete"); }}>
                   <Trash2 size={15} />{t("Delete project")}
@@ -455,31 +582,113 @@ export function ProjectHub({
           <span>{t("Knowledge")}</span>
           <span className="project-hub-tab-count">{knowledgeCount}</span>
         </button>
-        {tab === "knowledge" && (
+        {tab === "knowledge" && canAddKnowledge && (
           <div className="project-hub-tab-actions">
-            {onCreatePage && (
-              <NewPageButton
-                kinds={kinds}
-                busy={false}
-                onCreate={(kind) => onCreatePage({ kind, groupId: project.id })}
-                onGenerate={onGeneratePage ? () => onGeneratePage({ groupId: project.id }) : undefined}
-                onImportPptx={onImportPptx ? () => onImportPptx({ groupId: project.id }) : undefined}
-                className="project-hub-tab-add"
-                menuLabel={t("New page in {name}", { name: project.name })}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={PROJECT_FILE_ACCEPT}
+              className="hidden"
+              onChange={(event) => void handleFileUpload(event.target.files)}
+            />
+            <button
+              type="button"
+              className="project-hub-tab-add"
+              disabled={uploading}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(activeAddMenu)}
+              aria-controls={activeAddMenu ? addMenuId : undefined}
+              onClick={(event) => {
+                setAddMenu({ projectId: project.id, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false });
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                event.preventDefault();
+                setAddMenu({ projectId: project.id, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
+              }}
+            >
+              {uploading ? <LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> : <Plus size={14} strokeWidth={2.1} aria-hidden="true" />}
+              <span>{uploading ? t("Uploading…") : t("Add")}</span>
+            </button>
+            {activeAddMenu && (
+              <AnswerMenu
+                id={addMenuId}
+                label={t("Add")}
+                className="new-page-menu"
+                anchor={activeAddMenu.anchor}
+                trigger={activeAddMenu.trigger}
+                focusLast={activeAddMenu.focusLast}
+                onClose={closeAddMenu}
               >
-                <FilePlus2 size={14} aria-hidden="true" />
-                <span>{t("New page")}</span>
-              </NewPageButton>
-            )}
-            {detail && (
-              <button
-                type="button"
-                className="project-hub-tab-add"
-                onClick={() => setSheet("knowledge")}
-              >
-                <Plus size={14} aria-hidden="true" />
-                <span>{t("Add")}</span>
-              </button>
+                {onCreatePage && kinds.map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    role="menuitem"
+                    className="chat-menu-item"
+                    onPointerEnter={(event) => { if (event.pointerType !== "touch" && !isDataSaverConnection()) preloadPageEditor(kind); }}
+                    onFocus={() => { if (!isDataSaverConnection() && !isTouchPrimaryDevice()) preloadPageEditor(kind); }}
+                    onClick={() => { closeAddMenu(); onCreatePage({ kind, groupId: project.id }); }}
+                  >
+                    <PageKindIcon kind={kind} size={16} aria-hidden="true" />
+                    {t(pageKindLabels[kind])}
+                  </button>
+                ))}
+                {onCreatePage && (onGeneratePage || showImportPptx) && (
+                  <>
+                    <hr className="chat-menu-divider" />
+                    {onGeneratePage && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="chat-menu-item"
+                        aria-haspopup="dialog"
+                        onClick={() => { closeAddMenu(); onGeneratePage({ groupId: project.id }); }}
+                      >
+                        <AppIcon size={16} />
+                        {t("Generate with AI")}
+                      </button>
+                    )}
+                    {showImportPptx && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="chat-menu-item"
+                        aria-haspopup="dialog"
+                        onClick={() => { closeAddMenu(); onImportPptx!({ groupId: project.id }); }}
+                      >
+                        <Upload size={16} aria-hidden="true" />
+                        {t("Import PowerPoint")}
+                      </button>
+                    )}
+                  </>
+                )}
+                {onCreatePage && detail && <hr className="chat-menu-divider" />}
+                {detail && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chat-menu-item"
+                      disabled={!detailVerified || uploading || filesFull}
+                      onClick={() => { closeAddMenu(); fileInputRef.current?.click(); }}
+                    >
+                      <Paperclip size={16} aria-hidden="true" />
+                      {t("Upload file")}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chat-menu-item"
+                      aria-haspopup="dialog"
+                      onClick={() => { closeAddMenu(); setSheet("knowledge"); }}
+                    >
+                      <Link size={16} aria-hidden="true" />
+                      {t("Add from Workspace")}
+                    </button>
+                  </>
+                )}
+              </AnswerMenu>
             )}
           </div>
         )}
@@ -512,128 +721,146 @@ export function ProjectHub({
         <div className="project-hub-empty">
           <LoaderCircle size={16} className="inline animate-spin" />
         </div>
-      ) : !detail ? null : hasAnyKnowledge ? (
-        <div className="project-hub-knowledge-sections">
-          {files.length > 0 && (
-            <section>
-              <div className="project-hub-section-head">
-                <h3 className="project-hub-section-title">{t("Uploaded files")}</h3>
-              </div>
-              <ul className="project-hub-list">
-                {files.map((file) => {
-                  const fileTagInfo = projectFileTag(file);
-                  return (
-                    <li key={`file-${file.id}`}>
-                      <a
-                        href={`/api/chat-projects/${project.id}/files/${file.id}`}
-                        download={file.isImage ? undefined : file.filename}
-                        target={file.isImage ? "_blank" : undefined}
-                        rel="noopener noreferrer"
-                        className="project-hub-item"
-                        aria-label={t("Download {name}", { name: file.filename })}
-                      >
-                        <span className={`project-source-tag is-${fileTagInfo.kind}`}>
-                          {fileTagInfo.kind === "image" ? <ImageIcon size={14} /> : fileTagInfo.label}
-                        </span>
-                        <span className="min-w-0 flex-1 text-start">
-                          <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{file.filename}</span>
-                          <span className="block truncate text-xs text-[var(--notion-muted)]">
-                            {formatUploadSize(file.size)}{file.isImage ? ` · ${t("Image")}` : ""}
-                          </span>
-                        </span>
-                        <Download size={14} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
+      ) : !detail ? null : (
+        <>
+          {activeKnowledgeError && <p role="alert" className="mb-3 text-sm text-[#b91c1c]">{localizeSystemText(activeKnowledgeError, t)}</p>}
+          {hasAnyKnowledge ? (
+            <div className="project-hub-knowledge-sections">
+              {files.length > 0 && (
+                <section>
+                  <div className="project-hub-section-head">
+                    <h3 className="project-hub-section-title">{t("Uploaded files")}</h3>
+                    <span className="project-hub-section-note tabular-nums">{files.length}/{MAX_PROJECT_FILES}</span>
+                  </div>
+                  <ul className="project-hub-list">
+                    {files.map((file) => {
+                      const fileTagInfo = projectFileTag(file);
+                      return (
+                        <li key={`file-${file.id}`} className="project-hub-row">
+                          <a
+                            href={`/api/chat-projects/${project.id}/files/${file.id}`}
+                            download={file.isImage ? undefined : file.filename}
+                            target={file.isImage ? "_blank" : undefined}
+                            rel="noopener noreferrer"
+                            className="project-hub-row-main"
+                            aria-label={t("Download {name}", { name: file.filename })}
+                          >
+                            <span className={`project-source-tag is-${fileTagInfo.kind}`}>
+                              {fileTagInfo.kind === "image" ? <ImageIcon size={14} /> : fileTagInfo.label}
+                            </span>
+                            <span className="min-w-0 flex-1 text-start">
+                              <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{file.filename}</span>
+                              <span className="block truncate text-xs text-[var(--notion-muted)]">
+                                {formatUploadSize(file.size)}{file.isImage ? ` · ${t("Image")}` : ""}
+                              </span>
+                            </span>
+                            <Download size={14} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
+                          </a>
+                          <button
+                            type="button"
+                            className="project-hub-row-action is-danger"
+                            disabled={!detailVerified || deletingFileId !== null}
+                            aria-label={t("Remove {title}", { title: file.filename })}
+                            title={t("Remove {title}", { title: file.filename })}
+                            onClick={() => void handleRemoveFile(file.id)}
+                          >
+                            {deletingFileId === file.id ? <LoaderCircle size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+              {inProjectPages.length > 0 && (
+                <section>
+                  <div className="project-hub-section-head">
+                    <h3 className="project-hub-section-title">{t("Pages in this project")}</h3>
+                    <span className="project-hub-section-note">{t("Included automatically")}</span>
+                  </div>
+                  <ul className="project-hub-list">
+                    {inProjectPages.map((page) => {
+                      const kindLabel = page.kind === "whiteboard" ? t("Whiteboard") : page.kind === "slides" ? t("Slides") : t("Note");
+                      const alwaysIncluded = linkedPageIds.has(page.id);
+                      const pageTitle = page.title || t("Untitled");
+                      return (
+                        <li key={`page-${page.id}`} className="project-hub-row">
+                          <button type="button" className="project-hub-row-main" onClick={() => onOpenNote(page.id)}>
+                            <span className={`project-source-tag is-page-${page.kind ?? "note"}`}>
+                              <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
+                            </span>
+                            <span className="min-w-0 flex-1 text-start">
+                              <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{pageTitle}</span>
+                              <span className="block truncate text-xs text-[var(--notion-muted)]">
+                                {relativeTime(page.updatedAt, tag) ? `${kindLabel} · ${relativeTime(page.updatedAt, tag)}` : kindLabel}
+                              </span>
+                            </span>
+                          </button>
+                          {alwaysIncluded && (
+                            <button
+                              type="button"
+                              className="project-knowledge-pill is-priority is-removable"
+                              disabled={!detailVerified || savingNotes}
+                              aria-label={t("Remove {title}", { title: t("Always included") })}
+                              title={t("Remove {title}", { title: t("Always included") })}
+                              onClick={() => void handleRemoveLinkedNote(page.id)}
+                            >
+                              <span>{t("Always included")}</span>
+                              <X size={11} strokeWidth={2.4} aria-hidden="true" />
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+              {externalLinkedPages.length > 0 && (
+                <section>
+                  <div className="project-hub-section-head">
+                    <h3 className="project-hub-section-title">{t("Linked from Workspace")}</h3>
+                    <span className="project-hub-section-note">{t("Always included")}</span>
+                  </div>
+                  <ul className="project-hub-list">
+                    {externalLinkedPages.map((note) => {
+                      const kindLabel = note.kind === "whiteboard" ? t("Whiteboard") : note.kind === "slides" ? t("Slides") : t("Note");
+                      const noteTitle = note.title || t("Untitled");
+                      return (
+                        <li key={`linked-${note.id}`} className="project-hub-row">
+                          <button type="button" className="project-hub-row-main" onClick={() => onOpenNote(note.id)}>
+                            <span className={`project-source-tag is-page-${note.kind ?? "note"}`}>
+                              <NoteIcon icon={note.icon} fallback={<PageKindIcon kind={note.kind} size={14} />} />
+                            </span>
+                            <span className="min-w-0 flex-1 text-start">
+                              <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{noteTitle}</span>
+                              <span className="block truncate text-xs text-[var(--notion-muted)]">
+                                {relativeTime(note.updatedAt, tag) ? `${kindLabel} · ${relativeTime(note.updatedAt, tag)}` : kindLabel}
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="project-hub-row-action is-danger"
+                            disabled={!detailVerified || savingNotes}
+                            aria-label={t("Remove {title}", { title: noteTitle })}
+                            title={t("Remove {title}", { title: noteTitle })}
+                            onClick={() => void handleRemoveLinkedNote(note.id)}
+                          >
+                            <X size={14} />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+            </div>
+          ) : (
+            <div className="project-hub-empty">
+              <p>{t("Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.")}</p>
+            </div>
           )}
-          {inProjectPages.length > 0 && (
-            <section>
-              <div className="project-hub-section-head">
-                <h3 className="project-hub-section-title">{t("Pages in this project")}</h3>
-                <span className="project-hub-section-note">{t("Included automatically")}</span>
-              </div>
-              <ul className="project-hub-list">
-                {inProjectPages.map((page) => {
-                  const kindLabel = page.kind === "whiteboard" ? t("Whiteboard") : page.kind === "slides" ? t("Slides") : t("Note");
-                  const alwaysIncluded = linkedPageIds.has(page.id);
-                  return (
-                    <li key={`page-${page.id}`}>
-                      <button type="button" className="project-hub-item" onClick={() => onOpenNote(page.id)}>
-                        <span className={`project-source-tag is-page-${page.kind ?? "note"}`}>
-                          <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
-                        </span>
-                        <span className="min-w-0 flex-1 text-start">
-                          <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{page.title || t("Untitled")}</span>
-                          <span className="block truncate text-xs text-[var(--notion-muted)]">
-                            {relativeTime(page.updatedAt, tag) ? `${kindLabel} · ${relativeTime(page.updatedAt, tag)}` : kindLabel}
-                          </span>
-                        </span>
-                        {alwaysIncluded && (
-                          <span className="project-knowledge-pill is-priority">{t("Always included")}</span>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-          {externalLinkedPages.length > 0 && (
-            <section>
-              <div className="project-hub-section-head">
-                <h3 className="project-hub-section-title">{t("Linked from Workspace")}</h3>
-                <span className="project-hub-section-note">{t("Always included")}</span>
-              </div>
-              <ul className="project-hub-list">
-                {externalLinkedPages.map((note) => {
-                  const kindLabel = note.kind === "whiteboard" ? t("Whiteboard") : note.kind === "slides" ? t("Slides") : t("Note");
-                  return (
-                    <li key={`linked-${note.id}`}>
-                      <button type="button" className="project-hub-item" onClick={() => onOpenNote(note.id)}>
-                        <span className={`project-source-tag is-page-${note.kind ?? "note"}`}>
-                          <NoteIcon icon={note.icon} fallback={<PageKindIcon kind={note.kind} size={14} />} />
-                        </span>
-                        <span className="min-w-0 flex-1 text-start">
-                          <span className="block truncate text-[15px] font-medium text-[var(--nf-ink)]">{note.title || t("Untitled")}</span>
-                          <span className="block truncate text-xs text-[var(--notion-muted)]">
-                            {relativeTime(note.updatedAt, tag) ? `${kindLabel} · ${relativeTime(note.updatedAt, tag)}` : kindLabel}
-                          </span>
-                        </span>
-                        <span className="project-knowledge-pill is-priority">{t("Always included")}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-        </div>
-      ) : (
-        <div className="project-hub-empty">
-          <p>{t("Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.")}</p>
-          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
-            <button type="button" className="notion-button" onClick={() => setSheet("knowledge")}>
-              <Plus size={14} className="mr-1 inline" />{t("Add")}
-            </button>
-            {onCreatePage && (
-              <NewPageButton
-                kinds={kinds}
-                busy={false}
-                onCreate={(kind) => onCreatePage({ kind, groupId: project.id })}
-                onGenerate={onGeneratePage ? () => onGeneratePage({ groupId: project.id }) : undefined}
-                onImportPptx={onImportPptx ? () => onImportPptx({ groupId: project.id }) : undefined}
-                className="notion-button inline-flex items-center gap-1"
-                menuLabel={t("New page in {name}", { name: project.name })}
-              >
-                <FilePlus2 size={14} aria-hidden="true" />
-                <span>{t("New page")}</span>
-              </NewPageButton>
-            )}
-          </div>
-        </div>
+        </>
       )}
 
       {sheet === "instructions" && detail && (
@@ -658,7 +885,6 @@ export function ProjectHub({
           onClose={() => setSheet(null)}
           onDetailUpdated={(updater, epoch) => updateDetail(updater, epoch)}
           onProjectSaved={onProjectSaved}
-          onOpenNote={onOpenNote}
         />
       )}
 
