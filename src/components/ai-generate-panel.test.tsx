@@ -35,6 +35,7 @@ vi.mock("@/lib/native-bridge", () => ({
 }));
 
 import { AiGenerateHost, WorkspaceAiEntry } from "./ai-generate-panel";
+import { preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import {
   closeAiGenerate,
   getAiGenerate,
@@ -72,13 +73,17 @@ function renderHost(embedded = false) {
   if (!host) return null;
   hooks.states = [];
   hooks.effects = [];
-  return (host.type as (props: unknown) => ReactNode)(host.props);
+  const lazy = (host.type as (props: unknown) => AnyElement | null)(host.props);
+  if (!lazy) return null;
+  hooks.states = [];
+  hooks.effects = [];
+  return (lazy.type as (props: unknown) => ReactNode)(lazy.props);
 }
 
 const storage = new Map<string, string>();
 const fetchMock = vi.fn();
 
-beforeEach(() => {
+beforeEach(async () => {
   hooks.states = [];
   hooks.effects = [];
   bridge.canOpen = true;
@@ -100,6 +105,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => { storage.set(key, value); },
     removeItem: (key: string) => { storage.delete(key); },
   });
+  await preloadAiCreationDialogs();
   resetAiGenerate();
 });
 

@@ -5,7 +5,7 @@ import { LayoutGrid, RefreshCw, Upload } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { NoteEditorHandle } from "@/components/note-editor";
-import { CanvasPagePlaceholder } from "@/components/canvas-page-placeholder";
+import { AI_CREATION_INTENT_HANDLERS, LazyCanvasPagePlaceholder } from "@/lib/lazy-dialogs";
 import { CANVAS_EDITORS, pageEditor } from "@/components/canvas-editors";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
 import {
@@ -321,7 +321,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
           onConsumeGenerateImage={consumePageImageGeneration} />
       </div> : <>
         {(!!active.error || !!notes.backupError) && <div className="notes-column pt-6"><NoteSaveWarnings notes={notes} /></div>}
-        <CanvasPagePlaceholder key={`${activeId}:${notes.editorEpoch}`} kind={activeKind} title={active.content.title} icon={active.content.icon} data={active.page.data} />
+        <LazyCanvasPagePlaceholder key={`${activeId}:${notes.editorEpoch}`} kind={activeKind} title={active.content.title} icon={active.content.icon} data={active.page.data} />
       </>}
       {/* AI パネル（AI 操控底座）。エディターが選んだ要素・スライドを selection で渡す。AI が操作できない種類は読むだけ。
           送る前の flush は、ホワイトボードなどがまだ保存キューへ渡していない変更（描き終わり・文字の確定の直後）も先に渡してもらう（版の履歴と同じ）。 */}
@@ -415,7 +415,7 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
               <button type="button" disabled={busy} className="ws-util-pill notes-empty-import" onClick={() => emptyImportRef.current?.click()}><Upload size={14} aria-hidden="true" /><span>{t("Import Markdown")}</span></button>
             </>}
             {onImportPptx && creatablePageKinds().includes("slides") && (
-              <button type="button" disabled={busy} className="ws-util-pill" aria-haspopup="dialog" onClick={onImportPptx}><Upload size={14} aria-hidden="true" /><span>{t("Import PowerPoint")}</span></button>
+              <button type="button" disabled={busy} className="ws-util-pill" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={onImportPptx}><Upload size={14} aria-hidden="true" /><span>{t("Import PowerPoint")}</span></button>
             )}
           </div>
         )}

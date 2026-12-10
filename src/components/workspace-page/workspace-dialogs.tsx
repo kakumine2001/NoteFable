@@ -7,7 +7,7 @@ import { DrawDiagramHost } from "@/components/draw-diagram-dialog";
 import { SlidesWizardHost } from "@/components/slides-wizard";
 import { AiGenerateHost } from "@/components/ai-generate-panel";
 import { PptxImportHost } from "@/components/pptx-import-dialog";
-import { NoteHistoryDialog } from "@/components/note-history-dialog";
+import { LazyNoteHistoryDialog, useIdlePreloadLazyDialogs } from "@/lib/lazy-dialogs";
 import { NoteShareDialog } from "@/components/note-share-dialog";
 import { ConfirmDialog, ImportTargetDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
 import { descendantIdsOf } from "@/lib/note-tree";
@@ -91,6 +91,7 @@ export function WorkspaceDialogs({
   };
   t: Translate;
 }) {
+  useIdlePreloadLazyDialogs();
   return (
     <>
       <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} view={workspaceView}
@@ -118,8 +119,8 @@ export function WorkspaceDialogs({
         body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: trashingNote.title, count: TRASH_RETENTION_DAYS })}${descendantIdsOf(notes.pages, trashingNote.id).size ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
         onConfirm={() => deleteNote(trashingNote.id)} />}
       {historyQueue && historyNoteId && (
-        <NoteHistoryDialog key={historyNoteId} noteId={historyNoteId} getVersion={() => historyQueue.version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
-          onRestored={() => setHistoryNoteId(null)} onClose={() => setHistoryNoteId(null)} />
+        <LazyNoteHistoryDialog key={historyNoteId} noteId={historyNoteId} getVersion={() => historyQueue.version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
+          onRestored={() => setHistoryNoteId(null)} onClose={() => setHistoryNoteId(null)} onLazyDismiss={() => setHistoryNoteId(null)} />
       )}
       {shareNoteId && (
         <NoteShareDialog key={shareNoteId} pageId={shareNoteId} kind={pageKindOf(notes.pages.find((page) => page.id === shareNoteId))}

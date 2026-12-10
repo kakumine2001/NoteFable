@@ -96,6 +96,7 @@ export const ru: Record<string, string> = {
   "Chat name": "Название чата",
   "Chats": "Чаты",
   "Check your connection and try again.": "Проверьте подключение к интернету и попробуйте ещё раз.",
+  "Check your connection, then reload the page.": "Проверьте подключение к интернету и перезагрузите страницу.",
   "Check your email": "Проверьте почту",
   "Choose a file": "Выбрать файл",
   "Choose a photo under 10 MB.": "Выберите фото размером менее 10 MB.",

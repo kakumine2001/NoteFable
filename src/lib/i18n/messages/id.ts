@@ -96,6 +96,7 @@ export const id: Record<string, string> = {
   "Chat name": "Nama chat",
   "Chats": "Chat",
   "Check your connection and try again.": "Periksa koneksi Anda lalu coba lagi.",
+  "Check your connection, then reload the page.": "Periksa koneksi Anda, lalu muat ulang halaman.",
   "Check your email": "Periksa email Anda",
   "Choose a file": "Pilih file",
   "Choose a photo under 10 MB.": "Pilih foto berukuran di bawah 10 MB.",

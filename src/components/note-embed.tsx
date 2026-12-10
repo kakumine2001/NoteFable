@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import { DrawDiagramHost } from "@/components/draw-diagram-dialog";
-import { NoteHistoryDialog } from "@/components/note-history-dialog";
+import { LazyNoteHistoryDialog, useIdlePreloadLazyDialogs } from "@/lib/lazy-dialogs";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { ProposalEmbedPreview } from "@/components/proposal-embed-preview";
 import { useModels } from "@/components/models-provider";
@@ -91,6 +91,7 @@ export function NoteEmbed() {
   // アプリが一時的に一覧・チャットへ戻っている間（close() 後）は、編集画面の DOM を外してキャッシュだけ保つ。
   const [idle, setIdle] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  useIdlePreloadLazyDialogs({ enabled: !proposalPreviewId });
   // AI アシスタントは、アプリが URL（&model=&reasoning=）または openPage で渡したモデルと推論強度を使う。
   // 渡されていない・今の一覧にないときは /app と同じく、このブラウザ（WebView）で最後に選んだもの、それもなければサーバーの標準。
   const { defaultModel, getModelOption, options } = useModels();
@@ -473,8 +474,8 @@ export function NoteEmbed() {
         </div>
       </section>
       {historyOpen && active && activeId && (
-        <NoteHistoryDialog key={activeId} noteId={activeId} getVersion={() => active.version} flush={async () => { if (!(await flushCanvasEditors(activeId))) return false; return active.flush(); }}
-          onRestored={() => setHistoryOpen(false)} onClose={() => setHistoryOpen(false)} />
+        <LazyNoteHistoryDialog key={activeId} noteId={activeId} getVersion={() => active.version} flush={async () => { if (!(await flushCanvasEditors(activeId))) return false; return active.flush(); }}
+          onRestored={() => setHistoryOpen(false)} onClose={() => setHistoryOpen(false)} onLazyDismiss={() => setHistoryOpen(false)} />
       )}
       {/* AI パネルの「画成図」の窓。「Open whiteboard」はアプリにページを開いてもらう（WebView の中では移動しない）。 */}
       <DrawDiagramHost embedded />

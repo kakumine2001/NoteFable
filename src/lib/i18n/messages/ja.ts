@@ -83,6 +83,7 @@ export const ja: Record<string, string> = {
   "Chat name": "チャット名",
   "Chats": "チャット",
   "Check your connection and try again.": "接続を確認して、もう一度お試しください。",
+  "Check your connection, then reload the page.": "接続を確認してから、ページを再読み込みしてください。",
   "Choose a file": "ファイルを選択",
   "Choose a photo under 10 MB.": "10 MB未満の写真を選んでください。",
   "Choose an emoji": "絵文字を選択",

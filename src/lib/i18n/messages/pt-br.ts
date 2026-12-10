@@ -96,6 +96,7 @@ export const ptBR: Record<string, string> = {
   "Chat name": "Nome do chat",
   "Chats": "Chats",
   "Check your connection and try again.": "Verifique sua conexão e tente novamente.",
+  "Check your connection, then reload the page.": "Verifique sua conexão e recarregue a página.",
   "Check your email": "Verifique seu e-mail",
   "Choose a file": "Escolher um arquivo",
   "Choose a photo under 10 MB.": "Escolha uma foto com menos de 10 MB.",

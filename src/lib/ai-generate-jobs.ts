@@ -27,12 +27,13 @@ import {
   type SlidesSource,
 } from "@/lib/slides/ai-wizard";
 import {
-  isAnySlideImageJobWorking,
-  isSlideImageJobWorking,
+  isAnySlideImageJobWorkingOnUse as isAnySlideImageJobWorking,
+  isSlideImageJobWorkingOnUse as isSlideImageJobWorking,
   parseSlideImageTasks,
-  startSlideImageJob,
-  subscribeSlideImageJobs,
-} from "@/lib/slides-image-jobs";
+  preloadSlideImageJobs,
+  startSlideImageJobOnUse as startSlideImageJob,
+  subscribeSlideImageJobsOnUse as subscribeSlideImageJobs,
+} from "@/lib/slides-image-jobs-client";
 import type { WizardNote } from "@/lib/slides-wizard-draft";
 import type { SlidesFlush } from "@/lib/slides-wizard-jobs";
 import { usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
@@ -83,7 +84,13 @@ let scopeRequest = 0;
 let shown: ShownState | null = null;
 let view: AiGenerateView | null = null;
 let generation = 0;
+// ダイアログ本体のチャンク読み込み中・読み込み失敗中は、ネイティブの「戻る」で下書きの段階を戻さずそのまま閉じる。
+let loadingUi = false;
 const listeners = new Set<() => void>();
+
+export function setAiGenerateLoadingUi(active: boolean) {
+  loadingUi = active;
+}
 
 function emit() {
   if (!shown) {
@@ -279,6 +286,7 @@ export function setAiGeneratePicker(open: boolean) {
 
 export function aiGenerateBack(): boolean {
   if (!shown) return false;
+  if (loadingUi) return closeAiGenerate();
   if (shown.picker) {
     setAiGeneratePicker(false);
     return true;
@@ -485,6 +493,8 @@ export async function submitAiGenerate({
   session.draft = { ...session.draft, request: { stage, clientRequestId, key: bodyKey } };
   persist(key, session);
 
+  if (stage === "slides-deck" && draft.slidesOptions.generateImages) void preloadSlideImageJobs();
+
   try {
     let response: Response;
     try {
@@ -550,5 +560,6 @@ export function resetAiGenerate() {
   sessions.clear();
   scope = null;
   shown = null;
+  loadingUi = false;
   emit();
 }

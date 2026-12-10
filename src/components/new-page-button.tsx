@@ -7,6 +7,7 @@ import { AppIcon } from "@/components/app-icon";
 import { useT } from "@/components/i18n-provider";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { isDataSaverConnection, isTouchPrimaryDevice, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
+import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { PAGE_KIND_LABELS, PAGE_KIND_NEW_LABELS, type PageKind } from "@/lib/page-kinds";
 import { preloadPageEditor } from "@/lib/preload-editor";
 
@@ -54,17 +55,21 @@ export function NewPageButton({ kinds, busy, onCreate, onGenerate, onImportPptx,
   const labels = kinds.length > 1 ? PAGE_KIND_LABELS : PAGE_KIND_NEW_LABELS;
   // AnswerMenu は onClose が変わると開き直すので、同じ関数を渡し続ける。
   const close = useCallback(() => setMenu(null), []);
+  const openMenu = (anchor: DOMRect, trigger: HTMLButtonElement, focusLast: boolean) => {
+    if (generate || importPptx) void preloadAiCreationDialogs();
+    setMenu({ anchor, trigger, focusLast });
+  };
   return <>
     <button type="button" className={className} disabled={busy} aria-label={label} title={title}
       aria-haspopup={multiple ? "menu" : undefined} aria-expanded={multiple ? !!menu : undefined} aria-controls={multiple && menu ? id : undefined}
       onClick={(event) => {
         if (!multiple) { onCreate(kinds[0] ?? "note"); return; }
-        setMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false });
+        openMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget, false);
       }}
       onKeyDown={(event) => {
         if (!multiple || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
         event.preventDefault();
-        setMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
+        openMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget, event.key === "ArrowUp");
       }}>
       {children}
     </button>
@@ -77,10 +82,10 @@ export function NewPageButton({ kinds, busy, onCreate, onGenerate, onImportPptx,
       </button>)}
       {(generate || importPptx) && <>
         <hr className="chat-menu-divider" />
-        {generate && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={() => { close(); generate(); }}>
+        {generate && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => { close(); generate(); }}>
           <AppIcon size={16} />{t("Generate with AI")}
         </button>}
-        {importPptx && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={() => { close(); importPptx(); }}>
+        {importPptx && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => { close(); importPptx(); }}>
           <Upload size={16} aria-hidden="true" />{t("Import PowerPoint")}
         </button>}
       </>}

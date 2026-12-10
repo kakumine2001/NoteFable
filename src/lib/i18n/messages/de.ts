@@ -96,6 +96,7 @@ export const de: Record<string, string> = {
   "Chat name": "Chatname",
   "Chats": "Chats",
   "Check your connection and try again.": "Prüfe deine Verbindung und versuche es erneut.",
+  "Check your connection, then reload the page.": "Prüfe deine Verbindung und lade die Seite dann neu.",
   "Check your email": "Prüfe dein E-Mail-Postfach",
   "Choose a file": "Datei auswählen",
   "Choose a photo under 10 MB.": "Wähle ein Foto unter 10 MB.",

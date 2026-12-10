@@ -16,6 +16,7 @@ import { ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
 import { SlidesWizardHost } from "@/components/slides-wizard";
 import { WhiteboardLinkDialog } from "@/components/whiteboard/whiteboard-link-dialog";
 import { openAiGenerate, resetAiGenerate, setAiGeneratePicker } from "@/lib/ai-generate-jobs";
+import { preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { openSlidesWizard, resetSlidesWizard, setSlidesPicker, updateSlidesDraft } from "@/lib/slides-wizard-jobs";
 import { invalidateWorkspacePageList, resetWorkspacePageListForTests } from "@/lib/workspace-page-list";
 import { resetAccountStore } from "@/lib/account-store";
@@ -803,6 +804,8 @@ describe("page list callers never hang on Loading when stale restarts are exhaus
     // 1. SlidesWizardHost
     {
       const { container, root } = setupDom();
+      // 窓の本体は遅延読み込みなので、先に読み込んでおく（読み込み中の表示ではなく、ノート選択の表示を確かめる）。
+      await preloadAiCreationDialogs();
       const listResolvers: ((res: Response) => void)[] = [];
       vi.stubGlobal("fetch", vi.fn((url: string) => {
         if (url === "/api/pages/slides/outline") return Promise.resolve(Response.json({ scope: "scope-slides-stale" }));
