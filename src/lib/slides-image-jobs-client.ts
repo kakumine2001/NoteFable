@@ -57,7 +57,15 @@ export function registerSlideImageJobsRuntime(rt: SlideImageJobsRuntime) {
   if (runtime === rt) return;
   unsubRuntime?.();
   runtime = rt;
-  unsubRuntime = rt.subscribeSlideImageJobs(() => emit());
+  for (const pageId of pendingJobs.keys()) {
+    if (!pendingRuns.has(pageId) && rt.getSlideImageJob(pageId)) pendingJobs.delete(pageId);
+  }
+  unsubRuntime = rt.subscribeSlideImageJobs(() => {
+    for (const pageId of pendingJobs.keys()) {
+      if (!pendingRuns.has(pageId) && rt.getSlideImageJob(pageId)) pendingJobs.delete(pageId);
+    }
+    emit();
+  });
 }
 
 function loadSlideImageJobsRuntime(): Promise<SlideImageJobsRuntime> {
@@ -121,20 +129,25 @@ export function subscribeSlideImageJobsOnUse(listener: () => void) {
 
 export function getSlideImageJobOnUse(pageId: string | null | undefined): SlideImageJob | null {
   if (!pageId) return null;
-  return pendingJobs.get(pageId) ?? runtime?.getSlideImageJob(pageId) ?? null;
+  if (pendingRuns.has(pageId)) return pendingJobs.get(pageId) ?? null;
+  return runtime?.getSlideImageJob(pageId) ?? pendingJobs.get(pageId) ?? null;
 }
 
 export function isSlideImageJobWorkingOnUse(pageId: string | null | undefined): boolean {
   if (!pageId) return false;
-  if (pendingJobs.get(pageId)?.status === "working") return true;
-  return runtime?.isSlideImageJobWorking(pageId) ?? false;
+  if (pendingRuns.has(pageId)) return pendingJobs.get(pageId)?.status === "working";
+  const live = runtime?.getSlideImageJob(pageId);
+  if (live) return live.status === "working";
+  return pendingJobs.get(pageId)?.status === "working";
 }
 
 export function isAnySlideImageJobWorkingOnUse(): boolean {
-  for (const job of pendingJobs.values()) {
-    if (job.status === "working") return true;
+  if (runtime?.isAnySlideImageJobWorking()) return true;
+  for (const [pageId, job] of pendingJobs.entries()) {
+    if (job.status !== "working") continue;
+    if (pendingRuns.has(pageId) || !runtime?.getSlideImageJob(pageId)) return true;
   }
-  return runtime?.isAnySlideImageJobWorking() ?? false;
+  return false;
 }
 
 export function startSlideImageJobOnUse(pageId: string, tasks: PendingSlideImageTask[]) {

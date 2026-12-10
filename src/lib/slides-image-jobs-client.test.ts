@@ -149,4 +149,43 @@ describe("slides-image-jobs on-use loader", () => {
     });
     expect(startMock).toHaveBeenCalledWith(PAGE_ID, TASKS);
   });
+
+  it("prefers the live runtime job over a stale pending import error once slides-image-jobs registers directly", async () => {
+    vi.doMock("@/lib/slides-image-jobs", () => {
+      throw new Error("ChunkLoadError: transient");
+    });
+
+    const client = await import("./slides-image-jobs-client");
+    client.startSlideImageJobOnUse(PAGE_ID, TASKS);
+    await vi.waitFor(() => {
+      expect(client.getSlideImageJobOnUse(PAGE_ID)?.status).toBe("error");
+    });
+
+    // 例: スライドエディターを開いて slides-image-jobs.ts が直接登録され、そこで再開された場合。
+    const listeners = new Set<() => void>();
+    let liveJob: {
+      pageId: string; status: "working" | "done"; total: number; completed: number; remaining: number; currentSlideTitle: string | null;
+    } | null = null;
+    client.registerSlideImageJobsRuntime({
+      getSlideImageJob: (id) => (id === PAGE_ID ? liveJob : null),
+      isSlideImageJobWorking: (id) => id === PAGE_ID && liveJob?.status === "working",
+      isAnySlideImageJobWorking: () => liveJob?.status === "working",
+      startSlideImageJob: () => {},
+      resumeSlideImageJob: async () => {},
+      stopSlideImageJob: () => {},
+      resetSlideImageJobs: () => { liveJob = null; },
+      subscribeSlideImageJobs: (fn) => {
+        listeners.add(fn);
+        return () => { listeners.delete(fn); };
+      },
+    });
+
+    // エディター側で再開が起きるまでは直前の失敗表示を保ち、再開が起きたらライブ状態へ切り替わる。
+    expect(client.getSlideImageJobOnUse(PAGE_ID)?.status).toBe("error");
+    liveJob = { pageId: PAGE_ID, status: "working", total: 2, completed: 1, remaining: 1, currentSlideTitle: "Summary" };
+    listeners.forEach((fn) => fn());
+    expect(client.getSlideImageJobOnUse(PAGE_ID)).toMatchObject({ status: "working", completed: 1, remaining: 1 });
+    expect(client.isSlideImageJobWorkingOnUse(PAGE_ID)).toBe(true);
+    expect(client.isAnySlideImageJobWorkingOnUse()).toBe(true);
+  });
 });

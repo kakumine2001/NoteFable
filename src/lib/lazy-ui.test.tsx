@@ -492,4 +492,69 @@ describe("lazy-ui client state machine", () => {
 
     await mounted.unmount();
   });
+
+  it("dismisses the loading indicator on backdrop click without dismissing on clicks inside the dialog", async () => {
+    const d = deferred<{ default: ComponentType }>();
+    const Lazy = createLazyUi(() => d.promise);
+    const onDismiss = vi.fn();
+
+    const mounted = await mount(<Lazy onLazyDismiss={onDismiss} />);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+
+    const dialog = mounted.container.querySelector("dialog")!;
+    Object.defineProperty(dialog, "getBoundingClientRect", {
+      value: () => ({ left: 100, right: 300, top: 100, bottom: 200 }),
+    });
+
+    // ダイアログの内側をクリックしても閉じない。
+    await act(async () => {
+      const inside = makeEvent("click", { bubbles: true });
+      Object.defineProperties(inside, { clientX: { value: 150 }, clientY: { value: 150 } });
+      dialog.dispatchEvent(inside);
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // 背景（ダイアログ矩形の外側）をクリックすると閉じる。
+    await act(async () => {
+      const outside = makeEvent("click", { bubbles: true });
+      Object.defineProperties(outside, { clientX: { value: 20 }, clientY: { value: 20 } });
+      dialog.dispatchEvent(outside);
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    await mounted.unmount();
+  });
+
+  it("supports inline retry and keeps focus off body when an inline retry fails", async () => {
+    let calls = 0;
+    const loader = vi.fn(() => {
+      calls += 1;
+      if (calls <= 2) return Promise.reject(new Error("inline chunk failed"));
+      return Promise.resolve({ default: () => <section>Inline Recovered</section> });
+    });
+    const Lazy = createLazyUi(loader, { kind: "inline" });
+
+    const mounted = await mount(<Lazy />);
+    await act(async () => { await Promise.resolve(); });
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection and try again.");
+
+    const retry1 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
+    activeEl = doc.body as unknown as HTMLElement;
+    await act(async () => {
+      retry1.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mounted.container.textContent).toContain("Reload page");
+    expect(doc.activeElement).not.toBe(doc.body);
+
+    const retry2 = Array.from(mounted.container.querySelectorAll("button")).find((b) => b.textContent === "Try again")!;
+    await act(async () => {
+      retry2.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mounted.container.textContent).toContain("Inline Recovered");
+    await mounted.unmount();
+  });
 });

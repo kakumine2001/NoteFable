@@ -211,6 +211,16 @@ function LazyInlineFallback({
   onRetry: () => void;
 }) {
   const t = useT();
+  const retryRef = useRef<HTMLButtonElement>(null);
+
+  // 再試行でボタンが一度消えた後に再度失敗したとき、フォーカスが body へ落ちないよう再試行ボタンへ戻す。
+  useEffect(() => {
+    if (mode !== "error") return;
+    if (!document.activeElement || document.activeElement === document.body) {
+      retryRef.current?.focus({ preventScroll: true });
+    }
+  }, [mode]);
+
   if (mode === "loading") {
     return (
       <div className="notes-column pt-24">
@@ -234,7 +244,7 @@ function LazyInlineFallback({
             {t("Reload page")}
           </button>
         )}
-        <button type="button" className="notion-button notion-button-primary" onClick={onRetry}>
+        <button ref={retryRef} type="button" className="notion-button notion-button-primary" onClick={onRetry}>
           {t("Try again")}
         </button>
       </div>
@@ -281,9 +291,9 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
     const componentProps = rest as P;
     const isClient = typeof window !== "undefined";
     const cachedNow = isClient ? readCached() : null;
-    const [initialCached] = useState(Boolean(cachedNow));
+    const [initialCached] = useState(() => Boolean(cachedNow));
     const [phase, setPhase] = useState<Phase<P>>(
-      cachedNow ? { kind: "ready", Component: cachedNow } : { kind: "waiting", attempt: 0 },
+      () => (cachedNow ? { kind: "ready", Component: cachedNow } : { kind: "waiting", attempt: 0 }),
     );
 
     const readyComponent = isClient
