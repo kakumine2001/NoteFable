@@ -228,7 +228,7 @@ AI 工具看到上传内容时是 `[Image: 名称 — 说明]` / `[File: 名称]
 
 - 网页（`useNotePages().exportPage`）：入口是页面菜单的 “Export Markdown”（工作区顶栏和分屏的页面面板都有）。这篇有未保存的编辑时先 flush，存不上就不导出，提示 “Resolve the unsaved draft before exporting this page.”；其他失败显示服务端的句子或 “Could not export the page.”。菜单在点击时已经关掉，所以提示出在笔记上方可关闭的错误条里（`actionError`，与列表加载失败的 `error` 分开）。文件经 Markdown Blob 和隐藏的 `<a download>` 下载，10 秒后释放对象 URL。
 
-**导入**（`POST /api/pages/import`）。上限在 `note-io.ts`：一次最多 20 个文件（`MAX_IMPORT_FILES`），每个文件的文字按 UTF-8 算最多 1 MiB（`MAX_IMPORT_FILE_BYTES`），整个请求体最多 4 MiB（`MAX_IMPORT_TOTAL_BYTES`，留在 Vercel 4.5 MB 请求上限以内；错误文案写作 “4 MB”），扩展名只收 `.md`、`.markdown`、`.txt`（不分大小写）。每个文件由 `markdownFileToNoteContent` 转成一篇笔记：去掉开头的 BOM 和 NUL；正文前面没有别的内容的第一个标题行（`#`–`######`）作为笔记标题并从正文里去掉，没有就用去掉扩展名的文件名（都没有则 `Untitled`）；正文经与 “Save to page” 相同的整理和 `markdownToBlocks` 转成块，超过 8 层的嵌套平铺。图标和封面为空。随后照常过 `validateNoteContent` 与 `assertNoteFilesOwner`（Markdown 里写的 `/api/pages/files?…` 图片只接受本人的）。`groupId` 可省略（导入到“无项目”）；给了就必须是本人的项目。用户没有项目时三端都不发；有项目时先弹“Import to”让用户选（见下）。
+**导入**（`POST /api/pages/import`）。上限定义在纯常量模块 `src/lib/note-import-limits.ts`（并由 `note-io.ts` 再导出，使客户端校验不拖入 Markdown 转换代码）：一次最多 20 个文件（`MAX_IMPORT_FILES`），每个文件的文字按 UTF-8 算最多 1 MiB（`MAX_IMPORT_FILE_BYTES`），整个请求体最多 4 MiB（`MAX_IMPORT_TOTAL_BYTES`，留在 Vercel 4.5 MB 请求上限以内；错误文案写作 “4 MB”），扩展名只收 `.md`、`.markdown`、`.txt`（不分大小写）。每个文件由 `markdownFileToNoteContent` 转成一篇笔记：去掉开头的 BOM 和 NUL；正文前面没有别的内容的第一个标题行（`#`–`######`）作为笔记标题并从正文里去掉，没有就用去掉扩展名的文件名（都没有则 `Untitled`）；正文经与 “Save to page” 相同的整理和 `markdownToBlocks` 转成块，超过 8 层的嵌套平铺。图标和封面为空。随后照常过 `validateNoteContent` 与 `assertNoteFilesOwner`（Markdown 里写的 `/api/pages/files?…` 图片只接受本人的）。`groupId` 可省略（导入到“无项目”）；给了就必须是本人的项目。用户没有项目时三端都不发；有项目时先弹“Import to”让用户选（见下）。
 
 全部文件都合格后才在**一个事务**里逐个创建，所以任何一个文件有问题时一篇都不建。错误：
 
