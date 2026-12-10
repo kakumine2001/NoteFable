@@ -9,6 +9,61 @@ const SRC_DIR = path.resolve(APP_DIR, "..");
 
 const COPIED_SECTION_MARKER = "/* ===== Copied from globals.css and motion.css (do not edit in one place only) =====";
 
+// Every rule copied into base.css, in order: its enclosing at-rules and the first 60 characters of its selector.
+// The first test proves each copy still equals its original; this list proves no copy was dropped or added by accident.
+// Non-workspace routes (landing, legal pages, error screens, not-found) receive ONLY these rules from globals.css and motion.css.
+const EXPECTED_COPIES = [
+  ".notion-icon-button:focus-visible, .notion-button:focus-visi",
+  ":root",
+  ".chat-actions-menu",
+  ".chat-actions-menu::backdrop",
+  ".chat-menu-item",
+  ".chat-menu-item:hover:not(:disabled), .chat-menu-item:focus-",
+  ".chat-menu-item:disabled",
+  ".language-menu-name",
+  ".language-menu-check",
+  ".language-menu-error",
+  "@media (max-width: 639px) :: .chat-menu-item",
+  ".nf-char",
+  ".nf-char-actor",
+  ".nf-char-accent",
+  ".nf-char-gaze",
+  ".nf-char-eye",
+  ".notion-button",
+  ".notion-button:hover",
+  ".notion-button-primary",
+  ".notion-button-primary:hover:not(:disabled)",
+  ".notion-button-primary:disabled",
+  ".app-error-screen",
+  ".app-error-card",
+  ".app-error-card h1",
+  ".app-error-card p",
+  ".app-error-actions",
+  "@media (prefers-reduced-motion: reduce) :: .motion-menu, .motion-fade-in, .motion-sidebar-panel, .motio",
+  "html, .notes-workspace",
+  ".chat-actions-menu.language-menu",
+  ".language-menu[open]",
+  ".language-menu-search",
+  ".language-menu-search:focus-within",
+  ".language-menu-search input",
+  "@media (max-width: 639px), (pointer: coarse) :: .language-menu-search input",
+  ".language-menu-options",
+  ".language-menu .language-menu-name",
+  ".language-menu-name small",
+  ".language-menu [aria-checked=\"true\"]",
+  ".language-menu-empty",
+  "[dir=\"rtl\"] .rtl-mirror, [dir=\"rtl\"] .signin-back svg, [dir=",
+  ":lang(ar) :is(h1, h2, h3, h4, h5, h6, .notes-title, .signin-",
+  ":root[data-theme=\"dark\"]",
+  ":root[data-theme=\"dark\"] .notion-send:not(:disabled), :root[",
+  ":root[data-theme=\"dark\"] .notion-composer, :root[data-theme=",
+  ":root",
+  ".notion-button, .notion-icon-button, .notion-sidebar-action,",
+  ".notion-button:active:not(:disabled), .notion-icon-button:ac",
+  "@media (prefers-reduced-motion: reduce) :: .notion-button, .notion-icon-button, .notion-sidebar-action,",
+  "@media (prefers-reduced-motion: reduce) :: .notion-button:active, .notion-icon-button:active, .notion-s",
+];
+
 function readAppFile(relPath: string): string {
   return readFileSync(path.join(APP_DIR, relPath), "utf8");
 }
@@ -143,6 +198,17 @@ describe("route-level CSS split", () => {
       const matched = originals[forwardIndex]!;
       lastMatchedDesc = `${matched.source}:${matched.line} (${matched.selector})`;
     }
+  });
+
+  it("copies exactly the pinned set of rules into base.css", () => {
+    const base = readAppFile("./base.css");
+    const copiedRules = extractRules(base.slice(base.indexOf(COPIED_SECTION_MARKER)), "src/app/base.css");
+    const labels = copiedRules.map((rule) => `${rule.wrappers.length ? `${rule.wrappers.join(" > ")} :: ` : ""}${rule.selector.slice(0, 60)}`);
+    expect(
+      labels,
+      "The set of rules copied into src/app/base.css changed. If a non-workspace route really needs a rule added or no longer needs one, " +
+      "update EXPECTED_COPIES in this file in the same change; otherwise restore the copy.",
+    ).toEqual(EXPECTED_COPIES);
   });
 
   it('keeps the single @import "tailwindcss" in base.css and keeps Tailwind processing enabled on globals.css', () => {
