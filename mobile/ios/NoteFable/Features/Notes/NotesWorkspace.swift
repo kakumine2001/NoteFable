@@ -37,7 +37,7 @@ struct NotesWorkspace: View {
         // 无常驻侧栏或全屏放映时，详情栏贴着窗口物理行首：探针需覆盖全部安全区，确保横屏刘海手机从物理边缘 x=0 就能滑回 / 退放映。
         let touchesLeadingScreenEdge = !router.isSidebarDockedVisible || state.presenting
         let swipeBackMode: SwipeBackMode = {
-            guard let open = state.open, !router.drawerOpen, !hasOverlay else { return .disabled }
+            guard let open = state.open, !router.drawerOpen, !hasOverlay, !state.blockDragging else { return .disabled }
             let page = state.pages.first(where: { $0.id == open.id })
             let kind = page?.kind ?? open.kind
             let modalOverlayShown = (state.slidesWizard?.editor == open.editor && state.slidesWizard?.shown == true)
@@ -96,7 +96,7 @@ struct NotesWorkspace: View {
                 rtl: rtl,
                 allowWebViewScrollWait: true,
                 ignoreTextInputs: false,
-                isIdle: !editorPool.backLeaving,
+                isIdle: !editorPool.backLeaving && !state.blockDragging,
                 onBegan: {
                     interactiveDragActive = !reduceMotion && editorPool.canInteractiveBackLeave
                 },

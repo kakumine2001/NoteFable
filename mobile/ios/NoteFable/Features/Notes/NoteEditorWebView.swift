@@ -750,6 +750,13 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                 self.router.openChat(id, messageId: messageId)
                 return
             }
+            if case .blockDrag(let dragState) = message {
+                if dragState == "start" {
+                    Haptics.dragStart()
+                } else if dragState == "move" {
+                    Haptics.selection()
+                }
+            }
             self.app.notes.onEditorMessage(editor, message)
         })
     }

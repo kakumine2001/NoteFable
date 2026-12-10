@@ -26,6 +26,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
@@ -948,6 +949,12 @@ class NoteEmbedHost(
             findResult = null
             readyCount++
         }
+        if (message is EmbedMessage.BlockDrag) {
+            when (message.state) {
+                "start" -> webView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                "move" -> webView?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
         if (message is EmbedMessage.Find) findResult = message
         // 编辑栏的状态和菜单只在这里收下，不往外转。
         if (message is EmbedMessage.EditState) {
@@ -1776,6 +1783,8 @@ fun NoteEditorScreen(
     onExportFile: (ExportFile?) -> Unit,
     /** 这个编辑器发来的最后一条 drawing 是 true（白板正在用画图工具）：白板时让开屏幕两侧的系统返回手势。 */
     drawing: Boolean = false,
+    /** 笔记正在长按拖动块重排：让开屏幕两侧的系统返回手势，防止从边上起手拖块误触发返回。 */
+    blockDragging: Boolean = false,
     /** 笔记里指向本站聊天的链接（?chat=&message=）：在 App 里打开聊天。 */
     onChatLink: (ChatLink) -> Unit = {},
     /** 列表里这一篇（收藏、显示设置、锁定）；不在列表里时没有"…"菜单。 */
@@ -1896,7 +1905,7 @@ fun NoteEditorScreen(
     val kind = page?.kind ?: open.kind
     // 白板正在用画图工具时（网页的 drawing 消息）让开屏幕两侧的系统返回手势，从边上起笔不会变成"返回"；
     // 用手掌平移时、不是白板时都照常能返回。WebView 尺寸变了（键盘、旋转）就重算，关掉编辑器时清掉。
-    val excludeEdges = drawing && kind == PageKind.Whiteboard
+    val excludeEdges = (drawing && kind == PageKind.Whiteboard) || (blockDragging && kind == PageKind.Note)
     host.excludeEdges = excludeEdges
     // 向导或 PPTX 导入开着时没有原生顶栏：状态栏的留白改由外层让出。
     Column(

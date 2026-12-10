@@ -216,6 +216,7 @@ final class NotesViewModel {
             next.exportFile = nil
             next.exportFileFailed = false
             next.presenting = false
+            next.blockDragging = false
             next.find = nil
             next.editBar = .none
             next.editMenus = nil
@@ -593,7 +594,12 @@ final class NotesViewModel {
         switch message {
         case .ready(let id, let title, let icon, let kind, let version):
             // 网页（重新）载入后不在放映：WebView 重载时收不到 end，这里把放映状态清掉（否则一直横屏、没有顶栏）。
-            if state.open?.editor == editor, state.presenting { update { $0.presenting = false } }
+            if state.open?.editor == editor, state.presenting || state.blockDragging {
+                update {
+                    $0.presenting = false
+                    $0.blockDragging = false
+                }
+            }
             onEditorReady(editor, pageId: id, title: title, icon: icon, kind: kind, version: version)
             // 查找栏开着时网页才（重新）载入好：网页那边还没有这次查找（载入前发的命令被丢掉了），把输入框里的词再交给它。
             // 网页（重新）读好了页面：编辑器是新挂上的，它只在状态不是 none 时才报，所以这里先回到 none。
@@ -652,6 +658,10 @@ final class NotesViewModel {
         case .requestAiConsent:
             // 由 NoteEditorController 交给 AppEnvironment.aiConsent 处理，这里兜底保持穷举。
             break
+        case .blockDrag(let dragState):
+            guard let open = state.open, open.editor == editor, open.kind == .note else { break }
+            let active = dragState == "start" || dragState == "move"
+            if active != state.blockDragging { update { $0.blockDragging = active } }
         case .presentation(let presentation, _, _):
             // 放映中：顶栏收起、横屏、屏幕常亮（界面看 state.presenting）。已经关掉或换走的编辑器晚到的消息不收。
             guard state.open?.editor == editor else { break }

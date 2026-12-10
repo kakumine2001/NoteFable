@@ -176,6 +176,8 @@ struct NotesUiState: Equatable, Sendable {
     var editMenus: EditBarMenus? = nil
     /// 幻灯片放映中（网页的 presentation start / end）：编辑页收起顶栏，横屏、全屏、屏幕常亮。
     var presenting: Bool = false
+    /// 笔记编辑器正在长按拖动块重排（网页的 blockDrag start / move / end）：期间暂停右滑返回以免误退。
+    var blockDragging: Bool = false
     /// 回收站窗口；nil 表示没打开。
     var trash: TrashUiState? = nil
     /// 侧栏里改图标没成功（网页 notes-sidebar 的 iconError："Could not change the icon. Try again."）。

@@ -24,6 +24,7 @@ import {
   type ViewportBox,
 } from "@/lib/note-media-interaction";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { TOUCH_DRAG_HOLD_MS } from "@/lib/note-touch-drag";
 
 // ---- 1. NodeSelection への IME / 仮想キーボード上書き防止 ----
 // BlockNote 標準の nodeSelectionKeyboard は key.length === 1 しか止めないため、
@@ -325,7 +326,9 @@ export function useTouchMediaSelection({
       const track = touchTrack;
       touchTrack = null;
       if (!track || track.moved || event.touches.length > 0) return;
-      if (Date.now() - track.startedAt > TAP_MAX_DURATION_MS) return;
+      if (document.body.classList.contains("notes-block-dragging")) return;
+      const elapsed = Date.now() - track.startedAt;
+      if (elapsed > TAP_MAX_DURATION_MS || elapsed >= TOUCH_DRAG_HOLD_MS) return;
       if (!isLoadedMediaBlock(editor, track.blockId)) return;
       // 静止タップ確定時のみ preventDefault して合成 mousedown / focus（ソフトキーボード表示）を止める。
       // スクロール時は touchmove で moved=true になるためここへ来ず、スクロールを一切妨げない。
