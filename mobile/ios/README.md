@@ -1,6 +1,6 @@
 # NoteFable iOS
 
-原生 iOS 客户端（Swift / SwiftUI，iOS 17+）。和 Android 客户端（`mobile/android/`）一样只通过服务器 API 工作。功能范围、入口、文案和术语、数据与编辑器能力、品牌色和角色形象与网页 / Android 一致；材质、导航容器、手势、动效、弹层呈现按 iOS 原生做（#195：iOS 26+ 用 Liquid Glass，iOS 17–18 退回系统毛玻璃，“降低透明度”时实色），分界见 [android-native.md](../../docs/architecture/android-native.md#三端一致与原生分界)。架构与现状见 [docs/architecture/ios-native.md](../../docs/architecture/ios-native.md)，各功能的规则以 [android-native.md](../../docs/architecture/android-native.md) 为准（两端同一套行为）。
+原生 iOS 客户端（Swift / SwiftUI，iOS 17+）。和 Android 客户端（`mobile/android/`）一样只通过服务器 API 工作。功能能力、17 种语言文案和术语、数据与编辑器能力、品牌色和角色形象与网页 / Android 统一；UI 布局、入口位置、材质、导航容器、手势、动效、弹层呈现按 iOS 原生独立设计，不照搬网页或 Android 界面（#195：iOS 26+ 用 Liquid Glass，iOS 17–18 退回系统毛玻璃，“降低透明度”时实色），分界见 [android-native.md](../../docs/architecture/android-native.md#三端一致与原生分界)。架构与现状见 [docs/architecture/ios-native.md](../../docs/architecture/ios-native.md)，业务与接口规则同步参考 [android-native.md](../../docs/architecture/android-native.md)。
 
 ## 目录
 
@@ -29,12 +29,12 @@ mobile/ios/
 
 ## 约定
 
-- **对照 Android 移植**：类型、函数、文件名尽量和 Kotlin 端相同（`ChatViewModel`、`SessionDto`、`ChatStreamParser`…），方便两边对照着改；枚举 case 用 lowerCamelCase。规则、文案、术语以网页和 Android 为准，不自创；外壳以外的数值也照网页量的值，外壳（材质、导航容器、手势、动效、弹层呈现）按 iOS 系统的做。Android 的单元测试一并移植。
+- **Core 层与 Android 对照维护**：`Core/` 下的类型、函数、文件名和单元测试尽量与 Kotlin 端保持对应（`ChatViewModel`、`SessionDto`、`ChatStreamParser`…），方便同步维护业务与接口逻辑；枚举 case 用 lowerCamelCase，文案和术语沿用统一字典不自创。**UI 与交互层不照搬网页或 Android**，一律按 iOS 原生（Apple HIG / Liquid Glass）与单入口减法原则独立设计。
 - **Core 不 import SwiftUI / UIKit / Combine**，只用 Foundation（+ `Observation`、swift-markdown）。用到 `CGRect` / `CGPoint` 的方法（`contains`、`minY`、`.zero`…）的文件要加 `#if canImport(CoreGraphics) import CoreGraphics #endif`：Linux 的 Foundation 自带这些，macOS 上它们在 CoreGraphics 里，不加的话 Linux 能过、CI 不过。网络走 `Core/Networking` 的传输协议，测试里换成假的。Linux 上 `URLSession` 在 `FoundationNetworking` 里：`#if canImport(FoundationNetworking) import FoundationNetworking #endif`。
 - **同一个模块**：Core 的源码直接编进 App 模块，所以都用默认的 internal，不写 `public`。
 - **ViewModel**：`@MainActor @Observable final class`，状态是一个值类型（如 `ChatUiState`），放在 Core，依赖经初始化参数注入（协议或闭包），时间用注入的 sleep / clock，测试不真等。
 - **文案**：`L("键", 参数…)`（`Core/Text/L10n.swift`），键 = Android 字符串资源名，占位符保留 `%1$s` / `%1$d`。`Localizable.strings` 由 `npx tsx scripts/gen-ios-strings.ts` 从 Android 资源生成，不手改；新文案先加到 Android 的 `res/values`（及 zh、ja），再跑两端的生成脚本。服务端发来的英文句子用 `SystemText` 翻译。
-- **样式**：颜色用 `Sm.*`（品牌色三端相同；玻璃材质只当底，不另调颜色），字体 `Font.nf(字号, weight: CSS 字重)`，外壳以外的尺寸直接写网页的 CSS px 数值（1pt = 1px）；系统容器（`TabView` 底栏、`.nfSheet` 系统 `.sheet`）的尺寸、圆角、材质用系统的，不硬套网页数值。每个颜色有浅色、深色两个值（网页 `:root` 和 `:root[data-theme="dark"]`）：`Sm.*` 和 `Color(light:dark:)` 是跟着外观自己换的动态颜色，不要写死 `Color.white` / `.black`（墨色底上的字用 `Sm.onInk`，页面底用 `Sm.background`，卡片 / 对话框底用 `Sm.surface`）；画成图片的东西（公式）要按 `colorScheme` 各画一张。图标用 `Lucide`（和网页同一份路径），不用 SF Symbols；系统容器只收 `Image` 的地方（如 Tab 图标）经 `NFGlassTabIcons` 把同一份 Lucide 路径渲染成模板图片。材质、浮动栏与系统容器的兼容层封装在 `DesignSystem/LiquidGlass.swift` 和 `GlassChrome.swift`（iOS 26+ Liquid Glass、iOS 17–18 系统毛玻璃、“降低透明度”与 `nfForceSolidChrome` 回退实色底，三条路径由 `NFChromePath` 判断），界面层不各自判断系统版本。
+- **样式**：颜色用 `Sm.*`（品牌色三端相同；玻璃材质只当底，不另调颜色），字体用 `Font.nf(...)` 与系统字阶；控件和容器的尺寸、圆角、间距与材质按 iOS 原生习惯设计（系统容器 `TabView` 底栏、`.nfSheet` 系统 `.sheet`、原生 `Menu` 等直接用系统规格，不硬套网页数值）。每个颜色有浅色、深色两个值（网页 `:root` 和 `:root[data-theme="dark"]`）：`Sm.*` 和 `Color(light:dark:)` 是跟着外观自己换的动态颜色，不要写死 `Color.white` / `.black`（墨色底上的字用 `Sm.onInk`，页面底用 `Sm.background`，卡片 / 对话框底用 `Sm.surface`）；画成图片的东西（公式）要按 `colorScheme` 各画一张。图标用 `Lucide`（和网页同一份路径），不用 SF Symbols；系统容器只收 `Image` 的地方（如 Tab 图标）经 `NFGlassTabIcons` 把同一份 Lucide 路径渲染成模板图片。材质、浮动栏与系统容器的兼容层封装在 `DesignSystem/LiquidGlass.swift` 和 `GlassChrome.swift`（iOS 26+ Liquid Glass、iOS 17–18 系统毛玻璃、“降低透明度”与 `nfForceSolidChrome` 回退实色底，三条路径由 `NFChromePath` 判断），界面层不各自判断系统版本。
 - **并发**：Swift 5 语言模式；async/await，不用 Combine；UI 状态只在主线程改。
 - **注释**：和 Android 端一样用中文，写“为什么”和对应的网页 / Android 出处，不写显而易见的。
 
