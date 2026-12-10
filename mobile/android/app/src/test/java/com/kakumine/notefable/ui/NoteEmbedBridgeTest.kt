@@ -216,6 +216,10 @@ class NoteEmbedBridgeTest {
         assertEquals(EmbedMessage.AiGenerate(open = false, busy = true), EmbedMessage.parse("""{"type":"aiGenerate","state":"closed","busy":true}"""))
         assertEquals(EmbedMessage.AiGenerate(open = false, busy = false), EmbedMessage.parse("""{"type":"aiGenerate","state":"closed"}"""))
         assertNull(EmbedMessage.parse("""{"type":"aiGenerate","state":"other"}"""))
+        assertEquals(EmbedMessage.BlockDrag("start"), EmbedMessage.parse("""{"type":"blockDrag","state":"start"}"""))
+        assertEquals(EmbedMessage.BlockDrag("move"), EmbedMessage.parse("""{"type":"blockDrag","state":"move"}"""))
+        assertEquals(EmbedMessage.BlockDrag("end"), EmbedMessage.parse("""{"type":"blockDrag","state":"end"}"""))
+        assertNull(EmbedMessage.parse("""{"type":"blockDrag","state":"unknown"}"""))
 
         val script = NoteEmbedBridge.aiGenerateOpenScript(
             com.kakumine.notefable.data.AiGenerateTarget(

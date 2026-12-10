@@ -28,6 +28,7 @@ import { MathEditorProvider, canInsertInlineMath, convertSelectionToInlineMath, 
 import { NoteWhiteboardProvider, createWhiteboardBlockSpec, markNextWhiteboardBlockAutoOpen } from "@/components/note-whiteboard";
 import { NOTE_TEXT_BLOCKS, blockMatchesTarget, codeBlockText, selectedRootBlocks } from "@/lib/note-block-actions";
 import { BLOCK_COLORS, NoteBlockSelectionOverlay, blockSelectionExtension, convertBlocks, duplicateBlocks, paintBlocksColor, useNoteBlockSelection, type NoteBlockEditorLike } from "@/components/note-block-selection-ui";
+import { MOBILE_SIDE_MENU_MAX_WIDTH, createSideMenuOffsetMiddleware, shouldHideSideMenu } from "@/lib/note-touch-drag";
 import { buildNoteBlockSelection, normalizeBlockSelection, type SelectableBlock } from "@/lib/note-block-selection";
 import { COLORS_DEFAULT } from "@blocknote/core";
 import type { PageSelection } from "@/lib/page-ai/types";
@@ -47,6 +48,34 @@ export function sideMenuPlacementFor(dir: TextDirection): "left-start" | "right-
 
 export function submenuPositionFor(dir: TextDirection): "left" | "right" {
   return dir === "rtl" ? "left" : "right";
+}
+
+function readHideSideMenu(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return shouldHideSideMenu({
+    coarsePointer: window.matchMedia("(hover: none) and (pointer: coarse)").matches,
+    narrowViewport: window.matchMedia(`(max-width: ${MOBILE_SIDE_MENU_MAX_WIDTH}px)`).matches,
+  });
+}
+
+function useHideSideMenu(): boolean {
+  const [hidden, setHidden] = useState<boolean>(readHideSideMenu);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const coarseMq = window.matchMedia("(hover: none) and (pointer: coarse)");
+    const narrowMq = window.matchMedia(`(max-width: ${MOBILE_SIDE_MENU_MAX_WIDTH}px)`);
+    const update = () => {
+      setHidden(shouldHideSideMenu({ coarsePointer: coarseMq.matches, narrowViewport: narrowMq.matches }));
+    };
+    update();
+    coarseMq.addEventListener("change", update);
+    narrowMq.addEventListener("change", update);
+    return () => {
+      coarseMq.removeEventListener("change", update);
+      narrowMq.removeEventListener("change", update);
+    };
+  }, []);
+  return hidden === true;
 }
 
 const CODE_LANGUAGES: Record<string, { name: string; aliases?: string[] }> = codeBlockOptions.supportedLanguages;
@@ -701,8 +730,14 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
   const openPageRef = useRef(onOpenPage);
   useEffect(() => { openPageRef.current = onOpenPage; }, [onOpenPage]);
   const mentionContext = useMemo(() => ({ pages, loadPages, openPage }), [pages, loadPages, openPage]);
+  const hideSideMenu = useHideSideMenu();
   const sideMenuFloatingOptions = useMemo(
-    () => ({ useFloatingOptions: { placement: sideMenuPlacementFor(dir) } }),
+    () => ({
+      useFloatingOptions: {
+        placement: sideMenuPlacementFor(dir),
+        middleware: [createSideMenuOffsetMiddleware()],
+      },
+    }),
     [dir],
   );
   // 下の uploadFile から、作ったエディターを参照する（設定は作る前に渡すため）。
@@ -763,6 +798,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
   const editorWrapRef = useRef<HTMLDivElement>(null);
   // ページ内検索（page-find.ts）：このエディターの中の文字を探す。
   useEffect(() => currentPageId ? registerPageFind(currentPageId, createDomPageFind(() => editorWrapRef.current)) : undefined, [currentPageId]);
+  const clearMediaSelectionRef = useRef<(() => void) | null>(null);
   const blockSelection = useNoteBlockSelection({
     editor: editor as NoteBlockEditorLike,
     editable,
@@ -770,6 +806,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     workspaceRef,
     onAskAi,
     onSelectionChange,
+    onTouchDragStart: () => clearMediaSelectionRef.current?.(),
   });
   const {
     selectedIds: selectedBlockIds,
@@ -789,6 +826,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     selectedBlockIds,
     clearBlockSelection,
   });
+  useEffect(() => { clearMediaSelectionRef.current = clearMediaSelection; }, [clearMediaSelection]);
   const blockSelectionCtx = useMemo<BlockSelectionCtx>(() => ({
     selectedIds: selectedBlockIds,
     selectedIdSet: selectedBlockIdSet,
@@ -1083,7 +1121,7 @@ function NoteEditorBody({ blocks, onChange, editable, embedded = false, generate
     }}>
       <FormattingToolbarController formattingToolbar={nativeEditBar ? NativeMediaToolbar : NoteFormattingToolbar} />
       <FilePanelController filePanel={NoteFilePanel} />
-      <SideMenuController sideMenu={NoteSideMenu} floatingUIOptions={sideMenuFloatingOptions} />
+      {!hideSideMenu && <SideMenuController sideMenu={NoteSideMenu} floatingUIOptions={sideMenuFloatingOptions} />}
       <SuggestionMenuController triggerCharacter="/" suggestionMenuComponent={SlashMenu} getItems={async (query): Promise<SlashItem[]> => slashItems(query)} />
       <SuggestionMenuController triggerCharacter="@" suggestionMenuComponent={MentionMenu} getItems={async (query) => mentionItems(query)} />
       <TouchMediaToolbar
