@@ -30,6 +30,7 @@ import {
   updateSlidesDraft, workingSlidesNoteIds, type SlidesFlush, type SlidesJob, type SlidesWizardView,
 } from "@/lib/slides-wizard-jobs";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
 
 // 「AI でスライドを作る」の窓（docs/architecture/slides.md の「AI 生成幻灯片」）。状態と要求は src/lib/slides-wizard-jobs.ts、
 // 下書きは src/lib/slides-wizard-draft.ts。手順は ①材料と設定 → ②編集できる大綱 → ③生成 → 「Open slides」。
@@ -125,11 +126,9 @@ function SlidesWizardDialog({ view, embedded, flush }: { view: SlidesWizardView;
   useEffect(() => {
     if (!wantsNotes) return;
     const controller = new AbortController();
-    void fetch("/api/pages", { signal: controller.signal, cache: "no-store" }).then(async (response) => {
-      const data: unknown = await response.json().catch(() => null);
-      const list = data && typeof data === "object" ? (data as { pages?: unknown }).pages : undefined;
-      if (!response.ok || !Array.isArray(list)) throw new Error("list failed");
-      const live = (list as (WizardNote & { kind?: unknown })[]).filter((page) => pageKindOf(page) === "note")
+    void fetchWorkspacePageList({ signal: controller.signal }).then((result) => {
+      if (controller.signal.aborted || result.status !== "ok") return;
+      const live = result.pages.filter((page) => pageKindOf(page) === "note")
         .map((page) => ({ id: page.id, title: page.title, icon: page.icon ?? null }));
       setNotes(live);
       setNotesError("");
