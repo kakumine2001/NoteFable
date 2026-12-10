@@ -156,9 +156,11 @@ private struct ImageViewerHostRepresentable: UIViewControllerRepresentable {
             onDismiss: @escaping @MainActor () -> Void
         ) {
             if let image {
-                if let current = presentedController, presentedImage == image, !current.isBeingDismissed {
+                if let current = presentedController, presentedImage == image {
                     pendingArgs = nil
-                    current.updateLayoutDirection(isRightToLeft)
+                    if !current.isBeingDismissed {
+                        current.updateLayoutDirection(isRightToLeft)
+                    }
                     return
                 }
                 if let existing = presentedController, !existing.isBeingDismissed {
@@ -187,8 +189,12 @@ private struct ImageViewerHostRepresentable: UIViewControllerRepresentable {
                     usesNativeZoom: usesNativeZoom,
                     onDismiss: { [weak self] dismissedViewer in
                         guard let self, self.presentedController === dismissedViewer else { return }
+                        let dismissedImage = self.presentedImage
                         self.presentedController = nil
                         self.presentedImage = nil
+                        if self.pendingArgs?.image == dismissedImage {
+                            self.pendingArgs = nil
+                        }
                         onDismiss()
                     }
                 )
@@ -821,7 +827,12 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     try loaded.data.write(to: fileURL, options: .atomic)
                 }.value
-                guard !Task.isCancelled else {
+                guard !Task.isCancelled,
+                      !self.isClosing,
+                      !self.isBeingDismissed,
+                      self.view.window != nil,
+                      self.presentedViewController == nil
+                else {
                     try? FileManager.default.removeItem(at: folder)
                     return
                 }
@@ -845,6 +856,8 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
     private func closeViewer(dragOffset: CGPoint?) {
         guard !isClosing else { return }
         isClosing = true
+        shareTask?.cancel()
+        shareTask = nil
         view.isUserInteractionEnabled = false
 
         if usesNativeZoom {

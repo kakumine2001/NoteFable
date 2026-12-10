@@ -555,6 +555,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
         suppressClickUntilRef.current = performance.now() + 350;
         const snappedScale = snapPinchReleaseScale(transformRef.current.scale, maxScaleRef.current);
         if (snappedScale === IMAGE_VIEWER_MIN_SCALE && isZoomed(transformRef.current.scale)) {
+          transformRef.current = IDENTITY_TRANSFORM;
           setAnimating(!prefersReducedMotion());
           setTransform(IDENTITY_TRANSFORM);
         }

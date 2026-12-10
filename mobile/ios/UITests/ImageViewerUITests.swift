@@ -116,6 +116,15 @@ final class ImageViewerUITests: XCTestCase {
             waitUntil(timeout: 4.0) { (viewerImage.value as? String) != "100%" },
             "Double-tapping should zoom in"
         )
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        // 放大状态下向下拖动应平移图片而不是误关查看器。
+        let zoomedStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        let zoomedEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        zoomedStart.press(forDuration: 0.05, thenDragTo: zoomedEnd)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(closeButton.exists && viewerImage.exists, "Swiping down while zoomed in must keep the image viewer open")
+
         viewerImage.doubleTap()
         XCTAssertTrue(
             waitUntil(timeout: 4.0) { (viewerImage.value as? String) == "100%" },

@@ -4593,8 +4593,10 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   width: auto;
   height: auto;
   border-radius: 6px;
-  background: #ffffff;
   object-fit: contain;
+}
+.ws-image-preview[data-loaded="true"] {
+  background: #ffffff;
 }
 .ws-image-preview-meta { display: flex; justify-content: flex-end; align-items: center; margin-top: 6px; }
 .ws-image-report-link {
