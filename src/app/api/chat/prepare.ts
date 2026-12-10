@@ -1,0 +1,551 @@
+import { NextResponse } from "next/server";
+import { getOrCreateUser } from "@/lib/auth";
+import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
+import {
+  AttachmentValidationError,
+  buildAttachmentPrompt,
+  isImageFile,
+  prepareAttachments,
+  validateAttachmentFiles,
+  validateMultipartRequestSize,
+} from "@/lib/files";
+import { MAX_CLAUDE_IMAGE_BYTES, MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_TOTAL_BYTES, MAX_UPLOAD_FILE_BYTES } from "@/lib/upload-limits";
+import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
+import { storageLimitResponse } from "@/lib/stored-files";
+import { StorageLimitError } from "@/lib/usage-plans";
+import { buildHistoryInput, currentTurnNote, type HistoryHygiene } from "@/lib/chat-history";
+import { factsByMessage, loadProposalFacts } from "@/lib/chat-proposal-facts";
+import { localTime, resolveTimeZone, turnTail, withNotes, type ProposalFact, type UserTimeZone } from "@/lib/chat-turn-context";
+import { requestLocale } from "@/lib/page-kind-errors";
+import type { Locale } from "@/lib/i18n/locale";
+import type { FailureInfo } from "@/lib/failure-text";
+import { restoreCompaction } from "@/lib/chat-compaction";
+import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS } from "@/lib/chat-tools";
+import {
+  getModelOption,
+  normalizeModel,
+  normalizeReasoning,
+  type ModelOption,
+  type ReasoningEffort,
+} from "@/lib/models";
+import { prisma } from "@/lib/prisma";
+import { loadProjectContext, loadProjectInstructions, type ProjectContext } from "@/lib/chat-project-context";
+import { AttachedNotesError, liveOwnedNoteIds, loadAttachedNotesContext, parseAttachedNoteIds, type AttachedContextNote } from "@/lib/chat-attached-notes";
+import {
+  normalizeWebSearchMode,
+  type WebSearchMode,
+} from "@/lib/web-search";
+import { msg, fmt } from "@/lib/i18n/translate";
+import { logHarness, safeErrorFields } from "@/lib/harness-log";
+import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
+import type { PageKind } from "@/lib/page-kinds";
+import { makeTitle, parseChatSelectionIds } from "./wire";
+import {
+  appendUserTurn,
+  CHAT_ATTACHMENT_SELECT,
+  loadFailures,
+  prepareRerunTurn,
+} from "./persistence";
+
+export type ChatNoteRef = {
+  readonly id: string;
+  readonly title: string;
+  readonly kind: PageKind;
+  readonly projectId: string | null;
+};
+
+export type PreparedChatTurn = Readonly<{
+  deadlineAt: number;
+  drainCutoffAt: number;
+  requestedAt: Date;
+  zone: UserTimeZone;
+  uiLocale: Locale;
+  message: string;
+  noteId: string;
+  noteSelection: boolean;
+  selectionPageId: string;
+  selectionIds: string[];
+  autoApply: boolean;
+  model: string;
+  upstreamModel: string;
+  modelOption: ModelOption;
+  reasoning: ReasoningEffort;
+  webSearchMode: WebSearchMode;
+  rerun: boolean;
+  pageIds: string[];
+  user: Awaited<ReturnType<typeof getOrCreateUser>>;
+  note: ChatNoteRef | null;
+  usageTicket: UsageTicket;
+  sessionId: string;
+  stopBaseline: number;
+  contextNote: ChatNoteRef | null;
+  projectContext: ProjectContext | null;
+  hasAttachments: boolean;
+  userMessageId: string;
+  replacedIds: string[];
+  rerunSelection: { pageId: string; ids: string[] } | null;
+  isFirstMessage: boolean;
+  placeholderTitle: string;
+  attachedNotes: AttachedContextNote[];
+  restoredItems: Record<string, unknown>[];
+  coveredMessageIds: string[];
+  historyInput: { role: string; content: unknown }[];
+  currentTurn: { role: string; content: unknown };
+  tail: string;
+  currentTurnWithTail: { role: string; content: unknown };
+}>;
+
+export type PrepareChatTurnResult =
+  | { response: Response }
+  | { turn: PreparedChatTurn };
+
+// チャット送信の前処理。添付検証、所有者確認、回数予約、セッション・発言の保存、履歴と文脈の組み立てを行い、
+// 早期に返す Response か、ストリームへ渡す読み取り専用の PreparedChatTurn を返す。
+export async function prepareChatTurn(
+  request: Request,
+  usageRef: { ticket?: UsageTicket },
+): Promise<PrepareChatTurnResult> {
+  // 回答の期限はリクエストの受け付けから数える（添付の準備にかかった時間も関数の実行時間に入るため）。
+  const startedAt = Date.now();
+  const deadlineAt = startedAt + ANSWER_DEADLINE_MS;
+  // 止められたあとに、実行中の提案のツールを待つ最後の時刻（関数の上限までに保存とタイトルの分を残す）。
+  const drainCutoffAt = startedAt + DRAIN_CUTOFF_MS;
+  // 今日の日付・今の時刻と、利用者の時間帯（Vercel が IP から付ける）と画面の言語。
+  const requestedAt = new Date();
+  const zone = resolveTimeZone(request.headers.get("x-vercel-ip-timezone"));
+  const uiLocale = requestLocale(request);
+  try {
+    validateMultipartRequestSize(request);
+  } catch (error) {
+    const status = error instanceof AttachmentValidationError ? error.status : 400;
+    const message =
+      error instanceof AttachmentValidationError ? error.message : "Request body is too large.";
+
+    return { response: NextResponse.json({ error: message }, { status }) };
+  }
+
+  // multipart/form-data の解析結果。本文と添付ファイルの両方をここから取り出す。
+  let formData: FormData;
+
+  try {
+    formData = await request.formData();
+  } catch {
+    return { response: NextResponse.json({ error: msg("Invalid multipart form data.") }, { status: 400 }) };
+  }
+
+  // ユーザーが入力した本文。空白だけの送信は後続のチェックで拒否する。
+  const message = String(formData.get("message") ?? "").trim();
+  // 既存チャットに送る場合のセッション ID。新規チャットでは空文字になる。
+  const sessionId = String(formData.get("sessionId") ?? "").trim();
+  // ノートを開いたまま使う AI アシスタントからの送信なら、そのノートの ID。通常のチャットでは空。
+  const noteId = String(formData.get("noteId") ?? "").trim();
+  // ノートエディターで選択した範囲に対する依頼かどうか（noteId がある時だけ有効）。
+  const noteSelection = Boolean(noteId && formData.get("noteSelection") === "1");
+  // 分割表示の通常チャットで添付ページの一部分を選んだときの対象ページ ID（所有・添付済みのページのみ有効）。
+  const selectionPageId = !noteId ? String(formData.get("selectionPageId") ?? "").trim() : "";
+  // ホワイトボード・スライドで選んだ要素・スライドの ID（noteId または selectionPageId がある時だけ有効）。
+  const selectionIds = noteId || selectionPageId ? parseChatSelectionIds(formData.get("selectionIds")) : [];
+  if (selectionIds === null) return { response: NextResponse.json({ error: msg("Invalid request.") }, { status: 400 }) };
+  // AI パネルの「自動適用」（noteId がある時だけ有効）。提案をすぐ適用し、利用者はカードから元に戻せる。
+  const autoApply = Boolean(noteId && formData.get("autoApply") === "1");
+  // クライアントから送られたモデル ID を、許可済み ID のどれかへ正規化する。
+  const registry = getModelRegistry();
+  const model = normalizeModel(formData.get("model"), registry);
+  // 実際に上流 API へ渡すモデル名。環境変数で別名に差し替え可能。
+  const upstreamModel = upstreamModelFor(model, registry.options);
+  // 対応プロバイダーや画像入力可否など、モデルの機能情報。
+  const modelOption = getModelOption(model, registry.options);
+  // 推論強度。モデルごとの対応値から外れていればデフォルトへ戻す。
+  const reasoning = normalizeReasoning(formData.get("reasoning"), model, registry.options);
+  // 検索非対応モデルでは、古いクライアントの指定も off に正規化する。
+  // フィールド未指定でも検索対応モデルなら auto になる。
+  // ノート用の送信は検索なし固定（ブラウザ側の指定に任せない）。
+  const webSearchMode = normalizeWebSearchMode(
+    noteId ? "off" : formData.get("webSearch"),
+    modelOption.supportsWebSearch,
+  );
+
+  // 発言の編集（edit = 書き直す自分の発言の ID）と回答の再生成（regenerate = 作り直す回答の ID）。
+  // どちらも元の版を消さずに隠し、同じ位置に新しい版を作る。
+  const editId = String(formData.get("edit") ?? "").trim();
+  const regenerateId = String(formData.get("regenerate") ?? "").trim();
+  const rerun = Boolean(editId || regenerateId);
+  if (rerun && ((editId && regenerateId) || !sessionId || noteId || (editId || regenerateId).length > 64)) {
+    return { response: NextResponse.json({ error: msg("Invalid request.") }, { status: 400 }) };
+  }
+
+  // 再生成は元の発言をそのまま使うので、本文は要らない。
+  if (!message && !regenerateId) {
+    return { response: NextResponse.json({ error: msg("Message is required.") }, { status: 400 }) };
+  }
+
+  // 発言に添付したノートの ID。本文はここでは読まず、所有の確認のあとで文脈として読み直す。
+  let pageIds: string[];
+  try {
+    pageIds = parseAttachedNoteIds(formData.get("pages"));
+  } catch (error) {
+    if (!(error instanceof AttachedNotesError)) throw error;
+    return { response: NextResponse.json({ error: error.message }, { status: 400 }) };
+  }
+
+  // FormData 内の files フィールドから、実際の File オブジェクトだけを取り出す。
+  // 編集・再生成は元の発言の添付を引き継ぐので、新しい添付は受け取らない。
+  let files = rerun ? [] : formData
+    .getAll("files")
+    .filter((value): value is File => value instanceof File);
+
+  const uploadRefs = rerun ? null : formData.get("uploads");
+  let uploadUser: Awaited<ReturnType<typeof getOrCreateUser>> | undefined;
+  if (uploadRefs) {
+    try {
+      const tickets = parseUploadReferences(uploadRefs);
+      uploadUser = await getOrCreateUser();
+      files = await loadChatUploads(tickets, uploadUser.id, files);
+    } catch (error) {
+      return { response: NextResponse.json({ error: error instanceof AttachmentValidationError ? error.message : msg("Unable to read attachments. Please upload them again.") }, { status: error instanceof AttachmentValidationError ? error.status : 400 }) };
+    }
+  }
+
+  try {
+    validateAttachmentFiles(files);
+  } catch (error) {
+    const status = error instanceof AttachmentValidationError ? error.status : 400;
+    const message = error instanceof Error ? error.message : "Invalid attachment.";
+
+    return { response: NextResponse.json({ error: message }, { status }) };
+  }
+
+  if (!modelOption.supportsImageInput && files.some(isImageFile)) {
+    return {
+      response: NextResponse.json(
+        { error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) },
+        { status: 400 },
+      ),
+    };
+  }
+
+
+  // 署名付き Cookie から匿名ユーザーを取得または作成し、以降の DB 操作の所有者にする。
+  const user = uploadUser ?? await getOrCreateUser();
+
+  // ノート用の送信なら自分のノートかを確かめ、添付するノートも自分の生きたノートだけを残す（独立な読み取りなので並行実行）。
+  const [note, ownedPageIds] = await Promise.all([
+    noteId
+      ? prisma.notePage.findFirst({ where: { id: noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
+      : Promise.resolve(null),
+    pageIds.length ? liveOwnedNoteIds(user.id, pageIds) : Promise.resolve<string[]>([]),
+  ]);
+  if (noteId && !note) {
+    return { response: NextResponse.json({ error: msg("Page not found.") }, { status: 404 }) };
+  }
+  // 添付するノートは自分の生きたノートだけを残す。ほかの ID は記録も文脈にも使わない。
+  pageIds = ownedPageIds;
+
+  // 1 日の送信回数を数える。上限なら会話を作る前に断る。このあとの検証で断るとき、何も返せずに失敗したときは戻す。
+  const usage = await consumeUsage(user, "chat", clientNetworkKey(request));
+  if (!usage.ok) {
+    return { response: usageLimitResponse(usage, "chat") };
+  }
+  const usageTicket = usage.ticket;
+  usageRef.ticket = usageTicket;
+
+  // sessionId があれば所有者一致の既存セッションを探し、なければ今回の送信で新規作成する。
+  // ノートの中からの送信（noteId あり）は、そのノートで始めた会話だけを続けられる。
+  // ノートで始めた会話は Chats の一覧にも出るので、Chats からの送信（noteId なし）は自分のどの会話も続けられる。
+  const session = sessionId
+    ? await prisma.session.findFirst({
+        where: { id: sessionId, userId: user.id, ...(note ? { noteId: note.id } : {}) },
+      })
+    : await prisma.session.create({
+        data: {
+          userId: user.id,
+          title: makeTitle(message),
+          ...(note ? { noteId: note.id } : {}),
+        },
+      });
+
+  if (!session) {
+    await refundUsage(usageTicket);
+    return { response: NextResponse.json({ error: msg("Session not found.") }, { status: 404 }) };
+  }
+
+  // ノートで始めた会話を Chats で続けるときも、どのノートの話かをモデルに伝える。ゴミ箱のノート・消えたノートなら普通のチャットとして続ける。
+  const contextNote = note ?? (session.noteId
+    ? await prisma.notePage.findFirst({ where: { id: session.noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
+    : null);
+
+  // プロジェクトの会話なら、共通指示と参照ノートを毎回読み直して渡す（ノートの編集は次の送信から反映される）。
+  // 読み込みに失敗してもチャット自体は止めず、文脈なしで続ける。ノートの中からの送信にはプロジェクトの文脈を足さない。
+  let projectContext: ProjectContext | null = null;
+  if (session.projectId && !note) {
+    try {
+      projectContext = await loadProjectContext(user.id, session.projectId);
+    } catch (error) {
+      logHarness("chat.project_context_unavailable", safeErrorFields(error), "error");
+    }
+  } else if (contextNote?.projectId) {
+    // ページの AI パネル（とそこで始めた会話）では、ページが属するプロジェクトの共通指示だけを渡す（ページ・ファイルの本文は渡さない）。
+    try {
+      projectContext = await loadProjectInstructions(user.id, contextNote.projectId);
+    } catch (error) {
+      logHarness("chat.project_instructions_unavailable", safeErrorFields(error), "error");
+    }
+  }
+
+  // 添付ファイルを、DB 保存用のメタ情報とモデル入力用の抽出テキスト/画像 data URL に変換する。
+  const inlineImageTotalBytes =
+    modelOption.provider === "anthropic"
+      ? MAX_CLAUDE_IMAGE_TOTAL_BYTES
+      : modelOption.provider === "gemini"
+        ? MAX_GEMINI_IMAGE_TOTAL_BYTES
+        : undefined;
+  const optimizeInlineImages = inlineImageTotalBytes !== undefined;
+  const imageCount = files.filter(isImageFile).length;
+  // Reserve half the image budget for older turns; divide current-turn budget
+  // across every image so a batch of ten can still be sent together.
+  const inlineImageBudget = optimizeInlineImages
+    ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((inlineImageTotalBytes / 2) / Math.max(1, imageCount)))
+    : undefined;
+  let attachments: Awaited<ReturnType<typeof prepareAttachments>>;
+  try {
+    // 画像は持ち主の容量に数えて保存する（入らなければ 413、この送信は数えない）。
+    attachments = await prepareAttachments(files, inlineImageBudget, user);
+  } catch (error) {
+    await refundUsage(usageTicket);
+    if (error instanceof StorageLimitError) return { response: storageLimitResponse(error) };
+    return { response: NextResponse.json({ error: msg("Unable to process an attachment. Please check that the file can be opened and try again.") }, { status: 400 }) };
+  }
+  // 抽出できたテキストを、今回のユーザー入力へ差し込む追加プロンプトにする。
+  const attachmentPrompt = buildAttachmentPrompt(attachments);
+
+  // ユーザー発言は上流 API 呼び出し前に保存する。
+  let userMessage: { id: string };
+  // 再生成で置き換えられる回答と、その先に続いていた発言。新しい回答を保存するときに隠す（それまでは表示のまま残し、
+  // 途中で処理が落ちても元の会話が消えたように見えないようにする）。履歴とノートの文脈からは、ここで外す。
+  let replacedIds: string[] = [];
+  // 分割表示で送った選区 ID を、編集・再生成のときも元の発言の MessageNote から引き継ぐ。
+  let rerunSelection: { pageId: string; ids: string[] } | null = null;
+  if (rerun) {
+    const prepared = await prepareRerunTurn({
+      sessionId: session.id,
+      userId: user.id,
+      editId,
+      regenerateId,
+      message,
+      model,
+      reasoning,
+      supportsImageInput: modelOption.supportsImageInput,
+    });
+    if ("error" in prepared) {
+      await refundUsage(usageTicket);
+      return {
+        response: prepared.error === "images"
+          ? NextResponse.json({ error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) }, { status: 400 })
+          : NextResponse.json({ error: msg("Message not found.") }, { status: 404 }),
+      };
+    }
+    userMessage = { id: prepared.userMessageId };
+    replacedIds = prepared.replaced;
+    rerunSelection = prepared.selection;
+  } else {
+    userMessage = await appendUserTurn({
+      sessionId: session.id,
+      message,
+      model,
+      reasoning,
+      attachments,
+      pageIds,
+      selectionPageId,
+      selectionIds,
+    });
+  }
+
+  // 新規作成、または空の "New chat" に最初の発言が来たときだけ AI タイトルを作る。
+  const isFirstMessage = !rerun && (!sessionId || (session.title === "New chat" && !session.titleManual));
+  const placeholderTitle = makeTitle(message);
+  const completeProjectPageIds = projectContext?.notes
+    .filter((item) => !item.truncated)
+    .map((item) => item.id);
+
+  // この会話で添付されたノート読み込み・仮タイトルの保存・会話履歴の取得は互いに独立なので並行して行う。
+  // 添付ノートの読み込みに失敗してもチャットは止めない。
+  const [attachedNotes, , history] = await Promise.all([
+    loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds).catch((error: unknown): AttachedContextNote[] => {
+      logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
+      return [];
+    }),
+    !rerun && session.title === "New chat" && !session.titleManual
+      ? prisma.session.updateMany({
+          where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
+          data: { title: placeholderTitle },
+        })
+      : Promise.resolve(null),
+    // 全モデルとも会話の（表示中の枝の）全メッセージを読む。圧縮に対応するモデルはプロバイダーが要約するまで履歴を保持する。
+    // 今回の発言（と、再生成で置き換えられる発言）は履歴から外す。
+    prisma.message.findMany({
+      where: {
+        sessionId: session.id,
+        active: true,
+        id: { notIn: [userMessage.id, ...replacedIds] },
+      },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        role: true,
+        content: true,
+        // 回答を作ったモデル。DeepSeek の回答だけ、行頭の <tool_result> も壊れた記法として履歴から外す。
+        model: true,
+        providerContext: true,
+        attachments: {
+          select: {
+            filename: true,
+            mimeType: true,
+            size: true,
+            extractedText: true,
+            imageStoragePath: true,
+          },
+        },
+      },
+    }),
+  ]);
+
+  const restored = modelOption.supportsCompaction
+    ? restoreCompaction(history, modelOption.provider, upstreamModel)
+    : { history, items: [] };
+  const coveredMessageIds = [...history.map((item) => item.id), userMessage.id];
+
+  // 履歴の手入れに使う、回答の失敗の記録と、回答が出した提案。どちらも読めなければ手入れなしで続ける。
+  const assistantIds = history.filter((item) => item.role === "ASSISTANT").map((item) => item.id);
+  const [failures, proposalFacts] = await Promise.all([
+    loadFailures(session.id, assistantIds).catch((error: unknown) => {
+      logHarness("chat.history_failures_unavailable", safeErrorFields(error), "error");
+      return new Map<string, FailureInfo>();
+    }),
+    loadProposalFacts(user.id, session.id, assistantIds).catch((error: unknown): ProposalFact[] => {
+      logHarness("chat.proposal_facts_unavailable", safeErrorFields(error), "error");
+      return [];
+    }),
+  ]);
+  const hygiene: HistoryHygiene = {
+    // 旧版の DeepSeek のモデル ID（一覧から消えたもの）も名前で見分ける。
+    isDeepSeekModel: (id) => id.startsWith("deepseek") || registry.options.some((option) => option.id === id && option.provider === "deepseek"),
+    proposals: factsByMessage(proposalFacts),
+  };
+  const historyRows = restored.history.map((item) => ({ ...item, failure: failures.get(item.id) ?? null }));
+  // 直前の回答が途中で切れた・提案を出したことを、今回の発言の先頭で伝える（履歴として送り直すときも同じ文になる）。
+  const previousReply = currentTurnNote(historyRows, hygiene);
+
+  // 画像入力に対応する添付は、Responses API の input_image パートとして追加する。
+  const imageParts = attachments
+    .filter((attachment) => attachment.imageInputDataUrl)
+    .map((attachment) => ({
+      type: "input_image",
+      image_url: attachment.imageInputDataUrl,
+    }));
+
+  // 今回のユーザー入力。添付テキスト、本文、画像の順に 1 つの user メッセージへまとめる。
+  const currentUserContent = [
+    ...(attachmentPrompt
+      ? [
+          {
+            type: "input_text",
+            text: attachmentPrompt,
+          },
+        ]
+      : []),
+    {
+      type: "input_text",
+      text: message,
+    },
+    ...imageParts,
+  ];
+
+  // 過去の添付の復元と、編集・再生成時の今回の発言の復元は独立なので並行して行う。
+  const [historyInput, rerunContent] = await Promise.all([
+    buildHistoryInput(
+      historyRows,
+      modelOption.supportsImageInput,
+      optimizeInlineImages ? MAX_CLAUDE_IMAGE_BYTES : undefined,
+      modelOption.supportsCompaction ? Infinity : undefined,
+      // 編集・再生成では今回の発言の画像を保存済みの添付から読み直すので、履歴には半分を残す。
+      optimizeInlineImages
+        ? (rerun ? inlineImageTotalBytes / 2 : Math.max(0, inlineImageTotalBytes - attachments.reduce((sum, item) => sum + (item.imageInputBytes ?? 0), 0)))
+        : undefined,
+      optimizeInlineImages,
+      false,
+      hygiene,
+    ),
+    // 編集・再生成では、今回の発言を保存済みの添付から組み立て直す。送信時と同じく、履歴用の枚数・合計の上限はかけない。
+    rerun
+      ? (async (): Promise<unknown> => {
+          const prompt = await prisma.message.findFirst({
+            where: { id: userMessage.id, sessionId: session.id },
+            select: { id: true, role: true, content: true, attachments: CHAT_ATTACHMENT_SELECT },
+          });
+          if (!prompt) return null;
+          const promptImages = prompt.attachments.filter((item) => item.imageStoragePath).length;
+          const [rebuilt] = await buildHistoryInput(
+            [prompt],
+            modelOption.supportsImageInput,
+            optimizeInlineImages ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((inlineImageTotalBytes / 2) / Math.max(1, promptImages))) : MAX_UPLOAD_FILE_BYTES,
+            Infinity,
+            optimizeInlineImages ? inlineImageTotalBytes / 2 : Infinity,
+            optimizeInlineImages,
+            true,
+          );
+          return rebuilt?.content ?? prompt.content;
+        })()
+      : Promise.resolve<unknown>(null),
+  ]);
+  const currentTurn = {
+    role: "user",
+    content: withNotes(rerun ? rerunContent ?? message : currentUserContent, { before: previousReply }),
+  };
+  // 今回の発言の末尾にだけ付ける注記（今の時刻と、この会話で出した提案の今の状態）。保存も履歴への再送もしない。
+  // Claude には別に渡し、注記の手前にキャッシュの区切りを置く（buildAnthropicRequest の turnNote）。
+  const tail = turnTail({ localTime: localTime(requestedAt, zone), proposals: proposalFacts });
+  const currentTurnWithTail = { ...currentTurn, content: withNotes(currentTurn.content, { after: tail }) };
+
+  return {
+    turn: {
+      deadlineAt,
+      drainCutoffAt,
+      requestedAt,
+      zone,
+      uiLocale,
+      message,
+      noteId,
+      noteSelection,
+      selectionPageId,
+      selectionIds,
+      autoApply,
+      model,
+      upstreamModel,
+      modelOption,
+      reasoning,
+      webSearchMode,
+      rerun,
+      pageIds,
+      user,
+      note,
+      usageTicket,
+      sessionId: session.id,
+      stopBaseline: session.stopRequestedAt?.getTime() ?? 0,
+      contextNote,
+      projectContext,
+      hasAttachments: attachments.length > 0,
+      userMessageId: userMessage.id,
+      replacedIds,
+      rerunSelection,
+      isFirstMessage,
+      placeholderTitle,
+      attachedNotes,
+      restoredItems: restored.items,
+      coveredMessageIds,
+      historyInput,
+      currentTurn,
+      tail,
+      currentTurnWithTail,
+    },
+  };
+}

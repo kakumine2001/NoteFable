@@ -86,7 +86,7 @@ flowchart LR
 | `src/app/[locale]/note-embed/page.tsx`、`src/components/note-embed.tsx`、`src/lib/native-bridge.ts` | Android / iOS 内嵌编辑器页面（笔记 / 白板 / 幻灯片）与 JS 桥接约定 |
 | `src/lib/hosts.ts`、`src/proxy.ts`、`src/lib/i18n/routing.ts` | 介绍页（`notefable.com`）与工作区（`app.notefable.com`）分域：按主机分流、旧链接转发、共享提示 Cookie（[deployment.md](deployment.md)） |
 | `src/lib/i18n/locale.ts`、`src/app/api/i18n/route.ts` | 17 种语言注册表、RTL 方向、回退规则与按需词典接口（[i18n.md](i18n.md)） |
-| `src/app/api/chat/route.ts` | 普通聊天主流程与共享 `buildInstructions()` |
+| `src/app/api/chat/route.ts`、`prepare.ts`、`stream.ts`、`providers.ts`、`tool-runner.ts`、`persistence.ts`、`wire.ts` | 普通聊天入口与共享 `buildInstructions()`（`route.ts`），以及拆出的前处理、流式控制、四家模型分派、工具执行、持久化与 SSE 编解码模块 |
 | `src/lib/chat-branches.ts`、`src/lib/chat-branch-store.ts` | 消息树（`parentId` / `active` / `selectedAt`）、编辑、重新生成、切换版本与分支 |
 | `src/app/api/images/route.ts` | 图片生成 / 图片编辑主流程 |
 | `src/app/privacy/page.tsx`、`src/app/terms/page.tsx`、`src/app/legal-notice/page.tsx`、`src/app/delete-account/page.tsx` | 公开的隐私权政策、服务条款、特定商取引法に基づく表記（日文）与账号删除说明页 |
