@@ -199,6 +199,22 @@ describe("WhiteboardFramePicker board list", () => {
     expect(view.errors()).toEqual(["Could not load pages."]);
     await view.unmount();
   });
+
+  it("treats a success response without a page array as an empty list, not as a failure", async () => {
+    // JSON でない応答（body が null）も、pages の無い JSON も同じ扱い。
+    for (const body of [{ unexpected: true }, null]) {
+      replies.set("/api/pages", { status: 200, body });
+      const view = mount();
+      view.renderSync(<WhiteboardFramePicker {...embedProps} pages={[summary("b1", "whiteboard", "Board b1")]} />);
+      expect(view.boards()).toEqual(["Board b1"]);
+      await settle();
+      expect(view.boards()).toEqual([]);
+      expect(view.errors()).toEqual([]);
+      // 共有の一覧キャッシュには書かない。
+      expect(dialogCache.getCachedWorkspacePages() ?? null).toBeNull();
+      await view.unmount();
+    }
+  });
 });
 
 describe("WhiteboardFramePicker board selection", () => {

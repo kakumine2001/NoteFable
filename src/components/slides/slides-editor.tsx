@@ -32,6 +32,7 @@ import { nativeCanPresent, nativeCanShowPptxImport, nativeCanShowUsageLimit, pos
 import { openPptxImport } from "@/lib/pptx-import-jobs";
 import { takeCanvasReveal } from "@/lib/search-reveal";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
 import { hasWhiteboardFrameProvider, refreshWhiteboardFrame, renderWhiteboardFramePicker, subscribeWhiteboardFrameProvider, type WhiteboardFrame, type WhiteboardPickerPage } from "@/lib/slides/whiteboard-embed";
 import { applyGeneratedSlideImage, clearPendingSlideImages, pendingSlideImageTasks } from "@/lib/slides/ai-images";
 import { createImageElement, createLineElement, createShapeElement, createTableElement, createTextElement, createWhiteboardElement } from "@/lib/slides/factory";
@@ -765,11 +766,10 @@ export default function SlidesEditor({ pageId, title, icon, data, version, gener
     if (!whiteboardPageIds.length) return;
     let cancelled = false;
     const check = () => {
-      void fetch("/api/pages", { cache: "no-store" })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((payload: { pages?: WhiteboardPickerPage[] } | null) => {
-          if (cancelled || !Array.isArray(payload?.pages)) return;
-          const byId = new Map(payload.pages.map((page) => [page.id, page]));
+      void fetchWorkspacePageList()
+        .then((result) => {
+          if (cancelled || result.status !== "ok") return;
+          const byId = new Map(result.pages.map((page) => [page.id, page]));
           setWhiteboardVersions((prev) => {
             const next = { ...prev };
             for (const id of whiteboardPageIds) {
