@@ -2,28 +2,20 @@ import { msg } from "@/lib/i18n/translate";
 import { dispatchPageUpdated, postToNative } from "@/lib/native-bridge";
 import { applyGeneratedSlideImage, pendingSlideImageTasks, type PendingSlideImageTask } from "@/lib/slides/ai-images";
 import { normalizeDeck, type Deck } from "@/lib/slides/model";
-import { storageLimitErrorFrom, usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
+import {
+  parseSlideImageTasks,
+  registerSlideImageJobsRuntime,
+  type SlideImageJob,
+  type SlideImageJobStatus,
+} from "@/lib/slides-image-jobs-client";
+import { storageLimitErrorFrom, usageLimitErrorFrom } from "@/lib/usage-plans";
 import type { NotePage } from "@/types/notes";
 
 // AI スライド生成時の逐页配図（POST /api/pages/images → PATCH /api/pages/:id）を pageId ごとに管理する。
 // ウィザード（SlidesWizardHost）とスライドエディター（SlidesEditor）が同じ状態を共有し、
 // 生成中にスライドを開いても進捗・停止・再開・上限表示がつながり、409 競合や二重課金を防ぐ。
 
-export type SlideImageJobStatus = "working" | "stopped" | "done" | "error";
-
-export type SlideImageJob = {
-  pageId: string;
-  status: SlideImageJobStatus;
-  total: number;
-  completed: number;
-  remaining: number;
-  currentSlideTitle: string | null;
-  // 停止ボタンが押され、進行中の 1 枚の保存完了を待って停止する途中。
-  stopping?: boolean;
-  error?: string;
-  usageLimit?: { tier: UsageTier; kind: "image"; message: string };
-  storageLimit?: { tier: UsageTier; used: number; limit: number; message: string };
-};
+export { parseSlideImageTasks, type SlideImageJob, type SlideImageJobStatus };
 
 export type SlideImageEditorHandle = {
   getDeck: () => Deck;
@@ -80,25 +72,6 @@ export function registerSlideImageEditor(pageId: string, handle: SlideImageEdito
   return () => {
     if (editors.get(pageId) === handle) editors.delete(pageId);
   };
-}
-
-export function parseSlideImageTasks(value: unknown): PendingSlideImageTask[] {
-  if (!Array.isArray(value)) return [];
-  const tasks: PendingSlideImageTask[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== "object") continue;
-    const candidate = item as Record<string, unknown>;
-    if (typeof candidate.slideId !== "string" || !candidate.slideId) continue;
-    if (typeof candidate.elementId !== "string" || !candidate.elementId) continue;
-    if (typeof candidate.prompt !== "string" || !candidate.prompt.trim()) continue;
-    tasks.push({
-      slideId: candidate.slideId,
-      elementId: candidate.elementId,
-      slideTitle: typeof candidate.slideTitle === "string" ? candidate.slideTitle : "",
-      prompt: candidate.prompt.trim(),
-    });
-  }
-  return tasks;
 }
 
 function setJob(pageId: string, job: SlideImageJob) {
@@ -538,3 +511,14 @@ export async function resumeSlideImageJob(pageId: string) {
     });
   }
 }
+
+registerSlideImageJobsRuntime({
+  getSlideImageJob,
+  isSlideImageJobWorking,
+  isAnySlideImageJobWorking,
+  startSlideImageJob,
+  resumeSlideImageJob,
+  stopSlideImageJob,
+  resetSlideImageJobs,
+  subscribeSlideImageJobs,
+});

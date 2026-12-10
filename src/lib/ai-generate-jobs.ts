@@ -26,12 +26,13 @@ import {
   type SlidesSource,
 } from "@/lib/slides/ai-wizard";
 import {
-  isAnySlideImageJobWorking,
-  isSlideImageJobWorking,
+  isAnySlideImageJobWorkingOnUse as isAnySlideImageJobWorking,
+  isSlideImageJobWorkingOnUse as isSlideImageJobWorking,
   parseSlideImageTasks,
-  startSlideImageJob,
-  subscribeSlideImageJobs,
-} from "@/lib/slides-image-jobs";
+  preloadSlideImageJobs,
+  startSlideImageJobOnUse as startSlideImageJob,
+  subscribeSlideImageJobsOnUse as subscribeSlideImageJobs,
+} from "@/lib/slides-image-jobs-client";
 import type { WizardNote } from "@/lib/slides-wizard-draft";
 import type { SlidesFlush } from "@/lib/slides-wizard-jobs";
 import { usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
@@ -483,6 +484,8 @@ export async function submitAiGenerate({
     : crypto.randomUUID();
   session.draft = { ...session.draft, request: { stage, clientRequestId, key: bodyKey } };
   persist(key, session);
+
+  if (stage === "slides-deck" && draft.slidesOptions.generateImages) void preloadSlideImageJobs();
 
   try {
     const response = await fetch(url, {

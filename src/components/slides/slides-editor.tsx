@@ -54,7 +54,8 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { announceStorageLimit } from "@/lib/storage-limit-client";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { PAGE_FIND_ELEMENT_CLASS, pageFindMatches, registerPageFind } from "@/lib/page-find";
-import { registerSlidesCommandHost, SLIDES_EVENTS, slidesContextText, slidesSelectionIds, type SlidesSelectionDetail } from "@/lib/slides/ai-context";
+import { registerSlidesCommandHost, SLIDES_EVENTS, type SlidesSelectionDetail } from "@/lib/slides/ai-context";
+import { slidesContextText, slidesSelectionIds } from "@/lib/slides/context-text";
 import { captureSlideSelectionPng } from "@/lib/slides/selection-capture";
 import {
   dismissSlideImageJob, getSlideImageJob, registerSlideImageEditor, resumeSlideImageJob, stopSlideImageJob, subscribeSlideImageJobs,
