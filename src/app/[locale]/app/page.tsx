@@ -126,7 +126,6 @@ import { getSubmissionValidationError } from "@/lib/submission-validation";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom, type UsageKind } from "@/lib/usage-plans";
-import { readModelPreference, resolveModelPreference, saveModelPreference } from "@/lib/model-preference";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, useKeepDraftOnLeave } from "@/lib/pending-draft";
 import { consumeWebShare, mergeDraftWithShare, pruneExpiredWebShares, saveShareDraft, takeShareDraft } from "@/lib/share-target";
 import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ChatProjectSummary, type ImageGenerationResult, type Message, type Session, type UploadFile } from "@/types/chat";
@@ -149,6 +148,7 @@ import {
   type ErrorText,
 } from "@/lib/workspace-page/helpers";
 import { useWorkspaceSidebar } from "@/lib/workspace-page/use-workspace-sidebar";
+import { useModelSelection } from "@/lib/workspace-page/use-model-selection";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 // 検索結果などから開いたあと、その場所まで動かすための予約。開き終わる前に別の操作をされたら捨てる。
@@ -941,10 +941,6 @@ export default function Home() {
   // 送信を押してから送り出すまで（古い凭证の上げ直し・選区画像の撮影）。入力欄はロックせず、二重送信だけを止める。
   const [sendPreparing, setSendPreparing] = useState(false);
   const sendPreparingRef = useRef(false);
-  // 現在選択中のモデル ID。API へそのまま渡し、サーバー側で再検証する。
-  const [model, setModel] = useState(defaultModel);
-  // 推論強度の UI 選択値。モデルごとに選べる値が違うため、changeModel で補正する。
-  const [reasoning, setReasoning] = useState<string>(() => getModelOption(defaultModel).defaultReasoning);
   // 通常チャットではなく画像生成 API へ送るかどうかを表す。
   const [imageGenerationMode, setImageGenerationMode] = useState(false);
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
@@ -1069,7 +1065,12 @@ export default function Home() {
   const isActiveSessionBusy = isActiveSessionStreaming || sendPreparing;
   // 表示中の会話の返答を止められるか（チャットの返答中だけ）。
   const activeStopState = isActiveSessionStreaming ? stopStates[activeSessionKey] ?? null : null;
-  const selectedModel = getModelOption(model);
+  const { model, reasoning, selectedModel, changeModel, changeReasoning } = useModelSelection({
+    defaultModel,
+    getModelOption,
+    modelOptions,
+    clearSendError: () => setSendError(""),
+  });
   // 送信可能条件。空文字と現在会話のストリーミング中は送信ボタンを無効にする。
   const uploadOptions = {
     supportsImages: imageGenerationMode || selectedModel.supportsImageInput,
@@ -1495,33 +1496,6 @@ export default function Home() {
     addUploadFiles(Array.from(event.target.files ?? []));
     event.target.value = "";
   }
-
-  function changeModel(nextModel: string) {
-    // Keep attachments when switching models; show a recoverable error instead of silently deleting them.
-    const option = getModelOption(nextModel);
-    const nextReasoning = option.reasoningEfforts.includes(reasoning as never) ? reasoning : option.defaultReasoning;
-    setModel(option.id);
-    setSendError("");
-    setReasoning(nextReasoning);
-    saveModelPreference({ model: option.id, reasoning: nextReasoning });
-  }
-
-  function changeReasoning(nextReasoning: string) {
-    setReasoning(nextReasoning);
-    saveModelPreference({ model, reasoning: nextReasoning });
-  }
-
-  // 前回選んだモデルと推論強度から始める。ページは静的に配信されるので、表示後にこのブラウザの保存値を読む。
-  // いまサーバーが出していないモデル・強度は使わず、標準のままにする。
-  const modelOptionsRef = useRef(modelOptions);
-  useEffect(() => {
-    const restored = resolveModelPreference(readModelPreference(), modelOptionsRef.current);
-    if (!restored) return;
-    queueMicrotask(() => {
-      setModel(restored.model);
-      setReasoning(restored.reasoning);
-    });
-  }, []);
 
   async function loadSessions() {
     // cache: no-store にして、直前に作成・更新されたセッション一覧を常に取りに行く。
