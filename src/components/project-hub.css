@@ -511,7 +511,7 @@
   flex-direction: column;
   gap: 0.75rem;
 }
-.project-picker-list {
+.project-settings-list.project-picker-list {
   max-height: none;
 }
 .project-source-tag {

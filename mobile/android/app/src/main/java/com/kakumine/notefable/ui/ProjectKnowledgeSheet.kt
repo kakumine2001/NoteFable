@@ -253,6 +253,7 @@ internal fun ProjectKnowledgeSheet(
                         Spinner(14.dp, Sm.Muted)
                         Text(stringResource(R.string.sb_loading), color = Sm.Muted, fontSize = 13.sp)
                     }
+                    allPages == null -> Unit
                     listedPages.isEmpty() -> Text(
                         stringResource(if (allPages.orEmpty().isNotEmpty()) R.string.sb_no_notes_match else R.string.sb_no_notes_yet),
                         color = Sm.Muted,

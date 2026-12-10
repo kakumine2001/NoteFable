@@ -801,8 +801,8 @@ export function ProjectHub({
                               type="button"
                               className="project-knowledge-pill is-priority is-removable"
                               disabled={!detailVerified || savingNotes}
-                              aria-label={t("Remove {title}", { title: pageTitle })}
-                              title={t("Remove {title}", { title: pageTitle })}
+                              aria-label={t("Remove {title}", { title: t("Always included") })}
+                              title={t("Remove {title}", { title: t("Always included") })}
                               onClick={() => void handleRemoveLinkedNote(page.id)}
                             >
                               <span>{t("Always included")}</span>

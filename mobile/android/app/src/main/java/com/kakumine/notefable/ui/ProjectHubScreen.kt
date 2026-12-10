@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -79,6 +81,7 @@ import java.net.URLEncoder
 private enum class HubTab { Chats, Knowledge }
 private enum class HubSheet { Instructions, Knowledge, Edit, Delete }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProjectHubBody(
     project: ChatProjectSummary,
@@ -326,24 +329,29 @@ internal fun ProjectHubBody(
         Spacer(Modifier.height(18.dp))
 
         // Segmented Tabs: Chats (N) | Knowledge (N) + unified Add menu
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth().padding(bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            HubTabPill(
-                label = stringResource(R.string.chats),
-                count = projectSessions.size,
-                active = tab == HubTab.Chats,
-                onClick = { tab = HubTab.Chats },
-            )
-            HubTabPill(
-                label = stringResource(R.string.sb_knowledge),
-                count = knowledgeCount,
-                active = tab == HubTab.Knowledge,
-                onClick = { tab = HubTab.Knowledge },
-            )
-            Spacer(Modifier.weight(1f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HubTabPill(
+                    label = stringResource(R.string.chats),
+                    count = projectSessions.size,
+                    active = tab == HubTab.Chats,
+                    onClick = { tab = HubTab.Chats },
+                )
+                HubTabPill(
+                    label = stringResource(R.string.sb_knowledge),
+                    count = knowledgeCount,
+                    active = tab == HubTab.Knowledge,
+                    onClick = { tab = HubTab.Knowledge },
+                )
+            }
             if (tab == HubTab.Knowledge && (onCreatePage != null || detail != null)) {
                 var addBounds by remember { mutableStateOf(IntRect.Zero) }
                 Row(
@@ -368,6 +376,7 @@ internal fun ProjectHubBody(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -944,27 +953,35 @@ private fun HubKnowledgePageRow(
             }
         }
         if (badge != null && onRemove != null) {
-            val removeLabel = stringResource(R.string.sb_remove_title, noteTitle)
-            Row(
+            val removeLabel = stringResource(R.string.sb_remove_title, badge)
+            Box(
                 Modifier
-                    .padding(end = 8.dp)
-                    .clip(CircleShape)
-                    .background(Sm.AccentSoft)
+                    .padding(end = 6.dp)
+                    .heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(enabled = removeEnabled, onClick = onRemove)
                     .semantics { contentDescription = removeLabel; role = Role.Button }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 2.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    badge,
-                    color = if (removeEnabled) Sm.Blue else Sm.Blue.copy(alpha = 0.5f),
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-                LucideIcon(Lucide.X, 11.dp, if (removeEnabled) Sm.Blue else Sm.Blue.copy(alpha = 0.5f), strokeWidth = 2.4f)
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Sm.AccentSoft)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        badge,
+                        color = if (removeEnabled) Sm.Blue else Sm.Blue.copy(alpha = 0.5f),
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                    LucideIcon(Lucide.X, 11.dp, if (removeEnabled) Sm.Blue else Sm.Blue.copy(alpha = 0.5f), strokeWidth = 2.4f)
+                }
             }
         } else if (onRemove != null) {
             val removeLabel = stringResource(R.string.sb_remove_title, noteTitle)
@@ -1011,8 +1028,8 @@ private fun HubTabPill(label: String, count: Int, active: Boolean, onClick: () -
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(label, color = if (active) Sm.Ink else Sm.Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text(count.toString(), color = if (active) Sm.Ink.copy(alpha = 0.72f) else Sm.Faint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = if (active) Sm.Ink else Sm.Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(count.toString(), color = if (active) Sm.Ink.copy(alpha = 0.72f) else Sm.Faint, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

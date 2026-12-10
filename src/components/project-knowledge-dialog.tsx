@@ -263,7 +263,7 @@ export function ProjectKnowledgeDialog({
             </p>
           )}
 
-          {!pagesLoading && !listedPages.length && (
+          {!pagesLoading && !pagesFailed && !listedPages.length && (
             <p className="py-3 text-center text-xs text-[var(--notion-muted)]">
               {allPages?.length ? t("No matching pages.") : t("You don’t have any pages yet.")}
             </p>

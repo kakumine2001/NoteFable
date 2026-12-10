@@ -284,7 +284,8 @@ internal fun MenuItem(
     selected: Boolean? = null,
     onClick: () -> Unit,
 ) {
-    val color = if (danger) DangerRed else Sm.Text
+    val baseColor = if (danger) DangerRed else Sm.Text
+    val color = if (enabled) baseColor else baseColor.copy(alpha = 0.42f)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(6.4.dp)).clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.6.dp).semantics { role = Role.Button; if (selected != null) this.selected = selected },

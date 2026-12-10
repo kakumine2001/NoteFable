@@ -95,72 +95,74 @@ struct ProjectKnowledgeSheet: View {
                             Text(L("sb_loading")).font(.nf(13)).foregroundStyle(Sm.muted)
                         }
                         .padding(.vertical, 8)
-                    } else if listed.isEmpty {
-                        Text(L((allPages ?? []).isEmpty ? "sb_no_notes_yet" : "sb_no_notes_match"))
-                            .font(.nf(13))
-                            .foregroundStyle(Sm.muted)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 16)
-                    } else {
-                        VStack(spacing: 2) {
-                            ForEach(listed.prefix(100)) { page in
-                                let checked = selectedIds.contains(page.id)
-                                let blocked = !checked && full
-                                let isInProject = page.inProject || page.projectId == project.id || inProjectIds.contains(page.id)
-                                let kindLabel = L(pageKindLabel(page.kind))
-                                let ago = formatShortRelativeTime(page.updatedAt)
-                                Button {
-                                    toggleNote(page, inProjectIds: inProjectIds)
-                                } label: {
-                                    HStack(spacing: 9) {
-                                        ZStack {
-                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                .fill(checked ? Sm.blue : Color.clear)
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                        .strokeBorder(checked ? Sm.blue : Sm.borderStrong, lineWidth: 1.5)
-                                                )
-                                            if checked {
-                                                LucideIcon(Lucide.check, size: 12, strokeWidth: 2.5, color: .white)
+                    } else if let allPages {
+                        if listed.isEmpty {
+                            Text(L(allPages.isEmpty ? "sb_no_notes_yet" : "sb_no_notes_match"))
+                                .font(.nf(13))
+                                .foregroundStyle(Sm.muted)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 16)
+                        } else {
+                            VStack(spacing: 2) {
+                                ForEach(listed.prefix(100)) { page in
+                                    let checked = selectedIds.contains(page.id)
+                                    let blocked = !checked && full
+                                    let isInProject = page.inProject || page.projectId == project.id || inProjectIds.contains(page.id)
+                                    let kindLabel = L(pageKindLabel(page.kind))
+                                    let ago = formatShortRelativeTime(page.updatedAt)
+                                    Button {
+                                        toggleNote(page, inProjectIds: inProjectIds)
+                                    } label: {
+                                        HStack(spacing: 9) {
+                                            ZStack {
+                                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                    .fill(checked ? Sm.blue : Color.clear)
+                                                    .overlay(
+                                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                            .strokeBorder(checked ? Sm.blue : Sm.borderStrong, lineWidth: 1.5)
+                                                    )
+                                                if checked {
+                                                    LucideIcon(Lucide.check, size: 12, strokeWidth: 2.5, color: .white)
+                                                }
+                                            }
+                                            .frame(width: 18, height: 18)
+
+                                            if let icon = page.icon, !icon.isEmpty {
+                                                Text(icon).font(.system(size: 14))
+                                            } else {
+                                                LucideIcon(pageKindIcon(page.kind), size: 14, color: Sm.muted)
+                                            }
+
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(page.title.isEmpty ? untitled : page.title)
+                                                    .font(.nf(14, weight: 500))
+                                                    .foregroundStyle(blocked ? Sm.faint : Sm.ink)
+                                                    .lineLimit(1)
+                                                Text(ago.isEmpty ? kindLabel : "\(kindLabel) · \(ago)")
+                                                    .font(.nf(11.5))
+                                                    .foregroundStyle(Sm.muted)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer(minLength: 4)
+                                            if isInProject {
+                                                Text(L("sb_in_this_project"))
+                                                    .font(.nf(11, weight: 520))
+                                                    .foregroundStyle(Sm.muted)
+                                                    .lineLimit(1)
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 2.5)
+                                                    .background(Sm.hover, in: Capsule())
+                                                    .layoutPriority(1)
                                             }
                                         }
-                                        .frame(width: 18, height: 18)
-
-                                        if let icon = page.icon, !icon.isEmpty {
-                                            Text(icon).font(.system(size: 14))
-                                        } else {
-                                            LucideIcon(pageKindIcon(page.kind), size: 14, color: Sm.muted)
-                                        }
-
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(page.title.isEmpty ? untitled : page.title)
-                                                .font(.nf(14, weight: 500))
-                                                .foregroundStyle(blocked ? Sm.faint : Sm.ink)
-                                                .lineLimit(1)
-                                            Text(ago.isEmpty ? kindLabel : "\(kindLabel) · \(ago)")
-                                                .font(.nf(11.5))
-                                                .foregroundStyle(Sm.muted)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer(minLength: 4)
-                                        if isInProject {
-                                            Text(L("sb_in_this_project"))
-                                                .font(.nf(11, weight: 520))
-                                                .foregroundStyle(Sm.muted)
-                                                .lineLimit(1)
-                                                .padding(.horizontal, 7)
-                                                .padding(.vertical, 2.5)
-                                                .background(Sm.hover, in: Capsule())
-                                                .layoutPriority(1)
-                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 8)
+                                        .background(checked ? Sm.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 8)
-                                    .background(checked ? Sm.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+                                    .disabled(!detailVerified || !pagesVerified || savingNotes || blocked)
                                 }
-                                .buttonStyle(.plain)
-                                .disabled(!detailVerified || !pagesVerified || savingNotes || blocked)
                             }
                         }
                     }
