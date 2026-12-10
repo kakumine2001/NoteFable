@@ -20,7 +20,13 @@ import {
 } from "@/lib/whiteboard/preview-cache";
 import { renderWhiteboardSnapshot } from "@/lib/whiteboard/render-frame";
 import { uploadImageBlob } from "@/lib/whiteboard/upload";
-import { fetchWorkspacePageList, invalidateWorkspacePageList, workspacePageListErrorMessage } from "@/lib/workspace-page-list";
+import {
+  fetchWorkspacePageList,
+  invalidateWorkspacePageList,
+  WorkspacePageListError,
+  workspacePageListErrorMessage,
+} from "@/lib/workspace-page-list";
+import type { NotePageSummary } from "@/types/notes";
 
 // 2 段階ピッカー（白板を選ぶ → 全体または枠を選ぶ）。
 // ノート埋め込み（mode="embed"）と、スライドへの静止画スナップショット挿入（mode="snapshot"）で共用する。
@@ -189,18 +195,27 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
     const epoch = getDialogCacheEpoch();
     // 取得中に識別子が変わったら、その応答は使わない（世代が変わるのでこの effect が読み直す）。
     const stale = () => cancelled || getWhiteboardPreviewGeneration() !== generation;
+    // 読み直した一覧を画面へ反映する。pages が null なのは、成功の応答なのに pages 配列が無かったとき（空の一覧にするが、共有キャッシュには書かない）。
+    const applyPages = (pages: NotePageSummary[] | null) => {
+      if (pages) setCachedWorkspacePages(pages, epoch);
+      const next = filterWhiteboards(pages ?? []);
+      setBoardsState({ generation, list: next });
+      setListError("");
+      // 既存の埋め込み元がすでにゴミ箱・削除済みなら、一覧画面へ戻す。
+      setSelectedId((current) => (current && !next.some((item) => item.id === current) ? null : current));
+    };
     void fetchWorkspacePageList()
       .then((result) => {
         if (stale() || result.status !== "ok") return;
-        setCachedWorkspacePages(result.pages, epoch);
-        const next = filterWhiteboards(result.pages);
-        setBoardsState({ generation, list: next });
-        setListError("");
-        // 既存の埋め込み元がすでにゴミ箱・削除済みなら、一覧画面へ戻す。
-        setSelectedId((current) => (current && !next.some((item) => item.id === current) ? null : current));
+        applyPages(result.pages);
       })
       .catch((caught) => {
         if (stale()) return;
+        // 成功の応答（2xx）なのに pages 配列が無いときは、失敗の表示にせず空の一覧として扱う。
+        if (caught instanceof WorkspacePageListError && caught.status !== null && caught.status >= 200 && caught.status < 300) {
+          applyPages(null);
+          return;
+        }
         setBoardsState((current) => (current.generation === generation && current.list ? current : { generation, list: [] }));
         setListError(workspacePageListErrorMessage(caught, () => t("Could not load whiteboards.")));
       });

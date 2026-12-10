@@ -28,6 +28,9 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
+// 保留中の then を流しきる（取り直しが始まるのを待つ）。
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 function makePage(id: string, title: string, version = 1): NotePageSummary {
   return {
     id,
@@ -209,7 +212,7 @@ describe("workspace-page-list", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("drops an in-flight response and starts a new fetch when dialog-cache identity changes", async () => {
+  it("drops an in-flight response when dialog-cache identity changes and hands the waiting caller the new identity's list", async () => {
     syncDialogCacheIdentity("user:alice@example.com");
     const aliceReq = deferred<ReturnType<typeof mockResponse>>();
     const bobReq = deferred<ReturnType<typeof mockResponse>>();
@@ -228,23 +231,139 @@ describe("workspace-page-list", () => {
     const bobCall = fetchWorkspacePageList();
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    // Alice の応答が後から返っても、呼び出し側へは渡さない（status: "stale"）。
+    // Alice の応答が後から返っても、呼び出し側へは渡さない。待っていた呼び出しは Bob 用の取得へ相乗りし、3 本目は出さない。
     aliceReq.resolve(mockResponse({ pages: [makePage("a1", "Alice secret")] }));
-    await expect(aliceCall).resolves.toEqual({ status: "stale" });
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
     const bobRows = [makePage("b1", "Bob page")];
     bobReq.resolve(mockResponse({ pages: bobRows }));
     await expect(bobCall).resolves.toEqual({ status: "ok", pages: bobRows });
+    await expect(aliceCall).resolves.toEqual({ status: "ok", pages: bobRows });
   });
 
-  it("returns stale (not an error) when an old-identity request fails after clearDialogCaches()", async () => {
-    const req = deferred<ReturnType<typeof mockResponse>>();
-    vi.stubGlobal("fetch", vi.fn(() => req.promise));
+  it("does not report an old-identity failure after clearDialogCaches(): the waiting caller is re-read under the new identity", async () => {
+    const oldReq = deferred<ReturnType<typeof mockResponse>>();
+    const newReq = deferred<ReturnType<typeof mockResponse>>();
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(oldReq.promise)
+      .mockReturnValueOnce(newReq.promise);
+    vi.stubGlobal("fetch", fetchMock);
 
     const call = fetchWorkspacePageList();
     clearDialogCaches();
-    req.reject(new TypeError("Failed to fetch"));
+    oldReq.reject(new TypeError("Failed to fetch"));
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
+    const rows = [makePage("n1", "New identity page")];
+    newReq.resolve(mockResponse({ pages: rows }));
+    await expect(call).resolves.toEqual({ status: "ok", pages: rows });
+  });
+
+  it("re-reads when an identity change is only noticed as the response arrives", async () => {
+    syncDialogCacheIdentity("user:alice@example.com");
+    const aliceReq = deferred<ReturnType<typeof mockResponse>>();
+    const bobReq = deferred<ReturnType<typeof mockResponse>>();
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(aliceReq.promise)
+      .mockReturnValueOnce(bobReq.promise);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const call = fetchWorkspacePageList();
+    // 通知なしに識別子だけが変わる。次に確かめるのは応答が届いたとき。
+    syncDialogCacheIdentity("user:bob@example.com");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    aliceReq.resolve(mockResponse({ pages: [makePage("a1", "Alice secret")] }));
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const bobRows = [makePage("b1", "Bob page")];
+    bobReq.resolve(mockResponse({ pages: bobRows }));
+    await expect(call).resolves.toEqual({ status: "ok", pages: bobRows });
+  });
+
+  it("re-reads a waiting call on its own after an invalidation, and a caller that arrives meanwhile shares that request", async () => {
+    const oldReq = deferred<ReturnType<typeof mockResponse>>();
+    const newReq = deferred<ReturnType<typeof mockResponse>>();
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(oldReq.promise)
+      .mockReturnValueOnce(newReq.promise);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const waiting = fetchWorkspacePageList();
+    invalidateWorkspacePageList();
+    oldReq.resolve(mockResponse({ pages: [makePage("old", "Old identity")] }));
+    await settle();
+    // 誰も呼び直さなくても、待っていた呼び出しが今の識別子で取り直す。
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const late = fetchWorkspacePageList();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const rows = [makePage("new", "New identity")];
+    newReq.resolve(mockResponse({ pages: rows }));
+    await expect(waiting).resolves.toEqual({ status: "ok", pages: rows });
+    await expect(late).resolves.toEqual({ status: "ok", pages: rows });
+  });
+
+  it("keeps a caller's abort signal working across a re-read", async () => {
+    const oldReq = deferred<ReturnType<typeof mockResponse>>();
+    const signals: (AbortSignal | undefined)[] = [];
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      if (signals.length === 1) return oldReq.promise;
+      if (signals.length === 2) {
+        return new Promise<ReturnType<typeof mockResponse>>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        });
+      }
+      return Promise.resolve(mockResponse({ pages: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const controller = new AbortController();
+    const other = new AbortController();
+    const call = fetchWorkspacePageList({ signal: controller.signal });
+    const otherCall = fetchWorkspacePageList({ signal: other.signal });
+    invalidateWorkspacePageList();
+    oldReq.resolve(mockResponse({ pages: [makePage("old", "Old identity")] }));
+    await settle();
+    // 待っていた 2 つの呼び出しは、取り直した 1 本を共有する。
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    controller.abort();
+    await expect(call).rejects.toMatchObject({ name: "AbortError" });
+    // もう 1 つの呼び出しがまだ待っているので、取り直した通信は止めない。
+    expect(signals[1]?.aborted).toBe(false);
+
+    other.abort();
+    await expect(otherCall).rejects.toMatchObject({ name: "AbortError" });
+    expect(signals[1]?.aborted).toBe(true);
+
+    await expect(fetchWorkspacePageList()).resolves.toEqual({ status: "ok", pages: [] });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("re-reads a waiting call at most twice when the identity keeps changing, then reports stale", async () => {
+    const requests: Deferred<ReturnType<typeof mockResponse>>[] = [];
+    const fetchMock = vi.fn(() => {
+      const request = deferred<ReturnType<typeof mockResponse>>();
+      requests.push(request);
+      return request.promise;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const call = fetchWorkspacePageList();
+    for (let round = 0; round < 3; round += 1) {
+      expect(fetchMock).toHaveBeenCalledTimes(round + 1);
+      invalidateWorkspacePageList();
+      requests[round].resolve(mockResponse({ pages: [makePage(`p${round}`, `Identity ${round}`)] }));
+      await settle();
+    }
+    // 最初の 1 本と取り直し 2 本だけ。どの識別子の応答も渡さない。
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     await expect(call).resolves.toEqual({ status: "stale" });
   });
 
@@ -278,11 +397,14 @@ describe("workspace-page-list", () => {
       expect(fetchMock, `${label} should start a new fetch`).toHaveBeenCalledTimes(2);
 
       oldReq.resolve(mockResponse({ pages: [makePage("old", "Old")] }));
-      await expect(oldCall, `${label} must drop the old response`).resolves.toEqual({ status: "stale" });
+      await settle();
+      // 待っていた呼び出しは、切り替え後に始まった取得へ相乗りする。
+      expect(fetchMock, `${label} should not start a third fetch`).toHaveBeenCalledTimes(2);
 
       const freshRows = [makePage("new", "New")];
       newReq.resolve(mockResponse({ pages: freshRows }));
       await expect(newCall, `${label} must deliver the new response`).resolves.toEqual({ status: "ok", pages: freshRows });
+      await expect(oldCall, `${label} must drop the old response and deliver the new one`).resolves.toEqual({ status: "ok", pages: freshRows });
     }
   });
 
