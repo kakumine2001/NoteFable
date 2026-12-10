@@ -115,7 +115,7 @@ import { SessionIconSync } from "@/lib/session-icon-sync";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { reconcileFetchedMessages } from "@/lib/chat-message-sync";
 import { canReconcileTurnLocally, parseChatStreamDone, patchSessionsWithDone, reconcileTurnIds, SessionDonePatches, type ChatStreamDone } from "@/lib/chat-turn-done";
-import { createSessionOutcomeStore, deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/characters";
+import { deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/characters";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { runTransition } from "@/lib/view-transition";
 import { useModels } from "@/components/models-provider";
@@ -149,6 +149,7 @@ import {
 } from "@/lib/workspace-page/helpers";
 import { useWorkspaceSidebar } from "@/lib/workspace-page/use-workspace-sidebar";
 import { useModelSelection } from "@/lib/workspace-page/use-model-selection";
+import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcomes";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 // 検索結果などから開いたあと、その場所まで動かすための予約。開き終わる前に別の操作をされたら捨てる。
@@ -1026,15 +1027,7 @@ export default function Home() {
   const stopRequestedRef = useRef<Set<string>>(new Set());
   // AI キャラクターの入力フォーカス・完了・エラーの一時状態（会話ごとに独立したタイマーで管理）。
   const docHidden = useDocumentHidden();
-  const [characterOutcomes, setCharacterOutcomes] = useState<Record<string, CharacterTurnOutcome>>({});
-  const outcomeStoreRef = useRef<ReturnType<typeof createSessionOutcomeStore> | null>(null);
-  function flashCharacterOutcome(sessionKey: string, kind: CharacterTurnOutcome | null) {
-    if (!outcomeStoreRef.current) {
-      outcomeStoreRef.current = createSessionOutcomeStore({ onChange: setCharacterOutcomes });
-    }
-    outcomeStoreRef.current.flash(sessionKey, kind);
-  }
-  useEffect(() => () => outcomeStoreRef.current?.dispose(), []);
+  const { characterOutcomes, flashCharacterOutcome, migrateCharacterOutcome } = useCharacterOutcomes();
   // 送ったが断られた発言の書き直し（上限・通信の失敗など）。その発言の編集欄に戻して、書いた文を失わない。
   const [rejectedEdit, setRejectedEdit] = useState<{ messageId: string; text: string } | null>(null);
   // 「新しいチャットで分岐」の作成中（二重に作らない）。
@@ -1179,7 +1172,7 @@ export default function Home() {
       stopRequestedRef.current.delete(fromKey);
       stopRequestedRef.current.add(toSessionId);
     }
-    outcomeStoreRef.current?.migrate(fromKey, toSessionId);
+    migrateCharacterOutcome(fromKey, toSessionId);
 
     if (getMessagesKey(activeSessionIdRef.current) === fromKey) {
       activeSessionIdRef.current = toSessionId;
