@@ -6505,6 +6505,11 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
   opacity: 0.22;
   transition: opacity 140ms ease;
 }
+@media (hover: none) and (pointer: coarse) {
+  .notes-block-editor .bn-editor {
+    -webkit-touch-callout: none;
+  }
+}
 .notes-marquee-box {
   position: fixed;
   z-index: 44;
@@ -6785,6 +6790,33 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
   outline: 2px solid var(--nf-accent);
   outline-offset: -1px;
 }
+@media (max-width: 639px) {
+  .notes-block-bar {
+    flex-wrap: wrap;
+    gap: 4px 1px;
+    padding: 4px;
+    font-size: 12.5px;
+  }
+  .notes-block-bar-ai {
+    padding-inline: 7px 8px;
+    gap: 5px;
+  }
+  .notes-block-bar-count {
+    padding-inline: 5px;
+    font-size: 11.5px;
+  }
+  .notes-block-bar[data-single="true"] .notes-block-bar-count {
+    display: none;
+  }
+  .notes-block-bar-btn {
+    padding-inline: 6px;
+  }
+  .notes-block-bar-popover {
+    inset-inline-start: auto;
+    inset-inline-end: 0;
+    max-width: calc(100vw - 32px);
+  }
+}
 .notes-drop-indicator {
   position: fixed;
   z-index: 45;
@@ -6873,8 +6905,8 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
   padding: 4px 10px;
   border-radius: 8px;
   border: 1px solid rgba(15, 15, 15, 0.08);
-  background: rgba(255, 255, 255, 0.8);
-  box-shadow: 0 8px 22px rgba(15, 15, 15, 0.1), 0 1px 4px rgba(15, 15, 15, 0.05);
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 4px 16px rgba(15, 15, 15, 0.08), 0 1px 3px rgba(15, 15, 15, 0.05);
   transform: scale(1.01);
   transform-origin: center center;
   opacity: 0.94;
@@ -6882,12 +6914,12 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
   transition: opacity 120ms ease;
 }
 .notes-touch-drag-card.is-moving {
-  opacity: 0.7;
+  opacity: 0.62;
 }
 :root[data-theme="dark"] .notes-touch-drag-card {
   border-color: rgba(255, 255, 255, 0.12);
-  background: rgba(30, 30, 34, 0.8);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.46), 0 1px 6px rgba(0, 0, 0, 0.24);
+  background: rgba(30, 30, 34, 0.78);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42), 0 1px 5px rgba(0, 0, 0, 0.22);
 }
 .notes-touch-drag-card-inner {
   pointer-events: none;
@@ -6920,7 +6952,7 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
     transform: scale(0.99);
   }
   to {
-    transform: scale(1.015);
+    transform: scale(1.01);
   }
 }
 @media (prefers-reduced-motion: reduce) {

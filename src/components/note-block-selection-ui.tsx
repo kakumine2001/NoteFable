@@ -839,6 +839,7 @@ export function useNoteBlockSelection({
     if (!editorWrapEl || !editable) return;
 
     let restoreEditableTimer: number | null = null;
+    let lockedContentEditable = false;
     const lockContentEditable = () => {
       if (restoreEditableTimer !== null) {
         window.clearTimeout(restoreEditableTimer);
@@ -847,17 +848,21 @@ export function useNoteBlockSelection({
       const view = editor.prosemirrorView;
       if (view && !view.isDestroyed && view.dom.getAttribute("contenteditable") === "true") {
         view.dom.setAttribute("contenteditable", "false");
+        lockedContentEditable = true;
       }
     };
     const unlockContentEditableSoon = () => {
+      if (!lockedContentEditable) return;
       if (restoreEditableTimer !== null) window.clearTimeout(restoreEditableTimer);
       restoreEditableTimer = window.setTimeout(() => {
         restoreEditableTimer = null;
+        if (!lockedContentEditable) return;
+        lockedContentEditable = false;
         const view = editor.prosemirrorView;
-        if (view && !view.isDestroyed && editable) {
+        if (view && !view.isDestroyed && editor.isEditable) {
           view.dom.setAttribute("contenteditable", "true");
         }
-      }, 80);
+      }, 120);
     };
 
     const getScrollInfo = () => {
@@ -909,7 +914,8 @@ export function useNoteBlockSelection({
       const startY = touch.clientY;
       const hitOuter = selectedOuter ?? hitBlock.closest<HTMLElement>('.bn-block-outer[data-id]') ?? hitBlock;
       const initialRect = blockContentRect(selectedOuter ?? hitBlock);
-      const grabOffsetY = Math.max(8, Math.min(28, initialRect.height / 2));
+      const maxGrabOffset = Math.min(90, Math.max(24, initialRect.height - 8));
+      const grabOffsetY = Math.max(8, Math.min(maxGrabOffset, startY - initialRect.top));
 
       let dragActive = false;
       let hasMoved = false;
@@ -990,6 +996,9 @@ export function useNoteBlockSelection({
       const preventEvent = (event: Event) => {
         event.preventDefault();
       };
+      const onSelectionChange = () => {
+        if (dragActive) window.getSelection()?.removeAllRanges();
+      };
 
       const cleanup = () => {
         if (disposed) return;
@@ -1000,12 +1009,13 @@ export function useNoteBlockSelection({
         window.removeEventListener("touchmove", onTouchMove);
         window.removeEventListener("touchend", onTouchEnd, true);
         window.removeEventListener("touchcancel", onTouchCancel, true);
-        window.removeEventListener("pointercancel", onTouchCancel, true);
         window.removeEventListener("blur", onTouchCancel);
+        window.removeEventListener("pagehide", onTouchCancel);
         ws?.removeEventListener("scroll", onPendingScroll);
         window.removeEventListener("scroll", onPendingScroll);
         window.removeEventListener("contextmenu", preventEvent, true);
         document.removeEventListener("selectstart", preventEvent, true);
+        document.removeEventListener("selectionchange", onSelectionChange);
         document.removeEventListener("visibilitychange", onVisibilityChange);
         if (dragActive) {
           syncDraggingHighlights([]);
@@ -1048,6 +1058,7 @@ export function useNoteBlockSelection({
         document.body.classList.add("notes-touch-block-dragging");
         window.addEventListener("contextmenu", preventEvent, true);
         document.addEventListener("selectstart", preventEvent, true);
+        document.addEventListener("selectionchange", onSelectionChange);
         document.addEventListener("visibilitychange", onVisibilityChange);
 
         syncDraggingHighlights(rootIds);
@@ -1154,8 +1165,8 @@ export function useNoteBlockSelection({
       window.addEventListener("touchmove", onTouchMove, { passive: false });
       window.addEventListener("touchend", onTouchEnd, { capture: true });
       window.addEventListener("touchcancel", onTouchCancel, { capture: true });
-      window.addEventListener("pointercancel", onTouchCancel, { capture: true });
       window.addEventListener("blur", onTouchCancel);
+      window.addEventListener("pagehide", onTouchCancel);
       ws?.addEventListener("scroll", onPendingScroll, { passive: true });
       window.addEventListener("scroll", onPendingScroll, { passive: true });
     };
@@ -1166,8 +1177,12 @@ export function useNoteBlockSelection({
       activeTouchCancelRef.current?.();
       if (restoreEditableTimer !== null) {
         window.clearTimeout(restoreEditableTimer);
+        restoreEditableTimer = null;
+      }
+      if (lockedContentEditable) {
+        lockedContentEditable = false;
         const view = editor.prosemirrorView;
-        if (view && !view.isDestroyed && editable) {
+        if (view && !view.isDestroyed && editor.isEditable) {
           view.dom.setAttribute("contenteditable", "true");
         }
       }
@@ -1652,6 +1667,7 @@ export function NoteBlockSelectionOverlay({
         <div
           ref={barRef}
           className="notes-block-bar"
+          data-single={roots.length === 1 ? "true" : undefined}
           role="toolbar"
           aria-label={t("Block selection actions")}
           style={barPos ? { left: barPos.left, top: barPos.top } : { left: -9999, top: -9999, opacity: 0, pointerEvents: "none" }}
