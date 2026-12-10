@@ -251,7 +251,18 @@ export function WorkspaceImageDialog({
         <>
           <div className="ws-image-stage is-ready">
             {/* eslint-disable-next-line @next/next/no-img-element -- 自分の note-files へ保存した直後の生成画像プレビュー。 */}
-            <img src={preview.url} alt={preview.prompt || t("Generated image")} className="ws-image-preview" />
+            <img
+              key={preview.url}
+              ref={(el) => {
+                if (el && el.complete && el.naturalWidth > 0) el.dataset.loaded = "true";
+              }}
+              src={preview.url}
+              alt={preview.prompt || t("Generated image")}
+              className="ws-image-preview"
+              onLoad={(event) => {
+                event.currentTarget.dataset.loaded = "true";
+              }}
+            />
           </div>
           {preview.reportToken && <div className="ws-image-preview-meta">
             {reportState === "sent" ? (

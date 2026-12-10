@@ -140,13 +140,15 @@ enum RemoteImageLoader {
 struct RemoteImage: View {
     private let path: String
     private let contentMode: ContentMode
+    private let opaqueWhiteBacking: Bool
 
     @Environment(AppEnvironment.self) private var app
     @State private var loaded: LoadedImage? = nil
 
-    init(path: String, contentMode: ContentMode = .fill) {
+    init(path: String, contentMode: ContentMode = .fill, opaqueWhiteBacking: Bool = false) {
         self.path = path
         self.contentMode = contentMode
+        self.opaqueWhiteBacking = opaqueWhiteBacking
     }
 
     var body: some View {
@@ -156,6 +158,11 @@ struct RemoteImage: View {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
+                    .background {
+                        if opaqueWhiteBacking {
+                            Color.white.padding(0.5)
+                        }
+                    }
             } else {
                 Sm.hover
                     .overlay {
@@ -163,6 +170,11 @@ struct RemoteImage: View {
                             Image(uiImage: image)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
+                                .background {
+                                    if opaqueWhiteBacking {
+                                        Color.white.padding(0.5)
+                                    }
+                                }
                         }
                     }
                     .clipped()

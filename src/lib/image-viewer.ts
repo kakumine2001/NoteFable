@@ -6,8 +6,10 @@ export const IMAGE_VIEWER_MAX_SCALE = 5;
 export const IMAGE_VIEWER_MAX_NATURAL_SCALE = 4;
 export const IMAGE_VIEWER_DOUBLE_TAP_SCALE = 2.5;
 export const IMAGE_VIEWER_ZOOM_EPSILON = 0.01;
+export const IMAGE_VIEWER_PINCH_SNAP_SCALE = 1.05;
 export const IMAGE_VIEWER_DISMISS_DISTANCE = 110;
 export const IMAGE_VIEWER_DISMISS_VELOCITY = 650;
+export const IMAGE_VIEWER_DISMISS_SLOPE = 0.6;
 
 export type ViewerSize = { width: number; height: number };
 export type ViewerPoint = { x: number; y: number };
@@ -195,6 +197,31 @@ export function toggleDoubleTapZoom(
     tapFocal,
     maxScale,
   );
+}
+
+/** Snaps tiny residual pinch zoom near 1x back to 1x so swipe-to-dismiss is never silently blocked. */
+export function snapPinchReleaseScale(scale: number, maxScale = IMAGE_VIEWER_MAX_SCALE): number {
+  const clamped = clampScale(scale, maxScale);
+  return clamped <= IMAGE_VIEWER_PINCH_SNAP_SCALE ? IMAGE_VIEWER_MIN_SCALE : clamped;
+}
+
+/** Whether a 1x single-finger drag vector should enter swipe-to-dismiss (allows natural diagonal thumb pulls). */
+export function isDismissDragDirection(dx: number, dy: number, downwardOnly = true): boolean {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+  if (downwardOnly && dy <= 0) return false;
+  const ay = Math.abs(dy);
+  return ay > 0 && ay >= Math.abs(dx) * IMAGE_VIEWER_DISMISS_SLOPE;
+}
+
+/** Scales the image gently down (1 -> 0.78) as the user drags to dismiss at 1x. */
+export function dismissScaleForDrag(dragX: number, dragY: number, viewportHeight: number): number {
+  if (!Number.isFinite(dragX) || !Number.isFinite(dragY) || !Number.isFinite(viewportHeight) || viewportHeight <= 0) {
+    return 1;
+  }
+  const distance = Math.hypot(dragX, dragY);
+  const range = Math.max(1, viewportHeight * 0.45);
+  const ratio = Math.min(1, distance / range);
+  return Math.max(0.78, 1 - ratio * 0.22);
 }
 
 /** Fades backdrop opacity smoothly as the user drags vertically to dismiss at 1x. */

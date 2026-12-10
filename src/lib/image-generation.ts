@@ -76,6 +76,7 @@ export async function createImageApiGeneration(
       n: 1,
       size,
       quality,
+      background: "opaque",
       output_format: "png",
     }),
     ...(options?.signal ? { signal: options.signal } : {}),
@@ -106,6 +107,7 @@ export async function createImageApiEdit(
   formData.append("n", "1");
   formData.append("size", size);
   formData.append("quality", quality);
+  formData.append("background", "opaque");
   formData.append("output_format", "png");
 
   for (const image of imageInputs) {

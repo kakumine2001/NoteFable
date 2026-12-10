@@ -26,8 +26,10 @@ enum ImageViewerLogic {
     static let maxScale: Double = 5.0
     static let doubleTapScale: Double = 2.5
     static let zoomEpsilon: Double = 0.01
+    static let pinchSnapScale: Double = 1.05
     static let dismissDistance: Double = 110.0
     static let dismissVelocity: Double = 650.0
+    static let dismissSlope: Double = 0.6
 
     static func isZoomed(_ scale: Double) -> Bool {
         scale.isFinite && scale > minScale + zoomEpsilon
@@ -36,6 +38,27 @@ enum ImageViewerLogic {
     static func clampScale(_ scale: Double) -> Double {
         guard scale.isFinite else { return minScale }
         return min(maxScale, max(minScale, scale))
+    }
+
+    /// 双指捏合回到接近 1× 时吸附回 1×，避免残留极小倍率把下滑关闭挡死。
+    static func snapPinchReleaseScale(_ scale: Double) -> Double {
+        let clamped = clampScale(scale)
+        return clamped <= pinchSnapScale ? minScale : clamped
+    }
+
+    /// 1× 下单指拖动是否应进入下滑关闭（允许自然单手斜滑，要求位移/速度使用同一组坐标单位）。
+    static func isDismissDragDirection(dx: Double, dy: Double) -> Bool {
+        guard dx.isFinite, dy.isFinite, dy > 0 else { return false }
+        return dy >= abs(dx) * dismissSlope
+    }
+
+    /// 1× 下拉关闭时图片随二维拖移距离平滑微缩（1.0 → 0.78）。
+    static func dismissScale(dragX: Double, dragY: Double, viewportHeight: Double) -> Double {
+        guard dragX.isFinite, dragY.isFinite, viewportHeight.isFinite, viewportHeight > 0 else { return 1.0 }
+        let distance = hypot(dragX, max(0, dragY))
+        let range = max(1, viewportHeight * 0.45)
+        let ratio = min(1, distance / range)
+        return max(0.78, 1.0 - ratio * 0.22)
     }
 
     /// 双击在 1× 与 2.5× 之间切换。
@@ -69,8 +92,13 @@ enum ImageViewerLogic {
 
     /// 1× 下拉关闭时背景黑幕的不透明度（随距离平滑变淡，最低保留 0.15）。
     static func backdropOpacity(dragY: Double, viewportHeight: Double) -> Double {
-        guard dragY.isFinite, viewportHeight.isFinite, viewportHeight > 0 else { return 1.0 }
-        let distance = max(0, dragY)
+        backdropOpacity(dragX: 0, dragY: dragY, viewportHeight: viewportHeight)
+    }
+
+    /// 1× 二维下拉关闭时背景黑幕的不透明度（随位移平滑变淡，最低保留 0.15）。
+    static func backdropOpacity(dragX: Double, dragY: Double, viewportHeight: Double) -> Double {
+        guard dragX.isFinite, dragY.isFinite, viewportHeight.isFinite, viewportHeight > 0 else { return 1.0 }
+        let distance = hypot(dragX, max(0, dragY))
         let range = max(1, viewportHeight * 0.45)
         let ratio = min(1, distance / range)
         return max(0.15, 1.0 - ratio * 0.85)

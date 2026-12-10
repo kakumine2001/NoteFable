@@ -56,6 +56,7 @@ describe("image-generation", () => {
     expect(form.get("n")).toBe("1");
     expect(form.get("size")).toBe("1536x1024");
     expect(form.get("quality")).toBe("auto");
+    expect(form.get("background")).toBe("opaque");
     expect(form.get("output_format")).toBe("png");
     const images = form.getAll("image") as File[];
     expect(images).toHaveLength(2);
@@ -92,10 +93,16 @@ describe("image-generation", () => {
     expect(isRetryableImageError(new TypeError("fetch failed"))).toBe(true);
   });
 
-  it("posts JSON to /images/generations for text-only generation", async () => {
+  it("posts JSON to /images/generations for text-only generation with opaque background", async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: "gen-b64" }] }), { status: 200 }));
     const result = await createImageApiGeneration("A calm sea", "1024x1024", "auto");
     expect(result).toEqual({ data: [{ b64_json: "gen-b64" }] });
     expect(fetchMock.mock.calls[0][0]).toBe("https://api.openai.com/v1/images/generations");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      prompt: "A calm sea",
+      background: "opaque",
+      output_format: "png",
+    });
   });
 });

@@ -59,5 +59,20 @@ final class ImageViewerLogicTests: XCTestCase {
         XCTAssertFalse(ImageViewerLogic.shouldDismiss(dragY: 40, velocityY: 100, viewportHeight: 800))
         XCTAssertTrue(ImageViewerLogic.shouldDismiss(dragY: 120, velocityY: 0, viewportHeight: 800))
         XCTAssertTrue(ImageViewerLogic.shouldDismiss(dragY: 30, velocityY: 700, viewportHeight: 800))
+
+        XCTAssertTrue(ImageViewerLogic.isDismissDragDirection(dx: 0, dy: 20))
+        XCTAssertTrue(ImageViewerLogic.isDismissDragDirection(dx: -25, dy: 20))
+        XCTAssertTrue(ImageViewerLogic.isDismissDragDirection(dx: 25, dy: 20))
+        XCTAssertFalse(ImageViewerLogic.isDismissDragDirection(dx: 50, dy: 10))
+        XCTAssertFalse(ImageViewerLogic.isDismissDragDirection(dx: 0, dy: -20))
+
+        XCTAssertEqual(ImageViewerLogic.dismissScale(dragX: 0, dragY: 0, viewportHeight: 800), 1.0, accuracy: 0.001)
+        XCTAssertLessThan(ImageViewerLogic.dismissScale(dragX: 60, dragY: 180, viewportHeight: 800), 0.95)
+        XCTAssertEqual(ImageViewerLogic.dismissScale(dragX: 0, dragY: 1000, viewportHeight: 800), 0.78, accuracy: 0.001)
+        XCTAssertLessThan(ImageViewerLogic.backdropOpacity(dragX: 120, dragY: 140, viewportHeight: 800), 0.7)
+
+        XCTAssertEqual(ImageViewerLogic.snapPinchReleaseScale(1.03), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(ImageViewerLogic.snapPinchReleaseScale(1.05), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(ImageViewerLogic.snapPinchReleaseScale(1.2), 1.2, accuracy: 0.0001)
     }
 }

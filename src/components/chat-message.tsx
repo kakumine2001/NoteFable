@@ -88,6 +88,16 @@ const unsubscribeNothing = () => {};
 // 単一ユーザー画像の自然アスペクト比を保持し、スクロール復帰やローカル→サーバー URL 切替時のリフローを防ぐ。
 const singleImageAspectCache = new Map<string, number>();
 
+function markImageLoadedIfComplete(img: HTMLImageElement | null) {
+  if (img && img.complete && img.naturalWidth > 0) {
+    img.dataset.loaded = "true";
+  }
+}
+
+function markImageLoaded(event: React.SyntheticEvent<HTMLImageElement>) {
+  event.currentTarget.dataset.loaded = "true";
+}
+
 function rememberSingleImageAspect(id: string, src: string, width: number, height: number) {
   if (width <= 0 || height <= 0) return;
   const ratio = width / height;
@@ -275,12 +285,14 @@ export const ChatMessage = memo(function ChatMessage({
                       }
                     >
                       <Image
+                        ref={markImageLoadedIfComplete}
                         src={image.dataUrl}
                         alt={t("Generated image")}
                         width={1024}
                         height={1024}
                         unoptimized
                         className="generated-image"
+                        onLoad={markImageLoaded}
                       />
                     </button>
                     <a
@@ -340,6 +352,7 @@ export const ChatMessage = memo(function ChatMessage({
                       }
                     >
                       <Image
+                        ref={markImageLoadedIfComplete}
                         src={imageUrl}
                         alt={attachment.filename}
                         width={560}
@@ -347,14 +360,13 @@ export const ChatMessage = memo(function ChatMessage({
                         unoptimized
                         className={`user-image-thumb ${userImageLayoutClass}`}
                         style={cachedAspect ? { aspectRatio: cachedAspect } : undefined}
-                        onLoad={
-                          userImages.length === 1
-                            ? (event) => {
-                                const img = event.currentTarget;
-                                rememberSingleImageAspect(attachment.id, imageUrl, img.naturalWidth, img.naturalHeight);
-                              }
-                            : undefined
-                        }
+                        onLoad={(event) => {
+                          markImageLoaded(event);
+                          if (userImages.length === 1) {
+                            const img = event.currentTarget;
+                            rememberSingleImageAspect(attachment.id, imageUrl, img.naturalWidth, img.naturalHeight);
+                          }
+                        }}
                       />
                     </button>
                   );
