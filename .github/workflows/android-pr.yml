@@ -7,6 +7,8 @@ on:
     branches: [main]
     paths:
       - "mobile/android/**"
+      - "!mobile/android/*.md"
+      - "!mobile/android/**/*.md"
       - ".github/workflows/android-*.yml"
       - "scripts/release/android-version.sh"
       - "scripts/release/verify-merged-pr*.sh"

@@ -126,7 +126,7 @@ POST /api/chat
 **停止是一个单独的请求，不是断开连接。** 回答由一次 `/api/chat` 请求在生成；Vercel 默认不把客户端断开告诉函数（`vercel.json` 没有开 `supportsCancellation`），所以光靠浏览器中止请求，服务端会照样生成完并保存整条回答。做法是：
 
 1. 界面请求 `POST /api/sessions/:id/stop`，服务端把 `Session.stopRequestedAt` 写成当前时间（只认本人的会话，否则 404）。
-2. 正在生成的那次 `/api/chat` 每秒读一次这个值（`STOP_POLL_MS`），和请求开始时读到的值不一样就停掉上游请求和后续的工具轮次（停止、期限、断开、出错只认先到的一个：期限或断开已经让回答停下之后才读到的停止，不再按停止处理；回答已经出错、开始按失败处理之后才到的停止、期限、断开，也不会把失败改成停止或断开，失败文照常保存），然后：
+2. 正在生成的那次 `/api/chat` 每秒读一次这个值（`STOP_POLL_MS`，`src/app/api/chat/stream.ts`），和请求开始时读到的值不一样就停掉上游请求和后续的工具轮次（停止、期限、断开、出错只认先到的一个：期限或断开已经让回答停下之后才读到的停止，不再按停止处理；回答已经出错、开始按失败处理之后才到的停止、期限、断开，也不会把失败改成停止或断开，失败文照常保存），然后：
    - 停下时正在执行的提案工具（`propose_*` 等）不中断：服务端继续读工具循环的输出，等这些工具执行完、循环关闭；这段时间不再追加正文，只转发工具进度和提案卡片，所以提案能到达回答和界面（不会留下没有回答、也没有 Undo 卡片的提案）。但最多只等 5 秒（`STOP_DRAIN_GRACE_MS`，`src/lib/chat-tools.ts`；停止要尽快生效，网页在停止 8 秒后会自己中止请求），连接断开时也一样；回答期限到期时最多等到请求开始后 280 秒（`DRAIN_CUTOFF_MS`，到函数上限 300 秒至少留 20 秒 `SAVE_RESERVE_MS` 给保存和标题）。过了上限就不再读，按下面的规则保存已有的内容，同时通知提案工具（`ToolContext.signal`）：工具在复制文件、保存提案、自动应用之前检查它，过了上限就什么都不做（已复制的文件删掉）。剩下的窗口：上限之前已经开始保存（或自动应用）、上限之后才完成的提案不会绑定到回答，也不显示卡片（没有 `messageId` 的提案哪里都不显示），也不算进退还次数的判断和 `chat.answer` 的 `proposals`（不再等的那一刻就把回答的提案列表定下来，退还、保存、绑定、日志都看这一份）；自动应用已经开始的，页面的修改留下（修改前的版本在页面历史里），但没有 Undo 卡片。打断等待时 `chat.answer` 日志带 `drainCut: true`。回答出错（上游失败、工具循环内拦下的异常输出，或路由自己发现的失败）时不等：开始按失败处理的那一刻就定下提案列表，并同样通知正在执行的提案工具，之后不再保存或自动应用新的提案（剩下的窗口和上面相同）。
    - 已经有正文或提案：把停下时的正文**原样存成一条回答**（不加 “Request failed”，没有 `failure` 元数据，不存 `providerContext`），提案照常绑定。只存已经流到界面的正文：为判断图片写法而暂存、还没流出的末尾，停止后不再发送，也不保存，不算送达。这次发送计数（产生过提案就计数）。
    - 什么都还没送达、也没有产生提案：不保存回答，退还次数。
@@ -257,7 +257,7 @@ Luna 和 Claude 不限制历史附件已提取文本的合计字符数；单文�
 
 ### 重放前的整理（`src/lib/chat-history.ts`）
 
-历史里的回答按 `classifyAssistantMessage` 分成几类再交给模型，四家共用同一套规则。历史查询会读 `activity`（只在服务端用来找失败元数据，`loadFailures`；推理内容不回传模型）：
+历史里的回答按 `classifyAssistantMessage` 分成几类再交给模型，四家共用同一套规则。历史查询会读 `activity`（只在服务端用来找失败元数据，`src/app/api/chat/persistence.ts` 的 `loadFailures`；推理内容不回传模型）：
 
 - **没有正文的回答**（图片模式生成的图片、只出了提案、在任何正文之前失败或被停止）：不作为空的 assistant 轮次重放（Claude 会拒绝空的 assistant 消息），而是在它回答的那条发言后面加一句固定的注记，例如 “Image mode answered this message with a generated image, which you cannot see.” 或 “Your reply to this message had no text and only made this proposal, shown to the user as cards: …”。
 - **中途失败的回答**：只按保存的 `failure.offset` 切掉服务端追加的 “Request failed: …” 后缀（切下的部分必须和 `failure.detail` 生成的句子完全一致，不按文字猜），重放前半段；下一条发言前加 “Your previous reply was interrupted before it finished.”。
@@ -588,7 +588,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 在回答里选中一段文字，出现 **Ask NoteFable**（`src/components/quote-selection.tsx`）：有鼠标时在选区上方（上面放不下就在下方，长选区两端都在可见范围外时夹在会话可见范围内）；触屏时是输入框正上方、与输入框同宽的一条（左边灰字是选中文字的第一行，右边是蓝色的 “Ask NoteFable”，整条可点）。触屏的系统选择菜单（iOS 的“拷贝 / 查询”等）会出现在选区上方或下方，放在选区旁边会被它挡住，而网页没法往系统菜单里加项，所以不跟着选区走。只认会话滚动区里带 `data-quotable` 的回答正文（`AssistantMarkdown` 外层，不含提案卡片）——和操作行同样的条件（已完成、没失败、有正文），选区两端必须在同一条回答里。点了以后从复制的选区重新取文字（数学公式换成 TeX 源码 `$…$` / `$$…$$`，去掉代码块的标题行；选区整个在一个代码块里时直接用原文，保留换行和缩进），再 `normalizeQuote`（去掉首尾空白、合并连续空行、最多 2,000 个码位，超出加 `…`）放到输入框上方的引用条（`.chat-quote`，× 移除；再引用会换掉），焦点回到输入框。触屏上在手指离开时执行（`pointerup`）：iOS Safari（WebKit）不给这个按钮发 `click`，而且可能在按下时就清掉选区，所以按住期间不随选区变化收起按钮，用按下前记下的选区取文字。实测（Playwright，模拟）：Chromium、Firefox、WebKit 的桌面，iPhone 15（WebKit）与 Pixel 7（Chromium）的触屏都能引用并聚焦输入框。
 
 - **发送格式**：不加新字段，也不改服务端。`composeQuotedMessage`（`src/lib/chat-quote.ts`）把引用写成 Markdown 引用块放在提问前面：`> 每一行` + 空行 + 提问，作为普通的 `message` 发出、原样保存，模型看到的就是这段文字。只有引用没有提问时不能发送（与空输入相同）。
-- **显示**：`splitQuotedMessage` 只在发言开头是引用块、后面隔一个空行还有正文时才分开；提问气泡里引用灰字在上（全文，不折叠），正文在下。自己手写的引用开头的发言也会这样显示。编辑发言时编辑框里是完整原文（含 `> `）。服务端的临时标题（`/api/chat` 与 `/api/images` 的 `makeTitle`）用引用后面的提问。
+- **显示**：`splitQuotedMessage` 只在发言开头是引用块、后面隔一个空行还有正文时才分开；提问气泡里引用灰字在上（全文，不折叠），正文在下。自己手写的引用开头的发言也会这样显示。编辑发言时编辑框里是完整原文（含 `> `）。服务端的临时标题（`src/app/api/chat/wire.ts` 与 `/api/images` 的 `makeTitle`）用引用后面的提问。
 - **发送准备期间**（重新上传过期附件、截取选区图）：引用可以照常移除或替换；这次发送用按下发送时的内容。
 - **被拒绝时**：放回输入框的是提问，引用回到输入框上方（等待期间已经选了别的引用时保留它，被拒的提问连同引用块整段放回输入框）；没有引用时放回打的原文；登录前暂存的草稿（`savePendingDraft`）带着引用块，回来时同样拆开。
 - **同一格式的其他用法**：笔记编辑器里选中文字的 “Ask NoteFable” 也用 `normalizeQuote` 和 `composeQuotedMessage`。在笔记助手面板里发送时另带 `noteSelection=1`（[notes-flow.md](notes-flow.md#页面里的-ai-助手)）；在桌面分屏的页面面板里则直接成为聊天输入框上方的引用条，按普通发言发送（见“聊天与页面分屏”）。
@@ -726,7 +726,7 @@ ASSISTANT Message
 
 如果上游中途失败，已经向用户流出的文本会连同英文错误信息一起保存，尽量让 UI 展示与 DB 历史保持一致。
 
-保存本身也要能经得住失败（`saveAssistant`）：回答行的 ID 在请求开始时就决定（cuid 形状的 `newAnswerId()`）；遇到数据库的暂时错误（断线、连接超时、连接数已满、写冲突或死锁、管理员断开、事务在等待时间内没能开始，`isTransientError`）时用同一个 ID 再存一次，第二次也失败时按这个 ID 查一下第一次是否其实已经写入，避免同一条回答存两遍。是否暂时错误按 Prisma 代码、驱动适配器记下的失败种类（生 SQL 的 P2010 看 `meta.driverAdapterError`）和 SQLSTATE 判断；Prisma 抛出的错误只在错误文与 pg / pg-pool 自己的几句固定连接失败文完全一致时才按文判断（Prisma 7 把这类失败原样抛出；只去掉 Prisma 加在前面的调用说明——``Invalid `prisma.x()` invocation:`` 以及开发时的调用位置和代码摘录——剩下的整段必须完全一致，剩下多行时不算），事务没能开始（P2028）也只在整句等于 Prisma 的固定句 “Transaction API error: Unable to start a transaction in the given time.” 时才算，因为 Prisma 和数据库的错误文可能引用查询里的值。仍然存不进去时，界面得到的是已注册的句子 “This answer could not be saved. Please try again.”，而不是 Prisma 的错误文（会包含查询参数）。已经保存成功的回答，之后再出错也不会追加失败文字。失败路径、停止路径的保存失败只记日志（`chat.save_failed`）。会话 `updatedAt` 的更新只影响列表排序，失败也不影响回答（`chat.session_touch_failed`）；失败或停止的回答绑定提案失败时记 `chat.attach_proposals_failed`。服务端在现有 `Message.activity` JSON 和 SSE 里另加 `failure` 元数据（错误文的 `offset` 与 `detail`）；客户端只据此翻译系统追加的错误后缀，不改写正常 AI 正文。该元数据不进入可视时间线，不回传给模型；没有元数据的旧记录显示原文，复制与导出也保留原文。
+保存本身也要能经得住失败（`src/app/api/chat/persistence.ts` 的 `saveAssistant`）：回答行的 ID 在请求开始时就决定（cuid 形状的 `newAnswerId()`）；遇到数据库的暂时错误（断线、连接超时、连接数已满、写冲突或死锁、管理员断开、事务在等待时间内没能开始，`isTransientError`）时用同一个 ID 再存一次，第二次也失败时按这个 ID 查一下第一次是否其实已经写入，避免同一条回答存两遍。是否暂时错误按 Prisma 代码、驱动适配器记下的失败种类（生 SQL 的 P2010 看 `meta.driverAdapterError`）和 SQLSTATE 判断；Prisma 抛出的错误只在错误文与 pg / pg-pool 自己的几句固定连接失败文完全一致时才按文判断（Prisma 7 把这类失败原样抛出；只去掉 Prisma 加在前面的调用说明——``Invalid `prisma.x()` invocation:`` 以及开发时的调用位置和代码摘录——剩下的整段必须完全一致，剩下多行时不算），事务没能开始（P2028）也只在整句等于 Prisma 的固定句 “Transaction API error: Unable to start a transaction in the given time.” 时才算，因为 Prisma 和数据库的错误文可能引用查询里的值。仍然存不进去时，界面得到的是已注册的句子 “This answer could not be saved. Please try again.”，而不是 Prisma 的错误文（会包含查询参数）。已经保存成功的回答，之后再出错也不会追加失败文字。失败路径、停止路径的保存失败只记日志（`chat.save_failed`）。会话 `updatedAt` 的更新只影响列表排序，失败也不影响回答（`chat.session_touch_failed`）；失败或停止的回答绑定提案失败时记 `chat.attach_proposals_failed`。服务端在现有 `Message.activity` JSON 和 SSE 里另加 `failure` 元数据（错误文的 `offset` 与 `detail`）；客户端只据此翻译系统追加的错误后缀，不改写正常 AI 正文。该元数据不进入可视时间线，不回传给模型；没有元数据的旧记录显示原文，复制与导出也保留原文。
 
 ## 系统分享接收（Web / Android / iOS）
 

@@ -14,8 +14,8 @@ import {
 } from "@/lib/dialog-cache";
 import { projectSettingsAttention, projectSettingsChanges, projectSettingsDismissStep } from "@/lib/project-settings-form";
 import { pageProjectId } from "@/lib/list-order";
+import { fetchWorkspacePageList, WorkspacePageListError, workspacePageListErrorMessage } from "@/lib/workspace-page-list";
 import { MAX_PROJECT_INSTRUCTIONS, MAX_PROJECT_NOTES, type ChatProjectDetail, type ChatProjectSummary } from "@/types/chat";
-import type { NotePageSummary } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
@@ -104,14 +104,22 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
   useEffect(() => {
     const controller = new AbortController();
     const epoch = getDialogCacheEpoch();
-    const get = (url: string) => fetch(url, { signal: controller.signal, cache: "no-store" });
-    void Promise.all([get(`/api/chat-projects/${project.id}`), get("/api/pages")]).then(async ([detailResponse, pagesResponse]) => {
-      const [detailData, pagesData] = await Promise.all([readJson(detailResponse), readJson(pagesResponse)]);
-      if (controller.signal.aborted) return;
+    const detailRequest = fetch(`/api/chat-projects/${project.id}`, { signal: controller.signal, cache: "no-store" })
+      .then(async (response) => ({ response, data: await readJson(response) }));
+    const pagesRequest = fetchWorkspacePageList({ signal: controller.signal }).then(
+      (result) => result,
+      (caught: unknown) => {
+        // 通信エラー（fetch の失敗）は Promise.all で即座に失敗させる。HTTP 失敗は詳細の成否を先に確認する。
+        if (!(caught instanceof WorkspacePageListError)) throw caught;
+        return { status: "error" as const, error: caught };
+      },
+    );
+    void Promise.all([detailRequest, pagesRequest]).then(([{ response: detailResponse, data: detailData }, pagesOutcome]) => {
+      if (controller.signal.aborted || pagesOutcome.status === "stale") return;
       if (!detailResponse.ok || !detailData.project) throw new Error(errorOf(detailData, msg("Could not load the project settings.")));
-      if (!pagesResponse.ok || !Array.isArray(pagesData.pages)) throw new Error(errorOf(pagesData, msg("Could not load your pages.")));
+      if (pagesOutcome.status === "error") throw new Error(workspacePageListErrorMessage(pagesOutcome.error, msg("Could not load your pages.")));
       const initial = detailData.project as ChatProjectDetail;
-      const rawPages = pagesData.pages as NotePageSummary[];
+      const rawPages = pagesOutcome.pages;
       setCachedProjectDetail(initial, epoch);
       setCachedWorkspacePages(rawPages, epoch);
       setLoaded({
