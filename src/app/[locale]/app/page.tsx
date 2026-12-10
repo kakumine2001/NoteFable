@@ -117,14 +117,13 @@ import { reconcileFetchedMessages } from "@/lib/chat-message-sync";
 import { canReconcileTurnLocally, parseChatStreamDone, patchSessionsWithDone, reconcileTurnIds, SessionDonePatches, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { createSessionOutcomeStore, deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/characters";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
-import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
 import { runTransition } from "@/lib/view-transition";
 import { useModels } from "@/components/models-provider";
 import { cancelCanvasReveal, revealChatMessage, revealNoteBlock } from "@/lib/search-reveal";
 import { cancelWhiteboardReveal, requestWhiteboardReveal } from "@/lib/whiteboard/reveal";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { getSubmissionValidationError } from "@/lib/submission-validation";
-import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker, useBackToClose } from "@/lib/use-back-to-close";
+import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom, type UsageKind } from "@/lib/usage-plans";
 import { readModelPreference, resolveModelPreference, saveModelPreference } from "@/lib/model-preference";
@@ -149,6 +148,7 @@ import {
   stripAttachmentPreviewUrls,
   type ErrorText,
 } from "@/lib/workspace-page/helpers";
+import { useWorkspaceSidebar } from "@/lib/workspace-page/use-workspace-sidebar";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 // 検索結果などから開いたあと、その場所まで動かすための予約。開き終わる前に別の操作をされたら捨てる。
@@ -957,50 +957,18 @@ export default function Home() {
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
   // 会話ごとのストリーム開始時刻。複数会話を並行生成できるよう、会話キー別に持つ。
   const [streamingSessions, setStreamingSessions] = useState<Record<string, number>>({});
-  // モバイル表示でサイドバーのオーバーレイを開いているかどうか。
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  // モバイルのドロワーを開いている間は履歴を 1 件積み、端末の「戻る」でアプリを閉じずにドロワーだけ閉じる。
-  // ドロワーの上にアイコン選択などが重なっているときは、先にそちらが閉じる（共通のフックが一番上だけを閉じる）。
-  useBackToClose(sidebarOpen, () => setSidebarOpen(false));
-  // ドロワーは、開始端（LTR は左、RTL は右）へ指で引いて閉じられる。
-  const { attach: attachDrawer, bind: drawerBind } = useSwipeDismiss<HTMLDivElement>({ axis: "x", direction: dir === "rtl" ? 1 : -1, onDismiss: () => setSidebarOpen(false) });
-  useEffect(() => {
-    if (!sidebarOpen) return;
-    // 画面を広げてデスクトップ表示になったら、見えなくなったドロワーの履歴が残らないよう閉じる。
-    const desktop = window.matchMedia("(min-width: 1024px)");
-    function onResize() {
-      if (desktop.matches) setSidebarOpen(false);
-    }
-    desktop.addEventListener("change", onResize);
-    return () => desktop.removeEventListener("change", onResize);
-  }, [sidebarOpen]);
-  // ドロワーを開いている間は、フォーカスをドロワーへ移す。後ろの画面は描画で inert にする（Tab で隠れたボタンへ行かない。
-  // 描画で外すので、閉じる同じ更新の中で入力欄などへ移すフォーカスも効く）。閉じたらメニューのボタンへ戻す。
-  // 戻す先は document.activeElement ではなくボタンそのもの（iOS はボタンをタップしてもフォーカスしないので、
-  // 開く前の入力欄が「開いた要素」に見え、閉じたときにキーボードが出てしまう）。ほかの場所へ移ったフォーカスは奪わない。
-  const drawerRootRef = useRef<HTMLDivElement>(null);
-  const menuToggleRef = useRef<HTMLButtonElement>(null);
-  const pageBackRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const drawer = drawerRootRef.current;
-    if (!sidebarOpen || !drawer || getComputedStyle(drawer).display === "none") return;
-    drawer.querySelector<HTMLElement>('.motion-sidebar-panel :is(button, a[href], input, textarea, [tabindex]):not([disabled], [tabindex="-1"])')
-      ?.focus({ preventScroll: true });
-    return () => {
-      const focused = document.activeElement;
-      if (focused && focused !== document.body && !drawer.contains(focused)) return;
-      // スマホ幅でページを開いている間はメニューのボタンが隠れている（.phone-page-hidden）ので、見えている「<」へ戻す。
-      // 閉じた時点のボタンを見る（「<」は引き出しからページを選んだあとに現れる）。
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      const toggle = menuToggleRef.current;
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      const target = toggle?.isConnected && toggle.offsetParent ? toggle : pageBackRef.current;
-      target?.focus({ preventScroll: true });
-    };
-  }, [sidebarOpen]);
-  // デスクトップ表示でサイドバー自体を表示するかどうか。
-  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const {
+    sidebarOpen,
+    setSidebarOpen,
+    sidebarVisible,
+    setSidebarVisible,
+    closeSidebar,
+    attachDrawer,
+    drawerBind,
+    drawerRootRef,
+    menuToggleRef,
+    pageBackRef,
+  } = useWorkspaceSidebar(dir);
   // 最下部にいる時は手動スクロールボタンを隠す。
   const [isAtChatBottom, setIsAtChatBottom] = useState(true);
   // 会話本文のスクロール領域。手動で最下部へ移動するボタンだけで使う。
@@ -2928,29 +2896,6 @@ export default function Home() {
     };
   }, []);
 
-  useEffect(() => {
-    function toggleSidebarShortcut(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "b") {
-        return;
-      }
-
-      // 編集中の Ctrl+B は区画編集器の太字ショートカットに渡す。
-      if (event.target instanceof HTMLElement && event.target.closest('[contenteditable="true"], input, textarea')) return;
-      // 検索などのモーダルを開いている間は切り替えない（後ろでドロワーが開き、フォーカスがモーダルの外へ移ってしまう）。
-      if (document.querySelector('dialog:modal, [role="dialog"][aria-modal="true"]')) return;
-
-      event.preventDefault();
-      if (window.matchMedia("(min-width: 1024px)").matches) {
-        setSidebarVisible((current) => !current);
-      } else {
-        setSidebarOpen((current) => !current);
-      }
-    }
-
-    window.addEventListener("keydown", toggleSidebarShortcut);
-    return () => window.removeEventListener("keydown", toggleSidebarShortcut);
-  }, []);
-
   // 検索結果から開いた会話・ノートが画面に出そろったら、一致した場所まで動かして目立たせる（予約は 1 回だけ使う）。
   useEffect(() => {
     const request = revealRef.current;
@@ -3160,10 +3105,6 @@ export default function Home() {
   };
 
   // デスクトップとモバイルで同じ会話履歴を使い、表示方法だけ切り替える。
-  const closeSidebar = () => {
-    if (window.matchMedia("(min-width: 1024px)").matches) setSidebarVisible(false);
-    else setSidebarOpen(false);
-  };
   const sidebar = workspaceView === "pages" ? (
     <NotesSidebar pages={notes.pages} activeId={notes.openingId ?? (notesList ? null : notes.activeId)} busy={notes.busy}
       onCreate={(request) => { setSidebarOpen(false); createNote(request); }}
