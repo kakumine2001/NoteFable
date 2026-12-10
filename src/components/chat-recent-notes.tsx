@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useT } from "@/components/i18n-provider";
-import type { NoteSaveQueue } from "@/lib/note-save-queue";
+import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { CHAT_RECENT_COUNT } from "@/types/notes";
 import { recentPages } from "@/lib/notes-home-text";
 import { MAX_MESSAGE_NOTES, type AttachedPage } from "@/types/chat";
@@ -16,7 +16,7 @@ type RecentNote = AttachedPage & { cover?: string | null; coverPosition?: number
 export function ChatRecentNotes({ selected, disabled, lastEditor, onToggle, onOpen, onViewAll }: {
   selected: AttachedPage[];
   disabled: boolean;
-  lastEditor?: NoteSaveQueue;
+  lastEditor?: Pick<NoteQueueHandle, "flush">;
   onToggle: (page: AttachedPage) => void;
   onOpen: (id: string) => void;
   onViewAll: () => void;

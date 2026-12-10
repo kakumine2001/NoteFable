@@ -5,6 +5,8 @@ import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type F
 import { useT } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import type { NoteQueueHandle } from "@/lib/note-save-queue";
+import { useNoteQueueSelector } from "@/lib/use-note-queue";
 import type { PageKind } from "@/types/notes";
 
 // 上部バーで直接ページのアイコンと題名を編集する部品（ホワイトボードの全画面・分割表示で使用）。
@@ -93,5 +95,42 @@ export function TopbarPageTitle({
         />
       )}
     </>
+  );
+}
+
+// 保存キューの題名・アイコン（および一覧未確定時のロック状態）だけを購読する TopbarPageTitle。
+export function SubscribedTopbarPageTitle({
+  queue,
+  kind,
+  busy,
+  lockedOverride,
+  ariaLabel,
+}: {
+  queue: NoteQueueHandle;
+  kind: PageKind;
+  busy: boolean;
+  lockedOverride?: boolean;
+  ariaLabel?: string;
+}) {
+  const title = useNoteQueueSelector(queue, (s) => s.content.title);
+  const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
+  const queueLocked = useNoteQueueSelector(lockedOverride === undefined ? queue : undefined, (s) => Boolean(s.page.locked));
+  const editable = !busy && !(lockedOverride ?? queueLocked ?? false);
+  return (
+    <TopbarPageTitle
+      kind={kind}
+      title={title}
+      icon={icon}
+      editable={editable}
+      ariaLabel={ariaLabel}
+      onTitleChange={(nextTitle) => {
+        const current = queue.readCurrent().content;
+        if (nextTitle !== current.title) queue.edit({ ...current, title: nextTitle });
+      }}
+      onIconChange={(nextIcon) => {
+        const current = queue.readCurrent().content;
+        if (nextIcon !== current.icon) queue.edit({ ...current, icon: nextIcon });
+      }}
+    />
   );
 }

@@ -3,10 +3,10 @@
 import type { Block } from "@blocknote/core";
 import { LayoutGrid, RefreshCw, Upload } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type RefObject } from "react";
 import type { NoteEditorHandle } from "@/components/note-editor";
 import { AI_CREATION_INTENT_HANDLERS, LazyCanvasPagePlaceholder } from "@/lib/lazy-dialogs";
-import { CANVAS_EDITORS, pageEditor } from "@/components/canvas-editors";
+import { CANVAS_EDITORS, pageEditor, type CanvasEditorProps } from "@/components/canvas-editors";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
 import {
   applyExplicitSelection, applyLiveSelection, clearActiveSelection, resolveActiveSelection, type CanvasAiSelectionState,
@@ -21,16 +21,18 @@ import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { WorkspaceSwitch, type WorkspaceView } from "@/components/workspace-nav";
 import type { ChatProjectSummary } from "@/types/chat";
 import { applyCanvasEditorChange, type useNotePages } from "@/lib/use-note-pages";
+import type { NoteQueueHandle } from "@/lib/note-save-queue";
+import { useNoteQueueSelector, useNoteQueueSnapshot } from "@/lib/use-note-queue";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import { StorageLimitPrompt } from "@/components/guest-limit-prompt";
 import { nativeCanOpenChat, nativeCanOpenPage, nativeCanShowStorageLimit, postToNative } from "@/lib/native-bridge";
 import { NoteBacklinksSection } from "@/components/note-backlinks";
 import { SLIDES_EVENTS } from "@/lib/slides/ai-context";
-import { creatablePageKinds, isCanvasKind, pageKindFeatures, pageKindOf } from "@/lib/page-kinds";
+import { creatablePageKinds, isCanvasKind, pageKindFeatures, pageKindOf, type CanvasKind } from "@/lib/page-kinds";
 import { resolveWorkspaceLoadPhase, type NewPageRequest } from "@/lib/workspace-sections";
 import { STORAGE_LIMIT_EVENT, type StorageLimitDetail } from "@/lib/storage-limit-client";
-import { pageSettingsOf } from "@/types/notes";
+import { pageSettingsOf, type NotePageSummary } from "@/types/notes";
 import type { PageSelection } from "@/lib/page-ai/types";
 import { normalizeQuote } from "@/lib/chat-quote";
 
@@ -38,14 +40,47 @@ const NoteEditor = pageEditor("note", EditorLoading);
 // ノートの一時放映は「放映」を押したときだけ読み込む（通常のノート表示の初回バンドルにスライドのコード・CSS を入れない）。
 const NotePresentPlayer = dynamic(() => import("@/components/slides/note-present-player"), { ssr: false });
 
-function NotePresentationBridge({
-  title, icon, blocks, parentId, groupId, embedded, onOpenSaved,
+function SubscribedNotePresentPlayer({
+  queue, activeSummary, embedded, onExit, onSaved,
 }: {
-  title: string;
-  icon: string | null;
-  blocks: unknown;
-  parentId: string | null;
-  groupId: string | null;
+  queue: NoteQueueHandle;
+  activeSummary: NotePageSummary | undefined;
+  embedded: boolean;
+  onExit: () => void;
+  onSaved: (id: string) => void;
+}) {
+  const title = useNoteQueueSelector(queue, (s) => s.content.title);
+  const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
+  const blocks = useNoteQueueSelector(queue, (s) => s.content.blocks);
+  const fallbackParentId = useNoteQueueSelector(
+    activeSummary && activeSummary.parentId !== undefined ? undefined : queue,
+    (s) => s.page.parentId ?? null,
+  );
+  const fallbackGroupId = useNoteQueueSelector(
+    activeSummary ? undefined : queue,
+    (s) => s.page.groupId ?? null,
+  );
+  const parentId = activeSummary && activeSummary.parentId !== undefined ? activeSummary.parentId : (fallbackParentId ?? null);
+  const groupId = activeSummary ? activeSummary.groupId : (fallbackGroupId ?? null);
+  return (
+    <NotePresentPlayer
+      title={title}
+      icon={icon}
+      blocks={blocks}
+      parentId={parentId}
+      groupId={groupId}
+      embedded={embedded}
+      onExit={onExit}
+      onSaved={onSaved}
+    />
+  );
+}
+
+function NotePresentationBridge({
+  queue, activeSummary, embedded, onOpenSaved,
+}: {
+  queue: NoteQueueHandle;
+  activeSummary: NotePageSummary | undefined;
   embedded: boolean;
   onOpenSaved: (id: string) => void;
 }) {
@@ -60,12 +95,9 @@ function NotePresentationBridge({
   }, []);
   if (!presenting) return null;
   return (
-    <NotePresentPlayer
-      title={title}
-      icon={icon}
-      blocks={blocks}
-      parentId={parentId}
-      groupId={groupId}
+    <SubscribedNotePresentPlayer
+      queue={queue}
+      activeSummary={activeSummary}
       embedded={embedded}
       onExit={() => setPresenting(false)}
       onSaved={(id) => { setPresenting(false); onOpenSaved(id); }}
@@ -118,22 +150,201 @@ function NoteStorageLimitNotice({ embedded }: { embedded: boolean }) {
 }
 
 // 保存できなかった・衝突したときの案内（ノートとホワイトボード・スライドで共通）。衝突は「新しいページとして保存」か「最新版を読み込む」。
-function NoteSaveWarnings({ notes }: { notes: ReturnType<typeof useNotePages> }) {
+// キューの error と conflict 状態だけを購読し、通常の入力・保存では再描画しない。
+export function NoteSaveWarnings({ notes, wrapperClassName }: { notes: ReturnType<typeof useNotePages>; wrapperClassName?: string }) {
   const t = useT();
   const { active, busy, backupError } = notes;
-  if (!active) return null;
-  return <>
+  const error = useNoteQueueSelector(active, (s) => s.error) ?? "";
+  const isConflict = useNoteQueueSelector(active, (s) => s.status === "conflict") ?? false;
+  if (!active || (!backupError && !error)) return null;
+  const content = <>
     {backupError && <div className="notion-warning mb-4" role="alert">{t(backupError)}</div>}
-    {!!active.error && <div className="notion-warning mb-5" role="alert">
-      <p>{localizeSystemText(active.error, t)}</p>
+    {!!error && <div className="notion-warning mb-5" role="alert">
+      <p>{localizeSystemText(error, t)}</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {active.status === "conflict" ? <>
+        {isConflict ? <>
           <button type="button" className="notion-button" disabled={busy} onClick={() => void notes.create(true)}>{t("Save as new page")}</button>
           <button type="button" className="notion-button" onClick={() => { if (window.confirm(t("Discard this unsaved draft and load the latest version?"))) void notes.loadLatest(); }}>{t("Load latest")}</button>
         </> : <button type="button" className="notion-button inline-flex items-center gap-2" onClick={() => void active.flush()}><RefreshCw size={13} />{t("Retry save")}</button>}
       </div>
     </div>}
   </>;
+  return wrapperClassName ? <div className={wrapperClassName}>{content}</div> : content;
+}
+
+// ノートヘッダー（題名・アイコン・カバー）。キューの該当フィールドだけを購読し、本文入力で再描画しない。
+export function SubscribedNotePageHeader({
+  queue, activeId, editable, locked, titleRef, editorRef,
+}: {
+  queue: NoteQueueHandle;
+  activeId: string;
+  editable: boolean;
+  locked: boolean;
+  titleRef: RefObject<HTMLTextAreaElement | null>;
+  editorRef: RefObject<NoteEditorHandle | null>;
+}) {
+  const title = useNoteQueueSelector(queue, (s) => s.content.title);
+  const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
+  const cover = useNoteQueueSelector(queue, (s) => s.content.cover);
+  const coverPosition = useNoteQueueSelector(queue, (s) => s.content.coverPosition);
+  const emptyPage = useNoteQueueSelector(queue, (s) => s.content.title === "Untitled" && !s.content.blocks.length);
+
+  useLayoutEffect(() => {
+    if (!titleRef.current) return;
+    titleRef.current.style.height = "auto";
+    titleRef.current.style.height = `${titleRef.current.scrollHeight}px`;
+  }, [title, activeId, titleRef]);
+
+  useLayoutEffect(() => {
+    if (emptyPage && !locked && !document.activeElement?.closest(".sidebar-inline-rename")) {
+      titleRef.current?.focus();
+    }
+  }, [activeId, emptyPage, locked, titleRef]);
+
+  return (
+    <NotePageHeader
+      content={{ title, icon, cover, coverPosition }}
+      editable={editable}
+      titleRef={titleRef}
+      onPatch={(patch) => {
+        const current = queue.readCurrent().content;
+        queue.edit({ ...current, ...patch });
+      }}
+      onTitleKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter" || (event.key === "ArrowDown" && event.currentTarget.selectionStart === event.currentTarget.value.length)) {
+          event.preventDefault();
+          editorRef.current?.focusStart();
+        }
+      }}
+    />
+  );
+}
+
+// ノート本文エディター。キューの blocks だけを購読して渡す。
+function SubscribedNoteEditor({
+  queue,
+  ...rest
+}: Omit<ComponentProps<typeof NoteEditor>, "blocks" | "onChange"> & {
+  queue: NoteQueueHandle;
+}) {
+  const blocks = useNoteQueueSelector(queue, (s) => s.content.blocks);
+  return (
+    <NoteEditor
+      {...rest}
+      blocks={blocks}
+      // 作成・削除の間（busy）に editable が切り替わると、エディターは内容が同じでも変更通知を出す。編集として扱うと、不要な保存（ゴミ箱へ移したノートへの保存を含む）が走る。
+      onChange={(nextBlocks) => {
+        const current = queue.readCurrent().content;
+        if (!isUnchanged(nextBlocks, current.blocks)) queue.edit({ ...current, blocks: nextBlocks });
+      }}
+    />
+  );
+}
+
+// 右端アウトライン目次。キューの blocks だけを購読する。
+export function SubscribedNoteFloatingToc({
+  queue, scrollRootRef, activeId,
+}: {
+  queue: NoteQueueHandle;
+  scrollRootRef: RefObject<HTMLElement | null>;
+  activeId: string;
+}) {
+  const blocks = useNoteQueueSelector(queue, (s) => s.content.blocks);
+  return <NoteFloatingToc blocks={blocks} scrollRootRef={scrollRootRef} activeId={activeId} />;
+}
+
+// ページ内 AI アシスタント。キューの title（と一覧未確定時の locked）だけを購読し、本文入力や保存状態の変化で再描画しない。
+function SubscribedPageAssistant({
+  queue, lockedOverride, ...rest
+}: Omit<ComponentProps<typeof PageAssistant>, "pageTitle" | "pageLocked"> & {
+  queue: NoteQueueHandle;
+  lockedOverride?: boolean;
+}) {
+  const pageTitle = useNoteQueueSelector(queue, (s) => s.content.title);
+  const queueLocked = useNoteQueueSelector(lockedOverride === undefined ? queue : undefined, (s) => Boolean(s.page.locked));
+  return <PageAssistant {...rest} pageTitle={pageTitle} pageLocked={lockedOverride ?? queueLocked ?? false} />;
+}
+
+// ホワイトボード・スライドのエディター本体。キューのスナップショットをここで購読し、親の NotesWorkspace を再描画させない。
+function SubscribedCanvasEditor({
+  queue,
+  CanvasEditor,
+  activeId,
+  activeKind,
+  editable,
+  embedded,
+  split,
+  isPageLocked,
+  pages,
+  onOpenPage,
+  onAskAi,
+  onSelectionChange,
+  aiSlot,
+  generateImageSignal,
+  onConsumeGenerateImage,
+}: {
+  queue: NoteQueueHandle;
+  CanvasEditor: ComponentType<CanvasEditorProps>;
+  activeId: string;
+  activeKind: CanvasKind;
+  editable: boolean;
+  embedded: boolean;
+  split: boolean;
+  isPageLocked: (id: string, fallback?: boolean) => boolean;
+  pages: CanvasEditorProps["pages"];
+  onOpenPage: CanvasEditorProps["onOpenPage"];
+  onAskAi: CanvasEditorProps["onAskAi"];
+  onSelectionChange: CanvasEditorProps["onSelectionChange"];
+  aiSlot: CanvasEditorProps["aiSlot"];
+  generateImageSignal: number;
+  onConsumeGenerateImage: () => void;
+}) {
+  const snap = useNoteQueueSnapshot(queue);
+  const canvasData = snap.content.data ?? snap.page.data;
+  if (!canvasData) return null;
+  const canvasGeneration = snap.generation;
+  return (
+    <CanvasEditor
+      pageId={activeId}
+      kind={activeKind}
+      title={snap.content.title}
+      icon={snap.content.icon}
+      data={canvasData}
+      version={snap.version}
+      generation={canvasGeneration}
+      editable={editable}
+      embedded={embedded}
+      split={split}
+      saveStatus={snap.status}
+      // 同じ内容の通知（作成・削除の途中で editable が替わったときなど）では、要らない保存を走らせない。
+      // 中身をサーバーの版で置き換えた後（最新の版を読む・版の復元）は、置き換える前のエディターが閉じる時に渡す古い変更を捨てる。
+      onChange={(change) => { applyCanvasEditorChange(queue, canvasGeneration, isPageLocked(activeId, queue.readCurrent().page.locked), change); }}
+      onTitleChange={(title) => {
+        const current = queue.readCurrent().content;
+        if (title !== current.title) queue.edit({ ...current, title });
+      }}
+      onIconChange={(icon) => {
+        const current = queue.readCurrent().content;
+        if (icon !== current.icon) queue.edit({ ...current, icon });
+      }}
+      pages={pages}
+      onOpenPage={onOpenPage}
+      onAskAi={onAskAi}
+      onSelectionChange={onSelectionChange}
+      aiSlot={aiSlot}
+      generateImageSignal={generateImageSignal}
+      onConsumeGenerateImage={onConsumeGenerateImage}
+    />
+  );
+}
+
+// エディター未対応のキャンバス種別の読み取り専用プレースホルダー。
+function SubscribedCanvasPagePlaceholder({ queue, kind }: { queue: NoteQueueHandle; kind: CanvasKind }) {
+  const title = useNoteQueueSelector(queue, (s) => s.content.title);
+  const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
+  const data = useNoteQueueSelector(queue, (s) => s.page.data);
+  return <LazyCanvasPagePlaceholder kind={kind} title={title} icon={icon} data={data} />;
 }
 
 export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, projectsLoading = false, projectError = "", onRetryProjects, onCreateProject, onOpenProject, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, onAskSelectionInChat, onNativeOpenReveal }: {
@@ -197,7 +408,6 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const editorRef = useRef<NoteEditorHandle>(null);
   const emptyImportRef = useRef<HTMLInputElement>(null);
-  const emptyPage = active?.content.title === "Untitled" && !active.content.blocks.length;
   // ページの表示設定（全幅・小さな文字・字体）とロック。一覧の 1 件が持つ（/note-embed では開いたページの 1 件だけ）。
   const activeSummary = activeId ? notes.pages.find((page) => page.id === activeId) : undefined;
   const pagesRef = useRef(notes.pages);
@@ -207,30 +417,21 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
     return summary ? Boolean(summary.locked) : Boolean(fallback);
   };
   const settings = pageSettingsOf(activeSummary);
-  const pageLocked = activeSummary ? settings.locked : Boolean(active?.page.locked);
+  const lockedOverride = activeSummary ? settings.locked : undefined;
   // ページの種類。一覧の 1 件（/note-embed では開いたページの 1 件だけ）か、読み込んだページの行が持つ。
-  const activeKind = pageKindOf(activeSummary?.kind ? activeSummary : active?.page);
+  const activeKind = activeSummary?.kind ? pageKindOf(activeSummary) : (active?.kind ?? "note");
   // ホワイトボード・スライドのエディター（種類の表でエディターがあり、画面に登録があるときだけ）。
   // 本体を持たないキュー（本体なしの応答から作られたもの）には作らない（空の本体で編集を始めさせない）。
-  const canvasData = active?.content.data ?? active?.page.data;
-  // この描画の時点で、キューの中身がサーバーの版で何回置き換えられたか（キャンバスのエディターが渡す変更の照合に使う）。
-  const canvasGeneration = active?.generation ?? 0;
-  const CanvasEditor = isCanvasKind(activeKind) && pageKindFeatures(activeKind).editor && canvasData ? CANVAS_EDITORS[activeKind] : undefined;
+  const hasCanvasData = useNoteQueueSelector(
+    isCanvasKind(activeKind) ? active : undefined,
+    (s) => Boolean(s.content.data ?? s.page.data),
+  ) ?? false;
+  const CanvasEditor = isCanvasKind(activeKind) && pageKindFeatures(activeKind).editor && hasCanvasData ? CANVAS_EDITORS[activeKind] : undefined;
   const canvasEditorOpen = Boolean(CanvasEditor && active && activeId && !listMode && !loading);
   const editable = !busy && !settings.locked;
   const pageClass = active && activeId && !listMode
     ? `${settings.fullWidth ? " is-full-width" : ""}${settings.smallText ? " is-small-text" : ""}${settings.font !== "default" ? ` notes-font-${settings.font}` : ""}${settings.locked ? " is-locked" : ""}${split ? " is-split" : ""}`
     : "";
-  useLayoutEffect(() => {
-    if (!titleRef.current) return;
-    titleRef.current.style.height = "auto";
-    titleRef.current.style.height = `${titleRef.current.scrollHeight}px`;
-  }, [active?.content.title, activeId, loading]);
-  useLayoutEffect(() => {
-    if (!loading && emptyPage && !settings.locked && !document.activeElement?.closest(".sidebar-inline-rename")) {
-      titleRef.current?.focus();
-    }
-  }, [activeId, loading, emptyPage, settings.locked]);
 
   const listPhase = resolveWorkspaceLoadPhase({
     pagesLoaded: notes.listLoaded,
@@ -287,13 +488,16 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
     : active && activeId && !listMode && isCanvasKind(activeKind) ? <>
       {CanvasEditor ? <div className="canvas-editor-shell">
         <div className="canvas-editor-warnings"><NoteSaveWarnings notes={notes} /></div>
-        <CanvasEditor key={`${activeId}:${notes.editorEpoch}`} pageId={activeId} kind={activeKind} title={active.content.title} icon={active.content.icon}
-          data={canvasData!} version={active.version} generation={canvasGeneration} editable={editable} embedded={embedded} split={split} saveStatus={active.status}
-          // 同じ内容の通知（作成・削除の途中で editable が替わったときなど）では、要らない保存を走らせない。
-          // 中身をサーバーの版で置き換えた後（最新の版を読む・版の復元）は、置き換える前のエディターが閉じる時に渡す古い変更を捨てる。
-          onChange={(change) => { applyCanvasEditorChange(active, canvasGeneration, isPageLocked(activeId, active.page.locked), change); }}
-          onTitleChange={(title) => { if (title !== active.content.title) active.edit({ ...active.content, title }); }}
-          onIconChange={(icon) => { if (icon !== active.content.icon) active.edit({ ...active.content, icon }); }}
+        <SubscribedCanvasEditor
+          key={`${activeId}:${notes.editorEpoch}`}
+          queue={active}
+          CanvasEditor={CanvasEditor}
+          activeId={activeId}
+          activeKind={activeKind}
+          editable={editable}
+          embedded={embedded}
+          split={split}
+          isPageLocked={isPageLocked}
           // 埋め込み（/note-embed）は一覧を持たない。リンク先を選ぶ時にエディターが自分で読む。
           pages={embedded || (listLoading && !notes.pages.length) ? undefined : notes.pages}
           onOpenPage={(id, reveal) => {
@@ -318,31 +522,25 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
           // 分割表示では AI ボタンを出さないので、置き場所も作らない。
           aiSlot={split ? undefined : <span ref={setAiAnchor} className="page-ai-anchor" aria-hidden="true" />}
           generateImageSignal={pageGenerateImageSignal}
-          onConsumeGenerateImage={consumePageImageGeneration} />
+          onConsumeGenerateImage={consumePageImageGeneration}
+        />
       </div> : <>
-        {(!!active.error || !!notes.backupError) && <div className="notes-column pt-6"><NoteSaveWarnings notes={notes} /></div>}
-        <LazyCanvasPagePlaceholder key={`${activeId}:${notes.editorEpoch}`} kind={activeKind} title={active.content.title} icon={active.content.icon} data={active.page.data} />
+        <NoteSaveWarnings notes={notes} wrapperClassName="notes-column pt-6" />
+        <SubscribedCanvasPagePlaceholder key={`${activeId}:${notes.editorEpoch}`} queue={active} kind={activeKind} />
       </>}
       {/* AI パネル（AI 操控底座）。エディターが選んだ要素・スライドを selection で渡す。AI が操作できない種類は読むだけ。
           送る前の flush は、ホワイトボードなどがまだ保存キューへ渡していない変更（描き終わり・文字の確定の直後）も先に渡してもらう（版の履歴と同じ）。 */}
-      <PageAssistant key={activeId} pageId={activeId} pageKind={activeKind} pageTitle={active.content.title} pageLocked={pageLocked} model={model} reasoning={reasoning}
-        onModelChange={onModelChange} onReasoningChange={onReasoningChange} flush={async () => { if (!(await flushCanvasEditors(active.page.id))) return false; return active.flush(); }} embedded={embedded}
+      <SubscribedPageAssistant key={activeId} queue={active} pageId={activeId} pageKind={activeKind} lockedOverride={lockedOverride} model={model} reasoning={reasoning}
+        onModelChange={onModelChange} onReasoningChange={onReasoningChange} flush={async () => { if (!(await flushCanvasEditors(active.pageId))) return false; return active.flush(); }} embedded={embedded}
         selection={aiSelection} onClearSelection={(sent) => setAiAsk((current) => clearActiveSelection(current, activeId, sent))}
         openSignal={aiOpenSignal} hidden={split} anchor={CanvasEditor && !split ? aiAnchor : null}
         onGenerateImage={CanvasEditor && editable ? requestPageImageGeneration : undefined} />
     </>
     : active && activeId && !listMode ? <>
-      <NotePageHeader key={`header:${activeId}`} content={active.content} editable={editable} titleRef={titleRef}
-        onPatch={(patch) => active.edit({ ...active.content, ...patch })}
-        onTitleKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Enter" || (event.key === "ArrowDown" && event.currentTarget.selectionStart === event.currentTarget.value.length)) {
-            event.preventDefault(); editorRef.current?.focusStart();
-          }
-        }} />
+      <SubscribedNotePageHeader key={`header:${activeId}`} queue={active} activeId={activeId} editable={editable} locked={settings.locked} titleRef={titleRef} editorRef={editorRef} />
       <div className="notes-column notes-body">
         <NoteSaveWarnings notes={notes} />
-        <NoteEditor key={`${activeId}:${notes.editorEpoch}:${locale}`} blocks={active.content.blocks} editable={editable}
+        <SubscribedNoteEditor key={`${activeId}:${notes.editorEpoch}:${locale}`} queue={active} editable={editable}
           embedded={embedded}
           generateImageSignal={pageGenerateImageSignal}
           onConsumeGenerateImage={consumePageImageGeneration}
@@ -369,27 +567,22 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
               return;
             }
             setAiAsk((current) => applyExplicitSelection(current, activeId, selection));
-          }}
-          // 作成・削除の間（busy）に editable が切り替わると、エディターは内容が同じでも変更通知を出す。編集として扱うと、不要な保存（ゴミ箱へ移したノートへの保存を含む）が走る。
-          onChange={(blocks) => { if (!isUnchanged(blocks, active.content.blocks)) active.edit({ ...active.content, blocks }); }} />
+          }} />
         {/* バックリンク：このページを指すページと、このページを使った会話。埋め込みでは、開く手段をアプリが持つものだけを出す。 */}
         <NoteBacklinksSection pageId={activeId} embedded={embedded}
           onOpenPage={!embedded ? onOpen : nativeCanOpenPage() ? (id) => { postToNative({ type: "openPage", id }); } : undefined}
           onOpenChat={!embedded ? onOpenChat
             : nativeCanOpenChat() ? (id, messageId) => { postToNative(messageId ? { type: "openChat", id, messageId } : { type: "openChat", id }); } : undefined} />
       </div>
-      {!embedded && !split && <NoteFloatingToc blocks={active.content.blocks} scrollRootRef={rootRef} activeId={activeId} />}
-      <PageAssistant key={activeId} pageId={activeId} pageTitle={active.content.title} pageLocked={pageLocked} model={model} reasoning={reasoning}
+      {!embedded && !split && <SubscribedNoteFloatingToc queue={active} scrollRootRef={rootRef} activeId={activeId} />}
+      <SubscribedPageAssistant key={activeId} queue={active} pageId={activeId} lockedOverride={lockedOverride} model={model} reasoning={reasoning}
         onModelChange={onModelChange} onReasoningChange={onReasoningChange} flush={() => active.flush()} embedded={embedded}
         selection={aiSelection} onClearSelection={(sent) => setAiAsk((current) => clearActiveSelection(current, activeId, sent))} openSignal={aiOpenSignal} hidden={split}
         onGenerateImage={editable ? requestPageImageGeneration : undefined} />
       <NotePresentationBridge
         key={`present:${activeId}`}
-        title={active.content.title}
-        icon={active.content.icon}
-        blocks={active.content.blocks}
-        parentId={activeSummary && activeSummary.parentId !== undefined ? activeSummary.parentId : (active.page.parentId ?? null)}
-        groupId={activeSummary ? activeSummary.groupId : (active.page.groupId ?? null)}
+        queue={active}
+        activeSummary={activeSummary}
         embedded={embedded}
         onOpenSaved={(id) => { if (!embedded) onOpen(id); else void notes.select(id, "none"); }}
       />

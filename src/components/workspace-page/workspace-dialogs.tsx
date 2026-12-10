@@ -15,7 +15,7 @@ import { TRASH_RETENTION_DAYS, type NotePageSummary } from "@/types/notes";
 import { SearchDialog } from "@/components/search-dialog";
 import type { WorkspaceView } from "@/components/workspace-nav";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
-import type { NoteSaveQueue } from "@/lib/note-save-queue";
+import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import type { ChatProjectSummary, Session } from "@/types/chat";
 import type { Translate } from "@/lib/i18n/translate";
 import { creatablePageKinds, pageKindOf } from "@/lib/page-kinds";
@@ -75,7 +75,7 @@ export function WorkspaceDialogs({
   trashingNote: NotePageSummary | undefined;
   setTrashingNoteId: Dispatch<SetStateAction<string | null>>;
   deleteNote: (id: string) => Promise<boolean>;
-  historyQueue: NoteSaveQueue | undefined;
+  historyQueue: NoteQueueHandle | undefined;
   historyNoteId: string | null;
   setHistoryNoteId: Dispatch<SetStateAction<string | null>>;
   shareNoteId: string | null;
@@ -119,7 +119,7 @@ export function WorkspaceDialogs({
         body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: trashingNote.title, count: TRASH_RETENTION_DAYS })}${descendantIdsOf(notes.pages, trashingNote.id).size ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
         onConfirm={() => deleteNote(trashingNote.id)} />}
       {historyQueue && historyNoteId && (
-        <LazyNoteHistoryDialog key={historyNoteId} noteId={historyNoteId} getVersion={() => historyQueue.version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
+        <LazyNoteHistoryDialog key={historyNoteId} noteId={historyNoteId} getVersion={() => historyQueue.readCurrent().version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
           onRestored={() => setHistoryNoteId(null)} onClose={() => setHistoryNoteId(null)} onLazyDismiss={() => setHistoryNoteId(null)} />
       )}
       {shareNoteId && (

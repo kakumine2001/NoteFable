@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasData } from "@/lib/canvas-document";
 import { validateNoteContent } from "@/lib/note-document";
-import { NoteSaveError, NoteSaveQueue, type NoteDraft } from "@/lib/note-save-queue";
+import { NoteSaveError, NoteSaveQueue, type NoteDraft, type NoteQueueHandle } from "@/lib/note-save-queue";
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
 import { runTransition } from "@/lib/view-transition";
@@ -57,23 +57,24 @@ export type SelectPageOptions = {
 // 競合中（conflict）に遅れて完了した画像アップロードは queue.edit 経由で下書きへ取り込み（conflict 状態は維持し上書き送信しない）、
 // 副本保存（Save a copy）で失われないようにする。
 export function applyCanvasEditorChange(
-  queue: Pick<NoteSaveQueue, "generation" | "gone" | "status" | "content" | "page" | "edit">,
+  queue: Pick<NoteQueueHandle, "readCurrent" | "edit">,
   expectedGeneration: number,
   locked: boolean,
   change: CanvasData | ((latest: CanvasData) => CanvasData | null),
 ): boolean {
-  if (queue.generation !== expectedGeneration) return false;
+  const snap = queue.readCurrent();
+  if (snap.generation !== expectedGeneration) return false;
   if (typeof change === "function") {
-    if (queue.gone || locked) return false;
-    const currentData = queue.content.data ?? queue.page.data;
+    if (snap.gone || locked) return false;
+    const currentData = snap.content.data ?? snap.page.data;
     if (!currentData) return false;
     const next = change(currentData);
     if (!next || next === currentData) return false;
-    queue.edit({ ...queue.content, data: next });
+    queue.edit({ ...snap.content, data: next });
     return true;
   }
-  if (change === queue.content.data) return false;
-  queue.edit({ ...queue.content, data: change });
+  if (change === snap.content.data) return false;
+  queue.edit({ ...snap.content, data: change });
   return true;
 }
 
@@ -90,18 +91,34 @@ function mergeSummaryMeta(entry: NotePageSummary, page: NotePageSummary): NotePa
 }
 
 // 対応する保存キューのページメタデータ（ロック・お気に入り・表示設定）を最新値へそろえる。
-function syncQueueMeta(queueMap: ReadonlyMap<string, NoteSaveQueue>, page: NotePageSummary): boolean {
+function syncQueueMeta(queueMap: ReadonlyMap<string, NoteSaveQueue>, page: NotePageSummary, { notify = true }: { notify?: boolean } = {}): boolean {
   const queue = queueMap.get(page.id);
   if (!queue) return false;
+  const prev = queue.page;
+  const nextFavoritedAt = page.favoritedAt ?? null;
+  const nextShareEnabled = page.shareEnabled !== undefined ? page.shareEnabled : prev.shareEnabled;
+  const nextShareExpiresAt = page.shareEnabled !== undefined ? (page.shareExpiresAt ?? null) : prev.shareExpiresAt;
+  if (
+    prev.favoritedAt === nextFavoritedAt &&
+    prev.fullWidth === page.fullWidth &&
+    prev.smallText === page.smallText &&
+    prev.font === page.font &&
+    prev.locked === page.locked &&
+    prev.shareEnabled === nextShareEnabled &&
+    prev.shareExpiresAt === nextShareExpiresAt
+  ) {
+    return true;
+  }
   queue.page = {
-    ...queue.page,
-    favoritedAt: page.favoritedAt ?? null,
+    ...prev,
+    favoritedAt: nextFavoritedAt,
     fullWidth: page.fullWidth,
     smallText: page.smallText,
     font: page.font,
     locked: page.locked,
     ...(page.shareEnabled !== undefined ? { shareEnabled: page.shareEnabled, shareExpiresAt: page.shareExpiresAt ?? null } : {}),
   };
+  if (notify) queue.notify();
   return true;
 }
 
@@ -276,7 +293,6 @@ export function useNotePages(
   const [trashError, setTrashError] = useState("");
   const [backupError, setBackupError] = useState("");
   const [editorEpoch, setEditorEpoch] = useState(0);
-  const [, refresh] = useState(0);
   const queues = useRef(new Map<string, NoteSaveQueue>());
   // ホバー・フォーカスで先読みしたページ本体（副作用を出さないよう、開くまで NoteSaveQueue は作らない）。
   const prefetched = useRef(new Map<string, { page: NotePage; fetchedAt: number; startedMeta: number }>());
@@ -520,7 +536,8 @@ export function useNotePages(
         return savedPage;
       } catch (caught) {
         if (caught instanceof NoteSaveError && (caught.status === 409 || caught.status === 423) && caught.latest && queues.current.get(page.id) === queue) {
-          syncQueueMeta(queues.current, caught.latest);
+          // 直後に NoteSaveQueue.run の catch が emitChanged で購読者へ知らせるため、ここでは二重通知しない。
+          syncQueueMeta(queues.current, caught.latest, { notify: false });
           setPages((current) => current.map((entry) => entry.id === page.id ? mergeSummaryMeta(entry, caught.latest!) : entry));
         }
         throw caught;
@@ -541,7 +558,6 @@ export function useNotePages(
         }
         setBackupError("");
       } catch { setBackupError(msg("Browser draft backup is unavailable. Keep this tab open until Saved appears.")); }
-      refresh((value) => value + 1);
     }, draft);
     touchQueue(page.id, queue);
     queue.schedule();
@@ -717,7 +733,7 @@ export function useNotePages(
               currentQueue.status = "conflict";
               currentQueue.latest = latestPage;
               currentQueue.error = msg("This page was changed in another tab. Save a copy or load the latest version.");
-              refresh((value) => value + 1);
+              currentQueue.notify();
             }
           } else if (currentQueue.status === "error" && !currentQueue.gone && currentQueue.dirty) {
             // 前回の保存が一時失敗して下書きだけ残っていた場合、再表示時の再照合で衝突がなければ自動で再送する。
@@ -746,7 +762,7 @@ export function useNotePages(
               currentQueue.gone = true;
               currentQueue.status = "error";
               currentQueue.error = caught instanceof Error ? caught.message : msg("Failed to open page.");
-              refresh((value) => value + 1);
+              currentQueue.notify();
             }
             return;
           }
@@ -839,6 +855,7 @@ export function useNotePages(
             existingAfter.status = "conflict";
             existingAfter.latest = latestPage;
             existingAfter.error = msg("This page was changed in another tab. Save a copy or load the latest version.");
+            existingAfter.notify();
           }
         }
       }
@@ -1166,7 +1183,7 @@ export function useNotePages(
                 current.status = "conflict";
                 current.latest = data.page;
                 current.error = msg("This page was changed from the chat. Save a copy or load the latest version.");
-                refresh((value) => value + 1);
+                current.notify();
               }
               return;
             }
@@ -1182,7 +1199,7 @@ export function useNotePages(
         queue.status = "conflict";
         queue.latest = page;
         queue.error = msg("This page was changed from the chat. Save a copy or load the latest version.");
-        refresh((value) => value + 1);
+        queue.notify();
       }
     }
     // チャットで作った新しいページを、読み込み済みの一覧へ加える（未読み込みなら後の取得に含まれる）。
@@ -1202,9 +1219,8 @@ export function useNotePages(
       setPages((current) => current.map((entry) => entry.id === page.id ? {
         ...entry, favoritedAt: page.favoritedAt ?? null, fullWidth: page.fullWidth, smallText: page.smallText, font: page.font, locked: page.locked,
       } : entry));
-      if (queueUpdated) refresh((value) => value + 1);
       // 先読みしただけのページ（キューがまだ無い）は、古い設定のまま開かないよう先読みを捨てる（開くときに取り直す）。
-      else invalidatePageCache(page.id);
+      if (!queueUpdated) invalidatePageCache(page.id);
     }
     // AI の提案で作ったページを「元に戻す」前に、そのページ（とサブページ）の入力中の内容を保存する（「ゴミ箱へ移す」と同じ）。
     // 保存できなければ false を返し、元に戻すのを止めてもらう（保存できない下書きを捨てない）。
@@ -1753,5 +1769,5 @@ export function useNotePages(
     if (displayedId.current === queue.page.id) setEditorEpoch((value) => value + 1);
   }
 
-  return { pages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active, loading, listLoading, listLoaded: listLoaded || listHydrated, openingId, busy, error, actionError, reportActionError: setActionError, dismissActionError: () => setActionError(""), trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
+  return { pages, groupError, reorder, moveNote, moveToPage, setFavorite, updateSettings, applyShareMeta: applyMeta, flushSubtree, duplicate, changeIcon, renamePage, exportPage, importMarkdown, checkImportFiles, ensureListLoaded, activeId, active: active as NoteQueueHandle | undefined, loading, listLoading, listLoaded: listLoaded || listHydrated, openingId, busy, error, actionError, reportActionError: setActionError, dismissActionError: () => setActionError(""), trashError, clearTrashError: () => setTrashError(""), backupError, editorEpoch, select, prefetch, preloadList, prefetchPages, cancelPrefetch, hasCached, cancelPending, deactivate, setPageShown, create, remove, load, loadLatest };
 }
