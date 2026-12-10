@@ -90,9 +90,9 @@ import { appendLiveReply, createChatStreamStore, liveReplyHasOutput, liveReplyOf
 import type { ChatStreamContextValue } from "@/components/chat-stream-context";
 import { ComposerDraft, ComposerTextarea } from "@/components/composer-input";
 import { createComposerTextStore } from "@/lib/composer-text-store";
-import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
-import { cleanupClientUploads, uploadChatFile, uploadOptionalChatFile } from "@/lib/client-chat-upload";
-import { EagerUploads, failedStorageLimit, hasPendingUploads, type DetachedUploads } from "@/lib/eager-uploads";
+import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadValidationError, revokeUploadPreviews } from "@/lib/client-files";
+import { cleanupClientUploads, uploadOptionalChatFile } from "@/lib/client-chat-upload";
+import { failedStorageLimit, type DetachedUploads } from "@/lib/eager-uploads";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import type { ReorderRequest } from "@/lib/list-order";
 import { detachSessionsFromProject, SessionOrganizationSync } from "@/lib/session-organization-sync";
@@ -123,7 +123,6 @@ import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slid
 import { resolveImportTargetDecision, type NewPageRequest } from "@/lib/workspace-sections";
 import {
   getMessagesKey,
-  hasDraggedFiles,
   NEW_SESSION_MESSAGES_KEY,
   readErrorMessage,
   readJsonObject,
@@ -137,6 +136,7 @@ import { useRevealQueue } from "@/lib/workspace-page/use-reveal-queue";
 import { useWorkspaceEvents } from "@/lib/workspace-page/use-workspace-events";
 import { useChatProjects, useChatProjectsEffects } from "@/lib/workspace-page/use-chat-projects";
 import { useChatScrollEffects, useChatScrollState } from "@/lib/workspace-page/use-chat-scroll";
+import { useChatAttachments, useChatAttachmentsState, useFileDragState } from "@/lib/workspace-page/use-chat-attachments";
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 
@@ -639,16 +639,17 @@ export default function Home() {
     }
     return chatPrefetchRef.current;
   }, []);
-  // 添付は選んだ（貼った・落とした・共有で受け取った）時点で裏で上げ始める（eager-uploads.ts）。送信は上がった凭证を渡すだけ。
-  const storageLimitHandlerRef = useRef<(error: StorageLimitError) => void>(() => {});
-  const [uploads] = useState(() => new EagerUploads({
-    upload: (file, options) => uploadChatFile(file, options),
-    cleanup: (tickets) => { void cleanupClientUploads(tickets); },
-    onStorageLimit: (error) => storageLimitHandlerRef.current(error),
-  }));
-  const uploadStates = useSyncExternalStore(uploads.subscribe, uploads.getSnapshot, EagerUploads.emptySnapshot);
-  // 別のタブでログイン・ログアウトしたとき、上げ直すきっかけ（凭证は前の身元のもの）。
-  const [uploadsEpoch, setUploadsEpoch] = useState(0);
+  const {
+    storageLimitHandlerRef,
+    uploads,
+    uploadStates,
+    uploadsEpoch,
+    setUploadsEpoch,
+    files,
+    setFiles,
+    filesRef,
+    pendingPastesRef,
+  } = useChatAttachmentsState();
   useEffect(() => subscribeCrossTabIdentityChange(() => {
     chatPrefetchRef.current?.cancelAll();
     // 入力欄で上げ終わった添付は前の身元の凭证なので、片付けて新しい身元で上げ直す。
@@ -663,6 +664,8 @@ export default function Home() {
         notePanelTurns.has(key),
       ),
     });
+  // setUploadsEpoch は useChatAttachmentsState 内の useState setter で固定のため依存配列に含めない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [uploads]);
   // 会話の一覧が変わった（送信・名前の変更・削除など）ら、開いているノートのバックリンク（このページを使った会話）を読み直す。
   useEffect(() => { dispatchBacklinksStale(); }, [sessions]);
@@ -793,30 +796,7 @@ export default function Home() {
   useEffect(() => {
     quoteRef.current = quote;
   }, [quote]);
-  // 会話へファイルをドラッグしている間（受け皿を出す）。子要素の出入りで dragenter / dragleave が続くので深さで数える。
-  const [fileDragActive, setFileDragActive] = useState(false);
-  const fileDragDepthRef = useRef(0);
-  useEffect(() => {
-    // 受け皿の外（サイドバーや上のバー）でファイルを離しても、ブラウザがそのファイルを開いてページを離れないようにする。
-    const keepPage = (event: DragEvent) => {
-      if (event.dataTransfer && Array.from(event.dataTransfer.types).includes("Files")) event.preventDefault();
-    };
-    // 画面の外へ出たときや、受け皿の外で離したときは受け皿を消す。
-    const reset = () => {
-      fileDragDepthRef.current = 0;
-      setFileDragActive(false);
-    };
-    window.addEventListener("dragover", keepPage);
-    window.addEventListener("drop", keepPage);
-    window.addEventListener("drop", reset);
-    window.addEventListener("dragend", reset);
-    return () => {
-      window.removeEventListener("dragover", keepPage);
-      window.removeEventListener("drop", keepPage);
-      window.removeEventListener("drop", reset);
-      window.removeEventListener("dragend", reset);
-    };
-  }, []);
+  const { fileDragActive, setFileDragActive, fileDragDepthRef } = useFileDragState();
   // 送信前のセッション作成など、会話に紐づかない失敗を入力欄の近くに出す。
   // エラーは英語か API の原文で保持する。複数の値のある添付校正は、値を分け直さず今の t で描く関数を保持する。
   const [sendError, setSendError] = useState<ErrorText>("");
@@ -847,8 +827,6 @@ export default function Home() {
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
   // チャットからノートへ移ったとき、開いていた「＋」シートは閉じる（戻ったときに勝手に開き直さない）。
   if (attachSheetOpen && workspaceView !== "chat") setAttachSheetOpen(false);
-  // 送信前に選択されている添付ファイル。画像の場合は previewUrl も持つ。
-  const [files, setFiles] = useState<UploadFile[]>([]);
   // 次の発言に添付する自分のノート（ID とタイトル・アイコン）。本文はサーバーが送信のたびに読み直す。
   const [attachedPages, setAttachedPages] = useState<AttachedPage[]>([]);
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
@@ -899,11 +877,7 @@ export default function Home() {
   const pendingPreviewReleasesRef = useRef<Record<string, Array<() => void>>>({});
   // 完了イベントで直した一覧の行。直す前に読み始めた一覧が後から届いても、その行（題名・アイコン・並び）を戻さない。
   const donePatches = useRef(new SessionDonePatches());
-  // アンマウント時のクリーンアップで最新の添付一覧を参照するための ref。
-  const filesRef = useRef<UploadFile[]>([]);
   const mountedRef = useRef(true);
-  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、送信時点のタスクだけ完了を待ってから添付一覧を確定する。
-  const pendingPastesRef = useRef<Set<Promise<UploadFile[]>>>(new Set());
   // 送信直後の古い入力イベントで本文が戻らないよう、DOM 側も直接空にする。
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // state 更新前に連続 submit が入っても、同じ会話へ二重送信しない。
@@ -957,11 +931,6 @@ export default function Home() {
     supportsImages: imageGenerationMode || selectedModel.supportsImageInput,
     claudeImages: !imageGenerationMode && selectedModel.provider === "anthropic",
   };
-  const uploadError = getUploadValidationError(files.map(({ file }) => file), uploadOptions, t);
-  // 上げている途中・失敗した添付があるあいだは送れない（タイルで進み具合を見せ、失敗はタイルの再試行か × で直す）。
-  const uploadsPending = hasPendingUploads(uploadStates, files.map(({ id }) => id));
-  // 本文があるか（送信ボタンで ComposerDraft が読む）を除いた送信可能条件。
-  const sendReady = !isActiveSessionStreaming && !uploadError && !uploadsPending && !sendPreparing;
   // 狭い画面（スマホ）では、提示文が折り返して切れないよう短くする。
   const isNarrowScreen = useMediaQuery("(max-width: 639px)");
   const inputPlaceholder = imageGenerationMode
@@ -1313,71 +1282,6 @@ export default function Home() {
     }
   }
 
-  // パソコンで会話へファイルを落としたら、「＋」から選んだのと同じ添付の流れへ渡す。
-  const fileDropHandlers = {
-    onDragEnter: (event: React.DragEvent) => {
-      if (!hasDraggedFiles(event)) return;
-      event.preventDefault();
-      fileDragDepthRef.current += 1;
-      setFileDragActive(true);
-    },
-    onDragOver: (event: React.DragEvent) => {
-      if (!hasDraggedFiles(event)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "copy";
-    },
-    onDragLeave: (event: React.DragEvent) => {
-      if (!hasDraggedFiles(event)) return;
-      fileDragDepthRef.current = Math.max(0, fileDragDepthRef.current - 1);
-      if (!fileDragDepthRef.current) setFileDragActive(false);
-    },
-    onDrop: (event: React.DragEvent) => {
-      if (!hasDraggedFiles(event)) return;
-      event.preventDefault();
-      fileDragDepthRef.current = 0;
-      setFileDragActive(false);
-      addUploadFiles(Array.from(event.dataTransfer.files));
-      inputRef.current?.focus();
-    },
-  };
-
-  function addUploadFiles(incoming: File[]): UploadFile[] {
-    if (!incoming.length) return [];
-    const current = filesRef.current;
-    const fileList = current.map(({ file }) => file);
-    const error = getUploadSelectionError(fileList, incoming, uploadOptions);
-    setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, incoming, uploadOptions, translate) : "");
-    if (error) return [];
-    // Validate before allocating preview URLs.
-    const added = incoming.map(createUploadFile);
-    const next = [...current, ...added];
-    filesRef.current = next;
-    setFiles(next);
-    // 送信を待たずに、その場で上げ始める。
-    for (const item of added) uploads.start(item.id, item.file);
-    return added;
-  }
-
-  function handlePasteFiles(pastedFiles: File[]) {
-    if (!pastedFiles.length) return;
-    // メモリへ複製する前に枚数・容量・形式の上限を確認し、拒否される大きな貼り付けを読み込まない。
-    const fileList = filesRef.current.map(({ file }) => file);
-    const error = getUploadSelectionError(fileList, pastedFiles, uploadOptions);
-    setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, pastedFiles, uploadOptions, translate) : "");
-    if (error) return;
-    const task: Promise<UploadFile[]> = snapshotClipboardFiles(pastedFiles)
-      .then((ready) => (mountedRef.current ? addUploadFilesRef.current(ready) : []))
-      .finally(() => {
-        pendingPastesRef.current.delete(task);
-      });
-    pendingPastesRef.current.add(task);
-  }
-
-  function handleFileSelect(event: React.ChangeEvent<HTMLInputElement>) {
-    addUploadFiles(Array.from(event.target.files ?? []));
-    event.target.value = "";
-  }
-
   async function loadSessions() {
     // cache: no-store にして、直前に作成・更新されたセッション一覧を常に取りに行く。
     try {
@@ -1706,19 +1610,6 @@ export default function Home() {
       setMessages([]);
     }
     return true;
-  }
-
-  function removeUploadFile(fileId: string) {
-    // 送信が凭证を持っていった添付は、送る中身が決まっているので外さない（プレビューの URL も発言で使う）。
-    if (uploads.isSending(fileId)) return;
-    setSendError("");
-    // 上げている途中なら止め、上がっていれば一時ファイルを裏で消す。
-    uploads.remove(fileId);
-    const current = filesRef.current;
-    revokeUploadPreviews(current.filter((item) => item.id === fileId));
-    const next = current.filter((item) => item.id !== fileId);
-    filesRef.current = next;
-    setFiles(next);
   }
 
   function changeInput(nextInput: string, element: HTMLTextAreaElement) {
@@ -2442,38 +2333,37 @@ export default function Home() {
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
 
-  useEffect(() => {
-    filesRef.current = files;
-  }, [files]);
-
-  // 画面を離れる・ページを閉じる（ログイン・ログアウトの再読み込みを含む）ときは、上げている途中のものを止め、上がった一時ファイルを消す。
-  // bfcache に入るだけのとき（persisted）は残す（戻ってきたら、古くなった凭证は送る前に上げ直す）。
-  useEffect(() => {
-    uploads.activate();
-    const onPageHide = (event: PageTransitionEvent) => {
-      if (!event.persisted) uploads.dispose();
-    };
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      uploads.dispose();
-    };
-  }, [uploads]);
-
-  // 入力欄の添付と上げる処理を合わせる：外れた添付は片付け、まだ上げていない添付は上げ始める（断られて戻ってきた添付、
-  // 別タブのログインで上げ直す添付も）。今のモデルで読めない画像は上げず、読めるモデル・画像の作成へ切り替えたら上げる。
-  const uploadsSupportImages = uploadOptions.supportsImages;
-  useEffect(() => {
-    uploads.sync(files, (file) => !getUploadValidationError([file], { supportsImages: uploadsSupportImages, claudeImages: false }));
-  }, [uploads, files, uploadsSupportImages, uploadsEpoch]);
-
-  // 上げる途中で容量が足りないと分かったら、送ったときと同じ案内を出す（タイルは失敗の表示になる）。
-  useEffect(() => {
-    storageLimitHandlerRef.current = (error) => {
+  const {
+    uploadError,
+    uploadsPending,
+    fileDropHandlers,
+    addUploadFilesRef,
+    handlePasteFiles,
+    handleFileSelect,
+    removeUploadFile,
+  } = useChatAttachments({
+    uploads,
+    uploadStates,
+    uploadsEpoch,
+    storageLimitHandlerRef,
+    files,
+    setFiles,
+    filesRef,
+    pendingPastesRef,
+    setFileDragActive,
+    fileDragDepthRef,
+    uploadOptions,
+    setSendError,
+    onStorageLimit: (error) => {
       if (error.tier !== "pro") guestLimitHitRef.current = true;
       showLimitPrompt({ storage: error });
-    };
+    },
+    inputRef,
+    mountedRef,
+    t,
   });
+  // 本文があるか（送信ボタンで ComposerDraft が読む）を除いた送信可能条件。
+  const sendReady = !isActiveSessionStreaming && !uploadError && !uploadsPending && !sendPreparing;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -2483,8 +2373,11 @@ export default function Home() {
       mountedRef.current = false;
       sessionLoadAbortRef.current?.abort();
       chatPrefetchRef.current?.cancelAll();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       revokeUploadPreviews(filesRef.current);
     };
+  // filesRef は useChatAttachmentsState 内の useRef で固定のため依存配列に含めない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const { scrollChatToBottom, fitComposer } = useChatScrollEffects({
@@ -2545,12 +2438,6 @@ export default function Home() {
     setSendError,
   });
 
-  // 預かった中身を入れるときに、その時点で最新の添付の判定（選んだモデルなど）を使う。
-  const addUploadFilesRef = useRef(addUploadFiles);
-  useEffect(() => {
-    addUploadFilesRef.current = addUploadFiles;
-  });
-
   // インストールした PWA がシステムの「共有」から受け取った内容（?share=<id>、public/sw.js が預かったもの）を、新しいチャットの入力欄へ入れる。
   // 送信はしない。Android PWA は同じタブを遷移させるので、離れる前の下書きを退避し、共有で戻ったときだけ引き継いで後ろへ足す。
   useEffect(() => {
@@ -2603,6 +2490,8 @@ export default function Home() {
       cancelled = true;
       window.removeEventListener("pagehide", onPageHide);
     };
+  // addUploadFilesRef は useChatAttachments 内の useRef で固定のため依存配列に含めない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composerText]);
 
   // ヘッダーに表示するタイトル。未選択または新規チャット中は固定文言にする。
