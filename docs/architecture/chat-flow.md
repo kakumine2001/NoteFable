@@ -102,7 +102,7 @@ POST /api/chat
 - **模型不能读图**时图片不上传（照旧提示不能附图），换到能读图的模型或打开「生成图片」后才开始上传。
 - **发送被拒、回到输入栏的附件**（429、413、会话建不起来等）：服务端已经用掉了那些凭证，所以回到输入栏后重新上传。还没真正发出（例如准备期间换了聊天）时凭证原样还给输入栏，不重新上传。
 - **身份变了**（登录、退出、换账号，网页另有跨标签页的身份变化）或离开页面：中止所有上传、删掉已上传的临时文件；网页跨标签页变化后用新身份重新上传输入栏里的附件，原生清空输入栏的附件（和清空草稿一致）。
-- **网页的请求**：换凭证的 `POST /api/uploads` 走 `identityFetch`（第一次访问、身份还没确定时一次只发一个，免得几个文件同时上传各自建出不同的匿名用户）；30 秒期限和 × 的中止一直管到读完回应正文。网页分屏 / 页面 AI 面板发送时截的选区图另带 `pendingImageBytes`（这次发送里已上传图片的大小），和它们合起来放不下时只去掉选区图、照常发出。
+- **网页的请求**：换凭证的 `POST /api/uploads` 走 `identityFetch`（第一次访问、身份还没确定时一次只发一个，免得几个文件同时上传各自建出不同的匿名用户）；30 秒期限和 × 的中止一直管到读完回应正文。直传用的 `@vercel/blob/client` 不进首次页面加载，而在第一次开始上传时与 `POST /api/uploads` 并行按需 `import()`（并发上传共享同一个 Promise，失败后清掉缓存以便重试）。网页分屏 / 页面 AI 面板发送时截的选区图另带 `pendingImageBytes`（这次发送里已上传图片的大小），和它们合起来放不下时只去掉选区图、照常发出。
 
 - **服务端**：`POST /api/uploads` 在回应之后（`after()`）才清理过期的临时上传，不再拖慢凭证，同一个用户 5 分钟最多清理一次（Blob 的 `list` 收费，现在是每个文件一次请求）；有 `pendingImageBytes`（只在这批有图片时，最多算 100 MiB）时存储检查把它加进去；`/api/chat` 和 `/api/images` 读临时文件时最多 4 个并行（保持顺序，读完照旧全部删除）。凭证仍是绑定本人的 HS256 JWT、1 小时有效、放在 `chat-uploads/<userId>/`；发凭证前照旧先检查存储空间（413 `storage_limit`）。
 
@@ -554,7 +554,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 回答的复制、保存为笔记与 Markdown 导出
 
-每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
+每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行，失败后清掉缓存以走既有错误提示并支持重试）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
 
 显示条件在 `src/components/chat-message.tsx`：角色是 ASSISTANT、有 `sessionId`、不在生成中（`isGenerating`：当前会话正在流式输出，且这是最后一条）、不是失败消息、不是正在生成图片、`content.trim()` 非空。请求失败时 `page.tsx` 把那条 “Request failed: …” 标成 `Message.failed`；这个字段只存在于浏览器当前页面的内存里，不入库，刷新后不再区分。页面里的 AI 面板（`page-assistant.tsx`）不传 `sessionId`，所以没有这一行。行内的状态通过 `role=status` 通知读屏器，错误显示在行内的 `role=alert` 文字里；手机和桌面都只在回答下显示复制与三个点图标，名称保留给读屏器；保存和打开页面等文字只出现在菜单内。
 

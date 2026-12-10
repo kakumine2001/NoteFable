@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { canvasSaveBody, canvasSavedPage, newPageBody, parseCanvasDraft } from "./canvas-save";
+import { parseCanvasDraft } from "./canvas-draft-parser";
+import { canvasSaveBody, canvasSavedPage, newPageBody } from "./canvas-save";
 import { NoteSaveQueue } from "./note-save-queue";
 import type { NotePage } from "@/types/notes";
 
