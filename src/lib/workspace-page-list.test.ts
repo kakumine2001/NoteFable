@@ -546,4 +546,30 @@ describe("workspace-page-list", () => {
       await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
     }
   });
+
+  it("allows a subsequent call to succeed after an earlier call exhausted stale restarts", async () => {
+    const requests: Deferred<ReturnType<typeof mockResponse>>[] = [];
+    const fetchMock = vi.fn(() => {
+      const request = deferred<ReturnType<typeof mockResponse>>();
+      requests.push(request);
+      return request.promise;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const exhausted = fetchWorkspacePageList();
+    for (let round = 0; round < 3; round += 1) {
+      expect(fetchMock).toHaveBeenCalledTimes(round + 1);
+      invalidateWorkspacePageList();
+      requests[round].resolve(mockResponse({ pages: [makePage(`old-${round}`, `Old ${round}`)] }));
+      await settle();
+    }
+    await expect(exhausted).resolves.toEqual({ status: "stale" });
+
+    // A later call (such as the caller's Retry button) must start fresh and deliver the current identity's list.
+    const recovered = fetchWorkspacePageList();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const freshRows = [makePage("fresh-1", "Current identity")];
+    requests[3].resolve(mockResponse({ pages: freshRows }));
+    await expect(recovered).resolves.toEqual({ status: "ok", pages: freshRows });
+  });
 });
