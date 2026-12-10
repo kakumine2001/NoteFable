@@ -1,0 +1,371 @@
+@import "tailwindcss";
+
+:root {
+  /* アプリ全体の基本色。Tailwind の theme 変数にも渡している。 */
+  --background: #ffffff;
+  --foreground: #141417;
+  --notion-bg: #ffffff;
+  --notion-surface: #ffffff;
+  --notion-ink-rgb: 20, 20, 23;
+  --notion-sidebar: #f7f6f3;
+  --notion-text: #1e1e22;
+  --notion-muted: rgba(var(--notion-ink-rgb), 0.62);
+  --notion-faint: rgba(var(--notion-ink-rgb), 0.44);
+  --notion-hover: rgba(var(--notion-ink-rgb), 0.048);
+  --notion-active: rgba(var(--notion-ink-rgb), 0.088);
+  --notion-border: rgba(var(--notion-ink-rgb), 0.08);
+  --notion-border-strong: rgba(var(--notion-ink-rgb), 0.14);
+  --notion-blue: #2563eb;
+  --notion-blue-hover: #1d4ed8;
+  --notion-shadow: 0 4px 16px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  /* ブランド色の唯一の定義。紹介ページ（landing.css の --tl-*）もここを参照する。
+     見出し・主ボタンは墨、選択中の目印は青、黄は強調だけに使う。 */
+  --nf-ink: #141417;
+  --nf-ink-hover: #27272a;
+  --nf-on-ink: #ffffff;
+  --nf-accent: #2563eb;
+  --nf-accent-soft: rgba(37, 99, 235, 0.09);
+  --nf-accent-line: rgba(37, 99, 235, 0.42);
+  --nf-marker: #ffe27a;
+  --nf-user-bubble: #f3f5f9;
+  --nf-model-pill: #eff1f5;
+  --nf-error-bg: rgba(255, 226, 221, 0.65);
+  --nf-error-text: #933b34;
+  --nf-danger: #dc2626;
+  --nf-composer-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 28px rgba(15, 23, 42, 0.07);
+  /* ページ種別のセマンティック色（ノート=青、スライド=琥珀、ホワイトボード=紫）。 */
+  --kind-note: #2563eb;
+  --kind-note-soft: rgba(37, 99, 235, 0.09);
+  --kind-note-border: rgba(37, 99, 235, 0.2);
+  --kind-slides: #d97706;
+  --kind-slides-text: #a14908;
+  --kind-slides-soft: rgba(217, 119, 6, 0.1);
+  --kind-slides-border: rgba(217, 119, 6, 0.22);
+  --kind-whiteboard: #7c3aed;
+  --kind-whiteboard-soft: rgba(124, 58, 237, 0.09);
+  --kind-whiteboard-border: rgba(124, 58, 237, 0.2);
+  --kind-fav: #eab308;
+  --kind-fav-soft: rgba(234, 179, 8, 0.12);
+  /* サイドバーの見出し・非アクティブタブ・選択行の控えめな面色。 */
+  --sidebar-section-ink: rgba(var(--notion-ink-rgb), 0.62);
+  --sidebar-tab-muted: rgba(var(--notion-ink-rgb), 0.64);
+  --sidebar-active-bg: #ebeae6;
+  --sidebar-count-bg: rgba(var(--notion-ink-rgb), 0.075);
+  --sidebar-count-text: rgba(var(--notion-ink-rgb), 0.74);
+  /* UI テキスト用フォント。日本語/中国語環境でも崩れにくい CJK フォントを優先する。
+     Geist は欧文だけなので、和欧混在のタイトルで字形と基線が揃わないよう UI には使わない。 */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI",
+    "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC",
+    "Noto Sans SC", Arial, sans-serif;
+  /* Markdown 回答本文用フォント。長文の CJK 表示を UI と同じ系統に揃える。 */
+  --font-cjk: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI",
+    "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC",
+    "Noto Sans SC", Arial, sans-serif;
+}
+
+@theme inline {
+  /* Tailwind の bg-background/text-foreground/font-sans などから参照できるよう CSS 変数を接続する。 */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-geist-mono);
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  /* Next.js ルート全体の標準背景・文字色・フォント。個別画面の Tailwind 指定より下地になる。 */
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-ui);
+  overflow: hidden;
+}
+
+button,
+select,
+textarea,
+input {
+  /* フォーム要素だけブラウザ既定フォントに戻らないよう、親のフォントを継承させる。 */
+  font: inherit;
+}
+
+* {
+  /* padding/border を含めて幅計算する。Tailwind レイアウトの想定と合わせるための全体指定。 */
+  box-sizing: border-box;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* ===== Copied from globals.css and motion.css (do not edit in one place only) =====
+ * Non-workspace routes (/, /privacy, /terms, /legal-notice, /delete-account,
+ * /_not-found, /[locale]/error, global-error) load only base.css so they skip
+ * ~270 KB of workspace styles, while workspace routes (/app, /note-embed, /s/*)
+ * load base.css -> globals.css -> motion.css. Keeping full originals in place
+ * in globals.css and motion.css preserves the exact workspace cascade and git blame.
+ *
+ * Guarded by src/app/css-route-split.test.ts: every rule below must remain a
+ * byte-identical copy of its original in globals.css or motion.css (including its
+ * enclosing @-rule) and stay in the same relative order. When editing a copied
+ * rule, update both files; when a class is newly used on landing/legal/error
+ * pages, copy its rules here in source order.
+ * ================================================================================== */
+
+.notion-icon-button:focus-visible,
+.notion-button:focus-visible,
+.notion-sidebar-action:focus-visible,
+.notion-session-row button:focus-visible,
+.notion-composer-control:focus-visible,
+.notion-send:focus-visible {
+  outline: 2px solid var(--nf-accent-line);
+  outline-offset: 1px;
+}
+
+:root { --notes-font-serif: Lyon-Text, Georgia, YuMincho, "Yu Mincho", "Hiragino Mincho ProN", "Songti SC", "Noto Serif CJK SC", serif; --notes-font-mono: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+
+.chat-actions-menu { position: fixed; inset: auto; margin: 0; width: 228px; max-height: calc(100dvh - 16px); overflow-y: auto; padding: .35rem; border: 1px solid var(--notion-border); border-radius: .75rem; color: var(--notion-text); background: var(--notion-surface); box-shadow: 0 10px 32px rgba(15, 23, 42, 0.14); pointer-events: auto; }
+.chat-actions-menu::backdrop { background: transparent; }
+
+.chat-menu-item { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 36px; padding: .45rem .65rem; border-radius: .45rem; text-align: start; font-size: .84375rem; }
+.chat-menu-item:hover:not(:disabled), .chat-menu-item:focus-visible { background: var(--notion-hover); outline: none; }
+.chat-menu-item:disabled { opacity: .45; cursor: default; }
+
+.language-menu-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.language-menu-check { flex: none; color: var(--notion-blue); }
+
+.language-menu-error { flex-basis: 100%; color: #b91c1c; }
+
+@media (max-width: 639px) { .chat-menu-item { min-height: 44px; } }
+
+.nf-char { display: block; flex: none; overflow: visible; }
+
+.nf-char-actor { transition: transform 180ms ease-out; }
+.nf-char-accent { transition: transform 180ms ease-out; }
+.nf-char-gaze { transform: translate(calc(var(--ex, 0) * 1px), calc(var(--ey, 0) * 1px)); transition: transform 140ms ease-out; }
+.nf-char-eye { transition: transform 140ms ease-out; }
+
+.notion-button {
+  display: inline-flex;
+  min-height: 2rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border-radius: 0.3rem;
+  padding: 0 0.75rem;
+  color: var(--notion-text);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.notion-button:hover {
+  background: var(--notion-hover);
+}
+
+.notion-button-primary {
+  background: var(--nf-ink);
+  color: var(--nf-on-ink);
+}
+
+.notion-button-primary:hover:not(:disabled) {
+  background: var(--nf-ink-hover);
+}
+
+.notion-button-primary:disabled {
+  opacity: 0.45;
+}
+
+/* 描画が例外で止まったときの画面（app-error-screen.tsx）。見た目はダイアログ（.notes-dialog）に揃える。 */
+/* body は overflow: hidden なので、カードが画面より高いとき（横向きのスマホ、大きな文字）はこの要素自身をスクロールさせる。 */
+.app-error-screen { display: grid; height: 100dvh; overflow-y: auto; place-items: center; padding: 1.5rem; background: var(--background); color: var(--notion-text); }
+.app-error-card { width: min(100%, 25rem); border-radius: 8px; padding: 1.5rem; background: var(--notion-surface); box-shadow: var(--notion-shadow); }
+.app-error-card h1 { margin: 0; font-size: 1rem; font-weight: 600; }
+.app-error-card p { margin: 0.5rem 0 0; font-size: 0.875rem; line-height: 1.55; color: var(--notion-muted); }
+.app-error-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-menu,
+  .motion-fade-in,
+  .motion-sidebar-panel,
+  .motion-desktop-sidebar,
+  .motion-page-enter,
+  .nf-char-shadow,
+  .nf-char-enter,
+  .nf-char-actor,
+  .nf-char-accent,
+  .nf-char-gaze,
+  .nf-char-eye,
+  .nf-starters li {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+html, .notes-workspace { scroll-padding-bottom: var(--nf-edit-bar-inset, 0px); }
+
+.chat-actions-menu.language-menu { overflow: hidden; padding: .35rem; }
+.language-menu[open] { display: flex; flex-direction: column; }
+.language-menu-search { display: flex; flex: none; align-items: center; gap: .5rem; margin: .25rem; padding: .5rem; border: 1px solid var(--notion-border); border-radius: .4rem; color: var(--notion-muted); }
+.language-menu-search:focus-within { outline: 2px solid var(--notion-blue); outline-offset: 1px; }
+.language-menu-search input { width: 100%; min-width: 0; background: transparent; color: var(--notion-text); font-size: .875rem; outline: none; }
+@media (max-width: 639px), (pointer: coarse) {
+  .language-menu-search input { font-size: 1rem; }
+}
+.language-menu-options { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.language-menu .language-menu-name { white-space: normal; overflow-wrap: anywhere; }
+.language-menu-name small { display: block; margin-top: .15rem; color: var(--notion-muted); font-size: .75rem; }
+.language-menu [aria-checked="true"] { background: var(--notion-active); }
+.language-menu-empty { padding: .5rem .75rem; font-size: .8125rem; color: var(--notion-muted); }
+
+[dir="rtl"] .rtl-mirror,
+[dir="rtl"] .signin-back svg,
+[dir="rtl"] .settings-back svg,
+[dir="rtl"] .note-history-back svg,
+[dir="rtl"] .desktop-sidebar-toggle svg,
+[dir="rtl"] .version-nav svg,
+[dir="rtl"] .chat-activity-chevron:not(.is-open),
+[dir="rtl"] .page-edit-chevron:not(.is-open),
+[dir="rtl"] .notes-block-editor .bn-block-content .bn-toggle-wrapper:not([data-show-children="true"]) .bn-toggle-button > svg {
+  transform: scaleX(-1);
+}
+
+:lang(ar) :is(h1, h2, h3, h4, h5, h6, .notes-title, .signin-title, .chat-section-label, .chat-project-heading, .notion-role-label, .nf-logo span, .notes-home-title, .notes-home-greeting, .notes-empty-title) {
+  letter-spacing: 0;
+}
+
+:root[data-theme="dark"] {
+  --background: #09090b;
+  --foreground: #f5f5f7;
+  --notion-bg: #141417;
+  --notion-surface: #1c1c20;
+  --notion-ink-rgb: 245, 245, 247;
+  --notion-sidebar: #09090b;
+  --notion-text: #e8e8ec;
+  --notion-muted: rgba(245, 245, 247, 0.62);
+  --notion-faint: rgba(245, 245, 247, 0.44);
+  --notion-hover: rgba(255, 255, 255, 0.06);
+  --notion-active: rgba(255, 255, 255, 0.11);
+  --notion-border: rgba(255, 255, 255, 0.08);
+  --notion-border-strong: rgba(255, 255, 255, 0.15);
+  --notion-blue: #60a5fa;
+  --notion-blue-hover: #93c5fd;
+  --notion-shadow: 0 8px 24px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --nf-ink: #f5f5f7;
+  --nf-ink-hover: #e4e4e7;
+  --nf-on-ink: #09090b;
+  --nf-accent: #60a5fa;
+  --nf-accent-soft: rgba(96, 165, 250, 0.14);
+  --nf-accent-line: rgba(96, 165, 250, 0.52);
+  --nf-marker: rgba(255, 226, 122, 0.28);
+  --nf-user-bubble: #232329;
+  --nf-model-pill: #232329;
+  --nf-error-bg: rgba(239, 68, 68, 0.16);
+  --nf-error-text: #fca5a5;
+  --nf-danger: #f87171;
+  --nf-composer-shadow: 0 2px 8px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.48);
+  --kind-note: #60a5fa;
+  --kind-note-soft: rgba(96, 165, 250, 0.14);
+  --kind-note-border: rgba(96, 165, 250, 0.28);
+  --kind-slides: #fbbf24;
+  --kind-slides-text: #fbbf24;
+  --kind-slides-soft: rgba(251, 191, 36, 0.14);
+  --kind-slides-border: rgba(251, 191, 36, 0.28);
+  --kind-whiteboard: #a78bfa;
+  --kind-whiteboard-soft: rgba(167, 139, 250, 0.14);
+  --kind-whiteboard-border: rgba(167, 139, 250, 0.28);
+  --kind-fav: #facc15;
+  --kind-fav-soft: rgba(250, 204, 21, 0.16);
+  --sidebar-section-ink: rgba(245, 245, 247, 0.58);
+  --sidebar-tab-muted: rgba(245, 245, 247, 0.66);
+  --sidebar-active-bg: #25252a;
+  --sidebar-count-bg: rgba(255, 255, 255, 0.09);
+  --sidebar-count-text: rgba(245, 245, 247, 0.78);
+}
+
+:root[data-theme="dark"] .notion-send:not(:disabled),
+:root[data-theme="dark"] .notion-button-primary,
+:root[data-theme="dark"] .notes-empty-new,
+:root[data-theme="dark"] .page-edit-apply,
+:root[data-theme="dark"] .model-sheet-done,
+:root[data-theme="dark"] .guest-limit-signin {
+  color: var(--nf-on-ink);
+}
+
+:root[data-theme="dark"] .notion-composer,
+:root[data-theme="dark"] .notes-dialog,
+:root[data-theme="dark"] .notes-dialog-input,
+:root[data-theme="dark"] .model-sheet,
+:root[data-theme="dark"] .chat-actions-menu,
+:root[data-theme="dark"] .app-error-card,
+:root[data-theme="dark"] .notes-slash-menu,
+:root[data-theme="dark"] .codex-model-menu,
+:root[data-theme="dark"] .attach-menu,
+:root[data-theme="dark"] .notes-recent-card,
+:root[data-theme="dark"] .notes-code-copy {
+  background: var(--notion-surface);
+  color: var(--notion-text);
+}
+
+:root {
+  /* 速く出て、ゆっくり落ち着く。ほとんどの動きはこれ。 */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* 少し行き過ぎて止まる、ばねのような動き。指を離して元に戻るときに使う。 */
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --dur-quick: 140ms;
+  --dur-base: 260ms;
+}
+
+.notion-button,
+.notion-icon-button,
+.notion-sidebar-action,
+.notion-segment,
+.attach-row,
+.model-sheet-row,
+.note-ai-chip,
+.note-ai-fab,
+.notes-empty-new,
+.notes-home-row,
+.ws-util-pill,
+.ws-filter-pill {
+  transition: transform var(--dur-quick) var(--ease-out), background-color var(--dur-quick) ease, color var(--dur-quick) ease, border-color var(--dur-quick) ease, opacity var(--dur-quick) ease;
+}
+.notion-button:active:not(:disabled),
+.notion-icon-button:active:not(:disabled),
+.notion-sidebar-action:active:not(:disabled),
+.notion-segment:active:not(:disabled),
+.attach-row:active:not(:disabled),
+.model-sheet-row:active:not(:disabled),
+.note-ai-chip:active:not(:disabled),
+.notes-empty-new:active:not(:disabled),
+.ws-util-pill:active:not(:disabled),
+.ws-filter-pill:active:not(:disabled) { transform: scale(0.97); }
+
+@media (prefers-reduced-motion: reduce) {
+  .notion-button,
+  .notion-icon-button,
+  .notion-sidebar-action,
+  .notion-segment,
+  .attach-row,
+  .model-sheet-row,
+  .note-ai-chip,
+  .note-ai-fab,
+  .notes-empty-new,
+  .notes-home-row { transition: none !important; }
+  .notion-button:active,
+  .notion-icon-button:active,
+  .notion-sidebar-action:active,
+  .notion-segment:active,
+  .attach-row:active,
+  .model-sheet-row:active,
+  .note-ai-chip:active,
+  .note-ai-fab:active,
+  .notes-empty-new:active,
+  .notes-home-row:active { transform: none !important; }
+}

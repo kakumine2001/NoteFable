@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import "./globals.css";
-import "./motion.css";
+import "./base.css";
 import { Telemetry } from "@/components/telemetry";
 import { siteOrigin } from "@/lib/i18n/routing";
 import { ThemeSync } from "@/components/theme-sync";

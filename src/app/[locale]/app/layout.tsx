@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import "../../globals.css";
+import "../../motion.css";
 import { EARLY_WORKSPACE_SCRIPT } from "@/lib/early-workspace";
 
 // ワークスペースのホスト（本番では app.notefable.com）だけで PWA マニフェスト（share_target）を配る。
