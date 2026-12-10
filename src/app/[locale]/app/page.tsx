@@ -20,24 +20,21 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
-import type { ChatProject } from "@/components/chat-actions";
 import { ChatSidebar } from "@/components/chat-sidebar";
 import { ProjectBadge } from "@/components/project-badge";
-import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { ProjectHub } from "@/components/project-hub";
 import { ProjectsOverview } from "@/components/projects-overview";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { TopbarPageTitle } from "@/components/topbar-page-title";
 import { ComposerFileCard, UploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
-import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
+import { composeQuotedMessage, normalizeQuote } from "@/lib/chat-quote";
 import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { serviceWorkerUrl } from "@/lib/hosts";
-import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
 import type { TurnActions } from "@/components/turn-actions";
 import { AccountAppIconSync, AccountLocaleSync } from "@/components/account-button";
 import { preloadEmojiPicker } from "@/components/emoji-picker";
@@ -58,8 +55,6 @@ import { pageSettingsOf } from "@/types/notes";
 import { NotesSidebar } from "@/components/notes-sidebar";
 import { useSearchShortcut } from "@/components/search-dialog";
 import type { WorkspaceView } from "@/components/workspace-nav";
-import { dispatchProjectsChanged, invalidateCachedProjectDetail, PROJECTS_CHANGED_EVENT, type ProjectsChangedDetail } from "@/lib/dialog-cache";
-import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { SplitNotePane } from "@/components/split-note-pane";
 import { recentPages } from "@/lib/notes-home-text";
@@ -95,12 +90,12 @@ import { appendLiveReply, createChatStreamStore, liveReplyHasOutput, liveReplyOf
 import type { ChatStreamContextValue } from "@/components/chat-stream-context";
 import { ComposerDraft, ComposerTextarea } from "@/components/composer-input";
 import { createComposerTextStore } from "@/lib/composer-text-store";
-import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
-import { cleanupClientUploads, uploadChatFile, uploadOptionalChatFile } from "@/lib/client-chat-upload";
-import { EagerUploads, failedStorageLimit, hasPendingUploads, type DetachedUploads } from "@/lib/eager-uploads";
+import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadValidationError, revokeUploadPreviews } from "@/lib/client-files";
+import { cleanupClientUploads, uploadOptionalChatFile } from "@/lib/client-chat-upload";
+import { failedStorageLimit, type DetachedUploads } from "@/lib/eager-uploads";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import type { ReorderRequest } from "@/lib/list-order";
-import { ChatProjectSync, detachSessionsFromProject, SessionOrganizationSync, sortProjects } from "@/lib/session-organization-sync";
+import { detachSessionsFromProject, SessionOrganizationSync } from "@/lib/session-organization-sync";
 import { SessionIconSync } from "@/lib/session-icon-sync";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { reconcileFetchedMessages } from "@/lib/chat-message-sync";
@@ -113,8 +108,8 @@ import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { getSubmissionValidationError } from "@/lib/submission-validation";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom, type UsageKind } from "@/lib/usage-plans";
-import { keepRejectedDraft, savePendingDraft, takePendingDraft, useKeepDraftOnLeave } from "@/lib/pending-draft";
+import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom } from "@/lib/usage-plans";
+import { keepRejectedDraft } from "@/lib/pending-draft";
 import { consumeWebShare, mergeDraftWithShare, pruneExpiredWebShares, saveShareDraft, takeShareDraft } from "@/lib/share-target";
 import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ChatProjectSummary, type ImageGenerationResult, type Message, type Session, type UploadFile } from "@/types/chat";
 import { useI18n } from "@/components/i18n-provider";
@@ -128,7 +123,6 @@ import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slid
 import { resolveImportTargetDecision, type NewPageRequest } from "@/lib/workspace-sections";
 import {
   getMessagesKey,
-  hasDraggedFiles,
   NEW_SESSION_MESSAGES_KEY,
   readErrorMessage,
   readJsonObject,
@@ -140,6 +134,20 @@ import { useModelSelection } from "@/lib/workspace-page/use-model-selection";
 import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcomes";
 import { useRevealQueue } from "@/lib/workspace-page/use-reveal-queue";
 import { useWorkspaceEvents } from "@/lib/workspace-page/use-workspace-events";
+import {
+  useChatProjects,
+  useChatProjectsCachePersist,
+  useChatProjectsInitialLoad,
+  useChatProjectsSyncListener,
+} from "@/lib/workspace-page/use-chat-projects";
+import { useChatScrollEffects, useChatScrollState } from "@/lib/workspace-page/use-chat-scroll";
+import {
+  useChatAttachments,
+  useChatAttachmentsState,
+  useFileDragState,
+  useSyncAddUploadFilesRef,
+} from "@/lib/workspace-page/use-chat-attachments";
+import { useLimitPrompts, usePendingDraftRestore } from "@/lib/workspace-page/use-limit-prompts";
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 
@@ -608,7 +616,6 @@ export default function Home() {
 
   // 左サイドバーに表示するチャットセッション一覧。
   const organizationSync = useRef(new SessionOrganizationSync());
-  const projectSync = useRef(new ChatProjectSync());
   const [sessionsReady, setSessionsReady] = useState(false);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -643,16 +650,17 @@ export default function Home() {
     }
     return chatPrefetchRef.current;
   }, []);
-  // 添付は選んだ（貼った・落とした・共有で受け取った）時点で裏で上げ始める（eager-uploads.ts）。送信は上がった凭证を渡すだけ。
-  const storageLimitHandlerRef = useRef<(error: StorageLimitError) => void>(() => {});
-  const [uploads] = useState(() => new EagerUploads({
-    upload: (file, options) => uploadChatFile(file, options),
-    cleanup: (tickets) => { void cleanupClientUploads(tickets); },
-    onStorageLimit: (error) => storageLimitHandlerRef.current(error),
-  }));
-  const uploadStates = useSyncExternalStore(uploads.subscribe, uploads.getSnapshot, EagerUploads.emptySnapshot);
-  // 別のタブでログイン・ログアウトしたとき、上げ直すきっかけ（凭证は前の身元のもの）。
-  const [uploadsEpoch, setUploadsEpoch] = useState(0);
+  const {
+    storageLimitHandlerRef,
+    uploads,
+    uploadStates,
+    uploadsEpoch,
+    setUploadsEpoch,
+    files,
+    setFiles,
+    filesRef,
+    pendingPastesRef,
+  } = useChatAttachmentsState();
   useEffect(() => subscribeCrossTabIdentityChange(() => {
     chatPrefetchRef.current?.cancelAll();
     // 入力欄で上げ終わった添付は前の身元の凭证なので、片付けて新しい身元で上げ直す。
@@ -667,23 +675,40 @@ export default function Home() {
         notePanelTurns.has(key),
       ),
     });
+  // setUploadsEpoch は useChatAttachmentsState 内の useState setter で固定のため依存配列に含めない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [uploads]);
   // 会話の一覧が変わった（送信・名前の変更・削除など）ら、開いているノートのバックリンク（このページを使った会話）を読み直す。
   useEffect(() => { dispatchBacklinksStale(); }, [sessions]);
-  const [chatProjects, setChatProjects] = useState<ChatProjectSummary[]>([]);
-  const chatProjectsRef = useRef<ChatProjectSummary[]>([]);
-  useEffect(() => { chatProjectsRef.current = chatProjects; }, [chatProjects]);
-  const [chatProjectsLoaded, setChatProjectsLoaded] = useState(false);
-  const chatProjectsLoadedRef = useRef(false);
-  // 端末に残したプロジェクト一覧を出している（サーバーから読むまで）。表示だけに使い、処理の判断は chatProjectsLoaded で行う。
-  const [chatProjectsHydrated, setChatProjectsHydrated] = useState(false);
-  const chatProjectsCacheTokenRef = useRef<CacheToken | null>(null);
-  const knownChatProjectIds = useMemo(
-    () => (chatProjectsLoaded ? new Set(chatProjects.map((project) => project.id)) : null),
-    [chatProjectsLoaded, chatProjects],
-  );
-  const knownChatProjectIdsRef = useRef<ReadonlySet<string> | null>(null);
-  useEffect(() => { knownChatProjectIdsRef.current = knownChatProjectIds; }, [knownChatProjectIds]);
+  const {
+    chatProjects,
+    setChatProjects,
+    chatProjectsRef,
+    chatProjectsLoaded,
+    chatProjectsLoadedRef,
+    chatProjectsHydrated,
+    setChatProjectsHydrated,
+    chatProjectsCacheTokenRef,
+    knownChatProjectIds,
+    knownChatProjectIdsRef,
+    chatProjectsLoading,
+    chatProjectError,
+    loadChatProjects,
+    ensureChatProjectsLoaded,
+    refreshChatProjects,
+    reorderProjects,
+    changeChatProject,
+    patchChatProject,
+    createChatProjectFromEditor,
+    saveProject,
+  } = useChatProjects({
+    onProjectDeleted: (id) => {
+      setSessions((list) => detachSessionsFromProject(list, id, organizationSync.current));
+      if (projectSurfaceRef.current?.kind === "hub" && projectSurfaceRef.current.projectId === id) {
+        updateProjectSurface({ kind: "overview" });
+      }
+    },
+  });
   const idleChatPrefetchKey = useMemo(
     () => (sessionsLoaded && identityReady ? selectTopChatSessionIds(sessions, IDLE_CHAT_PREFETCH_LIMIT, knownChatProjectIds).join(",") : ""),
     [sessionsLoaded, identityReady, sessions, knownChatProjectIds],
@@ -691,11 +716,9 @@ export default function Home() {
   useEffect(() => {
     if (!idleChatPrefetchKey) return;
     return ensureChatPrefetch().scheduleIdle(sessionsRef.current, knownChatProjectIdsRef.current);
+  // knownChatProjectIdsRef は useChatProjects 内の useRef で固定のため依存配列に含めない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idleChatPrefetchKey, ensureChatPrefetch]);
-  const [chatProjectsLoading, setChatProjectsLoading] = useState(true);
-  const chatProjectsInflightRef = useRef<Promise<ChatProjectSummary[] | null> | null>(null);
-  const reorderProjectBusy = useRef(false);
-  const [chatProjectError, setChatProjectError] = useState("");
   const [projectSurface, setProjectSurface] = useState<{ kind: "hub"; projectId: string } | { kind: "overview" } | null>(null);
   const projectSurfaceRef = useRef<{ kind: "hub"; projectId: string } | { kind: "overview" } | null>(null);
   function updateProjectSurface(next: { kind: "hub"; projectId: string } | { kind: "overview" } | null) {
@@ -705,70 +728,7 @@ export default function Home() {
   const activeHubProject = projectSurface?.kind === "hub"
     ? (chatProjects.find((project) => project.id === projectSurface.projectId) as ChatProjectSummary | undefined) ?? null
     : null;
-  const loadChatProjects = useCallback((options?: { background?: boolean; signal?: AbortSignal; initial?: boolean }): Promise<ChatProjectSummary[] | null> => {
-    const background = Boolean(options?.background);
-    const ticket = projectSync.current.beginRefresh();
-    if (!background && !options?.initial) {
-      setChatProjectError("");
-      setChatProjectsLoading(true);
-    }
-    const token = cacheToken();
-    const request = identityFetch("/api/chat-projects", { signal: options?.signal, cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        if (!Array.isArray(data.projects)) throw new Error();
-        const reconciled = projectSync.current.applyRefresh(data.projects, ticket) as ChatProjectSummary[] | null;
-        if (!reconciled) return null;
-        chatProjectsCacheTokenRef.current = token;
-        chatProjectsRef.current = reconciled;
-        chatProjectsLoadedRef.current = true;
-        setChatProjects(reconciled);
-        setChatProjectsLoaded(true);
-        setChatProjectsLoading(false);
-        setChatProjectError("");
-        return reconciled;
-      })
-      .catch(() => {
-        if (options?.signal?.aborted) return null;
-        if (!projectSync.current.isLatestRefresh(ticket.seq)) return null;
-        setChatProjectsLoading(false);
-        if (!background || !chatProjectsLoadedRef.current) {
-          setChatProjectError(msg("Could not load projects. Refresh to retry."));
-        }
-        return null;
-      })
-      .finally(() => {
-        if (chatProjectsInflightRef.current === request) {
-          chatProjectsInflightRef.current = null;
-        }
-      });
-    chatProjectsInflightRef.current = request;
-    return request;
-  }, []);
-  async function ensureChatProjectsLoaded(): Promise<ChatProjectSummary[] | null> {
-    if (chatProjectsLoadedRef.current) return chatProjectsRef.current;
-    const inflight = chatProjectsInflightRef.current;
-    if (inflight) {
-      const result = await inflight;
-      if (result) return result;
-      if (chatProjectsLoadedRef.current) return chatProjectsRef.current;
-      if (chatProjectsInflightRef.current && chatProjectsInflightRef.current !== inflight) {
-        return ensureChatProjectsLoaded();
-      }
-      return null;
-    }
-    const fresh = await loadChatProjects();
-    if (fresh) return fresh;
-    if (chatProjectsLoadedRef.current) return chatProjectsRef.current;
-    if (chatProjectsInflightRef.current) return ensureChatProjectsLoaded();
-    return null;
-  }
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadChatProjects({ signal: controller.signal, initial: true });
-    return () => controller.abort();
-  }, [loadChatProjects]);
+  useChatProjectsInitialLoad(loadChatProjects);
   // 端末に残した会話一覧・プロジェクト一覧（persistent-cache.ts）を、サーバーの応答より先に出す。サーバーの応答が先なら使わない。
   useEffect(() => {
     let cancelled = false;
@@ -785,6 +745,8 @@ export default function Home() {
       setChatProjectsHydrated(true);
     });
     return () => { cancelled = true; };
+  // chatProjects* の ref / setter は useChatProjects 内の useRef / useState で固定のため依存配列に含めない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // サーバーから読んだ一覧と、その後の手元の変更（作成・名前・削除・並べ替え・ピン留め・完了イベント）を少し待って端末に残す。
   useEffect(() => {
@@ -793,12 +755,11 @@ export default function Home() {
     const timer = setTimeout(() => { void writeCached(SESSIONS_CACHE_KEY, sessions, token); }, 300);
     return () => clearTimeout(timer);
   }, [sessions, sessionsLoaded]);
-  useEffect(() => {
-    const token = chatProjectsCacheTokenRef.current;
-    if (!chatProjectsLoaded || !token) return;
-    const timer = setTimeout(() => { void writeCached(PROJECTS_CACHE_KEY, chatProjects, token); }, 300);
-    return () => clearTimeout(timer);
-  }, [chatProjects, chatProjectsLoaded]);
+  useChatProjectsCachePersist({
+    chatProjects,
+    chatProjectsLoaded,
+    chatProjectsCacheTokenRef,
+  });
   // 端末に残したものが別のアカウントのものだった（GET /api/account）・別のタブで識別子が変わった：まだサーバーで確かめていない表示を外す。
   useEffect(() => subscribePersistentCacheWipe(() => {
     if (!sessionsFromServerRef.current) {
@@ -817,21 +778,10 @@ export default function Home() {
     for (const id of unconfirmed) delete next[id];
     sessionMessagesRef.current = next;
     if (activeSessionIdRef.current && unconfirmed.includes(activeSessionIdRef.current)) setMessages([]);
+  // chatProjects* の ref / setter は useChatProjects 内の useRef / useState で固定のため依存配列に含めない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
-  // 一覧の件数だけを取り直す（ノートをゴミ箱へ入れた・戻した・移動したあと用）。最新リクエストのみ反映し、既に読み込み済みなら失敗しても今の表示は変えない。
-  const refreshChatProjects = useCallback(() => {
-    void loadChatProjects({ background: true });
-  }, [loadChatProjects]);
-  useEffect(() => {
-    // ワークスペース側でページ移動・作成・複製などが行われたとき、プロジェクト一覧のページ数・知識数をすぐ揃える。
-    function onProjectsChanged(event: Event) {
-      const detail = (event as CustomEvent<ProjectsChangedDetail | undefined>).detail;
-      if (!detail || detail.source !== "workspace") return;
-      refreshChatProjects();
-    }
-    window.addEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
-    return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
-  }, [refreshChatProjects]);
+  useChatProjectsSyncListener(refreshChatProjects);
   // 現在表示しているセッション ID。未保存の新規チャットでは null になる。
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   // 画面中央に表示する会話メッセージ。送信直後の楽観表示もここに入る。
@@ -843,6 +793,8 @@ export default function Home() {
   // 1 文字ごとにこの画面全体を描き直さないよう state の外に置き、入力欄・送信ボタン・空の会話の絵だけが読む（composer-input.tsx）。
   const [composerText] = useState(createComposerTextStore);
   const setInput = composerText.set;
+  // 送信直後の古い入力イベントで本文が戻らないよう、DOM 側も直接空にする。
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // 回答から選んで「NoteFable に聞く」で取り込んだ引用。送るときに本文の先頭へ引用ブロックとして付ける（lib/chat-quote.ts）。
   const [quote, setQuote] = useState<string | null>(null);
   const quoteRef = useRef<string | null>(null);
@@ -858,52 +810,31 @@ export default function Home() {
   useEffect(() => {
     quoteRef.current = quote;
   }, [quote]);
-  // 会話へファイルをドラッグしている間（受け皿を出す）。子要素の出入りで dragenter / dragleave が続くので深さで数える。
-  const [fileDragActive, setFileDragActive] = useState(false);
-  const fileDragDepthRef = useRef(0);
-  useEffect(() => {
-    // 受け皿の外（サイドバーや上のバー）でファイルを離しても、ブラウザがそのファイルを開いてページを離れないようにする。
-    const keepPage = (event: DragEvent) => {
-      if (event.dataTransfer && Array.from(event.dataTransfer.types).includes("Files")) event.preventDefault();
-    };
-    // 画面の外へ出たときや、受け皿の外で離したときは受け皿を消す。
-    const reset = () => {
-      fileDragDepthRef.current = 0;
-      setFileDragActive(false);
-    };
-    window.addEventListener("dragover", keepPage);
-    window.addEventListener("drop", keepPage);
-    window.addEventListener("drop", reset);
-    window.addEventListener("dragend", reset);
-    return () => {
-      window.removeEventListener("dragover", keepPage);
-      window.removeEventListener("drop", keepPage);
-      window.removeEventListener("drop", reset);
-      window.removeEventListener("dragend", reset);
-    };
-  }, []);
+  const { fileDragActive, setFileDragActive, fileDragDepthRef } = useFileDragState();
   // 送信前のセッション作成など、会話に紐づかない失敗を入力欄の近くに出す。
   // エラーは英語か API の原文で保持する。複数の値のある添付校正は、値を分け直さず今の t で描く関数を保持する。
   const [sendError, setSendError] = useState<ErrorText>("");
-  // 未ログインで上限に達したとき、入力欄の上に閉じられるログイン案内を出す。
-  const [guestLimit, setGuestLimit] = useState<UsageKind | null>(null);
-  // 無料の利用者が上限に達したときの有料プランの案内。
-  const [upgradeLimit, setUpgradeLimit] = useState<UsageKind | null>(null);
-  // ファイル置き場の容量が足りずに断られたとき（添付・画像の生成）。理由と、ログイン・アップグレードの案内を出す。
-  const [storageLimit, setStorageLimit] = useState<StorageLimitError | null>(null);
-  // 上限の案内は一度に 1 つだけ出す（Android / iOS と同じく、新しく断られた理由に置き換える）。
-  const showLimitPrompt = (next: { guest?: UsageKind; upgrade?: UsageKind; storage?: StorageLimitError }) => {
-    setGuestLimit(next.guest ?? null);
-    setUpgradeLimit(next.upgrade ?? null);
-    setStorageLimit(next.storage ?? null);
-  };
-  // 一度でも未ログインの上限に達したら、以後ページを離れるとき（サイドバーからのログインも含む）入力欄の本文を預ける。
-  const guestLimitHitRef = useRef(false);
   // 断られた発言の書き直し（下の rejectedEdit）。ページを離れるときに入力欄が空なら、これを預ける。
   const rejectedEditRef = useRef<{ messageId: string; text: string } | null>(null);
-  const composerMountedRef = useKeepDraftOnLeave("chat", () => (guestLimitHitRef.current
-    ? withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditRef.current?.text || ""
-    : null));
+  const {
+    guestLimit,
+    setGuestLimit,
+    upgradeLimit,
+    setUpgradeLimit,
+    storageLimit,
+    setStorageLimit,
+    showLimitPrompt,
+    guestLimitHitRef,
+    composerMountedRef,
+    restoreComposerText,
+    saveDraftBeforeLeaving,
+  } = useLimitPrompts({
+    composerText,
+    inputRef,
+    quoteRef,
+    setQuote,
+    rejectedEditRef,
+  });
   // 送信を押してから送り出すまで（古い凭证の上げ直し・選区画像の撮影）。入力欄はロックせず、二重送信だけを止める。
   const [sendPreparing, setSendPreparing] = useState(false);
   const sendPreparingRef = useRef(false);
@@ -912,8 +843,6 @@ export default function Home() {
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
   // チャットからノートへ移ったとき、開いていた「＋」シートは閉じる（戻ったときに勝手に開き直さない）。
   if (attachSheetOpen && workspaceView !== "chat") setAttachSheetOpen(false);
-  // 送信前に選択されている添付ファイル。画像の場合は previewUrl も持つ。
-  const [files, setFiles] = useState<UploadFile[]>([]);
   // 次の発言に添付する自分のノート（ID とタイトル・アイコン）。本文はサーバーが送信のたびに読み直す。
   const [attachedPages, setAttachedPages] = useState<AttachedPage[]>([]);
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
@@ -931,14 +860,15 @@ export default function Home() {
     menuToggleRef,
     pageBackRef,
   } = useWorkspaceSidebar(dir);
-  // 最下部にいる時は手動スクロールボタンを隠す。
-  const [isAtChatBottom, setIsAtChatBottom] = useState(true);
-  // 会話本文のスクロール領域。手動で最下部へ移動するボタンだけで使う。
-  const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  // 会話を開いた直後は、履歴の高さが落ち着くまで最下部に固定する（読み込み・画像・Markdown の描画で高さが変わるため）。
-  const pinToBottomRef = useRef<{ key: string; until: number } | null>(null);
-  // 最下部を見ている間は、届いた回答に合わせて最下部へ付いていく。上へ読み戻したら（スクロールしたら）付いていくのをやめる。
-  const followBottomRef = useRef(true);
+  const {
+    isAtChatBottom,
+    setIsAtChatBottom,
+    chatScrollRef,
+    pinToBottomRef,
+    followBottomRef,
+    updateChatBottomState,
+    onLiveRender,
+  } = useChatScrollState();
   // ストリーム処理中の古いクロージャを避けるため、現在のセッション ID を ref にも保持する。
   const activeSessionIdRef = useRef<string | null>(null);
   // 会話切り替えの順序を追跡し、遅れて返った古いレスポンスを無視する。
@@ -951,23 +881,10 @@ export default function Home() {
   const streamingSessionsRef = useRef<Record<string, number>>({});
   // 生成中の回答の届いた分（chat-stream-store.ts）。届くたびに会話の state を書き換えると画面全体が描き直されるので、外に置く。
   // 描き直すのは、生成中の 1 件の発言（ChatMessage の live）だけ。回答が終わったら発言の一覧へ移す（commitLiveReply）。
-  const [chatStream] = useState<ChatStreamContextValue>(() => {
-    let bottomCheckFrame: number | null = null;
-    return {
-      store: createChatStreamStore(),
-      onLiveRender: () => {
-        // 回答が届いている間、最下部を見ているなら最下部に付いていく。描画の前に寄せるので、伸びた分が一瞬はみ出して見えることもない。
-        const scroller = chatScrollRef.current;
-        if (scroller && followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
-        // 「最下部へ」ボタンの出し入れは、次のフレームでまとめて測り直す。
-        if (bottomCheckFrame !== null) return;
-        bottomCheckFrame = window.requestAnimationFrame(() => {
-          bottomCheckFrame = null;
-          updateChatBottomState();
-        });
-      },
-    };
-  });
+  const [chatStream] = useState<ChatStreamContextValue>(() => ({
+    store: createChatStreamStore(),
+    onLiveRender,
+  }));
   // 会話ごとの通し番号。送信・作り直しを始めたとき、サーバーの発言を反映したときに進める。回答のあとに裏で読んだ発言は、
   // 読み始めてから番号が進んでいたら（次の送信が始まった・もっと新しい読み直しが反映された）古いので使わない。
   const sessionSyncSeqRef = useRef<Record<string, number>>({});
@@ -976,13 +893,7 @@ export default function Home() {
   const pendingPreviewReleasesRef = useRef<Record<string, Array<() => void>>>({});
   // 完了イベントで直した一覧の行。直す前に読み始めた一覧が後から届いても、その行（題名・アイコン・並び）を戻さない。
   const donePatches = useRef(new SessionDonePatches());
-  // アンマウント時のクリーンアップで最新の添付一覧を参照するための ref。
-  const filesRef = useRef<UploadFile[]>([]);
   const mountedRef = useRef(true);
-  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、送信時点のタスクだけ完了を待ってから添付一覧を確定する。
-  const pendingPastesRef = useRef<Set<Promise<UploadFile[]>>>(new Set());
-  // 送信直後の古い入力イベントで本文が戻らないよう、DOM 側も直接空にする。
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // state 更新前に連続 submit が入っても、同じ会話へ二重送信しない。
   const submittingSessionKeysRef = useRef<Set<string>>(new Set());
   // 会話ごとの、返答を止めるための AbortController（チャットの返答だけ。画像の作成は止められない）。
@@ -1034,11 +945,6 @@ export default function Home() {
     supportsImages: imageGenerationMode || selectedModel.supportsImageInput,
     claudeImages: !imageGenerationMode && selectedModel.provider === "anthropic",
   };
-  const uploadError = getUploadValidationError(files.map(({ file }) => file), uploadOptions, t);
-  // 上げている途中・失敗した添付があるあいだは送れない（タイルで進み具合を見せ、失敗はタイルの再試行か × で直す）。
-  const uploadsPending = hasPendingUploads(uploadStates, files.map(({ id }) => id));
-  // 本文があるか（送信ボタンで ComposerDraft が読む）を除いた送信可能条件。
-  const sendReady = !isActiveSessionStreaming && !uploadError && !uploadsPending && !sendPreparing;
   // 狭い画面（スマホ）では、提示文が折り返して切れないよう短くする。
   const isNarrowScreen = useMediaQuery("(max-width: 639px)");
   const inputPlaceholder = imageGenerationMode
@@ -1335,23 +1241,6 @@ export default function Home() {
     return false;
   }
 
-  // 預ける下書きには、入力欄の上の引用も付ける（本文が空なら何も預けない）。
-  function withComposerQuote(text: string) {
-    return text.trim() ? composeQuotedMessage(quoteRef.current, text) : text;
-  }
-
-  // 預けた・断られた下書きを入力欄へ戻す。先頭の引用は入力欄の上の引用に戻す。
-  // ただし待つ間に別の引用を選んでいたら、それを残し、戻す下書きは引用ブロックごと入力欄へ入れる（Android も同じ）。
-  function restoreComposerText(text: string) {
-    if (quoteRef.current) return text;
-    const { quote: restoredQuote, body } = splitQuotedMessage(text);
-    if (restoredQuote) {
-      quoteRef.current = restoredQuote;
-      setQuote(restoredQuote);
-    }
-    return body;
-  }
-
   function quoteSelection(text: string) {
     setSplitSelection(null);
     setQuote(text);
@@ -1388,71 +1277,6 @@ export default function Home() {
     if (ids.length || selection.captureImage) {
       setSplitSelection({ pageId: id, ids, captureImage: selection.captureImage });
     }
-  }
-
-  // パソコンで会話へファイルを落としたら、「＋」から選んだのと同じ添付の流れへ渡す。
-  const fileDropHandlers = {
-    onDragEnter: (event: React.DragEvent) => {
-      if (!hasDraggedFiles(event)) return;
-      event.preventDefault();
-      fileDragDepthRef.current += 1;
-      setFileDragActive(true);
-    },
-    onDragOver: (event: React.DragEvent) => {
-      if (!hasDraggedFiles(event)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "copy";
-    },
-    onDragLeave: (event: React.DragEvent) => {
-      if (!hasDraggedFiles(event)) return;
-      fileDragDepthRef.current = Math.max(0, fileDragDepthRef.current - 1);
-      if (!fileDragDepthRef.current) setFileDragActive(false);
-    },
-    onDrop: (event: React.DragEvent) => {
-      if (!hasDraggedFiles(event)) return;
-      event.preventDefault();
-      fileDragDepthRef.current = 0;
-      setFileDragActive(false);
-      addUploadFiles(Array.from(event.dataTransfer.files));
-      inputRef.current?.focus();
-    },
-  };
-
-  function addUploadFiles(incoming: File[]): UploadFile[] {
-    if (!incoming.length) return [];
-    const current = filesRef.current;
-    const fileList = current.map(({ file }) => file);
-    const error = getUploadSelectionError(fileList, incoming, uploadOptions);
-    setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, incoming, uploadOptions, translate) : "");
-    if (error) return [];
-    // Validate before allocating preview URLs.
-    const added = incoming.map(createUploadFile);
-    const next = [...current, ...added];
-    filesRef.current = next;
-    setFiles(next);
-    // 送信を待たずに、その場で上げ始める。
-    for (const item of added) uploads.start(item.id, item.file);
-    return added;
-  }
-
-  function handlePasteFiles(pastedFiles: File[]) {
-    if (!pastedFiles.length) return;
-    // メモリへ複製する前に枚数・容量・形式の上限を確認し、拒否される大きな貼り付けを読み込まない。
-    const fileList = filesRef.current.map(({ file }) => file);
-    const error = getUploadSelectionError(fileList, pastedFiles, uploadOptions);
-    setSendError(error ? () => (translate: Translate) => getUploadSelectionError(fileList, pastedFiles, uploadOptions, translate) : "");
-    if (error) return;
-    const task: Promise<UploadFile[]> = snapshotClipboardFiles(pastedFiles)
-      .then((ready) => (mountedRef.current ? addUploadFilesRef.current(ready) : []))
-      .finally(() => {
-        pendingPastesRef.current.delete(task);
-      });
-    pendingPastesRef.current.add(task);
-  }
-
-  function handleFileSelect(event: React.ChangeEvent<HTMLInputElement>) {
-    addUploadFiles(Array.from(event.target.files ?? []));
-    event.target.value = "";
   }
 
   async function loadSessions() {
@@ -1729,48 +1553,6 @@ export default function Home() {
     createNote(request);
   }
 
-  async function reorderProjects(move: ReorderRequest): Promise<boolean> {
-    if (reorderProjectBusy.current) throw new Error(msg("Wait for the previous move to finish."));
-    reorderProjectBusy.current = true;
-    try {
-      let response: Response;
-      try {
-        response = await fetch("/api/chat-projects/reorder", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(move),
-        });
-      } finally {
-        markWorkspacePageListMutated();
-      }
-      const data = await readJsonObject(response);
-      if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not move the item. Please try again."));
-      const items = Array.isArray(data.items)
-        ? (data.items as Array<{ id: string; position: number; pinned?: boolean }>)
-        : [];
-      projectSync.current.reordered(items);
-      const byId = new Map(items.map((item) => [item.id, item]));
-      runTransition(() => {
-        setChatProjects((list) =>
-          sortProjects(
-            list.map((project) => {
-              const updated = byId.get(project.id);
-              if (!updated) return project;
-              return {
-                ...project,
-                position: updated.position,
-                ...(updated.pinned !== undefined ? { pinned: updated.pinned } : {}),
-              };
-            }),
-          ),
-        );
-      }, "list");
-      return true;
-    } finally {
-      reorderProjectBusy.current = false;
-    }
-  }
-
   function openProjectsOverview() {
     cancelReveal();
     sessionNavigationIntentRef.current += 1;
@@ -1783,81 +1565,6 @@ export default function Home() {
     setSendError("");
     updateProjectSurface({ kind: "overview" });
     setSidebarOpen(false);
-  }
-
-  async function changeChatProject(
-    method: "POST" | "PATCH" | "DELETE",
-    name?: string,
-    id?: string,
-    extra?: Partial<ProjectEditorPayload>,
-  ) {
-    try {
-      const bodyPayload: Record<string, unknown> = {};
-      if (name !== undefined) bodyPayload.name = name;
-      if (extra) {
-        if (extra.name !== undefined) bodyPayload.name = extra.name;
-        if (extra.description !== undefined) bodyPayload.description = extra.description;
-        if (extra.icon !== undefined) bodyPayload.icon = extra.icon;
-        if (extra.color !== undefined) bodyPayload.color = extra.color;
-        if (extra.pinned !== undefined) bodyPayload.pinned = extra.pinned;
-      }
-      let response: Response;
-      try {
-        response = await fetch(id ? `/api/chat-projects/${id}` : "/api/chat-projects", {
-          method,
-          headers: { "Content-Type": "application/json" },
-          ...(method === "DELETE" ? {} : { body: JSON.stringify(bodyPayload) }),
-        });
-      } finally {
-        markWorkspacePageListMutated();
-      }
-      if (!response.ok) {
-        const data = await readJsonObject(response);
-        throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project. Please try again."));
-      }
-      const data = await response.json();
-      if (method === "DELETE") {
-        invalidateCachedProjectDetail(id!);
-        projectSync.current.removed(id!);
-        setChatProjects((list) => list.filter((project) => project.id !== id));
-        setSessions((list) => detachSessionsFromProject(list, id!, organizationSync.current));
-        if (projectSurfaceRef.current?.kind === "hub" && projectSurfaceRef.current.projectId === id) {
-          updateProjectSurface({ kind: "overview" });
-        }
-        dispatchProjectsChanged({ source: "chat", action: "deleted", projectId: id! });
-        return true;
-      }
-      const saved = data.project as ChatProjectSummary;
-      projectSync.current.saved(saved);
-      setChatProjects((list) => sortProjects(method === "POST" ? [...list, saved] : list.map((project) => (project.id === id ? saved : project))));
-      dispatchProjectsChanged({
-        source: "chat",
-        action: method === "POST" ? "created" : "updated",
-        projectId: saved.id,
-        name: saved.name,
-        position: saved.position,
-        pinnedChanged: method === "POST" ? Boolean(saved.pinned) : extra?.pinned !== undefined,
-      });
-      return saved;
-    } catch (error) {
-      throw error instanceof Error ? error : new Error(msg("Could not save the project. Please try again."));
-    }
-  }
-
-  async function patchChatProject(id: string, patch: Partial<ProjectEditorPayload>): Promise<ChatProjectSummary | null> {
-    const result = await changeChatProject("PATCH", patch.name, id, patch);
-    return result && typeof result === "object" ? (result as ChatProjectSummary) : null;
-  }
-
-  async function createChatProjectFromEditor(payload: ProjectEditorPayload): Promise<ChatProjectSummary | null> {
-    const result = await changeChatProject("POST", payload.name, undefined, payload);
-    return result && typeof result === "object" ? (result as ChatProjectSummary) : null;
-  }
-
-  // プロジェクトの設定画面で保存した内容（共通指示の有無・参照ノート数）を一覧へ反映する。
-  function saveProject(project: ChatProject) {
-    projectSync.current.saved(project);
-    setChatProjects((list) => sortProjects(list.map((item) => (item.id === project.id ? { ...item, ...project } : item))));
   }
 
   async function updateSession(sessionId: string, changes: Partial<Pick<Session, "title" | "pinned" | "projectId">>) {
@@ -1900,50 +1607,6 @@ export default function Home() {
       setMessages([]);
     }
     return true;
-  }
-
-  function removeUploadFile(fileId: string) {
-    // 送信が凭证を持っていった添付は、送る中身が決まっているので外さない（プレビューの URL も発言で使う）。
-    if (uploads.isSending(fileId)) return;
-    setSendError("");
-    // 上げている途中なら止め、上がっていれば一時ファイルを裏で消す。
-    uploads.remove(fileId);
-    const current = filesRef.current;
-    revokeUploadPreviews(current.filter((item) => item.id === fileId));
-    const next = current.filter((item) => item.id !== fileId);
-    filesRef.current = next;
-    setFiles(next);
-  }
-
-  function scrollChatToBottom() {
-    const scroller = chatScrollRef.current;
-    if (!scroller) return;
-
-    // 回答が届いている途中は、動きをつけると伸びていく末尾に追いつけないので、すぐ最下部へ移して付いていく。
-    followBottomRef.current = true;
-    const scrollBehavior = isActiveSessionStreaming || window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "auto"
-      : "smooth";
-    scroller.scrollTo({
-      top: scroller.scrollHeight,
-      behavior: scrollBehavior,
-    });
-    setIsAtChatBottom(true);
-    window.requestAnimationFrame(() => {
-      scroller.scrollTo({
-        top: scroller.scrollHeight,
-        behavior: scrollBehavior,
-      });
-      setIsAtChatBottom(true);
-    });
-  }
-
-  function updateChatBottomState() {
-    const scroller = chatScrollRef.current;
-    if (!scroller) return;
-
-    const distanceToBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    setIsAtChatBottom(distanceToBottom <= 8);
   }
 
   function changeInput(nextInput: string, element: HTMLTextAreaElement) {
@@ -2642,18 +2305,12 @@ export default function Home() {
     rejectedEditRef.current = rejectedEdit;
   }, [rejectedEdit]);
 
-  useEffect(() => {
-    // 上限の案内からログインして戻ってきたら、送れなかった本文を入力欄へ戻す。
-    const pending = takePendingDraft("chat");
-    if (!pending) return;
-    // 戻した本文は、送るか消すまで次にページを離れるときも預け続ける。
-    guestLimitHitRef.current = true;
-    // 引用を付けた本文なら、引用は入力欄の上へ戻す。
-    queueMicrotask(() => {
-      if (inputRef.current?.value) return;
-      composerText.set(restoreComposerText(pending));
-    });
-  }, [composerText]);
+  usePendingDraftRestore({
+    composerText,
+    inputRef,
+    guestLimitHitRef,
+    restoreComposerText,
+  });
 
   useEffect(() => {
     // 初回表示時は会話本文を読み込まず、サイドバーのセッション一覧だけ取得する。
@@ -2667,38 +2324,38 @@ export default function Home() {
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
 
-  useEffect(() => {
-    filesRef.current = files;
-  }, [files]);
-
-  // 画面を離れる・ページを閉じる（ログイン・ログアウトの再読み込みを含む）ときは、上げている途中のものを止め、上がった一時ファイルを消す。
-  // bfcache に入るだけのとき（persisted）は残す（戻ってきたら、古くなった凭证は送る前に上げ直す）。
-  useEffect(() => {
-    uploads.activate();
-    const onPageHide = (event: PageTransitionEvent) => {
-      if (!event.persisted) uploads.dispose();
-    };
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      uploads.dispose();
-    };
-  }, [uploads]);
-
-  // 入力欄の添付と上げる処理を合わせる：外れた添付は片付け、まだ上げていない添付は上げ始める（断られて戻ってきた添付、
-  // 別タブのログインで上げ直す添付も）。今のモデルで読めない画像は上げず、読めるモデル・画像の作成へ切り替えたら上げる。
-  const uploadsSupportImages = uploadOptions.supportsImages;
-  useEffect(() => {
-    uploads.sync(files, (file) => !getUploadValidationError([file], { supportsImages: uploadsSupportImages, claudeImages: false }));
-  }, [uploads, files, uploadsSupportImages, uploadsEpoch]);
-
-  // 上げる途中で容量が足りないと分かったら、送ったときと同じ案内を出す（タイルは失敗の表示になる）。
-  useEffect(() => {
-    storageLimitHandlerRef.current = (error) => {
+  const {
+    uploadError,
+    uploadsPending,
+    fileDropHandlers,
+    addUploadFiles,
+    addUploadFilesRef,
+    handlePasteFiles,
+    handleFileSelect,
+    removeUploadFile,
+  } = useChatAttachments({
+    uploads,
+    uploadStates,
+    uploadsEpoch,
+    storageLimitHandlerRef,
+    files,
+    setFiles,
+    filesRef,
+    pendingPastesRef,
+    setFileDragActive,
+    fileDragDepthRef,
+    uploadOptions,
+    setSendError,
+    onStorageLimit: (error) => {
       if (error.tier !== "pro") guestLimitHitRef.current = true;
       showLimitPrompt({ storage: error });
-    };
+    },
+    inputRef,
+    mountedRef,
+    t,
   });
+  // 本文があるか（送信ボタンで ComposerDraft が読む）を除いた送信可能条件。
+  const sendReady = !isActiveSessionStreaming && !uploadError && !uploadsPending && !sendPreparing;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -2708,135 +2365,26 @@ export default function Home() {
       mountedRef.current = false;
       sessionLoadAbortRef.current?.abort();
       chatPrefetchRef.current?.cancelAll();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       revokeUploadPreviews(filesRef.current);
     };
+  // filesRef は useChatAttachmentsState 内の useRef で固定のため依存配列に含めない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const scroller = chatScrollRef.current;
-    if (!scroller) return;
-
-    updateChatBottomState();
-    // 利用者のスクロールで、回答に付いていくかどうかを決め直す（内容が伸びただけではスクロールは起きないので変わらない）。
-    // 上へ動かそうとした時点（ホイール・指のドラッグ）で付いていくのをやめる。少しずつ動かしても、届いた回答に引き戻されないように。
-    // 最下部まで戻ったら、また付いていく。
-    const distance = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    const onChatScroll = () => {
-      const current = distance();
-      if (current <= 2) followBottomRef.current = true;
-      else if (current > 48) followBottomRef.current = false;
-      updateChatBottomState();
-    };
-    const onWheel = (event: WheelEvent) => {
-      if (event.deltaY < 0) followBottomRef.current = false;
-    };
-    const onTouchMove = () => {
-      followBottomRef.current = false;
-    };
-    const onTouchEnd = () => {
-      if (distance() <= 2) followBottomRef.current = true;
-    };
-    scroller.addEventListener("scroll", onChatScroll, { passive: true });
-    scroller.addEventListener("wheel", onWheel, { passive: true });
-    scroller.addEventListener("touchmove", onTouchMove, { passive: true });
-    scroller.addEventListener("touchend", onTouchEnd, { passive: true });
-
-    return () => {
-      scroller.removeEventListener("scroll", onChatScroll);
-      scroller.removeEventListener("wheel", onWheel);
-      scroller.removeEventListener("touchmove", onTouchMove);
-      scroller.removeEventListener("touchend", onTouchEnd);
-    };
-  }, [messages.length]);
-
-  useEffect(() => {
-    window.requestAnimationFrame(updateChatBottomState);
-  }, [messages]);
-
-  // 既存の会話を開いた時は、いちばん新しいやり取りが見える最下部から始める。
-  // 履歴は先にキャッシュ、続けて取得結果で置き換わり、画像などで高さも後から変わるので、短時間は何度か最下部へ寄せる。
-  useLayoutEffect(() => {
-    const pin = pinToBottomRef.current;
-    const scroller = chatScrollRef.current;
-    if (!pin || !scroller || pin.key !== activeSessionKey || Date.now() > pin.until || !messages.length) return;
-    const jump = () => {
-      const current = pinToBottomRef.current;
-      if (!current || current.key !== activeSessionKey || Date.now() > current.until) return;
-      scroller.scrollTop = scroller.scrollHeight;
-      updateChatBottomState();
-    };
-    jump();
-    const frame = window.requestAnimationFrame(jump);
-    const timers = [120, 400, 1000].map((delay) => window.setTimeout(jump, delay));
-    return () => {
-      window.cancelAnimationFrame(frame);
-      timers.forEach((timer) => window.clearTimeout(timer));
-    };
-  }, [messages, activeSessionKey]);
-
-  // 回答が届いている間、最下部を見ているなら最下部に付いていく。描画の前に寄せるので、伸びた分が一瞬はみ出して見えることもない。
-  // 生成が終わった直後の描画（回答の操作の行が足される）までを含める。
-  const wasStreamingRef = useRef(false);
-  useLayoutEffect(() => {
-    const scroller = chatScrollRef.current;
-    const streaming = isActiveSessionStreaming || wasStreamingRef.current;
-    wasStreamingRef.current = isActiveSessionStreaming;
-    if (!scroller || !streaming || !followBottomRef.current) return;
-    scroller.scrollTop = scroller.scrollHeight;
-  }, [messages, isActiveSessionStreaming]);
-
-  // 回答の高さが後から変わったとき（数式の表示が読み込まれて描き直されたとき）も、最下部を見ているなら最下部に付いていく。
-  useEffect(() => {
-    const onResized = () => {
-      const scroller = chatScrollRef.current;
-      if (scroller && followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
-    };
-    window.addEventListener(ANSWER_RESIZED_EVENT, onResized);
-    return () => window.removeEventListener(ANSWER_RESIZED_EVENT, onResized);
-  }, []);
-
-  // 入力欄は本文の行数に合わせて伸ばす（上限は CSS の max-height。超えたら欄の中でスクロールする）。
-  // 測るために一度縮めると会話の表示域が広がってスクロール位置がずれるので、測ったあとで元の位置（最下部を見ていたなら最下部）へ戻す。
-  function fitComposerHeight() {
-    const element = inputRef.current;
-    if (!element) return;
-    const scroller = chatScrollRef.current;
-    const top = scroller?.scrollTop ?? 0;
-    element.style.height = "auto";
-    element.style.height = `${element.scrollHeight}px`;
-    if (scroller) scroller.scrollTop = followBottomRef.current ? scroller.scrollHeight : top;
-  }
-  const fitComposerHeightRef = useRef(fitComposerHeight);
-  // 本文が変わったときは入力欄（ComposerTextarea）が呼ぶ。ここでは幅や画面が変わったときに合わせ直す。
-  const fitComposer = useCallback(() => fitComposerHeightRef.current(), []);
-  useLayoutEffect(() => {
-    fitComposerHeightRef.current = fitComposerHeight;
-    fitComposerHeight();
-  }, [isNarrowScreen, workspaceView]);
-
-  useEffect(() => {
-    const element = inputRef.current;
-    const scroller = chatScrollRef.current;
-    if (!element || !scroller) return;
-    // 幅が変わると（サイドバーの開閉・画面の回転）折り返しが変わるので、入力欄の高さを合わせ直す。
-    let width = element.clientWidth;
-    const composerObserver = new ResizeObserver(() => {
-      if (element.clientWidth === width) return;
-      width = element.clientWidth;
-      fitComposerHeightRef.current();
-    });
-    composerObserver.observe(element);
-    // 入力欄が伸びて会話の表示域が縮んだとき、最下部を見ていたなら最後の行が隠れないよう最下部を保つ。
-    const scrollerObserver = new ResizeObserver(() => {
-      if (followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
-      updateChatBottomState();
-    });
-    scrollerObserver.observe(scroller);
-    return () => {
-      composerObserver.disconnect();
-      scrollerObserver.disconnect();
-    };
-  }, []);
+  const { scrollChatToBottom, fitComposer } = useChatScrollEffects({
+    chatScrollRef,
+    pinToBottomRef,
+    followBottomRef,
+    setIsAtChatBottom,
+    updateChatBottomState,
+    messages,
+    activeSessionKey,
+    isActiveSessionStreaming,
+    isNarrowScreen,
+    workspaceView,
+    inputRef,
+  });
 
   const { cancelReveal, queueReveal } = useRevealQueue({
     workspaceView,
@@ -2882,11 +2430,7 @@ export default function Home() {
     setSendError,
   });
 
-  // 預かった中身を入れるときに、その時点で最新の添付の判定（選んだモデルなど）を使う。
-  const addUploadFilesRef = useRef(addUploadFiles);
-  useEffect(() => {
-    addUploadFilesRef.current = addUploadFiles;
-  });
+  useSyncAddUploadFilesRef(addUploadFilesRef, addUploadFiles);
 
   // インストールした PWA がシステムの「共有」から受け取った内容（?share=<id>、public/sw.js が預かったもの）を、新しいチャットの入力欄へ入れる。
   // 送信はしない。Android PWA は同じタブを遷移させるので、離れる前の下書きを退避し、共有で戻ったときだけ引き継いで後ろへ足す。
@@ -2940,6 +2484,8 @@ export default function Home() {
       cancelled = true;
       window.removeEventListener("pagehide", onPageHide);
     };
+  // addUploadFilesRef は useChatAttachments 内の useRef で固定のため依存配列に含めない。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composerText]);
 
   // ヘッダーに表示するタイトル。未選択または新規チャット中は固定文言にする。
@@ -3379,17 +2925,17 @@ export default function Home() {
           <BillingReturnNotice />
           {upgradeLimit && (
             <UpgradePrompt kind={upgradeLimit} onClose={() => setUpgradeLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
-              onBeforeUpgrade={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")} />
+              onBeforeUpgrade={() => saveDraftBeforeLeaving(rejectedEdit?.text)} />
           )}
           {storageLimit && (
             <StorageLimitPrompt limit={storageLimit} onClose={() => setStorageLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
-              onBeforeSignIn={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")}
-              onBeforeUpgrade={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")} />
+              onBeforeSignIn={() => saveDraftBeforeLeaving(rejectedEdit?.text)}
+              onBeforeUpgrade={() => saveDraftBeforeLeaving(rejectedEdit?.text)} />
           )}
           {guestLimit && (
             <GuestLimitPrompt kind={guestLimit} onClose={() => setGuestLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
               // 入力欄が空で、断られた書き直しがあるときは、その文を預ける（ログイン後に入力欄へ戻る）。
-              onBeforeSignIn={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")} />
+              onBeforeSignIn={() => saveDraftBeforeLeaving(rejectedEdit?.text)} />
           )}
           {(uploadError || sendError) && (
             <div
