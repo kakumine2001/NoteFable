@@ -387,7 +387,7 @@ export const ChatMessage = memo(function ChatMessage({
             )}
             {!!message.pages?.length && (
               // 発言に添付したノート。押すとそのノートを開く（ゴミ箱に入ったノートはサーバーが返さない）。
-              // 文字の大きさは ul に付ける（globals.css の button { font: inherit } がレイヤー外で、button の text-xs より強いため）。
+              // 文字の大きさは ul に付ける（base.css の button { font: inherit } がレイヤー外で、button の text-xs より強いため）。
               <ul className="user-page-attachments text-xs" aria-label={t("Attached pages")}>
                 {message.pages.map((page) => (
                   <li key={page.id} className="min-w-0 max-w-full">

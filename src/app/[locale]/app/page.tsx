@@ -3407,7 +3407,7 @@ export default function Home() {
             )}
             {!!attachedPages.length && (
               // 添付したノート。押すと外れる（ファイルのチップと同じ）。
-              // 文字の大きさは ul に付ける。globals.css の button { font: inherit } はレイヤー外で、button に付けた text-xs より強い。
+              // 文字の大きさは ul に付ける。base.css の button { font: inherit } はレイヤー外で、button に付けた text-xs より強い。
               <ul className="mb-3 flex flex-wrap gap-2 text-xs" aria-label={t("Attached pages")}>
                 {attachedPages.map((page) => (
                   <li key={page.id} className="min-w-0 max-w-full">

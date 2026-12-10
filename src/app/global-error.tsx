@@ -1,6 +1,6 @@
 "use client";
 
-import "./globals.css";
+import "./base.css";
 import { useEffect, useRef, useState } from "react";
 import { AppErrorScreen } from "@/components/app-error-screen";
 import { I18nProvider } from "@/components/i18n-provider";
