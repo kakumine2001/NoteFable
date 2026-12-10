@@ -206,7 +206,8 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
     };
     void fetchWorkspacePageList()
       .then((result) => {
-        if (stale() || result.status !== "ok") return;
+        if (stale()) return;
+        if (result.status !== "ok") throw new WorkspacePageListError("Could not load workspace pages.");
         applyPages(result.pages);
       })
       .catch((caught) => {
