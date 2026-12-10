@@ -26,7 +26,7 @@ struct ChatAttachmentThumbnail: View {
         if let url = URL(string: source), url.isFileURL {
             ChatLocalImage(url: url, side: side)
         } else {
-            RemoteImage(path: source, contentMode: .fill)
+            RemoteImage(path: source, contentMode: .fill, opaqueWhiteBacking: true)
         }
     }
 }
@@ -45,6 +45,7 @@ private struct ChatLocalImage: View {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    .background { Color.white.padding(0.5) }
             }
         }
         .frame(width: side, height: side)

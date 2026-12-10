@@ -1,10 +1,14 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
-// 全屏图片查看器（由 RootView 以 `.overFullScreen` UIViewController 呈现在标签栏、输入栏与宽屏常驻侧栏之上）：
-// - 黑色全屏背景 + 白色状态栏内容（不改变底下聊天页的外观）；
-// - UIScrollView 原生双指捏合（1×–5×）、回弹、双击 1× ↔ 2.5× 与放大后平移；
-// - 1× 下单指下滑跟手关闭（背景随距离变淡，未过阈值弹回；放大时绝不与 scrollView 平移冲突）；
+// 全屏图片查看器（由 RootView 呈现在标签栏、输入栏与宽屏常驻侧栏之上）：
+// - iOS 18+ 使用 UIKit 原生缩放转场（`UIViewController.Transition.zoom`）：点击聊天图片卡片平滑展开，
+//   1× 下支持全屏任意方向跟手下拉 / 斜滑缩回原卡片（与系统照片 / ChatGPT 一致），放大期间经
+//   `interactiveDismissShouldBegin` 交还 `UIScrollView` 自由平移；
+// - iOS 17 回退为 `.overFullScreen` + 二维跟手缩放下拉关闭（记录一致的原始点位位移，避免单位混用）；
+// - 黑色全屏背景 + 图片自身矩形垫实色白底（透明 / 半透明 PNG 也能清晰显示）+ 白色状态栏内容；
+// - UIScrollView 原生双指捏合（1×–5×，松手贴近 1× 自动吸附回 1×）、回弹、双击 1× ↔ 2.5× 与放大后平移；
 // - 顶部安全区浮动控制栏（行首关闭圆钮，行尾保存圆钮 + 白色“分享”胶囊，RTL 自动镜像）；
 // - 分享以原图字节写入临时文件（与 GeneratedImageSaver.fileName 同规则），iPad 锚定在分享按钮上弹出。
 
@@ -12,6 +16,99 @@ extension View {
     /// 挂在 RootView 上，随 `AppRouter.viewingImage` 开关全屏图片查看器。
     func imageViewerPresenter() -> some View {
         background(ImageViewerHostRepresentable().frame(width: 0, height: 0).allowsHitTesting(false))
+    }
+
+    /// 登记聊天图片卡片的位置与圆角，供 iOS 18+ 原生缩放转场展开与下滑缩回时对准来源卡片。
+    func imageViewerSource(id: String, cornerRadius: CGFloat) -> some View {
+        background(
+            ImageViewerSourceAnchor(id: id, cornerRadius: cornerRadius)
+                .allowsHitTesting(false)
+        )
+    }
+}
+
+/// 弱引用登记当前屏幕上可见的图片卡片锚点（按 `ViewerImage.id`），滚出屏幕或销毁后自动失效。
+@MainActor
+private final class ImageViewerSourceRegistry {
+    static let shared = ImageViewerSourceRegistry()
+
+    private final class WeakBox {
+        weak var view: UIView?
+        init(_ view: UIView) { self.view = view }
+    }
+
+    private var entries: [String: WeakBox] = [:]
+
+    func register(_ view: UIView, for id: String) {
+        entries[id] = WeakBox(view)
+    }
+
+    func unregister(_ view: UIView, for id: String) {
+        if entries[id]?.view === view {
+            entries.removeValue(forKey: id)
+        }
+    }
+
+    func view(for id: String) -> UIView? {
+        guard let box = entries[id] else { return nil }
+        guard let view = box.view else {
+            entries.removeValue(forKey: id)
+            return nil
+        }
+        guard view.window != nil, !view.isHidden, view.alpha > 0.01,
+              view.bounds.width > 1, view.bounds.height > 1 else {
+            return nil
+        }
+        return view
+    }
+}
+
+private struct ImageViewerSourceAnchor: UIViewRepresentable {
+    let id: String
+    let cornerRadius: CGFloat
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.layer.cornerRadius = cornerRadius
+        view.layer.cornerCurve = .continuous
+        view.clipsToBounds = true
+        context.coordinator.bind(view: view, id: id)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        uiView.layer.cornerRadius = cornerRadius
+        context.coordinator.bind(view: uiView, id: id)
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.unbind(view: uiView)
+    }
+
+    @MainActor
+    final class Coordinator {
+        private var currentId: String?
+
+        func bind(view: UIView, id: String) {
+            if let old = currentId, old != id {
+                ImageViewerSourceRegistry.shared.unregister(view, for: old)
+            }
+            currentId = id
+            ImageViewerSourceRegistry.shared.register(view, for: id)
+        }
+
+        func unbind(view: UIView) {
+            if let old = currentId {
+                ImageViewerSourceRegistry.shared.unregister(view, for: old)
+                currentId = nil
+            }
+        }
     }
 }
 
@@ -59,9 +156,11 @@ private struct ImageViewerHostRepresentable: UIViewControllerRepresentable {
             onDismiss: @escaping @MainActor () -> Void
         ) {
             if let image {
-                if let current = presentedController, presentedImage == image, !current.isBeingDismissed {
+                if let current = presentedController, presentedImage == image {
                     pendingArgs = nil
-                    current.updateLayoutDirection(isRightToLeft)
+                    if !current.isBeingDismissed {
+                        current.updateLayoutDirection(isRightToLeft)
+                    }
                     return
                 }
                 if let existing = presentedController, !existing.isBeingDismissed {
@@ -77,19 +176,34 @@ private struct ImageViewerHostRepresentable: UIViewControllerRepresentable {
                     return
                 }
                 pendingArgs = nil
+                let usesNativeZoom: Bool
+                if #available(iOS 18.0, *) {
+                    usesNativeZoom = true
+                } else {
+                    usesNativeZoom = false
+                }
                 let viewer = ImageViewerViewController(
                     image: image,
                     app: app,
                     isRightToLeft: isRightToLeft,
-                    onDismiss: { [weak self] in
-                        self?.presentedController = nil
-                        self?.presentedImage = nil
+                    usesNativeZoom: usesNativeZoom,
+                    onDismiss: { [weak self] dismissedViewer in
+                        guard let self, self.presentedController === dismissedViewer else { return }
+                        let dismissedImage = self.presentedImage
+                        self.presentedController = nil
+                        self.presentedImage = nil
+                        if self.pendingArgs?.image == dismissedImage {
+                            self.pendingArgs = nil
+                        }
                         onDismiss()
                     }
                 )
+                if #available(iOS 18.0, *) {
+                    viewer.configureNativeZoomTransition(sourceId: image.id)
+                }
                 presentedController = viewer
                 presentedImage = image
-                presenter.present(viewer, animated: false)
+                presenter.present(viewer, animated: usesNativeZoom && !UIAccessibility.isReduceMotionEnabled)
             } else {
                 pendingArgs = nil
                 guard let existing = presentedController else { return }
@@ -137,12 +251,46 @@ private final class ImageViewerHostViewController: UIViewController {
     }
 }
 
+/// iOS 17 回退下拉手势：在触摸起点记录宿主坐标系里的真实累计位移，
+/// 避免 UIKit 滞后扣减导致 `translation` 归零并与 `velocity` 混用不同单位。
+private final class ImageViewerDismissPanGestureRecognizer: UIPanGestureRecognizer {
+    private var startLocationInView: CGPoint?
+    private(set) var rawDeltaInView: CGPoint?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        if touches.count > 1 || (event.allTouches?.count ?? 0) > 1 {
+            if state == .possible { state = .failed }
+            return
+        }
+        if state == .possible, let touch = touches.first, let target = view {
+            startLocationInView = touch.location(in: target)
+            rawDeltaInView = .zero
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let start = startLocationInView, let target = view, let touch = touches.first {
+            let current = touch.location(in: target)
+            rawDeltaInView = CGPoint(x: current.x - start.x, y: current.y - start.y)
+        }
+        super.touchesMoved(touches, with: event)
+    }
+
+    override func reset() {
+        super.reset()
+        startLocationInView = nil
+        rawDeltaInView = nil
+    }
+}
+
 @MainActor
 private final class ImageViewerViewController: UIViewController, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private let viewerImage: ViewerImage
     private let app: AppEnvironment
     private var isRightToLeft: Bool
-    private let onDismiss: @MainActor () -> Void
+    private let usesNativeZoom: Bool
+    private let onDismiss: @MainActor (ImageViewerViewController) -> Void
 
     private let backdropView = UIView()
     private let scrollView = UIScrollView()
@@ -155,27 +303,56 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
     private let trailingStack = UIStackView()
 
     private lazy var doubleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
-    private lazy var dismissPanGesture = UIPanGestureRecognizer(target: self, action: #selector(handleDismissPan(_:)))
+    private lazy var dismissPanGesture = ImageViewerDismissPanGestureRecognizer(target: self, action: #selector(handleDismissPan(_:)))
 
     private var loadTask: Task<Void, Never>?
     private var shareTask: Task<Void, Never>?
     private var lastLayoutSize: CGSize = .zero
     private var didAnimateIn = false
     private var isClosing = false
+    private var didNotifyDismiss = false
 
     init(
         image: ViewerImage,
         app: AppEnvironment,
         isRightToLeft: Bool,
-        onDismiss: @escaping @MainActor () -> Void
+        usesNativeZoom: Bool,
+        onDismiss: @escaping @MainActor (ImageViewerViewController) -> Void
     ) {
         self.viewerImage = image
         self.app = app
         self.isRightToLeft = isRightToLeft
+        self.usesNativeZoom = usesNativeZoom
         self.onDismiss = onDismiss
         super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .overFullScreen
+        modalPresentationStyle = usesNativeZoom ? .fullScreen : .overFullScreen
         modalPresentationCapturesStatusBarAppearance = true
+    }
+
+    @available(iOS 18.0, *)
+    func configureNativeZoomTransition(sourceId: String) {
+        let options = UIViewController.Transition.ZoomOptions()
+        options.dimmingColor = UIColor.black.withAlphaComponent(0.35)
+        options.interactiveDismissShouldBegin = { [weak self] context in
+            self?.shouldBeginInteractiveZoomDismiss(context: context) ?? false
+        }
+        preferredTransition = .zoom(options: options) { _ in
+            ImageViewerSourceRegistry.shared.view(for: sourceId)
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private func shouldBeginInteractiveZoomDismiss(
+        context: UIViewController.Transition.ZoomOptions.InteractionContext
+    ) -> Bool {
+        guard !isClosing else { return false }
+        guard context.willBegin else { return false }
+        guard !scrollView.isZooming, !ImageViewerLogic.isZoomed(Double(scrollView.zoomScale)) else { return false }
+        let topBarPoint = view.convert(context.location, to: topBar)
+        if topBar.bounds.insetBy(dx: -8, dy: -8).contains(topBarPoint) {
+            return false
+        }
+        return true
     }
 
     @available(*, unavailable)
@@ -199,7 +376,7 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
+        view.backgroundColor = usesNativeZoom ? .black : .clear
         view.accessibilityViewIsModal = true
         updateLayoutDirection(isRightToLeft)
 
@@ -213,7 +390,7 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         setNeedsStatusBarAppearanceUpdate()
-        guard !didAnimateIn else { return }
+        guard !usesNativeZoom, !didAnimateIn else { return }
         didAnimateIn = true
         if !UIAccessibility.isReduceMotionEnabled {
             backdropView.alpha = 0
@@ -226,7 +403,8 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
-        guard !UIAccessibility.isReduceMotionEnabled, backdropView.alpha < 1 else { return }
+        syncScrollPanEnabled()
+        guard !usesNativeZoom, !UIAccessibility.isReduceMotionEnabled, backdropView.alpha < 1 else { return }
         UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
             self.backdropView.alpha = 1
             self.topBar.alpha = 1
@@ -238,12 +416,19 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         // Sharing presents UIActivityViewController over this viewer; only tear down on actual dismissal.
-        guard isBeingDismissed || presentedViewController == nil else { return }
+        guard isBeingDismissed else { return }
         loadTask?.cancel()
         loadTask = nil
         shareTask?.cancel()
         shareTask = nil
         scrollView.setZoomScale(CGFloat(ImageViewerLogic.minScale), animated: false)
+        notifyDismissedIfNeeded()
+    }
+
+    private func notifyDismissedIfNeeded() {
+        guard !didNotifyDismiss else { return }
+        didNotifyDismiss = true
+        onDismiss(self)
     }
 
     override func viewDidLayoutSubviews() {
@@ -294,6 +479,7 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
         view.addSubview(scrollView)
 
         imageView.contentMode = .scaleAspectFit
+        imageView.backgroundColor = .clear
         imageView.clipsToBounds = true
         imageView.layer.cornerRadius = 0
         imageView.isUserInteractionEnabled = true
@@ -406,9 +592,11 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
         doubleTapGesture.numberOfTapsRequired = 2
         scrollView.addGestureRecognizer(doubleTapGesture)
 
-        dismissPanGesture.delegate = self
-        dismissPanGesture.maximumNumberOfTouches = 1
-        view.addGestureRecognizer(dismissPanGesture)
+        if !usesNativeZoom {
+            dismissPanGesture.delegate = self
+            dismissPanGesture.maximumNumberOfTouches = 1
+            view.addGestureRecognizer(dismissPanGesture)
+        }
     }
 
     // MARK: - Image Loading & Layout
@@ -440,6 +628,8 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
 
     private func applyLoadedImage(_ image: UIImage) {
         imageView.image = image
+        // 仅在图片自身显示区域后垫不透明白底，避免透明 / 半透明 PNG 在黑底查看器里变黑发灰。
+        imageView.backgroundColor = .white
         layoutImageForCurrentBounds(resetZoom: true)
     }
 
@@ -458,6 +648,13 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
         scrollView.contentSize = fitted
         updateImageInsets()
         updateZoomAccessibilityValue()
+        syncScrollPanEnabled()
+    }
+
+    /// 1× 状态下关闭 scrollView 自身拖动手势（保持捏合缩放可用），避免吞掉下拉关闭手势。
+    private func syncScrollPanEnabled() {
+        let zoomed = ImageViewerLogic.isZoomed(Double(scrollView.zoomScale))
+        scrollView.panGestureRecognizer.isEnabled = zoomed || scrollView.isZooming
     }
 
     private func updateImageInsets() {
@@ -479,9 +676,23 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
         imageView
     }
 
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        scrollView.panGestureRecognizer.isEnabled = true
+    }
+
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         updateImageInsets()
         updateZoomAccessibilityValue()
+        syncScrollPanEnabled()
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        let snapped = ImageViewerLogic.snapPinchReleaseScale(Double(scale))
+        if snapped == ImageViewerLogic.minScale && ImageViewerLogic.isZoomed(Double(scale)) {
+            let animated = !UIAccessibility.isReduceMotionEnabled
+            scrollView.setZoomScale(CGFloat(ImageViewerLogic.minScale), animated: animated)
+        }
+        syncScrollPanEnabled()
     }
 
     // MARK: - Gestures
@@ -512,16 +723,20 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === dismissPanGesture else { return true }
         guard !isClosing else { return false }
-        guard !ImageViewerLogic.isZoomed(Double(scrollView.zoomScale)) else { return false }
+        guard !scrollView.isZooming, !ImageViewerLogic.isZoomed(Double(scrollView.zoomScale)) else { return false }
         let topBarPoint = gestureRecognizer.location(in: topBar)
         if topBar.bounds.insetBy(dx: -8, dy: -8).contains(topBarPoint) {
             return false
         }
-        let translation = dismissPanGesture.translation(in: view)
-        let velocity = dismissPanGesture.velocity(in: view)
-        let dy = translation.y != 0 ? translation.y : velocity.y
-        let dx = translation.x != 0 ? translation.x : velocity.x
-        return dy > 0 && abs(dy) > abs(dx)
+        // 使用同一坐标单位判断方向（优先从触摸起点累计的位移，仅在两者皆为 0 时整体回退速度）。
+        let rawDelta = dismissPanGesture.rawDeltaInView ?? dismissPanGesture.translation(in: view)
+        let vector: CGPoint
+        if rawDelta.x != 0 || rawDelta.y != 0 {
+            vector = rawDelta
+        } else {
+            vector = dismissPanGesture.velocity(in: view)
+        }
+        return ImageViewerLogic.isDismissDragDirection(dx: Double(vector.x), dy: Double(vector.y))
     }
 
     func gestureRecognizer(
@@ -540,20 +755,23 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
 
     @objc private func handleDismissPan(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: view)
+        let dragX = translation.x * 0.85
         let dragY = max(0, translation.y)
         let viewportHeight = Double(max(1, view.bounds.height))
+        let dragDistance = hypot(dragX, dragY)
 
         switch gesture.state {
         case .began, .changed:
-            scrollView.transform = CGAffineTransform(translationX: 0, y: dragY)
-            backdropView.alpha = CGFloat(ImageViewerLogic.backdropOpacity(dragY: Double(dragY), viewportHeight: viewportHeight))
-            topBar.alpha = max(0, 1 - dragY / 120)
+            let scale = CGFloat(ImageViewerLogic.dismissScale(dragX: Double(dragX), dragY: Double(dragY), viewportHeight: viewportHeight))
+            scrollView.transform = CGAffineTransform(translationX: dragX, y: dragY).scaledBy(x: scale, y: scale)
+            backdropView.alpha = CGFloat(ImageViewerLogic.backdropOpacity(dragX: Double(dragX), dragY: Double(dragY), viewportHeight: viewportHeight))
+            topBar.alpha = max(0, 1 - dragDistance / 120)
         case .ended, .cancelled, .failed:
             let velocityY = Double(gesture.velocity(in: view).y)
             if gesture.state == .ended,
                ImageViewerLogic.shouldDismiss(dragY: Double(dragY), velocityY: velocityY, viewportHeight: viewportHeight)
             {
-                closeViewer(dragOffset: dragY)
+                closeViewer(dragOffset: CGPoint(x: dragX, y: dragY))
             } else {
                 let reset = {
                     self.scrollView.transform = .identity
@@ -609,7 +827,12 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     try loaded.data.write(to: fileURL, options: .atomic)
                 }.value
-                guard !Task.isCancelled else {
+                guard !Task.isCancelled,
+                      !self.isClosing,
+                      !self.isBeingDismissed,
+                      self.view.window != nil,
+                      self.presentedViewController == nil
+                else {
                     try? FileManager.default.removeItem(at: folder)
                     return
                 }
@@ -630,15 +853,24 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
         }
     }
 
-    private func closeViewer(dragOffset: CGFloat?) {
+    private func closeViewer(dragOffset: CGPoint?) {
         guard !isClosing else { return }
         isClosing = true
+        shareTask?.cancel()
+        shareTask = nil
         view.isUserInteractionEnabled = false
+
+        if usesNativeZoom {
+            dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
+                Task { @MainActor in self?.notifyDismissedIfNeeded() }
+            }
+            return
+        }
 
         let finish: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
-            self.dismiss(animated: false) {
-                self.onDismiss()
+            self.dismiss(animated: false) { [weak self] in
+                Task { @MainActor in self?.notifyDismissedIfNeeded() }
             }
         }
 
@@ -647,7 +879,9 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
             return
         }
 
-        let targetY = dragOffset.map { max($0 + 160, view.bounds.height * 0.45) }
+        let targetOffset = dragOffset.map { offset in
+            CGPoint(x: offset.x, y: max(offset.y + 160, view.bounds.height * 0.45))
+        }
         UIView.animate(
             withDuration: 0.15,
             delay: 0,
@@ -656,8 +890,9 @@ private final class ImageViewerViewController: UIViewController, UIScrollViewDel
                 self.backdropView.alpha = 0
                 self.topBar.alpha = 0
                 self.scrollView.alpha = 0
-                if let targetY {
-                    self.scrollView.transform = CGAffineTransform(translationX: 0, y: targetY)
+                if let targetOffset {
+                    self.scrollView.transform = CGAffineTransform(translationX: targetOffset.x, y: targetOffset.y)
+                        .scaledBy(x: 0.78, y: 0.78)
                 } else {
                     self.scrollView.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
                 }

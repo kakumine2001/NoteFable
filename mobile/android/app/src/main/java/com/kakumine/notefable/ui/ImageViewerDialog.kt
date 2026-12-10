@@ -44,6 +44,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -76,9 +77,11 @@ import com.kakumine.notefable.R
 import com.kakumine.notefable.data.GeneratedImageDto
 import com.kakumine.notefable.data.ImageSaver
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /** 全屏图片查看器要展示的一张图（生成图片或用户附件图片）。 */
 data class ViewerImage(
@@ -115,11 +118,45 @@ internal fun ImageViewerDialog(
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var intrinsicSize by remember { mutableStateOf(Size.Unspecified) }
     var sharing by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
 
     val scaleAnim = remember { Animatable(1f) }
     val offsetXAnim = remember { Animatable(0f) }
     val offsetYAnim = remember { Animatable(0f) }
+    val dragXAnim = remember { Animatable(0f) }
     val dragYAnim = remember { Animatable(0f) }
+    val visibilityAnim = remember { Animatable(if (reduceMotion) 1f else 0f) }
+
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) {
+            visibilityAnim.animateTo(1f, tween(180))
+        }
+    }
+
+    fun closeAnimated(dragDirectionY: Float = 0f) {
+        if (closing) return
+        closing = true
+        if (reduceMotion) {
+            currentOnDismiss()
+            return
+        }
+        scope.launch {
+            val targetY = when {
+                dragDirectionY > 0f -> maxOf(dragYAnim.value + 180f, viewportSize.height * 0.45f)
+                dragDirectionY < 0f -> minOf(dragYAnim.value - 180f, -viewportSize.height * 0.45f)
+                else -> dragYAnim.value
+            }
+            val fadeJob = launch { visibilityAnim.animateTo(0f, tween(150)) }
+            val moveJob = if (dragDirectionY != 0f) {
+                launch { dragYAnim.animateTo(targetY, tween(150)) }
+            } else {
+                null
+            }
+            fadeJob.join()
+            moveJob?.join()
+            currentOnDismiss()
+        }
+    }
 
     fun currentViewport(): ViewerSize = ViewerSize(viewportSize.width.toFloat(), viewportSize.height.toFloat())
     fun currentFitted(): ViewerSize {
@@ -148,7 +185,7 @@ internal fun ImageViewerDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!closing) onDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
@@ -170,11 +207,18 @@ internal fun ImageViewerDialog(
         val dismissVelocityPx = with(density) { ImageViewerMath.DISMISS_VELOCITY_PX_PER_SEC.dp.toPx() }
         val doubleTapSlopPx = with(density) { 40.dp.toPx() }
 
+        val dragDistance = hypot(dragXAnim.value, dragYAnim.value)
         val backdropAlpha = ImageViewerMath.backdropAlphaForDrag(
+            dragY = dragDistance,
+            viewportHeight = viewportSize.height.toFloat(),
+        ) * visibilityAnim.value
+        val dismissScale = ImageViewerMath.dismissScaleForDrag(
+            dragX = dragXAnim.value,
             dragY = dragYAnim.value,
             viewportHeight = viewportSize.height.toFloat(),
         )
-        val controlsAlpha = (1f - abs(dragYAnim.value) / with(density) { 120.dp.toPx() }).coerceIn(0f, 1f)
+        val enterExitScale = 0.96f + 0.04f * visibilityAnim.value
+        val controlsAlpha = (1f - dragDistance / with(density) { 120.dp.toPx() }).coerceIn(0f, 1f) * visibilityAnim.value
 
         Box(
             Modifier
@@ -192,26 +236,42 @@ internal fun ImageViewerDialog(
                         val touchSlop = viewConfiguration.touchSlop
                         awaitEachGesture {
                             val firstDown = awaitFirstDown(requireUnconsumed = false)
+                            if (closing) return@awaitEachGesture
                             val downPos = firstDown.position
                             var mode = GestureMode.Pending
                             var totalPan = Offset.Zero
                             var everMultiTouch = false
+                            // 同步维护本次手势的缩放与拖动位置，避免连续异步 snapTo 读取到旧值导致丢增量或漏吸附。
+                            var transform = ViewerTransform(scaleAnim.value, offsetXAnim.value, offsetYAnim.value)
+                            var dragX = dragXAnim.value
+                            var dragY = dragYAnim.value
+                            var snapJob: Job? = null
                             val velocityTracker = VelocityTracker()
                             velocityTracker.addPosition(firstDown.uptimeMillis, downPos)
 
                             while (true) {
                                 val event = awaitPointerEvent()
+                                if (closing) {
+                                    snapJob?.cancel()
+                                    return@awaitEachGesture
+                                }
                                 val pressed = event.changes.filter { it.pressed }
                                 if (pressed.isEmpty()) break
 
                                 if (pressed.size >= 2) {
                                     everMultiTouch = true
+                                    val hadDrag = dragX != 0f || dragY != 0f
+                                    if (hadDrag) {
+                                        dragX = 0f
+                                        dragY = 0f
+                                    }
                                     mode = GestureMode.Pinch
                                     val zoomChange = event.calculateZoom()
                                     val panChange = event.calculatePan()
                                     val centroid = event.calculateCentroid(useCurrent = true)
                                     val prevCentroid = event.calculateCentroid(useCurrent = false)
-                                    if (zoomChange != 1f || panChange != Offset.Zero) {
+                                    val transformChanged = zoomChange != 1f || panChange != Offset.Zero
+                                    if (transformChanged) {
                                         val vp = currentViewport()
                                         val prevFocal = ViewerOffset(
                                             prevCentroid.x - vp.width / 2f,
@@ -221,22 +281,30 @@ internal fun ImageViewerDialog(
                                             centroid.x - vp.width / 2f,
                                             centroid.y - vp.height / 2f,
                                         )
-                                        val current = ViewerTransform(scaleAnim.value, offsetXAnim.value, offsetYAnim.value)
-                                        val next = ImageViewerMath.zoomAtPoint(
-                                            current = current,
-                                            targetScale = current.scale * zoomChange,
+                                        transform = ImageViewerMath.zoomAtPoint(
+                                            current = transform,
+                                            targetScale = transform.scale * zoomChange,
                                             focal = prevFocal,
                                             fitted = currentFitted(),
                                             viewport = vp,
                                             nextFocal = nextFocal,
                                         )
-                                        scope.launch {
-                                            dragYAnim.snapTo(0f)
-                                            scaleAnim.snapTo(next.scale)
-                                            offsetXAnim.snapTo(next.x)
-                                            offsetYAnim.snapTo(next.y)
-                                        }
                                         event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                    if (hadDrag || transformChanged) {
+                                        val committed = transform
+                                        snapJob?.cancel()
+                                        snapJob = scope.launch {
+                                            if (hadDrag) {
+                                                dragXAnim.snapTo(0f)
+                                                dragYAnim.snapTo(0f)
+                                            }
+                                            if (transformChanged) {
+                                                scaleAnim.snapTo(committed.scale)
+                                                offsetXAnim.snapTo(committed.x)
+                                                offsetYAnim.snapTo(committed.y)
+                                            }
+                                        }
                                     }
                                     continue
                                 }
@@ -247,9 +315,9 @@ internal fun ImageViewerDialog(
                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
 
                                 if (mode == GestureMode.Pending && hypot(totalPan.x, totalPan.y) > touchSlop) {
-                                    mode = if (ImageViewerMath.isZoomed(scaleAnim.value)) {
+                                    mode = if (ImageViewerMath.isZoomed(transform.scale)) {
                                         GestureMode.Pan
-                                    } else if (abs(totalPan.y) > abs(totalPan.x)) {
+                                    } else if (ImageViewerMath.isDismissDragDirection(totalPan.x, totalPan.y, downwardOnly = false)) {
                                         GestureMode.Dismiss
                                     } else {
                                         GestureMode.Ignored
@@ -258,32 +326,79 @@ internal fun ImageViewerDialog(
 
                                 when (mode) {
                                     GestureMode.Pan -> {
-                                        val current = ViewerTransform(scaleAnim.value, offsetXAnim.value, offsetYAnim.value)
-                                        val next = ImageViewerMath.panTransform(
-                                            current = current,
+                                        transform = ImageViewerMath.panTransform(
+                                            current = transform,
                                             delta = ViewerOffset(delta.x, delta.y),
                                             fitted = currentFitted(),
                                             viewport = currentViewport(),
                                         )
-                                        scope.launch {
-                                            offsetXAnim.snapTo(next.x)
-                                            offsetYAnim.snapTo(next.y)
+                                        val committed = transform
+                                        snapJob?.cancel()
+                                        snapJob = scope.launch {
+                                            offsetXAnim.snapTo(committed.x)
+                                            offsetYAnim.snapTo(committed.y)
                                         }
                                         if (change.positionChanged()) change.consume()
                                     }
                                     GestureMode.Dismiss -> {
-                                        val nextDrag = dragYAnim.value + delta.y
-                                        scope.launch { dragYAnim.snapTo(nextDrag) }
+                                        dragX += delta.x * 0.85f
+                                        dragY += delta.y
+                                        val committedX = dragX
+                                        val committedY = dragY
+                                        snapJob?.cancel()
+                                        snapJob = scope.launch {
+                                            dragXAnim.snapTo(committedX)
+                                            dragYAnim.snapTo(committedY)
+                                        }
                                         if (change.positionChanged()) change.consume()
                                     }
                                     else -> Unit
                                 }
                             }
 
+                            snapJob?.cancel()
+                            if (closing) return@awaitEachGesture
+
                             when (mode) {
+                                GestureMode.Pinch -> {
+                                    val snapped = ImageViewerMath.snapPinchReleaseScale(transform.scale)
+                                    val resetDrag = dragXAnim.value != 0f || dragYAnim.value != 0f
+                                    if (snapped == ImageViewerMath.MIN_SCALE && ImageViewerMath.isZoomed(transform.scale)) {
+                                        scope.launch {
+                                            if (reduceMotion) {
+                                                if (resetDrag) {
+                                                    dragXAnim.snapTo(0f)
+                                                    dragYAnim.snapTo(0f)
+                                                }
+                                                scaleAnim.snapTo(ImageViewerMath.MIN_SCALE)
+                                                offsetXAnim.snapTo(0f)
+                                                offsetYAnim.snapTo(0f)
+                                            } else {
+                                                if (resetDrag) {
+                                                    launch { dragXAnim.animateTo(0f, tween(180)) }
+                                                    launch { dragYAnim.animateTo(0f, tween(180)) }
+                                                }
+                                                launch { scaleAnim.animateTo(ImageViewerMath.MIN_SCALE, tween(180)) }
+                                                launch { offsetXAnim.animateTo(0f, tween(180)) }
+                                                launch { offsetYAnim.animateTo(0f, tween(180)) }
+                                            }
+                                        }
+                                    } else {
+                                        val committed = transform
+                                        scope.launch {
+                                            if (resetDrag) {
+                                                dragXAnim.snapTo(0f)
+                                                dragYAnim.snapTo(0f)
+                                            }
+                                            scaleAnim.snapTo(committed.scale)
+                                            offsetXAnim.snapTo(committed.x)
+                                            offsetYAnim.snapTo(committed.y)
+                                        }
+                                    }
+                                }
                                 GestureMode.Dismiss -> {
                                     val velocityY = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
-                                    val currentDrag = dragYAnim.value
+                                    val currentDrag = dragY
                                     val shouldClose = ImageViewerMath.shouldDismissVerticalDrag(
                                         dragY = currentDrag,
                                         velocityY = velocityY,
@@ -293,15 +408,25 @@ internal fun ImageViewerDialog(
                                         velocityThresholdPxPerSec = dismissVelocityPx,
                                     )
                                     if (shouldClose) {
-                                        currentOnDismiss()
+                                        closeAnimated(dragDirectionY = currentDrag)
                                     } else {
                                         scope.launch {
-                                            if (reduceMotion) dragYAnim.snapTo(0f)
-                                            else dragYAnim.animateTo(
-                                                0f,
-                                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                            )
+                                            if (reduceMotion) {
+                                                dragXAnim.snapTo(0f)
+                                                dragYAnim.snapTo(0f)
+                                            } else {
+                                                val spec = spring<Float>(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                                                launch { dragXAnim.animateTo(0f, spec) }
+                                                launch { dragYAnim.animateTo(0f, spec) }
+                                            }
                                         }
+                                    }
+                                }
+                                GestureMode.Pan -> {
+                                    val committed = transform
+                                    scope.launch {
+                                        offsetXAnim.snapTo(committed.x)
+                                        offsetYAnim.snapTo(committed.y)
                                     }
                                 }
                                 GestureMode.Pending -> {
@@ -361,10 +486,31 @@ internal fun ImageViewerDialog(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = scaleAnim.value
-                            scaleY = scaleAnim.value
-                            translationX = offsetXAnim.value
+                            val effectiveScale = scaleAnim.value * dismissScale * enterExitScale
+                            scaleX = effectiveScale
+                            scaleY = effectiveScale
+                            translationX = offsetXAnim.value + dragXAnim.value
                             translationY = offsetYAnim.value + dragYAnim.value
+                            alpha = visibilityAnim.value
+                        }
+                        .drawBehind {
+                            // 仅在图片自身显示矩形后面铺不透明白底，避免透明/半透明 PNG 透出纯黑背景。
+                            if (intrinsicSize != Size.Unspecified && intrinsicSize.width > 0f && intrinsicSize.height > 0f) {
+                                val fitted = ImageViewerMath.computeFittedSize(
+                                    ViewerSize(intrinsicSize.width, intrinsicSize.height),
+                                    ViewerSize(size.width, size.height),
+                                )
+                                if (fitted.width > 0f && fitted.height > 0f) {
+                                    val inset = if (fitted.width > 2f && fitted.height > 2f) 0.5f else 0f
+                                    val left = ((size.width - fitted.width) / 2f).roundToInt().toFloat() + inset
+                                    val top = ((size.height - fitted.height) / 2f).roundToInt().toFloat() + inset
+                                    drawRect(
+                                        color = Color.White,
+                                        topLeft = Offset(left, top),
+                                        size = Size(fitted.width - inset * 2f, fitted.height - inset * 2f),
+                                    )
+                                }
+                            }
                         },
                 )
             }
@@ -388,7 +534,7 @@ internal fun ImageViewerDialog(
                         .size(44.dp)
                         .clip(CircleShape)
                         .background(Color(0x29FFFFFF))
-                        .clickable(role = Role.Button, onClick = onDismiss)
+                        .clickable(enabled = !closing, role = Role.Button) { closeAnimated() }
                         .semantics { contentDescription = closeLabel },
                     Alignment.Center,
                 ) {
@@ -404,7 +550,7 @@ internal fun ImageViewerDialog(
                             .size(44.dp)
                             .clip(CircleShape)
                             .background(Color(0x29FFFFFF))
-                            .clickable(role = Role.Button) { onSave(image.toGeneratedImageDto()) }
+                            .clickable(enabled = !closing, role = Role.Button) { onSave(image.toGeneratedImageDto()) }
                             .semantics { contentDescription = downloadLabel },
                         Alignment.Center,
                     ) {
@@ -416,7 +562,7 @@ internal fun ImageViewerDialog(
                             .height(44.dp)
                             .clip(CircleShape)
                             .background(Color.White)
-                            .clickable(enabled = !sharing, role = Role.Button) {
+                            .clickable(enabled = !sharing && !closing, role = Role.Button) {
                                 sharing = true
                                 scope.launch {
                                     try {

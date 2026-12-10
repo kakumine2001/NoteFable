@@ -386,7 +386,7 @@ final class FixtureLaunch {
                     alt: L("generated_image")
                 )
             )
-            try? await Task.sleep(for: .milliseconds(350))
+            try? await Task.sleep(for: .milliseconds(600))
             return router.viewingImage != nil
 
         case .chatStreaming:
