@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { ChatSidebar } from "@/components/chat-sidebar";
@@ -35,7 +35,6 @@ import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/
 import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { serviceWorkerUrl } from "@/lib/hosts";
-import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
 import type { TurnActions } from "@/components/turn-actions";
 import { AccountAppIconSync, AccountLocaleSync } from "@/components/account-button";
 import { preloadEmojiPicker } from "@/components/emoji-picker";
@@ -137,6 +136,7 @@ import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcome
 import { useRevealQueue } from "@/lib/workspace-page/use-reveal-queue";
 import { useWorkspaceEvents } from "@/lib/workspace-page/use-workspace-events";
 import { useChatProjects, useChatProjectsEffects } from "@/lib/workspace-page/use-chat-projects";
+import { useChatScrollEffects, useChatScrollState } from "@/lib/workspace-page/use-chat-scroll";
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 
@@ -866,14 +866,15 @@ export default function Home() {
     menuToggleRef,
     pageBackRef,
   } = useWorkspaceSidebar(dir);
-  // 最下部にいる時は手動スクロールボタンを隠す。
-  const [isAtChatBottom, setIsAtChatBottom] = useState(true);
-  // 会話本文のスクロール領域。手動で最下部へ移動するボタンだけで使う。
-  const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  // 会話を開いた直後は、履歴の高さが落ち着くまで最下部に固定する（読み込み・画像・Markdown の描画で高さが変わるため）。
-  const pinToBottomRef = useRef<{ key: string; until: number } | null>(null);
-  // 最下部を見ている間は、届いた回答に合わせて最下部へ付いていく。上へ読み戻したら（スクロールしたら）付いていくのをやめる。
-  const followBottomRef = useRef(true);
+  const {
+    isAtChatBottom,
+    setIsAtChatBottom,
+    chatScrollRef,
+    pinToBottomRef,
+    followBottomRef,
+    updateChatBottomState,
+    onLiveRender,
+  } = useChatScrollState();
   // ストリーム処理中の古いクロージャを避けるため、現在のセッション ID を ref にも保持する。
   const activeSessionIdRef = useRef<string | null>(null);
   // 会話切り替えの順序を追跡し、遅れて返った古いレスポンスを無視する。
@@ -886,23 +887,10 @@ export default function Home() {
   const streamingSessionsRef = useRef<Record<string, number>>({});
   // 生成中の回答の届いた分（chat-stream-store.ts）。届くたびに会話の state を書き換えると画面全体が描き直されるので、外に置く。
   // 描き直すのは、生成中の 1 件の発言（ChatMessage の live）だけ。回答が終わったら発言の一覧へ移す（commitLiveReply）。
-  const [chatStream] = useState<ChatStreamContextValue>(() => {
-    let bottomCheckFrame: number | null = null;
-    return {
-      store: createChatStreamStore(),
-      onLiveRender: () => {
-        // 回答が届いている間、最下部を見ているなら最下部に付いていく。描画の前に寄せるので、伸びた分が一瞬はみ出して見えることもない。
-        const scroller = chatScrollRef.current;
-        if (scroller && followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
-        // 「最下部へ」ボタンの出し入れは、次のフレームでまとめて測り直す。
-        if (bottomCheckFrame !== null) return;
-        bottomCheckFrame = window.requestAnimationFrame(() => {
-          bottomCheckFrame = null;
-          updateChatBottomState();
-        });
-      },
-    };
-  });
+  const [chatStream] = useState<ChatStreamContextValue>(() => ({
+    store: createChatStreamStore(),
+    onLiveRender,
+  }));
   // 会話ごとの通し番号。送信・作り直しを始めたとき、サーバーの発言を反映したときに進める。回答のあとに裏で読んだ発言は、
   // 読み始めてから番号が進んでいたら（次の送信が始まった・もっと新しい読み直しが反映された）古いので使わない。
   const sessionSyncSeqRef = useRef<Record<string, number>>({});
@@ -1733,37 +1721,6 @@ export default function Home() {
     setFiles(next);
   }
 
-  function scrollChatToBottom() {
-    const scroller = chatScrollRef.current;
-    if (!scroller) return;
-
-    // 回答が届いている途中は、動きをつけると伸びていく末尾に追いつけないので、すぐ最下部へ移して付いていく。
-    followBottomRef.current = true;
-    const scrollBehavior = isActiveSessionStreaming || window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "auto"
-      : "smooth";
-    scroller.scrollTo({
-      top: scroller.scrollHeight,
-      behavior: scrollBehavior,
-    });
-    setIsAtChatBottom(true);
-    window.requestAnimationFrame(() => {
-      scroller.scrollTo({
-        top: scroller.scrollHeight,
-        behavior: scrollBehavior,
-      });
-      setIsAtChatBottom(true);
-    });
-  }
-
-  function updateChatBottomState() {
-    const scroller = chatScrollRef.current;
-    if (!scroller) return;
-
-    const distanceToBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    setIsAtChatBottom(distanceToBottom <= 8);
-  }
-
   function changeInput(nextInput: string, element: HTMLTextAreaElement) {
     const guard = submittedInputRestoreGuardRef.current;
 
@@ -2530,131 +2487,19 @@ export default function Home() {
     };
   }, []);
 
-  useEffect(() => {
-    const scroller = chatScrollRef.current;
-    if (!scroller) return;
-
-    updateChatBottomState();
-    // 利用者のスクロールで、回答に付いていくかどうかを決め直す（内容が伸びただけではスクロールは起きないので変わらない）。
-    // 上へ動かそうとした時点（ホイール・指のドラッグ）で付いていくのをやめる。少しずつ動かしても、届いた回答に引き戻されないように。
-    // 最下部まで戻ったら、また付いていく。
-    const distance = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    const onChatScroll = () => {
-      const current = distance();
-      if (current <= 2) followBottomRef.current = true;
-      else if (current > 48) followBottomRef.current = false;
-      updateChatBottomState();
-    };
-    const onWheel = (event: WheelEvent) => {
-      if (event.deltaY < 0) followBottomRef.current = false;
-    };
-    const onTouchMove = () => {
-      followBottomRef.current = false;
-    };
-    const onTouchEnd = () => {
-      if (distance() <= 2) followBottomRef.current = true;
-    };
-    scroller.addEventListener("scroll", onChatScroll, { passive: true });
-    scroller.addEventListener("wheel", onWheel, { passive: true });
-    scroller.addEventListener("touchmove", onTouchMove, { passive: true });
-    scroller.addEventListener("touchend", onTouchEnd, { passive: true });
-
-    return () => {
-      scroller.removeEventListener("scroll", onChatScroll);
-      scroller.removeEventListener("wheel", onWheel);
-      scroller.removeEventListener("touchmove", onTouchMove);
-      scroller.removeEventListener("touchend", onTouchEnd);
-    };
-  }, [messages.length]);
-
-  useEffect(() => {
-    window.requestAnimationFrame(updateChatBottomState);
-  }, [messages]);
-
-  // 既存の会話を開いた時は、いちばん新しいやり取りが見える最下部から始める。
-  // 履歴は先にキャッシュ、続けて取得結果で置き換わり、画像などで高さも後から変わるので、短時間は何度か最下部へ寄せる。
-  useLayoutEffect(() => {
-    const pin = pinToBottomRef.current;
-    const scroller = chatScrollRef.current;
-    if (!pin || !scroller || pin.key !== activeSessionKey || Date.now() > pin.until || !messages.length) return;
-    const jump = () => {
-      const current = pinToBottomRef.current;
-      if (!current || current.key !== activeSessionKey || Date.now() > current.until) return;
-      scroller.scrollTop = scroller.scrollHeight;
-      updateChatBottomState();
-    };
-    jump();
-    const frame = window.requestAnimationFrame(jump);
-    const timers = [120, 400, 1000].map((delay) => window.setTimeout(jump, delay));
-    return () => {
-      window.cancelAnimationFrame(frame);
-      timers.forEach((timer) => window.clearTimeout(timer));
-    };
-  }, [messages, activeSessionKey]);
-
-  // 回答が届いている間、最下部を見ているなら最下部に付いていく。描画の前に寄せるので、伸びた分が一瞬はみ出して見えることもない。
-  // 生成が終わった直後の描画（回答の操作の行が足される）までを含める。
-  const wasStreamingRef = useRef(false);
-  useLayoutEffect(() => {
-    const scroller = chatScrollRef.current;
-    const streaming = isActiveSessionStreaming || wasStreamingRef.current;
-    wasStreamingRef.current = isActiveSessionStreaming;
-    if (!scroller || !streaming || !followBottomRef.current) return;
-    scroller.scrollTop = scroller.scrollHeight;
-  }, [messages, isActiveSessionStreaming]);
-
-  // 回答の高さが後から変わったとき（数式の表示が読み込まれて描き直されたとき）も、最下部を見ているなら最下部に付いていく。
-  useEffect(() => {
-    const onResized = () => {
-      const scroller = chatScrollRef.current;
-      if (scroller && followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
-    };
-    window.addEventListener(ANSWER_RESIZED_EVENT, onResized);
-    return () => window.removeEventListener(ANSWER_RESIZED_EVENT, onResized);
-  }, []);
-
-  // 入力欄は本文の行数に合わせて伸ばす（上限は CSS の max-height。超えたら欄の中でスクロールする）。
-  // 測るために一度縮めると会話の表示域が広がってスクロール位置がずれるので、測ったあとで元の位置（最下部を見ていたなら最下部）へ戻す。
-  function fitComposerHeight() {
-    const element = inputRef.current;
-    if (!element) return;
-    const scroller = chatScrollRef.current;
-    const top = scroller?.scrollTop ?? 0;
-    element.style.height = "auto";
-    element.style.height = `${element.scrollHeight}px`;
-    if (scroller) scroller.scrollTop = followBottomRef.current ? scroller.scrollHeight : top;
-  }
-  const fitComposerHeightRef = useRef(fitComposerHeight);
-  // 本文が変わったときは入力欄（ComposerTextarea）が呼ぶ。ここでは幅や画面が変わったときに合わせ直す。
-  const fitComposer = useCallback(() => fitComposerHeightRef.current(), []);
-  useLayoutEffect(() => {
-    fitComposerHeightRef.current = fitComposerHeight;
-    fitComposerHeight();
-  }, [isNarrowScreen, workspaceView]);
-
-  useEffect(() => {
-    const element = inputRef.current;
-    const scroller = chatScrollRef.current;
-    if (!element || !scroller) return;
-    // 幅が変わると（サイドバーの開閉・画面の回転）折り返しが変わるので、入力欄の高さを合わせ直す。
-    let width = element.clientWidth;
-    const composerObserver = new ResizeObserver(() => {
-      if (element.clientWidth === width) return;
-      width = element.clientWidth;
-      fitComposerHeightRef.current();
-    });
-    composerObserver.observe(element);
-    // 入力欄が伸びて会話の表示域が縮んだとき、最下部を見ていたなら最後の行が隠れないよう最下部を保つ。
-    const scrollerObserver = new ResizeObserver(() => {
-      if (followBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
-      updateChatBottomState();
-    });
-    scrollerObserver.observe(scroller);
-    return () => {
-      composerObserver.disconnect();
-      scrollerObserver.disconnect();
-    };
-  }, []);
+  const { scrollChatToBottom, fitComposer } = useChatScrollEffects({
+    chatScrollRef,
+    pinToBottomRef,
+    followBottomRef,
+    setIsAtChatBottom,
+    updateChatBottomState,
+    messages,
+    activeSessionKey,
+    isActiveSessionStreaming,
+    isNarrowScreen,
+    workspaceView,
+    inputRef,
+  });
 
   const { cancelReveal, queueReveal } = useRevealQueue({
     workspaceView,
