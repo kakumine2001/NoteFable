@@ -257,7 +257,10 @@ describe("public note colors", { timeout: 30_000 }, () => {
 
 describe("public share scrolling", () => {
   it("gives public note, unavailable, and slides views a 100dvh scroll container because body hides overflow", () => {
-    const globals = readFileSync(fileURLToPath(new URL("../app/globals.css", import.meta.url)), "utf8");
+    const globals = [
+      readFileSync(fileURLToPath(new URL("../app/base.css", import.meta.url)), "utf8"),
+      readFileSync(fileURLToPath(new URL("../app/globals.css", import.meta.url)), "utf8"),
+    ].join("\n");
     const slidesCss = readFileSync(fileURLToPath(new URL("./slides/slides.css", import.meta.url)), "utf8");
 
     expect(declarations(globals, /body/).overflow).toBe("hidden");
