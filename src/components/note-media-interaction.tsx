@@ -326,7 +326,7 @@ export function useTouchMediaSelection({
       const track = touchTrack;
       touchTrack = null;
       if (!track || track.moved || event.touches.length > 0) return;
-      if (document.body.classList.contains("notes-block-dragging")) return;
+      if (event.defaultPrevented || document.body.classList.contains("notes-block-dragging")) return;
       const elapsed = Date.now() - track.startedAt;
       if (elapsed > TAP_MAX_DURATION_MS || elapsed >= TOUCH_DRAG_HOLD_MS) return;
       if (!isLoadedMediaBlock(editor, track.blockId)) return;

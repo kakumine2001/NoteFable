@@ -1944,8 +1944,9 @@ extension NoteEditorController: WKNavigationDelegate {
         pptxImportVisible = false
         // 新的网页进程里没有在做的幻灯片（加载后也会发空的）。
         app.notes.onSlidesJobs([])
-        // 编辑器没了：编辑栏收起，重新读好后由网页再报。
+        // 编辑器没了：编辑栏收起、解除块拖动状态，重新读好后由网页再报。
         app.notes.resetEditBar()
+        app.notes.blockDragEnded()
         if editor == Self.slidesWizardEditorId {
             isLoaded = false
             showEpoch += 1

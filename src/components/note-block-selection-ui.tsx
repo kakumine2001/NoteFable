@@ -179,6 +179,7 @@ type TouchDragState = {
   width: number;
   count: number;
   typoClasses: string;
+  colorScheme: string;
   previewNode: HTMLElement | null;
   drop: TouchDropResult | null;
 };
@@ -816,7 +817,10 @@ export function useNoteBlockSelection({
     };
 
     const onTouchStart = (startEvent: globalThis.TouchEvent) => {
-      if (startEvent.touches.length !== 1) return;
+      if (startEvent.touches.length !== 1) {
+        activeTouchCancelRef.current?.();
+        return;
+      }
       if (document.body.classList.contains("notes-block-dragging")) return;
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
@@ -827,7 +831,9 @@ export function useNoteBlockSelection({
       if (!hitId) return;
 
       const doc = editor.document as unknown as SelectableBlock[];
-      const rawIds = selectedIdsRef.current.includes(hitId) ? selectedIdsRef.current : [hitId];
+      const selectedOuter = hitBlock.closest<HTMLElement>('.bn-block-outer[data-block-selected="true"]');
+      const isWithinSelected = Boolean(selectedOuter);
+      const rawIds = isWithinSelected ? selectedIdsRef.current : [hitId];
       const initialRoots = normalizeBlockSelection(doc, rawIds);
       if (!initialRoots.length) return;
 
@@ -837,9 +843,9 @@ export function useNoteBlockSelection({
       const touchId = touch.identifier;
       const startX = touch.clientX;
       const startY = touch.clientY;
-      const initialRect = blockContentRect(hitBlock);
+      const hitOuter = selectedOuter ?? hitBlock.closest<HTMLElement>('.bn-block-outer[data-id]') ?? hitBlock;
+      const initialRect = blockContentRect(selectedOuter ?? hitBlock);
       const grabOffsetY = Math.max(0, Math.min(initialRect.height, startY - initialRect.top));
-      const hitOuter = hitBlock.closest<HTMLElement>('.bn-block-outer[data-id]') ?? hitBlock;
 
       let dragActive = false;
       let hasMoved = false;
@@ -849,6 +855,7 @@ export function useNoteBlockSelection({
       let lastDropKey = "";
       let previewNode: HTMLElement | null = null;
       let typoClasses = "";
+      let colorScheme = "light";
       let draggedEls: HTMLElement[] = [];
       let holdTimer: number | null = null;
       let rafId = 0;
@@ -856,7 +863,7 @@ export function useNoteBlockSelection({
 
       const ws = workspaceRef?.current ?? null;
 
-      const computeDropAt = (clientY: number): TouchDropResult | null => {
+      const computeDropAt = (clientX: number, clientY: number): TouchDropResult | null => {
         const liveDoc = editor.document as unknown as SelectableBlock[];
         const containers = Array.from(
           editorWrapEl.querySelectorAll<HTMLElement>('.bn-editor [data-node-type="blockContainer"][data-id]'),
@@ -869,7 +876,7 @@ export function useNoteBlockSelection({
           if (rect.width <= 0 || rect.height <= 0) continue;
           candidates.push({ id, left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width });
         }
-        return computeTouchDropTarget(candidates, clientY, excludedIds, liveDoc, rootIds);
+        return computeTouchDropTarget(candidates, clientX, clientY, excludedIds, liveDoc, rootIds);
       };
 
       const renderDragState = () => {
@@ -884,13 +891,14 @@ export function useNoteBlockSelection({
           width: Math.round(initialRect.width),
           count: rootIds.length,
           typoClasses,
+          colorScheme,
           previewNode,
           drop: latestDrop,
         });
       };
 
-      const updateDrop = (clientY: number) => {
-        const nextDrop = computeDropAt(clientY);
+      const updateDrop = (clientX: number, clientY: number) => {
+        const nextDrop = computeDropAt(clientX, clientY);
         const nextKey = nextDrop ? `${nextDrop.targetId}:${nextDrop.placement}` : "";
         if (nextKey && nextKey !== lastDropKey) {
           lastDropKey = nextKey;
@@ -909,7 +917,7 @@ export function useNoteBlockSelection({
         if (dy !== 0) {
           if (scroller) scroller.scrollTop += dy;
           else window.scrollBy(0, dy);
-          updateDrop(latestY);
+          updateDrop(latestX, latestY);
           renderDragState();
           rafId = window.requestAnimationFrame(tickScroll);
         }
@@ -991,6 +999,8 @@ export function useNoteBlockSelection({
           wsClass?.contains("notes-font-serif") ? "notes-font-serif" : "",
           wsClass?.contains("notes-font-mono") ? "notes-font-mono" : "",
         ].filter(Boolean).join(" ");
+        colorScheme = editorWrapEl.querySelector(".bn-container")?.getAttribute("data-color-scheme")
+          ?? (document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light");
         previewNode = cloneBlockForTouchPreview(hitOuter);
 
         if (!postToNative({ type: "blockDrag", state: "start" })) {
@@ -1025,7 +1035,7 @@ export function useNoteBlockSelection({
         if (!hasMoved && Math.hypot(latestX - startX, latestY - startY) >= TOUCH_DRAG_MOVED_THRESHOLD_PX) {
           hasMoved = true;
         }
-        updateDrop(latestY);
+        updateDrop(latestX, latestY);
         renderDragState();
         const { bounds } = getScrollInfo();
         if (!rafId && computeTouchScrollStep(latestY, bounds) !== 0) {
@@ -1043,7 +1053,7 @@ export function useNoteBlockSelection({
         const wasActive = dragActive;
         const moved = hasMoved;
         const drop = latestDrop;
-        const wasQuickTapOnSelected = !wasActive && Math.hypot(latestX - startX, latestY - startY) <= TOUCH_DRAG_CANCEL_MOVE_PX && selectedIdsRef.current.includes(hitId);
+        const wasQuickTapOnSelected = !wasActive && Math.hypot(latestX - startX, latestY - startY) <= TOUCH_DRAG_CANCEL_MOVE_PX && isWithinSelected;
         if (wasActive) {
           endEvent.preventDefault();
           const suppressClick = (clickEvent: MouseEvent) => {
@@ -1408,11 +1418,10 @@ function TouchDragPreviewCard({
     }
   }, [touchDrag.previewNode]);
 
-  const cardLeft = Math.max(8, touchDrag.left - 12);
-  const cardWidth = Math.min(
-    typeof window !== "undefined" ? Math.max(120, window.innerWidth - 16) : touchDrag.width + 24,
-    touchDrag.width + 24,
-  );
+  const vw = typeof window !== "undefined" ? window.innerWidth : touchDrag.width + 40;
+  const cardWidth = Math.min(Math.max(120, vw - 16), touchDrag.width + 24);
+  const maxLeft = Math.max(8, vw - cardWidth - 8);
+  const cardLeft = Math.min(maxLeft, Math.max(8, touchDrag.left - 12));
 
   return (
     <div
@@ -1425,7 +1434,9 @@ function TouchDragPreviewCard({
       }}
     >
       <div className="notes-block-editor notes-touch-drag-card-inner">
-        <div ref={bodyRef} className="bn-editor" />
+        <div className="bn-container bn-ariakit bn-root" data-color-scheme={touchDrag.colorScheme}>
+          <div ref={bodyRef} className="bn-editor" />
+        </div>
       </div>
       {touchDrag.count > 1 && (
         <span className="notes-touch-drag-card-badge">

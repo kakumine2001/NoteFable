@@ -697,6 +697,11 @@ final class NotesViewModel {
         if state.presenting { update { $0.presenting = false } }
     }
 
+    /// 网页进程重启或编辑器重置时，解除长按拖动块的返回手势暂停状态。
+    func blockDragEnded() {
+        if state.blockDragging { update { $0.blockDragging = false } }
+    }
+
     /// 幻灯片的放映 / 导出（"…"菜单）。命令是网页 `parseSlidesCommand` 认的 JSON。
     func slidesCommand(_ command: String) {
         sendSlidesCommand?(command)

@@ -157,8 +157,17 @@ export type TouchDropResult = {
   line: { left: number; top: number; width: number };
 };
 
+const MAX_CENTERED_GAP_PX = 24;
+
+function horizontallyOverlaps(a: TouchDropCandidate, b: TouchDropCandidate): boolean {
+  const aRight = a.left + a.width;
+  const bRight = b.left + b.width;
+  return Math.min(aRight, bRight) > Math.max(a.left, b.left);
+}
+
 export function computeTouchDropTarget(
   candidates: readonly TouchDropCandidate[],
+  pointerX: number,
   pointerY: number,
   excludedIds: ReadonlySet<string>,
   doc: readonly SelectableBlock[],
@@ -170,14 +179,17 @@ export function computeTouchDropTarget(
   if (!valid.length) return null;
 
   let bestIndex = -1;
-  let bestDist = Number.POSITIVE_INFINITY;
+  let bestScore = Number.POSITIVE_INFINITY;
   for (let i = 0; i < valid.length; i++) {
     const c = valid[i];
+    const right = c.left + c.width;
     const dy = pointerY < c.top ? c.top - pointerY : pointerY > c.bottom ? pointerY - c.bottom : 0;
-    if (dy < bestDist) {
-      bestDist = dy;
+    const dx = pointerX < c.left ? c.left - pointerX : pointerX > right ? pointerX - right : 0;
+    const score = (dx > 0 ? 10000 + dx : 0) + dy;
+    if (score < bestScore) {
+      bestScore = score;
       bestIndex = i;
-      if (dy === 0) break;
+      if (score === 0) break;
     }
   }
   if (bestIndex < 0) return null;
@@ -189,15 +201,29 @@ export function computeTouchDropTarget(
 
   let lineTop: number;
   if (placement === "before") {
-    const prev = bestIndex > 0 ? valid[bestIndex - 1] : null;
-    if (prev && prev.bottom <= best.top + 8) {
+    let prev: TouchDropCandidate | null = null;
+    for (let i = bestIndex - 1; i >= 0; i--) {
+      if (horizontallyOverlaps(valid[i], best) && valid[i].bottom <= best.top + 8) {
+        prev = valid[i];
+        break;
+      }
+    }
+    const gap = prev ? best.top - prev.bottom : Number.POSITIVE_INFINITY;
+    if (prev && gap >= -8 && gap <= MAX_CENTERED_GAP_PX) {
       lineTop = Math.round((prev.bottom + best.top) / 2) - 1;
     } else {
       lineTop = Math.round(best.top) - 2;
     }
   } else {
-    const next = bestIndex + 1 < valid.length ? valid[bestIndex + 1] : null;
-    if (next && next.top >= best.bottom - 8) {
+    let next: TouchDropCandidate | null = null;
+    for (let i = bestIndex + 1; i < valid.length; i++) {
+      if (horizontallyOverlaps(valid[i], best) && valid[i].top >= best.bottom - 8) {
+        next = valid[i];
+        break;
+      }
+    }
+    const gap = next ? next.top - best.bottom : Number.POSITIVE_INFINITY;
+    if (next && gap >= -8 && gap <= MAX_CENTERED_GAP_PX) {
       lineTop = Math.round((best.bottom + next.top) / 2) - 1;
     } else {
       lineTop = Math.round(best.bottom) + 1;

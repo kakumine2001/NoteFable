@@ -138,30 +138,56 @@ describe("computeTouchDropTarget", () => {
   ];
 
   it("returns null when dropping back into a no-op slot", () => {
-    expect(computeTouchDropTarget(candidates, 125, new Set(["b"]), doc, ["b"])).toBeNull();
-    expect(computeTouchDropTarget(candidates, 178, new Set(["b"]), doc, ["b"])).toBeNull();
+    expect(computeTouchDropTarget(candidates, 120, 125, new Set(["b"]), doc, ["b"])).toBeNull();
+    expect(computeTouchDropTarget(candidates, 120, 178, new Set(["b"]), doc, ["b"])).toBeNull();
   });
 
-  it("picks before/after slot and centers the horizontal line in the gap", () => {
-    const aboveA = computeTouchDropTarget(candidates, 105, new Set(["b"]), doc, ["b"]);
+  it("picks before/after slot and centers the horizontal line in bounded gaps", () => {
+    const aboveA = computeTouchDropTarget(candidates, 120, 105, new Set(["b"]), doc, ["b"]);
     expect(aboveA).toEqual({
       targetId: "a",
       placement: "before",
       line: { left: 24, top: 98, width: 340 },
     });
 
-    const belowC = computeTouchDropTarget(candidates, 195, new Set(["b"]), doc, ["b"]);
+    const belowC = computeTouchDropTarget(candidates, 120, 195, new Set(["b"]), doc, ["b"]);
     expect(belowC).toEqual({
       targetId: "c",
       placement: "after",
       line: { left: 24, top: 204, width: 340 },
     });
 
-    const belowD = computeTouchDropTarget(candidates, 260, new Set(["b"]), doc, ["b"]);
+    const belowD = computeTouchDropTarget(candidates, 120, 260, new Set(["b"]), doc, ["b"]);
     expect(belowD).toEqual({
       targetId: "d",
       placement: "after",
       line: { left: 24, top: 239, width: 340 },
+    });
+  });
+
+  it("targets side-by-side multi-column blocks by X coordinate and does not float across large gaps", () => {
+    const multiColDoc = [block("c1a"), block("c1b"), block("c2a"), block("c2b")];
+    const multiColCandidates: TouchDropCandidate[] = [
+      { id: "c1a", left: 48, top: 100, bottom: 130, width: 260 },
+      { id: "c1b", left: 48, top: 190, bottom: 220, width: 260 }, // large 60px gap (e.g. H1 margin)
+      { id: "c2a", left: 340, top: 100, bottom: 130, width: 260 },
+      { id: "c2b", left: 340, top: 136, bottom: 166, width: 260 },
+    ];
+
+    // Touching in column 2 hits c2b even though c1a/c1b occupy the same vertical band
+    const col2Hit = computeTouchDropTarget(multiColCandidates, 420, 155, new Set(["c1a"]), multiColDoc, ["c1a"]);
+    expect(col2Hit).toEqual({
+      targetId: "c2b",
+      placement: "after",
+      line: { left: 340, top: 167, width: 260 },
+    });
+
+    // Large 60px vertical gap above c1b should anchor cleanly to c1b.top - 2 instead of floating mid-gap
+    const largeGapHit = computeTouchDropTarget(multiColCandidates, 120, 195, new Set(["c2b"]), multiColDoc, ["c2b"]);
+    expect(largeGapHit).toEqual({
+      targetId: "c1b",
+      placement: "before",
+      line: { left: 48, top: 188, width: 260 },
     });
   });
 });

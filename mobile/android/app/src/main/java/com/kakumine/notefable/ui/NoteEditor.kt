@@ -1116,7 +1116,10 @@ class NoteEmbedHost(
                     destroy()
                     if (wasEditor != null) {
                         crashedEditor = wasEditor
-                        if (wasEditor != SLIDES_WIZARD_EDITOR && wasEditor != PPTX_IMPORT_EDITOR && wasEditor != AI_GENERATE_EDITOR) onMessage(wasEditor, EmbedMessage.Drawing(false))
+                        if (wasEditor != SLIDES_WIZARD_EDITOR && wasEditor != PPTX_IMPORT_EDITOR && wasEditor != AI_GENERATE_EDITOR) {
+                            onMessage(wasEditor, EmbedMessage.Drawing(false))
+                            onMessage(wasEditor, EmbedMessage.BlockDrag("end"))
+                        }
                         // 编辑页和全屏向导 / 导入画面都按它重新挂上、重新加载。
                         generation++
                     } else if (shouldRewarm) {

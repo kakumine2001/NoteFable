@@ -6889,6 +6889,13 @@ body.notes-touch-block-dragging * {
 .notes-touch-drag-card-inner {
   pointer-events: none;
 }
+.notes-touch-drag-card .bn-container,
+.notes-touch-drag-card .bn-editor,
+:root[data-theme="dark"] .notes-touch-drag-card .bn-container[data-color-scheme="dark"],
+:root[data-theme="dark"] .notes-touch-drag-card .bn-editor {
+  background: transparent !important;
+  background-color: transparent !important;
+}
 .notes-touch-drag-card .bn-block-outer {
   margin-top: 0 !important;
 }
