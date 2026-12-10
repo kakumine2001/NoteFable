@@ -31,7 +31,7 @@ import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { TopbarPageTitle } from "@/components/topbar-page-title";
 import { ComposerFileCard, UploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
-import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
+import { composeQuotedMessage, normalizeQuote } from "@/lib/chat-quote";
 import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { serviceWorkerUrl } from "@/lib/hosts";
@@ -108,8 +108,8 @@ import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { getSubmissionValidationError } from "@/lib/submission-validation";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom, type UsageKind } from "@/lib/usage-plans";
-import { keepRejectedDraft, savePendingDraft, takePendingDraft, useKeepDraftOnLeave } from "@/lib/pending-draft";
+import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom } from "@/lib/usage-plans";
+import { keepRejectedDraft } from "@/lib/pending-draft";
 import { consumeWebShare, mergeDraftWithShare, pruneExpiredWebShares, saveShareDraft, takeShareDraft } from "@/lib/share-target";
 import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ChatProjectSummary, type ImageGenerationResult, type Message, type Session, type UploadFile } from "@/types/chat";
 import { useI18n } from "@/components/i18n-provider";
@@ -137,6 +137,7 @@ import { useWorkspaceEvents } from "@/lib/workspace-page/use-workspace-events";
 import { useChatProjects, useChatProjectsEffects } from "@/lib/workspace-page/use-chat-projects";
 import { useChatScrollEffects, useChatScrollState } from "@/lib/workspace-page/use-chat-scroll";
 import { useChatAttachments, useChatAttachmentsState, useFileDragState } from "@/lib/workspace-page/use-chat-attachments";
+import { useLimitPrompts, usePendingDraftRestore } from "@/lib/workspace-page/use-limit-prompts";
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 
@@ -781,6 +782,8 @@ export default function Home() {
   // 1 文字ごとにこの画面全体を描き直さないよう state の外に置き、入力欄・送信ボタン・空の会話の絵だけが読む（composer-input.tsx）。
   const [composerText] = useState(createComposerTextStore);
   const setInput = composerText.set;
+  // 送信直後の古い入力イベントで本文が戻らないよう、DOM 側も直接空にする。
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // 回答から選んで「NoteFable に聞く」で取り込んだ引用。送るときに本文の先頭へ引用ブロックとして付ける（lib/chat-quote.ts）。
   const [quote, setQuote] = useState<string | null>(null);
   const quoteRef = useRef<string | null>(null);
@@ -800,25 +803,27 @@ export default function Home() {
   // 送信前のセッション作成など、会話に紐づかない失敗を入力欄の近くに出す。
   // エラーは英語か API の原文で保持する。複数の値のある添付校正は、値を分け直さず今の t で描く関数を保持する。
   const [sendError, setSendError] = useState<ErrorText>("");
-  // 未ログインで上限に達したとき、入力欄の上に閉じられるログイン案内を出す。
-  const [guestLimit, setGuestLimit] = useState<UsageKind | null>(null);
-  // 無料の利用者が上限に達したときの有料プランの案内。
-  const [upgradeLimit, setUpgradeLimit] = useState<UsageKind | null>(null);
-  // ファイル置き場の容量が足りずに断られたとき（添付・画像の生成）。理由と、ログイン・アップグレードの案内を出す。
-  const [storageLimit, setStorageLimit] = useState<StorageLimitError | null>(null);
-  // 上限の案内は一度に 1 つだけ出す（Android / iOS と同じく、新しく断られた理由に置き換える）。
-  const showLimitPrompt = (next: { guest?: UsageKind; upgrade?: UsageKind; storage?: StorageLimitError }) => {
-    setGuestLimit(next.guest ?? null);
-    setUpgradeLimit(next.upgrade ?? null);
-    setStorageLimit(next.storage ?? null);
-  };
-  // 一度でも未ログインの上限に達したら、以後ページを離れるとき（サイドバーからのログインも含む）入力欄の本文を預ける。
-  const guestLimitHitRef = useRef(false);
   // 断られた発言の書き直し（下の rejectedEdit）。ページを離れるときに入力欄が空なら、これを預ける。
   const rejectedEditRef = useRef<{ messageId: string; text: string } | null>(null);
-  const composerMountedRef = useKeepDraftOnLeave("chat", () => (guestLimitHitRef.current
-    ? withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEditRef.current?.text || ""
-    : null));
+  const {
+    guestLimit,
+    setGuestLimit,
+    upgradeLimit,
+    setUpgradeLimit,
+    storageLimit,
+    setStorageLimit,
+    showLimitPrompt,
+    guestLimitHitRef,
+    composerMountedRef,
+    restoreComposerText,
+    saveDraftBeforeLeaving,
+  } = useLimitPrompts({
+    composerText,
+    inputRef,
+    quoteRef,
+    setQuote,
+    rejectedEditRef,
+  });
   // 送信を押してから送り出すまで（古い凭证の上げ直し・選区画像の撮影）。入力欄はロックせず、二重送信だけを止める。
   const [sendPreparing, setSendPreparing] = useState(false);
   const sendPreparingRef = useRef(false);
@@ -878,8 +883,6 @@ export default function Home() {
   // 完了イベントで直した一覧の行。直す前に読み始めた一覧が後から届いても、その行（題名・アイコン・並び）を戻さない。
   const donePatches = useRef(new SessionDonePatches());
   const mountedRef = useRef(true);
-  // 送信直後の古い入力イベントで本文が戻らないよう、DOM 側も直接空にする。
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // state 更新前に連続 submit が入っても、同じ会話へ二重送信しない。
   const submittingSessionKeysRef = useRef<Set<string>>(new Set());
   // 会話ごとの、返答を止めるための AbortController（チャットの返答だけ。画像の作成は止められない）。
@@ -1225,23 +1228,6 @@ export default function Home() {
       return true;
     }
     return false;
-  }
-
-  // 預ける下書きには、入力欄の上の引用も付ける（本文が空なら何も預けない）。
-  function withComposerQuote(text: string) {
-    return text.trim() ? composeQuotedMessage(quoteRef.current, text) : text;
-  }
-
-  // 預けた・断られた下書きを入力欄へ戻す。先頭の引用は入力欄の上の引用に戻す。
-  // ただし待つ間に別の引用を選んでいたら、それを残し、戻す下書きは引用ブロックごと入力欄へ入れる（Android も同じ）。
-  function restoreComposerText(text: string) {
-    if (quoteRef.current) return text;
-    const { quote: restoredQuote, body } = splitQuotedMessage(text);
-    if (restoredQuote) {
-      quoteRef.current = restoredQuote;
-      setQuote(restoredQuote);
-    }
-    return body;
   }
 
   function quoteSelection(text: string) {
@@ -2308,18 +2294,12 @@ export default function Home() {
     rejectedEditRef.current = rejectedEdit;
   }, [rejectedEdit]);
 
-  useEffect(() => {
-    // 上限の案内からログインして戻ってきたら、送れなかった本文を入力欄へ戻す。
-    const pending = takePendingDraft("chat");
-    if (!pending) return;
-    // 戻した本文は、送るか消すまで次にページを離れるときも預け続ける。
-    guestLimitHitRef.current = true;
-    // 引用を付けた本文なら、引用は入力欄の上へ戻す。
-    queueMicrotask(() => {
-      if (inputRef.current?.value) return;
-      composerText.set(restoreComposerText(pending));
-    });
-  }, [composerText]);
+  usePendingDraftRestore({
+    composerText,
+    inputRef,
+    guestLimitHitRef,
+    restoreComposerText,
+  });
 
   useEffect(() => {
     // 初回表示時は会話本文を読み込まず、サイドバーのセッション一覧だけ取得する。
@@ -2931,17 +2911,17 @@ export default function Home() {
           <BillingReturnNotice />
           {upgradeLimit && (
             <UpgradePrompt kind={upgradeLimit} onClose={() => setUpgradeLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
-              onBeforeUpgrade={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")} />
+              onBeforeUpgrade={() => saveDraftBeforeLeaving(rejectedEdit?.text)} />
           )}
           {storageLimit && (
             <StorageLimitPrompt limit={storageLimit} onClose={() => setStorageLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
-              onBeforeSignIn={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")}
-              onBeforeUpgrade={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")} />
+              onBeforeSignIn={() => saveDraftBeforeLeaving(rejectedEdit?.text)}
+              onBeforeUpgrade={() => saveDraftBeforeLeaving(rejectedEdit?.text)} />
           )}
           {guestLimit && (
             <GuestLimitPrompt kind={guestLimit} onClose={() => setGuestLimit(null)} attachmentsLost={files.length > 0 || attachedPages.length > 0}
               // 入力欄が空で、断られた書き直しがあるときは、その文を預ける（ログイン後に入力欄へ戻る）。
-              onBeforeSignIn={() => savePendingDraft("chat", withComposerQuote(inputRef.current?.value ?? composerText.get()) || rejectedEdit?.text || "")} />
+              onBeforeSignIn={() => saveDraftBeforeLeaving(rejectedEdit?.text)} />
           )}
           {(uploadError || sendError) && (
             <div
