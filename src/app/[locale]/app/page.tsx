@@ -31,7 +31,6 @@ import { ProjectHub } from "@/components/project-hub";
 import { ProjectsOverview } from "@/components/projects-overview";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { TopbarPageTitle } from "@/components/topbar-page-title";
-import { ChatMessage } from "@/components/chat-message";
 import { ComposerFileCard, UploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
@@ -39,7 +38,7 @@ import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { serviceWorkerUrl } from "@/lib/hosts";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
-import { TurnBusyContext, type TurnActions } from "@/components/turn-actions";
+import type { TurnActions } from "@/components/turn-actions";
 import { AccountAppIconSync, AccountLocaleSync } from "@/components/account-button";
 import { preloadEmojiPicker } from "@/components/emoji-picker";
 import { CreatePageDialog } from "@/components/create-page-dialog";
@@ -100,7 +99,7 @@ import {
 } from "@/lib/persistent-cache";
 import { applyActivityEvent } from "@/lib/chat-activity";
 import { appendLiveReply, createChatStreamStore, liveReplyHasOutput, liveReplyOf, withLiveReply } from "@/lib/chat-stream-store";
-import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
+import type { ChatStreamContextValue } from "@/components/chat-stream-context";
 import { ComposerDraft, ComposerTextarea } from "@/components/composer-input";
 import { createComposerTextStore } from "@/lib/composer-text-store";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
@@ -148,6 +147,7 @@ import { useModelSelection } from "@/lib/workspace-page/use-model-selection";
 import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcomes";
 import { useRevealQueue } from "@/lib/workspace-page/use-reveal-queue";
 import { useWorkspaceEvents } from "@/lib/workspace-page/use-workspace-events";
+import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 
@@ -3336,41 +3336,19 @@ export default function Home() {
                     <span id="chat-heading-text">{activeTitle}</span>
                   </h1>
                 </header>
-                <TurnBusyContext.Provider value={isActiveSessionBusy}>
-                <ChatStreamContext.Provider value={chatStream}>
-                <div className="space-y-9">
-                  {messages.map((message, index) => {
-                    const isWaitingAssistant =
-                      message.role === "ASSISTANT" &&
-                      !message.content &&
-                      !message.generatedImages?.length &&
-                      index === messages.length - 1;
-                    // 画像を作った発言は書き直させない（書き直すと、文章の回答として作り直されるため）。
-                    const reply = messages[index + 1];
-                    const canEdit = message.role === "USER"
-                      && !(reply?.role === "ASSISTANT" && (!!reply.generatedImages?.length || !!reply.isGeneratingImage || !!reply.isImageTurn));
-
-                    return (
-                      <ChatMessage
-                        key={message.renderKey ?? message.id}
-                        message={message}
-                        isStreaming={isActiveSessionStreaming && isWaitingAssistant}
-                        thinkingSeconds={0}
-                        thinkingStartedAt={isActiveSessionStreaming && isWaitingAssistant ? activeStreamStartedAt : undefined}
-                        live={message.id === liveReplyId}
-                        isGenerating={isActiveSessionStreaming && index === messages.length - 1}
-                        sessionId={activeSessionId}
-                        conversationTitle={activeTitle}
-                        actions={turnActions}
-                        canEdit={canEdit}
-                        editDraft={rejectedEdit?.messageId === message.id ? rejectedEdit.text : undefined}
-                        characterState={index === messages.length - 1 && message.role === "ASSISTANT" ? activeReplyCharacterState : undefined}
-                      />
-                    );
-                  })}
-                </div>
-                </ChatStreamContext.Provider>
-                </TurnBusyContext.Provider>
+                <WorkspaceMessageList
+                  messages={messages}
+                  isActiveSessionStreaming={isActiveSessionStreaming}
+                  activeStreamStartedAt={activeStreamStartedAt ?? undefined}
+                  liveReplyId={liveReplyId}
+                  activeSessionId={activeSessionId}
+                  activeTitle={activeTitle}
+                  turnActions={turnActions}
+                  rejectedEdit={rejectedEdit}
+                  activeReplyCharacterState={activeReplyCharacterState}
+                  isActiveSessionBusy={isActiveSessionBusy}
+                  chatStream={chatStream}
+                />
               </>
             )}
           </div>
