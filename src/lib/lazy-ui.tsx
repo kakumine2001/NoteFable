@@ -291,9 +291,9 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
     const componentProps = rest as P;
     const isClient = typeof window !== "undefined";
     const cachedNow = isClient ? readCached() : null;
-    const [initialCached] = useState(() => Boolean(cachedNow));
+    const [initialCached] = useState(Boolean(cachedNow));
     const [phase, setPhase] = useState<Phase<P>>(
-      () => (cachedNow ? { kind: "ready", Component: cachedNow } : { kind: "waiting", attempt: 0 }),
+      cachedNow ? { kind: "ready", Component: cachedNow } : { kind: "waiting", attempt: 0 },
     );
 
     const readyComponent = isClient

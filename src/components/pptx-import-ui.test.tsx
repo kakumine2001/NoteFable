@@ -35,6 +35,7 @@ vi.mock("@/lib/slides/pptx-import", async (original) => {
 import { NewPageButton } from "./new-page-button";
 import { NotePageMenu } from "./note-page-menu";
 import { PptxImportHost } from "./pptx-import-dialog";
+import { preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { cancelPptxImport, clearPptxImportError, closePptxImport, getPptxImport, openPptxImport, pptxImportBack, resetPptxImport, startPptxImport } from "@/lib/pptx-import-jobs";
 import { StorageLimitError } from "@/lib/usage-plans";
 import type { NoteGroupSummary, NotePageSummary } from "@/types/notes";
@@ -71,13 +72,17 @@ function renderDialog(embedded = false, groups: NoteGroupSummary[] = []) {
   if (!host) return null;
   hooks.states = [];
   hooks.effects = [];
-  return (host.type as (props: unknown) => ReactNode)(host.props);
+  const lazy = (host.type as (props: unknown) => AnyElement | null)(host.props);
+  if (!lazy) return null;
+  hooks.states = [];
+  hooks.effects = [];
+  return (lazy.type as (props: unknown) => ReactNode)(lazy.props);
 }
 
 const SLIDE_PAGE = { id: "cslide01", kind: "slides", title: "Deck", icon: null, version: 1, groupId: null } as NotePageSummary;
 const NOTE_PAGE = { id: "cnote01", kind: "note", title: "Doc", icon: null, version: 1, groupId: null } as NotePageSummary;
 
-beforeEach(() => {
+beforeEach(async () => {
   hooks.states = [];
   hooks.effects = [];
   bridge.canOpen = false;
@@ -86,6 +91,7 @@ beforeEach(() => {
   bridge.posted = [];
   importerMock.run.mockReset();
   vi.stubGlobal("window", { dispatchEvent: vi.fn() });
+  await preloadAiCreationDialogs();
   resetPptxImport();
 });
 

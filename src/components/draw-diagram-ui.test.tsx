@@ -36,6 +36,7 @@ vi.mock("@/lib/clipboard", () => ({ writeClipboardText: vi.fn(async () => true) 
 
 import { AnswerActions } from "./answer-actions";
 import { DrawDiagramHost } from "./draw-diagram-dialog";
+import { preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { NotePageMenu } from "./note-page-menu";
 import type { TurnActions } from "./turn-actions";
 import { writeClipboardText } from "@/lib/clipboard";
@@ -79,7 +80,7 @@ const dispatchEvent = vi.fn();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
-beforeEach(() => {
+beforeEach(async () => {
   hooks.states = [];
   hooks.setters = [];
   bridge.canOpen = false;
@@ -89,6 +90,7 @@ beforeEach(() => {
   dispatchEvent.mockClear();
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("window", { dispatchEvent });
+  await preloadAiCreationDialogs();
   resetDiagramJobs();
 });
 afterEach(() => {
@@ -117,9 +119,12 @@ function noteMenu(page: NotePageSummary, onDrawDiagram?: () => void) {
 function dialog(embedded = false) {
   const host = DrawDiagramHost({ embedded }) as AnyElement | null;
   if (!host) return null;
+  hooks.states = [];
+  const lazy = (host.type as (props: unknown) => AnyElement | null)(host.props);
+  if (!lazy) return null;
   // copied, copyFailed, limitClosed
   hooks.states = [false, false, false];
-  return (host.type as (props: unknown) => ReactNode)(host.props);
+  return (lazy.type as (props: unknown) => ReactNode)(lazy.props);
 }
 
 describe("Draw as diagram in the answer menu", () => {

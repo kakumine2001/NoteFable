@@ -83,7 +83,13 @@ let scopeRequest = 0;
 let shown: ShownState | null = null;
 let view: AiGenerateView | null = null;
 let generation = 0;
+// ダイアログ本体のチャンク読み込み中・読み込み失敗中は、ネイティブの「戻る」で下書きの段階を戻さずそのまま閉じる。
+let loadingUi = false;
 const listeners = new Set<() => void>();
+
+export function setAiGenerateLoadingUi(active: boolean) {
+  loadingUi = active;
+}
 
 function emit() {
   if (!shown) {
@@ -279,6 +285,7 @@ export function setAiGeneratePicker(open: boolean) {
 
 export function aiGenerateBack(): boolean {
   if (!shown) return false;
+  if (loadingUi) return closeAiGenerate();
   if (shown.picker) {
     setAiGeneratePicker(false);
     return true;
@@ -547,5 +554,6 @@ export function resetAiGenerate() {
   sessions.clear();
   scope = null;
   shown = null;
+  loadingUi = false;
   emit();
 }

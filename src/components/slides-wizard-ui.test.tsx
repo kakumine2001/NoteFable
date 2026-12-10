@@ -36,6 +36,8 @@ vi.mock("@/lib/account-store", () => ({ useAccount: () => ({ account: accountSta
 import { NewPageButton } from "./new-page-button";
 import { NotePageMenu } from "./note-page-menu";
 import { SlidesWizardHost } from "./slides-wizard";
+import { preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
+import { preloadSlideImageJobs } from "@/lib/slides-image-jobs-client";
 import {
   getSlidesWizard, openSlidesWizard, requestSlides, resetSlidesWizard, setSlidesPicker, updateSlidesDraft,
 } from "@/lib/slides-wizard-jobs";
@@ -96,7 +98,7 @@ const dispatchEvent = vi.fn();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const sent = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => ({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> }));
 
-beforeEach(() => {
+beforeEach(async () => {
   hooks.states = [];
   hooks.effects = [];
   bridge.canOpen = false;
@@ -111,6 +113,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("localStorage", new MemoryStorage());
   vi.stubGlobal("window", { dispatchEvent });
+  await Promise.all([preloadAiCreationDialogs(), preloadSlideImageJobs()]);
   resetSlidesWizard();
 });
 afterEach(() => {
@@ -121,9 +124,13 @@ afterEach(() => {
 function dialog(embedded = false, states: unknown[] = []) {
   const host = SlidesWizardHost({ embedded }) as AnyElement | null;
   if (!host) return null;
+  hooks.states = [];
+  hooks.effects = [];
+  const lazy = (host.type as (props: unknown) => AnyElement | null)(host.props);
+  if (!lazy) return null;
   hooks.states = states;
   hooks.effects = [];
-  return (host.type as (props: unknown) => ReactNode)(host.props);
+  return (lazy.type as (props: unknown) => ReactNode)(lazy.props);
 }
 async function open(entry: Parameters<typeof openSlidesWizard>[0]["entry"] = { type: "new" }) {
   openSlidesWizard({ entry, model: "luna" });
