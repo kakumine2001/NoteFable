@@ -134,7 +134,12 @@ import { useModelSelection } from "@/lib/workspace-page/use-model-selection";
 import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcomes";
 import { useRevealQueue } from "@/lib/workspace-page/use-reveal-queue";
 import { useWorkspaceEvents } from "@/lib/workspace-page/use-workspace-events";
-import { useChatProjects, useChatProjectsEffects } from "@/lib/workspace-page/use-chat-projects";
+import {
+  useChatProjects,
+  useChatProjectsCachePersist,
+  useChatProjectsInitialLoad,
+  useChatProjectsSyncListener,
+} from "@/lib/workspace-page/use-chat-projects";
 import { useChatScrollEffects, useChatScrollState } from "@/lib/workspace-page/use-chat-scroll";
 import { useChatAttachments, useChatAttachmentsState, useFileDragState } from "@/lib/workspace-page/use-chat-attachments";
 import { useLimitPrompts, usePendingDraftRestore } from "@/lib/workspace-page/use-limit-prompts";
@@ -718,6 +723,7 @@ export default function Home() {
   const activeHubProject = projectSurface?.kind === "hub"
     ? (chatProjects.find((project) => project.id === projectSurface.projectId) as ChatProjectSummary | undefined) ?? null
     : null;
+  useChatProjectsInitialLoad(loadChatProjects);
   // 端末に残した会話一覧・プロジェクト一覧（persistent-cache.ts）を、サーバーの応答より先に出す。サーバーの応答が先なら使わない。
   useEffect(() => {
     let cancelled = false;
@@ -744,11 +750,10 @@ export default function Home() {
     const timer = setTimeout(() => { void writeCached(SESSIONS_CACHE_KEY, sessions, token); }, 300);
     return () => clearTimeout(timer);
   }, [sessions, sessionsLoaded]);
-  useChatProjectsEffects({
+  useChatProjectsCachePersist({
     chatProjects,
     chatProjectsLoaded,
     chatProjectsCacheTokenRef,
-    refreshChatProjects,
   });
   // 端末に残したものが別のアカウントのものだった（GET /api/account）・別のタブで識別子が変わった：まだサーバーで確かめていない表示を外す。
   useEffect(() => subscribePersistentCacheWipe(() => {
@@ -771,6 +776,7 @@ export default function Home() {
   // chatProjects* の ref / setter は useChatProjects 内の useRef / useState で固定のため依存配列に含めない。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
+  useChatProjectsSyncListener(refreshChatProjects);
   // 現在表示しているセッション ID。未保存の新規チャットでは null になる。
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   // 画面中央に表示する会話メッセージ。送信直後の楽観表示もここに入る。

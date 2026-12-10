@@ -95,13 +95,6 @@ export function useChatProjects({
     if (chatProjectsInflightRef.current) return ensureChatProjectsLoaded();
     return null;
   }
-  useEffect(() => {
-    const controller = new AbortController();
-    // initial: true の初回取得では同期的な setState は走らない（非同期応答の反映のみ）。
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadChatProjects({ signal: controller.signal, initial: true });
-    return () => controller.abort();
-  }, [loadChatProjects]);
   // 一覧の件数だけを取り直す（ノートをゴミ箱へ入れた・戻した・移動したあと用）。最新リクエストのみ反映し、既に読み込み済みなら失敗しても今の表示は変えない。
   const refreshChatProjects = useCallback(() => {
     void loadChatProjects({ background: true });
@@ -235,16 +228,24 @@ export function useChatProjects({
   };
 }
 
-export function useChatProjectsEffects({
+export function useChatProjectsInitialLoad(
+  loadChatProjects: (options?: { background?: boolean; signal?: AbortSignal; initial?: boolean }) => Promise<ChatProjectSummary[] | null>,
+) {
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadChatProjects({ signal: controller.signal, initial: true });
+    return () => controller.abort();
+  }, [loadChatProjects]);
+}
+
+export function useChatProjectsCachePersist({
   chatProjects,
   chatProjectsLoaded,
   chatProjectsCacheTokenRef,
-  refreshChatProjects,
 }: {
   chatProjects: ChatProjectSummary[];
   chatProjectsLoaded: boolean;
   chatProjectsCacheTokenRef: RefObject<CacheToken | null>;
-  refreshChatProjects: () => void;
 }) {
   useEffect(() => {
     const token = chatProjectsCacheTokenRef.current;
@@ -254,6 +255,9 @@ export function useChatProjectsEffects({
   // chatProjectsCacheTokenRef は呼び出し元の useRef で固定のため依存配列に含めない。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatProjects, chatProjectsLoaded]);
+}
+
+export function useChatProjectsSyncListener(refreshChatProjects: () => void) {
   useEffect(() => {
     // ワークスペース側でページ移動・作成・複製などが行われたとき、プロジェクト一覧のページ数・知識数をすぐ揃える。
     function onProjectsChanged(event: Event) {
