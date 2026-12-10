@@ -251,6 +251,8 @@ export function useNotePages(
   const reorderBusy=useRef(false);
   const [pages, setPages] = useState<NotePageSummary[]>([]);
   const pagesRef = useRef<NotePageSummary[]>([]);
+  // 同じ描画サイクル内にローカル編集で setPages を積んだページ ID。コミット前の連続タイトル編集を取りこぼさないための目印。
+  const localSummaryPending = useRef(new Set<string>());
   const listIdentityRev = useRef<number | null>(null);
   const listCacheEpoch = useRef<number | null>(null);
   // 端末に残した一覧（persistent-cache.ts）を出している（サーバーから読むまで）。表示だけに使い、処理の判断は loaded で行う。
@@ -262,6 +264,7 @@ export function useNotePages(
   const diskPages = useRef(new Set<string>());
   useEffect(() => {
     pagesRef.current = pages;
+    localSummaryPending.current.clear();
     if (
       !embedded &&
       loaded.current &&
@@ -291,7 +294,13 @@ export function useNotePages(
   const [actionError, setActionError] = useState("");
   // ゴミ箱へ移す操作の失敗。確認の小窓の中に出す（一覧の読み込み失敗とは分け、「再試行」で一覧を読み直させない）。
   const [trashError, setTrashError] = useState("");
-  const [backupError, setBackupError] = useState("");
+  const [backupError, setBackupErrorState] = useState("");
+  const backupErrorRef = useRef("");
+  const setBackupError = useCallback((next: string) => {
+    if (backupErrorRef.current === next) return;
+    backupErrorRef.current = next;
+    setBackupErrorState(next);
+  }, []);
   const [editorEpoch, setEditorEpoch] = useState(0);
   const queues = useRef(new Map<string, NoteSaveQueue>());
   // ホバー・フォーカスで先読みしたページ本体（副作用を出さないよう、開くまで NoteSaveQueue は作らない）。
@@ -457,6 +466,22 @@ export function useNotePages(
   // local: 編集中の内容（queue.page は開いた時点の古い行）から作った 1 件。お気に入り・表示設定は一覧の値を残す。
   // since: 保存を始めた時点の番号。その後にこの画面で設定を変えていたら一覧の値を残し、変えていなければサーバーの値（別のタブ・アプリでの変更）を使う。
   const upsertSummary = useCallback((page: NotePageSummary, { local = false, since }: { local?: boolean; since?: number } = {}) => {
+    // 本文だけの編集・保存開始では一覧の項目（題名・アイコン・カバー・版・更新日時）は変わらない。
+    // コミット済みの最新一覧と完全に一致するなら setPages 自体を呼ばず、React の初回ベイルアウト描画も起こさない。
+    if (local && !localSummaryPending.current.has(page.id)) {
+      const existing = pagesRef.current.find((entry) => entry.id === page.id);
+      if (existing) {
+        if (page.version < existing.version) return;
+        const nextCover = page.cover !== undefined ? page.cover : existing.cover;
+        const nextCoverPosition = page.cover !== undefined ? (page.coverPosition ?? null) : existing.coverPosition;
+        if (
+          existing.title === page.title && existing.icon === page.icon
+          && existing.cover === nextCover && existing.coverPosition === nextCoverPosition
+          && existing.version === page.version && existing.updatedAt === page.updatedAt
+        ) return;
+      }
+      localSummaryPending.current.add(page.id);
+    }
     // 保存のたびに行が動かないよう、作成順を保つ。
     setPages((current) => {
       const existing = current.find((entry) => entry.id === page.id);
@@ -562,7 +587,7 @@ export function useNotePages(
     touchQueue(page.id, queue);
     queue.schedule();
     return queue;
-  }, [touchQueue, upsertSummary]);
+  }, [touchQueue, upsertSummary, setBackupError]);
 
   const syncPageUrl = useCallback((id: string, historyMode: "push" | "replace" | "none") => {
     if (historyMode === "none") return;
