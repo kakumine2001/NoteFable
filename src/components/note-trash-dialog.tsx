@@ -17,6 +17,7 @@ import { useT } from "@/components/i18n-provider";
 import { createTranslator, msg, type Translate } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -29,7 +30,12 @@ export function trashTimeLabel(item: Pick<NoteTrashItem, "deletedAt" | "purgeAt"
 }
 
 async function trashRequest(url: string, method = "GET") {
-  const response = await fetch(url, { method, cache: "no-store" });
+  let response: Response;
+  try {
+    response = await fetch(url, { method, cache: "no-store" });
+  } finally {
+    if (method.toUpperCase() !== "GET") markWorkspacePageListMutated();
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof data.error === "string" && data.error ? data.error : msg("Trash request failed. Please try again."));
   return data;

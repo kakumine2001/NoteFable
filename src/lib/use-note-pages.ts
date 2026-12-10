@@ -29,6 +29,7 @@ import {
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { getIdentityRevision, hasEstablishedIdentity, identityFetch, markIdentityEstablished, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { cacheToken, evictCached, isCachedRow, PAGES_CACHE_KEY, pageCacheKey, persistentCacheReadable, readCached, subscribePersistentCacheWipe, writeCached, type CacheToken } from "@/lib/persistent-cache";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { Locale } from "@/lib/i18n/locale";
 import type { NoteContent, NotePage, NotePageSettings, NotePageSummary } from "@/types/notes";
 import { fmt, msg } from "@/lib/i18n/translate";
@@ -112,10 +113,15 @@ async function readPageResponse(response: Response) {
 }
 
 async function pageRequest(url: string, method = "GET", body?: unknown, headers?: Readonly<Record<string, string>>) {
-  const response = await fetch(url, {
-    method, cache: "no-store",
-    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method, cache: "no-store",
+      ...(body === undefined ? {} : { headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }),
+    });
+  } finally {
+    if (method.toUpperCase() !== "GET") markWorkspacePageListMutated();
+  }
   const data = await response.json();
   if (!response.ok) throw new NoteSaveError(data.error || msg("Page request failed. Your draft has been kept."), response.status, data.page);
   return data;

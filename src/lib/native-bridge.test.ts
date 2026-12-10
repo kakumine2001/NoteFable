@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { NotePage } from "@/types/notes";
 import { createEmbedApi, installEmbedApi, pageMeta, parseAppIcon, parsePageSettings, parseUpdatedPage, postToNative, readNativeAppIcon, readNativeLanguage, readNativeTheme, toEmbedSaveState, type NativeMessage } from "./native-bridge";
+import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
 
 describe("readNativeAppIcon", () => {
   const postMessage = () => {};
@@ -508,5 +509,69 @@ describe("native third-party AI consent bridge", () => {
     expect(isThirdPartyAiApiPath("/api/sessions/abc123/page")).toBe(true);
     expect(isThirdPartyAiApiPath("/api/pages")).toBe(false);
     expect(isThirdPartyAiApiPath("/api/search")).toBe(false);
+  });
+
+  it("detaches in-flight workspace page list reads on native bridge mutation and navigation hooks", async () => {
+    const samplePage = {
+      id: "p1",
+      kind: "note" as const,
+      title: "Updated",
+      icon: null,
+      cover: null,
+      coverPosition: null,
+      blocks: [],
+      version: 2,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      createdAt: "2026-12-01T00:00:00.000Z",
+    };
+    const api = createEmbedApi({
+      flush: async () => true,
+      openHistory: () => {},
+      pageUpdated: () => {},
+      pageSettings: () => {},
+      pageTrashed: () => {},
+      refreshBacklinks: () => {},
+      openPage: () => {},
+      close: () => {},
+      slidesWizard: () => true,
+      aiGenerate: () => true,
+      pptxImport: () => true,
+      post: () => {},
+    });
+    const triggers: [string, () => void][] = [
+      ["pageUpdated", () => { expect(api.pageUpdated(samplePage)).toBe(true); }],
+      ["pageSettings", () => { expect(api.pageSettings({ id: "p1", favoritedAt: "2026-12-01T00:00:00.000Z" })).toBe(true); }],
+      ["pageTrashed", () => { expect(api.pageTrashed(["p1"])).toBe(true); }],
+      ["refreshBacklinks", () => { expect(api.refreshBacklinks()).toBe(true); }],
+      ["openPage", () => { expect(api.openPage("p2")).toBe(true); }],
+      ["close", () => { expect(api.close()).toBe(true); }],
+      ["slidesWizard open", () => { expect(api.slidesWizard({ action: "open", source: { type: "new" } })).toBe(true); }],
+      ["aiGenerate open", () => { expect(api.aiGenerate({ action: "open", kind: "note" })).toBe(true); }],
+      ["pptxImport open", () => { expect(api.pptxImport({ action: "open" })).toBe(true); }],
+    ];
+
+    try {
+      for (const [label, trigger] of triggers) {
+        resetWorkspacePageListForTests();
+        const resolvers: ((res: Response) => void)[] = [];
+        vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { resolvers.push(resolve); })));
+
+        const preCall = fetchWorkspacePageList();
+        expect(resolvers).toHaveLength(1);
+        trigger();
+        const postCall = fetchWorkspacePageList();
+        expect(resolvers, `${label} must detach in-flight coalescing`).toHaveLength(2);
+
+        const before = [{ id: "p1", kind: "note", title: "Before", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }];
+        const after = [{ id: "p1", kind: "note", title: "After", icon: null, version: 2, updatedAt: "2026-12-01T00:01:00.000Z" }];
+        resolvers[0](Response.json({ pages: before }));
+        resolvers[1](Response.json({ pages: after }));
+        await expect(preCall).resolves.toEqual({ status: "ok", pages: before });
+        await expect(postCall).resolves.toEqual({ status: "ok", pages: after });
+      }
+    } finally {
+      resetWorkspacePageListForTests();
+      vi.unstubAllGlobals();
+    }
   });
 });

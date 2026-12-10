@@ -115,9 +115,10 @@ export function ChatProjectSettings({ project, onClose, onSaved }: {
       },
     );
     void Promise.all([detailRequest, pagesRequest]).then(([{ response: detailResponse, data: detailData }, pagesOutcome]) => {
-      if (controller.signal.aborted || pagesOutcome.status === "stale") return;
+      if (controller.signal.aborted) return;
       if (!detailResponse.ok || !detailData.project) throw new Error(errorOf(detailData, msg("Could not load the project settings.")));
       if (pagesOutcome.status === "error") throw new Error(workspacePageListErrorMessage(pagesOutcome.error, msg("Could not load your pages.")));
+      if (pagesOutcome.status !== "ok") throw new Error(msg("Could not load your pages."));
       const initial = detailData.project as ChatProjectDetail;
       const rawPages = pagesOutcome.pages;
       setCachedProjectDetail(initial, epoch);

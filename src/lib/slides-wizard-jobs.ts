@@ -10,6 +10,7 @@ import {
   isAnySlideImageJobWorking, isSlideImageJobWorking, parseSlideImageTasks, resetSlideImageJobs, startSlideImageJob, subscribeSlideImageJobs,
 } from "@/lib/slides-image-jobs";
 import { usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { NotePageSummary } from "@/types/notes";
 
 // 「AI でスライドを作る」の窓の状態と要求（docs/architecture/slides.md の「AI 生成幻灯片」）。
@@ -297,11 +298,16 @@ export async function requestSlides(stage: SlidesStage, { flush, fresh = false }
   persist(key, session);
 
   try {
-    const response = await fetch(`/api/pages/slides/${stage}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, clientRequestId }),
-    });
+    let response: Response;
+    try {
+      response = await fetch(`/api/pages/slides/${stage}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, clientRequestId }),
+      });
+    } finally {
+      if (stage === "deck") markWorkspacePageListMutated();
+    }
     const data: unknown = await response.json().catch(() => null);
     if (!live()) return;
     const result = data && typeof data === "object" ? data as Record<string, unknown> : {};

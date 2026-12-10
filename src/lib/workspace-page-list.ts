@@ -1,4 +1,4 @@
-import { getDialogCacheEpoch } from "@/lib/dialog-cache";
+import { getDialogCacheEpoch, PROJECTS_CHANGED_EVENT } from "@/lib/dialog-cache";
 import { NATIVE_CACHE_SCOPE_EVENT, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { getIdentityRevision, subscribeCrossTabIdentityChange } from "@/lib/web-identity";
@@ -10,7 +10,8 @@ import type { NotePageSummary } from "@/types/notes";
 // - 取得中に識別子が変わったら（dialog-cache の世代、別タブの識別子変更、永続キャッシュの消去、アプリの cacheScope 変更）、
 //   進行中の取得を破棄し、前の識別子の応答を呼び出し側へ絶対に渡さない。待っていた呼び出しは今の識別子で取り直す
 //   （呼び出しごとに 2 回まで。それでも識別子が変わり続けたときだけ { status: "stale" } を返す）。
-// - ページ作成・更新・ゴミ箱移動イベントの後に始まった読み直しは、変更前に出た通信へ相乗りせず新しく取り直す。
+// - このクライアント自身のページ・プロジェクト変更（イベント通知および markWorkspacePageListMutated）の後に始まった読み直しは、
+//   変更前に出た通信へ相乗りせず新しく取り直す。
 
 const PAGE_LIST_URL = "/api/pages";
 
@@ -100,7 +101,9 @@ function detachWindowListeners() {
     boundWindow.removeEventListener(NATIVE_CACHE_SCOPE_EVENT, onIdentityInvalidated);
     boundWindow.removeEventListener("notefable:page-created", onPageMutated);
     boundWindow.removeEventListener("notefable:page-updated", onPageMutated);
+    boundWindow.removeEventListener("notefable:page-meta", onPageMutated);
     boundWindow.removeEventListener(PAGES_TRASHED_EVENT, onPageMutated);
+    boundWindow.removeEventListener(PROJECTS_CHANGED_EVENT, onPageMutated);
   }
   boundWindow = null;
 }
@@ -119,7 +122,9 @@ function bindIdentitySources() {
     window.addEventListener(NATIVE_CACHE_SCOPE_EVENT, onIdentityInvalidated);
     window.addEventListener("notefable:page-created", onPageMutated);
     window.addEventListener("notefable:page-updated", onPageMutated);
+    window.addEventListener("notefable:page-meta", onPageMutated);
     window.addEventListener(PAGES_TRASHED_EVENT, onPageMutated);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, onPageMutated);
   }
 }
 
@@ -148,6 +153,12 @@ function syncIdentity() {
 // 識別子が変わったときに進行中のページ一覧取得を破棄する（preview-cache 側の世代更新など、dialog-cache 以外の経路向け）。
 export function invalidateWorkspacePageList() {
   onIdentityInvalidated();
+}
+
+// このクライアント自身のページ・プロジェクト変更（成功・失敗を問わず応答が確定した時点）で呼ぶ。
+// 変更前に始まった進行中の取得はそのまま元の呼び出し側へ返しつつ、以降の呼び出しは新しく取り直させる。
+export function markWorkspacePageListMutated() {
+  onPageMutated();
 }
 
 async function executeFetch(startedEpoch: number, signal: AbortSignal): Promise<JobOutcome> {
