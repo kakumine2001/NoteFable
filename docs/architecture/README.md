@@ -95,7 +95,8 @@ flowchart LR
 | `src/lib/note-io.ts` | 笔记的 Markdown 导出格式、导入的个数 / 大小 / 扩展名上限与标题提取（[notes-flow.md](notes-flow.md#markdown-导出与导入)） |
 | `src/lib/session-messages.ts` | 读取一个会话当前显示的消息（附件、附加页面、提案）的函数，`GET /api/sessions/:id/messages` 使用 |
 | `src/components/split-note-pane.tsx`、`src/lib/split-view.ts` | 桌面端聊天右侧的页面面板，以及分屏开关、所开页面和比例的本机保存（[chat-flow.md](chat-flow.md#聊天与页面分屏)） |
-| `src/lib/theme.ts`、`src/lib/theme-init.ts`、`src/components/theme-settings.tsx`、`src/app/globals.css` 的 `:root[data-theme="dark"]` | 外观（跟随系统 / 浅色 / 深色）：本机偏好、首次绘制前写 `data-theme` 的内联脚本、设置里的“外观”一行和深色色板（访客从侧栏底部设置齿轮进入） |
+| `src/app/base.css`、`src/app/globals.css`、`src/app/motion.css` | 路由级全局样式拆分：`base.css`（含唯一 `@import "tailwindcss"`、颜色变量、基础元素规则，以及从 `globals.css` / `motion.css` 按原序原样复制的介绍页、法律页、Not Found 与错误页所需规则）由根布局与 `global-error.tsx` 加载；工作区样式 `globals.css`（首行 `@reference "./base.css";` 以保持 Tailwind / LightningCSS 降级处理）与 `motion.css` 仅由 `/app`、`/note-embed` 和 `/s/[token]` 布局按序加载，工作区原有级联顺序不变。修改已被复制到 `base.css` 的规则时须在两处同步更新（`src/app/css-route-split.test.ts` 会校验字节一致与相对顺序，漏改会直接失败）；介绍页、法律页或错误页新用到的类名须把对应规则按原序复制到 `base.css` |
+| `src/lib/theme.ts`、`src/lib/theme-init.ts`、`src/components/theme-settings.tsx`、`src/app/globals.css`（及复制到 `src/app/base.css`）的 `:root[data-theme="dark"]` | 外观（跟随系统 / 浅色 / 深色）：本机偏好、首次绘制前写 `data-theme` 的内联脚本、设置里的“外观”一行和深色色板（访客从侧栏底部设置齿轮进入） |
 | `src/lib/page-ai/*`、`src/app/api/proposals/*` | AI 操控底座：各页面类型的适配器、工具定义、提案的保存 / 应用 / 放弃 / 撤销与接口 |
 | `src/lib/note-tree.ts`、`src/lib/note-tree-server.ts`、`src/lib/note-trash.ts`、`src/lib/note-revisions.ts` | 子页面树与元数据、Trash 保留期与惰性清理、编辑历史快照与裁剪 |
 | `src/components/note-trash-dialog.tsx`、`src/components/note-history-dialog.tsx`、`src/components/page-assistant.tsx`、`src/components/page-proposal.tsx` | Trash 对话框、编辑历史/恢复对话框、页面里的 AI 面板与通用提案卡片 |
