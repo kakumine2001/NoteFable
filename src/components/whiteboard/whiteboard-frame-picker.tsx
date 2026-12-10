@@ -20,6 +20,7 @@ import {
 } from "@/lib/whiteboard/preview-cache";
 import { renderWhiteboardSnapshot } from "@/lib/whiteboard/render-frame";
 import { uploadImageBlob } from "@/lib/whiteboard/upload";
+import { fetchWorkspacePageList, invalidateWorkspacePageList, workspacePageListErrorMessage } from "@/lib/workspace-page-list";
 
 // 2 段階ピッカー（白板を選ぶ → 全体または枠を選ぶ）。
 // ノート埋め込み（mode="embed"）と、スライドへの静止画スナップショット挿入（mode="snapshot"）で共用する。
@@ -176,21 +177,23 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
   // スマホの戻るキーでピッカーだけを閉じる（アップロード中は閉じない）。
   useBackToClose(true, () => (capturingKey ? false : onClose()));
 
+  const prevGenerationRef = useRef(generation);
+
   // 最新の一覧を取得する（/note-embed や新しく作った白板も確実に並ぶ）。すでに一覧を出していても裏で必ず読み直す。
   useEffect(() => {
+    if (prevGenerationRef.current !== generation) {
+      prevGenerationRef.current = generation;
+      invalidateWorkspacePageList();
+    }
     let cancelled = false;
     const epoch = getDialogCacheEpoch();
     // 取得中に識別子が変わったら、その応答は使わない（世代が変わるのでこの effect が読み直す）。
     const stale = () => cancelled || getWhiteboardPreviewGeneration() !== generation;
-    fetch("/api/pages", { cache: "no-store" })
-      .then(async (response) => {
-        const data = await response.json().catch(() => null) as { pages?: WhiteboardPickerPage[]; error?: string } | null;
-        if (!response.ok) throw new Error(data?.error || t("Could not load whiteboards."));
-        if (stale()) return;
-        if (Array.isArray(data?.pages)) {
-          setCachedWorkspacePages(data.pages as Parameters<typeof setCachedWorkspacePages>[0], epoch);
-        }
-        const next = filterWhiteboards(data?.pages ?? []);
+    void fetchWorkspacePageList()
+      .then((result) => {
+        if (stale() || result.status !== "ok") return;
+        setCachedWorkspacePages(result.pages, epoch);
+        const next = filterWhiteboards(result.pages);
         setBoardsState({ generation, list: next });
         setListError("");
         // 既存の埋め込み元がすでにゴミ箱・削除済みなら、一覧画面へ戻す。
@@ -199,7 +202,7 @@ export default function WhiteboardFramePicker(props: WhiteboardFramePickerProps)
       .catch((caught) => {
         if (stale()) return;
         setBoardsState((current) => (current.generation === generation && current.list ? current : { generation, list: [] }));
-        setListError(caught instanceof Error ? caught.message : t("Could not load whiteboards."));
+        setListError(workspacePageListErrorMessage(caught, () => t("Could not load whiteboards.")));
       });
     return () => { cancelled = true; };
     // マウント時と識別子が変わった時だけ一覧を読む（親の pages は初期値として使う）。
