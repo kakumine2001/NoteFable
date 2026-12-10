@@ -1,15 +1,6 @@
 /* アプリ全体の動き。切り替えの滑らかさ・つかんで動かす操作・押したときの手応えを、ここでそろえる。
    「視覚効果を減らす」設定のときは、最後のブロックで動きをすべて止める。 */
 
-:root {
-  /* 速く出て、ゆっくり落ち着く。ほとんどの動きはこれ。 */
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  /* 少し行き過ぎて止まる、ばねのような動き。指を離して元に戻るときに使う。 */
-  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
-  --dur-quick: 140ms;
-  --dur-base: 260ms;
-}
-
 /* ===== 画面の切り替え（View Transition。src/lib/view-transition.ts が html に data-vt-kind を付ける） ===== */
 ::view-transition-old(root),
 ::view-transition-new(root) {
@@ -81,30 +72,6 @@ html[data-vt-kind="list"] .vt-row { view-transition-name: var(--vt-name); }
 }
 
 /* ===== 押したときの手応え ===== */
-.notion-button,
-.notion-icon-button,
-.notion-sidebar-action,
-.notion-segment,
-.attach-row,
-.model-sheet-row,
-.note-ai-chip,
-.note-ai-fab,
-.notes-empty-new,
-.notes-home-row,
-.ws-util-pill,
-.ws-filter-pill {
-  transition: transform var(--dur-quick) var(--ease-out), background-color var(--dur-quick) ease, color var(--dur-quick) ease, border-color var(--dur-quick) ease, opacity var(--dur-quick) ease;
-}
-.notion-button:active:not(:disabled),
-.notion-icon-button:active:not(:disabled),
-.notion-sidebar-action:active:not(:disabled),
-.notion-segment:active:not(:disabled),
-.attach-row:active:not(:disabled),
-.model-sheet-row:active:not(:disabled),
-.note-ai-chip:active:not(:disabled),
-.notes-empty-new:active:not(:disabled),
-.ws-util-pill:active:not(:disabled),
-.ws-filter-pill:active:not(:disabled) { transform: scale(0.97); }
 .ws-create-card:active:not(:disabled) { transform: scale(0.985); }
 .notes-home-row:active:not(:disabled) { transform: scale(0.99); }
 .note-ai-fab:active { transform: scale(0.92); }
@@ -120,24 +87,4 @@ html[data-vt-kind="list"] .vt-row { view-transition-name: var(--vt-name); }
   ::view-transition-group(*),
   ::view-transition-old(*),
   ::view-transition-new(*) { animation: none !important; }
-  .notion-button,
-  .notion-icon-button,
-  .notion-sidebar-action,
-  .notion-segment,
-  .attach-row,
-  .model-sheet-row,
-  .note-ai-chip,
-  .note-ai-fab,
-  .notes-empty-new,
-  .notes-home-row { transition: none !important; }
-  .notion-button:active,
-  .notion-icon-button:active,
-  .notion-sidebar-action:active,
-  .notion-segment:active,
-  .attach-row:active,
-  .model-sheet-row:active,
-  .note-ai-chip:active,
-  .note-ai-fab:active,
-  .notes-empty-new:active,
-  .notes-home-row:active { transform: none !important; }
 }
