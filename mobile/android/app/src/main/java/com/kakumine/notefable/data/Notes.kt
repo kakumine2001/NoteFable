@@ -426,6 +426,8 @@ sealed interface EmbedMessage {
     data class Presentation(val state: String, val index: Int, val count: Int) : EmbedMessage
     /** 白板正在用画图的工具（手掌 / 平移以外的都算）：这期间 App 让开屏幕两侧的系统返回手势。 */
     data class Drawing(val active: Boolean) : EmbedMessage
+    /** 笔记移动端长按块拖动排序（start: 抓起触感 + 让开边缘返回，move: 跨落点轻触感，end: 结束）。 */
+    data class BlockDrag(val state: String) : EmbedMessage
     /** 页面内查找（`window.notefableEmbed.find`）的结果：[query] 是网页正在找的词，[count] 是匹配数，[index] 是当前这一处（从 0 起，没有是 -1）。 */
     data class Find(val query: String, val count: Int, val index: Int) : EmbedMessage
     /**
@@ -506,6 +508,10 @@ sealed interface EmbedMessage {
                     obj["kept"]?.jsonPrimitive?.booleanOrNull == true,
                 )
                 "drawing" -> Drawing(obj.flag("active") ?: return@runCatching null)
+                "blockDrag" -> {
+                    val state = obj.text("state")
+                    if (state == "start" || state == "move" || state == "end") BlockDrag(state) else return@runCatching null
+                }
                 "find" -> {
                     val query = obj.text("query") ?: return@runCatching null
                     val count = obj["count"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 } ?: return@runCatching null

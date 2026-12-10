@@ -159,11 +159,13 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     // 白板正在用画图工具的编辑器（网页经桥发来的 drawing 为 true）：只在那个编辑器上让开两侧的返回手势。
     // 同样只认打开着的编辑器发来的，换笔记、关掉编辑器时清掉。
     var drawingEditor by remember { mutableStateOf<String?>(null) }
+    var blockDraggingEditor by remember { mutableStateOf<String?>(null) }
     val openEditor = notes.open?.editor
     LaunchedEffect(openEditor) {
         if (noteStorageLimit?.first != openEditor) noteStorageLimit = null
         if (noteUsageLimit?.first != openEditor) noteUsageLimit = null
         if (drawingEditor != openEditor) drawingEditor = null
+        if (blockDraggingEditor != openEditor) blockDraggingEditor = null
     }
     LaunchedEffect(account.user) {
         noteStorageLimit = null
@@ -554,7 +556,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         drawerState = drawerState,
         // 白板开着时横向拖动留给画布，幻灯片放映中和翻页、呼出系统栏的手势冲突，向导开着时原生菜单收起：这些时候不让侧栏跟着
         // 边缘滑动打开（开着时照常能拖回）。
-        gesturesEnabled = drawerState.isOpen || (!whiteboardOpen && !slidesPresenting && notes.slidesWizard?.shown != true && notes.aiGenerate?.shown != true && notes.pptxImport?.shown != true),
+        gesturesEnabled = drawerState.isOpen || (!whiteboardOpen && !slidesPresenting && (openEditor == null || blockDraggingEditor != openEditor) && notes.slidesWizard?.shown != true && notes.aiGenerate?.shown != true && notes.pptxImport?.shown != true),
         drawerContent = {
             AppDrawer(
                 workspace = notes.workspace,
@@ -906,7 +908,10 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     onPresentingChange = { slidesPresenting = it },
                     onMessage = { editor, message ->
                         when (message) {
-                            is EmbedMessage.Ready -> notesViewModel.onEditorReady(editor, message.id, message.title, message.icon, message.kind, message.version)
+                            is EmbedMessage.Ready -> {
+                                if (blockDraggingEditor == editor) blockDraggingEditor = null
+                                notesViewModel.onEditorReady(editor, message.id, message.title, message.icon, message.kind, message.version)
+                            }
                             is EmbedMessage.Meta -> notesViewModel.onEditorMeta(editor, message.title, message.icon, message.version)
                             is EmbedMessage.SaveState -> notesViewModel.onEditorSaveState(editor, message.state)
                             is EmbedMessage.Missing -> notesViewModel.onEditorMissing(editor)
@@ -931,6 +936,9 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                             is EmbedMessage.Drawing -> if (notesViewModel.state.value.open?.editor == editor) {
                                 drawingEditor = editor.takeIf { message.active }
                             }
+                            is EmbedMessage.BlockDrag -> if (notesViewModel.state.value.open?.editor == editor) {
+                                blockDraggingEditor = editor.takeIf { message.state == "start" || message.state == "move" }
+                            }
                             is EmbedMessage.Find -> Unit // 由 NoteEmbedHost.findResult 处理（查找栏在编辑页里）
                             // 桥自己处理：flushed 交给等着的 flush；导出文件的块在 JS 线程上拼好，经 onExportFile 交出来；
                             // 放映（横屏、全屏、常亮）由编辑页自己处理（NoteEditorScreen）。
@@ -953,6 +961,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     onExportFile = saveExportFile,
                     // 抽屉、检索、向导、统一 AI 生成或导入窗口盖在白板上时不在画图，两侧照常能返回（关掉它们）。
                     drawing = drawingEditor == open.editor && !drawerState.isOpen && !searchOpen && notes.slidesWizard == null && notes.aiGenerate == null && notes.pptxImport == null,
+                    blockDragging = blockDraggingEditor == open.editor && !drawerState.isOpen && !searchOpen && notes.slidesWizard == null && notes.aiGenerate == null && notes.pptxImport == null,
                     onChatLink = { link -> openChatLink(link, viewModel, notesViewModel) },
                     onChangeIcon = { icon -> scope.launch { notesViewModel.changeIcon(open.id, icon) } },
                     onUploadIcon = notesViewModel::uploadNoteIcon,

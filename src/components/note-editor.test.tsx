@@ -73,7 +73,12 @@ describe("NoteEditor per-locale dictionary lazy loading and RTL side-menu placem
 
     expect(createBlockNoteSpy).toHaveBeenCalledOnce();
     const sideMenu = findElement(bodyTree, (el) => el.type === sideMenuControllerSpy);
-    expect(sideMenu?.props?.floatingUIOptions).toEqual({ useFloatingOptions: { placement: "left-start" } });
+    expect(sideMenu?.props?.floatingUIOptions).toMatchObject({
+      useFloatingOptions: {
+        placement: "left-start",
+        middleware: [expect.objectContaining({ name: "noteSideMenuOffset" })],
+      },
+    });
   });
 
   it("holds a safe loading state on first render for uncached non-English locales, then mounts with the localized dictionary and right-start in RTL", async () => {
@@ -106,7 +111,37 @@ describe("NoteEditor per-locale dictionary lazy loading and RTL side-menu placem
       dictionary: expect.objectContaining({ slash_menu: arDict.slash_menu }),
     }));
     const sideMenu = findElement(bodyTree, (el) => el.type === sideMenuControllerSpy);
-    expect(sideMenu?.props?.floatingUIOptions).toEqual({ useFloatingOptions: { placement: "right-start" } });
+    expect(sideMenu?.props?.floatingUIOptions).toMatchObject({
+      useFloatingOptions: {
+        placement: "right-start",
+        middleware: [expect.objectContaining({ name: "noteSideMenuOffset" })],
+      },
+    });
+  });
+
+  it("hides SideMenuController on coarse-pointer or narrow mobile viewports", () => {
+    const prevWindow = globalThis.window;
+    try {
+      globalThis.window = {
+        matchMedia: vi.fn((query: string) => ({
+          matches: query.includes("max-width: 639px"),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        })),
+      } as unknown as Window & typeof globalThis;
+
+      vi.mocked(useState).mockImplementation((initial?: unknown): ReturnType<typeof useState> => [
+        typeof initial === "function" ? initial() : initial,
+        vi.fn(),
+      ]);
+
+      const tree = NoteEditor({ blocks: [], onChange: vi.fn(), editable: true, editorRef: null, onFocusTitle: vi.fn() }) as { type: (...args: unknown[]) => unknown; props: Record<string, unknown> };
+      const bodyTree = tree.type(tree.props);
+      const sideMenu = findElement(bodyTree, (el) => el.type === sideMenuControllerSpy);
+      expect(sideMenu).toBeNull();
+    } finally {
+      globalThis.window = prevWindow;
+    }
   });
 });
 
