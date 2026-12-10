@@ -2495,6 +2495,14 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .app-error-card p { margin: 0.5rem 0 0; font-size: 0.875rem; line-height: 1.55; color: var(--notion-muted); }
 .app-error-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem; }
 
+/* 遅延読み込みダイアログの待機表示・読み込み失敗表示（src/lib/lazy-ui.tsx）。 */
+dialog.notes-dialog.lazy-dialog-loading { width: min(calc(100% - 3rem), 18rem); padding: 1rem 1.25rem; }
+.lazy-dialog-loading-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.lazy-dialog-status { display: flex; min-width: 0; align-items: center; gap: 0.625rem; margin: 0; font-size: 0.875rem; color: var(--notion-muted); }
+dialog.notes-dialog.lazy-dialog-error h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875rem; line-height: 1.55; color: var(--notion-muted); }
+.lazy-inline-status { display: flex; align-items: center; justify-content: center; gap: 0.5rem; }
+
 .notion-error {
   display: flex;
   align-items: center;
