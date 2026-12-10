@@ -1,8 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { parseHTML } from "linkedom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/components/answer-actions", () => ({ ReportDialog: () => null }));
-import { changeLabel, initialState, openPageId, resolveProposalState, type ProposalCardState } from "./page-proposal";
+import { changeLabel, initialState, openPageId, PageProposal, resolveProposalState, type ProposalCardState } from "./page-proposal";
 import { createTranslator } from "@/lib/i18n/translate";
 import { restoreNoteChatMessages } from "./page-assistant";
+import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "@/lib/workspace-page-list";
 import type { Message } from "@/types/chat";
 
 const t = createTranslator({});
@@ -62,5 +66,127 @@ describe("restoring quick-action labels", () => {
     const restored = restoreNoteChatMessages(messages, t);
     expect(restored[0].content).toBe("> Item A\n\nGroup & organize");
     expect(restored[1].content).toBe("> Item B\n\nSuggest next steps");
+  });
+});
+
+describe("proposal action hook detaches shared workspace page list coalescing", () => {
+  const settle = async (ticks = 6) => {
+    for (let i = 0; i < ticks; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  afterEach(() => {
+    resetWorkspacePageListForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it("detaches in-flight page list reads on apply and undo (fulfilled or rejected) while leaving discard coalesced", async () => {
+    for (const action of ["apply-ok", "apply-reject", "undo-ok", "undo-reject", "discard"] as const) {
+      resetWorkspacePageListForTests();
+      const dom = parseHTML("<!doctype html><html><body></body></html>");
+      vi.stubGlobal("window", dom.window);
+      vi.stubGlobal("document", dom.document);
+      vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
+      vi.stubGlobal("Node", dom.window.Node);
+      vi.stubGlobal("Event", dom.window.Event);
+      vi.stubGlobal("CustomEvent", dom.window.CustomEvent);
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+      const listResolvers: ((res: Response) => void)[] = [];
+      const proposalId = `prop-${action}`;
+      vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url === "/api/pages" && method === "GET") {
+          return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+        }
+        if (url === `/api/proposals/${proposalId}/apply` && method === "POST") {
+          if (action === "apply-ok") {
+            return Promise.resolve(Response.json({ page: { id: "p1", kind: "note", title: "Edited", icon: null, version: 2, updatedAt: "2026-12-01T00:01:00.000Z" } }));
+          }
+          return Promise.reject(new TypeError("Timeout"));
+        }
+        if (url === `/api/proposals/${proposalId}/undo` && method === "POST") {
+          if (action === "undo-ok") {
+            return Promise.resolve(Response.json({ ids: ["p-created"] }));
+          }
+          return Promise.reject(new TypeError("Timeout"));
+        }
+        if (url === `/api/proposals/${proposalId}/discard` && method === "POST") {
+          return Promise.resolve(Response.json({ status: "discarded" }));
+        }
+        return Promise.reject(new Error(`unexpected ${method} ${url}`));
+      }));
+
+      const container = dom.document.createElement("div");
+      dom.document.body.appendChild(container);
+      const root = createRoot(container);
+      const proposal = action.startsWith("undo")
+        ? {
+            kind: "create_proposal" as const,
+            id: proposalId,
+            title: "Created",
+            icon: null,
+            content: "Body",
+            proposed: { title: "Created", icon: null, blocks: [] },
+            status: "applied" as const,
+            appliedPageId: "p-created",
+            undoable: true,
+          }
+        : {
+            kind: "proposal" as const,
+            id: proposalId,
+            pageId: "p1",
+            pageTitle: "Doc",
+            baseVersion: 1,
+            changes: [],
+            proposed: { title: "Edited", blocks: [] },
+            status: "pending" as const,
+          };
+
+      await act(async () => {
+        root.render(createElement(PageProposal, { proposal }));
+        await settle();
+      });
+
+      const preCall = fetchWorkspacePageList();
+      expect(listResolvers).toHaveLength(1);
+
+      const selector = action.startsWith("apply")
+        ? ".page-edit-apply"
+        : action.startsWith("undo")
+          ? ".page-edit-discard"
+          : ".page-edit-discard";
+      if (action.startsWith("undo")) {
+        // Applied cards start minimized; expand to reveal Undo button.
+        const toggle = container.querySelector(".page-edit-toggle")!;
+        await act(async () => {
+          toggle.dispatchEvent(new window.Event("click", { bubbles: true }));
+          await settle();
+        });
+      }
+      const button = container.querySelector(selector)!;
+      expect(button, `button for ${action}`).toBeTruthy();
+      await act(async () => {
+        button.dispatchEvent(new window.Event("click", { bubbles: true }));
+        await settle();
+      });
+
+      const postCall = fetchWorkspacePageList();
+      if (action === "discard") {
+        expect(listResolvers, "discard does not mutate pages and keeps coalescing").toHaveLength(1);
+        const rows = [{ id: "p1", kind: "note", title: "Doc", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }];
+        listResolvers[0](Response.json({ pages: rows }));
+        await expect(preCall).resolves.toEqual({ status: "ok", pages: rows });
+        await expect(postCall).resolves.toEqual({ status: "ok", pages: rows });
+      } else {
+        expect(listResolvers, `${action} must detach coalescing`).toHaveLength(2);
+        const preRows = [{ id: "p1", kind: "note", title: "Doc", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }];
+        const postRows = [{ id: "p1", kind: "note", title: "After", icon: null, version: 2, updatedAt: "2026-12-01T00:01:00.000Z" }];
+        listResolvers[0](Response.json({ pages: preRows }));
+        listResolvers[1](Response.json({ pages: postRows }));
+        await expect(preCall).resolves.toEqual({ status: "ok", pages: preRows });
+        await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
+      }
+      await act(async () => { root.unmount(); });
+    }
   });
 });

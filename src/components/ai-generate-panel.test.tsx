@@ -43,6 +43,7 @@ import {
   submitAiGenerate,
   updateAiGenerateDraft,
 } from "@/lib/ai-generate-jobs";
+import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "@/lib/workspace-page-list";
 
 type AnyElement = ReactElement<Record<string, unknown>>;
 
@@ -246,5 +247,72 @@ describe("AiGenerateHost & ai-generate-jobs", () => {
     const radios = allEls.filter((el) => el.props?.role === "menuitemradio");
     expect(radios.map((el) => textOf(el).trim())).toEqual(["Note", "Whiteboard", "Slides"]);
     expect(radios[2].props["aria-checked"]).toBe(true);
+  });
+
+  it("detaches in-flight workspace page list reads on note/whiteboard/slides-deck generation (fulfilled or rejected) but not on slides-outline", async () => {
+    vi.stubGlobal("window", {
+      dispatchEvent: vi.fn(),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    for (const stage of ["note", "whiteboard", "slides-deck"] as const) {
+      for (const outcome of ["ok", "reject"] as const) {
+        resetAiGenerate();
+        resetWorkspacePageListForTests();
+        const listResolvers: ((res: Response) => void)[] = [];
+        const kind = stage === "slides-deck" ? "slides" : stage;
+        fetchMock.mockImplementation((url: unknown, init?: RequestInit) => {
+          if (url === "/api/pages/generate" && (!init?.method || init.method === "GET")) {
+            return Promise.resolve(Response.json({ scope: `scope-${stage}-${outcome}` }));
+          }
+          if (url === "/api/pages" && (!init?.method || init.method === "GET")) {
+            return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+          }
+          if (url === "/api/pages/slides/outline" && init?.method === "POST") {
+            return Promise.resolve(Response.json({
+              outline: { title: "Deck", slides: [{ title: "S1", points: ["A"] }, { title: "S2", points: ["B"] }] },
+            }));
+          }
+          if (url === "/api/pages/generate" || url === "/api/pages/slides/deck") {
+            if (outcome === "ok") {
+              return Promise.resolve(Response.json({
+                page: { id: `p-${stage}`, kind, title: "Generated", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" },
+              }, { status: 201 }));
+            }
+            return Promise.reject(new TypeError("Connection lost"));
+          }
+          return Promise.reject(new Error(`unexpected fetch ${String(url)}`));
+        });
+
+        openAiGenerate({ kind, prompt: "Generate something useful" });
+        await flushMicrotasks();
+
+        if (stage === "slides-deck") {
+          // Outline stage does not mutate pages, so coalescing stays intact.
+          const beforeOutline = fetchWorkspacePageList();
+          await submitAiGenerate();
+          const coalescedAfterOutline = fetchWorkspacePageList();
+          expect(listResolvers, `outline should not detach (${outcome})`).toHaveLength(1);
+          listResolvers[0](Response.json({ pages: [] }));
+          await expect(beforeOutline).resolves.toEqual({ status: "ok", pages: [] });
+          await expect(coalescedAfterOutline).resolves.toEqual({ status: "ok", pages: [] });
+          listResolvers.length = 0;
+        }
+
+        const preCall = fetchWorkspacePageList();
+        expect(listResolvers).toHaveLength(1);
+        await submitAiGenerate();
+        const postCall = fetchWorkspacePageList();
+        expect(listResolvers, `${stage} (${outcome}) must start a fresh GET /api/pages`).toHaveLength(2);
+
+        const preRows = [{ id: "p-old", kind: "note", title: "Old", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }];
+        const postRows = [...preRows, { id: `p-${stage}`, kind, title: "Generated", icon: null, version: 1, updatedAt: "2026-12-01T00:01:00.000Z" }];
+        listResolvers[0](Response.json({ pages: preRows }));
+        listResolvers[1](Response.json({ pages: postRows }));
+        await expect(preCall).resolves.toEqual({ status: "ok", pages: preRows });
+        await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
+      }
+    }
+    resetWorkspacePageListForTests();
   });
 });

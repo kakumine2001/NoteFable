@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearDialogCaches, resetDialogCaches, syncDialogCacheIdentity } from "@/lib/dialog-cache";
+import { clearDialogCaches, PROJECTS_CHANGED_EVENT, resetDialogCaches, syncDialogCacheIdentity } from "@/lib/dialog-cache";
 import { NATIVE_CACHE_SCOPE_EVENT, resetPersistentCacheForTests, wipePersistentCache } from "@/lib/persistent-cache";
 import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { IDENTITY_CHANGE_STORAGE_KEY, resetWebIdentityForTests } from "@/lib/web-identity";
 import {
   fetchWorkspacePageList,
   invalidateWorkspacePageList,
+  markWorkspacePageListMutated,
   resetWorkspacePageListForTests,
   WorkspacePageListError,
   workspacePageListErrorMessage,
@@ -474,6 +475,64 @@ describe("workspace-page-list", () => {
 
       const preCall = fetchWorkspacePageList();
       browser.fire(eventType);
+      const postCall = fetchWorkspacePageList();
+
+      expect(fetchMock, `${eventType} should start a post-mutation fetch`).toHaveBeenCalledTimes(2);
+
+      const preRows = [makePage("p1", "Before", 1)];
+      const postRows = [makePage("p1", "After", 2)];
+      preReq.resolve(mockResponse({ pages: preRows }));
+      postReq.resolve(mockResponse({ pages: postRows }));
+
+      await expect(preCall).resolves.toEqual({ status: "ok", pages: preRows });
+      await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
+    }
+  });
+
+  it("detaches in-flight coalescing on markWorkspacePageListMutated() while letting the earlier caller finish with its own response", async () => {
+    const preReq = deferred<ReturnType<typeof mockResponse>>();
+    const postReq = deferred<ReturnType<typeof mockResponse>>();
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(preReq.promise)
+      .mockReturnValueOnce(postReq.promise);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const preCall = fetchWorkspacePageList();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    markWorkspacePageListMutated();
+
+    const postCall = fetchWorkspacePageList();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const preRows = [makePage("p1", "Before", 1)];
+    const postRows = [makePage("p1", "Before", 1), makePage("p2", "Created", 1)];
+    preReq.resolve(mockResponse({ pages: preRows }));
+    postReq.resolve(mockResponse({ pages: postRows }));
+
+    await expect(preCall).resolves.toEqual({ status: "ok", pages: preRows });
+    await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
+  });
+
+  it("detaches in-flight coalescing on page-meta and projects-changed events without marking the earlier caller stale", async () => {
+    const browser = installFakeWindow();
+    const events: [string, Record<string, unknown>][] = [
+      ["notefable:page-meta", { detail: { id: "p1", favoritedAt: "2026-12-01T00:00:00.000Z" } }],
+      [PROJECTS_CHANGED_EVENT, { detail: { source: "workspace", action: "pages-moved", projectId: "proj1" } }],
+      [PROJECTS_CHANGED_EVENT, { detail: { source: "chat", action: "deleted", projectId: "proj1" } }],
+      [PROJECTS_CHANGED_EVENT, { detail: { source: "chat", action: "created", projectId: "proj2" } }],
+    ];
+
+    for (const [eventType, payload] of events) {
+      const preReq = deferred<ReturnType<typeof mockResponse>>();
+      const postReq = deferred<ReturnType<typeof mockResponse>>();
+      const fetchMock = vi.fn()
+        .mockReturnValueOnce(preReq.promise)
+        .mockReturnValueOnce(postReq.promise);
+      vi.stubGlobal("fetch", fetchMock);
+
+      const preCall = fetchWorkspacePageList();
+      browser.fire(eventType, payload);
       const postCall = fetchWorkspacePageList();
 
       expect(fetchMock, `${eventType} should start a post-mutation fetch`).toHaveBeenCalledTimes(2);

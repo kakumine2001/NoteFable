@@ -5,6 +5,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 
 // 「Create page」：会話全体を AI が 1 つのノートに書き直す（POST /api/sessions/:id/page）。
 // 生成には時間がかかるので、窓を閉じても要求は続け、出来たページは "notefable:page-created" で一覧に加わる。
@@ -47,11 +48,16 @@ export async function createPageFromChat(sessionId: string, model: string) {
   if (jobs.get(sessionId)?.status === "working") return;
   setJob(sessionId, { status: "working" });
   try {
-    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/page`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model, savedOn: today() }),
-    });
+    let response: Response;
+    try {
+      response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/page`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model, savedOn: today() }),
+      });
+    } finally {
+      markWorkspacePageListMutated();
+    }
     const data: unknown = await response.json().catch(() => null);
     const body = data && typeof data === "object" ? data as Record<string, unknown> : {};
     const page = body.page as { id?: unknown; title?: unknown } | undefined;
