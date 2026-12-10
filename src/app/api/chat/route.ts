@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { getOrCreateUser, isAccountUser } from "@/lib/auth";
@@ -15,17 +14,14 @@ import { MAX_CLAUDE_IMAGE_BYTES, MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
 import { storageLimitResponse } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
-import { attachProposals } from "@/lib/page-ai/proposals";
 import { pageToolDefinitions, runPageTool } from "@/lib/page-ai/tools";
 import { allAdapters } from "@/lib/page-ai/registry";
-import { isSelectionId, MAX_SELECTION_IDS } from "@/lib/page-ai/types";
 import { buildHistoryInput, currentTurnNote, type HistoryHygiene } from "@/lib/chat-history";
 import { factsByMessage, loadProposalFacts } from "@/lib/chat-proposal-facts";
 import { dateLine, localTime, resolveTimeZone, turnTail, uiLanguageLine, withNotes, type ProposalFact, type UserTimeZone } from "@/lib/chat-turn-context";
 import { requestLocale } from "@/lib/page-kind-errors";
 import type { Locale } from "@/lib/i18n/locale";
-import { isFailureInfo, type FailureInfo } from "@/lib/failure-text";
-import { generateChatTitle } from "@/lib/chat-title";
+import type { FailureInfo } from "@/lib/failure-text";
 import { buildAnthropicRequest, createAnthropicStream } from "@/lib/anthropic-messages";
 import { buildGeminiRequest, createGeminiStream } from "@/lib/gemini-interactions";
 import { restoreCompaction, serializeCompaction } from "@/lib/chat-compaction";
@@ -36,19 +32,17 @@ import {
   normalizeModel,
   normalizeReasoning,
   toDbReasoning,
-  type ModelProvider,
 } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
-import { applyActivityEvent, contextActivityEvent, discardActivitySteps, parseActivityEvent, parseStoredActivity, serializeActivity, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
-import { chatStreamDone, type ChatStreamDone } from "@/lib/chat-turn-done";
+import { applyActivityEvent, contextActivityEvent, discardActivitySteps, parseActivityEvent, type ActivityEvent, type ActivityStep } from "@/lib/chat-activity";
+import { chatStreamDone } from "@/lib/chat-turn-done";
 import { formatProjectContext, loadProjectContext, loadProjectInstructions, type ProjectContext } from "@/lib/chat-project-context";
 import { AttachedNotesError, formatAttachedNotes, liveOwnedNoteIds, loadAttachedNotesContext, parseAttachedNoteIds, type AttachedContextNote } from "@/lib/chat-attached-notes";
 import { formatCustomInstructions } from "@/lib/custom-instructions";
 import { consumeSseData } from "@/lib/sse";
-import { INVALID_TOOL_RESPONSE_MESSAGE, ToolMarkupGuard } from "@/lib/tool-markup-guard";
+import { ToolMarkupGuard } from "@/lib/tool-markup-guard";
 import { AnswerImageGuard } from "@/lib/answer-image-guard";
 import { newAnswerStats, upstreamHooks } from "@/lib/answer-stats";
-import { sanitizeErrorMessage } from "@/lib/upstream-errors";
 import { UpstreamError } from "@/lib/upstream-fetch";
 import {
   buildDeepSeekResponsesRequest,
@@ -64,43 +58,36 @@ import {
 } from "@/lib/web-search";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
-import { isTransientError } from "@/lib/transient-errors";
 import { estimateTokens, fitHistory } from "@/lib/context-budget";
 import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
-import { subtreeIds } from "@/lib/chat-branches";
-import { loadActiveLeafId, loadBranchTree, lockSession } from "@/lib/chat-branch-store";
-import { isSupportedImageMimeType } from "@/lib/image-types";
-import { splitQuotedMessage } from "@/lib/chat-quote";
 import { isCanvasKind, type PageKind } from "@/lib/page-kinds";
+import {
+  encodeActivityStreamEvent,
+  encodeDoneStreamEvent,
+  encodeTextStreamEvent,
+  formatWebCitations,
+  getErrorMessage,
+  getWebCitation,
+  makeTitle,
+  parseChatSelectionIds,
+  parseResponsesDelta,
+  routeFailureKind,
+  type ResponsesStreamEvent,
+} from "./wire";
+import {
+  appendUserTurn,
+  CHAT_ATTACHMENT_SELECT,
+  loadFailures,
+  newAnswerId,
+  prepareRerunTurn,
+  saveAssistant,
+  saveGeneratedTitle,
+} from "./persistence";
 
 export const runtime = "nodejs";
 // 関数の実行時間の上限（秒）。回答はその手前の ANSWER_DEADLINE_MS で打ち切り、保存とタイトルの分を残す。
 // 上げるかどうか（Pro は 800 秒まで）は運営の判断なので、値は明示して固定する。
 export const maxDuration = 300;
-
-// ホワイトボード・スライドで選んだ要素・スライドの ID（JSON の文字列の配列）。無ければ空、形が違えば null（400）。
-function parseSelectionIds(value: FormDataEntryValue | null): string[] | null {
-  if (value === null || value === "") return [];
-  if (typeof value !== "string") return null;
-  let parsed: unknown;
-  try { parsed = JSON.parse(value); } catch { return null; }
-  if (!Array.isArray(parsed) || parsed.length > MAX_SELECTION_IDS) return null;
-  if (!parsed.every(isSelectionId)) return null;
-  return [...new Set(parsed as string[])];
-}
-
-// 保存済み MessageNote.selectionIds（JSON 文字列）を安全に読み戻す。壊れた値は無視する。
-function parseStoredSelectionIds(value: string | null | undefined): string[] {
-  return parseSelectionIds(value ?? null) ?? [];
-}
-
-function makeTitle(message: string) {
-  // 改行や連続スペースを 1 つの空白にして、一覧表示で崩れないタイトルにする。
-  // 回答から引用して聞いた発言は、引用ではなく質問の部分から作る。
-  const compact = splitQuotedMessage(message).body.replace(/\s+/g, " ").trim();
-  // 長すぎるタイトルはサイドバーで読みにくいため、先頭だけを使う。
-  return compact.length > 42 ? `${compact.slice(0, 42)}...` : compact || "New chat";
-}
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -266,161 +253,6 @@ type ResponsesStreamRequest = {
   stream: true;
 };
 
-type ResponsesStreamEvent = {
-  type?: string;
-  delta?: string;
-  annotation?: {
-    type?: string;
-    url?: string;
-    title?: string;
-  };
-  error?: {
-    message?: string;
-  };
-  response?: { error?: { message?: string } };
-};
-
-function getWebCitation(event: ResponsesStreamEvent) {
-  if (event.type !== "response.output_text.annotation.added") return null;
-  const annotation = event.annotation;
-  if (annotation?.type !== "url_citation" || !annotation.url) return null;
-
-  try {
-    const url = new URL(annotation.url);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    return { url: url.href, title: annotation.title?.trim() || url.hostname };
-  } catch {
-    return null;
-  }
-}
-
-function formatWebCitations(citations: Map<string, string>) {
-  if (!citations.size) return "";
-  // Markdown のリンク先と表示名を安全に整えて、検索出典を保存済み本文にも残す。
-  const links = [...citations].map(([url, title]) =>
-    `- [${title.replace(/[\[\]\\]/g, "").replace(/\s+/g, " ")}](<${url.replace(/[<>]/g, (char) => encodeURIComponent(char))}>)`,
-  );
-  return `\n\nSources:\n${links.join("\n")}`;
-}
-
-function parseResponsesDelta(data: ResponsesStreamEvent) {
-  // OpenAI Responses API は SSE で複数種類のイベントを返す。
-  // クライアントへ流す必要があるのは本文差分だけなので、output_text.delta 以外は無視する。
-  if (data.type === "error" || data.type === "response.failed") {
-    throw new Error(data.error?.message ?? data.response?.error?.message ?? msg("OpenAI stream returned an error."));
-  }
-  if (data.type === "response.incomplete") throw new Error(msg("OpenAI stream ended before completion. Please retry."));
-
-  return data.type === "response.output_text.delta" ? (data.delta ?? "") : "";
-}
-
-// ループの外（この route）で決めた失敗の種類。どれも自前の登録済みの文なので、文で見分けてよい。
-function routeFailureKind(error: unknown) {
-  const message = error instanceof Error ? error.message : "";
-  if (message === INVALID_TOOL_RESPONSE_MESSAGE || message === msg("AI returned an incomplete tool response. Please retry.")) return "tool_markup";
-  if (message.includes("empty response")) return "empty";
-  if (message.includes("ended before completion") || message.includes("was incomplete")) return "incomplete";
-  return "other";
-}
-
-function getErrorMessage(error: unknown) {
-  // catch の値は Error とは限らないため、画面表示用の安全な文字列に寄せる。
-  return sanitizeErrorMessage(error, "Unknown error.");
-}
-
-function encodeTextStreamEvent(delta: string) {
-  // 本番プロキシに通常テキストとして圧縮・結合されないよう、本文差分は SSE として送る。
-  return `data: ${JSON.stringify(delta)}\n\n`;
-}
-
-function encodeActivityStreamEvent(activity: ActivityEvent) {
-  // 本文差分は JSON 文字列、途中経過は { activity } オブジェクトとして区別する。途中経過は回答と一緒に Message.activity へ保存する。
-  return `data: ${JSON.stringify({ activity })}\n\n`;
-}
-
-function encodeDoneStreamEvent(done: ChatStreamDone) {
-  // 回答を保存できたときだけ、閉じる直前に 1 回送る。古いクライアントは { activity } 以外のオブジェクトを読み飛ばす。
-  return `data: ${JSON.stringify({ done })}\n\n`;
-}
-
-// 最初のメッセージから AI タイトルとアイコン（絵文字）を作って保存する。失敗しても仮タイトルのままにするため、例外は投げない。
-// タイトルは仮タイトルのままのときだけ更新し、その間に変わったタイトルは上書きしない。
-// 戻り値は、ここで実際に書き込んだタイトルとアイコン（書かなかったものは無い）。完了イベントで画面へ伝える。
-async function saveGeneratedTitle({
-  sessionId,
-  userId,
-  placeholder,
-  provider,
-  model,
-  message,
-}: {
-  sessionId: string;
-  userId: string;
-  placeholder: string;
-  provider: ModelProvider;
-  model: string;
-  message: string;
-}): Promise<{ title?: string; icon?: string }> {
-  const written: { title?: string; icon?: string } = {};
-  try {
-    const generated = await generateChatTitle({ provider, model, message, userId });
-    if (!generated?.title && !generated?.icon) {
-      logHarness("chat.title_empty", { provider });
-      return written;
-    }
-    if (generated.title) {
-      const saved = await prisma.session.updateMany({
-        where: { id: sessionId, userId, title: placeholder, titleManual: false },
-        data: { title: generated.title },
-      });
-      if (saved.count) written.title = generated.title;
-    }
-    // タイトルの保存で更新日時が進むので、アイコンはその後に書く。
-    if (generated.icon && await saveGeneratedIcon(sessionId, userId, generated.icon)) written.icon = generated.icon;
-  } catch (error) {
-    // 仮タイトルは最初の発言から作るので、Prisma の例外文（問い合わせの引数を含む）は書かない。
-    logHarness("chat.title_failed", { provider, ...safeErrorFields(error) }, "error");
-  }
-  return written;
-}
-
-// AI が選んだアイコンは、まだアイコンが無いときだけ付ける（ユーザーが選んだアイコンは上書きしない）。
-// 一覧の並びを動かさないよう、PATCH のアイコン変更と同じく更新日時を書き戻す。回答の保存と重なったら読み直す。
-async function saveGeneratedIcon(sessionId: string, userId: string, icon: string) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const current = await prisma.session.findFirst({ where: { id: sessionId, userId, icon: null }, select: { updatedAt: true } });
-    if (!current) return false;
-    const saved = await prisma.session.updateMany({
-      where: { id: sessionId, userId, icon: null, updatedAt: current.updatedAt },
-      data: { icon, updatedAt: current.updatedAt },
-    });
-    if (saved.count) return true;
-  }
-  return false;
-}
-
-// 回答の行の ID。ほかの発言の ID（cuid）と同じ「c + 英小文字と数字」の形にする。
-function newAnswerId() {
-  let id = "c";
-  for (const byte of randomBytes(24)) id += (byte % 36).toString(36);
-  return id;
-}
-
-// 失敗で終わった回答の、本文に付けた失敗文の位置と詳細。推論の要約も入る activity は、失敗の記録がある回答だけを読む。
-async function loadFailures(sessionId: string, assistantIds: string[]) {
-  const failures = new Map<string, FailureInfo>();
-  if (!assistantIds.length) return failures;
-  const rows = await prisma.message.findMany({
-    where: { sessionId, active: true, role: "ASSISTANT", id: { in: assistantIds }, activity: { contains: '"kind":"failure"' } },
-    select: { id: true, activity: true },
-  });
-  for (const row of rows) {
-    const step = parseStoredActivity(row.activity)?.find((item) => item.kind === "failure");
-    if (step && isFailureInfo(step)) failures.set(row.id, { offset: step.offset, detail: step.detail });
-  }
-  return failures;
-}
-
 export async function POST(request: Request) {
   if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   // 回数を数えたあと、ストリームを返す前に例外で失敗したときも回数を戻す（ストリーム中の失敗は中で戻す）。
@@ -486,7 +318,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   // 分割表示の通常チャットで添付ページの一部分を選んだときの対象ページ ID（所有・添付済みのページのみ有効）。
   const selectionPageId = !noteId ? String(formData.get("selectionPageId") ?? "").trim() : "";
   // ホワイトボード・スライドで選んだ要素・スライドの ID（noteId または selectionPageId がある時だけ有効）。
-  const selectionIds = noteId || selectionPageId ? parseSelectionIds(formData.get("selectionIds")) : [];
+  const selectionIds = noteId || selectionPageId ? parseChatSelectionIds(formData.get("selectionIds")) : [];
   if (selectionIds === null) return NextResponse.json({ error: msg("Invalid request.") }, { status: 400 });
   // AI パネルの「自動適用」（noteId がある時だけ有効）。提案をすぐ適用し、利用者はカードから元に戻せる。
   const autoApply = Boolean(noteId && formData.get("autoApply") === "1");
@@ -658,13 +490,6 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   // 抽出できたテキストを、今回のユーザー入力へ差し込む追加プロンプトにする。
   const attachmentPrompt = buildAttachmentPrompt(attachments);
 
-  const attachmentSelect = {
-    orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }],
-    select: { filename: true, mimeType: true, size: true, extractedText: true, imageStoragePath: true },
-  };
-  const cannotReadImages = (items: { mimeType: string; imageStoragePath: string | null }[]) =>
-    !modelOption.supportsImageInput && items.some((item) => item.imageStoragePath && isSupportedImageMimeType(item.mimeType));
-
   // ユーザー発言は上流 API 呼び出し前に保存する。
   let userMessage: { id: string };
   // 再生成で置き換えられる回答と、その先に続いていた発言。新しい回答を保存するときに隠す（それまでは表示のまま残し、
@@ -672,67 +497,16 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   let replacedIds: string[] = [];
   // 分割表示で送った選区 ID を、編集・再生成のときも元の発言の MessageNote から引き継ぐ。
   let rerunSelection: { pageId: string; ids: string[] } | null = null;
-  const storedSelectionFrom = (notes: { noteId: string; selectionIds?: string | null }[], allowedIds: readonly string[]) => {
-    const allowed = new Set(allowedIds);
-    for (const item of notes) {
-      if (!allowed.has(item.noteId)) continue;
-      const ids = parseStoredSelectionIds(item.selectionIds);
-      if (ids.length) return { pageId: item.noteId, ids };
-    }
-    return null;
-  };
   if (rerun) {
-    // 編集・再生成の対象を決めて書き換える間、会話の行を押さえる（版の切り替えや、同じ発言への別の作り直しと重ならないように）。
-    const prepared = await prisma.$transaction(async (tx) => {
-      await lockSession(tx, session.id);
-      const tree = await loadBranchTree(session.id, tx);
-      const target = tree.order.find((node) => node.id === (editId || regenerateId) && node.active && node.role === (editId ? "USER" : "ASSISTANT"));
-      if (!target) return { error: "missing" as const };
-      const below = subtreeIds(tree, target.id);
-      if (regenerateId) {
-        // 再生成：自分の発言はそのまま使い、回答だけを新しい版にする。
-        const promptNode = tree.order.find((node) => node.id === tree.parent.get(target.id) && node.active && node.role === "USER");
-        if (!promptNode) return { error: "missing" as const };
-        const prompt = await tx.message.findFirst({
-          where: { id: promptNode.id, sessionId: session.id },
-          select: { attachments: attachmentSelect, notes: { orderBy: { position: "asc" }, select: { noteId: true, selectionIds: true } } },
-        });
-        if (cannotReadImages(prompt?.attachments ?? [])) return { error: "images" as const };
-        const promptNotes = prompt?.notes ?? [];
-        const hasStoredSelection = promptNotes.some((item) => parseStoredSelectionIds(item.selectionIds).length > 0);
-        const livePromptNotes = hasStoredSelection ? await liveOwnedNoteIds(user.id, promptNotes.map((item) => item.noteId), tx) : [];
-        return { userMessageId: promptNode.id, replaced: below, selection: storedSelectionFrom(promptNotes, livePromptNotes) };
-      }
-      // 編集：元の発言の添付とノート（選区 ID を含む）を引き継いだ新しい版を同じ親の下に作り、元の版とその先を隠す（消さない）。
-      const original = await tx.message.findFirst({
-        where: { id: target.id, sessionId: session.id },
-        select: { attachments: attachmentSelect, notes: { orderBy: { position: "asc" }, select: { noteId: true, selectionIds: true } } },
-      });
-      if (cannotReadImages(original?.attachments ?? [])) return { error: "images" as const };
-      const originalNotes = original?.notes ?? [];
-      const keptPages = await liveOwnedNoteIds(user.id, originalNotes.map((item) => item.noteId), tx);
-      const selectionByNoteId = new Map(originalNotes.map((item) => [item.noteId, item.selectionIds ?? null]));
-      await tx.message.updateMany({ where: { sessionId: session.id, id: { in: below }, active: true }, data: { active: false } });
-      const created = await tx.message.create({
-        data: {
-          sessionId: session.id,
-          role: "USER",
-          content: message,
-          model,
-          reasoningEffort: toDbReasoning(reasoning),
-          parentId: tree.parent.get(target.id),
-          ...(original?.attachments.length ? { attachments: { create: original.attachments } } : {}),
-          ...(keptPages.length ? {
-            notes: {
-              create: keptPages.map((attachedNoteId, position) => {
-                const stored = selectionByNoteId.get(attachedNoteId);
-                return { noteId: attachedNoteId, position, ...(stored ? { selectionIds: stored } : {}) };
-              }),
-            },
-          } : {}),
-        },
-      });
-      return { userMessageId: created.id, replaced: [] as string[], selection: storedSelectionFrom(originalNotes, keptPages) };
+    const prepared = await prepareRerunTurn({
+      sessionId: session.id,
+      userId: user.id,
+      editId,
+      regenerateId,
+      message,
+      model,
+      reasoning,
+      supportsImageInput: modelOption.supportsImageInput,
     });
     if ("error" in prepared) {
       await refundUsage(usageTicket);
@@ -744,38 +518,15 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     replacedIds = prepared.replaced;
     rerunSelection = prepared.selection;
   } else {
-    // 通常の送信：表示中の枝の末尾に続ける。この発言はこのあと currentUserContent として渡す。
-    // 末尾を読んで発言を足す間、会話の行を押さえる（同時に送った 2 つの発言が同じ親の下に並んで「別の版」にならないように）。
-    userMessage = await prisma.$transaction(async (tx) => {
-      await lockSession(tx, session.id);
-      return tx.message.create({
-        data: {
-          sessionId: session.id,
-          role: "USER",
-          content: message,
-          model,
-          reasoningEffort: toDbReasoning(reasoning),
-          parentId: await loadActiveLeafId(session.id, tx),
-          attachments: {
-            create: attachments.map((attachment) => ({
-              filename: attachment.filename,
-              mimeType: attachment.mimeType,
-              size: attachment.size,
-              extractedText: attachment.extractedText,
-              imageStoragePath: attachment.imageStoragePath,
-            })),
-          },
-          ...(pageIds.length ? {
-            notes: {
-              create: pageIds.map((attachedNoteId, position) => ({
-                noteId: attachedNoteId,
-                position,
-                ...(selectionPageId === attachedNoteId && selectionIds.length ? { selectionIds: JSON.stringify(selectionIds) } : {}),
-              })),
-            },
-          } : {}),
-        },
-      });
+    userMessage = await appendUserTurn({
+      sessionId: session.id,
+      message,
+      model,
+      reasoning,
+      attachments,
+      pageIds,
+      selectionPageId,
+      selectionIds,
     });
   }
 
@@ -899,7 +650,7 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
       ? (async (): Promise<unknown> => {
           const prompt = await prisma.message.findFirst({
             where: { id: userMessage.id, sessionId: session.id },
-            select: { id: true, role: true, content: true, attachments: attachmentSelect },
+            select: { id: true, role: true, content: true, attachments: CHAT_ATTACHMENT_SELECT },
           });
           if (!prompt) return null;
           const promptImages = prompt.attachments.filter((item) => item.imageStoragePath).length;
@@ -953,76 +704,8 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   let userStopped = false;
   const stopBaseline = session.stopRequestedAt?.getTime() ?? 0;
 
-  // 回答を保存する。会話の行を押さえたうえで、いまの木を見て決める（版の切り替えや、同じ発言への別の作り直しと重ならない）。
-  // ・答えた発言が表示中なら、その下に表示中のまま残っている回答とその先を隠してから保存する。再生成で置き換える版は
-  //   ここで初めて隠れる（保存できたときにだけ入れ替わる）。同じ回答を同時に 2 つ作り直しても、表示中の版は 1 つだけになる。
-  // ・生成中に別の版へ切り替えられて、答えた発言が隠れていたら、回答も隠れた枝のものとして保存する。
   // 保存の 1 回目が DB に届いたのに応答だけ失われたとき、送り直しで同じ回答を 2 つ作らないよう、行の ID を先に決めておく。
   const answerId = newAnswerId();
-  const saveAssistant = async (content: string, options: { providerContext?: string; strictProposals?: boolean } = {}) => {
-    const write = () => prisma.$transaction(async (tx) => {
-      await lockSession(tx, session.id);
-      const tree = await loadBranchTree(session.id, tx);
-      const shown = new Set(tree.order.filter((node) => node.active).map((node) => node.id));
-      const active = tree.order.find((node) => node.id === userMessage.id)?.active ?? true;
-      // 発言か回答に別の版（同じ親の下の兄弟）があるか。あれば画面は「‹ 2/3 ›」のために読み直す。
-      const promptSiblings = tree.children.get(tree.parent.get(userMessage.id) ?? "")?.length ?? 1;
-      const versions = promptSiblings > 1 || (tree.children.get(userMessage.id)?.length ?? 0) > 0;
-      if (active) {
-        const replaced = (tree.children.get(userMessage.id) ?? []).flatMap((id) => subtreeIds(tree, id)).filter((id) => shown.has(id));
-        if (replaced.length) await tx.message.updateMany({ where: { sessionId: session.id, id: { in: replaced } }, data: { active: false } });
-      }
-      const row = await tx.message.create({
-        data: {
-          id: answerId,
-          sessionId: session.id,
-          role: "ASSISTANT",
-          content,
-          ...(options.providerContext ? { providerContext: options.providerContext } : {}),
-          activity: serializeActivity(activitySteps),
-          thinkingMs,
-          model,
-          reasoningEffort: toDbReasoning(reasoning),
-          parentId: userMessage.id,
-          ...(active ? {} : { active: false }),
-        },
-      });
-      // 正常に終わった回答では、提案の紐付けも同じトランザクションで行う（片方だけ成功して提案が履歴から消えるのを防ぐ）。
-      if (options.strictProposals) await attachProposals(user.id, proposalIds, row.id, tx);
-      // 発言の親（前の回答、先頭なら root）。画面は手元の直前の発言と比べ、違えば（前の回が手元の ID のまま・別の端末の発言がある）読み直す。
-      return { id: row.id, active, versions, parentId: tree.parent.get(userMessage.id) };
-    });
-    let saved: { id: string; active?: boolean; versions?: boolean; parentId?: string };
-    try {
-      saved = await write();
-    } catch (error) {
-      // DB の一時的な失敗（接続の切断・混雑・書き込みの衝突）は 1 度だけ送り直す。
-      if (!isTransientError(error)) throw error;
-      logHarness("chat.save_retry", safeErrorFields(error), "error");
-      try {
-        saved = await write();
-      } catch (retryError) {
-        // 1 回目が保存できていた（同じ ID の行がある）なら、それを使う。
-        const existing = await prisma.message.findFirst({ where: { id: answerId, sessionId: session.id }, select: { id: true } }).catch(() => null);
-        if (!existing) throw retryError;
-        saved = existing;
-      }
-    }
-    if (!options.strictProposals) {
-      await attachProposals(user.id, proposalIds, saved.id).catch((error: unknown) => {
-        logHarness("chat.attach_proposals_failed", { proposals: proposalIds.length, ...safeErrorFields(error) }, "error");
-      });
-    }
-    // 保存後に updatedAt を更新し、セッション一覧の並び順にも反映させる。並び順だけの話なので、失敗しても回答の保存は失敗にしない。
-    // 更新した行のタイトルと更新日時は完了イベントで画面へ渡す（一覧を読み直さずに済むように）。
-    let touched: { title: string; updatedAt: Date } | null = null;
-    try {
-      touched = await prisma.session.update({ where: { id: session.id }, data: { updatedAt: new Date() }, select: { title: true, updatedAt: true } });
-    } catch (error) {
-      logHarness("chat.session_touch_failed", safeErrorFields(error), "error");
-    }
-    return { ...saved, touched };
-  };
 
   const stream = new ReadableStream({
     cancel() {
@@ -1421,7 +1104,20 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
 
         // ユーザーに実際に流した本文だけをアシスタント発言として保存する。
         savingAnswer = true;
-        const saved = await saveAssistant(assistantText, { providerContext, strictProposals: true });
+        const saved = await saveAssistant({
+          sessionId: session.id,
+          userId: user.id,
+          userMessageId: userMessage.id,
+          answerId,
+          content: assistantText,
+          activitySteps,
+          thinkingMs,
+          model,
+          reasoning,
+          proposalIds,
+          providerContext,
+          strictProposals: true,
+        });
         // 保存できた回答のあとで何かが失敗しても、保存済みの回答に失敗文は足さない。
         answerSaved = true;
 
@@ -1490,7 +1186,18 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
           if (!delivered && !proposalIds.length) await refundUsage(usageTicket);
           thinkingMs ??= Date.now() - streamStartedAt;
           if (assistantText.trim() || proposalIds.length) {
-            await saveAssistant(assistantText).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "stopped", ...safeErrorFields(saveError) }, "error"));
+            await saveAssistant({
+              sessionId: session.id,
+              userId: user.id,
+              userMessageId: userMessage.id,
+              answerId,
+              content: assistantText,
+              activitySteps,
+              thinkingMs,
+              model,
+              reasoning,
+              proposalIds,
+            }).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "stopped", ...safeErrorFields(saveError) }, "error"));
           }
           await titleTask;
           close();
@@ -1521,7 +1228,18 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         emit(encodeActivityStreamEvent(failure));
 
         // 失敗の記録も保存できなければ、ログに残して閉じる（画面には失敗文まで流してある）。
-        await saveAssistant(persistedText).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "failure", ...safeErrorFields(saveError) }, "error"));
+        await saveAssistant({
+          sessionId: session.id,
+          userId: user.id,
+          userMessageId: userMessage.id,
+          answerId,
+          content: persistedText,
+          activitySteps,
+          thinkingMs,
+          model,
+          reasoning,
+          proposalIds,
+        }).catch((saveError: unknown) => logHarness("chat.save_failed", { phase: "failure", ...safeErrorFields(saveError) }, "error"));
 
         await titleTask;
         close();
