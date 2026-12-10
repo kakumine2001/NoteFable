@@ -18,6 +18,7 @@ const hookRuntime = vi.hoisted(() => {
   let currentResult: unknown;
   let rerenderScheduled = false;
   let generation = 0;
+  let renders = 0;
 
   const depsChanged = (prev?: unknown[], next?: unknown[]) =>
     !prev || !next || prev.length !== next.length || prev.some((v, i) => !Object.is(v, next[i]));
@@ -34,6 +35,7 @@ const hookRuntime = vi.hoisted(() => {
 
   function render() {
     if (!renderFn) return;
+    renders += 1;
     stateIdx = 0;
     refIdx = 0;
     cbIdx = 0;
@@ -65,12 +67,15 @@ const hookRuntime = vi.hoisted(() => {
       renderFn = null;
       currentResult = undefined;
       rerenderScheduled = false;
+      renders = 0;
     },
     mount<T>(fn: () => T) {
+      renders = 0;
       renderFn = fn;
       render();
       return {
         get current(): T { return currentResult as T; },
+        get renderCount(): number { return renders; },
         rerender() { render(); },
       };
     },
@@ -2656,5 +2661,232 @@ describe("useNotePages lazy canvas draft recovery", () => {
     expect(hook.current.activeId).toBe("n1");
 
     expect(parserLoader).not.toHaveBeenCalled();
+  });
+});
+
+describe("useNotePages render isolation", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    preloadPageEditor.mockClear();
+    sheetCleanupMock.isCleanup = false;
+    resetWebIdentityForTests();
+    resetDialogCaches();
+    hookRuntime.reset();
+  });
+
+  afterEach(() => {
+    hookRuntime.reset();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("causes 0 hook renders across 10 body edits and 0 hook renders on saving/saved queue transitions (1 setPages render when server bumps version/updatedAt)", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Body Test", 1);
+    let patchDeferred: Deferred<Response> | null = null;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      }
+      if (url === "/api/pages/p1" && init?.method === "PATCH") {
+        patchDeferred = deferred<Response>();
+        return patchDeferred.promise;
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+    expect(active).toBeDefined();
+
+    const subscriberEvents: string[] = [];
+    const unsubscribe = active.subscribe(() => {
+      const snap = active.readCurrent();
+      subscriberEvents.push(`${snap.status}:v${snap.version}`);
+    });
+
+    const rendersBeforeEdits = hook.renderCount;
+    for (let i = 1; i <= 10; i += 1) {
+      const blocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: `char-${i}`, styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+      active.edit({ ...active.readCurrent().content, blocks });
+    }
+    await flushMicrotasks();
+    // 本文 10 回の編集で useNotePages 呼び出し元の再描画は 0 回。購読者には 10 回すべて届く。
+    expect(hook.renderCount - rendersBeforeEdits).toBe(0);
+    expect(subscriberEvents).toHaveLength(10);
+    expect(active.readCurrent().status).toBe("pending");
+    expect(active.readCurrent().dirty).toBe(true);
+
+    // 1 秒後の自動保存開始（pending -> saving）：useNotePages の再描画は 0 回。
+    const rendersBeforeSave = hook.renderCount;
+    await vi.advanceTimersByTimeAsync(1000);
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(0);
+    expect(active.readCurrent().status).toBe("saving");
+    expect(subscriberEvents.at(-1)).toBe("saving:v1");
+
+    // サーバー応答で version / updatedAt が進まない場合：saving -> saved サイクル全体の再描画は 0 回。
+    patchDeferred!.resolve(jsonResponse({ version: 1, page: makeSummary(page1) }));
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(0);
+    expect(active.readCurrent().status).toBe("saved");
+    expect(subscriberEvents.at(-1)).toBe("saved:v1");
+
+    // 通常の保存（サーバーが version: 2 と新しい updatedAt を返す）：
+    // saving 遷移は 0 回、saved 遷移は 0 回、pages 一覧を更新する upsertSummary(data.page) だけが 1 回再描画する。
+    const blocksNext = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "saved-v2", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+    active.edit({ ...active.readCurrent().content, blocks: blocksNext });
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(0);
+
+    const flushPromise = active.flush();
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(0);
+    expect(active.readCurrent().status).toBe("saving");
+
+    patchDeferred!.resolve(jsonResponse({
+      version: 2,
+      page: { ...makeSummary(page1), version: 2, updatedAt: "2026-12-10T00:01:00.000Z" },
+    }));
+    expect(await flushPromise).toBe(true);
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(1);
+    expect(hook.current.pages.find((p) => p.id === "p1")?.version).toBe(2);
+    expect(active.readCurrent().status).toBe("saved");
+    expect(active.readCurrent().version).toBe(2);
+
+    unsubscribe();
+  });
+
+  it("causes 1 hook render per title edit (5 edits -> 5 page-list renders, 0 extra refresh renders)", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Start", 1);
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+    const before = hook.renderCount;
+
+    for (const title of ["A", "AB", "ABC", "ABCD", "ABCDE"]) {
+      active.edit({ ...active.readCurrent().content, title });
+      await flushMicrotasks();
+    }
+    // タイトルはサイドバー（pages 一覧）に表示されるため setPages 分の 5 回だけ再描画し、refresh による余分な再描画はない。
+    expect(hook.renderCount - before).toBe(5);
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
+    expect(active.readCurrent().content.title).toBe("ABCDE");
+  });
+
+  it("causes 0 hook renders on save error, 1 setPages render on 409 conflict, sets/clears backupError, and notifies every queue subscriber on external page-updated conflict", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Error & Conflict", 1);
+    let patchMode: "error" | "conflict" = "error";
+    const serverLatest = makePage("p1", "Other Tab Title", 2);
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      }
+      if (url === "/api/pages/p1" && init?.method === "PATCH") {
+        if (patchMode === "error") {
+          return Promise.resolve(jsonResponse({ error: "Temporary failure" }, 500));
+        }
+        return Promise.resolve(jsonResponse({ error: "Conflict", page: serverLatest }, 409));
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+
+    const seenA: string[] = [];
+    const seenB: string[] = [];
+    const unsubA = active.subscribe(() => { seenA.push(`${active.readCurrent().status}:${active.readCurrent().error}`); });
+    const unsubB = active.subscribe(() => { seenB.push(`${active.readCurrent().status}:${active.readCurrent().latest?.version ?? ""}`); });
+
+    const before = hook.renderCount;
+    const blocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "draft", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+    active.edit({ ...active.readCurrent().content, blocks });
+    await flushMicrotasks();
+
+    // 1. 500 error -> 0 hook renders, both subscribers receive error state and message.
+    expect(await active.flush()).toBe(false);
+    await flushMicrotasks();
+    expect(hook.renderCount - before).toBe(0);
+    expect(active.readCurrent().status).toBe("error");
+    expect(active.readCurrent().error).toBe("Temporary failure");
+    expect(seenA.at(-1)).toBe("error:Temporary failure");
+    expect(seenB.at(-1)).toBe("error:");
+
+    // 2. 409 conflict (same meta, different version) -> both subscribers receive conflict + latest.
+    // Note: 409 catch calls setPages(map(mergeSummaryMeta)) which updates pages reference once when caught.latest is present.
+    const beforeConflict = hook.renderCount;
+    patchMode = "conflict";
+    expect(await active.flush()).toBe(false);
+    await flushMicrotasks();
+    expect(active.readCurrent().status).toBe("conflict");
+    expect(active.readCurrent().latest).toEqual(serverLatest);
+    expect(seenA.at(-1)).toBe("conflict:Conflict");
+    expect(seenB.at(-1)).toBe("conflict:2");
+    expect(hook.renderCount - beforeConflict).toBe(1);
+
+    // 3. External notefable:page-updated while dirty -> 0 hook renders when list is not loaded or summary unchanged,
+    // and subscribers receive conflict via queue.notify().
+    const active2 = hook.current.active!;
+    await hook.current.loadLatest();
+    await flushMicrotasks();
+    expect(active2.readCurrent().status).toBe("saved");
+
+    const beforeExternal = hook.renderCount;
+    const dirtyBlocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "dirty", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+    active2.edit({ ...active2.readCurrent().content, blocks: dirtyBlocks });
+    await flushMicrotasks();
+    expect(hook.renderCount - beforeExternal).toBe(0);
+
+    // Same title/icon/version=3 triggers upsertSummary (1 setPages render for version 3), and queue.notify() notifies all subscribers without refresh.
+    const externalV3 = makePage("p1", "Other Tab Title", 3);
+    window.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: externalV3 }));
+    await flushMicrotasks();
+    expect(active2.readCurrent().status).toBe("conflict");
+    expect(active2.readCurrent().latest).toEqual(externalV3);
+    expect(seenB.at(-1)).toBe("conflict:3");
+
+    // 4. Draft backup error sets backupError once when localStorage throws, and clears back to "" on the next successful backup.
+    const originalSetItem = localStorage.setItem.bind(localStorage);
+    let failStorage = true;
+    localStorage.setItem = ((key: string, value: string) => {
+      if (failStorage) throw new Error("QuotaExceededError");
+      originalSetItem(key, value);
+    }) as typeof localStorage.setItem;
+    const beforeBackupErr = hook.renderCount;
+    const moreBlocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "quota-hit", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+    active2.edit({ ...active2.readCurrent().content, blocks: moreBlocks });
+    await flushMicrotasks();
+    expect(hook.current.backupError).not.toBe("");
+    expect(hook.renderCount - beforeBackupErr).toBe(1);
+    // Repeated failure with same backupError causes 0 extra renders.
+    active2.edit({ ...active2.readCurrent().content, blocks: dirtyBlocks });
+    await flushMicrotasks();
+    expect(hook.renderCount - beforeBackupErr).toBe(1);
+    // Recovery clears backupError back to "" (1 render).
+    failStorage = false;
+    active2.edit({ ...active2.readCurrent().content, blocks: moreBlocks });
+    await flushMicrotasks();
+    expect(hook.current.backupError).toBe("");
+    expect(hook.renderCount - beforeBackupErr).toBe(2);
+
+    unsubA();
+    unsubB();
   });
 });

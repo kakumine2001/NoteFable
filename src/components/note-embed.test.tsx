@@ -10,18 +10,33 @@ import type { EmbedApi, NativeMessage } from "@/lib/native-bridge";
 const editorBridge = vi.hoisted(() => ({
   onChange: null as ((blocks: Block[]) => void) | null,
   lastBlocks: null as Block[] | null,
+  noteEmbedRenders: 0,
+  noteEditorRenders: 0,
+  pageAssistantRenders: 0,
+  backlinksRenders: 0,
 }));
 
 vi.mock("@/components/canvas-editors", () => ({
   CANVAS_EDITORS: {},
   pageEditor: () => function StubNoteEditor(props: { blocks: Block[]; onChange: (blocks: Block[]) => void }) {
+    editorBridge.noteEditorRenders += 1;
     editorBridge.onChange = props.onChange;
     editorBridge.lastBlocks = props.blocks;
     return null;
   },
 }));
-vi.mock("@/components/page-assistant", () => ({ PageAssistant: () => null }));
-vi.mock("@/components/note-backlinks", () => ({ NoteBacklinksSection: () => null }));
+vi.mock("@/components/page-assistant", () => ({
+  PageAssistant: () => {
+    editorBridge.pageAssistantRenders += 1;
+    return null;
+  },
+}));
+vi.mock("@/components/note-backlinks", () => ({
+  NoteBacklinksSection: () => {
+    editorBridge.backlinksRenders += 1;
+    return null;
+  },
+}));
 vi.mock("@/components/draw-diagram-dialog", () => ({ DrawDiagramHost: () => null }));
 vi.mock("@/components/slides-wizard", () => ({ SlidesWizardHost: () => null }));
 vi.mock("@/components/ai-generate-panel", () => ({ AiGenerateHost: () => null, WorkspaceAiEntry: () => null }));
@@ -30,7 +45,9 @@ vi.mock("@/lib/lazy-dialogs", () => ({
   AI_CREATION_INTENT_HANDLERS: {},
   LazyCanvasPagePlaceholder: () => null,
   LazyNoteHistoryDialog: () => null,
-  useIdlePreloadLazyDialogs: () => {},
+  useIdlePreloadLazyDialogs: () => {
+    editorBridge.noteEmbedRenders += 1;
+  },
 }));
 vi.mock("@/lib/i18n/blocknote-locales", () => ({ loadBlockNoteDictionary: () => Promise.resolve() }));
 vi.mock("@/lib/preload-editor", () => ({ preloadPageEditor: () => {} }));
@@ -184,6 +201,10 @@ describe("NoteEmbed native message sequence", () => {
   beforeEach(() => {
     editorBridge.onChange = null;
     editorBridge.lastBlocks = null;
+    editorBridge.noteEmbedRenders = 0;
+    editorBridge.noteEditorRenders = 0;
+    editorBridge.pageAssistantRenders = 0;
+    editorBridge.backlinksRenders = 0;
   });
 
   afterEach(() => {
@@ -515,6 +536,101 @@ describe("NoteEmbed native message sequence", () => {
       { type: "saveState", state: "saved" },
     ]);
     expect(win.location.href).toBe("https://app.notefable.com/note-embed?page=p2");
+
+    await view.unmount();
+  });
+
+  it("causes 0 NoteEmbed renders across 10 body edits, saving start, and save error while still posting native messages", async () => {
+    vi.useFakeTimers();
+    const { win } = installDom("https://app.notefable.com/note-embed?page=p1");
+    const messages: NativeMessage[] = [];
+    win.NoteFableNative = {
+      postMessage(json: string) {
+        messages.push(JSON.parse(json) as NativeMessage);
+      },
+    };
+
+    const initial = makePage("p1", "Isolated Embed", 1, [paragraph("b1", "init")]);
+    let patchDeferred: Deferred<Response> | null = null;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === "/api/pages/p1") {
+        return jsonResponse({ page: initial });
+      }
+      if (method === "PATCH" && url === "/api/pages/p1") {
+        patchDeferred = deferred<Response>();
+        return patchDeferred.promise;
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    }) as typeof fetch;
+
+    const view = mount(<NoteEmbed />);
+    await act(async () => {
+      view.render();
+      await flushMicrotasks();
+    });
+    messages.length = 0;
+    const rendersAfterLoad = editorBridge.noteEmbedRenders;
+    const assistantAfterLoad = editorBridge.pageAssistantRenders;
+    const backlinksAfterLoad = editorBridge.backlinksRenders;
+
+    // 1. 10 body edits -> 0 NoteEmbed / PageAssistant / NoteBacklinks renders, posts only one saveState: "unsaved".
+    for (let i = 1; i <= 10; i += 1) {
+      await act(async () => {
+        editorBridge.onChange?.([paragraph("b1", `text-${i}`)]);
+        await flushMicrotasks();
+      });
+    }
+    expect(editorBridge.noteEmbedRenders - rendersAfterLoad).toBe(0);
+    expect(editorBridge.pageAssistantRenders - assistantAfterLoad).toBe(0);
+    expect(editorBridge.backlinksRenders - backlinksAfterLoad).toBe(0);
+    expect(messages).toEqual([{ type: "saveState", state: "unsaved" }]);
+    messages.length = 0;
+
+    // 2. Autosave starts (pending -> saving) -> 0 NoteEmbed renders, posts saveState: "saving".
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushMicrotasks();
+    });
+    expect(editorBridge.noteEmbedRenders - rendersAfterLoad).toBe(0);
+    expect(messages).toEqual([{ type: "saveState", state: "saving" }]);
+    messages.length = 0;
+
+    // 3. Save fails (500) -> 0 NoteEmbed renders, posts saveState: "error" and renders warning alert.
+    await act(async () => {
+      patchDeferred!.resolve(jsonResponse({ error: "Offline" }, 500));
+      await flushMicrotasks();
+    });
+    expect(editorBridge.noteEmbedRenders - rendersAfterLoad).toBe(0);
+    expect(messages).toEqual([{ type: "saveState", state: "error" }]);
+    expect(view.container.textContent).toContain("Offline");
+    messages.length = 0;
+
+    // 4. Retry succeeds with version 2 -> 1 NoteEmbed render (from upsertSummary(data.page) updating pages version/updatedAt),
+    // posts meta(v2) + saveState: "saved", and clears warning alert.
+    await act(async () => {
+      const retryBtn = Array.from(view.container.querySelectorAll("button")).find((btn) => btn.textContent?.includes("Retry save"))!;
+      retryBtn.click();
+      await flushMicrotasks();
+    });
+    expect(editorBridge.noteEmbedRenders - rendersAfterLoad).toBe(0);
+    expect(messages).toEqual([{ type: "saveState", state: "saving" }]);
+    messages.length = 0;
+
+    await act(async () => {
+      patchDeferred!.resolve(jsonResponse({
+        version: 2,
+        page: { ...initial, version: 2, updatedAt: "2026-12-10T00:01:00.000Z" },
+      }));
+      await flushMicrotasks();
+    });
+    expect(editorBridge.noteEmbedRenders - rendersAfterLoad).toBe(1);
+    expect(messages).toEqual([
+      { type: "meta", title: "Isolated Embed", icon: null, version: 2 },
+      { type: "saveState", state: "saved" },
+    ]);
+    expect(view.container.textContent).not.toContain("Offline");
 
     await view.unmount();
   });
