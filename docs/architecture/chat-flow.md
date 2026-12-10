@@ -84,17 +84,19 @@ POST /api/chat
 - AI 角色形象：空对话首页与每条回答标签显示当前选择的预设 AI 角色（`src/lib/characters.ts` 共 7 个：默认 `quill`、以及 `foldie`、`piko`、`velo`、`sora`、`loop`、`orbit`）或上传图片（`src/lib/app-icon.ts`，存本机 `localStorage`），由 `src/components/character-avatar.tsx` 按 `idle / typing / thinking / responding / completed / error` 状态渲染动画（`page.tsx` 经 `deriveTurnCharacterState` 驱动）；系统启用“减少动态效果”时静止。空对话首页由 `src/components/empty-conversation.tsx` 渲染角色、标题与桌面端起手提示。
 - 输入框高度随行数增长，上限是 CSS 的 `max-h-40`，超过后在框内滚动；宽度变化时重新计算。
 - Enter 发送、Shift+Enter 换行。触摸为主的设备（`(hover: none) and (pointer: coarse)`）没有 Shift+Enter，所以 Enter 换行，用发送按钮发送；外接键盘可用 Ctrl/Cmd+Enter 发送。IME 确定用的 Enter 不发送。
-- 发送后滚到最下面，回答流式到达期间跟随最下面（`followBottomRef`）。用户向上滚（滚轮向上、手指拖动，或离底部超过 48px）就停止跟随，回到底部后恢复。从搜索结果跳到某条消息时不跟随。
+- 发送后滚到最下面，回答流式到达期间跟随最下面（`followBottomRef`，`src/lib/workspace-page/use-chat-scroll.ts`）。用户向上滚（滚轮向上、手指拖动，或离底部超过 48px）就停止跟随，回到底部后恢复。从搜索结果跳到某条消息时不跟随。
 - 流式正文按帧合并后再交给界面（`readChatEventStream`，`/app` 和页面 AI 面板共用）：距上次交出不到 32ms（`STREAM_FLUSH_INTERVAL_MS`）时先攒着，到时在下一帧（`requestAnimationFrame`）把这段时间的正文增量和途中经过一次交出，Markdown 不必每个增量都重画。标签页在后台、没有 `requestAnimationFrame`（Node 测试）或这一帧迟迟不来时由定时器交出（最多再等 120ms）。流正常结束、出错或被停止（中止）时，剩下的立即交出，不丢最后一段。思考时长按这一批里第一段正文**到达**的时刻算，不是交出的时刻。提案的自动应用照旧在事件到达时立即同步。Android / iOS 原本就按 40ms 合并（`flushIntervalMs`）。
-- 交出的正文增量不写进页面的 `messages`（state），而是放进 `src/lib/chat-stream-store.ts` 的外部容器（按“会话键 + 消息 ID”存正文、途中经过、思考时长）。只有正在生成的那一条 `ChatMessage`（`live`）用 `useSyncExternalStore` 订阅并重画，并在画出前让会话跟随最下面（`onLiveRender`）；侧栏、其他消息、输入栏每帧都不重画。AI 角色的“思考中 → 回答中”只在第一次有输出时让页面重画一次。新聊天拿到会话 ID 时，容器随 `migrateCachedMessages` 一起迁移；切到别的会话时后台继续写入容器，切回来时那条回答直接读到。回答结束（完成、失败、停止）时，`streamChatInto` 先把容器里的内容写回 `sessionMessagesRef` / `messages`（显示中的会话用 `flushSync` 当场画出），再从容器删除，所以不会少一帧或丢字；之后的完成事件换 ID、接失败文字、停止后的整理都读写回后的消息。等待秒数由这条消息自己计时（`thinkingStartedAt`），页面不再每 250ms 重画。页面 AI 面板（`page-assistant.tsx`）用同样的容器。
+- 交出的正文增量不写进页面的 `messages`（state），而是放进 `src/lib/chat-stream-store.ts` 的外部容器（按“会话键 + 消息 ID”存正文、途中经过、思考时长）。只有正在生成的那一条 `ChatMessage`（`live`）用 `useSyncExternalStore` 订阅并重画，并在画出前让会话跟随最下面（`onLiveRender`，`src/lib/workspace-page/use-chat-scroll.ts`）；侧栏、其他消息、输入栏每帧都不重画。AI 角色的“思考中 → 回答中”只在第一次有输出时让页面重画一次。新聊天拿到会话 ID 时，容器随 `migrateCachedMessages` 一起迁移；切到别的会话时后台继续写入容器，切回来时那条回答直接读到。回答结束（完成、失败、停止）时，`streamChatInto` 先把容器里的内容写回 `sessionMessagesRef` / `messages`（显示中的会话用 `flushSync` 当场画出），再从容器删除，所以不会少一帧或丢字；之后的完成事件换 ID、接失败文字、停止后的整理都读写回后的消息。等待秒数由这条消息自己计时（`thinkingStartedAt`），页面不再每 250ms 重画。页面 AI 面板（`page-assistant.tsx`）用同样的容器。
 - 回答的 Markdown 按块渲染：`src/lib/markdown-blocks.ts` 只在顶层空行之后切块，不切进代码块、`$$` 公式、表格、引用、列表和链接定义；有引用式链接定义或脚注时整段算一块。`assistant-markdown.tsx` 每块一个 memo 的 `ReactMarkdown`，流式时只有最后一块（正在增长的）重新解析。块与块之间放一个换行文字节点，画出的 DOM 与整段一次渲染完全相同（单元测试逐一对照，含随机文档与每个流式前缀）。
 - 输入框的文字和焦点放在 `src/lib/composer-text-store.ts` 的外部容器里（不是页面的 state）。打字时只有输入框（`src/components/composer-input.tsx` 的 `ComposerTextarea`）重画；发送按钮、空对话首页的角色和起手提示经 `ComposerDraft` 只在“有没有正文 / 有没有焦点”变化时重画。会话列表、页面侧栏、工作区和消息列表打字时都不重画。下稿保存与恢复、被拒下稿恢复、分享接收都直接读写这个容器。
+- 附件后台上传的进度（`src/lib/eager-uploads.ts`）也不再触发整个 `/app` 页面按百分比重画：`useChatAttachmentsState`（`src/lib/workspace-page/use-chat-attachments.ts`）通过 `useUploadsPending` 仅用 `subscribeStatus` 订阅布尔值 `uploadsPending`（只在“是否有未完成或失败的附件”真正翻转时重画页面，进度百分比更新不通知）；每个附件缩略图（`src/components/file-attachment.tsx` 的 `SubscribedUploadTileStatus` / `SubscribedComposerFileCard`）经 `subscribeFile(id)` 各自订阅对应文件的状态，单文件进度更新只重画该文件自己的缩略图；发送、重试、移除等事件处理器直接读 `uploads` 实例的当前状态。
+- 打开已缓存的会话或回合结束回退拉取历史时，`reconcileFetchedMessages`（`src/lib/chat-message-sync.ts`）先按既有规则构造每条合并后的消息，再通过泛型严格结构比较（`isStructurallyEqual`：原始值按 `Object.is`、纯数组按长度与顺序、纯对象按自身可枚举键集合与键值，其余类型只认引用相等）与当前持有的同 ID 消息对照；完全一致时沿用原消息对象引用，避免已 memo 的 `ChatMessage` 重复渲染，返回数组本身仍保持新数组以维持页面既有效果依赖。
 - 已完成的消息没有加 `content-visibility: auto`：屏幕外的消息会跳过布局、高度变成估计值，跟随最下面、打开会话时固定到最下面、搜索跳转（`revealChatMessage` 用 `scrollIntoView` 定位）和回答操作菜单（按按钮的 `getBoundingClientRect` 定位）都会算错位置，估计高度还会让滚动条跳动。收益不抵风险，不使用。
 - 请求中途失败时，已经收到的回答正文保留，失败文字接在后面（`failure` 的 `offset` 指向失败文字的开头）。
 
 ### 附件的后台上传
 
-和 ChatGPT 一样，附件在加进输入栏的那一刻（“＋”选择、粘贴、拖放、系统分享）就在后台上传，发送时只交出已经拿到的凭证。网页是 `src/lib/eager-uploads.ts`（`/app` 和页面 AI 面板共用），Android `ui/EagerUploads.kt`、iOS `Core/Chat/EagerUploads.swift` 规则相同：
+和 ChatGPT 一样，附件在加进输入栏的那一刻（“＋”选择、粘贴、拖放、系统分享）就在后台上传，发送时只交出已经拿到的凭证。网页是 `src/lib/eager-uploads.ts`（`/app` 经 `src/lib/workspace-page/use-chat-attachments.ts`，与页面 AI 面板共用），Android `ui/EagerUploads.kt`、iOS `Core/Chat/EagerUploads.swift` 规则相同：
 
 - **每个文件单独上传**，同时最多 3 个（`EAGER_UPLOAD_CONCURRENCY`），其余排队。每个文件各自请求一次 `POST /api/uploads` 换凭证，再直传 Blob。
 - **状态在缩略图上**：上传中（半透明遮罩 + 进度环；拿到凭证前、或不回报进度的小文件转圈，系统“减少动态效果”时不转）、完成、失败（红色描边和底色，中间是 `RotateCw` 的重试按钮，读屏为 “Retry upload”）。右上角 × 一直可点：上传中的会中止并删掉已发的凭证，已上传的在后台删掉。输入框、引用、附加页面都不再因为上传而锁住，也没有全局的“上传中”状态行。
@@ -102,7 +104,7 @@ POST /api/chat
 - **模型不能读图**时图片不上传（照旧提示不能附图），换到能读图的模型或打开「生成图片」后才开始上传。
 - **发送被拒、回到输入栏的附件**（429、413、会话建不起来等）：服务端已经用掉了那些凭证，所以回到输入栏后重新上传。还没真正发出（例如准备期间换了聊天）时凭证原样还给输入栏，不重新上传。
 - **身份变了**（登录、退出、换账号，网页另有跨标签页的身份变化）或离开页面：中止所有上传、删掉已上传的临时文件；网页跨标签页变化后用新身份重新上传输入栏里的附件，原生清空输入栏的附件（和清空草稿一致）。
-- **网页的请求**：换凭证的 `POST /api/uploads` 走 `identityFetch`（第一次访问、身份还没确定时一次只发一个，免得几个文件同时上传各自建出不同的匿名用户）；30 秒期限和 × 的中止一直管到读完回应正文。网页分屏 / 页面 AI 面板发送时截的选区图另带 `pendingImageBytes`（这次发送里已上传图片的大小），和它们合起来放不下时只去掉选区图、照常发出。
+- **网页的请求**：换凭证的 `POST /api/uploads` 走 `identityFetch`（第一次访问、身份还没确定时一次只发一个，免得几个文件同时上传各自建出不同的匿名用户）；30 秒期限和 × 的中止一直管到读完回应正文。直传用的 `@vercel/blob/client` 不进首次页面加载，而在第一次开始上传时与 `POST /api/uploads` 并行按需 `import()`（并发上传共享同一个 Promise，失败后清掉缓存以便重试）。网页分屏 / 页面 AI 面板发送时截的选区图另带 `pendingImageBytes`（这次发送里已上传图片的大小），和它们合起来放不下时只去掉选区图、照常发出。
 
 - **服务端**：`POST /api/uploads` 在回应之后（`after()`）才清理过期的临时上传，不再拖慢凭证，同一个用户 5 分钟最多清理一次（Blob 的 `list` 收费，现在是每个文件一次请求）；有 `pendingImageBytes`（只在这批有图片时，最多算 100 MiB）时存储检查把它加进去；`/api/chat` 和 `/api/images` 读临时文件时最多 4 个并行（保持顺序，读完照旧全部删除）。凭证仍是绑定本人的 HS256 JWT、1 小时有效、放在 `chat-uploads/<userId>/`；发凭证前照旧先检查存储空间（413 `storage_limit`）。
 
@@ -554,7 +556,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 回答的复制、保存为笔记与 Markdown 导出
 
-每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
+每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行，失败后清掉缓存以走既有错误提示并支持重试）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
 
 显示条件在 `src/components/chat-message.tsx`：角色是 ASSISTANT、有 `sessionId`、不在生成中（`isGenerating`：当前会话正在流式输出，且这是最后一条）、不是失败消息、不是正在生成图片、`content.trim()` 非空。请求失败时 `page.tsx` 把那条 “Request failed: …” 标成 `Message.failed`；这个字段只存在于浏览器当前页面的内存里，不入库，刷新后不再区分。页面里的 AI 面板（`page-assistant.tsx`）不传 `sessionId`，所以没有这一行。行内的状态通过 `role=status` 通知读屏器，错误显示在行内的 `role=alert` 文字里；手机和桌面都只在回答下显示复制与三个点图标，名称保留给读屏器；保存和打开页面等文字只出现在菜单内。
 
@@ -590,13 +592,13 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 - **发送格式**：不加新字段，也不改服务端。`composeQuotedMessage`（`src/lib/chat-quote.ts`）把引用写成 Markdown 引用块放在提问前面：`> 每一行` + 空行 + 提问，作为普通的 `message` 发出、原样保存，模型看到的就是这段文字。只有引用没有提问时不能发送（与空输入相同）。
 - **显示**：`splitQuotedMessage` 只在发言开头是引用块、后面隔一个空行还有正文时才分开；提问气泡里引用灰字在上（全文，不折叠），正文在下。自己手写的引用开头的发言也会这样显示。编辑发言时编辑框里是完整原文（含 `> `）。服务端的临时标题（`src/app/api/chat/wire.ts` 与 `/api/images` 的 `makeTitle`）用引用后面的提问。
 - **发送准备期间**（重新上传过期附件、截取选区图）：引用可以照常移除或替换；这次发送用按下发送时的内容。
-- **被拒绝时**：放回输入框的是提问，引用回到输入框上方（等待期间已经选了别的引用时保留它，被拒的提问连同引用块整段放回输入框）；没有引用时放回打的原文；登录前暂存的草稿（`savePendingDraft`）带着引用块，回来时同样拆开。
+- **被拒绝时**：放回输入框的是提问，引用回到输入框上方（等待期间已经选了别的引用时保留它，被拒的提问连同引用块整段放回输入框）；没有引用时放回打的原文；登录前暂存的草稿（`savePendingDraft`，`/app` 经 `src/lib/workspace-page/use-limit-prompts.ts`）带着引用块，回来时同样拆开。
 - **同一格式的其他用法**：笔记编辑器里选中文字的 “Ask NoteFable” 也用 `normalizeQuote` 和 `composeQuotedMessage`。在笔记助手面板里发送时另带 `noteSelection=1`（[notes-flow.md](notes-flow.md#页面里的-ai-助手)）；在桌面分屏的页面面板里则直接成为聊天输入框上方的引用条，按普通发言发送（见“聊天与页面分屏”）。
 - Android：`ui/QuoteSelection.kt`，见 [android-native.md](android-native.md#回答体验)。
 
 ## 拖放添加文件
 
-有鼠标的设备上，把文件拖到聊天视图（`.notion-page` 整块，含顶栏和输入框）时显示虚线框的 “Drop files to attach”，放下后与 “＋” 选择文件、粘贴图片走同一个 `addUploadFiles`（同样的数量、大小、类型校验和错误提示），放下就开始上传（见“附件的后台上传”）。只处理拖进来的是文件（`dataTransfer.types` 含 `Files`）的情况，拖文字不受影响；别的附件还在上传时也照样接收。拖到受理范围外（侧栏等）放下时，窗口级的 `dragover` / `drop` 只阻止浏览器打开文件、离开页面。Android 不适用。
+有鼠标的设备上，把文件拖到聊天视图（`.notion-page` 整块，含顶栏和输入框）时显示虚线框的 “Drop files to attach”，放下后与 “＋” 选择文件、粘贴图片走同一个 `addUploadFiles`（`src/lib/workspace-page/use-chat-attachments.ts`，同样的数量、大小、类型校验和错误提示），放下就开始上传（见“附件的后台上传”）。只处理拖进来的是文件（`dataTransfer.types` 含 `Files`）的情况，拖文字不受影响；别的附件还在上传时也照样接收。拖到受理范围外（侧栏等）放下时，窗口级的 `dragover` / `drop` 只阻止浏览器打开文件、离开页面。Android 不适用。
 
 ## 聊天与页面分屏
 

@@ -4,7 +4,7 @@ import { ArrowUpRight, Check, Copy, Download, Ellipsis, FilePlus2, Flag, GitBran
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "@/components/answer-actions.css";
-import { answerConversationUrl, answerFileName, answerToNoteContent, conversationToMarkdownFile, type AnswerSource, type ConversationMessage } from "@/lib/answer-export";
+import type { AnswerSource, ConversationMessage } from "@/lib/answer-export";
 import { writeClipboardText } from "@/lib/clipboard";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { watchMenuDismiss } from "@/lib/menu-dismiss";
@@ -47,6 +47,51 @@ function subscribe(listener: () => void) {
 }
 
 
+type AnswerExportModule = Pick<
+  typeof import("@/lib/answer-export"),
+  "answerConversationUrl" | "answerFileName" | "answerToNoteContent" | "conversationToMarkdownFile"
+>;
+const defaultImportAnswerExport = (): Promise<AnswerExportModule> => import("@/lib/answer-export");
+let importAnswerExport: () => Promise<AnswerExportModule> = defaultImportAnswerExport;
+let answerExportPromise: Promise<AnswerExportModule> | null = null;
+let loadedAnswerExport: AnswerExportModule | null = null;
+
+// ノート保存・会話ダウンロード用の変換（answer-export.ts）は初回表示では読み込まず、メニューを開いた時や操作時に動的に読み込む。
+// 同時呼び出しは 1 本の Promise を共有し、読み込み失敗時はキャッシュを消して次の再試行で取り直せるようにする。
+function loadAnswerExport(): Promise<AnswerExportModule> {
+  if (loadedAnswerExport) return Promise.resolve(loadedAnswerExport);
+  if (!answerExportPromise) {
+    const pending = importAnswerExport().then(
+      (mod) => {
+        loadedAnswerExport = mod;
+        return mod;
+      },
+      (error) => {
+        if (answerExportPromise === pending) answerExportPromise = null;
+        throw error;
+      },
+    );
+    answerExportPromise = pending;
+  }
+  return answerExportPromise;
+}
+
+function preloadAnswerExport() {
+  void loadAnswerExport().catch(() => undefined);
+}
+
+// テスト用: 動的読み込みの差し替えと保存状態・キャッシュの初期化。
+export function setAnswerExportLoaderForTests(loader?: () => Promise<AnswerExportModule>) {
+  importAnswerExport = loader ?? defaultImportAnswerExport;
+  answerExportPromise = null;
+  loadedAnswerExport = null;
+}
+
+export function resetAnswerSaveStateForTests() {
+  saves.clear();
+  listeners.forEach((listener) => listener());
+}
+
 const SAVE_FAILED = msg("Could not save to page. Try again.");
 
 function saveErrorMessage(status: number, data: Record<string, unknown>) {
@@ -55,12 +100,26 @@ function saveErrorMessage(status: number, data: Record<string, unknown>) {
   return SAVE_FAILED;
 }
 
+type SaveAnswerMeta = {
+  origin: string;
+  sessionId: string;
+  messageId: string;
+  conversationTitle: string;
+  savedAt: Date;
+};
+
 // 回答から新しいノートを 1 つ作る。サーバーが本文を検証し直す。成功したら一覧に加わるよう "notefable:page-created" を投げる。
-async function saveAnswer(key: string, content: string, source: AnswerSource): Promise<{ ok: true | "pending" } | { ok: false; message: string }> {
+async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): Promise<{ ok: true | "pending" } | { ok: false; message: string }> {
   // 同じ回答の保存がすでに進行中なら、何もしない（成功とは扱わない）。
   if (saves.has(key)) return { ok: "pending" };
   setSave(key, { status: "saving" });
   try {
+    const { answerConversationUrl, answerToNoteContent } = loadedAnswerExport ?? await loadAnswerExport();
+    const source: AnswerSource = {
+      conversationTitle: meta.conversationTitle,
+      conversationUrl: answerConversationUrl(meta.origin, meta.sessionId, meta.messageId),
+      savedAt: meta.savedAt,
+    };
     const { title, blocks } = answerToNoteContent(content, source);
     let response: Response;
     try {
@@ -286,11 +345,6 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
     }, STATUS_MS);
   }
 
-  // ボタンを押した時点の会話のタイトルと日時で、どこから保存したかを残す。
-  function source(): AnswerSource {
-    return { conversationTitle, conversationUrl: answerConversationUrl(window.location.origin, sessionId, messageId), savedAt: new Date() };
-  }
-
   async function copy() {
     setError(null);
     const copied = await writeClipboardText(content);
@@ -305,6 +359,9 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
     setDownloading(true);
     setError(null);
     try {
+      // 履歴取得と並行して変換モジュールを読み込む（メニュー開閉時の先読みが終わっていれば同期で使う）。
+      const exportPromise = loadedAnswerExport ? null : loadAnswerExport();
+      exportPromise?.catch(() => undefined);
       // 押した回答の位置や画面内のキャッシュによらず、この会話の保存済み履歴を全部取得する。
       const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
         cache: "no-store", signal: AbortSignal.timeout(30000),
@@ -312,8 +369,10 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
       const data = await response.json() as { messages?: ConversationMessage[] };
       if (!response.ok || !Array.isArray(data.messages) || !data.messages.length) throw new Error(t("Conversation unavailable"));
       if (!alive.current) return;
-      const exportSource = { conversationTitle, conversationUrl: answerConversationUrl(window.location.origin, sessionId), savedAt: new Date() };
-      downloadText(answerFileName(conversationTitle.trim() || "conversation"), conversationToMarkdownFile(data.messages, exportSource));
+      const exporter = loadedAnswerExport ?? await exportPromise!;
+      if (!alive.current) return;
+      const exportSource = { conversationTitle, conversationUrl: exporter.answerConversationUrl(window.location.origin, sessionId), savedAt: new Date() };
+      downloadText(exporter.answerFileName(conversationTitle.trim() || "conversation"), exporter.conversationToMarkdownFile(data.messages, exportSource));
       closeMenu();
       announce(t("Conversation downloaded"), "download");
     } catch {
@@ -328,11 +387,23 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
     // 保存中・保存済みは押しても何もしない（同じ回答から重複してノートを作らない）。
     if (save) return;
     setError(null);
-    const result = await saveAnswer(key, content, source());
+    // ボタンを押した時点の会話のタイトルと日時で、どこから保存したかを残す。
+    const result = await saveAnswer(key, content, {
+      origin: window.location.origin,
+      sessionId,
+      messageId,
+      conversationTitle,
+      savedAt: new Date(),
+    });
     if (!alive.current) return;
     if (result.ok === "pending") return;
     if (result.ok) announce(t("Saved to page"));
     else setError({ action: "save", message: result.message });
+  }
+
+  function openMenu(trigger: HTMLButtonElement, focusLast: boolean) {
+    preloadAnswerExport();
+    setMenu({ anchor: trigger.getBoundingClientRect(), trigger, focusLast });
   }
 
   function openNote(event: MouseEvent<HTMLAnchorElement>, pageId: string) {
@@ -351,11 +422,11 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
       </button>
       <button type="button" className="answer-action" aria-label={t("More answer options")} title={t("More options")}
         aria-haspopup="menu" aria-expanded={!!menu} aria-controls={menuId}
-        onClick={event => setMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false })}
+        onClick={event => openMenu(event.currentTarget, false)}
         onKeyDown={event => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
-          setMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
+          openMenu(event.currentTarget, event.key === "ArrowUp");
         }}>
         <Ellipsis size={18} strokeWidth={1.9} />
       </button>

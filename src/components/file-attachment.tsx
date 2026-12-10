@@ -1,8 +1,9 @@
 "use client";
 
 import { Image as ImageIcon, RotateCw, X } from "lucide-react";
+import { useCallback, useSyncExternalStore, type ComponentProps } from "react";
 import { formatUploadSize } from "@/lib/client-files";
-import type { EagerUploadState } from "@/lib/eager-uploads";
+import type { EagerUploads, EagerUploadState } from "@/lib/eager-uploads";
 import { formatFileMeta, getFileBadgeInfo, type FileBadgeKind } from "@/lib/file-badge";
 import { useT } from "@/components/i18n-provider";
 
@@ -94,6 +95,34 @@ export function UploadTileStatus({ upload, filename, onRetry }: { upload?: Eager
   return null;
 }
 
+const emptyUploadState = (): EagerUploadState | undefined => undefined;
+
+// 添付 1 件だけのアップロード状態を購読する。別の添付や親画面の進み具合更新では描き直されない。
+export function useUploadFileState(uploads: EagerUploads, fileId: string) {
+  const subscribe = useCallback(
+    (listener: () => void) => uploads.subscribeFile(fileId, listener),
+    [uploads, fileId],
+  );
+  const getSnapshot = useCallback(() => uploads.get(fileId), [uploads, fileId]);
+  return useSyncExternalStore(subscribe, getSnapshot, emptyUploadState);
+}
+
+// 画像タイルの進み具合・失敗表示。対象の fileId の更新だけで描き直され、要素は足さない。
+export function SubscribedUploadTileStatus({
+  uploads,
+  fileId,
+  filename,
+  onRetry,
+}: {
+  uploads: EagerUploads;
+  fileId: string;
+  filename: string;
+  onRetry: () => void;
+}) {
+  const upload = useUploadFileState(uploads, fileId);
+  return <UploadTileStatus upload={upload} filename={filename} onRetry={onRetry} />;
+}
+
 /**
  * Square file tile for the chat composer: exact 96x96 dimensions (flush with
  * 96x96 image thumbnails), top-start semantic format badge, independent top-end
@@ -141,6 +170,19 @@ export function ComposerFileCard({
       </div>
     </div>
   );
+}
+
+// ファイルタイルのカード。対象の fileId の更新だけで描き直され、要素は足さない。
+export function SubscribedComposerFileCard({
+  uploads,
+  fileId,
+  ...props
+}: Omit<ComponentProps<typeof ComposerFileCard>, "upload"> & {
+  uploads: EagerUploads;
+  fileId: string;
+}) {
+  const upload = useUploadFileState(uploads, fileId);
+  return <ComposerFileCard {...props} upload={upload} />;
 }
 
 /**

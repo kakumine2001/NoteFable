@@ -39,7 +39,12 @@ export class EagerUploads {
   // 送信が持っていった凭证の添付（送信が片付けるので、ここでは消さない・上げ直さない）。
   private readonly owned = new Set<string>();
   private readonly listeners = new Set<() => void>();
+  // 状態（uploading / ready / failed や登録の有無）が変わったときだけ知らせる購読。進み具合（%）だけの変化では呼ばない。
+  private readonly statusListeners = new Set<() => void>();
+  // 添付 ID ごとの購読。その添付の進み具合・状態が変わったときだけ呼ばれる。
+  private readonly fileListeners = new Map<string, Set<() => void>>();
   private snapshot: ReadonlyMap<string, EagerUploadState> = EMPTY;
+  private snapshotDirty = false;
   private active = 0;
   private disposed = false;
   // dispose（画面を離れる・身元が変わる）のたびに進める。前の世代で持っていった凭证は、戻さずに片付ける。
@@ -58,9 +63,41 @@ export class EagerUploads {
     return () => { this.listeners.delete(listener); };
   };
 
-  getSnapshot = () => this.snapshot;
+  // 状態（登録・完了・失敗・再試行・削除・片付け）が変わったときだけ知らせる購読。進み具合の更新では呼ばない。
+  subscribeStatus = (listener: () => void) => {
+    this.statusListeners.add(listener);
+    return () => { this.statusListeners.delete(listener); };
+  };
+
+  // 添付 1 件だけの購読。その添付の進み具合・状態が変わったときだけ呼ばれる。
+  subscribeFile = (id: string, listener: () => void) => {
+    let set = this.fileListeners.get(id);
+    if (!set) {
+      set = new Set();
+      this.fileListeners.set(id, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = this.fileListeners.get(id);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.fileListeners.delete(id);
+    };
+  };
+
+  getSnapshot = () => {
+    if (this.snapshotDirty) {
+      const next = new Map<string, EagerUploadState>();
+      for (const [id, entry] of this.entries) next.set(id, entry.state);
+      this.snapshot = next;
+      this.snapshotDirty = false;
+    }
+    return this.snapshot;
+  };
 
   static emptySnapshot = () => EMPTY;
+
+  static emptyFileSnapshot = (): EagerUploadState | undefined => undefined;
 
   get(id: string) {
     return this.entries.get(id)?.state;
@@ -76,7 +113,7 @@ export class EagerUploads {
     if (this.disposed || this.entries.has(id) || this.owned.has(id)) return;
     this.entries.set(id, { file, state: { status: "uploading", progress: null }, attempt: null });
     this.queue.push(id);
-    this.changed();
+    this.changed([id], true);
     this.pump();
   }
 
@@ -87,7 +124,7 @@ export class EagerUploads {
     entry.state = { status: "uploading", progress: null };
     entry.attempt = null;
     this.queue.push(id);
-    this.changed();
+    this.changed([id], true);
     this.pump();
   }
 
@@ -99,7 +136,7 @@ export class EagerUploads {
     this.dropFromQueue(id);
     entry.attempt?.controller.abort();
     if (entry.state.status === "ready") this.options.cleanup([entry.state.ticket]);
-    this.changed();
+    this.changed([id], true);
   }
 
   // 入力欄の添付一覧に合わせる：外れた添付は片付け、まだ状態の無い添付は（使えるものだけ）上げ始める。
@@ -114,6 +151,11 @@ export class EagerUploads {
   allReady(ids: Iterable<string>) {
     for (const id of ids) if (this.entries.get(id)?.state.status !== "ready") return false;
     return true;
+  }
+
+  // 送信ボタンを止める理由になる添付があるか（上げている途中・失敗・まだ上げていない）。
+  hasPending(ids: Iterable<string>) {
+    return !this.allReady(ids);
   }
 
   // 送信の前に待つものがあるか（上げている途中、または古くなって上げ直す凭证）。画面は「準備中」を出す。
@@ -145,7 +187,7 @@ export class EagerUploads {
         entry.state = { status: "uploading", progress: null };
         entry.attempt = null;
         this.queue.push(id);
-        this.changed();
+        this.changed([id], true);
       }
     }
     this.pump();
@@ -173,7 +215,7 @@ export class EagerUploads {
       this.entries.delete(id);
       this.owned.add(id);
     }
-    if (taken.size) this.changed();
+    if (taken.size) this.changed(taken.keys(), true);
     return taken;
   }
 
@@ -182,11 +224,13 @@ export class EagerUploads {
   reattach(taken: DetachedUploads, present: (id: string) => boolean) {
     const orphaned: string[] = [];
     const restart: Array<[string, File]> = [];
+    const restored: string[] = [];
     for (const [id, { file, state, generation }] of taken) {
       this.owned.delete(id);
       const keep = !this.disposed && present(id) && !this.entries.has(id);
       if (keep && generation === this.generation) {
         this.entries.set(id, { file, state, attempt: null });
+        restored.push(id);
         continue;
       }
       orphaned.push(state.ticket);
@@ -194,7 +238,7 @@ export class EagerUploads {
     }
     for (const [id, file] of restart) this.start(id, file);
     if (orphaned.length) this.options.cleanup(orphaned);
-    this.changed();
+    this.changed(restored, restored.length > 0);
   }
 
   // 送信が終わった。断られて入力欄へ戻った添付は、凭证がもう使われた（サーバーが消した）ので、次の sync で上げ直す。
@@ -206,6 +250,7 @@ export class EagerUploads {
   dispose() {
     this.disposed = true;
     this.generation += 1;
+    const ids = [...this.entries.keys()];
     const tickets: string[] = [];
     for (const entry of this.entries.values()) {
       entry.attempt?.controller.abort();
@@ -214,7 +259,7 @@ export class EagerUploads {
     this.entries.clear();
     this.queue.length = 0;
     if (tickets.length) this.options.cleanup(tickets);
-    this.changed();
+    this.changed(ids, ids.length > 0);
   }
 
   private now() {
@@ -256,7 +301,7 @@ export class EagerUploads {
           const progress = Math.max(0, Math.min(100, Math.round(percentage)));
           if (entry.state.progress === progress) return;
           entry.state = { status: "uploading", progress };
-          this.changed();
+          this.changed([id], false);
         },
       });
       const entry = current();
@@ -267,7 +312,7 @@ export class EagerUploads {
       }
       entry.state = { status: "ready", ticket: result.ticket, path: result.path, uploadedAt: this.now() };
       entry.attempt = null;
-      this.changed();
+      this.changed([id], true);
     } catch (error) {
       const entry = current();
       if (!entry || attempt.controller.signal.aborted) return;
@@ -278,7 +323,7 @@ export class EagerUploads {
         storageLimit,
       };
       entry.attempt = null;
-      this.changed();
+      this.changed([id], true);
       if (storageLimit) this.options.onStorageLimit?.(storageLimit);
     }
   }
@@ -286,7 +331,7 @@ export class EagerUploads {
   private waitUntil(done: () => boolean) {
     if (done()) return Promise.resolve();
     return new Promise<void>((resolve) => {
-      const unsubscribe = this.subscribe(() => {
+      const unsubscribe = this.subscribeStatus(() => {
         if (!done()) return;
         unsubscribe();
         resolve();
@@ -294,11 +339,17 @@ export class EagerUploads {
     });
   }
 
-  private changed() {
-    const next = new Map<string, EagerUploadState>();
-    for (const [id, entry] of this.entries) next.set(id, entry.state);
-    this.snapshot = next;
+  private changed(ids: Iterable<string>, statusChanged: boolean) {
+    this.snapshotDirty = true;
     for (const listener of [...this.listeners]) listener();
+    if (statusChanged) {
+      for (const listener of [...this.statusListeners]) listener();
+    }
+    for (const id of ids) {
+      const set = this.fileListeners.get(id);
+      if (!set) continue;
+      for (const listener of [...set]) listener();
+    }
   }
 }
 

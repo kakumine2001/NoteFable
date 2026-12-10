@@ -92,7 +92,7 @@ flowchart LR
 | `src/app/privacy/page.tsx`、`src/app/terms/page.tsx`、`src/app/legal-notice/page.tsx`、`src/app/delete-account/page.tsx` | 公开的隐私权政策、服务条款、特定商取引法に基づく表記（日文）与账号删除说明页 |
 | `src/app/api/sessions/*` | 会话列表、历史消息、会话图标、拖动重排、停止生成（`stop`）、版本切换（`versions`）、分支（`branch`）、导出（`export`）与整理成笔记（`page`） |
 | `src/app/api/pages/*` | 工作区页面 CRUD、版本检查、分组（`groups`）、拖动重排、子页面/收藏/页面设置/复制/图标、侧栏改名（`[pageId]/title`）、公开分享（`[pageId]/share`）、封面与附件（`covers`、`files`）、幻灯片用的聊天图片（`chat-images`）、工作区 AI 生图（`images`）、画成图（`diagram`）、AI 生成幻灯片（`slides/outline`、`slides/deck`）、反向链接（`[pageId]/backlinks`）、原生回答保存（`from-answer`）、回收站（`trash`）、编辑历史（`revisions`）、Markdown 导出（`export`）与导入（`import`）；页面 AI 面板的对话恢复走 `GET /api/sessions?noteId=` |
-| `src/lib/note-io.ts` | 笔记的 Markdown 导出格式、导入的个数 / 大小 / 扩展名上限与标题提取（[notes-flow.md](notes-flow.md#markdown-导出与导入)） |
+| `src/lib/note-io.ts`、`src/lib/note-import-limits.ts` | 笔记的 Markdown 导出格式、标题提取与导入上限（`note-import-limits.ts` 仅含纯常量与扩展名检查，供前端无副作用复用并由 `note-io.ts` 统一再导出，[notes-flow.md](notes-flow.md#markdown-导出与导入)） |
 | `src/lib/session-messages.ts` | 读取一个会话当前显示的消息（附件、附加页面、提案）的函数，`GET /api/sessions/:id/messages` 使用 |
 | `src/components/split-note-pane.tsx`、`src/lib/split-view.ts` | 桌面端聊天右侧的页面面板，以及分屏开关、所开页面和比例的本机保存（[chat-flow.md](chat-flow.md#聊天与页面分屏)） |
 | `src/app/base.css`、`src/app/globals.css`、`src/app/motion.css` | 路由级全局样式拆分：`base.css`（含唯一 `@import "tailwindcss"`、颜色变量、基础元素规则，以及从 `globals.css` / `motion.css` 按原序原样复制的介绍页、法律页、Not Found 与错误页所需规则）由根布局与 `global-error.tsx` 加载；工作区样式 `globals.css`（首行 `@reference "./base.css";` 以保持 Tailwind / LightningCSS 降级处理）与 `motion.css` 仅由 `/app`、`/note-embed` 和 `/s/[token]` 布局按序加载，工作区原有级联顺序不变。修改已被复制到 `base.css` 的规则时须在两处同步更新（`src/app/css-route-split.test.ts` 会校验字节一致与相对顺序，漏改会直接失败）；介绍页、法律页或错误页新用到的类名须把对应规则按原序复制到 `base.css` |
