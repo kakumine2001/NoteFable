@@ -140,39 +140,25 @@ import { creatablePageKinds, isPageKind, pageKindFeatures, pageKindOf, type Page
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
 import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
 import { resolveImportTargetDecision, type NewPageRequest } from "@/lib/workspace-sections";
+import {
+  getMessagesKey,
+  hasDraggedFiles,
+  NEW_SESSION_MESSAGES_KEY,
+  readErrorMessage,
+  readJsonObject,
+  stripAttachmentPreviewUrls,
+  type ErrorText,
+} from "@/lib/workspace-page/helpers";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
-const NEW_SESSION_MESSAGES_KEY = "__new_session__";
 // 検索結果などから開いたあと、その場所まで動かすための予約。開き終わる前に別の操作をされたら捨てる。
 const REVEAL_TTL_MS = 10000;
 // 会話・メッセージへのリンク（?chat= / &message=）の ID の形。DB の ID は英数字だけ。
 const LINK_ID = /^[\w-]{1,64}$/;
-type ErrorText = string | ((t: Translate) => string);
 type RevealTarget =
   | { kind: "chat"; sessionId: string; messageId: string }
   | { kind: "note"; noteId: string; blockId: string };
 type RevealRequest = RevealTarget & { expires: number };
-
-function getMessagesKey(sessionId: string | null) {
-  return sessionId ?? NEW_SESSION_MESSAGES_KEY;
-}
-
-
-function stripAttachmentPreviewUrls(message: Message): Message {
-  // previewUrl は送信直後の楽観表示だけで使うローカル URL。
-  // サーバーから再取得した履歴には API 経由の dataUrl が入るため、古い previewUrl を残さない。
-  if (!message.attachments?.some((attachment) => attachment.previewUrl)) {
-    return message;
-  }
-
-  return {
-    ...message,
-    attachments: message.attachments.map(({ previewUrl: _previewUrl, ...attachment }) => {
-      void _previewUrl;
-      return attachment;
-    }),
-  };
-}
 
 async function saveSessionIcon(sessionId: string, icon: string | null) {
   try {
@@ -191,22 +177,6 @@ async function saveSessionIcon(sessionId: string, icon: string | null) {
 
 // 会話アイコンの保存と一覧の再取得を突き合わせる。画面の状態を持たないので、ページ全体で 1 つを使う。
 const iconSync = new SessionIconSync(saveSessionIcon);
-
-async function readJsonObject(response: Response) {
-  // API 側が落ちた時に空 body や HTML が返っても、画面全体を unhandled rejection で壊さない。
-  const text = await response.text();
-  if (!text) return {};
-
-  try {
-    return JSON.parse(text) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-function readErrorMessage(data: Record<string, unknown>, fallback: string) {
-  return typeof data.error === "string" && data.error ? data.error : fallback;
-}
 
 // 会話の発言を端末に残す（persistent-cache.ts）。手元だけの仮の発言・生成中のものが混じっていれば残さない。
 function persistSessionMessages(sessionId: string, messages: readonly Message[], token: CacheToken) {
@@ -1491,10 +1461,6 @@ export default function Home() {
     if (ids.length || selection.captureImage) {
       setSplitSelection({ pageId: id, ids, captureImage: selection.captureImage });
     }
-  }
-
-  function hasDraggedFiles(event: React.DragEvent) {
-    return Array.from(event.dataTransfer.types).includes("Files");
   }
 
   // パソコンで会話へファイルを落としたら、「＋」から選んだのと同じ添付の流れへ渡す。
