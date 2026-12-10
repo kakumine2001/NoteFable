@@ -123,6 +123,20 @@ class ImageViewerMathTest {
         assertTrue(ImageViewerMath.shouldDismissVerticalDrag(-120f, 0f, 800f))
         assertTrue(ImageViewerMath.shouldDismissVerticalDrag(30f, 800f, 800f))
         assertFalse(ImageViewerMath.shouldDismissVerticalDrag(-150f, -800f, 800f, downwardOnly = true))
+
+        assertTrue(ImageViewerMath.isDismissDragDirection(0f, 20f, downwardOnly = false))
+        assertTrue(ImageViewerMath.isDismissDragDirection(25f, 20f, downwardOnly = false))
+        assertTrue(ImageViewerMath.isDismissDragDirection(-25f, -20f, downwardOnly = false))
+        assertFalse(ImageViewerMath.isDismissDragDirection(50f, 10f, downwardOnly = false))
+        assertFalse(ImageViewerMath.isDismissDragDirection(0f, -20f, downwardOnly = true))
+
+        assertEquals(1f, ImageViewerMath.dismissScaleForDrag(0f, 0f, 800f), 0.001f)
+        assertTrue(ImageViewerMath.dismissScaleForDrag(60f, 180f, 800f) < 0.95f)
+        assertEquals(0.78f, ImageViewerMath.dismissScaleForDrag(0f, 1000f, 800f), 0.001f)
+
+        assertEquals(1f, ImageViewerMath.snapPinchReleaseScale(1.03f), 0.001f)
+        assertEquals(1f, ImageViewerMath.snapPinchReleaseScale(1.05f), 0.001f)
+        assertEquals(1.2f, ImageViewerMath.snapPinchReleaseScale(1.2f), 0.001f)
     }
 
     @Test

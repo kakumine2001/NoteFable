@@ -129,6 +129,7 @@ struct UserTurn: View {
                         openViewer(for: image)
                     } label: {
                         ChatAttachmentThumbnail(source: image.dataUrl ?? "", side: side, cornerRadius: cornerRadius)
+                            .imageViewerSource(id: image.id, cornerRadius: cornerRadius)
                             .overlay {
                                 shape
                                     .strokeBorder(Color(light: 0x0F0F172A, dark: 0x1AFFFFFF), lineWidth: 1)
@@ -229,10 +230,12 @@ private struct UserSingleImageCard: View {
                     Image(uiImage: shown)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
+                        .background { Color.white.padding(0.5) }
                 }
             }
             .frame(width: CGFloat(cardSize.width), height: CGFloat(cardSize.height))
             .clipShape(shape)
+            .imageViewerSource(id: image.id, cornerRadius: cornerRadius)
             .overlay {
                 shape
                     .strokeBorder(Color(light: 0x0F0F172A, dark: 0x1AFFFFFF), lineWidth: 1)

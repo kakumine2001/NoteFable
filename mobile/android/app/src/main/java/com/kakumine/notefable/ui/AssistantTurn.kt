@@ -47,6 +47,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
@@ -303,6 +306,7 @@ private fun GeneratedImage(image: GeneratedImageDto, onOpen: () -> Unit, onSave:
     val openDescription = stringResource(R.string.image_open)
     val downloadDescription = stringResource(R.string.image_download)
     val shape = RoundedCornerShape(16.dp)
+    var loaded by remember(image.dataUrl) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().clip(shape)) {
         Box(
             Modifier
@@ -316,7 +320,15 @@ private fun GeneratedImage(image: GeneratedImageDto, onOpen: () -> Unit, onSave:
                 model = remember(image.dataUrl) { imageModel(image.dataUrl) },
                 contentDescription = null,
                 contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxWidth(),
+                onSuccess = { loaded = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        // 加载完成后在细边框内垫白底，避免深色模式下透明/半透明 PNG 变灰发黑。
+                        if (loaded && size.width > 2f && size.height > 2f) {
+                            drawRect(Color.White, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f))
+                        }
+                    },
             )
             Box(
                 Modifier

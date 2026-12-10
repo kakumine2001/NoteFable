@@ -83,6 +83,56 @@ final class ImageViewerUITests: XCTestCase {
         attachScreenshot(named: "image-viewer-dismissed")
     }
 
+    /// 打开生成图片 → 斜向单手下拉关闭，以及双击放大复位后再下拉关闭。
+    func testDiagonalSwipeAndSwipeAfterZoomResetDismissViewer() throws {
+        let app = launchImageChat()
+        let openCard = app.buttons[cardOpenId]
+        XCTAssertTrue(openCard.waitForExistence(timeout: 15), "Generated image card button should exist")
+
+        openCard.tap()
+        let closeButton = app.buttons[viewerCloseId]
+        XCTAssertTrue(closeButton.waitForExistence(timeout: 5), "Viewer close button should appear")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+
+        // 自然单手斜向下方拖移关闭（模拟 ChatGPT / 照片式拖拽）。
+        let diagStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.35))
+        let diagEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.82))
+        diagStart.press(forDuration: 0.05, thenDragTo: diagEnd)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5.0) { !closeButton.exists && openCard.exists && openCard.isHittable },
+            "Diagonal downward swipe at 1x should dismiss the image viewer"
+        )
+
+        // 重新打开 → 双击放大并再双击复原 → 下滑关闭仍应可用。
+        openCard.tap()
+        let viewerImage = app.images[viewerImageId]
+        XCTAssertTrue(closeButton.waitForExistence(timeout: 5), "Viewer should reopen")
+        XCTAssertTrue(viewerImage.waitForExistence(timeout: 5), "Viewer image should exist")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+
+        viewerImage.doubleTap()
+        XCTAssertTrue(
+            waitUntil(timeout: 4.0) { (viewerImage.value as? String) != "100%" },
+            "Double-tapping should zoom in"
+        )
+        viewerImage.doubleTap()
+        XCTAssertTrue(
+            waitUntil(timeout: 4.0) { (viewerImage.value as? String) == "100%" },
+            "Double-tapping again should reset zoom to 100%"
+        )
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        start.press(forDuration: 0.05, thenDragTo: end)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5.0) { !closeButton.exists && openCard.exists && openCard.isHittable },
+            "Swiping down after zooming out back to 1x should dismiss the image viewer"
+        )
+    }
+
     // MARK: - Helpers
 
     private func launchImageChat() -> XCUIApplication {

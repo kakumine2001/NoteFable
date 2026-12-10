@@ -1,6 +1,7 @@
 package com.kakumine.notefable.ui
 
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -14,8 +15,10 @@ object ImageViewerMath {
     const val MAX_SCALE = 5f
     const val DOUBLE_TAP_SCALE = 2.5f
     const val ZOOM_EPSILON = 0.01f
+    const val PINCH_SNAP_SCALE = 1.05f
     const val DISMISS_DISTANCE_PX = 110f
     const val DISMISS_VELOCITY_PX_PER_SEC = 650f
+    const val DISMISS_SLOPE = 0.6f
 
     val Identity = ViewerTransform(1f, 0f, 0f)
 
@@ -25,6 +28,29 @@ object ImageViewerMath {
     }
 
     fun isZoomed(scale: Float): Boolean = scale.isFinite() && scale > MIN_SCALE + ZOOM_EPSILON
+
+    /** 双指捏合回到接近 1× 时自动吸附到 1×，避免残留极小倍率导致下滑关闭失效。 */
+    fun snapPinchReleaseScale(scale: Float): Float {
+        val clamped = clampScale(scale)
+        return if (clamped <= PINCH_SNAP_SCALE) MIN_SCALE else clamped
+    }
+
+    /** 1× 下单指拖动是否应进入跟手关闭（允许自然的单手斜向滑动）。 */
+    fun isDismissDragDirection(dx: Float, dy: Float, downwardOnly: Boolean = false): Boolean {
+        if (!dx.isFinite() || !dy.isFinite()) return false
+        if (downwardOnly && dy <= 0f) return false
+        val ay = abs(dy)
+        return ay > 0f && ay >= abs(dx) * DISMISS_SLOPE
+    }
+
+    /** 1× 拖动关闭时图片随位移平滑微缩（1.0 → 0.78）。 */
+    fun dismissScaleForDrag(dragX: Float, dragY: Float, viewportHeight: Float): Float {
+        if (!dragX.isFinite() || !dragY.isFinite() || !viewportHeight.isFinite() || viewportHeight <= 0f) return 1f
+        val distance = hypot(dragX, dragY)
+        val range = max(1f, viewportHeight * 0.45f)
+        val ratio = min(1f, distance / range)
+        return max(0.78f, 1f - ratio * 0.22f)
+    }
 
     /** 1× 下等比放入视口（不裁剪）后的显示尺寸。 */
     fun computeFittedSize(natural: ViewerSize, viewport: ViewerSize): ViewerSize {

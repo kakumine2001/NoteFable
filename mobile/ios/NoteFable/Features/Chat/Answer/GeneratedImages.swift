@@ -52,6 +52,7 @@ private struct GeneratedImageView: View {
                     .frame(maxWidth: .infinity)
                     .background(Color(light: 0xFFFCFCFC, dark: 0xFF202020))
                     .clipShape(shape)
+                    .imageViewerSource(id: image.id, cornerRadius: 16)
                     .overlay {
                         shape
                             .strokeBorder(Color(light: 0x0F0F172A, dark: 0x1AFFFFFF), lineWidth: 1)
@@ -94,6 +95,7 @@ private struct GeneratedImageView: View {
             Image(uiImage: shown)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
+                .background { Color.white.padding(0.5) }
                 .accessibilityLabel(L("generated_image"))
         } else {
             Color.clear

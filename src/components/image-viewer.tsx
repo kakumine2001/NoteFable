@@ -11,11 +11,14 @@ import {
   backdropOpacityForDrag,
   clampTransform,
   computeFittedSize,
+  dismissScaleForDrag,
+  isDismissDragDirection,
   isZoomed,
   maxScaleForImage,
   naturalScalePercent,
   panTransform,
   shouldDismissVerticalDrag,
+  snapPinchReleaseScale,
   toggleDoubleTapZoom,
   zoomAtPoint,
   type ViewerPoint,
@@ -86,7 +89,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
     prefersReducedMotion() ? "open" : "entering",
   );
   const [rawTransform, setTransform] = useState<ViewerTransform>(IDENTITY_TRANSFORM);
-  const [dragY, setDragY] = useState(0);
+  const [drag, setDrag] = useState<ViewerPoint>({ x: 0, y: 0 });
   const [animating, setAnimating] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [shareFailed, setShareFailed] = useState(false);
@@ -443,7 +446,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
       lastTapRef.current = null;
       suppressClickUntilRef.current = performance.now() + 350;
       setAnimating(false);
-      setDragY(0);
+      setDrag({ x: 0, y: 0 });
       return;
     }
 
@@ -514,8 +517,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
           suppressClickUntilRef.current = performance.now() + 350;
         } else if (
           active.pointerType !== "mouse" &&
-          dyTotal > 0 &&
-          dyTotal > Math.abs(dxTotal)
+          isDismissDragDirection(dxTotal, dyTotal, true)
         ) {
           active.mode = "dismiss";
           suppressClickUntilRef.current = performance.now() + 350;
@@ -537,7 +539,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
         );
       } else if (active.mode === "dismiss") {
         setAnimating(false);
-        setDragY(Math.max(0, dyTotal));
+        setDrag({ x: dxTotal * 0.85, y: Math.max(0, dyTotal) });
       }
     },
     [focalFromClient],
@@ -551,6 +553,11 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
       if (pinchRef.current && pointersRef.current.size < 2) {
         pinchRef.current = null;
         suppressClickUntilRef.current = performance.now() + 350;
+        const snappedScale = snapPinchReleaseScale(transformRef.current.scale, maxScaleRef.current);
+        if (snappedScale === IMAGE_VIEWER_MIN_SCALE && isZoomed(transformRef.current.scale)) {
+          setAnimating(!prefersReducedMotion());
+          setTransform(IDENTITY_TRANSFORM);
+        }
         if (pointersRef.current.size === 1) {
           const [[remainingId, point]] = Array.from(pointersRef.current.entries());
           singlePointerRef.current = {
@@ -562,7 +569,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
             lastY: point.y,
             lastTime: performance.now(),
             velocityY: 0,
-            mode: isZoomed(transformRef.current.scale) ? "pan" : "pending",
+            mode: isZoomed(snappedScale) ? "pan" : "pending",
             startedOnImage: true,
           };
         }
@@ -584,7 +591,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
           return;
         }
         setAnimating(!prefersReducedMotion());
-        setDragY(0);
+        setDrag({ x: 0, y: 0 });
         return;
       }
 
@@ -678,8 +685,11 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
   const atMinZoom = transform.scale <= IMAGE_VIEWER_MIN_SCALE + 0.01;
   const atMaxZoom = transform.scale >= maxScale - 0.01;
   const displayPercent = naturalScalePercent(transform.scale, natural, fitted);
-  const backdropOpacity = dragY > 0 ? backdropOpacityForDrag(dragY, viewport.height) : 1;
-  const controlsOpacity = dragY > 0 ? Math.max(0, 1 - dragY / 120) : 1;
+  const dragDistance = Math.hypot(drag.x, drag.y);
+  const draggingDismiss = drag.y > 0 || drag.x !== 0;
+  const dismissScale = draggingDismiss ? dismissScaleForDrag(drag.x, drag.y, viewport.height) : 1;
+  const backdropOpacity = draggingDismiss ? backdropOpacityForDrag(dragDistance, viewport.height) : 1;
+  const controlsOpacity = draggingDismiss ? Math.max(0, 1 - dragDistance / 120) : 1;
 
   if (typeof document === "undefined") return null;
 
@@ -694,7 +704,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
     >
       <div
         className={`image-viewer-backdrop${animating ? " is-animating" : ""}`}
-        style={dragY > 0 ? { opacity: backdropOpacity } : undefined}
+        style={draggingDismiss ? { opacity: backdropOpacity } : undefined}
         aria-hidden="true"
       />
       <div
@@ -714,9 +724,10 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
             src={image.src}
             alt={image.alt || t("Generated image")}
             draggable={false}
+            data-loaded={natural.width > 0 ? "true" : undefined}
             className={`image-viewer-img${animating ? " is-animating" : ""}`}
             style={{
-              transform: `translate3d(${transform.x}px, ${transform.y + dragY}px, 0) scale(${transform.scale})`,
+              transform: `translate3d(${transform.x + drag.x}px, ${transform.y + drag.y}px, 0) scale(${transform.scale * dismissScale})`,
             }}
             onLoad={(event) => {
               const img = event.currentTarget;
@@ -731,7 +742,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
       {isDesktop ? (
         <div
           className={`image-viewer-bar image-viewer-bar-desktop${animating ? " is-animating" : ""}`}
-          style={dragY > 0 ? { opacity: controlsOpacity } : undefined}
+          style={draggingDismiss ? { opacity: controlsOpacity } : undefined}
         >
           <div className="image-viewer-zoom-pill">
             <button
@@ -798,7 +809,7 @@ export function ImageViewer({ image, onClose, returnFocusTo }: ImageViewerProps)
       ) : (
         <div
           className={`image-viewer-bar image-viewer-bar-phone${animating ? " is-animating" : ""}`}
-          style={dragY > 0 ? { opacity: controlsOpacity } : undefined}
+          style={draggingDismiss ? { opacity: controlsOpacity } : undefined}
         >
           <button
             ref={closeButtonRef}

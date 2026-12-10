@@ -8,12 +8,15 @@ import {
   clampScale,
   clampTransform,
   computeFittedSize,
+  dismissScaleForDrag,
+  isDismissDragDirection,
   isZoomed,
   maxPanOffset,
   maxScaleForImage,
   naturalScalePercent,
   panTransform,
   shouldDismissVerticalDrag,
+  snapPinchReleaseScale,
   toggleDoubleTapZoom,
   zoomAtPoint,
 } from "@/lib/image-viewer";
@@ -116,6 +119,20 @@ describe("image-viewer math", () => {
     expect(shouldDismissVerticalDrag(30, 800, 800)).toBe(true);
     expect(shouldDismissVerticalDrag(-150, -800, 800, true)).toBe(false);
     expect(shouldDismissVerticalDrag(-150, -800, 800, false)).toBe(true);
+
+    expect(isDismissDragDirection(0, 20, true)).toBe(true);
+    expect(isDismissDragDirection(25, 20, true)).toBe(true);
+    expect(isDismissDragDirection(50, 10, true)).toBe(false);
+    expect(isDismissDragDirection(0, -20, true)).toBe(false);
+    expect(isDismissDragDirection(20, -20, false)).toBe(true);
+
+    expect(dismissScaleForDrag(0, 0, 800)).toBe(1);
+    expect(dismissScaleForDrag(60, 180, 800)).toBeLessThan(0.95);
+    expect(dismissScaleForDrag(0, 1000, 800)).toBeCloseTo(0.78, 5);
+
+    expect(snapPinchReleaseScale(1.03)).toBe(1);
+    expect(snapPinchReleaseScale(1.05)).toBe(1);
+    expect(snapPinchReleaseScale(1.2)).toBe(1.2);
   });
 
   it("computes desktop max scale (400% natural or 5x fit) and natural percentage", () => {

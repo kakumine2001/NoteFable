@@ -882,6 +882,7 @@ private fun UserTurnImages(
         val image = images.first()
         val url = image.dataUrl ?: return
         var naturalSize by remember(image.id) { mutableStateOf(UserImageSizeCache.get(image.id, url)) }
+        var loaded by remember(url) { mutableStateOf(false) }
         val cardSize = UserAttachmentLayout.singleImageSizeDp(naturalSize?.first, naturalSize?.second, columnWidthDp)
         val shape = RoundedCornerShape(cornerRadius)
         AsyncImage(
@@ -889,6 +890,7 @@ private fun UserTurnImages(
             contentDescription = image.filename.ifBlank { openImageLabel },
             contentScale = ContentScale.Crop,
             onSuccess = { success ->
+                loaded = true
                 val img = success.result.image
                 if (img.width > 0 && img.height > 0) {
                     val resolved = img.width to img.height
@@ -900,6 +902,11 @@ private fun UserTurnImages(
                 .size(width = cardSize.widthDp.dp, height = cardSize.heightDp.dp)
                 .clip(shape)
                 .background(placeholder)
+                .drawBehind {
+                    if (loaded && size.width > 2f && size.height > 2f) {
+                        drawRect(Color.White, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f))
+                    }
+                }
                 .border(1.dp, hairline, shape)
                 .clickable(role = Role.Button) {
                     openViewer(
@@ -923,14 +930,21 @@ private fun UserTurnImages(
         ) {
             images.forEach { image ->
                 val url = image.dataUrl ?: return@forEach
+                var loaded by remember(url) { mutableStateOf(false) }
                 AsyncImage(
                     model = remember(url) { imageModel(url) },
                     contentDescription = image.filename.ifBlank { openImageLabel },
                     contentScale = ContentScale.Crop,
+                    onSuccess = { loaded = true },
                     modifier = Modifier
                         .size(side)
                         .clip(shape)
                         .background(placeholder)
+                        .drawBehind {
+                            if (loaded && size.width > 2f && size.height > 2f) {
+                                drawRect(Color.White, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f))
+                            }
+                        }
                         .border(1.dp, hairline, shape)
                         .clickable(role = Role.Button) {
                             openViewer(

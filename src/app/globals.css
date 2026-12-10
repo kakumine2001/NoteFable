@@ -3100,6 +3100,11 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   box-shadow: none;
 }
 
+/* 透過・半透過 PNG がダークモードでも暗く潰れないよう、読み込み後の画像領域だけに不透明な白地を敷く。 */
+.generated-image[data-loaded="true"] {
+  background: #ffffff;
+}
+
 .user-image-thumb-trigger {
   position: relative;
   display: block;
@@ -3146,6 +3151,10 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .user-image-thumb {
   display: block;
   object-fit: cover;
+}
+
+.user-image-thumb[data-loaded="true"] {
+  background: #ffffff;
 }
 
 .user-image-thumb.is-single {
@@ -3761,6 +3770,11 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   -webkit-user-drag: none;
   transform-origin: center center;
   will-change: transform;
+}
+
+/* 全画面ライトボックスやダーク表示でも透過・半透過 PNG を正しく読めるよう、画像矩形だけに白地を敷く。 */
+.image-viewer-img[data-loaded="true"] {
+  background: #ffffff;
 }
 
 .image-viewer-img.is-animating {
@@ -4576,6 +4590,7 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   width: auto;
   height: auto;
   border-radius: 6px;
+  background: #ffffff;
   object-fit: contain;
 }
 .ws-image-preview-meta { display: flex; justify-content: flex-end; align-items: center; margin-top: 6px; }
