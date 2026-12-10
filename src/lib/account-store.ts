@@ -1,11 +1,12 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { registerAccountLocaleDelegate, resetDirectLocaleChain, saveLocaleIfSignedIn, takeDirectLocaleChain } from "@/lib/account-locale-save";
 import { accountIdentityKey, resetDialogCaches, syncDialogCacheIdentity } from "@/lib/dialog-cache";
 import { applyProfileEdit, profileEditChanges, type AccountUser, type ProfileEdit } from "@/lib/user-profile";
-import { onSiteHost } from "@/lib/hosts";
-import type { LocalePreference } from "@/lib/i18n/locale";
 import { msg } from "@/lib/i18n/translate";
 import { accountCacheTag, verifyPersistentCacheAccount } from "@/lib/persistent-cache";
 import { consumeAuthRedirectPending, getIdentityRevision, markIdentityEstablished, notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
+
+export { saveLocaleIfSignedIn };
 
 export type Account = {
   configured: boolean;
@@ -31,7 +32,7 @@ let pending: ProfileEdit[] = [];
 let saveError = "";
 let loadStarted = false;
 // 保存はこの鎖で 1 件ずつ順番に送る。送った順に確定するので、古い返事が新しい編集を巻き戻さない。
-let chain: Promise<void> = Promise.resolve();
+let chain: Promise<void> = takeDirectLocaleChain();
 const listeners = new Set<() => void>();
 const serverSnapshot: Snapshot = { account: null, saveError: "" };
 let snapshot: Snapshot = serverSnapshot;
@@ -83,31 +84,18 @@ export function loadAccount(attempt = 0) {
     .catch(retry);
 }
 
-// 紹介ページの言語メニューで選んだ言語を、ログインしていればアカウントにも保存する（紹介ページは AccountLocaleSync を置かない）。
-// このページで利用者の情報を読み終えていれば（/app から来た）、いつもの保存の列に入れて手元の状態も合わせる
-// （直接送ると、/app に戻ったときに古い言語に切り戻される）。読んでいなければ直接送る（未ログインなら 401 で何もしない）。
-export async function saveLocaleIfSignedIn(preference: LocalePreference): Promise<string> {
-  const locale = preference === "auto" ? null : preference;
-  if (confirmed) {
-    if (!confirmed.user) return "";
-    await saveProfile({ locale });
-    return saveError;
-  }
-  // ホストを分けた構成の紹介サイトにはログインも API も無い（選んだ言語は共通 Domain の Cookie でワークスペースへ届く）。
-  if (onSiteHost()) return "";
-  // Landing pages may not have loaded the account store yet. Serialize their
-  // direct patches too, so a slower earlier choice cannot win on the server.
-  const run = chain.then(async () => {
-    try {
-      const response = await fetch("/api/account", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ locale }) });
-      if (response.ok || response.status === 401 || response.status === 404) return "";
-      const data = await response.json().catch(() => ({}));
-      return typeof data.error === "string" ? data.error : msg("Could not save.");
-    } catch { return msg("Could not save."); }
-  });
-  chain = run.then(() => undefined);
-  return run;
-}
+registerAccountLocaleDelegate({
+  saveLocale(locale) {
+    if (!confirmed) return null;
+    if (!confirmed.user) return Promise.resolve("");
+    return saveProfile({ locale }).then(() => saveError);
+  },
+  enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = chain.then(task);
+    chain = run.then(() => undefined);
+    return run;
+  },
+});
 
 // テスト用: 今の見え方（確定済みの状態 + 送信待ちの編集）。
 export function getAccountSnapshot() {
@@ -193,6 +181,7 @@ export function resetAccountStore() {
   saveError = "";
   loadStarted = false;
   chain = Promise.resolve();
+  resetDirectLocaleChain();
   snapshot = serverSnapshot;
   resetDialogCaches();
 }
