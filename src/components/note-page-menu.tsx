@@ -8,6 +8,12 @@ import { diagramKey } from "@/lib/draw-diagram-jobs";
 import { useSlidesJobState } from "@/components/slides-wizard";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
+import {
+  AI_CREATION_INTENT_HANDLERS,
+  NOTE_HISTORY_INTENT_HANDLERS,
+  preloadAiCreationDialogs,
+  preloadNoteHistoryDialog,
+} from "@/lib/lazy-dialogs";
 import { pageKindFeatures, pageKindOf } from "@/lib/page-kinds";
 import { isPageShared, pageSettingsOf, type NotePageFont, type NotePageSettings, type NotePageSummary } from "@/types/notes";
 
@@ -67,14 +73,19 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
   const close = useCallback(() => setMenu(null), []);
   // 操作を選んだらメニューを閉じてから実行する（ダイアログ・画面遷移と重ならないように）。
   const run = (action: () => void) => () => { close(); action(); };
+  const openMenu = (anchor: DOMRect, trigger: HTMLButtonElement, focusLast: boolean) => {
+    if (onHistory) void preloadNoteHistoryDialog();
+    if (canDraw || canGenerate || canImportPptx) void preloadAiCreationDialogs();
+    setMenu({ anchor, trigger, focusLast });
+  };
   return <>
     <button type="button" className="notion-icon-button grid" disabled={busy} aria-label={t("Page options")} title={t("Page options")}
       aria-haspopup="menu" aria-expanded={!!menu} aria-controls={id}
-      onClick={(event) => setMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false })}
+      onClick={(event) => openMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget, false)}
       onKeyDown={(event) => {
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
         event.preventDefault();
-        setMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
+        openMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget, event.key === "ArrowUp");
       }}>
       <Ellipsis size={20} />
     </button>
@@ -111,7 +122,7 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
       </>}
       <hr className="chat-menu-divider" />
       {onHistory && (
-        <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={run(onHistory)}>
+        <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" {...NOTE_HISTORY_INTENT_HANDLERS} onClick={run(onHistory)}>
           <History size={16} aria-hidden="true" />{t("Version history")}
         </button>
       )}
@@ -120,18 +131,18 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
       <button type="button" role="menuitem" className="chat-menu-item" onClick={run(onMove)}><FolderInput size={16} aria-hidden="true" />{t("Move to")}</button>
       {(canDraw || canGenerate) && <>
         <hr className="chat-menu-divider" />
-        {canDraw && onDrawDiagram && <button type="button" role="menuitem" className="chat-menu-item" aria-busy={diagram?.status === "working"} onClick={run(onDrawDiagram)}>
+        {canDraw && onDrawDiagram && <button type="button" role="menuitem" className="chat-menu-item" aria-busy={diagram?.status === "working"} {...AI_CREATION_INTENT_HANDLERS} onClick={run(onDrawDiagram)}>
           {diagram?.status === "working" ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Workflow size={16} aria-hidden="true" />}
           {diagram?.status === "working" ? t("Drawing a diagram…") : t("Draw as diagram")}
         </button>}
-        {canGenerate && onGenerateSlides && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" aria-busy={generating} onClick={run(onGenerateSlides)}>
+        {canGenerate && onGenerateSlides && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" aria-busy={generating} {...AI_CREATION_INTENT_HANDLERS} onClick={run(onGenerateSlides)}>
           {generating ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Presentation size={16} aria-hidden="true" />}
           {generating ? t("Generating slides…") : t("Generate slides")}
         </button>}
       </>}
       {(canImportPptx || canSlidesExport || canExport) && <>
         <hr className="chat-menu-divider" />
-        {canImportPptx && onImportPptx && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" onClick={run(onImportPptx)}>
+        {canImportPptx && onImportPptx && <button type="button" role="menuitem" className="chat-menu-item" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={run(onImportPptx)}>
           <Upload size={16} aria-hidden="true" />{t("Import PowerPoint")}
         </button>}
         {canSlidesExport && onExportSlides && <>

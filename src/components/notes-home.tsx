@@ -15,6 +15,7 @@ import type { NotePageSummary } from "@/types/notes";
 import "@/components/project-hub.css";
 import { useI18n } from "@/components/i18n-provider";
 import { isDataSaverConnection, isTouchPrimaryDevice, scheduleIdleTask, scheduleStaggeredIdleTasks } from "@/lib/idle-preload";
+import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { greetingFor, recentPages, relativeTime } from "@/lib/notes-home-text";
 import { NoteIcon } from "@/components/note-icon";
@@ -273,10 +274,14 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
             aria-haspopup="menu"
             aria-expanded={Boolean(moreMenu)}
             aria-controls={moreMenu ? moreMenuId : undefined}
-            onClick={(event) => setMoreMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false })}
+            onClick={(event) => {
+              if (showImportPptx) void preloadAiCreationDialogs();
+              setMoreMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false });
+            }}
             onKeyDown={(event) => {
               if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
               event.preventDefault();
+              if (showImportPptx) void preloadAiCreationDialogs();
               setMoreMenu({ anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
             }}
           >
@@ -293,7 +298,7 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
             </button>
           )}
           {showImportPptx && (
-            <button type="button" className="ws-util-pill" disabled={busy} aria-haspopup="dialog" onClick={onImportPptx}>
+            <button type="button" className="ws-util-pill" disabled={busy} aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={onImportPptx}>
               <Upload size={14} aria-hidden="true" /><span>{t("Import PowerPoint")}</span>
             </button>
           )}
@@ -374,6 +379,7 @@ export function NotesHome({ pages, projects, groupError, busy, onOpen, onPrefetc
                   role="menuitem"
                   className="chat-menu-item ws-menu-item"
                   aria-haspopup="dialog"
+                  {...AI_CREATION_INTENT_HANDLERS}
                   onClick={() => {
                     closeMoreMenu();
                     onImportPptx?.();

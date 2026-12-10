@@ -24,6 +24,7 @@ import { rowName } from "@/lib/view-transition";
 import type { ChatProjectSummary } from "@/types/chat";
 import { TRASH_RETENTION_DAYS, type NotePageSummary } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
+import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -442,12 +443,14 @@ export function NotesSidebar({
                       aria-expanded={menuOpen}
                       aria-controls={menuOpen ? projectMenuId : undefined}
                       onClick={(event) => {
+                        if (onGenerate || (onImportPptx && kinds.includes("slides"))) void preloadAiCreationDialogs();
                         setProjectMenuError("");
                         setProjectMenu({ project, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: false });
                       }}
                       onKeyDown={(event) => {
                         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
                         event.preventDefault();
+                        if (onGenerate || (onImportPptx && kinds.includes("slides"))) void preloadAiCreationDialogs();
                         setProjectMenuError("");
                         setProjectMenu({ project, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget, focusLast: event.key === "ArrowUp" });
                       }}
@@ -540,12 +543,12 @@ export function NotesSidebar({
               </button>
             ))}
             {onGenerate && (
-              <button type="button" role="menuitem" disabled={busy || projectMenuBusy} className="chat-menu-item" aria-haspopup="dialog" onClick={() => { closeMenu(); onGenerate({ groupId: target.id }); }}>
+              <button type="button" role="menuitem" disabled={busy || projectMenuBusy} className="chat-menu-item" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => { closeMenu(); onGenerate({ groupId: target.id }); }}>
                 <AppIcon size={15} />{t("Generate with AI")}
               </button>
             )}
             {canImportPptx && onImportPptx && (
-              <button type="button" role="menuitem" disabled={busy || projectMenuBusy} className="chat-menu-item" aria-haspopup="dialog" onClick={() => { closeMenu(); onImportPptx({ groupId: target.id }); }}>
+              <button type="button" role="menuitem" disabled={busy || projectMenuBusy} className="chat-menu-item" aria-haspopup="dialog" {...AI_CREATION_INTENT_HANDLERS} onClick={() => { closeMenu(); onImportPptx({ groupId: target.id }); }}>
                 <Upload size={15} aria-hidden="true" />{t("Import PowerPoint")}
               </button>
             )}
