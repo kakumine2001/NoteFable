@@ -297,7 +297,7 @@ mobile/android/
 
 ## 账号头像（Batch 7b）
 
-和网页设置对话框里的个人资料（`settings-dialog.tsx` / `profile-settings.tsx`）、`avatar-cropper.tsx`、`user-avatar.tsx` 一致（数值取自 `globals.css` 的 `.profile-*` / `.avatar-*` 和 `settings-dialog.css` 的手机宽度规则，写在 `ui/AccountUi.kt`、`ui/AvatarCropper.kt` 开头的注释里；文案在 `strings_account.xml`）。设置要登录才出现，本机开发服务器登不进去，所以没有在浏览器里实测，按 CSS 源码照写。
+和网页设置对话框里的个人资料（`settings-dialog.tsx` / `profile-settings.tsx`）、`avatar-cropper.tsx`、`user-avatar.tsx` 一致（数值取自 `workspace.css` 的 `.profile-*` / `.avatar-*` 和 `settings-dialog.css` 的手机宽度规则，写在 `ui/AccountUi.kt`、`ui/AvatarCropper.kt` 开头的注释里；文案在 `strings_account.xml`）。设置要登录才出现，本机开发服务器登不进去，所以没有在浏览器里实测，按 CSS 源码照写。
 
 - 个人资料（设置“账号”页的第一张卡片，`ProfileSettings`）：头像 56 右下角有铅笔角标，点一下打开 / 收起"照片 / 表情"编辑区（1px 描边、圆角 10 的框）；名字最多 40 字（`MAX_DISPLAY_NAME`），聚焦时蓝边加 2px 浅蓝外圈，失焦、回车、离开“账号”页和关设置时保存。改过名字或头像、且有 Google 资料时才有“使用我的 Google 名称和头像”（邮箱登录的人没有 Google 资料）。编辑区开着时返回键先只收起编辑区（不在“账号”页时顺带回到那一页）；系统选择器开着不动，上传中不关、显示“账号”页；选了照片还没存或在上传时，“退出登录”“删除账号”不可点。
 - 自定义指令（“个性化”页）：只有这一项要按“保存”。改了以后下方浮出“未保存的更改”条（放弃 / 保存，`UnsavedBar`，一览和各页面上都在）；这时按返回键或顶栏的关闭 / 返回，既不关设置也不回一览，而是显示“个性化”页、让那条晃一下。保存后留在设置里，标题右边显示“已保存”；保存失败也显示“个性化”页（原因写在那里）。
