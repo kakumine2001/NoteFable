@@ -260,15 +260,18 @@ describe("lazy dialogs hosts, Back-key history, native bridge, and idle preload"
     ]);
     await act(async () => { vi.runAllTimers(); });
     expect(historyIndex).toBe(0);
+    expect(backCount).toBe(1);
 
     // 再度未読み込み状態で開き、端末の Back キー 1 回で閉じて履歴が 0 に戻る（2 件積まれない）。
     bridge.posted = [];
     pushCount = 0;
+    backCount = 0;
     await act(async () => { openAiGenerate({ kind: "note" }); });
     expect(pushCount).toBe(1);
     expect(historyIndex).toBe(1);
     await act(async () => { triggerUserBack(); });
     expect(historyIndex).toBe(0);
+    expect(backCount).toBe(0);
     expect(bridge.posted).toEqual([
       { type: "aiGenerate", state: "open" },
       { type: "aiGenerate", state: "closed", busy: false },
