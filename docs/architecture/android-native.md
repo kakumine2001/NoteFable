@@ -21,13 +21,12 @@ Markdown 异步解析下一段流式内容时保留上一帧，避免反复显�
 
 ## 三端一致与原生分界
 
-网页、Android、iOS 三端必须一致的：功能范围、入口可达性、17 种语言的文案和术语（用网页字典里的说法，沿用“工作区 / Workspace”，不另造新词）、数据与编辑器能力、品牌色和角色形象。允许各端原生的：材质（iOS Liquid Glass / Android 原生材质）、导航容器、手势、动效、弹层的呈现方式（底部弹层 / 弹出框）。改了必须一致的部分，三端在同一个任务里一起改；只改原生的部分时只动那一端。
+网页、Android、iOS 三端共享的是：**功能能力**（用户在各端都能通过符合本端习惯的路径完成同一件事）、17 种语言的文案和术语（用网页字典里的说法，沿用“工作区 / Workspace”，不另造新词）、数据与编辑器能力、品牌色和角色形象。
 
-两张单子以外的界面（内容区的排版、字号、间距、图标）仍是网页手机视口（412×915）的复刻：先在网页里量，再在原生里照着写，不凭感觉改。系统导航容器和系统弹层自带的尺寸、圆角、材质用系统的，不硬套网页数值。
+**每个平台单独设计最适合本平台的 UI 与交互**：布局、入口位置、导航容器、手势、动效、材质（Android Material 3 / iOS Liquid Glass）和弹层/菜单呈现都按本平台原生习惯独立设计，**不再照搬网页 UI、不按网页 412×915 逐像素复刻、也不把桌面悬停控件搬到触屏端**。同时遵守“单入口与减法”原则：同一视野/流程里一个操作只保留一个主入口，平台原生导航或手势已经覆盖的入口不在页内重复放置；新增或迁移入口前必须排查并清理旧入口。改了三端共享能力时三端在同一个任务里一起落，但各端各自采用本平台最自然的界面与交互；只优化某一端体验时只动那一端。
 
-Android 目前的界面全部按网页量的值写（下面各条和表格）；Android 的原生界面升级待单开 Issue 处理（Play 封闭测试已结束，见“路线图”）。iOS 的外壳升级见 [ios-native.md](ios-native.md)（#195）。
+下方对照表记录的是早期及当前已落地界面的实测参数现状，**仅用于了解既有实现与排查视觉差异，不再作为新界面“照网页量着复刻”的规范**；新做或重做 Android 界面时直接按 Android 原生（Material 3 / Compose）与移动端标杆体验单独设计，品牌色、图标路径与 17 语言文案继续复用统一来源。
 
-- **数值来源**（复刻的部分）：网页 `src/app/globals.css` 与组件，用浏览器在 412×915 下读取真实的位置和样式。原生里 1dp = 网页 1 CSS px。
 - **文案**：沿用网页字典（空列表、加载失败也用网页已有的句子，没有就不另写）（`src/lib/i18n/messages/*.ts`），英文原句就是 `res/values/strings*.xml` 的内容；`values-zh`、`values-ja` 手工维护，`values-b+zh+Hant` 由 `scripts/gen-native-zh-hant.ts` 生成，其余 13 种语言（`values-ko`、`values-es`、`values-fr`、`values-de`、`values-pt-rBR`、`values-it`、`values-in`、`values-vi`、`values-th`、`values-hi`、`values-ar`、`values-tr`、`values-ru`）由 `scripts/gen-native-strings.ts` 从 `res/values` 与网页字典生成。网页新增或改写文案时，修改 `res/values`、`values-zh`、`values-ja` 和网页字典后重新运行生成脚本，`src/lib/native-language.test.ts` 会校验全部 17 套 XML 的键、占位符和转义。
 - **文案文件按批次分开**：`strings.xml` 是早期界面的文案，之后每一批功能把新文案放进自己的 `res/values/strings_<批次>.xml`（例如 `strings_answers.xml`、`strings_search.xml`），各语言目录里放同名文件，键一一对应。同一个句子只放一处，后面的批次直接引用已有的键，不重复定义。
 - **服务端发来的文字**不进 `strings*.xml`，见下文“与服务端的约定”里的系统文词典。
@@ -35,7 +34,7 @@ Android 目前的界面全部按网页量的值写（下面各条和表格）；
 - **图标**：网页用 lucide，原生版 `ui/Lucide.kt` 直接用同一份路径数据绘制；7 个预设 AI 角色（Foldie、Piko、Velo、默认的 Quill、Sora、Loop、Orbit）由 `scripts/gen-native-characters.ts` 从 `src/lib/characters.ts` 生成 `data/Characters.kt`，经 `ui/Mascot.kt` 的 `CharacterGraphic` 绘制；Android 自适应启动图标、网页标签页和官网品牌标志统一使用默认角色 Quill。`/app` 移动端界面 `import` 的图标以及拍照、设置、置顶等后续要用的图标已一次性收进 `Lucide.kt`；没收的是只在 BlockNote 编辑器里用的、落地页 `thread-landing.tsx` 的（ArrowRight、BookOpen、NotebookPen）、桌面端侧栏开关 PanelLeft，以及笔记封面按钮的 ImageIcon（`note-page-header.tsx`，目前在 WebView 里由网页自己画）（从 lucide-react 渲染同名组件，circle / rect / line 换成等价 path），名字与网页的 import 相同；缺新图标时用同样方法补，不手画。
 - **字体**：网页的字体栈在安卓上落到 Roboto（日文 / 中文用系统 Noto CJK），原生版用系统默认，所以一致。等宽的角色标签网页用 Geist Mono，原生版先用系统等宽，没有内置字体文件。
 
-| 位置 | 网页数值（CSS px） | 原生 |
+| 位置 | 现状参考数值（早期实测记录） | 原生 |
 |---|---|---|
 | 顶栏 | 高 56，左右 10.4；图标按钮 40×40、图标 20、圆角 4.8；标题 14 灰 | `TopBar` |
 | 空白首页 | 左右 24，整体左对齐、垂直居中；无聊天图标按钮，改为 AI 角色形象 48 × 51（默认 Quill 或所选角色 / 静态上传图片；角色按 `idle / typing / thinking / responding / completed / error / hidden` 状态机驱动出场、浮动、眨眼与视线反馈，系统关掉动画或退到后台时静止；网页的"眼睛跟鼠标"触屏没有）+ 间距 10 + 标题 32 粗体、字距 −0.04em、行高 36.8 同行排布；说明 17 / 27.2 灰，上距 8.8。网页桌面端（≥ 640）仍保持角色在标题上方居中与起手提示，手机宽度和原生都没有起手提示 | `EmptyState`、`Mascot` |
@@ -363,4 +362,4 @@ cd mobile/android
 3. ✅ 笔记：原生笔记列表、项目（分组）、回收站、拖动排序（0.4.0）；编辑器用 WebView 加载网页的 `/note-embed`，通过 JS 桥同步标题、保存状态、离开前保存和返回键。还差：侧栏里给正打开着的笔记改图标（要先给编辑器加桥接口）。（搜索见“搜索与跳转”。）
 4. 账号：已有统一登录弹窗、Credential Manager Google 登录、邮箱验证码登录、退出，以及设置（显示名和头像（照片 / 表情）、存到账号的界面语言、自定义指令）。Google 沿用 `/api/native-auth/*`（受众仍是 Web 客户端 ID），邮箱用 `/api/auth/email/*`；仍需完成真实账号流程验证。Google Cloud 只登记 `NoteFable-Android`（包名 + Play 应用签名），本机签名的包没有 Google 登录。
 5. ✅ 替换 Capacitor 外壳：外壳代码已删除。
-6. 原生界面升级（材质、导航容器、手势、动效、弹层呈现，按“三端一致与原生分界”）：Play 封闭测试已结束且正式版权限已获批，待单开 Issue 处理；在此之前 Android 的界面外壳不动，只修 bug、同步三端必须一致的改动（iOS 的同类升级是 #195，不搬到 Android）。
+6. 原生界面持续升级（材质、导航容器、手势、动效、弹层呈现，按“三端一致与原生分界”）：Play 封闭测试已结束且正式版权限已获批；后续新增和改版界面均按 Android 原生（Material 3 / Compose）与移动端习惯单独设计，整体外壳改造按需分批推进，不再照搬网页或 iOS 外壳。
