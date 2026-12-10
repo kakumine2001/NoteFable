@@ -520,27 +520,26 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Unpublish<\/button>/);
   });
 
-  it("disables ProjectKnowledgeDialog mutations until detail is verified", () => {
-    const detailWithFile: ChatProjectDetail = {
-      ...sampleProjectDetail,
-      files: [{ id: "f1", filename: "spec.pdf", mimeType: "application/pdf", size: 1200, hasText: true, isImage: false, createdAt: "2026-12-03T10:00:00Z" }],
-    };
+  it("disables ProjectKnowledgeDialog mutations until detail and pages are verified", () => {
+    setCachedWorkspacePages([
+      { id: "p1", kind: "note", title: "Spec Doc", icon: "📄" },
+      { id: "p2", kind: "note", title: "Roadmap", icon: "🗺️" },
+    ]);
     const unverifiedHtml = renderToStaticMarkup(
       <ProjectKnowledgeDialog
         project={sampleProjectSummary}
-        detail={detailWithFile}
+        detail={sampleProjectDetail}
         detailVerified={false}
         onClose={() => {}}
         onDetailUpdated={() => {}}
         onProjectSaved={() => {}}
-        onOpenNote={() => {}}
       />,
     );
-    expect(unverifiedHtml).toContain("spec.pdf");
+    expect(unverifiedHtml).toContain("Add from Workspace");
     expect(unverifiedHtml).toContain("Spec Doc");
-    expect(unverifiedHtml).toMatch(/<button[^>]*class="project-add-source-card"[^>]*disabled=""/);
-    expect(unverifiedHtml).toMatch(/disabled=""[^>]*aria-label="Remove spec\.pdf"/);
-    expect(unverifiedHtml).toMatch(/disabled=""[^>]*aria-label="Remove Spec Doc"/);
+    expect(unverifiedHtml).toContain("Roadmap");
+    expect(unverifiedHtml).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""/);
+    expect(unverifiedHtml).not.toContain("Upload file");
   });
 
   it("renders ChatProjectSettings and ProjectHub with cached detail and pages disabled until verified", () => {

@@ -272,7 +272,7 @@ private fun sectionLabel(kind: PageKind): Int = when (kind) {
 
 /** 一次建这个类型的按钮（网页 PAGE_KIND_NEW_LABELS）：分区的"+"、首页和空状态的新建按钮。 */
 @StringRes
-private fun newPageLabel(kind: PageKind): Int = when (kind) {
+internal fun newPageLabel(kind: PageKind): Int = when (kind) {
     PageKind.Note -> R.string.new_note
     PageKind.Whiteboard -> R.string.ws_new_whiteboard
     PageKind.Slides -> R.string.ws_new_slides

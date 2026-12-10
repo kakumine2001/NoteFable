@@ -1,12 +1,10 @@
 "use client";
 
-import { Download, FileText, Image as ImageIcon, LoaderCircle, Search, Trash2, Upload, X } from "lucide-react";
+import { LoaderCircle, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
-import { MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, PROJECT_FILE_ACCEPT } from "@/lib/chat-project-meta";
-import { formatUploadSize } from "@/lib/client-files";
 import { getFileBadgeInfo } from "@/lib/file-badge";
 import { getCachedWorkspacePages, getDialogCacheEpoch, setCachedWorkspacePages } from "@/lib/dialog-cache";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
@@ -54,7 +52,6 @@ export function ProjectKnowledgeDialog({
   onClose,
   onDetailUpdated,
   onProjectSaved,
-  onOpenNote,
 }: {
   project: ChatProjectSummary;
   detail: ChatProjectDetail;
@@ -62,19 +59,15 @@ export function ProjectKnowledgeDialog({
   onClose: () => void;
   onDetailUpdated: (updater: (prev: ChatProjectDetail) => ChatProjectDetail, epoch: number) => void;
   onProjectSaved: (summary: ChatProjectSummary) => void;
-  onOpenNote?: (noteId: string) => void;
 }) {
   const { t, tag: localeTag } = useI18n();
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const syncKey = `${detail.id}:${detailVerified ? "1" : "0"}`;
+  const syncKey = `${detail.id}:${detailVerified ? "1" : "0"}:${detail.notes.map((n) => n.id).join(",")}`;
   const [syncedKey, setSyncedKey] = useState(syncKey);
-  const [files, setFiles] = useState<ChatProjectFileSummary[]>(detail.files ?? []);
   const [selectedNotes, setSelectedNotes] = useState<NoteRef[]>(detail.notes);
   if (syncedKey !== syncKey) {
     setSyncedKey(syncKey);
-    setFiles(detail.files ?? []);
     setSelectedNotes(detail.notes);
   }
   const [allPages, setAllPages] = useState<NoteRef[] | null>(() => {
@@ -92,22 +85,19 @@ export function ProjectKnowledgeDialog({
   });
   const [pagesVerified, setPagesVerified] = useState(false);
   const [pagesFailed, setPagesFailed] = useState(false);
-  const [showPagePicker, setShowPagePicker] = useState(false);
   const [filter, setFilter] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [savingNotes, setSavingNotes] = useState(false);
   const [error, setError] = useState("");
-  const pagesLoading = showPagePicker && allPages === null && !pagesFailed;
+  const pagesLoading = allPages === null && !pagesFailed;
 
   useBackToClose(true, () => {
-    if (uploading || savingNotes) return false;
+    if (savingNotes) return false;
     onClose();
   });
   useEffect(() => { ref.current?.showModal(); }, []);
 
   useEffect(() => {
-    if (!showPagePicker || pagesVerified || pagesFailed) return;
+    if (pagesVerified || pagesFailed) return;
     const controller = new AbortController();
     const epoch = getDialogCacheEpoch();
     void fetch("/api/pages", { signal: controller.signal, cache: "no-store" })
@@ -137,73 +127,17 @@ export function ProjectKnowledgeDialog({
         }
       });
     return () => controller.abort();
-  }, [showPagePicker, pagesVerified, pagesFailed, project.id]);
+  }, [pagesVerified, pagesFailed, project.id]);
 
   const selectedIds = useMemo(() => new Set(selectedNotes.map((n) => n.id)), [selectedNotes]);
-  const inProjectOnlyPages = useMemo(
-    () => (detail.pages ?? []).filter((page) => !selectedIds.has(page.id)),
-    [detail.pages, selectedIds],
-  );
+  const inProjectIds = useMemo(() => new Set((detail.pages ?? []).map((p) => p.id)), [detail.pages]);
   const notesFull = selectedNotes.length >= MAX_PROJECT_NOTES;
-  const filesFull = files.length >= MAX_PROJECT_FILES;
 
   const listedPages = useMemo(() => {
     const query = filter.trim().toLowerCase();
     const list = allPages ?? [];
     return query ? list.filter((page) => (page.title || t("Untitled")).toLowerCase().includes(query)) : list;
   }, [allPages, filter, t]);
-
-  async function handleFileUpload(fileList: FileList | null) {
-    if (!detailVerified) return;
-    const file = fileList?.[0];
-    if (!file) return;
-    if (fileInputRef.current) fileInputRef.current.value = "";
-    if (file.size > MAX_PROJECT_FILE_BYTES) {
-      setError(msg("Files must be 4 MB or smaller."));
-      return;
-    }
-    if (filesFull) {
-      setError(t("Projects can have at most {max} files.", { max: MAX_PROJECT_FILES }));
-      return;
-    }
-    const epoch = getDialogCacheEpoch();
-    setUploading(true);
-    setError("");
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch(`/api/chat-projects/${project.id}/files`, { method: "POST", body: form });
-      const data = await readJson(res);
-      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not upload the file. Please try again."));
-      const created = data.file as ChatProjectFileSummary;
-      setFiles((prev) => [...prev, created]);
-      onDetailUpdated((prev) => ({ ...prev, files: [...(prev.files ?? []), created] }), epoch);
-      if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
-    } catch (reason) {
-      setError(reason instanceof Error && reason.message ? reason.message : msg("Could not upload the file. Please try again."));
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function handleRemoveFile(fileId: string) {
-    if (!detailVerified || deletingFileId) return;
-    const epoch = getDialogCacheEpoch();
-    setDeletingFileId(fileId);
-    setError("");
-    try {
-      const res = await fetch(`/api/chat-projects/${project.id}/files/${fileId}`, { method: "DELETE" });
-      const data = await readJson(res);
-      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not remove the file."));
-      setFiles((prev) => prev.filter((item) => item.id !== fileId));
-      onDetailUpdated((prev) => ({ ...prev, files: (prev.files ?? []).filter((item) => item.id !== fileId) }), epoch);
-      if (data.project && typeof data.project === "object") onProjectSaved(data.project as ChatProjectSummary);
-    } catch (reason) {
-      setError(reason instanceof Error && reason.message ? reason.message : msg("Could not remove the file."));
-    } finally {
-      setDeletingFileId(null);
-    }
-  }
 
   async function persistNotes(nextNotes: NoteRef[]) {
     if (!detailVerified) return;
@@ -228,11 +162,12 @@ export function ProjectKnowledgeDialog({
     }
   }
 
-  function togglePage(page: NoteRef, requirePagesVerified = false) {
-    if (!detailVerified || savingNotes || (requirePagesVerified && !pagesVerified)) return;
+  function togglePage(page: NoteRef) {
+    if (!detailVerified || !pagesVerified || savingNotes) return;
     const exists = selectedIds.has(page.id);
     if (!exists && notesFull) return;
-    const nextNotes = exists ? selectedNotes.filter((item) => item.id !== page.id) : [...selectedNotes, page];
+    const normalized: NoteRef = { ...page, inProject: page.inProject || inProjectIds.has(page.id) };
+    const nextNotes = exists ? selectedNotes.filter((item) => item.id !== page.id) : [...selectedNotes, normalized];
     void persistNotes(nextNotes);
   }
 
@@ -241,9 +176,9 @@ export function ProjectKnowledgeDialog({
       ref={ref}
       aria-labelledby={titleId}
       className="notes-dialog project-knowledge-dialog"
-      onCancel={(event) => { event.preventDefault(); if (!uploading && !savingNotes) onClose(); }}
+      onCancel={(event) => { event.preventDefault(); if (!savingNotes) onClose(); }}
       onClick={(event) => {
-        if (event.target === event.currentTarget && !uploading && !savingNotes) {
+        if (event.target === event.currentTarget && !savingNotes) {
           const r = event.currentTarget.getBoundingClientRect();
           if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) onClose();
         }
@@ -252,222 +187,85 @@ export function ProjectKnowledgeDialog({
       <div className="project-knowledge-shell">
         <div className="project-knowledge-header">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-base font-semibold text-[var(--nf-ink)]">{t("Project knowledge")}</h2>
+            <div className="flex items-center gap-2">
+              <h2 id={titleId} className="truncate text-base font-semibold text-[var(--nf-ink)]">{t("Add from Workspace")}</h2>
+              <span className={`project-knowledge-count tabular-nums${notesFull ? " is-full" : ""}`}>
+                {selectedNotes.length}/{MAX_PROJECT_NOTES}
+              </span>
+            </div>
             <p className="truncate text-xs text-[var(--notion-muted)]">
-              {project.name} · {files.length}/{MAX_PROJECT_FILES} {t("Files")} · {selectedNotes.length}/{MAX_PROJECT_NOTES} {t("Always included")}
+              {project.name} · {t("Always included")}
             </p>
           </div>
-          <button type="button" className="notion-icon-button" aria-label={t("Close")} onClick={onClose} disabled={uploading || savingNotes}>
+          <button type="button" className="notion-icon-button" aria-label={t("Close")} onClick={onClose} disabled={savingNotes}>
             <X size={18} />
           </button>
         </div>
 
         <div className="project-knowledge-body">
-          <div className="project-add-source-grid">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={PROJECT_FILE_ACCEPT}
-              className="hidden"
-              onChange={(event) => void handleFileUpload(event.target.files)}
-            />
-            <button
-              type="button"
-              className="project-add-source-card"
-              disabled={!detailVerified || uploading || filesFull}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <span className="project-add-source-icon is-upload">
-                {uploading ? <LoaderCircle size={17} className="animate-spin" /> : <Upload size={17} />}
-              </span>
-              <span className="project-add-source-title">{uploading ? t("Uploading…") : t("Upload file")}</span>
-              <span className="project-add-source-sub">{t("PDF, text, code, or image")}</span>
-            </button>
+          <p className="project-picker-hint !mb-0">
+            {t("Pages in this project are already included automatically. Select up to {max} pages to always include first.", { max: MAX_PROJECT_NOTES })}
+          </p>
 
-            <button
-              type="button"
-              className={`project-add-source-card${showPagePicker ? " is-active" : ""}`}
-              disabled={savingNotes}
-              onClick={() => setShowPagePicker((v) => !v)}
-            >
-              <span className="project-add-source-icon is-pages">
-                <FileText size={17} />
-              </span>
-              <span className="project-add-source-title">{t("Add from Workspace")}</span>
-              <span className="project-add-source-sub">{t("Notes, whiteboards, or slides")}</span>
-            </button>
-          </div>
+          <label className="project-settings-search !mt-0">
+            <Search size={14} aria-hidden="true" />
+            <input
+              type="search"
+              value={filter}
+              placeholder={t("Filter your pages")}
+              aria-label={t("Filter your pages")}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </label>
 
           {error && <p role="alert" className="text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>}
 
-          {showPagePicker && (
-            <div className="project-page-picker">
-              <p className="project-picker-hint">
-                {t("Pages in this project are already included automatically. Select up to {max} pages to always include first.", { max: MAX_PROJECT_NOTES })}
-              </p>
-              <label className="project-settings-search !mt-0">
-                <Search size={14} aria-hidden="true" />
-                <input
-                  type="search"
-                  value={filter}
-                  placeholder={t("Filter your pages")}
-                  aria-label={t("Filter your pages")}
-                  onChange={(event) => setFilter(event.target.value)}
-                />
-              </label>
-              {pagesLoading && (
-                <p className="py-3 text-xs text-[var(--notion-muted)]">
-                  <LoaderCircle size={13} className="mr-1.5 inline animate-spin" />{t("Loading…")}
-                </p>
-              )}
-              {!pagesLoading && listedPages.length > 0 && (
-                <ul className="project-settings-list" aria-label={t("Your pages")}>
-                  {listedPages.slice(0, MAX_LISTED).map((page) => {
-                    const checked = selectedIds.has(page.id);
-                    const blocked = !checked && notesFull;
-                    const kindLabel = page.kind === "whiteboard" ? t("Whiteboard") : page.kind === "slides" ? t("Slides") : t("Note");
-                    const ago = formatShortTime(page.updatedAt, localeTag);
-                    return (
-                      <li key={page.id}>
-                        <label className={`project-settings-option${checked ? " is-selected" : ""}${blocked ? " is-disabled" : ""}`}>
-                          <input type="checkbox" checked={checked} disabled={!detailVerified || !pagesVerified || savingNotes || blocked} onChange={() => togglePage(page, true)} />
-                          <span className="project-settings-note-icon" aria-hidden="true">
-                            <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13.5px] font-medium text-[var(--nf-ink)]">{page.title || t("Untitled")}</span>
-                            <span className="block truncate text-[11px] text-[var(--notion-muted)]">
-                              {ago ? `${kindLabel} · ${ago}` : kindLabel}
-                            </span>
-                          </span>
-                          {page.inProject && (
-                            <span className="project-knowledge-pill is-in-project">{t("In this project")}</span>
-                          )}
-                        </label>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {!pagesLoading && notesFull && (
-                <p className="mt-2 text-xs text-[var(--notion-muted)]">
-                  {t("You can choose up to {count} pages. Remove one to pick another.", { count: MAX_PROJECT_NOTES })}
-                </p>
-              )}
-              {!pagesLoading && !listedPages.length && (
-                <p className="py-2 text-xs text-[var(--notion-muted)]">
-                  {allPages?.length ? t("No matching pages.") : t("You don’t have any pages yet.")}
-                </p>
-              )}
-            </div>
+          {pagesLoading && (
+            <p className="py-3 text-xs text-[var(--notion-muted)]">
+              <LoaderCircle size={13} className="mr-1.5 inline animate-spin" />{t("Loading…")}
+            </p>
           )}
 
-          {(files.length > 0 || selectedNotes.length > 0 || inProjectOnlyPages.length > 0) ? (
-            <div className="project-source-list">
-              {files.map((file) => {
-                const tag = projectFileTag(file);
-                return (
-                  <div key={file.id} className="project-source-row">
-                    <span className={`project-source-tag is-${tag.kind}`}>
-                      {tag.kind === "image" ? <ImageIcon size={14} /> : tag.label}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13.5px] font-medium text-[var(--nf-ink)]">{file.filename}</div>
-                      <div className="truncate text-[11.5px] text-[var(--notion-muted)]">
-                        {formatUploadSize(file.size)}{file.hasText ? "" : file.isImage ? ` · ${t("Image")}` : ""}
-                      </div>
-                    </div>
-                    <a
-                      href={`/api/chat-projects/${project.id}/files/${file.id}`}
-                      target={file.isImage ? "_blank" : undefined}
-                      rel="noopener noreferrer"
-                      className="notion-row-action"
-                      aria-label={t("Download {name}", { name: file.filename })}
-                      title={t("Download")}
-                    >
-                      <Download size={14} />
-                    </a>
-                    <button
-                      type="button"
-                      className="notion-row-action hover:text-[#b91c1c]"
-                      disabled={!detailVerified || deletingFileId === file.id}
-                      aria-label={t("Remove {title}", { title: file.filename })}
-                      onClick={() => void handleRemoveFile(file.id)}
-                    >
-                      {deletingFileId === file.id ? <LoaderCircle size={14} className="animate-spin" /> : <Trash2 size={14} />}
-                    </button>
-                  </div>
-                );
-              })}
-
-              {selectedNotes.map((note) => {
-                const kindLabel = note.kind === "whiteboard" ? t("Whiteboard") : note.kind === "slides" ? t("Slides") : t("Note");
-                const ago = formatShortTime(note.updatedAt, localeTag);
-                return (
-                  <div key={note.id} className="project-source-row">
-                    <span className={`project-source-tag is-page-${note.kind ?? "note"}`}>
-                      <NoteIcon icon={note.icon} fallback={<PageKindIcon kind={note.kind} size={14} />} />
-                    </span>
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 text-start"
-                      onClick={() => {
-                        if (onOpenNote) {
-                          onClose();
-                          onOpenNote(note.id);
-                        }
-                      }}
-                    >
-                      <div className="truncate text-[13.5px] font-medium text-[var(--nf-ink)]">{note.title || t("Untitled")}</div>
-                      <div className="truncate text-[11.5px] text-[var(--notion-muted)]">
-                        {ago ? `${kindLabel} · ${ago}` : kindLabel}
-                      </div>
-                    </button>
-                    <span className="project-knowledge-pill is-priority">{t("Always included")}</span>
-                    <button
-                      type="button"
-                      className="notion-row-action hover:text-[#b91c1c]"
-                      disabled={!detailVerified || savingNotes}
-                      aria-label={t("Remove {title}", { title: note.title || t("Untitled") })}
-                      onClick={() => togglePage(note)}
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                );
-              })}
-
-              {inProjectOnlyPages.map((page) => {
+          {!pagesLoading && listedPages.length > 0 && (
+            <ul className="project-settings-list project-picker-list" aria-label={t("Your pages")}>
+              {listedPages.slice(0, MAX_LISTED).map((page) => {
+                const checked = selectedIds.has(page.id);
+                const blocked = !checked && notesFull;
+                const isInProject = page.inProject || inProjectIds.has(page.id);
                 const kindLabel = page.kind === "whiteboard" ? t("Whiteboard") : page.kind === "slides" ? t("Slides") : t("Note");
                 const ago = formatShortTime(page.updatedAt, localeTag);
                 return (
-                  <div key={page.id} className="project-source-row">
-                    <span className={`project-source-tag is-page-${page.kind ?? "note"}`}>
-                      <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
-                    </span>
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 text-start"
-                      onClick={() => {
-                        if (onOpenNote) {
-                          onClose();
-                          onOpenNote(page.id);
-                        }
-                      }}
-                    >
-                      <div className="truncate text-[13.5px] font-medium text-[var(--nf-ink)]">{page.title || t("Untitled")}</div>
-                      <div className="truncate text-[11.5px] text-[var(--notion-muted)]">
-                        {ago ? `${kindLabel} · ${ago}` : kindLabel}
-                      </div>
-                    </button>
-                    <span className="project-knowledge-pill is-in-project">{t("In this project")}</span>
-                  </div>
+                  <li key={page.id}>
+                    <label className={`project-settings-option${checked ? " is-selected" : ""}${blocked ? " is-disabled" : ""}`}>
+                      <input type="checkbox" checked={checked} disabled={!detailVerified || !pagesVerified || savingNotes || blocked} onChange={() => togglePage(page)} />
+                      <span className="project-settings-note-icon" aria-hidden="true">
+                        <NoteIcon icon={page.icon} fallback={<PageKindIcon kind={page.kind} size={14} />} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-medium text-[var(--nf-ink)]">{page.title || t("Untitled")}</span>
+                        <span className="block truncate text-[11px] text-[var(--notion-muted)]">
+                          {ago ? `${kindLabel} · ${ago}` : kindLabel}
+                        </span>
+                      </span>
+                      {isInProject && (
+                        <span className="project-knowledge-pill is-in-project">{t("In this project")}</span>
+                      )}
+                    </label>
+                  </li>
                 );
               })}
-            </div>
-          ) : (
-            <p className="py-4 text-center text-xs text-[var(--notion-muted)]">
-              {t("Upload files, create pages in this project, or link Workspace pages so every chat here can reference them.")}
+            </ul>
+          )}
+
+          {!pagesLoading && notesFull && (
+            <p className="text-xs text-[var(--notion-muted)]">
+              {t("You can choose up to {count} pages. Remove one to pick another.", { count: MAX_PROJECT_NOTES })}
+            </p>
+          )}
+
+          {!pagesLoading && !listedPages.length && (
+            <p className="py-3 text-center text-xs text-[var(--notion-muted)]">
+              {allPages?.length ? t("No matching pages.") : t("You don’t have any pages yet.")}
             </p>
           )}
         </div>
