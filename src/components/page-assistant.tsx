@@ -24,6 +24,7 @@ import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraft
 import "@/components/note-assistant.css";
 import { applyActivityEvent, type ActivityEvent } from "@/lib/chat-activity";
 import { readChatEventStream } from "@/lib/chat-stream";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { reconcileTurnIds, upsertChatRowWithDone, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { deriveTurnCharacterState } from "@/lib/characters";
 import { useBackToClose } from "@/lib/use-back-to-close";
@@ -238,17 +239,22 @@ async function streamChat(
   onChunk: (chunk: string, activity: ActivityEvent[], elapsedMs: number) => void,
 ): Promise<{ streamFailed: boolean; done: ChatStreamDone | null }> {
   const startedAt = Date.now();
-  const response = await fetch("/api/chat", { method: "POST", body });
-  if (!response.ok || !response.body) {
-    const data = await response.json().catch(() => ({}));
-    throw usageLimitErrorFrom(response.status, data) ?? storageLimitErrorFrom(response.status, data) ?? new Error(typeof data.error === "string" ? data.error : msg("Failed to send the request."));
-  }
-  const id = response.headers.get("X-Session-Id");
-  if (id) onSession(id);
+  const canAutoApply = body.get("autoApply") === "1";
+  try {
+    const response = await fetch("/api/chat", { method: "POST", body });
+    if (!response.ok || !response.body) {
+      const data = await response.json().catch(() => ({}));
+      throw usageLimitErrorFrom(response.status, data) ?? storageLimitErrorFrom(response.status, data) ?? new Error(typeof data.error === "string" ? data.error : msg("Failed to send the request."));
+    }
+    const id = response.headers.get("X-Session-Id");
+    if (id) onSession(id);
 
-  return readChatEventStream(response.body, (chunk, activity, receivedAt) => {
-    onChunk(chunk, activity, receivedAt - startedAt);
-  });
+    return await readChatEventStream(response.body, (chunk, activity, receivedAt) => {
+      onChunk(chunk, activity, receivedAt - startedAt);
+    });
+  } finally {
+    if (canAutoApply) markWorkspacePageListMutated();
+  }
 }
 
 // ページ（ノート・ホワイトボード・スライド）を開いたまま使う AI アシスタント（AI 操控底座の AI パネル。docs/architecture/notes-flow.md）。

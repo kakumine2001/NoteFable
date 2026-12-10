@@ -6,6 +6,7 @@ import {
   resetSlidesWizard, retrySlidesWizardLoad, setSlidesPicker, SLIDES_FAILED, slidesWizardBack, startOverSlides, subscribeSlidesWizard, syncSlidesNotes,
   updateSlidesDraft,
 } from "./slides-wizard-jobs";
+import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
 
 const NOTE = "cnote000000000000000000001";
 const OTHER = "cnote000000000000000000002";
@@ -298,5 +299,60 @@ describe("slides wizard requests", () => {
     closeSlidesWizard();
     await open({ entry: { type: "new" }, model: "luna" });
     expect(ready().job).toEqual({ state: "done", page: PAGE, partial: false });
+  });
+
+  it("detaches in-flight workspace page list reads on deck generation (fulfilled or rejected) but not on outline", async () => {
+    vi.stubGlobal("window", { dispatchEvent, addEventListener: () => {}, removeEventListener: () => {} });
+    for (const outcome of ["ok", "reject"] as const) {
+      resetSlidesWizard();
+      resetWorkspacePageListForTests();
+      const listResolvers: ((res: Response) => void)[] = [];
+      const postDeferreds: Deferred[] = [];
+      vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url === "/api/pages" && method === "GET") {
+          return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+        }
+        if (method === "POST") {
+          return new Promise<Response>((resolve, reject) => { postDeferreds.push({ resolve, reject }); });
+        }
+        return Promise.resolve(json(200, { scope: `scope-${outcome}` }));
+      }));
+
+      await open({ entry: { type: "new" }, model: "luna" });
+      updateSlidesDraft((draft) => ({ ...draft, source: { ...draft.source, topic: "Batteries" } }));
+
+      // Outline generation does not mutate pages, so coalescing stays intact.
+      const beforeOutline = fetchWorkspacePageList();
+      const outlineReq = requestSlides("outline");
+      expect(listResolvers).toHaveLength(1);
+      expect(postDeferreds).toHaveLength(1);
+      postDeferreds[0].resolve(json(200, { outline: OUTLINE }));
+      await outlineReq;
+      const coalescedAfterOutline = fetchWorkspacePageList();
+      expect(listResolvers, `${outcome} outline should not detach`).toHaveLength(1);
+      listResolvers[0](json(200, { pages: [] }));
+      await expect(beforeOutline).resolves.toEqual({ status: "ok", pages: [] });
+      await expect(coalescedAfterOutline).resolves.toEqual({ status: "ok", pages: [] });
+
+      // Deck generation creates a slide deck page and must detach on both fulfill and reject.
+      listResolvers.length = 0;
+      postDeferreds.length = 0;
+      const preCall = fetchWorkspacePageList();
+      const deckReq = requestSlides("deck");
+      expect(listResolvers).toHaveLength(1);
+      expect(postDeferreds).toHaveLength(1);
+      if (outcome === "ok") postDeferreds[0].resolve(json(201, { page: PAGE }));
+      else postDeferreds[0].reject(new TypeError("Network error"));
+      await deckReq;
+
+      const postCall = fetchWorkspacePageList();
+      expect(listResolvers, `${outcome} deck must start a fresh GET /api/pages`).toHaveLength(2);
+      listResolvers[0](json(200, { pages: [] }));
+      listResolvers[1](json(200, { pages: [PAGE] }));
+      await expect(preCall).resolves.toEqual({ status: "ok", pages: [] });
+      await expect(postCall).resolves.toEqual({ status: "ok", pages: [PAGE] });
+    }
+    resetWorkspacePageListForTests();
   });
 });

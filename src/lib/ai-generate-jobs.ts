@@ -17,6 +17,7 @@ import {
 import { UNSAVED_NOTE } from "@/lib/draw-diagram-jobs";
 import { msg } from "@/lib/i18n/translate";
 import { postToNative } from "@/lib/native-bridge";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { savePendingDraft, takePendingDraft } from "@/lib/pending-draft";
 import {
   parseOptions,
@@ -495,11 +496,16 @@ export async function submitAiGenerate({
   if (stage === "slides-deck" && draft.slidesOptions.generateImages) void preloadSlideImageJobs();
 
   try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, clientRequestId }),
-    });
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, clientRequestId }),
+      });
+    } finally {
+      if (stage !== "slides-outline") markWorkspacePageListMutated();
+    }
     const data: unknown = await response.json().catch(() => null);
     if (!live()) return;
     const result = data && typeof data === "object" ? (data as Record<string, unknown>) : {};

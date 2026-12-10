@@ -3,6 +3,7 @@ import {
   closeDiagramDialog, diagramErrorMessage, diagramKey, dismissDiagramJob, drawAnswerDiagram, drawNoteDiagram, getDiagramDialog, getDiagramJob,
   resetDiagramJobs, retryDiagramJob, startDiagramJob, subscribeDiagramJobs, UNSAVED_NOTE,
 } from "./draw-diagram-jobs";
+import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
 
 const PAGE = {
   id: "cwhiteboard000000000000001", kind: "whiteboard", position: 0, title: "Flow", icon: null, version: 1, groupId: "cgroup",
@@ -220,5 +221,35 @@ describe("drawing a note", () => {
     await expect(result).resolves.toBe("ignored");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(getDiagramDialog()).toBeNull();
+  });
+
+  it("detaches in-flight workspace page list reads when POST /api/pages/diagram settles (fulfilled or rejected)", async () => {
+    vi.stubGlobal("window", { dispatchEvent, addEventListener: () => {}, removeEventListener: () => {} });
+    for (const outcome of ["ok", "reject"] as const) {
+      resetDiagramJobs();
+      resetWorkspacePageListForTests();
+      pending = [];
+      fetchMock.mockClear();
+
+      const preCall = fetchWorkspacePageList();
+      startDiagramJob(ANSWER, "luna");
+      expect(pending).toHaveLength(2);
+
+      if (outcome === "ok") pending[1].resolve(json(201, { page: PAGE }));
+      else pending[1].reject(new TypeError("Timeout"));
+      await settle();
+
+      const postCall = fetchWorkspacePageList();
+      expect(pending, `${outcome} should start a second GET /api/pages`).toHaveLength(3);
+
+      const preRows = [{ ...PAGE, id: "old", title: "Old" }];
+      const postRows = [{ ...PAGE, id: "old", title: "Old" }, PAGE];
+      pending[0].resolve(json(200, { pages: preRows }));
+      pending[2].resolve(json(200, { pages: postRows }));
+
+      await expect(preCall).resolves.toEqual({ status: "ok", pages: preRows });
+      await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
+    }
+    resetWorkspacePageListForTests();
   });
 });

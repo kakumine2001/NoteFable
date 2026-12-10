@@ -1,5 +1,10 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { parseHTML } from "linkedom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AiGenerateHost } from "@/components/ai-generate-panel";
+import { AttachPageDialog } from "@/components/attach-page-dialog";
 import { ChatActions } from "@/components/chat-actions";
 import { ChatProjectSettings } from "@/components/chat-project-settings";
 import { NoteHistoryDialog } from "@/components/note-history-dialog";
@@ -8,6 +13,12 @@ import { NoteTrashDialog } from "@/components/note-trash-dialog";
 import { PlanSettings } from "@/components/plan-settings";
 import { applyProjectDetailUpdate, ProjectHub } from "@/components/project-hub";
 import { ProjectKnowledgeDialog } from "@/components/project-knowledge-dialog";
+import { SlidesWizardHost } from "@/components/slides-wizard";
+import { WhiteboardLinkDialog } from "@/components/whiteboard/whiteboard-link-dialog";
+import { openAiGenerate, resetAiGenerate, setAiGeneratePicker } from "@/lib/ai-generate-jobs";
+import { preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
+import { openSlidesWizard, resetSlidesWizard, setSlidesPicker, updateSlidesDraft } from "@/lib/slides-wizard-jobs";
+import { invalidateWorkspacePageList, resetWorkspacePageListForTests } from "@/lib/workspace-page-list";
 import { resetAccountStore } from "@/lib/account-store";
 import type { PlanInfo } from "@/lib/billing-client";
 import {
@@ -588,5 +599,301 @@ describe("Web dialogs render cached data immediately without a loading state", (
     expect(html).toContain(
       "“Launch Plan” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.",
     );
+  });
+});
+
+describe("page list callers never hang on Loading when stale restarts are exhausted", () => {
+  const settle = async (ticks = 6) => {
+    for (let i = 0; i < ticks; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  function setupDom() {
+    const dom = parseHTML("<!doctype html><html><body></body></html>");
+    (dom.window.HTMLElement.prototype as unknown as { showModal: () => void }).showModal = function showModal() {};
+    const win = dom.window as unknown as Record<string, unknown>;
+    win.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+    win.history = { state: null, pushState: () => {}, replaceState: () => {}, back: () => {} };
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() { return storage.size; },
+      key: (index: number) => Array.from(storage.keys())[index] ?? null,
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+    });
+    vi.stubGlobal("window", dom.window);
+    vi.stubGlobal("document", dom.document);
+    vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
+    vi.stubGlobal("Node", dom.window.Node);
+    vi.stubGlobal("Event", dom.window.Event);
+    vi.stubGlobal("CustomEvent", dom.window.CustomEvent);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container);
+    return { dom, container, root };
+  }
+
+  async function exhaustThreeRestarts(resolvers: ((res: Response) => void)[]) {
+    for (let round = 0; round < 3; round += 1) {
+      expect(resolvers.length, `round ${round + 1} fetch`).toBe(round + 1);
+      invalidateWorkspacePageList();
+      resolvers[round](Response.json({
+        pages: [{ id: `secret-${round}`, kind: "note", title: `Old identity secret ${round}`, icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }],
+      }));
+      await settle();
+    }
+  }
+
+  afterEach(() => {
+    resetWorkspacePageListForTests();
+    resetSlidesWizard();
+    resetAiGenerate();
+    resetDialogCaches();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows existing error and working Try again in AttachPageDialog", async () => {
+    const { dom, root } = setupDom();
+    const listResolvers: ((res: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    await act(async () => {
+      root.render(<AttachPageDialog initial={[]} onClose={() => {}} onAttach={() => {}} />);
+      await settle();
+    });
+    expect(dom.document.body.textContent).toContain("Loading…");
+
+    await act(async () => { await exhaustThreeRestarts(listResolvers); });
+
+    const textAfterStale = dom.document.body.textContent ?? "";
+    expect(textAfterStale).not.toContain("Loading…");
+    expect(textAfterStale).not.toContain("Old identity secret");
+    expect(textAfterStale).toContain("Could not load your pages.");
+    const retry = Array.from(dom.document.body.querySelectorAll("button")).find((btn) => btn.textContent?.trim() === "Try again");
+    expect(retry).toBeTruthy();
+
+    await act(async () => {
+      retry!.dispatchEvent(new window.Event("click", { bubbles: true }));
+      await settle();
+    });
+    expect(listResolvers).toHaveLength(4);
+    await act(async () => {
+      listResolvers[3](Response.json({
+        pages: [{ id: "fresh-1", kind: "note", title: "Fresh Attach Page", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }],
+      }));
+      await settle();
+    });
+    expect(dom.document.body.textContent).toContain("Fresh Attach Page");
+    expect(dom.document.body.textContent).not.toContain("Could not load your pages.");
+    await act(async () => { root.unmount(); await settle(); });
+  });
+
+  it("shows existing error and working Try again in ChatProjectSettings", async () => {
+    const { container, root } = setupDom();
+    const listResolvers: ((res: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+      if (url === `/api/chat-projects/${sampleProjectSummary.id}`) {
+        return Promise.resolve(Response.json({ project: sampleProjectDetail }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    await act(async () => {
+      root.render(<ChatProjectSettings project={sampleProjectSummary} onClose={() => {}} onSaved={() => {}} />);
+      await settle();
+    });
+    expect(container.textContent).toContain("Loading…");
+
+    await act(async () => { await exhaustThreeRestarts(listResolvers); });
+
+    const textAfterStale = container.textContent ?? "";
+    expect(textAfterStale).not.toContain("Loading…");
+    expect(textAfterStale).not.toContain("Old identity secret");
+    expect(textAfterStale).toContain("Could not load your pages.");
+    const retry = Array.from(container.querySelectorAll("button")).find((btn) => btn.textContent?.trim() === "Try again");
+    expect(retry).toBeTruthy();
+
+    await act(async () => {
+      retry!.dispatchEvent(new window.Event("click", { bubbles: true }));
+      await settle();
+    });
+    expect(listResolvers).toHaveLength(4);
+    await act(async () => {
+      listResolvers[3](Response.json({
+        pages: [{ id: "fresh-2", kind: "note", title: "Fresh Settings Page", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }],
+      }));
+      await settle();
+    });
+    expect(container.textContent).toContain("Fresh Settings Page");
+    expect(container.textContent).not.toContain("Could not load your pages.");
+    await act(async () => { root.unmount(); await settle(); });
+  });
+
+  it("exits Loading and shows existing error in ProjectKnowledgeDialog and WhiteboardLinkDialog", async () => {
+    // 1. ProjectKnowledgeDialog
+    {
+      const { container, root } = setupDom();
+      const listResolvers: ((res: Response) => void)[] = [];
+      vi.stubGlobal("fetch", vi.fn((url: string) => {
+        if (url === "/api/pages") return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+        return Promise.reject(new Error(`unexpected ${url}`));
+      }));
+
+      await act(async () => {
+        root.render(
+          <ProjectKnowledgeDialog
+            project={sampleProjectSummary}
+            detail={sampleProjectDetail}
+            onClose={() => {}}
+            onDetailUpdated={() => {}}
+            onProjectSaved={() => {}}
+          />,
+        );
+        await settle();
+      });
+      expect(container.textContent).toContain("Loading…");
+
+      await act(async () => { await exhaustThreeRestarts(listResolvers); });
+
+      const textAfterStale = container.textContent ?? "";
+      expect(textAfterStale).not.toContain("Loading…");
+      expect(textAfterStale).not.toContain("Old identity secret");
+      expect(textAfterStale).toContain("Could not load your pages.");
+      await act(async () => { root.unmount(); await settle(); });
+    }
+
+    // 2. WhiteboardLinkDialog
+    {
+      resetWorkspacePageListForTests();
+      const { container, root } = setupDom();
+      const listResolvers: ((res: Response) => void)[] = [];
+      vi.stubGlobal("fetch", vi.fn((url: string) => {
+        if (url === "/api/pages") return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+        return Promise.reject(new Error(`unexpected ${url}`));
+      }));
+
+      await act(async () => {
+        root.render(
+          <WhiteboardLinkDialog
+            mode="link"
+            currentPageId="wb-1"
+            onPickPage={() => {}}
+            onClose={() => {}}
+          />,
+        );
+        await settle();
+      });
+      expect(container.textContent).toContain("Loading pages…");
+
+      await act(async () => { await exhaustThreeRestarts(listResolvers); });
+
+      const textAfterStale = container.textContent ?? "";
+      expect(textAfterStale).not.toContain("Loading pages…");
+      expect(textAfterStale).not.toContain("Old identity secret");
+      expect(textAfterStale).toContain("Failed to load pages.");
+      await act(async () => { root.unmount(); await settle(); });
+    }
+  });
+
+  it("shows existing error and working Try again in SlidesWizardHost and AiGenerateHost note pickers", async () => {
+    // 1. SlidesWizardHost
+    {
+      const { container, root } = setupDom();
+      // 窓の本体は遅延読み込みなので、先に読み込んでおく（読み込み中の表示ではなく、ノート選択の表示を確かめる）。
+      await preloadAiCreationDialogs();
+      const listResolvers: ((res: Response) => void)[] = [];
+      vi.stubGlobal("fetch", vi.fn((url: string) => {
+        if (url === "/api/pages/slides/outline") return Promise.resolve(Response.json({ scope: "scope-slides-stale" }));
+        if (url === "/api/pages") return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+        if (url === "/api/account") return Promise.resolve(Response.json({ configured: false, billing: false, user: null }));
+        return Promise.reject(new Error(`unexpected ${url}`));
+      }));
+
+      await act(async () => {
+        openSlidesWizard({ entry: { type: "new" }, model: "luna" });
+        await settle();
+        updateSlidesDraft((draft) => ({ ...draft, source: { ...draft.source, type: "notes" } }));
+        setSlidesPicker(true);
+        root.render(<SlidesWizardHost />);
+        await settle();
+      });
+      expect(container.textContent).toContain("Loading…");
+
+      await act(async () => { await exhaustThreeRestarts(listResolvers); });
+
+      const textAfterStale = container.textContent ?? "";
+      expect(textAfterStale).not.toContain("Loading…");
+      expect(textAfterStale).not.toContain("Old identity secret");
+      expect(textAfterStale).toContain("Could not load your notes.");
+      const retry = Array.from(container.querySelectorAll("button")).find((btn) => btn.textContent?.trim() === "Try again");
+      expect(retry).toBeTruthy();
+
+      await act(async () => {
+        retry!.dispatchEvent(new window.Event("click", { bubbles: true }));
+        await settle();
+      });
+      expect(listResolvers).toHaveLength(4);
+      await act(async () => {
+        listResolvers[3](Response.json({
+          pages: [{ id: "fresh-slide-note", kind: "note", title: "Fresh Wizard Note", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }],
+        }));
+        await settle();
+      });
+      expect(container.textContent).toContain("Fresh Wizard Note");
+      expect(container.textContent).not.toContain("Could not load your notes.");
+      await act(async () => { root.unmount(); await settle(); });
+    }
+
+    // 2. AiGenerateHost
+    {
+      resetWorkspacePageListForTests();
+      resetAiGenerate();
+      const { container, root } = setupDom();
+      const listResolvers: ((res: Response) => void)[] = [];
+      vi.stubGlobal("fetch", vi.fn((url: string) => {
+        if (url === "/api/pages/generate") return Promise.resolve(Response.json({ scope: "scope-ai-stale" }));
+        if (url === "/api/pages") return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+        if (url === "/api/account") return Promise.resolve(Response.json({ configured: false, billing: false, user: null }));
+        return Promise.reject(new Error(`unexpected ${url}`));
+      }));
+
+      await act(async () => {
+        openAiGenerate({ kind: "note", model: "luna" });
+        await settle();
+        setAiGeneratePicker(true);
+        root.render(<AiGenerateHost kinds={["note", "whiteboard", "slides"]} />);
+        await settle();
+      });
+      expect(container.textContent).toContain("Loading…");
+
+      await act(async () => { await exhaustThreeRestarts(listResolvers); });
+
+      const textAfterStale = container.textContent ?? "";
+      expect(textAfterStale).not.toContain("Loading…");
+      expect(textAfterStale).not.toContain("Old identity secret");
+      expect(textAfterStale).toContain("Could not load your notes.");
+      const retry = Array.from(container.querySelectorAll("button")).find((btn) => btn.textContent?.trim() === "Try again");
+      expect(retry).toBeTruthy();
+
+      await act(async () => {
+        retry!.dispatchEvent(new window.Event("click", { bubbles: true }));
+        await settle();
+      });
+      expect(listResolvers).toHaveLength(4);
+      await act(async () => {
+        listResolvers[3](Response.json({
+          pages: [{ id: "fresh-ai-note", kind: "note", title: "Fresh AI Note", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }],
+        }));
+        await settle();
+      });
+      expect(container.textContent).toContain("Fresh AI Note");
+      expect(container.textContent).not.toContain("Could not load your notes.");
+      await act(async () => { root.unmount(); await settle(); });
+    }
   });
 });

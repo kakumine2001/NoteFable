@@ -9,6 +9,7 @@ import {
   type SlideImageJobStatus,
 } from "@/lib/slides-image-jobs-client";
 import { storageLimitErrorFrom, usageLimitErrorFrom } from "@/lib/usage-plans";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { NotePage } from "@/types/notes";
 
 // AI スライド生成時の逐页配図（POST /api/pages/images → PATCH /api/pages/:id）を pageId ごとに管理する。
@@ -176,17 +177,22 @@ async function persistGeneratedImage(
     });
     if (!applied) return { ok: true, applied: false };
 
-    const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: currentPage.title,
-        icon: currentPage.icon,
-        data: nextDeck,
-        version: currentPage.version,
-      }),
-      signal,
-    });
+    let response: Response;
+    try {
+      response = await fetch(`/api/pages/${encodeURIComponent(pageId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: currentPage.title,
+          icon: currentPage.icon,
+          data: nextDeck,
+          version: currentPage.version,
+        }),
+        signal,
+      });
+    } finally {
+      markWorkspacePageListMutated();
+    }
     const body = await response.json().catch(() => null) as { version?: number; page?: Partial<NotePage>; error?: string } | null;
     if (response.status === 409) {
       // 別タブやエディターが先に保存した：最新版を読み直して、その変更を消さずに画像だけ入れ直す。

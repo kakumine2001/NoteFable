@@ -11,6 +11,7 @@ import { localizeSystemText, msg, type Translate } from "@/lib/i18n/translate";
 import { noteIconText } from "@/lib/note-icon";
 import { isCanvasKind, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { PAGES_TRASHED_EVENT, saveBeforePageChange, saveBeforeTrash } from "@/lib/proposal-sync";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { localizeWhiteboardChange, localizeWhiteboardSummary } from "@/lib/whiteboard/proposal-text";
 import type { ProposalChange, ProposalOp } from "@/lib/page-ai/types";
 
@@ -93,7 +94,12 @@ class ProposalActionError extends Error {
 const FINAL_STATUSES = new Set(["applied", "discarded", "undone"]);
 
 async function post(url: string, fallback: string) {
-  const response = await fetch(url, { method: "POST" });
+  let response: Response;
+  try {
+    response = await fetch(url, { method: "POST" });
+  } finally {
+    if (!url.endsWith("/discard")) markWorkspacePageListMutated();
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const status = typeof data.status === "string" && FINAL_STATUSES.has(data.status) ? data.status as State["status"] : undefined;
