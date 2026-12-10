@@ -6497,8 +6497,12 @@ body.notes-touch-block-dragging * {
   -webkit-touch-callout: none !important;
   touch-action: none !important;
 }
+body.notes-touch-block-dragging .bn-formatting-toolbar,
+body.notes-touch-block-dragging .bn-ak-toolbar {
+  display: none !important;
+}
 .notes-block-editor .bn-block-outer[data-block-dragging="true"] {
-  opacity: 0.26;
+  opacity: 0.22;
   transition: opacity 140ms ease;
 }
 .notes-marquee-box {
@@ -6847,13 +6851,14 @@ body.notes-touch-block-dragging * {
   font-weight: 600;
 }
 .notes-drop-indicator.is-horizontal.is-touch {
-  height: 3.5px;
-  background: rgba(35, 131, 226, 0.72);
-  box-shadow: 0 0 0 1px rgba(35, 131, 226, 0.16);
+  z-index: 48;
+  height: 3px;
+  background: #2383e2;
+  box-shadow: 0 0 0 1px rgba(35, 131, 226, 0.18);
 }
 :root[data-theme="dark"] .notes-drop-indicator.is-horizontal.is-touch {
-  background: rgba(96, 165, 250, 0.82);
-  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.22);
+  background: #60a5fa;
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.24);
 }
 .notes-drop-indicator.is-horizontal.is-touch::before {
   content: none;
@@ -6865,26 +6870,24 @@ body.notes-touch-block-dragging * {
   max-width: calc(100vw - 16px);
   max-height: 180px;
   overflow: hidden;
-  padding: 6px 12px;
-  border-radius: 10px;
+  padding: 4px 10px;
+  border-radius: 8px;
   border: 1px solid rgba(15, 15, 15, 0.08);
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 10px 28px rgba(15, 15, 15, 0.14), 0 2px 6px rgba(15, 15, 15, 0.06);
-  transform: scale(1.015);
+  background: rgba(255, 255, 255, 0.8);
+  box-shadow: 0 8px 22px rgba(15, 15, 15, 0.1), 0 1px 4px rgba(15, 15, 15, 0.05);
+  transform: scale(1.01);
   transform-origin: center center;
-  opacity: 0.96;
-  animation: notes-touch-card-lift 160ms cubic-bezier(0.2, 0.9, 0.25, 1);
+  opacity: 0.94;
+  animation: notes-touch-card-lift 140ms cubic-bezier(0.2, 0.9, 0.25, 1);
   transition: opacity 120ms ease;
 }
 .notes-touch-drag-card.is-moving {
-  opacity: 0.84;
+  opacity: 0.7;
 }
 :root[data-theme="dark"] .notes-touch-drag-card {
   border-color: rgba(255, 255, 255, 0.12);
-  background: rgba(28, 28, 32, 0.92);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.28);
+  background: rgba(30, 30, 34, 0.8);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.46), 0 1px 6px rgba(0, 0, 0, 0.24);
 }
 .notes-touch-drag-card-inner {
   pointer-events: none;

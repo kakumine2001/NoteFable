@@ -50,6 +50,7 @@ import type { PageSelection } from "@/lib/page-ai/types";
 export type NoteBlockEditorLike = BlockNoteEditor<any, any, any>;
 
 export const blockSelectionPluginKey = new PluginKey<Set<string>>("notes-block-selection");
+export const blockDraggingPluginKey = new PluginKey<Set<string>>("notes-block-dragging");
 
 export const blockSelectionExtension = createExtension(() => ({
   key: "notes-block-selection",
@@ -74,6 +75,34 @@ export const blockSelectionExtension = createExtension(() => ({
               decorations.push(
                 Decoration.node(found.posBeforeNode, found.posBeforeNode + found.node.nodeSize, {
                   "data-block-selected": "true",
+                }),
+              );
+            }
+          }
+          return decorations.length ? DecorationSet.create(state.doc, decorations) : null;
+        },
+      },
+    }),
+    new Plugin<Set<string>>({
+      key: blockDraggingPluginKey,
+      state: {
+        init: () => new Set<string>(),
+        apply(tr, prev) {
+          const next = tr.getMeta(blockDraggingPluginKey);
+          return next instanceof Set ? (next as Set<string>) : prev;
+        },
+      },
+      props: {
+        decorations(state) {
+          const ids = blockDraggingPluginKey.getState(state);
+          if (!ids?.size) return null;
+          const decorations: Decoration[] = [];
+          for (const id of ids) {
+            const found = getNodeById(id, state.doc);
+            if (found) {
+              decorations.push(
+                Decoration.node(found.posBeforeNode, found.posBeforeNode + found.node.nodeSize, {
+                  "data-block-dragging": "true",
                 }),
               );
             }
@@ -353,6 +382,14 @@ export function useNoteBlockSelection({
     const current = blockSelectionPluginKey.getState(view.state);
     if (current && current.size === ids.length && ids.every((id) => current.has(id))) return;
     view.dispatch(view.state.tr.setMeta(blockSelectionPluginKey, new Set(ids)).setMeta("addToHistory", false));
+  }, [editor]);
+
+  const syncDraggingHighlights = useCallback((ids: readonly string[]) => {
+    const view = editor.prosemirrorView;
+    if (!view || view.isDestroyed) return;
+    const current = blockDraggingPluginKey.getState(view.state);
+    if (current && current.size === ids.length && ids.every((id) => current.has(id))) return;
+    view.dispatch(view.state.tr.setMeta(blockDraggingPluginKey, new Set(ids)).setMeta("addToHistory", false));
   }, [editor]);
 
   const commitSelection = useCallback((rawIds: readonly string[], anchor?: string | null, focus?: string | null) => {
@@ -796,23 +833,46 @@ export function useNoteBlockSelection({
     return () => workspaceEl.removeEventListener("pointerdown", onPointerDown);
   }, [clearSelection, commitSelection, editor, editorWrapRef, focusSelectionSurface, startSelectedBlocksDrag, syncDomHighlights, workspaceRef]);
 
-  // モバイル・タッチ向け：Notion 風のブロック長押しドラッグ並べ替え（380ms 静止で持ち上げ、未移動リリースでブロック選択）。
+  // モバイル・タッチ向け：Notion 風のブロック長押しドラッグ並べ替え（280ms 静止で持ち上げ、未移動リリースでブロック選択）。
   useEffect(() => {
     const editorWrapEl = editorWrapRef.current;
     if (!editorWrapEl || !editable) return;
 
+    let restoreEditableTimer: number | null = null;
+    const lockContentEditable = () => {
+      if (restoreEditableTimer !== null) {
+        window.clearTimeout(restoreEditableTimer);
+        restoreEditableTimer = null;
+      }
+      const view = editor.prosemirrorView;
+      if (view && !view.isDestroyed && view.dom.getAttribute("contenteditable") === "true") {
+        view.dom.setAttribute("contenteditable", "false");
+      }
+    };
+    const unlockContentEditableSoon = () => {
+      if (restoreEditableTimer !== null) window.clearTimeout(restoreEditableTimer);
+      restoreEditableTimer = window.setTimeout(() => {
+        restoreEditableTimer = null;
+        const view = editor.prosemirrorView;
+        if (view && !view.isDestroyed && editable) {
+          view.dom.setAttribute("contenteditable", "true");
+        }
+      }, 80);
+    };
+
     const getScrollInfo = () => {
       const ws = workspaceRef?.current;
+      const vh = window.visualViewport?.height ?? window.innerHeight;
       if (ws && ws.scrollHeight > ws.clientHeight + 1) {
         const rect = ws.getBoundingClientRect();
         return {
           scroller: ws,
-          bounds: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+          bounds: { left: rect.left, top: rect.top, right: rect.right, bottom: Math.min(rect.bottom, vh) },
         };
       }
       return {
         scroller: null,
-        bounds: { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
+        bounds: { left: 0, top: 0, right: window.innerWidth, bottom: vh },
       };
     };
 
@@ -820,6 +880,10 @@ export function useNoteBlockSelection({
       if (startEvent.touches.length !== 1) {
         activeTouchCancelRef.current?.();
         return;
+      }
+      // 前回のドラッグが iOS の中断などで残っていた場合は先に掃除する。
+      if (activeTouchCancelRef.current) {
+        activeTouchCancelRef.current();
       }
       if (document.body.classList.contains("notes-block-dragging")) return;
       const sel = window.getSelection();
@@ -845,7 +909,7 @@ export function useNoteBlockSelection({
       const startY = touch.clientY;
       const hitOuter = selectedOuter ?? hitBlock.closest<HTMLElement>('.bn-block-outer[data-id]') ?? hitBlock;
       const initialRect = blockContentRect(selectedOuter ?? hitBlock);
-      const grabOffsetY = Math.max(0, Math.min(initialRect.height, startY - initialRect.top));
+      const grabOffsetY = Math.max(8, Math.min(28, initialRect.height / 2));
 
       let dragActive = false;
       let hasMoved = false;
@@ -856,7 +920,6 @@ export function useNoteBlockSelection({
       let previewNode: HTMLElement | null = null;
       let typoClasses = "";
       let colorScheme = "light";
-      let draggedEls: HTMLElement[] = [];
       let holdTimer: number | null = null;
       let rafId = 0;
       let disposed = false;
@@ -880,9 +943,10 @@ export function useNoteBlockSelection({
       };
 
       const renderDragState = () => {
-        const dx = Math.max(-16, Math.min(16, (latestX - startX) * 0.25));
+        const dx = Math.max(-14, Math.min(14, (latestX - startX) * 0.2));
+        const vh = window.visualViewport?.height ?? window.innerHeight;
         const rawTop = latestY - grabOffsetY;
-        const clampedTop = Math.max(8, Math.min(window.innerHeight - 40, rawTop));
+        const clampedTop = Math.max(8, Math.min(vh - 44, rawTop));
         setTouchDrag({
           active: true,
           moving: hasMoved,
@@ -936,16 +1000,16 @@ export function useNoteBlockSelection({
         window.removeEventListener("touchmove", onTouchMove);
         window.removeEventListener("touchend", onTouchEnd, true);
         window.removeEventListener("touchcancel", onTouchCancel, true);
+        window.removeEventListener("pointercancel", onTouchCancel, true);
+        window.removeEventListener("blur", onTouchCancel);
         ws?.removeEventListener("scroll", onPendingScroll);
         window.removeEventListener("scroll", onPendingScroll);
         window.removeEventListener("contextmenu", preventEvent, true);
         document.removeEventListener("selectstart", preventEvent, true);
         document.removeEventListener("visibilitychange", onVisibilityChange);
-        for (const el of draggedEls) {
-          el.removeAttribute("data-block-dragging");
-        }
-        draggedEls = [];
         if (dragActive) {
+          syncDraggingHighlights([]);
+          unlockContentEditableSoon();
           document.body.classList.remove("notes-block-dragging");
           document.body.classList.remove("notes-touch-block-dragging");
           postToNative({ type: "blockDrag", state: "end" });
@@ -964,20 +1028,20 @@ export function useNoteBlockSelection({
       const activateDrag = () => {
         holdTimer = null;
         if (disposed || !editorWrapEl.isConnected) return;
-        const currentSel = window.getSelection();
-        if (currentSel && !currentSel.isCollapsed && currentSel.toString().trim().length > 0) {
-          cleanup();
-          return;
-        }
         dragActive = true;
         ws?.removeEventListener("scroll", onPendingScroll);
         window.removeEventListener("scroll", onPendingScroll);
 
-        currentSel?.removeAllRanges();
+        // iOS Safari / WKWebView で長押しテキスト選択（青いハンドル・拡大鏡・書式ツールバー）を確実に止めるため、
+        // ドラッグ中だけ contenteditable を一時的に false にし、選択とフォーカスを解除する。
+        lockContentEditable();
+        window.getSelection()?.removeAllRanges();
         const active = document.activeElement;
         if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) {
           active.blur();
         }
+        const view = editor.prosemirrorView;
+        if (view && !view.isDestroyed) view.dom.blur();
         onTouchDragStartRef.current?.();
 
         document.body.classList.add("notes-block-dragging");
@@ -986,13 +1050,7 @@ export function useNoteBlockSelection({
         document.addEventListener("selectstart", preventEvent, true);
         document.addEventListener("visibilitychange", onVisibilityChange);
 
-        const escapeId = (id: string) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(id) : id);
-        draggedEls = rootIds
-          .map((id) => editorWrapEl.querySelector<HTMLElement>(`.bn-block-outer[data-id="${escapeId(id)}"]`))
-          .filter((el): el is HTMLElement => Boolean(el));
-        for (const el of draggedEls) {
-          el.setAttribute("data-block-dragging", "true");
-        }
+        syncDraggingHighlights(rootIds);
         const wsClass = ws?.classList;
         typoClasses = [
           wsClass?.contains("is-small-text") ? "is-small-text" : "",
@@ -1017,7 +1075,7 @@ export function useNoteBlockSelection({
       };
 
       const onTouchMove = (moveEvent: globalThis.TouchEvent) => {
-        if (moveEvent.touches.length > 1) {
+        if (moveEvent.touches.length === 0 || moveEvent.touches.length > 1) {
           cleanup();
           return;
         }
@@ -1061,7 +1119,7 @@ export function useNoteBlockSelection({
             clickEvent.stopPropagation();
           };
           window.addEventListener("click", suppressClick, { capture: true, once: true });
-          window.setTimeout(() => window.removeEventListener("click", suppressClick, true), 150);
+          window.setTimeout(() => window.removeEventListener("click", suppressClick, true), 180);
         }
         cleanup();
         if (!wasActive) {
@@ -1096,6 +1154,8 @@ export function useNoteBlockSelection({
       window.addEventListener("touchmove", onTouchMove, { passive: false });
       window.addEventListener("touchend", onTouchEnd, { capture: true });
       window.addEventListener("touchcancel", onTouchCancel, { capture: true });
+      window.addEventListener("pointercancel", onTouchCancel, { capture: true });
+      window.addEventListener("blur", onTouchCancel);
       ws?.addEventListener("scroll", onPendingScroll, { passive: true });
       window.addEventListener("scroll", onPendingScroll, { passive: true });
     };
@@ -1104,8 +1164,15 @@ export function useNoteBlockSelection({
     return () => {
       editorWrapEl.removeEventListener("touchstart", onTouchStart);
       activeTouchCancelRef.current?.();
+      if (restoreEditableTimer !== null) {
+        window.clearTimeout(restoreEditableTimer);
+        const view = editor.prosemirrorView;
+        if (view && !view.isDestroyed && editable) {
+          view.dom.setAttribute("contenteditable", "true");
+        }
+      }
     };
-  }, [clearSelection, commitSelection, editable, editor, editorWrapRef, workspaceRef]);
+  }, [clearSelection, commitSelection, editable, editor, editorWrapRef, syncDraggingHighlights, workspaceRef]);
 
   // キーボード操作（フォーカス所有者のみに限定 + Escape / Shift+↑↓ / 删除 / 复制 / 移动 / 缩进 / 转换 / Undo）。
   useEffect(() => {
@@ -1419,9 +1486,9 @@ function TouchDragPreviewCard({
   }, [touchDrag.previewNode]);
 
   const vw = typeof window !== "undefined" ? window.innerWidth : touchDrag.width + 40;
-  const cardWidth = Math.min(Math.max(120, vw - 16), touchDrag.width + 24);
+  const cardWidth = Math.min(Math.max(120, vw - 16), touchDrag.width + 20);
   const maxLeft = Math.max(8, vw - cardWidth - 8);
-  const cardLeft = Math.min(maxLeft, Math.max(8, touchDrag.left - 12));
+  const cardLeft = Math.min(maxLeft, Math.max(8, touchDrag.left - 10));
 
   return (
     <div
@@ -1429,7 +1496,7 @@ function TouchDragPreviewCard({
       aria-hidden="true"
       style={{
         left: cardLeft,
-        top: touchDrag.top - 8,
+        top: touchDrag.top - 4,
         width: cardWidth,
       }}
     >

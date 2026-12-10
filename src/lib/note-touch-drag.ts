@@ -1,8 +1,8 @@
 import { isNoOpBlockMove, type SelectableBlock, type SelectionRect } from "@/lib/note-block-selection";
 
-export const TOUCH_DRAG_HOLD_MS = 380;
+export const TOUCH_DRAG_HOLD_MS = 280;
 export const TOUCH_DRAG_CANCEL_MOVE_PX = 8;
-export const TOUCH_DRAG_MOVED_THRESHOLD_PX = 10;
+export const TOUCH_DRAG_MOVED_THRESHOLD_PX = 6;
 export const TOUCH_DRAG_AUTOSCROLL_EDGE_PX = 72;
 export const TOUCH_DRAG_AUTOSCROLL_MAX_STEP = 16;
 export const MOBILE_SIDE_MENU_MAX_WIDTH = 639;
