@@ -96,6 +96,7 @@ export const vi: Record<string, string> = {
   "Chat name": "Tên đoạn chat",
   "Chats": "Đoạn chat",
   "Check your connection and try again.": "Hãy kiểm tra kết nối mạng và thử lại.",
+  "Check your connection, then reload the page.": "Hãy kiểm tra kết nối mạng rồi tải lại trang.",
   "Check your email": "Kiểm tra email của bạn",
   "Choose a file": "Chọn tệp",
   "Choose a photo under 10 MB.": "Hãy chọn ảnh nhỏ hơn 10 MB.",

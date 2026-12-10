@@ -144,6 +144,7 @@ export const zh: Record<string, string> = {
   "Chat name": "聊天名称",
   "Chats": "聊天",
   "Check your connection and try again.": "请检查网络连接后重试。",
+  "Check your connection, then reload the page.": "请检查网络连接，然后重新加载页面。",
   "Choose a file": "选择文件",
   "Choose a photo under 10 MB.": "请选择小于 10 MB 的照片。",
   "Choose an emoji": "选择表情",

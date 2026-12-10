@@ -96,6 +96,7 @@ export const tr: Record<string, string> = {
   "Chat name": "Sohbet adı",
   "Chats": "Sohbetler",
   "Check your connection and try again.": "Bağlantınızı kontrol edip tekrar deneyin.",
+  "Check your connection, then reload the page.": "Bağlantınızı kontrol edip sayfayı yenileyin.",
   "Check your email": "E-postanızı kontrol edin",
   "Choose a file": "Dosya seç",
   "Choose a photo under 10 MB.": "10 MB'tan küçük bir fotoğraf seçin.",

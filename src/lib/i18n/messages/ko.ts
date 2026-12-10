@@ -96,6 +96,7 @@ export const ko: Record<string, string> = {
   "Chat name": "채팅 이름",
   "Chats": "채팅",
   "Check your connection and try again.": "네트워크 연결을 확인한 후 다시 시도해 주세요.",
+  "Check your connection, then reload the page.": "네트워크 연결을 확인한 후 페이지를 새로고침해 주세요.",
   "Check your email": "이메일을 확인해 주세요",
   "Choose a file": "파일 선택",
   "Choose a photo under 10 MB.": "10 MB 미만의 사진을 선택해 주세요.",

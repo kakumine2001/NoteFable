@@ -96,6 +96,7 @@ export const hi: Record<string, string> = {
   "Chat name": "चैट का नाम",
   "Chats": "चैट",
   "Check your connection and try again.": "अपना इंटरनेट कनेक्शन जाँचें और फिर से प्रयास करें।",
+  "Check your connection, then reload the page.": "अपना इंटरनेट कनेक्शन जाँचें, फिर पेज रीलोड करें।",
   "Check your email": "अपना ईमेल देखें",
   "Choose a file": "फ़ाइल चुनें",
   "Choose a photo under 10 MB.": "10 MB से कम आकार की फ़ोटो चुनें।",

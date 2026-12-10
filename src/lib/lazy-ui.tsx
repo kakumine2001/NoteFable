@@ -173,7 +173,7 @@ function LazyDialogFallback({
       ) : (
         <>
           <h2 id={titleId}>{t("Something went wrong")}</h2>
-          <p role="alert">{t("Check your connection and try again.")}</p>
+          <p role="alert">{t("Check your connection, then reload the page.")}</p>
           <div className="app-error-actions">
             {onDismiss && (
               <button ref={closeRef} type="button" className="notion-button" onClick={onDismiss}>
@@ -207,7 +207,7 @@ function LazyInlineFallback({ mode }: { mode: "loading" | "error" }) {
   return (
     <div className="notes-column pt-12">
       <div className="notion-error flex flex-wrap items-center gap-2" role="alert">
-        <span className="min-w-0 flex-1">{t("Check your connection and try again.")}</span>
+        <span className="min-w-0 flex-1">{t("Check your connection, then reload the page.")}</span>
         <button type="button" className="notion-button notion-button-primary" onClick={() => window.location.reload()}>
           {t("Reload page")}
         </button>

@@ -330,7 +330,7 @@ describe("lazy-ui client state machine", () => {
     await act(async () => { await Promise.resolve(); });
 
     // 失敗: 同じページの中では取り直せないので、Reload page と Close を出し、効かない Try again は出さない。
-    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection and try again.");
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection, then reload the page.");
     const buttons = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
     expect(buttons).toEqual(["Close", "Reload page"]);
     expect(Lazy.peek()).toBeNull();
@@ -534,7 +534,7 @@ describe("lazy-ui client state machine", () => {
     activeEl = doc.body as unknown as HTMLElement;
     const mounted = await mount(<Lazy />);
     await act(async () => { await Promise.resolve(); });
-    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection and try again.");
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("Check your connection, then reload the page.");
     const buttons = Array.from(mounted.container.querySelectorAll("button")).map((b) => b.textContent);
     expect(buttons).toEqual(["Reload page"]);
     // 本文の中の表示なので、フォーカスは動かさない。
