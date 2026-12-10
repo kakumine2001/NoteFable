@@ -41,11 +41,6 @@ import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
 import type { TurnActions } from "@/components/turn-actions";
 import { AccountAppIconSync, AccountLocaleSync } from "@/components/account-button";
 import { preloadEmojiPicker } from "@/components/emoji-picker";
-import { CreatePageDialog } from "@/components/create-page-dialog";
-import { DrawDiagramHost } from "@/components/draw-diagram-dialog";
-import { SlidesWizardHost } from "@/components/slides-wizard";
-import { AiGenerateHost } from "@/components/ai-generate-panel";
-import { PptxImportHost } from "@/components/pptx-import-dialog";
 import { drawAnswerDiagram, drawNoteDiagram } from "@/lib/draw-diagram-jobs";
 import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
 import { openAiGenerate } from "@/lib/ai-generate-jobs";
@@ -56,15 +51,12 @@ import { AttachMenu, AttachSheet } from "@/components/attach-sheet";
 import { ChatRecentNotes } from "@/components/chat-recent-notes";
 import { AttachPageDialog } from "@/components/attach-page-dialog";
 import { ModelSelect } from "@/components/model-controls";
-import { NoteHistoryDialog } from "@/components/note-history-dialog";
-import { NoteShareDialog } from "@/components/note-share-dialog";
-import { ConfirmDialog, ImportTargetDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
-import { ancestorsOf, descendantIdsOf } from "@/lib/note-tree";
-import { pageSettingsOf, TRASH_RETENTION_DAYS } from "@/types/notes";
+import { ancestorsOf } from "@/lib/note-tree";
+import { pageSettingsOf } from "@/types/notes";
 import { NotesSidebar } from "@/components/notes-sidebar";
-import { SearchDialog, useSearchShortcut } from "@/components/search-dialog";
+import { useSearchShortcut } from "@/components/search-dialog";
 import type { WorkspaceView } from "@/components/workspace-nav";
 import { dispatchProjectsChanged, invalidateCachedProjectDetail, PROJECTS_CHANGED_EVENT, type ProjectsChangedDetail } from "@/lib/dialog-cache";
 import { NotesWorkspace } from "@/components/notes-workspace";
@@ -129,7 +121,7 @@ import { localizeSystemText, msg, type Translate } from "@/lib/i18n/translate";
 import { failureText } from "@/lib/failure-text";
 import { NoteIcon, PageTopbarIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
-import { creatablePageKinds, isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
+import { isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
 import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
 import { resolveImportTargetDecision, type NewPageRequest } from "@/lib/workspace-sections";
@@ -148,6 +140,7 @@ import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcome
 import { useRevealQueue } from "@/lib/workspace-page/use-reveal-queue";
 import { useWorkspaceEvents } from "@/lib/workspace-page/use-workspace-events";
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
+import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
 
@@ -3681,39 +3674,38 @@ export default function Home() {
       )}
       </div>
 
-      <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} view={workspaceView}
-        onOpenChat={(id, messageId) => void openChatFromLink(id, messageId)} onOpenNote={openNoteFromLink}
-        projects={chatProjects} currentProjectId={activeSession?.projectId ?? activeHubProject?.id ?? activeSummary?.projectId ?? activeSummary?.groupId ?? null} />
-      {createPageSessionId && (
-        <CreatePageDialog key={createPageSessionId} sessionId={createPageSessionId} model={model}
-          busy={createPageSessionId === activeSession?.id && isActiveSessionBusy} onClose={() => setCreatePageSessionId(null)} />
-      )}
-      {/* 「画成図」の窓（回答・ノートの「…」・ノートの AI パネルのどこから始めても、ここに出す）。 */}
-      <DrawDiagramHost />
-      {/* AI のスライド生成の窓（チャットの「＋」・ノートの「…」と AI パネルから開く）。 */}
-      <SlidesWizardHost flush={flushSlidesSource} />
-      {/* ワークスペースの統合「AI で生成」スタジオ（ノート・ホワイトボード・スライド）。 */}
-      <AiGenerateHost flush={flushSlidesSource} kinds={creatablePageKinds()} />
-      {/* PowerPoint（.pptx）取り込みの窓（新規作成・サイドバー・ホーム・スライドのメニューから開く）。 */}
-      <PptxImportHost projects={chatProjects} />
-      {importingFiles && <ImportTargetDialog projects={chatProjects} onClose={() => setImportingFiles(null)}
-        onChoose={(groupId) => { const files = importingFiles; setImportingFiles(null); void importMarkdownFiles(files, groupId); }} />}
-      {movingNote && <MoveNoteDialog page={movingNote} projects={chatProjects} error={notes.groupError} pages={notes.pages}
-        onMove={notes.moveNote} onMoveToPage={notes.moveToPage}
-        onCreateProject={(name) => createChatProjectFromEditor({ name, description: null, icon: "folder", color: "blue" })}
-        onClose={() => setMovingNoteId(null)} />}
-      {trashingNote && <ConfirmDialog title={t("Move page to Trash?")} confirmLabel={t("Move to Trash")} error={notes.trashError} onClose={() => setTrashingNoteId(null)}
-        body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: trashingNote.title, count: TRASH_RETENTION_DAYS })}${descendantIdsOf(notes.pages, trashingNote.id).size ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
-        onConfirm={() => deleteNote(trashingNote.id)} />}
-      {historyQueue && historyNoteId && (
-        <NoteHistoryDialog key={historyNoteId} noteId={historyNoteId} getVersion={() => historyQueue.version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
-          onRestored={() => setHistoryNoteId(null)} onClose={() => setHistoryNoteId(null)} />
-      )}
-      {shareNoteId && (
-        <NoteShareDialog key={shareNoteId} pageId={shareNoteId} kind={pageKindOf(notes.pages.find((page) => page.id === shareNoteId))}
-          beforePublish={(includeSubpages) => notes.flushSubtree(shareNoteId, includeSubpages)}
-          onUpdated={notes.applyShareMeta} onClose={() => setShareNoteId(null)} />
-      )}
+      <WorkspaceDialogs
+        searchOpen={searchOpen}
+        setSearchOpen={setSearchOpen}
+        workspaceView={workspaceView}
+        openChatFromLink={openChatFromLink}
+        openNoteFromLink={openNoteFromLink}
+        chatProjects={chatProjects}
+        activeSession={activeSession}
+        activeHubProject={activeHubProject}
+        activeSummary={activeSummary}
+        createPageSessionId={createPageSessionId}
+        setCreatePageSessionId={setCreatePageSessionId}
+        model={model}
+        isActiveSessionBusy={isActiveSessionBusy}
+        flushSlidesSource={flushSlidesSource}
+        importingFiles={importingFiles}
+        setImportingFiles={setImportingFiles}
+        importMarkdownFiles={importMarkdownFiles}
+        movingNote={movingNote}
+        setMovingNoteId={setMovingNoteId}
+        createChatProjectFromEditor={createChatProjectFromEditor}
+        trashingNote={trashingNote}
+        setTrashingNoteId={setTrashingNoteId}
+        deleteNote={deleteNote}
+        historyQueue={historyQueue}
+        historyNoteId={historyNoteId}
+        setHistoryNoteId={setHistoryNoteId}
+        shareNoteId={shareNoteId}
+        setShareNoteId={setShareNoteId}
+        notes={notes}
+        t={t}
+      />
     </main>
   );
 }
