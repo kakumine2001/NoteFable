@@ -141,7 +141,12 @@ import {
   useChatProjectsSyncListener,
 } from "@/lib/workspace-page/use-chat-projects";
 import { useChatScrollEffects, useChatScrollState } from "@/lib/workspace-page/use-chat-scroll";
-import { useChatAttachments, useChatAttachmentsState, useFileDragState } from "@/lib/workspace-page/use-chat-attachments";
+import {
+  useChatAttachments,
+  useChatAttachmentsState,
+  useFileDragState,
+  useSyncAddUploadFilesRef,
+} from "@/lib/workspace-page/use-chat-attachments";
 import { useLimitPrompts, usePendingDraftRestore } from "@/lib/workspace-page/use-limit-prompts";
 import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
 import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
@@ -2323,6 +2328,7 @@ export default function Home() {
     uploadError,
     uploadsPending,
     fileDropHandlers,
+    addUploadFiles,
     addUploadFilesRef,
     handlePasteFiles,
     handleFileSelect,
@@ -2423,6 +2429,8 @@ export default function Home() {
     updateProjectSurface,
     setSendError,
   });
+
+  useSyncAddUploadFilesRef(addUploadFilesRef, addUploadFiles);
 
   // インストールした PWA がシステムの「共有」から受け取った内容（?share=<id>、public/sw.js が預かったもの）を、新しいチャットの入力欄へ入れる。
   // 送信はしない。Android PWA は同じタブを遷移させるので、離れる前の下書きを退避し、共有で戻ったときだけ引き継いで後ろへ足す。

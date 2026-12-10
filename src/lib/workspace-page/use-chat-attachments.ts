@@ -221,9 +221,6 @@ export function useChatAttachments({
 
   // 預かった中身を入れるときに、その時点で最新の添付の判定（選んだモデルなど）を使う。
   const addUploadFilesRef = useRef(addUploadFiles);
-  useEffect(() => {
-    addUploadFilesRef.current = addUploadFiles;
-  });
 
   return {
     uploadError,
@@ -235,4 +232,13 @@ export function useChatAttachments({
     handleFileSelect,
     removeUploadFile,
   };
+}
+
+export function useSyncAddUploadFilesRef(
+  addUploadFilesRef: RefObject<(incoming: File[]) => UploadFile[]>,
+  addUploadFiles: (incoming: File[]) => UploadFile[],
+) {
+  useEffect(() => {
+    addUploadFilesRef.current = addUploadFiles;
+  });
 }
