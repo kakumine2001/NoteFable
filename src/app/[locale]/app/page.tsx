@@ -119,8 +119,6 @@ import { deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/chara
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { runTransition } from "@/lib/view-transition";
 import { useModels } from "@/components/models-provider";
-import { cancelCanvasReveal, revealChatMessage, revealNoteBlock } from "@/lib/search-reveal";
-import { cancelWhiteboardReveal, requestWhiteboardReveal } from "@/lib/whiteboard/reveal";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { getSubmissionValidationError } from "@/lib/submission-validation";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
@@ -150,16 +148,11 @@ import {
 import { useWorkspaceSidebar } from "@/lib/workspace-page/use-workspace-sidebar";
 import { useModelSelection } from "@/lib/workspace-page/use-model-selection";
 import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcomes";
+import { useRevealQueue } from "@/lib/workspace-page/use-reveal-queue";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
-// 検索結果などから開いたあと、その場所まで動かすための予約。開き終わる前に別の操作をされたら捨てる。
-const REVEAL_TTL_MS = 10000;
 // 会話・メッセージへのリンク（?chat= / &message=）の ID の形。DB の ID は英数字だけ。
 const LINK_ID = /^[\w-]{1,64}$/;
-type RevealTarget =
-  | { kind: "chat"; sessionId: string; messageId: string }
-  | { kind: "note"; noteId: string; blockId: string };
-type RevealRequest = RevealTarget & { expires: number };
 
 async function saveSessionIcon(sessionId: string, icon: string | null) {
   try {
@@ -291,10 +284,6 @@ export default function Home() {
   const [movingNoteId, setMovingNoteId] = useState<string | null>(null);
   const [trashingNoteId, setTrashingNoteId] = useState<string | null>(null);
   useSearchShortcut(() => setSearchOpen(true));
-  // 検索結果から開いたブロック・メッセージまで動かす予約と、待っている動かす処理の中止用。
-  const revealRef = useRef<RevealRequest | null>(null);
-  const revealAbortRef = useRef<AbortController | null>(null);
-  const [revealTick, setRevealTick] = useState(0);
   // 戻る操作で画面が変わるかを見分けて、変わるときだけ動きをつけるために、いまの表示を覚えておく。
   const shownRef = useRef({ view: workspaceView, list: notesList });
   useEffect(() => {
@@ -463,21 +452,6 @@ export default function Home() {
     }
     const created = await notes.importMarkdown(fileList, groupId ?? null);
     if (created.length) openNote(created[0].id);
-  }
-
-  // 動かす予約を取り消す。別の会話・ノートを開いたときに、前の予約が後から効かないようにする。
-  function cancelReveal() {
-    revealRef.current = null;
-    revealAbortRef.current?.abort();
-    revealAbortRef.current = null;
-    // ホワイトボード・スライドがまだ受け取っていない予約（エディターの読み込み待ち）も消す。
-    cancelWhiteboardReveal();
-    cancelCanvasReveal();
-  }
-
-  function queueReveal(target: RevealTarget) {
-    revealRef.current = { ...target, expires: Date.now() + REVEAL_TTL_MS };
-    setRevealTick((value) => value + 1);
   }
 
   useEffect(() => {
@@ -2863,33 +2837,14 @@ export default function Home() {
     };
   }, []);
 
-  // 検索結果から開いた会話・ノートが画面に出そろったら、一致した場所まで動かして目立たせる（予約は 1 回だけ使う）。
-  useEffect(() => {
-    const request = revealRef.current;
-    if (!request) return;
-    if (Date.now() > request.expires) {
-      revealRef.current = null;
-      return;
-    }
-    if (request.kind === "chat") {
-      if (workspaceView !== "chat" || activeSessionId !== request.sessionId) return;
-    } else if ((!splitActive && (workspaceView !== "pages" || notesList)) || notes.loading || !notes.active || notes.activeId !== request.noteId) return;
-    revealRef.current = null;
-    revealAbortRef.current?.abort();
-    const controller = new AbortController();
-    revealAbortRef.current = controller;
-    if (request.kind === "note") {
-      // ホワイトボードは一致した要素まで動かす（エディターは動的に読み込むので、用意できた時に受け取る）。
-      if (pageKindOf(notes.active?.page) === "whiteboard") requestWhiteboardReveal(request.noteId, request.blockId);
-      else void revealNoteBlock(request.blockId, { signal: controller.signal });
-      return;
-    }
-    void revealChatMessage(request.messageId, { signal: controller.signal }).then((found) => {
-      // 一致したメッセージが見つからなければ（削除済みなど）、会話をいつもどおり最下部から見せる。
-      const scroller = chatScrollRef.current;
-      if (!found && !controller.signal.aborted && scroller) scroller.scrollTop = scroller.scrollHeight;
-    });
-  }, [revealTick, workspaceView, splitActive, activeSessionId, notesList, notes.loading, notes.active, notes.activeId]);
+  const { cancelReveal, queueReveal } = useRevealQueue({
+    workspaceView,
+    splitActive,
+    activeSessionId,
+    notesList,
+    notes,
+    chatScrollRef,
+  });
 
   // プロジェクトの参照ノートのチップなどが投げる "notefable:open-note" / "notefable:open-chat" を、検索結果と同じ開き方に流す。
   // ノートの AI パネルで会話が増えた・進んだとき。一覧を読み直し、その会話をここでも開いていたら（読み込み済みなら）発言も読み直す。
@@ -2959,7 +2914,6 @@ export default function Home() {
       window.removeEventListener("notefable:open-chat", onOpenChat);
       window.removeEventListener("notefable:page-created", onPageCreated);
       window.removeEventListener(PAGES_TRASHED_EVENT, onPagesTrashed);
-      revealAbortRef.current?.abort();
     };
   }, []);
 
