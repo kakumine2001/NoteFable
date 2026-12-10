@@ -37,7 +37,8 @@ export function WhiteboardLinkDialog({ mode, pages: given, currentPageId, initia
     let cancelled = false;
     void fetchWorkspacePageList()
       .then((result) => {
-        if (cancelled || result.status !== "ok") return;
+        if (cancelled) return;
+        if (result.status !== "ok") { setFailed(true); return; }
         setFetched(result.pages.map(({ id, kind, title, icon }) => ({ id, kind, title, icon })));
       })
       .catch(() => { if (!cancelled) setFailed(true); });

@@ -25,6 +25,7 @@ import {
 } from "@/lib/dialog-cache";
 import { forgetAccountAppIcon } from "@/lib/app-icon-sync";
 import { notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { settingsButtonStep, settingsDismissStep, settingsHomeTabs, settingsVisibleTabs, type SettingsStep, type SettingsTab } from "@/lib/settings-navigation";
 import { LOCALE_NAMES } from "@/lib/i18n/locale";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
@@ -100,7 +101,12 @@ function DeleteAccount({ disabled, onBusyChange }: { disabled: boolean; onBusyCh
     try {
       // 送信中・待ち行列の名前や言語の保存を先に終わらせる（削除の後に届くと、空のアカウントを作り直してしまう）。
       await settled();
-      const response = await fetch("/api/account", { method: "DELETE" });
+      let response: Response;
+      try {
+        response = await fetch("/api/account", { method: "DELETE" });
+      } finally {
+        markWorkspacePageListMutated();
+      }
       const data = await readJson(response);
       if (!response.ok) throw new Error(errorOf(data, msg("Could not delete your account. Please try again.")));
       forgetLocaleChoice();

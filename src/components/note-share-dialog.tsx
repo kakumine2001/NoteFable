@@ -14,6 +14,7 @@ import {
 } from "@/lib/dialog-cache";
 import { expiryFromPreset, type ShareExpiryPreset } from "@/lib/note-share";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { NotePageSummary, NoteShareState } from "@/types/notes";
 
 function toLocalDateTimeInput(iso: string | null): string {
@@ -117,12 +118,17 @@ export function NoteShareDialog({
           return;
         }
       }
-      const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/share`, {
-        method: "PUT",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
+      let response: Response;
+      try {
+        response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/share`, {
+          method: "PUT",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+      } finally {
+        markWorkspacePageListMutated();
+      }
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.share) throw new Error(data?.error || msg("Failed to update share settings."));
       const updated = data.share as NoteShareState;
