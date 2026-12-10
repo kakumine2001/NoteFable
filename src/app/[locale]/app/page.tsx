@@ -29,7 +29,7 @@ import { ProjectHub } from "@/components/project-hub";
 import { ProjectsOverview } from "@/components/projects-overview";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { TopbarPageTitle } from "@/components/topbar-page-title";
-import { ComposerFileCard, UploadTileStatus } from "@/components/file-attachment";
+import { SubscribedComposerFileCard, SubscribedUploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote } from "@/lib/chat-quote";
 import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
@@ -653,7 +653,7 @@ export default function Home() {
   const {
     storageLimitHandlerRef,
     uploads,
-    uploadStates,
+    uploadsPending,
     uploadsEpoch,
     setUploadsEpoch,
     files,
@@ -2326,7 +2326,6 @@ export default function Home() {
 
   const {
     uploadError,
-    uploadsPending,
     fileDropHandlers,
     addUploadFiles,
     addUploadFilesRef,
@@ -2335,7 +2334,6 @@ export default function Home() {
     removeUploadFile,
   } = useChatAttachments({
     uploads,
-    uploadStates,
     uploadsEpoch,
     storageLimitHandlerRef,
     files,
@@ -3001,7 +2999,7 @@ export default function Home() {
                         className="h-full w-full object-cover"
                       />
                       {/* 裏で上げている間は進み具合の輪、失敗したら再試行。× はその上に出て、いつでも外せる。 */}
-                      <UploadTileStatus upload={uploadStates.get(id)} filename={file.name} onRetry={() => { setSendError(""); uploads.retry(id); }} />
+                      <SubscribedUploadTileStatus uploads={uploads} fileId={id} filename={file.name} onRetry={() => { setSendError(""); uploads.retry(id); }} />
                       <button
                         type="button"
                         onClick={() => removeUploadFile(id)}
@@ -3012,12 +3010,13 @@ export default function Home() {
                       </button>
                     </div>
                   ) : (
-                    <ComposerFileCard
+                    <SubscribedComposerFileCard
                       key={id}
+                      uploads={uploads}
+                      fileId={id}
                       filename={file.name}
                       mimeType={file.type}
                       size={file.size}
-                      upload={uploadStates.get(id)}
                       onRemove={() => removeUploadFile(id)}
                       onRetry={() => { setSendError(""); uploads.retry(id); }}
                     />

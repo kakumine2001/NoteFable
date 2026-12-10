@@ -304,4 +304,129 @@ describe("eager composer uploads", () => {
     expect(failedStorageLimit([{ status: "failed", error: "offline", storageLimit: null }])).toBeNull();
     expect(failedStorageLimit([{ status: "uploading", progress: null }, { status: "failed", error: "full", storageLimit: limit }])).toBe(limit);
   });
+
+  it("subscribeStatus ignores pure progress updates and hasPending flips only at real transitions", async () => {
+    const { uploads, calls } = harness();
+    const statusListener = vi.fn();
+    const unsubscribe = uploads.subscribeStatus(statusListener);
+
+    let attached: string[] = [];
+    expect(uploads.hasPending(attached)).toBe(false);
+
+    // 1 件目: 開始 → 多数の進み具合更新 → 完了
+    attached = ["a"];
+    uploads.start("a", file("a"));
+    const afterStart = uploads.hasPending(attached);
+    expect(afterStart).toBe(true);
+    expect(statusListener).toHaveBeenCalledTimes(1);
+
+    for (let pct = 0; pct <= 100; pct += 5) {
+      calls[0].progress(pct);
+      expect(Object.is(uploads.hasPending(attached), afterStart)).toBe(true);
+    }
+    // 進み具合の更新だけでは subscribeStatus を呼ばない。
+    expect(statusListener).toHaveBeenCalledTimes(1);
+
+    calls[0].resolve("ticket-a");
+    await flush();
+    expect(statusListener).toHaveBeenCalledTimes(2);
+    expect(uploads.hasPending(attached)).toBe(false);
+
+    // 2 件目: 開始 → 進み具合更新 → 失敗 → 再試行 → 進み具合更新 → 削除
+    attached = ["a", "b"];
+    uploads.start("b", file("b"));
+    const afterStartB = uploads.hasPending(attached);
+    expect(afterStartB).toBe(true);
+    expect(statusListener).toHaveBeenCalledTimes(3);
+
+    for (const pct of [10, 25, 60, 88]) {
+      calls[1].progress(pct);
+      expect(Object.is(uploads.hasPending(attached), afterStartB)).toBe(true);
+    }
+    expect(statusListener).toHaveBeenCalledTimes(3);
+
+    calls[1].reject(new Error("offline"));
+    await flush();
+    expect(statusListener).toHaveBeenCalledTimes(4);
+    expect(Object.is(uploads.hasPending(attached), afterStartB)).toBe(true);
+
+    uploads.retry("b");
+    expect(statusListener).toHaveBeenCalledTimes(5);
+    expect(Object.is(uploads.hasPending(attached), afterStartB)).toBe(true);
+
+    for (const pct of [5, 30, 75]) {
+      calls[2].progress(pct);
+      expect(Object.is(uploads.hasPending(attached), afterStartB)).toBe(true);
+    }
+    expect(statusListener).toHaveBeenCalledTimes(5);
+
+    uploads.remove("b");
+    attached = ["a"];
+    expect(statusListener).toHaveBeenCalledTimes(6);
+    expect(uploads.hasPending(attached)).toBe(false);
+
+    unsubscribe();
+    uploads.start("c", file("c"));
+    expect(statusListener).toHaveBeenCalledTimes(6);
+  });
+
+  it("subscribeFile notifies only the changed file and keeps other files' snapshots referentially identical", async () => {
+    const { uploads, calls } = harness();
+    const listenerA = vi.fn();
+    const listenerB = vi.fn();
+    const unsubA = uploads.subscribeFile("a", listenerA);
+    const unsubB = uploads.subscribeFile("b", listenerB);
+
+    expect(EagerUploads.emptyFileSnapshot()).toBeUndefined();
+    expect(uploads.get("a")).toBeUndefined();
+    expect(uploads.get("b")).toBeUndefined();
+
+    uploads.start("a", file("a"));
+    expect(listenerA).toHaveBeenCalledTimes(1);
+    expect(listenerB).toHaveBeenCalledTimes(0);
+
+    uploads.start("b", file("b"));
+    expect(listenerA).toHaveBeenCalledTimes(1);
+    expect(listenerB).toHaveBeenCalledTimes(1);
+
+    const snapshotB = uploads.get("b");
+    for (const pct of [1, 25, 50, 99]) {
+      const beforeA = uploads.get("a");
+      calls[0].progress(pct);
+      expect(Object.is(uploads.get("a"), beforeA)).toBe(false);
+      expect(uploads.get("a")).toEqual({ status: "uploading", progress: pct });
+      expect(Object.is(uploads.get("b"), snapshotB)).toBe(true);
+    }
+    expect(listenerA).toHaveBeenCalledTimes(5);
+    expect(listenerB).toHaveBeenCalledTimes(1);
+
+    calls[0].resolve("ticket-a");
+    await flush();
+    expect(listenerA).toHaveBeenCalledTimes(6);
+    expect(listenerB).toHaveBeenCalledTimes(1);
+    expect(Object.is(uploads.get("b"), snapshotB)).toBe(true);
+
+    // detach / reattach / dispose も該当 ID の購読だけへ知らせる。
+    const detached = uploads.detach(["a"]);
+    expect(listenerA).toHaveBeenCalledTimes(7);
+    expect(listenerB).toHaveBeenCalledTimes(1);
+    expect(uploads.get("a")).toBeUndefined();
+
+    uploads.reattach(detached, () => true);
+    expect(listenerA).toHaveBeenCalledTimes(8);
+    expect(listenerB).toHaveBeenCalledTimes(1);
+    expect(uploads.get("a")).toMatchObject({ status: "ready", ticket: "ticket-a" });
+
+    uploads.dispose();
+    expect(listenerA).toHaveBeenCalledTimes(9);
+    expect(listenerB).toHaveBeenCalledTimes(2);
+    expect(uploads.get("a")).toBeUndefined();
+    expect(uploads.get("b")).toBeUndefined();
+
+    unsubA();
+    unsubB();
+    uploads.activate();
+    uploads.start("a", file("a"));
+    expect(listenerA).toHaveBeenCalledTimes(9);
+  });
 });
