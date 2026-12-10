@@ -156,7 +156,9 @@ import { createSlide } from "@/lib/slides/layouts";
 import { DECK_FORMAT, normalizeDeck } from "@/lib/slides/model";
 import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
-import { applyCanvasEditorChange, useNotePages } from "./use-note-pages";
+import * as realCanvasDraftParser from "@/lib/canvas-draft-parser";
+import { CANVAS_DRAFT_PREFIX } from "@/lib/canvas-save";
+import { applyCanvasEditorChange, setCanvasDraftParserLoaderForTests, useNotePages } from "./use-note-pages";
 import {
   getCachedProjectDetail,
   getCachedWorkspacePages,
@@ -2381,5 +2383,278 @@ describe("useNotePages persistent cache (stale-while-revalidate)", () => {
     await vi.advanceTimersByTimeAsync(2000);
     await settle();
     expect(await readCached(pageCacheKey("a"))).toMatchObject({ version: 2, title: "Renamed" });
+  });
+});
+
+describe("useNotePages lazy canvas draft recovery", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    preloadPageEditor.mockClear();
+    sheetCleanupMock.isCleanup = false;
+    resetWebIdentityForTests();
+    resetDialogCaches();
+    setCanvasDraftParserLoaderForTests();
+    hookRuntime.reset();
+  });
+
+  afterEach(() => {
+    hookRuntime.reset();
+    setCanvasDraftParserLoaderForTests();
+    resetDialogCaches();
+    resetWebIdentityForTests();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const makeWhiteboard = (id: string, title: string, version = 1, elements: unknown[] = []): NotePage => ({
+    ...makePage(id, title, version),
+    kind: "whiteboard",
+    data: { elements },
+  });
+
+  it("(a) recovers a crashed canvas draft exactly as before (both matching-version autosave and version-mismatch conflict) and starts parser load in parallel with fetch", async () => {
+    const { storage } = createFakeBrowser();
+    const wbV1 = makeWhiteboard("w1", "Server Board", 2, [{ id: "e0", type: "rectangle" }]);
+    const wbV2 = makeWhiteboard("w2", "Conflict Board", 3, [{ id: "e0", type: "rectangle" }]);
+    const draftData1 = { elements: [{ id: "e1", type: "rectangle", x: 10, y: 20 }] };
+    const draftData2 = { elements: [{ id: "e2", type: "ellipse", x: 5, y: 5 }] };
+    storage.set(
+      CANVAS_DRAFT_PREFIX + "w1",
+      JSON.stringify({ title: "Recovered Board", icon: "🎨", data: draftData1, version: 2, blocks: [], cover: null, coverPosition: null }),
+    );
+    storage.set(
+      CANVAS_DRAFT_PREFIX + "w2",
+      JSON.stringify({ title: "Stale Draft", icon: null, data: draftData2, version: 2, blocks: [], cover: null, coverPosition: null }),
+    );
+    // 旧形式のノート下書きが残っていても消えることを確認する。
+    storage.set("notefable:page-draft:v1:w1", JSON.stringify({ title: "Old", blocks: [], version: 1 }));
+
+    const fetchW1 = deferred<Response>();
+    let savedPatchBody: unknown = null;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(wbV1), makeSummary(wbV2)], groups: [] }));
+      if (url === "/api/pages/w1" && init?.method === "PATCH") {
+        savedPatchBody = JSON.parse(String(init.body));
+        return Promise.resolve(jsonResponse({ version: 3, page: { ...makeSummary(wbV1), title: "Recovered Board", icon: "🎨", version: 3 } }));
+      }
+      if (url === "/api/pages/w1") return fetchW1.promise;
+      if (url === "/api/pages/w2") return Promise.resolve(jsonResponse({ page: wbV2 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const parserLoader = vi.fn(async () => realCanvasDraftParser);
+    setCanvasDraftParserLoaderForTests(parserLoader);
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    expect(parserLoader).not.toHaveBeenCalled();
+
+    // GET /api/pages/w1 が完了する前に、並行してパーサーの読み込みが始まっている。
+    const selectW1 = hook.current.select("w1", "push");
+    expect(parserLoader).toHaveBeenCalledTimes(1);
+
+    fetchW1.resolve(jsonResponse({ page: wbV1 }));
+    await expect(selectW1).resolves.toBe(true);
+    await flushMicrotasks();
+
+    expect(hook.current.activeId).toBe("w1");
+    expect(hook.current.active?.status).toBe("pending");
+    expect(hook.current.active?.content.title).toBe("Recovered Board");
+    expect(hook.current.active?.content.icon).toBe("🎨");
+    expect(hook.current.active?.content.data).toEqual(draftData1);
+    expect(storage.has("notefable:page-draft:v1:w1")).toBe(false);
+
+    // 1 秒後の自動保存が完走すると localStorage の下書きが片付く。
+    await vi.advanceTimersByTimeAsync(1100);
+    await flushMicrotasks();
+    expect(savedPatchBody).toMatchObject({ title: "Recovered Board", icon: "🎨", data: draftData1, version: 2 });
+    expect(hook.current.active?.status).toBe("saved");
+    expect(storage.has(CANVAS_DRAFT_PREFIX + "w1")).toBe(false);
+
+    // 版が古い下書き（w2: draft v2 vs server v3）は conflict として復元され、パーサーも再読込せずキャッシュを再利用する。
+    await expect(hook.current.select("w2", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+    expect(parserLoader).toHaveBeenCalledTimes(1);
+    expect(hook.current.activeId).toBe("w2");
+    expect(hook.current.active?.status).toBe("conflict");
+    expect(hook.current.active?.content.title).toBe("Stale Draft");
+    expect(hook.current.active?.content.data).toEqual(draftData2);
+    expect(hook.current.active?.latest).toEqual(wbV2);
+  });
+
+  it("(b) keeps the raw localStorage draft untouched and enters the page-load error path when the parser fails to load, then recovers on retry", async () => {
+    const { storage } = createFakeBrowser();
+    const wb = makeWhiteboard("w1", "Server Board", 1);
+    const rawDraft = JSON.stringify({
+      title: "Unsaved Crash Draft",
+      icon: null,
+      data: { elements: [{ id: "e1", type: "rectangle" }] },
+      version: 1,
+      blocks: [],
+      cover: null,
+      coverPosition: null,
+    });
+    storage.set(CANVAS_DRAFT_PREFIX + "w1", rawDraft);
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(wb)], groups: [] }));
+      if (url === "/api/pages/w1") return Promise.resolve(jsonResponse({ page: wb }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const parserLoader = vi.fn<() => Promise<typeof realCanvasDraftParser>>()
+      .mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"))
+      .mockResolvedValueOnce(realCanvasDraftParser);
+    setCanvasDraftParserLoaderForTests(parserLoader);
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+
+    // 1 回目: パーサー読み込み失敗 → localStorage は消さず、ページも開かず、既存のページ読み込みエラーを出す。
+    await expect(hook.current.select("w1", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+    expect(parserLoader).toHaveBeenCalledTimes(1);
+    expect(storage.get(CANVAS_DRAFT_PREFIX + "w1")).toBe(rawDraft);
+    expect(hook.current.activeId).toBeNull();
+    expect(hook.current.active).toBeUndefined();
+    expect(hook.current.error).toContain("Failed to fetch dynamically imported module");
+    expect(hook.current.openingId).toBeNull();
+
+    // 2 回目（再試行）: 失敗した Promise を記憶していないので再読み込みし、残っていた下書きを復元する。
+    await expect(hook.current.select("w1", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+    expect(parserLoader).toHaveBeenCalledTimes(2);
+    expect(hook.current.error).toBe("");
+    expect(hook.current.activeId).toBe("w1");
+    expect(hook.current.active?.content.title).toBe("Unsaved Crash Draft");
+    expect(hook.current.active?.status).toBe("pending");
+  });
+
+  it("(b2) preserves localStorage draft and errors cleanly when parser fails on a prefetched canvas page", async () => {
+    const { storage } = createFakeBrowser();
+    const wb = makeWhiteboard("w1", "Prefetched Board", 1);
+    const rawDraft = JSON.stringify({
+      title: "Prefetched Crash Draft",
+      icon: null,
+      data: { elements: [{ id: "e1", type: "rectangle" }] },
+      version: 1,
+      blocks: [],
+      cover: null,
+      coverPosition: null,
+    });
+    storage.set(CANVAS_DRAFT_PREFIX + "w1", rawDraft);
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(wb)], groups: [] }));
+      if (url === "/api/pages/w1") return Promise.resolve(jsonResponse({ page: wb }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const parserLoader = vi.fn<() => Promise<typeof realCanvasDraftParser>>()
+      .mockRejectedValueOnce(new Error("Chunk load failed"))
+      .mockResolvedValueOnce(realCanvasDraftParser);
+    setCanvasDraftParserLoaderForTests(parserLoader);
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("w1", true);
+    await flushMicrotasks();
+    expect(hook.current.hasCached("w1")).toBe(true);
+    // 先読みだけではパーサーを読み込まない。
+    expect(parserLoader).not.toHaveBeenCalled();
+
+    await expect(hook.current.select("w1", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+    expect(storage.get(CANVAS_DRAFT_PREFIX + "w1")).toBe(rawDraft);
+    expect(hook.current.activeId).toBeNull();
+    expect(hook.current.error).toBe("Chunk load failed");
+
+    await expect(hook.current.select("w1", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+    expect(parserLoader).toHaveBeenCalledTimes(2);
+    expect(hook.current.activeId).toBe("w1");
+    expect(hook.current.active?.content.title).toBe("Prefetched Crash Draft");
+  });
+
+  it("(c) does not install a stale page when the selection changes while the draft parser is loading", async () => {
+    const { storage, history } = createFakeBrowser();
+    const wb = makeWhiteboard("w1", "Slow Board", 1);
+    const noteB = makePage("b", "Newer Note", 1);
+    const rawDraft = JSON.stringify({
+      title: "Draft for W1",
+      icon: null,
+      data: { elements: [{ id: "e1", type: "rectangle" }] },
+      version: 1,
+      blocks: [],
+      cover: null,
+      coverPosition: null,
+    });
+    storage.set(CANVAS_DRAFT_PREFIX + "w1", rawDraft);
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(wb), makeSummary(noteB)], groups: [] }));
+      if (url === "/api/pages/w1") return Promise.resolve(jsonResponse({ page: wb }));
+      if (url === "/api/pages/b") return Promise.resolve(jsonResponse({ page: noteB }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const pendingParser = deferred<typeof realCanvasDraftParser>();
+    const parserLoader = vi.fn(() => pendingParser.promise);
+    setCanvasDraftParserLoaderForTests(parserLoader);
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+
+    // w1 を開き始める（fetch はすぐ返るがパーサー読み込みで待機）。
+    const selectW1 = hook.current.select("w1", "push");
+    await flushMicrotasks();
+    expect(hook.current.openingId).toBe("w1");
+    expect(hook.current.activeId).toBeNull();
+
+    // パーサー読み込み中に別ページ b へ切り替える。
+    await expect(hook.current.select("b", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("b");
+    expect(history.pushState).toHaveBeenLastCalledWith(null, "", expect.objectContaining({ search: "?view=pages&page=b" }));
+
+    // 遅れて w1 のパーサーが解決しても、古い選択 w1 は開かず b のまま保たれる。
+    pendingParser.resolve(realCanvasDraftParser);
+    await expect(selectW1).resolves.toBe(true);
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("b");
+    expect(hook.current.active?.content.title).toBe("Newer Note");
+    expect(storage.get(CANVAS_DRAFT_PREFIX + "w1")).toBe(rawDraft);
+  });
+
+  it("(d) never requests the dynamic canvas draft parser when no canvas draft exists in localStorage", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=w1");
+    const wb = makeWhiteboard("w1", "Clean Board", 1);
+    const slides: NotePage = { ...makePage("s1", "Clean Deck", 1), kind: "slides", data: { format: 1, theme: { id: "light", mode: "light" }, slides: [] } };
+    const note = makePage("n1", "Clean Note", 1);
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages?include=w1") return Promise.resolve(jsonResponse({ pages: [makeSummary(wb), makeSummary(slides), makeSummary(note)], page: wb, groups: [] }));
+      if (url === "/api/pages/w1") return Promise.resolve(jsonResponse({ page: wb }));
+      if (url === "/api/pages/s1") return Promise.resolve(jsonResponse({ page: slides }));
+      if (url === "/api/pages/n1") return Promise.resolve(jsonResponse({ page: note }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const parserLoader = vi.fn(async () => realCanvasDraftParser);
+    setCanvasDraftParserLoaderForTests(parserLoader);
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("w1");
+
+    await hook.current.select("s1", "push");
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("s1");
+
+    await hook.current.select("n1", "push");
+    await flushMicrotasks();
+    expect(hook.current.activeId).toBe("n1");
+
+    expect(parserLoader).not.toHaveBeenCalled();
   });
 });

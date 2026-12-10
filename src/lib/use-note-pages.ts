@@ -9,8 +9,8 @@ import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withP
 import { runTransition } from "@/lib/view-transition";
 import { descendantIdsOf } from "@/lib/note-tree";
 import { isImportableMarkdownFile, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_FILES, MAX_IMPORT_TOTAL_BYTES } from "@/lib/note-import-limits";
-import { isCanvasKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
-import { CANVAS_DRAFT_PREFIX, canvasSaveBody, canvasSavedPage, newPageBody, parseCanvasDraft } from "@/lib/canvas-save";
+import { isCanvasKind, pageKindFeatures, pageKindOf, type CanvasKind, type PageKind } from "@/lib/page-kinds";
+import { CANVAS_DRAFT_PREFIX, canvasSaveBody, canvasSavedPage, newPageBody } from "@/lib/canvas-save";
 import { PAGES_TRASHED_EVENT, PAGES_WILL_CHANGE_EVENT, PAGES_WILL_TRASH_EVENT, type PagesWillTrashDetail } from "@/lib/proposal-sync";
 import { preloadPageEditor } from "@/lib/preload-editor";
 import { takeEarlyPage } from "@/lib/early-page";
@@ -138,6 +138,54 @@ function hasLocalDraft(id: string) {
   } catch {
     return true;
   }
+}
+
+type CanvasDraftParserModule = Pick<typeof import("@/lib/canvas-draft-parser"), "parseCanvasDraft">;
+const defaultImportCanvasDraftParser = (): Promise<CanvasDraftParserModule> => import("@/lib/canvas-draft-parser");
+let importCanvasDraftParser: () => Promise<CanvasDraftParserModule> = defaultImportCanvasDraftParser;
+let canvasDraftParserPromise: Promise<CanvasDraftParserModule> | null = null;
+let loadedCanvasDraftParser: CanvasDraftParserModule | null = null;
+
+// クラッシュしたキャンバス下書きが localStorage に残っている稀な場合だけ検証パーサーを読み込む。
+// 同時呼び出しは 1 本の Promise を共有し、失敗時はキャッシュを消して再試行できるようにする。
+function loadCanvasDraftParser(): Promise<CanvasDraftParserModule> {
+  if (loadedCanvasDraftParser) return Promise.resolve(loadedCanvasDraftParser);
+  if (!canvasDraftParserPromise) {
+    const pending = importCanvasDraftParser().then(
+      (mod) => {
+        loadedCanvasDraftParser = mod;
+        return mod;
+      },
+      (error) => {
+        if (canvasDraftParserPromise === pending) canvasDraftParserPromise = null;
+        throw error;
+      },
+    );
+    canvasDraftParserPromise = pending;
+  }
+  return canvasDraftParserPromise;
+}
+
+// テスト用: キャンバス下書きパーサーの動的読み込み差し替えとキャッシュ初期化。
+export function setCanvasDraftParserLoaderForTests(loader?: () => Promise<CanvasDraftParserModule>) {
+  importCanvasDraftParser = loader ?? defaultImportCanvasDraftParser;
+  canvasDraftParserPromise = null;
+  loadedCanvasDraftParser = null;
+}
+
+function readRawCanvasDraft(id: string): string | null {
+  try {
+    const cached = localStorage.getItem(CANVAS_DRAFT_PREFIX + id);
+    return cached ? cached : null;
+  } catch {
+    return null;
+  }
+}
+
+function removeRawCanvasDraft(id: string) {
+  try {
+    localStorage.removeItem(CANVAS_DRAFT_PREFIX + id);
+  } catch { /* 壊れた端末キャッシュの削除失敗は DB の本文に影響させない。 */ }
 }
 
 // 端末に残したページ本文。未保存の下書き（このタブ・別のタブ）があるページは使わない：下書きの版と残した版が食い違うと、
@@ -428,21 +476,16 @@ export function useNotePages(
   const install = useCallback((page: NotePage, recoveredDraft?: NoteDraft) => {
     const kind = pageKindOf(page);
     let draft: NoteDraft | undefined = recoveredDraft;
-    if (!draft) try {
-      if (isCanvasKind(kind)) {
-        // ホワイトボード・スライドにノートの下書きは無い（古い画面が残したものは、ノートの本文として送ると断られ続けるので捨てる）。
-        // 本体の下書きは別の名前（CANVAS_DRAFT_PREFIX）に置く。
-        localStorage.removeItem(DRAFT_PREFIX + page.id);
-        const cached = localStorage.getItem(CANVAS_DRAFT_PREFIX + page.id);
-        if (cached) draft = parseCanvasDraft(kind, cached, page);
-        if (cached && !draft) localStorage.removeItem(CANVAS_DRAFT_PREFIX + page.id);
-      } else {
-        const cached = localStorage.getItem(DRAFT_PREFIX + page.id);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          // 新しい項目を持たない旧下書きは、保存済みページの値で補ってから検証する。
-          if (Number.isSafeInteger(parsed.version)) draft = { ...validateNoteContent({ icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed }), version: parsed.version };
-        }
+    if (isCanvasKind(kind)) {
+      // ホワイトボード・スライドにノートの下書きは無い（古い画面が残したものは、ノートの本文として送ると断られ続けるので捨てる）。
+      // 本体の下書き（CANVAS_DRAFT_PREFIX）は select 側で必要時だけ canvas-draft-parser を動的に読み込んで復元する。
+      try { localStorage.removeItem(DRAFT_PREFIX + page.id); } catch { /* 壊れた端末キャッシュは DB の本文に影響させない。 */ }
+    } else if (!draft) try {
+      const cached = localStorage.getItem(DRAFT_PREFIX + page.id);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        // 新しい項目を持たない旧下書きは、保存済みページの値で補ってから検証する。
+        if (Number.isSafeInteger(parsed.version)) draft = { ...validateNoteContent({ icon: page.icon, cover: page.cover, coverPosition: page.coverPosition, ...parsed }), version: parsed.version };
       }
     } catch { /* 壊れた端末キャッシュは DB の本文に影響させない。 */ }
     const draftKey = (isCanvasKind(kind) ? CANVAS_DRAFT_PREFIX : DRAFT_PREFIX) + page.id;
@@ -546,6 +589,21 @@ export function useNotePages(
     // 404（gone）で残っていたキューは、ゴミ箱から復元された可能性があるため即表示せずサーバーで再確認する。
     let usableExisting = existing && !existing.gone ? existing : undefined;
     let prefetchedEntry = !existing ? prefetched.current.get(id) : undefined;
+    let draftParserPromise: Promise<CanvasDraftParserModule> | null = null;
+    const startDraftParser = () => {
+      if (loadedCanvasDraftParser) return Promise.resolve(loadedCanvasDraftParser);
+      if (!draftParserPromise) {
+        draftParserPromise = loadCanvasDraftParser();
+        draftParserPromise.catch(() => undefined);
+      }
+      return draftParserPromise;
+    };
+    const knownSummary = pagesRef.current.find((entry) => entry.id === id);
+    const knownIsNote = knownSummary !== undefined && !isCanvasKind(pageKindOf(knownSummary));
+    // クラッシュしたキャンバス下書きが残っている場合だけ、ページ取得と並行してパーサーを読み始める。
+    if (!knownIsNote && (!existing || (existing.gone && !existing.dirty)) && readRawCanvasDraft(id) !== null) {
+      startDraftParser();
+    }
     // 端末に残した本文（persistent-cache.ts）があれば、サーバーの取得を始めてからそれで先に開く。取得はそのまま裏の照合に使う。
     let network: Promise<{ page: NotePage; startedMeta: number }> | null = null;
     if (!existing && !prefetchedEntry && persistentCacheReadable()) {
@@ -573,9 +631,55 @@ export function useNotePages(
         diskPages.current.add(id);
       }
     }
+    let prefetchedCanvasDraft: NoteDraft | undefined;
+    if (!usableExisting && prefetchedEntry) {
+      const prefetchedKind = pageKindOf(prefetchedEntry.page);
+      const rawDraft = isCanvasKind(prefetchedKind) ? readRawCanvasDraft(id) : null;
+      if (rawDraft !== null) {
+        if (loadedCanvasDraftParser) {
+          prefetchedCanvasDraft = loadedCanvasDraftParser.parseCanvasDraft(prefetchedKind as CanvasKind, rawDraft, prefetchedEntry.page);
+          if (!prefetchedCanvasDraft) removeRawCanvasDraft(id);
+        } else {
+          const prefetchSeq = invalidationSeq.current.get(id) ?? 0;
+          pendingId.current = id;
+          setOpeningId(id);
+          if (!keepCurrent) {
+            displayedId.current = null;
+            setActiveId(null);
+            setActive(undefined);
+          }
+          try {
+            const parser = await startDraftParser();
+            if (intent !== navigation.current) return true;
+            existing = queues.current.get(id);
+            usableExisting = existing && !existing.gone ? existing : undefined;
+            if (!usableExisting) {
+              if ((invalidationSeq.current.get(id) ?? 0) !== prefetchSeq) {
+                // パーサー読み込み中に先読みが無効化された場合は、下のネットワーク取得で最新版を読み直す。
+                prefetchedEntry = undefined;
+              } else {
+                const latestPrefetched = prefetched.current.get(id);
+                if (latestPrefetched) prefetchedEntry = latestPrefetched;
+                const rawAfter = readRawCanvasDraft(id);
+                if (rawAfter !== null) {
+                  prefetchedCanvasDraft = parser.parseCanvasDraft(prefetchedKind as CanvasKind, rawAfter, prefetchedEntry.page);
+                  if (!prefetchedCanvasDraft) removeRawCanvasDraft(id);
+                }
+              }
+            }
+          } catch (caught) {
+            if (intent !== navigation.current) return true;
+            pendingId.current = null;
+            setOpeningId(null);
+            setError(caught instanceof Error ? caught.message : msg("Failed to open page."));
+            return true;
+          }
+        }
+      }
+    }
     if (usableExisting || prefetchedEntry) {
       if (prefetchedEntry) prefetched.current.delete(id);
-      const queue = usableExisting ?? install(prefetchedEntry!.page);
+      const queue = usableExisting ?? install(prefetchedEntry!.page, prefetchedCanvasDraft);
       if (usableExisting) touchQueue(id, usableExisting);
       pendingId.current = null;
       setOpeningId(null);
@@ -682,6 +786,7 @@ export function useNotePages(
       let latestPage: NotePage;
       let startedMeta: number;
       let started = network;
+      let recoveredCanvasDraft: NoteDraft | undefined;
       while (true) {
         const seq = invalidationSeq.current.get(id) ?? 0;
         const fetched = await (started ?? fetchPage(id));
@@ -692,6 +797,26 @@ export function useNotePages(
         }
         // ホバー先読みに相乗りしている間に AI 編集・アイコン変更等で無効化された場合は、取り直して最新版を開く。
         if ((invalidationSeq.current.get(id) ?? 0) !== seq) continue;
+        const existingNow = queues.current.get(id);
+        const kind = pageKindOf(fetched.page);
+        const hasGoneDirty = Boolean(existingNow?.gone && existingNow.dirty);
+        recoveredCanvasDraft = undefined;
+        if (isCanvasKind(kind) && (!existingNow || existingNow.gone) && !hasGoneDirty) {
+          const rawDraft = readRawCanvasDraft(id);
+          if (rawDraft !== null) {
+            const parser = loadedCanvasDraftParser ?? await startDraftParser();
+            if (intent !== navigation.current) {
+              cachePrefetched(id, fetched.page, seq, fetched.startedMeta);
+              return true;
+            }
+            if ((invalidationSeq.current.get(id) ?? 0) !== seq) continue;
+            const rawAfter = readRawCanvasDraft(id);
+            if (rawAfter !== null) {
+              recoveredCanvasDraft = parser.parseCanvasDraft(kind, rawAfter, fetched.page);
+              if (!recoveredCanvasDraft) removeRawCanvasDraft(id);
+            }
+          }
+        }
         latestPage = fetched.page;
         startedMeta = fetched.startedMeta;
         break;
@@ -700,11 +825,11 @@ export function useNotePages(
       let queue: NoteSaveQueue;
       if (existingAfter?.gone) {
         // 復元されたページを再度開いたとき：古い gone 状態を消し、未保存下書きは通常の版照合で引き継ぐ。
-        const recovered = existingAfter.dirty ? existingAfter.draft : undefined;
+        const recovered = existingAfter.dirty ? existingAfter.draft : recoveredCanvasDraft;
         existingAfter.dispose();
         queue = install(latestPage, recovered);
       } else {
-        queue = existingAfter ?? install(latestPage);
+        queue = existingAfter ?? install(latestPage, recoveredCanvasDraft);
         if (existingAfter && latestPage.version > existingAfter.version) {
           const hasPendingEditorWork = flushCanvasEditorsSync(id, displayedId.current !== id);
           if (!hasPendingEditorWork && !existingAfter.dirty && existingAfter.status !== "saving") {
@@ -775,6 +900,10 @@ export function useNotePages(
           ? rawRequested
           : null;
       const includeSeq = includeId ? (invalidationSeq.current.get(includeId) ?? 0) : 0;
+      // 冷直リンク先にクラッシュしたキャンバス下書きがあれば、一覧＋本文の取得と並行してパーサーを読み始める。
+      if (includeId && readRawCanvasDraft(includeId) !== null) {
+        void loadCanvasDraftParser().catch(() => undefined);
+      }
       const listToken = cacheToken();
       const requestList = async () => {
         try {
