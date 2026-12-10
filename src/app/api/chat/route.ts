@@ -14,7 +14,7 @@ import { MAX_CLAUDE_IMAGE_BYTES, MAX_CLAUDE_IMAGE_TOTAL_BYTES, MAX_GEMINI_IMAGE_
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
 import { storageLimitResponse } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
-import { pageToolDefinitions, runPageTool } from "@/lib/page-ai/tools";
+import { pageToolDefinitions } from "@/lib/page-ai/tools";
 import { allAdapters } from "@/lib/page-ai/registry";
 import { buildHistoryInput, currentTurnNote, type HistoryHygiene } from "@/lib/chat-history";
 import { factsByMessage, loadProposalFacts } from "@/lib/chat-proposal-facts";
@@ -22,11 +22,8 @@ import { dateLine, localTime, resolveTimeZone, turnTail, uiLanguageLine, withNot
 import { requestLocale } from "@/lib/page-kind-errors";
 import type { Locale } from "@/lib/i18n/locale";
 import type { FailureInfo } from "@/lib/failure-text";
-import { buildAnthropicRequest, createAnthropicStream } from "@/lib/anthropic-messages";
-import { buildGeminiRequest, createGeminiStream } from "@/lib/gemini-interactions";
-import { restoreCompaction, serializeCompaction } from "@/lib/chat-compaction";
-import { createResponsesToolStream, toResponsesTools } from "@/lib/responses-tool-loop";
-import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS, MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, MAX_WEB_SEARCHES_PER_REQUEST, STOP_DRAIN_GRACE_MS } from "@/lib/chat-tools";
+import { restoreCompaction } from "@/lib/chat-compaction";
+import { ANSWER_DEADLINE_MS, DRAIN_CUTOFF_MS, MAX_TOOL_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, STOP_DRAIN_GRACE_MS } from "@/lib/chat-tools";
 import {
   getModelOption,
   normalizeModel,
@@ -42,16 +39,12 @@ import { formatCustomInstructions } from "@/lib/custom-instructions";
 import { consumeSseData } from "@/lib/sse";
 import { ToolMarkupGuard } from "@/lib/tool-markup-guard";
 import { AnswerImageGuard } from "@/lib/answer-image-guard";
-import { newAnswerStats, upstreamHooks } from "@/lib/answer-stats";
+import { newAnswerStats } from "@/lib/answer-stats";
 import { UpstreamError } from "@/lib/upstream-fetch";
 import {
-  buildDeepSeekResponsesRequest,
-  deepSeekWebSearchTool,
   parseDeepSeekResponsesDeltaFromEvent,
-  requestDeepSeekResponses,
   type DeepSeekResponsesEvent,
 } from "@/lib/deepseek-responses";
-import { openaiShortKey, requestOpenAIResponses } from "@/lib/openai-responses";
 import {
   normalizeWebSearchMode,
   type WebSearchMode,
@@ -83,6 +76,8 @@ import {
   saveAssistant,
   saveGeneratedTitle,
 } from "./persistence";
+import { openProviderStream } from "./providers";
+import { createToolRunner, resolveSelectionContext } from "./tool-runner";
 
 export const runtime = "nodejs";
 // 関数の実行時間の上限（秒）。回答はその手前の ANSWER_DEADLINE_MS で打ち切り、保存とタイトルの分を残す。
@@ -232,27 +227,6 @@ function buildInstructions({ webSearchMode, pageTools = false, note, project, cu
   ].join(" ");
 }
 
-type ResponsesStreamRequest = {
-  model: string;
-  instructions: string;
-  input: unknown[];
-  context_management?: { type: "compaction" }[];
-  reasoning: {
-    effort: string;
-    summary?: "auto";
-  };
-  tools?: unknown[];
-  tool_choice?: "auto" | "required" | { type: "allowed_tools"; mode: "required"; tools: { type: "web_search" }[] };
-  include?: ("web_search_call.action.sources" | "reasoning.encrypted_content")[];
-  // 1 回の応答で使える組み込みツール（Web 検索）の呼び出し回数の上限。function ツールには数えない。
-  max_tool_calls?: number;
-  // 同じ会話の要求を同じキャッシュへ寄せるためのキー（会話の ID）。
-  prompt_cache_key?: string;
-  safety_identifier: string;
-  store: false;
-  stream: true;
-};
-
 export async function POST(request: Request) {
   if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
   // 回数を数えたあと、ストリームを返す前に例外で失敗したときも回数を戻す（ストリーム中の失敗は中で戻す）。
@@ -273,8 +247,6 @@ const DEADLINE_MESSAGE = msg("This answer took too long and was stopped. Ask for
 const SAVE_FAILED_MESSAGE = msg("This answer could not be saved. Please try again.");
 // 読み手がいなくなった（切断）ときの失敗の説明（中断の例外文は翻訳できないので、そのまま見せない）。
 const CONNECTION_CLOSED_MESSAGE = msg("The connection was closed before the answer finished.");
-// 同じページへの 2 つ目の編集案を止めたときにモデルへ返す説明（1 回の回答で適用できる編集案はページごとに 1 つ）。
-const PENDING_PROPOSAL_RESULT = "An earlier proposal for this page from this answer is still waiting for the user, and only one proposal per page can be applied from one answer. Do not propose changes to this page again in this answer; describe any further changes in your reply so the user can ask for them after applying the first proposal.";
 
 async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) {
   // チャット送信の中心 API。
@@ -814,53 +786,29 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         // OpenAI と DeepSeek はストリーム形式が少し違う。
         // この API で差分を吸収し、フロントエンドには常にプレーンテキストの連続 chunk として返す。
         const pageTools = modelOption.supportsPageTools ? pageToolDefinitions({ vision: modelOption.supportsImageInput }) : [];
-        // ツールは常にこのリクエストの所有者として実行する。モデルは userId を指定できない。
-        const effectiveSelectionPageId = rerun
-          ? (rerunSelection?.pageId ?? "")
-          : (selectionPageId && pageIds.includes(selectionPageId) ? selectionPageId : "");
-        const effectiveSelectionIds = rerun ? (rerunSelection?.ids ?? []) : selectionIds;
-        const attachedSelectionSource = !note && effectiveSelectionPageId && effectiveSelectionIds.length
-          ? (attachedNotes.find((item) => item.id === effectiveSelectionPageId) ?? projectContext?.notes.find((item) => item.id === effectiveSelectionPageId) ?? null)
-          : null;
-        const attachedSelection = attachedSelectionSource && attachedSelectionSource.kind && isCanvasKind(attachedSelectionSource.kind)
-          ? { id: attachedSelectionSource.id, title: attachedSelectionSource.title, kind: attachedSelectionSource.kind, ids: effectiveSelectionIds }
-          : null;
-        const focusSelection = note && selectionIds.length
-          ? { pageId: note.id, ids: selectionIds }
-          : attachedSelection
-            ? { pageId: attachedSelection.id, ids: attachedSelection.ids }
-            : undefined;
-        // この回答で出した、まだ適用されていない編集案のページ。同じページへの 2 つ目の編集案は実行せずにモデルへ返す
-        // （同じ版をもとにした 2 つの案は、片方を適用するともう片方が古くなり、両方は適用できない）。
-        const editToolNames = new Set(allAdapters().flatMap((adapter) => (adapter.edit ? [adapter.edit.tool.name] : [])));
-        const pendingEditPages = new Set<string>();
+        const { attachedSelection, focusSelection } = resolveSelectionContext({
+          note,
+          rerun,
+          rerunSelection,
+          selectionPageId,
+          selectionIds,
+          pageIds,
+          attachedNotes,
+          projectContext,
+        });
         const runTool = modelOption.supportsPageTools
-          ? async (name: string, args: unknown) => {
-              if (editToolNames.has(name)) {
-                const target = (args as { noteId?: unknown } | null)?.noteId;
-                const pageId = typeof target === "string" ? target.trim().slice(0, 200) : "";
-                if (pageId && pendingEditPages.has(pageId)) {
-                  return { content: PENDING_PROPOSAL_RESULT, isError: true, label: msg("Proposal already pending"), code: "pending_proposal" as const };
-                }
-              }
-              const run = await runPageTool(name, args, {
-                userId: user.id, sessionId: session.id, excludeMessageIds: replacedIds, autoApply, panelPageId: noteId ?? undefined, vision: modelOption.supportsImageInput,
-                ...(focusSelection ? { focusSelection } : {}),
-                signal: toolCutoff.signal,
-              });
-              // 一覧を締めたあとに終わった提案は、回答に付けず数えない（画面にも届かない）。
-              if (proposalsClosed) return run;
-              for (const event of run.events ?? []) {
-                const { id, type, pageId, status } = event as { id?: unknown; type?: unknown; pageId?: unknown; status?: unknown };
-                if (typeof id === "string") proposalIds.push(id);
-                // 自動適用された編集案は待ちにならない（次の編集案は新しい版をもとに作れる）。
-                if (type === "notefable.proposal" && typeof pageId === "string") {
-                  if (status === "applied") pendingEditPages.delete(pageId);
-                  else pendingEditPages.add(pageId);
-                }
-              }
-              return run;
-            }
+          ? createToolRunner({
+              userId: user.id,
+              sessionId: session.id,
+              replacedIds,
+              autoApply,
+              panelPageId: noteId ?? undefined,
+              vision: modelOption.supportsImageInput,
+              focusSelection,
+              cutoffSignal: toolCutoff.signal,
+              isClosed: () => proposalsClosed,
+              onProposalId: (id) => { proposalIds.push(id); },
+            })
           : undefined;
         const instructions = buildInstructions({
           webSearchMode, pageTools: modelOption.supportsPageTools, note: contextNote ? { ...contextNote, continuedInChats: !note } : undefined, project: projectContext,
@@ -890,95 +838,26 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
         }
         const input = [...modelHistory, currentTurn];
         const inputWithTail = [...modelHistory, currentTurnWithTail];
-        // DeepSeek の壊れたツール記法は、同じラウンドのツール（編集案の保存・自動適用など）が動く前にループの中で止める。
-        // route 側の guard は本文の保留・末尾の判定にそのまま使う（どちらも同じ順に本文を見る）。
-        const deepSeekDetector = modelOption.provider === "deepseek" ? new ToolMarkupGuard() : null;
-        const upstream =
-          modelOption.provider === "anthropic"
-            ? await createAnthropicStream(buildAnthropicRequest({
-                model: upstreamModel,
-                instructions,
-                input,
-                effort: reasoning,
-                webSearchMode,
-                // 出力上限はモデルごと。指定のないモデルは Haiku の値を使う。
-                maxTokens: modelOption.tokenLimits?.maxOutputTokens,
-                compaction: modelOption.supportsCompaction,
-                compactAt: modelOption.tokenLimits?.compactAt,
-                nativeContext: restored.items,
-                customTools: pageTools,
-                cache: true,
-                turnNote: tail,
-                userId: user.id,
-              }), (items) => { providerContext = serializeCompaction("anthropic", upstreamModel, items, coveredMessageIds); },
-              runTool, stop.signal, { deadlineAt, stats })
-            : modelOption.provider === "gemini"
-            ? await createGeminiStream(buildGeminiRequest({
-                model: upstreamModel,
-                instructions,
-                input: inputWithTail,
-                effort: reasoning,
-                webSearchMode,
-                customTools: pageTools,
-                stream: true,
-              }), runTool, stop.signal, { deadlineAt, stats })
-            : modelOption.provider === "deepseek"
-            ? await createResponsesToolStream({
-                body: {
-                  ...buildDeepSeekResponsesRequest({ model: upstreamModel, instructions, input: inputWithTail, effort: reasoning, stream: true }),
-                  input: inputWithTail,
-                  ...(webSearchMode !== "off" || pageTools.length
-                    ? {
-                        tools: [...(webSearchMode !== "off" ? [deepSeekWebSearchTool(upstreamModel)] : []), ...toResponsesTools(pageTools)],
-                        // DeepSeek のサーバー検索ツールは tool_choice での強制指定を受け付けないため auto を使う。
-                        tool_choice: "auto",
-                      }
-                    : {}),
-                },
-                request: (body, signal) => requestDeepSeekResponses(body, signal, { deadlineAt, ...upstreamHooks(stats) }),
-                runTool,
-                checkText: (text) => { deepSeekDetector?.push(text); },
-                signal: stop.signal,
-                provider: "deepseek",
-                deadlineAt,
-                stats,
-              })
-            : await createResponsesToolStream({
-                body: {
-                  model: upstreamModel,
-                  instructions,
-                  input: [...restored.items, ...inputWithTail],
-                  ...(modelOption.supportsCompaction ? { context_management: [{ type: "compaction" as const }] } : {}),
-                  reasoning: {
-                    effort: reasoning,
-                    // 推論要約は途中経過の表示に使う。推論しない none では求めない。
-                    ...(reasoning !== "none" ? { summary: "auto" as const } : {}),
-                  },
-                  safety_identifier: openaiShortKey(user.id),
-                  // 同じ会話の要求を同じキャッシュへ寄せる（会話の ID は利用者を特定しない。OpenAI の 64 文字上限を超える場合は SHA-256 に畳む）。
-                  prompt_cache_key: openaiShortKey(session.id),
-                  include: ["reasoning.encrypted_content", ...(webSearchMode !== "off" ? ["web_search_call.action.sources" as const] : [])],
-                  ...(webSearchMode !== "off" || pageTools.length
-                    ? {
-                        tools: [...(webSearchMode !== "off" ? [{ type: "web_search" }] : []), ...toResponsesTools(pageTools)],
-                        ...(webSearchMode !== "off" ? { max_tool_calls: MAX_WEB_SEARCHES_PER_REQUEST } : {}),
-                        // force は Web 検索を必須にする。Pages ツールだけで required を満たさないよう、許可ツールを検索に絞る。
-                        tool_choice: webSearchMode !== "force" ? "auto" as const
-                          : pageTools.length ? { type: "allowed_tools" as const, mode: "required" as const, tools: [{ type: "web_search" as const }] }
-                          : "required" as const,
-                      }
-                    : {}),
-                  store: false,
-                  stream: true,
-                } satisfies ResponsesStreamRequest,
-                request: (body, signal) => requestOpenAIResponses(body, signal, { deadlineAt, ...upstreamHooks(stats) }),
-                runTool,
-                onContext: (items) => { providerContext = serializeCompaction("openai", upstreamModel, items, coveredMessageIds); },
-                signal: stop.signal,
-                provider: "openai",
-                deadlineAt,
-                stats,
-              });
+        const upstream = await openProviderStream({
+          modelOption,
+          upstreamModel,
+          instructions,
+          input,
+          inputWithTail,
+          tail,
+          reasoning,
+          webSearchMode,
+          pageTools,
+          restoredItems: restored.items,
+          coveredMessageIds,
+          userId: user.id,
+          sessionId: session.id,
+          runTool,
+          signal: stop.signal,
+          deadlineAt,
+          stats,
+          onProviderContext: (context) => { providerContext = context; },
+        });
         if (isFirstMessage) {
           titleTask = saveGeneratedTitle({
             sessionId: session.id,
