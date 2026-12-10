@@ -137,18 +137,20 @@ Vercel 的 `vercel.json` build command 会先运行 `npm run prisma:migrate`，�
 
 ### Web PR 检查（`.github/workflows/web-pr.yml`）
 
-仓库为公开仓库，GitHub Actions 运行分钟免费。面向 `main` 的**每一个** PR（`opened` / `synchronize` / `reopened`，不设触发级 `paths:` 过滤）都会触发 `Web PR checks`（作业名 `Typecheck, test and lint`，`ubuntu-latest`，20 分钟超时，按 PR 并发去重，`permissions: contents: read`），包括根配置文件（如 `postcss.config.mjs`）、文档与移动端发版 PR：
+仓库为公开仓库，GitHub Actions 运行分钟免费。面向 `main` 的**每一个** PR（`opened` / `synchronize` / `reopened`，不设触发级 `paths:` 过滤）都会触发 `Web PR checks`（作业名 `Typecheck, test and lint`，`ubuntu-latest`，20 分钟超时，按 PR 并发去重，`permissions: contents: read`），保证必需状态检查始终上报结果：
 
-1. 安装依赖（Node.js `24.x`，与 `package.json` 的 `engines.node` 一致；开启 npm 缓存）并执行 `npm ci`。
-2. `npx prisma generate`（`prisma.config.ts` 允许无 `DATABASE_URL` 生成客户端）。
-3. `npx tsc --noEmit`（TypeScript 类型检查）。
-4. `npm test`（完整 Vitest 单元测试；不依赖 `.env`，也不包含 `evals/**/*.eval.ts`）。
-5. `npm run eval:scripted`（确定性脚本化 AI 评估，走真实 `/api/chat` 与页面工具代码、内存 Prisma 替身和固定 SSE 夹具，不连数据库也不调外部模型）。
-6. `npm run lint`（ESLint 检查，覆盖 `postcss.config.mjs` 等根配置与全部源码）。
+- **纯 Markdown 文档 PR 秒过**：检出（`fetch-depth: 2`）后先运行 `scripts/ci/check-docs-only.sh` 对比合成合并提交的 `HEAD^1` 与 `HEAD`（`--no-renames`）。若全部变更文件均为 `*.md` 文档（且不在 `public/`、`src/`、`prisma/` 下），则直接跳过依赖安装、编译与测试并立即回报通过（商店文案 `docs/app-store/*.md` / `docs/play-store/listing.md` 仍由独立的 `store-listing-pr.yml` 校验；`ios-pr.yml` 与 `android-pr.yml` 也排除了 `mobile/{ios,android}/**/*.md`，纯改文档不触发移动端编译）。
+- **其余所有 PR**（源码、配置、资源、脚本、工作流等）会先跑 `scripts/ci/check-docs-only.test.sh`，再依次执行完整校验：
+  1. 安装依赖（Node.js `24.x`，与 `package.json` 的 `engines.node` 一致；开启 npm 缓存）并执行 `npm ci`。
+  2. `npx prisma generate`（`prisma.config.ts` 允许无 `DATABASE_URL` 生成客户端）。
+  3. `npx tsc --noEmit`（TypeScript 类型检查）。
+  4. `npm test`（完整 Vitest 单元测试；不依赖 `.env`，也不包含 `evals/**/*.eval.ts`）。
+  5. `npm run eval:scripted`（确定性脚本化 AI 评估，走真实 `/api/chat` 与页面工具代码、内存 Prisma 替身和固定 SSE 夹具，不连数据库也不调外部模型）。
+  6. `npm run lint`（ESLint 检查，覆盖 `postcss.config.mjs` 等根配置与全部源码）。
 
 全程不使用任何 GitHub Secrets，不连接数据库，也不访问任何外部 AI 提供商；需要付费调用真实模型的实时评估（`NOTEFABLE_EVAL=live npm run eval`，见 `evals/README.md`）只在本地由仓库所有者手动触发，绝不在 CI 中运行。
 
-**必需状态检查（Owner 配置项）**：合并到 GitHub 后，由仓库所有者在 `Protect main` Ruleset（GitHub 仓库设置）中直接将 `Typecheck, test and lint` 设为必需状态检查（Required status check）。因为工作流不带 `paths:` 过滤、对所有 PR 都会上报状态，所以纯文档或移动端发版 PR 也不会卡在 Pending 状态。
+**必需状态检查（Owner 配置项）**：在 `Protect main` Ruleset（GitHub 仓库设置）中将 `Typecheck, test and lint` 设为必需状态检查（Required status check）。工作流不带 `paths:` 过滤，纯文档 PR 会在检出后数秒内自动通过，不会卡在 Pending 状态也不会浪费构建时间。
 
 ### Migration
 
