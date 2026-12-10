@@ -839,28 +839,35 @@ export function useNoteBlockSelection({
     if (!editorWrapEl || !editable) return;
 
     let restoreEditableTimer: number | null = null;
-    let lockedContentEditable = false;
+    let lockedDom: HTMLElement | null = null;
+    const getEditorDom = (): HTMLElement | null => {
+      try {
+        const view = editor.prosemirrorView;
+        return view && !view.isDestroyed ? view.dom : null;
+      } catch {
+        return null;
+      }
+    };
     const lockContentEditable = () => {
       if (restoreEditableTimer !== null) {
         window.clearTimeout(restoreEditableTimer);
         restoreEditableTimer = null;
       }
-      const view = editor.prosemirrorView;
-      if (view && !view.isDestroyed && view.dom.getAttribute("contenteditable") === "true") {
-        view.dom.setAttribute("contenteditable", "false");
-        lockedContentEditable = true;
+      const dom = getEditorDom();
+      if (dom && dom.getAttribute("contenteditable") === "true") {
+        dom.setAttribute("contenteditable", "false");
+        lockedDom = dom;
       }
     };
     const unlockContentEditableSoon = () => {
-      if (!lockedContentEditable) return;
+      if (!lockedDom) return;
       if (restoreEditableTimer !== null) window.clearTimeout(restoreEditableTimer);
       restoreEditableTimer = window.setTimeout(() => {
         restoreEditableTimer = null;
-        if (!lockedContentEditable) return;
-        lockedContentEditable = false;
-        const view = editor.prosemirrorView;
-        if (view && !view.isDestroyed && editor.isEditable) {
-          view.dom.setAttribute("contenteditable", "true");
+        const dom = lockedDom;
+        lockedDom = null;
+        if (dom && dom.isConnected && editor.isEditable) {
+          dom.setAttribute("contenteditable", "true");
         }
       }, 120);
     };
@@ -1050,8 +1057,7 @@ export function useNoteBlockSelection({
         if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) {
           active.blur();
         }
-        const view = editor.prosemirrorView;
-        if (view && !view.isDestroyed) view.dom.blur();
+        getEditorDom()?.blur();
         onTouchDragStartRef.current?.();
 
         document.body.classList.add("notes-block-dragging");
@@ -1091,7 +1097,10 @@ export function useNoteBlockSelection({
           return;
         }
         const tracked = findTrackedTouch(moveEvent.touches);
-        if (!tracked) return;
+        if (!tracked) {
+          cleanup();
+          return;
+        }
         latestX = tracked.clientX;
         latestY = tracked.clientY;
         if (!dragActive) {
@@ -1179,11 +1188,11 @@ export function useNoteBlockSelection({
         window.clearTimeout(restoreEditableTimer);
         restoreEditableTimer = null;
       }
-      if (lockedContentEditable) {
-        lockedContentEditable = false;
-        const view = editor.prosemirrorView;
-        if (view && !view.isDestroyed && editor.isEditable) {
-          view.dom.setAttribute("contenteditable", "true");
+      if (lockedDom) {
+        const dom = lockedDom;
+        lockedDom = null;
+        if (dom.isConnected && editor.isEditable) {
+          dom.setAttribute("contenteditable", "true");
         }
       }
     };
@@ -1548,6 +1557,7 @@ export function NoteBlockSelectionOverlay({
   const [openMenu, setOpenMenu] = useState<"turn" | "color" | null>(null);
   const [barPos, setBarPos] = useState<{ left: number; top: number } | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   const roots = useMemo(
     () => {
@@ -1624,21 +1634,41 @@ export function NoteBlockSelectionOverlay({
     setBarPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
   }, [editorWrapRef, roots, showBar, workspaceRef]);
 
+  const clampPopover = useCallback(() => {
+    const pop = popoverRef.current;
+    if (!pop) return;
+    pop.style.transform = "";
+    const rect = pop.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    let shift = 0;
+    if (rect.right > vw - 12) shift = vw - 12 - rect.right;
+    if (rect.left + shift < 12) shift = 12 - rect.left;
+    if (shift !== 0) pop.style.transform = `translateX(${Math.round(shift)}px)`;
+  }, []);
+
   useLayoutEffect(() => {
     repositionBar();
   }, [repositionBar, activeMenu, selectedIds]);
 
+  useLayoutEffect(() => {
+    if (!activeMenu) return;
+    clampPopover();
+  }, [activeMenu, barPos, clampPopover]);
+
   useEffect(() => {
     if (!showBar) return;
     const wsEl = workspaceRef?.current;
-    const onScrollOrResize = () => repositionBar();
+    const onScrollOrResize = () => {
+      repositionBar();
+      clampPopover();
+    };
     wsEl?.addEventListener("scroll", onScrollOrResize, { passive: true });
     window.addEventListener("resize", onScrollOrResize);
     return () => {
       wsEl?.removeEventListener("scroll", onScrollOrResize);
       window.removeEventListener("resize", onScrollOrResize);
     };
-  }, [repositionBar, showBar, workspaceRef]);
+  }, [clampPopover, repositionBar, showBar, workspaceRef]);
 
   if (typeof document === "undefined") return null;
 
@@ -1703,7 +1733,7 @@ export function NoteBlockSelectionOverlay({
                     <ChevronDown size={13} aria-hidden="true" />
                   </button>
                   {activeMenu === "turn" && (
-                    <div className="notes-block-bar-popover" role="menu">
+                    <div ref={popoverRef} className="notes-block-bar-popover" role="menu">
                       {NOTE_TEXT_BLOCKS.map((target) => {
                         const checked = Boolean(roots[0]) && blockMatchesTarget(roots[0], target);
                         return (
@@ -1741,7 +1771,7 @@ export function NoteBlockSelectionOverlay({
                     <Palette size={14} aria-hidden="true" />
                   </button>
                   {activeMenu === "color" && (
-                    <div className="notes-block-bar-popover is-colors" role="menu">
+                    <div ref={popoverRef} className="notes-block-bar-popover is-colors" role="menu">
                       {hasTextColor && (
                         <>
                           <div className="notes-block-bar-label">{t("Text color")}</div>

@@ -6498,6 +6498,7 @@ body.notes-touch-block-dragging * {
   touch-action: none !important;
 }
 body.notes-touch-block-dragging .bn-formatting-toolbar,
+body.notes-touch-block-dragging .bn-mobile-formatting-toolbar,
 body.notes-touch-block-dragging .bn-ak-toolbar {
   display: none !important;
 }
@@ -6506,8 +6507,11 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
   transition: opacity 140ms ease;
 }
 @media (hover: none) and (pointer: coarse) {
-  .notes-block-editor .bn-editor {
+  .notes-block-editor .bn-editor[contenteditable="true"] {
     -webkit-touch-callout: none;
+  }
+  .notes-block-editor .bn-editor a {
+    -webkit-touch-callout: default;
   }
 }
 .notes-marquee-box {
@@ -6811,10 +6815,13 @@ body.notes-touch-block-dragging .bn-ak-toolbar {
   .notes-block-bar-btn {
     padding-inline: 6px;
   }
+  .notes-block-bar-group {
+    position: static;
+  }
   .notes-block-bar-popover {
-    inset-inline-start: auto;
-    inset-inline-end: 0;
-    max-width: calc(100vw - 32px);
+    inset-inline-start: 0;
+    inset-inline-end: auto;
+    max-width: calc(100vw - 24px);
   }
 }
 .notes-drop-indicator {
