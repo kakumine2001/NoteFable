@@ -1,6 +1,7 @@
 import { msg } from "@/lib/i18n/translate";
 import { postToNative } from "@/lib/native-bridge";
 import { usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { NotePageSummary } from "@/types/notes";
 
 // 「画成図」（Draw as diagram）：チャットの回答かノートを、AI が編集できる図にして新しいホワイトボードに置く（POST /api/pages/diagram）。
@@ -94,11 +95,16 @@ async function run(key: string, entry: Entry) {
   entry.job = { status: "working" };
   emit();
   try {
-    const response = await fetch("/api/pages/diagram", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(requestBody(entry)),
-    });
+    let response: Response;
+    try {
+      response = await fetch("/api/pages/diagram", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody(entry)),
+      });
+    } finally {
+      markWorkspacePageListMutated();
+    }
     const data: unknown = await response.json().catch(() => null);
     const body = data && typeof data === "object" ? data as Record<string, unknown> : {};
     const page = body.page as NotePageSummary | undefined;

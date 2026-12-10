@@ -8,6 +8,7 @@ import { cacheToken, PROJECTS_CACHE_KEY, writeCached, type CacheToken } from "@/
 import { ChatProjectSync, sortProjects } from "@/lib/session-organization-sync";
 import { runTransition } from "@/lib/view-transition";
 import { identityFetch } from "@/lib/web-identity";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import { readJsonObject } from "@/lib/workspace-page/helpers";
 import type { ChatProjectSummary } from "@/types/chat";
 
@@ -104,11 +105,16 @@ export function useChatProjects({
     if (reorderProjectBusy.current) throw new Error(msg("Wait for the previous move to finish."));
     reorderProjectBusy.current = true;
     try {
-      const response = await fetch("/api/chat-projects/reorder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(move),
-      });
+      let response: Response;
+      try {
+        response = await fetch("/api/chat-projects/reorder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(move),
+        });
+      } finally {
+        markWorkspacePageListMutated();
+      }
       const data = await readJsonObject(response);
       if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : msg("Could not move the item. Please try again."));
       const items = Array.isArray(data.items)
@@ -153,11 +159,16 @@ export function useChatProjects({
         if (extra.color !== undefined) bodyPayload.color = extra.color;
         if (extra.pinned !== undefined) bodyPayload.pinned = extra.pinned;
       }
-      const response = await fetch(id ? `/api/chat-projects/${id}` : "/api/chat-projects", {
-        method,
-        headers: { "Content-Type": "application/json" },
-        ...(method === "DELETE" ? {} : { body: JSON.stringify(bodyPayload) }),
-      });
+      let response: Response;
+      try {
+        response = await fetch(id ? `/api/chat-projects/${id}` : "/api/chat-projects", {
+          method,
+          headers: { "Content-Type": "application/json" },
+          ...(method === "DELETE" ? {} : { body: JSON.stringify(bodyPayload) }),
+        });
+      } finally {
+        markWorkspacePageListMutated();
+      }
       if (!response.ok) {
         const data = await readJsonObject(response);
         throw new Error(typeof data.error === "string" ? data.error : msg("Could not save the project. Please try again."));

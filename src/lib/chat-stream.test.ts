@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { applyActivityEvent, type ActivityStep } from "./chat-activity";
 import { deriveTurnCharacterState } from "./characters";
 import { parseChatStreamLine, readChatEventStream } from "./chat-stream";
+import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "./workspace-page-list";
 
 function sseStreamFrom(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -192,5 +193,49 @@ describe("readChatEventStream coalescing and completion", () => {
     // An incomplete completion event is ignored rather than trusted.
     const broken = await readChatEventStream(sseStreamFrom([`data: {"done":{"sessionId":"s1"}}\n\n`]), () => {});
     expect(broken).toEqual({ streamFailed: false, done: null });
+  });
+
+  it("detaches in-flight workspace page list reads immediately when an auto-applied proposal arrives in the stream", async () => {
+    try {
+      resetWorkspacePageListForTests();
+      vi.stubGlobal("window", { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true });
+      const listResolvers: ((res: Response) => void)[] = [];
+      vi.stubGlobal("fetch", vi.fn((url: string) => {
+        if (url === "/api/pages") {
+          return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+        }
+        // Keep syncAutoAppliedProposal's readPage(/api/pages/pg-auto) pending so detachment is proven immediate.
+        return new Promise<Response>(() => {});
+      }));
+
+      const preCall = fetchWorkspacePageList();
+      expect(listResolvers).toHaveLength(1);
+
+      const autoApplied = {
+        type: "create_proposal",
+        id: "auto-stream-1",
+        title: "Auto note",
+        icon: null,
+        content: "",
+        proposed: { title: "Auto note", icon: null, blocks: [] },
+        status: "applied",
+        autoApplied: true,
+        appliedPageId: "pg-auto",
+      };
+      await readChatEventStream(sseStreamFrom([`data: ${JSON.stringify({ activity: autoApplied })}\n\n`]), () => {});
+
+      const postCall = fetchWorkspacePageList();
+      expect(listResolvers).toHaveLength(2);
+
+      const preRows = [{ id: "p1", kind: "note", title: "Before", icon: null, version: 1, updatedAt: "2026-12-01T00:00:00.000Z" }];
+      const postRows = [...preRows, { id: "pg-auto", kind: "note", title: "Auto note", icon: null, version: 1, updatedAt: "2026-12-01T00:01:00.000Z" }];
+      listResolvers[0](Response.json({ pages: preRows }));
+      listResolvers[1](Response.json({ pages: postRows }));
+      await expect(preCall).resolves.toEqual({ status: "ok", pages: preRows });
+      await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
+    } finally {
+      resetWorkspacePageListForTests();
+      vi.unstubAllGlobals();
+    }
   });
 });
