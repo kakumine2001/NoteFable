@@ -64,6 +64,7 @@ class PersistentCache(
     private var namespace = UUID.randomUUID().toString()
     private var record: ScopeRecord? = null
     private val wipeListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val wipeHooks = CopyOnWriteArrayList<() -> Unit>()
 
     /** 发请求前调（主线程，不碰磁盘）。 */
     fun token(): Token {
@@ -193,6 +194,17 @@ class PersistentCache(
         return { wipeListeners -= listener }
     }
 
+    /**
+     * 跟着这里一起清的 App 级缓存（图片，[ImageCaches.follow]）：这里因为账号或指纹对不上要清掉时，先调它、再清这里。
+     * - 在清的那个线程上、拿着这里的锁调：只能做很快、不碰这个缓存的事。
+     * - 不经过调 [verifyAccount] 的协程：那个协程在清的途中被取消（界面关了）时 [addWipeListener] 的通知会漏掉，这个不会。
+     *   先清它再清这里：途中进程被杀的话，这里的账号标记还在，下次启动会再清一次。
+     * 换身份（[removeAll]）不经过这里，由调用方自己清（NoteFableRoot 的 onIdentityChanged）。
+     */
+    fun addWipeHook(hook: () -> Unit) {
+        wipeHooks += hook
+    }
+
     /** 等排着的写入都做完（测试用）。 */
     suspend fun awaitWrites() {
         writes.withLock { }
@@ -303,6 +315,7 @@ class PersistentCache(
 
     /** 要在锁里调。 */
     private fun wipeLocked() {
+        wipeHooks.forEach { runCatching(it) }
         generation++
         moveToTrash(namespaceDirectory())
         namespace = UUID.randomUUID().toString()

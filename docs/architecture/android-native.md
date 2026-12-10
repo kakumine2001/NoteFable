@@ -77,11 +77,11 @@ Android 目前的界面全部按网页量的值写（下面各条和表格）；
 ```
 mobile/android/
   app/src/main/java/com/kakumine/notefable/
-    MainActivity（唯一的 Activity：语言、外部链接）、NoteFableApp（Application：Cookie jar、接口、App 级的 Store）
+    MainActivity（唯一的 Activity：语言、外部链接）、NoteFableApp（Application：Cookie jar、接口、App 级的 Store）、NoteFableImageLoader（Coil 图片加载器：内存缓存按身份分开）
     auth/   GoogleIdToken（Credential Manager 取 Google ID 令牌）
     data/   NoteFableApi（各接口）、NoteFableHttp（共用的 OkHttp 客户端、JSON 请求、ApiException）、PersistentCookieJar、
             ChatStream（ChatStreamParser）、Dto、ChatBackend / AccountBackend（ViewModel 依赖的接口）、SystemText（服务端系统文的译文）、Activity（回答的过程与提案）、ProposalApi（提案的应用 / 放弃 / 撤销与状态）、ExportApi（回答存到笔记、下载对话）、ImageSaver（生成图片存相册）、Notes（页面 DTO、NotesBackend、JS 桥消息）、ExportFileAssembler（编辑器导出文件的分块拼接）、
-            IdentityGate（身份确定前只放一个请求）、NoteFiles（笔记文件链接与下载）、NoteImport（Markdown 导入的规则）、AccountApi（改资料、上传头像）、DiagramApi（画成图）、ShareIntake（系统分享交来的内容）、
+            IdentityGate（身份确定前只放一个请求）、PersistentCache（列表与聊天历史的磁盘缓存）、ImageDiskCache / ImageCacheInterceptor / ImageCaches（本站图片的磁盘缓存与身份范围）、NoteFiles（笔记文件链接与下载）、NoteImport（Markdown 导入的规则）、AccountApi（改资料、上传头像）、DiagramApi（画成图）、ShareIntake（系统分享交来的内容）、
             AppLanguage（界面语言）、AppTheme（外观）、AppIcon / AppIconSync / Characters（图标、账号上的图标同步与预设角色）、Attachments（附件限制）、UsageLimits、PlayBilling（Play 结算）、ReportApi（报告回答 / AI 内容）、
             SessionsApi / ProjectsApi（侧栏的聊天与项目）、NoteIconApi、SearchApi / SearchFold / ChatLink（搜索与聊天链接）、ChatQuote（引用追问）、MathMarkdown（公式）、EmojiCatalog（表情数据）
     ui/     ChatViewModel（状态与流式逻辑）、NotesViewModel（列表、项目、拖动排序、回收站、离开前保存）、NoteFableRoot（抽屉、模式切换）、
@@ -314,11 +314,25 @@ mobile/android/
 
 和网页、iOS 一样做 stale-while-revalidate（规则见 [chat-flow.md](chat-flow.md#列表与聊天历史的持久缓存web--android--ios)）：`data/PersistentCache.kt`（`NoteFableApp.dataCache`，`noBackupFilesDir/data-cache`）存会话列表、项目列表、页面列表（连同服务端的页面类型功能表）和最近 24 个聊天的历史。
 
-- 身份：条目放在 `v1-<命名空间>/`，`scope.json` 记着写入时 `IdentityGate.snapshot()` 确定的指纹（Cookie 的散列）和 `/api/account` 的账号标记（散列）。冷启动时指纹对不上、还没确定或登录账号超过 365 天没确认就整个移走不读；`NoteFableRoot.onIdentityChanged` 最先调 `removeAll()`；`AccountViewModel.refresh` 拿到账号后调 `verifyAccount`，不同就清掉并通知 `ChatViewModel` / `SidebarViewModel` / `NotesViewModel` 丢掉磁盘来的、还没被服务端确认的内容后重读。
+- 身份：条目放在 `v1-<命名空间>/`，`scope.json` 记着写入时 `IdentityGate.snapshot()` 确定的指纹（Cookie 的散列）和 `/api/account` 的账号标记（散列）。冷启动时指纹对不上、还没确定或登录账号超过 365 天没确认就整个移走不读；`NoteFableRoot.onIdentityChanged` 最先调 `removeAll()`；`AccountViewModel.refresh` 拿到账号后调 `verifyAccount`，不同就清掉并通知 `ChatViewModel` / `SidebarViewModel` / `NotesViewModel` 丢掉磁盘来的、还没被服务端确认的内容后重读。清之前先当场调 `addWipeHook` 接上的 App 级缓存（图片，见下面“图片缓存”）。
 - 写入：请求前拿 `token()`（缓存世代 + 闸门代数 + 当时的指纹），回来后带着它 `store`；期间换过身份就不写。写入经公平的 `Mutex` 按调用顺序在 `Dispatchers.IO` 上做（临时文件再改名），按最近使用（修改时间）淘汰。
 - `ChatViewModel`：`serverMessages` 记每个聊天最近一次的服务端 DTO，完成事件对上时把这一回合接在后面存（`persistDoneTurn`，`Activity.encodeStored` 把途中经过还原成服务端的 JSON；有失败、提案、图片、附件时不存）；`diskShown` 记着正在显示磁盘版本的聊天；磁盘来的列表还没被服务端确认时不做空闲预读。
 - `/note-embed`：`NoteEmbedBridge.cacheScope()` 返回 `PersistentCache.webScope()`（指纹 + 命名空间），网页的页面正文缓存按它分区（[notes-flow.md](notes-flow.md#页面列表与正文的持久缓存web--android--ios)）。`verifyAccount` 清缓存时 `NoteFableRoot` 的清除监听让常驻 WebView 发 `notefable:cache-scope` 事件（`NoteEmbedHost.cacheScopeChanged`），开着的网页马上清掉自己存的；换身份时 WebView 直接销毁。
 - 测试：`PersistentCacheTest`、`ChatViewModelDiskCacheTest`、`SidebarViewModelTest` / `NotesViewModelTest` 的磁盘缓存用例、`ActivityTest` 的 `encodeStored`。
+
+## 图片缓存（磁盘与内存）
+
+图片由 Coil 3 读，网络走 `NoteFableApi` 的 OkHttp 客户端（带 Cookie、过身份闸门）。Coil 自带的磁盘缓存按请求地址存所有网络图片（存的键是最初那个地址，不是转去的签名地址），但不看 `Cache-Control`、不过期、不分身份、换身份也不清（`cacheDir/coil3_disk_cache`），内存缓存换身份时也不清。所以把它的磁盘缓存关掉（`diskCache(null)`，旧目录启动后在后台删掉），换成按身份分区的 `data/ImageDiskCache.kt`（规则和 iOS 的 `ImageDiskCache.swift` 一样，见 [ios-native.md](ios-native.md)）；接线在 `NoteFableImageLoader.kt` 和 `data/ImageCaches.kt`（`NoteFableApp.imageCaches`）。服务端的约定见 [image-flow.md](image-flow.md)。
+
+- **存什么**（`ImageDiskCachePolicy`，纯函数）：只存本站（协议、主机、端口都和 `BuildConfig.BASE_URL` 一样）、内容由地址决定的图片的原始字节——`/api/pages/covers?key=`、`/api/pages/files?key=`、带 `v` 的 `/api/account/avatar` 存 30 天；`/api/attachments/<id>/image`、`/api/proposals/<id>/image?change=&side=` 存 7 天。没带版本的头像、外站图片（Google 头像、正文里的外链图）、`data:` / `content:` / `file:`、参数缺了或重复的地址都不存，照常读。
+- **在哪一层**（`ImageCacheInterceptor`）：图片用的客户端是 `imageCaches.httpClient(api.httpClient)`——同一个连接池和 Cookie jar，最外层多一个应用拦截器，排在身份闸门前面（命中的请求不发出去，不排队，也不会把身份标成已确定）。命中时不发任何请求（连换签名地址的那一跳也不发），把存着的字节当 200 回给 Coil；没命中照常请求，OkHttp 在内部跟随 302，拦截器看到的是最后的 200。键是最初那个本站地址；Private Blob 的短时签名地址、302 的 `Location` 从不落盘，OkHttp 自己的 HTTP 缓存没开（`client.cache == null`），所以磁盘上只有这一份。只存不带 `Range` 的 GET、读完整了的 200、不超过 16 MB、开头是 PNG / JPEG / GIF / WebP 的正文；本站自己回的 `no-store`（版本对不上的头像回的是现在的照片）不存；Coil 请求上的 `diskCachePolicy` / `networkCachePolicy`（变成请求头 `no-cache` / `no-store` / `only-if-cached`）照办。
+- **大小与过期**：总上限 100 MB（超过时按最近使用删到 90%），先写 `tmp/` 再改名；过期的读到时删，每次启动第一次用时在后台把过期和文件头坏了的扫掉；文件头里记着图片的字节数，长度对不上（断电时没写完）的不给，下次下载时盖掉。放在 `cacheDir/image-cache`（不进云备份，空间不够时系统可以清；运行中在系统设置里被清掉也能接着用）。Coil 解不出来的（不是网络错误时）把磁盘上那份删掉，下次重新下载。
+- **身份（磁盘）**：和 `PersistentCache` 同一套。条目在 `v1-<命名空间>/` 下，`identity` 文件记着写入时 `IdentityGate.snapshot()` 确定的指纹（Cookie 的散列）。第一次用时指纹对不上、身份还没确定、命名空间不止一个或没有 `identity` 文件，就整个移走不读；之后每次读都要现在确定的指纹等于记下的指纹（读完文件后在锁里再对一次），身份没确定时读不到也写不进。请求前拿 `token()`（缓存代数 + 闸门代数 + 当时的指纹），回来后带着它 `store`，临时文件写完、改名之前在锁里再对一次；期间换过身份（闸门重置或 `removeAll`，哪个先到都算）就不写。
+- **身份（内存）**：`ImageScopeInterceptor` 给每个请求的内存缓存键加上 `ImageCaches.memoryScope()`（`ImageCaches` 的代数 + 闸门代数；登录、退出的请求一回来闸门代数就变，比界面的 `onIdentityChanged` 还早）。换身份后键变了，上一个身份解好的图片不再命中；换身份之前发出的请求回来时只会写在旧键下，拦截器发现范围变了就把那一条拿掉、按新身份重读一次，不把上一个身份的图片交给界面。
+- **什么时候清**（`ImageCaches.clear()`：代数加一 → `ImageDiskCache.removeAll()` 把旧目录当场改名成 `trash-*`、后台删，这次启动还没用过缓存时也一样先移走 → 清 Coil 的内存缓存，还没建过就不建）：`NoteFableRoot.onIdentityChanged`（登录、退出、切换账号、删除账号）里紧跟在 `dataCache.removeAll()` 后面；`/api/account` 说账号不同时（`PersistentCache.verifyAccount`）经 `PersistentCache.addWipeHook`（`ImageCaches.follow`，建 `dataCache` 时就接上）。钩子在数据缓存清掉之前、当场调，不经过核对账号的那个协程：界面在清的途中关掉（协程被取消）也不会漏；途中进程被杀的话，数据缓存里的账号标记还在，下次启动会再清一次。
+- `UserImageSizeCache`（`ChatScreen.kt`）只按附件 ID / 地址记宽高（内存里，最多 128 条），不含图片内容，换身份不用清。
+- 已知差异 / 局限：外站图片（Google 头像、正文里的外链图）仍经 App 的 OkHttp 客户端和 Cookie jar 读（不进磁盘缓存；iOS 用不带 Cookie 的单独会话）。完整的 Coil 引擎要 Android 运行环境，单元测试测的是 Coil 用的那个 `Call.Factory`（MockWebServer：302 到签名地址、第二次不发请求、磁盘上没有签名地址）和 Coil 拦截器（真的 `ImageLoader` / `MemoryCache` + 假引擎）。
+- 测试：`ImageDiskCachePolicyTest`、`ImageDiskCacheTest`、`ImageCachesTest`、`NoteFableImageLoaderTest`、`PersistentCacheTest` 的清除钩子用例。
 
 ## 构建与测试
 
