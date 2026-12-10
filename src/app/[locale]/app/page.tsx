@@ -29,7 +29,7 @@ import { ProjectHub } from "@/components/project-hub";
 import { ProjectsOverview } from "@/components/projects-overview";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { SubscribedTopbarPageTitle } from "@/components/topbar-page-title";
-import { NoteSaveStatusBadge, SubscribedPageTitleText } from "@/components/note-topbar-status";
+import { NoteSaveStatusBadge, SubscribedPageTitleText, SubscribedPageTopbarIcon } from "@/components/note-topbar-status";
 import { SubscribedComposerFileCard, SubscribedUploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote } from "@/lib/chat-quote";
@@ -116,7 +116,7 @@ import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ChatProj
 import { useI18n } from "@/components/i18n-provider";
 import { localizeSystemText, msg, type Translate } from "@/lib/i18n/translate";
 import { failureText } from "@/lib/failure-text";
-import { NoteIcon, SubscribedPageTopbarIcon } from "@/components/note-icon";
+import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";

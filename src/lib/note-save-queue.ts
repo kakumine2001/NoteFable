@@ -122,7 +122,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
     return next;
   };
 
-  readCurrent = (): NoteQueueSnapshot => this.getSnapshot();
+  readCurrent = this.getSnapshot;
 
   // キュー外からの状態変更（裏の再照合による衝突・404・メタデータ同期）を購読者へ知らせる。
   notify() {
@@ -136,9 +136,7 @@ export class NoteSaveQueue implements NoteQueueHandle {
   private emitChanged() {
     this.getSnapshot();
     this.changed();
-    for (const listener of [...this.listeners]) {
-      if (this.listeners.has(listener)) listener();
-    }
+    this.notify();
   }
 
   dispose() {

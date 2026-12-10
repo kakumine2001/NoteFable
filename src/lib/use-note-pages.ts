@@ -251,8 +251,8 @@ export function useNotePages(
   const reorderBusy=useRef(false);
   const [pages, setPages] = useState<NotePageSummary[]>([]);
   const pagesRef = useRef<NotePageSummary[]>([]);
-  // 同じ描画サイクル内にローカル編集で setPages を積んだページ ID。コミット前の連続タイトル編集を取りこぼさないための目印。
-  const localSummaryPending = useRef(new Set<string>());
+  // 同じ描画サイクル内に setPages を積んだページ ID。コミット前の連続更新（外部更新とローカル編集の交錯を含む）を取りこぼさないための目印。
+  const pendingSummaryIds = useRef(new Set<string>());
   const listIdentityRev = useRef<number | null>(null);
   const listCacheEpoch = useRef<number | null>(null);
   // 端末に残した一覧（persistent-cache.ts）を出している（サーバーから読むまで）。表示だけに使い、処理の判断は loaded で行う。
@@ -264,7 +264,7 @@ export function useNotePages(
   const diskPages = useRef(new Set<string>());
   useEffect(() => {
     pagesRef.current = pages;
-    localSummaryPending.current.clear();
+    pendingSummaryIds.current.clear();
     if (
       !embedded &&
       loaded.current &&
@@ -466,28 +466,7 @@ export function useNotePages(
   // local: 編集中の内容（queue.page は開いた時点の古い行）から作った 1 件。お気に入り・表示設定は一覧の値を残す。
   // since: 保存を始めた時点の番号。その後にこの画面で設定を変えていたら一覧の値を残し、変えていなければサーバーの値（別のタブ・アプリでの変更）を使う。
   const upsertSummary = useCallback((page: NotePageSummary, { local = false, since }: { local?: boolean; since?: number } = {}) => {
-    // 本文だけの編集・保存開始では一覧の項目（題名・アイコン・カバー・版・更新日時）は変わらない。
-    // コミット済みの最新一覧と完全に一致するなら setPages 自体を呼ばず、React の初回ベイルアウト描画も起こさない。
-    if (local && !localSummaryPending.current.has(page.id)) {
-      const existing = pagesRef.current.find((entry) => entry.id === page.id);
-      if (existing) {
-        if (page.version < existing.version) return;
-        const nextCover = page.cover !== undefined ? page.cover : existing.cover;
-        const nextCoverPosition = page.cover !== undefined ? (page.coverPosition ?? null) : existing.coverPosition;
-        if (
-          existing.title === page.title && existing.icon === page.icon
-          && existing.cover === nextCover && existing.coverPosition === nextCoverPosition
-          && existing.version === page.version && existing.updatedAt === page.updatedAt
-        ) return;
-      }
-      localSummaryPending.current.add(page.id);
-    }
-    // 保存のたびに行が動かないよう、作成順を保つ。
-    setPages((current) => {
-      const existing = current.find((entry) => entry.id === page.id);
-      if (!existing) return [withPageProject(page), ...current].sort(byPosition);
-      // 一覧の版より古い応答（遅れて届いたもの）では戻さない。
-      if (page.version < existing.version) return current;
+    const resolveFields = (existing: NotePageSummary) => {
       const changedLocally = since !== undefined && (metaChanged.current.get(page.id) ?? 0) > since;
       const meta = local || changedLocally || page.locked === undefined
         ? {
@@ -500,10 +479,30 @@ export function useNotePages(
           };
       const nextCover = page.cover !== undefined ? page.cover : existing.cover;
       const nextCoverPosition = page.cover !== undefined ? (page.coverPosition ?? null) : existing.coverPosition;
-      if (existing.title === page.title && existing.icon === page.icon && existing.cover === nextCover && existing.coverPosition === nextCoverPosition
+      const unchanged = existing.title === page.title && existing.icon === page.icon && existing.cover === nextCover && existing.coverPosition === nextCoverPosition
         && existing.version === page.version && existing.updatedAt === page.updatedAt
         && existing.favoritedAt === meta.favoritedAt && existing.fullWidth === meta.fullWidth && existing.smallText === meta.smallText && existing.font === meta.font && existing.locked === meta.locked
-        && existing.shareEnabled === meta.shareEnabled && existing.shareExpiresAt === meta.shareExpiresAt) return current;
+        && existing.shareEnabled === meta.shareEnabled && existing.shareExpiresAt === meta.shareExpiresAt;
+      return { meta, nextCover, nextCoverPosition, unchanged };
+    };
+    // 本文だけの編集・保存開始・無変更の再照合では一覧の項目は変わらない。
+    // コミット済みの最新一覧と完全に一致するなら setPages 自体を呼ばず、React の初回ベイルアウト描画も起こさない。
+    if (!pendingSummaryIds.current.has(page.id)) {
+      const existing = pagesRef.current.find((entry) => entry.id === page.id);
+      if (existing) {
+        if (page.version < existing.version) return;
+        if (resolveFields(existing).unchanged) return;
+      }
+      pendingSummaryIds.current.add(page.id);
+    }
+    // 保存のたびに行が動かないよう、作成順を保つ。
+    setPages((current) => {
+      const existing = current.find((entry) => entry.id === page.id);
+      if (!existing) return [withPageProject(page), ...current].sort(byPosition);
+      // 一覧の版より古い応答（遅れて届いたもの）では戻さない。
+      if (page.version < existing.version) return current;
+      const { meta, nextCover, nextCoverPosition, unchanged } = resolveFields(existing);
+      if (unchanged) return current;
       // 所属グループ・親・位置は移動と並べ替えの操作だけが決める（並べ替えの最中に届いた古い値で戻さない）。
       // 種類は変わらない。種類を持たない応答で消さない。
       // AI が書いた目印（aiUpdatedAt）も、持たない応答で消さない。
@@ -563,6 +562,7 @@ export function useNotePages(
         if (caught instanceof NoteSaveError && (caught.status === 409 || caught.status === 423) && caught.latest && queues.current.get(page.id) === queue) {
           // 直後に NoteSaveQueue.run の catch が emitChanged で購読者へ知らせるため、ここでは二重通知しない。
           syncQueueMeta(queues.current, caught.latest, { notify: false });
+          pendingSummaryIds.current.add(page.id);
           setPages((current) => current.map((entry) => entry.id === page.id ? mergeSummaryMeta(entry, caught.latest!) : entry));
         }
         throw caught;
@@ -1241,6 +1241,7 @@ export function useNotePages(
       if (!page) return;
       markMeta(page.id);
       const queueUpdated = syncQueueMeta(queues.current, page);
+      pendingSummaryIds.current.add(page.id);
       setPages((current) => current.map((entry) => entry.id === page.id ? {
         ...entry, favoritedAt: page.favoritedAt ?? null, fullWidth: page.fullWidth, smallText: page.smallText, font: page.font, locked: page.locked,
       } : entry));
@@ -1561,6 +1562,7 @@ export function useNotePages(
   const applyMeta = (page: NotePageSummary) => { markMeta(page.id); applyMetaRows(page); };
   const applyMetaRows = (page: NotePageSummary) => {
     syncQueueMeta(queues.current, page);
+    pendingSummaryIds.current.add(page.id);
     setPages((current) => current.map((entry) => entry.id === page.id ? mergeSummaryMeta(entry, page) : entry));
   };
 

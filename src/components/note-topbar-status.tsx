@@ -1,8 +1,10 @@
 "use client";
 
 import { useT } from "@/components/i18n-provider";
+import { PageTopbarIcon } from "@/components/note-icon";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
 import { useNoteQueueSelector } from "@/lib/use-note-queue";
+import type { PageKind } from "@/types/notes";
 
 // 上部バー・分割表示の保存状態バッジ。保存キューの status だけを購読し、親を再描画させない。
 export function NoteSaveStatusBadge({ queue }: { queue: NoteQueueHandle }) {
@@ -24,4 +26,19 @@ export function NoteSaveStatusBadge({ queue }: { queue: NoteQueueHandle }) {
 export function SubscribedPageTitleText({ queue, fallback }: { queue: NoteQueueHandle; fallback: string }) {
   const title = useNoteQueueSelector(queue, (s) => s.content.title);
   return <>{title || fallback}</>;
+}
+
+// 保存キューのアイコン（および一覧未確定時のロック状態）だけを購読する PageTopbarIcon。
+export function SubscribedPageTopbarIcon({
+  queue, kind, busy = false, lockedOverride, onChange,
+}: {
+  queue: NoteQueueHandle;
+  kind?: PageKind;
+  busy?: boolean;
+  lockedOverride?: boolean;
+  onChange: (icon: string | null) => void;
+}) {
+  const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
+  const queueLocked = useNoteQueueSelector(lockedOverride === undefined ? queue : undefined, (s) => Boolean(s.page.locked));
+  return <PageTopbarIcon icon={icon} kind={kind} disabled={busy || (lockedOverride ?? queueLocked ?? false)} onChange={onChange} />;
 }

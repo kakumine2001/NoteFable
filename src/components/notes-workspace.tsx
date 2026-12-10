@@ -49,24 +49,14 @@ function SubscribedNotePresentPlayer({
   onExit: () => void;
   onSaved: (id: string) => void;
 }) {
-  const title = useNoteQueueSelector(queue, (s) => s.content.title);
-  const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
-  const blocks = useNoteQueueSelector(queue, (s) => s.content.blocks);
-  const fallbackParentId = useNoteQueueSelector(
-    activeSummary && activeSummary.parentId !== undefined ? undefined : queue,
-    (s) => s.page.parentId ?? null,
-  );
-  const fallbackGroupId = useNoteQueueSelector(
-    activeSummary ? undefined : queue,
-    (s) => s.page.groupId ?? null,
-  );
-  const parentId = activeSummary && activeSummary.parentId !== undefined ? activeSummary.parentId : (fallbackParentId ?? null);
-  const groupId = activeSummary ? activeSummary.groupId : (fallbackGroupId ?? null);
+  const snap = useNoteQueueSnapshot(queue);
+  const parentId = activeSummary && activeSummary.parentId !== undefined ? activeSummary.parentId : (snap.page.parentId ?? null);
+  const groupId = activeSummary ? activeSummary.groupId : (snap.page.groupId ?? null);
   return (
     <NotePresentPlayer
-      title={title}
-      icon={icon}
-      blocks={blocks}
+      title={snap.content.title}
+      icon={snap.content.icon}
+      blocks={snap.content.blocks}
       parentId={parentId}
       groupId={groupId}
       embedded={embedded}
@@ -268,37 +258,11 @@ function SubscribedPageAssistant({
 
 // ホワイトボード・スライドのエディター本体。キューのスナップショットをここで購読し、親の NotesWorkspace を再描画させない。
 function SubscribedCanvasEditor({
-  queue,
-  CanvasEditor,
-  activeId,
-  activeKind,
-  editable,
-  embedded,
-  split,
-  isPageLocked,
-  pages,
-  onOpenPage,
-  onAskAi,
-  onSelectionChange,
-  aiSlot,
-  generateImageSignal,
-  onConsumeGenerateImage,
-}: {
+  queue, CanvasEditor, isPageLocked, ...rest
+}: Omit<CanvasEditorProps, "title" | "icon" | "data" | "version" | "generation" | "saveStatus" | "onChange" | "onTitleChange" | "onIconChange"> & {
   queue: NoteQueueHandle;
   CanvasEditor: ComponentType<CanvasEditorProps>;
-  activeId: string;
-  activeKind: CanvasKind;
-  editable: boolean;
-  embedded: boolean;
-  split: boolean;
   isPageLocked: (id: string, fallback?: boolean) => boolean;
-  pages: CanvasEditorProps["pages"];
-  onOpenPage: CanvasEditorProps["onOpenPage"];
-  onAskAi: CanvasEditorProps["onAskAi"];
-  onSelectionChange: CanvasEditorProps["onSelectionChange"];
-  aiSlot: CanvasEditorProps["aiSlot"];
-  generateImageSignal: number;
-  onConsumeGenerateImage: () => void;
 }) {
   const snap = useNoteQueueSnapshot(queue);
   const canvasData = snap.content.data ?? snap.page.data;
@@ -306,20 +270,16 @@ function SubscribedCanvasEditor({
   const canvasGeneration = snap.generation;
   return (
     <CanvasEditor
-      pageId={activeId}
-      kind={activeKind}
+      {...rest}
       title={snap.content.title}
       icon={snap.content.icon}
       data={canvasData}
       version={snap.version}
       generation={canvasGeneration}
-      editable={editable}
-      embedded={embedded}
-      split={split}
       saveStatus={snap.status}
       // 同じ内容の通知（作成・削除の途中で editable が替わったときなど）では、要らない保存を走らせない。
       // 中身をサーバーの版で置き換えた後（最新の版を読む・版の復元）は、置き換える前のエディターが閉じる時に渡す古い変更を捨てる。
-      onChange={(change) => { applyCanvasEditorChange(queue, canvasGeneration, isPageLocked(activeId, queue.readCurrent().page.locked), change); }}
+      onChange={(change) => { applyCanvasEditorChange(queue, canvasGeneration, isPageLocked(rest.pageId, queue.readCurrent().page.locked), change); }}
       onTitleChange={(title) => {
         const current = queue.readCurrent().content;
         if (title !== current.title) queue.edit({ ...current, title });
@@ -328,23 +288,14 @@ function SubscribedCanvasEditor({
         const current = queue.readCurrent().content;
         if (icon !== current.icon) queue.edit({ ...current, icon });
       }}
-      pages={pages}
-      onOpenPage={onOpenPage}
-      onAskAi={onAskAi}
-      onSelectionChange={onSelectionChange}
-      aiSlot={aiSlot}
-      generateImageSignal={generateImageSignal}
-      onConsumeGenerateImage={onConsumeGenerateImage}
     />
   );
 }
 
 // エディター未対応のキャンバス種別の読み取り専用プレースホルダー。
 function SubscribedCanvasPagePlaceholder({ queue, kind }: { queue: NoteQueueHandle; kind: CanvasKind }) {
-  const title = useNoteQueueSelector(queue, (s) => s.content.title);
-  const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
-  const data = useNoteQueueSelector(queue, (s) => s.page.data);
-  return <LazyCanvasPagePlaceholder kind={kind} title={title} icon={icon} data={data} />;
+  const snap = useNoteQueueSnapshot(queue);
+  return <LazyCanvasPagePlaceholder kind={kind} title={snap.content.title} icon={snap.content.icon} data={snap.page.data} />;
 }
 
 export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, projectsLoading = false, projectError = "", onRetryProjects, onCreateProject, onOpenProject, listMode, model, reasoning, onModelChange, onReasoningChange, onOpen, onOpenChat, onCreate, onGenerate, onImportPptx, onImport, onWorkspaceChange, embedded = false, split = false, onAskSelectionInChat, onNativeOpenReveal }: {
@@ -492,8 +443,8 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
           key={`${activeId}:${notes.editorEpoch}`}
           queue={active}
           CanvasEditor={CanvasEditor}
-          activeId={activeId}
-          activeKind={activeKind}
+          pageId={activeId}
+          kind={activeKind}
           editable={editable}
           embedded={embedded}
           split={split}

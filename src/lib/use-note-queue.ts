@@ -10,11 +10,8 @@ const getUndefined = () => undefined;
 export function useNoteQueueSnapshot(queue: NoteQueueHandle): NoteQueueSnapshot;
 export function useNoteQueueSnapshot(queue: NoteQueueHandle | undefined): NoteQueueSnapshot | undefined;
 export function useNoteQueueSnapshot(queue: NoteQueueHandle | undefined): NoteQueueSnapshot | undefined {
-  return useSyncExternalStore(
-    queue ? queue.subscribe : noopSubscribe,
-    queue ? queue.readCurrent : getUndefined,
-    queue ? queue.readCurrent : getUndefined,
-  );
+  const get = queue ? queue.readCurrent : getUndefined;
+  return useSyncExternalStore(queue ? queue.subscribe : noopSubscribe, get, get);
 }
 
 // 保存キューから 1 つの値（プリミティブ、または内容が変わらない限り参照が安定な値）を選んで購読する。
@@ -25,9 +22,6 @@ export function useNoteQueueSelector<T>(
   queue: NoteQueueHandle | undefined,
   selector: (snapshot: NoteQueueSnapshot) => T,
 ): T | undefined {
-  return useSyncExternalStore(
-    queue ? queue.subscribe : noopSubscribe,
-    () => (queue ? selector(queue.readCurrent()) : undefined),
-    () => (queue ? selector(queue.readCurrent()) : undefined),
-  );
+  const get = queue ? () => selector(queue.readCurrent()) : getUndefined;
+  return useSyncExternalStore(queue ? queue.subscribe : noopSubscribe, get, get);
 }
