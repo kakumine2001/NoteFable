@@ -2784,6 +2784,13 @@ describe("useNotePages render isolation", () => {
     expect(hook.renderCount - before).toBe(5);
     expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
     expect(active.readCurrent().content.title).toBe("ABCDE");
+
+    // 同じ描画サイクル内に外部更新（local: false）とローカル編集（コミット済みと同じ題名へ戻す）が連続しても、
+    // pendingSummaryIds の追跡によりローカル編集の反映が取りこぼされない。
+    window.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: makePage("p1", "Server Temp", 1) }));
+    active.edit({ ...active.readCurrent().content, title: "ABCDE" });
+    await flushMicrotasks();
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
   });
 
   it("causes 0 hook renders on save error, 1 setPages render on 409 conflict, sets/clears backupError, and notifies every queue subscriber on external page-updated conflict", async () => {

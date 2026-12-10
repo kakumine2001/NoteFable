@@ -174,6 +174,19 @@ describe("page autosave queue", () => {
     expect(s3.error).toBe("Changed elsewhere");
     expect(listenerA).toHaveBeenCalledTimes(5);
 
+    queue.latest = { ...page, title: "Remote Latest", version: 2 };
+    queue.notify();
+    const s3Latest = queue.getSnapshot();
+    expect(Object.is(s3, s3Latest)).toBe(false);
+    expect(s3Latest.latest?.version).toBe(2);
+
+    queue.gone = true;
+    queue.notify();
+    const s3Gone = queue.getSnapshot();
+    expect(Object.is(s3Latest, s3Gone)).toBe(false);
+    expect(s3Gone.gone).toBe(true);
+    expect(listenerA).toHaveBeenCalledTimes(7);
+
     // 4. Unsubscribing another listener during notification prevents it from firing in the same cycle.
     const lateListener = vi.fn();
     let unsubLate: () => void = () => {};
@@ -183,7 +196,7 @@ describe("page autosave queue", () => {
     expect(lateListener).not.toHaveBeenCalled();
 
     const s4 = queue.getSnapshot();
-    expect(Object.is(s3, s4)).toBe(false);
+    expect(Object.is(s3Gone, s4)).toBe(false);
     expect(s4.generation).toBe(1);
     expect(s4.version).toBe(2);
     expect(s4.status).toBe("saved");
@@ -191,6 +204,6 @@ describe("page autosave queue", () => {
     unsubFirst();
     unsubA();
     queue.edit({ title: "After unsub", icon: null, cover: null, coverPosition: null, blocks: [] });
-    expect(listenerA).toHaveBeenCalledTimes(6);
+    expect(listenerA).toHaveBeenCalledTimes(8);
   });
 });

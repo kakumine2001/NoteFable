@@ -692,6 +692,21 @@ describe("note save-queue subscribed reader isolation", () => {
     expect(mocks.placeholderRenders).toBe(2);
     expect(mocks.placeholderTitle).toBe("Updated Placeholder");
 
+    // 4. loadLatest で本体 data が到着 -> NotesWorkspace の hasCanvasData 購読が切り替わり、親は 0 回再描画のまま CanvasEditor へ移行する。
+    mocks.canvasEditorRenders = 0;
+    await act(async () => {
+      emptyWbQueue.loadLatest({
+        ...emptyWbPage,
+        title: "Hydrated Board",
+        version: 2,
+        data: { elements: [{ id: "e1", type: "rectangle" }] } as NotePage["data"],
+      });
+    });
+    expect(placeholderParentRenders).toBe(1);
+    expect(mocks.workspaceRenders).toBe(2);
+    expect(mocks.canvasEditorRenders).toBe(1);
+    expect(mocks.canvasEditorProps?.title).toBe("Hydrated Board");
+
     await phView.unmount();
   });
 });
