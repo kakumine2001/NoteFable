@@ -1,6 +1,7 @@
 import type { ActivityEvent } from "@/lib/chat-activity";
 import { parseChatStreamDone, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { syncAutoAppliedProposal } from "@/lib/proposal-sync";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 
 type ChatStreamItem = { text: string } | { activity: ActivityEvent } | { done: ChatStreamDone };
 
@@ -135,7 +136,12 @@ export async function readChatEventStream(
             const event = item.activity;
             if (event.type === "failure") streamFailed = true;
             // 「自動適用」で適用済みの提案は、開いているページと一覧を読み直す（カードの「適用」と同じ）。すぐに行う。
-            if (typeof window !== "undefined") syncAutoAppliedProposal(event);
+            if (typeof window !== "undefined") {
+              if ((event.type === "proposal" || event.type === "create_proposal") && event.status === "applied" && event.autoApplied) {
+                markWorkspacePageListMutated();
+              }
+              syncAutoAppliedProposal(event);
+            }
             pendingActivity.push(event);
             pendingFirstAt ??= receivedAt;
           }

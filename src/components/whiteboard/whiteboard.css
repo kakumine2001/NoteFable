@@ -1,5 +1,5 @@
 /* ホワイトボードのエディター（whiteboard-editor.tsx）。Excalidraw の既定の画面は出さず（ui={false}）、
-   NoteFable のツールバー・パネルをキャンバスの上に浮かべる。色は globals.css の変数（浅色・深色）を使う。
+   NoteFable のツールバー・パネルをキャンバスの上に浮かべる。色は base.css と globals.css の変数（浅色・深色）を使う。
    このファイルはホワイトボードを開いた時だけ読み込まれる（動的読み込みのチャンクに入る）。 */
 
 .whiteboard {

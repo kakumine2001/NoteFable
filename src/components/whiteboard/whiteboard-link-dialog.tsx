@@ -7,6 +7,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import type { MentionPage } from "@/components/note-mention";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
 import { normalizeExternalLink } from "@/lib/whiteboard/links";
 
 // ホワイトボードのリンク：選んだ図形をページ（ノート・ホワイトボード・スライド）か Web の URL につなぐ。
@@ -34,11 +35,11 @@ export function WhiteboardLinkDialog({ mode, pages: given, currentPageId, initia
   useEffect(() => {
     if (given) return;
     let cancelled = false;
-    fetch("/api/pages", { cache: "no-store" }).then((response) => response.ok ? response.json() : null)
-      .then((data: { pages?: MentionPage[] } | null) => {
+    void fetchWorkspacePageList()
+      .then((result) => {
         if (cancelled) return;
-        if (data?.pages) setFetched(data.pages.map(({ id, kind, title, icon }) => ({ id, kind, title, icon })));
-        else setFailed(true);
+        if (result.status !== "ok") { setFailed(true); return; }
+        setFetched(result.pages.map(({ id, kind, title, icon }) => ({ id, kind, title, icon })));
       })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };

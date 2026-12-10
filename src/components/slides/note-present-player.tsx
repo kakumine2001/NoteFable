@@ -14,6 +14,7 @@ import { MAX_NOTE_TITLE } from "@/lib/note-document";
 import { SLIDES_EVENTS } from "@/lib/slides/ai-context";
 import { noteToDeckResult } from "@/lib/slides/note-to-deck";
 import { resolveTheme } from "@/lib/slides/themes";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { NotePage } from "@/types/notes";
 
 function documentThemeMode(): "light" | "dark" {
@@ -117,12 +118,17 @@ export default function NotePresentPlayer({
         parentId,
         parentId ? null : groupId,
       );
-      const response = await fetch("/api/pages", {
-        method: "POST",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      let response: Response;
+      try {
+        response = await fetch("/api/pages", {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } finally {
+        markWorkspacePageListMutated();
+      }
       const data = await response.json().catch(() => ({})) as { page?: NotePage; error?: unknown };
       if (!response.ok || !data.page?.id) {
         const message = typeof data.error === "string" && data.error.trim()

@@ -16,6 +16,7 @@ import type { MessageVersions } from "@/lib/chat-branches";
 import { isSavedMessageId } from "@/lib/chat-message-sync";
 import { useDiagramJob } from "@/components/draw-diagram-dialog";
 import { diagramKey } from "@/lib/draw-diagram-jobs";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 export { isSavedMessageId };
 type Props = {
   messageId: string;
@@ -61,13 +62,18 @@ async function saveAnswer(key: string, content: string, source: AnswerSource): P
   setSave(key, { status: "saving" });
   try {
     const { title, blocks } = answerToNoteContent(content, source);
-    const response = await fetch("/api/pages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, icon: null, cover: null, coverPosition: null, blocks }),
-      // 応答が来ないまま「保存中」で止まらないよう、時間で打ち切って再試行できる状態に戻す。
-      signal: AbortSignal.timeout(30000),
-    });
+    let response: Response;
+    try {
+      response = await fetch("/api/pages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, icon: null, cover: null, coverPosition: null, blocks }),
+        // 応答が来ないまま「保存中」で止まらないよう、時間で打ち切って再試行できる状態に戻す。
+        signal: AbortSignal.timeout(30000),
+      });
+    } finally {
+      markWorkspacePageListMutated();
+    }
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     const page = data.page as { id?: unknown } | undefined;
     if (!response.ok || typeof page?.id !== "string") {

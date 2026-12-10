@@ -27,6 +27,7 @@ import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { useAccount } from "@/lib/account-store";
 import { isImeKeyEvent } from "@/lib/ime";
+import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
 import { aiEntryKindLocked, resolveAiEntryKind } from "@/lib/workspace-sections";
 import {
   AI_GENERATE_KINDS,
@@ -506,12 +507,15 @@ function AiGenerateDialog({
   useEffect(() => {
     if (!wantsNotes) return;
     const controller = new AbortController();
-    void fetch("/api/pages", { signal: controller.signal, cache: "no-store" })
-      .then(async (response) => {
-        const data: unknown = await response.json().catch(() => null);
-        const list = data && typeof data === "object" ? (data as { pages?: unknown }).pages : undefined;
-        if (!response.ok || !Array.isArray(list)) throw new Error("list failed");
-        const live = (list as (WizardNote & { kind?: unknown })[])
+    void fetchWorkspacePageList({ signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.status !== "ok") {
+          setNotes(null);
+          setNotesError(msg("Could not load your notes."));
+          return;
+        }
+        const live = result.pages
           .filter((page) => pageKindOf(page) === "note")
           .map((page) => ({ id: page.id, title: page.title, icon: page.icon ?? null }));
         setNotes(live);

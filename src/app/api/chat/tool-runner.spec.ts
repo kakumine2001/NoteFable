@@ -1,0 +1,209 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  runPageTool: vi.fn(),
+}));
+
+vi.mock("@/lib/page-ai/tools", () => ({
+  runPageTool: mocks.runPageTool,
+}));
+
+vi.mock("@/lib/page-ai/registry", () => ({
+  allAdapters: () => [
+    { kind: "note", edit: { tool: { name: "propose_note_edit" } } },
+    { kind: "whiteboard", edit: { tool: { name: "propose_whiteboard_edit" } } },
+  ],
+}));
+
+import { createToolRunner, PENDING_PROPOSAL_RESULT, resolveSelectionContext } from "./tool-runner";
+
+describe("resolveSelectionContext", () => {
+  it("builds focusSelection for panel requests without attachedSelection", () => {
+    const result = resolveSelectionContext({
+      note: { id: "note-1" },
+      rerun: false,
+      rerunSelection: null,
+      selectionPageId: "",
+      selectionIds: ["el-1", "el-2"],
+      pageIds: [],
+      attachedNotes: [],
+      projectContext: null,
+    });
+
+    expect(result).toEqual({
+      attachedSelection: null,
+      focusSelection: { pageId: "note-1", ids: ["el-1", "el-2"] },
+    });
+  });
+
+  it("resolves split-view selection on an attached canvas page and falls back to project notes", () => {
+    const fromAttached = resolveSelectionContext({
+      note: null,
+      rerun: false,
+      rerunSelection: null,
+      selectionPageId: "wb-1",
+      selectionIds: ["s1"],
+      pageIds: ["wb-1"],
+      attachedNotes: [{ id: "wb-1", title: "Board", kind: "whiteboard", markdown: "", truncated: false, latest: true }],
+      projectContext: null,
+    });
+    expect(fromAttached).toEqual({
+      attachedSelection: { id: "wb-1", title: "Board", kind: "whiteboard", ids: ["s1"] },
+      focusSelection: { pageId: "wb-1", ids: ["s1"] },
+    });
+
+    const fromProject = resolveSelectionContext({
+      note: null,
+      rerun: false,
+      rerunSelection: null,
+      selectionPageId: "sl-1",
+      selectionIds: ["slide-2"],
+      pageIds: ["sl-1"],
+      attachedNotes: [],
+      projectContext: {
+        projectName: "Proj",
+        instructions: "",
+        notes: [{ id: "sl-1", title: "Deck", kind: "slides", markdown: "", truncated: false }],
+      },
+    });
+    expect(fromProject).toEqual({
+      attachedSelection: { id: "sl-1", title: "Deck", kind: "slides", ids: ["slide-2"] },
+      focusSelection: { pageId: "sl-1", ids: ["slide-2"] },
+    });
+  });
+
+  it("ignores non-canvas pages and selectionPageIds not present in pageIds, and uses rerunSelection on reruns", () => {
+    const nonCanvas = resolveSelectionContext({
+      note: null,
+      rerun: false,
+      rerunSelection: null,
+      selectionPageId: "note-1",
+      selectionIds: ["b1"],
+      pageIds: ["note-1"],
+      attachedNotes: [{ id: "note-1", title: "Note", kind: "note", markdown: "", truncated: false, latest: true }],
+      projectContext: null,
+    });
+    expect(nonCanvas).toEqual({ attachedSelection: null, focusSelection: undefined });
+
+    const notAttached = resolveSelectionContext({
+      note: null,
+      rerun: false,
+      rerunSelection: null,
+      selectionPageId: "wb-1",
+      selectionIds: ["e1"],
+      pageIds: ["wb-2"],
+      attachedNotes: [{ id: "wb-1", title: "Board", kind: "whiteboard", markdown: "", truncated: false, latest: true }],
+      projectContext: null,
+    });
+    expect(notAttached).toEqual({ attachedSelection: null, focusSelection: undefined });
+
+    const rerun = resolveSelectionContext({
+      note: null,
+      rerun: true,
+      rerunSelection: { pageId: "wb-1", ids: ["e9"] },
+      selectionPageId: "",
+      selectionIds: [],
+      pageIds: [],
+      attachedNotes: [{ id: "wb-1", title: "Board", kind: "whiteboard", markdown: "", truncated: false, latest: true }],
+      projectContext: null,
+    });
+    expect(rerun).toEqual({
+      attachedSelection: { id: "wb-1", title: "Board", kind: "whiteboard", ids: ["e9"] },
+      focusSelection: { pageId: "wb-1", ids: ["e9"] },
+    });
+  });
+});
+
+describe("createToolRunner", () => {
+  beforeEach(() => {
+    mocks.runPageTool.mockReset();
+  });
+
+  it("blocks a second pending edit proposal for the same page, allows another page, and clears pending on auto-apply", async () => {
+    const proposalIds: string[] = [];
+    const cutoff = new AbortController();
+    const runner = createToolRunner({
+      userId: "u1",
+      sessionId: "s1",
+      replacedIds: ["old-1"],
+      autoApply: true,
+      panelPageId: "p1",
+      vision: true,
+      focusSelection: { pageId: "p1", ids: ["e1"] },
+      cutoffSignal: cutoff.signal,
+      isClosed: () => false,
+      onProposalId: (id) => proposalIds.push(id),
+    });
+
+    mocks.runPageTool.mockResolvedValueOnce({
+      content: "ok",
+      label: "Proposed",
+      events: [{ type: "notefable.proposal", id: "prop-1", pageId: "p1", status: "pending" }],
+    });
+    await runner("propose_note_edit", { noteId: " p1 " });
+    expect(proposalIds).toEqual(["prop-1"]);
+    expect(mocks.runPageTool).toHaveBeenCalledWith("propose_note_edit", { noteId: " p1 " }, {
+      userId: "u1",
+      sessionId: "s1",
+      excludeMessageIds: ["old-1"],
+      autoApply: true,
+      panelPageId: "p1",
+      vision: true,
+      focusSelection: { pageId: "p1", ids: ["e1"] },
+      signal: cutoff.signal,
+    });
+
+    // Second edit to p1 is blocked locally without calling runPageTool.
+    const blocked = await runner("propose_note_edit", { noteId: "p1" });
+    expect(blocked).toEqual({
+      content: PENDING_PROPOSAL_RESULT,
+      isError: true,
+      label: "Proposal already pending",
+      code: "pending_proposal",
+    });
+    expect(mocks.runPageTool).toHaveBeenCalledTimes(1);
+
+    // Edit to another page p2 goes through and auto-apply keeps p2 unblocked.
+    mocks.runPageTool.mockResolvedValueOnce({
+      content: "applied",
+      label: "Applied",
+      events: [{ type: "notefable.proposal", id: "prop-2", pageId: "p2", status: "applied" }],
+    });
+    await runner("propose_whiteboard_edit", { noteId: "p2" });
+    expect(proposalIds).toEqual(["prop-1", "prop-2"]);
+
+    mocks.runPageTool.mockResolvedValueOnce({ content: "again", label: "Applied", events: [] });
+    await runner("propose_whiteboard_edit", { noteId: "p2" });
+    expect(mocks.runPageTool).toHaveBeenCalledTimes(3);
+  });
+
+  it("checks isClosed() after runPageTool resolves and drops late proposal IDs", async () => {
+    let closed = false;
+    const proposalIds: string[] = [];
+    const runner = createToolRunner({
+      userId: "u1",
+      sessionId: "s1",
+      replacedIds: [],
+      autoApply: false,
+      panelPageId: "",
+      vision: false,
+      focusSelection: undefined,
+      cutoffSignal: new AbortController().signal,
+      isClosed: () => closed,
+      onProposalId: (id) => proposalIds.push(id),
+    });
+
+    mocks.runPageTool.mockImplementationOnce(async () => {
+      closed = true;
+      return {
+        content: "late",
+        label: "Proposed",
+        events: [{ type: "notefable.proposal", id: "late-prop", pageId: "p1", status: "pending" }],
+      };
+    });
+
+    const result = await runner("propose_note_edit", { noteId: "p1" });
+    expect(result.content).toBe("late");
+    expect(proposalIds).toEqual([]);
+  });
+});

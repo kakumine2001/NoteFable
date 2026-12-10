@@ -14,6 +14,7 @@ import {
   type XmlParserLike,
 } from "@/lib/slides/pptx/types";
 import { storageLimitFromUpload } from "@/lib/storage-limit-client";
+import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 import type { NotePageSummary } from "@/types/notes";
 
 // PPTX 取り込みの実行フロー：
@@ -86,12 +87,17 @@ async function defaultCreatePage(
   body: { kind: "slides"; title: string; icon: null; data: Deck; groupId?: string; parentId?: string },
   signal?: AbortSignal,
 ): Promise<NotePageSummary> {
-  const response = await fetch("/api/pages", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetch("/api/pages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } finally {
+    markWorkspacePageListMutated();
+  }
   const data = await response.json().catch(() => null) as { page?: NotePageSummary; error?: string } | null;
   if (!response.ok || !data?.page?.id) {
     throw new Error(data?.error || msg("Could not import this PowerPoint file. Try again."));

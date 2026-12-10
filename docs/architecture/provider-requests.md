@@ -40,7 +40,7 @@ Accept: text/event-stream
 }
 ```
 
-省略可选的 `compact_threshold`，使用厂商默认压缩阈值。`max_output_tokens` 延续既有代码，不额外设置。`reasoning.encrypted_content` 用于无状态续传原生推理项；不显示给浏览器。`prompt_cache_key` 是会话 ID（cuid，不含个人信息），让同一会话的请求落在同一份前缀缓存上；`safety_identifier` 是内部用户 ID（标题和一次性生成请求同样发送）。两者都受 OpenAI 64 字符上限限制，超过 64 字节时自动取 SHA-256 十六进制（64 字符）。`max_tool_calls: 5` 只在开着搜索时发送，限制的是内置工具（Web 搜索）每次请求的调用次数，不限制 Notes 的 `function` 工具。
+省略可选的 `compact_threshold`，使用厂商默认压缩阈值。`max_output_tokens` 延续既有代码，不额外设置。`reasoning.encrypted_content` 用于无状态续传原生推理项；不显示给浏览器。`prompt_cache_key` 是会话 ID（cuid，不含个人信息），让同一会话的请求落在同一份前缀缓存上；`safety_identifier` 是内部用户 ID（标题和一次性生成请求同样发送）。两者都受 OpenAI 64 字符上限限制，超过 64 字节时自动取 SHA-256 十六进制（64 字符）。`max_tool_calls: 5` 只在开着搜索时发送，限制的是内置工具（Web 搜索）每次请求的调用次数，不限制 Notes 的 `function` 工具。四家聊天的分派与 OpenAI 请求体构造位于 `src/app/api/chat/providers.ts`。
 
 DeepSeek-V4.1-Flash（请求 `model` 为 `"deepseek-flash"`，可由 `DEEPSEEK_FLASH_MODEL` / `NOTEFABLE_MODELS` 覆盖）发往 `${DEEPSEEK_BASE_URL}/responses`，`reasoning` 只包含 `effort`，不发送 `summary`；本例使用 `{ "effort": "high" }`（支持 `low` / `high` / `max`，默认 `high`，`medium` 会回退到默认值）。`instructions` 与上面完全相同；其余沿用 Responses 结构，但不带 `context_management`、`include`、`safety_identifier` 和 `store`，`tools` 第一项为 `{ "type": "deepseek_web_search" }`（DeepSeek-V4.1-Flash 的内置服务端联网搜索工具；`webSearchMode === "off"` 时不带），后面接下文列出的 Workspace `function` 工具（本例只展开两项），`tool_choice` 为 `auto`（DeepSeek 不支持在 `tool_choice` 中强制指定 `deepseek_web_search`）。DeepSeek 也不带 `prompt_cache_key` 和 `max_tool_calls`（没有文档化），前缀缓存由 DeepSeek 自动处理（命中数在 `usage.prompt_cache_hit_tokens`）。DeepSeek 没有原生压缩，`input` 里的历史在发送前按 token 预算从最旧的一端截掉（[chat-flow.md](chat-flow.md#deepseek-的历史预算srclibcontext-budgetts)）。
 

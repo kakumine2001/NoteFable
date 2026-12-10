@@ -40,6 +40,7 @@ import { useI18n, useT } from "@/components/i18n-provider";
 import { cachedBlockNoteDictionary, fallbackBlockNoteDictionary, loadBlockNoteDictionary } from "@/lib/i18n/blocknote-locales";
 import type { Locale, TextDirection } from "@/lib/i18n/locale";
 import { msg } from "@/lib/i18n/translate";
+import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
 import { PageKindIcon } from "@/components/page-kind-icon";
 
 export function sideMenuPlacementFor(dir: TextDirection): "left-start" | "right-start" {
@@ -706,8 +707,11 @@ function useMentionPages(given: MentionPage[] | undefined, blocks: NoteContent["
   const loadPages = useCallback(() => {
     if (given || started.current) return;
     started.current = true;
-    void fetch("/api/pages", { cache: "no-store" }).then((response) => response.ok ? response.json() : null)
-      .then((data: { pages?: MentionPage[] } | null) => { if (data?.pages) setFetched(data.pages.map(({ id, kind, title, icon }) => ({ id, kind, title, icon }))); else started.current = false; })
+    void fetchWorkspacePageList()
+      .then((result) => {
+        if (result.status === "ok") setFetched(result.pages.map(({ id, kind, title, icon }) => ({ id, kind, title, icon })));
+        else started.current = false;
+      })
       .catch(() => { started.current = false; });
   }, [given]);
   // ページのメンションがあるノートは、開いた時にタイトルを最新にするため読む。最初の内容だけを見る（入力のたびに全体を文字列にしない）。

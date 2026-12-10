@@ -17,6 +17,7 @@ import { richDocText } from "@/lib/slides/rich-text";
 import { probePptxImage } from "@/lib/slides/pptx/image-probe";
 import { parsePptx, safePptxHref } from "@/lib/slides/pptx/parse";
 import { importPptxFile, MAX_PPTX_FILE_BYTES, PptxImportError, type XmlParserLike } from "@/lib/slides/pptx-import";
+import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "@/lib/workspace-page-list";
 import { StorageLimitError } from "@/lib/usage-plans";
 import type { NotePageSummary } from "@/types/notes";
 
@@ -1231,5 +1232,69 @@ describe("Case 3: Security, hard limits, and upload cleanup", () => {
       },
     });
     expect(saved.page.id).toBe("page-committed");
+  });
+
+  it("detaches in-flight workspace page list reads when defaultCreatePage (POST /api/pages) settles (fulfilled or rejected)", async () => {
+    const deckBytes = await buildCustomPptx({
+      "_rels/.rels": ROOT_RELS,
+      "ppt/presentation.xml": `<?xml version="1.0" encoding="UTF-8"?>
+        <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+          <p:sldSz cx="12192000" cy="6858000"/>
+        </p:presentation>`,
+      "ppt/_rels/presentation.xml.rels": `<?xml version="1.0" encoding="UTF-8"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+        </Relationships>`,
+      "ppt/slides/slide1.xml": `<?xml version="1.0" encoding="UTF-8"?>
+        <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+          <p:cSld><p:spTree>
+            <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+          </p:spTree></p:cSld>
+        </p:sld>`,
+    });
+
+    try {
+      for (const outcome of ["ok", "reject"] as const) {
+        resetWorkspacePageListForTests();
+        const listResolvers: ((res: Response) => void)[] = [];
+        vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+          const method = (init?.method ?? "GET").toUpperCase();
+          if (url === "/api/pages" && method === "GET") {
+            return new Promise<Response>((resolve) => { listResolvers.push(resolve); });
+          }
+          if (url === "/api/pages" && method === "POST") {
+            if (outcome === "ok") {
+              return Promise.resolve(Response.json({ page: fakePageSummary("pptx-1", "Imported") }, { status: 201 }));
+            }
+            return Promise.reject(new TypeError("Network error"));
+          }
+          return Promise.reject(new Error(`unexpected ${method} ${url}`));
+        }));
+
+        const preCall = fetchWorkspacePageList();
+        expect(listResolvers).toHaveLength(1);
+
+        if (outcome === "ok") {
+          const imported = await importPptxFile(makeFileFromBytes(deckBytes, "deck.pptx"), { xmlParser });
+          expect(imported.page.id).toBe("pptx-1");
+        } else {
+          await expect(importPptxFile(makeFileFromBytes(deckBytes, "deck.pptx"), { xmlParser })).rejects.toThrow("Network error");
+        }
+
+        const postCall = fetchWorkspacePageList();
+        expect(listResolvers, `${outcome} PPTX create must detach coalescing`).toHaveLength(2);
+
+        const preRows = [fakePageSummary("old-1", "Old")];
+        const postRows = [fakePageSummary("old-1", "Old"), fakePageSummary("pptx-1", "Imported")];
+        listResolvers[0](Response.json({ pages: preRows }));
+        listResolvers[1](Response.json({ pages: postRows }));
+        await expect(preCall).resolves.toEqual({ status: "ok", pages: preRows });
+        await expect(postCall).resolves.toEqual({ status: "ok", pages: postRows });
+      }
+    } finally {
+      resetWorkspacePageListForTests();
+      vi.unstubAllGlobals();
+    }
   });
 });
