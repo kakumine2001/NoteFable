@@ -1,12 +1,24 @@
 import type React from "react";
-import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { cleanupClientUploads, uploadChatFile } from "@/lib/client-chat-upload";
 import { createUploadFile, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
-import { EagerUploads, hasPendingUploads } from "@/lib/eager-uploads";
+import { EagerUploads } from "@/lib/eager-uploads";
 import type { Translate } from "@/lib/i18n/translate";
 import type { StorageLimitError } from "@/lib/usage-plans";
 import { hasDraggedFiles, type ErrorText } from "@/lib/workspace-page/helpers";
 import type { UploadFile } from "@/types/chat";
+
+const noPendingUploads = () => false;
+
+// 添付の中に未完了・失敗・未着手のものがあるか。進み具合（%）ごとではなく、この真偽値が切り替わるときだけ呼び出し元を描き直す。
+export function useUploadsPending(uploads: EagerUploads, files: readonly Pick<UploadFile, "id">[]) {
+  const fileIds = useMemo(() => files.map(({ id }) => id), [files]);
+  return useSyncExternalStore(
+    uploads.subscribeStatus,
+    () => uploads.hasPending(fileIds),
+    noPendingUploads,
+  );
+}
 
 export function useChatAttachmentsState() {
   // 添付は選んだ（貼った・落とした・共有で受け取った）時点で裏で上げ始める（eager-uploads.ts）。送信は上がった凭证を渡すだけ。
@@ -18,11 +30,12 @@ export function useChatAttachmentsState() {
     cleanup: (tickets) => { void cleanupClientUploads(tickets); },
     onStorageLimit: (error) => storageLimitHandlerRef.current(error),
   }));
-  const uploadStates = useSyncExternalStore(uploads.subscribe, uploads.getSnapshot, EagerUploads.emptySnapshot);
   // 別のタブでログイン・ログアウトしたとき、上げ直すきっかけ（凭证は前の身元のもの）。
   const [uploadsEpoch, setUploadsEpoch] = useState(0);
   // 送信前に選択されている添付ファイル。画像の場合は previewUrl も持つ。
   const [files, setFiles] = useState<UploadFile[]>([]);
+  // 上げている途中・失敗した添付があるあいだは送れない（タイルで進み具合を見せ、失敗はタイルの再試行か × で直す）。
+  const uploadsPending = useUploadsPending(uploads, files);
   // アンマウント時のクリーンアップで最新の添付一覧を参照するための ref。
   const filesRef = useRef<UploadFile[]>([]);
   // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、送信時点のタスクだけ完了を待ってから添付一覧を確定する。
@@ -31,7 +44,7 @@ export function useChatAttachmentsState() {
   return {
     storageLimitHandlerRef,
     uploads,
-    uploadStates,
+    uploadsPending,
     uploadsEpoch,
     setUploadsEpoch,
     files,
@@ -72,7 +85,6 @@ export function useFileDragState() {
 
 export function useChatAttachments({
   uploads,
-  uploadStates,
   uploadsEpoch,
   storageLimitHandlerRef,
   files,
@@ -89,7 +101,6 @@ export function useChatAttachments({
   t,
 }: {
   uploads: EagerUploads;
-  uploadStates: ReturnType<EagerUploads["getSnapshot"]>;
   uploadsEpoch: number;
   storageLimitHandlerRef: RefObject<(error: StorageLimitError) => void>;
   files: UploadFile[];
@@ -106,8 +117,6 @@ export function useChatAttachments({
   t: Translate;
 }) {
   const uploadError = getUploadValidationError(files.map(({ file }) => file), uploadOptions, t);
-  // 上げている途中・失敗した添付があるあいだは送れない（タイルで進み具合を見せ、失敗はタイルの再試行か × で直す）。
-  const uploadsPending = hasPendingUploads(uploadStates, files.map(({ id }) => id));
 
   // パソコンで会話へファイルを落としたら、「＋」から選んだのと同じ添付の流れへ渡す。
   const fileDropHandlers = {
@@ -224,7 +233,6 @@ export function useChatAttachments({
 
   return {
     uploadError,
-    uploadsPending,
     fileDropHandlers,
     addUploadFiles,
     addUploadFilesRef,
