@@ -73,7 +73,9 @@ export type NativeMessage =
   // edit({ action: "menus" }) への返事：アプリの編集バーのメニューの中身（「＋」の一覧・種類の変更先・色の名前。表示中の言語）。
   | ({ type: "editMenus" } & EditMenus)
   // iOS App Store 5.1.2(i)：ページ内の AI 機能を使う前に、アプリ側で第三者 AI へのデータ送信同意シートを出してもらう。
-  | { type: "requestAiConsent" };
+  | { type: "requestAiConsent" }
+  // モバイルのブロック長押しドラッグ（start: 持ち上げ触覚 + 戻るスワイプ抑止、move: 挿入先変更の触覚、end: 終了）。古いアプリは無視する。
+  | { type: "blockDrag"; state: "start" | "move" | "end" };
 
 // appIcon はアプリの設定で選んだアイコン（絵文字 1 つか画像の data URL、既定のロゴは空文字）を返す。古いアプリにはない。
 // canOpenPage は openPage を処理できるアプリだけが持つ（古いアプリは持たない。そのときは送らずに元のリンクの動きにする）。

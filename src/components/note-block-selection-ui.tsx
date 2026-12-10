@@ -31,12 +31,26 @@ import {
   type SelectionRect,
 } from "@/lib/note-block-selection";
 import { blocksToMarkdown, type NoteBlock } from "@/lib/note-markdown";
+import { postToNative } from "@/lib/native-bridge";
+import {
+  TOUCH_DRAG_CANCEL_MOVE_PX,
+  TOUCH_DRAG_HOLD_MS,
+  TOUCH_DRAG_MOVED_THRESHOLD_PX,
+  canStartTouchBlockDragTarget,
+  cloneBlockForTouchPreview,
+  computeTouchDropTarget,
+  computeTouchScrollStep,
+  resolveTouchTargetElement,
+  type TouchDropCandidate,
+  type TouchDropResult,
+} from "@/lib/note-touch-drag";
 import type { PageSelection } from "@/lib/page-ai/types";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type NoteBlockEditorLike = BlockNoteEditor<any, any, any>;
 
 export const blockSelectionPluginKey = new PluginKey<Set<string>>("notes-block-selection");
+export const blockDraggingPluginKey = new PluginKey<Set<string>>("notes-block-dragging");
 
 export const blockSelectionExtension = createExtension(() => ({
   key: "notes-block-selection",
@@ -61,6 +75,34 @@ export const blockSelectionExtension = createExtension(() => ({
               decorations.push(
                 Decoration.node(found.posBeforeNode, found.posBeforeNode + found.node.nodeSize, {
                   "data-block-selected": "true",
+                }),
+              );
+            }
+          }
+          return decorations.length ? DecorationSet.create(state.doc, decorations) : null;
+        },
+      },
+    }),
+    new Plugin<Set<string>>({
+      key: blockDraggingPluginKey,
+      state: {
+        init: () => new Set<string>(),
+        apply(tr, prev) {
+          const next = tr.getMeta(blockDraggingPluginKey);
+          return next instanceof Set ? (next as Set<string>) : prev;
+        },
+      },
+      props: {
+        decorations(state) {
+          const ids = blockDraggingPluginKey.getState(state);
+          if (!ids?.size) return null;
+          const decorations: Decoration[] = [];
+          for (const id of ids) {
+            const found = getNodeById(id, state.doc);
+            if (found) {
+              decorations.push(
+                Decoration.node(found.posBeforeNode, found.posBeforeNode + found.node.nodeSize, {
+                  "data-block-dragging": "true",
                 }),
               );
             }
@@ -158,6 +200,19 @@ type MoveDragState = {
   drop: DropTarget | null;
 };
 
+type TouchDragState = {
+  active: boolean;
+  moving: boolean;
+  left: number;
+  top: number;
+  width: number;
+  count: number;
+  typoClasses: string;
+  colorScheme: string;
+  previewNode: HTMLElement | null;
+  drop: TouchDropResult | null;
+};
+
 type OverlayData = {
   editor: NoteBlockEditorLike;
   editable: boolean;
@@ -165,6 +220,7 @@ type OverlayData = {
   docVersion: number;
   marquee: SelectionRect | null;
   moveDrag: MoveDragState | null;
+  touchDrag: TouchDragState | null;
   workspaceRef?: RefObject<HTMLDivElement | null>;
   editorWrapRef: RefObject<HTMLDivElement | null>;
   onAskAi?: (selection: PageSelection) => void;
@@ -257,6 +313,7 @@ export function useNoteBlockSelection({
   workspaceRef,
   onAskAi,
   onSelectionChange,
+  onTouchDragStart,
 }: {
   editor: NoteBlockEditorLike;
   editable: boolean;
@@ -264,12 +321,14 @@ export function useNoteBlockSelection({
   workspaceRef?: RefObject<HTMLDivElement | null>;
   onAskAi?: (selection: PageSelection) => void;
   onSelectionChange?: (selection: PageSelection | null) => void;
+  onTouchDragStart?: () => void;
 }) {
   const t = useT();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [docVersion, setDocVersion] = useState(0);
   const [marquee, setMarquee] = useState<SelectionRect | null>(null);
   const [moveDrag, setMoveDrag] = useState<MoveDragState | null>(null);
+  const [touchDrag, setTouchDrag] = useState<TouchDragState | null>(null);
 
   const selectedIdsRef = useRef<string[]>([]);
   const anchorIdRef = useRef<string | null>(null);
@@ -278,12 +337,17 @@ export function useNoteBlockSelection({
   const isMarqueeActiveRef = useRef(false);
   const didMarqueeDragRef = useRef(false);
   const activeGestureCancelRef = useRef<(() => void) | null>(null);
+  const activeTouchCancelRef = useRef<(() => void) | null>(null);
 
   const onSelectionChangeRef = useRef(onSelectionChange);
   useEffect(() => { onSelectionChangeRef.current = onSelectionChange; }, [onSelectionChange]);
+  const onTouchDragStartRef = useRef(onTouchDragStart);
+  useEffect(() => { onTouchDragStartRef.current = onTouchDragStart; }, [onTouchDragStart]);
   useEffect(() => () => {
     activeGestureCancelRef.current?.();
     activeGestureCancelRef.current = null;
+    activeTouchCancelRef.current?.();
+    activeTouchCancelRef.current = null;
     onSelectionChangeRef.current?.(null);
   }, []);
 
@@ -318,6 +382,14 @@ export function useNoteBlockSelection({
     const current = blockSelectionPluginKey.getState(view.state);
     if (current && current.size === ids.length && ids.every((id) => current.has(id))) return;
     view.dispatch(view.state.tr.setMeta(blockSelectionPluginKey, new Set(ids)).setMeta("addToHistory", false));
+  }, [editor]);
+
+  const syncDraggingHighlights = useCallback((ids: readonly string[]) => {
+    const view = editor.prosemirrorView;
+    if (!view || view.isDestroyed) return;
+    const current = blockDraggingPluginKey.getState(view.state);
+    if (current && current.size === ids.length && ids.every((id) => current.has(id))) return;
+    view.dispatch(view.state.tr.setMeta(blockDraggingPluginKey, new Set(ids)).setMeta("addToHistory", false));
   }, [editor]);
 
   const commitSelection = useCallback((rawIds: readonly string[], anchor?: string | null, focus?: string | null) => {
@@ -567,7 +639,19 @@ export function useNoteBlockSelection({
     if (!workspaceEl || !editorWrapEl) return;
 
     const onPointerDown = (event: globalThis.PointerEvent) => {
-      if (event.button !== 0 || event.pointerType === "touch") return;
+      if (event.pointerType === "touch") {
+        // タッチでブロック選択中にバー・選択ブロックの外をタップしたら選択を解除する。
+        if (!selectedIdsRef.current.length) return;
+        const touchTarget = resolveTouchTargetElement(event.target);
+        if (!touchTarget) return;
+        if (touchTarget.closest(".notes-block-bar, .notes-media-toolbar, .notes-media-popover, .bn-menu-dropdown, .bn-popover-content, .bn-side-menu, .note-ai-fab, .note-ai-panel, .notes-math-popover, dialog, [role='menu'], [role='dialog']")) {
+          return;
+        }
+        if (touchTarget.closest('.bn-block-outer[data-block-selected="true"]')) return;
+        clearSelection();
+        return;
+      }
+      if (event.button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
 
@@ -748,6 +832,371 @@ export function useNoteBlockSelection({
     workspaceEl.addEventListener("pointerdown", onPointerDown);
     return () => workspaceEl.removeEventListener("pointerdown", onPointerDown);
   }, [clearSelection, commitSelection, editor, editorWrapRef, focusSelectionSurface, startSelectedBlocksDrag, syncDomHighlights, workspaceRef]);
+
+  // モバイル・タッチ向け：Notion 風のブロック長押しドラッグ並べ替え（280ms 静止で持ち上げ、未移動リリースでブロック選択）。
+  useEffect(() => {
+    const editorWrapEl = editorWrapRef.current;
+    if (!editorWrapEl || !editable) return;
+
+    let restoreEditableTimer: number | null = null;
+    let lockedDom: HTMLElement | null = null;
+    const getEditorDom = (): HTMLElement | null => {
+      try {
+        const view = editor.prosemirrorView;
+        return view && !view.isDestroyed ? view.dom : null;
+      } catch {
+        return null;
+      }
+    };
+    const lockContentEditable = () => {
+      if (restoreEditableTimer !== null) {
+        window.clearTimeout(restoreEditableTimer);
+        restoreEditableTimer = null;
+      }
+      const dom = getEditorDom();
+      if (dom && dom.getAttribute("contenteditable") === "true") {
+        dom.setAttribute("contenteditable", "false");
+        lockedDom = dom;
+      }
+    };
+    const unlockContentEditableSoon = () => {
+      if (!lockedDom) return;
+      if (restoreEditableTimer !== null) window.clearTimeout(restoreEditableTimer);
+      restoreEditableTimer = window.setTimeout(() => {
+        restoreEditableTimer = null;
+        const dom = lockedDom;
+        lockedDom = null;
+        if (dom && dom.isConnected && editor.isEditable) {
+          dom.setAttribute("contenteditable", "true");
+        }
+      }, 120);
+    };
+
+    const getScrollInfo = () => {
+      const ws = workspaceRef?.current;
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      if (ws && ws.scrollHeight > ws.clientHeight + 1) {
+        const rect = ws.getBoundingClientRect();
+        return {
+          scroller: ws,
+          bounds: { left: rect.left, top: rect.top, right: rect.right, bottom: Math.min(rect.bottom, vh) },
+        };
+      }
+      return {
+        scroller: null,
+        bounds: { left: 0, top: 0, right: window.innerWidth, bottom: vh },
+      };
+    };
+
+    const onTouchStart = (startEvent: globalThis.TouchEvent) => {
+      if (startEvent.touches.length !== 1) {
+        activeTouchCancelRef.current?.();
+        return;
+      }
+      // 前回のドラッグが iOS の中断などで残っていた場合は先に掃除する。
+      if (activeTouchCancelRef.current) {
+        activeTouchCancelRef.current();
+      }
+      if (document.body.classList.contains("notes-block-dragging")) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+
+      const hitBlock = canStartTouchBlockDragTarget(startEvent.target, editorWrapEl);
+      if (!hitBlock) return;
+      const hitId = hitBlock.getAttribute("data-id");
+      if (!hitId) return;
+
+      const doc = editor.document as unknown as SelectableBlock[];
+      const selectedOuter = hitBlock.closest<HTMLElement>('.bn-block-outer[data-block-selected="true"]');
+      const isWithinSelected = Boolean(selectedOuter);
+      const rawIds = isWithinSelected ? selectedIdsRef.current : [hitId];
+      const initialRoots = normalizeBlockSelection(doc, rawIds);
+      if (!initialRoots.length) return;
+
+      const rootIds = initialRoots.map((r) => r.id);
+      const excludedIds = collectSubtreeIds(doc, rootIds);
+      const touch = startEvent.touches[0];
+      const touchId = touch.identifier;
+      const startX = touch.clientX;
+      const startY = touch.clientY;
+      const hitOuter = selectedOuter ?? hitBlock.closest<HTMLElement>('.bn-block-outer[data-id]') ?? hitBlock;
+      const initialRect = blockContentRect(selectedOuter ?? hitBlock);
+      const maxGrabOffset = Math.min(90, Math.max(24, initialRect.height - 8));
+      const grabOffsetY = Math.max(8, Math.min(maxGrabOffset, startY - initialRect.top));
+
+      let dragActive = false;
+      let hasMoved = false;
+      let latestX = startX;
+      let latestY = startY;
+      let latestDrop: TouchDropResult | null = null;
+      let lastDropKey = "";
+      let previewNode: HTMLElement | null = null;
+      let typoClasses = "";
+      let colorScheme = "light";
+      let holdTimer: number | null = null;
+      let rafId = 0;
+      let disposed = false;
+
+      const ws = workspaceRef?.current ?? null;
+
+      const computeDropAt = (clientX: number, clientY: number): TouchDropResult | null => {
+        const liveDoc = editor.document as unknown as SelectableBlock[];
+        const containers = Array.from(
+          editorWrapEl.querySelectorAll<HTMLElement>('.bn-editor [data-node-type="blockContainer"][data-id]'),
+        );
+        const candidates: TouchDropCandidate[] = [];
+        for (const el of containers) {
+          const id = el.getAttribute("data-id");
+          if (!id) continue;
+          const rect = blockContentRect(el);
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          candidates.push({ id, left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width });
+        }
+        return computeTouchDropTarget(candidates, clientX, clientY, excludedIds, liveDoc, rootIds);
+      };
+
+      const renderDragState = () => {
+        const dx = Math.max(-14, Math.min(14, (latestX - startX) * 0.2));
+        const vh = window.visualViewport?.height ?? window.innerHeight;
+        const rawTop = latestY - grabOffsetY;
+        const clampedTop = Math.max(8, Math.min(vh - 44, rawTop));
+        setTouchDrag({
+          active: true,
+          moving: hasMoved,
+          left: Math.round(initialRect.left + dx),
+          top: Math.round(clampedTop),
+          width: Math.round(initialRect.width),
+          count: rootIds.length,
+          typoClasses,
+          colorScheme,
+          previewNode,
+          drop: latestDrop,
+        });
+      };
+
+      const updateDrop = (clientX: number, clientY: number) => {
+        const nextDrop = computeDropAt(clientX, clientY);
+        const nextKey = nextDrop ? `${nextDrop.targetId}:${nextDrop.placement}` : "";
+        if (nextKey && nextKey !== lastDropKey) {
+          lastDropKey = nextKey;
+          postToNative({ type: "blockDrag", state: "move" });
+        } else if (!nextKey) {
+          lastDropKey = "";
+        }
+        latestDrop = nextDrop;
+      };
+
+      const tickScroll = () => {
+        rafId = 0;
+        if (!dragActive || disposed) return;
+        const { scroller, bounds } = getScrollInfo();
+        const dy = computeTouchScrollStep(latestY, bounds);
+        if (dy !== 0) {
+          if (scroller) scroller.scrollTop += dy;
+          else window.scrollBy(0, dy);
+          updateDrop(latestX, latestY);
+          renderDragState();
+          rafId = window.requestAnimationFrame(tickScroll);
+        }
+      };
+
+      const preventEvent = (event: Event) => {
+        event.preventDefault();
+      };
+      const onSelectionChange = () => {
+        if (dragActive) window.getSelection()?.removeAllRanges();
+      };
+
+      const cleanup = () => {
+        if (disposed) return;
+        disposed = true;
+        if (activeTouchCancelRef.current === cleanup) activeTouchCancelRef.current = null;
+        if (holdTimer !== null) { window.clearTimeout(holdTimer); holdTimer = null; }
+        if (rafId) { window.cancelAnimationFrame(rafId); rafId = 0; }
+        window.removeEventListener("touchmove", onTouchMove);
+        window.removeEventListener("touchend", onTouchEnd, true);
+        window.removeEventListener("touchcancel", onTouchCancel, true);
+        window.removeEventListener("blur", onTouchCancel);
+        window.removeEventListener("pagehide", onTouchCancel);
+        ws?.removeEventListener("scroll", onPendingScroll);
+        window.removeEventListener("scroll", onPendingScroll);
+        window.removeEventListener("contextmenu", preventEvent, true);
+        document.removeEventListener("selectstart", preventEvent, true);
+        document.removeEventListener("selectionchange", onSelectionChange);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        if (dragActive) {
+          syncDraggingHighlights([]);
+          unlockContentEditableSoon();
+          document.body.classList.remove("notes-block-dragging");
+          document.body.classList.remove("notes-touch-block-dragging");
+          postToNative({ type: "blockDrag", state: "end" });
+          setTouchDrag(null);
+        }
+      };
+
+      const onPendingScroll = () => {
+        if (!dragActive) cleanup();
+      };
+
+      const onVisibilityChange = () => {
+        if (document.hidden) cleanup();
+      };
+
+      const activateDrag = () => {
+        holdTimer = null;
+        if (disposed || !editorWrapEl.isConnected) return;
+        dragActive = true;
+        ws?.removeEventListener("scroll", onPendingScroll);
+        window.removeEventListener("scroll", onPendingScroll);
+
+        // iOS Safari / WKWebView で長押しテキスト選択（青いハンドル・拡大鏡・書式ツールバー）を確実に止めるため、
+        // ドラッグ中だけ contenteditable を一時的に false にし、選択とフォーカスを解除する。
+        lockContentEditable();
+        window.getSelection()?.removeAllRanges();
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) {
+          active.blur();
+        }
+        getEditorDom()?.blur();
+        onTouchDragStartRef.current?.();
+
+        document.body.classList.add("notes-block-dragging");
+        document.body.classList.add("notes-touch-block-dragging");
+        window.addEventListener("contextmenu", preventEvent, true);
+        document.addEventListener("selectstart", preventEvent, true);
+        document.addEventListener("selectionchange", onSelectionChange);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+
+        syncDraggingHighlights(rootIds);
+        const wsClass = ws?.classList;
+        typoClasses = [
+          wsClass?.contains("is-small-text") ? "is-small-text" : "",
+          wsClass?.contains("notes-font-serif") ? "notes-font-serif" : "",
+          wsClass?.contains("notes-font-mono") ? "notes-font-mono" : "",
+        ].filter(Boolean).join(" ");
+        colorScheme = editorWrapEl.querySelector(".bn-container")?.getAttribute("data-color-scheme")
+          ?? (document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light");
+        previewNode = cloneBlockForTouchPreview(hitOuter);
+
+        if (!postToNative({ type: "blockDrag", state: "start" })) {
+          try { navigator.vibrate?.(12); } catch { /* 未対応端末は無視 */ }
+        }
+        renderDragState();
+      };
+
+      const findTrackedTouch = (list: TouchList): Touch | null => {
+        for (let i = 0; i < list.length; i++) {
+          if (list[i].identifier === touchId) return list[i];
+        }
+        return null;
+      };
+
+      const onTouchMove = (moveEvent: globalThis.TouchEvent) => {
+        if (moveEvent.touches.length === 0 || moveEvent.touches.length > 1) {
+          cleanup();
+          return;
+        }
+        const tracked = findTrackedTouch(moveEvent.touches);
+        if (!tracked) {
+          cleanup();
+          return;
+        }
+        latestX = tracked.clientX;
+        latestY = tracked.clientY;
+        if (!dragActive) {
+          if (Math.hypot(latestX - startX, latestY - startY) > TOUCH_DRAG_CANCEL_MOVE_PX) {
+            cleanup();
+          }
+          return;
+        }
+        moveEvent.preventDefault();
+        if (!hasMoved && Math.hypot(latestX - startX, latestY - startY) >= TOUCH_DRAG_MOVED_THRESHOLD_PX) {
+          hasMoved = true;
+        }
+        updateDrop(latestX, latestY);
+        renderDragState();
+        const { bounds } = getScrollInfo();
+        if (!rafId && computeTouchScrollStep(latestY, bounds) !== 0) {
+          rafId = window.requestAnimationFrame(tickScroll);
+        }
+      };
+
+      const onTouchCancel = () => {
+        cleanup();
+      };
+
+      const onTouchEnd = (endEvent: globalThis.TouchEvent) => {
+        const ended = findTrackedTouch(endEvent.changedTouches);
+        if (!ended && endEvent.touches.length > 0) return;
+        const wasActive = dragActive;
+        const moved = hasMoved;
+        const drop = latestDrop;
+        const wasQuickTapOnSelected = !wasActive && Math.hypot(latestX - startX, latestY - startY) <= TOUCH_DRAG_CANCEL_MOVE_PX && isWithinSelected;
+        if (wasActive) {
+          endEvent.preventDefault();
+          const suppressClick = (clickEvent: MouseEvent) => {
+            clickEvent.preventDefault();
+            clickEvent.stopPropagation();
+          };
+          window.addEventListener("click", suppressClick, { capture: true, once: true });
+          window.setTimeout(() => window.removeEventListener("click", suppressClick, true), 180);
+        }
+        cleanup();
+        if (!wasActive) {
+          if (wasQuickTapOnSelected) clearSelection();
+          return;
+        }
+
+        if (drop) {
+          const liveDoc = editor.document as unknown as SelectableBlock[];
+          const liveRoots = normalizeBlockSelection(liveDoc, rootIds);
+          if (liveRoots.length && editor.getBlock(drop.targetId)) {
+            const liveIds = liveRoots.map((r) => r.id);
+            const movedCopy = structuredClone(liveRoots);
+            editor.transact(() => {
+              removeBlocksSafely(editor, liveIds);
+              editor.insertBlocks(movedCopy as never[], drop.targetId, drop.placement);
+            });
+          }
+          clearSelection();
+          return;
+        }
+
+        if (!moved) {
+          // 長押しして動かさずに離したときはブロック選択に入り、変換・色・複製・削除・AI 操作へつなげる。
+          commitSelection(rootIds, rootIds[0], rootIds[rootIds.length - 1]);
+        }
+      };
+
+      activeTouchCancelRef.current?.();
+      activeTouchCancelRef.current = cleanup;
+      holdTimer = window.setTimeout(activateDrag, TOUCH_DRAG_HOLD_MS);
+      window.addEventListener("touchmove", onTouchMove, { passive: false });
+      window.addEventListener("touchend", onTouchEnd, { capture: true });
+      window.addEventListener("touchcancel", onTouchCancel, { capture: true });
+      window.addEventListener("blur", onTouchCancel);
+      window.addEventListener("pagehide", onTouchCancel);
+      ws?.addEventListener("scroll", onPendingScroll, { passive: true });
+      window.addEventListener("scroll", onPendingScroll, { passive: true });
+    };
+
+    editorWrapEl.addEventListener("touchstart", onTouchStart, { passive: true });
+    return () => {
+      editorWrapEl.removeEventListener("touchstart", onTouchStart);
+      activeTouchCancelRef.current?.();
+      if (restoreEditableTimer !== null) {
+        window.clearTimeout(restoreEditableTimer);
+        restoreEditableTimer = null;
+      }
+      if (lockedDom) {
+        const dom = lockedDom;
+        lockedDom = null;
+        if (dom.isConnected && editor.isEditable) {
+          dom.setAttribute("contenteditable", "true");
+        }
+      }
+    };
+  }, [clearSelection, commitSelection, editable, editor, editorWrapRef, syncDraggingHighlights, workspaceRef]);
 
   // キーボード操作（フォーカス所有者のみに限定 + Escape / Shift+↑↓ / 删除 / 复制 / 移动 / 缩进 / 转换 / Undo）。
   useEffect(() => {
@@ -1022,6 +1471,7 @@ export function useNoteBlockSelection({
     docVersion: typeof docVersion === "number" ? docVersion : 0,
     marquee,
     moveDrag,
+    touchDrag,
     workspaceRef,
     editorWrapRef,
     onAskAi,
@@ -1032,13 +1482,60 @@ export function useNoteBlockSelection({
   return {
     selectedIds: safeSelectedIds,
     selectedIdSet,
-    isDraggingBlocks: Boolean(moveDrag?.active),
+    isDraggingBlocks: Boolean(moveDrag?.active || touchDrag?.active),
     didMarqueeDragRef,
     clearSelection,
     selectBlocks: commitSelection,
     startSelectedBlocksDrag,
     overlayProps,
   };
+}
+
+function TouchDragPreviewCard({
+  touchDrag,
+}: {
+  touchDrag: TouchDragState;
+}) {
+  const { t } = useI18n();
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const host = bodyRef.current;
+    if (!host) return;
+    if (touchDrag.previewNode) {
+      host.replaceChildren(touchDrag.previewNode);
+    } else {
+      host.replaceChildren();
+    }
+  }, [touchDrag.previewNode]);
+
+  const vw = typeof window !== "undefined" ? window.innerWidth : touchDrag.width + 40;
+  const cardWidth = Math.min(Math.max(120, vw - 16), touchDrag.width + 20);
+  const maxLeft = Math.max(8, vw - cardWidth - 8);
+  const cardLeft = Math.min(maxLeft, Math.max(8, touchDrag.left - 10));
+
+  return (
+    <div
+      className={`notes-touch-drag-card notes-workspace ${touchDrag.typoClasses} ${touchDrag.moving ? "is-moving" : ""}`}
+      aria-hidden="true"
+      style={{
+        left: cardLeft,
+        top: touchDrag.top - 4,
+        width: cardWidth,
+      }}
+    >
+      <div className="notes-block-editor notes-touch-drag-card-inner">
+        <div className="bn-container bn-ariakit bn-root" data-color-scheme={touchDrag.colorScheme}>
+          <div ref={bodyRef} className="bn-editor" />
+        </div>
+      </div>
+      {touchDrag.count > 1 && (
+        <span className="notes-touch-drag-card-badge">
+          {t("{count} blocks", { count: touchDrag.count })}
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function NoteBlockSelectionOverlay({
@@ -1048,6 +1545,7 @@ export function NoteBlockSelectionOverlay({
   docVersion,
   marquee,
   moveDrag,
+  touchDrag,
   workspaceRef,
   editorWrapRef,
   onAskAi,
@@ -1059,6 +1557,7 @@ export function NoteBlockSelectionOverlay({
   const [openMenu, setOpenMenu] = useState<"turn" | "color" | null>(null);
   const [barPos, setBarPos] = useState<{ left: number; top: number } | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   const roots = useMemo(
     () => {
@@ -1069,7 +1568,7 @@ export function NoteBlockSelectionOverlay({
   );
 
   // ネイティブアプリの編集バーがブロックの操作を受け持つときは、web のバーを出さない。
-  const showBar = roots.length > 0 && !marquee && !moveDrag?.active && !nativeBar;
+  const showBar = roots.length > 0 && !marquee && !moveDrag?.active && !touchDrag?.active && !nativeBar;
   const activeMenu = showBar ? openMenu : null;
 
   useEffect(() => {
@@ -1135,21 +1634,41 @@ export function NoteBlockSelectionOverlay({
     setBarPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
   }, [editorWrapRef, roots, showBar, workspaceRef]);
 
+  const clampPopover = useCallback(() => {
+    const pop = popoverRef.current;
+    if (!pop) return;
+    pop.style.transform = "";
+    const rect = pop.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    let shift = 0;
+    if (rect.right > vw - 12) shift = vw - 12 - rect.right;
+    if (rect.left + shift < 12) shift = 12 - rect.left;
+    if (shift !== 0) pop.style.transform = `translateX(${Math.round(shift)}px)`;
+  }, []);
+
   useLayoutEffect(() => {
     repositionBar();
   }, [repositionBar, activeMenu, selectedIds]);
 
+  useLayoutEffect(() => {
+    if (!activeMenu) return;
+    clampPopover();
+  }, [activeMenu, barPos, clampPopover]);
+
   useEffect(() => {
     if (!showBar) return;
     const wsEl = workspaceRef?.current;
-    const onScrollOrResize = () => repositionBar();
+    const onScrollOrResize = () => {
+      repositionBar();
+      clampPopover();
+    };
     wsEl?.addEventListener("scroll", onScrollOrResize, { passive: true });
     window.addEventListener("resize", onScrollOrResize);
     return () => {
       wsEl?.removeEventListener("scroll", onScrollOrResize);
       window.removeEventListener("resize", onScrollOrResize);
     };
-  }, [repositionBar, showBar, workspaceRef]);
+  }, [clampPopover, repositionBar, showBar, workspaceRef]);
 
   if (typeof document === "undefined") return null;
 
@@ -1178,6 +1697,7 @@ export function NoteBlockSelectionOverlay({
         <div
           ref={barRef}
           className="notes-block-bar"
+          data-single={roots.length === 1 ? "true" : undefined}
           role="toolbar"
           aria-label={t("Block selection actions")}
           style={barPos ? { left: barPos.left, top: barPos.top } : { left: -9999, top: -9999, opacity: 0, pointerEvents: "none" }}
@@ -1213,7 +1733,7 @@ export function NoteBlockSelectionOverlay({
                     <ChevronDown size={13} aria-hidden="true" />
                   </button>
                   {activeMenu === "turn" && (
-                    <div className="notes-block-bar-popover" role="menu">
+                    <div ref={popoverRef} className="notes-block-bar-popover" role="menu">
                       {NOTE_TEXT_BLOCKS.map((target) => {
                         const checked = Boolean(roots[0]) && blockMatchesTarget(roots[0], target);
                         return (
@@ -1251,7 +1771,7 @@ export function NoteBlockSelectionOverlay({
                     <Palette size={14} aria-hidden="true" />
                   </button>
                   {activeMenu === "color" && (
-                    <div className="notes-block-bar-popover is-colors" role="menu">
+                    <div ref={popoverRef} className="notes-block-bar-popover is-colors" role="menu">
                       {hasTextColor && (
                         <>
                           <div className="notes-block-bar-label">{t("Text color")}</div>
@@ -1390,6 +1910,21 @@ export function NoteBlockSelectionOverlay({
             {moveDrag.count === 1 ? t("1 block") : t("{count} blocks", { count: moveDrag.count })}
           </span>
         </div>
+      )}
+      {touchDrag?.active && touchDrag.drop && (
+        <div
+          className="notes-drop-indicator is-horizontal is-touch"
+          aria-hidden="true"
+          style={{
+            left: touchDrag.drop.line.left,
+            top: touchDrag.drop.line.top,
+            width: touchDrag.drop.line.width,
+          }}
+        />
+      )}
+
+      {touchDrag?.active && (
+        <TouchDragPreviewCard touchDrag={touchDrag} />
       )}
     </>,
     document.body,
