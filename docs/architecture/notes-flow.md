@@ -276,6 +276,8 @@ AI 的修改默认仍然只是“编辑案”：面板里显示同样的提案�
 
 `NoteSaveQueue` 在停止输入一秒后保存。同一页面最多一个保存请求进行中，输入期间的新版本等前一个完成后再提交。只有最后一次修改获得服务端确认后才显示 Saved。
 
+**编辑期渲染隔离。** `useNotePages` 不再在每次编辑或保存状态迁移时用计数器触发整个 `/app` 或 `/note-embed` 重画，而是把活动队列收窄为 `NoteQueueHandle`（仅暴露 `pageId`、`kind`、`edit`、`flush`、`readCurrent`、`subscribe`，类型上禁止渲染期直接读可变字段）。`NoteSaveQueue` 在 `changed` 回调完成摘要更新、本地草稿写入与 `backupError` 清理后再通知订阅者，并提供字段级不变的冻结快照 `NoteQueueSnapshot`。各绘制实时队列状态的最小子组件（顶栏状态徽章 / 标题 / 图标、分屏标题、编辑页头 / 正文编辑器 / 浮动目录 / 失败与冲突横幅 / 放映桥接 / 画布编辑器与占位、页面 AI 助手以及 `/note-embed` 的原生消息桥接子组件 `NoteEmbedNativeSync`）通过 `src/lib/use-note-queue.ts` 的 `useNoteQueueSelector` / `useNoteQueueSnapshot`（`useSyncExternalStore`）各自按需订阅；摘要未变或 `backupError` 未变时跳过无操作 `setState`，事件处理器则通过 `readCurrent()` 现读最新快照。
+
 失败草稿在内存中保留，并以 `notefable:page-draft:v1:<pageId>` 临时缓存到 localStorage。保存成功后移除缓存，切换到聊天或隐藏标签页时尝试立即保存，仍有未保存内容时关闭页面会触发浏览器提示。localStorage 不可用或容量不足时显示备份不可用提示，正文仍留在当前标签页。
 
 重新打开页面先从服务端验证归属，再检查本机草稿：基准版本一致时恢复并继续保存，版本不一致时保留草稿并显示冲突。冲突停止自动提交，可以保存为新页面或在确认丢弃草稿后载入最新版本。副本创建成功才释放原页面的冲突草稿。把页面移入 Trash 有确认对话框；存在未解决草稿时先处理草稿再移入（见上文“Trash”）。
