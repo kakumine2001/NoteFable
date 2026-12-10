@@ -133,19 +133,6 @@ export function findDescendant(root: Element | Document | null | undefined, name
   return null;
 }
 
-export function findDescendants(root: Element | Document | null | undefined, name: string): Element[] {
-  if (!root) return [];
-  const out: Element[] = [];
-  const stack: Element[] = childElements(root).reverse();
-  while (stack.length) {
-    const el = stack.pop()!;
-    if (localName(el) === name) out.push(el);
-    const kids = childElements(el);
-    for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
-  }
-  return out;
-}
-
 export function attr(el: Element | null | undefined, name: string): string | null {
   if (!el) return null;
   const direct = el.getAttribute(name);

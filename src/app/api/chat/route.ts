@@ -53,8 +53,9 @@ import { UpstreamError } from "@/lib/upstream-fetch";
 import {
   buildDeepSeekResponsesRequest,
   deepSeekWebSearchTool,
-  parseDeepSeekResponsesDelta,
+  parseDeepSeekResponsesDeltaFromEvent,
   requestDeepSeekResponses,
+  type DeepSeekResponsesEvent,
 } from "@/lib/deepseek-responses";
 import { openaiShortKey, requestOpenAIResponses } from "@/lib/openai-responses";
 import {
@@ -279,8 +280,7 @@ type ResponsesStreamEvent = {
   response?: { error?: { message?: string } };
 };
 
-function getWebCitation(line: string) {
-  const event = JSON.parse(line) as ResponsesStreamEvent;
+function getWebCitation(event: ResponsesStreamEvent) {
   if (event.type !== "response.output_text.annotation.added") return null;
   const annotation = event.annotation;
   if (annotation?.type !== "url_citation" || !annotation.url) return null;
@@ -303,11 +303,9 @@ function formatWebCitations(citations: Map<string, string>) {
   return `\n\nSources:\n${links.join("\n")}`;
 }
 
-function parseResponsesDelta(line: string) {
+function parseResponsesDelta(data: ResponsesStreamEvent) {
   // OpenAI Responses API は SSE で複数種類のイベントを返す。
   // クライアントへ流す必要があるのは本文差分だけなので、output_text.delta 以外は無視する。
-  const data = JSON.parse(line) as ResponsesStreamEvent;
-
   if (data.type === "error" || data.type === "response.failed") {
     throw new Error(data.error?.message ?? data.response?.error?.message ?? msg("OpenAI stream returned an error."));
   }
@@ -570,15 +568,18 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
   // 署名付き Cookie から匿名ユーザーを取得または作成し、以降の DB 操作の所有者にする。
   const user = uploadUser ?? await getOrCreateUser();
 
-  // ノート用の送信なら、自分のノートかを確かめる（他人のノートや存在しないノートは使わせない）。
-  const note = noteId
-    ? await prisma.notePage.findFirst({ where: { id: noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
-    : null;
+  // ノート用の送信なら自分のノートかを確かめ、添付するノートも自分の生きたノートだけを残す（独立な読み取りなので並行実行）。
+  const [note, ownedPageIds] = await Promise.all([
+    noteId
+      ? prisma.notePage.findFirst({ where: { id: noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
+      : Promise.resolve(null),
+    pageIds.length ? liveOwnedNoteIds(user.id, pageIds) : Promise.resolve<string[]>([]),
+  ]);
   if (noteId && !note) {
     return NextResponse.json({ error: msg("Page not found.") }, { status: 404 });
   }
   // 添付するノートは自分の生きたノートだけを残す。ほかの ID は記録も文脈にも使わない。
-  pageIds = await liveOwnedNoteIds(user.id, pageIds);
+  pageIds = ownedPageIds;
 
   // 1 日の送信回数を数える。上限なら会話を作る前に断る。このあとの検証で断るとき、何も返せずに失敗したときは戻す。
   const usage = await consumeUsage(user, "chat", clientNetworkKey(request));
@@ -778,55 +779,54 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     });
   }
 
-  // この会話で添付されたノートを読み直す（プロジェクト文脈に全文が入ったページだけ重複読み込みから外し、途中切り詰めやタイトルのみのページは添付側の上限で読めるよう残す）。失敗してもチャットは止めない。
-  let attachedNotes: AttachedContextNote[] = [];
-  try {
-    const completeProjectPageIds = projectContext?.notes
-      .filter((item) => !item.truncated)
-      .map((item) => item.id);
-    attachedNotes = await loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds);
-  } catch (error) {
-    logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
-  }
-
   // 新規作成、または空の "New chat" に最初の発言が来たときだけ AI タイトルを作る。
   const isFirstMessage = !rerun && (!sessionId || (session.title === "New chat" && !session.titleManual));
   const placeholderTitle = makeTitle(message);
+  const completeProjectPageIds = projectContext?.notes
+    .filter((item) => !item.truncated)
+    .map((item) => item.id);
 
-  if (!rerun && session.title === "New chat" && !session.titleManual) {
-    await prisma.session.updateMany({
-      where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
-      data: { title: placeholderTitle },
-    });
-  }
-
-  // 全モデルとも会話の（表示中の枝の）全メッセージを読む。圧縮に対応するモデルはプロバイダーが要約するまで履歴を保持する。
-  // 今回の発言（と、再生成で置き換えられる発言）は履歴から外す。
-  const history = await prisma.message.findMany({
-    where: {
-      sessionId: session.id,
-      active: true,
-      id: { notIn: [userMessage.id, ...replacedIds] },
-    },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      role: true,
-      content: true,
-      // 回答を作ったモデル。DeepSeek の回答だけ、行頭の <tool_result> も壊れた記法として履歴から外す。
-      model: true,
-      providerContext: true,
-      attachments: {
-        select: {
-          filename: true,
-          mimeType: true,
-          size: true,
-          extractedText: true,
-          imageStoragePath: true,
+  // この会話で添付されたノート読み込み・仮タイトルの保存・会話履歴の取得は互いに独立なので並行して行う。
+  // 添付ノートの読み込みに失敗してもチャットは止めない。
+  const [attachedNotes, , history] = await Promise.all([
+    loadAttachedNotesContext(user.id, session.id, userMessage.id, completeProjectPageIds, replacedIds).catch((error: unknown): AttachedContextNote[] => {
+      logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
+      return [];
+    }),
+    !rerun && session.title === "New chat" && !session.titleManual
+      ? prisma.session.updateMany({
+          where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
+          data: { title: placeholderTitle },
+        })
+      : Promise.resolve(null),
+    // 全モデルとも会話の（表示中の枝の）全メッセージを読む。圧縮に対応するモデルはプロバイダーが要約するまで履歴を保持する。
+    // 今回の発言（と、再生成で置き換えられる発言）は履歴から外す。
+    prisma.message.findMany({
+      where: {
+        sessionId: session.id,
+        active: true,
+        id: { notIn: [userMessage.id, ...replacedIds] },
+      },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        role: true,
+        content: true,
+        // 回答を作ったモデル。DeepSeek の回答だけ、行頭の <tool_result> も壊れた記法として履歴から外す。
+        model: true,
+        providerContext: true,
+        attachments: {
+          select: {
+            filename: true,
+            mimeType: true,
+            size: true,
+            extractedText: true,
+            imageStoragePath: true,
+          },
         },
       },
-    },
-  });
+    }),
+  ]);
 
   const restored = modelOption.supportsCompaction
     ? restoreCompaction(history, modelOption.provider, upstreamModel)
@@ -879,41 +879,43 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
     ...imageParts,
   ];
 
-  // 過去の添付も上限内で復元し、PDF や画像について続けて質問できるようにする。
-  const historyInput = await buildHistoryInput(
-    historyRows,
-    modelOption.supportsImageInput,
-    optimizeInlineImages ? MAX_CLAUDE_IMAGE_BYTES : undefined,
-    modelOption.supportsCompaction ? Infinity : undefined,
-    // 編集・再生成では今回の発言の画像を保存済みの添付から読み直すので、履歴には半分を残す。
-    optimizeInlineImages
-      ? (rerun ? inlineImageTotalBytes / 2 : Math.max(0, inlineImageTotalBytes - attachments.reduce((sum, item) => sum + (item.imageInputBytes ?? 0), 0)))
-      : undefined,
-    optimizeInlineImages,
-    false,
-    hygiene,
-  );
-  // 編集・再生成では、今回の発言を保存済みの添付から組み立て直す。送信時と同じく、履歴用の枚数・合計の上限はかけない。
-  let rerunContent: unknown = null;
-  if (rerun) {
-    const prompt = await prisma.message.findFirst({
-      where: { id: userMessage.id, sessionId: session.id },
-      select: { id: true, role: true, content: true, attachments: attachmentSelect },
-    });
-    if (prompt) {
-      const promptImages = prompt.attachments.filter((item) => item.imageStoragePath).length;
-      const [rebuilt] = await buildHistoryInput(
-        [prompt],
-        modelOption.supportsImageInput,
-        optimizeInlineImages ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((inlineImageTotalBytes / 2) / Math.max(1, promptImages))) : MAX_UPLOAD_FILE_BYTES,
-        Infinity,
-        optimizeInlineImages ? inlineImageTotalBytes / 2 : Infinity,
-        optimizeInlineImages,
-        true,
-      );
-      rerunContent = rebuilt?.content ?? prompt.content;
-    }
-  }
+  // 過去の添付の復元と、編集・再生成時の今回の発言の復元は独立なので並行して行う。
+  const [historyInput, rerunContent] = await Promise.all([
+    buildHistoryInput(
+      historyRows,
+      modelOption.supportsImageInput,
+      optimizeInlineImages ? MAX_CLAUDE_IMAGE_BYTES : undefined,
+      modelOption.supportsCompaction ? Infinity : undefined,
+      // 編集・再生成では今回の発言の画像を保存済みの添付から読み直すので、履歴には半分を残す。
+      optimizeInlineImages
+        ? (rerun ? inlineImageTotalBytes / 2 : Math.max(0, inlineImageTotalBytes - attachments.reduce((sum, item) => sum + (item.imageInputBytes ?? 0), 0)))
+        : undefined,
+      optimizeInlineImages,
+      false,
+      hygiene,
+    ),
+    // 編集・再生成では、今回の発言を保存済みの添付から組み立て直す。送信時と同じく、履歴用の枚数・合計の上限はかけない。
+    rerun
+      ? (async (): Promise<unknown> => {
+          const prompt = await prisma.message.findFirst({
+            where: { id: userMessage.id, sessionId: session.id },
+            select: { id: true, role: true, content: true, attachments: attachmentSelect },
+          });
+          if (!prompt) return null;
+          const promptImages = prompt.attachments.filter((item) => item.imageStoragePath).length;
+          const [rebuilt] = await buildHistoryInput(
+            [prompt],
+            modelOption.supportsImageInput,
+            optimizeInlineImages ? Math.min(MAX_CLAUDE_IMAGE_BYTES, Math.floor((inlineImageTotalBytes / 2) / Math.max(1, promptImages))) : MAX_UPLOAD_FILE_BYTES,
+            Infinity,
+            optimizeInlineImages ? inlineImageTotalBytes / 2 : Infinity,
+            optimizeInlineImages,
+            true,
+          );
+          return rebuilt?.content ?? prompt.content;
+        })()
+      : Promise.resolve<unknown>(null),
+  ]);
   const currentTurn = {
     role: "user",
     content: withNotes(rerun ? rerunContent ?? message : currentUserContent, { before: previousReply }),
@@ -1312,27 +1314,28 @@ async function handleChat(request: Request, usageRef: { ticket?: UsageTicket }) 
 
         const forwardData = (data: string[]) => {
           for (const payload of data) {
+            const event = JSON.parse(payload) as ResponsesStreamEvent & DeepSeekResponsesEvent & Parameters<typeof parseActivityEvent>[0] & { ids?: unknown };
             // ラウンドを送り直した：失敗した試行の推論・検索を保存する途中経過から外す（画面へは流さない）。
-            const kept = discardActivitySteps(activitySteps, JSON.parse(payload));
+            const kept = discardActivitySteps(activitySteps, event);
             if (kept) {
               activitySteps = kept;
               continue;
             }
             // 推論要約や検索の動きは、本文とは別の途中経過イベントとして流す。
-            const activity = parseActivityEvent(JSON.parse(payload));
+            const activity = parseActivityEvent(event);
             if (activity) {
               activitySteps = applyActivityEvent(activitySteps, activity);
               const sent = emit(encodeActivityStreamEvent(activity));
               if (sent && (activity.type === "proposal" || activity.type === "create_proposal")) delivered = true;
             }
-            const citation = getWebCitation(payload);
+            const citation = getWebCitation(event);
             if (citation) webCitations.set(citation.url, citation.title);
             // プロバイダー別の形式から、画面に出す本文差分だけを取り出す。
             const delta =
               modelOption.provider === "deepseek"
-                ? parseDeepSeekResponsesDelta(payload)
-                : parseResponsesDelta(payload);
-            if (JSON.parse(payload).type === "response.completed") completed = true;
+                ? parseDeepSeekResponsesDeltaFromEvent(event)
+                : parseResponsesDelta(event);
+            if (event.type === "response.completed") completed = true;
             forwardText(imageGuard.push(guard ? guard.push(delta) : delta));
           }
         };

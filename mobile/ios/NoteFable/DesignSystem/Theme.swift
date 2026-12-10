@@ -57,7 +57,6 @@ enum Sm {
     static let panelRing = Color(light: 0x0F0F172A, dark: 0x14FFFFFF)      // --notion-shadow 的 0 0 0 1px
     static let menuShadow = Color(argb: 0x22000000)      // .chat-actions-menu 0 8px 32px #0002
     static let sheetShadow = Color(argb: 0x330F0F0F)     // .model-sheet 0 -8px 24px rgba(15,15,15,.2)
-    static let primaryShadow = Color(argb: 0x1F0F172A)   // .sidebar-primary-action
     static let errorText = Color(light: 0xFF933B34, dark: 0xFFFCA5A5)       // --nf-error-text：.notion-error / .answer-menu-error 的字
     static let errorBackground = Color(light: 0xA6FFE2DD, dark: 0x29EF4444) // --nf-error-bg rgba(255,226,221,.65) / rgba(239,68,68,.16)
     static let focusRing = Color(argb: 0x292563EB)       // 设置里聚焦时外侧 3px 光圈

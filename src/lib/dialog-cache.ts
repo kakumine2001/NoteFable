@@ -473,11 +473,6 @@ export function mutateCachedTrash(updater: (current: NoteTrashItem[] | null) => 
   trashItems = updater(trashItems);
 }
 
-export function invalidateCachedTrash() {
-  trashMutationSeq += 1;
-  trashItems = null;
-}
-
 // ---- History revisions & revision details ----
 
 export function getCachedNoteRevisions(noteId: string): NoteRevisionSummary[] | null {

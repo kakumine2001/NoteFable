@@ -1,4 +1,4 @@
-import { Schema, type DOMOutputSpec, type Mark, type Node as PMNode } from "@tiptap/pm/model";
+import { Schema, type DOMOutputSpec, type Mark } from "@tiptap/pm/model";
 import { isColorRef } from "@/lib/slides/model";
 import { safeHref } from "@/lib/slides/rich-text";
 
@@ -76,5 +76,3 @@ export const slideSchema = new Schema({
     },
   },
 });
-
-export type SlideNode = PMNode;

@@ -119,7 +119,7 @@
 - **额度**：大纲和整套各扣 1 条聊天额度（整套补写缺页的第二次请求不另扣），任何失败（502 上游 / 超时 / 大纲被截断 / 补写后整套读出的页仍不到六成，503 保存等，父页面或项目不存在的 404）都退还（整套读不出时记一行 `deck_parse.failed` 日志：模型、回复长度、`@@@SLIDE` 数、大纲页数，以及是被截断、缺 `@@@END` 还是页数不够，不记回复文字）；满额返回 429 `usage_limit`。
 - **整套回复的读取与补救**（`parseDeckReply`）：标记行不分大小写，允许多余空格和冒号（`@@@slide: 标题`）。各块按标题相似度和正文覆盖大纲要点的程度（要点按三字片段比对）、保持顺序与大纲对应：标题相近，或标题被改写 / 翻译但正文几乎原样覆盖要点，都算确定的对应；确定的对应之间数目相同时按位置配对，数目不同时只在保持顺序的前提下配对有足够相似度的块（毫无线索的块不配，不会把标题和别页的正文错位配对），没配上的大纲页算缺页，交给下面的补写；大纲里没有的块（模型自己加的封面、结尾页等）丢弃；页标题总用大纲里的。被输出上限截断或缺 `@@@END` 时保留完整的页，丢掉最后一块（可能写了一半）。缺页时（包括一页都没读出），若函数剩余时间还够（min(240 秒, 300 秒 − 已用 − 30 秒) ≥ 45 秒），用同样的指令只为缺的页再请求一次；补写后读出的页（含补上的）仍不到大纲的 60% 时失败并退额度，否则仍缺的页用大纲要点做正文、备注留空，响应带 `partial: true`。发生补救（缺页、多余块、截断）时记一行 `deck_parse.salvaged`，失败时记 `deck_parse.failed`（两者都只记回复长度、`@@@SLIDE` 数、块数、大纲页数、缺页、多余块、补上的页、仍是草稿的页和原因代码，不记文字）。逐页配图由客户端调用 `POST /api/pages/images` 按张扣图片额度。
 - **重试不重复扣费**：整套用由（用户、用途、`clientRequestId`）决定的页面 ID（同画成图）。大纲不建页，用 `UsageCounter` 里的标记行（`src/lib/usage-requests.ts`，见 [database.md](database.md#usagecounter)）：同一 ID 且来源、选项、模型都相同的请求，成功后可免费重跑 3 次（响应丢失时用），仍在生成时返回 409 `request_in_progress`（超过 300 秒视为原请求已中断，可免费接着做）。
-- **组装**（`src/lib/slides/ai-build.ts`）：封面（只有标题）+ 大纲每页单独走 `noteToDeckResult`（和笔记放映同一套排版，放不下时续页“(2)”，续页可能让总页数超过 30，但不超过 `MAX_SLIDES`）；若该页带 `imagePrompt`，首张采用左文右图 `imageText` 版式并放一个带 `pendingImagePrompt` 的空图片占位（续页不重复放图）；不加 `section`；图片、分割线、目录丢弃，正文一级标题降为三级；演讲备注放在该页的第一张。建页走 `createCanvasPage`（`ai: true`，所以有 Report AI content）。位置：`parentId`，否则来源是单篇笔记时作为它的子页面，否则 `groupId` 项目，否则最上层。
+- **组装**（`src/lib/slides/ai-build.ts`，客户端共用的配图占位读取与回填辅助函数抽离在 `src/lib/slides/ai-images.ts` 并由 `ai-build.ts` 再导出，避免把 `note-to-deck.ts` 打进客户端首屏包）：封面（只有标题）+ 大纲每页单独走 `noteToDeckResult`（和笔记放映同一套排版，放不下时续页“(2)”，续页可能让总页数超过 30，但不超过 `MAX_SLIDES`）；若该页带 `imagePrompt`，首张采用左文右图 `imageText` 版式并放一个带 `pendingImagePrompt` 的空图片占位（续页不重复放图）；不加 `section`；图片、分割线、目录丢弃，正文一级标题降为三级；演讲备注放在该页的第一张。建页走 `createCanvasPage`（`ai: true`，所以有 Report AI content）。位置：`parentId`，否则来源是单篇笔记时作为它的子页面，否则 `groupId` 项目，否则最上层。
 
 ## 与其他功能的接口
 
@@ -138,7 +138,7 @@
 
 ## PPTX 导入
 
-在浏览器端用 `JSZip` + `DOMParser` 解析 PowerPoint（`.pptx`），不依赖服务端转换、不新增第三方包（`src/lib/slides/pptx/{types,zip-reader,colors,image-probe,theme-master,parse}.ts`、`src/lib/slides/pptx-import.ts`、`src/lib/pptx-import-jobs.ts`、`src/components/pptx-import-dialog.tsx`）。
+在浏览器端用 `JSZip` + `DOMParser` 解析 PowerPoint（`.pptx`），不依赖服务端转换、不新增第三方包（`src/lib/slides/pptx/{types,zip-reader,colors,image-probe,theme-master,parse}.ts`、`src/lib/slides/pptx-import.ts`、`src/lib/pptx-import-jobs.ts`、`src/components/pptx-import-dialog.tsx`）。解析器与 `JSZip` 在 `pptx-import-jobs.ts` 中按需动态加载（打开导入弹窗时后台预热，不打入 `/app` 与 `/note-embed` 首屏包）。
 
 - **解析与映射**：解析 `slideMaster`、`slideLayout` 占位符继承（含默认文字样式、标题/正文/页脚字体与位置）、`theme1.xml` 主题色（含 `tint` / `shade` / `lumMod` / `lumOff` / `alpha` 与 `clrMap` 映射）与字体、嵌套组变换（`p:grpSp` 与旋转/翻转），并将原始幻灯片画幅等比适配到 1920 × 1080 居中画布。支持可编辑富文本（字号/颜色/加粗/斜体/下划线/删除线/项目符号与编号列表、仅保留 `http` / `https` / `mailto` 链接）、15 种常见形状及别名映射、线条/箭头连接符、按包内路径去重的图片与 `srcRect` 裁剪、基础表格（最多 50 × 20）、演讲备注、隐藏页与章节（`p14:sectionLst`）。
 - **明确兼容边界与逐页报告**：图表（`c:chart`）、SmartArt（`dgm:*`）、视频/音频、动画（`p:timing`）、不支持的转场（`fade` / `push` / `cover` / `uncover` 之外）、EMF/WMF/SVG 图片、外部链接图片、超限图片（单张超 32 MiB 或超像素上限时仅跳过该图而不中止整份导入）、嵌入式 OLE 对象以及单页超出 1,000 元素上限时被省略的额外元素（优先保留幻灯片正文元素而非母版/版式装饰，并裁剪被省略元素引用的图片）均不静默忽略，导入后在完成界面**按页列出**；若文件内含静态预览图（如 `<mc:Fallback><p:pic>`、视频封面或 OLE 预览图），自动按原框位置放入静态图片并注明“已放置静态预览图”。

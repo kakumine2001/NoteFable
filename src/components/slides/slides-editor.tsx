@@ -33,13 +33,13 @@ import { openPptxImport } from "@/lib/pptx-import-jobs";
 import { takeCanvasReveal } from "@/lib/search-reveal";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { hasWhiteboardFrameProvider, refreshWhiteboardFrame, renderWhiteboardFramePicker, subscribeWhiteboardFrameProvider, type WhiteboardFrame, type WhiteboardPickerPage } from "@/lib/slides/whiteboard-embed";
-import { applyGeneratedSlideImage, clearPendingSlideImages, pendingSlideImageTasks } from "@/lib/slides/ai-build";
+import { applyGeneratedSlideImage, clearPendingSlideImages, pendingSlideImageTasks } from "@/lib/slides/ai-images";
 import { createImageElement, createLineElement, createShapeElement, createTableElement, createTextElement, createWhiteboardElement } from "@/lib/slides/factory";
 import { clipboardSource, editorKeyScope, inSlideList } from "@/lib/slides/editor-keys";
 import { expandGroups } from "@/lib/slides/geometry";
 import { uploadSlideImage, SLIDE_IMAGE_TYPES, type SlideImage } from "@/lib/slides/images";
 import { applyLayout, createSlide, LAYOUTS } from "@/lib/slides/layouts";
-import { normalizeDeck, SHAPE_KINDS, slideRows, SLIDE_HEIGHT, SLIDE_WIDTH, type Deck, type ImageElement, type LayoutId, type ShapeKind, type Slide, type SlideElement, type WhiteboardElement } from "@/lib/slides/model";
+import { normalizeDeck, SHAPE_KINDS, slideRows, type Deck, type ImageElement, type LayoutId, type ShapeKind, type Slide, type SlideElement, type WhiteboardElement } from "@/lib/slides/model";
 import {
   addElements, cloneElements, clipboardPayload, CLIPBOARD_MIME, deleteElements, deleteSlides, duplicateSlides, groupElements, insertSlides, joinRowAt, moveSlides,
   moveSlidesToRow, parseClipboard, renameRow, reorderElements, replaceSlide, setHidden, setTransition, startRowAt, ungroupElements, updateElements, updateSlide,
@@ -1473,5 +1473,3 @@ function WhiteboardFrameButton({ disabled, pages, onInsert }: { disabled: boolea
     })}
   </>;
 }
-
-export const SLIDE_SIZE = { width: SLIDE_WIDTH, height: SLIDE_HEIGHT };

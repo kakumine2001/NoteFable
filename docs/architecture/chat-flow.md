@@ -621,7 +621,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
   - 回答里有公式时，不成对的 `$` 转义成普通字符，所以 “$5 和 $10” 不会被当成公式；回答里没有公式时原文不动。
   - 不动的内容：代码块（围栏按 CommonMark 判断，没写完的围栏一直算代码；空行后缩进 4 格的代码块也算，列表里更深的缩进是列表项的内容、不算）和行内代码、链接地址 `](…)`、`<https://…>` 和裸网址。紧跟在英文字母、数字或 `[` 后面的 `\[`、`\(`（`arr\[i\]`、`f\(x\)`、`[\[1\]](…)`）以及 `\[ \]`、`\[x\]`（转义写法的任务方框）是 Markdown 的转义，不是公式。
   - ```` ```math ```` 代码块是独立公式（由 rehype-katex 画）。回答还在生成、公式没写完时保持原样显示。
-- **加载**：`remark-math`、`rehype-katex` 和 KaTeX 的样式、字体只在某条回答里真的有公式时才动态加载（`hasMath`；只有金额的 `$` 不算）。加载完成前公式按原文显示，加载完所有回答一起重新渲染；加载失败 5 秒后可以再试。重新渲染改变了回答的高度，所以这时派发 `notefable:answer-resized`，聊天页和页面 AI 面板在跟随最新内容时保持在底部。没有公式的对话不加载这些文件。
+- **加载**：`remark-math`、`rehype-katex` 和 KaTeX 的样式、字体只在某条回答里真的有公式时才动态加载（`hasMath`；只有金额的 `$` 不算）。加载完成前公式按原文显示，加载完所有回答一起重新渲染；加载失败 5 秒后可以再试。重新渲染改变了回答的高度，所以这时派发 `notefable:answer-resized`，聊天页和页面 AI 面板在跟随最新内容时保持在底部。没有公式的对话不加载这些文件。代码块语法高亮（`src/lib/code-highlight.ts`、`highlight.js` + 17 种语言）采用相同策略：只在首次出现代码块时按需加载，加载完成前先按纯文本安全转义渲染并复用 `useMemo` 避免重复高亮，加载失败 5 秒后可重试。
 - **出错的公式**不抛异常（`throwOnError: false`），按原文显示，回答其余部分照常。很长的独立公式在公式内部横向滚动（`.markdown-body .katex-display`）。
 - **笔记与导出**：保存的聊天记录仍是 Markdown 原文，Copy 和 Download conversation 得到的是带 `$` 的 LaTeX 源码；Save to page / Create page 先经 `prepareMath` 规范化，再由 `markdownToBlocks` 转成笔记里的 `mathBlock`（块级公式）与 `mathInline`（行内公式）节点，在笔记编辑器与编辑历史预览（`<AssistantMarkdown math="dollars">`）中均以 KaTeX 渲染。回答里写成 `\$` 的金额符号，存进笔记（`src/lib/note-markdown.ts`）和导出成纯文字（`src/lib/answer-export.ts`）时还原成普通 `$`。
 - **Android / iOS 原生 App**：Android 的 `data/MathMarkdown.kt` 与 iOS 的 `Core/Chat/MathMarkdown.swift` 是 `prepareMath` 的移植（同样的输入认出同样的公式，测试用例一一对应；改规则时三端一起改），排版分别见 [android-native.md](android-native.md#回答体验) 与 [ios-native.md](ios-native.md#ios-上换了做法的地方)。

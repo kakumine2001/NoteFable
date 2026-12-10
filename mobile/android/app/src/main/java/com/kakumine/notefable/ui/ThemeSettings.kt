@@ -38,8 +38,6 @@ internal val ThemeOptions = listOf(
     ThemeOption(ThemePreference.Dark, R.string.theme_dark, Lucide.Moon),
 )
 
-internal fun themeOption(value: ThemePreference): ThemeOption = ThemeOptions.first { it.value == value }
-
 /**
  * 设置 → 通用 的"外观"一行（网页 ThemeSettings，settings-dialog.css 的 .settings-theme-*，手机宽度）：
  *  - 行（.settings-row.settings-theme-row）：最小高 56、内边距 10×16，标题 16/500；标题和选择器之间至少隔 16，

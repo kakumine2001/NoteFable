@@ -49,11 +49,6 @@ export const STEP_LIMIT_MESSAGE = msg("The AI needed more steps than one answer 
 // 最後のツール結果に付ける注記（あとから消さない：送り直す履歴がそのまま残るようにする）。
 const WRAP_UP_NOTE = "This was your last tool step for this answer. Do not call tools again; answer now with what you found, say which proposals were made or applied, and what is still left.";
 
-// ツール引数の JSON 文字列を読む。壊れた JSON は空オブジェクトにし、ツール側の入力検証でエラーを返す。
-export function parseToolArguments(raw: unknown): unknown {
-  return readToolArguments(raw).input;
-}
-
 // ツール引数の JSON 文字列を読み、読めなかった理由も返す。input は常にオブジェクト（壊れていれば {}）にして、
 // Claude の tool_use をそのまま送り返せるようにする。
 export function readToolArguments(raw: unknown): { input: unknown; error?: string } {

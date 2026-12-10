@@ -1,7 +1,6 @@
 "use client";
 
 import { createReactInlineContentSpec } from "@blocknote/react";
-import { CalendarDays } from "lucide-react";
 import { createContext, useContext, useRef } from "react";
 import { useI18n } from "@/components/i18n-provider";
 import { NoteIcon } from "@/components/note-icon";
@@ -68,5 +67,3 @@ export const createMentionSpec = createReactInlineContentSpec(
     },
   },
 );
-
-export const MentionDateIcon = () => <CalendarDays size={18} />;

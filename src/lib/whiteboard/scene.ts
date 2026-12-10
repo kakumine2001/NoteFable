@@ -122,9 +122,6 @@ function compactElement(element: WhiteboardElement): WhiteboardElement {
   return next;
 }
 
-// まだアップロードしていない（data: の）ファイルか。
-export const isEmbeddedDataUrl = (value: unknown) => typeof value === "string" && /^\s*data:/i.test(value);
-
 // 保存してよいファイルの URL（自分のサービスの note-files）。持ち主はサーバーが確かめる。
 export function isStoredFileUrl(value: unknown): value is string {
   const parsed = parseNoteFileUrl(value);

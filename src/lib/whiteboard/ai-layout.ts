@@ -500,11 +500,6 @@ export function elementUnit(elements: readonly WhiteboardElement[], el: Whiteboa
   return { key: `${scope ?? ""}|${outer ? `g:${outer}` : `e:${el.id}`}`, scope, ids: [...memberIds, ...labels] };
 }
 
-export function boxOfIds(elements: readonly WhiteboardElement[], ids: Iterable<string>): Box | null {
-  const wanted = new Set(ids);
-  return unionBoxes(elements.filter((el) => el.isDeleted !== true && wanted.has(el.id)).map(elementBounds));
-}
-
 // X の走査中に有効な箱を Y の始端順で管理する静的な完全二分木。
 // 各節は有効な葉の最大 Y 終端（maxY1）と、全員が同じ union-find かたまりならその代表（空 -1、混在 -2）を持つ。
 function createActiveYTree(
@@ -1188,7 +1183,7 @@ export class LayoutSession {
     return (this.index().texts.get(containerId) ?? []).filter((el) => el.isDeleted !== true && el.containerId === containerId);
   }
 
-  // ID の並びの今ある要素を囲む箱（boxOfIds と同じ。白板全体をなめない）。
+  // ID の並びの今ある要素を囲む箱（白板全体をなめずに索引から引く）。
   boxOf(ids: Iterable<string>): Box | null {
     const boxes: Box[] = [];
     for (const id of new Set(ids)) {

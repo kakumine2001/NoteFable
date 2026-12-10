@@ -107,7 +107,6 @@ export type WhiteboardElement = ElementBase & {
   sourceVersion?: number;
 };
 export type SlideElement = TextElement | ShapeElement | LineElement | ImageElement | TableElement | WhiteboardElement;
-export type ElementType = SlideElement["type"];
 
 export type Slide = {
   id: string;
@@ -281,10 +280,6 @@ export function normalizeDeck(value: unknown): Deck {
 }
 
 // ---- 一覧 ----
-
-export function visibleSlides(deck: Deck) {
-  return deck.slides.filter((slide) => !slide.hidden);
-}
 
 // 総覧の行（章）。section を持つ枚から新しい行が始まる。
 export type SlideRow = { title: string; slides: Slide[]; start: number };

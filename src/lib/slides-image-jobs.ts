@@ -1,6 +1,6 @@
 import { msg } from "@/lib/i18n/translate";
 import { dispatchPageUpdated, postToNative } from "@/lib/native-bridge";
-import { applyGeneratedSlideImage, pendingSlideImageTasks, type PendingSlideImageTask } from "@/lib/slides/ai-build";
+import { applyGeneratedSlideImage, pendingSlideImageTasks, type PendingSlideImageTask } from "@/lib/slides/ai-images";
 import { normalizeDeck, type Deck } from "@/lib/slides/model";
 import { storageLimitErrorFrom, usageLimitErrorFrom, type UsageTier } from "@/lib/usage-plans";
 import type { NotePage } from "@/types/notes";
