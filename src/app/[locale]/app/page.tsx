@@ -31,7 +31,6 @@ import { ProjectHub } from "@/components/project-hub";
 import { ProjectsOverview } from "@/components/projects-overview";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
 import { TopbarPageTitle } from "@/components/topbar-page-title";
-import { ChatMessage } from "@/components/chat-message";
 import { ComposerFileCard, UploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote, splitQuotedMessage } from "@/lib/chat-quote";
@@ -39,14 +38,9 @@ import { remainingComposerText, withoutSent } from "@/lib/composer-after-send";
 import { dispatchBacklinksStale } from "@/lib/note-backlinks";
 import { serviceWorkerUrl } from "@/lib/hosts";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
-import { TurnBusyContext, type TurnActions } from "@/components/turn-actions";
+import type { TurnActions } from "@/components/turn-actions";
 import { AccountAppIconSync, AccountLocaleSync } from "@/components/account-button";
 import { preloadEmojiPicker } from "@/components/emoji-picker";
-import { CreatePageDialog } from "@/components/create-page-dialog";
-import { DrawDiagramHost } from "@/components/draw-diagram-dialog";
-import { SlidesWizardHost } from "@/components/slides-wizard";
-import { AiGenerateHost } from "@/components/ai-generate-panel";
-import { PptxImportHost } from "@/components/pptx-import-dialog";
 import { drawAnswerDiagram, drawNoteDiagram } from "@/lib/draw-diagram-jobs";
 import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
 import { openAiGenerate } from "@/lib/ai-generate-jobs";
@@ -57,18 +51,13 @@ import { AttachMenu, AttachSheet } from "@/components/attach-sheet";
 import { ChatRecentNotes } from "@/components/chat-recent-notes";
 import { AttachPageDialog } from "@/components/attach-page-dialog";
 import { ModelSelect } from "@/components/model-controls";
-import { NoteHistoryDialog } from "@/components/note-history-dialog";
-import { NoteShareDialog } from "@/components/note-share-dialog";
-import { ConfirmDialog, ImportTargetDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
 import { NotePageMenu } from "@/components/note-page-menu";
 import { PageFindBar } from "@/components/page-find-bar";
-import { ancestorsOf, descendantIdsOf } from "@/lib/note-tree";
-import { pageSettingsOf, TRASH_RETENTION_DAYS } from "@/types/notes";
+import { ancestorsOf } from "@/lib/note-tree";
+import { pageSettingsOf } from "@/types/notes";
 import { NotesSidebar } from "@/components/notes-sidebar";
-import { SearchDialog, useSearchShortcut } from "@/components/search-dialog";
+import { useSearchShortcut } from "@/components/search-dialog";
 import type { WorkspaceView } from "@/components/workspace-nav";
-import { NOTE_CHAT_SAVED_EVENT } from "@/components/page-assistant";
-import { PAGES_TRASHED_EVENT } from "@/lib/proposal-sync";
 import { dispatchProjectsChanged, invalidateCachedProjectDetail, PROJECTS_CHANGED_EVENT, type ProjectsChangedDetail } from "@/lib/dialog-cache";
 import { NotesWorkspace } from "@/components/notes-workspace";
 import { SplitNotePane } from "@/components/split-note-pane";
@@ -102,7 +91,7 @@ import {
 } from "@/lib/persistent-cache";
 import { applyActivityEvent } from "@/lib/chat-activity";
 import { appendLiveReply, createChatStreamStore, liveReplyHasOutput, liveReplyOf, withLiveReply } from "@/lib/chat-stream-store";
-import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
+import type { ChatStreamContextValue } from "@/components/chat-stream-context";
 import { ComposerDraft, ComposerTextarea } from "@/components/composer-input";
 import { createComposerTextStore } from "@/lib/composer-text-store";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
@@ -114,20 +103,16 @@ import { ChatProjectSync, detachSessionsFromProject, SessionOrganizationSync, so
 import { SessionIconSync } from "@/lib/session-icon-sync";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { reconcileFetchedMessages } from "@/lib/chat-message-sync";
-import { canReconcileTurnLocally, parseChatStreamDone, patchSessionsWithDone, reconcileTurnIds, SessionDonePatches, type ChatStreamDone } from "@/lib/chat-turn-done";
-import { createSessionOutcomeStore, deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/characters";
+import { canReconcileTurnLocally, patchSessionsWithDone, reconcileTurnIds, SessionDonePatches, type ChatStreamDone } from "@/lib/chat-turn-done";
+import { deriveTurnCharacterState, type CharacterTurnOutcome } from "@/lib/characters";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
-import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
 import { runTransition } from "@/lib/view-transition";
 import { useModels } from "@/components/models-provider";
-import { cancelCanvasReveal, revealChatMessage, revealNoteBlock } from "@/lib/search-reveal";
-import { cancelWhiteboardReveal, requestWhiteboardReveal } from "@/lib/whiteboard/reveal";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { getSubmissionValidationError } from "@/lib/submission-validation";
-import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker, useBackToClose } from "@/lib/use-back-to-close";
+import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom, type UsageKind } from "@/lib/usage-plans";
-import { readModelPreference, resolveModelPreference, saveModelPreference } from "@/lib/model-preference";
 import { keepRejectedDraft, savePendingDraft, takePendingDraft, useKeepDraftOnLeave } from "@/lib/pending-draft";
 import { consumeWebShare, mergeDraftWithShare, pruneExpiredWebShares, saveShareDraft, takeShareDraft } from "@/lib/share-target";
 import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ChatProjectSummary, type ImageGenerationResult, type Message, type Session, type UploadFile } from "@/types/chat";
@@ -136,43 +121,28 @@ import { localizeSystemText, msg, type Translate } from "@/lib/i18n/translate";
 import { failureText } from "@/lib/failure-text";
 import { NoteIcon, PageTopbarIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
-import { creatablePageKinds, isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
+import { isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
 import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
 import { resolveImportTargetDecision, type NewPageRequest } from "@/lib/workspace-sections";
+import {
+  getMessagesKey,
+  hasDraggedFiles,
+  NEW_SESSION_MESSAGES_KEY,
+  readErrorMessage,
+  readJsonObject,
+  stripAttachmentPreviewUrls,
+  type ErrorText,
+} from "@/lib/workspace-page/helpers";
+import { useWorkspaceSidebar } from "@/lib/workspace-page/use-workspace-sidebar";
+import { useModelSelection } from "@/lib/workspace-page/use-model-selection";
+import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcomes";
+import { useRevealQueue } from "@/lib/workspace-page/use-reveal-queue";
+import { useWorkspaceEvents } from "@/lib/workspace-page/use-workspace-events";
+import { WorkspaceMessageList } from "@/components/workspace-page/workspace-message-list";
+import { WorkspaceDialogs } from "@/components/workspace-page/workspace-dialogs";
 
 const INPUT_RESTORE_GUARD_MS = 5000;
-const NEW_SESSION_MESSAGES_KEY = "__new_session__";
-// 検索結果などから開いたあと、その場所まで動かすための予約。開き終わる前に別の操作をされたら捨てる。
-const REVEAL_TTL_MS = 10000;
-// 会話・メッセージへのリンク（?chat= / &message=）の ID の形。DB の ID は英数字だけ。
-const LINK_ID = /^[\w-]{1,64}$/;
-type ErrorText = string | ((t: Translate) => string);
-type RevealTarget =
-  | { kind: "chat"; sessionId: string; messageId: string }
-  | { kind: "note"; noteId: string; blockId: string };
-type RevealRequest = RevealTarget & { expires: number };
-
-function getMessagesKey(sessionId: string | null) {
-  return sessionId ?? NEW_SESSION_MESSAGES_KEY;
-}
-
-
-function stripAttachmentPreviewUrls(message: Message): Message {
-  // previewUrl は送信直後の楽観表示だけで使うローカル URL。
-  // サーバーから再取得した履歴には API 経由の dataUrl が入るため、古い previewUrl を残さない。
-  if (!message.attachments?.some((attachment) => attachment.previewUrl)) {
-    return message;
-  }
-
-  return {
-    ...message,
-    attachments: message.attachments.map(({ previewUrl: _previewUrl, ...attachment }) => {
-      void _previewUrl;
-      return attachment;
-    }),
-  };
-}
 
 async function saveSessionIcon(sessionId: string, icon: string | null) {
   try {
@@ -191,22 +161,6 @@ async function saveSessionIcon(sessionId: string, icon: string | null) {
 
 // 会話アイコンの保存と一覧の再取得を突き合わせる。画面の状態を持たないので、ページ全体で 1 つを使う。
 const iconSync = new SessionIconSync(saveSessionIcon);
-
-async function readJsonObject(response: Response) {
-  // API 側が落ちた時に空 body や HTML が返っても、画面全体を unhandled rejection で壊さない。
-  const text = await response.text();
-  if (!text) return {};
-
-  try {
-    return JSON.parse(text) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-function readErrorMessage(data: Record<string, unknown>, fallback: string) {
-  return typeof data.error === "string" && data.error ? data.error : fallback;
-}
 
 // 会話の発言を端末に残す（persistent-cache.ts）。手元だけの仮の発言・生成中のものが混じっていれば残さない。
 function persistSessionMessages(sessionId: string, messages: readonly Message[], token: CacheToken) {
@@ -320,10 +274,6 @@ export default function Home() {
   const [movingNoteId, setMovingNoteId] = useState<string | null>(null);
   const [trashingNoteId, setTrashingNoteId] = useState<string | null>(null);
   useSearchShortcut(() => setSearchOpen(true));
-  // 検索結果から開いたブロック・メッセージまで動かす予約と、待っている動かす処理の中止用。
-  const revealRef = useRef<RevealRequest | null>(null);
-  const revealAbortRef = useRef<AbortController | null>(null);
-  const [revealTick, setRevealTick] = useState(0);
   // 戻る操作で画面が変わるかを見分けて、変わるときだけ動きをつけるために、いまの表示を覚えておく。
   const shownRef = useRef({ view: workspaceView, list: notesList });
   useEffect(() => {
@@ -492,21 +442,6 @@ export default function Home() {
     }
     const created = await notes.importMarkdown(fileList, groupId ?? null);
     if (created.length) openNote(created[0].id);
-  }
-
-  // 動かす予約を取り消す。別の会話・ノートを開いたときに、前の予約が後から効かないようにする。
-  function cancelReveal() {
-    revealRef.current = null;
-    revealAbortRef.current?.abort();
-    revealAbortRef.current = null;
-    // ホワイトボード・スライドがまだ受け取っていない予約（エディターの読み込み待ち）も消す。
-    cancelWhiteboardReveal();
-    cancelCanvasReveal();
-  }
-
-  function queueReveal(target: RevealTarget) {
-    revealRef.current = { ...target, expires: Date.now() + REVEAL_TTL_MS };
-    setRevealTick((value) => value + 1);
   }
 
   useEffect(() => {
@@ -971,10 +906,6 @@ export default function Home() {
   // 送信を押してから送り出すまで（古い凭证の上げ直し・選区画像の撮影）。入力欄はロックせず、二重送信だけを止める。
   const [sendPreparing, setSendPreparing] = useState(false);
   const sendPreparingRef = useRef(false);
-  // 現在選択中のモデル ID。API へそのまま渡し、サーバー側で再検証する。
-  const [model, setModel] = useState(defaultModel);
-  // 推論強度の UI 選択値。モデルごとに選べる値が違うため、changeModel で補正する。
-  const [reasoning, setReasoning] = useState<string>(() => getModelOption(defaultModel).defaultReasoning);
   // 通常チャットではなく画像生成 API へ送るかどうかを表す。
   const [imageGenerationMode, setImageGenerationMode] = useState(false);
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
@@ -987,50 +918,18 @@ export default function Home() {
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
   // 会話ごとのストリーム開始時刻。複数会話を並行生成できるよう、会話キー別に持つ。
   const [streamingSessions, setStreamingSessions] = useState<Record<string, number>>({});
-  // モバイル表示でサイドバーのオーバーレイを開いているかどうか。
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  // モバイルのドロワーを開いている間は履歴を 1 件積み、端末の「戻る」でアプリを閉じずにドロワーだけ閉じる。
-  // ドロワーの上にアイコン選択などが重なっているときは、先にそちらが閉じる（共通のフックが一番上だけを閉じる）。
-  useBackToClose(sidebarOpen, () => setSidebarOpen(false));
-  // ドロワーは、開始端（LTR は左、RTL は右）へ指で引いて閉じられる。
-  const { attach: attachDrawer, bind: drawerBind } = useSwipeDismiss<HTMLDivElement>({ axis: "x", direction: dir === "rtl" ? 1 : -1, onDismiss: () => setSidebarOpen(false) });
-  useEffect(() => {
-    if (!sidebarOpen) return;
-    // 画面を広げてデスクトップ表示になったら、見えなくなったドロワーの履歴が残らないよう閉じる。
-    const desktop = window.matchMedia("(min-width: 1024px)");
-    function onResize() {
-      if (desktop.matches) setSidebarOpen(false);
-    }
-    desktop.addEventListener("change", onResize);
-    return () => desktop.removeEventListener("change", onResize);
-  }, [sidebarOpen]);
-  // ドロワーを開いている間は、フォーカスをドロワーへ移す。後ろの画面は描画で inert にする（Tab で隠れたボタンへ行かない。
-  // 描画で外すので、閉じる同じ更新の中で入力欄などへ移すフォーカスも効く）。閉じたらメニューのボタンへ戻す。
-  // 戻す先は document.activeElement ではなくボタンそのもの（iOS はボタンをタップしてもフォーカスしないので、
-  // 開く前の入力欄が「開いた要素」に見え、閉じたときにキーボードが出てしまう）。ほかの場所へ移ったフォーカスは奪わない。
-  const drawerRootRef = useRef<HTMLDivElement>(null);
-  const menuToggleRef = useRef<HTMLButtonElement>(null);
-  const pageBackRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const drawer = drawerRootRef.current;
-    if (!sidebarOpen || !drawer || getComputedStyle(drawer).display === "none") return;
-    drawer.querySelector<HTMLElement>('.motion-sidebar-panel :is(button, a[href], input, textarea, [tabindex]):not([disabled], [tabindex="-1"])')
-      ?.focus({ preventScroll: true });
-    return () => {
-      const focused = document.activeElement;
-      if (focused && focused !== document.body && !drawer.contains(focused)) return;
-      // スマホ幅でページを開いている間はメニューのボタンが隠れている（.phone-page-hidden）ので、見えている「<」へ戻す。
-      // 閉じた時点のボタンを見る（「<」は引き出しからページを選んだあとに現れる）。
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      const toggle = menuToggleRef.current;
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      const target = toggle?.isConnected && toggle.offsetParent ? toggle : pageBackRef.current;
-      target?.focus({ preventScroll: true });
-    };
-  }, [sidebarOpen]);
-  // デスクトップ表示でサイドバー自体を表示するかどうか。
-  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const {
+    sidebarOpen,
+    setSidebarOpen,
+    sidebarVisible,
+    setSidebarVisible,
+    closeSidebar,
+    attachDrawer,
+    drawerBind,
+    drawerRootRef,
+    menuToggleRef,
+    pageBackRef,
+  } = useWorkspaceSidebar(dir);
   // 最下部にいる時は手動スクロールボタンを隠す。
   const [isAtChatBottom, setIsAtChatBottom] = useState(true);
   // 会話本文のスクロール領域。手動で最下部へ移動するボタンだけで使う。
@@ -1092,15 +991,7 @@ export default function Home() {
   const stopRequestedRef = useRef<Set<string>>(new Set());
   // AI キャラクターの入力フォーカス・完了・エラーの一時状態（会話ごとに独立したタイマーで管理）。
   const docHidden = useDocumentHidden();
-  const [characterOutcomes, setCharacterOutcomes] = useState<Record<string, CharacterTurnOutcome>>({});
-  const outcomeStoreRef = useRef<ReturnType<typeof createSessionOutcomeStore> | null>(null);
-  function flashCharacterOutcome(sessionKey: string, kind: CharacterTurnOutcome | null) {
-    if (!outcomeStoreRef.current) {
-      outcomeStoreRef.current = createSessionOutcomeStore({ onChange: setCharacterOutcomes });
-    }
-    outcomeStoreRef.current.flash(sessionKey, kind);
-  }
-  useEffect(() => () => outcomeStoreRef.current?.dispose(), []);
+  const { characterOutcomes, flashCharacterOutcome, migrateCharacterOutcome } = useCharacterOutcomes();
   // 送ったが断られた発言の書き直し（上限・通信の失敗など）。その発言の編集欄に戻して、書いた文を失わない。
   const [rejectedEdit, setRejectedEdit] = useState<{ messageId: string; text: string } | null>(null);
   // 「新しいチャットで分岐」の作成中（二重に作らない）。
@@ -1131,7 +1022,12 @@ export default function Home() {
   const isActiveSessionBusy = isActiveSessionStreaming || sendPreparing;
   // 表示中の会話の返答を止められるか（チャットの返答中だけ）。
   const activeStopState = isActiveSessionStreaming ? stopStates[activeSessionKey] ?? null : null;
-  const selectedModel = getModelOption(model);
+  const { model, reasoning, selectedModel, changeModel, changeReasoning } = useModelSelection({
+    defaultModel,
+    getModelOption,
+    modelOptions,
+    clearSendError: () => setSendError(""),
+  });
   // 送信可能条件。空文字と現在会話のストリーミング中は送信ボタンを無効にする。
   const uploadOptions = {
     supportsImages: imageGenerationMode || selectedModel.supportsImageInput,
@@ -1240,7 +1136,7 @@ export default function Home() {
       stopRequestedRef.current.delete(fromKey);
       stopRequestedRef.current.add(toSessionId);
     }
-    outcomeStoreRef.current?.migrate(fromKey, toSessionId);
+    migrateCharacterOutcome(fromKey, toSessionId);
 
     if (getMessagesKey(activeSessionIdRef.current) === fromKey) {
       activeSessionIdRef.current = toSessionId;
@@ -1493,10 +1389,6 @@ export default function Home() {
     }
   }
 
-  function hasDraggedFiles(event: React.DragEvent) {
-    return Array.from(event.dataTransfer.types).includes("Files");
-  }
-
   // パソコンで会話へファイルを落としたら、「＋」から選んだのと同じ添付の流れへ渡す。
   const fileDropHandlers = {
     onDragEnter: (event: React.DragEvent) => {
@@ -1561,33 +1453,6 @@ export default function Home() {
     addUploadFiles(Array.from(event.target.files ?? []));
     event.target.value = "";
   }
-
-  function changeModel(nextModel: string) {
-    // Keep attachments when switching models; show a recoverable error instead of silently deleting them.
-    const option = getModelOption(nextModel);
-    const nextReasoning = option.reasoningEfforts.includes(reasoning as never) ? reasoning : option.defaultReasoning;
-    setModel(option.id);
-    setSendError("");
-    setReasoning(nextReasoning);
-    saveModelPreference({ model: option.id, reasoning: nextReasoning });
-  }
-
-  function changeReasoning(nextReasoning: string) {
-    setReasoning(nextReasoning);
-    saveModelPreference({ model, reasoning: nextReasoning });
-  }
-
-  // 前回選んだモデルと推論強度から始める。ページは静的に配信されるので、表示後にこのブラウザの保存値を読む。
-  // いまサーバーが出していないモデル・強度は使わず、標準のままにする。
-  const modelOptionsRef = useRef(modelOptions);
-  useEffect(() => {
-    const restored = resolveModelPreference(readModelPreference(), modelOptionsRef.current);
-    if (!restored) return;
-    queueMicrotask(() => {
-      setModel(restored.model);
-      setReasoning(restored.reasoning);
-    });
-  }, []);
 
   async function loadSessions() {
     // cache: no-store にして、直前に作成・更新されたセッション一覧を常に取りに行く。
@@ -2962,56 +2827,14 @@ export default function Home() {
     };
   }, []);
 
-  useEffect(() => {
-    function toggleSidebarShortcut(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "b") {
-        return;
-      }
-
-      // 編集中の Ctrl+B は区画編集器の太字ショートカットに渡す。
-      if (event.target instanceof HTMLElement && event.target.closest('[contenteditable="true"], input, textarea')) return;
-      // 検索などのモーダルを開いている間は切り替えない（後ろでドロワーが開き、フォーカスがモーダルの外へ移ってしまう）。
-      if (document.querySelector('dialog:modal, [role="dialog"][aria-modal="true"]')) return;
-
-      event.preventDefault();
-      if (window.matchMedia("(min-width: 1024px)").matches) {
-        setSidebarVisible((current) => !current);
-      } else {
-        setSidebarOpen((current) => !current);
-      }
-    }
-
-    window.addEventListener("keydown", toggleSidebarShortcut);
-    return () => window.removeEventListener("keydown", toggleSidebarShortcut);
-  }, []);
-
-  // 検索結果から開いた会話・ノートが画面に出そろったら、一致した場所まで動かして目立たせる（予約は 1 回だけ使う）。
-  useEffect(() => {
-    const request = revealRef.current;
-    if (!request) return;
-    if (Date.now() > request.expires) {
-      revealRef.current = null;
-      return;
-    }
-    if (request.kind === "chat") {
-      if (workspaceView !== "chat" || activeSessionId !== request.sessionId) return;
-    } else if ((!splitActive && (workspaceView !== "pages" || notesList)) || notes.loading || !notes.active || notes.activeId !== request.noteId) return;
-    revealRef.current = null;
-    revealAbortRef.current?.abort();
-    const controller = new AbortController();
-    revealAbortRef.current = controller;
-    if (request.kind === "note") {
-      // ホワイトボードは一致した要素まで動かす（エディターは動的に読み込むので、用意できた時に受け取る）。
-      if (pageKindOf(notes.active?.page) === "whiteboard") requestWhiteboardReveal(request.noteId, request.blockId);
-      else void revealNoteBlock(request.blockId, { signal: controller.signal });
-      return;
-    }
-    void revealChatMessage(request.messageId, { signal: controller.signal }).then((found) => {
-      // 一致したメッセージが見つからなければ（削除済みなど）、会話をいつもどおり最下部から見せる。
-      const scroller = chatScrollRef.current;
-      if (!found && !controller.signal.aborted && scroller) scroller.scrollTop = scroller.scrollHeight;
-    });
-  }, [revealTick, workspaceView, splitActive, activeSessionId, notesList, notes.loading, notes.active, notes.activeId]);
+  const { cancelReveal, queueReveal } = useRevealQueue({
+    workspaceView,
+    splitActive,
+    activeSessionId,
+    notesList,
+    notes,
+    chatScrollRef,
+  });
 
   // プロジェクトの参照ノートのチップなどが投げる "notefable:open-note" / "notefable:open-chat" を、検索結果と同じ開き方に流す。
   // ノートの AI パネルで会話が増えた・進んだとき。一覧を読み直し、その会話をここでも開いていたら（読み込み済みなら）発言も読み直す。
@@ -3036,87 +2859,17 @@ export default function Home() {
     applyFetchedMessages(sessionId, fetched);
   }
 
-  const linkOpenersRef = useRef({ note: openNoteFromLink, chat: openChatFromLink, projects: refreshChatProjects, sessions: (id?: string, done?: ChatStreamDone) => void refreshAfterNoteChat(id, done), notesList: syncNotesList });
-  useEffect(() => {
-    linkOpenersRef.current = { note: openNoteFromLink, chat: openChatFromLink, projects: refreshChatProjects, sessions: (id?: string, done?: ChatStreamDone) => void refreshAfterNoteChat(id, done), notesList: syncNotesList };
+  useWorkspaceEvents({
+    openNoteFromLink,
+    openChatFromLink,
+    refreshChatProjects,
+    refreshAfterNoteChat,
+    syncNotesList,
+    setWorkspaceView,
+    setNotesList,
+    updateProjectSurface,
+    setSendError,
   });
-  useEffect(() => {
-    function detailOf(event: Event) {
-      const detail = (event as CustomEvent<Record<string, unknown> | null>).detail;
-      return typeof detail?.id === "string" && detail.id ? detail : null;
-    }
-    function onOpenNote(event: Event) {
-      const detail = detailOf(event);
-      if (detail) linkOpenersRef.current.note(detail.id as string, typeof detail.blockId === "string" ? detail.blockId : undefined);
-    }
-    function onOpenChat(event: Event) {
-      const detail = detailOf(event);
-      if (detail) void linkOpenersRef.current.chat(detail.id as string, typeof detail.messageId === "string" ? detail.messageId : undefined);
-    }
-    // ゴミ箱から戻したノートが参照ノートに入っていたプロジェクトの件数を合わせる。
-    function onPageCreated() {
-      linkOpenersRef.current.projects();
-    }
-    // AI の提案で作ったページを「元に戻す」でゴミ箱へ移した：参照ノートの件数を合わせ、開いていたページが消えたら一覧に戻す。
-    // 一覧と URL は use-note-pages.ts が先に直す（URL はシートの目印を退けてから書き換えることがある）ので、書き終わってから一覧の表示を決め直す。
-    function onPagesTrashed() {
-      linkOpenersRef.current.projects();
-      queueMicrotask(() => afterSheetHistory(() => linkOpenersRef.current.notesList()));
-    }
-    function onNoteChatSaved(event: Event) {
-      const detail = detailOf(event);
-      const id = detail?.id;
-      const done = detail?.done ? parseChatStreamDone(detail.done) ?? undefined : undefined;
-      linkOpenersRef.current.sessions(typeof id === "string" ? id : undefined, done);
-    }
-    window.addEventListener("notefable:open-note", onOpenNote);
-    window.addEventListener("notefable:open-chat", onOpenChat);
-    window.addEventListener("notefable:page-created", onPageCreated);
-    window.addEventListener(PAGES_TRASHED_EVENT, onPagesTrashed);
-    // ノートの AI パネルで会話が増えた・進んだら、Chats の一覧にもすぐ出す。
-    window.addEventListener(NOTE_CHAT_SAVED_EVENT, onNoteChatSaved);
-    return () => {
-      window.removeEventListener(NOTE_CHAT_SAVED_EVENT, onNoteChatSaved);
-      window.removeEventListener("notefable:open-note", onOpenNote);
-      window.removeEventListener("notefable:open-chat", onOpenChat);
-      window.removeEventListener("notefable:page-created", onPageCreated);
-      window.removeEventListener(PAGES_TRASHED_EVENT, onPagesTrashed);
-      revealAbortRef.current?.abort();
-    };
-  }, []);
-
-  // 保存したノートやダウンロードしたファイルに書いた会話へのリンク（/?chat=<会話>&message=<メッセージ>）で開いたとき、その会話を開く。
-  // 先にこの指定を URL から外す（再読み込みや戻る操作でもう一度開かない）。他の指定は残すが、Notes を開く指定が一緒にあれば会話を優先して外す。
-  // 開発時の StrictMode が付ける「一度外して付け直す」動作で、開きかけの読み込みが中断されないよう、microtask に回して取り消せるようにする。
-  useEffect(() => {
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      const url = new URL(window.location.href);
-      const chatId = url.searchParams.get("chat");
-      if (!chatId) return;
-      const rawMessageId = url.searchParams.get("message") ?? "";
-      url.searchParams.delete("chat");
-      url.searchParams.delete("message");
-      if (url.searchParams.get("view") === "pages") {
-        url.searchParams.delete("view");
-        url.searchParams.delete("page");
-      }
-      window.history.replaceState(window.history.state, "", url);
-      setWorkspaceView("chat");
-      setNotesList(false);
-      updateProjectSurface(null);
-      // ID は URL から来る値なので、API のパスに入れる前に形を確かめる。形が違えば、存在しない会話と同じ扱いにする。
-      if (!LINK_ID.test(chatId)) {
-        setSendError(msg("Failed to load conversation."));
-        return;
-      }
-      void linkOpenersRef.current.chat(chatId, LINK_ID.test(rawMessageId) ? rawMessageId : undefined);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // 預かった中身を入れるときに、その時点で最新の添付の判定（選んだモデルなど）を使う。
   const addUploadFilesRef = useRef(addUploadFiles);
@@ -3194,10 +2947,6 @@ export default function Home() {
   };
 
   // デスクトップとモバイルで同じ会話履歴を使い、表示方法だけ切り替える。
-  const closeSidebar = () => {
-    if (window.matchMedia("(min-width: 1024px)").matches) setSidebarVisible(false);
-    else setSidebarOpen(false);
-  };
   const sidebar = workspaceView === "pages" ? (
     <NotesSidebar pages={notes.pages} activeId={notes.openingId ?? (notesList ? null : notes.activeId)} busy={notes.busy}
       onCreate={(request) => { setSidebarOpen(false); createNote(request); }}
@@ -3580,41 +3329,19 @@ export default function Home() {
                     <span id="chat-heading-text">{activeTitle}</span>
                   </h1>
                 </header>
-                <TurnBusyContext.Provider value={isActiveSessionBusy}>
-                <ChatStreamContext.Provider value={chatStream}>
-                <div className="space-y-9">
-                  {messages.map((message, index) => {
-                    const isWaitingAssistant =
-                      message.role === "ASSISTANT" &&
-                      !message.content &&
-                      !message.generatedImages?.length &&
-                      index === messages.length - 1;
-                    // 画像を作った発言は書き直させない（書き直すと、文章の回答として作り直されるため）。
-                    const reply = messages[index + 1];
-                    const canEdit = message.role === "USER"
-                      && !(reply?.role === "ASSISTANT" && (!!reply.generatedImages?.length || !!reply.isGeneratingImage || !!reply.isImageTurn));
-
-                    return (
-                      <ChatMessage
-                        key={message.renderKey ?? message.id}
-                        message={message}
-                        isStreaming={isActiveSessionStreaming && isWaitingAssistant}
-                        thinkingSeconds={0}
-                        thinkingStartedAt={isActiveSessionStreaming && isWaitingAssistant ? activeStreamStartedAt : undefined}
-                        live={message.id === liveReplyId}
-                        isGenerating={isActiveSessionStreaming && index === messages.length - 1}
-                        sessionId={activeSessionId}
-                        conversationTitle={activeTitle}
-                        actions={turnActions}
-                        canEdit={canEdit}
-                        editDraft={rejectedEdit?.messageId === message.id ? rejectedEdit.text : undefined}
-                        characterState={index === messages.length - 1 && message.role === "ASSISTANT" ? activeReplyCharacterState : undefined}
-                      />
-                    );
-                  })}
-                </div>
-                </ChatStreamContext.Provider>
-                </TurnBusyContext.Provider>
+                <WorkspaceMessageList
+                  messages={messages}
+                  isActiveSessionStreaming={isActiveSessionStreaming}
+                  activeStreamStartedAt={activeStreamStartedAt ?? undefined}
+                  liveReplyId={liveReplyId}
+                  activeSessionId={activeSessionId}
+                  activeTitle={activeTitle}
+                  turnActions={turnActions}
+                  rejectedEdit={rejectedEdit}
+                  activeReplyCharacterState={activeReplyCharacterState}
+                  isActiveSessionBusy={isActiveSessionBusy}
+                  chatStream={chatStream}
+                />
               </>
             )}
           </div>
@@ -3947,39 +3674,38 @@ export default function Home() {
       )}
       </div>
 
-      <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} view={workspaceView}
-        onOpenChat={(id, messageId) => void openChatFromLink(id, messageId)} onOpenNote={openNoteFromLink}
-        projects={chatProjects} currentProjectId={activeSession?.projectId ?? activeHubProject?.id ?? activeSummary?.projectId ?? activeSummary?.groupId ?? null} />
-      {createPageSessionId && (
-        <CreatePageDialog key={createPageSessionId} sessionId={createPageSessionId} model={model}
-          busy={createPageSessionId === activeSession?.id && isActiveSessionBusy} onClose={() => setCreatePageSessionId(null)} />
-      )}
-      {/* 「画成図」の窓（回答・ノートの「…」・ノートの AI パネルのどこから始めても、ここに出す）。 */}
-      <DrawDiagramHost />
-      {/* AI のスライド生成の窓（チャットの「＋」・ノートの「…」と AI パネルから開く）。 */}
-      <SlidesWizardHost flush={flushSlidesSource} />
-      {/* ワークスペースの統合「AI で生成」スタジオ（ノート・ホワイトボード・スライド）。 */}
-      <AiGenerateHost flush={flushSlidesSource} kinds={creatablePageKinds()} />
-      {/* PowerPoint（.pptx）取り込みの窓（新規作成・サイドバー・ホーム・スライドのメニューから開く）。 */}
-      <PptxImportHost projects={chatProjects} />
-      {importingFiles && <ImportTargetDialog projects={chatProjects} onClose={() => setImportingFiles(null)}
-        onChoose={(groupId) => { const files = importingFiles; setImportingFiles(null); void importMarkdownFiles(files, groupId); }} />}
-      {movingNote && <MoveNoteDialog page={movingNote} projects={chatProjects} error={notes.groupError} pages={notes.pages}
-        onMove={notes.moveNote} onMoveToPage={notes.moveToPage}
-        onCreateProject={(name) => createChatProjectFromEditor({ name, description: null, icon: "folder", color: "blue" })}
-        onClose={() => setMovingNoteId(null)} />}
-      {trashingNote && <ConfirmDialog title={t("Move page to Trash?")} confirmLabel={t("Move to Trash")} error={notes.trashError} onClose={() => setTrashingNoteId(null)}
-        body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: trashingNote.title, count: TRASH_RETENTION_DAYS })}${descendantIdsOf(notes.pages, trashingNote.id).size ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
-        onConfirm={() => deleteNote(trashingNote.id)} />}
-      {historyQueue && historyNoteId && (
-        <NoteHistoryDialog key={historyNoteId} noteId={historyNoteId} getVersion={() => historyQueue.version} flush={async () => { if (!(await flushCanvasEditors(historyNoteId))) return false; return historyQueue.flush(); }}
-          onRestored={() => setHistoryNoteId(null)} onClose={() => setHistoryNoteId(null)} />
-      )}
-      {shareNoteId && (
-        <NoteShareDialog key={shareNoteId} pageId={shareNoteId} kind={pageKindOf(notes.pages.find((page) => page.id === shareNoteId))}
-          beforePublish={(includeSubpages) => notes.flushSubtree(shareNoteId, includeSubpages)}
-          onUpdated={notes.applyShareMeta} onClose={() => setShareNoteId(null)} />
-      )}
+      <WorkspaceDialogs
+        searchOpen={searchOpen}
+        setSearchOpen={setSearchOpen}
+        workspaceView={workspaceView}
+        openChatFromLink={openChatFromLink}
+        openNoteFromLink={openNoteFromLink}
+        chatProjects={chatProjects}
+        activeSession={activeSession}
+        activeHubProject={activeHubProject}
+        activeSummary={activeSummary}
+        createPageSessionId={createPageSessionId}
+        setCreatePageSessionId={setCreatePageSessionId}
+        model={model}
+        isActiveSessionBusy={isActiveSessionBusy}
+        flushSlidesSource={flushSlidesSource}
+        importingFiles={importingFiles}
+        setImportingFiles={setImportingFiles}
+        importMarkdownFiles={importMarkdownFiles}
+        movingNote={movingNote}
+        setMovingNoteId={setMovingNoteId}
+        createChatProjectFromEditor={createChatProjectFromEditor}
+        trashingNote={trashingNote}
+        setTrashingNoteId={setTrashingNoteId}
+        deleteNote={deleteNote}
+        historyQueue={historyQueue}
+        historyNoteId={historyNoteId}
+        setHistoryNoteId={setHistoryNoteId}
+        shareNoteId={shareNoteId}
+        setShareNoteId={setShareNoteId}
+        notes={notes}
+        t={t}
+      />
     </main>
   );
 }
