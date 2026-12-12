@@ -1,3 +1,4 @@
+import { releaseUnsavedImages, rolledBack, type TurnStored } from "@/lib/chat-send-failure";
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
@@ -38,6 +39,7 @@ import {
 import { msg, fmt } from "@/lib/i18n/translate";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
+import { newChatProjectId } from "@/lib/new-chat-project";
 import type { PageKind } from "@/lib/page-kinds";
 import { makeTitle, parseChatSelectionIds } from "./wire";
 import {
@@ -45,6 +47,8 @@ import {
   CHAT_ATTACHMENT_SELECT,
   loadFailures,
   prepareRerunTurn,
+  startChatWithUserTurn,
+  type SavedUserTurn,
 } from "./persistence";
 
 export type ChatNoteRef = {
@@ -99,11 +103,19 @@ export type PrepareChatTurnResult =
   | { response: Response }
   | { turn: PreparedChatTurn };
 
+// ストリームを返す前に例外で失敗したとき、route.ts の兜底が片付けるもの：数えた送信回数と、保存した発言（取り消す）。
+export type ChatTurnCleanup = {
+  ticket?: UsageTicket;
+  savedTurn?: SavedUserTurn;
+  restoreOnFailure?: boolean;
+  turnStored?: TurnStored;
+};
+
 // チャット送信の前処理。添付検証、所有者確認、回数予約、セッション・発言の保存、履歴と文脈の組み立てを行い、
 // 早期に返す Response か、ストリームへ渡す読み取り専用の PreparedChatTurn を返す。
 export async function prepareChatTurn(
   request: Request,
-  usageRef: { ticket?: UsageTicket },
+  cleanup: ChatTurnCleanup,
 ): Promise<PrepareChatTurnResult> {
   // 回答の期限はリクエストの受け付けから数える（添付の準備にかかった時間も関数の実行時間に入るため）。
   const startedAt = Date.now();
@@ -136,6 +148,7 @@ export async function prepareChatTurn(
   // ユーザーが入力した本文。空白だけの送信は後続のチェックで拒否する。
   const message = String(formData.get("message") ?? "").trim();
   // 既存チャットに送る場合のセッション ID。新規チャットでは空文字になる。
+  cleanup.restoreOnFailure = formData.get("restoreOnFailure") === "1";
   const sessionId = String(formData.get("sessionId") ?? "").trim();
   // ノートを開いたまま使う AI アシスタントからの送信なら、そのノートの ID。通常のチャットでは空。
   const noteId = String(formData.get("noteId") ?? "").trim();
@@ -194,13 +207,27 @@ export async function prepareChatTurn(
     .getAll("files")
     .filter((value): value is File => value instanceof File);
 
+  let knownUser: Awaited<ReturnType<typeof getOrCreateUser>> | undefined;
+  // 新しいチャットを入れるプロジェクト（プロジェクトの「＋」・プロジェクトのページから始めた下書きの最初の送信）。
+  // 既存の会話への送信（sessionId あり）では読まない（会話のプロジェクトは一覧の「移動」で変える）。
+  // 他人の・無いプロジェクトなら、添付を読み込む前、回数を数える前、何かを書く前に 404 で断る。
+  const projectField = sessionId ? null : formData.get("projectId");
+  let newChatProject: string | null = null;
+  if (projectField !== null) {
+    knownUser = await getOrCreateUser();
+    const owned = await newChatProjectId(projectField, knownUser.id);
+    if (owned === false) {
+      return { response: NextResponse.json({ error: msg("Project not found.") }, { status: 404 }) };
+    }
+    newChatProject = owned;
+  }
+
   const uploadRefs = rerun ? null : formData.get("uploads");
-  let uploadUser: Awaited<ReturnType<typeof getOrCreateUser>> | undefined;
   if (uploadRefs) {
     try {
       const tickets = parseUploadReferences(uploadRefs);
-      uploadUser = await getOrCreateUser();
-      files = await loadChatUploads(tickets, uploadUser.id, files);
+      knownUser ??= await getOrCreateUser();
+      files = await loadChatUploads(tickets, knownUser.id, files);
     } catch (error) {
       return { response: NextResponse.json({ error: error instanceof AttachmentValidationError ? error.message : msg("Unable to read attachments. Please upload them again.") }, { status: error instanceof AttachmentValidationError ? error.status : 400 }) };
     }
@@ -226,7 +253,7 @@ export async function prepareChatTurn(
 
 
   // 署名付き Cookie から匿名ユーザーを取得または作成し、以降の DB 操作の所有者にする。
-  const user = uploadUser ?? await getOrCreateUser();
+  const user = knownUser ?? await getOrCreateUser();
 
   // ノート用の送信なら自分のノートかを確かめ、添付するノートも自分の生きたノートだけを残す（独立な読み取りなので並行実行）。
   const [note, ownedPageIds] = await Promise.all([
@@ -247,39 +274,36 @@ export async function prepareChatTurn(
     return { response: usageLimitResponse(usage, "chat") };
   }
   const usageTicket = usage.ticket;
-  usageRef.ticket = usageTicket;
+  cleanup.ticket = usageTicket;
 
-  // sessionId があれば所有者一致の既存セッションを探し、なければ今回の送信で新規作成する。
+  // sessionId があれば所有者一致の既存セッションを探す。
   // ノートの中からの送信（noteId あり）は、そのノートで始めた会話だけを続けられる。
   // ノートで始めた会話は Chats の一覧にも出るので、Chats からの送信（noteId なし）は自分のどの会話も続けられる。
-  const session = sessionId
+  // 新規チャットの会話はここでは作らず、添付の準備のあとで最初の発言と一緒に作る（途中で断った送信に空の会話を残さない）。
+  const existingSession = sessionId
     ? await prisma.session.findFirst({
         where: { id: sessionId, userId: user.id, ...(note ? { noteId: note.id } : {}) },
       })
-    : await prisma.session.create({
-        data: {
-          userId: user.id,
-          title: makeTitle(message),
-          ...(note ? { noteId: note.id } : {}),
-        },
-      });
+    : null;
 
-  if (!session) {
+  if (sessionId && !existingSession) {
     await refundUsage(usageTicket);
-    return { response: NextResponse.json({ error: msg("Session not found.") }, { status: 404 }) };
+    return { response: NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 }) };
   }
 
   // ノートで始めた会話を Chats で続けるときも、どのノートの話かをモデルに伝える。ゴミ箱のノート・消えたノートなら普通のチャットとして続ける。
-  const contextNote = note ?? (session.noteId
-    ? await prisma.notePage.findFirst({ where: { id: session.noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
+  const contextNote = note ?? (existingSession?.noteId
+    ? await prisma.notePage.findFirst({ where: { id: existingSession.noteId, userId: user.id, deletedAt: null }, select: { id: true, title: true, kind: true, projectId: true } })
     : null);
 
   // プロジェクトの会話なら、共通指示と参照ノートを毎回読み直して渡す（ノートの編集は次の送信から反映される）。
   // 読み込みに失敗してもチャット自体は止めず、文脈なしで続ける。ノートの中からの送信にはプロジェクトの文脈を足さない。
+  // プロジェクトの中で始めた新しいチャットは、最初の発言からそのプロジェクトの文脈を使う。
+  const sessionProjectId = existingSession ? existingSession.projectId : newChatProject;
   let projectContext: ProjectContext | null = null;
-  if (session.projectId && !note) {
+  if (sessionProjectId && !note) {
     try {
-      projectContext = await loadProjectContext(user.id, session.projectId);
+      projectContext = await loadProjectContext(user.id, sessionProjectId);
     } catch (error) {
       logHarness("chat.project_context_unavailable", safeErrorFields(error), "error");
     }
@@ -308,7 +332,7 @@ export async function prepareChatTurn(
     : undefined;
   let attachments: Awaited<ReturnType<typeof prepareAttachments>>;
   try {
-    // 画像は持ち主の容量に数えて保存する（入らなければ 413、この送信は数えない）。
+    // 画像は持ち主の容量に数えて保存する（入らなければ 413、この送信は数えない）。新規チャットの会話はまだ作っていない。
     attachments = await prepareAttachments(files, inlineImageBudget, user);
   } catch (error) {
     await refundUsage(usageTicket);
@@ -317,56 +341,124 @@ export async function prepareChatTurn(
   }
   // 抽出できたテキストを、今回のユーザー入力へ差し込む追加プロンプトにする。
   const attachmentPrompt = buildAttachmentPrompt(attachments);
+  // この送信で保存した画像。発言を保存できなかったとき・取り消したときは、すぐに消して容量から外す。
+  const imagePaths = attachments.flatMap((attachment) => attachment.imageStoragePath ? [attachment.imageStoragePath] : []);
 
   // ユーザー発言は上流 API 呼び出し前に保存する。
+  let session: NonNullable<typeof existingSession>;
   let userMessage: { id: string };
   // 再生成で置き換えられる回答と、その先に続いていた発言。新しい回答を保存するときに隠す（それまでは表示のまま残し、
   // 途中で処理が落ちても元の会話が消えたように見えないようにする）。履歴とノートの文脈からは、ここで外す。
   let replacedIds: string[] = [];
   // 分割表示で送った選区 ID を、編集・再生成のときも元の発言の MessageNote から引き継ぐ。
   let rerunSelection: { pageId: string; ids: string[] } | null = null;
-  if (rerun) {
-    const prepared = await prepareRerunTurn({
-      sessionId: session.id,
-      userId: user.id,
-      editId,
-      regenerateId,
-      message,
-      model,
-      reasoning,
-      supportsImageInput: modelOption.supportsImageInput,
-    });
-    if ("error" in prepared) {
-      await refundUsage(usageTicket);
-      return {
-        response: prepared.error === "images"
-          ? NextResponse.json({ error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) }, { status: 400 })
-          : NextResponse.json({ error: msg("Message not found.") }, { status: 404 }),
-      };
+  let committing: { id: string; sessionId: string } | undefined;
+  const beforeCommit = (sessionId: string, id: string) => { committing = { id, sessionId }; };
+  try {
+    if (!existingSession) {
+      // 新規チャット：会話の行と最初の発言を 1 つのトランザクションで作る。保存に失敗すれば会話も残らない。
+      // （編集・再生成は sessionId が要るので、ここには来ない。）
+      ({ session, userMessage } = await startChatWithUserTurn({
+        beforeCommit,
+        userId: user.id,
+        title: makeTitle(message),
+        noteId: note?.id ?? null,
+        projectId: newChatProject,
+        message,
+        model,
+        reasoning,
+        attachments,
+        pageIds,
+        selectionPageId,
+        selectionIds,
+      }));
+    } else if (rerun) {
+      session = existingSession;
+      const prepared = await prepareRerunTurn({
+        beforeCommit,
+        sessionId: session.id,
+        userId: user.id,
+        editId,
+        regenerateId,
+        message,
+        model,
+        reasoning,
+        supportsImageInput: modelOption.supportsImageInput,
+      });
+      if ("error" in prepared) {
+        await refundUsage(usageTicket);
+        if (prepared.error === "session") {
+          return { response: NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 }) };
+        }
+        return {
+          response: prepared.error === "images"
+            ? NextResponse.json({ error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) }, { status: 400 })
+            : NextResponse.json({ error: msg("Message not found.") }, { status: 404 }),
+        };
+      }
+      userMessage = { id: prepared.userMessageId };
+      replacedIds = prepared.replaced;
+      rerunSelection = prepared.selection;
+    } else {
+      session = existingSession;
+      const appended = await appendUserTurn({
+        beforeCommit,
+        sessionId: session.id,
+        userId: user.id,
+        message,
+        model,
+        reasoning,
+        attachments,
+        pageIds,
+        selectionPageId,
+        selectionIds,
+      });
+      if (!appended) {
+        // 添付を準備している間に会話が消された。見つからなかったときと同じく 404 にし、回数を戻す。
+        await refundUsage(usageTicket);
+        await releaseUnsavedImages(imagePaths, sessionId);
+        return { response: NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 }) };
+      }
+      userMessage = appended;
     }
-    userMessage = { id: prepared.userMessageId };
-    replacedIds = prepared.replaced;
-    rerunSelection = prepared.selection;
-  } else {
-    userMessage = await appendUserTurn({
-      sessionId: session.id,
-      message,
-      model,
-      reasoning,
-      attachments,
-      pageIds,
-      selectionPageId,
-      selectionIds,
-    });
+  } catch (error) {
+    // 最後の書き込み後に応答だけ失った場合は未保存と決めつけない。重複送信と画像の誤消去を防ぐ。
+    if (committing && !rolledBack(error)) {
+      const saved = await prisma.message.findFirst({ where: committing, select: { id: true } }).catch(() => null);
+      cleanup.turnStored = saved ? true : null;
+    } else {
+      await releaseUnsavedImages(imagePaths, committing?.sessionId ?? sessionId);
+    }
+    throw error;
   }
 
   // 新規作成、または空の "New chat" に最初の発言が来たときだけ AI タイトルを作る。
   const isFirstMessage = !rerun && (!sessionId || (session.title === "New chat" && !session.titleManual));
   const placeholderTitle = makeTitle(message);
+  const replacesPlaceholder = !rerun && session.title === "New chat" && !session.titleManual;
+  // ストリーム開始前の失敗時に、編集または草稿復元に対応する送信だけ取り消せるよう記録する。
+  if (!regenerateId) {
+    cleanup.savedTurn = {
+      sessionId: session.id,
+      userId: user.id,
+      userMessageId: userMessage.id,
+      newChat: existingSession ? null : { title: session.title, position: session.position, projectId: newChatProject },
+      editedId: editId || null,
+      placeholder: replacesPlaceholder ? { title: placeholderTitle, updatedAt: session.updatedAt } : null,
+      imagePaths,
+    };
+  }
   const completeProjectPageIds = projectContext?.notes
     .filter((item) => !item.truncated)
     .map((item) => item.id);
 
+  // 仮タイトルの保存。取り消し（route.ts）が "New chat" に戻せるよう、失敗したときも書き終わるのを待ってから投げる。
+  const titleWrite = replacesPlaceholder
+    ? prisma.session.updateMany({
+        where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
+        data: { title: placeholderTitle },
+      })
+    : Promise.resolve(null);
   // この会話で添付されたノート読み込み・仮タイトルの保存・会話履歴の取得は互いに独立なので並行して行う。
   // 添付ノートの読み込みに失敗してもチャットは止めない。
   const [attachedNotes, , history] = await Promise.all([
@@ -374,12 +466,7 @@ export async function prepareChatTurn(
       logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
       return [];
     }),
-    !rerun && session.title === "New chat" && !session.titleManual
-      ? prisma.session.updateMany({
-          where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
-          data: { title: placeholderTitle },
-        })
-      : Promise.resolve(null),
+    titleWrite,
     // 全モデルとも会話の（表示中の枝の）全メッセージを読む。圧縮に対応するモデルはプロバイダーが要約するまで履歴を保持する。
     // 今回の発言（と、再生成で置き換えられる発言）は履歴から外す。
     prisma.message.findMany({
@@ -407,7 +494,10 @@ export async function prepareChatTurn(
         },
       },
     }),
-  ]);
+  ]).catch(async (error: unknown) => {
+    await titleWrite.catch(() => null);
+    throw error;
+  });
 
   const restored = modelOption.supportsCompaction
     ? restoreCompaction(history, modelOption.provider, upstreamModel)

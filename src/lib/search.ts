@@ -218,7 +218,7 @@ export type ChatSearchOptions = {
   projectId?: string | null;
 };
 
-// ノートの AI パネルで始めた会話も含む。1 会話 1 件で、全語がタイトルか、いずれかのメッセージ（添付ファイルの本文を含む）にあるものだけ。
+// ノートの AI パネルで始めた会話も含む。表示中の発言が無い空の会話は、一覧と同じく出さない（題名の「New chat」だけで当たらないように）。1 会話 1 件で、全語がタイトルか、いずれかのメッセージ（添付ファイルの本文を含む）にあるものだけ。
 // 並び順は、タイトルに全語がある会話 → 1 つのメッセージに全語が揃っている会話 → 語が複数のメッセージに散らばっている会話。
 // 同じ区分の中では、タイトルに入っている語が多い順、最新の一致メッセージ（無ければ会話の更新）が新しい順。
 // 抜粋と移動先は、会話の中で一致する語がいちばん多い（同数なら新しい）メッセージ。その抜粋だけを DB から受け取る。
@@ -268,6 +268,7 @@ export async function searchChats(userId: string, terms: string[], options: Chat
       CROSS JOIN LATERAL (SELECT ${termMask('s."title"', needles)} AS "mask" OFFSET 0) tm
       LEFT JOIN "agg" ag ON ag."sessionId" = s."id"
       WHERE s."userId" = ${userId} ${inProject("s")} AND (tm."mask" | COALESCE(ag."allMask", 0)) = ${full}
+        AND EXISTS (SELECT 1 FROM ${table("Message")} em WHERE em."sessionId" = s."id" AND em."active")
       ORDER BY "tier", "titleTerms" DESC, "sortAt" DESC, s."id" DESC
       LIMIT ${SEARCH_RESULT_LIMIT}
     ) r

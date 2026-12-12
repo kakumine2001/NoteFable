@@ -157,6 +157,11 @@ data class ChatUiState(
     val chosenModelId: String? = null,
     val chosenReasoning: String? = null,
     val activeSessionId: String? = null,
+    /**
+     * 当前新聊天（[activeSessionId] 为 null）要建在哪个项目里：从项目页的输入栏发出的第一条（网页 draftProjectId）。
+     * 聊天不预先建：第一条发送时带上 `projectId`，服务端连同提问一起建在这个项目里。换到别的聊天、开普通新聊天时清空。
+     */
+    val draftProjectId: String? = null,
     val messages: List<UiMessage> = emptyList(),
     val messagesLoading: Boolean = false,
     val messagesFailed: Boolean = false,
@@ -556,7 +561,9 @@ class ChatViewModel(
     // ---- 聊天列表 ----
 
     // 同时只保留最新的一次刷新：旧请求被取消，在途结果丢弃，避免旧列表盖掉新列表。
-    fun refreshSessions() {
+    fun refreshSessions() = refreshSessions(null)
+
+    private fun refreshSessions(verifyMissing: String?) {
         sessionsJob?.cancel()
         sessionsJob = viewModelScope.launch {
             _state.update { it.copy(sessionsLoading = it.sessions.isEmpty(), sessionsFailed = false) }
@@ -572,6 +579,10 @@ class ChatViewModel(
                     sessionsCacheToken = cacheToken
                     _state.update { it.copy(sessions = list, sessionsLoading = false, sessionsFailed = false) }
                     // 已经不在列表里的聊天（别处删了）的历史不再留在磁盘上。
+                    // 首发没拿到 ID 就失败时，用户也许已经从列表打开了那一行。只有消息接口也确认 404 才退出。
+                    if (verifyMissing != null && _state.value.activeSessionId == verifyMissing &&
+                        verifyMissing !in streams && list.none { it.id == verifyMissing }
+                    ) loadMessages(verifyMissing, quiet = true)
                     if (cacheToken != null) dataCache?.retain(PersistentCache.Kind.Messages, list.mapTo(HashSet()) { it.id }, cacheToken)
                     scheduleIdlePrefetch()
                 }
@@ -616,16 +627,7 @@ class ChatViewModel(
         patchSessions { list -> list.filterNot { it.id == id } }
     }
 
-    /** 刚在项目里建好的空聊天：放到列表最前并打开（网页 createSession(projectId)）。别的聊天的回答照常继续。 */
-    fun openCreatedSession(session: SessionSummary) {
-        cache[session.id] = emptyList()
-        _state.update { it.copy(sessions = listOf(session) + it.sessions.filterNot { s -> s.id == session.id }) }
-        show(session.id)
-        // 进行中的刷新可能读到建好之前的列表，回来会把新聊天盖掉：让它重读。
-        if (sessionsJob?.isActive == true) refreshSessions()
-    }
-
-    /** 建好了，但用户在等待期间已经去了别的聊天：只加进列表，不打开。 */
+    /** 新建的聊天（分支）建好了，但用户在等待期间已经去了别的聊天：只加进列表，不打开。 */
     fun addCreatedSession(session: SessionSummary) {
         patchSessions { list -> listOf(session) + list.filterNot { it.id == session.id } }
     }
@@ -673,7 +675,7 @@ class ChatViewModel(
         _state.update {
             it.copy(
                 sessions = emptyList(), sessionsLoading = true, sessionsFailed = false,
-                activeSessionId = null, messages = emptyList(), messagesLoading = false, messagesFailed = false,
+                activeSessionId = null, draftProjectId = null, messages = emptyList(), messagesLoading = false, messagesFailed = false,
                 files = emptyList(), attachedPages = emptyList(), upload = null,
                 notice = null, guestLimit = null, upgradeLimit = null, storageLimit = null, reveal = null, rejectedEdit = null,
                 characterOutcome = null,
@@ -723,7 +725,8 @@ class ChatViewModel(
         // 换聊天时清掉输入栏上方的提示（网页 loadSession / createSession 的 setSendError("")）和之前的定位请求。
         _state.update {
             it.copy(
-                activeSessionId = sessionId, messages = cache[key] ?: emptyList(), messagesLoading = loading, messagesFailed = false,
+                activeSessionId = sessionId, draftProjectId = null,
+                messages = cache[key] ?: emptyList(), messagesLoading = loading, messagesFailed = false,
                 notice = null, reveal = null, rejectedEdit = null,
                 characterOutcome = outcomes[key],
             )
@@ -733,9 +736,28 @@ class ChatViewModel(
 
     fun newChat() {
         // 已经在一个还没发过东西的新聊天里：不换（网页 createSession 同样直接返回），上传中的附件照常发出。
+        // 它原本属于某个项目的话，改成不属于项目的普通新聊天。
         val current = _state.value
-        if (current.activeSessionId == null && current.messages.isEmpty()) return
+        if (current.activeSessionId == null && current.messages.isEmpty()) {
+            if (current.draftProjectId != null) _state.update { it.copy(draftProjectId = null) }
+            return
+        }
         show(null)
+    }
+
+    /**
+     * 项目里的新聊天（从项目页的输入栏发出第一条前调用）：只打开一个属于这个项目的新聊天，不建会话（网页项目页的草稿）。
+     * 聊天在第一条发送被服务端收下时才建（带 `projectId`），这时才出现在列表里；没发、或第一条被拒，列表里什么都不留。
+     * 已经在一个还没发过东西的新聊天里就直接用它（属于别的项目时改成这个项目）。
+     */
+    fun newChatInProject(projectId: String) {
+        val current = _state.value
+        if (current.activeSessionId != null || current.messages.isNotEmpty()) show(null)
+        _state.update { it.copy(draftProjectId = projectId) }
+    }
+
+    fun onProjectDeleted(id: String) {
+        _state.update { if (it.draftProjectId == id) it.copy(draftProjectId = null) else it }
     }
 
     fun openSession(id: String) {
@@ -1142,7 +1164,7 @@ class ChatViewModel(
      *
      * 正在接收的回答：请服务端停止（`POST /api/sessions/:id/stop`），它把已生成的部分存好再结束流，这边像正常结束一样对账
      * （断开连接不一定能传到服务端，回答可能照样生成完）。请求没成功、或等了一阵流还没结束，就自己取消。
-     * 还在上传附件、生成图片、或新聊天还没拿到会话 ID 时没有可停的回答，直接取消。
+     * 上传和生成图片直接取消。首条提问等到会话 ID 后再请服务器停止，超时则取消本地任务。
      */
     fun stop() {
         val key = keyOf(_state.value)
@@ -1151,25 +1173,33 @@ class ChatViewModel(
         val (answering, others) = jobs.partition { it in chatJobs }
         others.forEach { it.cancel() }
         if (answering.isEmpty()) return
-        if (key.startsWith(NEW_CHAT_PREFIX)) {
-            answering.forEach { it.cancel() }
-            return
-        }
         stopping += key
         syncBusy()
-        viewModelScope.launch {
-            val acknowledged = runCatching { backend.stopSession(key) }.isSuccess
-            if (acknowledged) {
-                // 服务端每秒看一次停止的请求。等一阵还没结束就不等了。
-                val deadline = STOP_WAIT_MS / STOP_WAIT_STEP_MS
-                var waited = 0L
-                while (waited < deadline && answering.any { it.isActive }) {
-                    delay(STOP_WAIT_STEP_MS)
-                    waited++
-                }
+        if (key.startsWith(NEW_CHAT_PREFIX)) {
+            // 新聊天还没拿到会话 ID：服务端可能正在收下这条提问。ID 到了再请服务端停（[migrate]），它把已生成的部分存好；
+            // 等一阵还没到（服务端还没收下），就自己取消（网页同样）。
+            viewModelScope.launch {
+                delay(STOP_WAIT_MS)
+                answering.filter { it.isActive && streams[key]?.contains(it) == true }.forEach { it.cancel() }
             }
-            answering.filter { it.isActive }.forEach { it.cancel() }
+            return
         }
+        viewModelScope.launch { requestStop(key, answering) }
+    }
+
+    /** 请服务端停止这个聊天的回答，等流结束；请求没成功、或等了一阵还没结束，就自己取消。 */
+    private suspend fun requestStop(sessionId: String, answering: List<Job>) {
+        val acknowledged = runCatching { backend.stopSession(sessionId) }.isSuccess
+        if (acknowledged) {
+            // 服务端每秒看一次停止的请求。等一阵还没结束就不等了。
+            val deadline = STOP_WAIT_MS / STOP_WAIT_STEP_MS
+            var waited = 0L
+            while (waited < deadline && answering.any { it.isActive }) {
+                delay(STOP_WAIT_STEP_MS)
+                waited++
+            }
+        }
+        answering.filter { it.isActive }.forEach { it.cancel() }
     }
 
     /** 关掉重新打开的编辑框（取消）：被拒的改写不再留着。 */
@@ -1225,11 +1255,13 @@ class ChatViewModel(
             reasoning = current.selectedReasoning,
             webSearch = if (current.selectedModel?.supportsWebSearch == false) "off" else "auto",
             pages = pages.map { it.id },
+            // 新聊天的第一条：属于项目时让服务端建在那个项目里。
+            projectId = current.draftProjectId.takeIf { current.activeSessionId == null },
         )
 
         if (files.isEmpty()) {
             // 提问立即出现在对话里（不等任务被调度）。
-            val run = TurnRun(key, epoch)
+            val run = firstSendRun(key, message, request)
             val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
             launchTurn(run) { runTurn(run, turn, request, imageMode) }
             return
@@ -1239,7 +1271,7 @@ class ChatViewModel(
         // 附件都已经在后台传好：立即发出，凭证交给这次发送（服务端用完删掉）。
         if (uploads.freshTickets(uris) != null) {
             val tickets = uploads.detach(uris)
-            val run = TurnRun(key, epoch)
+            val run = firstSendRun(key, message, request)
             val turn = beginTurn(run, message, rawText, files, pages, imageMode, modelId)
             launchTurn(run) { runTurn(run, turn, request.copy(uploads = tickets), imageMode) }
             return
@@ -1249,7 +1281,7 @@ class ChatViewModel(
         // 这期间输入栏不能改；失败或被移除时文字和附件都留在输入栏。
         _state.update { it.copy(upload = UploadProgress.Preparing, notice = null) }
         val navigation = navigationCount
-        val run = TurnRun(key, epoch)
+        val run = firstSendRun(key, message, request)
         launchTurn(run) {
             val tickets = try {
                 uploads.prepareSend(uris)
@@ -1282,10 +1314,21 @@ class ChatViewModel(
         cache.remove(key)
     }
 
-    /** 一次发送所属的聊天。新聊天拿到会话 ID 后 [key] 换成它（[migrate]）。 */
-    private class TurnRun(var key: String, val epoch: Long) {
+    /**
+     * 一次发送所属的聊天。新聊天拿到会话 ID 后 [key] 换成它（[migrate]）。
+     * [newChat]：新聊天的第一条发送时，服务端收下后列表里先放的那一行（ID 到了再填，标题和服务端的初始标题同一规则）。
+     */
+    private class TurnRun(var key: String, val epoch: Long, val newChat: SessionSummary? = null) {
         lateinit var job: Job
     }
+
+    /** 新聊天第一条发送的 [TurnRun]：带上收下后列表里先放的那一行。 */
+    private fun firstSendRun(key: String, message: String, request: ChatRequest) = TurnRun(
+        key, epoch,
+        newChat = if (request.sessionId == null && key.startsWith(NEW_CHAT_PREFIX)) {
+            SessionSummary(id = "", title = newChatTitle(message), projectId = request.projectId)
+        } else null,
+    )
 
     /**
      * 一次发送的结果：会话 ID 和是否正常结束（决定要不要对账）。
@@ -1364,7 +1407,22 @@ class ChatViewModel(
             flashOutcome(sessionId, kind)
         }
         run.key = sessionId
-        if (_state.value.activeSessionId == null && newChatKey == from) _state.update { it.copy(activeSessionId = sessionId) }
+        // 服务端收下了第一条：这时聊天才出现在列表里（之后的列表刷新会换成服务端的那一行）。
+        run.newChat?.let { row ->
+            _state.update { state ->
+                if (state.sessions.any { it.id == sessionId }) state
+                else state.copy(sessions = listOf(row.copy(id = sessionId)) + state.sessions)
+            }
+        }
+        if (_state.value.activeSessionId == null && newChatKey == from) {
+            _state.update { it.copy(activeSessionId = sessionId, draftProjectId = null) }
+        }
+        // 拿到 ID 之前按了停止：现在请服务端停（[stop]）。
+        if (stopping.remove(from)) {
+            stopping += sessionId
+            val answering = listOf(run.job).filter { it in chatJobs }
+            viewModelScope.launch { requestStop(sessionId, answering) }
+        }
         if (keyOf(_state.value) == sessionId) {
             // 正在看它：本机这份更新，不再用读到的历史盖掉。
             loadJob?.cancel()
@@ -1462,12 +1520,22 @@ class ChatViewModel(
         if (run.epoch != epoch) return
         if (failed != null) flashOutcome(run.key, CharacterOutcome.Error)
         val assistantId = turn.assistantId
-        // 次数上限和存储空间上限都没有保存这次发送：原文和附件放回输入栏，气泡里只显示服务端的说明。
-        val limited = failed is ApiException && (failed.isUsageLimit || failed.isStorageLimit)
-        // 还没拿到会话 ID 的新聊天失败了，而用户已经离开它：这个聊天再也打不开（网页发送前就建好了会话，
-        // 侧栏里能找回）。把提问和附件放回输入栏，不留看不到的缓存。撞到上限也一样（未登录时照常显示登录提示）。
-        if (failed != null && run.key.startsWith(NEW_CHAT_PREFIX) && run.key != keyOf(_state.value)) {
-            if (limited) restoreRejected(turn, failed as ApiException) else restoreDraft(turn)
+        val api = failed as? ApiException
+        val limited = api != null && (api.turnStored == false || !api.turnStatusProvided) && (api.isUsageLimit || api.isStorageLimit)
+        val newChat = run.key.startsWith(NEW_CHAT_PREFIX)
+        if (failed != null && newChat) refreshSessions(_state.value.activeSessionId)
+        // 只移除这次乐观追加的两条，不碰别的会话、等待时输入的内容或编辑前的版本。
+        if (turn.before == null && api?.turnStored == false) {
+            updateCached(run.key) { list -> list.filterNot { it.id == turn.userId || it.id == assistantId } }
+            if (!newChat && api.status == 404 && api.code == "session_not_found") onSessionDeleted(run.key)
+            if (limited) restoreRejected(turn, api) else restoreDraft(turn)
+            _state.update { it.copy(notice = ComposerNotice.Failed(chatFailureDetail(api))) }
+            dropLeftNewChat(run.key)
+            return
+        }
+        // 旧服务端或网络错误，离开了没有 ID 的新聊天时沿用原来的草稿兜底。已确认保存的可从列表找回。
+        if (failed != null && newChat && run.key != keyOf(_state.value)) {
+            if (limited) restoreRejected(turn, failed as ApiException) else if (api?.turnStatusProvided != true) restoreDraft(turn)
             dropLeftNewChat(run.key)
             return
         }
@@ -2022,6 +2090,15 @@ internal fun chatFailureDetail(error: Throwable): String = when (error) {
 
 /** 网页字典里的 "Check your connection and try again."（界面用 R.string.check_connection 显示译文）。 */
 internal const val CONNECTION_FAILED = "Check your connection and try again."
+
+/**
+ * 服务端给新聊天起的初始标题（网页 src/app/api/chat/wire.ts 的 makeTitle）：去掉开头的引用块，空白合成一个空格，最多 42 个字符。
+ * 第一条被收下、列表刷新之前，列表里先放的那一行用它。
+ */
+internal fun newChatTitle(message: String): String {
+    val compact = ChatQuote.split(message).second.replace(Regex("\\s+"), " ").trim()
+    return if (compact.length > 42) compact.substring(0, 42) + "..." else compact.ifEmpty { "New chat" }
+}
 
 /**
  * 对账：先按服务端 ID 沿用旧列表里已有的 key（之前的回合对账过、key 还是 `local-N` 的消息，不能退回服务端 ID 而重建，

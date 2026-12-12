@@ -64,13 +64,12 @@ private final class SwrProfileBackend: AccountProfileBackend {
 
 @MainActor
 private final class SwrChatHost: SidebarChatHost {
-    var sidebarChat = SidebarChatSnapshot()
-    var navigationCount = 0
+    var generatingSessionIds: Set<String> = []
 
     func patchSessions(_ transform: ([SessionSummary]) -> [SessionSummary]) {}
     func onSessionDeleted(_ id: String) {}
-    func openCreatedSession(_ session: SessionSummary) {}
-    func addCreatedSession(_ session: SessionSummary) {}
+    func newChatInProject(_ projectId: String) {}
+    func onProjectDeleted(_ id: String) {}
 }
 
 @MainActor

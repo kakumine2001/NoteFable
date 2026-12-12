@@ -366,6 +366,140 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun `the first send of a project draft carries the project, and the chat shows up only once the server takes it`() = runTest(dispatcher) {
+        val listed = CompletableDeferred<List<SessionSummary>>()
+        val backend = FakeBackend().apply { sessionsHandler = { call -> if (call == 1) emptyList() else listed.await() } }
+        val vm = newViewModel(backend)
+
+        vm.newChatInProject("p1")
+        vm.send("Plan the   trip")
+        settle()
+        val request = backend.requests.single()
+        assertNull(request.sessionId)
+        assertEquals("p1", request.projectId)
+        // 服务端收下之前，列表里没有这个聊天。
+        assertTrue(vm.state.value.sessions.isEmpty())
+        assertNull(vm.state.value.activeSessionId)
+
+        backend.events.send(ChatStreamEvent.Started("s1"))
+        settle()
+        assertEquals("s1", vm.state.value.activeSessionId)
+        assertNull(vm.state.value.draftProjectId)
+        assertEquals(listOf(SessionSummary("s1", "Plan the trip", projectId = "p1")), vm.state.value.sessions)
+
+        listed.complete(listOf(SessionSummary("s1", "Plan the trip", projectId = "p1", updatedAt = "2026-12-12")))
+        backend.events.close()
+        advanceUntilIdle()
+        assertEquals("2026-12-12", vm.state.value.sessions.single().updatedAt)
+
+        // 已有的聊天：只带会话 ID，不带项目。
+        backend.events = Channel(Channel.UNLIMITED)
+        vm.send("next")
+        settle()
+        assertEquals("s1", backend.requests.last().sessionId)
+        assertNull(backend.requests.last().projectId)
+        backend.events.close()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `an image as the first send of a project draft carries the project too`() = runTest(dispatcher) {
+        val backend = FakeBackend()
+        val vm = newViewModel(backend)
+        vm.newChatInProject("p1")
+        vm.setImageMode(true)
+
+        vm.send("a red kite")
+        advanceUntilIdle()
+
+        val request = backend.imageRequests.single()
+        assertNull(request.sessionId)
+        assertEquals("p1", request.projectId)
+        assertEquals("img-1", vm.state.value.activeSessionId)
+    }
+
+    @Test
+    fun `project deletion and identity change clear the target but keep draft text`() = runTest(dispatcher) {
+        val vm = newViewModel(FakeBackend())
+        vm.newChatInProject("p1")
+        vm.updateDraft("keep me")
+        vm.onProjectDeleted("other")
+        assertEquals("p1", vm.state.value.draftProjectId)
+        vm.onProjectDeleted("p1")
+        assertNull(vm.state.value.draftProjectId)
+        vm.newChatInProject("p2")
+        vm.onIdentityChanged()
+        advanceUntilIdle()
+        assertNull(vm.state.value.draftProjectId)
+        assertEquals("keep me", vm.draft)
+    }
+
+    @Test
+    fun `a plain new chat sends no project`() = runTest(dispatcher) {
+        val backend = FakeBackend()
+        val vm = newViewModel(backend)
+        vm.newChatInProject("p1")
+        vm.newChat()
+
+        vm.send("hi")
+        settle()
+        assertNull(backend.requests.single().projectId)
+        backend.events.close()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a refused first send leaves no chat and puts the text back in the composer`() = runTest(dispatcher) {
+        val backend = FakeBackend().apply { streamError = ApiException(404, "Project not found.", turnStored = false) }
+        val vm = newViewModel(backend)
+        vm.newChatInProject("gone")
+        vm.updateDraft("Plan the trip")
+
+        vm.send("Plan the trip")
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.sessions.isEmpty())
+        assertNull(vm.state.value.activeSessionId)
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertEquals("Plan the trip", vm.draft)
+        assertEquals(ComposerNotice.Failed("Project not found."), vm.state.value.notice)
+        // 还是那个项目的新聊天：改好后再发，照样建在那里。
+        assertEquals("gone", vm.state.value.draftProjectId)
+        assertFalse(vm.state.value.sending)
+    }
+
+    @Test
+    fun `a stop pressed before the chat id arrives asks the server to stop once it does`() = runTest(dispatcher) {
+        val backend = FakeBackend().apply { stopAcknowledged = true }
+        val vm = newViewModel(backend)
+
+        vm.newChatInProject("p1")
+        vm.send("q")
+        settle()
+        vm.stop()
+        runCurrent()
+        assertTrue(vm.state.value.stopping)
+        assertTrue(backend.stops.isEmpty())
+
+        backend.events.send(ChatStreamEvent.Started("s1"))
+        backend.events.send(ChatStreamEvent.Delta("partial"))
+        settle()
+        assertEquals(listOf("s1"), backend.stops)
+        backend.events.close()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.sending)
+        assertEquals(listOf("q", "partial"), vm.state.value.messages.map { it.content })
+    }
+
+    @Test
+    fun `new chat titles follow the server rule`() {
+        assertEquals("Plan the trip", newChatTitle("  Plan\n the   trip "))
+        assertEquals("x".repeat(42) + "...", newChatTitle("x".repeat(60)))
+        assertEquals("New chat", newChatTitle("   "))
+        assertEquals("The question", newChatTitle("> quoted line\n\nThe question"))
+    }
+
+    @Test
     fun `a failed request records the reason on the assistant bubble`() = runTest(dispatcher) {
         val backend = FakeBackend()
         val vm = newViewModel(backend)

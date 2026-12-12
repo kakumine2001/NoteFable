@@ -34,7 +34,7 @@ final class FixtureTransport: HTTPTransport, @unchecked Sendable {
         }
     }
 
-    private let catalog: FixtureCatalog
+    private var catalog: FixtureCatalog
     private let latency: Duration?
     private let onMiss: @Sendable (String) -> Void
     private let lock = NSLock()
@@ -96,10 +96,11 @@ final class FixtureTransport: HTTPTransport, @unchecked Sendable {
             try Task.checkCancellation()
         }
         let line = "\(request.method) \(request.url.path)"
-        lock.withLock { seen.append(line) }
-        if let reply = catalog.reply(to: request) {
-            return reply
+        let reply = lock.withLock {
+            seen.append(line)
+            return catalog.reply(to: request)
         }
+        if let reply { return reply }
         onMiss(line)
         return Reply(status: 404, body: Data(#"{"error":"No fixture for this request."}"#.utf8))
     }

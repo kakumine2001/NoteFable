@@ -74,7 +74,8 @@ describe("findNoteBacklinks", () => {
     ]);
     const attaching = { active: true, notes: { some: { noteId: "target" } } };
     expect(mocks.sessionFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { userId: "me", OR: [{ noteId: "target" }, { messages: { some: attaching } }] },
+      // このページの AI パネルで始めた会話でも、表示中の発言が無い空の会話は出さない（チャットの一覧と同じ）。
+      where: { userId: "me", OR: [{ noteId: "target", messages: { some: { active: true } } }, { messages: { some: attaching } }] },
       orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
       take: 50,
       select: expect.objectContaining({ messages: { where: attaching, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1, select: { id: true } } }),

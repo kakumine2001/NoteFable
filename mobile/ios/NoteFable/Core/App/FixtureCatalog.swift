@@ -20,6 +20,7 @@ struct FixtureCatalog: Sendable {
     }
 
     enum Prompts {
+        static let rejected = "Check this route against my notes."
         static let streaming = "Compare Liquid Glass and earlier blur materials on iOS."
         static let streamed = "Summarize Liquid Glass and blur materials on iOS."
     }
@@ -101,7 +102,9 @@ struct FixtureCatalog: Sendable {
         self.story = story
     }
 
-    func reply(to request: HTTPRequest) -> FixtureTransport.Reply? {
+    private var projectChatSent = false
+
+    mutating func reply(to request: HTTPRequest) -> FixtureTransport.Reply? {
         guard request.url.host?.lowercased() == FixtureMode.host,
               let components = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
         else { return nil }
@@ -125,7 +128,13 @@ struct FixtureCatalog: Sendable {
             return modelsReply()
 
         case ("GET", "/api/sessions"):
-            return jsonReply(sessionsPayload())
+            let original = sessionsPayload()
+            guard projectChatSent else { return jsonReply(original) }
+            let row: JSONValue = [
+                "id": .string(IDs.liveSession), "title": .string(Prompts.streamed),
+                "projectId": .string(IDs.appProject), "updatedAt": .string(iso(0)),
+            ]
+            return jsonReply(["sessions": .array([row] + (original["sessions"]?.arrayValue ?? []))])
 
         case ("POST", "/api/sessions"):
             let projectId = JSONValue.parse(bodyData(request.body))?["projectId"]?.stringValue
@@ -1140,9 +1149,15 @@ struct FixtureCatalog: Sendable {
         ]
     }
 
-    private func chatStreamReply(for request: HTTPRequest) -> FixtureTransport.Reply {
+    private mutating func chatStreamReply(for request: HTTPRequest) -> FixtureTransport.Reply {
         let sessionId = extractMultipartField("sessionId", from: request.body) ?? IDs.liveSession
         let message = extractMultipartField("message", from: request.body)
+        if message == Prompts.rejected {
+            return jsonReply(["error": "Failed to send message.", "turnStored": false], status: 500)
+        }
+        if message == Prompts.streamed, extractMultipartField("projectId", from: request.body) == IDs.appProject {
+            projectChatSent = true
+        }
         // 长聊天的回答（chat-regenerate）保持生成中：结束的话对账会换回原来的长回答。
         let hold = (streamHoldsOpen && message != Prompts.streamed) || sessionId == IDs.longSession
         var chunks: [Data] = [

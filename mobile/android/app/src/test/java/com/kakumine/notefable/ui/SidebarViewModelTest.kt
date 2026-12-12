@@ -72,7 +72,6 @@ class SidebarViewModelTest {
         var fail = false
         var reorderResult = listOf<SessionOrderUpdate>()
         /** 设了以后新建聊天要等它：模拟慢请求。 */
-        var createGate: CompletableDeferred<Unit>? = null
 
         override suspend fun updateSession(id: String, title: String?, pinned: Boolean?, project: ProjectChange?) {
             if (fail) throw IOException("offline")
@@ -83,7 +82,6 @@ class SidebarViewModelTest {
         }
         override suspend fun createSession(projectId: String?): SessionSummary {
             created += projectId
-            createGate?.await()
             return SessionSummary("created", "New chat", projectId = projectId)
         }
         override suspend fun reorderSession(id: String, targetId: String, after: Boolean) = reorderResult
@@ -251,42 +249,45 @@ class SidebarViewModelTest {
     }
 
     @Test
-    fun `new chat in a project reuses an empty open chat by moving it`() = runTest(dispatcher) {
+    fun `new chat in a project opens a project draft instead of moving the empty open chat`() = runTest(dispatcher) {
         val (chat, sidebar, api) = setup(listOf(SessionSummary("a", "New chat")))
         chat.openSession("a")
         advanceUntilIdle()
-        assertTrue(sidebar.newChatInProject("p1"))
-        assertEquals(Triple("a", null, ProjectChange("p1")), api.updates.single())
+        sidebar.newChatInProject("p1")
+        advanceUntilIdle()
+        assertTrue(api.updates.isEmpty())
         assertTrue(api.created.isEmpty())
-        assertEquals("p1", chat.state.value.sessions.single().projectId)
+        assertNull(chat.state.value.activeSessionId)
+        assertEquals("p1", chat.state.value.draftProjectId)
+        assertNull(chat.state.value.sessions.single().projectId)
     }
 
     @Test
-    fun `new chat in a project creates and opens one when nothing reusable is open`() = runTest(dispatcher) {
+    fun `new chat in a project makes no create call and adds no list row`() = runTest(dispatcher) {
         val (chat, sidebar, api) = setup(listOf(SessionSummary("a", "Real title")))
         chat.openSession("a")
         advanceUntilIdle()
-        assertTrue(sidebar.newChatInProject("p2"))
-        assertEquals(listOf<String?>("p2"), api.created)
-        assertEquals("created", chat.state.value.activeSessionId)
-        assertEquals("created", chat.state.value.sessions.first().id)
+        sidebar.newChatInProject("p2")
+        advanceUntilIdle()
+        assertTrue(api.created.isEmpty())
+        assertNull(chat.state.value.activeSessionId)
+        assertEquals("p2", chat.state.value.draftProjectId)
+        assertEquals(listOf("a"), chat.state.value.sessions.map { it.id })
+        assertFalse("p2" in sidebar.state.value.collapsed)
     }
 
     @Test
-    fun `a slow project chat does not pull the user away from a chat opened meanwhile`() = runTest(dispatcher) {
+    fun `opening another chat drops the project draft without leaving anything behind`() = runTest(dispatcher) {
         val (chat, sidebar, api) = setup(listOf(SessionSummary("a", "Real title"), SessionSummary("b", "Other")))
         chat.openSession("a")
         advanceUntilIdle()
-        val gate = CompletableDeferred<Unit>()
-        api.createGate = gate
-        val result = async { sidebar.newChatInProject("p2") }
-        advanceUntilIdle()
+        sidebar.newChatInProject("p2")
         chat.openSession("b")
-        gate.complete(Unit)
         advanceUntilIdle()
-        assertFalse(result.await())
         assertEquals("b", chat.state.value.activeSessionId)
-        assertEquals("created", chat.state.value.sessions.first().id)
+        assertNull(chat.state.value.draftProjectId)
+        assertTrue(api.created.isEmpty())
+        assertEquals(listOf("a", "b"), chat.state.value.sessions.map { it.id })
     }
 
     @Test
@@ -337,15 +338,17 @@ class SidebarViewModelTest {
     }
 
     @Test
-    fun `moving the empty open chat into a project keeps the drawer open on failure`() = runTest(dispatcher) {
-        val (chat, sidebar, api) = setup(listOf(SessionSummary("a", "New chat")))
-        chat.openSession("a")
+    fun `the project draft moves to another project, and New chat makes it a plain chat`() = runTest(dispatcher) {
+        val (chat, sidebar, api) = setup(emptyList())
+        sidebar.newChatInProject("p1")
+        sidebar.newChatInProject("p2")
         advanceUntilIdle()
-        api.fail = true
-        assertFalse(sidebar.newChatInProject("p1"))
-        assertEquals(R.string.sb_err_save_chat, sidebar.state.value.createError?.fallback)
-        sidebar.dismissCreateError()
-        assertNull(sidebar.state.value.createError)
+        assertNull(chat.state.value.activeSessionId)
+        assertEquals("p2", chat.state.value.draftProjectId)
+        chat.newChat()
+        assertNull(chat.state.value.draftProjectId)
+        assertTrue(api.created.isEmpty())
+        assertTrue(api.updates.isEmpty())
     }
 
     @Test

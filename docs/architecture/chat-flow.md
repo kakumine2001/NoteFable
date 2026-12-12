@@ -29,7 +29,7 @@ sequenceDiagram
     ChatAPI->>Auth: Resolve device or signed-in account user
     Auth->>Database: Find or create user
     ChatAPI->>Database: Reserve chat quota atomically
-    ChatAPI->>Database: Find or create session
+    ChatAPI->>Database: Find session (existing chat only)
 
     alt Files attached
         ChatAPI->>PrivateBlob: Verify owner, actual size/type and read temporary files
@@ -38,7 +38,7 @@ sequenceDiagram
         Files-->>ChatAPI: Text image input and storage path
     end
 
-    ChatAPI->>Database: Save user message
+    ChatAPI->>Database: Save user message (new chat: create session in the same transaction)
     ChatAPI->>Database: Load history or restore provider compaction state
     ChatAPI->>Provider: Start response
     Provider-->>ChatAPI: Stream text
@@ -48,7 +48,7 @@ sequenceDiagram
 
 ## 前端发送的数据
 
-附件里的图片会留在文件仓库，计入用户的文件存储（[database.md](database.md#storedfile)）：`POST /api/uploads` 发上传凭证前先检查这批图片放不放得下（文本、PDF 只取文字，不算），放不下返回 413 `{ error, code: "storage_limit", tier, used, limit }`；`/api/chat` 保存图片时再逐张检查（并发时的最后一道），放不下时退还这次次数并返回同样的 413。附件一选上就上传，所以这个 413 通常在添加时就来：那张附件的缩略图变成失败（红色，可以重试或 ×），网页（`/app` 和页面 AI 面板）在输入栏上方显示 `StorageLimitPrompt`；带着这样的附件按发送时不发送，再显示一次这个提示。`/api/chat` 的 413 同样不发送，文字和附件留在输入栏，显示 `StorageLimitPrompt`（用量、游客的登录按钮、免费用户的 Pro 升级按钮、“删除不需要的文件”）；Android / iOS 相同（iOS 的升级按钮只在开放 App Store 购买时给已登录的免费用户显示，点了打开设置的方案页）。
+附件里的图片会留在文件仓库，计入用户的文件存储（[database.md](database.md#storedfile)）：`POST /api/uploads` 发上传凭证前先检查这批图片放不放得下（文本、PDF 只取文字，不算），放不下返回 413 `{ error, code: "storage_limit", tier, used, limit }`；`/api/chat` 保存图片时再逐张检查（并发时的最后一道），放不下时退还这次次数并返回同样的 413（新聊天这时还没有创建会话，见“Session 创建”）。附件一选上就上传，所以这个 413 通常在添加时就来：那张附件的缩略图变成失败（红色，可以重试或 ×），网页（`/app` 和页面 AI 面板）在输入栏上方显示 `StorageLimitPrompt`；带着这样的附件按发送时不发送，再显示一次这个提示。`/api/chat` 的 413 同样不发送，文字和附件留在输入栏，显示 `StorageLimitPrompt`（用量、游客的登录按钮、免费用户的 Pro 升级按钮、“删除不需要的文件”）；Android / iOS 相同（iOS 的升级按钮只在开放 App Store 购买时给已登录的免费用户显示，点了打开设置的方案页）。
 
 `/api/chat` 在调用模型前预占一次聊天额度（未登录与免费登录按天计，Pro 按账期计），页面里的 AI 助手、“整理成笔记”（Create page，见下文）、画成图和 AI 生成幻灯片（大纲、整套各 1 次）也使用同一份额度。满额时返回 `429`（`{ error, code: "usage_limit", tier, kind }`）；游客看到可关闭的登录引导（`GuestLimitPrompt`，点开与侧栏相同的 Google / 邮箱登录弹窗），已登录免费用户在启用订阅时看到升级引导（`UpgradePrompt`）。流式回答必须正常完成；失败或取消且没有交付正文或编辑提案时退还次数，已经交付的部分正文或提案仍计数。具体档位、并发控制与重置时间见[用量计数](database.md#usagecounter)与[付费方案](billing.md)。
 
@@ -170,7 +170,7 @@ POST /api/chat
 
 ### 在新聊天中分支
 
-回答“…”菜单里的 **Branch in new chat**：`POST /api/sessions/:id/branch`，body `{ messageId, title }`。把当前显示的这一枝、到这条消息为止的全部消息复制成一个新会话（同一个项目、同一个图标，`titleManual` 为 true；`title` 由界面按语言拼成“Branch · 原标题”，超过 120 字符时截断），返回 201 `{ session }`，界面打开它（等待期间去了别的会话就只加进列表；同时只发一个请求）。复制的内容：正文、模型、途中经过、思考时长、创建时间、附件行和附加的页面；`parentId` 逐条连好（第一条是 `"root"`），创建时间相同的相邻消息错开 1 毫秒以保持显示顺序。图片的存储路径是共用的（删除会话不删除图片文件，所以删掉其中一个不影响另一个）。不复制的：别的版本、提案（`NoteProposal`）、`providerContext`——压缩状态记着原消息的 ID，新会话从正文历史重新开始。事务超时放宽到 30 秒（长对话要复制附件的抽取文字）。和保存笔记一样不计入聊天使用额度。
+回答“…”菜单里的 **Branch in new chat**：`POST /api/sessions/:id/branch`，body `{ messageId, title }`。把当前显示的这一枝、到这条消息为止的全部消息复制成一个新会话（同一个项目、同一个图标，`titleManual` 为 true；`title` 由界面按语言拼成“Branch · 原标题”，超过 120 字符时截断），返回 201 `{ session }`，界面打开它（等待期间去了别的会话就只加进列表；同时只发一个请求）。复制的内容：正文、模型、途中经过、思考时长、创建时间、附件行和附加的页面；`parentId` 逐条连好（第一条是 `"root"`），创建时间相同的相邻消息错开 1 毫秒以保持显示顺序。图片的存储路径是共用的（删除会话不删除图片文件，所以删掉其中一个不影响另一个）。不复制的：别的版本、提案（`NoteProposal`）、`providerContext`——压缩状态记着原消息的 ID，新会话从正文历史重新开始。复制前先取这个会话的复制锁（`lockAttachmentCopies`；发送失败时的撤回只在取得它时才删图片，所以不会复制到将被删除的图片；不锁会话行，复制期间同一会话的发送、回答保存照常进行）。事务超时放宽到 30 秒（长对话要复制附件的抽取文字）。和保存笔记一样不计入聊天使用额度。
 
 ### 界面
 
@@ -188,16 +188,30 @@ POST /api/chat
 find Session where id + userId match（请求带 noteId 时还要求 Session.noteId 相同：页面 AI 面板只能续用在这个页面里开始的会话；Chats 的请求不带 noteId，可以续用本人的任何会话，包括在页面里开始的）
 ```
 
-如果没有：
+如果没有：不在这里创建，等附件准备好之后，和第一条发言放在同一个事务里（`startChatWithUserTurn`）：
 
 ```text
 create Session
 title = message 前部生成（仅作临时标题）
+create USER Message（parentId = root）
 ```
+
+网页、Android 和 iOS 的「新聊天」和项目快捷入口只打开本地草稿。普通聊天、项目主页和页面 AI 面板都在首条消息提交时创建会话。没有发送、附件准备失败或保存前被拒时，列表和项目计数不变。首次发送使用临时键，离开时生成可以继续，新草稿使用独立的键。收到聊天响应头 `X-Session-Id` 或生图结果的 `sessionId` 后，客户端将消息和任务移到会话 ID 下并更新列表。若用户已切换聊天，不抢回焦点。等待聊天 ID 时点停止，收到 ID 后向对应会话发送停止请求。
+
+会话列表（含页面 AI 面板）、项目聊天计数、搜索和反向链接只展示有 `active: true` 消息的会话。保留旧版 `POST /api/sessions` 和按 ID 打开本人空会话的能力。旧客户端预建的空会话刷新后会从列表消失，发送第一条消息后重新出现。无需迁移或删除历史数据。
+
+### 发送失败时不留下半截的一轮
+
+网页聊天、页面 AI 面板、Android 和 iOS 发送时带 `restoreOnFailure=1`。`/api/chat` 和 `/api/images` 的非 2xx JSON 增加 `turnStored`，保留原来的状态码、错误文、上限信息和响应头。
+
+- `false` 表示确定没保存或已撤回。移除本地临时提问和回答，恢复输入、引用、图片、文件和附加页面，保留等待时新增的内容，按原规则提示限额或显示发送错误。只有 `404` 且 `code=session_not_found` 才退出已删除的聊天并把内容留在新草稿里。
+- `true` 表示本轮仍在服务器上。`null` 表示数据库提交结果无法确认。两者和网络中断都保留失败气泡，避免重复发送。旧服务端缺这个字段时仍识别原有的 429 / 413 上限响应。编辑与重新生成沿用原来恢复旧版本的逻辑。
+- 保存前拒绝或回滚会退还已预占的次数。新聊天和第一条提问同一事务提交。保存后、回答流开始前发生错误时，只有带上述标记的普通发送或编辑会尝试撤回。旧客户端普通发送保留原发言。`withdrawUserTurn` 锁住会话，在提问仍是当前分支末尾且没有后续消息时删除它；编辑恢复原分支。只删除本次新建、无人改动过且已经空了的会话。保留的会话中仅由此次发送填上的自动标题恢复成 `New chat`，手改标题不动。流开始后仍按原有规则保存结果。
+- 删除图片前，先提交上述撤回事务。知道会话 ID 时在另一个短事务中尝试独占该会话的附件复制锁，再查所有分支的引用。复制会话持有共享锁，可以同时复制。拿不到独占锁、查引用失败或提交结果不明时交给定期清理；没有会话 ID 时只查本次全新路径的引用。文件删除在事务外，清理失败不会回滚撤回。
 
 所以 Session 所有权始终跟服务端识别的 `User` 绑定：未登录时由签名设备 Cookie 定位，Google / 邮箱登录后由账号会话定位。账号关联与匿名数据处理见 [database.md](database.md#user)。
 
-在项目里新建聊天时使用 `POST /api/sessions`，body 除 `icon` 外还可带 `projectId`，会话从一开始就属于该项目：`projectId` 必须是非空字符串，否则 400 `Project must be a project ID.`；项目不存在或不属于当前用户则 404，且不创建会话；`null` 或不带表示不入项目，也不查项目。会话的 `projectId` 决定每次发送时是否带入项目的共通指示和参考页面，见下文“项目的共通指示与参考页面”。
+新会话可以在 `POST /api/chat` 或 `POST /api/images` 中带 `projectId`。省略或传 JSON `null` 时不归入项目。其他值必须是当前用户的非空项目 ID，格式错误、找不到或不属于本人时，在处理上传和扣次数之前返回 404 `Project not found.`。已有 `sessionId` 时忽略 `projectId`，不能借发送移动会话。项目共通指示和参考页面从首次聊天起生效。旧版 `POST /api/sessions` 仍支持 `icon` 和 `projectId`，保留原来的 400 / 404 校验。
 
 ### AI 标题
 
@@ -583,7 +597,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 `page.tsx` 经 `useWorkspaceEvents`（`src/lib/workspace-page/use-workspace-events.ts`）在首次加载时处理一次（放在 `queueMicrotask` 里并可取消，避免开发模式 StrictMode 的“卸载再挂载”打断读取）：
 
-1. 从 URL 去掉 `chat`、`message`（`history.replaceState`，其他参数保留；同时有 `view=pages` 时，`view` 和 `page` 也一并去掉，以会话为准），刷新或后退不会再次打开。
+1. 从 URL 去掉外部链接带来的 `chat`、`message`，保留其他参数。同时有 `view=pages` 时一并去掉 `view` 和 `page`，以会话为准。另一个写入时机是当前标签页新建聊天。收到 ID 且仍在查看该聊天时，用 `replaceSheetUrl` 写入 `?chat=<id>`，保留手机弹层历史。回答期间刷新即可按链接重新打开已保存的消息。切换到其他内容时只移除本标签页写入的会话参数。
 2. 切到 Chat。ID 必须匹配 `/^[\w-]{1,64}$/`；格式不对不发请求，直接显示 “Failed to load conversation.”。
 3. 否则走与搜索结果相同的 `openChatFromLink(chatId, messageId)`：读取全部消息，再 `revealChatMessage` 滚到那条消息并短暂高亮。会话不存在或不属于当前用户时，经正常的读取路径得到同一个错误提示和一个空的 New chat；找不到消息 ID 则滚到底部。
 

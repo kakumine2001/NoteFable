@@ -84,14 +84,26 @@ describe("listing chats", () => {
   it("lists every chat of the user, including the ones started in a note's AI panel", async () => {
     mocks.findMany.mockResolvedValue([]);
     expect((await GET(new Request("http://localhost/api/sessions"))).status).toBe(200);
-    expect(mocks.findMany.mock.calls.at(-1)![0].where).toEqual({ userId: "mine" });
+    expect(mocks.findMany.mock.calls.at(-1)![0].where).toEqual({ userId: "mine", messages: { some: { active: true } } });
     expect(mocks.findMany.mock.calls.at(-1)![0].select.noteId).toBe(true);
   });
 
   it("lists only the user's own chats of one note, newest first, when a note is given", async () => {
     mocks.findMany.mockResolvedValue([]);
     expect((await GET(new Request("http://localhost/api/sessions?noteId=note1"))).status).toBe(200);
-    expect(mocks.findMany.mock.calls.at(-1)![0].where).toEqual({ userId: "mine", noteId: "note1" });
+    expect(mocks.findMany.mock.calls.at(-1)![0].where).toEqual({ userId: "mine", noteId: "note1", messages: { some: { active: true } } });
     expect(mocks.findMany.mock.calls.at(-1)![0].orderBy).toEqual([{ updatedAt: "desc" }, { id: "desc" }]);
+  });
+
+  it("hides chats without a displayed message (an empty chat from an old app or tab), in the chat list and the page panel's list alike", async () => {
+    vi.clearAllMocks();
+    mocks.findMany.mockResolvedValue([{ id: "with-message", title: "Mitosis" }]);
+    const response = await GET(new Request("http://localhost/api/sessions"));
+    expect(await response.json()).toEqual({ sessions: [{ id: "with-message", title: "Mitosis" }] });
+    await GET(new Request("http://localhost/api/sessions?noteId=note1"));
+    // 一覧から外すだけで、消しはしない（リンクから直接開ける）。
+    expect(mocks.findMany).toHaveBeenCalledTimes(2);
+    for (const [args] of mocks.findMany.mock.calls) expect(args.where.messages).toEqual({ some: { active: true } });
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 });

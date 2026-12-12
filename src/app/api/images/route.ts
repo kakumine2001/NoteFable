@@ -1,3 +1,4 @@
+import { rejectedSend, releaseUnsavedImages, rolledBack, type TurnStored } from "@/lib/chat-send-failure";
 import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { splitQuotedMessage } from "@/lib/chat-quote";
@@ -29,7 +30,10 @@ import { createImageApiEdit, createImageApiGeneration, findGeneratedImage, isRet
 // 生成画像の取り出しは共通のモジュール（src/lib/image-generation.ts）。テストからはここ経由でも読める。
 export { findGeneratedImage };
 import { ROOT_PARENT } from "@/lib/chat-branches";
-import { loadActiveLeafId } from "@/lib/chat-branch-store";
+import { loadActiveLeafId, lockSession, newRowId } from "@/lib/chat-branch-store";
+import { logHarness, safeErrorFields } from "@/lib/harness-log";
+import { isTransientError } from "@/lib/transient-errors";
+import { newChatProjectId } from "@/lib/new-chat-project";
 
 export const runtime = "nodejs";
 
@@ -43,6 +47,8 @@ type ImageRequestBody = {
   size?: unknown;
   quality?: unknown;
   sessionId?: unknown;
+  // 新しいチャットを入れるプロジェクト（sessionId が無いときだけ読む。/api/chat と同じ）。
+  projectId?: unknown;
   model?: unknown;
   reasoning?: unknown;
 };
@@ -128,6 +134,8 @@ async function readImageRequest(request: Request): Promise<ImageRequestInput> {
     size: firstFormString(formData, "size"),
     quality: firstFormString(formData, "quality"),
     sessionId: firstFormString(formData, "sessionId"),
+    // 文字列でない値（ファイル）も、形の違うプロジェクトとして断れるようにそのまま渡す。
+    projectId: formData.has("projectId") ? formData.get("projectId") : undefined,
     model: firstFormString(formData, "model"),
     reasoning: firstFormString(formData, "reasoning"),
     uploads: firstFormString(formData, "uploads"),
@@ -137,7 +145,7 @@ async function readImageRequest(request: Request): Promise<ImageRequestInput> {
 
 function getErrorMessage(error: unknown) {
   // ストリーム内外の catch で使う、画像生成向けのエラーメッセージ整形。
-  return sanitizeErrorMessage(error, "Image generation failed.");
+  return sanitizeErrorMessage(error, "Failed to generate image.");
 }
 
 function summarizeImageApiResponse(data?: ImageApiResponse) {
@@ -177,24 +185,51 @@ function isSupportedImageGenerationInput(file: File) {
 }
 
 export async function POST(request: Request) {
-  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
+  try {
+    const response = isThirdPartyAiOptedOutRequest(request) ? aiConsentRequiredResponse() : await generateImage(request);
+    return response.ok ? response : rejectedSend(response);
+  } catch (error) {
+    logHarness("images.prepare_failed", safeErrorFields(error), "error");
+    return Response.json({ error: msg("Failed to generate image."), turnStored: false }, { status: 500 });
+  }
+}
+
+async function generateImage(request: Request) {
   // 画像生成専用 API。
   // 入力検証と権限確認をしたうえで、完了画像だけを保存・履歴化して返す。
   // リクエスト本文の解析結果。各フィールドは後で個別に型チェックする。
   let body: ImageRequestInput;
 
+  const invalidRequest = (error: unknown) => {
+    const status = error instanceof AttachmentValidationError ? error.status : 400;
+    const message = error instanceof Error ? error.message : "Invalid request body.";
+
+    return NextResponse.json({ error: message }, { status });
+  };
+
   try {
     body = await readImageRequest(request);
+  } catch (error) {
+    return invalidRequest(error);
+  }
+
+  // 新しいチャットを入れるプロジェクト。確かめたうえで、新しく作る会話だけに付ける。既存の会話への生成（sessionId あり）では読まない。
+  // 他人の・無いプロジェクトなら、参照画像を読み込む前、容量や回数を数える前、何かを書く前に 404 で断る（/api/chat と同じ）。
+  let newChatProject: string | null = null;
+  if (!(typeof body.sessionId === "string" && body.sessionId.trim()) && body.projectId !== undefined && body.projectId !== null) {
+    const owned = await newChatProjectId(body.projectId, (await getOrCreateUser()).id);
+    if (owned === false) return NextResponse.json({ error: msg("Project not found.") }, { status: 404 });
+    newChatProject = owned;
+  }
+
+  try {
     if (body.uploads) {
       const tickets = parseUploadReferences(body.uploads);
       const user = await getOrCreateUser();
       body.files = await loadChatUploads(tickets, user.id, body.files);
     }
   } catch (error) {
-    const status = error instanceof AttachmentValidationError ? error.status : 400;
-    const message = error instanceof Error ? error.message : "Invalid request body.";
-
-    return NextResponse.json({ error: message }, { status });
+    return invalidRequest(error);
   }
 
   // 画像生成の元になるプロンプト。文字列でない場合は空文字として扱い、後で必須チェックする。
@@ -244,6 +279,8 @@ export async function POST(request: Request) {
   let usageTicket: UsageTicket | null = null;
   // 保存したが、まだどの発言からも参照されていない画像。発言を保存する前に失敗したら消す。
   const storedPaths: string[] = [];
+  let copySessionId = sessionId;
+  let turnStored: TurnStored = false;
 
   try {
     // 匿名ユーザーを確定し、既存セッションが指定されている場合は所有者確認に使う。
@@ -258,7 +295,7 @@ export async function POST(request: Request) {
       });
 
       if (!existingSession) {
-        return NextResponse.json({ error: msg("Session not found.") }, { status: 404 });
+        return NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 });
       }
     }
 
@@ -344,9 +381,6 @@ export async function POST(request: Request) {
       }
     }
 
-    // 既存セッションがあればそれを使い、新規なら完了時に作ったセッションをここへ入れる。
-    let session = existingSession;
-
     if (!imageBase64) {
       if (lastGenerationError) {
         throw lastGenerationError;
@@ -359,14 +393,6 @@ export async function POST(request: Request) {
     // 生成画像を保存し、DB には相対パスを記録する。生成はもう済んで費用も掛かっているので、容量に数えるが上限では断らない。
     const imageStoragePath = await storeFile(user, { path: newChatImagePath("image/png"), kind: "CHAT_IMAGE", buffer: imageBuffer, mimeType: "image/png" }, { enforce: false, held: true });
     storedPaths.push(imageStoragePath);
-    // 新規チャットから生成した場合は、完了画像ができた時点でセッションを作る。
-    session ??= await prisma.session.create({
-      data: {
-        userId: user.id,
-        title: makeTitle(prompt),
-      },
-      select: { id: true, title: true },
-    });
 
     const inputAttachmentCreates = imageInputs.map((image, index) => ({
       filename: image.filename,
@@ -375,54 +401,112 @@ export async function POST(request: Request) {
       imageStoragePath: referencePaths[index],
     }));
 
-    // 会話履歴上は、ユーザーが画像生成プロンプトを送った発言として保存する。表示中の枝の末尾に続ける。
-    const promptMessage = await prisma.message.create({
-      data: {
-        sessionId: session.id,
-        role: "USER",
-        content: prompt,
-        model,
-        reasoningEffort: toDbReasoning(reasoning),
-        // 新しく作ったチャットにはまだ発言が無い。
-        parentId: existingSession ? await loadActiveLeafId(session.id) : ROOT_PARENT,
-        attachments: inputAttachmentCreates.length
-          ? {
-              create: inputAttachmentCreates,
-            }
-          : undefined,
-      },
-    });
-    // 参照画像はここから発言が参照する（残りは生成画像だけ）。
-    storedPaths.splice(0, storedPaths.length, imageStoragePath);
+    // 会話の行（新規チャットのとき）、プロンプトの発言、生成画像の回答、タイトルと更新日時を 1 つのトランザクションで保存する（/api/chat と同じく、
+    // 新規チャットの会話は最初の発言と一緒に作る）。どこで失敗しても会話も発言も残らず、保存した画像は下の catch で消える。
+    // 未保存と確定したときだけ、対応するクライアントが文字と添付を入力欄に戻す。
+    // 新しい会話・プロンプト・回答の ID は先に決めておく。支払い済みの画像を DB の一時的な失敗で捨てないよう 1 度だけ送り直し、
+    // 1 回目が実は保存できていた（同じ ID の回答がある）ならそれを使う（/api/chat の回答の保存と同じ。送り直しで同じ発言が 2 つにならない）。
+    const ids = { session: newRowId(), prompt: newRowId(), answer: newRowId() };
+    const write = () => prisma.$transaction(async (tx) => {
+      // 既存の会話は行を押さえてから末尾を読む（/api/chat と同じく、同時の送信と同じ親の下に並ばず、回答前に失敗した送信の取り消しと重ならない）。
+      // 生成している間に消された会話には保存しない。
+      if (existingSession && !await lockSession(tx, existingSession.id, user.id)) return null;
+      // 新規チャットから生成した場合は、完了画像ができた時点でセッションを作る。
+      const session = existingSession ?? await tx.session.create({
+        data: {
+          id: ids.session,
+          userId: user.id,
+          title: makeTitle(prompt),
+          ...(newChatProject ? { projectId: newChatProject } : {}),
+        },
+        select: { id: true, title: true },
+      });
 
-    // アシスタント発言は本文なしで、生成画像を添付として保存する。
-    await prisma.message.create({
-      data: {
-        sessionId: session.id,
-        role: "ASSISTANT",
-        content: "",
-        model,
-        reasoningEffort: toDbReasoning(reasoning),
-        parentId: promptMessage.id,
-        attachments: {
-          create: {
-            filename: "generated-image.png",
-            mimeType: "image/png",
-            size: imageBuffer.byteLength,
-            imageStoragePath,
+      // 会話履歴上は、ユーザーが画像生成プロンプトを送った発言として保存する。表示中の枝の末尾に続ける。
+      copySessionId = session.id;
+      const promptMessage = await tx.message.create({
+        data: {
+          id: ids.prompt,
+          sessionId: session.id,
+          role: "USER",
+          content: prompt,
+          model,
+          reasoningEffort: toDbReasoning(reasoning),
+          // 新しく作ったチャットにはまだ発言が無い。
+          parentId: existingSession ? await loadActiveLeafId(session.id, tx) : ROOT_PARENT,
+          attachments: inputAttachmentCreates.length
+            ? {
+                create: inputAttachmentCreates,
+              }
+            : undefined,
+        },
+      });
+
+      // アシスタント発言は本文なしで、生成画像を添付として保存する。
+      await tx.message.create({
+        data: {
+          id: ids.answer,
+          sessionId: session.id,
+          role: "ASSISTANT",
+          content: "",
+          model,
+          reasoningEffort: toDbReasoning(reasoning),
+          parentId: promptMessage.id,
+          attachments: {
+            create: {
+              filename: "generated-image.png",
+              mimeType: "image/png",
+              size: imageBuffer.byteLength,
+              imageStoragePath,
+            },
           },
         },
-      },
-    });
+      });
 
+      // Only replace the placeholder; never overwrite a title renamed while generation ran.
+      await tx.session.updateMany({
+        where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
+        data: { title: makeTitle(prompt) },
+      });
+      await tx.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
+      // 取引の確定通知が途切れたら、二重送信を防ぐため未保存とは断定しない。
+      turnStored = null;
+      return session;
+    });
+    // 確定段階で失敗した試行だけ結果が不明。書き込み中や競合でのロールバックなら安全に戻せる。
+    const save = async () => {
+      const previous = turnStored;
+      try {
+        return await write();
+      } catch (error) {
+        if (rolledBack(error)) turnStored = previous;
+        throw error;
+      }
+    };
+    let session: { id: string } | null;
+    try {
+      session = await save().catch((error: unknown) => {
+        if (!isTransientError(error)) throw error;
+        logHarness("images.save_retry", safeErrorFields(error), "error");
+        return save();
+      });
+    } catch (error) {
+      if (turnStored !== null) throw error;
+      // どちらの試行で確認が途切れても、同じ回答 ID を一度だけ確かめる。確認できなければ画像は消さない。
+      const saved = await prisma.message.findFirst({ where: { id: ids.answer }, select: { sessionId: true } }).catch(() => null);
+      if (!saved) throw error;
+      session = { id: saved.sessionId };
+    }
+    if (!session) {
+      // 見つからなかったときと同じく 404 にし、回数を戻す。送り直しの前の 1 回目が実は保存できていた場合に備えて、
+      // 添付の行が指している画像は消さない（会話ごと消えていれば指す行も無い）。
+      await refundUsage(usageTicket);
+      await releaseUnsavedImages(storedPaths.splice(0), copySessionId);
+      return NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 });
+    }
+    // 参照画像と生成画像は、ここから発言が参照する。
+    turnStored = true;
     storedPaths.length = 0;
-
-    // Only replace the placeholder; never overwrite a title renamed while generation ran.
-    await prisma.session.updateMany({
-      where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
-      data: { title: makeTitle(prompt) },
-    });
-    await prisma.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
 
     return NextResponse.json(
       {
@@ -442,7 +526,8 @@ export async function POST(request: Request) {
     const message = getErrorMessage(error);
     // 保存に失敗して利用者が画像を受け取れなかった場合も戻す。
     await refundUsage(usageTicket);
-    await discardStoredFiles(storedPaths);
+    // 保存の確定だけが伝わらなかったとき（発言は保存されている）に備えて、添付の行が指している画像は消さない。確かめられなければ後片付けに任せる。
+    if (turnStored === false) await releaseUnsavedImages(storedPaths, copySessionId);
 
     console.error("Image generation failed", {
       hasReferenceImages: imageInputs.length > 0,
@@ -450,6 +535,6 @@ export async function POST(request: Request) {
       error: message,
     });
 
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message, turnStored }, { status: 500 });
   }
 }

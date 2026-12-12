@@ -27,6 +27,24 @@ final class FixtureTransportTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    func testScreenshotSendsRestoreUnsavedQuestionsAndListAcceptedProjectChats() async throws {
+        let catalog = FixtureCatalog(image: Self.samplePNG)
+        let api = makeApi(FixtureTransport(catalog: catalog), baseUrl: FixtureMode.baseURL)
+        let before = try await api.sessions()
+        do {
+            for try await _ in api.streamChat(ChatRequest(message: FixtureCatalog.Prompts.rejected, sessionId: FixtureCatalog.IDs.kyotoSession)) {}
+            XCTFail("Expected the screenshot failure")
+        } catch let error as ApiException {
+            XCTAssertEqual(error.turnStored, false)
+        }
+        let afterRejection = try await api.sessions()
+        XCTAssertEqual(before, afterRejection)
+        for try await _ in api.streamChat(ChatRequest(message: FixtureCatalog.Prompts.streamed, projectId: FixtureCatalog.IDs.appProject)) {}
+        let afterSend = try await api.sessions()
+        XCTAssertEqual(afterSend.count, before.count + 1)
+        XCTAssertEqual(afterSend.first?.projectId, FixtureCatalog.IDs.appProject)
+    }
+
     func testAllFixtureRoutesDecodeWithZeroMisses() async throws {
         let misses = MissRecorder()
         let catalog = FixtureCatalog(account: .signedIn, now: Self.fixedNow, image: Self.samplePNG)

@@ -16,8 +16,11 @@ struct ApiException: Error, Equatable, Sendable {
     /// 容量上限（413 storage_limit）时的已用量和上限（字节）。
     let used: Int?
     let limit: Int?
+    /// 只有明确的 false 才能安全重发。没有这个字段的旧服务端沿用原来的上限处理。
+    let turnStored: Bool?
+    let turnStatusProvided: Bool
 
-    init(status: Int, message: String, code: String? = nil, tier: String? = nil, kind: String? = nil, used: Int? = nil, limit: Int? = nil) {
+    init(status: Int, message: String, code: String? = nil, tier: String? = nil, kind: String? = nil, used: Int? = nil, limit: Int? = nil, turnStored: Bool? = nil, turnStatusProvided: Bool = false) {
         self.status = status
         self.message = message
         self.code = code
@@ -25,6 +28,8 @@ struct ApiException: Error, Equatable, Sendable {
         self.kind = kind
         self.used = used
         self.limit = limit
+        self.turnStored = turnStored
+        self.turnStatusProvided = turnStatusProvided || turnStored != nil
     }
 
     static let USAGE_LIMIT_CODE = "usage_limit"
@@ -48,7 +53,8 @@ struct ApiException: Error, Equatable, Sendable {
         let sentence = error?.error.flatMap { ApiText.isBlank($0) ? nil : $0 }
         return ApiException(
             status: status, message: sentence ?? "HTTP \(status)", code: error?.code, tier: error?.tier, kind: error?.kind,
-            used: error?.used, limit: error?.limit
+            used: error?.used, limit: error?.limit, turnStored: error?.turnStored,
+            turnStatusProvided: error?.turnStored != nil || JSONValue.parse(body)?["turnStored"] != nil
         )
     }
 

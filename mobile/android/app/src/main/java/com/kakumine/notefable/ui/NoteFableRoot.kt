@@ -128,7 +128,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     LaunchedEffect(side.projectsLoaded, side.projects) {
         if (side.projectsLoaded) viewModel.onKnownProjectsUpdated()
     }
-    var creatingHubChat by remember { mutableStateOf(false) }
     val activity = LocalActivity.current ?: return
     val app = LocalContext.current.applicationContext as NoteFableApp
     DisposableEffect(app, accountViewModel) {
@@ -458,8 +457,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             } else {
                 viewModel.refreshSessions()
                 sidebarViewModel.refreshProjects()
-                // 上次"在项目里新建聊天"的失败原因只在当时那次打开里显示（网页的 sendError 下一次操作就清掉）。
-                sidebarViewModel.dismissCreateError()
             }
         }
     }
@@ -760,7 +757,9 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             side.projects.firstOrNull { it.id == hub.projectId }
         }
         val activeSessionProject = if (side.surface == null) {
-            state.sessions.firstOrNull { it.id == state.activeSessionId }?.projectId?.let { pid ->
+            // 还没拿到会话 ID 的项目新聊天也显示它属于的项目。
+            (state.sessions.firstOrNull { it.id == state.activeSessionId }?.projectId
+                ?: state.draftProjectId.takeIf { state.activeSessionId == null })?.let { pid ->
                 side.projects.firstOrNull { it.id == pid }
             }
         } else null
@@ -782,20 +781,13 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
                     viewModel.newChat()
                 },
                 onSend = { text ->
+                    // 项目页的输入栏：发出的第一条建一个属于这个项目的聊天（服务端收下时才建，之前不建空聊天）。
                     val hub = activeHubProject
-                    if (hub == null) {
-                        viewModel.send(text)
-                    } else if (!creatingHubChat && text.trim().isNotEmpty()) {
-                        creatingHubChat = true
-                        scope.launch {
-                            val ok = sidebarViewModel.newChatInProject(hub.id)
-                            creatingHubChat = false
-                            if (ok) {
-                                sidebarViewModel.closeProjectSurface()
-                                viewModel.send(text)
-                            }
-                        }
+                    if (hub != null && text.trim().isNotEmpty()) {
+                        sidebarViewModel.newChatInProject(hub.id)
+                        sidebarViewModel.closeProjectSurface()
                     }
+                    viewModel.send(text)
                 },
                 onStop = viewModel::stop,
                 onSelectModel = viewModel::selectModel,

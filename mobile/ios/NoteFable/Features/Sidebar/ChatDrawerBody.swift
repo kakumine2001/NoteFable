@@ -115,9 +115,6 @@ private struct ChatDrawerList: View, Equatable {
             if side.projectsFailed {
                 SidebarSmallNote(L("sb_err_load_projects"), color: Sm.danger)
             }
-            if let error = side.createError {
-                SidebarSmallNote(sidebarErrorText(error, app.systemText), color: Sm.danger)
-            }
             ForEach(visibleRegularProjects) { project in
                 projectRow(project, activeHubId: activeHubId)
             }

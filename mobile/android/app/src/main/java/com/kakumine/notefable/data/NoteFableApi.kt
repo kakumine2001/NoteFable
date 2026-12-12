@@ -46,6 +46,11 @@ data class ChatRequest(
     val edit: String? = null,
     /** 重新生成回答：要重做的那条回答的 ID（`regenerate` 字段）。不发 `message`。 */
     val regenerate: String? = null,
+    /**
+     * 新对话（[sessionId] 为 null）要建在哪个项目里（`projectId` 字段）。服务端连同第一条提问一起建对话；
+     * 不是自己的项目时返回 404 "Project not found."，什么都不保存、不计用量。已有对话的发送不带它（服务端也不读）。
+     */
+    val projectId: String? = null,
 )
 
 @kotlinx.serialization.Serializable
@@ -86,11 +91,13 @@ class NoteFableApi(
         // 编辑和重新生成沿用原来那条提问的附件和笔记，不带新的（网页 rerunTurn）。
         val rerun = request.edit != null || request.regenerate != null
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("restoreOnFailure", "1")
             .apply { if (request.regenerate == null) addFormDataPart("message", request.message) }
             .apply { request.model?.let { addFormDataPart("model", it) } }
             .apply { request.reasoning?.let { addFormDataPart("reasoning", it) } }
             .addFormDataPart("webSearch", request.webSearch)
             .apply { request.sessionId?.let { addFormDataPart("sessionId", it) } }
+            .apply { if (request.sessionId == null) request.projectId?.let { addFormDataPart("projectId", it) } }
             .apply { if (!rerun) addFormDataPart("uploads", uploadsJson(request.uploads)) }
             .apply { if (!rerun && request.pages.isNotEmpty()) addFormDataPart("pages", uploadsJson(request.pages)) }
             .apply { request.edit?.let { addFormDataPart("edit", it) } }
@@ -141,10 +148,12 @@ class NoteFableApi(
 
     override suspend fun generateImage(request: ChatRequest): ImageResult {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("restoreOnFailure", "1")
             .addFormDataPart("prompt", request.message)
             .apply { request.model?.let { addFormDataPart("model", it) } }
             .apply { request.reasoning?.let { addFormDataPart("reasoning", it) } }
             .apply { request.sessionId?.let { addFormDataPart("sessionId", it) } }
+            .apply { if (request.sessionId == null) request.projectId?.let { addFormDataPart("projectId", it) } }
             .addFormDataPart("uploads", uploadsJson(request.uploads))
             .build()
         // 生成一张图常常超过一分钟，和流式回答一样不设总超时，靠取消结束。

@@ -135,6 +135,8 @@ struct ChatUiState: Equatable, Sendable {
     var chosenModelId: String? = nil
     var chosenReasoning: String? = nil
     var activeSessionId: String? = nil
+    /// 项目草稿没有会话 ID，第一条发送成功后由会话接管归属。
+    var draftProjectId: String? = nil
     var messages: [UiMessage] = []
     var messagesLoading = false
     var messagesFailed = false

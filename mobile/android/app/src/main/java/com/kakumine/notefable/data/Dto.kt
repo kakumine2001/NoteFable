@@ -95,6 +95,7 @@ data class ApiError(
     val kind: String? = null,
     val used: Long? = null,
     val limit: Long? = null,
+    val turnStored: Boolean? = null,
 )
 
 // POST /api/uploads：每个文件一张上传凭证（ticket）和存放路径；mode 是 "blob"（线上）或 "local"（本机开发）。

@@ -5,28 +5,21 @@ import CoreGraphics
 import XCTest
 @testable import NoteFableCore
 
-/// ChatViewModel 里侧栏用到的那一小部分（会话列表、当前聊天、换聊天的计数），行为照 Android 的 ChatViewModel。
+/// ChatViewModel 里侧栏用到的那一小部分（会话列表、当前聊天、项目草稿），行为照 Android 的 ChatViewModel。
 @MainActor
 private final class FakeChat: SidebarChatHost {
     var sessions: [SessionSummary]
     var activeSessionId: String?
     var generating: Set<String> = []
-    var messagesEmpty = true
-    private(set) var navigationCount = 0
+    var generatingSessionIds: Set<String> { generating }
+    var draftProjectId: String?
 
     init(_ sessions: [SessionSummary]) {
         self.sessions = sessions
     }
 
-    var sidebarChat: SidebarChatSnapshot {
-        SidebarChatSnapshot(
-            sessions: sessions, activeSessionId: activeSessionId, generatingSessionIds: generating,
-            messagesEmpty: messagesEmpty, sending: false, messagesLoading: false
-        )
-    }
-
     func openSession(_ id: String?) {
-        navigationCount += 1
+        draftProjectId = nil
         activeSessionId = id
     }
 
@@ -39,13 +32,13 @@ private final class FakeChat: SidebarChatHost {
         patchSessions { list in list.filter { $0.id != id } }
     }
 
-    func openCreatedSession(_ session: SessionSummary) {
-        addCreatedSession(session)
-        openSession(session.id)
+    func newChatInProject(_ projectId: String) {
+        activeSessionId = nil
+        draftProjectId = projectId
     }
 
-    func addCreatedSession(_ session: SessionSummary) {
-        patchSessions { list in [session] + list.filter { $0.id != session.id } }
+    func onProjectDeleted(_ id: String) {
+        if draftProjectId == id { draftProjectId = nil }
     }
 }
 
@@ -64,7 +57,6 @@ private final class FakeSessions: SessionsBackend {
     var fail = false
     var reorderResult: [SessionOrderUpdate] = []
     /// 设了以后新建聊天要等它：模拟慢请求。
-    var createGate: TestGate?
     /// 设了以后排序要等它。
     var reorderGate: TestGate?
     /// 设了以后指定聊天的更新要等它。
@@ -83,7 +75,6 @@ private final class FakeSessions: SessionsBackend {
 
     func createSession(projectId: String?) async throws -> SessionSummary {
         created.append(projectId)
-        await createGate?.pass()
         return SessionSummary(id: "created", title: "New chat", projectId: projectId)
     }
 
@@ -352,41 +343,29 @@ final class SidebarViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testNewChatInAProjectReusesAnEmptyOpenChatByMovingIt() async {
+    func testProjectDraftDoesNotMoveAnExistingChatOrCreateAnEmptyOne() async {
         let (chat, sidebar, api) = await setup([SessionSummary(id: "a", title: "New chat")])
         chat.openSession("a")
-        let opened = await sidebar.newChatInProject("p1")
-        XCTAssertTrue(opened)
-        XCTAssertEqual(api.updates, [FakeSessions.Update(id: "a", pinned: nil, project: ProjectChange(projectId: "p1"))])
+        sidebar.newChatInProject("p1")
+        XCTAssertNil(chat.activeSessionId)
+        XCTAssertEqual(chat.draftProjectId, "p1")
+        XCTAssertFalse(sidebar.state.collapsed.contains("p1"))
+        XCTAssertTrue(api.updates.isEmpty)
         XCTAssertTrue(api.created.isEmpty)
-        XCTAssertEqual(chat.sessions.map(\.projectId), ["p1"])
+        XCTAssertEqual(chat.sessions, [SessionSummary(id: "a", title: "New chat")])
     }
 
     @MainActor
-    func testNewChatInAProjectCreatesAndOpensOneWhenNothingReusableIsOpen() async {
+    func testChangingDraftProjectAndOpeningAnExistingChatLeaveNoNewRows() async {
         let (chat, sidebar, api) = await setup([SessionSummary(id: "a", title: "Real title")])
+        sidebar.newChatInProject("p1")
+        sidebar.newChatInProject("p2")
+        XCTAssertEqual(chat.draftProjectId, "p2")
         chat.openSession("a")
-        let opened = await sidebar.newChatInProject("p2")
-        XCTAssertTrue(opened)
-        XCTAssertEqual(api.created, ["p2"])
-        XCTAssertEqual(chat.activeSessionId, "created")
-        XCTAssertEqual(chat.sessions.first?.id, "created")
-    }
-
-    @MainActor
-    func testASlowProjectChatDoesNotPullTheUserAwayFromAChatOpenedMeanwhile() async {
-        let (chat, sidebar, api) = await setup([SessionSummary(id: "a", title: "Real title"), SessionSummary(id: "b", title: "Other")])
-        chat.openSession("a")
-        let gate = TestGate()
-        api.createGate = gate
-        let result = Task { await sidebar.newChatInProject("p2") }
-        await gate.entered()
-        chat.openSession("b")
-        gate.open()
-        let opened = await result.value
-        XCTAssertFalse(opened)
-        XCTAssertEqual(chat.activeSessionId, "b")
-        XCTAssertEqual(chat.sessions.first?.id, "created")
+        XCTAssertNil(chat.draftProjectId)
+        XCTAssertEqual(chat.sessions.map(\.id), ["a"])
+        XCTAssertTrue(api.created.isEmpty)
+        XCTAssertTrue(api.updates.isEmpty)
     }
 
     @MainActor
@@ -449,15 +428,12 @@ final class SidebarViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testMovingTheEmptyOpenChatIntoAProjectKeepsTheDrawerOpenOnFailure() async {
-        let (chat, sidebar, api) = await setup([SessionSummary(id: "a", title: "New chat")])
-        chat.openSession("a")
-        api.fail = true
-        let opened = await sidebar.newChatInProject("p1")
-        XCTAssertFalse(opened)
-        XCTAssertEqual(sidebar.state.createError?.fallback, "sb_err_save_chat")
-        sidebar.dismissCreateError()
-        XCTAssertNil(sidebar.state.createError)
+    func testDeletingTheDraftProjectUnbindsTheDraft() async {
+        let (chat, sidebar, _) = await setup([])
+        sidebar.newChatInProject("p1")
+        _ = await sidebar.deleteProject("p1")
+        XCTAssertNil(chat.draftProjectId)
+        XCTAssertTrue(chat.sessions.isEmpty)
     }
 
     @MainActor

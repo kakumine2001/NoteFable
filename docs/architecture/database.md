@@ -417,8 +417,8 @@ User 1 -> N StoredFile（SetNull）
 | --- | --- |
 | `POST /api/pages/covers`、`POST /api/pages/files` | 新文件放得下才收（`storeFile` 检查） |
 | `POST /api/uploads`（聊天附件的上传凭证） | 只算会留下的图片（文本、PDF 只取文字）：`assertStorageRoom` 先拒，避免先上传再失败 |
-| `/api/chat` 保存附件图片 | `prepareAttachments(files, budget, user)` 逐张 `storeFile`（并发时的最后一道）；放不下时退还这次聊天次数、返回 413 |
-| `/api/images` | 生成前 `assertStorageRoom(user, 参考图大小)`，再逐张 `storeFile` 参考图（并发时的最后一道）：已满（用量 ≥ 上限）或参考图放不下就不调用 OpenAI、不计次数；之后失败（次数用完、生成失败、保存失败）时删掉已存的参考图。生成后的图片不再检查（费用已产生），可能略超上限 |
+| `/api/chat` 保存附件图片 | `prepareAttachments(files, budget, user)` 逐张 `storeFile`（并发时的最后一道）；放不下时退还这次聊天次数、返回 413。发言确定没保存或已撤回时，确认没有引用才删图（已知会话时用独立短事务尝试独占复制锁，复制中或查不清时交给定期清理，见 [chat-flow.md](chat-flow.md#发送失败时不留下半截的一轮)） |
+| `/api/images` | 生成前 `assertStorageRoom(user, 参考图大小)`，再逐张 `storeFile` 参考图（并发时的最后一道）：已满（用量 ≥ 上限）或参考图放不下就不调用 OpenAI、不计次数；确认未保存时按相同的复制锁和引用检查规则清理本次参考图和生成图：会话（新聊天）、提问和回答在同一个事务里保存，保存失败时都不留下。生成后的图片不再检查（费用已产生），可能略超上限 |
 | AI 把聊天图片复制进笔记（`note-attachments.ts`） | 复制也是新文件，放不下时工具向模型返回错误，提案不建立；提案没保存成（任何原因）时删掉这次复制的文件 |
 | 头像、设置里的图标 | 计入用量但不拒绝（只是替换一张，旧的立即删除） |
 
@@ -512,7 +512,9 @@ AI 提出的页面修改或新建提案（AI 操控底座，[chat-flow.md](chat-
 (noteId)
 ```
 
-用于按用户读取会话。`GET /api/sessions` 按 `pinned` 降序、`position` 升序、`updatedAt` 降序和 `id` 降序返回当前用户的全部会话（含在页面 AI 面板里开始的会话，每项带 `noteId`）；`GET /api/sessions?noteId=<id>` 只返回本人在这个页面里开始的会话，按 `updatedAt` 降序，供面板的聊天列表使用。`noteId` 通过 `20261014210000_session_note` migration 部署（只追加可空列、索引和外键）；手动顺序见文末的列表排序说明。
+列表只展示至少有一条 `active: true` 消息的会话。搜索和聊天反向链接也排除空会话。已有的空会话仍可由本人按 ID 打开，无需删除或迁移。新会话和首条消息在同一事务中写入，首条是生图时还会同时写入回答。
+
+`GET /api/sessions` 按 `pinned` 降序、`position` 升序、`updatedAt` 降序和 `id` 降序返回当前用户的非空会话（含在页面 AI 面板里开始的会话，每项带 `noteId`）；`GET /api/sessions?noteId=<id>` 只返回本人在这个页面里开始的会话，按 `updatedAt` 降序，供面板的聊天列表使用。`noteId` 通过 `20261014210000_session_note` migration 部署（只追加可空列、索引和外键）；手动顺序见文末的列表排序说明。
 
 `icon` 为兼容旧客户端仍可在 `POST /api/sessions` 创建会话时一并给出（目前三端客户端均不再在创建前发送；不带请求体的旧调用仍然可用），之后由 `PATCH /api/sessions/[sessionId]` 修改：校验与工作区页面的图标相同（`src/lib/emoji-icon.ts`，单个 emoji 或 `null`），按会话 ID 和当前用户 ID 限定所有者；修改图标时把 `updatedAt` 原样写回，保留置顶与手动顺序以及同序时的时间排序：写入条件包含读到的 `updatedAt`，若同时有回答保存使其前进则重新读取并重试（最多 3 次），仍有竞争时以保存图标为优先、不再保持排序。另外，第一条消息生成标题时 `/api/chat` 会让模型顺带选一个 emoji（见 [chat-flow.md](chat-flow.md)），只在 `icon` 仍为 `null` 时写入，同样把 `updatedAt` 原样写回（竞争时重读，最多 3 次，仍失败就不写）。新增字段通过 `20261014200000_session_icon` migration 部署。
 

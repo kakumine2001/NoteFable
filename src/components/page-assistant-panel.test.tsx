@@ -426,6 +426,29 @@ describe("page assistant conversations", { timeout: 30_000 }, () => {
     await mounted.unmount();
   });
 
+  it.each([false, true, null])("only restores an explicitly unsaved question (turnStored=%s)", async (turnStored) => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1")], { s1: conversation("previous") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1")] });
+    await answer("/api/sessions/s1/messages", { messages: conversation("previous") });
+    const previous = messageTexts();
+    await typeAndEnter("my question");
+    const body = requests.find((item) => item.url === "/api/chat")?.init?.body as FormData;
+    expect(body.get("restoreOnFailure")).toBe("1");
+    await type("new text");
+    await answer("/api/chat", { error: "Failed to send message.", turnStored }, 500);
+    expect(textarea().value).toBe(turnStored === false ? "my question\n\nnew text" : "new text");
+    if (turnStored === false) {
+      expect(messageTexts()).toEqual(previous);
+      expect(doc.body.textContent).toContain("Failed to send message.");
+    } else {
+      expect(messageTexts()).toContain("my question");
+    }
+    await mounted.unmount();
+  });
+
   it("sends what the input holds when the server confirms: a text corrected while waiting goes out as corrected", async () => {
     const { PageAssistant, cache } = await setup();
     await seed(cache, [chat("s1")], { s1: conversation("cached question") });

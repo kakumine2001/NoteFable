@@ -240,6 +240,86 @@ final class ChatViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testFirstProjectMessageShowsOneRowAtAcceptanceAndSendsOnlySessionIdAfterwards() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        let listed = ChatDeferred<[SessionSummary]>()
+        backend.sessionsHandler = { call in call == 1 ? [] : try await listed.value() }
+        let vm = await newViewModel(backend, clock)
+        vm.newChatInProject("p1")
+        vm.send("Plan the   trip")
+        await clock.settle()
+        XCTAssertEqual(backend.requests.first?.projectId, "p1")
+        XCTAssertNil(backend.requests.first?.sessionId)
+        XCTAssertTrue(vm.state.sessions.isEmpty)
+        backend.events.send(.started(sessionId: "s1"))
+        await clock.settle()
+        XCTAssertEqual(vm.state.activeSessionId, "s1")
+        XCTAssertNil(vm.state.draftProjectId)
+        XCTAssertEqual(vm.state.sessions, [SessionSummary(id: "s1", title: "Plan the trip", projectId: "p1")])
+        listed.complete([SessionSummary(id: "s1", title: "Plan the trip", projectId: "p1", updatedAt: "2026-12-12")])
+        backend.events.close()
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.state.sessions.map(\.updatedAt), ["2026-12-12"])
+        backend.events = ChatEventChannel()
+        vm.send("Follow up")
+        await clock.settle()
+        XCTAssertEqual(backend.requests.last?.sessionId, "s1")
+        XCTAssertNil(backend.requests.last?.projectId)
+        backend.events.close()
+        await clock.advanceUntilIdle()
+    }
+
+    @MainActor
+    func testRejectedProjectSendRestoresDraftWithoutCreatingARow() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        backend.streamError = ApiException(status: 404, message: "Project not found.", turnStored: false)
+        let vm = await newViewModel(backend, clock)
+        vm.newChatInProject("p1")
+        vm.updateDraft("Plan the trip")
+        vm.send(vm.draft)
+        await clock.advanceUntilIdle()
+        XCTAssertTrue(vm.state.sessions.isEmpty)
+        XCTAssertNil(vm.state.activeSessionId)
+        XCTAssertTrue(vm.state.messages.isEmpty)
+        XCTAssertEqual(vm.state.notice, .failed(detail: "Project not found."))
+        XCTAssertEqual(vm.state.draftProjectId, "p1")
+        XCTAssertEqual(vm.draft, "Plan the trip")
+        vm.newChat()
+        XCTAssertNil(vm.state.draftProjectId)
+        vm.newChatInProject("p2")
+        vm.onIdentityChanged()
+        await clock.advanceUntilIdle()
+        XCTAssertNil(vm.state.draftProjectId)
+        XCTAssertEqual(vm.draft, "Plan the trip")
+    }
+
+    @MainActor
+    func testStopBeforeTheFirstSessionIdStopsThatSessionEvenAfterNavigation() async {
+        let clock = ChatTestClock()
+        let backend = newBackend()
+        backend.stopAcknowledged = true
+        let vm = await newViewModel(backend, clock)
+        vm.newChatInProject("p1")
+        vm.send("q")
+        await clock.settle()
+        vm.stop()
+        await clock.runCurrent()
+        XCTAssertTrue(vm.state.stopping)
+        XCTAssertTrue(backend.stops.isEmpty)
+        vm.newChatInProject("p2")
+        backend.events.send(.started(sessionId: "s1"))
+        await clock.settle()
+        XCTAssertEqual(backend.stops, ["s1"])
+        XCTAssertEqual(vm.state.draftProjectId, "p2")
+        XCTAssertNil(vm.state.activeSessionId)
+        XCTAssertFalse(vm.state.stopping)
+        backend.events.close()
+        await clock.advanceUntilIdle()
+    }
+
+    @MainActor
     func testAFailedRequestRecordsTheReasonOnTheAssistantBubble() async {
         let clock = ChatTestClock()
         let backend = newBackend()
@@ -835,6 +915,7 @@ final class ChatViewModelTests: XCTestCase {
         let clock = ChatTestClock()
         let backend = newBackend()
         let vm = await newViewModel(backend, clock)
+        vm.newChatInProject("p1")
         vm.setImageMode(true)
         backend.stored = [chatDto("db-1", "USER", "a red kite"), chatDto("db-2", "ASSISTANT", "")]
 
@@ -843,6 +924,8 @@ final class ChatViewModelTests: XCTestCase {
         await clock.advanceUntilIdle()
 
         XCTAssertTrue(backend.requests.isEmpty)
+        XCTAssertEqual(backend.imageRequests.first?.projectId, "p1")
+        XCTAssertNil(backend.imageRequests.first?.sessionId)
         XCTAssertEqual(backend.imageRequests.map(\.message), ["a red kite"])
         XCTAssertEqual(vm.state.activeSessionId, "img-1")
         XCTAssertFalse(vm.state.sending)

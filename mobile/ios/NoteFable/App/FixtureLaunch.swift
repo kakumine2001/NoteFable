@@ -236,7 +236,11 @@ final class FixtureLaunch {
         app: AppEnvironment,
         router: AppRouter
     ) async {
-        if previous == .chatComposer {
+        if previous == .chatProjectDraft {
+            app.chat.updateDraft("")
+            app.sidebar.closeProjectSurface()
+        }
+        if previous == .chatComposer || previous == .chatRejected {
             app.chat.setAttachedPages([])
             if let sampleImageURL {
                 app.chat.removeFile(sampleImageURL.absoluteString)
@@ -399,6 +403,39 @@ final class FixtureLaunch {
                     && app.chat.state.messages.contains {
                         $0.role == .assistant && !$0.content.isEmpty
                     }
+            }
+
+        case .chatProjectDraft, .chatProjectSent:
+            let id = FixtureCatalog.IDs.appProject
+            router.openProjectHub(id)
+            guard await poll(until: deadline, condition: {
+                app.sidebar.state.projects.contains { $0.id == id } && app.sidebar.state.surface == .hub(projectId: id, focusTick: 0)
+            }) else { return false }
+            app.chat.updateDraft(FixtureCatalog.Prompts.streamed)
+            if target == .chatProjectDraft {
+                return app.chat.state.activeSessionId == nil && !app.chat.state.sessions.contains { $0.id == FixtureCatalog.IDs.liveSession }
+            }
+            app.sidebar.newChatInProject(id)
+            app.sidebar.closeProjectSurface()
+            app.chat.send(app.chat.draft)
+            return await poll(until: deadline) {
+                app.chat.state.activeSessionId == FixtureCatalog.IDs.liveSession && !app.chat.state.sending
+                    && app.chat.state.sessions.contains { $0.id == FixtureCatalog.IDs.liveSession && $0.projectId == id }
+                    && app.chat.state.messages.last?.role == .assistant
+            }
+
+        case .chatRejected:
+            guard await openKyoto(app: app, router: router, deadline: deadline), let sampleImageURL,
+                  let page = FixtureCatalog.editorPages[FixtureCatalog.IDs.tripPage] else { return false }
+            app.chat.setAttachedPages([ChatProjectNote(id: FixtureCatalog.IDs.tripPage, title: page.title, icon: page.icon, kind: page.kind)])
+            app.chat.addFiles([LocalFile(uri: sampleImageURL.absoluteString, name: sampleImageURL.lastPathComponent, mimeType: "image/png", size: sampleImageSize)])
+            guard await poll(until: deadline, condition: { !app.chat.state.uploadsPending && !app.chat.state.uploadFailed }) else { return false }
+            app.chat.updateDraft(FixtureCatalog.Prompts.rejected)
+            app.chat.send(app.chat.draft)
+            return await poll(until: deadline) {
+                !app.chat.state.sending && app.chat.draft == FixtureCatalog.Prompts.rejected
+                    && app.chat.state.notice == .failed(detail: "Failed to send message.")
+                    && app.chat.state.files.count == 1 && app.chat.state.attachedPages.count == 1 && !app.chat.state.uploadsPending
             }
 
         case .chatComposer:

@@ -3,6 +3,8 @@ package com.kakumine.notefable.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.CookieJar
@@ -32,6 +34,9 @@ class ApiException(
     /** 容量上限（413 storage_limit）时的已用量和上限（字节）。 */
     val used: Long? = null,
     val limit: Long? = null,
+    /** 只有明确的 false 才能安全重发。没有这个字段的旧服务端沿用原来的上限处理。 */
+    val turnStored: Boolean? = null,
+    val turnStatusProvided: Boolean = turnStored != null,
 ) : IOException(message) {
     /** 当日使用次数已用完（`src/lib/usage-plans.ts` 的 USAGE_LIMIT_CODE）。 */
     val isUsageLimit: Boolean get() = status == 429 && code == USAGE_LIMIT_CODE
@@ -45,7 +50,8 @@ class ApiException(
 
         /** 按错误响应的状态码和正文构造。正文不是 JSON 或没有 `error` 时退回 "HTTP <status>"。 */
         fun from(status: Int, body: String): ApiException {
-            val error = runCatching { NoteFableJson.decodeFromString<ApiError>(body) }.getOrNull()
+            val fields = runCatching { NoteFableJson.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            val error = fields?.let { runCatching { NoteFableJson.decodeFromJsonElement<ApiError>(it) }.getOrNull() }
             return ApiException(
                 status,
                 error?.error?.takeIf { it.isNotBlank() } ?: "HTTP $status",
@@ -54,6 +60,8 @@ class ApiException(
                 kind = error?.kind,
                 used = error?.used,
                 limit = error?.limit,
+                turnStored = error?.turnStored,
+                turnStatusProvided = fields?.containsKey("turnStored") == true,
             )
         }
     }
