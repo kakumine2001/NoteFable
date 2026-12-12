@@ -116,9 +116,10 @@ function syncQueueMeta(queueMap: ReadonlyMap<string, NoteSaveQueue>, page: NoteP
 
 // 一覧（pages）への書き込みの記録。upsertSummary が setPages を呼ばずに済ませる近道（本文だけの編集や保存の開始では一覧の行が
 // 変わらない）を、比べる一覧が本当に最新のときだけに限るために使う。sent: 頼んだ書き込みの番号。ran / result: 更新を計算した
-// 最後の番号とその結果。committed: 最後にコミットされた一覧（一覧の effect が入れる）。React はこの一覧の書き込みを頼んだ順に
-// 計算する（transition は使っていない）ので、最後に頼んだ書き込みまで計算され、その結果がコミット済みの一覧と同じなら、
-// 待っている書き込みは無い。一覧への書き込みはすべて writePageList を通す。
+// 最後の番号とその結果。committed: 最後にコミットされた一覧（一覧の effect が入れる）。React 19 は同期・連続入力・普通の優先度の
+// 更新を同じ描画でまとめて頼んだ順に計算し（flushSync も同じ）、この一覧を transition で書く所は無いので、最後に頼んだ書き込みまで
+// 計算され、その結果がコミット済みの一覧と同じなら、待っている書き込みは無い（page-list-writes.test.tsx が確かめる）。
+// transition で一覧へ書くと追い越しが起きてこの前提が崩れる。一覧への書き込みはすべて writePageList を通す。
 export type PageListWrites = { sent: number; ran: number; result: NotePageSummary[] | null; committed: NotePageSummary[] | null };
 
 export function writePageList(
