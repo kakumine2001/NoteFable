@@ -738,7 +738,10 @@ describe("focus returns to the opener when a modal dialog closes", () => {
       await act(async () => { byLabel("Actions for Trip plan")!.click(); });
       await flush();
       const menu = topDialog()!;
+      focusAtAction = null;
       await act(async () => { Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((button) => button.textContent?.includes("Delete"))!.click(); });
+      // 次の画面へ渡す瞬間も入力欄へは戻さない（一瞬でも戻ると画面キーボードが出る）。
+      expect(focusAtAction).not.toBe(composer);
       await flush();
       expect(doc.activeElement).not.toBe(composer);
       await closeBy("Escape");
