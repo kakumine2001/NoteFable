@@ -16,7 +16,7 @@ import { createLazyModule, createLazyUi, LazyFrameFallback, type LazyUiFallbackM
 import { setAiPanelOpen } from "@/lib/note-edit-bridge";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import type { PageKind } from "@/lib/page-kinds";
-import { hasPendingDraft } from "@/lib/pending-draft";
+import { hasPendingDraft, peekPendingDraftSelection } from "@/lib/pending-draft";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useDocumentHidden } from "@/lib/use-document-hidden";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -190,6 +190,9 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   const docHidden = useDocumentHidden();
   const noteCharacterState = bodyCharacterState ?? deriveTurnCharacterState({ isBusy: false, hasOutput: false, outcome: null, isTyping: false, hidden: docHidden });
 
+  // 本体を先読みしない回線でも、未読の下書きに付いた選択数だけはボタンに出す。
+  const [pendingCount, setPendingCount] = useState(0);
+  const badgeCount = hasSelection ? selectionIds.length || 1 : bodyCharacterState === null ? pendingCount : 0;
   // 上限の案内からログインして戻ってきたとき、このノートで送れなかった本文が預けてあれば、開く前でも本体を載せる。
   // 本体が今までどおり入力欄へ戻し、離れるときはまた預ける（取り出す前に本体の読み込みが失敗しても、本文は預けたまま残る）。
   // 分割表示で隠れている間は取り出さない（見えない入力欄に入れると、預けた本文が失われる）。
@@ -198,7 +201,17 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   useEffect(() => {
     if (hidden || latched) return;
     const check = () => {
-      if (!isDataSaverConnection() && hasPendingDraft(`note:${noteId}`)) queueMicrotask(() => setLatched(true));
+      const scope = `note:${noteId}`;
+      if (!hasPendingDraft(scope)) {
+        queueMicrotask(() => setPendingCount(0));
+        return;
+      }
+      const ids = peekPendingDraftSelection(scope).filter(isSelectionId);
+      const load = !isDataSaverConnection();
+      queueMicrotask(() => {
+        setPendingCount(Math.min(ids.length, MAX_SELECTION_IDS));
+        if (load) setLatched(true);
+      });
     };
     check();
     window.addEventListener("online", check);
@@ -374,7 +387,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
   return (
     <>
       {!hidden && (
-        <button ref={setFabElement} type="button" className={`note-ai-fab ${open ? "is-open" : ""} ${!open && hasSelection ? "has-selection" : ""} ${perked && !open ? "is-perked" : ""} ${dragging ? "is-dragging" : ""} ${anchored ? "is-anchored" : ""}`}
+        <button ref={setFabElement} type="button" className={`note-ai-fab ${open ? "is-open" : ""} ${!open && badgeCount > 0 ? "has-selection" : ""} ${perked && !open ? "is-perked" : ""} ${dragging ? "is-dragging" : ""} ${anchored ? "is-anchored" : ""}`}
           style={fab ? { right: fab.right, bottom: fab.bottom } : undefined}
           onPointerEnter={(event) => { if (event.pointerType !== "touch") warmPageAssistant(noteId, shouldWarmConversation); }}
           onFocus={() => { warmPageAssistant(noteId, shouldWarmConversation); }}
@@ -386,9 +399,9 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle, pa
           }}
           aria-label={t(panelTitle)} aria-expanded={open} title={t("Ask NoteFable")}>
           <AppIcon size={phone ? 42 : 40} state={noteCharacterState} animated />
-          {!open && hasSelection && (
+          {!open && badgeCount > 0 && (
             <span className="note-ai-fab-badge" aria-hidden="true">
-              {selectionIds.length > 0 ? selectionIds.length : 1}
+              {badgeCount}
             </span>
           )}
         </button>

@@ -92,7 +92,7 @@ import { ComposerDraft, ComposerTextarea } from "@/components/composer-input";
 import { createComposerTextStore } from "@/lib/composer-text-store";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadValidationError, revokeUploadPreviews } from "@/lib/client-files";
 import { cleanupClientUploads, uploadOptionalChatFile } from "@/lib/client-chat-upload";
-import { failedStorageLimit, type DetachedUploads } from "@/lib/eager-uploads";
+import { failedStorageLimit, failedUploadMessage, type DetachedUploads } from "@/lib/eager-uploads";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import type { ReorderRequest } from "@/lib/list-order";
 import { detachSessionsFromProject, SessionOrganizationSync } from "@/lib/session-organization-sync";
@@ -842,6 +842,8 @@ export default function Home() {
   // 通常チャットではなく画像生成 API へ送るかどうかを表す。
   const [imageGenerationMode, setImageGenerationMode] = useState(false);
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
+  // スマホの「＋」。シートからダイアログを開いたとき、閉じたあとのフォーカスの戻り先にする。
+  const attachButtonRef = useRef<HTMLButtonElement>(null);
   // チャットからノートへ移ったとき、開いていた「＋」シートは閉じる（戻ったときに勝手に開き直さない）。
   if (attachSheetOpen && workspaceView !== "chat") setAttachSheetOpen(false);
   // 次の発言に添付する自分のノート（ID とタイトル・アイコン）。本文はサーバーが送信のたびに読み直す。
@@ -1716,7 +1718,8 @@ export default function Home() {
       // 容量不足で断られた添付は、再試行しても通らない：「失敗」ではなく容量の案内をもう一度出す。
       const storageLimit = failedStorageLimit(submittedIdList.map((id) => uploads.get(id)));
       if (storageLimit) storageLimitHandlerRef.current(storageLimit);
-      else setSendError(msg("Attachment upload failed. Please try again."));
+      // アップロードのコードをダウンロードできなかった添付は、再試行しても通らない：再読み込みを勧める。
+      else setSendError(failedUploadMessage(submittedIdList.map((id) => uploads.get(id))));
       flashCharacterOutcome(requestSessionKey, "error");
       return;
     }
@@ -1764,7 +1767,7 @@ export default function Home() {
         // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない（Android / iOS と同じ）。
         if (prepared.reason === "failed" && navigationIntent === sessionNavigationIntentRef.current) {
           if (!failedStorageLimit(submittedIdList.map((id) => uploads.get(id)))) {
-            setSendError(msg("Attachment upload failed. Please try again."));
+            setSendError(failedUploadMessage(submittedIdList.map((id) => uploads.get(id))));
           }
           flashCharacterOutcome(requestSessionKey, "error");
         }
@@ -3031,6 +3034,7 @@ export default function Home() {
             <div className="notion-composer grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-1.5 gap-y-1 p-2.5">
               {isNarrowScreen ? (
                 <button
+                  ref={attachButtonRef}
                   type="button"
                   className="notion-icon-button col-start-1 row-start-2 grid"
                   onClick={() => {
@@ -3185,6 +3189,7 @@ export default function Home() {
             onCreatePage={!emptyState && activeSession ? () => setCreatePageSessionId(activeSession.id) : undefined}
             createPageDisabled={isActiveSessionBusy}
             onGenerateSlides={generateSlidesFromChat}
+            returnFocusRef={attachButtonRef}
           />
           {pageDialogOpen && (
             <AttachPageDialog initial={attachedPages} onClose={() => setPageDialogOpen(false)}

@@ -8,6 +8,7 @@ import type { NoteEditorHandle } from "@/components/note-editor";
 import { AI_CREATION_INTENT_HANDLERS, LazyCanvasPagePlaceholder } from "@/lib/lazy-dialogs";
 import { CANVAS_EDITORS, pageEditor } from "@/components/canvas-editors";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
+import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import {
   applyExplicitSelection, applyLiveSelection, clearActiveSelection, resolveActiveSelection, type CanvasAiSelectionState,
 } from "@/lib/canvas-selection-state";
@@ -273,7 +274,10 @@ export function NotesWorkspace({ notes, projects = [], projectsLoaded = true, pr
     onBlur={(event) => { if (event.relatedTarget) switchFocused.current = null; }}>
     {openingId && (listMode || active) && <div className="notes-switch-progress" role="progressbar" aria-label={t("Loading page…")} />}
     {listMode && !showHome && <div className="notes-column"><div className="notion-home-switch lg:hidden"><WorkspaceSwitch view="pages" onChange={onWorkspaceChange} /></div></div>}
-    {workspaceError && <div className="notes-column pt-6"><div className="notion-error" role="alert">{localizeSystemText(workspaceError, t)}<button type="button" className="notion-button ml-3" onClick={retryWorkspace}>{t("Retry")}</button></div></div>}
+    {/* コードのダウンロードに失敗してページを開けなかったときは、やり直しても読めないので「再試行」の代わりに再読み込みを出す。 */}
+    {workspaceError && <div className="notes-column pt-6"><div className="notion-error" role="alert">{localizeSystemText(workspaceError, t)}{isChunkLoadFailedMessage(workspaceError)
+      ? <button type="button" className="notion-button ml-3" onClick={reloadPage}>{t("Reload page")}</button>
+      : <button type="button" className="notion-button ml-3" onClick={retryWorkspace}>{t("Retry")}</button>}</div></div>}
     <NoteStorageLimitNotice embedded={embedded} />
     {actionError && <div className="notes-action-error notes-column pt-6"><div className="notion-error" role="alert">{localizeSystemText(actionError, t)}<button type="button" className="notion-button ml-3" onClick={notes.dismissActionError}>{t("Close")}</button></div></div>}
     {showHome ? (

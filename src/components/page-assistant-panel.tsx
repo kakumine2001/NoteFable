@@ -16,11 +16,11 @@ import { ModelSelect } from "@/components/model-controls";
 import { useModels } from "@/components/models-provider";
 import { composeQuotedMessage, splitQuotedMessage } from "@/lib/chat-quote";
 import { cleanupClientUploads, uploadChatFile, uploadOptionalChatFile } from "@/lib/client-chat-upload";
-import { EagerUploads, failedStorageLimit, hasPendingUploads } from "@/lib/eager-uploads";
+import { EagerUploads, failedStorageLimit, failedUploadMessage, hasPendingUploads } from "@/lib/eager-uploads";
 import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
-import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, useKeepDraftOnLeave } from "@/lib/pending-draft";
+import { keepRejectedDraft, savePendingDraft, takePendingDraft, takePendingDraftSelection, takeReloadDraft, useKeepDraftOnLeave, useKeepDraftOnReload } from "@/lib/pending-draft";
 import { applyActivityEvent, type ActivityEvent } from "@/lib/chat-activity";
 import { readChatEventStream } from "@/lib/chat-stream";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
@@ -31,6 +31,7 @@ import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
 import { MAX_MESSAGE_NOTES, type AttachedPage, type Message, type UploadFile } from "@/types/chat";
 import { useI18n } from "@/components/i18n-provider";
 import { msg } from "@/lib/i18n/translate";
+import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { failureText } from "@/lib/failure-text";
 import { relativeTime } from "@/lib/notes-home-text";
 import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
@@ -507,6 +508,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     () => (guestLimitHitRef.current ? draftToKeep(inputValueRef.current) : null),
     { persistent: embedded, getSelectionIds: () => selectionIdsRef.current },
   );
+  // コードのダウンロードに失敗して再読み込みを勧めたあとは、その再読み込みの間だけ本文を預ける（添付は預からない）。
+  // アプリの WebView では上の預かりと同じく localStorage に置く。
+  useKeepDraftOnReload(`note:${noteId}`, () => draftToKeep(inputValueRef.current), { persistent: embedded });
   // アプリの WebView はログイン成功時に破棄・再作成される（pagehide が走らないこともある）ため、
   // 上限到達後は下書きと選区 ID の変化をその都度 localStorage に反映しておく。
   const selectionIdsKey = selectionIds.join(",");
@@ -600,18 +604,21 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (hidden) return;
     const pending = takePendingDraft(`note:${noteId}`);
     const pendingSelectionIds = takePendingDraftSelection(`note:${noteId}`).filter(isSelectionId).slice(0, MAX_SELECTION_IDS);
-    if (!pending) {
+    // コードのダウンロードに失敗して勧めた再読み込みのあとなら、そのとき入力欄にあった本文を戻す（同じ URL の再読み込みだけ）。
+    const reloaded = takeReloadDraft(`note:${noteId}`);
+    const restored = pending || reloaded;
+    if (!restored) {
       queueMicrotask(() => setRestoredSelectionIds([]));
       return;
     }
-    // 戻した本文は、送るか消すまで次に離れるときも預け続ける。
-    guestLimitHitRef.current = true;
+    // ログインの往復で戻した本文は、送るか消すまで次に離れるときも預け続ける（再読み込みで戻した本文は預け続けない）。
+    if (pending) guestLimitHitRef.current = true;
     // 預けた本文に引用として入っている範囲が画面にも残っていたら（パネルを閉じて開き直したとき）、二重に送らないよう画面の方を外す。
     const kept = selectionRef.current?.trim();
-    if (kept && pending.startsWith(composeQuotedMessage(kept, ""))) onClearSelection?.();
+    if (kept && restored.startsWith(composeQuotedMessage(kept, ""))) onClearSelection?.();
     queueMicrotask(() => {
-      setInput((current) => current || pending);
-      setRestoredSelectionIds(pendingSelectionIds);
+      setInput((current) => current || restored);
+      setRestoredSelectionIds(pending ? pendingSelectionIds : []);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ノートが変わったとき（と、隠れていたパネルが出たとき）に 1 回だけ取り出す。
   }, [noteId, hidden]);
@@ -970,7 +977,8 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       // 容量不足で断られた添付は、再試行しても通らない：「失敗」ではなく容量の案内をもう一度出す。
       const storageLimit = failedStorageLimit(sentIdList.map((id) => uploads.get(id)));
       if (storageLimit) showStorageLimit(storageLimit, { inline: true });
-      else setError(msg("Attachment upload failed. Please try again."));
+      // アップロードのコードをダウンロードできなかった添付は、再試行しても通らない：再読み込みを勧める。
+      else setError(failedUploadMessage(sentIdList.map((id) => uploads.get(id))));
       flashOutcome("error");
       return;
     }
@@ -1021,7 +1029,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       setUploadProgress(null);
       // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない。
       if (prepared.reason === "failed" && !failedStorageLimit(sentIdList.map((id) => uploads.get(id)))) {
-        setError(msg("Attachment upload failed. Please try again."));
+        setError(failedUploadMessage(sentIdList.map((id) => uploads.get(id))));
       }
       setActiveTurnAssistantId(null);
       flashOutcome("error");
@@ -1378,12 +1386,18 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
                     <span className="truncate">{file.name}</span>
                     <X size={13} className="note-ai-attachment-x" aria-hidden="true" />
                   </button>
-                  {upload?.status === "failed" && (
+                  {/* アップロードのコードをダウンロードできなかったときは、上げ直しても読めない。同じ場所に「ページを再読み込み」を出す。 */}
+                  {upload?.status === "failed" && (isChunkLoadFailedMessage(upload.error) ? (
+                    <button type="button" className="note-ai-attachment-retry" onClick={reloadPage}
+                      aria-label={t("Reload page")} title={t(upload.error)}>
+                      <RotateCw size={13} strokeWidth={2.2} aria-hidden="true" />
+                    </button>
+                  ) : (
                     <button type="button" className="note-ai-attachment-retry" disabled={busy} onClick={() => { setError(""); uploads.retry(id); }}
                       aria-label={t("Retry upload")} title={t("Upload failed. Try again.")}>
                       <RotateCw size={13} strokeWidth={2.2} aria-hidden="true" />
                     </button>
-                  )}
+                  ))}
                 </li>
               );
             })}

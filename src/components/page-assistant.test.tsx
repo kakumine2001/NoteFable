@@ -484,6 +484,23 @@ describe("page assistant shell", () => {
     await mounted.unmount();
   });
 
+  it.each(["offline", "saveData", "2g"])("shows a saved selection without loading the panel on %s", async (mode) => {
+    online = mode !== "offline";
+    connection = { saveData: mode === "saveData", effectiveType: mode === "2g" ? "2g" : "4g" };
+    const key = "notefable-pending-draft:note:page-1";
+    const ids = JSON.stringify(["shape-1", "arrow-2", ""]);
+    session.set(key, "Explain this");
+    session.set(key + ":selection", ids);
+    const { PageAssistant } = await loadShell();
+    const mounted = await mount(<PageAssistant {...baseProps} pageKind="whiteboard" />);
+    await flushImports();
+    expect(panel.evaluated).toBe(0);
+    expect(fab(mounted.container).querySelector(".note-ai-fab-badge")?.textContent).toBe("2");
+    expect(session.get(key)).toBe("Explain this");
+    expect(session.get(key + ":selection")).toBe(ids);
+    await mounted.unmount();
+  });
+
   it("does not mount the body for a rejected draft while offline, and does once the connection is back", async () => {
     session.set("notefable-pending-draft:note:page-1", "Rewrite this please");
     online = false;
