@@ -2,17 +2,17 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import type { ProjectEditorPayload } from "@/components/project-editor-dialog";
-import { CreatePageDialog } from "@/components/create-page-dialog";
 import { DrawDiagramHost } from "@/components/draw-diagram-dialog";
 import { SlidesWizardHost } from "@/components/slides-wizard";
 import { AiGenerateHost } from "@/components/ai-generate-panel";
 import { PptxImportHost } from "@/components/pptx-import-dialog";
-import { LazyNoteHistoryDialog, useIdlePreloadLazyDialogs } from "@/lib/lazy-dialogs";
-import { NoteShareDialog } from "@/components/note-share-dialog";
-import { ConfirmDialog, ImportTargetDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
+import {
+  LazyConfirmDialog, LazyCreatePageDialog, LazyImportTargetDialog, LazyMoveNoteDialog, LazyNoteHistoryDialog, LazyNoteShareDialog,
+  useIdlePreloadLazyDialogs,
+} from "@/lib/lazy-dialogs";
 import { descendantIdsOf } from "@/lib/note-tree";
 import { TRASH_RETENTION_DAYS, type NotePageSummary } from "@/types/notes";
-import { SearchDialog } from "@/components/search-dialog";
+import { SearchDialog } from "@/components/search-launcher";
 import type { WorkspaceView } from "@/components/workspace-nav";
 import { flushCanvasEditors } from "@/lib/canvas-flush";
 import type { NoteSaveQueue } from "@/lib/note-save-queue";
@@ -91,15 +91,15 @@ export function WorkspaceDialogs({
   };
   t: Translate;
 }) {
-  useIdlePreloadLazyDialogs();
+  useIdlePreloadLazyDialogs({ workspace: true });
   return (
     <>
       <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} view={workspaceView}
         onOpenChat={(id, messageId) => void openChatFromLink(id, messageId)} onOpenNote={openNoteFromLink}
         projects={chatProjects} currentProjectId={activeSession?.projectId ?? activeHubProject?.id ?? activeSummary?.projectId ?? activeSummary?.groupId ?? null} />
       {createPageSessionId && (
-        <CreatePageDialog key={createPageSessionId} sessionId={createPageSessionId} model={model}
-          busy={createPageSessionId === activeSession?.id && isActiveSessionBusy} onClose={() => setCreatePageSessionId(null)} />
+        <LazyCreatePageDialog key={createPageSessionId} sessionId={createPageSessionId} model={model}
+          busy={createPageSessionId === activeSession?.id && isActiveSessionBusy} onClose={() => setCreatePageSessionId(null)} onLazyDismiss={() => setCreatePageSessionId(null)} />
       )}
       {/* 「画成図」の窓（回答・ノートの「…」・ノートの AI パネルのどこから始めても、ここに出す）。 */}
       <DrawDiagramHost />
@@ -109,13 +109,13 @@ export function WorkspaceDialogs({
       <AiGenerateHost flush={flushSlidesSource} kinds={creatablePageKinds()} />
       {/* PowerPoint（.pptx）取り込みの窓（新規作成・サイドバー・ホーム・スライドのメニューから開く）。 */}
       <PptxImportHost projects={chatProjects} />
-      {importingFiles && <ImportTargetDialog projects={chatProjects} onClose={() => setImportingFiles(null)}
+      {importingFiles && <LazyImportTargetDialog projects={chatProjects} onClose={() => setImportingFiles(null)} onLazyDismiss={() => setImportingFiles(null)}
         onChoose={(groupId) => { const files = importingFiles; setImportingFiles(null); void importMarkdownFiles(files, groupId); }} />}
-      {movingNote && <MoveNoteDialog page={movingNote} projects={chatProjects} error={notes.groupError} pages={notes.pages}
+      {movingNote && <LazyMoveNoteDialog page={movingNote} projects={chatProjects} error={notes.groupError} pages={notes.pages}
         onMove={notes.moveNote} onMoveToPage={notes.moveToPage}
         onCreateProject={(name) => createChatProjectFromEditor({ name, description: null, icon: "folder", color: "blue" })}
-        onClose={() => setMovingNoteId(null)} />}
-      {trashingNote && <ConfirmDialog title={t("Move page to Trash?")} confirmLabel={t("Move to Trash")} error={notes.trashError} onClose={() => setTrashingNoteId(null)}
+        onClose={() => setMovingNoteId(null)} onLazyDismiss={() => setMovingNoteId(null)} />}
+      {trashingNote && <LazyConfirmDialog title={t("Move page to Trash?")} confirmLabel={t("Move to Trash")} error={notes.trashError} onClose={() => setTrashingNoteId(null)} onLazyDismiss={() => setTrashingNoteId(null)}
         body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: trashingNote.title, count: TRASH_RETENTION_DAYS })}${descendantIdsOf(notes.pages, trashingNote.id).size ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
         onConfirm={() => deleteNote(trashingNote.id)} />}
       {historyQueue && historyNoteId && (
@@ -123,9 +123,9 @@ export function WorkspaceDialogs({
           onRestored={() => setHistoryNoteId(null)} onClose={() => setHistoryNoteId(null)} onLazyDismiss={() => setHistoryNoteId(null)} />
       )}
       {shareNoteId && (
-        <NoteShareDialog key={shareNoteId} pageId={shareNoteId} kind={pageKindOf(notes.pages.find((page) => page.id === shareNoteId))}
+        <LazyNoteShareDialog key={shareNoteId} pageId={shareNoteId} kind={pageKindOf(notes.pages.find((page) => page.id === shareNoteId))}
           beforePublish={(includeSubpages) => notes.flushSubtree(shareNoteId, includeSubpages)}
-          onUpdated={notes.applyShareMeta} onClose={() => setShareNoteId(null)} />
+          onUpdated={notes.applyShareMeta} onClose={() => setShareNoteId(null)} onLazyDismiss={() => setShareNoteId(null)} />
       )}
     </>
   );

@@ -9,7 +9,8 @@ vi.mock("@/components/i18n-provider", () => ({
   useT: () => (key: string) => key,
 }));
 // メニューを開いたときの AI ダイアログの先読みは、ここでは本物のチャンクを読まない。
-vi.mock("@/lib/lazy-dialogs", () => ({
+vi.mock("@/lib/lazy-dialogs", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/lazy-dialogs")>(),
   AI_CREATION_INTENT_HANDLERS: {},
   preloadAiCreationDialogs: vi.fn(async () => null),
 }));
