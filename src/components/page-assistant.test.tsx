@@ -21,6 +21,8 @@ const panel = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
   mounts: 0,
   lastProps: null as Record<string, unknown> | null,
+  // 本体のチャンクが持つ会話の先読み（prefetchPageAssistant）が呼ばれたページ。
+  prefetches: [] as string[],
 }));
 const bridge = vi.hoisted(() => ({ calls: [] as Array<[boolean, boolean | undefined]> }));
 
@@ -62,7 +64,7 @@ function installPanelMock() {
       </div>
     );
   }
-  return { PageAssistantPanel };
+  return { PageAssistantPanel, prefetchPageAssistant: (pageId: string) => { panel.prefetches.push(pageId); } };
 });
 }
 
@@ -200,6 +202,7 @@ describe("page assistant shell", () => {
     panel.gate = null;
     panel.mounts = 0;
     panel.lastProps = null;
+    panel.prefetches = [];
     bridge.calls = [];
     installPanelMock();
   });

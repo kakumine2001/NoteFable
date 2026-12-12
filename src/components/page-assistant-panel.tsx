@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowUp, History, Image as ImageIcon, RotateCw, SquarePen, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent, type RefObject, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent, type UIEvent } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
@@ -46,6 +46,21 @@ import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
 import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
 import { AI_CREATION_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
 import { NOTE_CHAT_SAVED_EVENT } from "@/lib/page-assistant-events";
+import { isTouchPrimaryDevice } from "@/lib/idle-preload";
+import {
+  fetchNoteChats,
+  fetchSessionMessages,
+  getCachedNoteChats,
+  getCachedSessionMessages,
+  invalidatePageAssistantCache,
+  PAGE_ASSISTANT_HOVER_PREFETCH_DELAY_MS,
+  prefetchSessionMessages,
+  type NoteChat,
+} from "@/lib/page-assistant-cache";
+import { heldSendAction, type HeldSend } from "@/lib/page-assistant-target";
+
+// 先読み（殻の page-assistant.tsx がエディターを開いて手が空いたとき、本体の先読みのあとに呼ぶ）。
+export { prefetchPageAssistant } from "@/lib/page-assistant-cache";
 
 export type QuickAction = { label: string; prompt: string };
 
@@ -157,9 +172,6 @@ const KIND_TEXT: Record<PageKind, { placeholder: string; history: string; readOn
     readOnly: msg("Ask the AI about this slide deck. It can read the text on it but can't change it yet."),
   },
 };
-
-// このノートで始めた会話（パネルの履歴に出す分）。
-type NoteChat = { id: string; title: string; updatedAt: string };
 
 // 保存された会話を読み直すとき、定型ボタンで送った長い指示文は、送ったときと同じ短い名前に戻して見せる。
 // 選んだ範囲に対するボタンは「引用 + 指示文」で保存されるので、引用は残して指示文だけ戻す。
@@ -287,8 +299,8 @@ export type PageAssistantPanelProps = {
   panelStyle: CSSProperties | undefined;
   // パネルの見出し（丸いボタンの名前と同じ）。
   panelTitle: string;
-  // 丸いボタン（Chats から戻ってボタンが見えたとき、会話を合わせ直す）。
-  fabRef: RefObject<HTMLButtonElement | null>;
+  // 丸いボタン（Chats から戻ってボタンが見えたとき、会話を合わせ直す）。分割表示から戻ると別の要素になるので、そのときの要素を渡す。
+  fabElement: HTMLButtonElement | null;
   // 読み込み中の枠から差し替えたとき。出てくる動きを繰り返さない。
   skipEnterMotion?: boolean;
   // 選んだ範囲（整えた文字と、サーバーが受け付ける形の ID。ID は上限で断られた下書きから戻した分を含む）。丸いボタンのバッジと共通なので殻が計算する。
@@ -301,7 +313,7 @@ export type PageAssistantPanelProps = {
 };
 
 export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitle: noteTitle, pageLocked = false, model, reasoning, onModelChange, onReasoningChange, flush, embedded = false, selection = null, onClearSelection, openSignal = 0, hidden = false, quickActions, selectionActions, onGenerateImage,
-  open, onClose, phone, panelStyle, panelTitle, fabRef, skipEnterMotion = false, selectionText, selectionIds, hasSelection, setRestoredSelectionIds, onCharacterStateChange }: PageAssistantPanelProps) {
+  open, onClose, phone, panelStyle, panelTitle, fabElement, skipEnterMotion = false, selectionText, selectionIds, hasSelection, setRestoredSelectionIds, onCharacterStateChange }: PageAssistantPanelProps) {
   const { t, tag } = useI18n();
   // 提案カードに、このパネルのページを伝える（そのページへの「開く」は出さない）。
   // アプリ（/note-embed）の中のカードの「開く」は、アプリにページを開いてもらう。開けない古いアプリでは出さない（ブラウザに飛ばさない）。
@@ -327,6 +339,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   useEffect(() => { queueMicrotask(() => setAutoApply(loadAutoApply(pageKind))); }, [pageKind]);
   const autoApplyOn = canAutoApply && autoApply;
   const [messages, setMessages] = useState<Message[]>([]);
+  // 開けなかった会話から、開く前の会話へ戻すときに読む写し。
+  const messagesRef = useRef<Message[]>(messages);
+  messagesRef.current = messages;
   // このノートで始めた会話の一覧（新しい順）と、いま開いている会話。会話はサーバーに保存され、Chats の一覧にも出る。
   const [chats, setChats] = useState<NoteChat[] | null>(null);
   // 送信の終わり（非同期の続き）から今の一覧を読むための写し。setChats と一緒に更新する。
@@ -343,6 +358,12 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // 会話の読み込みの通し番号。読み込み中に別の会話や新しい会話へ移ったら、遅れて届いた結果は捨てる。
   const loadSeq = useRef(0);
   const restored = useRef(false);
+  // 画面の会話（送り先、sessionId）をサーバーが確かめたか。控えから先に見せている間は false で、送信は預かる
+  // （page-assistant-target.ts）。送るのは、確かめた会話か新しい会話だけ。
+  const confirmedRef = useRef(true);
+  // 確かめ終わるまで預かっている送信（1 件だけ。押し直したら新しい方）。預かっている間は送信ボタンを止める。
+  const heldRef = useRef<HeldSend | null>(null);
+  const [held, setHeld] = useState(false);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   // 保存待ちから返答の終わりまで true。チャットのボタンを無効にするのに使う。
@@ -601,32 +622,26 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
 
   async function loadChats() {
     const patchMark = chatsPatchRef.current;
-    try {
-      const response = await fetch(`/api/sessions?noteId=${encodeURIComponent(noteId)}`, { cache: "no-store" });
-      const data = response.ok ? await response.json().catch(() => null) : null;
-      if (!data || !Array.isArray(data.sessions)) { setChatsFailed(true); return null; }
-      if (chatsPatchRef.current !== patchMark && chatsRef.current) return chatsRef.current;
-      const list = (data.sessions as NoteChat[]).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
-      chatsRef.current = list;
-      setChats(list);
-      setChatsFailed(false);
-      return list;
-    } catch {
-      setChatsFailed(true);
-      return null;
-    }
+    const result = await fetchNoteChats(noteId);
+    if (result.status !== "ok") { setChatsFailed(true); return null; }
+    if (chatsPatchRef.current !== patchMark && chatsRef.current) return chatsRef.current;
+    const list = result.chats;
+    chatsRef.current = list;
+    setChats(list);
+    setChatsFailed(false);
+    return list;
+  }
+
+  // サーバーの発言を画面の形にする（定型ボタンの長い指示文を短い名前に戻す）。
+  function restoreRaw(raw: Message[]) {
+    return restoreNoteChatMessages(raw, t, [...actions, ...pickedActions]);
   }
 
   // 保存された会話の発言。消えた会話（404）は一時的な失敗（null）と区別する。
   async function fetchChat(id: string) {
-    try {
-      const response = await fetch(`/api/sessions/${id}/messages`, { cache: "no-store" });
-      if (response.status === 404) return "missing" as const;
-      const data = response.ok ? await response.json().catch(() => null) : null;
-      return data && Array.isArray(data.messages) ? restoreNoteChatMessages(data.messages as Message[], t, [...actions, ...pickedActions]) : null;
-    } catch {
-      return null;
-    }
+    const result = await fetchSessionMessages(id);
+    if (result.status === "missing") return "missing" as const;
+    return result.status === "ok" ? restoreRaw(result.messages) : null;
   }
 
   function setLoading(value: boolean) {
@@ -634,37 +649,79 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     setLoadingChat(value);
   }
 
+  // 預かった送信を、今の画面の会話と照らして送る・捨てる（page-assistant-target.ts）。
+  // 送るときは最新の send を使う（選んだ範囲・添付・モデルは今の画面のもの）。パネルが外れていたら送らない。
+  function settleHeld() {
+    const pending = heldRef.current;
+    if (!pending) return;
+    const action = heldSendAction(pending, { target: sessionId.current, confirmed: confirmedRef.current });
+    if (action === "wait") return;
+    heldRef.current = null;
+    setHeld(false);
+    if (action === "send" && composerMountedRef.current) void sendRef.current(pending.text, pending.display);
+  }
+
+  function dropHeld() {
+    heldRef.current = null;
+    setHeld(false);
+  }
+
+  // 画面の会話（送り先）を替える。送り先が替わったら、預かった送信は送らない（本文は入力欄に残る）。
+  // confirmed: サーバーが確かめた会話（または新しい会話）か。控えから先に見せるときは false。
+  function showChat(id: string, next: Message[], confirmed: boolean) {
+    sessionId.current = id;
+    setChatId(id);
+    setActiveTurnAssistantId(null);
+    stick.current = true;
+    setMessages(next);
+    confirmedRef.current = confirmed;
+    settleHeld();
+  }
+
+  // 見せている会話を、サーバーが確かめた発言に置き換える（送り先は同じ。読み返している位置は動かさない）。
+  function confirmChat(next: Message[]) {
+    setMessages(next);
+    confirmedRef.current = true;
+    settleHeld();
+  }
+
   // 会話を持たない新しい状態にする（これまでの会話は保存されたまま）。
   function resetChat() {
     loadSeq.current += 1;
     setLoading(false);
-    sessionId.current = "";
-    setChatId("");
-    setActiveTurnAssistantId(null);
     setNotice("");
-    setMessages([]);
+    showChat("", [], true);
   }
 
   // 保存された会話を開く。送信中は切り替えない（届いている回答の行き先が変わらないように）。
+  // 控え（先読みや前に開いたときの分）があれば先に見せ、サーバーが確かめるまで送信は預かる。
+  // 開けなかったら（消えた・通信の失敗）、開く前の会話に戻す（今までどおり、その会話には送らない）。
   async function openChat(id: string) {
     if (sending.current) return;
     const seq = ++loadSeq.current;
-    setLoading(true);
     setError("");
     setNotice("");
+    const cached = getCachedSessionMessages(id);
+    const before = cached ? { id: sessionId.current, messages: messagesRef.current, confirmed: confirmedRef.current } : null;
+    if (cached) {
+      setLoading(false);
+      showChat(id, restoreRaw(cached), false);
+      setHistoryOpen(false);
+    } else {
+      setLoading(true);
+    }
     const loaded = await fetchChat(id);
     if (seq !== loadSeq.current || sending.current) return;
     setLoading(false);
     if (!loaded || loaded === "missing") {
       setError(msg("Failed to load conversation."));
       if (loaded === "missing") void loadChats();
+      // 控えから見せていた会話は取り消す。開く前の会話がまだ確かめられていなければ、新しい会話にする。
+      if (before) showChat(before.confirmed ? before.id : "", before.confirmed ? before.messages : [], true);
       return;
     }
-    sessionId.current = id;
-    setChatId(id);
-    setActiveTurnAssistantId(null);
-    stick.current = true;
-    setMessages(loaded);
+    if (cached) confirmChat(loaded);
+    else showChat(id, loaded, true);
     setHistoryOpen(false);
   }
 
@@ -681,8 +738,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
 
   // 開いている会話を、サーバーの今の状態に合わせ直す。このパネルは Chats を見ている間も残るので、
   // その間に Chats で続けた・編集した・消した会話を、古いまま見せたり続けたりしないようにする。
+  // 送り先は替えない（消えていたら新しい会話にするだけ）。確かめている途中（控えから見せている間）は、そちらが新しい内容を出す。
   async function syncChat() {
-    if (!restored.current || sending.current || loadingRef.current) return;
+    if (!restored.current || sending.current || loadingRef.current || !confirmedRef.current) return;
     void loadChats();
     const id = sessionId.current;
     if (!id) return;
@@ -695,37 +753,112 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   const syncChatRef = useRef(syncChat);
   useEffect(() => { syncChatRef.current = syncChat; });
 
-  // 初めてパネルを開いたとき、このノートの直近の会話を続きから出す（前はページを開き直すたびに消えていた）。開き直したときは今の状態に合わせる。
+  // 初めてパネルを開いたとき、このノートの直近の会話を続きから出す（前はページを開き直すたびに消えていた）。
+  // 控え（先読み・前に開いた分）があれば、その一覧と直近の会話をすぐ見せ、裏で一覧と発言を取り直す。
+  // 送信は、サーバーの一覧の直近の会話（無ければ新しい会話）を確かめ終わるまで預かる。控えの直近と違えば、送る前に画面をそちらへ替える。
+  // 一覧が届いて直近の会話を開き終えるまでは送らせない（届く前に送ると、続きではなく別の新しい会話になる）。
+  // その間に「新しいチャット」や履歴から選んだら（loadSeq が進む）、そちらを優先して自動では開かない。
+  async function firstOpen() {
+    const seq = ++loadSeq.current;
+    const cachedChats = getCachedNoteChats(noteId);
+    const cachedLatest = cachedChats?.[0]?.id ?? "";
+    const cachedRaw = cachedLatest ? getCachedSessionMessages(cachedLatest) : null;
+    // 直近の会話の発言は、一覧と並べて取りに行く（一覧の直近が同じなら、その応答で確かめる）。
+    const latestRequest = cachedLatest ? fetchChat(cachedLatest) : null;
+    const shownFromCache = cachedChats !== null && (!cachedLatest || cachedRaw !== null);
+    if (cachedChats) {
+      chatsRef.current = cachedChats;
+      setChats(cachedChats);
+    }
+    if (shownFromCache) {
+      setLoading(false);
+      showChat(cachedLatest, cachedRaw ? restoreRaw(cachedRaw) : [], false);
+    } else {
+      setLoading(true);
+    }
+    const list = await loadChats();
+    if (seq !== loadSeq.current) return;
+    if (!list) {
+      // 一覧を読めなかった：控えは捨てて、今までの「読めなかった」状態にする（預かった送信は送らない。本文は入力欄に残る）。
+      if (cachedChats) {
+        chatsRef.current = null;
+        setChats(null);
+      }
+      dropHeld();
+      setLoading(false);
+      if (shownFromCache) showChat("", [], true);
+      return;
+    }
+    const latest = list[0]?.id ?? "";
+    if (!latest) {
+      setLoading(false);
+      showChat("", [], true);
+      return;
+    }
+    if (sending.current) { setLoading(false); return; }
+    const request = latest === cachedLatest && latestRequest ? latestRequest : fetchChat(latest);
+    // 見せていた会話が直近ではなかった：送る前に、直近の会話（控えがあればその発言、無ければ読み込み中）へ替える。
+    if (latest !== sessionId.current || !shownFromCache) {
+      const raw = latest === cachedLatest ? cachedRaw : getCachedSessionMessages(latest);
+      if (raw) {
+        setLoading(false);
+        showChat(latest, restoreRaw(raw), false);
+      } else {
+        setLoading(true);
+        showChat("", [], false);
+      }
+      setHistoryOpen(false);
+    }
+    const loaded = await request;
+    if (seq !== loadSeq.current || sending.current) return;
+    setLoading(false);
+    if (!loaded || loaded === "missing") {
+      // 直近の会話を読めなかった：今までどおり、会話を持たない状態で知らせる（預かった送信は送らない）。
+      dropHeld();
+      showChat("", [], true);
+      setError(msg("Failed to load conversation."));
+      if (loaded === "missing") void loadChats();
+      return;
+    }
+    if (sessionId.current === latest) confirmChat(loaded);
+    else showChat(latest, loaded, true);
+  }
+  const firstOpenRef = useRef(firstOpen);
+  useEffect(() => { firstOpenRef.current = firstOpen; });
+
   useEffect(() => {
     if (!open) return;
     if (restored.current) { void syncChatRef.current(); return; }
     restored.current = true;
-    // 一覧が届いて直近の会話を開き終えるまでは送らせない（届く前に送ると、続きではなく別の新しい会話になる）。
-    // その間に「新しいチャット」や履歴から選んだら（loadSeq が進む）、そちらを優先して自動では開かない。
-    const seq = ++loadSeq.current;
-    setLoading(true);
-    void loadChats().then((list) => {
-      if (seq !== loadSeq.current) return;
-      if (list?.length && !sessionId.current && !sending.current) void openChat(list[0].id);
-      else setLoading(false);
-    });
+    void firstOpenRef.current();
     // 開いたときだけ読む。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   // Chats から戻ってきてノートがまた表示されたとき（丸いボタンが見えるようになったとき）も合わせ直す。
+  // 分割表示から戻ると丸いボタンは別の要素になるので、そのときの要素を見張る。前の要素で一度見えていれば、
+  // 新しい要素が見えたときも「戻ってきた」として合わせ直す。
+  const fabSeenRef = useRef(false);
   useEffect(() => {
-    const fabElement = fabRef.current;
     if (!fabElement || typeof IntersectionObserver === "undefined") return;
-    let seen = false;
     const observer = new IntersectionObserver((entries) => {
       const visible = entries.some((entry) => entry.isIntersecting);
-      if (visible && seen) void syncChatRef.current();
-      if (visible) seen = true;
+      if (visible && fabSeenRef.current) void syncChatRef.current();
+      if (visible) fabSeenRef.current = true;
     });
     observer.observe(fabElement);
     return () => observer.disconnect();
-  }, [fabRef]);
+  }, [fabElement]);
+
+  // PC の履歴一覧で会話にポインターを乗せた（少し待って）・キーボードで選んだとき、その会話の発言を先読みする。
+  // タッチ主体の端末とアプリの中では先読みしない（押せばすぐ開く）。今の会話・送信中は読まない。
+  const historyWarmTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(historyWarmTimer.current), []);
+  function warmHistoryChat(id: string, delay: number) {
+    window.clearTimeout(historyWarmTimer.current);
+    if (embedded || isTouchPrimaryDevice() || sending.current || id === sessionId.current) return;
+    if (delay <= 0) prefetchSessionMessages(id);
+    else historyWarmTimer.current = window.setTimeout(() => prefetchSessionMessages(id), delay);
+  }
 
   function addFiles(incoming: File[]): UploadFile[] {
     if (busy || !incoming.length) return [];
@@ -779,6 +912,14 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   async function send(text: string, display?: string) {
     const content = text.trim();
     if (!content || sending.current || loadingRef.current) return;
+    // 送り先は、押したときに画面に出ている会話（"" は新しい会話）。ここで決めて、あとで読み直さない。
+    const target = sessionId.current;
+    // 控えから先に見せている会話は、サーバーが確かめるまで送らずに預かる（確かめた会話が同じなら、そのとき送る）。
+    if (!confirmedRef.current) {
+      heldRef.current = { text, display, target };
+      setHeld(true);
+      return;
+    }
     const baseFilesAtSubmit = display === undefined ? filesRef.current : [];
     const pendingAtSubmit = display === undefined ? [...pendingPastesRef.current] : [];
     let addedByPending: UploadFile[] = [];
@@ -789,7 +930,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       } finally {
         sending.current = false;
       }
-      if (!composerMountedRef.current || sending.current || loadingRef.current) return;
+      if (!composerMountedRef.current || sending.current || loadingRef.current || sessionId.current !== target || !confirmedRef.current) return;
     }
     // 選んだ範囲があれば、引用として発言の先頭に付けて送る。要素・スライドの ID は別の欄で送る。
     const submittedSelection = selection;
@@ -819,11 +960,12 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     }
     if (!uploads.allReady(sentIdList.filter((id) => !pastedIds.has(id)))) return;
     // この会話が Chats で回答を待っている間は、ここからは送らない（2 つの発言が同じ枝で重なる）。
-    if (sessionId.current && chatsTurns.has(sessionId.current)) { setError(msg("Wait for the current reply to finish.")); flashOutcome("error"); return; }
+    if (target && chatsTurns.has(target)) { setError(msg("Wait for the current reply to finish.")); flashOutcome("error"); return; }
     if (!(await ensureNativeAiConsent())) return;
-    if (!composerMountedRef.current || sending.current || loadingRef.current) return;
+    // 待つ間に画面の会話が替わった（消えていて新しい会話になったなど）ら送らない（本文は入力欄に残る）。
+    if (!composerMountedRef.current || sending.current || loadingRef.current || sessionId.current !== target || !confirmedRef.current) return;
     const assistantId = crypto.randomUUID();
-    const continued = sessionId.current;
+    const continued = target;
     if (continued) notePanelTurns.add(continued);
     sending.current = true;
     // 履歴の一覧を開いたまま送ったら、会話の表示へ戻す（送った発言と回答が見えるように）。
@@ -935,7 +1077,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (activeSelection || activeIds.length) body.append("noteSelection", "1");
     if (activeIds.length) body.append("selectionIds", JSON.stringify(activeIds));
     if (autoApplyOn) body.append("autoApply", "1");
-    if (sessionId.current) body.append("sessionId", sessionId.current);
+    if (target) body.append("sessionId", target);
     if (tickets.length) body.append("uploads", JSON.stringify(tickets));
     if (sentPages.length) body.append("pages", JSON.stringify(sentPages.map((page) => page.id)));
 
@@ -1030,6 +1172,8 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       // 会話ができた・進んだので、パネルの履歴と Chats の一覧を合わせる（題名は回答のあとに付く）。
       // 完了イベントがあれば、その題名と更新日時で一覧を直し、読み直さない。
       if (accepted) {
+        // 控えの一覧とこの会話の発言は古くなった（手元の画面の状態は控えず、次に読むときにサーバーから取り直す）。
+        invalidatePageAssistantCache(noteId, savedId);
         const done = turnDone;
         const patched = done && chatsRef.current ? upsertChatRowWithDone(chatsRef.current, done) : null;
         if (patched) {
@@ -1043,6 +1187,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       }
     }
   }
+
+  const sendRef = useRef(send);
+  useEffect(() => { sendRef.current = send; });
 
   // 生成中の回答の届いた分を発言の一覧へ移し、画面に反映し終えてから入れ物から消す（先に消すと 1 フレームだけ消えて見える）。
   // 終わり方（完了・失敗・停止）を問わず、続きの処理（保存済みの ID への置き換え・失敗の文）の前に呼ぶ。
@@ -1106,6 +1253,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
               {chats.map((chat) => (
                 <li key={chat.id}>
                   <button type="button" className={`note-ai-history-item ${chat.id === chatId ? "is-current" : ""}`} disabled={busy} aria-current={chat.id === chatId || undefined}
+                    onPointerEnter={(event) => { if (event.pointerType !== "touch") warmHistoryChat(chat.id, PAGE_ASSISTANT_HOVER_PREFETCH_DELAY_MS); }}
+                    onPointerLeave={() => window.clearTimeout(historyWarmTimer.current)}
+                    onFocus={() => warmHistoryChat(chat.id, 0)}
                     onClick={() => (chat.id === chatId ? setHistoryOpen(false) : void openChat(chat.id))}>
                     <span className="note-ai-history-title">{chat.title}</span>
                     <span className="note-ai-history-time">{relativeTime(chat.updatedAt, Math.max(historyOpenedAt, Date.parse(chat.updatedAt) || 0), relative)}</span>
@@ -1256,7 +1406,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
                 </span>
               </button>
             )}
-            <button type="submit" className="note-ai-send" disabled={busy || loadingChat || !input.trim() || Boolean(uploadError) || uploadsPending} aria-label={t("Send")}><ArrowUp size={16} /></button>
+            <button type="submit" className="note-ai-send" disabled={busy || loadingChat || held || !input.trim() || Boolean(uploadError) || uploadsPending} aria-label={t("Send")}><ArrowUp size={16} /></button>
           </div>
         </div>
         {uploadProgress && <div role="status" className="note-ai-progress">{t(uploadProgress.key, uploadProgress.vars)}</div>}
