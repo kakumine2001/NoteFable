@@ -32,6 +32,11 @@ export type LazyUiOptions = {
    * 仮表示も本体と同じ場所に置く（幅によって隠れるサイドバーや入力欄の中に置くと、親が隠れたときに一緒に見えなくなる）。
    */
   portal?: boolean;
+  /**
+   * キーボードで開いてすぐ打ち込む "dialog"（検索）用。未読み込みで開いたら、すぐ元の入力欄からフォーカスを外し（打った文字が下書きやタイトルに入らない）、
+   * 読み込み中・失敗の仮表示では「閉じる」ではなく小窓そのものにフォーカスを置く（打ち続けた Space・Enter で閉じない）。閉じたらフォーカスは元へ戻す。
+   */
+  captureFocus?: boolean;
 };
 
 export type LazyUiControlProps = {
@@ -108,9 +113,11 @@ type Phase<P extends object> =
 function LazyDialogFallback({
   mode,
   onDismiss,
+  focusDialog = false,
 }: {
   mode: "loading" | "error";
   onDismiss?: () => void;
+  focusDialog?: boolean;
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -122,19 +129,23 @@ function LazyDialogFallback({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+    // showModal は最初のボタン（閉じる）にフォーカスを置くので、同じコミットのうちに小窓そのものへ移す（captureFocus）。
+    if (focusDialog) dialog.focus({ preventScroll: true });
     return () => {
       if (dialog.open && typeof dialog.close === "function") dialog.close();
     };
-  }, []);
+    // focusDialog は 1 つのラッパーの中で変わらない（createLazyUi の options から決まる）ので、開くのはマウント時の 1 回だけ。
+  }, [focusDialog]);
 
   useEffect(() => {
+    if (focusDialog) return;
     if (mode === "error") {
       // 最初のフォーカスは一番安全な「閉じる」に置く。再読み込みはオフラインだとアプリごと失い、入力途中の内容も消えるため、Enter 一つでは起こさない。
       (closeRef.current ?? reloadRef.current ?? dialogRef.current)?.focus({ preventScroll: true });
     } else {
       (closeRef.current ?? dialogRef.current)?.focus({ preventScroll: true });
     }
-  }, [mode]);
+  }, [mode, focusDialog]);
 
   return (
     <dialog
@@ -251,6 +262,7 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
   const delayMs = options.delayMs ?? LAZY_UI_INDICATOR_DELAY_MS;
   const isDialog = (options.kind ?? "dialog") === "dialog";
   const portalFallback = isDialog && options.portal === true;
+  const captureFocus = isDialog && options.captureFocus === true;
 
   function readCached(): ComponentType<P> | null {
     const mod = source.peek();
@@ -301,6 +313,11 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body) {
         openerRef.current = active;
+        if (captureFocus) {
+          active.blur();
+          // 自分でフォーカスを外したので、仮表示を出す前に本体へ替わったときも、閉じたら元へ戻す。
+          shownFallbackRef.current = true;
+        }
       }
       return () => {
         const opener = openerRef.current;
@@ -370,6 +387,7 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
       <LazyDialogFallback
         mode={phase.kind === "error" ? "error" : "loading"}
         onDismiss={hasDismiss ? () => { handleDismiss(); } : undefined}
+        focusDialog={captureFocus}
       />
     );
     return portalFallback ? createPortal(fallback, document.body) : fallback;

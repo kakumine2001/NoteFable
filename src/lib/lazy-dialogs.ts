@@ -68,7 +68,7 @@ export function useSignInEntryPresence() {
 // 6) 検索の小窓の本体（Ctrl/Cmd+K の受付と search-dialog.css は search-launcher.tsx に常駐）。
 const searchDialog = createLazyModule(() => import("@/components/search-dialog"));
 
-export const LazySearchDialog = createLazyUi(searchDialog, (mod) => mod.SearchDialogBody, { portal: true });
+export const LazySearchDialog = createLazyUi(searchDialog, (mod) => mod.SearchDialogBody, { portal: true, captureFocus: true });
 
 export function preloadSearchDialog() {
   return searchDialog.preload();
@@ -83,13 +83,19 @@ export function preloadImageViewer() {
   return imageViewer.preload();
 }
 
-// 開ける画像が画面に出たら、空き時間に 1 回だけ先読みする（押した瞬間に開けるように）。
-let imageViewerIdleScheduled = false;
+// 開ける画像が画面に出たら、空き時間に先読みする（押した瞬間に開けるように）。起動直後の先読み（ページ一覧・チャット・絵文字など）と
+// 競らないよう、ほかの遅延ダイアログと同じだけ待つ。予約は 1 回だけで、予約したのに読まれないまま時間がたった
+// （実行の時点でオフライン・省データだったので見送られた）ときだけ、次に画像が出たときに予約し直す。
+const IMAGE_VIEWER_IDLE_DELAY_MS = 3500;
+const IMAGE_VIEWER_IDLE_RETRY_MS = 15_000;
+let imageViewerIdleScheduledAt: number | null = null;
 
 export function preloadImageViewerWhenIdle() {
-  if (imageViewerIdleScheduled || imageViewer.peek() !== null || isDataSaverConnection()) return;
-  imageViewerIdleScheduled = true;
-  scheduleIdleTask(() => { void imageViewer.preload(); });
+  if (imageViewer.peek() !== null || isDataSaverConnection()) return;
+  const now = Date.now();
+  if (imageViewerIdleScheduledAt !== null && now - imageViewerIdleScheduledAt < IMAGE_VIEWER_IDLE_RETRY_MS) return;
+  imageViewerIdleScheduledAt = now;
+  scheduleIdleTask(() => { void imageViewer.preload(); }, { delayMs: IMAGE_VIEWER_IDLE_DELAY_MS });
 }
 
 // 8) サイドバーのチャット・プロジェクトの行の「…」メニューと、そこから進む小窓（名前の変更・移動・削除・プロジェクトの編集と設定）。
@@ -171,7 +177,6 @@ export const SEARCH_INTENT_HANDLERS = intentHandlers(preloadSearchDialog);
 export const IMAGE_VIEWER_INTENT_HANDLERS = intentHandlers(preloadImageViewer);
 export const CHAT_ACTIONS_INTENT_HANDLERS = intentHandlers(preloadChatActions);
 export const PAGE_DIALOGS_INTENT_HANDLERS = intentHandlers(preloadPageDialogs);
-export const COMPOSER_PAGE_DIALOGS_INTENT_HANDLERS = intentHandlers(preloadComposerPageDialogs);
 
 // ワークスペース（/app）だけで、AI 生成系・バージョン履歴の後に続けて先読みするもの（使われやすい順）。
 // 検索は Ctrl/Cmd+K で開くとボタンへの操作意図が無いので先頭。ログインの窓は「ログイン」ボタンが出ているときだけ。

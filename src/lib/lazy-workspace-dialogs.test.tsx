@@ -209,15 +209,23 @@ describe("workspace dialogs load on demand", () => {
       configurable: true,
     });
     Object.defineProperty(doc, "readyState", { get: () => readyState, configurable: true });
-    Object.defineProperty(doc, "activeElement", { get: () => activeEl, configurable: true });
+    // ブラウザと同じく、フォーカスしていた要素が外されたら body に戻る。
+    Object.defineProperty(doc, "activeElement", {
+      get: () => ((activeEl as unknown as Node).isConnected ? activeEl : doc.body),
+      configurable: true,
+    });
 
     const proto = dom.window.HTMLElement.prototype as unknown as {
       showModal?: () => void;
       close?: () => void;
       focus?: () => void;
+      blur?: () => void;
     };
     proto.focus = function focus() {
       activeEl = this as unknown as HTMLElement;
+    };
+    proto.blur = function blur() {
+      if (activeEl === (this as unknown as HTMLElement)) activeEl = doc.body as unknown as HTMLElement;
     };
     proto.showModal = function showModal() {
       (this as unknown as HTMLElement).setAttribute("open", "");
@@ -457,6 +465,71 @@ describe("workspace dialogs load on demand", () => {
     });
   });
 
+  it("loader captureFocus option: a cold open takes focus off the field at once, focuses the dialog itself (not Close) while loading or failed, and gives focus back on close", async () => {
+    const { createLazyUi, LAZY_UI_INDICATOR_DELAY_MS } = await import("@/lib/lazy-ui");
+    const field = doc.createElement("textarea");
+    doc.body.appendChild(field);
+    field.focus();
+
+    const d = deferred<{ default: ComponentType<{ onClose: () => void }> }>();
+    const Lazy = createLazyUi(() => d.promise, { captureFocus: true });
+    const close = vi.fn();
+    const mounted = await mount(<Lazy onClose={close} onLazyDismiss={close} />);
+    // 何も出ていない 150ms の間も、打った文字は元の入力欄に入らない。
+    expect(doc.activeElement).toBe(doc.body);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    const dialog = mounted.container.querySelector("dialog")!;
+    expect(dialog.classList.contains("lazy-dialog-loading")).toBe(true);
+    // 打ち続けた Space・Enter で閉じないよう、「閉じる」ではなく小窓そのものにフォーカスを置く。
+    expect(doc.activeElement).toBe(dialog);
+    await act(async () => {
+      d.resolve({ default: () => <div data-ready="1">Ready</div> });
+      await Promise.resolve();
+    });
+    expect(mounted.container.querySelector("[data-ready]")).not.toBeNull();
+    await mounted.rerender(null);
+    expect(doc.activeElement).toBe(field);
+    await mounted.unmount();
+
+    // 失敗の表示でも小窓そのものにフォーカスを置く（Tab で「閉じる」「ページを再読み込み」へ進める）。
+    field.focus();
+    const Failing = createLazyUi(() => Promise.reject(new Error("ChunkLoadError")), { captureFocus: true });
+    const failed = await mount(<Failing onLazyDismiss={close} />);
+    await act(async () => { await Promise.resolve(); });
+    const errorDialog = failed.container.querySelector("dialog.lazy-dialog-error")!;
+    expect(doc.activeElement).toBe(errorDialog);
+    await failed.rerender(null);
+    expect(doc.activeElement).toBe(field);
+    await failed.unmount();
+  });
+
+  it("loader captureFocus option: a download faster than 150 ms still gives focus back on close; a preloaded open leaves focus alone", async () => {
+    const { createLazyUi } = await import("@/lib/lazy-ui");
+    const field = doc.createElement("input");
+    doc.body.appendChild(field);
+    field.focus();
+
+    const d = deferred<{ default: ComponentType }>();
+    const Lazy = createLazyUi(() => d.promise, { captureFocus: true });
+    const mounted = await mount(<Lazy onLazyDismiss={() => {}} />);
+    expect(doc.activeElement).toBe(doc.body);
+    await act(async () => {
+      d.resolve({ default: () => <div data-ready="1">Ready</div> });
+      await Promise.resolve();
+    });
+    expect(mounted.container.querySelector("dialog")).toBeNull();
+    expect(mounted.container.querySelector("[data-ready]")).not.toBeNull();
+    await mounted.rerender(null);
+    expect(doc.activeElement).toBe(field);
+    await mounted.unmount();
+
+    // 読み込み済みなら本体がそのまま描かれ、フォーカスの扱いは本体に任せる（外さない）。
+    const again = await mount(<Lazy onLazyDismiss={() => {}} />);
+    expect(again.container.querySelector("[data-ready]")).not.toBeNull();
+    expect(doc.activeElement).toBe(field);
+    await again.unmount();
+  });
+
   it("search: Ctrl/Cmd+K opens search both preloaded and cold, and pressing Ctrl or Cmd starts the download", async () => {
     const d = deferred<Record<string, unknown>>();
     let imported = 0;
@@ -478,14 +551,23 @@ describe("workspace dialogs load on demand", () => {
     }
     const mounted = await mount(<Workspace />);
     expect(imported).toBe(0);
+    // チャットの入力欄で Ctrl+K を押す（普通の入力欄では開く）。
+    const chatBox = doc.createElement("textarea");
+    mounted.container.appendChild(chatBox);
+    chatBox.focus();
 
     // 未読み込み: Ctrl+K で開き、150ms 後に読み込み中、届いたら本体。
     let event = await act(async () => pressKey("k", { ctrlKey: true }));
     expect((event as unknown as Event).defaultPrevented).toBe(true);
     expect(pushCount).toBe(1);
     expect(imported).toBe(1);
+    // 続けて打った文字が下書きに入らないよう、すぐ入力欄からフォーカスを外す。
+    expect(doc.activeElement).toBe(doc.body);
     await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
-    expect(doc.body.querySelector(".lazy-dialog-loading")).not.toBeNull();
+    const loading = doc.body.querySelector(".lazy-dialog-loading");
+    expect(loading).not.toBeNull();
+    // 打ち続けた Space・Enter で読み込み中の表示が閉じないよう、「閉じる」ではなく小窓そのものにフォーカスを置く。
+    expect(doc.activeElement).toBe(loading);
     function FakeSearchBody({ onClose }: { onClose: () => void }) {
       useBackToClose(true, onClose);
       return <div role="dialog" data-body="search">search ready</div>;
@@ -501,6 +583,8 @@ describe("workspace dialogs load on demand", () => {
     await act(async () => { triggerUserBack(); });
     expect(doc.body.querySelector('[data-body="search"]')).toBeNull();
     expect(historyIndex).toBe(0);
+    // 閉じたら元の入力欄へ戻る。
+    expect(doc.activeElement).toBe(chatBox);
 
     // 読み込み済み: Cmd+K で開いたその場で本体が出る。
     event = await act(async () => pressKey("k", { metaKey: true }));
@@ -604,7 +688,10 @@ describe("workspace dialogs load on demand", () => {
       </>,
     );
     expect(imported).toBe(0);
-    await act(async () => { vi.advanceTimersByTime(10_000); });
+    // 起動直後の先読みと競らないよう、ほかの遅延ダイアログと同じだけ（3.5 秒）待ってから。
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(imported).toBe(0);
+    await act(async () => { vi.advanceTimersByTime(7000); });
     expect(imported).toBe(1);
     const { preloadImageViewer } = await import("@/lib/lazy-dialogs");
     await act(async () => { await preloadImageViewer(); });
