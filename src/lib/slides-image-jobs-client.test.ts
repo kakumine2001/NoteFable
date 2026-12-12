@@ -78,7 +78,7 @@ describe("slides-image-jobs on-use loader", () => {
     expect(client.isSlideImageJobWorkingOnUse(PAGE_ID)).toBe(true);
     expect(client.isAnySlideImageJobWorkingOnUse()).toBe(true);
 
-    // 初回 import 失敗 → 既存のエラー状態（status: "error", 同じ文言, remaining > 0）に入り、失敗を記憶しない。
+    // 初回 import 失敗 → 既存のエラー状態（status: "error", 再読み込みを勧める文言, remaining > 0）に入り、失敗を記憶しない。
     await vi.waitFor(() => {
       expect(client.getSlideImageJobOnUse(PAGE_ID)?.status).toBe("error");
     });
@@ -89,7 +89,8 @@ describe("slides-image-jobs on-use loader", () => {
       total: 2,
       completed: 0,
       remaining: 2,
-      error: "Could not create the image. Try again.",
+      // 実行時は失敗したチャンクを覚えたままにするので、やり直しではなく再読み込みを勧める。
+      error: "Check your connection, then reload the page.",
     });
     expect(client.isSlideImageJobWorkingOnUse(PAGE_ID)).toBe(false);
     expect(startMock).not.toHaveBeenCalled();

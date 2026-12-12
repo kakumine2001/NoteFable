@@ -38,7 +38,9 @@ type PendingRun = {
   generation: number;
 };
 
-const SLIDE_IMAGE_FAILED = msg("Could not create the image. Try again.");
+// 画像ジョブのコードをダウンロードできなかった。実行時は失敗したチャンクを覚えたままにするので（src/lib/chunk-retry.ts の
+// やり直しの後も）、同じページでやり直しても読めない。利用者には再読み込みを勧める。
+const SLIDE_IMAGE_CODE_FAILED = msg("Check your connection, then reload the page.");
 
 let runtime: SlideImageJobsRuntime | null = null;
 let unsubRuntime: (() => void) | null = null;
@@ -190,7 +192,7 @@ export function startSlideImageJobOnUse(pageId: string, tasks: PendingSlideImage
         completed: 0,
         remaining: tasks.length,
         currentSlideTitle: null,
-        error: SLIDE_IMAGE_FAILED,
+        error: SLIDE_IMAGE_CODE_FAILED,
       });
       emit();
     },
@@ -232,7 +234,7 @@ export async function resumeSlideImageJobOnUse(pageId: string): Promise<void> {
       completed: previous?.completed ?? 0,
       remaining: previous?.remaining ?? 0,
       currentSlideTitle: null,
-      error: SLIDE_IMAGE_FAILED,
+      error: SLIDE_IMAGE_CODE_FAILED,
     });
     emit();
     return;

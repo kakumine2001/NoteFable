@@ -339,7 +339,7 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(await createdBlobs[0].text()).toBe(expectedText);
   });
 
-  it("surfaces the existing save error when answer-export fails to load, then succeeds on retry", async () => {
+  it("asks to reload the page when answer-export fails to load on save, then succeeds on retry", async () => {
     installBrowserStubs();
     const loader = vi.fn<() => Promise<typeof realAnswerExport>>()
       .mockRejectedValueOnce(new Error("offline on menu open"))
@@ -370,7 +370,8 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(loader).toHaveBeenCalledTimes(2);
     expect(fetchMock).not.toHaveBeenCalled();
     const alert = findElement(mounted.tree, (el) => el.props?.role === "alert");
-    expect(textOf(alert)).toBe("Could not save to page. Try again.");
+    // 実行時は失敗したチャンクを覚えたままにするので、やり直しではなく再読み込みを勧める。
+    expect(textOf(alert)).toBe("Check your connection, then reload the page.");
 
     // 再試行すると読み込みがやり直され、そのまま保存が成功する。
     const retryButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Retry saving to page"))!;
@@ -383,7 +384,7 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(findElement(mounted.tree, (el) => el.type === "a" && textOf(el).includes("Open saved page"))).not.toBeNull();
   });
 
-  it("surfaces the existing download error when answer-export fails to load, then succeeds on retry", async () => {
+  it("asks to reload the page when answer-export fails to load on download, then succeeds on retry", async () => {
     const { clickedLinks } = installBrowserStubs();
     const loader = vi.fn<() => Promise<typeof realAnswerExport>>()
       .mockRejectedValueOnce(new Error("offline on menu open"))
@@ -413,7 +414,7 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(loader).toHaveBeenCalledTimes(2);
     expect(clickedLinks).toHaveLength(0);
     const alert = findElement(mounted.tree, (el) => el.props?.role === "alert");
-    expect(textOf(alert)).toBe("Could not download the conversation. Try again.");
+    expect(textOf(alert)).toBe("Check your connection, then reload the page.");
 
     // 再度押すとモジュール読み込みをやり直し、ダウンロードが成功する。
     const retryDownload = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Download conversation"))!;

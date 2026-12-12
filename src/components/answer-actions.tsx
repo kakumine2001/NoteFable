@@ -56,8 +56,12 @@ let importAnswerExport: () => Promise<AnswerExportModule> = defaultImportAnswerE
 let answerExportPromise: Promise<AnswerExportModule> | null = null;
 let loadedAnswerExport: AnswerExportModule | null = null;
 
+// 変換のコードをダウンロードできなかった。実行時は失敗したチャンクを覚えたままにするので（src/lib/chunk-retry.ts のやり直しの後も）、
+// 同じページでやり直しても読めない。利用者には再読み込みを勧める。
+class AnswerExportLoadError extends Error {}
+
 // ノート保存・会話ダウンロード用の変換（answer-export.ts）は初回表示では読み込まず、メニューを開いた時や操作時に動的に読み込む。
-// 同時呼び出しは 1 本の Promise を共有し、読み込み失敗時はキャッシュを消して次の再試行で取り直せるようにする。
+// 同時呼び出しは 1 本の Promise を共有し、読み込み失敗時はキャッシュを消す（失敗した読み込みの Promise は覚えない）。
 function loadAnswerExport(): Promise<AnswerExportModule> {
   if (loadedAnswerExport) return Promise.resolve(loadedAnswerExport);
   if (!answerExportPromise) {
@@ -68,7 +72,7 @@ function loadAnswerExport(): Promise<AnswerExportModule> {
       },
       (error) => {
         if (answerExportPromise === pending) answerExportPromise = null;
-        throw error;
+        throw new AnswerExportLoadError(error instanceof Error ? error.message : String(error), { cause: error });
       },
     );
     answerExportPromise = pending;
@@ -93,6 +97,7 @@ export function resetAnswerSaveStateForTests() {
 }
 
 const SAVE_FAILED = msg("Could not save to page. Try again.");
+const EXPORT_LOAD_FAILED = msg("Check your connection, then reload the page.");
 
 function saveErrorMessage(status: number, data: Record<string, unknown>) {
   if (status === 413) return msg("This answer is too large to save as a note.");
@@ -142,9 +147,9 @@ async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): P
     setSave(key, { status: "saved", pageId: page.id });
     window.dispatchEvent(new CustomEvent("notefable:page-created", { detail: page }));
     return { ok: true };
-  } catch {
+  } catch (caught) {
     setSave(key, null);
-    return { ok: false, message: SAVE_FAILED };
+    return { ok: false, message: caught instanceof AnswerExportLoadError ? EXPORT_LOAD_FAILED : SAVE_FAILED };
   }
 }
 
@@ -375,8 +380,11 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
       downloadText(exporter.answerFileName(conversationTitle.trim() || "conversation"), exporter.conversationToMarkdownFile(data.messages, exportSource));
       closeMenu();
       announce(t("Conversation downloaded"), "download");
-    } catch {
-      if (alive.current) setError({ action: "download", message: t("Could not download the conversation. Try again.") });
+    } catch (caught) {
+      if (alive.current) setError({
+        action: "download",
+        message: caught instanceof AnswerExportLoadError ? EXPORT_LOAD_FAILED : t("Could not download the conversation. Try again."),
+      });
     } finally {
       downloadLock.current = false;
       if (alive.current) setDownloading(false);

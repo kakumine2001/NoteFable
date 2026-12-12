@@ -323,7 +323,7 @@ describe("lazy @vercel/blob/client loading", () => {
     expect(sdk.upload).toHaveBeenCalledTimes(2);
   });
 
-  it("clears the cached promise on load failure, surfaces the existing upload error, and retries loading on the next upload", async () => {
+  it("clears the cached promise on load failure, asks to reload the page, and retries loading on the next upload", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json({ mode: "blob", uploads: [{ path: "private/first", ticket: "ticket-first" }] }))
       .mockResolvedValueOnce(Response.json({ ok: true }))
@@ -336,7 +336,8 @@ describe("lazy @vercel/blob/client loading", () => {
     setBlobClientLoaderForTests(loader);
     sdk.upload.mockResolvedValue({});
 
-    await expect(uploadChatFile(new File(["a"], "a.txt", { type: "text/plain" }))).rejects.toThrow("try sending again");
+    // 実行時は失敗したチャンクを覚えたままにするので、送り直しではなく再読み込みを勧める。
+    await expect(uploadChatFile(new File(["a"], "a.txt", { type: "text/plain" }))).rejects.toThrow("Check your connection, then reload the page.");
     expect(loader).toHaveBeenCalledTimes(1);
     expect(sdk.upload).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenNthCalledWith(
