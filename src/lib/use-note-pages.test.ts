@@ -2583,7 +2583,7 @@ describe("useNotePages lazy canvas draft recovery", () => {
     await flushMicrotasks();
     expect(parserLoader).toHaveBeenCalledTimes(2);
     expect(hook.current.activeId).toBe("w1");
-    expect(hook.current.active?.content.title).toBe("Prefetched Crash Draft");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Prefetched Crash Draft");
   });
 
   it("(b3) asks to reload, not the raw chunk error, when the draft parser fails to download", async () => {
