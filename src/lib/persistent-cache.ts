@@ -101,6 +101,29 @@ function nativeHost(): NativeWindow["NoteFableNative"] | null {
   return native && typeof native.postMessage === "function" ? native : null;
 }
 
+// iOS はページを切り替えるたび同じ値でも通知する。前後とも確定済みで同じときだけ、
+// メモリ上のデータをそのまま使える。ブリッジが無い・読み取り失敗・未確定なら捨てる。
+export function subscribeNativeCacheScopeChange(listener: () => void) {
+  const read = () => {
+    try {
+      const native = (window as unknown as NativeWindow).NoteFableNative;
+      const value = typeof native?.cacheScope === "function" ? native.cacheScope() : "";
+      return typeof value === "string" ? value : "";
+    } catch {
+      return "";
+    }
+  };
+  let previous = read();
+  const onScope = () => {
+    const next = read();
+    if (next && next === previous) return;
+    previous = next;
+    listener();
+  };
+  window.addEventListener(NATIVE_CACHE_SCOPE_EVENT, onScope);
+  return () => window.removeEventListener(NATIVE_CACHE_SCOPE_EVENT, onScope);
+}
+
 // null：このページでは使わない（SSR・ストレージなし・古いアプリ）。"" のタグ：アプリが「識別子が未確定」と言った。
 function context(): Context | null {
   if (typeof window === "undefined" || !storage()) return null;
