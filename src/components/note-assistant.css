@@ -26,6 +26,8 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .note-ai-fab.is-perked { animation: none; }
+  .note-ai-fab { transition: none !important; }
+  .note-ai-fab:active { transform: none !important; }
 }
 .note-ai-fab-badge {
   position: absolute;
@@ -75,6 +77,10 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
   position: relative; inset-inline-end: auto; bottom: auto; width: 100%; height: min(34rem, 85dvh); border: 0; border-radius: 1.1rem 1.1rem 0 0;
   padding-bottom: env(safe-area-inset-bottom); animation: model-sheet-up 200ms ease-out both;
 }
+/* 読み込み中の枠（page-assistant.tsx）から本体へ差し替えたときは、パネル・シート・背景の出てくる動きを繰り返さない。 */
+.note-ai-panel.is-revealed,
+.model-sheet-root .note-ai-panel.is-sheet.is-revealed,
+.note-ai-root.is-revealed > .model-sheet-backdrop { animation: none; }
 .note-ai-header { display: flex; align-items: center; gap: 0.5rem; padding-block: 0.6rem; padding-inline: 0.9rem 0.6rem; border-bottom: 1px solid var(--notion-border); color: var(--notion-muted); }
 .note-ai-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; font-weight: 600; color: var(--notion-text); }
 .note-ai-header .notion-icon-button.is-active { background: var(--notion-active); color: var(--notion-text); }
@@ -142,7 +148,9 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 .note-ai-composer {
   display: grid; gap: 0.15rem; border-radius: 0.9rem; border: 1px solid var(--notion-border-strong); padding: 0.35rem 0.4rem 0.35rem 0.35rem; background: var(--notion-bg);
 }
-.note-ai-composer:focus-within { border-color: var(--notion-blue); box-shadow: 0 0 0 2px rgba(35, 131, 226, 0.18); }
+/* 枠が光るのは、入力欄で書いているときとキーボードで中のボタンへ移ったときだけ。マウスやタップで「＋」などを押したとき、
+   そこから開いたダイアログを閉じて「＋」へ戻ったときは光らせない（チャットの入力欄と同じ）。 */
+.note-ai-composer:has(:focus-visible) { border-color: var(--notion-blue); box-shadow: 0 0 0 2px rgba(35, 131, 226, 0.18); }
 .note-ai-input {
   min-width: 0; max-height: 7.5rem; resize: none; border: 0; padding: 0.35rem 0.45rem; font-size: 0.9375rem; line-height: 1.4;
   background: transparent; color: var(--notion-text); outline: none; field-sizing: content;
@@ -214,7 +222,7 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
   background: rgba(255, 255, 255, 0.24);
 }
 @media (prefers-reduced-motion: reduce) {
-  .note-ai-auto, .note-ai-auto-track, .note-ai-auto-thumb { transition: none; }
+  .note-ai-auto, .note-ai-auto-track, .note-ai-auto-thumb { transition: none !important; }
 }
 .note-ai-attachments { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
 .note-ai-attachments li { min-width: 0; max-width: 100%; }

@@ -1,3 +1,4 @@
+import { chunkLoadErrorMessage } from "@/lib/chunk-load-error";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { StorageLimitError, storageLimitErrorFrom } from "@/lib/usage-plans";
@@ -10,7 +11,7 @@ let importBlobClient: () => Promise<BlobClientModule> = defaultImportBlobClient;
 let blobClientPromise: Promise<BlobClientModule> | null = null;
 
 // @vercel/blob/client は初回アップロードまで読み込まず、同時アップロードでは 1 本の Promise を共有する。
-// 読み込みに失敗したらキャッシュを消し、次の再試行で取り直せるようにする。
+// 読み込みに失敗したらキャッシュを消す（失敗した読み込みの Promise は覚えない）。
 function loadBlobClient(): Promise<BlobClientModule> {
   if (!blobClientPromise) {
     const pending = importBlobClient().catch((error) => {
@@ -304,7 +305,8 @@ export async function uploadChatFile(
     void cleanupClientUploads([slot.ticket, ...superseded]);
     if (signal?.aborted) throw cancelledError();
     if (error instanceof StorageLimitError) throw error;
-    throw new Error(msg("Unable to upload attachments. Check your connection and try sending again."));
+    // アップロード用のコード（@vercel/blob/client）をダウンロードできなかった：同じページで送り直しても読めない。
+    throw new Error(chunkLoadErrorMessage(error, msg("Unable to upload attachments. Check your connection and try sending again.")));
   }
 }
 
