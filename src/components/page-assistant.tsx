@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createPortal, flushSync } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
-import { AttachPageDialog } from "@/components/attach-page-dialog";
 import { AttachMenu } from "@/components/attach-sheet";
 import { ChatMessage } from "@/components/chat-message";
 import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";
@@ -50,7 +49,7 @@ import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page
 import { loadAutoApply, saveAutoApply } from "@/lib/ai-auto-apply";
 import { drawNoteDiagram } from "@/lib/draw-diagram-jobs";
 import { openSlidesWizard } from "@/lib/slides-wizard-jobs";
-import { AI_CREATION_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
+import { AI_CREATION_INTENT_HANDLERS, LazyAttachPageDialog } from "@/lib/lazy-dialogs";
 
 type QuickAction = { label: string; prompt: string };
 
@@ -1378,7 +1377,7 @@ export function PageAssistant({ pageId: noteId, pageKind = "note", pageTitle: no
         </div>
         {uploadProgress && <div role="status" className="note-ai-progress">{t(uploadProgress.key, uploadProgress.vars)}</div>}
       </form>
-      {pageDialogOpen && <AttachPageDialog initial={attachedPages} onClose={() => setPageDialogOpen(false)} onAttach={(pages) => { setError(""); setAttachedPages(pages); }} />}
+      {pageDialogOpen && <LazyAttachPageDialog initial={attachedPages} onClose={() => setPageDialogOpen(false)} onLazyDismiss={() => setPageDialogOpen(false)} onAttach={(pages) => { setError(""); setAttachedPages(pages); }} />}
     </div>
   );
 

@@ -1,16 +1,15 @@
 "use client";
 
 import { CircleUser, Settings } from "lucide-react";
-import { signOut } from "next-auth/react";
 import { useEffect, useRef, useState } from "react";
 import { forgetLocaleChoice, useI18n } from "@/components/i18n-provider";
-import { SignInButton } from "@/components/sign-in-dialog";
-import { SettingsDialog } from "@/components/settings-dialog";
+import { SignInButton } from "@/components/sign-in-button";
 import { UserAvatar } from "@/components/user-avatar";
 import { clearSaveError, settled, useAccount } from "@/lib/account-store";
 import { clearDialogCaches } from "@/lib/dialog-cache";
 import { forgetAccountAppIcon, pullAppIconFromAccount, setAppIconAccount } from "@/lib/app-icon-sync";
 import { msg } from "@/lib/i18n/translate";
+import { LazySettingsDialog, SETTINGS_INTENT_HANDLERS } from "@/lib/lazy-dialogs";
 import { localeSyncAction } from "@/lib/locale-sync";
 import { notifyOtherTabsIdentityChanged } from "@/lib/web-identity";
 
@@ -68,8 +67,8 @@ export function AccountButton() {
 
   const name = user.name ?? user.email ?? t("Account");
 
-  // 失敗したときは理由の文を返す（設定画面に出す）。
-  async function handleSignOut() {
+  // 失敗したときは理由の文を返す（設定画面に出す）。signOutOfAuth は設定画面が渡す next-auth/react の signOut（設定画面と同じ遅延読み込みの断片）。
+  async function handleSignOut(signOutOfAuth: () => Promise<unknown>) {
     // 直前に編集した名前や写真の保存が終わってからログアウトする（ログアウト後だと 401 で取りこぼす）。
     await settled();
     // ログアウトした後は、選んでいた言語ではなく環境の言語で表示する。
@@ -79,7 +78,7 @@ export function AccountButton() {
     setAppIconAccount(false);
     clearDialogCaches();
     try {
-      await signOut();
+      await signOutOfAuth();
       // 別タブがチャット表示中に空き時間先読みしただけの未使用一覧を破棄させる。
       notifyOtherTabsIdentityChanged();
       // アカウントのアイコンは、次にこの端末を使う人に残さない（既定に戻す）。
@@ -98,12 +97,13 @@ export function AccountButton() {
     <>
       <button type="button" className="notion-sidebar-action profile-row" title={user.email ?? undefined}
         aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label={`${name} · ${t("Settings")}`}
+        {...SETTINGS_INTENT_HANDLERS}
         onClick={() => { clearSaveError(); setSettingsOpen(true); }}>
         <UserAvatar user={user} size={24} />
         <span className="truncate">{name}</span>
         <Settings size={15} strokeWidth={1.75} className="ms-auto shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
       </button>
-      {settingsOpen && <SettingsDialog user={user} onClose={() => setSettingsOpen(false)} onSignOut={handleSignOut} />}
+      {settingsOpen && <LazySettingsDialog user={user} onClose={() => setSettingsOpen(false)} onSignOut={handleSignOut} onLazyDismiss={() => setSettingsOpen(false)} />}
     </>
   );
 }
