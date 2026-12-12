@@ -361,7 +361,10 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // 画面の会話（送り先、sessionId）をサーバーが確かめたか。控えから先に見せている間は false で、送信は預かる
   // （page-assistant-target.ts）。送るのは、確かめた会話か新しい会話だけ。
   const confirmedRef = useRef(true);
+  // 描く側の同じ値。確かめるまでは常用ボタン（押した頼み事は入力欄に残らない）を、読み込み中と同じく止める。
+  const [confirmedView, setConfirmedView] = useState(true);
   // 確かめ終わるまで預かっている送信（1 件だけ。押し直したら新しい方）。預かっている間は送信ボタンを止める。
+  // 入力欄からの送信は、確かめたときの入力欄の中身を送る（待つ間に直した文はそのまま、消したら送らない）。
   const heldRef = useRef<HeldSend | null>(null);
   const [held, setHeld] = useState(false);
   const [input, setInput] = useState("");
@@ -658,7 +661,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (action === "wait") return;
     heldRef.current = null;
     setHeld(false);
-    if (action === "send" && composerMountedRef.current) void sendRef.current(pending.text, pending.display);
+    if (action !== "send" || !composerMountedRef.current) return;
+    if (pending.display !== undefined) void sendRef.current(pending.text, pending.display);
+    else if (inputValueRef.current.trim()) void sendRef.current(inputValueRef.current);
   }
 
   function dropHeld() {
@@ -675,6 +680,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     stick.current = true;
     setMessages(next);
     confirmedRef.current = confirmed;
+    setConfirmedView(confirmed);
     settleHeld();
   }
 
@@ -682,14 +688,16 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   function confirmChat(next: Message[]) {
     setMessages(next);
     confirmedRef.current = true;
+    setConfirmedView(true);
     settleHeld();
   }
 
-  // 会話を持たない新しい状態にする（これまでの会話は保存されたまま）。
+  // 会話を持たない新しい状態にする（これまでの会話は保存されたまま）。預かった送信は送らない（「新しいチャット」を押しただけで送らない）。
   function resetChat() {
     loadSeq.current += 1;
     setLoading(false);
     setNotice("");
+    dropHeld();
     showChat("", [], true);
   }
 
@@ -702,7 +710,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     setError("");
     setNotice("");
     const cached = getCachedSessionMessages(id);
-    const before = cached ? { id: sessionId.current, messages: messagesRef.current, confirmed: confirmedRef.current } : null;
+    const before = { id: sessionId.current, messages: messagesRef.current, confirmed: confirmedRef.current };
     if (cached) {
       setLoading(false);
       showChat(id, restoreRaw(cached), false);
@@ -716,8 +724,12 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (!loaded || loaded === "missing") {
       setError(msg("Failed to load conversation."));
       if (loaded === "missing") void loadChats();
-      // 控えから見せていた会話は取り消す。開く前の会話がまだ確かめられていなければ、新しい会話にする。
-      if (before) showChat(before.confirmed ? before.id : "", before.confirmed ? before.messages : [], true);
+      // 預かった送信は送らない（開けなかった会話にも、確かめられなかった開く前の会話にも）。
+      dropHeld();
+      // 開く前の会話がまだ確かめられていなければ（最初に開いたときの確認を、これを開いて止めた）、新しい会話にする。
+      // 確かめ済みなら、控えから見せていた会話を取り消して開く前の会話に戻す（控えが無ければ画面はそのまま）。
+      if (!before.confirmed) showChat("", [], true);
+      else if (cached) showChat(before.id, before.messages, true);
       return;
     }
     if (cached) confirmChat(loaded);
@@ -780,13 +792,17 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (seq !== loadSeq.current) return;
     if (!list) {
       // 一覧を読めなかった：控えは捨てて、今までの「読めなかった」状態にする（預かった送信は送らない。本文は入力欄に残る）。
+      // 控えから会話を見せていたら、それが消える理由を知らせる。
       if (cachedChats) {
         chatsRef.current = null;
         setChats(null);
       }
       dropHeld();
       setLoading(false);
-      if (shownFromCache) showChat("", [], true);
+      if (shownFromCache) {
+        showChat("", [], true);
+        if (cachedLatest) setError(msg("Failed to load conversation."));
+      }
       return;
     }
     const latest = list[0]?.id ?? "";
@@ -1276,7 +1292,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
             {/* 範囲を選んでいる間は、範囲用のボタン（入力欄の上）だけを出す。 */}
             {!hasSelection && <div className="note-ai-chips">
               {actions.map((action) => (
-                <button key={action.label} type="button" className="note-ai-chip" disabled={busy || loadingChat} onClick={() => void send(action.prompt, t(action.label))}>{t(action.label)}</button>
+                <button key={action.label} type="button" className="note-ai-chip" disabled={busy || loadingChat || !confirmedView} onClick={() => void send(action.prompt, t(action.label))}>{t(action.label)}</button>
               ))}
               {/* 「画成図」はチャットへの頼み事ではない：ノートを保存してから、ノートの「…」と同じ要求と窓（DrawDiagramHost）を使う。 */}
               {pageKind === "note" && <button type="button" className="note-ai-chip" disabled={busy || loadingChat}
@@ -1330,7 +1346,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
             </div>
             <div className="note-ai-chips note-ai-selection-chips">
               {pickedActions.map((action) => (
-                <button key={action.label} type="button" className="note-ai-chip is-compact" disabled={busy || loadingChat}
+                <button key={action.label} type="button" className="note-ai-chip is-compact" disabled={busy || loadingChat || !confirmedView}
                   onClick={() => void send(action.prompt, t(action.label))}>{t(action.label)}</button>
               ))}
             </div>

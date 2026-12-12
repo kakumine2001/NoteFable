@@ -243,14 +243,20 @@ describe("page assistant conversations", () => {
     await flush();
   }
 
-  // 入力欄に打ち込み（React の onChange を通す）、Enter で送る。
-  async function typeAndEnter(text: string) {
+  // 入力欄に打ち込む（React の onChange を通す）。
+  async function type(text: string) {
     const input = textarea();
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
       setter?.call(input, text);
       input.dispatchEvent(makeEvent("input", { bubbles: true }));
     });
+  }
+
+  // 入力欄に打ち込み、Enter で送る。
+  async function typeAndEnter(text: string) {
+    const input = textarea();
+    await type(text);
     await act(async () => {
       const event = makeEvent("keydown", { bubbles: true, cancelable: true });
       Object.defineProperties(event, { key: { value: "Enter" }, shiftKey: { value: false }, isComposing: { value: false }, keyCode: { value: 13 } });
@@ -350,7 +356,7 @@ describe("page assistant conversations", () => {
     await mounted.unmount();
   });
 
-  it("drops the cached view and sends nothing when the list cannot be read, as without a cache", async () => {
+  it("drops the cached view, says the conversation could not be loaded, and sends nothing when the list cannot be read", async () => {
     const { PageAssistant, cache } = await setup();
     await seed(cache, [chat("s1")], { s1: conversation("cached question") });
     const mounted = await mount(<PageAssistant {...baseProps} />);
@@ -360,8 +366,75 @@ describe("page assistant conversations", () => {
     expect(messageTexts()).toEqual([]);
     expect(chatRequests()).toEqual([]);
     expect(textarea().value).toBe("follow up");
+    // 見えていた会話が消える理由を知らせる（控えが無ければ今までどおり何も出さない）。
+    expect(doc.body.textContent).toContain("Failed to load conversation.");
     await click(doc.querySelector('button[aria-label="Chats in this note"]')!);
     expect(doc.body.textContent).toContain("Could not load the history.");
+    await mounted.unmount();
+  });
+
+  it("sends what the input holds when the server confirms: a text corrected while waiting goes out as corrected", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1")], { s1: conversation("cached question") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await typeAndEnter("fix teh intro");
+    await type("fix the intro");
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1")] });
+    await answer("/api/sessions/s1/messages", { messages: conversation("cached question") });
+    expect(chatRequests()).toEqual([{ sessionId: "s1", message: "fix the intro" }]);
+    expect(textarea().value).toBe("");
+    await mounted.unmount();
+  });
+
+  it("sends nothing when the input was emptied while the send waited for the server", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1")], { s1: conversation("cached question") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await typeAndEnter("never mind");
+    await type("");
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1")] });
+    await answer("/api/sessions/s1/messages", { messages: conversation("cached question") });
+    expect(chatRequests()).toEqual([]);
+    expect(messageTexts()).toEqual(["cached question", "answer: cached question"]);
+    await mounted.unmount();
+  });
+
+  it("keeps the quick actions unavailable until the server confirmed the cached view, as while loading", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [], {});
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    const summarize = () => Array.from(doc.querySelectorAll<HTMLButtonElement>(".note-ai-chip")).find((chip) => chip.textContent === "Summarize")!;
+    expect(summarize().disabled).toBe(true);
+    await answer("/api/sessions?noteId=page-1", { sessions: [] });
+    expect(summarize().disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  it("starts a new conversation and sends nothing when a history conversation without a copy fails to open before the first open was confirmed", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1", "First"), chat("s2", "Second")], { s1: conversation("first chat") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    expect(messageTexts()[0]).toBe("first chat");
+    await typeAndEnter("for first");
+
+    await click(doc.querySelector('button[aria-label="Chats in this note"]')!);
+    const second = Array.from(doc.querySelectorAll<HTMLButtonElement>(".note-ai-history-item")).find((item) => item.textContent?.includes("Second"))!;
+    await click(second);
+    await answer("/api/sessions/s2/messages", { error: "down" }, 500);
+    expect(doc.body.textContent).toContain("Failed to load conversation.");
+    expect(messageTexts()).toEqual([]);
+    // 止めた最初の確認の応答が遅れて届いても、何も変えない。
+    for (const url of pendingUrls()) await answer(url, url.includes("noteId") ? { sessions: [chat("s1", "First"), chat("s2", "Second")] } : { messages: conversation("first chat") });
+    expect(messageTexts()).toEqual([]);
+    expect(chatRequests()).toEqual([]);
+
+    // 送信は止まったままにならない：新しい会話へ送れる。
+    await typeAndEnter("fresh start");
+    expect(chatRequests()).toEqual([{ sessionId: null, message: "fresh start" }]);
     await mounted.unmount();
   });
 
