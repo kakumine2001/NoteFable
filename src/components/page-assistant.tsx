@@ -5,6 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createPortal, flushSync } from "react-dom";
 import { AppIcon } from "@/components/app-icon";
 import { ANSWER_RESIZED_EVENT } from "@/components/assistant-markdown";
+// ページを選ぶ窓は開いたときに読み込むようになったが、この CSS は /note-embed ではその窓から最初に読み込まれて CSS の並び順を決めていた。
+// 並び順（同じ詳細度の規則の勝ち負け）を変えないよう、その窓を読み込んでいたこの位置で読み込んでおく（他の部品も読み込む CSS なので、最初の読み込みの量は変わらない）。
+import "@/components/chat-project-settings.css";
 import { AttachMenu } from "@/components/attach-sheet";
 import { ChatMessage } from "@/components/chat-message";
 import { ChatStreamContext, type ChatStreamContextValue } from "@/components/chat-stream-context";

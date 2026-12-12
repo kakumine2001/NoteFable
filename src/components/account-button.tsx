@@ -4,6 +4,9 @@ import { CircleUser, Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { forgetLocaleChoice, useI18n } from "@/components/i18n-provider";
 import { SignInButton } from "@/components/sign-in-button";
+// 設定の窓は開いたときに読み込むようになったが、この CSS は設定の窓から最初に読み込まれて /app の CSS の並び順を決めていた。
+// 並び順（同じ詳細度の規則の勝ち負け）を変えないよう、設定の窓を読み込んでいたこの位置で読み込んでおく（他の部品も読み込む CSS なので、最初の読み込みの量は変わらない）。
+import "@/components/chat-project-settings.css";
 import { UserAvatar } from "@/components/user-avatar";
 import { clearSaveError, settled, useAccount } from "@/lib/account-store";
 import { clearDialogCaches } from "@/lib/dialog-cache";
