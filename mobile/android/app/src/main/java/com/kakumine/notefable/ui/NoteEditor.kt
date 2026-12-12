@@ -1753,7 +1753,8 @@ class NoteEmbedHost(
         val shown = withTimeoutOrNull(WIZARD_OPEN_TIMEOUT_MS) {
             var answer: Boolean? = null
             while (answer == null) {
-                if (webView !== view || loadFailed || bridge.activeEditor != PROPOSAL_PREVIEW_EDITOR) {
+                // 借之前 WebView 被换掉了（新建的还没加载，等不出来）、加载失败、或被别处接走：改用独立的 WebView。
+                if (webView !== view || !loadedForIdentity || loadFailed || bridge.activeEditor != PROPOSAL_PREVIEW_EDITOR) {
                     answer = false
                 } else {
                     answer = NoteEmbedBridge.proposalPreviewAnswer(withTimeoutOrNull(WIZARD_ASK_TIMEOUT_MS) { view.evaluate(script) })

@@ -915,7 +915,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
     /// 问一次网页能不能就地显示提案 [id]：网页还没挂好返回 nil（外层再问），显示了 true，旧服务端 / 网页不肯 / 不在预览状态 false。
     func tryOpenProposalPreview(id: String) async -> Bool? {
-        guard let webView, isProposalPreviewActive, !loadFailed, let script = NoteEmbedScripts.proposalPreviewOpen(id: id) else { return false }
+        // 借之前 WebView 被换掉了（新建的还没加载，等不出来）或加载失败：改用独立的 WebView。
+        guard let webView, isProposalPreviewActive, isLoaded, !loadFailed, let script = NoteEmbedScripts.proposalPreviewOpen(id: id) else { return false }
         let raw: String? = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
             webView.evaluateJavaScript(script) { result, _ in
                 done.resume(returning: result as? String)
