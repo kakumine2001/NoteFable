@@ -38,6 +38,8 @@ export interface NoteQueueHandle {
   subscribe(listener: () => void): () => void;
 }
 
+const SNAPSHOT_KEYS = ["page", "content", "version", "status", "error", "latest", "gone", "generation", "dirty"] as const satisfies readonly (keyof NoteQueueSnapshot)[];
+
 export class NoteSaveQueue implements NoteQueueHandle {
   readonly pageId: string;
   readonly kind: PageKind;
@@ -79,62 +81,32 @@ export class NoteSaveQueue implements NoteQueueHandle {
         this.error = msg("A recovered draft differs from the latest saved page. Save a copy or load the latest version.");
       }
     }
-    this.snapshot = this.getSnapshot();
   }
 
   get dirty() { return this.revision !== this.savedRevision; }
   get draft(): NoteDraft { return { ...this.content, version: this.version }; }
 
-  subscribe = (listener: () => void): (() => void) => {
+  subscribe(listener: () => void) {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
-  };
+  }
 
-  getSnapshot = (): NoteQueueSnapshot => {
-    const dirty = this.dirty;
+  // 生フィールドがどれも前のスナップショットと同じ（Object.is）なら、前と同じ参照を返す。
+  getSnapshot(): NoteQueueSnapshot {
     const prev = this.snapshot;
-    if (
-      prev &&
-      Object.is(prev.page, this.page) &&
-      Object.is(prev.content, this.content) &&
-      Object.is(prev.version, this.version) &&
-      Object.is(prev.status, this.status) &&
-      Object.is(prev.error, this.error) &&
-      Object.is(prev.latest, this.latest) &&
-      Object.is(prev.gone, this.gone) &&
-      Object.is(prev.generation, this.generation) &&
-      Object.is(prev.dirty, dirty)
-    ) {
-      return prev;
-    }
-    const next: NoteQueueSnapshot = Object.freeze({
-      page: this.page,
-      content: this.content,
-      version: this.version,
-      status: this.status,
-      error: this.error,
-      latest: this.latest,
-      gone: this.gone,
-      generation: this.generation,
-      dirty,
-    });
-    this.snapshot = next;
-    return next;
-  };
+    if (prev && SNAPSHOT_KEYS.every((key) => Object.is(prev[key], this[key]))) return prev;
+    return (this.snapshot = Object.freeze(Object.fromEntries(SNAPSHOT_KEYS.map((key) => [key, this[key]]))) as NoteQueueSnapshot);
+  }
 
-  readCurrent = this.getSnapshot;
+  readCurrent() { return this.getSnapshot(); }
 
   // キュー外からの状態変更（裏の再照合による衝突・404・メタデータ同期）を購読者へ知らせる。
   notify() {
-    this.getSnapshot();
-    for (const listener of [...this.listeners]) {
-      if (this.listeners.has(listener)) listener();
-    }
+    for (const listener of [...this.listeners]) if (this.listeners.has(listener)) listener();
   }
 
   // 一覧の更新・下書きの退避・退避エラーの反映（changed）を先に済ませてから購読者へ通知する。
   private emitChanged() {
-    this.getSnapshot();
     this.changed();
     this.notify();
   }

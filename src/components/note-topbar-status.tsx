@@ -3,7 +3,7 @@
 import { useT } from "@/components/i18n-provider";
 import { PageTopbarIcon } from "@/components/note-icon";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
-import { useNoteQueueSelector } from "@/lib/use-note-queue";
+import { useNoteQueueLocked, useNoteQueueSelector } from "@/lib/use-note-queue";
 import type { PageKind } from "@/types/notes";
 
 // 上部バー・分割表示の保存状態バッジ。保存キューの status だけを購読し、親を再描画させない。
@@ -39,6 +39,6 @@ export function SubscribedPageTopbarIcon({
   onChange: (icon: string | null) => void;
 }) {
   const icon = useNoteQueueSelector(queue, (s) => s.content.icon);
-  const queueLocked = useNoteQueueSelector(lockedOverride === undefined ? queue : undefined, (s) => Boolean(s.page.locked));
-  return <PageTopbarIcon icon={icon} kind={kind} disabled={busy || (lockedOverride ?? queueLocked ?? false)} onChange={onChange} />;
+  const locked = useNoteQueueLocked(queue, lockedOverride);
+  return <PageTopbarIcon icon={icon} kind={kind} disabled={busy || locked} onChange={onChange} />;
 }

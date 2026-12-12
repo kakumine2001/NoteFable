@@ -91,35 +91,26 @@ function mergeSummaryMeta(entry: NotePageSummary, page: NotePageSummary): NotePa
   };
 }
 
+const QUEUE_META_KEYS = ["favoritedAt", "fullWidth", "smallText", "font", "locked", "shareEnabled", "shareExpiresAt"] as const;
+
 // 対応する保存キューのページメタデータ（ロック・お気に入り・表示設定）を最新値へそろえる。
 function syncQueueMeta(queueMap: ReadonlyMap<string, NoteSaveQueue>, page: NotePageSummary, { notify = true }: { notify?: boolean } = {}): boolean {
   const queue = queueMap.get(page.id);
   if (!queue) return false;
-  const prev = queue.page;
-  const nextFavoritedAt = page.favoritedAt ?? null;
-  const nextShareEnabled = page.shareEnabled !== undefined ? page.shareEnabled : prev.shareEnabled;
-  const nextShareExpiresAt = page.shareEnabled !== undefined ? (page.shareExpiresAt ?? null) : prev.shareExpiresAt;
-  if (
-    prev.favoritedAt === nextFavoritedAt &&
-    prev.fullWidth === page.fullWidth &&
-    prev.smallText === page.smallText &&
-    prev.font === page.font &&
-    prev.locked === page.locked &&
-    prev.shareEnabled === nextShareEnabled &&
-    prev.shareExpiresAt === nextShareExpiresAt
-  ) {
-    return true;
-  }
-  queue.page = {
-    ...prev,
-    favoritedAt: nextFavoritedAt,
+  const next = {
+    ...queue.page,
+    favoritedAt: page.favoritedAt ?? null,
     fullWidth: page.fullWidth,
     smallText: page.smallText,
     font: page.font,
     locked: page.locked,
     ...(page.shareEnabled !== undefined ? { shareEnabled: page.shareEnabled, shareExpiresAt: page.shareExpiresAt ?? null } : {}),
   };
-  if (notify) queue.notify();
+  // どの値も変わらないなら、キューのページを置き換えず購読者にも知らせない（本文の入力ごとに描き直させない）。
+  if (QUEUE_META_KEYS.some((key) => next[key] !== queue.page[key])) {
+    queue.page = next;
+    if (notify) queue.notify();
+  }
   return true;
 }
 

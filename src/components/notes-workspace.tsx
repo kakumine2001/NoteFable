@@ -22,7 +22,7 @@ import { WorkspaceSwitch, type WorkspaceView } from "@/components/workspace-nav"
 import type { ChatProjectSummary } from "@/types/chat";
 import { applyCanvasEditorChange, type useNotePages } from "@/lib/use-note-pages";
 import type { NoteQueueHandle } from "@/lib/note-save-queue";
-import { useNoteQueueSelector, useNoteQueueSnapshot } from "@/lib/use-note-queue";
+import { editQueueField, useNoteQueueLocked, useNoteQueueSelector, useNoteQueueSnapshot } from "@/lib/use-note-queue";
 import { useI18n, useT } from "@/components/i18n-provider";
 import { localizeSystemText } from "@/lib/i18n/translate";
 import { StorageLimitPrompt } from "@/components/guest-limit-prompt";
@@ -39,32 +39,6 @@ import { normalizeQuote } from "@/lib/chat-quote";
 const NoteEditor = pageEditor("note", EditorLoading);
 // ノートの一時放映は「放映」を押したときだけ読み込む（通常のノート表示の初回バンドルにスライドのコード・CSS を入れない）。
 const NotePresentPlayer = dynamic(() => import("@/components/slides/note-present-player"), { ssr: false });
-
-function SubscribedNotePresentPlayer({
-  queue, activeSummary, embedded, onExit, onSaved,
-}: {
-  queue: NoteQueueHandle;
-  activeSummary: NotePageSummary | undefined;
-  embedded: boolean;
-  onExit: () => void;
-  onSaved: (id: string) => void;
-}) {
-  const snap = useNoteQueueSnapshot(queue);
-  const parentId = activeSummary && activeSummary.parentId !== undefined ? activeSummary.parentId : (snap.page.parentId ?? null);
-  const groupId = activeSummary ? activeSummary.groupId : (snap.page.groupId ?? null);
-  return (
-    <NotePresentPlayer
-      title={snap.content.title}
-      icon={snap.content.icon}
-      blocks={snap.content.blocks}
-      parentId={parentId}
-      groupId={groupId}
-      embedded={embedded}
-      onExit={onExit}
-      onSaved={onSaved}
-    />
-  );
-}
 
 function NotePresentationBridge({
   queue, activeSummary, embedded, onOpenSaved,
@@ -83,11 +57,16 @@ function NotePresentationBridge({
     window.addEventListener(SLIDES_EVENTS.command, onCommand);
     return () => window.removeEventListener(SLIDES_EVENTS.command, onCommand);
   }, []);
-  if (!presenting) return null;
+  // 放映している間だけキューを購読する（ふだんの本文入力では描き直さない）。
+  const snap = useNoteQueueSnapshot(presenting ? queue : undefined);
+  if (!presenting || !snap) return null;
   return (
-    <SubscribedNotePresentPlayer
-      queue={queue}
-      activeSummary={activeSummary}
+    <NotePresentPlayer
+      title={snap.content.title}
+      icon={snap.content.icon}
+      blocks={snap.content.blocks}
+      parentId={activeSummary && activeSummary.parentId !== undefined ? activeSummary.parentId : (snap.page.parentId ?? null)}
+      groupId={activeSummary ? activeSummary.groupId : (snap.page.groupId ?? null)}
       embedded={embedded}
       onExit={() => setPresenting(false)}
       onSaved={(id) => { setPresenting(false); onOpenSaved(id); }}
@@ -237,8 +216,8 @@ function SubscribedPageAssistant({
   lockedOverride?: boolean;
 }) {
   const pageTitle = useNoteQueueSelector(queue, (s) => s.content.title);
-  const queueLocked = useNoteQueueSelector(lockedOverride === undefined ? queue : undefined, (s) => Boolean(s.page.locked));
-  return <PageAssistant {...rest} pageTitle={pageTitle} pageLocked={lockedOverride ?? queueLocked ?? false} />;
+  const pageLocked = useNoteQueueLocked(queue, lockedOverride);
+  return <PageAssistant {...rest} pageTitle={pageTitle} pageLocked={pageLocked} />;
 }
 
 // ホワイトボード・スライドのエディター本体。キューのスナップショットをここで購読し、親の NotesWorkspace を再描画させない。
@@ -265,14 +244,8 @@ function SubscribedCanvasEditor({
       // 同じ内容の通知（作成・削除の途中で editable が替わったときなど）では、要らない保存を走らせない。
       // 中身をサーバーの版で置き換えた後（最新の版を読む・版の復元）は、置き換える前のエディターが閉じる時に渡す古い変更を捨てる。
       onChange={(change) => { applyCanvasEditorChange(queue, canvasGeneration, isPageLocked(rest.pageId, queue.readCurrent().page.locked), change); }}
-      onTitleChange={(title) => {
-        const current = queue.readCurrent().content;
-        if (title !== current.title) queue.edit({ ...current, title });
-      }}
-      onIconChange={(icon) => {
-        const current = queue.readCurrent().content;
-        if (icon !== current.icon) queue.edit({ ...current, icon });
-      }}
+      onTitleChange={(title) => editQueueField(queue, "title", title)}
+      onIconChange={(icon) => editQueueField(queue, "icon", icon)}
     />
   );
 }

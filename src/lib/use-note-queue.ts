@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useReducer, useRef } from "react";
 import type { NoteQueueHandle, NoteQueueSnapshot } from "@/lib/note-save-queue";
+import type { NoteContent } from "@/types/notes";
 
 const identity = (snapshot: NoteQueueSnapshot) => snapshot;
 
@@ -42,4 +43,18 @@ export function useNoteQueueSelector<T>(
   selector: (snapshot: NoteQueueSnapshot) => T,
 ): T | undefined {
   return useQueueValue(queue, selector);
+}
+
+const lockedOf = (snapshot: NoteQueueSnapshot) => Boolean(snapshot.page.locked);
+
+// ページのロック。一覧の行があればその値（lockedOverride）を使い、無いとき（/note-embed など）だけキューのページを購読する。
+export function useNoteQueueLocked(queue: NoteQueueHandle | undefined, lockedOverride: boolean | undefined): boolean {
+  const queueLocked = useQueueValue(lockedOverride === undefined ? queue : undefined, lockedOf);
+  return lockedOverride ?? queueLocked ?? false;
+}
+
+// その瞬間の内容の 1 項目だけを変える。同じ値なら編集にしない（要らない保存を走らせない）。
+export function editQueueField<K extends keyof NoteContent>(queue: Pick<NoteQueueHandle, "readCurrent" | "edit">, key: K, value: NoteContent[K]) {
+  const current = queue.readCurrent().content;
+  if (current[key] !== value) queue.edit({ ...current, [key]: value });
 }
