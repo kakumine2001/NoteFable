@@ -108,7 +108,8 @@ import { flushCanvasEditors } from "@/lib/canvas-flush";
 import { getSubmissionValidationError } from "@/lib/submission-validation";
 import { afterSheetHistory, isSheetCleanupPopState, replaceSheetUrl, restoreSheetMarker } from "@/lib/use-back-to-close";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom } from "@/lib/usage-plans";
+import { StorageLimitError, UsageLimitError } from "@/lib/usage-plans";
+import { RejectedSendError, sendErrorFrom, shouldRestoreSend } from "@/lib/rejected-send";
 import { keepRejectedDraft } from "@/lib/pending-draft";
 import { consumeWebShare, mergeDraftWithShare, pruneExpiredWebShares, saveShareDraft, takeShareDraft } from "@/lib/share-target";
 import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ChatProjectSummary, type ImageGenerationResult, type Message, type Session, type UploadFile } from "@/types/chat";
@@ -1172,7 +1173,7 @@ export default function Home() {
 
     if (!response.ok || !response.body) {
       const data = await response.json().catch(() => ({}));
-      throw usageLimitErrorFrom(response.status, data) ?? storageLimitErrorFrom(response.status, data) ?? new Error(data.error ?? msg("Failed to send message."));
+      throw sendErrorFrom(response.status, data, msg("Failed to send message."));
     }
 
     // 新規チャットの場合、サーバーで作成されたセッション ID がレスポンスヘッダーに入る。
@@ -1590,6 +1591,11 @@ export default function Home() {
       throw new Error(msg("Failed to delete conversation. Please try again."));
     }
     if (!response.ok) { const data=await readJsonObject(response); throw new Error(typeof data.error==="string" ? data.error : msg("Failed to delete conversation. Please try again.")); }
+    forgetDeletedSession(sessionId);
+    return true;
+  }
+
+  function forgetDeletedSession(sessionId: string) {
     organizationSync.current.removed(sessionId);
     flashCharacterOutcome(sessionId, null);
     chatPrefetchRef.current?.cancelSession(sessionId);
@@ -1611,7 +1617,6 @@ export default function Home() {
       setActiveSessionId(null);
       setMessages([]);
     }
-    return true;
   }
 
   function changeInput(nextInput: string, element: HTMLTextAreaElement) {
@@ -1925,6 +1930,7 @@ export default function Home() {
 
     // 本文・モデル設定・署名付き添付参照だけを送る。画像/ファイルのバイナリは Blob 直送済み。
     const body = new FormData();
+    body.append("restoreOnFailure", "1");
     body.append("message", userContent);
     body.append("model", model);
     body.append("reasoning", reasoning);
@@ -1951,6 +1957,7 @@ export default function Home() {
         const generatedImageId = crypto.randomUUID();
         // 参照画像を一緒に送れるよう、画像生成 API へも multipart/form-data で渡す。
         const imageBody = new FormData();
+        imageBody.append("restoreOnFailure", "1");
         imageBody.append("prompt", userContent);
         imageBody.append("model", model);
         imageBody.append("reasoning", reasoning);
@@ -1964,7 +1971,7 @@ export default function Home() {
 
         if (!response.ok) {
           const data = await response.json().catch(() => ({}));
-          throw usageLimitErrorFrom(response.status, data) ?? storageLimitErrorFrom(response.status, data) ?? new Error(data.error ?? msg("Failed to generate image."));
+          throw sendErrorFrom(response.status, data, msg("Failed to generate image."));
         }
 
         const event = (await response.json()) as ImageGenerationResult;
@@ -2054,21 +2061,18 @@ export default function Home() {
       // 原文を保持し、明示した失敗・上限の文だけを表示時に訳す。
       const detail = error instanceof Error ? error.message : msg("Unknown error.");
       const storageRefused = error instanceof StorageLimitError;
-      const limited = error instanceof UsageLimitError || storageRefused;
-      if (limited) {
-        if (storageRefused) {
-          if (error.tier !== "pro") guestLimitHitRef.current = true;
-          showLimitPrompt({ storage: error });
-        } else if (error.tier === "guest") {
-          guestLimitHitRef.current = true;
-          showLimitPrompt({ guest: error.kind });
-        } else if (error.tier === "member") {
-          guestLimitHitRef.current = true;
-          showLimitPrompt({ upgrade: error.kind });
-        }
-        // 上限で断られた送信はどこにも保存されていない。本文と添付を入力欄に戻す。
+      if (storageRefused) showLimitPrompt({ storage: error });
+      else if (error instanceof UsageLimitError) {
+        if (error.tier === "guest") showLimitPrompt({ guest: error.kind });
+        else if (error.tier === "member") showLimitPrompt({ upgrade: error.kind });
+      }
+      if (shouldRestoreSend(error)) {
+        guestLimitHitRef.current = true;
+        setSendError(detail);
+        updateCachedMessages(requestSessionKey, (current) => current.filter((item) => item.id !== localUserMessage.id && item.id !== assistantMessageId));
+        if (error instanceof RejectedSendError && error.sessionGone && requestSessionId) forgetDeletedSession(requestSessionId);
+        releaseSelectionPreview();
         // 待っている間に書き足した本文や添付があれば消さず、断られた分を前に足す。
-        // 添付のプレビューは入力欄側が持ち続けるので、画面上の送信済み発言からは外す。
         submittedInputRestoreGuardRef.current = null;
         const typedMeanwhile = inputRef.current?.value ?? "";
         // 引用を付けて送った本文は、引用を入力欄の上へ戻し、質問だけを入力欄に戻す。引用が無ければ打ったままの原文を戻す。
@@ -2089,28 +2093,13 @@ export default function Home() {
         if (activeSplitSelection && !hadNewerQuote) {
           setSplitSelection((current) => current ?? activeSplitSelection);
         }
+        return;
       }
-      // 上限で断られた送信はどこにも保存されていないので、選区画像は発言から外して片付ける（次の送信で撮り直す）。
-      // それ以外の失敗では、ほかの添付と同じく発言に残す（サーバーが保存済みのこともあり、プレビューも表示中）。
-      const droppedSelectionId = limited ? selectionUpload?.id : undefined;
-      if (droppedSelectionId) releaseSelectionPreview();
-      updateCachedMessages(requestSessionKey, (current) =>
-        current.map((message) =>
-          message.id === localUserMessage.id && (limited || droppedSelectionId)
-            ? (() => {
-              const filtered = droppedSelectionId
-                ? { ...message, attachments: message.attachments?.filter((attachment) => attachment.id !== droppedSelectionId) }
-                : message;
-              return limited ? stripAttachmentPreviewUrls(filtered) : filtered;
-            })()
-            : message.id === assistantMessageId
-            // 途中まで届いていた回答は消さず、その後ろに失敗の文を足す。
-            ? { ...message, content: limited ? detail : message.content ? `${message.content}\n\n${failureText(detail)}` : failureText(detail), failed: true, isGeneratingImage: false,
-              usageLimit: error instanceof UsageLimitError ? error.kind : undefined, storageLimit: storageRefused || undefined,
-              activity: limited ? message.activity : applyActivityEvent(message.activity ?? [], { type: "failure", id: "request-failure", offset: message.content ? message.content.length + 2 : 0, detail }) }
-            : message,
-        ),
-      );
+      // 保存済み・保存状態不明（ネットワーク切断など）なら、失敗した吹き出しを残す。
+      updateCachedMessages(requestSessionKey, (current) => current.map((message) => message.id === assistantMessageId
+        ? { ...message, content: message.content ? `${message.content}\n\n${failureText(detail)}` : failureText(detail), failed: true, isGeneratingImage: false,
+          activity: applyActivityEvent(message.activity ?? [], { type: "failure", id: "request-failure", offset: message.content ? message.content.length + 2 : 0, detail }) }
+        : message));
     } finally {
       const sessionKeyAtEnd = requestSessionKey;
       // DB から再取得した添付情報に置き換わったので、送信前 previewUrl は不要になる。

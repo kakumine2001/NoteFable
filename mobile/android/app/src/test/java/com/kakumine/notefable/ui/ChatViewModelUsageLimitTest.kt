@@ -54,7 +54,11 @@ class ChatViewModelUsageLimitTest {
         var release = CompletableDeferred<Unit>()
         /** 设了的话，准备上传（POST /api/uploads）就以它失败。 */
         var uploadError: Throwable? = null
-        override suspend fun sessions(): List<SessionSummary> = emptyList()
+        var sessionReads = 0
+        override suspend fun sessions(): List<SessionSummary> {
+            sessionReads++
+            return emptyList()
+        }
         override suspend fun messages(sessionId: String): List<MessageDto> = emptyList()
         override suspend fun models() = ModelsResponse(
             defaultModel = "a",
@@ -270,5 +274,63 @@ class ChatViewModelUsageLimitTest {
         vm.onIdentityChanged()
         advanceUntilIdle()
         assertNull(vm.state.value.storageLimit)
+    }
+
+    @Test
+    fun `withdrawn question restores files pages and later typing with no duplicate bubbles`() = runTest(dispatcher) {
+        val backend = LimitedBackend(ApiException.from(500, """{"error":"failed","turnStored":false}"""))
+        val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10)
+        advanceUntilIdle()
+        val initial = backend.sessionReads
+        val plan = com.kakumine.notefable.data.ChatProjectNote("p1", "Plan")
+        vm.addFiles(listOf(photo))
+        vm.setAttachedPages(listOf(plan))
+        advanceUntilIdle()
+        vm.send("read this")
+        settle()
+        vm.updateDraft("later")
+        backend.release.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("read this\n\nlater", vm.draft)
+        assertEquals(listOf(photo), vm.state.value.files)
+        assertEquals(listOf(plan), vm.state.value.attachedPages)
+        assertTrue(vm.state.value.messages.isEmpty())
+        assertTrue(vm.state.value.notice is ComposerNotice.Failed)
+        assertTrue(backend.sessionReads > initial)
+    }
+
+    @Test
+    fun `only an explicit missing session moves an image draft out of its old conversation`() = runTest(dispatcher) {
+        for (code in listOf("session_not_found", "attachment_not_found")) {
+            val backend = LimitedBackend(ApiException(404, "missing", code = code, turnStored = false))
+            val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10)
+            advanceUntilIdle()
+            vm.openSession("old")
+            advanceUntilIdle()
+            vm.setImageMode(true)
+            vm.send("a cat")
+            backend.release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("a cat", vm.draft)
+            assertEquals(if (code == "session_not_found") null else "old", vm.state.value.activeSessionId)
+            assertTrue(vm.state.value.messages.isEmpty())
+            assertTrue(vm.state.value.notice is ComposerNotice.Failed)
+        }
+    }
+
+    @Test
+    fun `persisted and uncertain responses keep the failed bubble without refilling`() = runTest(dispatcher) {
+        for (stored in listOf("true", "null")) {
+            val backend = LimitedBackend(ApiException.from(500, """{"error":"failed","turnStored":$stored}"""))
+            val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10)
+            advanceUntilIdle()
+            vm.send("only once")
+            backend.release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("", vm.draft)
+            assertEquals(2, vm.state.value.messages.size)
+            assertEquals("only once", vm.state.value.messages.first().content)
+            assertEquals("failed", vm.state.value.messages.last().errorDetail)
+        }
     }
 }

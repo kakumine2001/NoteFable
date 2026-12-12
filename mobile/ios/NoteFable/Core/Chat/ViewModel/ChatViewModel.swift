@@ -344,7 +344,9 @@ final class ChatViewModel {
     // MARK: - 聊天列表
 
     // 同时只保留最新的一次刷新：旧请求被取消，在途结果丢弃，避免旧列表盖掉新列表。
-    func refreshSessions() {
+    func refreshSessions() { refreshSessions(verifyMissing: nil) }
+
+    private func refreshSessions(verifyMissing: String?) {
         sessionsJob?.cancel()
         let job = ChatJob()
         sessionsJob = job
@@ -363,6 +365,11 @@ final class ChatViewModel {
                 let list = iconSync.reconcile(fetched, startedAt: iconMark)
                 sessionsFromServer = true
                 sessionsCacheToken = cacheToken
+                // 首发没拿到 ID 就失败时，用户也许已经从列表打开了那一行。只有消息接口也确认 404 才退出。
+                if let verifyMissing, state.activeSessionId == verifyMissing, streams[verifyMissing] == nil,
+                   !list.contains(where: { $0.id == verifyMissing }) {
+                    loadMessages(verifyMissing, quiet: true)
+                }
                 // 已经不在列表里的聊天（别处删了）的历史不再留在磁盘上。
                 if let cacheToken { dataCache?.retain(.messages, keep: Set(list.map(\.id)), token: cacheToken) }
                 update {
@@ -1374,12 +1381,21 @@ final class ChatViewModel {
         if failed != nil { flashOutcome(run.key, .error) }
         let assistantId = turn.assistantId
         let apiError = failed as? ApiException
-        // 次数上限和存储空间上限都没有保存这次发送：原文和附件放回输入栏，气泡里只显示服务端的说明。
-        let limited = apiError?.isUsageLimit == true || apiError?.isStorageLimit == true
-        // 还没拿到会话 ID 的新聊天失败了，而用户已经离开它：这个聊天再也打不开（网页发送前就建好了会话，
-        // 侧栏里能找回）。把提问和附件放回输入栏，不留看不到的缓存。撞到上限也一样（未登录时照常显示登录提示）。
-        if failed != nil, run.key.hasPrefix(Self.NEW_CHAT_PREFIX), run.key != keyOf(state) {
-            if limited, let apiError { restoreRejected(turn, apiError) } else { restoreDraft(turn) }
+        let limited = apiError?.turnStored != true && (apiError?.isUsageLimit == true || apiError?.isStorageLimit == true)
+        let newChat = run.key.hasPrefix(Self.NEW_CHAT_PREFIX)
+        if failed != nil && newChat { refreshSessions(verifyMissing: state.activeSessionId) }
+        // 只移除这次乐观追加的两条，不碰别的会话、等待时输入的内容或编辑前的版本。
+        if turn.before == nil, let apiError, apiError.turnStored == false {
+            updateCached(run.key) { $0.filter { $0.id != turn.userId && $0.id != assistantId } }
+            if !newChat, apiError.status == 404, apiError.code == "session_not_found" { onSessionDeleted(run.key) }
+            if limited { restoreRejected(turn, apiError) } else { restoreDraft(turn) }
+            update { $0.notice = .failed(detail: chatFailureDetail(apiError)) }
+            dropLeftNewChat(run.key)
+            return
+        }
+        // 旧服务端或网络错误，离开了没有 ID 的新聊天时沿用原来的草稿兜底。已确认保存的可从列表找回。
+        if failed != nil, newChat, run.key != keyOf(state) {
+            if limited, let apiError { restoreRejected(turn, apiError) } else if apiError?.turnStored != true { restoreDraft(turn) }
             dropLeftNewChat(run.key)
             return
         }

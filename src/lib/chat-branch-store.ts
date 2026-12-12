@@ -37,9 +37,9 @@ export async function lockSession(tx: Prisma.TransactionClient, sessionId: strin
 // （トランザクションの間だけ）。会話の行は押さえないので、長い会話を複製している間も、同じ会話への送信・回答の保存・画像の生成は待たない。
 const attachmentCopyKey = (sessionId: string) => `notefable-chat-copy:${sessionId}`;
 
-// 複製の側：取れるまで待つ。
+// 複製同士は並行できる。画像を片付ける短い取引だけを待つ。
 export async function lockAttachmentCopies(tx: Prisma.TransactionClient, sessionId: string) {
-  await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${attachmentCopyKey(sessionId)}))`);
+  await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock_shared(hashtext(${attachmentCopyKey(sessionId)}))`);
 }
 
 // 取り消しの側：待たずに試す。複製の最中なら false（画像は消さずに後片付けに任せる）。

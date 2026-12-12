@@ -144,8 +144,9 @@ final class NoteFableApiTests: XCTestCase {
         XCTAssertEqual(sent.header("Accept"), "text/event-stream")
         XCTAssertEqual(sent.request.timeout, .streaming)
         let form = MultipartParts(sent)
-        XCTAssertEqual(form.names, ["message", "model", "reasoning", "webSearch", "sessionId", "uploads", "pages"])
+        XCTAssertEqual(form.names, ["restoreOnFailure", "message", "model", "reasoning", "webSearch", "sessionId", "uploads", "pages"])
         XCTAssertEqual(form.text("message"), "hi")
+        XCTAssertEqual(form.text("restoreOnFailure"), "1")
         XCTAssertEqual(form.text("webSearch"), "auto")
         XCTAssertEqual(form.text("uploads"), #"["t1"]"#)
         XCTAssertEqual(form.text("pages"), #"["p1","p2"]"#)
@@ -158,8 +159,8 @@ final class NoteFableApiTests: XCTestCase {
         let api = makeApi(server)
         for try await _ in api.streamChat(ChatRequest(message: "new", sessionId: "s1", uploads: ["t"], pages: ["p"], edit: "m1")) {}
         for try await _ in api.streamChat(ChatRequest(message: "", sessionId: "s1", regenerate: "m2")) {}
-        XCTAssertEqual(MultipartParts(server.next()).names, ["message", "webSearch", "sessionId", "edit"])
-        XCTAssertEqual(MultipartParts(server.next()).names, ["webSearch", "sessionId", "regenerate"])
+        XCTAssertEqual(MultipartParts(server.next()).names, ["restoreOnFailure", "message", "webSearch", "sessionId", "edit"])
+        XCTAssertEqual(MultipartParts(server.next()).names, ["restoreOnFailure", "webSearch", "sessionId", "regenerate"])
     }
 
     func testImageGenerationPostsThePromptFormWithoutATotalTimeout() async throws {
@@ -171,7 +172,8 @@ final class NoteFableApiTests: XCTestCase {
         let sent = server.next()
         XCTAssertEqual(sent.path, "/api/images")
         XCTAssertEqual(sent.request.timeout, .streaming)
-        XCTAssertEqual(MultipartParts(sent).names, ["prompt", "uploads"])
+        XCTAssertEqual(MultipartParts(sent).names, ["restoreOnFailure", "prompt", "uploads"])
+        XCTAssertEqual(MultipartParts(sent).text("restoreOnFailure"), "1")
         XCTAssertEqual(MultipartParts(sent).text("prompt"), "a cat")
     }
 

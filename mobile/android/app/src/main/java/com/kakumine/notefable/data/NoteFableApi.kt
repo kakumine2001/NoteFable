@@ -86,6 +86,7 @@ class NoteFableApi(
         // 编辑和重新生成沿用原来那条提问的附件和笔记，不带新的（网页 rerunTurn）。
         val rerun = request.edit != null || request.regenerate != null
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("restoreOnFailure", "1")
             .apply { if (request.regenerate == null) addFormDataPart("message", request.message) }
             .apply { request.model?.let { addFormDataPart("model", it) } }
             .apply { request.reasoning?.let { addFormDataPart("reasoning", it) } }
@@ -141,6 +142,7 @@ class NoteFableApi(
 
     override suspend fun generateImage(request: ChatRequest): ImageResult {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("restoreOnFailure", "1")
             .addFormDataPart("prompt", request.message)
             .apply { request.model?.let { addFormDataPart("model", it) } }
             .apply { request.reasoning?.let { addFormDataPart("reasoning", it) } }

@@ -204,6 +204,10 @@ mobile/ios/
 - **编辑页的保存状态**在标题下面（网页和 Android 是顶栏按钮中间的一个胶囊）。
 - **提示条的位置**：Android 用系统的 Toast；iOS 的提示条画在独立窗口里，放在当前标签页量到的底部遮挡上方 8（标签栏、浮动底栏和 Home 指示条，聊天里包括输入栏；`NFBottomChrome`），键盘开着时在键盘上方 12，没有标签栏时离底 16，还没量到时离底 84（`toastBottomClearance`）。
 
+## 发送未保存时恢复草稿
+
+聊天和生图提交 `restoreOnFailure=1`。收到 `turnStored: false` 时移除临时提问与回答，把文字、引用、附件、页面放回输入栏，保留等待期间新输入的内容。限额提醒照旧。已保存或保存状态未知时保留原失败提示。首次发送未拿到会话 ID 就失败会刷新列表；正在查看但已从列表消失的会话先重读消息，确认已删除才切回新聊天。发送时只有 `404 session_not_found` 会直接清除对应会话缓存并将恢复的草稿留在新聊天里。
+
 ## 磁盘缓存（列表与聊天历史）
 
 和网页、Android 一样做 stale-while-revalidate（规则见 [chat-flow.md](chat-flow.md#列表与聊天历史的持久缓存web--android--ios)）：`Core/Support/PersistentCache.swift`（`AppEnvironment.dataCache`，`Caches/NoteFableDataCache`，不进备份）存会话列表、项目列表、页面列表和最近 24 个聊天的历史。结构照 `ImageDiskCache`：命名空间目录、改名到 `trash-*` 后在后台删、代数凭证、读写都不在主线程上。

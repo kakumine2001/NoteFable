@@ -1,3 +1,4 @@
+import { releaseUnsavedImages, rolledBack, type TurnStored } from "@/lib/chat-send-failure";
 import { NextResponse } from "next/server";
 import { getOrCreateUser } from "@/lib/auth";
 import { clientNetworkKey, consumeUsage, refundUsage, usageLimitResponse, type UsageTicket } from "@/lib/usage-limits";
@@ -45,7 +46,6 @@ import {
   CHAT_ATTACHMENT_SELECT,
   loadFailures,
   prepareRerunTurn,
-  releaseUnsavedImages,
   startChatWithUserTurn,
   type SavedUserTurn,
 } from "./persistence";
@@ -103,7 +103,12 @@ export type PrepareChatTurnResult =
   | { turn: PreparedChatTurn };
 
 // ストリームを返す前に例外で失敗したとき、route.ts の兜底が片付けるもの：数えた送信回数と、保存した発言（取り消す）。
-export type ChatTurnCleanup = { ticket?: UsageTicket; savedTurn?: SavedUserTurn };
+export type ChatTurnCleanup = {
+  ticket?: UsageTicket;
+  savedTurn?: SavedUserTurn;
+  restoreOnFailure?: boolean;
+  turnStored?: TurnStored;
+};
 
 // チャット送信の前処理。添付検証、所有者確認、回数予約、セッション・発言の保存、履歴と文脈の組み立てを行い、
 // 早期に返す Response か、ストリームへ渡す読み取り専用の PreparedChatTurn を返す。
@@ -142,6 +147,7 @@ export async function prepareChatTurn(
   // ユーザーが入力した本文。空白だけの送信は後続のチェックで拒否する。
   const message = String(formData.get("message") ?? "").trim();
   // 既存チャットに送る場合のセッション ID。新規チャットでは空文字になる。
+  cleanup.restoreOnFailure = formData.get("restoreOnFailure") === "1";
   const sessionId = String(formData.get("sessionId") ?? "").trim();
   // ノートを開いたまま使う AI アシスタントからの送信なら、そのノートの ID。通常のチャットでは空。
   const noteId = String(formData.get("noteId") ?? "").trim();
@@ -267,7 +273,7 @@ export async function prepareChatTurn(
 
   if (sessionId && !existingSession) {
     await refundUsage(usageTicket);
-    return { response: NextResponse.json({ error: msg("Session not found.") }, { status: 404 }) };
+    return { response: NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 }) };
   }
 
   // ノートで始めた会話を Chats で続けるときも、どのノートの話かをモデルに伝える。ゴミ箱のノート・消えたノートなら普通のチャットとして続ける。
@@ -329,11 +335,14 @@ export async function prepareChatTurn(
   let replacedIds: string[] = [];
   // 分割表示で送った選区 ID を、編集・再生成のときも元の発言の MessageNote から引き継ぐ。
   let rerunSelection: { pageId: string; ids: string[] } | null = null;
+  let committing: { id: string; sessionId: string } | undefined;
+  const beforeCommit = (sessionId: string, id: string) => { committing = { id, sessionId }; };
   try {
     if (!existingSession) {
       // 新規チャット：会話の行と最初の発言を 1 つのトランザクションで作る。保存に失敗すれば会話も残らない。
       // （編集・再生成は sessionId が要るので、ここには来ない。）
       ({ session, userMessage } = await startChatWithUserTurn({
+        beforeCommit,
         userId: user.id,
         title: makeTitle(message),
         noteId: note?.id ?? null,
@@ -348,6 +357,7 @@ export async function prepareChatTurn(
     } else if (rerun) {
       session = existingSession;
       const prepared = await prepareRerunTurn({
+        beforeCommit,
         sessionId: session.id,
         userId: user.id,
         editId,
@@ -359,6 +369,9 @@ export async function prepareChatTurn(
       });
       if ("error" in prepared) {
         await refundUsage(usageTicket);
+        if (prepared.error === "session") {
+          return { response: NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 }) };
+        }
         return {
           response: prepared.error === "images"
             ? NextResponse.json({ error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) }, { status: 400 })
@@ -371,6 +384,7 @@ export async function prepareChatTurn(
     } else {
       session = existingSession;
       const appended = await appendUserTurn({
+        beforeCommit,
         sessionId: session.id,
         userId: user.id,
         message,
@@ -384,14 +398,19 @@ export async function prepareChatTurn(
       if (!appended) {
         // 添付を準備している間に会話が消された。見つからなかったときと同じく 404 にし、回数を戻す。
         await refundUsage(usageTicket);
-        await releaseUnsavedImages(imagePaths);
-        return { response: NextResponse.json({ error: msg("Session not found.") }, { status: 404 }) };
+        await releaseUnsavedImages(imagePaths, sessionId);
+        return { response: NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 }) };
       }
       userMessage = appended;
     }
   } catch (error) {
-    // 発言を保存できなかった（会話の行も新規チャットなら一緒に取り消された）。この送信の画像はどの発言からも参照されない。
-    await releaseUnsavedImages(imagePaths);
+    // 最後の書き込み後に応答だけ失った場合は未保存と決めつけない。重複送信と画像の誤消去を防ぐ。
+    if (committing && !rolledBack(error)) {
+      const saved = await prisma.message.findFirst({ where: committing, select: { id: true } }).catch(() => null);
+      cleanup.turnStored = saved ? true : null;
+    } else {
+      await releaseUnsavedImages(imagePaths, committing?.sessionId ?? sessionId);
+    }
     throw error;
   }
 
@@ -399,7 +418,7 @@ export async function prepareChatTurn(
   const isFirstMessage = !rerun && (!sessionId || (session.title === "New chat" && !session.titleManual));
   const placeholderTitle = makeTitle(message);
   const replacesPlaceholder = !rerun && session.title === "New chat" && !session.titleManual;
-  // ここから回答のストリームを始めるまでに失敗したら、route.ts の兜底がこの発言を取り消す（再生成は何も書いていない）。
+  // ストリーム開始前の失敗時に、編集または草稿復元に対応する送信だけ取り消せるよう記録する。
   if (!regenerateId) {
     cleanup.savedTurn = {
       sessionId: session.id,

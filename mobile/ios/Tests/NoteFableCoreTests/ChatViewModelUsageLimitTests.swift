@@ -155,4 +155,67 @@ final class ChatViewModelUsageLimitTests: XCTestCase {
         XCTAssertNil(vm.state.guestLimit)
         XCTAssertEqual(vm.state.messages.last?.errorDetail, "offline")
     }
+
+    @MainActor
+    func testWithdrawnQuestionRestoresFilesPagesAndLaterTypingWithoutBubbles() async {
+        let clock = ChatTestClock()
+        let release = ChatTestBox(ChatDeferred<Void>())
+        let backend = limitedBackend(ApiException.from(status: 500, body: #"{"error":"failed","turnStored":false}"#), release)
+        var reads = 0
+        backend.sessionsHandler = { call in reads = call; return [] }
+        let vm = await newViewModel(backend, clock)
+        let initial = reads
+        let plan = ChatProjectNote(id: "p1", title: "Plan")
+        vm.addFiles([photo])
+        vm.setAttachedPages([plan])
+        await clock.advanceUntilIdle()
+        vm.send("read this")
+        await clock.settle()
+        vm.updateDraft("later")
+        release.value.complete()
+        await clock.advanceUntilIdle()
+        XCTAssertEqual(vm.draft, "read this\n\nlater")
+        XCTAssertEqual(vm.state.files, [photo])
+        XCTAssertEqual(vm.state.attachedPages, [plan])
+        XCTAssertTrue(vm.state.messages.isEmpty)
+        XCTAssertEqual(vm.state.notice, .failed(detail: "failed"))
+        XCTAssertGreaterThan(reads, initial)
+    }
+
+    @MainActor
+    func testOnlyAnExplicitMissingSessionMovesTheImageDraftToANewChat() async {
+        for code in ["session_not_found", "attachment_not_found"] {
+            let clock = ChatTestClock()
+            let release = ChatTestBox(ChatDeferred<Void>())
+            let backend = limitedBackend(ApiException(status: 404, message: "missing", code: code, turnStored: false), release)
+            let vm = await newViewModel(backend, clock)
+            vm.openSession("old")
+            await clock.advanceUntilIdle()
+            vm.setImageMode(true)
+            vm.send("a cat")
+            release.value.complete()
+            await clock.advanceUntilIdle()
+            XCTAssertEqual(vm.draft, "a cat")
+            XCTAssertEqual(vm.state.activeSessionId, code == "session_not_found" ? nil : "old")
+            XCTAssertTrue(vm.state.messages.isEmpty)
+            XCTAssertEqual(vm.state.notice, .failed(detail: "missing"))
+        }
+    }
+
+    @MainActor
+    func testPersistedAndUncertainResponsesKeepTheFailedBubbleWithoutRefilling() async {
+        for stored in ["true", "null"] {
+            let clock = ChatTestClock()
+            let release = ChatTestBox(ChatDeferred<Void>())
+            let backend = limitedBackend(ApiException.from(status: 500, body: #"{"error":"failed","turnStored":\#(stored)}"#), release)
+            let vm = await newViewModel(backend, clock)
+            vm.send("only once")
+            release.value.complete()
+            await clock.advanceUntilIdle()
+            XCTAssertEqual(vm.draft, "")
+            XCTAssertEqual(vm.state.messages.count, 2)
+            XCTAssertEqual(vm.state.messages.first?.content, "only once")
+            XCTAssertEqual(vm.state.messages.last?.errorDetail, "failed")
+        }
+    }
 }

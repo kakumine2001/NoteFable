@@ -1,3 +1,6 @@
+import { rejectedSend } from "@/lib/chat-send-failure";
+import { logHarness, safeErrorFields } from "@/lib/harness-log";
+import { msg } from "@/lib/i18n/translate";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { refundUsage } from "@/lib/usage-limits";
 import { allAdapters } from "@/lib/page-ai/registry";
@@ -162,28 +165,29 @@ function buildInstructions({ webSearchMode, pageTools = false, note, project, cu
 }
 
 export async function POST(request: Request) {
-  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
-  // 回数を数えたあと、ストリームを返す前に例外で失敗したときも回数を戻す（ストリーム中の失敗は中で戻す）。
-  // 発言を保存したあとなら、その発言も取り消す（新規チャットなら会話ごと）。クライアントは失敗した送信の文字と添付を入力欄に戻すので、
-  // 送り直しても同じ発言や同じ発言の会話が 2 つにならない。
+  if (isThirdPartyAiOptedOutRequest(request)) return rejectedSend(aiConsentRequiredResponse());
   const cleanup: ChatTurnCleanup = {};
   try {
     return await handleChat(request, cleanup);
   } catch (error) {
     await refundUsage(cleanup.ticket);
-    if (cleanup.savedTurn) await withdrawUserTurn(cleanup.savedTurn);
-    throw error;
+    logHarness("chat.prepare_failed", safeErrorFields(error), "error");
+    // 古いタブ・旧アプリは失敗した発言を表示したままにするので、通常の送信は保存したままにする。
+    const saved = cleanup.savedTurn;
+    const turnStored = saved
+      ? (saved.editedId || cleanup.restoreOnFailure ? await withdrawUserTurn(saved) : true)
+      : cleanup.turnStored === undefined ? false : cleanup.turnStored;
+    return Response.json({ error: msg("Failed to send message."), turnStored }, { status: 500 });
   }
 }
 
 async function handleChat(request: Request, cleanup: ChatTurnCleanup) {
   // チャット送信の中心 API。前処理（検証・保存・履歴組み立て）とストリーム中継の 2 段階に分けて実行する。
   const prepared = await prepareChatTurn(request, cleanup);
-  if ("response" in prepared) return prepared.response;
+  if ("response" in prepared) return rejectedSend(prepared.response);
 
   const stream = streamChatAnswer(prepared.turn, request, buildInstructions);
   // ここからは回答のストリームが発言を受け持つ（失敗しても発言は残し、失敗した回答として保存する）。取り消さない。
-  cleanup.savedTurn = undefined;
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",

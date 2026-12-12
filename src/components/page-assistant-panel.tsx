@@ -34,7 +34,8 @@ import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { failureText } from "@/lib/failure-text";
 import { relativeTime } from "@/lib/notes-home-text";
 import { chatsTurns, notePanelTurns } from "@/lib/session-turns";
-import { StorageLimitError, UsageLimitError, storageLimitErrorFrom, usageLimitErrorFrom } from "@/lib/usage-plans";
+import { StorageLimitError, UsageLimitError } from "@/lib/usage-plans";
+import { RejectedSendError, sendErrorFrom, shouldRestoreSend } from "@/lib/rejected-send";
 import { ensureNativeAiConsent, nativeCanOpenPage, nativeCanShowSlidesWizard, nativeCanShowStorageLimit, nativeCanShowUsageLimit, postToNative } from "@/lib/native-bridge";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -248,7 +249,7 @@ async function streamChat(
     const response = await fetch("/api/chat", { method: "POST", body });
     if (!response.ok || !response.body) {
       const data = await response.json().catch(() => ({}));
-      throw usageLimitErrorFrom(response.status, data) ?? storageLimitErrorFrom(response.status, data) ?? new Error(typeof data.error === "string" ? data.error : msg("Failed to send the request."));
+      throw sendErrorFrom(response.status, data, msg("Failed to send the request."));
     }
     const id = response.headers.get("X-Session-Id");
     if (id) onSession(id);
@@ -1164,6 +1165,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     setSeconds(0);
     setStreaming(true);
     const body = new FormData();
+    body.append("restoreOnFailure", "1");
     body.append("message", payloadText);
     body.append("model", model);
     body.append("reasoning", reasoning);
@@ -1217,7 +1219,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       flashOutcome("error");
       const detail = caught instanceof Error ? caught.message : msg("Unknown error.");
       const storageRefused = caught instanceof StorageLimitError;
-      const limited = caught instanceof UsageLimitError || storageRefused;
+      const rejected = !accepted && shouldRestoreSend(caught);
       if (!accepted) {
         if (tickets.length) void cleanupClientUploads(tickets);
         releaseSelectionPreview();
@@ -1225,38 +1227,36 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       if (!sameIdentity()) return;
       if (storageRefused) showStorageLimit(caught);
       if (caught instanceof UsageLimitError) showUsageLimit(caught);
-      // 上限で断られた本文は保存されていない。入力欄から送ったものなら戻す（待つ間に書き足した文は後ろに残す）。
+      if (rejected) {
+        if (display === undefined) guestLimitHitRef.current = true;
+        if (caught instanceof RejectedSendError && caught.sessionGone) {
+          resetChat();
+          if (target) window.dispatchEvent(new CustomEvent(NOTE_CHAT_DELETED_EVENT, { detail: { id: target } }));
+          void loadChats();
+        }
+        setError(detail);
+        setMessages((current) => current.filter((item) => item.id !== userMessageId && item.id !== assistantId));
+      }
+      // 未保存の本文は入力欄から送ったものなら戻す（待つ間に書き足した文は後ろに残す）。
       // 待つ間に別のノートへ移っていたら、入力欄の代わりにこのノートの分として預けておく。
-      if (limited && display === undefined && !composerMountedRef.current) {
+      if (rejected && display === undefined && !composerMountedRef.current) {
         keepRejectedDraft(`note:${noteId}`, activeSelection ? payloadText : text, { persistent: embedded, selectionIds: activeIds });
       }
-      if (limited && display === undefined) {
+      if (rejected && display === undefined) {
         const nextInput = inputValueRef.current.trim() ? [text.trimEnd(), inputValueRef.current].join("\n\n") : text;
         if (embedded && guestLimitHitRef.current) {
           savePendingDraft(`note:${noteId}`, activeSelection ? composeQuotedMessage(activeSelection, nextInput) : nextInput, { persistent: true, selectionIds: activeIds });
         }
         setInput((current) => (current.trim() ? [text.trimEnd(), current].join("\n\n") : text));
       }
-      // すでに届いた本文は残し、上限・失敗の文だけを表示時に訳す。
-      // 断られた添付は入力欄に戻り、プレビューの URL は入力欄が持つ（外すと解放される）。送った発言からは外す。
-      // 未受付で片付けた選区自動スクリーンショットも、解放済み blob URL が残らないよう発言から外す。
+      if (rejected) return;
+      // 保存状態が不明なら失敗した吹き出しを残す。解放した選区画像の URL は外す。
       const droppedSelectionId = !accepted ? selectionUpload?.id : undefined;
-      setMessages((current) => current.map((message) => message.id === userMessageId && (limited || droppedSelectionId)
-        ? {
-          ...message,
-          attachments: message.attachments
-            ?.filter((attachment) => attachment.id !== droppedSelectionId)
-            .map((attachment) => {
-              if (!limited) return attachment;
-              const { previewUrl: _previewUrl, ...rest } = attachment;
-              void _previewUrl;
-              return rest;
-            }),
-        }
+      setMessages((current) => current.map((message) => message.id === userMessageId && droppedSelectionId
+        ? { ...message, attachments: message.attachments?.filter((item) => item.id !== droppedSelectionId) }
         : message.id === assistantId
-        ? { ...message, content: limited ? detail : message.content ? `${message.content}\n\n${failureText(detail)}` : failureText(detail),
-          failed: true, usageLimit: caught instanceof UsageLimitError ? caught.kind : undefined, storageLimit: storageRefused || undefined,
-          activity: limited ? message.activity : applyActivityEvent(message.activity ?? [], { type: "failure", id: "request-failure", offset: message.content ? message.content.length + 2 : 0, detail }) }
+        ? { ...message, content: message.content ? `${message.content}\n\n${failureText(detail)}` : failureText(detail), failed: true,
+          activity: applyActivityEvent(message.activity ?? [], { type: "failure", id: "request-failure", offset: message.content ? message.content.length + 2 : 0, detail }) }
         : message));
     } finally {
       setStreaming(false);

@@ -131,6 +131,7 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         // 编辑和重新生成沿用原来那条提问的附件和笔记，不带新的（网页 rerunTurn）。
         let rerun = request.edit != nil || request.regenerate != nil
         var form = MultipartBody()
+        form.addFormDataPart("restoreOnFailure", "1")
         if request.regenerate == nil { form.addFormDataPart("message", request.message) }
         if let model = request.model { form.addFormDataPart("model", model) }
         if let reasoning = request.reasoning { form.addFormDataPart("reasoning", reasoning) }
@@ -171,6 +172,7 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
 
     func generateImage(_ request: ChatRequest) async throws -> ImageResult {
         var form = MultipartBody()
+        form.addFormDataPart("restoreOnFailure", "1")
         form.addFormDataPart("prompt", request.message)
         if let model = request.model { form.addFormDataPart("model", model) }
         if let reasoning = request.reasoning { form.addFormDataPart("reasoning", reasoning) }

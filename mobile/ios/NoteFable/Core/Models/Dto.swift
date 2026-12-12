@@ -230,6 +230,7 @@ struct ApiError: Encodable, Equatable, Sendable {
     var kind: String? = nil
     var used: Int? = nil
     var limit: Int? = nil
+    var turnStored: Bool? = nil
 }
 
 extension ApiError: Decodable {
@@ -237,7 +238,7 @@ extension ApiError: Decodable {
         let f = try DtoFields(decoder)
         self.init(
             error: try f.opt("error"), code: try f.opt("code"), tier: try f.opt("tier"), kind: try f.opt("kind"),
-            used: try f.opt("used"), limit: try f.opt("limit")
+            used: try f.opt("used"), limit: try f.opt("limit"), turnStored: try f.opt("turnStored")
         )
     }
 }

@@ -32,6 +32,8 @@ class ApiException(
     /** 容量上限（413 storage_limit）时的已用量和上限（字节）。 */
     val used: Long? = null,
     val limit: Long? = null,
+    /** 只有明确的 false 才能安全重发。没有这个字段的旧服务端沿用原来的上限处理。 */
+    val turnStored: Boolean? = null,
 ) : IOException(message) {
     /** 当日使用次数已用完（`src/lib/usage-plans.ts` 的 USAGE_LIMIT_CODE）。 */
     val isUsageLimit: Boolean get() = status == 429 && code == USAGE_LIMIT_CODE
@@ -54,6 +56,7 @@ class ApiException(
                 kind = error?.kind,
                 used = error?.used,
                 limit = error?.limit,
+                turnStored = error?.turnStored,
             )
         }
     }

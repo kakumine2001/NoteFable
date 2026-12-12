@@ -1,3 +1,4 @@
+import { rejectedSend, releaseUnsavedImages, rolledBack, type TurnStored } from "@/lib/chat-send-failure";
 import { NextResponse } from "next/server";
 import { aiConsentRequiredResponse, isThirdPartyAiOptedOutRequest } from "@/lib/ai-consent";
 import { splitQuotedMessage } from "@/lib/chat-quote";
@@ -17,7 +18,7 @@ import {
 } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
 import { newChatImagePath } from "@/lib/storage";
-import { assertStorageRoom, discardStoredFiles, storageLimitResponse, storeFile, unreferencedChatImages } from "@/lib/stored-files";
+import { assertStorageRoom, discardStoredFiles, storageLimitResponse, storeFile } from "@/lib/stored-files";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { buildImageContext } from "@/lib/image-context";
 import { loadChatUploads, parseUploadReferences } from "@/lib/chat-uploads";
@@ -179,7 +180,16 @@ function isSupportedImageGenerationInput(file: File) {
 }
 
 export async function POST(request: Request) {
-  if (isThirdPartyAiOptedOutRequest(request)) return aiConsentRequiredResponse();
+  try {
+    const response = isThirdPartyAiOptedOutRequest(request) ? aiConsentRequiredResponse() : await generateImage(request);
+    return response.ok ? response : rejectedSend(response);
+  } catch (error) {
+    logHarness("images.prepare_failed", safeErrorFields(error), "error");
+    return Response.json({ error: msg("Image generation failed."), turnStored: false }, { status: 500 });
+  }
+}
+
+async function generateImage(request: Request) {
   // 画像生成専用 API。
   // 入力検証と権限確認をしたうえで、完了画像だけを保存・履歴化して返す。
   // リクエスト本文の解析結果。各フィールドは後で個別に型チェックする。
@@ -246,6 +256,8 @@ export async function POST(request: Request) {
   let usageTicket: UsageTicket | null = null;
   // 保存したが、まだどの発言からも参照されていない画像。発言を保存する前に失敗したら消す。
   const storedPaths: string[] = [];
+  let copySessionId = sessionId;
+  let turnStored: TurnStored = false;
 
   try {
     // 匿名ユーザーを確定し、既存セッションが指定されている場合は所有者確認に使う。
@@ -260,7 +272,7 @@ export async function POST(request: Request) {
       });
 
       if (!existingSession) {
-        return NextResponse.json({ error: msg("Session not found.") }, { status: 404 });
+        return NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 });
       }
     }
 
@@ -368,7 +380,7 @@ export async function POST(request: Request) {
 
     // 会話の行（新規チャットのとき）、プロンプトの発言、生成画像の回答、タイトルと更新日時を 1 つのトランザクションで保存する（/api/chat と同じく、
     // 新規チャットの会話は最初の発言と一緒に作る）。どこで失敗しても会話も発言も残らず、保存した画像は下の catch で消える。
-    // クライアントは失敗した生成の文字と添付を入力欄に戻すので、送り直しても空の会話や同じプロンプトの発言が残らない。
+    // 未保存と確定したときだけ、対応するクライアントが文字と添付を入力欄に戻す。
     // 新しい会話・プロンプト・回答の ID は先に決めておく。支払い済みの画像を DB の一時的な失敗で捨てないよう 1 度だけ送り直し、
     // 1 回目が実は保存できていた（同じ ID の回答がある）ならそれを使う（/api/chat の回答の保存と同じ。送り直しで同じ発言が 2 つにならない）。
     const ids = { session: newRowId(), prompt: newRowId(), answer: newRowId() };
@@ -387,6 +399,7 @@ export async function POST(request: Request) {
       });
 
       // 会話履歴上は、ユーザーが画像生成プロンプトを送った発言として保存する。表示中の枝の末尾に続ける。
+      copySessionId = session.id;
       const promptMessage = await tx.message.create({
         data: {
           id: ids.prompt,
@@ -432,30 +445,43 @@ export async function POST(request: Request) {
         data: { title: makeTitle(prompt) },
       });
       await tx.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
+      // 取引の確定通知が途切れたら、二重送信を防ぐため未保存とは断定しない。
+      turnStored = null;
       return session;
     });
+    // 確定段階で失敗した試行だけ結果が不明。書き込み中や競合でのロールバックなら安全に戻せる。
+    const save = async () => {
+      const previous = turnStored;
+      try {
+        return await write();
+      } catch (error) {
+        if (rolledBack(error)) turnStored = previous;
+        throw error;
+      }
+    };
     let session: { id: string } | null;
     try {
-      session = await write();
+      session = await save().catch((error: unknown) => {
+        if (!isTransientError(error)) throw error;
+        logHarness("images.save_retry", safeErrorFields(error), "error");
+        return save();
+      });
     } catch (error) {
-      if (!isTransientError(error)) throw error;
-      logHarness("images.save_retry", safeErrorFields(error), "error");
-      try {
-        session = await write();
-      } catch (retryError) {
-        const saved = await prisma.message.findFirst({ where: { id: ids.answer }, select: { sessionId: true } }).catch(() => null);
-        if (!saved) throw retryError;
-        session = { id: saved.sessionId };
-      }
+      if (turnStored !== null) throw error;
+      // どちらの試行で確認が途切れても、同じ回答 ID を一度だけ確かめる。確認できなければ画像は消さない。
+      const saved = await prisma.message.findFirst({ where: { id: ids.answer }, select: { sessionId: true } }).catch(() => null);
+      if (!saved) throw error;
+      session = { id: saved.sessionId };
     }
     if (!session) {
       // 見つからなかったときと同じく 404 にし、回数を戻す。送り直しの前の 1 回目が実は保存できていた場合に備えて、
       // 添付の行が指している画像は消さない（会話ごと消えていれば指す行も無い）。
       await refundUsage(usageTicket);
-      await discardStoredFiles(await unreferencedChatImages(storedPaths.splice(0)).catch(() => []));
-      return NextResponse.json({ error: msg("Session not found.") }, { status: 404 });
+      await releaseUnsavedImages(storedPaths.splice(0), copySessionId);
+      return NextResponse.json({ code: "session_not_found", error: msg("Session not found.") }, { status: 404 });
     }
     // 参照画像と生成画像は、ここから発言が参照する。
+    turnStored = true;
     storedPaths.length = 0;
 
     return NextResponse.json(
@@ -477,7 +503,7 @@ export async function POST(request: Request) {
     // 保存に失敗して利用者が画像を受け取れなかった場合も戻す。
     await refundUsage(usageTicket);
     // 保存の確定だけが伝わらなかったとき（発言は保存されている）に備えて、添付の行が指している画像は消さない。確かめられなければ後片付けに任せる。
-    await discardStoredFiles(await unreferencedChatImages(storedPaths).catch(() => []));
+    if (turnStored === false) await releaseUnsavedImages(storedPaths, copySessionId);
 
     console.error("Image generation failed", {
       hasReferenceImages: imageInputs.length > 0,
@@ -485,6 +511,6 @@ export async function POST(request: Request) {
       error: message,
     });
 
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message, turnStored }, { status: 500 });
   }
 }

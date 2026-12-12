@@ -556,7 +556,9 @@ class ChatViewModel(
     // ---- 聊天列表 ----
 
     // 同时只保留最新的一次刷新：旧请求被取消，在途结果丢弃，避免旧列表盖掉新列表。
-    fun refreshSessions() {
+    fun refreshSessions() = refreshSessions(null)
+
+    private fun refreshSessions(verifyMissing: String?) {
         sessionsJob?.cancel()
         sessionsJob = viewModelScope.launch {
             _state.update { it.copy(sessionsLoading = it.sessions.isEmpty(), sessionsFailed = false) }
@@ -572,6 +574,10 @@ class ChatViewModel(
                     sessionsCacheToken = cacheToken
                     _state.update { it.copy(sessions = list, sessionsLoading = false, sessionsFailed = false) }
                     // 已经不在列表里的聊天（别处删了）的历史不再留在磁盘上。
+                    // 首发没拿到 ID 就失败时，用户也许已经从列表打开了那一行。只有消息接口也确认 404 才退出。
+                    if (verifyMissing != null && _state.value.activeSessionId == verifyMissing &&
+                        verifyMissing !in streams && list.none { it.id == verifyMissing }
+                    ) loadMessages(verifyMissing, quiet = true)
                     if (cacheToken != null) dataCache?.retain(PersistentCache.Kind.Messages, list.mapTo(HashSet()) { it.id }, cacheToken)
                     scheduleIdlePrefetch()
                 }
@@ -1462,12 +1468,22 @@ class ChatViewModel(
         if (run.epoch != epoch) return
         if (failed != null) flashOutcome(run.key, CharacterOutcome.Error)
         val assistantId = turn.assistantId
-        // 次数上限和存储空间上限都没有保存这次发送：原文和附件放回输入栏，气泡里只显示服务端的说明。
-        val limited = failed is ApiException && (failed.isUsageLimit || failed.isStorageLimit)
-        // 还没拿到会话 ID 的新聊天失败了，而用户已经离开它：这个聊天再也打不开（网页发送前就建好了会话，
-        // 侧栏里能找回）。把提问和附件放回输入栏，不留看不到的缓存。撞到上限也一样（未登录时照常显示登录提示）。
-        if (failed != null && run.key.startsWith(NEW_CHAT_PREFIX) && run.key != keyOf(_state.value)) {
-            if (limited) restoreRejected(turn, failed as ApiException) else restoreDraft(turn)
+        val api = failed as? ApiException
+        val limited = api != null && api.turnStored != true && (api.isUsageLimit || api.isStorageLimit)
+        val newChat = run.key.startsWith(NEW_CHAT_PREFIX)
+        if (failed != null && newChat) refreshSessions(_state.value.activeSessionId)
+        // 只移除这次乐观追加的两条，不碰别的会话、等待时输入的内容或编辑前的版本。
+        if (turn.before == null && api?.turnStored == false) {
+            updateCached(run.key) { list -> list.filterNot { it.id == turn.userId || it.id == assistantId } }
+            if (!newChat && api.status == 404 && api.code == "session_not_found") onSessionDeleted(run.key)
+            if (limited) restoreRejected(turn, api) else restoreDraft(turn)
+            _state.update { it.copy(notice = ComposerNotice.Failed(chatFailureDetail(api))) }
+            dropLeftNewChat(run.key)
+            return
+        }
+        // 旧服务端或网络错误，离开了没有 ID 的新聊天时沿用原来的草稿兜底。已确认保存的可从列表找回。
+        if (failed != null && newChat && run.key != keyOf(_state.value)) {
+            if (limited) restoreRejected(turn, failed as ApiException) else if (api?.turnStored != true) restoreDraft(turn)
             dropLeftNewChat(run.key)
             return
         }
