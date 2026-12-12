@@ -81,14 +81,22 @@ export function savePendingDraftSelection(scope: string, ids: string[], options?
   }
 }
 
+export function peekPendingDraftSelection(scope: string): string[] {
+  return readDraftSelection(scope, false);
+}
+
 export function takePendingDraftSelection(scope: string): string[] {
+  return readDraftSelection(scope, true);
+}
+
+function readDraftSelection(scope: string, consume: boolean): string[] {
   const key = PREFIX + scope + SELECTION_SUFFIX;
   let ids: string[] = [];
   const session = storageOf("session");
   if (session) {
     try {
       ids = parseSelectionIds(session.getItem(key));
-      session.removeItem(key);
+      if (consume) session.removeItem(key);
     } catch {
       ids = [];
     }
@@ -97,7 +105,7 @@ export function takePendingDraftSelection(scope: string): string[] {
   if (local) {
     try {
       const raw = local.getItem(key);
-      local.removeItem(key);
+      if (consume) local.removeItem(key);
       if (!ids.length) ids = parseSelectionIds(raw);
     } catch {
       // 保存できない環境ではそのまま。
@@ -159,6 +167,29 @@ export function takePendingDraft(scope: string) {
     }
   }
   return text;
+}
+
+// 預けた本文があるか（取り出さずに見るだけ）。開くまで読み込まない入力欄（ページの AI パネル）が、取り出す本体を先に載せるかを決めるのに使う。
+// 期限切れの分は無いものとし、取り出すとき（takePendingDraft）と同じく、その場で選区 ID ごと片付ける。
+export function hasPendingDraft(scope: string): boolean {
+  const key = PREFIX + scope;
+  try {
+    if (storageOf("session")?.getItem(key)) return true;
+  } catch {
+    // 読めない環境では無いものとする。
+  }
+  const local = storageOf("local");
+  try {
+    const raw = local?.getItem(key) ?? null;
+    if (readPersistentDraft(raw)) return true;
+    if (raw !== null) {
+      local?.removeItem(key);
+      local?.removeItem(key + SELECTION_SUFFIX);
+    }
+  } catch {
+    // 読めない環境では無いものとする。
+  }
+  return false;
 }
 
 // 上限に達したあとにページを離れるとき（どのログインボタンからでも、再読み込みでも）や入力欄が消えるとき、本文を預ける。

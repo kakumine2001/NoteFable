@@ -2533,6 +2533,10 @@ dialog.notes-dialog.lazy-dialog-loading { width: min(calc(100% - 3rem), 18rem); 
 dialog.notes-dialog.lazy-dialog-error h2 { margin: 0; font-size: 1rem; font-weight: 600; }
 dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875rem; line-height: 1.55; color: var(--notion-muted); }
 .lazy-inline-status { display: flex; align-items: center; justify-content: center; gap: 0.5rem; }
+/* 呼び出し側の枠（ページの AI パネル・シートなど）の中に出す読み込み中・失敗（src/lib/lazy-ui.tsx の LazyFrameFallback）。 */
+.lazy-frame-fallback { padding: 1rem 1.25rem; }
+.lazy-frame-fallback.is-error h2 { margin: 0; font-size: 1rem; font-weight: 600; color: var(--notion-text); }
+.lazy-frame-fallback.is-error p { margin: 0.5rem 0 0; font-size: 0.875rem; line-height: 1.55; color: var(--notion-muted); }
 
 .notion-error {
   display: flex;
