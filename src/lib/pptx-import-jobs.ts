@@ -1,4 +1,4 @@
-import { CHUNK_LOAD_FAILED_MESSAGE, isChunkLoadError } from "@/lib/chunk-load-error";
+import { chunkLoadErrorMessage } from "@/lib/chunk-load-error";
 import { msg } from "@/lib/i18n/translate";
 import { postToNative } from "@/lib/native-bridge";
 import type { PptxImportProgress, PptxImportResult } from "@/lib/slides/pptx-import";
@@ -175,7 +175,7 @@ export async function startPptxImport(file: File, selectedGroupId?: string | nul
   try {
     // 読み込みのコードをダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
     const importPptxFile = cachedImporter ?? await loadPptxImporter().catch((error: unknown) => {
-      throw new Error(isChunkLoadError(error) ? CHUNK_LOAD_FAILED_MESSAGE : PPTX_IMPORT_FAILED);
+      throw new Error(chunkLoadErrorMessage(error, PPTX_IMPORT_FAILED));
     });
     if (controller.signal.aborted) {
       throw new PptxImportError("aborted", PPTX_ERROR_MESSAGES.aborted);

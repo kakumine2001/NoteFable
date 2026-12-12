@@ -7,6 +7,7 @@ import { NoteSaveError, NoteSaveQueue, type NoteDraft } from "@/lib/note-save-qu
 import { flushCanvasEditors, flushCanvasEditorsSync } from "@/lib/canvas-flush";
 import { byPosition, OrderRefreshSync, pageProjectId, type ReorderRequest, withPageProject } from "@/lib/list-order";
 import { runTransition } from "@/lib/view-transition";
+import { chunkLoadErrorMessage } from "@/lib/chunk-load-error";
 import { descendantIdsOf } from "@/lib/note-tree";
 import { isImportableMarkdownFile, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_FILES, MAX_IMPORT_TOTAL_BYTES } from "@/lib/note-import-limits";
 import { isCanvasKind, pageKindFeatures, pageKindOf, type CanvasKind, type PageKind } from "@/lib/page-kinds";
@@ -677,7 +678,8 @@ export function useNotePages(
             if (intent !== navigation.current) return true;
             pendingId.current = null;
             setOpeningId(null);
-            setError(caught instanceof Error ? caught.message : msg("Failed to open page."));
+            // エラー自身の文は出さない。下書きの検証パーサーをダウンロードできなかったときは再読み込みを勧める。
+            setError(chunkLoadErrorMessage(caught, msg("Failed to open page.")));
             return true;
           }
         }

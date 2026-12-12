@@ -13,7 +13,9 @@ import {
   type ReactNode,
 } from "react";
 import { useT } from "@/components/i18n-provider";
+import { reloadPage } from "@/lib/chunk-load-error";
 import { isDataSaverConnection } from "@/lib/idle-preload";
+import { keepDraftsForReload } from "@/lib/pending-draft";
 import { useBackToClose } from "@/lib/use-back-to-close";
 
 // 遅延読み込みダイアログで、読み込み中インジケーターを出すまでの猶予（速い読み込みでは何も出さない）。
@@ -123,6 +125,8 @@ function LazyDialogFallback({
 
   useEffect(() => {
     if (mode === "error") {
+      // 再読み込みを勧めたので、ブラウザの再読み込みでも入力欄の本文を預ける（pending-draft.ts）。
+      keepDraftsForReload();
       // 最初のフォーカスは一番安全な「閉じる」に置く。再読み込みはオフラインだとアプリごと失い、入力途中の内容も消えるため、Enter 一つでは起こさない。
       (closeRef.current ?? reloadRef.current ?? dialogRef.current)?.focus({ preventScroll: true });
     } else {
@@ -181,7 +185,7 @@ function LazyDialogFallback({
               </button>
             )}
             {/* 取り直しはページを読み直さないと効かない（createLazyModule の説明）。効かない「もう一度試す」は置かない。 */}
-            <button ref={reloadRef} type="button" className="notion-button notion-button-primary" onClick={() => window.location.reload()}>
+            <button ref={reloadRef} type="button" className="notion-button notion-button-primary" onClick={reloadPage}>
               {t("Reload page")}
             </button>
           </div>
@@ -193,6 +197,10 @@ function LazyDialogFallback({
 
 function LazyInlineFallback({ mode }: { mode: "loading" | "error" }) {
   const t = useT();
+  // 再読み込みを勧めたので、ブラウザの再読み込みでも入力欄の本文を預ける（pending-draft.ts）。
+  useEffect(() => {
+    if (mode === "error") keepDraftsForReload();
+  }, [mode]);
 
   if (mode === "loading") {
     return (
@@ -208,7 +216,7 @@ function LazyInlineFallback({ mode }: { mode: "loading" | "error" }) {
     <div className="notes-column pt-12">
       <div className="notion-error flex flex-wrap items-center gap-2" role="alert">
         <span className="min-w-0 flex-1">{t("Check your connection, then reload the page.")}</span>
-        <button type="button" className="notion-button notion-button-primary" onClick={() => window.location.reload()}>
+        <button type="button" className="notion-button notion-button-primary" onClick={reloadPage}>
           {t("Reload page")}
         </button>
       </div>

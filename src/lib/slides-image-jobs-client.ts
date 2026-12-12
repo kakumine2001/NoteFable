@@ -1,4 +1,4 @@
-import { CHUNK_LOAD_FAILED_MESSAGE, isChunkLoadError } from "@/lib/chunk-load-error";
+import { chunkLoadErrorMessage } from "@/lib/chunk-load-error";
 import { msg } from "@/lib/i18n/translate";
 import type { PendingSlideImageTask } from "@/lib/slides/ai-images";
 import type { UsageTier } from "@/lib/usage-plans";
@@ -43,7 +43,7 @@ const SLIDE_IMAGE_FAILED = msg("Could not create the image. Try again.");
 
 // 画像ジョブのコードをダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
 function loadFailedMessage(error: unknown) {
-  return isChunkLoadError(error) ? CHUNK_LOAD_FAILED_MESSAGE : SLIDE_IMAGE_FAILED;
+  return chunkLoadErrorMessage(error, SLIDE_IMAGE_FAILED);
 }
 
 let runtime: SlideImageJobsRuntime | null = null;

@@ -2568,7 +2568,55 @@ describe("useNotePages lazy canvas draft recovery", () => {
     await flushMicrotasks();
     expect(storage.get(CANVAS_DRAFT_PREFIX + "w1")).toBe(rawDraft);
     expect(hook.current.activeId).toBeNull();
-    expect(hook.current.error).toBe("Chunk load failed");
+    // エラー自身の文（英語）は出さず、ページを開けなかったときの既存の文を出す。
+    expect(hook.current.error).toBe("Failed to open page.");
+
+    await expect(hook.current.select("w1", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+    expect(parserLoader).toHaveBeenCalledTimes(2);
+    expect(hook.current.activeId).toBe("w1");
+    expect(hook.current.active?.content.title).toBe("Prefetched Crash Draft");
+  });
+
+  it("(b3) asks to reload, not the raw chunk error, when the draft parser fails to download", async () => {
+    const { storage } = createFakeBrowser();
+    const wb = makeWhiteboard("w1", "Prefetched Board", 1);
+    const rawDraft = JSON.stringify({
+      title: "Prefetched Crash Draft",
+      icon: null,
+      data: { elements: [{ id: "e1", type: "rectangle" }] },
+      version: 1,
+      blocks: [],
+      cover: null,
+      coverPosition: null,
+    });
+    storage.set(CANVAS_DRAFT_PREFIX + "w1", rawDraft);
+
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages") return Promise.resolve(jsonResponse({ pages: [makeSummary(wb)], groups: [] }));
+      if (url === "/api/pages/w1") return Promise.resolve(jsonResponse({ page: wb }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const parserLoader = vi.fn<() => Promise<typeof realCanvasDraftParser>>()
+      .mockRejectedValueOnce(Object.assign(new Error("Failed to load chunk /_next/static/chunks/parser.js"), { name: "ChunkLoadError" }))
+      .mockResolvedValueOnce(realCanvasDraftParser);
+    setCanvasDraftParserLoaderForTests(parserLoader);
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    hook.current.prefetch("w1", true);
+    await flushMicrotasks();
+    expect(hook.current.hasCached("w1")).toBe(true);
+    // 先読みだけではパーサーを読み込まない。
+    expect(parserLoader).not.toHaveBeenCalled();
+
+    await expect(hook.current.select("w1", "push")).resolves.toBe(true);
+    await flushMicrotasks();
+    expect(storage.get(CANVAS_DRAFT_PREFIX + "w1")).toBe(rawDraft);
+    expect(hook.current.activeId).toBeNull();
+    // 同じページではダウンロードをやり直せないので、再読み込みを勧める（画面は「再試行」の代わりに「ページを再読み込み」を出す）。
+    expect(hook.current.error).toBe("Check your connection, then reload the page.");
 
     await expect(hook.current.select("w1", "push")).resolves.toBe(true);
     await flushMicrotasks();

@@ -1,4 +1,4 @@
-import { CHUNK_LOAD_FAILED_MESSAGE, isChunkLoadError } from "@/lib/chunk-load-error";
+import { chunkLoadErrorMessage } from "@/lib/chunk-load-error";
 import { msg, fmt } from "@/lib/i18n/translate";
 import { MAX_UPLOAD_FILES } from "@/lib/upload-limits";
 import { StorageLimitError, storageLimitErrorFrom } from "@/lib/usage-plans";
@@ -306,8 +306,7 @@ export async function uploadChatFile(
     if (signal?.aborted) throw cancelledError();
     if (error instanceof StorageLimitError) throw error;
     // アップロード用のコード（@vercel/blob/client）をダウンロードできなかった：同じページで送り直しても読めない。
-    if (isChunkLoadError(error)) throw new Error(CHUNK_LOAD_FAILED_MESSAGE);
-    throw new Error(msg("Unable to upload attachments. Check your connection and try sending again."));
+    throw new Error(chunkLoadErrorMessage(error, msg("Unable to upload attachments. Check your connection and try sending again.")));
   }
 }
 

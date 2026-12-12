@@ -4,6 +4,7 @@ import { Sigma } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
+import { chunkLoadErrorMessage, isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { renderKatex, type KatexApi } from "@/lib/katex-render";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { useBackToClose } from "@/lib/use-back-to-close";
@@ -92,7 +93,8 @@ export function WhiteboardFormulaDialog({
         onClose();
         return;
       }
-      setSubmitError(error instanceof Error && error.message ? error.message : msg("Could not render the equation."));
+      // 数式を描くコード（KaTeX・画像化）をダウンロードできなかったときは、英語のエラー文ではなく再読み込みを勧める。
+      setSubmitError(chunkLoadErrorMessage(error, error instanceof Error && error.message ? error.message : msg("Could not render the equation.")));
       setSubmitting(false);
     }
   }
@@ -171,14 +173,21 @@ export function WhiteboardFormulaDialog({
         <button type="button" className="notion-button" disabled={submitting} onClick={onClose}>
           {t("Cancel")}
         </button>
-        <button
-          type="button"
-          className="notion-button notion-button-primary"
-          disabled={!canSubmit}
-          onClick={() => { void handleSubmit(); }}
-        >
-          {mode === "edit" ? t("Save") : t("Insert")}
-        </button>
+        {/* コードのダウンロードに失敗したあとは、挿入し直しても読めないので、代わりに再読み込みを出す。 */}
+        {isChunkLoadFailedMessage(submitError) ? (
+          <button type="button" className="notion-button notion-button-primary" onClick={reloadPage}>
+            {t("Reload page")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="notion-button notion-button-primary"
+            disabled={!canSubmit}
+            onClick={() => { void handleSubmit(); }}
+          >
+            {mode === "edit" ? t("Save") : t("Insert")}
+          </button>
+        )}
       </div>
     </dialog>
   );

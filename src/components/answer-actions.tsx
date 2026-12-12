@@ -1,11 +1,11 @@
 "use client";
 
-import { ArrowUpRight, Check, Copy, Download, Ellipsis, FilePlus2, Flag, GitBranch, LoaderCircle, RefreshCw, Workflow } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Download, Ellipsis, FilePlus2, Flag, GitBranch, LoaderCircle, RefreshCw, RotateCw, Workflow } from "lucide-react";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "@/components/answer-actions.css";
 import type { AnswerSource, ConversationMessage } from "@/lib/answer-export";
-import { CHUNK_LOAD_FAILED_MESSAGE, isChunkLoadError } from "@/lib/chunk-load-error";
+import { chunkLoadErrorMessage, isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { writeClipboardText } from "@/lib/clipboard";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { watchMenuDismiss } from "@/lib/menu-dismiss";
@@ -146,7 +146,7 @@ async function saveAnswer(key: string, content: string, meta: SaveAnswerMeta): P
   } catch (caught) {
     setSave(key, null);
     // 変換のコードをダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
-    return { ok: false, message: isChunkLoadError(caught) ? CHUNK_LOAD_FAILED_MESSAGE : SAVE_FAILED };
+    return { ok: false, message: chunkLoadErrorMessage(caught, SAVE_FAILED) };
   }
 }
 
@@ -320,6 +320,7 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
   const [done, setDone] = useState<"copy" | "download" | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<{ action: "copy" | "download" | "save"; message: string } | null>(null);
+  const chunkFailed = isChunkLoadFailedMessage(error?.message);
   const [downloading, setDownloading] = useState(false);
   const downloadLock = useRef(false);
   const [menu, setMenu] = useState<{ anchor: DOMRect; trigger: HTMLButtonElement; focusLast: boolean } | null>(null);
@@ -380,7 +381,7 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
     } catch (caught) {
       if (alive.current) setError({
         action: "download",
-        message: isChunkLoadError(caught) ? CHUNK_LOAD_FAILED_MESSAGE : t("Could not download the conversation. Try again."),
+        message: chunkLoadErrorMessage(caught, msg("Could not download the conversation. Try again.")),
       });
     } finally {
       downloadLock.current = false;
@@ -447,13 +448,16 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
             <GitBranch size={16} aria-hidden="true" />{t("Branch in new chat")}
           </button>
         </>}
-        {/* 保存中もメニューを保ち、同じ項目で進捗と成功を表示する。 */}
-        <button type="button" role="menuitem" className="chat-menu-item" onClick={() => void saveToNotes()}
+        {/* 保存中もメニューを保ち、同じ項目で進捗と成功を表示する。
+            変換のコードをダウンロードできずに失敗したときは、やり直しても読めないので同じ位置に「ページを再読み込み」を出す。 */}
+        {!save && error?.action === "save" && chunkFailed ? <button type="button" role="menuitem" className="chat-menu-item" onClick={reloadPage}>
+          <RotateCw size={16} aria-hidden="true" />{t("Reload page")}
+        </button> : <button type="button" role="menuitem" className="chat-menu-item" onClick={() => void saveToNotes()}
           aria-disabled={!!save} aria-busy={save?.status === "saving"}>
           {save?.status === "saving" ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
             : save?.status === "saved" ? <Check size={16} aria-hidden="true" /> : <FilePlus2 size={16} aria-hidden="true" />}
           {save?.status === "saving" ? t("Saving…") : save?.status === "saved" ? t("Saved to page") : error?.action === "save" ? t("Retry saving to page") : t("Save to page")}
-        </button>
+        </button>}
         {save?.status === "saved" && <a role="menuitem" className="chat-menu-item"
           href={`/?view=pages&page=${encodeURIComponent(save.pageId)}`} onClick={event => openNote(event, save.pageId)}>
           <ArrowUpRight size={16} aria-hidden="true" />{t("Open saved page")}
@@ -464,10 +468,12 @@ export function AnswerActions({ messageId, content, sessionId, conversationTitle
           {diagram?.status === "working" ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Workflow size={16} aria-hidden="true" />}
           {diagram?.status === "working" ? t("Drawing a diagram…") : t("Draw as diagram")}
         </button>}
-        <button type="button" role="menuitem" className="chat-menu-item" aria-disabled={downloading} aria-busy={downloading} onClick={() => void download()}>
+        {!downloading && error?.action === "download" && chunkFailed ? <button type="button" role="menuitem" className="chat-menu-item" onClick={reloadPage}>
+          <RotateCw size={16} aria-hidden="true" />{t("Reload page")}
+        </button> : <button type="button" role="menuitem" className="chat-menu-item" aria-disabled={downloading} aria-busy={downloading} onClick={() => void download()}>
           {downloading ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
           {downloading ? t("Downloading…") : t("Download conversation")}
-        </button>
+        </button>}
         {isSavedMessageId(messageId) && <button type="button" role="menuitem" className="chat-menu-item" onClick={() => { closeMenu(); setReporting(true); }}>
           <Flag size={16} aria-hidden="true" />{t("Report answer")}
         </button>}
