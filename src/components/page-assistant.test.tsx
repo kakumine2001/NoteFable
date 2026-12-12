@@ -80,6 +80,8 @@ describe("page assistant shell", () => {
   let backCount: number;
   let phone = false;
   let online = true;
+  // 回線の様子（省データ設定・2G を試すときに替える）。
+  let connection: { saveData?: boolean; effectiveType?: string } = { saveData: false };
   let session: Map<string, string>;
   let local: Map<string, string>;
   let reloadMock: ReturnType<typeof vi.fn>;
@@ -172,7 +174,7 @@ describe("page assistant shell", () => {
     vi.stubGlobal("navigator", {
       userAgent: "",
       get onLine() { return online; },
-      get connection() { return { saveData: false }; },
+      get connection() { return connection; },
     });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -195,6 +197,7 @@ describe("page assistant shell", () => {
     backCount = 0;
     phone = false;
     online = true;
+    connection = { saveData: false };
     session.clear();
     local.clear();
     reloadMock.mockClear();
@@ -555,6 +558,89 @@ describe("page assistant shell", () => {
     });
     await flushImports();
     expect(panel.evaluated).toBe(1);
+    await mounted.unmount();
+  });
+
+  async function loadAndIdle() {
+    await act(async () => {
+      win.dispatchEvent(makeEvent("load"));
+      vi.advanceTimersByTime(10_000);
+    });
+    await flushImports();
+  }
+
+  async function hover(element: Element, pointerType: string) {
+    await act(async () => {
+      element.dispatchEvent(Object.assign(makeEvent("pointerover", { bubbles: true }), { pointerType }));
+    });
+    await flushImports();
+  }
+
+  it("prefetches this page's conversations once on idle after the page loaded, together with the panel body", async () => {
+    const { PageAssistant } = await loadShell();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    await flushImports();
+    expect(panel.prefetches).toEqual([]);
+    await loadAndIdle();
+    expect(panel.evaluated).toBe(1);
+    expect(panel.prefetches).toEqual(["page-1"]);
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    await flushImports();
+    expect(panel.prefetches).toEqual(["page-1"]);
+    await mounted.unmount();
+  });
+
+  it("prefetches the conversations when a mouse rests on the button or it gets focus, and not for a touch", async () => {
+    const { PageAssistant } = await loadShell();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await hover(fab(mounted.container), "touch");
+    expect(panel.evaluated).toBe(0);
+    expect(panel.prefetches).toEqual([]);
+    await hover(fab(mounted.container), "mouse");
+    expect(panel.prefetches).toEqual(["page-1"]);
+    await act(async () => { fab(mounted.container).dispatchEvent(makeEvent("focusin", { bubbles: true })); });
+    await flushImports();
+    // 何度呼んでも、読みに行くかどうかは本体の控え（新しければ読まない・読み込み中は相乗り）が決める。
+    expect(panel.prefetches).toEqual(["page-1", "page-1"]);
+    await mounted.unmount();
+  });
+
+  it.each([
+    ["data saver", () => { connection = { saveData: true }; }],
+    ["a 2G connection", () => { connection = { effectiveType: "2g" }; }],
+    ["offline", () => { online = false; }],
+  ])("prefetches neither the panel nor any conversation with %s", async (_label, setUp) => {
+    setUp();
+    const { PageAssistant } = await loadShell();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await loadAndIdle();
+    await hover(fab(mounted.container), "mouse");
+    await act(async () => { fab(mounted.container).dispatchEvent(makeEvent("focusin", { bubbles: true })); });
+    await flushImports();
+    expect(panel.evaluated).toBe(0);
+    expect(panel.prefetches).toEqual([]);
+    await mounted.unmount();
+  });
+
+  it("does not prefetch conversations while the split view hides the page, nor once the panel body is mounted", async () => {
+    const { PageAssistant } = await loadShell();
+    const hiddenPage = await mount(<PageAssistant {...baseProps} hidden />);
+    await loadAndIdle();
+    // 手が空いたときの先読みは走った（本体は読んだ）が、隠れているので会話は読まない。
+    expect(panel.evaluated).toBe(1);
+    expect(panel.prefetches).toEqual([]);
+    await hiddenPage.unmount();
+
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await flushImports();
+    expect(mounted.container.querySelector('[data-testid="real-panel"]')).not.toBeNull();
+    // 開いたあとは本体が自分で読む（先読みは重ねない）。
+    await click(mounted.container.querySelector('[data-testid="panel-close"]')!);
+    await hover(fab(mounted.container), "mouse");
+    await loadAndIdle();
+    expect(panel.prefetches).toEqual([]);
     await mounted.unmount();
   });
 });
