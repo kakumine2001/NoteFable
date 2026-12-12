@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, FilePlus, FileText, ImagePlus, Paperclip, Plus, Presentation } from "lucide-react";
-import { type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
@@ -21,6 +21,7 @@ export function AttachSheet({
   onCreatePage,
   createPageDisabled = false,
   onGenerateSlides,
+  returnFocusRef,
 }: {
   open: boolean;
   onClose: () => void;
@@ -34,6 +35,8 @@ export function AttachSheet({
   createPageDisabled?: boolean;
   // この会話から AI がスライドを作る窓を開く。onCreatePage と同じ条件で渡し、送信中などは createPageDisabled で押せなくする。
   onGenerateSlides?: () => void;
+  // シートを開いた「＋」。ファイル選択・ダイアログを開く行を選んだら、シートが消える前にここへフォーカスを戻す。
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const t = useT();
   useBackToClose(open, onClose);
@@ -47,6 +50,12 @@ export function AttachSheet({
   }, [open]);
 
   if (!open) return null;
+
+  // 選んだ行はこのあとシートごと消える。先に「＋」へフォーカスを戻しておかないと、開いたダイアログ（と遅延読み込みの仮表示）が
+  // document.body を戻り先として覚え、閉じたときにフォーカスが迷子になる（WAI-ARIA のメニューボタンと同じ順）。
+  function returnFocus() {
+    returnFocusRef?.current?.focus({ preventScroll: true });
+  }
 
   return createPortal(
     <div className="model-sheet-root">
@@ -68,6 +77,7 @@ export function AttachSheet({
             className="sr-only"
             onChange={(event) => {
               onFilesChange(event);
+              returnFocus();
               onClose();
             }}
           />
@@ -78,6 +88,7 @@ export function AttachSheet({
           className="attach-row"
           aria-haspopup="dialog"
           onClick={() => {
+            returnFocus();
             onClose();
             onAttachPages();
           }}
@@ -113,6 +124,7 @@ export function AttachSheet({
             aria-haspopup="dialog"
             disabled={createPageDisabled}
             onClick={() => {
+              returnFocus();
               onClose();
               onCreatePage();
             }}
@@ -133,6 +145,7 @@ export function AttachSheet({
             disabled={createPageDisabled}
             {...AI_CREATION_INTENT_HANDLERS}
             onClick={() => {
+              returnFocus();
               onClose();
               onGenerateSlides();
             }}
@@ -223,6 +236,14 @@ export function AttachMenu({
     };
   }, [shown, onGenerateSlides]);
 
+  // ファイル選択・ダイアログを開く行：行が消える前に「＋」へフォーカスを戻してから開く（WAI-ARIA のメニューボタンの順）。
+  // 先に戻さないと、開いたダイアログ（と遅延読み込みの仮表示）が document.body を戻り先として覚え、閉じたときにフォーカスが迷子になる。
+  function choose(action: () => void) {
+    setOpen(false);
+    triggerRef.current?.focus();
+    action();
+  }
+
   function moveFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
     const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
     if (rows.length === 0) return;
@@ -275,11 +296,7 @@ export function AttachMenu({
             type="button"
             role="menuitem"
             className="attach-row"
-            onClick={() => {
-              setOpen(false);
-              triggerRef.current?.focus();
-              fileInputRef.current?.click();
-            }}
+            onClick={() => choose(() => fileInputRef.current?.click())}
           >
             <Paperclip size={18} />
             <span>
@@ -292,10 +309,7 @@ export function AttachMenu({
               role="menuitem"
               aria-haspopup="dialog"
               className="attach-row"
-              onClick={() => {
-                setOpen(false);
-                onAttachPages();
-              }}
+              onClick={() => choose(onAttachPages)}
             >
               <FileText size={18} />
               <span>
@@ -310,10 +324,7 @@ export function AttachMenu({
               role="menuitem"
               aria-haspopup="dialog"
               className="attach-row"
-              onClick={() => {
-                setOpen(false);
-                onGenerateImage();
-              }}
+              onClick={() => choose(onGenerateImage)}
             >
               <ImagePlus size={18} />
               <span>
@@ -349,10 +360,7 @@ export function AttachMenu({
               aria-haspopup="dialog"
               className="attach-row"
               disabled={createPageDisabled}
-              onClick={() => {
-                setOpen(false);
-                onCreatePage();
-              }}
+              onClick={() => choose(onCreatePage)}
             >
               <FilePlus size={18} />
               <span>
@@ -369,10 +377,7 @@ export function AttachMenu({
               className="attach-row"
               disabled={createPageDisabled}
               {...AI_CREATION_INTENT_HANDLERS}
-              onClick={() => {
-                setOpen(false);
-                onGenerateSlides();
-              }}
+              onClick={() => choose(onGenerateSlides)}
             >
               <Presentation size={18} />
               <span>

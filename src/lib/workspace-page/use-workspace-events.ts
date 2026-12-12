@@ -1,5 +1,5 @@
 import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
-import { NOTE_CHAT_SAVED_EVENT } from "@/components/page-assistant";
+import { NOTE_CHAT_SAVED_EVENT } from "@/lib/page-assistant-events";
 import type { WorkspaceView } from "@/components/workspace-nav";
 import { parseChatStreamDone, type ChatStreamDone } from "@/lib/chat-turn-done";
 import { msg } from "@/lib/i18n/translate";

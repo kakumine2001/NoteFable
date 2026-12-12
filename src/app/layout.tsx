@@ -4,6 +4,7 @@ import "./base.css";
 import { Telemetry } from "@/components/telemetry";
 import { siteOrigin } from "@/lib/i18n/routing";
 import { ThemeSync } from "@/components/theme-sync";
+import { CHUNK_RETRY_SCRIPT } from "@/lib/chunk-retry";
 import { THEME_INIT_SCRIPT } from "@/lib/theme-init";
 
 // UI 用の可変フォント。CSS 変数として Tailwind 側から参照する。
@@ -40,6 +41,10 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`} suppressHydrationWarning>
       <head>
+        {/* 使うときに取りに行くコード（チャンク）のダウンロード失敗をやり直す仕組み（chunk-retry.ts）。ここに書くものの先頭に置く。
+            React は CSS と最初の async のチャンクを <head> の先頭にまとめるので、HTML ではそれらより後ろになり、前の CSS が読み終わってから動く
+            （最初の読み込み中の失敗は拾えないことがあるが、使うときに取りに行く分には間に合う）。 */}
+        <script dangerouslySetInnerHTML={{ __html: CHUNK_RETRY_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>{children}<ThemeSync /><Telemetry /></body>
