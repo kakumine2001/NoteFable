@@ -68,6 +68,9 @@ export async function requestStop(userId: string, sessionId: string) {
 // プロバイダーの圧縮状態は元の発言 ID に結び付いているので写さない。複製した会話は本文の履歴から続ける。
 export async function forkSession(userId: string, sessionId: string, messageId: string, title: string) {
   return prisma.$transaction(async (tx) => {
+    // 元の会話の行を押さえてから読む。回答を始める前に失敗した送信の取り消し（chat/persistence.ts の withdrawUserTurn）と重ならず、
+    // 取り消して画像を消す発言を写さない（写した添付の行は、取り消し側が画像を消す前に確かめる参照に入る）。
+    if (!await lockSession(tx, sessionId, userId)) return null;
     const source = await tx.session.findFirst({ where: { id: sessionId, userId }, select: { icon: true, projectId: true, noteId: true } });
     if (!source) return null;
     const tree = await loadBranchTree(sessionId, tx);

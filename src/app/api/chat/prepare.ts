@@ -45,7 +45,9 @@ import {
   CHAT_ATTACHMENT_SELECT,
   loadFailures,
   prepareRerunTurn,
+  releaseUnsavedImages,
   startChatWithUserTurn,
+  type SavedUserTurn,
 } from "./persistence";
 
 export type ChatNoteRef = {
@@ -100,11 +102,14 @@ export type PrepareChatTurnResult =
   | { response: Response }
   | { turn: PreparedChatTurn };
 
+// ストリームを返す前に例外で失敗したとき、route.ts の兜底が片付けるもの：数えた送信回数と、保存した発言（取り消す）。
+export type ChatTurnCleanup = { ticket?: UsageTicket; savedTurn?: SavedUserTurn };
+
 // チャット送信の前処理。添付検証、所有者確認、回数予約、セッション・発言の保存、履歴と文脈の組み立てを行い、
 // 早期に返す Response か、ストリームへ渡す読み取り専用の PreparedChatTurn を返す。
 export async function prepareChatTurn(
   request: Request,
-  usageRef: { ticket?: UsageTicket },
+  cleanup: ChatTurnCleanup,
 ): Promise<PrepareChatTurnResult> {
   // 回答の期限はリクエストの受け付けから数える（添付の準備にかかった時間も関数の実行時間に入るため）。
   const startedAt = Date.now();
@@ -248,7 +253,7 @@ export async function prepareChatTurn(
     return { response: usageLimitResponse(usage, "chat") };
   }
   const usageTicket = usage.ticket;
-  usageRef.ticket = usageTicket;
+  cleanup.ticket = usageTicket;
 
   // sessionId があれば所有者一致の既存セッションを探す。
   // ノートの中からの送信（noteId あり）は、そのノートで始めた会話だけを続けられる。
@@ -313,6 +318,8 @@ export async function prepareChatTurn(
   }
   // 抽出できたテキストを、今回のユーザー入力へ差し込む追加プロンプトにする。
   const attachmentPrompt = buildAttachmentPrompt(attachments);
+  // この送信で保存した画像。発言を保存できなかったとき・取り消したときは、すぐに消して容量から外す。
+  const imagePaths = attachments.flatMap((attachment) => attachment.imageStoragePath ? [attachment.imageStoragePath] : []);
 
   // ユーザー発言は上流 API 呼び出し前に保存する。
   let session: NonNullable<typeof existingSession>;
@@ -322,61 +329,91 @@ export async function prepareChatTurn(
   let replacedIds: string[] = [];
   // 分割表示で送った選区 ID を、編集・再生成のときも元の発言の MessageNote から引き継ぐ。
   let rerunSelection: { pageId: string; ids: string[] } | null = null;
-  if (!existingSession) {
-    // 新規チャット：会話の行と最初の発言を 1 つのトランザクションで作る。保存に失敗すれば会話も残らない。
-    // （編集・再生成は sessionId が要るので、ここには来ない。）
-    ({ session, userMessage } = await startChatWithUserTurn({
-      userId: user.id,
-      title: makeTitle(message),
-      noteId: note?.id ?? null,
-      message,
-      model,
-      reasoning,
-      attachments,
-      pageIds,
-      selectionPageId,
-      selectionIds,
-    }));
-  } else if (rerun) {
-    session = existingSession;
-    const prepared = await prepareRerunTurn({
-      sessionId: session.id,
-      userId: user.id,
-      editId,
-      regenerateId,
-      message,
-      model,
-      reasoning,
-      supportsImageInput: modelOption.supportsImageInput,
-    });
-    if ("error" in prepared) {
-      await refundUsage(usageTicket);
-      return {
-        response: prepared.error === "images"
-          ? NextResponse.json({ error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) }, { status: 400 })
-          : NextResponse.json({ error: msg("Message not found.") }, { status: 404 }),
-      };
+  // 編集で隠した元の版とその先（回答を始める前に失敗したら表示中に戻す）。
+  let hiddenIds: string[] = [];
+  try {
+    if (!existingSession) {
+      // 新規チャット：会話の行と最初の発言を 1 つのトランザクションで作る。保存に失敗すれば会話も残らない。
+      // （編集・再生成は sessionId が要るので、ここには来ない。）
+      ({ session, userMessage } = await startChatWithUserTurn({
+        userId: user.id,
+        title: makeTitle(message),
+        noteId: note?.id ?? null,
+        message,
+        model,
+        reasoning,
+        attachments,
+        pageIds,
+        selectionPageId,
+        selectionIds,
+      }));
+    } else if (rerun) {
+      session = existingSession;
+      const prepared = await prepareRerunTurn({
+        sessionId: session.id,
+        userId: user.id,
+        editId,
+        regenerateId,
+        message,
+        model,
+        reasoning,
+        supportsImageInput: modelOption.supportsImageInput,
+      });
+      if ("error" in prepared) {
+        await refundUsage(usageTicket);
+        return {
+          response: prepared.error === "images"
+            ? NextResponse.json({ error: fmt("Model {model} does not support image uploads. Use GPT-6 Luna for images.", { model: modelOption.label }) }, { status: 400 })
+            : NextResponse.json({ error: msg("Message not found.") }, { status: 404 }),
+        };
+      }
+      userMessage = { id: prepared.userMessageId };
+      replacedIds = prepared.replaced;
+      hiddenIds = prepared.hidden;
+      rerunSelection = prepared.selection;
+    } else {
+      session = existingSession;
+      const appended = await appendUserTurn({
+        sessionId: session.id,
+        userId: user.id,
+        message,
+        model,
+        reasoning,
+        attachments,
+        pageIds,
+        selectionPageId,
+        selectionIds,
+      });
+      if (!appended) {
+        // 添付を準備している間に会話が消された。見つからなかったときと同じく 404 にし、回数を戻す。
+        await refundUsage(usageTicket);
+        await releaseUnsavedImages(imagePaths);
+        return { response: NextResponse.json({ error: msg("Session not found.") }, { status: 404 }) };
+      }
+      userMessage = appended;
     }
-    userMessage = { id: prepared.userMessageId };
-    replacedIds = prepared.replaced;
-    rerunSelection = prepared.selection;
-  } else {
-    session = existingSession;
-    userMessage = await appendUserTurn({
-      sessionId: session.id,
-      message,
-      model,
-      reasoning,
-      attachments,
-      pageIds,
-      selectionPageId,
-      selectionIds,
-    });
+  } catch (error) {
+    // 発言を保存できなかった（会話の行も新規チャットなら一緒に取り消された）。この送信の画像はどの発言からも参照されない。
+    await releaseUnsavedImages(imagePaths);
+    throw error;
   }
 
   // 新規作成、または空の "New chat" に最初の発言が来たときだけ AI タイトルを作る。
   const isFirstMessage = !rerun && (!sessionId || (session.title === "New chat" && !session.titleManual));
   const placeholderTitle = makeTitle(message);
+  const replacesPlaceholder = !rerun && session.title === "New chat" && !session.titleManual;
+  // ここから回答のストリームを始めるまでに失敗したら、route.ts の兜底がこの発言を取り消す（再生成は何も書いていない）。
+  if (!regenerateId) {
+    cleanup.savedTurn = {
+      sessionId: session.id,
+      userId: user.id,
+      userMessageId: userMessage.id,
+      newChat: !existingSession,
+      hiddenIds,
+      placeholderTitle: replacesPlaceholder ? placeholderTitle : null,
+      imagePaths,
+    };
+  }
   const completeProjectPageIds = projectContext?.notes
     .filter((item) => !item.truncated)
     .map((item) => item.id);
@@ -388,7 +425,7 @@ export async function prepareChatTurn(
       logHarness("chat.attached_notes_unavailable", safeErrorFields(error), "error");
       return [];
     }),
-    !rerun && session.title === "New chat" && !session.titleManual
+    replacesPlaceholder
       ? prisma.session.updateMany({
           where: { id: session.id, userId: user.id, title: "New chat", titleManual: false },
           data: { title: placeholderTitle },

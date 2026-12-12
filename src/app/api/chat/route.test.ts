@@ -7,6 +7,11 @@ const mocks = vi.hoisted(() => ({
   // 会話を消す書き込み。どの送信もこれを呼ばない。
   deleteSession: vi.fn(),
   deleteManySession: vi.fn(),
+  // 回答を始める前に失敗した送信の取り消し：発言を消す・残りの発言を数える・画像を指す添付を探す・画像を消す。
+  deleteManyMessage: vi.fn(),
+  countMessages: vi.fn().mockResolvedValue(0),
+  findAttachments: vi.fn().mockResolvedValue([]),
+  discardStoredFiles: vi.fn(),
   prepareAttachments: vi.fn<(...args: unknown[]) => Promise<object[]>>(async () => []),
   findSession: vi.fn(),
   findNote: vi.fn(),
@@ -60,6 +65,7 @@ vi.mock("@/lib/files", () => ({
   validateMultipartRequestSize: () => {},
 }));
 vi.mock("@/lib/chat-history", async (importOriginal) => ({ ...await importOriginal<object>(), buildHistoryInput: async () => [] }));
+vi.mock("@/lib/stored-files", async (importOriginal) => ({ ...await importOriginal<object>(), discardStoredFiles: mocks.discardStoredFiles }));
 vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   session: {
     create: mocks.createSession,
@@ -72,6 +78,7 @@ vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   },
   message: {
     create: mocks.createMessage, findMany: mocks.findMessages, updateMany: mocks.updateManyMessage, findFirst: mocks.findMessage,
+    deleteMany: mocks.deleteManyMessage, count: mocks.countMessages,
     // 回答を保存するときに見る「答えた発言が表示中か」。
     findUnique: async () => ({ active: true }),
   },
@@ -79,6 +86,7 @@ vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   $queryRaw: mocks.queryRaw,
   notePage: { findFirst: mocks.findNote },
   noteProposal: { updateMany: mocks.attachProposals },
+  attachment: { findMany: mocks.findAttachments },
 };
 // 中で例外が出たら、その中で作った会話の行を取り消す（本物のトランザクションと同じく、何も残らない）。
 prisma.$transaction = async (fn: (tx: unknown) => unknown) => {
@@ -383,6 +391,215 @@ describe("a new chat is created only together with its first message", () => {
     await response.text();
     expect(mocks.createSession).toHaveBeenCalledWith({ data: { userId: "user", title: "この写真を説明して", noteId: "page1" } });
     expect(mocks.storedSessions).toEqual([{ id: "session", userId: "user", title: "この写真を説明して", noteId: "page1" }]);
+  });
+});
+
+describe("a failed send leaves no empty, duplicate or half-saved turn behind", () => {
+  const ticket = { buckets: [{ key: "user:user", kind: "chat", day: "2026-01-01" }] };
+  const photo = { filename: "photo.png", mimeType: "image/png", size: 3, extractedText: null, imageStoragePath: "images/2026/01/01/photo.png", imageInputDataUrl: "data:image/png;base64,AQID", imageInputBytes: 3 };
+  const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds));
+  // u1 → a1 → u2 → a2（すべて表示中、親の記録なし＝作成順）。
+  const tree = [
+    { id: "u1", parentId: null, active: true, role: "USER", createdAt: at(1) },
+    { id: "a1", parentId: null, active: true, role: "ASSISTANT", createdAt: at(2) },
+    { id: "u2", parentId: null, active: true, role: "USER", createdAt: at(3) },
+    { id: "a2", parentId: null, active: true, role: "ASSISTANT", createdAt: at(4) },
+  ];
+  // 履歴（本文を選ぶ問い合わせ）だけを失敗させる。会話の木の読み込みは tree を返す。
+  const historyFails = () => mocks.findMessages.mockImplementation(async (args) => {
+    if ("content" in (args as { select: object }).select) throw new Error("history down");
+    return ("parentId" in (args as { select: object }).select ? tree : []) as never[];
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.storedSessions.length = 0;
+    mocks.findSession.mockResolvedValue(defaultSession);
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+    // 取り消すときに読む、この送信の発言（表示中か）と、その下に続いた発言（既定ではない）。
+    mocks.findMessage.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (where.id === "message" || where.id === "created" ? { id: where.id } : null));
+    mocks.countMessages.mockResolvedValue(0);
+    mocks.findAttachments.mockResolvedValue([]);
+    mocks.deleteManySession.mockImplementation(async ({ where }: { where: { id: string; userId: string } }) => {
+      const before = mocks.storedSessions.length;
+      mocks.storedSessions.splice(0, before, ...mocks.storedSessions.filter((row) => row.id !== where.id || row.userId !== where.userId));
+      return { count: before - mocks.storedSessions.length };
+    });
+  });
+  afterEach(() => {
+    mocks.deleteManySession.mockReset();
+    mocks.prepareAttachments.mockReset().mockResolvedValue([]);
+    mocks.findMessages.mockReset().mockResolvedValue([]);
+    mocks.findMessage.mockReset().mockResolvedValue(null);
+    mocks.findSession.mockReset().mockResolvedValue(defaultSession);
+  });
+
+  function post(fields: Record<string, string>) {
+    const form = new FormData();
+    form.set("model", "gpt-6-luna");
+    form.set("webSearch", "off");
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    return POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
+  }
+
+  // --- 2. 送信中に消された会話 ---
+  it("answers 404 Session not found, gives the send back and frees the stored image when the chat was deleted during the send", async () => {
+    mocks.prepareAttachments.mockResolvedValueOnce([photo]);
+    // 添付を準備している間に、別の端末で会話が消された（行を押さえられない）。
+    mocks.queryRaw.mockResolvedValueOnce([]);
+    const response = await post({ message: "この写真を説明して", sessionId: "session" });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Session not found." });
+    expect(response.headers.get("X-Session-Id")).toBeNull();
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+    expect(mocks.discardStoredFiles).toHaveBeenCalledWith([photo.imageStoragePath]);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  // --- 3. 発言を保存したあと、回答を始める前の失敗 ---
+  it("withdraws a new chat together with its first message when the send fails before the answer starts", async () => {
+    mocks.prepareAttachments.mockResolvedValueOnce([photo]);
+    historyFails();
+    await expect(post({ message: "この写真を説明して" })).rejects.toThrow("history down");
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+    expect(mocks.deleteManyMessage).toHaveBeenCalledExactlyOnceWith({ where: { id: "message", sessionId: "session" } });
+    // この送信で作った会話で、発言がもう無いので会話ごと消す。
+    expect(mocks.createSession).toHaveBeenCalledOnce();
+    expect(mocks.deleteManySession).toHaveBeenCalledExactlyOnceWith({ where: { id: "session", userId: "user" } });
+    expect(mocks.storedSessions).toEqual([]);
+    expect(mocks.discardStoredFiles).toHaveBeenCalledWith([photo.imageStoragePath]);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("withdraws only the message in an existing chat, keeping the chat and its title", async () => {
+    historyFails();
+    await expect(post({ message: "続き", sessionId: "session" })).rejects.toThrow("history down");
+    expect(mocks.deleteManyMessage).toHaveBeenCalledExactlyOnceWith({ where: { id: "message", sessionId: "session" } });
+    expect(mocks.deleteManySession).not.toHaveBeenCalled();
+    expect(mocks.deleteSession).not.toHaveBeenCalled();
+    expect(mocks.updateManySession).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+  });
+
+  it("puts an empty New chat's title back when its first message is withdrawn", async () => {
+    mocks.findSession.mockResolvedValue({ id: "session", title: "New chat", titleManual: false });
+    historyFails();
+    await expect(post({ message: "微分の定義を教えて", sessionId: "session" })).rejects.toThrow("history down");
+    expect(mocks.deleteManyMessage).toHaveBeenCalledExactlyOnceWith({ where: { id: "message", sessionId: "session" } });
+    expect(mocks.updateManySession).toHaveBeenLastCalledWith({
+      where: { id: "session", userId: "user", title: "微分の定義を教えて", titleManual: false },
+      data: { title: "New chat" },
+    });
+    // 前からある会話なので消さない。
+    expect(mocks.deleteManySession).not.toHaveBeenCalled();
+  });
+
+  it("puts the original version back when an edit fails before the answer starts", async () => {
+    mocks.createMessage.mockResolvedValue({ id: "created" });
+    mocks.findMessage.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => {
+      if (where.id === "u2") return { id: "u2", attachments: [], notes: [] };
+      return where.id === "created" ? { id: "created" } : null;
+    });
+    historyFails();
+    await expect(post({ edit: "u2", message: "書き直した質問", sessionId: "session" })).rejects.toThrow("history down");
+    expect(mocks.deleteManyMessage).toHaveBeenCalledExactlyOnceWith({ where: { id: "created", sessionId: "session" } });
+    // 編集で隠した元の版とその先を、表示中に戻す。
+    expect(mocks.updateManyMessage).toHaveBeenLastCalledWith({ where: { sessionId: "session", id: { in: ["u2", "a2"] }, active: false }, data: { active: true } });
+    expect(mocks.deleteManySession).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing when a regeneration fails before the answer starts (it wrote nothing yet)", async () => {
+    mocks.findMessage.mockResolvedValue({ id: "u1", attachments: [], notes: [] });
+    historyFails();
+    await expect(post({ regenerate: "a1", sessionId: "session" })).rejects.toThrow("history down");
+    expect(mocks.deleteManyMessage).not.toHaveBeenCalled();
+    expect(mocks.updateManyMessage).not.toHaveBeenCalled();
+    expect(mocks.deleteManySession).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+  });
+
+  it("keeps the message when another message already continues it", async () => {
+    mocks.prepareAttachments.mockResolvedValueOnce([photo]);
+    historyFails();
+    // 別の端末の発言がこの発言の下に続いた。
+    mocks.findMessage.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (where.id === "message" ? { id: "message" } : where.parentId === "message" ? { id: "other" } : null));
+    await expect(post({ message: "この写真を説明して" })).rejects.toThrow("history down");
+    expect(mocks.findMessage).toHaveBeenCalledWith({ where: { sessionId: "session", parentId: "message" }, select: { id: true } });
+    expect(mocks.deleteManyMessage).not.toHaveBeenCalled();
+    expect(mocks.deleteManySession).not.toHaveBeenCalled();
+    expect(mocks.storedSessions).toHaveLength(1);
+    // 発言が残るので、その画像も消さない。
+    expect(mocks.discardStoredFiles).not.toHaveBeenCalled();
+  });
+
+  it("keeps everything when the chat was deleted before the message could be withdrawn", async () => {
+    historyFails();
+    // 保存のときは押さえられた会話の行が、取り消すときには無い（その間に会話が消された）。
+    mocks.queryRaw.mockResolvedValueOnce([{ id: "session" }]).mockResolvedValueOnce([]);
+    await expect(post({ message: "続き", sessionId: "session" })).rejects.toThrow("history down");
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
+    expect(mocks.deleteManyMessage).not.toHaveBeenCalled();
+    expect(mocks.updateManyMessage).not.toHaveBeenCalled();
+    expect(mocks.deleteManySession).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).toHaveBeenCalledWith(ticket);
+  });
+
+  it("keeps the message once the answer stream has started, even when the answer fails", async () => {
+    mocks.fetch.mockRejectedValue(new Error("upstream down"));
+    const response = await post({ message: "続き", sessionId: "session" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("X-Session-Id")).toBe("session");
+    await response.text();
+    expect(mocks.deleteManyMessage).not.toHaveBeenCalled();
+    // 失敗した回答として保存する（今までと同じ）。
+    expect(mocks.createMessage.mock.calls.map(([arg]) => arg.data.role)).toEqual(["USER", "ASSISTANT"]);
+  });
+
+  // --- 4. 保存しなかった画像 ---
+  it.each([
+    ["a new chat", {}],
+    ["an existing chat", { sessionId: "session" }],
+  ])("frees the stored image at once when the message of %s cannot be saved", async (_, fields) => {
+    mocks.prepareAttachments.mockResolvedValueOnce([photo]);
+    mocks.createMessage.mockRejectedValueOnce(new Error("db down"));
+    await expect(post({ message: "この写真を説明して", ...fields })).rejects.toThrow("db down");
+    expect(mocks.findAttachments).toHaveBeenCalledWith({ where: { imageStoragePath: { in: [photo.imageStoragePath] } }, select: { imageStoragePath: true } });
+    expect(mocks.discardStoredFiles).toHaveBeenCalledExactlyOnceWith([photo.imageStoragePath]);
+  });
+
+  it("never deletes an image that a saved attachment points to", async () => {
+    mocks.prepareAttachments.mockResolvedValueOnce([photo]);
+    mocks.createMessage.mockRejectedValueOnce(new Error("db down"));
+    // 保存の確定だけが伝わらず、実は発言が保存されていた（添付の行が画像を指している）。
+    mocks.findAttachments.mockResolvedValue([{ imageStoragePath: photo.imageStoragePath }]);
+    await expect(post({ message: "この写真を説明して" })).rejects.toThrow("db down");
+    expect(mocks.discardStoredFiles).not.toHaveBeenCalled();
+  });
+
+  it("keeps the stored image for the cleanup when it cannot check the references", async () => {
+    mocks.prepareAttachments.mockResolvedValueOnce([photo]);
+    mocks.createMessage.mockRejectedValueOnce(new Error("db down"));
+    mocks.findAttachments.mockRejectedValue(new Error("db down"));
+    await expect(post({ message: "この写真を説明して" })).rejects.toThrow("db down");
+    expect(mocks.discardStoredFiles).not.toHaveBeenCalled();
+  });
+
+  // --- 5. 会話のない編集・再生成 ---
+  it.each([
+    ["an edit", { edit: "u2", message: "書き直した質問" }],
+    ["a regeneration", { regenerate: "a2" }],
+    ["an edit with an empty sessionId", { edit: "u2", message: "書き直した質問", sessionId: "" }],
+    ["a regeneration with an empty sessionId", { regenerate: "a2", sessionId: "" }],
+  ])("rejects %s without a chat before writing anything", async (_, fields) => {
+    const response = await post(fields);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Invalid request." });
+    for (const call of [mocks.consumeUsage, mocks.prepareAttachments, mocks.queryRaw, mocks.createSession, mocks.createMessage, mocks.updateManyMessage, mocks.updateManySession, mocks.deleteManyMessage, mocks.deleteManySession]) {
+      expect(call).not.toHaveBeenCalled();
+    }
   });
 });
 
