@@ -96,14 +96,7 @@ struct AiGenerateScreen: View {
                 if !aiGenerate.shown {
                     ZStack {
                         Sm.background.ignoresSafeArea()
-                        HStack(spacing: 8) {
-                            Spinner(size: 16, color: Sm.muted)
-                            Text(L("sb_loading"))
-                                .font(.nf(14))
-                                .nfLineHeight(20, fontSize: 14)
-                                .foregroundStyle(Sm.muted)
-                        }
-                        .accessibilityElement(children: .combine)
+                        WebLoadingLabel()
                     }
                     .overlay(alignment: .topTrailing) {
                         NFGlassContainer(spacing: NFChromeMetrics.containerSpacing) {

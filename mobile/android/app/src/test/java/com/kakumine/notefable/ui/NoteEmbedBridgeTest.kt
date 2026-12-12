@@ -164,6 +164,31 @@ class NoteEmbedBridgeTest {
     }
 
     @Test
+    fun `the canvas proposal preview opens in place only through a safe script and drops editor messages`() {
+        val script = NoteEmbedBridge.proposalPreviewScript("prop_1")!!
+        assertTrue(script.contains("""e.proposalPreview({"action":"open","id":"prop_1"})"""))
+        assertTrue(script.contains("return 'loading'"))
+        assertTrue(script.contains("return 'unsupported'"))
+        // 网页不认的 id 不进脚本。
+        for (bad in listOf("", "bad id", "a'b", "x\\\"y", "../p")) assertNull(NoteEmbedBridge.proposalPreviewScript(bad))
+        assertEquals(true, NoteEmbedBridge.proposalPreviewAnswer("\"shown\""))
+        assertEquals(false, NoteEmbedBridge.proposalPreviewAnswer("\"unsupported\""))
+        assertEquals(false, NoteEmbedBridge.proposalPreviewAnswer("\"refused\""))
+        assertNull(NoteEmbedBridge.proposalPreviewAnswer("\"loading\""))
+        assertNull(NoteEmbedBridge.proposalPreviewAnswer("null"))
+        assertNull(NoteEmbedBridge.proposalPreviewAnswer(null))
+
+        // 预览借着常驻 WebView 时：页面和面板的消息都不交给编辑页，全局的照旧。
+        assertEquals(EmbedRoute.Drop, embedRoute(EmbedMessage.OpenPage("deck"), PROPOSAL_PREVIEW_EDITOR))
+        assertEquals(EmbedRoute.Drop, embedRoute(EmbedMessage.Ready("p1", "T", null), PROPOSAL_PREVIEW_EDITOR))
+        assertEquals(EmbedRoute.Drop, embedRoute(EmbedMessage.UsageLimit("guest", "chat"), PROPOSAL_PREVIEW_EDITOR))
+        assertEquals(EmbedRoute.PagesChanged, embedRoute(EmbedMessage.PagesChanged, PROPOSAL_PREVIEW_EDITOR))
+        assertEquals(EmbedRoute.Wizard, embedRoute(EmbedMessage.SlidesWizard(open = false, busy = true), PROPOSAL_PREVIEW_EDITOR))
+        assertTrue(PROPOSAL_PREVIEW_EDITOR in SCREEN_EDITORS)
+        assertEquals(setOf(SLIDES_WIZARD_EDITOR, PPTX_IMPORT_EDITOR, AI_GENERATE_EDITOR, PROPOSAL_PREVIEW_EDITOR), SCREEN_EDITORS)
+    }
+
+    @Test
     fun `notes and slide decks both expose presentation in the page menu`() {
         assertTrue(supportsPresentation(PageKind.Note))
         assertTrue(supportsPresentation(PageKind.Slides))

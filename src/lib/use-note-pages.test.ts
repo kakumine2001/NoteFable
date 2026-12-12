@@ -18,6 +18,7 @@ const hookRuntime = vi.hoisted(() => {
   let currentResult: unknown;
   let rerenderScheduled = false;
   let generation = 0;
+  let renders = 0;
 
   const depsChanged = (prev?: unknown[], next?: unknown[]) =>
     !prev || !next || prev.length !== next.length || prev.some((v, i) => !Object.is(v, next[i]));
@@ -34,6 +35,7 @@ const hookRuntime = vi.hoisted(() => {
 
   function render() {
     if (!renderFn) return;
+    renders += 1;
     stateIdx = 0;
     refIdx = 0;
     cbIdx = 0;
@@ -65,12 +67,15 @@ const hookRuntime = vi.hoisted(() => {
       renderFn = null;
       currentResult = undefined;
       rerenderScheduled = false;
+      renders = 0;
     },
     mount<T>(fn: () => T) {
+      renders = 0;
       renderFn = fn;
       render();
       return {
         get current(): T { return currentResult as T; },
+        get renderCount(): number { return renders; },
         rerender() { render(); },
       };
     },
@@ -158,7 +163,7 @@ import { trackSlideUpload } from "@/lib/slides/upload-tracker";
 import { NoteSaveQueue } from "./note-save-queue";
 import * as realCanvasDraftParser from "@/lib/canvas-draft-parser";
 import { CANVAS_DRAFT_PREFIX } from "@/lib/canvas-save";
-import { applyCanvasEditorChange, setCanvasDraftParserLoaderForTests, useNotePages } from "./use-note-pages";
+import { applyCanvasEditorChange, setCanvasDraftParserLoaderForTests, settledPageList, useNotePages, writePageList, type PageListWrites } from "./use-note-pages";
 import {
   getCachedProjectDetail,
   getCachedWorkspacePages,
@@ -364,7 +369,7 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     expect(opened).toBe(true);
     expect(hook.current.activeId).toBe("a");
-    expect(hook.current.active?.content.title).toBe("Alpha");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Alpha");
     expect(hook.current.loading).toBe(false);
     expect(hook.current.openingId).toBeNull();
     expect(history.pushState).toHaveBeenLastCalledWith(null, "", expect.objectContaining({ search: "?view=pages&page=a" }));
@@ -373,8 +378,8 @@ describe("useNotePages instant switching & prefetch", () => {
     // Background revalidation returns newer version 2 -> updates silently and bumps editorEpoch.
     revalA.resolve(jsonResponse({ page: makePage("a", "Alpha v2", 2) }));
     await flushMicrotasks();
-    expect(hook.current.active?.content.title).toBe("Alpha v2");
-    expect(hook.current.active?.version).toBe(2);
+    expect(hook.current.active?.readCurrent().content.title).toBe("Alpha v2");
+    expect(hook.current.active?.readCurrent().version).toBe(2);
     expect(hook.current.editorEpoch).toBe(epochBefore + 1);
   });
 
@@ -408,8 +413,8 @@ describe("useNotePages instant switching & prefetch", () => {
     // Stale version 2 arrives late -> must NOT overwrite local version 3.
     staleRevalA.resolve(jsonResponse({ page: makePage("a", "Stale v2", 2) }));
     await flushMicrotasks();
-    expect(hook.current.active?.content.title).toBe("Alpha v3");
-    expect(hook.current.active?.version).toBe(3);
+    expect(hook.current.active?.readCurrent().content.title).toBe("Alpha v3");
+    expect(hook.current.active?.readCurrent().version).toBe(3);
     expect(hook.current.editorEpoch).toBe(epochBefore);
   });
 
@@ -434,7 +439,7 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     await hook.current.select("a", "push");
     await flushMicrotasks();
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "Unsaved local edit" });
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Unsaved local edit" });
     await flushMicrotasks();
     await hook.current.select("b", "push");
     await flushMicrotasks();
@@ -443,8 +448,8 @@ describe("useNotePages instant switching & prefetch", () => {
 
     revalA.resolve(jsonResponse({ page: makePage("a", "Other tab edit", 2) }));
     await flushMicrotasks();
-    expect(hook.current.active?.status).toBe("conflict");
-    expect(hook.current.active?.content.title).toBe("Unsaved local edit");
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Unsaved local edit");
   });
 
   it("keeps cached page visible on transient offline error, and handles 404 safely for clean vs dirty pages", async () => {
@@ -477,7 +482,7 @@ describe("useNotePages instant switching & prefetch", () => {
     await hook.current.select("b", "push");
     await flushMicrotasks();
     // Make B dirty while open so its next background revalidation 404 preserves the draft.
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "My unsaved B" });
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "My unsaved B" });
     await flushMicrotasks();
 
     // 1. Offline error during background revalidation of A -> keeps A visible with no error banner.
@@ -490,9 +495,9 @@ describe("useNotePages instant switching & prefetch", () => {
     await hook.current.select("b", "push");
     await flushMicrotasks();
     expect(hook.current.activeId).toBe("b");
-    expect(hook.current.active?.content.title).toBe("My unsaved B");
-    expect(hook.current.active?.gone).toBe(true);
-    expect(hook.current.active?.status).toBe("error");
+    expect(hook.current.active?.readCurrent().content.title).toBe("My unsaved B");
+    expect(hook.current.active?.readCurrent().gone).toBe(true);
+    expect(hook.current.active?.readCurrent().status).toBe("error");
 
     // 3. Clean page A gets 404 on third fetch -> removed from list & URL stripped.
     await hook.current.select("a", "push");
@@ -753,7 +758,7 @@ describe("useNotePages instant switching & prefetch", () => {
     const off = registerCanvasFlusher(
       () => true,
       () => {
-        hook.current.active!.edit({ ...hook.current.active!.content, data: { elements: [{ id: "local-stroke", type: "freedraw" }] } });
+        hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, data: { elements: [{ id: "local-stroke", type: "freedraw" }] } });
         return false;
       },
     );
@@ -761,8 +766,8 @@ describe("useNotePages instant switching & prefetch", () => {
       revalWb.resolve(jsonResponse({ page: wbV2 }));
       await flushMicrotasks();
       // Pending stroke was flushed synchronously before loadLatest -> conflict raised instead of silently discarding!
-      expect(hook.current.active?.status).toBe("conflict");
-      expect(hook.current.active?.content.data).toEqual({ elements: [{ id: "local-stroke", type: "freedraw" }] });
+      expect(hook.current.active?.readCurrent().status).toBe("conflict");
+      expect(hook.current.active?.readCurrent().content.data).toEqual({ elements: [{ id: "local-stroke", type: "freedraw" }] });
     } finally {
       off();
     }
@@ -812,8 +817,8 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     expect(bCalls).toBe(2);
     expect(hook.current.activeId).toBe("b");
-    expect(hook.current.active?.content.title).toBe("Beta v2");
-    expect(hook.current.active?.version).toBe(2);
+    expect(hook.current.active?.readCurrent().content.title).toBe("Beta v2");
+    expect(hook.current.active?.readCurrent().version).toBe(2);
 
     // 3. Reselecting displayed B when URL points elsewhere restores URL back to ?page=b.
     fakeWindow.location.href = "https://app.notefable.com/app?view=pages&page=other";
@@ -867,7 +872,7 @@ describe("useNotePages instant switching & prefetch", () => {
     // Oldest clean page (p1) is evicted, while dirty p2 and recent p3..p10 stay cached.
     await hook.current.select("p2", "none", { keepCurrent: false });
     await flushMicrotasks();
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "Dirty p2" });
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Dirty p2" });
     await flushMicrotasks();
     for (let i = 3; i <= 10; i++) {
       await hook.current.select(`p${i}`, "none", { keepCurrent: false });
@@ -928,7 +933,7 @@ describe("useNotePages instant switching & prefetch", () => {
     await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
     expect(calls).toHaveLength(2);
-    expect(hook.current.active?.page.locked).toBe(true);
+    expect(hook.current.active?.readCurrent().page.locked).toBe(true);
   });
 
   it("does not keep a prefetched copy of a page that was opened while its prefetch was in flight", async () => {
@@ -972,7 +977,7 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
-    expect(hook.current.active?.version).toBe(3);
+    expect(hook.current.active?.readCurrent().version).toBe(3);
     expect(calls).toEqual([]);
     expect((browser as unknown as { __nfEarlyPage?: unknown }).__nfEarlyPage).toBeNull();
 
@@ -992,7 +997,7 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
-    expect(hook.current.active?.version).toBe(2);
+    expect(hook.current.active?.readCurrent().version).toBe(2);
     expect(calls).toEqual(["/api/pages/a"]);
   });
 
@@ -1036,10 +1041,10 @@ describe("useNotePages instant switching & prefetch", () => {
     // 2. Open B, make an edit whose save fails (503), leave, reopen B -> revalidation confirms v1 and retries save.
     await hook.current.select("b", "none", { keepCurrent: false });
     await flushMicrotasks();
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "Unsaved B" });
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Unsaved B" });
     await hook.current.active!.flush();
     await flushMicrotasks();
-    expect(hook.current.active?.status).toBe("error");
+    expect(hook.current.active?.readCurrent().status).toBe("error");
     hook.current.deactivate();
     await flushMicrotasks();
 
@@ -1047,8 +1052,8 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     await flushMicrotasks();
     expect(bPatchCount).toBe(2);
-    expect(hook.current.active?.status).toBe("saved");
-    expect(hook.current.active?.version).toBe(2);
+    expect(hook.current.active?.readCurrent().status).toBe("saved");
+    expect(hook.current.active?.readCurrent().version).toBe(2);
   });
 
   it("preserves unsaved drafts on native pageTrashed and recovers them when restored", async () => {
@@ -1072,7 +1077,7 @@ describe("useNotePages instant switching & prefetch", () => {
 
     await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "Unsaved draft" });
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Unsaved draft" });
     await hook.current.active!.flush();
     await flushMicrotasks();
     expect(localStorage.getItem("notefable:page-draft:v1:a")).toContain("Unsaved draft");
@@ -1086,8 +1091,8 @@ describe("useNotePages instant switching & prefetch", () => {
     // Page is restored and reopened: draft is recovered on top of v1.
     await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
-    expect(hook.current.active?.content.title).toBe("Unsaved draft");
-    expect(hook.current.active?.dirty).toBe(true);
+    expect(hook.current.active?.readCurrent().content.title).toBe("Unsaved draft");
+    expect(hook.current.active?.readCurrent().dirty).toBe(true);
   });
 
   it("revalidates a gone cached queue after restore instead of immediately reporting missing", async () => {
@@ -1115,12 +1120,12 @@ describe("useNotePages instant switching & prefetch", () => {
     // Open A, edit it locally (dirty), then revalidate while trashed -> marks queue.gone = true.
     await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "Dirty after restore" });
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Dirty after restore" });
     hook.current.deactivate();
     await flushMicrotasks();
     await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
-    expect(hook.current.active?.gone).toBe(true);
+    expect(hook.current.active?.readCurrent().gone).toBe(true);
 
     // Restore A on the server, leave, and reopen -> must revalidate from server, clear gone, and keep draft.
     hook.current.deactivate();
@@ -1128,8 +1133,8 @@ describe("useNotePages instant switching & prefetch", () => {
     const opened = await hook.current.select("a", "none", { keepCurrent: false });
     await flushMicrotasks();
     expect(opened).toBe(true);
-    expect(hook.current.active?.gone).toBe(false);
-    expect(hook.current.active?.content.title).toBe("Dirty after restore");
+    expect(hook.current.active?.readCurrent().gone).toBe(false);
+    expect(hook.current.active?.readCurrent().content.title).toBe("Dirty after restore");
     expect(patchCount).toBe(0);
   });
 
@@ -1173,7 +1178,7 @@ describe("useNotePages instant switching & prefetch", () => {
     await openingB;
     await flushMicrotasks();
     expect(hook.current.activeId).toBe("b");
-    expect(hook.current.active?.content.title).toBe("Beta");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Beta");
   });
 
   it("applies fresh settings from a prefetched page when no newer local metadata change happened", async () => {
@@ -1319,18 +1324,18 @@ describe("useNotePages instant switching & prefetch", () => {
 
     const hook = hookRuntime.mount(() => useNotePages(true));
     await flushMicrotasks();
-    expect(hook.current.active?.page.locked).toBe(false);
+    expect(hook.current.active?.readCurrent().page.locked).toBe(false);
 
     expect(await hook.current.updateSettings("a", { locked: true })).toBe(true);
     await flushMicrotasks();
     expect(hook.current.pages.find((p) => p.id === "a")?.locked).toBe(true);
-    expect(hook.current.active?.page.locked).toBe(true);
+    expect(hook.current.active?.readCurrent().page.locked).toBe(true);
 
     // Cross-view metadata update from embed/panel must also sync active queue.page.locked immediately.
     window.dispatchEvent(new CustomEvent("notefable:page-meta", { detail: externalUnlocked }));
     await flushMicrotasks();
     expect(hook.current.pages.find((p) => p.id === "a")?.locked).toBe(false);
-    expect(hook.current.active?.page.locked).toBe(false);
+    expect(hook.current.active?.readCurrent().page.locked).toBe(false);
   });
 
   it("asks for a slim save response and keeps the blocks it sent", async () => {
@@ -1350,14 +1355,14 @@ describe("useNotePages instant switching & prefetch", () => {
     const hook = hookRuntime.mount(() => useNotePages(true));
     await flushMicrotasks();
     const blocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "hello", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
-    hook.current.active!.edit({ ...hook.current.active!.content, title: " Renamed ", blocks });
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: " Renamed ", blocks });
     await hook.current.active!.flush();
     await flushMicrotasks();
 
     expect(patches).toHaveLength(1);
     expect((patches[0].headers as Record<string, string>).Prefer).toBe("return=minimal");
     expect(JSON.parse(String(patches[0].body))).toMatchObject({ title: " Renamed ", blocks, version: 1 });
-    const active = hook.current.active!;
+    const active = hook.current.active!.readCurrent();
     expect(active.status).toBe("saved");
     expect(active.dirty).toBe(false);
     expect(active.version).toBe(2);
@@ -1387,7 +1392,7 @@ describe("useNotePages instant switching & prefetch", () => {
     const hook = hookRuntime.mount(() => useNotePages(true));
     await flushMicrotasks();
     expect(hook.current.activeId).toBe("a");
-    expect(hook.current.active?.page.title).toBe("Alpha");
+    expect(hook.current.active?.readCurrent().page.title).toBe("Alpha");
     expect(hook.current.pages.map((page) => page.id)).toEqual(["a"]);
     expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain("/api/pages?include=a");
     expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain("/api/pages");
@@ -1497,7 +1502,7 @@ describe("useNotePages instant switching & prefetch", () => {
 
     const hook = hookRuntime.mount(() => useNotePages(true));
     await flushMicrotasks();
-    const queue = hook.current.active!;
+    const queue = hook.current.active as NoteSaveQueue;
     expect(queue).toBeDefined();
 
     // Locking flushes pending edits first so PATCH lands before PUT /settings.
@@ -1559,7 +1564,7 @@ describe("useNotePages instant switching & prefetch", () => {
     const hook = hookRuntime.mount(() => useNotePages(true));
     await flushMicrotasks();
     const slQueue = hook.current.active!;
-    expect(slQueue.page.id).toBe("sl1");
+    expect(slQueue.pageId).toBe("sl1");
 
     const upload1 = deferred<void>();
     trackSlideUpload("sl1", upload1.promise, 5000);
@@ -1584,9 +1589,9 @@ describe("useNotePages instant switching & prefetch", () => {
     try {
       fakeWindow.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: sl1v2 }));
       await flushMicrotasks();
-      expect(slQueue.status).toBe("conflict");
-      expect(slQueue.generation).toBe(0);
-      expect(slQueue.latest?.version).toBe(2);
+      expect(slQueue.readCurrent().status).toBe("conflict");
+      expect(slQueue.readCurrent().generation).toBe(0);
+      expect(slQueue.readCurrent().latest?.version).toBe(2);
     } finally {
       upload2.resolve();
       await flushMicrotasks();
@@ -1620,7 +1625,7 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
 
     expect(hook.current.activeId).toBe("fresh");
-    expect(hook.current.active?.page.id).toBe("fresh");
+    expect(hook.current.active?.readCurrent().page.id).toBe("fresh");
     expect(hook.current.pages.map((p) => p.id)).toContain("fresh");
     expect(window.location.href).toContain("page=fresh");
   });
@@ -1788,8 +1793,8 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(hasEstablishedIdentity()).toBe(true);
     expect(preloadPageEditor).toHaveBeenCalledWith("note", "ja");
     expect(hook1.current.activeId).toBe("a");
-    expect(hook1.current.active?.content.title).toBe("Recovered local draft");
-    expect(hook1.current.active?.dirty).toBe(true);
+    expect(hook1.current.active?.readCurrent().content.title).toBe("Recovered local draft");
+    expect(hook1.current.active?.readCurrent().dirty).toBe(true);
 
     // 2. Deleted page (missing from list even if included page raced): never shown or cached, URL cleaned.
     hookRuntime.reset();
@@ -1828,8 +1833,8 @@ describe("useNotePages instant switching & prefetch", () => {
     await flushMicrotasks();
     expect(callsStale).toEqual(["/api/pages?include=a", "/api/pages/a"]);
     expect(hookStale.current.activeId).toBe("a");
-    expect(hookStale.current.active?.version).toBe(2);
-    expect(hookStale.current.active?.content.title).toBe("Alpha v2");
+    expect(hookStale.current.active?.readCurrent().version).toBe(2);
+    expect(hookStale.current.active?.readCurrent().content.title).toBe("Alpha v2");
 
     // 4. Failed cold deep link keeps ?page= in the URL and surfaces error so Retry (load()) recovers.
     hookRuntime.reset();
@@ -1985,7 +1990,7 @@ describe("useNotePages instant switching & prefetch", () => {
     // 4. Once Workspace has been used, cross-tab auth change does nothing (main behavior: edits & active page stay intact).
     await hook.current.select("alice1", "push");
     await flushMicrotasks();
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "Unsaved Alice Edit" });
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Unsaved Alice Edit" });
     await flushMicrotasks();
 
     fakeWindow.dispatchEvent(Object.assign(new Event("storage"), { key: IDENTITY_CHANGE_STORAGE_KEY }));
@@ -1993,7 +1998,7 @@ describe("useNotePages instant switching & prefetch", () => {
     expect(listCalls).toBe(3);
     expect(hook.current.pages.map((p) => p.id)).toEqual(["alice1"]);
     expect(hook.current.activeId).toBe("alice1");
-    expect(hook.current.active?.content.title).toBe("Unsaved Alice Edit");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Unsaved Alice Edit");
     const unloadEvent = new Event("beforeunload", { cancelable: true });
     fakeWindow.dispatchEvent(unloadEvent);
     expect(unloadEvent.defaultPrevented).toBe(true);
@@ -2179,15 +2184,15 @@ describe("useNotePages persistent cache (stale-while-revalidate)", () => {
     expect(hook.current.pages.map((page) => page.id)).toEqual(["a"]);
     expect(hook.current.listLoaded).toBe(true);
     expect(hook.current.activeId).toBe("a");
-    expect(hook.current.active?.content.title).toBe("Alpha (cached)");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Alpha (cached)");
 
     // The single include request doubles as the revalidation: no second GET for the page body.
     const fresh = makePage("a", "Alpha v2", 2);
     list.resolve(jsonResponse({ pages: [makeSummary(fresh)], groups: [], page: fresh }));
     await settle();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(hook.current.active?.content.title).toBe("Alpha v2");
-    expect(hook.current.active?.version).toBe(2);
+    expect(hook.current.active?.readCurrent().content.title).toBe("Alpha v2");
+    expect(hook.current.active?.readCurrent().version).toBe(2);
     expect(hook.current.pages[0].version).toBe(2);
     vi.advanceTimersByTime(400);
     await settle();
@@ -2211,8 +2216,8 @@ describe("useNotePages persistent cache (stale-while-revalidate)", () => {
     await settle();
     await hook.current.select("a", "push");
     await settle();
-    expect(hook.current.active?.content.title).toBe("Draft");
-    expect(hook.current.active?.status).not.toBe("conflict");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Draft");
+    expect(hook.current.active?.readCurrent().status).not.toBe("conflict");
   });
 
   it("raises the existing conflict when the user edited a cached page that changed on another device", async () => {
@@ -2231,12 +2236,12 @@ describe("useNotePages persistent cache (stale-while-revalidate)", () => {
     await settle();
     await hook.current.select("a", "push");
     await settle();
-    expect(hook.current.active?.content.title).toBe("Alpha (cached)");
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "Edited locally" });
+    expect(hook.current.active?.readCurrent().content.title).toBe("Alpha (cached)");
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Edited locally" });
     pageFetch.resolve(jsonResponse({ page: makePage("a", "Changed elsewhere", 2) }));
     await settle();
-    expect(hook.current.active?.status).toBe("conflict");
-    expect(hook.current.active?.content.title).toBe("Edited locally");
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Edited locally");
   });
 
   it("evicts a cached page the server reports missing (404)", async () => {
@@ -2290,8 +2295,8 @@ describe("useNotePages persistent cache (stale-while-revalidate)", () => {
     await settle();
     await hook.current.select("a", "push");
     await settle();
-    expect(hook.current.active?.page.title).toBe("Alpha (cached)");
-    expect(hook.current.active?.page).toMatchObject({ locked: true, fullWidth: true, favoritedAt: "2026-12-01T00:00:00.000Z", shareEnabled: true });
+    expect(hook.current.active?.readCurrent().page.title).toBe("Alpha (cached)");
+    expect(hook.current.active?.readCurrent().page).toMatchObject({ locked: true, fullWidth: true, favoritedAt: "2026-12-01T00:00:00.000Z", shareEnabled: true });
     expect(hook.current.pages.find((page) => page.id === "a")).toMatchObject({ locked: true, fullWidth: true, favoritedAt: "2026-12-01T00:00:00.000Z", shareEnabled: true });
   });
 
@@ -2339,7 +2344,7 @@ describe("useNotePages persistent cache (stale-while-revalidate)", () => {
     await settle();
     await expect(hook.current.select("a", "push")).resolves.toBe(true);
     await settle();
-    expect(hook.current.active?.page.title).toBe("Alpha (server)");
+    expect(hook.current.active?.readCurrent().page.title).toBe("Alpha (server)");
   });
 
   it("still revalidates a cold link opened from the cache when the list request fails", async () => {
@@ -2358,12 +2363,12 @@ describe("useNotePages persistent cache (stale-while-revalidate)", () => {
     vi.stubGlobal("fetch", fetchMock);
     const hook = hookRuntime.mount(() => useNotePages(true));
     await settle();
-    expect(hook.current.active?.page.title).toBe("Alpha (cached)");
+    expect(hook.current.active?.readCurrent().page.title).toBe("Alpha (cached)");
     listFailure.resolve(jsonResponse({ error: "Server error" }, 500));
     await settle(8);
     expect(fetchMock).toHaveBeenCalledWith("/api/pages/a", expect.anything());
-    expect(hook.current.active?.page.title).toBe("Alpha v2");
-    expect(hook.current.active?.version).toBe(2);
+    expect(hook.current.active?.readCurrent().page.title).toBe("Alpha v2");
+    expect(hook.current.active?.readCurrent().version).toBe(2);
   });
 
   it("keeps the cache fresh after a save so reopening right away shows the saved version", async () => {
@@ -2380,7 +2385,7 @@ describe("useNotePages persistent cache (stale-while-revalidate)", () => {
     await settle();
     await hook.current.select("a", "push");
     await settle();
-    hook.current.active!.edit({ ...hook.current.active!.content, title: "Renamed" });
+    hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Renamed" });
     await vi.advanceTimersByTimeAsync(2000);
     await settle();
     expect(await readCached(pageCacheKey("a"))).toMatchObject({ version: 2, title: "Renamed" });
@@ -2459,17 +2464,17 @@ describe("useNotePages lazy canvas draft recovery", () => {
     await flushMicrotasks();
 
     expect(hook.current.activeId).toBe("w1");
-    expect(hook.current.active?.status).toBe("pending");
-    expect(hook.current.active?.content.title).toBe("Recovered Board");
-    expect(hook.current.active?.content.icon).toBe("🎨");
-    expect(hook.current.active?.content.data).toEqual(draftData1);
+    expect(hook.current.active?.readCurrent().status).toBe("pending");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Recovered Board");
+    expect(hook.current.active?.readCurrent().content.icon).toBe("🎨");
+    expect(hook.current.active?.readCurrent().content.data).toEqual(draftData1);
     expect(storage.has("notefable:page-draft:v1:w1")).toBe(false);
 
     // 1 秒後の自動保存が完走すると localStorage の下書きが片付く。
     await vi.advanceTimersByTimeAsync(1100);
     await flushMicrotasks();
     expect(savedPatchBody).toMatchObject({ title: "Recovered Board", icon: "🎨", data: draftData1, version: 2 });
-    expect(hook.current.active?.status).toBe("saved");
+    expect(hook.current.active?.readCurrent().status).toBe("saved");
     expect(storage.has(CANVAS_DRAFT_PREFIX + "w1")).toBe(false);
 
     // 版が古い下書き（w2: draft v2 vs server v3）は conflict として復元され、パーサーも再読込せずキャッシュを再利用する。
@@ -2477,10 +2482,10 @@ describe("useNotePages lazy canvas draft recovery", () => {
     await flushMicrotasks();
     expect(parserLoader).toHaveBeenCalledTimes(1);
     expect(hook.current.activeId).toBe("w2");
-    expect(hook.current.active?.status).toBe("conflict");
-    expect(hook.current.active?.content.title).toBe("Stale Draft");
-    expect(hook.current.active?.content.data).toEqual(draftData2);
-    expect(hook.current.active?.latest).toEqual(wbV2);
+    expect(hook.current.active?.readCurrent().status).toBe("conflict");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Stale Draft");
+    expect(hook.current.active?.readCurrent().content.data).toEqual(draftData2);
+    expect(hook.current.active?.readCurrent().latest).toEqual(wbV2);
   });
 
   it.each([
@@ -2530,8 +2535,8 @@ describe("useNotePages lazy canvas draft recovery", () => {
     expect(parserLoader).toHaveBeenCalledTimes(2);
     expect(hook.current.error).toBe("");
     expect(hook.current.activeId).toBe("w1");
-    expect(hook.current.active?.content.title).toBe("Unsaved Crash Draft");
-    expect(hook.current.active?.status).toBe("pending");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Unsaved Crash Draft");
+    expect(hook.current.active?.readCurrent().status).toBe("pending");
   });
 
   it("(b2) preserves localStorage draft and errors cleanly when parser fails on a prefetched canvas page", async () => {
@@ -2578,7 +2583,7 @@ describe("useNotePages lazy canvas draft recovery", () => {
     await flushMicrotasks();
     expect(parserLoader).toHaveBeenCalledTimes(2);
     expect(hook.current.activeId).toBe("w1");
-    expect(hook.current.active?.content.title).toBe("Prefetched Crash Draft");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Prefetched Crash Draft");
   });
 
   it("(b3) asks to reload, not the raw chunk error, when the draft parser fails to download", async () => {
@@ -2625,7 +2630,7 @@ describe("useNotePages lazy canvas draft recovery", () => {
     await flushMicrotasks();
     expect(parserLoader).toHaveBeenCalledTimes(2);
     expect(hook.current.activeId).toBe("w1");
-    expect(hook.current.active?.content.title).toBe("Prefetched Crash Draft");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Prefetched Crash Draft");
   });
 
   it("(c) does not install a stale page when the selection changes while the draft parser is loading", async () => {
@@ -2674,7 +2679,7 @@ describe("useNotePages lazy canvas draft recovery", () => {
     await expect(selectW1).resolves.toBe(true);
     await flushMicrotasks();
     expect(hook.current.activeId).toBe("b");
-    expect(hook.current.active?.content.title).toBe("Newer Note");
+    expect(hook.current.active?.readCurrent().content.title).toBe("Newer Note");
     expect(storage.get(CANVAS_DRAFT_PREFIX + "w1")).toBe(rawDraft);
   });
 
@@ -2708,6 +2713,301 @@ describe("useNotePages lazy canvas draft recovery", () => {
     expect(hook.current.activeId).toBe("n1");
 
     expect(parserLoader).not.toHaveBeenCalled();
+  });
+});
+
+describe("page list write tracking (upsertSummary skips setPages only when every list write is committed)", () => {
+  // React の useState の更新キューを写した最小の模型。set は更新を積むだけ（描画で計算）、setEager は積んだ時点で計算する
+  // （React がファイバーに待ちが無いときに行う先行計算）。render はコミットまでの計算、commit は一覧の effect（committed への代入）。
+  function model(initial: NotePageSummary[]) {
+    let state = initial;
+    const queue: Array<(current: NotePageSummary[]) => NotePageSummary[]> = [];
+    const toUpdater = (action: NotePageSummary[] | ((current: NotePageSummary[]) => NotePageSummary[])) =>
+      typeof action === "function" ? action : () => action;
+    const writes = { current: { sent: 0, ran: 0, result: null, committed: null } as PageListWrites };
+    return {
+      writes,
+      set: (action: NotePageSummary[] | ((current: NotePageSummary[]) => NotePageSummary[])) => { queue.push(toUpdater(action)); },
+      setEager: (action: NotePageSummary[] | ((current: NotePageSummary[]) => NotePageSummary[])) => {
+        const eager = toUpdater(action)(state);
+        if (eager !== state) queue.push(() => eager);
+      },
+      render: () => { for (const update of queue.splice(0)) state = update(state); return state; },
+      commit: (pages: NotePageSummary[]) => { writes.current.committed = pages; },
+    };
+  }
+  const row = (title: string) => makeSummary(makePage("a", title, 1));
+
+  it("is unsettled before the first commit, while a write is queued, and while a computed write is not committed yet", () => {
+    const m = model([]);
+    expect(settledPageList(m.writes.current)).toBeNull();
+    const first = [row("A")];
+    writePageList(m.set, m.writes, first);
+    expect(settledPageList(m.writes.current)).toBeNull();
+    const rendered = m.render();
+    expect(settledPageList(m.writes.current)).toBeNull();
+    m.commit(rendered);
+    expect(settledPageList(m.writes.current)).toBe(first);
+  });
+
+  it("stays unsettled when the list effect of an older commit runs after a newer write was requested", () => {
+    const m = model([]);
+    writePageList(m.set, m.writes, [row("A")]);
+    const committed = m.render();
+    // コミットの後、一覧の effect より前に別の書き込みが頼まれた（fetch の続きなど）。
+    writePageList(m.set, m.writes, (current) => current.map((entry) => ({ ...entry, title: "Server" })));
+    m.commit(committed);
+    expect(settledPageList(m.writes.current)).toBeNull();
+    // 先行計算されて結果だけ先にできても、コミットされるまでは近道を使わない。
+    writePageList(m.setEager, m.writes, (current) => current.map((entry) => ({ ...entry, title: "Eager" })));
+    expect(settledPageList(m.writes.current)).toBeNull();
+    const latest = m.render();
+    expect(latest[0].title).toBe("Eager");
+    m.commit(latest);
+    expect(settledPageList(m.writes.current)).toBe(latest);
+  });
+
+  it("settles immediately when an eagerly computed write leaves the committed list unchanged", () => {
+    const m = model([]);
+    writePageList(m.set, m.writes, [row("A")]);
+    const committed = m.render();
+    m.commit(committed);
+    writePageList(m.setEager, m.writes, (current) => current);
+    expect(settledPageList(m.writes.current)).toBe(committed);
+  });
+});
+
+describe("useNotePages render isolation", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    preloadPageEditor.mockClear();
+    sheetCleanupMock.isCleanup = false;
+    resetWebIdentityForTests();
+    resetDialogCaches();
+    hookRuntime.reset();
+  });
+
+  afterEach(() => {
+    hookRuntime.reset();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("causes 0 hook renders across 10 body edits and 0 hook renders on saving/saved queue transitions (1 setPages render when server bumps version/updatedAt)", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Body Test", 1);
+    let patchDeferred: Deferred<Response> | null = null;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      }
+      if (url === "/api/pages/p1" && init?.method === "PATCH") {
+        patchDeferred = deferred<Response>();
+        return patchDeferred.promise;
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+    expect(active).toBeDefined();
+
+    const subscriberEvents: string[] = [];
+    const unsubscribe = active.subscribe(() => {
+      const snap = active.readCurrent();
+      subscriberEvents.push(`${snap.status}:v${snap.version}`);
+    });
+
+    const rendersBeforeEdits = hook.renderCount;
+    for (let i = 1; i <= 10; i += 1) {
+      const blocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: `char-${i}`, styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+      active.edit({ ...active.readCurrent().content, blocks });
+    }
+    await flushMicrotasks();
+    // 本文 10 回の編集で useNotePages 呼び出し元の再描画は 0 回。購読者には 10 回すべて届く。
+    expect(hook.renderCount - rendersBeforeEdits).toBe(0);
+    expect(subscriberEvents).toHaveLength(10);
+    expect(active.readCurrent().status).toBe("pending");
+    expect(active.readCurrent().dirty).toBe(true);
+
+    // 1 秒後の自動保存開始（pending -> saving）：useNotePages の再描画は 0 回。
+    const rendersBeforeSave = hook.renderCount;
+    await vi.advanceTimersByTimeAsync(1000);
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(0);
+    expect(active.readCurrent().status).toBe("saving");
+    expect(subscriberEvents.at(-1)).toBe("saving:v1");
+
+    // サーバー応答で version / updatedAt が進まない場合：saving -> saved サイクル全体の再描画は 0 回。
+    patchDeferred!.resolve(jsonResponse({ version: 1, page: makeSummary(page1) }));
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(0);
+    expect(active.readCurrent().status).toBe("saved");
+    expect(subscriberEvents.at(-1)).toBe("saved:v1");
+
+    // 通常の保存（サーバーが version: 2 と新しい updatedAt を返す）：
+    // saving 遷移は 0 回、saved 遷移は 0 回、pages 一覧を更新する upsertSummary(data.page) だけが 1 回再描画する。
+    const blocksNext = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "saved-v2", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+    active.edit({ ...active.readCurrent().content, blocks: blocksNext });
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(0);
+
+    const flushPromise = active.flush();
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(0);
+    expect(active.readCurrent().status).toBe("saving");
+
+    patchDeferred!.resolve(jsonResponse({
+      version: 2,
+      page: { ...makeSummary(page1), version: 2, updatedAt: "2026-12-10T00:01:00.000Z" },
+    }));
+    expect(await flushPromise).toBe(true);
+    await flushMicrotasks();
+    expect(hook.renderCount - rendersBeforeSave).toBe(1);
+    expect(hook.current.pages.find((p) => p.id === "p1")?.version).toBe(2);
+    expect(active.readCurrent().status).toBe("saved");
+    expect(active.readCurrent().version).toBe(2);
+
+    unsubscribe();
+  });
+
+  it("causes 1 hook render per title edit (5 edits -> 5 page-list renders, 0 extra refresh renders)", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Start", 1);
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+    const before = hook.renderCount;
+
+    for (const title of ["A", "AB", "ABC", "ABCD", "ABCDE"]) {
+      active.edit({ ...active.readCurrent().content, title });
+      await flushMicrotasks();
+    }
+    // タイトルはサイドバー（pages 一覧）に表示されるため setPages 分の 5 回だけ再描画し、refresh による余分な再描画はない。
+    expect(hook.renderCount - before).toBe(5);
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
+    expect(active.readCurrent().content.title).toBe("ABCDE");
+
+    // 同じ描画サイクル内に外部更新（local: false）とローカル編集（コミット済みと同じ題名へ戻す）が連続しても、
+    // pendingSummaryIds の追跡によりローカル編集の反映が取りこぼされない。
+    window.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: makePage("p1", "Server Temp", 1) }));
+    active.edit({ ...active.readCurrent().content, title: "ABCDE" });
+    await flushMicrotasks();
+    expect(hook.current.pages.find((p) => p.id === "p1")?.title).toBe("ABCDE");
+  });
+
+  it("causes 0 hook renders on save error, 1 setPages render on 409 conflict, sets/clears backupError, and notifies every queue subscriber on external page-updated conflict", async () => {
+    createFakeBrowser("https://app.notefable.com/app?view=pages&page=p1");
+    const page1 = makePage("p1", "Error & Conflict", 1);
+    let patchMode: "error" | "conflict" = "error";
+    const serverLatest = makePage("p1", "Other Tab Title", 2);
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/pages" || url === "/api/pages?include=p1") {
+        return Promise.resolve(jsonResponse({ pages: [makeSummary(page1)], groups: [], page: page1 }));
+      }
+      if (url === "/api/pages/p1" && init?.method === "PATCH") {
+        if (patchMode === "error") {
+          return Promise.resolve(jsonResponse({ error: "Temporary failure" }, 500));
+        }
+        return Promise.resolve(jsonResponse({ error: "Conflict", page: serverLatest }, 409));
+      }
+      if (url === "/api/pages/p1") return Promise.resolve(jsonResponse({ page: page1 }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }));
+
+    const hook = hookRuntime.mount(() => useNotePages(true));
+    await flushMicrotasks();
+    const active = hook.current.active!;
+
+    const seenA: string[] = [];
+    const seenB: string[] = [];
+    const unsubA = active.subscribe(() => { seenA.push(`${active.readCurrent().status}:${active.readCurrent().error}`); });
+    const unsubB = active.subscribe(() => { seenB.push(`${active.readCurrent().status}:${active.readCurrent().latest?.version ?? ""}`); });
+
+    const before = hook.renderCount;
+    const blocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "draft", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+    active.edit({ ...active.readCurrent().content, blocks });
+    await flushMicrotasks();
+
+    // 1. 500 error -> 0 hook renders, both subscribers receive error state and message.
+    expect(await active.flush()).toBe(false);
+    await flushMicrotasks();
+    expect(hook.renderCount - before).toBe(0);
+    expect(active.readCurrent().status).toBe("error");
+    expect(active.readCurrent().error).toBe("Temporary failure");
+    expect(seenA.at(-1)).toBe("error:Temporary failure");
+    expect(seenB.at(-1)).toBe("error:");
+
+    // 2. 409 conflict (same meta, different version) -> both subscribers receive conflict + latest.
+    // Note: 409 catch calls setPages(map(mergeSummaryMeta)) which updates pages reference once when caught.latest is present.
+    const beforeConflict = hook.renderCount;
+    patchMode = "conflict";
+    expect(await active.flush()).toBe(false);
+    await flushMicrotasks();
+    expect(active.readCurrent().status).toBe("conflict");
+    expect(active.readCurrent().latest).toEqual(serverLatest);
+    expect(seenA.at(-1)).toBe("conflict:Conflict");
+    expect(seenB.at(-1)).toBe("conflict:2");
+    expect(hook.renderCount - beforeConflict).toBe(1);
+
+    // 3. External notefable:page-updated while dirty -> 0 hook renders when list is not loaded or summary unchanged,
+    // and subscribers receive conflict via queue.notify().
+    const active2 = hook.current.active!;
+    await hook.current.loadLatest();
+    await flushMicrotasks();
+    expect(active2.readCurrent().status).toBe("saved");
+
+    const beforeExternal = hook.renderCount;
+    const dirtyBlocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "dirty", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+    active2.edit({ ...active2.readCurrent().content, blocks: dirtyBlocks });
+    await flushMicrotasks();
+    expect(hook.renderCount - beforeExternal).toBe(0);
+
+    // Same title/icon/version=3 triggers upsertSummary (1 setPages render for version 3), and queue.notify() notifies all subscribers without refresh.
+    const externalV3 = makePage("p1", "Other Tab Title", 3);
+    window.dispatchEvent(new CustomEvent("notefable:page-updated", { detail: externalV3 }));
+    await flushMicrotasks();
+    expect(active2.readCurrent().status).toBe("conflict");
+    expect(active2.readCurrent().latest).toEqual(externalV3);
+    expect(seenB.at(-1)).toBe("conflict:3");
+
+    // 4. Draft backup error sets backupError once when localStorage throws, and clears back to "" on the next successful backup.
+    const originalSetItem = localStorage.setItem.bind(localStorage);
+    let failStorage = true;
+    localStorage.setItem = ((key: string, value: string) => {
+      if (failStorage) throw new Error("QuotaExceededError");
+      originalSetItem(key, value);
+    }) as typeof localStorage.setItem;
+    const beforeBackupErr = hook.renderCount;
+    const moreBlocks = [{ id: "b1", type: "paragraph", props: {}, content: [{ type: "text", text: "quota-hit", styles: {} }], children: [] }] as unknown as NotePage["blocks"];
+    active2.edit({ ...active2.readCurrent().content, blocks: moreBlocks });
+    await flushMicrotasks();
+    expect(hook.current.backupError).not.toBe("");
+    expect(hook.renderCount - beforeBackupErr).toBe(1);
+    // Repeated failure with same backupError causes 0 extra renders.
+    active2.edit({ ...active2.readCurrent().content, blocks: dirtyBlocks });
+    await flushMicrotasks();
+    expect(hook.renderCount - beforeBackupErr).toBe(1);
+    // Recovery clears backupError back to "" (1 render).
+    failStorage = false;
+    active2.edit({ ...active2.readCurrent().content, blocks: moreBlocks });
+    await flushMicrotasks();
+    expect(hook.current.backupError).toBe("");
+    expect(hook.renderCount - beforeBackupErr).toBe(2);
+
+    unsubA();
+    unsubB();
   });
 });
 
@@ -2795,7 +3095,7 @@ describe("useNotePages mutations detach shared workspace page list coalescing", 
         run: async (hook) => {
           await hook.current.select("p1", "none");
           await settle();
-          hook.current.active!.edit({ ...hook.current.active!.content, title: "Alpha edited" });
+          hook.current.active!.edit({ ...hook.current.active!.readCurrent().content, title: "Alpha edited" });
           await hook.current.active!.flush();
         },
         handler: (url, init) => {

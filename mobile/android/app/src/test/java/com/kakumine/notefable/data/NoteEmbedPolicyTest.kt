@@ -222,4 +222,41 @@ class NoteEmbedPolicyTest {
         assertTrue(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_MODERATE))
         assertTrue(NoteEmbedPoolPolicy.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
     }
+
+    @Test
+    fun `the resident web view is reused only with the identity it was loaded with`() {
+        val now = WebIdentity(settled = true, fingerprint = "a")
+        assertTrue(NoteEmbedIdentity.canReuse("a", now))
+        // 服务端换了设备 Cookie、登录状态变了：换一个新的 WebView 带上现在的 Cookie。
+        assertFalse(NoteEmbedIdentity.canReuse("b", now))
+        // 加载时还没有设备 Cookie（新装、超时后照旧加载）而现在有了：不接着用（网页可能已经被发了别的身份）。
+        assertFalse(NoteEmbedIdentity.canReuse(null, now))
+        // 身份还没确定（网络不稳、第一个请求没成功）而指纹没变：接着用（重新加载同步进去的也是同一组 Cookie），变了不用。
+        assertTrue(NoteEmbedIdentity.canReuse("a", WebIdentity(settled = false, fingerprint = "a")))
+        assertFalse(NoteEmbedIdentity.canReuse("a", WebIdentity(settled = false, fingerprint = "b")))
+        // 还没确定、两边都没有设备 Cookie：不接着用（重新加载、先等身份）。
+        assertFalse(NoteEmbedIdentity.canReuse(null, WebIdentity(settled = false, fingerprint = null)))
+        // 服务端出错没签发设备 Cookie、两边都没有：和以前一样接着用（重新加载也同步不进身份）。
+        assertTrue(NoteEmbedIdentity.canReuse(null, WebIdentity(settled = true, fingerprint = null)))
+    }
+
+    @Test
+    fun `separate preview leaves the shared cookie store alone only for an already loaded confirmed identity`() {
+        val current = WebIdentity(settled = true, fingerprint = "a")
+        assertTrue(NoteEmbedIdentity.canShareWithPreview(true, "a", current))
+        assertFalse(NoteEmbedIdentity.canShareWithPreview(false, "a", current))
+        assertFalse(NoteEmbedIdentity.canShareWithPreview(true, "b", current))
+        assertFalse(NoteEmbedIdentity.canShareWithPreview(true, "a", current.copy(settled = false)))
+        assertFalse(NoteEmbedIdentity.canShareWithPreview(true, null, current.copy(fingerprint = null)))
+    }
+
+    @Test
+    fun `cold loads wait for the identity and the warm-up needs a settled device cookie`() {
+        assertTrue(NoteEmbedIdentity.mustWaitBeforeLoad(WebIdentity(settled = false, fingerprint = null)))
+        assertTrue(NoteEmbedIdentity.mustWaitBeforeLoad(WebIdentity(settled = false, fingerprint = "old")))
+        assertFalse(NoteEmbedIdentity.mustWaitBeforeLoad(WebIdentity(settled = true, fingerprint = "a")))
+        assertTrue(NoteEmbedIdentity.canPrewarm(WebIdentity(settled = true, fingerprint = "a")))
+        assertFalse(NoteEmbedIdentity.canPrewarm(WebIdentity(settled = true, fingerprint = null)))
+        assertFalse(NoteEmbedIdentity.canPrewarm(WebIdentity(settled = false, fingerprint = "old")))
+    }
 }

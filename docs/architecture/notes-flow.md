@@ -288,6 +288,8 @@ AI 的修改默认仍然只是“编辑案”：面板里显示同样的提案�
 
 `NoteSaveQueue` 在停止输入一秒后保存。同一页面最多一个保存请求进行中，输入期间的新版本等前一个完成后再提交。只有最后一次修改获得服务端确认后才显示 Saved。
 
+**编辑期渲染隔离。** `useNotePages` 不再在每次编辑或保存状态迁移时用计数器触发整个 `/app` 或 `/note-embed` 重画，而是把活动队列收窄为 `NoteQueueHandle`（仅暴露 `pageId`、`kind`、`edit`、`flush`、`readCurrent`、`subscribe`，类型上禁止渲染期直接读可变字段）。`NoteSaveQueue` 在 `changed` 回调完成摘要更新、本地草稿写入与 `backupError` 清理后再通知订阅者，并提供字段级不变的冻结快照 `NoteQueueSnapshot`。各绘制实时队列状态的最小子组件（顶栏状态徽章 / 标题 / 图标、分屏标题、编辑页头 / 正文编辑器 / 浮动目录 / 失败与冲突横幅 / 放映桥接 / 画布编辑器与占位、页面 AI 助手以及 `/note-embed` 的原生消息桥接子组件 `NoteEmbedNativeSync`）通过 `src/lib/use-note-queue.ts` 的 `useNoteQueueSelector` / `useNoteQueueSnapshot` 各自按需订阅。订阅者收到通知后用普通 `setState` 重画（与原先的刷新计数器同一时刻、同一优先级）；不用 `useSyncExternalStore`，因为它以同步优先级重画并把其他待处理更新一起提前，会改变 `/note-embed` 里 `flushed` 与 `saveState` 的发送顺序。页面一览的写入经 `writePageList` 记账，只有所有写入都已提交且该行没有变化时才跳过无操作的一览写入；`backupError` 未变时也跳过。事件处理器通过 `readCurrent()` 现读最新快照。
+
 失败草稿在内存中保留，并以 `notefable:page-draft:v1:<pageId>` 临时缓存到 localStorage。保存成功后移除缓存，切换到聊天或隐藏标签页时尝试立即保存，仍有未保存内容时关闭页面会触发浏览器提示。localStorage 不可用或容量不足时显示备份不可用提示，正文仍留在当前标签页。
 
 重新打开页面先从服务端验证归属，再检查本机草稿：基准版本一致时恢复并继续保存，版本不一致时保留草稿并显示冲突。冲突停止自动提交，可以保存为新页面或在确认丢弃草稿后载入最新版本。副本创建成功才释放原页面的冲突草稿。把页面移入 Trash 有确认对话框；存在未解决草稿时先处理草稿再移入（见上文“Trash”）。
@@ -362,6 +364,7 @@ Cookie 只是设备身份隔离。清除 Cookie 或换浏览器、设备、域�
 - `aiGenerate(request)`：工作区统一 AI 生成面板（对象或 JSON 字符串）。`{action:"open", kind?, prompt?, autoSubmit?, groupId?, parentId?, model?, reasoning?}`（`kind` 为 `note` / `whiteboard` / `slides`，`prompt` 最长 2,000 字符，ID 校验同 `slidesWizard`）；`{action:"back"}` 关最上面一层（选笔记面板，其次统一面板，草稿与后台任务保留）。`openPage` / `close` 同样只隐藏面板而不中断后台任务。
 - `openPage(request)`：原生端复用同一个常驻 `/note-embed` WebView 时，传入 `{ id, reveal?, model?, reasoning? }`（或 JSON / ID 字符串）就地切换到另一篇页面或重新打开缓存里的页面；不向历史栈压记录（`replaceState`，不污染原生返回手势），立即命中 `useNotePages` 内嵌模式最多 8 篇的 LRU 缓存并后台对账（未命中时仅拉取单页数据，不重载 HTML / JS 包）；返回 `true` 表示网页已接管，旧版服务端无此方法时返回 `false` 由原生自动回退到整页加载。
 - `prefetch(request)`：原生端在工作区首页显示着时，把接下来最可能打开的页面交给停着的 WebView 先读好：`{ pages: [{ id, kind? }] }`（或 JSON 字符串，取前 8 篇，形状不对的项跳过）。网页逐篇取 `/api/pages/:id` 放进先读缓存（`useNotePages` 的 `prefetchPages`；30 秒内取过的不重取），给了 `kind` 就同时读那种编辑器的 JS；之后 `openPage` 打开这些页面立即显示，再在后台和服务端最新版对账。返回 `true` 表示已接受；旧版网页没有这个函数（原生端据此判断是否支持）。
+- `proposalPreview(request)`：原生端把停着的常驻 WebView 借给画布提案预览（#310）：`{action:"open", id}`（或 JSON 字符串，`id` 校验同 `reveal`）。只有空白的停靠画面（没有打开的页面，向导、统一 AI 生成、PowerPoint 导入都没开着）才接受，在上面显示和 `?proposal=<id>` 一样的 `ProposalEmbedPreview` 并返回 `true`；否则返回 `false`，原生端改用独立的 WebView 加载 `/note-embed?proposal=<id>`。`close()`、`openPage` 会收起预览。旧版网页没有这个函数（原生端据此回退）。
 - `close()`：原生端返回页面列表或切到聊天、暂留常驻 WebView 热缓存时调用，卸载当前 `NotesWorkspace` 编辑器 DOM（释放 BlockNote / 白板 / 幻灯片实例与定时器），只保留轻量的网页壳与最多 8 篇的 LRU 队列缓存；未保存或保存中的队列绝不被 LRU 驱逐。
 - `pageTrashed(ids)`：原生端在列表、菜单或聊天提案撤销里把页面移入回收站时传入页面 ID 数组（即使当前未打开编辑器），从常驻 WebView 缓存中同步清除这些页面与草稿。
 - `refreshBacklinks()`：原生端在笔记上面改过别的页面或会话（改名、换图标、删除、从回收站复原）后调用，打开着的笔记重读反向链接。旧版网页没有这个函数时什么都不做。

@@ -171,3 +171,27 @@ struct NoteEditorPoolPolicy: Equatable, Sendable {
         return (!inBackground && canPrewarm(at: nowMs)) ? .destroyAndRewarm : .destroyWithoutRewarm
     }
 }
+
+/// 常驻 `/note-embed` WKWebView 和 App 身份的对应（#310，同 Android 的 NoteEmbedIdentity）。
+///
+/// WKWebView 的 Cookie 只在整页加载前从 App 的 Cookie 存储同步一次（NoteEditorController 的 cookie 链），之后各存各的。
+/// 加载时同步进去的身份指纹记下来，每次接着用（就地切页、开向导 / 导入 / AI 生成、先读页面、就地显示提案预览）之前和现在的比：
+/// 不一样就作废这次加载：同一个 WKWebView 换上现在的 Cookie 整页重新加载（Android 是换一个新的 WebView），网页不会带着旧身份的 Cookie 接着用。
+/// 闸门已确定时马上重新加载，旧网页只在换 Cookie 的这一小段里还在；登录 / 退出 / 删号另外会销毁 WKWebView。
+enum NoteEmbedIdentity {
+    /// 加载时同步进去的身份 [loaded] 和现在 [now] 一致才能接着用。闸门还没确定时（网络不稳、第一个请求没成功）指纹没变也接着用：
+    /// 重新加载同步进去的也是这同一组 Cookie，只会每次切页都多等 10 秒；登录 / 退出 / 删号另外会销毁 WKWebView。
+    /// 两边都没有设备 Cookie 时只在闸门确定后接着用（还没确定就重新加载、先等身份）。
+    static func canReuse(loaded: String?, now: WebIdentity) -> Bool {
+        loaded == now.fingerprint && (now.settled || loaded != nil)
+    }
+
+    /// 冷加载前要不要先等身份确定（最多 [identityWait]）：闸门未确定时同步过去的是没有身份或旧身份的 Cookie。
+    static func mustWaitBeforeLoad(_ now: WebIdentity) -> Bool { !now.settled }
+
+    /// 预热只在闸门已确定、而且有设备 Cookie 时做（否则 WebView 会被发一个别的匿名身份）。
+    static func canPrewarm(_ now: WebIdentity) -> Bool { now.settled && now.fingerprint != nil }
+
+    static let identityWait: Duration = .seconds(10)
+    static let identityPoll: Duration = .milliseconds(50)
+}

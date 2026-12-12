@@ -20,7 +20,7 @@ const COVER_KEYS = Object.keys(NOTE_COVERS) as NoteCover[];
 export { coverImageUrl };
 
 export function NotePageHeader({ content, editable, titleRef, onPatch, onTitleKeyDown }: {
-  content: NoteContent;
+  content: Pick<NoteContent, "title" | "icon" | "cover" | "coverPosition">;
   editable: boolean;
   titleRef: Ref<HTMLTextAreaElement>;
   // 連続操作でも古い内容で上書きしないよう、変更分だけを渡す。

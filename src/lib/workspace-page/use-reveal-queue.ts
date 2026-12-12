@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { WorkspaceView } from "@/components/workspace-nav";
-import { pageKindOf } from "@/lib/page-kinds";
 import { cancelCanvasReveal, revealChatMessage, revealNoteBlock } from "@/lib/search-reveal";
 import { cancelWhiteboardReveal, requestWhiteboardReveal } from "@/lib/whiteboard/reveal";
-import type { NotePageSummary } from "@/types/notes";
+import type { NoteQueueHandle } from "@/lib/note-save-queue";
 
 // 検索結果などから開いたあと、その場所まで動かすための予約。開き終わる前に別の操作をされたら捨てる。
 const REVEAL_TTL_MS = 10000;
@@ -26,7 +25,7 @@ export function useRevealQueue({
   notesList: boolean;
   notes: {
     loading: boolean;
-    active: { page: Pick<NotePageSummary, "kind"> } | undefined;
+    active: Pick<NoteQueueHandle, "kind"> | undefined;
     activeId: string | null;
   };
   chatScrollRef: RefObject<HTMLDivElement | null>;
@@ -68,7 +67,7 @@ export function useRevealQueue({
     revealAbortRef.current = controller;
     if (request.kind === "note") {
       // ホワイトボードは一致した要素まで動かす（エディターは動的に読み込むので、用意できた時に受け取る）。
-      if (pageKindOf(notes.active?.page) === "whiteboard") requestWhiteboardReveal(request.noteId, request.blockId);
+      if (notes.active?.kind === "whiteboard") requestWhiteboardReveal(request.noteId, request.blockId);
       else void revealNoteBlock(request.blockId, { signal: controller.signal });
       return;
     }

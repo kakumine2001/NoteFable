@@ -1,4 +1,5 @@
 import { noteContentOf } from "@/lib/note-document";
+import { pageKindOf, type PageKind } from "@/lib/page-kinds";
 import type { NoteContent, NotePage, NoteSaveStatus } from "@/types/notes";
 import { msg } from "@/lib/i18n/translate";
 
@@ -8,7 +9,40 @@ export class NoteSaveError extends Error {
 
 export type NoteDraft = NoteContent & { version: number };
 
-export class NoteSaveQueue {
+// 保存キューのその時点の不変スナップショット。
+// 描画コードは NoteQueueHandle の生フィールドを読めず、必ず useNoteQueueSnapshot / useNoteQueueSelector で購読する。
+export type NoteQueueSnapshot = Readonly<{
+  page: NotePage;
+  content: NoteContent;
+  version: number;
+  status: NoteSaveStatus;
+  error: string;
+  latest: NotePage | undefined;
+  gone: boolean;
+  generation: number;
+  dirty: boolean;
+}>;
+
+// 画面側へ渡す保存キューの狭いハンドル。
+// 変化する状態を生プロパティとして公開しないことで、購読し忘れによる古い値の描画を型で防ぐ。
+export interface NoteQueueHandle {
+  // キューの寿命中ずっと変わらないページ ID と種類。
+  readonly pageId: string;
+  readonly kind: PageKind;
+  edit(content: NoteContent): void;
+  flush(): Promise<boolean>;
+  // イベントハンドラ（クリック・送信・履歴復元・ネイティブ橋渡し等）でその瞬間の値を読むための同期読み取り。
+  // 描画本体（render）や effect の依存配列では使わず、必ず useNoteQueueSnapshot / useNoteQueueSelector を使う。
+  readCurrent(): NoteQueueSnapshot;
+  // 変化の通知を受ける購読。通常は useNoteQueueSnapshot / useNoteQueueSelector 経由で使う。
+  subscribe(listener: () => void): () => void;
+}
+
+const SNAPSHOT_KEYS = ["page", "content", "version", "status", "error", "latest", "gone", "generation", "dirty"] as const satisfies readonly (keyof NoteQueueSnapshot)[];
+
+export class NoteSaveQueue implements NoteQueueHandle {
+  readonly pageId: string;
+  readonly kind: PageKind;
   content: NoteContent;
   version: number;
   status: NoteSaveStatus = "saved";
@@ -25,6 +59,8 @@ export class NoteSaveQueue {
   private flight?: Promise<boolean>;
   // 別の操作でページがゴミ箱に入った（AI の提案を元に戻した）。残っている保存は送らない（404 になり、一覧に戻してしまう）。
   private disposed = false;
+  private listeners = new Set<() => void>();
+  private snapshot?: NoteQueueSnapshot;
 
   constructor(
     public page: NotePage,
@@ -32,6 +68,8 @@ export class NoteSaveQueue {
     private changed: () => void,
     draft?: NoteDraft,
   ) {
+    this.pageId = page.id;
+    this.kind = pageKindOf(page);
     this.content = noteContentOf(page);
     this.version = page.version;
     if (draft) {
@@ -48,6 +86,31 @@ export class NoteSaveQueue {
   get dirty() { return this.revision !== this.savedRevision; }
   get draft(): NoteDraft { return { ...this.content, version: this.version }; }
 
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  // 生フィールドがどれも前のスナップショットと同じ（Object.is）なら、前と同じ参照を返す。
+  getSnapshot(): NoteQueueSnapshot {
+    const prev = this.snapshot;
+    if (prev && SNAPSHOT_KEYS.every((key) => Object.is(prev[key], this[key]))) return prev;
+    return (this.snapshot = Object.freeze(Object.fromEntries(SNAPSHOT_KEYS.map((key) => [key, this[key]]))) as NoteQueueSnapshot);
+  }
+
+  readCurrent() { return this.getSnapshot(); }
+
+  // キュー外からの状態変更（裏の再照合による衝突・404・メタデータ同期）を購読者へ知らせる。
+  notify() {
+    for (const listener of [...this.listeners]) if (this.listeners.has(listener)) listener();
+  }
+
+  // 一覧の更新・下書きの退避・退避エラーの反映（changed）を先に済ませてから購読者へ通知する。
+  private emitChanged() {
+    this.changed();
+    this.notify();
+  }
+
   dispose() {
     this.disposed = true;
     clearTimeout(this.timer);
@@ -58,7 +121,7 @@ export class NoteSaveQueue {
     this.content = content;
     this.revision++;
     if (this.status !== "conflict") { this.status = "pending"; this.error = ""; this.schedule(); }
-    this.changed();
+    this.emitChanged();
   }
 
   schedule() {
@@ -84,7 +147,7 @@ export class NoteSaveQueue {
       const content = this.content;
       this.status = "saving";
       this.error = "";
-      this.changed();
+      this.emitChanged();
       try {
         const page = await this.save(content, this.version);
         // 送っている間にページがゴミ箱へ移った（捨てられた）。結果で一覧や下書きを書き直さない。
@@ -100,13 +163,13 @@ export class NoteSaveQueue {
         this.latest = error instanceof NoteSaveError ? error.latest : undefined;
         this.gone = error instanceof NoteSaveError && error.status === 404;
         this.error = error instanceof Error ? error.message : msg("Failed to save. Your draft has been kept.");
-        this.changed();
+        this.emitChanged();
         return false;
       }
     }
     if (this.disposed) return true;
     this.status = "saved";
-    this.changed();
+    this.emitChanged();
     return true;
   }
 
@@ -120,6 +183,6 @@ export class NoteSaveQueue {
     this.status = "saved";
     this.error = "";
     this.latest = undefined;
-    this.changed();
+    this.emitChanged();
   }
 }

@@ -1,4 +1,5 @@
 import Observation
+import os
 import SwiftUI
 import UIKit
 import WebKit
@@ -18,8 +19,18 @@ import WebKit
 // - 外观：把 App 现在显示的外观（light / dark，已经按“跟随系统”算好）经地址的 theme=、`NoteFableNative.theme()` 交给网页，
 //   开着的时候变了再用 `notefableEmbed.theme(value)` 推一次。WebView 自己不画底（透明），深色下不会先白一下。
 
+/// 调试版的计时日志（Console.app 或 `log stream --predicate 'category == "NoteEmbedWarmup"'`，同 Android 的 logcat 标签）：
+/// 用日志自带的时间戳量启动到编辑器预热好、打开面板和提案预览要多久（#310）。发布版不记。
+@inline(__always)
+func noteEmbedWarmupLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+    let text = message()
+    Logger(subsystem: Bundle.main.bundleIdentifier ?? "NoteFable", category: "NoteEmbedWarmup").debug("\(text, privacy: .public)")
+    #endif
+}
+
 /// 整个笔记工作区共用的常驻 WKWebView 池（Android 的 `NoteEmbedHost`）：
-/// 列表读到后提前建好（预热），离开笔记时卸载编辑器 DOM 并保留轻量缓存，退到后台保留约 5 分钟宽限期，
+/// 存着服务端确认过的身份时启动就、否则列表读到后提前建好（预热），离开笔记时卸载编辑器 DOM 并保留轻量缓存，退到后台保留约 5 分钟宽限期，
 /// 按身份变化 / 宽限期到期 / 内存警告释放，前台停靠 30 分钟换新。
 @MainActor
 @Observable
@@ -119,13 +130,15 @@ final class NoteEditorPool {
     }
 
     /// 预热：还没有 WKWebView 时提前建一个，在后台加载空白的 `/note-embed?warm=1`（网页壳、JS 和笔记编辑器先到位），
-    /// 之后第一次打开页面直接走 `openPage`，不用从头加载。App 还没有身份 Cookie 时不做（WebView 会被发一个别的匿名身份）。
+    /// 之后第一次打开页面直接走 `openPage`，不用从头加载。
+    /// 身份还没确定、或还没有设备 Cookie 时不做（WebView 会被发一个别的匿名身份，[NoteEmbedIdentity.canPrewarm]）。
     func prewarm(app: AppEnvironment, router: AppRouter, appIcon: String?, language: String, theme: String) {
         guard controller == nil else { return }
         let now = nowMs()
         guard policy.canPrewarm(at: now) else { return }
-        guard let base = URL(string: app.config.baseURL), !app.cookies(for: base).isEmpty else { return }
+        guard URL(string: app.config.baseURL) != nil, NoteEmbedIdentity.canPrewarm(app.api.identityGate.webIdentity()) else { return }
         bind(app: app)
+        noteEmbedWarmupLog("prewarm start")
         policy.onParked(nowMs: now)
         makeController(app: app, router: router).prewarm(appIcon: appIcon, language: language, theme: theme)
         scheduleParkedCleanup()
@@ -318,11 +331,13 @@ final class NoteEditorPool {
     }
 
     /// 用 `NoteEmbedScripts.slidesWizardOpen` 打开向导：冷启动时 `.task` 可能先于 `makeUIView` 执行，
-    /// 在池上一起等 `controller` 与 `webView` 就绪（每 250ms 轮询，最多 20 秒），避免 `controller == nil` 时提前退出一直停在加载中。
+    /// 在池上一起等 `controller` 与 `webView` 就绪（每 50ms 轮询，预热的网页壳一挂好就接上，最多 20 秒），避免 `controller == nil` 时提前退出一直停在加载中。
     func openSlidesWizard(script: String) async -> Bool {
-        let deadline = ContinuousClock.now + NoteEditorController.wizardOpenTimeout
+        let started = ContinuousClock.now
+        let deadline = started + NoteEditorController.wizardOpenTimeout
         while !Task.isCancelled && ContinuousClock.now < deadline {
             if let controller, let answer = await controller.tryOpenSlidesWizard(script: script) {
+                noteEmbedWarmupLog("openSlidesWizard opened=\(answer) after \((ContinuousClock.now - started))")
                 return answer
             }
             do {
@@ -336,9 +351,11 @@ final class NoteEditorPool {
 
     /// 用 `NoteEmbedScripts.pptxImportOpen` 打开 PowerPoint 导入窗口（同 `openSlidesWizard`）。
     func openPptxImport(script: String) async -> Bool {
-        let deadline = ContinuousClock.now + NoteEditorController.wizardOpenTimeout
+        let started = ContinuousClock.now
+        let deadline = started + NoteEditorController.wizardOpenTimeout
         while !Task.isCancelled && ContinuousClock.now < deadline {
             if let controller, let answer = await controller.tryOpenPptxImport(script: script) {
+                noteEmbedWarmupLog("openPptxImport opened=\(answer) after \((ContinuousClock.now - started))")
                 return answer
             }
             do {
@@ -352,9 +369,36 @@ final class NoteEditorPool {
 
     /// 用 `NoteEmbedScripts.aiGenerateOpen` 打开工作区统一 AI 生成面板。
     func openAiGenerate(script: String) async -> Bool {
-        let deadline = ContinuousClock.now + NoteEditorController.wizardOpenTimeout
+        let started = ContinuousClock.now
+        let deadline = started + NoteEditorController.wizardOpenTimeout
         while !Task.isCancelled && ContinuousClock.now < deadline {
             if let controller, let answer = await controller.tryOpenAiGenerate(script: script) {
+                noteEmbedWarmupLog("openAiGenerate opened=\(answer) after \((ContinuousClock.now - started))")
+                return answer
+            }
+            do {
+                try await Task.sleep(for: NoteEditorController.wizardPollInterval)
+            } catch {
+                return false
+            }
+        }
+        return false
+    }
+
+    /// 画布提案的改前・改后预览能不能就地借用常驻 WKWebView（#310，[NoteEditorController.canBorrowForProposalPreview]）。
+    func canBorrowForProposalPreview() -> Bool {
+        controller?.canBorrowForProposalPreview() == true
+    }
+
+    /// 让借来的常驻 WKWebView 就地显示提案 [id]：预热的网页壳还在加载时每 50ms 再问一次（最多 20 秒）。
+    /// 显示了返回 true；旧服务端、网页不肯、加载失败、WebView 换掉或超时返回 false（预览改用独立的 WebView）。
+    func openProposalPreview(id: String) async -> Bool {
+        let started = ContinuousClock.now
+        let deadline = started + NoteEditorController.wizardOpenTimeout
+        while !Task.isCancelled && ContinuousClock.now < deadline {
+            guard let controller else { return false }
+            if let answer = await controller.tryOpenProposalPreview(id: id) {
+                noteEmbedWarmupLog("proposalPreview in place shown=\(answer) after \((ContinuousClock.now - started))")
                 return answer
             }
             do {
@@ -507,8 +551,13 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     static let aiGenerateEditorId = "__ai_generate__"
     /// 全屏 PowerPoint 导入借用常驻 WebView 时的占位编辑器标识（没有打开任何页面）。
     static let pptxImportEditorId = "__pptx_import__"
+    /// 画布提案预览弹层就地借用常驻 WebView 时的占位编辑器标识（#310）：网页的消息都不收。
+    static let proposalPreviewEditorId = "__proposal_preview__"
+    /// 挂着常驻 WebView 的全屏画面（不是哪个页面的编辑器）。
+    static let screenEditorIds: Set<String> = [slidesWizardEditorId, aiGenerateEditorId, pptxImportEditorId, proposalPreviewEditorId]
     static let wizardOpenTimeout: Duration = .seconds(20)
-    static let wizardPollInterval: Duration = .milliseconds(250)
+    /// 问网页面板 / 预览出来没有的间隔：预热的网页壳一挂好就接上（以前是 250ms）。
+    static let wizardPollInterval: Duration = .milliseconds(50)
 
     /// 所有编辑器共用 App 的默认（落盘的）数据存储：Cookie 每次加载前换成 App 的；网页的本地草稿（localStorage）
     /// 和 Android 的 WebView 一样跨 App 重启保留，离开笔记再回来、网页进程崩溃、App 被系统杀掉后重新打开都还能恢复。
@@ -541,6 +590,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     private var awaitingPageId: String?
     /// 是否已经为当前身份加载过 `/note-embed`（加载过后切页优先走 `openPage`）。
     private(set) var isLoaded = false
+    /// 这次加载前同步进 WebView 的身份指纹：接着用之前和 App 现在的比（[identityCurrent]）。
+    private var loadedIdentity: String?
     /// 网页里的 AI 幻灯片向导现在是否可见。
     private(set) var slidesWizardVisible = false
     /// 关掉向导时还有 AI 生成在后台跑。
@@ -559,6 +610,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
     var isWizardActive: Bool { activeEditor == Self.slidesWizardEditorId }
     var isAiGenerateActive: Bool { activeEditor == Self.aiGenerateEditorId }
     var isPptxImportActive: Bool { activeEditor == Self.pptxImportEditorId }
+    var isProposalPreviewActive: Bool { activeEditor == Self.proposalPreviewEditorId }
     var anyAiBusy: Bool { slidesWizardBusy || aiGenerateBusy }
 
     /// 每开始一次加载（或销毁）加一：等 Cookie 期间又开始了新的加载时，旧的不再继续。
@@ -632,7 +684,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                 self.slidesWizardBusy = open ? false : busy
                 self.onWizardBusyChanged()
                 if open {
-                    let editorForOpen = (self.activeEditor == Self.slidesWizardEditorId || self.activeEditor == Self.aiGenerateEditorId || self.activeEditor == Self.pptxImportEditorId) ? nil : self.activeEditor
+                    let editorForOpen = self.activeEditor.flatMap { Self.screenEditorIds.contains($0) ? nil : $0 }
                     self.app.notes.onSlidesWizardOpened(editor: editorForOpen)
                 } else {
                     self.app.notes.onSlidesWizardClosed()
@@ -646,7 +698,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                 self.aiGenerateBusy = open ? false : busy
                 self.onWizardBusyChanged()
                 if open {
-                    let editorForOpen = (self.activeEditor == Self.aiGenerateEditorId || self.activeEditor == Self.slidesWizardEditorId || self.activeEditor == Self.pptxImportEditorId) ? nil : self.activeEditor
+                    let editorForOpen = self.activeEditor.flatMap { Self.screenEditorIds.contains($0) ? nil : $0 }
                     self.app.notes.onAiGenerateOpened(editor: editorForOpen)
                 } else {
                     self.app.notes.onAiGenerateClosed()
@@ -658,7 +710,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                 self.hasEverResponded = true
                 self.pptxImportVisible = open
                 if open {
-                    let editorForOpen = (self.activeEditor == Self.pptxImportEditorId || self.activeEditor == Self.slidesWizardEditorId || self.activeEditor == Self.aiGenerateEditorId) ? nil : self.activeEditor
+                    let editorForOpen = self.activeEditor.flatMap { Self.screenEditorIds.contains($0) ? nil : $0 }
                     self.app.notes.onPptxImportOpened(editor: editorForOpen)
                 } else {
                     self.app.notes.onPptxImportClosed()
@@ -713,6 +765,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
                 }
                 return
             }
+            // 提案预览只读：网页的页面消息都不交给编辑页。
+            if editor == Self.proposalPreviewEditorId { return }
             if let expected = self.awaitingPageId {
                 switch message {
                 case .ready(let id, _, _, _, _):
@@ -817,6 +871,115 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         return webView
     }
 
+    /// 画布提案预览弹层借用停着的常驻 WKWebView（#310）：标成预览在用（网页的消息都不收），推现在的外观和语言。
+    /// 不加载也不切页：显示由 [tryOpenProposalPreview] 让网页在空白的停靠画面上叠一层预览，离开时 `park()` 收起。
+    func attachProposalPreviewView(language: String, theme: String) -> WKWebView {
+        let webView = ensureWebView()
+        wantsInputAccessoryHidden = false
+        NoteEditorInputAccessory.setHidden(false, in: webView)
+        webView.removeFromSuperview()
+        openTask?.cancel()
+        openTask = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        showEpoch += 1
+        dismissOpenDialog()
+        crashedEditor = nil
+        activeEditor = Self.proposalPreviewEditorId
+        currentPageId = nil
+        awaitingPageId = nil
+        if app.editorBridge === bridge { app.registerEditor(nil) }
+        syncProposalPreview(language: language, theme: theme)
+        return webView
+    }
+
+    /// 预览开着时外观或语言变了：推给网页。
+    func syncProposalPreview(language: String, theme: String) {
+        guard isProposalPreviewActive else { return }
+        if theme != pushedTheme {
+            pushedTheme = theme
+            bridge.pushTheme(theme)
+        }
+        if language != pushedLanguage {
+            pushedLanguage = language
+            bridge.pushLanguage(language)
+        }
+    }
+
+    /// 能不能借这个 WKWebView 显示提案预览：停着（没有编辑页、向导、导入、AI 生成挂着或显示着）、加载好没出错、没有后台 AI 生成、
+    /// 加载时的身份和现在一致。借用绝不重新加载或切走它，编辑中的页面、网页缓存和后台任务都不受影响。
+    func canBorrowForProposalPreview() -> Bool {
+        webView != nil && isParked && isLoaded && !loadFailed && !anyAiBusy
+            && !slidesWizardVisible && !aiGenerateVisible && !pptxImportVisible && identityCurrent()
+    }
+
+    /// 问一次网页能不能就地显示提案 [id]：网页还没挂好返回 nil（外层再问），显示了 true，旧服务端 / 网页不肯 / 不在预览状态 false。
+    func tryOpenProposalPreview(id: String) async -> Bool? {
+        // 借之前 WebView 被换掉了（新建的还没加载，等不出来）或加载失败：改用独立的 WebView。
+        guard let webView, isProposalPreviewActive, isLoaded, !loadFailed, identityCurrent(), let script = NoteEmbedScripts.proposalPreviewOpen(id: id) else { return false }
+        // 脚本总是返回字符串：出错就是网页进程没了（后台被 Jetsam 静默回收）或脚本异常，再问也没用，改用独立的 WebView。
+        let (raw, failed): (String?, Bool) = await withCheckedContinuation { (done: CheckedContinuation<(String?, Bool), Never>) in
+            webView.evaluateJavaScript(script) { result, error in
+                done.resume(returning: (result as? String, error != nil))
+            }
+        }
+        guard !failed, self.webView === webView, isProposalPreviewActive else { return false }
+        guard let answer = NoteEmbedScripts.proposalPreviewAnswer(raw) else { return nil }
+        if answer { hasEverResponded = true }
+        return answer
+    }
+
+    // MARK: - 身份（#310）
+
+    private func webIdentity() -> WebIdentity {
+        app.api.identityGate.webIdentity()
+    }
+
+    /// 这个 WKWebView 加载时同步进去的身份和 App 现在的一致，可以接着用（[NoteEmbedIdentity.canReuse]）。
+    /// 截图（ScreenshotHooks）用的是替身页和自己的 Cookie，不比。
+    func identityCurrent() -> Bool {
+        if ScreenshotHooks.isActive { return true }
+        return NoteEmbedIdentity.canReuse(loaded: loadedIdentity, now: webIdentity())
+    }
+
+    /// 加载时同步进去的身份和 App 现在的不一样：这次加载不再接着用（之后走整页加载、带上现在的 Cookie），旧网页里的状态都作废。
+    private func forgetLoadIfIdentityChanged() {
+        guard isLoaded, webView != nil, !identityCurrent() else { return }
+        noteEmbedWarmupLog("identity changed -> full reload")
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        isLoaded = false
+        loadedIdentity = nil
+        hasEverResponded = false
+        slidesWizardVisible = false
+        slidesWizardBusy = false
+        aiGenerateVisible = false
+        aiGenerateBusy = false
+        pptxImportVisible = false
+        openedPageIds = []
+    }
+
+    /// 冷加载前：身份还没确定（新装还没收到第一个响应、登录 / 退出刚发生）时先等它确定（最多 10 秒，之后照旧加载），
+    /// 否则 WKWebView 带着没有身份或旧身份的 Cookie 加载，网页的请求会被服务端发一个别的身份。等的期间被新的加载取代就不再继续。
+    private func whenIdentitySettled(run current: Int, _ body: @escaping @MainActor () -> Void) {
+        guard !ScreenshotHooks.isActive, NoteEmbedIdentity.mustWaitBeforeLoad(webIdentity()) else {
+            body()
+            return
+        }
+        Task { @MainActor [weak self] in
+            let started = ContinuousClock.now
+            let deadline = started + NoteEmbedIdentity.identityWait
+            while ContinuousClock.now < deadline {
+                guard let self, self.loadRun == current else { return }
+                if !NoteEmbedIdentity.mustWaitBeforeLoad(self.webIdentity()) { break }
+                try? await Task.sleep(for: NoteEmbedIdentity.identityPoll)
+            }
+            guard let self, self.loadRun == current else { return }
+            noteEmbedWarmupLog("cold load waited \((ContinuousClock.now - started)) for identity")
+            body()
+        }
+    }
+
     private func ensureWebView() -> WKWebView {
         if let existing = webView { return existing }
         let configuration = WKWebViewConfiguration()
@@ -875,6 +1038,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         openTask = nil
         showEpoch += 1
         dismissOpenDialog()
+        forgetLoadIfIdentityChanged()
 
         crashedEditor = nil
         activeEditor = Self.slidesWizardEditorId
@@ -935,6 +1099,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         openTask = nil
         showEpoch += 1
         dismissOpenDialog()
+        forgetLoadIfIdentityChanged()
 
         crashedEditor = nil
         activeEditor = Self.aiGenerateEditorId
@@ -993,6 +1158,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         openTask = nil
         showEpoch += 1
         dismissOpenDialog()
+        forgetLoadIfIdentityChanged()
 
         crashedEditor = nil
         activeEditor = Self.pptxImportEditorId
@@ -1059,6 +1225,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         showEpoch += 1
         let epoch = showEpoch
         dismissOpenDialog()
+        forgetLoadIfIdentityChanged()
 
         // 崩溃后重载的那一次不再跳到检索命中的位置；只用一次，之后再从检索结果打开同一篇照常跳过去。
         let crashed = crashedEditor == open.editor
@@ -1148,6 +1315,7 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         showEpoch += 1
         loadRun += 1
         isLoaded = false
+        loadedIdentity = nil
         slidesWizardVisible = false
         slidesWizardBusy = false
         aiGenerateVisible = false
@@ -1219,14 +1387,15 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             await previous?.value
             guard let self, self.loadRun == current, self.activeEditor == nil, self.webView != nil else { return }
             let identity = self.app.identityGeneration
-            let identityCookies = URL(string: self.app.config.baseURL).map { self.app.cookies(for: $0) } ?? []
-            // 没有身份 Cookie 就不预热：留着没加载的 WebView，第一次打开页面时照常带 Cookie 整页加载。
-            guard !identityCookies.isEmpty else { return }
+            // 身份还没确定或没有设备 Cookie 就不预热：留着没加载的 WebView，第一次打开页面时照常带 Cookie 整页加载。
+            let synced = self.webIdentity()
+            guard NoteEmbedIdentity.canPrewarm(synced) else { return }
             await NoteEditorController.replaceCookies(self.webViewCookies())
             let cacheScope = await self.app.dataCache.webScope()
             guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == nil, let webView = self.webView else { return }
             self.installBootstrap(webView, cacheScope: cacheScope)
             self.isLoaded = true
+            self.loadedIdentity = synced.fingerprint
             self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
             webView.load(URLRequest(url: url))
         }
@@ -1242,6 +1411,8 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
             for _ in 0..<60 {
                 guard let self, !Task.isCancelled, let webView = self.webView, webView === target else { return }
                 if self.activeEditor == nil, self.isLoaded {
+                    // 加载时同步进去的身份和现在的不一样：不让网页带着旧身份的 Cookie 去读页面。
+                    guard self.identityCurrent() else { return }
                     let answer: String? = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
                         webView.evaluateJavaScript(script) { result, _ in
                             done.resume(returning: result as? String)
@@ -1280,18 +1451,23 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
         installBootstrap(webView)
 
-        let previous = Self.cookieChain
-        Self.cookieChain = Task { @MainActor [weak self] in
-            await previous?.value
-            guard let self, self.loadRun == current, self.activeEditor == Self.slidesWizardEditorId, self.webView != nil else { return }
-            let identity = self.app.identityGeneration
-            await NoteEditorController.replaceCookies(self.webViewCookies())
-            let cacheScope = await self.app.dataCache.webScope()
-            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.slidesWizardEditorId, let webView = self.webView else { return }
-            self.installBootstrap(webView, cacheScope: cacheScope)
-            self.isLoaded = true
-            self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
-            webView.load(URLRequest(url: url))
+        whenIdentitySettled(run: current) { [weak self] in
+            guard let self else { return }
+            let previous = Self.cookieChain
+            Self.cookieChain = Task { @MainActor [weak self] in
+                await previous?.value
+                guard let self, self.loadRun == current, self.activeEditor == Self.slidesWizardEditorId, self.webView != nil else { return }
+                let identity = self.app.identityGeneration
+                let synced = self.webIdentity().fingerprint
+                await NoteEditorController.replaceCookies(self.webViewCookies())
+                let cacheScope = await self.app.dataCache.webScope()
+                guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.slidesWizardEditorId, let webView = self.webView else { return }
+                self.installBootstrap(webView, cacheScope: cacheScope)
+                self.isLoaded = true
+                self.loadedIdentity = synced
+                self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+                webView.load(URLRequest(url: url))
+            }
         }
     }
 
@@ -1302,18 +1478,23 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
         installBootstrap(webView)
 
-        let previous = Self.cookieChain
-        Self.cookieChain = Task { @MainActor [weak self] in
-            await previous?.value
-            guard let self, self.loadRun == current, self.activeEditor == Self.aiGenerateEditorId, self.webView != nil else { return }
-            let identity = self.app.identityGeneration
-            await NoteEditorController.replaceCookies(self.webViewCookies())
-            let cacheScope = await self.app.dataCache.webScope()
-            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.aiGenerateEditorId, let webView = self.webView else { return }
-            self.installBootstrap(webView, cacheScope: cacheScope)
-            self.isLoaded = true
-            self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
-            webView.load(URLRequest(url: url))
+        whenIdentitySettled(run: current) { [weak self] in
+            guard let self else { return }
+            let previous = Self.cookieChain
+            Self.cookieChain = Task { @MainActor [weak self] in
+                await previous?.value
+                guard let self, self.loadRun == current, self.activeEditor == Self.aiGenerateEditorId, self.webView != nil else { return }
+                let identity = self.app.identityGeneration
+                let synced = self.webIdentity().fingerprint
+                await NoteEditorController.replaceCookies(self.webViewCookies())
+                let cacheScope = await self.app.dataCache.webScope()
+                guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.aiGenerateEditorId, let webView = self.webView else { return }
+                self.installBootstrap(webView, cacheScope: cacheScope)
+                self.isLoaded = true
+                self.loadedIdentity = synced
+                self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+                webView.load(URLRequest(url: url))
+            }
         }
     }
 
@@ -1324,18 +1505,23 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
 
         installBootstrap(webView)
 
-        let previous = Self.cookieChain
-        Self.cookieChain = Task { @MainActor [weak self] in
-            await previous?.value
-            guard let self, self.loadRun == current, self.activeEditor == Self.pptxImportEditorId, self.webView != nil else { return }
-            let identity = self.app.identityGeneration
-            await NoteEditorController.replaceCookies(self.webViewCookies())
-            let cacheScope = await self.app.dataCache.webScope()
-            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.pptxImportEditorId, let webView = self.webView else { return }
-            self.installBootstrap(webView, cacheScope: cacheScope)
-            self.isLoaded = true
-            self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
-            webView.load(URLRequest(url: url))
+        whenIdentitySettled(run: current) { [weak self] in
+            guard let self else { return }
+            let previous = Self.cookieChain
+            Self.cookieChain = Task { @MainActor [weak self] in
+                await previous?.value
+                guard let self, self.loadRun == current, self.activeEditor == Self.pptxImportEditorId, self.webView != nil else { return }
+                let identity = self.app.identityGeneration
+                let synced = self.webIdentity().fingerprint
+                await NoteEditorController.replaceCookies(self.webViewCookies())
+                let cacheScope = await self.app.dataCache.webScope()
+                guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor == Self.pptxImportEditorId, let webView = self.webView else { return }
+                self.installBootstrap(webView, cacheScope: cacheScope)
+                self.isLoaded = true
+                self.loadedIdentity = synced
+                self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+                webView.load(URLRequest(url: url))
+            }
         }
     }
 
@@ -1370,29 +1556,34 @@ final class NoteEditorController: NSObject, NoteEditorBridge {
         #endif
 
         // 排在前面的换 Cookie 做完再轮到这次；轮到时这次已经被新的加载或离开页面取代就什么都不做。
-        // App 的 Cookie 在真正换的那一刻读，不用开始加载时的旧值（中间可能登录 / 退出了）。
-        let previous = Self.cookieChain
-        Self.cookieChain = Task { @MainActor [weak self] in
-            await previous?.value
-            guard let self, self.loadRun == current, self.activeEditor != nil, self.webView != nil else { return }
-            let identity = self.app.identityGeneration
-            await NoteEditorController.replaceCookies(self.webViewCookies())
-            let cacheScope = await self.app.dataCache.webScope()
-            // 换 Cookie 的途中换了身份或已离开笔记：不再带着旧 Cookie 去加载。
-            guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor != nil, let webView = self.webView else { return }
-            self.installBootstrap(webView, cacheScope: cacheScope)
-            self.isLoaded = true
-            if replaceHistory, let currentUrl = webView.url, self.isSameSite(currentUrl) {
-                // replace 换掉的是现在这一项，前面的历史项（上一篇）还在：记下来，返回不退到那里。
-                self.historyFloor = webView.backForwardList.backList.count
-                webView.evaluateJavaScript("window.location.replace(\(NoteEmbedScripts.quote(url.absoluteString)))") { [weak self, weak webView] _, error in
-                    guard error != nil, let self, self.loadRun == current, let webView else { return }
+        // App 的 Cookie 在真正换的那一刻读，不用开始加载时的旧值（中间可能登录 / 退出了）。身份还没确定时先等它确定。
+        whenIdentitySettled(run: current) { [weak self] in
+            guard let self else { return }
+            let previous = Self.cookieChain
+            Self.cookieChain = Task { @MainActor [weak self] in
+                await previous?.value
+                guard let self, self.loadRun == current, self.activeEditor != nil, self.webView != nil else { return }
+                let identity = self.app.identityGeneration
+                let synced = self.webIdentity().fingerprint
+                await NoteEditorController.replaceCookies(self.webViewCookies())
+                let cacheScope = await self.app.dataCache.webScope()
+                // 换 Cookie 的途中换了身份或已离开笔记：不再带着旧 Cookie 去加载。
+                guard self.loadRun == current, self.app.identityGeneration == identity, self.activeEditor != nil, let webView = self.webView else { return }
+                self.installBootstrap(webView, cacheScope: cacheScope)
+                self.isLoaded = true
+                self.loadedIdentity = synced
+                if replaceHistory, let currentUrl = webView.url, self.isSameSite(currentUrl) {
+                    // replace 换掉的是现在这一项，前面的历史项（上一篇）还在：记下来，返回不退到那里。
+                    self.historyFloor = webView.backForwardList.backList.count
+                    webView.evaluateJavaScript("window.location.replace(\(NoteEmbedScripts.quote(url.absoluteString)))") { [weak self, weak webView] _, error in
+                        guard error != nil, let self, self.loadRun == current, let webView else { return }
+                        self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
+                        webView.load(URLRequest(url: url))
+                    }
+                } else {
                     self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
                     webView.load(URLRequest(url: url))
                 }
-            } else {
-                self.historyFloor = webView.backForwardList.currentItem == nil ? 0 : webView.backForwardList.backList.count + 1
-                webView.load(URLRequest(url: url))
             }
         }
     }
@@ -1896,6 +2087,7 @@ extension NoteEditorController: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        noteEmbedWarmupLog("didFinish parked=\(isParked)")
         // 预热或导航途中可能刚切换过第三方 AI 同意状态，加载完成后重新同步 Cookie 与桥状态。
         syncAiConsent(app.aiConsent.granted)
     }
@@ -1980,6 +2172,19 @@ extension NoteEditorController: WKNavigationDelegate {
             bridge.attach(self)
             openedPageIds = []
             loadPptxImport()
+            onProcessRestarted()
+            return
+        }
+        if editor == Self.proposalPreviewEditorId {
+            // 借给提案预览时网页进程没了：不在这里重新加载，预览弹层看到 generation 变了改用独立的 WebView，离开时把它丢掉。
+            isLoaded = false
+            loadedIdentity = nil
+            showEpoch += 1
+            openTask?.cancel()
+            openTask = nil
+            bridge.release(self)
+            bridge.attach(self)
+            openedPageIds = []
             onProcessRestarted()
             return
         }
