@@ -43,7 +43,7 @@ class FakeElement extends FakeTarget {
   children: FakeElement[] = [];
   onload: Handler | null = null;
   onerror: Handler | null = null;
-  connected = false;
+  isConnected = false;
   private attrs: [string, string][] = [];
   constructor(readonly tagName: string, private readonly win: FakeTarget) {
     super();
@@ -87,21 +87,27 @@ class FakeElement extends FakeTarget {
     if (index < 0) throw new Error("ref is not a child");
     this.children.splice(index, 0, child);
     child.parentNode = this;
-    child.connected = this.connected;
+    child.isConnected = this.isConnected;
     return child;
   }
   removeChild(child: FakeElement) {
     this.children.splice(this.children.indexOf(child), 1);
     child.parentNode = null;
-    child.connected = false;
+    child.isConnected = false;
     return child;
   }
   remove() {
     this.parentNode?.removeChild(this);
   }
+  replaceWith(node: FakeElement) {
+    const parent = this.parentNode;
+    if (!parent) return;
+    parent.insertBefore(node, this);
+    parent.removeChild(this);
+  }
   dispatchEvent(event: FakeEvent) {
     event.target = this;
-    if (this.connected) {
+    if (this.isConnected) {
       this.win.invoke(event, true);
       if (event.stopped) return true;
     }
@@ -122,7 +128,7 @@ function resolve(value: string | null) {
 function createPage() {
   const win = new FakeTarget();
   const head = new FakeElement("HEAD", win);
-  head.connected = true;
+  head.isConnected = true;
   const document = { head, createElement: (tag: string) => new FakeElement(tag.toUpperCase(), win) };
   const navigator = { onLine: true };
   let now = 0;
@@ -435,5 +441,51 @@ describe("chunk retry script", () => {
     expect(a.events).toEqual(["load"]);
     expect(b.events).toEqual(["load"]);
     expect(page.head.children).toEqual(fresh);
+  });
+
+  it("also answers listeners that the runtime or React attached to a replacement found in the DOM during the retry", () => {
+    const page = createPage();
+    // 最初の HTML の <script async> が失敗した後、実行時が同じ URL を探して（querySelectorAll）見つけた要素に error の受け手を付ける。
+    const html = page.element("script", { src: CHUNK, async: "" });
+    page.head.appendChild(html);
+    fail(html);
+    page.advance(D1);
+    const [replacement] = page.withAttr("src", CHUNK);
+    const late: unknown[] = [];
+    replacement.addEventListener("error", (event) => late.push(event.target));
+    fail(replacement);
+    for (const delay of [D2, D3, D4]) {
+      page.advance(delay);
+      expect(late).toEqual([]);
+      fail(page.withAttr("src", CHUNK)[0]);
+    }
+    expect(late).toEqual([replacement]);
+    // React がやり直しの途中で見つけた <link> に付けた load の受け手にも、後の差し替えが読めたら 1 回だけ届く。
+    const sheet = page.runtimeStylesheet(CSS);
+    fail(sheet.el);
+    page.advance(D1);
+    const [linkReplacement] = page.withAttr("href", CSS);
+    const reactSeen: string[] = [];
+    linkReplacement.addEventListener("load", () => reactSeen.push("load"));
+    linkReplacement.addEventListener("error", () => reactSeen.push("error"));
+    fail(linkReplacement);
+    page.advance(D2);
+    const [loaded] = page.withAttr("href", CSS);
+    load(loaded);
+    page.advance(60_000);
+    expect(reactSeen).toEqual(["load"]);
+    expect(sheet.events).toEqual(["load"]);
+    expect(page.withAttr("href", CSS)).toEqual([loaded]);
+  });
+
+  it("gives up instead of putting back an element that was taken out of the page during the wait", () => {
+    const page = createPage();
+    const { el, events } = page.runtimeStylesheet(CSS);
+    fail(el);
+    el.remove();
+    page.advance(60_000);
+    expect(page.head.children).toEqual([]);
+    expect(events).toEqual(["error"]);
+    expect(page.pendingTimers()).toBe(0);
   });
 });
