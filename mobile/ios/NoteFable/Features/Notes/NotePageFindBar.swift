@@ -14,6 +14,8 @@ struct NotePageFindBar: View {
 
     @Environment(\.nfChromePath) private var chromePath
     @FocusState private var focused: Bool
+    /// 检索框量出来的宽（窄的时候计数和搜索图标让位，`FindFieldFit`）。
+    @State private var fieldWidth: CGFloat = 0
 
     init(find: NotePageFind, onQuery: @escaping (String) -> Void, onStep: @escaping (Bool) -> Void, onClose: @escaping () -> Void) {
         self.find = find
@@ -47,9 +49,12 @@ struct NotePageFindBar: View {
     private var field: some View {
         let path = chromePath
         let position = find.position
+        let fit = NFFindCount.fit(fieldWidth: fieldWidth, position: position)
         return HStack(spacing: 8) {
-            LucideIcon(Lucide.search, size: 17, color: path.secondaryInk)
-                .allowsHitTesting(false)
+            if fit.showsIcon {
+                LucideIcon(Lucide.search, size: 17, color: path.secondaryInk)
+                    .allowsHitTesting(false)
+            }
             TextField("", text: Binding(get: { find.query }, set: { onQuery($0) }))
                 .textFieldStyle(.plain)
                 .font(.nf(16))
@@ -80,17 +85,15 @@ struct NotePageFindBar: View {
                     }
                 }
             if position != "" {
-                Text(position ?? L("find_no_results"))
-                    .font(.nf(13))
-                    .monospacedDigit()
-                    .foregroundStyle(path.secondaryInk)
-                    .lineLimit(1)
-                    .fixedSize()
+                NFFindCount(position: position, showsFull: fit.showsFull, ink: path.secondaryInk)
             }
         }
         .padding(.leading, 14)
         .padding(.trailing, 14)
         .frame(height: NFChromeMetrics.control)
+        .nfOnSizeChange { size in
+            if abs(size.width - fieldWidth) > 0.5 { fieldWidth = size.width }
+        }
         .background {
             // 点在框里的空白处也让输入框获得焦点。
             Color.clear

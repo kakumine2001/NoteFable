@@ -890,6 +890,7 @@ export default function Home() {
     chatScrollRef,
     pinToBottomRef,
     followBottomRef,
+    followHoldRef,
     updateChatBottomState,
     onLiveRender,
   } = useChatScrollState();
@@ -2381,6 +2382,7 @@ export default function Home() {
     chatScrollRef,
     pinToBottomRef,
     followBottomRef,
+    followHoldRef,
     setIsAtChatBottom,
     updateChatBottomState,
     messages,
@@ -2639,6 +2641,23 @@ export default function Home() {
   const canFindInChat = workspaceView === "chat" && !emptyState && !onProjectSurface;
   const chatFindOpen = canFindInChat && chatFindKey !== null && chatFindKey === activeSessionKey;
   if (chatFindKey !== null && !chatFindOpen) setChatFindKey(null);
+  // 聊天の中の検索を開いたら、会話を開いた直後の最下部への固定と回答への追従を止める（一致へ動かした位置を奪い返さない。生成中も一致に留まる）。
+  // 閉じたら止めるのをやめ、最下部にいれば付いていく。
+  useEffect(() => {
+    followHoldRef.current = chatFindOpen;
+    if (chatFindOpen) {
+      pinToBottomRef.current = null;
+      followBottomRef.current = false;
+      return;
+    }
+    const scroller = chatScrollRef.current;
+    if (scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2) followBottomRef.current = true;
+  }, [chatFindOpen, chatScrollRef, followBottomRef, followHoldRef, pinToBottomRef]);
+  // 一致へ動かすたび（「最下部へ」ボタンで付いていく状態に戻したあとでも）、最下部への固定と追従を止める。
+  const holdChatScrollForFind = () => {
+    pinToBottomRef.current = null;
+    followBottomRef.current = false;
+  };
   // 開いている途中（openingId）も同じ並びにして、読み込みが終わった瞬間にボタンが入れ替わらないようにする。
   const phonePageOpen = workspaceView === "pages" && !notesList && Boolean(notes.active || notes.openingId);
   const phonePageHidden = phonePageOpen ? " phone-page-hidden" : "";
@@ -2965,7 +2984,7 @@ export default function Home() {
           )}
           {/* 聊天の中の検索は入力欄の場所に出す（入力欄は消さずに隠すだけ。下書き・添付・引用はそのまま残る）。 */}
           {chatFindOpen && (
-            <ChatFindBar key={activeSessionKey} sessionId={activeSessionKey} contentKey={messages}
+            <ChatFindBar key={activeSessionKey} sessionId={activeSessionKey} contentKey={messages} onReveal={holdChatScrollForFind}
               root={() => chatScrollRef.current?.querySelector<HTMLElement>(".chat-message-list") ?? null}
               onClose={() => {
                 setChatFindKey(null);

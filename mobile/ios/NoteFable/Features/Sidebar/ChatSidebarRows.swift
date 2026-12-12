@@ -71,7 +71,7 @@ struct ChatSessionRow: View {
         .sidebarActiveRow(active: active, cornerRadius: 10)
         .contentShape(.contextMenuPreview, shape)
         .contentShape(.dragPreview, shape)
-        .modifier(ChatRowContextMenu(session: session, app: app, onChangeIcon: openPicker, onAction: onAction, loadPreview: loadPreview))
+        .modifier(ChatRowContextMenu(session: session, app: app, onChangeIcon: changeIconAction, onAction: onAction, loadPreview: loadPreview))
         .reorderSystemDrag(session.id, in: reorder, locked: moveBusy) {
             dragPreview
         }
@@ -101,11 +101,15 @@ struct ChatSessionRow: View {
     }
 
     /// 长按菜单 / 读屏的「更换聊天图标」：等菜单收起后再打开选择器（菜单还在退场时弹不出来）。
-    private func openPicker() {
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(350))
-            pickerOpen = true
+    private var changeIconAction: () -> Void {
+        let pickerOpen = $pickerOpen
+        let action: () -> Void = {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                pickerOpen.wrappedValue = true
+            }
         }
+        return action
     }
 
     /// 整行：图标（左距 4、34×36）+ 标题，点按打开（图标也一样，不再点开表情选择器）。VoiceOver 提供全部行操作。

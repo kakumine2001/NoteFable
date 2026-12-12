@@ -152,8 +152,11 @@ struct ChatMessageList: View {
 
     private func rows(_ state: ChatUiState, in range: Range<Int>) -> some View {
         let messages = state.messages
-        let highlight = router.chatFind.highlight
+        let find = router.chatFind
+        let highlight = find.highlight
+        let revealTick = find.revealTick
         return ForEach(Array(messages.enumerated())[range], id: \.element.key) { index, message in
+            let holdsCurrent = highlight?.current?.messageKey == message.key
             row(
                 message,
                 reply: index + 1 < messages.count ? messages[index + 1] : nil,
@@ -163,10 +166,16 @@ struct ChatMessageList: View {
             )
             // 聊天内查找：每行只拿到和自己有关的“现在那处”，换到别的消息的命中时这一行不用重画。
             .environment(\.chatFindMessageKey, message.key)
-            .environment(\.chatFindHighlight, highlight.map { value in
-                ChatFindHighlight(needle: value.needle, current: value.current?.messageKey == message.key ? value.current : nil)
-            })
+            .environment(\.chatFindHighlight, Self.rowHighlight(highlight, messageKey: message.key))
+            .environment(\.chatFindRevealTick, holdsCurrent ? revealTick : 0)
         }
+    }
+
+    /// 一行拿到的查找涂色：现在那处只给它所在的那一行。
+    private static func rowHighlight(_ highlight: ChatFindHighlight?, messageKey: String) -> ChatFindHighlight? {
+        guard let highlight else { return nil }
+        let current: ChatFindMatch? = highlight.current?.messageKey == messageKey ? highlight.current : nil
+        return ChatFindHighlight(needle: highlight.needle, current: current)
     }
 
     @ViewBuilder
@@ -190,7 +199,9 @@ struct ChatMessageList: View {
         .modifier(ChatRevealFlashModifier(flash: flash?.messageId == message.id ? flash : nil))
     }
 
-    /// 聊天内查找的现在那处：先跳到那条消息（可能还没被懒加载出来），再把那一段文字平滑地对到中间。不再跟随底部。
+    /// 聊天内查找的现在那处：先跳到那条消息（可能还没被懒加载出来），再把那一处高亮平滑地对到中间。不再跟随底部。
+    /// 第二次滚的是那一处自己的滚动方块（id 就是 `ChatFindMatch`，按原生排版放在高亮的位置，`ChatFindMarker.swift`）：
+    /// 同一段长文字、同一个多屏的代码块里的几处各停在各的位置；代码块、宽表格里的那一处由它们自己横向滚进来。
     private func revealFind(_ proxy: ScrollViewProxy) async {
         let find = router.chatFind
         guard find.isOpen, find.revealTick > 0, let match = find.state.current else { return }
@@ -198,8 +209,9 @@ struct ChatMessageList: View {
         proxy.scrollTo(match.messageKey, anchor: .center)
         try? await Task.sleep(nanoseconds: 60_000_000)
         if Task.isCancelled { return }
+        let target: ChatFindMatch = match
         withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.22)) {
-            proxy.scrollTo(ChatFindAnchor(messageKey: match.messageKey, unit: match.unit), anchor: .center)
+            proxy.scrollTo(target, anchor: .center)
         }
     }
 

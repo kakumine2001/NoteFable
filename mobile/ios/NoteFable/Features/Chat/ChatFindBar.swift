@@ -4,10 +4,10 @@ import UIKit
 // 聊天内查找的界面（网页 src/components/chat-find-bar.tsx，Android ui/ChatScreen.kt 用 NotePageFindBar 盖住顶栏）：
 // 标签栏的搜索在有消息的聊天里打开（`AppRouter.tabBarTapped`）。打开时输入栏和标签栏让位，底部换成这一条：
 // 行首关闭的玻璃圆、中间玻璃检索框（搜索图标 + 输入框 + “3/12”）、行尾上一处 / 下一处的玻璃组；键盘弹出时浮在键盘上面。
-// 命中在消息里涂成黄色，现在那处是橙色（和网页 ::highlight(chat-find) 同色）；列表把现在那处滚到中间。
+// 命中在消息里涂成黄色，现在那处是橙色（和网页 ::highlight(chat-find) 同色）；列表把现在那处滚到中间（`ChatFindMarker.swift`）。
 // 规则和状态在 Core/Chat/ChatFind.swift。
 
-/// 消息列表给每一行的：这条消息的 key（单元的滚动锚点要用，一直有）。
+/// 消息列表给每一行的：这条消息的 key（单元认出现在那处是不是自己的要用，一直有）。
 private struct ChatFindMessageKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
@@ -26,19 +26,6 @@ extension EnvironmentValues {
     var chatFindHighlight: ChatFindHighlight? {
         get { self[ChatFindHighlightKey.self] }
         set { self[ChatFindHighlightKey.self] = newValue }
-    }
-}
-
-/// 一个单元的滚动锚点（`ScrollViewReader.scrollTo` 用）。
-struct ChatFindAnchor: Hashable {
-    let messageKey: String
-    let unit: String
-}
-
-extension View {
-    /// 单元的锚点：在聊天的消息列表里（有消息 key）才有。
-    func chatFindAnchor(messageKey: String?, unit: String?) -> some View {
-        id(messageKey.flatMap { key in unit.map { ChatFindAnchor(messageKey: key, unit: $0) } })
     }
 }
 
@@ -90,6 +77,8 @@ struct ChatFindBar: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.nfChromePath) private var chromePath
     @FocusState private var focused: Bool
+    /// 检索框量出来的宽（窄的时候计数和搜索图标让位，`FindFieldFit`）。
+    @State private var fieldWidth: CGFloat = 0
 
     var body: some View {
         let gap = NFChromeMetrics.gap
@@ -119,9 +108,12 @@ struct ChatFindBar: View {
     private func field(_ state: ChatFindState) -> some View {
         let path = chromePath
         let position = state.position
+        let fit = NFFindCount.fit(fieldWidth: fieldWidth, position: position)
         return HStack(spacing: 8) {
-            LucideIcon(Lucide.search, size: 17, color: path.secondaryInk)
-                .allowsHitTesting(false)
+            if fit.showsIcon {
+                LucideIcon(Lucide.search, size: 17, color: path.secondaryInk)
+                    .allowsHitTesting(false)
+            }
             TextField("", text: Binding(get: { find.state.query }, set: { setQuery($0) }))
                 .textFieldStyle(.plain)
                 .font(.nf(16))
@@ -158,18 +150,16 @@ struct ChatFindBar: View {
                     }
                 }
             if position != "" {
-                Text(position ?? L("find_no_results"))
-                    .font(.nf(13))
-                    .monospacedDigit()
-                    .foregroundStyle(path.secondaryInk)
-                    .lineLimit(1)
-                    .fixedSize()
+                NFFindCount(position: position, showsFull: fit.showsFull, ink: path.secondaryInk)
                     .accessibilityIdentifier("chat.find.position")
             }
         }
         .padding(.leading, 14)
         .padding(.trailing, 14)
         .frame(height: NFChromeMetrics.control)
+        .nfOnSizeChange { size in
+            if abs(size.width - fieldWidth) > 0.5 { fieldWidth = size.width }
+        }
         .background {
             // 点在框里的空白处也让输入框获得焦点。
             Color.clear

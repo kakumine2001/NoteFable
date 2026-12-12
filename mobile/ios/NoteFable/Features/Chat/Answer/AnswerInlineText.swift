@@ -382,8 +382,10 @@ struct AnswerRichText: View {
     @Environment(AppRouter.self) private var router
 
     var body: some View {
-        content
-            .chatFindAnchor(messageKey: findMessageKey, unit: findKey)
+        let find = findSpans
+        content(find)
+            // 聊天内查找：现在那处在这一段时，按 TextKit 排出来的位置放滚动方块（长段落里的每一处各在各的行）。
+            .chatFindMarker(currentMatch(find)) { size in markerRect(find, width: size.width) }
     }
 
     /// 聊天内查找要涂色的地方（没在查找、或这一段没有命中时是空的）。
@@ -392,11 +394,25 @@ struct AnswerRichText: View {
         return findHighlight.spans(messageKey: findMessageKey, unit: findKey, text: ChatFind.searchableText(pieces))
     }
 
+    /// 现在那处在这一段里时是它，否则 nil。
+    private func currentMatch(_ find: [ChatFindSpan]) -> ChatFindMatch? {
+        guard find.contains(where: \.current), let match = findHighlight?.current else { return nil }
+        guard match.messageKey == findMessageKey, match.unit == findKey else { return nil }
+        return match
+    }
+
+    /// 现在那处在这一段里的位置：和 `SelectableText` 同一份文字、同样没有内边距地排一遍。
+    private func markerRect(_ find: [ChatFindSpan], width: CGFloat) -> CGRect? {
+        let links = AnswerLinkResolver(baseURL: app.config.baseURL)
+        let text = AnswerInlineRenderer.attributedString(pieces, style: style, links: links, dark: colorScheme == .dark, find: find)
+        guard let range = ChatFindGeometry.currentRange(in: text) else { return nil }
+        return ChatFindGeometry.rect(of: range, in: text, width: width)
+    }
+
     @ViewBuilder
-    private var content: some View {
+    private func content(_ find: [ChatFindSpan]) -> some View {
         let links = AnswerLinkResolver(baseURL: app.config.baseURL)
         let dark = colorScheme == .dark
-        let find = findSpans
         if selectable {
             SelectableText(
                 text: AnswerInlineRenderer.attributedString(pieces, style: style, links: links, dark: dark, find: find),

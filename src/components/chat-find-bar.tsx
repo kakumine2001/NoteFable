@@ -2,6 +2,7 @@
 
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { FindCount } from "@/components/find-count";
 import { useT } from "@/components/i18n-provider";
 import { chatFindKey, createChatFind } from "@/lib/chat-find";
 import { isImeKeyEvent } from "@/lib/ime";
@@ -14,10 +15,12 @@ const REFRESH_MS = 250;
 // 聊天の中の検索欄（上部バーの「Find in chat」で出る）。入力欄の場所に入れ替わりで出す（下書き・添付・引用はそのまま残り、閉じると戻る）。
 // 行頭が閉じる、真ん中が検索欄（数は「いま / 全部」）、行末が前・次。Enter で次、Shift+Enter で前、Esc（欄にフォーカスがあるとき）・端末の「戻る」で閉じる。
 // 探すのは開いている聊天の一覧（root）の発言と回答の本文だけ（chat-find.ts）。contentKey が変わる（回答が届く）と、位置を動かさずに数え直す。
-export function ChatFindBar({ sessionId, root, contentKey, onClose }: {
+export function ChatFindBar({ sessionId, root, contentKey, onReveal, onClose }: {
   sessionId: string;
   root: () => HTMLElement | null;
   contentKey: unknown;
+  // 一致へ動かす直前に呼ぶ（会話の最下部への固定・追従を止める。止めないと動かした位置を奪い返される）。
+  onReveal: () => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -26,10 +29,13 @@ export function ChatFindBar({ sessionId, root, contentKey, onClose }: {
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef(root);
   useEffect(() => { rootRef.current = root; }, [root]);
+  const onRevealRef = useRef(onReveal);
+  useEffect(() => { onRevealRef.current = onReveal; }, [onReveal]);
   // 探し方を登録してから検索の状態を作る（作った後に登録すると、最初の語で探し直す通知が要る）。
   useEffect(() => {
     const key = chatFindKey(sessionId);
-    const unregister = registerPageFind(key, createChatFind(() => rootRef.current()));
+    const find = createChatFind(() => rootRef.current());
+    const unregister = registerPageFind(key, { ...find, go: (index) => { onRevealRef.current(); find.go(index); } });
     const session = new PageFindSession(key, setState);
     sessionRef.current = session;
     inputRef.current?.focus({ preventScroll: true });
@@ -71,7 +77,7 @@ export function ChatFindBar({ sessionId, root, contentKey, onClose }: {
           // 日本語などの変換を確定する Enter では動かさない（Safari は isComposing を立てないので ime.ts で見る）。
           if (event.key === "Enter" && !isImeKeyEvent(event.nativeEvent)) { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
         }} />
-      <span className="chat-find-count" role="status">{searched ? (found ? `${state.index + 1}/${state.count}` : t("No results")) : ""}</span>
+      <FindCount className="chat-find-count" searched={searched} count={state.count} index={state.index} />
     </label>
     <div className="chat-find-steps">
       <button type="button" disabled={!found} onClick={() => step(-1)} aria-label={t("Previous match")} title={t("Previous match")}>

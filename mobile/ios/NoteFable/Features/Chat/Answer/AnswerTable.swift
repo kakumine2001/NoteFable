@@ -47,6 +47,8 @@ struct AnswerTable: View, Equatable {
                 .scrollIndicators(.hidden)
                 // 放得下时不能横向拖动。
                 .scrollBounceBehavior(.basedOnSize, axes: [.horizontal])
+                // 聊天内查找的现在那处在看不见的列里时横向滚过去。
+                .chatFindHorizontalScroll()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

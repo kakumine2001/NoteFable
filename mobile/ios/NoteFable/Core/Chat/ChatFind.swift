@@ -231,6 +231,32 @@ struct ChatFindSpan: Equatable, Sendable {
     }
 }
 
+/// 不折行的代码里的一处在哪：第几行（从 0 数）、这一行开头到命中前的文字、命中的文字。界面按等宽字量出这一处的位置。
+struct ChatFindCodePosition: Equatable, Sendable {
+    let line: Int
+    let prefix: String
+    let text: String
+}
+
+extension ChatFindSpan {
+    /// 这一处在代码 `code` 里的位置；超出原文时是 nil。
+    func codePosition(in code: String) -> ChatFindCodePosition? {
+        let units = Array(code.utf16)
+        guard start >= 0, end > start, end <= units.count else { return nil }
+        var line = 0
+        var lineStart = 0
+        for index in 0..<start where units[index] == 0x0A {
+            line += 1
+            lineStart = index + 1
+        }
+        return ChatFindCodePosition(
+            line: line,
+            prefix: String(decoding: units[lineStart..<start], as: UTF16.self),
+            text: String(decoding: units[start..<end], as: UTF16.self)
+        )
+    }
+}
+
 /// 界面涂色用：检索词（已折叠）和现在选中的那处。没在查找时不给。
 struct ChatFindHighlight: Equatable, Sendable {
     let needle: String

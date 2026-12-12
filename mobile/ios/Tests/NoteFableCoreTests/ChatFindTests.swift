@@ -195,6 +195,38 @@ final class ChatFindTests: XCTestCase {
         XCTAssertEqual(emoji.map(\.text), ["🖼️", "museum"])
     }
 
+    func testCodePositionGivesTheLineAndTheTextBeforeTheMatch() {
+        let code = "let a = 1\nprint(museum)\n  museum()"
+        let first = ChatFindSpan(start: 16, end: 22, current: true).codePosition(in: code)
+        XCTAssertEqual(first, ChatFindCodePosition(line: 1, prefix: "print(", text: "museum"))
+        let last = ChatFindSpan(start: 26, end: 32, current: true).codePosition(in: code)
+        XCTAssertEqual(last, ChatFindCodePosition(line: 2, prefix: "  ", text: "museum"))
+        XCTAssertEqual(ChatFindSpan(start: 0, end: 3, current: true).codePosition(in: code), ChatFindCodePosition(line: 0, prefix: "", text: "let"))
+        // UTF-16 の位置：絵文字の後ろでも同じ行の前置き文字がそのまま残る。
+        XCTAssertEqual(
+            ChatFindSpan(start: 3, end: 6, current: true).codePosition(in: "🖼️abc"),
+            ChatFindCodePosition(line: 0, prefix: "🖼️", text: "abc")
+        )
+        XCTAssertNil(ChatFindSpan(start: 30, end: 40, current: true).codePosition(in: code))
+        XCTAssertNil(ChatFindSpan(start: 4, end: 4, current: true).codePosition(in: code))
+    }
+
+    func testFindFieldKeepsRoomToEditAndShortensTheCountFirst() {
+        // 量る前（幅 0）はいつも通り全部出す。
+        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 0, fullWidth: 120, shortWidth: 22), .full)
+        // 広い：アイコンも「Keine Ergebnisse」も入る。
+        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 280, fullWidth: 105, shortWidth: 22), .full)
+        // 320pt の窓：長い文言は 0/0 に縮め、入力欄に最低 56 を残す。
+        let narrow = FindFieldFit.resolve(fieldWidth: 152, fullWidth: 115, shortWidth: 22)
+        XCTAssertEqual(narrow, FindFieldFit(showsIcon: true, showsFull: false))
+        XCTAssertGreaterThanOrEqual(152 - FindFieldFit.horizontalPadding - 25 - 30, FindFieldFit.minInput)
+        // 長い件数（4999/5000 は元から短い表記）が入らないときは検索アイコンを外す。
+        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 152, fullWidth: 66, shortWidth: 66), FindFieldFit(showsIcon: false, showsFull: false))
+        // まだ入力していない（件数なし）ならアイコンは残る。入力欄の最低幅も取れないほど狭いときだけ外す。
+        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 120, fullWidth: 0, shortWidth: 0), .full)
+        XCTAssertEqual(FindFieldFit.resolve(fieldWidth: 100, fullWidth: 0, shortWidth: 0), FindFieldFit(showsIcon: false, showsFull: false))
+    }
+
     func testDisplayedAnswerLocalizesUsageLimitText() {
         let translator = SystemText.empty.translator("ja")
         let message = UiMessage("a1", .assistant, "plain answer")

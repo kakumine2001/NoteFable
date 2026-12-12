@@ -434,9 +434,7 @@ private struct NotesDrawerRow: View {
         .contentShape(.contextMenuPreview, shape)
         .contentShape(.dragPreview, shape)
         .contextMenu {
-            NoteRowMenuItems(page: page, kinds: state.kinds, busy: busy, dialog: $dialog, onChangeIcon: page.locked ? nil : openPicker)
-                .environment(app)
-                .environment(router)
+            menuItems(kinds: state.kinds)
         }
         .reorderSystemDrag(page.id, in: reorder, locked: dragLocked) {
             dragPreview(tint: iconTint)
@@ -498,12 +496,23 @@ private struct NotesDrawerRow: View {
             }
     }
 
-    /// 长按菜单的「更换图标」：等菜单收起后再打开选择器（菜单还在退场时弹不出来）。
-    private func openPicker() {
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(350))
-            picking = true
+    private func menuItems(kinds: [PageKind]) -> some View {
+        NoteRowMenuItems(page: page, kinds: kinds, busy: busy, dialog: $dialog, onChangeIcon: changeIconAction)
+            .environment(app)
+            .environment(router)
+    }
+
+    /// 长按菜单的「更换图标」：等菜单收起后再打开选择器（菜单还在退场时弹不出来）。锁定的页面不提供。
+    private var changeIconAction: (() -> Void)? {
+        if page.locked { return nil }
+        let picking = $picking
+        let action: () -> Void = {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                picking.wrappedValue = true
+            }
         }
+        return action
     }
 
     private func title(active: Bool, kinds: [PageKind], tint: Color) -> some View {

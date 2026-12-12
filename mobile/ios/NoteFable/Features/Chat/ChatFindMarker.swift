@@ -1,0 +1,210 @@
+import SwiftUI
+import UIKit
+
+// 聊天内查找把“现在那处”带进可视区（网页 chat-find 选中后 scrollIntoView 那一处的文字）：
+// 现在那处所在的单元按原生排版量出这一处的位置（回答的文字用 TextKit 排同一份 NSAttributedString；提问和引用用同样的字体、行高；
+// 代码按第几行 × 行高和等宽字的宽度），在那里放一个看不见的小方块，id 是这一处（`ChatFindMatch`），消息列表 `scrollTo(match)` 滚的就是它。
+// 同一段长文字、同一个长代码块里的几处各在各的位置；量不出来时方块盖住整个单元。
+// 横向滚动区（代码块、宽表格）里：里面的方块 id 是 `ChatFindHorizontalTarget`，容器自己横向滚到它；
+// 竖直方向的方块摆在滚动区外面的同一高度，消息列表只上下滚。普通阅读时（没在查找、或现在那处不在这个单元）什么也不加。
+
+/// 横向滚动区里的现在那处（容器横向滚动用的 id，和列表上下滚的 `ChatFindMatch` 分开）。
+struct ChatFindHorizontalTarget: Hashable {
+    let match: ChatFindMatch
+}
+
+private struct ChatFindInHorizontalScrollKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct ChatFindRevealTickKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
+extension EnvironmentValues {
+    /// 在横向滚动区（`chatFindHorizontalScroll()`）里面。
+    var chatFindInHorizontalScroll: Bool {
+        get { self[ChatFindInHorizontalScrollKey.self] }
+        set { self[ChatFindInHorizontalScrollKey.self] = newValue }
+    }
+
+    /// 现在那处所在的消息行拿到的 `ChatFindModel.revealTick`（别的行是 0）：横向滚动区跟着它重新滚到那处。
+    var chatFindRevealTick: Int {
+        get { self[ChatFindRevealTickKey.self] }
+        set { self[ChatFindRevealTickKey.self] = newValue }
+    }
+}
+
+/// 横向滚动区里的方块在哪（容器按它摆竖直方向的方块）。
+private struct ChatFindNestedMarker {
+    let match: ChatFindMatch
+    let bounds: Anchor<CGRect>
+}
+
+private struct ChatFindNestedMarkerKey: PreferenceKey {
+    static var defaultValue: ChatFindNestedMarker? { nil }
+
+    static func reduce(value: inout ChatFindNestedMarker?, nextValue: () -> ChatFindNestedMarker?) {
+        if value == nil { value = nextValue() }
+    }
+}
+
+extension View {
+    /// 现在那处在这个单元里时（`match` 不是 nil），在 `locate` 量出的位置（单元自己的坐标，参数是单元的大小）放滚动方块。
+    func chatFindMarker(_ match: ChatFindMatch?, locate: @escaping (CGSize) -> CGRect?) -> some View {
+        overlay(alignment: .topLeading) {
+            if let match {
+                GeometryReader { proxy in
+                    ChatFindMarkerBox(match: match, rect: locate(proxy.size) ?? CGRect(origin: .zero, size: proxy.size), width: proxy.size.width)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// 横向滚动区（代码块、宽表格的 `ScrollView(.horizontal)`）：现在那处在里面时横向滚到它（只滚到刚好看得见），
+    /// 竖直方向的方块摆在滚动区外面。
+    func chatFindHorizontalScroll() -> some View {
+        modifier(ChatFindHorizontalScroll())
+    }
+}
+
+/// 滚动方块：看不见、不接触摸，摆在 `rect` 的位置（从左上角量；单元宽 `width`）。
+private struct ChatFindMarkerBox: View {
+    let match: ChatFindMatch
+    let rect: CGRect
+    let width: CGFloat
+
+    @Environment(\.chatFindInHorizontalScroll) private var nested
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    var body: some View {
+        let box = Color.clear.frame(width: max(1, rect.width), height: max(1, rect.height))
+        Group {
+            if nested {
+                box
+                    .id(ChatFindHorizontalTarget(match: match))
+                    .anchorPreference(key: ChatFindNestedMarkerKey.self, value: .bounds) { bounds in
+                        ChatFindNestedMarker(match: match, bounds: bounds)
+                    }
+            } else {
+                box.id(match)
+            }
+        }
+        // 从右到左排版时行首在右边：离行首的距离从右边量（排出来的位置是从左边量的）。
+        .padding(.leading, max(0, layoutDirection == .rightToLeft ? width - rect.maxX : rect.minX))
+        .padding(.top, max(0, rect.minY))
+    }
+}
+
+/// 一次横向滚动：换了那处、或者又点了上一处 / 下一处（同一处也重新滚回来）。
+private struct ChatFindHorizontalReveal: Hashable {
+    let match: ChatFindMatch
+    let tick: Int
+}
+
+private struct ChatFindHorizontalScroll: ViewModifier {
+    @Environment(\.chatFindRevealTick) private var tick
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content
+                .environment(\.chatFindInHorizontalScroll, true)
+                .overlayPreferenceValue(ChatFindNestedMarkerKey.self, alignment: .topLeading) { marker in
+                    ChatFindNestedOverlay(marker: marker, tick: tick, proxy: proxy)
+                }
+        }
+    }
+}
+
+/// 横向滚动区外面、和里面那处同一高度的竖直方块（列表滚它）；那处换了、又点了上一处 / 下一处时横向滚到那处。
+private struct ChatFindNestedOverlay: View {
+    let marker: ChatFindNestedMarker?
+    let tick: Int
+    let proxy: ScrollViewProxy
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let marker {
+            GeometryReader { geometry in
+                let rect = geometry[marker.bounds]
+                Color.clear
+                    .frame(width: 1, height: max(1, rect.height))
+                    .id(marker.match)
+                    .padding(.top, max(0, rect.minY))
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: ChatFindHorizontalReveal(match: marker.match, tick: tick)) {
+                await reveal(marker.match)
+            }
+        }
+    }
+
+    private func reveal(_ match: ChatFindMatch) async {
+        // 内容变了重新数（tick 不变）时不动；等这一行排好再滚。
+        guard tick > 0 else { return }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        if Task.isCancelled { return }
+        withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.22)) {
+            proxy.scrollTo(ChatFindHorizontalTarget(match: match), anchor: nil)
+        }
+    }
+}
+
+/// 按原生排版量现在那处的位置。
+@MainActor
+enum ChatFindGeometry {
+    /// `text` 里涂着“现在那处”颜色（`ChatFindPaint.currentUI`）的范围（被行内样式切成几段时合起来）。
+    static func currentRange(in text: NSAttributedString) -> NSRange? {
+        var found: NSRange?
+        text.enumerateAttribute(.backgroundColor, in: NSRange(location: 0, length: text.length), options: []) { value, range, _ in
+            guard let color = value as? UIColor, color.isEqual(ChatFindPaint.currentUI) else { return }
+            found = found.map { NSUnionRange($0, range) } ?? range
+        }
+        return found
+    }
+
+    /// `range` 排在宽 `width`、没有内边距的框里（和 `SelectableText` 一样）时的位置。
+    static func rect(of range: NSRange, in text: NSAttributedString, width: CGFloat) -> CGRect? {
+        guard width > 0, range.location >= 0, range.length > 0, NSMaxRange(range) <= text.length else { return nil }
+        let storage = NSTextStorage(attributedString: text)
+        let layout = NSLayoutManager()
+        // 多给半点：量出来的宽是向上取整的，原样排可能让最后一个词折到下一行。
+        let container = NSTextContainer(size: CGSize(width: width + 0.5, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        guard rect.minY.isFinite, rect.height.isFinite, !rect.isNull else { return nil }
+        return rect
+    }
+
+    /// 一段纯文字（提问、引用）里的 `span`：字号 `fontSize`、行高 `lineHeight`（`nfLineHeight` 的排法，每行一样高）。
+    static func rect(of span: ChatFindSpan, in text: String, fontSize: CGFloat, lineHeight: CGFloat, width: CGFloat) -> CGRect? {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        paragraph.lineBreakMode = .byWordWrapping
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: UIFont.systemFont(ofSize: fontSize),
+            .paragraphStyle: paragraph,
+        ])
+        return rect(of: NSRange(location: span.start, length: span.end - span.start), in: attributed, width: width)
+    }
+
+    /// 不折行的等宽代码（`Text` + `nfLineHeight(lineHeight, fontSize:)`）里的 `span`：`origin` 是文字框的左上角。
+    /// 行距和 `nfLineHeight` 一样算：字体的自然行高加上 `lineHeight` 超出约定自然行高的部分。
+    static func codeRect(of span: ChatFindSpan, in code: String, fontSize: CGFloat, lineHeight: CGFloat, origin: CGPoint) -> CGRect? {
+        guard let position = span.codePosition(in: code) else { return nil }
+        let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let before = (position.prefix as NSString).size(withAttributes: attributes).width
+        let width = (position.text as NSString).size(withAttributes: attributes).width
+        let pitch = font.lineHeight + max(0, lineHeight - fontSize * 1.193)
+        return CGRect(x: origin.x + before, y: origin.y + CGFloat(position.line) * pitch, width: width, height: pitch)
+    }
+}
