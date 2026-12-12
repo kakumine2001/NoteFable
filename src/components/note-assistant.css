@@ -142,7 +142,9 @@ html.nf-edit-bar-on .note-ai-fab:not(.is-open) { display: none; }
 .note-ai-composer {
   display: grid; gap: 0.15rem; border-radius: 0.9rem; border: 1px solid var(--notion-border-strong); padding: 0.35rem 0.4rem 0.35rem 0.35rem; background: var(--notion-bg);
 }
-.note-ai-composer:focus-within { border-color: var(--notion-blue); box-shadow: 0 0 0 2px rgba(35, 131, 226, 0.18); }
+/* 枠が光るのは、入力欄で書いているときとキーボードで中のボタンへ移ったときだけ。マウスやタップで「＋」などを押したとき、
+   そこから開いたダイアログを閉じて「＋」へ戻ったときは光らせない（チャットの入力欄と同じ）。 */
+.note-ai-composer:has(:focus-visible) { border-color: var(--notion-blue); box-shadow: 0 0 0 2px rgba(35, 131, 226, 0.18); }
 .note-ai-input {
   min-width: 0; max-height: 7.5rem; resize: none; border: 0; padding: 0.35rem 0.45rem; font-size: 0.9375rem; line-height: 1.4;
   background: transparent; color: var(--notion-text); outline: none; field-sizing: content;

@@ -1280,8 +1280,10 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   transition: opacity 110ms ease, background 110ms ease, color 110ms ease;
 }
 
+/* 行の中にフォーカスがあれば行末の操作を出す。ただし、マウス・タップの後に行末のボタン（「…」など）へ戻ったフォーカス
+   （そこから開いたメニュー・ダイアログを閉じたとき）では出さない（:focus-visible でないフォーカスが行末のボタンにあるとき）。 */
 .notion-session-row:hover .notion-row-action,
-.notion-session-row:focus-within .notion-row-action,
+.notion-session-row:focus-within:not(:has(.notion-row-action:focus:not(:focus-visible))) .notion-row-action,
 .notion-session-row.is-menu-open .notion-row-action,
 .notion-row-action:focus-visible {
   opacity: 1;
@@ -1312,13 +1314,13 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
     transition: opacity 110ms ease;
   }
   .notion-session-row:hover .sidebar-row-actions,
-  .notion-session-row:focus-within .sidebar-row-actions,
+  .notion-session-row:focus-within:not(:has(.notion-row-action:focus:not(:focus-visible))) .sidebar-row-actions,
   .notion-session-row.is-menu-open .sidebar-row-actions {
     opacity: 1;
     pointer-events: auto;
   }
   .notion-session-row:hover .notion-row-action,
-  .notion-session-row:focus-within .notion-row-action,
+  .notion-session-row:focus-within:not(:has(.notion-row-action:focus:not(:focus-visible))) .notion-row-action,
   .notion-session-row.is-menu-open .notion-row-action {
     opacity: 1;
   }
@@ -6986,7 +6988,9 @@ dialog.notes-dialog.slides-wizard[open] { display: flex; flex-direction: column;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
   transition: border-color 140ms ease;
 }
-.ws-ai-studio:focus-within {
+/* 書いているとき（入力欄は常に :focus-visible）とキーボードで中のボタンへ移ったときだけ。マウス・タップで押した「オプション」などや、
+   そこから開いた AI 生成のダイアログを閉じてボタンへ戻ったときは色を変えない。 */
+.ws-ai-studio:has(:focus-visible) {
   border-color: rgba(var(--notion-ink-rgb), 0.34);
 }
 :root[data-theme="dark"] .ws-ai-studio {
