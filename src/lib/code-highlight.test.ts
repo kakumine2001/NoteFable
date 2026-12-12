@@ -49,4 +49,21 @@ describe("code-highlight", () => {
       vi.resetModules();
     }
   });
+
+  it("asks to reload the page when the PPTX importer code fails to download", async () => {
+    vi.resetModules();
+    const jobs = await import("./pptx-import-jobs");
+    // Turbopack の実行時がチャンクをダウンロードできなかったときと同じ形の Error。同じページでやり直しても読めない。
+    jobs.setPptxImporterLoaderForTests(() => Promise.reject(Object.assign(new Error("Failed to load chunk /_next/static/chunks/pptx.js"), { name: "ChunkLoadError" })));
+    try {
+      jobs.openPptxImport();
+      await jobs.startPptxImport(new File([new Uint8Array([1])], "deck.pptx"));
+      expect(jobs.getPptxImport()?.phase).toBe("error");
+      expect(jobs.getPptxImport()?.error?.message).toBe("Check your connection, then reload the page.");
+      jobs.resetPptxImport();
+    } finally {
+      jobs.setPptxImporterLoaderForTests();
+      vi.resetModules();
+    }
+  });
 });

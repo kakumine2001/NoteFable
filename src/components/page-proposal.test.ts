@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/components/answer-actions", () => ({ ReportDialog: () => null }));
 import { changeLabel, initialState, openPageId, PageProposal, resolveProposalState, type ProposalCardState } from "./page-proposal";
 import { createTranslator } from "@/lib/i18n/translate";
-import { restoreNoteChatMessages } from "./page-assistant";
+import { restoreNoteChatMessages } from "./page-assistant-panel";
 import { fetchWorkspacePageList, resetWorkspacePageListForTests } from "@/lib/workspace-page-list";
 import type { Message } from "@/types/chat";
 

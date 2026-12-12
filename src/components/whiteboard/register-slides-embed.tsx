@@ -7,6 +7,7 @@ import {
   type WhiteboardFramePickerProps,
   type WhiteboardFrameRefreshResult,
 } from "@/lib/slides/whiteboard-embed";
+import { chunkLoadErrorMessage } from "@/lib/chunk-load-error";
 import { StorageLimitError } from "@/lib/usage-plans";
 import { listWhiteboardFrames } from "@/lib/whiteboard/frames";
 import { revalidateWhiteboardPreview } from "@/lib/whiteboard/preview-cache";
@@ -59,7 +60,9 @@ async function refreshFrame({ pageId, frameId }: { pageId: string; frameId: stri
     if (caught instanceof StorageLimitError) {
       return { ok: false, reason: "storage-limit", message: caught.message };
     }
-    return { ok: false, reason: "error", message: caught instanceof Error ? caught.message : undefined };
+    // エラー自身の文は出さない（呼び出し側が "Could not refresh the whiteboard snapshot." を出す）。描画・アップロードのコードを
+    // ダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
+    return { ok: false, reason: "error", message: chunkLoadErrorMessage(caught, "") || undefined };
   }
 }
 

@@ -104,7 +104,8 @@ POST /api/chat
 - **模型不能读图**时图片不上传（照旧提示不能附图），换到能读图的模型或打开「生成图片」后才开始上传。
 - **发送被拒、回到输入栏的附件**（429、413、会话建不起来等）：服务端已经用掉了那些凭证，所以回到输入栏后重新上传。还没真正发出（例如准备期间换了聊天）时凭证原样还给输入栏，不重新上传。
 - **身份变了**（登录、退出、换账号，网页另有跨标签页的身份变化）或离开页面：中止所有上传、删掉已上传的临时文件；网页跨标签页变化后用新身份重新上传输入栏里的附件，原生清空输入栏的附件（和清空草稿一致）。
-- **网页的请求**：换凭证的 `POST /api/uploads` 走 `identityFetch`（第一次访问、身份还没确定时一次只发一个，免得几个文件同时上传各自建出不同的匿名用户）；30 秒期限和 × 的中止一直管到读完回应正文。直传用的 `@vercel/blob/client` 不进首次页面加载，而在第一次开始上传时与 `POST /api/uploads` 并行按需 `import()`（并发上传共享同一个 Promise，失败后清掉缓存以便重试）。网页分屏 / 页面 AI 面板发送时截的选区图另带 `pendingImageBytes`（这次发送里已上传图片的大小），和它们合起来放不下时只去掉选区图、照常发出。
+- **下载失败后的重新加载**。网页的代码分块最终下载失败时，附件、保存回答和下载对话等入口改为提示重新加载。聊天与页面助手在离开文档或被错误画面替换时各自暂存输入文字（含引用，不含附件）。网页用同一标签的 sessionStorage，原生嵌入编辑器用 localStorage。只有在 10 分钟内重新加载同一地址才取回一次，按页面区分，登录往返的草稿优先。通过文档各自的 timeOrigin 区分同页重挂与真正刷新，旧页面的 pagehide 可能晚于新页面的导航开始。
+- **网页的请求**：换凭证的 `POST /api/uploads` 走 `identityFetch`（第一次访问、身份还没确定时一次只发一个，免得几个文件同时上传各自建出不同的匿名用户）；30 秒期限和 × 的中止一直管到读完回应正文。直传用的 `@vercel/blob/client` 不进首次页面加载，而在第一次开始上传时与 `POST /api/uploads` 并行按需 `import()`（并发上传共享同一个 Promise；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时上传提示“Check your connection, then reload the page.”，同一页面内再上传仍会失败，需重新加载页面）。网页分屏 / 页面 AI 面板发送时截的选区图另带 `pendingImageBytes`（这次发送里已上传图片的大小），和它们合起来放不下时只去掉选区图、照常发出。
 
 - **服务端**：`POST /api/uploads` 在回应之后（`after()`）才清理过期的临时上传，不再拖慢凭证，同一个用户 5 分钟最多清理一次（Blob 的 `list` 收费，现在是每个文件一次请求）；有 `pendingImageBytes`（只在这批有图片时，最多算 100 MiB）时存储检查把它加进去；`/api/chat` 和 `/api/images` 读临时文件时最多 4 个并行（保持顺序，读完照旧全部删除）。凭证仍是绑定本人的 HS256 JWT、1 小时有效、放在 `chat-uploads/<userId>/`；发凭证前照旧先检查存储空间（413 `storage_limit`）。
 
@@ -556,7 +557,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ## 回答的复制、保存为笔记与 Markdown 导出
 
-每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行，失败后清掉缓存以走既有错误提示并支持重试）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
+每条已完成、有正文的 AI 回答下面只保留 **Copy** 和三个点 **More options** 两个图标（`src/components/answer-actions.tsx`；重新生成过的回答前面另有版本切换，菜单最上面的 Regenerate / Branch in new chat 见“停止、编辑、重新生成与分支”）。三个点菜单使用现有的菜单样式，里面提供 **Save to page**、保存成功后的 **Open saved page** 和 **Download conversation**；保存时菜单保留进度及错误提示。转换用的 `src/lib/answer-export.ts` 不进首次页面加载，而在打开三个点菜单时预加载、点击保存或下载时按需 `import()`（下载与消息历史请求并行；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试，分块已不存在（404 / 410，常见于新部署之后）时立刻放弃；最终失败时保存或下载提示“Check your connection, then reload the page.”，同一页面内再点仍会失败，需重新加载页面）。菜单支持方向键、Home/End、Esc、点外侧及 Android 返回键关闭，并避免超出屏幕。目的是不必再请 AI 重述，就能把好的回答直接用到工作里：复制、存成笔记、导出文件可直接操作。复制和保存页面只处理点选的回答；下载会包含这个聊天从头到尾的全部已保存提问和回答。都使用保存的正文原文（Markdown），不读取渲染后的 HTML。
 
 显示条件在 `src/components/chat-message.tsx`：角色是 ASSISTANT、有 `sessionId`、不在生成中（`isGenerating`：当前会话正在流式输出，且这是最后一条）、不是失败消息、不是正在生成图片、`content.trim()` 非空。请求失败时 `page.tsx` 把那条 “Request failed: …” 标成 `Message.failed`；这个字段只存在于浏览器当前页面的内存里，不入库，刷新后不再区分。页面里的 AI 面板（`page-assistant.tsx`）不传 `sessionId`，所以没有这一行。行内的状态通过 `role=status` 通知读屏器，错误显示在行内的 `role=alert` 文字里；手机和桌面都只在回答下显示复制与三个点图标，名称保留给读屏器；保存和打开页面等文字只出现在菜单内。
 
@@ -623,7 +624,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
   - 回答里有公式时，不成对的 `$` 转义成普通字符，所以 “$5 和 $10” 不会被当成公式；回答里没有公式时原文不动。
   - 不动的内容：代码块（围栏按 CommonMark 判断，没写完的围栏一直算代码；空行后缩进 4 格的代码块也算，列表里更深的缩进是列表项的内容、不算）和行内代码、链接地址 `](…)`、`<https://…>` 和裸网址。紧跟在英文字母、数字或 `[` 后面的 `\[`、`\(`（`arr\[i\]`、`f\(x\)`、`[\[1\]](…)`）以及 `\[ \]`、`\[x\]`（转义写法的任务方框）是 Markdown 的转义，不是公式。
   - ```` ```math ```` 代码块是独立公式（由 rehype-katex 画）。回答还在生成、公式没写完时保持原样显示。
-- **加载**：`remark-math`、`rehype-katex` 和 KaTeX 的样式、字体只在某条回答里真的有公式时才动态加载（`hasMath`；只有金额的 `$` 不算）。加载完成前公式按原文显示，加载完所有回答一起重新渲染；加载失败 5 秒后可以再试。重新渲染改变了回答的高度，所以这时派发 `notefable:answer-resized`，聊天页和页面 AI 面板在跟随最新内容时保持在底部。没有公式的对话不加载这些文件。代码块语法高亮（`src/lib/code-highlight.ts`、`highlight.js` + 17 种语言）采用相同策略：只在首次出现代码块时按需加载，加载完成前先按纯文本安全转义渲染并复用 `useMemo` 避免重复高亮，加载失败 5 秒后可重试。
+- **加载**：`remark-math`、`rehype-katex` 和 KaTeX 的样式、字体只在某条回答里真的有公式时才动态加载（`hasMath`；只有金额的 `$` 不算）。加载完成前公式按原文显示，加载完所有回答一起重新渲染；下载的短暂失败由 `src/lib/chunk-retry.ts` 自动重试（分块已不存在、回 404 / 410 时立刻放弃），最终失败后公式保持原文显示，重新加载页面后才能再取。重新渲染改变了回答的高度，所以这时派发 `notefable:answer-resized`，聊天页和页面 AI 面板在跟随最新内容时保持在底部。没有公式的对话不加载这些文件。代码块语法高亮（`src/lib/code-highlight.ts`、`highlight.js` + 17 种语言）采用相同策略：只在首次出现代码块时按需加载，加载完成前先按纯文本安全转义渲染并复用 `useMemo` 避免重复高亮，下载失败的处理与公式相同（短暂失败自动重试，最终失败后保持纯文本，直到重新加载页面）。
 - **出错的公式**不抛异常（`throwOnError: false`），按原文显示，回答其余部分照常。很长的独立公式在公式内部横向滚动（`.markdown-body .katex-display`）。
 - **笔记与导出**：保存的聊天记录仍是 Markdown 原文，Copy 和 Download conversation 得到的是带 `$` 的 LaTeX 源码；Save to page / Create page 先经 `prepareMath` 规范化，再由 `markdownToBlocks` 转成笔记里的 `mathBlock`（块级公式）与 `mathInline`（行内公式）节点，在笔记编辑器与编辑历史预览（`<AssistantMarkdown math="dollars">`）中均以 KaTeX 渲染。回答里写成 `\$` 的金额符号，存进笔记（`src/lib/note-markdown.ts`）和导出成纯文字（`src/lib/answer-export.ts`）时还原成普通 `$`。
 - **Android / iOS 原生 App**：Android 的 `data/MathMarkdown.kt` 与 iOS 的 `Core/Chat/MathMarkdown.swift` 是 `prepareMath` 的移植（同样的输入认出同样的公式，测试用例一一对应；改规则时三端一起改），排版分别见 [android-native.md](android-native.md#回答体验) 与 [ios-native.md](ios-native.md#ios-上换了做法的地方)。

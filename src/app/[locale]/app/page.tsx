@@ -92,7 +92,7 @@ import { ComposerDraft, ComposerTextarea } from "@/components/composer-input";
 import { createComposerTextStore } from "@/lib/composer-text-store";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadValidationError, revokeUploadPreviews } from "@/lib/client-files";
 import { cleanupClientUploads, uploadOptionalChatFile } from "@/lib/client-chat-upload";
-import { failedStorageLimit, type DetachedUploads } from "@/lib/eager-uploads";
+import { failedStorageLimit, failedUploadMessage, type DetachedUploads } from "@/lib/eager-uploads";
 import { isSelectionId, MAX_SELECTION_IDS, type PageSelection } from "@/lib/page-ai/types";
 import type { ReorderRequest } from "@/lib/list-order";
 import { detachSessionsFromProject, SessionOrganizationSync } from "@/lib/session-organization-sync";
@@ -1715,7 +1715,8 @@ export default function Home() {
       // 容量不足で断られた添付は、再試行しても通らない：「失敗」ではなく容量の案内をもう一度出す。
       const storageLimit = failedStorageLimit(submittedIdList.map((id) => uploads.get(id)));
       if (storageLimit) storageLimitHandlerRef.current(storageLimit);
-      else setSendError(msg("Attachment upload failed. Please try again."));
+      // アップロードのコードをダウンロードできなかった添付は、再試行しても通らない：再読み込みを勧める。
+      else setSendError(failedUploadMessage(submittedIdList.map((id) => uploads.get(id))));
       flashCharacterOutcome(requestSessionKey, "error");
       return;
     }
@@ -1763,7 +1764,7 @@ export default function Home() {
         // 容量不足（413 storage_limit）は onStorageLimit が案内を出しているので、一般の失敗文を重ねない（Android / iOS と同じ）。
         if (prepared.reason === "failed" && navigationIntent === sessionNavigationIntentRef.current) {
           if (!failedStorageLimit(submittedIdList.map((id) => uploads.get(id)))) {
-            setSendError(msg("Attachment upload failed. Please try again."));
+            setSendError(failedUploadMessage(submittedIdList.map((id) => uploads.get(id))));
           }
           flashCharacterOutcome(requestSessionKey, "error");
         }
