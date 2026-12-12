@@ -310,6 +310,24 @@ enum NoteEmbedScripts {
             + "return e.pptxImport({\(requestFields.joined(separator: ","))})===true?'open':'rejected'})()"
     }
 
+    /// 在停着的常驻 WebView 里就地显示画布提案预览的脚本（`window.notefableEmbed.proposalPreview`，#310）。结果是 `"shown"`、
+    /// `"loading"`（网页还没挂好，过一会儿再问）、`"unsupported"`（旧服务端没有，改用独立的 WebView）或 `"refused"`（网页开着页面或面板）。
+    /// id 不合法时返回 nil。
+    static func proposalPreviewOpen(id: String) -> String? {
+        guard isValidTargetId(id) else { return nil }
+        return "(function(){var e=window.notefableEmbed;if(!e)return 'loading';if(typeof e.proposalPreview!=='function')return 'unsupported';"
+            + "return e.proposalPreview({\"action\":\"open\",\"id\":\(quote(id))})===true?'shown':'refused'})()"
+    }
+
+    /// [proposalPreviewOpen] 的执行结果：true 显示了，false 显示不了（改用独立的 WebView），nil 还要再问。
+    static func proposalPreviewAnswer(_ result: String?) -> Bool? {
+        switch result {
+        case "shown": return true
+        case "unsupported", "refused": return false
+        default: return nil
+        }
+    }
+
     /// PowerPoint 导入窗口开着时的「返回」：关闭窗口（导入中时取消并清理）；没有可关的返回 false。
     static let pptxImportBack =
         "(function(){var e=window.notefableEmbed;if(e&&typeof e.pptxImport==='function')return e.pptxImport({\"action\":\"back\"})===true;return false})()"

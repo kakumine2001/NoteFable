@@ -12,6 +12,7 @@
 - Windows 上 `android emulator` 命令被 Google 禁用，模拟器在 Android Studio 的 Device Manager 里建；`android studio ...` 一组命令需要 Android Studio 正在运行。
 - `mobile/android/local.properties`（不提交）里写 `sdk.dir`，Windows 上用正斜杠，例如 `sdk.dir=A:/Android/Sdk`。写成反斜杠会被当作转义字符，构建报"文件名、目录名或卷标语法不正确"。
 - 构建命令和产物位置见 [android-native.md](android-native.md#构建与测试)。
+- 在设备上量“启动到编辑器预热好”和打开面板 / 提案预览的时间：装 debug 包后 `adb logcat -s NoteEmbedWarmup`（每行带进程启动以来的毫秒数，说明见 [android-native.md](android-native.md) 的“启动预热、身份与面板就绪”）。没有 KVM 的机器上跑不了模拟器，只能用实机。
 
 ## 安装包交付
 

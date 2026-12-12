@@ -425,6 +425,27 @@ describe("pptx import bridge", () => {
   });
 });
 
+describe("proposal preview bridge", () => {
+  it("parses open requests and rejects malformed ids", async () => {
+    const { parseProposalPreviewRequest } = await import("./native-bridge");
+    expect(parseProposalPreviewRequest({ action: "open", id: "prop_1" })).toEqual({ id: "prop_1" });
+    expect(parseProposalPreviewRequest(JSON.stringify({ action: "open", id: "prop-2" }))).toEqual({ id: "prop-2" });
+    for (const bad of [null, "open", "{broken", { action: "close", id: "prop_1" }, { action: "open" }, { action: "open", id: 7 }, { action: "open", id: "bad id" }, { action: "open", id: "../x" }]) {
+      expect(parseProposalPreviewRequest(bad)).toBeNull();
+    }
+  });
+
+  it("forwards valid requests and refuses without a handler", () => {
+    const proposalPreview = vi.fn((id: string) => id === "prop_1");
+    const api = createEmbedApi({ flush: async () => true, openHistory: () => {}, proposalPreview, post: () => {} });
+    expect(api.proposalPreview({ action: "open", id: "prop_1" })).toBe(true);
+    expect(api.proposalPreview({ action: "open", id: "prop_2" })).toBe(false);
+    expect(api.proposalPreview({ action: "open", id: "bad id" })).toBe(false);
+    expect(proposalPreview).toHaveBeenCalledTimes(2);
+    expect(createEmbedApi({ flush: async () => true, openHistory: () => {}, post: () => {} }).proposalPreview({ action: "open", id: "prop_1" })).toBe(false);
+  });
+});
+
 describe("pageIcon bridge", () => {
   it("parses valid emojis, uploaded icon keys, and null/empty removals", async () => {
     const { parsePageIcon } = await import("./native-bridge");

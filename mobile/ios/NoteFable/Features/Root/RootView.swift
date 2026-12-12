@@ -123,6 +123,7 @@ struct RootView: View {
         // 画布提案（白板 / 幻灯片）改前・改后可视化预览弹层。
         .sheet(item: $router.previewProposal) { proposal in
             ProposalPreviewSheet(proposal: proposal)
+                .environment(noteEditorPool)
         }
         // 首次使用第三方 AI 前的明确告知与同意弹窗（App Store 审核指南 5.1.2(i)）。
         .sheet(
@@ -208,7 +209,9 @@ struct RootView: View {
         // 不依赖兄弟 `.onChange(of: scenePhase)` 与 `.onChange(of: warmKey)` 的执行顺序：先做一次幂等的前台对账。
         noteEditorPool.onForeground()
         app.notes.preloadList()
-        guard app.notes.state.loaded else { return }
+        // 预热的时机（#310）：存着服务端确认过的身份 Cookie（IdentityGate.confirmedIdentity）时启动就和列表并行预热；
+        // 新装、登录 / 退出之后还没确定身份时照旧等列表读到（第一个请求先定下身份，WebView 不会被发另一个身份）。
+        guard app.notes.state.loaded || app.api.identityGate.confirmedIdentity() != nil else { return }
         noteEditorPool.prewarm(
             app: app, router: router, appIcon: app.appIcon.icon, language: app.language.uiLocale,
             theme: (colorScheme == .dark ? ResolvedTheme.dark : ResolvedTheme.light).rawValue

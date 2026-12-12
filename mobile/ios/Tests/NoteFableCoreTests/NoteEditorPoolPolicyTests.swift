@@ -207,4 +207,46 @@ final class NoteEditorPoolPolicyTests: XCTestCase {
         XCTAssertFalse(policy.onParkedProcessTerminated(nowMs: 4_000, fromLivenessProbe: false))
         XCTAssertFalse(policy.canPrewarm(at: 4_000))
     }
+
+    func testTheResidentWebViewIsReusedOnlyWithTheIdentityItWasLoadedWith() {
+        let now = WebIdentity(settled: true, fingerprint: "a")
+        XCTAssertTrue(NoteEmbedIdentity.canReuse(loaded: "a", now: now))
+        // 服务端换了设备 Cookie、登录状态变了：整页重新加载、带上现在的 Cookie。
+        XCTAssertFalse(NoteEmbedIdentity.canReuse(loaded: "b", now: now))
+        // 加载时还没有设备 Cookie 而现在有了：不接着用（网页可能已经被发了别的身份）。
+        XCTAssertFalse(NoteEmbedIdentity.canReuse(loaded: nil, now: now))
+        // 身份还没确定（网络不稳、第一个请求没成功）而指纹没变：接着用（重新加载同步进去的也是同一组 Cookie），变了不用。
+        XCTAssertTrue(NoteEmbedIdentity.canReuse(loaded: "a", now: WebIdentity(settled: false, fingerprint: "a")))
+        XCTAssertFalse(NoteEmbedIdentity.canReuse(loaded: "a", now: WebIdentity(settled: false, fingerprint: "b")))
+        // 还没确定、两边都没有设备 Cookie：不接着用（重新加载、先等身份）。
+        XCTAssertFalse(NoteEmbedIdentity.canReuse(loaded: nil, now: WebIdentity(settled: false, fingerprint: nil)))
+        // 服务端出错没签发设备 Cookie、两边都没有：和以前一样接着用。
+        XCTAssertTrue(NoteEmbedIdentity.canReuse(loaded: nil, now: WebIdentity(settled: true, fingerprint: nil)))
+    }
+
+    func testColdLoadsWaitForTheIdentityAndTheWarmUpNeedsASettledDeviceCookie() {
+        XCTAssertTrue(NoteEmbedIdentity.mustWaitBeforeLoad(WebIdentity(settled: false, fingerprint: nil)))
+        XCTAssertTrue(NoteEmbedIdentity.mustWaitBeforeLoad(WebIdentity(settled: false, fingerprint: "old")))
+        XCTAssertFalse(NoteEmbedIdentity.mustWaitBeforeLoad(WebIdentity(settled: true, fingerprint: "a")))
+        XCTAssertTrue(NoteEmbedIdentity.canPrewarm(WebIdentity(settled: true, fingerprint: "a")))
+        XCTAssertFalse(NoteEmbedIdentity.canPrewarm(WebIdentity(settled: true, fingerprint: nil)))
+        XCTAssertFalse(NoteEmbedIdentity.canPrewarm(WebIdentity(settled: false, fingerprint: "old")))
+    }
+
+    func testTheCanvasProposalPreviewOpensInPlaceOnlyThroughASafeScript() {
+        let script = NoteEmbedScripts.proposalPreviewOpen(id: "prop_1")
+        XCTAssertNotNil(script)
+        XCTAssertTrue(script?.contains(#"e.proposalPreview({"action":"open","id":"prop_1"})"#) == true)
+        XCTAssertTrue(script?.contains("return 'loading'") == true)
+        XCTAssertTrue(script?.contains("return 'unsupported'") == true)
+        // 网页不认的 id 不进脚本。
+        for bad in ["", "bad id", "a'b", "x\"y", "../p", String(repeating: "a", count: 121)] {
+            XCTAssertNil(NoteEmbedScripts.proposalPreviewOpen(id: bad))
+        }
+        XCTAssertEqual(NoteEmbedScripts.proposalPreviewAnswer("shown"), true)
+        XCTAssertEqual(NoteEmbedScripts.proposalPreviewAnswer("unsupported"), false)
+        XCTAssertEqual(NoteEmbedScripts.proposalPreviewAnswer("refused"), false)
+        XCTAssertNil(NoteEmbedScripts.proposalPreviewAnswer("loading"))
+        XCTAssertNil(NoteEmbedScripts.proposalPreviewAnswer(nil))
+    }
 }

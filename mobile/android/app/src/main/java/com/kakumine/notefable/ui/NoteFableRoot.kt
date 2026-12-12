@@ -213,6 +213,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         NoteEmbedHost(
             cacheDir = activity.cacheDir, hostScope = scope, currentIcon = { iconStore?.icon?.value },
             cacheScope = app.dataCache::webScope,
+            webIdentity = { app.api.identityGate.webIdentity() },
         )
     }
     DisposableEffect(noteEmbedHost) {
@@ -331,9 +332,11 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    // 让"进工作区""点开页面"不用等：还没读过列表就先读；列表读到后在后台建好网页编辑器（/note-embed?warm=1），
+    // 让"进工作区""点开页面"不用等：还没读过列表就先读；同时在后台建好网页编辑器（/note-embed?warm=1），
     // 工作区首页显示着时把最近改过的几篇交给它先读。启动、回到前台、换身份（identityTick）、停着太久换掉（rewarmTick）、
     // 列表读到、最近的页面变了的时候各看一次。
+    // 预热的时机（#310）：存着服务端确认过的身份 Cookie（IdentityGate.confirmedIdentity）时启动就和列表并行预热；
+    // 新装、登录 / 退出之后还没确定身份时照旧等列表读到（第一个请求先定下身份，WebView 不会被发另一个身份）。
     var rewarmTick by remember(noteEmbedHost) { mutableIntStateOf(0) }
     var identityTick by remember { mutableIntStateOf(0) }
     DisposableEffect(noteEmbedHost) {
@@ -351,7 +354,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     LaunchedEffect(noteEmbedHost, appStarted, notes.loaded, identityTick, rewarmTick, recentPages) {
         if (!appStarted) return@LaunchedEffect
         notesViewModel.preloadList()
-        if (!notes.loaded) return@LaunchedEffect
+        if (!notes.loaded && app.api.identityGate.confirmedIdentity() == null) return@LaunchedEffect
         noteEmbedHost.prewarm(activity, warmTheme, warmBackground, warmUrl, BuildConfig.BASE_URL, app.cookieJar)
         if (recentPages.isNotEmpty()) noteEmbedHost.prefetch(recentPages)
     }
@@ -1089,13 +1092,17 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     }
 
     previewProposal?.let { proposal ->
-        ProposalPreviewScreen(
-            proposal = proposal,
-            previewUrl = { lang, theme -> app.api.proposalPreviewUrl(proposal.id, lang, theme) },
-            baseUrl = BuildConfig.BASE_URL,
-            cookieJar = app.cookieJar,
-            onClose = { previewProposal = null },
-        )
+        // 换了提案时整个画面重来：旧画面先把借用的常驻 WebView 停回去（onDispose），新画面在效果里再决定借不借。
+        androidx.compose.runtime.key(proposal.id) {
+            ProposalPreviewScreen(
+                proposal = proposal,
+                host = noteEmbedHost,
+                previewUrl = { lang, theme -> app.api.proposalPreviewUrl(proposal.id, lang, theme) },
+                baseUrl = BuildConfig.BASE_URL,
+                cookieJar = app.cookieJar,
+                onClose = { previewProposal = null },
+            )
+        }
     }
 
     // 画面上没有编辑器时的向导（聊天、笔记列表）：全屏画面接过常驻 WebView。

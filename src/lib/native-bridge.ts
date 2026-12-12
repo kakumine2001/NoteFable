@@ -136,6 +136,10 @@ export type EmbedApi = {
   pptxImport: (request: unknown) => boolean;
   // 統合「AI で生成」パネル（JSON 文字列でもよい）：{ action: "open", kind?, groupId?, parentId?, prompt?, autoStart?, model?, reasoning? } または { action: "back" }。
   aiGenerate: (request: unknown) => boolean;
+  // キャンバス提案の改前・改後プレビュー（JSON 文字列でもよい）：{ action: "open", id }。ページを開いていない（温めただけ・close() 後の）
+  // 常駐 WebView の中に、読み込み直さずに出す（?proposal= の画面と同じ部品）。消すのは close() と openPage()。
+  // ページを開いている・形が違うときは false。アプリはこの関数があるかで対応を見分け、古いウェブでは別の WebView（?proposal=）を使う。
+  proposalPreview: (request: unknown) => boolean;
   // ページ内検索（アプリの「…」メニューの Find in page。JSON 文字列でもよい）：{ action: "search", query } で探して最初の一致へ、
   // { action: "next" } / { action: "previous" } で次・前の一致へ、{ action: "close" } でやめる。結果は find の消息で返す。
   // ページを開いていない・形が違うときは false。アプリはこの関数があるかで、ウェブが対応しているかを見分ける。
@@ -629,6 +633,18 @@ export function parseAiGenerateRequest(value: unknown): AiGenerateCommand | null
   };
 }
 
+// アプリから渡された提案プレビューの依頼を確かめる。{ action: "open", id }（JSON 文字列でもよい）で、id は ?proposal= と同じ形だけ。
+export function parseProposalPreviewRequest(value: unknown): { id: string } | null {
+  let raw: unknown = value;
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch { return null; }
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw as { action?: unknown; id?: unknown };
+  if (candidate.action !== "open" || typeof candidate.id !== "string" || !REVEAL_TARGET.test(candidate.id)) return null;
+  return { id: candidate.id };
+}
+
 // アプリから渡されたページアイコンを確かめる。null・空文字は解除（null）、絵文字 1 つまたはアップロード画像のキーはそのまま、それ以外は undefined。
 export function parsePageIcon(value: unknown): string | null | undefined {
   if (value === null || value === "") return null;
@@ -637,7 +653,7 @@ export function parsePageIcon(value: unknown): string | null | undefined {
   return undefined;
 }
 
-export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, pageIcon, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, prefetch, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, edit = dispatchEditCommand, editBar = applyEditBarInset, aiConsent, aiGenerate, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
+export function createEmbedApi({ flush, draftKept = () => false, openHistory, pageUpdated = dispatchPageUpdated, pageSettings = dispatchPageMeta, pageIcon, appIcon = saveAppIcon, theme = saveThemePreference, slides = dispatchSlidesCommand, openPage, prefetch, close, pageTrashed = dispatchPagesTrashed, slidesWizard, pptxImport, edit = dispatchEditCommand, editBar = applyEditBarInset, aiConsent, aiGenerate, proposalPreview, find, refreshBacklinks = dispatchBacklinksStale, language, reveal = () => {}, post }: {
   flush: () => Promise<boolean>;
   reveal?: (target: string) => void;
   language?: (locale: Locale) => Promise<boolean>;
@@ -658,6 +674,8 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
   slidesWizard?: (command: SlidesWizardCommand) => boolean;
   pptxImport?: (command: PptxImportCommand) => boolean;
   aiGenerate?: (command: AiGenerateCommand) => boolean;
+  // 出せたら true（ページを開いているときは false）。
+  proposalPreview?: (id: string) => boolean;
   find?: (command: FindCommand) => boolean;
   // 渡せたら true（ノートのエディターが開いていないときは false）。
   edit?: (command: EditCommand) => boolean;
@@ -781,6 +799,11 @@ export function createEmbedApi({ flush, draftKept = () => false, openHistory, pa
       if (!command) return false;
       if (command.action === "open") markWorkspacePageListMutated();
       return aiGenerate(command);
+    },
+    proposalPreview(value) {
+      if (!proposalPreview) return false;
+      const request = parseProposalPreviewRequest(value);
+      return request ? proposalPreview(request.id) : false;
     },
     find(value) {
       if (!find) return false;
