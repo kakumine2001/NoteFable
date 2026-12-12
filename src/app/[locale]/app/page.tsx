@@ -841,6 +841,8 @@ export default function Home() {
   // 通常チャットではなく画像生成 API へ送るかどうかを表す。
   const [imageGenerationMode, setImageGenerationMode] = useState(false);
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
+  // スマホの「＋」。シートからダイアログを開いたとき、閉じたあとのフォーカスの戻り先にする。
+  const attachButtonRef = useRef<HTMLButtonElement>(null);
   // チャットからノートへ移ったとき、開いていた「＋」シートは閉じる（戻ったときに勝手に開き直さない）。
   if (attachSheetOpen && workspaceView !== "chat") setAttachSheetOpen(false);
   // 次の発言に添付する自分のノート（ID とタイトル・アイコン）。本文はサーバーが送信のたびに読み直す。
@@ -3028,6 +3030,7 @@ export default function Home() {
             <div className="notion-composer grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-1.5 gap-y-1 p-2.5">
               {isNarrowScreen ? (
                 <button
+                  ref={attachButtonRef}
                   type="button"
                   className="notion-icon-button col-start-1 row-start-2 grid"
                   onClick={() => {
@@ -3182,6 +3185,7 @@ export default function Home() {
             onCreatePage={!emptyState && activeSession ? () => setCreatePageSessionId(activeSession.id) : undefined}
             createPageDisabled={isActiveSessionBusy}
             onGenerateSlides={generateSlidesFromChat}
+            returnFocusRef={attachButtonRef}
           />
           {pageDialogOpen && (
             <AttachPageDialog initial={attachedPages} onClose={() => setPageDialogOpen(false)}
