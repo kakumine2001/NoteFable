@@ -27,11 +27,13 @@ const NON_WORKSPACE_STYLESHEETS = ["app/[locale]/landing.css"];
 
 // The individual transform properties count as transforms too.
 const TRANSFORM_PROPS = ["transform", "scale", "translate", "rotate"] as const;
-const ANIMATES_TRANSFORM = /(^|[\s,])(transform|scale|translate|rotate|all)(?=[\s,]|$)/;
+const TRANSFORM_TRANSITION_PROPS = new Set(["transform", "scale", "translate", "rotate", "all"]);
+const TIMING_KEYWORDS = new Set(["ease", "ease-in", "ease-out", "ease-in-out", "linear", "step-start", "step-end"]);
 const STATE_PSEUDO = /:(active|hover|focus|focus-visible|focus-within)(?![\w-])/;
-// A reset may keep a transform that only centres the element (percent translates such as translate(-50%, -50%)):
-// that is layout, not motion. Anything that scales, rotates or shifts by a length is not a reset.
-const CENTERING_ONLY = /^(\s*translate[XY]?\(\s*-?\d*\.?\d+%\s*(,\s*-?\d*\.?\d+%\s*)?\))+\s*$/;
+// A reset may keep a transform that only centres the element (translate(-50%, -50%), translateY(-50%)):
+// that is layout, not motion. Anything that scales, rotates or shifts by any other amount is not a reset.
+const CENTER_OFFSET = String.raw`\s*(?:0|0%|-?50%)\s*`;
+const CENTERING_ONLY = new RegExp(String.raw`^(?:\s*translate[XY]?\(${CENTER_OFFSET}(?:,${CENTER_OFFSET})?\))+\s*$`);
 // transition-duration this short counts as no transition (the 0.01ms trick keeps transitionend firing).
 const NO_DURATION = /^\s*(0|0s|0ms|0\.01ms)(\s*,\s*(0|0s|0ms|0\.01ms))*\s*$/;
 
@@ -45,7 +47,7 @@ function listCssFiles(dir: string): string[] {
   return out;
 }
 
-// Splits a selector list on top-level commas (commas inside :not(...) / :is(...) stay with their selector).
+// Splits a comma-separated list on top-level commas (commas inside :not(...) / :is(...) stay with their selector).
 function splitSelectors(list: string): string[] {
   const out: string[] = [];
   let depth = 0;
@@ -84,42 +86,66 @@ function declValue(rule: Rule, prop: string): { value: string; important: boolea
   return found;
 }
 
-// Which prefers-reduced-motion media block (if any) the rule sits in.
-function reducedMotionContext(rule: Rule): "reduce" | "no-preference" | null {
+// Which prefers-reduced-motion media block (if any) the rule sits in. "reduce-only" means the rule sits only in plain
+// `@media (prefers-reduced-motion: reduce)` blocks, so it applies on every viewport once reduced motion is on: only such
+// rules count as resets. A reduce block with extra conditions (a viewport width, hover) covers just part of the cases.
+function reducedMotionContext(rule: Rule): "reduce-only" | "reduce-partial" | "no-preference" | null {
+  let reduce = false;
+  let onlyPlainReduce = true;
   for (let parent = rule.parent; parent && parent.type !== "root"; parent = parent.parent) {
-    if (parent.type !== "atrule" || (parent as AtRule).name !== "media") continue;
-    const params = (parent as AtRule).params;
-    if (/prefers-reduced-motion:\s*reduce/.test(params)) return "reduce";
-    if (/prefers-reduced-motion:\s*no-preference/.test(params)) return "no-preference";
+    if (parent.type !== "atrule") continue;
+    const atRule = parent as AtRule;
+    const params = atRule.params.replace(/\s+/g, " ").trim();
+    if (atRule.name === "media" && /prefers-reduced-motion/.test(params)) {
+      // `not (prefers-reduced-motion: reduce)` applies only when reduced motion is off, like no-preference.
+      if (/prefers-reduced-motion:\s*no-preference/.test(params) || /\bnot\b/.test(params)) return "no-preference";
+      reduce = true;
+      if (params !== "(prefers-reduced-motion: reduce)") onlyPlainReduce = false;
+    } else {
+      onlyPlainReduce = false;
+    }
   }
-  return null;
+  if (!reduce) return null;
+  return onlyPlainReduce ? "reduce-only" : "reduce-partial";
+}
+
+// The properties a transition list animates. An item without a property name (`transition: 150ms ease`) animates `all`;
+// vendor prefixes are dropped (`-webkit-transform` -> `transform`).
+function transitionedProperties(value: string, isShorthand: boolean): string[] {
+  return splitSelectors(value).map((item) => {
+    const first = item.split(" ")[0]!.toLowerCase();
+    const isPropertyName = /^-?[a-z][a-z-]*$/.test(first) && !TIMING_KEYWORDS.has(first);
+    if (isShorthand && !isPropertyName) return "all";
+    return first.replace(/^-(webkit|moz|ms|o)-/, "");
+  });
 }
 
 function transitionAnimatesTransform(rule: Rule): boolean {
   const transition = declValue(rule, "transition");
-  if (transition && ANIMATES_TRANSFORM.test(transition.value)) return true;
+  if (transition && transitionedProperties(transition.value, true).some((prop) => TRANSFORM_TRANSITION_PROPS.has(prop))) return true;
   const property = declValue(rule, "transition-property");
-  return !!property && ANIMATES_TRANSFORM.test(property.value);
+  return !!property && transitionedProperties(property.value, false).some((prop) => TRANSFORM_TRANSITION_PROPS.has(prop));
 }
 
 type MotionRules = {
-  pressOrHoverTransforms: { selector: string; prop: string; line: number }[];
-  transformTransitions: { selector: string; line: number }[];
+  // `offset` is the rule's position in the file (compared to tell "after"); `line` is for messages.
+  pressOrHoverTransforms: { selector: string; prop: string; line: number; offset: number }[];
+  transformTransitions: { selector: string; line: number; offset: number }[];
   // Per transform property, the selectors the reduced-motion block resets with `<prop>: none !important`.
   reducedTransformNone: Map<string, Set<string>>;
-  // Per transform property and selector, the lines of reduced-motion resets that remove the motion
+  // Per transform property and selector, the offsets of reduced-motion resets that remove the motion
   // (`none !important`, or a centring-only translate with !important).
   reducedTransformReset: Map<string, Map<string, number[]>>;
   reducedTransitionNone: Set<string>;
-  // Selector -> lines of reduced-motion rules that stop its transitions (`transition: none !important`,
+  // Selector -> offsets of reduced-motion rules that stop its transitions (`transition: none !important`,
   // or `transition-duration: 0.01ms !important`).
   reducedTransitionReset: Map<string, number[]>;
 };
 
-function addLine(map: Map<string, number[]>, key: string, line: number) {
-  const lines = map.get(key) ?? [];
-  lines.push(line);
-  map.set(key, lines);
+function addOffset(map: Map<string, number[]>, key: string, offset: number) {
+  const offsets = map.get(key) ?? [];
+  offsets.push(offset);
+  map.set(key, offsets);
 }
 
 function collect(cssText: string): MotionRules {
@@ -138,11 +164,14 @@ function collect(cssText: string): MotionRules {
     if (rule.parent?.type === "atrule" && (rule.parent as AtRule).name === "keyframes") return;
     const selectors = splitSelectors(rule.selector);
     const line = rule.source?.start?.line ?? 0;
+    const offset = rule.source?.start?.offset ?? 0;
 
     const context = reducedMotionContext(rule);
     // Rules that only apply when the user has not asked for reduced motion need no override.
     if (context === "no-preference") return;
-    if (context === "reduce") {
+    // Rules in a reduce block that has extra conditions are reduced-motion styles themselves, but do not count as resets.
+    if (context === "reduce-partial") return;
+    if (context === "reduce-only") {
       for (const prop of TRANSFORM_PROPS) {
         const value = declValue(rule, prop);
         if (!value?.important) continue;
@@ -150,7 +179,7 @@ function collect(cssText: string): MotionRules {
           for (const s of selectors) result.reducedTransformNone.get(prop)!.add(s);
         }
         if (value.value === "none" || CENTERING_ONLY.test(value.value)) {
-          for (const s of selectors) addLine(result.reducedTransformReset.get(prop)!, s, line);
+          for (const s of selectors) addOffset(result.reducedTransformReset.get(prop)!, s, offset);
         }
       }
       const transition = declValue(rule, "transition");
@@ -159,7 +188,7 @@ function collect(cssText: string): MotionRules {
       }
       const duration = declValue(rule, "transition-duration");
       if ((transition?.value === "none" && transition.important) || (duration?.important && NO_DURATION.test(duration.value))) {
-        for (const s of selectors) addLine(result.reducedTransitionReset, s, line);
+        for (const s of selectors) addOffset(result.reducedTransitionReset, s, offset);
       }
       return;
     }
@@ -168,11 +197,11 @@ function collect(cssText: string): MotionRules {
       const value = declValue(rule, prop);
       if (!value || value.value === "none") continue;
       for (const s of selectors) {
-        if (STATE_PSEUDO.test(s)) result.pressOrHoverTransforms.push({ selector: s, prop, line });
+        if (STATE_PSEUDO.test(s)) result.pressOrHoverTransforms.push({ selector: s, prop, line, offset });
       }
     }
     if (transitionAnimatesTransform(rule)) {
-      for (const s of selectors) result.transformTransitions.push({ selector: s, line });
+      for (const s of selectors) result.transformTransitions.push({ selector: s, line, offset });
     }
   });
 
@@ -180,8 +209,8 @@ function collect(cssText: string): MotionRules {
 }
 
 // A reset counts when it names the selector (exactly or without its :not(...) guards) later in the same file.
-function resetAfter(resets: Map<string, number[]>, selector: string, line: number): boolean {
-  return [selector, withoutNotGuards(selector)].some((s) => (resets.get(s) ?? []).some((resetLine) => resetLine > line));
+function resetAfter(resets: Map<string, number[]>, selector: string, offset: number): boolean {
+  return [selector, withoutNotGuards(selector)].some((s) => (resets.get(s) ?? []).some((resetOffset) => resetOffset > offset));
 }
 
 const STYLESHEETS = WORKSPACE_STYLESHEETS.map((file) => ({
@@ -231,7 +260,7 @@ describe("workspace stylesheets under prefers-reduced-motion: reduce", () => {
   it("cancels every :active / :hover / :focus transform with !important after it, in the same file", () => {
     const missing = STYLESHEETS.flatMap(({ file, rules }) =>
       rules.pressOrHoverTransforms
-        .filter(({ selector, prop, line }) => !resetAfter(rules.reducedTransformReset.get(prop)!, selector, line))
+        .filter(({ selector, prop, offset }) => !resetAfter(rules.reducedTransformReset.get(prop)!, selector, offset))
         .map(({ selector, prop, line }) => `src/${file}:${line} ${selector} (expected "${withoutNotGuards(selector)} { ${prop}: none !important }" in a reduced-motion block after it)`),
     );
     expect(missing, "Add these selectors to a prefers-reduced-motion: reduce block later in the same file (and its copy in base.css, if copied)").toEqual([]);
@@ -240,7 +269,7 @@ describe("workspace stylesheets under prefers-reduced-motion: reduce", () => {
   it("cancels every transform transition with transition: none !important after it, in the same file", () => {
     const missing = STYLESHEETS.flatMap(({ file, rules }) =>
       rules.transformTransitions
-        .filter(({ selector, line }) => !resetAfter(rules.reducedTransitionReset, selector, line))
+        .filter(({ selector, offset }) => !resetAfter(rules.reducedTransitionReset, selector, offset))
         .map(({ selector, line }) => `src/${file}:${line} ${selector}`),
     );
     expect(missing, "Add these selectors to a `transition: none !important` rule in a prefers-reduced-motion: reduce block later in the same file (and its copy in base.css, if copied)").toEqual([]);
