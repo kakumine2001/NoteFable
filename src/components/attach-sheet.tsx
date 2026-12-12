@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { useSwipeDismiss } from "@/lib/use-swipe-dismiss";
 import { ATTACHMENT_ACCEPT } from "@/lib/client-files";
-import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
+import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs, preloadComposerPageDialogs } from "@/lib/lazy-dialogs";
 import { useT } from "@/components/i18n-provider";
 
 // スマホで「＋」を押したときに画面下から出るシート。ファイルを足すか、自分のノートを添付するか、画像を作るモードに切り替えるか、会話をノート・スライドにまとめるかを選ぶ。
@@ -41,6 +41,10 @@ export function AttachSheet({
   useEffect(() => {
     if (open && onGenerateSlides) void preloadAiCreationDialogs();
   }, [open, onGenerateSlides]);
+  // ノートを選ぶ・会話をノートにまとめる小窓は、このシートから開く（ノートの添付は必ずある）。
+  useEffect(() => {
+    if (open) void preloadComposerPageDialogs();
+  }, [open]);
 
   if (!open) return null;
 
@@ -187,6 +191,11 @@ export function AttachMenu({
   // 隠している間に開いたままの状態を残すと、アップロードが終わったときに勝手に開き直してしまう。
   if (open && disabled) setOpen(false);
   useBackToClose(shown && backToClose, () => setOpen(false));
+  // ノートを選ぶ・会話をノートにまとめる小窓は、このメニューから開く。
+  const opensPageDialogs = Boolean(onAttachPages || onCreatePage);
+  useEffect(() => {
+    if (shown && opensPageDialogs) void preloadComposerPageDialogs();
+  }, [shown, opensPageDialogs]);
 
   useEffect(() => {
     if (!shown) return;
