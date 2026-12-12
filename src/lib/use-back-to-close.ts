@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { isImeKeyEvent } from "@/lib/ime";
+import { returnFocusToOpener } from "@/lib/use-dialog-focus-return";
 
 // close が false を返したら「いまは閉じない」（シートは開いたまま）。
 // escape が false のものは Esc では閉じない（「戻る」だけで閉じる。開いたまま下の画面を使い続ける検索欄など）。
@@ -181,14 +182,33 @@ function listen() {
 // シートが重なっていても履歴は 1 件だけで、「戻る」と Esc は一番上の 1 枚だけを閉じる。
 // onClose が false を返すと閉じなかった扱いになり、「戻る」のあとも登録と履歴の目印を保つ（保存中のダイアログなど）。
 // escape: false にすると Esc は受けない（「戻る」だけ）。開いたまま下の画面を操作できるもの用で、Esc は自分で扱う。
+// モーダルの <dialog> はすべてこれを使うので、閉じたときのフォーカスの戻し先もここで面倒を見る（returnFocusToOpener）。
 export function useBackToClose(open: boolean, onClose: () => boolean | void, escape = true) {
   const onCloseRef = useRef(onClose);
+  // 開いた要素（開いた時点でフォーカスしていた要素）と、閉じる直前にモーダルの <dialog> が開いていたか。
+  const openerRef = useRef<Element | null>(null);
+  const modalRef = useRef(false);
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
+  // 開いた要素は、描画直後（レイアウト副作用）に控える。showModal() はふつう後の useEffect で呼ばれ、
+  // 先に閉じたメニューの後始末（AnswerMenu の useLayoutEffect）も済んでいるので、ここで見えるのが開いた要素。
+  // 閉じるときの後始末は要素を DOM から外す前に走るので、ここでモーダルの <dialog> が開いているかを見る
+  // （下から出るシートなど <dialog> を使わないものは、これまでどおりフォーカスを動かさない）。
+  useLayoutEffect(() => {
+    if (!open) return;
+    openerRef.current = document.activeElement;
+    return () => {
+      modalRef.current = document.querySelector("dialog[open]") !== null;
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
+    // 描画した時点で開いた要素が分からなかった（前のメニューが同じ描画で消え、その useEffect の後始末がフォーカスを戻した）ときは、いまのフォーカス先を使う。
+    if (!openerRef.current || openerRef.current === document.body) openerRef.current = document.activeElement;
+    const opener = openerRef.current;
 
     const sheet: Sheet = { close: () => onCloseRef.current(), closedByBack: false, escape };
     openSheets.push(sheet);
@@ -205,6 +225,8 @@ export function useBackToClose(open: boolean, onClose: () => boolean | void, esc
     return () => {
       const index = openSheets.indexOf(sheet);
       if (index >= 0) openSheets.splice(index, 1);
+      // モーダルの <dialog> が close() されずに外れると、フォーカスは body に落ちる。開いた要素へ戻す。
+      if (modalRef.current) returnFocusToOpener(opener);
       // 「戻る」で閉じたなら目印はもう外れている。ほかのシートが残っているうちは目印も残す。
       if (sheet.closedByBack || openSheets.length > 0) return;
       pendingBack = setTimeout(() => {
