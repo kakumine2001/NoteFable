@@ -71,8 +71,10 @@ internal fun ProposalPreviewScreen(
     val theme = NoteEmbedBridge.themeValue(Sm.isDark)
     val webBackground = Sm.Background.toArgb()
     val lang = stringResource(R.string.ui_locale)
-    // 打开时决定一次：借用常驻 WebView，还是用独立的。借用中途失败（网页不肯、渲染进程崩溃）改成独立的，不再借。
-    var inPlace by remember { mutableStateOf(host.canBorrowForProposalPreview()) }
+    // 出现后决定一次：借用常驻 WebView，还是用独立的。借用中途失败（网页不肯、渲染进程崩溃）改成独立的，不再借。
+    // 在效果里决定（不在组合时）：换了提案时旧画面的 onDispose 先把借用的 WebView 停回去，新画面才看得到它停着。
+    var inPlace by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) { if (inPlace == null) inPlace = host.canBorrowForProposalPreview() }
     var shown by remember { mutableStateOf(false) }
 
     val focus = LocalFocusManager.current
@@ -116,7 +118,7 @@ internal fun ProposalPreviewScreen(
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (inPlace) {
+            if (inPlace == true) {
                 BorrowedPreviewWebView(
                     host = host,
                     proposalId = proposal.id,
@@ -130,7 +132,7 @@ internal fun ProposalPreviewScreen(
                         inPlace = false
                     },
                 )
-            } else {
+            } else if (inPlace == false) {
                 SeparatePreviewWebView(
                     url = remember(proposal.id, lang, theme) { previewUrl(lang, theme) },
                     webBackground = webBackground,

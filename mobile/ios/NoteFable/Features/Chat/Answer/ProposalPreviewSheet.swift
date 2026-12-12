@@ -122,9 +122,9 @@ struct ProposalPreviewSheet: View {
             // 出现时决定一次：借常驻 WKWebView，还是用独立的。借用中途失败改成独立的，不再借。
             if mode == .undecided { mode = editorPool.canBorrowForProposalPreview() ? .inPlace : .separate }
         }
-        // 借用期间网页进程没了（池换了 WebView）：改用独立的。
+        // 借用期间网页进程没了或池换了 WebView（显示出来之后也算）：改用独立的。
         .onChange(of: editorPool.generation) { _, _ in
-            if mode == .inPlace, !loaded { fallBackToSeparate() }
+            if mode == .inPlace { fallBackToSeparate() }
         }
     }
 }

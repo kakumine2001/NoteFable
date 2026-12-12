@@ -1092,7 +1092,7 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
     }
 
     previewProposal?.let { proposal ->
-        // 换了提案时整个画面重来：先把借用的常驻 WebView 停回去，新的再决定借不借。
+        // 换了提案时整个画面重来：旧画面先把借用的常驻 WebView 停回去（onDispose），新画面在效果里再决定借不借。
         androidx.compose.runtime.key(proposal.id) {
             ProposalPreviewScreen(
                 proposal = proposal,

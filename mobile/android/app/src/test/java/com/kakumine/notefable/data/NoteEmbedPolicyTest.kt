@@ -231,8 +231,11 @@ class NoteEmbedPolicyTest {
         assertFalse(NoteEmbedIdentity.canReuse("b", now))
         // 加载时还没有设备 Cookie（新装、超时后照旧加载）而现在有了：不接着用（网页可能已经被发了别的身份）。
         assertFalse(NoteEmbedIdentity.canReuse(null, now))
-        // 登录 / 退出刚发生，身份还没确定：哪怕设备 Cookie 没变也不接着用。
-        assertFalse(NoteEmbedIdentity.canReuse("a", WebIdentity(settled = false, fingerprint = "a")))
+        // 身份还没确定（网络不稳、第一个请求没成功）而指纹没变：接着用（重新加载同步进去的也是同一组 Cookie），变了不用。
+        assertTrue(NoteEmbedIdentity.canReuse("a", WebIdentity(settled = false, fingerprint = "a")))
+        assertFalse(NoteEmbedIdentity.canReuse("a", WebIdentity(settled = false, fingerprint = "b")))
+        // 还没确定、两边都没有设备 Cookie：不接着用（重新加载、先等身份）。
+        assertFalse(NoteEmbedIdentity.canReuse(null, WebIdentity(settled = false, fingerprint = null)))
         // 服务端出错没签发设备 Cookie、两边都没有：和以前一样接着用（重新加载也同步不进身份）。
         assertTrue(NoteEmbedIdentity.canReuse(null, WebIdentity(settled = true, fingerprint = null)))
     }
