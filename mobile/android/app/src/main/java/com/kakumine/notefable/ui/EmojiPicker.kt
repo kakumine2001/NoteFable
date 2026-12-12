@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +27,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -65,10 +69,10 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -157,29 +161,45 @@ data class EmojiPopoverSize(val width: Dp, val pickerHeight: Dp) {
 }
 
 /**
- * 网页 floatingPositionFor：左边对齐按钮，离屏幕边至少 [margin]；按钮下方 6 放得下就放下面，否则放上面，再夹在屏幕里。
- * 全部用像素。
+ * 网页 floatingPositionFor：左边对齐按钮，离可放区域 [bounds] 的边至少 [margin]；按钮下方 6 放得下就放下面，否则放上面，再夹在区域里。
+ * 全部用像素、窗口坐标。
  */
 fun floatingEmojiPosition(
     anchor: IntRect,
-    viewport: IntSize,
+    bounds: IntRect,
     popup: IntSize,
     margin: Int,
     gap: Int,
     layoutDirection: LayoutDirection = LayoutDirection.Ltr,
 ): IntOffset {
-    val height = minOf(popup.height, viewport.height - margin * 2)
+    val height = minOf(popup.height, bounds.height - margin * 2)
     val start = if (layoutDirection == LayoutDirection.Rtl) anchor.right - popup.width else anchor.left
-    val left = maxOf(margin, minOf(start, viewport.width - popup.width - margin))
+    val left = maxOf(bounds.left + margin, minOf(start, bounds.right - popup.width - margin))
     val below = anchor.bottom + gap
-    val preferred = if (below + height <= viewport.height - margin) below else anchor.top - height - gap
-    val top = maxOf(margin, minOf(preferred, viewport.height - height - margin))
+    val preferred = if (below + height <= bounds.bottom - margin) below else anchor.top - height - gap
+    val top = maxOf(bounds.top + margin, minOf(preferred, bounds.bottom - height - margin))
     return IntOffset(left, top)
 }
 
-private class FloatingPosition(private val margin: Int, private val gap: Int) : PopupPositionProvider {
+/**
+ * 弹出框能放的区域（窗口坐标）。Compose 交给 Popup 的窗口大小 [visible] 只是可见区（去掉状态栏、导航栏、键盘）的大小，
+ * 坐标却从窗口顶边（edge-to-edge 时就是屏幕顶边）算起；只用它夹的话，靠上的弹出框会伸进状态栏。
+ * 所以上下左右先让开系统栏和刘海（[insets]，像素），底边再不超过可见区（键盘弹起时可见区变矮，和原来一样往上让）。
+ */
+fun floatingEmojiBounds(window: IntSize, visible: IntSize, insets: IntRect): IntRect {
+    val right = maxOf(insets.left, window.width - insets.right)
+    val bottom = maxOf(insets.top, minOf(window.height - insets.bottom, insets.top + visible.height))
+    return IntRect(insets.left, insets.top, right, bottom)
+}
+
+private class FloatingPosition(
+    private val margin: Int,
+    private val gap: Int,
+    private val window: IntSize,
+    private val insets: IntRect,
+) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) =
-        floatingEmojiPosition(anchorBounds, windowSize, popupContentSize, margin, gap, layoutDirection)
+        floatingEmojiPosition(anchorBounds, floatingEmojiBounds(window, windowSize, insets), popupContentSize, margin, gap, layoutDirection)
 }
 
 /**
@@ -196,12 +216,28 @@ fun EmojiPopover(
     onUploadImage: (suspend (ByteArray, String, String) -> String)? = null,
     onStorageLimit: ((StorageLimitInfo) -> Unit)? = null,
 ) {
-    val configuration = LocalConfiguration.current
-    val size = EmojiPopoverSize.of(configuration.screenWidthDp.dp, configuration.screenHeightDp.dp)
     val density = LocalDensity.current
-    val provider = remember(density) { with(density) { FloatingPosition(12.dp.roundToPx(), 6.dp.roundToPx()) } }
-    val label = stringResource(R.string.em_choose)
+    // 系统栏和刘海（像素，左右是屏幕上的绝对方向）：弹出框的位置和高度都只算它们之间的区域，不伸进状态栏、导航栏。
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val insets = IntRect(
+        bars.getLeft(density, LayoutDirection.Ltr),
+        bars.getTop(density),
+        bars.getRight(density, LayoutDirection.Ltr),
+        bars.getBottom(density),
+    )
+    val window = LocalWindowInfo.current.containerSize
     val showUpload = allowUpload && onUploadImage != null
+    val size = with(density) {
+        EmojiPopoverSize.of(
+            (window.width - insets.left - insets.right).toDp(),
+            // 有"上传"页签时多一条 36 高的页签栏，表情区相应变矮。
+            (window.height - insets.top - insets.bottom).toDp() - if (showUpload) EmojiPopoverSize.BarHeight else 0.dp,
+        )
+    }
+    val provider = remember(density, window, insets) {
+        with(density) { FloatingPosition(12.dp.roundToPx(), 6.dp.roundToPx(), window, insets) }
+    }
+    val label = stringResource(R.string.em_choose)
     var tab by remember { mutableStateOf(0) } // 0 = Emoji, 1 = Upload
     val emojiCurrent = if (NoteIcons.imagePath(current) != null) null else current
     // .notes-popover 的 motion-menu-enter：120ms ease-out，从透明、下移 4、缩小到 .98 开始（和 LanguageSelect 相同）。
