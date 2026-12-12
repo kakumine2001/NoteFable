@@ -80,6 +80,12 @@ kakumine2001 / NoteFable
 
 不要只看域名。
 
+### 部署之后仍开着的页面（版本错位）
+
+新的生产部署上线后，已经打开的页面（浏览器标签页，以及 Android 常驻最长 30 分钟的 `/note-embed` WebView、iOS 的编辑器池）仍在运行旧版本的代码。它之后按需下载的分块（`/_next/static/chunks/` 下的 JS / CSS）用的是旧文件名，新部署里已经没有这些文件，Vercel 回 404（`HEAD` 和 `GET` 都是，`HEAD` 不带正文；2026-12-12 在生产主机上实测）。`src/lib/chunk-retry.ts` 在第一次失败后用一次 `HEAD` 确认，遇到 404 / 410 立刻放弃，不再重试约 14 秒，各处既有的失败状态（“Reload page” 或 “Check your connection, then reload the page.”）随即出现；重新加载页面就拿到新版本。
+
+本项目没有配置 Vercel Skew Protection：`next.config.ts` 没有 `deploymentId`，生产页面里的分块地址不带 `?dpl=`（2026-12-12 核对）。Skew Protection 只在 Vercel 的 Pro 和 Enterprise 计划提供（[Vercel 文档：Skew Protection](https://vercel.com/docs/skew-protection)），当前团队是 Hobby，用不了；是否升级 Pro 由所有者决定。开启后，Next.js 会在框架发出的请求（静态资源、客户端导航、预取、Server Actions）上带部署 ID（`?dpl=` 或 `x-deployment-id`），Vercel 把它们交给最初提供页面的那次部署处理，旧页面就能继续拿到旧分块；整页导航（刷新、地址栏打开）仍然拿最新部署。旧部署可被这样访问的期限（Maximum Age）默认 Pro 12 小时、Enterprise 1 天，最长可设到项目的 Deployment Retention 期限。
+
 ### Neon
 
 ```text

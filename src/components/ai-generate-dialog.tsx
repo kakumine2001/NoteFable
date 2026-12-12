@@ -19,6 +19,7 @@ import "@/components/chat-project-settings.css";
 import { AppIcon } from "@/components/app-icon";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
 import { useT } from "@/components/i18n-provider";
+import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { useAccount } from "@/lib/account-store";
@@ -413,9 +414,16 @@ export function AiGenerateDialog({
           </button>
         )}
         {imageJob && (imageJob.status === "stopped" || imageJob.status === "error") && imageJob.remaining > 0 && donePageId && (
-          <button type="button" className="notion-button slides-wizard-reset" onClick={() => void resumeSlideImageJob(donePageId)}>
-            {t("Resume")}
-          </button>
+          // 配図のコードをダウンロードできなかったときは、再開しても読めない。代わりに再読み込みを出す。
+          isChunkLoadFailedMessage(imageJob.error) ? (
+            <button type="button" className="notion-button slides-wizard-reset" onClick={reloadPage}>
+              {t("Reload page")}
+            </button>
+          ) : (
+            <button type="button" className="notion-button slides-wizard-reset" onClick={() => void resumeSlideImageJob(donePageId)}>
+              {t("Resume")}
+            </button>
+          )
         )}
         <button type="button" data-autofocus={canOpen ? undefined : true} className="notion-button" onClick={() => closeAiGenerate()}>
           {t("Close")}

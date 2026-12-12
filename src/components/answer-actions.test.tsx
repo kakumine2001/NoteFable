@@ -154,8 +154,14 @@ vi.mock("@/components/draw-diagram-dialog", () => ({
 }));
 
 import { AnswerActions, resetAnswerSaveStateForTests, setAnswerExportLoaderForTests } from "./answer-actions";
+import { isKeepingDraftsForReload, resetKeepDraftsForReloadForTests } from "@/lib/pending-draft";
 
 type ElementLike = { type?: unknown; props?: Record<string, unknown> };
+
+// Turbopack の実行時がチャンクをダウンロードできなかったときと同じ形の Error。
+function chunkLoadError(message: string) {
+  return Object.assign(new Error(message), { name: "ChunkLoadError" });
+}
 
 function textOf(node: unknown): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -179,6 +185,18 @@ function findElement(node: unknown, predicate: (el: ElementLike) => boolean): El
   const el = node as ElementLike;
   if (el.type && predicate(el)) return el;
   return el.props && "children" in el.props ? findElement(el.props.children, predicate) : null;
+}
+
+function findAll(node: unknown, predicate: (el: ElementLike) => boolean, found: ElementLike[] = []): ElementLike[] {
+  if (!node || typeof node !== "object") return found;
+  if (Array.isArray(node)) {
+    for (const child of node) findAll(child, predicate, found);
+    return found;
+  }
+  const el = node as ElementLike;
+  if (el.type && predicate(el)) found.push(el);
+  if (el.props && "children" in el.props) findAll(el.props.children, predicate, found);
+  return found;
 }
 
 async function flushMicrotasks(turns = 12) {
@@ -383,6 +401,27 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(findElement(mounted.tree, (el) => el.type === "a" && textOf(el).includes("Open saved page"))).not.toBeNull();
   });
 
+  it("keeps the save error when answer-export fails for another reason than a download", async () => {
+    installBrowserStubs();
+    // モジュールの実行中に投げられたエラー（コードの不具合）は、ダウンロードの失敗ではない。
+    setAnswerExportLoaderForTests(() => Promise.reject(new TypeError("x is not a function")));
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ page: { id: "page-other" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const mounted = hookRuntime.mount(() => AnswerActions({
+      messageId: "c123456789012345678905",
+      content: "Other body",
+      sessionId: "sess-5",
+      conversationTitle: "Other Chat",
+    }));
+    openOptionsMenu(mounted);
+    await flushMicrotasks();
+    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))!;
+    (saveButton.props?.onClick as () => void)();
+    await flushMicrotasks();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(textOf(findElement(mounted.tree, (el) => el.props?.role === "alert"))).toBe("Could not save to page. Try again.");
+  });
+
   it("surfaces the existing download error when answer-export fails to load, then succeeds on retry", async () => {
     const { clickedLinks } = installBrowserStubs();
     const loader = vi.fn<() => Promise<typeof realAnswerExport>>()
@@ -423,5 +462,71 @@ describe("AnswerActions lazy answer-export loading", () => {
     expect(loader).toHaveBeenCalledTimes(3);
     expect(clickedLinks).toHaveLength(1);
     expect(clickedLinks[0].download).toBe("Greeting.md");
+  });
+
+  it("asks to reload and offers Reload page instead of the save retry when answer-export fails to download", async () => {
+    const { fakeWindow } = installBrowserStubs();
+    const reload = vi.fn();
+    Object.assign(fakeWindow.location, { reload });
+    resetKeepDraftsForReloadForTests();
+    setAnswerExportLoaderForTests(() => Promise.reject(chunkLoadError("Failed to load chunk /_next/static/chunks/x.js")));
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ page: { id: "page-x" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const mounted = hookRuntime.mount(() => AnswerActions({
+      messageId: "c123456789012345678906",
+      content: "Chunk body",
+      sessionId: "sess-6",
+      conversationTitle: "Chunk Chat",
+    }));
+    openOptionsMenu(mounted);
+    await flushMicrotasks();
+    const saveButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))!;
+    (saveButton.props?.onClick as () => void)();
+    await flushMicrotasks();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    // 実行時は失敗したチャンクを覚えたままにするので、やり直しではなく再読み込みを勧める（英語のエラー文は出さない）。
+    expect(textOf(findElement(mounted.tree, (el) => el.props?.role === "alert"))).toBe("Check your connection, then reload the page.");
+    expect(findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Retry saving to page"))).toBeNull();
+    expect(findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))).toBeNull();
+    // 再読み込みを勧めたので、入力欄の本文は再読み込みの間だけ預ける。
+    expect(isKeepingDraftsForReload()).toBe(true);
+    const reloadButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el) === "Reload page")!;
+    expect(reloadButton.props?.role).toBe("menuitem");
+    (reloadButton.props?.onClick as () => void)();
+    expect(reload).toHaveBeenCalledTimes(1);
+    // 会話のダウンロードは失敗していないので、そのまま出ている（「ページを再読み込み」は 1 つだけ）。
+    expect(findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Download conversation"))).not.toBeNull();
+    expect(findAll(mounted.tree, (el) => el.type === "button" && textOf(el) === "Reload page")).toHaveLength(1);
+  });
+
+  it("offers Reload page instead of downloading again when answer-export fails to download on download", async () => {
+    const { fakeWindow, clickedLinks } = installBrowserStubs();
+    const reload = vi.fn();
+    Object.assign(fakeWindow.location, { reload });
+    setAnswerExportLoaderForTests(() => Promise.reject(chunkLoadError("Failed to load chunk /_next/static/chunks/x.js")));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json({
+      messages: [{ role: "USER", content: "Hi" }, { role: "ASSISTANT", content: "Hello" }],
+    }))));
+    const mounted = hookRuntime.mount(() => AnswerActions({
+      messageId: "c123456789012345678907",
+      content: "Hello",
+      sessionId: "sess-7",
+      conversationTitle: "Greeting",
+    }));
+    openOptionsMenu(mounted);
+    await flushMicrotasks();
+    const downloadButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Download conversation"))!;
+    (downloadButton.props?.onClick as () => void)();
+    await flushMicrotasks();
+
+    expect(clickedLinks).toHaveLength(0);
+    expect(textOf(findElement(mounted.tree, (el) => el.props?.role === "alert"))).toBe("Check your connection, then reload the page.");
+    expect(findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Download conversation"))).toBeNull();
+    // 保存はまだ失敗していないので、そのまま出ている。
+    expect(findElement(mounted.tree, (el) => el.type === "button" && textOf(el).includes("Save to page"))).not.toBeNull();
+    const reloadButton = findElement(mounted.tree, (el) => el.type === "button" && textOf(el) === "Reload page")!;
+    (reloadButton.props?.onClick as () => void)();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
