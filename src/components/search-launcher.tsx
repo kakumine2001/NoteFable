@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-// 検索の小窓の見た目。ノートの目次・リンク・ネイティブからの移動で使う強調（search-reveal.ts の search-reveal-flash）もここにあり、
-// 小窓を開く前から要るので、本体（search-dialog.tsx）と一緒に遅延読み込みせず、最初の読み込みに残す。
+import { useEffect, useRef, useState } from "react";
+// 検索の小窓の見た目は先に読み、移動先の強調は /note-embed と共有する globals.css に置く。
 import "@/components/search-dialog.css";
 import type { SearchDialogProps } from "@/components/search-dialog";
 import { LazySearchDialog, preloadSearchDialog } from "@/lib/lazy-dialogs";
+import { MAX_SEARCH_QUERY_CHARS } from "@/types/search";
 import { isSearchShortcut } from "@/lib/search-shortcut";
 
 export function useSearchShortcut(onOpen: () => void) {
@@ -36,6 +36,35 @@ export function useSearchShortcut(onOpen: () => void) {
 // Chats と Notes をまとめて探す小窓（Ctrl/Cmd+K）。開いている間だけ本体（search-dialog.tsx）を載せる。
 // 本体は遅延読み込みで、読み込み済みなら開いたその場で出る。まだなら 150ms 後に読み込み中の表示を出し、Esc・「戻る」・背景で取り消せる。
 export function SearchDialog({ open, onClose, ...props }: SearchDialogProps) {
-  if (!open) return null;
-  return <LazySearchDialog {...props} onClose={onClose} onLazyDismiss={onClose} />;
+  return open ? <OpenSearch {...props} onClose={onClose} /> : null;
+}
+
+// 閉じたら途中の入力も捨てる。検索欄が届くまでは、元の入力欄からフォーカスが外れた間の文字だけ預かる。
+function OpenSearch({ onClose, ...props }: Omit<SearchDialogProps, "open">) {
+  const [initialQuery, setInitialQuery] = useState("");
+  const pending = useRef(false);
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!pending.current || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      // 読み込み中・失敗時には <dialog> が開いているため、通常のショートカット処理は働かない。
+      if (isSearchShortcut(event)) {
+        event.preventDefault();
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const active = document.activeElement;
+      if (active !== document.body && !active?.classList.contains("lazy-dialog-loading")) return;
+      const key = event.key;
+      if (key !== "Backspace" && Array.from(key).length !== 1) return;
+      event.preventDefault();
+      setInitialQuery((text) => {
+        if (key === "Backspace") return Array.from(text).slice(0, -1).join("");
+        return text.length + key.length <= MAX_SEARCH_QUERY_CHARS ? text + key : text;
+      });
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+  return <LazySearchDialog {...props} initialQuery={initialQuery} onClose={onClose} onLazyDismiss={onClose}
+    onLazyPendingChange={(value) => { pending.current = value; }} />;
 }

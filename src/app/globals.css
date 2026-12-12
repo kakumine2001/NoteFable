@@ -7552,3 +7552,18 @@ dialog.notes-dialog.ai-gen-dialog[open] {
   .ai-gen-kind-card { align-items: center; padding: 0.55rem 0.7rem; }
   .ai-gen-footer .notion-button { min-height: 2.5rem; }
 }
+
+/* 検索結果から開いたノートのブロック・会話のメッセージを少しの間だけ目立たせる（search-reveal.ts が付け外しする）。
+   背景が白でも暗くても見える半透明の黄色。BlockNote の CSS は後から同じ詳細度で読み込まれ、コードブロックの背景指定も強いので、
+   アニメーション（通常の指定より優先される）で背景を動かし、枠線は静的にも残す。 */
+.search-reveal-flash, .bn-block-content.search-reveal-flash {
+  border-radius: 6px; box-shadow: 0 0 0 3px rgba(255, 207, 0, 0.5); animation: search-reveal-flash 2s ease-out backwards;
+}
+@keyframes search-reveal-flash {
+  0%, 60% { background-color: rgba(255, 207, 0, 0.42); box-shadow: 0 0 0 3px rgba(255, 207, 0, 0.5); }
+  100% { background-color: rgba(255, 207, 0, 0); box-shadow: 0 0 0 3px rgba(255, 207, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 動かさず、時間が来るまで一定の強調だけを出す。 */
+  .search-reveal-flash, .bn-block-content.search-reveal-flash { animation: none; background-color: rgba(255, 207, 0, 0.42); outline: 2px solid rgba(255, 207, 0, 0.9); }
+}

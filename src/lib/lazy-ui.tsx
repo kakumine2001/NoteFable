@@ -148,10 +148,13 @@ function LazyDialogFallback({
   }, [focusDialog]);
 
   useEffect(() => {
-    if (focusDialog) return;
+    if (mode === "error") keepDraftsForReload();
+    if (focusDialog) {
+      // Tab で移った「閉じる」は失敗表示への切り替えで外れるので、あらためて小窓へ戻す。
+      dialogRef.current?.focus({ preventScroll: true });
+      return;
+    }
     if (mode === "error") {
-      // 再読み込みを勧めたので、ブラウザの再読み込みでも入力欄の本文を預ける（pending-draft.ts）。
-      keepDraftsForReload();
       // 最初のフォーカスは一番安全な「閉じる」に置く。再読み込みはオフラインだとアプリごと失い、入力途中の内容も消えるため、Enter 一つでは起こさない。
       (closeRef.current ?? reloadRef.current ?? dialogRef.current)?.focus({ preventScroll: true });
     } else {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useT } from "@/components/i18n-provider";
 import { msg } from "@/lib/i18n/translate";
 import { LazySignInDialog, SIGN_IN_INTENT_HANDLERS, useSignInEntryPresence } from "@/lib/lazy-dialogs";
@@ -74,13 +75,15 @@ export function SignInButton({ className = "", onBeforeSignIn, icon }: { classNa
   return (
     <>
       <button type="button" className={`signin-open-button ${className}`} {...SIGN_IN_INTENT_HANDLERS} onClick={() => { dismissAppleAuthError(); setOpen(true); }}>{icon}<span>{t("Sign in")}</span></button>
-      {dialogOpen && (
+      {/* 携帯ではボタンの親（PC のサイドバー）が隠れていても Apple の失敗を表示する。 */}
+      {dialogOpen && createPortal(
         <LazySignInDialog
           onClose={close}
           onBeforeSignIn={onBeforeSignIn}
           initialError={showAppleError ? msg("Sign-in failed. Try again") : ""}
           onLazyDismiss={close}
-        />
+        />,
+        document.body,
       )}
     </>
   );

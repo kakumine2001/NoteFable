@@ -104,9 +104,9 @@ function ResultRow({ id, index, result, terms, projectName, active, onHover, onS
   );
 }
 
-function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, onOpenNote }: Omit<SearchDialogProps, "open">) {
+function SearchPanel({ initialQuery = "", view, projects, currentProjectId, onClose, onOpenChat, onOpenNote }: Omit<SearchDialogProps, "open">) {
   const { t, dir } = useI18n();
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initialQuery);
   const [scope, setScope] = useState<SearchScope>("all");
   // Chats タブの絞り込み。"" はすべてのプロジェクト。
   const [projectChoice, setProjectChoice] = useState("");
@@ -376,6 +376,7 @@ function SearchPanel({ view, projects, currentProjectId, onClose, onOpenChat, on
 }
 
 export type SearchDialogProps = {
+  initialQuery?: string;
   open: boolean;
   onClose: () => void;
   // いま開いている画面。同じ種類の結果（chat なら Chats、pages なら Notes）を先に並べる。
@@ -390,8 +391,8 @@ export type SearchDialogProps = {
 
 // Chats と Notes をまとめて探す小窓（Ctrl/Cmd+K）。スマホ（640px 未満）では全画面のシートになり、端末の「戻る」で閉じる。
 // 開いている間だけ載る（search-launcher.tsx の SearchDialog が open の間だけ描く）ので、開くたびに入力・タブ・結果は空に戻る。
-export function SearchDialogBody({ onClose, view, projects, currentProjectId, onOpenChat, onOpenNote }: Omit<SearchDialogProps, "open">) {
+export function SearchDialogBody({ initialQuery, onClose, view, projects, currentProjectId, onOpenChat, onOpenNote }: Omit<SearchDialogProps, "open">) {
   useBackToClose(true, onClose);
   if (typeof document === "undefined") return null;
-  return createPortal(<SearchPanel view={view} projects={projects} currentProjectId={currentProjectId} onClose={onClose} onOpenChat={onOpenChat} onOpenNote={onOpenNote} />, document.body);
+  return createPortal(<SearchPanel initialQuery={initialQuery} view={view} projects={projects} currentProjectId={currentProjectId} onClose={onClose} onOpenChat={onOpenChat} onOpenNote={onOpenNote} />, document.body);
 }

@@ -18,7 +18,7 @@ export function preloadAiCreationDialogs() {
   return aiCreationDialogs.preload();
 }
 
-// 2) ページのバージョン履歴ダイアログ（独立チャンク：note-markdown / canvas-document / note-trash-history.css を AI 生成系と分離）。
+// 2) ページのバージョン履歴ダイアログ（独立チャンク：note-markdown / canvas-document を AI 生成系と分離）。
 const noteHistoryDialog = createLazyModule(() => import("@/components/note-history-dialog"));
 
 export const LazyNoteHistoryDialog = createLazyUi(noteHistoryDialog, (mod) => mod.NoteHistoryDialog);
@@ -84,9 +84,9 @@ export function preloadImageViewer() {
 }
 
 // 開ける画像が画面に出たら、空き時間に先読みする（押した瞬間に開けるように）。起動直後の先読み（ページ一覧・チャット・絵文字など）と
-// 競らないよう、ほかの遅延ダイアログと同じだけ待つ。予約は 1 回だけで、予約したのに読まれないまま時間がたった
+// 競らないよう、最初のダイアログと次のダイアログの間を使う。予約は 1 回だけで、予約したのに読まれないまま時間がたった
 // （実行の時点でオフライン・省データだったので見送られた）ときだけ、次に画像が出たときに予約し直す。
-const IMAGE_VIEWER_IDLE_DELAY_MS = 3500;
+const IMAGE_VIEWER_IDLE_DELAY_MS = 4250;
 const IMAGE_VIEWER_IDLE_RETRY_MS = 15_000;
 let imageViewerIdleScheduledAt: number | null = null;
 

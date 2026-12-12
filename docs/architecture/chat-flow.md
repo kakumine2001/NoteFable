@@ -546,7 +546,9 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 ### 跳到命中的位置
 
-搜索面板是命令面板式对话框（`src/components/search-dialog.tsx`，按需加载；Ctrl/Cmd+K 的判定在 `src/lib/search-shortcut.ts`，快捷键、开关外壳和 `search-dialog.css`（含跳转高亮 `search-reveal-flash`）留在首屏的 `src/components/search-launcher.tsx`），Ctrl/Cmd+K 打开（`useSearchShortcut`；在 BlockNote 编辑器、contenteditable 里不响应，因为那里 Ctrl+K 是插入链接；按下 Ctrl / Cmd 时就开始下载面板本体），输入 250ms 去抖、旧请求取消、可按 All / Chats / Pages 过滤，上下键与 Enter 选择，手机上是全屏面板，Android 返回键可关闭。Chats 标签下，只要有聊天项目，就多一个 “Project” 下拉（`All projects` 加各项目，当前会话所在项目排在最前，但不预选）；选了项目就把 `projectId` 带给 API，所选项目被删掉时回到 All。`page.tsx`（经 `WorkspaceDialogs`，`src/components/workspace-page/workspace-dialogs.tsx`）通过可选属性 `projects`、`currentProjectId` 传入。命中的词用 `<mark>` 标出，同样跨过表记差异（`splitHighlight` 基于 `findTermRanges`，范围取原文：`api` 标出 `ＡＰＩ`，`データ` 标出 `でーた`）；Chats 结果行右侧显示所属项目名，来自附件的命中显示回形针和 “in 文件名” 代替发言者。选择一条结果时先 `onClose()`，再调用 `onOpenChat(id, messageId)` 或 `onOpenNote(id, blockId)`。
+搜索面板首次下载期间，重复按 Ctrl/Cmd+K 由应用处理。直接输入的文字和退格保留到搜索框出现，组合输入期间不拦截按键。取消会清空这次输入。跳转高亮 `search-reveal-flash` 在 `globals.css`，工作区和内嵌编辑器均可用。登录弹窗与其加载提示挂在文档顶层，让手机上隐藏的桌面侧栏不会遮住 Apple 登录失败的提示。
+
+搜索面板是命令面板式对话框（`src/components/search-dialog.tsx`，按需加载；Ctrl/Cmd+K 的判定在 `src/lib/search-shortcut.ts`，快捷键、开关外壳和 `search-dialog.css`留在首屏的 `src/components/search-launcher.tsx`），Ctrl/Cmd+K 打开（`useSearchShortcut`；在 BlockNote 编辑器、contenteditable 里不响应，因为那里 Ctrl+K 是插入链接；按下 Ctrl / Cmd 时就开始下载面板本体），输入 250ms 去抖、旧请求取消、可按 All / Chats / Pages 过滤，上下键与 Enter 选择，手机上是全屏面板，Android 返回键可关闭。Chats 标签下，只要有聊天项目，就多一个 “Project” 下拉（`All projects` 加各项目，当前会话所在项目排在最前，但不预选）；选了项目就把 `projectId` 带给 API，所选项目被删掉时回到 All。`page.tsx`（经 `WorkspaceDialogs`，`src/components/workspace-page/workspace-dialogs.tsx`）通过可选属性 `projects`、`currentProjectId` 传入。命中的词用 `<mark>` 标出，同样跨过表记差异（`splitHighlight` 基于 `findTermRanges`，范围取原文：`api` 标出 `ＡＰＩ`，`データ` 标出 `でーた`）；Chats 结果行右侧显示所属项目名，来自附件的命中显示回形针和 “in 文件名” 代替发言者。选择一条结果时先 `onClose()`，再调用 `onOpenChat(id, messageId)` 或 `onOpenNote(id, blockId)`。
 
 跳转靠两种锚点，由 `src/lib/search-reveal.ts` 在目标页面渲染后使用：
 

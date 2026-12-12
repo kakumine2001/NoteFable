@@ -530,6 +530,57 @@ describe("workspace dialogs load on demand", () => {
     await again.unmount();
   });
 
+  it("hands cold typing to the real search field and returns focus to the original composer", async () => {
+    const d = deferred<Record<string, unknown>>();
+    vi.doMock("@/components/search-dialog", () => d.promise);
+    const { SearchDialog, useSearchShortcut } = await import("@/components/search-launcher");
+    const { LAZY_UI_INDICATOR_DELAY_MS } = await import("@/lib/lazy-ui");
+    function Workspace() {
+      const [open, setOpen] = useState(false);
+      useSearchShortcut(() => setOpen(true));
+      return <><textarea /><SearchDialog open={open} onClose={() => setOpen(false)} view="chat"
+        onOpenChat={noop} onOpenNote={noop} /></>;
+    }
+    const mounted = await mount(<Workspace />);
+    const field = mounted.container.querySelector("textarea")!;
+    field.focus();
+    await act(async () => { pressKey("k", { ctrlKey: true }); });
+    await act(async () => { pressKey("a"); vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    await act(async () => {
+      expect(pressKey("k", { metaKey: true }).defaultPrevented).toBe(true);
+      pressKey(" "); pressKey("B"); pressKey("Backspace"); pressKey("c");
+    });
+    const real = await vi.importActual<Record<string, unknown>>("@/components/search-dialog");
+    await act(async () => { d.resolve(real); await d.promise; });
+    const search = doc.body.querySelector<HTMLInputElement>(".search-panel input");
+    expect(search?.value).toBe("a c");
+    expect(doc.activeElement).toBe(search);
+    expect(field.value).toBe("");
+    expect(pushCount).toBe(1);
+    await act(async () => { triggerUserBack(); });
+    expect(doc.body.querySelector(".search-panel")).toBeNull();
+    expect(doc.activeElement).toBe(field);
+    await mounted.unmount();
+  });
+
+  it("keeps keyboard focus and owns Ctrl+K when a slow search download fails", async () => {
+    const d = deferred<Record<string, unknown>>();
+    vi.doMock("@/components/search-dialog", () => d.promise);
+    const { SearchDialog, useSearchShortcut } = await import("@/components/search-launcher");
+    const { LAZY_UI_INDICATOR_DELAY_MS } = await import("@/lib/lazy-ui");
+    function Workspace() {
+      useSearchShortcut(noop);
+      return <SearchDialog open onClose={noop} view="chat" onOpenChat={noop} onOpenNote={noop} />;
+    }
+    const mounted = await mount(<Workspace />);
+    await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
+    doc.body.querySelector<HTMLButtonElement>(".lazy-dialog-loading button")!.focus();
+    await act(async () => { d.reject(new Error("offline")); await d.promise.catch(noop); });
+    expect(doc.activeElement).toBe(doc.body.querySelector(".lazy-dialog-error"));
+    expect(pressKey("k", { ctrlKey: true }).defaultPrevented).toBe(true);
+    await mounted.unmount();
+  });
+
   it("search: Ctrl/Cmd+K opens search both preloaded and cold, and pressing Ctrl or Cmd starts the download", async () => {
     const d = deferred<Record<string, unknown>>();
     let imported = 0;
@@ -742,7 +793,7 @@ describe("workspace dialogs load on demand", () => {
       await act(async () => { click(open!); });
       expect(pushCount).toBe(1);
       await act(async () => { vi.advanceTimersByTime(LAZY_UI_INDICATOR_DELAY_MS); });
-      expect(mounted.container.querySelector(".lazy-dialog-loading")).not.toBeNull();
+      expect(doc.body.querySelector(".lazy-dialog-loading")).not.toBeNull();
 
       // 本体は本物と同じく、ページを離れる前に onBeforeSignIn（送れなかった本文を預ける）を呼んでから Google へ進む。
       const signIn = vi.fn();
@@ -759,7 +810,8 @@ describe("workspace dialogs load on demand", () => {
         await d.promise;
         await Promise.resolve();
       });
-      const body = mounted.container.querySelector('[data-body="sign-in"]');
+      const body = doc.body.querySelector('[data-body="sign-in"]');
+      expect(mounted.container.contains(body)).toBe(false);
       expect(body).not.toBeNull();
       expect(body!.getAttribute("data-error")).toBe("");
       expect(pushCount).toBe(1);
@@ -800,10 +852,10 @@ describe("workspace dialogs load on demand", () => {
         await d.promise;
         await Promise.resolve();
       });
-      expect(mounted.container.querySelector('[data-body="sign-in"]')?.getAttribute("data-has-before")).toBe("false");
+      expect(doc.body.querySelector('[data-body="sign-in"]')?.getAttribute("data-has-before")).toBe("false");
       expect(pushCount).toBe(1);
       await act(async () => { triggerUserBack(); });
-      expect(mounted.container.querySelector('[data-body="sign-in"]')).toBeNull();
+      expect(doc.body.querySelector('[data-body="sign-in"]')).toBeNull();
       expect(historyIndex).toBe(0);
       await mounted.unmount();
     });
