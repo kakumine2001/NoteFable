@@ -49,8 +49,9 @@ type Entry = "Attach pages" | "Generate an image" | "Create page" | "Generate sl
 type Mode = "loaded" | "waiting" | "loading" | "failed" | "arrives";
 type Method = "Escape" | "Close" | "Back";
 
-const DESKTOP_ENTRIES: Entry[] = ["Attach pages", "Generate an image", "Create page", "Generate slides"];
-// スマホのシートには「画像を生成」の行がない（「画像を作る」はモードの切り替えでダイアログを開かない）。
+// チャットの入力欄の「＋」が出す行のうち、ダイアログを開くもの（「画像を作る」はモードの切り替えでダイアログを開かない）。
+// パソコンの「ノートを添付」は入力欄の下のボタンにあり、「画像を生成」はページの AI パネルの「＋」だけにある。
+const DESKTOP_ENTRIES: Entry[] = ["Create page", "Generate slides"];
 const PHONE_ENTRIES: Entry[] = ["Attach pages", "Create page", "Generate slides"];
 // waiting: まだ何も出ていない 150ms 未満（閉じるボタンはまだないので Esc と「戻る」だけ）。
 const CASES: Array<[Mode, Method]> = [
@@ -77,6 +78,8 @@ describe("focus returns to the composer's + button after a dialog opened from it
   let activeEl: HTMLElement;
   let stack: Array<{ state: unknown }>;
   let historyIndex: number;
+  // 指で使う端末か（matchMedia("(pointer: coarse)")）。スマホのシートの場面では true にする。
+  let coarse = false;
   // 途中で失敗したテストの画面も必ず片付け、次のテストへ「戻る」の登録やフォーカスを持ち越さない。
   const unmounts: Array<() => Promise<void>> = [];
 
@@ -133,6 +136,10 @@ describe("focus returns to the composer's + button after a dialog opened from it
       },
     };
     Object.defineProperty(win, "history", { value: history, configurable: true });
+    Object.defineProperty(win, "matchMedia", {
+      value: (query: string) => ({ matches: coarse && query === "(pointer: coarse)" }),
+      configurable: true,
+    });
     Object.defineProperty(win, "location", {
       value: { href: "https://app.notefable.test/en/app", reload: vi.fn() },
       configurable: true,
@@ -206,6 +213,7 @@ describe("focus returns to the composer's + button after a dialog opened from it
     activeEl = doc.body as unknown as HTMLElement;
     stack = [{ state: null }];
     historyIndex = 0;
+    coarse = false;
   });
 
   afterEach(async () => {
@@ -309,8 +317,6 @@ describe("focus returns to the composer's + button after a dialog opened from it
           <AttachMenu
             disabled={false}
             onFilesChange={() => {}}
-            onAttachPages={open("Attach pages")}
-            onGenerateImage={open("Generate an image")}
             onToggleImageMode={() => {}}
             onCreatePage={open("Create page")}
             onGenerateSlides={open("Generate slides")}
@@ -356,6 +362,7 @@ describe("focus returns to the composer's + button after a dialog opened from it
     for (const entry of phone ? PHONE_ENTRIES : DESKTOP_ENTRIES) {
       for (const [mode, method] of CASES) {
         it(`${surface} › ${entry} › ${mode} › closed with ${method}`, async () => {
+          coarse = phone;
           const load = deferred<{ default: ComponentType<DialogProps> }>();
           const Lazy = createLazyUi(() => load.promise);
           if (mode === "loaded") {
@@ -432,6 +439,7 @@ describe("focus returns to the composer's + button after a dialog opened from it
       return <CreatePageDialog sessionId="session-1" model="luna" busy={false} onClose={onClose} />;
     }
     for (const phone of [false, true]) {
+      coarse = phone;
       for (const method of ["Close", "Escape", "Back"] as Method[]) {
         const mounted = await mount(<Composer phone={phone} Dialog={RealCreatePage} />);
         await openFromPlus(phone, "Create page");
@@ -449,6 +457,7 @@ describe("focus returns to the composer's + button after a dialog opened from it
     function RealAttachPages({ onClose }: DialogProps) {
       return <AttachPageDialog initial={[]} onClose={onClose} onAttach={() => {}} />;
     }
+    coarse = true;
     for (const method of ["Close", "Escape", "Back"] as Method[]) {
       const mounted = await mount(<Composer phone Dialog={RealAttachPages} />);
       await openFromPlus(true, "Attach pages");
@@ -458,6 +467,57 @@ describe("focus returns to the composer's + button after a dialog opened from it
       expect(historyIndex).toBe(0);
       expect(doc.activeElement).toBe(plusButton());
       await mounted.unmount();
+    }
+  });
+
+  it("AttachMenu puts focus on + before it runs any dialog entry (also the page AI panel's Attach pages and Generate an image)", async () => {
+    const seen: Record<string, Element | null> = {};
+    const record = (name: string) => () => { seen[name] = doc.activeElement; };
+    const mounted = await mount(
+      <AttachMenu
+        disabled={false}
+        onFilesChange={() => {}}
+        onAttachPages={record("Attach pages")}
+        onGenerateImage={record("Generate an image")}
+        onCreatePage={record("Create page")}
+        onGenerateSlides={record("Generate slides")}
+      />,
+    );
+    for (const entry of ["Attach pages", "Generate an image", "Create page", "Generate slides"]) {
+      await click(plusButton());
+      await click(rowButton(entry));
+      expect(doc.querySelector('[role="menu"]')).toBeNull();
+      expect(seen[entry]).toBe(plusButton());
+    }
+    await mounted.unmount();
+  });
+
+  it("useDialogFocusReturn returns focus to the opener, but not to a text field on a touch device (no keyboard popping up)", async () => {
+    function Host({ show }: { show: boolean }) {
+      return show ? <TestDialog onClose={() => {}} /> : null;
+    }
+    for (const [opener, touch, expected] of [
+      ["button", false, "opener"],
+      ["button", true, "opener"],
+      ["textarea", false, "opener"],
+      ["textarea", true, "body"],
+    ] as const) {
+      coarse = touch;
+      const field = doc.createElement(opener);
+      doc.body.appendChild(field);
+      field.focus();
+      const container = doc.createElement("div");
+      doc.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => { root.render(<Host show />); });
+      expect(openDialog()).not.toBeNull();
+      expect(doc.activeElement).not.toBe(field);
+      await act(async () => { root.render(<Host show={false} />); });
+      expect(doc.activeElement).toBe(expected === "opener" ? field : doc.body);
+      await act(async () => { root.unmount(); });
+      await flush();
+      container.remove();
+      field.remove();
     }
   });
 });
