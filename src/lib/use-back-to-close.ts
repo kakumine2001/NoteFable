@@ -194,13 +194,16 @@ export function useBackToClose(open: boolean, onClose: () => boolean | void, esc
 
   // 開いた要素は、描画直後（レイアウト副作用）に控える。showModal() はふつう後の useEffect で呼ばれ、
   // 先に閉じたメニューの後始末（AnswerMenu の useLayoutEffect）も済んでいるので、ここで見えるのが開いた要素。
-  // 閉じるときの後始末は要素を DOM から外す前に走るので、ここでモーダルの <dialog> が開いているかを見る
-  // （下から出るシートなど <dialog> を使わないものは、これまでどおりフォーカスを動かさない）。
+  // 閉じるときの後始末は要素を DOM から外す前に走るので、ここで「開いた要素を含まない、開いているモーダルの <dialog>」
+  // （＝このダイアログ自身）があるかを見る。下から出るシートなど <dialog> を使わないものは、ダイアログの中で開いたものも含めて、
+  // これまでどおりフォーカスを動かさない（そのとき開いている <dialog> は、開いた要素を含む外側のものだけ）。
   useLayoutEffect(() => {
     if (!open) return;
     openerRef.current = document.activeElement;
+    modalRef.current = false;
     return () => {
-      modalRef.current = document.querySelector("dialog[open]") !== null;
+      const opener = openerRef.current;
+      modalRef.current = Array.from(document.querySelectorAll("dialog[open]")).some((dialog) => !opener || !dialog.contains(opener));
     };
   }, [open]);
 

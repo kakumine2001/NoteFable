@@ -455,6 +455,68 @@ describe("focus returns to the opener when a modal dialog closes", () => {
       expect(doc.activeElement).toBe(doc.body);
     });
 
+    it("a sheet that is not <dialog> keeps today's behavior inside an open dialog too (emoji drawer in a dialog)", async () => {
+      function Drawer({ onClose }: DialogProps) {
+        useBackToClose(true, onClose);
+        return <div role="dialog"><button type="button" onClick={onClose}>Pick</button></div>;
+      }
+      function DialogWithDrawer({ onClose }: DialogProps) {
+        const ref = useRef<HTMLDialogElement>(null);
+        const [drawer, setDrawer] = useState(false);
+        useBackToClose(true, onClose);
+        useEffect(() => { ref.current?.showModal(); }, []);
+        return (
+          <dialog ref={ref}>
+            <button type="button" onClick={() => setDrawer(true)}>Emoji</button>
+            {drawer && <Drawer onClose={() => setDrawer(false)} />}
+          </dialog>
+        );
+      }
+      await mount(<Host Dialog={DialogWithDrawer} />);
+      await openFrom("Open");
+      await click(byText("Emoji", topDialog()!));
+      await flush();
+      await click(byText("Pick"));
+      await flush();
+      expect(byText("Pick")).toBeNull();
+      expect(openDialogs()).toHaveLength(1);
+      expect(doc.activeElement).toBe(doc.body);
+    });
+
+    it("an Esc setting that changes while open does not move focus (also after an earlier open and close)", async () => {
+      // 開閉しても描画され続け、useBackToClose(open, …, escape) を持ち続けるもの。
+      function Inner({ onClose, onToggle }: DialogProps & { onToggle: () => void }) {
+        const ref = useRef<HTMLDialogElement>(null);
+        useEffect(() => { ref.current?.showModal(); }, []);
+        return (
+          <dialog ref={ref}>
+            <button type="button" onClick={onToggle}>Toggle</button>
+            <button type="button" onClick={onClose}>Close</button>
+          </dialog>
+        );
+      }
+      function Persistent() {
+        const [open, setOpen] = useState(false);
+        const [escape, setEscape] = useState(true);
+        useBackToClose(open, () => setOpen(false), escape);
+        return (
+          <div>
+            <button type="button" onClick={() => setOpen(true)}>Open</button>
+            {open && <Inner onClose={() => setOpen(false)} onToggle={() => setEscape((value) => !value)} />}
+          </div>
+        );
+      }
+      await mount(<Persistent />);
+      await openFrom("Open");
+      await closeBy("Close");
+      await openFrom("Open");
+      await click(byText("Toggle", topDialog()!));
+      (doc.activeElement as HTMLElement).blur();
+      await flush();
+      expect(openDialogs()).toHaveLength(1);
+      expect(doc.activeElement).toBe(doc.body);
+    });
+
     for (const [opener, touch, expected] of [
       ["button", false, "opener"],
       ["button", true, "opener"],
@@ -654,6 +716,27 @@ describe("focus returns to the opener when a modal dialog closes", () => {
         expect(doc.activeElement).toBe(triggerButton);
       });
     }
+
+    it("chat row menu on a touch device: when the composer had focus (iPhone taps do not move focus), picking a row does not refocus it", async () => {
+      coarse = true;
+      const Sidebar = await chatSidebar();
+      function WithComposer() {
+        return <div><textarea aria-label="Message" /><Sidebar /></div>;
+      }
+      await mount(<WithComposer />);
+      const composer = doc.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+      composer.focus();
+      // iPhone の Safari ではボタンを押してもフォーカスは移らない。
+      await act(async () => { byLabel("Actions for Trip plan")!.click(); });
+      await flush();
+      const menu = topDialog()!;
+      await act(async () => { Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((button) => button.textContent?.includes("Delete"))!.click(); });
+      await flush();
+      expect(doc.activeElement).not.toBe(composer);
+      await closeBy("Escape");
+      expect(openDialogs()).toEqual([]);
+      expect(doc.activeElement).not.toBe(composer);
+    });
 
     it("chat row menu › Escape on the menu itself returns to the … button", async () => {
       const Sidebar = await chatSidebar();

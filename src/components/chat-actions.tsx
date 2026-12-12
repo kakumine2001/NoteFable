@@ -7,6 +7,7 @@ import { invalidateCachedProjectDetail, patchCachedProjectDetail } from "@/lib/d
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { keepsKeyboardDown } from "@/lib/use-dialog-focus-return";
 import type { ChatProjectSummary, Session } from "@/types/chat";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
@@ -51,6 +52,8 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
   const [creating, setCreating] = useState(false);
   const locked = useRef(false);
   const mounted = useRef(true);
+  // メニューを開いた時点のフォーカス先（ふつうは行の「…」ボタン。iPhone ではボタンを押してもフォーカスが移らず、入力欄のままのことがある）。
+  const [opener] = useState(() => (typeof document === "undefined" ? null : document.activeElement));
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   async function run(work: () => Promise<unknown>) {
     if (locked.current) return;
@@ -63,8 +66,12 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
   const feedback = error && <p role="alert" className="mt-2 text-sm text-[#b91c1c]">{localizeSystemText(error, t)}</p>;
   // メニューの行から次の画面（ダイアログ・名前の変更）を開く。メニューはこのあと消えるので、先にメニューの <dialog> を閉じて
   // ブラウザーに「…」ボタンへフォーカスを戻させてから開く（WAI-ARIA のメニューボタンの順）。次のダイアログはそこを戻り先として覚える。
+  // ただし指で使う端末で開く前のフォーカスが入力欄だったときは閉じない（そこへ戻ると画面キーボードが出る。これまでどおり body に落とす）。
   const menuItem = (label: string, icon: ReactNode, next: ChatAction, danger = false) => <button type="button" role="menuitem" disabled={busy}
-    className={`chat-menu-item${danger ? " is-danger" : ""}`} onClick={event => { event.currentTarget.closest("dialog")?.close(); onAction(next); }}>{icon}{label}</button>;
+    className={`chat-menu-item${danger ? " is-danger" : ""}`} onClick={event => {
+      if (!keepsKeyboardDown(opener)) event.currentTarget.closest("dialog")?.close();
+      onAction(next);
+    }}>{icon}{label}</button>;
   function keyboard(event: React.KeyboardEvent) {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();

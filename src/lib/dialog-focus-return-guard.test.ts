@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 // モーダルの <dialog>（showModal()）を閉じたとき、フォーカスが開いた要素へ戻ることを、全ダイアログについて構造で守る。
@@ -29,39 +30,31 @@ function sourceFiles(dir: string): string[] {
   return out;
 }
 
-// コメントを外す（「showModal() より前に…」のような説明文を数えない）。
-function stripComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1")
-    .replace(/\{\s*\}/g, "{}");
-}
+// TypeScript の構文木で、ファイルの一番外側の宣言（function / const / let / export default）ごとに、コメントを外した本文を取り出す。
+// コメント（「showModal() より前に…」のような説明文）や文字列の中の「//」に惑わされない。
+const printer = ts.createPrinter({ removeComments: true });
 
-// ファイルを、行頭から始まる宣言（function / const / let）ごとに切り分ける。コンポーネントはどれもこの形で書かれている。
-function topLevelBlocks(source: string): Array<{ name: string; body: string }> {
-  const lines = source.split("\n");
-  const blocks: Array<{ name: string; body: string }> = [];
-  let current: { name: string; lines: string[] } = { name: "(module)", lines: [] };
-  const declaration = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s+(\w+)|(?:const|let)\s+(\w+))/;
-  for (const line of lines) {
-    const match = declaration.exec(line);
-    if (match) {
-      blocks.push({ name: current.name, body: current.lines.join("\n") });
-      current = { name: match[1] ?? match[2] ?? "(anonymous)", lines: [] };
-    }
-    current.lines.push(line);
-  }
-  blocks.push({ name: current.name, body: current.lines.join("\n") });
-  return blocks;
+function topLevelBlocks(file: string, source: string): Array<{ name: string; body: string }> {
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  return sourceFile.statements.map((statement) => {
+    let name = "(module)";
+    if (ts.isFunctionDeclaration(statement)) name = statement.name?.text ?? "default";
+    else if (ts.isVariableStatement(statement)) {
+      const first = statement.declarationList.declarations[0];
+      name = first && ts.isIdentifier(first.name) ? first.name.text : "(variables)";
+    } else if (ts.isClassDeclaration(statement)) name = statement.name?.text ?? "default";
+    else if (ts.isExportAssignment(statement)) name = "default";
+    return { name, body: printer.printNode(ts.EmitHint.Unspecified, statement, sourceFile) };
+  });
 }
 
 function modalDialogComponents() {
   const found: Array<{ id: string; body: string }> = [];
   for (const file of sourceFiles(ROOT)) {
-    const source = stripComments(readFileSync(file, "utf8"));
+    const source = readFileSync(file, "utf8");
     if (!source.includes("showModal(")) continue;
     const rel = path.relative(ROOT, file).split(path.sep).join("/");
-    for (const block of topLevelBlocks(source)) {
+    for (const block of topLevelBlocks(file, source)) {
       if (/\.showModal\(\)/.test(block.body)) found.push({ id: `${rel}#${block.name}`, body: block.body });
     }
   }

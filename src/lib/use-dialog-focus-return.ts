@@ -10,7 +10,7 @@ function isTextEntry(element: Element | null): boolean {
 }
 
 // 指で使う端末で、入力欄・本文へはフォーカスを戻さない（戻すと閉じた途端に画面キーボードが出る）。
-function keepsKeyboardDown(opener: Element | null): boolean {
+export function keepsKeyboardDown(opener: Element | null): boolean {
   return isTextEntry(opener) && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
 }
 
