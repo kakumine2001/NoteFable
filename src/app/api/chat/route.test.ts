@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
   findAttachments: vi.fn().mockResolvedValue([]),
   discardStoredFiles: vi.fn(),
   // 分支の複製と取り消しを互いに待たせる鍵（pg_advisory_xact_lock）。
-  executeRaw: vi.fn(async () => 0),
   prepareAttachments: vi.fn<(...args: unknown[]) => Promise<object[]>>(async () => []),
   findSession: vi.fn(),
   findNote: vi.fn(),
@@ -86,7 +85,6 @@ vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   },
   // 会話の行を押さえる問い合わせ（FOR UPDATE）と、回答が出した提案の読み込み。
   $queryRaw: mocks.queryRaw,
-  $executeRaw: mocks.executeRaw,
   notePage: { findFirst: mocks.findNote },
   noteProposal: { updateMany: mocks.attachProposals },
   attachment: { findMany: mocks.findAttachments },
