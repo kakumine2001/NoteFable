@@ -204,10 +204,11 @@ final class ChatViewModelUsageLimitTests: XCTestCase {
 
     @MainActor
     func testPersistedAndUncertainResponsesKeepTheFailedBubbleWithoutRefilling() async {
-        for stored in ["true", "null"] {
+        for (status, stored) in [(500, "true"), (500, "null"), (429, "true"), (429, "null"), (413, "true"), (413, "null")] {
+            let code = status == 413 ? "storage_limit" : "usage_limit"
             let clock = ChatTestClock()
             let release = ChatTestBox(ChatDeferred<Void>())
-            let backend = limitedBackend(ApiException.from(status: 500, body: #"{"error":"failed","turnStored":\#(stored)}"#), release)
+            let backend = limitedBackend(ApiException.from(status: status, body: #"{"error":"failed","turnStored":\#(stored),"code":"\#(code)","tier":"guest","kind":"chat","used":5,"limit":5}"#), release)
             let vm = await newViewModel(backend, clock)
             vm.send("only once")
             release.value.complete()

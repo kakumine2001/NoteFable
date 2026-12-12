@@ -196,7 +196,9 @@ title = message 前部生成（仅作临时标题）
 create USER Message（parentId = root）
 ```
 
-这样，不带 `sessionId` 的发送（页面 AI 面板的第一条、Android / iOS 的新聊天）在保存发言之前失败时不会留下没有消息的空会话：存储放不下（413）、附件处理失败（400）时会话还没有创建；保存发言时出错（经路由的兜底返回 500）整个事务回滚，会话也不留下。网页 `/app`（和 Android / iOS 项目里的“＋”）在第一条发送前先用 `POST /api/sessions` 建好会话，所以总带 `sessionId`；第一条被拒时那个空的 “New chat” 会留在列表里（要不要允许空会话存在是产品上的决定，尚未处理）。
+网页、Android 和 iOS 的「新聊天」和项目快捷入口只打开本地草稿。普通聊天、项目主页和页面 AI 面板都在首条消息提交时创建会话。没有发送、附件准备失败或保存前被拒时，列表和项目计数不变。首次发送使用临时键，离开时生成可以继续，新草稿使用独立的键。收到聊天响应头 `X-Session-Id` 或生图结果的 `sessionId` 后，客户端将消息和任务移到会话 ID 下并更新列表。若用户已切换聊天，不抢回焦点。等待聊天 ID 时点停止，收到 ID 后向对应会话发送停止请求。
+
+会话列表（含页面 AI 面板）、项目聊天计数、搜索和反向链接只展示有 `active: true` 消息的会话。保留旧版 `POST /api/sessions` 和按 ID 打开本人空会话的能力。旧客户端预建的空会话刷新后会从列表消失，发送第一条消息后重新出现。无需迁移或删除历史数据。
 
 ### 发送失败时不留下半截的一轮
 
@@ -209,7 +211,7 @@ create USER Message（parentId = root）
 
 所以 Session 所有权始终跟服务端识别的 `User` 绑定：未登录时由签名设备 Cookie 定位，Google / 邮箱登录后由账号会话定位。账号关联与匿名数据处理见 [database.md](database.md#user)。
 
-在项目里新建聊天时使用 `POST /api/sessions`，body 除 `icon` 外还可带 `projectId`，会话从一开始就属于该项目：`projectId` 必须是非空字符串，否则 400 `Project must be a project ID.`；项目不存在或不属于当前用户则 404，且不创建会话；`null` 或不带表示不入项目，也不查项目。会话的 `projectId` 决定每次发送时是否带入项目的共通指示和参考页面，见下文“项目的共通指示与参考页面”。
+新会话可以在 `POST /api/chat` 或 `POST /api/images` 中带 `projectId`。省略或传 JSON `null` 时不归入项目。其他值必须是当前用户的非空项目 ID，格式错误、找不到或不属于本人时，在处理上传和扣次数之前返回 404 `Project not found.`。已有 `sessionId` 时忽略 `projectId`，不能借发送移动会话。项目共通指示和参考页面从首次聊天起生效。旧版 `POST /api/sessions` 仍支持 `icon` 和 `projectId`，保留原来的 400 / 404 校验。
 
 ### AI 标题
 
@@ -595,7 +597,7 @@ AI 的 `search_notes` 工具（`src/lib/page-ai/tools.ts`）现在与站内搜�
 
 `page.tsx` 经 `useWorkspaceEvents`（`src/lib/workspace-page/use-workspace-events.ts`）在首次加载时处理一次（放在 `queueMicrotask` 里并可取消，避免开发模式 StrictMode 的“卸载再挂载”打断读取）：
 
-1. 从 URL 去掉 `chat`、`message`（`history.replaceState`，其他参数保留；同时有 `view=pages` 时，`view` 和 `page` 也一并去掉，以会话为准），刷新或后退不会再次打开。
+1. 从 URL 去掉外部链接带来的 `chat`、`message`，保留其他参数。同时有 `view=pages` 时一并去掉 `view` 和 `page`，以会话为准。另一个写入时机是当前标签页新建聊天。收到 ID 且仍在查看该聊天时，用 `replaceSheetUrl` 写入 `?chat=<id>`，保留手机弹层历史。回答期间刷新即可按链接重新打开已保存的消息。切换到其他内容时只移除本标签页写入的会话参数。
 2. 切到 Chat。ID 必须匹配 `/^[\w-]{1,64}$/`；格式不对不发请求，直接显示 “Failed to load conversation.”。
 3. 否则走与搜索结果相同的 `openChatFromLink(chatId, messageId)`：读取全部消息，再 `revealChatMessage` 滚到那条消息并短暂高亮。会话不存在或不属于当前用户时，经正常的读取路径得到同一个错误提示和一个空的 New chat；找不到消息 ID 则滚到底部。
 

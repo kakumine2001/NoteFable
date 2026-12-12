@@ -421,17 +421,8 @@ final class ChatViewModel {
         patchSessions { list in list.filter { $0.id != id } }
     }
 
-    /// 刚在项目里建好的空聊天：放到列表最前并打开（网页 createSession(projectId)）。别的聊天的回答照常继续。
-    func openCreatedSession(_ session: SessionSummary) {
-        cache[session.id] = []
-        update { $0.sessions = [session] + $0.sessions.filter { $0.id != session.id } }
-        show(session.id)
-        // 进行中的刷新可能读到建好之前的列表，回来会把新聊天盖掉：让它重读。
-        if sessionsJob?.isActive == true { refreshSessions() }
-    }
-
     /// 建好了，但用户在等待期间已经去了别的聊天：只加进列表，不打开。
-    func addCreatedSession(_ session: SessionSummary) {
+    private func addCreatedSession(_ session: SessionSummary) {
         patchSessions { list in [session] + list.filter { $0.id != session.id } }
     }
 
@@ -485,6 +476,7 @@ final class ChatViewModel {
             $0.sessionsLoading = true
             $0.sessionsFailed = false
             $0.activeSessionId = nil
+            $0.draftProjectId = nil
             $0.messages = []
             $0.messagesLoading = false
             $0.messagesFailed = false
@@ -561,6 +553,7 @@ final class ChatViewModel {
         // 换聊天时清掉输入栏上方的提示（网页 loadSession / createSession 的 setSendError("")）和之前的定位请求。
         update {
             $0.activeSessionId = sessionId
+            $0.draftProjectId = nil
             $0.messages = cache[key] ?? []
             $0.messagesLoading = loading
             $0.messagesFailed = false
@@ -574,9 +567,20 @@ final class ChatViewModel {
     }
 
     func newChat() {
-        // 已经在一个还没发过东西的新聊天里：不换（网页 createSession 同样直接返回），上传中的附件照常发出。
-        if state.activeSessionId == nil && state.messages.isEmpty { return }
+        if state.activeSessionId == nil && state.messages.isEmpty {
+            if state.draftProjectId != nil { update { $0.draftProjectId = nil } }
+            return
+        }
         show(nil)
+    }
+
+    func newChatInProject(_ projectId: String) {
+        if state.activeSessionId != nil || !state.messages.isEmpty { show(nil) }
+        update { $0.draftProjectId = projectId }
+    }
+
+    func onProjectDeleted(_ id: String) {
+        if state.draftProjectId == id { update { $0.draftProjectId = nil } }
     }
 
     func openSession(_ id: String) {
@@ -1023,7 +1027,7 @@ final class ChatViewModel {
     ///
     /// 正在接收的回答：请服务端停止（`POST /api/sessions/:id/stop`），它把已生成的部分存好再结束流，这边像正常结束一样对账
     /// （断开连接不一定能传到服务端，回答可能照样生成完）。请求没成功、或等了一阵流还没结束，就自己取消。
-    /// 还在上传附件、生成图片、或新聊天还没拿到会话 ID 时没有可停的回答，直接取消。
+    /// 上传和生成图片直接取消。首条提问等到会话 ID 后再请服务器停止，超时则取消本地任务。
     func stop() {
         let key = keyOf(state)
         let jobs = streams[key] ?? []
@@ -1031,12 +1035,21 @@ final class ChatViewModel {
         let answering = jobs.filter { chatJobs.contains(ObjectIdentifier($0)) }
         jobs.filter { !chatJobs.contains(ObjectIdentifier($0)) }.forEach { $0.cancel() }
         if answering.isEmpty { return }
-        if key.hasPrefix(Self.NEW_CHAT_PREFIX) {
-            answering.forEach { $0.cancel() }
-            return
-        }
         stopping.insert(key)
         syncBusy()
+        if key.hasPrefix(Self.NEW_CHAT_PREFIX) {
+            ChatJob.launch { [self] in
+                try? await sleep(UInt64(Self.STOP_WAIT_MS))
+                for job in answering where job.isActive && streams[key]?.contains(where: { $0 === job }) == true {
+                    job.cancel()
+                }
+            }
+        } else {
+            requestStop(key, answering)
+        }
+    }
+
+    private func requestStop(_ key: String, _ answering: [ChatJob]) {
         ChatJob.launch { [self] in
             let acknowledged = (try? await backend.stopSession(sessionId: key)) != nil
             if acknowledged {
@@ -1106,15 +1119,16 @@ final class ChatViewModel {
         let request = ChatRequest(
             message: message,
             sessionId: current.activeSessionId,
+            projectId: current.activeSessionId == nil ? current.draftProjectId : nil,
             model: modelId,
             reasoning: current.selectedReasoning,
             webSearch: current.selectedModel?.supportsWebSearch == false ? "off" : "auto",
             pages: pages.map(\.id)
         )
 
+        let run = TurnRun(key: key, epoch: epoch, firstMessage: request.sessionId == nil ? message : nil, projectId: request.projectId)
         if files.isEmpty {
             // 提问立即出现在对话里（不等任务被调度）。
-            let run = TurnRun(key: key, epoch: epoch)
             let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
             launchTurn(run) { [self] in await runTurn(run, turn, request, imageMode: imageMode) }
             return
@@ -1126,7 +1140,6 @@ final class ChatViewModel {
             var withUploads = request
             withUploads.uploads = uploads.detach(uris)
             let sending = withUploads
-            let run = TurnRun(key: key, epoch: epoch)
             let turn = beginTurn(run, prompt: message, rawText: rawText, files: files, pages: pages, imageMode: imageMode, modelId: modelId)
             launchTurn(run) { [self] in await runTurn(run, turn, sending, imageMode: imageMode) }
             return
@@ -1139,7 +1152,6 @@ final class ChatViewModel {
             $0.notice = nil
         }
         let navigation = navigationCount
-        let run = TurnRun(key: key, epoch: epoch)
         launchTurn(run) { [self] in
             let tickets = await uploads.prepareSend(uris)
             if Task.isCancelled {
@@ -1183,9 +1195,16 @@ final class ChatViewModel {
         let epoch: Int
         var job = ChatJob()
 
-        init(key: String, epoch: Int) {
+        let newChat: SessionSummary?
+
+        init(key: String, epoch: Int, firstMessage: String? = nil, projectId: String? = nil) {
             self.key = key
             self.epoch = epoch
+            self.newChat = firstMessage.map { message in
+                let body = ChatQuote.split(message).body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                let title = body.isEmpty ? "New chat" : (body.count > 42 ? String(body.prefix(42)) + "..." : body)
+                return SessionSummary(id: key, title: title, projectId: projectId)
+            }
         }
     }
 
@@ -1264,7 +1283,21 @@ final class ChatViewModel {
             flashOutcome(sessionId, kind)
         }
         run.key = sessionId
-        if state.activeSessionId == nil && newChatKey == from { update { $0.activeSessionId = sessionId } }
+        // 刷新列表前先显示已收下的第一条，保留提前读到的标题和置顶状态。不要把用户拉回已离开的聊天。
+        update { state in
+            if var row = run.newChat, !state.sessions.contains(where: { $0.id == sessionId }) {
+                row.id = sessionId
+                state.sessions.insert(row, at: 0)
+            }
+            if state.activeSessionId == nil && newChatKey == from {
+                state.activeSessionId = sessionId
+                state.draftProjectId = nil
+            }
+        }
+        if stopping.remove(from) != nil {
+            stopping.insert(sessionId)
+            requestStop(sessionId, [run.job])
+        }
         if keyOf(state) == sessionId {
             // 正在看它：本机这份更新，不再用读到的历史盖掉。
             loadJob?.cancel()
@@ -1381,7 +1414,7 @@ final class ChatViewModel {
         if failed != nil { flashOutcome(run.key, .error) }
         let assistantId = turn.assistantId
         let apiError = failed as? ApiException
-        let limited = apiError?.turnStored != true && (apiError?.isUsageLimit == true || apiError?.isStorageLimit == true)
+        let limited = (apiError?.turnStored == false || apiError?.turnStatusProvided != true) && (apiError?.isUsageLimit == true || apiError?.isStorageLimit == true)
         let newChat = run.key.hasPrefix(Self.NEW_CHAT_PREFIX)
         if failed != nil && newChat { refreshSessions(verifyMissing: state.activeSessionId) }
         // 只移除这次乐观追加的两条，不碰别的会话、等待时输入的内容或编辑前的版本。
@@ -1395,7 +1428,7 @@ final class ChatViewModel {
         }
         // 旧服务端或网络错误，离开了没有 ID 的新聊天时沿用原来的草稿兜底。已确认保存的可从列表找回。
         if failed != nil, newChat, run.key != keyOf(state) {
-            if limited, let apiError { restoreRejected(turn, apiError) } else if apiError?.turnStored != true { restoreDraft(turn) }
+            if limited, let apiError { restoreRejected(turn, apiError) } else if apiError?.turnStatusProvided != true { restoreDraft(turn) }
             dropLeftNewChat(run.key)
             return
         }

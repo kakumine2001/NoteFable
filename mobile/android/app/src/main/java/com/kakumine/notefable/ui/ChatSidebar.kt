@@ -196,7 +196,6 @@ internal fun ChatDrawerBody(
                 },
             )
             if (side.projectsFailed) SmallNote(stringResource(R.string.sb_err_load_projects), ErrorRed)
-            side.createError?.let { SmallNote(sidebarErrorText(it), ErrorRed) }
             visibleRegularProjects.forEach { project ->
                 key(project.id) {
                     DisposableEffect(project.id) {

@@ -72,7 +72,6 @@ class SidebarViewModelTest {
         var fail = false
         var reorderResult = listOf<SessionOrderUpdate>()
         /** 设了以后新建聊天要等它：模拟慢请求。 */
-        var createGate: CompletableDeferred<Unit>? = null
 
         override suspend fun updateSession(id: String, title: String?, pinned: Boolean?, project: ProjectChange?) {
             if (fail) throw IOException("offline")
@@ -83,7 +82,6 @@ class SidebarViewModelTest {
         }
         override suspend fun createSession(projectId: String?): SessionSummary {
             created += projectId
-            createGate?.await()
             return SessionSummary("created", "New chat", projectId = projectId)
         }
         override suspend fun reorderSession(id: String, targetId: String, after: Boolean) = reorderResult
@@ -347,7 +345,6 @@ class SidebarViewModelTest {
         advanceUntilIdle()
         assertNull(chat.state.value.activeSessionId)
         assertEquals("p2", chat.state.value.draftProjectId)
-        assertNull(sidebar.state.value.createError)
         chat.newChat()
         assertNull(chat.state.value.draftProjectId)
         assertTrue(api.created.isEmpty())

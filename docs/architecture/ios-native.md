@@ -210,9 +210,11 @@ mobile/ios/
 - **编辑页的保存状态**在标题下面（网页和 Android 是顶栏按钮中间的一个胶囊）。
 - **提示条的位置**：Android 用系统的 Toast；iOS 的提示条画在独立窗口里，放在当前标签页量到的底部遮挡上方 8（标签栏、浮动底栏和 Home 指示条，聊天里包括输入栏；`NFBottomChrome`），键盘开着时在键盘上方 12，没有标签栏时离底 16，还没量到时离底 84（`toastBottomClearance`）。
 
-## 发送未保存时恢复草稿
+## 首次发送与草稿恢复
 
-聊天和生图提交 `restoreOnFailure=1`。收到 `turnStored: false` 时移除临时提问与回答，把文字、引用、附件、页面放回输入栏，保留等待期间新输入的内容。限额提醒照旧。已保存或保存状态未知时保留原失败提示。首次发送未拿到会话 ID 就失败会刷新列表；正在查看但已从列表消失的会话先重读消息，确认已删除才切回新聊天。发送时只有 `404 session_not_found` 会直接清除对应会话缓存并将恢复的草稿留在新聊天里。
+新聊天和项目快捷入口只打开草稿。项目主页发送和项目草稿在没有 `sessionId` 时带上 `projectId`，已有聊天只传 `sessionId`。换项目、删除项目或切换身份时更新或清空草稿目标。聊天收到 `X-Session-Id`、生图收到结果里的 `sessionId` 后才把会话加入列表并迁移临时任务。在收到 ID 前要求停止聊天，会在 ID 到达时发送停止请求。仅在用户仍在查看该草稿时切换当前会话。
+
+聊天和生图提交 `restoreOnFailure=1`。收到 `turnStored: false` 时移除临时提问与回答，把文字、引用、附件、页面放回输入栏，保留等待期间新输入的内容。旧版上限响应缺少 `turnStored` 时仍按未保存处理。明确返回 `true` 或 `null` 时保留失败提示，不将同一次发送放回输入栏。首次发送未拿到会话 ID 就失败会刷新列表；正在查看但已从列表消失的会话先重读消息，确认已删除才切回新聊天。发送时只有 `404 session_not_found` 会直接清除对应会话缓存并将恢复的草稿留在新聊天里。
 
 ## 磁盘缓存（列表与聊天历史）
 
@@ -247,6 +249,8 @@ mobile/ios/
 - 界面层只能查语法：`swiftc -frontend -parse`（命令见 README）。**类型错误只有 CI 能发现**：改到 `mobile/ios/**`（只改 `mobile/ios/app-store/screenshots/**` 的除外）的 PR 会在 `xcode-27` 镜像上跑 `swift test`、`xcodegen generate` 和模拟器无签名构建，失败时 “Compiler errors” 一步列出全部错误。macOS 机器按高倍率计分钟数，尽量攒够改动再推。
 
 有 Mac 时：`brew install xcodegen && cd mobile/ios && xcodegen generate && open NoteFable.xcodeproj`。
+
+项目草稿、首次发送成功和发送被拒后恢复附件的 CI 场景分别为 `chat-project-draft`、`chat-project-sent`、`chat-rejected`。
 
 界面截图：PR 启用轻量预览（`ios-screenshots-quick` 标签或 PR 描述 `## iOS Screenshots`，在单台 `macos-15` 上按指定场景拍 iOS 26 iPhone / iPad）或全量回归（`ios-screenshots` 标签）时，CI 在模拟器上以 fixture 模式截图（两档规则、变体和张数见 [ios.md](ios.md)，场景和启动参数见 [README](../../mobile/ios/README.md)）。玻璃外壳有专门的场景：`chat-scrolled`（消息滚到两条浮动栏下面，出现“滚动到底部”）、`emoji-picker`（改聊天图标，自适应原生选择器）、`chat-composer`（输入卡片里有附上的页面、一张图片和两行草稿）、`chat-keyboard`（引用后输入框聚焦、键盘弹出）、`toast`（输入栏上方的提示条）、`chat-streamed`（新聊天里答完的回答）、`search-scrolled`、`settings-page`（“通用”页打开图标的角色选择、滚到卡片底）、`workspace-drawer`（工作区侧栏，含统一项目图标徽章与拖拽重排标识）、`workspace-scrolled`、`editor-scrolled`（定位到行程的 Day 2）、`editor-locked`（锁定且公开的笔记）、`editor-whiteboard`、`editor-slides`。每个场景的 `NF_FIXTURE_READY` 行带 `glass=`（`NFChromePath`：iOS 26+ 应为 `native`，更早的系统为 `material`，“降低透明度”变体为 `solid`，不符时截图任务失败）、`keyboard=up|down`（`chat-keyboard` 没弹出软键盘时只记警告）和 `increaseContrast=`（`hc` 变体必须是 `true`）。
 

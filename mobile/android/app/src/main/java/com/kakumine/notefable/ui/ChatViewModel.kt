@@ -675,7 +675,7 @@ class ChatViewModel(
         _state.update {
             it.copy(
                 sessions = emptyList(), sessionsLoading = true, sessionsFailed = false,
-                activeSessionId = null, messages = emptyList(), messagesLoading = false, messagesFailed = false,
+                activeSessionId = null, draftProjectId = null, messages = emptyList(), messagesLoading = false, messagesFailed = false,
                 files = emptyList(), attachedPages = emptyList(), upload = null,
                 notice = null, guestLimit = null, upgradeLimit = null, storageLimit = null, reveal = null, rejectedEdit = null,
                 characterOutcome = null,
@@ -754,6 +754,10 @@ class ChatViewModel(
         val current = _state.value
         if (current.activeSessionId != null || current.messages.isNotEmpty()) show(null)
         _state.update { it.copy(draftProjectId = projectId) }
+    }
+
+    fun onProjectDeleted(id: String) {
+        _state.update { if (it.draftProjectId == id) it.copy(draftProjectId = null) else it }
     }
 
     fun openSession(id: String) {
@@ -1160,7 +1164,7 @@ class ChatViewModel(
      *
      * 正在接收的回答：请服务端停止（`POST /api/sessions/:id/stop`），它把已生成的部分存好再结束流，这边像正常结束一样对账
      * （断开连接不一定能传到服务端，回答可能照样生成完）。请求没成功、或等了一阵流还没结束，就自己取消。
-     * 还在上传附件、生成图片、或新聊天还没拿到会话 ID 时没有可停的回答，直接取消。
+     * 上传和生成图片直接取消。首条提问等到会话 ID 后再请服务器停止，超时则取消本地任务。
      */
     fun stop() {
         val key = keyOf(_state.value)
@@ -1517,7 +1521,7 @@ class ChatViewModel(
         if (failed != null) flashOutcome(run.key, CharacterOutcome.Error)
         val assistantId = turn.assistantId
         val api = failed as? ApiException
-        val limited = api != null && api.turnStored != true && (api.isUsageLimit || api.isStorageLimit)
+        val limited = api != null && (api.turnStored == false || !api.turnStatusProvided) && (api.isUsageLimit || api.isStorageLimit)
         val newChat = run.key.startsWith(NEW_CHAT_PREFIX)
         if (failed != null && newChat) refreshSessions(_state.value.activeSessionId)
         // 只移除这次乐观追加的两条，不碰别的会话、等待时输入的内容或编辑前的版本。
@@ -1531,7 +1535,7 @@ class ChatViewModel(
         }
         // 旧服务端或网络错误，离开了没有 ID 的新聊天时沿用原来的草稿兜底。已确认保存的可从列表找回。
         if (failed != null && newChat && run.key != keyOf(_state.value)) {
-            if (limited) restoreRejected(turn, failed as ApiException) else if (api?.turnStored != true) restoreDraft(turn)
+            if (limited) restoreRejected(turn, failed as ApiException) else if (api?.turnStatusProvided != true) restoreDraft(turn)
             dropLeftNewChat(run.key)
             return
         }

@@ -152,6 +152,22 @@ final class NoteFableApiTests: XCTestCase {
         XCTAssertEqual(form.text("pages"), #"["p1","p2"]"#)
     }
 
+    func testOnlyFirstMessagesAndImagesCarryTheDraftProject() async throws {
+        let server = FakeTransport()
+        let api = makeApi(server)
+        for session in [nil, "s1"] {
+            server.enqueue("")
+            server.enqueue(#"{"sessionId":"s1","image":{"dataUrl":"data:image/png;base64,AA"}}"#)
+            let request = ChatRequest(message: "hello", sessionId: session, projectId: "p1")
+            for try await _ in api.streamChat(request) {}
+            _ = try await api.generateImage(request)
+            for form in [MultipartParts(server.next()), MultipartParts(server.next())] {
+                XCTAssertEqual(form.text("projectId"), session == nil ? "p1" : nil)
+                XCTAssertEqual(form.text("sessionId"), session)
+            }
+        }
+    }
+
     func testEditAndRegenerateReuseTheOriginalAttachmentsAndNotes() async throws {
         let server = FakeTransport()
         server.enqueue("")

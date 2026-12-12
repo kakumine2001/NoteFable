@@ -40,3 +40,12 @@ export function acceptedDraftSession(id: string, message: string, projectId: str
   const at = now.toISOString();
   return { id, title: placeholderChatTitle(message), icon: null, pinned: false, position: 0, projectId, createdAt: at, updatedAt: at };
 }
+
+// 新しい会話の ID をアドレスに反映する。別の画面・外から来たリンクは横取りしない。
+export function updateDraftChatUrl(url: URL, target: string | null, createdHere: ReadonlySet<string>) {
+  const old = url.searchParams.get("chat");
+  if (url.searchParams.get("view") === "pages" || (old && !createdHere.has(old)) || old === target) return false;
+  if (target) url.searchParams.set("chat", target);
+  else url.searchParams.delete("chat");
+  return true;
+}

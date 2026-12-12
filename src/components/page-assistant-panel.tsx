@@ -14,8 +14,9 @@ import { getFileBadgeInfo } from "@/lib/file-badge";
 import { ModelSelect } from "@/components/model-controls";
 import { useModels } from "@/components/models-provider";
 import { composeQuotedMessage, splitQuotedMessage } from "@/lib/chat-quote";
-import { cleanupClientUploads, uploadChatFile, uploadOptionalChatFile } from "@/lib/client-chat-upload";
-import { EagerUploads, failedStorageLimit, failedUploadMessage, hasPendingUploads } from "@/lib/eager-uploads";
+import { cleanupClientUploads, uploadOptionalChatFile } from "@/lib/client-chat-upload";
+import { useChatAttachmentsState } from "@/lib/workspace-page/use-chat-attachments";
+import { EagerUploads, failedStorageLimit, failedUploadMessage } from "@/lib/eager-uploads";
 import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 import { createUploadFile, getClipboardFiles, getUploadRequestError, getUploadSelectionError, getUploadValidationError, revokeUploadPreviews, snapshotClipboardFiles } from "@/lib/client-files";
 import { GuestLimitPrompt, StorageLimitPrompt, UpgradePrompt } from "@/components/guest-limit-prompt";
@@ -344,7 +345,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   const [messages, setMessages] = useState<Message[]>([]);
   // 開けなかった会話から、開く前の会話へ戻すときに読む写し。
   const messagesRef = useRef<Message[]>(messages);
-  messagesRef.current = messages;
+  useLayoutEffect(() => { messagesRef.current = messages; }, [messages]);
   // このノートで始めた会話の一覧（新しい順）と、いま開いている会話。会話はサーバーに保存され、Chats の一覧にも出る。
   const [chats, setChats] = useState<NoteChat[] | null>(null);
   // 送信の終わり（非同期の続き）から今の一覧を読むための写し。setChats と一緒に更新する。
@@ -352,7 +353,9 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // 完了イベントで一覧を直した回数。直す前に読み始めた一覧が後から届いても、直した一覧を古いもので戻さない。
   const chatsPatchRef = useRef(0);
   const [chatId, setChatId] = useState("");
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySignal, setHistorySignal] = useState<number | null>(null);
+  const historyOpen = historySignal === openSignal;
+  const setHistoryOpen = (show: boolean) => setHistorySignal(show ? openSignal : null);
   const [historyOpenedAt, setHistoryOpenedAt] = useState(0);
   const [loadingChat, setLoadingChat] = useState(false);
   // 送信の可否は ref で見る（読み込み開始の直後、描き直す前の送信も止める）。
@@ -396,11 +399,8 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // 添付の容量が足りずに断られたとき。アプリに埋め込んだ画面では、案内を出せるアプリならアプリの画面に任せる。
   const [storageLimit, setStorageLimit] = useState<StorageLimitError | null>(null);
   // 次の発言に添付するファイルとノート。送信が受け付けられたら空にする。
-  const [files, setFiles] = useState<UploadFile[]>([]);
-  const filesRef = useRef<UploadFile[]>([]);
-  useEffect(() => { filesRef.current = files; }, [files]);
-  // 貼り付け直後の非同期メモリ複製が終わる前に送信された場合、送信時点のタスクだけ完了を待ってから添付一覧を確定する。
-  const pendingPastesRef = useRef<Set<Promise<UploadFile[]>>>(new Set());
+  const { files, setFiles, filesRef, pendingPastesRef, uploads, uploadsPending, storageLimitHandlerRef, uploadsEpoch, setUploadsEpoch } = useChatAttachmentsState();
+  useEffect(() => { filesRef.current = files; }, [files, filesRef]);
   const [attachedPages, setAttachedPages] = useState<AttachedPage[]>([]);
   const [pageDialogOpen, setPageDialogOpen] = useState(false);
   // 送信のときに選区画像を撮って上げている間（ふつうの添付は選んだ時点で上げ始め、タイルに進み具合が出る）。
@@ -411,21 +411,12 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   // モデルを変えたあとに、添付済みのファイルが使えなくなったときの知らせ。
   const uploadError = getUploadValidationError(files.map(({ file }) => file), uploadOptions, t);
   // 添付は選んだ・貼った時点で裏で上げる（eager-uploads.ts、チャットの入力欄と同じ）。送信は上がった凭证を渡すだけ。
-  const storageLimitHandlerRef = useRef<(error: StorageLimitError) => void>(() => {});
-  const [uploads] = useState(() => new EagerUploads({
-    upload: (file, options) => uploadChatFile(file, options),
-    cleanup: (tickets) => { void cleanupClientUploads(tickets); },
-    onStorageLimit: (error) => storageLimitHandlerRef.current(error),
-  }));
   const uploadStates = useSyncExternalStore(uploads.subscribe, uploads.getSnapshot, EagerUploads.emptySnapshot);
-  const uploadsPending = hasPendingUploads(uploadStates, files.map(({ id }) => id));
   const uploadsSupportImages = modelOption.supportsImageInput;
   const uploadEligible = useCallback(
     (file: File) => !getUploadValidationError([file], { supportsImages: uploadsSupportImages, claudeImages: false }),
     [uploadsSupportImages],
   );
-  // 別のタブでログイン・ログアウトしたとき、上げ直すきっかけ（凭证は前の身元のもの）。
-  const [uploadsEpoch, setUploadsEpoch] = useState(0);
   useEffect(() => {
     uploads.activate();
     const onPageHide = (event: PageTransitionEvent) => {
@@ -443,7 +434,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
       unsubscribe();
       uploads.dispose();
     };
-  }, [uploads]);
+  }, [uploads, setUploadsEpoch]);
   // 外れた添付は片付け、まだ上げていない添付は上げる（読めないモデルのときに付けた画像は、読めるモデルに戻したら上げる。
   // 別タブのログインで片付けた添付も）。
   useEffect(() => {
@@ -458,6 +449,22 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
   }, []);
   // 一度でも未ログインの上限に達したら、以後ページを離れるとき（サイドバーからのログインも含む）入力欄の本文を預ける。
   const guestLimitHitRef = useRef(false);
+  const inputValueRef = useRef("");
+  // 選んだ範囲はこの画面の状態で、再読み込みやノートの切り替えで消える。預けるときは引用として本文に入れ、
+  // 戻したあと「これを書き直して」がノート全体に向かないようにする。文字のない図形・矢印向けに選区 ID も一緒に預ける。
+  const selectionRef = useRef(selectionText);
+  const selectionIdsRef = useRef(selectionIds);
+  useLayoutEffect(() => {
+    inputValueRef.current = input;
+    selectionRef.current = selectionText;
+    selectionIdsRef.current = selectionIds;
+  }, [input, selectionText, selectionIds]);
+  const draftToKeep = (text: string) => (text.trim() ? composeQuotedMessage(selectionRef.current, text) : "");
+  const composerMountedRef = useKeepDraftOnLeave(
+    `note:${noteId}`,
+    () => (guestLimitHitRef.current ? draftToKeep(inputValueRef.current) : null),
+    { persistent: embedded, getSelectionIds: () => selectionIdsRef.current },
+  );
   // 上限の案内は一度に 1 つだけ出す（Android / iOS と同じく、新しく断られた理由に置き換える）。
   const showLimitPrompt = (next: { guest?: boolean; upgrade?: boolean; storage?: StorageLimitError }) => {
     setGuestLimit(next.guest ?? false);
@@ -496,20 +503,6 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     else if (limitError.tier === "member") showLimitPrompt({ upgrade: true });
     else showLimitPrompt({});
   };
-  const inputValueRef = useRef("");
-  inputValueRef.current = input;
-  // 選んだ範囲はこの画面の状態で、再読み込みやノートの切り替えで消える。預けるときは引用として本文に入れ、
-  // 戻したあと「これを書き直して」がノート全体に向かないようにする。文字のない図形・矢印向けに選区 ID も一緒に預ける。
-  const selectionRef = useRef(selectionText);
-  selectionRef.current = selectionText;
-  const selectionIdsRef = useRef(selectionIds);
-  selectionIdsRef.current = selectionIds;
-  const draftToKeep = (text: string) => (text.trim() ? composeQuotedMessage(selectionRef.current, text) : "");
-  const composerMountedRef = useKeepDraftOnLeave(
-    `note:${noteId}`,
-    () => (guestLimitHitRef.current ? draftToKeep(inputValueRef.current) : null),
-    { persistent: embedded, getSelectionIds: () => selectionIdsRef.current },
-  );
   // コードのダウンロードに失敗して再読み込みを勧めたあとは、その再読み込みの間だけ本文を預ける（添付は預からない）。
   // アプリの WebView では上の預かりと同じく localStorage に置く。
   useKeepDraftOnReload(`note:${noteId}`, () => draftToKeep(inputValueRef.current), { persistent: embedded });
@@ -567,7 +560,6 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     if (openSignal !== lastOpenSignalRef.current) {
       lastOpenSignalRef.current = openSignal;
       if (openSignal > 0 && !hidden) {
-        setHistoryOpen(false);
         if (!phone) queueMicrotask(() => inputRef.current?.focus());
       }
     }
@@ -665,6 +657,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
 
   // 預かった送信を、今の画面の会話と照らして送る・捨てる（page-assistant-target.ts）。
   // 送るときは最新の send を使う（選んだ範囲・添付・モデルは今の画面のもの）。パネルが外れていたら送らない。
+  const sendRef = useRef<(text: string, display?: string) => Promise<void>>(async () => {});
   function settleHeld() {
     const pending = heldRef.current;
     if (!pending) return;
@@ -988,6 +981,15 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     setFiles(next);
   }
 
+  // 生成中の回答の届いた分を発言の一覧へ移し、画面に反映し終えてから入れ物から消す（先に消すと 1 フレームだけ消えて見える）。
+  // 終わり方（完了・失敗・停止）を問わず、続きの処理（保存済みの ID への置き換え・失敗の文）の前に呼ぶ。
+  function commitLiveReply(assistantId: string) {
+    const live = chatStream.store.get(PANEL_STREAM_KEY, assistantId);
+    if (!live) return;
+    flushSync(() => setMessages((current) => current.map((message) => (message.id === assistantId ? withLiveReply(message, live) : message))));
+    chatStream.store.remove(PANEL_STREAM_KEY, assistantId);
+  }
+
   // display は画面に出す発言（ボタンの短い名前など）。AI へは text をそのまま送る。添付は入力欄から送ったときだけ付ける。
   async function send(text: string, display?: string) {
     const content = text.trim();
@@ -1286,17 +1288,7 @@ export function PageAssistantPanel({ pageId: noteId, pageKind = "note", pageTitl
     }
   }
 
-  const sendRef = useRef(send);
-  useEffect(() => { sendRef.current = send; });
-
-  // 生成中の回答の届いた分を発言の一覧へ移し、画面に反映し終えてから入れ物から消す（先に消すと 1 フレームだけ消えて見える）。
-  // 終わり方（完了・失敗・停止）を問わず、続きの処理（保存済みの ID への置き換え・失敗の文）の前に呼ぶ。
-  function commitLiveReply(assistantId: string) {
-    const live = chatStream.store.get(PANEL_STREAM_KEY, assistantId);
-    if (!live) return;
-    flushSync(() => setMessages((current) => current.map((message) => (message.id === assistantId ? withLiveReply(message, live) : message))));
-    chatStream.store.remove(PANEL_STREAM_KEY, assistantId);
-  }
+  useLayoutEffect(() => { sendRef.current = send; });
 
   function submit(event: FormEvent) {
     event.preventDefault();

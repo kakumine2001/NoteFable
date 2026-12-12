@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTitle } from "@/app/api/chat/wire";
 import { draftMessagesKey, getMessagesKey, isDraftMessagesKey, NEW_SESSION_MESSAGES_KEY } from "./helpers";
-import { acceptedDraftSession, appendChatTarget, DraftKeys, placeholderChatTitle } from "./new-chat-draft";
+import { acceptedDraftSession, appendChatTarget, DraftKeys, placeholderChatTitle, updateDraftChatUrl } from "./new-chat-draft";
 
 describe("new chat draft keys", () => {
   it("keeps the same key while the draft is unused", () => {
@@ -94,5 +94,26 @@ describe("workspace page new chat path", () => {
     expect(page).toContain("adoptSessionKey(event.sessionId)");
     expect(page).toContain("if (isDraftMessagesKey(requestSessionKey)) void loadSessions();");
     expect(page).toContain("if (shouldRestoreSend(error)) {");
+  });
+});
+
+describe("links for accepted drafts", () => {
+  it("updates the foreground chat and removes the id when leaving without losing other parameters", () => {
+    const created = new Set(["one", "two"]);
+    const url = new URL("https://example.test/app?lang=en");
+    expect(updateDraftChatUrl(url, "one", created)).toBe(true);
+    expect(url.searchParams.get("chat")).toBe("one");
+    expect(updateDraftChatUrl(url, "two", created)).toBe(true);
+    expect(url.searchParams.get("chat")).toBe("two");
+    expect(updateDraftChatUrl(url, null, created)).toBe(true);
+    expect(url.search).toBe("?lang=en");
+  });
+
+  it("leaves incoming chat links and note navigation to their owners", () => {
+    for (const search of ["?chat=other&message=here", "?view=pages&page=abc"]) {
+      const url = new URL("https://example.test/app" + search);
+      expect(updateDraftChatUrl(url, "first", new Set(["first"]))).toBe(false);
+      expect(url.search).toBe(search);
+    }
   });
 });

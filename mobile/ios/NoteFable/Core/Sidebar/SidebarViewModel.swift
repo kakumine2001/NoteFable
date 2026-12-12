@@ -56,8 +56,6 @@ struct SidebarUiState: Equatable, Sendable {
     var pinBusy: Set<String> = []
     /// 拖动失败的行和原因（网页 ReorderRowButton 的 list-reorder-error）。
     var reorderError: SidebarReorderError? = nil
-    /// 在项目里新建聊天失败（网页把它显示在输入栏上方；原生显示在侧栏 Projects 下面）。
-    var createError: SidebarError? = nil
 }
 
 /// 项目排序（与网页 sortProjects / 服务端 PROJECT_ORDER_BY 一致）：置顶在前，再按 position 升序，同值保持服务端返回/创建顺序。
@@ -139,33 +137,16 @@ func projectSettingsAttention(_ attention: Int, dirty: Bool) -> Int {
     dirty ? attention : 0
 }
 
-/// 侧栏要用到的聊天状态（Android 里直接读 ChatViewModel.state.value 的那几个字段）。
-struct SidebarChatSnapshot: Equatable, Sendable {
-    var sessions: [SessionSummary] = []
-    var activeSessionId: String? = nil
-    /// 正在生成回答的聊天（ChatUiState.generatingSessionIds）。
-    var generatingSessionIds: Set<String> = []
-    /// ChatUiState.messages.isEmpty。
-    var messagesEmpty = true
-    var sending = false
-    var messagesLoading = false
-}
-
-/// SidebarViewModel 从 ChatViewModel 用到的全部成员（名字和 Android 相同）。会话列表本身在聊天那边，侧栏只通过这几个入口读写。
+/// 侧栏只需要知道哪些会话正在生成，以及如何更新聊天列表和草稿。
 @MainActor
 protocol SidebarChatHost: AnyObject {
-    /// 当前的聊天状态（ChatUiState 里侧栏要看的字段）。
-    var sidebarChat: SidebarChatSnapshot { get }
-    /// 每换一次聊天加一：慢请求回来时用它判断用户是不是已经去了别处。
-    var navigationCount: Int { get }
+    var generatingSessionIds: Set<String> { get }
     /// 改本地的会话列表；正在刷新列表的话再刷一次，免得旧结果盖掉改动。
     func patchSessions(_ transform: ([SessionSummary]) -> [SessionSummary])
     /// 聊天已删除：从列表去掉；删的是正在看的聊天时回到新聊天。
     func onSessionDeleted(_ id: String)
-    /// 建好的聊天放到列表最前并打开。
-    func openCreatedSession(_ session: SessionSummary)
-    /// 建好的聊天只放进列表（用户已经去了别处）。
-    func addCreatedSession(_ session: SessionSummary)
+    func newChatInProject(_ projectId: String)
+    func onProjectDeleted(_ id: String)
 }
 
 /// 设置窗口打开时读到的内容：项目详情 + 全部笔记（参考笔记的候选）。
@@ -444,10 +425,6 @@ final class SidebarViewModel {
         if state.surface != nil { state.surface = nil }
     }
 
-    func dismissCreateError() {
-        state.createError = nil
-    }
-
     // ---- 聊天 ----
 
     /// 置顶 / 取消置顶（"…"菜单里的那一项，网页 onUpdate({pinned})）：服务端存好了才改本地列表。
@@ -512,7 +489,7 @@ final class SidebarViewModel {
 
     func delete(_ id: String) async -> SidebarError? {
         // 网页：回答还在生成的聊天不能删。
-        if chat.sidebarChat.generatingSessionIds.contains(id) {
+        if chat.generatingSessionIds.contains(id) {
             return SidebarError(detail: nil, fallback: "sb_err_wait_reply_delete")
         }
         return await guarded("sb_err_delete_chat") {
@@ -522,41 +499,10 @@ final class SidebarViewModel {
         }
     }
 
-    /// 项目行的"＋"（网页 createSession(projectId)）。正在看的是空的新聊天时不多建一个：
-    /// 同一项目就直接用；在别的项目（且没置顶）就把它移过来；否则新建并打开。成功返回 true（关抽屉）。
-    func newChatInProject(_ projectId: String) async -> Bool {
+    /// 打开本地项目草稿，服务端收下第一条消息后才会创建会话。
+    func newChatInProject(_ projectId: String) {
         expand(projectId)
-        state.createError = nil
-        let current = chat.sidebarChat
-        let active = current.sessions.first { $0.id == current.activeSessionId }
-        let empty = (current.activeSessionId == nil || active?.title == "New chat")
-            && current.messagesEmpty && !current.sending && !current.messagesLoading
-        if empty, let active {
-            if active.projectId == projectId { return true }
-            if !active.pinned {
-                guard let error = await moveToProject(active.id, projectId) else { return true }
-                // 失败时不关抽屉，原因显示在 PROJECTS 下面。
-                state.createError = error
-                return false
-            }
-        }
-        let gen = generation
-        let nav = chat.navigationCount
-        do {
-            let session = try await sessions.createSession(projectId: projectId)
-            if gen != generation { return false }
-            if chat.navigationCount != nav {
-                chat.addCreatedSession(session)
-                return false
-            }
-            chat.openCreatedSession(session)
-            return true
-        } catch is CancellationError {
-            return false
-        } catch {
-            state.createError = SidebarError.of(error, "sb_err_create_chat")
-            return false
-        }
+        chat.newChatInProject(projectId)
     }
 
     /// 拖动排序（POST /api/sessions/reorder）。同一时间只做一次，和网页一样上一次没完就报错。
@@ -769,6 +715,7 @@ final class SidebarViewModel {
                     return next
                 }
             }
+            self.chat.onProjectDeleted(id)
             self.onProjectDeletedNotes?(id)
         }
     }

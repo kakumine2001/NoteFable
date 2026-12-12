@@ -145,7 +145,7 @@ async function readImageRequest(request: Request): Promise<ImageRequestInput> {
 
 function getErrorMessage(error: unknown) {
   // ストリーム内外の catch で使う、画像生成向けのエラーメッセージ整形。
-  return sanitizeErrorMessage(error, "Image generation failed.");
+  return sanitizeErrorMessage(error, "Failed to generate image.");
 }
 
 function summarizeImageApiResponse(data?: ImageApiResponse) {
@@ -190,7 +190,7 @@ export async function POST(request: Request) {
     return response.ok ? response : rejectedSend(response);
   } catch (error) {
     logHarness("images.prepare_failed", safeErrorFields(error), "error");
-    return Response.json({ error: msg("Image generation failed."), turnStored: false }, { status: 500 });
+    return Response.json({ error: msg("Failed to generate image."), turnStored: false }, { status: 500 });
   }
 }
 

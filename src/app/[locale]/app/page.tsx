@@ -132,7 +132,7 @@ import {
   stripAttachmentPreviewUrls,
   type ErrorText,
 } from "@/lib/workspace-page/helpers";
-import { acceptedDraftSession, appendChatTarget, DraftKeys } from "@/lib/workspace-page/new-chat-draft";
+import { acceptedDraftSession, appendChatTarget, DraftKeys, updateDraftChatUrl } from "@/lib/workspace-page/new-chat-draft";
 import { useWorkspaceSidebar } from "@/lib/workspace-page/use-workspace-sidebar";
 import { useModelSelection } from "@/lib/workspace-page/use-model-selection";
 import { useCharacterOutcomes } from "@/lib/workspace-page/use-character-outcomes";
@@ -337,6 +337,7 @@ export default function Home() {
     if (view === "pages") {
       updateProjectSurface(null);
       // Notes はいつもホームから始める（前に開いていたノートへ勝手に飛ばない）。
+      url.searchParams.delete("chat");
       url.searchParams.set("view", "pages");
       url.searchParams.delete("page");
     }
@@ -499,6 +500,7 @@ export default function Home() {
   function openNoteFullView(id: string, blockId?: string) {
     cancelReveal();
     const url = new URL(window.location.href);
+    url.searchParams.delete("chat");
     url.searchParams.set("view", "pages");
     url.searchParams.set("page", id);
     // 小窓（検索・ドロワー）が積んだ目印があれば置き換え、無ければ URL が変わるときだけ積む。戻る操作で空振りする履歴を残さない。
@@ -708,6 +710,7 @@ export default function Home() {
     saveProject,
   } = useChatProjects({
     onProjectDeleted: (id) => {
+      if (draftProjectIdRef.current === id) setDraftProjectId(null);
       setSessions((list) => detachSessionsFromProject(list, id, organizationSync.current));
       if (projectSurfaceRef.current?.kind === "hub" && projectSurfaceRef.current.projectId === id) {
         updateProjectSurface({ kind: "overview" });
@@ -767,6 +770,7 @@ export default function Home() {
   });
   // 端末に残したものが別のアカウントのものだった（GET /api/account）・別のタブで識別子が変わった：まだサーバーで確かめていない表示を外す。
   useEffect(() => subscribePersistentCacheWipe(() => {
+    setDraftProjectId(null);
     if (!sessionsFromServerRef.current) {
       sessionsRef.current = [];
       setSessions([]);
@@ -792,6 +796,8 @@ export default function Home() {
   // 新しいチャット（下書き）の発言のキー。会話は最初の送信でサーバーが発言と一緒に作るので、ID が届くまではこのキーで
   // 表示・停止・裏での続行を扱う。最初の送信を待っている間に「New chat」を押したら、次の下書きは新しいキーにする（new-chat-draft.ts）。
   const draftKeysRef = useRef(new DraftKeys());
+  // このタブで受け付けた新しい会話。回答を待つ間に更新しても保存済みの質問を開き直せるようにする。
+  const createdHere = useRef(new Set<string>());
   const [draftKey, setDraftKey] = useState(NEW_SESSION_MESSAGES_KEY);
   // 下書きを入れるプロジェクト（プロジェクトのページから送った下書き）。null はプロジェクトの外。最初の送信で projectId として送る。
   const [draftProjectId, setDraftProjectIdState] = useState<string | null>(null);
@@ -823,7 +829,7 @@ export default function Home() {
     quoteRef.current = quote;
   }, [quote]);
   const { fileDragActive, setFileDragActive, fileDragDepthRef } = useFileDragState();
-  // 送信前のセッション作成など、会話に紐づかない失敗を入力欄の近くに出す。
+  // 保存されなかった送信のエラーを入力欄の近くに出す。
   // エラーは英語か API の原文で保持する。複数の値のある添付校正は、値を分け直さず今の t で描く関数を保持する。
   const [sendError, setSendError] = useState<ErrorText>("");
   // 断られた発言の書き直し（下の rejectedEdit）。ページを離れるときに入力欄が空なら、これを預ける。
@@ -1085,7 +1091,13 @@ export default function Home() {
     }
     migrateCharacterOutcome(fromKey, toSessionId);
 
-    if (activeMessagesKey() === fromKey) {
+    createdHere.current.add(toSessionId);
+    if (activeMessagesKey() === fromKey || activeSessionIdRef.current === toSessionId) {
+      // 一覧から先に同じ会話を開いた場合、読みかけの履歴で進行中の回答を上書きしない。
+      sessionLoadAbortRef.current?.abort();
+      setHistoryPendingId(null);
+      setHistoryFailedId(null);
+      setDraftProjectId(null);
       activeSessionIdRef.current = toSessionId;
       setActiveSessionId(toSessionId);
       setMessages(cachedMessages);
@@ -1337,7 +1349,9 @@ export default function Home() {
     }
   }
 
+  const listRequest = useRef(0);
   async function loadSessions() {
+    const request = ++listRequest.current;
     // cache: no-store にして、直前に作成・更新されたセッション一覧を常に取りに行く。
     try {
       const startedAt = iconSync.mark();
@@ -1351,7 +1365,7 @@ export default function Home() {
       markIdentityEstablished(identityRev);
 
       const data = await readJsonObject(response);
-      if (!Array.isArray(data.sessions)) return false;
+      if (!Array.isArray(data.sessions) || request !== listRequest.current || identityRev !== getIdentityRevision()) return false;
 
       // 取得中に変えたアイコンが古い一覧で巻き戻らないよう、動いたものを重ねる。
       // 取得中に完了イベントで直した行（AI のアイコン・並び）も重ねる。
@@ -1382,6 +1396,7 @@ export default function Home() {
     const controller = new AbortController();
     sessionLoadAbortRef.current = controller;
     activeSessionIdRef.current = sessionId;
+    setDraftProjectId(null);
     pinToBottomRef.current = { key: getMessagesKey(sessionId), until: Date.now() + 2000 };
     followBottomRef.current = true;
     setActiveSessionId(sessionId);
@@ -1544,6 +1559,7 @@ export default function Home() {
     if (workspaceView !== "pages") {
       updateProjectSurface(null);
       const url = new URL(window.location.href);
+      url.searchParams.delete("chat");
       url.searchParams.set("view", "pages");
       url.searchParams.delete("page");
       if (window.history.state?.notefableSheet) window.history.replaceState(null, "", url);
@@ -1899,7 +1915,7 @@ export default function Home() {
         inputRef.current.value = remainingInput;
       }
     }
-    // 会話を作るのを待つ間（アップロードの表示はもう消えている）や、別の会話へ移った先で足した添付・ページ・引用・選区は残し、
+    // 送信の準備中や、別の会話へ移った先で足した添付・ページ・引用・選区は残し、
     // 送った分だけを外す（入力欄は会話をまたいで同じもの）。
     setFiles((current) => withoutSent(current, submittedFiles, (item) => item.id));
     setAttachedPages((current) => withoutSent(current, submittedPages, (page) => page.id));
@@ -1945,7 +1961,7 @@ export default function Home() {
         appendChatTarget(imageBody, { sessionId: requestSessionId, projectId: newChatProjectId });
         imageBody.append("uploads", JSON.stringify(uploadedTickets));
         // 画像生成 API は完成画像だけを JSON で返す。
-        const response = await fetch("/api/images", {
+        const response = await identityFetch("/api/images", {
           method: "POST",
           body: imageBody,
         });
@@ -2057,7 +2073,7 @@ export default function Home() {
         releaseSelectionPreview();
         // 待っている間に書き足した本文や添付があれば消さず、断られた分を前に足す。
         submittedInputRestoreGuardRef.current = null;
-        const typedMeanwhile = inputRef.current?.value ?? "";
+        const typedMeanwhile = inputRef.current?.value ?? composerText.get();
         // 引用を付けて送った本文は、引用を入力欄の上へ戻し、質問だけを入力欄に戻す。引用が無ければ打ったままの原文を戻す。
         // 待つ間に別の引用・選区が選ばれていたらそちらを優先し、古い選区メタデータで上書きしない。
         const hadNewerQuote = Boolean(quoteRef.current);
@@ -2301,6 +2317,15 @@ export default function Home() {
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
+
+  useEffect(() => {
+    // 外部からのリンクは useWorkspaceEvents が一度だけ消費する。自分で追加した chat だけを入れ替える。
+    replaceSheetUrl((url) => {
+      if (activeSessionIdRef.current !== activeSessionId) return false;
+      const target = workspaceView === "chat" && activeSessionId && createdHere.current.has(activeSessionId) ? activeSessionId : null;
+      return updateDraftChatUrl(url, target, createdHere.current);
+    });
+  }, [activeSessionId, workspaceView]);
 
   const {
     uploadError,

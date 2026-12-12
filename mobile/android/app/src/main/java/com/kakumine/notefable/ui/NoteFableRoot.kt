@@ -457,8 +457,6 @@ fun NoteFableRoot(viewModel: ChatViewModel, accountViewModel: AccountViewModel, 
             } else {
                 viewModel.refreshSessions()
                 sidebarViewModel.refreshProjects()
-                // 上次"在项目里新建聊天"的失败原因只在当时那次打开里显示（网页的 sendError 下一次操作就清掉）。
-                sidebarViewModel.dismissCreateError()
             }
         }
     }

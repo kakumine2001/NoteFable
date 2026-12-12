@@ -11,6 +11,9 @@ enum ScreenshotScene: String, CaseIterable, Sendable {
     case chatImageViewer = "chat-image-viewer"
     case chatStreaming = "chat-streaming"
     case chatComposer = "chat-composer"
+    case chatRejected = "chat-rejected"
+    case chatProjectDraft = "chat-project-draft"
+    case chatProjectSent = "chat-project-sent"
     /// 长按「＋」弹出的最近相册照片快速选择条。
     case chatQuickPhotos = "chat-quick-photos"
     case chatKeyboard = "chat-keyboard"

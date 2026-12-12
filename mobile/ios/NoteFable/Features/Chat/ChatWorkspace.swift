@@ -29,7 +29,6 @@ struct ChatWorkspace: View {
     /// 每加一就聚焦输入框一次（引用了回答、点了最近的笔记、项目快捷开聊）。
     @State private var focusRequest = 0
     @State private var lastConsumedHubFocusTick = 0
-    @State private var hubSending = false
     /// 空白页输入栏上方的「最近编辑」（GET /api/pages?recent=1）。
     @State private var recentNotes: [NotePageSummary] = []
 
@@ -58,7 +57,7 @@ struct ChatWorkspace: View {
         // 顶栏“…”菜单的对象：空白首页或项目页没有。
         let activeSession: SessionSummary? = (isEmptyChat || surface != nil) ? nil : state.sessions.first(where: { $0.id == state.activeSessionId })
         let sessionProject: ChatProjectSummary? = {
-            guard surface == nil, let projectId = activeSession?.projectId else { return nil }
+            guard surface == nil, let projectId = activeSession?.projectId ?? state.draftProjectId else { return nil }
             return side.projects.first { $0.id == projectId }
         }()
         GeometryReader { proxy in
@@ -102,7 +101,6 @@ struct ChatWorkspace: View {
                             bottomPadding: keyboardUp ? 16 : 8,
                             focusRequest: focusRequest,
                             placeholderOverride: hubProject.map { L("sb_ask_in_project", $0.name) },
-                            sendingOverride: hubSending,
                             onSendOverride: hubProject.map { project in
                                 { sendInProject(project.id) }
                             },
@@ -137,7 +135,6 @@ struct ChatWorkspace: View {
             }
         }
         .onChange(of: app.identityGeneration) { _, _ in
-            hubSending = false
             recentPhotosOpen = false
         }
         .onChange(of: state.activeSessionId) { _, _ in
@@ -227,24 +224,13 @@ struct ChatWorkspace: View {
         }
     }
 
-    /// 在项目主页底部输入栏直接发送：先在项目内新建会话，再切入实时聊天流发送。
+    /// 项目里的第一条发送和普通聊天共用同一个请求。
     private func sendInProject(_ projectId: String) {
-        guard !hubSending else { return }
         let draft = app.chat.draft
         guard !ApiText.isBlank(draft) else { return }
-        hubSending = true
-        let identity = app.identityGeneration
-        Task { @MainActor in
-            let ok = await app.sidebar.newChatInProject(projectId)
-            guard app.identityGeneration == identity else { return }
-            hubSending = false
-            if ok {
-                app.sidebar.closeProjectSurface()
-                app.chat.send(draft)
-            } else if let error = app.sidebar.state.createError {
-                Toast.show(sidebarErrorText(error, app.systemText), long: true)
-            }
-        }
+        app.sidebar.newChatInProject(projectId)
+        app.sidebar.closeProjectSurface()
+        app.chat.send(draft)
     }
 
     /// 读历史失败：居中的一句 15 灰字 + 蓝色的"重试"（Android 的 TextButton：14 / 500、最小高 40、左右 12）。四周留 24。

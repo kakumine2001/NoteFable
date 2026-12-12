@@ -7,6 +7,8 @@ import FoundationNetworking
 struct ChatRequest: Equatable, Sendable {
     var message: String
     var sessionId: String? = nil
+    /// 首条消息所属的项目。已有会话只传 sessionId。
+    var projectId: String? = nil
     var model: String? = nil
     var reasoning: String? = nil
     var webSearch: String = "auto"
@@ -137,6 +139,7 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         if let reasoning = request.reasoning { form.addFormDataPart("reasoning", reasoning) }
         form.addFormDataPart("webSearch", request.webSearch)
         if let sessionId = request.sessionId { form.addFormDataPart("sessionId", sessionId) }
+        else if let projectId = request.projectId { form.addFormDataPart("projectId", projectId) }
         if !rerun { form.addFormDataPart("uploads", uploadsJson(request.uploads)) }
         if !rerun, !request.pages.isEmpty { form.addFormDataPart("pages", uploadsJson(request.pages)) }
         if let edit = request.edit { form.addFormDataPart("edit", edit) }
@@ -177,6 +180,7 @@ final class NoteFableApi: ChatBackend, AccountBackend, NotesBackend, @unchecked 
         if let model = request.model { form.addFormDataPart("model", model) }
         if let reasoning = request.reasoning { form.addFormDataPart("reasoning", reasoning) }
         if let sessionId = request.sessionId { form.addFormDataPart("sessionId", sessionId) }
+        else if let projectId = request.projectId { form.addFormDataPart("projectId", projectId) }
         form.addFormDataPart("uploads", Self.uploadsJson(request.uploads))
         // 生成一张图常常超过一分钟，和流式回答一样不设总超时，靠取消结束。
         var httpRequest = try http.request("POST", "/api/images", timeout: .streaming)

@@ -75,8 +75,6 @@ data class SidebarUiState(
     val moveBusy: Set<String> = emptySet(),
     /** 拖动失败的行和原因（网页 ReorderRowButton 的 list-reorder-error）。 */
     val reorderError: Pair<String, SidebarError>? = null,
-    /** 在项目里新建聊天失败（网页把它显示在输入栏上方；原生显示在侧栏 Projects 下面）。 */
-    val createError: SidebarError? = null,
 )
 
 /** 项目列表排序（与网页 sortProjects / 服务端 PROJECT_ORDER_BY 一致）：置顶在前，再按 position 升序，同值保持服务端返回/创建顺序。 */
@@ -380,8 +378,6 @@ class SidebarViewModel(
         }
     }
 
-    fun dismissCreateError() = _state.update { it.copy(createError = null) }
-
     // ---- 聊天 ----
 
     /** 置顶 / 取消置顶（"…"菜单里的那一项，网页 onUpdate({pinned})）：服务端存好了才改本地列表。 */
@@ -422,7 +418,6 @@ class SidebarViewModel(
      */
     fun newChatInProject(projectId: String) {
         expand(projectId)
-        _state.update { it.copy(createError = null) }
         chat.newChatInProject(projectId)
     }
 
@@ -592,6 +587,7 @@ class SidebarViewModel(
             )
         }
         chat.patchSessions { list -> list.map { if (it.projectId == id) it.copy(projectId = null) else it } }
+        chat.onProjectDeleted(id)
         onProjectDeletedNotes?.invoke(id)
     }
 

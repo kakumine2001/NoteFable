@@ -220,24 +220,21 @@ final class AppRouter {
         }
     }
 
-    /// 在项目里新建聊天；在笔记工作区时先保存打开的笔记并切换工作区，成功后才创建会话与关抽屉。
+    /// 在笔记工作区时先保存打开的笔记，切换成功后才打开项目草稿。
     func openNewChat(inProject projectId: String) {
         navigationEpoch &+= 1
         let epoch = navigationEpoch
-        let createAndSwitch: @MainActor () -> Void = { [weak self, app] in
-            Task { @MainActor in
-                guard let self, self.navigationEpoch == epoch else { return }
-                guard await app.sidebar.newChatInProject(projectId) else { return }
-                guard self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
-                app.sidebar.closeProjectSurface()
-                self.selectedTab = .chat
-                self.drawerOpen = false
-            }
+        let openDraft: @MainActor () -> Void = { [weak self, app] in
+            guard let self, self.navigationEpoch == epoch, app.notes.state.workspace == .chat else { return }
+            app.sidebar.newChatInProject(projectId)
+            app.sidebar.closeProjectSurface()
+            self.selectedTab = .chat
+            self.drawerOpen = false
         }
         if app.notes.state.workspace == .chat {
-            createAndSwitch()
+            openDraft()
         } else {
-            app.notes.setWorkspace(.chat, then: createAndSwitch)
+            app.notes.setWorkspace(.chat, then: openDraft)
         }
     }
 

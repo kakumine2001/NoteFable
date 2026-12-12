@@ -320,8 +320,9 @@ class ChatViewModelUsageLimitTest {
 
     @Test
     fun `persisted and uncertain responses keep the failed bubble without refilling`() = runTest(dispatcher) {
-        for (stored in listOf("true", "null")) {
-            val backend = LimitedBackend(ApiException.from(500, """{"error":"failed","turnStored":$stored}"""))
+        for (status in listOf(500, 429, 413)) for (stored in listOf("true", "null")) {
+            val code = if (status == 413) "storage_limit" else "usage_limit"
+            val backend = LimitedBackend(ApiException.from(status, """{"error":"failed","turnStored":$stored,"code":"$code","tier":"guest","kind":"chat","used":5,"limit":5}"""))
             val vm = ChatViewModel(backend, MemorySettings(), flushIntervalMs = 10)
             advanceUntilIdle()
             vm.send("only once")

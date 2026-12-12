@@ -222,7 +222,6 @@ struct RootView: View {
     private func refreshDrawerLists() {
         app.chat.refreshSessions()
         app.sidebar.refreshProjects()
-        app.sidebar.dismissCreateError()
         app.notes.refresh()
         // 网页的 iconError 是侧栏组件自己的状态，抽屉关掉就没了：重新打开时不再显示上次的失败。
         app.notes.dismissIconError()

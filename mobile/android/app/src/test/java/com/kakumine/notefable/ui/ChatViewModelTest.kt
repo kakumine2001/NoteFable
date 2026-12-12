@@ -419,6 +419,22 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun `project deletion and identity change clear the target but keep draft text`() = runTest(dispatcher) {
+        val vm = newViewModel(FakeBackend())
+        vm.newChatInProject("p1")
+        vm.updateDraft("keep me")
+        vm.onProjectDeleted("other")
+        assertEquals("p1", vm.state.value.draftProjectId)
+        vm.onProjectDeleted("p1")
+        assertNull(vm.state.value.draftProjectId)
+        vm.newChatInProject("p2")
+        vm.onIdentityChanged()
+        advanceUntilIdle()
+        assertNull(vm.state.value.draftProjectId)
+        assertEquals("keep me", vm.draft)
+    }
+
+    @Test
     fun `a plain new chat sends no project`() = runTest(dispatcher) {
         val backend = FakeBackend()
         val vm = newViewModel(backend)

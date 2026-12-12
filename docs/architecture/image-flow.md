@@ -1,5 +1,7 @@
 # Image Upload & Generation Flow
 
+首条消息可以是生图。网页、Android 和 iOS 发送 `POST /api/images` 时不预建会话。新聊天可带 `projectId`，服务端在处理上传和扣次数之前核对项目归属，无效或非本人项目返回 404。已有 `sessionId` 时忽略请求中的 `projectId`。成功后客户端用结果里的 `sessionId` 接续当前草稿。
+
 生成失败时，`/api/images` 和 [聊天接口](chat-flow.md#发送失败时不留下半截的一轮) 使用相同的 `turnStored` 约定。提问、回答和新会话一起提交，生成前后都没有单独保留半条提问的阶段。临时数据库错误只重试一次保存，复用同一组 ID，不再次调用生图服务。若提交确认丢失，按回答 ID 核实成功后才返回图片；仍然无法确认时返回 `null`，不主动删图或把文字作为可重发的草稿恢复。
 
 NoteFable 的“图片”其实有两条完全不同的流程：
