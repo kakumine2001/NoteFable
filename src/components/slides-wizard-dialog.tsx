@@ -35,6 +35,7 @@ import {
   updateSlidesDraft, type SlidesFlush, type SlidesJob, type SlidesWizardView,
 } from "@/lib/slides-wizard-jobs";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { useDialogFocusReturn } from "@/lib/use-dialog-focus-return";
 import { fetchWorkspacePageList } from "@/lib/workspace-page-list";
 
 // 「AI でスライドを作る」ダイアログ本体（遅延読み込み）。ホスト（SlidesWizardHost）と useSlidesJobState は slides-wizard.tsx に残す。
@@ -67,6 +68,7 @@ export function SlidesWizardDialog({ view, embedded, flush }: { view: SlidesWiza
   useBackToClose(true, () => { closeSlidesWizard(); });
   useBackToClose(screen === "picker", () => { setSlidesPicker(false); });
   useEffect(() => { ref.current?.showModal(); }, []);
+  useDialogFocusReturn(ref);
   // showModal() の後に、面ごとの主な操作へ。指で使う端末では、入力欄に合わせてキーボードを出さない。
   useEffect(() => {
     const target = ref.current?.querySelector<HTMLElement>("[data-autofocus]");

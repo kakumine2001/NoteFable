@@ -120,6 +120,9 @@
   position: absolute; z-index: 60; overflow: hidden; border-radius: 8px; background: var(--notion-surface);
   box-shadow: var(--notes-menu-shadow); animation: motion-menu-enter 120ms ease-out;
 }
+@media (prefers-reduced-motion: reduce) {
+  .notes-popover { animation: none !important; }
+}
 .notes-icon-picker { top: calc(100% + 4px); inset-inline-start: 0; width: min(408px, calc(100vw - 32px)); }
 .notes-cover-picker { inset-inline-end: max(24px, calc((100% - 708px) / 2)); top: calc(100% - 4px); width: min(420px, calc(100vw - 32px)); }
 .notes-picker-bar {
@@ -543,6 +546,21 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   border-radius: 4px; color: var(--notes-text); transition: transform 0.15s ease, background 0.12s ease;
 }
 .notes-block-editor .bn-block-content .bn-toggle-button > svg { width: 16px; height: 16px; }
+@media (prefers-reduced-motion: reduce) {
+  .notes-block-editor .bn-block-content .bn-toggle-button { transition: none !important; }
+}
+/* BlockNote 本体の CSS はブロックの余白（入れ子の変更）・文字の大きさ（見出しの段の変更）・リストの印・入れ子の縦線を
+   0.2 秒かけて動かし、動きを減らす設定でも止めないので、ここで止める（BlockNote の CSS は後から読まれるので !important）。
+   ドラッグ中のブロックが薄くなるフェード（下の data-block-dragging）は動きではないので残す。 */
+@media (prefers-reduced-motion: reduce) {
+  .notes-block-editor .bn-block-outer:not([data-block-dragging="true"]),
+  .notes-block-editor .bn-block-content,
+  .notes-block-editor .bn-block-content::before,
+  .notes-block-editor .bn-block-group .bn-block-group > .bn-block-outer::before { transition: none !important; }
+  /* ドラッグ中のドロップ位置の線（ProseMirror）。エディタの外側の親に足されることがあるので範囲を絞らない。 */
+  .prosemirror-dropcursor-block,
+  .prosemirror-dropcursor-vertical { transition: none !important; }
+}
 .notes-block-editor .bn-block-content .bn-toggle-button:hover { background: var(--notes-hover); }
 /* 見出しのトグルは、1 行目の高さ（見出しの文字の大きさ × 行の高さ 1.3）の中央に三角を置く。 */
 .notes-block-editor .bn-block-content[data-content-type="heading"] .bn-toggle-button { margin-top: calc((1.3em - 24px) / 2); }
@@ -1119,6 +1137,9 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 .notes-menu-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: #fff; transition: transform 120ms ease; }
 .notes-menu-switch[data-on="true"] { background: var(--notion-blue); }
 .notes-menu-switch[data-on="true"]::after { transform: translateX(12px); }
+@media (prefers-reduced-motion: reduce) {
+  .notes-menu-switch::after { transition: none !important; }
+}
 
 /* ページの表示設定（Notion の Full width / Small text / 字体）。BlockNote の CSS より後でも効くよう .bn-editor まで含める。 */
 :root { --notes-font-serif: Lyon-Text, Georgia, YuMincho, "Yu Mincho", "Hiragino Mincho ProN", "Songti SC", "Noto Serif CJK SC", serif; --notes-font-mono: iawriter-mono, Nitti, Menlo, Courier, monospace; }
@@ -1534,6 +1555,10 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   .sidebar-footer-cta:hover { background: var(--nf-ink-hover); }
 }
 .sidebar-footer-cta:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-footer-cta { transition: none !important; }
+  .sidebar-footer-cta:active { transform: none !important; }
+}
 @media (max-width: 639px) {
   .sidebar-footer-cta { height: 2.65rem; padding: 0 1rem; font-size: 0.94rem; }
 }
@@ -2010,6 +2035,10 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 @media (min-width: 640px) and (hover: hover) {
   .nf-starters button:hover { border-color: var(--nf-accent-line); background: var(--nf-accent-soft); color: var(--nf-ink); transform: translateY(-1px); }
 }
+@media (prefers-reduced-motion: reduce) {
+  .nf-starters button { transition: none !important; }
+  .nf-starters button:hover { transform: none !important; }
+}
 
 @keyframes nf-starter-enter {
   from { opacity: 0; transform: translateY(6px); }
@@ -2026,7 +2055,9 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
-.notion-composer:focus-within {
+/* 枠が光るのは、入力欄で書いているときとキーボードで中のボタンへ移ったときだけ（:focus-visible は入力欄なら常に当たり、
+   ボタンはキーボード操作のときだけ当たる）。マウスやタップで「＋」などを押したとき、ダイアログを閉じて「＋」へ戻ったときは光らせない。 */
+.notion-composer:has(:focus-visible) {
   border-color: var(--nf-accent-line);
   box-shadow: 0 0 0 3px var(--nf-accent-soft), var(--nf-composer-shadow);
 }
@@ -2871,6 +2902,7 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   .chat-activity-steps {
     animation: none;
   }
+  .chat-activity-chevron { transition: none !important; }
 }
 
 .markdown-body p,
@@ -3342,6 +3374,8 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
 @media (prefers-reduced-motion: reduce) {
   .upload-ring.is-indeterminate { animation: none; }
   .upload-ring-arc { transition: none; }
+  .upload-tile-retry { transition: none !important; }
+  .upload-tile-retry:active { transform: none !important; }
 }
 
 .sent-file-card {
@@ -3503,7 +3537,21 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   .codex-reasoning-particle-path,
   .codex-model-option {
     animation: none;
-    transition-duration: 0.01ms;
+    transition-duration: 0.01ms !important;
+  }
+
+  /* 押したとき・つまみに触れたときの拡大縮小もしない（つまみは位置合わせの translate だけ残す）。 */
+  .codex-model-name:active,
+  .codex-reasoning-trigger:active,
+  .codex-model-option:active {
+    transform: none !important;
+  }
+
+  .codex-reasoning-slider:hover .codex-reasoning-thumb,
+  .codex-reasoning-slider[data-dragging="true"] .codex-reasoning-thumb,
+  .codex-reasoning-slider--sheet:hover .codex-reasoning-thumb,
+  .codex-reasoning-slider--sheet[data-dragging="true"] .codex-reasoning-thumb {
+    transform: translate(-50%, -50%) !important;
   }
 
   .codex-reasoning-slider {
@@ -3520,12 +3568,12 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
     animation: none;
   }
 
-  .image-viewer,
-  .image-viewer-frame,
-  .image-viewer-img.is-animating,
-  .image-viewer-backdrop.is-animating,
-  .image-viewer-bar.is-animating {
-    transition: none;
+  .user-image-thumb-trigger {
+    transition: none !important;
+  }
+
+  .user-image-thumb-trigger:active {
+    transform: none !important;
   }
 }
 
@@ -3915,6 +3963,17 @@ dialog.notes-dialog.lazy-dialog-error p { margin: 0.5rem 0 0; font-size: 0.875re
   }
 }
 
+/* 画像ビューアーの開閉とズームの動きは、上の各ルールより後ろで止める（前に置くと後ろの transition に負ける）。 */
+@media (prefers-reduced-motion: reduce) {
+  .image-viewer,
+  .image-viewer-frame,
+  .image-viewer-img.is-animating,
+  .image-viewer-backdrop.is-animating,
+  .image-viewer-bar.is-animating {
+    transition: none !important;
+  }
+}
+
 .markdown-body pre {
   /* コードブロック本体。ヘッダーとは分けて横スクロールだけ持たせる。 */
   direction: ltr;
@@ -4212,6 +4271,10 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 
 .page-edit-chevron.is-open {
   transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-edit-chevron { transition: none !important; }
 }
 
 /* 最小化した時は細い 1 行だけにして、会話の流れを邪魔しない。 */
@@ -4818,8 +4881,10 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 @media (prefers-reduced-motion: reduce) {
   .notes-recent-card, .ws-create-card, .sidebar-chevron, .notes-save-dot,
   .notes-save-status[data-status="pending"] .notes-save-dot,
-  .notes-save-status[data-status="saving"] .notes-save-dot { transition: none; animation: none; }
-  .notes-recent-card:hover:not(:disabled), .ws-create-card:hover:not(:disabled) { transform: none; }
+  .notes-save-status[data-status="saving"] .notes-save-dot { transition: none !important; animation: none; }
+  .notes-recent-card:hover:not(:disabled), .ws-create-card:hover:not(:disabled) { transform: none !important; }
+  .ws-circle-btn, .ws-create-icon, .ws-create-plus { transition: none !important; }
+  .ws-circle-btn:active, .ws-create-card:hover .ws-create-icon { transform: none !important; }
 }
 
 .chat-recent { margin-top: 0.75rem; }
@@ -5557,6 +5622,9 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
 }
 @media (hover: hover) { .public-note-toggle-btn:hover { background: var(--notion-hover); color: var(--notion-text); } }
 .public-note-toggle.is-open > .public-note-toggle-row > .public-note-toggle-btn svg { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) {
+  .public-note-toggle-btn { transition: none !important; }
+}
 .public-note-toggle-header { min-width: 0; flex: 1; }
 .public-note-toggle-header :is(.public-note-h1, .public-note-h2, .public-note-h3) { margin: 0; }
 .public-note-quote {
@@ -6394,7 +6462,12 @@ html.nf-edit-bar-on .bn-mobile-formatting-toolbar { margin-top: calc(-1 * var(--
   .notes-workspace.is-full-width .notes-floating-toc { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .notes-floating-toc-bar, .notes-floating-toc-panel { transition: none; }
+  .notes-floating-toc-bar, .notes-floating-toc-panel { transition: none !important; }
+  /* 目次パネルは閉じているときも開いた位置に置き、現れるときに 2px ずれて見えないようにする。 */
+  .notes-floating-toc-panel,
+  .notes-floating-toc:hover .notes-floating-toc-panel,
+  .notes-floating-toc:focus-within .notes-floating-toc-panel,
+  .notes-floating-toc.is-open .notes-floating-toc-panel { transform: translateY(-50%) !important; }
 }
 
 /* ===== ノート：Notion 風ブロック範囲選択・移動・フローティングバー ===== */
@@ -7371,6 +7444,9 @@ dialog.notes-dialog.ai-gen-dialog[open] {
   }
 }
 .ai-gen-kind-card:focus-visible { outline: 2px solid var(--nf-accent-line); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .ai-gen-kind-card { transition: none !important; }
+}
 
 .ai-gen-options-grid {
   display: grid;
