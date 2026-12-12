@@ -3,7 +3,9 @@ import postcss, { type AtRule, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
 
 const MOTION_CSS = readFileSync(new URL("./motion.css", import.meta.url), "utf8");
-const REDUCED_PARAMS = "(prefers-reduced-motion: reduce)";
+// The individual transform properties count as transforms too.
+const TRANSFORM_PROPS = ["transform", "scale", "translate", "rotate"] as const;
+const ANIMATES_TRANSFORM = /(^|[\s,])(transform|scale|translate|rotate|all)(?=[\s,]|$)/;
 
 // Splits a selector list on top-level commas (commas inside :not(...) / :is(...) stay with their selector).
 function splitSelectors(list: string): string[] {
@@ -44,26 +46,29 @@ function declValue(rule: Rule, prop: string): { value: string; important: boolea
   return found;
 }
 
-function isInsideReducedBlock(rule: Rule): boolean {
+// Which prefers-reduced-motion media block (if any) the rule sits in.
+function reducedMotionContext(rule: Rule): "reduce" | "no-preference" | null {
   for (let parent = rule.parent; parent && parent.type !== "root"; parent = parent.parent) {
-    if (parent.type === "atrule" && (parent as AtRule).name === "media" && (parent as AtRule).params.trim() === REDUCED_PARAMS) {
-      return true;
-    }
+    if (parent.type !== "atrule" || (parent as AtRule).name !== "media") continue;
+    const params = (parent as AtRule).params;
+    if (/prefers-reduced-motion:\s*reduce/.test(params)) return "reduce";
+    if (/prefers-reduced-motion:\s*no-preference/.test(params)) return "no-preference";
   }
-  return false;
+  return null;
 }
 
 function transitionAnimatesTransform(rule: Rule): boolean {
   const transition = declValue(rule, "transition");
-  if (transition && /(^|[\s,])(transform|all)(?=[\s,]|$)/.test(transition.value)) return true;
+  if (transition && ANIMATES_TRANSFORM.test(transition.value)) return true;
   const property = declValue(rule, "transition-property");
-  return !!property && /(^|[\s,])(transform|all)(?=[\s,]|$)/.test(property.value);
+  return !!property && ANIMATES_TRANSFORM.test(property.value);
 }
 
 type MotionRules = {
-  pressOrHoverTransforms: { selector: string; line: number }[];
+  pressOrHoverTransforms: { selector: string; prop: string; line: number }[];
   transformTransitions: { selector: string; line: number }[];
-  reducedTransformNone: Set<string>;
+  // Per transform property, the selectors the reduced-motion block resets with `<prop>: none !important`.
+  reducedTransformNone: Map<string, Set<string>>;
   reducedTransitionNone: Set<string>;
 };
 
@@ -72,7 +77,7 @@ function collect(cssText: string): MotionRules {
   const result: MotionRules = {
     pressOrHoverTransforms: [],
     transformTransitions: [],
-    reducedTransformNone: new Set(),
+    reducedTransformNone: new Map(TRANSFORM_PROPS.map((prop) => [prop, new Set<string>()])),
     reducedTransitionNone: new Set(),
   };
 
@@ -82,10 +87,15 @@ function collect(cssText: string): MotionRules {
     const selectors = splitSelectors(rule.selector);
     const line = rule.source?.start?.line ?? 0;
 
-    if (isInsideReducedBlock(rule)) {
-      const transform = declValue(rule, "transform");
-      if (transform?.value === "none" && transform.important) {
-        for (const s of selectors) result.reducedTransformNone.add(s);
+    const context = reducedMotionContext(rule);
+    // Rules that only apply when the user has not asked for reduced motion need no override.
+    if (context === "no-preference") return;
+    if (context === "reduce") {
+      for (const prop of TRANSFORM_PROPS) {
+        const value = declValue(rule, prop);
+        if (value?.value === "none" && value.important) {
+          for (const s of selectors) result.reducedTransformNone.get(prop)!.add(s);
+        }
       }
       const transition = declValue(rule, "transition");
       if (transition?.value === "none" && transition.important) {
@@ -94,10 +104,11 @@ function collect(cssText: string): MotionRules {
       return;
     }
 
-    const transform = declValue(rule, "transform");
-    if (transform && transform.value !== "none") {
+    for (const prop of TRANSFORM_PROPS) {
+      const value = declValue(rule, prop);
+      if (!value || value.value === "none") continue;
       for (const s of selectors) {
-        if (/:(active|hover)\b/.test(s)) result.pressOrHoverTransforms.push({ selector: s, line });
+        if (/:(active|hover)\b/.test(s)) result.pressOrHoverTransforms.push({ selector: s, prop, line });
       }
     }
     if (transitionAnimatesTransform(rule)) {
@@ -124,15 +135,15 @@ describe("motion.css under prefers-reduced-motion: reduce", () => {
     expect(rules.transformTransitions.map((r) => r.selector)).toEqual(
       expect.arrayContaining([".ws-util-pill", ".ws-filter-pill", ".notion-button"]),
     );
-    expect(rules.reducedTransformNone.size).toBeGreaterThan(0);
+    expect(rules.reducedTransformNone.get("transform")!.size).toBeGreaterThan(0);
     expect(rules.reducedTransitionNone.size).toBeGreaterThan(0);
   });
 
-  it("cancels every :active / :hover transform with transform: none !important", () => {
+  it("cancels every :active / :hover transform with <property>: none !important", () => {
     const missing = rules.pressOrHoverTransforms
-      .filter(({ selector }) => !rules.reducedTransformNone.has(withoutNotGuards(selector)))
-      .map(({ selector, line }) => `src/app/motion.css:${line} ${selector} (expected "${withoutNotGuards(selector)}" in the reduced-motion block)`);
-    expect(missing, "Add these selectors to the `transform: none !important` rule in the reduced-motion block of motion.css (and its copy in base.css)").toEqual([]);
+      .filter(({ selector, prop }) => !rules.reducedTransformNone.get(prop)!.has(withoutNotGuards(selector)))
+      .map(({ selector, prop, line }) => `src/app/motion.css:${line} ${selector} (expected "${withoutNotGuards(selector)} { ${prop}: none !important }" in the reduced-motion block)`);
+    expect(missing, "Add these selectors to the reduced-motion block of motion.css (and its copy in base.css)").toEqual([]);
   });
 
   it("cancels every transform transition with transition: none !important", () => {
@@ -146,7 +157,7 @@ describe("motion.css under prefers-reduced-motion: reduce", () => {
     // .ws-create-card has no transition rule in motion.css (its transition lives in globals.css), so the generic check
     // above would not notice it dropping out of the transition list; pin it here.
     for (const control of [".ws-util-pill", ".ws-filter-pill", ".ws-create-card"]) {
-      expect(rules.reducedTransformNone.has(`${control}:active`), control).toBe(true);
+      expect(rules.reducedTransformNone.get("transform")!.has(`${control}:active`), control).toBe(true);
       expect(rules.reducedTransitionNone.has(control), control).toBe(true);
     }
   });
