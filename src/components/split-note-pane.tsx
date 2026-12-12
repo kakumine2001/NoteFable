@@ -14,12 +14,15 @@ import { dispatchSlidesCommand } from "@/lib/native-bridge";
 import { isSlidesCommandHostReady, subscribeSlidesCommandHost } from "@/lib/slides/ai-context";
 import { recentPages } from "@/lib/notes-home-text";
 import type { useNotePages } from "@/lib/use-note-pages";
-import { pageKindFeatures, pageKindOf } from "@/lib/page-kinds";
+import type { NoteQueueHandle } from "@/lib/note-save-queue";
+import { useNoteQueueSelector } from "@/lib/use-note-queue";
+import { pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { pageSettingsOf, type NotePageSummary } from "@/types/notes";
 import type { PageSelection } from "@/lib/page-ai/types";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
-import { TopbarPageTitle } from "@/components/topbar-page-title";
+import { SubscribedTopbarPageTitle } from "@/components/topbar-page-title";
+import { NoteSaveStatusBadge } from "@/components/note-topbar-status";
 
 type SplitNotePaneProps = {
   notes: ReturnType<typeof useNotePages>;
@@ -38,6 +41,32 @@ type SplitNotePaneProps = {
   onAskSelectionInChat: (selection: PageSelection) => void;
   onClose: () => void;
 };
+
+// 分割表示ヘッダーのページ選択ボタン内アイコン＋題名。キューの title / icon だけを購読し、本文入力で親を再描画させない。
+export function SubscribedSplitPickerLabel({
+  queue,
+  fallbackTitle,
+  fallbackIcon,
+  kind,
+}: {
+  queue: NoteQueueHandle | undefined;
+  fallbackTitle: string;
+  fallbackIcon: string | null;
+  kind?: PageKind;
+}) {
+  const liveTitle = useNoteQueueSelector(queue, (s) => s.content.title.trim());
+  const liveIcon = useNoteQueueSelector(queue, (s) => s.content.icon);
+  const currentTitle = liveTitle || fallbackTitle;
+  const currentIcon = liveIcon ?? fallbackIcon;
+  return (
+    <>
+      <span className="shrink-0 text-[15px] leading-none" aria-hidden="true">
+        <NoteIcon icon={currentIcon} fallback={<PageKindIcon kind={kind} size={15} />} />
+      </span>
+      <span className="truncate">{currentTitle}</span>
+    </>
+  );
+}
 
 // デスクトップ幅でチャットの右側に並べるノートパネル。
 // 既存の useNotePages と NotesWorkspace をそのまま共有するため、左のチャットで提案を適用すると右側が即座に更新される。
@@ -80,7 +109,7 @@ export function SplitNotePane({
   );
   const activeSlidesReady = Boolean(
     activeSummary &&
-    notes.active?.page.id === activeSummary.id &&
+    notes.active?.pageId === activeSummary.id &&
     (pageKindOf(activeSummary) !== "slides" || slidesEditorReady),
   );
   const activeSettings = pageSettingsOf(activeSummary);
@@ -109,24 +138,20 @@ export function SplitNotePane({
     };
   }, [pickerOpen]);
 
-  const currentTitle = notes.active?.content.title.trim() || activeSummary?.title || t("Workspace");
-  const currentIcon = notes.active?.content.icon ?? activeSummary?.icon ?? null;
-  const currentKind = activeSummary?.kind ?? notes.active?.page.kind;
+  const currentKind = activeSummary?.kind ?? notes.active?.kind;
 
   return (
     <aside className="workspace-split-note" aria-label={t("Workspace")}>
       <header className="notion-topbar workspace-split-header">
         <div className="relative min-w-0 flex-1" ref={pickerRef}>
-          {notes.active && pageKindOf(activeSummary?.kind ? activeSummary : notes.active.page) === "whiteboard" ? (
+          {notes.active && (activeSummary?.kind ?? notes.active.kind) === "whiteboard" ? (
             <div className="workspace-split-title-row">
-              <TopbarPageTitle
-                key={notes.active.page.id}
+              <SubscribedTopbarPageTitle
+                key={notes.active.pageId}
+                queue={notes.active}
                 kind="whiteboard"
-                title={notes.active.content.title}
-                icon={notes.active.content.icon}
-                editable={!notes.busy && !activeSettings.locked}
-                onTitleChange={(title) => { if (notes.active && title !== notes.active.content.title) notes.active.edit({ ...notes.active.content, title }); }}
-                onIconChange={(icon) => { if (notes.active && icon !== notes.active.content.icon) notes.active.edit({ ...notes.active.content, icon }); }}
+                busy={notes.busy}
+                lockedOverride={activeSettings.locked}
               />
               <button
                 type="button"
@@ -150,10 +175,12 @@ export function SplitNotePane({
               aria-controls={pickerId}
               onClick={() => { setQuery(""); setPickerOpen((open) => !open); }}
             >
-              <span className="shrink-0 text-[15px] leading-none" aria-hidden="true">
-                <NoteIcon icon={currentIcon} fallback={<PageKindIcon kind={currentKind} size={15} />} />
-              </span>
-              <span className="truncate">{currentTitle}</span>
+              <SubscribedSplitPickerLabel
+                queue={notes.active}
+                fallbackTitle={activeSummary?.title || t("Workspace")}
+                fallbackIcon={activeSummary?.icon ?? null}
+                kind={currentKind}
+              />
               <ChevronDown size={14} className="shrink-0 text-[var(--notion-faint)]" aria-hidden="true" />
             </button>
           )}
@@ -231,16 +258,7 @@ export function SplitNotePane({
               <Search size={18} />
             </button>
           )}
-          {notes.active && (
-            <span
-              role="status"
-              data-status={notes.active.status}
-              className={`notes-save-status ${notes.active.status === "error" || notes.active.status === "conflict" ? "has-error" : ""}`}
-            >
-              <span className="notes-save-dot" aria-hidden="true" />
-              <span>{({ saved: t("Saved"), pending: t("Saving…"), saving: t("Saving…"), error: t("Not saved"), conflict: t("Conflict") })[notes.active.status]}</span>
-            </span>
-          )}
+          {notes.active && <NoteSaveStatusBadge queue={notes.active} />}
           {activeSummary && (
             <NotePageMenu
               page={activeSummary}
@@ -256,7 +274,7 @@ export function SplitNotePane({
               onDuplicate={() => void notes.duplicate(activeSummary.id)}
               onAddSubpage={() => onCreateNote(activeSummary.id)}
               // サーバーは保存済みのノートを読むので、入力中の内容を先に保存してから始める（窓は page.tsx の DrawDiagramHost）。
-              onDrawDiagram={() => void drawNoteDiagram(activeSummary.id, model, () => (notes.active?.page.id === activeSummary.id ? notes.active.flush() : Promise.resolve(true)))}
+              onDrawDiagram={() => void drawNoteDiagram(activeSummary.id, model, () => (notes.active?.pageId === activeSummary.id ? notes.active.flush() : Promise.resolve(true)))}
               onGenerateSlides={() => openSlidesWizard({ entry: { type: "note", pageId: activeSummary.id, title: activeSummary.title, icon: activeSummary.icon }, model })}
               onImportPptx={() => openPptxImport({ groupId: activeSummary.groupId })}
               onMove={() => onMoveNote(activeSummary.id)}

@@ -13,6 +13,7 @@ import {
   NOTE_HISTORY_INTENT_HANDLERS,
   preloadAiCreationDialogs,
   preloadNoteHistoryDialog,
+  preloadPageDialogs,
 } from "@/lib/lazy-dialogs";
 import { pageKindFeatures, pageKindOf } from "@/lib/page-kinds";
 import { isPageShared, pageSettingsOf, type NotePageFont, type NotePageSettings, type NotePageSummary } from "@/types/notes";
@@ -76,6 +77,8 @@ export function NotePageMenu({ page, busy, error, onSettings, onPresent, onExpor
   const openMenu = (anchor: DOMRect, trigger: HTMLButtonElement, focusLast: boolean) => {
     if (onHistory) void preloadNoteHistoryDialog();
     if (canDraw || canGenerate || canImportPptx) void preloadAiCreationDialogs();
+    // 共有・移動・ゴミ箱へ（確認）の小窓。移動とゴミ箱へは必ずメニューにある。
+    void preloadPageDialogs();
     setMenu({ anchor, trigger, focusLast });
   };
   return <>

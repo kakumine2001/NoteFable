@@ -9,8 +9,6 @@ import { ReorderRowButton } from "@/components/reorder-row-button";
 import { pageProjectId, type ReorderRequest } from "@/lib/list-order";
 import { SidebarFooter } from "@/components/sidebar-footer";
 import { SidebarInlineRename } from "@/components/sidebar-inline-rename";
-import { ConfirmDialog, MoveNoteDialog } from "@/components/note-group-dialogs";
-import { NoteTrashDialog } from "@/components/note-trash-dialog";
 import { ProjectBadge } from "@/components/project-badge";
 import { ProjectEditorDialog, type ProjectEditorPayload } from "@/components/project-editor-dialog";
 import { WorkspaceNav, type WorkspaceView } from "@/components/workspace-nav";
@@ -24,7 +22,10 @@ import { rowName } from "@/lib/view-transition";
 import type { ChatProjectSummary } from "@/types/chat";
 import { TRASH_RETENTION_DAYS, type NotePageSummary } from "@/types/notes";
 import { useT } from "@/components/i18n-provider";
-import { AI_CREATION_INTENT_HANDLERS, preloadAiCreationDialogs } from "@/lib/lazy-dialogs";
+import {
+  AI_CREATION_INTENT_HANDLERS, LazyConfirmDialog, LazyMoveNoteDialog, LazyNoteTrashDialog, PAGE_DIALOGS_INTENT_HANDLERS, SEARCH_INTENT_HANDLERS,
+  preloadAiCreationDialogs, preloadPageDialogs,
+} from "@/lib/lazy-dialogs";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
@@ -137,6 +138,11 @@ export function NotesSidebar({
   const [editingProject, setEditingProject] = useState<ChatProjectSummary | null>(null);
   const [deletingProject, setDeletingProject] = useState<ChatProjectSummary | null>(null);
   const [deleteProjectError, setDeleteProjectError] = useState("");
+  // 行・プロジェクトの「…」メニューを開いたら、そこから進む小窓（移動・ゴミ箱へ・削除の確認）を先読みしておく。
+  const pageMenuOpen = rowMenu !== null || projectMenu !== null;
+  useEffect(() => {
+    if (pageMenuOpen) void preloadPageDialogs();
+  }, [pageMenuOpen]);
   function startInlineRename(target: { scope: "tree" | "favorite"; id: string }) {
     setPicker(null);
     setRowMenu(null);
@@ -307,7 +313,7 @@ export function NotesSidebar({
       <div className="sidebar-header flex h-14 items-center justify-between px-4">
         <NoteFableLogo />
         <div className="flex items-center gap-1.5">
-          <button type="button" className="sidebar-header-pill-btn" onClick={onSearch} aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} aria-keyshortcuts="Control+K Meta+K">
+          <button type="button" className="sidebar-header-pill-btn" {...SEARCH_INTENT_HANDLERS} onClick={onSearch} aria-label={t("Search")} title={`${t("Search")} (${t("Ctrl K")})`} aria-keyshortcuts="Control+K Meta+K">
             <Search size={15.5} strokeWidth={1.9} />
           </button>
           <button type="button" className="sidebar-header-pill-btn" onClick={onClose} aria-label={t("Close sidebar")} title={t("Toggle sidebar (Ctrl+B)")}>
@@ -490,15 +496,15 @@ export function NotesSidebar({
         </>}
       </div>
       <div className="sidebar-utility-footer shrink-0 px-2.5 py-1.5">
-        <button type="button" className="notion-sidebar-action is-subtle" aria-haspopup="dialog" onClick={() => setTrashOpen(true)}><Trash2 size={15} strokeWidth={1.75} /><span>{t("Trash")}</span></button>
+        <button type="button" className="notion-sidebar-action is-subtle" aria-haspopup="dialog" {...PAGE_DIALOGS_INTENT_HANDLERS} onClick={() => setTrashOpen(true)}><Trash2 size={15} strokeWidth={1.75} /><span>{t("Trash")}</span></button>
       </div>
       {/* 上部バーの「ゴミ箱へ」と同じ確認の小窓。移せなかったら閉じずに理由を出す。送っている間は Esc・「戻る」でも閉じない。 */}
-      {deleting && <ConfirmDialog title={t("Move page to Trash?")} confirmLabel={t("Move to Trash")} error={deleteError} onClose={() => setDeleting(null)}
+      {deleting && <LazyConfirmDialog title={t("Move page to Trash?")} confirmLabel={t("Move to Trash")} error={deleteError} onClose={() => setDeleting(null)} onLazyDismiss={() => setDeleting(null)}
         body={`${t("“{title}” will be moved to Trash. You can restore it for {count} days.", { title: deleting.title, count: TRASH_RETENTION_DAYS })}${children.has(deleting.id) ? ` ${t("Its sub-pages move to Trash with it.")}` : ""}`}
         onConfirm={async () => (await onDelete(deleting.id)) === true} />}
-      {trashOpen && <NoteTrashDialog onClose={() => setTrashOpen(false)} />}
-      {moving && <MoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} projects={projects} error={groupError}
-        onMove={onMoveNote} onCreateProject={(name) => onCreateProject({ name, description: null, icon: "folder", color: "blue" })} onClose={() => setMoving(null)} pages={pages}
+      {trashOpen && <LazyNoteTrashDialog onClose={() => setTrashOpen(false)} onLazyDismiss={() => setTrashOpen(false)} />}
+      {moving && <LazyMoveNoteDialog page={pages.find((page) => page.id === moving.id) ?? moving} projects={projects} error={groupError}
+        onMove={onMoveNote} onCreateProject={(name) => onCreateProject({ name, description: null, icon: "folder", color: "blue" })} onClose={() => setMoving(null)} onLazyDismiss={() => setMoving(null)} pages={pages}
         onMoveToPage={async (pageId, parentId) => { const ok = await onMoveToPage(pageId, parentId); if (ok) expand(parentId); return ok; }} />}
       {rowMenu && (() => {
         const target = pages.find((page) => page.id === rowMenu.page.id) ?? rowMenu.page;
@@ -605,7 +611,7 @@ export function NotesSidebar({
           onSave={async (payload) => Boolean(await onUpdateProject(editingProject.id, payload))}
         />
       )}
-      {deletingProject && <ConfirmDialog title={t("Delete project?")} confirmLabel={t("Delete project")} error={deleteProjectError} onClose={() => setDeletingProject(null)}
+      {deletingProject && <LazyConfirmDialog title={t("Delete project?")} confirmLabel={t("Delete project")} error={deleteProjectError} onClose={() => setDeletingProject(null)} onLazyDismiss={() => setDeletingProject(null)}
         body={t("“{name}” will be deleted. Its chats and pages are kept and move out of the project. Its instructions and uploaded files are deleted.", { name: deletingProject.name })}
         onConfirm={async () => {
           setDeleteProjectError("");

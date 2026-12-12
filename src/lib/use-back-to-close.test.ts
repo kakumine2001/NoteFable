@@ -2,14 +2,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // useBackToClose を React なしで呼べるよう、effect をその場で走らせる。
 const cleanups = vi.hoisted(() => [] as (() => void)[]);
-vi.mock("react", async (original) => ({
-  ...await original<typeof import("react")>(),
-  useRef: <T,>(value: T) => ({ current: value }),
-  useEffect: (effect: () => (() => void) | void) => {
+vi.mock("react", async (original) => {
+  const runNow = (effect: () => (() => void) | void) => {
     const cleanup = effect();
     if (cleanup) cleanups.push(cleanup);
-  },
-}));
+  };
+  return {
+    ...await original<typeof import("react")>(),
+    useRef: <T,>(value: T) => ({ current: value }),
+    useEffect: runNow,
+    // 閉じたときのフォーカスの戻し先を控えるレイアウト副作用も、その場で走らせる。
+    useLayoutEffect: runNow,
+  };
+});
+
+// フォーカスの戻し先を見るための最小の document（ここで試すのは履歴と Esc だけなので、ダイアログは開いていない）。
+beforeEach(() => {
+  vi.stubGlobal("document", { activeElement: null, body: null, querySelector: () => null, querySelectorAll: () => [] });
+});
 
 function keydown(init: { key: string; isComposing?: boolean; keyCode?: number }) {
   const event = new Event("keydown", { cancelable: true });

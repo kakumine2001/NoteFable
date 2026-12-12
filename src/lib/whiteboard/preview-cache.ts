@@ -2,7 +2,7 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 import { clearDialogCaches, getDialogCacheEpoch } from "@/lib/dialog-cache";
-import { NATIVE_CACHE_SCOPE_EVENT, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
+import { subscribeNativeCacheScopeChange, subscribePersistentCacheWipe } from "@/lib/persistent-cache";
 import { subscribeCrossTabIdentityChange } from "@/lib/web-identity";
 
 // ホワイトボードの保存済みデータ（GET /api/pages/:id の応答）を、ノート内の埋め込み・枠ピッカー・スライドの刷新で共有する
@@ -55,6 +55,7 @@ let dialogEpoch: number | null = null;
 let afterWipeQueued = false;
 let identityBound = false;
 let unsubscribeCrossTab: (() => void) | null = null;
+let unsubscribeNativeScope: (() => void) | null = null;
 let unsubscribePersistentWipe: (() => void) | null = null;
 let unbindPageEvents: (() => void) | null = null;
 
@@ -119,7 +120,7 @@ function bindIdentitySources() {
   unsubscribePersistentWipe = subscribePersistentCacheWipe(clearForIdentityChange);
   // /note-embed：アプリが cacheScope() を替えた（ログイン・ログアウト・アカウント削除）。
   if (typeof window.addEventListener === "function") {
-    window.addEventListener(NATIVE_CACHE_SCOPE_EVENT, clearForIdentityChange);
+    unsubscribeNativeScope = subscribeNativeCacheScopeChange(clearForIdentityChange);
   }
 }
 
@@ -508,9 +509,8 @@ export function resetWhiteboardPreviewCachesForTests() {
   unsubscribeCrossTab = null;
   unsubscribePersistentWipe?.();
   unsubscribePersistentWipe = null;
-  if (identityBound && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
-    window.removeEventListener(NATIVE_CACHE_SCOPE_EVENT, clearForIdentityChange);
-  }
+  unsubscribeNativeScope?.();
+  unsubscribeNativeScope = null;
   identityBound = false;
   unbindPageEvents?.();
   unbindPageEvents = null;

@@ -3,6 +3,7 @@
 import { Image as ImageIcon, RotateCw, X } from "lucide-react";
 import { useCallback, useSyncExternalStore, type ComponentProps } from "react";
 import { formatUploadSize } from "@/lib/client-files";
+import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import type { EagerUploads, EagerUploadState } from "@/lib/eager-uploads";
 import { formatFileMeta, getFileBadgeInfo, type FileBadgeKind } from "@/lib/file-badge";
 import { useT } from "@/components/i18n-provider";
@@ -78,6 +79,22 @@ export function UploadTileStatus({ upload, filename, onRetry }: { upload?: Eager
     );
   }
   if (upload?.status === "failed") {
+    // アップロードのコードをダウンロードできなかったときは、上げ直しても読めない。同じ場所に「ページを再読み込み」を出す。
+    if (isChunkLoadFailedMessage(upload.error)) {
+      return (
+        <div className="upload-tile-overlay is-failed">
+          <button
+            type="button"
+            className="upload-tile-retry"
+            onClick={reloadPage}
+            aria-label={t("Reload page")}
+            title={t(upload.error)}
+          >
+            <RotateCw size={16} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="upload-tile-overlay is-failed">
         <button

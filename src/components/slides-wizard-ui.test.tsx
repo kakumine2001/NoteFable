@@ -21,6 +21,8 @@ vi.mock("@/components/i18n-provider", () => ({
   useT: () => (key: string, vars?: Record<string, unknown>) => key.replace(/\{(\w+)\}/g, (match, name: string) => String(vars?.[name] ?? match)),
 }));
 vi.mock("@/lib/use-back-to-close", () => ({ useBackToClose: vi.fn() }));
+// 閉じる前に close() してフォーカスを返すフック（レイアウト副作用）も、部品を関数として呼ぶこのテストでは走らせない。
+vi.mock("@/lib/use-dialog-focus-return", () => ({ useDialogFocusReturn: vi.fn() }));
 const bridge = vi.hoisted(() => ({ canOpen: false, canShowWizard: false, canShowLimit: false, canShowStorageLimit: false, posted: [] as unknown[] }));
 vi.mock("@/lib/native-bridge", () => ({
   dispatchPageUpdated: vi.fn(),

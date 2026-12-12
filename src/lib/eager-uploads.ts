@@ -1,3 +1,4 @@
+import { CHUNK_LOAD_FAILED_MESSAGE, isChunkLoadFailedMessage } from "@/lib/chunk-load-error";
 import { msg } from "@/lib/i18n/translate";
 import { StorageLimitError } from "@/lib/usage-plans";
 
@@ -357,6 +358,13 @@ export class EagerUploads {
 export function failedStorageLimit(states: Iterable<EagerUploadState | undefined>) {
   for (const state of states) if (state?.status === "failed" && state.storageLimit) return state.storageLimit;
   return null;
+}
+
+// 失敗した添付で送れないときの文。アップロードのコードをダウンロードできずに失敗した添付があれば、再試行は効かないので
+// 再読み込みを勧める（chunk-load-error.ts）。
+export function failedUploadMessage(states: Iterable<EagerUploadState | undefined>) {
+  for (const state of states) if (state?.status === "failed" && isChunkLoadFailedMessage(state.error)) return CHUNK_LOAD_FAILED_MESSAGE;
+  return msg("Attachment upload failed. Please try again.");
 }
 
 // 送信ボタンを止める理由になる添付があるか（上げている途中・失敗・まだ上げていない）。

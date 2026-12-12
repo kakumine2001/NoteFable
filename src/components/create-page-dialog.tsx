@@ -5,6 +5,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useT } from "@/components/i18n-provider";
 import { localizeSystemText, msg } from "@/lib/i18n/translate";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { useDialogFocusReturn } from "@/lib/use-dialog-focus-return";
 import { markWorkspacePageListMutated } from "@/lib/workspace-page-list";
 
 // 「Create page」：会話全体を AI が 1 つのノートに書き直す（POST /api/sessions/:id/page）。
@@ -85,6 +86,7 @@ export function CreatePageDialog({ sessionId, model, busy, onClose }: { sessionI
   };
   useBackToClose(true, close);
   useEffect(() => { ref.current?.showModal(); }, []);
+  useDialogFocusReturn(ref);
 
   // 検索から開くときと同じ順：先に開く（窓が積んだ履歴の目印をページの URL に置き換える）、それから閉じる。
   function openPage(id: string) {

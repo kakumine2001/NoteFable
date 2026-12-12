@@ -1,3 +1,4 @@
+import { chunkLoadErrorMessage } from "@/lib/chunk-load-error";
 import { msg } from "@/lib/i18n/translate";
 import type { PendingSlideImageTask } from "@/lib/slides/ai-images";
 import type { UsageTier } from "@/lib/usage-plans";
@@ -40,6 +41,11 @@ type PendingRun = {
 
 const SLIDE_IMAGE_FAILED = msg("Could not create the image. Try again.");
 
+// 画像ジョブのコードをダウンロードできなかったときは、同じページでやり直しても読めないので再読み込みを勧める。
+function loadFailedMessage(error: unknown) {
+  return chunkLoadErrorMessage(error, SLIDE_IMAGE_FAILED);
+}
+
 let runtime: SlideImageJobsRuntime | null = null;
 let unsubRuntime: (() => void) | null = null;
 let inflight: Promise<SlideImageJobsRuntime> | null = null;
@@ -68,10 +74,19 @@ export function registerSlideImageJobsRuntime(rt: SlideImageJobsRuntime) {
   });
 }
 
+type SlideImageJobsModule = typeof import("@/lib/slides-image-jobs");
+const defaultImportSlideImageJobs = (): Promise<SlideImageJobsModule> => import("@/lib/slides-image-jobs");
+let importSlideImageJobs: () => Promise<SlideImageJobsModule> = defaultImportSlideImageJobs;
+
+// テスト用: 動的読み込みの差し替え（vi.doMock の factory が投げたエラーは vitest が包み直すので、実行時の ChunkLoadError を再現できない）。
+export function setSlideImageJobsLoaderForTests(loader?: () => Promise<SlideImageJobsModule>) {
+  importSlideImageJobs = loader ?? defaultImportSlideImageJobs;
+}
+
 function loadSlideImageJobsRuntime(): Promise<SlideImageJobsRuntime> {
   if (runtime) return Promise.resolve(runtime);
   if (inflight) return inflight;
-  const promise = import("@/lib/slides-image-jobs").then(
+  const promise = importSlideImageJobs().then(
     (mod) => {
       const resolved: SlideImageJobsRuntime = runtime ?? {
         getSlideImageJob: mod.getSlideImageJob,
@@ -179,7 +194,7 @@ export function startSlideImageJobOnUse(pageId: string, tasks: PendingSlideImage
       pendingJobs.delete(pageId);
       rt.startSlideImageJob(pageId, tasks);
     },
-    () => {
+    (error) => {
       if (run.generation !== generation || pendingRuns.get(pageId) !== run) return;
       pendingRuns.delete(pageId);
       if (run.stopRequested) return;
@@ -190,7 +205,7 @@ export function startSlideImageJobOnUse(pageId: string, tasks: PendingSlideImage
         completed: 0,
         remaining: tasks.length,
         currentSlideTitle: null,
-        error: SLIDE_IMAGE_FAILED,
+        error: loadFailedMessage(error),
       });
       emit();
     },
@@ -221,7 +236,7 @@ export async function resumeSlideImageJobOnUse(pageId: string): Promise<void> {
   let rt: SlideImageJobsRuntime;
   try {
     rt = await loadSlideImageJobsRuntime();
-  } catch {
+  } catch (error) {
     if (run.generation !== generation || pendingRuns.get(pageId) !== run) return;
     pendingRuns.delete(pageId);
     if (run.stopRequested) return;
@@ -232,7 +247,7 @@ export async function resumeSlideImageJobOnUse(pageId: string): Promise<void> {
       completed: previous?.completed ?? 0,
       remaining: previous?.remaining ?? 0,
       currentSlideTitle: null,
-      error: SLIDE_IMAGE_FAILED,
+      error: loadFailedMessage(error),
     });
     emit();
     return;
