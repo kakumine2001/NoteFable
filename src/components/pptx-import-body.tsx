@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowUpRight, CheckCircle2, LoaderCircle, Presentation, 
 import { useEffect, useId, useRef, useState } from "react";
 import { StorageLimitPrompt } from "@/components/guest-limit-prompt";
 import { useT } from "@/components/i18n-provider";
+import { isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { localizeSystemText, msg, type Translate } from "@/lib/i18n/translate";
 import { nativeCanOpenPage, nativeCanShowStorageLimit, postToNative } from "@/lib/native-bridge";
 import {
@@ -73,6 +74,7 @@ export function PptxImportDialog({ view, embedded, initialProjects }: { view: Pp
   }, [canChooseProject, initialProjects]);
 
   const storageLimit = view.error?.storageLimit ?? null;
+  const chunkFailed = view.phase === "error" && isChunkLoadFailedMessage(view.error?.message);
   useEffect(() => {
     if (!embedded || !storageLimit || !nativeCanShowStorageLimit()) return;
     postToNative({ type: "storageLimit", tier: storageLimit.tier, used: storageLimit.used, limit: storageLimit.limit });
@@ -233,10 +235,18 @@ export function PptxImportDialog({ view, embedded, initialProjects }: { view: Pp
             )}
           </div>
           <div className="slides-wizard-footer">
-            <button type="button" className="notion-button" onClick={() => closePptxImport()}>{t("Close")}</button>
-            <button type="button" data-autofocus className="notion-button notion-button-primary" onClick={() => clearPptxImportError()}>
-              {t("Choose another file")}
-            </button>
+            <button type="button" data-autofocus={chunkFailed ? true : undefined} className="notion-button" onClick={() => closePptxImport()}>{t("Close")}</button>
+            {/* 読み込みのコードをダウンロードできなかったときは、別のファイルを選んでも読めない。再読み込みを出す
+                （最初のフォーカスは閉じるに置く：lazy-ui.tsx の失敗表示と同じく、Enter 一つで再読み込みを起こさない）。 */}
+            {chunkFailed ? (
+              <button type="button" className="notion-button notion-button-primary" onClick={reloadPage}>
+                {t("Reload page")}
+              </button>
+            ) : (
+              <button type="button" data-autofocus className="notion-button notion-button-primary" onClick={() => clearPptxImportError()}>
+                {t("Choose another file")}
+              </button>
+            )}
           </div>
         </>
       )}

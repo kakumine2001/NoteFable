@@ -10,6 +10,7 @@ import "@excalidraw/excalidraw/index.css";
 import "./whiteboard.css";
 import { useI18n } from "@/components/i18n-provider";
 import { localizeSystemText, msg, type TranslateVars } from "@/lib/i18n/translate";
+import { chunkLoadErrorMessage, isChunkLoadFailedMessage, reloadPage } from "@/lib/chunk-load-error";
 import { useTheme } from "@/lib/theme";
 import { nativeCanEditPageMeta, postToNative } from "@/lib/native-bridge";
 import { MAX_NOTE_FILE_BYTES } from "@/lib/note-file-keys";
@@ -1479,7 +1480,13 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
       if (result.failed !== undefined || result.total > MAX_PDF_IMPORT_PAGES) setNotice({ text: msg("Only the first {max} pages were imported."), vars: { max: result.pages.length } });
     } catch (error) {
       if (controller.signal.aborted || !mounted.current) return;
-      if (!(error instanceof StorageLimitError)) setNotice({ text: error instanceof Error && error.message ? error.message : msg("Could not read this PDF.") });
+      // PDF を読むコード（pdf.js）をダウンロードできなかったときは、英語のエラー文ではなく再読み込みを勧める。
+      if (!(error instanceof StorageLimitError)) {
+        const message = error instanceof Error ? error.message : "";
+        const known = [msg("Choose a PDF file."), msg("This PDF is too large to import (max 50 MB)."),
+          msg("A page of this PDF is too large to import."), msg("Upload failed. Try again.")];
+        setNotice({ text: chunkLoadErrorMessage(error, known.find((m) => m === message) ?? msg("Could not read this PDF.")) });
+      }
     } finally {
       if (pdfAbort.current === controller) pdfAbort.current = null;
       if (mounted.current) setBusy(null);
@@ -1742,7 +1749,9 @@ export default function WhiteboardEditor(props: WhiteboardEditorProps) {
           onClose={() => setReportTarget(null)}
         />
       )}
-      {notice && <div className="whiteboard-notice" role="alert"><span>{notice.vars ? t(notice.text, notice.vars) : localizeSystemText(notice.text, t)}</span><button type="button" className="notion-button" onClick={() => setNotice(null)}>{t("Close")}</button></div>}
+      {notice && <div className="whiteboard-notice" role="alert"><span>{notice.vars ? t(notice.text, notice.vars) : localizeSystemText(notice.text, t)}</span><button type="button" className="notion-button" onClick={() => setNotice(null)}>{t("Close")}</button>
+        {/* コードのダウンロードに失敗したときは、同じ操作をやり直しても読めないので再読み込みを出す。 */}
+        {isChunkLoadFailedMessage(notice.text) && <button type="button" className="notion-button notion-button-primary" onClick={reloadPage}>{t("Reload page")}</button>}</div>}
     </div>
   );
 }
