@@ -12,6 +12,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useT } from "@/components/i18n-provider";
 import { isDataSaverConnection } from "@/lib/idle-preload";
 import { useBackToClose } from "@/lib/use-back-to-close";
@@ -26,6 +27,11 @@ export type LazyUiOptions = {
   delayMs?: number;
   /** "dialog" は <dialog> の中央表示（背景・Esc・戻る・フォーカス復帰付き）。"inline" は本文領域内。 */
   kind?: LazyUiKind;
+  /**
+   * "dialog" の仮表示（読み込み中・失敗）を document.body に出す。本体が自分で body へ portal するダイアログ用で、
+   * 仮表示も本体と同じ場所に置く（幅によって隠れるサイドバーや入力欄の中に置くと、親が隠れたときに一緒に見えなくなる）。
+   */
+  portal?: boolean;
 };
 
 export type LazyUiControlProps = {
@@ -244,6 +250,7 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
   const options: LazyUiOptions = typeof pickOrOptions === "function" ? (maybeOptions ?? {}) : (pickOrOptions ?? {});
   const delayMs = options.delayMs ?? LAZY_UI_INDICATOR_DELAY_MS;
   const isDialog = (options.kind ?? "dialog") === "dialog";
+  const portalFallback = isDialog && options.portal === true;
 
   function readCached(): ComponentType<P> | null {
     const mod = source.peek();
@@ -359,12 +366,13 @@ export function createLazyUi<P extends object, M = { default: ComponentType<P> }
       return <LazyInlineFallback mode={phase.kind === "error" ? "error" : "loading"} />;
     }
 
-    return (
+    const fallback = (
       <LazyDialogFallback
         mode={phase.kind === "error" ? "error" : "loading"}
         onDismiss={hasDismiss ? () => { handleDismiss(); } : undefined}
       />
     );
+    return portalFallback ? createPortal(fallback, document.body) : fallback;
   }
 
   const wrapped = LazyUi as LazyUiComponent<P>;
