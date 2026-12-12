@@ -44,7 +44,7 @@ function mountProbe() {
   const setter: { current: Dispatch<SetStateAction<NotePageSummary[]>> | null } = { current: null };
   function Probe() {
     const [list, setList] = React.useState<NotePageSummary[]>([]);
-    React.useLayoutEffect(() => { setter.current = setList; });
+    React.useLayoutEffect(() => { setter.current = setList; }, [setList]);
     React.useLayoutEffect(() => {
       writes.current.committed = list;
       commits.push(list.map((entry) => entry.id));
