@@ -58,7 +58,8 @@ const conversation = (text: string): Message[] => [
   { id: `${text}-a`, role: "ASSISTANT", content: `answer: ${text}` },
 ];
 
-describe("page assistant conversations", () => {
+// 本体は大きく、初めて読み込むとき（変換）に時間がかかる。全部のテストを並べて走らせると 5 秒の既定では足りないことがある。
+describe("page assistant conversations", { timeout: 30_000 }, () => {
   let act: typeof import("react").act;
   let createRoot: typeof import("react-dom/client").createRoot;
   let win: Window;
@@ -146,7 +147,10 @@ describe("page assistant conversations", () => {
 
     ({ act } = await import("react"));
     ({ createRoot } = await import("react-dom/client"));
-  });
+    // 殻と本体を一度読み込んでおく（変換を済ませる。各テストでは読み直すだけなので速い）。
+    await import("./page-assistant");
+    await import("./page-assistant-panel");
+  }, 120_000);
 
   afterAll(() => {
     vi.unstubAllGlobals();
