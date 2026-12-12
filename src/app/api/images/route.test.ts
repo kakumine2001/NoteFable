@@ -7,12 +7,17 @@ const mocks = vi.hoisted(() => ({
   // 消す前に確かめる、どの添付の行からも指されていない画像（既定ではすべて）。
   unreferenced: vi.fn(async (paths: readonly string[]) => [...paths]),
   createSession: vi.fn<(args: { data: object }) => Promise<{ id: string; title: string }>>(async () => ({ id: "new", title: "New" })),
+  // 新しいチャットを入れるプロジェクトの所有者確認（chatProject.findFirst）。
+  findProject: vi.fn(),
+  // 参照画像の一時ファイルを読む（読んだら消す）。
+  loadUploads: vi.fn(),
   // 保存されて残った行（トランザクションの中で作った行は、その中で失敗すると消える）。
   rows: { sessions: [] as object[], messages: [] as object[] },
 }));
 vi.mock("@/lib/auth", () => ({ getOrCreateUser: async () => ({ id: "owner" }) }));
 vi.mock("@/lib/usage-limits", async (importOriginal) => ({ ...await importOriginal<object>(), consumeUsage: mocks.consumeUsage, refundUsage: mocks.refundUsage, clientNetworkKey: () => null }));
 vi.mock("@/lib/env", () => ({ optionalEnv: () => undefined, requireEnv: () => "test-key" }));
+vi.mock("@/lib/chat-uploads", async (importOriginal) => ({ ...await importOriginal<object>(), loadChatUploads: mocks.loadUploads }));
 vi.mock("@/lib/storage", () => ({ readStoredImage: mocks.read, newChatImagePath: () => "images/new.png" }));
 vi.mock("@/lib/stored-files", async (importOriginal) => ({
   storageLimitResponse: (await importOriginal<typeof import("@/lib/stored-files")>()).storageLimitResponse,
@@ -28,6 +33,7 @@ vi.mock("@/lib/prisma", () => {
       create: async (args: { data: object }) => { const row = await mocks.createSession(args); mocks.rows.sessions.push(args.data); return row; },
       updateMany: async () => ({}), update: async () => ({}),
     },
+    chatProject: { findFirst: mocks.findProject },
     // findFirst は表示中の枝の末尾（次の発言の親）。ID を指定したときは、保存されて残った行から探す。
     message: {
       findMany: mocks.history,
@@ -340,5 +346,86 @@ describe("an image chat is saved all at once", () => {
     mocks.createMessage.mockRejectedValueOnce(new Error("database failed"));
     expect((await post()).status).toBe(500);
     expect(mocks.createSession).toHaveBeenCalledOnce();
+  });
+});
+
+describe("an image chat can be started inside a project (projectId)", () => {
+  const ticket = { buckets: [{ key: "user:owner", kind: "image", day: "2026-01-01" }] };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.rows.sessions.length = 0;
+    mocks.rows.messages.length = 0;
+    mocks.consumeUsage.mockResolvedValue({ ok: true, ticket });
+    mocks.refundUsage.mockResolvedValue(undefined);
+    mocks.findSession.mockResolvedValue({ id: "owned", title: "Chat" });
+    mocks.findProject.mockImplementation(async ({ where }: { where: { id: string; userId: string } }) => (where.id === "p1" && where.userId === "owner" ? { id: "p1" } : null));
+    setHistory([]);
+    mocks.write.mockReset().mockResolvedValue("images/generated.png");
+    mocks.createMessage.mockReset().mockResolvedValue({ id: "saved" });
+    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("generated").toString("base64") }] })));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  function post(fields: Record<string, string | File>) {
+    const body = new FormData();
+    body.set("prompt", "猫のイラスト");
+    for (const [key, value] of Object.entries(fields)) body.set(key, value);
+    return POST(new Request("http://localhost/api/images", { method: "POST", body }));
+  }
+
+  it("creates the new image chat in the user's project", async () => {
+    const response = await post({ projectId: "p1" });
+    expect(response.status).toBe(200);
+    expect((await response.json()).sessionId).toBe("new");
+    expect(mocks.findProject).toHaveBeenCalledExactlyOnceWith({ where: { id: "p1", userId: "owner" }, select: { id: true } });
+    expect(mocks.rows.sessions).toEqual([{ id: expect.stringMatching(/^c[0-9a-z]{24}$/), userId: "owner", title: "猫のイラスト", projectId: "p1" }]);
+  });
+
+  it("also takes projectId from a text-only JSON request", async () => {
+    const response = await POST(new Request("http://localhost/api/images", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "猫のイラスト", projectId: "p1" }),
+    }));
+    expect(response.status).toBe(200);
+    expect(mocks.rows.sessions).toEqual([expect.objectContaining({ projectId: "p1" })]);
+  });
+
+  it.each([
+    ["another user's project or a missing one", "someone-elses", true],
+    ["an empty value", "", false],
+  ])("refuses %s with 404 Project not found before storing, counting or generating anything", async (_, projectId, looksUp) => {
+    const response = await post({ projectId, uploads: JSON.stringify(["ticket"]) });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Project not found." });
+    expect(mocks.findProject).toHaveBeenCalledTimes(looksUp ? 1 : 0);
+    // 参照画像の一時ファイルも読まない（消さない）。容量も回数も数えず、生成も保存もしない。
+    expect(mocks.loadUploads).not.toHaveBeenCalled();
+    expect(mocks.room).not.toHaveBeenCalled();
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.consumeUsage).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.rows.sessions).toEqual([]);
+    expect(mocks.rows.messages).toEqual([]);
+  });
+
+  it("refuses a malformed JSON projectId the same way", async () => {
+    const response = await POST(new Request("http://localhost/api/images", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "猫のイラスト", projectId: 5 }),
+    }));
+    expect(response.status).toBe(404);
+    expect(mocks.findProject).not.toHaveBeenCalled();
+    expect(mocks.consumeUsage).not.toHaveBeenCalled();
+  });
+
+  it("ignores projectId when the image goes into an existing chat", async () => {
+    const response = await post({ sessionId: "owned", projectId: "someone-elses" });
+    expect(response.status).toBe(200);
+    expect((await response.json()).sessionId).toBe("owned");
+    expect(mocks.findProject).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
   });
 });

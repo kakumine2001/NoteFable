@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   prepareAttachments: vi.fn<(...args: unknown[]) => Promise<object[]>>(async () => []),
   findSession: vi.fn(),
   findNote: vi.fn(),
+  // 新しいチャットを入れるプロジェクトの所有者確認（chatProject.findFirst）。
+  findProject: vi.fn(),
   loadProjectContext: vi.fn(),
   loadAttachedNotesContext: vi.fn().mockResolvedValue([]),
   createMessage: vi.fn(),
@@ -86,6 +88,7 @@ vi.mock("@/lib/prisma", () => { const prisma: Record<string, unknown> = {
   // 会話の行を押さえる問い合わせ（FOR UPDATE）と、回答が出した提案の読み込み。
   $queryRaw: mocks.queryRaw,
   notePage: { findFirst: mocks.findNote },
+  chatProject: { findFirst: mocks.findProject },
   noteProposal: { updateMany: mocks.attachProposals },
   attachment: { findMany: mocks.findAttachments },
 };
@@ -395,6 +398,102 @@ describe("a new chat is created only together with its first message", () => {
   });
 });
 
+describe("a new chat can be started inside a project (projectId)", () => {
+  const sse = (events: unknown[]) => new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  const answer = () => sse([{ type: "response.output_text.delta", delta: "回答" }, { type: "response.completed" }]);
+  const projectContext = { projectName: "Mail", instructions: "Answer in Japanese.", notes: [] };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.storedSessions.length = 0;
+    mocks.createMessage.mockResolvedValue({ id: "message" });
+    mocks.findProject.mockImplementation(async ({ where }: { where: { id: string; userId: string } }) => (where.id === "p1" && where.userId === "user" ? { id: "p1" } : null));
+    mocks.loadProjectContext.mockResolvedValue(projectContext);
+  });
+  afterEach(() => {
+    mocks.findProject.mockReset();
+    mocks.findSession.mockResolvedValue(defaultSession);
+    mocks.fetch.mockReset();
+  });
+
+  function post(fields: Record<string, string | File>) {
+    const form = new FormData();
+    form.set("message", "メールの下書きを書いて");
+    form.set("model", "gpt-6-luna");
+    form.set("webSearch", "off");
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    return POST(new Request("http://localhost/api/chat", { method: "POST", body: form }));
+  }
+
+  it("creates the new chat in the user's project together with its first message, with the project's context from the start", async () => {
+    mocks.fetch.mockResolvedValueOnce(answer());
+    const response = await post({ projectId: "p1" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("X-Session-Id")).toBe("session");
+    await response.text();
+    expect(mocks.findProject).toHaveBeenCalledExactlyOnceWith({ where: { id: "p1", userId: "user" }, select: { id: true } });
+    expect(mocks.createSession).toHaveBeenCalledExactlyOnceWith({ data: { userId: "user", title: "メールの下書きを書いて", projectId: "p1" } });
+    expect(mocks.storedSessions).toEqual([{ id: "session", userId: "user", title: "メールの下書きを書いて", projectId: "p1" }]);
+    expect(mocks.loadProjectContext).toHaveBeenCalledWith("user", "p1");
+    const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+    expect(body.instructions).toContain("=== Project instructions ===\nAnswer in Japanese.\n=== End of project instructions ===");
+  });
+
+  it.each([
+    ["another user's project or a missing one", "someone-elses"],
+    ["an empty value", ""],
+  ])("refuses %s with 404 Project not found before anything is counted or written", async (_, projectId) => {
+    const uploads = JSON.stringify(["ticket"]);
+    const response = await post({ projectId, uploads });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Project not found." });
+    expect(response.headers.get("X-Session-Id")).toBeNull();
+    if (projectId) expect(mocks.findProject).toHaveBeenCalledOnce();
+    else expect(mocks.findProject).not.toHaveBeenCalled();
+    // 回数も数えず、添付も読み込まず（一時ファイルを消さず）、会話も発言も作らない。
+    expect(mocks.consumeUsage).not.toHaveBeenCalled();
+    expect(mocks.refundUsage).not.toHaveBeenCalled();
+    expect(mocks.prepareAttachments).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.createMessage).not.toHaveBeenCalled();
+    expect(mocks.storedSessions).toEqual([]);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a project value that is not text (a file) the same way", async () => {
+    const response = await post({ projectId: new File(["p1"], "p1.txt", { type: "text/plain" }) });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Project not found." });
+    expect(mocks.findProject).not.toHaveBeenCalled();
+    expect(mocks.consumeUsage).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+  });
+
+  it("ignores projectId when the send continues an existing chat (the chat keeps its own project)", async () => {
+    mocks.findSession.mockResolvedValue({ ...defaultSession, projectId: null });
+    mocks.fetch.mockResolvedValueOnce(answer());
+    const response = await post({ sessionId: "session", projectId: "someone-elses" });
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(mocks.findProject).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.loadProjectContext).not.toHaveBeenCalled();
+    expect(mocks.updateManySession.mock.calls.some(([args]) => "projectId" in ((args as { data: object }).data))).toBe(false);
+  });
+
+  it("creates a new chat outside any project when projectId is absent, without looking up a project", async () => {
+    mocks.fetch.mockResolvedValueOnce(answer());
+    const response = await post({});
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(mocks.findProject).not.toHaveBeenCalled();
+    expect(mocks.createSession).toHaveBeenCalledExactlyOnceWith({ data: { userId: "user", title: "メールの下書きを書いて" } });
+    expect(mocks.loadProjectContext).not.toHaveBeenCalled();
+  });
+});
+
 describe("a failed send leaves no empty, duplicate or half-saved turn behind", () => {
   const ticket = { buckets: [{ key: "user:user", kind: "chat", day: "2026-01-01" }] };
   const photo = { filename: "photo.png", mimeType: "image/png", size: 3, extractedText: null, imageStoragePath: "images/2026/01/01/photo.png", imageInputDataUrl: "data:image/png;base64,AQID", imageInputBytes: 3 };
@@ -499,6 +598,17 @@ describe("a failed send leaves no empty, duplicate or half-saved turn behind", (
     expect(mocks.queryRaw.mock.calls.some(([query]) => isCopyLock(query))).toBe(true);
     expect(mocks.discardStoredFiles).toHaveBeenCalledWith([photo.imageStoragePath]);
     expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("withdraws a new chat started in a project only while it is still in that project", async () => {
+    mocks.findProject.mockResolvedValue({ id: "p1" });
+    historyFails();
+    await expect(post({ message: "この写真を説明して", projectId: "p1" })).rejects.toThrow("history down");
+    expect(mocks.deleteManySession).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "session", userId: "user", title: "この写真を説明して", titleManual: false, icon: null, pinned: false, projectId: "p1", position: 0 },
+    });
+    expect(mocks.storedSessions).toEqual([]);
+    mocks.findProject.mockReset();
   });
 
   it("keeps a new chat that the user already pinned from the chat list, and only withdraws its message", async () => {

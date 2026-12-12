@@ -38,6 +38,7 @@ import {
 import { msg, fmt } from "@/lib/i18n/translate";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { getModelRegistry, upstreamModelFor } from "@/lib/model-registry";
+import { newChatProjectId } from "@/lib/new-chat-project";
 import type { PageKind } from "@/lib/page-kinds";
 import { makeTitle, parseChatSelectionIds } from "./wire";
 import {
@@ -200,13 +201,27 @@ export async function prepareChatTurn(
     .getAll("files")
     .filter((value): value is File => value instanceof File);
 
+  let knownUser: Awaited<ReturnType<typeof getOrCreateUser>> | undefined;
+  // 新しいチャットを入れるプロジェクト（プロジェクトの「＋」・プロジェクトのページから始めた下書きの最初の送信）。
+  // 既存の会話への送信（sessionId あり）では読まない（会話のプロジェクトは一覧の「移動」で変える）。
+  // 他人の・無いプロジェクトなら、添付を読み込む前、回数を数える前、何かを書く前に 404 で断る。
+  const projectField = sessionId ? null : formData.get("projectId");
+  let newChatProject: string | null = null;
+  if (projectField !== null) {
+    knownUser = await getOrCreateUser();
+    const owned = await newChatProjectId(projectField, knownUser.id);
+    if (owned === false) {
+      return { response: NextResponse.json({ error: msg("Project not found.") }, { status: 404 }) };
+    }
+    newChatProject = owned;
+  }
+
   const uploadRefs = rerun ? null : formData.get("uploads");
-  let uploadUser: Awaited<ReturnType<typeof getOrCreateUser>> | undefined;
   if (uploadRefs) {
     try {
       const tickets = parseUploadReferences(uploadRefs);
-      uploadUser = await getOrCreateUser();
-      files = await loadChatUploads(tickets, uploadUser.id, files);
+      knownUser ??= await getOrCreateUser();
+      files = await loadChatUploads(tickets, knownUser.id, files);
     } catch (error) {
       return { response: NextResponse.json({ error: error instanceof AttachmentValidationError ? error.message : msg("Unable to read attachments. Please upload them again.") }, { status: error instanceof AttachmentValidationError ? error.status : 400 }) };
     }
@@ -232,7 +247,7 @@ export async function prepareChatTurn(
 
 
   // 署名付き Cookie から匿名ユーザーを取得または作成し、以降の DB 操作の所有者にする。
-  const user = uploadUser ?? await getOrCreateUser();
+  const user = knownUser ?? await getOrCreateUser();
 
   // ノート用の送信なら自分のノートかを確かめ、添付するノートも自分の生きたノートだけを残す（独立な読み取りなので並行実行）。
   const [note, ownedPageIds] = await Promise.all([
@@ -277,10 +292,12 @@ export async function prepareChatTurn(
 
   // プロジェクトの会話なら、共通指示と参照ノートを毎回読み直して渡す（ノートの編集は次の送信から反映される）。
   // 読み込みに失敗してもチャット自体は止めず、文脈なしで続ける。ノートの中からの送信にはプロジェクトの文脈を足さない。
+  // プロジェクトの中で始めた新しいチャットは、最初の発言からそのプロジェクトの文脈を使う。
+  const sessionProjectId = existingSession ? existingSession.projectId : newChatProject;
   let projectContext: ProjectContext | null = null;
-  if (existingSession?.projectId && !note) {
+  if (sessionProjectId && !note) {
     try {
-      projectContext = await loadProjectContext(user.id, existingSession.projectId);
+      projectContext = await loadProjectContext(user.id, sessionProjectId);
     } catch (error) {
       logHarness("chat.project_context_unavailable", safeErrorFields(error), "error");
     }
@@ -337,6 +354,7 @@ export async function prepareChatTurn(
         userId: user.id,
         title: makeTitle(message),
         noteId: note?.id ?? null,
+        projectId: newChatProject,
         message,
         model,
         reasoning,
@@ -405,7 +423,7 @@ export async function prepareChatTurn(
       sessionId: session.id,
       userId: user.id,
       userMessageId: userMessage.id,
-      newChat: existingSession ? null : { title: session.title, position: session.position },
+      newChat: existingSession ? null : { title: session.title, position: session.position, projectId: newChatProject },
       editedId: editId || null,
       placeholder: replacesPlaceholder ? { title: placeholderTitle, updatedAt: session.updatedAt } : null,
       imagePaths,

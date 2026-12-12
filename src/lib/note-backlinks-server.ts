@@ -55,8 +55,9 @@ async function usingChats(userId: string, pageId: string): Promise<ChatBacklink[
   // 同じ発言が、表示中の版（active）で、このページを添付していること。編集・再生成で置き換えた版は数えない。
   const attaching = { active: true, notes: { some: { noteId: pageId } } };
   // 会話を単位に絞る（添付した発言の数が多い会話があっても、ほかの会話が落ちないように）。
+  // このページの AI パネルで始めた会話でも、表示中の発言が無い空の会話は出さない（一覧と同じ）。
   const sessions = await prisma.session.findMany({
-    where: { userId, OR: [{ noteId: pageId }, { messages: { some: attaching } }] },
+    where: { userId, OR: [{ noteId: pageId, messages: { some: { active: true } } }, { messages: { some: attaching } }] },
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
     take: BACKLINK_LIMIT,
     select: {

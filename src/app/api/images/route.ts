@@ -32,6 +32,7 @@ import { ROOT_PARENT } from "@/lib/chat-branches";
 import { loadActiveLeafId, lockSession, newRowId } from "@/lib/chat-branch-store";
 import { logHarness, safeErrorFields } from "@/lib/harness-log";
 import { isTransientError } from "@/lib/transient-errors";
+import { newChatProjectId } from "@/lib/new-chat-project";
 
 export const runtime = "nodejs";
 
@@ -45,6 +46,8 @@ type ImageRequestBody = {
   size?: unknown;
   quality?: unknown;
   sessionId?: unknown;
+  // 新しいチャットを入れるプロジェクト（sessionId が無いときだけ読む。/api/chat と同じ）。
+  projectId?: unknown;
   model?: unknown;
   reasoning?: unknown;
 };
@@ -130,6 +133,8 @@ async function readImageRequest(request: Request): Promise<ImageRequestInput> {
     size: firstFormString(formData, "size"),
     quality: firstFormString(formData, "quality"),
     sessionId: firstFormString(formData, "sessionId"),
+    // 文字列でない値（ファイル）も、形の違うプロジェクトとして断れるようにそのまま渡す。
+    projectId: formData.has("projectId") ? formData.get("projectId") : undefined,
     model: firstFormString(formData, "model"),
     reasoning: firstFormString(formData, "reasoning"),
     uploads: firstFormString(formData, "uploads"),
@@ -185,18 +190,36 @@ export async function POST(request: Request) {
   // リクエスト本文の解析結果。各フィールドは後で個別に型チェックする。
   let body: ImageRequestInput;
 
+  const invalidRequest = (error: unknown) => {
+    const status = error instanceof AttachmentValidationError ? error.status : 400;
+    const message = error instanceof Error ? error.message : "Invalid request body.";
+
+    return NextResponse.json({ error: message }, { status });
+  };
+
   try {
     body = await readImageRequest(request);
+  } catch (error) {
+    return invalidRequest(error);
+  }
+
+  // 新しいチャットを入れるプロジェクト。確かめたうえで、新しく作る会話だけに付ける。既存の会話への生成（sessionId あり）では読まない。
+  // 他人の・無いプロジェクトなら、参照画像を読み込む前、容量や回数を数える前、何かを書く前に 404 で断る（/api/chat と同じ）。
+  let newChatProject: string | null = null;
+  if (!(typeof body.sessionId === "string" && body.sessionId.trim()) && body.projectId !== undefined && body.projectId !== null) {
+    const owned = await newChatProjectId(body.projectId, (await getOrCreateUser()).id);
+    if (owned === false) return NextResponse.json({ error: msg("Project not found.") }, { status: 404 });
+    newChatProject = owned;
+  }
+
+  try {
     if (body.uploads) {
       const tickets = parseUploadReferences(body.uploads);
       const user = await getOrCreateUser();
       body.files = await loadChatUploads(tickets, user.id, body.files);
     }
   } catch (error) {
-    const status = error instanceof AttachmentValidationError ? error.status : 400;
-    const message = error instanceof Error ? error.message : "Invalid request body.";
-
-    return NextResponse.json({ error: message }, { status });
+    return invalidRequest(error);
   }
 
   // 画像生成の元になるプロンプト。文字列でない場合は空文字として扱い、後で必須チェックする。
@@ -382,6 +405,7 @@ export async function POST(request: Request) {
           id: ids.session,
           userId: user.id,
           title: makeTitle(prompt),
+          ...(newChatProject ? { projectId: newChatProject } : {}),
         },
         select: { id: true, title: true },
       });
