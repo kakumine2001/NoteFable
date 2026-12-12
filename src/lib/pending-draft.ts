@@ -80,14 +80,22 @@ export function savePendingDraftSelection(scope: string, ids: string[], options?
   }
 }
 
+export function peekPendingDraftSelection(scope: string): string[] {
+  return readDraftSelection(scope, false);
+}
+
 export function takePendingDraftSelection(scope: string): string[] {
+  return readDraftSelection(scope, true);
+}
+
+function readDraftSelection(scope: string, consume: boolean): string[] {
   const key = PREFIX + scope + SELECTION_SUFFIX;
   let ids: string[] = [];
   const session = storageOf("session");
   if (session) {
     try {
       ids = parseSelectionIds(session.getItem(key));
-      session.removeItem(key);
+      if (consume) session.removeItem(key);
     } catch {
       ids = [];
     }
@@ -96,7 +104,7 @@ export function takePendingDraftSelection(scope: string): string[] {
   if (local) {
     try {
       const raw = local.getItem(key);
-      local.removeItem(key);
+      if (consume) local.removeItem(key);
       if (!ids.length) ids = parseSelectionIds(raw);
     } catch {
       // 保存できない環境ではそのまま。

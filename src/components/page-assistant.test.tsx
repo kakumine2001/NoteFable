@@ -78,6 +78,7 @@ describe("page assistant shell", () => {
   let backCount: number;
   let phone = false;
   let online = true;
+  let connection = { saveData: false, effectiveType: "4g" };
   let session: Map<string, string>;
   let local: Map<string, string>;
   let reloadMock: ReturnType<typeof vi.fn>;
@@ -170,7 +171,7 @@ describe("page assistant shell", () => {
     vi.stubGlobal("navigator", {
       userAgent: "",
       get onLine() { return online; },
-      get connection() { return { saveData: false }; },
+      get connection() { return connection; },
     });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -193,6 +194,7 @@ describe("page assistant shell", () => {
     backCount = 0;
     phone = false;
     online = true;
+    connection = { saveData: false, effectiveType: "4g" };
     session.clear();
     local.clear();
     reloadMock.mockClear();
@@ -475,6 +477,23 @@ describe("page assistant shell", () => {
     // 取り出すのは本体（差し替えた本体は取り出さないので、預けたまま）。
     expect(session.get("notefable-pending-draft:note:page-1")).toBe("Rewrite this please");
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it.each(["offline", "saveData", "2g"])("shows a saved selection without loading the panel on %s", async (mode) => {
+    online = mode !== "offline";
+    connection = { saveData: mode === "saveData", effectiveType: mode === "2g" ? "2g" : "4g" };
+    const key = "notefable-pending-draft:note:page-1";
+    const ids = JSON.stringify(["shape-1", "arrow-2", ""]);
+    session.set(key, "Explain this");
+    session.set(key + ":selection", ids);
+    const { PageAssistant } = await loadShell();
+    const mounted = await mount(<PageAssistant {...baseProps} pageKind="whiteboard" />);
+    await flushImports();
+    expect(panel.evaluated).toBe(0);
+    expect(fab(mounted.container).querySelector(".note-ai-fab-badge")?.textContent).toBe("2");
+    expect(session.get(key)).toBe("Explain this");
+    expect(session.get(key + ":selection")).toBe(ids);
     await mounted.unmount();
   });
 
