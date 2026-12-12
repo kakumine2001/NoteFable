@@ -81,9 +81,10 @@ describe("every modal <dialog> returns focus to its opener when it closes", () =
     }
   });
 
-  it("each component that calls showModal() also calls useBackToClose (which restores focus), or is a listed self-closing exception", () => {
+  it("each component that calls showModal() also calls useBackToClose(true, …) (which restores focus), or is a listed self-closing exception", () => {
     const missing = components
-      .filter((component) => !/\buseBackToClose\(/.test(component.body))
+      // 開いている間ずっと効いている呼び出し（useBackToClose(true, …)）が要る。useBackToClose(phone, …) のような条件付きだけでは、条件が外れたとき戻らない。
+      .filter((component) => !/\buseBackToClose\(\s*true\b/.test(component.body))
       .filter((component) => !(component.id in SELF_CLOSING))
       .map((component) => component.id);
     expect(missing, "Call useBackToClose(true, onClose) in these dialogs: it gives the Back key and Esc, and returns focus to the opener on close").toEqual([]);

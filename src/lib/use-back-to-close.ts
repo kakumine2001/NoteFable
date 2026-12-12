@@ -199,7 +199,14 @@ export function useBackToClose(open: boolean, onClose: () => boolean | void, esc
   // これまでどおりフォーカスを動かさない（そのとき開いている <dialog> は、開いた要素を含む外側のものだけ）。
   useLayoutEffect(() => {
     if (!open) return;
-    openerRef.current = document.activeElement;
+    const active = document.activeElement;
+    const previous = openerRef.current;
+    const shownDialog = active?.closest("dialog[open]");
+    // 開発時の StrictMode は副作用を走らせ直す。そのときはもう showModal() 済みで、フォーカスはこのダイアログの中にある。
+    // 控えた開いた要素がまだ画面にあり、いまのフォーカスがそれを含まない開いた <dialog> の中なら、控えたものを使い続ける。
+    if (!(previous && previous !== document.body && previous.isConnected && shownDialog && !shownDialog.contains(previous))) {
+      openerRef.current = active;
+    }
     modalRef.current = false;
     return () => {
       const opener = openerRef.current;

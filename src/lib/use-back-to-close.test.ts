@@ -18,7 +18,7 @@ vi.mock("react", async (original) => {
 
 // フォーカスの戻し先を見るための最小の document（ここで試すのは履歴と Esc だけなので、ダイアログは開いていない）。
 beforeEach(() => {
-  vi.stubGlobal("document", { activeElement: null, body: null, querySelector: () => null });
+  vi.stubGlobal("document", { activeElement: null, body: null, querySelector: () => null, querySelectorAll: () => [] });
 });
 
 function keydown(init: { key: string; isComposing?: boolean; keyCode?: number }) {

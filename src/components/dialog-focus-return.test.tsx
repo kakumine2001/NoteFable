@@ -1,4 +1,4 @@
-import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentType, type ReactNode, StrictMode, useEffect, useRef, useState } from "react";
 import { parseHTML } from "linkedom";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -351,6 +351,14 @@ describe("focus returns to the opener when a modal dialog closes", () => {
         expect(doc.activeElement).toBe(opener);
       });
     }
+
+    it("also under React StrictMode (development re-runs effects after showModal())", async () => {
+      await mount(<StrictMode><Host Dialog={PlainDialog} /></StrictMode>);
+      const opener = await openFrom("Open");
+      await closeBy("Escape");
+      expect(openDialogs()).toEqual([]);
+      expect(doc.activeElement).toBe(opener);
+    });
 
     it("returns focus after the dialog closes itself once its action finishes (async)", async () => {
       const work = deferred<void>();
