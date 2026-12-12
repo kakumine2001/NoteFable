@@ -28,7 +28,8 @@ import { ProjectBadge } from "@/components/project-badge";
 import { ProjectHub } from "@/components/project-hub";
 import { ProjectsOverview } from "@/components/projects-overview";
 import { ChatTitleIcon, ChatTopbarIcon } from "@/components/chat-icon";
-import { TopbarPageTitle } from "@/components/topbar-page-title";
+import { SubscribedTopbarPageTitle } from "@/components/topbar-page-title";
+import { NoteSaveStatusBadge, SubscribedPageTitleText, SubscribedPageTopbarIcon } from "@/components/note-topbar-status";
 import { SubscribedComposerFileCard, SubscribedUploadTileStatus } from "@/components/file-attachment";
 import { QuoteSelectionButton } from "@/components/quote-selection";
 import { composeQuotedMessage, normalizeQuote } from "@/lib/chat-quote";
@@ -115,7 +116,7 @@ import { MAX_MESSAGE_NOTES, toggleAttachedPage, type AttachedPage, type ChatProj
 import { useI18n } from "@/components/i18n-provider";
 import { localizeSystemText, msg, type Translate } from "@/lib/i18n/translate";
 import { failureText } from "@/lib/failure-text";
-import { NoteIcon, PageTopbarIcon } from "@/components/note-icon";
+import { NoteIcon } from "@/components/note-icon";
 import { PageKindIcon } from "@/components/page-kind-icon";
 import { isPageKind, pageKindFeatures, pageKindOf, type PageKind } from "@/lib/page-kinds";
 import { dispatchSlidesCommand } from "@/lib/native-bridge";
@@ -1257,8 +1258,9 @@ export default function Home() {
   function askSplitNoteSelectionInChat(selection: PageSelection) {
     const id = notes.activeId;
     const summary = id ? notes.pages.find((page) => page.id === id) : undefined;
-    const title = notes.active?.content.title.trim() || summary?.title || t("Untitled");
-    const icon = notes.active?.content.icon ?? summary?.icon ?? null;
+    const activeSnap = notes.active?.readCurrent();
+    const title = activeSnap?.content.title.trim() || summary?.title || t("Untitled");
+    const icon = activeSnap?.content.icon ?? summary?.icon ?? null;
     const ids = [...new Set((selection.ids ?? []).filter(isSelectionId))].slice(0, MAX_SELECTION_IDS);
     const quoteText = normalizeQuote(selection.text)
       || (ids.length ? `${title} (${t("Selected items: {count}", { count: ids.length })})` : "");
@@ -1275,7 +1277,7 @@ export default function Home() {
     if (!canAttach) return;
     setAttachedPages((current) => {
       if (current.some((item) => item.id === id) || current.length >= MAX_MESSAGE_NOTES) return current;
-      return [...current, { id, title, icon, kind: summary?.kind ?? notes.active?.page.kind }];
+      return [...current, { id, title, icon, kind: summary?.kind ?? activeSnap?.page.kind }];
     });
     if (ids.length || selection.captureImage) {
       setSplitSelection({ pageId: id, ids, captureImage: selection.captureImage });
@@ -1737,8 +1739,8 @@ export default function Home() {
     // ホワイトボードなどがまだ保存キューへ渡していない変更（描き終わり・文字の確定の直後）も先に渡してもらう。
     const splitPage = splitActive ? notes.active : undefined;
     if (splitPage) {
-      await flushCanvasEditors(splitPage.page.id);
-      if (splitPage.dirty) await splitPage.flush().catch(() => {});
+      await flushCanvasEditors(splitPage.pageId);
+      if (splitPage.readCurrent().dirty) await splitPage.flush().catch(() => {});
     }
 
     const activeSplitSelection = !imageGenerationMode && splitSelection && submittedPages.some((page) => page.id === splitSelection.pageId)
@@ -2502,7 +2504,7 @@ export default function Home() {
   // サーバーは保存済みのノートを読むので、材料に開いているページがあれば、要求の前に入力中の内容を保存する。
   const flushSlidesSource = async (pageIds: string[]) => {
     const queue = notes.active;
-    if (!queue || !pageIds.includes(queue.page.id)) return true;
+    if (!queue || !pageIds.includes(queue.pageId)) return true;
     await flushCanvasEditors(pageIds);
     return queue.flush();
   };
@@ -2566,7 +2568,7 @@ export default function Home() {
   );
   const activeSlidesReady = Boolean(
     activeSummary &&
-    notes.active?.page.id === activeSummary.id &&
+    notes.active?.pageId === activeSummary.id &&
     (pageKindOf(activeSummary) !== "slides" || slidesEditorReady),
   );
   const activeAncestors = activeSummary ? ancestorsOf(notes.pages, activeSummary.id) : [];
@@ -2713,24 +2715,22 @@ export default function Home() {
                   </button>
                   <ChevronRight size={13} aria-hidden="true" className="rtl-mirror shrink-0 text-[var(--notion-faint)]" />
                 </span>)}
-                {workspaceView === "pages" && !notesList && notes.active && pageKindOf(activeSummary?.kind ? activeSummary : notes.active.page) === "whiteboard" ? (
-                  <TopbarPageTitle
-                    key={notes.active.page.id}
+                {workspaceView === "pages" && !notesList && notes.active && (activeSummary?.kind ?? notes.active.kind) === "whiteboard" ? (
+                  <SubscribedTopbarPageTitle
+                    key={notes.active.pageId}
+                    queue={notes.active}
                     kind="whiteboard"
-                    title={notes.active.content.title}
-                    icon={notes.active.content.icon}
-                    editable={!notes.busy && !(activeSummary ? pageSettingsOf(activeSummary).locked : Boolean(notes.active.page.locked))}
-                    onTitleChange={(title) => { if (notes.active && title !== notes.active.content.title) notes.active.edit({ ...notes.active.content, title }); }}
-                    onIconChange={(icon) => { if (notes.active && icon !== notes.active.content.icon) notes.active.edit({ ...notes.active.content, icon }); }}
+                    busy={notes.busy}
+                    lockedOverride={activeSummary ? pageSettingsOf(activeSummary).locked : undefined}
                   />
                 ) : (
                   <>
                     {workspaceView === "pages" && (notesList
                       ? <LayoutGrid size={15} className="shrink-0 text-[var(--notion-muted)]" aria-hidden="true" />
                       : notes.active
-                        ? <PageTopbarIcon key={notes.active.page.id} icon={notes.active.content.icon} kind={activeSummary?.kind}
-                          disabled={notes.busy || (activeSummary ? pageSettingsOf(activeSummary).locked : Boolean(notes.active.page.locked))}
-                          onChange={(icon) => void notes.changeIcon(notes.active!.page.id, icon)} />
+                        ? <SubscribedPageTopbarIcon key={notes.active.pageId} queue={notes.active} kind={activeSummary?.kind}
+                          busy={notes.busy} lockedOverride={activeSummary ? pageSettingsOf(activeSummary).locked : undefined}
+                          onChange={(icon) => void notes.changeIcon(notes.active!.pageId, icon)} />
                         : <PageKindIcon kind={activeSummary?.kind} size={15} className="shrink-0 topbar-kind-icon" />)}
                     {workspaceView === "chat" && onProjectHub && activeHubProject && (
                       <>
@@ -2757,7 +2757,9 @@ export default function Home() {
                     )}
                     <span className="topbar-current-title truncate">
                       {workspaceView === "pages"
-                        ? (!notesList && notes.active?.content.title) || t("Workspace")
+                        ? (!notesList && notes.active
+                          ? <SubscribedPageTitleText queue={notes.active} fallback={t("Workspace")} />
+                          : t("Workspace"))
                         : onProjectsOverview
                           ? t("Projects")
                           : activeHubProject
@@ -2803,10 +2805,7 @@ export default function Home() {
               </button>
             )}
             {workspaceView === "pages" && !notesList && notes.active ? (
-              <span role="status" data-status={notes.active.status} className={`notes-save-status ${notes.active.status === "error" || notes.active.status === "conflict" ? "has-error" : ""}`}>
-                <span className="notes-save-dot" aria-hidden="true" />
-                <span>{({ saved: t("Saved"), pending: t("Saving…"), saving: t("Saving…"), error: t("Not saved"), conflict: t("Conflict") })[notes.active.status]}</span>
-              </span>
+              <NoteSaveStatusBadge queue={notes.active} />
             ) : null}
             {workspaceView === "pages" && !notesList && activeSummary && (
               <NotePageMenu page={activeSummary} busy={notes.busy} error={notes.groupError}
@@ -2820,7 +2819,7 @@ export default function Home() {
                 onDuplicate={() => void notes.duplicate(activeSummary.id)}
                 onAddSubpage={() => createNote({ parentId: activeSummary.id })}
                 // サーバーは保存済みのノートを読むので、入力中の内容を先に保存してから始める。
-                onDrawDiagram={() => void drawNoteDiagram(activeSummary.id, model, () => (notes.active?.page.id === activeSummary.id ? notes.active.flush() : Promise.resolve(true)))}
+                onDrawDiagram={() => void drawNoteDiagram(activeSummary.id, model, () => (notes.active?.pageId === activeSummary.id ? notes.active.flush() : Promise.resolve(true)))}
                 onGenerateSlides={() => openSlidesWizard({ entry: { type: "note", pageId: activeSummary.id, title: activeSummary.title, icon: activeSummary.icon }, model })}
                 onImportPptx={() => importPptx(activeSummary.groupId ? { groupId: activeSummary.groupId } : undefined)}
                 onMove={() => setMovingNoteId(activeSummary.id)}

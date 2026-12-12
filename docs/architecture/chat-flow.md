@@ -91,6 +91,7 @@ POST /api/chat
 - 输入框的文字和焦点放在 `src/lib/composer-text-store.ts` 的外部容器里（不是页面的 state）。打字时只有输入框（`src/components/composer-input.tsx` 的 `ComposerTextarea`）重画；发送按钮、空对话首页的角色和起手提示经 `ComposerDraft` 只在“有没有正文 / 有没有焦点”变化时重画。会话列表、页面侧栏、工作区和消息列表打字时都不重画。下稿保存与恢复、被拒下稿恢复、分享接收都直接读写这个容器。
 - 附件后台上传的进度（`src/lib/eager-uploads.ts`）也不再触发整个 `/app` 页面按百分比重画：`useChatAttachmentsState`（`src/lib/workspace-page/use-chat-attachments.ts`）通过 `useUploadsPending` 仅用 `subscribeStatus` 订阅布尔值 `uploadsPending`（只在“是否有未完成或失败的附件”真正翻转时重画页面，进度百分比更新不通知）；每个附件缩略图（`src/components/file-attachment.tsx` 的 `SubscribedUploadTileStatus` / `SubscribedComposerFileCard`）经 `subscribeFile(id)` 各自订阅对应文件的状态，单文件进度更新只重画该文件自己的缩略图；发送、重试、移除等事件处理器直接读 `uploads` 实例的当前状态。
 - 打开已缓存的会话或回合结束回退拉取历史时，`reconcileFetchedMessages`（`src/lib/chat-message-sync.ts`）先按既有规则构造每条合并后的消息，再通过泛型严格结构比较（`isStructurallyEqual`：原始值按 `Object.is`、纯数组按长度与顺序、纯对象按自身可枚举键集合与键值，其余类型只认引用相等）与当前持有的同 ID 消息对照；完全一致时沿用原消息对象引用，避免已 memo 的 `ChatMessage` 重复渲染，返回数组本身仍保持新数组以维持页面既有效果依赖。
+- 页面正文编辑与自动保存状态变化也不再触发整个 `/app`（或 `/note-embed`）重画：`useNotePages` 移除刷新计数器并向渲染层返回收窄的 `NoteQueueHandle`，各展示实时标题、图标、保存状态、冲突/失败提示、正文、浮动目录或画布数据的最小子组件经 `useNoteQueueSelector` / `useNoteQueueSnapshot`（`src/lib/use-note-queue.ts`）直接订阅 `NoteSaveQueue`；正文输入、保存开始与保存失败期间 `Home`、侧栏、聊天列、分屏非编辑侧与弹窗宿主均不重画（详见 [notes-flow.md](notes-flow.md#保存与恢复)）。
 - 已完成的消息没有加 `content-visibility: auto`：屏幕外的消息会跳过布局、高度变成估计值，跟随最下面、打开会话时固定到最下面、搜索跳转（`revealChatMessage` 用 `scrollIntoView` 定位）和回答操作菜单（按按钮的 `getBoundingClientRect` 定位）都会算错位置，估计高度还会让滚动条跳动。收益不抵风险，不使用。
 - 请求中途失败时，已经收到的回答正文保留，失败文字接在后面（`failure` 的 `offset` 指向失败文字的开头）。
 
