@@ -34,4 +34,14 @@ describe("GET /api/sessions/[sessionId]/messages", () => {
     expect(await response.json()).toEqual({ messages: [{ id: "m1", content: "Hello" }] });
     expect(mocks.loadPublicSessionMessages).toHaveBeenCalledExactlyOnceWith("mine", "s1", { includeVersions: true });
   });
+
+  it("still opens an owned chat that has no messages (hidden from the lists) by direct link", async () => {
+    mocks.findFirst.mockResolvedValue({ id: "s1" });
+    mocks.loadPublicSessionMessages.mockResolvedValue([]);
+    const response = await GET(new Request("http://localhost/api/sessions/s1/messages"), context);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ messages: [] });
+    // 開くときの所有者確認は、発言の有無を見ない。
+    expect(mocks.findFirst).toHaveBeenCalledWith({ where: { id: "s1", userId: "mine" }, select: { id: true } });
+  });
 });

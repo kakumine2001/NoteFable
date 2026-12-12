@@ -252,13 +252,14 @@ export async function appendUserTurn({ sessionId, userId, beforeCommit, ...turn 
 // 新規チャットの送信：会話の行と最初の発言を 1 つのトランザクションで作る（行も発言も今までと同じ中身と順序）。
 // 呼ぶのは添付の準備が済んだあとなので、それまでに断った送信には会話ができず、ここで失敗すれば会話の行も一緒に取り消される。
 // 断られた発言をタイトルにした、発言のない会話が一覧に残らない。会話を消す処理は持たないので、前からある会話を消すこともない。
-export async function startChatWithUserTurn({ userId, title, noteId, beforeCommit, ...turn }: UserTurn & { userId: string; title: string; noteId: string | null; beforeCommit?: BeforeCommit }) {
+export async function startChatWithUserTurn({ userId, title, noteId, projectId, beforeCommit, ...turn }: UserTurn & { userId: string; title: string; noteId: string | null; projectId: string | null; beforeCommit?: BeforeCommit }) {
   return prisma.$transaction(async (tx) => {
     const session = await tx.session.create({
       data: {
         userId,
         title,
         ...(noteId ? { noteId } : {}),
+        ...(projectId ? { projectId } : {}),
       },
     });
     // 既存の会話への送信と同じ順で行を押さえる（作ったばかりの行なので、押さえられないことはない）。
@@ -276,8 +277,8 @@ export type SavedUserTurn = {
   userId: string;
   // この送信で保存した発言（通常の送信の発言、または編集で作った新しい版）。
   userMessageId: string;
-  // この送信で作った会話（新規チャット）の、作ったときの題名と並び順。発言を取り消して空になり、利用者がまだ触っていなければ会話も消す。
-  newChat: { title: string; position: number } | null;
+  // この送信で作った会話（新規チャット）の、作ったときの題名・並び順・プロジェクト。発言を取り消して空になり、利用者がまだ触っていなければ会話も消す。
+  newChat: { title: string; position: number; projectId: string | null } | null;
   // 編集で書き直した元の発言（取り消すときに、版の切り替えと同じくこの版を表示に戻す）。
   editedId: string | null;
   // 空の "New chat" に書いた仮タイトルと、書く前の更新日時（取り消して空に戻ったら両方戻し、一覧の並びも動かさない）。
@@ -313,7 +314,7 @@ export async function withdrawUserTurn(turn: SavedUserTurn): Promise<TurnStored>
     const empty = !await tx.message.count({ where: { sessionId } });
     if (empty && turn.newChat) {
       const deleted = await tx.session.deleteMany({
-        where: { id: sessionId, userId, title: turn.newChat.title, titleManual: false, icon: null, pinned: false, projectId: null, position: turn.newChat.position },
+        where: { id: sessionId, userId, title: turn.newChat.title, titleManual: false, icon: null, pinned: false, projectId: turn.newChat.projectId, position: turn.newChat.position },
       });
       if (deleted.count) return false;
     }

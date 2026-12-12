@@ -417,42 +417,13 @@ class SidebarViewModel(
     }
 
     /**
-     * 项目行的"＋"（网页 createSession(projectId)）。正在看的是空的新聊天时不多建一个：
-     * 同一项目就直接用；在别的项目（且没置顶）就把它移过来；否则新建并打开。成功返回 true（关抽屉）。
+     * 从项目页的输入栏发第一条之前调用（项目行的"＋"打开的就是项目页）：展开这个项目，打开一个属于它的新聊天（网页项目页的草稿）。
+     * 不建会话、不发请求：聊天在第一条被服务端收下时才建在这个项目里，这时才出现在列表里（[ChatViewModel.newChatInProject]）。
      */
-    suspend fun newChatInProject(projectId: String): Boolean {
+    fun newChatInProject(projectId: String) {
         expand(projectId)
         _state.update { it.copy(createError = null) }
-        val current = chat.state.value
-        val active = current.sessions.firstOrNull { it.id == current.activeSessionId }
-        val empty = (current.activeSessionId == null || active?.title == "New chat") &&
-            current.messages.isEmpty() && !current.sending && !current.messagesLoading
-        if (empty && active != null) {
-            if (active.projectId == projectId) return true
-            if (!active.pinned) {
-                val error = moveToProject(active.id, projectId) ?: return true
-                // 失败时不关抽屉，原因显示在 PROJECTS 下面。
-                _state.update { it.copy(createError = error) }
-                return false
-            }
-        }
-        val gen = generation
-        val nav = chat.navigationCount
-        return try {
-            val session = sessions.createSession(projectId)
-            if (gen != generation) return false
-            if (chat.navigationCount != nav) {
-                chat.addCreatedSession(session)
-                return false
-            }
-            chat.openCreatedSession(session)
-            true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            _state.update { it.copy(createError = SidebarError.of(error, R.string.sb_err_create_chat)) }
-            false
-        }
+        chat.newChatInProject(projectId)
     }
 
     /** 拖动排序（POST /api/sessions/reorder）。同一时间只做一次，和网页一样上一次没完就报错。 */

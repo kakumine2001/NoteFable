@@ -380,6 +380,13 @@ describe("searchChats", () => {
     expect(sql).not.toContain("bit_count");
   });
 
+  it("leaves out chats without a displayed message, like the chat list (a title match alone is not enough)", async () => {
+    mocks.queryRaw.mockResolvedValue([]);
+    await searchChats("mine", ["new"]);
+    const { sql } = lastSql();
+    expect(sql).toContain('AND EXISTS (SELECT 1 FROM "notefable"."Message" em WHERE em."sessionId" = s."id" AND em."active")');
+  });
+
   it("filters by project on the message, attachment and session scans only when asked", async () => {
     mocks.queryRaw.mockResolvedValue([]);
     await searchChats("mine", ["alpha"]);
