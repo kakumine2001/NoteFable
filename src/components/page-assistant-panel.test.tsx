@@ -1,0 +1,483 @@
+import type { ReactNode } from "react";
+import { parseHTML } from "linkedom";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Message } from "@/types/chat";
+
+// ページの AI アシスタントの殻（page-assistant.tsx）と本体（page-assistant-panel.tsx）を実物で組み合わせ、
+// 控え（page-assistant-cache.ts）から先に見せる会話と、送り先の決まり（page-assistant-target.ts）を確かめる。
+// 送り先の決まり：送信は、サーバーがこのページについて確かめた会話（または新しい会話）にだけ届く。確かめる前に押した送信は預かり、
+// 預けたときに画面に出ていた会話がそのまま確かめられたときだけ送る。画面が別の会話に替わったら送らない（本文は入力欄に残る）。
+// 重い部品（回答の表示・添付・モデル選択など）は差し替え、サーバーへの読み書きはテストが 1 本ずつ答える。
+
+vi.mock("@/lib/note-edit-bridge", () => ({ setAiPanelOpen: () => {} }));
+vi.mock("@/components/i18n-provider", () => ({
+  useI18n: () => ({ t: (key: string) => key, tag: "en", dir: "ltr", locale: "en" }),
+  useT: () => (key: string) => key,
+}));
+vi.mock("@/components/app-icon", () => ({ AppIcon: () => null }));
+vi.mock("@/components/assistant-markdown", () => ({ ANSWER_RESIZED_EVENT: "notefable:answer-resized" }));
+vi.mock("@/components/attach-page-dialog", () => ({ AttachPageDialog: () => null }));
+vi.mock("@/components/attach-sheet", () => ({ AttachMenu: () => null }));
+vi.mock("@/components/chat-message", () => ({
+  ChatMessage: ({ message }: { message: Message }) => <p data-testid="message" data-role={message.role}>{message.content}</p>,
+}));
+vi.mock("@/components/file-attachment", () => ({ FileTypeBadge: () => null, UploadProgressRing: () => null }));
+vi.mock("@/components/model-controls", () => ({ ModelSelect: () => null }));
+vi.mock("@/components/models-provider", () => ({
+  useModels: () => ({ getModelOption: () => ({ supportsImageInput: false, provider: "openai" }) }),
+}));
+vi.mock("@/components/guest-limit-prompt", () => ({ GuestLimitPrompt: () => null, StorageLimitPrompt: () => null, UpgradePrompt: () => null }));
+vi.mock("@/components/note-icon", () => ({ NoteIcon: () => null }));
+vi.mock("@/components/page-kind-icon", () => ({ PageKindIcon: () => null }));
+vi.mock("@/components/page-proposal", async () => {
+  const { createContext } = await import("react");
+  return { ProposalHostContext: createContext(null) };
+});
+vi.mock("@/lib/native-bridge", () => ({
+  ensureNativeAiConsent: async () => true,
+  nativeCanOpenPage: () => false,
+  nativeCanShowSlidesWizard: () => false,
+  nativeCanShowStorageLimit: () => false,
+  nativeCanShowUsageLimit: () => false,
+  postToNative: () => false,
+}));
+vi.mock("@/lib/draw-diagram-jobs", () => ({ drawNoteDiagram: () => {} }));
+vi.mock("@/lib/slides-wizard-jobs", () => ({ openSlidesWizard: () => {} }));
+vi.mock("@/lib/lazy-dialogs", () => ({ AI_CREATION_INTENT_HANDLERS: {} }));
+vi.mock("@/lib/client-chat-upload", () => ({
+  cleanupClientUploads: async () => {},
+  uploadChatFile: async () => "ticket",
+  uploadOptionalChatFile: async () => null,
+}));
+
+type Pending = { url: string; init?: RequestInit; answered: boolean; resolve: (response: Response) => void };
+
+const chat = (id: string, title = id) => ({ id, title, updatedAt: "2026-12-10T00:00:00.000Z" });
+const conversation = (text: string): Message[] => [
+  { id: `${text}-q`, role: "USER", content: text },
+  { id: `${text}-a`, role: "ASSISTANT", content: `answer: ${text}` },
+];
+
+describe("page assistant conversations", () => {
+  let act: typeof import("react").act;
+  let createRoot: typeof import("react-dom/client").createRoot;
+  let win: Window;
+  let doc: Document;
+  let activeEl: HTMLElement;
+  let requests: Pending[];
+  let touchPrimary = false;
+  let session: Map<string, string>;
+  let local: Map<string, string>;
+  // 見張っている要素ごとの IntersectionObserver の知らせ先。
+  let observers: Array<{ callback: IntersectionObserverCallback; elements: Set<Element>; disconnected: boolean }>;
+
+  function makeEvent(type: string, init?: EventInit) {
+    const WinEvent = (win as unknown as { Event: typeof Event }).Event;
+    return new WinEvent(type, init);
+  }
+
+  function storage(map: () => Map<string, string>) {
+    return {
+      getItem: (key: string) => map().get(key) ?? null,
+      setItem: (key: string, value: string) => { map().set(key, String(value)); },
+      removeItem: (key: string) => { map().delete(key); },
+      clear: () => map().clear(),
+      key: () => null,
+      get length() { return map().size; },
+    };
+  }
+
+  beforeAll(async () => {
+    const dom = parseHTML("<!doctype html><html><body></body></html>");
+    win = dom.window as unknown as Window;
+    doc = dom.document as unknown as Document;
+    activeEl = doc.body as unknown as HTMLElement;
+    session = new Map();
+    local = new Map();
+    Object.defineProperty(win, "history", {
+      value: { state: null, length: 1, pushState: () => {}, replaceState: () => {}, back: () => {} },
+      configurable: true,
+    });
+    Object.defineProperty(win, "location", { value: { href: "https://app.notefable.test/en/app", reload: () => {} }, configurable: true });
+    Object.defineProperty(win, "sessionStorage", { value: storage(() => session), configurable: true });
+    Object.defineProperty(win, "localStorage", { value: storage(() => local), configurable: true });
+    Object.defineProperty(win, "matchMedia", {
+      value: (query: string) => ({
+        matches: query.includes("hover: none") ? touchPrimary : false,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+      }),
+      configurable: true,
+    });
+    Object.defineProperty(doc, "readyState", { value: "loading", configurable: true });
+    // react-dom は読み込み時に「input イベントがあるか」を document で調べる。無いと古いブラウザ向けの道（attachEvent）を通るので、あると知らせる。
+    Object.defineProperty(doc, "oninput", { value: null, writable: true, configurable: true });
+    Object.defineProperty(doc, "activeElement", { get: () => activeEl, configurable: true });
+    Object.defineProperty(doc.documentElement, "clientWidth", { value: 1280, configurable: true });
+    Object.defineProperty(doc.documentElement, "clientHeight", { value: 800, configurable: true });
+    const proto = dom.window.HTMLElement.prototype as unknown as { focus?: () => void; setPointerCapture?: () => void };
+    proto.focus = function focus() { activeEl = this as unknown as HTMLElement; };
+    proto.setPointerCapture = () => {};
+
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("document", doc);
+    vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
+    vi.stubGlobal("Node", dom.window.Node);
+    vi.stubGlobal("getComputedStyle", () => ({ fontSize: "16px" }));
+    vi.stubGlobal("navigator", { userAgent: "", onLine: true, connection: { saveData: false } });
+    vi.stubGlobal("IntersectionObserver", class {
+      private readonly entry: { callback: IntersectionObserverCallback; elements: Set<Element>; disconnected: boolean };
+      constructor(callback: IntersectionObserverCallback) {
+        this.entry = { callback, elements: new Set(), disconnected: false };
+        observers.push(this.entry);
+      }
+      observe(element: Element) { this.entry.elements.add(element); }
+      unobserve(element: Element) { this.entry.elements.delete(element); }
+      disconnect() { this.entry.disconnected = true; this.entry.elements.clear(); }
+      takeRecords() { return []; }
+    });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => new Promise<Response>((resolve) => {
+      requests.push({ url: String(url), init, answered: false, resolve });
+    }));
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+    ({ act } = await import("react"));
+    ({ createRoot } = await import("react-dom/client"));
+  });
+
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  beforeEach(() => {
+    vi.resetModules();
+    doc.body.innerHTML = "";
+    activeEl = doc.body as unknown as HTMLElement;
+    requests = [];
+    observers = [];
+    touchPrimary = false;
+    session.clear();
+    local.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function flush() {
+    await act(async () => {
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    });
+  }
+
+  // まだ答えていない、URL に match を含む最初の要求に答える。
+  async function answer(match: string, body: unknown, status = 200) {
+    const request = requests.find((item) => !item.answered && item.url.includes(match));
+    if (!request) throw new Error(`no pending request for ${match}; pending: ${pendingUrls().join(", ")}`);
+    request.answered = true;
+    request.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+    await flush();
+  }
+
+  function pendingUrls() {
+    return requests.filter((item) => !item.answered).map((item) => item.url);
+  }
+
+  function chatRequests() {
+    return requests.filter((item) => item.url === "/api/chat").map((item) => {
+      const body = item.init?.body as FormData;
+      return { sessionId: body.get("sessionId"), message: body.get("message") };
+    });
+  }
+
+  async function mount(node: ReactNode) {
+    const container = doc.createElement("div");
+    doc.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(node); });
+    return {
+      container,
+      rerender: async (next: ReactNode) => { await act(async () => { root.render(next); }); },
+      unmount: async () => {
+        await act(async () => { root.unmount(); });
+        container.remove();
+      },
+    };
+  }
+
+  const baseProps = { pageId: "page-1", pageTitle: "Notes", model: "gpt", reasoning: "medium", flush: async () => true };
+
+  // 殻と本体（読み込み済み）と控えを、このテストのモジュールとして用意する。
+  async function setup() {
+    const shell = await import("./page-assistant");
+    const cache = await import("@/lib/page-assistant-cache");
+    const dialogCache = await import("@/lib/dialog-cache");
+    await shell.preloadPageAssistantPanel();
+    return { ...shell, cache, dialogCache };
+  }
+
+  // サーバーの応答で控えを作っておく（先読みや前に開いたときの分）。
+  async function seed(cache: typeof import("@/lib/page-assistant-cache"), chats: ReturnType<typeof chat>[], messages: Record<string, Message[]>) {
+    const list = cache.fetchNoteChats("page-1");
+    await answer("/api/sessions?noteId=page-1", { sessions: chats });
+    await list;
+    for (const [id, rows] of Object.entries(messages)) {
+      const loaded = cache.fetchSessionMessages(id);
+      await answer(`/api/sessions/${id}/messages`, { messages: rows });
+      await loaded;
+    }
+    requests = [];
+  }
+
+  const fab = (root: ParentNode) => root.querySelector<HTMLButtonElement>(".note-ai-fab")!;
+  const messageTexts = () => Array.from(doc.querySelectorAll('[data-testid="message"]')).map((node) => node.textContent);
+  const textarea = () => doc.querySelector<HTMLTextAreaElement>(".note-ai-input")!;
+  const sendButton = () => doc.querySelector<HTMLButtonElement>(".note-ai-send")!;
+  const title = () => doc.querySelector(".note-ai-title")?.textContent;
+
+  async function click(element: Element) {
+    await act(async () => { (element as HTMLElement).click(); });
+    await flush();
+  }
+
+  // 入力欄に打ち込み（React の onChange を通す）、Enter で送る。
+  async function typeAndEnter(text: string) {
+    const input = textarea();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
+      setter?.call(input, text);
+      input.dispatchEvent(makeEvent("input", { bubbles: true }));
+    });
+    await act(async () => {
+      const event = makeEvent("keydown", { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { key: { value: "Enter" }, shiftKey: { value: false }, isComposing: { value: false }, keyCode: { value: 13 } });
+      input.dispatchEvent(event);
+    });
+    await flush();
+  }
+
+  function setVisible(element: Element, visible: boolean) {
+    for (const observer of observers) {
+      if (observer.disconnected || !observer.elements.has(element)) continue;
+      observer.callback([{ isIntersecting: visible, target: element } as unknown as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
+    }
+  }
+
+  it("shows the cached latest conversation on the first open, and sends a message pressed meanwhile once the server confirmed that conversation", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1", "Plan")], { s1: conversation("cached question") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+
+    await click(fab(mounted.container));
+    expect(messageTexts()).toEqual(["cached question", "answer: cached question"]);
+    expect(doc.body.textContent).not.toContain("Loading…");
+    expect(title()).toBe("Plan");
+    // 一覧と直近の会話を並べて取り直す。
+    expect(pendingUrls().sort()).toEqual(["/api/sessions/s1/messages", "/api/sessions?noteId=page-1"]);
+
+    await typeAndEnter("follow up");
+    expect(chatRequests()).toEqual([]);
+    expect(sendButton().disabled).toBe(true);
+    expect(textarea().value).toBe("follow up");
+
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1", "Plan")] });
+    expect(chatRequests()).toEqual([]);
+    await answer("/api/sessions/s1/messages", { messages: conversation("fresh question") });
+    expect(chatRequests()).toEqual([{ sessionId: "s1", message: "follow up" }]);
+    expect(messageTexts().slice(0, 2)).toEqual(["fresh question", "answer: fresh question"]);
+    expect(messageTexts()).toContain("follow up");
+    await mounted.unmount();
+  });
+
+  it("switches to the server's latest conversation before any send when the cached latest is stale, and keeps the typed text", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1", "Old")], { s1: conversation("old latest") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+
+    await click(fab(mounted.container));
+    expect(messageTexts()[0]).toBe("old latest");
+    await typeAndEnter("question for old");
+    expect(chatRequests()).toEqual([]);
+
+    // サーバーでは、別の会話（Chats で続けた・別の端末で始めたなど）が直近になっていた。
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s2", "New"), chat("s1", "Old")] });
+    expect(messageTexts()).toEqual([]);
+    expect(doc.body.textContent).toContain("Loading…");
+    expect(textarea().value).toBe("question for old");
+    await answer("/api/sessions/s1/messages", { messages: conversation("old latest") });
+    await answer("/api/sessions/s2/messages", { messages: conversation("new latest") });
+    expect(messageTexts()).toEqual(["new latest", "answer: new latest"]);
+    expect(title()).toBe("New");
+    // 預かっていた送信は、どちらの会話にも送られていない。
+    expect(chatRequests()).toEqual([]);
+    expect(textarea().value).toBe("question for old");
+    expect(sendButton().disabled).toBe(false);
+
+    await typeAndEnter("question for new");
+    expect(chatRequests()).toEqual([{ sessionId: "s2", message: "question for new" }]);
+    await mounted.unmount();
+  });
+
+  it("switches to a cached copy of the server's latest conversation without sending what was addressed to the stale one", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1", "Old")], { s1: conversation("old latest"), s2: conversation("new latest") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await typeAndEnter("question for old");
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s2", "New"), chat("s1", "Old")] });
+    expect(messageTexts()).toEqual(["new latest", "answer: new latest"]);
+    // 画面が替わったので預かった送信は捨てた。替わった先もまだ確かめていないので、新しく押した送信は預かる。
+    await typeAndEnter("question for new");
+    expect(chatRequests()).toEqual([]);
+    await answer("/api/sessions/s2/messages", { messages: conversation("new latest") });
+    expect(chatRequests()).toEqual([{ sessionId: "s2", message: "question for new" }]);
+    await mounted.unmount();
+  });
+
+  it("sends a message pressed on a cached empty page to a new conversation only after the server confirmed there is none", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [], {});
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    expect(doc.body.textContent).not.toContain("Loading…");
+    await typeAndEnter("start something");
+    expect(chatRequests()).toEqual([]);
+    await answer("/api/sessions?noteId=page-1", { sessions: [] });
+    expect(chatRequests()).toEqual([{ sessionId: null, message: "start something" }]);
+    await mounted.unmount();
+  });
+
+  it("drops the cached view and sends nothing when the list cannot be read, as without a cache", async () => {
+    const { PageAssistant, cache } = await setup();
+    await seed(cache, [chat("s1")], { s1: conversation("cached question") });
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await typeAndEnter("follow up");
+    await answer("/api/sessions?noteId=page-1", { error: "down" }, 500);
+    expect(messageTexts()).toEqual([]);
+    expect(chatRequests()).toEqual([]);
+    expect(textarea().value).toBe("follow up");
+    await click(doc.querySelector('button[aria-label="Chats in this note"]')!);
+    expect(doc.body.textContent).toContain("Could not load the history.");
+    await mounted.unmount();
+  });
+
+  it("opens a history conversation from its prefetched copy at once and holds a send until the server confirmed it", async () => {
+    const { PageAssistant } = await setup();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    expect(doc.body.textContent).toContain("Loading…");
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1", "First"), chat("s2", "Second")] });
+    await answer("/api/sessions/s1/messages", { messages: conversation("first chat") });
+    expect(messageTexts()[0]).toBe("first chat");
+
+    await click(doc.querySelector('button[aria-label="Chats in this note"]')!);
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1", "First"), chat("s2", "Second")] });
+    const second = Array.from(doc.querySelectorAll<HTMLButtonElement>(".note-ai-history-item")).find((item) => item.textContent?.includes("Second"))!;
+    // PC でポインターを乗せると、少し待ってから先読みする。
+    await act(async () => {
+      second.dispatchEvent(Object.assign(makeEvent("pointerover", { bubbles: true }), { pointerType: "mouse" }));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    });
+    expect(pendingUrls()).toEqual(["/api/sessions/s2/messages"]);
+    await answer("/api/sessions/s2/messages", { messages: conversation("second chat") });
+
+    await click(second);
+    expect(messageTexts()).toEqual(["second chat", "answer: second chat"]);
+    expect(pendingUrls()).toEqual(["/api/sessions/s2/messages"]);
+    await typeAndEnter("more on second");
+    expect(chatRequests()).toEqual([]);
+    await answer("/api/sessions/s2/messages", { messages: conversation("second chat") });
+    expect(chatRequests()).toEqual([{ sessionId: "s2", message: "more on second" }]);
+    await mounted.unmount();
+  });
+
+  it("returns to the previous conversation and sends nothing when the opened history conversation turns out deleted", async () => {
+    const { PageAssistant, cache } = await setup();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1", "First"), chat("s2", "Second")] });
+    await answer("/api/sessions/s1/messages", { messages: conversation("first chat") });
+    const prefetched = cache.fetchSessionMessages("s2");
+    await answer("/api/sessions/s2/messages", { messages: conversation("deleted chat") });
+    await prefetched;
+
+    await click(doc.querySelector('button[aria-label="Chats in this note"]')!);
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1", "First"), chat("s2", "Second")] });
+    await click(Array.from(doc.querySelectorAll(".note-ai-history-item")).find((item) => item.textContent?.includes("Second"))!);
+    expect(messageTexts()[0]).toBe("deleted chat");
+    await typeAndEnter("hello?");
+    await answer("/api/sessions/s2/messages", { error: "not found" }, 404);
+    expect(messageTexts()).toEqual(["first chat", "answer: first chat"]);
+    expect(doc.body.textContent).toContain("Failed to load conversation.");
+    expect(chatRequests()).toEqual([]);
+    expect(textarea().value).toBe("hello?");
+    expect(cache.getCachedSessionMessages("s2")).toBeNull();
+    await mounted.unmount();
+  });
+
+  it("does not prefetch history conversations on a touch-first device", async () => {
+    touchPrimary = true;
+    const { PageAssistant } = await setup();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1", "First"), chat("s2", "Second")] });
+    await answer("/api/sessions/s1/messages", { messages: conversation("first chat") });
+    await click(doc.querySelector('button[aria-label="Chats in this note"]')!);
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1", "First"), chat("s2", "Second")] });
+    const second = Array.from(doc.querySelectorAll<HTMLButtonElement>(".note-ai-history-item")).find((item) => item.textContent?.includes("Second"))!;
+    await act(async () => {
+      second.dispatchEvent(Object.assign(makeEvent("pointerover", { bubbles: true }), { pointerType: "mouse" }));
+      second.dispatchEvent(makeEvent("focusin", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    });
+    expect(pendingUrls()).toEqual([]);
+    await mounted.unmount();
+  });
+
+  it("shows nothing from before an identity change: the first open loads instead", async () => {
+    const { PageAssistant, cache, dialogCache } = await setup();
+    await seed(cache, [chat("s1")], { s1: conversation("other account") });
+    dialogCache.clearDialogCaches();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    expect(messageTexts()).toEqual([]);
+    expect(doc.body.textContent).toContain("Loading…");
+    expect(pendingUrls()).toEqual(["/api/sessions?noteId=page-1"]);
+    await mounted.unmount();
+  });
+
+  it("re-syncs the conversation when the page shows again after split view replaced the button", async () => {
+    const { PageAssistant } = await setup();
+    const mounted = await mount(<PageAssistant {...baseProps} />);
+    await click(fab(mounted.container));
+    await answer("/api/sessions?noteId=page-1", { sessions: [chat("s1")] });
+    await answer("/api/sessions/s1/messages", { messages: conversation("first chat") });
+    const before = fab(mounted.container);
+    await act(async () => { setVisible(before, true); });
+    await click(before);
+    expect(pendingUrls()).toEqual([]);
+
+    // 分割表示で隠れて戻ると、丸いボタンは新しい要素になる。
+    await mounted.rerender(<PageAssistant {...baseProps} hidden />);
+    expect(fab(mounted.container)).toBeNull();
+    await mounted.rerender(<PageAssistant {...baseProps} />);
+    const after = fab(mounted.container);
+    expect(after).not.toBe(before);
+
+    // Chats へ行って戻ってきた（ページが隠れて、また見えた）。
+    await act(async () => {
+      setVisible(after, false);
+      setVisible(after, true);
+    });
+    await flush();
+    expect(pendingUrls().sort()).toEqual(["/api/sessions/s1/messages", "/api/sessions?noteId=page-1"]);
+    await answer("/api/sessions/s1/messages", { messages: conversation("continued in chats") });
+    await click(fab(mounted.container));
+    expect(messageTexts()[0]).toBe("continued in chats");
+    await mounted.unmount();
+  });
+});
