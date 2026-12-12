@@ -44,6 +44,7 @@ VALID_SCENES: tuple[str, ...] = (
     "chat-project-sent",
     "chat-quick-photos",
     "chat-keyboard",
+    "chat-find",
     "toast",
     "model-sheet",
     "drawer",

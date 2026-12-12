@@ -19,6 +19,7 @@ enum ChatChrome {
 @MainActor
 struct ChatWorkspace: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
 
     @State private var modelSheetOpen = false
     @State private var pagesOpen = false
@@ -60,6 +61,8 @@ struct ChatWorkspace: View {
             guard surface == nil, let projectId = activeSession?.projectId ?? state.draftProjectId else { return nil }
             return side.projects.first { $0.id == projectId }
         }()
+        // 聊天内查找（标签栏的搜索打开）：输入栏让位给查找栏，草稿留在输入栏里不动。
+        let findOpen = router.chatFind.isOpen && surface == nil && !state.messages.isEmpty
         GeometryReader { proxy in
             // 键盘算在底部安全区里：用当前窗口的可用高度加上下安全区，键盘升降时编辑框的高度上限不变。
             let windowHeight = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
@@ -96,7 +99,9 @@ struct ChatWorkspace: View {
                 }
                 // 输入卡片自己带一个 GlassEffectContainer（ChatComposer），这里不再套第二层。
                 .nfFloatingHeader(edge: .bottom, divider: !showOverview, systemBar: ChatChrome.composerUsesSystemBar) {
-                    if !showOverview {
+                    if findOpen {
+                        ChatFindBar(find: router.chatFind, bottomPadding: keyboardUp ? 16 : 8)
+                    } else if !showOverview {
                         ChatComposer(
                             bottomPadding: keyboardUp ? 16 : 8,
                             focusRequest: focusRequest,
@@ -136,9 +141,25 @@ struct ChatWorkspace: View {
         }
         .onChange(of: app.identityGeneration) { _, _ in
             recentPhotosOpen = false
+            router.chatFind.close()
         }
         .onChange(of: state.activeSessionId) { _, _ in
             recentPhotosOpen = false
+            router.chatFind.close()
+        }
+        // 离开聊天标签、进了项目页、聊天在读取或变空：查找没有对象了，关掉（换回来不会自己再打开）。
+        .onChange(of: router.canFindInChat) { _, can in
+            if !can { router.chatFind.close() }
+        }
+        .onChange(of: router.chatFind.isOpen) { _, open in
+            if open { recentPhotosOpen = false }
+        }
+        // 回答在流式输出、换了分支、重新生成：命中重新数（停一下再数，不跟着每个字跑），现在那处尽量留在原处。
+        .task(id: findOpen ? state.messages : nil) {
+            guard findOpen else { return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+            router.chatFind.refresh(messages: app.chat.state.messages, systemText: app.systemText)
         }
         // 回答里选中文字点了「问 NoteFable」：引用放到输入栏上方后聚焦输入框，接着打提问（Android composerFocus.requestFocus()）。
         .onChange(of: state.quote) { old, new in

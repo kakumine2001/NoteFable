@@ -3,6 +3,7 @@
 import { ChevronRight, MessageSquareText, MoreHorizontal, PanelLeftClose, PenLine, Plus, Search } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { FloatingEmojiPopover, floatingPositionFor, usePickerBackToClose, type FloatingPosition } from "@/components/emoji-picker";
+import { useRowIconPress } from "@/lib/row-icon-press";
 import { ReorderRowButton } from "@/components/reorder-row-button";
 import type { ReorderRequest } from "@/lib/list-order";
 import type { ChatAction, ChatProject } from "@/components/chat-actions";
@@ -129,6 +130,9 @@ export function ChatSidebar({
   const [picker, setPicker] = useState<{ id: string; position: FloatingPosition } | null>(null);
   const closePicker = () => setPicker(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  // 「…」を押したボタン（Change icon の選択画面を閉じたら、ここへフォーカスを戻す）。
+  const menuTriggerRef = useRef<HTMLElement | null>(null);
+  const iconPress = useRowIconPress();
   usePickerBackToClose(picker !== null, closePicker);
   const pickerSession = picker ? sessions.find((session) => session.id === picker.id) : undefined;
   const [action, setAction] = useState<ChatAction | null>(null);
@@ -251,7 +255,15 @@ export function ChatSidebar({
           title={t("Change icon")}
           aria-haspopup="dialog"
           aria-expanded={picker?.id === session.id}
+          onPointerDown={iconPress.onPointerDown}
+          onPointerCancel={iconPress.onPointerCancel}
           onClick={(event) => {
+            // 指で触れたときは題名と同じく開く（誤って選択画面を開かない）。マウス・キーボード・読み上げは選択画面。
+            if (iconPress.resolve(event) === "open") {
+              setPicker(null);
+              onLoad(session.id);
+              return;
+            }
             triggerRef.current = event.currentTarget;
             const position = floatingPositionFor(event.currentTarget.getBoundingClientRect());
             setPicker(picker?.id === session.id ? null : { id: session.id, position });
@@ -302,6 +314,7 @@ export function ChatSidebar({
               {...CHAT_ACTIONS_INTENT_HANDLERS}
               onClick={(event) => {
                 setPicker(null);
+                menuTriggerRef.current = event.currentTarget;
                 setAction({ kind: "menu", session, anchor: event.currentTarget.getBoundingClientRect() });
               }}
             >
@@ -428,6 +441,16 @@ export function ChatSidebar({
           onAction={(next) => {
             if (next.kind === "rename") {
               startInlineRename({ scope: "session", id: next.session.id });
+              return;
+            }
+            if (next.kind === "icon") {
+              // 「…」の Change icon（指で使うときの入口）：同じ行のアイコンの横に選択画面を出し、閉じたら「…」へフォーカスを戻す。
+              // スマホ幅ではサイドバーが 2 つあるので、文書全体からではなく「…」のある行から探す。
+              const trigger = menuTriggerRef.current;
+              const icon = trigger?.closest(".notion-session-row")?.querySelector<HTMLElement>(".chat-row-icon-button");
+              triggerRef.current = trigger;
+              setAction(null);
+              setPicker({ id: next.session.id, position: floatingPositionFor((icon ?? trigger)?.getBoundingClientRect() ?? next.anchor ?? new DOMRect()) });
               return;
             }
             if (next.kind === "renameProject") {

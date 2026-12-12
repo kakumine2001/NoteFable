@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, FolderInput, Pencil, Pin, PinOff, Settings2, Trash2 } from "lucide-react";
+import { Check, FolderInput, Pencil, Pin, PinOff, Settings2, Smile, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChatProjectSettings } from "@/components/chat-project-settings";
 import { invalidateCachedProjectDetail, patchCachedProjectDetail } from "@/lib/dialog-cache";
@@ -15,7 +15,8 @@ import { localizeSystemText, msg } from "@/lib/i18n/translate";
 // サーバーの一覧・保存応答が返す型。{ id, name } だけの呼び出しも受け付ける。
 export type ChatProject = Partial<ChatProjectSummary> & { id: string; name: string };
 export type ChatAction =
-  | { kind: "menu" | "rename" | "delete" | "move"; session: Session; anchor?: DOMRect }
+  // icon はメニューの Change icon：選択画面は呼び出し側（サイドバー）が行のアイコンの横に出す。
+  | { kind: "menu" | "rename" | "delete" | "move" | "icon"; session: Session; anchor?: DOMRect }
   | { kind: "createProject" }
   | { kind: "projectMenu" | "projectSettings" | "editProject" | "renameProject" | "deleteProject"; project: ChatProject; anchor?: DOMRect };
 
@@ -90,6 +91,7 @@ export function ChatActions({ action, projects, onClose, onAction, onUpdate, onD
           {session.pinned ? <PinOff size={16} /> : <Pin size={16} />}{session.pinned ? t("Unpin") : t("Pin")}
         </button>
         {menuItem(t("Rename"), <Pencil size={16} />, { kind: "rename", session })}
+        {menuItem(t("Change chat icon"), <Smile size={16} />, { kind: "icon", session, anchor: action.anchor })}
         {menuItem(t("Move to project"), <FolderInput size={16} />, { kind: "move", session })}
         <hr className="chat-menu-divider" />
         {menuItem(t("Delete"), <Trash2 size={16} />, { kind: "delete", session }, true)}

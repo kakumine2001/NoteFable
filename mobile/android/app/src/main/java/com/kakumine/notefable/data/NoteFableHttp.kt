@@ -1,6 +1,7 @@
 package com.kakumine.notefable.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -147,7 +148,16 @@ internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont
 
         override fun onResponse(call: Call, response: Response) {
             // 响应送到时协程已被取消的话，没人会再去关它，这里负责关闭，避免连接泄漏。
-            continuation.resume(response) { response.close() }
+            continuation.resume(response) { closeCanceledResponse(response) }
         }
     })
+}
+
+/**
+ * 关掉送到时协程已被取消的响应。取消回调可能在主线程上跑（Dispatchers.Main.immediate 分发时才发现协程被取消，
+ * 例如换聊天时取消了上一段的消息请求）；关闭会把没读完的分块读掉（网络读），在主线程上会抛 NetworkOnMainThreadException，
+ * 抛回取消回调就是整个 App 闪退。所以放到 IO 线程上关，关闭时的异常也不往外抛。
+ */
+internal fun closeCanceledResponse(response: Response) {
+    runCatching { Dispatchers.IO.asExecutor().execute { runCatching { response.close() } } }
 }

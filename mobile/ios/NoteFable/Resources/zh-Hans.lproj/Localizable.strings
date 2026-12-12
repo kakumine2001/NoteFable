@@ -542,6 +542,7 @@
 "search_chats_and_notes" = "搜索聊天和页面";
 "search_close" = "关闭搜索";
 "find_in_page" = "在页面中查找";
+"find_in_chat" = "在聊天中查找";
 "find_previous_match" = "上一个匹配项";
 "find_next_match" = "下一个匹配项";
 "find_no_results" = "没有结果";

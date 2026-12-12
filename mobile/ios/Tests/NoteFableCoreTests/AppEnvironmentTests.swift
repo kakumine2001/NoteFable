@@ -49,6 +49,8 @@ final class AppEnvironmentTests: XCTestCase {
             case "/api/proposals/pr1/apply": return FakeTransport.Reply(#"{"page":{"id":"p1","title":"T"}}"#)
             case "/api/proposals/np1/undo": return FakeTransport.Reply(#"{"status":"undone","kind":"create","ids":["n1","n2"]}"#)
             case "/api/attachments/a1/image": return FakeTransport.Reply("image-bytes", headers: ["Content-Type": "image/png"])
+            case "/api/sessions/s-find/messages":
+                return FakeTransport.Reply(#"{"messages":[{"id":"m1","role":"USER","content":"Which museum?"},{"id":"m2","role":"ASSISTANT","content":"The **museum** near the station."}]}"#)
             default: return FakeTransport.Reply("{}", status: 503)
             }
         }
@@ -311,6 +313,70 @@ final class AppEnvironmentTests: XCTestCase {
         router.tabBarTapped(.chat)
         XCTAssertNil(environment.sidebar.state.surface)
         XCTAssertNil(environment.chat.state.activeSessionId)
+    }
+
+    func testSearchTabFindsInTheOpenChatAndStaysGlobalElsewhere() async throws {
+        let environment = try makeEnvironment()
+        let router = AppRouter(app: environment)
+        // 空白的新聊天：标签栏的搜索是全局检索。
+        XCTAssertFalse(router.canFindInChat)
+        router.tabBarTapped(.search)
+        XCTAssertEqual(router.selectedTab, .search)
+        XCTAssertFalse(router.chatFind.isOpen)
+
+        router.tabBarTapped(.chat)
+        environment.chat.openSession("s-find")
+        await eventually { !environment.chat.state.messages.isEmpty && !environment.chat.state.messagesLoading }
+        XCTAssertTrue(router.canFindInChat)
+        router.openDrawer()
+        // 有消息的聊天：留在聊天里，打开聊天内查找（抽屉收起）。
+        router.tabBarTapped(.search)
+        XCTAssertEqual(router.selectedTab, .chat)
+        XCTAssertTrue(router.chatFind.isOpen)
+        XCTAssertFalse(router.drawerOpen)
+        let focus = router.chatFind.focusTick
+        // 开着时再点：只是让查找框重新获得焦点。
+        router.tabBarTapped(.search)
+        XCTAssertEqual(router.chatFind.focusTick, focus + 1)
+        XCTAssertEqual(router.selectedTab, .chat)
+
+        // 侧栏顶部的搜索仍然是全局检索。
+        router.chatFind.close()
+        router.selectTab(.search)
+        XCTAssertEqual(router.selectedTab, .search)
+        XCTAssertFalse(router.chatFind.isOpen)
+
+        // 工作区标签：搜索也是全局检索。
+        router.tabBarTapped(.workspace)
+        await eventually { environment.notes.state.workspace == .notes && router.selectedTab == .workspace }
+        XCTAssertFalse(router.canFindInChat)
+        router.tabBarTapped(.search)
+        XCTAssertEqual(router.selectedTab, .search)
+        XCTAssertFalse(router.chatFind.isOpen)
+    }
+
+    func testChatFindCountsTheRenderedTextAndResetsOnClose() async throws {
+        let environment = try makeEnvironment()
+        let router = AppRouter(app: environment)
+        environment.chat.openSession("s-find")
+        await eventually { environment.chat.state.messages.count == 2 && !environment.chat.state.messagesLoading }
+        let find = router.chatFind
+        find.open()
+        find.setQuery("MUSEUM", messages: environment.chat.state.messages, systemText: environment.systemText)
+        XCTAssertEqual(find.state.position, "1/2")
+        XCTAssertEqual(find.highlight?.current?.messageKey, environment.chat.state.messages[0].key)
+        let reveal = find.revealTick
+        find.step(forward: true)
+        XCTAssertEqual(find.state.position, "2/2")
+        XCTAssertEqual(find.revealTick, reveal + 1)
+        // 内容变了重新数：位置不动、不滚。
+        find.refresh(messages: environment.chat.state.messages, systemText: environment.systemText)
+        XCTAssertEqual(find.state.position, "2/2")
+        XCTAssertEqual(find.revealTick, reveal + 1)
+        find.close()
+        XCTAssertFalse(find.isOpen)
+        XCTAssertNil(find.highlight)
+        XCTAssertEqual(find.state.query, "")
     }
 
     func testSwitchingBackToTheChatTabKeepsTheOpenChat() async throws {

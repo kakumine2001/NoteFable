@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.IntSize
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -168,14 +169,35 @@ class ChatIconTest {
 
     @Test
     fun `floating picker sits below the button, flips above near the bottom and stays on screen`() {
-        val viewport = IntSize(412, 915)
+        val viewport = IntRect(0, 0, 412, 915)
         val popup = IntSize(388, 416)
         // 空白页标题的图标（24, 359 – 41.6 高）：下面放得下。
         assertEquals(IntOffset(12, 407), floatingEmojiPosition(IntRect(24, 359, 66, 401), viewport, popup, 12, 6))
         // 靠下的按钮：翻到上面。
         assertEquals(IntOffset(12, 800 - 416 - 6), floatingEmojiPosition(IntRect(20, 800, 60, 840), viewport, popup, 12, 6))
         // 屏幕很矮：夹在上下 12 之间。
-        assertEquals(IntOffset(12, 12), floatingEmojiPosition(IntRect(20, 100, 60, 140), IntSize(412, 300), popup, 12, 6))
+        assertEquals(IntOffset(12, 12), floatingEmojiPosition(IntRect(20, 100, 60, 140), IntRect(0, 0, 412, 300), popup, 12, 6))
+    }
+
+    @Test
+    fun `floating picker stays between the status bar and the navigation bar`() {
+        // edge-to-edge 窗口 412×915，状态栏 24、导航栏 48；Compose 给 Popup 的可见区只有 412×843（去掉两条系统栏）。
+        val window = IntSize(412, 915)
+        val insets = IntRect(0, 24, 0, 48)
+        val bounds = floatingEmojiBounds(window, IntSize(412, 843), insets)
+        assertEquals(IntRect(0, 24, 412, 867), bounds)
+        // 侧栏靠下的行长按换图标：放不下就翻到上面，但最多顶到状态栏下 12，不再伸进状态栏（原来是 y = 12）。
+        val popup = IntSize(388, 800)
+        val placed = floatingEmojiPosition(IntRect(20, 700, 60, 744), bounds, popup, 12, 6)
+        assertEquals(IntOffset(12, 24 + 12), placed)
+        // 下边也不压导航栏：弹出框底边 ≤ 导航栏顶边 − 12。
+        assertTrue(placed.y + minOf(popup.height, bounds.height - 24) <= 915 - 48 - 12)
+        // 侧栏靠上的行：照常放在行下方（锚点不变）。
+        assertEquals(IntOffset(12, 110), floatingEmojiPosition(IntRect(20, 60, 60, 104), bounds, IntSize(388, 416), 12, 6))
+        // 键盘弹起时可见区变矮：底边跟着可见区往上收。
+        assertEquals(IntRect(0, 24, 412, 24 + 500), floatingEmojiBounds(window, IntSize(412, 500), insets))
+        // 横屏导航栏在右边：右边也让开。
+        assertEquals(IntRect(0, 24, 915 - 48, 412), floatingEmojiBounds(IntSize(915, 412), IntSize(867, 388), IntRect(0, 24, 48, 0)))
     }
 
     @Test

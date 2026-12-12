@@ -542,6 +542,7 @@
 "search_chats_and_notes" = "चैट और पेज खोजें";
 "search_close" = "खोज बंद करें";
 "find_in_page" = "पेज में खोजें";
+"find_in_chat" = "चैट में खोजें";
 "find_previous_match" = "पिछला मिलान";
 "find_next_match" = "अगला मिलान";
 "find_no_results" = "कोई परिणाम नहीं";

@@ -54,6 +54,13 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.SideEffect
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -219,13 +226,37 @@ fun ChatScreen(
     val onProjectSurface = onProjectsOverview || onProjectHub
     // 空白页（网页 emptyState：没有消息）：标题在页面中间，顶栏不放标题和"新建聊天"。读历史中 / 失败时不算。
     val isEmptyChat = !onProjectSurface && state.messages.isEmpty() && !state.messagesLoading && !state.messagesFailed
+    // 聊天内查找（ChatFind.kt）：有消息的聊天里顶栏的搜索在这段聊天里找（网页顶栏同一个键）：顶栏换成查找栏，输入栏让位（草稿留着）。
+    // 换了聊天、进了项目页、聊天在读取或变空时关掉；系统返回键先关查找。全局检索在侧栏顶部的搜索和空白新聊天的顶栏。
+    val find = remember { ChatFindController() }
+    val findSystemText = rememberSystemText()
+    val findSessionKey = state.activeSessionId.orEmpty()
+    val canFindInChat = !onProjectSurface && !state.messagesLoading && !state.messagesFailed && state.messages.isNotEmpty()
+    val findOpen = canFindInChat && find.openFor == findSessionKey
+    LaunchedEffect(findOpen) { if (!findOpen) find.close() }
+    val findEntries = { find.entries(state.messages) { it.displayedAnswer(findSystemText) } }
+    // 回答在流式输出、换了版本、重新生成：命中重新数（停一下再数，不跟着每个字跑），现在那处尽量留在原处。
+    LaunchedEffect(findOpen, state.messages) {
+        if (!findOpen || find.needle.isEmpty()) return@LaunchedEffect
+        delay(250)
+        find.refresh(findEntries())
+    }
+    BackHandler(enabled = findOpen) { find.close() }
 
     Scaffold(
         containerColor = Sm.Background,
         // 底部的系统栏/键盘留白交给输入栏自己处理，这样键盘弹出时输入栏贴着键盘。
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopBar(
+            if (findOpen) NotePageFindBar(
+                query = find.query,
+                count = find.count,
+                index = find.index,
+                onQuery = { find.setQuery(it, findEntries()) },
+                onStep = { forward -> find.step(forward) },
+                onClose = { find.close() },
+                label = stringResource(R.string.find_in_chat),
+            ) else TopBar(
                 title = state.activeTitle.takeIf { !isEmptyChat && !onProjectSurface },
                 icon = state.activeIcon,
                 onProjectsOverview = onProjectsOverview,
@@ -238,7 +269,8 @@ fun ChatScreen(
                 onMenu = onMenu,
                 onNewChat = onNewChat,
                 onChangeIcon = onChangeIcon,
-                onSearch = onSearch,
+                onSearch = if (canFindInChat) { { find.open(findSessionKey) } } else onSearch,
+                searchLabel = stringResource(if (canFindInChat) R.string.find_in_chat else R.string.search_chats_and_notes),
             )
         },
     ) { inner ->
@@ -271,6 +303,7 @@ fun ChatScreen(
                             onRetry = onRetryMessages,
                             onSwitchWorkspace = onSwitchWorkspace,
                             onRevealDone = onRevealDone,
+                            find = find.takeIf { findOpen },
                             recentNotes = if (recentNotes.isEmpty()) null else {
                                 {
                                     ChatRecentNotes(
@@ -286,7 +319,9 @@ fun ChatScreen(
             }
             val guestLimit = state.guestLimit
             val storageLimit = state.storageLimit
-            if (!onProjectsOverview) Composer(
+            // 查找时输入栏让位：消息列表停在系统栏 / 键盘上面。
+            if (findOpen) Spacer(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)))
+            else if (!onProjectsOverview) Composer(
                 // 存储空间不够（网页 StorageLimitPrompt）优先：总要说明原因。
                 prompt = if (storageLimit != null) {
                     {
@@ -419,6 +454,8 @@ private fun TopBar(
     onNewChat: () -> Unit,
     onChangeIcon: (String?) -> Unit,
     onSearch: () -> Unit,
+    /** 有消息的聊天里是 Find in chat（聊天内查找），其余是全局检索。 */
+    searchLabel: String,
 ) {
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 10.4.dp),
@@ -494,7 +531,7 @@ private fun TopBar(
             }
         }
         // 右侧按钮组（gap 8）：搜索在"新建聊天"前面，空白首页只有搜索（Batch 4）。
-        TopIconButton(Lucide.Search, stringResource(R.string.search_chats_and_notes), onSearch)
+        TopIconButton(Lucide.Search, searchLabel, onSearch)
         if (showNewChat) {
             Spacer(Modifier.width(8.dp))
             TopIconButton(Lucide.Plus, stringResource(R.string.new_chat), onNewChat)
@@ -531,6 +568,8 @@ private fun MessageList(
     onRetry: () -> Unit,
     onSwitchWorkspace: (Workspace) -> Unit,
     onRevealDone: (Long) -> Unit,
+    /** 聊天内查找开着时的状态（涂色、滚到现在那处）；没开时是 null。 */
+    find: ChatFindController?,
     recentNotes: (@Composable () -> Unit)?,
 ) {
     val listState = rememberLazyListState()
@@ -589,6 +628,20 @@ private fun MessageList(
     // 检索结果 / 链接：读完后滚到那条消息并闪一下（见 SearchScreen.kt 的 revealMessage）。
     // 滚到了就停止跟随，免得马上被拉回底部；消息已不存在就恢复跟随，停在最底部。
     val flash = revealMessage(state, listState, onRevealed = { found -> follow.value = !found }, onRevealDone = onRevealDone)
+    // 聊天内查找：换了词、上一处 / 下一处时，先让那条消息出现在列表里（不在可视区时跳过去），再由那段文字自己滚进可视区
+    // （ChatFindReveal）。不再跟随底部。
+    var findRevealToken by remember { mutableIntStateOf(0) }
+    val findTick = find?.revealTick ?: 0
+    LaunchedEffect(findTick) {
+        val target = find?.current
+        if (findTick == 0 || target == null) return@LaunchedEffect
+        val index = state.messages.indexOfFirst { it.key == target.messageKey }
+        if (index < 0) return@LaunchedEffect
+        follow.value = false
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+        findRevealToken = findTick
+    }
+    val findHighlight = find?.highlight
 
     when {
         state.messagesLoading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -632,12 +685,19 @@ private fun MessageList(
                     // 生成图片的提问不能编辑（改写后会按文字回答重做；网页 page.tsx 的 canEdit）。
                     val reply = state.messages.getOrNull(index + 1)
                     val canEdit = !(reply != null && reply.role == MessageRole.Assistant && reply.isImageAnswer)
-                    Box(Modifier.revealFlash(flash?.takeIf { it.messageId == message.id })) {
-                        if (message.role == MessageRole.User) {
-                            UserTurn(message, canEdit, state.rejectedEdit?.takeIf { it.messageId == message.id }?.text)
-                        } else {
-                            val turnState = if (index == state.messages.lastIndex) activeReplyCharacterState else CharacterState.Idle
-                            AssistantTurn(message, modelLabel.takeIf { !isImageAnswer }, turnState)
+                    // 查找时每条消息只拿到和自己有关的“现在那处”：换到别的消息的命中时这一条不用重画。
+                    val findRow = findHighlight?.let { highlight ->
+                        val mine = highlight.current?.takeIf { it.messageKey == message.key }
+                        ChatFindRow(message.key, highlight.copy(current = mine), if (mine != null) findRevealToken else 0)
+                    }
+                    CompositionLocalProvider(LocalChatFindRow provides findRow) {
+                        Box(Modifier.revealFlash(flash?.takeIf { it.messageId == message.id })) {
+                            if (message.role == MessageRole.User) {
+                                UserTurn(message, canEdit, state.rejectedEdit?.takeIf { it.messageId == message.id }?.text)
+                            } else {
+                                val turnState = if (index == state.messages.lastIndex) activeReplyCharacterState else CharacterState.Idle
+                                AssistantTurn(message, modelLabel.takeIf { !isImageAnswer }, turnState)
+                            }
                         }
                     }
                 }
@@ -836,8 +896,26 @@ private fun UserTurn(message: UiMessage, canEdit: Boolean, editDraft: String?) {
                 ) {
                     SelectionContainer {
                         Column {
-                            if (quote != null) QuoteText(quote, Modifier.padding(bottom = 8.dp), maxLines = Int.MAX_VALUE)
-                            Text(body, color = Sm.Text, fontSize = 15.sp, lineHeight = 28.sp)
+                            // 聊天内查找：引用和正文各是一个单元，命中处涂底色，现在那处滚进可视区（ChatFind.kt）。
+                            if (quote != null) {
+                                val quoteSpans = chatFindSpans(ChatFind.USER_QUOTE, quote)
+                                val quoteRequester = remember { BringIntoViewRequester() }
+                                ChatFindReveal(quoteRequester, quoteSpans)
+                                QuoteText(
+                                    quote, Modifier.padding(bottom = 8.dp), maxLines = Int.MAX_VALUE,
+                                    textModifier = Modifier.bringIntoViewRequester(quoteRequester), find = quoteSpans,
+                                )
+                            }
+                            val bodySpans = chatFindSpans(ChatFind.USER_BODY, body)
+                            val bodyRequester = remember { BringIntoViewRequester() }
+                            val bodyLayout = remember { mutableStateOf<TextLayoutResult?>(null) }
+                            ChatFindReveal(bodyRequester, bodySpans) { bodyLayout.value }
+                            Text(
+                                AnnotatedString(body).withFind(bodySpans),
+                                color = Sm.Text, fontSize = 15.sp, lineHeight = 28.sp,
+                                modifier = Modifier.bringIntoViewRequester(bodyRequester),
+                                onTextLayout = { bodyLayout.value = it },
+                            )
                         }
                     }
                 }

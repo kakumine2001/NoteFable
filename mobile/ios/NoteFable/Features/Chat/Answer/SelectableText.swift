@@ -36,6 +36,8 @@ struct SelectableTextContent: Equatable {
     let baseURL: String
     /// 拼的时候界面是不是深色：外观变了要重拼（公式的图片换成另一种颜色的）。
     let dark: Bool
+    /// 聊天内查找涂色的地方：变了要重设文字。
+    var find: [ChatFindSpan] = []
 }
 
 /// 一段可以选中的富文本。宽度跟内容（最宽到外面给的宽度），高度跟着折行后的内容。

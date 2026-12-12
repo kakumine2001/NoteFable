@@ -268,19 +268,53 @@ private struct UserSingleImageCard: View {
 private struct UserTurnText: View {
     let content: String
 
+    @Environment(\.chatFindHighlight) private var findHighlight
+    @Environment(\.chatFindMessageKey) private var findMessageKey
+
     var body: some View {
         let parts = ChatQuote.split(content)
+        let bodySpans = spans(ChatFind.userBodyKey, parts.body)
         VStack(alignment: .leading, spacing: 0) {
             if let quote = parts.quote {
-                ChatQuoteText(quote: quote, lineLimit: nil)
+                let quoteSpans = spans(ChatFind.userQuoteKey, quote)
+                ChatQuoteText(quote: quote, lineLimit: nil, find: quoteSpans)
+                    // 聊天内查找的滚动方块：引用的文字左边让出竖线和 12.4 的内边距。
+                    .chatFindMarker(currentMatch(ChatFind.userQuoteKey, quoteSpans)) { size in
+                        markerRect(quoteSpans, in: quote, fontSize: 13, lineHeight: 23.2, inset: 12.4, width: size.width)
+                    }
                     .padding(.bottom, 8)
             }
-            Text(parts.body)
+            Text(ChatFindPaint.attributed(parts.body, bodySpans))
                 .font(.nf(15))
                 .nfLineHeight(28, fontSize: 15)
                 .foregroundStyle(Sm.text)
                 .fixedSize(horizontal: false, vertical: true)
+                // 聊天内查找：较长的提问里，现在那处所在的那一行。
+                .chatFindMarker(currentMatch(ChatFind.userBodyKey, bodySpans)) { size in
+                    markerRect(bodySpans, in: parts.body, fontSize: 15, lineHeight: 28, inset: 0, width: size.width)
+                }
         }
         .textSelection(.enabled)
+    }
+
+    /// 现在那处在单元 `unit` 里时是它，否则 nil。
+    private func currentMatch(_ unit: String, _ spans: [ChatFindSpan]) -> ChatFindMatch? {
+        guard spans.contains(where: \.current), let match = findHighlight?.current else { return nil }
+        guard match.messageKey == findMessageKey, match.unit == unit else { return nil }
+        return match
+    }
+
+    private func markerRect(
+        _ spans: [ChatFindSpan], in text: String, fontSize: CGFloat, lineHeight: CGFloat, inset: CGFloat, width: CGFloat
+    ) -> CGRect? {
+        guard let span = spans.first(where: \.current) else { return nil }
+        let rect = ChatFindGeometry.rect(of: span, in: text, fontSize: fontSize, lineHeight: lineHeight, width: width - inset)
+        return rect?.offsetBy(dx: inset, dy: 0)
+    }
+
+    /// 聊天内查找要涂色的地方（单元同 `ChatFind.userUnits`）。
+    private func spans(_ unit: String, _ text: String) -> [ChatFindSpan] {
+        guard let findHighlight, let findMessageKey else { return [] }
+        return findHighlight.spans(messageKey: findMessageKey, unit: unit, text: text)
     }
 }

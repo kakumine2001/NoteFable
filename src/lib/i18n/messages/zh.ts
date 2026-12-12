@@ -247,6 +247,7 @@ export const zh: Record<string, string> = {
   "Filter your notes": "筛选笔记",
   "Find": "查找",
   "Find in page": "在页面中查找",
+  "Find in chat": "在聊天中查找",
   "Previous match": "上一个匹配项",
   "Next match": "下一个匹配项",
   "Find it again, however you typed it.": "无论当时怎么写，都能再次找到。",

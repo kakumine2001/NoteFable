@@ -245,6 +245,7 @@ export const th: Record<string, string> = {
   "Filter your notes": "กรองโน้ตของคุณ",
   "Find": "ค้นพบ",
   "Find in page": "ค้นหาในหน้า",
+  "Find in chat": "ค้นหาในแชต",
   "Previous match": "รายการที่ตรงกันก่อนหน้า",
   "Next match": "รายการที่ตรงกันถัดไป",
   "Find it again, however you typed it.": "ค้นเจออีกครั้งเสมอ ไม่ว่าตอนนั้นจะพิมพ์ไว้อย่างไร",

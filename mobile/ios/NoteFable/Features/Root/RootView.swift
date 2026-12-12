@@ -160,8 +160,9 @@ struct RootView: View {
             }()
             TabView(selection: tabSelection) {
                 Tab(value: AppTab.chat) {
+                    // 聊天内查找打开时，底部只留查找栏（标签栏让位）。
                     ChatWorkspace()
-                        .nfTabBarHidden(false)
+                        .nfTabBarHidden(router.chatFind.isOpen)
                 } label: {
                     Label { Text(L("chat_mode")) } icon: { Image(uiImage: NFGlassTabIcons.chat) }
                 }
@@ -184,7 +185,7 @@ struct RootView: View {
         } else {
             TabView(selection: tabSelection) {
                 ChatWorkspace()
-                    .nfTabBarHidden(false)
+                    .nfTabBarHidden(router.chatFind.isOpen)
                     .tabItem { Label { Text(L("chat_mode")) } icon: { Image(uiImage: NFGlassTabIcons.chat) } }
                     .tag(AppTab.chat)
                 NotesWorkspace()
@@ -312,6 +313,7 @@ private struct DrawerPanel: View {
                         router.dismissDrawer()
                         router.selectTab(.search)
                     }
+                    .accessibilityIdentifier("sidebar.searchButton")
                     NFGlassIconButton(
                         Lucide.panelLeftClose,
                         label: L("sb_close_sidebar"),

@@ -915,8 +915,11 @@ private fun FavoriteRow(
     val shape = RoundedCornerShape(10.dp)
     val iconTint = if (active) Sm.Ink else Sm.Muted
     val actionsLabel = stringResource(R.string.sb_actions_for_title, page.title)
+    val changeIconLabel = stringResource(R.string.em_change_icon)
     var rowBounds by remember { mutableStateOf(IntRect.Zero) }
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
+    // 菜单的「Change icon」或读屏操作打开的图标选择器（轻点行首图标只打开页面）。
+    var pickerOpen by remember { mutableStateOf(false) }
     Box {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 44.dp)
@@ -929,30 +932,31 @@ private fun FavoriteRow(
                 )
                 .semantics {
                     if (active) selected = true
-                    customActions = listOf(
-                        CustomAccessibilityAction(actionsLabel) {
+                    customActions = buildList {
+                        add(CustomAccessibilityAction(actionsLabel) {
                             menuAnchor = rowBounds
                             true
-                        },
-                    )
+                        })
+                        if (!page.locked && !busy) add(CustomAccessibilityAction(changeIconLabel) {
+                            pickerOpen = true
+                            true
+                        })
+                    }
                 }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (page.locked) {
-                Box(Modifier.size(26.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
-            } else {
-                EmojiTriggerButton(
-                    current = page.icon,
-                    onChange = { icon -> onChangeIcon(page, icon) },
-                    description = stringResource(R.string.em_change_icon_of, page.title),
-                    modifier = Modifier.size(26.dp),
-                    enabled = !busy,
-                    allowUpload = onUploadIcon != null,
-                    onUploadImage = onUploadIcon,
-                    onStorageLimit = onIconStorageLimit,
-                ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
-            }
+            // 轻点行首图标和点标题一样打开页面；换图标在长按菜单（Change icon）和读屏的操作里。
+            RowIconPickerAnchor(
+                open = pickerOpen && !page.locked,
+                current = page.icon,
+                onChange = { icon -> onChangeIcon(page, icon) },
+                onClose = { pickerOpen = false },
+                modifier = Modifier.size(26.dp),
+                allowUpload = onUploadIcon != null,
+                onUploadImage = onUploadIcon,
+                onStorageLimit = onIconStorageLimit,
+            ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
             Spacer(Modifier.width(6.dp))
             Text(
                 page.title,
@@ -971,6 +975,10 @@ private fun FavoriteRow(
                     MenuItem(stringResource(R.string.sb_rename), Lucide.Pencil) {
                         menuAnchor = null
                         onRename(page)
+                    }
+                    MenuItem(changeIconLabel, Lucide.Smile, enabled = !busy) {
+                        menuAnchor = null
+                        pickerOpen = true
                     }
                 }
                 MenuItem(stringResource(R.string.pg_remove_from_favorites), Lucide.StarOff) {
@@ -1010,8 +1018,11 @@ private fun NoteRow(
     val rowShape = RoundedCornerShape(10.dp)
     val iconTint = if (active) Sm.Ink else Sm.Muted
     val actionsLabel = stringResource(R.string.sb_actions_for_title, page.title)
+    val changeIconLabel = stringResource(R.string.em_change_icon)
     var rowBounds by remember { mutableStateOf(IntRect.Zero) }
     var menuAnchor by remember { mutableStateOf<IntRect?>(null) }
+    // 菜单的「Change icon」或读屏操作打开的图标选择器（轻点行首图标只打开页面）。
+    var pickerOpen by remember { mutableStateOf(false) }
     DisposableEffect(page.id) { onDispose { drag.rows.remove(page.id) } }
     Box {
         Row(
@@ -1037,29 +1048,30 @@ private fun NoteRow(
                 Modifier.weight(1f).heightIn(min = 44.dp).clickable(enabled = !busy) { onOpen(page.id) }
                     .semantics {
                         if (active) selected = true
-                        customActions = listOf(
-                            CustomAccessibilityAction(actionsLabel) {
+                        customActions = buildList {
+                            add(CustomAccessibilityAction(actionsLabel) {
                                 if (!busy) menuAnchor = rowBounds
                                 true
-                            },
-                        )
+                            })
+                            if (!page.locked && !busy) add(CustomAccessibilityAction(changeIconLabel) {
+                                pickerOpen = true
+                                true
+                            })
+                        }
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (page.locked) {
-                    Box(Modifier.size(28.dp, 36.dp), Alignment.Center) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
-                } else {
-                    EmojiTriggerButton(
-                        current = page.icon,
-                        onChange = { icon -> onChangeIcon(page, icon) },
-                        description = stringResource(R.string.em_change_icon_of, page.title),
-                        modifier = Modifier.size(28.dp, 36.dp),
-                        enabled = !busy,
-                        allowUpload = onUploadIcon != null,
-                        onUploadImage = onUploadIcon,
-                        onStorageLimit = onIconStorageLimit,
-                    ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
-                }
+                // 轻点行首图标和点标题一样打开页面；换图标在长按菜单（Change icon）和读屏的操作里。
+                RowIconPickerAnchor(
+                    open = pickerOpen && !page.locked,
+                    current = page.icon,
+                    onChange = { icon -> onChangeIcon(page, icon) },
+                    onClose = { pickerOpen = false },
+                    modifier = Modifier.size(28.dp, 36.dp),
+                    allowUpload = onUploadIcon != null,
+                    onUploadImage = onUploadIcon,
+                    onStorageLimit = onIconStorageLimit,
+                ) { NoteIcon(page.icon, 15.sp, 15.dp, iconTint, page.kind) }
                 Text(
                     page.title,
                     // 标题区长按不拖就松手打开页面菜单，长按后拖动排序 / 移入项目。
@@ -1105,6 +1117,10 @@ private fun NoteRow(
                     MenuItem(stringResource(R.string.sb_rename), Lucide.Pencil) {
                         menuAnchor = null
                         onRename(page)
+                    }
+                    MenuItem(changeIconLabel, Lucide.Smile, enabled = !busy) {
+                        menuAnchor = null
+                        pickerOpen = true
                     }
                 }
                 MenuItem(stringResource(if (fav) R.string.pg_remove_from_favorites else R.string.pg_add_to_favorites), if (fav) Lucide.StarOff else Lucide.Star) {

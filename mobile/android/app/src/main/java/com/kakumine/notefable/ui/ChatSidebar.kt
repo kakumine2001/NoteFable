@@ -84,6 +84,8 @@ internal fun ChatDrawerBody(
 ) {
     val side by sidebar.state.collectAsStateWithLifecycle()
     var action by remember { mutableStateOf<ChatAction?>(null) }
+    // 菜单的「Change chat icon」或读屏操作打开的那一行的图标选择器（轻点行首图标只打开聊天）。
+    var iconPickerFor by remember { mutableStateOf<String?>(null) }
     val scroll = rememberScrollState()
     val drag = remember(scroll) { DragState(scroll) }
     val projectDrag = remember(scroll) { DragState(scroll) }
@@ -116,6 +118,8 @@ internal fun ChatDrawerBody(
                 drag = drag,
                 onOpen = onOpen,
                 onChangeIcon = onChangeIcon,
+                iconPickerFor = iconPickerFor,
+                onIconPicker = { id -> iconPickerFor = id },
                 onMenu = { session, anchor -> action = ChatAction.Menu(session, anchor) },
                 onDrop = { id ->
                     when (val target = drag.target) {
@@ -280,7 +284,12 @@ internal fun ChatDrawerBody(
             action = current,
             sidebar = sidebar,
             projects = side.projects,
-            onAction = { action = it },
+            onAction = { next ->
+                if (next is ChatAction.ChangeIcon) {
+                    action = null
+                    iconPickerFor = next.session.id
+                } else action = next
+            },
             onClose = { action = null },
             onNewChatInProject = { projectId ->
                 closeDrawer()
@@ -300,6 +309,9 @@ private class RowProps(
     val drag: DragState,
     val onOpen: (String) -> Unit,
     val onChangeIcon: (String, String?) -> Unit,
+    /** 图标选择器开着的那一行（菜单或读屏操作打开）；[onIconPicker] 传 null 关上。 */
+    val iconPickerFor: String?,
+    val onIconPicker: (String?) -> Unit,
     val onMenu: (SessionSummary, IntRect) -> Unit,
     val onDrop: (String) -> Unit,
     val onDismissError: () -> Unit,
@@ -430,6 +442,7 @@ private fun SessionRow(session: SessionSummary, props: RowProps) {
     val rowShape = RoundedCornerShape(10.dp)
     val moveBusy = session.id in props.side.moveBusy
     val actionsLabel = stringResource(R.string.sb_actions_for_title, session.title)
+    val changeIconLabel = stringResource(R.string.em_change_chat_icon)
     var rowAnchor by remember { mutableStateOf(IntRect.Zero) }
 
     Box {
@@ -464,15 +477,21 @@ private fun SessionRow(session: SessionSummary, props: RowProps) {
                             props.onMenu(session, rowAnchor)
                             true
                         },
+                        CustomAccessibilityAction(changeIconLabel) {
+                            props.onIconPicker(session.id)
+                            true
+                        },
                     )
                 }
                 .padding(start = 4.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            EmojiTriggerButton(
+            // 轻点行首图标和点标题一样打开聊天；换图标在长按菜单（Change chat icon）和读屏的操作里。
+            RowIconPickerAnchor(
+                open = props.iconPickerFor == session.id,
                 current = session.icon,
                 onChange = { icon -> props.onChangeIcon(session.id, icon) },
-                description = stringResource(R.string.em_change_icon_of, session.title),
+                onClose = { props.onIconPicker(null) },
                 modifier = Modifier.size(36.dp),
             ) {
                 if (session.icon != null) Text(session.icon, fontSize = 16.sp, lineHeight = 16.sp)

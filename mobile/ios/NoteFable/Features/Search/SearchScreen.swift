@@ -299,6 +299,7 @@ private struct GlassSearchField: View {
                 .frame(height: NFChromeMetrics.control)
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel(L("search_chats_and_notes"))
+                .accessibilityIdentifier("search.field")
                 // 占位文字自己画：长译文（法语等）缩小字号放进一行（系统的 prompt 只会截断；和 Android 一样最小 12）。
                 .overlay(alignment: .leading) {
                     if text.isEmpty {

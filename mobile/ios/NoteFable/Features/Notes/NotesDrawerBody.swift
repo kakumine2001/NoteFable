@@ -414,21 +414,11 @@ private struct NotesDrawerRow: View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         let iconTint = active ? Sm.ink : Sm.muted
         let dragLocked = busy || state.moveBusy.contains(page.id)
+        // 点图标和点标题一样打开这一页（不误开表情选择器）；换图标在长按菜单和读屏的操作里。
         HStack(spacing: 0) {
             toggle
-            if page.locked {
-                Button {
-                    openNote()
-                } label: {
-                    NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 28, glyph: 15, color: iconTint, strokeWidth: 1.8)
-                }
-                .buttonStyle(.pressable(pressedBackground: nil))
-                .disabled(busy)
-                .accessibilityHidden(true)
-            } else {
-                iconButton(tint: iconTint)
-            }
-            title(active: active, kinds: state.kinds)
+            title(active: active, kinds: state.kinds, tint: iconTint)
+                .overlay(alignment: .leading) { pickerAnchor }
         }
         .padding(.leading, 4)
         .padding(.trailing, 10)
@@ -444,9 +434,7 @@ private struct NotesDrawerRow: View {
         .contentShape(.contextMenuPreview, shape)
         .contentShape(.dragPreview, shape)
         .contextMenu {
-            NoteRowMenuItems(page: page, kinds: state.kinds, busy: busy, dialog: $dialog)
-                .environment(app)
-                .environment(router)
+            menuItems(kinds: state.kinds)
         }
         .reorderSystemDrag(page.id, in: reorder, locked: dragLocked) {
             dragPreview(tint: iconTint)
@@ -485,49 +473,71 @@ private struct NotesDrawerRow: View {
         .accessibilityLabel(expanded ? L("pg_collapse_title", page.title) : L("pg_expand_title", page.title))
     }
 
-    private func iconButton(tint: Color) -> some View {
+    /// 表情选择器挂在图标的位置（iPad 的弹出框箭头指着图标；iPhone 是底部的面板）。
+    private var pickerAnchor: some View {
         let notes = app.notes
         let pageId = page.id
-        return Button {
-            picking.toggle()
-        } label: {
-            NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 28, glyph: 15, color: tint, strokeWidth: 1.8)
-        }
-        .buttonStyle(.pressable(background: picking ? Sm.hover : Color.clear, cornerRadius: 5))
-        .disabled(busy)
-        .accessibilityLabel(L("em_change_icon_of", page.title))
-        .emojiPicker(
-            isPresented: $picking,
-            current: page.icon,
-            allowUpload: true,
-            onUploadImage: { bytes, fileName, mimeType in
-                try await notes.uploadNoteIcon(bytes: bytes, fileName: fileName, mimeType: mimeType)
-            },
-            onStorageLimit: { limit in
-                notes.showStorageLimit(limit)
+        return Color.clear
+            .frame(width: 28, height: 30)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .emojiPicker(
+                isPresented: $picking,
+                current: page.icon,
+                allowUpload: true,
+                onUploadImage: { bytes, fileName, mimeType in
+                    try await notes.uploadNoteIcon(bytes: bytes, fileName: fileName, mimeType: mimeType)
+                },
+                onStorageLimit: { limit in
+                    notes.showStorageLimit(limit)
+                }
+            ) { icon in
+                Task { @MainActor in _ = await notes.changeIcon(pageId, icon) }
             }
-        ) { icon in
-            Task { @MainActor in _ = await notes.changeIcon(pageId, icon) }
-        }
     }
 
-    private func title(active: Bool, kinds: [PageKind]) -> some View {
+    private func menuItems(kinds: [PageKind]) -> some View {
+        NoteRowMenuItems(page: page, kinds: kinds, busy: busy, dialog: $dialog, onChangeIcon: changeIconAction)
+            .environment(app)
+            .environment(router)
+    }
+
+    /// 长按菜单的「更换图标」：等菜单收起后再打开选择器（菜单还在退场时弹不出来）。锁定的页面不提供。
+    private var changeIconAction: (() -> Void)? {
+        if page.locked { return nil }
+        let picking = $picking
+        let action: () -> Void = {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                picking.wrappedValue = true
+            }
+        }
+        return action
+    }
+
+    private func title(active: Bool, kinds: [PageKind], tint: Color) -> some View {
         let fav = page.favoritedAt != nil
         return Button {
             if !reorder.swallowsTap() { openNote() }
         } label: {
-            Text(page.title)
-                .font(.nf(15, weight: active ? 560 : 420))
-                .nfLineHeight(21, fontSize: 15)
-                .foregroundStyle(active ? Sm.ink : Sm.text)
-                .lineLimit(1)
-                .padding(.leading, 5)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(spacing: 0) {
+                NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 28, glyph: 15, color: tint, strokeWidth: 1.8)
+                    .accessibilityHidden(true)
+                Text(page.title)
+                    .font(.nf(15, weight: active ? 560 : 420))
+                    .nfLineHeight(21, fontSize: 15)
+                    .foregroundStyle(active ? Sm.ink : Sm.text)
+                    .lineLimit(1)
+                    .padding(.leading, 5)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.pressable(cornerRadius: 0))
         .disabled(busy)
+        .accessibilityIdentifier("workspace.pageRow.\(page.id)")
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityActions {
             if !busy {
@@ -538,6 +548,7 @@ private struct NotesDrawerRow: View {
                 }
                 if !page.locked {
                     Button(L("sb_rename")) { dialog = .renamePage(page) }
+                    Button(L("em_change_icon")) { picking = true }
                 }
                 Button(L(fav ? "pg_remove_from_favorites" : "pg_add_to_favorites")) {
                     let notes = app.notes
@@ -566,6 +577,8 @@ private struct NoteRowMenuItems: View {
     let kinds: [PageKind]
     let busy: Bool
     @Binding var dialog: NotesDialogState?
+    /// 「更换图标」（锁定的页面没有）。
+    var onChangeIcon: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(AppRouter.self) private var router
 
@@ -604,6 +617,12 @@ private struct NoteRowMenuItems: View {
                 dialog = .renamePage(page)
             } label: {
                 NFMenuLabel(title: L("sb_rename"), icon: Lucide.pencil)
+            }
+            .disabled(busy)
+        }
+        if let onChangeIcon {
+            Button(action: onChangeIcon) {
+                NFMenuLabel(title: L("em_change_icon"), icon: Lucide.smile)
             }
             .disabled(busy)
         }
@@ -647,18 +666,30 @@ private struct NotesDrawerFavoriteRow: View {
         let pageId = page.id
         let iconTint = active ? Sm.ink : Sm.muted
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        HStack(spacing: 4) {
-            if page.locked {
+        // 点图标和点标题一样打开这一页（不误开表情选择器）；换图标在长按菜单和读屏的操作里。
+        Button {
+            router.openNote(pageId, title: page.title, icon: page.icon, kind: page.kind)
+        } label: {
+            HStack(spacing: 4) {
                 NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 26, glyph: 15, color: iconTint, strokeWidth: 1.8)
-            } else {
-                Button {
-                    picking.toggle()
-                } label: {
-                    NFIconTile(emoji: page.icon, fallback: pageKindIcon(page.kind), box: 26, glyph: 15, color: iconTint, strokeWidth: 1.8)
-                }
-                .buttonStyle(.pressable(background: picking ? Sm.hover : Color.clear, cornerRadius: 5))
-                .disabled(busy)
-                .accessibilityLabel(L("em_change_icon_of", page.title))
+                    .accessibilityHidden(true)
+                Text(page.title)
+                    .font(.nf(15, weight: active ? 560 : 420))
+                    .nfLineHeight(21, fontSize: 15)
+                    .foregroundStyle(active ? Sm.ink : Sm.text)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable(cornerRadius: 0))
+        .disabled(busy)
+        .overlay(alignment: .leading) {
+            Color.clear
+                .frame(width: 26, height: 30)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
                 .emojiPicker(
                     isPresented: $picking,
                     current: page.icon,
@@ -672,20 +703,6 @@ private struct NotesDrawerFavoriteRow: View {
                 ) { icon in
                     Task { @MainActor in _ = await notes.changeIcon(pageId, icon) }
                 }
-            }
-            Button {
-                router.openNote(pageId, title: page.title, icon: page.icon, kind: page.kind)
-            } label: {
-                Text(page.title)
-                    .font(.nf(15, weight: active ? 560 : 420))
-                    .nfLineHeight(21, fontSize: 15)
-                    .foregroundStyle(active ? Sm.ink : Sm.text)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.pressable(cornerRadius: 0))
-            .disabled(busy)
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -698,6 +715,16 @@ private struct NotesDrawerFavoriteRow: View {
                     dialog = .renamePage(page)
                 } label: {
                     NFMenuLabel(title: L("sb_rename"), icon: Lucide.pencil)
+                }
+                .disabled(busy)
+                Button {
+                    // 等菜单收起后再打开选择器（菜单还在退场时弹不出来）。
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        picking = true
+                    }
+                } label: {
+                    NFMenuLabel(title: L("em_change_icon"), icon: Lucide.smile)
                 }
                 .disabled(busy)
             }
@@ -713,6 +740,7 @@ private struct NotesDrawerFavoriteRow: View {
             if !busy {
                 if !page.locked {
                     Button(L("sb_rename")) { dialog = .renamePage(page) }
+                    Button(L("em_change_icon")) { picking = true }
                 }
                 Button(L("pg_remove_from_favorites")) {
                     Task { @MainActor in _ = await notes.setFavorite(pageId, false) }

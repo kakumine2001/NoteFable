@@ -9,12 +9,35 @@ final class ChatFollowTests: XCTestCase {
         scrolling: Bool = false,
         programmatic: Bool = false,
         hasItems: Bool = true,
-        revealPending: Bool = false
+        revealPending: Bool = false,
+        holdFollow: Bool = false
     ) -> FollowAction {
         followAction(
             following: following, distanceToBottom: distance, threshold: 5, scrolling: scrolling,
-            programmaticScroll: programmatic, hasItems: hasItems, revealPending: revealPending
+            programmaticScroll: programmatic, hasItems: hasItems, revealPending: revealPending, holdFollow: holdFollow
         )
+    }
+
+    func testFindHoldNeverResumesFollowingSoTheRevealIsNotPinnedBack() {
+        // 聊天内查找：定位停止跟随后，滚动生效前列表还在底部（键盘、查找栏同时改安全区会先触发一次检查）。
+        // 这时不能恢复跟随，否则滚到命中处后下一次检查就会贴底拉回去。
+        XCTAssertEqual(action(following: false, distance: 0, holdFollow: true), .none)
+        XCTAssertEqual(action(following: false, distance: 1200, holdFollow: true), .none)
+        // 用户自己滚回底部、停下：查找开着时也不恢复（生成中的回答不抢位置）。
+        XCTAssertEqual(action(following: false, distance: 2, holdFollow: true), .none)
+        // 查找时点"滚动到底部"会明确地重新跟随：照常贴底。
+        XCTAssertEqual(action(following: true, distance: 40, holdFollow: true), .pin)
+        // 关掉查找：停在底部的又恢复跟随。
+        XCTAssertEqual(action(following: false, distance: 2), .follow)
+    }
+
+    func testRevealedFindMatchIsNotPinnedBackWithoutHold() {
+        // 没有 hold 时的旧问题：在底部被恢复跟随，滚到命中处（离底部很远）后贴底。
+        XCTAssertEqual(action(following: false, distance: 0), .follow)
+        XCTAssertEqual(action(following: true, distance: 1200), .pin)
+        // 有 hold：两步都不动。
+        XCTAssertEqual(action(following: false, distance: 0, holdFollow: true), .none)
+        XCTAssertEqual(action(following: false, distance: 1200, holdFollow: true), .none)
     }
 
     func testPendingRevealNeitherPinsNorChangesFollowing() {

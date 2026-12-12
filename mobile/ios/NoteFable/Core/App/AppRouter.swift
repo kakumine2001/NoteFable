@@ -51,6 +51,8 @@ final class AppRouter {
     var previewProposal: Proposal?
     /// 全屏图片查看器当前打开的图片（生成图片或用户附件图片）。
     var viewingImage: ViewerImage?
+    /// 聊天内查找（标签栏的搜索在有消息的聊天里打开它；侧栏的搜索仍是全局检索）。
+    let chatFind = ChatFindModel()
 
     private var linkTask: Task<Void, Never>?
     private var shareTask: Task<Void, Never>?
@@ -150,6 +152,12 @@ final class AppRouter {
     /// 聊天标签显示着时再点一下 = 开新聊天（iOS 惯例：再点当前标签回到起点；和侧栏的“新聊天”同一个动作），
     /// 其余和 `selectTab` 一样。刚切过来的 `reselectGrace` 内不算：一次点按被系统报两次时，不能把刚切回来的聊天换掉。
     func tabBarTapped(_ tab: AppTab) {
+        // 有消息的聊天显示着时，搜索 = 在这段聊天里找（Claude 等聊天应用的做法；全局检索在侧栏顶部的搜索）。
+        if tab == .search, canFindInChat {
+            dismissOverlays()
+            chatFind.open()
+            return
+        }
         let reselectedChat = tab == .chat
             && selectedTab == .chat
             && app.notes.state.workspace == .chat
@@ -159,6 +167,17 @@ final class AppRouter {
         } else {
             selectTab(tab)
         }
+    }
+
+    /// 聊天标签显示着一段有消息的聊天（不是项目页、不在读取）：标签栏的搜索在这段聊天里找。
+    var canFindInChat: Bool {
+        let chat = app.chat.state
+        return selectedTab == .chat
+            && app.notes.state.workspace == .chat
+            && app.sidebar.state.surface == nil
+            && !chat.messagesLoading
+            && !chat.messagesFailed
+            && !chat.messages.isEmpty
     }
 
     func openSearch() {

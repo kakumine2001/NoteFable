@@ -542,6 +542,7 @@
 "search_chats_and_notes" = "Tìm kiếm đoạn chat và trang";
 "search_close" = "Đóng tìm kiếm";
 "find_in_page" = "Tìm trong trang";
+"find_in_chat" = "Tìm trong đoạn chat";
 "find_previous_match" = "Kết quả trước";
 "find_next_match" = "Kết quả tiếp theo";
 "find_no_results" = "Không có kết quả";

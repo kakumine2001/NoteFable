@@ -66,98 +66,7 @@ private let inlineCodeInkUI = UIColor(light: 0xFF0F172A, dark: 0xFFF3F4F6)
 private let inlineCodeBackground = Color(uiColor: inlineCodeBackgroundUI)
 private let inlineCodeInk = Color(uiColor: inlineCodeInkUI)
 
-// MARK: - 摊平
-
-/// 行内元素叠起来的样式。
-struct AnswerInlineAttributes: Equatable {
-    var strong = false
-    var emphasis = false
-    var strikethrough = false
-    var code = false
-    /// 链接的地址（`MarkdownInline.link` 的 destination，可能是相对地址）。
-    var link: String?
-}
-
-/// 摊平后的一小段。
-enum AnswerInlinePiece: Equatable {
-    case text(String, AnswerInlineAttributes)
-    /// 行内公式的 LaTeX 源码。
-    case math(String, AnswerInlineAttributes)
-    case image(source: String, alt: String, link: String?)
-
-    static func flatten(_ inlines: [MarkdownInline]) -> [AnswerInlinePiece] {
-        var out: [AnswerInlinePiece] = []
-        append(inlines, AnswerInlineAttributes(), to: &out)
-        return out
-    }
-
-    private static func append(_ inlines: [MarkdownInline], _ attributes: AnswerInlineAttributes, to out: inout [AnswerInlinePiece]) {
-        for inline in inlines {
-            switch inline {
-            case .text(let text):
-                out.append(.text(text, attributes))
-            case .strong(let children):
-                var next = attributes
-                next.strong = true
-                append(children, next, to: &out)
-            case .emphasis(let children):
-                var next = attributes
-                next.emphasis = true
-                append(children, next, to: &out)
-            case .strikethrough(let children):
-                var next = attributes
-                next.strikethrough = true
-                append(children, next, to: &out)
-            case .code(let code):
-                var next = attributes
-                next.code = true
-                out.append(.text(code, next))
-            case .link(let destination, let children):
-                var next = attributes
-                next.link = destination
-                append(children, next, to: &out)
-            case .image(let source, let alt):
-                out.append(.image(source: source, alt: alt, link: attributes.link))
-            case .softBreak:
-                // 源文里的普通换行：和网页一样画成一个空格。
-                out.append(.text(" ", attributes))
-            case .lineBreak:
-                out.append(.text("\n", attributes))
-            case .math(let latex):
-                out.append(.math(latex, attributes))
-            }
-        }
-    }
-}
-
-/// 一个段落里交替出现的文字和图片：图片单独成块显示（网页的 <img> 也是另起一块那么大），文字照常排。
-enum AnswerInlineSegment {
-    case text([AnswerInlinePiece])
-    case image(source: String, alt: String, link: String?)
-
-    static func split(_ inlines: [MarkdownInline]) -> [AnswerInlineSegment] {
-        var out: [AnswerInlineSegment] = []
-        var pending: [AnswerInlinePiece] = []
-        func isBlank(_ pieces: [AnswerInlinePiece]) -> Bool {
-            pieces.allSatisfy { piece in
-                if case .text(let text, _) = piece { return ChatText.isBlank(text) }
-                return false
-            }
-        }
-        for piece in AnswerInlinePiece.flatten(inlines) {
-            if case .image(let source, let alt, let link) = piece {
-                // 图片之间只有空白的文字不单独占一行。
-                if !isBlank(pending) { out.append(.text(pending)) }
-                pending = []
-                out.append(.image(source: source, alt: alt, link: link))
-            } else {
-                pending.append(piece)
-            }
-        }
-        if !isBlank(pending) || out.isEmpty { out.append(.text(pending)) }
-        return out
-    }
-}
+// 行内元素的摊平（`AnswerInlinePiece` / `AnswerInlineSegment`）在 Core/Chat/AnswerInlinePieces.swift：聊天内查找（`ChatFind`）也用同一套。
 
 // MARK: - 链接
 
@@ -191,22 +100,36 @@ enum AnswerInlineRenderer {
     // ---- SwiftUI ----
 
     /// `dark`：所在界面现在是不是深色（公式的图片按它选；文字的颜色自己跟着外观变）。
-    static func text(_ pieces: [AnswerInlinePiece], style: AnswerTextStyle, links: AnswerLinkResolver, dark: Bool) -> Text {
+    /// `find`：聊天内查找要涂色的地方（`ChatFind.searchableText(pieces)` 里的 UTF-16 位置）。
+    static func text(
+        _ pieces: [AnswerInlinePiece], style: AnswerTextStyle, links: AnswerLinkResolver, dark: Bool, find: [ChatFindSpan] = []
+    ) -> Text {
         var out = Text(verbatim: "")
         // 相邻的文字攒成一个 AttributedString 再变成 Text，少拼几次。
         var pending = AttributedString()
         var hasPending = false
+        // 现在拼到可找文字（ChatFind.searchableText）的第几个 UTF-16 位置。
+        var offset = 0
+        func appendText(_ string: String, _ attributes: AnswerInlineAttributes) {
+            for slice in ChatFindSpan.slices(string, base: offset, spans: find) {
+                var part = attributed(slice.text, attributes, style: style, links: links)
+                if let span = slice.span { part.swiftUI.backgroundColor = ChatFindPaint.color(span) }
+                pending.append(part)
+            }
+            offset += string.utf16.count
+            hasPending = true
+        }
         for piece in pieces {
             switch piece {
             case .text(let string, let attributes):
-                pending.append(attributed(string, attributes, style: style, links: links))
-                hasPending = true
+                appendText(string, attributes)
             case .image(_, let alt, let link):
                 // 走到这里的图片（表格单元格里的）只显示替代文字。
                 guard !alt.isEmpty else { continue }
-                pending.append(attributed(alt, AnswerInlineAttributes(link: link), style: style, links: links))
-                hasPending = true
+                appendText(alt, AnswerInlineAttributes(link: link))
             case .math(let latex, let attributes):
+                // 公式在可找的文字里只占一个位置（ChatFind.mathPlaceholder），里面不涂色。
+                defer { offset += ChatFind.mathPlaceholder.utf16.count }
                 guard let render = MathImageCache.shared.render(
                     latex, fontSize: style.size * mathScale, ink: style.ink, display: false, dark: dark
                 ) else {
@@ -284,9 +207,9 @@ enum AnswerInlineRenderer {
 
     // ---- UIKit ----
 
-    /// `dark` 同 `text`；只量尺寸时（表格的列宽）不用给。
+    /// `dark` 同 `text`；只量尺寸时（表格的列宽）不用给。`find` 同 `text`。
     static func attributedString(
-        _ pieces: [AnswerInlinePiece], style: AnswerTextStyle, links: AnswerLinkResolver, dark: Bool = false
+        _ pieces: [AnswerInlinePiece], style: AnswerTextStyle, links: AnswerLinkResolver, dark: Bool = false, find: [ChatFindSpan] = []
     ) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let baseFont = uiFont(size: style.size, weight: style.weight, monospaced: false, italic: false)
@@ -299,7 +222,10 @@ enum AnswerInlineRenderer {
         var common: [NSAttributedString.Key: Any] = [.paragraphStyle: paragraph, .baselineOffset: lift]
         if style.tracking != 0 { common[.kern] = style.tracking }
 
-        func append(_ string: String, _ attributes: AnswerInlineAttributes) {
+        // 现在拼到可找文字（ChatFind.searchableText）的第几个 UTF-16 位置。
+        var offset = 0
+        /// `searchable` 为 false：排不出来的公式退回显示的 LaTeX 源码（可找的文字里它只占一个位置，不涂色、不前进）。
+        func append(_ string: String, _ attributes: AnswerInlineAttributes, searchable: Bool = true) {
             let url = attributes.link.flatMap { links.url($0) }
             var values = common
             values[.font] = uiFont(
@@ -315,7 +241,16 @@ enum AnswerInlineRenderer {
                 values[.link] = url
                 values[.underlineStyle] = NSUnderlineStyle.single.rawValue
             }
-            out.append(NSAttributedString(string: string, attributes: values))
+            guard searchable else {
+                out.append(NSAttributedString(string: string, attributes: values))
+                return
+            }
+            for slice in ChatFindSpan.slices(string, base: offset, spans: find) {
+                var sliceValues = values
+                if let span = slice.span { sliceValues[.backgroundColor] = ChatFindPaint.uiColor(span) }
+                out.append(NSAttributedString(string: slice.text, attributes: sliceValues))
+            }
+            offset += string.utf16.count
         }
 
         for piece in pieces {
@@ -325,10 +260,11 @@ enum AnswerInlineRenderer {
             case .image(_, let alt, let link):
                 if !alt.isEmpty { append(alt, AnswerInlineAttributes(link: link)) }
             case .math(let latex, let attributes):
+                defer { offset += ChatFind.mathPlaceholder.utf16.count }
                 guard let render = MathImageCache.shared.render(
                     latex, fontSize: style.size * mathScale, ink: style.ink, display: false, dark: dark
                 ) else {
-                    append(latex, attributes)
+                    append(latex, attributes, searchable: false)
                     continue
                 }
                 let attachment = NSTextAttachment()
@@ -434,7 +370,11 @@ extension EnvironmentValues {
 struct AnswerRichText: View {
     let pieces: [AnswerInlinePiece]
     let style: AnswerTextStyle
+    /// 聊天内查找的单元 key（`ChatFind.paragraphKey` / `cellKey`）。不在聊天的消息里（笔记历史的预览等）时是 nil。
+    var findKey: String? = nil
 
+    @Environment(\.chatFindHighlight) private var findHighlight
+    @Environment(\.chatFindMessageKey) private var findMessageKey
     @Environment(\.answerSelectable) private var selectable
     @Environment(\.answerQuote) private var quote
     @Environment(\.colorScheme) private var colorScheme
@@ -442,18 +382,47 @@ struct AnswerRichText: View {
     @Environment(AppRouter.self) private var router
 
     var body: some View {
+        let find = findSpans
+        content(find)
+            // 聊天内查找：现在那处在这一段时，按 TextKit 排出来的位置放滚动方块（长段落里的每一处各在各的行）。
+            .chatFindMarker(currentMatch(find)) { size in markerRect(find, width: size.width) }
+    }
+
+    /// 聊天内查找要涂色的地方（没在查找、或这一段没有命中时是空的）。
+    private var findSpans: [ChatFindSpan] {
+        guard let findKey, let findHighlight, let findMessageKey else { return [] }
+        return findHighlight.spans(messageKey: findMessageKey, unit: findKey, text: ChatFind.searchableText(pieces))
+    }
+
+    /// 现在那处在这一段里时是它，否则 nil。
+    private func currentMatch(_ find: [ChatFindSpan]) -> ChatFindMatch? {
+        guard find.contains(where: \.current), let match = findHighlight?.current else { return nil }
+        guard match.messageKey == findMessageKey, match.unit == findKey else { return nil }
+        return match
+    }
+
+    /// 现在那处在这一段里的位置：和 `SelectableText` 同一份文字、同样没有内边距地排一遍。
+    private func markerRect(_ find: [ChatFindSpan], width: CGFloat) -> CGRect? {
+        let links = AnswerLinkResolver(baseURL: app.config.baseURL)
+        let text = AnswerInlineRenderer.attributedString(pieces, style: style, links: links, dark: colorScheme == .dark, find: find)
+        guard let range = ChatFindGeometry.currentRange(in: text) else { return nil }
+        return ChatFindGeometry.rect(of: range, in: text, width: width)
+    }
+
+    @ViewBuilder
+    private func content(_ find: [ChatFindSpan]) -> some View {
         let links = AnswerLinkResolver(baseURL: app.config.baseURL)
         let dark = colorScheme == .dark
         if selectable {
             SelectableText(
-                text: AnswerInlineRenderer.attributedString(pieces, style: style, links: links, dark: dark),
-                content: SelectableTextContent(pieces: pieces, style: style, baseURL: app.config.baseURL, dark: dark),
+                text: AnswerInlineRenderer.attributedString(pieces, style: style, links: links, dark: dark, find: find),
+                content: SelectableTextContent(pieces: pieces, style: style, baseURL: app.config.baseURL, dark: dark, find: find),
                 minHeight: style.lineHeight,
                 quote: quote,
                 onOpenLink: { url in openLink(url) }
             )
         } else {
-            AnswerInlineRenderer.text(pieces, style: style, links: links, dark: dark)
+            AnswerInlineRenderer.text(pieces, style: style, links: links, dark: dark, find: find)
                 .nfLineHeight(style.lineHeight, fontSize: style.size)
                 .tint(Sm.blue)
                 .environment(\.openURL, OpenURLAction { url in
@@ -475,23 +444,31 @@ struct AnswerRichText: View {
 struct AnswerParagraph: View {
     let inlines: [MarkdownInline]
     let style: AnswerTextStyle
+    /// 这一块的 id（聊天内查找的单元 key 由它和段的下标组成，见 `ChatFind.paragraphKey`）。
+    var findBlock: String? = nil
 
     var body: some View {
         let segments = AnswerInlineSegment.split(inlines)
         if segments.count == 1, case .text(let pieces) = segments[0] {
-            AnswerRichText(pieces: pieces, style: style)
+            AnswerRichText(pieces: pieces, style: style, findKey: findKey(0))
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
                     switch segment {
                     case .text(let pieces):
-                        AnswerRichText(pieces: pieces, style: style)
+                        AnswerRichText(pieces: pieces, style: style, findKey: findKey(index))
                     case .image(let source, let alt, let link):
                         AnswerInlineImage(source: source, alt: alt, link: link)
                     }
                 }
             }
         }
+    }
+}
+
+extension AnswerParagraph {
+    fileprivate func findKey(_ segment: Int) -> String? {
+        findBlock.map { ChatFind.paragraphKey(block: $0, segment: segment) }
     }
 }
 

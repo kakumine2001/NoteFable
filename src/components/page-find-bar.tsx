@@ -2,6 +2,7 @@
 
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { FindCount } from "@/components/find-count";
 import { useT } from "@/components/i18n-provider";
 import { isImeKeyEvent } from "@/lib/ime";
 import { PageFindSession, type PageFindState } from "@/lib/page-find";
@@ -41,7 +42,7 @@ export function PageFindBar({ pageId, onClose }: { pageId: string; onClose: () =
         // 日本語などの変換を確定する Enter では動かさない（Safari は isComposing を立てないので ime.ts で見る）。
         if (event.key === "Enter" && !isImeKeyEvent(event.nativeEvent)) { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
       }} />
-    <span className="page-find-count" role="status">{searched ? (state.count ? `${state.index + 1}/${state.count}` : t("No results")) : ""}</span>
+    <FindCount className="page-find-count" searched={searched} count={state.count} index={state.index} />
     <button type="button" className="notion-icon-button grid" disabled={!state.count} onClick={() => step(-1)} aria-label={t("Previous match")} title={t("Previous match")}>
       <ChevronUp size={18} />
     </button>

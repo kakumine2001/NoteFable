@@ -8,13 +8,15 @@ import UIKit
 struct AnswerTable: View, Equatable {
     let table: MarkdownTable
     let muted: Bool
+    /// 这一块的 id（单元格的聊天内查找 key 见 `ChatFind.cellKey`）。
+    var findBlock: String? = nil
 
     @Environment(AppEnvironment.self) private var app
     /// 正文的宽度（量出来之前是 0，这时先不画）。
     @State private var available: CGFloat = 0
 
     static func == (lhs: AnswerTable, rhs: AnswerTable) -> Bool {
-        lhs.table == rhs.table && lhs.muted == rhs.muted
+        lhs.table == rhs.table && lhs.muted == rhs.muted && lhs.findBlock == rhs.findBlock
     }
 
     /// 表头（第 0 行）和各行摊平后的单元格。
@@ -45,6 +47,8 @@ struct AnswerTable: View, Equatable {
                 .scrollIndicators(.hidden)
                 // 放得下时不能横向拖动。
                 .scrollBounceBehavior(.basedOnSize, axes: [.horizontal])
+                // 聊天内查找的现在那处在看不见的列里时横向滚过去。
+                .chatFindHorizontalScroll()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,7 +70,7 @@ struct AnswerTable: View, Equatable {
             ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(Array(widths.enumerated()), id: \.offset) { column, width in
-                        cell(column < row.count ? row[column] : [], row: rowIndex, width: width)
+                        cell(column < row.count ? row[column] : [], row: rowIndex, column: column, width: width)
                     }
                 }
                 // 一行里的单元格一样高（最高的那个），边框才连得上。
@@ -78,8 +82,8 @@ struct AnswerTable: View, Equatable {
         .overlay(alignment: .leading) { NFDivider(.vertical, color: Sm.borderStrong) }
     }
 
-    private func cell(_ pieces: [AnswerInlinePiece], row: Int, width: CGFloat) -> some View {
-        AnswerRichText(pieces: pieces, style: style(row: row))
+    private func cell(_ pieces: [AnswerInlinePiece], row: Int, column: Int, width: CGFloat) -> some View {
+        AnswerRichText(pieces: pieces, style: style(row: row), findKey: findBlock.map { ChatFind.cellKey(block: $0, row: row, column: column) })
             .padding(.horizontal, CGFloat(AnswerTableLayout.cellPaddingH))
             .padding(.vertical, CGFloat(AnswerTableLayout.cellPaddingV))
             .frame(width: width, alignment: .topLeading)

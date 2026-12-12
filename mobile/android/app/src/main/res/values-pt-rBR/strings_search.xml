@@ -5,6 +5,7 @@
     <string name="search_chats_and_notes">Pesquisar chats e páginas</string>
     <string name="search_close">Fechar pesquisa</string>
     <string name="find_in_page">Localizar na página</string>
+    <string name="find_in_chat">Localizar no chat</string>
     <string name="find_previous_match">Resultado anterior</string>
     <string name="find_next_match">Próximo resultado</string>
     <string name="find_no_results">Sem resultados</string>

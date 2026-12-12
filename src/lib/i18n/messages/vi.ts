@@ -245,6 +245,7 @@ export const vi: Record<string, string> = {
   "Filter your notes": "Lọc ghi chú",
   "Find": "Tìm lại",
   "Find in page": "Tìm trong trang",
+  "Find in chat": "Tìm trong đoạn chat",
   "Previous match": "Kết quả trước",
   "Next match": "Kết quả tiếp theo",
   "Find it again, however you typed it.": "Tìm lại dễ dàng, dù lúc trước bạn gõ thế nào.",

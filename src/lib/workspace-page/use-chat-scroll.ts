@@ -14,6 +14,8 @@ export function useChatScrollState() {
   const pinToBottomRef = useRef<PinToBottomState>(null);
   // 最下部を見ている間は、届いた回答に合わせて最下部へ付いていく。上へ読み戻したら（スクロールしたら）付いていくのをやめる。
   const followBottomRef = useRef(true);
+  // 聊天の中の検索を開いている間は true：一致へ動かした位置を、最下部まで来たスクロールで「付いていく」に戻さない（回答の生成中も一致に留まる）。
+  const followHoldRef = useRef(false);
 
   const [onLiveRender] = useState(() => {
     let bottomCheckFrame: number | null = null;
@@ -44,6 +46,7 @@ export function useChatScrollState() {
     chatScrollRef,
     pinToBottomRef,
     followBottomRef,
+    followHoldRef,
     updateChatBottomState,
     onLiveRender,
   };
@@ -53,6 +56,7 @@ export function useChatScrollEffects({
   chatScrollRef,
   pinToBottomRef,
   followBottomRef,
+  followHoldRef,
   setIsAtChatBottom,
   updateChatBottomState,
   messages,
@@ -65,6 +69,7 @@ export function useChatScrollEffects({
   chatScrollRef: RefObject<HTMLDivElement | null>;
   pinToBottomRef: RefObject<PinToBottomState>;
   followBottomRef: RefObject<boolean>;
+  followHoldRef: RefObject<boolean>;
   setIsAtChatBottom: Dispatch<SetStateAction<boolean>>;
   updateChatBottomState: () => void;
   messages: Message[];
@@ -108,7 +113,7 @@ export function useChatScrollEffects({
     const distance = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
     const onChatScroll = () => {
       const current = distance();
-      if (current <= 2) followBottomRef.current = true;
+      if (current <= 2) followBottomRef.current = !followHoldRef.current;
       else if (current > 48) followBottomRef.current = false;
       updateChatBottomState();
     };
@@ -119,7 +124,7 @@ export function useChatScrollEffects({
       followBottomRef.current = false;
     };
     const onTouchEnd = () => {
-      if (distance() <= 2) followBottomRef.current = true;
+      if (distance() <= 2 && !followHoldRef.current) followBottomRef.current = true;
     };
     scroller.addEventListener("scroll", onChatScroll, { passive: true });
     scroller.addEventListener("wheel", onWheel, { passive: true });
@@ -191,6 +196,13 @@ export function useChatScrollEffects({
   function fitComposerHeight() {
     const element = inputRef.current;
     if (!element) return;
+    // 隠れている入力欄（聊天の中の検索を開いている間）は測れない（幅 0 で測ると高さが伸び、戻したときに測り直しが連鎖する）。
+    // 隠れている間に本文が変わったら（断られた送信の下書きが戻るなど）、見えるようになったときに測り直す。
+    if (element.clientWidth === 0) {
+      composerStaleRef.current = true;
+      return;
+    }
+    composerStaleRef.current = false;
     const scroller = chatScrollRef.current;
     const top = scroller?.scrollTop ?? 0;
     element.style.height = "auto";
@@ -198,6 +210,8 @@ export function useChatScrollEffects({
     if (scroller) scroller.scrollTop = followBottomRef.current ? scroller.scrollHeight : top;
   }
   const fitComposerHeightRef = useRef(fitComposerHeight);
+  // 隠れている間に測れなかった（見えるようになったら測り直す）。
+  const composerStaleRef = useRef(false);
   // 本文が変わったときは入力欄（ComposerTextarea）が呼ぶ。ここでは幅や画面が変わったときに合わせ直す。
   const fitComposer = useCallback(() => fitComposerHeightRef.current(), []);
   useLayoutEffect(() => {
@@ -212,8 +226,20 @@ export function useChatScrollEffects({
     if (!element || !scroller) return;
     // 幅が変わると（サイドバーの開閉・画面の回転）折り返しが変わるので、入力欄の高さを合わせ直す。
     let width = element.clientWidth;
+    let staleFrame: number | null = null;
     const composerObserver = new ResizeObserver(() => {
-      if (element.clientWidth === width) return;
+      // 隠したとき（幅 0）は覚えている幅のまま：同じ幅で戻れば高さもそのままでよく、測り直さない。
+      if (element.clientWidth === 0) return;
+      if (element.clientWidth === width) {
+        // 隠れている間に本文が変わっていた：次のフレームで測る（この通知の中で高さを変えると ResizeObserver の連鎖になる）。
+        if (composerStaleRef.current && staleFrame === null) {
+          staleFrame = requestAnimationFrame(() => {
+            staleFrame = null;
+            if (composerStaleRef.current) fitComposerHeightRef.current();
+          });
+        }
+        return;
+      }
       width = element.clientWidth;
       fitComposerHeightRef.current();
     });
@@ -225,6 +251,7 @@ export function useChatScrollEffects({
     });
     scrollerObserver.observe(scroller);
     return () => {
+      if (staleFrame !== null) cancelAnimationFrame(staleFrame);
       composerObserver.disconnect();
       scrollerObserver.disconnect();
     };

@@ -22,17 +22,44 @@ private let codeCopyPressed = Color(light: 0xFFECECF1, dark: 0x1AFFFFFF)
 private let codeLabelInk = Color(light: 0xFF0F172A, dark: 0xFFE6E5E3)
 private let codeFontSize: CGFloat = 15.2
 private let codeLineHeight: CGFloat = 25.08
+private let codeTopPadding: CGFloat = 15.2
+private let codeSidePadding: CGFloat = 24
 
 struct CodeBlock: View, Equatable {
     let code: String
     let language: String?
+    /// 聊天内查找的单元 key（`ChatFind.codeKey`）。不在聊天的消息里时是 nil。
+    var findKey: String? = nil
+
+    @Environment(\.chatFindHighlight) private var findHighlight
+    @Environment(\.chatFindMessageKey) private var findMessageKey
 
     /// 每次复制成功加一，1.2 秒后归零；连续点时重新计时（网页 setTimeout 1200）。
     @State private var copiedTick = 0
     @State private var highlighter = CodeBlockHighlighter()
 
     static func == (lhs: CodeBlock, rhs: CodeBlock) -> Bool {
-        lhs.code == rhs.code && lhs.language == rhs.language
+        lhs.code == rhs.code && lhs.language == rhs.language && lhs.findKey == rhs.findKey
+    }
+
+    /// 聊天内查找要涂色的地方（代码原文里的 UTF-16 位置；高亮后的文字和原文一字不差）。
+    private var findSpans: [ChatFindSpan] {
+        guard let findKey, let findHighlight, let findMessageKey else { return [] }
+        return findHighlight.spans(messageKey: findMessageKey, unit: findKey, text: code)
+    }
+
+    /// 现在那处在这一块里时是它，否则 nil。
+    private func currentMatch(_ find: [ChatFindSpan]) -> ChatFindMatch? {
+        guard find.contains(where: \.current), let match = findHighlight?.current else { return nil }
+        guard match.messageKey == findMessageKey, match.unit == findKey else { return nil }
+        return match
+    }
+
+    /// 现在那处在代码文字（含内边距）里的位置：每行一样高（`nfLineHeight`），代码不折行。
+    private func markerRect(_ find: [ChatFindSpan]) -> CGRect? {
+        guard let span = find.first(where: \.current) else { return nil }
+        let origin = CGPoint(x: codeSidePadding, y: codeTopPadding)
+        return ChatFindGeometry.codeRect(of: span, in: code, fontSize: codeFontSize, lineHeight: codeLineHeight, origin: origin)
     }
 
     var body: some View {
@@ -40,18 +67,22 @@ struct CodeBlock: View, Equatable {
         VStack(alignment: .leading, spacing: 0) {
             // 语言名每次重画时取：纯文本的"代码"跟着界面语言变（缓存里只记语言）。
             header(label: CodeHighlighter.label(highlighted.language))
+            let find = findSpans
             ScrollView(.horizontal) {
-                Text(highlighted.text)
+                Text(ChatFindPaint.highlighted(highlighted.text, find))
                     .font(.nfMono(codeFontSize))
                     .nfLineHeight(codeLineHeight, fontSize: codeFontSize)
                     .foregroundStyle(codeInk)
                     .fixedSize()
-                    .padding(.top, 15.2)
-                    .padding(.horizontal, 24)
+                    .padding(.top, codeTopPadding)
+                    .padding(.horizontal, codeSidePadding)
                     .padding(.bottom, 21.6)
+                    // 聊天内查找：现在那处在这一块时，按第几行和等宽字的宽度放滚动方块（多屏的代码里每一处各在各的行和列）。
+                    .chatFindMarker(currentMatch(find)) { _ in markerRect(find) }
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: [.horizontal])
+            .chatFindHorizontalScroll()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(codeBackground)

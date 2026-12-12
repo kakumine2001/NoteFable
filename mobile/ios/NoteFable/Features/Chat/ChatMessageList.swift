@@ -30,8 +30,11 @@ struct ChatMessageList: View {
     let maxEditorHeight: CGFloat
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scroll = ChatScrollController()
+    /// 聊天内查找现在那处的滚动方块背后的 UIView（`revealFind` 按它确认那一处真的在可视区里）。
+    @State private var findMarkers = ChatFindMarkerRegistry()
     @State private var atBottom = true
     @State private var flash: RevealFlash?
     /// iOS 27 起哪些行放在懒加载栈里（`turns`）；跟着这个列表走，换对话时是新的列表（`ChatListRepair`）。
@@ -55,6 +58,7 @@ struct ChatMessageList: View {
                         return min(width, maxWidth)
                     }
                     .frame(maxWidth: .infinity)
+                    .environment(\.chatFindMarkers, findMarkers)
                     .background { ChatScrollProbe(controller: scroll) }
             }
             // 往下拖列表时键盘跟着手指收起。
@@ -68,6 +72,8 @@ struct ChatMessageList: View {
                 if let last = messages.last, !revealPending { proxy.scrollTo(last.key, anchor: .bottom) }
             }
             .task(id: ChatRevealTrigger(state)) { await reveal(proxy) }
+            // 聊天内查找换了词、上一处 / 下一处：滚到现在那处。
+            .task(id: router.chatFind.revealTick) { await revealFind(proxy) }
         }
         .overlay(alignment: .bottom) {
             ChatScrollToBottomButton(visible: !atBottom) {
@@ -83,6 +89,8 @@ struct ChatMessageList: View {
         // 几个 onChange 的先后没有保证：跟随前先同步定位状态，打开另一段聊天的检索结果时不先贴一次底。
         .onChange(of: state.activeSessionId) { _, _ in
             scroll.revealPending = revealPending
+            // 换了聊天时查找会被关掉（`ChatWorkspace`），但哪个 onChange 先到没有保证：先放开查找的停留，新的聊天照常贴底。
+            scroll.setFindHold(false)
             scroll.follow()
         }
         .onChange(of: messages.count) { _, count in
@@ -93,6 +101,10 @@ struct ChatMessageList: View {
         .onChange(of: revealPending, initial: true) { _, pending in
             scroll.revealPending = pending
             scroll.evaluate()
+        }
+        // 聊天内查找开着时停在找到的地方（不恢复跟随、不贴底）；关掉后恢复平常的规则，停在底部的又跟随。
+        .onChange(of: router.chatFind.isOpen, initial: true) { _, open in
+            scroll.setFindHold(open)
         }
         // 闪完就作废（网页 clearFlash 在 2 秒后去掉 class）：从侧栏重开这段聊天时不再闪。
         .task(id: flash) {
@@ -149,7 +161,11 @@ struct ChatMessageList: View {
 
     private func rows(_ state: ChatUiState, in range: Range<Int>) -> some View {
         let messages = state.messages
+        let find = router.chatFind
+        let highlight = find.highlight
+        let revealTick = find.revealTick
         return ForEach(Array(messages.enumerated())[range], id: \.element.key) { index, message in
+            let holdsCurrent = highlight?.current?.messageKey == message.key
             row(
                 message,
                 reply: index + 1 < messages.count ? messages[index + 1] : nil,
@@ -157,7 +173,18 @@ struct ChatMessageList: View {
                 sessionId: state.activeSessionId,
                 rejectedEdit: state.rejectedEdit
             )
+            // 聊天内查找：每行只拿到和自己有关的“现在那处”，换到别的消息的命中时这一行不用重画。
+            .environment(\.chatFindMessageKey, message.key)
+            .environment(\.chatFindHighlight, Self.rowHighlight(highlight, messageKey: message.key))
+            .environment(\.chatFindRevealTick, holdsCurrent ? revealTick : 0)
         }
+    }
+
+    /// 一行拿到的查找涂色：现在那处只给它所在的那一行。
+    private static func rowHighlight(_ highlight: ChatFindHighlight?, messageKey: String) -> ChatFindHighlight? {
+        guard let highlight else { return nil }
+        let current: ChatFindMatch? = highlight.current?.messageKey == messageKey ? highlight.current : nil
+        return ChatFindHighlight(needle: highlight.needle, current: current)
     }
 
     @ViewBuilder
@@ -179,6 +206,49 @@ struct ChatMessageList: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(ChatRevealFlashModifier(flash: flash?.messageId == message.id ? flash : nil))
+    }
+
+    /// 聊天内查找的现在那处：先跳到那条消息（可能还没被懒加载出来），再把那一处高亮平滑地对到中间。不再跟随底部。
+    /// 第二次滚的是那一处自己的滚动方块（id 就是 `ChatFindMatch`，按原生排版放在高亮的位置，`ChatFindMarker.swift`）：
+    /// 同一段长文字、同一个多屏的代码块里的几处各停在各的位置；代码块、宽表格里的那一处由它们自己横向滚进来。
+    /// scrollTo 不告诉滚完停在哪，而打开查找时键盘、查找栏、标签栏的安全区变化会在滚动前后陆续到达：之后约 2 秒里
+    /// 按方块背后 UIView 的实际位置确认那一处在可视区里，不在就拉回来（行还没排好就再跳一次）。用户一拖、点"滚动到底部"就停。
+    private func revealFind(_ proxy: ScrollViewProxy) async {
+        let find = router.chatFind
+        guard find.isOpen, find.revealTick > 0, let match = find.state.current else { return }
+        let tick = find.revealTick
+        scroll.setFindHold(true)
+        scroll.beginFindReveal()
+        let interactions = scroll.interactionCount
+        let target: ChatFindMatch = match
+        if findMarkers.view(for: target) == nil {
+            proxy.scrollTo(target.messageKey, anchor: .center)
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            if Task.isCancelled { return }
+        }
+        withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.22)) {
+            proxy.scrollTo(target, anchor: .center)
+        }
+        var visibleChecks = 0
+        for attempt in 0..<20 {
+            // 第一次等平滑滚动做完。
+            try? await Task.sleep(nanoseconds: attempt == 0 ? 280_000_000 : 100_000_000)
+            guard !Task.isCancelled, scroll.interactionCount == interactions,
+                  router.chatFind.isOpen, router.chatFind.revealTick == tick
+            else { return }
+            if let view = findMarkers.view(for: target) {
+                scroll.revealFindTarget(view)
+                visibleChecks = scroll.isFindTargetVisible(view) ? visibleChecks + 1 : 0
+            } else {
+                visibleChecks = 0
+                proxy.scrollTo(target.messageKey, anchor: .center)
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                if Task.isCancelled { return }
+                proxy.scrollTo(target, anchor: .center)
+            }
+        }
+        // CI 截图（chat-find）等它：真正滚完、画面稳定后那一处在可视区里。
+        if visibleChecks >= 3 { ScreenshotHooks.noteChatFindVisible(tick: tick) }
     }
 
     /// 读完后滚到那条消息、放在可视区中间并闪一下；滚到了就停止跟随（否则马上被拉回底部），

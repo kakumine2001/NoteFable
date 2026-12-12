@@ -1638,6 +1638,8 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   position: absolute;
   inset: 0;
   z-index: 1;
+  /* 幅で数の出し方を変える（下の find-count）。 */
+  container: page-find / inline-size;
   display: flex;
   align-items: center;
   gap: 0.25rem;
@@ -1646,7 +1648,8 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
 }
 .page-find-icon { flex: none; margin-inline-end: 0.25rem; color: var(--notion-muted); }
 .page-find-input {
-  min-width: 0;
+  /* 狭くても打った語が読める幅は残す（長い数は下の find-count が省略する）。 */
+  min-width: 3.5rem;
   flex: 1;
   height: 2rem;
   border: 0;
@@ -1657,13 +1660,75 @@ body.notes-column-resizing, body.notes-column-resizing * { cursor: col-resize !i
   font-size: 1rem;
 }
 .page-find-input::placeholder { color: var(--notion-faint); }
-.page-find-count { flex: none; padding: 0 0.375rem; color: var(--notion-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.page-find-count { padding: 0 0.375rem; color: var(--notion-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .page-find-bar .notion-icon-button:disabled { opacity: 0.4; }
 /* ページ内検索の一致（ノート。CSS Custom Highlight API）。いまの一致は濃くする。 */
 ::highlight(page-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
 ::highlight(page-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
 /* スライドのいまの一致（要素を枠で囲む。スライドは 1920 幅を縮めて描くので太めにする）。 */
 .page-find-current-element { outline: 10px solid rgba(255, 138, 0, 0.9); outline-offset: 6px; }
+
+/* 聊天の中の検索欄（ChatFindBar）。入力欄の場所に入れ替わりで出す：閉じる（丸）・検索欄（丸い枠）・前 / 次（丸い枠の組）。 */
+.chat-find-bar { display: flex; align-items: center; gap: 0.5rem; }
+.chat-find-close,
+.chat-find-steps button {
+  display: grid; flex: none; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 999px;
+  color: var(--notion-muted); transition: background-color 120ms ease, color 120ms ease;
+}
+.chat-find-close { border: 1px solid var(--notion-border); background: var(--notion-surface); box-shadow: var(--notion-shadow); }
+.chat-find-field {
+  /* 幅で数の出し方を変える（下の find-count）。 */
+  container: chat-find / inline-size;
+  display: flex; min-width: 0; flex: 1; align-items: center; gap: 0.5rem; height: 2.75rem; padding: 0 0.5rem 0 0.875rem;
+  border: 1px solid var(--notion-border); border-radius: 999px; background: var(--notion-surface); box-shadow: var(--notion-shadow); cursor: text;
+}
+.chat-find-field:focus-within { border-color: var(--notion-border-strong); }
+.chat-find-icon { flex: none; color: var(--notion-muted); }
+.chat-find-input {
+  /* 狭くても打った語が読める幅は残す（長い数は下の find-count が省略する）。 */
+  min-width: 3.5rem; flex: 1; height: 100%; border: 0; outline: 0; background: transparent; color: var(--notion-text);
+  /* 16px 未満だと iOS Safari が入力時に拡大する。 */
+  font-size: 1rem;
+}
+.chat-find-input::placeholder { color: var(--notion-faint); }
+.chat-find-count { padding-inline-end: 0.375rem; color: var(--notion-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.chat-find-steps {
+  display: flex; flex: none; align-items: center; height: 2.75rem; padding: 0 0.125rem;
+  border: 1px solid var(--notion-border); border-radius: 999px; background: var(--notion-surface); box-shadow: var(--notion-shadow);
+}
+.chat-find-steps button { width: 2.5rem; height: 2.5rem; }
+.chat-find-steps button:disabled { opacity: 0.4; }
+@media (hover: hover) {
+  .chat-find-close:hover,
+  .chat-find-steps button:not(:disabled):hover { background: var(--notion-hover); color: var(--notion-text); }
+}
+/* 検索欄の数（FindCount）。入力欄を先に残し、足りなければ数のほうを省略する（4999/5000 のような長い数でも語が見える）。
+   欄が狭いときは「No results」の長い訳の代わりに見た目だけ 0/0（読み上げは訳した文のまま）。狭い幅では虫眼鏡も外す。 */
+.find-count { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-count-short { display: none; }
+@container chat-find (width < 19rem) {
+  .find-count-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .find-count-short { display: inline; }
+}
+@container chat-find (width < 12rem) {
+  .chat-find-icon { display: none; }
+  .chat-find-count { padding-inline-end: 0; }
+}
+/* 320px 幅の端末：枠の余白を詰めて、4999/5000 の数と打った語の両方が見えるようにする。 */
+@media (max-width: 359px) {
+  .chat-find-bar { gap: 0.375rem; }
+  .chat-find-field { gap: 0.375rem; padding: 0 0.375rem 0 0.75rem; }
+}
+@container page-find (width < 26rem) {
+  .find-count-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .find-count-short { display: inline; }
+}
+@container page-find (width < 20rem) {
+  .page-find-icon { display: none; }
+}
+/* 聊天の一致（CSS Custom Highlight API）。ページ内検索と同じ色で、名前だけ分ける（分割表示で両方開ける）。 */
+::highlight(chat-find) { background-color: rgba(255, 207, 0, 0.4); color: inherit; }
+::highlight(chat-find-current) { background-color: rgba(255, 138, 0, 0.75); color: inherit; }
 
 .mobile-sidebar-toggle { display: grid; }
 .desktop-sidebar-toggle { display: none; }

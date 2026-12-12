@@ -245,6 +245,7 @@ export const de: Record<string, string> = {
   "Filter your notes": "Notizen filtern",
   "Find": "Finden",
   "Find in page": "Auf der Seite suchen",
+  "Find in chat": "Im Chat suchen",
   "Previous match": "Vorheriger Treffer",
   "Next match": "Nächster Treffer",
   "Find it again, however you typed it.": "Finde es wieder – egal wie du es getippt hast.",
