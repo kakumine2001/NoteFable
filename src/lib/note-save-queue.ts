@@ -34,7 +34,7 @@ export interface NoteQueueHandle {
   // イベントハンドラ（クリック・送信・履歴復元・ネイティブ橋渡し等）でその瞬間の値を読むための同期読み取り。
   // 描画本体（render）や effect の依存配列では使わず、必ず useNoteQueueSnapshot / useNoteQueueSelector を使う。
   readCurrent(): NoteQueueSnapshot;
-  // useSyncExternalStore 用の購読。通常は useNoteQueueSnapshot / useNoteQueueSelector 経由で使う。
+  // 変化の通知を受ける購読。通常は useNoteQueueSnapshot / useNoteQueueSelector 経由で使う。
   subscribe(listener: () => void): () => void;
 }
 
