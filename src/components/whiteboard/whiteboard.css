@@ -348,8 +348,8 @@ button.whiteboard-zoom-value:hover { background: var(--notion-hover); }
   height: 32px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .whiteboard-panel-ai { transition: none; }
-  .whiteboard-panel-ai:active { transform: none; }
+  .whiteboard-panel-ai { transition: none !important; }
+  .whiteboard-panel-ai:active { transform: none !important; }
 }
 .whiteboard-section { margin: 0; padding: 0; border: 0; min-width: 0; }
 .whiteboard-section + .whiteboard-section { margin-top: 10px; }

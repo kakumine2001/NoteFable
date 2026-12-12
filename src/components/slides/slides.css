@@ -131,6 +131,9 @@
 .slides-notes-toggle { display: flex; width: 100%; align-items: center; gap: 6px; padding: 6px 14px; color: var(--notion-muted); font-size: 12px; font-weight: 600; }
 .slides-notes-toggle svg:last-child { margin-inline-start: auto; transition: transform 0.15s; }
 .slides-notes.is-closed .slides-notes-toggle svg:last-child { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .slides-notes-toggle svg:last-child { transition: none !important; }
+}
 .slides-notes-input { display: block; width: 100%; height: 96px; resize: vertical; padding: 4px 14px 10px; border: 0; background: transparent; color: var(--notion-text); font-size: 14px; line-height: 1.5; outline: none; }
 
 /* ---- 縮小図の帯 ---- */
